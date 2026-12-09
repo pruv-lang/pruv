@@ -1,0 +1,1097 @@
+// LMAP-WZ: Lair dc75b4738 src/remote/phone-shapes.ts approvalBaseOf, the folded `app-action` branch (852-927 without the JSON object: summary,
+// command, reason, details) with the constants it reads (APPROVAL_STATUS 68, tx 71, APPROVAL_STATUS_EN 72, PLAN_STATE 74-75, PLAN_STEPS_MAX 78,
+// PLAN_STEP_LINE_MAX 79, PLAN_DETAILS_MAX 96, previewLine 102). Hand Rust (hand/phonefold.rs) has the same types, fns and loops.
+// Copied read-only from bench/l3/phonetext (LMAP-TN): space_at .. first_line, view, pick, lower, word_at, keep_word, keeps_line, preview_size,
+// phone_command_text; adapted to read the actview `Step`: plan_step_line, plan_preview_keep_size, plan_preview_lines. `lit` / `uint_val` are the
+// capacity-guarded writers of bench/l3/actview. The input types are the actview types (LMAP-WT), unchanged.
+// Host (not ported): the Approval object, `wireLocal` (the host puts the localized step problem / result into `problem` / `result`), a missing
+// `appAction` (the host passes a default AppAction: same three lines as `info === undefined`).
+pub enum Lang { Ko, En }
+pub enum AStatus { Pending, Accepted, Declined, Expired }
+
+// A WireText arg value: the host tags `typeof` and writes a number as JS `String(n)` (GAPFIX16-S4: no f64 payload enum).
+pub enum ArgVal { Str(text: String), Num(text: String), Other }
+pub struct WireArg { name: String, value: ArgVal }
+// `args` would be `Option<Vec<WireArg>>`; an Option<Vec<_>> field in an entry record is refused (GAPFIX11-D1).
+pub struct WireText { key: String, has_args: bool, args: Vec<WireArg> }
+
+pub enum SStatus { Pending, Running, Done, Failed, Skipped, NotRun }
+pub enum PState { Waiting, Running, Stopped, Finished, Rejected }
+// One-field records stand in for `Vec<String>` where `Option<Targets>` / `Option<Chain>` hold it (GAPFIX11-D1, PLAN-121 repro a3).
+pub struct Line { text: String }
+pub struct Targets { items: Vec<Line> }
+pub struct Change { from: String, to: String, from_i18n_json: Option<String>, to_i18n_json: Option<String> }
+pub struct Step {
+  action: String, title: String, target: Option<String>, preview: Vec<String>, irreversible: Option<bool>,
+  problem: Option<String>, problem_i18n: Option<WireText>, status: SStatus, result: Option<String>, result_i18n: Option<WireText>,
+}
+pub struct Plan { id: String, title: String, steps: Vec<Step>, state: PState, stop_requested: Option<bool>, summary: Option<String> }
+pub struct Chain { count: usize, limit: usize, extend: usize, path: Vec<Line>, next: Option<String> }
+pub struct AppAction {
+  action: String, title: String, targets: Option<Targets>, change: Option<Change>, undo: Option<String>,
+  undo_i18n_json: Option<String>, irreversible: Option<bool>, external: Option<bool>, details: Option<String>,
+  details_i18n_json: Option<String>, plan: Option<Plan>, chain: Option<Chain>,
+}
+// The folded texts of one app-action approval: `summary`, the phone `command`, `reason` and `details`.
+pub struct Fold { summary: String, command: String, reason: String, details: Option<String> }
+pub struct PreviewOut { lines: Vec<String>, used: usize }
+
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// text.length > max ? `${text.slice(0, max - 1)}…` : text. A cut inside a surrogate pair gives U+FFFD (KD-TN1).
+fn cut(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  if units(text) <= max { return string_from(text); }
+  let end: usize = max - 1;
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    if used == end { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == end { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+fn has_bold(t: str) -> bool
+{
+  let mut i: usize = 0;
+  while i + 1 < len(t)
+    invariant i < len(t) || i == 0
+    decreases len(t) - i
+  {
+    if t[i] == 42 && t[i + 1] == 42 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Copy of t without every non-overlapping `**` (left to right).
+fn unbold(t: str) -> String ! alloc
+  requires len(t) <= 1000000
+  ensures len(result) <= len(t)
+{
+  let mut out: String = string_new();
+  let mut run: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && run <= i && len(out) <= run
+    decreases len(t) - i
+  {
+    if i + 1 < len(t) && t[i] == 42 && t[i + 1] == 42 {
+      if is_char_boundary(t, i64(run)) && is_char_boundary(t, i64(i)) {
+        out = string_push_str(move out, subview(t, i64(run), i64(i)));
+      }
+      i = i + 2;
+      run = i;
+    } else { i = i + 1; }
+  }
+  if is_char_boundary(t, i64(run)) { out = string_push_str(move out, subview(t, i64(run), len(t))); }
+  return move out;
+}
+
+// Byte count of the markdown prefix `#{1,6}\s+`, `[-*>]\s+` or `\d+\.\s+` of a trimmed line, 0 if none.
+fn md_prefix(t: str) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  if n == 0 { return 0; }
+  let c: i64 = i64(t[0]);
+  let mut k: usize = 0;
+  if c == 35 {
+    while k < n && k < 7 && t[k] == 35
+      invariant k <= n && k <= 7
+      decreases n - k
+    { k = k + 1; }
+    if k > 6 { return 0; }
+  } else if c == 45 || c == 42 || c == 62 {
+    k = 1;
+  } else if c >= 48 && c <= 57 {
+    while k < n && t[k] >= 48 && t[k] <= 57
+      invariant k <= n
+      decreases n - k
+    { k = k + 1; }
+    if k >= n || t[k] != 46 { return 0; }
+    k = k + 1;
+  } else { return 0; }
+  if k >= n { return 0; }
+  if space_at(t, k) == 0 { return 0; }
+  while k < n
+    invariant k <= n
+    decreases n - k
+  {
+    let w: usize = space_at(t, k);
+    if w == 0 { break; }
+    k = k + w;
+  }
+  return k;
+}
+
+fn stripped(line: str) -> ref str from(line)
+  ensures len(result) <= len(line)
+{
+  let k: usize = md_prefix(line);
+  if is_char_boundary(line, i64(k)) { return subview(line, i64(k), len(line)); }
+  return line;
+}
+
+// firstLine: the first non-blank line without its markdown mark and `**`, cut to max units.
+fn first_line(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  let n: usize = len(text);
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1
+    decreases n + 1 - start
+  {
+    let mut end: usize = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    { end = end + 1; }
+    if is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end)) {
+      let line: ref str = trimmed(subview(text, i64(start), i64(end)));
+      if len(line) > 0 {
+        let body: ref str = stripped(line);
+        if has_bold(body) {
+          let plain: String = unbold(body);
+          return cut(trimmed(plain), max);
+        }
+        return cut(trimmed(body), max);
+      }
+    }
+    start = end + 1;
+  }
+  return string_new();
+}
+
+// A borrowed view of a text field.
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+fn pick(ko: bool, a: str, b: str) -> ref str from(a, b)
+  ensures ko ==> len(result) == len(a)
+  ensures !ko ==> len(result) == len(b)
+{
+  if ko { return a; }
+  return b;
+}
+
+
+// Texts over 100000 bytes read as "" (outside the judged range; the same guard is in hand/phonefold.rs).
+fn lim(s: str) -> ref str from(s)
+  ensures len(result) <= 100000
+{
+  if len(s) <= 100000 { return s; }
+  return subview(s, 0, 0);
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888 && len(result) <= len(out) + len(s)
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888 && len(result) <= len(out) + 20
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+
+fn is_true(v: Option<bool>) -> bool
+{
+  match v {
+    Some(b) => { return b; },
+    None => { return false; },
+  }
+}
+
+// A text that reads as non-empty (present, not empty, within the 100000-byte read range).
+fn has_text(v: Option<String>) -> bool
+{
+  match v {
+    Some(t) => { return len(t) > 0 && len(t) <= 100000; },
+    None => { return false; },
+  }
+}
+
+// `units` of a text; a text past 1000000 bytes (only the huge joined lines, never read this way) counts 2000000.
+fn ucap(s: str) -> usize
+  ensures result <= 2000000
+{
+  if len(s) > 1000000 { return 2000000; }
+  return units(s);
+}
+
+// A sub text of d between two byte positions that are char boundaries (a `\n` byte is one).
+fn piece(d: str, lo: usize, hi: usize) -> ref str from(d)
+  requires lo <= hi && hi <= len(d)
+  ensures len(result) <= hi - lo
+{
+  if is_char_boundary(d, i64(lo)) && is_char_boundary(d, i64(hi)) { return subview(d, i64(lo), i64(hi)); }
+  return subview(d, 0, 0);
+}
+
+
+// ASCII lower case of a byte (no other fold: JS `i` without `u` never maps a non-ASCII char to ASCII).
+fn lower(c: i64) -> i64
+  ensures c >= 65 && c <= 90 ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+// Does the word occur at byte i of t (fold: ASCII case-insensitive, the word is given in lower case)?
+fn word_at(t: str, i: usize, w: str, fold: bool) -> bool
+  requires i <= len(t)
+{
+  if len(w) > len(t) - i { return false; }
+  let mut k: usize = 0;
+  while k < len(w)
+    invariant k <= len(w) && len(w) <= len(t) - i
+    decreases len(w) - k
+  {
+    let mut c: i64 = i64(t[i + k]);
+    if fold { c = lower(c); }
+    if c != i64(w[k]) { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// PLAN_PREVIEW_KEEP: /커밋|commit|방식|method|message|기준|base|원본|source|경로|path|→|버립니다|지웁니다|discard|delete/i
+fn keep_word(raw: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(raw)
+    invariant i <= len(raw)
+    decreases len(raw) - i
+  {
+    if word_at(raw, i, "커밋", false) || word_at(raw, i, "commit", true) || word_at(raw, i, "방식", false)
+      || word_at(raw, i, "method", true) || word_at(raw, i, "message", true) || word_at(raw, i, "기준", false)
+      || word_at(raw, i, "base", true) || word_at(raw, i, "원본", false) || word_at(raw, i, "source", true)
+      || word_at(raw, i, "경로", false) || word_at(raw, i, "path", true) || word_at(raw, i, "→", false)
+      || word_at(raw, i, "버립니다", false) || word_at(raw, i, "지웁니다", false) || word_at(raw, i, "discard", true)
+      || word_at(raw, i, "delete", true)
+    { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// PLAN_KEEP_STEP /^request\.(worktree-merge|add-project)$/ and the keep words: the app-made previews only.
+fn keeps_line(action: str, raw: str) -> bool
+{
+  return (string_eq(action, "request.worktree-merge") || string_eq(action, "request.add-project")) && keep_word(raw);
+}
+
+// Units of a preview line `   ` + firstLine(raw, keep ? 120 : 200), plus the newline.
+fn preview_size(raw: str, keep: bool) -> usize ! alloc
+  requires len(raw) <= 1000000
+  ensures result <= 1000000
+{
+  let mut max: usize = 200;
+  if keep { max = 120; }
+  let line: String = first_line(raw, max);
+  let u: usize = units(line);
+  if u > 999000 { return 999000; }
+  return u + 4;
+}
+
+// Plan step line: number, title, target, status, marks, problem and result joined by ' · ', cut at 300 units.
+fn plan_step_line(step: ref Step, number: usize, ko: bool) -> String ! alloc
+  requires number <= 30
+{
+  let mut out: String = string_new();
+  out = string_push_int(move out, i64(number));
+  out = string_push_str(move out, ". ");
+  out = string_push_str(move out, lim(step.title));
+  assert len(out) <= 100030;
+  match step.target {
+    Some(target) => {
+      if len(target) > 0 && len(target) <= 100000 {
+        out = string_push_str(move out, " · ");
+        out = string_push_str(move out, view(target));
+      }
+    },
+    None => {},
+  }
+  assert len(out) <= 200060;
+  out = string_push_str(move out, " · ");
+  match step.status {
+    SStatus::Pending => { out = string_push_str(move out, pick(ko, "대기", "waiting")); },
+    SStatus::Running => { out = string_push_str(move out, pick(ko, "실행 중", "running")); },
+    SStatus::Done => { out = string_push_str(move out, pick(ko, "완료", "done")); },
+    SStatus::Failed => { out = string_push_str(move out, pick(ko, "실패", "failed")); },
+    SStatus::Skipped => { out = string_push_str(move out, pick(ko, "건너뜀", "skipped")); },
+    SStatus::NotRun => { out = string_push_str(move out, pick(ko, "실행 안 함", "not run")); },
+  }
+  assert len(out) <= 200100;
+  if is_true(step.irreversible) {
+    out = string_push_str(move out, " · ");
+    out = string_push_str(move out, pick(ko, "되돌릴 수 없음", "cannot be undone"));
+  }
+  assert len(out) <= 200200;
+  match step.problem {
+    Some(problem) => {
+      if len(problem) > 0 && len(problem) <= 100000 {
+        out = string_push_str(move out, " · ");
+        out = string_push_str(move out, pick(ko, "문제", "problem"));
+        out = string_push_str(move out, ": ");
+        let line: String = first_line(problem, 160);
+        out = string_push_str(move out, view(line));
+      }
+    },
+    None => {},
+  }
+  assert len(out) <= 400300;
+  match step.result {
+    Some(result) => {
+      if len(result) > 0 && len(result) <= 100000 {
+        out = string_push_str(move out, " · ");
+        let line: String = first_line(result, 160);
+        out = string_push_str(move out, view(line));
+      }
+    },
+    None => {},
+  }
+  assert len(out) <= 500400;
+  return cut(out, 300);
+}
+
+// The first 100000 preview lines of a step are read (outside the judged range beyond that).
+fn preview_count(step: ref Step) -> usize
+  ensures result <= 100000 && result <= len(step.preview)
+{
+  if len(step.preview) > 100000 { return 100000; }
+  return len(step.preview);
+}
+
+// Units the step's required preview lines take on the phone.
+fn plan_preview_keep_size(step: ref Step) -> usize ! alloc
+  ensures result <= 100000000000
+{
+  let n: usize = preview_count(step);
+  let mut acc: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= 100000 && acc <= 1000000 * i
+    decreases n - i
+  {
+    let raw: ref str = vec_get::<String>(step.preview, i);
+    if len(raw) <= 1000000 && keeps_line(step.action, raw) { acc = acc + preview_size(raw, true); }
+    i = i + 1;
+  }
+  return acc;
+}
+
+// planPreviewLines: keep lines always; other lines while the room (min(600, budget)) lasts; a note when any was dropped.
+fn plan_preview_lines(step: ref Step, budget: i64, ko: bool) -> PreviewOut ! alloc
+  ensures result.used <= 600
+{
+  let mut lines: Vec<String> = vec_new::<String>();
+  let mut used: usize = 0;
+  let mut trimmed: bool = false;
+  let mut room: usize = 0;
+  if budget > 0 { room = 600; if budget < 600 { room = usize(budget); } }
+  let n: usize = preview_count(step);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && used <= room && room <= 600 && n <= len(step.preview) && n <= 100000 && len(lines) <= i
+    decreases n - i
+  {
+    let raw: ref str = vec_get::<String>(step.preview, i);
+    if len(raw) <= 1000000 {
+      let keep: bool = keeps_line(step.action, raw);
+      let mut max: usize = 200;
+      if keep { max = 120; }
+      let body: String = first_line(raw, max);
+      let mut line: String = string_new();
+      line = string_push_str(move line, "   ");
+      line = string_push_str(move line, view(body));
+      let size: usize = units(line) + 1;
+      if keep {
+        lines = vec_push::<String>(move lines, move line);
+      } else if size <= room - used {
+        lines = vec_push::<String>(move lines, move line);
+        used = used + size;
+      } else {
+        trimmed = true;
+      }
+    }
+    i = i + 1;
+  }
+  if trimmed {
+    let mut note: String = string_new();
+    note = string_push_str(move note, pick(ko, "   … (미리보기 줄임)", "   … (preview shortened)"));
+    lines = vec_push::<String>(move lines, move note);
+  }
+  return PreviewOut { lines: move lines, used: used };
+}
+
+// phoneCommandText: join lines with \n while 1420 units last, then an ending line with the rest count.
+fn phone_command_text(lines: Vec<String>, ko: bool) -> String ! alloc
+{
+  let mut out: String = string_new();
+  let mut size: usize = 0;
+  let mut i: usize = 0;
+  while i < len(lines)
+    invariant i <= len(lines) && size <= 1420 && i <= size && len(out) <= 5001 * i
+    decreases len(lines) - i
+  {
+    let n: usize = len(vec_get::<String>(lines, i));
+    let mut u: usize = 2000;
+    if n <= 5000 { u = units(vec_get::<String>(lines, i)); }
+    if n > 5000 || u > 1419 || size + u + 1 > 1420 {
+      let rest: usize = len(lines) - i;
+      if i > 0 { out = string_push_str(move out, "\n"); }
+      if ko {
+        out = string_push_str(move out, "… ");
+        out = string_push_int(move out, i64(rest));
+        out = string_push_str(move out, "줄 더 있습니다. PC 의 Lair 앱에서 확인하세요.");
+      } else {
+        out = string_push_str(move out, "… ");
+        out = string_push_int(move out, i64(rest));
+        if rest == 1 { out = string_push_str(move out, " more line. Check them in the Lair app on the PC."); }
+        else { out = string_push_str(move out, " more lines. Check them in the Lair app on the PC."); }
+      }
+      return move out;
+    }
+    if i > 0 { out = string_push_str(move out, "\n"); }
+    out = string_push_str(move out, view(vec_get::<String>(lines, i)));
+    size = size + u + 1;
+    i = i + 1;
+  }
+  return move out;
+}
+
+
+// phoneCommandText (above) uses the same newline join: out + "\n" + line unless it is the first.
+fn push_line(take out: String, first: bool, line: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if !first { o = lit(move o, "\n"); }
+  o = lit(move o, line);
+  return move o;
+}
+
+// `   ` + firstLine(raw, 120): a required preview line on the phone.
+fn keep_preview_line(raw: str) -> String ! alloc
+  requires len(raw) <= 1000000
+{
+  let body: String = first_line(raw, 120);
+  let mut line: String = string_new();
+  line = string_push_str(move line, "   ");
+  line = string_push_str(move line, view(body));
+  return move line;
+}
+
+fn more_line(extra: usize, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_new();
+  if ko {
+    o = string_push_str(move o, "… 외 ");
+    o = uint_val(move o, extra);
+    o = string_push_str(move o, "단계");
+  } else {
+    o = string_push_str(move o, "… and ");
+    o = uint_val(move o, extra);
+    o = string_push_str(move o, " more steps");
+  }
+  return move o;
+}
+
+// `Command approval <word>: <command first line (150)>`, cut to 200 units.
+fn summary_of(status: AStatus, command: str, ko: bool) -> String ! alloc
+  requires len(command) <= 500000
+{
+  let mut s: String = string_new();
+  s = string_push_str(move s, pick(ko, "명령 승인", "Command approval"));
+  s = string_push_str(move s, " ");
+  match status {
+    AStatus::Pending => { s = string_push_str(move s, pick(ko, "기다리는 중", "waiting")); },
+    AStatus::Accepted => { s = string_push_str(move s, pick(ko, "허용함", "allowed")); },
+    AStatus::Declined => { s = string_push_str(move s, pick(ko, "거절함", "declined")); },
+    AStatus::Expired => { s = string_push_str(move s, pick(ko, "만료됨", "expired")); },
+  }
+  assert len(s) <= 100;
+  s = string_push_str(move s, ": ");
+  let line: String = first_line(command, 150);
+  s = string_push_str(move s, view(line));
+  return cut(s, 200);
+}
+
+// The plan card's details text: every shown step line with the previews that fit the budget, then the more line.
+fn plan_text(p: ref Plan, base_lines: Vec<String>, shown: usize, budget0: i64, more: str, ko: bool) -> String ! alloc
+  requires shown <= 30 && shown <= len(p.steps) && len(base_lines) == shown
+  requires -3100000000000 <= budget0 && budget0 <= 9000
+  ensures len(result) <= 549755813888
+{
+  let mut budget: i64 = budget0;
+  let mut text: String = string_new();
+  let mut first: bool = true;
+  let mut i: usize = 0;
+  while i < shown
+    invariant i <= shown && shown <= 30 && shown <= len(p.steps) && len(base_lines) == shown && len(text) <= 549755813888
+    invariant budget0 - 600 * i64(i) <= budget && budget <= 9000 && -3100000000000 <= budget0
+    decreases shown - i
+  {
+    text = push_line(move text, first, vec_get::<String>(base_lines, i));
+    first = false;
+    let pv: PreviewOut = plan_preview_lines(vec_get::<Step>(p.steps, i), budget, ko);
+    text = push_lines(move text, pv.lines);
+    budget = budget - i64(pv.used);
+    i = i + 1;
+  }
+  if len(more) > 0 { text = push_line(move text, first, more); }
+  return move text;
+}
+
+fn push_lines(take out: String, lines: Vec<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  for j in 0..len(lines)
+    invariant len(o) <= 549755813888
+  {
+    o = push_line(move o, false, vec_get::<String>(lines, j));
+  }
+  return move o;
+}
+
+// `App action plan · <title> · <n> steps`.
+fn plan_command(title: str, steps: usize, ko: bool) -> String ! alloc
+  ensures len(result) <= 100200
+{
+  let mut command: String = string_new();
+  command = string_push_str(move command, pick(ko, "앱 기능 계획", "App action plan"));
+  command = string_push_str(move command, " · ");
+  command = string_push_str(move command, lim(title));
+  command = string_push_str(move command, " · ");
+  assert len(command) <= 100100;
+  command = uint_val(move command, steps);
+  if ko { command = string_push_str(move command, "단계"); } else { command = string_push_str(move command, " steps"); }
+  return move command;
+}
+
+// `Plan state: <label>[ · stop requested ...]`.
+fn plan_state_line(p: ref Plan, ko: bool) -> String ! alloc
+{
+  let mut state: String = string_new();
+  state = string_push_str(move state, pick(ko, "계획 상태", "Plan state"));
+  state = string_push_str(move state, ": ");
+  let mut running: bool = false;
+  match p.state {
+    PState::Waiting => { state = string_push_str(move state, pick(ko, "허용 기다리는 중", "Waiting for approval")); },
+    PState::Running => { running = true; state = string_push_str(move state, pick(ko, "실행 중", "Running")); },
+    PState::Finished => { state = string_push_str(move state, pick(ko, "끝남", "Finished")); },
+    PState::Stopped => { state = string_push_str(move state, pick(ko, "멈춤", "Stopped")); },
+    PState::Rejected => { state = string_push_str(move state, pick(ko, "거절·취소됨", "Declined or cancelled")); },
+  }
+  assert len(state) <= 200;
+  if is_true(p.stop_requested) && running {
+    state = string_push_str(move state, pick(ko, " · 멈추기 요청함(지금 단계가 끝나면 멈춥니다)", " · stop requested (stops when the current step ends)"));
+  }
+  return move state;
+}
+
+fn any_irreversible_step(p: ref Plan) -> bool
+{
+  for k in 0..len(p.steps)
+  {
+    if is_true(vec_get::<Step>(p.steps, k).irreversible) { return true; }
+  }
+  return false;
+}
+
+fn any_problem_step(p: ref Plan) -> bool
+{
+  for k in 0..len(p.steps)
+  {
+    if has_text(vec_get::<Step>(p.steps, k).problem) { return true; }
+  }
+  return false;
+}
+
+// The head line and the reason lines (at most five).
+fn plan_reasons(a: ref AppAction, p: ref Plan, command: str, ko: bool) -> Vec<String> ! alloc
+  requires len(command) <= 500000
+  ensures 2 <= len(result) && len(result) <= 6
+{
+  let mut lines: Vec<String> = vec_new::<String>();
+  lines = vec_push::<String>(move lines, first_line(command, 300));
+  lines = vec_push::<String>(move lines, plan_state_line(p, ko));
+  lines = push_summary(move lines, p.summary);
+  if is_true(a.irreversible) || any_irreversible_step(p) {
+    lines = vec_push::<String>(move lines, string_from(pick(ko, "되돌리기: 되돌릴 수 없는 단계가 있습니다", "Undo: some steps cannot be undone")));
+  }
+  assert len(lines) <= 4;
+  if any_problem_step(p) {
+    lines = vec_push::<String>(move lines, string_from(pick(ko, "문제가 있는 단계가 있어 허용해도 실행되지 않습니다", "Some steps have problems, so allowing will not run them")));
+  }
+  assert len(lines) <= 5;
+  if is_true(a.external) {
+    lines = vec_push::<String>(move lines, string_from(pick(ko, "이 요청에서 AI 가 바깥 웹 자료를 읽었습니다", "The AI read outside web material in this request")));
+  }
+  return move lines;
+}
+
+fn push_summary(take lines: Vec<String>, summary: Option<String>) -> Vec<String> ! alloc
+  requires len(lines) == 2
+  ensures 2 <= len(result) && len(result) <= 3
+{
+  let mut out: Vec<String> = move lines;
+  match summary {
+    Some(s) => {
+      if len(s) > 0 && len(s) <= 100000 {
+        let line: String = first_line(s, 300);
+        if len(line) > 0 { out = vec_push::<String>(move out, move line); }
+      }
+    },
+    None => {},
+  }
+  return move out;
+}
+
+// The details: the step text, then the first line of the argument summary.
+fn plan_details(take text: String, details: Option<String>) -> Option<String> ! alloc
+  requires len(text) <= 549755813888
+{
+  let mut o: String = move text;
+  match details {
+    Some(d) => {
+      if len(d) > 0 && len(d) <= 100000 {
+        o = lit(move o, "\n");
+        let line: String = first_line(d, 300);
+        o = lit(move o, view(line));
+      }
+    },
+    None => {},
+  }
+  if len(o) > 0 { return Some(move o); }
+  return None;
+}
+
+// The step width on the phone: what the head, reasons, more line and required previews leave, shared by the shown steps (16..200).
+fn plan_width(lines: Vec<String>, more: str, keeps: usize, shown: usize) -> usize ! alloc
+  requires len(lines) <= 6 && keeps <= 3000000000000 && shown <= 30
+  ensures 16 <= result && result <= 200
+{
+  let mut reserved: usize = 0;
+  let mut r: usize = 0;
+  while r < len(lines)
+    invariant r <= len(lines) && len(lines) <= 6 && reserved <= 2000001 * r
+    decreases len(lines) - r
+  {
+    reserved = reserved + ucap(vec_get::<String>(lines, r)) + 1;
+    r = r + 1;
+  }
+  reserved = reserved + ucap(more) + 1 + keeps;
+  let mut sh: i64 = i64(shown);
+  if sh < 1 { sh = 1; }
+  let w: i64 = div_euclid(1420 - i64(reserved), sh) - 1;
+  if w > 200 { return 200; }
+  if w > 16 { return usize(w); }
+  return 16;
+}
+
+// The required preview lines of one step.
+fn push_keep_lines(take lines: Vec<String>, step: ref Step) -> Vec<String> ! alloc
+  requires len(lines) <= 100000000
+  ensures len(result) >= len(lines) && len(result) <= len(lines) + 100000
+{
+  let mut out: Vec<String> = move lines;
+  let n: usize = preview_count(step);
+  let start: usize = len(out);
+  let mut j: usize = 0;
+  while j < n
+    invariant j <= n && n <= 100000 && n <= len(step.preview) && start <= len(out) && len(out) <= start + j && start <= 100000000
+    decreases n - j
+  {
+    let raw: ref str = vec_get::<String>(step.preview, j);
+    if len(raw) <= 1000000 && keeps_line(step.action, raw) { out = vec_push::<String>(move out, keep_preview_line(raw)); }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// The phone lines: each shown step line cut to the width with its required previews, then the more line.
+fn plan_phone_lines(take lines: Vec<String>, p: ref Plan, base_lines: Vec<String>, shown: usize, width: usize, more: str) -> Vec<String> ! alloc
+  requires len(lines) <= 6 && shown <= 30 && shown <= len(p.steps) && len(base_lines) == shown && 16 <= width && width <= 200
+  ensures len(result) >= len(lines)
+{
+  let start: usize = len(lines);
+  let mut out: Vec<String> = move lines;
+  let mut i: usize = 0;
+  while i < shown
+    invariant i <= shown && shown <= 30 && shown <= len(p.steps) && len(base_lines) == shown && 16 <= width && width <= 200
+    invariant start <= len(out) && len(out) <= 6 + 100001 * i
+    decreases shown - i
+  {
+    let l: ref str = vec_get::<String>(base_lines, i);
+    if len(l) <= 1000000 { out = vec_push::<String>(move out, cut(l, width)); }
+    out = push_keep_lines(move out, vec_get::<Step>(p.steps, i));
+    i = i + 1;
+  }
+  if len(more) > 0 { out = vec_push::<String>(move out, string_from(more)); }
+  return move out;
+}
+
+// Plan card: step lines with the previews that fit, the reason lines and the phone lines (steps cut to a shared width).
+fn plan_fold(a: ref AppAction, p: ref Plan, status: AStatus, ko: bool) -> Fold ! alloc
+{
+  let mut shown: usize = len(p.steps);
+  if shown > 30 { shown = 30; }
+  let mut base_lines: Vec<String> = vec_new::<String>();
+  let mut base_size: usize = 0;
+  let mut keeps: usize = 0;
+  let mut i: usize = 0;
+  while i < shown
+    invariant i <= shown && shown <= 30 && shown <= len(p.steps) && base_size <= 2000001 * i && keeps <= 100000000000 * i && len(base_lines) == i
+    decreases shown - i
+  {
+    let line: String = plan_step_line(vec_get::<Step>(p.steps, i), i + 1, ko);
+    base_size = base_size + ucap(line) + 1;
+    keeps = keeps + plan_preview_keep_size(vec_get::<Step>(p.steps, i));
+    base_lines = vec_push::<String>(move base_lines, move line);
+    i = i + 1;
+  }
+  assert base_size <= 60000030 && keeps <= 3000000000000;
+  let mut more: String = string_new();
+  if len(p.steps) > shown { more = more_line(len(p.steps) - shown, ko); }
+  let text: String = plan_text(p, base_lines, shown, 9000 - i64(base_size) - i64(keeps), view(more), ko);
+  let command: String = plan_command(a.title, len(p.steps), ko);
+  let head: Vec<String> = plan_reasons(a, p, command, ko);
+  let n_lines: usize = len(head);
+  let n_reasons: usize = n_lines - 1;
+  let details: Option<String> = plan_details(move text, a.details);
+  let width: usize = plan_width(head, view(more), keeps, shown);
+  let lines: Vec<String> = plan_phone_lines(move head, p, base_lines, shown, width, view(more));
+  return finish(summary_of(status, command, ko), move lines, n_reasons, move details, ko);
+}
+
+// Chain card: count, added count, chats passed and the text to send.
+fn chain_fold(a: ref AppAction, c: ref Chain, status: AStatus, ko: bool) -> Fold ! alloc
+{
+  let mut command: String = string_new();
+  command = string_push_str(move command, pick(ko, "앱 기능", "App action"));
+  command = string_push_str(move command, " · ");
+  command = string_push_str(move command, lim(a.title));
+  assert len(command) <= 100100;
+  let mut lines: Vec<String> = vec_new::<String>();
+  lines = vec_push::<String>(move lines, first_line(command, 300));
+  let mut count: String = string_new();
+  count = string_push_str(move count, pick(ko, "횟수", "Count"));
+  count = string_push_str(move count, ": ");
+  count = uint_val(move count, c.count);
+  count = string_push_str(move count, "/");
+  count = uint_val(move count, c.limit);
+  lines = vec_push::<String>(move lines, move count);
+  let mut extend: String = string_new();
+  extend = string_push_str(move extend, pick(ko, "허용하면 늘어날 횟수", "Added if allowed"));
+  extend = string_push_str(move extend, ": ");
+  extend = uint_val(move extend, c.extend);
+  lines = vec_push::<String>(move lines, move extend);
+  if len(c.path) > 0 {
+    let mut line: String = string_new();
+    line = string_push_str(move line, pick(ko, "지나온 대화", "Chats passed"));
+    line = string_push_str(move line, ": ");
+    let mut n: usize = len(c.path);
+    if n > 100000 { n = 100000; }
+    for i in 0..n
+      invariant len(line) <= 549755813888
+    {
+      if i > 0 { line = lit(move line, " → "); }
+      let name: ref str = lim(vec_get::<Line>(c.path, i).text);
+      let short: String = cut(name, 80);
+      line = lit(move line, view(short));
+    }
+    lines = vec_push::<String>(move lines, move line);
+  }
+  match c.next {
+    Some(next) => {
+      if len(next) > 0 && len(next) <= 100000 {
+        let mut line: String = string_new();
+        line = string_push_str(move line, pick(ko, "보내려던 글", "Text to send"));
+        line = string_push_str(move line, ": ");
+        let body: String = first_line(next, 300);
+        line = string_push_str(move line, view(body));
+        lines = vec_push::<String>(move lines, move line);
+      }
+    },
+    None => {},
+  }
+  let n_lines: usize = len(lines);
+  let n_reasons: usize = n_lines - 1;
+  return finish(summary_of(status, command, ko), move lines, n_reasons, None, ko);
+}
+
+// Single action: title (action), targets, change, undo, external, and the first six lines of the argument summary.
+fn single_fold(a: ref AppAction, status: AStatus, ko: bool) -> Fold ! alloc
+{
+  let mut command: String = string_new();
+  command = string_push_str(move command, pick(ko, "앱 기능", "App action"));
+  command = string_push_str(move command, " · ");
+  command = string_push_str(move command, lim(a.title));
+  let action: ref str = lim(a.action);
+  if len(action) > 0 {
+    command = string_push_str(move command, " (");
+    command = string_push_str(move command, action);
+    command = string_push_str(move command, ")");
+  }
+  assert len(command) <= 200100;
+  let mut lines: Vec<String> = vec_new::<String>();
+  lines = vec_push::<String>(move lines, first_line(command, 300));
+  if let Some(t) = a.targets {
+    if len(t.items) > 0 {
+      let mut line: String = string_new();
+      line = string_push_str(move line, pick(ko, "대상", "Target"));
+      line = string_push_str(move line, ": ");
+      let mut n: usize = len(t.items);
+      if n > 100000 { n = 100000; }
+      for i in 0..n
+        invariant len(line) <= 549755813888
+      {
+        if i > 0 { line = lit(move line, ", "); }
+        line = lit(move line, lim(vec_get::<Line>(t.items, i).text));
+      }
+      lines = vec_push::<String>(move lines, move line);
+    }
+  }
+  if let Some(c) = a.change {
+    let mut line: String = string_new();
+    line = string_push_str(move line, pick(ko, "바뀌는 값", "Change"));
+    line = string_push_str(move line, ": ");
+    line = string_push_str(move line, lim(c.from));
+    line = string_push_str(move line, " → ");
+    line = string_push_str(move line, lim(c.to));
+    lines = vec_push::<String>(move lines, move line);
+  }
+  if is_true(a.irreversible) || !has_text(a.undo) {
+    lines = vec_push::<String>(move lines, string_from(pick(ko, "되돌리기: 되돌릴 수 없습니다", "Undo: cannot be undone")));
+  } else {
+    match a.undo {
+      Some(u) => {
+        let mut line: String = string_new();
+        line = string_push_str(move line, pick(ko, "되돌리기", "Undo"));
+        line = string_push_str(move line, ": ");
+        line = string_push_str(move line, lim(u));
+        lines = vec_push::<String>(move lines, move line);
+      },
+      None => {},
+    }
+  }
+  if is_true(a.external) {
+    lines = vec_push::<String>(move lines, string_from(pick(ko, "이 요청에서 AI 가 바깥 웹 자료를 읽었습니다", "The AI read outside web material in this request")));
+  }
+  let n_lines: usize = len(lines);
+  assert n_lines <= 5;
+  let n_reasons: usize = n_lines - 1;
+  let mut details: Option<String> = None;
+  match a.details {
+    Some(d) => {
+      if len(d) > 0 && len(d) <= 100000 {
+        details = Some(cut(d, 2000));
+        let n: usize = len(d);
+        let mut s: usize = 0;
+        let mut cnt: usize = 0;
+        let mut i: usize = 0;
+        while i <= n && cnt < 6
+          invariant s <= i && i <= n + 1 && cnt <= 6 && n == len(d) && n <= 100000 && n_reasons < len(lines) && len(lines) <= 5 + cnt
+          decreases n + 1 - i
+        {
+          if i == n || d[i] == 10 {
+            lines = vec_push::<String>(move lines, first_line(piece(d, s, i), 200));
+            cnt = cnt + 1;
+            s = i + 1;
+          }
+          i = i + 1;
+        }
+      }
+    },
+    None => {},
+  }
+  return finish(summary_of(status, command, ko), move lines, n_reasons, move details, ko);
+}
+
+// The reason lines joined by `\n`.
+fn reason_of(lines: Vec<String>, n_reasons: usize) -> String ! alloc
+  requires n_reasons < len(lines)
+{
+  let mut out: String = string_new();
+  let mut k: usize = 1;
+  while k <= n_reasons
+    invariant 1 <= k && k <= n_reasons + 1 && len(out) <= 549755813888 && n_reasons < len(lines)
+    decreases n_reasons + 1 - k
+  {
+    out = push_line(move out, k == 1, vec_get::<String>(lines, k));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// The phone command, the reason lines joined and the details, with the summary: the folded texts of one approval.
+fn finish(take summary: String, take lines: Vec<String>, n_reasons: usize, take details: Option<String>, ko: bool) -> Fold ! alloc
+  requires n_reasons < len(lines)
+{
+  let command: String = phone_command_text(lines, ko);
+  let reason: String = reason_of(lines, n_reasons);
+  return Fold { summary: move summary, command: move command, reason: move reason, details: move details };
+}
+
+// The folded text of an app-action approval: plan first, else chain, else a single action (a missing `appAction` arrives as a default one).
+pub fn fold_of(a: ref AppAction, status: AStatus, lang: Lang) -> Fold ! alloc
+{
+  let mut ko: bool = false;
+  match lang {
+    Lang::Ko => { ko = true; },
+    Lang::En => {},
+  }
+  if let Some(p) = a.plan { return plan_fold(a, p, status, ko); }
+  if let Some(c) = a.chain { return chain_fold(a, c, status, ko); }
+  return single_fold(a, status, ko);
+}
