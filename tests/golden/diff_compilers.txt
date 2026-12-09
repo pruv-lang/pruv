@@ -703,6 +703,9 @@ must_reject|must_reject/g17_word_native_enum_option.pruv	2 cases: exit 2	llvm=94
 must_reject|must_reject/g17_word_native_enum_record.pruv	2 cases: exit 2	llvm=68c9bc014691	rust=9cacce3a55c6
 must_reject|must_reject/g18_option_enum_u32_result.pruv	2 cases: exit 2	llvm=28e7ab3da7d5	rust=a7bf896368c1
 must_reject|must_reject/g18_option_record_contract.pruv	2 cases: exit 2	llvm=7cdae32addca	rust=44c52dbf81a1
+must_reject|must_reject/g19_option_record_vecstr_param.pruv	2 cases: exit 2	llvm=099b26e5ff97	rust=099b26e5ff97
+must_reject|must_reject/g19_vec_option_record_field.pruv	2 cases: exit 2	llvm=d302e2e5e418	rust=d302e2e5e418
+must_reject|must_reject/g19_vec_owning_enum_field.pruv	2 cases: exit 2	llvm=b7fc15b40dbf	rust=b7fc15b40dbf
 must_reject|must_reject/g1_array_of_struct.pruv	2 cases: exit 2	llvm=bb376e76aad2	rust=bb376e76aad2
 must_reject|must_reject/g1_bad_variant_contract.pruv	2 cases: exit 2	llvm=2e1b169d9d2c	rust=2e1b169d9d2c
 must_reject|must_reject/g1_call_requires.pruv	2 cases: exit 2	llvm=fccaaa4b9f6a	rust=fccaaa4b9f6a
@@ -2931,6 +2934,10 @@ runtime|runtime/g18_rt_vec_option_requires [--no-verify]	2 cases: exit 2	llvm=97
 runtime|runtime/g18_rt_vec_option_requires [default]	2 cases: exit 2	llvm=21898229d60f	rust=bfe7e5a69906
 runtime|runtime/g18_rt_vec_option_usize [--no-verify]	2 cases: exit 2	llvm=bb9b4bb1a330	rust=a682399e6428
 runtime|runtime/g18_rt_vec_option_usize [default]	2 cases: exit 2	llvm=29460b787627	rust=a5efe6df320a
+runtime|runtime/g19_rt_nested_record_entries [--no-verify]	2 cases: exit 2	llvm=58311f57f81a	rust=2e71e96c525a
+runtime|runtime/g19_rt_nested_record_entries [default]	2 cases: exit 2	llvm=ee366629d81e	rust=5502f1e33e8b
+runtime|runtime/g19_rt_value_enum_option_param [--no-verify]	2 cases: exit 2	llvm=f6eeee7fdbd4	rust=69d62d3aa543
+runtime|runtime/g19_rt_value_enum_option_param [default]	2 cases: exit 2	llvm=0d63d7a67137	rust=5ad8e3528cdb
 runtime|runtime/g1_r01_copy [--no-verify --trust-callers]	2 cases: exit 2	llvm=78f4b94af836	rust=35e6db3da260
 runtime|runtime/g1_r01_copy [--no-verify]	2 cases: exit 2	llvm=78f4b94af836	rust=35e6db3da260
 runtime|runtime/g1_r01_copy [--trust-callers]	2 cases: exit 2	llvm=78f4b94af836	rust=f6bfa2583dce

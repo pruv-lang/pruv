@@ -1,0 +1,3 @@
+// GAPFIX11-D1 open half (GAPFIX-19, still open): a record with a `Vec<String>` field inside an `Option` parameter.
+pub struct F { n: i64, names: Vec<String> }
+pub fn f(x: Option<F>) -> i64 { return 1; }

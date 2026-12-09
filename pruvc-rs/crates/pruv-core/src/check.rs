@@ -3369,8 +3369,16 @@ impl Checker {
                     self.check_type(f.line, f.col, &ft)?;
                     let holder_field = self.holder_records.contains(d.name())
                         && !self.holder_records.contains(&ft.name) && self.nested_child_type(&ft);
+                    // GAPFIX-19 (LMAPPLAN117-G1): a record the entry classifier lays out natively (direct record
+                    // fields, GAPFIX-7b / 16) may hold a nested-collection record as a direct field beside any entry
+                    // field form (`Option<usize>`, `Vec<R>`), not only beside the holder-record field set. Still one
+                    // level, as for a holder: the parent has no nested collection of its own and the child is no holder.
+                    let native_holder_field = !self.nested_records.contains(d.name())
+                        && ft.owner.is_none() && ft.args.is_empty()
+                        && self.nested_records.contains(&ft.name) && !self.holder_records.contains(&ft.name)
+                        && crate::llvmgen::host_record_any(&self.tt, d.name()).is_some();
                     if crate::llvmgen::host_record(&self.tt, d.name()).is_none()
-                        && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none() && !self.state_collection(&ft) && !holder_field && self.depends_on_nested_record(&ft) {
+                        && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none() && !self.state_collection(&ft) && !holder_field && !native_holder_field && self.depends_on_nested_record(&ft) {
                         return Err(terr(f.line, f.col, "foreign_owned_type", "a record with nested collection fields cannot be a direct field", ""));
                     }
                     let nested_field = matches!(d, TypeDecl::Struct(_))

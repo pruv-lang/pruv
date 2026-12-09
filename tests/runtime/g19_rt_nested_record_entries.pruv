@@ -1,0 +1,55 @@
+// LMAPPLAN117-G1 (GAPFIX-19): a record holding `Vec<String>` as a direct field of another record, beside an
+// `Option<usize>` in the parent (s6) or in the child (s4e), and beside a `Vec<record>` in the parent, as a read
+// parameter, a take parameter and a result on both back ends.
+pub struct A { labels: Vec<String> }
+pub struct B { id: String, a: A, n: Option<usize> }
+pub struct A2 { n: Option<usize>, labels: Vec<String> }
+pub struct B2 { id: String, a: A2 }
+pub struct W { key: String }
+pub struct C { a: A, rows: Vec<W>, n: Option<usize> }
+
+fn labels2(x: str, y: str) -> Vec<String> ! alloc requires len(x) <= 100 && len(y) <= 100 {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from(x));
+  v = vec_push::<String>(move v, string_from(y));
+  return move v;
+}
+
+pub fn make_b(id: str, n: usize, some: bool) -> B ! alloc requires len(id) <= 100 {
+  let mut o: Option<usize> = None::<usize>;
+  if some { o = Some::<usize>(n); }
+  return B { id: string_from(id), a: A { labels: labels2("x", "yz") }, n: o };
+}
+
+pub fn score_b(b: B) -> i64 requires len(b.id) <= 100 && len(b.a.labels) <= 100 {
+  let mut s: i64 = len(b.id) * 1000 + len(b.a.labels) * 100;
+  match b.n { Some(v) => { if v < 10 { s = s + i64(v); } }, None => { s = s + 9; } }
+  if len(b.a.labels) > 0 { s = s + len(vec_get::<String>(b.a.labels, 0)) * 10; }
+  return s;
+}
+
+pub fn take_b(take b: B) -> i64 requires len(b.a.labels) <= 100 {
+  return len(b.a.labels);
+}
+
+pub fn make_b2(id: str, n: usize) -> B2 ! alloc requires len(id) <= 100 {
+  return B2 { id: string_from(id), a: A2 { n: Some::<usize>(n), labels: labels2("pq", "r") } };
+}
+
+pub fn score_b2(b: B2) -> i64 requires len(b.id) <= 100 && len(b.a.labels) <= 100 {
+  let mut s: i64 = len(b.id) * 1000 + len(b.a.labels) * 100;
+  match b.a.n { Some(v) => { if v < 10 { s = s + i64(v); } }, None => { s = s + 9; } }
+  return s;
+}
+
+pub fn make_c(k: str) -> C ! alloc requires len(k) <= 100 {
+  let mut rows: Vec<W> = vec_new::<W>();
+  rows = vec_push::<W>(move rows, W { key: string_from(k) });
+  return C { a: A { labels: labels2("a", "b") }, rows: move rows, n: None::<usize> };
+}
+
+pub fn score_c(c: C) -> i64 requires len(c.a.labels) <= 100 && len(c.rows) <= 100 {
+  let mut s: i64 = len(c.a.labels) * 100 + len(c.rows) * 10;
+  match c.n { Some(v) => { if v < 10 { s = s + i64(v); } }, None => { s = s + 9; } }
+  return s;
+}

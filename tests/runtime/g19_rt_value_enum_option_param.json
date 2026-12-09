@@ -1,0 +1,1 @@
+{"sig_equal": true, "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "alloc_balance": true, "stdout_lines": ["start", "abc Some(\"note\") code3 4", "None absent", "353044 51903", "905071 17", "8 -1", "live 0 bad 0"], "alloc_taken": 2}
