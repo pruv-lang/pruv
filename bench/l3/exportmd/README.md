@@ -1,6 +1,6 @@
 # LMAP-HN · Session Markdown export
 
-The text builder of Lair `9f9b2ef1:src/backend/session-export.ts` as hand Rust and Pruv. Base: Pruv `bc97e3fb`.
+The text builder of Lair `dc75b4738:src/backend/session-export.ts` as hand Rust and Pruv. Base: Pruv `bc97e3fb`.
 `split_reply` / `visible_reply` and their callees are copied from `bench/l3/replyblocks`; `origin_label` and its
 callees from `bench/l3/threadslot`.
 
@@ -37,7 +37,7 @@ Language: 0 Korean, 1 English. Flag arrays hold 0 or 1. Fixed text comes in the 
 | Intent | Changed paths are not repeated in the result-file section. A running reply hides everything after the separator. An empty answer to a question keeps its stated value. `changes-more` appears only in a section with changed files. |
 | TS limit | Inline code containing a backtick is always wrapped in two backticks; runs of backticks in the input can move the code boundary in a renderer. Both ports keep the TS delimiters. |
 | TS accident | An odd fence is closed with three backticks even when it opened with tildes; fence syntax and mark pairing are not checked. The final LF collapse also applies inside fences. |
-| KD-1 | The six ASCII whitespace bytes replace JS Unicode whitespace, also in the copied reply-block parser. |
+| KD-1 | The six ASCII whitespace bytes replace JS Unicode whitespace, also in the copied reply-block parser (including the `\s*` / `\s+` of the suggestion-chip bullet pattern that now also gates lines after a blank gap). |
 | KD-2 | When the UTF-16 limit would split a surrogate pair, the whole pair is left out. |
 | Constraints | LMAPBB-G2: times are formatted by the host. LMAPAM-P1: records with string fields are passed as per-field arrays. LMAPEZ-C1: array lengths are checked at run time. LMAPBF-G1 (R-6e-9 blocks `len(vec_get::<String>(..))`): both ports use the `text_length` helper. LMAPE-G6: appends use the same UTF-8 boundary check. Copied functions are unchanged; the new builders prove the length relation around each append. |
 
@@ -59,9 +59,10 @@ asserts the count of every known-difference substitution. Whole-document expecta
 
 ## Results
 
-PC Linux, `run.py --random 100 --seed 2026 --rounds 7 --lair-copy DIR`. rs/rust and rs/llvm, hand and Pruv: 1,819
-cases each, 0 unexplained differences (337 answers differ from raw Lair output through a known difference). Hand and
-Pruv have the same 162 function names in the same order.
+PC Linux, `run.py --random 100 --seed 2026 --rounds 7 --lair-copy DIR`, Lair `dc75b4738`. rs/rust and rs/llvm, hand and
+Pruv: 2,585 cases each, 0 unexplained differences (339 answers differ from raw Lair output through a known
+difference). Hand and Pruv have the same 162 function names in the same order. The cases include fixed inputs for
+suggestion chips separated by blank lines, and control characters, empty lists and all-false / all-true flags.
 
 | Mutant | Result |
 | --- | --- |
@@ -70,14 +71,17 @@ Pruv have the same 162 function names in the same order.
 | Drop the ellipsis of the command preview | 6 cases |
 | List changed paths in the result section too | 122 cases |
 | Change the separator between file name and date | 160 cases |
+| Allow a fourth chip line before a blank line ends the block | 29 cases |
+| Skip the bullet test on the line after a blank gap | 36 cases |
 
-Smoke only, PC Linux, 7 rounds, Pruv / hand Rust (owed to REMEAS-n; no cell reaches 1.5x):
+Smoke only, PC Linux, 7 rounds, Pruv / hand Rust (owed to REMEAS-n; no cell reaches 1.5x). "Before" is the LMAP-HN smoke
+at Lair `9f9b2ef1`, on an older compiler.
 
-| Cell | rs/rust | rs/llvm |
-| --- | ---: | ---: |
-| `join_document` L, 4 MiB | 0.889x | 1.075x |
-| `block_text` M, 100,000 calls | 1.043x | 0.865x |
-| `export_name` S | 1.011x | 0.995x |
+| Cell | rs/rust before | rs/rust now | rs/llvm before | rs/llvm now |
+| --- | ---: | ---: | ---: | ---: |
+| `join_document` L, 4 MiB | 0.889x | 0.680x | 1.075x | 0.735x |
+| `block_text` M, 100,000 calls | 1.043x | 0.848x | 0.865x | 0.740x |
+| `export_name` S | 1.011x | 1.022x | 0.995x | 0.877x |
 
 ## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-10 below
 

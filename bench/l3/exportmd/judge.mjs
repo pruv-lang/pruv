@@ -8,21 +8,21 @@ const sources = {
   "src/backend/session-export.ts": "2ae9505329ade757874b213572f2aafca049567a72b91b52a56a92741474f332",
   "src/backend/export-text.ts": "ae1258e6fb9dc2b68f161a14af1aa5a87cc7843649c8273e6352e3cbdf0bf44e",
   "src/backend/engine-names.ts": "9b05b530ed9ea90cdebdae1ad0e8005d40e2fd6af46dcfd164b608d1213c34ce",
-  "src/shared/i18n/core.ts": "4a3ca7186aa24736b9b23e7d59488e3da4d24d86f5a9c13962cc0dc87690afe4",
+  "src/shared/i18n/core.ts": "10d0125d7a524e699201402cdbf9dac6cf88924d3a93ce4b1c57fa4d5237cda3",
   "src/shared/i18n/common.ts": "611a3ef220eccdb64218fe1821313c64a7359775ba5857b6e512ee3db083a73b",
-  "src/shared/i18n/result.ts": "fb70adf64772ac68597b4ad549a86431823c5ade880c00c2b6b3d22486678dd6",
+  "src/shared/i18n/result.ts": "b395c883b816412df067e9792e15d38dba3318f57562088bea42308b958f38bd",
   "src/shared/i18n/web.ts": "602618f8c39c35155cc6d3bcb9e14ef906b479e6ca78413236048c6e78e6a1ab",
   "src/shared/i18n/async-question.ts": "5dbd0adadba0eb5a36aa8d76d61446fdbe1c63851dff2488ae2d3ca72200a29c",
   "src/shared/async-reply.ts": "1ca554e73becf7117cae71a750a8d42d1f9ac6e8bdf33b8d53718d4c1dc6c2b4",
-  "src/logic/reply-blocks.ts": "92e76c5143d882542228acab6473492ff15080fbc16db342b73b27897281b217",
+  "src/logic/reply-blocks.ts": "d28ac19ade26d5a4f2cb2454c150d2ef265fa305f040c8d1824a25524ae5dc77",
   "src/shared/reply-blocks.ts": "f5c4a973e301a50d12503c1570f0fbfb150c1b49bc54c35e96a7b9d94cd40b01",
   "src/shared/common-memory.ts": "873d49f9070b7b0327fc10b359d2cfe6940eb00491e3c5c06378ac5c10f0bffc",
-  "src/shared/contracts.ts": "096b1b8c5b1ceef46eb0b7fbe9b944801bdd2d32e869163c454a631bedbc87ea",
-  "src/shared/engine-text.ts": "2a0023f6f42a1553cdc680284b8dea81c8ee9f5a19b8cea2f167e76ef26eed54",
+  "src/shared/contracts.ts": "4c9c9c3cd892c12c7b77620f2b66a10db9092d950a67a04c46fc05b06f1f7a24",
+  "src/shared/engine-text.ts": "f65b6753f350b16009f4f13b6f6ea7528dcc5616b2f00f0b38b5580eb53e9e0b",
   "src/logic/engines.ts": "eec7df27aab12ab5474e7b9bb59a9c90edd4c17202990ac1fac29273139af0d0"
 };
 
-// Lair 9f9b2ef1, src/backend/session-export.ts. Preserve source line numbers.
+// Lair dc75b4738, src/backend/session-export.ts. Preserve source line numbers.
 const pinned = [
   "// 대화 내보내기(docs/notes/export-restore-2026-09-24.md \"정한 것 — 대화 내보내기\"). 한 대화의 모든 요청을 읽을 수 있는 Markdown 한 파일로 만든다.",
   "// 파일 내용·진행 기록·위임 결과 전문·인계 글·압축 요약은 담지 않고 머리에 그렇게 적는다(4번).",
@@ -223,10 +223,10 @@ const resultText = dict('result');
 const webText = dict('web');
 const { asyncReplyDisplay } = load(source['src/shared/async-reply.ts'],
   { ...core, asyncText: dict('async-question') }, ['asyncReplyDisplay']);
-const contracts = load(lines('src/shared/contracts.ts', 472, 482), {},
+const contracts = load(lines('src/shared/contracts.ts', 466, 476), {},
   ['ENGINE_IDS', 'ENGINE_LABELS', 'RETIRED_ENGINE_IDS', 'RETIRED_ENGINE_LABELS', 'LAIR_ORIGIN']);
 const { isRetiredEngine } = load(lines('src/logic/engines.ts', 4, 6), contracts, ['isRetiredEngine']);
-const { names } = load('const names = {\n' + lines('src/shared/engine-text.ts', 1325, 1326) + '\n};',
+const { names } = load('const names = {\n' + lines('src/shared/engine-text.ts', 1368, 1369) + '\n};',
   { MODE_NAMES_KO: {}, MODE_NAMES_EN: {} }, ['names']);
 const { originLabel } = load(lines('src/backend/engine-names.ts', 37, 40), {
   ...contracts, isRetiredEngine, ENGINE_TEXT: { names }, engineText: (table, language) => table[language],
@@ -259,7 +259,7 @@ function replies(spec) {
     // These are the same edits as the copied replyblocks port.
     code = edit(code, '[^\\\\w\\\\s<`]', '[^\\\\w\\\\t\\\\n\\\\v\\\\f\\\\r <`]', 1);
     code = edit(code, '\\\\s', A.replaceAll('\\', '\\\\'), 9);
-    code = edit(code, /(?<!\\)\\s/g, A, 17);
+    code = edit(code, /(?<!\\)\\s/g, A, 21);
     code = edit(code, '.trim()', trim, 9);
     code = edit(code, '.trimEnd()', trimEnd, 3);
     code = edit(code, 'content.slice(0, 200)', safeCut('content', '200'), 1);

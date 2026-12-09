@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand" / "exportmd.rs"
 LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "9f9b2ef1"
+COMMIT = "dc75b4738"
 STATES = ("running", "waiting-approval", "stopping", "completed", "failed", "interrupted", "unknown")
 APPROVALS = ("pending", "accepted", "declined", "expired")
 DELEGATIONS = ("running", "completed", "failed", "timeout", "stopped", "interrupted", "unknown")
@@ -29,7 +29,72 @@ MUTANTS = (
     ("include-changed-results", "if !mentioned(vec_get::<String>(result_paths, i_result_paths), change_paths) {",
      "if true {"),
     ("wrong-filename-separator", 'out = push_export_text(move out, "-");', 'out = push_export_text(move out, "_");'),
+    ("chip-count-bound", "if !bulleted || count >= 3 {", "if !bulleted || count >= 4 {"),
+    ("chip-gap-without-bullet-test", "if gap && chip_bullet_end(t, lo, hi) == lo {", "if false {"),
 )
+
+
+def chip_gap_texts():
+    head = '<<<LAIR_NEXT>>>'
+    bodies = []
+    for marker in ('- c%d', '%d. c', '* c%d', '• c%d'):
+        for chips in range(1, 6):
+            for blanks in range(1, 4):
+                bodies.append(('\n' * (blanks + 1)).join(marker % i for i in range(chips)))
+    bodies += [
+        '- a\n\nb', '- a\n\n- b\n\nc\n- d', '- a\n\n<br>\n- b', '- a\n\n- b\n<br>\n- c', '<br>- a\n\n- b', '<br>\n\n- a\n\n- b',
+        'a\n\n- b', '- a\nb\n\n- c', 'a\n- b\n\n- c', '- a\n\n- a\n\n- a\n\n- b', '- a\n- a\n- a\n\n- b', '- a\n\n- a\n\n- b\n\n- c',
+        '- a\n- b\n- c\n\n- d', '- a\n- b\n\n- c\n- d', '- a\n\n- `x`', '- a\n\n- ' + 'x' * 61, '- a\n\n-', '- a\n\n1.', '- a\n\n1.x',
+        '-', '1.', '1.x', '1) x', '1) x\n\n2) y', '1.x\n\n- y', '-x\n\n-y', '• x\n\n◦ y', '◦ y\n\n• x\n\n· z\n\n▪ w',
+        '-\u3000x\n\n-\u3000y', '1.\u3000x\n\n2.\u3000y', '- x\n\n\u3000- y', '- a\r\n\r\n- b\r\n\r\n- c\r\n', '- a\n  \t\n- b',
+        '- a\n\n\n\nbody', '- a\n\n- b\n\n', '- "a"\n\n"b"', '"- a"\n\n- b', '',
+    ]
+    for code in range(32):
+        c = chr(code)
+        bodies += [c, '- a' + c + 'b\n\n- c', '- a\n\n' + c + '\n- b', '- a\n\n-' + c + 'b', c + '- a\n\n- b']
+    return ['body\n' + head + '\n' + b for b in bodies] + ['', head, 'body\n' + head]
+
+
+def control_fixtures():
+    """fixed inputs that the random generator rarely makes (GAPS LMAPWXWY-T1)"""
+    chars = [chr(code) for code in range(32)] + ['"', "\\", "\u2028", "\u2029"]
+    base = {"title": "t", "projectPath": "p", "createdAt": WHEN, "updatedAt": WHEN, "turns": []}
+    plain = {"id": "t0", "status": "completed", "createdAt": WHEN, "prompt": "q", "reply": "r"}
+    for c in chars:
+        text = "a" + c + "b"
+        language = "en" if ord(c) % 2 else "ko"
+        task = {"turnId": "t0", "engine": "codex", "model": text, "mode": "research", "status": "completed",
+                "task": text}
+        for turn in ({**plain, "prompt": text}, {**plain, "reply": text}):
+            yield "turn", {**base, "turns": [turn]}, language, 0
+        yield "turn", {**base, "turns": [plain], "delegations": [task]}, language, 0
+        yield "head", {**base, "title": text}, language
+        yield "head", {**base, "projectPath": text}, language
+        yield "memories", [text], language
+    for language in ("ko", "en"):
+        empty = {**plain, "attachments": [], "steers": [], "approvals": [], "changes": [], "resultFiles": []}
+        for flag in (False, True):
+            current = {
+                **plain,
+                "attachments": [{"name": "n", "path": "p", "mode": "copy" if flag else "link"}] * 2,
+                "approvals": [{"kind": "question", "status": "accepted", "questions": [{"question": "q"}],
+                               "answers": {"q": "y"} if flag else {}}] * 2,
+                "resultFiles": [{"path": "p", "source": "changed" if flag else "generated"}] * 2,
+            }
+            compaction = {"afterTurnId": "t0", "createdAt": WHEN, "trigger": "auto" if flag else "manual",
+                          "status": "completed"}
+            yield "turn", {**base, "turns": [current], "compactions": [compaction] * 2}, language, 0
+            yield "head", {**base, "noFolder": flag}, language
+            yield "turn", {**base, "turns": [empty], "delegations": [], "compactions": []}, language, 0
+        yield "head", base, language
+        yield "memories", [], language
+        yield "document", base, language, []
+        for reply in ("", "<<<LAIR_NEXT>>>"):
+            yield "turn", {**base, "turns": [{**plain, "reply": reply}]}, language, 0
+    yield "results", [], []
+    for reply in ("", "<<<LAIR_NEXT>>>"):
+        for status in (0, 3):
+            yield "reply", reply, status
 
 
 def fixtures(seed, trials):
@@ -117,6 +182,14 @@ def fixtures(seed, trials):
                                   "changesDropped": 10, "handoff": {"from": [], "chars": 0}}],
             }
             yield "turn", current, language, 0
+
+    gaps = chip_gap_texts()
+    for text in gaps:
+        for status in (STATES.index("completed"), STATES.index("running")):
+            yield "reply", text, status
+    chip_turn = {**turn("completed", "", 0), "reply": "body\n<<<LAIR_NEXT>>>\n- a\n\n- b\n\nrest"}
+    yield "turn", {**bare, "turns": [chip_turn]}, "ko", 0
+    yield from control_fixtures()
 
     rng = random.Random(seed)
     alphabet = ["\n", "\r", "\t", " ", "한", "😺", "x", "`", "~", "/", ".", "\u00a0", "\u2028"]
