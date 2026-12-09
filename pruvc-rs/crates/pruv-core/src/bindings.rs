@@ -1446,7 +1446,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         for (name,e) in &enums {
             let repr = if e.variants.iter().all(|v| v.fields.is_empty()) { "i64" } else { "C, i64" };
-            if repr == "i64" { o.push("#[derive(Debug)]".into()); }
+            // LLVMSLOW-C5: a fieldless mirror enum derives what the hand enum derives
+            if repr == "i64" { o.push("#[derive(Clone, Copy, Debug, PartialEq, Eq)]".into()); }
             o.push(format!("#[repr({repr})]\npub enum {name} {{"));
             for v in &e.variants {
                 let types: Vec<_> = v.fields.iter().map(|f| abi_rust_field(&tt, &f.ty)).collect();
