@@ -1,0 +1,79 @@
+// Pruv port of Lair src/logic/resource-percents.ts (edf5b7659), same fns as hand/respct.rs.
+// Shape spots (GAPS LMAPVS-*): `Summary` has no `gpus` field; the GPU list is its own param (f64 + Vec in one entry
+// param record is type/entry_signature, LMAPPLAN111-G2). `Option<f64>` is codegen/unsupported_type on rs/llvm
+// (LMAPPLAN103-G1, GAPFIX-15 follow-up), so the @LLVM_LEFT block is left out of the rs/llvm build.
+
+pub fn clamp_percent(v: f64) -> f64
+  ensures result >= 0.0 && result <= 100.0
+{
+  if v >= 100.0 { return 100.0; }
+  if v > 0.0 { return v; }
+  return 0.0;
+}
+
+pub fn used_percent(used: f64, total: f64) -> f64
+  ensures result >= 0.0 && result <= 100.0
+{
+  if total > 0.0 { return clamp_percent(used / total * 100.0); }
+  return 0.0;
+}
+
+// @LLVM_LEFT_BEGIN Option<f64> (LMAPPLAN103-G1)
+pub struct Gpu { busy: Option<f64> }
+pub struct Summary { cpu: Option<f64>, memory_used: f64, memory_total: f64, gpu_known: bool, disk_free: Option<f64>, disk_total: Option<f64> }
+pub struct Percents { cpu: Option<i64>, memory: i64, gpu: Option<i64>, disk: Option<i64> }
+
+fn memory_percent(s: Summary) -> f64
+  ensures result >= 0.0 && result <= 100.0
+{
+  return used_percent(s.memory_used, s.memory_total);
+}
+
+pub fn disk_used_percent(free: Option<f64>, total: Option<f64>) -> Option<f64>
+  ensures !is_some(result) || (some_val(result) >= 0.0 && some_val(result) <= 100.0)
+{
+  match free {
+    Some(f) => {
+      match total {
+        Some(t) => {
+          if !(t <= 0.0) { return Some(used_percent(t - f, t)); }
+          return None::<f64>;
+        }
+        None => { return None::<f64>; }
+      }
+    }
+    None => { return None::<f64>; }
+  }
+}
+
+// JS Math.round is the f64_round builtin (R-6z1-14); -0 casts to 0.
+fn cell(x: f64) -> i64
+  requires x >= -4503599627370496.0 && x <= 4503599627370496.0
+{
+  return i64(f64_round(x));
+}
+
+pub fn resource_percents(s: Summary, gpus: Vec<Gpu>) -> Percents
+  requires !is_some(s.cpu) || (some_val(s.cpu) >= -4503599627370496.0 && some_val(s.cpu) <= 4503599627370496.0)
+  requires len(gpus) == 0 || !is_some(gpus[0].busy) || (some_val(gpus[0].busy) >= -4503599627370496.0 && some_val(gpus[0].busy) <= 4503599627370496.0)
+{
+  let mut gpu: Option<i64> = None::<i64>;
+  if s.gpu_known && len(gpus) > 0 {
+    match vec_get::<Gpu>(gpus, 0).busy {
+      Some(b) => { gpu = Some(cell(b)); }
+      None => {}
+    }
+  }
+  let mut disk: Option<i64> = None::<i64>;
+  match disk_used_percent(s.disk_free, s.disk_total) {
+    Some(d) => { disk = Some(cell(d)); }
+    None => {}
+  }
+  let mut cpu: Option<i64> = None::<i64>;
+  match s.cpu {
+    Some(c) => { cpu = Some(cell(c)); }
+    None => {}
+  }
+  return Percents { cpu: cpu, memory: cell(memory_percent(s)), gpu: gpu, disk: disk };
+}
+// @LLVM_LEFT_END
