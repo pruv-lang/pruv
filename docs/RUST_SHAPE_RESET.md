@@ -810,3 +810,4 @@ e131 gate: GAPFIX-14b part 1
 - e166 (2026-12-10): LMAP-XB (6f57d1fc).
 - e167 (2026-12-10): GAPFIX-23 (428965ef), spec fix fbaf8df2.
 - e168 (2026-12-10): LMAP-WZ/XA (1db06d0d/5a7b5e47), LMAP-XC (18b0f3da).
+- e169 (2026-12-10): LMAP-XD/XE (9de5ee58/ef7db124), GAPFIX-24 (981308e3), winci p12g_vec.expected refresh (22d96779).
