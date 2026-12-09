@@ -1,0 +1,691 @@
+// LMAP-XI: Lair dc75b4738 src/shared/async-reply.ts 41-96 (parseAsyncReply, answerLines, asyncReplyDisplay) with the
+// message asyncQuestion.answerLine, ported from hand/asyncdisp.rs with the same functions in the same order. The reply
+// JSON is read with pkgs/json (the hand's Vec<Node>). Copied unchanged from bench/l3/jsonredact/root.pruv (LMAP-VX):
+// the tape walk and the JSON.parse string decoder. README.md has the structure notes and the KDs.
+mod json;
+mod lex;
+mod parse;
+
+const SAFE_MAX: i64 = 9007199254740991;
+const EXPONENT_CAP: i64 = 1000000000;
+const MAX_OUT: i64 = 1099511627776;
+
+pub enum Lang { Ko, En }
+
+pub struct Row { question: String, answer: String, item_id: Option<String>, index: Option<usize> }
+
+// ---------------------------------------------------------------- jsonredact copy: tape walk and string decoder
+
+fn quoted_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1))
+  ensures result ==> (is_char_boundary(text, e - 1) && is_char_boundary(text, e))
+{
+  return s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1) && is_char_boundary(text, e - 1)
+    && is_char_boundary(text, e);
+}
+
+// The tape span s..e of any token is on char boundaries of `text` (Pruv only, as quoted_ok).
+fn token_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (is_char_boundary(text, s) && is_char_boundary(text, e))
+{
+  return is_char_boundary(text, s) && is_char_boundary(text, e);
+}
+
+// pkgs/access members_end / member_at / member_next, kept here as in jsonkeep (LMAP-VP): pkgs/access pulls pkgs/jstr.
+fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && member_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn member_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> (doc.tape[6 * j] == 7 && doc.tape[6 * j + 4] == id);
+}
+fn member_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+  ensures j < result && result <= stop && member_at(doc, id, result, stop)
+  ensures j + 1 < len(doc.tape) / 6 && doc.tape[6 * j] == 7 && doc.tape[6 * (j + 1) + 4] == id && doc.tape[6 * (j + 1)] != 7
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * (j + 1) + 3];
+}
+
+// The array walk of the same tape facts: element `j` of array `id` is a child of `id`, the next one starts after its
+// subtree (hand: `Node::next`).
+fn elements_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 5
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && child_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn child_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> doc.tape[6 * j + 4] == id;
+}
+fn element_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+  ensures j < result && result <= stop && child_at(doc, id, result, stop)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * j + 3];
+}
+
+// The token body holds an escape, so it must be decoded before a text test.
+fn has_escape(body: str) -> bool
+{
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= k && k <= len(body)
+    decreases len(body) - k
+  {
+    if body[k] == 92 { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// The value of one hex digit byte, -1 when it is none (hand: `char::to_digit(16)`).
+fn hex_value(c: i64) -> i64
+  ensures -1 <= result && result <= 15
+{
+  if c >= 48 && c <= 57 { return c - 48; }
+  if c >= 97 && c <= 102 { return c - 87; }
+  if c >= 65 && c <= 70 { return c - 55; }
+  return -1;
+}
+
+// The value of the four hex digits at b[at..at + 4], -1 when there are none (hand: `Option<u32>`).
+fn hex4(b: str, at: i64) -> i64
+  requires 0 <= at && at <= len(b)
+  ensures -1 <= result && result <= 65535
+{
+  if at + 4 > len(b) { return -1; }
+  let d0: i64 = hex_value(b[at]);
+  let d1: i64 = hex_value(b[at + 1]);
+  let d2: i64 = hex_value(b[at + 2]);
+  let d3: i64 = hex_value(b[at + 3]);
+  if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 { return -1; }
+  return d0 * 4096 + d1 * 256 + d2 * 16 + d3;
+}
+
+// JSON.parse of a string token body with an escape: runs copied whole, escapes decoded; a surrogate pair is joined,
+// a lone surrogate (outside the domain, README KD-4) becomes U+FFFD. The decoded text is never longer than the body.
+fn decode(body: str) -> String ! alloc
+  requires len(body) <= 16777216
+  ensures len(result) <= len(body)
+{
+  let mut out: String = string_with_capacity(len(body));
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= run && run <= k && k <= len(body) && len(out) <= run
+    decreases len(body) - k
+  {
+    if body[k] != 92 {
+      k = k + 1;
+      continue;
+    }
+    if is_char_boundary(body, run) && is_char_boundary(body, k) {
+      out = string_push_str(move out, subview(body, run, k));
+    }
+    if k + 1 >= len(body) { return move out; }
+    let e: i64 = body[k + 1];
+    if e == 117 {
+      let hi: i64 = hex4(body, k + 2);
+      if hi < 0 { return move out; }
+      k = k + 6;
+      let mut cp: i64 = hi;
+      if hi >= 55296 && hi < 56320 && k + 1 < len(body) && body[k] == 92 && body[k + 1] == 117 {
+        let lo: i64 = hex4(body, k + 2);
+        if lo >= 56320 && lo < 57344 {
+          cp = 65536 + (hi - 55296) * 1024 + (lo - 56320);
+          k = k + 6;
+        }
+      }
+      if cp >= 55296 && cp < 57344 { cp = 65533; }
+      out = string_push_char(move out, cp);
+    } else {
+      let mut c: i64 = e;
+      if e == 98 { c = 8; }
+      else if e == 102 { c = 12; }
+      else if e == 110 { c = 10; }
+      else if e == 114 { c = 13; }
+      else if e == 116 { c = 9; }
+      out = string_push_char(move out, c);
+      k = k + 2;
+    }
+    run = k;
+  }
+  if is_char_boundary(body, run) {
+    out = string_push_str(move out, subview(body, run, len(body)));
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- async-reply.ts
+
+fn open() -> str
+  ensures len(result) == 34 && result[0] == 60 && result[33] == 62
+{
+  return "<send_user_message_question_reply>";
+}
+
+fn close() -> str
+  ensures len(result) == 35 && result[0] == 60 && result[1] == 47 && result[34] == 62
+{
+  return "</send_user_message_question_reply>";
+}
+
+fn item_kind() -> str
+  ensures len(result) == 24
+{
+  return "request_user_input_async";
+}
+
+// Bytes of the JS white space character that starts at t[k] and ends at or before `end`, 0 when none does.
+fn space_len(t: str, k: i64, end: i64) -> i64
+  requires 0 <= k && k < end && end <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= end
+  ensures (t[k] == 32 || (9 <= t[k] && t[k] <= 13)) ==> result == 1
+  ensures result == 1 ==> (t[k] == 32 || (9 <= t[k] && t[k] <= 13))
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c < 194 { return 0; }
+  if c == 194 {
+    if k + 1 < end && t[k + 1] == 160 { return 2; }
+    return 0;
+  }
+  if k + 2 >= end { return 0; }
+  let d: i64 = t[k + 1];
+  let e: i64 = t[k + 2];
+  if c == 225 && d == 154 && e == 128 { return 3; }
+  if c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) { return 3; }
+  if c == 226 && d == 129 && e == 159 { return 3; }
+  if c == 227 && d == 128 && e == 128 { return 3; }
+  if c == 239 && d == 187 && e == 191 { return 3; }
+  return 0;
+}
+
+// trimStart(). The boundary test is Pruv only.
+fn trim_start(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+  ensures (len(t) > 0 && t[0] == 60) ==> len(result) == len(t)
+{
+  let mut k: i64 = 0;
+  while k < len(t)
+    invariant 0 <= k && k <= len(t)
+    invariant (len(t) > 0 && t[0] == 60) ==> k == 0
+    decreases len(t) - k
+  {
+    let n: i64 = space_len(t, k, len(t));
+    if n == 0 { break; }
+    k = k + n;
+  }
+  if k > 0 && is_char_boundary(t, k) { return subview(t, k, len(t)); }
+  return t;
+}
+
+// trimEnd(). The boundary test is Pruv only.
+fn trim_end(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let mut end: i64 = len(t);
+  while end > 0
+    invariant 0 <= end && end <= len(t)
+    decreases end
+  {
+    if space_len(t, end - 1, end) == 1 { end = end - 1; }
+    else if end >= 2 && space_len(t, end - 2, end) == 2 { end = end - 2; }
+    else if end >= 3 && space_len(t, end - 3, end) == 3 { end = end - 3; }
+    else { break; }
+  }
+  if end < len(t) && is_char_boundary(t, end) { return subview(t, 0, end); }
+  return t;
+}
+
+// `tag` stands at byte `at` of `t`.
+fn has_at(t: str, at: i64, tag: str) -> bool
+  requires 0 <= at && at <= len(t)
+  ensures result ==> (at + len(tag) <= len(t))
+  ensures (result && len(tag) > 0) ==> t[at] == tag[0]
+{
+  if len(t) - at < len(tag) { return false; }
+  if !eq_range(t, at, tag, 0, len(tag)) { return false; }
+  assert(len(tag) > 0 ==> t[at + 0] == tag[0]);
+  return true;
+}
+
+fn starts_open(t: str) -> bool
+  ensures result ==> (len(t) >= 34 && t[0] == 60)
+{
+  let o: str = open();
+  return has_at(t, 0, o);
+}
+
+// The value of string token `id` (hand: `text_value(tape[id].raw)`).
+fn text_value(text: str, doc: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires len(text) <= 16777216 && 0 <= id && id < len(doc.tape) / 6 && len(doc.tape) % 6 == 0 && len(doc.source) == len(text)
+  ensures len(result) <= len(text)
+{
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  reveal crate::json::doc_members;
+  if 0 <= s && s <= e && e <= len(text) {
+    if quoted_ok(text, s, e) {
+      let b: ref str = subview(text, s + 1, e - 1);
+      if has_escape(b) { return decode(b); }
+      return string_from(b);
+    }
+  }
+  return string_from("");
+}
+
+pub enum Field { Answer, Question, ItemId, Other }
+
+fn field_of(name: str) -> Field
+{
+  if string_eq(name, "answer") { return Field::Answer; }
+  if string_eq(name, "question") { return Field::Question; }
+  if string_eq(name, "questionItemId") { return Field::ItemId; }
+  return Field::Other;
+}
+
+fn key_field(text: str, doc: crate::json::JsonDocument, id: i64) -> Field ! alloc
+  requires len(text) <= 16777216 && 0 <= id && id < len(doc.tape) / 6 && len(doc.tape) % 6 == 0
+{
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  if 0 <= s && s <= e && e <= len(text) {
+    if quoted_ok(text, s, e) {
+      let b: ref str = subview(text, s + 1, e - 1);
+      if has_escape(b) {
+        let d: String = decode(b);
+        return field_of(d);
+      }
+      return field_of(b);
+    }
+  }
+  return Field::Other;
+}
+
+fn is_item_kind(text: str, doc: crate::json::JsonDocument, id: i64) -> bool ! alloc
+  requires len(text) <= 16777216 && 0 <= id && id < len(doc.tape) / 6 && len(doc.tape) % 6 == 0
+{
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  let kind: str = item_kind();
+  if 0 <= s && s <= e && e <= len(text) {
+    if quoted_ok(text, s, e) {
+      let b: ref str = subview(text, s + 1, e - 1);
+      if has_escape(b) {
+        let d: String = decode(b);
+        return string_eq(d, kind);
+      }
+      return string_eq(b, kind);
+    }
+  }
+  return false;
+}
+
+fn is_digit_at(b: str, k: i64) -> bool
+  requires 0 <= k
+  ensures result ==> (k < len(b) && 48 <= b[k] && b[k] <= 57)
+{
+  return k < len(b) && b[k] >= 48 && b[k] <= 57;
+}
+
+fn digits_end(b: str, from: i64) -> i64
+  requires 0 <= from && from <= len(b)
+  ensures from <= result && result <= len(b)
+  ensures forall q in from..result: (48 <= b[q] && b[q] <= 57)
+{
+  let mut k: i64 = from;
+  while is_digit_at(b, k)
+    invariant from <= k && k <= len(b)
+    invariant forall q in from..k: (48 <= b[q] && b[q] <= 57)
+    decreases len(b) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// The exponent digits from b[from..], capped.
+fn exponent(b: str, from: i64) -> i64
+  requires 0 <= from && from <= len(b)
+  ensures 0 <= result && result <= 10000000009
+{
+  let mut k: i64 = from;
+  let mut v: i64 = 0;
+  while is_digit_at(b, k)
+    invariant from <= k && k <= len(b) && 0 <= v && v <= 10000000009
+    decreases len(b) - k
+  {
+    if v < EXPONENT_CAP { v = v * 10 + (b[k] - 48); }
+    k = k + 1;
+  }
+  return v;
+}
+
+// Number.isInteger(n) && n >= 0 read exactly from a JSON number token, up to 2^53 - 1.
+fn safe_integer(token: str) -> Option<usize>
+  requires len(token) <= 16777216
+{
+  let negative: bool = len(token) > 0 && token[0] == 45;
+  let mut start: i64 = 0;
+  if negative { start = 1; }
+  let int_end: i64 = digits_end(token, start);
+  let int_len: i64 = int_end - start;
+  let mut frac: i64 = int_end;
+  let mut k: i64 = int_end;
+  if k < len(token) && token[k] == 46 {
+    frac = k + 1;
+    k = digits_end(token, frac);
+  }
+  let frac_len: i64 = k - frac;
+  let mut exp: i64 = 0;
+  if k < len(token) && (token[k] == 101 || token[k] == 69) {
+    k = k + 1;
+    let down: bool = k < len(token) && token[k] == 45;
+    if k < len(token) && (token[k] == 45 || token[k] == 43) { k = k + 1; }
+    exp = exponent(token, k);
+    if down { exp = -exp; }
+  }
+  // `point` digits of the int + fraction run stand before the decimal point.
+  let point: i64 = int_len + exp;
+  let digits: i64 = int_len + frac_len;
+  let mut v: i64 = 0;
+  let mut i: i64 = 0;
+  while i < digits
+    invariant 0 <= i && i <= digits && 0 <= v && v <= SAFE_MAX
+    decreases digits - i
+  {
+    let mut at: i64 = frac + (i - int_len);
+    if i < int_len { at = start + i; }
+    let d: i64 = token[at] - 48;
+    // Pruv only: the two digit runs hold digits.
+    if d < 0 || d > 9 { return None; }
+    if i < point {
+      v = v * 10 + d;
+      if v > SAFE_MAX { return None; }
+    } else if d != 0 {
+      return None;
+    }
+    i = i + 1;
+  }
+  if v == 0 { return Some(usize(0)); }
+  if negative { return None; }
+  let mut p: i64 = digits;
+  while p < point
+    invariant digits <= p && 0 < v && v <= SAFE_MAX
+    decreases point - p
+  {
+    v = v * 10;
+    if v > SAFE_MAX { return None; }
+    p = p + 1;
+  }
+  return Some(usize(v));
+}
+
+// Sets item_id / index when id_text is the JSON [ITEM_KIND, string, integer >= 0].
+fn set_item_ref(inout row: Row, id_text: str) -> () ! alloc
+{
+  if len(id_text) > 16777216 { return; }
+  match crate::parse::parse_json(str_bytes(id_text)) {
+    crate::json::JsonParse::Failed(error) => { return; }
+    crate::json::JsonParse::Parsed(doc) => {
+      if doc.tape[0] != 5 { return; }
+      let stop: i64 = elements_end(doc, 0);
+      if stop <= 1 { return; }
+      let second: i64 = element_next(doc, 0, 1, stop);
+      if second >= stop { return; }
+      let third: i64 = element_next(doc, 0, second, stop);
+      if third >= stop { return; }
+      if element_next(doc, 0, third, stop) != stop { return; }
+      if doc.tape[6] != 4 || doc.tape[6 * second] != 4 || doc.tape[6 * third] != 3 { return; }
+      if !is_item_kind(id_text, doc, 1) { return; }
+      let s: i64 = doc.tape[6 * third + 1];
+      let e: i64 = doc.tape[6 * third + 2];
+      if !(0 <= s && s <= e && e <= len(id_text) && token_ok(id_text, s, e)) { return; }
+      match safe_integer(subview(id_text, s, e)) {
+        None => { return; }
+        Some(index) => {
+          row.item_id = Some(text_value(id_text, doc, second));
+          row.index = Some(index);
+        }
+      }
+    }
+  }
+}
+
+// One list element: an object with string answer / question and an absent or string questionItemId.
+fn row_of(text: str, doc: crate::json::JsonDocument, at: i64) -> Option<Row> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
+  requires 0 <= at && at < len(doc.tape) / 6
+{
+  if doc.tape[6 * at] != 6 { return None; }
+  let stop: i64 = members_end(doc, at);
+  let mut answer: Option<i64> = None;
+  let mut question: Option<i64> = None;
+  let mut item: Option<i64> = None;
+  let mut j: i64 = at + 1;
+  while j < stop
+    invariant 0 <= at && at < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * at + 3] && doc.tape[6 * at] == 6 && member_at(doc, at, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = member_next(doc, at, j, stop);
+    // the last duplicate wins
+    match key_field(text, doc, j) {
+      Field::Answer => { answer = Some(j + 1); }
+      Field::Question => { question = Some(j + 1); }
+      Field::ItemId => { item = Some(j + 1); }
+      Field::Other => {}
+    }
+    j = next;
+  }
+  let mut a: i64 = 0;
+  match answer { Some(x) => { a = x; } None => { return None; } }
+  let mut q: i64 = 0;
+  match question { Some(x) => { q = x; } None => { return None; } }
+  // Pruv only: the member values are tape records.
+  if a < 0 || a >= len(doc.tape) / 6 || q < 0 || q >= len(doc.tape) / 6 { return None; }
+  if doc.tape[6 * a] != 4 || doc.tape[6 * q] != 4 { return None; }
+  match item {
+    Some(i) => {
+      if i < 0 || i >= len(doc.tape) / 6 { return None; }
+      if doc.tape[6 * i] != 4 { return None; }
+    }
+    None => {}
+  }
+  let mut row: Row = Row { question: text_value(text, doc, q), answer: text_value(text, doc, a), item_id: None, index: None };
+  match item {
+    Some(i) => {
+      if 0 <= i && i < len(doc.tape) / 6 {
+        let id_text: String = text_value(text, doc, i);
+        set_item_ref(inout row, id_text);
+      }
+    }
+    None => {}
+  }
+  return Some(move row);
+}
+
+// The rows of a text that is one complete reply block.
+pub fn parse_async_reply(text: str) -> Option<Vec<Row>> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) >= 1
+  ensures len(text) == 0 ==> !is_some(result)
+{
+  if !starts_open(text) && (len(text) == 0 || text[0] > 32) { return None; }
+  let lead: ref str = trim_start(text);
+  if !starts_open(lead) { return None; }
+  let block: ref str = trim_end(lead);
+  let open_tag: str = open();
+  let close_tag: str = close();
+  let o: i64 = len(open_tag);
+  let c: i64 = len(close_tag);
+  if len(block) < o + c || !has_at(block, len(block) - c, close_tag) { return None; }
+  // Pruv only: both cuts sit next to an ASCII byte of the tags.
+  if !is_char_boundary(block, o) || !is_char_boundary(block, len(block) - c) { return None; }
+  let inner: ref str = subview(block, o, len(block) - c);
+  let tail: ref str = trim_start(inner);
+  let json: ref str = trim_end(tail);
+  if len(json) > 16777216 { return None; }
+  match crate::parse::parse_json(str_bytes(json)) {
+    crate::json::JsonParse::Failed(error) => { return None; }
+    crate::json::JsonParse::Parsed(doc) => {
+      let mut rows: Vec<Row> = vec_new::<Row>();
+      if doc.tape[0] == 5 {
+        let stop: i64 = elements_end(doc, 0);
+        let mut j: i64 = 1;
+        while j < stop
+          invariant 0 < j && j <= stop && stop <= len(doc.tape) / 6
+          invariant stop == doc.tape[3] && doc.tape[0] == 5 && child_at(doc, 0, j, stop)
+          invariant 0 <= len(rows) && len(rows) < j
+          decreases stop - j
+        {
+          // An owned local: its match moves the row out (a match on the call result copies it).
+          let found: Option<Row> = row_of(json, doc, j);
+          match found {
+            None => { return None; }
+            Some(row) => { rows = vec_push::<Row>(move rows, move row); }
+          }
+          j = element_next(doc, 0, j, stop);
+        }
+      } else {
+        let found: Option<Row> = row_of(json, doc, 0);
+        match found {
+          None => { return None; }
+          Some(row) => { rows = vec_push::<Row>(move rows, move row); }
+        }
+      }
+      if len(rows) == 0 { return None; }
+      return Some(move rows);
+    }
+  }
+}
+
+// Appends one "question / answer" message per row, separated by a blank line. The size checks are Pruv only.
+fn push_answer_lines(take out: String, rows: Vec<Row>, lang: Lang) -> String ! alloc
+{
+  let mut s: String = move out;
+  let mut i: i64 = 0;
+  while i < len(rows)
+    invariant 0 <= i && i <= len(rows)
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i);
+    if len(s) + len(row.question) + len(row.answer) + 32 > MAX_OUT { return move s; }
+    if i > 0 { s = string_push_str(move s, "\n\n"); }
+    match lang {
+      Lang::Ko => {
+        s = string_push_str(move s, "질문: ");
+        s = string_push_str(move s, row.question);
+        s = string_push_str(move s, "\n답: ");
+      }
+      Lang::En => {
+        s = string_push_str(move s, "Question: ");
+        s = string_push_str(move s, row.question);
+        s = string_push_str(move s, "\nAnswer: ");
+      }
+    }
+    s = string_push_str(move s, row.answer);
+    i = i + 1;
+  }
+  return move s;
+}
+
+// text.includes(OPEN).
+fn holds_open(text: str) -> bool
+  ensures result ==> len(text) >= 34
+{
+  let o: str = open();
+  let mut k: i64 = 0;
+  while k < len(text)
+    invariant 0 <= k && k <= len(text)
+    decreases len(text) - k
+  {
+    let at: i64 = find_byte(text, 60, k, len(text));
+    if at >= len(text) { return false; }
+    if has_at(text, at, o) { return true; }
+    k = at + 1;
+  }
+  return false;
+}
+
+// The position of the next "\n\n" from `from`, or the text length.
+fn find_break(text: str, from: i64) -> i64
+  requires 0 <= from && from <= len(text)
+  ensures from <= result && result <= len(text)
+  ensures result < len(text) ==> (result + 1 < len(text) && text[result] == 10 && text[result + 1] == 10)
+{
+  let mut k: i64 = from;
+  while k < len(text)
+    invariant from <= k && k <= len(text)
+    decreases len(text) - k
+  {
+    let at: i64 = find_byte(text, 10, k, len(text));
+    if at >= len(text) { return len(text); }
+    if at + 1 < len(text) && text[at + 1] == 10 { return at; }
+    k = at + 1;
+  }
+  return len(text);
+}
+
+// The text to show: reply blocks (the whole text, or paragraphs of it) become question / answer lines.
+pub fn async_reply_display(text: str, lang: Lang) -> String ! alloc
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  match parse_async_reply(text) {
+    Some(rows) => {
+      let out: String = string_from("");
+      return push_answer_lines(move out, rows, lang);
+    }
+    None => {}
+  }
+  if len(text) > MAX_OUT || !holds_open(text) {
+    if len(text) <= MAX_OUT { return string_from(text); }
+    return string_from("");
+  }
+  let mut out: String = string_with_capacity(len(text));
+  let mut copied: i64 = 0;
+  let mut start: i64 = 0;
+  while start <= len(text)
+    invariant 0 <= copied && copied <= len(text) && 0 <= start && start <= len(text) + 2
+    invariant copied <= start
+    decreases len(text) + 2 - start
+  {
+    if start > len(text) { break; }
+    let end: i64 = find_break(text, start);
+    // Pruv only: a paragraph starts and ends next to a newline.
+    if is_char_boundary(text, start) && is_char_boundary(text, end) {
+      let part: ref str = subview(text, start, end);
+      if starts_open(part) {
+        match parse_async_reply(part) {
+          Some(rows) => {
+            if is_char_boundary(text, copied) && len(out) + (start - copied) <= MAX_OUT {
+              out = string_push_str(move out, subview(text, copied, start));
+            }
+            out = push_answer_lines(move out, rows, lang);
+            copied = end;
+          }
+          None => {}
+        }
+      }
+    }
+    if end == len(text) { break; }
+    start = end + 2;
+  }
+  if is_char_boundary(text, copied) && len(out) + (len(text) - copied) <= MAX_OUT {
+    out = string_push_str(move out, subview(text, copied, len(text)));
+  }
+  return move out;
+}
