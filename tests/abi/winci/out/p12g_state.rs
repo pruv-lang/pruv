@@ -359,7 +359,7 @@ extern "C" {
     fn pruv_abi_read__typed(p0: *mut ::std::ffi::c_void, p1: *const u8, p2: i64) -> i64;
     fn pruv_abi_other__typed(p0: *mut ::std::ffi::c_void, p1: *mut u8, p2: i64) -> i64;
     fn pruv_abi_checked__typed(p0: *mut ::std::ffi::c_void, p1: *mut pruv_owned::PruvOwnedRaw, p2: *const u8, p3: i64) -> i64;
-    fn pruv_abi_records__typed(p0: *mut ::std::ffi::c_void, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_records__hostview(p0: *mut ::std::ffi::c_void, p1: *const pruv_owned::PruvOwnedRaw, p2: *mut ::std::ffi::c_void) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -405,11 +405,33 @@ pub fn checked(st: &mut State, v: pruv_owned::PruvText, b: &[u8]) -> i64 {
 #[inline]
 pub fn records(st: &mut State, v: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
-        let mut pruv__k = pruv_conv::Keep::new();
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
         let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(pe::Item { text: view_str("") })).collect(); keep(k, a) } } });
-        let pruv__ret = { pruv_abi_records__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast(), pruv__d_v.as_raw()) };
+        let pruv__h_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
+        let pruv__ret = { pruv_abi_records__hostview((&mut *pruv__s_st as *mut pruv_elements::State).cast(), &pruv__h_v, ::std::ptr::null_mut()) };
         ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
         pruv__ret
     }
+}
+#[allow(dead_code)]
+mod pruv_hv_ck {
+    use super::pruv_owned::{PruvOwned, PruvText};
+    use super::pruv_conv;
+    #[inline(always)]
+    // no unwinding (a panic would drop the borrowed views built so far and free the host's buffers): stop at once
+    fn ck(n: usize) { if (n as u64) > (1u64 << 40) { eprintln!("pruv: invalid representation: {} (len of owned buffer)", n); ::std::process::exit(101); } }
+    #[inline(always)]
+    pub fn view_str(s: &str) -> PruvText { ck(s.len()); pruv_conv::view_str(s) }
+    #[inline(always)]
+    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> { ck(s.len()); pruv_conv::view_slice(s) }
+    #[inline(always)]
+    pub fn keep<T: 'static>(k: &mut pruv_conv::Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> { ck(a.len()); pruv_conv::keep(k, a) }
+}
+#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+#[no_mangle]
+#[inline(always)]
+pub unsafe extern "C" fn pruv_hl_7records_1v(base: *const Item, i: i64, out: *mut pruv_elements::Item, k: *mut ::std::ffi::c_void) {
+    let e: &Item = &*base.add(i as usize);
+    let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
+    out.write({ use pruv_conv::*; use pruv_hv_ck::{view_str, view_slice, keep}; use pruv_elements as pe; pe::Item { text: view_str("") } });
 }

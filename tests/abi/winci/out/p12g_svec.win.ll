@@ -391,6 +391,19 @@ start:
   ret i64 %t2
 }
 
+define internal i64 @length__hv__pruv_body(ptr noundef nocapture readonly %p.v, ptr %hv.k) alwaysinline {
+entry:
+  br label %start
+start:
+  %t1 = load { ptr, i64, i64 }, ptr %p.v
+  %t2 = extractvalue { ptr, i64, i64 } %t1, 1
+  ret i64 %t2
+}
+
+define weak void @pruv_hl_6length_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
+  call void @llvm.trap()
+  unreachable
+}
 define i64 @pruv_abi_length(ptr %a.v) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
@@ -422,29 +435,9 @@ entry:
   ret i64 %r
 }
 
-define i64 @pruv_abi_length__typed(ptr %a.v) alwaysinline {
+define i64 @pruv_abi_length__hostview(ptr %a.v, ptr %hv.k) alwaysinline {
 entry:
-  %d.v = load ptr, ptr %a.v
-  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
-  %n.v = load i64, ptr %np.v
-  br label %scan.start.v
-  scan.start.v:
-  br label %scan.v
-  scan.v:
-  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
-  %end.v = icmp eq i64 %i.v, %n.v
-  br i1 %end.v, label %done.v, label %item.v
-  item.v:
-  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
-  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
-  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  %next.v = add i64 %i.v, 1
-  br label %scan.v
-  done.v:
-  %r = call i64 @length__pruv_body(ptr %a.v)
+  %r = call i64 @length__hv__pruv_body(ptr %a.v, ptr %hv.k)
   ret i64 %r
 }
 
@@ -489,6 +482,52 @@ ok.3:
   ret i64 %t8
 }
 
+define internal i64 @number__hv__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %o0 = alloca %pruv_t_Item
+  br label %start
+start:
+  %t1 = load { ptr, i64, i64 }, ptr %p.v
+  %t2 = extractvalue { ptr, i64, i64 } %t1, 0
+  %t3 = extractvalue { ptr, i64, i64 } %t1, 1
+  %t4 = extractvalue { ptr, i64, i64 } %t1, 2
+  call void @pruv_hl_6number_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k)
+  %t5 = load %pruv_t_Item, ptr %o0
+  %t6 = extractvalue %pruv_t_Item %t5, 0
+  ret i64 %t6
+}
+
+define weak void @pruv_hl_6number_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
+  call void @llvm.trap()
+  unreachable
+}
+define internal i64 @number__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %req.budget = alloca i64
+  br label %start
+start:
+  %t1 = sext i64 %p.i to i128
+  store i64 1073741824, ptr %req.budget
+  %t2 = icmp sle i128 0, %t1
+  br i1 %t2, label %rhs.1, label %endsc.2
+rhs.1:
+  %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
+  %t4 = load i64, ptr %t3
+  %t5 = zext i64 %t4 to i128
+  %t6 = icmp slt i128 %t1, %t5
+  br label %endsc.2
+endsc.2:
+  %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
+  br i1 %t7, label %ok.3, label %fail.4
+fail.4:
+  call void @pruv_handoff_cleanup()
+  call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
+  unreachable
+ok.3:
+  %t8 = call i64 @number__hv__pruv_body(ptr %p.v, i64 %p.i, ptr %hv.k)
+  ret i64 %t8
+}
+
 define i64 @pruv_abi_number(ptr %a.v, i64 %a.i) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
@@ -520,29 +559,9 @@ entry:
   ret i64 %r
 }
 
-define i64 @pruv_abi_number__typed(ptr %a.v, i64 %a.i) alwaysinline {
+define i64 @pruv_abi_number__hostview(ptr %a.v, i64 %a.i, ptr %hv.k) alwaysinline {
 entry:
-  %d.v = load ptr, ptr %a.v
-  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
-  %n.v = load i64, ptr %np.v
-  br label %scan.start.v
-  scan.start.v:
-  br label %scan.v
-  scan.v:
-  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
-  %end.v = icmp eq i64 %i.v, %n.v
-  br i1 %end.v, label %done.v, label %item.v
-  item.v:
-  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
-  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
-  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  %next.v = add i64 %i.v, 1
-  br label %scan.v
-  done.v:
-  %r = call i64 @number__pruv_entry(ptr %a.v, i64 %a.i)
+  %r = call i64 @number__hv__pruv_entry(ptr %a.v, i64 %a.i, ptr %hv.k)
   ret i64 %r
 }
 
@@ -587,6 +606,52 @@ ok.3:
   ret i1 %t8
 }
 
+define internal i1 @flagged__hv__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %o0 = alloca %pruv_t_Item
+  br label %start
+start:
+  %t1 = load { ptr, i64, i64 }, ptr %p.v
+  %t2 = extractvalue { ptr, i64, i64 } %t1, 0
+  %t3 = extractvalue { ptr, i64, i64 } %t1, 1
+  %t4 = extractvalue { ptr, i64, i64 } %t1, 2
+  call void @pruv_hl_7flagged_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k)
+  %t5 = load %pruv_t_Item, ptr %o0
+  %t6 = extractvalue %pruv_t_Item %t5, 1
+  ret i1 %t6
+}
+
+define weak void @pruv_hl_7flagged_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
+  call void @llvm.trap()
+  unreachable
+}
+define internal i1 @flagged__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %req.budget = alloca i64
+  br label %start
+start:
+  %t1 = sext i64 %p.i to i128
+  store i64 1073741824, ptr %req.budget
+  %t2 = icmp sle i128 0, %t1
+  br i1 %t2, label %rhs.1, label %endsc.2
+rhs.1:
+  %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
+  %t4 = load i64, ptr %t3
+  %t5 = zext i64 %t4 to i128
+  %t6 = icmp slt i128 %t1, %t5
+  br label %endsc.2
+endsc.2:
+  %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
+  br i1 %t7, label %ok.3, label %fail.4
+fail.4:
+  call void @pruv_handoff_cleanup()
+  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
+  unreachable
+ok.3:
+  %t8 = call i1 @flagged__hv__pruv_body(ptr %p.v, i64 %p.i, ptr %hv.k)
+  ret i1 %t8
+}
+
 define i64 @pruv_abi_flagged(ptr %a.v, i64 %a.i) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
@@ -619,29 +684,9 @@ entry:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_flagged__typed(ptr %a.v, i64 %a.i) alwaysinline {
+define i64 @pruv_abi_flagged__hostview(ptr %a.v, i64 %a.i, ptr %hv.k) alwaysinline {
 entry:
-  %d.v = load ptr, ptr %a.v
-  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
-  %n.v = load i64, ptr %np.v
-  br label %scan.start.v
-  scan.start.v:
-  br label %scan.v
-  scan.v:
-  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
-  %end.v = icmp eq i64 %i.v, %n.v
-  br i1 %end.v, label %done.v, label %item.v
-  item.v:
-  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
-  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
-  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  %next.v = add i64 %i.v, 1
-  br label %scan.v
-  done.v:
-  %r = call i1 @flagged__pruv_entry(ptr %a.v, i64 %a.i)
+  %r = call i1 @flagged__hv__pruv_entry(ptr %a.v, i64 %a.i, ptr %hv.k)
   %rz = zext i1 %r to i64
   ret i64 %rz
 }
@@ -699,6 +744,64 @@ ok.3:
   ret i1 %t8
 }
 
+define internal i1 @first_title__hv__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %o0 = alloca %pruv_t_Item
+  br label %start
+start:
+  %t1 = load { ptr, i64, i64 }, ptr %p.v
+  %t2 = extractvalue { ptr, i64, i64 } %t1, 0
+  %t3 = extractvalue { ptr, i64, i64 } %t1, 1
+  %t4 = extractvalue { ptr, i64, i64 } %t1, 2
+  call void @pruv_hl_11first_title_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k)
+  %t5 = load %pruv_t_Item, ptr %o0
+  %t6 = getelementptr inbounds %pruv_t_Item, ptr %o0, i32 0, i32 2
+  %t7 = load { ptr, i64, i64 }, ptr %t6
+  %t8 = extractvalue { ptr, i64, i64 } %t7, 0
+  %t9 = extractvalue { ptr, i64, i64 } %t7, 1
+  %t10 = extractvalue { ptr, i64, i64 } %t7, 2
+  %t11 = icmp eq i64 %t9, 1
+  br i1 %t11, label %strcmp.1, label %strdone.2
+strcmp.1:
+  %t12 = call i32 @memcmp(ptr %t8, ptr @.str.7, i64 1)
+  %t13 = icmp eq i32 %t12, 0
+  br label %strdone.2
+strdone.2:
+  %t14 = phi i1 [%t11, %start], [%t13, %strcmp.1]
+  ret i1 %t14
+}
+
+define weak void @pruv_hl_11first_title_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
+  call void @llvm.trap()
+  unreachable
+}
+define internal i1 @first_title__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %req.budget = alloca i64
+  br label %start
+start:
+  %t1 = sext i64 %p.i to i128
+  store i64 1073741824, ptr %req.budget
+  %t2 = icmp sle i128 0, %t1
+  br i1 %t2, label %rhs.1, label %endsc.2
+rhs.1:
+  %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
+  %t4 = load i64, ptr %t3
+  %t5 = zext i64 %t4 to i128
+  %t6 = icmp slt i128 %t1, %t5
+  br label %endsc.2
+endsc.2:
+  %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
+  br i1 %t7, label %ok.3, label %fail.4
+fail.4:
+  call void @pruv_handoff_cleanup()
+  call void @pruv_panic_requires(ptr @.str.8, ptr @.str.5)
+  unreachable
+ok.3:
+  %t8 = call i1 @first_title__hv__pruv_body(ptr %p.v, i64 %p.i, ptr %hv.k)
+  ret i1 %t8
+}
+
 define i64 @pruv_abi_first_title(ptr %a.v, i64 %a.i) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
@@ -731,29 +834,9 @@ entry:
   ret i64 %rz
 }
 
-define i64 @pruv_abi_first_title__typed(ptr %a.v, i64 %a.i) alwaysinline {
+define i64 @pruv_abi_first_title__hostview(ptr %a.v, i64 %a.i, ptr %hv.k) alwaysinline {
 entry:
-  %d.v = load ptr, ptr %a.v
-  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
-  %n.v = load i64, ptr %np.v
-  br label %scan.start.v
-  scan.start.v:
-  br label %scan.v
-  scan.v:
-  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
-  %end.v = icmp eq i64 %i.v, %n.v
-  br i1 %end.v, label %done.v, label %item.v
-  item.v:
-  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
-  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
-  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  %next.v = add i64 %i.v, 1
-  br label %scan.v
-  done.v:
-  %r = call i1 @first_title__pruv_entry(ptr %a.v, i64 %a.i)
+  %r = call i1 @first_title__hv__pruv_entry(ptr %a.v, i64 %a.i, ptr %hv.k)
   %rz = zext i1 %r to i64
   ret i64 %rz
 }
@@ -818,6 +901,56 @@ ok.3:
   ret i64 %t8
 }
 
+define internal i64 @byte_at__hv__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %o0 = alloca %pruv_t_Item
+  br label %start
+start:
+  %t1 = load { ptr, i64, i64 }, ptr %p.v
+  %t2 = extractvalue { ptr, i64, i64 } %t1, 0
+  %t3 = extractvalue { ptr, i64, i64 } %t1, 1
+  %t4 = extractvalue { ptr, i64, i64 } %t1, 2
+  call void @pruv_hl_7byte_at_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k)
+  %t5 = load %pruv_t_Item, ptr %o0
+  %t6 = extractvalue %pruv_t_Item %t5, 3
+  %t7 = extractvalue { ptr, i64, i64 } %t6, 0
+  %t8 = extractvalue { ptr, i64, i64 } %t6, 1
+  %t9 = extractvalue { ptr, i64, i64 } %t6, 2
+  %t10 = call i64 @pruv_m_f_1_5_byte0__pruv_body(ptr %t7, i64 %t8)
+  ret i64 %t10
+}
+
+define weak void @pruv_hl_7byte_at_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
+  call void @llvm.trap()
+  unreachable
+}
+define internal i64 @byte_at__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.k) alwaysinline {
+entry:
+  %req.budget = alloca i64
+  br label %start
+start:
+  %t1 = sext i64 %p.i to i128
+  store i64 1073741824, ptr %req.budget
+  %t2 = icmp sle i128 0, %t1
+  br i1 %t2, label %rhs.1, label %endsc.2
+rhs.1:
+  %t3 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
+  %t4 = load i64, ptr %t3
+  %t5 = zext i64 %t4 to i128
+  %t6 = icmp slt i128 %t1, %t5
+  br label %endsc.2
+endsc.2:
+  %t7 = phi i1 [ false, %start ], [ %t6, %rhs.1 ]
+  br i1 %t7, label %ok.3, label %fail.4
+fail.4:
+  call void @pruv_handoff_cleanup()
+  call void @pruv_panic_requires(ptr @.str.9, ptr @.str.5)
+  unreachable
+ok.3:
+  %t8 = call i64 @byte_at__hv__pruv_body(ptr %p.v, i64 %p.i, ptr %hv.k)
+  ret i64 %t8
+}
+
 define i64 @pruv_abi_byte_at(ptr %a.v, i64 %a.i) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
@@ -849,29 +982,9 @@ entry:
   ret i64 %r
 }
 
-define i64 @pruv_abi_byte_at__typed(ptr %a.v, i64 %a.i) alwaysinline {
+define i64 @pruv_abi_byte_at__hostview(ptr %a.v, i64 %a.i, ptr %hv.k) alwaysinline {
 entry:
-  %d.v = load ptr, ptr %a.v
-  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
-  %n.v = load i64, ptr %np.v
-  br label %scan.start.v
-  scan.start.v:
-  br label %scan.v
-  scan.v:
-  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
-  %end.v = icmp eq i64 %i.v, %n.v
-  br i1 %end.v, label %done.v, label %item.v
-  item.v:
-  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
-  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
-  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  %next.v = add i64 %i.v, 1
-  br label %scan.v
-  done.v:
-  %r = call i64 @byte_at__pruv_entry(ptr %a.v, i64 %a.i)
+  %r = call i64 @byte_at__hv__pruv_entry(ptr %a.v, i64 %a.i, ptr %hv.k)
   ret i64 %r
 }
 
@@ -1000,6 +1113,49 @@ ok.1:
   ret i64 %t7
 }
 
+define internal i64 @checked__hv__pruv_body(ptr noundef noalias %p.v, ptr noundef nocapture readonly %p.other, ptr %hv.k) alwaysinline {
+entry:
+  br label %start
+start:
+  %t1 = load { ptr, i64, i64 }, ptr %p.other
+  %t2 = extractvalue { ptr, i64, i64 } %t1, 1
+  call void @pruv_vdrop__Item(ptr %p.v)
+  ret i64 %t2
+}
+
+define weak void @pruv_hl_7checked_5other(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
+  call void @llvm.trap()
+  unreachable
+}
+define internal i64 @checked__hv__pruv_entry(ptr noundef noalias %p.v, ptr noundef nocapture readonly %p.other, ptr %hv.k) alwaysinline {
+entry:
+  %req.budget = alloca i64
+  %fail.a0.ptr = alloca ptr
+  %fail.a1.ptr = alloca ptr
+  br label %start
+start:
+  store i64 1073741824, ptr %req.budget
+  %t1 = getelementptr inbounds { ptr, i64, i64 }, ptr %p.v, i32 0, i32 1
+  %t2 = load i64, ptr %t1
+  %t3 = zext i64 %t2 to i128
+  %t4 = icmp eq i128 %t3, 0
+  br i1 %t4, label %ok.1, label %fail.2
+fail.2:
+  store ptr @.str.10, ptr %fail.a0.ptr
+  store ptr @.str.11, ptr %fail.a1.ptr
+  br label %failpad.3
+failpad.3:
+  call void @pruv_vdrop__Item(ptr %p.v)
+  %t5 = load ptr, ptr %fail.a0.ptr
+  %t6 = load ptr, ptr %fail.a1.ptr
+  call void @pruv_handoff_cleanup()
+  call void @pruv_panic_requires(ptr %t5, ptr %t6)
+  unreachable
+ok.1:
+  %t7 = call i64 @checked__hv__pruv_body(ptr %p.v, ptr %p.other, ptr %hv.k)
+  ret i64 %t7
+}
+
 define i64 @pruv_abi_checked(ptr %a.v, ptr %a.other) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
@@ -1063,7 +1219,7 @@ entry:
   ret i64 %r
 }
 
-define i64 @pruv_abi_checked__typed(ptr %a.v, ptr %a.other) alwaysinline {
+define i64 @pruv_abi_checked__hostview(ptr %a.v, ptr %a.other, ptr %hv.k) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
@@ -1086,30 +1242,10 @@ entry:
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
-  %d.other = load ptr, ptr %a.other
-  %np.other = getelementptr { ptr, i64, i64 }, ptr %a.other, i32 0, i32 1
-  %n.other = load i64, ptr %np.other
-  br label %scan.start.other
-  scan.start.other:
-  br label %scan.other
-  scan.other:
-  %i.other = phi i64 [ 0, %scan.start.other ], [ %next.other, %item.other ]
-  %end.other = icmp eq i64 %i.other, %n.other
-  br i1 %end.other, label %done.other, label %item.other
-  item.other:
-  %field.other.1 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 1
-  %field.other.2 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 2
-  %field.other.2.v = load { ptr, i64, i64 }, ptr %field.other.2
-  %field.other.2.d = extractvalue { ptr, i64, i64 } %field.other.2.v, 0
-  %field.other.2.n = extractvalue { ptr, i64, i64 } %field.other.2.v, 1
-  %field.other.3 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 3
-  %next.other = add i64 %i.other, 1
-  br label %scan.other
-  done.other:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.v = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.v, ptr %a.v, i64 64, ptr @pruv_vdrop__Item)
-  %r = call i64 @checked__pruv_entry(ptr %a.v, ptr %a.other)
+  %r = call i64 @checked__hv__pruv_entry(ptr %a.v, ptr %a.other, ptr %hv.k)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }
@@ -1216,6 +1352,7 @@ entry:
   ret void
 }
 
+declare void @llvm.trap() cold noreturn nounwind
 define internal void @pruv_drop__Item(ptr %v) {
 entry:
   br label %start

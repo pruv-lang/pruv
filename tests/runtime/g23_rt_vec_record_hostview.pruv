@@ -1,0 +1,64 @@
+// GAPFIX-23: read `Vec<record>` entry parameters passed as host views (rs/llvm design H): `len` and `vec_get` of the
+// parameter, passing it whole to read parameters of callees (host-view clones keyed by root, two roots in one call,
+// a chain of callees), String / Option<record> / nested Vec fields of the elements, an entry that also is a callee,
+// and a contract that indexes the vector (that entry keeps the mirror path). Same results on both back ends.
+pub struct Tag { name: String, w: i64 }
+pub struct Q { id: String, state: String, tags: Vec<Tag>, inner: Option<Tag> }
+pub fn count_state(q: Vec<Q>, s: str) -> i64 requires len(q) < 1000 ensures result >= 0 && result < 1000 {
+  let mut i: usize = 0;
+  let mut c: i64 = 0;
+  while i < len(q) invariant i <= len(q) && 0 <= c && c <= i decreases len(q) - i {
+    if string_eq(vec_get::<Q>(q, i).state, s) { c = c + 1; }
+    i = i + 1;
+  }
+  return c;
+}
+fn index_of(q: Vec<Q>, id: str) -> Option<usize> requires len(q) < 1000 ensures is_some(result) ==> some_val(result) < len(q) {
+  let mut i: usize = 0;
+  while i < len(q) invariant i <= len(q) decreases len(q) - i {
+    if string_eq(vec_get::<Q>(q, i).id, id) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+fn inner_w(x: Q) -> i64 ensures result > -1000 && result < 1000 {
+  match x.inner { Some(t) => { if t.w > -1000 && t.w < 1000 { return t.w; } return 0; }, None => { return -1; } }
+}
+fn tag_sum(q: Vec<Q>, i: usize) -> i64 requires i < len(q) ensures result >= 0 && result <= 100000 {
+  let n: usize = len(vec_get::<Q>(q, i).tags);
+  if n >= 100 { return 0; }
+  let mut j: usize = 0;
+  let mut t: i64 = 0;
+  while j < n invariant j <= n && n == len(q[i].tags) && 0 <= t && t <= 1000 * j decreases n - j {
+    let l: usize = len(vec_get::<Tag>(vec_get::<Q>(q, i).tags, j).name);
+    if l < 1000 { t = t + i64(l); }
+    j = j + 1;
+  }
+  return t;
+}
+fn pair(a: Vec<Q>, b: Vec<Q>) -> i64 requires len(a) < 1000 && len(b) < 1000 ensures result >= 0 && result < 1000000 {
+  return count_state(a, "x") * 1000 + count_state(b, "x");
+}
+pub fn both(a: Vec<Q>, b: Vec<Q>) -> i64 requires len(a) < 1000 && len(b) < 1000 {
+  return pair(a, b) * 1000000 + pair(b, a);
+}
+pub fn look(q: Vec<Q>, id: str) -> i64 requires len(q) < 1000 {
+  match index_of(q, id) {
+    Some(i) => { return inner_w(vec_get::<Q>(q, i)) * 10000 + tag_sum(q, i); },
+    None => { return -7; },
+  }
+}
+pub fn checked_first(q: Vec<Q>) -> i64 requires len(q) > 0 {
+  return inner_w(vec_get::<Q>(q, 0));
+}
+pub fn tags_total(q: Vec<Q>) -> i64 requires len(q) < 100 {
+  let mut i: usize = 0;
+  let mut s: i64 = 0;
+  while i < len(q) invariant i <= len(q) && 0 <= s && s <= 3000 * i decreases len(q) - i {
+    let n: usize = len(vec_get::<Q>(q, i).tags);
+    if n < 100 { s = s + i64(n) * 10; }
+    s = s + inner_w(vec_get::<Q>(q, i)) + 999;
+    i = i + 1;
+  }
+  return s;
+}

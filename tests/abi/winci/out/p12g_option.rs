@@ -432,7 +432,7 @@ extern "C" {
     fn pruv_abi_read__typed(p0: *const ::std::ffi::c_void) -> i64;
     fn pruv_abi_keep__typed(p0: *mut ::std::ffi::c_void, p1: *mut ::std::ffi::c_void);
     fn pruv_abi_discard__typed(p0: *mut ::std::ffi::c_void) -> i64;
-    fn pruv_abi_read_rows__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_read_rows__hostview(p0: *const pruv_owned::PruvOwnedRaw, p1: *mut ::std::ffi::c_void) -> i64;
     fn pruv_abi_rows__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_overlap__typed(p0: *mut u8, p1: i64, p2: *const ::std::ffi::c_void) -> i64;
     fn pruv_abi_make__typed(p0: *mut ::std::ffi::c_void);
@@ -468,9 +468,9 @@ pub fn discard(e: Event) -> i64 {
 #[inline]
 pub fn read_rows(v: &::std::vec::Vec<Event>) -> i64 {
     unsafe {
-        let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(pe::Event { kind: view_EventKind((&e.kind), &mut *k), status: view_Status((&e.status), &mut *k), at_ms: match (&e.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str(""), ids: blank_owned(), latest: pe::PruvOption::None, note: pe::PruvOption::None, flag: match (&e.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: blank_owned(), labels: blank_owned(), items: blank_owned() })).collect(); keep(k, a) } } });
-        pruv_abi_read_rows__typed(pruv__d_v.as_raw())
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
+        let pruv__h_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
+        pruv_abi_read_rows__hostview(&pruv__h_v, ::std::ptr::null_mut())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -500,4 +500,26 @@ pub fn make() -> Event {
         pruv_abi_make__typed(pruv__out.as_mut_ptr().cast());
         let pruv__r = pruv__out.assume_init(); Event { kind: match pruv__r.kind { pruv_elements::EventKind::Empty => EventKind::Empty, pruv_elements::EventKind::Text(v0) => EventKind::Text(v0.into_string()) }, status: match pruv__r.status { pruv_elements::Status::New => Status::New, pruv_elements::Status::Seen => Status::Seen }, at_ms: match pruv__r.at_ms { pruv_elements::PruvOption::Some(v) => Some(v), pruv_elements::PruvOption::None => None }, key: pruv__r.key.into_string(), ids: { let raw = pruv__r.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }, latest: match pruv__r.latest { pruv_elements::PruvOption::Some(v) => Some(Inner { ids: { let raw = v.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) } }), pruv_elements::PruvOption::None => None }, note: match pruv__r.note { pruv_elements::PruvOption::Some(v) => Some(v.into_string()), pruv_elements::PruvOption::None => None }, flag: match pruv__r.flag { pruv_elements::PruvOption::Some(v) => Some(v), pruv_elements::PruvOption::None => None }, bits: { let raw = pruv__r.bits.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }, labels: { let raw = pruv__r.labels.into_raw(); pruv__adopt_strings(raw) }, items: { let raw = pruv__r.items.into_raw(); pruv__adopt_vec_drop(raw.data.cast::<pruv_elements::Inner>(), raw.len, raw.cap, |v| Inner { ids: { let raw = v.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) } }) } }
     }
+}
+#[allow(dead_code)]
+mod pruv_hv_ck {
+    use super::pruv_owned::{PruvOwned, PruvText};
+    use super::pruv_conv;
+    #[inline(always)]
+    // no unwinding (a panic would drop the borrowed views built so far and free the host's buffers): stop at once
+    fn ck(n: usize) { if (n as u64) > (1u64 << 40) { eprintln!("pruv: invalid representation: {} (len of owned buffer)", n); ::std::process::exit(101); } }
+    #[inline(always)]
+    pub fn view_str(s: &str) -> PruvText { ck(s.len()); pruv_conv::view_str(s) }
+    #[inline(always)]
+    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> { ck(s.len()); pruv_conv::view_slice(s) }
+    #[inline(always)]
+    pub fn keep<T: 'static>(k: &mut pruv_conv::Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> { ck(a.len()); pruv_conv::keep(k, a) }
+}
+#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+#[no_mangle]
+#[inline(always)]
+pub unsafe extern "C" fn pruv_hl_9read_rows_1v(base: *const Event, i: i64, out: *mut pruv_elements::Event, k: *mut ::std::ffi::c_void) {
+    let e: &Event = &*base.add(i as usize);
+    let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
+    out.write({ use pruv_conv::*; use pruv_hv_ck::{view_str, view_slice, keep}; use pruv_elements as pe; pe::Event { kind: view_EventKind((&e.kind), &mut *k), status: view_Status((&e.status), &mut *k), at_ms: match (&e.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str(""), ids: blank_owned(), latest: pe::PruvOption::None, note: pe::PruvOption::None, flag: match (&e.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: blank_owned(), labels: blank_owned(), items: blank_owned() } });
 }

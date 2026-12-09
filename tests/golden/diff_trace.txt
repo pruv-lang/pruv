@@ -2608,6 +2608,7 @@ runtime|tests/runtime/g1_r15_quant_domain.pruv	1 case: obl=2 1	default=ab8472d9b
 runtime|tests/runtime/g20_rt_value_enum_usize_record.pruv	1 case: obl=16 1	default=af602c4e2ba6
 runtime|tests/runtime/g20_rt_vec_elem_option_field.pruv	1 case: obl=23 1	default=af94ae6c9232
 runtime|tests/runtime/g21_rt_vec_record_entry_touch.pruv	1 case: obl=60 1	default=f65023b5036e
+runtime|tests/runtime/g23_rt_vec_record_hostview.pruv	1 case: obl=73 1	default=e007ce34a7d7
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: obl=2 1	default=11b4488d4663
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: obl=2 1	default=7d0da7266643
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: obl=5 1	default=9ff816b387cb

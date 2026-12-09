@@ -2441,6 +2441,11 @@ pub struct Mod {
     eq_elems: HashSet<(String, String)>,
     /// the host entry parameters among lazy_elems whose own walk succeeded: only their entry scan goes
     pub(crate) lazy_roots: HashSet<(String, String)>,
+    /// GAPFIX-23 (design H): (entry, parameter) pairs of read host `Vec<record>` parameters passed as host views
+    /// (host_view_params); only the `__hostview` clone of the entry body reads them through the binding's shim
+    pub(crate) host_views: HashSet<(String, String)>,
+    /// GAPFIX-23: host-view clones called so far: clone symbol -> (function, parameter -> root)
+    hv_clones: std::collections::BTreeMap<String, (String, HashMap<String, (String, String)>)>,
 }
 
 impl Mod {
@@ -2515,6 +2520,8 @@ impl Mod {
             lazy_elems: HashSet::new(),
             eq_elems: HashSet::new(),
             lazy_roots: HashSet::new(),
+            host_views: HashSet::new(),
+            hv_clones: Default::default(),
         }
     }
 
@@ -2873,6 +2880,9 @@ pub struct FnGen<'a> {
     funcs: &'a HashMap<String, &'a Function>,
     f: &'a Function,
     verified: bool,
+    /// GAPFIX-23: in a host-view clone (`<f>__hv..__pruv_body`), each host-view parameter -> its root entry parameter
+    /// (whose binding shim its `vec_get` calls); empty in every other body
+    hv: HashMap<String, (String, String)>,
     /// GAPFIX-14c3 audit: `!range` facts allowed (the build is verified). `entry_of` generates with `verified` true
     /// (its contract code reads the proof-free facts it checks itself) but its `!range` follows the build.
     facts: bool,
@@ -2959,6 +2969,7 @@ impl<'a> FnGen<'a> {
             funcs,
             f,
             verified,
+            hv: HashMap::new(),
             facts: verified,
             utf8_ok: 0,
             pinned: HashSet::new(),
@@ -9750,13 +9761,28 @@ impl<'a> FnGen<'a> {
                 region.remove(*at);
             }
         }
-        let callee = if self.m.explicit {
+        let mut callee = if self.m.explicit {
             // G4 A3 (docs/G4_SPEC.md 4): verified calls go to the body (requires proved); safe-mode calls go through the
             // checked wrapper only when the callee has a requires (no wrapper exists otherwise)
             format!("@{}__pruv_{}", mangle(&f.name), if !self.verified && !f.requires.is_empty() { "entry" } else { "body" })
         } else {
             format!("@{}__pruv_{}", mangle(&f.name), if self.verified { "body" } else { "entry" })
         };
+        // GAPFIX-23: host views passed whole go to the callee's host-view clone (host_view_params checked that each such
+        // callee parameter qualifies), keyed by position and root
+        let roots: Vec<(usize, (String, String))> = e.args.iter().enumerate().filter_map(|(k, a)| match a {
+            Expr::Var(v) => self.hv.get(&v.name).map(|r| (k, r.clone())),
+            _ => None,
+        }).collect();
+        if !roots.is_empty() {
+            // length-prefixed parts, so distinct (position, root) lists never spell the same name (GAPFIX-23 audit)
+            let key: String = roots.iter().map(|(k, (rf, rp))| { let (rf, rp) = (mangle(rf), mangle(rp)); format!("_{k}_{}{rf}_{}{rp}", rf.len(), rp.len()) }).collect();
+            let name = format!("{}__hv{key}__pruv_body", mangle(&f.name));
+            let map = roots.into_iter().map(|(k, r)| (f.params[k].name.clone(), r)).collect();
+            self.m.hv_clones.entry(name.clone()).or_insert((f.name.clone(), map));
+            callee = format!("@{name}");
+            args.push("ptr %hv.k".to_string());
+        }
         if fixed_key(&f.ret).is_some() {
             // P7-1: the callee writes the array into fresh caller storage; the value is that address
             let outp = self.new_out(&f.ret);
@@ -10535,6 +10561,20 @@ impl<'a> FnGen<'a> {
                     self.guard(&ok, Fail::VecGet, false)?;
                 }
                 let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                // GAPFIX-23: a host-view parameter's data is the hand buffer (host layout): the binding's shim fills a
+                // fresh mirror view of element i (its touched parts) into this site's own storage
+                let hv = match arg(&e.args, 0)? {
+                    Expr::Var(x) => self.hv.get(&x.name).cloned(),
+                    _ => None,
+                };
+                if let Some((rf, rp)) = hv {
+                    let out = self.new_out(elem);
+                    let shim = host_view_shim(&self.m.sym_pre, &rf, &rp);
+                    self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k)", vec.data, i.a))?;
+                    let value = self.op(format!("load {lt}, ptr {out}"))?;
+                    // the site's own storage: only this site rewrites it (its next run), as the mirror slot was
+                    return Ok(V::agg_p(value, elem, out));
+                }
                 let p = vec.slot(self, &lt, &i.a)?;
                 if vec_scalar(elem) {
                     let value = self.op(format!("load {lt}, ptr {p}"))?;
@@ -15890,6 +15930,129 @@ fn requires_bound_elems(f: &Function, q: &str) -> bool {
     })
 }
 
+/// GAPFIX-23 (design H, first part): the read `Vec<record>` parameters of verified host entries that the Rust binding
+/// passes as a host view: a `{data, len, len}` descriptor over the hand `&Vec<T>`'s own buffer (host layout, never
+/// read by the LLVM body directly). A parameter qualifies when its contracts mention it only as `len(p)` and its body
+/// only as `len(p)` or `vec_get(p, i)`: the length is the host length (proofs and bound checks read the same value) and
+/// each `vec_get` fills a mirror element view through the binding's `pruv_hl_<f>_<p>` shim (its touched parts only;
+/// LTO inlines it). Any other mention keeps the mirror array path. The raw C entry keeps the mirror ABI.
+pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -> HashSet<(String, String)> {
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    let mut out = HashSet::new();
+    let Some(x) = &prog.explicit else { return out };
+    if !verified { return out; }
+    let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let plain = |f: &Function, q: &str, ty: &str| -> bool {
+        f.foreign.is_none() && !f.trusted() && !crate::emit_common::is_spec_fn(&f.name)
+            && f.params.iter().any(|p| p.name == q && p.ty == ty && !p.take && p.mode_pos.is_none() && !p.by_ref)
+    };
+    // the callee parameters `q` is passed to whole, or None when some mention does not qualify
+    let local = |f: &Function, q: &str, ty: &str| -> Option<Vec<(String, String)>> {
+        let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q);
+        let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
+        let mut edges = Vec::new();
+        let contract = std::cell::Cell::new(true);
+        let mut visit = |n: Node<'_>| match n {
+            Node::Let(l) if l.name == q => bad = true,
+            Node::Expr(Expr::Var(v)) if v.name == q => total += 1,
+            Node::Expr(Expr::Move(v)) if v.name == q => bad = true,
+            Node::Expr(Expr::Call(c)) if c.args.iter().any(whole) => {
+                if !fns.contains_key(c.name.as_str()) {
+                    if c.args.first().is_some_and(whole) && (c.name == "len" && c.args.len() == 1
+                        || !contract.get() && c.name == "vec_get" && c.args.len() == 2 && !whole(&c.args[1])) {
+                        ok += 1;
+                    }
+                    return;
+                }
+                if contract.get() { return; }
+                let h = fns[c.name.as_str()];
+                for (k, a) in c.args.iter().enumerate() {
+                    if !whole(a) { continue; }
+                    match h.params.get(k) {
+                        Some(hp) if plain(h, &hp.name, ty) => { ok += 1; edges.push((h.name.clone(), hp.name.clone())); }
+                        _ => bad = true,
+                    }
+                }
+            }
+            _ => {}
+        };
+        for e in f.requires.iter().chain(f.ensures.iter()) {
+            walk_expr(e, &mut visit);
+        }
+        contract.set(false);
+        walk_stmts(&f.body, &mut visit);
+        (!bad && ok == total).then_some(edges)
+    };
+    for (f, mk) in prog.functions.iter().zip(&x.fns) {
+        if !mk.host_entry || f.params.iter().any(|p| mixed_vec_string(tt, f, p)) { continue; }
+        for p in &f.params {
+            if !plain(f, &p.name, &p.ty) || host_vec_struct_any(tt, &p.ty).is_none() || !host_descriptor(tt, &p.ty) {
+                continue;
+            }
+            let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
+            let mut i = 0;
+            let mut fine = true;
+            while i < closure.len() {
+                let (g, q) = closure[i].clone();
+                i += 1;
+                match local(fns[g.as_str()], &q, &p.ty) {
+                    Some(edges) => for e in edges { if !closure.contains(&e) { closure.push(e); } },
+                    None => { fine = false; break; }
+                }
+            }
+            if fine { out.insert((f.name.clone(), p.name.clone())); }
+        }
+    }
+    out
+}
+
+/// GAPFIX-23: the `define` block of `def` (`@name(`) in `text`, as (start, end) byte offsets.
+fn def_span(text: &str, def: &str) -> R<(usize, usize)> {
+    let at = text.match_indices(def).map(|(i, _)| i).find(|&i| text[..i].rsplit('\n').next().is_some_and(|l| l.starts_with("define ")))
+        .ok_or_else(|| format!("internal: no definition of {def}"))?;
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find("\n}").map(|i| at + i + 2).ok_or_else(|| format!("internal: unterminated {def}"))?;
+    Ok((start, end))
+}
+
+/// GAPFIX-23: `text` without the definition of `def`.
+fn drop_def(text: &str, def: &str) -> R<String> {
+    let (start, end) = def_span(text, def)?;
+    Ok(format!("{}{}", &text[..start], text[end..].strip_prefix('\n').unwrap_or(&text[end..])))
+}
+
+/// GAPFIX-23: a copy of the definition of `def` named `to_def`, with a trailing `ptr %hv.k` parameter, whose calls of
+/// `callee` call `to` with `%hv.k` appended.
+fn hv_clone(text: &str, def: &str, to_def: &str, callee: &str, to: &str) -> R<String> {
+    let (start, end) = def_span(text, def)?;
+    let block = &text[start..end];
+    let (head, rest) = block.split_once('\n').ok_or_else(|| "internal: empty definition".to_string())?;
+    let close = head.rfind(')').ok_or_else(|| "internal: definition without parameters".to_string())?;
+    let head = format!("{}, ptr %hv.k{}", &head[..close], &head[close..]).replacen(def, to_def, 1);
+    let mut out = format!("{head}\n");
+    let mut n = 0;
+    for line in rest.split_inclusive('\n') {
+        match line.find(callee) {
+            Some(i) => {
+                let args_at = i + callee.len();
+                let close = line[args_at..].find(')').map(|j| args_at + j).ok_or_else(|| "internal: unterminated call".to_string())?;
+                out.push_str(&format!("{}{to}{}, ptr %hv.k{}", &line[..i], &line[args_at..close], &line[close..]));
+                n += 1;
+            }
+            None => out.push_str(line),
+        }
+    }
+    if n == 0 { return Err(format!("internal: {def} does not call {callee}")); }
+    Ok(out + "\n")
+}
+
+/// GAPFIX-23: the shim symbol a host-view parameter's `vec_get` calls (defined by the Rust binding).
+pub(crate) fn host_view_shim(sym_pre: &str, f: &str, p: &str) -> String {
+    // length-prefixed (`a_b`+`c` and `a`+`b_c` must not meet; GAPFIX-23 audit)
+    let (f, p) = (mangle(f), mangle(p));
+    format!("{sym_pre}pruv_hl_{}{f}_{}{p}", f.len(), p.len())
+}
+
 fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bool) -> (HashSet<(String, String)>, HashSet<(String, String)>, HashSet<(String, String)>) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
@@ -16056,6 +16219,7 @@ fn gen_llvm_body(
         let entries: HashSet<String> = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).map(|(f, _)| f.name.clone()).collect();
         (m.lazy_elems, m.lazy_roots, m.eq_elems) = lazy_elem_params(prog, &entries, trust_callers);
     }
+    m.host_views = host_view_params(prog, &tt, verified);
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector
     if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && (host_vec_string(f, p) || mixed_vec_string(&tt, f, p)))) {
@@ -16165,7 +16329,38 @@ fn gen_llvm_body(
                 if checked && !trust_callers {
                     typed_entry_inline(&mut chunks[entry_at]);
                 }
-                chunks.push(prefix_abi_defs(&abi, &m.sym_pre));
+                let mut abi = prefix_abi_defs(&abi, &m.sym_pre);
+                let views: Vec<&str> = f.params.iter().filter(|p| m.host_views.contains(&(f.name.clone(), p.name.clone())))
+                    .map(|p| p.name.as_str()).collect();
+                if !views.is_empty() {
+                    // GAPFIX-23: the `__pruv_hv_body` clone reads the host views through the binding's shims; the Rust
+                    // binding's `__typed` entry becomes `__hostview` (one more `ptr` argument: the call's view keep) and
+                    // calls that clone (through an `__pruv_hv_entry` clone of the checked entry when there is one)
+                    let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
+                    g.hv = views.iter().map(|q| (q.to_string(), (f.name.clone(), q.to_string()))).collect();
+                    g.body()?;
+                    let params = ir_params(f, &tt, &g.m.resize_params);
+                    let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
+                    chunks.push(g.render(&format!("define internal {} @{}__hv__pruv_body({}, ptr %hv.k)", ir_ret(&tt, f), mangle(&f.name), sig)));
+                    for q in &views {
+                        // weak trap stand-in: a C-only link (no Rust binding) still resolves the `__hostview` entry it never
+                        // calls; the binding's strong `#[no_mangle]` shim prevails when linked (and inlines under LTO)
+                        chunks.push(format!("define weak void @{}(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {{\n  call void @llvm.trap()\n  unreachable\n}}", host_view_shim(&m.sym_pre, &f.name, q)));
+                    }
+                    let (body, hv_body) = (format!("@{}__pruv_body(", mangle(&f.name)), format!("@{}__hv__pruv_body(", mangle(&f.name)));
+                    let mut callee = body.clone();
+                    if checked && !trust_callers {
+                        let entry = format!("@{}__pruv_entry(", mangle(&f.name));
+                        let clone = hv_clone(&chunks[entry_at], &entry, &format!("@{}__hv__pruv_entry(", mangle(&f.name)), &body, &hv_body)?;
+                        chunks.push(clone);
+                        callee = entry;
+                    }
+                    let typed = format!("@{}pruv_abi_{}__typed(", m.sym_pre, mangle(&f.name));
+                    let hostview = format!("@{}pruv_abi_{}__hostview(", m.sym_pre, mangle(&f.name));
+                    let to = if callee == body { hv_body } else { format!("@{}__hv__pruv_entry(", mangle(&f.name)) };
+                    abi = drop_def(&abi, &typed)? + &hv_clone(&abi, &typed, &hostview, &callee, &to)?;
+                }
+                chunks.push(abi);
             }
             continue;
         }
@@ -16198,6 +16393,21 @@ fn gen_llvm_body(
             }
             chunks.push(prefix_abi_defs(&abi, &m.sym_pre));
         }
+    }
+    // GAPFIX-23: the host-view clones of callees (each may call further clones)
+    let mut hv_done: HashSet<String> = HashSet::new();
+    while let Some((name, (fname, map))) = m.hv_clones.iter().find(|(n, _)| !hv_done.contains(*n)).map(|(n, v)| (n.clone(), v.clone())) {
+        hv_done.insert(name.clone());
+        let f = funcs[fname.as_str()];
+        let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
+        g.hv = map;
+        g.body()?;
+        let params = ir_params(f, &tt, &g.m.resize_params);
+        let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
+        chunks.push(g.render(&format!("define internal {} @{name}({sig}, ptr %hv.k)", ir_ret(&tt, f))));
+    }
+    if chunks.iter().any(|c| c.contains("call void @llvm.trap()")) && !chunks.iter().any(|c| c.contains("declare void @llvm.trap()")) {
+        chunks.push("declare void @llvm.trap() cold noreturn nounwind".to_string());
     }
     if !tt.g9_ext.is_empty() || !m.vec_elems.is_empty() || !m.need_size.is_empty() || !m.need_eq.is_empty() {
         // G9 A3: clone / drop / node helpers, then the contract helpers above
