@@ -1,0 +1,385 @@
+// LMAP-WC: theme package reference rewrite (font, background image and icon notice file names) and the license rows,
+// from Lair 9c8d6e0f8 src/logic/theme-package.ts 235-278. Hand Rust first (hand/themerefs.rs), same shape.
+// Types follow bench/l3/themefile (LMAP-VU); `notice_path` is copied from bench/l3/themepkg (LMAP-SJ).
+pub enum Pos { Center, Top, Bottom, Left, Right }
+pub enum Fit { Cover, Contain, Tile, Center }
+pub enum Area { Window, Sidebar, Chat, Panel, Target }
+pub enum FontKind { Local, File }
+pub struct FontRec { kind: FontKind, name: String }
+// GAP (LMAPPLAN108-G1 / LMAPVU-G2, repro c1b / c1c): hand `Vec<(String, Value)>` with
+// `Value { Text(String), Num(f64), Fonts(Vec<FontEntry>) }`; here the payload rides next to `kind` (c1h).
+pub enum ValKind { Text, Num, Fonts }
+pub struct Pair { key: String, kind: ValKind, text: String, num: f64, fonts: Vec<FontRec> }
+pub struct Range { lo: u8, hi: u8 }
+pub enum Notice { Absent, Null, Id(id: String) }
+pub struct FontFile { file: String, family: String, weight: f64, style: String, license: String, source: String, notice: Notice }
+pub enum IconLicense { Mit, Isc, Apache2, Ofl11, Cc0, User, Own }
+pub struct IconSource { license: IconLicense, source: Option<String>, notice: Option<String> }
+pub struct Icons { file: String, count: i64, sources: Vec<IconSource> }
+// ThemeBackground without `source` (area backgrounds never hold it, theme-values.ts:231).
+pub struct AreaBg { area: Area, image: Option<String>, opacity: f64, fit: Fit, position: Pos, blur: f64, range: Option<Range> }
+pub struct FontDef { id: String, font: FontFile }
+pub struct Theme { name: String, values: Vec<Pair>, light: Vec<Pair>, dark: Vec<Pair>, backgrounds: Vec<AreaBg>,
+  fonts: Vec<FontDef>, icons: Option<Icons> }
+pub struct ImageRef { name: String, file: String, range: Option<Range> }
+pub struct FontRef { file: String, id: String, font: FontFile }
+pub struct NoticeRef { name: String, file: String }
+pub enum LicKind { Font, Icons }
+pub struct License { kind: LicKind, name: String, count: Option<i64>, license: String, source: String, notice: Option<String> }
+
+// ---- copied from bench/l3/themepkg (LMAP-SJ), unchanged.
+pub enum NoticeKind { Font, Icon }
+pub fn notice_path(kind: NoticeKind, id: str) -> String ! alloc
+    requires len(id) <= 167772160
+    ensures kind == NoticeKind::Font ==> len(result) == len(id) + 24
+    ensures kind == NoticeKind::Icon ==> len(result) == len(id) + 20
+{
+    if kind == NoticeKind::Font {
+        let mut out: String = string_with_capacity(len(id) + 24);
+        out = string_push_str(move out, "theme/fonts/");
+        out = string_push_str(move out, id);
+        return string_push_str(move out, ".license.txt");
+    }
+    let mut out: String = string_with_capacity(len(id) + 20);
+    out = string_push_str(move out, "theme/icons-notices/");
+    return string_push_str(move out, id);
+}
+
+// THEME_BG_AREAS (theme-catalog.ts:130).
+fn bg_area(i: usize) -> Area {
+  if i == 0 { return Area::Window; }
+  if i == 1 { return Area::Sidebar; }
+  if i == 2 { return Area::Chat; }
+  return Area::Panel;
+}
+
+fn icon_license_text(l: IconLicense) -> String ! alloc {
+  if l == IconLicense::Mit { return string_from("MIT"); }
+  if l == IconLicense::Isc { return string_from("ISC"); }
+  if l == IconLicense::Apache2 { return string_from("Apache-2.0"); }
+  if l == IconLicense::Ofl11 { return string_from("OFL-1.1"); }
+  if l == IconLicense::Cc0 { return string_from("CC0-1.0"); }
+  if l == IconLicense::User { return string_from("user"); }
+  return string_from("own");
+}
+
+// `FontFile.clone()` in hand.
+fn copy_font(f: FontFile) -> FontFile ! alloc {
+  let mut notice: Notice = Notice::Absent;
+  match f.notice {
+    Notice::Absent => {},
+    Notice::Null => { notice = Notice::Null; },
+    Notice::Id(id) => { notice = Notice::Id(string_from(id)); }
+  }
+  return FontFile { file: string_from(f.file), family: string_from(f.family), weight: f.weight, style: string_from(f.style),
+    license: string_from(f.license), source: string_from(f.source), notice: move notice };
+}
+
+// ---- rewriteThemePackageReferences (235-260)
+
+// `next.every(entry => entry !== undefined)` (241-242): every file entry of a font list has a ref.
+fn all_found(fonts: Vec<FontRec>, by_file: HashMap<ref str, usize>) -> bool {
+  let mut j: usize = 0;
+  while j < len(fonts)
+    invariant j <= len(fonts)
+    decreases len(fonts) - j
+  {
+    let e: ref FontRec = vec_get::<FontRec>(fonts, j);
+    if e.kind == FontKind::File && !map_contains::<ref str, usize>(by_file, e.name) { return false; }
+    j = j + 1;
+  }
+  return true;
+}
+
+// `refs.fonts.get(entry.file)` (241) for a file entry; a local entry has none.
+fn file_ref(fonts: Vec<FontRec>, j: usize, by_file: HashMap<ref str, usize>) -> Option<usize> {
+  if j >= len(fonts) { return None; }
+  let e: ref FontRec = vec_get::<FontRec>(fonts, j);
+  if e.kind != FontKind::File { return None; }
+  return map_get::<ref str, usize>(by_file, e.name);
+}
+
+// `rewrite` (237-250): keep every non-list value; a font list whose file entries all resolve is kept with each file
+// entry renamed to its font id (recording the font: per canonical ref its slot, first place; per slot the last ref,
+// last value); any unresolved entry drops the whole key.
+fn rewrite_map(inout map: Vec<Pair>, fonts: Vec<FontRef>, by_file: HashMap<ref str, usize>, canon: Vec<usize>,
+  inout seen: Vec<bool>, inout slot: Vec<usize>, inout refs: Vec<usize>) -> () ! alloc
+{
+  let mut i: usize = 0;
+  while i < len(map)
+    invariant i <= len(map)
+    decreases len(map) - i
+  {
+    let keep: bool = vec_get::<Pair>(map, i).kind != ValKind::Fonts || all_found(vec_get::<Pair>(map, i).fonts, by_file);
+    if !keep {
+      let gone: Pair = vec_remove::<Pair>(inout map, i64(i));
+    } else {
+      if vec_get::<Pair>(map, i).kind == ValKind::Fonts {
+        let n: usize = len(vec_get::<Pair>(map, i).fonts);
+        let mut j: usize = 0;
+        while j < n
+          invariant j <= n && i < len(map)
+          decreases n - j
+        {
+          let found: Option<usize> = file_ref(vec_get::<Pair>(map, i).fonts, j, by_file);
+          match found {
+            Some(r) => {
+              if r < len(fonts) && r < len(canon) {
+                let c: usize = vec_get::<usize>(canon, r);
+                if c < len(slot) && c < len(seen) {
+                  if vec_get::<bool>(seen, c) {
+                    let s: usize = vec_get::<usize>(slot, c);
+                    if s < len(refs) { let old: usize = replace(inout refs[s], r); }
+                  } else {
+                    let first: bool = replace(inout seen[c], true);
+                    let old: usize = replace(inout slot[c], len(refs));
+                    if len(refs) < 1099511627775 { refs = vec_push::<usize>(move refs, r); }
+                  }
+                }
+                match vec_at_mut::<Pair>(inout map, i64(i)) {
+                  Some(p) => {
+                    match vec_at_mut::<FontRec>(inout p.fonts, i64(j)) {
+                      Some(f) => {
+                        f.name = string_truncate(move f.name, 0);
+                        f.name = string_push_str(move f.name, vec_get::<FontRef>(fonts, r).id);
+                      },
+                      None => {}
+                    }
+                  },
+                  None => {}
+                }
+              }
+            },
+            None => {}
+          }
+          j = j + 1;
+        }
+      }
+      i = i + 1;
+    }
+  }
+}
+
+// `!bg.image` (254: null or "") keeps the background; otherwise `refs.images.get(bg.image)` (255).
+enum Hit { Plain, Found(r: usize), Missing }
+fn image_hit(bg: AreaBg, by_name: HashMap<ref str, usize>) -> Hit {
+  match bg.image {
+    Some(name) => {
+      if len(name) == 0 { return Hit::Plain; }
+      match map_get::<ref str, usize>(by_name, name) {
+        Some(r) => { return Hit::Found(r); },
+        None => { return Hit::Missing; }
+      }
+    },
+    None => { return Hit::Plain; }
+  }
+}
+
+pub fn rewrite_refs(take theme: Theme, images: Vec<ImageRef>, fonts: Vec<FontRef>) -> Theme ! alloc
+  requires len(fonts) < 1099511627775 && len(images) < 1099511627775
+  ensures len(result.backgrounds) <= 4
+{
+  let mut t: Theme = move theme;
+  let nf: usize = len(fonts);
+  let mut by_file: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut by_id: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut canon: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout canon, i64(nf));
+  // GAP (LMAPWC-G1): hand `slot: Vec<Option<usize>>`; an `Option<usize>` type argument is small_int_unsupported (P11)
+  // and a `Vec<Option<_>>` element cannot be written in place, so the Option is split into `seen` + `slot`.
+  let mut seen: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout seen, i64(nf));
+  let mut slot: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout slot, i64(nf));
+  let mut i: usize = 0;
+  while i < nf
+    invariant i <= nf && nf == len(fonts) && len(canon) == i && len(seen) == i && len(slot) == i && len(by_file) <= i
+    decreases nf - i
+  {
+    by_file = map_insert::<ref str, usize>(move by_file, vec_get::<FontRef>(fonts, i).file, i);
+    match map_get::<ref str, usize>(by_id, vec_get::<FontRef>(fonts, i).id) {
+      Some(c) => { canon = vec_push::<usize>(move canon, c); },
+      None => {
+        if len(by_id) < 1099511627775 { by_id = map_insert::<ref str, usize>(move by_id, vec_get::<FontRef>(fonts, i).id, i); }
+        canon = vec_push::<usize>(move canon, i);
+      }
+    }
+    seen = vec_push::<bool>(move seen, false);
+    slot = vec_push::<usize>(move slot, 0);
+    i = i + 1;
+  }
+  let mut refs: Vec<usize> = vec_new::<usize>();
+  rewrite_map(inout t.values, fonts, by_file, canon, inout seen, inout slot, inout refs);
+  rewrite_map(inout t.light, fonts, by_file, canon, inout seen, inout slot, inout refs);
+  rewrite_map(inout t.dark, fonts, by_file, canon, inout seen, inout slot, inout refs);
+
+  let mut by_name: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut k: usize = 0;
+  while k < len(images)
+    invariant k <= len(images) && len(by_name) <= k
+    decreases len(images) - k
+  {
+    by_name = map_insert::<ref str, usize>(move by_name, vec_get::<ImageRef>(images, k).name, k);
+    k = k + 1;
+  }
+  let mut backgrounds: Vec<AreaBg> = vec_new::<AreaBg>();
+  vec_reserve::<AreaBg>(inout backgrounds, i64(4));
+  let mut a: usize = 0;
+  while a < 4
+    invariant a <= 4 && len(backgrounds) <= a
+    decreases 4 - a
+  {
+    let area: Area = bg_area(a);
+    let mut at: Option<usize> = None;
+    let mut b: usize = 0;
+    while b < len(t.backgrounds)
+      invariant b <= len(t.backgrounds)
+      decreases len(t.backgrounds) - b
+    {
+      if vec_get::<AreaBg>(t.backgrounds, b).area == area { at = Some(b); b = len(t.backgrounds); } else { b = b + 1; }
+    }
+    match at {
+      Some(p) => {
+        if p < len(t.backgrounds) {
+          let mut bg: AreaBg = vec_remove::<AreaBg>(inout t.backgrounds, i64(p));
+          match image_hit(bg, by_name) {
+            Hit::Plain => { backgrounds = vec_push::<AreaBg>(move backgrounds, move bg); },
+            Hit::Found(r) => {
+                if r < len(images) {
+                  let image: ref ImageRef = vec_get::<ImageRef>(images, r);
+                  let file: String = string_from(image.file);
+                  bg.image = Some(move file);
+                  match image.range {
+                    Some(rg) => { bg.range = Some(Range { lo: rg.lo, hi: rg.hi }); },
+                    None => {}
+                  }
+                  backgrounds = vec_push::<AreaBg>(move backgrounds, move bg);
+                }
+            },
+            Hit::Missing => {}
+          }
+        }
+      },
+      None => {}
+    }
+    a = a + 1;
+  }
+  t.backgrounds = move backgrounds;
+
+  let mut out: Vec<FontDef> = vec_new::<FontDef>();
+  vec_reserve::<FontDef>(inout out, i64(len(refs)));
+  let mut s: usize = 0;
+  while s < len(refs)
+    invariant s <= len(refs) && len(out) <= s
+    decreases len(refs) - s
+  {
+    let r: usize = vec_get::<usize>(refs, s);
+    if r < len(fonts) {
+      let f: ref FontRef = vec_get::<FontRef>(fonts, r);
+      out = vec_push::<FontDef>(move out, FontDef { id: string_from(f.id), font: copy_font(f.font) });
+    }
+    s = s + 1;
+  }
+  t.fonts = move out;
+  return move t;
+}
+
+// ---- rewriteThemePackageIconSource (262-266)
+fn last_notice(notices: Vec<NoticeRef>, name: str) -> Option<usize> {
+  let mut i: usize = len(notices);
+  while i > 0
+    invariant i <= len(notices)
+    decreases i
+  {
+    i = i - 1;
+    if string_eq(vec_get::<NoticeRef>(notices, i).name, name) { return Some(i); }
+  }
+  return None;
+}
+
+pub fn rewrite_icon_source(take source: IconSource, notices: Vec<NoticeRef>) -> IconSource ! alloc
+  requires len(notices) < 1099511627775
+{
+  let mut src: IconSource = move source;
+  // One lookup per call: walk the refs from the end (the last `Map.set` of a name wins) instead of building a map.
+  let mut hit: Option<usize> = None;
+  match src.notice {
+    Some(n) => { if len(n) > 0 { hit = last_notice(notices, n); } },
+    None => {}
+  }
+  let mut file: Option<String> = None;
+  match hit {
+    Some(k) => {
+      if k < len(notices) {
+        let f: ref NoticeRef = vec_get::<NoticeRef>(notices, k);
+        if len(f.file) > 0 { let t: String = string_from(f.file); file = Some(move t); }
+      }
+    },
+    None => {}
+  }
+  src.notice = move file;
+  return move src;
+}
+
+// ---- rebuildThemePackageLicenses (268-278)
+// GAP (LMAPWC-G2): the entry has no `requires`; a pub entry with a `requires` and an `Option<record with a String>`
+// param is internal_error "'string'" on rs/llvm (work/lmapwc/repro/g5_requires_opt_record.pruv). The bound moves to
+// `licenses` and the entry checks it once (a `Vec<FontDef>` of 2^39 rows cannot exist).
+pub fn rebuild_licenses(fonts: Vec<FontDef>, icons: Option<Icons>) -> Vec<License> ! alloc {
+  if len(fonts) < 549755813888 { return licenses(fonts, icons); }
+  return vec_new::<License>();
+}
+
+fn licenses(fonts: Vec<FontDef>, icons: Option<Icons>) -> Vec<License> ! alloc
+  requires len(fonts) < 549755813888
+  ensures len(result) >= len(fonts)
+{
+  let mut n: usize = 0;
+  match icons {
+    Some(ic) => { if len(ic.sources) < 549755813888 { n = len(ic.sources); } },
+    None => {}
+  }
+  let mut out: Vec<License> = vec_new::<License>();
+  vec_reserve::<License>(inout out, i64(len(fonts) + n));
+  let mut i: usize = 0;
+  while i < len(fonts)
+    invariant i <= len(fonts) && len(out) == i
+    decreases len(fonts) - i
+  {
+    let d: ref FontDef = vec_get::<FontDef>(fonts, i);
+    let mut notice: Option<String> = None;
+    match d.font.notice {
+      Notice::Id(s) => { if len(s) > 0 && len(d.id) <= 167772160 { notice = Some(notice_path(NoticeKind::Font, d.id)); } },
+      _ => {}
+    }
+    out = vec_push::<License>(move out, License { kind: LicKind::Font, name: string_from(d.font.family), count: None,
+      license: string_from(d.font.license), source: string_from(d.font.source), notice: move notice });
+    i = i + 1;
+  }
+  match icons {
+    Some(ic) => {
+      let mut k: usize = 0;
+      while k < len(ic.sources) && k < 549755813888
+        invariant k <= len(ic.sources) && len(out) == len(fonts) + k
+        decreases len(ic.sources) - k
+      {
+        let src: ref IconSource = vec_get::<IconSource>(ic.sources, k);
+        let mut notice: Option<String> = None;
+        match src.notice {
+          Some(t) => { if len(t) > 0 && len(t) <= 167772160 { notice = Some(notice_path(NoticeKind::Icon, t)); } },
+          None => {}
+        }
+        let mut text: String = string_new();
+        match src.source {
+          Some(t) => { text = string_from(t); },
+          None => {}
+        }
+        out = vec_push::<License>(move out, License { kind: LicKind::Icons, name: string_from(ic.file), count: Some(ic.count),
+          license: icon_license_text(src.license), source: move text, notice: move notice });
+        k = k + 1;
+      }
+    },
+    None => {}
+  }
+  return move out;
+}
