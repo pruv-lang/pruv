@@ -668,8 +668,9 @@ pub(crate) fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<Str
         let x = g_arg(ty);
         let mut xe = rs_de(tt, x, arr, off + 1)?;
         if ty == "result<vec<i64>>" {
+            // K14-G2: the std Vec of the rs/rust output (pruv__adopt_vec copies a cap 0 static buffer)
             let (data, len, cap) = (off + 1, off + 2, off + 3);
-            xe = format!("if {arr}[{cap}] == 0 && {arr}[{len}] > 0 {{ pruv_owned::PruvOwned::from_slice(::std::slice::from_raw_parts({arr}[{data}] as *const i64, {arr}[{len}] as usize)) }} else {{ {xe} }}");
+            xe = format!("pruv__adopt_vec({arr}[{data}] as *mut i64, {arr}[{len}], {arr}[{cap}])");
         }
         if ty.starts_with("option<") {
             return Ok(format!("(if {}[{}] != 0 {{ Some({}) }} else {{ None }})", arr, off, xe));
@@ -1716,7 +1717,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         .map(|(_, f)| f)
         .collect();
     // LMAPAL-G3: a taken [u8] block is freed by the runtime, so it needs the Rust allocator marker too
-    let rust_blocks = |f: &Function| (!crate::llvmgen::view_ret(f) && (is_array_name(&f.ret) || f.ret == "str")) || f.params.iter().any(|p| p.take && p.ty == "array_u8");
+    let rust_blocks = |f: &Function| (!crate::llvmgen::view_ret(f) && (is_array_name(&f.ret) || f.ret == "str")) || f.params.iter().any(|p| p.take && (p.ty == "array_u8" || crate::gtype::key_is_scalar_vec(&p.ty)));
     let returns_array = pubs.iter().any(|f| rust_blocks(f)); // G2 B2: str returns are counted too
     let mut decls: Vec<String> = Vec::new();
     for f in &pubs {
@@ -1848,6 +1849,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     format!("{}: {}{}", p.name, if p.take || plain_ty(&tt, &p.ty, 0) && !p.by_ref { "" } else { "&" }, p.ty)
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) && mirror_vec_elem(&tt, &p.ty).is_some() {
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, rty(&p.ty, false))
+                } else if crate::gtype::key_is_scalar_vec(&p.ty) {
+                    // K14-G2: a top-level Vec<scalar> is the std Vec of the rs/rust output
+                    format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, rty(&p.ty, false))
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, descriptor_type(&p.ty))
                 } else if crate::llvmgen::host_state(&tt, p).is_some() {
@@ -1872,7 +1876,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
+        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<::std::vec::Vec<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() || crate::gtype::key_is_scalar_vec(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
             let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
@@ -1962,6 +1966,23 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     pre.push(format!("let pruv__d_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
                     args.push(format!("pruv__d_{}.as_raw()", p.name));
                     uses_keep = true;
+                }
+            } else if crate::gtype::key_is_scalar_vec(&p.ty) {
+                // K14-G2: read -> a view {ptr or null, len, len} of the host buffer; take -> the Vec's own block moves
+                // (Rust allocator marker; capacity >= 1: the take handoff finds its buffer by address)
+                // The `__typed` entry skips the descriptor check, so the length bound (SPEC section 7 item 6) is
+                // checked here with rs/rust's message; a taken block above 2^40 capacity is shrunk to its length.
+                let w = format!("pruv__w_{}", p.name);
+                pre.push(format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name));
+                if p.take {
+                    pre.push(format!("let mut {w} = ::std::mem::ManuallyDrop::new({});", p.name));
+                    pre.push(format!("if {w}.capacity() > 1 << 40 {{ {w}.shrink_to_fit(); }}"));
+                    pre.push(format!("if {w}.capacity() == 0 {{ {w}.reserve_exact(1); }}"));
+                    pre.push(format!("let mut {w} = pruv_owned::PruvOwnedRaw {{ data: {w}.as_mut_ptr() as *mut u8, len: {w}.len() as i64, cap: {w}.capacity() as i64 }};"));
+                    args.push(format!("&mut {w}"));
+                } else {
+                    pre.push(format!("let {w} = pruv_owned::PruvOwnedRaw {{ data: if {0}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {0}.as_ptr() as *mut u8 }}, len: {0}.len() as i64, cap: {0}.len() as i64 }};", p.name));
+                    args.push(format!("&{w}"));
                 }
             } else if crate::llvmgen::host_descriptor(&tt, &p.ty) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 args.push(if p.take { format!("&mut {}.into_raw()", p.name) } else { format!("{}.as_raw()", p.name) });
@@ -2117,6 +2138,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             body.push(format!("{callo};"));
             let inner = adopt_element(&tt, elem, "v");
             body.push(format!("pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_elements::{elem}>(), pruv__out.len, pruv__out.cap, |v| {inner})"));
+        } else if crate::gtype::key_is_scalar_vec(&f.ret) {
+            // K14-G2: the Pruv buffer becomes the std Vec's block (pruv__adopt_vec, Rust allocator layout cap * size)
+            body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
+            body.push(format!("{callo};"));
+            body.push("pruv__adopt_vec(pruv__out.data.cast(), pruv__out.len, pruv__out.cap)".into());
         } else if crate::llvmgen::host_descriptor(&tt, &f.ret) {
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));

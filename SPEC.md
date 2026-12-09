@@ -2902,8 +2902,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [Option field](tests/spec/r6f_17_option_field.pruv), [LLVM](tests/spec/r6f_17_llvm.pruv).
 - R-6f-18 **Integer vector in an entry result.** A root entry may return `Result<Vec<i64>, i64>`.
   Rust moves the vector into the public result. LLVM writes the tag, three vector descriptor words and the
-  error word to the result buffer. The host receives `Result<PruvOwned<i64>, i64>` and takes ownership of
-  the active vector. Tests: [runtime](tests/spec/r6f_18_vec_result.pruv), [internal result rejected](tests/spec/r6f_18_internal_vec.pruv).
+  error word to the result buffer. The host receives `Result<Vec<i64>, i64>` and takes ownership of
+  the active vector (K14-G2: the binding adopts the runtime block as the `Vec` without a copy). Tests: [runtime](tests/spec/r6f_18_vec_result.pruv), [internal result rejected](tests/spec/r6f_18_internal_vec.pruv).
 - R-6f-21 **Record vector fields in entry results (GAPFIX-4, LMAPQL-G7).** A root entry may return one record whose fields are
   `Vec<i64>`, `Vec<bool>`, `Vec<String>`, `Vec<S>`, `Option<S>`, enums and scalars, where every nested record follows R-6p-21
   (as hand Rust's `pub fn match_events(..) -> MatchOutput`). Both backends return it by value: rs/rust with ordinary Rust fields,
@@ -5328,13 +5328,14 @@ read by the checker, the verifier and both backends.
   taken inputs once, as handed off (R-6p-11; the typed-binding exception is below). After the call the contents of a taken
   descriptor are unspecified. Reads borrow in place. Normal return publishes the complete descriptor including
   spare capacity, freed once by the host. Descriptor check and handoff cost O(1), with zero bytes
-  copied for ABI allocations. Bool validation costs O(len). Bindings use `&PruvOwned<T>` for read and
-  `PruvOwned<T>` for take and result. LG-LLVM-DEBT-2 (2026-12-05): the bindings pass a read `&PruvOwned<T>` through
-  the `__typed` entry, which skips that parameter's descriptor check and bool scan: `PruvOwned`'s fields are private,
-  its safe constructors keep `cap <= 2^40`, `len <= cap`, a null buffer exactly when `cap == 0` and valid `T` values,
-  and its only foreign constructor, the unsafe `from_raw`, runs the same descriptor check. The C entry
-  `pruv_abi_<f>` keeps both checks. PERFDEBT-4 C2 (2026-12-08): the same holds for a taken `PruvOwned<T>` (the binding
-  passes `&mut x.into_raw()` of the moved value, a fresh temporary per argument), so `__typed` also skips a take's
+  copied for ABI allocations. Bool validation costs O(len). Bindings use `&Vec<T>` for read and
+  `Vec<T>` for take and result, the rs/rust types (K14-G2, 2026-12-10, replacing `PruvOwned<T>`). LG-LLVM-DEBT-2 (2026-12-05): the bindings pass a read `&Vec<T>` through
+  the `__typed` entry as a view descriptor (its buffer, null when empty, `cap == len`), which skips that parameter's descriptor check and bool scan:
+  Rust typing keeps `len <= cap` and valid `T` values, and the binding first checks `len <= 2^40` with the rs/rust
+  message and panic (`pruv: invalid representation: n (array length)`). The C entry
+  `pruv_abi_<f>` keeps both checks. PERFDEBT-4 C2 (2026-12-08): the same holds for a taken `Vec<T>` (after the same length check the binding
+  hands over the Vec's own block in a fresh descriptor per argument, shrinking a capacity above 2^40 to the length and reserving one
+  element for capacity 0, because the take handoff finds a buffer by address; the bindings reference the Rust allocator marker), so `__typed` also skips a take's
   descriptor check and bool scan (outside the R-6p-21 record scan: with a record root in the same signature the scan's
   own bool phase for that vector stays); and when every declared `take` parameter of the entry is such a vector (not a
   tuple or enum holding one, not the mixed form of R-6f-9) `__typed` registers no handoff record. Then, for a stop
@@ -5346,7 +5347,8 @@ read by the checker, the verifier and both backends.
   (byte size checked, growth clamped to `cap <= 2^40` for every vector element kind and for
   byte arrays and String blocks) or it is a taken input with a valid descriptor. Pruv pushes keep
   `len <= cap`, and its typing keeps valid `T` values; only the O(1) fact that a `cap == 0` descriptor has null data
-  stays checked inline (`pruv: invalid representation`). `PruvText::from_pruv` applies the same inline check to an owned String result. Pruv typing guarantees its UTF-8. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
+  stays checked inline (`pruv: invalid representation`). A scalar `Vec<T>` result becomes the host `Vec<T>` through `pruv__adopt_vec`
+  with no copy (a `cap == 0` buffer with elements, static data, is copied once). `PruvText::from_pruv` applies the same inline check to an owned String result. Pruv typing guarantees its UTF-8. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
   [WinX64](tests/abi/winci/c_caller_p12g.c), [inout option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
@@ -7309,8 +7311,8 @@ docs/RUST_PARITY_SPEC.md section 17.
    value at entry (section 6e).
 6. Array parameters have `0 <= len(a) <= 2^40` and elements in i64 range (assumed; guaranteed for Pruv callers because every alloc is proven <= 2^40;
    for host callers every boundary checks the length at run time, see "Length bound at host boundaries" below; a read
-   `Vec<i64>` / `Vec<bool>` passed through the LLVM `__typed` entry gets the bound from the binding's `PruvOwned<T>`
-   type instead, R-6p-12; in verified output a read `Vec<String>` that meets R-6f-9's lazy conditions gets its
+   `Vec<i64>` / `Vec<bool>` passed through the LLVM `__typed` entry gets the bound from the binding's O(1) length check
+   instead, R-6p-12; in verified output a read `Vec<String>` that meets R-6f-9's lazy conditions gets its
    string-length bound from a checked `requires` element bound `<= 2^40`, the `vec_get` check, or, for elements a
    function sees only through equality, R-6f-9a, which gives no real length bound but a renamed input that meets it;
    a sealed record's `Vec<String>` field on LLVM gets every representation fact from Pruv construction, R-6f-20).

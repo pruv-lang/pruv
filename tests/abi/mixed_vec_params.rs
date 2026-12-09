@@ -25,7 +25,7 @@ fn main() {
     let gate = Gate { at: 9, spoken: b"ok".to_vec() };
     assert_eq!(sol::gate_read(&gate, &strings), 4);
     assert_eq!(sol::gate_take(gate, &ids), 3);
-    assert_eq!(sol::scalar(PruvOwned::from_slice(&[7, 8]), &ids), 3);
+    assert_eq!(sol::scalar(vec![7, 8], &ids), 3);
 
     assert!(sol::with_view(Vec::new(), &ids, "blue"));
     assert_eq!(sol::with_inout(Vec::new(), &ids, &mut [0, 1]), 3);

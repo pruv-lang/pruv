@@ -51,24 +51,24 @@ pub fn nested(take a: Vec<i64>, k: i64) -> i64 ! alloc {
                     "-o", work / "rt.o"], check=True)
     main = work / "main.rs"
     main.write_text("""mod sol;
-use sol::pruv_owned::PruvOwned;
 fn main() {
-    let input = PruvOwned::from_slice(&[2, 1, 4]);
+    let input = vec![2, 1, 4];
     assert_eq!(sol::fold(&input), 14);
-    let p = input.as_slice().as_ptr();
+    let p = input.as_ptr();
     let result = sol::keep(input);
-    assert_eq!(p, result.as_slice().as_ptr());
-    assert_eq!(sol::made().as_slice(), &[73]);
-    let input = PruvOwned::from_slice(&[true, false, true]);
-    let p = input.as_slice().as_ptr();
+    assert_eq!(p, result.as_ptr());
+    assert_eq!(sol::made(), [73]);
+    let input = vec![true, false, true];
+    let p = input.as_ptr();
     let flags = sol::keep_bits(input);
-    assert_eq!(p, flags.as_slice().as_ptr());
+    assert_eq!(p, flags.as_ptr());
     assert_eq!(sol::bits(&flags), 5);
 }
 """)
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe, "-C", f"link-arg={work / 'vec.o'}",
                     "-C", f"link-arg={work / 'rt.o'}"], check=True)
-    check_process([exe], 0, "", "3 3")
+    # K14-G2: the host Vecs move in and out without runtime blocks; made() is the one runtime block, adopted by Rust
+    check_process([exe], 0, "", "1 0")
     print("scalar vector ownership ABI passed")
 
 
