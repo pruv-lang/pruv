@@ -26,10 +26,6 @@ fn unhex(s: &str) -> String {
 
 trait Limit { fn limit(self) -> Option<i64>; }
 impl Limit for Option<i64> { fn limit(self) -> Option<i64> { self } }
-#[cfg(llvm)]
-impl Limit for sol::pruv_elements::PruvOption<i64> {
-    fn limit(self) -> Option<i64> { match self { Self::None => None, Self::Some(v) => Some(v) } }
-}
 
 macro_rules! side {
     ($name:ident, $m:ident) => {
@@ -47,8 +43,7 @@ macro_rules! side {
                  RouteFailed, TokenInvalid, TokenStorageUnavailable, TokenLocked, EdgeDown, DoorOff, PublicUnreachable,
                  PublicProtected, DeleteBusy, DeleteFailed, DnsCleanupFailed, TargetChanged, Busy, GuestMode, Failed, Spawn, NotReady, Exited][i as usize]
             }
-            // Caps fields are read by variant index: the LLVM entry record carries its own copy of the enums
-            // (sol::pruv_elements::*) and a PruvOption, the rs/rust record the module's own types.
+            // Caps fields are read by variant index.
             fn files(x: i64) -> &'static str { ["scope", "copy", "none"][x as usize] }
             fn shell(x: i64) -> &'static str { ["none", "read-only", "approval", "copy"][x as usize] }
             fn write(x: i64) -> &'static str { ["none", "copy"][x as usize] }

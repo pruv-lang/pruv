@@ -7,49 +7,19 @@ mod api;
 mod api;
 
 use api::{Delay, ScanState, Verdict};
-#[cfg(pruv_llvm)]
-use api::pruv_elements::*;
-#[cfg(not(pruv_llvm))]
 use api::*;
-#[cfg(pruv_llvm)]
-use api::pruv_owned::PruvOwned as Native;
-#[cfg(not(pruv_llvm))]
 type Native<T> = Vec<T>;
 #[cfg(pruv_llvm)]
-type Text = api::pruv_owned::PruvText;
+type SignatureText = api::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
-type Text = String;
+type SignatureText = String;
 
 use std::fmt::Write;
 use std::hint::black_box;
 use std::io::{self, BufRead};
 use std::time::{Duration, Instant};
 
-#[cfg(pruv_llvm)]
-use api::pruv_owned::PruvElement as SolElement;
-#[cfg(not(pruv_llvm))]
-trait SolElement {}
-#[cfg(not(pruv_llvm))]
-impl<T> SolElement for T {}
-
-#[cfg(pruv_llvm)]
-fn vector<T: SolElement>(length: usize, values: impl Iterator<Item = T>) -> Native<T> {
-    let mut out = Native::with_capacity(length.max(1));
-    for value in values { out.push(value); }
-    out
-}
-#[cfg(not(pruv_llvm))]
 fn vector<T>(_: usize, values: impl Iterator<Item = T>) -> Native<T> { values.collect() }
-
-#[cfg(pruv_llvm)]
-fn text_value(source: String) -> Text { Native::from_str(&source) }
-#[cfg(not(pruv_llvm))]
-fn text_value(source: String) -> Text { source }
-
-#[cfg(pruv_llvm)]
-fn bytes(text: &Text) -> &[u8] { text.as_slice() }
-#[cfg(not(pruv_llvm))]
-fn bytes(text: &Text) -> &[u8] { text.as_bytes() }
 
 fn hex(bytes: &[u8]) -> String {
     let mut out = String::from("s");
@@ -71,7 +41,7 @@ impl<'a> Tokens<'a> {
         String::from_utf8(data.chunks_exact(2).map(|pair|
             u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()).unwrap()
     }
-    fn list<T: SolElement>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
+    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
         let count = self.number();
         vector(count, (0..count).map(|_| item(self)))
     }
@@ -86,15 +56,13 @@ impl<'a> Tokens<'a> {
     }
     fn rows(&mut self) -> Native<ScanRow> {
         self.list(|p| {
-            let id = text_value(p.string());
+            let id = p.string();
             let stamp = p.stamp();
-            #[cfg(pruv_llvm)]
-            let stamp = match stamp { Some(ms) => PruvOption::Some(ms), None => PruvOption::None };
             let other = p.flag();
             let broad = p.flag();
-            let name = text_value(p.string());
-            let last_at = text_value(p.string());
-            let branch = text_value(p.string());
+            let name = p.string();
+            let last_at = p.string();
+            let branch = p.string();
             let engines = p.list(|p| EngineCount { engine: p.engine(), count: p.number(), approx: p.flag() });
             ScanRow { id, stamp, other, broad, engines, name, last_at, branch }
         })
@@ -115,7 +83,7 @@ enum Output {
     Fill(Confirmed),
     Upsert(Native<ScanRow>),
     Delay(Delay),
-    Signature(Text),
+    Signature(SignatureText),
     Judge(Verdict),
 }
 
@@ -199,14 +167,11 @@ impl Output {
             Self::Upsert(rows) => {
                 let mut out = rows.len().to_string();
                 for row in rows.as_slice() {
-                    #[cfg(pruv_llvm)]
-                    let stamp = match &row.stamp { PruvOption::Some(ms) => Some(*ms), PruvOption::None => None };
-                    #[cfg(not(pruv_llvm))]
                     let stamp = row.stamp;
                     let stamp = stamp.map_or_else(|| "-".to_owned(), |ms| ms.to_string());
                     write!(out, "\t{}\t{stamp}\t{}\t{}\t{}\t{}\t{}\t{}",
-                        hex(bytes(&row.id)), u8::from(row.other), u8::from(row.broad),
-                        hex(bytes(&row.name)), hex(bytes(&row.last_at)), hex(bytes(&row.branch)),
+                        hex(row.id.as_bytes()), u8::from(row.other), u8::from(row.broad),
+                        hex(row.name.as_bytes()), hex(row.last_at.as_bytes()), hex(row.branch.as_bytes()),
                         row.engines.len()).unwrap();
                     for entry in row.engines.as_slice() {
                         write!(out, "\t{}\t{}\t{}", engine_tag(&entry.engine), entry.count, u8::from(entry.approx)).unwrap();
@@ -218,7 +183,7 @@ impl Output {
                 Delay::FullPage => "50", Delay::Running => "500",
                 Delay::Paused => "5000", Delay::Idle => "60000",
             }.to_owned(),
-            Self::Signature(value) => hex(bytes(&value)),
+            Self::Signature(value) => hex(value.as_bytes()),
             Self::Judge(verdict) => verdict_text(verdict),
         }
     }

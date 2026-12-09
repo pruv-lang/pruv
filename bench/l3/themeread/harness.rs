@@ -88,39 +88,15 @@ mod ty {
         match s { Status::Ready => None, Status::FormatNewer => Some("format-newer".to_string()), Status::LoadFailed => Some("load-failed".to_string()) }
     }
     // StateParse has no warnings field: parseThemeState's list is always empty.
-    #[cfg(not(lane_llvm))]
     pub fn state(input: &[u8]) -> String {
         let r = sol::parse_theme_state(input);
         if let Some(s) = status(r.status) { return s; }
         format!("ok {} {} -", r.active.as_deref().unwrap_or("~"), list(&r.order))
     }
-    #[cfg(not(lane_llvm))]
     pub fn state_size(input: &[u8]) -> usize {
         let r = sol::parse_theme_state(input);
         if r.status != Status::Ready { return 1; }
         r.order.len() + r.active.map_or(0, |a| a.len())
-    }
-    // The llvm entry returns its ABI records (PruvOption, PruvOwned<PruvText>); read them as they are.
-    #[cfg(lane_llvm)]
-    fn status_llvm(s: sol::pruv_elements::Status) -> Option<String> {
-        use sol::pruv_elements::Status as S;
-        match s { S::Ready => None, S::FormatNewer => Some("format-newer".to_string()), S::LoadFailed => Some("load-failed".to_string()) }
-    }
-    #[cfg(lane_llvm)]
-    pub fn state(input: &[u8]) -> String {
-        use sol::pruv_elements::PruvOption;
-        let r = sol::parse_theme_state(input);
-        if let Some(s) = status_llvm(r.status) { return s; }
-        let order: Vec<String> = r.order.as_slice().iter().map(|t| t.as_str().to_string()).collect();
-        let active = match &r.active { PruvOption::Some(t) => t.as_str(), PruvOption::None => "~" };
-        format!("ok {} {} -", active, list(&order))
-    }
-    #[cfg(lane_llvm)]
-    pub fn state_size(input: &[u8]) -> usize {
-        use sol::pruv_elements::PruvOption;
-        let r = sol::parse_theme_state(input);
-        if r.status != sol::pruv_elements::Status::Ready { return 1; }
-        r.order.len() + match &r.active { PruvOption::Some(t) => t.len(), PruvOption::None => 0 }
     }
     #[cfg(not(lane_llvm))]
     pub fn targets(input: &[u8]) -> String {

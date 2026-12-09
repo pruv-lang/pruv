@@ -34,8 +34,8 @@ pub struct ImageD { pub name: String, pub file: String, pub range: Option<(u8, u
 pub struct RefD { pub file: String, pub id: String, pub font: FontD }
 pub struct LicD { pub font: bool, pub name: String, pub count: Option<i64>, pub license: String, pub source: String, pub notice: Option<String> }
 
-// hand: values as `Vec<(String, Value)>` with the `Value` enum; rs/rust: the same lists as `Vec<Pair>` (kind + payload
-// fields, LMAPPLAN108-G1 / LMAPVU-G2); rs/llvm: the same flat records as pruv_elements in PruvOwned.
+// hand: values as `Vec<(String, Value)>` with the `Value` enum; both compiled lanes: the same lists as
+// `Vec<Pair>` (kind + payload fields, LMAPPLAN108-G1 / LMAPVU-G2).
 #[cfg(lane_hand)]
 mod ty {
     use super::*;
@@ -106,7 +106,7 @@ mod ty {
     pub fn lics_size(l: &Lics) -> usize { l.len() + l.iter().map(|r| r.notice.as_ref().map_or(0, |n| n.len())).sum::<usize>() }
 }
 
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::*;
     use sol::{Area, AreaBg, Fit, FontDef, FontFile, FontKind, FontRec, FontRef, IconLicense, IconSource, Icons, ImageRef, LicKind,
@@ -175,97 +175,6 @@ mod ty {
     pub fn size(t: &T) -> usize { t.values.len() + t.light.len() + t.dark.len() + t.backgrounds.len() + t.fonts.len() }
     pub fn src_size(s: &Src) -> usize { s.notice.as_ref().map_or(0, |n| n.len()) }
     pub fn lics_size(l: &Lics) -> usize { l.len() + l.iter().map(|r| r.notice.as_ref().map_or(0, |n| n.len())).sum::<usize>() }
-}
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::*;
-    use sol::pruv_elements::{self as e, PruvOption, PruvRecordOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    pub type T = e::Theme;
-    pub type Images = PruvOwned<e::ImageRef>;
-    pub type Refs = PruvOwned<e::FontRef>;
-    pub type Notices = PruvOwned<e::NoticeRef>;
-    pub type Src = e::IconSource;
-    pub type Defs = PruvOwned<e::FontDef>;
-    pub type IconsOpt = PruvRecordOption<e::Icons>;
-    pub type Lics = PruvOwned<e::License>;
-    const AREA: [e::Area; 5] = [e::Area::Window, e::Area::Sidebar, e::Area::Chat, e::Area::Panel, e::Area::Target];
-    const FIT: [e::Fit; 4] = [e::Fit::Cover, e::Fit::Contain, e::Fit::Tile, e::Fit::Center];
-    const POS: [e::Pos; 5] = [e::Pos::Center, e::Pos::Top, e::Pos::Bottom, e::Pos::Left, e::Pos::Right];
-    const LIC: [e::IconLicense; 7] = [e::IconLicense::Mit, e::IconLicense::Isc, e::IconLicense::Apache2, e::IconLicense::Ofl11, e::IconLicense::Cc0, e::IconLicense::User, e::IconLicense::Own];
-    fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    fn opt(s: &Option<String>) -> PruvOption<PruvText> { match s { Some(v) => PruvOption::Some(text(v)), None => PruvOption::None } }
-    fn opt_back(s: &PruvOption<PruvText>) -> Option<String> { match s { PruvOption::Some(v) => Some(v.as_str().to_string()), PruvOption::None => None } }
-    fn range(r: Option<(u8, u8)>) -> PruvOption<e::Range> { match r { Some((lo, hi)) => PruvOption::Some(e::Range { lo, hi }), None => PruvOption::None } }
-    fn list<A, B: sol::pruv_owned::PruvElement>(src: &[A], f: impl Fn(&A) -> B) -> PruvOwned<B> {
-        let mut out = PruvOwned::with_capacity(src.len());
-        for a in src { out.push(f(a)); }
-        out
-    }
-    fn font(f: &FontD) -> e::FontFile {
-        let notice = match &f.notice { NoticeD::Absent => e::Notice::Absent, NoticeD::Null => e::Notice::Null, NoticeD::Id(s) => e::Notice::Id(text(s)) };
-        e::FontFile { file: text(&f.file), family: text(&f.family), weight: f.weight, style: text(&f.style), license: text(&f.license), source: text(&f.source), notice }
-    }
-    fn font_back(f: &e::FontFile) -> FontD {
-        let notice = match &f.notice { e::Notice::Absent => NoticeD::Absent, e::Notice::Null => NoticeD::Null, e::Notice::Id(s) => NoticeD::Id(s.as_str().to_string()) };
-        FontD { file: f.file.as_str().to_string(), family: f.family.as_str().to_string(), weight: f.weight, style: f.style.as_str().to_string(),
-            license: f.license.as_str().to_string(), source: f.source.as_str().to_string(), notice }
-    }
-    fn vmap(src: &[(String, ValD)]) -> PruvOwned<e::Pair> {
-        list(src, |(k, v)| match v {
-            ValD::Text(s) => e::Pair { key: text(k), kind: e::ValKind::Text, text: text(s), num: 0.0, fonts: PruvOwned::with_capacity(0) },
-            ValD::Num(n) => e::Pair { key: text(k), kind: e::ValKind::Num, text: text(""), num: *n, fonts: PruvOwned::with_capacity(0) },
-            ValD::Fonts(l) => e::Pair { key: text(k), kind: e::ValKind::Fonts, text: text(""), num: 0.0,
-                fonts: list(l, |(file, name)| e::FontRec { kind: if *file { e::FontKind::File } else { e::FontKind::Local }, name: text(name) }) },
-        })
-    }
-    fn vmap_back(src: &PruvOwned<e::Pair>) -> Vec<(String, ValD)> {
-        src.as_slice().iter().map(|p| (p.key.as_str().to_string(), match p.kind {
-            e::ValKind::Text => ValD::Text(p.text.as_str().to_string()),
-            e::ValKind::Num => ValD::Num(p.num),
-            e::ValKind::Fonts => ValD::Fonts(p.fonts.as_slice().iter().map(|f| (f.kind == e::FontKind::File, f.name.as_str().to_string())).collect()),
-        })).collect()
-    }
-    fn src_of(s: &SrcD) -> e::IconSource { e::IconSource { license: LIC[s.license], source: opt(&s.source), notice: opt(&s.notice) } }
-    pub fn src(s: &SrcD) -> Src { src_of(s) }
-    pub fn src_back(s: &Src) -> SrcD { SrcD { license: s.license as usize, source: opt_back(&s.source), notice: opt_back(&s.notice) } }
-    fn icons_rec(i: &IconsD) -> e::Icons { e::Icons { file: text(&i.file), count: i.count, sources: list(&i.sources, src_of) } }
-    pub fn icons(i: &Option<IconsD>) -> IconsOpt { match i { Some(i) => PruvRecordOption::Some(icons_rec(i)), None => PruvRecordOption::None } }
-    fn icons_back(i: &PruvOption<e::Icons>) -> Option<IconsD> {
-        match i {
-            PruvOption::Some(i) => Some(IconsD { file: i.file.as_str().to_string(), count: i.count, sources: i.sources.as_slice().iter().map(src_back).collect() }),
-            PruvOption::None => None,
-        }
-    }
-    pub fn defs(src: &[(String, FontD)]) -> Defs { list(src, |(id, f)| e::FontDef { id: text(id), font: font(f) }) }
-    pub fn theme(t: &ThemeD) -> T {
-        e::Theme { name: text(&t.name), values: vmap(&t.values), light: vmap(&t.light), dark: vmap(&t.dark),
-            backgrounds: list(&t.bgs, |b| e::AreaBg { area: AREA[b.area], image: opt(&b.image), opacity: b.opacity, fit: FIT[b.fit], position: POS[b.pos], blur: b.blur, range: range(b.range) }),
-            fonts: defs(&t.fonts), icons: match &t.icons { Some(i) => PruvOption::Some(icons_rec(i)), None => PruvOption::None } }
-    }
-    pub fn theme_back(t: &T) -> ThemeD {
-        ThemeD { name: t.name.as_str().to_string(), values: vmap_back(&t.values), light: vmap_back(&t.light), dark: vmap_back(&t.dark),
-            bgs: t.backgrounds.as_slice().iter().map(|b| BgD { area: b.area as usize, image: opt_back(&b.image), opacity: b.opacity, fit: b.fit as usize, pos: b.position as usize, blur: b.blur,
-                range: match &b.range { PruvOption::Some(r) => Some((r.lo, r.hi)), PruvOption::None => None } }).collect(),
-            fonts: t.fonts.as_slice().iter().map(|d| (d.id.as_str().to_string(), font_back(&d.font))).collect(), icons: icons_back(&t.icons) }
-    }
-    pub fn images(src: &[ImageD]) -> Images { list(src, |i| e::ImageRef { name: text(&i.name), file: text(&i.file), range: range(i.range) }) }
-    pub fn refs(src: &[RefD]) -> Refs { list(src, |r| e::FontRef { file: text(&r.file), id: text(&r.id), font: font(&r.font) }) }
-    pub fn notices(src: &[(String, String)]) -> Notices { list(src, |(n, f)| e::NoticeRef { name: text(n), file: text(f) }) }
-    pub fn rewrite(t: T, images: &Images, refs: &Refs) -> T { sol::rewrite_refs(t, images, refs) }
-    pub fn icon(s: Src, notices: &Notices) -> Src { sol::rewrite_icon_source(s, notices) }
-    pub fn lic(d: &Defs, i: &IconsOpt) -> Lics { sol::rebuild_licenses(d, i) }
-    pub fn lics_back(l: &Lics) -> Vec<LicD> {
-        l.as_slice().iter().map(|r| LicD { font: r.kind == e::LicKind::Font, name: r.name.as_str().to_string(),
-            count: match r.count { PruvOption::Some(n) => Some(n), PruvOption::None => None }, license: r.license.as_str().to_string(),
-            source: r.source.as_str().to_string(), notice: opt_back(&r.notice) }).collect()
-    }
-    pub fn size(t: &T) -> usize { t.values.len() + t.light.len() + t.dark.len() + t.backgrounds.len() + t.fonts.len() }
-    pub fn src_size(s: &Src) -> usize { match &s.notice { PruvOption::Some(n) => n.len(), PruvOption::None => 0 } }
-    pub fn lics_size(l: &Lics) -> usize {
-        l.len() + l.as_slice().iter().map(|r| match &r.notice { PruvOption::Some(n) => n.len(), PruvOption::None => 0 }).sum::<usize>()
-    }
 }
 use ty::*;
 

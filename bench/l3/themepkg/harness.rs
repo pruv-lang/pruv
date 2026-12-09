@@ -59,19 +59,13 @@ fn built(local: &[Vec<u8>], tail: &[u8]) -> String {
     out
 }
 
-#[cfg(llvm)]
-use sol::pruv_elements::{FileRow as PruvFileRow, ZipSource as PruvZipSource, ZipEntry as PruvZipEntry};
-#[cfg(all(not(llvm), not(hand_only)))]
+#[cfg(not(hand_only))]
 use sol::{FileRow as PruvFileRow, ZipSource as PruvZipSource, ZipEntry as PruvZipEntry};
 
-#[cfg(llvm)]
-type Records<T> = sol::pruv_owned::PruvOwned<T>;
-#[cfg(all(not(llvm), not(hand_only)))]
+#[cfg(not(hand_only))]
 type Records<T> = Vec<T>;
 
-#[cfg(llvm)]
-fn native_string(s: &str) -> sol::pruv_owned::PruvText { sol::pruv_owned::PruvOwned::from_str(s) }
-#[cfg(all(not(llvm), not(hand_only)))]
+#[cfg(not(hand_only))]
 fn native_string(s: &str) -> String { s.to_owned() }
 
 #[cfg(not(hand_only))]
@@ -104,17 +98,6 @@ fn build_pruv(input: &Records<PruvZipSource>, items: &[hand::ZipSource]) -> Resu
     let mut local = Vec::new();
     for item in items { local.push(sol::local_header(&item.path, item.bytes, item.crc)); }
     Ok(hand::ZipParts { local, tail })
-}
-#[cfg(llvm)]
-fn zip_labels(entry: &PruvZipEntry) -> (&[u8], &'static str, &'static str) {
-    use sol::pruv_elements::{Role, Method};
-    let role = match entry.role {
-        Role::Manifest => "Manifest", Role::Image => "Image", Role::Font => "Font",
-        Role::FontNotice => "FontNotice", Role::Icons => "Icons", Role::IconNotice => "IconNotice",
-        Role::Signature => "Signature",
-    };
-    let method = match entry.method { Method::Stored => "Stored", Method::Deflate => "Deflate" };
-    (entry.path.as_slice(), role, method)
 }
 
 fn case(line: &str) -> (String, String) {
@@ -186,12 +169,6 @@ fn case(line: &str) -> (String, String) {
                 read_pruv(&data).map_or_else(|err| format!("{err:?}"), |entries| {
                     let mut out = String::from("Ok");
                     for e in entries.as_slice() {
-                        #[cfg(llvm)]
-                        let (path, role, method) = zip_labels(e);
-                        #[cfg(llvm)]
-                        write!(out, ",{}:{role}:{method}:{}:{}:{}:{}", hex(path),
-                            e.offset, e.compressed, e.bytes, e.crc).unwrap();
-                        #[cfg(not(llvm))]
                         write!(out, ",{}:{:?}:{:?}:{}:{}:{}:{}", hex(e.path.as_bytes()), e.role,
                             e.method, e.offset, e.compressed, e.bytes, e.crc).unwrap();
                     }

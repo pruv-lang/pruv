@@ -28,88 +28,6 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-#[cfg(llvm)]
-mod lane {
-    use super::sol::{self, pruv_elements as abi, pruv_owned::{PruvOwned, PruvText}};
-    pub use abi::{TsState, UiIn};
-    pub use sol::{off_guard, open_guard, port_address, resume_human, row_kind, ts_address,
-        ts_is_on, ts_phase, ts_suggested_port, GateIn, TsPhase, Wait};
-
-    pub fn phase(p: TsPhase) -> abi::TsPhase {
-        match p {
-            TsPhase::Missing => abi::TsPhase::Missing,
-            TsPhase::Stopped => abi::TsPhase::Stopped,
-            TsPhase::NeedsLogin => abi::TsPhase::NeedsLogin,
-            TsPhase::NeedsMachineAuth => abi::TsPhase::NeedsMachineAuth,
-            TsPhase::Ready => abi::TsPhase::Ready,
-            TsPhase::On => abi::TsPhase::On,
-            TsPhase::Conflict => abi::TsPhase::Conflict,
-            TsPhase::NeedsApproval => abi::TsPhase::NeedsApproval,
-            TsPhase::Denied => abi::TsPhase::Denied,
-            TsPhase::Error => abi::TsPhase::Error,
-        }
-    }
-    pub fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    pub fn option<T>(value: Option<T>) -> abi::PruvOption<T> {
-        match value {
-            Some(value) => abi::PruvOption::Some(value),
-            None => abi::PruvOption::None,
-        }
-    }
-    pub fn copy_target(state: TsState) -> abi::CopyTarget { sol::copy_target(state) }
-    pub fn copy_kind(copy: &abi::CopyTarget) -> &'static str {
-        ["Nothing", "Command", "OffCommand", "Hint"][match copy.kind {
-            abi::CopyKind::Nothing => 0, abi::CopyKind::Command => 1,
-            abi::CopyKind::OffCommand => 2, abi::CopyKind::Hint => 3,
-        }]
-    }
-    pub fn describe(ui: UiIn) -> PruvOwned<abi::Item> { sol::describe(&ui) }
-    pub fn menu_groups(ui: UiIn, deps: bool, has: bool, wait: Wait, copy: bool) -> PruvOwned<abi::Item> {
-        sol::menu_groups(&ui, deps, has, wait, copy)
-    }
-    pub fn refresh_item(reading: bool) -> abi::Item { sol::refresh_item(reading) }
-    pub fn item(row: &abi::Item) -> String {
-        use abi::ItemKind::*;
-        let kind = match row.kind {
-            Missing => "Missing",
-            Stopped => "Stopped",
-            NeedsLogin => "NeedsLogin",
-            NeedsMachineAuth => "NeedsMachineAuth",
-            Ready => "Ready",
-            ReadyAddress => "ReadyAddress",
-            On => "On",
-            OnNoAddress => "OnNoAddress",
-            NotOwned => "NotOwned",
-            Detail => "Detail",
-            Conflict => "Conflict",
-            CommandBox => "CommandBox",
-            NeedsApproval => "NeedsApproval",
-            Denied => "Denied",
-            DeniedNoHint => "DeniedNoHint",
-            Error => "Error",
-            ErrorDetail => "ErrorDetail",
-            HumanBox => "HumanBox",
-            Download => "Download",
-            Start => "Start",
-            SignIn => "SignIn",
-            Admin => "Admin",
-            TurnOn => "TurnOn",
-            TurnOff => "TurnOff",
-            OpenOnPort => "OpenOnPort",
-            Approval => "Approval",
-            Reopen => "Reopen",
-            Quit => "Quit",
-            Copy => "Copy",
-            Reread => "Reread",
-        };
-        let why = match row.why {
-            abi::Why::Free => "Free", abi::Why::Locked => "Locked",
-            abi::Why::Waiting => "Waiting", abi::Why::Held => "Held",
-        };
-        format!("{kind}:{}:{why}", u8::from(row.disabled))
-    }
-}
-
 macro_rules! native_lane {
     ($name:ident, $module:ident) => {
         mod $name {
@@ -130,7 +48,6 @@ macro_rules! native_lane {
     };
 }
 native_lane!(baseline, hand);
-#[cfg(not(llvm))]
 native_lane!(lane, sol);
 
 fn hex(bytes: &[u8]) -> String {
@@ -325,10 +242,7 @@ fn main() {
             for line in std::fs::read_to_string(&args[2]).unwrap().lines() {
                 let fields: Vec<_> = line.split('\t').collect();
                 let hand = evaluate!(baseline, as_bytes, &fields);
-                #[cfg(not(llvm))]
                 let pruv = evaluate!(lane, as_bytes, &fields);
-                #[cfg(llvm)]
-                let pruv = evaluate!(lane, as_slice, &fields);
                 println!("{hand}|{pruv}");
             }
         }
