@@ -1,0 +1,845 @@
+// LMAP-VD: schedule-save card lines and the schedule input check order from Lair afb593333 src/backend/schedules.ts
+// (scheduleSaveDetails 229-278, taskImportDetails 280-292, scheduleLinkDetails 297-302, describeChat 305-311,
+// describeScriptChat 317-329, checkScheduleInput 405-480, checkScheduleSaveInput 496-505, checkScheduleChat 593-602).
+pub enum Has { Missing, Null, Value, Other }
+pub enum ClearIn { Missing, True, Other }
+pub enum Kind { Ai, Script, Local }
+pub enum Tier { Cheap, Mid, Strong }
+pub enum Iso { Worktree, Copy }
+pub enum ChatKind { New, Off, Same }
+pub enum ChatSeen { Unset, New, Off, Same, Shape }
+pub enum Bad {
+  Input, NameLength, AnyShape, AnyTask, FallbackShape, ScriptWithLocal, ScriptShape, ScriptUrl, ScriptProfile, Trigger,
+  Local, ChatShape, ScriptChatNone, NotifyNeedsSame, LocalNoChat, PromptLength, Engine, ModelMissing, Model, ProjectPath,
+  AccountShape, AnyAccount, Repeat, Precheck, PrecheckInvalid, Stop, AnySameChat
+}
+
+// One schedule input as the host reads it. `*_bad` are the verdicts of ported callees the host runs (see README).
+pub struct Raw {
+  object: bool, name: Option<String>, any: Has, any_tier: Option<String>, fallback: Has, script: Has,
+  url: Option<String>, url_given: bool, url_ok: bool, profile: Option<String>, profile_given: bool, trigger_bad: bool,
+  local: Has, every: bool, script_local_bad: bool, local_bad: bool,
+  chat: Has, chat_kind: Option<String>, chat_id: Option<String>, chat_id_other: bool, notify: NotifyIn, notify_true: bool,
+  prompt: Option<String>, engine: Option<String>, model: Option<String>, model_given: bool, path: Option<String>,
+  account: Option<String>, account_given: bool, repeat_bad: bool, precheck_bad: bool, precheck_set: bool,
+  precheck_null: bool, clear: ClearIn, stop_bad: bool, iso: Option<String>
+}
+
+// The saved schedule an edit falls back to (ScheduleSaveDefaults).
+pub struct Saved { any: bool, account: Option<String>, chat_same: bool }
+
+// ---- copied unchanged from bench/l3/schedtext (LMAP-UV; it copied space_width..units_over from bench/l3/schedpick, LMAP-TG).
+// ---- JS String.prototype.trim set, UTF-16 unit counts and control checks (copied from bench/l3/schedpick, LMAP-TG; Lair
+// 8abc683d7 does not change these lines). `wide` is false everywhere in this piece.
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+
+// UTF-16 length of text[lo..hi] from UTF-8 bytes (4-byte sequences are two units), stopping once past `cap`.
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// CONTROL (:348) with `tab_ok == false`, COMMAND_CONTROL (shared/schedules.ts:11) with `tab_ok == true`:
+fn trim_range_empty(text: str, wide: bool) -> bool {
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, wide);
+  return start == n;
+}
+
+fn trimmed(text: str) -> String ! alloc {
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, false);
+  let end: usize = trim_end(text, start, n, false);
+  return string_from(subview(text, start, end));
+}
+
+// ---- checkScheduleEngineAccount / Chat 489-497 (verdicts; the host throws), checkScheduleModel 499-507,
+// checkNotifyParent 509-517 on host-typed facts.
+pub fn check_engine_account(engine_any: bool, account_auto: bool) -> bool {
+  return !(engine_any && !account_auto);
+}
+
+pub fn check_engine_chat(engine_any: bool, chat_same: bool) -> bool {
+  return !(engine_any && chat_same);
+}
+
+pub enum Slot { Missing, Text, Other }
+pub enum ModelVerdict { Keep, Empty, MissingBad, Bad }
+
+pub fn check_model(slot: Slot, text: str, allow_missing: bool) -> ModelVerdict {
+  match slot {
+    Slot::Missing => {
+      if allow_missing { return ModelVerdict::Empty; }
+      return ModelVerdict::MissingBad;
+    },
+    Slot::Other => { return ModelVerdict::Bad; },
+    Slot::Text => {
+      if trim_range_empty(text, false) {
+        if allow_missing { return ModelVerdict::Empty; }
+        return ModelVerdict::MissingBad;
+      }
+      if units_over(text, 0, usize(len(text)), 128) { return ModelVerdict::Bad; }
+      return ModelVerdict::Keep;
+    }
+  }
+  return ModelVerdict::Bad;
+}
+
+pub enum NotifyIn { Unset, Bool, Other }
+pub enum NotifyVerdict { Good, Shape, NeedsSameChat }
+
+pub fn check_notify(notify: NotifyIn, chat_same: bool) -> NotifyVerdict {
+  match notify {
+    NotifyIn::Unset => { return NotifyVerdict::Good; },
+    NotifyIn::Other => { return NotifyVerdict::Shape; },
+    NotifyIn::Bool => {
+      if !chat_same { return NotifyVerdict::NeedsSameChat; }
+      return NotifyVerdict::Good;
+    }
+  }
+  return NotifyVerdict::Shape;
+}
+
+// ---- checkScriptTrigger 519-544 on host-typed facts (`isAbsolute` and the JSON shape are host facts).
+
+
+// ---- UTF-16 prefix cut (clipValue 212-214, quoted 726-731 slice(0, 7) on headOid): the largest char boundary whose prefix
+// fits `cap` UTF-16 units. KD: when `cap` falls inside an astral pair JS keeps the lone high surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn clip_value(text: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 3
+{
+  let n: usize = usize(len(text));
+  if units_over(text, 0, n, max) {
+    let p: usize = units_prefix(text, max);
+    let mut out: String = string_from(subview(text, 0, p));
+    out = string_push_char(move out, 8230);
+    return move out;
+  }
+  return string_from(text);
+}
+
+
+// JS \s (the trim set), per code point.
+fn js_space(v: i64) -> bool {
+  if v == 32 || (9 <= v && v <= 13) || v == 160 || v == 5760 || (8192 <= v && v <= 8202) { return true; }
+  return v == 8232 || v == 8233 || v == 8239 || v == 8287 || v == 12288 || v == 65279;
+}
+
+// replace(/\s+/g, ' ')
+fn squeeze(text: str) -> String ! alloc
+  requires len(text) <= 1000000
+  ensures len(result) <= len(text)
+{
+  let mut out: String = string_with_capacity(len(text));
+  let mut in_space: bool = false;
+  for c in text.chars()
+    invariant len(out) <= index(c)
+  {
+    if js_space(i64(c)) {
+      if !in_space { out = string_push_char(move out, 32); in_space = true; }
+    } else {
+      in_space = false;
+      out = string_push_char(move out, c);
+    }
+  }
+  return move out;
+}
+
+fn has_nul(text: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b))
+    decreases hi - i
+  {
+    if b[i] == 0 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+
+// ---- tables (ENGINE_IDS contracts.ts:466, SCHEDULE_MODEL_TIERS role-policy.ts:103), compared in place.
+fn engine_known(id: str) -> bool {
+  return string_eq(id, "codex") || string_eq(id, "claude") || string_eq(id, "agy") || string_eq(id, "grok") || string_eq(id, "opencode")
+    || string_eq(id, "kiro") || string_eq(id, "qwen") || string_eq(id, "gemini") || string_eq(id, "copilot") || string_eq(id, "cursor");
+}
+
+fn tier_given(t: Option<Tier>) -> bool {
+  match t { Some(v) => { return true; }, None => { return false; } }
+  return false;
+}
+
+fn chat_given(c: Option<ChatKind>) -> bool {
+  match c { Some(v) => { return true; }, None => { return false; } }
+  return false;
+}
+
+fn text_given(t: Option<String>) -> bool {
+  match t { Some(v) => { return true; }, None => { return false; } }
+  return false;
+}
+
+fn tier_of(text: Option<String>) -> Option<Tier> {
+  match text {
+    Some(t) => {
+      if string_eq(t, "cheap") { return Some(Tier::Cheap); }
+      if string_eq(t, "mid") { return Some(Tier::Mid); }
+      if string_eq(t, "strong") { return Some(Tier::Strong); }
+      return None;
+    },
+    None => { return None; }
+  }
+  return None;
+}
+
+fn notify_bad(notify: NotifyIn, chat: ChatSeen) -> Option<Bad> {
+  match check_notify(notify, chat == ChatSeen::Same) {
+    NotifyVerdict::Good => { return None; },
+    NotifyVerdict::Shape => { return Some(Bad::ChatShape); },
+    NotifyVerdict::NeedsSameChat => { return Some(Bad::NotifyNeedsSame); }
+  }
+  return None;
+}
+
+// ---- checkScheduleChat 593-602 (kind only; the session id stays the host's).
+pub fn check_chat(raw: ref Raw) -> ChatSeen {
+  if raw.chat == Has::Missing || raw.chat == Has::Null { return ChatSeen::Unset; }
+  if raw.chat == Has::Other { return ChatSeen::Shape; }
+  match raw.chat_kind {
+    Some(k) => {
+      if string_eq(k, "new") { return ChatSeen::New; }
+      if string_eq(k, "none") { return ChatSeen::Off; }
+      if !string_eq(k, "same") { return ChatSeen::Shape; }
+    },
+    None => { return ChatSeen::Shape; }
+  }
+  if raw.chat_id_other { return ChatSeen::Shape; }
+  match raw.chat_id {
+    Some(id) => {
+      if units_over(id, 0, usize(len(id)), 128) { return ChatSeen::Shape; }
+      return ChatSeen::Same;
+    },
+    None => { return ChatSeen::Same; }
+  }
+  return ChatSeen::Same;
+}
+
+// The name after the control-to-space replace and trim (NFC is the host's).
+pub fn clean_name(name: str) -> String ! alloc
+  requires len(name) <= 1000000
+{
+  let n: usize = usize(len(name));
+  let start: usize = trim_start(name, 0, n, true);
+  let end: usize = trim_end(name, start, n, true);
+  return controls_to_space(subview(name, start, end));
+}
+
+fn controls_to_space(body: str) -> String ! alloc
+  requires len(body) <= 1000000
+{
+  let mut out: String = string_with_capacity(len(body));
+  for c in body.chars()
+    invariant len(out) <= index(c)
+  {
+    let v: i64 = i64(c);
+    if v < 32 || (127 <= v && v <= 159) || v == 8232 || v == 8233 { out = string_push_char(move out, 32); } else { out = string_push_char(move out, c); }
+  }
+  return move out;
+}
+
+fn name_bad(name: Option<String>) -> bool {
+  match name {
+    Some(text) => {
+      let n: usize = usize(len(text));
+      let start: usize = trim_start(text, 0, n, true);
+      let end: usize = trim_end(text, start, n, true);
+      return start == end || units_over(text, start, end, 80);
+    },
+    None => { return true; }
+  }
+  return true;
+}
+
+pub fn input_kind(raw: ref Raw) -> Kind {
+  if raw.script != Has::Missing { return Kind::Script; }
+  if raw.local == Has::Value || raw.local == Has::Other || raw.every { return Kind::Local; }
+  return Kind::Ai;
+}
+
+pub fn isolation(raw: ref Raw) -> Option<Iso> {
+  match raw.iso {
+    Some(k) => {
+      if string_eq(k, "worktree") { return Some(Iso::Worktree); }
+      if string_eq(k, "copy") { return Some(Iso::Copy); }
+      return None;
+    },
+    None => { return None; }
+  }
+  return None;
+}
+
+pub fn clear_precheck(raw: ref Raw) -> bool {
+  return !raw.precheck_set && (raw.precheck_null || raw.clear == ClearIn::True);
+}
+
+fn script_bad(raw: ref Raw) -> Option<Bad> {
+  if raw.local == Has::Value || raw.local == Has::Other { return Some(Bad::ScriptWithLocal); }
+  if raw.script != Has::Value { return Some(Bad::ScriptShape); }
+  if raw.url_given {
+    let mut ok: bool = false;
+    match raw.url {
+      Some(u) => {
+        let n: usize = usize(len(u));
+        let start: usize = trim_start(u, 0, n, false);
+        let end: usize = trim_end(u, start, n, false);
+        ok = start < end && !units_over(u, start, end, 4000) && !has_nul(u, start, end) && raw.url_ok;
+      },
+      None => {}
+    }
+    if !ok { return Some(Bad::ScriptUrl); }
+  }
+  if raw.profile_given {
+    let mut ok: bool = false;
+    match raw.profile {
+      Some(p) => {
+        let n: usize = usize(len(p));
+        let start: usize = trim_start(p, 0, n, false);
+        let end: usize = trim_end(p, start, n, false);
+        ok = start < end && !units_over(p, start, end, 128) && !has_nul(p, start, end);
+      },
+      None => {}
+    }
+    if !ok { return Some(Bad::ScriptProfile); }
+  }
+  if raw.trigger_bad { return Some(Bad::Trigger); }
+  if raw.script_local_bad { return Some(Bad::Local); }
+  let chat: ChatSeen = check_chat(raw);
+  if chat == ChatSeen::Shape { return Some(Bad::ChatShape); }
+  if chat == ChatSeen::Off { return Some(Bad::ScriptChatNone); }
+  return notify_bad(raw.notify, chat);
+}
+
+fn local_bad(raw: ref Raw) -> Option<Bad> {
+  if raw.local_bad { return Some(Bad::Local); }
+  let chat: ChatSeen = check_chat(raw);
+  if chat == ChatSeen::Shape { return Some(Bad::ChatShape); }
+  if (chat != ChatSeen::Unset && chat != ChatSeen::New) || raw.notify_true { return Some(Bad::LocalNoChat); }
+  return None;
+}
+
+fn ai_bad(raw: ref Raw, editing: bool, tier: Option<Tier>) -> Option<Bad> {
+  let mut prompt_ok: bool = false;
+  match raw.prompt {
+    Some(p) => { prompt_ok = !trim_range_empty(p, false) && !units_over(p, 0, usize(len(p)), 20000); },
+    None => {}
+  }
+  if !prompt_ok { return Some(Bad::PromptLength); }
+  let mut engine_ok: bool = false;
+  match raw.engine {
+    Some(e) => { engine_ok = engine_known(e); },
+    None => {}
+  }
+  if !engine_ok { return Some(Bad::Engine); }
+  let mut verdict: ModelVerdict = ModelVerdict::Keep;
+  match raw.model {
+    Some(m) => { verdict = check_model(Slot::Text, m, true); },
+    None => {
+      if raw.model_given { verdict = check_model(Slot::Other, "", true); } else { verdict = check_model(Slot::Missing, "", true); }
+    }
+  }
+  if verdict == ModelVerdict::MissingBad { return Some(Bad::ModelMissing); }
+  if verdict == ModelVerdict::Bad { return Some(Bad::Model); }
+  let mut path_ok: bool = false;
+  match raw.path {
+    Some(p) => { path_ok = len(p) > 0 && !units_over(p, 0, usize(len(p)), 8192); },
+    None => {}
+  }
+  if !path_ok { return Some(Bad::ProjectPath); }
+  let mut auto: bool = false;
+  match raw.account {
+    Some(a) => {
+      if units_over(a, 0, usize(len(a)), 128) { return Some(Bad::AccountShape); }
+      auto = string_eq(a, "auto");
+    },
+    None => {
+      if raw.account_given { return Some(Bad::AccountShape); }
+    }
+  }
+  if (raw.account_given || !editing) && !check_engine_account(tier_given(tier), auto) { return Some(Bad::AnyAccount); }
+  if raw.repeat_bad { return Some(Bad::Repeat); }
+  if raw.precheck_bad { return Some(Bad::Precheck); }
+  if raw.clear == ClearIn::Other { return Some(Bad::PrecheckInvalid); }
+  if raw.stop_bad { return Some(Bad::Stop); }
+  let chat: ChatSeen = check_chat(raw);
+  if chat == ChatSeen::Shape { return Some(Bad::ChatShape); }
+  if !check_engine_chat(tier_given(tier), chat == ChatSeen::Same) { return Some(Bad::AnySameChat); }
+  return notify_bad(raw.notify, chat);
+}
+
+// checkScheduleInput 405-480: the first failing rule in Lair order, or None.
+pub fn check_input(raw: ref Raw, editing: bool) -> Option<Bad> {
+  if !raw.object { return Some(Bad::Input); }
+  if name_bad(raw.name) { return Some(Bad::NameLength); }
+  let tier: Option<Tier> = tier_of(raw.any_tier);
+  if (raw.any == Has::Value || raw.any == Has::Other) && (!tier_given(tier) || raw.any == Has::Other) { return Some(Bad::AnyShape); }
+  if tier_given(tier) && (raw.script != Has::Missing || raw.local == Has::Value || raw.local == Has::Other || raw.every) {
+    return Some(Bad::AnyTask);
+  }
+  if raw.fallback == Has::Other { return Some(Bad::FallbackShape); }
+  let kind: Kind = input_kind(raw);
+  if kind == Kind::Script { return script_bad(raw); }
+  if kind == Kind::Local { return local_bad(raw); }
+  return ai_bad(raw, editing, tier);
+}
+
+// checkScheduleSaveInput 496-505: checkScheduleInput, then the edit fallbacks for engineAny / account / chat.
+pub fn check_save(raw: ref Raw, editing: bool, saved: ref Saved) -> Option<Bad> {
+  let first: Option<Bad> = check_input(raw, editing);
+  match first { Some(b) => { return Some(b); }, None => {} }
+  if input_kind(raw) != Kind::Ai { return None; }
+  let any: bool = tier_given(tier_of(raw.any_tier)) || (raw.any == Has::Missing && saved.any);
+  let mut auto: bool = false;
+  match raw.account {
+    Some(a) => { auto = string_eq(a, "auto"); },
+    None => {
+      match saved.account {
+        Some(a) => { auto = string_eq(a, "auto"); },
+        None => {}
+      }
+    }
+  }
+  if !check_engine_account(any, auto) { return Some(Bad::AnyAccount); }
+  let chat: ChatSeen = check_chat(raw);
+  let mut same: bool = chat == ChatSeen::Same;
+  if chat == ChatSeen::Unset { same = saved.chat_same; }
+  if !check_engine_chat(any, same) { return Some(Bad::AnySameChat); }
+  return None;
+}
+
+// ---- card lines. The host joins them with '\n' parts (joinCardLines) and builds each wire text from `key`.
+pub enum Key {
+  New, Edit, Repeat, Stop, Folder, FolderWorktree, FolderCopy, ScriptUrl, ScriptProfile, Shell, ScriptChatHere, ScriptChatSame,
+  ScriptChatNew, ScriptChatNextNew, NotifyOn, NotifyOff, LocalCommand, Engine, EngineAccount, EngineAny, PrecheckCommand,
+  PrecheckClear, Prompt, ChatEveryNew, ChatNone, ChatNextNew, ChatSame, LinkHead
+}
+pub struct Line { key: Key, a: String, b: String }
+
+// The checked schedule input the card shows (ScheduleInput after checkScheduleInput).
+pub struct Input {
+  kind: Kind, name: String, path: String, github: bool, has_stop: bool,
+  url: Option<String>, profile: Option<String>, connector: Option<String>, command: String, timeout: Option<u64>,
+  engine: String, model: String, effort: Option<String>, tier: Option<Tier>, account: Option<String>, iso: Option<Iso>,
+  precheck: Option<String>, precheck_clear: bool, prompt: String, chat: Option<ChatKind>, chat_id: Option<String>, notify: Option<bool>
+}
+
+// Card facts: the edited id, `args.command`, the host title of the picked chat, the caller id and sameChatUsable(caller).
+pub struct Card { id: Option<String>, command: Option<String>, title: Option<String>, caller: Option<String>, caller_usable: bool }
+
+fn line(key: Key, take a: String, take b: String) -> Line ! alloc {
+  return Line { key: key, a: move a, b: move b };
+}
+
+fn bare(key: Key) -> Line ! alloc {
+  return Line { key: key, a: string_new(), b: string_new() };
+}
+
+fn short_id(id: str) -> String ! alloc {
+  return string_from(subview(id, 0, units_prefix(id, 8)));
+}
+
+fn chat_title(title: Option<String>, id: str) -> String ! alloc
+  requires len(id) <= 1000000 && (!is_some(title) || len(some_val(title)) <= 1000000)
+{
+  match title {
+    Some(t) => { return clip_value(t, 80); },
+    None => { return clip_value(subview(id, 0, units_prefix(id, 8)), 80); }
+  }
+  return string_new();
+}
+
+// describeChat 305-311.
+pub fn describe_chat(chat: Option<ChatKind>, id: Option<String>, creating: bool, title: Option<String>) -> Option<Line> ! alloc
+  requires (!is_some(id) || len(some_val(id)) <= 1000000) && (!is_some(title) || len(some_val(title)) <= 1000000)
+{
+  match chat {
+    None => {
+      if creating { return Some(bare(Key::ChatEveryNew)); }
+      return None;
+    },
+    Some(k) => {
+      if k == ChatKind::New { return Some(bare(Key::ChatEveryNew)); }
+      if k == ChatKind::Off { return Some(bare(Key::ChatNone)); }
+      match id {
+        None => { return Some(bare(Key::ChatNextNew)); },
+        Some(s) => { return Some(line(Key::ChatSame, chat_title(title, s), string_new())); }
+      }
+    }
+  }
+  return None;
+}
+
+// describeScriptChat 317-329.
+pub fn describe_script_chat(chat: Option<ChatKind>, id: Option<String>, creating: bool, title: Option<String>, caller: Option<String>, caller_usable: bool) -> Option<Line> ! alloc
+  requires (!is_some(id) || len(some_val(id)) <= 1000000) && (!is_some(title) || len(some_val(title)) <= 1000000)
+{
+  if !chat_given(chat) && !creating { return None; }
+  if chat == Some(ChatKind::Same) {
+    match id {
+      Some(picked) => {
+        let mut here: bool = false;
+        match caller {
+          Some(c) => { here = string_eq(c, picked); },
+          None => {}
+        }
+        if here { return Some(bare(Key::ScriptChatHere)); }
+        return Some(line(Key::ScriptChatSame, chat_title(title, picked), string_new()));
+      },
+      None => {}
+    }
+  }
+  if chat == Some(ChatKind::New) { return Some(bare(Key::ScriptChatNew)); }
+  if creating && caller_usable { return Some(bare(Key::ScriptChatHere)); }
+  if chat_given(chat) && !creating { return Some(bare(Key::ScriptChatNextNew)); }
+  return Some(bare(Key::ScriptChatNew));
+}
+
+fn shell_line(command: str) -> Line ! alloc
+  requires len(command) <= 2000000
+{
+  let mut text: String = string_with_capacity(len(command) + 2);
+  text = string_push_str(move text, "$ ");
+  text = string_push_str(move text, command);
+  return line(Key::Shell, move text, string_new());
+}
+
+fn notify_line(on: bool) -> Line ! alloc {
+  if on { return bare(Key::NotifyOn); }
+  return bare(Key::NotifyOff);
+}
+
+fn tier_name(tier: Tier) -> String ! alloc {
+  if tier == Tier::Cheap { return string_from("cheap"); }
+  if tier == Tier::Mid { return string_from("mid"); }
+  return string_from("strong");
+}
+
+fn prompt_text(prompt: str) -> String ! alloc
+  requires len(prompt) <= 1000000
+{
+  let squeezed: String = squeeze(prompt);
+  return clip_trimmed(string_to_str(squeezed), 300);
+}
+
+// clipValue(text.trim(), max) without the trimmed copy.
+fn clip_trimmed(text: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 3
+{
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, false);
+  let end: usize = trim_end(text, start, n, false);
+  return clip_value(subview(text, start, end), max);
+}
+
+fn command_line(command: str) -> Line ! alloc
+  requires len(command) <= 1000000
+{
+  let c: String = clip_trimmed(command, 2000);
+  return shell_line(string_to_str(c));
+}
+
+// scheduleSaveDetails 229-278 after the check passed.
+pub fn save_details(input: ref Input, card: ref Card) -> Vec<Line> ! alloc
+  requires len(input.name) <= 1000000 && len(input.path) <= 1000000 && len(input.command) <= 1000000
+  requires len(input.engine) <= 1000000 && len(input.model) <= 1000000 && len(input.prompt) <= 1000000
+  requires (!is_some(input.url) || len(some_val(input.url)) <= 1000000) && (!is_some(input.profile) || len(some_val(input.profile)) <= 1000000) && (!is_some(input.connector) || len(some_val(input.connector)) <= 1000000) && (!is_some(input.effort) || len(some_val(input.effort)) <= 1000000) && (!is_some(input.account) || len(some_val(input.account)) <= 1000000)
+  requires (!is_some(input.precheck) || len(some_val(input.precheck)) <= 1000000) && (!is_some(input.chat_id) || len(some_val(input.chat_id)) <= 1000000) && (!is_some(card.id) || len(some_val(card.id)) <= 1000000) && (!is_some(card.command) || len(some_val(card.command)) <= 1000000) && (!is_some(card.title) || len(some_val(card.title)) <= 1000000)
+  requires !is_some(input.timeout) || some_val(input.timeout) <= 9007199254740991
+{
+  let mut out: Vec<Line> = vec_new::<Line>();
+  vec_reserve::<Line>(inout out, 12);
+  let name: String = clip_value(input.name, 300);
+  match card.id {
+    Some(id) => { out = vec_push::<Line>(move out, line(Key::Edit, move name, short_id(id))); },
+    None => { out = vec_push::<Line>(move out, line(Key::New, move name, string_new())); }
+  }
+  out = vec_push::<Line>(move out, bare(Key::Repeat));
+  let creating: bool = !text_given(card.id);
+  if input.kind == Kind::Script {
+    out = vec_push::<Line>(move out, line(Key::Folder, clip_value(input.path, 300), string_new()));
+    match input.url {
+      Some(u) => { if len(u) > 0 { out = vec_push::<Line>(move out, line(Key::ScriptUrl, clip_value(u, 300), string_new())); } },
+      None => {}
+    }
+    match input.profile {
+      Some(p) => { if len(p) > 0 { out = vec_push::<Line>(move out, line(Key::ScriptProfile, clip_value(p, 300), string_new())); } },
+      None => {}
+    }
+    match input.connector {
+      Some(c) => { out = vec_push::<Line>(move out, shell_line(c)); },
+      None => {}
+    }
+    match card.command {
+      Some(c) => { out = vec_push::<Line>(move out, command_line(c)); },
+      None => {}
+    }
+    let chat_line: Option<Line> = describe_script_chat(input.chat, input.chat_id, creating, card.title, card.caller, card.caller_usable);
+    match chat_line {
+      Some(l) => { out = vec_push::<Line>(move out, move l); },
+      None => {}
+    }
+    match input.notify {
+      Some(n) => { out = vec_push::<Line>(move out, notify_line(n)); },
+      None => {}
+    }
+    return move out;
+  }
+  if input.kind == Kind::Local {
+    out = vec_push::<Line>(move out, line(Key::Folder, clip_value(input.path, 300), string_new()));
+    let mut seconds: u64 = 60;
+    match input.timeout {
+      Some(s) => { seconds = s; },
+      None => {}
+    }
+    out = vec_push::<Line>(move out, line(Key::LocalCommand, clip_value(input.command, 2000), string_push_int(string_new(), i64(seconds))));
+    return move out;
+  }
+  if input.has_stop { out = vec_push::<Line>(move out, bare(Key::Stop)); }
+  let chat_line: Option<Line> = describe_chat(input.chat, input.chat_id, creating, card.title);
+  match chat_line {
+    Some(l) => { out = vec_push::<Line>(move out, move l); },
+    None => {}
+  }
+  match input.notify {
+    Some(n) => { out = vec_push::<Line>(move out, notify_line(n)); },
+    None => {}
+  }
+  let mut engine: String = clip_value(input.engine, 300);
+  if len(input.model) > 0 {
+    engine = string_push_str(move engine, " · ");
+    let m: String = clip_value(input.model, 300);
+    engine = string_push_str(move engine, string_to_str(m));
+  }
+  match input.effort {
+    Some(e) => {
+      if len(e) > 0 {
+        engine = string_push_str(move engine, " · ");
+        let c: String = clip_value(e, 300);
+        engine = string_push_str(move engine, string_to_str(c));
+      }
+    },
+    None => {}
+  }
+  match input.tier {
+    Some(t) => { out = vec_push::<Line>(move out, line(Key::EngineAny, tier_name(t), string_new())); },
+    None => {
+      let mut account: String = string_new();
+      match input.account {
+        Some(a) => { if len(a) > 0 { account = clip_value(a, 300); } },
+        None => {}
+      }
+      if len(account) > 0 { out = vec_push::<Line>(move out, line(Key::EngineAccount, move engine, move account)); }
+      else { out = vec_push::<Line>(move out, line(Key::Engine, move engine, string_new())); }
+    }
+  }
+  let path: String = clip_value(input.path, 300);
+  match input.iso {
+    Some(i) => {
+      if i == Iso::Worktree { out = vec_push::<Line>(move out, line(Key::FolderWorktree, move path, string_new())); }
+      else { out = vec_push::<Line>(move out, line(Key::FolderCopy, move path, string_new())); }
+    },
+    None => { out = vec_push::<Line>(move out, line(Key::Folder, move path, string_new())); }
+  }
+  match input.precheck {
+    Some(c) => { out = vec_push::<Line>(move out, line(Key::PrecheckCommand, string_from(c), string_new())); },
+    None => {
+      if !creating && (input.precheck_clear || input.github) { out = vec_push::<Line>(move out, bare(Key::PrecheckClear)); }
+    }
+  }
+  out = vec_push::<Line>(move out, line(Key::Prompt, prompt_text(input.prompt), string_new()));
+  return move out;
+}
+
+// scheduleLinkDetails 297-302: the head and the chat line, or no lines (Lair undefined).
+pub fn link_details(id: Option<String>, chat: Option<ChatKind>, chat_id: Option<String>, title: Option<String>) -> Vec<Line> ! alloc
+  requires (!is_some(id) || len(some_val(id)) <= 1000000) && (!is_some(chat_id) || len(some_val(chat_id)) <= 1000000) && (!is_some(title) || len(some_val(title)) <= 1000000)
+{
+  let mut out: Vec<Line> = vec_new::<Line>();
+  match id {
+    Some(head) => {
+      if !chat_given(chat) { return move out; }
+      let chat_line: Option<Line> = describe_chat(chat, chat_id, false, title);
+      match chat_line {
+        Some(l) => {
+          vec_reserve::<Line>(inout out, 2);
+          out = vec_push::<Line>(move out, line(Key::LinkHead, short_id(head), string_new()));
+          out = vec_push::<Line>(move out, move l);
+        },
+        None => {}
+      }
+    },
+    None => {}
+  }
+  return move out;
+}
+
+// taskImportDetails 280-292: per task its clipped name, then a `$ ` line for each string command in Lair order
+// (action, local, precheck, connector source). The host reads the task object and passes '' for a non-string name.
+pub struct Task { name: String, action: Option<String>, local: Option<String>, precheck: Option<String>, connector: Option<String> }
+
+fn push_command(take out: Vec<String>, command: str) -> Vec<String> ! alloc
+  requires len(out) <= 1000000004 && len(command) <= 1000000
+  ensures len(result) == len(out) + 1
+{
+  let clipped: String = clip_trimmed(command, 2000);
+  let mut text: String = string_with_capacity(len(clipped) + 2);
+  text = string_push_str(move text, "$ ");
+  text = string_push_str(move text, string_to_str(clipped));
+  return vec_push::<String>(move out, move text);
+}
+
+// One task's lines appended to `out`; the host walks the task list (a runtime requires cannot yet read a String
+// field of every Vec<Task> element, see GAPS LMAPVD-G1).
+pub fn task_lines(take out: Vec<String>, task: ref Task) -> Vec<String> ! alloc
+  requires len(out) <= 1000000000 && len(task.name) <= 1000000
+  requires !is_some(task.action) || len(some_val(task.action)) <= 1000000
+  requires !is_some(task.local) || len(some_val(task.local)) <= 1000000
+  requires !is_some(task.precheck) || len(some_val(task.precheck)) <= 1000000
+  requires !is_some(task.connector) || len(some_val(task.connector)) <= 1000000
+{
+  let mut lines: Vec<String> = vec_push::<String>(move out, clip_value(task.name, 300));
+  match task.action {
+    Some(c) => { lines = push_command(move lines, c); },
+    None => {}
+  }
+  match task.local {
+    Some(c) => { lines = push_command(move lines, c); },
+    None => {}
+  }
+  match task.precheck {
+    Some(c) => { lines = push_command(move lines, c); },
+    None => {}
+  }
+  match task.connector {
+    Some(c) => { lines = push_command(move lines, c); },
+    None => {}
+  }
+  return move lines;
+}
