@@ -1,0 +1,752 @@
+// LMAP-WK: Lair f049c81ab src/remote/phone-shapes.ts memorySourceOf (1358-1364), memoryItemOf (1366-1378), ownedByHidden
+// (1381-1383), memoryOwnerOf (1386-1388), memorySessionIdsOf (1391-1393), memorySessionIds (1396-1404), memoryResultOf
+// (1407-1461), put (44-46), putI18n (49-52) and src/shared/i18n/wire.ts isWireText (39-46). Hand Rust (hand/memresult.rs)
+// has the same types, fns and loops. The host picks the result kind and calls the matching entry (k1b: a result enum with
+// Vec payloads is refused as an entry param, so there is one entry per kind); each shaper writes the `JSON.stringify` text
+// of the Lair `Json` object in one pass into one reserved `String` (keys in insertion order).
+// Copied read-only from bench/l3/phonequeue (LMAP-VZ): `ArgVal` / `WireArg` / `WireText`, `width`, `units`, `put*`,
+// `put_i18n`, `is_wire_text`, `lit`, `text_val`, `int_val` and `hex_digit` / `push_escaped` (jsonkeep, LMAP-VP).
+// A WireText arg value: the host tags `typeof` and writes a number as JS `String(n)` (GAPFIX-16: no f64 payload enum).
+pub enum ArgVal { Str(text: String), Num(text: String), Other }
+
+pub struct WireArg { name: String, value: ArgVal }
+
+// `args` would be `Option<Vec<WireArg>>`; an Option<Vec<_>> field in an entry record is refused (GAPFIX11-D1).
+pub struct WireText { key: String, has_args: bool, args: Vec<WireArg> }
+
+// The host's common-memory records (src/shared/common-memory-types.ts). Text enums (scope, how, action, state, code) stay
+// `String` (the shaper only compares `scope` with "session"); `expiresAt?: string | null` is `Option<String>` (put skips null).
+pub struct Source { session_id: String, turn_id: Option<String> }
+pub struct Mem {
+  id: String, scope: String, project_id: Option<String>, session_id: Option<String>, text: String, rev: i64,
+  created_at: String, updated_at: String, how: String, source: Option<Source>, expires_at: Option<String>, expired: Option<bool>,
+}
+pub struct ProjInfo { id: String, name: String, registered: bool }
+// `usage.projects` is a JS object: the host passes its entries in key order (no sorting here; integer-like ids reorder in JS: KD).
+pub struct ProjUse { id: String, bytes: i64 }
+pub struct SessUse { id: String, usage: i64 }
+pub struct ListR {
+  memories: Vec<Mem>, projects: Vec<ProjInfo>, usage_global: i64, usage_projects: Vec<ProjUse>, limit_item: i64, limit_scope: i64,
+  auto_save: bool, current_project_id: Option<String>, session: Option<SessUse>,
+}
+pub struct LogEntry {
+  seq: i64, memory_id: String, rev: i64, action: String, how: String, scope: String, project_id: Option<String>,
+  session_id: Option<String>, text: Option<String>, expires_at: Option<String>, source: Option<Source>, at: String,
+}
+// `deleted?: true`: false is absent.
+pub struct Rev {
+  id: String, rev: i64, scope: Option<String>, session_id: Option<String>, text: Option<String>, expires_at: Option<String>, deleted: bool,
+}
+// `removed?: true`: false is absent; `expired?: true` and `undoable?: boolean` are written as stored.
+pub struct Cand {
+  turn_id: String, key: String, state: String, memory_id: Option<String>, rev: Option<i64>, how: Option<String>,
+  undoable: Option<bool>, blocked: Option<String>, auto_skipped: Option<String>, shown_text: Option<String>, edited: Option<String>,
+  removed: bool, expired: Option<bool>, owner_session_id: Option<String>,
+}
+pub struct Changed { memory: Option<Mem>, removed_id: Option<String> }
+// `ok: false` result: `error` is always there, `errorI18n` only when it is a WireText (the host split as phonequeue).
+pub struct FailR {
+  code: String, error: String, error_i18n: Option<WireText>, current: Option<Mem>, usage: Option<i64>, sensitive: Option<String>,
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+fn int_val(take out: String, n: i64) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(o) + 20 <= 549755813888 { o = string_push_int(move o, n); }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+fn put_int(take out: String, key: str, v: Option<i64>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(n) = v {
+    o = lit(move o, key);
+    o = int_val(move o, n);
+  }
+  return move o;
+}
+
+fn put_bool(take out: String, key: str, v: Option<bool>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(b) = v {
+    o = lit(move o, key);
+    if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  }
+  return move o;
+}
+
+// Number.isFinite on the host's `String(n)` text.
+fn finite(t: str) -> bool
+{
+  return !string_eq(t, "NaN") && !string_eq(t, "Infinity") && !string_eq(t, "-Infinity");
+}
+
+// isWireText after the host's typeof reads: a non-empty key of at most 200 UTF-16 units, every arg a string or a finite number.
+fn is_wire_text(w: WireText) -> bool
+{
+  if len(w.key) == 0 || units(w.key) > 200 { return false; }
+  if !w.has_args { return true; }
+  for i in 0..len(w.args)
+  {
+    match vec_get::<WireArg>(w.args, i).value {
+      ArgVal::Str(t) => {},
+      ArgVal::Num(t) => { if !finite(t) { return false; } },
+      ArgVal::Other => { return false; },
+    }
+  }
+  return true;
+}
+
+fn push_arg(take out: String, a: WireArg) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = text_val(move o, a.name);
+  o = lit(move o, ":");
+  match a.value {
+    ArgVal::Str(t) => { o = text_val(move o, t); },
+    ArgVal::Num(t) => { o = lit(move o, t); },
+    ArgVal::Other => {},
+  }
+  return move o;
+}
+
+// putI18n(target, outKey, source, field) without scrubbing: `key` is `,"<outKey>I18n":`.
+fn put_i18n(take out: String, key: str, v: Option<WireText>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let Some(w) = v else { return move o; };
+  if !is_wire_text(w) { return move o; }
+  o = lit(move o, key);
+  o = lit(move o, "{\"key\":");
+  o = text_val(move o, w.key);
+  if w.has_args {
+    o = lit(move o, ",\"args\":{");
+    for i in 0..len(w.args)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_arg(move o, vec_get::<WireArg>(w.args, i));
+    }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// The hidden ids as a set of borrowed `str`, built once per call.
+fn id_set(ids: Vec<String>) -> HashSet<ref str> from(ids) ! alloc
+  requires len(ids) < 1073741824
+  ensures len(result) <= len(ids)
+{
+  let mut set: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(set) <= i
+    decreases len(ids) - i
+  {
+    let added: bool = set_insert::<ref str>(inout set, vec_get::<String>(ids, i));
+    i = i + 1;
+  }
+  return move set;
+}
+
+// hidden.has(sessionId) for a present session id.
+fn is_hidden(hidden: HashSet<ref str>, sid: Option<String>) -> bool
+{
+  match sid {
+    Some(s) => { return set_contains::<ref str>(hidden, s); },
+    None => { return false; },
+  }
+}
+
+// scope === 'session'
+fn is_session(scope: str) -> bool
+{
+  return string_eq(scope, "session");
+}
+
+// ownedByHidden(scope, sessionId, hidden)
+fn owned_by_hidden(scope: str, sid: Option<String>, hidden: HashSet<ref str>) -> bool
+{
+  return is_session(scope) && is_hidden(hidden, sid);
+}
+
+// ownedByHidden with `scope?: string` (an absent scope is never 'session').
+fn owned_opt(scope: Option<String>, sid: Option<String>, hidden: HashSet<ref str>) -> bool
+{
+  match scope {
+    Some(s) => { return owned_by_hidden(s, sid, hidden); },
+    None => { return false; },
+  }
+}
+
+// put(out, 'sessionId', memoryOwnerOf(sessionId, hidden)): a hidden owner is left out.
+fn put_owner(take out: String, key: str, sid: Option<String>, hidden: HashSet<ref str>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match sid {
+    Some(s) => {
+      if !set_contains::<ref str>(hidden, s) {
+        o = lit(move o, key);
+        o = text_val(move o, s);
+      }
+    },
+    None => {},
+  }
+  return move o;
+}
+
+// put(out, 'source', memorySourceOf(source, hidden)): absent, `{}` (hidden conversation) or {sessionId, turnId?}.
+fn put_source(take out: String, key: str, src: Option<Source>, hidden: HashSet<ref str>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match src {
+    Some(s) => {
+      o = lit(move o, key);
+      if set_contains::<ref str>(hidden, s.session_id) {
+        o = lit(move o, "{}");
+      } else {
+        o = lit(move o, "{\"sessionId\":");
+        o = text_val(move o, s.session_id);
+        o = put(move o, ",\"turnId\":", s.turn_id);
+        o = lit(move o, "}");
+      }
+    },
+    None => {},
+  }
+  return move o;
+}
+
+// memoryItemOf
+fn push_mem(take out: String, m: Mem, hidden: HashSet<ref str>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let owned: bool = owned_by_hidden(m.scope, m.session_id, hidden);
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, m.id);
+  o = lit(move o, ",\"scope\":");
+  o = text_val(move o, m.scope);
+  o = lit(move o, ",\"text\":");
+  if owned { o = lit(move o, "\"\""); } else { o = text_val(move o, m.text); }
+  o = lit(move o, ",\"rev\":");
+  o = int_val(move o, m.rev);
+  o = lit(move o, ",\"createdAt\":");
+  o = text_val(move o, m.created_at);
+  o = lit(move o, ",\"updatedAt\":");
+  o = text_val(move o, m.updated_at);
+  o = lit(move o, ",\"how\":");
+  o = text_val(move o, m.how);
+  if owned { o = lit(move o, ",\"hidden\":true"); }
+  o = put(move o, ",\"projectId\":", m.project_id);
+  o = put_owner(move o, ",\"sessionId\":", m.session_id, hidden);
+  o = put_source(move o, ",\"source\":", m.source, hidden);
+  o = put(move o, ",\"expiresAt\":", m.expires_at);
+  o = put_bool(move o, ",\"expired\":", m.expired);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_mems(take out: String, items: Vec<Mem>, hidden: HashSet<ref str>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "[");
+  for i in 0..len(items)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_mem(move o, vec_get::<Mem>(items, i), hidden);
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+fn push_projects(take out: String, items: Vec<ProjInfo>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "[");
+  for i in 0..len(items)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    let p: ref ProjInfo = vec_get::<ProjInfo>(items, i);
+    o = lit(move o, "{\"id\":");
+    o = text_val(move o, p.id);
+    o = lit(move o, ",\"name\":");
+    o = text_val(move o, p.name);
+    o = lit(move o, ",\"registered\":");
+    if p.registered { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// `usage.projects` as an object, entries in the host's key order.
+fn push_proj_usage(take out: String, items: Vec<ProjUse>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{");
+  for i in 0..len(items)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    let p: ref ProjUse = vec_get::<ProjUse>(items, i);
+    o = text_val(move o, p.id);
+    o = lit(move o, ":");
+    o = int_val(move o, p.bytes);
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// memoryResultOf, kind 'list'
+pub fn memory_list_of(list: ListR, hidden: Vec<String>) -> String ! alloc
+  requires len(list.memories) <= 1000000 && len(list.projects) <= 1000000 && len(list.usage_projects) <= 1000000
+  requires len(hidden) < 1073741824
+{
+  let set: HashSet<ref str> = id_set(hidden);
+  let mut o: String = string_with_capacity(256 + 512 * len(list.memories) + 128 * len(list.projects) + 64 * len(list.usage_projects));
+  o = lit(move o, "{\"ok\":true,\"kind\":\"list\",\"memories\":");
+  o = push_mems(move o, list.memories, set);
+  o = lit(move o, ",\"projects\":");
+  o = push_projects(move o, list.projects);
+  o = lit(move o, ",\"usage\":{\"global\":");
+  o = int_val(move o, list.usage_global);
+  o = lit(move o, ",\"projects\":");
+  o = push_proj_usage(move o, list.usage_projects);
+  o = lit(move o, "},\"limits\":{\"item\":");
+  o = int_val(move o, list.limit_item);
+  o = lit(move o, ",\"scope\":");
+  o = int_val(move o, list.limit_scope);
+  o = lit(move o, "},\"autoSave\":");
+  if list.auto_save { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  o = put(move o, ",\"currentProjectId\":", list.current_project_id);
+  match list.session {
+    Some(s) => {
+      o = lit(move o, ",\"session\":{\"id\":");
+      o = text_val(move o, s.id);
+      o = lit(move o, ",\"usage\":");
+      o = int_val(move o, s.usage);
+      o = lit(move o, "}");
+    },
+    None => {},
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// one 'list-log' entry
+fn push_log_entry(take out: String, e: LogEntry, hidden: HashSet<ref str>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"seq\":");
+  o = int_val(move o, e.seq);
+  o = lit(move o, ",\"memoryId\":");
+  o = text_val(move o, e.memory_id);
+  o = lit(move o, ",\"rev\":");
+  o = int_val(move o, e.rev);
+  o = lit(move o, ",\"action\":");
+  o = text_val(move o, e.action);
+  o = lit(move o, ",\"how\":");
+  o = text_val(move o, e.how);
+  o = lit(move o, ",\"scope\":");
+  o = text_val(move o, e.scope);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, e.at);
+  o = put(move o, ",\"projectId\":", e.project_id);
+  o = put_owner(move o, ",\"sessionId\":", e.session_id, hidden);
+  o = put(move o, ",\"text\":", e.text);
+  o = put(move o, ",\"expiresAt\":", e.expires_at);
+  o = put_source(move o, ",\"source\":", e.source, hidden);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// memoryResultOf, kind 'list-log' (entries owned by a hidden conversation are dropped)
+pub fn memory_log_of(entries: Vec<LogEntry>, hidden: Vec<String>) -> String ! alloc
+  requires len(entries) <= 1000000 && len(hidden) < 1073741824
+{
+  let set: HashSet<ref str> = id_set(hidden);
+  let mut o: String = string_with_capacity(128 + 384 * len(entries));
+  o = lit(move o, "{\"ok\":true,\"kind\":\"list-log\",\"entries\":[");
+  let mut wrote: bool = false;
+  for i in 0..len(entries)
+    invariant len(o) >= 0 && len(o) <= 549755813888
+  {
+    let e: ref LogEntry = vec_get::<LogEntry>(entries, i);
+    if !owned_by_hidden(e.scope, e.session_id, set) {
+      if wrote { o = lit(move o, ","); }
+      wrote = true;
+      o = push_log_entry(move o, e, set);
+    }
+  }
+  o = lit(move o, "]}");
+  return move o;
+}
+
+// one 'read-revisions' item
+fn push_rev(take out: String, r: Rev, hidden: HashSet<ref str>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, r.id);
+  o = lit(move o, ",\"rev\":");
+  o = int_val(move o, r.rev);
+  o = put(move o, ",\"scope\":", r.scope);
+  if !owned_opt(r.scope, r.session_id, hidden) {
+    o = put(move o, ",\"text\":", r.text);
+    o = put(move o, ",\"expiresAt\":", r.expires_at);
+  }
+  if r.deleted { o = lit(move o, ",\"deleted\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// memoryResultOf, kind 'read-revisions'
+pub fn memory_revisions_of(items: Vec<Rev>, hidden: Vec<String>) -> String ! alloc
+  requires len(items) <= 1000000 && len(hidden) < 1073741824
+{
+  let set: HashSet<ref str> = id_set(hidden);
+  let mut o: String = string_with_capacity(128 + 256 * len(items));
+  o = lit(move o, "{\"ok\":true,\"kind\":\"read-revisions\",\"items\":[");
+  for i in 0..len(items)
+    invariant len(o) >= 0 && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_rev(move o, vec_get::<Rev>(items, i), set);
+  }
+  o = lit(move o, "]}");
+  return move o;
+}
+
+// one 'list-candidates' item
+fn push_cand(take out: String, c: Cand, hidden: HashSet<ref str>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"turnId\":");
+  o = text_val(move o, c.turn_id);
+  o = lit(move o, ",\"key\":");
+  o = text_val(move o, c.key);
+  o = lit(move o, ",\"state\":");
+  o = text_val(move o, c.state);
+  // A saved memory that a hidden conversation owns hides memoryId, rev, shownText and undoable.
+  let owned: bool = is_hidden(hidden, c.owner_session_id);
+  if !owned { o = put(move o, ",\"memoryId\":", c.memory_id); }
+  if !owned { o = put_int(move o, ",\"rev\":", c.rev); }
+  o = put(move o, ",\"how\":", c.how);
+  if !owned { o = put_bool(move o, ",\"undoable\":", c.undoable); }
+  o = put(move o, ",\"blocked\":", c.blocked);
+  o = put(move o, ",\"autoSkipped\":", c.auto_skipped);
+  if !owned { o = put(move o, ",\"shownText\":", c.shown_text); }
+  o = put(move o, ",\"edited\":", c.edited);
+  if c.removed { o = lit(move o, ",\"removed\":true"); }
+  o = put_bool(move o, ",\"expired\":", c.expired);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// memoryResultOf, kind 'list-candidates'
+pub fn memory_candidates_of(items: Vec<Cand>, hidden: Vec<String>) -> String ! alloc
+  requires len(items) <= 1000000 && len(hidden) < 1073741824
+{
+  let set: HashSet<ref str> = id_set(hidden);
+  let mut o: String = string_with_capacity(128 + 256 * len(items));
+  o = lit(move o, "{\"ok\":true,\"kind\":\"list-candidates\",\"items\":[");
+  for i in 0..len(items)
+    invariant len(o) >= 0 && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_cand(move o, vec_get::<Cand>(items, i), set);
+  }
+  o = lit(move o, "]}");
+  return move o;
+}
+
+// memoryResultOf, kind 'changed'
+pub fn memory_changed_of(changed: Changed, hidden: Vec<String>) -> String ! alloc
+  requires len(hidden) < 1073741824
+{
+  let set: HashSet<ref str> = id_set(hidden);
+  let mut o: String = string_with_capacity(1024);
+  o = lit(move o, "{\"ok\":true,\"kind\":\"changed\"");
+  match changed.memory {
+    Some(m) => {
+      o = lit(move o, ",\"memory\":");
+      o = push_mem(move o, m, set);
+    },
+    None => {},
+  }
+  o = put(move o, ",\"removedId\":", changed.removed_id);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// memoryResultOf, the `ok: false` branch
+pub fn memory_fail_of(fail: FailR, hidden: Vec<String>) -> String ! alloc
+  requires len(hidden) < 1073741824 && len(fail.error) <= 1000000
+{
+  let set: HashSet<ref str> = id_set(hidden);
+  let mut o: String = string_with_capacity(1024 + len(fail.error));
+  o = lit(move o, "{\"ok\":false,\"code\":");
+  o = text_val(move o, fail.code);
+  o = lit(move o, ",\"error\":");
+  o = text_val(move o, fail.error);
+  o = put_i18n(move o, ",\"errorI18n\":", fail.error_i18n);
+  match fail.current {
+    Some(m) => {
+      o = lit(move o, ",\"current\":");
+      o = push_mem(move o, m, set);
+    },
+    None => {},
+  }
+  o = put_int(move o, ",\"usage\":", fail.usage);
+  o = put(move o, ",\"sensitive\":", fail.sensitive);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// memorySessionIdsOf: the source's conversation, then the owner conversation.
+fn push_ids(take out: Vec<String>, src: Option<Source>, sid: Option<String>) -> Vec<String> ! alloc
+  requires len(out) <= 1000000000
+  ensures len(result) >= len(out) && len(result) <= len(out) + 2
+{
+  let mut o: Vec<String> = move out;
+  match src {
+    Some(s) => { o = vec_push::<String>(move o, string_from(s.session_id)); },
+    None => {},
+  }
+  match sid {
+    Some(s) => { o = vec_push::<String>(move o, string_from(s)); },
+    None => {},
+  }
+  return move o;
+}
+
+// memorySessionIds, kind 'list'
+pub fn memory_session_ids_list(memories: Vec<Mem>) -> Vec<String> ! alloc
+  requires len(memories) <= 1000000
+  ensures len(result) <= 2 * len(memories)
+{
+  let mut o: Vec<String> = vec_new::<String>();
+  for i in 0..len(memories)
+    invariant len(o) <= 2 * i
+  {
+    let m: ref Mem = vec_get::<Mem>(memories, i);
+    o = push_ids(move o, m.source, m.session_id);
+  }
+  return move o;
+}
+
+// memorySessionIds, kind 'list-log'
+pub fn memory_session_ids_log(entries: Vec<LogEntry>) -> Vec<String> ! alloc
+  requires len(entries) <= 1000000
+  ensures len(result) <= 2 * len(entries)
+{
+  let mut o: Vec<String> = vec_new::<String>();
+  for i in 0..len(entries)
+    invariant len(o) <= 2 * i
+  {
+    let e: ref LogEntry = vec_get::<LogEntry>(entries, i);
+    o = push_ids(move o, e.source, e.session_id);
+  }
+  return move o;
+}
+
+// memorySessionIds, kind 'read-revisions': the owner conversation only.
+pub fn memory_session_ids_revisions(items: Vec<Rev>) -> Vec<String> ! alloc
+  requires len(items) <= 1000000
+  ensures len(result) <= len(items)
+{
+  let mut o: Vec<String> = vec_new::<String>();
+  for i in 0..len(items)
+    invariant len(o) <= i
+  {
+    match vec_get::<Rev>(items, i).session_id {
+      Some(s) => { o = vec_push::<String>(move o, string_from(s)); },
+      None => {},
+    }
+  }
+  return move o;
+}
+
+// memorySessionIds, kind 'list-candidates': the owner conversation only.
+pub fn memory_session_ids_candidates(items: Vec<Cand>) -> Vec<String> ! alloc
+  requires len(items) <= 1000000
+  ensures len(result) <= len(items)
+{
+  let mut o: Vec<String> = vec_new::<String>();
+  for i in 0..len(items)
+    invariant len(o) <= i
+  {
+    match vec_get::<Cand>(items, i).owner_session_id {
+      Some(s) => { o = vec_push::<String>(move o, string_from(s)); },
+      None => {},
+    }
+  }
+  return move o;
+}
+
+// memorySessionIds, kind 'changed': the memory's conversations.
+pub fn memory_session_ids_changed(changed: Changed) -> Vec<String> ! alloc
+  ensures len(result) <= 2
+{
+  let mut o: Vec<String> = vec_new::<String>();
+  match changed.memory {
+    Some(m) => { o = push_ids(move o, m.source, m.session_id); },
+    None => {},
+  }
+  return move o;
+}
+
+// memorySessionIds, `ok: false`: the conflicting memory's conversations.
+pub fn memory_session_ids_fail(fail: FailR) -> Vec<String> ! alloc
+  ensures len(result) <= 2
+{
+  let mut o: Vec<String> = vec_new::<String>();
+  match fail.current {
+    Some(m) => { o = push_ids(move o, m.source, m.session_id); },
+    None => {},
+  }
+  return move o;
+}
