@@ -1,0 +1,6 @@
+// GAPFIX-14c6 (audit A): a hand record with a public Vec<String> field moves in whole (take) and comes back,
+// alone and inside a Vec<R>; empty strings, an empty list and a list with spare capacity.
+pub struct Team { lead: String, names: Vec<String> }
+pub fn count(t: Team) -> i64 { return len(t.names); }
+pub fn back(take t: Team) -> Team { return move t; }
+pub fn back_all(take v: Vec<Team>) -> Vec<Team> { return move v; }

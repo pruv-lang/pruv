@@ -1,0 +1,13 @@
+// spec: R-6p-21 accept
+// GAPFIX-14c stage A (LMAPRV-G1, LMAPUK-G2, LMAPUG-P3, LLVMSLOW-C5): llvm binding signatures equal the rs/rust ones
+pub enum Code { Good, Warn, Fail }
+pub enum Mode { Normal, Research, Plan }
+pub struct Info { code: Code, name: String }
+pub struct ArgOpts { mode: Option<Mode>, effort: Option<String>, ephemeral: bool }
+pub struct MemIn { path: String, size: i64 }
+pub struct GhAccount { login: String, active: bool }
+pub struct GhHost { host: String, accounts: Vec<GhAccount> }
+pub fn first_code(v: Vec<Info>) -> Code requires len(v) > 0 { return vec_get::<Info>(v, 0).code; }
+pub fn count_args(o: ArgOpts, mems: Vec<MemIn>) -> i64 { if o.ephemeral { return len(mems) + 1; } return len(mems); }
+pub fn total(v: Vec<MemIn>, w: Vec<MemIn>) -> i64 { return len(v) + len(w); }
+pub fn accounts_of(take h: GhHost) -> Vec<GhAccount> { return move h.accounts; }

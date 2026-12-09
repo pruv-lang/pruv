@@ -1159,6 +1159,145 @@ fn adopt_element(tt: &TypeTable, ty: &str, expr: &str) -> String {
     format!("{{ let raw = {expr}.into_raw(); {adopt} }}")
 }
 
+/// GAPFIX-14c5 A1-core: a pruv_conv expression used inside an entry wrapper (the helpers by their module names).
+fn conv_expr_path(e: &str) -> String {
+    format!("{{ use pruv_conv::*; use pruv_elements as pe; {e} }}")
+}
+
+/// GAPFIX-14c5 A1-core: a plain (Copy) type of the rs/rust output, which passes by value (codegen `ext` is the rest).
+fn plain_ty(tt: &TypeTable, ty: &str, depth: usize) -> bool {
+    if depth > 16 { return false; }
+    if let Some(p) = crate::llvmgen::host_option_payload(ty) { return plain_ty(tt, p, depth + 1); }
+    if ty == "string" || ty == "array_u8" || ty.starts_with("vec<") { return false; }
+    match tt.decl(ty) {
+        Some(TypeDecl::Struct(s)) => s.fields.iter().all(|f| plain_ty(tt, &f.ty, depth + 1)),
+        Some(TypeDecl::Enum(e)) => e.variants.iter().all(|v| v.fields.iter().all(|f| plain_ty(tt, &f.ty, depth + 1))),
+        _ => true,
+    }
+}
+
+/// GAPFIX-14c5 A1-core: the element type of a `Vec<R>` / `Vec<E>` whose mirror is a `pruv_elements` type.
+fn mirror_vec_elem<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a str> {
+    (crate::llvmgen::host_vec_struct_any(tt, ty).is_some() || crate::llvmgen::host_vec_enum(tt, ty).is_some())
+        .then(|| crate::llvmgen::native_vec_elem(ty)).flatten()
+}
+
+/// GAPFIX-14c5 A1-core (DESIGN_A): a non-owning `pruv_elements` view of the hand value behind the reference `x`.
+/// Every String / Vec buffer is the host's own (`{ptr, len, len}`); arrays that need the mirror element layout are
+/// built once and kept in `k` until the call ends. The caller keeps the result in `ManuallyDrop` (review 1.9).
+fn conv_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str, x: &str) -> String {
+    if let Some(p) = crate::llvmgen::host_option_payload(ty) {
+        let inner = conv_view(tt, shared, p, "pruv_v");
+        return format!("match {x} {{ ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some({inner}), ::std::option::Option::None => pe::PruvOption::None }}");
+    }
+    if ty == "string" { return format!("view_str({x})"); }
+    if ty == "vec<string>" {
+        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<PruvText>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect(); keep(k, a) }}");
+    }
+    if let Some(elem) = mirror_vec_elem(tt, ty) {
+        let inner = conv_view(tt, shared, elem, "e");
+        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new({inner})).collect(); keep(k, a) }}");
+    }
+    if ty == "array_u8" || ty.starts_with("vec<") { return format!("view_slice({x})"); }
+    if crate::llvmgen::host_record_any(tt, ty).is_some() {
+        return if shared.contains(ty) { format!("unsafe {{ ::std::ptr::read({x}) }}") } else { format!("view_{ty}({x}, &mut *k)") };
+    }
+    if crate::llvmgen::host_field_enum(tt, ty).is_some() { return format!("view_{ty}({x}, &mut *k)"); }
+    format!("*{x}")
+}
+
+/// GAPFIX-14c5 A1-core: move the hand value `x` into its `pruv_elements` mirror; every buffer moves (the
+/// `pruv__strings_take` rule: Rust allocator, cap 0 -> null).
+fn conv_move(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str, x: &str) -> String {
+    if let Some(p) = crate::llvmgen::host_option_payload(ty) {
+        let inner = conv_move(tt, shared, p, "pruv_v");
+        return format!("match {x} {{ ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some({inner}), ::std::option::Option::None => pe::PruvOption::None }}");
+    }
+    if ty == "string" { return format!("text_in({x})"); }
+    if ty == "vec<string>" {
+        return format!("vec_in({x}.into_iter().map(text_in).collect::<::std::vec::Vec<PruvText>>())");
+    }
+    if let Some(elem) = mirror_vec_elem(tt, ty) {
+        let inner = conv_move(tt, shared, elem, "e");
+        return format!("vec_in({x}.into_iter().map(|e| {inner}).collect::<::std::vec::Vec<_>>())");
+    }
+    if ty == "array_u8" || ty.starts_with("vec<") { return format!("vec_in({x})"); }
+    if crate::llvmgen::host_record_any(tt, ty).is_some() {
+        return if shared.contains(ty) { x.to_string() } else { format!("move_{ty}({x})") };
+    }
+    if crate::llvmgen::host_field_enum(tt, ty).is_some() { return format!("move_{ty}({x})"); }
+    x.to_string()
+}
+
+const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
+    use super::pruv_elements as pe;
+    /// Arrays a view points into, kept until the entry call returns (their elements are views: never dropped).
+    pub struct Keep(::std::vec::Vec<::std::boxed::Box<dyn ::std::any::Any>>);
+    impl Keep { pub fn new() -> Self { Keep(::std::vec::Vec::new()) } }
+    pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
+        k.0.push(::std::boxed::Box::new(a));
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_str(s: &str) -> PruvText {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvText::from_pruv(raw) }
+    }
+    pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
+    /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
+    pub fn vec_in<T>(v: ::std::vec::Vec<T>) -> PruvOwned<T> {
+        let mut v = ::std::mem::ManuallyDrop::new(v);
+        if v.capacity() == 0 || ::std::mem::size_of::<T>() == 0 {
+            return unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) };
+        }
+        if v.capacity() as u64 > 1u64 << 40 { v.shrink_to_fit(); }
+        assert!(v.capacity() as u64 <= 1u64 << 40, "pruv: owned capacity above 2^40");
+        extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
+    }
+"##;
+
+/// GAPFIX-14c5 A1-core: the `pruv_conv` module (hand type <-> `pruv_elements` mirror) for every mirrored record / enum.
+fn conv_module(tt: &TypeTable, shared: &std::collections::HashSet<&str>, records: &std::collections::BTreeSet<&str>,
+               enums: &[&crate::ast::EnumDecl]) -> String {
+    let mut o = String::from("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\nmod pruv_conv {\n");
+    o.push_str(CONV_HELPERS);
+    for name in records {
+        if shared.contains(name) { continue; }
+        let Some(TypeDecl::Struct(s)) = tt.decl(name) else { continue };
+        let views: Vec<_> = s.fields.iter().map(|f| format!("{}: {}", f.name, conv_view(tt, shared, &f.ty, &format!("(&x.{})", f.name)))).collect();
+        let names: Vec<_> = s.fields.iter().map(|f| f.name.clone()).collect();
+        let moves: Vec<_> = s.fields.iter().map(|f| format!("{}: {}", f.name, conv_move(tt, shared, &f.ty, &f.name))).collect();
+        o.push_str(&format!("    pub fn view_{name}(x: &super::{name}, k: &mut Keep) -> pe::{name} {{ pe::{name} {{ {} }} }}\n", views.join(", ")));
+        o.push_str(&format!("    pub fn move_{name}(x: super::{name}) -> pe::{name} {{ let super::{name} {{ {} }} = x; pe::{name} {{ {} }} }}\n", names.join(", "), moves.join(", ")));
+    }
+    for e in enums {
+        let name = &e.name;
+        let (mut va, mut ma) = (Vec::new(), Vec::new());
+        for v in &e.variants {
+            if v.fields.is_empty() {
+                va.push(format!("super::{name}::{0} => pe::{name}::{0}", v.name));
+                ma.push(format!("super::{name}::{0} => pe::{name}::{0}", v.name));
+                continue;
+            }
+            let ns: Vec<_> = (0..v.fields.len()).map(|i| format!("v{i}")).collect();
+            let vv: Vec<_> = v.fields.iter().zip(&ns).map(|(f, n)| conv_view(tt, shared, &f.ty, n)).collect();
+            let mv: Vec<_> = v.fields.iter().zip(&ns).map(|(f, n)| conv_move(tt, shared, &f.ty, n)).collect();
+            va.push(format!("super::{name}::{}({}) => pe::{name}::{}({})", v.name, ns.join(", "), v.name, vv.join(", ")));
+            ma.push(format!("super::{name}::{}({}) => pe::{name}::{}({})", v.name, ns.join(", "), v.name, mv.join(", ")));
+        }
+        o.push_str(&format!("    pub fn view_{name}(x: &super::{name}, k: &mut Keep) -> pe::{name} {{ match x {{ {} }} }}\n", va.join(", ")));
+        o.push_str(&format!("    pub fn move_{name}(x: super::{name}) -> pe::{name} {{ match x {{ {} }} }}\n", ma.join(", ")));
+    }
+    o.push('}');
+    o
+}
+
 fn abi_rust_field(tt: &TypeTable, ty: &str) -> String {
     if let Some(payload) = crate::llvmgen::host_option_payload(ty) {
         return format!("PruvOption<{}>", abi_rust_field(tt, payload));
@@ -1486,6 +1625,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             o.push(format!("const _: () = assert!(core::mem::size_of::<{name}>() == {size} && core::mem::align_of::<{name}>() == 8);"));
         }
         o.push("}".into());
+        if !records.is_empty() || !enums.is_empty() {
+            let enum_list: Vec<_> = enums.values().copied().collect();
+            o.push(conv_module(&tt, &shared_records, &records, &enum_list));
+        }
     }
     // LLVMSLOW-C2 (LGLLVM2-C1): runtime.c calls the host helpers by their plain names, so a crate that mounts two
     // packages' bindings (and links one runtime object) keeps one copy: `--cfg pruv_shared_host="<pkg>"` drops this
@@ -1538,18 +1681,14 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 || crate::intwidth::of(&f.ty).is_some())
             && !prog.functions.iter().flat_map(|f| &f.params).any(|p|
                 p.ty == ty || crate::llvmgen::host_vec_struct(&tt, &p.ty).is_some_and(|s| s.name == ty)));
-    // R-6f-23: an `Option<Vec<T>>` result is adopted only at an explicit host entry (legacy fns get no wrapper)
-    let opt_vec_entry = prog.explicit.as_ref().is_some_and(|x| prog.functions.iter().zip(&x.fns)
-        .any(|(f, mk)| mk.host_entry && crate::llvmgen::host_opt_vec_ret(&f.ret)));
-    let adopts = opt_vec_entry || prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&tt, &f.ret).is_some() && !crate::llvmgen::host_opt_vec_ret(&f.ret) || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::lg13_param(f, p)));
-    if prog.functions.iter().any(|f| crate::llvmgen::option_record_vec_element(&f.ret).is_some()) {
-        o.push(ADOPT_VEC_DROP.into());
+    if !records.is_empty() || !enums.is_empty() || prog.functions.iter().any(|f| crate::llvmgen::option_record_vec_element(&f.ret).is_some()) {
+        o.push(ADOPT_VEC_DROP.into()); // GAPFIX-14c5: Vec<R> results (drop_unused_adopt removes it when unused)
     }
+    // GAPFIX-14c6: every adopt helper is printed and drop_unused_adopt keeps the called ones (a hand-typed result
+    // record with a Vec<String> field calls pruv__adopt_strings, which a per-kind list here once missed)
     o.push(ADOPT_VEC.to_string());
-    if adopts {
-        o.push(ADOPT.to_string());
-        o.push(ADOPT_STRINGS.to_string());
-    }
+    o.push(ADOPT.to_string());
+    o.push(ADOPT_STRINGS.to_string());
     if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::lg13_param(f, p))) {
         o.push(STRINGS_VIEW.to_string());
     }
@@ -1700,15 +1839,19 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else if crate::llvmgen::mixed_vec_string(&tt, f, p) {
                     format!("{}: {}pruv_owned::PruvOwned<pruv_owned::PruvText>", p.name, if p.take { "" } else { "&" })
                 } else if crate::llvmgen::owning_record_option(&tt, &p.ty) {
-                    format!("{}: &pruv_elements::PruvRecordOption<pruv_elements::{}>", p.name, g_arg(&p.ty))
+                    // GAPFIX-14c5 A1-core: the hand types of the rs/rust output (the pruv_conv views cross)
+                    format!("{}: {}{}", p.name, if plain_ty(&tt, &p.ty, 0) { "" } else { "&" }, rty(&p.ty, false))
                 } else if wide_option(&p.ty) {
-                    format!("{}: &pruv_elements::PruvOption<{}>", p.name, g_arg(&p.ty))
+                    format!("{}: {}", p.name, rty(&p.ty, false))
                 } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {
-                    format!("{}: {}pruv_elements::{}", p.name, if p.take { "" } else { "&" }, p.ty)
+                    // GAPFIX-14c6: a plain (Copy) record or enum passes by value unless declared `ref`, as in the rs/rust output
+                    format!("{}: {}{}", p.name, if p.take || plain_ty(&tt, &p.ty, 0) && !p.by_ref { "" } else { "&" }, p.ty)
+                } else if crate::llvmgen::host_descriptor(&tt, &p.ty) && mirror_vec_elem(&tt, &p.ty).is_some() {
+                    format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, rty(&p.ty, false))
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, descriptor_type(&p.ty))
                 } else if crate::llvmgen::host_state(&tt, p).is_some() {
-                    format!("{}: &mut pruv_elements::{}", p.name, p.ty)
+                    format!("{}: &mut {}", p.name, p.ty)
                 } else if p.mode_pos.is_some() {
                     // inout: a mutable slice (checked to be [i64] / [u8] / [bool])
                     let el = match p.ty.as_str() {
@@ -1729,13 +1872,15 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> ::core::option::Option<pruv_elements::{}>", g_arg(&f.ret)) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> pruv_elements::PruvOption<{}>", g_arg(&f.ret)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> pruv_elements::{}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
+        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
             let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
         } else { format!(" -> {}", rust_ty(&f.ret, false)) };
         let mut pre: Vec<String> = Vec::new();
         let mut args: Vec<String> = Vec::new();
+        let mut post: Vec<String> = Vec::new();
+        let mut uses_keep = false;
         for p in &f.params {
             if p.take && p.ty == "array_u8" {
                 // LMAPAL-G3: the Vec's own block moves to the entry (no copy). Capacity >= 1: the take handoff finds its
@@ -1785,20 +1930,49 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 strings_param(&mut pre, &w, &p.name, p.take);
                 args.push(if p.take { format!("&mut {w}") } else { format!("&{w}") });
             } else if crate::llvmgen::owning_record_option(&tt, &p.ty) {
-                args.push(format!("({} as *const pruv_elements::PruvRecordOption<pruv_elements::{}>).cast()", p.name, g_arg(&p.ty)));
+                // GAPFIX-14c5 A1-core: a non-owning mirror view of the host value (never dropped)
+                let t = g_arg(&p.ty);
+                let v = conv_view(&tt, &shared_records, t, "pruv_v");
+                pre.push(format!("let pruv__o_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; match &{0} {{ ::std::option::Option::Some(pruv_v) => pruv_elements::PruvRecordOption::Some({1}), ::std::option::Option::None => pruv_elements::PruvRecordOption::None }} }});", p.name, conv_expr_path(&v)));
+                args.push(format!("(&*pruv__o_{} as *const pruv_elements::PruvRecordOption<pruv_elements::{}>).cast()", p.name, t));
+                uses_keep = true;
             } else if wide_option(&p.ty) {
-                args.push(format!("({} as *const pruv_elements::PruvOption<{}>).cast()", p.name, g_arg(&p.ty)));
+                pre.push(format!("let pruv__o_{0}: pruv_elements::PruvOption<{1}> = match {0} {{ ::std::option::Option::Some(v) => pruv_elements::PruvOption::Some(v), ::std::option::Option::None => pruv_elements::PruvOption::None }};", p.name, g_arg(&p.ty)));
+                args.push(format!("(&pruv__o_{} as *const pruv_elements::PruvOption<{}>).cast()", p.name, g_arg(&p.ty)));
             } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {
                 if p.take {
-                    pre.push(format!("let mut pruv__take_{0} = ::std::mem::ManuallyDrop::new({0});", p.name));
+                    let m = conv_move(&tt, &shared_records, &p.ty, &p.name);
+                    pre.push(format!("let mut pruv__take_{0} = ::std::mem::ManuallyDrop::new({1});", p.name, conv_expr_path(&m)));
                     args.push(format!("(&mut *pruv__take_{} as *mut pruv_elements::{}).cast()",p.name,p.ty));
                 } else {
-                    args.push(format!("({} as *const pruv_elements::{}).cast()",p.name,p.ty));
+                    let x = if plain_ty(&tt, &p.ty, 0) && !p.by_ref { format!("(&{})", p.name) } else { p.name.clone() };
+                    let v = conv_view(&tt, &shared_records, &p.ty, &x);
+                    pre.push(format!("let pruv__v_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
+                    args.push(format!("(&*pruv__v_{} as *const pruv_elements::{}).cast()",p.name,p.ty));
+                    uses_keep = true;
+                }
+            } else if let Some(elem) = mirror_vec_elem(&tt, &p.ty).filter(|_| crate::llvmgen::host_descriptor(&tt, &p.ty)) {
+                // GAPFIX-14c5 A1-core: read `&Vec<R>` -> an array of element views; take `Vec<R>` -> elements move
+                if p.take {
+                    let m = conv_move(&tt, &shared_records, &p.ty, &p.name);
+                    pre.push(format!("let mut pruv__d_{0} = {{ let mut v = {1}.into_raw(); if v.cap == 0 {{ v = pruv_owned::PruvOwned::<pruv_elements::{2}>::with_capacity(1).into_raw(); }} v }};", p.name, conv_expr_path(&m), elem));
+                    args.push(format!("&mut pruv__d_{}", p.name));
+                } else {
+                    let v = conv_view(&tt, &shared_records, &p.ty, &p.name);
+                    pre.push(format!("let pruv__d_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
+                    args.push(format!("pruv__d_{}.as_raw()", p.name));
+                    uses_keep = true;
                 }
             } else if crate::llvmgen::host_descriptor(&tt, &p.ty) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 args.push(if p.take { format!("&mut {}.into_raw()", p.name) } else { format!("{}.as_raw()", p.name) });
-            } else if crate::llvmgen::host_state(&tt, p).is_some() {
-                args.push(format!("({} as *mut pruv_elements::{}).cast()", p.name, p.ty));
+            } else if let Some(s) = crate::llvmgen::host_state(&tt, p) {
+                // GAPFIX-14c5 A1-core (review 1.1): every owned field moves in with its real cap; the body may grow or
+                // replace it; on return the final descriptors are adopted back into the host value once
+                let m = if shared_records.contains(s.name.as_str()) { format!("::std::ptr::read({})", p.name) }
+                    else { format!("pruv_conv::move_{}(::std::ptr::read({}))", s.name, p.name) };
+                pre.push(format!("let mut pruv__s_{} = ::std::mem::ManuallyDrop::new({m});", p.name));
+                args.push(format!("(&mut *pruv__s_{} as *mut pruv_elements::{}).cast()", p.name, p.ty));
+                post.push(format!("::std::ptr::write({0}, {{ let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_{0}); {1} }});", p.name, adopt_element(&tt, &p.ty, "pruv__r")));
             } else if p.mode_pos.is_some() && (p.ty == "array" || p.ty == "array_u8" || p.ty == "array_bool") {
                 // inout slice: mutable pointer + length, no copy
                 if p.ty == "array_bool" {
@@ -1899,6 +2073,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 "let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern \"C\" fn());".to_string(),
             );
         }
+        if uses_keep { body.push("let mut pruv__k = pruv_conv::Keep::new();".into()); }
         body.extend(pre);
         let call = format!("{}pruv_abi_{}({})", sp, typed_abi_name(f), args.join(", "));
         let mut args_out = args.clone();
@@ -1929,12 +2104,19 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     fields.push(format!("{name}: {value}"));
                 }
                 body.push(format!("{} {{ {} }}", f.ret, fields.join(", ")));
-            } else if crate::llvmgen::native_option_result(&tt, &f.ret) {
-                // GAPFIX-18: the native tag byte + payload, moved into a host `Option<T>`
-                body.push("match pruv__out.assume_init() { pruv_elements::PruvOption::None => None, pruv_elements::PruvOption::Some(v) => Some(v) }".into());
+            } else if crate::llvmgen::native_option_result(&tt, &f.ret) || wide_option(&f.ret) {
+                // GAPFIX-18: the native tag byte + payload, moved into a host `Option<T>` (GAPFIX-14c5: payload adopted)
+                body.push(format!("let pruv__r = pruv__out.assume_init(); {}", adopt_element(&tt, &f.ret, "pruv__r")));
             } else {
-                body.push("pruv__out.assume_init()".into());
+                // GAPFIX-14c5 A1-core (review 1.4): the mirror value Pruv wrote, adopted by an explicit build
+                body.push(format!("let pruv__r = pruv__out.assume_init(); {}", adopt_element(&tt, &f.ret, "pruv__r")));
             }
+        } else if let Some(elem) = mirror_vec_elem(&tt, &f.ret).filter(|_| crate::llvmgen::host_descriptor(&tt, &f.ret)) {
+            // GAPFIX-14c5 A1-core: the element buffer moves to the host, each element adopted (pruv__adopt_vec_drop)
+            body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
+            body.push(format!("{callo};"));
+            let inner = adopt_element(&tt, elem, "v");
+            body.push(format!("pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_elements::{elem}>(), pruv__out.len, pruv__out.cap, |v| {inner})"));
         } else if crate::llvmgen::host_descriptor(&tt, &f.ret) {
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));
@@ -2052,6 +2234,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             } else {
                 body.push("if pruv__out.tag != 0 { Ok(pruv__out.value) } else { Err(pruv__out.value) }".to_string());
             }
+        }
+        if !post.is_empty() {
+            // GAPFIX-14c5 A1-core: inout write-back after the call (a stop exits the process, R-6p-11)
+            let last = body.pop().unwrap_or_default();
+            if last.trim_end().ends_with(';') { body.push(last); body.extend(post); }
+            else { body.push(format!("let pruv__ret = {{ {last} }};")); body.extend(post); body.push("pruv__ret".into()); }
         }
         o.push(ALLOW.to_string());
         let body_txt: Vec<String> = body.iter().map(|b| format!("        {}", b)).collect();

@@ -48,6 +48,44 @@ impl super::pruv_owned::PruvElement for State {
 }
 impl State { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 }
+#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+mod pruv_conv {
+    use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
+    use super::pruv_elements as pe;
+    /// Arrays a view points into, kept until the entry call returns (their elements are views: never dropped).
+    pub struct Keep(::std::vec::Vec<::std::boxed::Box<dyn ::std::any::Any>>);
+    impl Keep { pub fn new() -> Self { Keep(::std::vec::Vec::new()) } }
+    pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
+        k.0.push(::std::boxed::Box::new(a));
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_str(s: &str) -> PruvText {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvText::from_pruv(raw) }
+    }
+    pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
+    /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
+    pub fn vec_in<T>(v: ::std::vec::Vec<T>) -> PruvOwned<T> {
+        let mut v = ::std::mem::ManuallyDrop::new(v);
+        if v.capacity() == 0 || ::std::mem::size_of::<T>() == 0 {
+            return unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) };
+        }
+        if v.capacity() as u64 > 1u64 << 40 { v.shrink_to_fit(); }
+        assert!(v.capacity() as u64 <= 1u64 << 40, "pruv: owned capacity above 2^40");
+        extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
+    }
+    pub fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { text: view_str((&x.text)) } }
+    pub fn move_Item(x: super::Item) -> pe::Item { let super::Item { text } = x; pe::Item { text: text_in(text) } }
+    pub fn view_State(x: &super::State, k: &mut Keep) -> pe::State { pe::State { tag: *(&x.tag), delta: *(&x.delta), count: *(&x.count), ready: *(&x.ready), n: *(&x.n), title: view_str((&x.title)), bytes: view_slice((&x.bytes)) } }
+    pub fn move_State(x: super::State) -> pe::State { let super::State { tag, delta, count, ready, n, title, bytes } = x; pe::State { tag: tag, delta: delta, count: count, ready: ready, n: n, title: text_in(title), bytes: vec_in(bytes) } }
+}
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
 mod pruv_host {
 #[cfg(not(pruv_shared_host = ""))]
@@ -306,36 +344,53 @@ extern "C" {
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn update(st: &mut pruv_elements::State) -> i64 {
+pub fn update(st: &mut State) -> i64 {
     unsafe {
-        pruv_abi_update__typed((st as *mut pruv_elements::State).cast())
+        let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
+        let pruv__ret = { pruv_abi_update__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast()) };
+        ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
+        pruv__ret
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn read(st: &mut pruv_elements::State, b: &[u8]) -> i64 {
+pub fn read(st: &mut State, b: &[u8]) -> i64 {
     unsafe {
-        pruv_abi_read__typed((st as *mut pruv_elements::State).cast(), b.as_ptr(), b.len() as i64)
+        let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
+        let pruv__ret = { pruv_abi_read__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast(), b.as_ptr(), b.len() as i64) };
+        ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
+        pruv__ret
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn other(st: &mut pruv_elements::State, b: &mut [u8]) -> i64 {
+pub fn other(st: &mut State, b: &mut [u8]) -> i64 {
     unsafe {
-        pruv_abi_other__typed((st as *mut pruv_elements::State).cast(), b.as_mut_ptr(), b.len() as i64)
+        let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
+        let pruv__ret = { pruv_abi_other__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast(), b.as_mut_ptr(), b.len() as i64) };
+        ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
+        pruv__ret
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn checked(st: &mut pruv_elements::State, v: pruv_owned::PruvText, b: &[u8]) -> i64 {
+pub fn checked(st: &mut State, v: pruv_owned::PruvText, b: &[u8]) -> i64 {
     unsafe {
-        pruv_abi_checked__typed((st as *mut pruv_elements::State).cast(), &mut v.into_raw(), b.as_ptr(), b.len() as i64)
+        let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
+        let pruv__ret = { pruv_abi_checked__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast(), &mut v.into_raw(), b.as_ptr(), b.len() as i64) };
+        ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
+        pruv__ret
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn records(st: &mut pruv_elements::State, v: &pruv_owned::PruvOwned<pruv_elements::Item>) -> i64 {
+pub fn records(st: &mut State, v: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
-        pruv_abi_records__typed((st as *mut pruv_elements::State).cast(), v.as_raw())
+        let mut pruv__k = pruv_conv::Keep::new();
+        let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__ret = { pruv_abi_records__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast(), pruv__d_v.as_raw()) };
+        ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
+        pruv__ret
     }
 }

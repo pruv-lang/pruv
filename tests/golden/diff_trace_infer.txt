@@ -2539,12 +2539,16 @@ runtime|tests/runtime/g14c4_rt_f64_str_utf8.pruv	1 case: obl=0 1	--infer=a887fdc
 runtime|tests/runtime/g14c4_rt_f64_vec_check_order.pruv	1 case: obl=2 1	--infer=7e1c0edba896
 runtime|tests/runtime/g14c4_rt_optvec_check_order.pruv	1 case: obl=1 1	--infer=d1b50715880d
 runtime|tests/runtime/g14c4_rt_sig_equal_scalars.pruv	1 case: obl=41 1	--infer=30267f7cd258
+runtime|tests/runtime/g14c6_rt_inout_string_field.pruv	1 case: obl=20 1	--infer=89f3af2c1b92
+runtime|tests/runtime/g14c6_rt_take_vec_string_field.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/g14c6_rt_view_take.pruv	1 case: obl=35 1	--infer=b52fdafea9a7
 runtime|tests/runtime/g14c_rt_abi_manifest.pruv	1 case: obl=2 1	--infer=a159b9965e07
 runtime|tests/runtime/g14c_rt_abi_manifest_method.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g14c_rt_check_order_bool.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g14c_rt_check_order_enum_vec.pruv	1 case: obl=1 1	--infer=d877b1980b79
 runtime|tests/runtime/g14c_rt_check_order_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g14c_rt_extend.pruv	1 case: obl=9 1	--infer=315ecf034db5
+runtime|tests/runtime/g14c_rt_hand_types.pruv	1 case: obl=4 1	--infer=a9e0c6a764cc
 runtime|tests/runtime/g14c_rt_raw_typed_same.pruv	1 case: obl=20 1	--infer=a6c2274d718b
 runtime|tests/runtime/g14c_rt_result_string_err.pruv	1 case: obl=3 1	--infer=85135db23f07
 runtime|tests/runtime/g14c_rt_vec_get_field_arg.pruv	1 case: obl=4 1	--infer=f1b757e7d404

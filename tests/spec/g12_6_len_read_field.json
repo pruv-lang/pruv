@@ -1,2 +1,2 @@
 {"gen_absent": ["pruv_elem.session.len()"], "gen_contains": ["pruv_elem.runs.len()"],
- "run": {"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["5"]}}
+ "run": {"sig_equal":true,"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["5"]}}

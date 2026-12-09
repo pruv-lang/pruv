@@ -27,7 +27,8 @@ def check(compiler, work):
     main.write_text((HERE / "r6p_23_caller.rs").read_text())
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
-    check_process([exe], 0, "", "4 4")
+    # GAPFIX-14c6: Rust Vecs move in and out without runtime blocks; keys() and the second() slice stay PruvOwned
+    check_process([exe], 0, "", "2 2")
 
 
 if __name__ == "__main__":

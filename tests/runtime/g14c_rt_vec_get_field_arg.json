@@ -1,1 +1,1 @@
-{"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["true false true false"], "gen_absent": ["&((unsafe { &("]}
+{"sig_equal": true, "backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["true false true false"], "gen_absent": ["&((unsafe { &("]}

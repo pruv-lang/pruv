@@ -1,0 +1,13 @@
+// GAPFIX-14c stage A (LMAPI-N1, LMAPRV-G1, LMAPUK-G2, LLVMSLOW-C5, PERFDEBT2-H1): one hand-Rust driver calls both
+// back ends; the llvm --rust-bindings entries take the same Rust types as the rs/rust output (no pruv_elements / PruvOwned).
+pub enum Code { Good, Warn, Fail }
+pub enum Mode { Normal, Research, Plan }
+pub struct Info { code: Code, name: String }
+pub struct ArgOpts { mode: Option<Mode>, effort: Option<String>, ephemeral: bool }
+pub struct MemIn { path: String, size: i64 }
+pub struct Capture { name: String, n: i64 }
+pub fn first_code(v: Vec<Info>) -> Code requires len(v) > 0 { return vec_get::<Info>(v, 0).code; }
+pub fn count_args(o: ArgOpts, mems: Vec<MemIn>) -> i64 { if o.ephemeral { return len(mems) + 1; } return len(mems); }
+pub fn total(v: Vec<MemIn>, w: Vec<MemIn>) -> i64 { return len(v) + len(w); }
+pub fn bump(inout c: Capture) -> () requires c.n < 1000 { c.n = c.n + 1; }
+pub fn names(take v: Vec<MemIn>) -> Vec<MemIn> { return move v; }

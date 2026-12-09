@@ -2,5 +2,5 @@
 #![allow(dead_code, unused_imports, unused_variables, unused_unsafe, non_snake_case)]
 #[path = "p12g_state.rs"] mod sol;
 fn main() {
-    println!("{} = {:?}", "update(&mut sol::pruv_elements::State { tag: 1, delta: 2, count: 3, n: 0, ready: true, title: sol::pruv_owned::PruvOwned::from_str(\"x\"), bytes: sol::pruv_owned::PruvOwned::from_slice(&[]) })", sol::update(&mut sol::pruv_elements::State { tag: 1, delta: 2, count: 3, n: 0, ready: true, title: sol::pruv_owned::PruvOwned::from_str("x"), bytes: sol::pruv_owned::PruvOwned::from_slice(&[]) }));
+    println!("{} = {:?}", "update(&mut sol::State { tag: 1, delta: 2, count: 3, n: 0, ready: true, title: \"x\".to_string(), bytes: Vec::new() })", sol::update(&mut sol::State { tag: 1, delta: 2, count: 3, n: 0, ready: true, title: "x".to_string(), bytes: Vec::new() }));
 }

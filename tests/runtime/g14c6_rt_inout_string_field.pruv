@@ -1,0 +1,15 @@
+// GAPFIX-14c6 (GAPFIX-14c review 1.1): an inout record with a String field on both back ends through one hand driver
+// (`&mut Capture`): push within spare capacity, push forcing a reallocation, whole-field replace.
+pub struct Capture { name: String, n: i64 }
+pub fn grow(inout c: Capture, k: i64) -> () ! alloc requires c.n < 1000 && len(c.name) < 1000 && 0 <= k && k <= 100 {
+  let base: i64 = len(c.name);
+  let mut i: i64 = 0;
+  while i < k invariant 0 <= i && i <= k && len(c.name) == base + i && c.n < 1000 decreases k - i {
+    c.name = string_push_str(move c.name, "!");
+    i = i + 1;
+  }
+  c.n = c.n + 1;
+}
+pub fn replace(inout c: Capture) -> () ! alloc {
+  c.name = string_from("fresh");
+}

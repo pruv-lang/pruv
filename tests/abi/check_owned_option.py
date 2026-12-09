@@ -32,40 +32,39 @@ def check(work, compiler):
                     RUNTIME, "-o", runtime], check=True)
     main = work / "main.rs"
     main.write_text("""mod sol;
-fn event() -> sol::pruv_elements::Event {
-    use sol::{pruv_elements::*, pruv_owned::PruvOwned};
+fn event() -> sol::Event {
+    use sol::{Event, EventKind, Inner, Status};
     Event {
-        kind: EventKind::Text(PruvOwned::from_str("tag")), status: Status::Seen,
-        at_ms: PruvOption::Some(5), key: PruvOwned::from_str("key"),
-        ids: PruvOwned::from_slice(&[1, 2]),
-        latest: PruvOption::Some(Inner { ids: PruvOwned::from_slice(&[7]) }),
-        note: PruvOption::Some(PruvOwned::from_str("note")), flag: PruvOption::Some(true),
-        bits: PruvOwned::with_capacity(0), labels: PruvOwned::with_capacity(0),
-        items: PruvOwned::with_capacity(0),
+        kind: EventKind::Text("tag".to_string()), status: Status::Seen,
+        at_ms: Some(5), key: "key".to_string(),
+        ids: vec![1, 2],
+        latest: Some(Inner { ids: vec![7] }),
+        note: Some("note".to_string()), flag: Some(true),
+        bits: Vec::new(), labels: Vec::new(),
+        items: Vec::new(),
     }
 }
 fn main() {
-    use sol::pruv_owned::PruvOwned;
     let item = sol::keep(event());
     assert_eq!(sol::read(&item), 2);
-    let mut rows = sol::pruv_owned::PruvOwned::with_capacity(2);
-    rows.push(item);
+    let rows = vec![item];
     assert_eq!(sol::read_rows(&rows), 1);
     let rows = sol::rows(rows);
-    assert_eq!(sol::read(&rows.as_slice()[0]), 2);
+    assert_eq!(sol::read(&rows[0]), 2);
     drop(rows);
 }
 """)
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
-    check_process([exe], 0, "", "6 6")
+    # GAPFIX-14c6: every buffer is a Rust block now (hand String / Vec values move in and come back adopted)
+    check_process([exe], 0, "", "0 0")
     # Safe byte buffers cannot enter a String field or a vector of Strings.
     for assignment in ("row.key = bytes", "row.labels.push(bytes)"):
         main.write_text(main.read_text().split("fn main()")[0] + "fn main() { let mut row = event(); "
-                        + "let bytes = sol::pruv_owned::PruvOwned::from_slice(&[0xff]); " + assignment + "; }")
+                        + "let bytes = vec![0xffu8]; " + assignment + "; }")
         result = subprocess.run([RUSTC, "--edition=2021", "--emit=metadata", main, "-o", work / "bad.rmeta"],
                                 capture_output=True, text=True)
-        assert result.returncode and "E0308" in result.stderr and "PruvText" in result.stderr, result
+        assert result.returncode and "E0308" in result.stderr and "String" in result.stderr, result
 
 
 NESTED = """pub struct S { flag: Option<bool> }
@@ -117,8 +116,8 @@ pub fn cp(inout d: [u8], s: [u8]) -> i64 { return len(s); }
 """
 
 ALIAS_OK = """mod sol;
-use sol::{pruv_elements::Row, pruv_owned::PruvOwned};
-fn row() -> Row { Row { ids: PruvOwned::from_slice(&[1, 2]), name: PruvOwned::from_str("ab") } }
+use sol::Row;
+fn row() -> Row { Row { ids: vec![1, 2], name: "ab".to_string() } }
 fn main() {
     let r = row();
     assert_eq!(sol::pair(&r, &r), 4);
@@ -155,7 +154,8 @@ def check_rust_alias(work, compiler):
     main.write_text(ALIAS_OK)
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
-    check_process([exe], 0, "", "4 4")
+    # GAPFIX-14c6: hand-typed rows are Rust-built; only eat() takes r, whose two Rust blocks the runtime frees
+    check_process([exe], 0, "", "0 2")
     for name, (body, code) in ALIAS_BAD.items():
         main.write_text(ALIAS_OK.split("fn main()")[0] + "fn main() { " + body + " }\n")
         child = subprocess.run([RUSTC, "--edition=2021", "--emit=metadata", main, "-o", work / "bad.rmeta"],
@@ -171,3 +171,4 @@ if __name__ == "__main__":
         check(Path(work), args.pruvc.resolve())
         check_nested(Path(work), args.pruvc.resolve())
         check_rust_alias(Path(work), args.pruvc.resolve())
+    print("Owned option ABI passed")

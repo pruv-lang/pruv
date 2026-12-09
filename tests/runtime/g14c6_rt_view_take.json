@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "sig_equal": true, "llvm": {"alloc_adopted": 1}, "stdout_lines": ["[0, 1000000, 13745200, 13748207, 14048215]", "3 xx [0, 1] Some(\"\")", "0", "q [4] Some(\"\")", "\"\" 0 None"]}

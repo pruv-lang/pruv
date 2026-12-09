@@ -42,7 +42,10 @@ def check(work, compiler):
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
     # Rust owns the two allocations in the returned Vec<String>.
-    check_process([exe], 0, "", "8 6")
+    # GAPFIX-14c6: 7 runtime allocations (ids, "blue", select_rows' 2, the two empty take vectors, scalar's numbers);
+    # 4 are adopted by Rust (out, its "blue", selected, "selected") and 3 Rust blocks (rows' outer and "red", gate's
+    # bytes) are freed by the runtime: 7 + 3 == 6 + 4.
+    check_process([exe], 0, "", "7 6")
 
 
 if __name__ == "__main__":

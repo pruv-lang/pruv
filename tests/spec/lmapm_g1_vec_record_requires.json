@@ -1,9 +1,10 @@
 {
   "gen_contains": [
-    "pub fn total(v: &pruv_owned::PruvOwned<pruv_elements::Pt>) -> i64"
+    "pub fn total(v: &::std::vec::Vec<Pt>) -> i64"
   ],
   "backend": "llvm",
   "run": {
+    "sig_equal": true,
     "backends": [
       "rust",
       "llvm"

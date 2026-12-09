@@ -45,7 +45,9 @@ def check(work, compiler):
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
     # Both byte buffers move into ordinary Rust Vecs and are released by Rust.
-    check_process([exe], 0, "", "4 2")
+    # GAPFIX-14c6: hand-typed host values are Rust blocks; the runtime allocates gate_make's bytes (adopted, freed by
+    # Rust) and change()'s name (moved back in by change_take and freed by the runtime).
+    check_process([exe], 0, "", "2 1")
 
 
 if __name__ == "__main__":
