@@ -803,3 +803,4 @@ e131 gate: GAPFIX-14b part 1
 - e159 (2026-12-10): LMAP-WH/WI (ghissues 9f8a44ef: 11687 cases, mutants 26/26; actshape bf24645f: 11069 cases, 39/39; structure diff 0; smoke max WI compact_params M llvm 1.561x, rows LMAPWH-*/LMAPWI-* in GAPS).
 - e160 (2026-12-10): GAPFIX-19 (e4d26ec6/890f8d9b) + LMAP-WL/WM (ca4b9d2e/15ab61f7) + LMAP-WN/WO (15ce090c/0b2e00fc).
 - e161 (2026-12-10): LMAP-WP/WQ (e2828bb4/64d833f3).
+- e162 (2026-12-10): GAPFIX-20 (458c4329/806697b9/983cc2e1).
