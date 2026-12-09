@@ -265,10 +265,10 @@ MUTANTS = [
     ('fold_upper', 'root', 'if b >= 65 && b <= 90 { return b + 32; }', 'if b >= 65 && b < 90 { return b + 32; }'),
     ('same_host_only', 'root', 'same_repo: fold_eq(h, host) && fold_eq(r, base_repo)', 'same_repo: fold_eq(h, host)'),
     ('fold_len', 'root', 'if n != usize(len(b)) { return false; }', 'if n < usize(len(b)) { return false; }'),
-    ('title_url', 'root', 'title: title_text(link), url: url_text(link)', 'title: url_text(link), url: title_text(link)'),
+    ('title_url', 'root', 'title: text(link.title), url: text(link.url), same_repo', 'title: text(link.url), url: text(link.title), same_repo'),
     ('ext_key_empty', 'root', 'if len(k) > 0 {', 'if len(k) >= 0 {'),
     ('ext_jira', 'root', 'if string_eq(s, "jira") { return Some(Source::Jira); }', 'if string_eq(s, "Jira") { return Some(Source::Jira); }'),
-    ('ext_origin_at', 'root', 'origin: ext_origin_text(link), at: ext_at_text(link)', 'origin: ext_at_text(link), at: ext_origin_text(link)'),
+    ('ext_origin_at', 'root', 'origin: text(link.origin), at: text(link.at)', 'origin: text(link.at), at: text(link.origin)'),
 ]
 
 
