@@ -1,71 +1,44 @@
-// LMAP-CK: Lair cabeafa5 src/logic/schedule-details.ts (whole file), the same fns in the same order as
-// hand/schedevent.rs. scheduleRunEvent (l9) is an event kind code (the host picks pending[0] or latest and rebuilds
-// `{event, pending}`: a struct result with the host's event record is LMAPAH-G1); scheduleFailureUnseen (l20) takes
-// `localState?.lastResult` as a read `Option<String>` entry param (R-6f-15, LG-OPT-STR) on both back ends;
-// the (has, text) pair form mirrors the hand fn of the same name.
+// Lair dc75b4738 src/logic/schedule-details.ts (whole file), the same fns in the same order as hand/schedevent.rs.
+// The host reads the schedule record, maps `localState?.lastResult` to `RunResult` and rebuilds `{event, pending}`
+// from `RunEvent` (a struct result holding the host's event record is LMAPAH-G1).
 
-// scheduleRunEvent (l9-14): 0 null, 1 { event: pending[0], pending: true }, 2 { event: latest, pending: false }
-pub fn schedule_run_event_kind(repeat_is_github: bool, has_github: bool, pending_count: i64, first_truthy: bool,
-                               has_latest: bool) -> i64
-  ensures (!repeat_is_github || !has_github) ==> result == 0
-  ensures (repeat_is_github && has_github && pending_count > 0 && first_truthy) ==> result == 1
-  ensures (repeat_is_github && has_github && !(pending_count > 0 && first_truthy) && has_latest) ==> result == 2
-  ensures (repeat_is_github && has_github && !(pending_count > 0 && first_truthy) && !has_latest) ==> result == 0
+pub enum RunEvent { Pending, Latest }
+
+// SCHEDULE_AUTO_RESULTS, plus `Other`. `Ok` as a variant name is a parse error (LMAPPLAN131-G1).
+pub enum RunResult { Okay, Empty, Fail, Timeout, Other }
+
+// scheduleRunEvent (l9-14): `first` is the truthiness of `pending[0]`
+pub fn schedule_run_event(repeat_is_github: bool, has_github: bool, first: bool, has_latest: bool) -> Option<RunEvent>
+  ensures (!repeat_is_github || !has_github) ==> result == None
+  ensures (repeat_is_github && has_github && first) ==> result == Some(RunEvent::Pending)
+  ensures (repeat_is_github && has_github && !first && has_latest) ==> result == Some(RunEvent::Latest)
+  ensures (repeat_is_github && has_github && !first && !has_latest) ==> result == None
 {
   if !repeat_is_github || !has_github {
-    return 0;
+    return None;
   }
-  if pending_count > 0 && first_truthy {
-    return 1;
+  if first {
+    return Some(RunEvent::Pending);
   }
   if has_latest {
-    return 2;
+    return Some(RunEvent::Latest);
   }
-  return 0;
+  return None;
 }
 
-// result === 'fail' || result === 'timeout' || result === 'unobservable' (l22), the words compared directly
-fn is_failure_word(r: str) -> bool
-  ensures result ==> (len(r) == 4 || len(r) == 7 || len(r) == 12)
-  ensures (len(r) == 4 && r[0] == 102 && r[1] == 97 && r[2] == 105 && r[3] == 108) ==> result
-  ensures (len(r) == 7 && r[0] == 116 && r[1] == 105 && r[2] == 109 && r[3] == 101 && r[4] == 111 && r[5] == 117
-           && r[6] == 116) ==> result
-  ensures (len(r) == 12 && r[0] == 117 && r[1] == 110 && r[2] == 111 && r[3] == 98 && r[4] == 115 && r[5] == 101
-           && r[6] == 114 && r[7] == 118 && r[8] == 97 && r[9] == 98 && r[10] == 108 && r[11] == 101) ==> result
-{
-  return string_eq(r, "fail") || string_eq(r, "timeout") || string_eq(r, "unobservable");
-}
-
-// scheduleFailureUnseen (l20-25): `last_result` is `localState?.lastResult` (None = undefined); `fail_seq` /
-// `seen_fail_seq` are `?? 0` read on the host
-pub fn schedule_failure_unseen(local: bool, watch: bool, last_result: Option<String>, fail_seq: i64,
+// scheduleFailureUnseen (l20-26): `last_result` is `localState?.lastResult` (None = undefined)
+pub fn schedule_failure_unseen(local: bool, script: bool, last_result: Option<RunResult>, fail_seq: i64,
                                seen_fail_seq: i64) -> bool
-  ensures (local || watch) && !is_some(last_result) ==> !result
-  ensures (local || watch) && result ==> is_some(last_result)
-  ensures (local || watch) && is_some(last_result) && len(some_val(last_result)) == 4 && some_val(last_result)[0] == 102
-          && some_val(last_result)[1] == 97 && some_val(last_result)[2] == 105 && some_val(last_result)[3] == 108 ==> result
-  ensures (!local && !watch) ==> result == (fail_seq > seen_fail_seq)
+  ensures (local || script) ==>
+    result == (last_result == Some(RunResult::Fail) || last_result == Some(RunResult::Timeout))
+  ensures (!local && !script) ==> result == (fail_seq > seen_fail_seq)
 {
-  if local || watch {
+  if local || script {
     match last_result {
-      Some(r) => { return is_failure_word(r); },
-      None => { return false; }
+      Some(RunResult::Fail) => { return true; },
+      Some(RunResult::Timeout) => { return true; },
+      _ => { return false; },
     }
-  }
-  return fail_seq > seen_fail_seq;
-}
-
-// the same verdict with `last_result` as a (has, text) pair
-pub fn schedule_failure_unseen_pair(local: bool, watch: bool, has_result: bool, result_text: str, fail_seq: i64,
-                                    seen_fail_seq: i64) -> bool
-  ensures (local || watch) && !has_result ==> !result
-  ensures (local || watch) && result ==> (len(result_text) == 4 || len(result_text) == 7 || len(result_text) == 12)
-  ensures (local || watch) && has_result && len(result_text) == 4 && result_text[0] == 102 && result_text[1] == 97
-          && result_text[2] == 105 && result_text[3] == 108 ==> result
-  ensures (!local && !watch) ==> result == (fail_seq > seen_fail_seq)
-{
-  if local || watch {
-    return has_result && is_failure_word(result_text);
   }
   return fail_seq > seen_fail_seq;
 }

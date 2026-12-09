@@ -1,17 +1,20 @@
-"""LMAP-CK runner: generated cases (boundaries + random) judged by Node on the Lair source at cabeafa5
+"""LMAP-CK / LMAP-XO runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738
 (src/logic/schedule-details.ts, the whole file), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
 root.pruv; a structure check; perf cells against hand (M = 100 schedules x1000, L = 100,000 schedules).
-Both back ends build the same root.pruv, read `Option<String>` entry param included.
+Both back ends build the same root.pruv.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'cabeafa5'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
+LAIR = Path(os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/logic/schedule-details.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -32,7 +35,7 @@ g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/schedevent.rs'
 
 # the judged lines at LAIR_COMMIT: (first line, last line, sha256 prefix of the lines joined by '\n' plus '\n', first line)
-RANGE = (1, 26, '599b3576180e8bbe',
+RANGE = (1, 26, 'c18f49f52f5a28a6',
          '// 예약 목록의 파생 판단(PC 예약 패널 renderer/schedule-list.ts 와 폰 예약 투영 remote/phone-shapes.ts 가 같이 쓴다).')
 
 
@@ -65,10 +68,23 @@ def hx(s):
 
 REPEATS = ['github', 'interval', 'daily', 'once', 'GitHub', 'githubs', 'githu']
 ITEMS = ['E', 'U', 'N', 'Z', 'S', 'F']
-WORDS = ['fail', 'timeout', 'unobservable', 'ok', 'success', 'fai', 'faill', 'failed', 'Fail', 'FAIL', ' fail', 'fail ',
-         'timeou', 'timeouts', 'Timeout', 'unobservabl', 'unobservablee', 'Unobservable', 'unobserved', 'fail\n',
-         'fail\0', 'tim', 'xxxx', 'xxxxxxx', 'xxxxxxxxxxxx', 'faiL', 'timeouT', 'unobservablE', 'fäil', '실패', '😀']
+WORDS = ['ok', 'empty', 'fail', 'timeout', 'unobservable', 'success', 'fai', 'faill', 'failed', 'Fail', 'FAIL', ' fail',
+         'fail ', 'timeou', 'timeouts', 'Timeout', 'Okay', 'Ok', 'OK', 'emptyy', 'other', 'tim', 'xxxx', 'xxxxxxx',
+         'faiL', 'timeouT', 'f\u00e4il', '\uc2e4\ud328', '\U0001f600']
+# control characters, quote, backslash and line separators around the failure words (LMAPWXWY-T1)
+SPECIAL = [w for ch in [*map(chr, range(32)), '"', '\\', '\u2028', '\u2029']
+           for w in (ch, 'fail' + ch, ch + 'fail', 'timeout' + ch)]
 SEQS = ['U', '0', '1', '-1', '2', '5', '1000', '9007199254740991', '-9007199254740991']
+
+
+def fixed_cases():
+    """Special texts, every flag pair with no / empty state, and all-false / all-true rows."""
+    cases = [f'F {lo} {sc} O {hx(w)} 1 0' for lo, sc in ('10', '01', '11') for w in SPECIAL]
+    cases += [f'F {lo} {sc} {st} U {f} {s}' for lo in '01' for sc in '01' for st in 'UO'
+              for f, s in [('0', '0'), ('1', '0'), ('0', '1'), ('U', 'U'), ('9007199254740991', '0')]]
+    cases += ['R interval U - U', 'R github U - U', 'R github N - E', 'R github G - U', 'R github G - E',
+              'R github G N U', 'R github G N E', 'R github G E E', 'R github G E U']
+    return cases
 
 
 def gen_cases():
@@ -82,11 +98,11 @@ def gen_cases():
                     cases.append(f'R {rep} {gh} {p} {lt}')
     results = ['U', '-'] + [hx(w) for w in WORDS]
     for lo in '01':
-        for wa in '01':
+        for sc in '01':
             for st in 'UO':
                 for res in results if st == 'O' else ['U']:
                     for f, s in [('U', 'U'), ('1', 'U'), ('U', '1'), ('3', '3'), ('4', '3'), ('2', '3'), ('0', '-1')]:
-                        cases.append(f'F {lo} {wa} {st} {res} {f} {s}')
+                        cases.append(f'F {lo} {sc} {st} {res} {f} {s}')
     for f in SEQS:
         for s in SEQS:
             cases.append(f'F 0 0 U U {f} {s}')
@@ -97,10 +113,12 @@ def gen_cases():
             p = '-' if r.random() < 0.3 else ','.join(r.choice(ITEMS) for _ in range(r.randint(1, 4)))
             cases.append(f'R {r.choice(REPEATS)} {gh} {p} {r.choice(ITEMS)}')
         else:
-            res = r.choice(results) if r.random() < 0.7 else hx(''.join(r.choice('failtmeoubsrv') for _ in range(r.randint(0, 13))))
+            res = r.choice(results) if r.random() < 0.7 else hx(''.join(r.choice('failtmeoubsrvpyk') for _ in range(r.randint(0, 13))))
             fs = [r.choice(SEQS), str(r.randint(-5, 5))]
             cases.append(f'F {r.choice("01")} {r.choice("01")} {r.choice("UOO")} {res} {r.choice(fs)} {r.choice(fs)}')
-    return cases
+    fixed = fixed_cases()
+    print(f'cases: {len(cases) + len(fixed)} ({args.random} random, {len(fixed)} fixed)')
+    return cases + fixed
 
 
 def manifest(root):
@@ -122,9 +140,8 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'schedevent', str(out))
-        if err:
-            raise RuntimeError(err)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, sol['ll'], REPO / 'pruvc/runtime.c', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
@@ -194,23 +211,21 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('kind_not_github', '  if !repeat_is_github || !has_github {\n    return 0;', '  if !has_github {\n    return 0;'),
-    ('kind_first', '  if pending_count > 0 && first_truthy {\n    return 1;', '  if pending_count > 0 {\n    return 1;'),
-    ('kind_count', '  if pending_count > 0 && first_truthy {\n    return 1;', '  if pending_count > 1 && first_truthy {\n    return 1;'),
-    ('kind_latest', '  if has_latest {\n    return 2;', '  if has_latest {\n    return 1;'),
-    ('kind_tail', '    return 2;\n  }\n  return 0;', '    return 2;\n  }\n  return 2;'),
-    ('word_fail', 'string_eq(r, "fail") || ', 'string_eq(r, "fai") || '),
-    ('word_timeout', ' || string_eq(r, "timeout")', ''),
-    ('word_unobs', 'string_eq(r, "unobservable");', 'string_eq(r, "unobservabl");'),
-    ('opt_none', '      None => { return false; }', '      None => { return true; }'),
-    ('opt_watch_only', '  if local || watch {\n    match last_result {', '  if watch {\n    match last_result {'),
-    ('pair_local_only', '  if local || watch {\n    return has_result', '  if local {\n    return has_result'),
-    ('opt_seq', '      None => { return false; }\n    }\n  }\n  return fail_seq > seen_fail_seq;',
-     '      None => { return false; }\n    }\n  }\n  return fail_seq >= seen_fail_seq;'),
-    ('opt_local_only', '  if local || watch {\n    match last_result {', '  if local {\n    match last_result {'),
-    ('pair_has', '    return has_result && is_failure_word(result_text);', '    return is_failure_word(result_text);'),
-    ('pair_seq', '    return has_result && is_failure_word(result_text);\n  }\n  return fail_seq > seen_fail_seq;',
-     '    return has_result && is_failure_word(result_text);\n  }\n  return seen_fail_seq > fail_seq;'),
+    ('event_not_github', 'if !repeat_is_github || !has_github {', 'if !has_github {'),
+    ('event_no_github', 'if !repeat_is_github || !has_github {', 'if !repeat_is_github {'),
+    ('event_first_or_latest', '  if first {\n', '  if first || has_latest {\n'),
+    ('event_pending_as_latest', 'return Some(RunEvent::Pending);', 'return Some(RunEvent::Latest);'),
+    ('event_latest_as_pending', 'return Some(RunEvent::Latest);', 'return Some(RunEvent::Pending);'),
+    ('event_tail', 'return Some(RunEvent::Latest);\n  }\n  return None;', 'return Some(RunEvent::Latest);\n  }\n  return Some(RunEvent::Latest);'),
+    ('fail_dropped', 'Some(RunResult::Fail) => { return true; },', 'Some(RunResult::Fail) => { return false; },'),
+    ('timeout_dropped', 'Some(RunResult::Timeout) => { return true; },', 'Some(RunResult::Timeout) => { return false; },'),
+    ('other_counted', '      _ => { return false; },', '      Some(RunResult::Other) => { return true; },\n      _ => { return false; },'),
+    ('rest_true', '      _ => { return false; },', '      _ => { return true; },'),
+    ('script_ignored', 'if local || script {', 'if local {'),
+    ('local_ignored', 'if local || script {', 'if script {'),
+    ('local_and_script', 'if local || script {', 'if local && script {'),
+    ('seq_ge', 'return fail_seq > seen_fail_seq;', 'return fail_seq >= seen_fail_seq;'),
+    ('seq_reversed', 'return fail_seq > seen_fail_seq;', 'return seen_fail_seq > fail_seq;'),
 ]
 
 
@@ -257,7 +272,7 @@ def run_perf():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<6} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} peak heap {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
