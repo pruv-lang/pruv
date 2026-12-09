@@ -11,39 +11,6 @@ use std::hint::black_box;
 use std::io::{self, Read};
 use std::time::Instant;
 
-// The LLVM binding uses its ABI record for inout and its value record elsewhere.
-#[cfg(pruv_llvm)]
-mod llvm_lane {
-    pub use super::sol::{around_range, count_lf, cut_after, cut_before, read_block,
-        split_budget, whole_len, window_lines};
-    use super::sol;
-
-    macro_rules! scan_as {
-        ($($type:ident)::+, $s:expr) => {
-            $($type)::+ {
-                from: $s.from, target: $s.target, to: $s.to, newlines: $s.newlines,
-                start_offset: $s.start_offset, end_offset: $s.end_offset,
-                target_start: $s.target_start, target_end: $s.target_end,
-                last_start: $s.last_start, prev_start: $s.prev_start,
-                offset: $s.offset, last: $s.last,
-            }
-        };
-    }
-
-    pub fn new_scan(from: i64, target: i64, to: i64) -> sol::pruv_elements::Scan {
-        let scan = sol::new_scan(from, target, to);
-        scan_as!(sol::pruv_elements::Scan, scan)
-    }
-
-    pub fn scan_block(scan: &mut sol::pruv_elements::Scan, bytes: &[u8]) {
-        sol::scan_block(scan, bytes);
-    }
-
-    pub fn around_totals(scan: sol::pruv_elements::Scan, size: i64) -> sol::Totals {
-        sol::around_totals(scan_as!(sol::Scan, scan), size)
-    }
-}
-
 fn unhex(value: &str) -> Vec<u8> {
     if value == "-" { return Vec::new(); }
     (0..value.len()).step_by(2)
@@ -161,9 +128,6 @@ fn perf(rounds: usize) {
     for _round in 0..rounds {
         #[cfg(not(hand_only))]
         {
-            #[cfg(pruv_llvm)]
-            use llvm_lane as pruv;
-            #[cfg(not(pruv_llvm))]
             use sol as pruv;
             if _round % 2 == 0 {
                 hand_rounds.push(round!(hand, block));
@@ -194,10 +158,8 @@ fn main() {
             io::stdin().read_to_string(&mut input).unwrap();
             match args.next().as_deref() {
                 Some("hand") => cases!(hand, input),
-                #[cfg(all(not(hand_only), not(pruv_llvm)))]
+                #[cfg(not(hand_only))]
                 Some("pruv") => cases!(sol, input),
-                #[cfg(pruv_llvm)]
-                Some("pruv") => cases!(llvm_lane, input),
                 _ => panic!("expected lane"),
             }
         }

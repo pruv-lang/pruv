@@ -346,23 +346,7 @@ impl AllowList for SolList {
     }
     fn n(&self) -> usize { self.len() }
 }'''
-GLUE_LLVM = '''type SolList = sol::pruv_owned::PruvOwned<sol::pruv_elements::CommandAllow>;
-fn owned(s: &str) -> sol::pruv_owned::PruvText { sol::pruv_owned::PruvOwned::from_str(&s) }
-impl AllowList for SolList {
-    fn build(items: &[Item]) -> Self {
-        let mut l = sol::pruv_owned::PruvOwned::with_capacity(items.len());
-        for i in items {
-            l.push(sol::pruv_elements::CommandAllow { id: owned(&i.id), engine: owned(&i.engine), tool: owned(&i.tool),
-                command: owned(&i.command), cwd: owned(&i.cwd), at: owned(&i.at), from: i.from });
-        }
-        l
-    }
-    fn show(&self) -> String {
-        "L".to_string() + &self.as_slice().iter().map(|a| show_item([a.id.as_slice(), a.engine.as_slice(), a.tool.as_slice(),
-            a.command.as_slice(), a.cwd.as_slice(), a.at.as_slice()], a.from)).collect::<Vec<_>>().join(";")
-    }
-    fn n(&self) -> usize { self.len() }
-}'''
+GLUE_LLVM = GLUE_RUST
 
 
 def build(backend, tag, root=None):

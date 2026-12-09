@@ -8,9 +8,6 @@ use std::hint::black_box;
 use std::io::{self, Read};
 use std::time::Instant;
 
-#[cfg(pruv_llvm)]
-use sol::pruv_elements as abi;
-#[cfg(not(pruv_llvm))]
 use sol as abi;
 
 type Fields<'a> = std::str::SplitWhitespace<'a>;

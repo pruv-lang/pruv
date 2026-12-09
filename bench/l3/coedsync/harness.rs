@@ -31,8 +31,8 @@ macro_rules! common {
     };
 }
 
-// hand: Answer::Has(Role) and &[Peer]; rs/rust: fieldless Answer + answer_role (LMAPPLAN111-G1) and &Vec<Peer>;
-// rs/llvm: the same records in pruv_elements behind PruvOwned.
+// Hand uses Answer::Has(Role) and &[Peer]. Both Pruv back ends use fieldless Answer,
+// answer_role (LMAPPLAN111-G1), and &Vec<Peer>.
 #[cfg(lane_hand)]
 mod ty {
     use super::{sol, PeerD};
@@ -57,7 +57,7 @@ mod ty {
     pub fn sweep_len(last: &[i64], now: i64) -> usize { sol::sweep(last, now).len() }
 }
 
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::{sol, PeerD};
     common!(sol::Role);
@@ -78,41 +78,13 @@ mod ty {
         let r = sol::recheck(p);
         r.removed.len() + r.role_set.len() + r.stale.len() + r.changed
     }
-    pub fn sweep(last: &[i64], now: i64) -> Vec<usize> { sol::sweep(last, now) }
-    pub fn sweep_len(last: &[i64], now: i64) -> usize { sol::sweep(last, now).len() }
-}
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::{sol, PeerD};
-    use sol::pruv_elements as e;
-    use sol::pruv_owned::PruvOwned;
-    common!(sol::Role);
-    fn erole_in(r: u8) -> e::Role { match r { 0 => e::Role::Owner, 1 => e::Role::Editor, _ => e::Role::Viewer } }
-    fn erole_name(r: e::Role) -> &'static str { match r { e::Role::Owner => "owner", e::Role::Editor => "editor", e::Role::Viewer => "viewer" } }
-    pub type Peers = PruvOwned<e::Peer>;
-    pub fn peers(list: &[PeerD]) -> Peers {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for p in list {
-            out.push(e::Peer {
-                kind: if p.participant { e::Kind::Participant } else { e::Kind::Owner },
-                role: erole_in(p.role),
-                answer: match p.answer { 0 => e::Answer::Gone, 1 => e::Answer::Stale, _ => e::Answer::Has },
-                answer_role: if p.answer == 2 { e::Role::Editor } else { e::Role::Viewer },
-            });
-        }
-        out
+    pub fn sweep(last: &[i64], now: i64) -> Vec<usize> {
+        let out = sol::sweep(last, now);
+        #[cfg(not(lane_llvm))]
+        { out }
+        #[cfg(lane_llvm)]
+        { out.as_slice().to_vec() }
     }
-    pub fn recheck(p: &Peers) -> (Vec<usize>, Vec<(usize, &'static str)>, Vec<usize>, usize) {
-        let r = sol::recheck(p);
-        (r.removed.as_slice().to_vec(), r.role_set.as_slice().iter().map(|s| (s.at, erole_name(s.role))).collect(),
-            r.stale.as_slice().to_vec(), r.changed)
-    }
-    pub fn recheck_len(p: &Peers) -> usize {
-        let r = sol::recheck(p);
-        r.removed.len() + r.role_set.len() + r.stale.len() + r.changed
-    }
-    pub fn sweep(last: &[i64], now: i64) -> Vec<usize> { sol::sweep(last, now).as_slice().to_vec() }
     pub fn sweep_len(last: &[i64], now: i64) -> usize { sol::sweep(last, now).len() }
 }
 use ty::*;
