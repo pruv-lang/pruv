@@ -780,3 +780,4 @@ e131 gate: GAPFIX-14b part 1
 - e136 (2026-12-09): LMAP-VF/VG (mediahead, skilloff) gate.
 - e137 (2026-12-09): LMAP-VH/VI (startpick, ckptprune) gate.
 - e138 (2026-12-09): GAPFIX-14b3 (S5 ensures symbols, C3, audit fixes) gate.
+- e139 (2026-12-09): GAPFIX-14c3 + GATE-FLAKE-1 fixture timeout gate.
