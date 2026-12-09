@@ -1,6 +1,6 @@
 # LMAP-Z reply blocks
 
-Port of Lair `src/logic/reply-blocks.ts` (whole file, 183 lines) at Lair commit **657ef63e**.
+Port of Lair `src/logic/reply-blocks.ts` (whole file, 183 lines) at Lair commit **dc75b4738**.
 
 Pieces: `visibleReply` (79), `splitReply` (160) with `delimiterOf` (19), `isDelimiterPrefix` (25), `scan` (34),
 `withoutPlanMarks` (55), `visibleBlocks` (83), `chipBlock` (93), `reportBlock` (117), `memoryBlock` (141) and the module
@@ -17,7 +17,7 @@ Files: `hand/replyblocks.rs` (hand Rust, written first), `root.pruv` (the Pruv p
 python3 run.py [--only cases|mutants|perf] [--random N] [--seed N] [--rounds N] [--lair-copy DIR]
 ```
 
-Without `--lair-copy`, the three source files are read with `git -C /Users/spica4345/Projects/lair show 657ef63e:<path>`.
+Without `--lair-copy`, the three source files are read with `git -C /Users/spica4345/Projects/lair show dc75b4738:<path>`.
 On a lane without the Lair repo, pass a folder holding `src/logic/reply-blocks.ts`, `src/shared/reply-blocks.ts` and
 `src/shared/common-memory.ts` at that commit. Work files go to `work/` (ignored). `run.py` asserts the three import
 lines and each copied source line (LMAP-O form). Node then runs `blocks.ts` (the TS as written) and `spec.ts` (the TS
@@ -48,7 +48,7 @@ On rs/llvm a String result is `PruvOwned<u8>`; the harness reads it through `Out
 
 | row | TS | port | why |
 |---|---|---|---|
-| KD-1 | `\s`, `trim()`, `trimEnd()` are Unicode white space (NBSP, U+3000, U+2028/9, BOM, ...) | ASCII `[\t\n\v\f\r ]` | accident; port rule (byte loops, no Unicode tables) |
+| KD-1 | `\s`, `trim()`, `trimEnd()` are Unicode white space (NBSP, U+3000, U+2028/9, BOM, ...), including the `\s*` / `\s+` of the bullet test `chipBlock` runs between chips | ASCII `[\t\n\v\f\r ]` | accident; port rule (byte loops, no Unicode tables) |
 | KD-2 | a 200-unit report item cut keeps a lone high surrogate when unit 199 is the first half of a pair | cuts before the pair (199 units) + `…` | bug: the TS makes a broken string |
 
 `spec.ts` applies exactly these edits. Each case is judged against `ts` and, if they differ, against `spec`. A case that
@@ -93,3 +93,17 @@ rs/llvm perf (LG-LLVM-3 run, 2026-12-04, PC Linux lane, median of 9; allocations
 | stream M | 2000 | 13048580 | 12787358 | 1.020 | 161825/161825 |
 | split L | 20000 | 31425612 | 33046800 | 0.951 | 289795/289795 |
 | stream L | 20000 | 130998587 | 124170866 | 1.055 | 1624613/1624613 |
+
+## Re-pin to Lair dc75b4738 (LMAP-XJ, 2026-12-10, PC Linux)
+
+`chipBlock` now skips blank lines between bulleted chips (up to 3 chip lines). 261 fixed texts added, plus random
+gapped chip lists. 14067 cases, 0 unexplained differences on rs/rust and rs/llvm; 1529 KD cases judged by spec
+(S 457, V 727, D 345). Mutants 20/20 (17 detected, 3 rejected by the verifier), including `chip_gap_count` and
+`chip_gap_bullet`. Perf smoke, median of 9, Pruv / hand (allocations equal in every cell):
+
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| split M | 0.984 | 1.029 |
+| stream M | 0.963 | 1.143 |
+| split L | 0.991 | 1.050 |
+| stream L | 1.010 | 1.153 |

@@ -12,7 +12,7 @@ const read = (path, digest) => {
   return bytes.toString('utf8').split('\n');
 };
 const source = read('src/backend/lair-import.ts', '9062632cbab2a99fe1f119589d2f775dfc1b7b6aba356e18a147703bfd2e0f93');
-const blocks = read('src/logic/reply-blocks.ts', '92e76c5143d882542228acab6473492ff15080fbc16db342b73b27897281b217');
+const blocks = read('src/logic/reply-blocks.ts', 'd28ac19ade26d5a4f2cb2454c150d2ef265fa305f040c8d1824a25524ae5dc77');
 const shared = read('src/shared/reply-blocks.ts', 'f5c4a973e301a50d12503c1570f0fbfb150c1b49bc54c35e96a7b9d94cd40b01');
 const memory = read('src/shared/common-memory.ts', '873d49f9070b7b0327fc10b359d2cfe6940eb00491e3c5c06378ac5c10f0bffc');
 const limits = read('src/shared/input-limits.ts', '30c30c8e3a7a1fc78aa0dd4d58b737905eca39b6c9411375460acf67d24154e4');
@@ -63,7 +63,7 @@ function replace(s, before, after, count) {
 }
 let specBlocks = replace(blocksText, String.raw`[^\\w\\s<` + String.fromCharCode(96) + ']', String.raw`[^\\w\\t\\n\\v\\f\\r <` + String.fromCharCode(96) + ']', 1);
 specBlocks = replace(specBlocks, String.raw`\\s`, ascii.replaceAll('\\', '\\\\'), 9);
-specBlocks = replace(specBlocks, /(?<!\\)\\s/g, ascii, 17);
+specBlocks = replace(specBlocks, /(?<!\\)\\s/g, ascii, 21);
 specBlocks = replace(specBlocks, '.trim()', trim, 9);
 specBlocks = replace(specBlocks, '.trimEnd()', trimEnd, 3);
 specBlocks = replace(specBlocks, 'content.slice(0, 200)', String.raw`content.slice(0, /[\uD800-\uDBFF]/.test(content[199]) ? 199 : 200)`, 1);

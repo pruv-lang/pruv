@@ -1,4 +1,4 @@
-"""LMAP-Z runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
+"""LMAP-Z runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738, hand Rust and
 Pruv compared on rs/rust and rs/llvm (the whole module on both since LG-LLVM-2 and LG-28); mutants of root.pruv; a
 small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 BLOCKS, SHARED, MEMORY = 'src/logic/reply-blocks.ts', 'src/shared/reply-blocks.ts', 'src/shared/common-memory.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -57,7 +57,7 @@ ASPACE = '[\\t\\n\\v\\f\\r ]'
 SPEC_EDITS = [   # (old, new, count); `re:` = a regex on the source text
     ("[^\\\\w\\\\s<`]", "[^\\\\w\\\\t\\\\n\\\\v\\\\f\\\\r <`]", 1),                 # KD-1: JUNK's class
     ('\\\\s', ASPACE.replace('\\', '\\\\'), 9),                                      # KD-1: `\s` in string-built regexes
-    ('re:(?<!\\\\)\\\\s', ASPACE, 17),                                                # KD-1: `\s` in regex literals
+    ('re:(?<!\\\\)\\\\s', ASPACE, 21),                                                # KD-1: `\s` in regex literals
     ('.trim()', ".replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')", 9),    # KD-1: trim()
     ('.trimEnd()', ".replace(/[\\t\\n\\v\\f\\r ]+$/, '')", 3),                       # KD-1: trimEnd()
     ('content.slice(0, 200)', 'content.slice(0, /[\\uD800-\\uDBFF]/.test(content[199]) ? 199 : 200)', 1),  # KD-2
@@ -156,6 +156,42 @@ def join(r, lines):
     return out
 
 
+# LMAP-XJ: chip lists with blank lines between bulleted chips (Lair dc75b4738 chipBlock).
+def chip_gap_texts():
+    head = '<<<LAIR_NEXT>>>'
+    bodies = []
+    for marker in ('- c%d', '%d. c', '* c%d', '• c%d'):
+        for chips in range(1, 6):
+            for blanks in range(1, 4):
+                bodies.append(('\n' * (blanks + 1)).join(marker % i for i in range(chips)))
+    bodies += [
+        '- a\n\nb', '- a\n\n- b\n\nc\n- d', '- a\n\n<br>\n- b', '- a\n\n- b\n<br>\n- c', '<br>- a\n\n- b', '<br>\n\n- a\n\n- b',
+        'a\n\n- b', '- a\nb\n\n- c', 'a\n- b\n\n- c', '- a\n\n- a\n\n- a\n\n- b', '- a\n- a\n- a\n\n- b', '- a\n\n- a\n\n- b\n\n- c',
+        '- a\n- b\n- c\n\n- d', '- a\n- b\n\n- c\n- d', '- a\n\n- `x`', '- a\n\n- ' + 'x' * 61, '- a\n\n-', '- a\n\n1.', '- a\n\n1.x',
+        '-', '1.', '1.x', '1) x', '1) x\n\n2) y', '1.x\n\n- y', '-x\n\n-y', '• x\n\n◦ y', '◦ y\n\n• x\n\n· z\n\n▪ w',
+        '-\u3000x\n\n-\u3000y', '1.\u3000x\n\n2.\u3000y', '- x\n\n\u3000- y', '- a\r\n\r\n- b\r\n\r\n- c\r\n', '- a\n  \t\n- b',
+        '- a\n\n\n\nbody', '- a\n\n- b\n\n', '- "a"\n\n"b"', '"- a"\n\n- b', '',
+    ]
+    for code in range(32):
+        c = chr(code)
+        bodies += [c, '- a' + c + 'b\n\n- c', '- a\n\n' + c + '\n- b', '- a\n\n-' + c + 'b', c + '- a\n\n- b']
+    return ['body\n' + head + '\n' + b for b in bodies] + ['', head, 'body\n' + head]
+
+
+def gap_chips(r):
+    """chip lines with 0..3 blank lines between them, sometimes a non-bullet or <br> line after a gap"""
+    marker = r.choice(['- ', '* ', '• ', '◦ ', '%d. ', '%d) ', '-', ''])
+    out = []
+    for i in range(r.randint(1, 5)):
+        if i:
+            out += [r.choice(['', '  '])] * r.choice([0, 1, 1, 2, 3])
+        if r.random() < 0.15:
+            out.append(r.choice(['<br>', 'plain line', '</br>- x', '`x`']))
+        m = marker % (i + 1) if '%d' in marker else marker
+        out.append(m + r.choice(['a', 'b', 'a', '다음', '"q"']))
+    return out
+
+
 def block_text(r):
     """a reply that looks like the real thing: body, then 0..3 blocks, each a delimiter and its kind of lines"""
     lines = [rand_line(r) if r.random() < 0.3 else r.choice(BODY) for _ in range(r.randint(0, 5))]
@@ -163,6 +199,9 @@ def block_text(r):
         d = r.randrange(3)
         lines.append(r.choice([DELIMS[d]] * 4 + DELIM_FORMS))
         pool = [CHIPS, HEADS + REPORT_LINES, MEMS][d]
+        if d == 0 and r.random() < 0.5:
+            lines += gap_chips(r)
+            continue
         for _ in range(r.randint(0, 6)):
             lines.append(r.choice(pool) if r.random() < 0.75 else rand_line(r))
     return join(r, lines)
@@ -189,6 +228,7 @@ def gen_texts(r):
         lines = ['본문', '<<<LAIR_REPORT>>>'] + [HEADS[[0, 1, 4, 6, 8, 10][k]]] + ['- 항목 %d' % i for i in range(k + 2)]
         lead_cases.append('\n'.join(lines))
     texts += lead_cases
+    texts += chip_gap_texts()
     for _ in range(args.random):
         if r.random() < 0.7:
             texts.append(block_text(r))
@@ -401,6 +441,8 @@ MUTANTS += [
     ('stream_fenced', 'if streaming && !sc.fenced && hi > lo', 'if streaming && hi > lo'),
     ('chip_60', 'units(raw, ql, qh) > 60', 'units(raw, ql, qh) > 61'),
     ('chip_tick', 'has_byte(raw, ql, qh, 96)', 'has_byte(raw, ql, qh, 95)'),
+    ('chip_gap_count', 'if !bulleted || count >= 3 {', 'if !bulleted || count >= 4 {'),
+    ('chip_gap_bullet', 'if gap && chip_bullet_end(t, lo, hi) == lo {', 'if gap && false {'),
     ('chips_3', 'vec_truncate::<String>(inout items, 3);', 'vec_truncate::<String>(inout items, 2);'),
     ('heading_6', 'p - lo <= 6 && p < hi && is_space(t[p])', 'p - lo <= 7 && p < hi && is_space(t[p])'),
     ('lead_2', 'len(lead) < 2 &&', 'len(lead) < 3 &&'),

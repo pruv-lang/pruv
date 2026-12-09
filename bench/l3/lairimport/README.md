@@ -1,6 +1,6 @@
 # LMAP-HM Lair session import
 
-The output oracle is Lair commit 9f9b2ef1. The Rust and Pruv files start with
+The output oracle is Lair commit dc75b4738. The Rust and Pruv files start with
 byte-for-byte copies of the corresponding LMAP-Z files in
 [replyblocks](../replyblocks/README.md), from Lair 657ef63e. The three
 reply-block sources are unchanged between those commits. The judge pins the
@@ -34,7 +34,7 @@ flag is true and the delta fields only when the cumulative delta is known.
 | KD-1 | Import trim uses ASCII space and bytes 9–13. |
 | KD-2 | A first-line cut at 80 or 300 UTF-16 units backs up before a split surrogate pair. |
 | KD-3 | Usage accepts integers only. Oracle fixtures use JavaScript safe integers and include fractions to exercise exclusion. |
-| KD-4 | Inherited LMAP-Z reply-block rules apply ASCII whitespace and cut before a split surrogate pair in report items. |
+| KD-4 | Inherited LMAP-Z reply-block rules apply ASCII whitespace and cut before a split surrogate pair in report items. The ASCII rule covers the bullet test `chipBlock` runs between chips. |
 
 The judge reports cases that differ from the original and match the spec.
 A case can contribute to multiple KD counts when multiple edits affect it.
@@ -58,7 +58,7 @@ From the repository root. The runner uses Python 3, Node 22.13+, rustc
 and, for LLVM, clang. All generated files go in a temporary subdirectory of
 this benchmark. Specify PRUVC_RS for a prebuilt compiler and PRUV_CLANG to
 choose clang. With no --lair-copy, the judge sources come from git show in
-the local Lair repository pinned to 9f9b2ef1.
+the local Lair repository pinned to dc75b4738.
 
 ~~~sh
 python3 bench/l3/lairimport/run.py --lair-copy bench/l3/lairimport/_lair
@@ -100,3 +100,9 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | L walk | 1.008 (0.969-1.026) | noise band (over median) |
 | rs/rust | M files | 1.020 (1.017-1.031) | over hand in every run |
 | rs/llvm | M files | 0.646 (0.630-0.677) | at or under hand |
+
+## Re-pin to Lair dc75b4738 (LMAP-XJ, 2026-12-10, PC Linux)
+
+Only `chipBlock` changed among the five sources; the 261 fixed texts of replyblocks run through `suggestions`,
+`suggestion-source` and `reply`. Cases: 2408 on rs/rust (106 known) and 2326 on rs/llvm (105 known), 0 unexplained.
+Mutants 14/14. Perf smoke, Pruv / hand: rs/rust L walk 1.031, M files 1.016; rs/llvm M files 0.615.

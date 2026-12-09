@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/lairimport.rs"
-COMMIT = "9f9b2ef1"
+COMMIT = "dc75b4738"
 LAIR = "/Users/spica4345/Projects/lair"
 SOURCES = (
     "src/backend/lair-import.ts", "src/logic/reply-blocks.ts", "src/shared/reply-blocks.ts",
@@ -37,6 +37,8 @@ MUTANTS = (
     ("attachment_note", 'out = string_push_str(move out, " (");', 'out = string_push_str(move out, " [");'),
     ("finish_trim", "    return import_trim(out);", "    return move out;"),
     ("time_tie", "times[i] >= latest", "times[i] > latest"),
+    ("chip_gap_count", "if !bulleted || count >= 3 {", "if !bulleted || count >= 4 {"),
+    ("chip_gap_bullet", "if gap && chip_bullet_end(t, lo, hi) == lo {", "if gap && false {"),
 )
 
 
@@ -46,6 +48,28 @@ def row(role, content="", *, cancelled=False, stub=False, notify=False, id=None,
 
 def usage(input, output, cached=None):
     return {"inputTokens": input, "outputTokens": output, "cachedInputTokens": cached}
+
+
+# LMAP-XJ: chip lists with blank lines between bulleted chips (Lair dc75b4738 chipBlock).
+def chip_gap_texts():
+    head = '<<<LAIR_NEXT>>>'
+    bodies = []
+    for marker in ('- c%d', '%d. c', '* c%d', '• c%d'):
+        for chips in range(1, 6):
+            for blanks in range(1, 4):
+                bodies.append(('\n' * (blanks + 1)).join(marker % i for i in range(chips)))
+    bodies += [
+        '- a\n\nb', '- a\n\n- b\n\nc\n- d', '- a\n\n<br>\n- b', '- a\n\n- b\n<br>\n- c', '<br>- a\n\n- b', '<br>\n\n- a\n\n- b',
+        'a\n\n- b', '- a\nb\n\n- c', 'a\n- b\n\n- c', '- a\n\n- a\n\n- a\n\n- b', '- a\n- a\n- a\n\n- b', '- a\n\n- a\n\n- b\n\n- c',
+        '- a\n- b\n- c\n\n- d', '- a\n- b\n\n- c\n- d', '- a\n\n- `x`', '- a\n\n- ' + 'x' * 61, '- a\n\n-', '- a\n\n1.', '- a\n\n1.x',
+        '-', '1.', '1.x', '1) x', '1) x\n\n2) y', '1.x\n\n- y', '-x\n\n-y', '• x\n\n◦ y', '◦ y\n\n• x\n\n· z\n\n▪ w',
+        '-\u3000x\n\n-\u3000y', '1.\u3000x\n\n2.\u3000y', '- x\n\n\u3000- y', '- a\r\n\r\n- b\r\n\r\n- c\r\n', '- a\n  \t\n- b',
+        '- a\n\n\n\nbody', '- a\n\n- b\n\n', '- "a"\n\n"b"', '"- a"\n\n- b', '',
+    ]
+    for code in range(32):
+        c = chr(code)
+        bodies += [c, '- a' + c + 'b\n\n- c', '- a\n\n' + c + '\n- b', '- a\n\n-' + c + 'b', c + '- a\n\n- b']
+    return ['body\n' + head + '\n' + b for b in bodies] + ['', head, 'body\n' + head]
 
 
 def fixtures(seed, trials):
@@ -107,6 +131,10 @@ def fixtures(seed, trials):
     yield ["walk", [row(1, id="x"), row(1, "\u00a0" + "x" * 50000, parent="x")]]
     for (current, parent), length in product(((-1, -1), (0, -1), (0, 0), (1, 0), (1, 1)), (49999, 50000, 50001)):
         yield ["fits", current, parent, length]
+    for text in chip_gap_texts():
+        yield ["suggestions", text, []]
+        yield ["suggestion-source", text, []]
+        yield ["reply", text, "", False, False, 0]
     chips = "body\n<<<LAIR_NEXT>>>\n- one\n- two\n- three\n- four"
     for own in ([], [2], [""], ["\u00a0", " ", "x", "y", "z", "w"], ["😺" * 100, "😺" * 101, "a", "b", "c"]):
         yield ["suggestions", chips, own]
@@ -319,12 +347,15 @@ def main():
             prefix, suffix = original[:split], original[split:]
             killed = 0
             for name, before, after in MUTANTS:
-                if suffix.count(before) != 1:
+                # chip_block lives in the inherited LMAP-Z part before the split.
+                inherited = suffix.count(before) == 0
+                if (prefix if inherited else suffix).count(before) != 1:
                     raise RuntimeError(f"mutation anchor must be unique: {name}")
                 directory = work / name
                 directory.mkdir()
                 root = directory / ROOT.name
-                root.write_text(prefix + suffix.replace(before, after, 1))
+                root.write_text(prefix.replace(before, after, 1) + suffix if inherited
+                                else prefix + suffix.replace(before, after, 1))
                 shutil.copyfile(HERE / "pruv.json", directory / "pruv.json")
                 try:
                     exe = build("rust", root, directory)
