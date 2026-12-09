@@ -1,0 +1,654 @@
+// LMAP-WX: Lair dc75b4738 src/backend/app-actions.ts prepareMergeStep (2698-2751) and recheckStep (2753-2786), pure parts.
+// Hand Rust (hand/mergecard.rs) has the same types, fns and loops. The host reads / writes the plan step: it passes finished values in and applies the returned
+// records (`step.basis`, `redact`, the `projectBasis` / `mergeLive` reads, the expected-head / fingerprint map lookups and the `{ key }` wire object are host).
+// Copied read-only from bench/l3/actshape (LMAP-WI): space_width, space_before, trim_start, trim_end, units_over, units_prefix, push_clipped (`clip`, :298).
+pub enum Lang { Ko, En }
+pub enum MergeAct { Merge, SyncBase, Clean, Recheck }
+pub enum MethodArg { Absent, Squash, Merge, Other }
+pub enum Method { Squash, Merge }
+pub struct Preview {
+  error: Option<String>, base: String, head: String, files: usize, dropped: usize, dirty: usize, behind: usize, ahead: usize,
+  source_branch: Option<String>, message: String
+}
+pub struct Basis {
+  dir: Option<String>, source_root: Option<String>, branch: Option<String>, preview: Option<Preview>, fingerprint: Option<String>,
+  problem: Option<String>
+}
+pub struct StepIn { action: MergeAct, prior_problem: Option<String>, method: MethodArg, message: Option<String>, discard: bool, delete_branch: bool }
+pub enum Problem { CheckFailed, MethodInvalid, CommitTooLong, FromBasis, FromPreview }
+pub struct MergeArgs {
+  method: Method, message: Option<String>, expect_head: Option<String>, expect_fingerprint: Option<String>, problem: Option<Problem>,
+  target: Option<String>, discard: bool, delete_branch: bool
+}
+pub struct LinesIn {
+  action: MergeAct, method: Method, dir: String, source_root: Option<String>, preview: Option<Preview>, red_message: String, red_head: String,
+  discard: bool, delete_branch: bool
+}
+pub enum Why { PathChanged, NoWorktree, NoHead, HeadMoved, DirtyChanged }
+pub enum Now { Path(path: String, registered: bool), Error }
+pub struct Live { dir: Option<String>, head: Option<String>, fingerprint: Option<String> }
+pub enum Recheck { Go, Skip, GoExpect(head: String), Stop(why: Why) }
+
+// ---- JS String.prototype.trim set and UTF-16 unit counts (copied from bench/l3/actionpick, LMAP-UW, itself from
+// bench/l3/schedpick LMAP-TG). `wide` is false everywhere in this piece.
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---- UTF-16 prefix cut: the largest char boundary whose prefix fits `cap` UTF-16 units. KD: when `cap` falls inside an
+// astral pair JS keeps the lone high surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// ---- clip (:297), copied unchanged from bench/l3/actionpick (LMAP-UW).
+fn push_clipped(take out: String, value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000 && len(out) <= 100000000
+  ensures len(result) <= len(out) + len(value) + 3
+{
+  let n: usize = usize(len(value));
+  if units_over(value, 0, n, max) {
+    let mut cut: usize = 0;
+    if max > 0 { cut = max - 1; }
+    let p: usize = units_prefix(value, cut);
+    let mut done: String = string_push_str(move out, subview(value, 0, p));
+    done = string_push_char(move done, 8230);
+    return move done;
+  }
+  return string_push_str(move out, value);
+}
+
+// ---- builders. Output bound CAP = 2^39: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+fn uint_text(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// A pre-size hint: texts past 1e6 bytes are out of the judged range and grow on demand.
+fn cap_of(n: i64) -> i64
+  ensures result >= 0 && result <= 1000000
+{
+  if n >= 0 && n <= 1000000 { return n; }
+  return 0;
+}
+
+// `preview.files.length + preview.dropped`; counts past 2^62 are out of the judged range and count as 0.
+fn files_total(p: Preview) -> usize
+{
+  if p.files > 4611686018427387903 || p.dropped > 4611686018427387903 { return 0; }
+  return p.files + p.dropped;
+}
+
+fn is_ko(lang: Lang) -> bool
+{
+  match lang {
+    Lang::Ko => { return true; },
+    Lang::En => { return false; },
+  }
+}
+
+// ---- constant texts (LMAPIW-P1: entries that only return constant text)
+pub fn problem_text(p: Problem, lang: Lang) -> Option<String> ! alloc
+{
+  let ko: bool = is_ko(lang);
+  match p {
+    Problem::CheckFailed => {
+      if ko { return Some(string_from("작업트리를 확인하지 못했습니다.")); }
+      return Some(string_from("The worktree could not be checked."));
+    },
+    Problem::MethodInvalid => {
+      if ko { return Some(string_from("method 는 squash 나 merge 여야 합니다.")); }
+      return Some(string_from("method must be squash or merge."));
+    },
+    Problem::CommitTooLong => {
+      if ko { return Some(string_from("커밋 글은 4000자 이하여야 합니다.")); }
+      return Some(string_from("The commit message must be 4000 characters or fewer."));
+    },
+    Problem::FromBasis => { return None; },
+    Problem::FromPreview => { return None; },
+  }
+}
+
+pub fn problem_key(p: Problem) -> Option<String> ! alloc
+{
+  match p {
+    Problem::CheckFailed => { return Some(string_from("wireWork.appAction.worktreeCheckFailed")); },
+    Problem::MethodInvalid => { return Some(string_from("wireWork.appAction.mergeMethodInvalid")); },
+    Problem::CommitTooLong => { return Some(string_from("wireWork.appAction.commitMessageTooLong")); },
+    Problem::FromBasis => { return None; },
+    Problem::FromPreview => { return None; },
+  }
+}
+
+pub fn why_text(why: Why, lang: Lang) -> String ! alloc
+{
+  let ko: bool = is_ko(lang);
+  match why {
+    Why::PathChanged => {
+      if ko { return string_from("폴더 경로가 카드와 달라져 멈췄습니다."); }
+      return string_from("The folder path changed since the card; stopped.");
+    },
+    Why::NoWorktree => {
+      if ko { return string_from("작업트리를 찾지 못해 멈췄습니다."); }
+      return string_from("The worktree was not found; stopped.");
+    },
+    Why::NoHead => {
+      if ko { return string_from("작업트리의 HEAD 를 읽지 못해 멈췄습니다."); }
+      return string_from("The worktree HEAD could not be read; stopped.");
+    },
+    Why::HeadMoved => {
+      if ko { return string_from("작업트리의 HEAD 가 카드에 보인 것과 달라져 멈췄습니다. 새로 요청하세요."); }
+      return string_from("The worktree HEAD differs from what the card showed; stopped. Request again.");
+    },
+    Why::DirtyChanged => {
+      if ko { return string_from("커밋 안 한 변경이 카드를 만든 뒤 바뀌어 멈췄습니다. 새로 요청하세요."); }
+      return string_from("Uncommitted changes changed after the card was made; stopped. Request again.");
+    },
+  }
+}
+
+pub fn registered_meantime(lang: Lang) -> String ! alloc
+{
+  if is_ko(lang) { return string_from("그 사이 이미 등록돼 건너뜁니다"); }
+  return string_from("Registered in the meantime; skipped");
+}
+
+// ---- prepareMergeStep, phase 1
+// `preview && !preview.error`: an empty error counts as none.
+fn preview_ok(p: Preview) -> bool
+{
+  if let Some(e) = p.error { return len(e) == 0; }
+  return true;
+}
+
+// `preview.error` truthy.
+fn preview_err(p: Preview) -> bool
+{
+  if let Some(e) = p.error { return len(e) > 0; }
+  return false;
+}
+
+// `[branch, dir].filter(Boolean).join(' · ') || undefined`.
+fn target_of(branch: Option<String>, dir: Option<String>) -> Option<String> ! alloc
+{
+  let mut bl: usize = 0;
+  let mut dl: usize = 0;
+  if let Some(s) = branch { bl = len(s); }
+  if let Some(s) = dir { dl = len(s); }
+  if bl == 0 && dl == 0 { return None; }
+  let mut o: String = string_with_capacity(cap_of(i64(bl + dl + 3)));
+  if let Some(s) = branch { o = lit(move o, s); }
+  if bl > 0 && dl > 0 { o = lit(move o, " · "); }
+  if let Some(s) = dir { o = lit(move o, s); }
+  return Some(o);
+}
+
+// JS `message.trim()`.
+fn trimmed(m: str) -> ref str from(m)
+  ensures len(result) <= len(m)
+{
+  let n: usize = usize(len(m));
+  let lo: usize = trim_start(m, 0, n, false);
+  let hi: usize = trim_end(m, lo, n, false);
+  return subview(m, i64(lo), i64(hi));
+}
+
+fn has_nul(t: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    if t[i] == 0 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `given.length > 4000 || given.includes('\0')` for a non-empty given.
+fn too_long(given: str) -> bool
+{
+  if len(given) == 0 { return false; }
+  if units_over(given, 0, usize(len(given)), 4000) { return true; }
+  return has_nul(given);
+}
+
+// `typeof message === 'string' ? message.trim() : ''`, asked per use so the trimmed view never has to be stored.
+fn given_too_long(message: Option<String>) -> bool
+{
+  if let Some(m) = message { return too_long(trimmed(m)); }
+  return false;
+}
+
+// `given || preview.message`.
+fn chosen_message(message: Option<String>, preview_message: str) -> String ! alloc
+{
+  if let Some(m) = message {
+    if len(trimmed(m)) > 0 { return string_from(trimmed(m)); }
+  }
+  return string_from(preview_message);
+}
+
+pub fn merge_args(step: StepIn, basis: Option<Basis>) -> MergeArgs ! alloc
+{
+  if let Some(b) = basis {
+    let mut method: Method = Method::Squash;
+    let mut message: Option<String> = None;
+    let mut expect_head: Option<String> = None;
+    let mut expect_fingerprint: Option<String> = None;
+    let mut problem: Option<Problem> = None;
+    let mut discard: bool = false;
+    let mut delete_branch: bool = false;
+    // `falsy` is `!step.problem`, `undef` is `step.problem === undefined`.
+    let mut undef: bool = true;
+    let mut falsy: bool = true;
+    if let Some(p) = step.prior_problem { undef = false; falsy = len(p) == 0; }
+    if let Some(p) = b.problem {
+      if len(p) > 0 { problem = Some(Problem::FromBasis); undef = false; falsy = false; }
+    }
+    let target: Option<String> = target_of(b.branch, b.dir);
+    match step.action {
+      MergeAct::Merge => {
+        match step.method {
+          MethodArg::Merge => { method = Method::Merge; },
+          MethodArg::Squash => {},
+          MethodArg::Absent => {},
+          MethodArg::Other => {
+            if falsy { problem = Some(Problem::MethodInvalid); undef = false; falsy = false; }
+          },
+        }
+        if given_too_long(step.message) && falsy { problem = Some(Problem::CommitTooLong); undef = false; }
+        if let Some(p) = b.preview {
+          if preview_ok(p) {
+            message = Some(chosen_message(step.message, p.message));
+            expect_head = Some(string_from(p.head));
+            if let Some(f) = b.fingerprint { expect_fingerprint = Some(string_from(f)); }
+          } else if undef {
+            problem = Some(Problem::FromPreview);
+          }
+        }
+      },
+      MergeAct::SyncBase => {
+        if let Some(p) = b.preview {
+          if preview_err(p) && undef { problem = Some(Problem::FromPreview); }
+        }
+      },
+      MergeAct::Clean => {
+        discard = step.discard;
+        delete_branch = step.delete_branch;
+      },
+      MergeAct::Recheck => {},
+    }
+    return MergeArgs { method: method, message: move message, expect_head: move expect_head, expect_fingerprint: move expect_fingerprint, problem: problem,
+      target: move target, discard: discard, delete_branch: delete_branch };
+  }
+  return MergeArgs { method: Method::Squash, message: None, expect_head: None, expect_fingerprint: None, problem: Some(Problem::CheckFailed),
+    target: None, discard: false, delete_branch: false };
+}
+
+// ---- prepareMergeStep, phase 2
+fn line_base(p: Preview, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(cap_of(64 + len(p.base)));
+  if ko { o = lit(move o, "기준 "); } else { o = lit(move o, "Base "); }
+  o = lit(move o, p.base);
+  if let Some(s) = p.source_branch {
+    if len(s) > 0 {
+      if ko { o = lit(move o, " · 원본 브랜치 "); } else { o = lit(move o, " · source branch "); }
+      o = lit(move o, s);
+    }
+  }
+  return move o;
+}
+
+fn line_counts(p: Preview, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(160);
+  if ko {
+    o = lit(move o, "커밋된 변경 중 바뀔 파일 ");
+    o = uint_text(move o, files_total(p));
+    o = lit(move o, "개(커밋 안 한 변경 제외) · 작업트리 앞섬 ");
+    o = uint_text(move o, p.ahead);
+    o = lit(move o, "개 · 기준에 뒤처짐 ");
+    o = uint_text(move o, p.behind);
+    o = lit(move o, "개");
+  } else {
+    o = uint_text(move o, files_total(p));
+    o = lit(move o, " file(s) changed by commits (uncommitted changes excluded) · ");
+    o = uint_text(move o, p.ahead);
+    o = lit(move o, " ahead · ");
+    o = uint_text(move o, p.behind);
+    o = lit(move o, " behind");
+  }
+  return move o;
+}
+
+fn line_dirty(p: Preview, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(128);
+  if ko {
+    o = lit(move o, "커밋 안 한 변경 ");
+    o = uint_text(move o, p.dirty);
+    o = lit(move o, "개는 합치기 전에 같은 글로 작업트리에 자동 커밋합니다");
+  } else {
+    o = uint_text(move o, p.dirty);
+    o = lit(move o, " uncommitted change(s) are auto-committed in the worktree first with the same message");
+  }
+  return move o;
+}
+
+fn line_method(method: Method, red_message: str, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(160);
+  let merge: bool = match method { Method::Merge => true, Method::Squash => false };
+  if ko {
+    o = lit(move o, "방식 ");
+    if merge { o = lit(move o, "병합 커밋(merge)"); } else { o = lit(move o, "하나로 합치기(squash)"); }
+    o = lit(move o, " · 커밋 글 ");
+  } else {
+    o = lit(move o, "Method ");
+    if merge { o = lit(move o, "merge commit"); } else { o = lit(move o, "squash"); }
+    o = lit(move o, " · message ");
+  }
+  // clip is defined up to 1e8 bytes of text; a longer redacted message is out of the judged range and written unclipped.
+  if len(red_message) <= 100000000 { return push_clipped(move o, red_message, 120); }
+  return lit(move o, red_message);
+}
+
+fn line_worktree(dir: str, source_root: Option<String>, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(cap_of(64 + len(dir)));
+  if ko { o = lit(move o, "작업트리 "); } else { o = lit(move o, "Worktree "); }
+  o = lit(move o, dir);
+  if ko { o = lit(move o, " → 원본 "); } else { o = lit(move o, " → source "); }
+  if let Some(s) = source_root { o = lit(move o, s); }
+  return move o;
+}
+
+fn line_sync_pull(p: Preview, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(cap_of(96 + len(p.base)));
+  if ko {
+    o = lit(move o, "기준 ");
+    o = lit(move o, p.base);
+    o = lit(move o, " 에서 뒤처진 커밋 ");
+    o = uint_text(move o, p.behind);
+    o = lit(move o, "개를 작업트리로 받습니다 · 작업트리 앞섬 ");
+    o = uint_text(move o, p.ahead);
+    o = lit(move o, "개");
+  } else {
+    o = lit(move o, "Pulls ");
+    o = uint_text(move o, p.behind);
+    o = lit(move o, " commit(s) from ");
+    o = lit(move o, p.base);
+    o = lit(move o, " into the worktree · ");
+    o = uint_text(move o, p.ahead);
+    o = lit(move o, " ahead");
+  }
+  return move o;
+}
+
+// `redact(preview.head).slice(0, 12)`: 12 UTF-16 units, cut at a char boundary (KD: the astral pair at the cut is dropped, JS keeps a lone surrogate).
+fn line_sync_head(red_head: str, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(64);
+  if ko { o = lit(move o, "기대하는 작업트리 HEAD "); } else { o = lit(move o, "Expected worktree HEAD "); }
+  if len(red_head) <= 1000000 {
+    let p: usize = units_prefix(red_head, 12);
+    o = lit(move o, subview(red_head, 0, i64(p)));
+  }
+  return move o;
+}
+
+fn line_clean(discard: bool, delete_branch: bool, ko: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(96);
+  if ko {
+    o = lit(move o, "작업트리를 정리합니다");
+    if discard { o = lit(move o, " · 합치지 않은 변경은 버립니다"); }
+    if delete_branch { o = lit(move o, " · 브랜치도 지웁니다"); }
+  } else {
+    o = lit(move o, "Cleans up the worktree");
+    if discard { o = lit(move o, " · discards unmerged changes"); }
+    if delete_branch { o = lit(move o, " · deletes the branch"); }
+  }
+  return move o;
+}
+
+fn fixed_line(which: usize, ko: bool) -> String ! alloc
+{
+  if which == 0 {
+    if ko { return string_from("충돌 여부는 실행해 봐야 알 수 있습니다. 충돌하면 원본은 합치기 전 상태로 돌려 놓고 멈춥니다."); }
+    return string_from("Conflicts are only known when it runs. On conflict the source is restored and the plan stops.");
+  }
+  if which == 1 {
+    if ko { return string_from("앞 단계가 합친 작업트리의 HEAD 를 기대값으로 기준을 받습니다."); }
+    return string_from("Pulls the base, expecting the HEAD left by the earlier merge step.");
+  }
+  if which == 2 {
+    if ko { return string_from("충돌하면 그 작업트리에 충돌이 남고 계획이 멈춥니다."); }
+    return string_from("On conflict the conflict stays in that worktree and the plan stops.");
+  }
+  if ko { return string_from("중단된 합치기의 상태를 다시 확인합니다."); }
+  return string_from("Rechecks the state of an interrupted merge.");
+}
+
+pub fn merge_lines(i: LinesIn, text_lang: Lang) -> Vec<String> ! alloc
+{
+  let ko: bool = is_ko(text_lang);
+  let mut out: Vec<String> = vec_new::<String>();
+  match i.action {
+    MergeAct::Merge => {
+      if let Some(p) = i.preview {
+        if preview_ok(p) {
+          out = vec_push::<String>(move out, line_base(p, ko));
+          out = vec_push::<String>(move out, line_counts(p, ko));
+          if p.dirty > 0 { out = vec_push::<String>(move out, line_dirty(p, ko)); }
+          out = vec_push::<String>(move out, line_method(i.method, i.red_message, ko));
+          out = vec_push::<String>(move out, line_worktree(i.dir, i.source_root, ko));
+          out = vec_push::<String>(move out, fixed_line(0, ko));
+        }
+      }
+    },
+    MergeAct::SyncBase => {
+      if let Some(p) = i.preview {
+        if preview_ok(p) {
+          out = vec_push::<String>(move out, line_sync_pull(p, ko));
+          out = vec_push::<String>(move out, line_sync_head(i.red_head, ko));
+        }
+      } else {
+        out = vec_push::<String>(move out, fixed_line(1, ko));
+      }
+      out = vec_push::<String>(move out, fixed_line(2, ko));
+    },
+    MergeAct::Clean => {
+      out = vec_push::<String>(move out, line_clean(i.discard, i.delete_branch, ko));
+    },
+    MergeAct::Recheck => {
+      out = vec_push::<String>(move out, fixed_line(3, ko));
+    },
+  }
+  return move out;
+}
+
+// ---- recheckStep
+pub fn recheck_project(evidence: str, now: Now) -> Recheck ! alloc
+{
+  match now {
+    Now::Error => { return Recheck::Stop(Why::PathChanged); },
+    Now::Path(path, registered) => {
+      if !string_eq(path, evidence) { return Recheck::Stop(Why::PathChanged); }
+      if registered { return Recheck::Skip; }
+      return Recheck::Go;
+    },
+  }
+}
+
+fn some_text(v: Option<String>) -> bool
+{
+  if let Some(s) = v { return len(s) > 0; }
+  return false;
+}
+
+// `live.head !== expect` for a non-empty expect: an absent live head always differs.
+fn head_differs(head: Option<String>, expect: str) -> bool
+{
+  if let Some(h) = head { return !string_eq(h, expect); }
+  return true;
+}
+
+pub fn recheck_worktree(action: MergeAct, live: Live, expect_head: Option<String>, expect_fp: Option<String>) -> Recheck ! alloc
+{
+  if !some_text(live.dir) { return Recheck::Stop(Why::NoWorktree); }
+  let mut needs_head: bool = false;
+  match action {
+    MergeAct::Merge => { needs_head = true; },
+    MergeAct::SyncBase => { needs_head = true; },
+    MergeAct::Clean => {},
+    MergeAct::Recheck => {},
+  }
+  if needs_head && !some_text(live.head) { return Recheck::Stop(Why::NoHead); }
+  if let Some(e) = expect_head {
+    if len(e) > 0 && head_differs(live.head, e) { return Recheck::Stop(Why::HeadMoved); }
+  }
+  match action {
+    MergeAct::Merge => {
+      if let Some(fp) = expect_fp {
+        if head_differs(live.fingerprint, fp) { return Recheck::Stop(Why::DirtyChanged); }
+      }
+      if let Some(e) = expect_head { return Recheck::GoExpect(string_from(e)); }
+      if let Some(h) = live.head { return Recheck::GoExpect(string_from(h)); }
+      return Recheck::Go;
+    },
+    MergeAct::SyncBase => { return Recheck::Go; },
+    MergeAct::Clean => { return Recheck::Go; },
+    MergeAct::Recheck => { return Recheck::Go; },
+  }
+}
