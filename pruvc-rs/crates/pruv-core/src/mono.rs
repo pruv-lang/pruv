@@ -607,7 +607,7 @@ impl<'a> Mono<'a> {
                 if crate::intwidth::of(&x.name).is_some() {
                     return Ok(Expr::Call(Call {
                         line: x.line, col: x.col, name: x.name.clone(), args, ty, targs: x.targs.clone(),
-                        inst: x.inst.clone(), old: x.old.clone(), opaque_c: x.opaque_c,
+                        inst: x.inst.clone(), old: x.old.clone(), opaque_c: x.opaque_c, ens_c: x.ens_c,
                     }));
                 }
                 let mut name = x.name.clone();
@@ -662,7 +662,7 @@ impl<'a> Mono<'a> {
                 }
                 // L3-VB: a `[u8]` view list's `vec_new::<ref [u8]>()` keeps its element type argument for the code generators
                 let targs = if crate::borrowed::key_call(x) || crate::borrowed::view_list_targ(&x.targs).is_some() { x.targs.clone() } else { None };
-                Expr::Call(Call { line: x.line, col: x.col, name, args, ty, targs, inst: new_inst, old: x.old.clone(), opaque_c: x.opaque_c })
+                Expr::Call(Call { line: x.line, col: x.col, name, args, ty, targs, inst: new_inst, old: x.old.clone(), opaque_c: x.opaque_c, ens_c: x.ens_c })
             }
             Expr::Index(x) => {
                 let array = self.bx(&x.array)?;
@@ -946,7 +946,7 @@ impl<'a> Mono<'a> {
             foreign: f.foreign.clone(),
             cost: f.cost.as_ref().map(|e| self.cp_e(e)).transpose()?, decreases: None, // G9 A0: G9 programs are rejected before specialization
             small_bound,
-            x_auto: None, opaque: false, pred: false, lemma: f.lemma, attribute: f.attribute,
+            x_auto: None, opaque: false, pred: false, lemma: f.lemma, ens_sym: f.ens_sym, attribute: f.attribute,
         })
     }
 

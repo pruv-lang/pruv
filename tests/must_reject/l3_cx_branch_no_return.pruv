@@ -1,3 +1,5 @@
 // P06 contract expansion reject: every if branch must end in return
-fn p(x: i64) -> bool { if x > 0 { let y: i64 = x; } return true; }
-fn f(x: i64) -> i64 requires p(x) { return x; }
+fn p(w: W) -> bool { if w.x > 0 { let y: i64 = w.x; } return true; }
+fn f(w: W) -> i64 requires p(w) { return w.x; }
+struct W { x: i64 }
+// (GAPFIX-14b3: p takes a struct, so the R-6-2h ensures symbol does not apply and the body is expanded)

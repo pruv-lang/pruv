@@ -1,0 +1,9 @@
+// GAPFIX-14b S5: a loop fn whose own contract applies it (a cycle through contract symbols) stays out
+fn g(n: i64) -> bool
+  requires 0 <= n && n <= 10
+  ensures result == !g(n)
+{
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n decreases n - i { i = i + 1; }
+  return true;
+}

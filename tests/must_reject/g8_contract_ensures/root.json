@@ -1,4 +1,4 @@
 {
-  "stage": "type",
-  "code": "call_in_contract"
+  "stage": "verify",
+  "code": "ensures"
 }

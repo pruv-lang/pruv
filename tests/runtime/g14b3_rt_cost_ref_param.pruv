@@ -1,0 +1,26 @@
+// GAPFIX14B-C3: the cost helper of a function with a `ref S` parameter takes S by value; the body passes a copy
+// (a Copy struct and one with a String field), and the helper declares pruv_budget only when it spends it
+struct S { n: i64 }
+struct T { name: String, n: i64 }
+fn g(s: ref S) -> i64
+  cost s.n
+{
+  return s.n;
+}
+fn g2(t: ref T) -> i64
+  cost t.n
+{
+  return t.n;
+}
+pub fn h(n: i64) -> i64
+  requires 0 <= n && n <= 10
+{
+  let s: S = S { n: n };
+  return g(s);
+}
+pub fn h2(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 10
+{
+  let t: T = T { name: string_from("x"), n: n };
+  return g2(t);
+}

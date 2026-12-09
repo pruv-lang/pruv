@@ -1,0 +1,48 @@
+// GAPFIX-14b runtime (both back ends): host-entry requires that use the new contract forms are evaluated at run time
+pub fn lower(b: i64) -> i64 {
+  if b >= 65 && b <= 90 { return b + 32; }
+  return b;
+}
+pub fn fold_eq(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): lower(a[k]) == lower(b[k])))
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a) && len(a) == len(b)
+    invariant forall k in 0..i: lower(a[k]) == lower(b[k])
+    decreases len(a) - i
+  {
+    if lower(a[i]) != lower(b[i]) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+pub fn ctrl_code(name: str) -> i64
+  requires fold_eq(name, "ctrl")
+{
+  return 17;
+}
+pub fn head_is(a: str, p: str) -> i64
+  requires len(p) <= len(a) && eq_range(a, 0, p, 0, len(p))
+{
+  return len(p);
+}
+pub fn capped(engine: i64, n: i64) -> i64
+  requires 0 <= n && n <= if engine == 1 { 100 } else { 200 }
+{
+  return n;
+}
+pub fn sep(b: u8) -> bool {
+  return b == 47;
+}
+pub fn tail_sep(s: str) -> i64
+  requires len(s) > 0 && sep(u8(s[len(s) - 1]))
+{
+  return len(s);
+}
+pub fn jong(cp: i64) -> i64
+  requires 44032 <= cp && cp <= 55203 && rem_euclid(cp - 44032, 28) != 0
+{
+  return rem_euclid(cp - 44032, 28);
+}

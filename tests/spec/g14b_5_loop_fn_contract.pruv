@@ -1,0 +1,69 @@
+// spec: R-6-2h accept
+// GAPFIX-14b S5 (LGCF-E1, LMAPJQ-E1, LMAPSD-G2): a loop fn without effects is callable in a contract;
+// an application F(args) is a symbol that satisfies F's ensures where F's requires holds, and a code call of F
+// returns that symbol
+fn lower(b: i64) -> i64 {
+  if b >= 65 && b <= 90 { return b + 32; }
+  return b;
+}
+fn fold_eq(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): lower(a[k]) == lower(b[k])))
+{
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a) && len(a) == len(b)
+    invariant forall k in 0..i: lower(a[k]) == lower(b[k])
+    decreases len(a) - i
+  {
+    if lower(a[i]) != lower(b[i]) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+fn is_ctrl(name: str) -> bool
+  ensures result == fold_eq(name, "ctrl")
+{
+  return fold_eq(name, "ctrl");
+}
+fn ctrl_len(name: str) -> bool
+  requires fold_eq(name, "ctrl")
+  ensures result
+{
+  return len(name) == 4;
+}
+fn has_key(keys: Vec<String>, k: str) -> bool
+  ensures result == (exists i in 0..len(keys): string_eq(keys[i], k))
+{
+  for i in 0..len(keys) invariant forall j in 0..i: !string_eq(keys[j], k) {
+    if string_eq(vec_get::<String>(keys, i), k) { return true; }
+  }
+  return false;
+}
+fn unsaved(keys: Vec<String>, k: str) -> bool
+  ensures result == !has_key(keys, k)
+{
+  return !has_key(keys, k);
+}
+fn last_dot(s: str) -> i64
+  ensures -1 <= result && result < len(s)
+  ensures result >= 0 ==> s[result] == 46
+  ensures forall k in result + 1..len(s): s[k] != 46
+{
+  let mut i: i64 = len(s);
+  while i > 0
+    invariant 0 <= i && i <= len(s)
+    invariant forall k in i..len(s): s[k] != 46
+    decreases i
+  {
+    i = i - 1;
+    if s[i] == 46 { return i; }
+  }
+  return -1;
+}
+fn has_ext(s: str) -> bool
+  ensures result == (last_dot(s) >= 0)
+  ensures result ==> (exists k in 0..len(s): s[k] == 46)
+{
+  return last_dot(s) >= 0;
+}

@@ -94,6 +94,9 @@ pub struct Call {
     /// P13o: set by the checker on a contract application of an opaque function (Python `Call.opaque_c`); the code
     /// generators see its expansion (check::opaque_inline). Not emitted in the dump.
     pub opaque_c: bool,
+    /// R-6-2h (GAPFIX-14b S5): with `opaque_c`, a contract application of a loop or recursive function by its
+    /// ensures-symbol (set by the checker). Not emitted in the dump.
+    pub ens_c: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Index { pub line: i64, pub col: i64, pub array: Box<Expr>, pub index: Box<Expr>, pub ty: Ty }
@@ -162,7 +165,7 @@ impl PlaceIf {
         Expr::Call(Call {
             line: self.line, col: self.col, name: Self::NAME.into(),
             args: vec![self.cond, self.then, self.els], ty: self.ty,
-            targs: None, inst: None, old: None, opaque_c: false,
+            targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
         })
     }
 
@@ -182,7 +185,7 @@ impl ValueIf {
     pub fn expr(line: i64, col: i64, cond: Expr, then: Expr, els: Expr) -> Expr {
         Expr::Call(Call {
             line, col, name: Self::NAME.into(), args: vec![cond, then, els], ty: None,
-            targs: None, inst: None, old: None, opaque_c: false,
+            targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
         })
     }
 
@@ -337,7 +340,7 @@ impl ValueMatch {
             name.push_str(&Self::encode(&a));
             args.push(e);
         }
-        Expr::Call(Call { line, col, name, args, ty: None, targs: None, inst: None, old: None, opaque_c: false })
+        Expr::Call(Call { line, col, name, args, ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
     }
 
     pub fn encode(a: &ValueArm) -> String {
@@ -399,7 +402,7 @@ impl ValueMatch {
             line: e.line(), col: e.col(), enum_name: a.enum_name, ctor: a.ctor, binders: a.binders,
             body: vec![Stmt::ExprStmt(ExprStmt { line: e.line(), col: e.col(), expr: Expr::Call(Call {
                 line: e.line(), col: e.col(), name: Self::YIELD.into(), args: vec![e.clone()], ty: None, targs: None,
-                inst: None, old: None, opaque_c: false,
+                inst: None, old: None, opaque_c: false, ens_c: false,
             }) })],
             pats: Vec::new(), pat_lets: 0,
         }).collect();
@@ -842,6 +845,9 @@ pub struct Function {
     /// SD-LANG-9 (R-6o-7): a proof-only `lemma fn`: verified like a function, then removed with its call
     /// statements before code generation. Omitted from the AST dump.
     pub lemma: bool,
+    /// R-6-2h (GAPFIX-14b S5): a contract applies this loop or recursive function as its ensures-symbol, so a code
+    /// call also equals that symbol (set by the checker). Omitted from the AST dump.
+    pub ens_sym: bool,
     /// Source attribute, kept by specialization and omitted from the AST dump.
     pub attribute: Option<FnAttribute>,
 }

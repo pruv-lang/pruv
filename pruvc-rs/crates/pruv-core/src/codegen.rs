@@ -2655,6 +2655,9 @@ impl<'a> Gen<'a> {
                     || p.take && key_is_collection_owner(&p.ty)
                 {
                     format!("&{}", p.name)
+                } else if p.by_ref && p.mode_pos.is_none() && !self.is_ext(Some(&p.ty)) {
+                    // GAPFIX14B-C3: the cost helper takes a `ref S` parameter by value (its body reads it as a value)
+                    format!("({}).clone()", p.name)
                 } else {
                     p.name.clone()
                 }
@@ -2700,11 +2703,14 @@ impl<'a> Gen<'a> {
             for line in &conversions {
                 self.emit(1, line);
             }
-            self.emit(1, &format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget)));
+            // GAPFIX14B-C3 (C5b): the budget only where a check spends it (a quantifier or aggregate)
+            let code = self.c(f.cost.as_ref().unwrap())?;
+            if conversions.iter().chain(&checks).chain(std::iter::once(&code)).any(|l| l.contains("pruv_budget")) {
+                self.emit(1, &format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget)));
+            }
             for line in &checks {
                 self.emit(1, line);
             }
-            let code = self.c(f.cost.as_ref().unwrap())?;
             self.emit(1, &code);
             self.emit(0, "}");
             self.emit(0, "");
@@ -2780,6 +2786,8 @@ impl<'a> Gen<'a> {
                 || self.is_ext(Some(&p.ty)))
             {
                 format!("&{arg}")
+            } else if p.by_ref && p.mode_pos.is_none() && !self.is_ext(Some(&p.ty)) {
+                format!("({arg}).clone()") // GAPFIX14B-C3: as in the callee's own cost call
             } else {
                 arg.clone()
             }
@@ -3870,6 +3878,23 @@ impl<'a> Gen<'a> {
             Expr::Call(x) => {
                 let n = x.name.as_str();
                 let a = &x.args;
+                if let Some(f) = self.fmap.get(n).copied().filter(|f| f.ens_sym) {
+                    // R-6-2h (GAPFIX-14b S5): an ensures-symbol application runs F's verified body; opaque_inline put
+                    // the argument ranges and F's requires in front of it as the undefined guard
+                    let mut xs = Vec::new();
+                    for (p, v) in f.params.iter().zip(a) {
+                        xs.push(match p.ty.as_str() {
+                            "bool" => self.c(v)?,
+                            "str" => self.ctext_operand(v, false)?,
+                            t if crate::intwidth::of(t).is_some() => format!("(({}) as {})", self.c(v)?, t),
+                            "vec<string>" => format!("&({})", self.carr(v)?),
+                            _ => format!("&({})[..]", self.carr(v)?),
+                        });
+                    }
+                    // GAPFIX-14b3 audit: `self::` so a parameter named like F does not shadow the fn item
+            let call = format!("self::{}({})", self.callee(n), xs.join(", "));
+                    return Ok(if f.ret == "bool" { call } else { format!("(({}) as i128)", call) });
+                }
                 if f64_method(n, &[]).is_some() {
                     let mut xs = Vec::new();
                     for s in a {
@@ -9460,7 +9485,7 @@ mod tests {
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
     }
@@ -9512,7 +9537,7 @@ mod tests {
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
     }
@@ -9729,7 +9754,7 @@ mod tests {
     }
 
     fn call(name: &str, args: Vec<Expr>, ty: &str) -> Expr {
-        Expr::Call(Call { line: 1, col: 1, name: name.into(), args, ty: Some(ty.into()), targs: None, inst: None, old: None, opaque_c: false })
+        Expr::Call(Call { line: 1, col: 1, name: name.into(), args, ty: Some(ty.into()), targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
     }
 
     fn small_func(name: &str, ret: &str, ensures: Vec<Expr>, body: Vec<Stmt>) -> Function {
@@ -9748,7 +9773,7 @@ mod tests {
             foreign: None,
             cost: None,
             decreases: None,
-            small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         }
     }
 

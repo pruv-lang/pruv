@@ -1,2 +1,0 @@
-mod std;
-pub fn f(a: [i64]) -> i64 requires crate::std::is_sorted_i64(a) { return 0; }

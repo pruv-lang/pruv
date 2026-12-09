@@ -1,0 +1,13 @@
+// GAPFIX-14b S5: a loop fn with effects (alloc) stays out of contracts
+fn joined(a: str, b: str) -> i64 ! alloc
+  ensures result == len(a) + len(b)
+{
+  let mut s: String = string_from(a);
+  s = string_push_str(move s, b);
+  return len(s);
+}
+fn f(a: str, b: str) -> bool
+  ensures result == (joined(a, b) > 3)
+{
+  return len(a) + len(b) > 3;
+}

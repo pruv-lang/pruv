@@ -384,7 +384,7 @@ impl At {
         Expr::Binary(Binary { line: self.line, col: self.col, op: op.to_string(), left: Box::new(l), right: Box::new(r), ty: None })
     }
     fn length(&self, n: &str) -> Expr {
-        Expr::Call(Call { line: self.line, col: self.col, name: "len".to_string(), args: vec![self.var(n)], ty: None, targs: None, inst: None, old: None, opaque_c: false })
+        Expr::Call(Call { line: self.line, col: self.col, name: "len".to_string(), args: vec![self.var(n)], ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
     }
     /// L <= v && v <= U (v is a function that builds a fresh i64 expression each time)
     fn within(&self, v: &dyn Fn() -> Expr, r: &Refinement) -> Expr {

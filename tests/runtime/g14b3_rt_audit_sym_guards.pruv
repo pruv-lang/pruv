@@ -1,0 +1,67 @@
+// GAPFIX-14b3 audit runtime (both back ends): the run-time requires of an ensures-symbol application copies F's
+// requires, so the opaque preds and other ensures symbols inside it are rewritten and guarded too, and a parameter
+// named like F still calls the function
+pub fn tiny(x: i64) -> i64
+  requires 0 <= x && x <= 10
+  ensures result == x
+{
+  let mut k: i64 = 0;
+  while k < x invariant 0 <= k && k <= x decreases x - k { k = k + 1; }
+  return k;
+}
+pub fn f(x: i64) -> i64
+  requires 0 <= x && x <= 10 && tiny(x) >= 2
+  ensures result == x
+{
+  let mut k: i64 = 0;
+  while k < x invariant 0 <= k && k <= x decreases x - k { k = k + 1; }
+  return k;
+}
+pub fn h(x: i64) -> i64
+  requires 0 <= x && x <= 10 && tiny(x) >= 2 && f(x) == x
+{
+  return x;
+}
+pub opaque fn pos(x: i64) -> bool { return x > 0; }
+pub fn g(x: i64) -> i64
+  requires pos(x) && x <= 10
+  ensures result == x
+{
+  reveal pos;
+  let mut k: i64 = 0;
+  while k < x invariant 0 <= k && k <= x decreases x - k { k = k + 1; }
+  return k;
+}
+pub fn hg(x: i64) -> i64
+  requires pos(x) && x <= 10 && g(x) == x
+{
+  return x;
+}
+pub fn e(x: i64) -> bool
+  requires 0 <= x && x <= 10
+  ensures result == (x > 2)
+{
+  let mut k: i64 = 0;
+  while k < x invariant 0 <= k && k <= x decreases x - k { k = k + 1; }
+  return k > 2;
+}
+pub fn he(e: i64) -> i64
+  requires 0 <= e && e <= 10 && e(e)
+{
+  return e;
+}
+pub opaque pred fn pp(x: i64) -> bool { return x > 0 && x < 100; }
+pub fn fp(x: i64) -> i64
+  requires pp(x)
+  ensures result >= 0
+{
+  reveal pp;
+  let mut i: i64 = 0;
+  while i < x invariant 0 <= i && i <= x decreases x - i { i = i + 1; }
+  return i;
+}
+pub fn gp(x: i64) -> i64
+  requires pp(x) && fp(x) >= 0
+{
+  return 1;
+}

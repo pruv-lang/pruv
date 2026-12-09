@@ -1,0 +1,19 @@
+// GAPFIX-14b3 audit: R-6-2h cycle and trusted checks see reused templates and generic trait calls
+trait Tr { fn v(self, n: i64) -> bool ensures false; }
+struct S { k: i64 }
+impl Tr for S { fn v(self, n: i64) -> bool ensures false { return K(n); } }
+fn K(n: i64) -> bool
+  ensures F(n) == 7 && false
+{
+  return true;
+}
+fn via<T: Tr>(x: T, n: i64) -> bool ensures false { return x.v(n); }
+fn F(n: i64) -> i64
+  ensures false
+{
+  let mut i: i64 = 0;
+  while i < 1 invariant 0 <= i && i <= 1 decreases 1 - i { i = i + 1; }
+  let s: S = S { k: 0 };
+  let b: bool = via::<S>(s, n);
+  return 0;
+}

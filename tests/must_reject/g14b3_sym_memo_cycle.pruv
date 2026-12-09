@@ -1,0 +1,22 @@
+// GAPFIX-14b3 audit: R-6-2h cycle and trusted checks see reused templates and generic trait calls
+fn H(n: i64) -> bool {
+  return F(n) == 7;
+}
+fn C(n: i64) -> bool
+  requires H(n) || H(n) == false
+{
+  return true;
+}
+fn K(n: i64) -> bool
+  ensures H(n) && false
+{
+  return true;
+}
+fn F(n: i64) -> i64
+  ensures false
+{
+  let mut i: i64 = 0;
+  while i < 1 invariant 0 <= i && i <= 1 decreases 1 - i { i = i + 1; }
+  let b: bool = K(n);
+  return 0;
+}

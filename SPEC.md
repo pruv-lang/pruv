@@ -392,6 +392,26 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [binder](tests/spec/g14b_3_eq_range_binder.pruv), [runtime](tests/runtime/g14b_rt_eq_range_requires.pruv),
     [runtime undefined](tests/runtime/g14b_rt_eq_range_undefined.pruv), [huge bounds](tests/runtime/g14b_rt_eq_range_bounds.pruv),
     [literal bytes](tests/runtime/g14b_rt_eq_range_literal.pruv).
+  - R-6-2h **Ensures symbols for loop and recursive functions** (GAPFIX-14b S5, 2026-12-09; LGCF-E1, LMAPJQ-E1,
+    LMAPSD-G2). A function that cannot be expanded (a loop, a recursive call, a statement outside R-6-2) may still be
+    called in a contract when it has no type parameters, no effects, no `cost` clause, no `inout`/`take` parameter,
+    takes only integer, `bool`, `str`, array or `Vec<String>` parameters and returns `bool` or an integer of at most
+    64 bits. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
+    its type's range and F's `requires` holds, so the symbol is in the result type's range and F's `ensures` holds
+    with `result` the symbol" (a fact over a quantifier binder stays under that quantifier). Each application proves
+    the argument ranges and F's `requires` as `verify/contract_domain`. A code call of F also equals the symbol, so
+    `ensures result == F(x)` proves at a call. F's body is never expanded: a fact the `ensures` does not give fails
+    (`verify/ensures`). It is `type/call_in_contract` when F's own proof (its code calls, its contracts' expansions and
+    applications) reaches the function whose contract applies F (a cycle, including F applied in its own contract or
+    assert) or reaches a trusted function. Run-time requires call F's verified body behind the same argument-range and
+    `requires` guard (undefined otherwise) on both back ends. Equal arrays with different contents past their length
+    give different applications. Tests: [accept](tests/spec/g14b_5_loop_fn_contract.pruv),
+    [unreached](tests/spec/g14b_5_loop_fn_requires_guarded_ok.pruv),
+    [requires](tests/spec/g14b_5_loop_fn_requires_unproved.pruv), [ensures only](tests/spec/g14b_5_loop_fn_weak.pruv),
+    [argument range](tests/must_reject/g14b_5_loop_fn_arg_range.pruv),
+    [assert cycle](tests/must_reject/g14b_5_loop_fn_assert_cycle.pruv),
+    [own contract](tests/must_reject/g14b_5_loop_fn_self.pruv), [effect](tests/must_reject/g14b_5_loop_fn_effect.pruv),
+    [inout](tests/must_reject/g14b_5_loop_fn_inout.pruv), [runtime](tests/runtime/g14b_rt_contract_calls.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
@@ -409,7 +429,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     `v < a[k*v+c]` when `lo <= v && v < hi`. The verifier matches the array value and index before simplifying
     a compound expression such as `v = j+1`. Tests: [accept](tests/spec/r6_3a_skip_link.pruv),
     [different slot](tests/spec/r6_3a_other_slot.pruv).
-  - Anything else is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
+  - Anything else (outside R-6-2h) is `type` error `call_in_contract` "function F cannot be expanded in a contract: REASON". A call in
     a `cost` clause stays unsupported. A `pub` function's `requires`/`ensures`/`decreases` may expand only `pub`
     functions (`type/public_interface`, section 6f), because the body becomes part of the public contract.
 - Aggregates (k ranges over lo <= k < hi, like `forall`):

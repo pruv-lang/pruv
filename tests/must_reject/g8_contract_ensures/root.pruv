@@ -1,2 +1,3 @@
+// GAPFIX-14b3 S5: is_sorted_i64 is an ensures symbol, so result == it does not follow from return true
 mod std;
 pub fn f(a: [i64]) -> bool ensures result == crate::std::is_sorted_i64(a) { return true; }

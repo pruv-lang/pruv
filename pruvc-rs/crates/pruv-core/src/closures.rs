@@ -92,7 +92,7 @@ pub(crate) fn call(line: i64, col: i64, n: &str, args: Vec<Expr>) -> Expr {
             targs: None,
             inst: None,
             old: None,
-            opaque_c: false,
+            opaque_c: false, ens_c: false,
         })
 }
 fn generated(base: &Function, name: String, params: Vec<Param>, ret: String,
@@ -120,6 +120,7 @@ fn generated(base: &Function, name: String, params: Vec<Param>, ret: String,
         opaque: false,
         pred: false,
         lemma: false,
+        ens_sym: false,
         attribute: None,
     }
 }

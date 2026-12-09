@@ -1,0 +1,13 @@
+// GAPFIX-14b S5 (review B1): a loop fn applied to an argument outside i64 must not give result == x for that value
+fn ident(x: i64) -> i64
+  ensures result == x
+{
+  let mut y: i64 = x;
+  return y;
+}
+fn wrong() -> i64
+  ensures result == 1
+{
+  assert ident(9223372036854775807 + 1) == 9223372036854775807 + 1;
+  return 0;
+}
