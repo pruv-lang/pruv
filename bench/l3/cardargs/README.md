@@ -24,6 +24,19 @@ Known differences (tagged rows):
 - KD-3 (spec == Lair; hand compared, Pruv lane not compared): a minimum / maximum that is not an integer within 2^53
   (2.5, NaN, Infinity, 1e21).
 
+Untested differences (reachable, no generated rows):
+
+- KD-4: a lone surrogate in an arg key or text (the caller sends the keys). The host hands text over as UTF-8, so it becomes
+  U+FFFD (clip of an unknown key, enum match).
+- KD-5: an unknown arg key over 100000000 bytes gets an empty `field` in Pruv; an enum choice over that length, or one that
+  would take the joined text over it, is left out of `allowed` in Pruv (in-body length guards in `push_text` and the
+  Unknown branch, GAPS LMAPVE-G1). Lair and hand return the clipped key / every choice.
+- KD-6: Lair reads `args[key]` for a required name, so a value inherited through the args object's prototype counts (the
+  caller's entries are assigned onto a plain object, and an own `__proto__` entry with an object value sets its prototype).
+  The ports look among the own entries only and report `Required`.
+- Host scope: every `enum` in the Lair source at `afb593333` is a string list (literals or spreads of id lists; `git grep`),
+  so the ports match string choices only; number choices are not ported.
+
 Judge rows are `spec<TAB>lair<TAB>packet`; the judge tags KD-1 exactly when spec and Lair differ. Fixed boundary rows come
 before the random rows. The Lair functions are run from exact line cuts (asserted by line) with host stubs.
 Run from this directory with Node 22.13+:
@@ -40,8 +53,8 @@ Set `LAIR_REPO` for the pinned Git source or pass `--lair-copy DIR` (a directory
 `src/backend/app-actions.ts`, `src/shared/{app-action-wire,board-video}.ts`); set `PRUVC_RS` to the pruvc binary.
 Build output goes under `work/`. Perf is smoke only.
 
-- Cases: 3359 (seed 1) and 20359 (seed 7); rs/rust and rs/llvm: 0 unexplained differences
-- Known differences: KD-1 65 / KD-2 5 / KD-3 116 (seed 1), KD-1 306 / KD-2 19 / KD-3 760 (seed 7); tags combine
+- Cases: 3367 (seed 1) and 20367 (seed 7); rs/rust and rs/llvm: 0 unexplained differences
+- Known differences: KD-1 64 / KD-2 5 / KD-3 117 (seed 1), KD-1 294 / KD-2 19 / KD-3 760 (seed 7); tags combine
 - Mutants killed: 59/59 (all by cases)
 - Structure diff vs hand: 0 (6 public signatures)
 - Smoke: PC Linux, K=9: max 3.43x (rs/rust path_card_M): requires clones of each input record (LMAPVE-P1).

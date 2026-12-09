@@ -202,7 +202,7 @@ const ARG_FIELDS = ['destination', 'path', 'folder', 'uploads', 'tabId', 'accoun
   'delegationId'];
 const TARGET_FIELDS = ['workspacePath', 'resultPath', 'generatedPath', 'replyImage', 'replyPath', 'sourceId', 'attachmentId', 'sessionId'];
 const VALS = [undefined, undefined, '', 'x', '/Users/me/a b/c.png', 5, null, edge(120), edge(121), edge(300), edge(301), edge(300, '😀') + 'z', text()];
-function pathCase(action = pick([...Object.keys(ACTIONS), 'app.other', '']), args = (() => {
+function pathCase(action = pick([...Object.keys(ACTIONS), 'app.other', '', 'toString']), args = (() => {
   const a = {};
   for (const f of ARG_FIELDS) if (chance(0.5)) a[f] = pick(VALS);
   if (chance(0.7)) a.target = chance(0.9) ? Object.fromEntries(TARGET_FIELDS.filter(() => chance(0.5)).map(f => [f, pick(VALS)])) : pick(['t', null, []]);
@@ -210,7 +210,7 @@ function pathCase(action = pick([...Object.keys(ACTIONS), 'app.other', '']), arg
 })()) {
   const t = isRecord(args.target) ? args.target : {};
   const fields = [...ARG_FIELDS.map(f => OT(args[f])), ...TARGET_FIELDS.map(f => OT(t[f]))];
-  return make('path', {args, action}, [ACTIONS[action] ?? 'Other', ...fields].join(' '), pathRun);
+  return make('path', {args, action}, [Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : 'Other', ...fields].join(' '), pathRun);
 }
 
 // screen args
@@ -275,7 +275,7 @@ for (const kind of ['window', 'area', 'other', undefined]) for (const strip of [
     emit(capCase({kind, strip, displayId, windowId: pick(IDS), rect: {x: 1.5, y: -2.5, width: 640, height: NaN}}, record));
 for (const n of [0, 0.5, -0.5, 2.5, -2.5, 0.49999999999999994, 1e20, 1e21, 2 ** 53, 2 ** 53 + 2, Infinity, NaN, '1', -0, 1.5e-7])
   emit(capCase({kind: 'area', rect: {x: n, y: n, width: n, height: n}}, false));
-for (const action of [...Object.keys(ACTIONS), 'app.other']) {
+for (const action of [...Object.keys(ACTIONS), 'app.other', 'toString', '__proto__']) {
   const full = Object.fromEntries(ARG_FIELDS.map(f => [f, `${f}-v`]));
   full.target = Object.fromEntries(TARGET_FIELDS.map(f => [f, `t-${f}`]));
   emit(pathCase(action, full));
