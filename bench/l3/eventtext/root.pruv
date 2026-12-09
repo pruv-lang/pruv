@@ -1,0 +1,70 @@
+// LMAP-VW: Lair src/remote/phone-events.ts at ef6c8adb0: dedupeWatchIds (36-43), wantsText1 (134-136), textFor (139-145).
+// Raw: the host's view of one watch-list element (`typeof id === 'string'` and the text; "" for a value that is not a string).
+pub struct Raw { is_string: bool, text: String }
+// Conn: the EventConn fields textFor reads (structured, contract, more.browser); the host keeps the rest.
+pub struct Conn { structured: bool, contract: i64, browser: bool }
+pub struct Texts { text: String, text1: Option<String>, text_b: Option<String>, text_b1: Option<String> }
+// Which stored text goes to this connection. Hand Rust would return the `&str`; a borrowed entry result from a record
+// param is refused (K07, repro work/lmapplan112/repro/w2c_text_for_ref.pruv), so both return the pick and the host reads it.
+pub enum Pick { Text, Text1, TextB, TextB1 }
+
+pub fn dedupe_watch_ids(list: Vec<Raw>) -> Option<Vec<String>> ! alloc
+    ensures len(list) == 0 ==> is_some(result) && len(some_val(result)) == 0
+    ensures is_some(result) ==> len(some_val(result)) <= len(list)
+    ensures len(list) > 0 && !list[0].is_string ==> !is_some(result)
+    ensures len(list) > 0 && len(list[0].text) == 0 ==> !is_some(result)
+{
+  let n: usize = usize(len(list));
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= i64(i) && len(seen) == len(out) && i64(n) == len(list)
+    invariant i > 0 ==> list[0].is_string && len(list[0].text) > 0
+    decreases i64(n) - i64(i)
+  {
+    if !vec_get::<Raw>(list, i).is_string || len(vec_get::<Raw>(list, i).text) == 0 { return None; }
+    let raw: ref Raw = vec_get::<Raw>(list, i);
+    let added: bool = set_insert::<ref str>(inout seen, raw.text);
+    if added { out = vec_push::<String>(move out, string_from(raw.text)); }
+    i = i + 1;
+  }
+  return Some(move out);
+}
+
+fn is_attention(kind: str) -> bool
+    ensures result == string_eq(kind, "attention.changed")
+{
+  return string_eq(kind, "attention.changed");
+}
+
+fn wants_text1(conn: ref Conn, kind: str) -> bool
+    ensures is_attention(kind) ==> result == !conn.structured
+    ensures !is_attention(kind) ==> result == (conn.contract < 2)
+{
+  if is_attention(kind) { return !conn.structured; }
+  return conn.contract < 2;
+}
+
+pub fn text_pick(conn: ref Conn, kind: str, item: ref Texts) -> Pick
+    ensures !string_eq(kind, "attention.changed") && conn.contract >= 2 ==> result == Pick::Text
+    ensures !string_eq(kind, "attention.changed") && conn.contract < 2 && is_some(item.text1) ==> result == Pick::Text1
+    ensures !string_eq(kind, "attention.changed") && !is_some(item.text1) ==> result == Pick::Text
+    ensures string_eq(kind, "attention.changed") && conn.browser && conn.structured && is_some(item.text_b) ==> result == Pick::TextB
+    ensures string_eq(kind, "attention.changed") && conn.browser && !conn.structured && is_some(item.text_b1) ==> result == Pick::TextB1
+    ensures string_eq(kind, "attention.changed") && !conn.browser && conn.structured ==> result == Pick::Text
+    ensures string_eq(kind, "attention.changed") && !conn.structured && (!conn.browser || !is_some(item.text_b1)) && is_some(item.text1) ==> result == Pick::Text1
+{
+  if is_attention(kind) && conn.browser {
+    if conn.structured {
+      match item.text_b { Some(t) => { return Pick::TextB; }, None => {}, }
+    } else {
+      match item.text_b1 { Some(t) => { return Pick::TextB1; }, None => {}, }
+    }
+  }
+  if wants_text1(conn, kind) {
+    match item.text1 { Some(t) => { return Pick::Text1; }, None => {}, }
+  }
+  return Pick::Text;
+}
