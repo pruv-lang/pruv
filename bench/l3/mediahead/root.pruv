@@ -1,0 +1,721 @@
+// LMAP-VF mediahead: file head sniffing and the name / memory / rule-chunk rules of Lair src/backend/files.ts at
+// afb593333 (README lists the line ranges). Hosts keep the file IO, basename, fileKind(name) and the JS number
+// conversion of readRuleChunkAt's offset / maxBytes (non-finite -> None, else Math.floor, saturated to i64).
+
+pub enum Image { Png, Jpeg, Webp, Gif }
+pub enum Media { Image, Audio, Video, Pdf, Nothing }
+pub struct Head { kind: Option<String>, description: Option<String> }
+pub struct Window { start: u64, length: usize }
+pub struct Cut { from: usize, to: usize, next: u64, more: bool }
+
+fn text_limit() -> u64 { return 2097152; }
+
+// ---- 4-byte words (readUInt32BE / readUInt32LE and the latin1 tag compares). Constants are the big-endian words.
+fn be32(b: [u8], at: usize) -> i64
+  requires at <= usize(len(b)) && usize(len(b)) - at >= 4
+  ensures result >= 0 && result < 4294967296
+{
+  return load_be(b, i64(at), 4);
+}
+fn le32(b: [u8], at: usize) -> i64
+  requires at <= usize(len(b)) && usize(len(b)) - at >= 4
+  ensures result >= 0 && result < 4294967296
+{
+  return load_le(b, i64(at), 4);
+}
+
+// IMAGE_BRANDS (heic heix hevc hevx heim heis mif1 msf1 avif avis).
+fn image_brand(w: i64) -> bool {
+  return w == 1751476579 || w == 1751476600 || w == 1751479907 || w == 1751479928 || w == 1751476589
+    || w == 1751476595 || w == 1835623985 || w == 1836279345 || w == 1635150182 || w == 1635150195;
+}
+// AUDIO_BRANDS ('M4A ' 'M4B ' 'M4P ' 'F4A ' 'F4B ').
+fn audio_brand(w: i64) -> bool {
+  return w == 1295270176 || w == 1295270432 || w == 1295274016 || w == 1177829664 || w == 1177829920;
+}
+// QUICKTIME_ATOMS (moov mdat wide free skip pnot).
+fn quicktime_atom(w: i64) -> bool {
+  return w == 1836019574 || w == 1835295092 || w == 2003395685 || w == 1718773093 || w == 1936419184 || w == 1886285684;
+}
+// MPEG_KBPS rows (MPEG-1 layer I, II, III; MPEG-2 / 2.5 layer I; layer II / III), 15 rates each. Every entry is a
+// multiple of 8; the static text holds kbps / 8 + 35 per entry (printable ASCII, no quote or backslash).
+fn kbps(row: u8, rate: u8) -> usize
+  requires row < 5 && rate < 15
+  ensures result <= 448
+{
+  let table: str = "#'+/37;?CGKOSW[#')*+-/137;?CKS#'()*+-/137;?CK#')*+-/13579;?C#$%&'()*+-/1357";
+  let t: ref [u8] = str_bytes(table);
+  let k: usize = usize(row) * 15 + usize(rate);
+  if k >= usize(len(t)) { return 0; }
+  return (usize(t[k]) + 29) % 64 * 8;
+}
+fn sample_hz(sample: u8) -> usize
+  ensures result >= 32000 && result <= 48000
+{
+  if sample == 0 { return 44100; }
+  if sample == 1 { return 48000; }
+  return 32000;
+}
+
+// ---- imageType (:279)
+pub fn image_type(b: [u8]) -> Option<Image> {
+  let n: usize = usize(len(b));
+  if n >= 8 && be32(b, 0) == 2303741511 && be32(b, 4) == 218765834 { return Some(Image::Png); }
+  if n >= 3 && b[0] == 255 && b[1] == 216 && b[2] == 255 { return Some(Image::Jpeg); }
+  if n >= 12 && be32(b, 0) == 1380533830 && be32(b, 8) == 1464156752 { return Some(Image::Webp); }
+  if n >= 6 && be32(b, 0) == 1195984440 && (b[4] == 55 || b[4] == 57) && b[5] == 97 { return Some(Image::Gif); }
+  return None;
+}
+
+// ---- mpegFrame (:406): frame length at `at`, 0 when a header field is invalid.
+pub fn mpeg_frame(b: [u8], at: usize) -> usize {
+  let n: usize = usize(len(b));
+  if n < 4 || at > n - 4 { return 0; }
+  let b1: u8 = b[at + 1];
+  if b[at] != 255 || b1 < 224 { return 0; }
+  let version: u8 = b1 / 8 % 4;
+  let layer: u8 = b1 / 2 % 4;
+  let b2: u8 = b[at + 2];
+  let rate: u8 = b2 / 16;
+  let sample: u8 = b2 / 4 % 4;
+  let b3: u8 = b[at + 3];
+  if version == 1 || layer == 0 || rate == 0 || rate == 15 || sample == 3 || b3 % 4 == 2 { return 0; }
+  let mut row: u8 = 4;
+  if version == 3 { row = 3 - layer; } else if layer == 3 { row = 3; }
+  let bits: usize = kbps(row, rate) * 1000;
+  let base: usize = sample_hz(sample);
+  let mut hz: usize = base / 4;
+  if version == 3 { hz = base; } else if version == 2 { hz = base / 2; }
+  let padding: usize = usize(b2 / 2 % 2);
+  if layer == 3 { return (12 * bits / hz + padding) * 4; }
+  let mut per: usize = 144;
+  if layer == 1 && version != 3 { per = 72; }
+  return per * bits / hz + padding;
+}
+
+// Ogg: every stream's first page (BOS) comes first; a video stream (Theora, Dirac) is not audio.
+fn ogg_audio(b: [u8]) -> bool {
+  let n: usize = usize(len(b));
+  let mut audio: bool = false;
+  let mut at: usize = 0;
+  while n >= 27 && at <= n - 27
+    invariant at <= n && n == usize(len(b))
+    decreases n - at
+  {
+    if be32(b, at) != 1332176723 { break; }
+    let flags: u8 = b[at + 5];
+    if flags % 4 < 2 { break; }
+    let segments: usize = usize(b[at + 26]);
+    let body: usize = at + 27 + segments;
+    if body > n || n - body < 8 { break; }
+    if (be32(b, body + 1) == 1952998767 && be32(b, body + 3) == 1701802593) || be32(b, body) == 1111638852 { return false; }
+    if (be32(b, body + 1) == 1987015266 && be32(b, body + 3) == 1919052147)
+      || (be32(b, body) == 1332770163 && be32(b, body + 4) == 1214603620)
+      || be32(b, body + 1) == 1179402563 { audio = true; }
+    let mut length: usize = 0;
+    let mut i: usize = 0;
+    while i < segments
+      invariant i <= segments && length <= i * 255 && body == at + 27 + segments && body <= n && n == usize(len(b))
+      decreases segments - i
+    {
+      length = length + usize(b[at + 27 + i]);
+      i = i + 1;
+    }
+    let next: usize = body + length;
+    if next > n { break; }
+    at = next;
+  }
+  return audio;
+}
+
+// ---- audioHeader (:424)
+pub fn audio_header(b: [u8]) -> bool {
+  let n: usize = usize(len(b));
+  if n >= 10 && b[0] == 73 && b[1] == 68 && b[2] == 51 && b[3] >= 2 && b[3] <= 4
+    && b[6] < 128 && b[7] < 128 && b[8] < 128 && b[9] < 128 { return true; }
+  if n >= 4 {
+    let tag: i64 = be32(b, 0);
+    if tag == 1716281667 || (n >= 12 && tag == 1380533830 && be32(b, 8) == 1463899717) { return true; }
+    if tag == 1332176723 { return ogg_audio(b); }
+  }
+  // FF FE (UTF-16 text) overlaps an MPEG layer I header.
+  if n < 4 || b[0] != 255 || b[1] == 254 { return false; }
+  let frame: usize = mpeg_frame(b, 0);
+  if frame > 0 { return frame > n - 4 || mpeg_frame(b, frame) > 0; }
+  if n < 7 { return false; }
+  let c1: u8 = b[1];
+  let c2: u8 = b[2];
+  if c1 / 16 != 15 || c1 % 8 / 2 != 0 || c2 / 4 % 16 > 12 { return false; }
+  let adts: usize = usize(b[3] % 4) * 2048 + usize(b[4]) * 8 + usize(b[5] / 32);
+  if adts < 7 { return false; }
+  if adts > n - 2 { return true; }
+  let d1: u8 = b[adts + 1];
+  return b[adts] == 255 && d1 / 16 == 15 && d1 % 8 / 2 == 0;
+}
+
+// JS WhiteSpace / LineTerminator (trimStart, \s, trim) at byte i of raw bytes: the width of a complete UTF-8
+// encoding, else 0 (the [u8] form of bench/l3/ghwatch space_width).
+fn head_space(b: [u8], i: usize) -> usize
+  requires i < usize(len(b))
+  ensures result <= 3 && result <= usize(len(b)) - i
+{
+  let a: u8 = b[i];
+  if (9 <= a && a <= 13) || a == 32 { return 1; }
+  if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+  if usize(len(b)) - i >= 3 {
+    let middle: u8 = b[i + 1];
+    let c: u8 = b[i + 2];
+    if (a == 225 && middle == 154 && c == 128)
+      || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && middle == 129 && c == 159)
+      || (a == 227 && middle == 128 && c == 128)
+      || (a == 239 && middle == 187 && c == 191) { return 3; }
+  }
+  return 0;
+}
+fn fold(c: u8) -> u8 {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+// '%PDF-' in the first 1024 bytes.
+fn pdf_mark(b: [u8]) -> bool {
+  let mut end: usize = usize(len(b));
+  if end > 1024 { end = 1024; }
+  let mut i: usize = 0;
+  while end >= 5 && i <= end - 5
+    invariant i <= end && end <= usize(len(b))
+    decreases end - i
+  {
+    if b[i] == 37 && be32(b, i + 1) == 1346651693 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// SVG: after the leading BOM / JS whitespace the text starts with '<' and holds '<svg' (ASCII case-insensitive).
+// U+FFFD from an invalid sequence is neither whitespace nor '<', so the raw bytes decide the same.
+fn svg_text(b: [u8]) -> bool {
+  let n: usize = usize(len(b));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    let w: usize = head_space(b, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  if i >= n || b[i] != 60 { return false; }
+  while n >= 4 && i <= n - 4
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    let x: u8 = b[i + 1];
+    let y: u8 = b[i + 2];
+    let z: u8 = b[i + 3];
+    if b[i] == 60 && fold(x) == 115 && fold(y) == 118 && fold(z) == 103 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ISO-BMFF: the major brand (8..12) and the compatible brands from 16 inside the box and the read range.
+fn box_media(b: [u8], head: i64) -> Media
+  requires usize(len(b)) >= 16 && head >= 0
+{
+  if head < 16 { return Media::Nothing; }
+  let n: usize = usize(len(b));
+  let mut end: usize = n;
+  if head < i64(n) { end = usize(head); }
+  let major: i64 = be32(b, 8);
+  if image_brand(major) { return Media::Image; }
+  let mut at: usize = 16;
+  while at <= end && end - at >= 4
+    invariant at >= 16 && end <= n && n == usize(len(b))
+    decreases end - at
+  {
+    if image_brand(be32(b, at)) { return Media::Image; }
+    at = at + 4;
+  }
+  if audio_brand(major) { return Media::Audio; }
+  return Media::Video;
+}
+
+fn sniff(b: [u8], total: u64) -> Media {
+  match image_type(b) { Some(_) => { return Media::Image; }, None => {} }
+  if audio_header(b) { return Media::Audio; }
+  let n: usize = usize(len(b));
+  // BMP: 'BM' and an info header size of 12..124.
+  if n >= 18 && b[0] == 66 && b[1] == 77 && le32(b, 14) >= 12 && le32(b, 14) <= 124 { return Media::Image; }
+  if n >= 4 {
+    let head: i64 = be32(b, 0);
+    // TIFF (II*\0, MM\0*), ICO (00 00 01 00)
+    if head == 1229531648 || head == 1296891946 || head == 256 { return Media::Image; }
+    if n >= 16 && be32(b, 4) == 1718909296 { return box_media(b, head); }
+    // Old QuickTime: the first atom size is 0 / 1 or between the atom header and the file size.
+    if n >= 8 && quicktime_atom(be32(b, 4)) && (head == 0 || head == 1 || (head >= 8 && u64(head) <= total)) {
+      return Media::Video;
+    }
+    if head == 440786851 { return Media::Video; }
+    if n >= 12 && head == 1380533830 && be32(b, 8) == 1096173856 { return Media::Video; }
+  }
+  if pdf_mark(b) { return Media::Pdf; }
+  if svg_text(b) { return Media::Image; }
+  return Media::Nothing;
+}
+
+// ---- thumbnailMedia (:458) + headerMedia (:463); `audio_name` is the host's fileKind(name) === 'audio'.
+pub fn header_media(b: [u8], total: u64, audio_name: bool) -> Media {
+  let media: Media = sniff(b, total);
+  if media == Media::Video && audio_name { return Media::Audio; }
+  return media;
+}
+
+// ---- safeName (:77) on the host's base name, and copyName (:59)
+fn forbidden(c: u8) -> bool
+  ensures result ==> c < 128
+{
+  return c < 32 || c == 127 || c == 60 || c == 62 || c == 58 || c == 34 || c == 47 || c == 92 || c == 124 || c == 63
+    || c == 42;
+}
+fn digit19(c: u8) -> bool { return c >= 49 && c <= 57; }
+// /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i on b[0..end].
+fn reserved(b: [u8], end: usize) -> bool
+  requires end <= usize(len(b))
+{
+  if end < 3 { return false; }
+  let c0: u8 = b[0];
+  let c1: u8 = b[1];
+  let c2: u8 = b[2];
+  let x: u8 = fold(c0);
+  let y: u8 = fold(c1);
+  let z: u8 = fold(c2);
+  let three: bool = (x == 99 && y == 111 && z == 110) || (x == 112 && y == 114 && z == 110)
+    || (x == 97 && y == 117 && z == 120) || (x == 110 && y == 117 && z == 108);
+  if three && (end == 3 || b[3] == 46) { return true; }
+  let four: bool = (x == 99 && y == 111 && z == 109) || (x == 108 && y == 112 && z == 116);
+  if !four || end < 4 { return false; }
+  let c3: u8 = b[3];
+  if !digit19(c3) { return false; }
+  return end == 4 || b[4] == 46;
+}
+fn trailing_end(b: [u8]) -> usize
+  ensures result <= usize(len(b))
+  ensures result == usize(len(b)) || b[result] == 46 || b[result] == 32
+{
+  let mut end: usize = usize(len(b));
+  while end > 0
+    invariant end <= usize(len(b)) && (end == usize(len(b)) || b[end] == 46 || b[end] == 32)
+    decreases end
+  {
+    let c: u8 = b[end - 1];
+    if c != 46 && c != 32 { break; }
+    end = end - 1;
+  }
+  return end;
+}
+
+pub fn safe_name(base: str) -> String ! alloc
+  requires len(base) <= 100000000
+{
+  let b: ref [u8] = str_bytes(base);
+  let end: usize = trailing_end(b);
+  if end == 0 { return string_from("attachment"); }
+  let mut prefix: usize = 0;
+  if reserved(b, end) { prefix = 1; }
+  // 180-byte cut at a code point boundary (forbidden bytes are ASCII, so the replacement keeps every length).
+  let mut cut: usize = end;
+  if prefix + cut > 180 {
+    cut = 180 - prefix;
+    while !is_char_boundary(base, i64(cut))
+      invariant cut <= 180 && cut < end
+      decreases cut
+    {
+      cut = cut - 1;
+    }
+  }
+  let mut out: String = string_with_capacity(i64(prefix + cut));
+  if prefix == 1 { out = string_push_char(move out, 95); }
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < cut
+    invariant start <= i && i <= cut && cut <= end && end <= usize(len(b)) && len(out) <= i64(prefix + start)
+      && is_char_boundary(base, i64(start)) && is_char_boundary(base, i64(cut))
+    decreases cut - i
+  {
+    let c: u8 = b[i];
+    if forbidden(c) {
+      out = string_push_str(move out, subview(base, i64(start), i64(i)));
+      out = string_push_char(move out, 95);
+      // A valid str has a boundary after an ASCII byte; the check states it for the prover (never taken).
+      if !is_char_boundary(base, i64(i + 1)) { return move out; }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(base, i64(start), i64(cut)));
+  return move out;
+}
+
+fn hex_digit(c: u8) -> bool {
+  let f: u8 = fold(c);
+  return (c >= 48 && c <= 57) || (f >= 97 && f <= 102);
+}
+fn hex_run(b: [u8], from: usize, to: usize) -> bool
+  requires from <= to && to <= usize(len(b))
+{
+  let mut i: usize = from;
+  while i < to
+    invariant from <= i && i <= to && to <= usize(len(b))
+    decreases to - i
+  {
+    let c: u8 = b[i];
+    if !hex_digit(c) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+// b[at..] starts with the lower-case ASCII `word`, letters compared ASCII case-insensitively.
+fn word_ci(b: [u8], at: usize, word: str) -> bool
+  requires at <= usize(len(b))
+{
+  let w: ref [u8] = str_bytes(word);
+  let m: usize = usize(len(w));
+  if usize(len(b)) - at < m { return false; }
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && at + m <= usize(len(b)) && m == usize(len(w))
+    decreases m - k
+  {
+    let c: u8 = b[at + k];
+    let d: u8 = w[k];
+    if fold(c) != d { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+// COPY_TEMPORARY: /^\.import-<uuid>\.pending$/i, 52 bytes.
+fn temporary(b: [u8]) -> bool {
+  if usize(len(b)) != 52 || b[0] != 46 || b[7] != 45 || b[16] != 45 || b[21] != 45 || b[26] != 45 || b[31] != 45
+    || b[44] != 46 { return false; }
+  return word_ci(b, 1, "import") && hex_run(b, 8, 16) && hex_run(b, 17, 21) && hex_run(b, 22, 26) && hex_run(b, 27, 31)
+    && hex_run(b, 32, 44) && word_ci(b, 45, "pending");
+}
+// name === safeName(name): nothing replaced, stripped, defaulted, prefixed or cut.
+pub fn copy_name(name: str) -> bool {
+  let b: ref [u8] = str_bytes(name);
+  let n: usize = usize(len(b));
+  if n == 0 || n > 180 || trailing_end(b) != n || reserved(b, n) { return false; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if forbidden(c) { return false; }
+    i = i + 1;
+  }
+  return !temporary(b);
+}
+
+// ---- memoryFileName (:259)
+pub fn memory_file_name(name: str) -> bool {
+  let b: ref [u8] = str_bytes(name);
+  let n: usize = usize(len(b));
+  if n < 3 || b[0] == 46 || b[n - 3] != 46 { return false; }
+  let m: u8 = b[n - 2];
+  let d: u8 = b[n - 1];
+  if fold(m) != 109 || fold(d) != 100 { return false; }
+  // UTF-16 length: one unit per char, two for a 4-byte char.
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && units <= 2 * i && n == usize(len(b))
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 32 || c == 47 || c == 92 { return false; }
+    if c < 128 || c >= 192 { units = units + 1; }
+    if c >= 240 { units = units + 1; }
+    i = i + 1;
+  }
+  return units <= 255;
+}
+
+// ---- memoryHead (:263). space_width / space_before: bench/l3/ghwatch (unchanged).
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+fn space_before(text: str, lo: usize, hi: usize) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3) == 3 { return 3; }
+    return 0;
+}
+// \r, U+2028, U+2029: the line terminators `.` does not match inside a split line.
+fn line_end_width(b: [u8], i: usize) -> usize
+  requires i < usize(len(b))
+  ensures result <= usize(len(b)) - i
+{
+  if b[i] == 13 { return 1; }
+  if usize(len(b)) - i >= 3 && b[i] == 226 && b[i + 1] == 128 && (b[i + 2] == 168 || b[i + 2] == 169) { return 3; }
+  return 0;
+}
+// `\s*(.+)$` after the key: matches when everything before the last line terminator is whitespace and something
+// follows it; the value is then the trimmed rest, quotes stripped, cut to 200 UTF-16 units.
+fn clean(text: str, lo: usize, hi: usize) -> Option<String> ! alloc
+  requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi)) && len(text) <= 100000000
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut after: usize = lo;
+  let mut seen: bool = false;
+  let mut i: usize = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && after <= i && hi <= usize(len(b))
+    decreases hi - i
+  {
+    let t: usize = line_end_width(b, i);
+    if t > 0 {
+      if seen { return None; }
+      if t > hi - i { return None; }
+      i = i + t;
+      after = i;
+    } else {
+      let w: usize = space_width(text, i);
+      if w == 0 { seen = true; i = i + 1; } else {
+        if w > hi - i { return None; }
+        i = i + w;
+      }
+    }
+  }
+  if after >= hi { return None; }
+  // A key ends with an ASCII ':', so `lo` is a boundary of a valid str (never taken).
+  if !is_char_boundary(text, i64(lo)) { return None; }
+  let mut from: usize = lo;
+  while from < hi
+    invariant lo <= from && from <= hi && is_char_boundary(text, i64(from))
+    decreases hi - from
+  {
+    let w: usize = space_width(text, from);
+    if w == 0 || w > hi - from { break; }
+    from = from + w;
+  }
+  let mut to: usize = hi;
+  while to > from
+    invariant from <= to && to <= hi && is_char_boundary(text, i64(to))
+    decreases to - from
+  {
+    let w: usize = space_before(text, from, to);
+    if w == 0 { break; }
+    to = to - w;
+  }
+  if to - from >= 2 && (b[from] == 34 || b[from] == 39) && b[to - 1] == b[from] && is_char_boundary(text, i64(from + 1)) {
+    from = from + 1;
+    to = to - 1;
+  }
+  // slice(0, 200) in UTF-16 units; a cut inside a surrogate pair drops the pair (KD-2).
+  let mut units: usize = 0;
+  let mut end: usize = to;
+  let mut j: usize = from;
+  while j < to
+    invariant from <= j && j <= to && units <= 200 && end == to
+    decreases to - j
+  {
+    let c: u8 = b[j];
+    if c < 128 || c >= 192 {
+      let mut u: usize = 1;
+      if c >= 240 { u = 2; }
+      if units + u > 200 { end = j; break; }
+      units = units + u;
+    }
+    j = j + 1;
+  }
+  if end == from { return None; }
+  return Some(string_from(subview(text, i64(from), i64(end))));
+}
+fn dashes(b: [u8], i: usize) -> bool
+  requires i <= usize(len(b))
+{
+  return usize(len(b)) - i >= 3 && b[i] == 45 && b[i + 1] == 45 && b[i + 2] == 45;
+}
+fn starts_key(b: [u8], i: usize, hi: usize, key: str) -> bool
+  requires i <= hi && hi <= usize(len(b))
+  ensures result ==> i64(hi) - i64(i) >= len(key)
+{
+  let k_bytes: ref [u8] = str_bytes(key);
+  let m: usize = usize(len(k_bytes));
+  if hi - i < m { return false; }
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && i + m <= hi && hi <= usize(len(b)) && m == usize(len(k_bytes))
+    decreases m - k
+  {
+    let c: u8 = b[i + k];
+    let d: u8 = k_bytes[k];
+    if c != d { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+pub fn memory_head(text: str) -> Head ! alloc
+  requires len(text) <= 100000000
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(b));
+  let mut kind: Option<String> = None;
+  let mut description: Option<String> = None;
+  let mut has_kind: bool = false;
+  let mut has_description: bool = false;
+  let mut at: usize = 0;
+  if n >= 3 && b[0] == 239 && b[1] == 187 && b[2] == 191 { at = 3; }
+  // ^---\r?\n
+  if !dashes(b, at) { return Head { kind: move kind, description: move description }; }
+  at = at + 3;
+  if at < n && b[at] == 13 { at = at + 1; }
+  if at >= n || b[at] != 10 { return Head { kind: move kind, description: move description }; }
+  at = at + 1;
+  // ([\s\S]*?)\r?\n---: the first "\r\n---" or "\n---" from `at`.
+  let lo: usize = at;
+  let mut end: usize = n;
+  let mut k: usize = lo;
+  while k < n
+    invariant lo <= k && k <= n && n == usize(len(b)) && end == n
+    decreases n - k
+  {
+    if b[k] == 13 && n - k >= 2 && b[k + 1] == 10 && dashes(b, k + 2) { end = k; break; }
+    if b[k] == 10 && dashes(b, k + 1) { end = k; break; }
+    k = k + 1;
+  }
+  if end >= n { return Head { kind: move kind, description: move description }; }
+  // split(/\r?\n/), then ^\s*type:\s*(.+)$ and ^description:\s*(.+)$; the first nonempty value wins.
+  let mut start: usize = lo;
+  let mut i: usize = lo;
+  while i <= end
+    invariant lo <= start && start <= i && i <= end + 1 && end < n && n == usize(len(b))
+    decreases end + 1 - i
+  {
+    if i == end || b[i] == 10 {
+      let mut stop: usize = i;
+      if i < end && i > start && b[i - 1] == 13 { stop = i - 1; }
+      let mut p: usize = start;
+      while p < stop
+        invariant start <= p && p <= stop && stop <= i && i <= end && end < n
+        decreases stop - p
+      {
+        let w: usize = space_width(text, p);
+        if w == 0 || w > stop - p { break; }
+        p = p + w;
+      }
+      // `stop` sits on '\r' / '\n' or the group end before one, so it is a boundary (the check never fails).
+      let edge: bool = is_char_boundary(text, i64(stop));
+      if !has_kind && edge && starts_key(b, p, stop, "type:") {
+        let v: Option<String> = clean(text, p + 5, stop);
+        match v { Some(s) => { kind = Some(move s); has_kind = true; }, None => {} }
+      }
+      if !has_description && edge && starts_key(b, start, stop, "description:") {
+        let v: Option<String> = clean(text, start + 12, stop);
+        match v { Some(s) => { description = Some(move s); has_description = true; }, None => {} }
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return Head { kind: move kind, description: move description };
+}
+
+// ---- completeUtf8End (:207)
+pub fn complete_utf8_end(b: [u8], to: usize) -> usize
+  requires to <= usize(len(b))
+  ensures result <= to
+{
+  let mut lo: usize = 0;
+  if to >= 3 { lo = to - 3; }
+  let mut i: usize = to;
+  while i > lo
+    invariant lo <= i && i <= to && to <= usize(len(b))
+    decreases i - lo
+  {
+    i = i - 1;
+    let c: u8 = b[i];
+    if c < 128 { return to; }
+    if c >= 192 {
+      let mut w: usize = 2;
+      if c >= 240 { w = 4; } else if c >= 224 { w = 3; }
+      if i + w > to { return i; }
+      return to;
+    }
+  }
+  return to;
+}
+
+// ---- readRuleChunkAt (:232-256) arithmetic. None from chunk_window is 'too-large'.
+pub fn chunk_window(offset: Option<i64>, max_bytes: Option<i64>, size: u64) -> Option<Window> {
+  if size > text_limit() { return None; }
+  let mut start: u64 = 0;
+  match offset {
+    Some(o) => { if o > 0 { if u64(o) < size { start = u64(o); } else { start = size; } } },
+    None => {},
+  }
+  let mut want: u64 = 1;
+  match max_bytes {
+    Some(m) => { if m > 1 { if u64(m) < text_limit() { want = u64(m); } else { want = text_limit(); } } },
+    None => {},
+  }
+  let mut length: u64 = size - start;
+  if want < length { length = want; }
+  return Some(Window { start: start, length: usize(length) });
+}
+
+fn all_valid(b: [u8]) -> bool { return utf8_valid(b); }
+
+// `bytes` is the read window at `start`; None is 'not-text'. Some(cut): the text is bytes[from..to].
+pub fn chunk_plan(bytes: [u8], start: u64, size: u64) -> Option<Cut>
+  requires start <= 2097152 && size <= 2097152 && usize(len(bytes)) <= 2097152
+{
+  let length: usize = usize(len(bytes));
+  let mut from: usize = 0;
+  if start > 0 {
+    while from < length && from < 3
+      invariant from <= length && from <= 3 && length == usize(len(bytes))
+      decreases 3 - from
+    {
+      let c: u8 = bytes[from];
+      if c < 128 || c >= 192 { break; }
+      from = from + 1;
+    }
+  }
+  let mut to: usize = length;
+  if start + u64(length) < size { to = complete_utf8_end(bytes, length); }
+  if start == 0 && to >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 { from = 3; }
+  let next: u64 = start + u64(to);
+  let more: bool = next < size;
+  if to <= from && more { return None; }
+  // Unreachable: a cut at the file end keeps every byte, and the BOM needs three.
+  if to < from { return None; }
+  if !all_valid(subview(bytes, i64(from), i64(to))) { return None; }
+  return Some(Cut { from: from, to: to, next: next, more: more });
+}
