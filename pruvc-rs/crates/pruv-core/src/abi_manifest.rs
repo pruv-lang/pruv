@@ -96,7 +96,12 @@ pub fn abi_manifest(prog: &Program, ir: &str) -> String {
         let name = crate::llvmgen::mangle(&f.name);
         let twin = format!("{name}__typed");
         let raw = defs.iter().find(|(n, _)| *n == name);
-        let typed = defs.iter().find(|(n, _)| *n == twin);
+        // GAPFIX-23: a host-view entry's binding twin is `__hostview` (one more `ptr`: the call's view keep)
+        let hv = format!("{name}__hostview");
+        let (typed, typed_suffix) = match defs.iter().find(|(n, _)| *n == twin) {
+            Some(d) => (Some(d), "__typed"),
+            None => (defs.iter().find(|(n, _)| *n == hv), "__hostview"),
+        };
         if raw.is_none() && typed.is_none() { continue; }
         let sym = |d: Option<&(&str, String)>, suffix: &str| match d {
             Some(_) => Json::Str(format!("{pre}pruv_abi_{name}{suffix}")),
@@ -113,7 +118,7 @@ pub fn abi_manifest(prog: &Program, ir: &str) -> String {
             ("name".into(), Json::str(&f.name)),
             ("symbol".into(), sym(raw, "")),
             ("prototype".into(), proto(raw)),
-            ("typed_symbol".into(), sym(typed, "__typed")),
+            ("typed_symbol".into(), sym(typed, typed_suffix)),
             ("typed_prototype".into(), proto(typed)),
             // the raw symbol checks its arguments (any C caller); the `__typed` twin skips the checks the generated
             // Rust bindings guarantee, so only those bindings call it

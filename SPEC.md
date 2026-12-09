@@ -2823,6 +2823,21 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   length checks see the host's real values, unchanged.
   Tests: [record vector entry touch](tests/runtime/g21_rt_vec_record_entry_touch.pruv) (both back ends, read-only and
   `inout`, the host changes the vector between calls), unit test `elem_touch::gapfix21_tests::option_binder_projection`.
+  GAPFIX-23 (2026-12-10), host view of read record vectors (LLVM output with `--rust-bindings`, verified only). A read
+  parameter `q: Vec<S>` (S a host record, not `take`, `inout` or by-reference, entry not mixed) is a host view when
+  every contract mentions it only as `len(q)` and the body uses it only as `len(q)`, `vec_get(q, i)` or passed whole
+  to a read `Vec<S>` parameter of a Pruv function that is itself a host view (closure). For a host view, what is
+  borrowed: the host's `&Vec<S>` buffer itself for the call (data pointer and the real length; no mirror array is
+  built). What is checked, where: the binding checks the length against 2^40 before the call, as for any vector; the
+  index of each `vec_get` is checked (or proved) in the LLVM body against that real length, as before, so proof facts
+  still remove the check. Each element read calls a Rust shim emitted next to the binding, which writes a borrowed
+  mirror view of element `i` (only the paths R-6f-9b marks as read, as GAPFIX-21) into a stack slot of the reading
+  function; strings and vectors inside stay pointer/length views of the host buffers. Nested record vectors that the
+  view builds are kept by the call and freed when it returns. The raw C entry `pruv_abi_*` keeps the mirror ABI and
+  checks every descriptor as before; `inout`, `take`, `--no-verify` and parameters used any other way keep the
+  GAPFIX-21 mirror conversion. Under cross-language LTO the shims inline; without LTO they are real calls (same
+  results, slower). Test: [host view](tests/runtime/g23_rt_vec_record_hostview.pruv) (both back ends, `--no-verify`
+  too, the host changes the vector between calls).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view

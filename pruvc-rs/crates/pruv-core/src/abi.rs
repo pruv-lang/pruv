@@ -1010,7 +1010,8 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
                 inouts.push((ptr.clone(), "24".into(), 1));
             }
             roots.push((p.ty.as_str(), ptr));
-            typed_roots.push(crate::llvmgen::host_vec_enum(tt, &p.ty).is_some());
+            // GAPFIX-23: a host-view parameter's data is the hand buffer: `__typed` (renamed `__hostview`) never walks it
+            typed_roots.push(crate::llvmgen::host_vec_enum(tt, &p.ty).is_some() || m.host_views.contains(&(f.name.clone(), p.name.clone())));
         } else if p.mode_pos.is_some() && is_array_name(&p.ty) {
             let size = match p.ty.as_str() { "array" => 8, "array_u16" => 2, _ => 1 };
             if mixed {
@@ -1676,6 +1677,12 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
                             scan.extend([format!("br label %latch.{q}"), format!("latch.{q}:")]);
                         }
                         scan.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
+                        if m.host_views.contains(&(f.name.clone(), p.name.clone())) {
+                            // GAPFIX-23 audit: a host view's data is the hand buffer in host layout; the per-element
+                            // mirror field walk stays in the raw entry only (`__typed`, renamed `__hostview`, drops it)
+                            scan.insert(0, TYPED_BEGIN.into());
+                            scan.push(TYPED_END.into());
+                        }
                         if descriptors_only { nested_descriptors.extend(scan); }
                         else if overlap_only {
                             nested_overlap.push(OVL_BEGIN.into());

@@ -798,6 +798,19 @@ start:
   ret i64 %t2
 }
 
+define internal i64 @records__hv__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st, ptr noundef nocapture readonly %p.v, ptr %hv.k) alwaysinline {
+entry:
+  br label %start
+start:
+  %t1 = load { ptr, i64, i64 }, ptr %p.v
+  %t2 = extractvalue { ptr, i64, i64 } %t1, 1
+  ret i64 %t2
+}
+
+define weak void @pruv_hl_7records_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
+  call void @llvm.trap()
+  unreachable
+}
 define i64 @pruv_abi_records(ptr %a.st, ptr %a.v) {
 entry:
   %null.st = icmp eq ptr %a.st, null
@@ -910,7 +923,7 @@ ovl.ok:
   ret i64 %r
 }
 
-define i64 @pruv_abi_records__typed(ptr %a.st, ptr %a.v) alwaysinline {
+define i64 @pruv_abi_records__hostview(ptr %a.st, ptr %a.v, ptr %hv.k) alwaysinline {
 entry:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
@@ -936,28 +949,11 @@ null.st.ok:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  %d.v = load ptr, ptr %a.v
-  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
-  %n.v = load i64, ptr %np.v
-  br label %scan.start.v
-  scan.start.v:
-  br label %scan.v
-  scan.v:
-  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
-  %end.v = icmp eq i64 %i.v, %n.v
-  br i1 %end.v, label %done.v, label %item.v
-  item.v:
-  %field.v.0 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 0
-  %field.v.0.v = load { ptr, i64, i64 }, ptr %field.v.0
-  %field.v.0.d = extractvalue { ptr, i64, i64 } %field.v.0.v, 0
-  %field.v.0.n = extractvalue { ptr, i64, i64 } %field.v.0.v, 1
-  %next.v = add i64 %i.v, 1
-  br label %scan.v
-  done.v:
-  %r = call i64 @records__pruv_body(ptr %a.st, ptr %a.v)
+  %r = call i64 @records__hv__pruv_body(ptr %a.st, ptr %a.v, ptr %hv.k)
   ret i64 %r
 }
 
+declare void @llvm.trap() cold noreturn nounwind
 define internal void @pruv_drop__State(ptr %v) {
 entry:
   br label %start
