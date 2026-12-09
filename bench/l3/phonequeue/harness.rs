@@ -255,28 +255,12 @@ mod ad_hand {
     }
 }
 
-#[cfg(not(llvm))]
 mod ad_sol {
     use super::*;
     fn t(x: &str) -> String { x.to_string() }
     fn opt<A, B>(x: &Option<A>, f: impl Fn(&A) -> B) -> Option<B> { x.as_ref().map(f) }
     fn list<A, B>(x: &[A], f: impl Fn(&A) -> B) -> Vec<B> { x.iter().map(f).collect() }
     convert!(super::sol);
-}
-
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    use super::sol::pruv_elements::PruvOption;
-    fn t(x: &str) -> PruvText { PruvText::from(x) }
-    fn opt<A, B>(x: &Option<A>, f: impl Fn(&A) -> B) -> PruvOption<B> { match x { Some(v) => PruvOption::Some(f(v)), None => PruvOption::None } }
-    fn list<A, B: super::sol::pruv_owned::PruvElement>(x: &[A], f: impl Fn(&A) -> B) -> PruvOwned<B> {
-        let mut out = PruvOwned::with_capacity(x.len());
-        for v in x { out.push(f(v)); }
-        out
-    }
-    convert!(super::sol::pruv_elements);
 }
 
 // ---------------------------------------------------------------- perf cells (smoke)

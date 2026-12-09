@@ -3,43 +3,26 @@ mod hand;
 #[path = "@SOL@"]
 mod sol;
 
-#[cfg(pruv_llvm)]
-use sol::pruv_owned::PruvElement as SolElement;
-#[cfg(not(pruv_llvm))]
 trait SolElement {}
-#[cfg(not(pruv_llvm))]
 impl<T> SolElement for T {}
 use std::hint::black_box;
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
 
-#[cfg(pruv_llvm)]
-use sol::{pruv_elements as abi, pruv_owned::PruvOwned as PortVec};
-#[cfg(not(pruv_llvm))]
 use sol as abi;
-#[cfg(not(pruv_llvm))]
 type PortVec<T> = Vec<T>;
 
-#[cfg(pruv_llvm)]
-type PortText = sol::pruv_owned::PruvText;
-#[cfg(not(pruv_llvm))]
 type PortText = String;
-#[cfg(pruv_llvm)]
-type PortOpt<T> = abi::PruvOption<T>;
-#[cfg(not(pruv_llvm))]
 type PortOpt<T> = Option<T>;
 
-fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+fn port_vec<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut out = PortVec::with_capacity(values.len());
     for value in values { out.push(value); }
     out
 }
 
 fn port_text(text: &str) -> PortText {
-    #[cfg(pruv_llvm)]
-    return PortText::from(text);
-    #[cfg(not(pruv_llvm))]
-    return text.to_owned();
+    text.to_owned()
 }
 
 fn port_opt(text: &Option<String>) -> PortOpt<PortText> {
@@ -53,8 +36,6 @@ trait Text { fn bytes(&self) -> &[u8]; }
 impl Text for str { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 impl Text for &str { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 impl Text for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
-#[cfg(pruv_llvm)]
-impl Text for PortText { fn bytes(&self) -> &[u8] { self.as_slice() } }
 
 fn hex(text: &(impl Text + ?Sized)) -> String {
     use std::fmt::Write;
@@ -290,9 +271,9 @@ fn port_case(case: &Case) -> String {
     match case {
         Case::Tool(tool) => hex(&sol::memory_tool_name(tool)),
         Case::App(app) => hex(&sol::memory_app_name(app)),
-        Case::Origin(origin) => hex(&sol::origin_text(port_origin(origin))),
+        Case::Origin(origin) => hex(sol::origin_text(port_origin(origin)).as_str()),
         Case::Code(code) => code_name!(sol, sol::memory_code(code)).into(),
-        Case::Snippet(text, max) => hex(&sol::snippet(text, *max)),
+        Case::Snippet(text, max) => hex(sol::snippet(text, *max).as_str()),
         Case::Scopes(input) => {
             let input = port_vec(input.iter().map(|scope| abi::ScopeIn {
                 scope: port_scope(scope.scope), project_id: port_text(&scope.project_id), used: scope.used,

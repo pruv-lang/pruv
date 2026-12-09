@@ -6,16 +6,9 @@ mod api;
 #[path = "@SOL@"]
 mod api;
 
-#[cfg(pruv_llvm)]
-use api::pruv_elements::{
-    Blocked, CandidateView, DecisionKind, EndTime, MemRow,
-    PruvOption as FieldOption, SkipFacts, SkipReason, TimeValue, ViewFacts,
-};
-#[cfg(pruv_llvm)]
-use api::{pruv_owned::{PruvOwned, PruvText}, Scope};
-#[cfg(not(pruv_llvm))]
 use api::*;
-#[cfg(not(pruv_llvm))]
+#[cfg(pruv_llvm)]
+use api::pruv_owned::{PruvOwned, PruvText};
 type FieldOption<T> = Option<T>;
 
 use std::fmt::{Display, Write};
@@ -23,33 +16,12 @@ use std::hint::black_box;
 use std::io::{self, BufRead};
 use std::time::Instant;
 
-#[cfg(pruv_llvm)]
-fn field<T>(value: Option<T>) -> FieldOption<T> {
-    match value { Some(v) => FieldOption::Some(v), None => FieldOption::None }
-}
-#[cfg(not(pruv_llvm))]
 fn field<T>(value: Option<T>) -> FieldOption<T> { value }
 
-#[cfg(pruv_llvm)]
-fn optional<T>(value: FieldOption<T>) -> Option<T> {
-    match value { FieldOption::Some(v) => Some(v), FieldOption::None => None }
-}
-#[cfg(not(pruv_llvm))]
 fn optional<T>(value: FieldOption<T>) -> Option<T> { value }
 
-#[cfg(pruv_llvm)]
-fn native_text(value: String) -> PruvText { PruvOwned::from_str(&value) }
-#[cfg(not(pruv_llvm))]
 fn native_text(value: String) -> String { value }
 
-#[cfg(pruv_llvm)]
-fn native_vec<T: api::pruv_owned::PruvElement>(values: impl Iterator<Item = T>) -> PruvOwned<T> {
-    let values: Vec<T> = values.collect();
-    let mut out = PruvOwned::with_capacity(values.len().max(1));
-    for value in values { out.push(value); }
-    out
-}
-#[cfg(not(pruv_llvm))]
 fn native_vec<T>(values: impl Iterator<Item = T>) -> Vec<T> { values.collect() }
 
 fn string_field(token: &str) -> Option<String> {
@@ -112,15 +84,10 @@ fn view_out(view: CandidateView) -> String {
     ].join("\t")
 }
 
-#[cfg(pruv_llvm)]
-fn text_out(value: &PruvText) -> String {
-    str_out(std::str::from_utf8(value.as_slice()).unwrap())
-}
-#[cfg(not(pruv_llvm))]
 fn text_out(value: &str) -> String { str_out(value) }
 
 #[cfg(pruv_llvm)]
-fn text_result(value: PruvText) -> String { text_out(&value) }
+fn text_result(value: PruvText) -> String { text_out(value.as_str()) }
 #[cfg(not(pruv_llvm))]
 fn text_result(value: String) -> String { text_out(&value) }
 
@@ -211,8 +178,6 @@ fn prepare(line: &str) -> Call {
                 let facts = SkipFacts { sensitive, scope: record_scope(scope), project_exists, chars, used, item_limit, scope_limit };
                 #[cfg(hand_lane)]
                 let facts = &facts;
-                #[cfg(pruv_llvm)]
-                let facts = &facts;
                 api::auto_skip(black_box(facts))
             }, |value| option_out(value, |v| display(v as u8)))
         }
@@ -246,14 +211,7 @@ fn prepare(line: &str) -> Call {
     }
 }
 
-#[cfg(not(pruv_llvm))]
 fn record_scope(value: Scope) -> Scope { value }
-
-#[cfg(pruv_llvm)]
-fn record_scope(value: Scope) -> api::pruv_elements::Scope {
-    use api::pruv_elements::Scope as NativeScope;
-    match value { Scope::Global => NativeScope::Global, Scope::Project => NativeScope::Project, Scope::Session => NativeScope::Session }
-}
 
 fn main() {
     let mut args = std::env::args().skip(1);

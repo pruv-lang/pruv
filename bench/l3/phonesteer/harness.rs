@@ -263,7 +263,6 @@ mod ad_hand {
     }
 }
 
-#[cfg(not(llvm))]
 mod ad_sol {
     use super::*;
     type Txt = String;
@@ -274,26 +273,6 @@ mod ad_sol {
     fn list<A, B>(x: &[A], f: impl Fn(&A) -> B) -> Vec<B> { x.iter().map(f).collect() }
     fn ostr(x: Option<String>) -> Option<String> { x }
     convert!(super::sol);
-}
-
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    use super::sol::pruv_elements::PruvOption;
-    type Txt = PruvText;
-    // An entry's Option<record> parameter is a PruvRecordOption; the Option<String> result is a std Option.
-    type ROpt<T> = super::sol::pruv_elements::PruvRecordOption<T>;
-    fn ropt<A, B>(x: &Option<A>, f: impl Fn(&A) -> B) -> ROpt<B> { match x { Some(v) => ROpt::Some(f(v)), None => ROpt::None } }
-    fn t(x: &str) -> PruvText { PruvText::from(x) }
-    fn opt<A, B>(x: &Option<A>, f: impl Fn(&A) -> B) -> PruvOption<B> { match x { Some(v) => PruvOption::Some(f(v)), None => PruvOption::None } }
-    fn list<A, B: super::sol::pruv_owned::PruvElement>(x: &[A], f: impl Fn(&A) -> B) -> PruvOwned<B> {
-        let mut out = PruvOwned::with_capacity(x.len());
-        for v in x { out.push(f(v)); }
-        out
-    }
-    fn ostr(x: Option<String>) -> Option<String> { x }
-    convert!(super::sol::pruv_elements);
 }
 
 // ---------------------------------------------------------------- perf cells (smoke)

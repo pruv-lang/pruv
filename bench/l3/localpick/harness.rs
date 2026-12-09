@@ -46,9 +46,6 @@ fn list(values: Vec<String>) -> String {
     values.iter().map(|s| hex(s)).collect::<Vec<_>>().join(",")
 }
 
-#[cfg(pruv_llvm)]
-use sol::pruv_elements as abi;
-#[cfg(not(pruv_llvm))]
 use sol as abi;
 
 fn optional_text(fields: &mut Fields<'_>) -> Option<String> {
@@ -108,19 +105,9 @@ type Account = (usize, u32);
 type Row = (usize, String, usize);
 type Item = (String, String);
 
-#[cfg(not(pruv_llvm))]
 type SolVec<T> = Vec<T>;
-#[cfg(pruv_llvm)]
-type SolVec<T> = sol::pruv_owned::PruvOwned<T>;
 
-#[cfg(pruv_llvm)]
-use sol::pruv_owned::PruvElement as SolElement;
-#[cfg(not(pruv_llvm))]
-trait SolElement {}
-#[cfg(not(pruv_llvm))]
-impl<T> SolElement for T {}
-
-fn sol_vec<T: SolElement>(items: impl ExactSizeIterator<Item = T>) -> SolVec<T> {
+fn sol_vec<T>(items: impl ExactSizeIterator<Item = T>) -> SolVec<T> {
     let mut out = SolVec::with_capacity(items.len());
     for item in items {
         out.push(item);
@@ -128,12 +115,6 @@ fn sol_vec<T: SolElement>(items: impl ExactSizeIterator<Item = T>) -> SolVec<T> 
     out
 }
 
-#[cfg(pruv_llvm)]
-fn sol_text(s: &str) -> sol::pruv_owned::PruvText {
-    sol::pruv_owned::PruvOwned::from_str(&s)
-}
-
-#[cfg(not(pruv_llvm))]
 fn sol_text(s: &str) -> String {
     s.to_owned()
 }
@@ -213,7 +194,6 @@ fn check(line: &str) -> (String, String) {
                 .map(|_| (number(&mut fields), number(&mut fields))).collect();
             let hand = hand::local_rows(&accounts!(hand, input).collect());
             let pruv = sol::local_rows(&sol_vec(accounts!(abi, input)));
-            // Match by reference because the LLVM ABI enum is not Copy.
             let pruv = pruv.as_slice().iter().map(|r| {
                 use abi::Engine::*;
                 let engine = match &r.engine {

@@ -2,12 +2,6 @@
 mod sol;
 
 use sol::{PlanCounts, PlanState};
-#[cfg(lane_llvm)]
-use sol::{
-    pruv_elements::{Drafts, Form, FormMode, PartKind, PasswordForm, PruvOption, SessionRow, StatusPart, Step, StepStatus},
-    pruv_owned::{PruvOwned, PruvText},
-};
-#[cfg(not(lane_llvm))]
 use sol::{Drafts, Form, FormMode, PartKind, PasswordForm, SessionRow, StatusPart, Step, StepStatus};
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -17,34 +11,20 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-#[cfg(lane_llvm)]
-type Rows<T> = PruvOwned<T>;
-#[cfg(not(lane_llvm))]
 type Rows<T> = Vec<T>;
 
 #[cfg(lane_llvm)]
-type Text = PruvText;
+type Text = sol::pruv_owned::PruvText;
 #[cfg(not(lane_llvm))]
 type Text = String;
 
-#[cfg(lane_llvm)]
-fn text_arg(s: String) -> Text { PruvOwned::from_str(&s) }
-#[cfg(not(lane_llvm))]
-fn text_arg(s: String) -> Text { s }
+fn text_arg(s: String) -> String { s }
 
 #[cfg(lane_llvm)]
 fn text_bytes(s: &Text) -> &[u8] { s.as_slice() }
 #[cfg(not(lane_llvm))]
 fn text_bytes(s: &Text) -> &[u8] { s.as_bytes() }
 
-#[cfg(lane_llvm)]
-fn option_arg<T>(o: Option<T>) -> PruvOption<T> {
-    match o {
-        Some(x) => PruvOption::Some(x),
-        None => PruvOption::None,
-    }
-}
-#[cfg(not(lane_llvm))]
 fn option_arg<T>(o: Option<T>) -> Option<T> { o }
 
 fn hex(bytes: &[u8]) -> String {
@@ -156,12 +136,6 @@ fn part(part: &StatusPart) -> (&'static str, Option<i64>) {
         PartKind::MissingBlobs => "missingBlobs",
         PartKind::Running => "running",
     };
-    #[cfg(lane_llvm)]
-    let n = match &part.n {
-        PruvOption::None => None,
-        PruvOption::Some(n) => Some(*n),
-    };
-    #[cfg(not(lane_llvm))]
     let n = part.n;
     (kind, n)
 }

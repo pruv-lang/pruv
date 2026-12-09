@@ -70,31 +70,9 @@ mod native {
     pub fn text_of(s: &String) -> String { s.clone() }
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
-    pub fn output(s: String) -> String { s }
     pub fn index(s: &Option<usize>) -> Option<usize> { *s }
-    pub fn index_out(s: Option<usize>) -> Option<usize> { s }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn text_of(s: &PruvText) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-    pub fn output(s: PruvText) -> String { s.into_string() }
-    pub fn index(s: &PruvOption<usize>) -> &PruvOption<usize> { s }
-    pub fn index_out(s: PruvOption<usize>) -> Option<usize> {
-        match s { PruvOption::None => None, PruvOption::Some(v) => Some(v) }
-    }
-}
-#[cfg(not(llvm))]
-use native as abi;
+
 
 macro_rules! run {
     ($n:expr, $call:expr, |$v:ident $(: $ty:ty)?| $format:expr) => {{
@@ -122,7 +100,7 @@ macro_rules! lane {
             match word(&mut p) {
                 "first_line" => {
                     let (text, max) = (s(&mut p), num(&mut p));
-                    run!(n, $api::first_line(black_box(&text), black_box(max)), |v| hex(&$conv::output(v)))
+                    run!(n, $api::first_line(black_box(&text), black_box(max)), |v| hex(v.as_str()))
                 }
                 "step" => {
                     let ko = flag(&mut p);
@@ -141,7 +119,7 @@ macro_rules! lane {
                         number, title: $conv::text(title), target: $conv::option(target.map($conv::text)), status, irreversible,
                         problem: $conv::option(problem.map($conv::text)), result: $conv::option(result.map($conv::text)),
                     };
-                    run!(n, $api::plan_step_line(black_box(&step), black_box(ko)), |v| hex(&$conv::output(v)))
+                    run!(n, $api::plan_step_line(black_box(&step), black_box(ko)), |v| hex(v.as_str()))
                 }
                 "keeps" => {
                     let (action, raw) = (s(&mut p), s(&mut p));
@@ -164,7 +142,7 @@ macro_rules! lane {
                 "command" => {
                     let ko = flag(&mut p);
                     let lines = rows(&mut p, s);
-                    run!(n, $api::phone_command_text(black_box(&lines), black_box(ko)), |v| hex(&$conv::output(v)))
+                    run!(n, $api::phone_command_text(black_box(&lines), black_box(ko)), |v| hex(v.as_str()))
                 }
                 "status" => {
                     let status = s(&mut p);
@@ -244,7 +222,7 @@ macro_rules! lane {
                 }
                 "scrub" => {
                     let text = s(&mut p);
-                    run!(n, $api::scrub(black_box(&text)), |v| hex(&$conv::output(v)))
+                    run!(n, $api::scrub(black_box(&text)), |v| hex(v.as_str()))
                 }
                 other => panic!("unknown cell {other}"),
             }
@@ -252,10 +230,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native);
-#[cfg(not(llvm))]
-lane!(sol_case, sol, crate::sol, abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi);
+lane!(sol_case, sol, crate::sol, native);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

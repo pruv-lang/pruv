@@ -9,48 +9,17 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-#[cfg(lane_llvm)]
-use sol::{
-    pruv_elements::{Auth, ItemFacts, Kind, MTab, PruvOption, Sess, Srv},
-    pruv_owned::{PruvOwned, PruvText},
-};
-#[cfg(not(lane_llvm))]
 use sol::{Auth, ItemFacts, Kind, MTab, Sess, Srv};
 use sol::Hidden;
 
-#[cfg(lane_llvm)]
-type Rows<T> = PruvOwned<T>;
-#[cfg(not(lane_llvm))]
 type Rows<T> = Vec<T>;
 
-#[cfg(lane_llvm)]
-fn text_arg(s: String) -> PruvText { PruvOwned::from_str(&s) }
-#[cfg(not(lane_llvm))]
 fn text_arg(s: String) -> String { s }
 
-#[cfg(lane_llvm)]
-fn option_arg<T>(o: Option<T>) -> PruvOption<T> {
-    match o {
-        Some(x) => PruvOption::Some(x),
-        None => PruvOption::None,
-    }
-}
-#[cfg(not(lane_llvm))]
 fn option_arg<T>(o: Option<T>) -> Option<T> { o }
 
-trait TextBytes {
-    fn text_bytes(&self) -> &[u8];
-}
-impl TextBytes for String {
-    fn text_bytes(&self) -> &[u8] { self.as_bytes() }
-}
-#[cfg(lane_llvm)]
-impl TextBytes for PruvText {
-    fn text_bytes(&self) -> &[u8] { self.as_slice() }
-}
-
-fn hex(text: &impl TextBytes) -> String {
-    let bytes = text.text_bytes();
+fn hex(text: &str) -> String {
+    let bytes = text.as_bytes();
     if bytes.is_empty() { return "-".to_owned(); }
     let mut out = String::with_capacity(2 * bytes.len());
     for byte in bytes {
@@ -128,9 +97,6 @@ macro_rules! kind_name {
     };
 }
 kind_name!(pick_kind_name, self::Kind);
-#[cfg(lane_llvm)]
-kind_name!(item_kind_name, sol::Kind);
-#[cfg(not(lane_llvm))]
 use pick_kind_name as item_kind_name;
 
 fn bit(value: bool) -> u8 { u8::from(value) }
@@ -203,8 +169,6 @@ fn case(line: &str) -> String {
                 has_more: more.is_some(), more: more.unwrap_or(Kind::File),
                 chat: t.flag(), tab: t.flag(), mcp: t.flag(),
             };
-            #[cfg(lane_llvm)]
-            let item = &item;
             out.push_str(item_kind_name(&sol::item_kind(item)));
         }
         "P" => {
@@ -300,7 +264,7 @@ fn smoke(rounds: usize) {
                 });
             }
             let result = black_box(sol::chat_items(black_box(rows), true, "0", true, None, "Untitled"));
-            result.as_slice().iter().map(|row| row.id.text_bytes().len()).sum::<usize>()
+            result.as_slice().iter().map(|row| row.id.len()).sum::<usize>()
         }).sum());
     }
 
@@ -314,7 +278,7 @@ fn smoke(rounds: usize) {
             });
         }
         let result = black_box(sol::tab_items(black_box(rows), true, n % 3 != 1, None));
-        result.as_slice().iter().map(|row| row.id.text_bytes().len()).sum::<usize>()
+        result.as_slice().iter().map(|row| row.id.len()).sum::<usize>()
     }).sum());
 
     cell("mcp_items S", rounds, || [0, 1, 8, 32, 64].into_iter().map(|n| {
@@ -326,7 +290,7 @@ fn smoke(rounds: usize) {
             });
         }
         let result = black_box(sol::mcp_items(black_box(rows), n % 3 != 1));
-        result.as_slice().iter().map(|row| row.id.text_bytes().len() + usize::from(row.login)).sum::<usize>()
+        result.as_slice().iter().map(|row| row.id.len() + usize::from(row.login)).sum::<usize>()
     }).sum());
 }
 

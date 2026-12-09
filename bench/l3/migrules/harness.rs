@@ -7,24 +7,11 @@ use std::hint::black_box;
 use std::io::{self, Read};
 use std::time::Instant;
 
-#[cfg(pruv_llvm)]
-use sol::pruv_elements as abi;
-#[cfg(not(pruv_llvm))]
 use sol as abi;
 
-#[cfg(pruv_llvm)]
-type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
-#[cfg(not(pruv_llvm))]
 type PortVec<T> = Vec<T>;
 
-#[cfg(pruv_llvm)]
-use sol::pruv_owned::PruvElement as SolElement;
-#[cfg(not(pruv_llvm))]
-trait SolElement {}
-#[cfg(not(pruv_llvm))]
-impl<T> SolElement for T {}
-
-fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+fn port_vec<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut out = PortVec::with_capacity(values.len());
     for value in values {
         out.push(value);
@@ -32,11 +19,6 @@ fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<
     out
 }
 
-#[cfg(pruv_llvm)]
-fn port_input(text: &str) -> sol::pruv_owned::PruvText {
-    PortVec::from_str(text)
-}
-#[cfg(not(pruv_llvm))]
 fn port_input(text: &str) -> String {
     text.to_owned()
 }
@@ -69,8 +51,6 @@ fn text(fields: &mut Fields<'_>) -> String { unhex(next(fields)) }
 
 trait TextBytes { fn bytes(&self) -> &[u8]; }
 impl TextBytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
-#[cfg(pruv_llvm)]
-impl TextBytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }
 
 fn list(values: &[impl TextBytes]) -> String {
     values.iter().map(|value| hex(value.bytes())).collect::<Vec<_>>().join(",")
@@ -327,7 +307,7 @@ fn row(line: &str, mode: &Mode) -> (String, u128) {
             let display = text(&mut f);
             let port_tool = convert!(sol, RuleTool, tool, Cursor, Windsurf, Devin, Gemini, Copilot, Aider, Cline, Roo, Unset);
             lanes!(hand::title_of(tool, &display), sol::title_of(port_tool, &display),
-                   |h, p| pair(hex(h.bytes()), hex(p.bytes())))
+                   |h, p| pair(hex(h.bytes()), hex(p.as_str().as_bytes())))
         }
         "name_of" => {
             let key = text(&mut f);
@@ -335,7 +315,7 @@ fn row(line: &str, mode: &Mode) -> (String, u128) {
             let port_rows = port_cands(&rows);
             lanes!(hand::name_of(black_box(&rows), black_box(&key)),
                    sol::name_of(black_box(&port_rows), black_box(&key)),
-                   |h, p| pair(hex(h.bytes()), hex(p.bytes())))
+                   |h, p| pair(hex(h.bytes()), hex(p.as_str().as_bytes())))
         }
         "toggle" | "choice" => {
             let rows = cands(&mut f);
