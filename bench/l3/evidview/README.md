@@ -20,7 +20,7 @@ The host passes what Lair computes outside the cuts: the typed records, a `fooI1
 | `has_web` + `web: Web` entry params; `has_omitted_i18n` / `has_notes_i18n` flags beside `Vec<Slot>` | `Option<Web>` holds Vecs (GAPFIX11-D1). |
 | `Slot { kind, text }` record instead of a `Vec` of a payload enum | A `Vec` of a payload enum as a record field is refused (LMAPPLAN117-G2); a record with `Vec<String>` beside siblings is refused in some positions (LMAPPLAN117-G1). |
 | `SearchStatus::Fine` instead of `Ok` | `Ok` / `Err` are reserved names. |
-| Element functions (`push_source`, `push_slot`, `slot_code`, ...) take the element by value | `vec_get` cannot copy a record with owned fields, and the rust back end rejects binding a payload out of `vec_get(...).field`. |
+| Element functions (`push_source`, `push_slot`, `slot_code`, ...) take the element as a read parameter | Same as hand (`slot_code(s: &Slot)`): a read parameter is a borrow, so `slot_code(vec_get::<Slot>(slots, i))` copies nothing. Binding a payload straight out of `vec_get(...).field` also compiles since GAPFIX-20 (LMAPWM-G1b). |
 | Writes stop at 2^39 bytes | Guards that prove the push bounds. The judged range never reaches them. Same in hand. |
 
 ## Known differences
