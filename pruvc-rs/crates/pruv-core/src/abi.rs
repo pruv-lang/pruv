@@ -6,6 +6,12 @@ use crate::llvmgen::{wide_option, g_arg, g_error, is_agg, is_gopt, is_new_app, l
 use crate::typeinfo::{is_array_name, is_user_type, TypeTable};
 use std::collections::HashMap;
 
+/// GAPFIX-17 audit: an enum with a native union layout (record, text or f64 payloads) has no word form
+fn native_union_word(ty: &str) -> String {
+    crate::llvmgen::e2_diag(0, 0, &format!(
+        "the enum {} has the native layout, which this entry signature reads or writes as words", ty))
+}
+
 pub struct Words<'a> {
     tt: &'a TypeTable,
     pub lines: Vec<String>,
@@ -177,6 +183,9 @@ impl<'a> Words<'a> {
     /// Reads a value of type ty from the words at ptr[off..]; returns the SSA name of type st(ty).
     /// `act` gates representation checks in inactive payloads. `in_tuple` enables strict bool words.
     pub fn de(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if self.tt.union_words.contains_key(ty) && crate::llvmgen::value_enum(self.tt, ty).is_none() {
+            return Err(native_union_word(ty));
+        }
         if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
             return self.read_value_union(e, ptr, off, act, in_tuple);
         }
@@ -254,6 +263,9 @@ impl<'a> Words<'a> {
     /// nonzero-to-true, and the ordinal of every active nominal enum must be < the variant count (recorded in
     /// `checks`; the wrapper rejects before requires/body).
     pub fn de_new(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if self.tt.union_words.contains_key(ty) && crate::llvmgen::value_enum(self.tt, ty).is_none() {
+            return Err(native_union_word(ty));
+        }
         if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
             return self.read_value_union(e, ptr, off, act, in_tuple);
         }
@@ -405,6 +417,9 @@ impl<'a> Words<'a> {
     /// value may carry dirty inactive storage), propagating the activity recursively: an Option payload is active when
     /// the tag is set, a Result error word when it is not, an enum payload when the tag selects its variant.
     pub fn ser_new(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        if self.tt.union_words.contains_key(ty) && crate::llvmgen::value_enum(self.tt, ty).is_none() {
+            return Err(native_union_word(ty));
+        }
         if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
             return self.write_value_union(e, x, ptr, off, act);
         }
@@ -538,6 +553,9 @@ impl<'a> Words<'a> {
     /// legacy ABI output stays byte-identical); a G3 application and everything nested in it goes through ser_new,
     /// also when it hangs below a legacy struct/enum (`act`: whether that legacy value is active).
     pub fn ser(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        if self.tt.union_words.contains_key(ty) && crate::llvmgen::value_enum(self.tt, ty).is_none() {
+            return Err(native_union_word(ty));
+        }
         if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
             return self.write_value_union(e, x, ptr, off, act);
         }
@@ -1107,6 +1125,12 @@ pub fn abi_of(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mod) -> R
 /// Python `abi_of(f, tt, m, target)`: `callee` is the internal function the wrapper calls, `entry` (checked, legacy) or
 /// `body` (G4 explicit mode when the host boundary needs no requires check). The representation checks run in every mode.
 pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mod, callee: &str) -> R<String> {
+    // GAPFIX-17 audit: a native-layout enum reached by the word ABI is refused at the entry's own position
+    abi_of_target_words(f, tt, target, m, callee)
+        .map_err(|e| e.replacen(&crate::llvmgen::e2_diag(0, 0, ""), &crate::llvmgen::e2_diag(f.line, f.col, ""), 1))
+}
+
+fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mod, callee: &str) -> R<String> {
     if crate::emit_common::has_llvm_unsupported_int_sig(f, tt) {
         return Err(crate::emit_common::SMALL_INT_HOST_ERROR.into());
     }

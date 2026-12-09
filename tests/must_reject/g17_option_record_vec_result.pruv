@@ -1,0 +1,7 @@
+// GAPFIX-17 audit: an Option<R> result whose Option field record holds a Vec of non-plain records keeps its refusal
+pub struct D { x: Option<bool> }
+pub struct L { v: Vec<D> }
+pub struct R { l: Option<L> }
+pub fn make() -> Option<R> ! alloc {
+  return Some(R { l: Some(L { v: vec_new::<D>() }) });
+}

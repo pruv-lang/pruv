@@ -1,0 +1,36 @@
+// GAPFIX-17 audit: Option<E> params whose payload holds a record or an Option field, an Option<E> param beside a
+// requires on another param, f64 behind an Option record field, and an f64 enum beside a value enum.
+pub struct C { x: bool }
+pub enum E { N, V(c: C, s: String) }
+pub enum G { N, W(c: Option<u64>) }
+pub fn opt_e(o: Option<E>) -> i64 {
+  match o {
+    Some(e) => { match e { E::V(c, s) => { if c.x { return len(s); } return 0 - len(s); }, E::N => { return 10; } } },
+    None => { return -1; }
+  }
+}
+pub fn opt_g(o: Option<G>) -> i64 {
+  match o {
+    Some(g) => { match g { G::W(c) => { match c { Some(n) => { if n <= 1000 { return i64(n); } return -3; }, None => { return -2; } } }, G::N => { return 20; } } },
+    None => { return -1; }
+  }
+}
+pub fn req(o: Option<E>, n: i64) -> i64
+  requires n > 0
+{ match o { Some(e) => { return n; }, None => { return 0 - n; } } }
+pub struct Cf { x: f64 }
+pub struct Lf { y: Option<Cf> }
+pub struct Rf { l: Lf, s: String }
+pub fn rf_get(r: Rf) -> f64 {
+  match r.l.y { Some(c) => { return c.x; }, None => { return -1.0; } }
+}
+pub fn rf_make(x: f64) -> Rf ! alloc {
+  return Rf { l: Lf { y: Some(Cf { x: x }) }, s: string_from("rf") };
+}
+pub enum Vv { Off, On(n: i64) }
+pub enum Ff { N(x: f64) }
+pub struct Rv { v: Vv, f: Ff }
+pub fn rv_make(n: i64) -> Rv {
+  if n > 0 { return Rv { v: Vv::On(n), f: Ff::N(2.5) }; }
+  return Rv { v: Vv::Off, f: Ff::N(0.5) };
+}

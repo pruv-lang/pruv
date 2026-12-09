@@ -1,0 +1,1 @@
+{"stage": "codegen", "code": "unsupported_type", "line": 4, "col": 31, "message": "a contract that reads the Option<E> parameter e has no LLVM lowering", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_g17_option_enum_contract_bindings.rs"]}

@@ -693,8 +693,14 @@ must_reject|must_reject/g15_entry_optvec_not_f64.pruv	2 cases: exit 2	llvm=96287
 must_reject|must_reject/g16_elem_nested_view_cause.pruv	2 cases: exit 2	llvm=ec0c252a593d	rust=ec0c252a593d
 must_reject|must_reject/g16_option_enum_double_move.pruv	2 cases: exit 2	llvm=bc9eec69e2e1	rust=bc9eec69e2e1
 must_reject|must_reject/g16_result_elem_view_cause.pruv	2 cases: exit 2	llvm=f2dbce3a4874	rust=f2dbce3a4874
+must_reject|must_reject/g17_f64_enum_vec_cause.pruv	2 cases: exit 2	llvm=c1862a1900d2	rust=c1862a1900d2
+must_reject|must_reject/g17_option_enum_contract.pruv	2 cases: exit 2	llvm=a65e5f5ad391	rust=51073d7c585a
 must_reject|must_reject/g17_option_option_enum_cause.pruv	2 cases: exit 2	llvm=195befb094b2	rust=195befb094b2
+must_reject|must_reject/g17_option_record_vec_result.pruv	2 cases: exit 2	llvm=681d0621a057	rust=fe8372e86e54
 must_reject|must_reject/g17_vec_option_enum_cause.pruv	2 cases: exit 2	llvm=ac7f8fe4feab	rust=ac7f8fe4feab
+must_reject|must_reject/g17_word_native_enum_nested.pruv	2 cases: exit 2	llvm=79d49bb3f530	rust=c3069529e45a
+must_reject|must_reject/g17_word_native_enum_option.pruv	2 cases: exit 2	llvm=949a267494f9	rust=3227e0a35ec9
+must_reject|must_reject/g17_word_native_enum_record.pruv	2 cases: exit 2	llvm=68c9bc014691	rust=9cacce3a55c6
 must_reject|must_reject/g1_array_of_struct.pruv	2 cases: exit 2	llvm=bb376e76aad2	rust=bb376e76aad2
 must_reject|must_reject/g1_bad_variant_contract.pruv	2 cases: exit 2	llvm=2e1b169d9d2c	rust=2e1b169d9d2c
 must_reject|must_reject/g1_call_requires.pruv	2 cases: exit 2	llvm=fccaaa4b9f6a	rust=fccaaa4b9f6a
@@ -2886,6 +2892,8 @@ runtime|runtime/g16_rt_vec_payload_enum [--no-verify]	2 cases: exit 2	llvm=8c98d
 runtime|runtime/g16_rt_vec_payload_enum [default]	2 cases: exit 2	llvm=5a2b75e472f9	rust=2145b3a80f01
 runtime|runtime/g16_rt_word_value_enum_record [--no-verify]	2 cases: exit 2	llvm=6866d497cbbb	rust=b762fadd5785
 runtime|runtime/g16_rt_word_value_enum_record [default]	2 cases: exit 2	llvm=6866d497cbbb	rust=e1d0b77745ef
+runtime|runtime/g17_rt_audit_shapes [--no-verify]	2 cases: exit 2	llvm=88fc50fb09c7	rust=b906f21f6faa
+runtime|runtime/g17_rt_audit_shapes [default]	2 cases: exit 2	llvm=d30822385791	rust=18f39f3be285
 runtime|runtime/g17_rt_f64_value_shapes [--no-verify]	2 cases: exit 2	llvm=4de63e3e1546	rust=452569fcbd30
 runtime|runtime/g17_rt_f64_value_shapes [default]	2 cases: exit 2	llvm=3e955e8dc439	rust=1bd8b7ab7eeb
 runtime|runtime/g17_rt_option_deep_result [--no-verify]	2 cases: exit 2	llvm=fb8f20eab3d3	rust=a433acdfba28

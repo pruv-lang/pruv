@@ -613,8 +613,14 @@ must_reject|tests/must_reject/g15_entry_optvec_not_f64.pruv	1 case: obl=0 1	defa
 must_reject|tests/must_reject/g16_elem_nested_view_cause.pruv	1 case: obl=0 1	default=edd64075612b
 must_reject|tests/must_reject/g16_option_enum_double_move.pruv	1 case: obl=0 1	default=412f5dcf82c9
 must_reject|tests/must_reject/g16_result_elem_view_cause.pruv	1 case: obl=0 1	default=c6c315f96401
+must_reject|tests/must_reject/g17_f64_enum_vec_cause.pruv	1 case: obl=0 1	default=8c90abf92b87
+must_reject|tests/must_reject/g17_option_enum_contract.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g17_option_option_enum_cause.pruv	1 case: obl=0 1	default=c7b3d0bc1cef
+must_reject|tests/must_reject/g17_option_record_vec_result.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g17_vec_option_enum_cause.pruv	1 case: obl=0 1	default=99e9b0c6dd90
+must_reject|tests/must_reject/g17_word_native_enum_nested.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/g17_word_native_enum_option.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/g17_word_native_enum_record.pruv	1 case: obl=1 1	default=af1357c67b43
 must_reject|tests/must_reject/g1_array_of_struct.pruv	1 case: obl=0 1	default=972eed6a8d83
 must_reject|tests/must_reject/g1_bad_variant_contract.pruv	1 case: obl=2 1	default=50e87401eefb
 must_reject|tests/must_reject/g1_call_requires.pruv	1 case: obl=2 1	default=422f325ceb0f
@@ -2553,6 +2559,7 @@ runtime|tests/runtime/g16_rt_option_nested_result.pruv	1 case: obl=3 1	default=3
 runtime|tests/runtime/g16_rt_option_owned_enum.pruv	1 case: obl=9 1	default=972b90c58f1c
 runtime|tests/runtime/g16_rt_vec_payload_enum.pruv	1 case: obl=62 1	default=e7a60a6f1383
 runtime|tests/runtime/g16_rt_word_value_enum_record.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/g17_rt_audit_shapes.pruv	1 case: obl=4 1	default=a4d3d26d4fc1
 runtime|tests/runtime/g17_rt_f64_value_shapes.pruv	1 case: obl=15 1	default=c6887c55768a
 runtime|tests/runtime/g17_rt_option_deep_result.pruv	1 case: obl=1 1	default=a7ecb3c3a4fc
 runtime|tests/runtime/g17_rt_option_enum_param.pruv	1 case: obl=0 1	default=c0f6163aeb7a

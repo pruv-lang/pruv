@@ -4084,7 +4084,9 @@ impl Checker {
             return v;
         }
         // GAPFIX-17 (GAPFIX16-S6): an enum with owned payloads is an Option payload only directly (`Option<E>`)
-        if self.plain_owned_enum(ty) {
+        // (GAPFIX-17 audit: only when a payload field really owns storage; an f64-only enum keeps the general cause)
+        if self.plain_owned_enum(ty) && matches!(self.decls.get(&ty.name), Some(TypeDecl::Enum(d))
+            if d.variants.iter().flat_map(|v| &v.fields).any(|f| crate::gtype::key_is_owned_field(&f.ty, &self.tt))) {
             return "it is an enum with an owned payload, which is a direct Option<E> payload or a record field only".to_string();
         }
         "it is recursive or holds an array/str".to_string()

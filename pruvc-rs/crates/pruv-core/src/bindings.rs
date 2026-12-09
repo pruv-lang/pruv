@@ -1334,7 +1334,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         .filter(|(i, _)| prog.explicit.as_ref().is_some_and(|m| m.fns[*i].host_entry))
         .flat_map(|(_, f)| host_records(f, &tt).map(|s| s.name.as_str()).chain(
             std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str()))
-                .filter(|t| wide_option(t) || crate::llvmgen::host_vec_enum(&tt, t).is_some() || crate::llvmgen::host_enum(&tt, t).is_some())))
+                .filter_map(|t| if wide_option(t) || crate::llvmgen::host_vec_enum(&tt, t).is_some() || crate::llvmgen::host_enum(&tt, t).is_some() { Some(t) }
+                    // GAPFIX-17 audit: an `Option<E>` entry parameter roots its payload enum's field types too
+                    else { crate::llvmgen::host_option_payload(t).filter(|e| crate::llvmgen::host_enum(&tt, e).is_some()
+                        && crate::llvmgen::owning_record_option(&tt, t)) })))
         .collect();
     let record_order = abi_type_order(&tt, record_roots.iter().copied());
     let records: std::collections::BTreeSet<_> = record_order.iter().copied()
