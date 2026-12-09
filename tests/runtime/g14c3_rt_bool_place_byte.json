@@ -1,0 +1,1 @@
+{"flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["11006 11001"], "llvm": {"ll_absent": ["load i1, ptr %t", "store i1 %t4, ptr %t"]}}

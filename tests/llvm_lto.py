@@ -138,6 +138,36 @@ def link_args(p, objs):
     return out
 
 
+def ir_tool(compiler=None):
+    """pruvc-ir-tool: $PRUV_IR_TOOL, else the one next to the compiler under test (`compiler`, else $PRUVC_RS), else the
+    newer of the release / fast-release builds of this checkout; None if absent. So a stale tool of another profile
+    is not paired with a newer compiler."""
+    env = os.environ.get("PRUV_IR_TOOL")
+    if env:
+        return env if os.path.isfile(env) else None
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    exe = "pruvc-ir-tool.exe" if platform.system() == "Windows" else "pruvc-ir-tool"
+    for c in (compiler, os.environ.get("PRUVC_RS")):
+        path = os.path.join(os.path.dirname(os.path.abspath(c)), exe) if c else None
+        if path and os.path.isfile(path):
+            return path
+    # no compiler named (a bench run.py's host_objects): the newest build of this checkout, the one just compiled
+    built = [p for p in (os.path.join(root, "pruvc-rs", "target", prof, exe) for prof in ("release", "fast-release"))
+             if os.path.isfile(p)]
+    return max(built, key=os.path.getmtime) if built else None
+
+
+def share_entry_bodies(tool, llvm_path, out_path):
+    """LGD5-S1: `pruvc-ir-tool share` (one noinline entry body for a raw + `__typed` pair); error text or None"""
+    if tool is None:
+        return "pruvc-ir-tool not found (build pruvc-rs or set PRUV_IR_TOOL): the non-LTO host object needs `share`"
+    try:
+        c = subprocess.run([tool, "share", llvm_path, "-o", out_path], capture_output=True, encoding="utf-8", errors="replace")
+    except OSError as e:
+        return "pruvc-ir-tool share (gen.ll): cannot execute %s: %s" % (tool, e)
+    return None if c.returncode == 0 else "pruvc-ir-tool share (gen.ll): " + c.stderr[-1500:]
+
+
 def host_objects(rustc, clang, llvm_path, runtime_c, workdir, stem):
     """Build ThinLTO bitcode when supported, or native objects. Return (rustc link args, error or None)."""
     llvm_path = os.fspath(llvm_path)
@@ -149,7 +179,13 @@ def host_objects(rustc, clang, llvm_path, runtime_c, workdir, stem):
                bitcode(lto["clang"], runtime_c, rt_o, ["-std=c11", "-DPRUV_RUST_ALLOCATOR"]))
         return ([], err) if err else (link_args(lto, [gen_o, rt_o]), None)
     cpu = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
-    c = subprocess.run([clang, "-O2", cpu, "-Wno-override-module", "-c", llvm_path, "-o", gen_o],
+    # LGD5-S1 (GAPFIX-14c3): no LTO across the host boundary, so the raw and `__typed` entries share one entry body
+    # (`pruvc-ir-tool share`, the `--emit obj` rewrite as text) instead of each inlining its own copy
+    shared = os.path.join(workdir, stem + "_gen_shared.ll")
+    err = share_entry_bodies(ir_tool(), llvm_path, shared)
+    if err:
+        return [], err
+    c = subprocess.run([clang, "-O2", cpu, "-Wno-override-module", "-c", shared, "-o", gen_o],
                        capture_output=True, encoding="utf-8", errors="replace")
     if c.returncode != 0:
         return [], "clang (gen.ll): " + c.stderr[-1500:]

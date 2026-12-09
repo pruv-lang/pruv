@@ -1,0 +1,8 @@
+// GAPFIX-14c3 audit: a C caller of the f64 entry passes an inout record and a Vec<f64> whose data is that record;
+// the entry stops (exit 101, "inout argument overlaps another argument") before the body writes.
+pub struct R { x: f64 }
+pub fn f(inout r: R, v: Vec<f64>) -> f64 {
+  r.x = 1.0;
+  if len(v) > 0 { return vec_get::<f64>(v, 0); }
+  return 0.0;
+}

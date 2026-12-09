@@ -160,7 +160,7 @@ c2:
   ret i128 %rr
 }
 
-define internal %pruv_t_Pruv__tup_2_i8_2_u8_4_bool @pack__pruv_body(i8 noundef %p.x, i8 noundef %p.y, i1 %p.b) alwaysinline {
+define internal %pruv_t_Pruv__tup_2_i8_2_u8_4_bool @pack__pruv_body(i8 noundef %p.x, i8 noundef %p.y, i1 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:

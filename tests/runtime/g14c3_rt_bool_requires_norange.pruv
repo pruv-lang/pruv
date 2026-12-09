@@ -1,0 +1,7 @@
+// GAPFIX-14c3 audit: under --no-verify the [bool] requires is checked code, so its byte loads carry no !range fact.
+
+fn f(a: [bool]) -> i64
+  requires len(a) >= 2 && a[0] && a[1] == false
+{
+  return len(a);
+}

@@ -1158,7 +1158,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep_pair__pruv_body(ptr noundef nonnull dereferenceable(48) %out, ptr noundef noalias nonnull dereferenceable(48) %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep_pair__pruv_body(ptr noundef nonnull dereferenceable(48) %out, ptr noundef noalias nonnull dereferenceable(48) %p.p, i1 noundef %p.ok) alwaysinline {
 entry:
   br label %start
 start:

@@ -368,7 +368,12 @@ def llvm_objects(ll, stem, work, count_allocs=False):
     if IR_TOOL:
         cmd, label = [IR_TOOL, "obj", ll, "-o", gen_o, "-mcpu=native"], "pruvc-ir-tool (gen.ll)"
     else:
-        cmd, label = [CLANG, "-O2", CPU_FLAG, "-Wno-override-module", "-c", ll, "-o", gen_o], "clang (gen.ll)"
+        # LGD5-S1 (GAPFIX-14c3): no LTO, so the raw and `__typed` entries share one body (as tests/llvm_lto.py does)
+        shared = os.path.join(work, stem + "_gen_shared.ll")
+        err = llvm_lto.share_entry_bodies(llvm_lto.ir_tool(DRIVER.path if DRIVER and DRIVER.kind == "rs" else None), ll, shared)
+        if err:
+            return [], err
+        cmd, label = [CLANG, "-O2", CPU_FLAG, "-Wno-override-module", "-c", shared, "-o", gen_o], "clang (gen.ll)"
     try:
         c = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     except OSError as e:

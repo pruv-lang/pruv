@@ -212,7 +212,7 @@ entry:
   br label %start
 start:
   %t1 = getelementptr inbounds i8, ptr %p.a.a, i64 0
-  %t2 = load i8, ptr %t1
+  %t2 = load i8, ptr %t1, !range !0
   %t3 = icmp ne i8 %t2, 0
   ret i1 %t3
 }
@@ -294,7 +294,7 @@ start:
   br i1 %t1, label %then.1, label %endif.2
 then.1:
   %t2 = getelementptr inbounds i8, ptr %p.a.a, i64 0
-  %t3 = load i8, ptr %t2
+  %t3 = load i8, ptr %t2, !range !0
   %t4 = icmp ne i8 %t3, 0
   %t5 = insertvalue { i1, i1 } zeroinitializer, i1 true, 0
   %t6 = insertvalue { i1, i1 } %t5, i1 %t4, 1
@@ -354,7 +354,7 @@ len.ok.0:
   ret void
 }
 
-define internal { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_body(i64 noundef %p.n, i1 %p.v) alwaysinline {
+define internal { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_body(i64 noundef %p.n, i1 noundef %p.v) alwaysinline {
 entry:
   %l0.out.a = alloca ptr
   %l0.out.b = alloca i64
@@ -425,7 +425,7 @@ ok.3:
   ret { ptr, i64, i64 } %t5
 }
 
-define internal { ptr, i64, i64 } @fill_bool__pruv_body(i64 noundef %p.n, i1 %p.v) alwaysinline {
+define internal { ptr, i64, i64 } @fill_bool__pruv_body(i64 noundef %p.n, i1 noundef %p.v) alwaysinline {
 entry:
   %l0.out.a = alloca ptr
   %l0.out.b = alloca i64
@@ -519,3 +519,5 @@ shr.same:
   store ptr %x0r, ptr %o0
   ret void
 }
+
+!0 = !{i8 0, i8 2}

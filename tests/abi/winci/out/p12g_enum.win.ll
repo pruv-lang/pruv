@@ -1324,7 +1324,7 @@ valid.p.ok:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr noundef %out, ptr noundef noalias %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep__pruv_body(ptr noundef %out, ptr noundef noalias %p.p, i1 noundef %p.ok) alwaysinline {
 entry:
   br label %start
 start:
@@ -1557,7 +1557,7 @@ valid.p.ok:
   ret void
 }
 
-define internal i64 @take_pair__pruv_body(ptr noundef noalias %p.first, ptr noundef noalias %p.second, i1 %p.ok) alwaysinline {
+define internal i64 @take_pair__pruv_body(ptr noundef noalias %p.first, ptr noundef noalias %p.second, i1 noundef %p.ok) alwaysinline {
 entry:
   br label %start
 start:

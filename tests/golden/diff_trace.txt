@@ -2500,6 +2500,14 @@ runtime|tests/runtime/g14b_rt_rem_euclid_min.pruv	1 case: obl=0 1	default=c0f616
 runtime|tests/runtime/g14b_rt_value_if_requires.pruv	1 case: obl=1 1	default=d1e6ef3802da
 runtime|tests/runtime/g14c2_rt_mirror_enum.pruv	1 case: obl=1 1	default=49ec479c43d1
 runtime|tests/runtime/g14c2_rt_param_attrs.pruv	1 case: obl=17 1	default=db1c33f34828
+runtime|tests/runtime/g14c3_rt_bool_place_byte.pruv	1 case: obl=159 1	default=a1e05171a760
+runtime|tests/runtime/g14c3_rt_bool_requires_norange.pruv	1 case: obl=1 1	default=2d3aac46b523
+runtime|tests/runtime/g14c3_rt_f64_bool_bytes.pruv	1 case: obl=1 1	default=fcc58c31cc4f
+runtime|tests/runtime/g14c3_rt_f64_check_order.pruv	1 case: obl=1 1	default=1dfa4736507b
+runtime|tests/runtime/g14c3_rt_f64_inout_overlap.pruv	1 case: obl=3 1	default=9ac20964b99b
+runtime|tests/runtime/g14c3_rt_f64_record_bool.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/g14c3_rt_f64_take_check_first.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/g14c3_rt_f64_vec_overlap.pruv	1 case: obl=1 1	default=d15300066ae4
 runtime|tests/runtime/g14c_rt_abi_manifest.pruv	1 case: obl=2 1	default=3852f2872339
 runtime|tests/runtime/g14c_rt_abi_manifest_method.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g14c_rt_check_order_bool.pruv	1 case: obl=0 1	default=c0f6163aeb7a

@@ -1,0 +1,3 @@
+// GAPFIX-14c3 audit: a raw C f64 entry checks every array length before any bool byte, so a bad byte in the first
+// [bool] and a bad length of the second report the length (exit 101, "array length").
+pub fn f(x: f64, a: [bool], b: [bool]) -> i64 { if x > 0.0 { return len(a) + len(b); } return 7; }

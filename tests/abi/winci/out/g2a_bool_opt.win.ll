@@ -218,7 +218,7 @@ wcond.1:
 wbody.2:
   %t3 = load i64, ptr %l1.i.a
   %t4 = getelementptr inbounds i8, ptr %p.a.a, i64 %t3
-  %t5 = load i8, ptr %t4
+  %t5 = load i8, ptr %t4, !range !0
   %t6 = icmp ne i8 %t5, 0
   br i1 %t6, label %then.4, label %endif.5
 then.4:
@@ -301,3 +301,5 @@ len.ok.0:
   store i64 %x1, ptr %sl1, align 8
   ret void
 }
+
+!0 = !{i8 0, i8 2}

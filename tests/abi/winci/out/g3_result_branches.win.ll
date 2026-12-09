@@ -166,7 +166,7 @@ entry:
   ret void
 }
 
-define internal { i1, i1, i64 } @ok_bool__pruv_body(i1 %p.b) alwaysinline {
+define internal { i1, i1, i64 } @ok_bool__pruv_body(i1 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
