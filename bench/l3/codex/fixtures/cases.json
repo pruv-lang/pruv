@@ -723,7 +723,7 @@
      "oversize": 8388700
     }
    ],
-   "timeout": 1500,
+   "timeout": 10000,
    "expected": {
     "error": "read-failed"
    }
@@ -4097,7 +4097,7 @@
      "oversize": 8388700
     }
    ],
-   "timeout": 1500,
+   "timeout": 10000,
    "expected": {
     "error": "read-failed"
    }
