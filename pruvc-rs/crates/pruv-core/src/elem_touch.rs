@@ -120,7 +120,7 @@ fn user_root(cx: &Ctx<'_>, ty: &str) -> Option<(bool, String)> {
 }
 
 /// Whether a value of type `ty` can hold a buffer (string, vector, array, map, ...) that the entry walk checks.
-fn reaches_buffer(table: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
+pub(crate) fn reaches_buffer(table: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
     let g = GType::from_key(ty);
     reaches_g(table, &g, seen)
 }
@@ -281,6 +281,96 @@ fn collect<'a>(stmts: &'a [Stmt], contracts: &mut Vec<&'a Expr>, matches: &mut V
     }
 }
 
+/// GAPFIX-21: the key of an option's payload in a `Touch::Part` map (a map without it reads only the tag).
+pub(crate) const SOME: &str = "#some";
+
+/// Whether a statement of `stmts` assigns `name` (whole, an index or a field).
+fn assigns(stmts: &[Stmt], name: &str) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::Assign(a) => a.name == name,
+        Stmt::IndexAssign(a) => a.name == name,
+        Stmt::FieldAssign(a) => a.name == name,
+        Stmt::If(i) => assigns(&i.then, name) || assigns(&i.els, name),
+        Stmt::While(w) => assigns(&w.body, name),
+        Stmt::ForMap(w) => assigns(&w.body, name),
+        Stmt::Match(m) => m.arms.iter().any(|a| assigns(&a.body, name)) || assigns(&m.els, name),
+        _ => false,
+    })
+}
+
+/// GAPFIX-21: the touch of `match P { Some(b) => .., None => .. }` over an `Option<S>` place `P` (S a plain user
+/// struct): the tag, plus (under `SOME`) what the binder reads. Every mention of `b` must be the base of a field
+/// projection `b.g` (reads `g` whole) or an argument of a plain read parameter of type `S` of a Pruv function (reads
+/// what that parameter reads). Any other mention, a mention in a contract, a second binding of the name or an
+/// assignment gives `None`, and the caller keeps the whole field.
+fn binder_touch(cx: &mut Ctx<'_>, m: &Match, ty: &str, contracts: &[&Expr], rebound: &[&str]) -> Option<Touch> {
+    let g = GType::from_key(ty);
+    if g.name != "option" || g.args.len() != 1 {
+        return None;
+    }
+    let s = g.args[0].to_key();
+    match cx.table.decl(&g.args[0].name) {
+        Some(TypeDecl::Struct(d)) if !d.sealed && d.host.is_none() && d.tparams.is_empty() && !(cx.recursive)(&s) => {}
+        _ => return None,
+    }
+    let mut payload = Touch::none();
+    for arm in &m.arms {
+        if arm.pats.iter().any(|p| p.is_some()) {
+            return None;
+        }
+        let b = match (arm.ctor.as_str(), arm.binders.as_slice()) {
+            (_, []) => continue,
+            ("Some", [b]) => b.as_str(),
+            _ => return None,
+        };
+        if rebound.iter().filter(|n| **n == b).count() != 1 || assigns(&arm.body, b) {
+            return None;
+        }
+        let named = |e: &Expr| is_name(e, b) || matches!(e, Expr::Move(v) if v.name == b);
+        for c in contracts {
+            let mut ns = Vec::new();
+            ex(c, &mut ns);
+            if ns.iter().any(|e| named(e)) {
+                return None;
+            }
+        }
+        let mut nodes = Vec::new();
+        st(&arm.body, &mut nodes);
+        let mut ok: HashSet<*const Expr> = HashSet::new();
+        for &e in &nodes {
+            match e {
+                Expr::FieldAccess(x) if matches!(&*x.base, Expr::Var(v) if v.name == b) => {
+                    ok.insert(&*x.base as *const Expr);
+                    let mut mp = BTreeMap::new();
+                    mp.insert(x.field.clone(), Touch::All);
+                    payload = payload.merge(Touch::Part(mp));
+                }
+                Expr::Call(c) => {
+                    let Some(h) = cx.fns.get(c.name.as_str()).copied() else { continue };
+                    for (k, a) in c.args.iter().enumerate() {
+                        if matches!(a, Expr::Var(v) if v.name == b) {
+                            let t = match h.params.get(k) {
+                                Some(hp) if hp.ty == s => param_touch(cx, &h.name, &hp.name),
+                                _ => Touch::All,
+                            };
+                            ok.insert(a as *const Expr);
+                            payload = payload.merge(t);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if nodes.iter().any(|&e| named(e) && !ok.contains(&(e as *const Expr))) {
+            return None;
+        }
+    }
+    if payload.is_all() {
+        return None;
+    }
+    Some(Touch::Part(BTreeMap::from([(SOME.to_string(), payload)])))
+}
+
 fn mentions(stmts: &[Stmt], name: &str) -> bool {
     let mut hit = false;
     walk_stmts(stmts, &mut |n| match n {
@@ -353,6 +443,15 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
     for m in &matches {
         let unused = m.arms.iter().all(|a| a.pats.iter().all(|p| p.is_none()) && a.binders.iter().all(|b| !mentions(&a.body, b)));
         if !unused {
+            // GAPFIX-21: `match root.f { Some(b) => .. b.g .. }` on an `Option<S>` field reads the payload only
+            // through the binder's projections (and read passes), so the payload touch is what the binder reads
+            if let Expr::FieldAccess(fa) = &m.scrutinee {
+                if elem_root(cx, &fa.base).is_some() {
+                    if let Some(t) = field_ty(cx, &fa.field).and_then(|ty| binder_touch(cx, m, &ty, &contracts, &rebound)) {
+                        field_set.insert(&m.scrutinee as *const Expr, t);
+                    }
+                }
+            }
             continue;
         }
         if let Some(r) = elem_root(cx, &m.scrutinee) {
@@ -709,6 +808,28 @@ mod tests {
         let small = crate::parser::parse_source("pub struct R0 { s: String, k: bool }\npub fn top(x: R0) -> bool { return x.k; }\n").unwrap();
         let t2 = entry_touch(&small, &entries, &crate::emit_common::make_type_table(&small), &|_| false, false);
         assert!(t2.get(&("top".to_string(), "x".to_string())).is_some_and(|t| t.field("s").is_none()));
+    }
+}
+
+#[cfg(test)]
+mod gapfix21_tests {
+    use super::*;
+
+    /// GAPFIX-21: a match binder over an `Option<S>` field reads only the fields projected from it.
+    #[test]
+    fn option_binder_projection() {
+        let src = "pub enum K { A, B }\npub struct Ap { id: String, kind: K }\npub struct It { key: String, ap: Option<Ap> }\n\
+            fn hit(it: It) -> bool { match it.ap { Some(a) => { return a.kind == K::A; }, None => { return false; }, } }\n\
+            pub fn top(xs: Vec<It>) -> bool { let mut i: usize = 0; while i < len(xs) invariant i <= len(xs) decreases len(xs) - i { if hit(vec_get::<It>(xs, i)) { return true; } i = i + 1; } return false; }\n";
+        let mut prog = crate::parser::parse_source(src).expect("parses");
+        crate::check::check(&mut prog).unwrap_or_else(|e| panic!("checks {e:?}"));
+        let table = crate::emit_common::make_type_table(&prog);
+        let touch = entry_touch(&prog, &HashSet::from(["top".to_string()]), &table, &|_| false, false);
+        let t = touch.get(&("top".to_string(), "xs".to_string())).cloned().unwrap_or(Touch::All);
+        let ap = t.field("ap").cloned().unwrap_or(Touch::All);
+        assert!(t.field("key").is_none(), "{t:?}");
+        let p = ap.field(SOME).cloned().unwrap_or(Touch::All);
+        assert!(!p.is_all() && p.field("id").is_none() && p.field("kind").is_some(), "{t:?}");
     }
 }
 

@@ -1193,7 +1193,7 @@ fn conv_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str,
     }
     if ty == "string" { return format!("view_str({x})"); }
     if ty == "vec<string>" {
-        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<PruvText>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect(); keep(k, a) }}");
+        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect(); keep(k, a) }}");
     }
     if let Some(elem) = mirror_vec_elem(tt, ty) {
         let inner = conv_view(tt, shared, elem, "e");
@@ -1205,6 +1205,57 @@ fn conv_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str,
     }
     if crate::llvmgen::host_field_enum(tt, ty).is_some() { return format!("view_{ty}({x}, &mut *k)"); }
     format!("*{x}")
+}
+
+/// GAPFIX-21: `conv_view` limited to the parts of a read entry parameter that executed code reads (R-6f-9b touch,
+/// without the EqOnly class: equality reads the bytes). An unread field gets a blank mirror value (an empty buffer, a
+/// `None`, a record of blanks) instead of a view, so it costs no array build and no `Keep` allocation; an option read
+/// only by its tag keeps the tag with a blank payload. The body never reads a blank part.
+fn conv_view_touch(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str, x: &str, t: &crate::elem_touch::Touch) -> String {
+    use crate::elem_touch::SOME;
+    // audit: a bufferless type is not analysed (its summary is empty), so it always keeps its real view
+    if t.is_all() || !crate::elem_touch::reaches_buffer(tt, ty, &mut Default::default()) { return conv_view(tt, shared, ty, x); }
+    if let Some(p) = crate::llvmgen::host_option_payload(ty) {
+        let some = match t.field(SOME) {
+            Some(pt) => conv_view_touch(tt, shared, p, "pruv_v", pt),
+            None => conv_blank(tt, shared, p, "pruv_v"),
+        };
+        return format!("match {x} {{ ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some({some}), ::std::option::Option::None => pe::PruvOption::None }}");
+    }
+    if let Some(elem) = mirror_vec_elem(tt, ty) {
+        let inner = conv_view_touch(tt, shared, elem, "e", t);
+        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new({inner})).collect(); keep(k, a) }}");
+    }
+    match tt.decl(ty) {
+        Some(TypeDecl::Struct(s)) if crate::llvmgen::host_record_any(tt, ty).is_some() && !shared.contains(ty) => {
+            let fields: Vec<_> = s.fields.iter().map(|f| {
+                let fx = format!("(&{x}.{})", f.name);
+                let v = match t.field(&f.name) {
+                    Some(ft) => conv_view_touch(tt, shared, &f.ty, &fx, ft),
+                    None => conv_blank(tt, shared, &f.ty, &fx),
+                };
+                format!("{}: {v}", f.name)
+            }).collect();
+            format!("pe::{ty} {{ {} }}", fields.join(", "))
+        }
+        _ => conv_view(tt, shared, ty, x),
+    }
+}
+
+/// GAPFIX-21: a valid mirror value for an unread part of the hand value `x`: no buffer is viewed or built (an empty
+/// String / Vec, `None`, a record of blanks); scalars, plain records and enums keep their cheap view.
+fn conv_blank(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str, x: &str) -> String {
+    if !crate::elem_touch::reaches_buffer(tt, ty, &mut Default::default()) { return conv_view(tt, shared, ty, x); }
+    if crate::llvmgen::host_option_payload(ty).is_some() { return "pe::PruvOption::None".into(); }
+    if ty == "string" { return "view_str(\"\")".into(); }
+    if ty == "array_u8" || ty.starts_with("vec<") { return "blank_owned()".into(); }
+    match tt.decl(ty) {
+        Some(TypeDecl::Struct(s)) if crate::llvmgen::host_record_any(tt, ty).is_some() && !shared.contains(ty) => {
+            let fields: Vec<_> = s.fields.iter().map(|f| format!("{}: {}", f.name, conv_blank(tt, shared, &f.ty, &format!("(&{x}.{})", f.name)))).collect();
+            format!("pe::{ty} {{ {} }}", fields.join(", "))
+        }
+        _ => conv_view(tt, shared, ty, x),
+    }
 }
 
 /// GAPFIX-14c5 A1-core: move the hand value `x` into its `pruv_elements` mirror; every buffer moves (the
@@ -1233,11 +1284,26 @@ fn conv_move(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str,
 const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
     use super::pruv_elements as pe;
     /// Arrays a view points into, kept until the entry call returns (their elements are views: never dropped).
-    pub struct Keep(::std::vec::Vec<::std::boxed::Box<dyn ::std::any::Any>>);
-    impl Keep { pub fn new() -> Self { Keep(::std::vec::Vec::new()) } }
+    /// GAPFIX-21: each block is recorded as (pointer, bytes, align) and freed on drop, the first 8 inline, so keeping
+    /// an array costs no allocation beyond the array itself.
+    pub struct Keep { n: usize, inline: [(*mut u8, usize, usize); 8], more: ::std::vec::Vec<(*mut u8, usize, usize)> }
+    impl Keep { pub fn new() -> Self { Keep { n: 0, inline: [(::std::ptr::null_mut(), 0, 1); 8], more: ::std::vec::Vec::new() } } }
+    impl Drop for Keep {
+        fn drop(&mut self) {
+            for &(p, size, align) in self.inline[..self.n.min(8)].iter().chain(self.more.iter()) {
+                unsafe { ::std::alloc::dealloc(p, ::std::alloc::Layout::from_size_align_unchecked(size, align)) };
+            }
+        }
+    }
     pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
-        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
-        k.0.push(::std::boxed::Box::new(a));
+        let mut a = ::std::mem::ManuallyDrop::new(a);
+        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_mut_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
+        let bytes = a.capacity() * ::std::mem::size_of::<T>();
+        if bytes != 0 {
+            let block = (a.as_mut_ptr() as *mut u8, bytes, ::std::mem::align_of::<T>());
+            if k.n < 8 { k.inline[k.n] = block; } else { k.more.push(block); }
+            k.n += 1;
+        }
         unsafe { PruvOwned::from_pruv(raw) }
     }
     pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
@@ -1247,6 +1313,10 @@ const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedR
     pub fn view_str(s: &str) -> PruvText {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
+    }
+    /// GAPFIX-21: an empty buffer for a part the entry never reads.
+    pub fn blank_owned<T>() -> PruvOwned<T> {
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) }
     }
     pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
     /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
@@ -1487,6 +1557,17 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     let shared_records: std::collections::HashSet<&str> = records.iter().copied().filter(|name|
         tt.decl(name).is_some_and(|d| d.all_fields().iter().all(|f| f.ty == "bool" || crate::intwidth::of(&f.ty).is_some())))
         .collect();
+    // GAPFIX-21: the parts of each read record / record-vector entry parameter that executed code reads (R-6f-9b,
+    // verified output only, no EqOnly class); the views below skip the rest
+    let touch = if verified {
+        let entries: std::collections::HashSet<String> = prog.functions.iter().enumerate()
+            .filter(|(i, _)| prog.explicit.as_ref().is_some_and(|m| m.fns[*i].host_entry))
+            .map(|(_, f)| f.name.clone()).collect();
+        let rec = |ty: &str| prog.g9.as_ref().is_some_and(|g9| g9.type_sccs.iter().any(|scc| scc.iter().any(|n| n == ty)));
+        crate::elem_touch::entry_touch(prog, &entries, &tt, &rec, false)
+    } else {
+        std::collections::HashMap::new()
+    };
     if !prog.types.is_empty() {
         let vector_elements = prog.types.iter().flat_map(TypeDecl::all_fields)
             .filter_map(|f| crate::llvmgen::host_plain_record_vector(&tt, &f.ty)).map(|s| s.name.as_str());
@@ -1952,6 +2033,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     args.push(format!("(&mut *pruv__take_{} as *mut pruv_elements::{}).cast()",p.name,p.ty));
                 } else {
                     let x = if plain_ty(&tt, &p.ty, 0) && !p.by_ref { "(&(*pruv__a))".to_string() } else { "(*pruv__a)".to_string() };
+                    // GAPFIX-21 audit: no touch pruning here; the LLVM entry checks the descriptors of a record
+                    // passed directly (mixed ABI), so every field keeps its real view.
                     let v = conv_view(&tt, &shared_records, &p.ty, &x);
                     pre.push(format!("let pruv__v_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
                     args.push(format!("(&*pruv__v_{} as *const pruv_elements::{}).cast()",p.name,p.ty));
@@ -1964,7 +2047,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     pre.push(format!("let mut pruv__d_{0} = {{ let mut v = {1}.into_raw(); if v.cap == 0 {{ v = pruv_owned::PruvOwned::<pruv_elements::{2}>::with_capacity(1).into_raw(); }} v }};", p.name, conv_expr_path(&m), elem));
                     args.push(format!("&mut pruv__d_{}", p.name));
                 } else {
-                    let v = conv_view(&tt, &shared_records, &p.ty, "(*pruv__a)");
+                    let v = match touch.get(&(f.name.clone(), p.name.clone())) {
+                        Some(t) => conv_view_touch(&tt, &shared_records, &p.ty, "(*pruv__a)", t),
+                        None => conv_view(&tt, &shared_records, &p.ty, "(*pruv__a)"),
+                    };
                     pre.push(format!("let pruv__d_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
                     args.push(format!("pruv__d_{}.as_raw()", p.name));
                     uses_keep = true;

@@ -8964,6 +8964,15 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
                     lines.push(format!("for (pruv_key, pruv_value) in {path}.iter() {{ {} }}", inner.join(" ")));
                 }
             }
+            // GAPFIX-21: a payload read only through a match binder's projections walks just those parts
+            ("option", [elem]) if !touch.is_all() => {
+                if let Some(t) = touch.field(crate::elem_touch::SOME) {
+                    let inner = visit(elem, "pruv_part", g, helpers, t);
+                    if !inner.is_empty() {
+                        lines.push(format!("if let Some(pruv_part) = {path}.as_ref() {{ {} }}", inner.join(" ")));
+                    }
+                }
+            }
             ("option" | "result", _) if !touch.is_all() => {}
             ("option" | "result", _) => {
                 let tag = if ty.name == "option" { "Some" } else { "Ok" };

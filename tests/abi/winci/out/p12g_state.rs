@@ -53,11 +53,26 @@ mod pruv_conv {
     use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
     use super::pruv_elements as pe;
     /// Arrays a view points into, kept until the entry call returns (their elements are views: never dropped).
-    pub struct Keep(::std::vec::Vec<::std::boxed::Box<dyn ::std::any::Any>>);
-    impl Keep { pub fn new() -> Self { Keep(::std::vec::Vec::new()) } }
+    /// GAPFIX-21: each block is recorded as (pointer, bytes, align) and freed on drop, the first 8 inline, so keeping
+    /// an array costs no allocation beyond the array itself.
+    pub struct Keep { n: usize, inline: [(*mut u8, usize, usize); 8], more: ::std::vec::Vec<(*mut u8, usize, usize)> }
+    impl Keep { pub fn new() -> Self { Keep { n: 0, inline: [(::std::ptr::null_mut(), 0, 1); 8], more: ::std::vec::Vec::new() } } }
+    impl Drop for Keep {
+        fn drop(&mut self) {
+            for &(p, size, align) in self.inline[..self.n.min(8)].iter().chain(self.more.iter()) {
+                unsafe { ::std::alloc::dealloc(p, ::std::alloc::Layout::from_size_align_unchecked(size, align)) };
+            }
+        }
+    }
     pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
-        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
-        k.0.push(::std::boxed::Box::new(a));
+        let mut a = ::std::mem::ManuallyDrop::new(a);
+        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_mut_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
+        let bytes = a.capacity() * ::std::mem::size_of::<T>();
+        if bytes != 0 {
+            let block = (a.as_mut_ptr() as *mut u8, bytes, ::std::mem::align_of::<T>());
+            if k.n < 8 { k.inline[k.n] = block; } else { k.more.push(block); }
+            k.n += 1;
+        }
         unsafe { PruvOwned::from_pruv(raw) }
     }
     pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
@@ -67,6 +82,10 @@ mod pruv_conv {
     pub fn view_str(s: &str) -> PruvText {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
+    }
+    /// GAPFIX-21: an empty buffer for a part the entry never reads.
+    pub fn blank_owned<T>() -> PruvOwned<T> {
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) }
     }
     pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
     /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
@@ -388,7 +407,7 @@ pub fn records(st: &mut State, v: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
         let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(pe::Item { text: view_str("") })).collect(); keep(k, a) } } });
         let pruv__ret = { pruv_abi_records__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast(), pruv__d_v.as_raw()) };
         ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
         pruv__ret

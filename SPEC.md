@@ -2798,6 +2798,31 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [a used Some binder](tests/spec/g12_6_used_some_binder.pruv), [--no-verify keeps the full walk](tests/spec/g12_6_no_verify_walk.pruv);
   unit tests `elem_touch::tests::doubling_records_hit_the_cap`, `elem_touch::confirm_tests::{bufferless_doubling_records_are_skipped,
   codegen_api_marks_proof_reads}`.
+  GAPFIX-21 (2026-12-10), entry boundary of record vectors. (1) Option binder projection: a `match` on `root.f` where
+  `f: Option<S>` (S a plain non-sealed, non-generic, non-recursive user struct, not a host type), with no other
+  patterns, a `Some` arm binding exactly one name `b` that is bound once in the function, never assigned and not
+  mentioned in any contract, reads the tag of `f` plus, inside the payload, only what the uses of `b` read: `b.g`
+  reads `g`; passing `b` to a read parameter of type `S` of a Pruv function reads what that parameter reads. Any other
+  use of `b` reads the whole payload, as before. The Rust entry walk then checks only those payload paths, under
+  `if let Some(..)`. (2) What crosses the boundary, per back end. Rust output: the host's `&Vec<S>` (and `&S`,
+  `&Option<..>`) is borrowed as is, nothing is copied; the entry checks the vector length and, for verified output,
+  every buffer path the analysis marks as read (R-6f-9b), at entry, before the body runs, wherever the existing rules give Rust an entry walk at all (where they leave the bound to the host, they still do); `--no-verify` and
+  `inout` parameters and `take` parameters outside the PERF-14 S2 alias form walk every path. LLVM output with
+  `--rust-bindings`: the LLVM body reads the `repr(C)` mirror types, not the host's std types (whose layout Rust does
+  not specify), so each read record or record-vector parameter is converted per call into a borrowed mirror view:
+  strings and vectors become pointer/length views of the host buffers (no copy of their bytes); a mirror array is
+  allocated per call for each vector whose elements need the mirror layout (the parameter itself and each nested
+  record vector that is converted) and freed when the call returns. For verified output, a read record-vector
+  parameter (`&Vec<S>`, whose element descriptors the `__typed` entry the bindings call does not check; the raw C entry still checks them) is built from the same executed-code analysis
+  (without the EqOnly class, because LLVM equality reads the bytes; a mention in proof code still counts as a read,
+  so it keeps the full view): a field or payload that can hold a buffer and that no executed code reads gets a blank
+  value (empty string or vector view, `None`), a payload whose tag alone is read keeps the tag with a blank payload,
+  and a part that holds no buffer always keeps its real value. Why this is sound: the blank replaces only data no
+  executed operation reads, so no result, branch or effect can depend on it. A record or `Option` passed directly,
+  `inout` / `take` parameters and `--no-verify` output convert every path, so the LLVM entry's own descriptor and
+  length checks see the host's real values, unchanged.
+  Tests: [record vector entry touch](tests/runtime/g21_rt_vec_record_entry_touch.pruv) (both back ends, read-only and
+  `inout`, the host changes the vector between calls), unit test `elem_touch::gapfix21_tests::option_binder_projection`.
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view

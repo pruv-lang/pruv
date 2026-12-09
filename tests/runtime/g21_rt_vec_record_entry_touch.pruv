@@ -1,0 +1,90 @@
+// GAPFIX-21: read `Vec<record>` entry parameters whose body reads only some parts. rs/rust walks (and rs/llvm views)
+// only the parts executed code reads: an `Option<record>` field matched with a binder reads only the projected
+// fields, a binder-less match only the tag; a field read whole, a nested Vec field and string equality keep their
+// reads. Results must equal a full read on both back ends, beside an inout record and after the vector changes.
+pub enum K { A, B }
+pub struct Ap { id: String, kind: K, why: Option<String> }
+pub struct Kid { name: String, n: i64 }
+pub struct Item { key: String, note: Option<String>, ap: Option<Ap>, kids: Vec<Kid>, rank: i64 }
+pub struct Count { hits: i64, name: String }
+
+fn is_a(it: Item) -> bool {
+  match it.ap { Some(a) => { return a.kind == K::A; }, None => { return false; } }
+}
+pub fn any_a(xs: Vec<Item>) -> bool {
+  let mut i: usize = 0;
+  while i < len(xs) invariant i <= len(xs) decreases len(xs) - i {
+    if is_a(vec_get::<Item>(xs, i)) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+pub fn count_ap(xs: Vec<Item>) -> i64 requires len(xs) < 1000 {
+  let mut i: usize = 0;
+  let mut c: i64 = 0;
+  while i < len(xs) invariant i <= len(xs) && 0 <= c && c <= i decreases len(xs) - i {
+    match vec_get::<Item>(xs, i).ap { Some(a) => { c = c + 1; }, None => {} }
+    i = i + 1;
+  }
+  return c;
+}
+fn ap_score(a: Ap) -> i64 {
+  let mut s: i64 = 0;
+  if a.kind == K::B { s = 100; }
+  match a.why { Some(w) => { if len(w) < 1000 { s = s + len(w); } }, None => {} }
+  return s;
+}
+pub fn score_at(xs: Vec<Item>, i: usize) -> i64 requires i < len(xs) {
+  match vec_get::<Item>(xs, i).ap { Some(a) => { return ap_score(a); }, None => { return -1; } }
+}
+pub fn id_len_at(xs: Vec<Item>, i: usize) -> i64 requires i < len(xs) {
+  match vec_get::<Item>(xs, i).ap { Some(a) => { if len(a.id) < 1000 { return len(a.id); } return -2; }, None => { return -1; } }
+}
+pub fn kid_sum(xs: Vec<Item>) -> i64 requires len(xs) < 100 {
+  let mut i: usize = 0;
+  let mut s: i64 = 0;
+  while i < len(xs) invariant i <= len(xs) && 0 <= s && s <= 1000000 * i decreases len(xs) - i {
+    let ks: usize = len(vec_get::<Item>(xs, i).kids);
+    if ks < 100 {
+      let mut j: usize = 0;
+      let mut t: i64 = 0;
+      while j < ks invariant j <= ks && ks == len(xs[i].kids) && 0 <= t && t <= 10000 * j decreases ks - j {
+        let k: i64 = len(vec_get::<Kid>(vec_get::<Item>(xs, i).kids, j).name);
+        if k < 1000 { t = t + k; }
+        j = j + 1;
+      }
+      s = s + t;
+    }
+    i = i + 1;
+  }
+  return s;
+}
+pub fn find_key(xs: Vec<Item>, k: str) -> i64 requires len(xs) < 1000 {
+  let mut i: usize = 0;
+  while i < len(xs) invariant i <= len(xs) decreases len(xs) - i {
+    if string_eq(vec_get::<Item>(xs, i).key, k) { return i64(i); }
+    i = i + 1;
+  }
+  return -1;
+}
+pub fn tally(inout c: Count, xs: Vec<Item>) -> () ! alloc requires c.hits < 1000 && len(c.name) < 1000 && len(xs) < 100 {
+  let n: i64 = count_ap(xs);
+  if n >= 0 && n < 1000 { c.hits = c.hits + n; }
+  if any_a(xs) { c.name = string_push_str(move c.name, "a"); } else { c.name = string_push_str(move c.name, "-"); }
+}
+// audit cases: a bufferless record passed whole keeps its Option tag; a Vec<String> field read whole.
+pub struct Fl { mark: Option<usize> }
+pub struct Row { name: String, fl: Fl, tags: Vec<String> }
+fn present(x: Fl) -> bool {
+  match x.mark { Some(v) => { return true; }, None => { return false; } }
+}
+pub fn first_flag(xs: Vec<Fl>) -> bool requires len(xs) > 0 {
+  return present(vec_get::<Fl>(xs, 0));
+}
+pub fn row_flag(xs: Vec<Row>) -> bool requires len(xs) > 0 {
+  return present(vec_get::<Row>(xs, 0).fl);
+}
+fn count_t(v: Vec<String>) -> usize { return len(v); }
+pub fn row_tags(xs: Vec<Row>) -> usize requires len(xs) > 0 {
+  return count_t(vec_get::<Row>(xs, 0).tags);
+}
