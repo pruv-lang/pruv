@@ -1,0 +1,580 @@
+// LMAP-WT: Lair dc75b4738 src/remote/phone-shapes.ts putAnsweredBy (671-676), APP_ACTION_DETAILS_MAX / APP_ACTION_PREVIEW_LINE_MAX (682-683),
+// appActionOf (684-757, with its inner `fit`), the constants it reads (PLAN_STEPS_MAX 78, PLAN_STEP_LINE_MAX 79, PLAN_PREVIEW_STEP_MAX 94,
+// PLAN_KEEP_STEP 107), put (44-46), putI18n (49-52, never scrubbing here), src/shared/i18n/wire.ts isWireText (39-46) and
+// src/logic/answered-source.ts answeredSource (13-18, re-ported in the Rust shape; bench/l3/answeredsrc is the old i64-code port).
+// Hand Rust (hand/actview.rs) has the same types, fns and loops. Each entry writes the `JSON.stringify` text of the Lair `Json` object in
+// one pass into one reserved `String` (keys in insertion order); the writer state `Wr` also carries Lair's captured `truncated`.
+// Copied read-only: `hex_digit`, `push_escaped`, `lit`, `text_val`, `uint_val`, `put`, `finite`, `is_wire_text` from bench/l3/updview (the
+// same code as delegview); `width`, `units`, `cut` from bench/l3/phonetext.
+// Host (not ported): the `Approval` object walk (the host passes `item.appAction` and the three answered fields); `fromI18n` / `toI18n` /
+// `undoI18n` / `detailsI18n` are passed as JSON texts and written in place (a JSON round trip of plain data); a non-WireText step i18n is None.
+// A WireText arg value: the host tags `typeof` and writes a number as JS `String(n)` (GAPFIX16-S4: no f64 payload enum).
+pub enum ArgVal { Str(text: String), Num(text: String), Other }
+
+pub struct WireArg { name: String, value: ArgVal }
+
+// `args` would be `Option<Vec<WireArg>>`; an Option<Vec<_>> field in an entry record is refused (GAPFIX11-D1).
+pub struct WireText { key: String, has_args: bool, args: Vec<WireArg> }
+
+pub enum SStatus { Pending, Running, Done, Failed, Skipped, NotRun }
+pub enum PState { Waiting, Running, Stopped, Finished, Rejected }
+// One-field records stand in for `Vec<String>` where `Option<Targets>` / `Option<Chain>` hold it (GAPFIX11-D1, PLAN-121 repro a3).
+pub struct Line { text: String }
+pub struct Targets { items: Vec<Line> }
+pub struct Change { from: String, to: String, from_i18n_json: Option<String>, to_i18n_json: Option<String> }
+pub struct Step {
+  action: String, title: String, target: Option<String>, preview: Vec<String>, irreversible: Option<bool>,
+  problem: Option<String>, problem_i18n: Option<WireText>, status: SStatus, result: Option<String>, result_i18n: Option<WireText>,
+}
+pub struct Plan { id: String, title: String, steps: Vec<Step>, state: PState, stop_requested: Option<bool>, summary: Option<String> }
+pub struct Chain { count: usize, limit: usize, extend: usize, path: Vec<Line>, next: Option<String> }
+pub struct AppAction {
+  action: String, title: String, targets: Option<Targets>, change: Option<Change>, undo: Option<String>,
+  undo_i18n_json: Option<String>, irreversible: Option<bool>, external: Option<bool>, details: Option<String>,
+  details_i18n_json: Option<String>, plan: Option<Plan>, chain: Option<Chain>,
+}
+
+// answeredSource: `answeredFrom` is local / device, or absent on an old record.
+pub enum AFrom { Local, Device }
+pub struct Answered { from: Option<AFrom>, by: Option<String>, device: Option<String> }
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+// Number.isFinite on the host's `String(n)` text.
+fn finite(t: str) -> bool
+{
+  return !string_eq(t, "NaN") && !string_eq(t, "Infinity") && !string_eq(t, "-Infinity");
+}
+
+// isWireText after the host's typeof reads: a non-empty key of at most 200 UTF-16 units, every arg a string or a finite number.
+fn is_wire_text(w: WireText) -> bool
+{
+  if len(w.key) == 0 || units(w.key) > 200 { return false; }
+  if !w.has_args { return true; }
+  for i in 0..len(w.args)
+  {
+    match vec_get::<WireArg>(w.args, i).value {
+      ArgVal::Str(t) => {},
+      ArgVal::Num(t) => { if !finite(t) { return false; } },
+      ArgVal::Other => { return false; },
+    }
+  }
+  return true;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+// text.length > max ? `${text.slice(0, max - 1)}…` : text. A cut inside a surrogate pair gives U+FFFD (KD-TN1).
+fn cut(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  if units(text) <= max { return string_from(text); }
+  let end: usize = max - 1;
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    if used == end { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == end { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+
+// A flag member: `false` is written too.
+fn put_flag(take out: String, key: str, v: Option<bool>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(b) = v {
+    o = lit(move o, key);
+    if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  }
+  return move o;
+}
+
+// put of a host JSON text (a value `put` copies as-is): the text is written in place.
+fn put_raw(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = lit(move o, t);
+  }
+  return move o;
+}
+
+// One arg (this item never scrubs).
+fn push_arg(take out: String, a: WireArg) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = text_val(move o, a.name);
+  o = lit(move o, ":");
+  match a.value {
+    ArgVal::Str(t) => { o = text_val(move o, t); },
+    ArgVal::Num(t) => { o = lit(move o, t); },
+    ArgVal::Other => {},
+  }
+  return move o;
+}
+
+// putI18n(target, outKey, source, field): `key` is `,"<outKey>I18n":`.
+fn put_i18n(take out: String, key: str, v: Option<WireText>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let Some(w) = v else { return move o; };
+  if !is_wire_text(w) { return move o; }
+  o = lit(move o, key);
+  o = lit(move o, "{\"key\":");
+  o = text_val(move o, w.key);
+  if w.has_args {
+    o = lit(move o, ",\"args\":{");
+    for i in 0..len(w.args)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_arg(move o, vec_get::<WireArg>(w.args, i));
+    }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// ---- the writer state: the text and Lair's captured `truncated` ----
+// `clipped`: whether the last `put_fit` clipped its text (a `put_fit` of an absent text leaves it false).
+struct Wr { out: String, truncated: bool, clipped: bool, invariant len(out) <= 549755813888 }
+
+// `text.length > max` (the clip test of `fit`).
+fn over(text: str, max: usize) -> bool
+{
+  return units(text) > max;
+}
+
+// The (maybe clipped) text of `fit` as a JSON string; `clip` is `over(text, max)`. A text past the domain of `cut` (1e6 bytes) writes ""
+// (out of the judged range).
+fn fit_val(take out: String, text: str, max: usize, clip: bool) -> String ! alloc
+  requires len(out) <= 549755813888 && 1 <= max && max <= 1000000
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if !clip {
+    o = text_val(move o, text);
+  } else if len(text) <= 1000000 {
+    let c: String = cut(text, max);
+    o = text_val(move o, c);
+  } else {
+    o = lit(move o, "\"\"");
+  }
+  return move o;
+}
+
+// `fit` of a member: the key, the text; the captured flag is set when it clipped, and `clipped` says whether this member clipped.
+fn put_fit(take w: Wr, key: str, v: Option<String>, max: usize) -> Wr ! alloc
+  requires 1 <= max && max <= 1000000
+{
+  let mut st: Wr = move w;
+  st.clipped = false;
+  if let Some(t) = v {
+    let clip: bool = over(t, max);
+    if clip { st.truncated = true; st.clipped = true; }
+    st.out = lit(move st.out, key);
+    st.out = fit_val(move st.out, t, max, clip);
+  }
+  return move st;
+}
+
+fn push_status(take out: String, v: SStatus) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    SStatus::Pending => { o = lit(move o, "\"pending\""); },
+    SStatus::Running => { o = lit(move o, "\"running\""); },
+    SStatus::Done => { o = lit(move o, "\"done\""); },
+    SStatus::Failed => { o = lit(move o, "\"failed\""); },
+    SStatus::Skipped => { o = lit(move o, "\"skipped\""); },
+    SStatus::NotRun => { o = lit(move o, "\"not-run\""); },
+  }
+  return move o;
+}
+
+fn push_pstate(take out: String, v: PState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    PState::Waiting => { o = lit(move o, "\"waiting\""); },
+    PState::Running => { o = lit(move o, "\"running\""); },
+    PState::Stopped => { o = lit(move o, "\"stopped\""); },
+    PState::Finished => { o = lit(move o, "\"finished\""); },
+    PState::Rejected => { o = lit(move o, "\"rejected\""); },
+  }
+  return move o;
+}
+
+// PLAN_KEEP_STEP /^request\.(worktree-merge|add-project)$/: two exact compares.
+fn keeps_step(action: str) -> bool
+{
+  return string_eq(action, "request.worktree-merge") || string_eq(action, "request.add-project");
+}
+
+// The preview lines: an app-made step's lines always; the other steps' lines front to back while one step's room (600 units) lasts.
+fn push_preview(take w: Wr, s: Step) -> Wr ! alloc
+{
+  let mut st: Wr = move w;
+  let keep: bool = keeps_step(s.action);
+  let mut room: usize = 600;
+  let mut any: bool = false;
+  for i in 0..len(s.preview)
+    invariant len(st.out) <= 549755813888 && room <= 600
+  {
+    let raw: ref str = vec_get::<String>(s.preview, i);
+    let u: usize = units(raw);
+    let clip: bool = u > 200;
+    if clip { st.truncated = true; }
+    let mut line_units: usize = u;
+    if clip { line_units = 200; }
+    if keep || line_units + 1 <= room {
+      if any { st.out = lit(move st.out, ","); } else { st.out = lit(move st.out, ",\"preview\":["); }
+      any = true;
+      st.out = fit_val(move st.out, raw, 200, clip);
+      if !keep { room = room - (line_units + 1); }
+    } else {
+      st.truncated = true;
+    }
+  }
+  if any { st.out = lit(move st.out, "]"); }
+  return move st;
+}
+
+fn push_step(take w: Wr, s: Step) -> Wr ! alloc
+{
+  let mut st: Wr = move w;
+  st.out = lit(move st.out, "{\"action\":");
+  st.out = text_val(move st.out, s.action);
+  st.out = lit(move st.out, ",\"title\":");
+  st.out = text_val(move st.out, s.title);
+  st.out = lit(move st.out, ",\"status\":");
+  st.out = push_status(move st.out, s.status);
+  st.out = put(move st.out, ",\"target\":", s.target);
+  st.out = put_flag(move st.out, ",\"irreversible\":", s.irreversible);
+  st = put_fit(move st, ",\"problem\":", s.problem, 300);
+  let problem_clip: bool = st.clipped;
+  st = put_fit(move st, ",\"result\":", s.result, 300);
+  let result_clip: bool = st.clipped;
+  // The transport keys go only with an unclipped text (also when the text is absent).
+  if !problem_clip { st.out = put_i18n(move st.out, ",\"problemI18n\":", s.problem_i18n); }
+  if !result_clip { st.out = put_i18n(move st.out, ",\"resultI18n\":", s.result_i18n); }
+  if len(s.preview) > 0 { st = push_preview(move st, s); }
+  st.out = lit(move st.out, "}");
+  return move st;
+}
+
+fn push_plan(take w: Wr, p: Plan) -> Wr ! alloc
+{
+  let mut st: Wr = move w;
+  st.out = lit(move st.out, ",\"plan\":{\"id\":");
+  st.out = text_val(move st.out, p.id);
+  st.out = lit(move st.out, ",\"title\":");
+  st.out = text_val(move st.out, p.title);
+  st.out = lit(move st.out, ",\"steps\":[");
+  let mut shown: usize = len(p.steps);
+  if shown > 30 { shown = 30; st.truncated = true; }
+  for i in 0..shown
+    invariant len(st.out) <= 549755813888
+  {
+    if i > 0 { st.out = lit(move st.out, ","); }
+    st = push_step(move st, vec_get::<Step>(p.steps, i));
+  }
+  st.out = lit(move st.out, "],\"state\":");
+  st.out = push_pstate(move st.out, p.state);
+  st.out = put_flag(move st.out, ",\"stopRequested\":", p.stop_requested);
+  st = put_fit(move st, ",\"summary\":", p.summary, 300);
+  st.out = lit(move st.out, "}");
+  return move st;
+}
+
+fn push_chain(take w: Wr, c: Chain) -> Wr ! alloc
+{
+  let mut st: Wr = move w;
+  st.out = lit(move st.out, ",\"chain\":{\"count\":");
+  st.out = uint_val(move st.out, c.count);
+  st.out = lit(move st.out, ",\"limit\":");
+  st.out = uint_val(move st.out, c.limit);
+  st.out = lit(move st.out, ",\"extend\":");
+  st.out = uint_val(move st.out, c.extend);
+  st.out = lit(move st.out, ",\"path\":[");
+  for i in 0..len(c.path)
+    invariant len(st.out) <= 549755813888
+  {
+    if i > 0 { st.out = lit(move st.out, ","); }
+    st.out = text_val(move st.out, vec_get::<Line>(c.path, i).text);
+  }
+  st.out = lit(move st.out, "]");
+  st = put_fit(move st, ",\"next\":", c.next, 300);
+  st.out = lit(move st.out, "}");
+  return move st;
+}
+
+pub fn app_action_of(a: AppAction) -> String ! alloc
+{
+  let mut st: Wr = Wr { out: string_with_capacity(512), truncated: false, clipped: false };
+  st.out = lit(move st.out, "{\"action\":");
+  st.out = text_val(move st.out, a.action);
+  st.out = lit(move st.out, ",\"title\":");
+  st.out = text_val(move st.out, a.title);
+  if let Some(t) = a.targets {
+    st.out = lit(move st.out, ",\"targets\":[");
+    for i in 0..len(t.items)
+      invariant len(st.out) <= 549755813888
+    {
+      if i > 0 { st.out = lit(move st.out, ","); }
+      st.out = text_val(move st.out, vec_get::<Line>(t.items, i).text);
+    }
+    st.out = lit(move st.out, "]");
+  }
+  if let Some(c) = a.change {
+    st.out = lit(move st.out, ",\"change\":{\"from\":");
+    st.out = text_val(move st.out, c.from);
+    st.out = lit(move st.out, ",\"to\":");
+    st.out = text_val(move st.out, c.to);
+    st.out = put_raw(move st.out, ",\"fromI18n\":", c.from_i18n_json);
+    st.out = put_raw(move st.out, ",\"toI18n\":", c.to_i18n_json);
+    st.out = lit(move st.out, "}");
+  }
+  st.out = put(move st.out, ",\"undo\":", a.undo);
+  st.out = put_raw(move st.out, ",\"undoI18n\":", a.undo_i18n_json);
+  st.out = put_flag(move st.out, ",\"irreversible\":", a.irreversible);
+  st.out = put_flag(move st.out, ",\"external\":", a.external);
+  // details: the transport pieces go only with an unclipped text.
+  if let Some(d) = a.details {
+    st = put_fit(move st, ",\"details\":", a.details, 2000);
+    if !st.clipped { st.out = put_raw(move st.out, ",\"detailsI18n\":", a.details_i18n_json); }
+  }
+  if let Some(p) = a.plan { st = push_plan(move st, p); }
+  if let Some(c) = a.chain { st = push_chain(move st, c); }
+  if st.truncated { st.out = lit(move st.out, ",\"truncated\":true"); }
+  st.out = lit(move st.out, "}");
+  let mut o: String = move st.out;
+  return move o;
+}
+
+// Writes `{"by":"device","deviceId":..,"name":..}`; an absent name is "".
+fn push_device(take out: String, id: str, by: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"by\":\"device\",\"deviceId\":");
+  o = text_val(move o, id);
+  o = lit(move o, ",\"name\":");
+  match by {
+    Some(t) => { o = text_val(move o, t); },
+    None => { o = lit(move o, "\"\""); },
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+enum Who { Nobody, Pc, Device }
+
+// A text is "truthy" when it is present and not empty.
+fn present(v: Option<String>) -> bool
+{
+  match v {
+    Some(t) => { return len(t) > 0; },
+    None => { return false; },
+  }
+}
+
+fn host_text(v: Option<String>) -> bool
+{
+  match v {
+    Some(t) => { return string_eq(t, "호스트 창"); },
+    None => { return false; },
+  }
+}
+
+// `answeredSource` + the choice of `putAnsweredBy`: a local answer is the PC; a device answer needs a device id; an old record (no source
+// code) with a device id is a device, one with the saved text '호스트 창' and no device id is the PC, any other old record writes nothing.
+fn who_of(from: Option<AFrom>, by: Option<String>, device: Option<String>) -> Who
+{
+  let has_device: bool = present(device);
+  match from {
+    Some(f) => {
+      match f {
+        AFrom::Local => { return Who::Pc; },
+        AFrom::Device => {
+          if has_device { return Who::Device; }
+          return Who::Nobody;
+        },
+      }
+    },
+    None => {
+      if !present(by) && !has_device { return Who::Nobody; }
+      if has_device { return Who::Device; }
+      if host_text(by) { return Who::Pc; }
+      return Who::Nobody;
+    },
+  }
+}
+
+// putAnsweredBy: the `answeredBy` member value text, None when nothing is written.
+pub fn answered_by_of(a: Answered) -> Option<String> ! alloc
+{
+  let who: Who = who_of(a.from, a.by, a.device);
+  let mut o: String = string_new();
+  match who {
+    Who::Nobody => { return None; },
+    Who::Pc => { o = lit(move o, "{\"by\":\"pc\"}"); },
+    Who::Device => {
+      match a.device {
+        Some(d) => { o = push_device(move o, d, a.by); },
+        None => {},
+      }
+    },
+  }
+  return Some(move o);
+}
