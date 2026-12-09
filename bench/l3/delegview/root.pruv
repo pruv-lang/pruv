@@ -1,0 +1,1671 @@
+// LMAP-WJ: Lair f049c81ab src/remote/phone-shapes.ts delegationOf (448-466), delegationExtrasOf (387-421), cut (37), firstLine
+// (39-42), RUN_STATUS (160-162), pickSet (313-317), TARGET_KEYS (319), writeOf (365-384) with writeFileOf / putScrubbed /
+// writeOpOf (323-342), put (44-46), putI18n (49-52), scrubWireArgs (1187-1189) and src/shared/i18n/wire.ts isWireText (39-46).
+// Hand Rust (hand/delegview.rs) has the same types, fns and loops. `delegation_of` writes the `JSON.stringify` text of the
+// Lair `Json` object in one pass into one reserved `String` (keys in insertion order).
+// Copied read-only: `space_at`, `space_before`, `units`, the `scrub` byte scan, `cut`, `first_line` and their private fns
+// from bench/l3/phonetext / phonequeue (LMAP-TN, LMAP-VZ), `RunStatus`, `push_status_label`, `spush`, `push_first`; the
+// writer and the write-delegation shapers from bench/l3/delegwrite (LMAP-WD); `hex_digit` / `push_escaped` from jsonkeep.
+// LMAP-WD: Lair 3a86c2288 src/remote/phone-shapes.ts put (44-46), putI18n (49-52), pickSet (313-317), writeFileOf (323-328),
+// putScrubbed (331-334), writeOpOf (337-342), delegationPreviewOf (345-353), delegationChangeOf (356-362), writeOf (365-384),
+// scrubWireArgs (1187-1189) and src/shared/i18n/wire.ts isWireText (39-46). Hand Rust (hand/delegwrite.rs) has the same
+// types, fns and loops. Each shaper writes the `JSON.stringify` text of the Lair `Json` object in one pass into one
+// reserved `String` (keys in insertion order).
+// Copied read-only: `space_at`, `space_before`, `units` and the `scrub` byte scan (with `view` / `own`) from
+// bench/l3/phonetext (LMAP-TN); `hex_digit` / `push_escaped` from bench/l3/jsonkeep (LMAP-VP); the writer (`lit`,
+// `text_val`, `put`, `put_bool`, `finite`, `is_wire_text`, `push_arg`, `put_i18n`) from bench/l3/phonequeue (LMAP-VZ),
+// with the scrub-args branch added.
+// A WireText arg value: the host tags `typeof` and writes a number as JS `String(n)` (GAPFIX16-S4: no f64 payload enum).
+pub enum ArgVal { Str(text: String), Num(text: String), Other }
+
+pub struct WireArg { name: String, value: ArgVal }
+
+// `args` would be `Option<Vec<WireArg>>`; an Option<Vec<_>> field in an entry record is refused (GAPFIX11-D1).
+pub struct WireText { key: String, has_args: bool, args: Vec<WireArg> }
+
+pub enum FileKind { Added, Modified, Deleted, Unknown }
+
+pub struct WriteFile {
+  path: String, kind: FileKind, added: Option<usize>, removed: Option<usize>, binary: Option<bool>,
+  reason: Option<String>, reason_i18n: Option<WireText>,
+}
+
+pub enum OpKind { Apply, Undo }
+
+pub enum By { Main, User }
+
+pub enum Stage { Preparing, Writing, Done, Partial, Failed, Interrupted }
+
+pub enum FileAction { Write, Delete }
+
+pub enum FileResult { Pending, Written, Deleted, Skipped, Failed }
+
+// `merged?: true` in Lair: false is absent.
+pub struct OpFile { path: String, action: FileAction, result: FileResult, merged: bool, reason: Option<String> }
+
+pub struct Op {
+  id: String, kind: OpKind, attempt_id: String, stage: Stage, started_at: String, by: Option<By>,
+  undo_of: Option<String>, completed_at: Option<String>, files: Vec<OpFile>, error: Option<String>,
+}
+
+pub enum AStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown, Preparing }
+
+// `resultUnknown?: true` is a bool (false is absent); `ignoredNew` / `files` would be `Option<Vec<_>>` (GAPFIX11-D1).
+pub struct Attempt {
+  id: String, index: usize, engine: String, model: String, status: AStatus, started_at: String,
+  completed_at: Option<String>, result_unknown: bool, reply: Option<String>, partial_reply: Option<String>,
+  error: Option<String>, has_ignored_new: bool, ignored_new: Vec<String>, files_error: Option<String>,
+  files_error_i18n: Option<WireText>, blocked: Option<String>, blocked_i18n: Option<WireText>, has_place: bool,
+  has_files: bool, files: Vec<WriteFile>,
+}
+
+// `Applied` would carry `by: Option<By>`; an enum-typed payload field is refused at the entry (LMAPWD-G1), so `by`
+// sits next to the outcome as `outcome_by`. `ops` would be `Option<Vec<Op>>` (GAPFIX11-D1).
+pub enum WOutcome { Applied(at: String, attempt_id: String, op_id: String), Discarded(at: String) }
+
+pub struct Write { attempts: Vec<Attempt>, has_ops: bool, ops: Vec<Op>, outcome: Option<WOutcome>, outcome_by: Option<By> }
+
+pub enum RunStatus { Running, Completed, Failed, Interrupted, Unknown, Timeout, Stopped, Other(raw: String) }
+
+// A Delegation status the union does not list (the open `RUN_STATUS[item.status] ?? item.status` case) is `Other(raw)`;
+// the host passes `Other` only for a text that is none of the seven names (RunStatus is the phonequeue enum).
+pub enum Mode { Research, Generate, Command, Write, Check }
+pub enum Proc { Alive, Gone, Unchecked }
+// `exitCode !== undefined`: absent is skipped, null (a signal end or unknown) is written `null`, a number is written.
+pub enum ExitCode { Absent, Signal, Code(n: i64) }
+// `Usage`: `cachedInputTokens: number | null` is always written (null for None); `cacheWriteTokens?` only when present.
+pub struct Usage { input_tokens: i64, cached_input_tokens: Option<i64>, output_tokens: i64, cache_write_tokens: Option<i64> }
+pub struct StartAccount { id: Option<String>, name: Option<String> }
+// `credit?: true` / `allBlocked?: true`: false is absent. The host lists the fields in the interface order of start-choice.ts.
+pub struct StartChoice {
+  engine: String, to_engine: Option<String>, to_model: Option<String>, from_account: Option<StartAccount>,
+  to_account: Option<StartAccount>, reason: String, credit: bool, scope: Option<String>, all_blocked: bool, reset_at: Option<String>,
+}
+pub struct Target { engine: Option<String>, model: Option<String>, effort: Option<String>, account: Option<String> }
+pub struct Requested { role: Option<String>, mode: Option<String>, folder: Option<String>, timeout_minutes: Option<i64>, target: Option<Target> }
+pub struct Direct {
+  request_id: Option<String>, client_request_id: Option<String>, task: Option<String>, at: Option<String>, approval: Option<String>,
+  role: Option<String>, mode: Option<String>, folder: Option<String>, timeout_minutes: Option<i64>, target: Option<Target>,
+  continue_of: Option<String>,
+}
+pub struct Handoff { from: String, to: String, reason: String, cause: Option<String>, id: Option<String>, at: Option<String> }
+pub struct MainApply { attempt: i64, at: String, state: String, detail: Option<String>, by: Option<String> }
+pub struct Account { id: String, name: String }
+pub struct Pending { id: String, command: String, cwd: String, reason: String, at: String }
+pub struct Activity {
+  total: i64, read: i64, search: i64, list: i64, command: i64, web: i64, edit: i64, other: i64, failed: i64, unconfirmed: i64,
+  capped: Option<bool>,
+}
+// `item.resolved` is `resolved_by` + `has_filled` + `filled` (`Option<Vec<_>>` and an Option<record> holding a Vec are refused: GAPFIX11-D1, LMAPPLAN116-G1).
+// `item.write` is the separate `has_write` / `write` entry params (j1g refused a Write field, j1h accepted the param).
+// `costUsd` arrives as the host's `String(n)` (no f64 on rs/llvm: LG-26); `finite` decides null.
+pub struct Delegation {
+  id: String, turn_id: String, engine: Option<String>, model: Option<String>, mode: Mode, directory: String, status: RunStatus,
+  created_at: String, usage: Option<Usage>, completed_at: Option<String>, has_result: Option<bool>, result_truncated: Option<bool>,
+  error: Option<String>, error_i18n: Option<WireText>, cost_usd_text: Option<String>, delivered_turn_id: Option<String>,
+  outcome: Option<String>, unknown_reason: Option<String>, unknown_reason_i18n: Option<WireText>, unknown_process: Option<Proc>,
+  unknown_released_at: Option<String>, task: String, command: Option<String>, description: Option<String>,
+  timeout_minutes: Option<i64>, role: Option<String>, policy_source: Option<String>, effort: Option<String>,
+  fallback: Option<String>, origin: Option<String>, retry_of: Option<String>, attempt: Option<i64>, exit_code: ExitCode,
+  fallback_i18n: Option<WireText>, start_choice: Option<StartChoice>, account: Option<Account>, requested: Option<Requested>,
+  direct: Option<Direct>, resolved_by: Option<String>, has_filled: bool, filled: Vec<String>, pending_approval: Option<Pending>,
+  main_apply: Option<MainApply>, deadline_at: Option<String>, corrected_at: Option<String>,
+  correction_delivered_turn_id: Option<String>, handoffs: Vec<Handoff>, delivery_wait: bool, delivery_canceled: bool,
+  followup_of: Option<String>, followup_count: Option<i64>, followup_allowed: bool, activity_summary: Option<Activity>,
+}
+
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// A borrowed view of a text field.
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// text.length > max ? `${text.slice(0, max - 1)}…` : text. A cut inside a surrogate pair gives U+FFFD (KD-TN1).
+fn cut(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  if units(text) <= max { return string_from(text); }
+  let end: usize = max - 1;
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    if used == end { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == end { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+fn has_bold(t: str) -> bool
+{
+  let mut i: usize = 0;
+  while i + 1 < len(t)
+    invariant i < len(t) || i == 0
+    decreases len(t) - i
+  {
+    if t[i] == 42 && t[i + 1] == 42 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Copy of t without every non-overlapping `**` (left to right).
+fn unbold(t: str) -> String ! alloc
+  requires len(t) <= 1000000
+  ensures len(result) <= len(t)
+{
+  let mut out: String = string_new();
+  let mut run: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && run <= i && len(out) <= run
+    decreases len(t) - i
+  {
+    if i + 1 < len(t) && t[i] == 42 && t[i + 1] == 42 {
+      if is_char_boundary(t, i64(run)) && is_char_boundary(t, i64(i)) {
+        out = string_push_str(move out, subview(t, i64(run), i64(i)));
+      }
+      i = i + 2;
+      run = i;
+    } else { i = i + 1; }
+  }
+  if is_char_boundary(t, i64(run)) { out = string_push_str(move out, subview(t, i64(run), len(t))); }
+  return move out;
+}
+
+// Byte count of the markdown prefix `#{1,6}\s+`, `[-*>]\s+` or `\d+\.\s+` of a trimmed line, 0 if none.
+fn md_prefix(t: str) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  if n == 0 { return 0; }
+  let c: i64 = i64(t[0]);
+  let mut k: usize = 0;
+  if c == 35 {
+    while k < n && k < 7 && t[k] == 35
+      invariant k <= n && k <= 7
+      decreases n - k
+    { k = k + 1; }
+    if k > 6 { return 0; }
+  } else if c == 45 || c == 42 || c == 62 {
+    k = 1;
+  } else if c >= 48 && c <= 57 {
+    while k < n && t[k] >= 48 && t[k] <= 57
+      invariant k <= n
+      decreases n - k
+    { k = k + 1; }
+    if k >= n || t[k] != 46 { return 0; }
+    k = k + 1;
+  } else { return 0; }
+  if k >= n { return 0; }
+  if space_at(t, k) == 0 { return 0; }
+  while k < n
+    invariant k <= n
+    decreases n - k
+  {
+    let w: usize = space_at(t, k);
+    if w == 0 { break; }
+    k = k + w;
+  }
+  return k;
+}
+
+fn stripped(line: str) -> ref str from(line)
+  ensures len(result) <= len(line)
+{
+  let k: usize = md_prefix(line);
+  if is_char_boundary(line, i64(k)) { return subview(line, i64(k), len(line)); }
+  return line;
+}
+
+// firstLine: the first non-blank line without its markdown mark and `**`, cut to max units.
+fn first_line(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  let n: usize = len(text);
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1
+    decreases n + 1 - start
+  {
+    let mut end: usize = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    { end = end + 1; }
+    if is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end)) {
+      let line: ref str = trimmed(subview(text, i64(start), i64(end)));
+      if len(line) > 0 {
+        let body: ref str = stripped(line);
+        if has_bold(body) {
+          let plain: String = unbold(body);
+          return cut(trimmed(plain), max);
+        }
+        return cut(trimmed(body), max);
+      }
+    }
+    start = end + 1;
+  }
+  return string_new();
+}
+
+// PATH_START lookbehind: start of text or one of white space, " ' ( : = [ , right before p.
+fn behind_ok(t: str, p: usize) -> bool
+  requires p <= len(t)
+{
+  if p == 0 { return true; }
+  let c: i64 = i64(t[p - 1]);
+  if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { return true; }
+  return space_before(t, 0, p) > 0;
+}
+
+fn is_alpha(c: i64) -> bool
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// [A-Za-z][A-Za-z0-9+.-]*:// starting at p.
+fn scheme_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  if !is_alpha(i64(t[p])) { return false; }
+  let mut j: usize = p + 1;
+  while j < len(t) && (is_alpha(i64(t[j])) || (i64(t[j]) >= 48 && i64(t[j]) <= 57) || t[j] == 43 || t[j] == 46 || t[j] == 45)
+    invariant p < j && j <= len(t)
+    decreases len(t) - j
+  {
+    j = j + 1;
+  }
+  return j + 2 < len(t) && t[j] == 58 && t[j + 1] == 47 && t[j + 2] == 47;
+}
+
+// One of: scheme://, X:/ or X:\, two backslashes, ~/, or / followed by a non-space.
+fn path_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  let c: i64 = i64(t[p]);
+  if is_alpha(c) {
+    if scheme_at(t, p) { return true; }
+    return p + 2 < len(t) && t[p + 1] == 58 && (t[p + 2] == 47 || t[p + 2] == 92);
+  }
+  if c == 92 { return p + 1 < len(t) && t[p + 1] == 92; }
+  if c == 126 { return p + 1 < len(t) && t[p + 1] == 47; }
+  if c == 47 { return p + 1 < len(t) && space_at(t, p + 1) == 0; }
+  return false;
+}
+
+fn find_start(t: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut p: usize = 0;
+  while p < len(t)
+    invariant p <= len(t)
+    decreases len(t) - p
+  {
+    if behind_ok(t, p) && path_at(t, p) && is_char_boundary(t, i64(p)) { return Some(p); }
+    p = p + 1;
+  }
+  return None;
+}
+
+// Index of the closing char for a path that starts at p inside ( ) with nesting, or inside matching quotes.
+fn close_end(t: str, p: usize, q: i64) -> Option<usize>
+  requires p <= len(t)
+  ensures is_some(result) ==> p <= some_val(result) && some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut depth: usize = 0;
+  let mut i: usize = p;
+  while i < len(t)
+    invariant p <= i && i <= len(t) && depth <= i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if q == 41 {
+      if c == 40 { depth = depth + 1; }
+      else if c == 41 {
+        if depth == 0 && is_char_boundary(t, i64(i)) { return Some(i); }
+        depth = depth - 1;
+      }
+    } else if c == q && is_char_boundary(t, i64(i)) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+
+// head = text before p with trailing white space and " ' ( : = [ , removed.
+fn head_end(t: str, p: usize) -> usize
+  requires p <= len(t)
+  ensures result <= p
+{
+  let mut e: usize = p;
+  while e > 0
+    invariant e <= p
+    decreases e
+  {
+    let sb: usize = space_before(t, 0, e);
+    if sb > 0 { e = e - sb; }
+    else {
+      let c: i64 = i64(t[e - 1]);
+      if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { e = e - 1; }
+      else { return e; }
+    }
+  }
+  return e;
+}
+
+// scrub: cut paths and addresses out of free text (at most 20 passes).
+fn scrub(text: str) -> String ! alloc
+  requires len(text) <= 1000000
+{
+  let mut out: String = own(text);
+  let mut pass: usize = 0;
+  while pass < 20
+    invariant pass <= 20 && len(out) <= len(text) + 100 * pass
+    decreases 20 - pass
+  {
+    let r: ref str = view(out);
+    match find_start(r) {
+      None => { return move out; },
+      Some(p) => {
+        let mut q: i64 = 0;
+        if p > 0 {
+          let b: i64 = i64(r[p - 1]);
+          if b == 40 { q = 41; } else if b == 34 || b == 39 { q = b; }
+        }
+        let found: Option<usize> = if q == 0 { None } else { close_end(r, p, q) };
+        match found {
+          Some(end) => {
+            let mut next: String = own(subview(r, 0, p));
+            next = string_push_str(move next, "경로는 그 컴퓨터에서 확인");
+            next = string_push_str(move next, subview(r, end, len(r)));
+            out = move next;
+          },
+          None => {
+            let mut h: usize = head_end(r, p);
+            if !is_char_boundary(r, i64(h)) { h = p; }
+            let mut next: String = own(subview(r, 0, h));
+            if h > 0 { next = string_push_str(move next, " "); }
+            next = string_push_str(move next, "(경로·주소는 그 컴퓨터에서 확인해 줘)");
+            return move next;
+          },
+        }
+      },
+    }
+    pass = pass + 1;
+  }
+  return move out;
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+fn int_val(take out: String, n: i64) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(o) + 20 <= 549755813888 { o = string_push_int(move o, n); }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+fn put_uint(take out: String, key: str, v: Option<usize>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(n) = v {
+    o = lit(move o, key);
+    o = uint_val(move o, n);
+  }
+  return move o;
+}
+
+fn put_int(take out: String, key: str, v: Option<i64>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(n) = v {
+    o = lit(move o, key);
+    o = int_val(move o, n);
+  }
+  return move o;
+}
+
+fn put_bool(take out: String, key: str, v: Option<bool>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(b) = v {
+    o = lit(move o, key);
+    if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  }
+  return move o;
+}
+
+// A scrubbed JSON string value; a text past the domain of `scrub` (1e6 bytes) writes "" (out of the judged range).
+fn scrubbed_val(take out: String, t: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(t) <= 1000000 {
+    let s: String = scrub(t);
+    o = text_val(move o, s);
+  } else { o = lit(move o, "\"\""); }
+  return move o;
+}
+
+// putScrubbed: a text value goes through `scrub` (the field type is Option<String>).
+fn put_scrubbed(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = scrubbed_val(move o, t);
+  }
+  return move o;
+}
+
+// Number.isFinite on the host's `String(n)` text.
+fn finite(t: str) -> bool
+{
+  return !string_eq(t, "NaN") && !string_eq(t, "Infinity") && !string_eq(t, "-Infinity");
+}
+
+// isWireText after the host's typeof reads: a non-empty key of at most 200 UTF-16 units, every arg a string or a finite number.
+fn is_wire_text(w: WireText) -> bool
+{
+  if len(w.key) == 0 || units(w.key) > 200 { return false; }
+  if !w.has_args { return true; }
+  for i in 0..len(w.args)
+  {
+    match vec_get::<WireArg>(w.args, i).value {
+      ArgVal::Str(t) => {},
+      ArgVal::Num(t) => { if !finite(t) { return false; } },
+      ArgVal::Other => { return false; },
+    }
+  }
+  return true;
+}
+
+// One arg; with `scrub_args` a string value goes through `scrub` (scrubWireArgs), a number stays.
+fn push_arg(take out: String, a: WireArg, scrub_args: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = text_val(move o, a.name);
+  o = lit(move o, ":");
+  match a.value {
+    ArgVal::Str(t) => { if scrub_args { o = scrubbed_val(move o, t); } else { o = text_val(move o, t); } },
+    ArgVal::Num(t) => { o = lit(move o, t); },
+    ArgVal::Other => {},
+  }
+  return move o;
+}
+
+// putI18n(target, outKey, source, field, scrubArgs): `key` is `,"<outKey>I18n":`.
+fn put_i18n(take out: String, key: str, v: Option<WireText>, scrub_args: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let Some(w) = v else { return move o; };
+  if !is_wire_text(w) { return move o; }
+  o = lit(move o, key);
+  o = lit(move o, "{\"key\":");
+  o = text_val(move o, w.key);
+  if w.has_args {
+    o = lit(move o, ",\"args\":{");
+    for i in 0..len(w.args)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_arg(move o, vec_get::<WireArg>(w.args, i), scrub_args);
+    }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// Summary builder: a push that would pass 1e6 bytes (the domain of `cut`) is dropped (out of the judged range).
+fn spush(take s: String, t: str) -> String ! alloc
+  requires len(s) <= 1000000
+  ensures len(result) >= len(s) && len(result) <= 1000000
+{
+  let mut o: String = move s;
+  if len(o) + len(t) <= 1000000 { o = string_push_str(move o, t); }
+  return move o;
+}
+
+// firstLine(t, max) pushed to a summary; a `t` past the domain of `first_line` (1e6 bytes) pushes nothing.
+fn push_first(take s: String, t: str, max: usize) -> String ! alloc
+  requires len(s) <= 1000000 && 1 <= max && max <= 1000000
+  ensures len(result) >= len(s) && len(result) <= 1000000
+{
+  let mut o: String = move s;
+  if len(t) <= 1000000 {
+    let line: String = first_line(t, max);
+    o = spush(move o, line);
+  }
+  return move o;
+}
+
+// RUN_STATUS[status] ?? status.
+fn push_status_label(take s: String, st: RunStatus) -> String ! alloc
+  requires len(s) <= 1000000
+  ensures len(result) >= len(s) && len(result) <= 1000000
+{
+  let mut o: String = move s;
+  match st {
+    RunStatus::Running => { o = spush(move o, "도는 중"); },
+    RunStatus::Completed => { o = spush(move o, "끝남"); },
+    RunStatus::Failed => { o = spush(move o, "실패"); },
+    RunStatus::Interrupted => { o = spush(move o, "중단됨"); },
+    RunStatus::Unknown => { o = spush(move o, "결과 불명"); },
+    RunStatus::Timeout => { o = spush(move o, "시간 초과"); },
+    RunStatus::Stopped => { o = spush(move o, "멈춤"); },
+    RunStatus::Other(raw) => { o = spush(move o, raw); },
+  }
+  return move o;
+}
+
+fn push_run_status(take out: String, st: RunStatus) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match st {
+    RunStatus::Running => { o = lit(move o, "\"running\""); },
+    RunStatus::Completed => { o = lit(move o, "\"completed\""); },
+    RunStatus::Failed => { o = lit(move o, "\"failed\""); },
+    RunStatus::Interrupted => { o = lit(move o, "\"interrupted\""); },
+    RunStatus::Unknown => { o = lit(move o, "\"unknown\""); },
+    RunStatus::Timeout => { o = lit(move o, "\"timeout\""); },
+    RunStatus::Stopped => { o = lit(move o, "\"stopped\""); },
+    RunStatus::Other(raw) => { o = text_val(move o, raw); },
+  }
+  return move o;
+}
+
+fn push_file_kind(take out: String, k: FileKind) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match k {
+    FileKind::Added => { o = lit(move o, "added"); },
+    FileKind::Modified => { o = lit(move o, "modified"); },
+    FileKind::Deleted => { o = lit(move o, "deleted"); },
+    FileKind::Unknown => { o = lit(move o, "unknown"); },
+  }
+  return move o;
+}
+
+fn push_op_kind(take out: String, k: OpKind) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match k {
+    OpKind::Apply => { o = lit(move o, "apply"); },
+    OpKind::Undo => { o = lit(move o, "undo"); },
+  }
+  return move o;
+}
+
+fn push_by(take out: String, b: By) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match b {
+    By::Main => { o = lit(move o, "main"); },
+    By::User => { o = lit(move o, "user"); },
+  }
+  return move o;
+}
+
+fn push_stage(take out: String, s: Stage) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match s {
+    Stage::Preparing => { o = lit(move o, "preparing"); },
+    Stage::Writing => { o = lit(move o, "writing"); },
+    Stage::Done => { o = lit(move o, "done"); },
+    Stage::Partial => { o = lit(move o, "partial"); },
+    Stage::Failed => { o = lit(move o, "failed"); },
+    Stage::Interrupted => { o = lit(move o, "interrupted"); },
+  }
+  return move o;
+}
+
+fn push_action(take out: String, a: FileAction) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match a {
+    FileAction::Write => { o = lit(move o, "write"); },
+    FileAction::Delete => { o = lit(move o, "delete"); },
+  }
+  return move o;
+}
+
+fn push_result(take out: String, r: FileResult) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match r {
+    FileResult::Pending => { o = lit(move o, "pending"); },
+    FileResult::Written => { o = lit(move o, "written"); },
+    FileResult::Deleted => { o = lit(move o, "deleted"); },
+    FileResult::Skipped => { o = lit(move o, "skipped"); },
+    FileResult::Failed => { o = lit(move o, "failed"); },
+  }
+  return move o;
+}
+
+fn push_status(take out: String, s: AStatus) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match s {
+    AStatus::Running => { o = lit(move o, "running"); },
+    AStatus::Completed => { o = lit(move o, "completed"); },
+    AStatus::Failed => { o = lit(move o, "failed"); },
+    AStatus::Timeout => { o = lit(move o, "timeout"); },
+    AStatus::Stopped => { o = lit(move o, "stopped"); },
+    AStatus::Interrupted => { o = lit(move o, "interrupted"); },
+    AStatus::Unknown => { o = lit(move o, "unknown"); },
+    AStatus::Preparing => { o = lit(move o, "preparing"); },
+  }
+  return move o;
+}
+
+// pickSet(x, ['by']): the key only when there is a `by`.
+fn put_by(take out: String, key: str, v: Option<By>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(b) = v {
+    o = lit(move o, key);
+    o = push_by(move o, b);
+    o = lit(move o, "\"");
+  }
+  return move o;
+}
+
+fn push_write_file(take out: String, f: WriteFile) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(f.path) + 16 <= 549755813888 ==> len(result) >= len(out) + len(f.path) + 10
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"path\":");
+  o = text_val(move o, f.path);
+  o = lit(move o, ",\"kind\":\"");
+  o = push_file_kind(move o, f.kind);
+  o = lit(move o, "\"");
+  o = put_uint(move o, ",\"added\":", f.added);
+  o = put_uint(move o, ",\"removed\":", f.removed);
+  o = put_bool(move o, ",\"binary\":", f.binary);
+  o = put_scrubbed(move o, ",\"reason\":", f.reason);
+  o = put_i18n(move o, ",\"reasonI18n\":", f.reason_i18n, true);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_op_file(take out: String, f: OpFile) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"path\":");
+  o = text_val(move o, f.path);
+  o = lit(move o, ",\"action\":\"");
+  o = push_action(move o, f.action);
+  o = lit(move o, "\",\"result\":\"");
+  o = push_result(move o, f.result);
+  o = lit(move o, "\"");
+  if f.merged { o = lit(move o, ",\"merged\":true"); }
+  o = put_scrubbed(move o, ",\"reason\":", f.reason);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_op(take out: String, op: Op) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(op.id) + 14 <= 549755813888 ==> len(result) >= len(out) + len(op.id) + 8
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, op.id);
+  let floor: i64 = len(o);
+  o = lit(move o, ",\"kind\":\"");
+  o = push_op_kind(move o, op.kind);
+  o = lit(move o, "\",\"attemptId\":");
+  o = text_val(move o, op.attempt_id);
+  o = lit(move o, ",\"stage\":\"");
+  o = push_stage(move o, op.stage);
+  o = lit(move o, "\",\"startedAt\":");
+  o = text_val(move o, op.started_at);
+  o = put_by(move o, ",\"by\":\"", op.by);
+  o = put(move o, ",\"undoOf\":", op.undo_of);
+  o = put(move o, ",\"completedAt\":", op.completed_at);
+  o = lit(move o, ",\"files\":[");
+  for i in 0..len(op.files)
+    invariant len(o) >= floor && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_op_file(move o, vec_get::<OpFile>(op.files, i));
+  }
+  o = lit(move o, "]");
+  o = put_scrubbed(move o, ",\"error\":", op.error);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_attempt(take out: String, a: Attempt) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, a.id);
+  o = lit(move o, ",\"index\":");
+  o = uint_val(move o, a.index);
+  o = lit(move o, ",\"engine\":");
+  o = text_val(move o, a.engine);
+  o = lit(move o, ",\"model\":");
+  o = text_val(move o, a.model);
+  o = lit(move o, ",\"status\":\"");
+  o = push_status(move o, a.status);
+  o = lit(move o, "\",\"startedAt\":");
+  o = text_val(move o, a.started_at);
+  o = put(move o, ",\"completedAt\":", a.completed_at);
+  if a.result_unknown { o = lit(move o, ",\"resultUnknown\":true"); }
+  o = put(move o, ",\"reply\":", a.reply);
+  o = put(move o, ",\"partialReply\":", a.partial_reply);
+  o = put(move o, ",\"error\":", a.error);
+  if a.has_ignored_new {
+    o = lit(move o, ",\"ignoredNew\":[");
+    for i in 0..len(a.ignored_new)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = text_val(move o, vec_get::<String>(a.ignored_new, i));
+    }
+    o = lit(move o, "]");
+  }
+  o = put_scrubbed(move o, ",\"filesError\":", a.files_error);
+  o = put_scrubbed(move o, ",\"blocked\":", a.blocked);
+  o = put_i18n(move o, ",\"filesErrorI18n\":", a.files_error_i18n, true);
+  o = put_i18n(move o, ",\"blockedI18n\":", a.blocked_i18n, true);
+  if a.has_place { o = lit(move o, ",\"hasPlace\":true"); } else { o = lit(move o, ",\"hasPlace\":false"); }
+  if a.has_files {
+    o = lit(move o, ",\"files\":[");
+    for i in 0..len(a.files)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_write_file(move o, vec_get::<WriteFile>(a.files, i));
+    }
+    o = lit(move o, "]");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// outcome.kind === 'applied' ? { kind, at, attemptId, opId, ...pickSet(outcome, ['by']) } : { kind, at }.
+fn push_wresult(take out: String, v: Option<WOutcome>, by: Option<By>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let Some(w) = v else { return move o; };
+  match w {
+    WOutcome::Applied(at, attempt_id, op_id) => {
+      o = lit(move o, ",\"outcome\":{\"kind\":\"applied\",\"at\":");
+      o = text_val(move o, at);
+      o = lit(move o, ",\"attemptId\":");
+      o = text_val(move o, attempt_id);
+      o = lit(move o, ",\"opId\":");
+      o = text_val(move o, op_id);
+      o = put_by(move o, ",\"by\":\"", by);
+    },
+    WOutcome::Discarded(at) => {
+      o = lit(move o, ",\"outcome\":{\"kind\":\"discarded\",\"at\":");
+      o = text_val(move o, at);
+    },
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// ---------------------------------------------------------------- pickSet / number / name writers (delegationOf)
+
+// A decimal number text the host wrote with JS `String(n)`; JSON.stringify writes a non-finite number as null.
+fn put_num(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    if finite(t) { o = lit(move o, t); } else { o = lit(move o, "null"); }
+  }
+  return move o;
+}
+
+// The opener of a pickSet object member: `{` for the first present key, `,` after it.
+fn pre(take out: String, first: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if first { o = lit(move o, "{"); } else { o = lit(move o, ","); }
+  return move o;
+}
+
+fn pick_str(take out: String, first: bool, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = pre(move o, first);
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+fn pick_int(take out: String, first: bool, key: str, v: Option<i64>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(n) = v {
+    o = pre(move o, first);
+    o = lit(move o, key);
+    o = int_val(move o, n);
+  }
+  return move o;
+}
+
+// The closer of a pickSet object: `{}` when no key was present.
+fn pick_end(take out: String, first: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if first { o = lit(move o, "{}"); } else { o = lit(move o, "}"); }
+  return move o;
+}
+
+fn push_mode(take out: String, m: Mode) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match m {
+    Mode::Research => { o = lit(move o, "research"); },
+    Mode::Generate => { o = lit(move o, "generate"); },
+    Mode::Command => { o = lit(move o, "command"); },
+    Mode::Write => { o = lit(move o, "write"); },
+    Mode::Check => { o = lit(move o, "check"); },
+  }
+  return move o;
+}
+
+fn push_proc(take out: String, p: Proc) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match p {
+    Proc::Alive => { o = lit(move o, "alive"); },
+    Proc::Gone => { o = lit(move o, "gone"); },
+    Proc::Unchecked => { o = lit(move o, "unchecked"); },
+  }
+  return move o;
+}
+
+// `put(out, 'unknownProcess', ...)` only for the three listed texts: the type is the closed enum, so Some always writes.
+fn put_proc(take out: String, key: str, v: Option<Proc>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(p) = v {
+    o = lit(move o, key);
+    o = push_proc(move o, p);
+    o = lit(move o, "\"");
+  }
+  return move o;
+}
+
+// `Option` presence as a value (`is_some` is only allowed in contracts).
+fn some_str(v: Option<String>) -> bool
+{
+  if let Some(t) = v { return true; }
+  return false;
+}
+
+fn some_int(v: Option<i64>) -> bool
+{
+  if let Some(n) = v { return true; }
+  return false;
+}
+
+// pickSet(target, TARGET_KEYS).
+fn push_target(take out: String, t: Target) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let mut first: bool = true;
+  o = pick_str(move o, first, "\"engine\":", t.engine);
+  first = first && !some_str(t.engine);
+  o = pick_str(move o, first, "\"model\":", t.model);
+  first = first && !some_str(t.model);
+  o = pick_str(move o, first, "\"effort\":", t.effort);
+  first = first && !some_str(t.effort);
+  o = pick_str(move o, first, "\"account\":", t.account);
+  first = first && !some_str(t.account);
+  o = pick_end(move o, first);
+  return move o;
+}
+
+// `value` truthiness of an optional text: present and not empty.
+fn has_text(v: Option<String>) -> bool
+{
+  if let Some(t) = v { return len(t) > 0; }
+  return false;
+}
+
+// requested = pickSet(item.requested, ['role', 'mode', 'folder', 'timeoutMinutes']); requested.target = pickSet(target, TARGET_KEYS).
+fn push_requested(take out: String, r: Requested) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let mut first: bool = true;
+  o = pick_str(move o, first, "\"role\":", r.role);
+  first = first && !some_str(r.role);
+  o = pick_str(move o, first, "\"mode\":", r.mode);
+  first = first && !some_str(r.mode);
+  o = pick_str(move o, first, "\"folder\":", r.folder);
+  first = first && !some_str(r.folder);
+  o = pick_int(move o, first, "\"timeoutMinutes\":", r.timeout_minutes);
+  first = first && !some_int(r.timeout_minutes);
+  if let Some(t) = r.target {
+    o = pre(move o, first);
+    first = false;
+    o = lit(move o, "\"target\":");
+    o = push_target(move o, t);
+  }
+  o = pick_end(move o, first);
+  return move o;
+}
+
+// direct = pickSet(item.direct, [requestId, clientRequestId, task, at, approval, role, mode, folder, timeoutMinutes]); direct.target = ...
+fn push_direct(take out: String, d: Direct) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let mut first: bool = true;
+  o = pick_str(move o, first, "\"requestId\":", d.request_id);
+  first = first && !some_str(d.request_id);
+  o = pick_str(move o, first, "\"clientRequestId\":", d.client_request_id);
+  first = first && !some_str(d.client_request_id);
+  o = pick_str(move o, first, "\"task\":", d.task);
+  first = first && !some_str(d.task);
+  o = pick_str(move o, first, "\"at\":", d.at);
+  first = first && !some_str(d.at);
+  o = pick_str(move o, first, "\"approval\":", d.approval);
+  first = first && !some_str(d.approval);
+  o = pick_str(move o, first, "\"role\":", d.role);
+  first = first && !some_str(d.role);
+  o = pick_str(move o, first, "\"mode\":", d.mode);
+  first = first && !some_str(d.mode);
+  o = pick_str(move o, first, "\"folder\":", d.folder);
+  first = first && !some_str(d.folder);
+  o = pick_int(move o, first, "\"timeoutMinutes\":", d.timeout_minutes);
+  first = first && !some_int(d.timeout_minutes);
+  if let Some(t) = d.target {
+    o = pre(move o, first);
+    first = false;
+    o = lit(move o, "\"target\":");
+    o = push_target(move o, t);
+  }
+  o = pick_end(move o, first);
+  return move o;
+}
+
+// A StartChoice account: `{ id?, name? }` as JSON.stringify writes it.
+fn push_start_account(take out: String, a: StartAccount) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let mut first: bool = true;
+  o = pick_str(move o, first, "\"id\":", a.id);
+  first = first && !some_str(a.id);
+  o = pick_str(move o, first, "\"name\":", a.name);
+  first = first && !some_str(a.name);
+  o = pick_end(move o, first);
+  return move o;
+}
+
+// put(out, 'startChoice', item.startChoice): the whole object, keys in the interface order, undefined keys dropped.
+fn push_start_choice(take out: String, c: StartChoice) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"engine\":");
+  o = text_val(move o, c.engine);
+  o = put(move o, ",\"toEngine\":", c.to_engine);
+  o = put(move o, ",\"toModel\":", c.to_model);
+  if let Some(a) = c.from_account {
+    o = lit(move o, ",\"fromAccount\":");
+    o = push_start_account(move o, a);
+  }
+  if let Some(a) = c.to_account {
+    o = lit(move o, ",\"toAccount\":");
+    o = push_start_account(move o, a);
+  }
+  o = lit(move o, ",\"reason\":");
+  o = text_val(move o, c.reason);
+  if c.credit { o = lit(move o, ",\"credit\":true"); }
+  o = put(move o, ",\"scope\":", c.scope);
+  if c.all_blocked { o = lit(move o, ",\"allBlocked\":true"); }
+  o = put(move o, ",\"resetAt\":", c.reset_at);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// usage: `item.usage ?? null`.
+fn push_usage(take out: String, u: Option<Usage>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let Some(x) = u else { return lit(move o, "null"); };
+  o = lit(move o, "{\"inputTokens\":");
+  o = int_val(move o, x.input_tokens);
+  o = lit(move o, ",\"cachedInputTokens\":");
+  if let Some(n) = x.cached_input_tokens { o = int_val(move o, n); } else { o = lit(move o, "null"); }
+  o = lit(move o, ",\"outputTokens\":");
+  o = int_val(move o, x.output_tokens);
+  o = put_int(move o, ",\"cacheWriteTokens\":", x.cache_write_tokens);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_handoff(take out: String, h: Handoff) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"from\":");
+  o = text_val(move o, h.from);
+  o = lit(move o, ",\"to\":");
+  o = text_val(move o, h.to);
+  o = lit(move o, ",\"reason\":");
+  o = text_val(move o, h.reason);
+  o = put(move o, ",\"cause\":", h.cause);
+  o = put(move o, ",\"id\":", h.id);
+  o = put(move o, ",\"at\":", h.at);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// pickSet(item.activitySummary, [total, read, search, list, command, web, edit, other, failed, unconfirmed, capped]).
+fn push_activity(take out: String, a: Activity) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"total\":");
+  o = int_val(move o, a.total);
+  o = lit(move o, ",\"read\":");
+  o = int_val(move o, a.read);
+  o = lit(move o, ",\"search\":");
+  o = int_val(move o, a.search);
+  o = lit(move o, ",\"list\":");
+  o = int_val(move o, a.list);
+  o = lit(move o, ",\"command\":");
+  o = int_val(move o, a.command);
+  o = lit(move o, ",\"web\":");
+  o = int_val(move o, a.web);
+  o = lit(move o, ",\"edit\":");
+  o = int_val(move o, a.edit);
+  o = lit(move o, ",\"other\":");
+  o = int_val(move o, a.other);
+  o = lit(move o, ",\"failed\":");
+  o = int_val(move o, a.failed);
+  o = lit(move o, ",\"unconfirmed\":");
+  o = int_val(move o, a.unconfirmed);
+  o = put_bool(move o, ",\"capped\":", a.capped);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// The `summary` template of delegationOf before its cut.
+fn delegation_summary(item: Delegation) -> String ! alloc
+  ensures len(result) <= 1000000
+{
+  let mut s: String = string_new();
+  s = spush(move s, "위임(");
+  match item.mode {
+    Mode::Command => { s = spush(move s, "명령"); },
+    Mode::Research => { s = spush(move s, "조사"); },
+    Mode::Check => { s = spush(move s, "조사"); },
+    Mode::Generate => { s = spush(move s, "생성"); },
+    Mode::Write => { s = spush(move s, "생성"); },
+  }
+  s = spush(move s, ") · ");
+  s = push_status_label(move s, item.status);
+  if let Some(e) = item.error {
+    if len(e) > 0 {
+      s = spush(move s, " · ");
+      s = push_first(move s, e, 80);
+    }
+  }
+  return move s;
+}
+
+// writeOf(item.write) pushed into the delegation text.
+fn push_write(take out: String, write: Write) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"attempts\":[");
+  for i in 0..len(write.attempts)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_attempt(move o, vec_get::<Attempt>(write.attempts, i));
+  }
+  o = lit(move o, "]");
+  if write.has_ops {
+    o = lit(move o, ",\"ops\":[");
+    for i in 0..len(write.ops)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_op(move o, vec_get::<Op>(write.ops, i));
+    }
+    o = lit(move o, "]");
+  }
+  o = push_wresult(move o, write.outcome, write.outcome_by);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// delegationExtrasOf: the contract 2 members, in the Lair insertion order, in four parts (a smaller proof each).
+// executor .. fallbackI18n
+fn extras_a(take out: String, item: Delegation) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match item.mode {
+    Mode::Command => { o = lit(move o, ",\"executor\":{\"kind\":\"shell\"}"); },
+    Mode::Research => { o = lit(move o, ",\"executor\":{\"kind\":\"worker\"}"); },
+    Mode::Generate => { o = lit(move o, ",\"executor\":{\"kind\":\"worker\"}"); },
+    Mode::Write => { o = lit(move o, ",\"executor\":{\"kind\":\"worker\"}"); },
+    Mode::Check => { o = lit(move o, ",\"executor\":{\"kind\":\"worker\"}"); },
+  }
+  o = put(move o, ",\"unknownReleasedAt\":", item.unknown_released_at);
+  o = lit(move o, ",\"task\":");
+  o = text_val(move o, item.task);
+  o = put(move o, ",\"command\":", item.command);
+  o = put(move o, ",\"description\":", item.description);
+  o = put_int(move o, ",\"timeoutMinutes\":", item.timeout_minutes);
+  o = put(move o, ",\"role\":", item.role);
+  o = put(move o, ",\"policySource\":", item.policy_source);
+  o = put(move o, ",\"effort\":", item.effort);
+  o = put(move o, ",\"fallback\":", item.fallback);
+  o = put(move o, ",\"origin\":", item.origin);
+  o = put(move o, ",\"retryOf\":", item.retry_of);
+  o = put_int(move o, ",\"attempt\":", item.attempt);
+  match item.exit_code {
+    ExitCode::Absent => {},
+    ExitCode::Signal => { o = lit(move o, ",\"exitCode\":null"); },
+    ExitCode::Code(n) => {
+      o = lit(move o, ",\"exitCode\":");
+      o = int_val(move o, n);
+    },
+  }
+  if has_text(item.fallback) { o = put_i18n(move o, ",\"fallbackI18n\":", item.fallback_i18n, false); }
+  return move o;
+}
+
+// startChoice .. pendingApproval
+fn extras_b(take out: String, item: Delegation) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(c) = item.start_choice {
+    o = lit(move o, ",\"startChoice\":");
+    o = push_start_choice(move o, c);
+  }
+  if let Some(a) = item.account {
+    o = lit(move o, ",\"account\":{\"id\":");
+    o = text_val(move o, a.id);
+    o = lit(move o, ",\"name\":");
+    o = text_val(move o, a.name);
+    o = lit(move o, "}");
+  }
+  if let Some(r) = item.requested {
+    o = lit(move o, ",\"requested\":");
+    o = push_requested(move o, r);
+  }
+  if let Some(d) = item.direct {
+    o = lit(move o, ",\"direct\":");
+    o = push_direct(move o, d);
+  }
+  if let Some(by) = item.resolved_by {
+    o = lit(move o, ",\"resolved\":{\"by\":");
+    o = text_val(move o, by);
+    if item.has_filled {
+      o = lit(move o, ",\"filled\":[");
+      for i in 0..len(item.filled)
+        invariant len(o) >= len(out) && len(o) <= 549755813888
+      {
+        if i > 0 { o = lit(move o, ","); }
+        o = text_val(move o, vec_get::<String>(item.filled, i));
+      }
+      o = lit(move o, "]");
+    }
+    o = lit(move o, "}");
+  }
+  if let Some(p) = item.pending_approval {
+    o = lit(move o, ",\"pendingApproval\":{\"id\":");
+    o = text_val(move o, p.id);
+    o = lit(move o, ",\"command\":");
+    o = text_val(move o, p.command);
+    o = lit(move o, ",\"cwd\":");
+    o = text_val(move o, p.cwd);
+    o = lit(move o, ",\"reason\":");
+    o = text_val(move o, p.reason);
+    o = lit(move o, ",\"at\":");
+    o = text_val(move o, p.at);
+    o = lit(move o, "}");
+  }
+  return move o;
+}
+
+// write .. handoffs
+fn extras_c(take out: String, item: Delegation, has_write: bool, write: Write) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if has_write {
+    o = lit(move o, ",\"write\":");
+    o = push_write(move o, write);
+  }
+  if let Some(m) = item.main_apply {
+    o = lit(move o, ",\"mainApply\":{\"attempt\":");
+    o = int_val(move o, m.attempt);
+    o = lit(move o, ",\"at\":");
+    o = text_val(move o, m.at);
+    o = lit(move o, ",\"state\":");
+    o = text_val(move o, m.state);
+    o = put(move o, ",\"detail\":", m.detail);
+    o = put(move o, ",\"by\":", m.by);
+    o = lit(move o, "}");
+  }
+  o = put(move o, ",\"deadlineAt\":", item.deadline_at);
+  o = put(move o, ",\"correctedAt\":", item.corrected_at);
+  o = put(move o, ",\"correctionDeliveredTurnId\":", item.correction_delivered_turn_id);
+  if len(item.handoffs) > 0 {
+    o = lit(move o, ",\"handoffs\":[");
+    for i in 0..len(item.handoffs)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_handoff(move o, vec_get::<Handoff>(item.handoffs, i));
+    }
+    o = lit(move o, "]");
+  }
+  return move o;
+}
+
+// deliveryWait .. activitySummary
+fn extras_d(take out: String, item: Delegation) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if item.delivery_wait { o = lit(move o, ",\"deliveryWait\":true"); }
+  if item.delivery_canceled { o = lit(move o, ",\"deliveryCanceled\":true"); }
+  o = put(move o, ",\"followupOf\":", item.followup_of);
+  o = put_int(move o, ",\"followupCount\":", item.followup_count);
+  if let Some(d) = item.direct { o = put(move o, ",\"continueOf\":", d.continue_of); }
+  if item.followup_allowed { o = lit(move o, ",\"followupAllowed\":true"); }
+  if let Some(a) = item.activity_summary {
+    o = lit(move o, ",\"activitySummary\":");
+    o = push_activity(move o, a);
+  }
+  return move o;
+}
+
+fn push_extras(take out: String, item: Delegation, has_write: bool, write: Write) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = extras_a(move o, item);
+  o = extras_b(move o, item);
+  o = extras_c(move o, item, has_write, write);
+  o = extras_d(move o, item);
+  return move o;
+}
+
+// delegationOf(item, contract): contract 1 lowers command / check / write to research and leaves the contract 2 members out.
+pub fn delegation_of(item: Delegation, has_write: bool, write: Write, contract: i64) -> String ! alloc
+  requires len(write.attempts) <= 1000000 && len(write.ops) <= 1000000 && len(item.id) <= 1000000 && len(item.turn_id) <= 1000000
+  requires len(item.directory) <= 1000000 && len(item.task) <= 1000000 && len(item.created_at) <= 1000000
+  ensures len(result) >= len(item.id) + 8
+{
+  let mut o: String = string_with_capacity(1024 + len(item.id) + len(item.turn_id) + len(item.directory) + len(item.task) + len(item.created_at) + 320 * len(write.attempts) + 256 * len(write.ops));
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, item.id);
+  o = lit(move o, ",\"turnId\":");
+  o = text_val(move o, item.turn_id);
+  o = lit(move o, ",\"engine\":");
+  match item.engine {
+    Some(e) => { o = text_val(move o, e); },
+    None => { o = lit(move o, "\"claude\""); },
+  }
+  o = lit(move o, ",\"model\":");
+  match item.model {
+    Some(m) => { o = text_val(move o, m); },
+    None => { o = lit(move o, "\"shell\""); },
+  }
+  let mut lowered: bool = false;
+  if contract < 2 {
+    match item.mode {
+      Mode::Command => { lowered = true; },
+      Mode::Check => { lowered = true; },
+      Mode::Write => { lowered = true; },
+      Mode::Research => {},
+      Mode::Generate => {},
+    }
+  }
+  o = lit(move o, ",\"mode\":\"");
+  if lowered { o = lit(move o, "research"); } else { o = push_mode(move o, item.mode); }
+  o = lit(move o, "\",\"directory\":");
+  o = text_val(move o, item.directory);
+  o = lit(move o, ",\"status\":");
+  o = push_run_status(move o, item.status);
+  o = lit(move o, ",\"createdAt\":");
+  o = text_val(move o, item.created_at);
+  o = lit(move o, ",\"usage\":");
+  o = push_usage(move o, item.usage);
+  o = lit(move o, ",\"summary\":");
+  let full: String = delegation_summary(item);
+  let summary: String = cut(full, 200);
+  o = text_val(move o, summary);
+  o = put(move o, ",\"completedAt\":", item.completed_at);
+  o = put_bool(move o, ",\"hasResult\":", item.has_result);
+  o = put_bool(move o, ",\"resultTruncated\":", item.result_truncated);
+  o = put(move o, ",\"error\":", item.error);
+  o = put_num(move o, ",\"costUsd\":", item.cost_usd_text);
+  o = put(move o, ",\"deliveredTurnId\":", item.delivered_turn_id);
+  o = put(move o, ",\"outcome\":", item.outcome);
+  if has_text(item.error) { o = put_i18n(move o, ",\"errorI18n\":", item.error_i18n, false); }
+  if has_text(item.unknown_reason) {
+    o = put(move o, ",\"unknownReason\":", item.unknown_reason);
+    o = put_i18n(move o, ",\"unknownReasonI18n\":", item.unknown_reason_i18n, false);
+  }
+  o = put_proc(move o, ",\"unknownProcess\":\"", item.unknown_process);
+  if contract >= 2 { o = push_extras(move o, item, has_write, write); }
+  o = lit(move o, "}");
+  return move o;
+}
