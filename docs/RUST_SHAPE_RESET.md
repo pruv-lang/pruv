@@ -785,3 +785,4 @@ e131 gate: GAPFIX-14b part 1
 - e141 (2026-12-09): GAPFIX-14c4 gate.
 - e142 (2026-12-09): LMAP-VN/VO gate.
 - e143 (2026-12-09): LMAP-VD/VE + LMAP-VL/VM gate.
+- e144 (2026-12-09): LMAP-VR/VS + GAPFIX-15 gate.
