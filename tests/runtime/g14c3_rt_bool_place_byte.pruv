@@ -1,0 +1,20 @@
+// GAPFIX-14c3 (GAPLLVM1-A1): `let d = inout a[i]` of a [bool] reads and writes the element byte (i8), never an i1
+// load of storage written as i8; the verified body loads bool bytes with `!range [0, 2)` and takes i1 noundef
+fn toggle(inout a: [bool], i: i64) -> bool requires 0 <= i && i < len(a) {
+  let d = inout a[i];
+  d = !d;
+  return d;
+}
+fn pick(b: bool, x: i64) -> i64 requires 0 <= x && x <= 100 { if b { return x; } return 0 - x; }
+pub fn run(xs: [bool], n: i64) -> i64 ! alloc requires len(xs) == 3 && 0 <= n && n <= 100 {
+  let mut a: [bool] = copy(xs);
+  let x: bool = toggle(inout a, 1);
+  let y: bool = toggle(inout a, 0);
+  let mut s: i64 = 0;
+  if x { s = s + 1; }
+  if y { s = s + 10; }
+  if a[0] { s = s + 100; }
+  if a[1] { s = s + 1000; }
+  if a[2] { s = s + 10000; }
+  return s + pick(a[1], n);
+}

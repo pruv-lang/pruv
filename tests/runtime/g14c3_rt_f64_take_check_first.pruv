@@ -1,0 +1,4 @@
+// GAPFIX-14c3 audit: an f64 entry with a taken Vec<f64> and a record whose bool byte is bad stops (exit 101) before
+// it registers the taken buffer for clean-up, so the buffer stays the caller's (the checks precede the handoff).
+pub struct S { on: bool, n: i64 }
+pub fn g(take v: Vec<f64>, s: S) -> Vec<f64> { if s.on { return move v; } return move v; }

@@ -2316,6 +2316,8 @@ pub struct Mod {
     /// some host wrapper of an inout entry calls @pruv_overlap (module gets DECLS_OVERLAP)
     pub overlap: bool,
     pub record_checks: bool,
+    /// GAPFIX-14c3 audit: a raw f64 entry checks bool bytes of flat record fields (module declares @pruv_check_bool)
+    pub bool_checks: bool,
     /// GAPFIX-3C: a tuple entry calls @pruv_nested_overlap_v1 (module declares it)
     pub nested_overlap: bool,
     /// GAPFIX-3C: a record entry calls @pruv_region_push_v1 / @pruv_region_check_v1
@@ -2407,6 +2409,7 @@ impl Mod {
             shrink: false,
             overlap: false,
             record_checks: false,
+            bool_checks: false,
             nested_overlap: false,
             region_check: false,
             stack: crate::emit_common::BufferStackPlan::default(),
@@ -2538,12 +2541,12 @@ pub fn ir_params(f: &Function, tt: &TypeTable, resizes: &HashSet<(String, usize)
 /// Array and extended aggregate borrows are readonly unless marked inout.
 /// Owned array pointers and collection handles can escape through the function result.
 pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
-    sig_text_deref(params, f, &HashMap::new())
+    sig_text_deref(params, f, &HashMap::new(), false)
 }
 
 /// sig_text plus GAPLLVM1-A1 `nonnull dereferenceable(n)` on the pointer parameters in `deref` (always-present
 /// storage of a known size; see body_deref).
-pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: &HashMap<String, u64>) -> String {
+pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: &HashMap<String, u64>, bool_defined: bool) -> String {
     let mut_names: Vec<_> = f.into_iter().flat_map(|f| &f.params)
         .filter(|p| p.mode_pos.is_some())
         .flat_map(|p| {
@@ -2573,8 +2576,10 @@ pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: 
         .collect();
     // GAPLLVM1-A1: scalar and pointer parameters always carry a defined value (no caller passes undef / poison;
     // a null array pointer is a defined value), so they are `noundef`. Aggregates stay plain (inactive payloads).
-    // GAPFIX-14c2 audit: i1 stays plain: an `inout a[i]` of a [bool] loads the byte as i1, which LLVM does not
-    // define for a byte written as i8.
+    // GAPFIX-14c2 audit: i1 stays plain where a bool may come from an unchecked byte. GAPFIX-14c3: a verified body
+    // (`bool_defined`) gets `i1 noundef`: every bool reaching it is a checked byte (raw C entries), a Rust bool
+    // (typed twins) or a Pruv i1 (bool element places read the byte as i8, never as i1). No `zeroext`: Pruv call
+    // sites do not carry it, and a parameter-only `zeroext` would let the callee assume an extension the caller skips.
     let scalar = |t: &str| t == "ptr" || t == "double" || (t.starts_with('i') && t != "i1" && t[1..].chars().all(|c| c.is_ascii_digit()));
     params
         .iter()
@@ -2598,6 +2603,8 @@ pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: 
                 };
             let mut out = attrs.to_string();
             if scalar(t) {
+                out.insert_str(t.len(), " noundef");
+            } else if bool_defined && t == "i1" {
                 out.insert_str(t.len(), " noundef");
             }
             if let Some(size) = deref.get(n) {
@@ -2653,6 +2660,19 @@ fn ir_min_size(ty: &str, defs: &HashMap<String, String>, depth: usize) -> Option
     }
     parts.push(&inner[start..]);
     parts.iter().try_fold(0u64, |sum, part| sum.checked_add(ir_min_size(part, defs, depth + 1)?))
+}
+
+/// GAPFIX-14c3: whether a bool place is an array element (byte storage) on every branch: Some(true) for `a[i]`,
+/// Some(false) for a variable / field path, None when `inout if` mixes the two.
+fn bool_byte_place(e: &Expr) -> Option<bool> {
+    match e {
+        Expr::Index(_) => Some(true),
+        Expr::Call(c) if crate::ast::PlaceIf::matches(c) => {
+            let (a, b) = (bool_byte_place(&c.args[1])?, bool_byte_place(&c.args[2])?);
+            (a == b).then_some(a)
+        }
+        _ => Some(false),
+    }
 }
 
 /// GAPLLVM1-A1: the `__pruv_body` pointer parameters that always point to live storage of a known size: `%out` of a
@@ -2786,6 +2806,9 @@ pub struct FnGen<'a> {
     funcs: &'a HashMap<String, &'a Function>,
     f: &'a Function,
     verified: bool,
+    /// GAPFIX-14c3 audit: `!range` facts allowed (the build is verified). `entry_of` generates with `verified` true
+    /// (its contract code reads the proof-free facts it checks itself) but its `!range` follows the build.
+    facts: bool,
     /// LG35: the str_from_utf8 call whose bytes the enclosing `if` checked (codegen::utf8_checked)
     utf8_ok: usize,
     /// LG35: locals borrowed as the scrutinee of an enclosing match arm (codegen's pinned)
@@ -2867,6 +2890,7 @@ impl<'a> FnGen<'a> {
             funcs,
             f,
             verified,
+            facts: verified,
             utf8_ok: 0,
             pinned: HashSet::new(),
             static_strs,
@@ -3325,6 +3349,7 @@ impl<'a> FnGen<'a> {
 
     pub fn load(&mut self, sl: &Slot) -> R<V> {
         match sl.k {
+            Kind::I1 if sl.layout == "i8" => Ok(V::new(Kind::I1, self.bool_byte_load(&sl.a)?)),
             Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 => {
                 let r = self.op(format!("load {}, ptr {}", sl.k.name(), sl.a))?;
                 Ok(V::new(sl.k, r))
@@ -3361,6 +3386,10 @@ impl<'a> FnGen<'a> {
 
     pub fn store(&mut self, sl: &Slot, v: &V) -> R<()> {
         match sl.k {
+            Kind::I1 if sl.layout == "i8" => {
+                let z = self.op(format!("zext i1 {} to i8", v.a))?;
+                self.ins(format!("store i8 {z}, ptr {}", sl.a))
+            }
             Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 => self.ins(format!("store {} {}, ptr {}", sl.k.name(), v.a, sl.a)),
             Kind::Agg => {
                 let ty = need_ty(&sl.ty)?.to_string();
@@ -4680,6 +4709,9 @@ impl<'a> FnGen<'a> {
     fn inout_place_ptr(&mut self, e: &Expr) -> R<String> {
         match e {
             Expr::Var(x) => match self.lookup(&x.name)? {
+                // GAPFIX-14c3: an inout bool parameter is an i1 slot; a byte-backed bool element binding is not one
+                Bind::Slot(s) if s.k == Kind::I1 && s.layout == "i8" => Err(e2_diag(x.line, x.col,
+                    "forwarding a bool array element place to an inout bool parameter needs the Rust backend")),
                 Bind::Slot(s) => Ok(s.a),
                 Bind::Ssa(v) if v.k == Kind::Arr => Err(e2_diag(x.line, x.col,
                     "forwarding a fixed-length array place to a resizable inout parameter needs the Rust backend")),
@@ -6705,11 +6737,16 @@ impl<'a> FnGen<'a> {
                     return Err(e2_diag(x.line, x.col,
                         &format!("a place binding of type {} needs the Rust backend", ty.name)));
                 }
+                // GAPFIX-14c3 (GAPLLVM1-A1): a bool element of an array is a byte; its place binding reads and writes
+                // the byte (load i8 / zext store), never an i1 load of storage written as i8
+                let byte = kind == Kind::I1 && bool_byte_place(&arg.expr).ok_or_else(|| e2_diag(x.line, x.col,
+                    "a place binding that is a bool array element on one branch and a bool variable on the other needs the Rust backend"))?;
                 self.begin_temps();
                 let ptr = self.place_ptr(&arg.expr)?;
                 self.end_temps()?;
                 let mut slot = Slot::new(kind, ptr);
                 slot.ty = Some(x.ty.clone());
+                if byte { slot.layout = "i8"; }
                 self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
                     .names.insert(x.name.clone(), Bind::Slot(slot));
                 Ok(())
@@ -7369,7 +7406,7 @@ impl<'a> FnGen<'a> {
     // ---------- code expressions ----------
     /// P3 batch 2: ", !range !N" for a load of an element whose declared range is known ("" otherwise; verified builds only)
     fn range_md(&mut self, layout: &str, rng: Option<(i128, i128)>) -> String {
-        if !self.verified {
+        if !self.verified || !self.facts {
             return String::new();
         }
         let (lo, hi) = match rng {
@@ -7398,11 +7435,13 @@ impl<'a> FnGen<'a> {
         format!(", !range !{}", n)
     }
 
-    /// A bool byte of a `[bool]` / fixed bool array as i1 (any nonzero byte is true). GAPFIX-14c2 audit: no `!range`
-    /// here: a raw C `f64` + `[bool]` entry passes bytes unchecked and `inout a[i]` aliases the byte as an i1 slot,
-    /// so the byte is not proven to be 0 or 1 on every path.
+    /// A bool byte of a `[bool]` / fixed bool array as i1 (any nonzero byte is true). GAPFIX-14c3 (GAPLLVM1-A1):
+    /// every raw C entry checks its bool bytes (also the `f64` + `[bool]` ones), Pruv stores only `zext i1`, and a place
+    /// binding of a bool element reads and writes the byte, so in a verified build the byte is 0 or 1: `!range [0, 2)`.
+    /// Under `--no-verify` (also `entry_of` contract code there) the load stays plain.
     fn bool_byte_load(&mut self, g: &str) -> R<String> {
-        let x8 = self.op(format!("load i8, ptr {g}"))?;
+        let md = self.range_md("u8", Some((0, 1)));
+        let x8 = self.op(format!("load i8, ptr {g}{md}"))?;
         self.op(format!("icmp ne i8 {}, 0", x8))
     }
 
@@ -13042,6 +13081,7 @@ pub fn entry_of(
     verified: bool,
 ) -> R<String> {
     let mut g = FnGen::new(m, tt, funcs, f, true);
+    g.facts = verified; // GAPFIX-14c3 audit: `!range` in `entry_of` contract code only in verified builds
     let mut params = ir_params(f, tt, &g.m.resize_params);
     let rt = ir_ret(tt, f); // G9 A3: "void" for an extended result (output storage is the leading `ptr %out`)
     if trust && !cost {
@@ -14936,6 +14976,20 @@ pub(crate) fn float_param_type(p: &Param) -> String {
 
 // Scalar floating-point entries pass double in the platform floating-point ABI.
 // Keep the Rust declaration and external IR signature together.
+/// GAPFIX-14c3 audit: the GEP index paths of the bool fields of a flat record (nested flat records followed)
+fn flat_bool_fields(tt: &TypeTable, ty: &str, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    let Some(d) = tt.decl(ty) else { return };
+    for (j, field) in d.all_fields().iter().enumerate() {
+        path.push(j);
+        if field.ty == "bool" {
+            out.push(path.clone());
+        } else if tt.decl(&field.ty).is_some() {
+            flat_bool_fields(tt, &field.ty, path, out);
+        }
+        path.pop();
+    }
+}
+
 fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: AbiTarget, raw: bool) -> (String, String) {
     let prefix = m.sym_pre.clone();
     let symbol = format!("{prefix}pruv_abi_{}", mangle(&f.name));
@@ -14947,6 +15001,12 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
     let mut body = String::new();
     let mut take_copies = String::new();
     let mut prelude = String::new();
+    // GAPFIX-14c3 audit: a C caller's records are checked (bool field bytes, inout overlap) before they are read
+    let mut record_loads = String::new();
+    let mut bool_checks = String::new();
+    let mut handoffs = String::new();
+    let mut vec_loads = String::new();
+    let mut regions: Vec<(String, String, String, bool)> = Vec::new(); // (ptr, len, element size, inout)
     let takes_vec = f.params.iter().any(|p| p.take && p.ty == "vec<f64>");
     if takes_vec {
         body.push_str("  %handoff.prev = load ptr, ptr @pruv_handoffs\n");
@@ -14960,6 +15020,17 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             let ty = &p.ty;
             let lt = lty(ty);
             external.push(format!("ptr %a{i}"));
+            // the f64 entry symbol is C-linkable in every manifest mode: O(1) record checks always
+            {
+                let mut paths = Vec::new();
+                flat_bool_fields(tt, ty, &mut vec![], &mut paths);
+                for (k, path) in paths.iter().enumerate() {
+                    let idx: String = path.iter().map(|j| format!(", i32 {j}")).collect();
+                    bool_checks.push_str(&format!("  %bf{i}.{k} = getelementptr {lt}, ptr %a{i}, i32 0{idx}\n  call void @pruv_check_bool(ptr %bf{i}.{k}, i64 1)\n"));
+                    m.bool_checks = true;
+                }
+                regions.push((format!("%a{i}"), "1".into(), format!("ptrtoint (ptr getelementptr ({lt}, ptr null, i32 1) to i64)"), p.mode_pos.is_some()));
+            }
             if p.mode_pos.is_some() {
                 rust_params.push(format!("a{i}: *mut {ty}"));
                 args.push(format!("a{i}"));
@@ -14967,7 +15038,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             } else {
                 rust_params.push(format!("a{i}: *const {ty}"));
                 args.push(if p.by_ref { format!("a{i}") } else { format!("&a{i}") });
-                body.push_str(&format!("  %record{i} = load {lt}, ptr %a{i}\n"));
+                record_loads.push_str(&format!("  %record{i} = load {lt}, ptr %a{i}\n"));
                 internal.push(format!("{lt} %record{i}"));
             }
             continue;
@@ -14993,8 +15064,11 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
                 internal.push(format!("ptr %v{i}"));
             }
             body.push_str(&format!("  call void @pruv_owned_check_v1(ptr %v{i}, i64 8, i64 8)\n"));
+            vec_loads.push_str(&format!("  %vd{i} = load ptr, ptr %v{i}\n  %vlp{i} = getelementptr inbounds i8, ptr %v{i}, i64 8\n  %vn{i} = load i64, ptr %vlp{i}\n"));
+            regions.push((format!("%vd{i}"), format!("%vn{i}"), "8".into(), false));
             if p.take {
-                body.push_str(&format!("  %handoff{i} = alloca %pruv.handoff\n  call void @pruv_handoff_begin(ptr %handoff{i}, ptr %v{i}, i64 8)\n"));
+                // (after the record / bool / overlap checks below: a stop there leaves the buffer to the caller)
+                handoffs.push_str(&format!("  %handoff{i} = alloca %pruv.handoff\n  call void @pruv_handoff_begin(ptr %handoff{i}, ptr %v{i}, i64 8)\n"));
             }
             continue;
         }
@@ -15018,6 +15092,16 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             m.uses_repr = true;
             body.push_str(&format!("  %ln.p{i} = icmp ugt i64 %n{i}, {}\n  br i1 %ln.p{i}, label %len.bad.{i}, label %len.ok.{i}\n\
                 len.bad.{i}:\n  call void @pruv_panic_repr(i64 %n{i}, ptr {msg})\n  unreachable\nlen.ok.{i}:\n", 1u64 << 40));
+            // GAPFIX-14c3 (GAPLLVM1-A1): a C caller may pass any byte; only 0 / 1 reach the body (exit 101 otherwise)
+            // (after every length check, so the first bad length is reported first, as in the other raw entries).
+            // The f64 entry symbol is C-linkable in every manifest mode, and its body reads the bytes with `!range`.
+            if p.ty == "array_bool" {
+                bool_checks.push_str(&format!("  call void @pruv_check_bool(ptr %a{i}, i64 %n{i})\n"));
+            }
+            {
+                let size = if matches!(p.ty.as_str(), ARRAY_F64 | "array") { "8" } else { "1" };
+                regions.push((format!("%a{i}"), format!("%n{i}"), size.into(), p.mode_pos.is_some()));
+            }
             continue;
         }
         let t = lty(&p.ty);
@@ -15036,6 +15120,28 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             args.push(format!("a{i}"));
         }
     }
+    // GAPFIX-14c3 audit (SPEC section 7): an inout array or record of a C caller shares no byte with another argument
+    // (exit 101 before the body writes), as the other raw entries check; safe Rust callers pass this in O(1)
+    body.push_str(&bool_checks);
+    if regions.iter().any(|r| r.3) {
+        body.push_str(&vec_loads);
+        m.overlap = true;
+        m.uses_repr = true;
+        let name = m.string(&crate::emit_common::type_disp(&f.name));
+        let msg = m.string("inout argument overlaps another argument");
+        let mut k = 0;
+        for (x, a) in regions.iter().enumerate() {
+            for b in &regions[x + 1..] {
+                if a.3 || b.3 {
+                    body.push_str(&format!("  %ov{k} = call i1 @pruv_overlap(ptr {}, i64 {}, i64 {}, ptr {}, i64 {}, i64 {})\n  br i1 %ov{k}, label %ov.bad.{k}, label %ov.ok.{k}\n\
+                        ov.bad.{k}:\n  call void @pruv_panic_requires(ptr {name}, ptr {msg})\n  unreachable\nov.ok.{k}:\n", a.0, a.1, a.2, b.0, b.1, b.2));
+                    k += 1;
+                }
+            }
+        }
+    }
+    body.push_str(&handoffs);
+    body.push_str(&record_loads);
     let result_vec = f.ret == "vec<f64>";
     let result_record = tt.decl(&f.ret).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls));
     let public_ret = float_return_type(f);
@@ -15808,7 +15914,7 @@ fn gen_llvm_body(
             "define internal {} @{}__pruv_body({})",
             ir_ret(&tt, f),
             mangle(&f.name),
-            sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map))
+            sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified)
         ));
         if cost { chunks.push(entry_of(&mut m, &tt, &funcs, f, trust_callers, budget, true, false)?); }
         chunks.push(body);
@@ -15957,7 +16063,7 @@ fn gen_llvm_body(
             ""
         },
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
-        if m.record_checks || enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
+        if m.record_checks || m.bool_checks || enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
         format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || m.record_checks || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || host_map_param(f, p).is_some() || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",

@@ -1,0 +1,8 @@
+// GAPFIX-14c3 audit: a C caller of the f64 entry symbol (default manifest) hands a flat record with a bool field next to an f64; the field byte is checked
+// (0 / 1 only, exit 101 otherwise) before the record is read, also when the bool is passed on to a helper.
+pub struct Select { enabled: bool, n: i64 }
+fn pass(b: bool) -> bool { return b; }
+pub fn choose(s: Select, x: f64) -> f64 {
+  if pass(s.enabled) { return x; }
+  return 1.0;
+}

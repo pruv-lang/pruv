@@ -1,0 +1,6 @@
+// GAPFIX-14c3 audit: a raw C caller of an f64 entry passes an inout byte array and a read [bool] at the same address;
+// the entry stops (exit 101, "inout argument overlaps another argument") before the body writes.
+pub fn f(x: f64, inout dst: [u8], flags: [bool]) -> bool {
+  if len(dst) > 0 && len(flags) > 0 && x > 0.0 { dst[0] = 2; return flags[0]; }
+  return false;
+}

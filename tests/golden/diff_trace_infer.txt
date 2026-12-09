@@ -2500,6 +2500,14 @@ runtime|tests/runtime/g14b_rt_rem_euclid_min.pruv	1 case: obl=0 1	--infer=a887fd
 runtime|tests/runtime/g14b_rt_value_if_requires.pruv	1 case: obl=1 1	--infer=1c3aaf521c52
 runtime|tests/runtime/g14c2_rt_mirror_enum.pruv	1 case: obl=1 1	--infer=1178a9d604f3
 runtime|tests/runtime/g14c2_rt_param_attrs.pruv	1 case: obl=29 1	--infer=a966e1d4aa28
+runtime|tests/runtime/g14c3_rt_bool_place_byte.pruv	1 case: obl=159 1	--infer=a15dad6ad9c4
+runtime|tests/runtime/g14c3_rt_bool_requires_norange.pruv	1 case: obl=1 1	--infer=d2c366133d04
+runtime|tests/runtime/g14c3_rt_f64_bool_bytes.pruv	1 case: obl=1 1	--infer=bd686d363fd4
+runtime|tests/runtime/g14c3_rt_f64_check_order.pruv	1 case: obl=1 1	--infer=2951304300e8
+runtime|tests/runtime/g14c3_rt_f64_inout_overlap.pruv	1 case: obl=3 1	--infer=c45ea536f4b9
+runtime|tests/runtime/g14c3_rt_f64_record_bool.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/g14c3_rt_f64_take_check_first.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/g14c3_rt_f64_vec_overlap.pruv	1 case: obl=1 1	--infer=224dad15f72f
 runtime|tests/runtime/g14c_rt_abi_manifest.pruv	1 case: obl=2 1	--infer=a159b9965e07
 runtime|tests/runtime/g14c_rt_abi_manifest_method.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g14c_rt_check_order_bool.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

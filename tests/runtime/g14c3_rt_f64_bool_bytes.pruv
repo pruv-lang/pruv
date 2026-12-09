@@ -1,0 +1,6 @@
+// GAPFIX-14c3 (GAPLLVM1-A1): a raw C entry with f64 and [bool] parameters checks the bool bytes (0 / 1 only)
+// before the body, so the verified body may load them with `!range [0, 2)`
+pub fn mix(x: f64, flags: [bool]) -> i64 {
+  if len(flags) > 1 && flags[1] && x > 0.0 { return 1; }
+  return 0;
+}

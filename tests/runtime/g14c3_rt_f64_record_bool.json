@@ -1,0 +1,1 @@
+{"backends":["llvm"],"flags_matrix":[[],["--no-verify"]],"exit":101,"stdout_lines":["9 1"],"llvm":{"ll_contains":["call void @pruv_check_bool(ptr %bf0.0, i64 1)"]},"stderr_contains":"bool 0..=1"}

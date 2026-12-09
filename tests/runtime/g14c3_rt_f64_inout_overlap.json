@@ -1,0 +1,1 @@
+{"backends":["llvm"],"flags_matrix":[[],["--no-verify"]],"manifest":"tests/runtime/g14c3_rt_f64_inout_overlap.manifest","exit":101,"stdout_lines":["1 2"],"stderr_contains":"overlaps another argument"}

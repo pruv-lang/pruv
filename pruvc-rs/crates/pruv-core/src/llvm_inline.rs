@@ -327,3 +327,21 @@ mod tests {
         assert_eq!(llvm_inline(ir.clone()), ir.replace("@callee__pruv_body() {", "@callee__pruv_body() alwaysinline {"));
     }
 }
+
+/// GAPFIX-14c3 audit: a .ll whose every line ends in CRLF (a Windows checkout of LF text) as LF text; any other text
+/// (LF, or a lone CR / CRLF inside a quoted constant of an LF file) is returned unchanged
+pub fn lf_text(text: String) -> String {
+    let crlf = text.matches("\r\n").count();
+    if crlf > 0 && crlf == text.matches('\n').count() { text.replace("\r\n", "\n") } else { text }
+}
+
+#[cfg(test)]
+mod lf_text_tests {
+    #[test]
+    fn lf_text_only_rewrites_all_crlf_text() {
+        assert_eq!(super::lf_text("a\r\nb\r\n".into()), "a\nb\n");
+        // an LF file whose quoted constant holds a CR LF pair keeps it (the constant's byte count is in its type)
+        let ir = "@s = constant [4 x i8] c\"A\r\nB\"\ndefine void @f() {\n  ret void\n}\n".to_string();
+        assert_eq!(super::lf_text(ir.clone()), ir);
+    }
+}

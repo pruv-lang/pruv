@@ -15,6 +15,7 @@ use std::process::exit;
 
 const USAGE: &str = "usage:
   pruvc-ir-tool obj IN.ll -o OUT.o [--target TRIPLE] [-mcpu=generic|native|NAME]
+  pruvc-ir-tool share IN.ll -o OUT.ll
   pruvc-ir-tool runtime -o OUT.o [--variant malloc|rust] [--count-allocs] [--target TRIPLE]
   pruvc-ir-tool link OBJ... -o EXE [--target TRIPLE] [--runtime malloc|malloc-count|none]
   pruvc-ir-tool undef OBJ...
@@ -89,11 +90,28 @@ fn cmd_obj(o: Opts) {
     // LGD5-S1: a native object is never an LTO input, so raw and `__typed` entries share one entry body (IR text
     // that is not UTF-8 goes to LLVM byte for byte, as before)
     let ir = match String::from_utf8(ir) {
-        Ok(text) => pruv_core::llvm_inline::one_entry_body(text).into_bytes(),
+        // GAPFIX-14c3 audit: a .ll saved with CRLF line ends (a Windows checkout) is shared the same way (`share` too)
+        Ok(text) => pruv_core::llvm_inline::one_entry_body(pruv_core::llvm_inline::lf_text(text)).into_bytes(),
         Err(e) => e.into_bytes(),
     };
     llvm::compile_ir_to_object(&ir, input, &target, &cpu, std::path::Path::new(&out), )
         .unwrap_or_else(|e| fail(e));
+}
+
+/// LGD5-S1 (GAPFIX-14c3): the `obj` rewrite as text, for a host that compiles the .ll itself without LTO (`clang -c`):
+/// raw and `__typed` entries call one shared entry body. An LTO host compiles the pruvc .ll unchanged.
+fn cmd_share(o: Opts) {
+    if o.positional.len() != 1 {
+        usage("share takes exactly one input .ll");
+    }
+    let out = o.output.clone().unwrap_or_else(|| usage("share needs -o OUT.ll"));
+    let input = &o.positional[0];
+    let ir = std::fs::read(input).unwrap_or_else(|e| fail(Error::new("io", format!("{input}: {e}"))));
+    let ir = match String::from_utf8(ir) {
+        Ok(text) => pruv_core::llvm_inline::one_entry_body(pruv_core::llvm_inline::lf_text(text)).into_bytes(),
+        Err(e) => e.into_bytes(),
+    };
+    std::fs::write(&out, ir).unwrap_or_else(|e| fail(Error::new("io", format!("{out}: {e}"))));
 }
 
 fn cmd_runtime(o: Opts) {
@@ -165,6 +183,7 @@ fn main() {
         }
         "-h" | "--help" => println!("{USAGE}"),
         "obj" => cmd_obj(parse_opts(&args[1..])),
+        "share" => cmd_share(parse_opts(&args[1..])),
         "runtime" => cmd_runtime(parse_opts(&args[1..])),
         "link" => cmd_link(parse_opts(&args[1..])),
         "undef" => cmd_undef(parse_opts(&args[1..])),
