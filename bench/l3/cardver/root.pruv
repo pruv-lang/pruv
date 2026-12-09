@@ -1,0 +1,706 @@
+// LMAP-WO: Lair dc75b4738 src/remote/phone-shapes.ts workCardOf (423-435), appActionLineOf (437-446), fileVersionListOf (979-1001),
+// fileVersionViewOf (1004-1012), pickSet (313-317), put (44-46), putI18n (49-52) and src/shared/i18n/wire.ts isWireText (39-46).
+// Hand Rust (hand/cardver.rs) has the same types, fns and loops. Each entry writes the `JSON.stringify` text of the Lair `Json`
+// object in one pass into one `String` (keys in insertion order).
+// Copied read-only from bench/l3/delegview (LMAP-WJ) through bench/l3/phoneattn (LMAP-WN): `units`, `hex_digit`,
+// `push_escaped`, the writer (`lit`, `text_val`, `uint_val`, `put`, `put_uint`), `finite`, `is_wire_text`, `push_arg`, `put_i18n`
+// (here without the scrubArgs branch: none of these four callers scrubs). `pickSet` is written inline: every picked key is a number or a present string.
+// Host (not ported): the `typeof` reads behind isWireText, `RequestBudget['autoContinue']` beyond count / stopped, `card.by` beyond
+// turnId, `AppActionRecord.undo` / `code`, `FileVersionList.excluded`.
+// A WireText arg value: the host tags `typeof` and writes a number as JS `String(n)` (GAPFIX16-S4: no f64 payload enum).
+pub enum ArgVal { Str(text: String), Num(text: String), Other }
+
+pub struct WireArg { name: String, value: ArgVal }
+
+// `args` would be `Option<Vec<WireArg>>`; an Option<Vec<_>> field in an entry record is refused (GAPFIX11-D1).
+pub struct WireText { key: String, has_args: bool, args: Vec<WireArg> }
+
+pub enum VStatus { Planned, Done, Skipped }
+pub enum CState { Working, Done, WaitingUser, Blocked }
+pub struct Targets { confirmed: usize, candidate: usize, unknown: usize, note: Option<String> }
+pub struct Verify { label: String, status: VStatus }
+// `verify` / `conflicts` would be `Option<Vec<_>>`: refused in an entry record (GAPFIX11-D1); a flag keeps absent and empty apart.
+pub struct Card {
+  deliverable: String, done: Vec<String>, targets: Option<Targets>, has_verify: bool, verify: Vec<Verify>,
+  has_conflicts: bool, conflicts: Vec<String>, state: Option<CState>, by_turn: Option<String>, updated_at: String,
+}
+pub struct Auto { count: usize, stopped: bool }
+
+pub enum Effect { Read, View, Change }
+pub enum AOutcome { Done, Accepted, Blocked, Conflict, Partial, Failed, Unknown }
+pub struct Display { effect: Option<Effect>, outcome: Option<AOutcome>, detail: Option<String>, detail_i18n: Option<WireText> }
+pub struct Rec { id: String, action: String, summary: String, at: String, ok: bool, auto: bool, display: Option<Display> }
+
+pub enum VKind { Ai, App, Outside, Op, Overlap, First, Now }
+pub enum VState { Present, Absent, Unknown, Gone }
+pub enum Flag { Mixed, Incomplete, Unrecorded, App, Unconfirmed }
+pub enum FKind { File, Exec, Link }
+pub enum NState { Present, Absent, Link, Other }
+pub struct Untitled { delegations: usize, children: usize, attachments: usize }
+pub struct Source {
+  id: String, at: String, session_id: Option<String>, turn_id: Option<String>, title: Option<String>, untitled: Option<Untitled>, deleted: bool,
+}
+pub struct Line {
+  id: String, kind: VKind, at: String, state: VState, file_kind: Option<FKind>, size: Option<usize>, sha256: Option<String>,
+  session_id: Option<String>, turn_id: Option<String>, title: Option<String>, engine: Option<String>, model: Option<String>,
+  untitled: Option<Untitled>, deleted: bool, added: Option<usize>, removed: Option<usize>, has_sources: bool, sources: Vec<Source>,
+  flags: Vec<Flag>,
+}
+pub struct Now { state: NState, size: Option<usize>, sha256: Option<String>, unrecorded: bool, app: bool }
+pub struct List { name: String, versions: Vec<Line>, more: bool, now: Now }
+pub struct View {
+  id: String, base_id: String, state: VState, base_state: VState, viewable: bool, reason: Option<String>, reason_i18n: Option<WireText>,
+  text: Option<String>, base_text: Option<String>, image: bool,
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+fn put_uint(take out: String, key: str, v: Option<usize>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(n) = v {
+    o = lit(move o, key);
+    o = uint_val(move o, n);
+  }
+  return move o;
+}
+
+fn finite(t: str) -> bool
+{
+  return !string_eq(t, "NaN") && !string_eq(t, "Infinity") && !string_eq(t, "-Infinity");
+}
+
+// isWireText after the host's typeof reads: a non-empty key of at most 200 UTF-16 units, every arg a string or a finite number.
+fn is_wire_text(w: WireText) -> bool
+{
+  if len(w.key) == 0 || units(w.key) > 200 { return false; }
+  if !w.has_args { return true; }
+  for i in 0..len(w.args)
+  {
+    match vec_get::<WireArg>(w.args, i).value {
+      ArgVal::Str(t) => {},
+      ArgVal::Num(t) => { if !finite(t) { return false; } },
+      ArgVal::Other => { return false; },
+    }
+  }
+  return true;
+}
+
+
+// One arg of a WireText: a string value stays as is (scrubArgs is false here), a number is the host's `String(n)`.
+fn push_arg(take out: String, a: WireArg) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = text_val(move o, a.name);
+  o = lit(move o, ":");
+  match a.value {
+    ArgVal::Str(t) => { o = text_val(move o, t); },
+    ArgVal::Num(t) => { o = lit(move o, t); },
+    ArgVal::Other => {},
+  }
+  return move o;
+}
+
+// putI18n(target, outKey, source, field): `key` is `,"<outKey>I18n":`.
+fn put_i18n(take out: String, key: str, v: Option<WireText>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let Some(w) = v else { return move o; };
+  if !is_wire_text(w) { return move o; }
+  o = lit(move o, key);
+  o = lit(move o, "{\"key\":");
+  o = text_val(move o, w.key);
+  if w.has_args {
+    o = lit(move o, ",\"args\":{");
+    for i in 0..len(w.args)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_arg(move o, vec_get::<WireArg>(w.args, i));
+    }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// A boolean member.
+fn put_bool(take out: String, key: str, b: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, key);
+  if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  return move o;
+}
+
+// An array of strings: `[` `"a","b"` `]`.
+fn push_strings(take out: String, items: Vec<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "[");
+  for i in 0..len(items)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = text_val(move o, vec_get::<String>(items, i));
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// ---- enum names ----
+fn push_vstatus(take out: String, v: VStatus) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    VStatus::Planned => { o = lit(move o, "\"planned\""); },
+    VStatus::Done => { o = lit(move o, "\"done\""); },
+    VStatus::Skipped => { o = lit(move o, "\"skipped\""); },
+  }
+  return move o;
+}
+
+fn push_cstate(take out: String, v: CState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    CState::Working => { o = lit(move o, "\"working\""); },
+    CState::Done => { o = lit(move o, "\"done\""); },
+    CState::WaitingUser => { o = lit(move o, "\"waiting-user\""); },
+    CState::Blocked => { o = lit(move o, "\"blocked\""); },
+  }
+  return move o;
+}
+
+fn push_effect(take out: String, v: Effect) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Effect::Read => { o = lit(move o, "\"read\""); },
+    Effect::View => { o = lit(move o, "\"view\""); },
+    Effect::Change => { o = lit(move o, "\"change\""); },
+  }
+  return move o;
+}
+
+fn push_aoutcome(take out: String, v: AOutcome) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    AOutcome::Done => { o = lit(move o, "\"done\""); },
+    AOutcome::Accepted => { o = lit(move o, "\"accepted\""); },
+    AOutcome::Blocked => { o = lit(move o, "\"blocked\""); },
+    AOutcome::Conflict => { o = lit(move o, "\"conflict\""); },
+    AOutcome::Partial => { o = lit(move o, "\"partial\""); },
+    AOutcome::Failed => { o = lit(move o, "\"failed\""); },
+    AOutcome::Unknown => { o = lit(move o, "\"unknown\""); },
+  }
+  return move o;
+}
+
+fn push_vkind(take out: String, v: VKind) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    VKind::Ai => { o = lit(move o, "\"ai\""); },
+    VKind::App => { o = lit(move o, "\"app\""); },
+    VKind::Outside => { o = lit(move o, "\"outside\""); },
+    VKind::Op => { o = lit(move o, "\"op\""); },
+    VKind::Overlap => { o = lit(move o, "\"overlap\""); },
+    VKind::First => { o = lit(move o, "\"first\""); },
+    VKind::Now => { o = lit(move o, "\"now\""); },
+  }
+  return move o;
+}
+
+fn push_vstate(take out: String, v: VState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    VState::Present => { o = lit(move o, "\"present\""); },
+    VState::Absent => { o = lit(move o, "\"absent\""); },
+    VState::Unknown => { o = lit(move o, "\"unknown\""); },
+    VState::Gone => { o = lit(move o, "\"gone\""); },
+  }
+  return move o;
+}
+
+fn push_flag(take out: String, v: Flag) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Flag::Mixed => { o = lit(move o, "\"mixed\""); },
+    Flag::Incomplete => { o = lit(move o, "\"incomplete\""); },
+    Flag::Unrecorded => { o = lit(move o, "\"unrecorded\""); },
+    Flag::App => { o = lit(move o, "\"app\""); },
+    Flag::Unconfirmed => { o = lit(move o, "\"unconfirmed\""); },
+  }
+  return move o;
+}
+
+fn push_fkind(take out: String, v: FKind) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    FKind::File => { o = lit(move o, "\"file\""); },
+    FKind::Exec => { o = lit(move o, "\"exec\""); },
+    FKind::Link => { o = lit(move o, "\"link\""); },
+  }
+  return move o;
+}
+
+fn push_nstate(take out: String, v: NState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    NState::Present => { o = lit(move o, "\"present\""); },
+    NState::Absent => { o = lit(move o, "\"absent\""); },
+    NState::Link => { o = lit(move o, "\"link\""); },
+    NState::Other => { o = lit(move o, "\"other\""); },
+  }
+  return move o;
+}
+
+// ---- workCardOf ----
+// pending: targets.unknown + the verify rows still planned (a count past 2^53 is out of the judged range and counts 0).
+fn pending_of(targets: Option<Targets>, verify: Vec<Verify>) -> usize
+  ensures result <= 9007199254740991 + len(verify)
+{
+  let mut n: usize = 0;
+  if let Some(t) = targets {
+    if t.unknown <= 9007199254740991 { n = t.unknown; }
+  }
+  let mut planned: usize = 0;
+  for i in 0..len(verify)
+    invariant planned <= i
+  {
+    match vec_get::<Verify>(verify, i).status {
+      VStatus::Planned => { planned = planned + 1; },
+      VStatus::Done => {},
+      VStatus::Skipped => {},
+    }
+  }
+  return n + planned;
+}
+
+// pickSet(card.targets, ['confirmed', 'candidate', 'unknown', 'note']).
+fn push_targets(take out: String, t: Targets) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"targets\":{\"confirmed\":");
+  o = uint_val(move o, t.confirmed);
+  o = lit(move o, ",\"candidate\":");
+  o = uint_val(move o, t.candidate);
+  o = lit(move o, ",\"unknown\":");
+  o = uint_val(move o, t.unknown);
+  o = put(move o, ",\"note\":", t.note);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_verify(take out: String, v: Vec<Verify>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"verify\":[");
+  for i in 0..len(v)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = lit(move o, "{\"label\":");
+    o = text_val(move o, vec_get::<Verify>(v, i).label);
+    o = lit(move o, ",\"status\":");
+    o = push_vstatus(move o, vec_get::<Verify>(v, i).status);
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// workCardOf(card, halted, autoContinue): the JSON text of the work card the phone gets.
+pub fn work_card_of(card: Card, halted: bool, auto: Option<Auto>) -> String ! alloc
+  requires len(card.deliverable) <= 1000000 && len(card.updated_at) <= 1000000
+  ensures len(result) >= len(card.deliverable) + 8
+{
+  let mut o: String = string_with_capacity(256 + 2 * len(card.deliverable) + len(card.updated_at));
+  o = lit(move o, "{\"deliverable\":");
+  o = text_val(move o, card.deliverable);
+  o = lit(move o, ",\"done\":");
+  o = push_strings(move o, card.done);
+  o = lit(move o, ",\"updatedAt\":");
+  o = text_val(move o, card.updated_at);
+  o = lit(move o, ",\"pending\":");
+  o = uint_val(move o, pending_of(card.targets, card.verify));
+  if let Some(t) = card.targets { o = push_targets(move o, t); }
+  if card.has_verify { o = push_verify(move o, card.verify); }
+  if card.has_conflicts {
+    o = lit(move o, ",\"conflicts\":");
+    o = push_strings(move o, card.conflicts);
+  }
+  if let Some(s) = card.state {
+    o = lit(move o, ",\"state\":");
+    o = push_cstate(move o, s);
+  }
+  if halted { o = lit(move o, ",\"halted\":true"); }
+  o = put(move o, ",\"turnId\":", card.by_turn);
+  if let Some(a) = auto {
+    o = lit(move o, ",\"autoContinue\":{\"count\":");
+    o = uint_val(move o, a.count);
+    if a.stopped { o = lit(move o, ",\"stopped\":true"); }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// ---- appActionLineOf ----
+// Whether the display object has a member: pickSet of effect / outcome / detail, then a valid detailI18n.
+fn display_present(d: Display) -> bool
+{
+  match d.effect { Some(e) => { return true; }, None => {}, }
+  match d.outcome { Some(e) => { return true; }, None => {}, }
+  match d.detail { Some(e) => { return true; }, None => {}, }
+  match d.detail_i18n {
+    Some(w) => { return is_wire_text(w); },
+    None => { return false; },
+  }
+}
+
+fn push_display(take out: String, d: Display) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"display\":{");
+  let mut first: bool = true;
+  if let Some(e) = d.effect {
+    o = lit(move o, "\"effect\":");
+    o = push_effect(move o, e);
+    first = false;
+  }
+  if let Some(e) = d.outcome {
+    if !first { o = lit(move o, ","); }
+    o = lit(move o, "\"outcome\":");
+    o = push_aoutcome(move o, e);
+    first = false;
+  }
+  if let Some(t) = d.detail {
+    if !first { o = lit(move o, ","); }
+    o = lit(move o, "\"detail\":");
+    o = text_val(move o, t);
+    first = false;
+  }
+  if first { o = put_i18n(move o, "\"detailI18n\":", d.detail_i18n); }
+  else { o = put_i18n(move o, ",\"detailI18n\":", d.detail_i18n); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// appActionLineOf(record): one app action line; `display` only when it has a member.
+pub fn app_action_line_of(r: Rec) -> String ! alloc
+  requires len(r.id) <= 1000000 && len(r.action) <= 1000000 && len(r.summary) <= 1000000 && len(r.at) <= 1000000
+  ensures len(result) >= len(r.id) + 8
+{
+  let mut o: String = string_with_capacity(256 + 2 * len(r.id) + 2 * len(r.action) + 2 * len(r.summary) + len(r.at));
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, r.id);
+  o = lit(move o, ",\"action\":");
+  o = text_val(move o, r.action);
+  o = lit(move o, ",\"summary\":");
+  o = text_val(move o, r.summary);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, r.at);
+  o = put_bool(move o, ",\"ok\":", r.ok);
+  o = put_bool(move o, ",\"auto\":", r.auto);
+  if let Some(d) = r.display {
+    if display_present(d) { o = push_display(move o, d); }
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// ---- fileVersionListOf ----
+fn push_untitled(take out: String, u: Untitled) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"untitled\":{\"delegations\":");
+  o = uint_val(move o, u.delegations);
+  o = lit(move o, ",\"children\":");
+  o = uint_val(move o, u.children);
+  o = lit(move o, ",\"attachments\":");
+  o = uint_val(move o, u.attachments);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_source(take out: String, s: Source) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, s.id);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, s.at);
+  o = put(move o, ",\"sessionId\":", s.session_id);
+  o = put(move o, ",\"turnId\":", s.turn_id);
+  o = put(move o, ",\"title\":", s.title);
+  if s.deleted { o = lit(move o, ",\"deleted\":true"); }
+  if let Some(u) = s.untitled { o = push_untitled(move o, u); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_line(take out: String, l: Line) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, l.id);
+  o = lit(move o, ",\"kind\":");
+  o = push_vkind(move o, l.kind);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, l.at);
+  o = lit(move o, ",\"state\":");
+  o = push_vstate(move o, l.state);
+  o = lit(move o, ",\"flags\":[");
+  for i in 0..len(l.flags)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_flag(move o, vec_get::<Flag>(l.flags, i));
+  }
+  o = lit(move o, "]");
+  if let Some(k) = l.file_kind {
+    o = lit(move o, ",\"fileKind\":");
+    o = push_fkind(move o, k);
+  }
+  o = put_uint(move o, ",\"size\":", l.size);
+  o = put(move o, ",\"sha256\":", l.sha256);
+  o = put(move o, ",\"sessionId\":", l.session_id);
+  o = put(move o, ",\"turnId\":", l.turn_id);
+  o = put(move o, ",\"title\":", l.title);
+  o = put(move o, ",\"engine\":", l.engine);
+  o = put(move o, ",\"model\":", l.model);
+  if l.deleted { o = lit(move o, ",\"deleted\":true"); }
+  o = put_uint(move o, ",\"added\":", l.added);
+  o = put_uint(move o, ",\"removed\":", l.removed);
+  if let Some(u) = l.untitled { o = push_untitled(move o, u); }
+  if l.has_sources {
+    o = lit(move o, ",\"sources\":[");
+    for i in 0..len(l.sources)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_source(move o, vec_get::<Source>(l.sources, i));
+    }
+    o = lit(move o, "]");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_now(take out: String, n: Now) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"now\":{\"state\":");
+  o = push_nstate(move o, n.state);
+  o = put_bool(move o, ",\"unrecorded\":", n.unrecorded);
+  o = put_bool(move o, ",\"app\":", n.app);
+  o = put_uint(move o, ",\"size\":", n.size);
+  o = put(move o, ",\"sha256\":", n.sha256);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// fileVersionListOf(list): the file's version list for the phone.
+pub fn file_version_list_of(list: List) -> String ! alloc
+  requires len(list.name) <= 1000000
+  ensures len(result) >= len(list.name) + 8
+{
+  let mut o: String = string_with_capacity(512 + 2 * len(list.name));
+  o = lit(move o, "{\"name\":");
+  o = text_val(move o, list.name);
+  o = lit(move o, ",\"versions\":[");
+  for i in 0..len(list.versions)
+    invariant len(o) >= len(list.name) + 8 && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_line(move o, vec_get::<Line>(list.versions, i));
+  }
+  o = lit(move o, "]");
+  o = push_now(move o, list.now);
+  if list.more { o = lit(move o, ",\"more\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// ---- fileVersionViewOf ----
+pub fn file_version_view_of(v: View) -> String ! alloc
+  requires len(v.id) <= 1000000 && len(v.base_id) <= 1000000
+  ensures len(result) >= len(v.id) + 8
+{
+  let mut o: String = string_with_capacity(256 + 2 * len(v.id) + 2 * len(v.base_id));
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, v.id);
+  o = lit(move o, ",\"baseId\":");
+  o = text_val(move o, v.base_id);
+  o = lit(move o, ",\"state\":");
+  o = push_vstate(move o, v.state);
+  o = lit(move o, ",\"baseState\":");
+  o = push_vstate(move o, v.base_state);
+  o = put_bool(move o, ",\"viewable\":", v.viewable);
+  o = put(move o, ",\"reason\":", v.reason);
+  o = put_i18n(move o, ",\"reasonI18n\":", v.reason_i18n);
+  o = put(move o, ",\"text\":", v.text);
+  o = put(move o, ",\"baseText\":", v.base_text);
+  if v.image { o = lit(move o, ",\"image\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
