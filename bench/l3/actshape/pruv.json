@@ -1,0 +1,1 @@
+{"name": "actshape", "version": "0.1.0", "root": "root.pruv", "dependencies": {"json": {"path": "../pkgs/json", "version": "0.1"}, "lex": {"path": "../pkgs/lex", "version": "0.1"}, "parse": {"path": "../pkgs/parse", "version": "0.1"}}}

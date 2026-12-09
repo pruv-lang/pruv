@@ -1,0 +1,1439 @@
+// LMAP-WI: Lair f049c81ab src/backend/app-actions.ts PARAM_LIST_MAX (242), clip (298), withoutDocRefs (493-495), shapeParam
+// (498-516), APP_FILLED (519), compactParams (692-704), outcomeDetailParts / outcomeDetail (957-971) and drawResultNotes
+// (974-990), ported from hand/actshape.rs with the same functions in the same order. The host passes JSON.stringify text;
+// texts are UTF-8 str and every clip count is in UTF-16 units, as in JS. Copied unchanged: the jsonkeep string writer and
+// member walk (via pageshrink), decode / push_quoted, and cardargs' JS trim set, clip and without_doc_refs. No closures
+// (P13-2): the recursion is one self-recursive tape walk.
+mod json;
+mod lex;
+mod parse;
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// REDACTED (l27)
+pub fn redacted() -> str ! alloc
+  ensures len(result) == 10
+{
+  return "<redacted>";
+}
+
+// out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
+fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+  requires len(out) <= MAX_TEXT * 8
+  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || len(result) <= MAX_TEXT
+{
+  let mut o: String = move out;
+  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, a, b));
+  }
+  return move o;
+}
+
+// text.indexOf(form, from) over bytes (form not empty)
+fn index_of(text: str, form: str, from: i64) -> i64
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && 0 <= from && from <= len(text)
+  ensures result == -1 || (from <= result && result + len(form) <= len(text))
+{
+  let first: i64 = form[0];
+  let mut i: i64 = from;
+  while i + len(form) <= len(text)
+    invariant from <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    if text[i] == first {
+      let mut k: i64 = 1;
+      while k < len(form) && text[i + k] == form[k]
+        invariant 1 <= k && k <= len(form)
+        decreases len(form) - k
+      {
+        k = k + 1;
+      }
+      if k == len(form) {
+        return i;
+      }
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: str) -> Vec<i64> ! alloc
+  requires len(pattern) <= MAX_TEXT
+  ensures len(result) == len(pattern)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= j
+{
+  let mut fail: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout fail, len(pattern));
+  if len(pattern) > 0 {
+    fail = vec_push::<i64>(move fail, 0);
+  }
+  let mut k: i64 = 0;
+  let mut i: i64 = 1;
+  while i < len(pattern)
+    invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
+    invariant len(pattern) > 0 ==> len(fail) == i
+    invariant len(pattern) == 0 ==> len(fail) == 0
+    invariant 0 <= k && k < i
+    invariant forall j in 0..len(fail): 0 <= fail[j] && fail[j] <= j
+    decreases len(pattern) - i
+  {
+    while k > 0 && pattern[i] != pattern[k]
+      invariant 0 <= k && k < i
+      decreases k
+    {
+      k = vec_get::<i64>(fail, k - 1);
+    }
+    if pattern[i] == pattern[k] {
+      k = k + 1;
+    }
+    fail = vec_push::<i64>(move fail, k);
+    i = i + 1;
+  }
+  return move fail;
+}
+
+// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<i64> ! alloc
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
+  ensures len(result) % 2 == 0
+{
+  let mut runs: Vec<i64> = vec_new::<i64>();
+  let first: i64 = index_of(text, form, 0);
+  if first < 0 {
+    return move runs;
+  }
+  let mut i: i64 = first;
+  let fail: Vec<i64> = failure_table(form);
+  let mut q: i64 = 0;
+  let mut open: bool = false;
+  let mut begin: i64 = 0;
+  let mut end: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text) && 0 <= q && q < len(form) && q <= i
+    invariant len(runs) % 2 == 0 && len(fail) == len(form)
+    invariant open ==> 0 <= begin && begin < end && end <= i && len(runs) <= 2 * begin
+    invariant !open ==> len(runs) == 0
+    decreases len(text) - i
+  {
+    if q == 0 {
+      let next: i64 = index_of(text, form, i);
+      if next < 0 {
+        break;
+      }
+      i = next;
+    }
+    let c: i64 = text[i];
+    while q > 0 && form[q] != c
+      invariant 0 <= q && q < len(form) && q <= i
+      decreases q
+    {
+      q = vec_get::<i64>(fail, q - 1);
+    }
+    if form[q] == c {
+      q = q + 1;
+    }
+    i = i + 1;
+    if q == len(form) {
+      let start: i64 = i - len(form);
+      if open && end >= start {
+        end = i;
+      } else {
+        if open {
+          runs = vec_push::<i64>(move runs, begin);
+          runs = vec_push::<i64>(move runs, end);
+        }
+        open = true;
+        begin = start;
+        end = i;
+      }
+      q = vec_get::<i64>(fail, q - 1);
+    }
+  }
+  if open {
+    runs = vec_push::<i64>(move runs, begin);
+    runs = vec_push::<i64>(move runs, end);
+  }
+  return move runs;
+}
+
+// mergeRunLists (l277); a and b are even-length start-sorted run lists
+pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(a) % 2 == 0 && len(b) % 2 == 0 && len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
+  ensures len(result) % 2 == 0
+  ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut x: i64 = 0;
+  let mut y: i64 = 0;
+  let mut open: bool = false;
+  let mut lo: i64 = 0;
+  let mut hi: i64 = 0;
+  while x < len(a) || y < len(b)
+    invariant 0 <= x && x <= len(a) && x % 2 == 0 && 0 <= y && y <= len(b) && y % 2 == 0
+    invariant len(out) % 2 == 0 && open == (x + y > 0)
+    invariant open ==> len(out) + 2 <= x + y
+    invariant !open ==> len(out) == 0
+    decreases len(a) + len(b) - x - y
+  {
+    let mut start: i64 = 0;
+    let mut end: i64 = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<i64>(a, x) <= vec_get::<i64>(b, y)) {
+      start = vec_get::<i64>(a, x);
+      end = vec_get::<i64>(a, x + 1);
+      x = x + 2;
+    } else {
+      start = vec_get::<i64>(b, y);
+      end = vec_get::<i64>(b, y + 1);
+      y = y + 2;
+    }
+    if open && start <= hi {
+      if end > hi {
+        hi = end;
+      }
+    } else {
+      if open {
+        out = vec_push::<i64>(move out, lo);
+        out = vec_push::<i64>(move out, hi);
+      }
+      open = true;
+      lo = start;
+      hi = end;
+    }
+  }
+  if open {
+    out = vec_push::<i64>(move out, lo);
+    out = vec_push::<i64>(move out, hi);
+  }
+  return move out;
+}
+
+// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
+  ensures len(result) % 2 == 0
+{
+  let mut runs: Vec<i64> = move runs0;
+  if len(form) > 0 && len(form) <= MAX_TEXT {
+    let next: Vec<i64> = occurrence_runs(text, form);
+    if len(next) > 0 {
+      if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
+        runs = merge_run_lists(runs, next);
+      } else {
+        runs = move next;
+      }
+    }
+  }
+  return move runs;
+}
+
+// the loop of redactFoundValues (l297): the runs of every form merged into runs
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
+  ensures len(result) % 2 == 0
+{
+  let mut runs: Vec<i64> = move runs0;
+  let mut k: i64 = 0;
+  while k < len(forms)
+    invariant 0 <= k && k <= len(forms) && len(runs) % 2 == 0
+    decreases len(forms) - k
+  {
+    runs = form_runs(text, vec_get::<String>(forms, k), move runs);
+    k = k + 1;
+  }
+  return move runs;
+}
+
+// replaceRuns (l310)
+fn replace_runs(text: str, runs: Vec<i64>, mark: str) -> String ! alloc
+{
+  let mut out: String = string_with_capacity(len(text));
+  let mut last: i64 = 0;
+  let mut k: i64 = 0;
+  while k + 1 < len(runs)
+    invariant 0 <= k && k <= len(runs) && len(out) <= MAX_TEXT
+    decreases len(runs) - k
+  {
+    out = push_span(move out, text, last, vec_get::<i64>(runs, k));
+    if len(out) + len(mark) <= MAX_TEXT {
+      out = string_push_str(move out, mark);
+    }
+    last = vec_get::<i64>(runs, k + 1);
+    k = k + 2;
+  }
+  return push_span(move out, text, last, len(text));
+}
+
+// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  if len(keys) == 0 || len(text) == 0 {
+    return string_from(text);
+  }
+  let runs: Vec<i64> = runs_of(text, keys, vec_new::<i64>());
+  let all: Vec<i64> = runs_of(text, escaped, move runs);
+  if len(all) == 0 {
+    return string_from(text);
+  }
+  let mark: str = redacted();
+  return replace_runs(text, all, mark);
+}
+
+// ---------------------------------------------------------------- jsonredact (LMAP-VX): string tokens, redactValue
+
+// The tape span s..e of a string or key token is a quoted token of `text` on char boundaries (always true for a parsed
+// str; the tape carries no byte facts, LMAPVP-G2). Pruv only: hand slices the borrowed `Node::raw`.
+fn quoted_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1))
+  ensures result ==> (is_char_boundary(text, e - 1) && is_char_boundary(text, e))
+{
+  return s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1) && is_char_boundary(text, e - 1)
+    && is_char_boundary(text, e);
+}
+
+// The tape span s..e of any token is on char boundaries of `text` (Pruv only, as quoted_ok).
+fn token_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (is_char_boundary(text, s) && is_char_boundary(text, e))
+{
+  return is_char_boundary(text, s) && is_char_boundary(text, e);
+}
+
+// pkgs/access members_end / member_at / member_next, kept here as in jsonkeep (LMAP-VP): pkgs/access pulls pkgs/jstr.
+fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && member_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn member_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> (doc.tape[6 * j] == 7 && doc.tape[6 * j + 4] == id);
+}
+fn member_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+  ensures j < result && result <= stop && member_at(doc, id, result, stop)
+  ensures j + 1 < len(doc.tape) / 6 && doc.tape[6 * j] == 7 && doc.tape[6 * (j + 1) + 4] == id && doc.tape[6 * (j + 1)] != 7
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * (j + 1) + 3];
+}
+
+// The array walk of the same tape facts: element `j` of array `id` is a child of `id`, the next one starts after its
+// subtree (hand: `Node::next`).
+fn elements_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 5
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && child_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn child_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> doc.tape[6 * j + 4] == id;
+}
+fn element_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+  ensures j < result && result <= stop && child_at(doc, id, result, stop)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * j + 3];
+}
+
+// The token body holds an escape, so it must be decoded before a text test.
+fn has_escape(body: str) -> bool
+{
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= k && k <= len(body)
+    decreases len(body) - k
+  {
+    if body[k] == 92 { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// The value of one hex digit byte, -1 when it is none (hand: `char::to_digit(16)`).
+fn hex_value(c: i64) -> i64
+  ensures -1 <= result && result <= 15
+{
+  if c >= 48 && c <= 57 { return c - 48; }
+  if c >= 97 && c <= 102 { return c - 87; }
+  if c >= 65 && c <= 70 { return c - 55; }
+  return -1;
+}
+
+// The value of the four hex digits at b[at..at + 4], -1 when there are none (hand: `Option<u32>`).
+fn hex4(b: str, at: i64) -> i64
+  requires 0 <= at && at <= len(b)
+  ensures -1 <= result && result <= 65535
+{
+  if at + 4 > len(b) { return -1; }
+  let d0: i64 = hex_value(b[at]);
+  let d1: i64 = hex_value(b[at + 1]);
+  let d2: i64 = hex_value(b[at + 2]);
+  let d3: i64 = hex_value(b[at + 3]);
+  if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 { return -1; }
+  return d0 * 4096 + d1 * 256 + d2 * 16 + d3;
+}
+
+// JSON.parse of a string token body with an escape: runs copied whole, escapes decoded; a surrogate pair is joined,
+// a lone surrogate (outside the domain, README KD-4) becomes U+FFFD. The decoded text is never longer than the body.
+fn decode(body: str) -> String ! alloc
+  requires len(body) <= 16777216
+  ensures len(result) <= len(body)
+{
+  let mut out: String = string_with_capacity(len(body));
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= run && run <= k && k <= len(body) && len(out) <= run
+    decreases len(body) - k
+  {
+    if body[k] != 92 {
+      k = k + 1;
+      continue;
+    }
+    if is_char_boundary(body, run) && is_char_boundary(body, k) {
+      out = string_push_str(move out, subview(body, run, k));
+    }
+    if k + 1 >= len(body) { return move out; }
+    let e: i64 = body[k + 1];
+    if e == 117 {
+      let hi: i64 = hex4(body, k + 2);
+      if hi < 0 { return move out; }
+      k = k + 6;
+      let mut cp: i64 = hi;
+      if hi >= 55296 && hi < 56320 && k + 1 < len(body) && body[k] == 92 && body[k + 1] == 117 {
+        let lo: i64 = hex4(body, k + 2);
+        if lo >= 56320 && lo < 57344 {
+          cp = 65536 + (hi - 55296) * 1024 + (lo - 56320);
+          k = k + 6;
+        }
+      }
+      if cp >= 55296 && cp < 57344 { cp = 65533; }
+      out = string_push_char(move out, cp);
+    } else {
+      let mut c: i64 = e;
+      if e == 98 { c = 8; }
+      else if e == 102 { c = 12; }
+      else if e == 110 { c = 10; }
+      else if e == 114 { c = 13; }
+      else if e == 116 { c = 9; }
+      out = string_push_char(move out, c);
+      k = k + 2;
+    }
+    run = k;
+  }
+  if is_char_boundary(body, run) {
+    out = string_push_str(move out, subview(body, run, len(body)));
+  }
+  return move out;
+}
+
+// Appends JSON.stringify(text): the quotes and the escaped body. The 2^40 check is Pruv only (push_escaped's proof
+// bound; the output of a 16 MiB input stays far below it).
+fn push_quoted(take out: String, text: str) -> String ! alloc
+{
+  let mut s: String = move out;
+  if len(s) + 6 * len(text) + 10 > 1099511627776 { return move s; }
+  s = string_push_str(move s, "\"");
+  s = push_escaped(move s, text);
+  s = string_push_str(move s, "\"");
+  return move s;
+}
+
+// The key token s..e of `text` names `name` (decoded first when it holds an escape).
+fn key_is(text: str, s: i64, e: i64, name: str) -> bool ! alloc
+  requires 0 <= s && s <= e && e <= len(text) && len(text) <= 16777216
+{
+  if !quoted_ok(text, s, e) { return false; }
+  return name_is(subview(text, s + 1, e - 1), name);
+}
+
+// The key token body `body` decodes to `name`.
+fn name_is(body: str, name: str) -> bool ! alloc
+  requires len(body) <= 16777216
+{
+  if has_escape(body) {
+    let dec: String = decode(body);
+    return string_eq(dec, name);
+  }
+  return string_eq(body, name);
+}
+
+
+// The value record of member `name` of the object record `id`, -1 when there is none.
+fn member(text: str, doc: crate::json::JsonDocument, id: i64, name: str) -> i64 ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
+  requires 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+  ensures result == -1 || (id < result && result < len(doc.tape) / 6 && doc.tape[6 * result] != 7)
+{
+  let stop: i64 = members_end(doc, id);
+  let mut j: i64 = id + 1;
+  while j < stop
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = member_next(doc, id, j, stop);
+    if key_is(text, doc.tape[6 * j + 1], doc.tape[6 * j + 2], name) { return j + 1; }
+    j = next;
+  }
+  return -1;
+}
+
+// ---- JS String.prototype.trim set and UTF-16 unit counts (copied from bench/l3/actionpick, LMAP-UW, itself from
+// bench/l3/schedpick LMAP-TG). `wide` is false everywhere in this piece.
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---- UTF-16 prefix cut: the largest char boundary whose prefix fits `cap` UTF-16 units. KD: when `cap` falls inside an
+// astral pair JS keeps the lone high surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// ---- clip (:297), copied unchanged from bench/l3/actionpick (LMAP-UW).
+fn push_clipped(take out: String, value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000 && len(out) <= 100000000
+  ensures len(result) <= len(out) + len(value) + 3
+{
+  let n: usize = usize(len(value));
+  if units_over(value, 0, n, max) {
+    let mut cut: usize = 0;
+    if max > 0 { cut = max - 1; }
+    let p: usize = units_prefix(value, cut);
+    let mut done: String = string_push_str(move out, subview(value, 0, p));
+    done = string_push_char(move done, 8230);
+    return move done;
+  }
+  return string_push_str(move out, value);
+}
+
+pub fn clip(value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000
+{
+  return push_clipped(string_new(), value, max);
+}
+
+// ---- withoutDocRefs (:493-495)
+// Width of `(` or `（` at i, else 0.
+fn open_width(text: str, i: usize) -> usize
+  requires i < usize(len(text))
+  ensures result <= usize(len(text)) - i
+{
+  let b: ref [u8] = str_bytes(text);
+  if b[i] == 40 { return 1; }
+  if usize(len(b)) - i >= 3 && b[i] == 239 && b[i + 1] == 188 && b[i + 2] == 136 { return 3; }
+  return 0;
+}
+
+// Width of `)` or `）` at i, else 0.
+fn close_width(text: str, i: usize) -> usize
+  requires i < usize(len(text))
+  ensures result <= usize(len(text)) - i
+{
+  let b: ref [u8] = str_bytes(text);
+  if b[i] == 41 { return 1; }
+  if usize(len(b)) - i >= 3 && b[i] == 239 && b[i + 1] == 188 && b[i + 2] == 137 { return 3; }
+  return 0;
+}
+
+fn starts_at(text: str, i: usize, lit: str) -> bool
+  requires i <= usize(len(text))
+  ensures result ==> i + usize(len(lit)) <= usize(len(text))
+{
+  let x: ref [u8] = str_bytes(text);
+  let y: ref [u8] = str_bytes(lit);
+  let m: usize = usize(len(y));
+  if usize(len(x)) - i < m { return false; }
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == usize(len(y)) && i + m <= usize(len(x))
+    decreases m - k
+  {
+    if x[i + k] != y[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// First closing paren at or after `from` (the length when there is none).
+fn next_close(text: str, from: usize) -> usize
+  requires from <= usize(len(text))
+  ensures from <= result && result <= usize(len(text))
+{
+  let n: usize = usize(len(text));
+  let mut i: usize = from;
+  while i < n
+    invariant from <= i && i <= n
+    decreases n - i
+  {
+    if close_width(text, i) > 0 { return i; }
+    i = i + 1;
+  }
+  return n;
+}
+
+// Pass 1: drop each `\s*[（(]\s*(?:같은 문서|docs\/)[^）)]*[）)]`. A match starts at the first space of a run (or at the
+// paren); `close` caches the next closing paren, so once none is left the rest is copied as is.
+fn strip_refs(text: str) -> String ! alloc
+  requires len(text) <= 100000000
+  ensures len(result) <= len(text)
+{
+  let n: usize = usize(len(text));
+  let mut out: String = string_with_capacity(len(text));
+  let mut copied: usize = 0;
+  let mut close: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(text)) && copied <= i && is_char_boundary(text, i64(copied)) && close <= n && len(out) <= i64(copied)
+    decreases n - i
+  {
+    let mut open: usize = i;
+    if is_char_boundary(text, i64(i)) { open = trim_start(text, i, n, false); }
+    let mut w: usize = 0;
+    if open < n { w = open_width(text, open); }
+    if w > 0 && is_char_boundary(text, i64(i)) {
+      let mut inner: usize = open + w;
+      if is_char_boundary(text, i64(inner)) { inner = trim_start(text, inner, n, false); }
+      let mut lit: usize = 0;
+      if starts_at(text, inner, "docs/") { lit = 5; } else if starts_at(text, inner, "같은 문서") { lit = 13; }
+      if lit > 0 {
+        let from: usize = inner + lit;
+        if close < from { close = next_close(text, from); }
+        if close == n { break; }
+        let next: usize = close + close_width(text, close);
+        if !is_char_boundary(text, i64(next)) { break; }
+        out = string_push_str(move out, subview(text, copied, i));
+        i = next;
+        copied = next;
+        continue;
+      }
+    }
+    if open > i { i = open; } else { i = i + 1; }
+  }
+  return string_push_str(move out, subview(text, copied, n));
+}
+
+// Pass 2: `.replace(/\s{2,}/g, ' ').trim()`: trim, then each inner run of two or more spaces becomes one ' '.
+fn squeeze_runs(text: str) -> String ! alloc
+  requires len(text) <= 100000000
+{
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, false);
+  let end: usize = trim_end(text, start, n, false);
+  let mut out: String = string_with_capacity(i64(end - start));
+  let mut copied: usize = start;
+  let mut i: usize = start;
+  while i < end
+    invariant start <= copied && copied <= i && i <= end && end <= n && n == usize(len(text)) && is_char_boundary(text, i64(copied)) && is_char_boundary(text, i64(end)) && len(out) <= i64(copied - start)
+    decreases end - i
+  {
+    let w: usize = space_width(text, i, false);
+    if w == 0 { i = i + 1; continue; }
+    let run: usize = trim_start(text, i, end, false);
+    if run <= i { i = i + 1; continue; }
+    if run - i > w {
+      out = string_push_str(move out, subview(text, copied, i));
+      out = string_push_char(move out, 32);
+      copied = run;
+    }
+    i = run;
+  }
+  return string_push_str(move out, subview(text, copied, end));
+}
+
+pub fn without_doc_refs(text: str) -> String ! alloc
+  requires len(text) <= 100000000
+{
+  let mid: String = strip_refs(text);
+  return squeeze_runs(string_to_str(mid));
+}
+
+
+// ---------------------------------------------------------------- new: constants, writers, node reads
+
+const MAX_TEXT: i64 = 16777216;
+const STR_CAP: i64 = 1099511627776;
+const PARAM_LIST_MAX: i64 = 40;
+
+pub enum Lang { Ko, En }
+// The host-drawn note / notice texts: Some exactly when the result's noteI18n / noticeI18n member is wire text.
+pub struct Drawn { note: Option<String>, notice: Option<String> }
+
+// out += t when the 2^40 String bound allows it (Pruv only: the proof bound of string_push_str; never reached).
+fn put(take out: String, t: str) -> String ! alloc
+{
+  let mut s: String = move out;
+  if len(s) + len(t) <= STR_CAP { s = string_push_str(move s, t); }
+  return move s;
+}
+
+// Appends the decimal text of x (as put).
+fn put_int(take out: String, x: i64) -> String ! alloc
+{
+  let mut s: String = move out;
+  if len(s) + 20 <= STR_CAP { s = string_push_int(move s, x); }
+  return move s;
+}
+
+// out += t[a..b] when a..b is a char-boundary span of t and fits (the tape spans of any record).
+fn put_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+{
+  let mut o: String = move out;
+  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= STR_CAP {
+    o = string_push_str(move o, subview(t, a, b));
+  }
+  return move o;
+}
+
+// The raw source text of tape record `id` (a token or a whole container).
+fn put_raw(take out: String, text: str, doc: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6
+{
+  reveal crate::json::doc_members;
+  return put_span(move out, text, doc.tape[6 * id + 1], doc.tape[6 * id + 2]);
+}
+
+// The decoded string of a string token body.
+fn body_string(body: str) -> String ! alloc
+  requires len(body) <= MAX_TEXT
+  ensures len(result) <= len(body)
+{
+  if has_escape(body) { return decode(body); }
+  return string_from(body);
+}
+
+// The decoded string of the string record `id` ('' for anything else).
+fn text_value(text: str, doc: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 0 <= id && id < len(doc.tape) / 6
+  ensures len(result) <= len(text)
+{
+  reveal crate::json::doc_members;
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  if doc.tape[6 * id] != 4 || !quoted_ok(text, s, e) { return string_new(); }
+  return body_string(subview(text, s + 1, e - 1));
+}
+
+// The decoded name of the key record `id`.
+fn key_name(text: str, doc: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 0 <= id && id < len(doc.tape) / 6
+  ensures len(result) <= len(text)
+{
+  reveal crate::json::doc_members;
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  if !quoted_ok(text, s, e) { return string_new(); }
+  return body_string(subview(text, s + 1, e - 1));
+}
+
+// ---------------------------------------------------------------- shapeParam (498-516)
+
+// The array record `id` holds an object record among its elements (`value.some(isRecord)`).
+fn holds_record(doc: crate::json::JsonDocument, id: i64) -> bool
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 5
+{
+  reveal crate::json::doc_members;
+  let stop: i64 = elements_end(doc, id);
+  let mut j: i64 = id + 1;
+  while j < stop
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = element_next(doc, id, j, stop);
+    if doc.tape[6 * j] == 6 { return true; }
+    j = next;
+  }
+  return false;
+}
+
+// What shapeParam does with the member `key: value` (value record `v`) of a record at `depth`:
+// 0 dropped, 1 description, 2 properties, 3 nested shape, 4 raw list cut to PARAM_LIST_MAX, 5 raw.
+fn keep_of(text: str, doc: crate::json::JsonDocument, ks: i64, ke: i64, v: i64, depth: i64) -> i64 ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 0 <= v && v < len(doc.tape) / 6 && 0 <= ks && ks <= ke && ke <= len(text) && 0 <= depth
+  ensures 0 <= result && result <= 5
+  ensures result == 1 ==> doc.tape[6 * v] == 4
+  ensures result == 2 ==> doc.tape[6 * v] == 6 && depth > 0
+  ensures result == 3 ==> depth > 0
+  ensures result == 4 ==> doc.tape[6 * v] == 5
+{
+  reveal crate::json::doc_members;
+  let kind: i64 = doc.tape[6 * v];
+  if key_is(text, ks, ke, "description") {
+    if kind == 4 && doc.tape[6 * v + 2] - doc.tape[6 * v + 1] > 2 { return 1; }
+    return 0;
+  }
+  if kind == 6 && key_is(text, ks, ke, "properties") {
+    if depth > 0 { return 2; }
+    return 0;
+  }
+  if kind == 6 || (kind == 5 && holds_record(doc, v)) {
+    if depth > 0 { return 3; }
+    return 0;
+  }
+  if kind == 5 && !key_is(text, ks, ke, "enum") { return 4; }
+  return 5;
+}
+
+// The first PARAM_LIST_MAX elements of the array record `id`, copied unchanged (`value.slice(0, PARAM_LIST_MAX)`).
+fn put_raw_list(take out0: String, text: str, doc: crate::json::JsonDocument, id: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 5
+{
+  let mut out: String = move out0;
+  out = put(move out, "[");
+  let stop: i64 = elements_end(doc, id);
+  let mut count: i64 = 0;
+  let mut j: i64 = id + 1;
+  while j < stop && count < PARAM_LIST_MAX
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && 0 <= count && count <= PARAM_LIST_MAX
+    invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = element_next(doc, id, j, stop);
+    if count > 0 { out = put(move out, ","); }
+    out = put_raw(move out, text, doc, j);
+    count = count + 1;
+    j = next;
+  }
+  out = put(move out, "]");
+  return move out;
+}
+
+// The text shapeParam shows for a description string: the translation of `value` unless the language is Korean.
+fn described(english: HashMap<String, String>, lang: Lang, value: String) -> String ! alloc
+  requires len(value) <= MAX_TEXT
+{
+  match lang {
+    Lang::Ko => { return clip_described(string_to_str(value)); },
+    Lang::En => {
+      match map_get::<String, String>(english, value) {
+        Some(v) => {
+          if len(v) <= MAX_TEXT { return clip_described(v); }
+          return clip_described(string_to_str(value));
+        },
+        None => { return clip_described(string_to_str(value)); }
+      }
+    }
+  }
+}
+
+// clip(withoutDocRefs(text), 120)
+fn clip_described(text: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  let plain: String = without_doc_refs(text);
+  if len(plain) > 100000000 { return string_new(); }
+  return clip(string_to_str(plain), 120);
+}
+
+// shapeParam(value record `id`, depth, language) written to `out`. An array is cut to PARAM_LIST_MAX elements, its
+// objects shaped at the same depth; an object keeps description / properties / nested shapes / raw members.
+fn shape_node(take out0: String, text: str, doc: crate::json::JsonDocument, id: i64, depth: i64,
+              english: HashMap<String, String>, lang: Lang) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 0 <= id && id < len(doc.tape) / 6 && 0 <= depth && depth <= 12
+  decreases 2 * depth + doc.tape[6 * id] / 5 - doc.tape[6 * id] / 6
+{
+  reveal crate::json::doc_members;
+  let mut out: String = move out0;
+  let kind: i64 = doc.tape[6 * id];
+  if kind == 5 {
+    out = put(move out, "[");
+    let stop: i64 = elements_end(doc, id);
+    let mut count: i64 = 0;
+    let mut j: i64 = id + 1;
+    while j < stop && count < PARAM_LIST_MAX
+      invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && 0 <= count && count <= PARAM_LIST_MAX
+      invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+      decreases stop - j
+    {
+      let next: i64 = element_next(doc, id, j, stop);
+      if count > 0 { out = put(move out, ","); }
+      if doc.tape[6 * j] == 6 {
+        out = shape_node(move out, text, doc, j, depth, english, lang);
+      } else {
+        out = put_raw(move out, text, doc, j);
+      }
+      count = count + 1;
+      j = next;
+    }
+    out = put(move out, "]");
+    return move out;
+  }
+  if kind != 6 { return put_raw(move out, text, doc, id); }
+  out = put(move out, "{");
+  let stop: i64 = members_end(doc, id);
+  let mut first: bool = true;
+  let mut j: i64 = id + 1;
+  while j < stop
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = member_next(doc, id, j, stop);
+    let v: i64 = j + 1;
+    let ks: i64 = doc.tape[6 * j + 1];
+    let ke: i64 = doc.tape[6 * j + 2];
+    let keep: i64 = keep_of(text, doc, ks, ke, v, depth);
+    if keep != 0 {
+      if !first { out = put(move out, ","); }
+      first = false;
+      out = put_span(move out, text, ks, ke);
+      out = put(move out, ":");
+      if keep == 1 {
+        let shown: String = described(english, lang, text_value(text, doc, v));
+        out = push_quoted(move out, string_to_str(shown));
+      } else if keep == 2 {
+        out = put(move out, "{");
+        let vstop: i64 = members_end(doc, v);
+        let mut m: i64 = v + 1;
+        while m < vstop
+          invariant 0 <= v && v < m && m <= vstop && vstop <= len(doc.tape) / 6
+          invariant vstop == doc.tape[6 * v + 3] && doc.tape[6 * v] == 6 && member_at(doc, v, m, vstop)
+          decreases vstop - m
+        {
+          let mnext: i64 = member_next(doc, v, m, vstop);
+          if m > v + 1 { out = put(move out, ","); }
+          out = put_span(move out, text, doc.tape[6 * m + 1], doc.tape[6 * m + 2]);
+          out = put(move out, ":");
+          out = shape_node(move out, text, doc, m + 1, depth - 1, english, lang);
+          m = mnext;
+        }
+        out = put(move out, "}");
+      } else if keep == 3 {
+        out = shape_node(move out, text, doc, v, depth - 1, english, lang);
+      } else if keep == 4 {
+        out = put_raw_list(move out, text, doc, v);
+      } else {
+        out = put_raw(move out, text, doc, v);
+      }
+    }
+    j = next;
+  }
+  out = put(move out, "}");
+  return move out;
+}
+
+// ---------------------------------------------------------------- compactParams (692-704)
+
+// APP_FILLED has the action `name` (519): its `requestId` member and required entry are hidden.
+fn hidden_name(name: str) -> bool
+{
+  return string_eq(name, "request.send") || string_eq(name, "request.prepare-send") || string_eq(name, "request.schedule-save");
+}
+
+// Some member of the object record `id` of `text` is named `name` and is not hidden.
+fn present(hide: bool, text: str, doc: crate::json::JsonDocument, id: i64, name: str) -> bool ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+{
+  let stop: i64 = members_end(doc, id);
+  let mut j: i64 = id + 1;
+  while j < stop
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = member_next(doc, id, j, stop);
+    let ks: i64 = doc.tape[6 * j + 1];
+    let ke: i64 = doc.tape[6 * j + 2];
+    if key_is(text, ks, ke, name) && !(hide && key_is(text, ks, ke, "requestId")) { return true; }
+    j = next;
+  }
+  return false;
+}
+
+// The body of compactParams once `params` and the create-session members `extra` are parsed.
+fn compact_body(name: str, params: str, doc: crate::json::JsonDocument, english: HashMap<String, String>, lang: Lang,
+                depth: i64, variants: bool, extra: str, edoc: crate::json::JsonDocument) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(params) && len(params) <= MAX_TEXT
+  requires crate::json::doc_members(edoc) && len(edoc.source) == len(extra) && len(extra) <= MAX_TEXT
+  requires 0 <= depth && depth <= 12
+{
+  reveal crate::json::doc_members;
+  if doc.tape[0] != 6 || edoc.tape[0] != 6 { return string_from("{\"properties\":{}}"); }
+  let props: i64 = member(params, doc, 0, "properties");
+  if props < 0 || doc.tape[6 * props] != 6 { return string_from("{\"properties\":{}}"); }
+  let hide: bool = hidden_name(name);
+  let mut out: String = string_with_capacity(len(params) + 32);
+  out = put(move out, "{\"properties\":{");
+  let mut first: bool = true;
+  let stop: i64 = members_end(doc, props);
+  let mut j: i64 = props + 1;
+  while j < stop
+    invariant 0 <= props && props < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * props + 3] && doc.tape[6 * props] == 6 && member_at(doc, props, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = member_next(doc, props, j, stop);
+    let ks: i64 = doc.tape[6 * j + 1];
+    let ke: i64 = doc.tape[6 * j + 2];
+    if !(hide && key_is(params, ks, ke, "requestId")) {
+      if !first { out = put(move out, ","); }
+      first = false;
+      out = put_span(move out, params, ks, ke);
+      out = put(move out, ":");
+      // Object.assign(properties, createSessionParams(language)) replaces an existing member where it stands.
+      let kname: String = key_name(params, doc, j);
+      let rep: i64 = member(extra, edoc, 0, string_to_str(kname));
+      if rep >= 0 {
+        out = put_raw(move out, extra, edoc, rep);
+      } else {
+        out = shape_node(move out, params, doc, j + 1, depth, english, lang);
+      }
+    }
+    j = next;
+  }
+  let estop: i64 = members_end(edoc, 0);
+  let mut m: i64 = 1;
+  while m < estop
+    invariant 0 < m && m <= estop && estop <= len(edoc.tape) / 6
+    invariant estop == edoc.tape[3] && edoc.tape[0] == 6 && member_at(edoc, 0, m, estop)
+    decreases estop - m
+  {
+    let mnext: i64 = member_next(edoc, 0, m, estop);
+    let kname: String = key_name(extra, edoc, m);
+    if !present(hide, params, doc, props, string_to_str(kname)) {
+      if !first { out = put(move out, ","); }
+      first = false;
+      out = put_span(move out, extra, edoc.tape[6 * m + 1], edoc.tape[6 * m + 2]);
+      out = put(move out, ":");
+      out = put_raw(move out, extra, edoc, m + 1);
+    }
+    m = mnext;
+  }
+  out = put(move out, "}");
+  // required, without the hidden entry (only when something is left)
+  let req: i64 = member(params, doc, 0, "required");
+  if req >= 0 && doc.tape[6 * req] == 5 {
+    let mut kept: String = string_new();
+    let rstop: i64 = elements_end(doc, req);
+    let mut r: i64 = req + 1;
+    while r < rstop
+      invariant 0 <= req && req < r && r <= rstop && rstop <= len(doc.tape) / 6
+      invariant rstop == doc.tape[6 * req + 3] && doc.tape[6 * req] == 5 && child_at(doc, req, r, rstop)
+      decreases rstop - r
+    {
+      let rnext: i64 = element_next(doc, req, r, rstop);
+      let drop: bool = hide && doc.tape[6 * r] == 4 && key_is(params, doc.tape[6 * r + 1], doc.tape[6 * r + 2], "requestId");
+      if !drop {
+        if len(kept) > 0 { kept = put(move kept, ","); }
+        kept = put_raw(move kept, params, doc, r);
+      }
+      r = rnext;
+    }
+    if len(kept) > 0 {
+      out = put(move out, ",\"required\":[");
+      out = put(move out, string_to_str(kept));
+      out = put(move out, "]");
+    }
+  }
+  if variants {
+    let w: i64 = member(params, doc, 0, "variants");
+    if w >= 0 && doc.tape[6 * w] == 5 && elements_end(doc, w) > w + 1 {
+      out = put(move out, ",\"variants\":");
+      out = put_raw(move out, params, doc, w);
+    }
+  }
+  out = put(move out, "}");
+  return move out;
+}
+
+// compactParams with the create-session members parsed from `extra` (the text "{}" when there are none).
+fn compact_extra(name: str, params: str, doc: crate::json::JsonDocument, english: HashMap<String, String>, lang: Lang,
+                 depth: i64, variants: bool, extra: str) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(params) && len(params) <= MAX_TEXT
+  requires len(extra) <= MAX_TEXT && 0 <= depth && depth <= 12
+{
+  match crate::parse::parse_json(str_bytes(extra)) {
+    crate::json::JsonParse::Failed(e) => { return compact_none(name, params, doc, english, lang, depth, variants); },
+    crate::json::JsonParse::Parsed(edoc) => { return compact_body(name, params, doc, english, lang, depth, variants, extra, edoc); }
+  }
+}
+
+// compactParams without create-session members.
+fn compact_none(name: str, params: str, doc: crate::json::JsonDocument, english: HashMap<String, String>, lang: Lang,
+                depth: i64, variants: bool) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(params) && len(params) <= MAX_TEXT
+  requires 0 <= depth && depth <= 12
+{
+  match crate::parse::parse_json(str_bytes("{}")) {
+    crate::json::JsonParse::Failed(e) => { return string_from("{\"properties\":{}}"); },
+    crate::json::JsonParse::Parsed(edoc) => { return compact_body(name, params, doc, english, lang, depth, variants, "{}", edoc); }
+  }
+}
+
+// compactParams(entry, language, depth, variants) as JSON text. The host passes JSON.stringify(entry.params), its
+// translation table, `depth` (PARAM_DEPTH or PARAM_DEPTH_FULL) and, for the create-session action only, the JSON text of
+// createSessionParams(language). A text that is not an object with an object `properties` gives {"properties":{}}.
+pub fn compact_params(name: str, params: str, english: HashMap<String, String>, lang: Lang, depth: usize, variants: bool,
+                      create_session: Option<String>) -> String ! alloc
+  requires depth <= 12
+{
+  if len(params) > MAX_TEXT { return string_from("{\"properties\":{}}"); }
+  match crate::parse::parse_json(str_bytes(params)) {
+    crate::json::JsonParse::Failed(e) => { return string_from("{\"properties\":{}}"); },
+    crate::json::JsonParse::Parsed(doc) => {
+      match create_session {
+        None => { return compact_none(name, params, doc, english, lang, i64(depth), variants); },
+        Some(extra) => {
+          if len(extra) > MAX_TEXT { return compact_none(name, params, doc, english, lang, i64(depth), variants); }
+          return compact_extra(name, params, doc, english, lang, i64(depth), variants, extra);
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- outcomeDetail (957-971)
+
+// text.trim().replace(/\s+/g, ' ') of text[lo..hi]: every whitespace run becomes one space.
+fn squeeze_all(text: str, lo: usize, hi: usize) -> String ! alloc
+  requires len(text) <= 100000000 && lo <= hi && hi <= usize(len(text))
+  requires is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+{
+  let mut out: String = string_with_capacity(i64(hi - lo));
+  let mut copied: usize = lo;
+  let mut i: usize = lo;
+  while i < hi
+    invariant lo <= copied && copied <= i && i <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(copied)) && is_char_boundary(text, i64(hi)) && len(out) <= i64(copied - lo)
+    decreases hi - i
+  {
+    let w: usize = space_width(text, i, false);
+    if w == 0 { i = i + 1; continue; }
+    let run: usize = trim_start(text, i, hi, false);
+    if run <= i { i = i + 1; continue; }
+    out = string_push_str(move out, subview(text, copied, i));
+    out = string_push_char(move out, 32);
+    copied = run;
+    i = run;
+  }
+  return string_push_str(move out, subview(text, copied, hi));
+}
+
+// The record of the first of message / error / reason that is a string (-1 when there is none).
+fn detail_text(text: str, doc: crate::json::JsonDocument) -> i64 ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires doc.tape[0] == 6
+  ensures result == -1 || (0 <= result && result < len(doc.tape) / 6)
+{
+  reveal crate::json::doc_members;
+  let m: i64 = member(text, doc, 0, "message");
+  if m >= 0 && doc.tape[6 * m] == 4 { return m; }
+  let e: i64 = member(text, doc, 0, "error");
+  if e >= 0 && doc.tape[6 * e] == 4 { return e; }
+  let r: i64 = member(text, doc, 0, "reason");
+  if r >= 0 && doc.tape[6 * r] == 4 { return r; }
+  return -1;
+}
+
+fn detail_of(result: str, doc: crate::json::JsonDocument, lang: Lang) -> Option<String> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(result) && len(result) <= MAX_TEXT
+{
+  reveal crate::json::doc_members;
+  if doc.tape[0] != 6 { return None; }
+  let mut detail: String = string_new();
+  let t: i64 = detail_text(result, doc);
+  if t >= 0 {
+    let text: String = text_value(result, doc, t);
+    let view: str = string_to_str(text);
+    let n: usize = usize(len(view));
+    let lo: usize = trim_start(view, 0, n, false);
+    let hi: usize = trim_end(view, lo, n, false);
+    if hi > lo && len(view) <= 100000000 {
+      let squeezed: String = squeeze_all(view, lo, hi);
+      if len(squeezed) <= 100000000 { detail = clip(string_to_str(squeezed), 160); }
+    }
+  }
+  let c: i64 = member(result, doc, 0, "conflicts");
+  if c >= 0 && doc.tape[6 * c] == 5 && elements_end(doc, c) > c + 1 {
+    let stop: i64 = elements_end(doc, c);
+    let mut count: i64 = 0;
+    let mut j: i64 = c + 1;
+    while j < stop
+      invariant 0 <= c && c < j && j <= stop && stop <= len(doc.tape) / 6 && 0 <= count && count <= j
+      invariant stop == doc.tape[6 * c + 3] && doc.tape[6 * c] == 5 && child_at(doc, c, j, stop)
+      decreases stop - j
+    {
+      let next: i64 = element_next(doc, c, j, stop);
+      count = count + 1;
+      j = next;
+    }
+    if len(detail) > 0 { detail = put(move detail, " · "); }
+    match lang {
+      Lang::Ko => {
+        detail = put(move detail, "충돌 파일 ");
+        detail = put_int(move detail, count);
+        detail = put(move detail, "개");
+      },
+      Lang::En => {
+        detail = put_int(move detail, count);
+        detail = put(move detail, " conflicting files");
+      }
+    }
+  }
+  if len(detail) > 100000000 { return None; }
+  let shown: String = clip(string_to_str(detail), 300);
+  if len(shown) == 0 { return None; }
+  return Some(shown);
+}
+
+// outcomeDetail(result, language): the host passes JSON.stringify(result); None for anything but an object with detail.
+pub fn outcome_detail(result: str, lang: Lang) -> Option<String> ! alloc
+{
+  if len(result) > MAX_TEXT { return None; }
+  match crate::parse::parse_json(str_bytes(result)) {
+    crate::json::JsonParse::Failed(e) => { return None; },
+    crate::json::JsonParse::Parsed(doc) => { return detail_of(result, doc, lang); }
+  }
+}
+
+// ---------------------------------------------------------------- drawResultNotes (974-990)
+
+fn has_text(o: Option<String>) -> bool
+{
+  match o {
+    Some(t) => { return true; },
+    None => { return false; }
+  }
+}
+
+// out += JSON.stringify(drawn text) (nothing when there is none: the caller checked has_text).
+fn put_drawn(take out: String, o: Option<String>) -> String ! alloc
+{
+  match o {
+    Some(t) => { return push_quoted(move out, t); },
+    None => { return move out; }
+  }
+}
+
+fn draw_doc(result: str, doc: crate::json::JsonDocument, drawn: ref Drawn) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(result) && len(result) <= MAX_TEXT
+{
+  reveal crate::json::doc_members;
+  if doc.tape[0] != 6 { return string_from(result); }
+  let has_note: bool = has_text(drawn.note);
+  let has_notice: bool = has_text(drawn.notice);
+  let mut out: String = string_with_capacity(len(result) + 16);
+  out = put(move out, "{");
+  let mut first: bool = true;
+  let stop: i64 = members_end(doc, 0);
+  let mut j: i64 = 1;
+  while j < stop
+    invariant 0 < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[3] && doc.tape[0] == 6 && member_at(doc, 0, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = member_next(doc, 0, j, stop);
+    let ks: i64 = doc.tape[6 * j + 1];
+    let ke: i64 = doc.tape[6 * j + 2];
+    let skip: bool = (has_note && key_is(result, ks, ke, "noteI18n")) || (has_notice && key_is(result, ks, ke, "noticeI18n"));
+    if !skip {
+      if !first { out = put(move out, ","); }
+      first = false;
+      out = put_span(move out, result, ks, ke);
+      out = put(move out, ":");
+      if has_note && key_is(result, ks, ke, "note") {
+        out = put_drawn(move out, drawn.note);
+      } else if has_notice && key_is(result, ks, ke, "notice") {
+        out = put_drawn(move out, drawn.notice);
+      } else {
+        out = put_raw(move out, result, doc, j + 1);
+      }
+    }
+    j = next;
+  }
+  if has_note && member(result, doc, 0, "note") < 0 {
+    if !first { out = put(move out, ","); }
+    first = false;
+    out = put(move out, "\"note\":");
+    out = put_drawn(move out, drawn.note);
+  }
+  if has_notice && member(result, doc, 0, "notice") < 0 {
+    if !first { out = put(move out, ","); }
+    first = false;
+    out = put(move out, "\"notice\":");
+    out = put_drawn(move out, drawn.notice);
+  }
+  out = put(move out, "}");
+  return move out;
+}
+
+// drawResultNotes(result, language): the host passes JSON.stringify(result) and the drawn note / notice texts. A drawn
+// *I18n member is removed and its field set where it stands (or appended); anything but an object comes back unchanged.
+pub fn draw_result_notes(result: str, drawn: ref Drawn) -> String ! alloc
+{
+  if len(result) > MAX_TEXT { return string_from(result); }
+  match crate::parse::parse_json(str_bytes(result)) {
+    crate::json::JsonParse::Failed(e) => { return string_from(result); },
+    crate::json::JsonParse::Parsed(doc) => { return draw_doc(result, doc, drawn); }
+  }
+}
