@@ -1,0 +1,47 @@
+// GAPFIX-20 (LMAPWM-G1b): an Option<record> / Option<payload enum> field of a `vec_get` element (also a nested field)
+// is matched in place by let-else, match and if let; the Some binder borrows the payload (Rust `v[i].f.as_ref()`)
+// and the vector is unchanged, so the same element reads again
+pub struct W { s: String, n: i64 }
+pub enum Tag { Plain, Named(label: String) }
+pub struct Inner { w: Option<W>, k: i64 }
+pub struct Slot { kind: i64, text: Option<W>, tag: Option<Tag>, inner: Inner }
+pub struct Slot2 { kind: i64, tag: Tag }
+
+pub fn let_else_n(slots: Vec<Slot>, i: i64) -> i64 requires 0 <= i && i < len(slots) {
+  let Some(w) = vec_get::<Slot>(slots, i).text else { return 0; };
+  if w.n < 0 || w.n > 1000 || len(w.s) > 1000 { return -1; }
+  return w.n + len(w.s);
+}
+pub fn match_n(slots: Vec<Slot>, i: i64) -> i64 requires 0 <= i && i < len(slots) {
+  match vec_get::<Slot>(slots, i).text { Some(w) => { if w.n >= 0 && w.n < 1000 { return w.n; } return -1; }, None => { return -2; } }
+}
+pub fn if_let_n(slots: Vec<Slot>, i: i64) -> i64 requires 0 <= i && i < len(slots) {
+  if let Some(w) = vec_get::<Slot>(slots, i).text { if len(w.s) < 1000 { return len(w.s); } }
+  return -3;
+}
+pub fn tag_n(slots: Vec<Slot>, i: i64) -> i64 requires 0 <= i && i < len(slots) {
+  match vec_get::<Slot>(slots, i).tag {
+    Some(t) => { match t { Tag::Plain => { return 1; }, Tag::Named(label) => { if len(label) < 1000 { return 10 + len(label); } return -1; } } },
+    None => { return 0; }
+  }
+}
+pub fn nested_n(slots: Vec<Slot>, i: i64) -> i64 requires 0 <= i && i < len(slots) {
+  let Some(w) = vec_get::<Slot>(slots, i).inner.w else { return -4; };
+  if w.n >= 0 && w.n < 1000 { return w.n; }
+  return -1;
+}
+fn plain_enum_n(slots: Vec<Slot2>, i: i64) -> i64 requires 0 <= i && i < len(slots) {
+  match vec_get::<Slot2>(slots, i).tag { Tag::Plain => { return 1; }, Tag::Named(label) => { if len(label) < 1000 { return 10 + len(label); } return -1; } }
+}
+pub fn local_vec(k: i64) -> i64 ! alloc requires 0 <= k && k < 100 {
+  let mut v: Vec<Slot> = vec_new::<Slot>();
+  v = vec_push::<Slot>(move v, Slot { kind: 1, text: Some::<W>(W { s: string_from("ab"), n: k }), tag: None::<Tag>, inner: Inner { w: None::<W>, k: 0 } });
+  let a: i64 = match_n(v, 0);
+  let b: i64 = match_n(v, 0);
+  let Some(w) = vec_get::<Slot>(v, 0).text else { return -9; };
+  let mut u: Vec<Slot2> = vec_new::<Slot2>();
+  u = vec_push::<Slot2>(move u, Slot2 { kind: 2, tag: Tag::Named(string_from("xyz")) });
+  let c: i64 = plain_enum_n(u, 0);
+  if a >= 0 && a < 100 && b >= 0 && b < 100 && w.n >= 0 && w.n < 100 && 0 <= c && c < 100 { return a * 1000000 + b * 10000 + w.n * 100 + c; }
+  return -1;
+}

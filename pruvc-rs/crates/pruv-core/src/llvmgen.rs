@@ -252,6 +252,10 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
 /// sibling (or a newly admitted enum vector) selects the native layout for this case.
 fn word_value_enum_record(tt: &TypeTable, s: &StructDecl) -> bool {
     s.fields.iter().any(|f| value_enum(tt, &f.ty).is_some_and(|e| e.variants.iter().any(|v| !v.fields.is_empty())))
+        // GAPFIX-20 (GAPFIX19-S1): a record that owns storage has no word form for a narrow field (`usize`, `u8`,
+        // ...); it never compiled on rs/llvm as an entry and takes the native layout (C layout of its narrow fields).
+        // A value-only record keeps its word ABI (one word per narrow field).
+        && !(s.fields.iter().any(|f| crate::intwidth::is_narrow(&f.ty)) && s.fields.iter().any(|f| field_owns_storage(tt, &f.ty)))
         && !s.fields.iter().any(|f| host_vec_enum(tt, &f.ty).is_some()
             || matches!(tt.decl(&f.ty), Some(TypeDecl::Enum(_))) && (field_owns_storage(tt, &f.ty)
                 // (GAPFIX-17 audit: an f64 enum sibling has the native layout as well)

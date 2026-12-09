@@ -741,6 +741,8 @@ must_reject|must_reject/g1_v05_contract_value_range.pruv	2 cases: exit 2	llvm=4e
 must_reject|must_reject/g1_v06_nested_havoc.pruv	2 cases: exit 2	llvm=74a8ac8438bb	rust=74a8ac8438bb
 must_reject|must_reject/g1_v07_invariant_dom.pruv	2 cases: exit 2	llvm=7c28e8bae6b6	rust=7c28e8bae6b6
 must_reject|must_reject/g1_v08_decreases_dom.pruv	2 cases: exit 2	llvm=58a799a11060	rust=58a799a11060
+must_reject|must_reject/g20_vec_elem_borrow_inout_alias.pruv	2 cases: exit 2	llvm=24dce3b62494	rust=24dce3b62494
+must_reject|must_reject/g20_vec_elem_str_borrow_inout_alias.pruv	2 cases: exit 2	llvm=7807a254007c	rust=7807a254007c
 must_reject|must_reject/g2a_alias.pruv	2 cases: exit 2	llvm=df7c05ac0c16	rust=df7c05ac0c16
 must_reject|must_reject/g2a_alloc_argument.pruv	2 cases: exit 2	llvm=86c911108763	rust=86c911108763
 must_reject|must_reject/g2a_alloc_copy_nested.pruv	2 cases: exit 2	llvm=00f5671cb050	rust=00f5671cb050
@@ -2982,6 +2984,10 @@ runtime|runtime/g1_r13_empty [default]	2 cases: exit 2	llvm=ccfaeb62791f	rust=61
 runtime|runtime/g1_r14_internal_entry	2 cases: exit 2	llvm=94ade8f4b55c	rust=efa290d3bb74
 runtime|runtime/g1_r15_quant_domain [--no-verify]	2 cases: exit 2	llvm=a74b7de622e6	rust=eed38e995603
 runtime|runtime/g1_r15_quant_domain [default]	2 cases: exit 2	llvm=a74b7de622e6	rust=84a8c02fc5da
+runtime|runtime/g20_rt_value_enum_usize_record [--no-verify]	2 cases: exit 2	llvm=c6c505b81744	rust=bdc3ee22ef84
+runtime|runtime/g20_rt_value_enum_usize_record [default]	2 cases: exit 2	llvm=8f77aa1b3a65	rust=b75c479247dc
+runtime|runtime/g20_rt_vec_elem_option_field [--no-verify]	2 cases: exit 2	llvm=378826ac31ae	rust=9e1fae789415
+runtime|runtime/g20_rt_vec_elem_option_field [default]	2 cases: exit 2	llvm=cf13ace8279e	rust=e9121ddc0a5f
 runtime|runtime/g2a_rt_alloc_len_first	2 cases: exit 2	llvm=a6669a65f060	rust=b4847b2c5f3c
 runtime|runtime/g2a_rt_alloc_zero_len	2 cases: exit 2	llvm=9455d07c47bd	rust=41ec6df74760
 runtime|runtime/g2a_rt_bool_copy_indep [--no-verify]	2 cases: exit 2	llvm=051658b2c7bf	rust=89f1970f3884

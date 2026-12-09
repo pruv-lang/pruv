@@ -1,0 +1,1 @@
+{"stage": "type", "code": "recursive_borrow", "line": 4, "col": 63, "message": "cannot assign to v while a match on it is active"}
