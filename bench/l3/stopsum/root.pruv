@@ -1,0 +1,474 @@
+// LMAP-WQ: Lair dc75b4738 src/backend/app-actions.ts hadRunningTurn (433-435), sendStopSummary (442-488), explainReply (1010-1014) and
+// the class method leftoverLine (2789-2804); describeReceived is src/backend/inputs/common.ts 60-64.
+// Hand Rust (hand/stopsum.rs) has the same types, fns and loops. Entries write JSON text in one pass into one reserved `String`;
+// `leftover_line` returns the raw sentence. Host (not ported): wire / wireLocal rendering (the entries pick the wire key and its count /
+// place args; the host renders `message` and the `base` / `baseEn` args of `sendWithHeld` from the picked base), describeReceived's
+// `typeof` reads (the host passes a `Recv`), the `typeof ... === 'string'` reads (`Option<String>`), the `Session` object (`has_target`,
+// `queue`, `turns`), the passthrough `result` / `reply` (the entries answer `{"unchanged":true}`).
+// Copied read-only from bench/l3/updview (LMAP-WP) / delegview (LMAP-WJ): `units`, `hex_digit`, `push_escaped`, `lit`, `text_val`, `uint_val`.
+
+pub enum Name { Send, Stop, Other }
+pub enum Lang { Ko, En }
+pub enum MergeAction { Merge, SyncBase, Other }
+pub enum Outcome { Partial, Conflict, Other }
+pub enum RKind { Aborted, Timeout, Obj }
+pub enum Recv { Str(text: String), Array(len: usize), Null, Kind(name: String) }
+pub struct QItem { id: String, state: String }
+pub struct Steer { id: String, status: String }
+pub struct Turn { id: String, status: String, steers: Vec<Steer> }
+
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// hadRunningTurn: a turn that is running, waiting for approval or stopping.
+pub fn had_running_turn(turns: Vec<Turn>) -> bool
+{
+  for i in 0..len(turns)
+  {
+    if string_eq(vec_get::<Turn>(turns, i).status, "running") { return true; }
+    if string_eq(vec_get::<Turn>(turns, i).status, "waiting-approval") { return true; }
+    if string_eq(vec_get::<Turn>(turns, i).status, "stopping") { return true; }
+  }
+  return false;
+}
+
+fn count_state(queue: Vec<QItem>, state: str) -> usize
+  requires len(queue) <= 1000000
+  ensures result <= len(queue)
+{
+  let mut n: usize = 0;
+  for i in 0..len(queue)
+    invariant n <= i
+  {
+    if string_eq(vec_get::<QItem>(queue, i).state, state) { n = n + 1; }
+  }
+  return n;
+}
+
+// The picked wire text `{key[, args:{name:n}]}`; `arg` is the arg name, empty for none.
+fn push_wire(take out: String, suffix: str, arg: str, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"key\":\"wireWork.appAction.");
+  o = lit(move o, suffix);
+  o = lit(move o, "\"");
+  if len(arg) > 0 {
+    o = lit(move o, ",\"args\":{\"");
+    o = lit(move o, arg);
+    o = lit(move o, "\":");
+    o = uint_val(move o, n);
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// withHeld: when other items are held the sentence is `sendWithHeld{held}` around the picked base.
+fn push_said(take out: String, wrap: bool, held: usize, suffix: str, arg: str, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "},\"i18n\":");
+  if wrap {
+    o = push_wire(move o, "sendWithHeld", "held", held);
+    o = lit(move o, ",\"base\":");
+  }
+  o = push_wire(move o, suffix, arg, n);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_held_count(take out: String, held: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if held > 0 {
+    o = lit(move o, ",\"heldCount\":");
+    o = uint_val(move o, held);
+  }
+  return move o;
+}
+
+// First queue entry with the id: Lair's `queue.find`, whose `indexOf` is the same entry.
+fn queue_index(queue: Vec<QItem>, id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(queue)
+{
+  for i in 0..len(queue)
+  {
+    if string_eq(vec_get::<QItem>(queue, i).id, id) { return Some(usize(i)); }
+  }
+  return None;
+}
+
+fn turn_index(turns: Vec<Turn>, id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(turns)
+{
+  for i in 0..len(turns)
+  {
+    if string_eq(vec_get::<Turn>(turns, i).id, id) { return Some(usize(i)); }
+  }
+  return None;
+}
+
+fn steer_index(steers: Vec<Steer>, id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(steers)
+{
+  for i in 0..len(steers)
+  {
+    if string_eq(vec_get::<Steer>(steers, i).id, id) { return Some(usize(i)); }
+  }
+  return None;
+}
+
+// The first turn that has a steer with the id.
+fn steered_index(turns: Vec<Turn>, id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(turns)
+{
+  for i in 0..len(turns)
+  {
+    match steer_index(vec_get::<Turn>(turns, i).steers, id) {
+      Some(j) => { return Some(usize(i)); },
+      None => {},
+    }
+  }
+  return None;
+}
+
+fn push_stop(take out: String, queue: Vec<QItem>, was_running: bool) -> String ! alloc
+  requires len(out) <= 549755813888 && len(queue) <= 1000000
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let pending: usize = count_state(queue, "pending");
+  let held: usize = count_state(queue, "held");
+  let waiting: usize = count_state(queue, "waiting");
+  let queue_held: bool = held > 0 || (was_running && pending > 0);
+  let mut held_after: usize = held;
+  if was_running { held_after = held + pending; }
+  if was_running { o = lit(move o, ",\"stopped\":true"); } else { o = lit(move o, ",\"stopped\":false"); }
+  o = lit(move o, ",\"queue\":{\"pending\":");
+  o = uint_val(move o, pending);
+  o = lit(move o, ",\"held\":");
+  o = uint_val(move o, held);
+  o = lit(move o, ",\"waiting\":");
+  o = uint_val(move o, waiting);
+  if queue_held { o = lit(move o, "},\"queueHeld\":true"); } else { o = lit(move o, "},\"queueHeld\":false"); }
+  if was_running {
+    if queue_held { o = push_said(move o, false, 0, "stopDoneHeld", "count", held_after); }
+    else { o = push_said(move o, false, 0, "stopDone", "", 0); }
+  } else if held > 0 {
+    o = push_said(move o, false, 0, "stopNoneHeld", "count", held);
+  } else {
+    o = push_said(move o, false, 0, "stopNone", "", 0);
+  }
+  return move o;
+}
+
+// The steer state of the matching steer: the `steerState` member (omitted when empty) and the picked sentence.
+fn push_steer_state(take out: String, steers: Vec<Steer>, j: usize, wrap: bool, held: usize) -> String ! alloc
+  requires len(out) <= 549755813888 && j < len(steers)
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(vec_get::<Steer>(steers, j).status) > 0 {
+    o = lit(move o, ",\"steerState\":");
+    o = text_val(move o, vec_get::<Steer>(steers, j).status);
+  }
+  o = push_held_count(move o, held);
+  if string_eq(vec_get::<Steer>(steers, j).status, "unknown") { o = push_said(move o, wrap, held, "sendSteerUnknown", "", 0); }
+  else if string_eq(vec_get::<Steer>(steers, j).status, "accepted") || string_eq(vec_get::<Steer>(steers, j).status, "delivered") { o = push_said(move o, wrap, held, "sendSteerAdded", "", 0); }
+  else { o = push_said(move o, wrap, held, "sendSteerSending", "", 0); }
+  return move o;
+}
+
+fn push_send(take out: String, queue: Vec<QItem>, turns: Vec<Turn>, request_id: str) -> String ! alloc
+  requires len(out) <= 549755813888 && len(queue) <= 1000000
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let held: usize = count_state(queue, "held");
+  let wrap: bool = held > 0;
+  if len(request_id) > 0 {
+    match queue_index(queue, request_id) {
+      Some(i) => {
+        o = lit(move o, ",\"status\":\"queued\",\"queueItemId\":");
+        o = text_val(move o, vec_get::<QItem>(queue, i).id);
+        o = lit(move o, ",\"queueState\":");
+        o = text_val(move o, vec_get::<QItem>(queue, i).state);
+        o = lit(move o, ",\"queueLength\":");
+        o = uint_val(move o, len(queue));
+        o = push_held_count(move o, held);
+        if string_eq(vec_get::<QItem>(queue, i).state, "waiting") { o = push_said(move o, wrap, held, "sendWaiting", "", 0); }
+        else if string_eq(vec_get::<QItem>(queue, i).state, "held") { o = push_said(move o, false, held, "sendHeld", "", 0); }
+        else { o = push_said(move o, wrap, held, "sendPending", "place", i + 1); }
+        return move o;
+      },
+      None => {},
+    }
+    match turn_index(turns, request_id) {
+      Some(i) => {
+        o = lit(move o, ",\"status\":\"started\",\"turnId\":");
+        o = text_val(move o, vec_get::<Turn>(turns, i).id);
+        o = push_held_count(move o, held);
+        o = push_said(move o, wrap, held, "sendStarted", "", 0);
+        return move o;
+      },
+      None => {},
+    }
+    match steered_index(turns, request_id) {
+      Some(i) => {
+        o = lit(move o, ",\"status\":\"steered\",\"turnId\":");
+        o = text_val(move o, vec_get::<Turn>(turns, i).id);
+        match steer_index(vec_get::<Turn>(turns, i).steers, request_id) {
+          Some(j) => { o = push_steer_state(move o, vec_get::<Turn>(turns, i).steers, j, wrap, held); },
+          None => {},
+        }
+        return move o;
+      },
+      None => {},
+    }
+  }
+  o = lit(move o, ",\"status\":\"unknown\"");
+  o = push_held_count(move o, held);
+  o = push_said(move o, wrap, held, "sendUnknown", "", 0);
+  return move o;
+}
+
+// sendStopSummary: `{"unchanged":true}`, or `{"result":{ok,sessionId,...},"i18n":wire[,"base":wire]}` (the host adds `message`).
+pub fn send_stop_summary(has_target: bool, queue: Vec<QItem>, turns: Vec<Turn>, name: Name, session_id: Option<String>, request_id: Option<String>,
+                         fallback_id: str, was_running: bool) -> String ! alloc
+  requires len(queue) <= 1000000
+  ensures len(result) >= 17
+{
+  let mut stop: bool = false;
+  match name {
+    Name::Stop => { stop = true; },
+    Name::Send => { stop = false; },
+    Name::Other => { return own("{\"unchanged\":true}"); },
+  }
+  if !has_target { return own("{\"unchanged\":true}"); }
+  let mut o: String = string_with_capacity(512 + 64 * len(queue));
+  o = lit(move o, "{\"result\":{\"ok\":true,\"sessionId\":");
+  match session_id {
+    Some(s) => { o = text_val(move o, s); },
+    None => { o = text_val(move o, fallback_id); },
+  }
+  if stop {
+    o = push_stop(move o, queue, was_running);
+  } else {
+    match request_id {
+      Some(r) => { o = push_send(move o, queue, turns, r); },
+      None => { o = push_send(move o, queue, turns, ""); },
+    }
+  }
+  return move o;
+}
+
+// describeReceived as a JSON string value.
+fn push_received(take out: String, r: Recv) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match r {
+    Recv::Str(t) => {
+      o = lit(move o, "\"string(");
+      o = uint_val(move o, units(t));
+      o = lit(move o, ")\"");
+    },
+    Recv::Array(n) => {
+      o = lit(move o, "\"array(");
+      o = uint_val(move o, n);
+      o = lit(move o, ")\"");
+    },
+    Recv::Null => { o = lit(move o, "\"null\""); },
+    Recv::Kind(k) => { o = text_val(move o, k); },
+  }
+  return move o;
+}
+
+fn key_is(key: Option<String>, want: str) -> bool
+{
+  match key {
+    Some(k) => { return string_eq(k, want); },
+    None => { return false; },
+  }
+}
+
+// explainReply: `{"unchanged":true}`, or the `delegationGoneDetail` wire text for a finished / unknown delegation stop.
+pub fn explain_reply(name: str, session_id: Recv, delegation_id: Recv, kind: RKind, ok: bool, key: Option<String>) -> String ! alloc
+  ensures len(result) >= 17
+{
+  let mut obj: bool = false;
+  match kind {
+    RKind::Obj => { obj = true; },
+    RKind::Aborted => { obj = false; },
+    RKind::Timeout => { obj = false; },
+  }
+  if !obj || ok || !string_eq(name, "request.stop-delegation") || !key_is(key, "wireWork.stop.delegationGone") { return own("{\"unchanged\":true}"); }
+  let mut o: String = string_with_capacity(160);
+  o = lit(move o, "{\"key\":\"wireWork.aiResult.delegationGoneDetail\",\"args\":{\"sessionId\":");
+  o = push_received(move o, session_id);
+  o = lit(move o, ",\"delegationId\":");
+  o = push_received(move o, delegation_id);
+  o = lit(move o, "}}");
+  return move o;
+}
+
+// tx(language, ko, en)
+fn push_tx(take out: String, lang: Lang, ko: str, en: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match lang {
+    Lang::Ko => { o = lit(move o, ko); },
+    Lang::En => { o = lit(move o, en); },
+  }
+  return move o;
+}
+
+// leftoverLine: the state line left after a failed plan step; raw text.
+pub fn leftover_line(merge: MergeAction, dirty: usize, outcome: Outcome, entry_name: str, backup_dir: Option<String>, lang: Lang) -> Option<String> ! alloc
+{
+  let mut o: String = string_new();
+  match merge {
+    MergeAction::Merge => {
+      match outcome {
+        Outcome::Partial => { o = push_tx(move o, lang, "원본에 복구가 필요합니다. 결과의 status 를 확인하세요.", "The source needs recovery; see status in the result."); },
+        Outcome::Conflict => { o = push_tx(move o, lang, "원본은 합치기 전 상태로 돌렸습니다.", "The source was restored to its state before merging."); },
+        Outcome::Other => { o = push_tx(move o, lang, "원본은 합치기 전 상태로 돌렸습니다.", "The source was restored to its state before merging."); },
+      }
+      if dirty > 0 { o = push_tx(move o, lang, " 합치기 전 자동 커밋은 작업트리에 남아 있을 수 있습니다.", " The automatic commit made in the worktree before merging may remain."); }
+      return Some(move o);
+    },
+    MergeAction::SyncBase => {
+      match outcome {
+        Outcome::Conflict => { o = push_tx(move o, lang, "기준 받기 충돌이 그 작업트리에 남아 있습니다. 충돌을 풀고 커밋해야 합니다.", "The sync conflict remains in that worktree; resolve and commit it."); },
+        Outcome::Partial => { o = push_tx(move o, lang, "그 작업트리는 기준 받기 전 상태입니다.", "That worktree is in its state before syncing."); },
+        Outcome::Other => { o = push_tx(move o, lang, "그 작업트리는 기준 받기 전 상태입니다.", "That worktree is in its state before syncing."); },
+      }
+      return Some(move o);
+    },
+    MergeAction::Other => {
+      if !string_eq(entry_name, "request.copy-change") { return None; }
+      match backup_dir {
+        Some(dir) => {
+          o = push_tx(move o, lang, "이미 쓴 파일은 그대로 남고 백업은 ", "Files already written stay; the backup is at ");
+          o = lit(move o, dir);
+          o = push_tx(move o, lang, " 에 있습니다.", ".");
+          return Some(move o);
+        },
+        None => { return None; },
+      }
+    },
+  }
+}
