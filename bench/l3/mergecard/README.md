@@ -1,6 +1,6 @@
 # Merge card step (mergecard)
 
-Status: LMAP-WX done. Cases and mutants: see `work/lmapwx/NOTES.md` (not in git). Smoke perf only.
+Status: LMAP-WX done (4828 cases, 0 unexplained differences on rs/rust and rs/llvm, 19 KD-clip rows; 104/104 mutants killed). 1338 of the cases are fixed inputs random generators rarely make (clean flags alone, empty file list with large dropped counts, trim boundaries, control characters in every text field). Notes: `work/lmapwx/NOTES.md` (not in git). Smoke perf only.
 
 Pinned Lair commit `dc75b4738`, files `src/backend/app-actions.ts` (lines 282–299 `tx` / `SAID` / `clip`, 2699–2751 `prepareMergeStep`, 2753–2786 `recheckStep`) and `src/shared/i18n/wire.ts` (31–34 `wire`). The judge checks both sha256 sums, asserts the cut lines, and runs the exact lines as Lair inside a fake class whose `host` answers the reads (types stripped with `stripTypeScriptTypes`; the Electron imports are never loaded).
 

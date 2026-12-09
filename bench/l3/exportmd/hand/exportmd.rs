@@ -648,16 +648,26 @@ fn chip_block(t: &str, lines: &[i64], from: i64, to: i64) -> Chips {
     let mut items: Vec<String> = Vec::new();
     let mut end = from;
     let mut k = from;
+    let mut bulleted = false;
+    let mut gap = false;
+    let mut count = 0;
     while k < to {
         let lo = trim_lo(t, lines[(2 * k) as usize], lines[(2 * k + 1) as usize]);
         let hi = trim_hi(t, lo, lines[(2 * k + 1) as usize]);
         if lo == hi {
             if !items.is_empty() {
-                break;
+                if !bulleted || count >= 3 {
+                    break;
+                }
+                gap = true;
             }
             k += 1;
             continue;
         }
+        if gap && chip_bullet_end(t, lo, hi) == lo {
+            break;
+        }
+        gap = false;
         let raw = without_br(t, lo, hi);
         if raw.len() as i64 > MAX_TEXT {
             break;
@@ -673,6 +683,9 @@ fn chip_block(t: &str, lines: &[i64], from: i64, to: i64) -> Chips {
             continue;
         }
         let p = chip_bullet_end(&raw, rl, rh);
+        if items.is_empty() {
+            bulleted = p > rl;
+        }
         let mut ql = p + open_quote_len(&raw, p, rh);
         let mut qh = rh;
         let c = close_quote_len(&raw, p, rh);
@@ -684,6 +697,7 @@ fn chip_block(t: &str, lines: &[i64], from: i64, to: i64) -> Chips {
         if ql == qh || units(&raw, ql, qh) > 60 || has_byte(&raw, ql, qh, 96) || is_heading(&raw, ql, qh) {
             break;
         }
+        count += 1;
         if !has_item(&items, &raw, ql, qh) {
             items.push(sub_string(&raw, ql, qh));
         }

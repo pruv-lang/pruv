@@ -1,6 +1,6 @@
 # Phone list row (phonerow)
 
-Status: LMAP-WY done (6218 cases, 0 unexplained differences on rs/rust and rs/llvm, 368 KD-TN1 rows; 86/86 mutants killed). Notes: `work/lmapwy/NOTES.md` (not in git). Smoke perf only: 1.41-1.54x, GAPS LMAPWY-P1/P2.
+Status: LMAP-WY done (7634 cases, 0 unexplained differences on rs/rust and rs/llvm, 368 KD-TN1 rows; 86/86 mutants killed; 1416 of the cases are fixed inputs random generators rarely make: control characters in every text field, empty lists, flag-only rows). Notes: `work/lmapwy/NOTES.md` (not in git). Smoke perf only: 1.41-1.54x, GAPS LMAPWY-P1/P2.
 
 Pinned Lair commit `dc75b4738`, files `src/remote/phone-shapes.ts` (`cut` 37, `put` 44–46, `putI18n` 49–52, `ROW_STATUS` 64–67, `statusText` 177–180, `rowOf` 182–242) and `src/shared/i18n/wire.ts` (`isWireText` 39–46). The judge checks both sha256 sums, asserts the cut lines and runs the exact lines as Lair (types stripped with `stripTypeScriptTypes`).
 
