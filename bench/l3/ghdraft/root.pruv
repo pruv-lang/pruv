@@ -118,25 +118,9 @@ fn positive(n: i64) -> bool
     return n > 0 && n <= 2147483647;
 }
 
-// `text` on a host-read field. A `ref Option<String>` param is refused (parse/syntax "`ref` takes an array, str or struct
-// type", LMAPVQ-G1), so `text(link.x)` is one helper per field, each taking the record by `ref S` (hand: text(&link.x)).
-fn title_text(link: ref Link) -> String ! alloc {
-    match link.title { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
-}
-fn url_text(link: ref Link) -> String ! alloc {
-    match link.url { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
-}
-fn ext_title_text(link: ref ExtLink) -> String ! alloc {
-    match link.title { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
-}
-fn ext_url_text(link: ref ExtLink) -> String ! alloc {
-    match link.url { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
-}
-fn ext_origin_text(link: ref ExtLink) -> String ! alloc {
-    match link.origin { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
-}
-fn ext_at_text(link: ref ExtLink) -> String ! alloc {
-    match link.at { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
+// `text` on a host-read field (hand: text(&link.x)): a plain read `Option<String>` param lowers to `&Option<String>`.
+fn text(x: Option<String>) -> String ! alloc {
+    match x { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
 }
 
 // `a.toLowerCase() === b.toLowerCase()` with an ASCII fold (KD-1: JS folds all of Unicode). fold / fold_eq are copied
@@ -189,7 +173,7 @@ pub fn draft_issue(links: Vec<Link>, host: str, base_repo: str) -> Option<Draft>
                             match link.repo {
                                 Some(r) => {
                                     return Some(Draft { host: string_from(h), repo: string_from(r), number: number,
-                                        title: title_text(link), url: url_text(link), same_repo: fold_eq(h, host) && fold_eq(r, base_repo) });
+                                        title: text(link.title), url: text(link.url), same_repo: fold_eq(h, host) && fold_eq(r, base_repo) });
                                 },
                                 None => {}
                             }
@@ -212,8 +196,8 @@ pub struct ExtLink {
 }
 pub struct ExtDraft { source: Source, key: String, title: String, url: String, origin: String, at: String }
 
-fn source_of(link: ref ExtLink) -> Option<Source> {
-    match link.source {
+fn source_of(source: Option<String>) -> Option<Source> {
+    match source {
         Some(s) => {
             if string_eq(s, "linear") { return Some(Source::Linear); }
             if string_eq(s, "jira") { return Some(Source::Jira); }
@@ -234,13 +218,13 @@ pub fn draft_ext_issue(links: Vec<ExtLink>) -> Option<ExtDraft> ! alloc
         decreases n - i
     {
         let link: ref ExtLink = vec_get::<ExtLink>(links, i);
-        match source_of(link) {
+        match source_of(link.source) {
             Some(source) => {
                 match link.key {
                     Some(k) => {
                         if len(k) > 0 {
-                            return Some(ExtDraft { source: source, key: string_from(k), title: ext_title_text(link), url: ext_url_text(link),
-                                origin: ext_origin_text(link), at: ext_at_text(link) });
+                            return Some(ExtDraft { source: source, key: string_from(k), title: text(link.title), url: text(link.url),
+                                origin: text(link.origin), at: text(link.at) });
                         }
                     },
                     None => {}

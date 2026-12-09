@@ -11,7 +11,7 @@ Pure port of the PR draft's base branch choice and issue link pick in `src/backe
 - `sameRepo` folds A-Z only (`fold` / `fold_eq` copied from bench/l3/ghprrec, LMAP-VN); KD-1.
 - `draftExtIssue`'s `'linear' | 'jira'` union becomes `enum Source { Linear, Jira }` in the result; the input `source` is the host's `Option<String>` and the port decides.
 - Same shape in hand Rust and Pruv (Option fields, `&str` views, `usize` positions, the same functions in the same order). Differences from the hand (gap ids in `work/lmapvq/NOTES.md`):
-  - `text(&link.x)` is one helper per field taking the record by `ref S`, and `source_of` takes the record: a `ref Option<String>` param is refused (LMAPVQ-G1, 7 spots).
+  - none left in the text / source helpers: `text(x: Option<String>)` and `source_of(source: Option<String>)` take a plain read `Option<String>` param, which lowers to `&Option<String>` like the hand (LMAPVQ-G1 re-port).
 
 Entries: `needs_remote_check`, `base_candidates`, `draft_issue`, `draft_ext_issue`.
 
