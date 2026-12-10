@@ -2958,8 +2958,10 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
+                // GAPFIX-29 (LMAPPLAN177-G1): `Option<Vec<E>>` of a value enum is an owned buffer like `Option<Vec<R>>`
                 let owned = ty.has_owned_value() && (crate::llvmgen::option_record_vec_element(&ty.to_key()).is_none()
-                    || crate::llvmgen::host_vec_struct(&self.tt, &a.to_key()).is_some());
+                    || crate::llvmgen::host_vec_struct(&self.tt, &a.to_key()).is_some()
+                    || crate::llvmgen::host_vec_enum(&self.tt, &a.to_key()).is_some());
                 if owned || self.entry_owned_sum && ty == &self.cur_ret {
                     // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
                     // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
@@ -3209,7 +3211,20 @@ impl Checker {
             return self.check_type(line, col, a);
         }
         self.check_type_rec(line, col, a)?;
-        if a.contains_collection() || self.depends_on_nested_record(a) {
+        // GAPFIX-29 (LMAPPLAN177-G1): an Option / Result payload record whose own fields are owned (a nested collection
+        // field such as `Vec<String>` included) passes here; check_extended_uses (after the extended set is known)
+        // keeps it to the R-6e-31g Option payload position of a plain collection struct
+        // (only String, `Vec<String>`, scalar / value-enum vectors and their Option forms; maps and nested rows stay out)
+        let nested_plain = || tp.is_none() && a.owner.is_none() && a.args.is_empty() && !self.holder_records.contains(&a.name)
+            && matches!(self.decls.get(&a.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty() && d.host.is_none()
+                && d.fields.iter().all(|f| {
+                    let t = GType::from_key(&f.ty);
+                    matches!(f.ty.as_str(), "string" | "option<string>" | "vec<string>") || crate::gtype::key_is_scalar_vec(&f.ty)
+                        || crate::llvmgen::host_vec_enum(&self.tt, &f.ty).is_some()
+                        || t.has_buffer_value() && !crate::gtype::key_is_nested_collection_field(&f.ty)
+                        || !t.contains_collection() && !self.depends_on_nested_record(&t)
+                }));
+        if a.contains_collection() || self.depends_on_nested_record(a) && !nested_plain() {
             // G6: collections are never type arguments of Option/Result/user declarations
             return Err(terr(
                 line,
@@ -3430,8 +3445,8 @@ impl Checker {
                             "use a struct field or a String payload"));
                     }
                     if ft.contains_collection()
+                        // GAPFIX-29 (LMAPPLAN177-G1): an enum payload may be a `Vec<E>` of a value enum too
                         && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty, &self.tt)
-                            && (matches!(d, TypeDecl::Struct(_)) || crate::llvmgen::host_vec_enum(&self.tt, &f.ty).is_none())
                             && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
                             || (crate::llvmgen::host_enum(&self.tt, d.name()).is_some() || crate::llvmgen::host_tuple(&self.tt, d.name()).is_some()) && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
                             || crate::llvmgen::host_record(&self.tt, d.name()).is_some()
@@ -3754,6 +3769,8 @@ impl Checker {
                             || self.collection_records.borrow().contains(&ty.name) && self.record_map_field(&t)
                             || (!t.contains_collection() && !t.is_array() && t != strt()
                                 && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
+                            // GAPFIX-29 (LMAPPLAN169-G2): a plain owned enum field (`Project(id: String)`)
+                            || self.plain_owned_enum(&t)
                     })))
     }
 
@@ -3773,6 +3790,8 @@ impl Checker {
                         || matches!((t.name.as_str(), t.args.as_slice()), ("vec" | "vecdeque", [e])
                             if *e == i64t() || *e == boolt() || self.owned_aggregate(e))
                         || self.owned_aggregate(&t) || self.plain_collection_struct(&t)
+                        // GAPFIX-29 (LMAPPLAN181-G2): a field of a plain owned enum (`Text(value: String)`)
+                        || self.plain_owned_enum(&t)
                         // R-6e-31g: an Option field over a plain collection struct
                         || matches!((t.name.as_str(), t.args.as_slice()), ("option", [p]) if self.plain_collection_struct(p))
                 }))
@@ -4262,7 +4281,10 @@ impl Checker {
                 matches!((ty.name.as_str(), ty.args.as_slice()), ("vec", [elem])
                     if (crate::gtype::key_is_scalar_vec(key) || is_f64(elem) || crate::llvmgen::host_vec_enum(&self.tt, key).is_some()
                         || crate::llvmgen::host_vec_struct(&self.tt, key).is_some()
-                        || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem))
+                        || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem)
+                            // GAPFIX-29: a record with a String-payload enum field crosses only with a host layout
+                            && !matches!(self.decls.get(&elem.name), Some(TypeDecl::Struct(d))
+                                if d.fields.iter().any(|f| self.plain_owned_enum(&GType::from_key(&f.ty)))))
                         && self.invariant_owner(&elem.to_key()).is_none())
             };
             // R-6f-17 (LG-16): a `HashMap<String, V>` read parameter (Rust `&HashMap<String, V>`) or owned result, with V
@@ -9573,10 +9595,17 @@ impl Checker {
             self.check_type(e.line, e.col, &x)?;
         }
         // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
-        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_owned_value();
         let u16_value = !result && (u16_option(&mk_option(x.clone())) || wide_int_wrapper(&mk_option(x.clone()))); // SD-LANG-2 R-6p-5d, R-6p-23
         let ctor_ty = if result { mk_result_with_error(x.clone(), targs.get(1).cloned().unwrap_or_else(i64t)) }
             else { mk_option(x.clone()) };
+        // GAPFIX-29: Ok::<Vec<T>, E> carries an owned vector (the error is part of the decision)
+        let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_owned_value()
+            || ctor_ty.has_vec_ok_value();
+        if ctor_ty.has_vec_ok_value() {
+            // the completed `Result<Vec<T>, E>` is checked like a declared one (a String-payload element stays refused)
+            self.check_type(e.line, e.col, &ctor_ty)?;
+            self.ext_misuse(e.line, e.col, &ctor_ty, None)?;
+        }
         if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value
             && !(self.entry_owned_sum && self.cur_ret == ctor_ty) {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)

@@ -2087,6 +2087,28 @@ fn tree_count(t: Tree) -> i64
   `Option<P>` of an owned record nested in another type argument or payload (`Result<Option<P>, E>`, `Option<Option<P>>`)
   stays `type/type_argument`; the message names the owned value and R-6e-31g
   ([nested payload](tests/must_reject/sdl11_opt_nested_payload.pruv)).
+  GAPFIX-29 (2026-12-11, LMAPPLAN177-G1 / 181-G1 / 181-G2 / 169-G2, LMAPQY-G3): owned vectors and String-holding
+  records inside wrappers, as hand Rust writes them. (1) `Option<Vec<E>>` of a value enum `E` (fieldless or with
+  i64 / bool / u64 / usize / fieldless-enum payloads) is an R-6e-31 owned buffer like `Option<Vec<R>>` (local,
+  parameter, result, record field). (2) `Result<Vec<T>, F>` with an explicit error `F` (an integer, bool or value
+  struct / enum) and `T` a scalar or a user type owns its Ok vector like the `Some` payload: `Ok(move v)` moves it,
+  a `match` moves it into the `Ok` binder, `is_ok(r)` / `len(ok_val(r))` are contract terms; LLVM stores it in the
+  R-6e-29 inline owner layout next to the error word. (3) an enum variant payload may be a `Vec<E>` of a value enum
+  (`Kept(states: Vec<E>)`), with `len(variant_field(r, E::V, f))` in contracts. (4) an R-6e-31g plain collection
+  struct may hold a field of a plain owned enum (`model: TextField` with `Text(value: String)`), and a record whose
+  own fields are owned (a `Vec<String>` field included) is an `Option` payload in Pruv code and as a read entry
+  parameter (`Option<R>`, Rust `&Option<R>`). (5) a `Vec` element record may hold a plain owned enum field next to a
+  value record field (`Vec<McpServer>` with `scope: Scope`, `Project(id: String)`), also as a read entry parameter.
+  Every shape reuses an existing owned layout and drop path; the runtime sample runs on both back ends with LLVM
+  allocation balance. Proof story: nothing new; the payload is the existing buffer / record value. Still refused:
+  entry results `Option<Vec<E>>`, `Result<Vec<E>, F>` and a result enum with a `Vec<E>` payload, entry parameters
+  `Option<Vec<R>>` and `Vec<R>` of a record with an `Option<Vec<E>>` field (`type/entry_signature`), `Vec<Vec<E>>`
+  of an enum (`type/foreign_owned_type`, R-6e-22b rows are i64 / bool / String), and `Result<P, F>` of a record
+  (`type/type_argument`); `Result<Vec<T>, F>` with a `String` / `f64` error, an implicit or explicit `i64` error over a
+  non-`i64` vector, or a `usize` / `u64` / `u32` / `i32` element (`small_int_unsupported`), and `Result<Vec<E>, F>` of
+  a String-payload enum `E` (also through `Ok::<..>` / `Err::<..>`); an `Option<R>` of a record with a map or nested
+  row field; and a `Vec<R>` entry parameter whose record holds a String-payload enum without a host vector layout.
+  Test: [runtime](tests/runtime/gapfix29_rt_owned_wrappers.pruv).
 - R-6e-31h **Borrowed read of an owned String / buffer payload (SD-LANG-12, 2026-12-01).** A statement `match`, `if let`
   or `let else` whose scrutinee is a borrowed place of type `Option<String>` or `Option<[T]>` (an R-6e-29 / R-6e-31
   buffer payload) views the payload and moves nothing. A borrowed place is a read parameter, a field path of a read
@@ -5969,9 +5991,9 @@ read by the checker, the verifier and both backends.
   ([runtime](tests/runtime/g19_rt_value_enum_option_param.pruv)). GAPFIX-20 (GAPFIX19-S1): the word ABI has no form
   for a narrow integer field (`usize`, `u8`, ...) of a record that owns storage, so such a record with a payload
   value enum is native in every position, as a result too (a value-only record keeps one word per narrow field) ([runtime](tests/runtime/g20_rt_value_enum_usize_record.pruv)). `Vec<S>` of an owned-payload enum, `Vec<Option<W>>` of
-  an owning record, and an `Option` parameter of a record with a `Vec<String>` field stay `type/foreign_owned_type`
-  ([enum](tests/must_reject/g19_vec_owning_enum_field.pruv), [option](tests/must_reject/g19_vec_option_record_field.pruv),
-  [param](tests/must_reject/g19_option_record_vecstr_param.pruv)). Adding support for enum options and direct record fields preserves the ABI of value-only records.
+  an owning record stay `type/foreign_owned_type`
+  ([enum](tests/must_reject/g19_vec_owning_enum_field.pruv), [option](tests/must_reject/g19_vec_option_record_field.pruv));
+  an `Option` parameter of a record with a `Vec<String>` field is accepted since GAPFIX-29 (R-6e-31g). Adding support for enum options and direct record fields preserves the ABI of value-only records.
   LLVM lays out fields in declaration order with natural alignment.
   A fieldless enum is its zero-based i64 tag. An owned enum aligns the variant union to eight
   bytes after that tag. An option has a one-byte tag (0 None, 1 Some), the payload at the payload's natural alignment

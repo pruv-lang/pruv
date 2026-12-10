@@ -78,7 +78,10 @@ fn owns_positive(t: &str) -> bool {
     if !is_gopt(t) { return false; }
     let (value, error) = g_args(t);
     if t.starts_with("result<") {
-        return t == "result<vec<i64>>" || value_error_key(error) && matches!(value, "string" | "option<string>");
+        // GAPFIX-29: an owned `Vec<T>` Ok payload (scalar or user element) next to a value error
+        return t == "result<vec<i64>>" || value_error_key(error) && (matches!(value, "string" | "option<string>")
+            || crate::gtype::key_is_scalar_vec(value)
+            || value.strip_prefix("vec<").and_then(|e| e.strip_suffix('>')).is_some_and(|e| crate::emit_common::is_user_key(e) && !e.contains('<')));
     }
     matches!(value, ARRAY_F64 | "vec<f64>" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
         || crate::gtype::key_is_scalar_vec(value) || option_record_vec_element(t).is_some()
@@ -87,7 +90,7 @@ fn owns_positive(t: &str) -> bool {
 /// textout G3 (LG-LLVM-5): the error of an owned-Ok Result may be any integer, bool, or a plain (non-generic) user enum
 /// or struct; it is stored by value next to the Ok slot and has no drop. `typed_result_llvm_error` refuses a user type
 /// that owns a buffer (not `gtype::is_value`).
-fn value_error_key(error: &str) -> bool {
+pub(crate) fn value_error_key(error: &str) -> bool {
     error == "bool" || crate::intwidth::of(error).is_some_and(|w| !w.is_char())
         || crate::emit_common::is_user_key(error) && !error.contains('<')
 }

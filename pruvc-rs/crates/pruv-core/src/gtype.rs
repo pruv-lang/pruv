@@ -171,7 +171,18 @@ impl GType {
 
     /// An Option / Result whose Some / Ok payload is owned: an R-6e-29 String value or an R-6e-31 buffer.
     pub(crate) fn has_owned_value(&self) -> bool {
-        self.has_string_value() || self.has_buffer_value()
+        self.has_string_value() || self.has_buffer_value() || self.has_vec_ok_value()
+    }
+
+    /// GAPFIX-29 (LMAPPLAN181-G1): a `Result<Vec<T>, E>` with an explicit error whose Ok payload is a `Vec` of a
+    /// scalar or a user type owns that vector like the R-6e-31 `Option<Vec<T>>` Some payload; the error is a value
+    /// error (an integer, bool or plain user type) as on the LLVM owned-Ok layout.
+    pub(crate) fn has_vec_ok_value(&self) -> bool {
+        self.owner.is_none() && self.name == "result" && self.args.len() == 2
+            && self.args.get(1).is_some_and(|e| crate::llvmgen::value_error_key(&e.to_key()))
+            && self.args.first().is_some_and(|a| a.owner.is_none() && a.name == "vec"
+                && (crate::gtype::key_is_scalar_vec(&a.to_key())
+                    || matches!(a.args.as_slice(), [s] if s.is_user_type() && s.args.is_empty())))
     }
 
     pub(crate) fn is_entry_vec_result(&self) -> bool {

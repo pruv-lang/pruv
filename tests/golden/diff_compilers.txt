@@ -705,7 +705,6 @@ must_reject|must_reject/g18_option_enum_u32_result.pruv	2 cases: exit 2	llvm=28e
 must_reject|must_reject/g18_option_record_contract.pruv	2 cases: exit 2	llvm=7cdae32addca	rust=44c52dbf81a1
 must_reject|must_reject/g19_native_holder_in_record.pruv	2 cases: exit 2	llvm=9d3d2df13b67	rust=9d3d2df13b67
 must_reject|must_reject/g19_native_holder_option_result.pruv	2 cases: exit 2	llvm=46e5475cd176	rust=46e5475cd176
-must_reject|must_reject/g19_option_record_vecstr_param.pruv	2 cases: exit 2	llvm=099b26e5ff97	rust=099b26e5ff97
 must_reject|must_reject/g19_vec_option_record_field.pruv	2 cases: exit 2	llvm=d302e2e5e418	rust=d302e2e5e418
 must_reject|must_reject/g19_vec_owning_enum_field.pruv	2 cases: exit 2	llvm=b7fc15b40dbf	rust=b7fc15b40dbf
 must_reject|must_reject/g1_array_of_struct.pruv	2 cases: exit 2	llvm=bb376e76aad2	rust=bb376e76aad2
@@ -3550,6 +3549,8 @@ runtime|runtime/gapfix25_rt_entry_string [--trust-callers]	2 cases: exit 2	llvm=
 runtime|runtime/gapfix25_rt_entry_string [default]	2 cases: exit 2	llvm=b79b8dcddf7b	rust=152fa9619db4
 runtime|runtime/gapfix25_rt_inout_string	2 cases: exit 2	llvm=7c92202aefc5	rust=34aa7a642d97
 runtime|runtime/gapfix25_rt_inout_string_nv	2 cases: exit 2	llvm=14610c69768c	rust=ec9208b2f7d9
+runtime|runtime/gapfix29_rt_owned_wrappers [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e1d569fb101e	rust=7277b5006b87
+runtime|runtime/gapfix29_rt_owned_wrappers [default]	2 cases: exit 2	llvm=9a6eac778ab1	rust=574be45ed41a
 runtime|runtime/gapfix2_entry_view_bad [--no-verify]	2 cases: exit 2	llvm=306bda3cdbcf	rust=87a435f4e32e
 runtime|runtime/gapfix2_entry_view_bad [default]	2 cases: exit 2	llvm=625af870e4f4	rust=254395db75ac
 runtime|runtime/gapfix2_entry_views [--no-verify]	2 cases: exit 2	llvm=d0c1492c26f5	rust=6f91ba156d66
