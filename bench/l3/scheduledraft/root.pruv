@@ -1,4 +1,16 @@
-struct Span { start: usize, end: usize }
+pub struct Span { start: usize, end: usize }
+pub enum TimedKind { Once, Hourly, Daily, Weekdays, Weekly }
+pub enum Event { PrOpened, ChecksFailed, IssueLabeled }
+pub enum Load { Ready, Loading, Failed }
+pub enum Tier { Cheap, Mid, Strong }
+pub enum Account { Unset, Auto, Login, Extra }
+pub enum Fallback { Inherit, On, Off }
+pub enum ChatPick { New, Nothing, Missing, Prefixed, Same }
+pub enum DraftError {
+    NameRequired, Folder, DateTime, Minute, Time, Interval, Timeout, LocalLoading, ScriptLoading, CommandFailed,
+    Command, OneLine, TooLong, Prompt, GhNoGit, Labels, PickProblem, Account, PrecheckLoading, PrecheckFailed,
+    PrecheckOneLine, PrecheckTooLong, StopMaxRuns, StopUntil, StopWhen, EngineAnySameChat,
+}
 
 fn space_width(text: str, i: usize) -> usize
     requires i < usize(len(text))
@@ -90,27 +102,24 @@ fn has_text(text: str) -> bool
     return span.start < span.end;
 }
 
-fn list(text: str, authors: bool) -> Vec<i64> ! alloc
-    ensures len(result) % 2 == 0
-    ensures forall k in 0..(len(result) / 2): 0 <= result[2 * k] && result[2 * k] <= result[2 * k + 1] && result[2 * k + 1] <= len(text)
+fn list(text: str, authors: bool) -> Vec<Span> ! alloc
+    ensures forall k in 0..len(result): result[k].start <= result[k].end && result[k].end <= len(text)
     ensures len(text) == 0 ==> len(result) == 0
-    ensures forall k in 0..(len(result) / 2): !authors ==> result[2 * k] < result[2 * k + 1]
+    ensures forall k in 0..len(result): !authors ==> result[k].start < result[k].end
 {
     let b: ref [u8] = str_bytes(text);
-    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<Span> = vec_new::<Span>();
     let mut seen: HashSet<ref str> = set_new::<ref str>();
     let mut lo: usize = 0;
     let mut hi: usize = 0;
-    let mut done: i64 = 0;
-    while done == 0
-        invariant 0 <= done && done <= 1
+    let mut done: bool = false;
+    while !done
         invariant lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
-        invariant done == 0 ==> len(seen) <= len(out) && len(out) <= i64(lo)
+        invariant !done ==> len(seen) <= len(out) && len(out) <= i64(lo)
         invariant len(text) == 0 ==> len(out) == 0
-        invariant len(out) % 2 == 0
-        invariant forall k in 0..(len(out) / 2): 0 <= out[2 * k] && out[2 * k] <= out[2 * k + 1] && out[2 * k + 1] <= len(text)
-        invariant forall k in 0..(len(out) / 2): !authors ==> out[2 * k] < out[2 * k + 1]
-        decreases 2 * (len(text) - i64(hi)) + 1 - done
+        invariant forall k in 0..len(out): out[k].start <= out[k].end && out[k].end <= len(text)
+        invariant forall k in 0..len(out): !authors ==> out[k].start < out[k].end
+        decreases 2 * (len(text) - i64(hi)) + (if done { 0 } else { 1 })
     {
         if hi == usize(len(b)) || b[hi] == 44 {
             assert is_char_boundary(text, i64(hi));
@@ -120,12 +129,11 @@ fn list(text: str, authors: bool) -> Vec<i64> ! alloc
                 if fresh {
                     let mut start: usize = span.start;
                     if authors && b[start] == 64 { start = start + 1; }
-                    out = vec_push::<i64>(move out, i64(start));
-                    out = vec_push::<i64>(move out, i64(span.end));
+                    out = vec_push::<Span>(move out, Span { start: start, end: span.end });
                 }
             }
             if hi == usize(len(b)) {
-                done = 1;
+                done = true;
             } else {
                 hi = hi + 1;
                 lo = hi;
@@ -137,21 +145,19 @@ fn list(text: str, authors: bool) -> Vec<i64> ! alloc
     return move out;
 }
 
-pub fn split_list(text: str) -> Vec<i64> ! alloc
-    ensures len(result) % 2 == 0
-    ensures forall k in 0..(len(result) / 2): 0 <= result[2 * k] && result[2 * k] < result[2 * k + 1] && result[2 * k + 1] <= len(text)
+pub fn split_list(text: str) -> Vec<Span> ! alloc
+    ensures forall k in 0..len(result): result[k].start < result[k].end && result[k].end <= len(text)
     ensures len(text) == 0 ==> len(result) == 0
 { return list(text, false); }
-pub fn author_list(text: str) -> Vec<i64> ! alloc
-    ensures len(result) % 2 == 0
-    ensures forall k in 0..(len(result) / 2): 0 <= result[2 * k] && result[2 * k] <= result[2 * k + 1] && result[2 * k + 1] <= len(text)
+pub fn author_list(text: str) -> Vec<Span> ! alloc
+    ensures forall k in 0..len(result): result[k].start <= result[k].end && result[k].end <= len(text)
     ensures len(text) == 0 ==> len(result) == 0
 { return list(text, true); }
 
-fn decimal(b: [u8], span: Span, limit: usize) -> i64
+fn decimal(b: [u8], span: Span, limit: usize) -> Option<i64>
     requires span.start <= span.end && span.end <= usize(len(b))
     requires 1 <= limit && limit <= 86400
-    ensures 0 <= result && result <= i64(limit)
+    ensures is_some(result) ==> 1 <= some_val(result) && some_val(result) <= i64(limit)
 {
     let mut i: usize = span.start;
     let mut n: usize = 0;
@@ -161,17 +167,19 @@ fn decimal(b: [u8], span: Span, limit: usize) -> i64
         decreases span.end - i
     {
         let byte: u8 = b[i];
-        if byte < 48 || byte > 57 { return 0; }
+        if byte < 48 || byte > 57 { return None; }
         n = n * 10 + usize(byte - 48);
-        if n > limit { return 0; }
+        if n > limit { return None; }
         i = i + 1;
     }
-    return i64(n);
+    if n == 0 { return None; }
+    return Some(i64(n));
 }
 
 fn line_error(b: [u8], span: Span, strict: bool) -> bool
     requires span.start <= span.end && span.end <= usize(len(b))
     ensures len(b) == 1 && b[0] == 97 ==> !result
+    ensures span.start == span.end ==> !result
 {
     let mut i: usize = span.start;
     while i < span.end
@@ -191,16 +199,17 @@ fn line_error(b: [u8], span: Span, strict: bool) -> bool
     return false;
 }
 
-fn exceeds(b: [u8], span: Span, limit: i64, utf16: bool) -> bool
+fn exceeds(b: [u8], span: Span, limit: usize, utf16: bool) -> bool
     requires span.start <= span.end && span.end <= usize(len(b))
     requires 1 <= limit && limit <= 2000
     ensures len(b) == 1 && b[0] == 97 ==> !result
+    ensures span.start == span.end ==> !result
 {
     let mut i: usize = span.start;
-    let mut count: i64 = 0;
+    let mut count: usize = 0;
     while i < span.end
         invariant span.start <= i && i <= span.end
-        invariant 0 <= count && count <= limit
+        invariant count <= limit
         invariant len(b) == 1 && b[0] == 97 && i < span.end ==> count == 0
         decreases span.end - i
     {
@@ -215,176 +224,313 @@ fn exceeds(b: [u8], span: Span, limit: i64, utf16: bool) -> bool
     return false;
 }
 
-pub fn timed_check(kind: i64, date: str, time: str, minute: i64) -> i64
-    ensures result == 0 || (3 <= result && result <= 5)
-    ensures kind == 0 ==> ((result == 0) == (len(date) > 0 && len(time) > 0))
-    ensures kind == 1 ==> ((result == 0) == (0 <= minute && minute <= 59))
-    ensures kind != 0 && kind != 1 ==> ((result == 0) == (len(time) > 0))
+pub fn timed_check(kind: TimedKind, date: str, time: str, minute: Option<i64>) -> Option<DraftError>
+    ensures is_some(result) ==> some_val(result) == DraftError::DateTime || some_val(result) == DraftError::Minute || some_val(result) == DraftError::Time
+    ensures kind == TimedKind::Once ==> (is_some(result) == (len(date) == 0 || len(time) == 0))
+    ensures kind == TimedKind::Hourly ==> (!is_some(result) == (is_some(minute) && 0 <= some_val(minute) && some_val(minute) <= 59))
+    ensures kind != TimedKind::Once && kind != TimedKind::Hourly ==> (is_some(result) == (len(time) == 0))
 {
-    if kind == 0 {
-        if len(date) == 0 || len(time) == 0 { return 3; }
-    } else if kind == 1 {
-        if minute < 0 || minute > 59 { return 4; }
-    } else if len(time) == 0 {
-        return 5;
-    }
-    return 0;
-}
-
-pub struct TaskResult { code: i64, every_seconds: i64, timeout_seconds: i64 }
-
-fn task_error(code: i64) -> TaskResult
-    ensures result.code == code && result.every_seconds == 0 && result.timeout_seconds == 0
-{
-    return TaskResult { code: code, every_seconds: 0, timeout_seconds: 0 };
-}
-
-pub fn task_check(name: str, project: str, woken: bool, kind: i64, date: str, time: str,
-                  minute: i64, every: str, is_local: bool, timeout: str,
-                  command_state: i64, saved_script: bool, command: str) -> TaskResult
-    ensures 0 <= result.code && result.code <= 13
-    ensures result.code != 0 ==> result.every_seconds == 0 && result.timeout_seconds == 0
-    ensures result.code == 0 ==> len(name) > 0 && len(project) > 0 && len(command) > 0
-    ensures result.code == 0 && !woken && kind == 0 ==> len(date) > 0 && len(time) > 0
-    ensures result.code == 0 && !woken && kind == 1 ==> 0 <= minute && minute <= 59
-    ensures result.code == 0 && !woken && kind != 0 && kind != 1 && kind != 5 ==> len(time) > 0
-    ensures result.code == 0 && !woken && kind == 5 ==> 1 <= result.every_seconds && result.every_seconds <= 86400
-    ensures result.code == 0 && (woken || kind != 5) ==> result.every_seconds == 0
-    ensures result.code == 0 && is_local ==> 1 <= result.timeout_seconds && result.timeout_seconds <= 3600
-    ensures result.code == 0 && !is_local ==> result.timeout_seconds == 0
-    ensures len(name) == 0 ==> result.code == 1
-    ensures string_eq(name, "a") && len(project) > 0 && woken && is_local && len(timeout) == 0 && command_state == 0 && string_eq(command, "a") ==> result.code == 0 && result.timeout_seconds == 60
-{
-    if !has_text(name) { return task_error(1); }
-    if len(project) == 0 { return task_error(2); }
-    let mut every_seconds: i64 = 0;
-    if !woken {
-        if kind == 5 {
-            let bytes: ref [u8] = str_bytes(every);
-            let span: Span = trim_span(every, 0, usize(len(bytes)));
-            every_seconds = decimal(bytes, span, 86400);
-            if every_seconds == 0 { return task_error(6); }
-        } else {
-            let code: i64 = timed_check(kind, date, time, minute);
-            if code != 0 { return task_error(code); }
+    match kind {
+        TimedKind::Once => {
+            if len(date) == 0 || len(time) == 0 { return Some(DraftError::DateTime); }
+        }
+        TimedKind::Hourly => {
+            match minute {
+                Some(value) => { if value < 0 || value > 59 { return Some(DraftError::Minute); } }
+                None => { return Some(DraftError::Minute); }
+            }
+        }
+        _ => {
+            if len(time) == 0 { return Some(DraftError::Time); }
         }
     }
-    let mut timeout_seconds: i64 = 0;
-    if is_local {
+    return None;
+}
+
+pub struct TaskDraft {
+    name: String,
+    project: String,
+    woken: bool,
+    // None: the "every N seconds" repeat.
+    kind: Option<TimedKind>,
+    date: String,
+    time: String,
+    minute: Option<i64>,
+    every: String,
+    local: bool,
+    timeout: String,
+    command_state: Load,
+    saved_script: bool,
+    command: String,
+}
+
+pub struct TaskOk { every: Option<i64>, timeout: Option<i64> }
+
+pub fn task_check(draft: ref TaskDraft) -> Result<TaskOk, DraftError>
+    ensures is_ok(result) ==> len(draft.name) > 0 && len(draft.project) > 0 && len(draft.command) > 0
+    ensures is_ok(result) && !draft.woken && (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Once) ==> len(draft.date) > 0 && len(draft.time) > 0
+    ensures is_ok(result) && !draft.woken && (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Hourly) ==> is_some(draft.minute) && 0 <= some_val(draft.minute) && some_val(draft.minute) <= 59
+    ensures is_ok(result) && !draft.woken && ((is_some(draft.kind) && some_val(draft.kind) == TimedKind::Daily) || (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Weekdays) || (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Weekly)) ==> len(draft.time) > 0
+    ensures is_ok(result) && !draft.woken && !is_some(draft.kind) ==> is_some(ok_val(result).every) && 1 <= some_val(ok_val(result).every) && some_val(ok_val(result).every) <= 86400
+    ensures is_ok(result) && (draft.woken || is_some(draft.kind)) ==> !is_some(ok_val(result).every)
+    ensures is_ok(result) && draft.local ==> is_some(ok_val(result).timeout) && 1 <= some_val(ok_val(result).timeout) && some_val(ok_val(result).timeout) <= 3600
+    ensures is_ok(result) && !draft.local ==> !is_some(ok_val(result).timeout)
+    ensures len(draft.name) == 0 ==> !is_ok(result) && err_val(result) == DraftError::NameRequired
+    ensures string_eq(draft.name, "a") && len(draft.project) > 0 && draft.woken && draft.local && len(draft.timeout) == 0 && draft.command_state == Load::Ready && string_eq(draft.command, "a") ==> is_ok(result) && is_some(ok_val(result).timeout) && some_val(ok_val(result).timeout) == 60
+{
+    if !has_text(draft.name) { return Err(DraftError::NameRequired); }
+    if len(draft.project) == 0 { return Err(DraftError::Folder); }
+    let mut every_seconds: Option<i64> = None;
+    if !draft.woken {
+        match draft.kind {
+            None => {
+                let every: ref str = draft.every;
+                let bytes: ref [u8] = str_bytes(every);
+                let span: Span = trim_span(every, 0, usize(len(bytes)));
+                every_seconds = decimal(bytes, span, 86400);
+                match every_seconds {
+                    Some(seconds) => {}
+                    None => { return Err(DraftError::Interval); }
+                }
+            }
+            Some(timed) => {
+                match timed_check(timed, draft.date, draft.time, draft.minute) {
+                    Some(error) => { return Err(error); }
+                    None => {}
+                }
+            }
+        }
+    }
+    let mut timeout_seconds: Option<i64> = None;
+    if draft.local {
+        let timeout: ref str = draft.timeout;
         let bytes: ref [u8] = str_bytes(timeout);
         let span: Span = trim_span(timeout, 0, usize(len(bytes)));
         if span.start == span.end {
-            timeout_seconds = 60;
+            timeout_seconds = Some(60);
         } else {
             timeout_seconds = decimal(bytes, span, 3600);
-            if timeout_seconds == 0 { return task_error(7); }
-        }
-    }
-    if command_state == 1 {
-        if saved_script { return task_error(9); }
-        return task_error(8);
-    }
-    if command_state == 2 { return task_error(10); }
-    let bytes: ref [u8] = str_bytes(command);
-    let span: Span = trim_span(command, 0, usize(len(bytes)));
-    if span.start == span.end { return task_error(11); }
-    if line_error(bytes, span, true) { return task_error(12); }
-    if exceeds(bytes, span, 2000, true) { return task_error(13); }
-    return TaskResult { code: 0, every_seconds: every_seconds, timeout_seconds: timeout_seconds };
-}
-
-pub struct AiResult { code: i64, max_runs: i64, flags: i64 }
-
-fn ai_error(code: i64) -> AiResult
-    ensures result.code == code && result.max_runs == 0 && result.flags == 0
-{
-    return AiResult { code: code, max_runs: 0, flags: 0 };
-}
-
-pub fn ai_check(name: str, prompt: str, project: str, kind: i64, is_git: bool,
-                event: i64, labels: str, date: str, time: str, minute: i64,
-                pick_problem: bool, account_unset: bool, check_locked: bool,
-                precheck_state: i64, precheck: str, attach: bool, editing: bool,
-                branch: str, drafts: bool, stop_max: str, stop_date: str,
-                stop_time: str, saved_until_present: bool, saved_date: str,
-                saved_time: str, stop_when: str) -> AiResult ! alloc
-    ensures result.code == 0 || (1 <= result.code && result.code <= 5) || (14 <= result.code && result.code <= 25)
-    ensures result.code != 0 ==> result.max_runs == 0 && result.flags == 0
-    ensures result.code == 0 ==> len(name) > 0 && len(prompt) > 0 && len(project) > 0
-    ensures result.code == 0 && kind == 0 ==> len(date) > 0 && len(time) > 0
-    ensures result.code == 0 && kind == 1 ==> 0 <= minute && minute <= 59
-    ensures result.code == 0 && kind != 0 && kind != 1 && kind != 5 ==> len(time) > 0
-    ensures result.code == 0 && kind == 5 ==> is_git
-    ensures 0 <= result.max_runs && result.max_runs <= 999 && 0 <= result.flags && result.flags <= 255
-    ensures len(name) == 0 ==> result.code == 1
-    ensures string_eq(name, "a") && string_eq(prompt, "a") && len(project) > 0 && kind == 0 && len(date) > 0 && len(time) > 0 && !pick_problem && !account_unset ==> result.code == 0 && result.max_runs == 0 && result.flags == 0
-{
-    if !has_text(name) { return ai_error(1); }
-    if !has_text(prompt) { return ai_error(14); }
-    if len(project) == 0 { return ai_error(2); }
-    let mut flags: i64 = 0;
-    if kind == 5 {
-        if !is_git { return ai_error(15); }
-        let label_spans: Vec<i64> = split_list(labels);
-        if event == 2 && len(label_spans) == 0 { return ai_error(16); }
-        if event != 2 && has_text(branch) { flags = flags + 1; }
-        if event == 0 && drafts { flags = flags + 2; }
-    } else {
-        let code: i64 = timed_check(kind, date, time, minute);
-        if code != 0 { return ai_error(code); }
-    }
-    if pick_problem { return ai_error(17); }
-    if account_unset { return ai_error(18); }
-    if !check_locked && kind != 0 && kind != 5 {
-        if precheck_state == 1 { return ai_error(19); }
-        if precheck_state == 2 { return ai_error(20); }
-        let bytes: ref [u8] = str_bytes(precheck);
-        let span: Span = trim_span(precheck, 0, usize(len(bytes)));
-        if line_error(bytes, span, false) { return ai_error(21); }
-        if exceeds(bytes, span, 2000, true) { return ai_error(22); }
-        if span.start < span.end {
-            flags = flags + 4;
-            if attach { flags = flags + 8; }
-        } else if editing {
-            flags = flags + 16;
-        }
-    }
-    let mut max_runs: i64 = 0;
-    if kind != 0 {
-        let bytes: ref [u8] = str_bytes(stop_max);
-        let span: Span = trim_span(stop_max, 0, usize(len(bytes)));
-        if span.start < span.end {
-            max_runs = decimal(bytes, span, 999);
-            if max_runs == 0 { return ai_error(23); }
-        }
-        if len(stop_date) != 0 || len(stop_time) != 0 {
-            if len(stop_date) == 0 || len(stop_time) == 0 { return ai_error(24); }
-            if saved_until_present && string_eq(saved_date, stop_date) && string_eq(saved_time, stop_time) {
-                flags = flags + 32;
-            } else {
-                flags = flags + 64;
+            match timeout_seconds {
+                Some(seconds) => {}
+                None => { return Err(DraftError::Timeout); }
             }
         }
+    }
+    match draft.command_state {
+        Load::Loading => {
+            if draft.saved_script { return Err(DraftError::ScriptLoading); }
+            return Err(DraftError::LocalLoading);
+        }
+        Load::Failed => { return Err(DraftError::CommandFailed); }
+        Load::Ready => {}
+    }
+    let command: ref str = draft.command;
+    let bytes: ref [u8] = str_bytes(command);
+    let span: Span = trim_span(command, 0, usize(len(bytes)));
+    if span.start == span.end { return Err(DraftError::Command); }
+    if line_error(bytes, span, true) { return Err(DraftError::OneLine); }
+    if exceeds(bytes, span, 2000, true) { return Err(DraftError::TooLong); }
+    return Ok(TaskOk { every: every_seconds, timeout: timeout_seconds });
+}
+
+pub struct AiDraft {
+    name: String,
+    prompt: String,
+    project: String,
+    // None: the GitHub event repeat.
+    kind: Option<TimedKind>,
+    is_git: bool,
+    event: Event,
+    labels: String,
+    branch: String,
+    drafts: bool,
+    date: String,
+    time: String,
+    minute: Option<i64>,
+    pick_problem: bool,
+    tier: Option<Tier>,
+    account: Account,
+    check_locked: bool,
+    precheck_state: Load,
+    precheck: String,
+    attach: bool,
+    editing: bool,
+    stop_max: String,
+    stop_date: String,
+    stop_time: String,
+    saved_until: bool,
+    saved_date: String,
+    saved_time: String,
+    stop_when: String,
+    chat: String,
+    fallback: Fallback,
+    saved_fixed_account: bool,
+    saved_engine_any: bool,
+    saved_fallback: bool,
+}
+
+pub enum PrecheckOut { Omit, Send, Clear }
+pub enum Until { Omit, Saved, Built }
+pub enum EngineAny { Omit, Set(tier: Tier), Clear }
+pub enum AccountOut { Auto, Saved, Login, Draft }
+pub enum FallbackOut { Omit, Set(on: bool), Clear }
+
+pub struct AiOk {
+    max_runs: Option<i64>,
+    branch: bool,
+    drafts: bool,
+    precheck: PrecheckOut,
+    attach: bool,
+    until: Until,
+    when: bool,
+    engine_any: EngineAny,
+    account: AccountOut,
+    fallback: FallbackOut,
+}
+
+fn account_out(draft: ref AiDraft, chat: ChatPick) -> AccountOut
+    ensures is_some(draft.tier) ==> result == AccountOut::Auto
+    ensures chat == ChatPick::New ==> result != AccountOut::Saved
+{
+    match draft.tier {
+        Some(tier) => { return AccountOut::Auto; }
+        None => {}
+    }
+    let picked: bool = match chat { ChatPick::Prefixed => len(draft.chat) > 2, _ => false };
+    if !picked { return AccountOut::Draft; }
+    match draft.account {
+        Account::Auto => { return AccountOut::Auto; }
+        _ => {}
+    }
+    if draft.saved_fixed_account { return AccountOut::Saved; }
+    return AccountOut::Login;
+}
+
+pub fn ai_check(draft: ref AiDraft, chat: ChatPick) -> Result<AiOk, DraftError> ! alloc
+    ensures is_ok(result) ==> len(draft.name) > 0 && len(draft.prompt) > 0 && len(draft.project) > 0
+    ensures is_ok(result) && (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Once) ==> len(draft.date) > 0 && len(draft.time) > 0
+    ensures is_ok(result) && (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Hourly) ==> is_some(draft.minute) && 0 <= some_val(draft.minute) && some_val(draft.minute) <= 59
+    ensures is_ok(result) && ((is_some(draft.kind) && some_val(draft.kind) == TimedKind::Daily) || (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Weekdays) || (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Weekly)) ==> len(draft.time) > 0
+    ensures is_ok(result) && !is_some(draft.kind) ==> draft.is_git
+    ensures is_ok(result) && is_some(ok_val(result).max_runs) ==> 1 <= some_val(ok_val(result).max_runs) && some_val(ok_val(result).max_runs) <= 999
+    ensures len(draft.name) == 0 ==> !is_ok(result) && err_val(result) == DraftError::NameRequired
+    ensures is_ok(result) && is_some(draft.tier) ==> ok_val(result).account == AccountOut::Auto
+    ensures is_ok(result) && is_some(draft.tier) ==> chat == ChatPick::New || chat == ChatPick::Nothing
+    ensures !is_ok(result) && err_val(result) == DraftError::EngineAnySameChat ==> is_some(draft.tier) && chat != ChatPick::New && chat != ChatPick::Nothing
+    ensures !is_ok(result) && err_val(result) == DraftError::Account ==> !is_some(draft.tier) && draft.account == Account::Unset
+    ensures is_ok(result) && (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Once) && !draft.check_locked && string_eq(draft.precheck, "a") ==> ok_val(result).precheck == PrecheckOut::Send
+    ensures string_eq(draft.name, "a") && string_eq(draft.prompt, "a") && len(draft.project) > 0 && (is_some(draft.kind) && some_val(draft.kind) == TimedKind::Once) && len(draft.date) > 0 && len(draft.time) > 0 && !draft.pick_problem && draft.account == Account::Auto && draft.precheck_state == Load::Ready && len(draft.precheck) == 0 && chat == ChatPick::New ==> is_ok(result) && !is_some(ok_val(result).max_runs) && ok_val(result).account != AccountOut::Saved
+{
+    if !has_text(draft.name) { return Err(DraftError::NameRequired); }
+    if !has_text(draft.prompt) { return Err(DraftError::Prompt); }
+    if len(draft.project) == 0 { return Err(DraftError::Folder); }
+    let mut branch: bool = false;
+    let mut drafts: bool = false;
+    let mut github: bool = false;
+    let mut once: bool = false;
+    match draft.kind {
+        None => {
+            github = true;
+            if !draft.is_git { return Err(DraftError::GhNoGit); }
+            let labels: Vec<Span> = split_list(draft.labels);
+            match draft.event {
+                Event::PrOpened => {
+                    branch = has_text(draft.branch);
+                    drafts = draft.drafts;
+                }
+                Event::ChecksFailed => { branch = has_text(draft.branch); }
+                Event::IssueLabeled => {
+                    if len(labels) == 0 { return Err(DraftError::Labels); }
+                }
+            }
+        }
+        Some(timed) => {
+            once = match timed { TimedKind::Once => true, _ => false };
+            match timed_check(timed, draft.date, draft.time, draft.minute) {
+                Some(error) => { return Err(error); }
+                None => {}
+            }
+        }
+    }
+    if draft.pick_problem { return Err(DraftError::PickProblem); }
+    let any: bool = match draft.tier { Some(tier) => true, None => false };
+    let unset: bool = match draft.account { Account::Unset => true, _ => false };
+    if !any && unset { return Err(DraftError::Account); }
+    let mut check: PrecheckOut = PrecheckOut::Omit;
+    let mut attach: bool = false;
+    if !draft.check_locked && !github {
+        match draft.precheck_state {
+            Load::Loading => { return Err(DraftError::PrecheckLoading); }
+            Load::Failed => { return Err(DraftError::PrecheckFailed); }
+            Load::Ready => {}
+        }
+        let precheck: ref str = draft.precheck;
+        let bytes: ref [u8] = str_bytes(precheck);
+        let span: Span = trim_span(precheck, 0, usize(len(bytes)));
+        if line_error(bytes, span, false) { return Err(DraftError::PrecheckOneLine); }
+        if exceeds(bytes, span, 2000, true) { return Err(DraftError::PrecheckTooLong); }
+        if span.start < span.end {
+            check = PrecheckOut::Send;
+            attach = draft.attach;
+        } else if draft.editing {
+            check = PrecheckOut::Clear;
+        }
+    }
+    let mut max_runs: Option<i64> = None;
+    let mut until: Until = Until::Omit;
+    let mut when: bool = false;
+    if !once {
+        let stop_max: ref str = draft.stop_max;
+        let max_bytes: ref [u8] = str_bytes(stop_max);
+        let max_span: Span = trim_span(stop_max, 0, usize(len(max_bytes)));
+        if max_span.start < max_span.end {
+            max_runs = decimal(max_bytes, max_span, 999);
+            match max_runs {
+                Some(runs) => {}
+                None => { return Err(DraftError::StopMaxRuns); }
+            }
+        }
+        if len(draft.stop_date) != 0 || len(draft.stop_time) != 0 {
+            if len(draft.stop_date) == 0 || len(draft.stop_time) == 0 { return Err(DraftError::StopUntil); }
+            if draft.saved_until && string_eq(draft.saved_date, draft.stop_date) && string_eq(draft.saved_time, draft.stop_time) {
+                until = Until::Saved;
+            } else {
+                until = Until::Built;
+            }
+        }
+        let stop_when: ref str = draft.stop_when;
         let when_bytes: ref [u8] = str_bytes(stop_when);
         let when_span: Span = trim_span(stop_when, 0, usize(len(when_bytes)));
         if when_span.start < when_span.end {
-            if exceeds(when_bytes, when_span, 500, false) { return ai_error(25); }
-            flags = flags + 128;
+            if exceeds(when_bytes, when_span, 500, false) { return Err(DraftError::StopWhen); }
+            when = true;
         }
     }
-    return AiResult { code: 0, max_runs: max_runs, flags: flags };
+    let same: bool = match chat { ChatPick::New => false, ChatPick::Nothing => false, _ => true };
+    if any && same { return Err(DraftError::EngineAnySameChat); }
+    let engine_any: EngineAny = match draft.tier {
+        Some(tier) => EngineAny::Set(tier),
+        None => if draft.saved_engine_any { EngineAny::Clear } else { EngineAny::Omit },
+    };
+    let account: AccountOut = account_out(draft, chat);
+    let fallback: FallbackOut = match draft.fallback {
+        Fallback::On => FallbackOut::Set(true),
+        Fallback::Off => FallbackOut::Set(false),
+        Fallback::Inherit => if draft.saved_fallback { FallbackOut::Clear } else { FallbackOut::Omit },
+    };
+    return Ok(AiOk { max_runs: max_runs, branch: branch, drafts: drafts, precheck: check, attach: attach,
+                     until: until, when: when, engine_any: engine_any, account: account, fallback: fallback });
 }
 
-pub fn chat_choice(chat: str, missing_id: str) -> i64
-    ensures 0 <= result && result <= 4
-    ensures string_eq(chat, "new") ==> result == 0
-    ensures string_eq(chat, "none") ==> result == 1
-    ensures len(chat) == 0 ==> result == 4
+pub fn chat_choice(chat: str, missing_id: str) -> ChatPick
+    ensures string_eq(chat, "new") ==> result == ChatPick::New
+    ensures string_eq(chat, "none") ==> result == ChatPick::Nothing
+    ensures len(chat) == 0 ==> result == ChatPick::Same
 {
-    if string_eq(chat, "new") { return 0; }
-    if string_eq(chat, "none") { return 1; }
-    if string_eq(chat, "missing") && len(missing_id) != 0 { return 2; }
+    if string_eq(chat, "new") { return ChatPick::New; }
+    if string_eq(chat, "none") { return ChatPick::Nothing; }
+    if string_eq(chat, "missing") && len(missing_id) != 0 { return ChatPick::Missing; }
     let bytes: ref [u8] = str_bytes(chat);
-    if usize(len(bytes)) >= 2 && bytes[0] == 115 && bytes[1] == 58 { return 3; }
-    return 4;
+    if usize(len(bytes)) >= 2 && bytes[0] == 115 && bytes[1] == 58 { return ChatPick::Prefixed; }
+    return ChatPick::Same;
 }
