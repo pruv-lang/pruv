@@ -1,10 +1,42 @@
-// Input decisions pinned to Lair b7af0679.
+// Input checks of Lair dc75b4738 (multi-send, conversation tags, reply summary, browser origins).
 
-pub struct Tag {
-    pub code: i64,
-    pub start: usize,
-    pub end: usize,
-}
+pub enum TagName { Clean(usize, usize), Rejected }
+#[derive(Clone, Copy)]
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+#[derive(Clone, Copy)]
+pub enum Risk { Payment, Delete, Send, Account, Submit, Unknown, Credential, Upload }
+#[derive(Clone, Copy)]
+pub enum BrowserAction { AllowBlocked, List, Remove, RemoveGrant }
+#[derive(Clone, Copy)]
+pub enum SummaryScope { Reply, Selection }
+#[derive(Clone, Copy)]
+pub enum AllowScope { Once, Project }
+#[derive(Clone, Copy)]
+pub enum BudgetSize { One, Two, Four, Eight, Unlimited }
+pub enum TextField { Absent, Text(String), Null, Other }
+#[derive(Clone, Copy)]
+pub enum FlagField { Absent, True, False, Other }
+#[derive(Clone, Copy)]
+pub enum ColorField { Absent, Normalized, Other }
+#[derive(Clone, Copy)]
+pub enum SizeField { Absent, Size(BudgetSize), Other }
+pub struct PathItem { pub value: Option<String>, pub absolute: bool }
+pub struct Target { pub object: bool, pub session: Option<String>, pub request: Option<String>, pub budget: SizeField, pub terminal: FlagField }
+pub struct ModelEntry { pub engine: String, pub model: Option<String> }
+#[derive(Clone, Copy)]
+pub enum PathsFail { Array, Count, Item }
+#[derive(Clone, Copy)]
+pub enum TargetsFail { Array, Count, Object, SessionId, RequestId, BudgetSize, Terminal, DuplicateSession, DuplicateRequest }
+#[derive(Clone, Copy)]
+pub enum ModelsFail { Object, Engine, Model }
+#[derive(Clone, Copy)]
+pub enum MultiFail { Object, StageId, AttachmentId, Text, Paths(PathsFail), Targets(TargetsFail) }
+#[derive(Clone, Copy)]
+pub enum TagFail { Object, NameType, Color, SessionId, NameContent, TagId, NothingToChange }
+#[derive(Clone, Copy)]
+pub enum SummaryFail { Object, SessionId, TurnId, Scope, TextType, Refresh, SelectionText, ReplyText, Id, Models(ModelsFail) }
+#[derive(Clone, Copy)]
+pub enum BrowserFail { Object, Folder, Origin, Scope, SessionId, TurnId, AttemptId, Risk, Unsupported }
 
 fn str_len(s: &str) -> i64 { s.len() as i64 }
 fn byte(s: &str, i: usize) -> u8 { s.as_bytes()[i] }
@@ -48,36 +80,6 @@ pub fn utf16_fits(s: &str, max: i64) -> bool {
 
 fn string_eq(a: &str, b: &str) -> bool { return a == b; }
 
-fn engine_ok(s: &str) -> bool {
-    return string_eq(s, "codex")
-        || string_eq(s, "claude")
-        || string_eq(s, "agy")
-        || string_eq(s, "grok")
-        || string_eq(s, "opencode")
-        || string_eq(s, "kiro")
-        || string_eq(s, "qwen")
-        || string_eq(s, "gemini")
-        || string_eq(s, "copilot")
-        || string_eq(s, "cursor");
-}
-
-fn risk_ok(s: &str) -> bool {
-    return string_eq(s, "payment")
-        || string_eq(s, "delete")
-        || string_eq(s, "send")
-        || string_eq(s, "account")
-        || string_eq(s, "submit")
-        || string_eq(s, "unknown")
-        || string_eq(s, "credential")
-        || string_eq(s, "upload");
-}
-
-fn mode_ok(s: &str) -> bool {
-    return string_eq(s, "ask")
-        || string_eq(s, "site")
-        || string_eq(s, "allow");
-}
-
 fn path_cap() -> i64 { return 4096; }
 fn attachments_cap() -> i64 { return 16; }
 fn panes_cap() -> i64 { return 16; }
@@ -86,16 +88,74 @@ fn origin_cap() -> i64 { return 300; }
 fn opaque_cap() -> i64 { return 200; }
 fn model_cap() -> usize { return 128; }
 
-fn path_ok(s: &str, fact: i64) -> bool {
-    return fact == 6 && utf16_fits(s, path_cap());
+pub fn engine_of(s: &str) -> Option<Engine> {
+    if string_eq(s, "codex") { return Some(Engine::Codex); }
+    if string_eq(s, "claude") { return Some(Engine::Claude); }
+    if string_eq(s, "agy") { return Some(Engine::Agy); }
+    if string_eq(s, "grok") { return Some(Engine::Grok); }
+    if string_eq(s, "opencode") { return Some(Engine::Opencode); }
+    if string_eq(s, "kiro") { return Some(Engine::Kiro); }
+    if string_eq(s, "qwen") { return Some(Engine::Qwen); }
+    if string_eq(s, "gemini") { return Some(Engine::Gemini); }
+    if string_eq(s, "copilot") { return Some(Engine::Copilot); }
+    if string_eq(s, "cursor") { return Some(Engine::Cursor); }
+    return None;
 }
-fn opaque_id(s: &str) -> bool {
-    return s.len() > 0 && utf16_fits(s, opaque_cap());
+
+pub fn risk_of(s: &str) -> Option<Risk> {
+    if string_eq(s, "payment") { return Some(Risk::Payment); }
+    if string_eq(s, "delete") { return Some(Risk::Delete); }
+    if string_eq(s, "send") { return Some(Risk::Send); }
+    if string_eq(s, "account") { return Some(Risk::Account); }
+    if string_eq(s, "submit") { return Some(Risk::Submit); }
+    if string_eq(s, "unknown") { return Some(Risk::Unknown); }
+    if string_eq(s, "credential") { return Some(Risk::Credential); }
+    if string_eq(s, "upload") { return Some(Risk::Upload); }
+    return None;
 }
-fn scope_ok(s: &str) -> bool {
-    return string_eq(s, "reply") || string_eq(s, "selection");
+
+pub fn action_of(s: &str) -> Option<BrowserAction> {
+    if string_eq(s, "allow-blocked") { return Some(BrowserAction::AllowBlocked); }
+    if string_eq(s, "list") { return Some(BrowserAction::List); }
+    if string_eq(s, "remove") { return Some(BrowserAction::Remove); }
+    if string_eq(s, "remove-grant") { return Some(BrowserAction::RemoveGrant); }
+    return None;
 }
-fn always_ask(_risk: &str) -> bool { return false; }
+
+pub fn scope_of(s: &str) -> Option<SummaryScope> {
+    if string_eq(s, "reply") { return Some(SummaryScope::Reply); }
+    if string_eq(s, "selection") { return Some(SummaryScope::Selection); }
+    return None;
+}
+
+pub fn allow_scope_of(s: &str) -> Option<AllowScope> {
+    if string_eq(s, "once") { return Some(AllowScope::Once); }
+    if string_eq(s, "project") { return Some(AllowScope::Project); }
+    return None;
+}
+
+fn path_ok(s: &str, absolute: bool) -> bool {
+    return absolute && utf16_fits(s, path_cap());
+}
+fn id_present(value: &Option<String>) -> bool {
+    match value {
+        Some(s) => { return id_ok(s); }
+        None => { return false; }
+    }
+}
+fn optional_id(value: &TextField) -> bool {
+    match value {
+        TextField::Absent => { return true; }
+        TextField::Text(s) => { return id_ok(s); }
+        _ => { return false; }
+    }
+}
+fn opaque_present(value: &Option<String>) -> bool {
+    match value {
+        Some(s) => { return s.len() > 0 && utf16_fits(s, opaque_cap()); }
+        None => { return false; }
+    }
+}
 
 // Look ahead only within the borrowed string. Zero is not a UTF-8 continuation byte.
 fn peek(s: &str, i: usize, offset: usize) -> u8 {
@@ -123,7 +183,7 @@ fn control(s: &str, i: usize, a: u8) -> bool {
         || (a == 226 && b == 128 && (peek(s, i, 2) == 168 || peek(s, i, 2) == 169));
 }
 
-pub fn tag_name_clean(s: &str) -> Tag {
+pub fn tag_name_clean(s: &str) -> TagName {
     let n: usize = s.len();
     let mut i: usize = 0;
     let mut start: usize = 0;
@@ -136,7 +196,7 @@ pub fn tag_name_clean(s: &str) -> Tag {
             skip = skip - 1;
         } else {
             let a: u8 = s.as_bytes()[i];
-            if control(s, i, a) { return Tag { code: 20, start: 0, end: 0 }; }
+            if control(s, i, a) { return TagName::Rejected; }
             let space: usize = js_space(s, i);
             if space > 0 {
                 skip = space - 1;
@@ -145,15 +205,15 @@ pub fn tag_name_clean(s: &str) -> Tag {
                 if end == 0 { start = i; }
                 let units: i64 = width(a);
                 span = span + pending + units;
-                if span > tag_cap() { return Tag { code: 20, start: 0, end: 0 }; }
+                if span > tag_cap() { return TagName::Rejected; }
                 pending = 0;
                 end = i + 1;
             }
         }
         i = i + 1;
     }
-    if end == 0 { return Tag { code: 20, start: 0, end: 0 }; }
-    return Tag { code: 0, start: start, end: end };
+    if end == 0 { return TagName::Rejected; }
+    return TagName::Clean(start, end);
 }
 
 fn letter(a: u8, lower: u8, upper: u8) -> bool {
@@ -190,26 +250,46 @@ fn model_ok(s: &str) -> bool {
     return true;
 }
 
-pub fn paths_verdict(array: bool, paths: &Vec<String>, facts: &[i64]) -> i64 {
-    let n: usize = paths.len();
-    if !array { return 5; }
-    if n < 1 || n > attachments_cap() as usize { return 6; }
-    if facts.len() != n { return 43; }
-    let mut i: usize = 0;
-    while i < n {
-        if !path_ok(&paths[i], facts[i]) { return 7; }
-        i = i + 1;
+fn origin_present(value: &Option<String>) -> bool {
+    match value {
+        Some(s) => { return origin_ok(s); }
+        None => { return false; }
     }
-    return 0;
 }
 
-fn duplicate(values: &Vec<String>) -> bool {
-    let n: usize = values.len();
+pub fn paths_check(array: bool, paths: &Vec<PathItem>) -> Result<(), PathsFail> {
+    if !array { return Err(PathsFail::Array); }
+    let n: usize = paths.len();
+    if n < 1 || n > attachments_cap() as usize { return Err(PathsFail::Count); }
+    let mut i: usize = 0;
+    while i < n {
+        let p: &PathItem = &paths[i];
+        match &p.value {
+            None => { return Err(PathsFail::Item); }
+            Some(s) => { if !path_ok(s, p.absolute) { return Err(PathsFail::Item); } }
+        }
+        i = i + 1;
+    }
+    return Ok(());
+}
+
+fn duplicate_session(targets: &Vec<Target>) -> bool {
+    let n: usize = targets.len();
     let mut i: usize = 0;
     while i < n {
         let mut j: usize = 0;
         while j < i {
-            if string_eq(&values[i], &values[j]) { return true; }
+            let a: &Target = &targets[i];
+            let b: &Target = &targets[j];
+            match &a.session {
+                Some(x) => {
+                    match &b.session {
+                        Some(y) => { if string_eq(x, y) { return true; } }
+                        None => {}
+                    }
+                }
+                None => {}
+            }
             j = j + 1;
         }
         i = i + 1;
@@ -217,163 +297,278 @@ fn duplicate(values: &Vec<String>) -> bool {
     return false;
 }
 
-fn budget_ok(budget: &str, fact: i64, value: i64) -> bool {
-    return fact == 0 || (fact == 7 && (value == 1 || value == 2 || value == 4 || value == 8))
-        || (fact == 1 && string_eq(budget, "unlimited"));
-}
-
-pub fn targets_verdict(array: bool, sessions: &Vec<String>, requests: &Vec<String>,
-                       budgets: &Vec<String>, objects: &[i64], budget_facts: &[i64], budget_values: &[i64],
-                       terminal: &[i64]) -> i64 {
-    let n: usize = sessions.len();
-    if !array { return 8; }
-    if n < 1 || n > panes_cap() as usize { return 9; }
-    if requests.len() != n || budgets.len() != n || objects.len() != n
-        || budget_facts.len() != n || budget_values.len() != n || terminal.len() != n { return 43; }
+fn duplicate_request(targets: &Vec<Target>) -> bool {
+    let n: usize = targets.len();
     let mut i: usize = 0;
     while i < n {
-        if objects[i] != 1 { return 10; }
-        if !id_ok(&sessions[i]) { return 11; }
-        if !id_ok(&requests[i]) { return 12; }
-        if !budget_ok(&budgets[i], budget_facts[i], budget_values[i]) { return 13; }
-        if terminal[i] != 0 && terminal[i] != 3 { return 14; }
+        let mut j: usize = 0;
+        while j < i {
+            let a: &Target = &targets[i];
+            let b: &Target = &targets[j];
+            match &a.request {
+                Some(x) => {
+                    match &b.request {
+                        Some(y) => { if string_eq(x, y) { return true; } }
+                        None => {}
+                    }
+                }
+                None => {}
+            }
+            j = j + 1;
+        }
         i = i + 1;
     }
-    if duplicate(sessions) { return 15; }
-    if duplicate(requests) { return 16; }
-    return 0;
+    return false;
 }
 
-pub fn models_verdict(object: bool, engines: &Vec<String>, models: &Vec<String>) -> i64 {
-    let n: usize = engines.len();
-    if !object { return 30; }
-    if models.len() != n { return 43; }
+pub fn targets_check(array: bool, targets: &Vec<Target>) -> Result<(), TargetsFail> {
+    if !array { return Err(TargetsFail::Array); }
+    let n: usize = targets.len();
+    if n < 1 || n > panes_cap() as usize { return Err(TargetsFail::Count); }
     let mut i: usize = 0;
     while i < n {
-        if !engine_ok(&engines[i]) { return 31; }
-        if !model_ok(&models[i]) { return 32; }
+        let t: &Target = &targets[i];
+        if !t.object { return Err(TargetsFail::Object); }
+        if !id_present(&t.session) { return Err(TargetsFail::SessionId); }
+        if !id_present(&t.request) { return Err(TargetsFail::RequestId); }
+        match t.budget {
+            SizeField::Other => { return Err(TargetsFail::BudgetSize); }
+            _ => {}
+        }
+        match t.terminal {
+            FlagField::Absent => {}
+            FlagField::True => {}
+            _ => { return Err(TargetsFail::Terminal); }
+        }
         i = i + 1;
     }
-    return 0;
+    if duplicate_session(targets) { return Err(TargetsFail::DuplicateSession); }
+    if duplicate_request(targets) { return Err(TargetsFail::DuplicateRequest); }
+    return Ok(());
 }
 
-pub fn verdict(kind: i64, object: bool, a: &str, b: &str, c: &str, d: &str, e: &str, f: &str,
-               t: &[i64], detail: i64) -> i64 {
-    if kind == 13 { return 0; }
-    if !object { return 1; }
-    if t.len() != 6 || detail < 0 || detail > 43 { return 43; }
-    if kind == 1 {
-        if !id_ok(a) { return 2; }
-        if detail != 0 { return detail; }
-        return 0;
+pub fn models_check(object: bool, models: &Vec<ModelEntry>) -> Result<(), ModelsFail> {
+    if !object { return Err(ModelsFail::Object); }
+    let n: usize = models.len();
+    let mut i: usize = 0;
+    while i < n {
+        let m: &ModelEntry = &models[i];
+        match engine_of(&m.engine) {
+            None => { return Err(ModelsFail::Engine); }
+            Some(_e) => {}
+        }
+        match &m.model {
+            None => { return Err(ModelsFail::Model); }
+            Some(s) => { if !model_ok(s) { return Err(ModelsFail::Model); } }
+        }
+        i = i + 1;
     }
-    if kind == 2 {
-        if !id_ok(a) { return 2; }
-        if !id_ok(b) { return 3; }
-        return 0;
+    return Ok(());
+}
+
+pub fn multi_stage_add(object: bool, stage: &Option<String>, array: bool, paths: &Vec<PathItem>) -> Result<(), MultiFail> {
+    if !object { return Err(MultiFail::Object); }
+    if !id_present(stage) { return Err(MultiFail::StageId); }
+    match paths_check(array, paths) {
+        Err(fail) => { return Err(MultiFail::Paths(fail)); }
+        Ok(()) => {}
     }
-    if kind == 3 {
-        if !id_ok(a) { return 2; }
-        return 0;
+    return Ok(());
+}
+
+pub fn multi_stage_remove(object: bool, stage: &Option<String>, attachment: &Option<String>) -> Result<(), MultiFail> {
+    if !object { return Err(MultiFail::Object); }
+    if !id_present(stage) { return Err(MultiFail::StageId); }
+    if !id_present(attachment) { return Err(MultiFail::AttachmentId); }
+    return Ok(());
+}
+
+pub fn multi_stage_clear(object: bool, stage: &Option<String>) -> Result<(), MultiFail> {
+    if !object { return Err(MultiFail::Object); }
+    if !id_present(stage) { return Err(MultiFail::StageId); }
+    return Ok(());
+}
+
+pub fn multi_send(object: bool, stage: &TextField, text: &TextField, array: bool, targets: &Vec<Target>) -> Result<(), MultiFail> {
+    if !object { return Err(MultiFail::Object); }
+    if !optional_id(stage) { return Err(MultiFail::StageId); }
+    match text {
+        TextField::Text(_s) => {}
+        _ => { return Err(MultiFail::Text); }
     }
-    if kind == 4 {
-        if t[0] != 0 && !id_ok(a) { return 2; }
-        if t[1] != 1 { return 4; }
-        if detail != 0 { return detail; }
-        return 0;
+    match targets_check(array, targets) {
+        Err(fail) => { return Err(MultiFail::Targets(fail)); }
+        Ok(()) => {}
     }
-    if kind == 5 {
-        if t[0] != 1 { return 17; }
-        if t[1] != 5 { return 18; }
-        if t[2] != 0 && !id_ok(c) { return 19; }
-        if tag_name_clean(a).code != 0 { return 20; }
-        return 0;
+    return Ok(());
+}
+
+pub fn create_tag(object: bool, name: &TextField, color: ColorField, session: &TextField) -> Result<(), TagFail> {
+    if !object { return Err(TagFail::Object); }
+    let mut clean: bool = false;
+    match name {
+        TextField::Text(s) => {
+            match tag_name_clean(s) {
+                TagName::Clean(_a, _b) => { clean = true; }
+                TagName::Rejected => {}
+            }
+        }
+        _ => { return Err(TagFail::NameType); }
     }
-    if kind == 6 {
-        if !id_ok(a) { return 21; }
-        if t[1] != 0 && t[1] != 1 && t[1] != 2 { return 17; }
-        if t[2] != 0 && t[2] != 5 { return 18; }
-        if t[1] == 0 && t[2] == 0 { return 22; }
-        if t[1] == 1 && tag_name_clean(b).code != 0 { return 20; }
-        return 0;
+    match color {
+        ColorField::Normalized => {}
+        _ => { return Err(TagFail::Color); }
     }
-    if kind == 7 {
-        if !id_ok(a) { return 21; }
-        return 0;
+    if !optional_id(session) { return Err(TagFail::SessionId); }
+    if !clean { return Err(TagFail::NameContent); }
+    return Ok(());
+}
+
+pub fn update_tag(object: bool, tag: &Option<String>, name: &TextField, color: ColorField) -> Result<(), TagFail> {
+    if !object { return Err(TagFail::Object); }
+    if !id_present(tag) { return Err(TagFail::TagId); }
+    let mut named: bool = false;
+    let mut clean: bool = true;
+    match name {
+        TextField::Absent => {}
+        TextField::Null => { named = true; }
+        TextField::Text(s) => {
+            named = true;
+            match tag_name_clean(s) {
+                TagName::Clean(_a, _b) => {}
+                TagName::Rejected => { clean = false; }
+            }
+        }
+        TextField::Other => { return Err(TagFail::NameType); }
     }
-    if kind == 8 {
-        if !id_ok(a) { return 19; }
-        if t[1] != 2 && !id_ok(b) { return 21; }
-        return 0;
+    let mut colored: bool = false;
+    match color {
+        ColorField::Absent => {}
+        ColorField::Normalized => { colored = true; }
+        ColorField::Other => { return Err(TagFail::Color); }
     }
-    if kind == 9 {
-        if !id_ok(a) { return 19; }
-        return 0;
+    if !named && !colored { return Err(TagFail::NothingToChange); }
+    if !clean { return Err(TagFail::NameContent); }
+    return Ok(());
+}
+
+pub fn delete_tag(object: bool, tag: &Option<String>) -> Result<(), TagFail> {
+    if !object { return Err(TagFail::Object); }
+    if !id_present(tag) { return Err(TagFail::TagId); }
+    return Ok(());
+}
+
+pub fn set_session_tag(object: bool, session: &Option<String>, tag: &TextField) -> Result<(), TagFail> {
+    if !object { return Err(TagFail::Object); }
+    if !id_present(session) { return Err(TagFail::SessionId); }
+    match tag {
+        TextField::Null => {}
+        TextField::Text(s) => { if !id_ok(s) { return Err(TagFail::TagId); } }
+        _ => { return Err(TagFail::TagId); }
     }
-    if kind == 10 {
-        if !id_ok(a) { return 19; }
-        if !id_ok(b) { return 23; }
-        return 0;
+    return Ok(());
+}
+
+pub fn reply_summary_list(object: bool, session: &Option<String>) -> Result<(), SummaryFail> {
+    if !object { return Err(SummaryFail::Object); }
+    if !id_present(session) { return Err(SummaryFail::SessionId); }
+    return Ok(());
+}
+
+pub fn reply_summary_get(object: bool, session: &Option<String>, turn: &Option<String>) -> Result<(), SummaryFail> {
+    if !object { return Err(SummaryFail::Object); }
+    if !id_present(session) { return Err(SummaryFail::SessionId); }
+    if !id_present(turn) { return Err(SummaryFail::TurnId); }
+    return Ok(());
+}
+
+pub fn reply_summary_run(object: bool, session: &Option<String>, turn: &TextField, scope: &TextField, text: &TextField,
+                         refresh: FlagField) -> Result<(), SummaryFail> {
+    if !object { return Err(SummaryFail::Object); }
+    if !id_present(session) { return Err(SummaryFail::SessionId); }
+    if !optional_id(turn) { return Err(SummaryFail::TurnId); }
+    let mut chosen: SummaryScope = SummaryScope::Reply;
+    match scope {
+        TextField::Absent => {}
+        TextField::Text(s) => {
+            match scope_of(s) {
+                Some(named) => { chosen = named; }
+                None => { return Err(SummaryFail::Scope); }
+            }
+        }
+        _ => { return Err(SummaryFail::Scope); }
     }
-    if kind == 11 {
-        if !id_ok(a) { return 19; }
-        if t[1] != 0 && !id_ok(b) { return 23; }
-        if t[2] != 0 && !scope_ok(c) { return 24; }
-        if t[3] != 0 && t[3] != 1 { return 25; }
-        if t[4] != 0 && t[4] != 3 && t[4] != 4 { return 26; }
-        if string_eq(c, "selection") && t[3] != 1 { return 27; }
-        if !string_eq(c, "selection") && t[3] != 0 { return 28; }
-        return 0;
+    let mut has_text: bool = false;
+    match text {
+        TextField::Absent => {}
+        TextField::Text(_s) => { has_text = true; }
+        _ => { return Err(SummaryFail::TextType); }
     }
-    if kind == 12 {
-        if !id_ok(a) { return 19; }
-        if !id_ok(b) { return 23; }
-        if !id_ok(c) { return 29; }
-        return 0;
+    match refresh {
+        FlagField::Other => { return Err(SummaryFail::Refresh); }
+        _ => {}
     }
-    if kind == 14 {
-        if detail != 0 { return detail; }
-        return 0;
+    match chosen {
+        SummaryScope::Selection => { if !has_text { return Err(SummaryFail::SelectionText); } }
+        SummaryScope::Reply => { if has_text { return Err(SummaryFail::ReplyText); } }
     }
-    if kind == 15 {
-        if !path_ok(a, t[0]) { return 33; }
-        if !origin_ok(b) { return 34; }
-        if !string_eq(c, "once") && !string_eq(c, "project") { return 35; }
-        if !opaque_id(d) { return 36; }
-        if !opaque_id(e) { return 37; }
-        if !opaque_id(f) { return 38; }
-        return 0;
+    return Ok(());
+}
+
+pub fn reply_summary_delete(object: bool, session: &Option<String>, turn: &Option<String>, id: &Option<String>) -> Result<(), SummaryFail> {
+    if !object { return Err(SummaryFail::Object); }
+    if !id_present(session) { return Err(SummaryFail::SessionId); }
+    if !id_present(turn) { return Err(SummaryFail::TurnId); }
+    if !id_present(id) { return Err(SummaryFail::Id); }
+    return Ok(());
+}
+
+pub fn reply_summary_settings_set(object: bool, plain: bool, models: &Vec<ModelEntry>) -> Result<(), SummaryFail> {
+    if !object { return Err(SummaryFail::Object); }
+    match models_check(plain, models) {
+        Err(fail) => { return Err(SummaryFail::Models(fail)); }
+        Ok(()) => {}
     }
-    if kind == 16 {
-        if t[0] != 0 && !path_ok(a, t[0]) { return 33; }
-        return 0;
+    return Ok(());
+}
+
+pub fn browser_origins(object: bool, action: Option<BrowserAction>, folder: &Option<String>, folder_absolute: bool,
+                       origin: &Option<String>, scope: Option<AllowScope>, session: &Option<String>,
+                       turn: &Option<String>, attempt: &Option<String>, risk: Option<Risk>) -> Result<(), BrowserFail> {
+    if !object { return Err(BrowserFail::Object); }
+    match action {
+        None => { return Err(BrowserFail::Unsupported); }
+        Some(kind) => {
+            match folder {
+                None => { return Err(BrowserFail::Folder); }
+                Some(f) => { if !path_ok(f, folder_absolute) { return Err(BrowserFail::Folder); } }
+            }
+            match kind {
+                BrowserAction::List => { return Ok(()); }
+                BrowserAction::Remove => {
+                    if !origin_present(origin) { return Err(BrowserFail::Origin); }
+                    return Ok(());
+                }
+                BrowserAction::RemoveGrant => {
+                    if !origin_present(origin) { return Err(BrowserFail::Origin); }
+                    match risk {
+                        None => { return Err(BrowserFail::Risk); }
+                        Some(_r) => {}
+                    }
+                    return Ok(());
+                }
+                BrowserAction::AllowBlocked => {
+                    if !origin_present(origin) { return Err(BrowserFail::Origin); }
+                    match scope {
+                        None => { return Err(BrowserFail::Scope); }
+                        Some(_s) => {}
+                    }
+                    if !opaque_present(session) { return Err(BrowserFail::SessionId); }
+                    if !opaque_present(turn) { return Err(BrowserFail::TurnId); }
+                    if !opaque_present(attempt) { return Err(BrowserFail::AttemptId); }
+                    return Ok(());
+                }
+            }
+        }
     }
-    if kind == 17 {
-        if t[0] != 0 && !path_ok(a, t[0]) { return 33; }
-        if !risk_ok(b) { return 39; }
-        if t[2] != 2 && !mode_ok(c) { return 40; }
-        if always_ask(b) { return 41; }
-        return 0;
-    }
-    if kind == 18 {
-        if !path_ok(a, t[0]) { return 33; }
-        return 0;
-    }
-    if kind == 19 {
-        if !path_ok(a, t[0]) { return 33; }
-        if !origin_ok(b) { return 34; }
-        return 0;
-    }
-    if kind == 20 {
-        if !path_ok(a, t[0]) { return 33; }
-        if !origin_ok(b) { return 34; }
-        if !risk_ok(c) { return 39; }
-        return 0;
-    }
-    if kind == 21 {
-        if !path_ok(a, t[0]) { return 33; }
-        if t[1] != 3 && t[1] != 4 { return 42; }
-        return 0;
-    }
-    return 44;
 }
