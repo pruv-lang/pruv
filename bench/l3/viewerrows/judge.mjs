@@ -1,4 +1,4 @@
-// Run the exact Lair excerpts after run.py validates their line positions.
+// Run the Lair ranges after run.py cuts them by number and checks their sha256.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

@@ -1,9 +1,50 @@
-// LMAP-CD hand Rust: Lair cabeafa5 src/shared/file-types.ts (whole file: KIND_BY_EXT, fileExt, fileKind,
-// normalizeQuery, matchesFileName), written first. Text is UTF-8 and is scanned as bytes; every table entry is ASCII.
+// LMAP-ACP hand Rust: Lair dc75b4738 src/shared/file-types.ts (kind table and four fns) and the judged ranges of
+// src/renderer/work-materials.ts, written first. Text is UTF-8 and is scanned as bytes; every table entry is ASCII.
 // The lower case is ASCII (README KD-2), NFC stays on the host (LG-19). KIND_BY_EXT is one fixed table per kind, its
 // entries compared directly against the name bytes (STRCOPY-F1: no text-constant fn per element). The substring search
-// is a byte loop (LMAPCA-G1). The fns are in the same order as root.pruv.
+// is a byte loop (LMAPCA-G1). The fns and types are in the same order as root.pruv.
 #![allow(dead_code)]
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum FileKind { Image, Video, Audio, Doc, Code, Other }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum KindFilter { All, Attachment, Result, Image }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SourceFilter { All, Attachment, Result }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum ItemKind { Attachment, Result }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Via { Steer, Queue, Pending, Generated }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum GroupBy { Turn, File }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Bucket { Pending, Queue, Turn, File }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum ItemProblem { Missing, Denied }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Problem { Preparing, Denied, Missing, Unsupported }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Change { Added, Modified }
+
+pub struct Filter {
+    pub source: SourceFilter,
+    pub kind: Option<FileKind>,
+    pub hide_broken: bool,
+}
+
+pub struct Item {
+    pub name: String,
+    pub kind: ItemKind,
+}
 
 fn is_upper(b: u8) -> bool {
     b >= 65 && b <= 90
@@ -36,7 +77,7 @@ fn ext_start(name: &str) -> usize {
     k
 }
 
-// fileExt (l15)
+// fileExt
 pub fn file_ext(name: &str) -> String {
     let lo = ext_start(name);
     push_lower(String::with_capacity(name.len() - lo), name, lo, name.len())
@@ -74,8 +115,8 @@ fn listed<const N: usize>(table: [&str; N], name: &str, lo: usize) -> bool {
     false
 }
 
-// fileKind (l19) over KIND_BY_EXT (l2), one table per kind in the TS order
-pub fn file_kind(name: &str) -> String {
+// fileKind over KIND_BY_EXT, one table per kind in the TS order
+pub fn file_kind(name: &str) -> FileKind {
     let image: [&str; 13] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "tif", "jfif"];
     let video: [&str; 7] = ["mp4", "mov", "webm", "mkv", "avi", "m4v", "ogv"];
     let audio: [&str; 9] = ["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "oga", "weba"];
@@ -86,24 +127,24 @@ pub fn file_kind(name: &str) -> String {
     ];
     let lo = ext_start(name);
     if listed(image, name, lo) {
-        return String::from("image");
+        return FileKind::Image;
     }
     if listed(video, name, lo) {
-        return String::from("video");
+        return FileKind::Video;
     }
     if listed(audio, name, lo) {
-        return String::from("audio");
+        return FileKind::Audio;
     }
     if listed(doc, name, lo) {
-        return String::from("doc");
+        return FileKind::Doc;
     }
     if listed(code, name, lo) {
-        return String::from("code");
+        return FileKind::Code;
     }
-    String::from("other")
+    FileKind::Other
 }
 
-// normalizeQuery (l23): the host passes NFC text (LG-19), the lower case is ASCII (KD-2)
+// normalizeQuery: the host passes NFC text (LG-19), the lower case is ASCII (KD-2)
 pub fn normalize_query(value: &str) -> String {
     push_lower(String::with_capacity(value.len()), value, 0, value.len())
 }
@@ -129,38 +170,37 @@ fn contains(text: &str, part: &str) -> bool {
     false
 }
 
-// matchesFileName (l27)
+// matchesFileName
 pub fn matches_file_name(name: &str, query: &str) -> bool {
     if query.len() == 0 {
         return true;
+    }
+    // the same bound as root.pruv (LMAPACP-G1)
+    if name.len() > 1099511627000 {
+        return false;
     }
     let n = normalize_query(name);
     let q = normalize_query(query);
     contains(&n, &q)
 }
 
-pub struct FilterCodes {
-    pub source: i64,
-    pub kind: i64,
-    pub hide_broken: bool,
+pub fn base_filter() -> Filter {
+    Filter { source: SourceFilter::All, kind: None, hide_broken: false }
 }
 
-pub fn base_filter() -> FilterCodes {
-    FilterCodes { source: 0, kind: 0, hide_broken: false }
+pub fn search_filter(kind: KindFilter) -> Filter {
+    let mut source = SourceFilter::All;
+    let mut file_kind: Option<FileKind> = None;
+    if kind == KindFilter::Attachment { source = SourceFilter::Attachment; }
+    if kind == KindFilter::Result { source = SourceFilter::Result; }
+    if kind == KindFilter::Image { file_kind = Some(FileKind::Image); }
+    Filter { source, kind: file_kind, hide_broken: false }
 }
 
-pub fn search_filter_codes(kind: i64) -> FilterCodes {
-    let mut source = 0;
-    let mut file_kind = 0;
-    if kind == 1 || kind == 2 { source = kind; }
-    if kind == 3 { file_kind = 3; }
-    FilterCodes { source, kind: file_kind, hide_broken: false }
-}
-
-pub fn kind_matches(kind: i64, item_kind: i64, name: &str) -> bool {
-    if kind == 1 { return item_kind == 0; }
-    if kind == 2 { return item_kind == 1; }
-    if kind == 3 { return file_kind(name) == "image"; }
+pub fn kind_matches(filter: KindFilter, item: ItemKind, name: &str) -> bool {
+    if filter == KindFilter::Attachment { return item == ItemKind::Attachment; }
+    if filter == KindFilter::Result { return item == ItemKind::Result; }
+    if filter == KindFilter::Image { return file_kind(name) == FileKind::Image; }
     true
 }
 
@@ -184,17 +224,17 @@ fn trim_end(query: &str, lo: usize) -> usize {
     hi
 }
 
-pub fn filtering(query: &str, kind: i64) -> bool {
-    trim_start(query) < query.len() || kind != 0
+pub fn filtering(query: &str, kind: KindFilter) -> bool {
+    trim_start(query) < query.len() || kind != KindFilter::All
 }
 
-pub fn search_key(query: &str, kind: i64) -> String {
+pub fn search_key(query: &str, kind: KindFilter) -> String {
     let lo = trim_start(query);
     let hi = trim_end(query, lo);
     let mut text = "";
-    if kind == 1 { text = "attachment"; }
-    if kind == 2 { text = "result"; }
-    if kind == 3 { text = "image"; }
+    if kind == KindFilter::Attachment { text = "attachment"; }
+    if kind == KindFilter::Result { text = "result"; }
+    if kind == KindFilter::Image { text = "image"; }
     let mut out = String::with_capacity(hi - lo + 1 + text.len());
     out.push_str(&query[lo..hi]);
     out.push_str("\n");
@@ -202,26 +242,32 @@ pub fn search_key(query: &str, kind: i64) -> String {
     out
 }
 
-pub fn visible_indexes(names: &[String], item_kinds: &[i64], query: &str, kind: i64,
-                       found_current: bool) -> Vec<i64> {
+pub fn visible_indexes(items: &[Item], query: &str, kind: KindFilter, found_current: bool) -> Vec<usize> {
     let scan = filtering(query, kind);
-    let mut out = Vec::with_capacity(names.len());
+    let n = items.len();
+    let mut out = Vec::with_capacity(n);
     let mut i = 0;
-    while i < names.len() {
-        if !scan || (kind_matches(kind, item_kinds[i], &names[i])
-            && (found_current || matches_file_name(&names[i], query))) {
-            out.push(i as i64);
+    while i < n {
+        let it = &items[i];
+        let name: &str = &it.name;
+        if !scan || (kind_matches(kind, it.kind, name) && (found_current || matches_file_name(name, query))) {
+            out.push(i);
         }
         i += 1;
     }
     out
 }
 
-pub fn bucket_of(via_code: i64, group_by_file: bool) -> i64 {
-    if via_code == 1 { return 0; }
-    if via_code == 2 { return 1; }
-    if group_by_file { return 3; }
-    2
+pub fn bucket_of(via: Option<Via>, group: GroupBy) -> Bucket {
+    match via {
+        Some(v) => {
+            if v == Via::Pending { return Bucket::Pending; }
+            if v == Via::Queue { return Bucket::Queue; }
+        }
+        None => {}
+    }
+    if group == GroupBy::File { return Bucket::File; }
+    Bucket::Turn
 }
 
 pub fn placeholder_needed(has_last: bool, filtering: bool, has_group: bool, last_active: bool) -> bool {
@@ -232,22 +278,27 @@ pub fn last_fields_applied(has_last: bool, filtering: bool, has_group: bool, las
     has_last && !filtering && (has_group || last_active)
 }
 
-pub fn group_shown(position: i64, item_count: i64) -> bool {
+pub fn group_shown(position: usize, item_count: usize) -> bool {
     position == 0 || item_count > 0
 }
 
-pub fn problem_code(problem_in: i64, available: bool, has_note: bool, item_kind: i64,
-                    has_turn_status: bool, turn_active: bool, name: &str, has_size: bool, size: i64) -> i64 {
-    if problem_in == 1 { return 2; }
-    if !available && has_note && problem_in != 2 { return 2; }
-    if !available || problem_in == 2 {
-        if item_kind == 1 && has_turn_status && turn_active { return 1; }
-        return 3;
+pub fn problem_of(problem: Option<ItemProblem>, available: bool, has_note: bool, kind: ItemKind,
+                  turn_running: bool, name: &str, size: Option<usize>) -> Option<Problem> {
+    if problem == Some(ItemProblem::Denied) { return Some(Problem::Denied); }
+    if !available && has_note && problem != Some(ItemProblem::Missing) { return Some(Problem::Denied); }
+    if !available || problem == Some(ItemProblem::Missing) {
+        if kind == ItemKind::Result && turn_running { return Some(Problem::Preparing); }
+        return Some(Problem::Missing);
     }
-    if file_kind(name) == "image" && file_ext(name) != "svg" && has_size && size > 20 * 1024 * 1024 {
-        return 4;
+    match size {
+        Some(s) => {
+            if file_kind(name) == FileKind::Image && file_ext(name) != "svg" && s > 20 * 1024 * 1024 {
+                return Some(Problem::Unsupported);
+            }
+        }
+        None => {}
     }
-    0
+    None
 }
 
 fn separator(byte: u8) -> bool {
@@ -288,10 +339,10 @@ pub fn relative_in(root: &str, path: &str) -> String {
     out
 }
 
-pub fn version_eligible(item_kind: i64, via_generated: bool, has_turn_id: bool,
-                        available: bool, change_code: i64) -> bool {
-    item_kind == 1 && !via_generated && has_turn_id && available
-        && (change_code == 1 || change_code == 2)
+pub fn version_eligible(kind: ItemKind, via: Option<Via>, has_turn_id: bool,
+                        available: bool, change: Option<Change>) -> bool {
+    kind == ItemKind::Result && via != Some(Via::Generated) && has_turn_id && available
+        && (change == Some(Change::Added) || change == Some(Change::Modified))
 }
 
 pub fn version_key(folder: &str, rel: &str, turn_id: &str) -> String {
