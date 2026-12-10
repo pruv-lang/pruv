@@ -42,8 +42,8 @@ Every text entry requires `len(text) < 2^30` (MAX_TEXT). Contracts pin the bound
 `quote_for_command` keeps a plain text as is and otherwise opens with the quote of the platform, `npm_root` /
 `brew_cask` give slices of the input when present (`modules` at least 5 bytes shorter than `root`), `unset_or(None)` is
 true, and the byte helpers (`lower`, `key`, `trim_*`, `index_of`, `word_at`, `plain_byte`, ...) are pinned exactly.
-The old per-engine-code contracts of the table fns are gone (a contract cannot `match` an enum); the generated cases
-cover every engine.
+Per-engine contracts use `is_variant(engine, EngineId::X)`: which engines have an npm scope / name, the cask count of
+each, and that `npm_root` / `brew_cask` give `None` for an engine without a package / cask.
 
 Spellings that differ from the hand because of the language (structure check: 0 differences over fns, types and loop
 counts): `take rec` where the hand has `mut rec`; `str` where the hand reads `&[u8]`; body guards the hand does not need

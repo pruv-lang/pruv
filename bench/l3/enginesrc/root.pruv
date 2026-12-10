@@ -262,6 +262,7 @@ pub fn unset_or(value: Option<String>, fallback: str, win: bool) -> bool ! alloc
 // ---------------------------------------------------------------- npm (NPM_PACKAGES 65, npmRoot 118)
 // NPM_PACKAGES[engine].scope ("" for opencode and the engines with no package)
 fn npm_scope(engine: EngineId) -> str
+  ensures (len(result) == 0) == !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Grok) || is_variant(engine, EngineId::Qwen) || is_variant(engine, EngineId::Gemini) || is_variant(engine, EngineId::Copilot))
   ensures len(result) <= 13
 {
   match engine {
@@ -277,6 +278,7 @@ fn npm_scope(engine: EngineId) -> str
 
 // NPM_PACKAGES[engine].name ("" for an engine with no package)
 fn npm_name(engine: EngineId) -> str
+  ensures (len(result) == 0) == !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Grok) || is_variant(engine, EngineId::Opencode) || is_variant(engine, EngineId::Qwen) || is_variant(engine, EngineId::Gemini) || is_variant(engine, EngineId::Copilot))
   ensures len(result) == 0 || (4 <= len(result) && len(result) <= 11)
 {
   match engine {
@@ -296,6 +298,7 @@ pub fn npm_root(real: str, engine: EngineId, win: bool) -> Option<NpmRoot> ! all
   requires len(real) < MAX_TEXT
   ensures is_some(result) ==> (len(some_val(result).modules) + 5 <= len(some_val(result).root) && len(some_val(result).root) <= len(real))
   ensures len(real) < 18 ==> !is_some(result)
+  ensures (is_variant(engine, EngineId::Agy) || is_variant(engine, EngineId::Kiro) || is_variant(engine, EngineId::Cursor)) ==> !is_some(result)
 {
   let name: str = npm_name(engine);
   if len(name) == 0 {
@@ -335,6 +338,9 @@ pub fn npm_root(real: str, engine: EngineId, win: bool) -> Option<NpmRoot> ! all
 // the casks tried per engine: claude `claude-code`, `claude-code@latest`; codex `codex`; agy `antigravity-cli`
 fn cask_count(engine: EngineId) -> usize
   ensures result <= 2
+  ensures is_variant(engine, EngineId::Claude) ==> result == 2
+  ensures (is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Agy)) ==> result == 1
+  ensures !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Agy)) ==> result == 0
 {
   match engine {
     EngineId::Claude => { return 2; }
@@ -362,6 +368,7 @@ fn cask_name(engine: EngineId, k: usize) -> str
 pub fn brew_cask(real: str, engine: EngineId, win: bool) -> Option<BrewCask> ! alloc
   requires len(real) < MAX_TEXT
   ensures is_some(result) ==> (len(some_val(result).prefix) >= 1 && len(some_val(result).prefix) < len(real) && len(some_val(result).cask) >= 5)
+  ensures !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Agy)) ==> !is_some(result)
 {
   let text: String = norm(real, win);
   let count: usize = cask_count(engine);
