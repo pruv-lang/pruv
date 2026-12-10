@@ -1,88 +1,87 @@
-# bench/l3/importcsv — LMAP-AI: import checks
+# bench/l3/importcsv — LMAP-AI / LMAP-XS: import checks
 
-Six Lair checks on imported bytes and names, ported from the Lair source at commit **657ef63e**
-(`/Users/spica4345/Projects/lair`, read only). Hand Rust came first (`hand/importcsv.rs`); the Pruv port (`root.pruv`)
-keeps its structure, same functions in the same order (run.py checks the names). Node only judges the output.
+Six Lair checks on imported bytes and names, ported from the Lair source at commit **dc75b4738** (read only). Hand Rust
+came first (`hand/importcsv.rs`); the Pruv port (`root.pruv`) keeps its structure, same functions in the same order
+(run.py checks the names). Node only judges the output. No Lair source text is kept in this folder: run.py slices the
+line ranges below from the pinned files.
 
-| Lair source (657ef63e) | Port | What it does |
+| Lair source (dc75b4738) | Port | What it does |
 |---|---|---|
 | `src/desktop/browser/import/csv.ts:5-31` `parseCsv` | `parse_csv` (+ `end_row`, state `Rows`) | RFC 4180 rows: quoted fields with `""` and line breaks, CR / LF / CR LF, a leading BOM, blank lines dropped |
 | `csv.ts:33-57` `URL_NAMES`..`OTP_NAMES`, `mapPasswordRows` | `map_password_rows` (+ `same_name`, `find`, `owned`, `cell`) | header columns by name (trimmed, lower-cased); `null` without a url or password column; url / otpauth trimmed |
-| `src/desktop/browser/import/protocol.ts:5` `ImportLogin` (type only, copied) | `Logins` fields | |
+| `src/desktop/browser/import/protocol.ts:6` `ImportLogin` (type only) | `Login` | |
 | `src/documents/zip.ts:2-21` `zipUncompressedTotal` | `zip_uncompressed_total` (+ `u16le`, `u32le`) | sum of the central directory sizes; `null` damaged, `Infinity` zip64 shapes |
 | `src/documents/decode.ts:14` `looksBinary` | `looks_binary` | a NUL in the first 8 KiB |
-| `src/desktop/browser/format.ts:3-6` `safeDownloadName` | `safe_download_name` (+ `dropped`, `dot_space`) | drop `\` `/` and controls, trim `.` and white space, cut at 200 UTF-16 units, `download` if empty |
+| `src/desktop/browser/format.ts:2-7` `stripDownloadName`, `safeDownloadName` | `safe_download_name` (+ `dropped`, `dot_space`) | drop `\` `/` and controls, trim `.` and white space, cut at 200 UTF-16 units, `download` if empty |
 | `src/shared/code-completion.ts:13-19` `completionBlockedName` | `completion_blocked_name` (+ `same_at`, `ends_with`) | the last path name is `.env*`, `.dev.vars`, `secrets.yml`, `*.pem/key/cert/crt` (any case), or empty |
 
-Skipped as the brief says: `decodeBytes` (euc-kr), `formatBytes` (`toFixed`), the rest of protocol.ts.
+Not ported: `shownDownloadName` (format.ts:9, host side: it takes the `redact` callback), `decodeBytes` (euc-kr),
+`formatBytes` (`toFixed`), the rest of protocol.ts. `safe_download_name` stays one pass; splitting out a
+`strip_download_name` as the TS now does would add an intermediate `String`.
 
-Shapes: `string[][]` is flat `Vec<String>` cells + `[i64]` row ends (exclusive cell index), as LMAP-E (LMAPAI-G1: a
-nested `Vec<Vec<String>>` result is not admitted). `{ items: ImportLogin[] } | null` is `Logins { found, url, username,
-password, otpauth, has_otp }`, one vector per field (`has_otp[k]` false when item k has no `otpauth`). The `endRow`
-closure is a private fn over an `inout` state record. `number | null | Infinity` is `i64` with `ZIP_DAMAGED = -1` and
-`ZIP_UNKNOWN = -2` (65534 * (2^32 - 2) fits i64 and a double exactly).
+## Shapes (LMAP-XS, old -> new)
+
+| TS | Old port (657ef63e) | Now |
+|---|---|---|
+| `string[][]` | `Csv { cells: Vec<String>, ends: Vec<i64> }` | `Vec<Row>`, `Row { cells: Vec<String> }` (hand Rust would write `Vec<Vec<String>>`: LMAPAI-G1) |
+| `{ items: ImportLogin[] } \| null` | `Logins { found, url, .., has_otp }` (a vector per field) | `Option<Vec<Login>>`, `Login { url, username, password: String, otpauth: Option<String> }` |
+| `number \| null \| Infinity` | `i64` with `-1` / `-2` | `enum ZipTotal { Damaged, Unknown, Bytes(u64) }` |
+| `findIndex` | `i64`, `-1` | `Option<usize>` |
+| positions, bytes | `i64` | `usize`, `u8` |
 
 ## Run
 
 ```
-python3 bench/l3/importcsv/run.py --only cases      # 4160 cases (boundaries + 4000 random), Node judge, hand + Pruv on rs/rust and rs/llvm
-python3 bench/l3/importcsv/run.py --only mutants    # 39 string mutants of root.pruv (rs/rust)
-python3 bench/l3/importcsv/run.py --only perf --rounds 41   # M/L cell (n = 2000, 20000) vs hand
+python3 bench/l3/importcsv/run.py --only cases      # 5343 cases (1183 fixed LMAPWXWY-T1 + boundaries + 4000 random), Node judge, hand + Pruv on rs/rust and rs/llvm
+python3 bench/l3/importcsv/run.py --only mutants    # string mutants of root.pruv (rs/rust)
+python3 bench/l3/importcsv/run.py --only perf --rounds 9    # M/L cells (n = 2000, 20000) vs hand: time, allocations, peak heap
 ```
 
-`cases` needs Node 26 (type stripping) and the Lair checkout (`git show 657ef63e:...`), or `--lair-copy DIR` holding the
-six `src/` files at that commit. run.py copies the judged lines (97 lines in 6 pieces, each asserted once against the
-file) into `work/lair/lair.ts` (+ `protocol.ts`), and `spec.ts` = the same lines with the port's KD rules; judge.mjs runs
-both. It also checks the four header-name arrays of root.pruv and the hand against the TS literals. On rs/llvm the
-whole file is refused with the exact error below, then the part above the `ENTRIES` line is compiled and run; the two
-entries print `wait`. Outputs go to `work/` (ignored).
+`cases` and `mutants` need Node 26 (type stripping) and the Lair repo (`$LAIR_REPO`, default `~/Projects/Lair`), or
+`--lair-copy DIR` holding the six `src/` files at dc75b4738. `--pruvc PATH` picks the compiler. run.py writes the judged
+line ranges into `work/lair/lair.ts` (+ `protocol.ts`), and `spec.ts` = the same lines with the port's KD rules;
+judge.mjs runs both. It also checks the four header-name arrays of root.pruv and the hand against the TS literals.
+Outputs go to `work/` (ignored).
 
-## Results (2026-12-04, PC Linux lane)
+## Results (2026-12-10, LMAP-XS, compiler of main 8a48ef02)
 
-- rs/rust: 4160 cases, 0 unexplained differences; KD judged by spec: 624 (P 191, S 431, K 2).
-- rs/llvm: refused as expected, `codegen/unsupported_type` "host entry crate::parse_csv has owned collections in its
-  signature, which have no C ABI" (the first entry; map_password_rows has the same shape). The core runs: 4160 cases,
-  0 unexplained differences, 1867 C / P cells `wait`.
-- Mutants 39/39 killed: 28 detected by cases, 11 rejected by the prover (contracts pin white space, ASCII lower case,
-  the dropped bytes, the 8192 window, the 200 cut, the separator scan, the empty-row drop, the null rule). Two first
-  picks were equivalent and replaced (comments in run.py): `quote_open` without `len(field) == 0` (a closing quote is
-  never followed by `"`), and CR LF skipping LF -> CR (the LF would only end a dropped one-empty-field row).
-- Perf, median of 41 rounds, ratio Pruv / hand, allocations per round equal on every row. The PC lane is shared and
-  noisy: an earlier 9-round run gave rs/rust M 1.35 / 1.36 / 1.12 / 1.43 (blocked / csv / logins / names) and rs/llvm L
-  blocked 0.84, so single rows move by ±0.4; a quiet-lane run is carried.
+- Cases (Mac): 5343 on rs/rust and rs/llvm, 0 unexplained differences, every entry on both; KD judged by spec: 665
+  (P 216, S 447, K 2).
+- Mutants (Mac, rs/rust): 44/44 killed, 31 by cases and 13 by the verifier. The two equivalent first picks stay
+  documented in run.py.
+- Perf smoke (PC Linux, 9 rounds, hand and Pruv alternating; not a counted measurement). Ratio = Pruv / hand. Memory is
+  one pass; where one number is shown, both sides are equal.
 
-| Back end | Cell | n | Pruv ns | hand ns | ratio | allocs Pruv / hand |
-|---|---|---|---|---|---|---|
-| rs/rust | blocked (n paths) | 2000 | 27,942 | 29,953 | 0.933 | 0 / 0 |
-| rs/rust | csv (one CSV of n rows) | 2000 | 627,861 | 656,816 | 0.956 | 10814 / 10814 |
-| rs/rust | logins (n rows) | 2000 | 240,058 | 243,732 | 0.985 | 7239 / 7239 |
-| rs/rust | names (n names) | 2000 | 965,111 | 1,002,461 | 0.963 | 8593 / 8593 |
-| rs/rust | zip (n entries) | 2000 | 3,513 | 4,597 | 0.764 | 0 / 0 |
-| rs/rust | blocked | 20000 | 490,962 | 526,943 | 0.932 | 0 / 0 |
-| rs/rust | csv | 20000 | 7,615,084 | 7,593,124 | 1.003 | 108100 / 108100 |
-| rs/rust | logins | 20000 | 2,934,720 | 2,984,303 | 0.983 | 72057 / 72057 |
-| rs/rust | names | 20000 | 11,228,699 | 11,392,702 | 0.986 | 85793 / 85793 |
-| rs/rust | zip | 20000 | 38,742 | 49,774 | 0.778 | 0 / 0 |
-| rs/llvm | blocked | 2000 | 29,487 | 34,397 | 0.857 | 0 / 0 |
-| rs/llvm | names | 2000 | 1,005,947 | 1,052,255 | 0.956 | 8593 / 8593 |
-| rs/llvm | zip | 2000 | 3,692 | 5,086 | 0.726 | 0 / 0 |
-| rs/llvm | blocked | 20000 | 755,948 | 527,117 | 1.434 | 0 / 0 |
-| rs/llvm | names | 20000 | 10,931,093 | 11,301,187 | 0.967 | 85793 / 85793 |
-| rs/llvm | zip | 20000 | 40,549 | 56,566 | 0.717 | 0 / 0 |
+| Cell | n | rs/rust time | rs/llvm time | allocs | peak heap B |
+|---|---|---|---|---|---|
+| blocked | 2000 | 1.043 | 1.101 | 0 | 0 |
+| blocked | 20000 | 1.066 | 1.061 | 0 | 0 |
+| csv | 2000 | 1.039 | 1.105 | 14803 | 576133 |
+| csv | 20000 | 1.007 | 1.059 | 148086 | 6053974 |
+| logins | 2000 | 0.979 | 1.157 | 7200 (llvm 9212) | 343338 (llvm 857192) |
+| logins | 20000 | 0.974 | 1.655 | 72002 (llvm 92018) | 5490302 (llvm 11423529) |
+| names | 2000 | 0.947 | 0.880 | 8593 | 648 |
+| names | 20000 | 0.908 | 0.901 | 85793 | 654 |
+| zip | 2000 | 0.837 | 0.989 | 0 | 0 |
+| zip | 20000 | 0.827 | 0.979 | 0 | 0 |
 
-rs/llvm csv / logins wait (hand only: 664,198 / 248,663 at 2000).
+- rs/llvm `logins`: the host binding converts `&Vec<Row>` on every call and `view_Row` allocates a view `Vec` per row
+  (LMAPXP-P6, GAPFIX20-E1, GAPFIX26-R2). The shape was not changed to avoid it.
+- Old shape on the same day and machine: rs/rust 0.75-1.02, rs/llvm 0.72-1.10 except zip L 1.671; llvm logins L 0.968.
+  The README before this change recorded rs/llvm blocked L 1.434 (2026-12-04).
+- Every cell over 1.0x has a GAPS row (LMAPXS-P1..P10).
 
 ## Structure table (hand Rust vs Pruv Rust output): 0 differences
 
 | Function | Types / ownership | Loops | Allocation / copies |
 |---|---|---|---|
-| `u16le`, `u32le`, `zip_uncompressed_total` | `&[u8]` in, `i64` out (two sentinels) | EOCD scan back over the 64 KiB window; one record loop | none |
+| `u16le`, `u32le`, `zip_uncompressed_total` | `&[u8], usize` in; `u32`; `ZipTotal` out | EOCD scan back over the 64 KiB window (`Option<usize>`); one record loop | none |
 | `looks_binary` | `&[u8] -> bool` | one byte loop over `min(len, 8192)` | none |
 | `is_space`, `lower`, `dropped`, `dot_space` | `u8` in | none | none |
 | `safe_download_name` | `&str -> String` | trim front, cut scan (UTF-16 units from lead bytes), trim back, copy kept runs | one `String`, `push_str` per kept run |
-| `same_at`, `ends_with`, `completion_blocked_name` | `&str` in, `bool` out | last-separator scan back; ASCII compare loops | none |
-| `end_row`, `parse_csv` | `&mut Rows` / `inout Rows`; `&str -> Csv` | one byte loop; field text appended in runs `text[lo..i]` | one `String` per cell (moved into `cells`), `ends` push per row |
-| `same_name`, `find`, `owned`, `cell`, `map_password_rows` | `&[String]` + `&[i64]` in, `Logins` out | header scan per name table; one row loop | one `String` per output field |
+| `same_at`, `ends_with`, `completion_blocked_name` | `&str`, `usize` in, `bool` out | last-separator scan back; ASCII compare loops | none |
+| `end_row`, `parse_csv` | `&mut Rows` / `inout Rows`; `&str -> Vec<Row>` | one byte loop; field text appended in runs `text[lo..i]` | one `String` per cell, one `Vec` per row, all moved |
+| `same_name`, `find`, `owned`, `cell`, `map_password_rows` | `&Row`, `[&str; N]`; `&Vec<Row> -> Option<Vec<Login>>` | header scan per name table; one row loop | one `String` per output field, one `Vec<Login>` |
 
 ## Intent / bug / accident
 
@@ -103,11 +102,13 @@ rs/llvm csv / logins wait (hand only: 664,198 / 248,663 at 2000).
 
 | Row | TS | Port | Cases (seed 1) |
 |---|---|---|---|
-| KD-1 | `\s` and `trim()` include Unicode white space (U+00A0, U+3000, U+FEFF, U+2028, ...) | ASCII 9..13 and 32 | most of P 191, S 431 |
+| KD-1 | `\s` and `trim()` include Unicode white space (U+00A0, U+3000, U+FEFF, U+2028, ...) | ASCII 9..13 and 32 | most of P 216, S 447 |
 | KD-2 | `toLowerCase()` maps non-ASCII (U+212A KELVIN -> `k`, U+0130) | ASCII A-Z only | K 2 (`x.Key`) |
 | KD-3 | `slice(0, 200)` cuts inside a surrogate pair (lone high surrogate, then U+FFFD in UTF-8) | stops before a char that would cross 200 units | S (`'x' * 199 + '😀'`) |
 
 ## Gaps
 
-- LMAPAI-G1 (new): a nested `Vec<Vec<String>>` result (`string[][]`) is not admitted; flat cells + row ends instead.
-- rs/llvm: `parse_csv`, `map_password_rows` wait (LG-27 LLVM half, Vec<String> in a host entry signature; LG-LLVM-2).
+- LMAPAI-G1 (still open): a nested `Vec<Vec<String>>` is not admitted; the spot is `struct Row` (`parse_csv` result,
+  `map_password_rows` parameter).
+- LMAPCB-G1: no `[str]` slice, so `find` takes the name table as `[str; N]` (const generic, same in the hand).
+- K14G2-S1: on rs/llvm `safe_download_name` returns `PruvText`; the harness reads it through its `Out` trait.

@@ -1,95 +1,97 @@
-// LMAP-AI: Lair 657ef63e import checks, ported from hand/importcsv.rs with the same structure (README.md has the
-// structure table and the known differences). parseCsv and mapPasswordRows (src/desktop/browser/import/csv.ts, whole
-// file), zipUncompressedTotal (src/documents/zip.ts), looksBinary (src/documents/decode.ts), safeDownloadName
+// LMAP-AI / LMAP-XS: Lair dc75b4738 import checks, ported from hand/importcsv.rs with the same structure (README.md has
+// the structure table and the known differences). parseCsv and mapPasswordRows (src/desktop/browser/import/csv.ts),
+// zipUncompressedTotal (src/documents/zip.ts), looksBinary (src/documents/decode.ts), safeDownloadName
 // (src/desktop/browser/format.ts), completionBlockedName (src/shared/code-completion.ts). Text is UTF-8 (`str`); every
 // delimiter the TS tests is ASCII, so byte offsets give the same cells as the TS UTF-16 offsets. White space is ASCII
 // 9..13 and 32 (KD-1), case folding is ASCII (KD-2), safeDownloadName never cuts a surrogate pair (KD-3).
-// Everything above the ENTRIES line builds on rs/llvm; run.py cuts the file there for rs/llvm, where the two
-// entries with a Vec<String> in the signature wait (LG-27 LLVM half / R-6f-3 struct results with Vec fields).
 
 // ---------------------------------------------------------------- zipUncompressedTotal
-// `number | null | Infinity`: the total (at most 65534 * (2^32 - 2), fits i64), ZIP_DAMAGED for null, ZIP_UNKNOWN for
-// Infinity.
-pub const ZIP_DAMAGED: i64 = -1;
-pub const ZIP_UNKNOWN: i64 = -2;
-
-fn u16le(buf: [u8], at: i64) -> i64
-  requires 0 <= at && at + 2 <= len(buf)
-  ensures 0 <= result && result <= 65535
-{
-  return load_le(buf, at, 2);
+// `number | null | Infinity`: the total (at most 65534 * (2^32 - 2)), `Damaged` for null, `Unknown` for Infinity.
+pub enum ZipTotal {
+  Damaged,
+  Unknown,
+  Bytes(n: u64)
 }
 
-fn u32le(buf: [u8], at: i64) -> i64
-  requires 0 <= at && at + 4 <= len(buf)
-  ensures 0 <= result && result <= 4294967295
+fn u16le(buf: [u8], at: usize) -> u32
+  requires at <= len(buf) && len(buf) - at >= 2
+  ensures result <= 65535
 {
-  return load_le(buf, at, 4);
+  return u32(load_le(buf, i64(at), 2));
 }
 
-pub fn zip_uncompressed_total(buf: [u8]) -> i64
+fn u32le(buf: [u8], at: usize) -> u32
+  requires at <= len(buf) && len(buf) - at >= 4
+{
+  return u32(load_le(buf, i64(at), 4));
+}
+
+pub fn zip_uncompressed_total(buf: [u8]) -> ZipTotal
   requires len(buf) <= 1099511627776
-  ensures result >= -2
-  ensures len(buf) >= 22 || result == -1
+  ensures len(buf) >= 22 || result == ZipTotal::Damaged
 {
-  let n: i64 = len(buf);
-  let mut min: i64 = n - 65535 - 22;
-  if min < 0 {
-    min = 0;
+  let n: usize = len(buf);
+  if n < 22 {
+    return ZipTotal::Damaged;
   }
-  let mut eocd: i64 = -1;
-  let mut i: i64 = n - 22;
-  while i >= min
-    invariant i <= n - 22 && min >= 0 && eocd == -1
-    decreases i + 1
+  let mut min: usize = 0;
+  if n > 65557 {
+    min = n - 65557;
+  }
+  let mut eocd: Option<usize> = None;
+  let mut i: usize = n - 21;
+  while i > min
+    invariant min <= i && i <= n - 21 && n >= 22
+    invariant is_some(eocd) ==> some_val(eocd) <= n - 22
+    decreases i
   {
+    i = i - 1;
     if u32le(buf, i) == 101010256 {
-      eocd = i;
+      eocd = Some(i);
       break;
     }
-    i = i - 1;
   }
-  if eocd < 0 {
-    return ZIP_DAMAGED;
-  }
-  let count: i64 = u16le(buf, eocd + 10);
-  let mut at: i64 = u32le(buf, eocd + 16);
+  let Some(end) = eocd else {
+    return ZipTotal::Damaged;
+  };
+  let count: usize = usize(u16le(buf, end + 10));
+  let mut at: usize = usize(u32le(buf, end + 16));
   if count == 65535 || at == 4294967295 {
-    return ZIP_UNKNOWN;
+    return ZipTotal::Unknown;
   }
-  let mut total: i64 = 0;
-  let mut k: i64 = 0;
+  let mut total: u64 = 0;
+  let mut k: usize = 0;
   while k < count
-    invariant 0 <= k && k <= count && 0 <= at && at <= k * 196651 + 4294967295
-    invariant 0 <= total && total <= k * 4294967295
+    invariant k <= count && count <= 65535 && at <= k * 196651 + 4294967295
+    invariant total <= u64(k) * 4294967295
     decreases count - k
   {
     if at + 46 > n || u32le(buf, at) != 33639248 {
-      return ZIP_DAMAGED;
+      return ZipTotal::Damaged;
     }
-    let size: i64 = u32le(buf, at + 24);
+    let size: u32 = u32le(buf, at + 24);
     if size == 4294967295 {
-      return ZIP_UNKNOWN;
+      return ZipTotal::Unknown;
     }
-    total = total + size;
-    at = at + 46 + u16le(buf, at + 28) + u16le(buf, at + 30) + u16le(buf, at + 32);
+    total = total + u64(size);
+    at = at + 46 + usize(u16le(buf, at + 28)) + usize(u16le(buf, at + 30)) + usize(u16le(buf, at + 32));
     k = k + 1;
   }
-  return total;
+  return ZipTotal::Bytes(total);
 }
 
 // ---------------------------------------------------------------- looksBinary
 pub fn looks_binary(buf: [u8]) -> bool
   ensures result == !(forall k in 0..len(buf): k >= 8192 || buf[k] != 0)
 {
-  let mut end: i64 = len(buf);
+  let mut end: usize = len(buf);
   if end > 8192 {
     end = 8192;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < end
-    invariant 0 <= k && k <= end && (end == len(buf) || (end == 8192 && len(buf) > 8192))
-    invariant forall t in 0..k: buf[t] != 0
+    invariant k <= end && (end == len(buf) || (end == 8192 && len(buf) > 8192))
+    invariant forall t in 0..i64(k): buf[t] != 0
     decreases end - k
   {
     if buf[k] == 0 {
@@ -102,14 +104,14 @@ pub fn looks_binary(buf: [u8]) -> bool
 
 // ---------------------------------------------------------------- white space and case (KD-1, KD-2)
 // `\s` / trim() white space, ASCII only (KD-1)
-pub fn is_space(b: i64) -> bool
+pub fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
 // ASCII lower case (KD-2)
-fn lower(b: i64) -> i64
+fn lower(b: u8) -> u8
   ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
 {
   if b >= 65 && b <= 90 {
@@ -120,14 +122,14 @@ fn lower(b: i64) -> i64
 
 // ---------------------------------------------------------------- safeDownloadName bytes
 // Bytes the first two replaces drop: `\`, `/`, U+0000..U+001F, U+007F.
-pub fn dropped(b: i64) -> bool
+pub fn dropped(b: u8) -> bool
   ensures result == (b == 92 || b == 47 || b < 32 || b == 127)
 {
   return b == 92 || b == 47 || b < 32 || b == 127;
 }
 
 // `[.\s]` (ASCII `\s`, KD-1)
-pub fn dot_space(b: i64) -> bool
+pub fn dot_space(b: u8) -> bool
   ensures result == (b == 46 || b == 32 || (b >= 9 && b <= 13))
 {
   return b == 46 || is_space(b);
@@ -140,33 +142,33 @@ pub fn safe_download_name(name: str) -> String ! alloc
   requires len(name) <= 1073741824
   ensures 1 <= len(result)
 {
-  let n: i64 = len(name);
-  let mut lo: i64 = 0;
-  let mut hi: i64 = n;
+  let n: usize = len(name);
+  let mut lo: usize = 0;
+  let mut hi: usize = n;
   while lo < hi && (dropped(name[lo]) || dot_space(name[lo]))
-    invariant 0 <= lo && lo <= hi && hi == n
+    invariant lo <= hi && hi == n
     invariant lo == 0 || name[lo - 1] < 128
     decreases hi - lo
   {
     lo = lo + 1;
   }
   while hi > lo && (dropped(name[hi - 1]) || dot_space(name[hi - 1]))
-    invariant 0 <= lo && lo <= hi && hi <= n
+    invariant lo <= hi && hi <= n
     invariant hi == n || name[hi] < 128
     decreases hi - lo
   {
     hi = hi - 1;
   }
-  let mut units: i64 = 0;
-  let mut cut: i64 = lo;
+  let mut units: usize = 0;
+  let mut cut: usize = lo;
   while cut < hi
-    invariant lo <= cut && cut <= hi && 0 <= units && units <= 200 && units <= 2 * (cut - lo)
+    invariant lo <= cut && cut <= hi && hi <= n && units <= 200 && units <= 2 * (cut - lo)
     invariant lo == 0 || name[lo - 1] < 128
     invariant hi == n || name[hi] < 128
     decreases hi - cut
   {
-    let c: i64 = name[cut];
-    let mut w: i64 = 0;
+    let c: u8 = name[cut];
+    let mut w: usize = 0;
     if c >= 240 {
       w = 2;
     } else if c < 128 || c >= 192 {
@@ -183,7 +185,7 @@ pub fn safe_download_name(name: str) -> String ! alloc
   // a break stops at a lead or ASCII byte (w > 0), the end hi is n or follows an ASCII byte
   assert cut == hi || name[cut] < 128 || name[cut] >= 192;
   while cut > lo && (dropped(name[cut - 1]) || dot_space(name[cut - 1]))
-    invariant lo <= cut && cut <= hi
+    invariant lo <= cut && cut <= hi && hi <= n
     invariant lo == 0 || name[lo - 1] < 128
     invariant cut == n || name[cut] < 128 || name[cut] >= 192
     decreases cut - lo
@@ -195,11 +197,11 @@ pub fn safe_download_name(name: str) -> String ! alloc
     out = string_push_str(move out, "download");
     return move out;
   }
-  let mut run: i64 = lo;
-  let mut k: i64 = lo;
+  let mut run: usize = lo;
+  let mut k: usize = lo;
   while k < cut
-    invariant lo <= run && run <= k && k <= cut && run < cut && len(out) <= run - lo
-    invariant !dropped(name[cut - 1])
+    invariant lo <= run && run <= k && k <= cut && cut <= n && run < cut && len(out) <= run - lo
+    invariant !(name[cut - 1] == 92 || name[cut - 1] == 47 || name[cut - 1] < 32 || name[cut - 1] == 127)
     invariant cut == n || name[cut] < 128 || name[cut] >= 192
     invariant run == 0 || name[run - 1] < 128
     decreases cut - k
@@ -216,14 +218,14 @@ pub fn safe_download_name(name: str) -> String ! alloc
 
 // ---------------------------------------------------------------- completionBlockedName
 // `name.slice(at, at + lit.length).toLowerCase() === lit` for an ASCII lower-case lit (KD-2)
-fn same_at(name: str, at: i64, lit: str) -> bool
-  requires 0 <= at && at + len(lit) <= len(name)
-  ensures result == (forall t in 0..len(lit): (name[at + t] == lit[t] && !(name[at + t] >= 65 && name[at + t] <= 90)) || (name[at + t] >= 65 && name[at + t] <= 90 && name[at + t] + 32 == lit[t]))
+fn same_at(name: str, at: usize, lit: str) -> bool
+  requires at <= len(name) && len(lit) <= len(name) - at
+  ensures result == (forall t in 0..len(lit): (name[i64(at) + t] == lit[t] && !(name[i64(at) + t] >= 65 && name[i64(at) + t] <= 90)) || (name[i64(at) + t] >= 65 && name[i64(at) + t] <= 90 && name[i64(at) + t] + 32 == lit[t]))
 {
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(lit)
-    invariant 0 <= k && k <= len(lit)
-    invariant forall t in 0..k: (name[at + t] == lit[t] && !(name[at + t] >= 65 && name[at + t] <= 90)) || (name[at + t] >= 65 && name[at + t] <= 90 && name[at + t] + 32 == lit[t])
+    invariant k <= len(lit) && at <= len(name) && len(lit) <= len(name) - at
+    invariant forall t in 0..i64(k): (name[i64(at) + t] == lit[t] && !(name[i64(at) + t] >= 65 && name[i64(at) + t] <= 90)) || (name[i64(at) + t] >= 65 && name[i64(at) + t] <= 90 && name[i64(at) + t] + 32 == lit[t])
     decreases len(lit) - k
   {
     if lower(name[at + k]) != lit[k] {
@@ -237,18 +239,18 @@ fn same_at(name: str, at: i64, lit: str) -> bool
 fn ends_with(name: str, lit: str) -> bool
   ensures !result || len(name) >= len(lit)
 {
-  return len(name) >= len(lit) && same_at(name, len(name) - len(lit), lit);
+  return len(name) >= len(lit) && same_at(name, usize(len(name)) - usize(len(lit)), lit);
 }
 
 pub fn completion_blocked_name(path: str) -> bool
   ensures len(path) != 0 || result
   ensures len(path) == 0 || (path[len(path) - 1] != 47 && path[len(path) - 1] != 92) || result
 {
-  let n: i64 = len(path);
-  let mut from: i64 = n;
+  let n: usize = len(path);
+  let mut from: usize = n;
   while from > 0 && path[from - 1] != 47 && path[from - 1] != 92
-    invariant 0 <= from && from <= n
-    invariant forall t in from..n: path[t] != 47 && path[t] != 92
+    invariant from <= n && n == len(path)
+    invariant forall t in i64(from)..i64(n): path[t] != 47 && path[t] != 92
     decreases from
   {
     from = from - 1;
@@ -266,58 +268,55 @@ pub fn completion_blocked_name(path: str) -> bool
   return ends_with(name, ".pem") || ends_with(name, ".key") || ends_with(name, ".cert") || ends_with(name, ".crt");
 }
 
-// ---------------------------------------------------------------- ENTRIES (rs/llvm: wait, Vec<String> in the signature)
 // ---------------------------------------------------------------- parseCsv
-// `string[][]` as flat cells and the end (exclusive cell index) of each row (LMAPAI-G1: no nested Vec result).
-pub struct Csv { cells: Vec<String>, ends: Vec<i64> }
+// One row of `string[][]` (hand Rust would write `Vec<Vec<String>>`; Pruv refuses a nested Vec, LMAPAI-G1).
+pub struct Row { cells: Vec<String> }
 
-// The TS `endRow` closure state: rows so far, the field being built and where the current row starts in `cells`.
-pub struct Rows { cells: Vec<String>, ends: Vec<i64>, field: String, start: i64 }
+// The TS `endRow` closure state: rows so far, the current row and the field being built.
+pub struct Rows { rows: Vec<Row>, row: Vec<String>, field: String }
 
 // endRow: push the field; a row that is just one empty field is dropped.
 fn end_row(inout st: Rows) -> () ! alloc
-  requires 0 <= st.start && st.start <= len(st.cells)
-  requires len(st.cells) < 1099511627776 && len(st.ends) < 1099511627776
-  ensures st.start == len(st.cells) && len(st.field) == 0
-  ensures len(st.cells) <= len(old(st.cells)) + 1 && len(old(st.cells)) <= len(st.cells)
-  ensures len(st.cells) - len(old(st.cells)) == len(st.ends) - len(old(st.ends))
-  ensures (len(old(st.cells)) == old(st.start) && len(old(st.field)) == 0) == (len(st.cells) == len(old(st.cells)))
+  requires len(st.rows) < 1099511627776 && len(st.row) < 1099511627776
+  ensures (len(old(st.row)) == 0 && len(old(st.field)) == 0) == (len(st.rows) == len(old(st.rows)))
+  ensures len(old(st.rows)) <= len(st.rows) && len(st.rows) <= len(old(st.rows)) + 1
+  ensures len(st.field) == 0 && len(st.row) == 0
 {
-  if len(st.cells) == st.start && len(st.field) == 0 {
+  if len(st.row) == 0 && len(st.field) == 0 {
     return;
   }
   let f: String = move st.field;
   st.field = string_new();
-  st.cells = vec_push::<String>(move st.cells, move f);
-  let m: i64 = len(st.cells);
-  st.ends = vec_push::<i64>(move st.ends, m);
-  st.start = m;
+  st.row = vec_push::<String>(move st.row, move f);
+  let r: Vec<String> = move st.row;
+  st.row = vec_new::<String>();
+  st.rows = vec_push::<Row>(move st.rows, Row { cells: move r });
 }
 
 // Field text is appended in runs `text[lo..i]` (each run ends at an ASCII byte, so a char boundary).
-pub fn parse_csv(text: str) -> Csv ! alloc
+pub fn parse_csv(text: str) -> Vec<Row> ! alloc
   requires len(text) <= 1073741824
-  ensures len(result.cells) <= len(text) + 1 && len(result.ends) <= len(result.cells)
-  ensures len(text) != 0 || len(result.cells) == 0
+  ensures len(result) <= len(text) + 1
+  ensures len(text) != 0 || len(result) == 0
 {
-  let n: i64 = len(text);
-  let mut i: i64 = 0;
+  let n: usize = len(text);
+  let mut i: usize = 0;
   if n >= 3 && text[0] == 239 && text[1] == 187 && text[2] == 191 {
     i = 3;
     // EF BB BF is one whole char (U+FEFF), so the byte after it starts a char (R-6b-5a)
     assert is_char_boundary(text, 3);
   }
-  let mut st: Rows = Rows { cells: vec_new::<String>(), ends: vec_new::<i64>(), field: string_new(), start: 0 };
+  let mut st: Rows = Rows { rows: vec_new::<Row>(), row: vec_new::<String>(), field: string_new() };
   let mut quoted: bool = false;
-  let mut lo: i64 = i;
+  let mut lo: usize = i;
   while i < n
-    invariant 0 <= lo && lo <= i && i <= n
+    invariant lo <= i && i <= n && n == len(text)
     invariant lo == 0 || text[lo - 1] < 128 || (lo == 3 && is_char_boundary(text, 3))
-    invariant len(st.field) <= lo && 0 <= st.start && st.start <= len(st.cells)
-    invariant len(st.cells) <= i && len(st.ends) <= len(st.cells)
+    invariant len(st.field) <= lo
+    invariant len(st.row) <= i && len(st.rows) <= i
     decreases n - i
   {
-    let c: i64 = text[i];
+    let c: u8 = text[i];
     if quoted {
       if c == 34 {
         st.field = string_push_str(move st.field, subview(text, lo, i));
@@ -336,7 +335,7 @@ pub fn parse_csv(text: str) -> Csv ! alloc
       st.field = string_push_str(move st.field, subview(text, lo, i));
       let f: String = move st.field;
       st.field = string_new();
-      st.cells = vec_push::<String>(move st.cells, move f);
+      st.row = vec_push::<String>(move st.row, move f);
       lo = i + 1;
     } else if c == 13 {
       st.field = string_push_str(move st.field, subview(text, lo, i));
@@ -353,39 +352,34 @@ pub fn parse_csv(text: str) -> Csv ! alloc
     i = i + 1;
   }
   st.field = string_push_str(move st.field, subview(text, lo, n));
-  if len(st.field) != 0 || len(st.cells) > st.start {
+  if len(st.field) != 0 || len(st.row) != 0 {
     end_row(inout st);
   }
-  let cells: Vec<String> = move st.cells;
-  let ends: Vec<i64> = move st.ends;
-  return Csv { cells: move cells, ends: move ends };
+  return move st.rows;
 }
 
 // ---------------------------------------------------------------- mapPasswordRows
-// `{ items: ImportLogin[] } | null`: `found` false is null; one vector per ImportLogin field, `has_otp[k]` false when
-// item k has no `otpauth` (then `otpauth[k]` is empty).
-pub struct Logins {
-  found: bool,
-  url: Vec<String>,
-  username: Vec<String>,
-  password: Vec<String>,
-  otpauth: Vec<String>,
-  has_otp: Vec<bool>
+// `ImportLogin`; `otpauth` is None where the TS leaves the key absent.
+pub struct Login {
+  url: String,
+  username: String,
+  password: String,
+  otpauth: Option<String>
 }
 
 // `h.trim().toLowerCase() === name` for an ASCII lower-case name
 fn same_name(h: str, name: str) -> bool
 {
-  let mut lo: i64 = 0;
-  let mut hi: i64 = len(h);
+  let mut lo: usize = 0;
+  let mut hi: usize = len(h);
   while lo < hi && is_space(h[lo])
-    invariant 0 <= lo && lo <= hi && hi == len(h)
+    invariant lo <= hi && hi == len(h)
     decreases hi - lo
   {
     lo = lo + 1;
   }
   while hi > lo && is_space(h[hi - 1])
-    invariant 0 <= lo && lo <= hi && hi <= len(h)
+    invariant lo <= hi && hi <= len(h)
     decreases hi - lo
   {
     hi = hi - 1;
@@ -393,9 +387,9 @@ fn same_name(h: str, name: str) -> bool
   if hi - lo != len(name) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(name)
-    invariant 0 <= k && k <= len(name) && 0 <= lo && lo + len(name) <= len(h)
+    invariant k <= len(name) && lo <= len(h) && len(name) == len(h) - lo - (len(h) - hi) && hi <= len(h) && lo <= hi
     decreases len(name) - k
   {
     if lower(h[lo + k]) != name[k] {
@@ -406,29 +400,28 @@ fn same_name(h: str, name: str) -> bool
   return true;
 }
 
-// `header.findIndex(h => names.includes(h))` over the first `width` cells
-fn find<const N: i64>(cells: Vec<String>, width: i64, names: [str; N]) -> i64
-  requires 0 <= width && width <= len(cells)
-  ensures -1 <= result && result < width
+// `header.findIndex(h => names.includes(h))`
+fn find<const N: i64>(header: Row, names: [str; N]) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(header.cells)
 {
-  let mut k: i64 = 0;
-  while k < width
-    invariant 0 <= k && k <= width
-    decreases width - k
+  let mut k: usize = 0;
+  while k < len(header.cells)
+    invariant k <= len(header.cells)
+    decreases len(header.cells) - k
   {
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < len(names)
-      invariant 0 <= j && j <= len(names)
+      invariant j <= len(names) && k < len(header.cells)
       decreases len(names) - j
     {
-      if same_name(vec_get::<String>(cells, k), names[j]) {
-        return k;
+      if same_name(vec_get::<String>(header.cells, k), names[j]) {
+        return Some(k);
       }
       j = j + 1;
     }
     k = k + 1;
   }
-  return -1;
+  return None;
 }
 
 // `s` (or `s.trim()`) as a new String
@@ -436,18 +429,18 @@ fn owned(s: str, trim: bool) -> String ! alloc
   ensures len(result) <= len(s)
   ensures trim || len(result) == len(s)
 {
-  let mut lo: i64 = 0;
-  let mut hi: i64 = len(s);
+  let mut lo: usize = 0;
+  let mut hi: usize = len(s);
   if trim {
     while lo < hi && is_space(s[lo])
-      invariant 0 <= lo && lo <= hi && hi == len(s)
+      invariant lo <= hi && hi == len(s)
       invariant lo == 0 || s[lo - 1] < 128
       decreases hi - lo
     {
       lo = lo + 1;
     }
     while hi > lo && is_space(s[hi - 1])
-      invariant 0 <= lo && lo <= hi && hi <= len(s)
+      invariant lo <= hi && hi <= len(s)
       invariant lo == 0 || s[lo - 1] < 128
       invariant hi == len(s) || s[hi] < 128
       decreases hi - lo
@@ -460,71 +453,62 @@ fn owned(s: str, trim: bool) -> String ! alloc
   return move out;
 }
 
-// `r[col] ?? ''` (trimmed or not) for the row `cells[start..end]`
-fn cell(cells: Vec<String>, start: i64, end: i64, col: i64, trim: bool) -> String ! alloc
-  requires len(cells) <= 1073741824 && 0 <= start && start <= len(cells) && 0 <= col && col < len(cells)
-  requires end <= len(cells)
-  ensures start + col < end || len(result) == 0
+// `r[col] ?? ''` (trimmed or not)
+fn cell(row: Row, col: usize, trim: bool) -> String ! alloc
+  ensures col < len(row.cells) || len(result) == 0
 {
-  if start + col < end {
-    return owned(vec_get::<String>(cells, start + col), trim);
+  if col < len(row.cells) {
+    return owned(vec_get::<String>(row.cells, col), trim);
   }
   return string_new();
 }
 
-pub fn map_password_rows(cells: Vec<String>, ends: [i64]) -> Logins ! alloc
-  requires len(cells) <= 1073741824 && len(ends) <= 1073741824
-  requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(cells)
-  ensures len(ends) != 0 || !result.found
-  ensures !result.found || (len(result.url) == len(ends) - 1 && len(result.username) == len(ends) - 1
-    && len(result.password) == len(ends) - 1 && len(result.otpauth) == len(ends) - 1
-    && len(result.has_otp) == len(ends) - 1)
-  ensures result.found || (len(result.url) == 0 && len(result.has_otp) == 0)
+pub fn map_password_rows(rows: Vec<Row>) -> Option<Vec<Login>> ! alloc
+  requires len(rows) <= 1073741824
+  ensures len(rows) != 0 || !is_some(result)
+  ensures is_some(result) ==> len(some_val(result)) == len(rows) - 1
 {
   let url_names: [str; 5] = ["url", "website", "login_uri", "hostname", "web site"];
   let user_names: [str; 4] = ["username", "user name", "login", "login_username"];
   let password_names: [str; 2] = ["password", "login_password"];
   let otp_names: [str; 2] = ["otpauth", "otpauth url"];
-  let mut out: Logins = Logins {
-    found: false, url: vec_new::<String>(), username: vec_new::<String>(), password: vec_new::<String>(),
-    otpauth: vec_new::<String>(), has_otp: vec_new::<bool>()
+  if len(rows) == 0 {
+    return None;
+  }
+  let header: ref Row = vec_get::<Row>(rows, 0);
+  let Some(url) = find(header, url_names) else {
+    return None;
   };
-  if len(ends) == 0 {
-    return move out;
-  }
-  let width: i64 = ends[0];
-  let url: i64 = find(cells, width, url_names);
-  let password: i64 = find(cells, width, password_names);
-  if url < 0 || password < 0 {
-    return move out;
-  }
-  let user: i64 = find(cells, width, user_names);
-  let otp: i64 = find(cells, width, otp_names);
-  out.found = true;
-  let mut i: i64 = 1;
-  while i < len(ends)
-    invariant 1 <= i && i <= len(ends) && out.found
-    invariant len(out.url) == i - 1 && len(out.username) == i - 1 && len(out.password) == i - 1
-    invariant len(out.otpauth) == i - 1 && len(out.has_otp) == i - 1
-    decreases len(ends) - i
+  let Some(password) = find(header, password_names) else {
+    return None;
+  };
+  let user: Option<usize> = find(header, user_names);
+  let otp: Option<usize> = find(header, otp_names);
+  let mut items: Vec<Login> = vec_new::<Login>();
+  let mut i: usize = 1;
+  while i < len(rows)
+    invariant 1 <= i && i <= len(rows) && len(items) == i - 1
+    decreases len(rows) - i
   {
-    let start: i64 = ends[i - 1];
-    let end: i64 = ends[i];
-    out.url = vec_push::<String>(move out.url, cell(cells, start, end, url, true));
-    if user >= 0 {
-      out.username = vec_push::<String>(move out.username, cell(cells, start, end, user, false));
-    } else {
-      out.username = vec_push::<String>(move out.username, string_new());
+    let row: ref Row = vec_get::<Row>(rows, i);
+    let mut name: String = string_new();
+    if let Some(col) = user {
+      name = cell(row, col, false);
     }
-    out.password = vec_push::<String>(move out.password, cell(cells, start, end, password, false));
-    let mut code: String = string_new();
-    if otp >= 0 {
-      code = cell(cells, start, end, otp, true);
+    let mut otpauth: Option<String> = None;
+    if let Some(col) = otp {
+      let code: String = cell(row, col, true);
+      if len(code) != 0 {
+        otpauth = Some(move code);
+      }
     }
-    out.has_otp = vec_push::<bool>(move out.has_otp, len(code) != 0);
-    out.otpauth = vec_push::<String>(move out.otpauth, move code);
+    items = vec_push::<Login>(move items, Login {
+      url: cell(row, url, true),
+      username: move name,
+      password: cell(row, password, false),
+      otpauth: move otpauth
+    });
     i = i + 1;
   }
-  return move out;
+  return Some(move items);
 }
-
