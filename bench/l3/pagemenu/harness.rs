@@ -1,11 +1,11 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-DS harness: `cases <file>` prints `<hand>\t<pruv>` per case line (encodings as judge.mjs); `perf <rounds>
-// <cell>` times both lanes (smoke): selection_range on 1,000-byte (M, 10,000 calls) / 100,000-byte (L, 1,000 calls)
-// selections of mixed Hangul / ASCII / emoji with a leading LF and trailing LF + U+3000; link_kept and web_url on
-// 1,000-byte (M) / 100,000-byte (L) links, 10,000 calls each. The compiled Pruv module and hand Rust are the SOL / HAND
-// path slots. The host part composes
-// `pageMenuFacts` from the entries (has_image = media 'image', has_image_url = has_image && web_url(src)) and slices
-// the selection range once.
+// LMAP-DS / LMAP-ZB harness: `cases <file>` prints `<hand>\t<pruv>` per case line (encodings as judge.mjs);
+// `perf <rounds> <cell>` times both lanes (smoke); `mem <cell> <lane>` runs one lane once and prints its allocations
+// and peak heap (run.py reads the max RSS of that process). Cells: selection_range on 1,000-byte (M, 10,000 calls) /
+// 100,000-byte (L, 1,000 calls) selections of mixed Hangul / ASCII / emoji with a leading LF and trailing LF + U+3000;
+// link_kept and web_url on 1,000-byte (M) / 100,000-byte (L) links, 10,000 calls each; page_menu_facts (M only) on a
+// 1,000-byte link, the same as the image address, and a 1,000-byte selection, 10,000 calls. The compiled Pruv module and
+// hand Rust are the SOL / HAND path slots. The packet encodings live only here.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -15,19 +15,18 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed); System.realloc(p, l, n)
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
     }
 }
 #[global_allocator]
 static A: Counting = Counting;
-
-/// An item code list is a Vec<i64>.
-trait Codes { fn codes(&self) -> &[i64]; }
-impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self } }
 
 fn unhex(h: &str) -> String {
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
@@ -35,14 +34,23 @@ fn unhex(h: &str) -> String {
 }
 fn hex(b: &[u8]) -> String { if b.is_empty() { "-".to_string() } else { b.iter().map(|x| format!("{x:02x}")).collect() } }
 fn text(w: &str) -> String { if w == "-" { String::new() } else { unhex(w) } }
-fn tf(v: i64) -> String { (if v == 1 { "T" } else if v == 0 { "F" } else { "?" }).to_string() }
-fn codes<C: Codes>(c: &C) -> String { c.codes().iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
+fn tf(v: bool) -> String { (if v { "T" } else { "F" }).to_string() }
 
-// the host slice of a packed selection range (`N` for -1)
-fn sel(t: &str, r: i64) -> String {
-    if r == -1 { return "N".to_string(); }
-    let (a, e) = ((r >> 32) as usize, (r & 0xffff_ffff) as usize);
-    hex(t[a..e].as_bytes())
+// the position of a variant in PREVIEW_PAGE_MENU_ITEMS, and the host slice of a selection span (`N` for none)
+macro_rules! rank {
+    ($m:ident, $x:expr) => {
+        match $x {
+            $m::MenuItem::LinkNewTab => 0, $m::MenuItem::LinkCopy => 1, $m::MenuItem::ImageSave => 2,
+            $m::MenuItem::ImageCopy => 3, $m::MenuItem::SelectionCopy => 4, $m::MenuItem::SelectionToChat => 5,
+            $m::MenuItem::Back => 6, $m::MenuItem::Forward => 7, $m::MenuItem::Reload => 8, $m::MenuItem::Find => 9,
+            $m::MenuItem::Inspect => 10,
+        }
+    };
+}
+macro_rules! sel {
+    ($t:expr, $r:expr) => {
+        match $r { None => "N".to_string(), Some(s) => hex($t[s.start as usize..s.end as usize].as_bytes()) }
+    };
 }
 
 macro_rules! lanes {
@@ -51,22 +59,30 @@ macro_rules! lanes {
         let i = |k: usize| -> i64 { w[k].parse().unwrap() };
         match w[0] {
             "C" => format!("{},{},{}", $m::menu_text_limit(), $m::human_basis_ms(), $m::link_limit()),
-            "H" => tf($m::human_basis_valid(i(1), i(2), i(3), i(4), i(5), i(6), i(7))),
+            "H" => {
+                let basis = if i(1) != 0 { Some($m::Basis { doc: i(2), human_gen: i(3), at: i(4) }) } else { None };
+                tf($m::human_basis_valid(basis, i(5), i(6), i(7)))
+            }
             "L" => {
                 let f = |k: usize| -> f64 { w[k].parse().unwrap() };
-                tf($m::same_layout(i(1), i(2), i(3), i(4), i(5), i(6), i(7), i(8), f(9), f(10)))
+                let a = $m::MenuLayout { x: i(1), y: i(2), width: i(3), height: i(4), factor: f(9) };
+                let b = $m::MenuLayout { x: i(5), y: i(6), width: i(7), height: i(8), factor: f(10) };
+                tf($m::same_layout(&a, &b))
             }
             "W" => tf($m::web_url(&text(w[1]))),
             "K" => tf($m::link_kept(&text(w[1]))),
-            "S" => { let t = text(w[1]); sel(&t, $m::selection_range(&t)) }
+            "S" => { let t = text(w[1]); sel!(t, $m::selection_range(&t)) }
+            "F" => {
+                let (link, src, media, sl) = (text(w[1]), text(w[2]), text(w[3]), text(w[4]));
+                let f = $m::page_menu_facts(&link, &src, &media, &sl);
+                format!("{},{},{},{},{}", tf(f.link), tf(f.link_web), tf(f.image), tf(f.has_image), sel!(sl, f.selection))
+            }
             "M" => {
                 let (link, src, sl) = (text(w[1]), text(w[2]), text(w[4]));
-                let has_link = $m::link_kept(&link);
-                let link_web = if has_link == 1 { $m::web_url(&link) } else { 0 };
-                let has_image: i64 = if w[3] == "I" { 1 } else { 0 };
-                let has_image_url = if has_image == 1 { $m::web_url(&src) } else { 0 };
-                let has_selection: i64 = if $m::selection_range(&sl) >= 0 { 1 } else { 0 };
-                codes(&$m::page_menu_items(has_link, link_web, has_image_url, has_image, has_selection, i(5), i(6), i(7)))
+                let media = if w[3] == "I" { "image" } else { "none" };
+                let f = $m::page_menu_facts(&link, &src, media, &sl);
+                let state = $m::NavState { can_back: w[5] == "1", can_forward: w[6] == "1", human_download: w[7] == "1" };
+                $m::page_menu_items(&f, state).iter().map(|x| rank!($m, x).to_string()).collect::<Vec<_>>().join(",")
             }
             _ => panic!("bad case {}", $line),
         }
@@ -106,20 +122,41 @@ fn link(n: usize, seed: u64) -> String {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, cell: &str) {
+type F = Box<dyn Fn() -> u64>;
+
+macro_rules! span_sum {
+    ($r:expr) => { match $r { None => 0u64, Some(s) => ((s.start as u64) << 32) + s.end as u64 } };
+}
+macro_rules! facts_sum {
+    ($f:expr) => {{
+        let f = $f;
+        f.link as u64 + 2 * f.link_web as u64 + 4 * f.image as u64 + 8 * f.has_image as u64 + span_sum!(f.selection)
+    }};
+}
+
+// hand / pruv pairs, hand first
+fn cell_lanes(cell: &str) -> Vec<(&'static str, F)> {
     let (bytes, sel_calls) = if cell == "M" { (1_000usize, 10_000usize) } else { (100_000usize, 1_000usize) };
     let calls = 10_000usize;
     let sels: &'static [String] = Box::leak(vec![selection(bytes, 0x9E3779B97F4A7C15), selection(bytes, 0x2545F4914F6CDD1D)].into_boxed_slice());
     let links: &'static [String] = Box::leak(vec![link(bytes, 0x9E3779B97F4A7C15), link(bytes, 0x2545F4914F6CDD1D)].into_boxed_slice());
-    type F = Box<dyn Fn() -> u64>;
-    let lanes: Vec<(&str, F)> = vec![
-        ("sel_hand", Box::new(move || (0..sel_calls).map(|r| hand::selection_range(black_box(&sels[r % 2])) as u64).fold(0, u64::wrapping_add))),
-        ("sel_pruv", Box::new(move || (0..sel_calls).map(|r| sol::selection_range(black_box(&sels[r % 2])) as u64).fold(0, u64::wrapping_add))),
+    let mut lanes: Vec<(&'static str, F)> = vec![
+        ("sel_hand", Box::new(move || (0..sel_calls).map(|r| span_sum!(hand::selection_range(black_box(&sels[r % 2])))).fold(0, u64::wrapping_add))),
+        ("sel_pruv", Box::new(move || (0..sel_calls).map(|r| span_sum!(sol::selection_range(black_box(&sels[r % 2])))).fold(0, u64::wrapping_add))),
         ("link_hand", Box::new(move || (0..calls).map(|r| hand::link_kept(black_box(&links[r % 2])) as u64).sum())),
         ("link_pruv", Box::new(move || (0..calls).map(|r| sol::link_kept(black_box(&links[r % 2])) as u64).sum())),
         ("web_hand", Box::new(move || (0..calls).map(|r| hand::web_url(black_box(&links[r % 2])) as u64).sum())),
         ("web_pruv", Box::new(move || (0..calls).map(|r| sol::web_url(black_box(&links[r % 2])) as u64).sum())),
     ];
+    if cell == "M" {
+        lanes.push(("facts_hand", Box::new(move || (0..calls).map(|r| { let (l, s) = (&links[r % 2], &sels[r % 2]); facts_sum!(hand::page_menu_facts(black_box(l), black_box(l), black_box("image"), black_box(s))) }).fold(0, u64::wrapping_add))));
+        lanes.push(("facts_pruv", Box::new(move || (0..calls).map(|r| { let (l, s) = (&links[r % 2], &sels[r % 2]); facts_sum!(sol::page_menu_facts(black_box(l), black_box(l), black_box("image"), black_box(s))) }).fold(0, u64::wrapping_add))));
+    }
+    lanes
+}
+
+fn perf(rounds: usize, cell: &str) {
+    let lanes = cell_lanes(cell);
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
     for pair in lanes.chunks(2) {
         let mut times = [Vec::new(), Vec::new()];
@@ -143,6 +180,16 @@ fn perf(rounds: usize, cell: &str) {
     }
 }
 
+fn mem(cell: &str, lane: &str) {
+    let lanes = cell_lanes(cell);
+    let run = &lanes.iter().find(|x| x.0 == lane).expect("lane").1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args[1].as_str() {
@@ -151,6 +198,7 @@ fn main() {
             for line in text.lines() { println!("{}\t{}", lanes!(hand, line), lanes!(sol, line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <M|L>"),
+        "mem" => mem(&args[2], &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <M|L> | mem <M|L> <lane>"),
     }
 }

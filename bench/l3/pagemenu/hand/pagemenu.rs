@@ -1,10 +1,68 @@
-// LMAP-DS hand Rust: Lair 74dc1179 src/desktop/browser/page-menu.ts `MENU_TEXT_LIMIT` (l12), `HUMAN_BASIS_MS` (l14),
+// LMAP-DS / LMAP-ZB hand Rust: Lair dc75b4738 src/desktop/browser/page-menu.ts `MENU_TEXT_LIMIT` (l12), `HUMAN_BASIS_MS` (l14),
 // `LINK_LIMIT` (l16), `humanBasisValid` (l24), `sameMenuLayout` (l30), `webUrl` (l49), `pageMenuFacts` (l56) and
-// `pageMenuItems` (l67). Bytes of a UTF-8 `&str`, no `encode_utf16`, no regex, no `str::trim` (it differs from JS
+// `pageMenuItems` (l67), plus src/shared/preview-tab.ts `PREVIEW_PAGE_MENU_ITEMS` (l255) as `MenuItem`. Bytes of a UTF-8 `&str`, no `encode_utf16`, no regex, no `str::trim` (it differs from JS
 // `trim()`: U+0085 yes, U+FEFF no). Each fn has its twin in ../root.pruv in the same order.
 
+// The record a human right click leaves (`kind` is not read).
+#[derive(Clone, Copy)]
+pub struct Basis {
+    pub doc: i64,
+    pub human_gen: i64,
+    pub at: i64,
+}
+
+// View placement (window DIP) and the real zoom factor.
+#[derive(Clone, Copy)]
+pub struct MenuLayout {
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+    pub factor: f64,
+}
+
+// A byte range of a text.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+// pageMenuFacts' result: `link` / `image` say the text is kept, `selection` is the range the host slices.
+#[derive(Clone, Copy)]
+pub struct Facts {
+    pub link: bool,
+    pub link_web: bool,
+    pub image: bool,
+    pub has_image: bool,
+    pub selection: Option<Span>,
+}
+
+#[derive(Clone, Copy)]
+pub struct NavState {
+    pub can_back: bool,
+    pub can_forward: bool,
+    pub human_download: bool,
+}
+
+// PREVIEW_PAGE_MENU_ITEMS, in its order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuItem {
+    LinkNewTab,
+    LinkCopy,
+    ImageSave,
+    ImageCopy,
+    SelectionCopy,
+    SelectionToChat,
+    Back,
+    Forward,
+    Reload,
+    Find,
+    Inspect,
+}
+
 // Selection text kept in the record (UTF-16 units).
-pub fn menu_text_limit() -> i64 {
+pub fn menu_text_limit() -> usize {
     10_000
 }
 
@@ -14,24 +72,21 @@ pub fn human_basis_ms() -> i64 {
 }
 
 // Link address kept in the record (UTF-16 units).
-pub fn link_limit() -> i64 {
+pub fn link_limit() -> usize {
     4096
 }
 
-// humanBasisValid(basis, doc, humanGen, now): `basis !== null` is `present`, the record fields are flat params.
-pub fn human_basis_valid(present: i64, basis_doc: i64, basis_gen: i64, basis_at: i64, doc: i64, human_gen: i64, now: i64) -> i64 {
-    if present != 0 && basis_doc == doc && basis_gen == human_gen && now - basis_at <= human_basis_ms() {
-        return 1;
+// humanBasisValid(basis, doc, humanGen, now): `basis !== null` is `Some`.
+pub fn human_basis_valid(basis: Option<Basis>, doc: i64, human_gen: i64, now: i64) -> bool {
+    match basis {
+        None => false,
+        Some(b) => b.doc == doc && b.human_gen == human_gen && now - b.at <= human_basis_ms(),
     }
-    0
 }
 
 // sameMenuLayout(a, b): the four integer fields equal and `Math.abs(a.factor - b.factor) <= 0.001` (NaN is false).
-pub fn same_layout(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i64, factor_a: f64, factor_b: f64) -> i64 {
-    if ax == bx && ay == by && aw == bw && ah == bh && (factor_a - factor_b).abs() <= 0.001 {
-        return 1;
-    }
-    0
+pub fn same_layout(a: &MenuLayout, b: &MenuLayout) -> bool {
+    a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && (a.factor - b.factor).abs() <= 0.001
 }
 
 // ASCII lower case of a byte (a regex `/i` without `u` folds no non-ASCII char onto an ASCII one).
@@ -43,25 +98,22 @@ fn lower(c: u8) -> u8 {
 }
 
 // webUrl(value): `/^https?:\/\//i` as a byte prefix check.
-pub fn web_url(value: &str) -> i64 {
+pub fn web_url(value: &str) -> bool {
     let b = value.as_bytes();
     let n = b.len();
     if n < 7 || lower(b[0]) != 104 || lower(b[1]) != 116 || lower(b[2]) != 116 || lower(b[3]) != 112 {
-        return 0;
+        return false;
     }
     let mut i = 4;
     if lower(b[4]) == 115 {
         i = 5;
     }
-    if i + 3 <= n && b[i] == 58 && b[i + 1] == 47 && b[i + 2] == 47 {
-        return 1;
-    }
-    0
+    i + 3 <= n && b[i] == 58 && b[i + 1] == 47 && b[i + 2] == 47
 }
 
 // Units a byte adds (copied unchanged from bench/l3/chunks `width`): 0 for a continuation byte (128..=191), 2 for a
 // 4-byte lead (a surrogate pair), else 1.
-fn width(c: u8) -> i64 {
+fn width(c: u8) -> usize {
     if c >= 128 && c < 192 {
         return 0;
     }
@@ -73,25 +125,25 @@ fn width(c: u8) -> i64 {
 
 // pageMenuFacts' link: `linkURL && linkURL.length <= LINK_LIMIT`. A text of at most LINK_LIMIT bytes has at most as
 // many units; else the units are counted, stopping once past the limit.
-pub fn link_kept(link: &str) -> i64 {
+pub fn link_kept(link: &str) -> bool {
     let b = link.as_bytes();
     let n = b.len();
     if n == 0 {
-        return 0;
+        return false;
     }
-    if n as i64 <= link_limit() {
-        return 1;
+    if n <= link_limit() {
+        return true;
     }
-    let mut units: i64 = 0;
+    let mut units: usize = 0;
     let mut i = 0;
     while i < n {
         units += width(b[i]);
         if units > link_limit() {
-            return 0;
+            return false;
         }
         i += 1;
     }
-    1
+    true
 }
 
 // JS `\s` / `trim()` at byte `i` (copied unchanged from bench/l3/tailtext `space_at`): the byte length of the char
@@ -151,10 +203,10 @@ fn space_before(s: &[u8], a: usize, e: usize) -> usize {
     0
 }
 
-// pageMenuFacts' selection: `trimmed = selectionText.trim()`, `trimmed.slice(0, MENU_TEXT_LIMIT)` as a byte range
-// `start * 2^32 + end` of `text` (-1 when the trimmed text is empty); the host slices once. The cut stops before the
-// first char that would pass the limit (a 4-byte char that would split stops before it: KD-1).
-pub fn selection_range(text: &str) -> i64 {
+// pageMenuFacts' selection: `trimmed = selectionText.trim()`, `trimmed.slice(0, MENU_TEXT_LIMIT)` as a byte range of
+// `text` (None when the trimmed text is empty); the host slices once. The cut stops before the first char that would
+// pass the limit (a 4-byte char that would split stops before it: KD-1).
+pub fn selection_range(text: &str) -> Option<Span> {
     let b = text.as_bytes();
     let n = b.len();
     let mut a = 0;
@@ -174,9 +226,9 @@ pub fn selection_range(text: &str) -> i64 {
         e -= w;
     }
     if a == e {
-        return -1;
+        return None;
     }
-    let mut units: i64 = 0;
+    let mut units: usize = 0;
     let mut i = a;
     while i < e {
         let u = width(b[i]);
@@ -186,40 +238,67 @@ pub fn selection_range(text: &str) -> i64 {
         units += u;
         i += 1;
     }
-    a as i64 * 4294967296 + i as i64
+    Some(Span { start: a, end: i })
 }
 
-// pageMenuItems(facts, state): the `PreviewPageMenuItem` codes (src/shared/preview-tab.ts PREVIEW_PAGE_MENU_ITEMS
-// order: link-new-tab 0, link-copy 1, image-save 2, image-copy 3, selection-copy 4, selection-to-chat 5, back 6,
-// forward 7, reload 8, find 9, inspect 10) of the items present, in order. Facts are flags: `has_link` = link_kept,
-// `link_web` = web_url(link), `has_image_url` = facts.image, `has_image` = facts.hasImage, `has_selection` =
-// selection_range >= 0.
-pub fn page_menu_items(has_link: i64, link_web: i64, has_image_url: i64, has_image: i64, has_selection: i64, can_back: i64, can_forward: i64, human_download: i64) -> Vec<i64> {
-    let mut items: Vec<i64> = Vec::new();
-    if has_link != 0 {
-        if link_web != 0 {
-            items.push(0);
+// pageMenuFacts(params): the link is kept up to LINK_LIMIT units, the image address only for an image that is a web
+// address.
+pub fn page_menu_facts(link_url: &str, src_url: &str, media_type: &str, selection_text: &str) -> Facts {
+    let link = link_kept(link_url);
+    let has_image = media_type == "image";
+    Facts {
+        link,
+        link_web: link && web_url(link_url),
+        image: has_image && web_url(src_url),
+        has_image,
+        selection: selection_range(selection_text),
+    }
+}
+
+// The position of an item in PREVIEW_PAGE_MENU_ITEMS.
+pub fn menu_rank(item: MenuItem) -> usize {
+    match item {
+        MenuItem::LinkNewTab => 0,
+        MenuItem::LinkCopy => 1,
+        MenuItem::ImageSave => 2,
+        MenuItem::ImageCopy => 3,
+        MenuItem::SelectionCopy => 4,
+        MenuItem::SelectionToChat => 5,
+        MenuItem::Back => 6,
+        MenuItem::Forward => 7,
+        MenuItem::Reload => 8,
+        MenuItem::Find => 9,
+        MenuItem::Inspect => 10,
+    }
+}
+
+// pageMenuItems(facts, state): the items present, in order.
+pub fn page_menu_items(facts: &Facts, state: NavState) -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = Vec::new();
+    if facts.link {
+        if facts.link_web {
+            items.push(MenuItem::LinkNewTab);
         }
-        items.push(1);
+        items.push(MenuItem::LinkCopy);
     }
-    if has_image_url != 0 && human_download != 0 {
-        items.push(2);
+    if facts.image && state.human_download {
+        items.push(MenuItem::ImageSave);
     }
-    if has_image != 0 {
-        items.push(3);
+    if facts.has_image {
+        items.push(MenuItem::ImageCopy);
     }
-    if has_selection != 0 {
-        items.push(4);
-        items.push(5);
+    if facts.selection.is_some() {
+        items.push(MenuItem::SelectionCopy);
+        items.push(MenuItem::SelectionToChat);
     }
-    if can_back != 0 {
-        items.push(6);
+    if state.can_back {
+        items.push(MenuItem::Back);
     }
-    if can_forward != 0 {
-        items.push(7);
+    if state.can_forward {
+        items.push(MenuItem::Forward);
     }
-    items.push(8);
-    items.push(9);
-    items.push(10);
+    items.push(MenuItem::Reload);
+    items.push(MenuItem::Find);
+    items.push(MenuItem::Inspect);
     items
 }

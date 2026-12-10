@@ -1,11 +1,28 @@
-// LMAP-DS: Lair 74dc1179 src/desktop/browser/page-menu.ts `MENU_TEXT_LIMIT` (l12), `HUMAN_BASIS_MS` (l14),
+// LMAP-DS / LMAP-ZB: Lair dc75b4738 src/desktop/browser/page-menu.ts `MENU_TEXT_LIMIT` (l12), `HUMAN_BASIS_MS` (l14),
 // `LINK_LIMIT` (l16), `humanBasisValid` (l24), `sameMenuLayout` (l30), `webUrl` (l49), `pageMenuFacts` (l56) and
-// `pageMenuItems` (l67), ported from hand/pagemenu.rs with the same fns in the same order. Texts stay UTF-8 `str`;
+// `pageMenuItems` (l67), plus src/shared/preview-tab.ts `PREVIEW_PAGE_MENU_ITEMS` (l255) as `MenuItem`; ported from hand/pagemenu.rs with the same fns in the same order. Texts stay UTF-8 `str`;
 // UTF-16 units are counted from the lead bytes (LMAP-T bench/l3/chunks README "Unit choice"); JS `trim()` is the exact
 // table fn `space_at` (copied from bench/l3/tailtext) plus its tail twin `space_before`.
 
+// The record a human right click leaves (`kind` is not read).
+pub struct Basis { doc: i64, human_gen: i64, at: i64 }
+
+// View placement (window DIP) and the real zoom factor.
+pub struct MenuLayout { x: i64, y: i64, width: i64, height: i64, factor: f64 }
+
+// A byte range of a text.
+pub struct Span { start: usize, end: usize }
+
+// pageMenuFacts' result: `link` / `image` say the text is kept, `selection` is the range the host slices.
+pub struct Facts { link: bool, link_web: bool, image: bool, has_image: bool, selection: Option<Span> }
+
+pub struct NavState { can_back: bool, can_forward: bool, human_download: bool }
+
+// PREVIEW_PAGE_MENU_ITEMS, in its order.
+pub enum MenuItem { LinkNewTab, LinkCopy, ImageSave, ImageCopy, SelectionCopy, SelectionToChat, Back, Forward, Reload, Find, Inspect }
+
 // Selection text kept in the record (UTF-16 units).
-pub fn menu_text_limit() -> i64
+pub fn menu_text_limit() -> usize
   ensures result == 10000
 {
   return 10000;
@@ -19,40 +36,35 @@ pub fn human_basis_ms() -> i64
 }
 
 // Link address kept in the record (UTF-16 units).
-pub fn link_limit() -> i64
+pub fn link_limit() -> usize
   ensures result == 4096
 {
   return 4096;
 }
 
-// humanBasisValid(basis, doc, humanGen, now): `basis !== null` is `present`, the record fields are flat params.
-// Times are JS ms numbers (safe integers).
-pub fn human_basis_valid(present: i64, basis_doc: i64, basis_gen: i64, basis_at: i64, doc: i64, human_gen: i64, now: i64) -> i64
-  requires -9007199254740991 <= basis_at && basis_at <= 9007199254740991
+// humanBasisValid(basis, doc, humanGen, now): `basis !== null` is `Some`. Times are JS ms numbers (safe integers).
+pub fn human_basis_valid(basis: Option<Basis>, doc: i64, human_gen: i64, now: i64) -> bool
+  requires is_some(basis) ==> (-9007199254740991 <= some_val(basis).at && some_val(basis).at <= 9007199254740991)
   requires -9007199254740991 <= now && now <= 9007199254740991
-  ensures result == 0 || result == 1
-  ensures (result == 1) == (present != 0 && basis_doc == doc && basis_gen == human_gen && now - basis_at <= 1000)
+  ensures !is_some(basis) ==> !result
+  ensures is_some(basis) ==> result == (some_val(basis).doc == doc && some_val(basis).human_gen == human_gen && now - some_val(basis).at <= 1000)
 {
-  if present != 0 && basis_doc == doc && basis_gen == human_gen && now - basis_at <= human_basis_ms() {
-    return 1;
+  match basis {
+    None => { return false; }
+    Some(b) => { return b.doc == doc && b.human_gen == human_gen && now - b.at <= human_basis_ms(); }
   }
-  return 0;
 }
 
 // sameMenuLayout(a, b): the four integer fields equal and `Math.abs(a.factor - b.factor) <= 0.001` (NaN is false).
-pub fn same_layout(ax: i64, ay: i64, aw: i64, ah: i64, bx: i64, by: i64, bw: i64, bh: i64, factor_a: f64, factor_b: f64) -> i64
-  ensures result == 0 || result == 1
-  ensures !(ax == bx && ay == by && aw == bw && ah == bh) ==> result == 0
-  ensures (ax == bx && ay == by && aw == bw && ah == bh && factor_a == factor_b && f64_is_finite(factor_a)) ==> result == 1
+pub fn same_layout(a: ref MenuLayout, b: ref MenuLayout) -> bool
+  ensures !(a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height) ==> !result
+  ensures (a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.factor == b.factor && f64_is_finite(a.factor)) ==> result
 {
-  if ax == bx && ay == by && aw == bw && ah == bh && f64_abs(factor_a - factor_b) <= 0.001 {
-    return 1;
-  }
-  return 0;
+  return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && f64_abs(a.factor - b.factor) <= 0.001;
 }
 
 // ASCII lower case of a byte (a regex `/i` without `u` folds no non-ASCII char onto an ASCII one).
-fn lower(c: i64) -> i64
+fn lower(c: u8) -> u8
   ensures (c >= 65 && c <= 90) ==> result == c + 32
   ensures !(c >= 65 && c <= 90) ==> result == c
 {
@@ -63,27 +75,23 @@ fn lower(c: i64) -> i64
 }
 
 // webUrl(value): `/^https?:\/\//i` as a byte prefix check.
-pub fn web_url(value: str) -> i64
-  ensures result == 0 || result == 1
-  ensures (result == 1) == (len(value) >= 7 && (value[0] == 104 || value[0] == 72) && (value[1] == 116 || value[1] == 84) && (value[2] == 116 || value[2] == 84) && (value[3] == 112 || value[3] == 80) && ((value[4] == 58 && value[5] == 47 && value[6] == 47) || ((value[4] == 115 || value[4] == 83) && len(value) >= 8 && value[5] == 58 && value[6] == 47 && value[7] == 47)))
+pub fn web_url(value: str) -> bool
+  ensures result == (len(value) >= 7 && (value[0] == 104 || value[0] == 72) && (value[1] == 116 || value[1] == 84) && (value[2] == 116 || value[2] == 84) && (value[3] == 112 || value[3] == 80) && ((value[4] == 58 && value[5] == 47 && value[6] == 47) || ((value[4] == 115 || value[4] == 83) && len(value) >= 8 && value[5] == 58 && value[6] == 47 && value[7] == 47)))
 {
-  let n: i64 = len(value);
-  if n < 7 || lower(value[0]) != 104 || lower(value[1]) != 116 || lower(value[2]) != 116 || lower(value[3]) != 112 {
-    return 0;
+  let n: usize = len(value);
+  if n < 7 || lower(u8(value[0])) != 104 || lower(u8(value[1])) != 116 || lower(u8(value[2])) != 116 || lower(u8(value[3])) != 112 {
+    return false;
   }
-  let mut i: i64 = 4;
-  if lower(value[4]) == 115 {
+  let mut i: usize = 4;
+  if lower(u8(value[4])) == 115 {
     i = 5;
   }
-  if i + 3 <= n && value[i] == 58 && value[i + 1] == 47 && value[i + 2] == 47 {
-    return 1;
-  }
-  return 0;
+  return i + 3 <= n && value[i] == 58 && value[i + 1] == 47 && value[i + 2] == 47;
 }
 
 // Units a byte adds (copied unchanged from bench/l3/chunks `width`): 0 for a continuation byte (128..=191), 2 for a
 // 4-byte lead (a surrogate pair), else 1.
-fn width(c: i64) -> i64
+fn width(c: u8) -> usize
   ensures (c >= 128 && c < 192) ==> result == 0
   ensures c >= 240 ==> result == 2
   ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
@@ -99,47 +107,46 @@ fn width(c: i64) -> i64
 
 // pageMenuFacts' link: `linkURL && linkURL.length <= LINK_LIMIT`. A text of at most LINK_LIMIT bytes has at most as
 // many units; else the units are counted, stopping once past the limit.
-pub fn link_kept(link: str) -> i64
-  ensures result == 0 || result == 1
-  ensures len(link) == 0 ==> result == 0
-  ensures (1 <= len(link) && len(link) <= 4096) ==> result == 1
-  ensures (forall k in 0..len(link): link[k] < 128) ==> (result == 1) == (1 <= len(link) && len(link) <= 4096)
+pub fn link_kept(link: str) -> bool
+  ensures len(link) == 0 ==> !result
+  ensures (1 <= len(link) && len(link) <= 4096) ==> result
+  ensures (forall k in 0..len(link): link[k] < 128) ==> result == (1 <= len(link) && len(link) <= 4096)
 {
-  let n: i64 = len(link);
+  let n: usize = len(link);
   if n == 0 {
-    return 0;
+    return false;
   }
   if n <= link_limit() {
-    return 1;
+    return true;
   }
-  let mut units: i64 = 0;
-  let mut i: i64 = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= i && i <= n && 0 <= units && units <= 4096
-    invariant (forall k in 0..n: link[k] < 128) ==> units == i
+    invariant i <= n && units <= 4096
+    invariant (forall k in 0..len(link): link[k] < 128) ==> units == i
     decreases n - i
   {
     units = units + width(link[i]);
     if units > link_limit() {
-      return 0;
+      return false;
     }
     i = i + 1;
   }
-  return 1;
+  return true;
 }
 
 // JS `\s` / `trim()` at byte `i` (copied unchanged from bench/l3/tailtext `space_at`): the byte length of the char
 // there if it is one of TAB, LF, VT, FF, CR, SP, U+00A0, U+1680, U+2000..=U+200A, U+2028, U+2029, U+202F, U+205F,
 // U+3000, U+FEFF, else 0.
-fn space_at(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
-  ensures 0 <= result && result <= 3 && i + result <= len(s)
+fn space_at(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && i + result <= len(s)
   ensures (result == 1) == (s[i] == 32 || (s[i] >= 9 && s[i] <= 13))
   ensures (result == 2) == (s[i] == 194 && i + 1 < len(s) && s[i + 1] == 160)
   ensures (result == 3) == (i + 2 < len(s) && ((s[i] == 226 && s[i + 1] == 128 && ((s[i + 2] >= 128 && s[i + 2] <= 138) || s[i + 2] == 168 || s[i + 2] == 169 || s[i + 2] == 175)) || (s[i] == 226 && s[i + 1] == 129 && s[i + 2] == 159) || (s[i] == 225 && s[i + 1] == 154 && s[i + 2] == 128) || (s[i] == 227 && s[i + 1] == 128 && s[i + 2] == 128) || (s[i] == 239 && s[i + 1] == 187 && s[i + 2] == 191)))
 {
-  let n: i64 = len(s);
-  let c: i64 = s[i];
+  let n: usize = len(s);
+  let c: u8 = s[i];
   if c < 128 {
     if c == 32 || (c >= 9 && c <= 13) {
       return 1;
@@ -155,8 +162,8 @@ fn space_at(s: str, i: i64) -> i64
   if i + 2 >= n {
     return 0;
   }
-  let d: i64 = s[i + 1];
-  let e: i64 = s[i + 2];
+  let d: u8 = s[i + 1];
+  let e: u8 = s[i + 2];
   if c == 226 {
     if d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) {
       return 3;
@@ -174,13 +181,13 @@ fn space_at(s: str, i: i64) -> i64
 
 // The byte length of the `trim()` space that ends at byte `e` and starts at or after `a` (0 for none): a 1-byte one
 // at `e-1`, U+00A0 at `e-2`, a 3-byte one at `e-3`.
-fn space_before(s: str, a: i64, e: i64) -> i64
-  requires 0 <= a && a < e && e <= len(s)
-  ensures 0 <= result && result <= 3 && result <= e - a
+fn space_before(s: str, a: usize, e: usize) -> usize
+  requires a < e && e <= len(s)
+  ensures result <= 3 && result <= e - a
   ensures (s[e - 1] > 32 && s[e - 1] < 127) ==> result == 0
   ensures (s[e - 1] == 32 || (s[e - 1] >= 9 && s[e - 1] <= 13)) ==> result == 1
 {
-  let c: i64 = s[e - 1];
+  let c: u8 = s[e - 1];
   if c < 128 {
     if c == 32 || (c >= 9 && c <= 13) {
       return 1;
@@ -196,100 +203,134 @@ fn space_before(s: str, a: i64, e: i64) -> i64
   return 0;
 }
 
-// pageMenuFacts' selection: `trimmed = selectionText.trim()`, `trimmed.slice(0, MENU_TEXT_LIMIT)` as a byte range
-// `start * 2^32 + end` of `text` (-1 when the trimmed text is empty); the host slices once. The cut stops before the
-// first char that would pass the limit (a 4-byte char that would split stops before it: KD-1).
-pub fn selection_range(text: str) -> i64
-  requires len(text) < 2147483648
-  ensures result >= -1
-  ensures len(text) == 0 ==> result == -1
-  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) == 0 || (len(text) <= 10000 && result == len(text)) || (len(text) > 10000 && result == 10000))
+// pageMenuFacts' selection: `trimmed = selectionText.trim()`, `trimmed.slice(0, MENU_TEXT_LIMIT)` as a byte range of
+// `text` (None when the trimmed text is empty); the host slices once. The cut stops before the first char that would
+// pass the limit (a 4-byte char that would split stops before it: KD-1).
+pub fn selection_range(text: str) -> Option<Span>
+  ensures is_some(result) ==> (some_val(result).start <= some_val(result).end && some_val(result).end <= len(text))
+  ensures len(text) == 0 ==> !is_some(result)
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) && len(text) > 0 ==> (is_some(result) && some_val(result).start == 0)
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) && 0 < len(text) && len(text) <= 10000 ==> some_val(result).end == len(text)
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) && len(text) > 10000 ==> some_val(result).end == 10000
 {
-  let n: i64 = len(text);
-  let mut a: i64 = 0;
+  let n: usize = len(text);
+  let mut a: usize = 0;
   while a < n
-    invariant 0 <= a && a <= n
-    invariant (forall k in 0..n: text[k] > 32 && text[k] < 127) ==> a == 0
+    invariant a <= n
+    invariant (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> a == 0
     decreases n - a
   {
-    let w: i64 = space_at(text, a);
+    let w: usize = space_at(text, a);
     if w == 0 {
       break;
     }
     a = a + w;
   }
-  let mut e: i64 = n;
+  let mut e: usize = n;
   while e > a
     invariant a <= e && e <= n
-    invariant (forall k in 0..n: text[k] > 32 && text[k] < 127) ==> e == n
+    invariant (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> e == n
     decreases e
   {
-    let w: i64 = space_before(text, a, e);
+    let w: usize = space_before(text, a, e);
     if w == 0 {
       break;
     }
     e = e - w;
   }
   if a == e {
-    return -1;
+    return None;
   }
-  let mut units: i64 = 0;
-  let mut i: i64 = a;
+  let mut units: usize = 0;
+  let mut i: usize = a;
   while i < e
-    invariant a <= i && i <= e && 0 <= units && units <= 10000
-    invariant (forall k in 0..n: text[k] > 32 && text[k] < 127) ==> (units == i - a && a == 0 && e == n)
+    invariant a <= i && i <= e && units <= 10000
+    invariant (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (units == i - a && a == 0 && e == n)
     decreases e - i
   {
-    let u: i64 = width(text[i]);
+    let u: usize = width(text[i]);
     if units + u > menu_text_limit() {
       break;
     }
     units = units + u;
     i = i + 1;
   }
-  return a * 4294967296 + i;
+  return Some(Span { start: a, end: i });
 }
 
-// pageMenuItems(facts, state): the `PreviewPageMenuItem` codes (src/shared/preview-tab.ts PREVIEW_PAGE_MENU_ITEMS
-// order: link-new-tab 0, link-copy 1, image-save 2, image-copy 3, selection-copy 4, selection-to-chat 5, back 6,
-// forward 7, reload 8, find 9, inspect 10) of the items present, in order. Facts are flags: `has_link` = link_kept,
-// `link_web` = web_url(link), `has_image_url` = facts.image, `has_image` = facts.hasImage, `has_selection` =
-// selection_range >= 0. The flags are the TS booleans (0 / 1).
-pub fn page_menu_items(has_link: i64, link_web: i64, has_image_url: i64, has_image: i64, has_selection: i64, can_back: i64, can_forward: i64, human_download: i64) -> Vec<i64> ! alloc
-  requires (has_link == 0 || has_link == 1) && (link_web == 0 || link_web == 1) && (has_image_url == 0 || has_image_url == 1)
-  requires (has_image == 0 || has_image == 1) && (has_selection == 0 || has_selection == 1) && (can_back == 0 || can_back == 1)
-  requires (can_forward == 0 || can_forward == 1) && (human_download == 0 || human_download == 1)
-  ensures len(result) == has_link * (1 + link_web) + has_image_url * human_download + has_image + 2 * has_selection + can_back + can_forward + 3
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] <= 10
-  ensures forall q in 1..len(result): result[q - 1] < result[q]
-  ensures result[len(result) - 3] == 8 && result[len(result) - 2] == 9 && result[len(result) - 1] == 10
-  ensures has_link == 1 ==> result[0] == 1 - link_web
+// pageMenuFacts(params): the link is kept up to LINK_LIMIT units, the image address only for an image that is a web
+// address.
+pub fn page_menu_facts(link_url: str, src_url: str, media_type: str, selection_text: str) -> Facts
+  ensures len(link_url) == 0 ==> !result.link
+  ensures (1 <= len(link_url) && len(link_url) <= 4096) ==> result.link
+  ensures result.link_web ==> result.link
+  ensures result.image ==> result.has_image
+  ensures len(selection_text) == 0 ==> !is_some(result.selection)
 {
-  let mut items: Vec<i64> = vec_new::<i64>();
-  if has_link != 0 {
-    if link_web != 0 {
-      items = vec_push::<i64>(move items, 0);
+  let link: bool = link_kept(link_url);
+  let has_image: bool = string_eq(media_type, "image");
+  return Facts { link: link, link_web: link && web_url(link_url), image: has_image && web_url(src_url), has_image: has_image, selection: selection_range(selection_text) };
+}
+
+// The position of an item in PREVIEW_PAGE_MENU_ITEMS.
+pub fn menu_rank(item: MenuItem) -> usize
+  ensures result <= 10
+  ensures (item == MenuItem::LinkNewTab) == (result == 0)
+  ensures (item == MenuItem::LinkCopy) == (result == 1)
+  ensures (item == MenuItem::Reload) == (result == 8)
+  ensures (item == MenuItem::Find) == (result == 9)
+  ensures (item == MenuItem::Inspect) == (result == 10)
+{
+  match item {
+    MenuItem::LinkNewTab => { return 0; }
+    MenuItem::LinkCopy => { return 1; }
+    MenuItem::ImageSave => { return 2; }
+    MenuItem::ImageCopy => { return 3; }
+    MenuItem::SelectionCopy => { return 4; }
+    MenuItem::SelectionToChat => { return 5; }
+    MenuItem::Back => { return 6; }
+    MenuItem::Forward => { return 7; }
+    MenuItem::Reload => { return 8; }
+    MenuItem::Find => { return 9; }
+    MenuItem::Inspect => { return 10; }
+  }
+}
+
+// pageMenuItems(facts, state): the items present, in order.
+pub fn page_menu_items(facts: ref Facts, state: NavState) -> Vec<MenuItem> ! alloc
+  ensures len(result) >= 3
+  ensures result[len(result) - 3] == MenuItem::Reload && result[len(result) - 2] == MenuItem::Find && result[len(result) - 1] == MenuItem::Inspect
+  ensures facts.link && facts.link_web ==> result[0] == MenuItem::LinkNewTab
+  ensures facts.link && !facts.link_web ==> result[0] == MenuItem::LinkCopy
+{
+  let mut items: Vec<MenuItem> = vec_new::<MenuItem>();
+  if facts.link {
+    if facts.link_web {
+      items = vec_push::<MenuItem>(move items, MenuItem::LinkNewTab);
     }
-    items = vec_push::<i64>(move items, 1);
+    items = vec_push::<MenuItem>(move items, MenuItem::LinkCopy);
   }
-  if has_image_url != 0 && human_download != 0 {
-    items = vec_push::<i64>(move items, 2);
+  if facts.image && state.human_download {
+    items = vec_push::<MenuItem>(move items, MenuItem::ImageSave);
   }
-  if has_image != 0 {
-    items = vec_push::<i64>(move items, 3);
+  if facts.has_image {
+    items = vec_push::<MenuItem>(move items, MenuItem::ImageCopy);
   }
-  if has_selection != 0 {
-    items = vec_push::<i64>(move items, 4);
-    items = vec_push::<i64>(move items, 5);
+  match facts.selection {
+    Some(_s) => {
+      items = vec_push::<MenuItem>(move items, MenuItem::SelectionCopy);
+      items = vec_push::<MenuItem>(move items, MenuItem::SelectionToChat);
+    }
+    None => {}
   }
-  if can_back != 0 {
-    items = vec_push::<i64>(move items, 6);
+  if state.can_back {
+    items = vec_push::<MenuItem>(move items, MenuItem::Back);
   }
-  if can_forward != 0 {
-    items = vec_push::<i64>(move items, 7);
+  if state.can_forward {
+    items = vec_push::<MenuItem>(move items, MenuItem::Forward);
   }
-  items = vec_push::<i64>(move items, 8);
-  items = vec_push::<i64>(move items, 9);
-  items = vec_push::<i64>(move items, 10);
+  items = vec_push::<MenuItem>(move items, MenuItem::Reload);
+  items = vec_push::<MenuItem>(move items, MenuItem::Find);
+  items = vec_push::<MenuItem>(move items, MenuItem::Inspect);
   return move items;
 }

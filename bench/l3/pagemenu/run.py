@@ -1,18 +1,19 @@
-"""LMAP-DS runner: generated cases (boundaries + random) judged by Node on the Lair source at 74dc1179
+"""LMAP-DS / LMAP-ZB runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738
 (src/desktop/browser/page-menu.ts l12/l14/l16 constants, l24-25 humanBasisValid, l30-31 sameMenuLayout, l49 webUrl,
-l56-64 pageMenuFacts, l67-80 pageMenuItems; src/shared/preview-tab.ts l232 PREVIEW_PAGE_MENU_ITEMS), hand Rust and Pruv
+l56-64 pageMenuFacts, l67-80 pageMenuItems; src/shared/preview-tab.ts l255 PREVIEW_PAGE_MENU_ITEMS), hand Rust and Pruv
 compared on rs/rust and rs/llvm (the spec column: KD-1); mutants of root.pruv; a structure check; perf smoke cells
-against hand (selection_range M 1,000 / L 100,000-byte selections; link_kept / web_url M / L links).
+against hand (selection_range M 1,000 / L 100,000-byte selections; link_kept / web_url M / L links; page_menu_facts M)
+with allocations, peak heap and max RSS. LAIR_REPO names the Lair checkout (default ~/Projects/lair).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '74dc1179'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -31,21 +32,20 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/pagemenu.rs'
 
-# The judged lines at LAIR_COMMIT per file: (line count, [(first line, last line, sha256 prefix of the lines joined by
-# '\n' plus a final '\n', the first line's start)]). Each range is asserted by number, text and hash.
+# The judged lines at LAIR_COMMIT per file: (line count, [(first line, last line, sha256 of the lines joined by '\n')]).
 SOURCES = {
-    'src/shared/preview-tab.ts': (335, [
-        (232, 232, 'b711f45a262030b5', 'export const PREVIEW_PAGE_MENU_ITEMS = ['),
+    'src/shared/preview-tab.ts': (358, [
+        (255, 255, 'febc7af8dea060868eae4eac87866b41200ddffb02a85e7904b2fb7d1f1c8872'),
     ]),
     'src/desktop/browser/page-menu.ts': (102, [
-        (12, 12, 'a9da8799062b1920', 'export const MENU_TEXT_LIMIT = 10_000;'),
-        (14, 14, '0dd964ac9871b479', 'export const HUMAN_BASIS_MS = 1000;'),
-        (16, 16, '7a1edf0a223e1a57', 'const LINK_LIMIT = 4096;'),
-        (24, 25, '2b9b91aaeb97943a', 'export const humanBasisValid = ('),
-        (30, 31, '1e1c0dddf7520780', 'export const sameMenuLayout = ('),
-        (49, 49, 'a8095891ccbdbc8b', 'const webUrl = (value: string): boolean'),
-        (56, 64, '9a6c06a59a8edcf2', 'export function pageMenuFacts('),
-        (67, 80, '136f0f442ffa303f', 'export function pageMenuItems('),
+        (12, 12, 'c5330819bcef44e0d3aad5f6aab6f86bdf9232f806422a7a8da7b67b75953f50'),
+        (14, 14, 'd3dec3c884ea85296e25ea3ca75b27a852ea6ca0f782262aae94f129091de57d'),
+        (16, 16, '3b36c66331ea40b82e57749f1821450f997c797b0b95f4e7fd2887462772ea68'),
+        (24, 25, 'd5277e16bc5d1a316b6b2706ae1f176d896caf0079c5444b0cf84f20d4641492'),
+        (30, 31, '04db87f27c01451d4e4914669b6552871baae837d00305d0caec3dbd4874bea0'),
+        (49, 49, '2f1aeb20841cc73230bc1e82a2ea9737c31db1c7b9856237f9972e0691882813'),
+        (56, 64, '408798db1388ed1ae9b63604321b94378925eedc6ae26cdf4d9361ca2fc09dc8'),
+        (67, 80, '5160cb0d9c36a4be44cb2f97fdcaef080265fb5a0adeef6cb248326450c64daf'),
     ]),
 }
 
@@ -66,14 +66,13 @@ def lair_copy():
     for f, (n, ranges) in SOURCES.items():
         lines = source_text(f).split('\n')
         assert len(lines) == n, (f, len(lines))
-        for a, b, h, first in ranges:
+        for a, b, h in ranges:
             w = '\n'.join(lines[a - 1:b])
-            assert lines[a - 1].startswith(first), (f, a, lines[a - 1][:60])
-            assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (f, a, b)
+            assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
             parts.append(w)
             count += b - a + 1
     print(f'source: {count} lines in {sum(len(r) for _, r in SOURCES.values())} ranges of {len(SOURCES)} files match '
-          f'{LAIR_COMMIT} (number, first line, hash)')
+          f'{LAIR_COMMIT} (number, sha256)')
     # page-menu.ts's electron / i18n / preview-tab type imports are not copied (they serve popupEditMenu and types)
     (dst / 'lair.ts').write_text('\n\n'.join(parts) + '\n\nexport { LINK_LIMIT, webUrl };\n')
     return dst
@@ -210,9 +209,46 @@ def gen_cases():
         else:
             M(r.choice(LINKS + [rnd(5)]), r.choice(SRCS + [rnd(5)]), r.randint(0, 1), rnd(8), r.randint(0, 1),
               r.randint(0, 1), r.randint(0, 1))
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} generated, {len(fixed)} fixed')
+    return cases + fixed
+
+
+def fixed_cases():
+    """GAPS LMAPWXWY-T1: inputs the random generator rarely makes. Lone surrogates stay host-side (a str is UTF-8)."""
+    cases = []
+    F = lambda link, src, media, sel: cases.append(f'F {fx(link)} {fx(src)} {fx(media)} {fx(sel)}')
+    odd = [chr(x) for x in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff', '\u0085', '\u180e']
+    base = ('https://a', 'https://img', 'image', 'text')
+    F(*base)
+    for k in range(4):
+        for ch in odd:
+            for t in (base[k] + ch, ch + base[k], ch):
+                v = list(base)
+                v[k] = t
+                F(*v)
+                cases.append({0: f'K {fx(t)}', 1: f'W {fx(t)}', 3: f'S {fx(t)}'}.get(k, f'F {fx(base[0])} {fx(base[1])} {fx(t)} -'))
+        v = list(base)
+        v[k] = ''
+        F(*v)
+    F('', '', '', '')
+    for media in ('image', 'video', '', 'Image', 'image ', ' image', 'imag', 'images', 'audio', 'none'):
+        for src in ('', 'https://img', 'data:image/png;base64,AA'):
+            F('', src, media, '')
+    for sel in (' ', ' \n\t ', ''.join(SPACES), '\u3000' * 5):
+        F('', '', '', sel)
+        cases.append(f'S {fx(sel)}')
+    for units in (LINK, LINK + 1):
+        for link in ('https://' + 'a' * (units - 10) + '😀', '😀' + 'a' * (units - 2), 'https://' + 'a' * (units - 9) + '😀'):
+            F(link, link, 'image', '')
+            cases.append(f'K {fx(link)}')
+    F('', '', '', 'a' * (LIMIT - 1) + '😀')
+    for fa, fb in ((float('nan'), float('nan')), (float('inf'), float('inf')), (float('-inf'), float('inf')),
+                   (-0.0, 0.0), (0.0, -0.0), (-0.0, -0.0), (float('nan'), -0.0)):
+        cases.append(f'L 0 0 0 0 0 0 0 0 {flt(fa)} {flt(fb)}')
+    for now in (0, 1000, 1733300000000):
+        cases.append(f'H 0 0 0 0 0 0 {now}')
     return cases
-
-
 
 
 def manifest(root):
@@ -312,34 +348,40 @@ MUTANTS = [
     ('text_limit', '  return 10000;', '  return 9999;'),
     ('basis_ms', '  return 1000;', '  return 1001;'),
     ('link_limit', '  return 4096;', '  return 4095;'),
-    ('basis_present', '  if present != 0 && basis_doc == doc', '  if basis_doc == doc'),
-    ('basis_gen', 'basis_gen == human_gen && now - basis_at <= human_basis_ms', 'basis_gen >= human_gen && now - basis_at <= human_basis_ms'),
-    ('basis_edge', 'now - basis_at <= human_basis_ms() {', 'now - basis_at < human_basis_ms() {'),
-    ('layout_h', 'aw == bw && ah == bh && f64_abs', 'aw == bw && f64_abs'),
-    ('layout_eps', '<= 0.001 {', '< 0.001 {'),
-    ('layout_abs', 'f64_abs(factor_a - factor_b) <= 0.001', 'factor_a - factor_b <= 0.001'),
+    ('basis_present', '    None => { return false; }', '    None => { return true; }'),
+    ('basis_gen', 'b.human_gen == human_gen && now - b.at', 'b.human_gen >= human_gen && now - b.at'),
+    ('basis_edge', 'now - b.at <= human_basis_ms(); }', 'now - b.at < human_basis_ms(); }'),
+    ('layout_h', '&& a.width == b.width && a.height == b.height && f64_abs', '&& a.width == b.width && f64_abs'),
+    ('layout_eps', '<= 0.001;', '< 0.001;'),
+    ('layout_abs', 'f64_abs(a.factor - b.factor) <= 0.001', 'a.factor - b.factor <= 0.001'),
     ('lower_z', '  if c >= 65 && c <= 90 {\n    return c + 32;', '  if c >= 65 && c <= 89 {\n    return c + 32;'),
-    ('web_s', '  if lower(value[4]) == 115 {', '  if value[4] == 115 {'),
+    ('web_s', '  if lower(u8(value[4])) == 115 {', '  if value[4] == 115 {'),
     ('web_short', '  if n < 7 ||', '  if n < 8 ||'),
-    ('web_slash', 'value[i + 1] == 47 && value[i + 2] == 47', 'value[i + 1] == 47'),
+    ('web_slash', 'value[i + 1] == 47 && value[i + 2] == 47;', 'value[i + 1] == 47;'),
     ('width_astral', '  if c >= 240 {\n    return 2;', '  if c >= 240 {\n    return 1;'),
-    ('link_fast', '  if n <= link_limit() {\n    return 1;', '  if n < link_limit() {\n    return 1;'),
+    ('link_fast', '  if n <= link_limit() {\n    return true;', '  if n < link_limit() {\n    return true;'),
     ('link_count', '    if units > link_limit() {', '    if units >= link_limit() {'),
     ('space_nbsp_tail', 's[e - 2] == 194 && c == 160', 's[e - 2] == 194 && c == 161'),
     ('space_three_tail', '  if e - a >= 3 && space_at(s, e - 3) == 3 {\n    return 3;', '  if e - a >= 3 && space_at(s, e - 3) == 3 {\n    return 0;'),
     ('space_feff', '(c == 239 && d == 187 && e == 191) {', '(c == 239 && d == 187 && e == 190) {'),
     ('trim_head', '    a = a + w;\n', '    a = a + 1;\n'),
     ('cut_ge', '    if units + u > menu_text_limit() {', '    if units + u >= menu_text_limit() {'),
-    ('pack_end', '  return a * 4294967296 + i;', '  return a * 4294967296 + e;'),
-    ('items_web', '    if link_web != 0 {\n      items = vec_push::<i64>(move items, 0);\n    }\n', ''),
-    ('items_save', 'if has_image_url != 0 && human_download != 0 {', 'if has_image_url != 0 {'),
-    ('items_copy', '  if has_image != 0 {', '  if has_image_url != 0 {'),
-    ('items_fwd', '    items = vec_push::<i64>(move items, 7);', '    items = vec_push::<i64>(move items, 6);'),
+    ('span_end', '  return Some(Span { start: a, end: i });', '  return Some(Span { start: a, end: e });'),
+    ('items_web', '    if facts.link_web {\n      items = vec_push::<MenuItem>(move items, MenuItem::LinkNewTab);\n    }\n', ''),
+    ('items_save', 'if facts.image && state.human_download {', 'if facts.image {'),
+    ('items_copy', '  if facts.has_image {', '  if facts.image {'),
+    ('items_fwd', 'items = vec_push::<MenuItem>(move items, MenuItem::Forward);', 'items = vec_push::<MenuItem>(move items, MenuItem::Back);'),
     # always-empty / always-none results: the contracts must not hold for them
-    ('sel_none', '  if a == e {\n    return -1;', '  if a <= e {\n    return -1;'),
-    ('link_never', '  if n <= link_limit() {\n    return 1;', '  if n <= link_limit() {\n    return 0;'),
-    ('web_never', '    return 1;\n  }\n  return 0;\n}\n\n// Units', '    return 0;\n  }\n  return 0;\n}\n\n// Units'),
-    ('layout_never', '&& f64_abs(factor_a - factor_b) <= 0.001 {\n    return 1;', '&& f64_abs(factor_a - factor_b) <= 0.001 {\n    return 0;'),
+    ('sel_none', '  if a == e {\n    return None;', '  if a <= e {\n    return None;'),
+    ('link_never', '  if n <= link_limit() {\n    return true;', '  if n <= link_limit() {\n    return false;'),
+    ('web_never', '  return i + 3 <= n && value[i] == 58 && value[i + 1] == 47 && value[i + 2] == 47;', '  return false;'),
+    ('layout_never', '  return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && f64_abs(a.factor - b.factor) <= 0.001;', '  return false;'),
+    # LMAP-ZB: the new shapes
+    ('save_no_download', 'if facts.image && state.human_download {', 'if facts.image || state.human_download {'),
+    ('web_unkept', 'link_web: link && web_url(link_url),', 'link_web: web_url(link_url),'),
+    ('basis_gen_ignored', 'return b.doc == doc && b.human_gen == human_gen && now', 'return b.doc == doc && now'),
+    ('facts_sel_none', 'selection: selection_range(selection_text) };', 'selection: None };'),
+    ('image_media', 'string_eq(media_type, "image")', 'len(media_type) == 5'),
 ]
 
 
@@ -368,6 +410,17 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def memory(exe, cell, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -381,12 +434,16 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs per '
+              f'round, peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<5} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<5} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
