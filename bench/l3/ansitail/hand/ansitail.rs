@@ -2,107 +2,114 @@
 
 // Streaming terminal-text cleaner: drop CSI, OSC/DCS/SOS/PM/APC strings and C0/C1/DEL
 // controls, keep tab/LF/CR, then fold CR and CRLF to a single LF.
-// State: 0 plain, 1 ESC, 2 ESC + intermediate, 3 CSI, 4 control string, 5 control string
-// after ESC (possible ST); plus 6 when an LF right after a CR must be skipped.
-fn pack(a: i64, skip: bool, e: i64) -> i64
-{
-  let mut s: i64 = a;
-  if skip { s = a + 6; }
-  return s * 4 + e;
+
+// CtrlStringEsc: a control string right after ESC (possible ST).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode { Plain, Esc, EscInter, Csi, CtrlString, CtrlStringEsc }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Emit { Nothing, Char, Newline }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnitKind { Code, Other }
+// skip_lf: an LF right after a CR must be skipped.
+#[derive(Clone, Copy)]
+pub struct AnsState { pub mode: Mode, pub skip_lf: bool }
+#[derive(Clone, Copy)]
+pub struct Step { pub state: AnsState, pub emit: Emit }
+// Code: an ASCII or U+0080..U+009F character, its code in `code`. Other: anything else (`code` is 0, never read).
+#[derive(Clone, Copy)]
+pub struct Unit { pub kind: UnitKind, pub code: u8 }
+
+// A step that emits nothing.
+fn to(mode: Mode, skip_lf: bool) -> Step {
+    Step { state: AnsState { mode, skip_lf }, emit: Emit::Nothing }
 }
-// Emit one kept character c through the CR/LF fold. e: 0 none, 1 the character, 2 a LF.
-fn emit(skip: bool, c: i64) -> i64
-{
-  if skip && c == 10 { return pack(0, false, 0); }
-  if c == 13 { return pack(0, true, 2); }
-  return pack(0, false, 1);
-}
-// One step for character class c: an ASCII or U+0080..U+009F code, or 256 for anything else.
-// Result is next_state * 4 + emission.
-fn trans(st: i64, c: i64) -> i64
-{
-  let skip: bool = st >= 6;
-  let mut a: i64 = st % 6;
-  if a == 5 {
-    if c == 92 { return pack(0, skip, 0); }
-    a = 4;
-  }
-  if a == 1 || a == 2 {
-    if (32..=47).contains(&c) { return pack(2, skip, 0); }
-    if a == 1 {
-      if c == 91 { return pack(3, skip, 0); }
-      if c == 93 || c == 80 || c == 88 || c == 94 || c == 95 { return pack(4, skip, 0); }
+
+// Emit one kept character through the CR/LF fold.
+fn emit(skip_lf: bool, u: Unit) -> Step {
+    if skip_lf && u.kind == UnitKind::Code && u.code == 10 { return to(Mode::Plain, false); }
+    if u.kind == UnitKind::Code && u.code == 13 {
+        return Step { state: AnsState { mode: Mode::Plain, skip_lf: true }, emit: Emit::Newline };
     }
-    if (48..=126).contains(&c) { return pack(0, skip, 0); }
-    a = 0;
-  }
-  if a == 3 {
-    if (64..=126).contains(&c) { return pack(0, skip, 0); }
-    return pack(3, skip, 0);
-  }
-  if a == 4 {
-    if c == 7 || c == 156 { return pack(0, skip, 0); }
-    if c == 27 { return pack(5, skip, 0); }
-    return pack(4, skip, 0);
-  }
-  if c == 27 { return pack(1, skip, 0); }
-  if c == 155 { return pack(3, skip, 0); }
-  if c == 157 || c == 144 || c == 159 || c == 158 || c == 152 { return pack(4, skip, 0); }
-  if c == 9 || c == 10 || c == 13 { return emit(skip, c); }
-  if c < 32 || c == 127 || (128..=159).contains(&c) { return pack(0, skip, 0); }
-  return emit(skip, c);
+    Step { state: AnsState { mode: Mode::Plain, skip_lf: false }, emit: Emit::Char }
 }
-// Class of the character starting at byte i.
-fn class(s: &str, i: usize) -> i64
-{
-  let b = s.as_bytes()[i];
-  if b < 128 { return i64::from(b); }
-  if b == 194 && i + 1 < s.len() {
-    if s.as_bytes()[i + 1] < 160 { return i64::from(s.as_bytes()[i + 1]); }
-  }
-  return 256;
+
+fn trans(st: AnsState, u: Unit) -> Step {
+    let skip = st.skip_lf;
+    let code = u.kind == UnitKind::Code;
+    let c = u.code;
+    let mut mode = st.mode;
+    if mode == Mode::CtrlStringEsc {
+        if code && c == b'\\' { return to(Mode::Plain, skip); }
+        mode = Mode::CtrlString;
+    }
+    if mode == Mode::Esc || mode == Mode::EscInter {
+        if code && 32 <= c && c <= 47 { return to(Mode::EscInter, skip); }
+        if mode == Mode::Esc {
+            if code && c == b'[' { return to(Mode::Csi, skip); }
+            if code && (c == b']' || c == b'P' || c == b'X' || c == b'^' || c == b'_') { return to(Mode::CtrlString, skip); }
+        }
+        if code && 48 <= c && c <= 126 { return to(Mode::Plain, skip); }
+        mode = Mode::Plain;
+    }
+    if mode == Mode::Csi {
+        if code && 64 <= c && c <= 126 { return to(Mode::Plain, skip); }
+        return to(Mode::Csi, skip);
+    }
+    if mode == Mode::CtrlString {
+        if code && (c == 7 || c == 156) { return to(Mode::Plain, skip); }
+        if code && c == 27 { return to(Mode::CtrlStringEsc, skip); }
+        return to(Mode::CtrlString, skip);
+    }
+    if !code { return emit(skip, u); }
+    if c == 27 { return to(Mode::Esc, skip); }
+    if c == 155 { return to(Mode::Csi, skip); }
+    if c == 157 || c == 144 || c == 159 || c == 158 || c == 152 { return to(Mode::CtrlString, skip); }
+    if c == 9 || c == 10 || c == 13 { return emit(skip, u); }
+    if c < 32 || c == 127 || (128 <= c && c <= 159) { return to(Mode::Plain, skip); }
+    emit(skip, u)
 }
+
+// The character starting at byte i.
+fn unit_at(s: &str, i: usize) -> Unit {
+    let bytes = s.as_bytes();
+    let b = bytes[i];
+    if b < 128 { return Unit { kind: UnitKind::Code, code: b }; }
+    if b == 194 && i + 1 < bytes.len() {
+        if bytes[i + 1] < 160 { return Unit { kind: UnitKind::Code, code: bytes[i + 1] }; }
+    }
+    Unit { kind: UnitKind::Other, code: 0 }
+}
+
 // End of the character starting at boundary i.
-fn next(s: &str, i: usize) -> usize
-{
-  let mut j = i + 1;
-  while j < s.len() && !s.is_char_boundary(j)
-  {
-    j = j + 1;
-  }
-  return j;
+fn next(s: &str, i: usize) -> usize {
+    let mut j = i + 1;
+    while j < s.len() && !s.is_char_boundary(j) { j += 1; }
+    j
 }
-fn term_plain(state: i64, data: &str) -> String
-{
-  let mut st: i64 = state;
-  let mut out: String = String::with_capacity(data.len());
-  let mut i = 0;
-  while i < data.len()
-  {
-    let j = next(data, i);
-    let t: i64 = trans(st, class(data, i));
-    st = t / 4;
-    let e: i64 = t % 4;
-    if e == 1 {
-      out.push_str(&data[i..j]);
+
+pub fn term_plain(state: AnsState, data: &str) -> String {
+    let mut st = state;
+    let mut out = String::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        let j = next(data, i);
+        let t = trans(st, unit_at(data, i));
+        st = t.state;
+        if t.emit == Emit::Char { out.push_str(&data[i..j]); }
+        if t.emit == Emit::Newline { out.push_str("\n"); }
+        i = j;
     }
-    if e == 2 {
-      out.push_str("\n");
-    }
-    i = j;
-  }
-  return out;
+    out
 }
-fn term_state(state: i64, data: &str) -> i64
-{
-  let mut st: i64 = state;
-  let mut i = 0;
-  while i < data.len()
-  {
-    st = trans(st, class(data, i)) / 4;
-    i = next(data, i);
-  }
-  return st;
+
+pub fn term_state(state: AnsState, data: &str) -> AnsState {
+    let mut st = state;
+    let mut i = 0;
+    while i < data.len() {
+        st = trans(st, unit_at(data, i)).state;
+        i = next(data, i);
+    }
+    st
 }
 
 struct Cut { start: usize, end: usize }
@@ -204,7 +211,7 @@ pub fn bounded_tail(current: &str, piece: &str) -> String {
     out
 }
 
-pub fn last_lines(text: &str, count: i64) -> String {
+pub fn last_lines(text: &str, count: usize) -> String {
     if count == 0 { return String::new(); }
     let bytes = text.as_bytes();
     let mut end = bytes.len();
@@ -222,7 +229,8 @@ pub fn last_lines(text: &str, count: i64) -> String {
 }
 
 pub fn sanitize_display(data: &str) -> String {
-    let plain = term_plain(0, data);
+    let fresh = AnsState { mode: Mode::Plain, skip_lf: false };
+    let plain = term_plain(fresh, data);
     let bytes = plain.as_bytes();
     let mut out = String::with_capacity(plain.len());
     let mut start = 0;
