@@ -5,15 +5,20 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import random
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
 LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '8bd72631'
+LAIR_COMMIT = 'dc75b4738'
 TYPES = 'src/shared/delegation-types.ts'
 TEXTS = 'src/backend/delegation/texts.ts'
 ROOT = HERE / 'root.pruv'
@@ -32,52 +37,55 @@ ap.add_argument('--no-verify', action='store_true')
 ap.add_argument('--rustc', default='rustc', help='Rust compiler for --only hand')
 args = ap.parse_args()
 
+# (path, first line, last line, sha256 prefix of those lines). No Lair text is pasted here.
 RANGES = [
-    (TYPES, 403, 405, '0c8a7c4705928d60', "export const REPORT_MARKER = 'LAIR_REPORT';"),
-    (TEXTS, 4, 4, 'df109fc2795c7ae8', "import { REPORT_END, REPORT_MARKER, REPORT_VERSION } from '../../shared/delegation-types';"),
-    (TEXTS, 7, 9, '5d1bebb078d225d4', 'function groupDigits(value: number): string {'),
-    (TEXTS, 11, 268, '369f3b15791febb9', 'export const DELEGATION_TEXT = {'),
+    (TYPES, 405, 407, '0c8a7c4705928d60'),
+    (TEXTS, 4, 4, 'df109fc2795c7ae8'),
+    (TEXTS, 7, 9, '5d1bebb078d225d4'),
+    (TEXTS, 11, 268, '8cc2b0e0caa27def'),
 ]
-TABLE_COUNTS = {
-    'contract_text': 15,
-    'report_text': 6,
-    'receive_text': 3,
-    'rules_text': 16,
-    'rules_name': 9,
-    'rules_frequency': 3,
-    'ability_text': 14,
-    'ability_mode_name': 4,
-    'refuse_text': 7,
-    'tool_text': 7,
-    'followup_text': 11,
+# Lair keys of each text table, in declaration order.
+TABLE_KEYS = {
+    'contract_text': 'goalHead scopeHead doneHead doneNone returnsHead returnsDefault finishHead finishAll finishNoShell finishParallel finishPartial finishScope reportHow reportFields writeConditions'.split(),
+    'report_text': 'done partial blocked formatIssue unstructured empty'.split(),
+    'receive_text': 'allDone notDone deliveryOnly'.split(),
+    'rules_text': 'none head delegateRoles mainRoles offRoles reviewRounds writeDelegation allow deny lairDevRules devRules userRules targetsLimited contractHow workers engineModes'.split(),
+    'rules_name': 'research design implement verify review chores debate docs translate'.split(),
+    'rules_frequency': 'low normal high'.split(),
+    'ability_text': 'filesScope filesCopy shellReadOnly shellApproval shellCopy writeCopy web noShell noWrite noWeb appTools priorResults followup none'.split(),
+    'ability_mode_name': 'research generate check write'.split(),
+    'refuse_text': 'badInput targetRemoved followupFixed followupMode followupBusy writePending followupNotFound'.split(),
+    'tool_text': 'done returns continue targetSpeed codes acceptTail acceptTailNoSteer'.split(),
+    'followup_text': 'carryHead outcomeDone outcomePartial outcomeBlocked summaryLabel missingLabel evidenceLabel bodyLabel notFull noFormat priority'.split(),
 }
+LANGS = ('ko', 'en')
 FORMAT_TYPES = {
-    'contract_scope_line': ['str', 'i64'],
-    'contract_shell_line': ['str', 'i64'],
-    'contract_finish_shell': ['i64', 'i64'],
-    'contract_report_example': ['str', 'i64'],
-    'report_line': ['str', 'str', 'i64'],
-    'report_missing': ['str', 'i64'],
-    'receive_still_running': ['str', 'str', 'i64', 'i64'],
-    'rules_review_rounds_meaning': ['i64', 'i64'],
-    'rules_main_applies': ['str', 'i64'],
-    'rules_receive_how': ['str', 'i64'],
-    'rules_followup_how': ['i64', 'str', 'i64'],
-    'rules_auto': ['str', 'i64'],
+    'contract_scope_line': ['str', 'lang'],
+    'contract_shell_line': ['str', 'lang'],
+    'contract_finish_shell': ['optint', 'lang'],
+    'contract_report_example': ['str', 'lang'],
+    'report_line': ['str', 'str', 'lang'],
+    'report_missing': ['str', 'lang'],
+    'receive_still_running': ['str', 'str', 'i64', 'lang'],
+    'rules_review_rounds_meaning': ['i64', 'lang'],
+    'rules_main_applies': ['str', 'lang'],
+    'rules_receive_how': ['str', 'lang'],
+    'rules_followup_how': ['i64', 'str', 'lang'],
+    'rules_auto': ['str', 'lang'],
     'rules_role_target': ['str', 'str', 'str'],
-    'rules_more': ['i64', 'i64'],
-    'ability_line': ['str', 'str', 'str', 'str', 'i64'],
-    'refuse_bad_done': ['i64', 'i64', 'i64'],
-    'refuse_bad_returns': ['i64', 'i64'],
-    'refuse_role_off': ['str', 'i64'],
-    'refuse_role_main': ['str', 'i64'],
-    'refuse_no_target': ['str', 'i64'],
-    'refuse_followup_superseded': ['str', 'i64'],
-    'refuse_chain_limit': ['i64', 'i64'],
-    'followup_outcome': ['str', 'i64'],
-    'followup_baseline': ['i64', 'bool', 'i64'],
-    'followup_chain_line': ['i64', 'i64', 'str', 'i64'],
-    'followup_remaining': ['i64', 'i64'],
+    'rules_more': ['i64', 'lang'],
+    'ability_line': ['str', 'str', 'str', 'str', 'lang'],
+    'refuse_bad_done': ['i64', 'i64', 'lang'],
+    'refuse_bad_returns': ['i64', 'lang'],
+    'refuse_role_off': ['str', 'lang'],
+    'refuse_role_main': ['str', 'lang'],
+    'refuse_no_target': ['str', 'lang'],
+    'refuse_followup_superseded': ['str', 'lang'],
+    'refuse_chain_limit': ['i64', 'lang'],
+    'followup_outcome': ['str', 'lang'],
+    'followup_baseline': ['i64', 'bool', 'lang'],
+    'followup_chain_line': ['i64', 'i64', 'str', 'lang'],
+    'followup_remaining': ['i64', 'lang'],
 }
 
 
@@ -92,15 +100,14 @@ def source_text(path):
 
 def lair_copy():
     sources = {path: source_text(path) for path in (TYPES, TEXTS)}
-    for path, start, end, digest, first in RANGES:
+    for path, start, end, digest in RANGES:
         lines = sources[path].split('\n')
         chunk = '\n'.join(lines[start - 1:end]) + '\n'
-        assert lines[start - 1] == first, (path, start)
         assert hashlib.sha256(chunk.encode()).hexdigest()[:16] == digest, (path, start, end)
     print(f'source: {len(RANGES)} pinned ranges match Lair {LAIR_COMMIT}')
 
-    constants = '\n'.join(sources[TYPES].split('\n')[402:405])
-    import_line = RANGES[1][4]
+    constants = '\n'.join(sources[TYPES].split('\n')[404:407])
+    import_line = sources[TEXTS].split('\n')[3]
     source = sources[TEXTS]
     assert source.count(import_line) == 1
     original = source.replace(import_line, constants) + '\nexport { groupDigits };\n'
@@ -126,34 +133,49 @@ BOUNDARY_TEXT = [
 ]
 
 
+def word(value):
+    if value is None:
+        return 'none'
+    if isinstance(value, str):
+        return 's' + (value.encode().hex() or '-')
+    if isinstance(value, bool):
+        return 'b1' if value else 'b0'
+    return str(value)
+
+
+ASTRAL = ('1234567😀z', '123456😀z', '가나다라마바사😀z')
+OPT_INTS = [None, *BOUNDARY_INTS]
+ODD_CHARS = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def default_value(kind, i):
+    if kind == 'str':
+        return 'plain'
+    if kind == 'bool':
+        return bool(i % 2)
+    return 1000
+
+
 def gen_cases():
+    """Returns (cases, number of fixed cases at the end of the list)."""
     rng = random.Random(args.seed)
     cases = ['report_marker', 'report_version', 'report_end']
 
-    def emit(name, values):
-        words = [name]
-        for value in values:
-            if isinstance(value, str):
-                words.append('s' + (value.encode().hex() or '-'))
-            elif isinstance(value, bool):
-                words.append('b1' if value else 'b0')
-            else:
-                words.append(str(value))
-        cases.append(' '.join(words))
+    def emit(name, values, lang=None):
+        cases.append(' '.join([name, *map(word, values), *([lang] if lang else [])]))
 
-    for name, count in TABLE_COUNTS.items():
-        for lang in (0, 1, -1, 2):
-            for item in range(-1, count + 1):
-                emit(name, [item, lang])
+    for name, keys in TABLE_KEYS.items():
+        for key in keys:
+            for lang in LANGS:
+                cases.append(f'{name} {key} {lang}')
     magnitudes = {0, 1, MAX_INT - 1, MAX_INT}
     for power in (1000**i for i in range(1, 6)):
         magnitudes.update((power - 1, power, power + 1, power + 7))
     for value in sorted({sign * n for n in magnitudes for sign in (-1, 1)}):
         emit('group_digits', [value])
-    for name, signature in FORMAT_TYPES.items():
-        has_lang = name != 'rules_role_target'
-        types = signature[:-1] if has_lang else signature
-        for lang in ((0, 1, 2) if has_lang else (None,)):
+    signatures = {name: ([k for k in sig if k != 'lang'], 'lang' in sig) for name, sig in FORMAT_TYPES.items()}
+    for name, (types, has_lang) in signatures.items():
+        for lang in (LANGS if has_lang else (None,)):
             for i in range(len(BOUNDARY_TEXT)):
                 values = []
                 for j, kind in enumerate(types):
@@ -162,37 +184,59 @@ def gen_cases():
                     elif kind == 'bool':
                         values.append(bool(i % 2))
                     else:
-                        values.append(BOUNDARY_INTS[(i + 3 * j) % len(BOUNDARY_INTS)])
-                emit(name, values + ([lang] if has_lang else []))
+                        pool = OPT_INTS if kind == 'optint' else BOUNDARY_INTS
+                        values.append(pool[(i + 3 * j) % len(pool)])
+                emit(name, values, lang)
             if name == 'report_line':
-                emit(name, ['', '', lang])
+                emit(name, ['', ''], lang)
             if name == 'receive_still_running':
-                for value in ('1234567😀z', '123456😀z', '가나다라마바사😀z'):
-                    emit(name, [value, '', 0, lang])
+                for value in ASTRAL:
+                    emit(name, [value, '', 0], lang)
             if name == 'followup_chain_line':
-                for value in ('1234567😀z', '123456😀z', '가나다라마바사😀z'):
-                    emit(name, [0, 1, value, lang])
-    random_types = {**FORMAT_TYPES, 'group_digits': ['i64']}
+                for value in ASTRAL:
+                    emit(name, [0, 1, value], lang)
+    random_types = {**signatures, 'group_digits': (['i64'], False)}
     for i in range(args.random):
         name = list(random_types)[i % len(random_types)]
-        signature = random_types[name]
-        has_lang = name not in ('group_digits', 'rules_role_target')
+        types, has_lang = random_types[name]
         values = []
-        for kind in (signature[:-1] if has_lang else signature):
+        for kind in types:
             if kind == 'str':
                 values.append(rng.choice(BOUNDARY_TEXT) if rng.randrange(3) == 0
                               else ''.join(rng.choices('a한é😀\n\0', k=rng.randrange(25))))
             elif kind == 'bool':
                 values.append(bool(rng.randrange(2)))
+            elif kind == 'optint' and rng.randrange(6) == 0:
+                values.append(None)
             else:
                 values.append(rng.choice(BOUNDARY_INTS) if rng.randrange(3) == 0
                               else rng.randint(-MAX_INT, MAX_INT))
-        emit(name, values + ([rng.choice([0, 1, -1])] if has_lang else []))
-    return cases
+        emit(name, values, rng.choice(LANGS) if has_lang else None)
 
-
-GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
-GLUE_RUST = ''
+    # Fixed cases (LMAPWXWY-T1): inputs the random generator rarely makes.
+    first_fixed = len(cases)
+    for name, (types, has_lang) in signatures.items():
+        for lang in (LANGS if has_lang else (None,)):
+            for slot, kind in enumerate(types):
+                if kind != 'str':
+                    continue
+                texts = ['']
+                for ch in ODD_CHARS:
+                    texts += [ch, ch + 'plain', 'plain' + ch]
+                for value in texts:
+                    values = [default_value(k, slot) for k in types]
+                    values[slot] = value
+                    emit(name, values, lang)
+    for lang in LANGS:
+        for limit in (None, 0, -1, MAX_INT):
+            emit('contract_finish_shell', [limit], lang)
+        for shell in ('read-only', 'read-only ', 'READ-ONLY', 'read-only\0', ''):
+            emit('contract_shell_line', [shell], lang)
+        # An astral character ending at, straddling and starting at the 8 unit cut; plain 7 / 8 / 9 units.
+        for text in [*('a' * n + '😀z' for n in (5, 6, 7, 8)), *('a' * n for n in (7, 8, 9))]:
+            emit('receive_still_running', [text, 'research', 3], lang)
+            emit('followup_chain_line', [1, 2, text], lang)
+    return cases, len(cases) - first_fixed
 
 
 def manifest(root):
@@ -214,12 +258,10 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'workerphrasebook', str(out))
-        if err:
-            raise RuntimeError(err)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, sol['ll'], REPO / 'pruvc/runtime.c', 'workerphrasebook', g.RUSTC)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', GLUE_LLVM if sol['ll'] else GLUE_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -228,7 +270,8 @@ def build(backend, tag, root=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    cases, fixed = gen_cases()
+    print(f'cases: {len(cases)}, of which fixed: {fixed}')
     (WORK / 'cases.json').write_text(json.dumps({'cases': cases}))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -285,12 +328,30 @@ def run_cases(cases, expect):
     return failed
 
 
+# (name, [(old, new), ...]). Every `old` text occurs exactly once in root.pruv.
+OLD_CODES = (
+    'Refusal codes: role-off and role-main (the policy turns that role off or leaves it to main'
+    '), no-target (no target), bad-done, bad-returns and bad-input (input errors), followup-fix'
+    'ed, followup-mode, followup-superseded, followup-busy, write-pending, chain-limit and foll'
+    'owup-not-found (follow-up refusals).'
+)
 MUTANTS = [
-    ('group_width', 'magnitude / divisor, 3);', 'magnitude / divisor, 4);'),
-    ('shell_mode', '    if string_eq(shell, "read-only") {\n', '    if string_eq(shell, "read_only") {\n'),
-    ('utf16_cut', 'if units + width > 8 {', 'if units + width > 7 {'),
-    ('review_boundary', '    if rounds <= 0 {\n', '    if rounds < 0 {\n'),
-    ('table_item', 'return "## Goal";', 'return "## Task";'),
+    ('group_width', [('magnitude / divisor, 3);', 'magnitude / divisor, 4);')]),
+    ('shell_mode', [('    if string_eq(shell, "read-only") {\n', '    if string_eq(shell, "read_only") {\n')]),
+    ('utf16_cut', [('if units + width > 8 {', 'if units + width > 7 {')]),
+    ('review_boundary', [('    if rounds <= 0 {\n', '    if rounds < 0 {\n')]),
+    ('tool_arms_swapped', [('    ToolItem::Done => {\n', '    ToolItem::@ => {\n'),
+                           ('    ToolItem::Returns => {\n', '    ToolItem::Done => {\n'),
+                           ('    ToolItem::@ => {\n', '    ToolItem::Returns => {\n')]),
+    # The 8bd72631 English `codes` text, contract adjusted so only a case can catch it.
+    ('old_codes_text', [('item == ToolItem::Codes && lang == Lang::En ==> len(result) == 0',
+                         f'item == ToolItem::Codes && lang == Lang::En ==> len(result) == {len(OLD_CODES.encode())}'),
+                        ('    ToolItem::Codes => {\n      if lang == Lang::En {\n        return "";',
+                         f'    ToolItem::Codes => {{\n      if lang == Lang::En {{\n        return "{OLD_CODES}";')]),
+    ('frequency_lang_swapped', [('    Frequency::Low => {\n      if lang == Lang::En {',
+                                 '    Frequency::Low => {\n      if lang == Lang::Ko {')]),
+    ('finish_zero_not_omitted', [('        if n != 0 {\n          let mut s: String = string_with_capacity(259);',
+                                  '        if true {\n          let mut s: String = string_with_capacity(259);')]),
 ]
 
 
@@ -300,11 +361,14 @@ def run_mutants(cases, expect):
     results = []
     src = ROOT.read_text()
     a, b = (int(x) if x else None for x in (args.mutants or ':').split(':'))
-    for name, old, new in MUTANTS[a:b]:
-        assert src.count(old) == 1, name
+    for name, edits in MUTANTS[a:b]:
+        text = src
+        for old, new in edits:
+            assert text.count(old) == 1, (name, old)
+            text = text.replace(old, new)
         d = mdir / name
         d.mkdir(exist_ok=True)
-        (d / 'root.pruv').write_text(src.replace(old, new))
+        (d / 'root.pruv').write_text(text)
         exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
@@ -327,26 +391,36 @@ def run_perf():
             failed = True
             continue
         for cell in args.cells.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell],
-                               capture_output=True, text=True, timeout=300)
-            if p.returncode:
-                print(f'rs/{backend} {cell}: {p.stderr[-500:]}')
-                failed = True
+            rows = {}
+            for lane in ('hand', 'pruv'):
+                p = subprocess.Popen([str(exe), 'perf', str(args.rounds), cell, lane],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                out, err = p.stdout.read(), p.stderr.read()
+                _, status, usage = os.wait4(p.pid, 0)
+                p.returncode = os.waitstatus_to_exitcode(status)
+                if p.returncode:
+                    print(f'rs/{backend} {cell} {lane}: {err[-500:]}')
+                    failed = True
+                    break
+                rows[lane] = json.loads(out)
+                rows[lane]['max_rss'] = usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
+            if len(rows) != 2:
                 continue
-            hand, pruv = map(json.loads, p.stdout.splitlines())
+            hand, pruv = rows['hand'], rows['pruv']
             ratio = pruv['median_ns'] / max(hand['median_ns'], 1)
             matches = hand['check'] == pruv['check']
             print(f"rs/{backend} {cell}: median ns hand={hand['median_ns']} pruv={pruv['median_ns']} "
                   f"ratio={ratio:.3f}, allocations/round hand={hand['allocs_per_round']} "
-                  f"pruv={pruv['allocs_per_round']}, peak heap bytes hand={hand['peak_heap_bytes']} pruv={pruv['peak_heap_bytes']}" + ('' if matches else ' CHECK MISMATCH'))
+                  f"pruv={pruv['allocs_per_round']}, peak heap bytes hand={hand['peak_heap_bytes']} pruv={pruv['peak_heap_bytes']}, "
+                  f"max RSS bytes hand={hand['max_rss']} pruv={pruv['max_rss']}" + ('' if matches else ' CHECK MISMATCH'))
             failed |= not matches
     return failed
 
 
 def run_hand(cases, expect):
     # Stand in for the compiler module so the same harness can run without pruvc.
-    src = (HERE / 'harness.rs').read_text().replace('#[path = "@SOL@"] mod sol;', '')
-    src = src.replace('@HAND@', str(HAND)).replace('@OUTIMPL@', 'use hand as sol;')
+    src = (HERE / 'harness.rs').read_text().replace('#[path = "@SOL@"] mod sol;', 'use hand as sol;')
+    src = src.replace('@HAND@', str(HAND))
     harness = WORK / 'hand_main.rs'
     harness.write_text(src)
     exe = WORK / 'hand_runner'

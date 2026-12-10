@@ -60,12 +60,12 @@ function language(kind, args) {
   }
 }
 
-function recovery([recoveryId, pendingId, saveOk, delay]) {
+function recovery([recoveryId, pendingId, saveOk, delay], postpone = postponeRecovery) {
   const session = recoveryId === null ? {} : { recovery: { id: recoveryId, dueAt: 'old' } };
   const arms = [];
   let saved, changed = 0;
   globalThis.savelangLog = [];
-  const result = postponeRecovery({
+  const result = postpone({
     save: next => {
       assert.notEqual(next, session);
       assert.notEqual(next.recovery, session.recovery);
@@ -82,6 +82,13 @@ function recovery([recoveryId, pendingId, saveOk, delay]) {
   return ['saved:' + Number(Boolean(saved)), saved?.recovery.dueAt ?? '-',
     session.recovery?.dueAt ?? '-', 'changed:' + changed,
     'arm:' + delay + 'x' + arms.length, 'log:' + globalThis.savelangLog.length].join('|');
+}
+
+async function freshRecovery(args, index) {
+  const url = pathToFileURL(join(lair, 'src/backend/recovery-postpone.ts')).href;
+  const fresh = await import(url + '?load=' + index);
+  assert.notEqual(fresh.postponeRecovery, postponeRecovery);
+  return recovery(args, fresh.postponeRecovery);
 }
 
 async function location(kind, args) {
@@ -125,6 +132,7 @@ try {
     switch (kind) {
       case 'T': case 'E': case 'A': lines.push(language(kind, args)); break;
       case 'P': lines.push(recovery(args)); break;
+      case 'L': lines.push(await freshRecovery(args, lines.length)); break;
       case 'C': case 'R': lines.push(await location(kind, args)); break;
       default: throw new Error('bad case ' + kind);
     }

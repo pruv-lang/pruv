@@ -24,15 +24,18 @@ function entries(source) {
     ['report_end', () => source.REPORT_END],
     ['group_digits', ([value]) => source.groupDigits(Number(value))],
   ]);
-  const lang = (code) => Number(code) === 1 ? 'en' : 'ko';
   for (const [group, texts] of Object.entries(table)) {
-    handlers.set(group + '_text', ([item, code]) =>
-      Object.values(texts[lang(code)]).filter((value) => typeof value === 'string')[Number(item)] ?? '');
+    handlers.set(group + '_text', ([key, lang]) => {
+      const value = texts[lang][key];
+      if (typeof value !== 'string') throw new Error(`no text ${group}.${key} (${lang})`);
+      return value;
+    });
     for (const [key, value] of Object.entries(texts.ko)) {
       if (typeof value !== 'function') continue;
       handlers.set(group + '_' + snake(key), (words) => {
-        const language = key === 'roleTarget' ? 'ko' : lang(words.pop());
+        const language = key === 'roleTarget' ? 'ko' : words.pop();
         const args = words.map((word) => {
+          if (word === 'none') return undefined;
           if (word.startsWith('s')) return decode(word.slice(1));
           if (word.startsWith('b')) return word === 'b1';
           return Number(word);
@@ -46,8 +49,11 @@ function entries(source) {
     }
   }
   for (const [name, [group, key]] of Object.entries(nestedTables)) {
-    handlers.set(name, ([item, code]) =>
-      Object.values(table[group][lang(code)][key])[Number(item)] ?? '');
+    handlers.set(name, ([item, lang]) => {
+      const value = table[group][lang][key][item];
+      if (typeof value !== 'string') throw new Error(`no text ${name}.${item} (${lang})`);
+      return value;
+    });
   }
   return (name, words) => handlers.get(name)(words);
 }
