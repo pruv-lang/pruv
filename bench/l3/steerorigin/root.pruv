@@ -1,29 +1,49 @@
-// LMAP-DA: steer origin rules of Lair a5814a70 src/backend/steer-steps.ts (adoptableOrigin, steerableOrigin, claimOrigin,
-// releaseClaim) and src/backend/app-actions.ts (sameSentFrom, narrowerApproval), ported from hand/steerorigin.rs with the
-// same structure. A sender is one flat group of fields (README.md "Sender group"): via (-1 none, 0 local, 1 remote, 2 ai),
-// rvia (ai root via), sched, dev, rai, title, sess, turn, chain, count; for an ai sender sched / dev / rai / title are its
-// root's fields. Approval codes: 0 ask, 1 workspace, 2 full.
+// LMAP-ACR (re-port of LMAP-DA): steer origin rules of Lair dc75b4738 src/backend/steer-steps.ts (adoptableOrigin,
+// steerableOrigin, claimOrigin, releaseClaim) and src/backend/app-actions.ts (sameSentFrom, narrowerApproval), ported
+// from hand/steerorigin.rs with the same fns and types in the same order. Language-forced differences (README.md
+// "Shapes"): `SentFrom | undefined` is the `Absent` variant (LMAPPLAN198-G1: `Option<SentFrom>` is refused); an optional
+// turn / claim is a bool plus the record (the same refusal covers a record holding SentFrom).
 
-// ---------------------------------------------------------------- approval
-// APPROVAL_RANK (core-types.ts:4): ask 0 < workspace 1 < full 2
-fn approval_rank(code: i64) -> i64
-  ensures code == 0 ==> result == 0
-  ensures code == 1 ==> result == 1
-  ensures (code != 0 && code != 1) ==> result == 2
-{
-  if code == 0 {
-    return 0;
-  }
-  if code == 1 {
-    return 1;
-  }
-  return 2;
+pub enum Approval { Ask, Workspace, Full }
+
+// `ai?: { sessionTitle?: string }` of a remote sender: no `ai`, `ai` without a title, `ai` with one
+pub enum RemoteAi { Human, Ai, AiTitled(title: String) }
+
+pub enum Root { Local(scheduled: bool), Remote(device_id: String, ai: RemoteAi) }
+
+pub enum SentFrom {
+  Absent,
+  Local(scheduled: bool),
+  Remote(device_id: String, ai: RemoteAi),
+  Ai(session_id: String, turn_id: String, chain_id: String, chain_count: usize, root: Root)
 }
 
-// narrowerApproval (app-actions.ts:320)
-pub fn narrower_approval(a: i64, b: i64) -> i64
-  ensures (a == 0 || (a == 1 && b != 0) || (a != 0 && a != 1 && b != 0 && b != 1)) ==> result == a
-  ensures !(a == 0 || (a == 1 && b != 0) || (a != 0 && a != 1 && b != 0 && b != 1)) ==> result == b
+pub struct BudgetRef { session_id: String, budget_id: String }
+
+// the judged part of Turn: sentFrom, execution?.approval, budget
+pub struct Turn { sent_from: SentFrom, approval: Option<Approval>, budget: Option<BudgetRef> }
+
+// SteerChain['claim']
+pub struct Claim { from: SentFrom, live: usize }
+
+// ---------------------------------------------------------------- approval
+// APPROVAL_RANK (core-types.ts:4)
+fn approval_rank(a: Approval) -> i64
+  ensures a == Approval::Ask ==> result == 0
+  ensures a == Approval::Workspace ==> result == 1
+  ensures a == Approval::Full ==> result == 2
+{
+  match a {
+    Approval::Ask => { return 0; },
+    Approval::Workspace => { return 1; },
+    Approval::Full => { return 2; },
+  }
+}
+
+// narrowerApproval (app-actions.ts:375)
+pub fn narrower_approval(a: Approval, b: Approval) -> Approval
+  ensures (a == Approval::Ask || (a == Approval::Workspace && b != Approval::Ask) || (a == Approval::Full && b == Approval::Full)) ==> result == a
+  ensures !(a == Approval::Ask || (a == Approval::Workspace && b != Approval::Ask) || (a == Approval::Full && b == Approval::Full)) ==> result == b
 {
   if approval_rank(a) <= approval_rank(b) {
     return a;
@@ -31,16 +51,161 @@ pub fn narrower_approval(a: i64, b: i64) -> i64
   return b;
 }
 
-// ---------------------------------------------------------------- sameSentFrom (app-actions.ts:298)
-// optional text equality; both absent = equal
-fn same_opt(a: Option<String>, b: Option<String>) -> bool
-  ensures (!is_some(a) && !is_some(b)) ==> result
+// ---------------------------------------------------------------- sameSentFrom (app-actions.ts:353)
+fn same_ai(a: RemoteAi, b: RemoteAi) -> bool
+  ensures is_variant(a, RemoteAi::Human) ==> result == is_variant(b, RemoteAi::Human)
+  ensures is_variant(a, RemoteAi::Ai) ==> result == is_variant(b, RemoteAi::Ai)
+  ensures is_variant(a, RemoteAi::AiTitled) && !is_variant(b, RemoteAi::AiTitled) ==> !result
+{
+  match a {
+    RemoteAi::Human => {
+      match b {
+        RemoteAi::Human => { return true; },
+        _ => { return false; }
+      }
+    },
+    RemoteAi::Ai => {
+      match b {
+        RemoteAi::Ai => { return true; },
+        _ => { return false; }
+      }
+    },
+    RemoteAi::AiTitled(x) => {
+      match b {
+        RemoteAi::AiTitled(y) => { return string_eq(x, y); },
+        _ => { return false; }
+      }
+    },
+  }
+}
+
+fn same_root(a: Root, b: Root) -> bool
+  ensures is_variant(a, Root::Local) != is_variant(b, Root::Local) ==> !result
+  ensures is_variant(a, Root::Local) && is_variant(b, Root::Local)
+    ==> result == (variant_field(a, Root::Local, scheduled) == variant_field(b, Root::Local, scheduled))
+{
+  match a {
+    Root::Local(s) => {
+      match b {
+        Root::Local(t) => { return s == t; },
+        _ => { return false; }
+      }
+    },
+    Root::Remote(d, x) => {
+      match b {
+        Root::Remote(e, y) => { return string_eq(d, e) && same_ai(x, y); },
+        _ => { return false; }
+      }
+    },
+  }
+}
+
+pub fn same_sent_from(a: SentFrom, b: SentFrom) -> bool
+  ensures is_variant(a, SentFrom::Absent) ==> result == is_variant(b, SentFrom::Absent)
+  ensures is_variant(b, SentFrom::Absent) ==> result == is_variant(a, SentFrom::Absent)
+  ensures is_variant(a, SentFrom::Local) && !is_variant(b, SentFrom::Local) ==> !result
+  ensures is_variant(a, SentFrom::Local) && is_variant(b, SentFrom::Local)
+    ==> result == (variant_field(a, SentFrom::Local, scheduled) == variant_field(b, SentFrom::Local, scheduled))
+  ensures is_variant(a, SentFrom::Remote) && !is_variant(b, SentFrom::Remote) ==> !result
+  ensures is_variant(a, SentFrom::Ai) && !is_variant(b, SentFrom::Ai) ==> !result
+  ensures is_variant(a, SentFrom::Ai) && is_variant(b, SentFrom::Ai)
+    && variant_field(a, SentFrom::Ai, chain_count) != variant_field(b, SentFrom::Ai, chain_count) ==> !result
+{
+  match a {
+    SentFrom::Absent => {
+      match b {
+        SentFrom::Absent => { return true; },
+        _ => { return false; }
+      }
+    },
+    SentFrom::Local(s) => {
+      match b {
+        SentFrom::Local(t) => { return s == t; },
+        _ => { return false; }
+      }
+    },
+    SentFrom::Remote(d, p) => {
+      match b {
+        SentFrom::Remote(e, q) => { return string_eq(d, e) && same_ai(p, q); },
+        _ => { return false; }
+      }
+    },
+    SentFrom::Ai(s, t, c, n, r) => {
+      match b {
+        SentFrom::Ai(s2, t2, c2, n2, r2) => { return string_eq(s, s2) && string_eq(t, t2) && string_eq(c, c2) && n == n2; },
+        _ => { return false; }
+      }
+    },
+  }
+}
+
+// sameSentFrom(from, origin.root): a root is a local or remote sender
+fn same_as_root(from: SentFrom, root: Root) -> bool
+  ensures is_variant(from, SentFrom::Local) && !is_variant(root, Root::Local) ==> !result
+  ensures is_variant(from, SentFrom::Local) && is_variant(root, Root::Local)
+    ==> result == (variant_field(from, SentFrom::Local, scheduled) == variant_field(root, Root::Local, scheduled))
+  ensures is_variant(from, SentFrom::Remote) && !is_variant(root, Root::Remote) ==> !result
+{
+  match from {
+    SentFrom::Local(s) => {
+      match root {
+        Root::Local(t) => { return s == t; },
+        _ => { return false; }
+      }
+    },
+    SentFrom::Remote(d, x) => {
+      match root {
+        Root::Remote(e, y) => { return string_eq(d, e) && same_ai(x, y); },
+        _ => { return false; }
+      }
+    },
+    _ => { return false; }
+  }
+}
+
+// ---------------------------------------------------------------- adoptableOrigin (steer-steps.ts:22)
+pub fn adoptable_origin(turn: bool, t: Turn, claimed: bool, claim: Claim, from: SentFrom) -> bool
+  ensures !turn || !is_variant(t.sent_from, SentFrom::Absent) || is_variant(from, SentFrom::Absent) || is_variant(from, SentFrom::Ai) ==> !result
+  ensures is_variant(from, SentFrom::Remote) && !is_variant(variant_field(from, SentFrom::Remote, ai), RemoteAi::Human) ==> !result
+  ensures turn && is_variant(t.sent_from, SentFrom::Absent) && !claimed && is_variant(from, SentFrom::Local) ==> result
+  ensures turn && is_variant(t.sent_from, SentFrom::Absent) && claimed && is_variant(claim.from, SentFrom::Local) && is_variant(from, SentFrom::Local)
+    ==> result == (variant_field(claim.from, SentFrom::Local, scheduled) == variant_field(from, SentFrom::Local, scheduled))
+  ensures claimed && is_variant(claim.from, SentFrom::Local) && is_variant(from, SentFrom::Remote) ==> !result
+{
+  if !turn {
+    return false;
+  }
+  match t.sent_from {
+    SentFrom::Absent => {},
+    _ => { return false; }
+  }
+  match from {
+    SentFrom::Absent => { return false; },
+    SentFrom::Ai(s, u, c, n, r) => { return false; },
+    SentFrom::Remote(d, ai) => {
+      match ai {
+        RemoteAi::Human => {},
+        _ => { return false; }
+      }
+    },
+    SentFrom::Local(s) => {},
+  }
+  if claimed {
+    return same_sent_from(claim.from, from);
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- steerableOrigin (steer-steps.ts:34)
+// budget?.sessionId / budget?.budgetId against turn.budget's
+fn same_budget(a: Option<BudgetRef>, b: Option<BudgetRef>) -> bool
   ensures is_some(a) != is_some(b) ==> !result
+  ensures !is_some(a) && !is_some(b) ==> result
 {
   match a {
     Some(x) => {
       match b {
-        Some(y) => { return string_eq(x, y); },
+        Some(y) => { return string_eq(x.session_id, y.session_id) && string_eq(x.budget_id, y.budget_id); },
         None => { return false; }
       }
     },
@@ -53,168 +218,123 @@ fn same_opt(a: Option<String>, b: Option<String>) -> bool
   }
 }
 
-pub fn same_sent_from(
-  a_via: i64, a_rvia: i64, a_sched: bool, a_dev: str, a_rai: bool, a_title: Option<String>, a_sess: str, a_turn: str,
-  a_chain: str, a_count: i64,
-  b_via: i64, b_rvia: i64, b_sched: bool, b_dev: str, b_rai: bool, b_title: Option<String>, b_sess: str, b_turn: str,
-  b_chain: str, b_count: i64) -> bool
-  ensures (a_via < 0 || b_via < 0) ==> result == (a_via < 0 && b_via < 0)
-  ensures (a_via >= 0 && b_via >= 0 && a_via != b_via) ==> !result
-  ensures (a_via == 0 && b_via == 0) ==> result == (a_sched == b_sched)
-  ensures (a_via == 1 && b_via == 1 && a_rai != b_rai) ==> !result
-  ensures (a_via == 1 && b_via == 1 && a_rai && b_rai && is_some(a_title) != is_some(b_title)) ==> !result
-  ensures (a_via == 2 && b_via == 2 && a_count != b_count) ==> !result
-  ensures (a_via > 2 && a_via == b_via) ==> result
-{
-  if a_via < 0 || b_via < 0 {
-    return a_via < 0 && b_via < 0;
-  }
-  if a_via != b_via {
-    return false;
-  }
-  if a_via == 1 {
-    return string_eq(a_dev, b_dev) && a_rai == b_rai && (!a_rai || same_opt(a_title, b_title));
-  }
-  if a_via == 2 {
-    return string_eq(a_sess, b_sess) && string_eq(a_turn, b_turn) && string_eq(a_chain, b_chain) && a_count == b_count;
-  }
-  if a_via == 0 {
-    return a_sched == b_sched;
-  }
-  return true;
-}
-
-// ---------------------------------------------------------------- adoptableOrigin (steer-steps.ts:22)
-pub fn adoptable_origin(
-  turn: bool, t_via: i64, claim: bool,
-  c_via: i64, c_rvia: i64, c_sched: bool, c_dev: str, c_rai: bool, c_title: Option<String>, c_sess: str, c_turn: str,
-  c_chain: str, c_count: i64,
-  f_via: i64, f_rvia: i64, f_sched: bool, f_dev: str, f_rai: bool, f_title: Option<String>, f_sess: str, f_turn: str,
-  f_chain: str, f_count: i64) -> bool
-  ensures (!turn || t_via >= 0 || f_via < 0 || f_via >= 2 || (f_via == 1 && f_rai)) ==> !result
-  ensures (turn && t_via < 0 && !claim && (f_via == 0 || (f_via == 1 && !f_rai))) ==> result
-  ensures (turn && t_via < 0 && claim && c_via == 0 && f_via == 0) ==> result == (c_sched == f_sched)
-  ensures (turn && t_via < 0 && claim && c_via >= 0 && c_via != f_via) ==> !result
-{
-  if !turn || t_via >= 0 || f_via < 0 {
-    return false;
-  }
-  if f_via != 0 && f_via != 1 {
-    return false;
-  }
-  if f_via == 1 && f_rai {
-    return false;
-  }
-  return !claim
-    || same_sent_from(c_via, c_rvia, c_sched, c_dev, c_rai, c_title, c_sess, c_turn, c_chain, c_count,
-                      f_via, f_rvia, f_sched, f_dev, f_rai, f_title, f_sess, f_turn, f_chain, f_count);
-}
-
-// ---------------------------------------------------------------- steerableOrigin (steer-steps.ts:34)
-// approvalOf() / budgetOf() arrive as values (approval, budget_session, budget_id; README.md "Callbacks").
-pub fn steerable_origin(
-  turn: bool,
-  t_via: i64, t_rvia: i64, t_sched: bool, t_dev: str, t_rai: bool, t_title: Option<String>, t_sess: str, t_turn: str,
-  t_chain: str, t_count: i64,
-  t_approval: i64, t_bsess: Option<String>, t_bid: Option<String>,
-  claim: bool,
-  c_via: i64, c_rvia: i64, c_sched: bool, c_dev: str, c_rai: bool, c_title: Option<String>, c_sess: str, c_turn: str,
-  c_chain: str, c_count: i64,
-  f_via: i64, f_rvia: i64, f_sched: bool, f_dev: str, f_rai: bool, f_title: Option<String>, f_sess: str, f_turn: str,
-  f_chain: str, f_count: i64,
-  approval: i64, budget_session: Option<String>, budget_id: Option<String>) -> bool
-  ensures (!turn && f_via < 0) ==> result
-  ensures (!turn && f_via >= 0) ==> !result
-  ensures (turn && t_via == 0 && f_via == 0) ==> result == (t_sched == f_sched)
-  ensures (turn && t_via == 1 && f_via == 1 && t_rai != f_rai) ==> !result
-  ensures (turn && t_via == 2 && t_rvia == 0 && f_via == 0 && f_sched == t_sched && approval == 0)
-    ==> result == (t_approval <= 0)
-  ensures (turn && t_via == 2 && t_rvia == 0 && f_via == 0 && f_sched == t_sched && approval == 2 && t_approval <= 2)
-    ==> result
-  ensures (turn && t_via == 2 && t_rvia == 0 && f_via == 0 && f_sched != t_sched) ==> !result
-  ensures (turn && t_via == 2 && f_via == 2 && f_count != 1 && t_count == 1) ==> !result
+// approvalOf() / budgetOf() arrive as values (approval, budget; README.md "Callbacks").
+pub fn steerable_origin(turn: bool, t: Turn, claimed: bool, claim: Claim, from: SentFrom, approval: Approval,
+                        budget: Option<BudgetRef>) -> bool
+  ensures !turn && is_variant(from, SentFrom::Absent) ==> result
+  ensures !turn && !is_variant(from, SentFrom::Absent) ==> !result
+  ensures turn && is_variant(t.sent_from, SentFrom::Local) && is_variant(from, SentFrom::Local)
+    ==> result == (variant_field(t.sent_from, SentFrom::Local, scheduled) == variant_field(from, SentFrom::Local, scheduled))
+  ensures turn && is_variant(t.sent_from, SentFrom::Ai) && is_variant(from, SentFrom::Local)
+    && is_variant(variant_field(t.sent_from, SentFrom::Ai, root), Root::Local)
+    && variant_field(variant_field(t.sent_from, SentFrom::Ai, root), Root::Local, scheduled) == variant_field(from, SentFrom::Local, scheduled)
+    && approval == Approval::Ask ==> result == (t.approval == None || t.approval == Some(Approval::Ask))
+  ensures turn && is_variant(t.sent_from, SentFrom::Ai) && is_variant(from, SentFrom::Local)
+    && is_variant(variant_field(t.sent_from, SentFrom::Ai, root), Root::Local)
+    && variant_field(variant_field(t.sent_from, SentFrom::Ai, root), Root::Local, scheduled) == variant_field(from, SentFrom::Local, scheduled)
+    && approval == Approval::Full ==> result
+  ensures turn && is_variant(t.sent_from, SentFrom::Ai) && is_variant(from, SentFrom::Local)
+    && is_variant(variant_field(t.sent_from, SentFrom::Ai, root), Root::Local)
+    && variant_field(variant_field(t.sent_from, SentFrom::Ai, root), Root::Local, scheduled) != variant_field(from, SentFrom::Local, scheduled)
+    ==> !result
+  ensures turn && is_variant(t.sent_from, SentFrom::Ai) && is_variant(from, SentFrom::Ai)
+    && variant_field(from, SentFrom::Ai, chain_count) != 1 && variant_field(t.sent_from, SentFrom::Ai, chain_count) == 1 ==> !result
 {
   // turn?.sentFrom
-  let mut o_via: i64 = -1;
+  let mut same: bool = false;
   if turn {
-    o_via = t_via;
+    same = same_sent_from(t.sent_from, from);
+  } else {
+    match from {
+      SentFrom::Absent => { same = true; },
+      _ => {}
+    }
   }
-  if same_sent_from(o_via, t_rvia, t_sched, t_dev, t_rai, t_title, t_sess, t_turn, t_chain, t_count,
-                    f_via, f_rvia, f_sched, f_dev, f_rai, f_title, f_sess, f_turn, f_chain, f_count)
-    || adoptable_origin(turn, t_via, claim, c_via, c_rvia, c_sched, c_dev, c_rai, c_title, c_sess, c_turn, c_chain, c_count,
-                        f_via, f_rvia, f_sched, f_dev, f_rai, f_title, f_sess, f_turn, f_chain, f_count) {
+  if same || adoptable_origin(turn, t, claimed, claim, from) {
     return true;
   }
-  if o_via != 2 || f_via < 0 {
+  if !turn {
     return false;
   }
-  if f_via == 2 {
-    // from.root vs origin.root
-    if !string_eq(f_sess, t_sess) || f_count != 1
-      || !same_sent_from(f_rvia, -1, f_sched, f_dev, f_rai, f_title, "", "", "", 0,
-                         t_rvia, -1, t_sched, t_dev, t_rai, t_title, "", "", "", 0) {
-      return false;
-    }
-    if !same_opt(budget_session, t_bsess) || !same_opt(budget_id, t_bid) {
-      return false;
-    }
-  } else if !same_sent_from(f_via, f_rvia, f_sched, f_dev, f_rai, f_title, f_sess, f_turn, f_chain, f_count,
-                            t_rvia, -1, t_sched, t_dev, t_rai, t_title, "", "", "", 0) {
-    return false;
+  match from {
+    SentFrom::Absent => { return false; },
+    _ => {}
   }
-  let mut ta: i64 = t_approval;
-  if t_approval < 0 {
-    ta = 0;
+  match t.sent_from {
+    SentFrom::Ai(session_id, turn_id, chain_id, chain_count, root) => {
+      match from {
+        SentFrom::Ai(s, u, c, count, r) => {
+          if !string_eq(s, session_id) || count != 1 || !same_root(r, root) {
+            return false;
+          }
+          if !same_budget(budget, t.budget) {
+            return false;
+          }
+        },
+        _ => {
+          if !same_as_root(from, root) {
+            return false;
+          }
+        }
+      }
+    },
+    _ => { return false; }
   }
-  return narrower_approval(approval, ta) == ta;
+  let mut turn_approval: Approval = Approval::Ask;
+  match t.approval {
+    Some(a) => { turn_approval = a; },
+    None => {}
+  }
+  return narrower_approval(approval, turn_approval) == turn_approval;
 }
 
 // ---------------------------------------------------------------- claimOrigin (steer-steps.ts:48)
-// live: the chain's claim count (0 = no claim). Returns the new count; the host stores `from` when it becomes 1 from 0.
-pub fn claim_origin(
-  live: i64,
-  c_via: i64, c_rvia: i64, c_sched: bool, c_dev: str, c_rai: bool, c_title: Option<String>, c_sess: str, c_turn: str,
-  c_chain: str, c_count: i64,
-  t_via: i64,
-  f_via: i64, f_rvia: i64, f_sched: bool, f_dev: str, f_rai: bool, f_title: Option<String>, f_sess: str, f_turn: str,
-  f_chain: str, f_count: i64) -> i64
-  requires 0 <= live && live < 9223372036854775807
-  ensures result == live || result == live + 1
-  ensures (f_via < 0 || t_via >= 0 || f_via >= 2 || (f_via == 1 && f_rai)) ==> result == live
-  ensures (live == 0 && t_via < 0 && (f_via == 0 || (f_via == 1 && !f_rai))) ==> result == 1
-  ensures (live > 0 && t_via < 0 && c_via == 0 && f_via == 0 && c_sched == f_sched) ==> result == live + 1
-  ensures (live > 0 && t_via < 0 && c_via == 0 && f_via == 0 && c_sched != f_sched) ==> result == live
+// Returns the chain's new claim count (0 = no claim); the host stores `from` when the claim is new.
+pub fn claim_origin(claimed: bool, claim: Claim, turn: Turn, from: SentFrom) -> usize
+  requires claim.live <= 9007199254740991
+  ensures claimed ==> result == claim.live || result == claim.live + 1
+  ensures !claimed ==> result <= 1
+  ensures claimed && (is_variant(from, SentFrom::Absent) || is_variant(from, SentFrom::Ai) || !is_variant(turn.sent_from, SentFrom::Absent))
+    ==> result == claim.live
+  ensures !claimed && is_variant(turn.sent_from, SentFrom::Absent) && is_variant(from, SentFrom::Local) ==> result == 1
+  ensures claimed && is_variant(turn.sent_from, SentFrom::Absent) && is_variant(claim.from, SentFrom::Local) && is_variant(from, SentFrom::Local)
+    && variant_field(claim.from, SentFrom::Local, scheduled) == variant_field(from, SentFrom::Local, scheduled)
+    ==> result == claim.live + 1
+  ensures claimed && is_variant(turn.sent_from, SentFrom::Absent) && is_variant(claim.from, SentFrom::Local) && is_variant(from, SentFrom::Local)
+    && variant_field(claim.from, SentFrom::Local, scheduled) != variant_field(from, SentFrom::Local, scheduled)
+    ==> result == claim.live
 {
-  if f_via < 0
-    || !adoptable_origin(true, t_via, live > 0, c_via, c_rvia, c_sched, c_dev, c_rai, c_title, c_sess, c_turn, c_chain,
-                         c_count, f_via, f_rvia, f_sched, f_dev, f_rai, f_title, f_sess, f_turn, f_chain, f_count) {
+  let mut live: usize = 0;
+  if claimed {
+    live = claim.live;
+  }
+  if !adoptable_origin(true, turn, claimed, claim, from) {
     return live;
   }
-  if live > 0 {
-    return live + 1;
-  }
-  return 1;
+  return live + 1;
 }
 
 // ---------------------------------------------------------------- releaseClaim (steer-steps.ts:55)
-// Returns the new count; 0 = the claim is released (live >= 1 here, so live - 1 == 0 is `delete chain.claim`).
-pub fn release_claim(
-  live: i64,
-  c_via: i64, c_rvia: i64, c_sched: bool, c_dev: str, c_rai: bool, c_title: Option<String>, c_sess: str, c_turn: str,
-  c_chain: str, c_count: i64,
-  s_via: i64, s_rvia: i64, s_sched: bool, s_dev: str, s_rai: bool, s_title: Option<String>, s_sess: str, s_turn: str,
-  s_chain: str, s_count: i64) -> i64
-  requires 0 <= live
-  ensures live == 0 ==> result == 0
-  ensures s_via < 0 ==> result == live
-  ensures result == live || result == live - 1
-  ensures (live > 0 && c_via == 0 && s_via == 0 && c_sched == s_sched) ==> result == live - 1
-  ensures (live > 0 && c_via >= 0 && s_via >= 0 && c_via != s_via) ==> result == live
+// Returns the new count; 0 = no claim left (a held claim has live >= 1, so 1 -> 0 is `delete chain.claim`).
+pub fn release_claim(claimed: bool, claim: Claim, step_from: SentFrom) -> usize
+  requires !claimed || claim.live >= 1
+  ensures !claimed ==> result == 0
+  ensures claimed && is_variant(step_from, SentFrom::Absent) ==> result == claim.live
+  ensures claimed ==> result == claim.live || result == claim.live - 1
+  ensures claimed && is_variant(claim.from, SentFrom::Local) && is_variant(step_from, SentFrom::Local)
+    && variant_field(claim.from, SentFrom::Local, scheduled) == variant_field(step_from, SentFrom::Local, scheduled)
+    ==> result == claim.live - 1
+  ensures claimed && is_variant(claim.from, SentFrom::Local) && is_variant(step_from, SentFrom::Remote) ==> result == claim.live
 {
-  if live <= 0 || s_via < 0
-    || !same_sent_from(c_via, c_rvia, c_sched, c_dev, c_rai, c_title, c_sess, c_turn, c_chain, c_count,
-                       s_via, s_rvia, s_sched, s_dev, s_rai, s_title, s_sess, s_turn, s_chain, s_count) {
-    return live;
+  if !claimed {
+    return 0;
   }
-  return live - 1;
+  match step_from {
+    SentFrom::Absent => { return claim.live; },
+    _ => {}
+  }
+  if !same_sent_from(claim.from, step_from) {
+    return claim.live;
+  }
+  return claim.live - 1;
 }

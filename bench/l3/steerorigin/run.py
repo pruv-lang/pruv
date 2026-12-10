@@ -1,15 +1,17 @@
-"""LMAP-DA runner: generated cases (boundaries + random) judged by Node on the Lair source lines at a5814a70, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a smoke perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+"""LMAP-ACR runner: generated cases (fixed + random) judged by Node on the Lair source at dc75b4738 (RANGES below), hand
+Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; perf cells against hand
+(same_sent_from and steerable_origin, M = 10,000 calls, L = 1,000,000 calls over 1,024 inputs), with allocations, peak heap
+and max RSS. LAIR_REPO names the Lair checkout.
+usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, copy, importlib.util, json, random, shutil, subprocess
+import argparse, copy, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = 'a5814a70'
+LAIR_COMMIT = 'dc75b4738'
 STEER, ACTIONS, CORE = 'src/backend/steer-steps.ts', 'src/backend/app-actions.ts', 'src/shared/core-types.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -19,67 +21,25 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
-ap.add_argument('--sizes', default='10000,1000000', help='perf n (calls) for the M and L cells')
+ap.add_argument('--cells', default='M,L', help='perf cells')
 ap.add_argument('--lair-copy', help=f'a folder holding {STEER}, {ACTIONS} and {CORE} at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
+ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/steerorigin.rs'
 
-# The exact source lines judged (asserted once each), in order: APPROVAL_RANK is core-types.ts:4, sameSentFrom
-# app-actions.ts:298, narrowerApproval app-actions.ts:320, adoptableOrigin steer-steps.ts:22, steerableOrigin 34,
-# claimOrigin 48, releaseClaim 55.
-LINES = [
-    (CORE, 'export const APPROVAL_RANK: Readonly<Record<ApprovalMode, number>> = { ask: 0, workspace: 1, full: 2 };'),
-    (ACTIONS,
-     'export function sameSentFrom(a: SentFrom | undefined, b: SentFrom | undefined): boolean {\n'
-     '  if (!a || !b) return !a && !b;\n'
-     '  if (a.via !== b.via) return false;\n'
-     '  // 같은 기기라도 그 컴퓨터 AI 가 보낸 글과 사람 글, 다른 대화(제목)의 AI 글은 다른 출처다. 대기열에서 한 요청으로 합치면 보낸 곳 줄이 다른 글에 붙는다(B-1046).\n'
-     "  if (a.via === 'remote' && b.via === 'remote') return a.deviceId === b.deviceId && Boolean(a.ai) === Boolean(b.ai) && a.ai?.sessionTitle === b.ai?.sessionTitle;\n"
-     "  if (a.via === 'ai' && b.via === 'ai') return a.sessionId === b.sessionId && a.turnId === b.turnId && a.chainId === b.chainId && a.chainCount === b.chainCount;\n"
-     '  // 예약 실행과 사람이 이 컴퓨터에서 보낸 글은 다른 출처다. 사람 글이 예약 차례에 끼면 그 뒤 화면 명령이 사람 창 대신 앞 창으로 가기 때문이다(B-954 감사).\n'
-     "  if (a.via === 'local' && b.via === 'local') return (a.scheduled === true) === (b.scheduled === true);\n"
-     '  return true;\n'
-     '}'),
-    (ACTIONS,
-     'export function narrowerApproval(a: ApprovalMode, b: ApprovalMode): ApprovalMode {\n'
-     '  return APPROVAL_RANK[a] <= APPROVAL_RANK[b] ? a : b;\n'
-     '}'),
-    (STEER,
-     "export function adoptableOrigin(turn: Turn | undefined, claim: SteerChain['claim'], from: SentFrom | undefined): boolean {\n"
-     '  if (!turn || turn.sentFrom || !from) return false;\n'
-     "  if (from.via !== 'local' && from.via !== 'remote') return false;\n"
-     '  // 다른 컴퓨터 AI 가 보낸 글(remote 의 ai)은 사람 글이 아니다. 받아들이면 앞 사람 말풍선 위에 그 컴퓨터 줄이 붙는다(B-1046).\n'
-     "  if (from.via === 'remote' && from.ai) return false;\n"
-     '  return !claim || sameSentFrom(claim.from, from);\n'
-     '}'),
-    (STEER,
-     "export function steerableOrigin(turn: Turn | undefined, claim: SteerChain['claim'], from: SentFrom | undefined, approvalOf: () => ApprovalMode, budgetOf: () => BudgetRef | undefined): boolean {\n"
-     '  if (sameSentFrom(turn?.sentFrom, from) || adoptableOrigin(turn, claim, from)) return true;\n'
-     '  const origin = turn?.sentFrom;\n'
-     "  if (!turn || origin?.via !== 'ai' || !from) return false;\n"
-     "  if (from.via === 'ai') {\n"
-     '    if (from.sessionId !== origin.sessionId || from.chainCount !== 1 || !sameSentFrom(from.root, origin.root)) return false;\n'
-     '    const budget = budgetOf();\n'
-     '    if (budget?.sessionId !== turn.budget?.sessionId || budget?.budgetId !== turn.budget?.budgetId) return false;\n'
-     '  } else if (!sameSentFrom(from, origin.root)) return false;\n'
-     "  const turnApproval = turn.execution?.approval ?? 'ask';\n"
-     '  return narrowerApproval(approvalOf(), turnApproval) === turnApproval;\n'
-     '}'),
-    (STEER,
-     'export function claimOrigin(chain: SteerChain, turn: Turn, from: SentFrom | undefined): void {\n'
-     '  if (!from || !adoptableOrigin(turn, chain.claim, from)) return;\n'
-     '  if (chain.claim) chain.claim.live++;\n'
-     '  else chain.claim = { from: structuredClone(from), live: 1 };\n'
-     '}'),
-    (STEER,
-     'export function releaseClaim(chain: SteerChain, step: SteerStep): void {\n'
-     '  const claim = chain.claim;\n'
-     '  if (!claim || !step.sentFrom || !sameSentFrom(claim.from, step.sentFrom)) return;\n'
-     '  if (--claim.live <= 0) delete chain.claim;\n'
-     '}'),
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Each range is
+# asserted by number and hash, so a different file cannot pass. In order: APPROVAL_RANK, sameSentFrom, narrowerApproval,
+# adoptableOrigin, steerableOrigin, claimOrigin, releaseClaim.
+RANGES = [
+    (CORE, 4, 4, '93ade6ca38e850eb0c01945a1b837885f8c0db1fcb0b99fa07fed6ba10b2a247'),
+    (ACTIONS, 353, 362, '8b0e86aee7f73ee9ed457a455a88bbab8d0d60231a48aea551225dadd6f5afe5'),
+    (ACTIONS, 375, 377, 'fc84fb3c43244d5fc128714c93b7ab0976a5abda4dff6030b13a2f7d11e3bb27'),
+    (STEER, 22, 28, 'c444849205b0a6d55619ec448deb39592f77972a2eff1505e46660a0ccd2bd1a'),
+    (STEER, 34, 45, 'f7bbd65d94203c7e189237dd01b8c28906ef09889a609e38e554e975f483bfa1'),
+    (STEER, 48, 52, 'c92d09c8a48e79d2538a51581dc76f2d51d6fb1ac40120436b22d075b0fe30c6'),
+    (STEER, 55, 59, 'fe09bc84ce93b158fff611334e2f1dcf1845a641b46a1ea23ea87748588f673b'),
 ]
 
 
@@ -97,14 +57,15 @@ def lair_copy():
         else:
             texts[f] = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
                                       check=True).stdout
-    for f, w in LINES:
-        lines = texts[f].split('\n')
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (f, w[:50], hits)
-    s = '\n'.join(w for _, w in LINES) + '\n'
-    (dst / 'steer.ts').write_text(s)
-    (dst / 'spec_steer.ts').write_text(s)
+    parts = []
+    for f, a, b, h in RANGES:
+        w = '\n'.join(texts[f].split('\n')[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
+        parts.append(w)
+    src = '\n'.join(parts) + '\n'
+    (dst / 'steer.ts').write_text(src)
+    (dst / 'spec_steer.ts').write_text(src)
+    print(f'source: {src.count(chr(10))} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, hash)')
     return dst
 
 
@@ -123,7 +84,7 @@ DEVS = [uuid(R0) for _ in range(3)]
 ODD = ['', SESS[0][:-1] + ('0' if SESS[0][-1] != '0' else '1'), SESS[0][:8], 'é' + SESS[0][1:], DEVS[0].upper()]
 TITLES = [None, '', 't', 'T', '다른 대화', 't ']
 COUNTS = [1, 1, 1, 2, 3, 4, 5]
-ODD_COUNTS = [0, -1, 6, 2 ** 31, 2 ** 53 - 1]
+ODD_COUNTS = [0, -1, 6, 2 ** 31, 2 ** 53 - 1]     # -1 is outside the typed domain (usize): such cases are dropped
 
 
 def pick(r, pool):
@@ -153,7 +114,7 @@ def gen_root(r, human=False):
             t = r.choice(TITLES)
             s['ai'] = {} if t is None else {'sessionTitle': t}
         return s
-    return {'via': 'mail'}                  # outside the union (accident row A1)
+    return {'via': 'mail'}                  # outside the union (A1): such cases are dropped, counted
 
 
 def gen_ai(r, root=None):
@@ -241,6 +202,61 @@ def gen_claim(r, like=None):
             'live': r.choice([1, 1, 2, 3, 7])}
 
 
+# Fixed boundary cases (counted apart from the generated ones).
+def pinned_cases():
+    loc, sch = {'via': 'local'}, {'via': 'local', 'scheduled': True}
+    rem = {'via': 'remote', 'deviceId': DEVS[0]}
+    ais = [rem, {**rem, 'ai': {}}, {**rem, 'ai': {'sessionTitle': ''}}, {**rem, 'ai': {'sessionTitle': 't'}}]
+
+    def ai(count, root):
+        return {'via': 'ai', 'sessionId': SESS[0], 'turnId': TURNS[0], 'chainId': CHAINS[0], 'chainCount': count, 'root': root}
+
+    cases = []
+    senders = [None, loc, sch] + ais + [ai(1, loc)]
+    # both absent / one absent, every remote `ai` form against every other, scheduled against not
+    for a in senders:
+        for b in senders:
+            cases.append({'p': 'S', 'a': a, 'b': b})
+    # an ai turn and an ai sender with chain count 0 / 1 / 2, same and other root
+    for n in (0, 1, 2):
+        for root in (loc, sch):
+            turn = {'id': 't', 'sentFrom': ai(3, loc)}
+            cases.append({'p': 'T', 'turn': turn, 'claim': None, 'from': ai(n, root), 'approval': 'ask', 'budget': None})
+    # no turn; a turn that already has a sender
+    for turn in (None, {'id': 't', 'sentFrom': loc}):
+        for f in (None, loc, sch):
+            cases.append({'p': 'A', 'turn': turn, 'claim': None, 'from': f})
+            cases.append({'p': 'T', 'turn': turn, 'claim': None, 'from': f, 'approval': 'full', 'budget': None})
+    # turn approval absent / each value against each current approval
+    for ta in (None, 'ask', 'workspace', 'full'):
+        for a in ('ask', 'workspace', 'full'):
+            turn = {'id': 't', 'sentFrom': ai(1, loc)}
+            if ta:
+                turn['execution'] = {'approval': ta}
+            cases.append({'p': 'T', 'turn': turn, 'claim': None, 'from': loc, 'approval': a, 'budget': None})
+    # budget absent on one side, on both, equal, another budget id
+    bud = {'sessionId': SESS[0], 'budgetId': 'b1'}
+    for tb, nb in ((None, None), (bud, None), (None, bud), (bud, bud), (bud, {**bud, 'budgetId': 'b2'})):
+        turn = {'id': 't', 'sentFrom': ai(1, loc)}
+        if tb:
+            turn['budget'] = tb
+        cases.append({'p': 'T', 'turn': turn, 'claim': None, 'from': ai(1, loc), 'approval': 'ask', 'budget': nb})
+    # a claim with one live step released to none; a claim held by another via
+    cases.append({'p': 'R', 'claim': {'from': loc, 'live': 1}, 'step': {'id': 's', 'sentFrom': loc}})
+    for f in (loc, rem):
+        other = rem if f is loc else loc
+        cases.append({'p': 'A', 'turn': {'id': 't'}, 'claim': {'from': other, 'live': 1}, 'from': f})
+        cases.append({'p': 'C', 'turn': {'id': 't'}, 'claim': {'from': other, 'live': 1}, 'from': f})
+        cases.append({'p': 'R', 'claim': {'from': other, 'live': 1}, 'step': {'id': 's', 'sentFrom': f}})
+    return cases
+
+
+def outside(cs):
+    """a case holding a value the types cannot: an unknown `via`, a negative chain count."""
+    t = json.dumps(cs)
+    return '"via": "mail"' in t or '"chainCount": -' in t
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -294,67 +310,69 @@ def gen_cases():
             claim = gen_claim(r)
             s = near(r, claim['from']) if claim and r.random() < 0.7 else gen_sender(r)
             cases.append({'p': 'R', 'claim': claim, 'step': {'id': 's'} if s is None else {'id': 's', 'sentFrom': s}})
-    return cases
+    kept = [cs for cs in cases if not outside(cs)]
+    fixed = pinned_cases()
+    assert not any(outside(cs) for cs in fixed)
+    print(f'fixed cases pinned apart: {len(fixed)}; dropped as outside the typed domain: {len(cases) - len(kept)}')
+    return fixed + kept
 
 
-# ---------------------------------------------------------------- harness lines (README.md "Sender group")
-VIA = {'local': 0, 'remote': 1, 'ai': 2}
-
-
+# ---------------------------------------------------------------- harness lines (the format is at the top of harness.rs)
 def hx(s):
     return 'x' + s.encode('utf-8').hex()
 
 
-def ox(s):
-    return '-' if s is None else hx(s)
-
-
-def own(s):
-    """(via, sched, dev, rai, title) of a root-shaped sender."""
-    v = VIA.get(s['via'], 3)
-    ai = s.get('ai')
-    return v, s.get('scheduled') is True, s.get('deviceId', ''), ai is not None, (ai or {}).get('sessionTitle')
-
-
-def group(s):
+def sender(s):
     if s is None:
-        return ['-1', '-1', '0', 'x', '0', '-', 'x', 'x', 'x', '0']
-    if s['via'] == 'ai':
-        v, sc, dev, rai, title = own(s['root'])
-        return ['2', str(v), str(int(sc)), hx(dev), str(int(rai)), ox(title), hx(s['sessionId']), hx(s['turnId']),
-                hx(s['chainId']), str(s['chainCount'])]
-    v, sc, dev, rai, title = own(s)
-    return [str(v), '-1', str(int(sc)), hx(dev), str(int(rai)), ox(title), 'x', 'x', 'x', '0']
+        return ['-']
+    if s['via'] == 'local':
+        return ['L', str(int(s.get('scheduled') is True))]
+    if s['via'] == 'remote':
+        ai = s.get('ai')
+        if ai is None:
+            tail = ['h']
+        elif 'sessionTitle' not in ai:
+            tail = ['a']
+        else:
+            tail = ['t', hx(ai['sessionTitle'])]
+        return ['R', hx(s['deviceId'])] + tail
+    return ['A', hx(s['sessionId']), hx(s['turnId']), hx(s['chainId']), str(s['chainCount'])] + sender(s['root'])
 
 
-def via(s):
-    return -1 if s is None else VIA.get(s['via'], 3)
+def approval(a):
+    return '-' if a is None else str(APPROVALS.index(a))
+
+
+def budget(b):
+    return ['-'] if b is None else ['B', hx(b['sessionId']), hx(b['budgetId'])]
+
+
+def turn_words(t):
+    if t is None:
+        return ['-']
+    return ['U'] + sender(t.get('sentFrom')) + [approval((t.get('execution') or {}).get('approval'))] + budget(t.get('budget'))
+
+
+def claim_words(cl):
+    return ['-'] if cl is None else ['M', str(cl['live'])] + sender(cl['from'])
 
 
 def harness_line(cs):
     p = cs['p']
     if p == 'N':
-        return f"N {APPROVALS.index(cs['a'])} {APPROVALS.index(cs['b'])}"
-    if p == 'S':
-        return ' '.join(['S'] + group(cs['a']) + group(cs['b']))
-    claim = cs.get('claim')
-    cl = ['1' if claim else '0'] + group(claim['from'] if claim else None)
-    live = str(claim['live']) if claim else '0'
-    if p == 'A':
-        turn = cs['turn']
-        return ' '.join(['A', '1' if turn else '0', str(via(turn.get('sentFrom')) if turn else -1)] + cl + group(cs['from']))
-    if p == 'C':
-        return ' '.join(['C', live] + cl[1:] + [str(via(cs['turn'].get('sentFrom')))] + group(cs['from']))
-    if p == 'R':
-        return ' '.join(['R', live] + cl[1:] + group(cs['step'].get('sentFrom')))
-    turn = cs['turn']
-    ex = (turn or {}).get('execution') or {}
-    ta = APPROVALS.index(ex['approval']) if 'approval' in ex else -1
-    tb = (turn or {}).get('budget')
-    b = cs['budget']
-    return ' '.join(['T', '1' if turn else '0'] + group(turn.get('sentFrom') if turn else None)
-                    + [str(ta), ox(tb['sessionId'] if tb else None), ox(tb['budgetId'] if tb else None)] + cl + group(cs['from'])
-                    + [str(APPROVALS.index(cs['approval'])), ox(b['sessionId'] if b else None), ox(b['budgetId'] if b else None)])
+        w = [approval(cs['a']), approval(cs['b'])]
+    elif p == 'S':
+        w = sender(cs['a']) + sender(cs['b'])
+    elif p == 'A':
+        w = turn_words(cs['turn']) + claim_words(cs['claim']) + sender(cs['from'])
+    elif p == 'T':
+        w = (turn_words(cs['turn']) + claim_words(cs['claim']) + sender(cs['from']) + [approval(cs['approval'])]
+             + budget(cs['budget']))
+    elif p == 'C':
+        w = claim_words(cs['claim']) + turn_words(cs['turn']) + sender(cs['from'])
+    else:
+        w = claim_words(cs['claim']) + sender(cs['step'].get('sentFrom'))
+    return ' '.join([p] + w)
 
 
 def manifest(root):
@@ -382,7 +400,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/steerorigin.rs')))
+                       .replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -449,17 +467,20 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('rank_ws', '  if code == 1 {\n    return 1;', '  if code == 1 {\n    return 2;'),
-    ('remote_title', '(!a_rai || same_opt(a_title, b_title))', '(!a_rai || true)'),
-    ('ai_turn', 'string_eq(a_sess, b_sess) && string_eq(a_turn, b_turn) && ', 'string_eq(a_sess, b_sess) && '),
-    ('remote_ai_human', '  if f_via == 1 && f_rai {', '  if f_via == 1 && false {'),
-    ('chain_first', 'f_count != 1\n', 'f_count != 2\n'),
-    ('budget_id', '!same_opt(budget_id, t_bid)', 'false'),
-    ('ask_default', '    ta = 0;', '    ta = 1;'),
-    ('claim_any', 'adoptable_origin(true, t_via, live > 0,', 'adoptable_origin(true, t_via, false,'),
-    ('release_other', '    || !same_sent_from(c_via, c_rvia, c_sched, c_dev, c_rai, c_title, c_sess, c_turn, c_chain, c_count,\n'
-                      '                       s_via,', '    || !same_sent_from(c_via, c_rvia, c_sched, c_dev, c_rai, c_title, c_sess, c_turn, c_chain, c_count,\n'
-                      '                       c_via,'),
+    ('rank_ws', 'Approval::Workspace => { return 1; },', 'Approval::Workspace => { return 2; },'),
+    ('remote_title', 'RemoteAi::AiTitled(y) => { return string_eq(x, y); },', 'RemoteAi::AiTitled(y) => { return true; },'),
+    ('ai_turn', 'string_eq(s, s2) && string_eq(t, t2) && ', 'string_eq(s, s2) && '),
+    ('remote_ai_human', '        RemoteAi::Human => {},\n        _ => { return false; }', '        RemoteAi::Human => {},\n        _ => {}'),
+    ('chain_first', 'count != 1 || !same_root', 'count != 2 || !same_root'),
+    ('budget_id', ' && string_eq(x.budget_id, y.budget_id)', ''),
+    ('ask_default', 'let mut turn_approval: Approval = Approval::Ask;', 'let mut turn_approval: Approval = Approval::Workspace;'),
+    ('claim_any', 'if !adoptable_origin(true, turn, claimed, claim, from) {', 'if !adoptable_origin(true, turn, false, claim, from) {'),
+    ('release_other', 'if !same_sent_from(claim.from, step_from) {', 'if !same_sent_from(claim.from, claim.from) {'),
+    ('titled-equals-untitled', '        RemoteAi::Ai => { return true; },\n',
+     '        RemoteAi::Ai => { return true; },\n        RemoteAi::AiTitled(z) => { return true; },\n'),
+    ('missing-approval-full', '    None => {}\n  }\n  return narrower_approval',
+     '    None => { turn_approval = Approval::Full; }\n  }\n  return narrower_approval'),
+    ('adopt-ai-sender', 'SentFrom::Ai(s, u, c, n, r) => { return false; },', 'SentFrom::Ai(s, u, c, n, r) => {},'),
 ]
 
 
@@ -486,30 +507,89 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf
+def measure_mem(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', n, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'mem {lane} {n} exit {p.returncode}')
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
-        for n in args.sizes.split(','):
+        for n in args.cells.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                mp, mh = measure_mem(exe, n, lane), measure_mem(exe, n, lane[:-5] + '_hand')
+                print(f"  {lane[:-5]:<9} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
-failed = False
+def check_structure():
+    """root.pruv against the hand: the same fns (methods included) and the same types (structs / enums with their member
+    names) in file order, and per fn the same count of loops, vector reservations and pushes (a one-char push included)."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+    # the one listed type difference: `SentFrom::Absent` stands for `Option<SentFrom>::None` (LMAPPLAN198-G1)
+    assert root.count('\n  Absent,\n') == 1
+    root = root.replace('\n  Absent,\n', '\n')
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^([ \t]*)(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index(f'\n{m.group(1)}}}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::|string_push_char\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
+failed = check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):

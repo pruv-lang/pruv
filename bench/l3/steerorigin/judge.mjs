@@ -1,7 +1,7 @@
-// LMAP-DA output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// LMAP-ACR output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
 // run.py's lair copy holds steer.ts: APPROVAL_RANK (shared/core-types.ts), sameSentFrom and narrowerApproval
 // (backend/app-actions.ts) and adoptableOrigin, steerableOrigin, claimOrigin, releaseClaim (backend/steer-steps.ts) of
-// Lair a5814a70, the exact source lines asserted line by line, so the other imports of those files are not loaded. Node
+// Lair dc75b4738, the line ranges asserted by number and hash, so the other imports of those files are not loaded. Node
 // strips the types and runs the lines as written. spec_steer.ts is the same text: no known difference needs a spec edit
 // (README.md "Intent / bug / accident").
 import { readFileSync } from 'node:fs';
