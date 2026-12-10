@@ -1,23 +1,25 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-W harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (everything above the ARGS line on rs/llvm) and @TXT@ (the two *Args entries, bare
-// Vec<String> results, and the two *Command entries: the same file on rs/rust, a stub on rs/llvm where they wait on
-// LG-27 / LG-25, so TXT_WAIT is true). The hand Rust is @HAND@. Text results are printed as hex, so any byte survives.
+// LMAP-W harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes;
+// `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the max RSS).
+// The compiled Pruv module is @SOL@, the hand Rust @HAND@. Text results are printed as hex, so any byte survives.
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const TXT_WAIT: bool = @TXTWAIT@;
-
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -61,9 +63,7 @@ fn case(line: &str) -> String {
             let (hs, ps) = if d { (hand::default_tailscale_serve_port(), sol::default_tailscale_serve_port()) }
                            else { let sp: i64 = w[2].parse().unwrap(); (sp, sp) };
             let h = format!("{} {}", words(hand::tailscale_serve_args(port, hs)), hx(&hand::tailscale_serve_command(port, hs)));
-            let p = if TXT_WAIT { "wait".into() } else {
-                format!("{} {}", words(txt::tailscale_serve_args(port, ps)), hx(&txt::tailscale_serve_command(port, ps).text()))
-            };
+            let p = format!("{} {}", words(sol::tailscale_serve_args(port, ps)), hx(&sol::tailscale_serve_command(port, ps).text()));
             format!("{h}\t{p}")
         }
         "O" => {
@@ -71,9 +71,7 @@ fn case(line: &str) -> String {
             let (hs, ps) = if d { (hand::default_tailscale_serve_port(), sol::default_tailscale_serve_port()) }
                            else { let sp: i64 = w[1].parse().unwrap(); (sp, sp) };
             let h = format!("{} {}", words(hand::tailscale_serve_off_args(hs)), hx(&hand::tailscale_serve_off_command(hs)));
-            let p = if TXT_WAIT { "wait".into() } else {
-                format!("{} {}", words(txt::tailscale_serve_off_args(ps)), hx(&txt::tailscale_serve_off_command(ps).text()))
-            };
+            let p = format!("{} {}", words(sol::tailscale_serve_off_args(ps)), hx(&sol::tailscale_serve_off_command(ps).text()));
             format!("{h}\t{p}")
         }
         "H" => { let t = unhex(w[1]); format!("{}\t{}", opt(hand::remote_host(&t)), opt(sol::remote_host(&t))) }
@@ -114,20 +112,28 @@ fn inputs(n: usize) -> Inputs {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, n: usize) {
+/// `only` = Some(lane): run that lane once and print its memory instead of timing every lane.
+fn perf(rounds: usize, n: usize, only: Option<&str>) {
     let it = inputs(n);
     let sum_o = |r: Option<String>| r.map(|s| s.len() as u64).unwrap_or(1);
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
+    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
         ("host_hand", Box::new(|| (0..n).map(|i| sum_o(hand::remote_host(black_box(&it.remotes[i])))).sum())),
         ("host_pruv", Box::new(|| (0..n).map(|i| sum_o(sol::remote_host(black_box(&it.remotes[i])))).sum())),
         ("decode_hand", Box::new(|| (0..n).map(|i| sum_o(hand::percent_decoded_path(black_box(&it.paths[i])))).sum())),
         ("decode_pruv", Box::new(|| (0..n).map(|i| sum_o(sol::percent_decoded_path(black_box(&it.paths[i])))).sum())),
+        ("cmd_hand", Box::new(|| (0..n).map(|i| hand::tailscale_serve_command(black_box(3000 + i as i64 % 60000),
+            443 + (i as i64 & 7)).len() as u64 + hand::tailscale_serve_off_args(black_box(8443))[1].len() as u64).sum())),
+        ("cmd_pruv", Box::new(|| (0..n).map(|i| sol::tailscale_serve_command(black_box(3000 + i as i64 % 60000),
+            443 + (i as i64 & 7)).text().len() as u64 + sol::tailscale_serve_off_args(black_box(8443))[1].len() as u64).sum())),
     ];
-    if !TXT_WAIT {
-        lanes.push(("cmd_hand", Box::new(|| (0..n).map(|i| hand::tailscale_serve_command(black_box(3000 + i as i64 % 60000),
-            443 + (i as i64 & 7)).len() as u64 + hand::tailscale_serve_off_args(black_box(8443))[1].len() as u64).sum())));
-        lanes.push(("cmd_pruv", Box::new(|| (0..n).map(|i| txt::tailscale_serve_command(black_box(3000 + i as i64 % 60000),
-            443 + (i as i64 & 7)).text().len() as u64 + txt::tailscale_serve_off_args(black_box(8443))[1].len() as u64).sum())));
+    if let Some(lane) = only {
+        let run = &lanes.iter().find(|l| l.0 == lane).expect("lane").1;
+        let base = LIVE.load(Ordering::Relaxed);
+        PEAK.store(base, Ordering::Relaxed);
+        let a0 = ALLOCS.load(Ordering::Relaxed);
+        black_box(run());
+        println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
+        return;
     }
     for (name, f) in lanes.iter() {
         black_box(f());
@@ -153,7 +159,8 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), None),
+        "mem" => perf(1, args[2].parse().unwrap(), Some(&args[3])),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> | mem <n> <lane>"),
     }
 }
