@@ -17,17 +17,28 @@ ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 HAND = HERE / 'hand/schedlog.rs'
 LAIR = Path('/Users/spica4345/Projects/lair')
-PIN = '8bd72631'
+PIN = 'dc75b4738'
 SOURCE = 'src/renderer/schedule-local-log.ts'
+PERF_CELLS = [('merge_first', 50), ('merge_first', 500), ('visible_rows', 50), ('visible_rows', 500), ('group', 500)]
+# (name, Pruv text, Pruv replacement, hand text, hand replacement)
 MUTANTS = [
-    ('first_overlap', 'keep = i + 1;', 'if keep == len(old_ends) { keep = i + 1; }',
-     'keep = i + 1;', 'if keep == old_ends.len() { keep = i + 1; }'),
-    ('tie_right_first', 'vec_get::<i64>(src, i)) >= row_at', 'vec_get::<i64>(src, i)) > row_at',
+    ('first_overlap', 'from = i + 1;', 'if from == len(old) { from = i + 1; }',
+     'from = i + 1;', 'if from == old.len() { from = i + 1; }'),
+    ('tie_right_first', 'vec_get::<usize>(src, i)) >= row_at', 'vec_get::<usize>(src, i)) > row_at',
      'src[i]) >= row_at', 'src[i]) > row_at'),
-    ('exclude_at_floor', 'if run_at[i] >= floor {', 'if run_at[i] > floor {',
-     'if run_at[i] >= floor {', 'if run_at[i] > floor {'),
+    ('exclude_at_floor', 'Some(f) => at >= f,', 'Some(f) => at > f,',
+     'Some(f) => at >= f,', 'Some(f) => at > f,'),
+    ('group_local_command', '&& !string_eq(lead.action, "local-command");', ';',
+     '&& lead.action != "local-command"', ''),
+    ('group_across_run', 'if row < run_count {\n    return false;', 'if row < run_count {\n    return true;',
+     'if row < run_count {\n        return false;', 'if row < run_count {\n        return true;'),
+    ('ignore_label', '&& string_eq(lead.label, item.label) ', '',
+     '&& lead.label == item.label ', ''),
+    ('ignore_result', '&& same_outcome(lead.result, item.result)', '',
+     '&& same_outcome(lead.result, item.result)', ''),
+    ('lead_count_long', 'Fold::Lead(size)', 'Fold::Lead(size + 1)',
+     'Fold::Lead(size)', 'Fold::Lead(size + 1)'),
 ]
-
 
 def command(argv, **kwargs):
     return subprocess.run([str(x) for x in argv], text=True, encoding='utf-8',
@@ -39,6 +50,16 @@ def checked(argv, **kwargs):
     if result.returncode:
         raise RuntimeError(result.stdout + result.stderr)
     return result.stdout
+
+
+def max_rss(argv):
+    """Peak resident set of one child, in KiB on Linux and bytes on macOS (compare within one machine)."""
+    child = subprocess.Popen([str(x) for x in argv], stdout=subprocess.DEVNULL)
+    _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    if child.returncode:
+        raise RuntimeError(f'{argv}: exit {child.returncode}')
+    return usage.ru_maxrss
 
 
 def prepare(args, work):
@@ -161,8 +182,10 @@ def run(args, work):
             if mutate:
                 ok &= mutants(work, path / 'mutants', inputs, rustc, backend, g)
             if perf:
-                for n in (50, 500):
-                    print(checked([exe, 'perf', n, args.rounds, args.calls]).strip())
+                for cell, n in PERF_CELLS:
+                    print(f'rs/{backend} ' + checked([exe, 'perf', cell, n, args.rounds, args.calls]).strip())
+                    rss = [max_rss([exe, 'mem', lane, cell, n, args.calls]) for lane in ('hand', 'pruv')]
+                    print(f'rs/{backend} {cell} {n}: max RSS hand {rss[0]}, Pruv {rss[1]}, {rss[1] / rss[0]:.3f}x')
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             print(f'rs/{backend}: {exc}', file=sys.stderr)
             ok = False
