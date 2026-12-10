@@ -1,12 +1,17 @@
-# LMAP-TZ — relocate commit decisions (Lair `project-relocate/commit.ts`)
+# LMAP-TZ / LMAP-ZS — relocate commit decisions (Lair `project-relocate/commit.ts`)
 
-Lair commit `5144fa1c7`. From `src/backend/project-relocate/commit.ts` (the decisions of `commitRelocate`): the inside filter and
+Lair commit `dc75b4738` (LMAP-ZS moved the pin from 5144fa1c7; the four files are byte-identical, so no output changed). From
+`src/backend/project-relocate/commit.ts` (the decisions of `createRelocateCommit`): the inside filter and
 admin hold list, the settings-key conflict, the first archive pick, the archive merge after quiesce, the repo groups for the
 repair, the repair output cut, the session id union, the session folder filter, the rule-target remap, `mapWorktree`, the
 `abandonRename` / `abandon` failure tables and the `recoverRename` / `recover` steps and notices. `liveWorktree` is read from
 `scope.ts`, `createPathMap` from `map.ts` and `withinPath` / `samePath` from `path-compare.ts`, all at that commit. The path
-prefix of `root.pruv` / `hand/relocommit.rs` (`is_sep` … `within_path`, `map_path`, `MAX_TEXT`, `within`) is
-`bench/l3/relocblock`'s code, copied unchanged.
+prefix of `root.pruv` / `hand/relocommit.rs` (`is_sep` … `within_path`, with `Span` and `map_path`) is `bench/l3/relocrows`'
+Rust-shape copy (ZJ, fbcad28b: `Vec<Span>`, usize positions, u8 bytes), copied as is; `MAX_TEXT` / `within` are
+`bench/l3/relocblock`'s.
+
+`run.py --only structure` compares every fn and type of the two files in order: 56 / 56, 0 differences. Ten Pruv helpers
+(`PRUV_ONLY` in run.py) stand for a std method or closure the hand Rust writes inline.
 
 ## Entries (`hand/relocommit.rs`, `root.pruv`, same functions in the same order)
 
@@ -48,8 +53,11 @@ judge runs as linux with cwd `/`.
 
 From this folder in the full Pruv worktree; `PRUVC_RS`, `RUSTC`, `CLANG`, `LAIR_REPO` override. Without the Lair repo pass
 `--lair-copy DIR` (`DIR/src/backend/{project-relocate/commit.ts,project-relocate/scope.ts,project-relocate/map.ts,path-compare.ts}`
-at the pin; the copy is never committed). `run.py` slices the blocks out of `commit.ts` and `scope.ts`, checks their sha256 and
-wraps each in a function with fake deps.
+at the pin; the copy is never committed). `run.py` cuts the blocks out of `commit.ts` and `scope.ts` by line number, checks
+each block's sha256 (and the whole-file sha256 of `map.ts` and `path-compare.ts`) and wraps each in a function with fake
+deps. LMAP-ZS: 2408 cases = the 1729 of LMAP-TZ + 679 fixed ones (control characters, `"`, `\`, U+2028, U+2029, U+FEFF
+around every text input, empty lists, a relative `to` that keeps `..`), 0 unexplained differences on both back ends;
+35/35 mutants killed.
 
 ```sh
 python3 run.py [--only cases|mutants|structure|perf] [--lair-copy DIR] [--rounds 9] [--random 1500] [--seed 1]
@@ -58,3 +66,7 @@ python3 run.py [--only cases|mutants|structure|perf] [--lair-copy DIR] [--rounds
 Smoke cells: `inside` / `map` / `groups` / `union` M (100 records) and L (1000), `settings` / `rules` M (200 keys), `folders`
 M (500), `first` M (500 moves), `merge` M, `out` M, `abandon_rename`, `recover_notice`; allocation count and peak heap come from
 a counting allocator in `harness.rs`.
+
+LMAP-ZS smoke (PC Linux, median of 9, tree b12928e5 + LMAP-ZS; every cell over 1.0x is GAPS LMAPZS-P1..P31): the largest
+cells are `union` L (rs/rust time 1.75x; rs/llvm time 2.29x, peak heap 3.33x), because ids inside records cannot be
+borrowed set keys and are copied first, and the rs/llvm `map` peak heap (1.64x / 1.68x).

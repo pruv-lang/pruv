@@ -1,9 +1,10 @@
-// LMAP-C hand Rust: the pure path/string logic of three Lair files at 657ef63e.
-//   src/backend/workspace-scan.ts      listable
+// LMAP-C / LMAP-ZR hand Rust: the pure path/string logic of Lair dc75b4738.
+//   src/backend/workspace-scan.ts       listable (SKIPPED_DIRECTORIES, nameParts)
 //   src/backend/project-relocate/map.ts createPathMap (posix; withinPath from src/backend/path-compare.ts)
-//   src/terminal/process-id.ts         the text parts of readProcessStartId / readBootId
+//   src/terminal/process-id.ts          the text parts of readProcessStartId / readBootId (UNKNOWN_ID)
 // Strings are UTF-8 &str read as bytes. Every split point is an ASCII byte, so byte offsets give the same pieces as the
-// UTF-16 offsets the TS uses.
+// UTF-16 offsets the TS uses. The separator, posix and map sections are the text of bench/l3/relocrows/hand/relocrows.rs.
+#![allow(dead_code)]
 
 // ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
 /// Path separator of one OS: '/' everywhere, '\' too on Windows.
@@ -21,8 +22,8 @@ pub fn seg_end(p: &[u8], windows: bool, i: usize) -> usize {
 }
 
 // ------------------------------------------------------------------ workspace-scan.ts listable
-fn skipped_dir(p: &[u8], a: usize, b: usize) -> bool {
-    let s = &p[a..b];
+fn skipped_dir(p: &str, a: usize, b: usize) -> bool {
+    let s = &p.as_bytes()[a..b];
     s == b"node_modules" || s == b"__pycache__" || s == b"venv"
 }
 
@@ -41,7 +42,7 @@ pub fn listable(name: &str, windows: bool) -> bool {
             if p[i] == b'.' {
                 return false;
             }
-            if e < end && skipped_dir(p, i, e) {
+            if e < end && skipped_dir(name, i, e) {
                 return false;
             }
         }
@@ -55,36 +56,43 @@ fn is_dotdot(p: &[u8], a: usize, b: usize) -> bool {
     b - a == 2 && p[a] == b'.' && p[a + 1] == b'.'
 }
 
-/// normalizeString: the kept segments of `p` as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
-/// segment unless there is none or it is '..' itself, and then stays only when `above_root`.
-fn norm_spans(p: &[u8], above_root: bool, lo: &mut Vec<usize>, hi: &mut Vec<usize>) {
+/// A kept path segment `[lo, hi)`.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub lo: usize,
+    pub hi: usize,
+}
+
+/// normalizeString: the kept segments of `p`. '.' and empty segments drop; '..' pops the last kept segment unless
+/// there is none or it is '..' itself, and then stays only when `above_root`.
+fn norm_spans(p: &[u8], above_root: bool) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
     let mut i = 0;
     while i <= p.len() {
         let e = seg_end(p, false, i);
         if is_dotdot(p, i, e) {
-            let k = lo.len();
-            if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
-                lo.truncate(k - 1);
-                hi.truncate(k - 1);
+            let k = spans.len();
+            if k > 0 && !is_dotdot(p, spans[k - 1].lo, spans[k - 1].hi) {
+                spans.truncate(k - 1);
             } else if above_root {
-                lo.push(i);
-                hi.push(e);
+                spans.push(Span { lo: i, hi: e });
             }
         } else if e > i && !(e - i == 1 && p[i] == b'.') {
-            lo.push(i);
-            hi.push(e);
+            spans.push(Span { lo: i, hi: e });
         }
         i = e + 1;
     }
+    spans
 }
 
-fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
+/// The spans joined by '/', appended to out.
+fn push_spans(mut out: String, p: &str, spans: &[Span]) -> String {
     let mut k = 0;
-    while k < lo.len() {
+    while k < spans.len() {
         if k > 0 {
             out.push('/');
         }
-        out.push_str(&p[lo[k]..hi[k]]);
+        out.push_str(&p[spans[k].lo..spans[k].hi]);
         k += 1;
     }
     out
@@ -92,11 +100,9 @@ fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
 
 /// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
 pub fn resolve_abs(p: &str) -> String {
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(p.as_bytes(), false, &mut lo, &mut hi);
+    let spans = norm_spans(p.as_bytes(), false);
     let out = String::from("/");
-    push_spans(out, p, &lo, &hi)
+    push_spans(out, p, &spans)
 }
 
 /// posix.normalize.
@@ -107,17 +113,15 @@ pub fn normalize(p: &str) -> String {
     }
     let abs = b[0] == b'/';
     let trailing = b[b.len() - 1] == b'/';
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(b, !abs, &mut lo, &mut hi);
-    if lo.is_empty() {
+    let spans = norm_spans(b, !abs);
+    if spans.is_empty() {
         if abs {
             return String::from("/");
         }
         return String::from(if trailing { "./" } else { "." });
     }
     let out = if abs { String::from("/") } else { String::new() };
-    let mut out = push_spans(out, p, &lo, &hi);
+    let mut out = push_spans(out, p, &spans);
     if trailing {
         out.push('/');
     }
@@ -163,75 +167,68 @@ pub fn map_path(from: &str, to: &str, path: &str) -> String {
 }
 
 // ------------------------------------------------------------------ process-id.ts text parts
-/// Byte length of the JS whitespace (String.prototype.trim and regex \s) starting at `i`, 0 when there is none.
-pub fn ws_at(s: &[u8], i: usize) -> usize {
-    let n = s.len();
-    let c = s[i];
+/// Byte length of the JS whitespace (String.prototype.trim and regex \s) starting at `i`, None when there is none.
+pub fn ws_width(s: &str, i: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let n = b.len();
+    let c = b[i];
     if (9..=13).contains(&c) || c == 32 {
-        return 1;
+        return Some(1);
     }
-    if c == 0xC2 && i + 1 < n && s[i + 1] == 0xA0 {
-        return 2;
+    if c == 0xC2 && i + 1 < n && b[i + 1] == 0xA0 {
+        return Some(2);
     }
     if i + 2 < n {
-        let (d, e) = (s[i + 1], s[i + 2]);
+        let (d, e) = (b[i + 1], b[i + 2]);
         if (c == 0xE1 && d == 0x9A && e == 0x80)
             || (c == 0xE2 && d == 0x80 && ((0x80..=0x8A).contains(&e) || e == 0xA8 || e == 0xA9 || e == 0xAF))
             || (c == 0xE2 && d == 0x81 && e == 0x9F)
             || (c == 0xE3 && d == 0x80 && e == 0x80)
             || (c == 0xEF && d == 0xBB && e == 0xBF)
         {
-            return 3;
+            return Some(3);
         }
     }
-    0
+    None
 }
 
-/// Byte length of the JS whitespace that ends at `j` (exclusive), 0 when there is none.
-pub fn ws_before(s: &[u8], j: usize) -> usize {
-    if j >= 1 && ws_at(s, j - 1) == 1 {
-        return 1;
+/// Byte length of the JS whitespace that ends at `j` (exclusive), None when there is none.
+pub fn ws_before(s: &str, j: usize) -> Option<usize> {
+    let mut k = 1;
+    while k <= 3 && k <= j {
+        if let Some(w) = ws_width(s, j - k) {
+            if w == k {
+                return Some(k);
+            }
+        }
+        k += 1;
     }
-    if j >= 2 && ws_at(s, j - 2) == 2 {
-        return 2;
-    }
-    if j >= 3 && ws_at(s, j - 3) == 3 {
-        return 3;
-    }
-    0
+    None
 }
 
 /// String.prototype.trim as a byte range.
-pub fn trim_range(s: &[u8]) -> (usize, usize) {
-    let mut a = 0;
-    let mut w = 0;
-    if !s.is_empty() {
-        w = ws_at(s, 0);
-    }
-    while w > 0 {
-        a += w;
-        w = 0;
-        if a < s.len() {
-            w = ws_at(s, a);
+pub fn trim_range(s: &str) -> Span {
+    let mut lo = 0;
+    while lo < s.len() {
+        match ws_width(s, lo) {
+            Some(w) => lo += w,
+            None => break,
         }
     }
-    let mut b = s.len();
-    w = 0;
-    if b > a {
-        w = ws_before(s, b);
-    }
-    while w > 0 {
-        if b - w < a {
-            b = a;
-        } else {
-            b -= w;
-        }
-        w = 0;
-        if b > a {
-            w = ws_before(s, b);
+    let mut hi = s.len();
+    while hi > lo {
+        match ws_before(s, hi) {
+            Some(w) => {
+                if hi - lo < w {
+                    hi = lo;
+                } else {
+                    hi -= w;
+                }
+            }
+            None => break,
         }
     }
-    (a, b)
+    Span { lo, hi }
 }
 
 /// Linux: field 22 of /proc/<pid>/stat, counted as field 19 after the ") " that ends the command name.
@@ -272,36 +269,31 @@ pub fn linux_start_id(stat: &str) -> Option<String> {
 
 /// Mac: the trimmed `ps -o lstart=` output, None when it is empty.
 pub fn ps_start_id(out: &str) -> Option<String> {
-    let (a, b) = trim_range(out.as_bytes());
-    if a == b {
+    let r = trim_range(out);
+    if r.lo == r.hi {
         return None;
     }
-    Some(String::from(&out[a..b]))
+    Some(String::from(&out[r.lo..r.hi]))
 }
 
 pub const UNKNOWN_ID: &str = "미확보";
 
 /// Linux: the trimmed boot_id text, UNKNOWN_ID when it is empty.
 pub fn linux_boot_id(text: &str) -> String {
-    let (a, b) = trim_range(text.as_bytes());
-    if a == b {
+    let r = trim_range(text);
+    if r.lo == r.hi {
         return String::from(UNKNOWN_ID);
     }
-    String::from(&text[a..b])
+    String::from(&text[r.lo..r.hi])
 }
 
 /// The end of the JS whitespace run (regex \s*) that starts at `j0`.
-fn skip_ws(s: &[u8], j0: usize) -> usize {
+fn skip_ws(s: &str, j0: usize) -> usize {
     let mut j = j0;
-    let mut w = 0;
-    if j < s.len() {
-        w = ws_at(s, j);
-    }
-    while w > 0 {
-        j += w;
-        w = 0;
-        if j < s.len() {
-            w = ws_at(s, j);
+    while j < s.len() {
+        match ws_width(s, j) {
+            Some(w) => j += w,
+            None => break,
         }
     }
     j
@@ -314,9 +306,9 @@ pub fn darwin_boot_id(out: &str) -> String {
     while i + 3 <= s.len() {
         if &s[i..i + 3] == b"sec" {
             let mut j = i + 3;
-            j = skip_ws(s, j);
+            j = skip_ws(out, j);
             if j < s.len() && s[j] == b'=' {
-                j = skip_ws(s, j + 1);
+                j = skip_ws(out, j + 1);
                 let d = j;
                 while j < s.len() && s[j].is_ascii_digit() {
                     j += 1;

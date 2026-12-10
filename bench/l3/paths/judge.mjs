@@ -1,5 +1,5 @@
-// LMAP-C output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one expected line per case on stdout.
-// The Lair files run as written at 657ef63e (Node strips the types). run.py's copy adds `.ts` to relative imports and
+// LMAP-C / LMAP-ZR output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one expected line per case on stdout.
+// The Lair files run as written at dc75b4738 (Node strips the types). run.py's copy adds `.ts` to relative imports and
 // points process-id.ts's node:fs / node:child_process imports at shim.mjs, which hands back the case text instead of
 // reading /proc or running ps/sysctl. process.platform is set per case so the OS branches run as on that OS.
 import { readFileSync } from 'node:fs';

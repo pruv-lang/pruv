@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LMAP-TZ runner: generated cases (boundaries + random) judged by Node on the exact Lair 5144fa1c7 source lines of
+"""LMAP-TZ / LMAP-ZS runner: generated cases (boundaries + control characters + random) judged by Node on the exact Lair dc75b4738 source lines of
 project-relocate/commit.ts (inside filter, settings conflict, archive picks, abandon tables, repo groups, repair output cut,
 session id union, folder filter, rule-target remap, mapWorktree, recover); hand Rust and Pruv compared on rs/rust and rs/llvm;
 mutants of root.pruv; structure check; smoke perf cells with allocs and peak heap.
@@ -16,12 +16,14 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
 LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
-COMMIT = '5144fa1c7'
+COMMIT = 'dc75b4738'
 COMMIT_TS = 'src/backend/project-relocate/commit.ts'
 SCOPE_TS = 'src/backend/project-relocate/scope.ts'
 MAP_TS = 'src/backend/project-relocate/map.ts'
 PATHCMP = 'src/backend/path-compare.ts'
-SLICES_SHA = '595745fd78b049fdb1df6425fd65d2f6321b28dd98e40e8748b6b19217bd08e0'  # sha256 of the joined commit.ts + scope.ts slices at COMMIT
+# Whole files copied as they are, by sha256.
+WHOLE_SHA = {PATHCMP: '787d093891684bea64f7589641d86920e3f384c9360df696af20e477176d3632',
+             MAP_TS: '1b57f2dba81dbe4781ef1b85bc40538bb8bee98947a8407d85df0144e84686ec'}
 
 PREAMBLE = r'''import { samePath, withinPath as realWithinPath } from './src/backend/path-compare.ts';
 import { createPathMap as realMap } from './src/backend/project-relocate/@MAP@.ts';
@@ -44,7 +46,7 @@ WITHIN_TS = 'const withinPath = realWithinPath;\nconst createPathMap = realMap;\
 WITHIN_SPEC = ("const withinPath = (a: string, b: string) => bytes(a) <= 1000000 && bytes(b) <= 1000000 && a.startsWith('/') && b.startsWith('/') && realWithinPath(a, b);\n"
                "const createPathMap = (f: string, t: string) => { const m = realMap(f, t); return (p: string) => (bytes(f) > 1000000 || bytes(t) > 1000000 || bytes(p) > 1000000) ? p : m(p); };\n")
 
-# the wrappers: each holds the exact commit.ts lines named in @NAME@ (see SLICE_RULES)
+# the wrappers: each holds the exact commit.ts lines named in @NAME@ (see RANGES)
 WRAPPERS = r'''
 export function insideBlock(deps: any, plan: any) {
   const { from, to } = plan;
@@ -150,29 +152,30 @@ export function recoverRun(c: any) {
 }
 '''
 TAIL = ''
-# (name, first line starts with, end rule): None = the one line, ('to', text) = through the first later line that starts with text,
-# ('exact', text) = through the first later line whose stripped text is exactly text (searched after the first line)
-SLICE_RULES = {
-    'INSIDE': ('const inside = (record: WorktreeRecord)', ('to', 'release = deps.holdAdmin(')),
-    'SETTINGS': ('const settingsKeys = deps.worktreeSettingsKeys();', ('exact', '}')),
-    'FIRSTCONFLICT': ('if (first.some(move => move.conflict)) throw conflict();', None),
-    'JOB': ('const job: RelocateJob = {', ('to', 'archives: first.filter')),
-    'ABANDON_RENAME': ('const abandonRename = ', ('exact', '};')),
-    'ABANDON': ('const abandon = ', ('exact', '};')),
-    'MERGE': ('const again = deps.vault.archiveMoves(pairs);', ('for', 'for (const move of again) {')),
-    'REPOS': ('const repos: Array<', ('to', 'for (const record of records) if (record.stage')),
-    'UNMAN': ('for (const item of plan.unmanagedWorktrees) addDir(', None),
-    'RAN': ('repairRan = repos.some(', None),
-    'OUT': ("const out = result.failed?.out.trim().slice(0, 500) ?? '';", None),
-    'IDS': ('const ids = new Set(plan.sessionIds);', ('to', 'for (const record of records) for (const id of record.sessionIds)')),
-    'FOLDERS': ('const folderOriginals = ', None),
-    'RULES': ('const targets = deps.ruleTargets();', ('to', 'const nextTargets = ')),
-    'MAPWT': ('function mapWorktree(', ('exact', '}')),
-    'MESSAGEOF': ('const messageOf = ', None),
-    'PRESENT': ('const present = ', None),
-    'RECOVER_RENAME': ('function recoverRename(', ('exact', '}')),
-    'RECOVER': ('function recover(): void {', ('exact', '}')),
-}
+# (name, first line, last line, sha256 prefix of those lines each ended by '\n') in commit.ts at COMMIT.
+RANGES = [
+    ('INSIDE', 100, 102, '93e90c12dc5d550c'),
+    ('SETTINGS', 114, 117, 'e12782e6ec7f577b'),
+    ('FIRSTCONFLICT', 112, 112, 'f7d9889bc3bb10b5'),
+    ('JOB', 120, 121, '1a9d9a646a4e441f'),
+    ('ABANDON_RENAME', 125, 141, '948f7832e8073bef'),
+    ('ABANDON', 170, 179, '64c14da9193e1aed'),
+    ('MERGE', 184, 189, 'f9455458a6ede409'),
+    ('REPOS', 200, 207, '9782b6afeb8ebc2d'),
+    ('UNMAN', 213, 213, 'e3a98f22cb14781b'),
+    ('RAN', 214, 214, 'a866d7e964df9790'),
+    ('OUT', 218, 218, '0978479e0110d2c0'),
+    ('IDS', 226, 227, '67dd5f65bd214084'),
+    ('FOLDERS', 229, 229, '76c50dd4b22448a0'),
+    ('RULES', 230, 231, '352461ce66d658d5'),
+    ('MAPWT', 68, 80, 'f00ba537f021d694'),
+    ('MESSAGEOF', 61, 61, '4966c376bddc3fb5'),
+    ('PRESENT', 63, 63, '1748111fc1e4faba'),
+    ('RECOVER_RENAME', 293, 326, 'be072595622c3b21'),
+    ('RECOVER', 329, 353, '199f2ed8dcf54392'),
+]
+LIVE_RANGE = ('LIVE', 99, 99, 'd4f89ecac5a4d16f')     # scope.ts liveWorktree
+MAP_IMPORT = ('MAP_IMPORT', 5, 5, 'c93c29adf5dc5b5d')  # map.ts: the withinPath import
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
@@ -185,68 +188,51 @@ args = ap.parse_args()
 
 def lair_text(f):
     if args.lair_copy:
-        return (Path(args.lair_copy) / f).read_text()
-    return subprocess.run(['git', '-C', LAIR, 'show', f'{COMMIT}:{f}'], capture_output=True, text=True, check=True).stdout
+        raw = (Path(args.lair_copy) / f).read_bytes()
+    else:
+        raw = subprocess.run(['git', '-C', LAIR, 'show', f'{COMMIT}:{f}'], capture_output=True, check=True).stdout
+    if f in WHOLE_SHA:
+        got = hashlib.sha256(raw).hexdigest()
+        assert got == WHOLE_SHA[f], (f, 'changed', got)
+    return raw.decode()
 
 
-def slice_lines(lines, first, rule):
-    i = next(k for k, l in enumerate(lines) if l.strip().startswith(first))
-    if rule is None:
-        return [lines[i]]
-    kind, text = rule
-    j = i
-    if kind == 'to':
-        while not lines[j].strip().startswith(text):
-            j += 1
-    elif kind == 'exact':
-        ind = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
-        j = i + 1
-        while lines[j] != ind + text:
-            j += 1
-    elif kind == 'for':     # the for loop that follows
-        j = next(k for k in range(i, len(lines)) if lines[k].strip().startswith(text))
-        ind = lines[j][:len(lines[j]) - len(lines[j].lstrip())]
-        j += 1
-        while lines[j] != ind + '}':
-            j += 1
-    return lines[i:j + 1]
+def ranged(lines, spec):
+    name, first, last, want = spec
+    text = '\n'.join(lines[first - 1:last])
+    got = hashlib.sha256((text + '\n').encode()).hexdigest()
+    assert got.startswith(want), (name, f'lines {first}-{last} changed', got[:16])
+    return text
 
 
 def lair_copy():
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
+    ts_imports = lambda text: re.sub(r"from '(\.{1,2}/[^']+?)(?<!\.ts)'", r"from '\1.ts'", text)
     for f in (PATHCMP, MAP_TS):
         p = dst / f
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(re.sub(r"from '(\.{1,2}/[^']+?)(?<!\.ts)'", r"from '\1.ts'", lair_text(f)))
-    mp = dst / MAP_TS
-    spec_map = mp.read_text().replace("import { withinPath } from '../path-compare.ts';",
-        "import { withinPath as realWithinPath } from '../path-compare.ts';\nconst withinPath = (a: string, b: string) => a.startsWith('/') && b.startsWith('/') && realWithinPath(a, b);")
-    assert spec_map != mp.read_text()
-    (mp.parent / 'map_spec.ts').write_text(spec_map)
+        p.write_text(ts_imports(lair_text(f)))
+    # spec variant of map.ts: its withinPath import line replaced by one that demands absolute paths (KD-1)
+    lines = lair_text(MAP_TS).split('\n')
+    ranged(lines, MAP_IMPORT)
+    lines[MAP_IMPORT[1] - 1] = ("import { withinPath as realWithinPath } from '../path-compare.ts';\n"
+                                "const withinPath = (a: string, b: string) => a.startsWith('/') && b.startsWith('/') && realWithinPath(a, b);")
+    (dst / MAP_TS).parent.joinpath('map_spec.ts').write_text(ts_imports('\n'.join(lines)))
     commit = lair_text(COMMIT_TS).split('\n')
-    scope = lair_text(SCOPE_TS).split('\n')
-    parts = {}
-    for name, (first, rule) in SLICE_RULES.items():
-        parts[name] = '\n'.join(slice_lines(commit, first, rule))
-    live = '\n'.join(slice_lines(scope, 'export const liveWorktree', None)).replace('export ', '', 1)
-    joined = '\n---\n'.join(parts[n] for n in SLICE_RULES) + '\n---\n' + live
-    sha = hashlib.sha256(joined.encode()).hexdigest()
-    if SLICES_SHA is not None:
-        assert sha == SLICES_SHA, ('commit.ts slices changed', sha)
-    (WORK / 'slices.sha').write_text(sha + '\n')
-    wrappers = WRAPPERS
-    for name in SLICE_RULES:
-        if f'@{name}@' in wrappers:
-            assert wrappers.count(f'@{name}@') == 1, name
+    parts = {spec[0]: ranged(commit, spec) for spec in RANGES}
+    live = ranged(lair_text(SCOPE_TS).split('\n'), LIVE_RANGE).replace('export ', '', 1)
+    wrappers = spec_wrappers = WRAPPERS
+    # spec variant of the repair output line, in our own words: ASCII trim (KD-3) and the whole-character cut (KD-5)
+    spec_out = "const failedOut = result.failed?.out; const out = (failedOut === undefined ? undefined : cutSpec(asciiTrim(failedOut))) ?? '';"
+    for name, *_ in RANGES:
+        if f'@{name}@' in WRAPPERS:
+            assert WRAPPERS.count(f'@{name}@') == 1, name
             wrappers = wrappers.replace(f'@{name}@', parts[name])
+            spec_wrappers = spec_wrappers.replace(f'@{name}@', spec_out if name == 'OUT' else parts[name])
+    assert '@OUT@' in WRAPPERS
     shared = '\n'.join([live, parts['MAPWT'], parts['MESSAGEOF'], parts['PRESENT']]) + '\n'
-    # spec variant of the repair output line: ASCII trim (KD-3) and the whole-character cut (KD-5)
-    spec_wrappers = wrappers
-    old = "result.failed?.out.trim().slice(0, 500)"
-    assert spec_wrappers.count(old) == 1
-    spec_wrappers = spec_wrappers.replace(old, 'cutSpec(result.failed?.out === undefined ? undefined : asciiTrim(result.failed.out))')
     (dst / 'commit_ts.ts').write_text(PREAMBLE.replace('@MAP@', 'map') + WITHIN_TS + shared + wrappers)
     (dst / 'commit_spec.ts').write_text(PREAMBLE.replace('@MAP@', 'map_spec') + WITHIN_SPEC + shared + spec_wrappers)
     return dst
@@ -373,6 +359,47 @@ def gen_rules(r):
     return rcase('K', f, t, *keys, **{'from': f, 'to': t, 'keys': keys})
 
 
+# Fixed cases (GAPS LMAPWXWY-T1): characters the random generators rarely make, and empty lists.
+ODD = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def fixed_cases():
+    def rec(**kw):
+        return {'sourceRoot': '/w', 'dir': '/w/d', 'prepRoot': None, 'managedDir': None, 'removed': False, 'kind': 'worktree',
+                'sessionIds': [], 'manifest': None, 'backup': None, 'log': None, **kw}
+
+    def with_records(k, f, t, rs, **extra):
+        return rcase(k, f, t, *rec_paths(rs), **{'from': f, 'to': t, 'records': rs, **extra})
+
+    def keyed(k, f, t, keys):
+        return rcase(k, f, t, *keys, **{'from': f, 'to': t, 'keys': keys})
+
+    def out_case(out):
+        ascii_ws = ' \t\n\v\f\r'
+        return {'k': 'O', 'rel': False, 'out': out, 'kd3': out.strip(ascii_ws) != out.strip(ascii_ws + '\u00a0\ufeff\u2003\u2028\u2029'), 'kd5': False}
+
+    cases = [with_records('I', '/w', '/n', []), with_records('W', '/w', '/n', [], picked=[]),
+             with_records('G', '/w', '/n', [], picked=[], unmanaged=[]), keyed('C', '/w', '/n', []), keyed('K', '/w', '/n', []),
+             {'k': 'F', 'rel': False, 'moves': []}, {'k': 'M', 'rel': False, 'jobFrom': [], 'moves': []},
+             {'k': 'S', 'rel': False, 'planIds': [], 'records': [], 'picked': []}, rcase('D', '/w', '/n', **{'from': '/w', 'folders': []}), out_case('')]
+    # a relative `to` that keeps '..' segments above its start (norm_spans must not pop a kept '..')
+    cases += [with_records('W', '/w', t, [rec()], picked=[0]) for t in ('../../x', '../..', 'a/../../..')]
+    for ch in ODD:
+        for put in (lambda s: ch + s, lambda s: s + ch):
+            full = rec(sourceRoot=put('/w/a'), dir=put('/w/d'), prepRoot=put('/w/p'), managedDir=put('/w/m'), manifest=put('/w/mf'),
+                       backup=put('/w/bk'), log=put('/w/log'), sessionIds=[put('a')])
+            cases.append(with_records('I', '/w', '/n', [full]))
+            cases.append(with_records('W', '/w', '/n', [full], picked=[0]))
+            cases.append(with_records('W', put('/w'), '/n', [rec()], picked=[0]))
+            cases.append(with_records('W', '/w', put('/n'), [rec()], picked=[0]))
+            cases.append(with_records('G', '/w', '/n', [full], picked=[0], unmanaged=[]))
+            cases.append(keyed('C', '/w', '/n', [put('/w/a'), put('/n/a'), '/n/a']))
+            cases.append(keyed('K', '/w', '/n', [put('/w/a'), '/w/b']))
+            cases.append({'k': 'S', 'rel': False, 'planIds': [put('a'), 'a'], 'records': [rec(sessionIds=[put('b'), put('a')])], 'picked': [0]})
+            cases.append(out_case(put('git failed')))
+    return cases
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -404,7 +431,7 @@ def gen_cases():
     cases.append({'k': 'C', 'rel': False, 'big': True, 'from': '/w', 'to': '/w/x', 'keys': ['/w/a', '/w/x/a', big]})
     cases.append({'k': 'K', 'rel': False, 'big': True, 'from': '/w', 'to': '/n', 'keys': ['/w' + 'a' * 1000000, '/w/b']})
     cases.append({'k': 'D', 'rel': False, 'big': True, 'from': '/w', 'folders': [{'path': '/w' + 'a' * 1000000}, {'path': '/w/a'}]})
-    return cases
+    return cases + fixed_cases()
 
 
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
@@ -566,6 +593,9 @@ MUTANTS = {
     'steps_reverse_all': ('reverse_rename: rename && action == Recover::RollbackRename', 'reverse_rename: rename'),
     'notice_reverse_failed': ('if rename && action == Recover::RollbackRename && !reversed_ok {', 'if false && rename && action == Recover::RollbackRename && !reversed_ok {'),
     'notice_locate': ('if rename && action == Recover::Locate {', 'if false && rename && action == Recover::Locate {'),
+    'norm_pop_dotdot': ('if k > 0 && !is_dotdot(p, vec_get::<Span>(spans, k - 1).lo, vec_get::<Span>(spans, k - 1).hi) {', 'if k > 0 {'),
+    'sep_posix_backslash': ('return b == 47 || (windows && b == 92);', 'return b == 47 || b == 92;'),
+    'within_no_boundary': ('return n < len(p) && eq_range(p, 0, r, 0, n) && p[n] == 47;', 'return n < len(p) && eq_range(p, 0, r, 0, n);'),
     'mapped_cap': ('if len(from) > 1000000 || len(to) > 1000000 || len(path) > 1000000 {', 'if false {'),
 }
 
@@ -586,26 +616,43 @@ def run_mutants(cases):
     return failed
 
 
+# Pruv helpers with no hand fn: the hand Rust writes the same step with a std method or closure.
+PRUV_ONLY = {
+    'copy_text': 'String clone', 'has_text': 'slice contains (LMAPYQ-G1)', 'push_text': 'Vec push with the length bound',
+    'kept_from': 'iterator any', 'holds_dir': 'iterator any', 'byte_len': 'str len as usize', 'byte': 'as_bytes()[i]',
+    'add_ids': 'set extend', 'folder_within': 'Option closure', 'find_text': 'iterator position',
+}
+
+
 def structure():
+    """Every fn (pub and private) and type of hand/relocommit.rs and root.pruv, in order, with parameter and field /
+    variant names."""
     def shapes(file):
-        src = (HERE / file).read_text()
-        src = src[src.index('// ------------------------------------------------------------------ commit.ts'):]
-        fns = []
-        for vis, name, params in re.findall(r'^(pub )?fn (\w+)\(([^)]*)\)', src, re.M):
-            if vis:
-                fns.append((name, re.findall(r'(?:^|,)\s*(?:(?:mut|take) )?(\w+)\s*:', params)))
-        types = []
-        for kind, name, body in re.findall(r'^pub (enum|struct) (\w+)\s*\{([^}]*)}', src, re.M):
-            types.append((kind, name, re.findall(r'(\w+)\s*:', body) if kind == 'struct' else re.findall(r'(\w+)\s*(?:\([^)]*\))?\s*(?:,|$)', body.strip())))
-        return fns, types
+        src = re.sub(r'//[^\n]*', '', (HERE / file).read_text())
+        found = []
+        for m in re.finditer(r'^(?:pub )?(?:fn (\w+)\(([^)]*)\)|(struct|enum) (\w+)\s*\{([^}]*)})', src, re.M):
+            fn, params, kind, name, body = m.groups()
+            if fn:
+                found.append(('fn', fn, re.findall(r'(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:', params)))
+            else:
+                found.append((kind, name, re.findall(r'(\w+)\s*:', body) if kind == 'struct' else re.findall(r'(\w+)\s*(?:\([^)]*\))?\s*(?:,|$)', body.strip())))
+        return found
     h, p = shapes('hand/relocommit.rs'), shapes('root.pruv')
-    print(f'structure: {len(p[0])} entries, {len(p[1])} types; entry shape/order diff = {int(h != p)}')
-    if h != p:
-        for a, b2 in zip(h[0] + h[1], p[0] + p[1]):
-            if a != b2:
-                print('  hand', a, '\n  pruv', b2)
-                break
-    return h != p
+    # The hand `push_spans` takes `mut out` and appends to it; Pruv takes `take base` and moves it into a local `out`.
+    h = [(k, n, ['base' if n == 'push_spans' and a == 'out' else a for a in ps]) for k, n, ps in h]
+    extra = [x[1] for x in p if x[1] in PRUV_ONLY]
+    p = [x for x in p if x[1] not in PRUV_ONLY]
+    hn, pn = [x[1] for x in h], [x[1] for x in p]
+    only_h, only_p = [n for n in hn if n not in pn], [n for n in pn if n not in hn]
+    shape = [(a, b2) for a in h for b2 in p if a[1] == b2[1] and a != b2]
+    order = [n for n in hn if n in pn] != [n for n in pn if n in hn]
+    count = len(only_h) + len(only_p) + len(shape) + int(order)
+    print(f'structure: hand {len(h)} / pruv {len(p)} fns and types, differences = {count} (plus {len(extra)} listed Pruv-only helpers)')
+    if count:
+        print('  only hand', only_h, '\n  only pruv', only_p, '\n  order differs', order)
+        for a, b2 in shape[:8]:
+            print('  hand', a, '\n  pruv', b2)
+    return count != 0
 
 
 # ---------------------------------------------------------------- perf (smoke)
