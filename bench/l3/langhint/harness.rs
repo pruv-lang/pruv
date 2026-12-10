@@ -1,29 +1,40 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-S harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (parse_accept_ch_test and the helpers above the VEC ENTRIES line) and @TXT@ (the
-// two Vec<String> entries: the same file on rs/rust, a stub on rs/llvm where they wait on L-LG13, so VEC_WAIT is true
-// there). The hand Rust is @HAND@.
+// LMAP-S harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n> <hand|pruv>` times one
+// lane and prints its allocations, peak heap and max RSS. The compiled Pruv module is @SOL@, the hand Rust is @HAND@;
+// one file serves rs/rust and rs/llvm.
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const VEC_WAIT: bool = @TXTWAIT@;
-
-// A String result of a Pruv entry: String on rs/rust, the owned byte buffer on rs/llvm (@OWNED@ adds that impl there).
-trait Text { fn text(self) -> String; }
-impl Text for String { fn text(self) -> String { self } }
-@OWNED@
-
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static CUR: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let c = CUR.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(c, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { CUR.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        if n >= l.size() {
+            let c = CUR.fetch_add((n - l.size()) as u64, Ordering::Relaxed) + (n - l.size()) as u64;
+            PEAK.fetch_max(c, Ordering::Relaxed);
+        } else {
+            CUR.fetch_sub((l.size() - n) as u64, Ordering::Relaxed);
+        }
+        System.realloc(p, l, n)
+    }
 }
+extern "C" { fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32; }
+/// ru_maxrss as the OS reports it (KiB on Linux, bytes on macOS)
+fn max_rss_raw() -> i64 { let mut u = [0i64; 18]; unsafe { getrusage(0, &mut u); } u[4] }
 #[global_allocator]
 static A: Counting = Counting;
 
@@ -40,22 +51,23 @@ fn hx(s: &str) -> String { s.bytes().map(|c| format!("{c:02x}")).collect() }
 
 // A list        chromeAcceptLanguages(preferred)   (list: comma-separated x-hex texts or -)
 // H xhex list   hostWithin(host, sites)
-// C xhex        parseAcceptCh (driver: each name followed by `;`)
+// C xhex        parseAcceptCh (printed as each name followed by `;`)
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
-    let pw = |s: String| if VEC_WAIT { "wait".to_string() } else { s };
     match w[0] {
         "A" => {
             let v = list(w[1]);
-            format!("{}\t{}", hx(&hand::chrome_accept_languages(&v)), pw(hx(&txt::chrome_accept_languages(&v))))
+            format!("{}\t{}", hx(&hand::chrome_accept_languages(&v)), hx(sol::chrome_accept_languages(&v).as_str()))
         }
         "H" => {
             let (h, v) = (unhex(w[1]), list(w[2]));
-            format!("{}\t{}", b(hand::host_within(&h, &v)), pw(b(txt::host_within(&h, &v)).to_string()))
+            format!("{}\t{}", b(hand::host_within(&h, &v)), b(sol::host_within(&h, &v)))
         }
         "C" => {
             let t = unhex(w[1]);
-            format!("{}\t{}", hand::parse_accept_ch_test(&t), sol::parse_accept_ch_test(&t).text())
+            let (h, s) = (hand::parse_accept_ch(&t), sol::parse_accept_ch(&t));
+            format!("{}\t{}", h.iter().map(|n| format!("{n};")).collect::<String>(),
+                    s.iter().map(|n| format!("{};", n.as_str())).collect::<String>())
         }
         _ => panic!("bad case {line}"),
     }
@@ -90,34 +102,43 @@ fn inputs(n: usize) -> Inputs {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, n: usize) {
+fn perf(rounds: usize, n: usize, side: &str) {
     let it = inputs(n);
-    let itr = &it;
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("ch_hand", Box::new(|| it.chs.iter().map(|h| hand::parse_accept_ch_test(black_box(h)).len() as u64).sum())),
-        ("ch_pruv", Box::new(|| it.chs.iter().map(|h| sol::parse_accept_ch_test(black_box(h)).text().len() as u64).sum())),
-    ];
-    if !VEC_WAIT {
-        lanes.push(("lang_hand", Box::new(move || itr.langs.iter().map(|v| hand::chrome_accept_languages(black_box(v)).len() as u64).sum())));
-        lanes.push(("lang_pruv", Box::new(move || itr.langs.iter().map(|v| txt::chrome_accept_languages(black_box(v)).len() as u64).sum())));
-        lanes.push(("host_hand", Box::new(move || itr.hosts.iter().map(|h| hand::host_within(black_box(h), &itr.sites) as u64).sum())));
-        lanes.push(("host_pruv", Box::new(move || itr.hosts.iter().map(|h| txt::host_within(black_box(h), &itr.sites) as u64).sum())));
-    }
+    let it = &it;
+    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = if side == "hand" {
+        vec![
+            ("ch_hand", Box::new(|| it.chs.iter().map(|h| hand::parse_accept_ch(black_box(h)).iter().map(|n| n.len() as u64 + 1).sum::<u64>()).sum())),
+            ("host_hand", Box::new(|| it.hosts.iter().map(|h| hand::host_within(black_box(h), &it.sites) as u64).sum())),
+            ("lang_hand", Box::new(|| it.langs.iter().map(|v| hand::chrome_accept_languages(black_box(v)).len() as u64).sum())),
+        ]
+    } else {
+        vec![
+            ("ch_pruv", Box::new(|| it.chs.iter().map(|h| sol::parse_accept_ch(black_box(h)).iter().map(|n| n.as_str().len() as u64 + 1).sum::<u64>()).sum())),
+            ("host_pruv", Box::new(|| it.hosts.iter().map(|h| sol::host_within(black_box(h), &it.sites) as u64).sum())),
+            ("lang_pruv", Box::new(|| it.langs.iter().map(|v| sol::chrome_accept_languages(black_box(v)).as_str().len() as u64).sum())),
+        ]
+    };
     for (name, f) in lanes.iter() {
         black_box(f());
         let mut times = Vec::new();
         let a0 = ALLOCS.load(Ordering::Relaxed);
         let mut sum = 0;
+        let mut peak = 0u64;
         for _ in 0..rounds {
+            let base = CUR.load(Ordering::Relaxed);
+            PEAK.store(base, Ordering::Relaxed);
             let t = Instant::now();
             sum = black_box(f());
             times.push(t.elapsed().as_nanos());
+            peak = peak.max(PEAK.load(Ordering::Relaxed) - base);
         }
+        // `times` grows inside the counted window on both sides alike
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
         let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
+        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"peak_heap_bytes\":{peak},\"check\":{sum}}}",
             m as f64 / n as f64);
     }
+    println!("{{\"lane\":\"rss_{side}\",\"n\":{n},\"max_rss_raw\":{}}}", max_rss_raw());
 }
 
 fn main() {
@@ -127,7 +148,7 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), &args[4]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> <hand|pruv>"),
     }
 }

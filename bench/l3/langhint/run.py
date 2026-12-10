@@ -1,25 +1,27 @@
-"""LMAP-S runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (the two Vec<String> entries wait on rs/llvm: L-LG13, asserted as the exact
-codegen/unsupported_type error); the hint-name table check; mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-S / LMAP-ADC runner: generated cases (fixed + boundaries + random) judged by Node on the Lair sources at the
+pinned commit, hand Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both); the hint-name table
+check; the structure check against the hand; mutants of root.pruv; perf cells (time, allocations, peak heap, max RSS).
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--k N] [--sizes M,L]
+              [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 LANG, HINTS, WEB = 'src/desktop/browser/accept-language.ts', 'src/desktop/browser/client-hints.ts', 'src/shared/web-sources.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
+ap.add_argument('--k', type=int, default=3, help='perf repetitions (alternating hand/Pruv processes)')
 ap.add_argument('--sizes', default='10000,200000', help='perf n for the M and L cells')
 ap.add_argument('--lair-copy', help='a folder holding the three files at LAIR_COMMIT under src/ (lanes without the Lair repo)')
 args = ap.parse_args()
@@ -27,104 +29,55 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-MARK = '// ======================================================================== VEC ENTRIES'
-# rs/llvm: the first Vec<String> entry refused, as LGAP-LLVM leaves it (R-6f-9 Vec<String> params are Rust only).
-LLVM_WAIT = ('unsupported_type', 'host_within')
-LLVM_MSG = 'host entry crate::host_within has owned collections in its signature, which have no C ABI'
 
-# The exact source lines judged (asserted once each), in order.
-LANG_LINES = [
-    'export function chromeAcceptLanguages(preferred: readonly string[]): string {\n'
-    '  const tags: string[] = [];\n'
-    '  const add = (tag: string): void => {\n'
-    '    if (!tags.includes(tag)) tags.push(tag);\n'
-    '  };\n'
-    "  let pendingBase = '';\n"
-    '  for (const raw of preferred) {\n'
-    "    const parts = raw.trim().replace(/_/g, '-').split('-').filter(Boolean);\n"
-    '    if (parts.length === 0) continue;\n'
-    '    const lang = parts[0].toLowerCase();\n'
-    '    if (pendingBase && pendingBase !== lang) add(pendingBase);\n'
-    "    pendingBase = '';\n"
-    '    if (parts.length === 1) {\n'
-    '      add(lang);\n'
-    '      continue;\n'
-    '    }\n'
-    '    const rest = parts.slice(1).map((p) => (/^([a-z]{2}|\\d{3})$/i.test(p) ? p.toUpperCase() : p));\n'
-    "    add([lang, ...rest].join('-'));\n"
-    '    pendingBase = lang;\n'
-    '  }\n'
-    '  if (pendingBase) add(pendingBase);\n'
-    "  if (!tags.some((t) => t === 'en' || t.startsWith('en-'))) {\n"
-    "    add('en-US');\n"
-    "    add('en');\n"
-    '  }\n'
-    '  // q 가중치는 크롬이 보낼 때 스스로 붙인다(여기서 붙이면 ";q=0.9;q=0.9" 로 두 번 붙는다, 실측).\n'
-    "  return tags.join(',');\n"
-    '}',
-]
-HINTS_LINES = [
-    'export const HIGH_ENTROPY_HINT_NAMES: ReadonlySet<string> = new Set([\n'
-    "  'sec-ch-ua-arch',\n"
-    "  'sec-ch-ua-bitness',\n"
-    "  'sec-ch-ua-full-version',\n"
-    "  'sec-ch-ua-full-version-list',\n"
-    "  'sec-ch-ua-model',\n"
-    "  'sec-ch-ua-platform-version',\n"
-    "  'sec-ch-ua-wow64',\n"
-    ']);',
-    'export function parseAcceptCh(value: string): string[] {\n'
-    '  const names: string[] = [];\n'
-    "  for (const part of value.split(',')) {\n"
-    "    const name = part.trim().replace(/^\"|\"$/g, '').toLowerCase();\n"
-    '    if (HIGH_ENTROPY_HINT_NAMES.has(name) && !names.includes(name)) names.push(name);\n'
-    '  }\n'
-    '  return names;\n'
-    '}',
-]
-WEB_LINES = [
-    'export function hostWithin(host: string, sites: readonly string[]): boolean {\n'
-    '  const h = host.toLowerCase();\n'
-    '  return sites.some(site => h === site || h.endsWith(`.${site}`));\n'
-    '}',
-]
-# KD-1 spec copies: the Unicode trim / toLowerCase spots in ASCII form (each replaced exactly once). toUpperCase is only
-# reached after /^([a-z]{2}|\d{3})$/i matched, so it already sees ASCII only.
-ASCII_WS = '[\\t\\n\\v\\f\\r ]'
-TRIM = lambda x: f"{x}.replace(/^{ASCII_WS}+|{ASCII_WS}+$/g, '')"
-LOWER = lambda x: f'{x}.replace(/[A-Z]/g, (ch) => ch.toLowerCase())'
-SPEC_EDITS = {
-    'lang.ts': [('raw.trim()', TRIM('raw')), ('parts[0].toLowerCase()', LOWER('parts[0]'))],
-    'hints.ts': [("part.trim().replace(/^\"|\"$/g, '').toLowerCase()", LOWER(TRIM('part') + ".replace(/^\"|\"$/g, '')"))],
-    'web.ts': [('host.toLowerCase()', LOWER('host'))],
+# The judged lines at LAIR_COMMIT: per file (name of the copy, [(first line, last line, sha256 of the lines joined by
+# '\n')]). Each range is asserted by number and hash, so a different file cannot pass.
+RANGES = {
+    LANG: ('lang.ts', [(5, 32, 'e0d4d4d66f1c76a4c786c5f11bb0915f46435027a58930b8e9106700b16af70c')]),
+    HINTS: ('hints.ts', [(10, 18, 'e6d4ccadd9d3c8e7add069d2346feb3f8d0338c6ce68d3ef8d2bfd59edc155b6'),
+                         (86, 93, '7488302cea176b5cca9f3500d515226ce781ba5d60d04c9282b6c3dee787a932')]),
+    WEB: ('web.ts', [(47, 50, '0ecd39780fe3647af26792fd52ab32210484a55d259bb7d78729798ff7b87b96')]),
 }
+# KD-1 spec copies: every Unicode trim / toLowerCase call of the loaded text in ASCII form, by JS-syntax regex (one
+# pass each, so an inserted call is not matched again), with the hit count per file asserted. toUpperCase is only
+# reached after the ASCII subtag test, so it already sees ASCII only.
+ASCII_WS = '[\\t\\n\\v\\f\\r ]'
+SPEC_EDITS = [
+    (r'\.trim\(\)', f".replace(/^{ASCII_WS}+|{ASCII_WS}+$/g, '')"),
+    (r'\.toLowerCase\(\)', '.replace(/[A-Z]/g, (ch) => ch.toLowerCase())'),
+]
+SPEC_HITS = {'lang.ts': (1, 1), 'hints.ts': (1, 1), 'web.ts': (0, 1)}
 
 
 # ---------------------------------------------------------------- lair copy and table check
 def lair_copy():
-    """lang.ts / hints.ts / web.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy);
+    """lang.ts / hints.ts / web.ts: the judged ranges as of LAIR_COMMIT (git show, or --lair-copy);
     spec_*.ts: the same with SPEC_EDITS."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    for f, wanted, name in ((LANG, LANG_LINES, 'lang.ts'), (HINTS, HINTS_LINES, 'hints.ts'), (WEB, WEB_LINES, 'web.ts')):
+    count = 0
+    for f, (name, ranges) in RANGES.items():
         if args.lair_copy:
             text = (Path(args.lair_copy) / f).read_text()
         else:
             text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
                                   check=True).stdout
         lines = text.split('\n')
-        for w in wanted:
-            n = w.count('\n') + 1
-            hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-            assert hits == 1, (f, w[:40], hits)
-        s = '\n'.join(wanted) + '\n'
+        parts = []
+        for a, b, h in ranges:
+            w = '\n'.join(lines[a - 1:b])
+            assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
+            parts.append(w)
+            count += b - a + 1
+        s = '\n'.join(parts) + '\n'
         (dst / name).write_text(s)
-        for old, new in SPEC_EDITS[name]:
-            assert s.count(old) == 1, old
-            s = s.replace(old, new)
+        for (pat, new), want in zip(SPEC_EDITS, SPEC_HITS[name]):
+            s, hits = re.subn(pat, lambda _: new, s)
+            assert hits == want, (name, pat, hits)
         (dst / ('spec_' + name)).write_text(s)
+    print(f'source: {count} lines of {len(RANGES)} files match {LAIR_COMMIT} (number, sha256)')
     return dst
 
 
@@ -229,6 +182,18 @@ def rand_hint(r):
     return n
 
 
+# Fixed cases for inputs the random generators rarely make (GAPS LMAPWXWY-T1); appended after the generated ones.
+FIXED = (
+    [{'p': 'A', 'v': [hx(x) for x in v]} for v in
+     [[], [''], [' \t\r\n '], ['en'], ['ko', 'en'], ['es-419'], ['zh_hant_tw']]]
+    + [{'p': 'H', 'host': hx(h), 'sites': [hx(x) for x in s]} for h, s in
+       [('example.com', []), ('example.com', ['']), ('example.com.', ['']), ('example.com.', ['example.com']),
+        ('example.com.', ['example.com.'])]]
+    + [{'p': 'C', 'v': hx(v)} for v in
+       ['', '"', '"sec-ch-ua-model"', 'sec-ch-ua-model,sec-ch-ua-model', ','.join(NAMES)]]
+)
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -262,7 +227,7 @@ def gen_cases():
         cases.append({'p': 'C', 'v': hx(v)})
     for _ in range(args.random):
         cases.append({'p': 'C', 'v': hx(r.choice([',', ', ', ' ,', ',,']).join(rand_hint(r) for _ in range(r.randint(0, 9))))})
-    return cases
+    return cases + FIXED
 
 
 def harness_line(cs):
@@ -284,46 +249,26 @@ def manifest(root):
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, vec_waits)."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    if backend == 'llvm':
-        errs = full['errors']
-        if full['rc'] == 0 or not errs or errs[0].get('stage') != 'codegen' or errs[0].get('code') != LLVM_WAIT[0] or LLVM_MSG not in json.dumps(errs[0]):
-            return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
-        waits = True
-        src = root.read_text()
-        assert src.count(MARK) == 1
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(src[:src.index(MARK)])
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
+    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], False
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'langhint', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
-    if waits:
-        txt = out / 'txt_wait.rs'
-        txt.write_text('pub fn host_within(_h: &str, _s: &Vec<String>) -> bool { false }\n'
-                       'pub fn chrome_accept_languages(_p: &Vec<String>) -> String { String::new() }\n')
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HERE / 'hand/langhint.rs')).replace('@TXTWAIT@', 'true' if waits else 'false')
-                       .replace('@OWNED@', 'impl Text for sol::pruv_owned::PruvText { fn text(self) -> String { self.into_string() } }' if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
+                       .replace('@HAND@', str(HERE / 'hand/langhint.rs')))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None
 
 
 def judged_cases():
@@ -345,7 +290,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases), (len(got), len(cases))
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
@@ -353,31 +298,31 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and res[lane] == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, _ = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kinds = {}, {}
         for _, cs, _, _ in diffs:
             by[cs['p']] = by.get(cs['p'], 0) + 1
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD-1 judged by spec: '
-              f'{len(kd)} {kinds}; Vec<String> entry cells waiting (L-LG13): {waits}')
+        total = {}
+        for cs in cases:
+            total[cs['p']] = total.get(cs['p'], 0) + 1
+        print(f'rs/{backend}: {len(cases)} cases {total} (fixed {len(FIXED)}), {len(diffs)} unexplained differences {by}; '
+              f'KD-1 judged by spec: {len(kd)} {kinds}')
         for d in diffs[:10]:
             print('  DIFF', str(d)[:400])
         failed |= bool(diffs)
@@ -393,12 +338,15 @@ MUTANTS = [
     ('hint_seen', '        if !seen {', '        if true {'),
     ('hint_name', '    "sec-ch-ua-wow64"\n', '    "sec-ch-ua-wow32"\n'),
     ('ch_trim', '    while hi > lo && is_space(value[hi - 1])', '    while false && is_space(value[hi - 1])'),
-    ('pending_cmp', '    if len(pending) > 0 && !same_base(pending, tag.text, tag.lang) {', '    if len(pending) > 0 {'),
-    ('pending_end', '  if len(pending) > 0 {\n    tags = add(move tags, move pending);\n  }\n', ''),
+    ('pending_cmp', 'if len(pending) > 0 && !same_base(pending, tag.text, tag.lang) {', 'if len(pending) > 0 {'),
+    ('pending_end', '  if len(pending) > 0 {\n    tags = add(move tags, move pending);\n  }\n  let mut en', '  let mut en'),
     ('en_check', '  if !en {', '  if false {'),
     ('en_us', 'string_from("en-US")', 'string_from("en-us")'),
     ('join_comma', 'string_push_str(move out, ",")', 'string_push_str(move out, ";")'),
-    ('skip_empty', '    if tag.parts == 0 {\n      continue;\n    }\n', ''),
+    ('skip_empty', '  if parts == 0 {\n    return None;\n  }\n', ''),
+    ('tag_none_one', '  if parts == 0 {\n    return None;\n', '  if parts <= 1 {\n    return None;\n'),
+    ('subtag_two_digits', '  return (hi - lo == 2 && is_alpha(t[lo]) && is_alpha(t[lo + 1]))\n',
+     '  return (hi - lo == 2 && is_alpha(t[lo]) && is_alpha(t[lo + 1])) || (hi - lo == 2 && is_digit(t[lo]) && is_digit(t[lo + 1]))\n'),
 ]
 
 
@@ -412,7 +360,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -425,31 +373,91 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, reservations, element / char pushes and text appends."""
+    hand = re.sub(r'(?m)//[^\n]*$', '', (HERE / 'hand/langhint.rs').read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b.*?(?=^(?:pub )?(?:fn|struct|enum) |\Z)', src, re.M | re.S)
+        return m.group(0)
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in
+                  (r'\bwhile ', r'::with_capacity\(', r'\.push\(', r'\.push_str\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in
+                  (r'\bwhile ', r'string_with_capacity\(|vec_reserve::', r'vec_push::|string_push_char\(', r'string_push_str\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes/appends {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
 # ---------------------------------------------------------------- perf
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, waits = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        got = {}
         for n in args.sizes.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('; lang/host: wait (L-LG13)' if waits else ''))
+            for k in range(args.k):
+                for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                    p = subprocess.run([str(exe), 'perf', str(args.rounds), n, lane], capture_output=True, text=True, timeout=1800)
+                    if p.returncode:
+                        raise RuntimeError(f'rs/{backend}: perf failed {p.stderr[-500:]}')
+                    for line in p.stdout.splitlines():
+                        j = json.loads(line)
+                        got.setdefault((j['lane'], j['n']), []).append(j)
+        rows = {}
+        for key, js in got.items():
+            if 'max_rss_raw' in js[0]:
+                rows[key] = {'max_rss_raw': max(j['max_rss_raw'] for j in js)}
+            else:
+                rows[key] = sorted(js, key=lambda j: j['median_ns'])[len(js) // 2]
+        print(f'\nrs/{backend} perf (median over K={args.k} alternating processes of {args.rounds} rounds; ratio = Pruv / hand; '
+              'allocs per round; peak heap bytes; max RSS raw)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+            if not lane.endswith('_pruv'):
+                continue
+            h = rows[(lane[:-5] + '_hand', n)]
+            if lane == 'rss_pruv':
+                print(f"  rss   n={n:<8} pruv {j['max_rss_raw']:>12} hand {h['max_rss_raw']:>12} "
+                      f"ratio {j['max_rss_raw'] / max(h['max_rss_raw'], 1):6.3f}")
+                continue
+            print(f"  {lane[:-5]:<5} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                  f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                  f"peak {j['peak_heap_bytes']}/{h['peak_heap_bytes']} ({j['peak_heap_bytes'] / max(h['peak_heap_bytes'], 1):.3f})"
+                  f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
 failed = False
+if args.only in (None, 'structure', 'cases', 'mutants'):
+    failed |= check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect, lair = judged_cases()
     failed |= table_check(lair)

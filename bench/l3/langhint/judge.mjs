@@ -2,8 +2,8 @@
 // node judge.mjs <lair copy dir> tables -> the TS HIGH_ENTROPY_HINT_NAMES as JSON (run.py checks the local tables).
 // run.py's lair copy holds lang.ts (chromeAcceptLanguages of desktop/browser/accept-language.ts), hints.ts
 // (HIGH_ENTROPY_HINT_NAMES and parseAcceptCh of desktop/browser/client-hints.ts) and web.ts (hostWithin of
-// shared/web-sources.ts), the exact source lines at 657ef63e asserted line by line, so the Electron imports of those
-// files are not loaded; and spec_*.ts, the same with the Unicode trim / toLowerCase spots in ASCII form (KD-1 in
+// shared/web-sources.ts), the line ranges at dc75b4738 asserted by number and sha256, so the Electron imports of those
+// files are not loaded; and spec_*.ts, the same text with every trim / toLowerCase call in ASCII form (KD-1 in
 // README.md). Node strips the types and runs the lines as written.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
