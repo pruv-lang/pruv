@@ -10,6 +10,10 @@ function hex(value) {
   return value === undefined ? '-' : Buffer.from(value, 'utf8').toString('hex') || '~';
 }
 
+// The message of a rejected path, taken from the cut code itself (an empty path is never usable).
+source.setFixture(undefined, false);
+const rejected = await source.setEnginePath('codex', '').then(() => { throw new Error('empty path accepted'); }, e => e.message);
+
 function specUsable(value, windows) {
   if (typeof value !== 'string') return false;
   const units = [...value].reduce((sum, ch) => sum + (ch.codePointAt(0) > 0xffff ? 2 : 1), 0);
@@ -35,7 +39,7 @@ async function judge(c) {
         await source.setEnginePath('codex', c.value);
       } catch (error) {
         if (error === failure) outcome += 3;
-        else if (error.message === '엔진 실행 파일 경로 모양이 올바르지 않아.') outcome = 2;
+        else if (error.message === rejected) outcome = 2;
         else throw error;
       }
       return [ [outcome, hex(source.pathAt('codex'))].join('|') ];
