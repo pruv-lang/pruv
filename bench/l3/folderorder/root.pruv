@@ -1,92 +1,90 @@
-// LMAP-DO: Lair 2b94c19e src/backend/session-folder-order.ts, `sortedFolders` and the check and plan half of
-// `reorderSessionFolders` (deps.saveFolder / folders.set / changed, the try/finally and the WireError texts are host
-// side), ported from hand/folderorder.rs with the same structure. Folders are per-field lists in Map iteration order:
-// has_order[i] (1 = `order` present), order[i], created_at[i], ids[i]; results are folder indices. Texts compare by
-// bytes (LMAPDR-G1; ICU localeCompare is KD-1). README.md has the structure table and the known differences.
+// LMAP-ACH: `sortedFolders` and the check and plan half of `reorderSessionFolders` of
+// src/backend/session-folder-order.ts at Lair dc75b4738 (deps.saveFolder / folders.set / changed, the try/finally and
+// the WireError texts are host side). Follows hand/folderorder.rs fn by fn. Folders come in Map iteration order;
+// results are folder indices. Texts compare by bytes (ICU localeCompare is KD-1, README.md).
+
+pub struct Folder { id: String, created_at: String, order: Option<i64> }
+pub enum Reject { NotFound(at: usize), Duplicate(at: usize) }
+pub enum Reorder { Planned(order: Vec<usize>, changed: Vec<usize>), NotFound(at: usize), Duplicate(at: usize) }
 
 // Lists shorter than this (vec_push room).
-pub const LIST_LIMIT: i64 = 1073741824;
+pub const LIST_LIMIT: usize = 1073741824;
 
-// x.cmp(y) on the bytes as -1 / 0 / 1 (no str ordering builtin, LMAPDR-G1: the same byte loop on both sides)
-fn cmp_text(x: str, y: str) -> i64
-  ensures result == -1 || result == 0 || result == 1
-{
-  return str_cmp(x, y);
+fn order_key(o: Option<i64>) -> i64 {
+  match o {
+    Some(v) => { return v; }
+    None => { return 0; }
+  }
 }
 
 // the sortedFolders comparator is > 0: folders with an order first, by order, then createdAt, then id
-fn sorts_after(has_order: [i64], order: [i64], created_at: Vec<String>, ids: Vec<String>, a: i64, b: i64) -> bool
-  requires len(has_order) == len(ids) && len(order) == len(ids) && len(created_at) == len(ids)
-  requires 0 <= a && a < len(ids) && 0 <= b && b < len(ids)
+fn sorts_after(folders: Vec<Folder>, a: usize, b: usize) -> bool
+  requires a < len(folders) && b < len(folders)
 {
-  if has_order[a] != has_order[b] {
-    return has_order[a] != 1;
+  let fa: ref Folder = vec_get::<Folder>(folders, a);
+  let fb: ref Folder = vec_get::<Folder>(folders, b);
+  let mut has_a: bool = false;
+  match fa.order { Some(v) => { has_a = true; } None => { } }
+  let mut has_b: bool = false;
+  match fb.order { Some(v) => { has_b = true; } None => { } }
+  if has_a != has_b {
+    return !has_a;
   }
-  let mut oa: i64 = 0;
-  if has_order[a] == 1 {
-    oa = order[a];
-  }
-  let mut ob: i64 = 0;
-  if has_order[b] == 1 {
-    ob = order[b];
-  }
+  let oa: i64 = order_key(fa.order);
+  let ob: i64 = order_key(fb.order);
   if oa != ob {
     return oa > ob;
   }
-  let c: i64 = cmp_text(vec_get::<String>(created_at, a), vec_get::<String>(created_at, b));
+  let c: i64 = str_cmp(fa.created_at, fb.created_at);
   if c != 0 {
     return c > 0;
   }
-  return cmp_text(vec_get::<String>(ids, a), vec_get::<String>(ids, b)) > 0;
+  return str_cmp(fa.id, fb.id) > 0;
 }
 
-// Array.prototype.sort is stable: a bottom-up merge sort of folder indices, the left run first on ties
-fn stable_order(take order_in: Vec<i64>, has_order: [i64], order: [i64], created_at: Vec<String>, ids: Vec<String>)
-  -> Vec<i64> ! alloc
-  requires len(has_order) == len(ids) && len(order) == len(ids) && len(created_at) == len(ids)
+fn stable_order(take order_in: Vec<usize>, folders: Vec<Folder>) -> Vec<usize> ! alloc
   requires len(order_in) < LIST_LIMIT
-  requires forall q in 0..len(order_in): 0 <= order_in[q] && order_in[q] < len(ids)
+  requires forall q in 0..i64(len(order_in)): order_in[q] < len(folders)
   ensures len(result) == len(order_in)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids)
+  ensures forall q in 0..i64(len(result)): result[q] < len(folders)
 {
-  let m: i64 = len(ids);
-  let n: i64 = len(order_in);
-  let mut src: Vec<i64> = move order_in;
-  let mut width: i64 = 1;
+  let m: usize = len(folders);
+  let n: usize = len(order_in);
+  let mut src: Vec<usize> = move order_in;
+  let mut width: usize = 1;
   while width < n
-    invariant 1 <= width && len(src) == n
-    invariant forall q in 0..len(src): 0 <= src[q] && src[q] < m
+    invariant 1 <= width && width < 2 * LIST_LIMIT && len(src) == n
+    invariant forall q in 0..i64(len(src)): src[q] < m
     decreases n - width
   {
-    let mut dst: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout dst, n);
-    let mut lo: i64 = 0;
+    let mut dst: Vec<usize> = vec_new::<usize>();
+    vec_reserve::<usize>(inout dst, i64(n));
+    let mut lo: usize = 0;
     while lo < n
-      invariant 0 <= lo && lo <= n && len(dst) == lo && len(src) == n
-      invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+      invariant lo <= n && len(dst) == lo && len(src) == n
+      invariant forall q in 0..i64(len(dst)): dst[q] < m
       decreases n - lo
     {
-      let mut mid: i64 = n;
-      if lo + width < n {
+      let mut mid: usize = n;
+      if width < n - lo {
         mid = lo + width;
       }
-      let mut hi: i64 = n;
-      if mid + width < n {
+      let mut hi: usize = n;
+      if width < n - mid {
         hi = mid + width;
       }
-      let mut i: i64 = lo;
-      let mut j: i64 = mid;
+      let mut i: usize = lo;
+      let mut j: usize = mid;
       while i < mid || j < hi
         invariant lo <= i && i <= mid && mid <= j && j <= hi && hi <= n && len(dst) == i + j - mid && len(src) == n
-        invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < m
+        invariant forall q in 0..i64(len(dst)): dst[q] < m
         decreases (mid - i) + (hi - j)
       {
-        if j >= hi || (i < mid && !sorts_after(has_order, order, created_at, ids, vec_get::<i64>(src, i),
-                                               vec_get::<i64>(src, j))) {
-          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, i));
+        if j >= hi || (i < mid && !sorts_after(folders, vec_get::<usize>(src, i), vec_get::<usize>(src, j))) {
+          dst = vec_push::<usize>(move dst, vec_get::<usize>(src, i));
           i = i + 1;
         } else {
-          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, j));
+          dst = vec_push::<usize>(move dst, vec_get::<usize>(src, j));
           j = j + 1;
         }
       }
@@ -98,180 +96,154 @@ fn stable_order(take order_in: Vec<i64>, has_order: [i64], order: [i64], created
   return move src;
 }
 
-// sortedFolders: folder indices in sorted order
-pub fn sorted_folders(has_order: [i64], order: [i64], created_at: Vec<String>, ids: Vec<String>) -> Vec<i64> ! alloc
-  requires len(has_order) == len(ids) && len(order) == len(ids) && len(created_at) == len(ids)
-  requires len(ids) < LIST_LIMIT
-  ensures len(result) == len(ids)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids)
+pub fn sorted_folders(folders: Vec<Folder>) -> Vec<usize> ! alloc
+  requires len(folders) < LIST_LIMIT
+  ensures len(result) == len(folders)
+  ensures forall q in 0..i64(len(result)): result[q] < len(folders)
 {
-  let n: i64 = len(ids);
-  let mut all: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout all, n);
-  let mut i: i64 = 0;
+  let n: usize = len(folders);
+  let mut all: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout all, i64(n));
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= i && i <= n && len(all) == i
-    invariant forall q in 0..len(all): 0 <= all[q] && all[q] < n
+    invariant i <= n && len(all) == i
+    invariant forall q in 0..i64(len(all)): all[q] < n
     decreases n - i
   {
-    all = vec_push::<i64>(move all, i);
+    all = vec_push::<usize>(move all, i);
     i = i + 1;
   }
-  return stable_order(move all, has_order, order, created_at, ids);
+  return stable_order(move all, folders);
 }
 
-pub struct Check { code: i64, at: i64, picked: Vec<i64> }
-
-// the reorderSessionFolders check loop: 0 ok, 1 not found, 2 duplicate at position `at`; marks the picked folders in
-// seen. The table value is an index this loop stored, but map_get gives no fact about it (LMAPDO-V1), so an index out
-// of range reads as not found (never taken).
-fn check(ids: Vec<String>, folder_ids: Vec<String>, inout seen: [bool]) -> Check ! alloc
-  requires len(seen) == len(ids) && len(ids) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
+// the reorderSessionFolders check loop: Ok with the picked folder indices in `picked` (and marked in `seen`), or the
+// first throwing position. The table value is an index this loop stored, but map_get gives no fact about it
+// (LMAPDO-V1), so an index out of range reads as not found (never taken).
+fn check(folders: Vec<Folder>, folder_ids: Vec<String>, inout seen: [bool], inout picked: Vec<usize>)
+  -> Result<(), Reject> ! alloc
+  requires len(seen) == len(folders) && len(folders) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
   requires forall q in 0..len(seen): !seen[q]
-  ensures len(seen) == len(ids)
-  ensures result.code == 0 || result.code == 1 || result.code == 2
-  ensures (result.code == 0) == (result.at == -1)
-  ensures result.code != 0 ==> (0 <= result.at && result.at < len(folder_ids) && len(result.picked) == 0)
-  ensures result.code == 0 ==> len(result.picked) == len(folder_ids)
-  ensures forall q in 0..len(result.picked): 0 <= result.picked[q] && result.picked[q] < len(ids)
-  ensures len(folder_ids) == 0 ==> (result.code == 0 && (forall q in 0..len(seen): !seen[q]))
+  requires len(picked) == 0
+  ensures len(seen) == len(folders)
+  ensures len(picked) <= len(folder_ids)
+  ensures is_ok(result) ==> len(picked) == len(folder_ids)
+  ensures forall q in 0..i64(len(picked)): picked[q] < len(folders)
+  ensures !is_ok(result) && is_variant(err_val(result), Reject::NotFound)
+    ==> variant_field(err_val(result), Reject::NotFound, at) < len(folder_ids)
+  ensures !is_ok(result) && is_variant(err_val(result), Reject::Duplicate)
+    ==> variant_field(err_val(result), Reject::Duplicate, at) < len(folder_ids)
+  ensures len(folder_ids) == 0 ==> (is_ok(result) && (forall q in 0..len(seen): !seen[q]))
 {
-  let n: i64 = len(ids);
-  let mut index: HashMap<ref str, i64> = map_new::<ref str, i64>();
-  let mut i: i64 = 0;
+  let n: usize = len(folders);
+  let mut index: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= i && i <= n && len(index) <= i
+    invariant i <= n && len(index) <= i
     decreases n - i
   {
-    index = map_insert::<ref str, i64>(move index, vec_get::<String>(ids, i), i);
+    index = map_insert::<ref str, usize>(move index, vec_get::<Folder>(folders, i).id, i);
     i = i + 1;
   }
-  let mut picked: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout picked, n);
-  let k: i64 = len(folder_ids);
-  let mut p: i64 = 0;
+  vec_reserve::<usize>(inout picked, i64(n));
+  let k: usize = len(folder_ids);
+  let mut p: usize = 0;
   while p < k
-    invariant 0 <= p && p <= k && len(picked) == p && len(seen) == n
-    invariant forall q in 0..len(picked): 0 <= picked[q] && picked[q] < n
-    invariant k == 0 ==> (forall q in 0..n: !seen[q])
+    invariant p <= k && len(picked) == p && len(seen) == n
+    invariant forall q in 0..i64(len(picked)): picked[q] < n
+    invariant k == 0 ==> (forall q in 0..i64(n): !seen[q])
     decreases k - p
   {
-    match map_get::<ref str, i64>(index, vec_get::<String>(folder_ids, p)) {
+    match map_get::<ref str, usize>(index, vec_get::<String>(folder_ids, p)) {
       None => {
-        return Check { code: 1, at: p, picked: vec_new::<i64>() };
+        return Err(Reject::NotFound(p));
       }
       Some(f) => {
-        if f < 0 || f >= n {
-          return Check { code: 1, at: p, picked: vec_new::<i64>() };
+        if f >= n {
+          return Err(Reject::NotFound(p));
         }
         if seen[f] {
-          return Check { code: 2, at: p, picked: vec_new::<i64>() };
+          return Err(Reject::Duplicate(p));
         }
         seen[f] = true;
-        picked = vec_push::<i64>(move picked, f);
+        picked = vec_push::<usize>(move picked, f);
       }
     }
     p = p + 1;
   }
-  return Check { code: 0, at: -1, picked: move picked };
+  return Ok(());
 }
 
-// the new order: the picked folders, then the rest in sorted order; `picked` holds it when code is 0
-fn plan(has_order: [i64], order: [i64], created_at: Vec<String>, ids: Vec<String>, folder_ids: Vec<String>)
-  -> Check ! alloc
-  requires len(has_order) == len(ids) && len(order) == len(ids) && len(created_at) == len(ids)
-  requires len(ids) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
-  ensures result.code != 0 ==> len(result.picked) == 0
-  ensures len(result.picked) <= len(ids) + len(folder_ids)
-  ensures forall q in 0..len(result.picked): 0 <= result.picked[q] && result.picked[q] < len(ids)
-  ensures len(folder_ids) == 0 ==> (result.code == 0 && len(result.picked) == len(ids))
+// the new order (position = the new `order`) and the folders the save loop writes, in save order
+pub fn reorder_plan(folders: Vec<Folder>, folder_ids: Vec<String>) -> Reorder ! alloc
+  requires len(folders) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
+  ensures len(folder_ids) == 0 ==> is_variant(result, Reorder::Planned)
+  ensures is_variant(result, Reorder::NotFound) ==> variant_field(result, Reorder::NotFound, at) < len(folder_ids)
+  ensures is_variant(result, Reorder::Duplicate) ==> variant_field(result, Reorder::Duplicate, at) < len(folder_ids)
+  ensures is_variant(result, Reorder::Planned)
+    ==> len(variant_field(result, Reorder::Planned, order)) <= len(folders) + len(folder_ids)
+  ensures is_variant(result, Reorder::Planned)
+    ==> (forall q in 0..i64(len(variant_field(result, Reorder::Planned, order))):
+          variant_field(result, Reorder::Planned, order)[q] < len(folders))
+  ensures is_variant(result, Reorder::Planned)
+    ==> len(variant_field(result, Reorder::Planned, changed)) <= len(variant_field(result, Reorder::Planned, order))
+  ensures is_variant(result, Reorder::Planned)
+    ==> (forall q in 0..i64(len(variant_field(result, Reorder::Planned, changed))):
+          variant_field(result, Reorder::Planned, changed)[q] < len(folders))
+  ensures len(folder_ids) == 0 && is_variant(result, Reorder::Planned)
+    ==> len(variant_field(result, Reorder::Planned, order)) == len(folders)
+  ensures len(folder_ids) == 0 && (forall q in 0..i64(len(folders)): !is_some(folders[q].order))
+    && is_variant(result, Reorder::Planned) ==> len(variant_field(result, Reorder::Planned, changed)) == len(folders)
 {
-  let n: i64 = len(ids);
-  let mut seen: [bool] = alloc(n, false);
-  let c: Check = check(ids, folder_ids, inout seen);
-  if c.code != 0 {
-    return c;
+  let n: usize = len(folders);
+  let mut seen: [bool] = alloc(i64(n), false);
+  let mut next: Vec<usize> = vec_new::<usize>();
+  match check(folders, folder_ids, inout seen, inout next) {
+    Ok(()) => { }
+    Err(e) => {
+      match e {
+        Reject::NotFound(at) => { return Reorder::NotFound(at); }
+        Reject::Duplicate(at) => { return Reorder::Duplicate(at); }
+      }
+    }
   }
-  let mut next: Vec<i64> = move c.picked;
-  let sorted: Vec<i64> = sorted_folders(has_order, order, created_at, ids);
-  let k: i64 = len(next);
-  let mut q: i64 = 0;
+  let sorted: Vec<usize> = sorted_folders(folders);
+  let k: usize = len(next);
+  let mut q: usize = 0;
   while q < len(sorted)
-    invariant 0 <= q && q <= len(sorted) && len(sorted) == n && len(seen) == n
-    invariant k <= len(next) && len(next) <= k + q
-    invariant forall p in 0..len(next): 0 <= next[p] && next[p] < n
-    invariant forall p in 0..len(sorted): 0 <= sorted[p] && sorted[p] < n
-    invariant len(folder_ids) == 0 ==> (k == 0 && len(next) == q && (forall p in 0..n: !seen[p]))
+    invariant q <= len(sorted) && len(sorted) == n && len(seen) == n
+    invariant k == len(folder_ids) && k <= len(next) && len(next) <= k + q
+    invariant forall p in 0..i64(len(next)): next[p] < n
+    invariant forall p in 0..i64(len(sorted)): sorted[p] < n
+    invariant len(folder_ids) == 0 ==> (len(next) == q && (forall p in 0..i64(n): !seen[p]))
     decreases len(sorted) - q
   {
-    let f: i64 = vec_get::<i64>(sorted, q);
+    let f: usize = vec_get::<usize>(sorted, q);
     if !seen[f] {
-      next = vec_push::<i64>(move next, f);
+      next = vec_push::<usize>(move next, f);
     }
     q = q + 1;
   }
-  return Check { code: 0, at: -1, picked: move next };
-}
-
-pub fn reorder_check(ids: Vec<String>, folder_ids: Vec<String>) -> i64 ! alloc
-  requires len(ids) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
-  ensures result == 0 || result == 1 || result == 2
-  ensures len(folder_ids) == 0 ==> result == 0
-{
-  let mut seen: [bool] = alloc(len(ids), false);
-  let c: Check = check(ids, folder_ids, inout seen);
-  return c.code;
-}
-
-pub fn reorder_bad_index(ids: Vec<String>, folder_ids: Vec<String>) -> i64 ! alloc
-  requires len(ids) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
-  ensures -1 <= result && result < len(folder_ids)
-  ensures len(folder_ids) == 0 ==> result == -1
-{
-  let mut seen: [bool] = alloc(len(ids), false);
-  let c: Check = check(ids, folder_ids, inout seen);
-  return c.at;
-}
-
-// folder indices in the new order (position = the new `order`); empty when the check fails
-pub fn reorder_plan(has_order: [i64], order: [i64], created_at: Vec<String>, ids: Vec<String>, folder_ids: Vec<String>)
-  -> Vec<i64> ! alloc
-  requires len(has_order) == len(ids) && len(order) == len(ids) && len(created_at) == len(ids)
-  requires len(ids) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
-  ensures len(result) <= len(ids) + len(folder_ids)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids)
-  ensures len(folder_ids) == 0 ==> len(result) == len(ids)
-{
-  let c: Check = plan(has_order, order, created_at, ids, folder_ids);
-  return move c.picked;
-}
-
-// the folders the save loop writes, in save order: stored order absent or different from the new position
-pub fn reorder_changed(has_order: [i64], order: [i64], created_at: Vec<String>, ids: Vec<String>,
-                       folder_ids: Vec<String>) -> Vec<i64> ! alloc
-  requires len(has_order) == len(ids) && len(order) == len(ids) && len(created_at) == len(ids)
-  requires len(ids) < LIST_LIMIT && len(folder_ids) < LIST_LIMIT
-  ensures len(result) <= len(ids) + len(folder_ids)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids)
-  ensures (len(folder_ids) == 0 && (forall q in 0..len(ids): has_order[q] != 1)) ==> len(result) == len(ids)
-{
-  let c: Check = plan(has_order, order, created_at, ids, folder_ids);
-  let next: Vec<i64> = move c.picked;
-  let n: i64 = len(ids);
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut p: i64 = 0;
+  let mut changed: Vec<usize> = vec_new::<usize>();
+  let mut p: usize = 0;
   while p < len(next)
-    invariant 0 <= p && p <= len(next) && len(out) <= p && len(next) <= n + len(folder_ids)
-    invariant forall q in 0..len(next): 0 <= next[q] && next[q] < n
-    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < n
-    invariant (len(folder_ids) == 0 && (forall q in 0..n: has_order[q] != 1)) ==> len(out) == p
+    invariant p <= len(next) && len(changed) <= p && len(next) <= len(folder_ids) + n
+    invariant forall t in 0..i64(len(next)): next[t] < n
+    invariant forall t in 0..i64(len(changed)): changed[t] < n
+    invariant len(folder_ids) == 0 ==> len(next) == n
+    invariant len(folder_ids) == 0 && (forall t in 0..i64(n): !is_some(folders[t].order)) ==> len(changed) == p
     decreases len(next) - p
   {
-    let f: i64 = vec_get::<i64>(next, p);
-    if !(has_order[f] == 1 && order[f] == p) {
-      out = vec_push::<i64>(move out, f);
+    let f: usize = vec_get::<usize>(next, p);
+    let folder: ref Folder = vec_get::<Folder>(folders, f);
+    let mut same: bool = false;
+    match folder.order {
+      Some(v) => { same = v >= 0 && usize(v) == p; }
+      None => { }
+    }
+    if !same {
+      changed = vec_push::<usize>(move changed, f);
     }
     p = p + 1;
   }
-  return move out;
+  return Reorder::Planned(move next, move changed);
 }

@@ -1,55 +1,81 @@
-// LMAP-DO hand Rust: Lair 2b94c19e src/backend/session-folder-order.ts, `sortedFolders` and the check and plan half of
-// `reorderSessionFolders`. Folders are per-field lists in Map iteration order: has_order[i] (1 = `order` present),
-// order[i], created_at[i], ids[i]. Results are folder indices; the host keeps the records, the WireError texts and the
-// save / set / changed side effects.
+// LMAP-ACH hand Rust: `sortedFolders` and the check and plan half of `reorderSessionFolders` of
+// src/backend/session-folder-order.ts at Lair dc75b4738. root.pruv follows it fn by fn. Folders come in Map iteration
+// order; results are folder indices; the host keeps the records, the WireError texts and the save / set / changed side
+// effects. Texts compare by bytes (ICU localeCompare is KD-1).
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
-// x.cmp(y) on the bytes as -1 / 0 / 1 (no str ordering in Pruv, LMAPDR-G1: the same byte loop on both sides)
-fn cmp_text(x: &[u8], y: &[u8]) -> i64 {
-    let mut q = 0;
-    while q < x.len() && q < y.len() && x[q] == y[q] {
-        q += 1;
+#[derive(Clone, Debug)]
+pub struct Folder {
+    pub id: String,
+    pub created_at: String,
+    pub order: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Reject {
+    NotFound(usize),
+    Duplicate(usize),
+}
+
+// Planned(order, changed): the new order (position = the new `order`) and the folders the save loop writes, in save
+// order. NotFound / Duplicate carry the position in `folder_ids` that throws.
+#[derive(Clone, Debug)]
+pub enum Reorder {
+    Planned(Vec<usize>, Vec<usize>),
+    NotFound(usize),
+    Duplicate(usize),
+}
+
+fn order_key(o: Option<i64>) -> i64 {
+    match o {
+        Some(v) => v,
+        None => 0,
     }
-    if q == x.len() {
-        return if q == y.len() { 0 } else { -1 };
-    }
-    if q == y.len() || x[q] > y[q] { 1 } else { -1 }
 }
 
 // the sortedFolders comparator is > 0: folders with an order first, by order, then createdAt, then id
-fn sorts_after(has_order: &[i64], order: &[i64], created_at: &[String], ids: &[String], a: i64, b: i64) -> bool {
-    let (a, b) = (a as usize, b as usize);
-    if has_order[a] != has_order[b] {
-        return has_order[a] != 1;
+fn sorts_after(folders: &[Folder], a: usize, b: usize) -> bool {
+    let fa = &folders[a];
+    let fb = &folders[b];
+    let has_a = fa.order.is_some();
+    let has_b = fb.order.is_some();
+    if has_a != has_b {
+        return !has_a;
     }
-    let oa = if has_order[a] == 1 { order[a] } else { 0 };
-    let ob = if has_order[b] == 1 { order[b] } else { 0 };
+    let oa = order_key(fa.order);
+    let ob = order_key(fb.order);
     if oa != ob {
         return oa > ob;
     }
-    let c = cmp_text(created_at[a].as_bytes(), created_at[b].as_bytes());
-    if c != 0 {
-        return c > 0;
+    let c = fa.created_at.as_bytes().cmp(fb.created_at.as_bytes());
+    if c != Ordering::Equal {
+        return c == Ordering::Greater;
     }
-    cmp_text(ids[a].as_bytes(), ids[b].as_bytes()) > 0
+    fa.id.as_bytes().cmp(fb.id.as_bytes()) == Ordering::Greater
 }
 
 // Array.prototype.sort is stable: a bottom-up merge sort of folder indices, the left run first on ties
-fn stable_order(order_in: Vec<i64>, has_order: &[i64], order: &[i64], created_at: &[String], ids: &[String]) -> Vec<i64> {
+fn stable_order(order_in: Vec<usize>, folders: &[Folder]) -> Vec<usize> {
     let n = order_in.len();
     let mut src = order_in;
     let mut width = 1;
     while width < n {
-        let mut dst: Vec<i64> = Vec::new();
-        dst.reserve(n);
+        let mut dst: Vec<usize> = Vec::with_capacity(n);
         let mut lo = 0;
         while lo < n {
-            let mid = if lo + width < n { lo + width } else { n };
-            let hi = if mid + width < n { mid + width } else { n };
+            let mut mid = n;
+            if width < n - lo {
+                mid = lo + width;
+            }
+            let mut hi = n;
+            if width < n - mid {
+                hi = mid + width;
+            }
             let mut i = lo;
             let mut j = mid;
             while i < mid || j < hi {
-                if j >= hi || (i < mid && !sorts_after(has_order, order, created_at, ids, src[i], src[j])) {
+                if j >= hi || (i < mid && !sorts_after(folders, src[i], src[j])) {
                     dst.push(src[i]);
                     i += 1;
                 } else {
@@ -66,97 +92,79 @@ fn stable_order(order_in: Vec<i64>, has_order: &[i64], order: &[i64], created_at
 }
 
 // sortedFolders: folder indices in sorted order
-pub fn sorted_folders(has_order: &[i64], order: &[i64], created_at: &[String], ids: &[String]) -> Vec<i64> {
-    let n = ids.len();
-    let mut all: Vec<i64> = Vec::with_capacity(n);
+pub fn sorted_folders(folders: &[Folder]) -> Vec<usize> {
+    let n = folders.len();
+    let mut all: Vec<usize> = Vec::with_capacity(n);
     let mut i = 0;
     while i < n {
-        all.push(i as i64);
+        all.push(i);
         i += 1;
     }
-    stable_order(all, has_order, order, created_at, ids)
+    stable_order(all, folders)
 }
 
-pub struct Check {
-    pub code: i64,
-    pub at: i64,
-    pub picked: Vec<i64>,
-}
-
-// the reorderSessionFolders check loop: 0 ok, 1 not found, 2 duplicate at position `at`; marks the picked folders in seen
-fn check(ids: &[String], folder_ids: &[String], seen: &mut [bool]) -> Check {
-    let n = ids.len();
-    let mut index: HashMap<&str, i64> = HashMap::new();
+// the reorderSessionFolders check loop: Ok with the picked folder indices in `picked` (and marked in `seen`), or the
+// first throwing position
+fn check(folders: &[Folder], folder_ids: &[String], seen: &mut [bool], picked: &mut Vec<usize>) -> Result<(), Reject> {
+    let n = folders.len();
+    let mut index: HashMap<&str, usize> = HashMap::new();
     let mut i = 0;
     while i < n {
-        index.insert(ids[i].as_str(), i as i64);
+        index.insert(folders[i].id.as_str(), i);
         i += 1;
     }
-    let mut picked: Vec<i64> = Vec::with_capacity(n);
+    picked.reserve(n);
     let mut p = 0;
     while p < folder_ids.len() {
         match index.get(folder_ids[p].as_str()) {
-            None => return Check { code: 1, at: p as i64, picked: Vec::new() },
+            None => return Err(Reject::NotFound(p)),
             Some(&f) => {
-                if seen[f as usize] {
-                    return Check { code: 2, at: p as i64, picked: Vec::new() };
+                if seen[f] {
+                    return Err(Reject::Duplicate(p));
                 }
-                seen[f as usize] = true;
+                seen[f] = true;
                 picked.push(f);
             }
         }
         p += 1;
     }
-    Check { code: 0, at: -1, picked }
+    Ok(())
 }
 
-// the new order: the picked folders, then the rest in sorted order; `picked` holds it when code is 0
-fn plan(has_order: &[i64], order: &[i64], created_at: &[String], ids: &[String], folder_ids: &[String]) -> Check {
-    let n = ids.len();
+// the picked folders, then the rest in sorted order; a folder is saved unless its stored order is its new position
+pub fn reorder_plan(folders: &[Folder], folder_ids: &[String]) -> Reorder {
+    let n = folders.len();
     let mut seen = vec![false; n];
-    let c = check(ids, folder_ids, &mut seen);
-    if c.code != 0 {
-        return c;
+    let mut next: Vec<usize> = Vec::new();
+    match check(folders, folder_ids, &mut seen, &mut next) {
+        Ok(()) => {}
+        Err(e) => match e {
+            Reject::NotFound(at) => return Reorder::NotFound(at),
+            Reject::Duplicate(at) => return Reorder::Duplicate(at),
+        },
     }
-    let mut next = c.picked;
-    let sorted = sorted_folders(has_order, order, created_at, ids);
+    let sorted = sorted_folders(folders);
     let mut q = 0;
     while q < sorted.len() {
         let f = sorted[q];
-        if !seen[f as usize] {
+        if !seen[f] {
             next.push(f);
         }
         q += 1;
     }
-    Check { code: 0, at: -1, picked: next }
-}
-
-pub fn reorder_check(ids: &[String], folder_ids: &[String]) -> i64 {
-    let mut seen = vec![false; ids.len()];
-    check(ids, folder_ids, &mut seen).code
-}
-
-pub fn reorder_bad_index(ids: &[String], folder_ids: &[String]) -> i64 {
-    let mut seen = vec![false; ids.len()];
-    check(ids, folder_ids, &mut seen).at
-}
-
-// folder indices in the new order (position = the new `order`); empty when the check fails
-pub fn reorder_plan(has_order: &[i64], order: &[i64], created_at: &[String], ids: &[String], folder_ids: &[String]) -> Vec<i64> {
-    plan(has_order, order, created_at, ids, folder_ids).picked
-}
-
-// the folders the save loop writes, in save order: stored order absent or different from the new position
-pub fn reorder_changed(has_order: &[i64], order: &[i64], created_at: &[String], ids: &[String], folder_ids: &[String]) -> Vec<i64> {
-    let next = plan(has_order, order, created_at, ids, folder_ids).picked;
-    let mut out: Vec<i64> = Vec::new();
+    let mut changed: Vec<usize> = Vec::new();
     let mut p = 0;
     while p < next.len() {
-        let f = next[p] as usize;
-        if !(has_order[f] == 1 && order[f] == p as i64) {
-            out.push(next[p]);
+        let f = next[p];
+        let folder = &folders[f];
+        let same = match folder.order {
+            Some(v) => v >= 0 && v as usize == p,
+            None => false,
+        };
+        if !same {
+            changed.push(f);
         }
         p += 1;
     }
-    out
+    Reorder::Planned(next, changed)
 }

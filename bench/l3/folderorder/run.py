@@ -1,20 +1,22 @@
-"""LMAP-DO runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 2b94c19e, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a smoke perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+"""LMAP-ACH (was LMAP-DO) runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738,
+hand Rust and Pruv compared on rs/rust and rs/llvm; a structure check; mutants of root.pruv; a smoke perf cell (M/L)
+against hand. Judged: `SessionFolderOrderDeps`, `sortedFolders` and `reorderSessionFolders` of
+src/backend/session-folder-order.ts, cut by line number and checked by sha256; no Lair text is kept here.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '2b94c19e'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 ORDER = 'src/backend/session-folder-order.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -24,58 +26,22 @@ args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
+ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/folderorder.rs'
 
-# The exact source lines judged (asserted once each), in order: SessionFolderOrderDeps session-folder-order.ts:5,
-# sortedFolders 12, reorderSessionFolders 23 (with its two comment lines).
-LINES = [
-    'export interface SessionFolderOrderDeps {\n'
-    '  folders: Map<string, SessionFolder>;\n'
-    '  saveFolder(folder: SessionFolder): void;\n'
-    '  changed(): void;\n'
-    '}',
-    'export function sortedFolders(folders: Iterable<SessionFolder>): SessionFolder[] {\n'
-    '  return [...folders].sort((a, b) => {\n'
-    '    if (a.order !== b.order && (a.order === undefined || b.order === undefined)) return a.order === undefined ? 1 : -1;\n'
-    '    return (a.order ?? 0) - (b.order ?? 0) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);\n'
-    '  });\n'
-    '}',
-    'export function reorderSessionFolders(deps: SessionFolderOrderDeps, folderIds: string[]): void {\n'
-    '  const seen = new Set<string>();\n'
-    '  for (const id of folderIds) {\n'
-    "    if (!deps.folders.has(id)) throw new WireError(wire('wireRequests.service.sessionFolderNotFound'), '대화 폴더를 찾을 수 없어.');\n"
-    "    if (seen.has(id)) throw new WireError(wire('wireRequests.service.sessionFolderNotFound'), '겹친 대화 폴더 번호가 있어.');\n"
-    '    seen.add(id);\n'
-    '  }\n'
-    '  const rest = sortedFolders(deps.folders.values()).filter(folder => !seen.has(folder.id));\n'
-    '  const next = [...folderIds.map(id => deps.folders.get(id)!), ...rest].map((folder, order): SessionFolder => ({ ...folder, order }));\n'
-    '  // 바뀐 폴더만 저장하고, 저장에 성공한 것부터 메모리에 반영한다.\n'
-    '  // 저장이 중간에 실패해도 이미 반영된 폴더가 있을 수 있어 바뀐 알림은 한 번 보낸다.\n'
-    '  try {\n'
-    '    for (const folder of next) {\n'
-    '      if (deps.folders.get(folder.id)?.order === folder.order) continue;\n'
-    '      deps.saveFolder(folder);\n'
-    '      deps.folders.set(folder.id, folder);\n'
-    '    }\n'
-    '  } finally { deps.changed(); }\n'
-    '}',
+# (first line, last line, sha256 of those lines of ORDER at LAIR_COMMIT joined by '\n', no final newline)
+RANGES = [
+    (5, 9, '615cebf9eb75655803bf94718f80494091db76bac08a1d2ca7515c403cc9cb9a'),    # SessionFolderOrderDeps
+    (12, 17, '572d47b5d99e59939d085d90eb211c6b9fff6fdf998228d7b69ce1904e217e43'),  # sortedFolders
+    (23, 41, '7408debd80ec9cb1f3243e708fd64eb4cd82a4161e2a4eab01cb7d8de5dd2f3e'),  # reorderSessionFolders
 ]
-# Stand-ins for the two imports (not judged): the SessionFolder fields the lines read, and wire / WireError (the
-# message is the second argument, as Lair's WireError keeps it).
-PREAMBLE = ('type SessionFolder = { id: string; name: string; createdAt: string; order?: number };\n'
-            'const wire = (key: string) => key;\n'
+# Host stubs (not judged) for the import: wire / WireError (the message is the second argument, as Lair keeps it).
+PREAMBLE = ('const wire = (key: string) => key;\n'
             'class WireError extends Error { constructor(key: string, message: string) { super(message); } }\n')
-# KD edits for spec_order.ts (README.md "Intent / bug / accident")
-SPEC_PREAMBLE = 'const bytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));\n'
-SPEC_EDITS = [
-    ('a.createdAt.localeCompare(b.createdAt)', 'bytes(a.createdAt, b.createdAt)'),                         # KD-1
-    ('a.id.localeCompare(b.id)', 'bytes(a.id, b.id)'),                                                      # KD-1
-]
 
 
 # ---------------------------------------------------------------- lair copy
 def lair_copy():
-    """order.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy); spec_order.ts: the same with SPEC_EDITS."""
+    """order.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy)."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
@@ -86,16 +52,14 @@ def lair_copy():
         text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{ORDER}'], capture_output=True, text=True,
                               check=True).stdout
     lines = text.split('\n')
-    for w in LINES:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (w[:50], hits)
-    s = '\n'.join(LINES) + '\n'
-    (dst / 'order.ts').write_text(PREAMBLE + s)
-    for old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
-    (dst / 'spec_order.ts').write_text(PREAMBLE + SPEC_PREAMBLE + s)
+    blocks, count = [], 0
+    for first, last, digest in RANGES:
+        block = '\n'.join(lines[first - 1:last])
+        assert hashlib.sha256(block.encode()).hexdigest() == digest, (first, last)
+        blocks.append(block)
+        count += last - first + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges of {ORDER} match {LAIR_COMMIT} (number, sha256)')
+    (dst / 'order.ts').write_text(PREAMBLE + '\n'.join(blocks) + '\n')
     return dst
 
 
@@ -157,6 +121,30 @@ def gen_cases():
     return cases
 
 
+def boundary_cases():
+    """Fixed boundary inputs (GAPS LMAPWXWY-T1), counted apart from the older fixed and random cases."""
+    def f(fid, order=None, created='t'):
+        d = {'id': fid, 'createdAt': created}
+        if order is not None:
+            d['order'] = order
+        return d
+    abc = [f('a'), f('b'), f('c')]
+    return [
+        {'folders': abc, 'folderIds': ['c', 'b', 'a']},                                       # every folder, reversed
+        {'folders': abc, 'folderIds': ['a', 'a', 'b', 'c']},                                  # duplicate of position 0
+        {'folders': abc, 'folderIds': ['a', 'b', 'c', 'a']},                                  # duplicate at the end
+        {'folders': abc, 'folderIds': ['b', 'b', 'nope']},                                    # duplicate before unknown
+        {'folders': abc, 'folderIds': ['b', 'nope', 'b']},                                    # unknown before duplicate
+        {'folders': [f(x) for x in ('e', 'c', 'a', 'd', 'b')], 'folderIds': []},              # id tie-break only
+        {'folders': [f(x, 4) for x in ('d', 'b', 'c', 'a')], 'folderIds': []},                # all orders equal
+        {'folders': [f('a', 2 ** 50), f('b', -(2 ** 50)), f('c', -1), f('d')], 'folderIds': []},
+        {'folders': [f('a', 0), f('b', 1), f('c', 2)], 'folderIds': []},                      # nothing changes
+        {'folders': [f('a', 0), f('b', 1), f('c', 2)], 'folderIds': ['a', 'b', 'c']},
+        {'folders': [f('a', 1), f('b', 0), f('c', 2)], 'folderIds': ['a', 'b']},              # order 1 on another folder
+        {'folders': [f('a', -1), f('b', 0)], 'folderIds': ['b', 'a']},
+    ]
+
+
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
 def hx(s):
     return 'x' + s.encode('utf-8').hex()
@@ -168,7 +156,7 @@ def lst(xs):
 
 def harness_line(cs):
     fs = cs['folders']
-    return ' '.join(['C', lst([str(int('order' in f)) for f in fs]), lst([str(f.get('order', 0)) for f in fs]),
+    return ' '.join(['C', lst([str(f['order']) if 'order' in f else '-' for f in fs]),
                      lst([hx(f['createdAt']) for f in fs]), lst([hx(f['id']) for f in fs]),
                      lst([hx(x) for x in cs['folderIds']])])
 
@@ -198,7 +186,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/folderorder.rs')))
+                       .replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -207,7 +195,9 @@ def build(backend, tag, root=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    boundary = boundary_cases()
+    cases = gen_cases() + boundary
+    print(f'cases: {len(cases)} ({len(boundary)} added boundary cases)')
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -264,20 +254,64 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('missing_first', '    return has_order[a] != 1;', '    return has_order[a] == 1;'),
+    ('missing_first', '    return !has_a;', '    return has_a;'),
     ('order_flip', '    return oa > ob;', '    return oa < ob;'),
     ('no_created_at', '  if c != 0 {\n    return c > 0;', '  if false {\n    return c > 0;'),
-    ('id_flip', 'vec_get::<String>(ids, b)) > 0;', 'vec_get::<String>(ids, b)) < 0;'),
-    ('text_prefix', '    if q == len(y) {\n      return 0;\n    }\n    return -1;', '    return 0;'),
+    ('id_flip', 'return str_cmp(fa.id, fb.id) > 0;', 'return str_cmp(fa.id, fb.id) < 0;'),
+    ('created_flip', '    return c > 0;', '    return c < 0;'),
     ('unstable', '(i < mid && !sorts_after(', '(i < mid && sorts_after('),
     ('no_dup_check', '        if seen[f] {', '        if false {'),
-    ('dup_code', 'return Check { code: 2, at: p,', 'return Check { code: 1, at: p,'),
-    ('at_shift', 'return Check { code: 1, at: p, picked: vec_new::<i64>() };\n      }\n      Some',
-     'return Check { code: 1, at: p + 1, picked: vec_new::<i64>() };\n      }\n      Some'),
+    ('dup_code', 'return Err(Reject::Duplicate(p));', 'return Err(Reject::NotFound(p));'),
+    ('at_shift', '      None => {\n        return Err(Reject::NotFound(p));',
+     '      None => {\n        return Err(Reject::NotFound(p + 1));'),
     ('rest_all', '    if !seen[f] {\n      next', '    if true {\n      next'),
-    ('changed_all', 'if !(has_order[f] == 1 && order[f] == p) {', 'if true {'),
-    ('changed_no_flag', 'if !(has_order[f] == 1 && order[f] == p) {', 'if !(order[f] == p) {'),
+    ('changed_all', '    if !same {\n      changed', '    if true {\n      changed'),
+    ('changed_no_flag', '      None => { }\n    }\n    if !same', '      None => { same = true; }\n    }\n    if !same'),
+    ('absent_as_zero', '  if has_a != has_b {', '  if false {'),
+    ('changed_off_by_one', 'usize(v) == p;', 'usize(v) == p + 1;'),
 ]
+
+
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        start = re.search(rf'^(?:pub )?fn {name}\b', src, re.M).start()
+        return src[start:src.index('\n}\n', start)]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'with_capacity\(|\.reserve\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 def run_mutants(cases, expect):
@@ -304,6 +338,13 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf (smoke, loaded)
+def max_rss(exe, n):
+    """max RSS of one sorted + plan pass per lane, each in its own process."""
+    out = {lane: int(subprocess.run([str(exe), 'rss', n, lane], capture_output=True, text=True, timeout=1800,
+                                    check=True).stdout.split()[-1]) for lane in ('hand', 'pruv')}
+    print(f"rss n={n}: pruv {out['pruv']} hand {out['hand']} ratio {out['pruv'] / out['hand']:.3f}")
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -322,11 +363,14 @@ def run_perf():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {j['peak']}/{h['peak']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        for n in args.sizes.split(','):
+            max_rss(exe, n)
 
 
-failed = False
+failed = check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):

@@ -1,8 +1,9 @@
 #![allow(dead_code, unused_imports, clippy::too_many_arguments)]
-// LMAP-DO harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@, the hand Rust is @HAND@. A case line is `C has_order order created_at ids
-// folder_ids`; a list is `_` (empty) or comma-joined, texts are `x` + UTF-8 hex. The output is
-// `<sorted>|<code>|<at>|<plan>|<changed>` as judge.mjs prints it. Vec<i64> results are Vec<i64> on both backends.
+// LMAP-ACH harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes;
+// `rss <n> <lane>` runs one lane once in its own process and prints its max RSS. The compiled Pruv module is @SOL@, the
+// hand Rust is @HAND@. A case line is `C orders created_at ids folder_ids`; a list is `_` (empty) or comma-joined, an
+// absent order is `-`, texts are `x` + UTF-8 hex. The output is `<sorted>|<code>|<at>|<plan>|<changed>` as judge.mjs
+// prints it: the Reorder variant maps to code / at only here.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,12 +13,32 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
+
+#[repr(C)]
+struct Usage { times: [i64; 4], maxrss: i64, rest: [i64; 13] }
+extern "C" { fn getrusage(who: i32, usage: *mut Usage) -> i32; }
+
+fn max_rss_bytes() -> i64 {
+    let mut usage = Usage { times: [0; 4], maxrss: 0, rest: [0; 13] };
+    assert_eq!(unsafe { getrusage(0, &mut usage) }, 0);
+    if cfg!(target_os = "macos") { usage.maxrss } else { usage.maxrss * 1024 }
+}
 
 fn unhex(h: &str) -> String {
     let h = &h[1..];
@@ -25,29 +46,37 @@ fn unhex(h: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn items(w: &str) -> Vec<&str> { if w == "_" { Vec::new() } else { w.split(',').collect() } }
-fn ints(w: &str) -> Vec<i64> { items(w).iter().map(|x| x.parse().unwrap()).collect() }
 fn texts(w: &str) -> Vec<String> { items(w).iter().map(|x| unhex(x)).collect() }
-fn join(v: &[i64]) -> String { v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",") }
+fn join(v: &[usize]) -> String { v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",") }
 
-struct In { has_order: Vec<i64>, order: Vec<i64>, created_at: Vec<String>, ids: Vec<String>, folder_ids: Vec<String> }
+struct In { orders: Vec<Option<i64>>, created_at: Vec<String>, ids: Vec<String>, folder_ids: Vec<String> }
+
+macro_rules! folders_of {
+    ($m:ident, $x:expr) => {
+        (0..$x.ids.len()).map(|i| $m::Folder { id: $x.ids[i].clone(), created_at: $x.created_at[i].clone(),
+                                               order: $x.orders[i] }).collect::<Vec<_>>()
+    };
+}
 
 macro_rules! out {
     ($m:ident, $x:expr) => {{
         let x: &In = &$x;
-        format!("{}|{}|{}|{}|{}",
-            join($m::sorted_folders(&x.has_order, &x.order, &x.created_at, &x.ids).as_slice()),
-            $m::reorder_check(&x.ids, &x.folder_ids),
-            $m::reorder_bad_index(&x.ids, &x.folder_ids),
-            join($m::reorder_plan(&x.has_order, &x.order, &x.created_at, &x.ids, &x.folder_ids).as_slice()),
-            join($m::reorder_changed(&x.has_order, &x.order, &x.created_at, &x.ids, &x.folder_ids).as_slice()))
+        let folders = folders_of!($m, x);
+        let sorted = join(&$m::sorted_folders(&folders));
+        let (code, at, plan, changed) = match $m::reorder_plan(&folders, &x.folder_ids) {
+            $m::Reorder::Planned(order, changed) => (0, -1, join(&order), join(&changed)),
+            $m::Reorder::NotFound(at) => (1, at as i64, String::new(), String::new()),
+            $m::Reorder::Duplicate(at) => (2, at as i64, String::new(), String::new()),
+        };
+        format!("{sorted}|{code}|{at}|{plan}|{changed}")
     }};
 }
 
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     assert_eq!(w[0], "C", "bad case {line}");
-    let x = In { has_order: ints(w[1]), order: ints(w[2]), created_at: texts(w[3]), ids: texts(w[4]),
-                 folder_ids: texts(w[5]) };
+    let orders = items(w[1]).iter().map(|o| if *o == "-" { None } else { Some(o.parse().unwrap()) }).collect();
+    let x = In { orders, created_at: texts(w[2]), ids: texts(w[3]), folder_ids: texts(w[4]) };
     format!("{}\t{}", out!(hand, x), out!(sol, x))
 }
 
@@ -62,12 +91,11 @@ fn uuid(u: u64) -> String {
 // folder_ids moves a tenth of the folders (distinct, all known), as a drag of a block in the sidebar would.
 fn folders(n: usize) -> In {
     let mut s: u64 = 0x2545F4914F6CDD1D;
-    let mut x = In { has_order: vec![], order: vec![], created_at: vec![], ids: vec![], folder_ids: vec![] };
+    let mut x = In { orders: vec![], created_at: vec![], ids: vec![], folder_ids: vec![] };
     let mut t: u64 = 1_700_000_000;
     for i in 0..n {
         let r = xs(&mut s);
-        x.has_order.push((i % 2 == 0) as i64);
-        x.order.push(if i % 2 == 0 { ((r >> 3) % (n as u64 / 2 + 1)) as i64 } else { 0 });
+        x.orders.push(if i % 2 == 0 { Some(((r >> 3) % (n as u64 / 2 + 1)) as i64) } else { None });
         t += (r >> 20) % 4;
         x.created_at.push(format!("2026-11-{:02}T{:02}:{:02}:{:02}.000Z", 1 + (t / 86400) % 28, (t / 3600) % 24,
                                   (t / 60) % 60, t % 60));
@@ -87,41 +115,64 @@ fn folders(n: usize) -> In {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, n: usize) {
+fn sum(v: &[usize]) -> u64 {
+    v.iter().enumerate().map(|(p, &i)| (p as u64 + 1) * (i as u64 + 1)).fold(0u64, u64::wrapping_add)
+}
+
+macro_rules! plan_sum {
+    ($m:ident, $r:expr) => {
+        match $r {
+            $m::Reorder::Planned(order, changed) => sum(&order).wrapping_add(sum(&changed)),
+            _ => panic!("perf input is always planned"),
+        }
+    };
+}
+
+// `which` is "both" for timing, or one lane ("hand" / "pruv") for a max-RSS process.
+fn perf(rounds: usize, n: usize, which: &str) {
     let x = folders(n);
-    let xp = &x;
-    let sum = |v: &[i64]| v.iter().enumerate().map(|(p, &i)| (p as u64 + 1) * (i as u64 + 1)).fold(0u64, u64::wrapping_add);
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("sorted_hand", Box::new(move || { let x = black_box(xp);
-            sum(hand::sorted_folders(&x.has_order, &x.order, &x.created_at, &x.ids).as_slice()) })),
-        ("sorted_pruv", Box::new(move || { let x = black_box(xp);
-            sum(sol::sorted_folders(&x.has_order, &x.order, &x.created_at, &x.ids).as_slice()) })),
-        ("plan_hand", Box::new(move || { let x = black_box(xp);
-            sum(hand::reorder_plan(&x.has_order, &x.order, &x.created_at, &x.ids, &x.folder_ids).as_slice()) })),
-        ("plan_pruv", Box::new(move || { let x = black_box(xp);
-            sum(sol::reorder_plan(&x.has_order, &x.order, &x.created_at, &x.ids, &x.folder_ids).as_slice()) })),
+    // the inputs are built once, outside the timed loops, only for the lanes that run
+    let hf = if which != "pruv" { folders_of!(hand, x) } else { Vec::new() };
+    let sf = if which != "hand" { folders_of!(sol, x) } else { Vec::new() };
+    let (xp, hf, sf) = (&x, &hf, &sf);
+    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
+        ("sorted_hand", Box::new(move || sum(&hand::sorted_folders(black_box(hf))))),
+        ("sorted_pruv", Box::new(move || sum(&sol::sorted_folders(black_box(sf))))),
+        ("plan_hand", Box::new(move || plan_sum!(hand, hand::reorder_plan(black_box(hf), black_box(&xp.folder_ids))))),
+        ("plan_pruv", Box::new(move || plan_sum!(sol, sol::reorder_plan(black_box(sf), black_box(&xp.folder_ids))))),
     ];
+    if which != "both" {
+        for (name, f) in &lanes {
+            if name.ends_with(which) { black_box(f()); }
+        }
+        println!("{}", max_rss_bytes());
+        return;
+    }
     // hand and Pruv of a cell alternate round by round, the first one flipping each round: run back to back, the lane
     // that ran second was 2-3x slower whichever code it was (allocator / cache state after the first lane's rounds).
     for pair in lanes.chunks(2) {
         let mut times = [Vec::new(), Vec::new()];
-        let mut allocs = [0u64, 0u64];
         let mut check = [0u64, 0u64];
         for (k, (_, f)) in pair.iter().enumerate() { check[k] = black_box(f()); }
         for r in 0..rounds {
             for s in 0..2 {
                 let k = (r + s) % 2;
-                let a0 = ALLOCS.load(Ordering::Relaxed);
                 let t = Instant::now();
                 check[k] = black_box((pair[k].1)());
                 times[k].push(t.elapsed().as_nanos());
-                allocs[k] += ALLOCS.load(Ordering::Relaxed) - a0;
             }
         }
         for k in 0..2 {
+            // memory of one pass: allocation count and peak heap above the starting level
+            let live = LIVE.load(Ordering::Relaxed);
+            PEAK.store(live, Ordering::Relaxed);
+            let before = ALLOCS.load(Ordering::Relaxed);
+            black_box((pair[k].1)());
+            let allocs = ALLOCS.load(Ordering::Relaxed) - before;
+            let peak = PEAK.load(Ordering::Relaxed) - live;
             let m = median(std::mem::take(&mut times[k]));
-            println!("{{\"lane\":\"{}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{},\"check\":{}}}",
-                pair[k].0, m as f64 / n as f64, allocs[k] / rounds as u64, check[k]);
+            println!("{{\"lane\":\"{}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"peak\":{peak},\"check\":{}}}",
+                pair[k].0, m as f64 / n as f64, check[k]);
         }
     }
 }
@@ -133,7 +184,8 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), "both"),
+        "rss" => perf(1, args[2].parse().unwrap(), &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> | rss <n> hand|pruv"),
     }
 }

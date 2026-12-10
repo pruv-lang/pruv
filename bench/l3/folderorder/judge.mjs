@@ -1,13 +1,14 @@
-// LMAP-DO output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
-// run.py's lair copy holds order.ts: the SessionFolderOrderDeps interface, sortedFolders and reorderSessionFolders of
-// Lair 2b94c19e src/backend/session-folder-order.ts, the exact source lines asserted line by line, after a preamble
-// standing in for the two imports (`SessionFolder` type, `wire` / `WireError`). Node strips the types and runs the lines
-// as written. spec_order.ts is the same text with KD-1 edited in (README.md "Intent / bug / accident"): both
-// `localeCompare` calls become a UTF-8 byte compare.
+// LMAP-ACH output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
+// run.py's lair copy holds order.ts: the judged ranges of src/backend/session-folder-order.ts at Lair dc75b4738
+// (`SessionFolderOrderDeps`, `sortedFolders`, `reorderSessionFolders`; cut by line number, checked by sha256) after a
+// preamble standing in for the import (`wire` / `WireError`). Node strips the types and runs the lines as written.
+// `spec` is the same module run with KD-1 in force: for that run only, `String.prototype.localeCompare` is a UTF-8 byte
+// compare (README.md "Intent / bug / accident").
 //
 // A case prints `<sorted>|<code>|<at>|<plan>|<changed>`, each list comma-joined folder indices:
 //   sorted  = sortedFolders(folders) as indices into the case's folder list (Map insertion order);
-//   code    = 0 when reorderSessionFolders returns, 1 / 2 for the not-found / duplicate WireError (told apart by text);
+//   code    = 0 when reorderSessionFolders returns, 1 / 2 for the not-found / duplicate WireError (told apart by the
+//             message, learned from two probe calls at start);
 //   at      = the first p for which reorderSessionFolders(fresh deps, folderIds.slice(0, p + 1)) throws, -1 if none;
 //   plan    = the folders by the `order` they hold afterwards (every folder ends with order 0..n-1), empty on a throw;
 //   changed = the saveFolder calls in order, empty on a throw. `changed()` must run exactly once on success and never
@@ -18,9 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
 const [lair, casesPath] = process.argv.slice(2);
-const load = f => import(pathToFileURL(join(lair, f)).href);
-const ts = await load('order.ts');
-const spec = await load('spec_order.ts');
+const ts = await import(pathToFileURL(join(lair, 'order.ts')).href);
 
 function deps(c) {
   const folders = new Map();
@@ -35,25 +34,37 @@ function deps(c) {
   return d;
 }
 
-function code(m, d, ids) {
+function thrown(ids) {
   try {
-    m.reorderSessionFolders(d, ids);
+    ts.reorderSessionFolders(deps({ folders: [{ id: 'a', createdAt: 't' }] }), ids);
+  } catch (e) {
+    return e.message;
+  }
+  throw new Error('probe did not throw: ' + ids);
+}
+const NOT_FOUND = thrown(['missing']);
+const DUPLICATE = thrown(['a', 'a']);
+if (NOT_FOUND === DUPLICATE) throw new Error('the two probe errors read the same');
+
+function code(d, ids) {
+  try {
+    ts.reorderSessionFolders(d, ids);
     return 0;
   } catch (e) {
-    if (e?.message === '대화 폴더를 찾을 수 없어.') return 1;
-    if (e?.message === '겹친 대화 폴더 번호가 있어.') return 2;
+    if (e?.message === NOT_FOUND) return 1;
+    if (e?.message === DUPLICATE) return 2;
     throw e;
   }
 }
 
-function run(m, c) {
+function run(c) {
   const idx = new Map(c.folders.map((f, i) => [f.id, i]));
-  const sorted = m.sortedFolders(deps(c).folders.values()).map(f => idx.get(f.id));
+  const sorted = ts.sortedFolders(deps(c).folders.values()).map(f => idx.get(f.id));
   const d = deps(c);
-  const k = code(m, d, c.folderIds);
+  const k = code(d, c.folderIds);
   let at = -1;
   for (let p = 0; p < c.folderIds.length && k !== 0; p++) {
-    if (code(m, deps(c), c.folderIds.slice(0, p + 1)) !== 0) { at = p; break; }
+    if (code(deps(c), c.folderIds.slice(0, p + 1)) !== 0) { at = p; break; }
   }
   if (d.changes !== (k === 0 ? 1 : 0)) return 'CHANGED';
   const keys = [...d.folders.keys()];
@@ -76,5 +87,15 @@ function kd(c) {
   return '-';
 }
 
+const icu = String.prototype.localeCompare;
+function runSpec(c) {
+  String.prototype.localeCompare = function (other) { return bytes(String(this), String(other)); };
+  try {
+    return run(c);
+  } finally {
+    String.prototype.localeCompare = icu;
+  }
+}
+
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
-process.stdout.write(cases.map(c => `${run(ts, c)}\t${run(spec, c)}\t${kd(c)}`).join('\n') + '\n');
+process.stdout.write(cases.map(c => `${run(c)}\t${runSpec(c)}\t${kd(c)}`).join('\n') + '\n');

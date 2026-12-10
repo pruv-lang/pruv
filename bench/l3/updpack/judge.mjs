@@ -37,11 +37,13 @@ async function judge(c) {
     }
     case 'S': {
       const { mb } = await source.prechecks([], 'sha', c.offset, c.size, c.free);
+      // mb 0 is the host stub's "no error thrown"; a thrown error always names at least 1 MiB.
       const free = BigInt(c.free);
       const size = BigInt(c.size);
       const offset = BigInt(c.offset);
       const spec = free < (size - offset) * 3n ? (size * 3n + 1048575n) / 1048576n : 0n;
-      return [mb, spec, [c.free, c.size, c.offset]];
+      const token = value => (value == 0 ? '-' : String(value));
+      return [token(mb), token(spec), [c.free, c.size, c.offset]];
     }
     case 'L':
       return [Number(source.linuxJob({ platform: c.platform })),
