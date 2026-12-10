@@ -1,23 +1,26 @@
-// LMAP-VX: Lair 9a9c5b848 src/backend/app-actions.ts redactValue (783-793) and maskSecrets (863-868) with SECRET_KEY
-// (238), ported from hand/jsonredact.rs with the same functions in the same order. The host passes JSON.stringify text;
-// it is read with pkgs/json (parse_json tape, the hand's Vec<Node>) and the redacted / masked copy is written once into
-// one String in the input's member order. `redact` is keyredact's (LMAP-AY) redact_provider_keys over the params
-// `keys` / `escaped` (everKeys / everKeysEscaped). Copied unchanged: the jsonkeep (LMAP-VP 026d65a7) string writer and
-// member walk, the keyredact search, the actgate SECRET_KEY scan. README.md has the structure table and the KDs.
+// LMAP-VX / LMAP-ZY: Lair dc75b4738 src/backend/app-actions.ts redactValue (779-793) and maskSecrets (862-868) with
+// SECRET_KEY (238), ported from hand/jsonredact.rs with the same functions in the same order. The host passes
+// JSON.stringify text; it is read with pkgs/json (parse_json tape, the hand's Vec<Node>) and the redacted / masked copy
+// is written once into one String in the input's member order. `redact` is redact_provider_keys over the params `keys` /
+// `escaped` (everKeys / everKeysEscaped). Copied unchanged: the jsonkeep (LMAP-VP 026d65a7) string writer and member
+// walk, the redactProviderKeys call tree of bench/l3/keyredact as of LMAP-ZP (local main 16f942a9), the actgate
+// SECRET_KEY scan. The tape ids, spans and walk helpers keep pkgs/json's i64 API. README.md has the structure table.
 mod json;
 mod lex;
 mod parse;
 
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
+
+pub enum Kind { Null, Bool, Number, Text, Array, Object, Key }
 
 // ---------------------------------------------------------------- jsonkeep (LMAP-VP 026d65a7): JSON string writer
 
-fn hex_digit(v: u8) -> i64
+fn hex_digit(v: u8) -> u8
     requires v < 16
     ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
 {
-    if v < 10 { return 48 + i64(v); }
-    return 87 + i64(v);
+    if v < 10 { return 48 + v; }
+    return 87 + v;
 }
 
 // Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
@@ -26,16 +29,16 @@ fn push_escaped(take out: String, text: str) -> String ! alloc
     ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
 {
     let mut s: String = move out;
-    let mut run: i64 = 0;
-    let mut k: i64 = 0;
+    let mut run: usize = 0;
+    let mut k: usize = 0;
     while k < len(text)
-        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant run <= k && k <= len(text) && is_char_boundary(text, i64(run))
         invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
         decreases len(text) - k
     {
         let c: u8 = u8(text[k]);
         if c < 32 || c == 34 || c == 92 {
-            s = string_push_str(move s, subview(text, run, k));
+            s = string_push_str(move s, subview(text, i64(run), i64(k)));
             if c == 34 { s = string_push_str(move s, "\\\""); }
             else if c == 92 { s = string_push_str(move s, "\\\\"); }
             else if c == 8 { s = string_push_str(move s, "\\b"); }
@@ -45,18 +48,24 @@ fn push_escaped(take out: String, text: str) -> String ! alloc
             else if c == 13 { s = string_push_str(move s, "\\r"); }
             else {
                 s = string_push_str(move s, "\\u00");
-                s = string_push_char(move s, hex_digit(c / 16));
-                s = string_push_char(move s, hex_digit(c % 16));
+                s = string_push_char(move s, i64(hex_digit(c / 16)));
+                s = string_push_char(move s, i64(hex_digit(c % 16)));
             }
             run = k + 1;
         }
         k = k + 1;
     }
-    s = string_push_str(move s, subview(text, run, len(text)));
+    s = string_push_str(move s, subview(text, i64(run), i64(len(text))));
     return move s;
 }
 
-// ---------------------------------------------------------------- keyredact (LMAP-AY): redactProviderKeys
+// ---------------------------------------------------------------- keyredact (LMAP-ZP): redactProviderKeys
+
+// one [start, end) byte run to mask
+pub struct Run {
+  start: usize,
+  end: usize,
+}
 
 // REDACTED (l27)
 pub fn redacted() -> str ! alloc
@@ -66,175 +75,175 @@ pub fn redacted() -> str ! alloc
 }
 
 // out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
-fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+fn push_span(take out: String, t: str, a: usize, b: usize) -> String ! alloc
   requires len(out) <= MAX_TEXT * 8
-  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || (a <= b && len(result) == len(out) + (b - a))
   ensures len(result) == len(out) || len(result) <= MAX_TEXT
 {
   let mut o: String = move out;
-  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
-    o = string_push_str(move o, subview(t, a, b));
+  if a <= b && b <= len(t) && is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, i64(a), i64(b)));
   }
   return move o;
 }
 
 // text.indexOf(form, from) over bytes (form not empty)
-fn index_of(text: str, form: str, from: i64) -> i64
-  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && 0 <= from && from <= len(text)
-  ensures result == -1 || (from <= result && result + len(form) <= len(text))
+fn index_of(text: str, form: str, from: usize) -> Option<usize>
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && from <= len(text)
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) + len(form) <= len(text)
 {
-  let first: i64 = form[0];
-  let mut i: i64 = from;
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut i: usize = from;
   while i + len(form) <= len(text)
     invariant from <= i && i <= len(text)
     decreases len(text) - i
   {
-    if text[i] == first {
-      let mut k: i64 = 1;
-      while k < len(form) && text[i + k] == form[k]
+    if t[i] == f[0] {
+      let mut k: usize = 1;
+      while k < len(form) && t[i + k] == f[k]
         invariant 1 <= k && k <= len(form)
         decreases len(form) - k
       {
         k = k + 1;
       }
       if k == len(form) {
-        return i;
+        return Some(i);
       }
     }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
-// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
-pub fn failure_table(pattern: str) -> Vec<i64> ! alloc
+// failureTable (l331) over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: str) -> Vec<usize> ! alloc
   requires len(pattern) <= MAX_TEXT
   ensures len(result) == len(pattern)
-  ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= j
+  ensures forall j in 0..len(result): result[j] <= j
 {
-  let mut fail: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout fail, len(pattern));
+  let p: ref [u8] = str_bytes(pattern);
+  let mut fail: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout fail, len(pattern));
   if len(pattern) > 0 {
-    fail = vec_push::<i64>(move fail, 0);
+    fail = vec_push::<usize>(move fail, 0);
   }
-  let mut k: i64 = 0;
-  let mut i: i64 = 1;
+  let mut k: usize = 0;
+  let mut i: usize = 1;
   while i < len(pattern)
     invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
     invariant len(pattern) > 0 ==> len(fail) == i
     invariant len(pattern) == 0 ==> len(fail) == 0
-    invariant 0 <= k && k < i
-    invariant forall j in 0..len(fail): 0 <= fail[j] && fail[j] <= j
+    invariant k < i
+    invariant forall j in 0..len(fail): fail[j] <= j
     decreases len(pattern) - i
   {
-    while k > 0 && pattern[i] != pattern[k]
-      invariant 0 <= k && k < i
+    while k > 0 && p[i] != p[k]
+      invariant k < i
       decreases k
     {
-      k = vec_get::<i64>(fail, k - 1);
+      k = vec_get::<usize>(fail, k - 1);
     }
-    if pattern[i] == pattern[k] {
+    if p[i] == p[k] {
       k = k + 1;
     }
-    fail = vec_push::<i64>(move fail, k);
+    fail = vec_push::<usize>(move fail, k);
     i = i + 1;
   }
   return move fail;
 }
 
-// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
-fn occurrence_runs(text: str, form: str) -> Vec<i64> ! alloc
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<Run> ! alloc
   requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
-  ensures len(result) % 2 == 0
 {
-  let mut runs: Vec<i64> = vec_new::<i64>();
-  let first: i64 = index_of(text, form, 0);
-  if first < 0 {
-    return move runs;
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut runs: Vec<Run> = vec_new::<Run>();
+  let mut i: usize = 0;
+  match index_of(text, form, 0) {
+    None => { return move runs; }
+    Some(first) => { i = first; }
   }
-  let mut i: i64 = first;
-  let fail: Vec<i64> = failure_table(form);
-  let mut q: i64 = 0;
+  let fail: Vec<usize> = failure_table(form);
+  let mut q: usize = 0;
   let mut open: bool = false;
-  let mut begin: i64 = 0;
-  let mut end: i64 = 0;
+  let mut begin: usize = 0;
+  let mut end: usize = 0;
   while i < len(text)
-    invariant 0 <= i && i <= len(text) && 0 <= q && q < len(form) && q <= i
-    invariant len(runs) % 2 == 0 && len(fail) == len(form)
-    invariant open ==> 0 <= begin && begin < end && end <= i && len(runs) <= 2 * begin
+    invariant i <= len(text) && q < len(form) && q <= i
+    invariant len(fail) == len(form)
+    invariant forall j in 0..len(fail): fail[j] <= j
+    invariant open ==> begin < end && end <= i && len(runs) <= begin
     invariant !open ==> len(runs) == 0
     decreases len(text) - i
   {
     if q == 0 {
-      let next: i64 = index_of(text, form, i);
-      if next < 0 {
-        break;
+      match index_of(text, form, i) {
+        None => { break; }
+        Some(next) => { i = next; }
       }
-      i = next;
     }
-    let c: i64 = text[i];
-    while q > 0 && form[q] != c
-      invariant 0 <= q && q < len(form) && q <= i
+    while q > 0 && f[q] != t[i]
+      invariant q < len(form) && q <= i
       decreases q
     {
-      q = vec_get::<i64>(fail, q - 1);
+      q = vec_get::<usize>(fail, q - 1);
     }
-    if form[q] == c {
+    if f[q] == t[i] {
       q = q + 1;
     }
     i = i + 1;
     if q == len(form) {
-      let start: i64 = i - len(form);
+      let start: usize = i - len(form);
       if open && end >= start {
         end = i;
       } else {
         if open {
-          runs = vec_push::<i64>(move runs, begin);
-          runs = vec_push::<i64>(move runs, end);
+          runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
         }
         open = true;
         begin = start;
         end = i;
       }
-      q = vec_get::<i64>(fail, q - 1);
+      q = vec_get::<usize>(fail, q - 1);
     }
   }
   if open {
-    runs = vec_push::<i64>(move runs, begin);
-    runs = vec_push::<i64>(move runs, end);
+    runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
   }
   return move runs;
 }
 
-// mergeRunLists (l277); a and b are even-length start-sorted run lists
-pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(a) % 2 == 0 && len(b) % 2 == 0 && len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
-  ensures len(result) % 2 == 0
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+pub fn merge_run_lists(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
   ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut x: i64 = 0;
-  let mut y: i64 = 0;
+  let mut out: Vec<Run> = vec_new::<Run>();
+  let mut x: usize = 0;
+  let mut y: usize = 0;
   let mut open: bool = false;
-  let mut lo: i64 = 0;
-  let mut hi: i64 = 0;
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
   while x < len(a) || y < len(b)
-    invariant 0 <= x && x <= len(a) && x % 2 == 0 && 0 <= y && y <= len(b) && y % 2 == 0
-    invariant len(out) % 2 == 0 && open == (x + y > 0)
-    invariant open ==> len(out) + 2 <= x + y
-    invariant !open ==> len(out) == 0
-    decreases len(a) + len(b) - x - y
+    invariant x <= len(a) && y <= len(b)
+    invariant open ==> len(out) + 1 <= x + y
+    invariant !open ==> len(out) == 0 && x == 0 && y == 0
+    decreases (len(a) - x) + (len(b) - y)
   {
-    let mut start: i64 = 0;
-    let mut end: i64 = 0;
-    if y >= len(b) || (x < len(a) && vec_get::<i64>(a, x) <= vec_get::<i64>(b, y)) {
-      start = vec_get::<i64>(a, x);
-      end = vec_get::<i64>(a, x + 1);
-      x = x + 2;
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<Run>(a, x).start <= vec_get::<Run>(b, y).start) {
+      let r: ref Run = vec_get::<Run>(a, x);
+      start = r.start;
+      end = r.end;
+      x = x + 1;
     } else {
-      start = vec_get::<i64>(b, y);
-      end = vec_get::<i64>(b, y + 1);
-      y = y + 2;
+      let r: ref Run = vec_get::<Run>(b, y);
+      start = r.start;
+      end = r.end;
+      y = y + 1;
     }
     if open && start <= hi {
       if end > hi {
@@ -242,8 +251,7 @@ pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
       }
     } else {
       if open {
-        out = vec_push::<i64>(move out, lo);
-        out = vec_push::<i64>(move out, hi);
+        out = vec_push::<Run>(move out, Run { start: lo, end: hi });
       }
       open = true;
       lo = start;
@@ -251,20 +259,18 @@ pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
     }
   }
   if open {
-    out = vec_push::<i64>(move out, lo);
-    out = vec_push::<i64>(move out, hi);
+    out = vec_push::<Run>(move out, Run { start: lo, end: hi });
   }
   return move out;
 }
 
-// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
-fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
-  ensures len(result) % 2 == 0
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut runs: Vec<i64> = move runs0;
+  let mut runs: Vec<Run> = move runs0;
   if len(form) > 0 && len(form) <= MAX_TEXT {
-    let next: Vec<i64> = occurrence_runs(text, form);
+    let next: Vec<Run> = occurrence_runs(text, form);
     if len(next) > 0 {
       if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
         runs = merge_run_lists(runs, next);
@@ -276,15 +282,13 @@ fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
   return move runs;
 }
 
-// the loop of redactFoundValues (l297): the runs of every form merged into runs
-fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
-  ensures len(result) % 2 == 0
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut runs: Vec<i64> = move runs0;
-  let mut k: i64 = 0;
+  let mut runs: Vec<Run> = move runs0;
+  let mut k: usize = 0;
   while k < len(forms)
-    invariant 0 <= k && k <= len(forms) && len(runs) % 2 == 0
+    invariant k <= len(forms)
     decreases len(forms) - k
   {
     runs = form_runs(text, vec_get::<String>(forms, k), move runs);
@@ -293,35 +297,38 @@ fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! al
   return move runs;
 }
 
-// replaceRuns (l310)
-fn replace_runs(text: str, runs: Vec<i64>, mark: str) -> String ! alloc
+// replaceRuns
+fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut out: String = string_with_capacity(len(text));
-  let mut last: i64 = 0;
-  let mut k: i64 = 0;
-  while k + 1 < len(runs)
-    invariant 0 <= k && k <= len(runs) && len(out) <= MAX_TEXT
+  let mut out: String = string_with_capacity(i64(len(text)));
+  let mut last: usize = 0;
+  let mut k: usize = 0;
+  while k < len(runs)
+    invariant k <= len(runs) && len(out) <= MAX_TEXT
     decreases len(runs) - k
   {
-    out = push_span(move out, text, last, vec_get::<i64>(runs, k));
-    if len(out) + len(mark) <= MAX_TEXT {
+    let r: ref Run = vec_get::<Run>(runs, k);
+    out = push_span(move out, text, last, r.start);
+    let filled: usize = len(out);
+    if filled + len(mark) <= MAX_TEXT {
       out = string_push_str(move out, mark);
     }
-    last = vec_get::<i64>(runs, k + 1);
-    k = k + 2;
+    last = r.end;
+    k = k + 1;
   }
   return push_span(move out, text, last, len(text));
 }
 
-// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
 pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
   requires len(text) <= MAX_TEXT
 {
   if len(keys) == 0 || len(text) == 0 {
     return string_from(text);
   }
-  let runs: Vec<i64> = runs_of(text, keys, vec_new::<i64>());
-  let all: Vec<i64> = runs_of(text, escaped, move runs);
+  let runs: Vec<Run> = runs_of(text, keys, vec_new::<Run>());
+  let all: Vec<Run> = runs_of(text, escaped, move runs);
   if len(all) == 0 {
     return string_from(text);
   }
@@ -440,39 +447,59 @@ fn element_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i
 // The token body holds an escape, so it must be decoded before a text test.
 fn has_escape(body: str) -> bool
 {
-  let mut k: i64 = 0;
+  let b: ref [u8] = str_bytes(body);
+  let mut k: usize = 0;
   while k < len(body)
-    invariant 0 <= k && k <= len(body)
+    invariant k <= len(body)
     decreases len(body) - k
   {
-    if body[k] == 92 { return true; }
+    if b[k] == 92 { return true; }
     k = k + 1;
   }
   return false;
 }
 
-// The value of one hex digit byte, -1 when it is none (hand: `char::to_digit(16)`).
-fn hex_value(c: i64) -> i64
-  ensures -1 <= result && result <= 15
-{
-  if c >= 48 && c <= 57 { return c - 48; }
-  if c >= 97 && c <= 102 { return c - 87; }
-  if c >= 65 && c <= 70 { return c - 55; }
-  return -1;
+pred fn hex_byte(c: i64) -> bool {
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
 }
 
-// The value of the four hex digits at b[at..at + 4], -1 when there are none (hand: `Option<u32>`).
-fn hex4(b: str, at: i64) -> i64
-  requires 0 <= at && at <= len(b)
-  ensures -1 <= result && result <= 65535
+// The value of one hex digit byte.
+fn hex_value(c: u8) -> Option<u32>
+  ensures is_some(result) ==> hex_byte(i64(c)) && some_val(result) <= 15
 {
-  if at + 4 > len(b) { return -1; }
-  let d0: i64 = hex_value(b[at]);
-  let d1: i64 = hex_value(b[at + 1]);
-  let d2: i64 = hex_value(b[at + 2]);
-  let d3: i64 = hex_value(b[at + 3]);
-  if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 { return -1; }
-  return d0 * 4096 + d1 * 256 + d2 * 16 + d3;
+  if c >= 48 && c <= 57 { return Some(u32(c - 48)); }
+  if c >= 97 && c <= 102 { return Some(u32(c - 87)); }
+  if c >= 65 && c <= 70 { return Some(u32(c - 55)); }
+  return None;
+}
+
+// The value of the four hex digits at b[at..at + 4].
+fn hex4(b: [u8], at: usize) -> Option<u32>
+  requires at <= len(b) && len(b) <= 16777216
+  ensures is_some(result) ==> some_val(result) <= 65535 && at + 4 <= len(b)
+  ensures is_some(result) ==> (forall q in 0..4: hex_byte(b[i64(at) + q]))
+{
+  if at + 4 > len(b) { return None; }
+  let mut v: u32 = 0;
+  let mut k: usize = 0;
+  while k < 4
+    invariant k <= 4 && at + 4 <= len(b)
+    invariant k == 0 ==> v == 0
+    invariant k == 1 ==> v <= 15
+    invariant k == 2 ==> v <= 255
+    invariant k == 3 ==> v <= 4095
+    invariant k == 4 ==> v <= 65535
+    invariant forall q in 0..i64(k): hex_byte(b[i64(at) + q])
+    decreases 4 - k
+  {
+    let c: u8 = b[at + k];
+    match hex_value(c) {
+      None => { return None; }
+      Some(d) => { v = v * 16 + d; }
+    }
+    k = k + 1;
+  }
+  return Some(v);
 }
 
 // JSON.parse of a string token body with an escape: runs copied whole, escapes decoded; a surrogate pair is joined,
@@ -481,50 +508,57 @@ fn decode(body: str) -> String ! alloc
   requires len(body) <= 16777216
   ensures len(result) <= len(body)
 {
-  let mut out: String = string_with_capacity(len(body));
-  let mut run: i64 = 0;
-  let mut k: i64 = 0;
+  let b: ref [u8] = str_bytes(body);
+  let mut out: String = string_with_capacity(i64(len(body)));
+  let mut run: usize = 0;
+  let mut k: usize = 0;
   while k < len(body)
-    invariant 0 <= run && run <= k && k <= len(body) && len(out) <= run
+    invariant run <= k && k <= len(body) && len(out) <= run
     decreases len(body) - k
   {
-    if body[k] != 92 {
+    if b[k] != 92 {
       k = k + 1;
       continue;
     }
-    if is_char_boundary(body, run) && is_char_boundary(body, k) {
-      out = string_push_str(move out, subview(body, run, k));
+    if is_char_boundary(body, i64(run)) && is_char_boundary(body, i64(k)) {
+      out = string_push_str(move out, subview(body, i64(run), i64(k)));
     }
     if k + 1 >= len(body) { return move out; }
-    let e: i64 = body[k + 1];
+    let e: u8 = b[k + 1];
     if e == 117 {
-      let hi: i64 = hex4(body, k + 2);
-      if hi < 0 { return move out; }
+      let mut cp: u32 = 0;
+      match hex4(b, k + 2) {
+        None => { return move out; }
+        Some(hi) => { cp = hi; }
+      }
       k = k + 6;
-      let mut cp: i64 = hi;
-      if hi >= 55296 && hi < 56320 && k + 1 < len(body) && body[k] == 92 && body[k + 1] == 117 {
-        let lo: i64 = hex4(body, k + 2);
-        if lo >= 56320 && lo < 57344 {
-          cp = 65536 + (hi - 55296) * 1024 + (lo - 56320);
-          k = k + 6;
+      if cp >= 55296 && cp < 56320 && k + 1 < len(body) && b[k] == 92 && b[k + 1] == 117 {
+        match hex4(b, k + 2) {
+          None => {}
+          Some(lo) => {
+            if lo >= 56320 && lo < 57344 {
+              cp = 65536 + (cp - 55296) * 1024 + (lo - 56320);
+              k = k + 6;
+            }
+          }
         }
       }
       if cp >= 55296 && cp < 57344 { cp = 65533; }
-      out = string_push_char(move out, cp);
+      out = string_push_char(move out, i64(cp));
     } else {
-      let mut c: i64 = e;
+      let mut c: u8 = e;
       if e == 98 { c = 8; }
       else if e == 102 { c = 12; }
       else if e == 110 { c = 10; }
       else if e == 114 { c = 13; }
       else if e == 116 { c = 9; }
-      out = string_push_char(move out, c);
+      out = string_push_char(move out, i64(c));
       k = k + 2;
     }
     run = k;
   }
-  if is_char_boundary(body, run) {
-    out = string_push_str(move out, subview(body, run, len(body)));
+  if is_char_boundary(body, i64(run)) {
+    out = string_push_str(move out, subview(body, i64(run), i64(len(body))));
   }
   return move out;
 }
@@ -554,11 +588,28 @@ fn push_redacted(take out: String, body: str, keys: Vec<String>, escaped: Vec<St
   return push_quoted(move out, red);
 }
 
+// The kind of tape record `id` as the hand's `Kind` (pkgs/json codes 0..7; false and true are both Bool).
+fn kind_of(doc: crate::json::JsonDocument, id: i64) -> Kind
+  requires 0 <= id && id < len(doc.tape) / 6
+  ensures result == Kind::Text ==> doc.tape[6 * id] == 4
+  ensures result == Kind::Array ==> doc.tape[6 * id] == 5
+  ensures result == Kind::Object ==> doc.tape[6 * id] == 6
+{
+  let code: i64 = doc.tape[6 * id];
+  if code == 1 || code == 2 { return Kind::Bool; }
+  if code == 3 { return Kind::Number; }
+  if code == 4 { return Kind::Text; }
+  if code == 5 { return Kind::Array; }
+  if code == 6 { return Kind::Object; }
+  if code == 7 { return Kind::Key; }
+  return Kind::Null;
+}
+
 // redactValue(value, redact, depth, redactKeys) written to `out` for tape record `id`.
 fn redact_node(take out0: String, text: str, doc: crate::json::JsonDocument, id: i64, keys: Vec<String>, escaped: Vec<String>,
-               redact_keys: bool, depth: i64) -> String ! alloc
+               redact_keys: bool, depth: usize) -> String ! alloc
   requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
-  requires 0 <= id && id < len(doc.tape) / 6 && 0 <= depth && depth <= 65
+  requires 0 <= id && id < len(doc.tape) / 6 && depth <= 65
   decreases 65 - depth
 {
   let mut out: String = move out0;
@@ -566,54 +617,56 @@ fn redact_node(take out0: String, text: str, doc: crate::json::JsonDocument, id:
     if len(out) + 5 <= 1099511627776 { out = string_push_str(move out, "\"…\""); }
     return move out;
   }
-  let kind: i64 = doc.tape[6 * id];
   let s: i64 = doc.tape[6 * id + 1];
   let e: i64 = doc.tape[6 * id + 2];
-  if kind == 4 {
-    if quoted_ok(text, s, e) { out = push_redacted(move out, subview(text, s + 1, e - 1), keys, escaped); }
-    return move out;
-  }
-  if kind == 5 {
-    let stop: i64 = elements_end(doc, id);
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "["); }
-    let mut j: i64 = id + 1;
-    while j < stop
-      invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
-      invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
-      decreases stop - j
-    {
-      if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
-      let next: i64 = element_next(doc, id, j, stop);
-      out = redact_node(move out, text, doc, j, keys, escaped, redact_keys, depth + 1);
-      j = next;
+  match kind_of(doc, id) {
+    Kind::Text => {
+      if quoted_ok(text, s, e) { out = push_redacted(move out, subview(text, s + 1, e - 1), keys, escaped); }
+      return move out;
     }
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "]"); }
-    return move out;
-  }
-  if kind == 6 {
-    let stop: i64 = members_end(doc, id);
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "{"); }
-    let mut j: i64 = id + 1;
-    while j < stop
-      invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
-      invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
-      decreases stop - j
-    {
-      if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
-      let next: i64 = member_next(doc, id, j, stop);
-      let ks: i64 = doc.tape[6 * j + 1];
-      let ke: i64 = doc.tape[6 * j + 2];
-      if redact_keys {
-        if quoted_ok(text, ks, ke) { out = push_redacted(move out, subview(text, ks + 1, ke - 1), keys, escaped); }
-      } else if token_ok(text, ks, ke) {
-        if len(out) + (ke - ks) <= 1099511627776 { out = string_push_str(move out, subview(text, ks, ke)); }
+    Kind::Array => {
+      let stop: i64 = elements_end(doc, id);
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "["); }
+      let mut j: i64 = id + 1;
+      while j < stop
+        invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+        invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+        decreases stop - j
+      {
+        if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
+        let next: i64 = element_next(doc, id, j, stop);
+        out = redact_node(move out, text, doc, j, keys, escaped, redact_keys, depth + 1);
+        j = next;
       }
-      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ":"); }
-      out = redact_node(move out, text, doc, j + 1, keys, escaped, redact_keys, depth + 1);
-      j = next;
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "]"); }
+      return move out;
     }
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "}"); }
-    return move out;
+    Kind::Object => {
+      let stop: i64 = members_end(doc, id);
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "{"); }
+      let mut j: i64 = id + 1;
+      while j < stop
+        invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+        invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+        decreases stop - j
+      {
+        if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
+        let next: i64 = member_next(doc, id, j, stop);
+        let ks: i64 = doc.tape[6 * j + 1];
+        let ke: i64 = doc.tape[6 * j + 2];
+        if redact_keys {
+          if quoted_ok(text, ks, ke) { out = push_redacted(move out, subview(text, ks + 1, ke - 1), keys, escaped); }
+        } else if token_ok(text, ks, ke) {
+          if len(out) + (ke - ks) <= 1099511627776 { out = string_push_str(move out, subview(text, ks, ke)); }
+        }
+        if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ":"); }
+        out = redact_node(move out, text, doc, j + 1, keys, escaped, redact_keys, depth + 1);
+        j = next;
+      }
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "}"); }
+      return move out;
+    }
+    _ => {}
   }
   if token_ok(text, s, e) { if len(out) + (e - s) <= 1099511627776 { out = string_push_str(move out, subview(text, s, e)); } }
   return move out;
@@ -645,9 +698,9 @@ fn secret_name(body: str) -> bool ! alloc
 }
 
 // maskSecrets(value, depth) written to `out` for tape record `id`.
-fn mask_node(take out0: String, text: str, doc: crate::json::JsonDocument, id: i64, depth: i64) -> String ! alloc
+fn mask_node(take out0: String, text: str, doc: crate::json::JsonDocument, id: i64, depth: usize) -> String ! alloc
   requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
-  requires 0 <= id && id < len(doc.tape) / 6 && 0 <= depth && depth <= 7
+  requires 0 <= id && id < len(doc.tape) / 6 && depth <= 7
   decreases 7 - depth
 {
   let mut out: String = move out0;
@@ -655,54 +708,56 @@ fn mask_node(take out0: String, text: str, doc: crate::json::JsonDocument, id: i
     if len(out) + 5 <= 1099511627776 { out = string_push_str(move out, "\"…\""); }
     return move out;
   }
-  let kind: i64 = doc.tape[6 * id];
   let s: i64 = doc.tape[6 * id + 1];
   let e: i64 = doc.tape[6 * id + 2];
-  if kind == 5 {
-    let stop: i64 = elements_end(doc, id);
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "["); }
-    let mut j: i64 = id + 1;
-    let mut items: i64 = 0;
-    while j < stop && items < 50
-      invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && 0 <= items
-      invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
-      decreases stop - j
-    {
-      if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
-      let next: i64 = element_next(doc, id, j, stop);
-      out = mask_node(move out, text, doc, j, depth + 1);
-      j = next;
-      items = items + 1;
-    }
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "]"); }
-    return move out;
-  }
-  if kind == 6 {
-    let stop: i64 = members_end(doc, id);
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "{"); }
-    let mut j: i64 = id + 1;
-    while j < stop
-      invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
-      invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
-      decreases stop - j
-    {
-      if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
-      let next: i64 = member_next(doc, id, j, stop);
-      let ks: i64 = doc.tape[6 * j + 1];
-      let ke: i64 = doc.tape[6 * j + 2];
-      if quoted_ok(text, ks, ke) {
-        if len(out) + (ke - ks) <= 1099511627776 { out = string_push_str(move out, subview(text, ks, ke)); }
-        if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ":"); }
-        if secret_name(subview(text, ks + 1, ke - 1)) {
-          if len(out) + 5 <= 1099511627776 { out = string_push_str(move out, "\"***\""); }
-        } else {
-          out = mask_node(move out, text, doc, j + 1, depth + 1);
-        }
+  match kind_of(doc, id) {
+    Kind::Array => {
+      let stop: i64 = elements_end(doc, id);
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "["); }
+      let mut j: i64 = id + 1;
+      let mut items: usize = 0;
+      while j < stop && items < 50
+        invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6 && items <= 50
+        invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+        decreases stop - j
+      {
+        if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
+        let next: i64 = element_next(doc, id, j, stop);
+        out = mask_node(move out, text, doc, j, depth + 1);
+        j = next;
+        items = items + 1;
       }
-      j = next;
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "]"); }
+      return move out;
     }
-    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "}"); }
-    return move out;
+    Kind::Object => {
+      let stop: i64 = members_end(doc, id);
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "{"); }
+      let mut j: i64 = id + 1;
+      while j < stop
+        invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+        invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+        decreases stop - j
+      {
+        if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
+        let next: i64 = member_next(doc, id, j, stop);
+        let ks: i64 = doc.tape[6 * j + 1];
+        let ke: i64 = doc.tape[6 * j + 2];
+        if quoted_ok(text, ks, ke) {
+          if len(out) + (ke - ks) <= 1099511627776 { out = string_push_str(move out, subview(text, ks, ke)); }
+          if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ":"); }
+          if secret_name(subview(text, ks + 1, ke - 1)) {
+            if len(out) + 5 <= 1099511627776 { out = string_push_str(move out, "\"***\""); }
+          } else {
+            out = mask_node(move out, text, doc, j + 1, depth + 1);
+          }
+        }
+        j = next;
+      }
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "}"); }
+      return move out;
+    }
+    _ => {}
   }
   if token_ok(text, s, e) { if len(out) + (e - s) <= 1099511627776 { out = string_push_str(move out, subview(text, s, e)); } }
   return move out;
