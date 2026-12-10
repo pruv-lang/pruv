@@ -1,0 +1,4 @@
+// LG7-4 (R-6g9-24): a value match over an owned scrutinee cannot return its String arms as views
+pub struct S { title: String, other: String }
+fn f(a: S, k: Option<i64>) -> ref str from(a) { return match k { Some(n) => a.title, None => a.other }; }
+pub fn g() -> usize ! alloc { let s: S = S { title: string_from("x"), other: string_from("yy") }; return len(f(s, None)); }

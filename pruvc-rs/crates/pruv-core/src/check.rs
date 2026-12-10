@@ -473,6 +473,8 @@ struct Checker {
     /// P9a-5: per open value `match`: the arm type (fixed by `want` or the first arm that is not a bare literal),
     /// the arms whose bare literal waits for it, and the number of arms checked so far.
     value_arms: Vec<(Option<GType>, Vec<usize>, usize)>,
+    /// LG7-4 (R-6g9-24): the `value_arms` depth whose arms are `ref str` views (a value match returned as a view)
+    view_arms: Option<usize>,
     /// P9a-6: counter for the fresh field names of a lowered pattern match
     pat_tmp: usize,
     collection_records: std::cell::RefCell<HashSet<String>>,
@@ -1909,6 +1911,7 @@ impl Checker {
             open_scruts: Vec::new(),
             boxed_binders: HashSet::new(),
             value_arms: Vec::new(),
+            view_arms: None,
             pat_tmp: 0,
             collection_records: Default::default(),
             nested_records: HashSet::new(),
@@ -6140,7 +6143,15 @@ impl Checker {
                             return Err(terr(s.line, s.col, "return_type", "function returns (); use `return;`", ""));
                         }
                         self.boundary = boundary_of(v);
-                        let checked = if self.borrowed_result && !crate::borrowed::table_type(&ret.to_key()) && ret.view_payload().is_none() {
+                        let checked = if self.borrowed_result && ret == strt()
+                            && matches!(&*v, Expr::Call(x) if ValueMatch::matches(x))
+                        {
+                            // LG7-4 (R-6g9-24): a value match returns the chosen arm's view
+                            self.view_match(v, &ret, scope)
+                        } else if self.borrowed_result && ret == strt() {
+                            // LG7-4 (R-6g9-24): a `ref str` result may view a String place (hand `a.title.as_str()`)
+                            self.string_place_view_value(v, &ret, scope, false)
+                        } else if self.borrowed_result && !crate::borrowed::table_type(&ret.to_key()) && ret.view_payload().is_none() {
                             self.view_value(v, &ret, scope, false)
                         } else {
                             self.want_alloc(v, &ret);
@@ -7752,6 +7763,22 @@ impl Checker {
         Ok(())
     }
 
+    /// LG7-4 (R-6g9-24): a value `match` returned as a `ref str` view: every arm is a view of a place (a String
+    /// place, a read-matched Some binder or a borrowed result), as the arms of a view `if` are
+    fn view_match(&mut self, e: &mut Expr, ty: &GType, scope: &Scope) -> Res<()> {
+        let old = self.view_arms.replace(self.value_arms.len() + 1);
+        let r = self.value_match(e, Some(ty), scope, false);
+        self.view_arms = old;
+        r?;
+        // LG7-4 (R-6g9-24): only a match over a borrowed place (R-6e-31h) prints its arms as views; a match over
+        // an owned scrutinee (`match k { .. }` of an `Option<i64>`) would hand out its String arms by value
+        match e {
+            Expr::Call(c) if crate::ast::ValueMatch::is_view(c) => Ok(()),
+            _ => Err(PruvError::new("type", e.line(), e.col(), "type_mismatch",
+                "a value match returned as a view must match a borrowed place (a read parameter or its field)", "")),
+        }
+    }
+
     fn string_place_view_value(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool) -> Res<()> {
         let old = std::mem::replace(&mut self.string_place_view, true);
         let r = self.view_value(e, ty, scope, c);
@@ -9048,7 +9075,7 @@ impl Checker {
         let owned = self.value_branch_kind(&t).ok_or_else(|| terr(line, col, "value_branch_type",
             format!("a value `match` of type {} is not supported yet", tn(&t)),
             "use a `match` statement that assigns a `let mut` local"))?;
-        if owned {
+        if owned && self.view_arms != Some(self.value_arms.len() + 1) {
             for arm in &call.args[1..] {
                 if !self.fresh_arm(arm) {
                     return Err(terr(arm.line(), arm.col(), "value_branch_owned",
@@ -9200,6 +9227,10 @@ impl Checker {
         let want = frame.0.clone();
         self.static_lit = false;
         match want {
+            // LG7-4 (R-6g9-24): a nested value match in a view arm must be a view match too
+            Some(t) if self.view_arms == Some(self.value_arms.len())
+                && matches!(e, Expr::Call(c) if crate::ast::ValueMatch::matches(c)) => self.view_match(e, &t, scope)?,
+            Some(t) if self.view_arms == Some(self.value_arms.len()) => self.string_place_view_value(e, &t, scope, false)?,
             Some(t) => {
                 self.want_alloc(e, &t);
                 self.expect(e, &t, scope, false, None)?;

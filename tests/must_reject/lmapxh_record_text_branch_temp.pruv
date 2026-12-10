@@ -1,0 +1,4 @@
+// LG7-4 (R-6g9-24): a value if of record literals is a temporary too; it ends before the view's use
+pub struct S { title: String }
+fn title(a: S) -> ref str from(a) { return a.title; }
+pub fn g(c: bool) -> usize ! alloc { let t: ref str = title(if c { S { title: string_from("x") } } else { S { title: string_from("y") } }); return len(t); }

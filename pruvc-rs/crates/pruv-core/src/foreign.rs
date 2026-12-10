@@ -1198,6 +1198,8 @@ struct Ownership<'a> {
     decl: HashMap<String, (i64, i64)>,
     /// P5: enclosing while/for loops, innermost last: (label, state at loop entry, states at each `break`).
     loops: Vec<(Option<String>, St, Vec<St>)>,
+    /// LG7-4 (R-6g9-24): the function returns a `ref str` view; a returned place is read, not consumed
+    view_result: bool,
 }
 
 type Track = HashMap<String, &'static str>;
@@ -1227,6 +1229,7 @@ fn handle_lost(kind: &str, line: i64, col: i64, msg: String) -> PruvError {
 
 impl<'a> Ownership<'a> {
     fn run(&mut self, f: &Function) -> Res<()> {
+        self.view_result = f.borrowed_result && f.ret == "str";
         self.bor = f.params.iter().filter(|p| !p.take && (crate::gtype::key_is_collection_owner(&p.ty) || self.aggregates.contains(&p.ty)))
             .map(|p| p.name.clone()).collect();
         self.inout_vecs = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty.starts_with("vec<"))
@@ -1526,8 +1529,10 @@ impl<'a> Ownership<'a> {
                 self.loop_body(w.line, w.col, &w.body, &entry, st)
             }
             Stmt::Return(r) => {
-                if let Some(v) = &r.value {
-                    self.consume(v, &mut st, "return")?;
+                match &r.value {
+                    Some(v) if self.view_result => self.expr(v, &mut st)?,
+                    Some(v) => self.consume(v, &mut st, "return")?,
+                    None => {}
                 }
                 // every owned handle leaving the function must be dead (the value was consumed first)
                 for (n, v) in st.iter() {
@@ -1724,7 +1729,7 @@ impl<'a> Ownership<'a> {
             Stmt::Break(_) | Stmt::Continue(_) => {}
             Stmt::Return(r) => {
                 if let Some(v) = &r.value {
-                    self.dead_expr(v, true)?;
+                    self.dead_expr(v, !self.view_result)?;
                 }
             }
             Stmt::IndexAssign(a) => {
@@ -2424,6 +2429,7 @@ pub fn check_ownership(f: &Function, funcs: &Takes, aggregates: &HashSet<String>
         string_error_binders: HashSet::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),
+        view_result: false,
     }.run(f)
 }
 

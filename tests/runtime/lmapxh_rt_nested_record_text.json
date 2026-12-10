@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "alloc_balance": true, "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["303", "302", "305"], "gen_contains": ["fn inner_title<'a>(a: &'a Outer) -> &'a str {", "return &a.inner.title;"], "gen_absent": [".clone()", "to_owned", "String::from(&a."]}

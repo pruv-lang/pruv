@@ -1,0 +1,7 @@
+// LG7-4 (R-6g9-24): a `ref str` result from a record parameter cannot return a view of a local String
+pub struct Act { title: String, detail: Option<String> }
+fn note_text(a: ref Act) -> ref str from(a) ! alloc {
+  let t: String = string_from("x");
+  match a.detail { Some(d) => { return d; } None => { return t; } }
+}
+pub fn text_len(a: Act) -> usize ! alloc { return len(note_text(a)); }

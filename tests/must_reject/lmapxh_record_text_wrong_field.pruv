@@ -1,0 +1,6 @@
+// LG7-4 (R-6g9-24): a narrow `from(a.title)` cannot return the sibling field's Some payload
+pub struct Act { title: String, detail: Option<String> }
+fn note_text(a: ref Act) -> ref str from(a.title) {
+  match a.detail { Some(d) => { return d; } None => { return a.title; } }
+}
+pub fn text_len(a: Act) -> usize { return len(note_text(a)); }

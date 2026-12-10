@@ -1,0 +1,4 @@
+// LG7-4 (R-6g9-24): a record with no String storage is a Copy value; it has no text to lend
+pub struct Flag { n: i64 }
+fn f(a: Flag) -> ref str from(a) { return "x"; }
+pub fn g() -> usize { let s: Flag = Flag { n: 1 }; return len(f(s)); }

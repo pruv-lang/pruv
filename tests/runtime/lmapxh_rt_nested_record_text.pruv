@@ -1,0 +1,25 @@
+// LG7-4 (R-6g9-24): a record whose String storage is nested in another record field is lent by reference, and a
+// nested value match over borrowed places returns the chosen arm's view (hand `&a.inner.title` and
+// `match a.detail.as_deref() { Some(d) => d, None => match a.d2.as_deref() { .. } }`)
+pub struct Inner { title: String }
+pub struct Outer { inner: Inner, detail: Option<String>, d2: Option<String> }
+
+fn inner_title(a: Outer) -> ref str from(a) { return a.inner.title; }
+
+fn pick(a: Outer) -> ref str from(a) {
+  return match a.detail { Some(d) => d, None => match a.d2 { Some(e) => e, None => a.inner.title } };
+}
+
+fn mk(k: i64) -> Outer ! alloc {
+  if k == 0 { return Outer { inner: Inner { title: string_from("abc") }, detail: None, d2: None }; }
+  if k == 1 { return Outer { inner: Inner { title: string_from("abc") }, detail: None, d2: Some(string_from("dd")) }; }
+  return Outer { inner: Inner { title: string_from("abc") }, detail: Some(string_from("eeeee")), d2: None };
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  let a: Outer = mk(k);
+  let t: ref str = inner_title(a);
+  let p: ref str = pick(a);
+  if len(t) > 100 || len(p) > 100 { return 0; }
+  return len(t) * 100 + len(p);
+}

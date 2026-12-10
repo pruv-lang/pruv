@@ -1,0 +1,45 @@
+// spec: R-6g9-24 accept
+// LG7-4 (LMAPXH-G1, R-6g9-24): a non-generic internal fn returns a `ref str` view of a read record parameter's owned
+// String field or of its read-matched `Option<String>` field's Some payload (hand `fn note_text<'a>(a: &'a Act) ->
+// &'a str`). Both parameter spellings (`a: ref Act`, `a: Act`), the statement match and the value match (the
+// chosen arm's view), Some and None; the caller reads the view while the record lives.
+pub struct Act { title: String, detail: Option<String>, n: i64 }
+
+fn note_text(a: ref Act) -> ref str from(a) {
+  match a.detail { Some(d) => { return d; } None => { return a.title; } }
+}
+
+fn note_value(a: Act) -> ref str from(a) {
+  return match a.detail { Some(d) => d, None => a.title };
+}
+
+fn title_of(a: Act) -> ref str from(a) { return a.title; }
+
+fn act(k: i64) -> Act ! alloc requires k >= 0 {
+  if k % 2 == 0 { return Act { title: string_from("title"), detail: None, n: k }; }
+  return Act { title: string_from("t"), detail: Some(string_from("detail")), n: k };
+}
+
+fn score(v: Vec<Act>) -> i64 requires len(v) <= 100 ensures 0 <= result && result <= 10000 {
+  let mut s: i64 = 0;
+  for i in 0..len(v) invariant 0 <= s && s <= i * 100 {
+    let a: ref Act = vec_get::<Act>(v, i);
+    let t: ref str = note_text(a);
+    let u: ref str = note_value(a);
+    let w: ref str = title_of(a);
+    if len(t) > 30 || len(u) > 30 || len(w) > 30 { return 0; }
+    s = s + len(t) + len(u) + len(w);
+  }
+  return s;
+}
+
+pub fn run(n: i64) -> i64 ! alloc requires 0 <= n && n <= 50 {
+  let mut v: Vec<Act> = vec_new::<Act>();
+  for i in 0..n invariant len(v) == i { v = vec_push::<Act>(move v, act(i)); }
+  let one: Act = act(1);
+  let two: Act = act(2);
+  let t1: ref str = note_text(one);
+  let t2: ref str = note_value(two);
+  if len(t1) > 30 || len(t2) > 30 { return 0; }
+  return score(v) * 10000 + len(t1) * 100 + len(t2);
+}

@@ -269,8 +269,20 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
     Ok(())
 }
 
+/// LG7-4 (R-6g9-24): the record owns heap storage (a String, array, collection or owned Option payload, directly or
+/// through nested records), so it is not Copy and is lent by reference; the same test as check.rs compute_extended
+fn owns_storage(ty: &str, declarations: &HashMap<&str, &StructDecl>, seen: &mut HashSet<String>) -> bool {
+    let t = GType::from_key(ty);
+    if t.is_array() || t.owner.is_none() && matches!(t.name.as_str(), "string" | "String") || t.is_collection()
+        || t.has_owned_value() {
+        return true;
+    }
+    if !seen.insert(t.name.clone()) { return false; }
+    declarations.get(t.name.as_str()).is_some_and(|d| d.fields.iter().any(|f| owns_storage(&f.ty, declarations, seen)))
+}
+
 fn owned_buffer_path(
-    ty: &str, path: &str, declarations: &HashMap<&str, &StructDecl>, borrowing: &HashSet<String>,
+    ty: &str, path: &str, declarations: &HashMap<&str, &StructDecl>, borrowing: &HashSet<String>, text: bool,
 ) -> Option<()> {
     let mut ty = GType::from_key(ty);
     for (i, name) in path.split('.').enumerate() {
@@ -282,7 +294,8 @@ fn owned_buffer_path(
         let args = bind_args(&decl_owner(&ty.name), decl.tparams.len(), &ty.args).ok()?;
         ty = substitute(&GType::from_key(&field.ty), &args);
     }
-    is_view_base(&ty.to_key()).then_some(())
+    // LG7-4 (R-6g9-24): `text`: a `ref str` result of a read record parameter may lend one owned String field
+    (is_view_base(&ty.to_key()) || text && ty.owner.is_none() && matches!(ty.name.as_str(), "string" | "String")).then_some(())
 }
 
 pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
@@ -420,7 +433,8 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                     };
                     if let Some(path) = path {
                         if p.take || p.mode_pos.is_some() || names.contains(&p.name)
-                            || owned_buffer_path(&p.ty, path, &declarations, &structs).is_none()
+                            || owned_buffer_path(&p.ty, path, &declarations, &structs,
+                                permitted && f.ret == "str" && records.contains(&p.ty)).is_none()
                         {
                             return Err(signature(f.line, f.col));
                         }
@@ -428,7 +442,13 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                     }
                     let read_vec = (f.ret == "str" || table_type(&f.ret))
                         && vec_string(&p.ty) && p.mode_pos.is_none();
-                    if p.take || !(is_view_base(&p.ty) || read_vec || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
+                    // LG7-4 (R-6g9-24): a `ref str` result of a non-generic internal fn may view an owned String
+                    // field (or a read-matched `Option<String>` field's payload) of a read record parameter
+                    // (`a: S` or `a: ref S`); hand `fn f<'a>(a: &'a S) -> &'a str`
+                    // A record with no String storage is a Copy value passed by value; it has no text to lend
+                    let read_record = permitted && f.ret == "str" && records.contains(&p.ty) && p.mode_pos.is_none()
+                        && owns_storage(&p.ty, &declarations, &mut HashSet::new());
+                    if p.take || !(is_view_base(&p.ty) || read_vec || read_record || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
                         return Err(signature(f.line, f.col));
                     }
                 }
@@ -1134,8 +1154,25 @@ impl Analysis<'_> {
                     }
                     return Ok(roots);
                 }
+                // LG7-4 (R-6g9-24): a value `match` of views borrows what any arm borrows; the Some binder of a
+                // read-matched place borrows that place
+                Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
+                    let scrutinee = if crate::ast::ValueMatch::is_view(c) { Some(self.provenance(&c.args[0], locals)?) } else { None };
+                    for (arm, value) in crate::ast::ValueMatch::arms(c).iter().zip(&c.args[1..]) {
+                        let mut held = self.provenance(value, locals)?;
+                        if let (Some(place), Some(binder), "Some" | "Ok") = (&scrutinee, arm.binders.first(), arm.ctor.as_str()) {
+                            if held.remove(&Source::direct(binder)).is_some() {
+                                for (source, access) in place { merge(&mut held, source.clone(), *access); }
+                            }
+                        }
+                        for (source, access) in held { merge(&mut roots, source, access); }
+                    }
+                    return Ok(roots);
+                }
                 // GAPFIX-14a S1 (R-6d-3d): a String field of `vec_get::<S>(P, i)` borrows the root of the list place P
-                Expr::FieldAccess(_) if crate::check::vec_elem_field(e) && expr_ty(e).as_deref() == Some("string") => {
+                // LG7-4 (R-6e-31h): and so does a read-matched `Option<String>` / `Option<Vec<T>>` field (its Some binder)
+                Expr::FieldAccess(_) if crate::check::vec_elem_field(e) && expr_ty(e).as_deref().is_some_and(|t| t == "string"
+                    || GType::from_key(t).name == "option") => {
                     let mut base = e;
                     while let Expr::FieldAccess(f) = base { base = &f.base; }
                     let Expr::Call(c) = base else { unreachable!() };
@@ -1189,7 +1226,14 @@ impl Analysis<'_> {
                                 Expr::InoutArg(x) => (&*x.expr, Access::Write),
                                 _ => (a, Access::Read),
                             };
-                            for (source, access) in self.provenance(value, locals)? {
+                            // LG7-4 (R-6g9-24): a plain record lent to a view result must be a place; a literal or
+                            // a value if / match of literals is a temporary that ends before the view's use (E0716)
+                            let sources = self.provenance(value, locals)?;
+                            if sources.is_empty() && self.structs.contains(p.ty.as_str())
+                                && !self.records.contains_key(p.ty.as_str()) {
+                                return Err(signature(a.line(), a.col()));
+                            }
+                            for (source, access) in sources {
                                 merge(&mut roots, source, access.max(mode));
                             }
                         }
@@ -1348,7 +1392,12 @@ impl Analysis<'_> {
                 if let Some(from) = &f.borrow_from {
                     let roots = self.provenance(value, locals)?;
                     // A bare parameter root is permitted only beside one of its lent field paths.
-                    let listed = |root: &str| from.iter().any(|entry| entry == root);
+                    // LG7-4 (R-6g9-24): `from(a)` covers a's owned field storage `a.f..` too
+                    // (a plain record parameter; a borrowing struct's `from` names only its loans)
+                    let record = |entry: &str| f.params.iter().any(|p| p.name == entry
+                        && self.structs.contains(p.ty.as_str()) && !self.records.contains_key(p.ty.as_str()));
+                    let listed = |root: &str| from.iter().any(|entry| entry == root
+                        || record(entry) && root.strip_prefix(entry.as_str()).is_some_and(|rest| rest.starts_with('.')));
                     if roots.keys().any(|source| !listed(&source.root) && !roots.keys().any(|other| {
                         listed(&other.root)
                             && other.root.strip_prefix(source.root.as_str()).is_some_and(|rest| rest.starts_with('.'))
@@ -1527,7 +1576,8 @@ impl Analysis<'_> {
                         let mut entry_parent = n;
                         let mut saved = Vec::new();
                         for (i, binder) in a.binders.iter().enumerate() {
-                            if !(wrapper && i == 0 && matches!(a.ctor.as_str(), "Some" | "Ok")
+                            // LG7-4 (R-6e-31h): the Some binder of a read-matched owned payload views the place
+                            if !((wrapper || s.borrow) && i == 0 && matches!(a.ctor.as_str(), "Some" | "Ok")
                                 || variant.and_then(|v| v.fields.get(i)).is_some_and(|f| self.records.contains_key(f.ty.as_str()))) { continue; }
                             let roots = match self.provenance(&s.scrutinee, locals) {
                                 Ok(roots) => roots,
