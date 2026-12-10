@@ -72,7 +72,7 @@ function judge(c) {
       throw error;
     }
   }
-  const verdict = missing ? 1 : c.clear ? 2 : 0;
+  const verdict = missing ? 'Missing' : c.clear ? 'Clear' : 'Apply';
   assert.equal(changed, missing ? 0 : 1);
   assert.deepEqual(saves, order.slice(0, saves.length));
   const applied = new Set(saves.slice(0, saves.length - Number(failed)));

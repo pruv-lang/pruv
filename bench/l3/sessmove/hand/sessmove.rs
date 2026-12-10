@@ -1,18 +1,40 @@
-pub fn descendants(parent: &[i64], temporary: &[i64], root: usize) -> Vec<i64> {
-    let n = parent.len();
+// The pure parts of Lair session moves at dc75b4738.
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub parent: Option<usize>,
+    pub temporary: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveVerdict {
+    Apply,
+    Missing,
+    Clear,
+}
+
+// The host supplies sessions in Map insertion order. A parent outside the list is any index >= len.
+pub fn descendants(nodes: &[Node], root: usize) -> Vec<usize> {
+    let n = nodes.len();
     let mut queue = Vec::new();
-    let mut seen = vec![0i64; n];
-    queue.push(root as i64);
-    seen[root] = 1;
+    let mut seen = vec![false; n];
+    queue.push(root);
+    seen[root] = true;
 
     let mut head = 0;
     while head < n && head < queue.len() {
         let id = queue[head];
         let mut child = 0;
         while child < n {
-            if parent[child] == id && temporary[child] == 0 && seen[child] == 0 {
-                queue.push(child as i64);
-                seen[child] = 1;
+            let node = &nodes[child];
+            let s = seen[child];
+            let mut hit = false;
+            match node.parent {
+                Some(p) => hit = p == id,
+                None => {}
+            }
+            if hit && !node.temporary && !s {
+                queue.push(child);
+                seen[child] = true;
             }
             child += 1;
         }
@@ -21,19 +43,24 @@ pub fn descendants(parent: &[i64], temporary: &[i64], root: usize) -> Vec<i64> {
     queue
 }
 
-pub fn move_verdict(is_null: bool, target_exists: bool) -> i64 {
+pub fn move_verdict(is_null: bool, target_exists: bool) -> MoveVerdict {
     if is_null {
-        return 2;
+        return MoveVerdict::Clear;
     }
     if !target_exists {
-        return 1;
+        return MoveVerdict::Missing;
     }
-    0
+    MoveVerdict::Apply
 }
 
-pub fn applied_prefix(n: i64, fail_at: i64) -> i64 {
-    if fail_at < 0 || fail_at >= n {
-        return n;
+pub fn applied_prefix(n: usize, fail_at: Option<usize>) -> usize {
+    match fail_at {
+        Some(k) => {
+            if k < n {
+                return k;
+            }
+            n
+        }
+        None => n,
     }
-    fail_at
 }

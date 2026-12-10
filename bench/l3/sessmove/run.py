@@ -1,8 +1,16 @@
-"""Compare the Lair session-move oracle with hand Rust and Pruv."""
+"""Compare the Lair session-move oracle with hand Rust and Pruv.
+
+Judged Lair code at LAIR_COMMIT (RANGES holds line numbers and sha256 only, no Lair text):
+- src/backend/sub-sessions.ts: `childrenOf` (its deps are a Pick of `SubSessionDeps`)
+- src/backend/session-moves.ts: `withDescendants`, `applyAll`, `moveSessionFolder`, `setSessionProject`
+  (their deps are `SessionMoveDeps`)
+"""
 import argparse
+import hashlib
 import importlib.util
 import itertools
 import json
+import os
 import random
 import re
 import subprocess
@@ -11,14 +19,23 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
 WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 HAND = HERE / 'hand/sessmove.rs'
-LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = 'ebf521df'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 
-# Only the host imports are replaced. Node erases the types in these excerpts.
+# (path, first line, last line, sha256 of those lines joined by '\n' with no final newline)
+RANGES = [
+    ('src/backend/sub-sessions.ts', 341, 343,
+     'b98ec0f1a37bf0a44fd013a9b97fea3cabc536067e076467c7cffa661dc21809'),
+    ('src/backend/session-moves.ts', 15, 50,
+     'a4396e03afa8f5d3a6a6f89929c17c6b6439bc07d1dcfb9086edd345c1568519'),
+]
+
+# Host glue in place of the imports. Node erases the types in the cut lines.
 PRELUDE = """class WireError extends Error {
   constructor(key, message) {
     super(message);
@@ -28,69 +45,25 @@ PRELUDE = """class WireError extends Error {
 const wire = key => key;
 """
 
-EXCERPTS = [
-    ('src/backend/sub-sessions.ts', 337, r'''export function childrenOf(parentId: string, deps: Pick<SubSessionDeps, 'sessions'>): Session[] {
-  return deps.sessions().filter(session => session.parent?.sessionId === parentId && !session.temporary);
-}
-'''),
-    ('src/backend/session-moves.ts', 15, r'''function withDescendants(deps: Pick<SessionMoveDeps, 'sessions'>, root: Session): Session[] {
-  const all = [...deps.sessions.values()];
-  const found = new Map<string, Session>([[root.id, root]]);
-  const queue = [root.id];
-  for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-    for (const child of childrenOf(id, { sessions: () => all })) {
-      if (found.has(child.id)) continue;
-      found.set(child.id, child);
-      queue.push(child.id);
-    }
-  }
-  return [...found.values()];
-}
-
-/** 저장에 성공한 대화부터 메모리에 반영하고, 바뀐 알림은 한 번만 보낸다. 저장이 실패하면 거기서 멈춘다. */
-function applyAll(deps: SessionMoveDeps, targets: Session[], change: (session: Session) => void): void {
-  try {
-    for (const session of targets) {
-      const next = { ...session };
-      change(next);
-      deps.saveHead(next);
-      change(session);
-    }
-  } finally { deps.changed(); }
-}
-
-export function moveSessionFolder(deps: SessionMoveDeps, session: Session, folderId: string | null): void {
-  if (folderId !== null && !deps.hasFolder(folderId)) throw new WireError(wire('wireRequests.service.moveFolderMissing'), '대화를 옮길 폴더를 찾을 수 없어.');
-  applyAll(deps, withDescendants(deps, session), target => { if (folderId === null) delete target.folderId; else target.folderId = folderId; });
-}
-
-/** 소속만 바꾼다. 정리 폴더·작업 경로·작업트리 기록은 그대로이고 실행 중이어도 된다(docs/notes/sidebar-scope-2026-10-02.md S3·S5·S8). */
-export function setSessionProject(deps: SessionMoveDeps, session: Session, projectId: string | null): void {
-  if (projectId !== null && !deps.hasProject(projectId)) throw new WireError(wire('wireRequests.service.ownerProjectMissing'), '소속으로 정할 프로젝트를 찾을 수 없어.');
-  applyAll(deps, withDescendants(deps, session), target => { if (projectId === null) delete target.projectId; else target.projectId = projectId; });
-}
-'''),
-]
 
 def copy_lair(lair_copy):
     dst = WORK / 'lair'
     dst.mkdir(exist_ok=True)
-    texts = []
-    for path, first, expected in EXCERPTS:
+    texts, count = [], 0
+    for path, first, last, digest in RANGES:
         if lair_copy:
             source = (lair_copy / path).read_text(encoding='utf-8')
         else:
             source = subprocess.check_output(
-                ['git', '-C', str(LAIR), 'show', f'{COMMIT}:{path}']
+                ['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}']
             ).decode('utf-8')
-        lines = expected.splitlines()
-        actual = source.splitlines()[first - 1:first - 1 + len(lines)]
-        if len(actual) != len(lines):
-            raise ValueError(f'{path}: missing lines from {first}')
-        for number, (got, want) in enumerate(zip(actual, lines), first):
-            if got != want:
-                raise ValueError(f'{path}:{number}: differs from {COMMIT}')
-        texts.append('\n'.join(actual))
+        lines = source.split('\n')[first - 1:last]
+        text = '\n'.join(lines)
+        if len(lines) != last - first + 1 or hashlib.sha256(text.encode('utf-8')).hexdigest() != digest:
+            raise ValueError(f'{path}:{first}-{last}: differs from {LAIR_COMMIT}')
+        texts.append(text)
+        count += len(lines)
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
     (dst / 'lair.ts').write_text(
         PRELUDE + '\n'.join(texts) + '\nexport { WireError, withDescendants, applyAll };\n',
         encoding='utf-8',
@@ -139,15 +112,42 @@ def gen_cases(seed, count):
     return cases
 
 
+def fixed_cases():
+    """Inputs the random generator rarely makes (LMAPWXWY-T1), counted apart."""
+    cases = [dict(parent=[], failAt=k) for k in (-1, 0)]
+    shapes = [
+        ([0], [0], 0),                              # the root is its own parent
+        ([-1, 1], [0, 0], 0),                       # a non-root is its own parent
+        ([-1, 0, 0], [1, 0, 0], 0),                 # temporary root, normal children
+        ([-1, 2, 1], [0, 0, 0], 0),                 # a two-node cycle the root cannot reach
+        ([-1, 0, 1, 0], [0, 1, 1, 1], 0),           # everything but the root is temporary
+        ([5, 0, 7], [0, 0, 0], 0),                  # unresolvable parents on the root and on a child
+        ([-1, -1, -1], [0, 0, 0], 1),               # parentless sessions are not children of the root
+    ]
+    for parent, temporary, root in shapes:
+        for fail_at, clear, exists in itertools.product((-1, 0, 1), (False, True), (False, True)):
+            cases.append(dict(parent=parent, temporary=temporary, root=root, failAt=fail_at,
+                              project=False, clear=clear, exists=exists))
+    # one session: no failing save, the only save fails, a failing index past the end
+    for fail_at, clear, exists in itertools.product((-1, 0, 1), (False, True), (False, True)):
+        cases.append(dict(parent=[-1], temporary=[0], root=0, failAt=fail_at,
+                          project=True, clear=clear, exists=exists))
+    return cases
+
+
 def harness_line(case):
+    fail_at = '-' if case['failAt'] < 0 else str(case['failAt'])
     if not case['parent']:
-        return f"P {case['failAt']}"
-    parent, temporary = (','.join(map(str, case[key])) for key in ('parent', 'temporary'))
-    return f"{parent} {temporary} {case['root']} {int(case['clear'])} {int(case['exists'])} {case['failAt']}"
+        return f"P {fail_at}"
+    parent = ','.join('-' if p < 0 else str(p) for p in case['parent'])
+    temporary = ','.join(map(str, case['temporary']))
+    return f"{parent} {temporary} {case['root']} {int(case['clear'])} {int(case['exists'])} {fail_at}"
 
 
 def judged_cases(args):
-    cases = gen_cases(args.seed, args.random)
+    generated, fixed = gen_cases(args.seed, args.random), fixed_cases()
+    print(f'cases: {len(generated)} generated + {len(fixed)} fixed')
+    cases = generated + fixed
     files = WORK / 'cases.json'
     files.write_text(json.dumps(cases))
     path = WORK / 'cases.txt'
@@ -161,24 +161,26 @@ def judged_cases(args):
     return cases, path, result
 
 
-def build(g, backend, out, root=ROOT):
+def build(g, backend, out, root=ROOT, verify=True):
     out.mkdir(parents=True, exist_ok=True)
     manifest = root.parent / 'pruv.json'
     if root != ROOT:
         manifest.write_bytes(MANIFEST.read_bytes())
-    compiled = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest)])
+    flags = ['--manifest', str(manifest)] + ([] if verify else ['--no-verify'])
+    compiled = g.compile_pruv('rs', str(root), str(out), backend, flags)
     if compiled['rc']:
         return None, compiled['errors'] or compiled['stderr'] or f"exit {compiled['rc']}"
     extra = []
     if compiled['ll']:
-        extra, error = g.build_llvm_objects(compiled['ll'], 'sessmove', str(out))
-        if error:
-            raise RuntimeError(error)
+        spec = importlib.util.spec_from_file_location('llvm_lto', REPO / 'tests/llvm_lto.py')
+        llvm_lto = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(llvm_lto)
+        extra = llvm_lto.bench_link_args(g.CLANG, compiled['ll'], REPO / 'pruvc/runtime.c', 'gen', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', compiled['rs'])
                        .replace('@HAND@', str(HAND)))
     exe = out / 'runner'
-    subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra],
+    subprocess.run([g.RUSTC, '-C', 'opt-level=3', '--edition', '2021', str(harness), '-o', str(exe), *extra],
                    check=True)
     return exe, None
 
@@ -198,46 +200,77 @@ def differences(exe, judged, lanes):
 
 
 MUTANTS = [
-    ('temporary', ' && temporary[child] == 0', ''),
-    ('seen', ' && seen[child] == 0', ''),
+    ('temporary', ' && !node.temporary', ''),
+    ('seen', ' && !s {', ' {'),
     ('root_first', '  return move queue;', '''  if len(queue) > 1 {
-    let second: i64 = vec_get::<i64>(queue, 1);
-    let old_root: i64 = replace(inout queue[0], second);
-    let old_second: i64 = replace(inout queue[1], old_root);
+    let second: usize = vec_get::<usize>(queue, 1);
+    let old_root: usize = replace(inout queue[0], second);
+    let old_second: usize = replace(inout queue[1], old_root);
   }
   return move queue;'''),
-    ('prefix', '  return fail_at;', '  return fail_at + 1;'),
-    ('verdict', '  if !target_exists {\n    return 1;\n  }\n  return 0;',
-     '  if !target_exists {\n    return 0;\n  }\n  return 1;'),
+    ('prefix', '        return k;\n', '        return k + 1;\n'),
+    ('verdict', '    return MoveVerdict::Missing;\n  }\n  return MoveVerdict::Apply;',
+     '    return MoveVerdict::Apply;\n  }\n  return MoveVerdict::Missing;'),
+    ('none-is-root-child', 'None => { }', 'None => { hit = id == root; }'),
+    ('clear-checks-target', '''  if is_null {
+    return MoveVerdict::Clear;
+  }
+  if !target_exists {
+    return MoveVerdict::Missing;
+  }
+''', '''  if !target_exists {
+    return MoveVerdict::Missing;
+  }
+  if is_null {
+    return MoveVerdict::Clear;
+  }
+'''),
 ]
 
 
-def run_mutants(g, judged):
+def run_mutants(g, judged, verify):
     source = ROOT.read_text()
-    survivors = []
+    survivors, rejected = [], 0
     for name, old, new in MUTANTS:
         if source.count(old) != 1:
             raise ValueError(f'{name}: expected exactly one mutation site')
-        folder = WORK / 'mutants' / name
+        folder = WORK / ('mutants' if verify else 'mutants_noverify') / name
         folder.mkdir(parents=True, exist_ok=True)
         root = folder / 'root.pruv'
         root.write_text(source.replace(old, new))
-        exe, error = build(g, 'rust', folder / 'build', root)
+        exe, error = build(g, 'rust', folder / 'build', root, verify)
         if error:
-            print(f'{name}: rejected ({str(error)[:240]})')
+            rejected += 1
+            print(f'{name}: rejected ({str(error)[:240]})', flush=True)
             continue
-        diffs = differences(exe, judged, ('pruv',))
-        print(f'{name}: detected by {len(diffs)} cases' if diffs else f'{name}: SURVIVED')
+        try:
+            diffs = differences(exe, judged, ('pruv',))
+        except subprocess.CalledProcessError as crash:
+            print(f'{name}: detected by a runtime stop (exit {crash.returncode})', flush=True)
+            continue
+        print(f'{name}: detected by {len(diffs)} cases' if diffs else f'{name}: SURVIVED', flush=True)
         if not diffs:
             survivors.append(name)
+    print(f'mutants ({"verified" if verify else "--no-verify"}): {len(MUTANTS)} total, {rejected} rejected by pruvc, '
+          f'{len(MUTANTS) - rejected - len(survivors)} killed by cases, {len(survivors)} survived {survivors}')
     return bool(survivors)
+
+
+def memory(exe, cell, shape, lane):
+    """Max RSS (KB) of a process that runs one lane of one cell once."""
+    process = subprocess.Popen([str(exe), 'mem', cell, shape, lane], stdout=subprocess.DEVNULL)
+    _, status, usage = os.wait4(process.pid, 0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    if process.returncode:
+        raise RuntimeError(f'mem {cell} {shape} {lane}: exit {process.returncode}')
+    return usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
 
 
 def run_perf(exe, args):
     failed = False
     for cell in args.cells:
         lines = subprocess.check_output([str(exe), 'perf', str(args.rounds), cell],
-                                        text=True, timeout=120).splitlines()
+                                        text=True, timeout=600).splitlines()
         shapes = ['chain', 'wide', 'cycle', 'tiny']
         if len(lines) != 3 * len(shapes):
             raise RuntimeError(f'{cell}: expected three output rows per shape')
@@ -249,41 +282,79 @@ def run_perf(exe, args):
             match = hand['check'] == pruv['check']
             print(f"{cell} {shape}: {pruv['per_call_ns']:.2f}/{hand['per_call_ns']:.2f} ns/call "
                   f"(Pruv/hand {ratio:.3f}), allocations/round "
-                  f"{pruv['allocs_per_round']}/{hand['allocs_per_round']}"
-                  + ('' if match else ' CHECK MISMATCH'))
+                  f"{pruv['allocs_per_round']}/{hand['allocs_per_round']}, peak heap bytes "
+                  f"{pruv['peak_bytes']}/{hand['peak_bytes']}, max RSS KB "
+                  f"{memory(exe, cell, shape, 'sol')}/{memory(exe, cell, shape, 'hand')}"
+                  + ('' if match else ' CHECK MISMATCH'), flush=True)
             failed |= not match
     return failed
 
 
 def check_structure():
-    pattern = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    hand, pruv = (pattern.findall(path.read_text()) for path in (HAND, ROOT))
-    if hand != pruv:
-        raise ValueError(f'function order differs: {hand} vs {pruv}')
-    print(f'structure: {len(hand)} matching functions, diff 0')
+    """root.pruv against the hand: the same fns and types (with member names) in file order, and per fn the same count
+    of loops, ifs, matches, `==` comparisons and pushes."""
+    def clean(path):
+        return re.sub(r'//[^\n]*', '', path.read_text())
+
+    hand, pruv = clean(HAND), clean(ROOT)
+    fn = r'^(?:pub )?fn (\w+)'
+
+    def types(src):
+        found = re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S)
+        return [(kind, name, tuple(m.strip().removeprefix('pub ').split(':')[0] for m in body.split(',') if m.strip()))
+                for kind, name, body in found]
+
+    def form(src, name, push, is_pruv):
+        start = re.search(rf'^(?:pub )?fn {name}\b', src, re.M).start()
+        body = src[start:src.index('\n}\n', start)]
+        if is_pruv:
+            # contracts, invariants and proof statements have no hand counterpart
+            body = body[body.index('\n{\n'):]
+            body = re.sub(r'(?m)^\s*(?:invariant|decreases|assert|ghost)\b.*$', '', body)
+        return tuple(len(re.findall(p, body)) for p in (r'\bwhile ', r'\bif ', r'\bmatch ', r' == ', push))
+
+    diffs = 0
+    hand_fns, pruv_fns = re.findall(fn, hand, re.M), re.findall(fn, pruv, re.M)
+    if hand_fns != pruv_fns:
+        diffs += 1
+        print(f'fns differ: hand {hand_fns}, root {pruv_fns}')
+    if types(hand) != types(pruv):
+        diffs += 1
+        print(f'types differ: hand {types(hand)}\n  root {types(pruv)}')
+    for name in hand_fns:
+        if name not in pruv_fns:
+            continue
+        h, p = form(hand, name, r'\.push\(', False), form(pruv, name, r'vec_push::', True)
+        if h != p:
+            diffs += 1
+            print(f'  {name}: hand while/if/match/==/push {h}, root {p}')
+    print(f'structure diff vs hand: {diffs} ({len(hand_fns)} fns, {len(types(hand))} types)')
+    return bool(diffs)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+    parser.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=1000)
     parser.add_argument('--rounds', type=int, default=5)
     parser.add_argument('--cells', default='M,L')
     parser.add_argument('--lair-copy', type=Path)
+    parser.add_argument('--no-verify', action='store_true', help='mutants: pass --no-verify to pruvc')
     args = parser.parse_args()
     args.cells = args.cells.split(',')
     if args.random < 0 or args.rounds < 1 or any(cell not in ('M', 'L') for cell in args.cells):
         parser.error('expected nonnegative --random, positive --rounds, and --cells M,L')
 
-    check_structure()
+    failed = check_structure()
+    if args.only == 'structure':
+        return int(failed)
     WORK.mkdir(exist_ok=True)
     judged = judged_cases(args) if args.only != 'perf' else None
     spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
     common = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(common)
     g, _ = common.configure(WORK)
-    failed = False
     for _, backend in common.PAIRS:
         print(f'rs/{backend}', flush=True)
         exe, error = build(g, backend, WORK / f'rs_{backend}')
@@ -291,14 +362,14 @@ def main():
             print(f'baseline rejected: {error}')
             failed = True
             continue
-        if judged:
+        if args.only in (None, 'cases'):
             diffs = differences(exe, judged, ('hand', 'pruv'))
             print(f'{len(judged[0])} cases, {len(diffs)} unexplained differences')
             for diff in diffs[:10]:
                 print(diff)
             failed |= bool(diffs)
         if args.only in (None, 'mutants') and backend == 'rust' and not failed:
-            failed |= run_mutants(g, judged)
+            failed |= run_mutants(g, judged, not args.no_verify)
         if args.only in (None, 'perf'):
             failed |= run_perf(exe, args)
     return int(failed)
