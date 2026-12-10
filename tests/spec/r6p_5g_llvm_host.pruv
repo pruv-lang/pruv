@@ -1,0 +1,6 @@
+// spec: R-6p-5g reject
+// an rs/llvm host entry with an Option<u8> result has no host layout yet (LG7-11)
+pub fn channel(x: i64) -> Option<u8> {
+  if x >= 0 && x <= 255 { return Some(u8(x)); }
+  return None;
+}

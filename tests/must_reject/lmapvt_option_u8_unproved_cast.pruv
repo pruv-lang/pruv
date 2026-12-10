@@ -1,0 +1,2 @@
+// LG7-10 R-6p-5g: an unbounded u8(x) inside Some is a cast the verifier cannot prove
+fn channel(x: i64) -> Option<u8> { return Some(u8(x)); }

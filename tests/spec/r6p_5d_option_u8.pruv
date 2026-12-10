@@ -1,3 +1,3 @@
-// spec: R-6p-5d reject
-// only u16 is a narrow type argument
+// spec: R-6p-5g accept
+// Option<u8> is a narrow type argument like Option<u16> (was a reject before LG7-10)
 fn f() -> Option<u8> { return None; }

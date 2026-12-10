@@ -1,0 +1,2 @@
+// LG7-10 R-6p-5g: an untyped Some where Option<u8> is expected checks the literal against u8
+fn channel() -> Option<u8> { return Some(256); }

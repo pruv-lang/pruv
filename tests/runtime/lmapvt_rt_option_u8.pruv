@@ -1,0 +1,46 @@
+// LG7-10 R-6p-5e: `Option<u8>` (hand Rust themeread `channel -> Option<u8>`) as a result, local, read parameter,
+// struct field, tuple and enum payload; under Some the payload is 0..=255 (used in a proof below).
+struct Rgb { r: Option<u8>, g: Option<u8> }
+enum Chan { Got(x: Option<u8>), Missing }
+
+fn channel(x: i64) -> Option<u8>
+  ensures is_some(result) == (0 <= x && x <= 255)
+  ensures is_some(result) ==> i64(some_val(result)) == x
+{
+  if x >= 0 && x <= 255 { return Some(u8(x)); }
+  return None;
+}
+
+// the binder range proves the sum fits 0..=510 with no overflow check
+fn add(a: Option<u8>, b: Option<u8>) -> i64 ensures -1 <= result && result <= 510 {
+  match a {
+    Some(x) => {
+      match b {
+        Some(y) => { return i64(x) + i64(y); }
+        None => { return -1; }
+      }
+    }
+    None => { return -1; }
+  }
+}
+
+fn unit(o: Option<u8>) -> i64
+  ensures -1 <= result && result <= 255
+  ensures is_some(o) ==> result == i64(some_val(o))
+{
+  match o { Some(v) => { return i64(v); } None => { return -1; } }
+}
+
+fn pick(c: Chan) -> Option<u8> {
+  match c { Chan::Got(x) => { return x; } Chan::Missing => { return None::<u8>; } }
+}
+
+pub fn run(x: i64) -> i64 {
+  let o: Option<u8> = channel(x);
+  let rgb: Rgb = Rgb { r: o, g: Some::<u8>(1) };
+  let t: (Option<u8>, i64) = (rgb.r, 7);
+  let mut c: Chan = Chan::Missing;
+  if x != 0 { c = Chan::Got(t.0); }
+  let s: i64 = add(rgb.r, rgb.g);
+  return unit(o) * 10000 + unit(pick(c)) * 10 + s;
+}

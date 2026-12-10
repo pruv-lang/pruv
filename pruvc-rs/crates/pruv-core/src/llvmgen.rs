@@ -15924,6 +15924,14 @@ pub fn gen_llvm_with_specializations(
                     crate::emit_common::has_int_sig(&rest, table, true)
                 }
         } {
+            // LG7-10 R-6p-5e: an `Option<u8>` in a host entry signature has no rs/llvm host layout yet (LG7-11)
+            if std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| t.contains("option<u8>")) {
+                return Err(GenError::Diag(crate::diagnostic::PruvError::new(
+                    "codegen", f.line, f.col, "unsupported_type",
+                    "an Option<u8> host entry parameter or result has no rs/llvm host layout yet (LG7-11)",
+                    "use the Rust backend, or keep Option<u8> inside internal functions",
+                )));
+            }
             return Err(GenError::Diag(crate::diagnostic::PruvError::new(
                 "codegen", f.line, f.col, "small_int_unsupported",
                 crate::emit_common::SMALL_INT_HOST_MESSAGE, "use the Rust backend",

@@ -5323,11 +5323,11 @@ read by the checker, the verifier and both backends.
   `pruv: arithmetic error: cast out of range` (exit 101). Tests: [accept](tests/spec/r6p_2_accept.pruv),
   [reject](tests/spec/r6p_2_reject.pruv), [contract](tests/spec/r6p_2_reject_contract.pruv).
 - R-6p-3 **Not yet supported.** These are rejected with `small_int_unsupported` and a message naming the later
-  bundle (R-6p-23 admits `u64 usize u32 i32` directly in `Option` and `Vec`): `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload other than `u64` / `usize` (P11; those are R-6e-33a), stage
+  bundle (R-6p-23 admits `u64 usize u32 i32` directly in `Option` and `Vec`): `u8`/`u16` as a type argument (`Vec<u16>`, `Result<u8, i64>`, generics; P11; `Option<u16>` is R-6p-5d, `Option<u8>` R-6p-5g) or an enum payload other than `u64` / `usize` (P11; those are R-6e-33a), stage
   `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
   `Option`/`Result` (an `Option<u16>` parameter or result is `type/foreign_signature`, `Result<u16, i64>` is
   `type/small_int_unsupported`, `Option<u8>` or `Result<u8, i64>` stay
-  `parse/small_int_unsupported`, and `Option<[u16]>` is `type/small_int_unsupported` since R-6e-31d), a `[u16]` nested in a struct (stage `type`) and a
+  `parse/small_int_unsupported` (R-6p-5g keeps that for trusted signatures), and `Option<[u16]>` is `type/small_int_unsupported` since R-6e-31d), a `[u16]` nested in a struct (stage `type`) and a
   direct `char` (stage `parse`), while direct integers, borrowed `[u16]` parameters and value tuples of integers and
   bools are accepted (R-6p-18); and, on the LLVM backend, the host-facing positions
   that R-6p-9 lists as still rejected with this code (stage `codegen`; fixed arrays, scalar `inout` and an owned
@@ -5450,7 +5450,7 @@ read by the checker, the verifier and both backends.
   type of a local, parameter, result, struct field and enum payload field, built with `Some::<u16>(x)` /
   `None::<u16>` or, where `Option<u16>` is expected, with untyped `Some(x)` / `None` (the payload is then checked
   against `u16`, so `Some(70000)` is `type/int_range`). It is a value type (`Copy`), matched like `Option<i64>`; the
-  `Some(v)` binder is a `u16`. R-6p-23 extends Option to four more widths. Other narrow type arguments stay R-6p-3: `Option<u8|i8|i16|isize>` is
+  `Some(v)` binder is a `u16`. R-6p-23 extends Option to four more widths. R-6p-5g admits `Option<u8>` the same way. Other narrow type arguments stay R-6p-3: `Option<i8|i16|isize>` is
   `parse/small_int_unsupported`, `Result<u16, E>` `type/small_int_unsupported`, `Option<u16>` as a generic
   declaration argument `type/type_argument`, as a `Vec` element or `HashMap` value `type/foreign_owned_type`;
   `Option<i64>` and `Option<u16>` do not convert (`type/type_mismatch`). Proof story: the verifier models the
@@ -5458,11 +5458,31 @@ read by the checker, the verifier and both backends.
   contract and the match binder carry that range. Rust prints `Option<u16>`; LLVM lowers it as the other narrow
   Option payloads (done, both backends at runtime); a `pub` LLVM host entry with an `Option<u16>` parameter or result keeps
   `codegen/small_int_unsupported` (R-6p-9). A tuple element of type `Option<u16>` works as the other positions. `HashMap<[u16], i64>` keys are SD-LANG-3.
-  Tests: [accept](tests/spec/r6p_5d_option_u16.pruv), [Option<u8>](tests/spec/r6p_5d_option_u8.pruv),
+  Tests: [accept](tests/spec/r6p_5d_option_u16.pruv),
   [Vec element](tests/spec/r6p_5d_vec_elem.pruv), [Result<u16, E>](tests/spec/r6p_5d_result_u16.pruv),
   [literal range](tests/spec/r6p_5d_literal_range.pruv), [Option<i64>](tests/spec/r6p_5d_i64_option.pruv),
   [generic argument](tests/spec/r6p_5d_generic_arg.pruv), [runtime](tests/runtime/r6p_5d_option_u16.pruv),
   [enum payload runtime](tests/runtime/r6p_5d_option_u16_enum.pruv).
+- R-6p-5g **`Option<u8>` (LG7-10, LMAPVT-G5, 2026-12-10).** `u8` is a type argument of `Option` exactly where R-6p-5d
+  admits `u16` (hand Rust themeread `fn channel(..) -> Option<u8>`): a local, read parameter, result, struct field,
+  tuple element and enum payload field, built with `Some::<u8>(x)` / `None::<u8>` or, where `Option<u8>` is expected,
+  untyped `Some(x)` / `None`. Only the direct argument of `Option`, `Some` and `None` admits `u8`: `Result<u8, i64>`,
+  `Result<i64, u8>`, `Option<Vec<u8>>`, `HashMap<i64, u8>` (a `ref str` key keeps R-6g9-22) and a user generic `P<u8>` stay `parse/small_int_unsupported`
+  (R-6p-3), `Option<u8>` as a generic declaration argument or inside another `Option` is `type/type_argument`, as a
+  `Vec` element `type/foreign_owned_type`, and as a direct parameter or result type argument of a trusted rust signature
+  `parse/small_int_unsupported` (nested deeper it is still refused, by `type/foreign_signature` or `type/type_argument`). It is a
+  value type (`Copy`): a `take` parameter is `type/foreign_move`, an `inout` parameter `type/inout_type`. `Some(256)`
+  is `type/int_range`; `Some(u8(x))` needs `0 <= x <= 255` proved (`verify/cast_range`, R-6p-2). Proof story: as
+  R-6p-5d, the payload carries the `u8` well-formedness fact `0 <= v <= 255` under `is_some`, so `some_val(o)` in a
+  contract and the `Some(v)` binder are in range (no overflow check on `i64(a) + i64(b)` of two binders). Rust prints
+  `Option<u8>` (`Some::<u8>(1u8)`); LLVM lowers it internally as `{ i1, i8 }` (the payload widened with `zext`). A
+  `pub` LLVM host entry with an `Option<u8>` parameter or result (directly or inside its type key) is
+  `codegen/unsupported_type` naming LG7-11 (the host ABI is that item).
+  Tests: [result](tests/spec/r6p_5d_option_u8.pruv), [parameter](tests/spec/r6p_23_option_u8.pruv),
+  [literal range](tests/spec/r6p_5g_literal_range.pruv), [generic argument](tests/spec/r6p_5g_generic_arg.pruv),
+  [LLVM host entry](tests/spec/r6p_5g_llvm_host.pruv), [runtime](tests/runtime/lmapvt_rt_option_u8.pruv),
+  [literal](tests/must_reject/lmapvt_option_u8_literal.pruv), [unproved cast](tests/must_reject/lmapvt_option_u8_unproved_cast.pruv),
+  [Result<u8, i64>](tests/must_reject/lmapvt_result_u8.pruv).
 - R-6p-6 **Narrow integers and `[u16]` at the Rust host boundary (P12a).** On the Rust backend a `pub` function (a
   host entry of a single-file or module program, or a `pub` function of a module) may take and return any integer
   type of R-6p-1 and R-6p-5 and take a borrowed `[u16]` (and `[u8]`, as before). Code: the Rust wrapper spells each
@@ -6780,7 +6800,7 @@ variants (R-6u-5).
   expression that is not a place binds it to a fresh local first; a value `match` over an `i64` or `bool` expression
   that is not a place evaluates it once into the binder of `match Some(e) { Some(k) => <chain>, None => <last arm> }`
   (P9a-6c; the `None` arm is unreachable), and over a narrower integer its literal arms test a local, a parameter or
-  a field path rooted at one (`type/match_type`; bind the value with `let` first, as an `Option<u8>` needs P11). A literal
+  a field path rooted at one (`type/match_type`; bind the value with `let` first: the lowering wraps the scrutinee in an `i64` `Some`). A literal
   top pattern is accepted in `if let`, `let else` and `while let` (R-6u-9). Tests: [accept](tests/spec/p9_int_match_accept.pruv),
   [reject](tests/spec/p9_int_match_reject.pruv), [runtime](tests/runtime/p9_rt_int_match.pruv),
   [value call](tests/must_reject/p9_int_match_value_call.pruv), [value call accept](tests/spec/p9_int_match_value_call_accept.pruv),

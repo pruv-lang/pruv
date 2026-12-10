@@ -295,10 +295,10 @@ fn unsupported_small_int_arg(ty: &GType) -> bool {
     is_narrow(ty) || ty.name == "array_u16"
 }
 
-/// SD-LANG-2 R-6p-5d: `Option<u16>` is the one narrow type argument (Rust `Option<u16>`).
+/// SD-LANG-2 R-6p-5d: `Option<u16>` is a narrow type argument (Rust `Option<u16>`); LG7-10 R-6p-5e: so is `Option<u8>`.
 fn u16_option(ty: &GType) -> bool {
     ty.owner.is_none() && ty.name == "option" && ty.args.len() == 1 && ty.args[0].owner.is_none()
-        && (ty.args[0].name == "u16" || ty.args[0].name == "array_u16") // SD-LANG-7 R-6e-31d: `Option<[u16]>`
+        && matches!(ty.args[0].name.as_str(), "u16" | "u8" | "array_u16") // SD-LANG-7 R-6e-31d: `Option<[u16]>`
 }
 
 /// SD-LANG-3 R-6e-30b (was R-6e-29b / R-6p-5d): an untyped Some / None / Ok / Err where a typed `Option<X>` /
