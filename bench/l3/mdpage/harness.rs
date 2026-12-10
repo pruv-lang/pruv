@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-AR harness: `cases <texts> <cases>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes>` times both
-// lanes. The compiled Pruv module and the hand Rust are the two `#[path]` mods; every entry takes `str` and plain
-// params and returns String / bool, so one glue fits rs/rust and rs/llvm (`String` on rust, `PruvText` on llvm,
-// read through `as_bytes` below).
+// LMAP-AR / LMAP-XZ harness: `cases <texts> <cases>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes>`
+// times both lanes. The compiled Pruv module and the hand Rust are the two `#[path]` mods. One source serves rs/rust and
+// rs/llvm: the `String` result (`PruvText` on llvm, K14G2-S1) is read through `as_str()`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,18 +11,22 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
-
-/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm, impl in the glue slot below).
-trait Text { fn text(&self) -> &[u8]; }
-impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
-fn bytes_of<T: Text>(x: &T) -> &[u8] { x.text() }
-@SOLGLUE@
 
 fn hx(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 fn unhex(t: &str) -> String {
@@ -32,15 +35,27 @@ fn unhex(t: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 
-// The caller's next offset: the number in the last line's `offset=N)`, -1 at the end.
-fn next_of(page: &[u8]) -> i64 {
+// The caller's next offset: the number in the last line's `offset=N)`, None at the end.
+fn next_of(page: &[u8]) -> Option<usize> {
     let s = std::str::from_utf8(page).unwrap();
     let last = s.rsplit('\n').next().unwrap();
     match last.rfind("offset=") {
-        Some(k) if last.ends_with(')') => last[k + 7..last.len() - 1].parse().unwrap_or(-1),
-        _ => -1,
+        Some(k) if last.ends_with(')') => last[k + 7..last.len() - 1].parse().ok(),
+        _ => None,
     }
 }
+
+macro_rules! lang {
+    ($m:ident, $s:expr) => {
+        match $s { "0" => $m::Lang::Ko, "1" => $m::Lang::En, "2" => $m::Lang::Ja, _ => $m::Lang::Zh }
+    };
+}
+macro_rules! area {
+    ($m:ident, $s:expr) => {
+        match $s { "0" => $m::MdArea::Main, "1" => $m::MdArea::Article, "2" => $m::MdArea::Body, _ => $m::MdArea::Whole }
+    };
+}
+fn revision(s: &str) -> Option<u64> { if s == "n" { None } else { Some(s.parse().unwrap()) } }
 
 // One case on one lane.
 macro_rules! case {
@@ -49,29 +64,28 @@ macro_rules! case {
         match t[0] {
             "P" => {
                 let text = &$texts[t[1].parse::<usize>().unwrap()];
-                let off = f64::from_bits(u64::from_str_radix(t[5], 16).unwrap());
-                let p = $m::md_page(text, t[2].parse().unwrap(), t[3] == "1", t[4].parse().unwrap(), off, &unhex(t[6]),
-                    t[7].parse().unwrap());
-                hx(bytes_of(&p))
+                let p = $m::md_page(text, area!($m, t[2]), t[3] == "1", t[4].parse().unwrap(), t[5].parse().unwrap(),
+                    &unhex(t[6]), lang!($m, t[7]));
+                hx(p.as_str().as_bytes())
             }
             "C" => {
                 let text = &$texts[t[1].parse::<usize>().unwrap()];
                 let head = unhex(t[5]);
                 let mut pages = Vec::new();
-                let mut off = 0i64;
+                let mut off = 0usize;
                 loop {
-                    let p = $m::md_page(text, t[2].parse().unwrap(), t[3] == "1", t[4].parse().unwrap(), off as f64, &head,
-                        t[6].parse().unwrap());
-                    pages.push(hx(bytes_of(&p)));
-                    let next = next_of(bytes_of(&p));
-                    if next < 0 { break; }
+                    let p = $m::md_page(text, area!($m, t[2]), t[3] == "1", t[4].parse().unwrap(), off, &head,
+                        lang!($m, t[6]));
+                    pages.push(hx(p.as_str().as_bytes()));
+                    let next = next_of(p.as_str().as_bytes());
+                    let Some(next) = next else { break };
                     if pages.len() > 100000 { panic!("chain does not end"); }
                     off = next;
                 }
                 pages.join(",")
             }
-            "F" => $m::md_copy_fits(t[1] == "1", &unhex(t[2]), t[3].parse().unwrap(), t[4] == "1", &unhex(t[5]),
-                t[6].parse().unwrap(), t[7] == "1").to_string(),
+            "F" => $m::md_copy_fits(t[1] == "1", &unhex(t[2]), t[3].parse().unwrap(), t[4] == "1", revision(t[5]),
+                &unhex(t[6]), t[7].parse().unwrap(), t[8] == "1", revision(t[9])).to_string(),
             p => panic!("bad case {p}"),
         }
     }};
@@ -103,23 +117,24 @@ macro_rules! lanes {
             // read the whole copy page by page, as the caller does
             (format!("chain_{}", $tag), Box::new(move || {
                 let mut sum = 0u64;
-                let mut off = 0i64;
+                let mut off = 0usize;
                 loop {
-                    let p = $m::md_page(black_box(text), 0, false, 2, off as f64, "url: https://example.com/a", 1);
-                    sum += bytes_of(&p).len() as u64;
-                    let next = next_of(bytes_of(&p));
-                    if next < 0 { break; }
+                    let p = $m::md_page(black_box(text), $m::MdArea::Main, false, 2, off, "url: https://example.com/a",
+                        $m::Lang::En);
+                    sum += p.as_str().len() as u64;
+                    let Some(next) = next_of(p.as_str().as_bytes()) else { break };
                     off = next;
                 }
                 sum
             })),
-            // 64 reads at spread offsets (fractional, some between surrogate halves)
+            // 64 reads at spread offsets (some between surrogate halves)
             (format!("spread_{}", $tag), Box::new(move || {
-                let n = text.encode_utf16().count() as f64;
+                let n = text.encode_utf16().count();
                 let mut sum = 0u64;
                 for k in 0..64 {
-                    let off = n * (k as f64) / 64.0 + 0.5;
-                    sum += bytes_of(&$m::md_page(black_box(text), 2, true, 0, off, "url: https://example.com/a", 0)).len() as u64;
+                    let off = n * k / 64;
+                    sum += $m::md_page(black_box(text), $m::MdArea::Body, true, 0, off, "url: https://example.com/a",
+                        $m::Lang::Ko).as_str().len() as u64;
                 }
                 sum
             })),
@@ -136,6 +151,8 @@ fn perf(rounds: usize, size: usize) {
         black_box(f());
         let mut times = Vec::new();
         let a0 = ALLOCS.load(Ordering::Relaxed);
+        let live0 = LIVE.load(Ordering::Relaxed);
+        PEAK.store(live0, Ordering::Relaxed);
         let mut sum = 0;
         for _ in 0..rounds {
             let t = Instant::now();
@@ -143,8 +160,9 @@ fn perf(rounds: usize, size: usize) {
             times.push(t.elapsed().as_nanos());
         }
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+        let peak = PEAK.load(Ordering::Relaxed) - live0;
         let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{size},\"median_ns\":{m},\"allocs_per_round\":{allocs},\"check\":{sum}}}");
+        println!("{{\"lane\":\"{name}\",\"n\":{size},\"median_ns\":{m},\"allocs_per_round\":{allocs},\"peak_bytes\":{peak},\"check\":{sum}}}");
     }
 }
 

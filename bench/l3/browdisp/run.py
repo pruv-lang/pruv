@@ -1,22 +1,25 @@
-"""LMAP-EC runner: generated cases (boundaries + random) judged by Node on the Lair source at 38275d93
-(src/backend/browser-tools.ts lines 153-265), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv;
+"""LMAP-EC / LMAP-YA runner: generated cases (boundaries + random + fixed) judged by Node on the Lair source at dc75b4738
+(src/backend/browser-tools.ts lines 159-271), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv;
 a structure check; perf smoke cells against hand (url_spans M = 1 KiB, L = 1 MiB; D = the input decision of 100,000
-calls over a 20-step run). Every entry takes `str` / i64 / bool / `[i64]` and returns i64 / bool / `String` / `[i64]`,
-so every case runs on both back ends.
+calls over a 20-step run). Every entry takes and returns Rust-shaped values (enums, records, `Vec<Key>`), converted
+only in harness.rs, so every case runs on both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L,D] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '38275d93'
+LAIR_COMMIT = 'dc75b4738'
 TOOLS = 'src/backend/browser-tools.ts'
 SOURCES = [TOOLS]
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -35,9 +38,9 @@ ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/brow
 
 # The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 prefix of the lines joined by '\n' plus a final
 # '\n', the first line's text). The range is asserted by number, text and hash, so a different file cannot pass.
-SOURCE_LINES = {TOOLS: 806}
-RANGES = [(TOOLS, 153, 265, 'a8afc10ea6da7984', 'const SECRET_NAME = /token|secret|key|session|auth|password|code|sig/i;')]
-# two imports of browser-tools.ts the range uses (l200 `wire`, l213's default `browserTools('ko')`); never reached by a case
+SOURCE_LINES = {TOOLS: 817}
+RANGES = [(TOOLS, 159, 271, '002dddf382e2629b', 'const SECRET_NAME = /token|secret|key|session|auth|password|code|sig/i;')]
+# two imports of browser-tools.ts the range uses (l206 `wire`, l219's default `browserTools('ko')`); never reached by a case
 PRELUDE = "const wire = (key: string, value: unknown) => ({ key, value });\nfunction browserTools(_l: string): any[] { return []; }"
 EXPORT = 'export { SECRET_NAME, SECRET_PAIR, URL_DEPTH, urlForDisplay, chars, OMITTED_TEXT };'
 
@@ -115,7 +118,7 @@ LONGS = [n * 'a' for n in (0, 1, 299, 300, 301, 600)] + ['😀' * 150, 'a' + '�
                                                           'a' * 299 + '가', 'é' * 301, 'a' * 200, 'a' * 201, '😀' * 100,
                                                           '😀' * 100 + 'a', 'a' * 199 + '😀', 'a' * 198 + '😀']
 OPS = ['click', 'evaluate', 'drag', 'type', 'dialog', 'fill', 'open', 'navigate', 'run']
-KEYS = ['expression', 'from', 'to', 'text', 'value', 'values', 'fields', 'url', 'steps', 'x', 'ref', '0', '7', '10',
+KEYS = ['expression', 'from', 'to', 'text', 'html', 'value', 'values', 'fields', 'url', 'steps', 'x', 'ref', '0', '7', '10',
         '01', '-1', '4294967295', 'Url', 'tool']
 VALUES = ['zz', 7, True, False, ['a'], [], {}, None, {'ref': 'r'}, 0, '']
 
@@ -141,9 +144,9 @@ def gen_cases():
         cases += [f'S {fx(t)}', f'E {fx(t)}']
     for t in SPAN_TEXTS:
         cases.append(f'U {fx(t)}')
-    for n in (-1, 0, 1, 2, 10, 300):
+    for n in (0, 1, 2, 3, 10, 300):
         cases.append(f'C {n}')
-    cases += ['O 0', 'O 1']
+    cases += ['O ko', 'O en']
     for a, b in [('', ''), ('a', ''), ('', 'a'), ('a', 'a'), ('a', 'b'), ('값', 'value'), ('ab', 'a'), ('😀', '😀')]:
         cases.append(f'I {fx(a)} {fx(b)}')
     for t in LONGS + SPAN_TEXTS[:10]:
@@ -165,6 +168,12 @@ def gen_cases():
                 cases.append(f'G {fx(json.dumps(g1))}')
     cases.append(f'G {fx(json.dumps({"name": "browser_x", "op": None, "props": [], "input": {"a": 1}}))}')
     cases.append(f'G {fx(json.dumps({"name": "browser_x", "op": "click", "props": [], "input": {}}))}')
+    # `html` beside `text` under the ops that show a length, and under ones that do not
+    for op in ('type', 'dialog', 'fill', 'click', 'evaluate'):
+        for v in ('<b>x</b>', 7, ['a'], '', {'a': 1}, None):
+            for inp in ({'html': v}, {'text': 'x', 'html': v}, {'html': v, 'text': 7}):
+                g1 = {'name': 'browser_x', 'op': op, 'props': ['text', 'html'], 'input': inp}
+                cases.append(f'G {fx(json.dumps(g1))}')
     # random: inputs of several keys (integer-like keys reorder in Object.entries), some outside the schema
     for _ in range(args.random):
         op = r.choice(OPS + [None]) if r.random() < 0.97 else None
@@ -173,6 +182,11 @@ def gen_cases():
         g1 = {'name': r.choice(['browser_x', 'lair_app__browser_x']), 'op': op, 'props': props,
               'input': {k: r.choice(VALUES) for k in keys}}
         cases.append(f'G {fx(json.dumps(g1))}')
+        if r.random() < 0.1:
+            both = {'text': r.choice(VALUES), 'html': r.choice(VALUES)}
+            g2 = {'name': 'browser_x', 'op': r.choice(['type', 'dialog', 'fill', 'click']),
+                  'props': r.sample(['text', 'html'], r.randint(1, 2)), 'input': both}
+            cases.append(f'G {fx(json.dumps(g2))}')
         pieces = ['a', ' ', 'http://', 'https://', 'HTTP://', '.', ')', ',', '?', '<', '"', '😀', '가', '\u3000', '\u00a0',
                   'x', '/', ':', '@', '\n', 'token', '=', 'key', '\u0085']
         t = ''.join(r.choice(pieces) for _ in range(r.randint(0, 14)))
@@ -181,8 +195,27 @@ def gen_cases():
     return cases
 
 
-OUT_LLVM = 'impl Bytes for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }'
-OUT_RUST = ''
+# LMAPWXWY-T1: every text input with each control char (and the JSON-special / separator chars) before, after and alone
+ODD = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def fixed_cases():
+    cases = []
+    for ch in ODD:
+        for s in (ch, ch + 'token=1', 'token' + ch, 'key' + ch + ':', 'a' + ch + '://', 'u' + ch + ':p@h', 'http://a' + ch,
+                  ch + 'http://a.', 'browser_evaluate' + ch, ch + '.browser_evaluate', ch + 'lair_app__x'):
+            cases += [f'N {fx(s)}', f'P {fx(s)}', f'K {fx(s)}', f'Q {fx("q")} {fx(s)}', f'Q {fx(s)} {fx("v")}',
+                      f'U {fx(s)}', f'E {fx(s)}', f'S {fx(s)}', f'L {fx(s)}', f'I {fx(s)} {fx(ch)}']
+        for s in (ch, 'a' * 299 + ch + 'b', ch + 'a' * 300):
+            cases += [f'X {fx(s)}', f'R {fx(s)}']
+        cases.append(f'H {fx("https://a.test/" + ch)} 0')
+        cases.append(f'T {fx(json.dumps({"tool": "browser_run" + ch, "args": {}}))}')
+        cases.append(f'G {fx(json.dumps({"name": "browser_x", "op": "type", "props": ["text", ch], "input": {"text": ch, ch: 1}}))}')
+    # empty key lists, and a run with no step / one over the cap
+    for op in OPS:
+        cases.append(f'G {fx(json.dumps({"name": "browser_x", "op": op, "props": ["text"], "input": {}}))}')
+    cases += ['Z 0', 'Z 21']
+    return cases
 
 
 def manifest(root):
@@ -204,12 +237,12 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'browdisp', str(out))
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra, err = llvm_lto.host_objects(g.RUSTC, clang, sol['ll'], REPO / 'pruvc/runtime.c', str(out), 'gen')
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUT_LLVM if sol['ll'] else OUT_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -220,7 +253,10 @@ def build(backend, tag, root=None):
 def judged_cases():
     """The judge rewrites H / T / G lines into the codes the port takes (the host half: `new URL`, the JSON walk), so
     the harness reads the judge's first column. Third column: the KD row the expected value follows, or `-`."""
-    raw = gen_cases()
+    generated, fixed = gen_cases(), fixed_cases()
+    print(f'fixed cases: {len(fixed)} (control chars and separators in every text input, empty lists), '
+          f'{len(generated)} generated')
+    raw = generated + fixed
     (WORK / 'cases.json').write_text(json.dumps({'cases': raw}))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -282,20 +318,28 @@ def run_cases(cases, expect, kd):
 # ---------------------------------------------------------------- mutants (string edits of root.pruv)
 MUTANTS = [
     ('depth', 'if depth > url_depth() {', 'if depth >= url_depth() {'),
-    ('hash_bit', 'code = code + 16;', 'code = code + 32;'),
+    ('show_swap', 'return UrlHide::Show(has_user, has_hash);', 'return UrlHide::Show(has_hash, has_user);'),
     ('kw_sig', 'lit_at(b, i, "sig")', 'lit_at(b, i, "sih")'),
-    ('nested_plus', 'raw[j] == 43)', 'raw[j] == 45)'),
-    ('userinfo_first', 'if raw[p] == 58 && !run_start {', 'if raw[p] == 58 {'),
-    ('span_https_case', 'if (text[q] | 32) == 115 {', 'if text[q] == 115 {'),
-    ('span_tail', 'while t > q + 3 && tail_char', 'while t > q + 4 && tail_char'),
+    ('lower_z', 'if c >= 65 && c <= 90 {\n    return c + 32;', 'if c >= 65 && c <= 89 {\n    return c + 32;'),
+    ('nested_plus', 'word_dot_dash(c) || c == 43', 'word_dot_dash(c) || c == 45'),
+    ('userinfo_first', 'if bytes[p] == 58 && !run_start {', 'if bytes[p] == 58 {'),
+    ('query_nested', 'if kind == Nested::Slash {', 'if kind == Nested::Scheme {'),
+    ('span_https_case', 'if ascii_lower(next) == 115 {', 'if next == 115 {'),
+    ('span_tail', 'while t > q + 3\n', 'while t > q + 4\n'),
+    ('span_end', 'Span { start: i, end: t }', 'Span { start: i, end: e }'),
     ('span_next', 'i = e;', 'i = i + 1;'),
     ('short_dot', '"lair_app.", 0, 9', '"lair_app_", 0, 9'),
     ('detail_same', 'return len(ko) > 0 && len(en) > 0 && !(len(ko) == len(en) && eq_range(ko, 0, en, 0, len(en)));',
      'return len(ko) > 0 && len(en) > 0;'),
     ('plain_300', 'if w > 0 && u + w > 300 {', 'if w > 0 && u + w > 299 {'),
     ('ref_200', 'return utf16_units(text) <= 200;', 'return utf16_units(text) < 200;'),
-    ('fill_values', 'if op == 5 && key == 6 {', 'if op == 6 && key == 6 {'),
-    ('values_array', 'if vtype != 3 {', 'if vtype != 4 {'),
+    ('html_drop', '(key == Key::Text || key == Key::Html) {', '(key == Key::Text) {'),
+    ('html_fill', 'if op == Op::Fill && key == Key::Value {',
+     'if op == Op::Fill && (key == Key::Value || key == Key::Html) {'),
+    ('fill_values', 'if op == Op::Fill && key == Key::Values {', 'if op == Op::Open && key == Key::Values {'),
+    ('values_array', 'Rule::ValuesCount => {\n      if vtype == VType::Array {',
+     'Rule::ValuesCount => {\n      if vtype == VType::Object {'),
+    ('dropped_count', 'dropped = dropped + 1;', 'dropped = dropped;'),
     ('step_cap', 'if count > 20 {', 'if count > 21 {'),
     ('tool_100', 'utf16_units(tool) > 100', 'utf16_units(tool) > 101'),
     ('tool_run', '"browser_run", 0, 11', '"browser_ruN", 0, 11'),
@@ -340,13 +384,13 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round, peak heap bytes)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<7} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {j['peak_bytes']}/{h['peak_bytes']}{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():

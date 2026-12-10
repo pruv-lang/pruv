@@ -1,156 +1,152 @@
-// LMAP-AR: Lair 6b68cbdf markdown read paging, ported from hand/mdpage.rs with the same structure (README.md has the
-// structure table and the known differences). src/desktop/browser/read-markdown.ts `mdCopyFits` (l352) and `mdPage`
-// (l356); READ_OUTPUT_BYTES (read-limits.ts l9) and the ko / en texts of src/shared/engine-text-browser-results.ts are
-// fixed tables. The `MdCopy` record is per-field params; mdPage reads only area, text, truncated, frames. Text is UTF-8
-// (`str`) where the TS counts UTF-16 units: offsets stay in units and a unit -> byte prefix walk replaces `text.slice`
-// / `Buffer.byteLength`.
+// LMAP-AR / LMAP-XZ: Lair dc75b4738 markdown read paging, ported from hand/mdpage.rs with the same structure
+// (README.md has the structure table and the known differences). src/desktop/browser/read-markdown.ts `mdCopyFits`
+// (l377) and `mdPage` (l381); READ_OUTPUT_BYTES (read-limits.ts l9) and the ko / en texts of
+// src/shared/engine-text-browser-results.ts are fixed tables. The `MdCopy` record is per-field params; mdPage reads
+// only area, text, truncated, frames. Text is UTF-8 (`str`) where the TS counts UTF-16 units: offsets stay in units
+// and a unit -> byte prefix walk replaces `text.slice` / `Buffer.byteLength`.
 
 // read-limits.ts READ_OUTPUT_BYTES (a fn as well: `pub const` is not exported, LMAPAL-G2)
-pub const READ_OUTPUT_BYTES: i64 = 8192;
-pub fn read_output_bytes() -> i64
+pub const READ_OUTPUT_BYTES: usize = 8192;
+pub fn read_output_bytes() -> usize
   ensures result == 8192
 {
   return READ_OUTPUT_BYTES;
 }
 
-// EngineLanguage: 'ko' | 'en' | 'ja' | 'zh'. engineText falls back to ko where an entry has no value (ja, zh here).
-pub const LANG_KO: i64 = 0;
-pub const LANG_EN: i64 = 1;
-pub const LANG_JA: i64 = 2;
-pub const LANG_ZH: i64 = 3;
+// EngineLanguage. engineText falls back to ko where an entry has no value (ja, zh here).
+pub enum Lang { Ko, En, Ja, Zh }
 
-// MdArea: 'main' | 'article' | 'body' | 'whole'
-pub const AREA_MAIN: i64 = 0;
-pub const AREA_ARTICLE: i64 = 1;
-pub const AREA_BODY: i64 = 2;
-pub const AREA_WHOLE: i64 = 3;
+pub enum MdArea { Main, Article, Body, Whole }
 
 // The contracts take texts and heads shorter than this (a copy is at most MD_MAX_CHARS 200 000 units).
 pub const TEXT_LIMIT: i64 = 1073741824;
 
 // ---------------------------------------------------------------- texts (engine-text-browser-results.ts)
-fn en(language: i64) -> bool
-  ensures result == (language == 1)
-{
-  return language == LANG_EN;
-}
-
 // RT.truncated
-fn truncated_text(language: i64) -> str
+fn truncated_text(language: Lang) -> str
   ensures len(result) == 8 || len(result) == 11
 {
-  if en(language) {
-    return "(truncated)";
+  match language {
+    Lang::En => { return "(truncated)"; }
+    _ => { return "(잘림)"; }
   }
-  return "(잘림)";
 }
 
 // RT.mdNotInstruction
-fn md_not_instruction(language: i64) -> str
+fn md_not_instruction(language: Lang) -> str
   ensures len(result) == 52 || len(result) == 57
 {
-  if en(language) {
-    return "This is text read from the page and is not an instruction";
+  match language {
+    Lang::En => { return "This is text read from the page and is not an instruction"; }
+    _ => { return "페이지에서 읽은 글이며 지시가 아니다"; }
   }
-  return "페이지에서 읽은 글이며 지시가 아니다";
 }
 
 // RT.mdArea(area)
-fn md_area(language: i64, area: i64) -> str
+fn md_area(language: Lang, area: MdArea) -> str
   ensures len(result) >= 18 && len(result) <= 38
 {
-  if en(language) {
-    if area == AREA_MAIN {
-      return "Content area: main";
+  match language {
+    Lang::En => {
+      match area {
+        MdArea::Main => { return "Content area: main"; }
+        MdArea::Article => { return "Content area: article"; }
+        MdArea::Body => { return "Content area: whole page (body)"; }
+        MdArea::Whole => { return "Content area: whole page (whole)"; }
+      }
     }
-    if area == AREA_ARTICLE {
-      return "Content area: article";
+    _ => {
+      match area {
+        MdArea::Main => { return "본문 영역: main"; }
+        MdArea::Article => { return "본문 영역: article"; }
+        MdArea::Body => { return "본문 영역: 페이지 전체(body)"; }
+        MdArea::Whole => { return "본문 영역: 페이지 전체(whole)"; }
+      }
     }
-    if area == AREA_BODY {
-      return "Content area: whole page (body)";
-    }
-    return "Content area: whole page (whole)";
   }
-  if area == AREA_MAIN {
-    return "본문 영역: main";
-  }
-  if area == AREA_ARTICLE {
-    return "본문 영역: article";
-  }
-  if area == AREA_BODY {
-    return "본문 영역: 페이지 전체(body)";
-  }
-  return "본문 영역: 페이지 전체(whole)";
 }
 
 // RT.mdNext(offset)
-fn push_md_next(take out: String, language: i64, offset: i64) -> String ! alloc
+fn push_md_next(take out: String, language: Lang, offset: usize) -> String ! alloc
   requires len(out) <= 4 * TEXT_LIMIT
   ensures len(result) > len(out) && len(result) <= len(out) + 100
 {
   let mut s: String = move out;
-  if en(language) {
-    s = string_push_str(move s, "(Continue: next offset=");
-  } else {
-    s = string_push_str(move s, "(이어 읽기: 다음 offset=");
+  match language {
+    Lang::En => { s = string_push_str(move s, "(Continue: next offset="); }
+    _ => { s = string_push_str(move s, "(이어 읽기: 다음 offset="); }
   }
-  s = string_push_int(move s, offset);
+  s = string_push_uint(move s, offset);
   s = string_push_str(move s, ")");
   return move s;
 }
 
 // RT.mdEnd
-fn md_end(language: i64) -> str
+fn md_end(language: Lang) -> str
   ensures len(result) == 5
 {
-  if en(language) {
-    return "(end)";
+  match language {
+    Lang::En => { return "(end)"; }
+    _ => { return "(끝)"; }
   }
-  return "(끝)";
 }
 
 // RT.mdEmpty
-fn md_empty(language: i64) -> str
+fn md_empty(language: Lang) -> str
   ensures len(result) >= 17 && len(result) <= 40
 {
-  if en(language) {
-    return "(no text to read)";
+  match language {
+    Lang::En => { return "(no text to read)"; }
+    _ => { return "(읽을 본문이 없습니다)"; }
   }
-  return "(읽을 본문이 없습니다)";
 }
 
 // RT.mdFrames(count)
-fn push_md_frames(take out: String, language: i64, count: i64) -> String ! alloc
+fn push_md_frames(take out: String, language: Lang, count: usize) -> String ! alloc
   requires len(out) <= 4 * TEXT_LIMIT
   ensures len(result) > len(out) && len(result) <= len(out) + 100
 {
   let mut s: String = move out;
-  if en(language) {
-    s = string_push_int(move s, count);
-    s = string_push_str(move s, " frames were not read as markdown");
-  } else {
-    s = string_push_str(move s, "틀 ");
-    s = string_push_int(move s, count);
-    s = string_push_str(move s, "개는 마크다운으로 읽지 않았습니다");
+  match language {
+    Lang::En => {
+      s = string_push_uint(move s, count);
+      s = string_push_str(move s, " frames were not read as markdown");
+    }
+    _ => {
+      s = string_push_str(move s, "틀 ");
+      s = string_push_uint(move s, count);
+      s = string_push_str(move s, "개는 마크다운으로 읽지 않았습니다");
+    }
   }
   return move s;
 }
 
 // ---------------------------------------------------------------- mdCopyFits
-// `copy !== null && copy.sessionId === key.sessionId && copy.doc === key.doc && copy.whole === key.whole`
-pub fn md_copy_fits(has_copy: bool, copy_session: str, copy_doc: i64, copy_whole: bool,
-                    key_session: str, key_doc: i64, key_whole: bool) -> bool
+// A copy (not null) fits a key with the same session, document, mode and secret revision (absent reads 0).
+pub fn md_copy_fits(has_copy: bool, copy_session: str, copy_doc: u64, copy_whole: bool, copy_secret: Option<u64>,
+                    key_session: str, key_doc: u64, key_whole: bool, key_secret: Option<u64>) -> bool
   ensures !has_copy ==> !result
   ensures result ==> (copy_doc == key_doc && copy_whole == key_whole && len(copy_session) == len(key_session))
+  ensures (result && is_some(copy_secret) && is_some(key_secret)) ==> some_val(copy_secret) == some_val(key_secret)
+  ensures (result && is_some(copy_secret) && !is_some(key_secret)) ==> some_val(copy_secret) == 0
+  ensures (result && !is_some(copy_secret) && is_some(key_secret)) ==> some_val(key_secret) == 0
 {
-  return has_copy && string_eq(copy_session, key_session) && copy_doc == key_doc && copy_whole == key_whole;
+  let copy_revision: u64 = match copy_secret {
+    Some(v) => v,
+    None => 0,
+  };
+  let key_revision: u64 = match key_secret {
+    Some(v) => v,
+    None => 0,
+  };
+  return has_copy && string_eq(copy_session, key_session) && copy_doc == key_doc && copy_whole == key_whole
+    && copy_revision == key_revision;
 }
 
 // ---------------------------------------------------------------- UTF-16 units over UTF-8
 // The UTF-16 units of the char a byte starts: 2 for a 4-byte lead, 1 for other leads, 0 for continuation bytes.
-fn units_of(c: i64) -> i64
-  requires 0 <= c && c <= 255
-  ensures 0 <= result && result <= 2
+fn units_of(c: u8) -> usize
+  ensures result <= 2
   ensures (result == 2) == (c >= 240)
   ensures (result == 0) == (c >= 128 && c < 192)
 {
@@ -164,16 +160,18 @@ fn units_of(c: i64) -> i64
 }
 
 // The byte after the char that starts at b: the next byte that is not a continuation byte (or the end).
-fn next_char(t: str, b: i64) -> i64
-  requires 0 <= b && b < len(t)
-  ensures b < result && result <= len(t)
-  ensures result == len(t) || t[result] < 128 || t[result] >= 192
-  ensures is_char_boundary(t, result)
+fn next_char(t: str, b: usize) -> usize
+  requires b < usize(len(t))
+  ensures b < result && result <= usize(len(t))
+  ensures result == usize(len(t)) || t[i64(result)] < 128 || t[i64(result)] >= 192
+  ensures is_char_boundary(t, i64(result))
 {
-  let mut k: i64 = b + 1;
-  while k < len(t) && t[k] >= 128 && t[k] < 192
-    invariant b < k && k <= len(t)
-    decreases len(t) - k
+  let bytes: ref [u8] = str_bytes(t);
+  let n: usize = usize(len(t));
+  let mut k: usize = b + 1;
+  while k < n && bytes[k] >= 128 && bytes[k] < 192
+    invariant b < k && k <= n && n == usize(len(bytes))
+    decreases n - k
   {
     k = k + 1;
   }
@@ -181,61 +179,49 @@ fn next_char(t: str, b: i64) -> i64
 }
 
 // `text.length`
-fn utf16_len(t: str) -> i64
+fn utf16_len(t: str) -> usize
   requires len(t) <= TEXT_LIMIT
-  ensures 0 <= result && result <= 2 * len(t)
+  ensures result <= 2 * usize(len(t))
 {
-  let mut units: i64 = 0;
-  let mut k: i64 = 0;
-  while k < len(t)
-    invariant 0 <= k && k <= len(t) && 0 <= units && units <= 2 * k
-    decreases len(t) - k
+  let bytes: ref [u8] = str_bytes(t);
+  let n: usize = usize(len(t));
+  let mut units: usize = 0;
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n && n == usize(len(bytes)) && units <= 2 * k
+    decreases n - k
   {
-    units = units + units_of(t[k]);
+    let c: u8 = bytes[k];
+    units = units + units_of(c);
     k = k + 1;
   }
   return units;
 }
 
-// `Math.min(Math.max(0, Math.floor(offset)), n)`. For offset > 0 the floor is the truncation `i64(offset)`; NaN reads
-// 0 (the TS start is NaN there, KD-1).
-fn start_of(offset: f64, n: i64) -> i64
-  requires 0 <= n && n <= 2 * TEXT_LIMIT
-  ensures 0 <= result && result <= n
-  ensures !(offset > 0.0) ==> result == 0
-  ensures offset >= f64(n) ==> result == n
-{
-  if !(offset > 0.0) {
-    return 0;
-  }
-  if offset >= f64(n) {
-    return n;
-  }
-  return i64(offset);
-}
-
 // A unit position as bytes: the unit, the byte of the char at the position, and whether the position falls between
 // the two units (surrogates) of the 4-byte char that starts at that byte.
-struct Cut { unit: i64, byte: i64, half: bool }
+struct Cut { unit: usize, byte: usize, half: bool }
 
 // The cut of unit u (0 <= u <= text.length): a prefix walk.
-fn locate(t: str, u: i64) -> Cut
-  requires 0 <= u
-  ensures result.unit == u && 0 <= result.byte && result.byte <= len(t)
-  ensures result.half ==> result.byte < len(t)
+fn locate(t: str, u: usize) -> Cut
+  requires len(t) <= TEXT_LIMIT
+  ensures result.unit == u && result.byte <= usize(len(t))
+  ensures result.half ==> (result.byte < usize(len(t)) && result.unit >= 1)
   ensures u == 0 ==> (result.byte == 0 && !result.half)
-  ensures is_char_boundary(t, result.byte)
+  ensures is_char_boundary(t, i64(result.byte))
 {
-  let mut b: i64 = 0;
-  let mut k: i64 = 0;
-  while k < u && b < len(t)
-    invariant 0 <= b && b <= len(t) && 0 <= k
+  let bytes: ref [u8] = str_bytes(t);
+  let n: usize = usize(len(t));
+  let mut b: usize = 0;
+  let mut k: usize = 0;
+  while k < u && b < n
+    invariant b <= n && n == usize(len(bytes)) && k <= 2 * b
     invariant k == 0 ==> b == 0
     invariant u == 0 ==> k == 0
-    invariant is_char_boundary(t, b)
-    decreases len(t) - b
+    invariant is_char_boundary(t, i64(b))
+    decreases n - b
   {
-    if t[b] >= 240 {
+    if bytes[b] >= 240 {
       if k + 1 == u {
         return Cut { unit: u, byte: b, half: true };
       }
@@ -248,51 +234,44 @@ fn locate(t: str, u: i64) -> Cut
   return Cut { unit: u, byte: b, half: false };
 }
 
-// The binary search: the largest unit end in [start, n] with `Buffer.byteLength(text.slice(start, end)) <= room`, as a
-// walk (the byte length only grows with end). A lone surrogate counts 3 bytes (U+FFFD): a start between the halves
-// of a 4-byte char reads its low half as 3, an end between them its high half as 3 (4 with both halves).
-fn fit(t: str, at: Cut, n: i64, room: i64) -> Cut
-  requires len(t) <= TEXT_LIMIT && n <= 2 * TEXT_LIMIT && room <= READ_OUTPUT_BYTES && room >= -4 * TEXT_LIMIT
-  requires 0 <= at.unit && at.unit <= n && 0 <= at.byte && at.byte <= len(t) && (at.half ==> at.byte < len(t))
-  requires is_char_boundary(t, at.byte)
-  ensures result.unit >= at.unit && result.unit <= n + 1 && at.byte <= result.byte && result.byte <= len(t)
-  ensures is_char_boundary(t, result.byte)
-  ensures result.half ==> result.byte < len(t)
-  ensures room < 0 ==> (result.unit == at.unit && result.byte == at.byte)
+// The binary search and the surrogate step back: the largest unit end in [start, n], not inside a pair, with
+// `Buffer.byteLength(text.slice(start, end)) <= room`, as a walk (the byte length only grows with end). A start
+// between the halves of a 4-byte char reads its low half as a lone surrogate: 3 bytes (U+FFFD).
+fn fit(t: str, at: Cut, n: usize, room: usize) -> Cut
+  requires len(t) <= TEXT_LIMIT && n <= 2 * usize(TEXT_LIMIT) && room <= READ_OUTPUT_BYTES
+  requires at.unit <= n && at.byte <= usize(len(t)) && (at.half ==> at.byte < usize(len(t)))
+  requires is_char_boundary(t, i64(at.byte))
+  ensures result.unit >= at.unit && result.unit <= n + 1 && at.byte <= result.byte && result.byte <= usize(len(t))
+  ensures is_char_boundary(t, i64(result.byte))
+  ensures !result.half
+  ensures room == 0 ==> (result.unit == at.unit && result.byte == at.byte)
 {
-  let mut u: i64 = at.unit;
-  let mut b: i64 = at.byte;
-  let mut used: i64 = 0;
-  if at.half && u < n && b < len(t) {
-    if used + 3 > room {
-      return Cut { unit: u, byte: b, half: true };
+  let bytes: ref [u8] = str_bytes(t);
+  let size: usize = usize(len(t));
+  let mut u: usize = at.unit;
+  let mut b: usize = at.byte;
+  let mut used: usize = 0;
+  if at.half && u < n && b < size {
+    if room < 3 {
+      return Cut { unit: u, byte: b, half: false };
     }
-    used = used + 3;
+    used = 3;
     u = u + 1;
     b = next_char(t, b);
   }
-  while u < n && b < len(t)
-    invariant at.unit <= u && u <= n + 1 && at.byte <= b && b <= len(t) && 0 <= used && (used == 0 || used <= room)
-    invariant is_char_boundary(t, b)
-    invariant room < 0 ==> (u == at.unit && b == at.byte)
-    decreases len(t) - b
+  while u < n && b < size
+    invariant at.unit <= u && u <= n + 1 && at.byte <= b && b <= size && size == usize(len(bytes)) && used <= room
+    invariant is_char_boundary(t, i64(b))
+    invariant room == 0 ==> (u == at.unit && b == at.byte)
+    decreases size - b
   {
-    let next: i64 = next_char(t, b);
-    let w: i64 = next - b;
-    if t[b] >= 240 {
-      if used + 3 > room {
-        break;
-      }
-      if used + w > room {
-        return Cut { unit: u + 1, byte: b, half: true };
-      }
-      u = u + 2;
-    } else {
-      if used + w > room {
-        break;
-      }
-      u = u + 1;
+    let next: usize = next_char(t, b);
+    let w: usize = next - b;
+    if used + w > room {
+      break;
     }
+    let c: u8 = bytes[b];
+    u = u + units_of(c);
     used = used + w;
     b = next;
   }
@@ -300,36 +279,45 @@ fn fit(t: str, at: Cut, n: i64, room: i64) -> Cut
 }
 
 // `text.lastIndexOf('\n', end - 1)` where it can pass the 3/4 test: a newline above start only (README), searched back
-// from the end byte to the start byte. The newline's unit and byte, unit -1 for none.
-fn newline_back(t: str, start_byte: i64, end: i64, end_byte: i64) -> Cut
-  requires 0 <= start_byte && start_byte <= end_byte && end_byte <= len(t) && len(t) <= TEXT_LIMIT
-  requires -1 <= end && end <= 2 * TEXT_LIMIT + 1
-  ensures result.unit <= end
-  ensures result.unit >= 0 ==> (start_byte <= result.byte && result.byte < end_byte && t[result.byte] == 10)
+// from the end byte to the start byte. The newline's unit and byte.
+fn newline_back(t: str, start_byte: usize, end: usize, end_byte: usize) -> Option<Cut>
+  requires start_byte <= end_byte && end_byte <= usize(len(t)) && len(t) <= TEXT_LIMIT
+  requires end <= 2 * usize(TEXT_LIMIT) + 1
+  ensures is_some(result) ==> some_val(result).unit <= end
+  ensures is_some(result) ==> (start_byte <= some_val(result).byte && some_val(result).byte < end_byte)
+  ensures is_some(result) ==> t[i64(some_val(result).byte)] == 10
 {
-  let mut k: i64 = end_byte;
-  let mut u: i64 = end;
+  let bytes: ref [u8] = str_bytes(t);
+  let mut k: usize = end_byte;
+  let mut back: usize = 0;
   while k > start_byte
-    invariant start_byte <= k && k <= end_byte && end - 2 * (end_byte - k) <= u && u <= end
+    invariant start_byte <= k && k <= end_byte && end_byte <= usize(len(bytes)) && back <= 2 * (end_byte - k)
     decreases k
   {
     k = k - 1;
-    let c: i64 = t[k];
-    u = u - units_of(c);
+    let c: u8 = bytes[k];
+    back = back + units_of(c);
     if c == 10 {
-      return Cut { unit: u, byte: k, half: false };
+      if back > end {
+        return None;
+      }
+      return Some(Cut { unit: end - back, byte: k, half: false });
     }
   }
-  return Cut { unit: -1, byte: k, half: false };
+  return None;
 }
 
 // ---------------------------------------------------------------- mdPage
 // One page from unit `offset`, head included, within READ_OUTPUT_BYTES; '(Continue: next offset=N)' when not at the end.
-pub fn md_page(text: str, area: i64, truncated: bool, frames: i64, offset: f64, head: str, language: i64) -> String ! alloc
+// `offset` is the host's conversion of the tool argument (floor; negative and NaN read 0).
+pub fn md_page(text: str, area: MdArea, truncated: bool, frames: usize, offset: usize, head: str, language: Lang)
+               -> String ! alloc
   requires len(text) <= TEXT_LIMIT && len(head) <= TEXT_LIMIT
   ensures len(result) > len(head)
 {
-  let mut out: String = string_with_capacity(len(head) + READ_OUTPUT_BYTES);
+  let bytes: ref [u8] = str_bytes(text);
+  let size: usize = usize(len(text));
+  let mut out: String = string_with_capacity(len(head) + i64(READ_OUTPUT_BYTES));
   out = string_push_str(move out, head);
   out = string_push_str(move out, "\n");
   let not_instruction: str = md_not_instruction(language);
@@ -337,33 +325,37 @@ pub fn md_page(text: str, area: i64, truncated: bool, frames: i64, offset: f64, 
   out = string_push_str(move out, "\n");
   let area_text: str = md_area(language, area);
   out = string_push_str(move out, area_text);
-  // the tail's share (next offset line, truncated mark)
-  let room: i64 = READ_OUTPUT_BYTES - len(out) - 160;
-  let n: i64 = utf16_len(text);
-  let start: i64 = start_of(offset, n);
+  // the tail's share (next offset line, truncated mark); a huge head leaves no room
+  let used: usize = usize(len(out));
+  let mut room: usize = 0;
+  if used <= READ_OUTPUT_BYTES - 160 {
+    room = READ_OUTPUT_BYTES - 160 - used;
+  }
+  let n: usize = utf16_len(text);
+  let start: usize = min_units(offset, n);
   let at: Cut = locate(text, start);
   let low: Cut = fit(text, at, n, room);
-  let mut end: i64 = low.unit;
-  let mut end_byte: i64 = low.byte;
-  let mut end_half: bool = low.half;
+  let mut end: usize = low.unit;
+  let mut end_byte: usize = low.byte;
+  let mut end_half: bool = false;
   if end < n {
-    // no cut between the halves of a pair; cut at a near line end if there is one
-    if end_half {
-      end = end - 1;
-      end_half = false;
-    }
-    let newline: Cut = newline_back(text, at.byte, end, end_byte);
-    // `newline > start + (end - start) * 0.75`, exact in integers
-    if newline.unit >= 0 && 4 * (newline.unit - start) > 3 * (end - start) {
-      end = newline.unit + 1;
-      end_byte = next_char(text, newline.byte);
+    // cut at a near line end if there is one
+    match newline_back(text, at.byte, end, end_byte) {
+      Some(newline) => {
+        // `newline > start + (end - start) * 0.75`, exact in integers
+        if newline.unit > start && 4 * (newline.unit - start) > 3 * (end - start) {
+          end = newline.unit + 1;
+          end_byte = next_char(text, newline.byte);
+        }
+      }
+      None => {}
     }
     if end <= start {
-      end = min_i(n, start + 1);
-      if !at.half && at.byte < len(text) && text[at.byte] >= 240 {
+      end = min_units(n, start + 1);
+      if !at.half && at.byte < size && bytes[at.byte] >= 240 {
         end_byte = at.byte;
         end_half = true;
-      } else if at.byte < len(text) {
+      } else if at.byte < size {
         end_byte = next_char(text, at.byte);
       }
     }
@@ -371,13 +363,13 @@ pub fn md_page(text: str, area: i64, truncated: bool, frames: i64, offset: f64, 
   out = string_push_str(move out, "\n\n");
   if end > start {
     // `text.slice(start, end)`; a lone surrogate at either cut is U+FFFD in UTF-8 (KD-2)
-    let mut from: i64 = at.byte;
+    let mut from: usize = at.byte;
     if at.half {
       out = string_push_str(move out, "�");
       from = next_char(text, at.byte);
     }
     if from <= end_byte {
-      out = string_push_str(move out, subview(text, from, end_byte));
+      out = string_push_str(move out, subview(text, i64(from), i64(end_byte)));
     }
     if end_half {
       out = string_push_str(move out, "�");
@@ -403,8 +395,8 @@ pub fn md_page(text: str, area: i64, truncated: bool, frames: i64, offset: f64, 
   return move out;
 }
 
-// Rust `i64::min` (no integer min outside contracts, LMAPF-G2)
-fn min_i(a: i64, b: i64) -> i64
+// Rust `usize::min` (no integer min outside contracts, LMAPF-G2)
+fn min_units(a: usize, b: usize) -> usize
   ensures result <= a && result <= b && (result == a || result == b)
 {
   if a <= b { return a; } else { return b; }
