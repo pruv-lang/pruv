@@ -1,16 +1,19 @@
-"""LMAP-FI runner: generated cases (boundaries + random) judged by Node on src/backend/app-action-create-session.ts at
-efbc399e (with the inputs/sessions.ts and inputs/common.ts lines it calls), hand Rust and Pruv compared on rs/rust and
+"""LMAP-FI / LMAP-ZF runner: generated cases (boundaries + random) judged by Node on
+src/backend/app-action-create-session.ts at dc75b4738 (with the inputs/sessions.ts and inputs/common.ts lines it calls), hand Rust and Pruv compared on rs/rust and
 rs/llvm; mutants of root.pruv; a perf smoke (smoke, loaded) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
        run.py --hand-only   (dev: judge the hand alone, @SOL@ = hand)"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'efbc399e'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -28,16 +31,16 @@ g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand'
 
 # The exact source lines judged at LAIR_COMMIT (path, first, last, sha256 of the lines joined by '\n'), asserted in
-# lair_copy: app-action-create-session.ts 13-304 (all but the comment head and the imports), inputs/sessions.ts 21-26
+# lair_copy: app-action-create-session.ts 13-309 (all but the comment head and the imports), inputs/sessions.ts 21-26
 # (SESSION_TITLE_MAX, sessionTitleProblem), inputs/common.ts 24-26 (CONTROL_CHARS) and 38-39 (TEXT_MAX).
 PIECES = [
     ('src/backend/inputs/common.ts', 24, 26, '8e3f55649271bc03d29a449a0afd2385c2e2e89341161547e4632f76757801a9'),
     ('src/backend/inputs/common.ts', 38, 39, 'c3794646b94dfe9979540a9d7f3b2284f452f2be39a535378fed613f9b17e536'),
     ('src/backend/inputs/sessions.ts', 21, 26, '9f69e1d93bdd2da0aa1bd275970ab6b964f41b005103d32611e54bc9d904a4db'),
-    ('src/backend/app-action-create-session.ts', 13, 304, '53ed2f4426f2a89b97f447b099063e5e4c0f26530c6527340be54436ffa089f2'),
+    ('src/backend/app-action-create-session.ts', 13, 309, '604d832d0064c16dd3a90c65ad105d95a5d48a6f738228da0e3a39ef40b415f6'),
 ]
 # Host stand-ins for the imports (wire, limits, inputs/sessions, no-folder, schedules), driven by the case through
-# globalThis: limitBlocksPicked answers info.lim; createSessionIssue gives the case's issue; cleanWebPolicy /
+# globalThis: limitBlocksPicked answers info.lim, isLimitedNow info.limNow; createSessionIssue gives the case's issue; cleanWebPolicy /
 # assertFolderChoice pass (0), throw a wire error (1) or throw another error (2, marked `rethrown`); joinCardLines hands
 # the lines back; wireLocal gives the key.
 PRELUDE = r'''type EngineLanguage = string;
@@ -50,6 +53,7 @@ const wire = (key: string, args?: Record<string, unknown>): WireText => args ? {
 const wireOf = (v: any): WireText | undefined => v instanceof WireError ? v.i18n : undefined;
 const wireLocal = (t: WireText, _fallback: string, _language: string): string => t.key;
 const limitBlocksPicked = (_engine: string, info: any, _credit: boolean): boolean => !!info.lim;
+const isLimitedNow = (info: any): boolean => !!info.limNow;
 const createSessionIssue = (_args: Record<string, unknown>): any => (globalThis as any).__ISSUE;
 function check(kind: number, key: string): void {
   if (kind === 1) throw new WireError({ key });
@@ -197,10 +201,10 @@ def gen_cases():
     # A fillCreateAccount
     ids = ['a1', 'a2', 'a3']
 
-    def a_case(account, engine, psid, pexists, pengine, paccount, fallback, uses, login):
+    def a_case(account, engine, psid, pexists, pengine, paccount, fallback, uses, login, preauto=0):
         return dict(p='A', account=v(account), engine=v(engine), psid=v(psid), pexists=pexists, pengine=v(pengine),
                     paccount=v(paccount), fallback=v(fallback), ukeys=vl(list(uses)), uvals=nl(list(uses.values())),
-                    login=login)
+                    login=login, preauto=preauto)
     for account in [None, NS, '', 'a1']:
         for engine in [None, NS, 'codex', 'claude', '']:
             for pengine, paccount in [(None, None), ('codex', None), ('codex', ''), ('codex', 'a1'), ('claude', 'a1'),
@@ -217,6 +221,12 @@ def gen_cases():
         add(a_case(r.choice([None, None, None, NS, '', 'a1']), r.choice([None, NS, 'codex', 'claude']),
                    r.choice([None, NS, 'p', 'p']), int(r.random() < .8), r.choice([None, '', 'codex', 'claude']),
                    r.choice([None, '', 'a1', 'a3']), r.choice([None, NS, '', 'a1', 'a2', 'a3']), uses, r.randint(0, 3)))
+    # accountAuto: set / cleared / kept on the given-account, same-engine-parent-without-account and candidate paths
+    for preauto in (0, 1):
+        for account in [None, NS, '', 'a1', 'default']:
+            for pengine, paccount in [(None, None), ('codex', None), ('codex', 'a1'), ('claude', 'a1')]:
+                for uses in [{}, {'a1': 1, 'a2': 0}, {'a1': 2, 'a2': 3}]:
+                    add(a_case(account, 'codex', 'p', 1, pengine, paccount, 'a2', uses, 3, preauto))
     # U accountUse
     for engine in ['codex', 'claude']:
         for account in [None, '', 'a1']:
@@ -226,8 +236,10 @@ def gen_cases():
                         for found in (0, 1):
                             for fengine in ['codex', 'claude']:
                                 for blocked in (0, 1):
-                                    add(dict(p='U', engine=v(engine), account=v(account), login=login, state=state,
-                                             lim=lim, found=found, fengine=v(fengine), blocked=blocked))
+                                    for limnow in (0, 1):
+                                        add(dict(p='U', engine=v(engine), account=v(account), login=login, state=state,
+                                                 lim=lim, found=found, fengine=v(fengine), blocked=blocked,
+                                                 limnow=limnow))
     # W createSessionLimitWarning
     for engine in [None, NS, 'codex', 'claude', '']:
         for account in [None, NS, 'default', 'Default', 'a1', '', ' default']:
@@ -328,21 +340,76 @@ def gen_cases():
                 for res in ['ooo', 'foo', 'ofo', 'oof', 'uoo', 'ouo', 'oou', 'ioo', 'oio', 'ooi']:
                     for st in [None, NS, 'queued', '']:
                         add(dict(p='F', title=v(title), tagid=v(tagid), text=v(text), res=res, st=v(st)))
+    n = len(cases)
+    fixed_cases(add, a_case, p_case)
+    FIXED.append(len(cases) - n)
     return cases
 
 
+# Inputs random generators rarely make (GAPS LMAPWXWY-T1): each of U+0000-U+001F, `"`, `\`, U+2028, U+2029 and U+FEFF
+# before and after every text input and every table name; empty texts and lists. A lone surrogate cannot reach the
+# module (a Rust str is UTF-8), so it stays host-side.
+ODD = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+FIXED = []
+
+
+def odd(base):
+    return [x for c in ODD for x in (c + base, base + c)]
+
+
+def fixed_cases(add, a_case, p_case):
+    for base in ['ok', '']:
+        for t in odd(base):
+            add(p_case(t, None, None))
+            add(p_case(None, t, None))
+            add(p_case(None, None, t, 1, [('ok', 'ok', None)]))
+            add(p_case(None, None, 'ok', 1, [(t, t, t)]))
+            add(dict(p='C', title=v(t), tag=v(t), text=v(t)))
+            add(dict(p='Q', name=v(CREATE), issue=1, keys=vl([t]), exp=v(t), rec=v(t), web='-', wk=0, fk=0))
+    for name in ENGINES + ['this']:
+        for t in odd(name):
+            add(dict(p='E', engine=v(t), model=v('m'), owners=vl(ENGINES), psid=v('p'), pexists=1, pengine=v(t),
+                     fallback=v(t)))
+            add(dict(p='E', engine='-', model=v('m'), owners=vl(['codex', 'claude']), psid=v('p'), pexists=1,
+                     pengine=v(t), fallback=v(t)))
+    for t in odd('this'):
+        add(dict(p='R', name=v(CREATE), psid=v(t)))
+        add(dict(p='R', name=v(t), psid=v('this')))
+    for t in odd(CREATE):
+        add(dict(p='R', name=v(t), psid=v('this')))
+        add(dict(p='H', name=v(t), keys=vl(['title']), vals='1'))
+    for key in ['title', 'tag', 'text', 'model']:
+        for t in odd(key):
+            add(dict(p='H', name=v(CREATE), keys=vl([t]), vals='1'))
+    for t in odd('a1'):
+        add(a_case(t, 'codex', 'p', 1, 'codex', 'a1', 'a2', {}, 0))
+        add(a_case(None, 'codex', 'p', 1, 'codex', t, 'a1', {t: 1, 'a1': 0}, 0))
+        add(a_case(None, 'codex', 'p', 1, 'codex', 'a1', t, {t: 0, 'a1': 3}, 0))
+        add(a_case(None, t, 'p', 1, 'codex', 'a1', 'a2', {'a1': 1, 'a2': 0}, 0))
+        add(dict(p='U', engine=v(t), account=v(t), login=0, state=0, lim=1, found=1, fengine=v(t), blocked=0, limnow=1))
+        add(dict(p='U', engine=v('codex'), account=v('a1'), login=0, state=0, lim=1, found=1, fengine=v(t), blocked=0,
+                 limnow=0))
+    for t in odd('default'):
+        add(dict(p='W', engine=v(t), account=v(t), lu=0, au=1))
+    # empty lists / texts, flag-only records, the exact title limit
+    add(dict(p='E', engine='-', model=v('m'), owners='.', psid=v('p'), pexists=1, pengine='-', fallback='-'))
+    add(a_case(None, 'codex', None, 0, None, None, None, {}, 3))
+    add(p_case(None, None, 'x', 1, []))
+    add(p_case('', '', ''))
+    for t in ['a' * 80, 'a' * 81, E * 40, E * 40 + 'a', 'a' * 79 + E, 'a' * 78 + E]:
+        add(p_case(t, None, None))
+        add(p_case(' ' + t + '\u3000', None, None))
+
+
 ORDER = {'M': '', 'R': 'name psid', 'E': 'engine model owners psid pexists pengine fallback',
-         'A': 'account engine psid pexists pengine paccount fallback ukeys uvals login',
-         'U': 'engine account login state lim found fengine blocked', 'W': 'engine account lu au', 'H': 'name keys vals',
+         'A': 'account engine psid pexists pengine paccount fallback ukeys uvals login preauto',
+         'U': 'engine account login state lim found fengine blocked limnow', 'W': 'engine account lu au', 'H': 'name keys vals',
          'P': 'title text tag read ids names shown', 'C': 'title tag text',
          'Q': 'name issue keys exp rec web wk fk', 'L': 'created pp nf cf made fb iso', 'F': 'title tagid text res st'}
 
 
 def harness_line(cs):
     return ' '.join([cs['p']] + [str(cs[k]) for k in ORDER[cs['p']].split()])
-
-
-OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
 def manifest(root):
@@ -367,12 +434,10 @@ def build(backend, tag, root=None):
             return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'crsession', str(out))
-        if err:
-            raise RuntimeError(err)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, sol['ll'], REPO / 'pruvc/runtime.c', 'crsession', g.RUSTC)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -439,7 +504,7 @@ def run_cases(cases, expect):
         by = {}
         for lane, cs, _, _ in diffs:
             by[f"{lane}:{cs['p']}"] = by.get(f"{lane}:{cs['p']}", 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; '
+        print(f'rs/{backend}: {len(cases)} cases (fixed {FIXED[-1]}) {per}, {len(diffs)} unexplained differences {by}; '
               f'lair.ts != spec.ts (KD) on {sum(kd.values())} cases {kd}', flush=True)
         for lane, cs, want, got in diffs[:12]:
             print('  DIFF', lane, str(show(cs))[:400], '\n    want', want[:200], '\n    got ', got[:200])
@@ -452,42 +517,44 @@ def run_cases(cases, expect):
 # ---------------------------------------------------------------- mutants
 # (name, old, new): each old text is in root.pruv once.
 MUTANTS = [
-    ('engine_keep_owned', '      if vec_get::<i64>(owners, k) == engine {\n        return KEEP;',
-     '      if vec_get::<i64>(owners, k) == engine {\n        return MISMATCH;'),
-    ('engine_empty_truthy', '    if chosen == E_ABSENT || chosen == E_EMPTY || chosen == E_NOT_STRING {',
-     '    if chosen == E_ABSENT || chosen == E_NOT_STRING {'),
-    ('engine_parent_first_off', '    if vec_get::<i64>(owners, p) == parent {', '    if vec_get::<i64>(owners, p) == -99 {'),
-    ('engine_fallback_off', '    if vec_get::<i64>(owners, f) == fallback {', '    if vec_get::<i64>(owners, f) == -99 {'),
-    ('account_stop_blank_parent', '  if account_given || (parent_same && len(parent_account) == 0) {', '  if account_given {'),
-    ('account_login_ok_falls_back', '  if login_use == USE_UNUSABLE || login_use == USE_LOGGED_OUT {',
-     '  if login_use == USE_UNUSABLE || login_use == USE_LOGGED_OUT || login_use == USE_LIMITED {'),
-    ('account_limited_after_logout', '      if vec_get::<i64>(uses, l) == USE_LIMITED {', '      if vec_get::<i64>(uses, l) == USE_LOGGED_OUT {'),
-    ('use_engine_unchecked', '    if !found || !string_eq(found_engine, engine) || blocked {', '    if !found || blocked {'),
-    ('use_limit_first', '  if login_required {\n    return USE_LOGGED_OUT;', '  if login_required && !limited {\n    return USE_LOGGED_OUT;'),
+    ('engine_keep_owned', '      Some(o) => { return EnginePick::Keep; }', '      Some(o) => { return EnginePick::Mismatch; }'),
+    ('engine_empty_truthy', '    EngineArg::Empty => { return false; }\n  }\n}\n\n// `engine`',
+     '    EngineArg::Empty => { return true; }\n  }\n}\n\n// `engine`'),
+    ('engine_empty_as_absent', '  if engine != EngineArg::Absent {', '  if engine != EngineArg::Absent && engine != EngineArg::Empty {'),
+    ('engine_parent_first_off', '    Some(p) => { return EnginePick::Owner(p); }', '    Some(p) => {}'),
+    ('engine_fallback_off', '    Some(f) => { return EnginePick::Owner(f); }', '    Some(f) => {}'),
+    ('account_stop_blank_parent', '  if parent_same && len(parent_account) == 0 {', '  if false {'),
+    ('account_auto_unset_parent', '    return AccountPlan::ParentLogin;', '    return AccountPlan::Given;'),
+    ('account_login_ok_falls_back', '  if login_use == AccountUse::Unusable || login_use == AccountUse::LoggedOut {',
+     '  if login_use == AccountUse::Unusable || login_use == AccountUse::LoggedOut || login_use == AccountUse::Limited {'),
+    ('account_ok_before_limited', '    if usable(vec_get::<AccountUse>(uses, k)) {', '    if vec_get::<AccountUse>(uses, k) == AccountUse::Ok {'),
+    ('use_engine_unchecked', '    if !f.found || !string_eq(f.found_engine, f.engine) || f.blocked {', '    if !f.found || f.blocked {'),
+    ('use_limit_first', '  if f.login_required {', '  if f.login_required && !f.limited {'),
+    ('use_limited_without_now', '  if f.limited && f.limited_now {', '  if f.limited {'),
     ('warn_default_kept', '  return is_str && !string_eq(account, "default");', '  return is_str;'),
     ('extra_text_kept', 'string_eq(key, "tag") || string_eq(key, "text");', 'string_eq(key, "tag");'),
     ('text_max_off', '  return 50000;', '  return 49999;'),
     ('tag_max_off', '  return 200;', '  return 201;'),
-    ('text_blank_ok', '    if text_kind == K_NOT_STRING || trim_lo(text) == len(text) || units(text) > text_max() {',
-     '    if text_kind == K_NOT_STRING || len(text) == 0 || units(text) > text_max() {'),
+    ('text_blank_ok', '    if text_kind == ArgKind::NotString || trim_lo(text) == len(text) || units(text) > text_max() {',
+     '    if text_kind == ArgKind::NotString || len(text) == 0 || units(text) > text_max() {'),
     ('units_pairs_one', '    if s[k] >= 240 {\n      n = n + 1;', '    if s[k] >= 250 {\n      n = n + 1;'),
-    ('same_no_trim_end', '  let xh: i64 = trim_hi(a, xl);', '  let xh: i64 = len(a);'),
-    ('same_case_kept', '    if lower(a[xl + k]) != lower(b[yl + k]) {', '    if a[xl + k] != b[yl + k] {'),
+    ('same_no_trim_end', '  let xh: usize = trim_hi(a, xl);', '  let xh: usize = len(a);'),
+    ('same_case_kept', '    if lower(u8(a[xl + k])) != lower(u8(b[yl + k])) {', '    if a[xl + k] != b[yl + k] {'),
     ('tag_id_off', '    if string_eq(vec_get::<String>(ids, k), tag) {', '    if false {'),
     ('tag_shown_off', ' || same(vec_get::<String>(shown, m), tag) {', ' {'),
-    ('tag_ambiguous_off', '  if count > 1 {\n    return TAG_AMBIGUOUS;', '  if count > 1 {\n    return first;'),
+    ('tag_ambiguous_off', '  if count > 1 {\n    return TagPick::Ambiguous;', '  if count > 1 {\n    return TagPick::Missing;'),
     ('clip_keep_all', '      if n <= keep {', '      if n <= max {'),
     ('clip_strict', '  if n <= max {\n    return string_from(value);', '  if n < max {\n    return string_from(value);'),
-    ('card_untrimmed', '  return clip(subview(value, lo, hi), max);', '  return clip(value, max);'),
+    ('card_untrimmed', '  return clip(subview(value, i64(lo), i64(hi)), max);', '  return clip(value, max);'),
     ('join_no_dot', '    s = string_push_char(move s, 46);', '    s = string_push_char(move s, 47);'),
     ('hint_any', '  return string_eq(path, "model");', '  return len(path) > 0;'),
-    ('value_web_ungiven', '  if web_given && web_kind != CHECK_PASS {', '  if web_kind != CHECK_PASS {'),
-    ('place_iso_ignores_nofolder', '(isolation && !no_folder)', '(isolation)'),
-    ('place_nofolder_path', '  if project_path && !no_folder {', '  if project_path {'),
-    ('steps_tag_first', '  if has_title {\n    out = vec_push::<i64>(move out, STEP_TITLE);',
-     '  if has_title && !has_tag {\n    out = vec_push::<i64>(move out, STEP_TITLE);'),
-    ('action_tag_send', '    return string_from("request.set-session-tag");', '    return string_from("request.send");'),
-    ('failure_swapped', '  if unknown {\n    return FOLLOW_UNKNOWN;', '  if !unknown {\n    return FOLLOW_UNKNOWN;'),
+    ('value_web_dropped', '        return Some(ValueProblem::Web);', '        return None;'),
+    ('place_iso_ignores_nofolder', '(f.isolation && !f.no_folder)', '(f.isolation)'),
+    ('place_nofolder_path', '  if f.project_path && !f.no_folder {', '  if f.project_path {'),
+    ('steps_tag_first', '  if has_title {\n    out = vec_push::<Step>(move out, Step::Title);\n  }\n  if has_tag {\n    out = vec_push::<Step>(move out, Step::Tag);\n  }',
+     '  if has_tag {\n    out = vec_push::<Step>(move out, Step::Tag);\n  }\n  if has_title {\n    out = vec_push::<Step>(move out, Step::Title);\n  }'),
+    ('action_tag_send', '    Step::Tag => { return string_from("request.set-session-tag"); }', '    Step::Tag => { return string_from("request.send"); }'),
+    ('failure_swapped', '  if unknown {\n    return FollowFailure::Unknown;', '  if !unknown {\n    return FollowFailure::Unknown;'),
     ('this_any_case', '  return is_str && string_eq(value, "this");', '  return is_str && len(value) == 4;'),
 ]
 
@@ -516,26 +583,41 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def perf_run(exe, rounds, cell, lane):
+    """one lane in its own process: its JSON line plus the process max RSS in MiB"""
+    with open(WORK / 'perf.out', 'w+') as f:
+        p = subprocess.Popen([str(exe), 'perf', str(rounds), cell, lane], stdout=f, stderr=subprocess.STDOUT)
+        _, status, ru = os.wait4(p.pid, 0)
+        p.returncode = status
+        f.seek(0)
+        out = f.read()
+    if status:
+        raise RuntimeError(out[-500:])
+    j = json.loads(out)
+    j['rss_mib'] = ru.ru_maxrss / (1 << 20 if sys.platform == 'darwin' else 1 << 10)
+    return j
+
+
 def run_perf():
+    head = subprocess.run(['git', '-C', str(REPO), 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
-        for cell in ['pick_tag', 'pick_account', 'card_line']:
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=3600)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<22} {n:<12} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+        print(f'\nrs/{backend} perf smoke on {sys.platform}, tree {head}, load {os.getloadavg()[0]:.1f} '
+              f'(median of {args.rounds} alternating processes of 3 timed passes; ratio = Pruv / hand)')
+        for cell in ['pick_tag', 'pick_account', 'card_line', 'account_use']:
+            got = {'hand': [], 'pruv': []}
+            for k in range(args.rounds):
+                for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                    got[lane].append(perf_run(exe, 3, cell, lane))
+            med = lambda lane, key: sorted(j[key] for j in got[lane])[args.rounds // 2]
+            check = '' if got['hand'][0]['check'] == got['pruv'][0]['check'] else '  CHECK MISMATCH'
+            parts = []
+            for key, label in [('median_ns', 'ns'), ('allocs_per_round', 'allocs'), ('peak_heap', 'peak_heap'), ('rss_mib', 'maxrss_mib')]:
+                h, s = med('hand', key), med('pruv', key)
+                parts.append(f'{label} {s:.1f}/{h:.1f}' + (f' = {s / h:.3f}x' if h else ''))
+            print(f'  {cell:<13} ' + '; '.join(parts) + check, flush=True)
 
 
 def check_structure():

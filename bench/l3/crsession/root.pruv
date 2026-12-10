@@ -1,87 +1,84 @@
-// LMAP-FI: the decision half of src/backend/app-action-create-session.ts at Lair efbc399e, ported from
+// LMAP-FI / LMAP-ZF: the decision half of src/backend/app-action-create-session.ts at Lair dc75b4738, ported from
 // hand/crsession.rs with the same structure (README.md has the piece table). The host reads `args` fields (presence /
-// string kind + text), calls the host deps, writes `args` and picks the texts and wire keys by the codes returned here.
-// Strings are `str` walked as UTF-8 bytes; UTF-16 lengths are counted from the bytes (one per character, two for a
-// 4-byte one).
+// string kind + text), calls the host deps, writes `args` and picks the texts and wire keys by the values returned
+// here. Strings are `str` walked as UTF-8 bytes; UTF-16 lengths are counted from the bytes (one per character, two for
+// a 4-byte one).
 
-// Engine codes the host passes (args.engine, the parent's engine, newChatEngine): absent, not a string, the empty
-// string, 1..10 ENGINE_IDS, 11 any other string. `owners` (enginesWithModel) only holds 1..10.
-const E_ABSENT: i64 = -1;
-const E_NOT_STRING: i64 = -2;
-const E_EMPTY: i64 = 0;
-// pick_engine results besides an owners index (>= 0).
-const KEEP: i64 = -1;
-const MISMATCH: i64 = -2;
-const UNKNOWN_MODEL: i64 = -3;
-const USE_PARENT: i64 = -4;
-const USE_FALLBACK: i64 = -5;
-// AccountUse.
-const USE_OK: i64 = 0;
-const USE_LIMITED: i64 = 1;
-const USE_LOGGED_OUT: i64 = 2;
-const USE_UNUSABLE: i64 = 3;
-// account_plan head and candidates.
-const GO: i64 = 0;
-const STOP: i64 = 1;
-const CAND_PARENT: i64 = 1;
-const CAND_FALLBACK: i64 = 2;
-// Field kinds the host passes for title / tag / text.
-const K_ABSENT: i64 = 0;
-const K_NOT_STRING: i64 = 1;
-const K_STRING: i64 = 2;
-// precheck results.
-const PRE_OK: i64 = 0;
-const PRE_NEED_TAGS: i64 = 1;
-const PRE_TITLE_BAD: i64 = 2;
-const PRE_TEXT_BAD: i64 = 3;
-const PRE_TAG_BAD: i64 = 4;
-// pick_tag results besides a tag index (>= 0).
-const TAG_UNREADABLE: i64 = -1;
-const TAG_AMBIGUOUS: i64 = -2;
-const TAG_MISSING: i64 = -3;
-// Host check kinds (cleanWebPolicy / assertFolderChoice): passed, threw a wire error, threw anything else.
-const CHECK_PASS: i64 = 0;
-const CHECK_WIRE: i64 = 1;
-// value_problem results.
-const VALUE_NONE: i64 = 0;
-const VALUE_WEB: i64 = 1;
-const VALUE_FOLDER: i64 = 2;
-const VALUE_RETHROW: i64 = 3;
-// place_work results.
-const PLACE_NONE: i64 = 0;
-const PLACE_PENDING: i64 = 1;
-const PLACE_FOLDER: i64 = 2;
-// Follow-up steps in run order (EXTRA_KEYS), and the failure i18n codes.
-const STEP_TITLE: i64 = 1;
-const STEP_TAG: i64 = 2;
-const STEP_TEXT: i64 = 3;
-const FOLLOW_FAILED: i64 = 1;
-const FOLLOW_UNKNOWN: i64 = 2;
+// ENGINE_IDS in order.
+pub enum EngineId { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+
+// An engine value the host reads (args.engine, the parent's engine, newChatEngine): `Other` is any other string.
+pub enum EngineArg { Absent, NotString, Empty, Known(id: EngineId), Other }
+
+// pick_engine: write owners[index], write the parent's / the fallback engine, leave args.engine, or refuse.
+pub enum EnginePick { Owner(index: usize), UseParent, UseFallback, Keep, Mismatch, UnknownModel }
+
+pub enum AccountUse { Ok, Limited, LoggedOut, Unusable }
+
+// Host answers for accountUse: `has_account` (a non-empty account), `removed` (the engine login is removed), `found` /
+// `found_engine` (the account record), `blocked` (authBlocked), `login_required` (info.state), `limited`
+// (limitBlocksPicked), `limited_now` (isLimitedNow).
+pub struct AccountFacts { has_account: bool, removed: bool, found: bool, found_engine: String, engine: String,
+  blocked: bool, login_required: bool, limited: bool, limited_now: bool }
+
+// The candidates the host asks use() about: the parent's account, then newChatAccount.
+pub struct Candidates { parent: bool, fallback: bool }
+
+// fillCreateAccount before use(): the account was given (accountAuto cleared), the same-engine parent has no account
+// (accountAuto set, no account), or try the candidates (accountAuto set).
+pub enum AccountPlan { Given, ParentLogin, Try(c: Candidates) }
+
+// A title / text / tag field of `args`.
+pub enum ArgKind { Absent, NotString, Str }
+
+// NeedTags: read the tag list, then pick_tag.
+pub enum Precheck { Ready, NeedTags, TitleBad, TextBad, TagBad }
+
+pub enum TagPick { Found(index: usize), Unreadable, Ambiguous, Missing }
+
+// A host check (cleanWebPolicy / assertFolderChoice): passed, threw a wire error, threw anything else.
+pub enum Check { Pass, Wire, Other }
+
+pub enum ValueProblem { Web, Folder, Rethrow }
+
+// The created Session's truthy fields (createSessionPlace).
+pub struct PlaceFacts { created: bool, chat_folder: bool, made: bool, fallback: bool, isolation: bool, no_folder: bool,
+  project_path: bool }
+
+pub enum Place { Pending, Folder }
+
+// Follow-up steps in run order (EXTRA_KEYS).
+pub enum Step { Title, Tag, Text }
+
+// The failure's wire key when the step runner gives none.
+pub enum FollowFailure { Failed, Unknown }
+
 // The longest text join_path / clip build (1 GiB); keys past it are left out.
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
 
 // ---------------------------------------------------------------- copied from bench/l3/textguards/root.pruv
-// (unchanged, lines 12-59, 507-576 and 577-584): JS white space on UTF-8 bytes, sessionTitleProblem, ASCII lower.
+// (unchanged, XT 96cef898: lines 12-59, 524-545 and 546-591, plus lower): JS white space on UTF-8 bytes,
+// sessionTitleProblem, ASCII lower.
 
 // The same set on UTF-8 bytes: the byte length of the white space character that starts at `i`, or 0.
-fn space_at(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
-  ensures 0 <= result && result <= 3 && i + result <= len(s)
+fn space_at(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && result <= len(s) - i
   ensures result == 1 ==> s[i] < 128
   ensures result >= 2 ==> s[i] >= 192
   ensures s[i] == 38 || s[i] == 35 || s[i] == 61 || s[i] == 63 ==> result == 0
 {
-  let n: i64 = len(s);
-  let c: i64 = s[i];
+  let n: usize = len(s);
+  let c: u8 = u8(s[i]);
   if (9 <= c && c <= 13) || c == 32 {
     return 1;
   }
-  if c == 194 && i + 1 < n && s[i + 1] == 160 {
+  if c == 194 && n - i > 1 && s[i + 1] == 160 {
     return 2;
   }
-  if i + 2 < n {
-    let d: i64 = s[i + 1];
-    let e: i64 = s[i + 2];
+  if n - i > 2 {
+    let d: u8 = u8(s[i + 1]);
+    let e: u8 = u8(s[i + 2]);
     if (c == 225 && d == 154 && e == 128)
       || (c == 226 && d == 128 && (e <= 138 || e == 168 || e == 169 || e == 175))
       || (c == 226 && d == 129 && e == 159)
@@ -95,9 +92,9 @@ fn space_at(s: str, i: i64) -> i64
 }
 
 // The byte length of the white space character that ends at `e`, or 0.
-fn space_before(s: str, e: i64) -> i64
-  requires 0 <= e && e <= len(s)
-  ensures 0 <= result && result <= e
+fn space_before(s: str, e: usize) -> usize
+  requires e <= len(s)
+  ensures result <= e && result <= 3
 {
   if e >= 1 && space_at(s, e - 1) == 1 {
     return 1;
@@ -112,24 +109,24 @@ fn space_before(s: str, e: i64) -> i64
 }
 
 // ---------------------------------------------------------------- sessionTitleProblem (backend/inputs/sessions.ts)
-pub const SESSION_TITLE_MAX: i64 = 80;
+pub const SESSION_TITLE_MAX: usize = 80;
 
 // CONTROL_CHARS (backend/inputs/common.ts): U+0000-001F, U+007F-009F, U+2028, U+2029.
 fn has_control(s: str) -> bool {
-  let n: i64 = len(s);
-  let mut i: i64 = 0;
+  let n: usize = len(s);
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= i && i <= n
+    invariant i <= n
     decreases n - i
   {
-    let c: i64 = s[i];
+    let c: u8 = u8(s[i]);
     if c < 32 || c == 127 {
       return true;
     }
-    if c == 194 && i + 1 < n && 128 <= s[i + 1] && s[i + 1] <= 159 {
+    if c == 194 && n - i > 1 && 128 <= s[i + 1] && s[i + 1] <= 159 {
       return true;
     }
-    if c == 226 && i + 2 < n && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
+    if c == 226 && n - i > 2 && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
       return true;
     }
     i = i + 1;
@@ -137,38 +134,40 @@ fn has_control(s: str) -> bool {
   return false;
 }
 
-pub fn session_title_problem(title: str) -> bool {
+pub fn session_title_problem(title: str) -> bool
+  requires len(title) <= 17179869184
+{
   if has_control(title) {
     return true;
   }
   // trim()
-  let mut lo: i64 = 0;
+  let mut lo: usize = 0;
   while lo < len(title)
-    invariant 0 <= lo && lo <= len(title)
+    invariant lo <= len(title)
     decreases len(title) - lo
   {
-    let w: i64 = space_at(title, lo);
+    let w: usize = space_at(title, lo);
     if w == 0 {
       break;
     }
     lo = lo + w;
   }
-  let mut hi: i64 = len(title);
+  let mut hi: usize = len(title);
   while hi > lo
     invariant lo <= hi && hi <= len(title)
     decreases hi
   {
-    let w: i64 = space_before(title, hi);
+    let w: usize = space_before(title, hi);
     if w == 0 || hi - w < lo {
       break;
     }
     hi = hi - w;
   }
   // .length in UTF-16 units: one per character, two for a 4-byte one
-  let mut units: i64 = 0;
-  let mut k: i64 = lo;
+  let mut units: usize = 0;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k && k <= hi && 0 <= units && units <= 2 * (k - lo)
+    invariant lo <= k && k <= hi && hi <= len(title) && units <= 2 * (k - lo)
     decreases hi - k
   {
     if title[k] < 128 || title[k] >= 192 {
@@ -183,14 +182,14 @@ pub fn session_title_problem(title: str) -> bool {
 }
 
 // ---------------------------------------------------------------- redactPasswordQuery (desktop/browser/net-redact.ts)
-fn lower(c: i64) -> i64 {
+fn lower(c: u8) -> u8 {
   if 65 <= c && c <= 90 {
     return c + 32;
   }
   return c;
 }
 
-// ---------------------------------------------------------------- CREATE_SESSION (13), resolveThisParent (34)
+// ---------------------------------------------------------------- CREATE_SESSION (13), resolveThisParent (35)
 // `name === CREATE_SESSION`.
 pub fn is_create_session(name: str) -> bool {
   return string_eq(name, "request.create-session");
@@ -202,171 +201,162 @@ pub fn this_parent(is_str: bool, value: str) -> bool {
 }
 
 // ---------------------------------------------------------------- fillCreateEngine (46)
-// `engine`: args.engine code; `model`: args.model is a non-empty string; `owners`: enginesWithModel(model) (read only
-// when needed); `parent`: the parent conversation's engine code (E_ABSENT when parentSessionId is not a string, the
-// parent is unknown or has no engine); `fallback`: newChatEngine(). Result: an owners index to write, USE_PARENT /
-// USE_FALLBACK (write that engine), KEEP (leave args.engine), or a refusal MISMATCH / UNKNOWN_MODEL.
-pub fn pick_engine(engine: i64, model: bool, owners: Vec<i64>, parent: i64, fallback: i64) -> i64
-  ensures USE_FALLBACK <= result && result < len(owners)
-  ensures result >= 0 ==> model && engine == E_ABSENT
+// The index of the first owner that is `engine` (only a known engine id can be one).
+fn index_of(owners: Vec<EngineId>, engine: EngineArg) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(owners)
 {
-  if engine != E_ABSENT {
-    if !model || engine == E_NOT_STRING || len(owners) == 0 {
-      return KEEP;
-    }
-    let mut k: i64 = 0;
-    while k < len(owners)
-      invariant 0 <= k && k <= len(owners)
-      decreases len(owners) - k
-    {
-      if vec_get::<i64>(owners, k) == engine {
-        return KEEP;
+  match engine {
+    EngineArg::Known(id) => {
+      let mut k: usize = 0;
+      while k < usize(len(owners))
+        invariant k <= len(owners)
+        decreases usize(len(owners)) - k
+      {
+        if vec_get::<EngineId>(owners, k) == id {
+          return Some(k);
+        }
+        k = k + 1;
       }
-      k = k + 1;
+      return None;
     }
-    return MISMATCH;
+    EngineArg::Absent => { return None; }
+    EngineArg::NotString => { return None; }
+    EngineArg::Empty => { return None; }
+    EngineArg::Other => { return None; }
+  }
+}
+
+// `chosen` as a condition (`if (chosen)`): a non-empty string.
+fn truthy_engine(engine: EngineArg) -> bool {
+  match engine {
+    EngineArg::Known(id) => { return true; }
+    EngineArg::Other => { return true; }
+    EngineArg::Absent => { return false; }
+    EngineArg::NotString => { return false; }
+    EngineArg::Empty => { return false; }
+  }
+}
+
+// `engine`: args.engine; `model`: args.model is a non-empty string; `owners`: enginesWithModel(model) (read only when
+// needed); `parent`: the parent conversation's engine (Absent when parentSessionId is not a string, the parent is
+// unknown or has no engine); `fallback`: newChatEngine().
+pub fn pick_engine(engine: EngineArg, model: bool, owners: Vec<EngineId>, parent: EngineArg, fallback: EngineArg) -> EnginePick {
+  if engine != EngineArg::Absent {
+    if !model || engine == EngineArg::NotString || len(owners) == 0 {
+      return EnginePick::Keep;
+    }
+    match index_of(owners, engine) {
+      Some(o) => { return EnginePick::Keep; }
+      None => {}
+    }
+    return EnginePick::Mismatch;
   }
   if !model {
     // `parentEngine ?? fallback`, then a truthy string
-    let mut chosen: i64 = fallback;
-    if parent != E_ABSENT {
-      chosen = parent;
+    if parent != EngineArg::Absent {
+      if truthy_engine(parent) {
+        return EnginePick::UseParent;
+      }
+      return EnginePick::Keep;
     }
-    if chosen == E_ABSENT || chosen == E_EMPTY || chosen == E_NOT_STRING {
-      return KEEP;
+    if truthy_engine(fallback) {
+      return EnginePick::UseFallback;
     }
-    if parent != E_ABSENT {
-      return USE_PARENT;
-    }
-    return USE_FALLBACK;
+    return EnginePick::Keep;
   }
-  let mut p: i64 = 0;
-  while p < len(owners)
-    invariant 0 <= p && p <= len(owners)
-    decreases len(owners) - p
-  {
-    if vec_get::<i64>(owners, p) == parent {
-      return p;
-    }
-    p = p + 1;
+  match index_of(owners, parent) {
+    Some(p) => { return EnginePick::Owner(p); }
+    None => {}
   }
-  let mut f: i64 = 0;
-  while f < len(owners)
-    invariant 0 <= f && f <= len(owners)
-    decreases len(owners) - f
-  {
-    if vec_get::<i64>(owners, f) == fallback {
-      return f;
-    }
-    f = f + 1;
+  match index_of(owners, fallback) {
+    Some(f) => { return EnginePick::Owner(f); }
+    None => {}
   }
   if len(owners) > 0 {
-    return 0;
+    return EnginePick::Owner(0);
   }
-  return UNKNOWN_MODEL;
+  return EnginePick::UnknownModel;
 }
 
-// ---------------------------------------------------------------- fillCreateAccount (82)
-// The candidates before the host's use() answers: `[STOP]` (account given, or the parent is the same engine with no
-// account: leave args.account) or `[GO, candidates..]` (CAND_PARENT: the parent's account, CAND_FALLBACK: newChatAccount).
+// ---------------------------------------------------------------- fillCreateAccount (83)
 // `engine` is args.engine when a string, else 'codex' (host); an absent / non-string account or fallback is ''.
 pub fn account_plan(account_given: bool, engine: str, parent_has_engine: bool, parent_engine: str, parent_account: str,
-                    fallback: str) -> Vec<i64> ! alloc
-  ensures 1 <= len(result) && len(result) <= 3
-{
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, 3);
+                    fallback: str) -> AccountPlan {
+  if account_given {
+    return AccountPlan::Given;
+  }
   let parent_same: bool = parent_has_engine && string_eq(parent_engine, engine);
-  if account_given || (parent_same && len(parent_account) == 0) {
-    out = vec_push::<i64>(move out, STOP);
-    return move out;
+  if parent_same && len(parent_account) == 0 {
+    return AccountPlan::ParentLogin;
   }
-  out = vec_push::<i64>(move out, GO);
-  if parent_same {
-    out = vec_push::<i64>(move out, CAND_PARENT);
-  }
-  if len(fallback) > 0 {
-    out = vec_push::<i64>(move out, CAND_FALLBACK);
-  }
-  return move out;
+  return AccountPlan::Try(Candidates { parent: parent_same, fallback: len(fallback) > 0 });
+}
+
+fn usable(u: AccountUse) -> bool {
+  return u == AccountUse::Ok || u == AccountUse::Limited;
 }
 
 // `uses`: use(engine, candidate) per candidate in plan order; `login_use`: use(engine, undefined). The candidate index
-// to write into args.account, or -1.
-pub fn pick_account(uses: Vec<i64>, login_use: i64) -> i64
-  ensures -1 <= result && result < len(uses)
+// to write into args.account.
+pub fn pick_account(uses: Vec<AccountUse>, login_use: AccountUse) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(uses)
 {
-  let mut k: i64 = 0;
-  while k < len(uses)
-    invariant 0 <= k && k <= len(uses)
-    decreases len(uses) - k
+  let mut k: usize = 0;
+  while k < usize(len(uses))
+    invariant k <= len(uses)
+    decreases usize(len(uses)) - k
   {
-    if vec_get::<i64>(uses, k) == USE_OK {
-      return k;
+    if usable(vec_get::<AccountUse>(uses, k)) {
+      return Some(k);
     }
     k = k + 1;
   }
-  if login_use == USE_UNUSABLE || login_use == USE_LOGGED_OUT {
-    let mut l: i64 = 0;
-    while l < len(uses)
-      invariant 0 <= l && l <= len(uses)
-      decreases len(uses) - l
+  if login_use == AccountUse::Unusable || login_use == AccountUse::LoggedOut {
+    let mut o: usize = 0;
+    while o < usize(len(uses))
+      invariant o <= len(uses)
+      decreases usize(len(uses)) - o
     {
-      if vec_get::<i64>(uses, l) == USE_LIMITED {
-        return l;
-      }
-      l = l + 1;
-    }
-    let mut o: i64 = 0;
-    while o < len(uses)
-      invariant 0 <= o && o <= len(uses)
-      decreases len(uses) - o
-    {
-      if vec_get::<i64>(uses, o) == USE_LOGGED_OUT {
-        return o;
+      if vec_get::<AccountUse>(uses, o) == AccountUse::LoggedOut {
+        return Some(o);
       }
       o = o + 1;
     }
   }
-  return -1;
+  return None;
 }
 
-// ---------------------------------------------------------------- accountUse (117)
-// Host answers: `has_account` (a non-empty account), `removed` (the engine login is removed), `found` / `found_engine`
-// (the account record), `blocked` (authBlocked), `login_required` (info.state), `limited` (limitBlocksPicked).
-pub fn account_use(has_account: bool, removed: bool, found: bool, found_engine: str, engine: str, blocked: bool,
-                   login_required: bool, limited: bool) -> i64
-  ensures USE_OK <= result && result <= USE_UNUSABLE
-{
-  if !has_account {
-    if removed {
-      return USE_UNUSABLE;
+// ---------------------------------------------------------------- accountUse (121)
+pub fn account_use(f: ref AccountFacts) -> AccountUse {
+  if !f.has_account {
+    if f.removed {
+      return AccountUse::Unusable;
     }
   } else {
-    if !found || !string_eq(found_engine, engine) || blocked {
-      return USE_UNUSABLE;
+    if !f.found || !string_eq(f.found_engine, f.engine) || f.blocked {
+      return AccountUse::Unusable;
     }
   }
-  if login_required {
-    return USE_LOGGED_OUT;
+  if f.login_required {
+    return AccountUse::LoggedOut;
   }
-  if limited {
-    return USE_LIMITED;
+  if f.limited && f.limited_now {
+    return AccountUse::Limited;
   }
-  return USE_OK;
+  return AccountUse::Ok;
 }
 
-// ---------------------------------------------------------------- createSessionLimitWarning (133)
+// ---------------------------------------------------------------- createSessionLimitWarning (137)
 // Whether use() gets args.account (a string other than 'default') or undefined.
 pub fn warn_account(is_str: bool, account: str) -> bool {
   return is_str && !string_eq(account, "default");
 }
 
-pub fn limit_warning(use_code: i64) -> bool {
-  return use_code == USE_LIMITED;
+pub fn limit_warning(account_use: AccountUse) -> bool {
+  return account_use == AccountUse::Limited;
 }
 
-// ---------------------------------------------------------------- EXTRA_KEYS (15), hasCreateExtras (143), stripCreateExtras (148)
+// ---------------------------------------------------------------- EXTRA_KEYS (15), hasCreateExtras (147), stripCreateExtras (152)
 // A key stripCreateExtras drops (the host keeps the others in place).
 pub fn is_extra_key(key: str) -> bool {
   return string_eq(key, "title") || string_eq(key, "tag") || string_eq(key, "text");
@@ -376,49 +366,49 @@ pub fn has_extras(title: bool, tag: bool, text: bool) -> bool {
   return title || tag || text;
 }
 
-// ---------------------------------------------------------------- limits (createSessionParams 25, 18-19, 199-201)
+// ---------------------------------------------------------------- limits (createSessionParams 26, 18-19, 203-205)
 // TEXT_MAX (backend/inputs/common.ts:39).
-pub fn text_max() -> i64
+pub fn text_max() -> usize
   ensures result == 50000
 {
   return 50000;
 }
 
-pub fn tag_max() -> i64
+pub fn tag_max() -> usize
   ensures result == 200
 {
   return 200;
 }
 
-pub fn title_max() -> i64
+pub fn title_max() -> usize
   ensures result == SESSION_TITLE_MAX
 {
   return SESSION_TITLE_MAX;
 }
 
-pub fn card_title_max() -> i64
+pub fn card_title_max() -> usize
   ensures result == 120
 {
   return 120;
 }
 
-pub fn card_text_max() -> i64
+pub fn card_text_max() -> usize
   ensures result == 300
 {
   return 300;
 }
 
-// ---------------------------------------------------------------- createSessionPrecheck (165), same (156)
+// ---------------------------------------------------------------- createSessionPrecheck (169), same (160)
 // `trim()` start / end: byte offsets of the first / past the last character that is not JS white space.
-fn trim_lo(s: str) -> i64
-  ensures 0 <= result && result <= len(s)
+fn trim_lo(s: str) -> usize
+  ensures result <= len(s)
 {
-  let mut lo: i64 = 0;
+  let mut lo: usize = 0;
   while lo < len(s)
-    invariant 0 <= lo && lo <= len(s)
+    invariant lo <= len(s)
     decreases len(s) - lo
   {
-    let w: i64 = space_at(s, lo);
+    let w: usize = space_at(s, lo);
     if w == 0 {
       break;
     }
@@ -427,16 +417,16 @@ fn trim_lo(s: str) -> i64
   return lo;
 }
 
-fn trim_hi(s: str, lo: i64) -> i64
-  requires 0 <= lo && lo <= len(s)
+fn trim_hi(s: str, lo: usize) -> usize
+  requires lo <= len(s)
   ensures lo <= result && result <= len(s)
 {
-  let mut hi: i64 = len(s);
+  let mut hi: usize = len(s);
   while hi > lo
     invariant lo <= hi && hi <= len(s)
     decreases hi
   {
-    let w: i64 = space_before(s, hi);
+    let w: usize = space_before(s, hi);
     if w == 0 || hi - w < lo {
       break;
     }
@@ -446,13 +436,14 @@ fn trim_hi(s: str, lo: i64) -> i64
 }
 
 // `.length` in UTF-16 units: one per character, two for a 4-byte one.
-fn units(s: str) -> i64
-  ensures 0 <= result && result <= 2 * len(s)
+fn units(s: str) -> usize
+  requires len(s) <= 17179869184
+  ensures result <= 2 * len(s)
 {
-  let mut n: i64 = 0;
-  let mut k: i64 = 0;
+  let mut n: usize = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
+    invariant k <= len(s) && n <= 2 * k
     decreases len(s) - k
   {
     if s[k] < 128 || s[k] >= 192 {
@@ -466,42 +457,42 @@ fn units(s: str) -> i64
   return n;
 }
 
-// The checks before readTags: title, text, tag in that order. PRE_NEED_TAGS: read the tag list, then pick_tag.
-pub fn precheck(title_kind: i64, title: str, text_kind: i64, text: str, tag_kind: i64, tag: str) -> i64
-  ensures PRE_OK <= result && result <= PRE_TAG_BAD
+// The checks before readTags: title, text, tag in that order.
+pub fn precheck(title_kind: ArgKind, title: str, text_kind: ArgKind, text: str, tag_kind: ArgKind, tag: str) -> Precheck
+  requires len(title) <= 17179869184 && len(text) <= 17179869184 && len(tag) <= 17179869184
 {
-  if title_kind != K_ABSENT && (title_kind == K_NOT_STRING || session_title_problem(title)) {
-    return PRE_TITLE_BAD;
+  if title_kind != ArgKind::Absent && (title_kind == ArgKind::NotString || session_title_problem(title)) {
+    return Precheck::TitleBad;
   }
-  if text_kind != K_ABSENT {
-    if text_kind == K_NOT_STRING || trim_lo(text) == len(text) || units(text) > text_max() {
-      return PRE_TEXT_BAD;
+  if text_kind != ArgKind::Absent {
+    if text_kind == ArgKind::NotString || trim_lo(text) == len(text) || units(text) > text_max() {
+      return Precheck::TextBad;
     }
   }
-  if tag_kind == K_ABSENT {
-    return PRE_OK;
+  if tag_kind == ArgKind::Absent {
+    return Precheck::Ready;
   }
-  if tag_kind == K_NOT_STRING || trim_lo(tag) == len(tag) || units(tag) > tag_max() {
-    return PRE_TAG_BAD;
+  if tag_kind == ArgKind::NotString || trim_lo(tag) == len(tag) || units(tag) > tag_max() {
+    return Precheck::TagBad;
   }
-  return PRE_NEED_TAGS;
+  return Precheck::NeedTags;
 }
 
 // `a.trim().toLowerCase() === b.trim().toLowerCase()` with ASCII case only (KD-1).
 fn same(a: str, b: str) -> bool {
-  let xl: i64 = trim_lo(a);
-  let xh: i64 = trim_hi(a, xl);
-  let yl: i64 = trim_lo(b);
-  let yh: i64 = trim_hi(b, yl);
+  let xl: usize = trim_lo(a);
+  let xh: usize = trim_hi(a, xl);
+  let yl: usize = trim_lo(b);
+  let yh: usize = trim_hi(b, yl);
   if xh - xl != yh - yl {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < xh - xl
-    invariant 0 <= k && k <= xh - xl && xh - xl == yh - yl
+    invariant k <= xh - xl && xl <= xh && xh <= len(a) && yl <= yh && yh <= len(b) && xh - xl == yh - yl
     decreases xh - xl - k
   {
-    if lower(a[xl + k]) != lower(b[yl + k]) {
+    if lower(u8(a[xl + k])) != lower(u8(b[yl + k])) {
       return false;
     }
     k = k + 1;
@@ -509,32 +500,31 @@ fn same(a: str, b: str) -> bool {
   return true;
 }
 
-// After readTags (only on PRE_NEED_TAGS, so `tag` is not blank): the tag by id, else the one tag whose name or
-// displayName is the same ('' for an absent one). The index, or TAG_UNREADABLE / TAG_AMBIGUOUS / TAG_MISSING.
-pub fn pick_tag(tag: str, read_ok: bool, ids: Vec<String>, names: Vec<String>, shown: Vec<String>) -> i64
+// After readTags (only on NeedTags, so `tag` is not blank): the tag by id, else the one tag whose name or
+// displayName is the same ('' for an absent one).
+pub fn pick_tag(tag: str, read_ok: bool, ids: Vec<String>, names: Vec<String>, shown: Vec<String>) -> TagPick
   requires len(names) == len(ids) && len(shown) == len(ids)
-  ensures TAG_MISSING <= result && result < len(ids)
 {
   if !read_ok {
-    return TAG_UNREADABLE;
+    return TagPick::Unreadable;
   }
-  let mut k: i64 = 0;
-  while k < len(ids)
-    invariant 0 <= k && k <= len(ids)
-    decreases len(ids) - k
+  let mut k: usize = 0;
+  while k < usize(len(ids))
+    invariant k <= len(ids)
+    decreases usize(len(ids)) - k
   {
     if string_eq(vec_get::<String>(ids, k), tag) {
-      return k;
+      return TagPick::Found(k);
     }
     k = k + 1;
   }
-  let mut first: i64 = 0;
-  let mut count: i64 = 0;
-  let mut m: i64 = 0;
-  while m < len(ids)
-    invariant 0 <= m && m <= len(ids) && 0 <= count && count <= 1 && 0 <= first && first <= m
+  let mut first: usize = 0;
+  let mut count: usize = 0;
+  let mut m: usize = 0;
+  while m < usize(len(ids))
+    invariant m <= len(ids) && count <= 1 && first <= m
     invariant count > 0 ==> first < len(ids)
-    decreases len(ids) - m
+    decreases usize(len(ids)) - m
   {
     if same(vec_get::<String>(names, m), tag) || same(vec_get::<String>(shown, m), tag) {
       if count == 0 {
@@ -548,33 +538,33 @@ pub fn pick_tag(tag: str, read_ok: bool, ids: Vec<String>, names: Vec<String>, s
     m = m + 1;
   }
   if count == 1 {
-    return first;
+    return TagPick::Found(first);
   }
   if count > 1 {
-    return TAG_AMBIGUOUS;
+    return TagPick::Ambiguous;
   }
-  return TAG_MISSING;
+  return TagPick::Missing;
 }
 
-// ---------------------------------------------------------------- clip (22), createSessionCardLines (197)
+// ---------------------------------------------------------------- clip (23), createSessionCardLines (201)
 // `value.length > max ? value.slice(0, max(0, max - 1)) + '…' : value` in UTF-16 units; a cut inside a surrogate pair
 // drops the pair (KD-2). The walk stops once the text is known to be longer than `max`.
-pub fn clip(value: str, max: i64) -> String ! alloc
-  requires 0 <= max && len(value) <= MAX_TEXT
+pub fn clip(value: str, max: usize) -> String ! alloc
+  requires len(value) <= MAX_TEXT
   ensures len(result) <= len(value) + 3
 {
-  let mut keep: i64 = 0;
+  let mut keep: usize = 0;
   if max >= 1 {
     keep = max - 1;
   }
-  let mut n: i64 = 0;
-  let mut cut: i64 = 0;
-  let mut i: i64 = 0;
+  let mut n: usize = 0;
+  let mut cut: usize = 0;
+  let mut i: usize = 0;
   while i < len(value)
-    invariant 0 <= i && i <= len(value) && 0 <= cut && cut <= i && 0 <= n && n <= 2 * i
+    invariant i <= len(value) && cut <= i && n <= 2 * i
     decreases len(value) - i
   {
-    let c: i64 = value[i];
+    let c: u8 = u8(value[i]);
     if c < 128 || c >= 192 {
       if n <= keep {
         cut = i;
@@ -593,34 +583,34 @@ pub fn clip(value: str, max: i64) -> String ! alloc
   if n <= max {
     return string_from(value);
   }
-  let mut out: String = string_with_capacity(cut + 3);
-  if is_char_boundary(value, cut) {
-    out = string_push_str(move out, subview(value, 0, cut));
+  let mut out: String = string_with_capacity(i64(cut + 3));
+  if is_char_boundary(value, i64(cut)) {
+    out = string_push_str(move out, subview(value, 0, i64(cut)));
   }
   out = string_push_char(move out, 8230);
   return move out;
 }
 
 // `str(value, max)`: the trimmed text clipped to `max`, or '' (undefined) when it is blank.
-pub fn card_line(value: str, max: i64) -> String ! alloc
-  requires 0 <= max && len(value) <= MAX_TEXT
+pub fn card_line(value: str, max: usize) -> String ! alloc
+  requires len(value) <= MAX_TEXT
   ensures len(result) <= len(value) + 3
 {
-  let lo: i64 = trim_lo(value);
-  let hi: i64 = trim_hi(value, lo);
-  if lo == hi || !is_char_boundary(value, lo) || !is_char_boundary(value, hi) {
+  let lo: usize = trim_lo(value);
+  let hi: usize = trim_hi(value, lo);
+  if lo == hi || !is_char_boundary(value, i64(lo)) || !is_char_boundary(value, i64(hi)) {
     return string_new();
   }
-  return clip(subview(value, lo, hi), max);
+  return clip(subview(value, i64(lo), i64(hi)), max);
 }
 
-// ---------------------------------------------------------------- createSessionShapeProblem (223), createSessionValueProblem (238)
+// ---------------------------------------------------------------- createSessionShapeProblem (227), createSessionValueProblem (242)
 // One key of join_path: '.' (not before the first) and the key, unless the text would pass MAX_TEXT.
 fn add_key(take out: String, first: bool, k: str) -> String ! alloc
   requires len(out) <= MAX_TEXT
   ensures len(result) <= MAX_TEXT
 {
-  if len(out) + len(k) + 1 > MAX_TEXT {
+  if len(k) >= MAX_TEXT - len(out) {
     return move out;
   }
   let mut s: String = move out;
@@ -636,10 +626,10 @@ pub fn join_path(keys: Vec<String>) -> String ! alloc
   ensures len(result) <= MAX_TEXT
 {
   let mut out: String = string_new();
-  let mut q: i64 = 0;
-  while q < len(keys)
-    invariant 0 <= q && q <= len(keys) && len(out) <= MAX_TEXT
-    decreases len(keys) - q
+  let mut q: usize = 0;
+  while q < usize(len(keys))
+    invariant q <= len(keys) && len(out) <= MAX_TEXT
+    decreases usize(len(keys)) - q
   {
     out = add_key(move out, q == 0, vec_get::<String>(keys, q));
     q = q + 1;
@@ -652,80 +642,75 @@ pub fn model_hint(path: str) -> bool {
   return string_eq(path, "model");
 }
 
-// The two checks the schema does not see, web first: VALUE_NONE, VALUE_WEB / VALUE_FOLDER (a wire error: the host
-// builds the problem from it) or VALUE_RETHROW (another error is thrown on).
-pub fn value_problem(web_given: bool, web_kind: i64, folder_kind: i64) -> i64
-  ensures VALUE_NONE <= result && result <= VALUE_RETHROW
-{
-  if web_given && web_kind != CHECK_PASS {
-    if web_kind == CHECK_WIRE {
-      return VALUE_WEB;
+// The two checks the schema does not see, web first (`web`: None when args.web is not given). A wire error: the host
+// builds the problem from it; another error is thrown on.
+pub fn value_problem(web: Option<Check>, folder: Check) -> Option<ValueProblem> {
+  match web {
+    Some(w) => {
+      if w == Check::Wire {
+        return Some(ValueProblem::Web);
+      }
+      if w == Check::Other {
+        return Some(ValueProblem::Rethrow);
+      }
     }
-    return VALUE_RETHROW;
+    None => {}
   }
-  if folder_kind != CHECK_PASS {
-    if folder_kind == CHECK_WIRE {
-      return VALUE_FOLDER;
-    }
-    return VALUE_RETHROW;
+  if folder == Check::Wire {
+    return Some(ValueProblem::Folder);
   }
-  return VALUE_NONE;
+  if folder == Check::Other {
+    return Some(ValueProblem::Rethrow);
+  }
+  return None;
 }
 
-// ---------------------------------------------------------------- createSessionPlace (258)
-// The work folder field from the created Session's truthy fields: PLACE_PENDING, PLACE_FOLDER (projectPath) or none.
-pub fn place_work(created: bool, chat_folder: bool, made: bool, fallback: bool, isolation: bool, no_folder: bool,
-                  project_path: bool) -> i64
-  ensures PLACE_NONE <= result && result <= PLACE_FOLDER
-{
-  if !created {
-    return PLACE_NONE;
+// ---------------------------------------------------------------- createSessionPlace (262)
+// The work folder field: workFolderPending, workFolder (projectPath) or none.
+pub fn place_work(f: ref PlaceFacts) -> Option<Place> {
+  if !f.created {
+    return None;
   }
-  if (chat_folder && !made && !fallback) || (isolation && !no_folder) {
-    return PLACE_PENDING;
+  if (f.chat_folder && !f.made && !f.fallback) || (f.isolation && !f.no_folder) {
+    return Some(Place::Pending);
   }
-  if project_path && !no_folder {
-    return PLACE_FOLDER;
+  if f.project_path && !f.no_folder {
+    return Some(Place::Folder);
   }
-  return PLACE_NONE;
+  return None;
 }
 
-// ---------------------------------------------------------------- createSessionFollow (277)
+// ---------------------------------------------------------------- createSessionFollow (281)
 // The follow-up steps in run order: a string title, a tag id (the precheck's), a string text.
-pub fn follow_steps(has_title: bool, has_tag: bool, has_text: bool) -> Vec<i64> ! alloc
+pub fn follow_steps(has_title: bool, has_tag: bool, has_text: bool) -> Vec<Step> ! alloc
   ensures len(result) <= 3
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, 3);
+  let mut out: Vec<Step> = vec_new::<Step>();
+  vec_reserve::<Step>(inout out, 3);
   if has_title {
-    out = vec_push::<i64>(move out, STEP_TITLE);
+    out = vec_push::<Step>(move out, Step::Title);
   }
   if has_tag {
-    out = vec_push::<i64>(move out, STEP_TAG);
+    out = vec_push::<Step>(move out, Step::Tag);
   }
   if has_text {
-    out = vec_push::<i64>(move out, STEP_TEXT);
+    out = vec_push::<Step>(move out, Step::Text);
   }
   return move out;
 }
 
 // The action a step runs (and the one the failure message says to redo).
-pub fn step_action(step: i64) -> String ! alloc {
-  if step == STEP_TITLE {
-    return string_from("request.rename-session");
+pub fn step_action(step: Step) -> String ! alloc {
+  match step {
+    Step::Title => { return string_from("request.rename-session"); }
+    Step::Tag => { return string_from("request.set-session-tag"); }
+    Step::Text => { return string_from("request.send"); }
   }
-  if step == STEP_TAG {
-    return string_from("request.set-session-tag");
-  }
-  return string_from("request.send");
 }
 
-// The failure's wire key when the step runner gives none.
-pub fn follow_failure(unknown: bool) -> i64
-  ensures result == FOLLOW_FAILED || result == FOLLOW_UNKNOWN
-{
+pub fn follow_failure(unknown: bool) -> FollowFailure {
   if unknown {
-    return FOLLOW_UNKNOWN;
+    return FollowFailure::Unknown;
   }
-  return FOLLOW_FAILED;
+  return FollowFailure::Failed;
 }

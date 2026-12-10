@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the browser run ports against Lair 8bd72631 on both Pruv back ends."""
+"""Verify the browser run ports against Lair dc75b4738 on both Pruv back ends."""
 
 import argparse
 from collections import Counter
@@ -18,32 +18,50 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
-SOURCE = Path("src/backend/browser-run.ts")
-COMMIT = "8bd72631"
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
+COMMIT = "dc75b4738"
+SOURCES = (
+    "src/backend/browser-run.ts",
+    "src/backend/browser-tools.ts",
+    "src/shared/engine-text-browser-results.ts",
+    "src/shared/engine-text-browser.ts",
+)
 MUTANTS = {
-    "limit_13": ("count > 12", "count > 13"),
-    "omit_evaluate": ('|| string_eq(tool, "browser_evaluate") { return 4; }', "{ return 4; }"),
+    "limit_13": ("return is_array && 1 <= count && count <= 12;", "return is_array && 1 <= count && count <= 13;"),
+    "omit_evaluate": ('|| string_eq(tool, "browser_evaluate") { return Some(StepError::Blocked); }',
+                      "{ return Some(StepError::Blocked); }"),
     "unknown_before_blocked": (
         '    if string_eq(tool, "browser_run")',
-        '    if !known_run_free { return 5; }\n    if string_eq(tool, "browser_run")',
+        '    if !known_run_free { return Some(StepError::Unknown); }\n    if string_eq(tool, "browser_run")',
     ),
-    "probe_first_step": ("if index > 0 { return 2; }", "if index >= 0 { return 2; }"),
+    "probe_first_step": ("if index > 0 { return Some", "if index >= 0 { return Some"),
     "batch_before_previous": (
-        "if previous_defined { return 1; }\n    if batch_defined { return 2; }",
-        "if batch_defined { return 2; }\n    if previous_defined { return 1; }",
+        "if previous_defined { return Some(TabSource::Previous); }\n    if batch_defined { return Some(TabSource::Batch); }",
+        "if batch_defined { return Some(TabSource::Batch); }\n    if previous_defined { return Some(TabSource::Previous); }",
     ),
     "continue_blocked": (
-        "return has_state && (outcome == 1 || outcome == 2);",
-        "return has_state && (outcome == 1 || outcome == 2 || outcome == 3);",
+        "if o != Outcome::Done && o != Outcome::Navigated {",
+        "if o != Outcome::Done && o != Outcome::Navigated && o != Outcome::Blocked {",
     ),
     "halted_before_cancelled": (
-        "if cancelled { return 2; }\n    if halted { return 1; }",
-        "if halted { return 1; }\n    if cancelled { return 2; }",
+        "if cancelled { return Head::Cancelled; }\n    if halted { return Head::Stopped; }",
+        "if halted { return Head::Stopped; }\n    if cancelled { return Head::Cancelled; }",
     ),
     "last_step_events": ("if i + 1 < ran {", "if i < ran {"),
     "line_max_201": ("if units > 200 && is_char_boundary", "if units > 201 && is_char_boundary"),
     "skip_first_not_run": ("i = ran;\n    while i", "i = ran + 1;\n    while i"),
+    "unknown_access_stops": ("PageAccess::Unknown => { return false; }", "PageAccess::Unknown => { return true; }"),
+    "login_continues": ("PageAccess::Login => { return true; }", "PageAccess::Login => { return false; }"),
+    "access_stop_on_last": ("if stops(a) && !is_last {", "if stops(a) {"),
+    "access_line_on_halt": (
+        "if o != Outcome::Done && o != Outcome::Navigated { return StepVerdict::Halt; }",
+        "if o != Outcome::Done && o != Outcome::Navigated { match access { None => { return StepVerdict::Halt; } "
+        "Some(b) => { if stops(b) && !is_last { return StepVerdict::AccessStop; } return StepVerdict::Halt; } } }",
+    ),
+    "stopping_step_not_ran": (
+        "out = first_line_into(move out, step.text);",
+        "if i + 1 < ran { out = first_line_into(move out, step.text); } else { out = append(move out, not_run); }",
+    ),
 }
 
 
@@ -95,14 +113,15 @@ def build(compiler, backend, source, out, env):
 
 
 def source_copy(directory, lair_copy, env):
-    default = HERE / "lair-copy"
-    if lair_copy or default.is_dir():
-        return (lair_copy.resolve() if lair_copy else default) / SOURCE
-    target = directory / "lair-copy" / SOURCE
-    target.parent.mkdir(parents=True)
-    target.write_text(run(["git", "-C", LAIR, "show", f"{COMMIT}:{SOURCE}"], env).stdout,
-                      encoding="utf-8")
-    return target
+    """a folder holding every path in SOURCES at the pinned commit"""
+    if lair_copy:
+        return lair_copy.resolve()
+    root = directory / "lair-copy"
+    for path in SOURCES:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(run(["git", "-C", LAIR, "show", f"{COMMIT}:{path}"], env).stdout, encoding="utf-8")
+    return root
 
 
 def compare(exe, lane, payload, expected, env):
@@ -112,26 +131,46 @@ def compare(exe, lane, payload, expected, env):
     return [(i, want, got) for i, (want, got) in enumerate(zip(expected, rows)) if want != got]
 
 
+def timed_run(exe, lane, repeats, payload, env):
+    """one lane in its own process: output, (ns, allocations, peak heap bytes, max RSS MiB)"""
+    with tempfile.TemporaryFile("w+") as stdin, tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        stdin.write(payload)
+        stdin.seek(0)
+        process = subprocess.Popen([str(exe), lane, str(repeats)], stdin=stdin, stdout=out, stderr=err, env=env)
+        _, status, usage = os.wait4(process.pid, 0)
+        process.returncode = status
+        out.seek(0)
+        err.seek(0)
+        if status:
+            raise RuntimeError(err.read()[-500:])
+        ns, allocs, peak = map(float, err.read().split())
+        rss = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+        return out.read(), (ns, allocs, peak, rss)
+
+
 def smoke(exe, backend, rounds, cells, env):
+    platform = "PC Linux" if sys.platform.startswith("linux") else "Mac"
+    head = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    print(f"{backend} smoke ({platform}, tree {head}, load {os.getloadavg()[0]:.1f}, "
+          f"median of {rounds} alternating processes; ratio = Pruv / hand)", flush=True)
     for label, payload in cells:
         samples = {"hand": [], "pruv": []}
+        repeats = 1_000_000 if label.endswith("tiny") else 2000
         for i in range(rounds):
             order = ("hand", "pruv") if i % 2 == 0 else ("pruv", "hand")
             outputs = {}
             for lane in order:
-                result = run([exe, lane, 20000 if label == "step_code tiny" else 500], env, payload + "\n")
-                samples[lane].append(tuple(map(float, result.stderr.split())))
-                outputs[lane] = result.stdout
+                outputs[lane], sample = timed_run(exe, lane, repeats, payload + "\n", env)
+                samples[lane].append(sample)
             if outputs["hand"] != outputs["pruv"]:
                 raise RuntimeError(f"{backend} {label}: outputs differ")
-        values, times = [], []
-        for lane in ("hand", "pruv"):
-            ns, allocs = map(statistics.median, zip(*samples[lane]))
-            times.append(ns)
-            values.append(f"{lane} {ns:.0f} ns, {allocs:.2f} allocations/reallocations")
-        platform = "PC Linux" if sys.platform.startswith("linux") else "Mac fallback"
-        print(f"{backend} {label} (smoke, {platform}) — {' / '.join(values)} / pruv/hand {times[1] / times[0]:.2f}x",
-              flush=True)
+        hand, pruv = ([statistics.median(column) for column in zip(*samples[lane])] for lane in ("hand", "pruv"))
+        parts = []
+        for name, h, p in zip(("ns", "allocs", "peak_heap", "maxrss_mib"), hand, pruv):
+            ratio = f" = {p / h:.3f}x" if h else ""
+            parts.append(f"{name} {p:.2f}/{h:.2f}{ratio}")
+        print(f"  {label}: " + "; ".join(parts), flush=True)
 
 
 def proof_rejected(error):
@@ -169,7 +208,7 @@ def main():
         env = dict(os.environ, TMPDIR=tmp)
         compiler = compiler_path(env)
         lair_source = source_copy(directory, args.lair_copy, env)
-        rows = run(["node", HERE / "judge.mjs", lair_source, args.seed,
+        rows = run(["node", "--no-warnings", HERE / "judge.mjs", lair_source, args.seed,
                     0 if args.only == "perf" else args.random], env).stdout.splitlines()
         cases, cells = [], []
         for row in rows:
@@ -183,7 +222,7 @@ def main():
         counts = Counter(kind for kind, _, _ in cases)
         if args.only != "perf":
             print(f"{len(cases)} cases: boundary {counts['boundary']}, random {counts['random']}, "
-                  f"first-surrogate {counts['first-surrogate']}", flush=True)
+                  f"first-surrogate {counts['first-surrogate']}, fixed {counts['fixed']}", flush=True)
 
         for backend in ("rust", "llvm"):
             label = f"rs/{backend}"
