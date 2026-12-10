@@ -1,492 +1,967 @@
-// LMAP-EE: Lair 38275d93 src/backend/delegation-restore.ts (decision half: clearUnconfirmedCorrection, markUnknown,
-// recordOutputFileError / recordCommandEndError cuts and parts, the readCommandResult shape check, restoreCommandEnd,
-// markWorkerUnknown, holdRestored, recoverDelegationsAtBoot rules), src/backend/delegation/runs.ts `lastAttemptRun` and
-// src/backend/delegation-write.ts `attemptLive`, in the shape of hand/delrestore.rs. Records are per-field i64 code params
-// (README "Entries"); results are packed codes or a code per item; the host writes the records and calls holdDelivery.
-// `run_end_of` is LMAP-BJ's (bench/l3/reportframe/root.pruv, contract.ts:241), copied unchanged.
+// LMAP-EE / LMAP-ZH: Lair dc75b4738 src/backend/delegation-restore.ts (decision half: clearUnconfirmedCorrection,
+// markUnknown, redactedWire's inputs, recordOutputFileError / recordCommandEndError redact-then-cut, the
+// readCommandResult shape check and tail, restoreCommandEnd, markWorkerUnknown, recoverDelegationsAtBoot rules),
+// src/backend/delegation/runs.ts `lastAttemptRun`, src/backend/delegation-write.ts `attemptLive`,
+// src/backend/command-run.ts `redactedCommandTail` and src/backend/provider-accounts.ts `redactProviderKeys`, in the
+// shape of hand/delrestore.rs (the host writes the records and calls holdDelivery).
+// The redact part follows bench/l3/keyredact/root.pruv (LMAP-AY) 99-109 and 248-507 with `Vec<Run>` for its flat list.
 
-const CAP: i64 = 1000000000;
-// status codes (reportframe): running 0, completed 1, failed 2, timeout 3, stopped 4, interrupted 5, unknown 6
-const RUNNING: i64 = 0;
-const COMPLETED: i64 = 1;
-const FAILED: i64 = 2;
-const TIMEOUT: i64 = 3;
-const STOPPED: i64 = 4;
-const INTERRUPTED: i64 = 5;
-const UNKNOWN: i64 = 6;
-// attempt-only status
-const PREPARING: i64 = 7;
-// mode codes (0 engine worker: research / generate / check)
-const WRITE: i64 = 1;
-// result-file stopReason codes (0 null)
-const STOP: i64 = 1;
-const DISCONNECT: i64 = 2;
-// item stopReason codes (0 other / absent)
-const CLOSING: i64 = 1;
-const STOP_TIMEOUT: i64 = 2;
-// unknown reason codes (0 none)
-const FILE_MISSING_GONE: i64 = 1;
-const FILE_MISSING_UNCHECKED: i64 = 2;
-const NOT_REAPED: i64 = 3;
-const WORKER: i64 = 4;
-const WORKER_GONE: i64 = 5;
-const WORKER_UNCHECKED: i64 = 6;
-// unknown process codes (0 none)
-const GONE: i64 = 1;
-const UNCHECKED: i64 = 2;
-// group codes (holdDelivery order)
-const G_INTERRUPTED: i64 = 0;
-const G_RESTORED: i64 = 1;
-const G_UNKNOWN: i64 = 2;
-// main apply codes: state -1 none, 0 scheduled, 1 other; by 0 user, 1 auto, 2 absent / other
-const SCHEDULED: i64 = 0;
-const BY_USER: i64 = 0;
-const BY_AUTO: i64 = 1;
-// op stage codes
-const OP_PREPARING: i64 = 0;
-const OP_WRITING: i64 = 1;
+const MAX_TEXT: usize = 1073741824;
+const TAIL_UNITS: usize = 20000;
+const CAP: usize = 1000000000;
 
-// status | interruption << 3 | reason << 4 | process << 8
-fn pack(status: i64, interruption: i64, reason: i64, process: i64) -> i64
-  requires 0 <= status && status <= 7 && 0 <= interruption && interruption <= 1
-  requires 0 <= reason && reason <= 15 && 0 <= process && process <= 3
-  ensures result == status + interruption * 8 + reason * 16 + process * 256
-{
-  return status + interruption * 8 + reason * 16 + process * 256;
+pub enum Status { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown, Preparing }
+pub enum RunEnd { Ok, Failed, Timeout, Stopped, Interrupted, Unknown }
+pub enum Mode { Worker, Write, Command }
+// the hold groups of recoverDelegationsAtBoot; Quiet: the item is in none
+pub enum Notice { Interrupted, Restored, Unknown, Corrected, Quiet }
+// the result file's stopReason (null is None)
+pub enum StopReason { Stop, Disconnect }
+// the item's recorded stopReason
+pub enum ItemStop { Other, Closing, Timeout }
+pub enum UnknownReason { FileMissingGone, FileMissingUnchecked, NotReaped, Worker, WorkerGone, WorkerUnchecked }
+pub enum ProcessState { Gone, Unchecked }
+pub enum Ending { ExitCode, Signal, UnknownSignal }
+// what happens to the translation meta of an output file error
+pub enum WireKeep { Keep, Redact, Drop }
+pub enum MainApply { Absent, Scheduled, Other }
+pub enum ApplyBy { User, Auto, Other }
+pub enum OpStage { Other, Preparing, Writing }
+pub enum OpChange { Keep, WasPreparing, WasWriting }
+
+// the fields of one delegation the boot filters read
+pub struct Item {
+  status: Status,
+  mode: Mode,
+  delivered: bool,
+  restart_queued: bool,
+  restart_notice: bool,
+  interruption: bool,
+  corrected: bool,
+  corr_delivered: bool,
 }
 
-// clearUnconfirmedCorrection (l11) on a non-running item (l178)
-fn clears(status: i64, delivered: i64, corrected: i64, corr_delivered: i64) -> bool
-  ensures result == (status != RUNNING && delivered == 0 && (corrected != 0 || corr_delivered != 0))
-{
-  return status != RUNNING && delivered == 0 && (corrected != 0 || corr_delivered != 0);
+// what restoreCommandEnd reads; `pid_gone` is the host's processExists probe, `stop` and later need a result file
+pub struct EndFacts {
+  has_result: bool,
+  pid_present: bool,
+  pid_gone: bool,
+  stop: Option<StopReason>,
+  reaped: bool,
+  item_stop: ItemStop,
+  code_zero: bool,
 }
 
-pub fn clear_corrections(status: [i64], delivered: [i64], corrected: [i64], corr_delivered: [i64]) -> Vec<i64> ! alloc
-  requires len(status) <= CAP && len(delivered) == len(status) && len(corrected) == len(status) && len(corr_delivered) == len(status)
-  ensures len(result) == len(status)
-  ensures forall q in 0..len(status): (result[q] == 0 || result[q] == 1)
-    && ((result[q] == 1) == (status[q] != RUNNING && delivered[q] == 0 && (corrected[q] != 0 || corr_delivered[q] != 0)))
+pub struct CommandEnd {
+  status: Status,
+  app_exit: bool,
+  reason: Option<UnknownReason>,
+  process: Option<ProcessState>,
+}
+
+pub struct EndError {
+  ending: Option<Ending>,
+  not_reaped: bool,
+}
+
+pub struct ApplyFacts {
+  state: MainApply,
+  by: ApplyBy,
+}
+
+// one [start, end) byte run to mask
+struct Run {
+  start: usize,
+  end: usize,
+}
+
+// text.indexOf(form, from) over bytes (form not empty)
+fn index_of(text: str, form: str, from: usize) -> Option<usize>
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && from <= len(text)
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) + len(form) <= len(text)
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(status));
-  let mut i: i64 = 0;
-  while i < len(status)
-    invariant 0 <= i && i <= len(status) && len(out) == i
-    invariant forall q in 0..i: (out[q] == 0 || out[q] == 1)
-      && ((out[q] == 1) == clears(status[q], delivered[q], corrected[q], corr_delivered[q]))
-    decreases len(status) - i
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut i: usize = from;
+  while i + len(form) <= len(text)
+    invariant from <= i && i <= len(text)
+    decreases len(text) - i
   {
-    let mut f: i64 = 0;
-    if status[i] != RUNNING && delivered[i] == 0 && (corrected[i] != 0 || corr_delivered[i] != 0) {
-      f = 1;
+    if t[i] == f[0] {
+      let mut k: usize = 1;
+      while k < len(form) && t[i + k] == f[k]
+        invariant 1 <= k && k <= len(form)
+        decreases len(form) - k
+      {
+        k = k + 1;
+      }
+      if k == len(form) {
+        return Some(i);
+      }
     }
-    out = vec_push::<i64>(move out, f);
     i = i + 1;
+  }
+  return None;
+}
+
+// failureTable over the bytes of the pattern; fail[i] is written in order, so a push per i
+fn failure_table(pattern: str) -> Vec<usize> ! alloc
+  requires len(pattern) <= MAX_TEXT
+  ensures len(result) == len(pattern)
+  ensures forall j in 0..len(result): result[j] <= j
+{
+  let p: ref [u8] = str_bytes(pattern);
+  let mut fail: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout fail, len(pattern));
+  if len(pattern) > 0 {
+    fail = vec_push::<usize>(move fail, 0);
+  }
+  let mut k: usize = 0;
+  let mut i: usize = 1;
+  while i < len(pattern)
+    invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
+    invariant len(pattern) > 0 ==> len(fail) == i
+    invariant len(pattern) == 0 ==> len(fail) == 0
+    invariant k < i
+    invariant forall j in 0..len(fail): fail[j] <= j
+    decreases len(pattern) - i
+  {
+    while k > 0 && p[i] != p[k]
+      invariant k < i
+      decreases k
+    {
+      k = vec_get::<usize>(fail, k - 1);
+    }
+    if p[i] == p[k] {
+      k = k + 1;
+    }
+    fail = vec_push::<usize>(move fail, k);
+    i = i + 1;
+  }
+  return move fail;
+}
+
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<Run> ! alloc
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
+{
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut runs: Vec<Run> = vec_new::<Run>();
+  let mut i: usize = 0;
+  match index_of(text, form, 0) {
+    None => { return move runs; }
+    Some(first) => { i = first; }
+  }
+  let fail: Vec<usize> = failure_table(form);
+  let mut q: usize = 0;
+  let mut open: bool = false;
+  let mut begin: usize = 0;
+  let mut end: usize = 0;
+  while i < len(text)
+    invariant i <= len(text) && q < len(form) && q <= i
+    invariant len(fail) == len(form)
+    invariant forall j in 0..len(fail): fail[j] <= j
+    invariant open ==> begin < end && end <= i && len(runs) <= begin
+    invariant !open ==> len(runs) == 0
+    decreases len(text) - i
+  {
+    if q == 0 {
+      match index_of(text, form, i) {
+        None => { break; }
+        Some(next) => { i = next; }
+      }
+    }
+    while q > 0 && f[q] != t[i]
+      invariant q < len(form) && q <= i
+      decreases q
+    {
+      q = vec_get::<usize>(fail, q - 1);
+    }
+    if f[q] == t[i] {
+      q = q + 1;
+    }
+    i = i + 1;
+    if q == len(form) {
+      let start: usize = i - len(form);
+      if open && end >= start {
+        end = i;
+      } else {
+        if open {
+          runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
+        }
+        open = true;
+        begin = start;
+        end = i;
+      }
+      q = vec_get::<usize>(fail, q - 1);
+    }
+  }
+  if open {
+    runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
+  }
+  return move runs;
+}
+
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+fn merge_run_lists(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
+  ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<Run> = vec_new::<Run>();
+  let mut x: usize = 0;
+  let mut y: usize = 0;
+  let mut open: bool = false;
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
+  while x < len(a) || y < len(b)
+    invariant x <= len(a) && y <= len(b)
+    invariant open ==> len(out) + 1 <= x + y
+    invariant !open ==> len(out) == 0 && x == 0 && y == 0
+    decreases (len(a) - x) + (len(b) - y)
+  {
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<Run>(a, x).start <= vec_get::<Run>(b, y).start) {
+      let r: ref Run = vec_get::<Run>(a, x);
+      start = r.start;
+      end = r.end;
+      x = x + 1;
+    } else {
+      let r: ref Run = vec_get::<Run>(b, y);
+      start = r.start;
+      end = r.end;
+      y = y + 1;
+    }
+    if open && start <= hi {
+      if end > hi {
+        hi = end;
+      }
+    } else {
+      if open {
+        out = vec_push::<Run>(move out, Run { start: lo, end: hi });
+      }
+      open = true;
+      lo = start;
+      hi = end;
+    }
+  }
+  if open {
+    out = vec_push::<Run>(move out, Run { start: lo, end: hi });
   }
   return move out;
 }
 
-// the readCommandResult shape check (l88-93) over host present flags: usable, else undefined
-pub fn result_usable(has_output_file: i64, is_object: i64, id_match: i64, attempt_match: i64, code_ok: i64, reaped_bool: i64) -> bool
-  ensures result == (has_output_file != 0 && is_object != 0 && id_match != 0 && attempt_match != 0 && code_ok != 0 && reaped_bool != 0)
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  return has_output_file != 0 && is_object != 0 && id_match != 0 && attempt_match != 0 && code_ok != 0 && reaped_bool != 0;
+  let mut runs: Vec<Run> = move runs0;
+  if len(form) > 0 && len(form) <= MAX_TEXT {
+    let next: Vec<Run> = occurrence_runs(text, form);
+    if len(next) > 0 {
+      if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
+        runs = merge_run_lists(runs, next);
+      } else {
+        runs = move next;
+      }
+    }
+  }
+  return move runs;
 }
 
-// restoreCommandEnd (l108) with markUnknown (l26): packed status / interruption / reason / process.
-// `pid_gone` is the host's processExists probe, read only with a pid (as TS asks); `code` null is any nonzero.
-pub fn command_end(has_result: i64, pid_present: i64, pid_gone: i64, stop_reason: i64, reaped: i64, item_stop_reason: i64, code: i64) -> i64
-  ensures has_result == 0 && pid_present != 0 && pid_gone != 0 ==> result == UNKNOWN + FILE_MISSING_GONE * 16 + GONE * 256
-  ensures has_result == 0 && !(pid_present != 0 && pid_gone != 0) ==> result == UNKNOWN + FILE_MISSING_UNCHECKED * 16 + UNCHECKED * 256
-  ensures has_result != 0 && (stop_reason == DISCONNECT || (stop_reason == STOP && item_stop_reason == CLOSING)) && reaped != 0
-    ==> result == INTERRUPTED + 8
-  ensures has_result != 0 && (stop_reason == DISCONNECT || (stop_reason == STOP && item_stop_reason == CLOSING)) && reaped == 0
-    ==> result == UNKNOWN + NOT_REAPED * 16 + UNCHECKED * 256
-  ensures has_result != 0 && stop_reason == STOP && item_stop_reason != CLOSING
-    ==> ((result == TIMEOUT && item_stop_reason == STOP_TIMEOUT) || (result == STOPPED && item_stop_reason != STOP_TIMEOUT))
-  ensures has_result != 0 && stop_reason != STOP && stop_reason != DISCONNECT
-    ==> ((result == COMPLETED && code == 0) || (result == FAILED && code != 0))
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  if has_result == 0 {
-    if pid_present != 0 && pid_gone != 0 {
-      return pack(UNKNOWN, 0, FILE_MISSING_GONE, GONE);
-    }
-    return pack(UNKNOWN, 0, FILE_MISSING_UNCHECKED, UNCHECKED);
+  let mut runs: Vec<Run> = move runs0;
+  let mut k: usize = 0;
+  while k < len(forms)
+    invariant k <= len(forms)
+    decreases len(forms) - k
+  {
+    runs = form_runs(text, vec_get::<String>(forms, k), move runs);
+    k = k + 1;
   }
-  if stop_reason == DISCONNECT || (stop_reason == STOP && item_stop_reason == CLOSING) {
-    if reaped != 0 {
-      return pack(INTERRUPTED, 1, 0, 0);
-    }
-    return pack(UNKNOWN, 0, NOT_REAPED, UNCHECKED);
-  }
-  if stop_reason == STOP {
-    if item_stop_reason == STOP_TIMEOUT {
-      return pack(TIMEOUT, 0, 0, 0);
-    }
-    return pack(STOPPED, 0, 0, 0);
-  }
-  if code == 0 {
-    return pack(COMPLETED, 0, 0, 0);
-  }
-  return pack(FAILED, 0, 0, 0);
+  return move runs;
 }
 
-// recordCommandEndError (l67) as restoreCommandEnd calls it (no failure text, folderHeld false):
-// 0 nothing written, else first part 1 exit code / 2 signal / 3 unknown signal, + 4 for notReaped
-pub fn end_error_parts(failed: i64, has_code: i64, has_signal: i64, reaped: i64) -> i64
-  ensures 0 <= result && result <= 7
-  ensures failed == 0 ==> result % 4 == 0
-  ensures failed != 0 && has_code != 0 ==> result % 4 == 1
-  ensures failed != 0 && has_code == 0 && has_signal != 0 ==> result % 4 == 2
-  ensures failed != 0 && has_code == 0 && has_signal == 0 ==> result % 4 == 3
-  ensures (result >= 4) == (reaped == 0)
+fn push_span(take out: String, t: str, a: usize, b: usize) -> String ! alloc
+  requires len(out) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+  ensures len(result) == len(out) || (a <= b && len(result) == len(out) + (b - a))
 {
-  let mut p: i64 = 0;
-  if failed != 0 {
-    if has_code != 0 {
-      p = 1;
-    } else if has_signal != 0 {
-      p = 2;
-    } else {
-      p = 3;
-    }
+  let mut o: String = move out;
+  if a <= b && b <= len(t) && is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, i64(a), i64(b)));
   }
-  if reaped == 0 {
-    p = p + 4;
-  }
-  return p;
+  return move o;
 }
 
-// the `.slice(0, limit)` of recordOutputFileError (l56) / recordCommandEndError (l82): byte end of the first `limit`
-// UTF-16 units (4-byte lead 2, other lead 1, continuation 0); a pair cut in two is left out whole (README KD-1)
-pub fn error_cut(text: str, limit: i64) -> i64
-  requires 0 <= limit
-  ensures 0 <= result && result <= len(text)
+// replaceRuns
+fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT && len(mark) <= 64
+  ensures len(result) <= MAX_TEXT
+{
+  let mut out: String = string_with_capacity(i64(len(text)));
+  let mut last: usize = 0;
+  let mut k: usize = 0;
+  while k < len(runs)
+    invariant k <= len(runs) && len(out) <= MAX_TEXT
+    decreases len(runs) - k
+  {
+    let r: ref Run = vec_get::<Run>(runs, k);
+    out = push_span(move out, text, last, r.start);
+    let filled: usize = len(out);
+    if filled + len(mark) <= MAX_TEXT {
+      out = string_push_str(move out, mark);
+    }
+    last = r.end;
+    k = k + 1;
+  }
+  return push_span(move out, text, last, len(text));
+}
+
+// redactProviderKeys: keys = everKeys, escaped = everKeysEscaped
+pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  if len(keys) == 0 || len(text) == 0 {
+    return string_from(text);
+  }
+  let runs: Vec<Run> = runs_of(text, keys, vec_new::<Run>());
+  let all: Vec<Run> = runs_of(text, escaped, move runs);
+  if len(all) == 0 {
+    return string_from(text);
+  }
+  return replace_runs(text, all, "<redacted>");
+}
+
+// UTF-16 units of one UTF-8 byte: 4-byte lead 2, other lead 1, continuation 0
+fn byte_units(c: u8) -> usize
+  ensures result <= 2
+  ensures c < 128 ==> result == 1
+{
+  if c >= 240 {
+    return 2;
+  } else if c < 128 || c >= 192 {
+    return 1;
+  }
+  return 0;
+}
+
+// text.length in UTF-16 units
+fn units_of(text: str) -> usize
+  requires len(text) <= MAX_TEXT
+  ensures result <= 2 * len(text)
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut n: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text)
+    invariant k <= len(text) && n <= 2 * k
+    decreases len(text) - k
+  {
+    let c: u8 = b[k];
+    n = n + byte_units(c);
+    k = k + 1;
+  }
+  return n;
+}
+
+// the `.slice(0, limit)` cuts: byte end of the first `limit` UTF-16 units; a pair cut in two is left out whole (KD-1)
+fn error_cut(text: str, limit: usize) -> usize
+  ensures result <= len(text)
   ensures ((forall q in 0..len(text): text[q] < 128) && len(text) <= limit) ==> result == len(text)
   ensures ((forall q in 0..len(text): text[q] < 128) && len(text) > limit) ==> result == limit
 {
-  let mut n: i64 = 0;
-  let mut k: i64 = 0;
+  let b: ref [u8] = str_bytes(text);
+  let mut n: usize = 0;
+  let mut k: usize = 0;
   while k < len(text)
-    invariant 0 <= k && k <= len(text) && 0 <= n && n <= limit
-    invariant (forall q in 0..k: text[q] < 128) ==> n == k
+    invariant k <= len(text) && n <= limit && n <= 2 * k
+    invariant (forall q in 0..i64(k): text[q] < 128) ==> n == k
     decreases len(text) - k
   {
-    let c: i64 = text[k];
-    if c < 128 || c >= 192 {
-      let mut u: i64 = 1;
-      if c >= 240 {
-        u = 2;
-      }
-      if u > limit - n {
-        return k;
-      }
-      n = n + u;
+    let c: u8 = b[k];
+    let u: usize = byte_units(c);
+    if u > limit - n {
+      return k;
     }
+    n = n + u;
     k = k + 1;
   }
   return len(text);
 }
 
-// markWorkerUnknown (l146)
-pub fn worker_unknown(pid_present: i64, pid_gone: i64) -> i64
-  ensures pid_present == 0 ==> result == UNKNOWN + WORKER * 16 + UNCHECKED * 256
-  ensures pid_present != 0 && pid_gone != 0 ==> result == UNKNOWN + WORKER_GONE * 16 + GONE * 256
-  ensures pid_present != 0 && pid_gone == 0 ==> result == UNKNOWN + WORKER_UNCHECKED * 16 + UNCHECKED * 256
+// the `.slice(skip)` of redactedCommandTail: byte start of the first char at or after `skip` units (KD-3: a pair cut in
+// two is left out whole)
+fn skip_units(text: str, skip: usize) -> usize
+  requires len(text) <= MAX_TEXT
+  ensures result <= len(text)
 {
-  if pid_present == 0 {
-    return pack(UNKNOWN, 0, WORKER, UNCHECKED);
-  }
-  if pid_gone != 0 {
-    return pack(UNKNOWN, 0, WORKER_GONE, GONE);
-  }
-  return pack(UNKNOWN, 0, WORKER_UNCHECKED, UNCHECKED);
-}
-
-// runEndOf (contract.ts:241) -> RunEnd code: ok 0, failed 1, timeout 2, stopped 3, interrupted 4, unknown 5.
-// `running` (and any other code) is `unknown`. (LMAP-BJ bench/l3/reportframe, unchanged)
-pub fn run_end_of(status: i64) -> i64
-  ensures 0 <= result && result <= 5
-  ensures (status >= 1 && status <= 5) ==> result == status - 1
-  ensures (status == 0 || status == 6) ==> result == 5
-{
-  if status == 1 {
-    return 0;
-  }
-  if status == 2 {
-    return 1;
-  }
-  if status == 3 {
-    return 2;
-  }
-  if status == 4 {
-    return 3;
-  }
-  if status == 5 {
-    return 4;
-  }
-  return 5;
-}
-
-// the B-253 run closing rule (l171-172): the end code endRunOnly writes, or -1 to leave the run
-pub fn close_last_run(status: i64, has_run: i64, run_ended: i64) -> i64
-  ensures (has_run != 0 && run_ended == 0 && status == UNKNOWN) ==> result == 5
-  ensures (has_run != 0 && run_ended == 0 && status == INTERRUPTED) ==> result == 4
-  ensures !(has_run != 0 && run_ended == 0 && (status == UNKNOWN || status == INTERRUPTED)) ==> result == -1
-{
-  if has_run != 0 && run_ended == 0 && (status == UNKNOWN || status == INTERRUPTED) {
-    return run_end_of(status);
-  }
-  return -1;
-}
-
-// the stale filter (l166): 1 per running non-write item, else 0
-pub fn stale(status: [i64], mode: [i64]) -> Vec<i64> ! alloc
-  requires len(status) <= CAP && len(mode) == len(status)
-  ensures len(result) == len(status)
-  ensures forall q in 0..len(status): (result[q] == 0 || result[q] == 1)
-    && ((result[q] == 1) == (status[q] == RUNNING && mode[q] != WRITE))
-{
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(status));
-  let mut i: i64 = 0;
-  while i < len(status)
-    invariant 0 <= i && i <= len(status) && len(out) == i
-    invariant forall q in 0..i: (out[q] == 0 || out[q] == 1) && ((out[q] == 1) == (status[q] == RUNNING && mode[q] != WRITE))
-    decreases len(status) - i
+  let b: ref [u8] = str_bytes(text);
+  let mut n: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text)
+    invariant k <= len(text) && n <= 2 * k
+    decreases len(text) - k
   {
-    let mut f: i64 = 0;
-    if status[i] == RUNNING && mode[i] != WRITE {
-      f = 1;
+    let c: u8 = b[k];
+    let u: usize = byte_units(c);
+    if u > 0 && n >= skip {
+      return k;
     }
-    out = vec_push::<i64>(move out, f);
+    n = n + u;
+    k = k + 1;
+  }
+  return len(text);
+}
+
+// `clean.slice(0, 4096).indexOf('\n')`: the byte after that newline
+fn after_newline(text: str) -> Option<usize>
+  requires len(text) <= MAX_TEXT
+  ensures is_some(result) ==> some_val(result) <= len(text)
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut n: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text) && n < 4096
+    invariant k <= len(text) && n <= 2 * k
+    decreases len(text) - k
+  {
+    let c: u8 = b[k];
+    if c == 10 {
+      return Some(k + 1);
+    }
+    n = n + byte_units(c);
+    k = k + 1;
+  }
+  return None;
+}
+
+// text[from..] as an owned String
+fn rest_of(text: str, from: usize) -> String ! alloc
+  ensures len(result) <= MAX_TEXT
+{
+  return push_span(string_new(), text, from, len(text));
+}
+
+fn cleared(x: Item) -> bool
+  ensures result == (x.status != Status::Running && !x.delivered && (x.corrected || x.corr_delivered))
+{
+  return x.status != Status::Running && !x.delivered && (x.corrected || x.corr_delivered);
+}
+
+// clearUnconfirmedCorrection over every non-running item: the cleared item indices
+pub fn clear_corrections(items: Vec<Item>) -> Vec<usize> ! alloc
+  requires len(items) <= CAP
+  ensures len(result) <= len(items)
+  ensures forall q in 0..len(result): result[q] < len(items)
+  ensures forall q in 0..len(result): forall p in 0..q: result[p] < result[q]
+  ensures forall q in 0..len(result): items[result[q]].status != Status::Running && !items[result[q]].delivered && (items[result[q]].corrected || items[result[q]].corr_delivered)
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i
+    invariant forall q in 0..len(out): out[q] < i
+    invariant forall q in 0..len(out): forall p in 0..q: out[p] < out[q]
+    invariant forall q in 0..len(out): items[out[q]].status != Status::Running && !items[out[q]].delivered && (items[out[q]].corrected || items[out[q]].corr_delivered)
+    decreases len(items) - i
+  {
+    if cleared(vec_get::<Item>(items, i)) {
+      out = vec_push::<usize>(move out, i);
+    }
     i = i + 1;
   }
   return move out;
 }
 
-// holdRestored (l155): its group code
-pub fn hold_restored() -> i64
-  ensures result == G_RESTORED
+// the readCommandResult shape check over host present flags: usable, else undefined
+pub fn result_usable(has_output_file: bool, is_object: bool, id_match: bool, attempt_match: bool, code_ok: bool, reaped_bool: bool) -> bool
+  ensures result == (has_output_file && is_object && id_match && attempt_match && code_ok && reaped_bool)
 {
-  return G_RESTORED;
+  return has_output_file && is_object && id_match && attempt_match && code_ok && reaped_bool;
 }
 
-// the notice filter (l182-183)
-fn noticed(s: i64, mode: i64, delivered: i64, restart_queued: i64, restart_notice: i64, interruption: i64, stale: i64) -> bool
-  ensures result == (mode != WRITE && s != RUNNING && delivered == 0 && restart_queued == 0
-    && (stale != 0 || (restart_notice != 0 && ((s == INTERRUPTED && interruption != 0) || (s != INTERRUPTED && s == UNKNOWN)))))
+fn ended(status: Status, app_exit: bool) -> CommandEnd
+  ensures result.status == status && result.app_exit == app_exit && !is_some(result.reason) && !is_some(result.process)
 {
-  if mode == WRITE || s == RUNNING || delivered != 0 || restart_queued != 0 {
+  return CommandEnd { status: status, app_exit: app_exit, reason: None, process: None };
+}
+
+// markUnknown
+fn unknown_end(reason: UnknownReason, process: ProcessState) -> CommandEnd
+  ensures result.status == Status::Unknown && !result.app_exit
+  ensures is_some(result.reason) && some_val(result.reason) == reason
+  ensures is_some(result.process) && some_val(result.process) == process
+{
+  return CommandEnd { status: Status::Unknown, app_exit: false, reason: Some(reason), process: Some(process) };
+}
+
+fn app_closed(stop: Option<StopReason>, item_stop: ItemStop) -> bool
+  ensures result == (is_some(stop) && (some_val(stop) == StopReason::Disconnect || item_stop == ItemStop::Closing))
+{
+  match stop {
+    None => { return false; }
+    Some(s) => { return s == StopReason::Disconnect || item_stop == ItemStop::Closing; }
+  }
+}
+
+// restoreCommandEnd with markUnknown
+pub fn command_end(f: ref EndFacts) -> CommandEnd
+  ensures !f.has_result ==> result.status == Status::Unknown && is_some(result.reason) && is_some(result.process)
+  ensures !f.has_result && f.pid_present && f.pid_gone
+    ==> some_val(result.reason) == UnknownReason::FileMissingGone && some_val(result.process) == ProcessState::Gone
+  ensures !f.has_result && !(f.pid_present && f.pid_gone)
+    ==> some_val(result.reason) == UnknownReason::FileMissingUnchecked && some_val(result.process) == ProcessState::Unchecked
+  ensures f.has_result && is_some(f.stop) && (some_val(f.stop) == StopReason::Disconnect || f.item_stop == ItemStop::Closing) && f.reaped
+    ==> result.status == Status::Interrupted && result.app_exit && !is_some(result.reason) && !is_some(result.process)
+  ensures f.has_result && is_some(f.stop) && (some_val(f.stop) == StopReason::Disconnect || f.item_stop == ItemStop::Closing) && !f.reaped
+    ==> result.status == Status::Unknown && !result.app_exit && is_some(result.reason) && some_val(result.reason) == UnknownReason::NotReaped
+      && is_some(result.process) && some_val(result.process) == ProcessState::Unchecked
+  ensures f.has_result && is_some(f.stop) && some_val(f.stop) == StopReason::Stop && f.item_stop != ItemStop::Closing
+    ==> !result.app_exit && !is_some(result.reason) && !is_some(result.process)
+      && ((result.status == Status::Timeout && f.item_stop == ItemStop::Timeout)
+        || (result.status == Status::Stopped && f.item_stop != ItemStop::Timeout))
+  ensures f.has_result && !is_some(f.stop)
+    ==> !result.app_exit && !is_some(result.reason) && !is_some(result.process)
+      && ((result.status == Status::Completed && f.code_zero) || (result.status == Status::Failed && !f.code_zero))
+{
+  if !f.has_result {
+    if f.pid_present && f.pid_gone {
+      return unknown_end(UnknownReason::FileMissingGone, ProcessState::Gone);
+    }
+    return unknown_end(UnknownReason::FileMissingUnchecked, ProcessState::Unchecked);
+  }
+  if app_closed(f.stop, f.item_stop) {
+    if f.reaped {
+      return ended(Status::Interrupted, true);
+    }
+    return unknown_end(UnknownReason::NotReaped, ProcessState::Unchecked);
+  }
+  match f.stop {
+    Some(_) => {
+      if f.item_stop == ItemStop::Timeout {
+        return ended(Status::Timeout, false);
+      }
+      return ended(Status::Stopped, false);
+    }
+    None => {
+      if f.code_zero {
+        return ended(Status::Completed, false);
+      }
+      return ended(Status::Failed, false);
+    }
+  }
+}
+
+fn ending_of(has_code: bool, has_signal: bool) -> Ending
+  ensures has_code ==> result == Ending::ExitCode
+  ensures !has_code && has_signal ==> result == Ending::Signal
+  ensures !has_code && !has_signal ==> result == Ending::UnknownSignal
+{
+  if has_code {
+    return Ending::ExitCode;
+  } else if has_signal {
+    return Ending::Signal;
+  }
+  return Ending::UnknownSignal;
+}
+
+// recordCommandEndError as restoreCommandEnd calls it (no failure text, folderHeld false): which sentences are written
+pub fn end_error(failed: bool, has_code: bool, has_signal: bool, reaped: bool) -> EndError
+  ensures is_some(result.ending) == failed
+  ensures failed && has_code ==> some_val(result.ending) == Ending::ExitCode
+  ensures failed && !has_code && has_signal ==> some_val(result.ending) == Ending::Signal
+  ensures failed && !has_code && !has_signal ==> some_val(result.ending) == Ending::UnknownSignal
+  ensures result.not_reaped == !reaped
+{
+  if failed {
+    return EndError { ending: Some(ending_of(has_code, has_signal)), not_reaped: !reaped };
+  }
+  return EndError { ending: None, not_reaped: !reaped };
+}
+
+fn redact_cut(raw: str, keys: Vec<String>, escaped: Vec<String>, limit: usize) -> String ! alloc
+  requires len(raw) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  let clean: String = redact_provider_keys(raw, keys, escaped);
+  let end: usize = error_cut(clean, limit);
+  return push_span(string_new(), clean, 0, end);
+}
+
+// recordOutputFileError / readCommandResult fileError: redacted, then the first 1000 units
+pub fn output_file_error(raw: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(raw) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  return redact_cut(raw, keys, escaped, 1000);
+}
+
+// recordCommandEndError's error / reason / reasonEn (the host joins the parts): redacted, then the first 4000 units
+pub fn end_error_text(joined: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(joined) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  return redact_cut(joined, keys, escaped, 4000);
+}
+
+// recordOutputFileError's meta rule: `raw_units` is raw.length, `clean_same` is clean === raw
+pub fn wire_keep(has_i18n: bool, raw_units: usize, clean_same: bool) -> WireKeep
+  ensures (!has_i18n || raw_units > 1000) ==> result == WireKeep::Drop
+  ensures has_i18n && raw_units <= 1000 && clean_same ==> result == WireKeep::Keep
+  ensures has_i18n && raw_units <= 1000 && !clean_same ==> result == WireKeep::Redact
+{
+  if !has_i18n || raw_units > 1000 {
+    return WireKeep::Drop;
+  }
+  if clean_same {
+    return WireKeep::Keep;
+  }
+  return WireKeep::Redact;
+}
+
+// the `tailCut` fallback of readCommandResult: `units` is tail.length
+pub fn tail_cut(tail_cut: Option<bool>, units: usize) -> bool
+  ensures is_some(tail_cut) ==> result == some_val(tail_cut)
+  ensures !is_some(tail_cut) ==> result == (units >= TAIL_UNITS)
+{
+  match tail_cut {
+    None => { return units >= TAIL_UNITS; }
+    Some(b) => { return b; }
+  }
+}
+
+// redactedCommandTail
+pub fn command_tail(tail: str, cut: bool, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(tail) <= MAX_TEXT
+  ensures len(result) <= MAX_TEXT
+{
+  let clean: String = redact_provider_keys(tail, keys, escaped);
+  let mut from: usize = 0;
+  if cut {
+    match after_newline(clean) {
+      Some(k) => { from = k; }
+      None => { from = skip_units(clean, 256); }
+    }
+  }
+  let kept: String = rest_of(clean, from);
+  let units: usize = units_of(kept);
+  if units <= TAIL_UNITS {
+    return move kept;
+  }
+  return rest_of(kept, skip_units(kept, units - TAIL_UNITS));
+}
+
+// markWorkerUnknown
+pub fn worker_unknown(pid_present: bool, pid_gone: bool) -> CommandEnd
+  ensures result.status == Status::Unknown && !result.app_exit && is_some(result.reason) && is_some(result.process)
+  ensures !pid_present ==> some_val(result.reason) == UnknownReason::Worker && some_val(result.process) == ProcessState::Unchecked
+  ensures pid_present && pid_gone ==> some_val(result.reason) == UnknownReason::WorkerGone && some_val(result.process) == ProcessState::Gone
+  ensures pid_present && !pid_gone
+    ==> some_val(result.reason) == UnknownReason::WorkerUnchecked && some_val(result.process) == ProcessState::Unchecked
+{
+  if !pid_present {
+    return unknown_end(UnknownReason::Worker, ProcessState::Unchecked);
+  }
+  if pid_gone {
+    return unknown_end(UnknownReason::WorkerGone, ProcessState::Gone);
+  }
+  return unknown_end(UnknownReason::WorkerUnchecked, ProcessState::Unchecked);
+}
+
+// runEndOf; `running` (and the attempt-only `preparing`) is Unknown
+pub fn run_end_of(status: Status) -> RunEnd
+  ensures status == Status::Completed ==> result == RunEnd::Ok
+  ensures status == Status::Failed ==> result == RunEnd::Failed
+  ensures status == Status::Timeout ==> result == RunEnd::Timeout
+  ensures status == Status::Stopped ==> result == RunEnd::Stopped
+  ensures status == Status::Interrupted ==> result == RunEnd::Interrupted
+  ensures (status == Status::Running || status == Status::Unknown) ==> result == RunEnd::Unknown
+{
+  match status {
+    Status::Completed => { return RunEnd::Ok; }
+    Status::Failed => { return RunEnd::Failed; }
+    Status::Timeout => { return RunEnd::Timeout; }
+    Status::Stopped => { return RunEnd::Stopped; }
+    Status::Interrupted => { return RunEnd::Interrupted; }
+    Status::Running => { return RunEnd::Unknown; }
+    Status::Unknown => { return RunEnd::Unknown; }
+    Status::Preparing => { return RunEnd::Unknown; }
+  }
+}
+
+// the B-253 run closing rule: the end endRunOnly writes, or None to leave the run
+pub fn close_last_run(status: Status, has_run: bool, run_ended: bool) -> Option<RunEnd>
+  ensures (has_run && !run_ended && status == Status::Unknown) ==> is_some(result) && some_val(result) == RunEnd::Unknown
+  ensures (has_run && !run_ended && status == Status::Interrupted) ==> is_some(result) && some_val(result) == RunEnd::Interrupted
+  ensures !(has_run && !run_ended && (status == Status::Unknown || status == Status::Interrupted)) ==> !is_some(result)
+{
+  if has_run && !run_ended && (status == Status::Unknown || status == Status::Interrupted) {
+    return Some(run_end_of(status));
+  }
+  return None;
+}
+
+// the stale filter: the running non-write item indices
+pub fn stale(items: Vec<Item>) -> Vec<usize> ! alloc
+  requires len(items) <= CAP
+  ensures len(result) <= len(items)
+  ensures forall q in 0..len(result): result[q] < len(items)
+  ensures forall q in 0..len(result): forall p in 0..q: result[p] < result[q]
+  ensures forall q in 0..len(result): items[result[q]].status == Status::Running && items[result[q]].mode != Mode::Write
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i
+    invariant forall q in 0..len(out): out[q] < i
+    invariant forall q in 0..len(out): forall p in 0..q: out[p] < out[q]
+    invariant forall q in 0..len(out): items[out[q]].status == Status::Running && items[out[q]].mode != Mode::Write
+    decreases len(items) - i
+  {
+    let it: ref Item = vec_get::<Item>(items, i);
+    if it.status == Status::Running && it.mode != Mode::Write {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn noticed(x: Item, stale: bool) -> bool
+  ensures result == (x.mode != Mode::Write && x.status != Status::Running && !x.delivered && !x.restart_queued
+    && (stale || (x.restart_notice && ((x.status == Status::Interrupted && x.interruption)
+      || (x.status != Status::Interrupted && x.status == Status::Unknown)))))
+{
+  if x.mode == Mode::Write || x.status == Status::Running || x.delivered || x.restart_queued {
     return false;
   }
-  if stale != 0 {
+  if stale {
     return true;
   }
-  if restart_notice == 0 {
+  if !x.restart_notice {
     return false;
   }
-  if s == INTERRUPTED {
-    return interruption != 0;
+  if x.status == Status::Interrupted {
+    return x.interruption;
   }
-  return s == UNKNOWN;
+  return x.status == Status::Unknown;
 }
 
-// the three groups (l186-188) of one noticed item, or -1
-fn group_of(noticed: bool, s: i64) -> i64
-  ensures !noticed ==> result == -1
-  ensures noticed && s == INTERRUPTED ==> result == G_INTERRUPTED
-  ensures noticed && s == UNKNOWN ==> result == G_UNKNOWN
-  ensures noticed && s != INTERRUPTED && s != UNKNOWN ==> result == G_RESTORED
+// the three groups of one noticed item (holdRestored is the Restored one)
+fn group_of(noticed: bool, s: Status) -> Notice
+  ensures !noticed ==> result == Notice::Quiet
+  ensures noticed && s == Status::Interrupted ==> result == Notice::Interrupted
+  ensures noticed && s == Status::Unknown ==> result == Notice::Unknown
+  ensures noticed && s != Status::Interrupted && s != Status::Unknown ==> result == Notice::Restored
 {
   if !noticed {
-    return -1;
+    return Notice::Quiet;
   }
-  if s == INTERRUPTED {
-    return G_INTERRUPTED;
+  if s == Status::Interrupted {
+    return Notice::Interrupted;
   }
-  if s == UNKNOWN {
-    return G_UNKNOWN;
+  if s == Status::Unknown {
+    return Notice::Unknown;
   }
-  return hold_restored();
+  return Notice::Restored;
 }
 
-// the notice filter and its three groups (l182-188): a group code per item, -1 for none
-pub fn notice_groups(status: [i64], mode: [i64], delivered: [i64], restart_queued: [i64], restart_notice: [i64],
-                     interruption: [i64], stale: [i64]) -> Vec<i64> ! alloc
-  requires len(status) <= CAP && len(mode) == len(status) && len(delivered) == len(status)
-  requires len(restart_queued) == len(status) && len(restart_notice) == len(status) && len(interruption) == len(status)
-  requires len(stale) == len(status)
-  ensures len(result) == len(status)
-  ensures forall q in 0..len(status): !(mode[q] != WRITE && status[q] != RUNNING && delivered[q] == 0 && restart_queued[q] == 0 && (stale[q] != 0
-    || (restart_notice[q] != 0 && ((status[q] == INTERRUPTED && interruption[q] != 0) || (status[q] != INTERRUPTED && status[q] == UNKNOWN)))))
-    ==> result[q] == -1
-  ensures forall q in 0..len(status): (mode[q] != WRITE && status[q] != RUNNING && delivered[q] == 0 && restart_queued[q] == 0 && (stale[q] != 0
-    || (restart_notice[q] != 0 && ((status[q] == INTERRUPTED && interruption[q] != 0) || (status[q] != INTERRUPTED && status[q] == UNKNOWN)))))
-    ==> ((status[q] == INTERRUPTED && result[q] == G_INTERRUPTED) || (status[q] == UNKNOWN && result[q] == G_UNKNOWN)
-      || (status[q] != INTERRUPTED && status[q] != UNKNOWN && result[q] == G_RESTORED))
+// the notice filter and its three groups; `stale` is the ascending result of `stale`
+pub fn notice_groups(items: Vec<Item>, stale: Vec<usize>) -> Vec<Notice> ! alloc
+  requires len(items) <= CAP
+  ensures len(result) == len(items)
+  ensures forall q in 0..len(result): (items[q].mode == Mode::Write || items[q].status == Status::Running || items[q].delivered
+    || items[q].restart_queued) ==> result[q] == Notice::Quiet
+  ensures forall q in 0..len(result): result[q] == Notice::Quiet
+    || (items[q].status == Status::Interrupted && result[q] == Notice::Interrupted)
+    || (items[q].status == Status::Unknown && result[q] == Notice::Unknown)
+    || (items[q].status != Status::Interrupted && items[q].status != Status::Unknown && result[q] == Notice::Restored)
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(status));
-  let mut i: i64 = 0;
-  while i < len(status)
-    invariant 0 <= i && i <= len(status) && len(out) == i
-    invariant forall q in 0..i: !(mode[q] != WRITE && status[q] != RUNNING && delivered[q] == 0 && restart_queued[q] == 0 && (stale[q] != 0
-      || (restart_notice[q] != 0 && ((status[q] == INTERRUPTED && interruption[q] != 0) || (status[q] != INTERRUPTED && status[q] == UNKNOWN)))))
-      ==> out[q] == -1
-    invariant forall q in 0..i: (mode[q] != WRITE && status[q] != RUNNING && delivered[q] == 0 && restart_queued[q] == 0 && (stale[q] != 0
-      || (restart_notice[q] != 0 && ((status[q] == INTERRUPTED && interruption[q] != 0) || (status[q] != INTERRUPTED && status[q] == UNKNOWN)))))
-      ==> ((status[q] == INTERRUPTED && out[q] == G_INTERRUPTED) || (status[q] == UNKNOWN && out[q] == G_UNKNOWN)
-        || (status[q] != INTERRUPTED && status[q] != UNKNOWN && out[q] == G_RESTORED))
-    decreases len(status) - i
+  let mut out: Vec<Notice> = vec_new::<Notice>();
+  vec_reserve::<Notice>(inout out, len(items));
+  let mut next: usize = 0;
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) == i && next <= i && next <= len(stale)
+    invariant forall q in 0..i64(i): (items[q].mode == Mode::Write || items[q].status == Status::Running || items[q].delivered
+      || items[q].restart_queued) ==> out[q] == Notice::Quiet
+    invariant forall q in 0..i64(i): out[q] == Notice::Quiet
+      || (items[q].status == Status::Interrupted && out[q] == Notice::Interrupted)
+      || (items[q].status == Status::Unknown && out[q] == Notice::Unknown)
+      || (items[q].status != Status::Interrupted && items[q].status != Status::Unknown && out[q] == Notice::Restored)
+    decreases len(items) - i
   {
-    let s: i64 = status[i];
-    out = vec_push::<i64>(move out, group_of(noticed(s, mode[i], delivered[i], restart_queued[i], restart_notice[i],
-      interruption[i], stale[i]), s));
-    i = i + 1;
-  }
-  return move out;
-}
-
-// the correction group (l194-195) of one item
-fn corrects(status: i64, mode: i64, delivered: i64, corrected: i64, corr_delivered: i64, group: i64) -> bool
-  ensures result == (mode != WRITE && status != RUNNING && delivered != 0 && corrected != 0 && corr_delivered == 0 && group < 0)
-{
-  return mode != WRITE && status != RUNNING && delivered != 0 && corrected != 0 && corr_delivered == 0 && group < 0;
-}
-
-// the correction group (l194-195): 1 per item in it, else 0 (`group` is notice_groups' result: not in notices)
-pub fn correction_ids(status: [i64], mode: [i64], delivered: [i64], corrected: [i64], corr_delivered: [i64], group: [i64]) -> Vec<i64> ! alloc
-  requires len(status) <= CAP && len(mode) == len(status) && len(delivered) == len(status) && len(corrected) == len(status)
-  requires len(corr_delivered) == len(status) && len(group) == len(status)
-  ensures len(result) == len(status)
-  ensures forall q in 0..len(status): (result[q] == 0 || result[q] == 1)
-    && ((result[q] == 1) == (mode[q] != WRITE && status[q] != RUNNING && delivered[q] != 0 && corrected[q] != 0
-      && corr_delivered[q] == 0 && group[q] < 0))
-{
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(status));
-  let mut i: i64 = 0;
-  while i < len(status)
-    invariant 0 <= i && i <= len(status) && len(out) == i
-    invariant forall q in 0..i: (out[q] == 0 || out[q] == 1)
-      && ((out[q] == 1) == corrects(status[q], mode[q], delivered[q], corrected[q], corr_delivered[q], group[q]))
-    decreases len(status) - i
-  {
-    let mut f: i64 = 0;
-    if mode[i] != WRITE && status[i] != RUNNING && delivered[i] != 0 && corrected[i] != 0 && corr_delivered[i] == 0 && group[i] < 0 {
-      f = 1;
+    let mut is_stale: bool = false;
+    if next < len(stale) && vec_get::<usize>(stale, next) == i {
+      is_stale = true;
+      next = next + 1;
     }
-    out = vec_push::<i64>(move out, f);
+    let it: ref Item = vec_get::<Item>(items, i);
+    out = vec_push::<Notice>(move out, group_of(noticed(it, is_stale), it.status));
     i = i + 1;
   }
   return move out;
 }
 
-// the main-apply clear rule (l204): 1 per scheduled main apply not by user / auto, else 0
-pub fn clear_main_apply(state: [i64], by: [i64]) -> Vec<i64> ! alloc
-  requires len(state) <= CAP && len(by) == len(state)
-  ensures len(result) == len(state)
-  ensures forall q in 0..len(state): (result[q] == 0 || result[q] == 1)
-    && ((result[q] == 1) == (state[q] == SCHEDULED && by[q] != BY_USER && by[q] != BY_AUTO))
+// the correction group of one item
+fn corrects(x: Item, notice: Notice) -> bool
+  ensures result == (x.mode != Mode::Write && x.status != Status::Running && x.delivered && x.corrected && !x.corr_delivered
+    && notice == Notice::Quiet)
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(state));
-  let mut i: i64 = 0;
-  while i < len(state)
-    invariant 0 <= i && i <= len(state) && len(out) == i
-    invariant forall q in 0..i: (out[q] == 0 || out[q] == 1)
-      && ((out[q] == 1) == (state[q] == SCHEDULED && by[q] != BY_USER && by[q] != BY_AUTO))
-    decreases len(state) - i
+  return x.mode != Mode::Write && x.status != Status::Running && x.delivered && x.corrected && !x.corr_delivered && notice == Notice::Quiet;
+}
+
+// the correction group: the item indices in it (`notices` is notice_groups' result)
+pub fn correction_ids(items: Vec<Item>, notices: Vec<Notice>) -> Vec<usize> ! alloc
+  requires len(items) <= CAP && len(notices) == len(items)
+  ensures len(result) <= len(items)
+  ensures forall q in 0..len(result): result[q] < len(items)
+  ensures forall q in 0..len(result): forall p in 0..q: result[p] < result[q]
+  ensures forall q in 0..len(result): items[result[q]].mode != Mode::Write && items[result[q]].status != Status::Running
+    && items[result[q]].delivered && items[result[q]].corrected && !items[result[q]].corr_delivered
+    && notices[result[q]] == Notice::Quiet
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i
+    invariant forall q in 0..len(out): out[q] < i
+    invariant forall q in 0..len(out): forall p in 0..q: out[p] < out[q]
+    invariant forall q in 0..len(out): items[out[q]].mode != Mode::Write && items[out[q]].status != Status::Running
+    && items[out[q]].delivered && items[out[q]].corrected && !items[out[q]].corr_delivered
+      && notices[out[q]] == Notice::Quiet
+    decreases len(items) - i
   {
-    let mut f: i64 = 0;
-    if state[i] == SCHEDULED && by[i] != BY_USER && by[i] != BY_AUTO {
-      f = 1;
+    if corrects(vec_get::<Item>(items, i), vec_get::<Notice>(notices, i)) {
+      out = vec_push::<usize>(move out, i);
     }
-    out = vec_push::<i64>(move out, f);
     i = i + 1;
   }
   return move out;
 }
 
-// the write op interrupt rule (l209-210): per op -1 keep, 0 was preparing, 1 was writing
-pub fn interrupt_ops(stage: [i64]) -> Vec<i64> ! alloc
-  requires len(stage) <= CAP
-  ensures len(result) == len(stage)
-  ensures forall q in 0..len(stage): (stage[q] == OP_PREPARING ==> result[q] == 0)
-    && (stage[q] == OP_WRITING ==> result[q] == 1) && ((stage[q] != OP_PREPARING && stage[q] != OP_WRITING) ==> result[q] == -1)
+fn drops_apply(a: ApplyFacts) -> bool
+  ensures result == (a.state == MainApply::Scheduled && a.by != ApplyBy::User && a.by != ApplyBy::Auto)
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(stage));
-  let mut i: i64 = 0;
-  while i < len(stage)
-    invariant 0 <= i && i <= len(stage) && len(out) == i
-    invariant forall q in 0..i: (stage[q] == OP_PREPARING ==> out[q] == 0)
-      && (stage[q] == OP_WRITING ==> out[q] == 1) && ((stage[q] != OP_PREPARING && stage[q] != OP_WRITING) ==> out[q] == -1)
-    decreases len(stage) - i
+  return a.state == MainApply::Scheduled && a.by != ApplyBy::User && a.by != ApplyBy::Auto;
+}
+
+// the main-apply clear rule: the indices of the scheduled main applies not by user / auto
+pub fn clear_main_apply(applies: Vec<ApplyFacts>) -> Vec<usize> ! alloc
+  requires len(applies) <= CAP
+  ensures len(result) <= len(applies)
+  ensures forall q in 0..len(result): result[q] < len(applies)
+  ensures forall q in 0..len(result): forall p in 0..q: result[p] < result[q]
+  ensures forall q in 0..len(result): applies[result[q]].state == MainApply::Scheduled && applies[result[q]].by != ApplyBy::User
+    && applies[result[q]].by != ApplyBy::Auto
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(applies)
+    invariant i <= len(applies) && len(out) <= i
+    invariant forall q in 0..len(out): out[q] < i
+    invariant forall q in 0..len(out): forall p in 0..q: out[p] < out[q]
+    invariant forall q in 0..len(out): applies[out[q]].state == MainApply::Scheduled && applies[out[q]].by != ApplyBy::User
+      && applies[out[q]].by != ApplyBy::Auto
+    decreases len(applies) - i
   {
-    let s: i64 = stage[i];
-    let mut f: i64 = -1;
-    if s == OP_PREPARING {
-      f = 0;
-    } else if s == OP_WRITING {
-      f = 1;
+    if drops_apply(vec_get::<ApplyFacts>(applies, i)) {
+      out = vec_push::<usize>(move out, i);
     }
-    out = vec_push::<i64>(move out, f);
     i = i + 1;
   }
   return move out;
 }
 
-// attemptLive (delegation-write.ts:906): status in {preparing, running}
-pub fn attempt_live(status: i64) -> bool
-  ensures result == (status == PREPARING || status == RUNNING)
+fn op_change(s: OpStage) -> OpChange
+  ensures s == OpStage::Preparing ==> result == OpChange::WasPreparing
+  ensures s == OpStage::Writing ==> result == OpChange::WasWriting
+  ensures s == OpStage::Other ==> result == OpChange::Keep
 {
-  return status == PREPARING || status == RUNNING;
+  match s {
+    OpStage::Preparing => { return OpChange::WasPreparing; }
+    OpStage::Writing => { return OpChange::WasWriting; }
+    OpStage::Other => { return OpChange::Keep; }
+  }
 }
 
-// the live attempts of a write item (l213): 1 per live attempt of a running item, else 0
-pub fn live_attempts(item_status: i64, att_status: [i64]) -> Vec<i64> ! alloc
-  requires len(att_status) <= CAP
-  ensures len(result) == len(att_status)
-  ensures forall q in 0..len(att_status): (result[q] == 0 || result[q] == 1)
-    && ((result[q] == 1) == (item_status == RUNNING && attempt_live(att_status[q])))
+// the write op interrupt rule: per op
+pub fn interrupt_ops(stages: Vec<OpStage>) -> Vec<OpChange> ! alloc
+  requires len(stages) <= CAP
+  ensures len(result) == len(stages)
+  ensures forall q in 0..len(result): (stages[q] == OpStage::Preparing ==> result[q] == OpChange::WasPreparing)
+    && (stages[q] == OpStage::Writing ==> result[q] == OpChange::WasWriting)
+    && (stages[q] == OpStage::Other ==> result[q] == OpChange::Keep)
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(att_status));
-  let mut i: i64 = 0;
-  while i < len(att_status)
-    invariant 0 <= i && i <= len(att_status) && len(out) == i
-    invariant forall q in 0..i: (out[q] == 0 || out[q] == 1) && ((out[q] == 1) == (item_status == RUNNING && attempt_live(att_status[q])))
-    decreases len(att_status) - i
+  let mut out: Vec<OpChange> = vec_new::<OpChange>();
+  vec_reserve::<OpChange>(inout out, len(stages));
+  let mut i: usize = 0;
+  while i < len(stages)
+    invariant i <= len(stages) && len(out) == i
+    invariant forall q in 0..i64(i): (stages[q] == OpStage::Preparing ==> out[q] == OpChange::WasPreparing)
+      && (stages[q] == OpStage::Writing ==> out[q] == OpChange::WasWriting)
+      && (stages[q] == OpStage::Other ==> out[q] == OpChange::Keep)
+    decreases len(stages) - i
   {
-    let mut f: i64 = 0;
-    if item_status == RUNNING && attempt_live(att_status[i]) {
-      f = 1;
-    }
-    out = vec_push::<i64>(move out, f);
+    out = vec_push::<OpChange>(move out, op_change(vec_get::<OpStage>(stages, i)));
     i = i + 1;
   }
   return move out;
 }
 
-// lastAttemptRun (runs.ts:122): the last run index with the attempt id (a reverse walk), -1 for none. An absent run
-// attemptId is "" from the host (README KD-2). The element half of the contract is LMAPDK-C1 (Vec<String> elements
-// are not readable in contracts): the range only.
-pub fn last_attempt_run(attempt_ids: Vec<String>, id: str) -> i64
-  requires len(attempt_ids) <= CAP
-  ensures -1 <= result && result < len(attempt_ids)
+// attemptLive: status in {preparing, running}
+pub fn attempt_live(status: Status) -> bool
+  ensures result == (status == Status::Preparing || status == Status::Running)
 {
-  let mut k: i64 = len(attempt_ids);
+  return status == Status::Preparing || status == Status::Running;
+}
+
+// the live attempts of a write item: their indices, none unless the item is running
+pub fn live_attempts(item: Status, attempts: Vec<Status>) -> Vec<usize> ! alloc
+  requires len(attempts) <= CAP
+  ensures len(result) <= len(attempts)
+  ensures forall q in 0..len(result): result[q] < len(attempts)
+  ensures forall q in 0..len(result): forall p in 0..q: result[p] < result[q]
+  ensures forall q in 0..len(result): item == Status::Running
+    && (attempts[result[q]] == Status::Preparing || attempts[result[q]] == Status::Running)
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(attempts)
+    invariant i <= len(attempts) && len(out) <= i
+    invariant forall q in 0..len(out): out[q] < i
+    invariant forall q in 0..len(out): forall p in 0..q: out[p] < out[q]
+    invariant forall q in 0..len(out): item == Status::Running
+      && (attempts[out[q]] == Status::Preparing || attempts[out[q]] == Status::Running)
+    decreases len(attempts) - i
+  {
+    if item == Status::Running && attempt_live(vec_get::<Status>(attempts, i)) {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// lastAttemptRun: the last run index with the attempt id (a reverse walk). An absent run attemptId is "" from the host
+// (README KD-2). The element half of the contract is LMAPDK-C1 (Vec<String> elements are not readable in contracts).
+pub fn last_attempt_run(attempt_ids: Vec<String>, id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(attempt_ids)
+{
+  let mut k: usize = len(attempt_ids);
   while k > 0
-    invariant 0 <= k && k <= len(attempt_ids)
+    invariant k <= len(attempt_ids)
     decreases k
   {
     k = k - 1;
     if string_eq(vec_get::<String>(attempt_ids, k), id) {
-      return k;
+      return Some(k);
     }
   }
-  return -1;
+  return None;
 }

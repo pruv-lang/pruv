@@ -1,8 +1,8 @@
-// LMAP-EU hand Rust (written first): Lair 5ee126a9 src/backend/restore.ts (the decision halves of safeEntry,
+// LMAP-EU / LMAP-ZI hand Rust (written first): Lair dc75b4738 src/backend/restore.ts (the decision halves of safeEntry,
 // inspectRecordsBackup's manifest shape and file list, findJobUpgradeBackup, applied / applyRestorePlan, leftoverContents,
 // listRestoreLeftovers' order, removeRestoreLeftover, readLastRestore) and src/backend/backup.ts (tagOutcome,
-// backupOutcomeOf, UPDATE_JOB_ID, upgradeBackupFolder, upgradeBackupName). The host passes per-field values and flags
-// (README.md "Entries"). `iso_parse` / `digits` / `days_from_civil` are copied unchanged from
+// backupOutcomeOf, UPDATE_JOB_ID, upgradeBackupFolder, upgradeBackupName). Enums for kinds and verdicts, records for the manifest facts, table rows
+// and backup folders, Option for "none" (README.md "Entries"). `iso_parse` / `digits` / `days_from_civil` are copied unchanged from
 // bench/l3/recordpick/hand/recordpick.rs (the hand side of `ms_from_iso`).
 #![allow(dead_code)]
 
@@ -81,9 +81,112 @@ fn iso_parse(text: &str) -> Option<i64> {
     Some(day + h * 3_600_000 + mi * 60_000 + s * 1000 + f - off)
 }
 
-// STORE_VERSION (store.ts:6066)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ManifestProblem { NotManifest, NotOurManifest, BackupUnverified, AttachmentsShape, NewerBackup, ArchiveShape, ArchiveNewer, TypeError }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowsKind { Undefined, NotInt, Int }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShaKind { Undefined, Str, Other }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PlanRead { Missing, Unreadable, Parsed }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FailAt { BeforeSwap, AfterSwap }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ResultKey { PlanUnreadable, InterruptedStuck, InterruptedRolledBack, Restored, FailedRolledBack, FailedStuck }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Outcome { Restored, RolledBack, Stuck }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LeftoverKind { Old, Staging }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LstatState { Ok, Missing, Other }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RemoveStop { Pick, Planned, Gone, Rethrow, NotLeftover }
+
+// what inspectRecordsBackup reads of a manifest. Texts are "" when the field is not a string; `uv_ceil` is
+// ceil(database.userVersion) clamped to i64.
+pub struct ManifestFacts {
+    pub raw_units: usize,
+    pub parsed: bool,
+    pub is_null: bool,
+    pub format: String,
+    pub version_one: bool,
+    pub db_truthy: bool,
+    pub db_file: String,
+    pub uv_is_num: bool,
+    pub tables_truthy: bool,
+    pub files_array: bool,
+    pub created_is_str: bool,
+    pub integrity: String,
+    pub matches_true: bool,
+    pub missing_array: bool,
+    pub uv_ceil: i64,
+    pub ar_present: bool,
+    pub ar_object: bool,
+    pub ar_file: String,
+    pub ar_uv_safe: bool,
+    pub ar_uv: i64,
+    pub ar_integrity_is_str: bool,
+    pub ar_integrity: String,
+    pub ar_size_safe: bool,
+    pub ar_sha: String,
+    pub ar_files_safe: bool,
+}
+
+// one table of a digest: `rows` is read when rows_kind is Int, `sha` when sha_kind is Str
+pub struct TableRow {
+    pub name: String,
+    pub rows: i64,
+    pub rows_kind: RowsKind,
+    pub sha_kind: ShaKind,
+    pub sha: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Upgrade {
+    pub from: i64,
+    pub to: i64,
+}
+
+// one readdir entry of the upgrade backup folder with its manifest fields ("" when not a string); has_manifest is false
+// when readManifestObject gave null or threw
+pub struct BackupDir {
+    pub name: String,
+    pub is_dir: bool,
+    pub has_manifest: bool,
+    pub kind: String,
+    pub created: String,
+    pub created_str: bool,
+    pub update: String,
+    pub update_str: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ApplyResult {
+    pub key: ResultKey,
+    pub outcome: Outcome,
+    pub ok: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Leftover {
+    pub stamp: i64,
+    pub kind: LeftoverKind,
+}
+
+// leftoverContents' `has` per part
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Parts {
+    pub database: bool,
+    pub attachments: bool,
+    pub outcomes: bool,
+    pub project_sources: bool,
+    pub boards: bool,
+    pub archive: bool,
+}
+
+// STORE_VERSION (store.ts:6107)
 pub fn store_version() -> i64 {
-    66
+    67
 }
 
 // ARCHIVE_VERSION (migrate/archive-db.ts:10)
@@ -91,23 +194,16 @@ pub fn archive_version() -> i64 {
     1
 }
 
-// MANIFEST_LIMIT (restore.ts:20), in UTF-16 units of the manifest text
-pub fn manifest_limit() -> i64 {
+// MANIFEST_LIMIT (restore.ts:21), in UTF-16 units of the manifest text
+pub fn manifest_limit() -> usize {
     50 * 1024 * 1024
 }
 
-// the UTF-16 length of a UTF-8 text: one unit per non-continuation byte, two for a 4-byte lead
-fn utf16_len(b: &[u8]) -> usize {
+// the UTF-16 length of a text
+fn utf16_len(s: &str) -> usize {
     let mut n = 0;
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] & 0xC0 != 0x80 {
-            n += 1;
-        }
-        if b[i] >= 0xF0 {
-            n += 1;
-        }
-        i += 1;
+    for c in s.chars() {
+        n += c.len_utf16();
     }
     n
 }
@@ -135,7 +231,7 @@ fn hex64(b: &[u8], at: usize, n: usize) -> bool {
 pub fn safe_entry(path: &str, archive: bool) -> bool {
     let b = path.as_bytes();
     let n = b.len();
-    if n == 0 || utf16_len(b) > 4096 || b[0] == b'/' {
+    if n == 0 || utf16_len(path) > 4096 || b[0] == b'/' {
         return false;
     }
     let mut i = 0;
@@ -188,95 +284,88 @@ pub fn safe_entry(path: &str, archive: bool) -> bool {
     true
 }
 
-// one manifest file item (restore.ts:127): the host passes "" for a non-string path or sha256
+// one manifest file item (restore.ts:127-130): the host passes "" for a non-string path or sha256
 pub fn file_item_ok(path: &str, size_safe: bool, sha: &str, archive: bool) -> bool {
     safe_entry(path, archive) && !(archive && path == "archive/archive.sqlite") && size_safe
         && hex64(sha.as_bytes(), 0, sha.len())
 }
 
-// `bytes += file.size` over the checked files; -1 past 2^62 (README KD-3)
-pub fn bytes_sum(sizes: &[i64]) -> i64 {
+// `bytes += file.size` over the checked files; None past 2^62 (README KD-3)
+pub fn bytes_sum(sizes: &[i64]) -> Option<i64> {
     let mut s: i64 = 0;
     let mut k = 0;
     while k < sizes.len() {
         s += sizes[k];
         if s > 4_611_686_018_427_387_904 {
-            return -1;
+            return None;
         }
         k += 1;
     }
-    s
+    Some(s)
 }
 
-// inspectRecordsBackup's manifest checks in the TS order. Codes: 0 ok, 1 notManifest, 2 notOurManifest,
-// 3 backupUnverified, 4 attachmentsShape, 5 newerBackup, 6 archiveShape, 7 archiveNewer, 8 TypeError (a `null` manifest).
-// Texts are "" when the field is not a string; `uv_ceil` is ceil(database.userVersion) clamped to i64.
-pub fn manifest_code(raw_units: i64, parsed: bool, is_null: bool, format: &str, version_one: bool, db_truthy: bool,
-                     db_file: &str, uv_is_num: bool, tables_truthy: bool, files_array: bool, created_is_str: bool,
-                     integrity: &str, matches_true: bool, missing_array: bool, uv_ceil: i64, ar_present: bool,
-                     ar_object: bool, ar_file: &str, ar_uv_safe: bool, ar_uv: i64, ar_integrity_is_str: bool,
-                     ar_integrity: &str, ar_size_safe: bool, ar_sha: &str, ar_files_safe: bool) -> i64 {
-    if raw_units > manifest_limit() || !parsed {
-        return 1;
+// inspectRecordsBackup's manifest checks in the TS order; None = the manifest passes. TypeError is a `null` manifest.
+pub fn manifest_problem(m: &ManifestFacts) -> Option<ManifestProblem> {
+    if m.raw_units > manifest_limit() || !m.parsed {
+        return Some(ManifestProblem::NotManifest);
     }
-    if is_null {
-        return 8;
+    if m.is_null {
+        return Some(ManifestProblem::TypeError);
     }
-    if format != "lair-next-records-backup" || !version_one || !db_truthy || db_file != "lair.sqlite" || !uv_is_num
-        || !tables_truthy || !files_array || !created_is_str {
-        return 2;
+    if m.format != "lair-next-records-backup" || !m.version_one || !m.db_truthy || m.db_file != "lair.sqlite" || !m.uv_is_num
+        || !m.tables_truthy || !m.files_array || !m.created_is_str {
+        return Some(ManifestProblem::NotOurManifest);
     }
-    if integrity != "ok" || !matches_true {
-        return 3;
+    if m.integrity != "ok" || !m.matches_true {
+        return Some(ManifestProblem::BackupUnverified);
     }
-    if !missing_array {
-        return 4;
+    if !m.missing_array {
+        return Some(ManifestProblem::AttachmentsShape);
     }
-    if uv_ceil > store_version() {
-        return 5;
+    if m.uv_ceil > store_version() {
+        return Some(ManifestProblem::NewerBackup);
     }
-    if ar_present {
-        if !ar_object || ar_file != "archive/archive.sqlite" || !ar_uv_safe || ar_uv < 0 || !ar_integrity_is_str
-            || !ar_size_safe || !hex64(ar_sha.as_bytes(), 0, ar_sha.len()) || !ar_files_safe {
-            return 6;
+    if m.ar_present {
+        if !m.ar_object || m.ar_file != "archive/archive.sqlite" || !m.ar_uv_safe || m.ar_uv < 0 || !m.ar_integrity_is_str
+            || !m.ar_size_safe || !hex64(m.ar_sha.as_bytes(), 0, m.ar_sha.len()) || !m.ar_files_safe {
+            return Some(ManifestProblem::ArchiveShape);
         }
-        if ar_integrity != "ok" {
-            return 3;
+        if m.ar_integrity != "ok" {
+            return Some(ManifestProblem::BackupUnverified);
         }
-        if ar_uv > archive_version() {
-            return 7;
+        if m.ar_uv > archive_version() {
+            return Some(ManifestProblem::ArchiveNewer);
         }
     }
-    0
+    None
 }
 
-// the table digest compare (restore.ts:146 and :420): every name of either side has the same rows and sha256.
-// a side: rows (i64::MIN undefined, i64::MIN + 1 a non-integer), sha kind (0 undefined, 1 string, 2 other) + text.
-// b (the digest) has integer rows and string sha256 for every name it lists.
-pub fn tables_match(a_names: &[String], a_rows: &[i64], a_sha_kind: &[i64], a_sha: &[String], b_names: &[String],
-                    b_rows: &[i64], b_sha: &[String]) -> bool {
+// the table digest compare (restore.ts:154-156 and :435): every name of either side has the same rows and sha256.
+// b (the digest) has integer rows and a string sha256 for every name it lists.
+pub fn tables_match(a: &[TableRow], b: &[TableRow]) -> bool {
     let mut i = 0;
-    while i < a_names.len() {
+    while i < a.len() {
+        let x = &a[i];
         let mut j = 0;
-        while j < b_names.len() && b_names[j] != a_names[i] {
+        while j < b.len() && b[j].name != x.name {
             j += 1;
         }
-        if j == b_names.len() {
-            if a_rows[i] != i64::MIN || a_sha_kind[i] != 0 {
+        if j == b.len() {
+            if x.rows_kind != RowsKind::Undefined || x.sha_kind != ShaKind::Undefined {
                 return false;
             }
-        } else if a_rows[i] != b_rows[j] || a_sha_kind[i] != 1 || a_sha[i] != b_sha[j] {
+        } else if x.rows_kind != RowsKind::Int || x.rows != b[j].rows || x.sha_kind != ShaKind::Str || x.sha != b[j].sha {
             return false;
         }
         i += 1;
     }
     let mut j = 0;
-    while j < b_names.len() {
+    while j < b.len() {
         let mut i = 0;
-        while i < a_names.len() && a_names[i] != b_names[j] {
+        while i < a.len() && a[i].name != b[j].name {
             i += 1;
         }
-        if i == a_names.len() {
+        if i == a.len() {
             return false;
         }
         j += 1;
@@ -284,7 +373,12 @@ pub fn tables_match(a_names: &[String], a_rows: &[i64], a_sha_kind: &[i64], a_sh
     true
 }
 
-// UPDATE_JOB_ID (backup.ts:520): 8-4-4-4-12 ASCII hex, either case
+// the copied DB compare (restore.ts:435): schema, userVersion and the table digests
+pub fn copy_matches(schema_same: bool, version_same: bool, a: &[TableRow], b: &[TableRow]) -> bool {
+    schema_same && version_same && tables_match(a, b)
+}
+
+// UPDATE_JOB_ID (backup.ts:522): 8-4-4-4-12 ASCII hex, either case
 pub fn update_job_id(id: &str) -> bool {
     let b = id.as_bytes();
     if b.len() != 36 {
@@ -319,39 +413,39 @@ fn digit_run(b: &[u8], at: usize) -> (i64, usize) {
     (v, k)
 }
 
-// upgradeBackupName: `^lair-backup-\d{8}-\d{6}-format(\d+)-to-(\d+)(?:-\d+)?$` -> from * 2^31 + to, or -1 (README KD-4)
-pub fn upgrade_name(name: &str) -> i64 {
+// upgradeBackupName: `^lair-backup-\d{8}-\d{6}-format(\d+)-to-(\d+)(?:-\d+)?$` (README KD-4)
+pub fn upgrade_name(name: &str) -> Option<Upgrade> {
     let b = name.as_bytes();
     let n = b.len();
     if n < 12 + 8 + 1 + 6 + 7 || &b[..12] != b"lair-backup-" || b[20] != b'-' || &b[27..34] != b"-format" {
-        return -1;
+        return None;
     }
     let (_, e) = digit_run(b, 12);
     if e != 20 {
-        return -1;
+        return None;
     }
     let (_, e) = digit_run(b, 21);
     if e != 27 {
-        return -1;
+        return None;
     }
     let (from, e) = digit_run(b, 34);
     if e == 34 || e + 4 > n || &b[e..e + 4] != b"-to-" {
-        return -1;
+        return None;
     }
     let (to, f) = digit_run(b, e + 4);
     if f == e + 4 {
-        return -1;
+        return None;
     }
     if f < n {
         if b[f] != b'-' {
-            return -1;
+            return None;
         }
         let (_, g) = digit_run(b, f + 1);
         if g == f + 1 || g != n {
-            return -1;
+            return None;
         }
     }
-    from * 2_147_483_648 + to
+    Some(Upgrade { from, to })
 }
 
 // upgradeBackupFolder of a normalized path (no trailing '/', no '.' / '..' part): join(dirname, basename + suffix)
@@ -362,43 +456,39 @@ pub fn upgrade_backup_folder(dir: &str) -> String {
     s
 }
 
-// findJobUpgradeBackup over the readdir entries in order: the index of the picked backup, or -1.
-// `kinds` / `created` / `updates` are "" when not a string; has_manifest 0 when readManifestObject gave null or threw.
-pub fn job_backup_pick(job_id: &str, format: i64, names: &[String], is_dir: &[i64], has_manifest: &[i64],
-                       kinds: &[String], created: &[String], created_str: &[i64], updates: &[String],
-                       update_str: &[i64]) -> i64 {
+// findJobUpgradeBackup over the readdir entries in order: the index of the picked backup
+pub fn job_backup_pick(job_id: &str, format: i64, dirs: &[BackupDir]) -> Option<usize> {
     if !update_job_id(job_id) {
-        return -1;
+        return None;
     }
-    let mut best: i64 = -1;
+    let mut best: Option<usize> = None;
     let mut best_at: i64 = 0;
-    let mut has_other = false;
-    let mut newest_other: i64 = 0;
+    let mut newest_other: Option<i64> = None;
     let mut i = 0;
-    while i < names.len() {
-        if is_dir[i] == 1 {
-            let nm = upgrade_name(&names[i]);
-            if nm >= 0 && nm % 2_147_483_648 == format && has_manifest[i] == 1 && kinds[i] == "lair-next-records-backup"
-                && created_str[i] == 1 {
-                if let Some(at) = iso_parse(&created[i]) {
-                    if update_str[i] != 1 || updates[i] != job_id {
-                        if !has_other || at > newest_other {
-                            newest_other = at;
+    while i < dirs.len() {
+        let d = &dirs[i];
+        if d.is_dir {
+            if let Some(nm) = upgrade_name(&d.name) {
+                if nm.to == format && d.has_manifest && d.kind == "lair-next-records-backup" && d.created_str {
+                    if let Some(at) = iso_parse(&d.created) {
+                        if !d.update_str || d.update != job_id {
+                            if newest_other.map_or(true, |n| at > n) {
+                                newest_other = Some(at);
+                            }
+                        } else if nm.from <= store_version() && (best.is_none() || at > best_at) {
+                            best = Some(i);
+                            best_at = at;
                         }
-                        has_other = true;
-                    } else if nm / 2_147_483_648 <= store_version() && (best < 0 || at > best_at) {
-                        best = i as i64;
-                        best_at = at;
                     }
                 }
             }
         }
         i += 1;
     }
-    if best >= 0 && (!has_other || newest_other <= best_at) {
-        return best;
+    if newest_other.map_or(false, |n| n > best_at) {
+        return None;
     }
-    -1
+    best
 }
 
 // applyRestorePlan's plan.backup check: posix `isAbsolute(p) && normalize(p) === p`
@@ -423,65 +513,73 @@ pub fn plan_path_ok(path: &str) -> bool {
     true
 }
 
-// `backup.path === data || backup.path.startsWith(data + sep)` (posix sep)
+// inspectRecordsBackup's first check (restore.ts:94-98, posix sep): the folder is the data folder or under it; a `data`
+// that already ends in the separator is the prefix as it is
 pub fn inside_data(path: &str, data: &str) -> bool {
     let (p, d) = (path.as_bytes(), data.as_bytes());
     if p == d {
         return true;
     }
+    if d.ends_with(b"/") {
+        return p.starts_with(d);
+    }
     p.len() > d.len() && &p[..d.len()] == d && p[d.len()] == b'/'
 }
 
-// applyRestorePlan's result: -1 null (no plan), else key * 8 + outcome * 2 + ok.
-// read: 0 ENOENT, 1 unreadable, 2 parsed; fail_at: 0 none, 1 before the swap, 2 after it.
-// keys: 1 planUnreadable, 2 interruptedStuck, 3 interruptedRolledBack, 4 restored, 5 failedRolledBack, 6 failedStuck;
-// outcomes: 0 restored, 1 rolled-back, 2 stuck.
-pub fn apply_result(read: i64, swapping_phase: bool, fail_at: i64, rollback_failed: bool) -> i64 {
-    if read == 0 {
-        return -1;
+// requireSameRecordsBackup (restore.ts:184-188): the same folder and the same fingerprint (the host computes it)
+pub fn same_backup(path: &str, plan_path: &str, fingerprint: &str, plan_fingerprint: &str) -> bool {
+    path == plan_path && fingerprint == plan_fingerprint
+}
+
+// applyRestorePlan's result; None = no plan
+pub fn apply_result(read: PlanRead, swapping_phase: bool, fail_at: Option<FailAt>, rollback_failed: bool) -> Option<ApplyResult> {
+    if read == PlanRead::Missing {
+        return None;
     }
-    if read == 1 {
-        return 1 * 8 + 1 * 2;
+    if read == PlanRead::Unreadable {
+        return Some(ApplyResult { key: ResultKey::PlanUnreadable, outcome: Outcome::RolledBack, ok: false });
     }
     if swapping_phase {
         if rollback_failed {
-            return 2 * 8 + 2 * 2;
+            return Some(ApplyResult { key: ResultKey::InterruptedStuck, outcome: Outcome::Stuck, ok: false });
         }
-        return 3 * 8 + 1 * 2;
+        return Some(ApplyResult { key: ResultKey::InterruptedRolledBack, outcome: Outcome::RolledBack, ok: false });
     }
-    if fail_at == 0 {
-        return 4 * 8 + 0 * 2 + 1;
+    match fail_at {
+        None => Some(ApplyResult { key: ResultKey::Restored, outcome: Outcome::Restored, ok: true }),
+        Some(at) => {
+            if at == FailAt::AfterSwap && rollback_failed {
+                return Some(ApplyResult { key: ResultKey::FailedStuck, outcome: Outcome::Stuck, ok: false });
+            }
+            Some(ApplyResult { key: ResultKey::FailedRolledBack, outcome: Outcome::RolledBack, ok: false })
+        }
     }
-    if fail_at == 2 && rollback_failed {
-        return 6 * 8 + 2 * 2;
-    }
-    5 * 8 + 1 * 2
 }
 
-// LEFTOVER: `^\.restore-(old|staging)-(\d{8})-(\d{6})$` -> stamp (14 digits as one number) * 2 + kind (0 old, 1 staging).
+// LEFTOVER: `^\.restore-(old|staging)-(\d{8})-(\d{6})$` -> the kind and the stamp (14 digits as one number).
 // The clamp never fires on 14 digits (it mirrors the port's loop bound).
-pub fn leftover_parse(name: &str) -> i64 {
+pub fn leftover_parse(name: &str) -> Option<Leftover> {
     let b = name.as_bytes();
     let n = b.len();
     if n < 9 || &b[..9] != b".restore-" {
-        return -1;
+        return None;
     }
     let (kind, at) = if n >= 13 && &b[9..13] == b"old-" {
-        (0, 13)
+        (LeftoverKind::Old, 13)
     } else if n >= 17 && &b[9..17] == b"staging-" {
-        (1, 17)
+        (LeftoverKind::Staging, 17)
     } else {
-        return -1;
+        return None;
     };
     if n != at + 15 || b[at + 8] != b'-' {
-        return -1;
+        return None;
     }
     let mut v: i64 = 0;
     let mut k = at;
     while k < n {
         if k != at + 8 {
             if !b[k].is_ascii_digit() {
-                return -1;
+                return None;
             }
             v = v * 10 + (b[k] - b'0') as i64;
             if v > 99_999_999_999_999 {
@@ -490,7 +588,7 @@ pub fn leftover_parse(name: &str) -> i64 {
         }
         k += 1;
     }
-    v * 2 + kind
+    Some(Leftover { stamp: v, kind })
 }
 
 fn has_prefix(b: &[u8], p: &[u8]) -> bool {
@@ -503,62 +601,61 @@ fn has_prefix(b: &[u8], p: &[u8]) -> bool {
     b.len() >= p.len() + 5 && &b[..p.len()] == p && &b[p.len()..p.len() + 5] == b".new-"
 }
 
-// leftoverContents' `has` per part of one name: bit 0 lair.sqlite, 1 attachments, 2 outcomes, 3 project-sources,
-// 4 boards, 5 archive
-pub fn leftover_bits(name: &str) -> i64 {
+// leftoverContents' `has` per part of one name
+pub fn leftover_parts(name: &str) -> Parts {
     let b = name.as_bytes();
-    let mut bits = 0;
-    if has_prefix(b, b"lair.sqlite") {
-        bits |= 1;
+    Parts {
+        database: has_prefix(b, b"lair.sqlite"),
+        attachments: has_prefix(b, b"attachments"),
+        outcomes: has_prefix(b, b"outcomes"),
+        project_sources: has_prefix(b, b"project-sources"),
+        boards: has_prefix(b, b"boards"),
+        archive: has_prefix(b, b"archive"),
     }
-    if has_prefix(b, b"attachments") {
-        bits |= 2;
-    }
-    if has_prefix(b, b"outcomes") {
-        bits |= 4;
-    }
-    if has_prefix(b, b"project-sources") {
-        bits |= 8;
-    }
-    if has_prefix(b, b"boards") {
-        bits |= 16;
-    }
-    if has_prefix(b, b"archive") {
-        bits |= 32;
-    }
-    bits
 }
 
 // leftoverContents: the parts any name of the folder has
-pub fn leftover_contents(names: &[String]) -> i64 {
-    let mut bits = 0;
+pub fn leftover_contents(names: &[String]) -> Parts {
+    let mut all = Parts { database: false, attachments: false, outcomes: false, project_sources: false, boards: false, archive: false };
     let mut k = 0;
     while k < names.len() {
-        bits |= leftover_bits(&names[k]);
+        let p = leftover_parts(&names[k]);
+        all = Parts {
+            database: all.database || p.database,
+            attachments: all.attachments || p.attachments,
+            outcomes: all.outcomes || p.outcomes,
+            project_sources: all.project_sources || p.project_sources,
+            boards: all.boards || p.boards,
+            archive: all.archive || p.archive,
+        };
         k += 1;
     }
-    bits
+    all
 }
 
+// listRestoreLeftovers' order, removeRestoreLeftover, readLastRestore) and src/backend/backup.ts (tagOutcome,
+// backupOutcomeOf, UPDATE_JOB_ID, upgradeBackupFolder, upgradeBackupName). Enums for kinds and verdicts, records for the manifest facts, table rows
+// and backup folders, Option for "none" (README.md "Entries"). `iso_parse` / `digits` / `days_from_civil` are copied unchanged from
+// bench/l3/recordpick/hand/recordpick.rs (the hand side of `ms_from_iso`).
 // listRestoreLeftovers' order: indices newest first, ties keep the earlier (stable bottom-up merge sort, README KD-2)
-pub fn leftover_order(ms: &[i64]) -> Vec<i64> {
+pub fn leftover_order(ms: &[i64]) -> Vec<usize> {
     let n = ms.len();
-    let mut order: Vec<i64> = Vec::with_capacity(n);
+    let mut order: Vec<usize> = Vec::with_capacity(n);
     let mut k = 0;
     while k < n {
-        order.push(k as i64);
+        order.push(k);
         k += 1;
     }
     let mut width = 1;
     while width < n {
-        let mut next: Vec<i64> = Vec::with_capacity(n);
+        let mut next: Vec<usize> = Vec::with_capacity(n);
         let mut lo = 0;
         while lo < n {
             let mid = if lo + width < n { lo + width } else { n };
             let hi = if lo + 2 * width < n { lo + 2 * width } else { n };
             let (mut a, mut b) = (lo, mid);
             while a < mid || b < hi {
-                if b == hi || (a < mid && ms[order[a] as usize] >= ms[order[b] as usize]) {
+                if b == hi || (a < mid && ms[order[a]] >= ms[order[b]]) {
                     next.push(order[a]);
                     a += 1;
                 } else {
@@ -574,39 +671,38 @@ pub fn leftover_order(ms: &[i64]) -> Vec<i64> {
     order
 }
 
-// removeRestoreLeftover's checks: 1 pick, 2 planned, 3 gone, 4 rethrow, 5 notLeftover, 0 go on.
-// lstat_state: 0 ok, 1 ENOENT, 2 another error; the name is "" when it is not a string.
-pub fn remove_code(name: &str, plan_exists: bool, lstat_state: i64, is_dir: bool, is_link: bool, real_same: bool) -> i64 {
-    if leftover_parse(name) < 0 {
-        return 1;
+// removeRestoreLeftover's checks; None = go on. The name is "" when it is not a string.
+pub fn remove_stop(name: &str, plan_exists: bool, lstat: LstatState, is_dir: bool, is_link: bool, real_same: bool) -> Option<RemoveStop> {
+    if leftover_parse(name).is_none() {
+        return Some(RemoveStop::Pick);
     }
     if plan_exists {
-        return 2;
+        return Some(RemoveStop::Planned);
     }
-    if lstat_state == 1 {
-        return 3;
+    if lstat == LstatState::Missing {
+        return Some(RemoveStop::Gone);
     }
-    if lstat_state != 0 {
-        return 4;
+    if lstat != LstatState::Ok {
+        return Some(RemoveStop::Rethrow);
     }
     if !is_dir || is_link || !real_same {
-        return 5;
+        return Some(RemoveStop::NotLeftover);
     }
-    0
+    None
 }
 
-// readLastRestore's outcome: restored 0, rolled-back 1, stuck 2, else -1 (left out)
-pub fn restore_outcome(text: &str) -> i64 {
+// readLastRestore's outcome; None is left out
+pub fn restore_outcome(text: &str) -> Option<Outcome> {
     if text == "restored" {
-        return 0;
+        return Some(Outcome::Restored);
     }
     if text == "rolled-back" {
-        return 1;
+        return Some(Outcome::RolledBack);
     }
     if text == "stuck" {
-        return 2;
+        return Some(Outcome::Stuck);
     }
-    -1
+    None
 }
 
 // tagOutcome: tag a non-null object that has no `backupOutcome` key yet

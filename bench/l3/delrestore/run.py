@@ -1,7 +1,8 @@
-"""LMAP-EE runner: generated cases (boundaries + random sessions of delegations over every status / mode / result-file /
-pid / notice / correction / main-apply / write-op mix) judged by Node on the Lair source at 38275d93, hand Rust and Pruv
-compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; a smoke perf cell of notice_groups
-(M 1,000 / L 100,000 delegations) and last_attempt_run (L 10,000 runs) against hand.
+"""LMAP-EE / LMAP-ZH runner: generated cases (boundaries + random sessions of delegations over every status / mode /
+result-file / pid / notice / correction / main-apply / write-op mix, with registered provider keys in the texts) judged by
+Node on the Lair source at dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both);
+mutants of root.pruv; a smoke perf cell of notice_groups (M 1,000 / L 100,000 delegations), last_attempt_run (L 10,000
+runs), output_file_error (4 KiB, 8 keys) and command_tail (20,000 units) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -10,8 +11,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LIB = HERE.parent / 'lib'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '38275d93'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 LANES = c.PAIRS
@@ -21,7 +22,7 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=20000, help='random sessions (B) and texts / run lists (E, C, L)')
 ap.add_argument('--rounds', type=int, default=9)
-ap.add_argument('--lair-copy', help='a folder holding the four src/ files at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help='a folder holding the six src/ files at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
@@ -29,38 +30,61 @@ g, run = c.configure(WORK)
 ROOT, HAND = HERE / 'root.pruv', HERE / 'hand/delrestore.rs'
 
 # The exact source lines judged, in order: (path, first line, last line, sha256[:16] of the lines at LAIR_COMMIT).
-# delegation-restore.ts 10-32 (clearUnconfirmedCorrection, UnknownReasonKey, clearUnknown, markUnknown) and 51-224
-# (CommandResultFile .. recoverDelegationsAtBoot); the left-out 1-9 (imports), 33-50 (processExists, readOutputTail) are
-# the stub header. runs.ts 116-125 (endRunOnly, lastAttemptRun), delegation-write.ts 905-906 (LIVE, attemptLive),
-# contract.ts 241-252 (runEndOf).
+# delegation-restore.ts 11-33 (clearUnconfirmedCorrection, UnknownReasonKey, clearUnknown, markUnknown) and 52-235
+# (CommandResultFile .. recoverDelegationsAtBoot); the left-out 1-10 (imports), 34-51 (processExists, readOutputTail) are
+# the stub header. runs.ts 144-153 (endRunOnly, lastAttemptRun), delegation-write.ts 905-906 (LIVE, attemptLive),
+# contract.ts 241-252 (runEndOf), command-run.ts 14-24 (OUTPUT_TAIL_CHARS, redactedCommandTail),
+# provider-accounts.ts 27 (REDACTED) and 248-340 (redactProviderKeys .. failureTable).
 PIECES = [
-    ('src/backend/delegation-restore.ts', 10, 32, '2116ac41a0b1ffe9'),
-    ('src/backend/delegation-restore.ts', 51, 224, '99e433da48f10f0f'),
-    ('src/backend/delegation/runs.ts', 116, 125, 'd61f1f1dc7e6bf8d'),
+    ('src/backend/delegation-restore.ts', 11, 33, '2116ac41a0b1ffe9'),
+    ('src/backend/delegation-restore.ts', 52, 235, '0b186c07766635ee'),
+    ('src/backend/delegation/runs.ts', 144, 153, 'd61f1f1dc7e6bf8d'),
     ('src/backend/delegation-write.ts', 905, 906, 'ed3189d0fab97c30'),
     ('src/backend/delegation/contract.ts', 241, 252, '73651ab73eb68e0f'),
+    ('src/backend/command-run.ts', 14, 24, 'decf96065a90e7fc'),
+    ('src/backend/provider-accounts.ts', 27, 27, 'd19d71ae39058f7c'),
+    ('src/backend/provider-accounts.ts', 248, 340, 'd03682c4f3f95ee6'),
 ]
 # What the port does not take (README "Not ported"), as stubs the case drives.
 HEADER = r'''let ALIVE = new Set<number>(); let FILES: Record<string, string> = {};
 export function setWorld(alive: number[], files: Record<string, string>) { ALIVE = new Set(alive); FILES = files; }
+const everKeys = new Set<string>(); const everKeysEscaped = new Set<string>();
+export function setKeys(keys: string[], escaped: string[]) {
+  everKeys.clear(); everKeysEscaped.clear();
+  for (const k of keys) everKeys.add(k);
+  for (const k of escaped) everKeysEscaped.add(k);
+}
+const tablesOf = (form: string) => ({ fail: failureTable(form) });
 const wire = (key: string, args?: unknown) => ({ key, ...(args ? { args } : {}) });
 const wireKo = (t: { key: string }) => t.key;
 const wireLocal = (_t: unknown, raw: string, _lang: string) => raw;
 const isWireText = (v: any) => Boolean(v) && typeof v === 'object' && typeof v.key === 'string';
 const readFileSync = (p: string, _enc: string) => { if (Object.hasOwn(FILES, p)) return FILES[p]; throw new Error('ENOENT'); };
 function processExists(pid: number): boolean { return ALIVE.has(pid); }
-function readOutputTail(_path: string, _chars: number): string { return ''; }
+function readOutputTail(path: string, _chars: number): string { return Object.hasOwn(FILES, path) ? FILES[path] : ''; }
 const commandResultFile = (p: string) => p + '.result';
 const FIRST_ATTEMPT = 1;
 '''
 # spec.ts: the port's rules. KD-1: a UTF-16 cut inside a surrogate pair drops the whole pair (TS keeps a lone high
-# surrogate, which Buffer writes as EF BF BD). KD-2: a run without attemptId reads as "" (the host passes "").
+# surrogate, which Buffer writes as EF BF BD). KD-2: a run without attemptId reads as "" (the host passes ""). KD-3: the
+# same for the two cuts of redactedCommandTail that drop a front part (slice(256), slice(-20000)): TS keeps a lone low
+# surrogate.
 CUT = ("function cut(s: string, n: number): string { const t = s.slice(0, n); "
-       "return t.length === n && s.length > n && /[\\uD800-\\uDBFF]$/.test(t) ? t.slice(0, -1) : t; }")
+       "return t.length === n && s.length > n && /[\\uD800-\\uDBFF]$/.test(t) ? t.slice(0, -1) : t; }\n"
+       "function from(s: string, n: number): string { const t = s.slice(n); "
+       "return n > 0 && /^[\\uDC00-\\uDFFF]/.test(t) && /[\\uD800-\\uDBFF]/.test(s.charAt(n - 1)) ? t.slice(1) : t; }\n"
+       "function lastUnits(s: string, n: number): string { return s.length <= n ? s : from(s, s.length - n); }")
 SPEC_EDITS = [
-    ('item.outputFileError = raw.slice(0, 1000);', 'item.outputFileError = cut(raw, 1000);', 1),
-    ("fileError: raw.fileError.slice(0, 1000)", "fileError: cut(raw.fileError, 1000)", 1),
-    ("item.error = parts.map(part => part.raw).join(' ').slice(0, 4000);", "item.error = cut(parts.map(part => part.raw).join(' '), 4000);", 1),
+    ('item.outputFileError = clean.slice(0, 1000);', 'item.outputFileError = cut(clean, 1000);', 1),
+    ('fileError: redactProviderKeys(raw.fileError).slice(0, 1000)', 'fileError: cut(redactProviderKeys(raw.fileError), 1000)', 1),
+    ("item.error = redactProviderKeys(parts.map(part => part.raw).join(' ')).slice(0, 4000);",
+     "item.error = cut(redactProviderKeys(parts.map(part => part.raw).join(' ')), 4000);", 1),
+    ("reason: redactProviderKeys(parts.map(part => part.ko).join(' ')).slice(0, 4000)",
+     "reason: cut(redactProviderKeys(parts.map(part => part.ko).join(' ')), 4000)", 1),
+    ("reasonEn: redactProviderKeys(parts.map(part => part.en).join(' ')).slice(0, 4000)",
+     "reasonEn: cut(redactProviderKeys(parts.map(part => part.en).join(' ')), 4000)", 1),
+    ('clean.slice(256)', 'from(clean, 256)', 1),
+    ('kept.slice(-OUTPUT_TAIL_CHARS)', 'lastUnits(kept, OUTPUT_TAIL_CHARS)', 1),
     ('if (runs![index].attemptId === attemptId)', "if ((runs![index].attemptId ?? '') === attemptId)", 1),
 ]
 
@@ -126,7 +150,43 @@ def cut_text(r, limit):
     return text(r, r.randint(0, limit + 50) if r.random() < 0.5 else r.randint(limit - 5, limit + 5))
 
 
-def result_file(r, d):
+# registered provider keys of the cases: plain, two that overlap, a repeat, escaped-form ones, multi-byte ones
+KEYS = ['sk-abc12345', 'abcdefgh', 'efghijkl', 'aaaaaaaa', 'q"uote-key-1', 'back\\slash-key', 'line\nbreak-key',
+        'key-\ud55c\uae00\uac12-12', 'k' + EMOJI + 'ey-12345']
+
+
+def escaped_of(keys):
+    """the JSON-escaped forms that differ from the key (keyredact's judge: JSON.stringify(k).slice(1, -1))"""
+    return [e for k in keys for e in [json.dumps(k, ensure_ascii=False)[1:-1]] if e != k]
+
+
+def world(r):
+    if r.random() < 0.15:
+        return {'keys': [], 'escaped': []}
+    keys = r.sample(KEYS, r.randint(1, 5))
+    return {'keys': keys, 'escaped': escaped_of(keys)}
+
+
+def keyed(r, s, w, limit=None):
+    """s with some of the world's keys (or their escaped forms) put in, sometimes across the cut at `limit`"""
+    forms = w['keys'] + w['escaped']
+    if not forms or r.random() < 0.4:
+        return s
+    for _ in range(r.randint(1, 3)):
+        f = r.choice(forms)
+        if limit and r.random() < 0.5:
+            at = max(0, min(len(s), limit - r.randint(0, len(f) + 12)))
+        else:
+            at = r.randint(0, len(s))
+        s = s[:at] + (f[:r.randint(1, len(f))] if r.random() < 0.15 else f) + s[at:]
+    return s
+
+
+def i18n_args(r, w):
+    return None if r.random() < 0.3 else [keyed(r, r.choice(['path', '', 'EACCES x']), w) for _ in range(r.randint(0, 2))]
+
+
+def result_file(r, d, w):
     """the supervisor's result file for d: usable, or any of the shapes readCommandResult refuses"""
     k = r.random()
     if k < 0.06:
@@ -144,11 +204,13 @@ def result_file(r, d):
     if r.random() < 0.5:
         raw['signal'] = r.choice(['SIGTERM', 'SIGKILL', None, 9])
     if r.random() < 0.4:
-        raw['fileError'] = r.choice([cut_text(r, 1000), 'EACCES', '', 3])
+        raw['fileError'] = r.choice([keyed(r, cut_text(r, 1000), w, 1000), keyed(r, 'EACCES', w), '', 3])
         if r.random() < 0.6:
-            raw['fileErrorI18n'] = r.choice([{'key': 'k'}, {'key': 3}, 'k', None])
+            args = i18n_args(r, w)
+            good = {'key': 'k'} if args is None else {'key': 'k', 'args': {**{f'a{i}': v for i, v in enumerate(args)}, 'n': 3}}
+            raw['fileErrorI18n'] = r.choice([good, good, good, {'key': 3}, 'k', None])
     if r.random() < 0.3:
-        raw['tail'] = 'out'
+        raw['tail'] = keyed(r, 'out', w)
     if r.random() < 0.2:
         raw['truncated'] = True
     if r.random() < 0.3:
@@ -156,7 +218,7 @@ def result_file(r, d):
     return json.dumps(raw, ensure_ascii=False)
 
 
-def delegation(r, i, files, alive):
+def delegation(r, i, files, alive, w):
     d = {'id': f'd{i}', 'status': r.choice(STATUSES + ['running', 'running', 'running'])}
     d['mode'] = r.choice(['command', 'command', 'write', 'research', 'generate', 'check', None])
     if d['mode'] is None:
@@ -190,7 +252,7 @@ def delegation(r, i, files, alive):
     if r.random() < 0.8:
         d['outputFile'] = r.choice([f'/o/{i}', f'/o/{i}', ''])
         if d['outputFile'] and r.random() < 0.85:
-            files[d['outputFile'] + '.result'] = result_file(r, d)
+            files[d['outputFile'] + '.result'] = result_file(r, d, w)
     if r.random() < 0.7:
         d['runs'] = []
         for _ in range(r.randint(0, 4)):
@@ -201,18 +263,125 @@ def delegation(r, i, files, alive):
                 run['end'] = r.choice(ENDS)
             d['runs'].append(run)
     if d.get('mode') == 'write' and r.random() < 0.9 or r.random() < 0.05:
-        w = {'attempts': [{'id': r.choice(ATT_IDS), 'status': r.choice(ATT_STATUSES)} for _ in range(r.randint(0, 4))]}
+        wr = {'attempts': [{'id': r.choice(ATT_IDS), 'status': r.choice(ATT_STATUSES)} for _ in range(r.randint(0, 4))]}
         if r.random() < 0.85:
-            w['ops'] = [{'id': f'o{k}', 'stage': r.choice(STAGES)} for k in range(r.randint(0, 4))]
-        d['write'] = w
+            wr['ops'] = [{'id': f'o{k}', 'stage': r.choice(STAGES)} for k in range(r.randint(0, 4))]
+        d['write'] = wr
     return d
 
 
 def b_case(r, n=None):
-    files, alive = {}, set()
-    ds = [delegation(r, i, files, alive) for i in range(r.randint(0, 6) if n is None else n)]
+    files, alive, w = {}, set(), world(r)
+    ds = [delegation(r, i, files, alive, w) for i in range(r.randint(0, 6) if n is None else n)]
     session = {} if r.random() < 0.03 else {'delegations': ds}
-    return {'p': 'B', 'session': session, 'alive': sorted(alive), 'files': files}
+    return {'p': 'B', 'session': session, 'alive': sorted(alive), 'files': files, **w}
+
+
+def e_case(w, raw, i18n=True, args=None):
+    return {'p': 'E', 'raw': raw, 'i18n': i18n, 'args': args, **w}
+
+
+def c_case(w, failure):
+    return {'p': 'C', 'failure': failure, **w}
+
+
+def t_case(w, tail, tail_cut=None, file_tail=''):
+    return {'p': 'T', 'tail': tail, 'tailCut': tail_cut, 'fileTail': file_tail, **w}
+
+
+def keys_world(*keys):
+    return {'keys': list(keys), 'escaped': escaped_of(keys)}
+
+
+def lines_text(r, units):
+    """log-like lines of exactly `units` UTF-16 units"""
+    out = []
+    while len(out) < units:
+        out.append('\n' if r.random() < 0.02 else r.choice('abcxyz '))
+    return ''.join(out)
+
+
+def redact_cases(r):
+    """the redact families of the brief: keys at / across the cuts, overlaps, escaped forms, meta Keep / Redact / Drop,
+    tails around 20,000 units with tailCut true / false / absent"""
+    out = []
+    key, a, b2 = 'sk-abc12345', 'abcdefgh', 'efghijkl'
+    w = keys_world(key)
+    for limit, make in ((1000, lambda t: e_case(w, t)), (4000, lambda t: c_case(w, t))):
+        for at in (0, 5, limit - len(key) - 1, limit - len(key), limit - len(key) + 1, limit - 11, limit - 10, limit - 9,
+                   limit - 5, limit - 1, limit, limit + 1):
+            out.append(make('z' * at + key + 'y' * 20))
+    over = keys_world(a, b2)
+    for t in ('abcdefghijkl', 'abcdefgh' + 'efghijkl', 'xx abcdefghijkl yy abcdefgh', 'abcdefg', 'abcdefghabcdefgh'):
+        out += [e_case(over, t), c_case(over, t), t_case(over, t)]
+    esc = {'keys': ['not-in-the-text'], 'escaped': escaped_of(['q"uote-key-1', 'line\nbreak-key'])}
+    for t in ('q\\"uote-key-1', 'line\\nbreak-key', 'q"uote-key-1', 'see q\\"uote-key-1 and line\\nbreak-key'):
+        out += [e_case(esc, t), c_case(esc, t), t_case(esc, t)]
+    for raw in ('plain', 'has ' + key, 'x' * 995 + key, 'x' * 1001, 'x' * 1001 + key):
+        for args in (None, [], ['safe'], [key], ['safe', 'a ' + key]):
+            for i18n in (True, False):
+                out.append(e_case(w, raw, i18n, args))
+    none = {'keys': [], 'escaped': []}
+    only_escaped = {'keys': [], 'escaped': [key]}
+    for ww in (none, only_escaped):
+        out += [e_case(ww, 'has ' + key, True, [key]), c_case(ww, 'has ' + key), t_case(ww, 'has ' + key)]
+    for units in (19998, 19999, 20000, 20001, 20300):
+        for cut in (True, False, None):
+            body = lines_text(r, units)
+            out.append(t_case(w, body, cut))
+            out.append(t_case(w, 'z' * units, cut))
+    for cut in (True, False, None):
+        # half a key on the first line, a newline within 4096 units / past them / nowhere
+        for gap in (0, 100, 4094, 4095, 4096, 4097, 6000):
+            out.append(t_case(w, key[5:] + 'z' * gap + '\n' + 'rest ' + key, cut))
+        for n in (100, 255, 256, 257, 5000):
+            out.append(t_case(w, key[5:] + 'z' * n, cut))
+        # a pair at the 256 cut and at the 20,000 cut (KD-3), and at 4095 before the newline
+        for lead in (254, 255, 256):
+            out.append(t_case(w, 'z' * lead + EMOJI + 'z' * 40, cut))
+        for tail_len in (19998, 19999, 20000):
+            out.append(t_case(w, 'zz' + EMOJI + 'z' * tail_len, cut))
+        out.append(t_case(w, EMOJI * 2047 + 'z\n' + 'rest', cut))
+        # a redaction that shortens / lengthens the tail across 20,000
+        out.append(t_case(keys_world('aaaaaaaa'), 'a' * 20000 + 'tail', cut))
+        out.append(t_case(keys_world('Q'), 'Q ' * 3000 + 'end', cut))
+    # the old result file: no tail, the output file's end is read
+    for ft in ('', 'out', key[5:] + 'x\n' + 'rest ' + key, 'z' * 19999, key + '\n' + 'z' * (20000 - len(key) - 1)):
+        out.append(t_case(w, None, None, ft))
+    out.append(t_case(w, ''))
+    return out
+
+
+def fixed_cases():
+    """LMAPWXWY-T1: control characters and other rare text in every text input, empty lists, the 1000 / 1001 edge"""
+    out = []
+    odd = [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+    w = keys_world('sk-abc12345')
+    for ch in odd:
+        for t in (ch + 'text sk-abc12345', 'text sk-abc12345' + ch):
+            out += [e_case(w, t, True, [t]), c_case(w, t), t_case(w, t, False), t_case(w, t, True), t_case(w, None, None, t)]
+        for key in (ch + 'key-12345', 'key-12345' + ch):
+            kw = keys_world(key)
+            t = 'a ' + key + ' b ' + json.dumps(key)[1:-1]
+            out += [e_case(kw, t, True, [t]), c_case(kw, t), t_case(kw, t, False)]
+        for ids, probe in (([ch + 'a1', 'a1' + ch, 'a1'], 'a1'), ([ch + 'a1', 'a1' + ch], 'a1' + ch), (['a1', ch + 'a1'], ch + 'a1'),
+                           ([ch], ch)):
+            out.append({'p': 'L', 'runs': [{'attemptId': i} for i in ids], 'id': probe})
+    for ww in (w, keys_world(), keys_world('')):
+        out += [e_case(ww, '', True, []), e_case(ww, '', True, None), c_case(ww, ''), t_case(ww, ''), t_case(ww, None, None, '')]
+        out += [{'p': 'B', 'session': {'delegations': []}, 'alive': [], 'files': {}, **ww},
+                {'p': 'B', 'session': {}, 'alive': [], 'files': {}, **ww}]
+    out += [{'p': 'L', 'runs': [], 'id': ''}, {'p': 'L', 'runs': None, 'id': 'a1'}]
+    # a write item with empty ops / attempts / runs, a record with only the flags set
+    for extra in ({'mode': 'write', 'write': {'attempts': [], 'ops': []}, 'runs': []}, {'mode': 'write', 'write': {'attempts': []}},
+                  {'restartNotice': True, 'interruption': 'app-exit', 'correctedAt': 'x', 'correctionDeliveredTurnId': ''}):
+        for status in STATUSES:
+            out.append({'p': 'B', 'session': {'delegations': [{'id': 'd0', 'status': status, **extra}]}, 'alive': [], 'files': {}, **w})
+    for n in (999, 1000):
+        for tail in (EMOJI, EMOJI + 'b'):
+            out += [e_case(w, 'z' * n + tail), c_case(w, 'z' * (n + 3000) + tail)]
+    out += [e_case(w, 'z' * 1000), e_case(w, 'z' * 1001)]
+    return out
 
 
 def gen_cases():
@@ -222,15 +391,27 @@ def gen_cases():
         for n in (limit - 2, limit - 1, limit, limit + 1):
             for tail in ('', EMOJI, EMOJI + 'b', 'é', '한'):
                 t = 'a' * n + tail
-                cases.append({'p': p, 'raw': t, 'i18n': True} if p == 'E' else {'p': p, 'failure': t})
-    cases += [{'p': 'E', 'raw': cut_text(r, 1000), 'i18n': r.random() < 0.5} for _ in range(args.random // 10)]
-    cases += [{'p': 'C', 'failure': cut_text(r, 4000)} for _ in range(args.random // 20)]
+                w = keys_world()
+                cases.append(e_case(w, t) if p == 'E' else c_case(w, t))
+    for _ in range(args.random // 10):
+        w = world(r)
+        cases.append(e_case(w, keyed(r, cut_text(r, 1000), w, 1000), r.random() < 0.7, i18n_args(r, w)))
+    for _ in range(args.random // 20):
+        w = world(r)
+        cases.append(c_case(w, keyed(r, cut_text(r, 4000), w, 4000)))
+    for _ in range(args.random // 20):
+        w = world(r)
+        t = keyed(r, text(r, r.randint(0, 600)).replace(' ', r.choice([' ', '\n'])), w, 256)
+        old = r.random() < 0.15
+        cases.append(t_case(w, None if old else t, None if old else r.choice([True, True, False, None]), t if old else ''))
     for _ in range(args.random // 10):
         runs = [({'attemptId': r.choice(ATT_IDS)} if r.random() < 0.8 else {}) for _ in range(r.randint(0, 6))]
         cases.append({'p': 'L', 'runs': None if r.random() < 0.05 else runs, 'id': r.choice(ATT_IDS)})
     cases += [b_case(r) for _ in range(args.random)]
     cases += [b_case(r, r.randint(8, 20)) for _ in range(args.random // 20)]
-    return cases
+    red, fix = redact_cases(r), fixed_cases()
+    print(f'cases: {len(cases)} generated + {len(red)} redact family + {len(fix)} fixed (LMAPWXWY-T1)')
+    return cases + red + fix
 
 
 # ---------------------------------------------------------------- harness encoding (README "Entries")
@@ -260,6 +441,10 @@ def num(v):
     return type(v) in (int, float)
 
 
+def units(s):
+    return len(s.encode('utf-16-le')) // 2
+
+
 def result_fields(d, files):
     """the readCommandResult shape check as host flags + the fields the port reads"""
     f = files.get(d['outputFile'] + '.result') if d.get('outputFile') else None
@@ -283,9 +468,11 @@ def result_fields(d, files):
     fe = fe if isinstance(fe, str) and fe else None
     i18n = dct.get('fileErrorI18n')
     has_i18n = isinstance(i18n, dict) and isinstance(i18n.get('key'), str)
+    margs = i18n.get('args') if has_i18n else None
+    margs = [v for v in margs.values() if isinstance(v, str)] if isinstance(margs, dict) else []
     return [b(has_file), b(obj), b(id_match), b(attempt_match), b(code_ok), b(reaped_bool), stop, b(dct.get('reaped') is True),
-            0 if num(code) and code == 0 else -1, b(num(code)), b(isinstance(dct.get('signal'), str)),
-            '0 -' if fe is None else f'1 {hx(fe)}', b(has_i18n)]
+            b(num(code) and code == 0), b(num(code)), b(isinstance(dct.get('signal'), str)),
+            '0 -' if fe is None else f'1 {hx(fe)}', b(has_i18n), texts(margs)]
 
 
 def item_tokens(d, files, alive):
@@ -311,15 +498,19 @@ def harness_line(cs):
     p = cs['p']
     if p == 'A':
         return f"A {STATUS_CODE.get(cs['status'], 8)}"
+    keys = f"{texts(cs.get('keys', []))} {texts(cs.get('escaped', []))}"
     if p == 'E':
-        return f"E {hx(cs['raw'])} {b(cs['i18n'])}"
+        return f"E {keys} {hx(cs['raw'])} {b(cs['i18n'])} {texts(cs['args'] or [])}"
     if p == 'C':
-        return f"C {hx(cs['failure'])}"
+        return f"C {keys} {hx(cs['failure'])}"
+    if p == 'T':
+        tail = '0 -' if cs['tail'] is None else f"1 {hx(cs['tail'])}"
+        return f"T {keys} {tail} {-1 if cs['tailCut'] is None else int(cs['tailCut'])} {hx(cs['fileTail'])}"
     if p == 'L':
         return f"L {texts([x.get('attemptId', '') for x in cs['runs'] or []])} {hx(cs['id'])}"
     ds = cs['session'].get('delegations') or []
     alive = set(cs['alive'])
-    return ' '.join(['B', str(len(ds))] + [str(t) for d in ds for t in item_tokens(d, cs['files'], alive)])
+    return ' '.join(['B', keys, str(len(ds))] + [str(t) for d in ds for t in item_tokens(d, cs['files'], alive)])
 
 
 
@@ -338,8 +529,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -396,7 +586,7 @@ def run_cases(cases, expect):
         for cs in cases:
             per[cs['p']] = per.get(cs['p'], 0) + 1
         print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; '
-              f'KD-1/KD-2 (TS keeps a lone surrogate / never matches an absent attemptId) judged by spec: {sum(kd.values())} {kd}')
+              f'KD-1/KD-2/KD-3 (TS keeps a lone surrogate / never matches an absent attemptId) judged by spec: {sum(kd.values())} {kd}')
         for lane, cs, want, got in diffs[:10]:
             print('  DIFF', lane, json.dumps(cs, ensure_ascii=False)[:900], '\n    want', want[:400], '\n    got ', got[:400])
         failed |= bool(diffs)
@@ -405,19 +595,25 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('closing_exit', 'return pack(INTERRUPTED, 1, 0, 0);', 'return pack(INTERRUPTED, 0, 0, 0);'),
-    ('closing_stop', 'if stop_reason == DISCONNECT || (stop_reason == STOP && item_stop_reason == CLOSING) {', 'if stop_reason == DISCONNECT || stop_reason == STOP {'),
-    ('worker_gone', 'return pack(UNKNOWN, 0, WORKER_GONE, GONE);', 'return pack(UNKNOWN, 0, WORKER_UNCHECKED, GONE);'),
-    ('parts_reaped', 'if reaped == 0 {\n    p = p + 4;', 'if reaped != 0 {\n    p = p + 4;'),
+    ('closing_exit', 'return ended(Status::Interrupted, true);', 'return ended(Status::Interrupted, false);'),
+    ('closing_stop', 'return s == StopReason::Disconnect || item_stop == ItemStop::Closing; }', 'return s == StopReason::Disconnect || s == StopReason::Stop; }'),
+    ('worker_gone', 'return unknown_end(UnknownReason::WorkerGone, ProcessState::Gone);', 'return unknown_end(UnknownReason::WorkerUnchecked, ProcessState::Gone);'),
+    ('parts_reaped', 'return EndError { ending: Some(ending_of(has_code, has_signal)), not_reaped: !reaped };', 'return EndError { ending: Some(ending_of(has_code, has_signal)), not_reaped: reaped };'),
     ('cut_ge', 'if u > limit - n {', 'if u >= limit - n {'),
-    ('end_of_5', 'if status == 5 {\n    return 4;', 'if status == 5 {\n    return 5;'),
-    ('close_ended', '  if has_run != 0 && run_ended == 0 && (status == UNKNOWN', '  if has_run != 0 && (status == UNKNOWN'),
-    ('stale_notice', 'if stale != 0 {\n    return true;', 'if stale != 0 {\n    return false;'),
-    ('intr_app_exit', 'if s == INTERRUPTED {\n    return interruption != 0;', 'if s == INTERRUPTED {\n    return true;'),
-    ('main_apply_auto', '&& by[i] != BY_USER && by[i] != BY_AUTO {', '&& by[i] != BY_USER {'),
-    ('op_writing', '} else if s == OP_WRITING {\n      f = 1;', '} else if s == OP_WRITING {\n      f = 0;'),
-    ('live_preparing', 'return status == PREPARING || status == RUNNING;', 'return status == RUNNING;'),
-    ('last_run_first', 'string_eq(vec_get::<String>(attempt_ids, k), id) {\n      return k;', 'string_eq(vec_get::<String>(attempt_ids, k), id) {\n      return 0;'),
+    ('end_of_interrupted', 'Status::Interrupted => { return RunEnd::Interrupted; }', 'Status::Interrupted => { return RunEnd::Unknown; }'),
+    ('close_ended', 'if has_run && !run_ended && (status == Status::Unknown || status == Status::Interrupted) {\n    return Some', 'if has_run && (status == Status::Unknown || status == Status::Interrupted) {\n    return Some'),
+    ('stale_notice', 'if stale {\n    return true;', 'if stale {\n    return false;'),
+    ('intr_app_exit', 'return x.interruption;\n', 'return true;\n'),
+    ('main_apply_auto', 'return a.state == MainApply::Scheduled && a.by != ApplyBy::User && a.by != ApplyBy::Auto;', 'return a.state == MainApply::Scheduled && a.by != ApplyBy::User;'),
+    ('op_writing', 'OpStage::Writing => { return OpChange::WasWriting; }', 'OpStage::Writing => { return OpChange::WasPreparing; }'),
+    ('live_preparing', 'return status == Status::Preparing || status == Status::Running;', 'return status == Status::Running;'),
+    ('last_run_first', 'string_eq(vec_get::<String>(attempt_ids, k), id) {\n      return Some(k);', 'string_eq(vec_get::<String>(attempt_ids, k), id) {\n      return Some(0);'),
+    ('cut_before_redact', 'let clean: String = redact_provider_keys(raw, keys, escaped);\n  let end: usize = error_cut(clean, limit);\n  return push_span(string_new(), clean, 0, end);', 'let end: usize = error_cut(raw, limit);\n  let head: String = push_span(string_new(), raw, 0, end);\n  return redact_provider_keys(head, keys, escaped);'),
+    ('wire_keep_dirty', '  if clean_same {\n    return WireKeep::Keep;\n  }\n  return WireKeep::Redact;', '  return WireKeep::Keep;'),
+    ('tail_keep_first_line', '  if cut {\n    match after_newline(clean) {', '  if cut && !cut {\n    match after_newline(clean) {'),
+    ('tail_cut_absent', 'None => { return units >= TAIL_UNITS; }', 'None => { return false; }'),
+    ('merge_touching', 'if open && start <= hi {', 'if open && start < hi {'),
+    ('quiet_interrupted', 'if s == Status::Interrupted {\n    return Notice::Interrupted;', 'if s == Status::Interrupted {\n    return Notice::Quiet;'),
 ]
 VERIFY_CODES = {'ensures', 'assert', 'requires', 'invariant_entry', 'invariant_preserved', 'decreases', 'call_requires'}
 
@@ -448,28 +644,42 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' or r['status'].startswith('BROKEN') for r in results)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf (smoke)
+def one_cell(exe, lane, n):
+    """one (lane, n) cell in its own process: the harness line plus the process max RSS in bytes"""
+    out = WORK / 'perf.line'
+    with open(out, 'w') as f:
+        p = subprocess.Popen([str(exe), 'perf', str(args.rounds), lane, n], stdout=f)
+        _, status, usage = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'perf {lane} {n} failed: {p.returncode}')
+    j = json.loads(out.read_text())
+    j['max_rss'] = usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
+    return j
+
+
 def run_perf():
     failed = False
     for _, backend in LANES:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
-        p = subprocess.run([str(exe), 'perf', str(args.rounds)], capture_output=True, text=True, timeout=1800)
+        p = subprocess.run([str(exe), 'perf', '1'], capture_output=True, text=True, timeout=1800)
         if p.returncode:
             print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); failed = True; continue
-        rows = {}
-        for line in p.stdout.splitlines():
-            j = json.loads(line)
-            rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<17} n={n:<7} pruv {j['per_call_ns']:>10} hand {h['per_call_ns']:>10} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
-                failed |= j['check'] != h['check']
+        cells = [(j['lane'], j['n']) for j in map(json.loads, p.stdout.splitlines())]
+        print(f'\nrs/{backend} perf, smoke (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; '
+              f'allocs per round, peak heap bytes, process max RSS bytes: pruv/hand)')
+        for lane, n in cells:
+            if not lane.endswith('_pruv'):
+                continue
+            h, j = one_cell(exe, lane[:-5] + '_hand', n), one_cell(exe, lane, n)
+            print(f"  {lane[:-5]:<17} n={n:<7} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
+                  f"time {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                  f"peak {j['peak_heap']}/{h['peak_heap']} rss {j['max_rss']}/{h['max_rss']} "
+                  f"({j['max_rss'] / h['max_rss']:.3f}){'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+            failed |= j['check'] != h['check']
     return failed
 
 
