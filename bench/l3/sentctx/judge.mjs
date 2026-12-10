@@ -1,15 +1,15 @@
-// LMAP-EN output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case.
-// run.py's lair copy holds sent.ts: Lair 590e20c4 src/backend/sent-context.ts lines 3 and 6-106 (the `createHash`
-// import, BLOCKS, RESENDLESS_ENGINES, contextFingerprint, pickContextBlocks, withoutSentContext, SentContexts), the exact
-// source lines asserted once each, plus `type EngineThread = any; type Session = any;` (the type import is not copied).
-// Node strips the types and runs the lines as written.
+// LMAP-EN / LMAP-AAV output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case.
+// run.py's lair copy holds sent.ts: the line ranges of Lair dc75b4738 src/backend/sent-context.ts that run.py RANGES
+// names by number and sha256 (judged names: SentContext, ContextBlock, ContextBlocks, contextFingerprint, ContextPick,
+// pickContextBlocks, withoutSentContext, SentContexts), plus `any` stand-ins for the two imported types. Node strips
+// the types and runs the lines as written.
 //
 //   P case: pickContextBlocks(engine, resume, binding, blocks) -> send mask | pending mask << 3 | skipped << 6
 //           (bit 1 memory, 2 rules, 4 output; a pending print that is not contextFingerprint(text) prints `BADPRINT`)
 //   R case: a SentContexts: pick('t1', engine, resume, binding0, blocks); then on a session whose slot 'a' holds
 //           binding1 (or none): markCompacted on turn 't1' (compact 1) or 't2' (compact 2); then recordCompleted(session,
 //           'a', rec ? 't2' : 't1', thread). Prints slot 'a': `_` no binding, `N` no sentContext field, else
-//           `S` + the memory, rules, output values (`-` absent) joined by `,`.
+//           `S` + the memory, rules, output values (`-` absent) joined by `,` (control characters as `\<code>`).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -24,7 +24,8 @@ const clone = x => (x === null ? undefined : structuredClone(x));
 function slot(b) {
   if (!b) return '_';
   if (!('sentContext' in b)) return 'N';
-  return 'S' + NAMES.map(k => b.sentContext[k] ?? '-').join(',');
+  // a control character in a value would split the output line: written as `\<code>`
+  return 'S' + NAMES.map(k => b.sentContext[k] ?? '-').join(',').replace(/[\x00-\x1f]/g, c => `\\${c.charCodeAt(0)}`);
 }
 
 function run(c) {

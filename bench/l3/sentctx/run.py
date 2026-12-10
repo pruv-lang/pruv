@@ -1,5 +1,5 @@
-"""LMAP-EN runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 590e20c4, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; smoke perf cells.
+"""LMAP-EN / LMAP-AAV runner: generated cases (fixed + boundaries + random) judged by Node on the Lair source lines, hand
+Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; smoke perf cells.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--calls N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -7,8 +7,10 @@ import argparse, hashlib, importlib.util, json, os, random, re, shutil, subproce
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '590e20c4'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
+# Judged names in src/backend/sent-context.ts: SentContext, ContextBlock, ContextBlocks, contextFingerprint,
+# ContextPick, pickContextBlocks, withoutSentContext, SentContexts.
 SRC = 'src/backend/sent-context.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -26,9 +28,21 @@ WORK.mkdir(exist_ok=True)
 ROOT = HERE / 'root.pruv'
 NAMES = ['memory', 'rules', 'output']
 
-# The exact source lines judged (asserted once each): sent-context.ts:3 and 6-106 (README.md "How to run").
-IMPORT = "import { createHash } from 'node:crypto';"
-EXTRA = 'type EngineThread = any;\ntype Session = any;\n'
+# The judged lines, by number and the sha256 of the lines joined by '\n': the `createHash` import, then
+# SentContext .. SentContexts.
+RANGES = [
+    (SRC, 3, 3, '9d196a1875159c508cfac6bfb2060ff64a56d5d38cb28623767e3b75870fba67'),
+    (SRC, 6, 106, '03637af98e26561296f822821fcfaedb29829bb12ee1dfc236c99e5b66fce518'),
+]
+# not Lair text: stand-ins for the two types of the type import, which is not copied
+EXTRA = 'type EngineThread = any;\ntype Session = any;'
+
+
+def source_text(path):
+    if args.lair_copy:
+        return (Path(args.lair_copy) / path).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
+                          check=True).stdout
 
 
 def lair_copy():
@@ -36,18 +50,13 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    if args.lair_copy:
-        text = (Path(args.lair_copy) / SRC).read_text()
-    else:
-        text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{SRC}'], capture_output=True, text=True,
-                              check=True).stdout
-    lines = text.split('\n')
-    assert lines[2] == IMPORT and lines[3].startswith('import type '), lines[2:4]
-    body = '\n'.join(lines[5:106])
-    assert body.startswith("export type SentContext = ") and body.endswith('  }\n}'), (body[:40], body[-10:])
-    for w in (IMPORT, body):
-        assert text.count(w) == 1, w[:50]
-    (dst / 'sent.ts').write_text(IMPORT + '\n' + EXTRA + body + '\n')
+    parts = []
+    for path, first, last, want in RANGES:
+        part = '\n'.join(source_text(path).split('\n')[first - 1:last])
+        assert hashlib.sha256(part.encode()).hexdigest() == want, (path, first, last)
+        parts.append(part)
+    parts.insert(1, EXTRA)
+    (dst / 'sent.ts').write_text('\n'.join(parts) + '\n')
     return dst
 
 
@@ -140,36 +149,79 @@ def edges():
     return E
 
 
+def fixed():
+    """inputs the random generators rarely make (GAPS LMAPWXWY-T1)"""
+    F = []
+
+    def both(engine, resume, b0, blocks, b1, thread, compact=0, rec=0):
+        F.append({'p': 'P', 'engine': engine, 'resume': resume, 'binding0': b0, 'blocks': blocks})
+        F.append({'p': 'R', 'engine': engine, 'resume': resume, 'binding0': b0, 'blocks': blocks, 'binding1': b1,
+                  'compact': compact, 'rec': rec, 'thread': thread})
+
+    # each of U+0000-U+001F in the resume id, the thread ids, the stored prints and the block text
+    for n in range(32):
+        ch = chr(n)
+        for resume in ('th' + ch, ch):
+            sc = {'memory': fp(ch), 'rules': 'p' + ch}
+            b = {'threadId': resume, 'sentContext': sc}
+            blocks = {'memory': ch, 'rules': 'r' + ch, 'output': None}
+            both('claude', resume, b, blocks, b, resume)
+            both('codex', resume, b, blocks, b, resume + ch)
+            both('claude', resume, {'threadId': resume + ch, 'sentContext': sc}, blocks, b, resume)
+        same = {'memory': fp('M'), 'rules': fp('R') + ch}
+        both('claude', 't', {'threadId': 't', 'sentContext': same}, {'memory': 'M', 'rules': 'R', 'output': None},
+             {'threadId': 't'}, 't')
+    # every engine id and two near misses, with no / one / all blocks, with and without `rewind: {}`
+    full = {'memory': fp('M'), 'rules': fp('R'), 'output': fp('O')}
+    none = {'memory': None, 'rules': None, 'output': None}
+    one = {'memory': None, 'rules': 'R', 'output': None}
+    every = {'memory': 'M', 'rules': 'R', 'output': 'O'}
+    for engine in ('codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor', '',
+                   'Claude'):
+        for blocks in (none, one, every):
+            for extra in ({}, {'rewind': {}}):
+                b = {'threadId': 'th-1', 'sentContext': full, **extra}
+                both(engine, 'th-1', b, blocks, b, 'th-1')
+    # an empty resume; a binding with no threadId, `sentContext: {}`, no `sentContext`; compact and rec against a
+    # result thread equal and unequal to the resume
+    for resume in ('', 'th-1'):
+        for b in (None, {}, {'sentContext': full}, {'sentContext': {}}, {'threadId': resume},
+                  {'threadId': resume, 'sentContext': {}}, {'threadId': resume, 'sentContext': full},
+                  {'threadId': resume, 'rewind': {}}):
+            for compact in (0, 1, 2):
+                for rec in (0, 1):
+                    for thread in (resume, 'th-9'):
+                        b1 = b if b is None or 'threadId' not in b else {**b, 'threadId': thread}
+                        both('claude', resume, b, every, b1, thread, compact, rec)
+    return F
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    return edges() + [gen(r, 'P') for _ in range(args.random)] + [gen(r, 'R') for _ in range(args.random)]
+    return fixed() + edges() + [gen(r, 'P') for _ in range(args.random)] + [gen(r, 'R') for _ in range(args.random)]
 
 
 # ---------------------------------------------------------------- harness lines
 def hx(s):
-    return 'x' + (s or '').encode('utf-8').hex()
+    return 'x' + s.encode('utf-8').hex()
 
 
-def ecode(e):
-    return {'claude': 1, 'codex': 2}.get(e, 0)
+def opt(s):
+    return '-' if s is None else hx(s)
 
 
 def bind_fields(b):
-    """has_binding has_bound bound fork rewind has_field stored_has stored0 stored1 stored2"""
+    """has thread fork rewind has_sent sent0 sent1 sent2"""
     if b is None:
-        return ['0', '0', hx(''), '0', '0', '0', '0', hx(''), hx(''), hx('')]
+        return ['0', '-', '0', '0', '0', '-', '-', '-']
     sc = b.get('sentContext')
-    mask = sum(1 << i for i, k in enumerate(NAMES) if sc is not None and k in sc)
-    return (['1', str(int('threadId' in b)), hx(b.get('threadId')), str(int(bool(b.get('fork')))),
-             str(int(b.get('rewind') is not None)), str(int(sc is not None)), str(mask)]
-            + [hx(sc.get(k) if sc else None) for k in NAMES])
+    return (['1', opt(b.get('threadId')), str(int(bool(b.get('fork')))), str(int(b.get('rewind') is not None)),
+             str(int(sc is not None))] + [opt(sc.get(k) if sc else None) for k in NAMES])
 
 
 def harness_line(cs):
-    present = sum(1 << i for i, k in enumerate(NAMES) if cs['blocks'][k] is not None)
-    prints = [hx(fp(cs['blocks'][k]) if cs['blocks'][k] is not None else None) for k in NAMES]
-    w = [cs['p'], str(ecode(cs['engine'])), str(int(cs['resume'] is not None)), hx(cs['resume']), str(present), *prints,
-         *bind_fields(cs['binding0'])]
+    prints = [opt(fp(cs['blocks'][k]) if cs['blocks'][k] is not None else None) for k in NAMES]
+    w = [cs['p'], hx(cs['engine']), opt(cs['resume']), *prints, *bind_fields(cs['binding0'])]
     if cs['p'] == 'R':
         w += [*bind_fields(cs['binding1']), str(cs['compact']), str(cs['rec']), hx(cs['thread'])]
     return ' '.join(w)
@@ -216,7 +268,7 @@ def judged_cases():
         else:
             key = f'R {e[0]}'
         stat[key] = stat.get(key, 0) + 1
-    print(f'judged: {len(cases)} cases {dict(sorted(stat.items()))}')
+    print(f'judged: {len(cases)} cases ({len(fixed())} fixed) {dict(sorted(stat.items()))}')
     return cases, expect
 
 
@@ -253,26 +305,35 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (string edits of root.pruv)
 MUTANTS = [
-    ('codex_off', '  return engine == engine_claude() || engine == engine_codex();', '  return engine == engine_claude();'),
-    ('resume_empty_ok', 'has_resume && len(resume) > 0 && has_binding', 'has_resume && has_binding'),
-    ('bound_ignored', '&& string_eq(bound_thread, resume) && !fork', '&& !fork'),
-    ('fork_ignored', ' && !fork && !rewind;', ' && !rewind;'),
-    ('rewind_ignored', ' && !fork && !rewind;', ' && !fork;'),
-    ('stored_has_ignored', 'if reusable && (stored_has & bit) != 0 && string_eq', 'if reusable && string_eq'),
-    ('print_ignored', ' && string_eq(vec_get::<String>(stored, b), vec_get::<String>(prints, b)) {', ' {'),
-    ('pending_unlisted', '      if listed {\n        pending = pending | bit;', '      if true {\n        pending = pending | bit;'),
-    ('skip_flag_off', '        skipped = 1;', '        skipped = 0;'),
-    ('pack_swap', 'return send | pending << 3 | skipped << 6;', 'return pending | send << 3 | skipped << 6;'),
-    ('blocks_two', '  while b < 3\n    invariant 0 <= b && b <= 3\n    invariant 0 <= send',
-     '  while b < 2\n    invariant 0 <= b && b <= 3\n    invariant 0 <= send'),
-    ('applies_compacted', 'return has_pending && !compacted && has_binding', 'return has_pending && has_binding'),
-    ('applies_thread', ' && has_bound && string_eq(bound_thread, thread);', ' && has_bound;'),
-    ('applies_pending', 'return has_pending && !compacted', 'return !compacted'),
-    ('kept_same_off', '  let same: bool = has_resume && string_eq(resume, thread);', '  let same: bool = false;'),
-    ('kept_has_resume', '  let same: bool = has_resume && string_eq(resume, thread);', '  let same: bool = string_eq(resume, thread);'),
-    ('kept_sent_off', '(same || (sent & bit) != 0)', '(same)'),
-    ('kept_pending_off', 'if (pending & bit) != 0 && (same', 'if (same'),
-    ('compact_never', '  return has_sent_context;', '  return false;'),
+    ('codex_off', 'Engine::Codex => { return true; }', 'Engine::Codex => { return false; }'),
+    ('grok_on', '        _ => { return false; }', '        Engine::Grok => { return true; }\n        _ => { return false; }'),
+    ('resume_empty_ok', 'let free: bool = len(r) > 0 && string_eq', 'let free: bool = string_eq'),
+    ('bound_ignored', ' && string_eq(t, r) && !b.fork', ' && !b.fork'),
+    ('fork_ignored', ' && !b.fork && !b.rewind;', ' && !b.rewind;'),
+    ('rewind_ignored', ' && !b.fork && !b.rewind;', ' && !b.fork;'),
+    ('stored_none_matches', '  match stored {\n    None => { return false; }', '  match stored {\n    None => { return true; }'),
+    ('sent_none_skips', '      match b.sent {\n        None => { return false; }\n        Some(s) => {\n          match block {',
+     '      match b.sent {\n        None => { return true; }\n        Some(s) => {\n          match block {'),
+    ('print_ignored', 'Some(p) => { return string_eq(s, p); }', 'Some(p) => { return true; }'),
+    ('pending_unlisted', '      if listed {\n        return Some', '      if true {\n        return Some'),
+    ('skip_flag_off', 'skipped: skip_memory || skip_rules || skip_output', 'skipped: false'),
+    # the old packed-result swap: send and pending have different types now, so two send fields change places
+    ('send_swap', '    memory: has_text(prints, Block::Memory) && !skip_memory,\n    rules: has_text(prints, Block::Rules) && !skip_rules,',
+     '    memory: has_text(prints, Block::Rules) && !skip_rules,\n    rules: has_text(prints, Block::Memory) && !skip_memory,'),
+    ('block_dropped', '    output: has_text(prints, Block::Output) && !skip_output,', '    output: false,'),
+    ('applies_compacted', 'if w.compacted || !string_eq(t, thread) {', 'if !string_eq(t, thread) {'),
+    ('applies_thread', 'if w.compacted || !string_eq(t, thread) {', 'if w.compacted {'),
+    ('applies_pending', '  match waiting {\n    None => { return None; }',
+     '  match waiting {\n    None => { return Some(Prints { memory: None, rules: None, output: None }); }'),
+    ('kept_same_off', 'kept_prints(w.pick, resumed(w.resume, thread))', 'kept_prints(w.pick, false)'),
+    ('kept_has_resume', 'ensures !is_some(resume) ==> !result\n{\n  match resume {\n    None => { return false; }',
+     'ensures !is_some(resume) ==> !result\n{\n  match resume {\n    None => { return true; }'),
+    ('kept_sent_off', 'if same || sent {', 'if same {'),
+    ('kept_pending_off', 'memory: kept_print(same, pick.send.memory, pick.pending.memory),',
+     'memory: kept_print(true, pick.send.memory, pick.pending.memory),'),
+    ('compact_never', 'Some(s) => { return true; }', 'Some(s) => { return false; }'),
+    ('compact_no_binding', 'ensures !is_some(binding) ==> !result\n{\n  match binding {\n    None => { return false; }',
+     'ensures !is_some(binding) ==> !result\n{\n  match binding {\n    None => { return true; }'),
 ]
 
 
@@ -309,34 +370,65 @@ def run_mutants(cases, expect):
     return any(r['status'].endswith('SURVIVED') or r['status'].startswith('BROKEN') for r in results)
 
 
-# ---------------------------------------------------------------- structure (fn names, order, loop / branch spots)
+# ---------------------------------------------------------------- structure (types, fns, per-fn branch spots)
+def types_of(src):
+    """[(kind, name, variants or field names)] in order"""
+    out = []
+    src = re.sub(r'//.*', '', src)
+    for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+        items = [x.strip() for x in body.split(',') if x.strip()]
+        names = [re.sub(r'^pub ', '', x).split(':')[0].strip() + ':' + x.split(':', 1)[1].strip() if ':' in x else x
+                 for x in items]
+        out.append((kind, name, names))
+    return out
+
+
+def fn_body(src, name):
+    """the body of a top-level fn, without comments, Pruv contracts and assert lines"""
+    text = re.search(r'^(?:pub )?fn ' + name + r'\b.*?^}', src, re.M | re.S).group(0)
+    text = re.sub(r'//.*', '', text)
+    contract = re.search(r'^\{$', text, re.M)
+    body = text[contract.start():] if contract else text[text.index('{'):]
+    return '\n'.join(x for x in body.split('\n') if not x.strip().startswith('assert '))
+
+
 def run_structure():
     hand = (HERE / 'hand/sentctx.rs').read_text()
     root = ROOT.read_text()
+    ht, rt = types_of(hand), types_of(root)
     hf = re.findall(r'^(?:pub )?fn (\w+)', hand, re.M)
     rf = re.findall(r'^(?:pub )?fn (\w+)', root, re.M)
-    diffs = 0 if hf == rf else 1
-    print(f'fns hand {hf}\nfns root {rf}\nfn diff {diffs}')
+    diffs = (ht != rt) + (hf != rf)
+    print(f'types ({len(ht)} / {len(rt)}) {[t[1] for t in ht]} equal {ht == rt}\nfns hand {hf}\nfns root {rf}')
 
-    def body(src, name):
-        i = src.index(f'fn {name}(')
-        nxt = [x for x in (src.find('\nfn ', i + 1), src.find('\npub fn ', i + 1)) if x > 0]
-        return src[i:min(nxt) if nxt else len(src)]
+    def shape(body):
+        """loops, ifs, matches, text comparisons, calls of this file's fns in order"""
+        return (len(re.findall(r'\b(?:while|for) ', body)), len(re.findall(r'\bif ', body)),
+                len(re.findall(r'\bmatch ', body)),
+                len(re.findall(r'(?<![=!<>])[!=]= |\bstring_eq\(', body)),
+                [x for x in re.findall(r'\b(\w+)\(', body) if x in hf])
     for f in hf:
-        hb, rb = body(hand, f), body(root, f)
-        hb = hb[hb.index('{'):]
-        # the Pruv body without its contracts (requires / ensures / invariant / decreases / assert lines)
-        rb = '\n'.join(x for x in rb[rb.index('\n{'):].split('\n')
-                       if not re.match(r'\s*(requires|ensures|invariant|decreases|assert)\b', x))
-        h = (hb.count('while '), hb.count('if '), hb.count('=='), hb.count('|='))
-        r = (rb.count('while '), rb.count('if '), rb.count('==') + rb.count('string_eq('), len(re.findall(r'(\w+) = \1 \|', rb)))
-        print(f'  {f}: hand loops/ifs/eqs/or-assigns {h}, root {r}')
+        h, r = shape(fn_body(hand, f)), shape(fn_body(root, f))
+        # a fn's own name is not part of its body shape
+        h, r = (*h[:4], [x for x in h[4] if x != f]), (*r[:4], [x for x in r[4] if x != f])
+        print(f'  {f}: loops/ifs/matches/eqs {h[:4]} / {r[:4]}, calls {h[4]}{"" if h == r else f"  DIFF root calls {r[4]}"}')
         diffs += h != r
-    print(f'structure diff vs hand: {diffs}')
+    print(f'structure diff vs hand: {diffs} (over {len(ht)} types and {len(hf)} fns)')
     return bool(diffs)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(args.calls), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -346,12 +438,16 @@ def run_perf():
         if p.returncode:
             print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); continue
         rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for lane, j in rows.items():
             if lane.endswith('_pruv'):
-                h = rows[lane[:-5] + '_hand']
-                print(f"  {lane[:-5]:<8} n={j['n']:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[name + '_hand']
+                mp, mh = memory(exe, lane), memory(exe, name + '_hand')
+                print(f"  {name:<7} n={j['n']:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 

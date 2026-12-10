@@ -1,65 +1,88 @@
-# sentctx (LMAP-EN): the sent context skip rules
+# sentctx (LMAP-EN, re-pinned and re-shaped by LMAP-AAV): the sent context skip rules
 
-Port of the decision half of Lair `src/backend/sent-context.ts` at commit **590e20c4**: which context blocks a
-resumed engine request may leave out, and which prints a finished request records on its thread binding. Hand Rust
-was written first (`hand/sentctx.rs`); `root.pruv` has the same fns in the same order with the same loops and
-branches, plus contracts.
+Port of the decision half of Lair `src/backend/sent-context.ts` at commit **dc75b4738** (byte-identical to the first
+pin, 590e20c4): which context blocks a resumed engine request may leave out, and which prints a finished request records
+on its thread binding. Hand Rust was written first (`hand/sentctx.rs`); `root.pruv` has the same types and fns in the
+same order with the same matches and branches, plus contracts.
 
 ## Pieces
 
-| Lair 590e20c4 `src/backend/sent-context.ts` | Port | Kind |
+| Lair dc75b4738 `src/backend/sent-context.ts` | Port | Kind |
 |---|---|---|
-| :11 `BLOCKS` (memory, rules, output) | `block_count`, slots 0/1/2, bit `1 << b` | intent |
-| :17 `RESENDLESS_ENGINES` (`claude`, `codex`) | `engine_claude`, `engine_codex`, `resendless(engine)` | intent |
-| :20 `contextFingerprint` (sha256 hex, 16 chars) | host param: one print per present block | host (crypto) |
-| :36-52 `pickContextBlocks` | `pick_blocks` -> send mask \| pending mask << 3 \| skipped << 6 | intent |
-| :55-58 `withoutSentContext`, :75-83 `markCompacted` | `compact_drops(has_sent_context)` (the drop test; the copy and the `compacted` flag stay on the host) | intent |
-| :89-100 `recordCompleted` | `record_applies` (the early return) + `record_kept` (kept prints mask; 0 drops the field) | intent |
+| :6-9 `SentContext`, `ContextBlock`, `ContextBlocks` | `Prints`, `Block`, `Prints` (the print of each block that has text) | intent |
+| :11 `BLOCKS` (memory, rules, output) | `Block` variant order; the three blocks are written out one by one (LMAPPLAN136-G1) | intent |
+| :17 `RESENDLESS_ENGINES` (`claude`, `codex`) | `Engine` (threadslot's ENGINE_IDS), `resendless(Option<Engine>)` | intent |
+| :20 `contextFingerprint` (sha256 hex, 16 chars) | host param: one print per block that has text | host (crypto) |
+| :22-30 `ContextPick` | `ContextPick { send: BlockSet, pending: Prints, skipped }`; `resumeThreadId` and the texts stay with the host | intent |
+| :36-52 `pickContextBlocks` | `pick_blocks` (+ `reusable_thread`, `already_sent`, `same_print`, `has_text`, `pending_print`) | intent |
+| :55-58 `withoutSentContext`, :75-83 `markCompacted` | `compact_drops(Option<Binding>)` (the drop test; the copy and the `compacted` flag stay on the host) | intent |
+| :89-100 `recordCompleted` | `record_completed` -> `Option<Prints>` (None = the early return; all None drops the field) | intent |
 | :63-73, :103-105 `SentContexts` map, `pick`, `forget` | host (the pending map by turn id) | host |
 
 No bugs or accidents found: every case agrees with the Lair lines on both back ends, with no known differences.
 Two edges are covered and match Lair exactly: an empty resume id never skips (`Boolean('')`), and a `rewind`
-object `{}` counts as set (it is truthy).
+object `{}` counts as set (it is truthy). There are no known differences (no KD).
 
 ## Entries
 
-- `pick_blocks(engine, resume, has_resume, has_binding, bound_thread, has_bound, fork, rewind, stored: Vec<String>,
-  stored_has, prints: Vec<String>, present) -> i64`.
-  - `stored` and `prints` hold 3 slots each; an absent slot holds `""`.
-  - `stored_has` is the mask of keys in `binding.sentContext`; `present` is the mask of blocks with text.
-  - Proved: the result range; the pending field equals `present` for listed engines and is 0 otherwise; no skip means
-    every present block is sent; and no skip happens for an unlisted engine, a missing or empty resume, a missing
-    binding or bound thread, `fork`, `rewind`, or `stored_has == 0`.
-  - Proved on the locals before the return, not on the packed result: send ⊆ present, and a skip means send ≠ present.
-- `record_applies(has_pending, compacted, has_binding, bound_thread, has_bound, thread) -> bool`.
-- `record_kept(pending, sent, resume, has_resume, thread) -> i64`. Proved: kept ⊆ pending, pending ∩ sent ⊆ kept, and
-  without a resume id kept = pending ∩ sent.
-- `compact_drops(has_sent_context) -> bool`.
+- `resendless(engine: Option<Engine>) -> bool`. The host maps the exact engine string; any other string is None.
+- `pick_blocks(engine: Option<Engine>, resume: Option<String>, binding: Option<Binding>, prints: Prints) -> ContextPick`.
+  - `Binding { thread_id: Option<String>, fork, rewind, sent: Option<Prints> }`; `sent` None = no `sentContext` field.
+  - Proved: pending holds a print exactly where `prints` does for claude / codex and nothing otherwise; send ⊆ present;
+    without a skip every present block is sent; a skip leaves a present block out; no skip for an unlisted engine, a
+    missing resume or a missing binding. An empty resume, `fork` and `rewind` are asserted inside `reusable_thread`.
+- `record_completed(waiting: Option<Waiting>, bound_thread: Option<String>, thread: str) -> Option<Prints>`.
+  - `Waiting { pick: ContextPick, resume: Option<String>, compacted }`; `bound_thread` is the slot binding's
+    `threadId`.
+  - Proved: no write without a pending entry or a bound thread; `kept_prints` holds a print exactly where pending does
+    and the request resumed the thread or sent the block (so kept ⊆ pending, and without a resume kept = pending ∩ sent).
+- `compact_drops(binding: Option<Binding>) -> bool`. Proved: false without a binding.
 
-The thread ids and print comparisons use `string_eq` (hand Rust `==`). These comparisons are not stated in
-contracts (LMAPBZ-C1), so cases and mutants pin them.
+Thread id and print comparisons use `string_eq` (hand Rust `==`). They are not stated in contracts (LMAPBZ-C1), so
+cases and mutants pin them.
 
 ## How to run
 
 ```
 python3 bench/l3/sentctx/run.py                 # cases, mutants, structure, perf
 python3 bench/l3/sentctx/run.py --only cases    # or mutants | structure | perf
-python3 bench/l3/sentctx/run.py --lair-copy DIR # DIR/src/backend/sent-context.ts at 590e20c4, without the Lair repo
+python3 bench/l3/sentctx/run.py --lair-copy DIR # DIR/src/backend/sent-context.ts at dc75b4738, without the Lair repo
 ```
+
+The Lair repo is `$LAIR_REPO` (default `~/Projects/lair`). A lane without it gets the folder for `--lair-copy` from
+`python3 work/gapfix14c7/prep_lair_copy.py bench/l3/sentctx`.
 
 How the cases work:
 
-- `run.py` builds the cases: a grid of boundary cases plus `--random` (default 3000) random P and R cases, seed
-  `--seed`. Engines, resume ids (absent, empty, up to 64 bytes, non-ASCII), bindings and block texts all vary.
-- It copies the exact Lair lines into `work/lair/sent.ts`: line 3 (the `createHash` import) and lines 6-106. Each
-  line is asserted to occur once, and `EngineThread` and `Session` are given as `any`.
+- `run.py` builds fixed cases (every U+0000-U+001F in the ids, stored prints and block texts; every engine id plus
+  `''` and `Claude`; empty resume; bindings without `threadId` / `sentContext`; compact and record variants), a grid of
+  boundary cases and `--random` (default 3000) random P and R cases, seed `--seed`.
+- It takes the judged Lair lines (3 and 6-106) by number, checks each range against its sha256 (`RANGES`) and writes
+  them to `work/lair/sent.ts`, with `EngineThread` and `Session` given as `any`.
 - `judge.mjs` runs those lines under Node:
   - P cases call `pickContextBlocks`.
   - R cases run `SentContexts` through pick, an optional `markCompacted` and `recordCompleted`, then print the slot
     binding.
 - `harness.rs` runs hand Rust and Pruv on the same lines. For R cases it plays the host (the pending entry, the
-  binding field writes).
+  binding field writes). The packed numbers of the output protocol exist only in the harness.
 - Built with the release `pruvc-rs/target/release/pruvc` on rs/rust and rs/llvm.
+
+## Results (2026-12-10, LMAP-AAV)
+
+- Cases: 14,503 judged (976 fixed, 13,527 boundary + random) on rs/rust and rs/llvm, with 0 unexplained and 0 known
+  differences for both hand and Pruv. P 3,884 (494 that skip), R 10,619.
+- Mutants: 22 of 22 killed: 14 refuted by the verifier, 6 detected by the cases, 2 rejected as `verify_unknown`
+  that the cases also detect in an unverified build.
+- Structure vs hand: 7 types and 12 fns, 0 differences.
+- Perf, smoke (PC Linux WSL, main d7728289 + LMAP-AAV, median of 15 interleaved rounds, 100,000 calls per cell).
+  Ratio is Pruv / hand. Allocations (116,100 / 112,800 per cell), peak heap (48 B) and max RSS are the same in both
+  lanes. The results are owned strings now, so both lanes allocate.
+
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| pick_blocks | 0.861 | 1.422 (GAPS LMAPAAV-P1) |
+| record_completed | 0.851 | 1.511 (GAPS LMAPAAV-P2: per-call record views and entry checks) |
+
 
 ## Results (2026-12-05, Mac)
 
@@ -87,7 +110,7 @@ How the cases work:
 ## Perf (PC Linux, REMEAS-2, K=5)
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+median (min-max) of the per-run ratios. These counted numbers are for the earlier shape (codes and bit masks, pin 590e20c4).
 
 | back end | cell | ratio | verdict |
 |---|---|---|---|
