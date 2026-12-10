@@ -25,12 +25,13 @@ pub struct EngineFlags {
     pub cursor: bool,
 }
 
-// `scope.kind === 'all'` is scope_all; scope_project is `scope.projectId` of a project scope
+// McpServerSummary.scope: kind 'all', or kind 'project' with its projectId
+pub enum Scope { All, Project(String) }
+
 pub struct McpServer {
     pub enabled: bool,
     pub engines: EngineFlags,
-    pub scope_all: bool,
-    pub scope_project: Option<String>,
+    pub scope: Scope,
 }
 
 // temporary: `temporary === true`; engine: None when the record's `engine` is not a string
@@ -142,11 +143,14 @@ pub fn usable_mcp_servers(servers: &[McpServer], engine: RecordEngine, project: 
     while i < n {
         let s: &McpServer = &servers[i];
         if s.enabled && engine_on(&s.engines, engine) {
-            let mut ok: bool = s.scope_all;
-            if let Some(p) = project {
-                if let Some(q) = &s.scope_project {
-                    if !p.is_empty() && q == p {
-                        ok = true;
+            let mut ok: bool = false;
+            match &s.scope {
+                Scope::All => ok = true,
+                Scope::Project(q) => {
+                    if let Some(p) = project {
+                        if !p.is_empty() && q == p {
+                            ok = true;
+                        }
                     }
                 }
             }

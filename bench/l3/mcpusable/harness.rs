@@ -81,9 +81,8 @@ macro_rules! servers {
                 enabled: r.enabled,
                 engines: $m::EngineFlags { codex: f[0], claude: f[1], agy: f[2], grok: f[3], opencode: f[4], kiro: f[5],
                                            qwen: f[6], gemini: f[7], copilot: f[8], cursor: f[9] },
-                scope_all: r.all,
                 // an all scope has no projectId
-                scope_project: if r.all { None } else { Some(r.project) },
+                scope: if r.all { $m::Scope::All } else { $m::Scope::Project(r.project) },
             }
         }).collect::<Vec<$m::McpServer>>()
     };

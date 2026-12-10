@@ -361,7 +361,7 @@ MUTANTS = [
     ('agy_code', 'if engine == RecordEngine::Live(Engine::Agy) {\n    return move out;',
      'if engine == RecordEngine::Live(Engine::Grok) {\n    return move out;'),
     ('usable_enabled', 'if s.enabled && engine_on(s.engines, engine) {', 'if engine_on(s.engines, engine) {'),
-    ('usable_scope_all', 'let mut ok: bool = s.scope_all;', 'let mut ok: bool = !s.scope_all;'),
+    ('usable_scope_all', 'Scope::All => { ok = true; }', 'Scope::All => {}'),
     ('usable_boolean', 'if len(p) > 0 && string_eq(q, p)', 'if string_eq(q, p)'),
     ('usable_project_eq', 'string_eq(q, p) { ok = true; }', 'len(q) == len(p) { ok = true; }'),
     ('session_temp', 'if s.temporary {', 'if s.temporary && !s.temporary {'),
