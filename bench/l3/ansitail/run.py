@@ -1,6 +1,7 @@
-"""Verify and judge the ANSI tail port against Lair 8bd72631."""
+"""Verify and judge the ANSI tail port against Lair dc75b4738."""
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -9,27 +10,38 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/ansitail.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
-PIN = '8bd72631'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+PIN = 'dc75b4738'
 SOURCE = 'src/backend/engine-install.ts'
 MUTANTS = {
     'drop-check-decoration': ('cp == 9989', 'cp == 9990'),
     'ignore-tab-indent': ('b == 32 || b == 9', 'b == 32 || b == 11'),
     'miscount-astral': ('if end - start == 4 { units = 2; }',
                         'if end - start == 3 { units = 2; }'),
-    'raw-limit': ('fn raw_policy_max() -> i64 { return 8000; }',
-                  'fn raw_policy_max() -> i64 { return 7999; }'),
-    'display-limit': ('fn display_utf16_max() -> i64 { return 8000; }',
-                      'fn display_utf16_max() -> i64 { return 7999; }'),
+    'raw-limit': ('fn raw_policy_max() -> usize { return 8000; }',
+                  'fn raw_policy_max() -> usize { return 7999; }'),
+    'display-limit': ('fn display_utf16_max() -> usize { return 8000; }',
+                      'fn display_utf16_max() -> usize { return 7999; }'),
     'one-fewer-line': ('if left == 1 { return string_from(subview(text, start, end)); }',
                        'if left <= 2 { return string_from(subview(text, start, end)); }'),
-    'skip-initial-lf': ('term_plain(0, data);', 'term_plain(6, data);'),
+    'skip-initial-lf': ('let fresh: AnsState = AnsState { mode: Mode::Plain, skip_lf: false };',
+                        'let fresh: AnsState = AnsState { mode: Mode::Plain, skip_lf: true };'),
+    'st-returns-to-string': ('if code && c == 92 { return to(Mode::Plain, skip); }',
+                             'if code && c == 92 { return to(Mode::CtrlString, skip); }'),
+    'skip-lf-kept': ('u.code == 10 { return to(Mode::Plain, false); }', 'u.code == 10 { return to(Mode::Plain, true); }'),
+    'c2a0-is-c1': ('if s[i + 1] < 160 {',
+                   'if s[i + 1] == 160 { return Unit { kind: UnitKind::Code, code: 159 }; }\n    if s[i + 1] < 160 {'),
+    'lf-is-newline': ('if u.kind == UnitKind::Code && u.code == 13 {',
+                      'if u.kind == UnitKind::Code && (u.code == 13 || u.code == 10) {'),
+    'lines-count-trailing-lf': ('while end > 0 && text[end - 1] == 10 &&', 'while false && end > 0 && text[end - 1] == 10 &&'),
 }
 
 
@@ -43,9 +55,6 @@ def structure():
     hand, pruv = (pattern.findall(path.read_text()) for path in (HAND, ROOT))
     if hand != pruv:
         raise RuntimeError(f'Function order differs: {hand} != {pruv}')
-    reused = (REPO / 'bench/l0/term_plain.pruv').read_bytes()
-    if not ROOT.read_bytes().startswith(reused):
-        raise RuntimeError('The reused terminal cleaner differs from bench/l0/term_plain.pruv')
     print(f'structure: {len(hand)} functions in identical order, diff 0', flush=True)
 
 
@@ -95,9 +104,8 @@ def build(compiler, backend, path, root=ROOT, manifest=MANIFEST):
         raise RuntimeError(result['errors'] or result['stderr'])
     extra = []
     if result['ll']:
-        extra, error = compiler.build_llvm_objects(result['ll'], 'ansitail', str(path))
-        if error:
-            raise RuntimeError(error)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, result['ll'], REPO / 'pruvc/runtime.c', 'ansitail', compiler.RUSTC)
         extra = [*extra, '--cfg', 'pruv_llvm']
     return harness(path, result['rs'], compiler.RUSTC, extra)
 
@@ -133,6 +141,42 @@ def mutants(compiler, backend, path):
     return killed == len(MUTANTS)
 
 
+def perf_run(exe, cell, lane, calls):
+    """one lane in its own process: its JSON line plus the process max RSS in MiB"""
+    with open(WORK / 'perf.out', 'w+') as out:
+        process = subprocess.Popen([str(exe), 'perf', cell, lane, str(calls)], stdout=out, stderr=subprocess.STDOUT)
+        _, status, usage = os.wait4(process.pid, 0)
+        process.returncode = status
+        out.seek(0)
+        text = out.read()
+    if status:
+        raise RuntimeError(text[-500:])
+    got = json.loads(text)
+    got['rss_mib'] = usage.ru_maxrss / (1 << 20 if sys.platform == 'darwin' else 1 << 10)
+    return got
+
+
+def perf(exe, backend, cells, rounds):
+    head = command(['git', '-C', REPO, 'rev-parse', '--short', 'HEAD'], check=False).stdout.strip()
+    print(f'rs/{backend} perf smoke on {sys.platform}, tree {head or "?"}, load {os.getloadavg()[0]:.1f}, '
+          f'{rounds} alternating processes of 3 passes, ratio = Pruv / hand', flush=True)
+    for cell in cells.split(','):
+        name, calls = cell.split(':')
+        if rounds <= 0 or int(calls) <= 0:
+            raise ValueError('Rounds and repetitions must be positive')
+        got = {'hand': [], 'pruv': []}
+        for k in range(rounds):
+            for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                got[lane].append(perf_run(exe, name, lane, calls))
+        median = lambda lane, key: sorted(j[key] for j in got[lane])[rounds // 2]
+        parts = []
+        for key in ('median_ns', 'allocs', 'peak_heap', 'rss_mib'):
+            h, s = median('hand', key), median('pruv', key)
+            parts.append(f'{key} {s:.1f}/{h:.1f}' + (f' = {s / h:.3f}x' if h else ''))
+        check = '' if got['hand'][0]['check'] == got['pruv'][0]['check'] else '  CHECK MISMATCH'
+        print(f'  {name:<18} ' + '; '.join(parts) + check, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--only', choices=['structure', 'cases', 'mutants', 'perf'])
@@ -140,7 +184,7 @@ def main():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=500)
     parser.add_argument('--rounds', type=int, default=7)
-    parser.add_argument('--cells', default='sanitize_display:200,trim_utf16_tail:1000,last_lines:1000',
+    parser.add_argument('--cells', default='sanitize_display:200,trim_utf16_tail:1000,last_lines:1000,term_state:20',
                         help='comma-separated name:repetitions')
     args = parser.parse_args()
     structure()
@@ -167,11 +211,7 @@ def main():
             if args.only in (None, 'mutants'):
                 ok &= mutants(compiler, backend, path / 'mutants')
             if args.only in (None, 'perf'):
-                for cell in args.cells.split(','):
-                    name, calls = cell.split(':')
-                    if args.rounds <= 0 or int(calls) <= 0:
-                        raise ValueError('Rounds and repetitions must be positive')
-                    print(command([exe, 'perf', name, args.rounds, calls]).stdout.strip(), flush=True)
+                perf(exe, backend, args.cells, args.rounds)
         except (RuntimeError, subprocess.SubprocessError) as exc:
             print(f'rs/{backend}: {getattr(exc, "stderr", None) or exc}', file=sys.stderr, flush=True)
             ok = False

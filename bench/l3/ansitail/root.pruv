@@ -1,81 +1,86 @@
 // Streaming terminal-text cleaner: drop CSI, OSC/DCS/SOS/PM/APC strings and C0/C1/DEL
 // controls, keep tab/LF/CR, then fold CR and CRLF to a single LF.
-// State: 0 plain, 1 ESC, 2 ESC + intermediate, 3 CSI, 4 control string, 5 control string
-// after ESC (possible ST); plus 6 when an LF right after a CR must be skipped.
-fn pack(a: i64, skip: bool, e: i64) -> i64
-  requires 0 <= a && a < 6 && 0 <= e && e < 3
-  ensures 0 <= result && result < 48
+// Origin: bench/l0/term_plain.pruv (packed i64 state there); this copy uses enums and records (LMAP-ZM).
+
+// CtrlStringEsc: a control string right after ESC (possible ST).
+pub enum Mode { Plain, Esc, EscInter, Csi, CtrlString, CtrlStringEsc }
+pub enum Emit { Nothing, Char, Newline }
+pub enum UnitKind { Code, Other }
+// skip_lf: an LF right after a CR must be skipped.
+pub struct AnsState { mode: Mode, skip_lf: bool }
+pub struct Step { state: AnsState, emit: Emit }
+// Code: an ASCII or U+0080..U+009F character, its code in `code`. Other: anything else (`code` is 0, never read).
+pub struct Unit { kind: UnitKind, code: u8 }
+
+// A step that emits nothing.
+fn to(mode: Mode, skip_lf: bool) -> Step
 {
-  let mut s: i64 = a;
-  if skip { s = a + 6; }
-  return s * 4 + e;
+  return Step { state: AnsState { mode: mode, skip_lf: skip_lf }, emit: Emit::Nothing };
 }
-// Emit one kept character c through the CR/LF fold. e: 0 none, 1 the character, 2 a LF.
-fn emit(skip: bool, c: i64) -> i64
-  requires 0 <= c && c <= 256
-  ensures 0 <= result && result < 48
+// Emit one kept character through the CR/LF fold.
+fn emit(skip_lf: bool, u: Unit) -> Step
 {
-  if skip && c == 10 { return pack(0, false, 0); }
-  if c == 13 { return pack(0, true, 2); }
-  return pack(0, false, 1);
-}
-// One step for character class c: an ASCII or U+0080..U+009F code, or 256 for anything else.
-// Result is next_state * 4 + emission.
-fn trans(st: i64, c: i64) -> i64
-  requires 0 <= st && st < 12 && 0 <= c && c <= 256
-  ensures 0 <= result && result < 48
-{
-  let skip: bool = st >= 6;
-  let mut a: i64 = st % 6;
-  if a == 5 {
-    if c == 92 { return pack(0, skip, 0); }
-    a = 4;
+  if skip_lf && u.kind == UnitKind::Code && u.code == 10 { return to(Mode::Plain, false); }
+  if u.kind == UnitKind::Code && u.code == 13 {
+    return Step { state: AnsState { mode: Mode::Plain, skip_lf: true }, emit: Emit::Newline };
   }
-  if a == 1 || a == 2 {
-    if 32 <= c && c <= 47 { return pack(2, skip, 0); }
-    if a == 1 {
-      if c == 91 { return pack(3, skip, 0); }
-      if c == 93 || c == 80 || c == 88 || c == 94 || c == 95 { return pack(4, skip, 0); }
+  return Step { state: AnsState { mode: Mode::Plain, skip_lf: false }, emit: Emit::Char };
+}
+fn trans(st: AnsState, u: Unit) -> Step
+{
+  let skip: bool = st.skip_lf;
+  let code: bool = u.kind == UnitKind::Code;
+  let c: u8 = u.code;
+  let mut mode: Mode = st.mode;
+  if mode == Mode::CtrlStringEsc {
+    if code && c == 92 { return to(Mode::Plain, skip); }
+    mode = Mode::CtrlString;
+  }
+  if mode == Mode::Esc || mode == Mode::EscInter {
+    if code && 32 <= c && c <= 47 { return to(Mode::EscInter, skip); }
+    if mode == Mode::Esc {
+      if code && c == 91 { return to(Mode::Csi, skip); }
+      if code && (c == 93 || c == 80 || c == 88 || c == 94 || c == 95) { return to(Mode::CtrlString, skip); }
     }
-    if 48 <= c && c <= 126 { return pack(0, skip, 0); }
-    a = 0;
+    if code && 48 <= c && c <= 126 { return to(Mode::Plain, skip); }
+    mode = Mode::Plain;
   }
-  if a == 3 {
-    if 64 <= c && c <= 126 { return pack(0, skip, 0); }
-    return pack(3, skip, 0);
+  if mode == Mode::Csi {
+    if code && 64 <= c && c <= 126 { return to(Mode::Plain, skip); }
+    return to(Mode::Csi, skip);
   }
-  if a == 4 {
-    if c == 7 || c == 156 { return pack(0, skip, 0); }
-    if c == 27 { return pack(5, skip, 0); }
-    return pack(4, skip, 0);
+  if mode == Mode::CtrlString {
+    if code && (c == 7 || c == 156) { return to(Mode::Plain, skip); }
+    if code && c == 27 { return to(Mode::CtrlStringEsc, skip); }
+    return to(Mode::CtrlString, skip);
   }
-  if c == 27 { return pack(1, skip, 0); }
-  if c == 155 { return pack(3, skip, 0); }
-  if c == 157 || c == 144 || c == 159 || c == 158 || c == 152 { return pack(4, skip, 0); }
-  if c == 9 || c == 10 || c == 13 { return emit(skip, c); }
-  if c < 32 || c == 127 || (128 <= c && c <= 159) { return pack(0, skip, 0); }
-  return emit(skip, c);
+  if !code { return emit(skip, u); }
+  if c == 27 { return to(Mode::Esc, skip); }
+  if c == 155 { return to(Mode::Csi, skip); }
+  if c == 157 || c == 144 || c == 159 || c == 158 || c == 152 { return to(Mode::CtrlString, skip); }
+  if c == 9 || c == 10 || c == 13 { return emit(skip, u); }
+  if c < 32 || c == 127 || (128 <= c && c <= 159) { return to(Mode::Plain, skip); }
+  return emit(skip, u);
 }
-// Class of the character starting at byte i.
-fn class(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
-  ensures 0 <= result && result <= 256
+// The character starting at byte i.
+fn unit_at(s: str, i: usize) -> Unit
+  requires i < len(s)
 {
-  let b: i64 = s[i];
-  if b < 128 { return b; }
+  let b: u8 = s[i];
+  if b < 128 { return Unit { kind: UnitKind::Code, code: b }; }
   if b == 194 && i + 1 < len(s) {
-    if s[i + 1] < 160 { return s[i + 1]; }
+    if s[i + 1] < 160 { return Unit { kind: UnitKind::Code, code: s[i + 1] }; }
   }
-  return 256;
+  return Unit { kind: UnitKind::Other, code: 0 };
 }
 // End of the character starting at boundary i.
-fn next(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
+fn next(s: str, i: usize) -> usize
+  requires i < len(s)
   ensures i < result && result <= len(s)
-  ensures is_char_boundary(s, result)
+  ensures is_char_boundary(s, i64(result))
 {
-  let mut j: i64 = i + 1;
-  while j < len(s) && !is_char_boundary(s, j)
+  let mut j: usize = i + 1;
+  while j < len(s) && !is_char_boundary(s, i64(j))
     invariant i < j && j <= len(s)
     decreases len(s) - j
   {
@@ -83,49 +88,43 @@ fn next(s: str, i: i64) -> i64
   }
   return j;
 }
-fn term_plain(state: i64, data: str) -> str ! alloc
-  requires 0 <= state && state < 12
+pub fn term_plain(state: AnsState, data: str) -> String ! alloc
   requires len(data) <= 1_000_000_000_000
   ensures len(result) <= len(data)
 {
-  let mut st: i64 = state;
-  let mut out: String = string_with_capacity(len(data));
-  let mut i: i64 = 0;
+  let mut st: AnsState = state;
+  let mut out: String = string_with_capacity(i64(len(data)));
+  let mut i: usize = 0;
   while i < len(data)
-    invariant 0 <= i && i <= len(data)
-    invariant 0 <= st && st < 12
-    invariant is_char_boundary(data, i)
+    invariant i <= len(data)
+    invariant is_char_boundary(data, i64(i))
     invariant len(out) <= i
     decreases len(data) - i
   {
-    let j: i64 = next(data, i);
-    let t: i64 = trans(st, class(data, i));
-    st = t / 4;
-    let e: i64 = t % 4;
-    if e == 1 {
-      out = string_push_str(move out, subview(data, i, j));
+    let j: usize = next(data, i);
+    let t: Step = trans(st, unit_at(data, i));
+    st = t.state;
+    if t.emit == Emit::Char {
+      out = string_push_str(move out, subview(data, i64(i), i64(j)));
     }
-    if e == 2 {
+    if t.emit == Emit::Newline {
       out = string_push_str(move out, "\n");
     }
     i = j;
   }
-  return string_into_str(move out);
+  return move out;
 }
-fn term_state(state: i64, data: str) -> i64
-  requires 0 <= state && state < 12
+pub fn term_state(state: AnsState, data: str) -> AnsState
   requires len(data) <= 1_000_000_000_000
-  ensures 0 <= result && result < 12
 {
-  let mut st: i64 = state;
-  let mut i: i64 = 0;
+  let mut st: AnsState = state;
+  let mut i: usize = 0;
   while i < len(data)
-    invariant 0 <= i && i <= len(data)
-    invariant 0 <= st && st < 12
-    invariant is_char_boundary(data, i)
+    invariant i <= len(data)
+    invariant is_char_boundary(data, i64(i))
     decreases len(data) - i
   {
-    st = trans(st, class(data, i)) / 4;
+    st = trans(st, unit_at(data, i)).state;
     i = next(data, i);
   }
   return st;
@@ -133,9 +132,9 @@ fn term_state(state: i64, data: str) -> i64
 
 struct Cut { start: usize, end: usize }
 
-pub fn display_utf16_max() -> i64 { return 8000; }
+pub fn display_utf16_max() -> usize { return 8000; }
 
-pub fn raw_policy_max() -> i64 { return 8000; }
+pub fn raw_policy_max() -> usize { return 8000; }
 
 fn horizontal(b: u8) -> bool { return b == 32 || b == 9; }
 
@@ -155,7 +154,7 @@ fn decoration_cut(line: str) -> Cut
     decreases len(line) - i
   { i = i + 1; }
   if i == len(line) || !is_char_boundary(line, i64(i)) { return Cut { start: 0, end: 0 }; }
-  let mut j: usize = usize(next(line, i64(i)));
+  let mut j: usize = next(line, i);
   let mut cp: i64 = 0;
   if j - i == 3 {
     cp = ((i64(line[i]) & 15) << 12) | ((i64(line[i + 1]) & 63) << 6) | (i64(line[i + 2]) & 63);
@@ -195,19 +194,18 @@ pub fn strip_decoration(line: str) -> String ! alloc
   return push_stripped(move out, line);
 }
 
-fn tail_start(text: str, budget: i64) -> usize
-  requires 0 <= budget
+fn tail_start(text: str, budget: usize) -> usize
   ensures 0 <= result && result <= len(text)
   ensures is_char_boundary(text, i64(result))
   ensures len(text) <= budget ==> result == 0
 {
   if len(text) <= budget { return 0; }
   let mut end: usize = len(text);
-  let mut left: i64 = budget;
+  let mut left: usize = budget;
   while end > 0 && left > 0
     invariant 0 <= end && end <= len(text)
     invariant is_char_boundary(text, i64(end))
-    invariant 0 <= left && left <= budget
+    invariant left <= budget
     decreases end
   {
     let mut start: usize = end - 1;
@@ -215,7 +213,7 @@ fn tail_start(text: str, budget: i64) -> usize
       invariant 0 <= start && start < end
       decreases start
     { start = start - 1; }
-    let mut units: i64 = 1;
+    let mut units: usize = 1;
     if end - start == 4 { units = 2; }
     if units > left { break; }
     left = left - units;
@@ -224,16 +222,16 @@ fn tail_start(text: str, budget: i64) -> usize
   return end;
 }
 
-fn utf16_units(text: str) -> i64
-  ensures 0 <= result && result <= len(text)
+fn utf16_units(text: str) -> usize
+  ensures result <= len(text)
 {
   let mut i: usize = 0;
-  let mut units: i64 = 0;
+  let mut units: usize = 0;
   while i < len(text)
-    invariant 0 <= units && units <= i && i <= len(text)
+    invariant units <= i && i <= len(text)
     decreases len(text) - i
   {
-    let j: usize = usize(next(text, i64(i)));
+    let j: usize = next(text, i);
     units = units + 1;
     if j - i == 4 { units = units + 1; }
     i = j;
@@ -256,11 +254,11 @@ pub fn bounded_tail(current: str, piece: str) -> String ! alloc
   ensures len(current) + len(piece) <= raw_policy_max() ==> len(result) == len(current) + len(piece)
 {
   if len(piece) == 0 { return string_from(current); }
-  let budget: i64 = raw_policy_max();
+  let budget: usize = raw_policy_max();
   let start: usize = tail_start(piece, budget);
   let mut current_start: usize = len(current);
   if start == 0 {
-    let units: i64 = utf16_units(piece);
+    let units: usize = utf16_units(piece);
     if units <= budget { current_start = tail_start(current, budget - units); }
   }
   let mut out: String = string_with_capacity(i64((len(current) - current_start) + (len(piece) - start)));
@@ -269,8 +267,7 @@ pub fn bounded_tail(current: str, piece: str) -> String ! alloc
   return move out;
 }
 
-pub fn last_lines(text: str, count: i64) -> String ! alloc
-  requires count >= 0
+pub fn last_lines(text: str, count: usize) -> String ! alloc
   ensures len(result) <= len(text)
   ensures count == 0 ==> len(result) == 0
   ensures count > 0 && len(text) == 1 && text[0] != 10 ==> len(result) == 1
@@ -284,7 +281,7 @@ pub fn last_lines(text: str, count: i64) -> String ! alloc
     decreases end
   { end = end - 1; }
   let mut start: usize = end;
-  let mut left: i64 = count;
+  let mut left: usize = count;
   while start > 0
     invariant 0 <= start && start <= end
     invariant 1 <= left
@@ -303,7 +300,8 @@ pub fn sanitize_display(data: str) -> String ! alloc
   requires len(data) <= 1_000_000_000_000
   ensures len(result) <= len(data)
 {
-  let plain: str = term_plain(0, data);
+  let fresh: AnsState = AnsState { mode: Mode::Plain, skip_lf: false };
+  let plain: str = string_into_str(term_plain(fresh, data));
   let mut out: String = string_with_capacity(len(plain));
   let mut start: usize = 0;
   let mut i: usize = 0;

@@ -1,29 +1,39 @@
-# Network request ring: slice / weight / eviction / event ladder, editor candidate
+# Network request ring: slice / clip / headers / weight / eviction / event ladder, editor candidate
 
-This LMAP-OG piece ports the pure parts of Lair `src/desktop/browser/network-records.ts` (lines 1-111) and `editCandidate`
-(`src/desktop/browser/agent-type.ts` lines 71-80) at commit `33d3e35c` (read only via `git show`). The Node judge pins the
-sha256 of both texts (`63d85501…` for the whole file, `acd2e752…` for the `editCandidate` text), runs the real TypeScript
-with a fake redactor (`secret` becomes `[redacted]`) and a fake `Date.now`, and observes the ring through real `touchNet`,
-`confirmDocument` and `recordNet` calls.
+This LMAP-OG piece, moved to a new pin by LMAP-ZL, ports the pure parts of Lair `src/desktop/browser/network-records.ts`
+(lines 1-125), `editCandidate` (`src/desktop/browser/agent-type.ts` lines 74-83) and `overNetLimit` / `addressHeaderName` /
+`secretHeaderName` (`src/desktop/browser/net-redact.ts` lines 8-20) at commit `dc75b4738` (read only via `git show`). The
+Node judge pins the sha256 of the three texts (`e0763d44…`, `d22f705d…`, `5b9e1f3f…`), runs the real TypeScript with fake
+host pieces (the redactor turns `secret` into `[redacted]`, `redactText` turns `key` into `K` and `pin` into
+`<pin-hidden>`, `redactNetUrl` hides a `pw=` value, plus `Date.now`) and observes `clip`, `trimHeaders`, `touchNet`,
+`confirmDocument` and `recordNet`.
 
-Host (not ported): `Date.now`, the record Map and `NetRecord` objects, CDP params and method dispatch, the redactor, the
-60-entry header slice, `typeof` guards, `String(value)`, duplicate-key collapse.
+Host (not ported): `Date.now`, the record Map and `NetRecord` objects, CDP params and method dispatch, the redactor,
+`redactText`, `redactNetUrl`, the 60-entry header slice, `typeof` guards, `String(value)`, duplicate-key collapse.
 
-## Entries
+## Entries (hand Rust and Pruv: same functions, same order, same types)
 
 | Entry | Result |
 | --- | --- |
-| `slice_end(s, max)` | byte end of the longest whole-char prefix of at most `max` UTF-16 units |
-| `post_cut(post)` | `slice_end(post, 2048) < len(post)` |
-| `header_cost(name, value)` | byte length of the capped name (100) / value (1000) pair |
-| `net_weight(url, post, failure, mime, req_headers, res_headers)` | 200 + the six scalars |
-| `bytes_after(bytes, weight, old)` | `bytes + weight - old` |
-| `ring_evict(weights, bytes)` | drop count (oldest first) while `left > 200 \|\| (total > 1 MiB && left > 1)`; -1 for a weight outside 0..2^40 |
-| `confirm_pick(loader_set, main, is_doc, loader_eq, inout lift)` | writes 1/0 per record, returns the count |
+| `slice_end(s, max: usize) -> usize` | byte end of the longest whole-char prefix of at most `max` UTF-16 units |
+| `post_cut(post) -> bool` | the raw post is longer than 2048 units |
+| `over_net_limit(text) -> bool` | over 1 MiB (units, then UTF-8 bytes) |
+| `secret_header_name(name) -> bool` | ASCII-case-insensitive `SECRET_NAME` substring test |
+| `address_header_name(name) -> bool` | `location` / `referer` / `referrer` |
+| `clip_step(text, masked, limit) -> ClipStep` | `Empty`, `Keep`, `Recut` (host runs `redactText`, then `slice_end(again, limit)`) |
+| `header_step(name, value) -> HeaderStep` | `Blank`, `Secret`, `Address`, `Plain` |
+| `header_bytes(headers: Vec<Header>) -> usize` | byte total of the stored pairs |
+| `net_weight(Sizes, req, res) -> usize` | 200 + the six sizes |
+| `bytes_after(bytes, weight, old) -> usize` | `bytes + weight - old` |
+| `ring_evict(weights: Vec<usize>, bytes) -> Option<usize>` | drop count (oldest first); `None` for a weight over the total |
+| `confirm_pick(loader_set, rows: Vec<DocRow>) -> Vec<usize>` | lifted indices, ascending, exactly the matching rows (proved) |
 | `is_main(frame_known, same)` | main-frame test |
-| `net_event_verdict(...)` | code 0 nothing, 1 main frame only, 2 main frame + loader, 3 redirect, 4 new record, 5 response, 6 data, 7 finished, 8 canceled, 9 failed with text, 10 failed generic |
-| `edit_candidate(editable, focusable)` | 0 not an editor, 1 plain, 2 richtext |
-| `edit_scan(kinds, values)` | last property wins |
+| `net_event_verdict(NetEvent, EventFacts) -> NetStep` | the event ladder |
+| `edit_candidate(Editable, focusable) -> EditPick` | `{ editor, richtext, focusable }` |
+| `edit_scan(props: Vec<Prop>) -> EditPick` | last property wins |
+
+Private helpers on both sides: `utf16_units`, `fold_byte`, `fold_at`. Structure differences: 0 (run.py checks the function
+names, order and visibility; slices in hand Rust are `Vec` params in Pruv).
 
 ## Unit choice
 
@@ -35,22 +45,24 @@ and is never widened to `i64` (LMAPHE-S1).
 
 - KD-1: a TS slice that splits a surrogate pair leaves a lone surrogate. The spec cuts before the char; the judge asserts
   the TS result differs for those fixtures.
-- KD-2: the `ring_evict` -1 guard (weight outside 0..2^40) is unreachable from TS; covered by spec-only fixtures.
-- A post cut is computed on the raw `postData` units; `edit_scan` takes codes from the host.
+- KD-2: the `ring_evict` `None` guard is unreachable from TS (the byte total is the sum of the weights); spec-only fixtures.
+- KD-3: `toLowerCase()` in `secretHeaderName` folds non-ASCII letters (U+212A KELVIN SIGN to `k`); the port folds ASCII
+  only. The judge asserts the TS result for those fixtures.
+- KD-4: a lone surrogate (3 bytes for `Buffer.byteLength`) has no UTF-8 `str` input; host side.
+- `header_bytes` skips a pair with a side over 1 MiB (cannot come out of `clip`); spec-only fixtures.
 
 ## Gaps cited
 
 LMAPJE-P1 / KR-P1 / LG-P1 (tiny cross-object entry, `edit_candidate_tiny`), LMAPHB-P1 / HC-P1 (rs/llvm cross-object entry
-not inlined, `ring_evict_L`), LMAPHW-P2 (array-arg entry), LMAPKG-S1 / KO-G1 (no `is_char_boundary` ensures through a usize
-index), LMAPHE-S1. Entry requires are the code ranges only; no per-element `forall`.
+not inlined, `ring_evict_L`), LMAPHE-S1. New cells over hand are in the GAPS rows named `LMAPZL-*`.
 
 ## Run
 
-`python3 run.py --lair-copy <dir with src/desktop/browser/{network-records,agent-type}.ts> [--perf --rounds 7]` (the PC has no
-Lair checkout; without `--lair-copy` the files are read from `/Users/spica4345/Projects/lair` at `33d3e35c`). Files:
-`hand/netrecords.rs`, `root.pruv`, `judge.mjs`, `harness.rs`, `run.py`.
+`python3 run.py [--lair-copy <dir with src/desktop/browser/...>] [--perf --rounds 7 | --perf-only]`. Without `--lair-copy`
+the three files are read from `$LAIR_REPO` (default `~/Projects/lair`) at `dc75b4738`. Files: `hand/netrecords.rs`,
+`root.pruv`, `judge.mjs`, `harness.rs`, `run.py`.
 
-## Perf (PC Linux, REMEAS-11, K=5)
+## Perf history (pin 33d3e35c, PC Linux, REMEAS-11, K=5)
 
 Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 4.4-20.1 at run start (loaded: up to 2 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios.

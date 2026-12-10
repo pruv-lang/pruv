@@ -26,7 +26,7 @@ async function oracle() {
   const lines = ranges.flatMap(([first, last, hash]) => {
     const slice = pinned.slice(first - 1, last);
     assert.equal(createHash('sha256').update(slice.join('\n')).digest('hex'), hash,
-      `8bd72631 lines ${first}-${last}`);
+      `dc75b4738 lines ${first}-${last}`);
     return slice;
   });
   const copy = join(work, 'oracle.ts');
@@ -35,7 +35,7 @@ async function oracle() {
   let offset = 0;
   for (const [first, last] of ranges) {
     for (let line = first; line <= last; line++) {
-      assert.equal(copied[offset++], pinned[line - 1], `8bd72631 line ${line}`);
+      assert.equal(copied[offset++], pinned[line - 1], `dc75b4738 line ${line}`);
     }
   }
   const module = join(work, 'oracle.mjs');
@@ -80,6 +80,31 @@ function fixtures(decorations, seed, randomCount) {
       add('bound', 'prefix🙂' + fill, body);
     }
   }
+  // state walk: term_plain and term_state carried across chunks (CR | LF, split ESC / CSI / OSC / ST).
+  for (const parts of [['a\r', '\nb'], ['a\r', '\r', '\nb'], ['a\r', '\x1b[0m', '\nb'], ['x\x1b', '[31mred'], ['x\x1b[3', '1mred'],
+    ['x\x1b', '(', 'Bz'], ['x\x1b(', '[y'], ['x\x1b]ti', 'tle\x07y'], ['x\x1b]title\x1b', '\\y'], ['x\x1b]t\x1b', 'q\x07y'],
+    ['x\x1bP\x1b', '\x1b', '\\y'], ['x\x9b', '31my'], ['x\x9d', 't\x9cy'], ['x\x1b', '\u00e9y'], ['', ''], ['\r', '', '\n'],
+    ['\n', '\n'], ['\r', 'a', '\n']]) add('walk', ...parts);
+  // fixed cases (LMAPWXWY-T1)
+  const fixedFrom = rows.length;
+  const rare = [...Array.from({ length: 32 }, (_, k) => String.fromCharCode(k)), ...Array.from({ length: 33 }, (_, k) => String.fromCharCode(127 + k)),
+    '"', '\\', '\u2028', '\u2029', '\ufeff', '\u00a0', ''];
+  for (const c of rare) {
+    for (const text of [c, `ab${c}cd\n✓ ${c} x`]) {
+      add('strip', text);
+      add('trim', text);
+      add('bound', text, c);
+      add('bound', c, text);
+      add('sanitize', text);
+      for (const count of [0, 1, 8, '18446744073709551615']) add('lines', text, count);
+      add('walk', text, c, 'z\n');
+    }
+    add('walk', '\x1b' + c, 'm\\\x07z');
+    add('walk', '\x1b]' + c, c + '\\z');
+    add('walk', '\x1b[' + c, 'mz');
+    add('walk', '\r' + c, '\nz');
+  }
+  rows.fixed = rows.length - fixedFrom;
   add('sanitize', '\nA');
   add('lines', Array.from({ length: 20 }, (_, i) => `line${i}`).join('\n') + '\n\n', 8);
   const chunks = ['a', ' ', '\t', '\r', '\n', '\r\n', '🙂', '한', '✗ ', '🔹', '✓x', '🚀\t',
@@ -97,6 +122,7 @@ function fixtures(decorations, seed, randomCount) {
     add('bound', i % 11 === 0 ? '한'.repeat(7999) + text : text, sample());
     add('lines', text, [0, 1, 3, 8, 9999][pick(5)]);
     add('sanitize', text);
+    add('walk', text, sample(), ...(i % 2 ? [sample()] : []));
   }
   return rows;
 }
@@ -122,12 +148,28 @@ if (mode === 'prepare') {
 
   const ops = { strip: o.stripOneDecorationLine, trim: o.trimUtf16Safe,
     bound: o.boundedTail, lines: o.lastLines, sanitize: o.sanitizeDisplayText };
+  // the TS stream: one AnsState object plus the skipLf flag carried from chunk to chunk.
+  const walk = (...parts) => {
+    const state = o.freshAnsState();
+    let skip = false, text = '';
+    for (const part of parts) {
+      const r = o.applyCrLf(skip, o.plainFromAnsi(state, part));
+      text += r.text;
+      skip = r.skipLf;
+    }
+    const mode = state.mode === 'plain' ? 0 : state.mode === 'esc' ? (state.escInt ? 2 : 1) : state.mode === 'csi' ? 3 : state.stEsc ? 5 : 4;
+    return { text, tag: `${mode}${skip ? 1 : 0}` };
+  };
   const rows = fixtures(o.LINE_DECORATION, Number(args[0]), Number(args[1]));
   const input = rows.map(([op, ...values]) => [op, ...values.map((value, index) =>
     op === 'lines' && index === 1 ? value : hex(value))].join(' '));
   writeFileSync(join(work, 'cases.txt'), input.join('\n') + '\n');
-  writeFileSync(join(work, 'expected.txt'), rows.map(([op, ...values]) => hex(ops[op](...values))).join('\n') + '\n');
-  console.log(`Lair 8bd72631 excerpts verified; KD-1 and initial-state checks passed; ${rows.length} cases`);
+  writeFileSync(join(work, 'expected.txt'), rows.map(([op, ...values]) => {
+    if (op !== 'walk') return hex(ops[op](...values));
+    const w = walk(...values);
+    return `${hex(w.text)}:${w.tag}`;
+  }).join('\n') + '\n');
+  console.log(`Lair dc75b4738 excerpts verified; KD-1 and initial-state checks passed; ${rows.length} cases (${rows.fixed} fixed)`);
 } else if (mode === 'check') {
   const expected = read(join(work, 'expected.txt')).trimEnd().split('\n');
   const output = read(args[0]).trimEnd().split('\n');
