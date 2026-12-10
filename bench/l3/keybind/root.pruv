@@ -1,130 +1,128 @@
-// Lair keybindings at 8bd72631. Key indices are 0..86, with letters,
+// Lair keybindings at dc75b4738. Key indices are 0..86, with letters,
 // digits, F1..F24, named keys and symbols in the shared table order.
-// Normalized and concrete codes use four modifier bits above that alphabet.
-fn named_key(data: [u8], start: i64, end: i64) -> i64
+// A key with its modifiers has one slot in the 16 x 86 space of the protected tables.
+fn named_key(data: [u8], start: i64, end: i64) -> Option<usize>
     requires 0 <= start && start <= end && end <= len(data)
-    ensures -1 <= result && result < 86
-    ensures start == end ==> result == -1
+    ensures is_some(result) ==> some_val(result) < 86
+    ensures start == end ==> !is_some(result)
 {
-    if fold_eq(data, start, end, "space") { return 60; }
-    if fold_eq(data, start, end, "tab") { return 61; }
-    if fold_eq(data, start, end, "enter") { return 62; }
-    if fold_eq(data, start, end, "backspace") { return 63; }
-    if fold_eq(data, start, end, "delete") { return 64; }
-    if fold_eq(data, start, end, "insert") { return 65; }
-    if fold_eq(data, start, end, "home") { return 66; }
-    if fold_eq(data, start, end, "end") { return 67; }
-    if fold_eq(data, start, end, "pageup") { return 68; }
-    if fold_eq(data, start, end, "pagedown") { return 69; }
-    if fold_eq(data, start, end, "up") { return 70; }
-    if fold_eq(data, start, end, "down") { return 71; }
-    if fold_eq(data, start, end, "left") { return 72; }
-    if fold_eq(data, start, end, "right") { return 73; }
-    if fold_eq(data, start, end, "escape") { return 74; }
-    if fold_eq(data, start, end, "esc") { return 74; }
-    if fold_eq(data, start, end, "return") { return 62; }
-    if fold_eq(data, start, end, "del") { return 64; }
-    if fold_eq(data, start, end, "ins") { return 65; }
-    if fold_eq(data, start, end, "pgup") { return 68; }
-    if fold_eq(data, start, end, "pgdn") { return 69; }
-    if fold_eq(data, start, end, "arrowup") { return 70; }
-    if fold_eq(data, start, end, "arrowdown") { return 71; }
-    if fold_eq(data, start, end, "arrowleft") { return 72; }
-    if fold_eq(data, start, end, "arrowright") { return 73; }
-    return -1;
+    if fold_eq(data, start, end, "space") { return Some(60); }
+    if fold_eq(data, start, end, "tab") { return Some(61); }
+    if fold_eq(data, start, end, "enter") { return Some(62); }
+    if fold_eq(data, start, end, "backspace") { return Some(63); }
+    if fold_eq(data, start, end, "delete") { return Some(64); }
+    if fold_eq(data, start, end, "insert") { return Some(65); }
+    if fold_eq(data, start, end, "home") { return Some(66); }
+    if fold_eq(data, start, end, "end") { return Some(67); }
+    if fold_eq(data, start, end, "pageup") { return Some(68); }
+    if fold_eq(data, start, end, "pagedown") { return Some(69); }
+    if fold_eq(data, start, end, "up") { return Some(70); }
+    if fold_eq(data, start, end, "down") { return Some(71); }
+    if fold_eq(data, start, end, "left") { return Some(72); }
+    if fold_eq(data, start, end, "right") { return Some(73); }
+    if fold_eq(data, start, end, "escape") { return Some(74); }
+    if fold_eq(data, start, end, "esc") { return Some(74); }
+    if fold_eq(data, start, end, "return") { return Some(62); }
+    if fold_eq(data, start, end, "del") { return Some(64); }
+    if fold_eq(data, start, end, "ins") { return Some(65); }
+    if fold_eq(data, start, end, "pgup") { return Some(68); }
+    if fold_eq(data, start, end, "pgdn") { return Some(69); }
+    if fold_eq(data, start, end, "arrowup") { return Some(70); }
+    if fold_eq(data, start, end, "arrowdown") { return Some(71); }
+    if fold_eq(data, start, end, "arrowleft") { return Some(72); }
+    if fold_eq(data, start, end, "arrowright") { return Some(73); }
+    return None;
 }
 
-fn modifier_name(data: [u8], start: i64, end: i64) -> i64
+fn modifier_name(data: [u8], start: i64, end: i64) -> Option<Modifier>
     requires 0 <= start && start <= end && end <= len(data)
-    ensures result == -1 || result == 1 || result == 2 || result == 4 || result == 8
-    ensures end == start + 4 && data[start] == 67 && data[start + 1] == 116 && data[start + 2] == 114 && data[start + 3] == 108 ==> result == 1
+    ensures end == start + 4 && data[start] == 67 && data[start + 1] == 116 && data[start + 2] == 114 && data[start + 3] == 108 ==> is_some(result) && some_val(result) == Modifier::Ctrl
 {
-    if fold_eq(data, start, end, "cmdorctrl") { return 8; }
-    if fold_eq(data, start, end, "ctrl") { return 1; }
-    if fold_eq(data, start, end, "alt") { return 2; }
-    if fold_eq(data, start, end, "shift") { return 4; }
-    if fold_eq(data, start, end, "commandorcontrol") { return 8; }
-    if fold_eq(data, start, end, "commandorctrl") { return 8; }
-    if fold_eq(data, start, end, "cmdorcontrol") { return 8; }
-    if fold_eq(data, start, end, "control") { return 1; }
-    if fold_eq(data, start, end, "option") { return 2; }
-    return -1;
+    if fold_eq(data, start, end, "cmdorctrl") { return Some(Modifier::CmdOrCtrl); }
+    if fold_eq(data, start, end, "ctrl") { return Some(Modifier::Ctrl); }
+    if fold_eq(data, start, end, "alt") { return Some(Modifier::Alt); }
+    if fold_eq(data, start, end, "shift") { return Some(Modifier::Shift); }
+    if fold_eq(data, start, end, "commandorcontrol") { return Some(Modifier::CmdOrCtrl); }
+    if fold_eq(data, start, end, "commandorctrl") { return Some(Modifier::CmdOrCtrl); }
+    if fold_eq(data, start, end, "cmdorcontrol") { return Some(Modifier::CmdOrCtrl); }
+    if fold_eq(data, start, end, "control") { return Some(Modifier::Ctrl); }
+    if fold_eq(data, start, end, "option") { return Some(Modifier::Alt); }
+    return None;
 }
 
-fn event_named(text: str) -> i64
-    ensures -1 <= result && result < 86
+fn event_named(text: str) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < 86
 {
-    if string_eq(text, "Space") { return 60; }
-    if string_eq(text, "Tab") { return 61; }
-    if string_eq(text, "Enter") { return 62; }
-    if string_eq(text, "Backspace") { return 63; }
-    if string_eq(text, "Delete") { return 64; }
-    if string_eq(text, "Insert") { return 65; }
-    if string_eq(text, "Home") { return 66; }
-    if string_eq(text, "End") { return 67; }
-    if string_eq(text, "PageUp") { return 68; }
-    if string_eq(text, "PageDown") { return 69; }
-    if string_eq(text, "Escape") { return 74; }
-    if string_eq(text, "ArrowUp") { return 70; }
-    if string_eq(text, "ArrowDown") { return 71; }
-    if string_eq(text, "ArrowLeft") { return 72; }
-    if string_eq(text, "ArrowRight") { return 73; }
-    if string_eq(text, " ") { return 60; }
-    if string_eq(text, "NumpadEnter") { return 62; }
-    return -1;
+    if string_eq(text, "Space") { return Some(60); }
+    if string_eq(text, "Tab") { return Some(61); }
+    if string_eq(text, "Enter") { return Some(62); }
+    if string_eq(text, "Backspace") { return Some(63); }
+    if string_eq(text, "Delete") { return Some(64); }
+    if string_eq(text, "Insert") { return Some(65); }
+    if string_eq(text, "Home") { return Some(66); }
+    if string_eq(text, "End") { return Some(67); }
+    if string_eq(text, "PageUp") { return Some(68); }
+    if string_eq(text, "PageDown") { return Some(69); }
+    if string_eq(text, "Escape") { return Some(74); }
+    if string_eq(text, "ArrowUp") { return Some(70); }
+    if string_eq(text, "ArrowDown") { return Some(71); }
+    if string_eq(text, "ArrowLeft") { return Some(72); }
+    if string_eq(text, "ArrowRight") { return Some(73); }
+    if string_eq(text, " ") { return Some(60); }
+    if string_eq(text, "NumpadEnter") { return Some(62); }
+    return None;
 }
 
-fn event_symbol(text: str) -> i64
-    ensures result == -1 || (75 <= result && result < 86)
-    ensures len(text) == 0 ==> result == -1
+fn event_symbol(text: str) -> Option<usize>
+    ensures is_some(result) ==> 75 <= some_val(result) && some_val(result) < 86
+    ensures len(text) == 0 ==> !is_some(result)
 {
-    if string_eq(text, "Minus") { return 75; }
-    if string_eq(text, "Equal") { return 76; }
-    if string_eq(text, "Comma") { return 77; }
-    if string_eq(text, "Period") { return 78; }
-    if string_eq(text, "Slash") { return 79; }
-    if string_eq(text, "Semicolon") { return 80; }
-    if string_eq(text, "Quote") { return 81; }
-    if string_eq(text, "BracketLeft") { return 82; }
-    if string_eq(text, "BracketRight") { return 83; }
-    if string_eq(text, "Backslash") { return 84; }
-    if string_eq(text, "Backquote") { return 85; }
-    return -1;
+    if string_eq(text, "Minus") { return Some(75); }
+    if string_eq(text, "Equal") { return Some(76); }
+    if string_eq(text, "Comma") { return Some(77); }
+    if string_eq(text, "Period") { return Some(78); }
+    if string_eq(text, "Slash") { return Some(79); }
+    if string_eq(text, "Semicolon") { return Some(80); }
+    if string_eq(text, "Quote") { return Some(81); }
+    if string_eq(text, "BracketLeft") { return Some(82); }
+    if string_eq(text, "BracketRight") { return Some(83); }
+    if string_eq(text, "Backslash") { return Some(84); }
+    if string_eq(text, "Backquote") { return Some(85); }
+    return None;
 }
 
-fn modifier_only(text: str) -> i64
-    ensures result == -1 || result == 1
-    ensures len(text) <= 1 ==> result == -1
+fn modifier_only(text: str) -> bool
+    ensures len(text) <= 1 ==> !result
 {
-    if string_eq(text, "Control") { return 1; }
-    if string_eq(text, "Shift") { return 1; }
-    if string_eq(text, "Alt") { return 1; }
-    if string_eq(text, "Meta") { return 1; }
-    if string_eq(text, "AltGraph") { return 1; }
-    if string_eq(text, "OS") { return 1; }
-    if string_eq(text, "CapsLock") { return 1; }
-    if string_eq(text, "NumLock") { return 1; }
-    if string_eq(text, "ScrollLock") { return 1; }
-    if string_eq(text, "Fn") { return 1; }
-    if string_eq(text, "FnLock") { return 1; }
-    if string_eq(text, "Hyper") { return 1; }
-    if string_eq(text, "Super") { return 1; }
-    return -1;
+    if string_eq(text, "Control") { return true; }
+    if string_eq(text, "Shift") { return true; }
+    if string_eq(text, "Alt") { return true; }
+    if string_eq(text, "Meta") { return true; }
+    if string_eq(text, "AltGraph") { return true; }
+    if string_eq(text, "OS") { return true; }
+    if string_eq(text, "CapsLock") { return true; }
+    if string_eq(text, "NumLock") { return true; }
+    if string_eq(text, "ScrollLock") { return true; }
+    if string_eq(text, "Fn") { return true; }
+    if string_eq(text, "FnLock") { return true; }
+    if string_eq(text, "Hyper") { return true; }
+    if string_eq(text, "Super") { return true; }
+    return false;
 }
 
-fn numpad_alias(text: str) -> i64
-    ensures result == -1 || result == 75 || result == 76
-    ensures (result == 76) == string_eq(text, "NumpadAdd")
-    ensures (result == 75) == string_eq(text, "NumpadSubtract")
+fn numpad_alias(text: str) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) == 75 || some_val(result) == 76
+    ensures string_eq(text, "NumpadAdd") ==> is_some(result) && some_val(result) == 76
+    ensures len(text) == 0 ==> !is_some(result)
 {
-    if string_eq(text, "NumpadAdd") { return 76; }
-    if string_eq(text, "NumpadSubtract") { return 75; }
-    return -1;
+    if string_eq(text, "NumpadAdd") { return Some(76); }
+    if string_eq(text, "NumpadSubtract") { return Some(75); }
+    return None;
 }
 
-fn push_event_code(take out: String, key: i64) -> String ! alloc
+fn push_event_code(take out: String, key: usize) -> String ! alloc
     requires len(out) <= 32
-    ensures (0 <= key && key < 36) || key == 61 || (75 <= key && key < 86) ==> len(result) > len(out)
+    ensures key < 36 || key == 61 || (75 <= key && key < 86) ==> len(result) > len(out)
     ensures len(out) <= len(result) && len(result) <= len(out) + 12
     ensures key == 0 && len(out) == 0 ==> string_eq(result, "KeyA")
 {
@@ -179,9 +177,9 @@ fn push_event_code(take out: String, key: i64) -> String ! alloc
     return move out;
 }
 
-fn push_key_text(take out: String, key: i64) -> String ! alloc
+fn push_key_text(take out: String, key: usize) -> String ! alloc
     requires len(out) <= 32
-    ensures 0 <= key && key < 86 ==> len(result) > len(out)
+    ensures key < 86 ==> len(result) > len(out)
     ensures len(out) <= len(result) && len(result) <= len(out) + 9
     ensures key == 0 && len(out) == 0 ==> string_eq(result, "A")
 {
@@ -274,75 +272,84 @@ fn push_key_text(take out: String, key: i64) -> String ! alloc
     return move out;
 }
 
-fn key_protected(code: i64, mac: bool) -> bool
+fn key_protected(code: usize, mac: bool) -> bool
 {
     if mac { return code == 690 || code == 709 || code == 711 || code == 713 || code == 1057 || code == 712 || code == 688 || code == 389 || code == 211; }
     return code == 88 || code == 107 || code == 109 || code == 111 || code == 455 || code == 110 || code == 86 || code == 389 || code == 211;
 }
 
-fn key_protected_mac(code: i64) -> bool
+fn key_protected_mac(code: usize) -> bool
 {
     return code == 704 || code == 695 || code == 700 || code == 867 || code == 748 || code == 779 || code == 934 || code == 773;
 }
 
-fn key_protected_other(code: i64) -> bool
+fn key_protected_other(code: usize) -> bool
 {
     return code == 322 || code == 504 || code == 233 || code == 209;
 }
 
-fn web_uncatchable(code: i64, mac: bool) -> bool
+fn web_uncatchable(code: usize, mac: bool) -> bool
     ensures code == 40 ==> !result
 {
     if mac { return code == 701 || code == 707 || code == 710 || code == 1045 || code == 1051 || code == 1054 || code == 147 || code == 491 || code == 715 || code == 716 || code == 717 || code == 718 || code == 719 || code == 720 || code == 721 || code == 722 || code == 723; }
     return code == 99 || code == 105 || code == 108 || code == 443 || code == 449 || code == 452 || code == 147 || code == 491 || code == 113 || code == 114 || code == 115 || code == 116 || code == 117 || code == 118 || code == 119 || code == 120 || code == 121;
 }
 
-fn web_uncatchable_mac(code: i64) -> bool
+fn web_uncatchable_mac(code: usize) -> bool
     ensures code == 40 ==> !result
 {
     return code == 704;
 }
 
-fn web_browser_keys(code: i64, mac: bool) -> bool
+fn web_browser_keys(code: usize, mac: bool) -> bool
     ensures code == 40 ==> result
 {
     if mac { return code == 1033 || code == 1044 || code == 1041 || code == 1040 || code == 1034 || code == 1032 || code == 765 || code == 691 || code == 689 || code == 699 || code == 705 || code == 1049 || code == 695 || code == 697 || code == 706 || code == 702 || code == 708 || code == 692 || code == 764 || code == 763 || code == 714 || code == 40 || code == 46 || code == 47 || code == 932 || code == 933; }
     return code == 431 || code == 442 || code == 439 || code == 438 || code == 432 || code == 430 || code == 163 || code == 89 || code == 87 || code == 97 || code == 103 || code == 447 || code == 93 || code == 95 || code == 104 || code == 100 || code == 106 || code == 90 || code == 162 || code == 161 || code == 112 || code == 40 || code == 46 || code == 47 || code == 330 || code == 331;
 }
 
-fn leader_fixed(key: i64) -> bool
+fn leader_fixed(key: usize) -> bool
 {
     return key == 0 || key == 1 || key == 2 || key == 3 || key == 4 || key == 5 || key == 6 || key == 7 || key == 9 || key == 10 || key == 11 || key == 18 || key == 23 || key == 25 || key == 27 || key == 28 || key == 29 || key == 30 || key == 31 || key == 32 || key == 33 || key == 34 || key == 35 || key == 76 || key == 79 || key == 80;
 }
 
-fn leader_default(command: i64) -> i64
-    ensures 0 <= result && result < 172
-    ensures result % 86 < 36 || result % 86 == 61 || result % 86 >= 75
+fn leader_default(command: usize) -> LeaderToken
+    ensures result.code < 86
+    ensures result.code < 36 || result.code == 61 || result.code >= 75
 {
-    if command == 0 { return 22; }
-    if command == 1 { return 83; }
-    if command == 2 { return 82; }
-    if command == 3 { return 61; }
-    if command == 4 { return 19; }
-    if command == 5 { return 168; }
-    if command == 6 { return 169; }
-    return 0;
+    if command == 0 { return LeaderToken { shift: false, code: 22 }; }
+    if command == 1 { return LeaderToken { shift: false, code: 83 }; }
+    if command == 2 { return LeaderToken { shift: false, code: 82 }; }
+    if command == 3 { return LeaderToken { shift: false, code: 61 }; }
+    if command == 4 { return LeaderToken { shift: false, code: 19 }; }
+    if command == 5 { return LeaderToken { shift: true, code: 82 }; }
+    if command == 6 { return LeaderToken { shift: true, code: 83 }; }
+    return LeaderToken { shift: false, code: 0 };
 }
 
-//! Hand port of the pure keybinding logic at Lair 8bd72631.
+pub struct Mods { cmd_or_ctrl: bool, ctrl: bool, alt: bool, shift: bool }
 
+pub struct Key { mods: Mods, code: usize }
 
+pub enum Modifier { CmdOrCtrl, Ctrl, Alt, Shift }
 
+// the modifier fields of a keyboard event
+pub struct EventMods { ctrl: bool, meta: bool, alt: bool, shift: bool, alt_graph: bool }
 
+pub enum Issue { InvalidKey, Protected }
 
+pub enum WebClass { Uncatchable, Browser }
 
+pub struct LeaderToken { shift: bool, code: usize }
 
+pub enum LeaderIssue { Invalid, Reserved }
 
+pub enum LeaderStatus { Absent, NotARecord, Record }
 
-struct Parsed {
-    mods: i64,
-    key: i64,
-}
+pub struct LeaderEntry { command: Option<usize>, is_string: bool, token: String }
+
+// one leader slot that differs from its default
+pub struct LeaderChange { slot: usize, token: LeaderToken }
 
 fn lower(byte: i64) -> i64
     ensures 65 <= byte && byte <= 90 ==> i64(result) == i64(byte) + 32
@@ -376,47 +383,47 @@ fn ascii_blank(byte: u8) -> bool
     return byte == 32 || (byte >= 9 && byte <= 13);
 }
 
-fn function_key(data: [u8], start: i64, end: i64, prefix: u8) -> i64
+fn function_key(data: [u8], start: i64, end: i64, prefix: u8) -> Option<usize>
     requires 0 <= start && start <= end && end <= len(data)
-    ensures result == -1 || (36 <= result && result < 60)
-    ensures end - start < 2 || end - start > 3 ==> result == -1
-    ensures end == start + 2 && data[start] == i64(prefix) && 49 <= data[start + 1] && data[start + 1] <= 57 ==> result == 35 + i64(data[start + 1]) - 48
+    ensures is_some(result) ==> 36 <= some_val(result) && some_val(result) < 60
+    ensures end - start < 2 || end - start > 3 ==> !is_some(result)
+    ensures end == start + 2 && data[start] == i64(prefix) && 49 <= data[start + 1] && data[start + 1] <= 57 ==> is_some(result) && i64(some_val(result)) == 35 + i64(data[start + 1]) - 48
 {
-    if end - start < 2 || end - start > 3 || data[start] != i64(prefix) { return -1; }
+    if end - start < 2 || end - start > 3 || data[start] != i64(prefix) { return None; }
     let first: u8 = u8(data[start + 1]);
-    if first < 49 || first > 57 { return -1; }
-    if end - start == 2 { return 35 + (i64(first) - 48); }
+    if first < 49 || first > 57 { return None; }
+    if end - start == 2 { return Some(usize(35 + (i64(first) - 48))); }
     let second: u8 = u8(data[start + 2]);
     if second < 48 || second > 57 || first > 50 || (first == 50 && second > 52) {
-        return -1;
+        return None;
     }
-    return 35 + 10 * (i64(first) - 48) + (i64(second) - 48);
+    return Some(usize(35 + 10 * (i64(first) - 48) + (i64(second) - 48)));
 }
 
-fn key_name(data: [u8], start: i64, end: i64) -> i64
+fn key_name(data: [u8], start: i64, end: i64) -> Option<usize>
     requires 0 <= start && start <= end && end <= len(data)
-    ensures -1 <= result && result < 86
-    ensures start == end ==> result == -1
-    ensures end == start + 1 && 65 <= data[start] && data[start] <= 90 ==> result == i64(data[start]) - 65
-    ensures end == start + 2 && data[start] == 70 && data[start + 1] == 49 ==> result == 36
-    ensures end == start + 2 && data[start] == 70 && data[start + 1] == 53 ==> result == 40
+    ensures is_some(result) ==> some_val(result) < 86
+    ensures start == end ==> !is_some(result)
+    ensures end == start + 1 && 65 <= data[start] && data[start] <= 90 ==> is_some(result) && i64(some_val(result)) == i64(data[start]) - 65
+    ensures end == start + 2 && data[start] == 70 && data[start + 1] == 49 ==> is_some(result) && some_val(result) == 36
+    ensures end == start + 2 && data[start] == 70 && data[start + 1] == 53 ==> is_some(result) && some_val(result) == 40
 {
     if end - start == 1 {
         let byte: i64 = lower(data[start]);
-        if byte >= 97 && byte <= 122 { return (i64(byte) - 97); }
-        if byte >= 48 && byte <= 57 { return 26 + (i64(byte) - 48); }
-        if byte == 45 { return 75; }
-        if byte == 61 { return 76; }
-        if byte == 44 { return 77; }
-        if byte == 46 { return 78; }
-        if byte == 47 { return 79; }
-        if byte == 59 { return 80; }
-        if byte == 39 { return 81; }
-        if byte == 91 { return 82; }
-        if byte == 93 { return 83; }
-        if byte == 92 { return 84; }
-        if byte == 96 { return 85; }
-        return -1;
+        if byte >= 97 && byte <= 122 { return Some(usize(i64(byte) - 97)); }
+        if byte >= 48 && byte <= 57 { return Some(usize(26 + (i64(byte) - 48))); }
+        if byte == 45 { return Some(75); }
+        if byte == 61 { return Some(76); }
+        if byte == 44 { return Some(77); }
+        if byte == 46 { return Some(78); }
+        if byte == 47 { return Some(79); }
+        if byte == 59 { return Some(80); }
+        if byte == 39 { return Some(81); }
+        if byte == 91 { return Some(82); }
+        if byte == 93 { return Some(83); }
+        if byte == 92 { return Some(84); }
+        if byte == 96 { return Some(85); }
+        return None;
     }
     if end > start && lower(data[start]) == 102 {
         return function_key(data, start, end, u8(data[start]));
@@ -424,25 +431,41 @@ fn key_name(data: [u8], start: i64, end: i64) -> i64
     return named_key(data, start, end);
 }
 
-fn parse_key(text: str) -> Parsed
-    ensures 0 <= result.mods && result.mods <= 15 && -1 <= result.key && result.key < 86
-    ensures len(text) == 0 ==> result.key == -1
-    ensures len(text) == 1 && 65 <= text[0] && text[0] <= 90 ==> result.mods == 0 && result.key == text[0] - 65
-    ensures string_eq(text, "F1") ==> result.mods == 0 && result.key == 36
-    ensures string_eq(text, "F5") ==> result.mods == 0 && result.key == 40
-    ensures string_eq(text, "Ctrl+A") ==> result.mods == 1 && result.key == 0
+fn no_mods() -> Mods
+    ensures !result.cmd_or_ctrl && !result.ctrl && !result.alt && !result.shift
+{
+    return Mods { cmd_or_ctrl: false, ctrl: false, alt: false, shift: false };
+}
+
+fn with_modifier(mods: Mods, modifier: Modifier) -> Mods
+    ensures modifier == Modifier::Ctrl ==> result.ctrl && result.cmd_or_ctrl == mods.cmd_or_ctrl && result.alt == mods.alt && result.shift == mods.shift
+{
+    match modifier {
+        Modifier::CmdOrCtrl => { return Mods { cmd_or_ctrl: true, ctrl: mods.ctrl, alt: mods.alt, shift: mods.shift }; }
+        Modifier::Ctrl => { return Mods { cmd_or_ctrl: mods.cmd_or_ctrl, ctrl: true, alt: mods.alt, shift: mods.shift }; }
+        Modifier::Alt => { return Mods { cmd_or_ctrl: mods.cmd_or_ctrl, ctrl: mods.ctrl, alt: true, shift: mods.shift }; }
+        Modifier::Shift => { return Mods { cmd_or_ctrl: mods.cmd_or_ctrl, ctrl: mods.ctrl, alt: mods.alt, shift: true }; }
+    }
+}
+
+fn parse_key(text: str) -> Option<Key>
+    ensures is_some(result) ==> some_val(result).code < 86
+    ensures len(text) == 0 ==> !is_some(result)
+    ensures len(text) == 1 && 65 <= text[0] && text[0] <= 90 ==> is_some(result) && !some_val(result).mods.cmd_or_ctrl && !some_val(result).mods.ctrl && !some_val(result).mods.alt && !some_val(result).mods.shift && i64(some_val(result).code) == text[0] - 65
+    ensures string_eq(text, "F1") ==> is_some(result) && !some_val(result).mods.cmd_or_ctrl && !some_val(result).mods.ctrl && !some_val(result).mods.alt && !some_val(result).mods.shift && some_val(result).code == 36
+    ensures string_eq(text, "F5") ==> is_some(result) && !some_val(result).mods.cmd_or_ctrl && !some_val(result).mods.ctrl && !some_val(result).mods.alt && !some_val(result).mods.shift && some_val(result).code == 40
+    ensures string_eq(text, "Ctrl+A") ==> is_some(result) && !some_val(result).mods.cmd_or_ctrl && some_val(result).mods.ctrl && !some_val(result).mods.alt && !some_val(result).mods.shift && some_val(result).code == 0
 {
     let data: ref [u8] = str_bytes(text);
-    let mut mods: i64 = 0;
+    let mut mods: Mods = no_mods();
     let mut start: i64 = 0;
     let mut pos: i64 = 0;
     loop
         invariant 0 <= start && start <= pos && pos <= len(data)
-        invariant 0 <= mods && mods <= 15
-        invariant string_eq(text, "F1") || string_eq(text, "F5") ==> start == 0 && mods == 0
-        invariant string_eq(text, "Ctrl+A") && pos <= 4 ==> start == 0 && mods == 0
-        invariant string_eq(text, "Ctrl+A") && pos >= 5 ==> start == 5 && mods == 1
-        invariant len(data) <= 1 && (len(data) == 0 || data[0] != 43) ==> start == 0 && mods == 0
+        invariant string_eq(text, "F1") || string_eq(text, "F5") ==> start == 0 && !mods.cmd_or_ctrl && !mods.ctrl && !mods.alt && !mods.shift
+        invariant string_eq(text, "Ctrl+A") && pos <= 4 ==> start == 0 && !mods.cmd_or_ctrl && !mods.ctrl && !mods.alt && !mods.shift
+        invariant string_eq(text, "Ctrl+A") && pos >= 5 ==> start == 5 && !mods.cmd_or_ctrl && mods.ctrl && !mods.alt && !mods.shift
+        invariant len(data) <= 1 && (len(data) == 0 || data[0] != 43) ==> start == 0 && !mods.cmd_or_ctrl && !mods.ctrl && !mods.alt && !mods.shift
         decreases len(data) - pos
     {
         if pos == len(data) || data[pos] == 43 {
@@ -464,28 +487,32 @@ fn parse_key(text: str) -> Parsed
                 decreases end - start
             { end = end - 1; }
             if pos == len(data) {
-                return Parsed { mods: mods, key: key_name(data, start, end) };
+                match key_name(data, start, end) {
+                    Some(code) => { return Some(Key { mods: mods, code: code }); }
+                    None => { return None; }
+                }
             }
-            let modifier: i64 = modifier_name(data, start, end);
-            if modifier < 0 { return Parsed { mods: 0, key: -1 }; }
-            mods = mods | modifier;
+            match modifier_name(data, start, end) {
+                Some(modifier) => { mods = with_modifier(mods, modifier); }
+                None => { return None; }
+            }
             start = pos + 1;
         }
         pos = pos + 1;
     }
 }
 
-fn join_key(mods: i64, key: i64, concrete: bool) -> String ! alloc
-    ensures 0 <= key && key < 86 ==> len(result) > 0
-    ensures mods == 0 && key == 0 ==> string_eq(result, "A")
+fn join_key(key: Key, concrete: bool) -> String ! alloc
+    ensures key.code < 86 ==> len(result) > 0
+    ensures !key.mods.cmd_or_ctrl && !key.mods.ctrl && !key.mods.alt && !key.mods.shift && key.code == 0 ==> string_eq(result, "A")
 {
     let mut out: String = string_with_capacity(32);
-    if !concrete && mods & 8 != 0 { out = string_push_str(move out, "CmdOrCtrl+"); }
-    if mods & 1 != 0 { out = string_push_str(move out, "Ctrl+"); }
-    if mods & 2 != 0 { out = string_push_str(move out, "Alt+"); }
-    if mods & 4 != 0 { out = string_push_str(move out, "Shift+"); }
-    if concrete && mods & 8 != 0 { out = string_push_str(move out, "Cmd+"); }
-    out = push_key_text(move out, key);
+    if !concrete && key.mods.cmd_or_ctrl { out = string_push_str(move out, "CmdOrCtrl+"); }
+    if key.mods.ctrl { out = string_push_str(move out, "Ctrl+"); }
+    if key.mods.alt { out = string_push_str(move out, "Alt+"); }
+    if key.mods.shift { out = string_push_str(move out, "Shift+"); }
+    if concrete && key.mods.cmd_or_ctrl { out = string_push_str(move out, "Cmd+"); }
+    out = push_key_text(move out, key.code);
     return move out;
 }
 
@@ -493,38 +520,57 @@ pub fn normalize_key(text: str) -> Option<String> ! alloc
     ensures len(text) == 0 ==> !is_some(result)
     ensures string_eq(text, "A") ==> is_some(result) && string_eq(some_val(result), "A")
 {
-    let parsed: Parsed = parse_key(text);
-    if parsed.key < 0 { return None; }
-    return Some(join_key(parsed.mods, parsed.key, false));
+    match parse_key(text) {
+        Some(key) => { return Some(join_key(key, false)); }
+        None => { return None; }
+    }
 }
 
-fn concrete_mods(mods: i64, mac: bool) -> i64
-    requires 0 <= mods && mods <= 15
-    ensures 0 <= result && result <= 15
-    ensures mac || (mods & 8) == 0 ==> result == mods
-    ensures !mac && (mods & 8) != 0 ==> result == ((mods & 7) | 1)
+fn concrete_mods(mods: Mods, mac: bool) -> Mods
+    ensures mac || !mods.cmd_or_ctrl ==> result.cmd_or_ctrl == mods.cmd_or_ctrl && result.ctrl == mods.ctrl && result.alt == mods.alt && result.shift == mods.shift
+    ensures !mac && mods.cmd_or_ctrl ==> !result.cmd_or_ctrl && result.ctrl && result.alt == mods.alt && result.shift == mods.shift
 {
-    if !mac && mods & 8 != 0 { return (mods & 7) | 1; }
+    if !mac && mods.cmd_or_ctrl { return Mods { cmd_or_ctrl: false, ctrl: true, alt: mods.alt, shift: mods.shift }; }
     return mods;
 }
 
-fn concrete_code(parsed: Parsed, mac: bool) -> i64
-    requires 0 <= parsed.mods && parsed.mods <= 15 && -1 <= parsed.key && parsed.key < 86
-    ensures -1 <= result && result < 1376
-    ensures (result == -1) == (parsed.key == -1)
-    ensures parsed.mods == 0 && parsed.key >= 0 ==> result == parsed.key
+fn concrete(key: Key, mac: bool) -> Key
+    ensures result.code == key.code
+    ensures !key.mods.cmd_or_ctrl && !key.mods.ctrl && !key.mods.alt && !key.mods.shift ==> !result.mods.cmd_or_ctrl && !result.mods.ctrl && !result.mods.alt && !result.mods.shift
 {
-    if parsed.key < 0 { return -1; }
-    return concrete_mods(parsed.mods, mac) * 86 + parsed.key;
+    return Key { mods: concrete_mods(key.mods, mac), code: key.code };
+}
+
+// the position of a key with its modifiers in the 16 * 86 key space the protected tables use
+fn key_slot(key: Key) -> usize
+    requires key.code < 86
+    ensures result < 1376
+    ensures !key.mods.cmd_or_ctrl && !key.mods.ctrl && !key.mods.alt && !key.mods.shift ==> result == key.code
+{
+    let mut slot: usize = key.code;
+    if key.mods.ctrl { slot = slot + 86; }
+    if key.mods.alt { slot = slot + 172; }
+    if key.mods.shift { slot = slot + 344; }
+    if key.mods.cmd_or_ctrl { slot = slot + 688; }
+    return slot;
+}
+
+fn concrete_slot(key: Key, mac: bool) -> usize
+    requires key.code < 86
+    ensures result < 1376
+    ensures !key.mods.cmd_or_ctrl && !key.mods.ctrl && !key.mods.alt && !key.mods.shift ==> result == key.code
+{
+    return key_slot(concrete(key, mac));
 }
 
 pub fn concrete_key(text: str, mac: bool) -> String ! alloc
     ensures len(text) == 0 ==> len(result) == 0
     ensures string_eq(text, "A") ==> string_eq(result, "A")
 {
-    let parsed: Parsed = parse_key(text);
-    if parsed.key < 0 { return string_from(text); }
-    return join_key(concrete_mods(parsed.mods, mac), parsed.key, true);
+    match parse_key(text) {
+        Some(key) => { return join_key(concrete(key, mac), true); }
+        None => { return string_from(text); }
+    }
 }
 
 pub fn menu_takes_key(text: str) -> bool
@@ -532,11 +578,13 @@ pub fn menu_takes_key(text: str) -> bool
     ensures string_eq(text, "Ctrl+A") ==> result
     ensures string_eq(text, "F1") ==> !result
 {
-    let parsed: Parsed = parse_key(text);
-    return parsed.key >= 0 && parsed.mods & (8 | 1) != 0;
+    match parse_key(text) {
+        Some(key) => { return key.mods.cmd_or_ctrl || key.mods.ctrl; }
+        None => { return false; }
+    }
 }
 
-pub fn session_nav_typing_key(id: i64, back: i64, forward: i64, pressed: str, mac: bool) -> bool
+pub fn session_nav_typing_key(id: usize, back: usize, forward: usize, pressed: str, mac: bool) -> bool
     ensures result == (!mac && ((id == back && string_eq(pressed, "Alt+Left")) || (id == forward && string_eq(pressed, "Alt+Right"))))
 {
     if mac { return false; }
@@ -546,229 +594,241 @@ pub fn session_nav_typing_key(id: i64, back: i64, forward: i64, pressed: str, ma
 pub fn is_modifier_only_key(key: str) -> bool
     ensures len(key) <= 1 ==> !result
 {
-    return modifier_only(key) == 1;
+    return modifier_only(key);
 }
 
-fn physical_letter(code: str) -> i64
-    ensures -1 <= result && result < 26
-    ensures len(code) != 4 ==> result == -1
-    ensures string_eq(code, "KeyA") ==> result == 0
+fn physical_letter(code: str) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < 26
+    ensures len(code) != 4 ==> !is_some(result)
+    ensures string_eq(code, "KeyA") ==> is_some(result) && some_val(result) == 0
 {
     let data: ref [u8] = str_bytes(code);
     if len(data) == 4 && data[0] == 75 && data[1] == 101 && data[2] == 121
         && data[3] >= 65 && data[3] <= 90
     {
-        return (i64(data[3]) - 65);
+        return Some(usize(i64(data[3]) - 65));
     }
-    return -1;
+    return None;
 }
 
-fn physical_digit(code: str) -> i64
-    ensures result == -1 || (26 <= result && result < 36)
-    ensures len(code) != 6 ==> result == -1
+fn physical_digit(code: str) -> Option<usize>
+    ensures is_some(result) ==> 26 <= some_val(result) && some_val(result) < 36
+    ensures len(code) != 6 ==> !is_some(result)
 {
     let data: ref [u8] = str_bytes(code);
     if len(data) == 6 && data[0] == 68 && data[1] == 105 && data[2] == 103
         && data[3] == 105 && data[4] == 116 && data[5] >= 48 && data[5] <= 57
     {
-        return 26 + (i64(data[5]) - 48);
+        return Some(usize(26 + (i64(data[5]) - 48)));
     }
-    return -1;
-}
-
-pub fn event_key_name(key: str, code: str) -> i64
-    ensures -1 <= result && result < 86
-    ensures len(key) == 1 && 65 <= key[0] && key[0] <= 90 ==> result == i64(key[0]) - 65
-{
-    if is_modifier_only_key(key) { return -1; }
-    let data: ref [u8] = str_bytes(key);
-    if len(data) == 1 && lower(data[0]) >= 97 && lower(data[0]) <= 122 {
-        return (i64(lower(data[0])) - 97);
-    }
-    let letter: i64 = physical_letter(code);
-    if letter >= 0 { return letter; }
-    let digit: i64 = physical_digit(code);
-    if digit >= 0 { return digit; }
-    let symbol: i64 = event_symbol(code);
-    if symbol >= 0 { return symbol; }
-    let function: i64 = function_key(str_bytes(code), 0, len(code), 70);
-    if function >= 0 { return function; }
-    let named_code: i64 = event_named(code);
-    if named_code >= 0 { return named_code; }
-    let named_key: i64 = event_named(key);
-    if named_key >= 0 { return named_key; }
-    let fallback_function: i64 = function_key(data, 0, len(data), 70);
-    if fallback_function >= 0 { return fallback_function; }
-    if len(code) == 0 && len(data) == 1 && data[0] >= 48 && data[0] <= 57 {
-        return 26 + (i64(data[0]) - 48);
-    }
-    return -1;
-}
-
-fn event_parts(key: str, code: str, flags: i64, mac: bool) -> Parsed
-    ensures 0 <= result.mods && result.mods <= 15 && -1 <= result.key && result.key < 86
-    ensures ((flags & 16) != 0 || (!mac && (flags & 2) != 0)) ==> result.key == -1
-    ensures (flags & 16) == 0 && (mac || (flags & 2) == 0) && len(key) == 1 && 65 <= key[0] && key[0] <= 90 ==> result.key == key[0] - 65
-{
-    if flags & 16 != 0 || (!mac && flags & 2 != 0) { return Parsed { mods: 0, key: -1 }; }
-    let index: i64 = event_key_name(key, code);
-    let mut mods: i64 = 0;
-    if (mac && flags & 2 != 0) || (!mac && flags & 1 != 0) { mods = mods | 8; }
-    if mac && flags & 1 != 0 { mods = mods | 1; }
-    if flags & 4 != 0 { mods = mods | 2; }
-    if flags & 8 != 0 { mods = mods | 4; }
-    return Parsed { mods: mods, key: index };
-}
-
-fn event_result(parts: Parsed, mac: bool, concrete: bool) -> Option<String> ! alloc
-    requires 0 <= parts.mods && parts.mods <= 15
-    ensures is_some(result) == (parts.key >= 0)
-{
-    if parts.key < 0 { return None; }
-    if concrete { return Some(join_key(concrete_mods(parts.mods, mac), parts.key, true)); }
-    return Some(join_key(parts.mods, parts.key, false));
-}
-
-pub fn key_from_event(key: str, code: str, flags: i64, mac: bool, concrete: bool) -> Option<String> ! alloc
-    ensures ((flags & 16) != 0 || (!mac && (flags & 2) != 0)) ==> !is_some(result)
-    ensures (flags & 16) == 0 && (mac || (flags & 2) == 0) && len(key) == 1 && 65 <= key[0] && key[0] <= 90 ==> is_some(result)
-{
-    return event_result(event_parts(key, code, flags, mac), mac, concrete);
-}
-
-pub fn numpad_alias_key(key: str, code: str, flags: i64, mac: bool, concrete: bool) -> Option<String> ! alloc
-    ensures len(code) == 0 ==> !is_some(result)
-    ensures string_eq(code, "NumpadAdd") && string_eq(key, "A") && flags == 0 ==> is_some(result)
-{
-    let alias: i64 = numpad_alias(code);
-    if alias == 76 { return key_from_event(key, "Equal", flags, mac, concrete); }
-    if alias == 75 { return key_from_event(key, "Minus", flags, mac, concrete); }
     return None;
 }
 
-// Reject codes shared by the aggregate and scalar entries.
-fn binding_issue_for(parsed: Parsed, mac: bool, command: i64, quit: i64) -> i64
-    requires 0 <= parsed.mods && parsed.mods <= 15 && -1 <= parsed.key && parsed.key < 86
-    ensures result == 0 || result == 3 || result == 4
-    ensures parsed.key < 0 ==> result == 3
-    ensures parsed.key >= 36 && parsed.key < 60 && parsed.mods == 0 ==> result == 0
+pub fn event_key_name(key: str, code: str) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < 86
+    ensures len(key) == 1 && 65 <= key[0] && key[0] <= 90 ==> is_some(result) && i64(some_val(result)) == i64(key[0]) - 65
 {
-    if parsed.key < 0 || (parsed.mods & 11 == 0 && (parsed.key < 36 || parsed.key >= 60)) { return 3; }
-    let code: i64 = concrete_code(parsed, mac);
-    if key_protected(code, mac) { return 4; }
-    if mac && key_protected_mac(code) && !(command == quit && code == 704) { return 4; }
-    if !mac && key_protected_other(code) { return 4; }
-    return 0;
+    if is_modifier_only_key(key) { return None; }
+    let data: ref [u8] = str_bytes(key);
+    if len(data) == 1 && lower(data[0]) >= 97 && lower(data[0]) <= 122 {
+        return Some(usize(i64(lower(data[0])) - 97));
+    }
+    match physical_letter(code) { Some(letter) => { return Some(letter); } None => {} }
+    match physical_digit(code) { Some(digit) => { return Some(digit); } None => {} }
+    match event_symbol(code) { Some(symbol) => { return Some(symbol); } None => {} }
+    match function_key(str_bytes(code), 0, len(code), 70) { Some(function) => { return Some(function); } None => {} }
+    match event_named(code) { Some(named_code) => { return Some(named_code); } None => {} }
+    match event_named(key) { Some(named) => { return Some(named); } None => {} }
+    match function_key(data, 0, len(data), 70) { Some(function) => { return Some(function); } None => {} }
+    if len(code) == 0 && len(data) == 1 && data[0] >= 48 && data[0] <= 57 {
+        return Some(usize(26 + (i64(data[0]) - 48)));
+    }
+    return None;
 }
 
-pub fn binding_issue(key: str, mac: bool, command: i64, quit: i64) -> i64
-    ensures result == 0 || result == 3 || result == 4
-    ensures len(key) == 0 ==> result == 3
-    ensures string_eq(key, "F1") ==> result == 0
+fn event_parts(key: str, code: str, flags: EventMods, mac: bool) -> Option<Key>
+    ensures is_some(result) ==> some_val(result).code < 86
+    ensures flags.alt_graph || (!mac && flags.meta) ==> !is_some(result)
+    ensures !flags.alt_graph && (mac || !flags.meta) && len(key) == 1 && 65 <= key[0] && key[0] <= 90 ==> is_some(result) && i64(some_val(result).code) == key[0] - 65
 {
-    return binding_issue_for(parse_key(key), mac, command, quit);
+    if flags.alt_graph || (!mac && flags.meta) { return None; }
+    match event_key_name(key, code) {
+        Some(index) => {
+            let mods: Mods = Mods {
+                cmd_or_ctrl: (mac && flags.meta) || (!mac && flags.ctrl),
+                ctrl: mac && flags.ctrl,
+                alt: flags.alt,
+                shift: flags.shift,
+            };
+            return Some(Key { mods: mods, code: index });
+        }
+        None => { return None; }
+    }
 }
 
-pub fn web_key_class(key: str, mac: bool) -> i64
-    ensures 0 <= result && result <= 2
-    ensures len(key) == 0 ==> result == 0
-    ensures string_eq(key, "F5") ==> result == 2
+fn event_result(parts: Key, mac: bool, as_concrete: bool) -> String ! alloc
+    requires parts.code < 86
+    ensures len(result) > 0
 {
-    let code: i64 = concrete_code(parse_key(key), mac);
-    if in_list(code, mac, 0) { return 1; }
-    if in_list(code, mac, 1) { return 2; }
-    return 0;
+    if as_concrete { return join_key(concrete(parts, mac), true); }
+    return join_key(parts, false);
 }
 
-fn in_list(code: i64, mac: bool, list: i64) -> bool
-    ensures code == 40 ==> result == (list != 0)
+pub fn key_from_event(key: str, code: str, flags: EventMods, mac: bool, as_concrete: bool) -> Option<String> ! alloc
+    ensures flags.alt_graph || (!mac && flags.meta) ==> !is_some(result)
+    ensures !flags.alt_graph && (mac || !flags.meta) && len(key) == 1 && 65 <= key[0] && key[0] <= 90 ==> is_some(result)
 {
-    if list == 0 { return web_uncatchable(code, mac) || (mac && web_uncatchable_mac(code)); }
-    return web_browser_keys(code, mac);
+    match event_parts(key, code, flags, mac) {
+        Some(parts) => { return Some(event_result(parts, mac, as_concrete)); }
+        None => { return None; }
+    }
 }
 
-fn leader_allowed(code: str) -> i64
-    ensures result == -1 || (0 <= result && result < 36) || result == 61 || (75 <= result && result < 86)
-    ensures len(code) == 0 ==> result == -1
-    ensures string_eq(code, "KeyA") ==> result == 0
+pub fn numpad_alias_key(key: str, code: str, flags: EventMods, mac: bool, as_concrete: bool) -> Option<String> ! alloc
+    ensures len(code) == 0 ==> !is_some(result)
+    ensures string_eq(code, "NumpadAdd") && string_eq(key, "A") && !flags.ctrl && !flags.meta && !flags.alt && !flags.shift && !flags.alt_graph ==> is_some(result)
 {
-    let letter: i64 = physical_letter(code);
-    if letter >= 0 { return letter; }
-    let digit: i64 = physical_digit(code);
-    if digit >= 0 { return digit; }
-    if string_eq(code, "Tab") { return 61; }
+    match numpad_alias(code) {
+        Some(alias) => {
+            if alias == 76 { return key_from_event(key, "Equal", flags, mac, as_concrete); }
+            return key_from_event(key, "Minus", flags, mac, as_concrete);
+        }
+        None => { return None; }
+    }
+}
+
+fn binding_issue_for(key: Key, mac: bool, command: usize, quit: usize) -> Option<Issue>
+    requires key.code < 86
+    ensures key.code >= 36 && key.code < 60 && !key.mods.cmd_or_ctrl && !key.mods.ctrl && !key.mods.alt && !key.mods.shift ==> !is_some(result)
+{
+    if !key.mods.cmd_or_ctrl && !key.mods.ctrl && !key.mods.alt && (key.code < 36 || key.code >= 60) {
+        return Some(Issue::InvalidKey);
+    }
+    let slot: usize = concrete_slot(key, mac);
+    if key_protected(slot, mac) { return Some(Issue::Protected); }
+    if mac && key_protected_mac(slot) && !(command == quit && slot == 704) { return Some(Issue::Protected); }
+    if !mac && key_protected_other(slot) { return Some(Issue::Protected); }
+    return None;
+}
+
+pub fn binding_issue(key: str, mac: bool, command: usize, quit: usize) -> Option<Issue>
+    ensures len(key) == 0 ==> is_some(result) && some_val(result) == Issue::InvalidKey
+    ensures string_eq(key, "F1") ==> !is_some(result)
+{
+    match parse_key(key) {
+        Some(parsed) => { return binding_issue_for(parsed, mac, command, quit); }
+        None => { return Some(Issue::InvalidKey); }
+    }
+}
+
+pub fn web_key_class(key: str, mac: bool) -> Option<WebClass>
+    ensures len(key) == 0 ==> !is_some(result)
+    ensures string_eq(key, "F5") ==> is_some(result) && some_val(result) == WebClass::Browser
+{
+    match parse_key(key) {
+        Some(parsed) => {
+            let slot: usize = concrete_slot(parsed, mac);
+            if in_list(slot, mac, WebClass::Uncatchable) { return Some(WebClass::Uncatchable); }
+            if in_list(slot, mac, WebClass::Browser) { return Some(WebClass::Browser); }
+            return None;
+        }
+        None => { return None; }
+    }
+}
+
+fn in_list(slot: usize, mac: bool, list: WebClass) -> bool
+    ensures slot == 40 ==> result == (list == WebClass::Browser)
+{
+    match list {
+        WebClass::Uncatchable => { return web_uncatchable(slot, mac) || (mac && web_uncatchable_mac(slot)); }
+        WebClass::Browser => { return web_browser_keys(slot, mac); }
+    }
+}
+
+fn leader_allowed(code: str) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < 36 || some_val(result) == 61 || (75 <= some_val(result) && some_val(result) < 86)
+    ensures len(code) == 0 ==> !is_some(result)
+    ensures string_eq(code, "KeyA") ==> is_some(result) && some_val(result) == 0
+{
+    match physical_letter(code) { Some(letter) => { return Some(letter); } None => {} }
+    match physical_digit(code) { Some(digit) => { return Some(digit); } None => {} }
+    if string_eq(code, "Tab") { return Some(61); }
     return event_symbol(code);
 }
 
-pub fn parse_leader_token(token: str) -> i64
-    ensures -1 <= result && result < 172
-    ensures len(token) == 0 ==> result == -1
-    ensures string_eq(token, "KeyA") ==> result == 0
-    ensures result >= 0 ==> result % 86 < 36 || result % 86 == 61 || result % 86 >= 75
+pub fn parse_leader_token(token: str) -> Option<LeaderToken>
+    ensures is_some(result) ==> some_val(result).code < 86
+    ensures is_some(result) ==> some_val(result).code < 36 || some_val(result).code == 61 || some_val(result).code >= 75
+    ensures len(token) == 0 ==> !is_some(result)
+    ensures string_eq(token, "KeyA") ==> is_some(result) && !some_val(result).shift && some_val(result).code == 0
 {
     if len(token) >= 6 && eq_range(token, 0, "Shift+", 0, 6) {
         assert token[5] == 43;
-        let shifted: i64 = leader_allowed(subview(token, 6, len(token)));
-        if shifted < 0 { return -1; }
-        return 86 + shifted;
+        match leader_allowed(subview(token, 6, len(token))) {
+            Some(shifted) => { return Some(LeaderToken { shift: true, code: shifted }); }
+            None => { return None; }
+        }
     }
-    let key: i64 = leader_allowed(token);
-    if key < 0 { return -1; }
-    return key;
+    match leader_allowed(token) {
+        Some(key) => { return Some(LeaderToken { shift: false, code: key }); }
+        None => { return None; }
+    }
 }
 
-fn leader_text(token: i64, label: bool) -> String ! alloc
-    requires 0 <= token && token < 172
-    requires token % 86 < 36 || token % 86 == 61 || token % 86 >= 75
+fn leader_text(token: LeaderToken, label: bool) -> String ! alloc
+    requires token.code < 86
+    requires token.code < 36 || token.code == 61 || token.code >= 75
     ensures len(result) > 0
-    ensures token == 0 && label ==> string_eq(result, "A")
-    ensures token == 0 && !label ==> string_eq(result, "KeyA")
+    ensures !token.shift && token.code == 0 && label ==> string_eq(result, "A")
+    ensures !token.shift && token.code == 0 && !label ==> string_eq(result, "KeyA")
 {
-    let key: i64 = token % 86;
     let mut out: String = string_with_capacity(18);
-    if token >= 86 { out = string_push_str(move out, "Shift+"); }
-    if label { out = push_key_text(move out, key); }
-    else { out = push_event_code(move out, key); }
+    if token.shift { out = string_push_str(move out, "Shift+"); }
+    if label { out = push_key_text(move out, token.code); }
+    else { out = push_event_code(move out, token.code); }
     return move out;
 }
 
-pub fn leader_token_from_event(code: str, flags: i64) -> Option<String> ! alloc
-    ensures ((flags & 7) != 0 || len(code) == 0) ==> !is_some(result)
-    ensures flags == 0 && string_eq(code, "KeyA") ==> is_some(result) && string_eq(some_val(result), "KeyA")
+pub fn leader_token_from_event(code: str, flags: EventMods) -> Option<String> ! alloc
+    ensures flags.ctrl || flags.meta || flags.alt || len(code) == 0 ==> !is_some(result)
+    ensures !flags.ctrl && !flags.meta && !flags.alt && !flags.shift && string_eq(code, "KeyA") ==> is_some(result) && string_eq(some_val(result), "KeyA")
 {
-    if flags & 7 != 0 { return None; }
-    let key: i64 = leader_allowed(code);
-    if key < 0 { return None; }
-    if flags & 8 != 0 { return Some(leader_text(86 + key, false)); }
-    return Some(leader_text(key, false));
+    if flags.ctrl || flags.meta || flags.alt { return None; }
+    match leader_allowed(code) {
+        Some(key) => { return Some(leader_text(LeaderToken { shift: flags.shift, code: key }, false)); }
+        None => { return None; }
+    }
 }
 
 pub fn leader_token_label(token: str) -> String ! alloc
     ensures len(token) == 0 ==> len(result) == 0
     ensures string_eq(token, "KeyA") ==> string_eq(result, "A")
 {
-    let parsed: i64 = parse_leader_token(token);
-    if parsed < 0 { return string_from(token); }
-    return leader_text(parsed, true);
+    match parse_leader_token(token) {
+        Some(parsed) => { return leader_text(parsed, true); }
+        None => { return string_from(token); }
+    }
 }
 
-pub fn is_leader_command(id: i64) -> bool
-    ensures result == (0 <= id && id < 7)
+pub fn is_leader_command(id: usize) -> bool
+    ensures result == (id < 7)
 {
-    return id >= 0 && id < 7;
+    return id < 7;
 }
 
-pub fn leader_token_issue(token: str, is_string: bool) -> i64
-    ensures result == 0 || result == 8 || result == 9
-    ensures !is_string ==> result == 8
-    ensures len(token) == 0 ==> result == 8
-    ensures is_string && string_eq(token, "KeyA") ==> result == 9
+pub fn leader_token_issue(token: str, is_string: bool) -> Option<LeaderIssue>
+    ensures !is_string ==> is_some(result) && some_val(result) == LeaderIssue::Invalid
+    ensures len(token) == 0 ==> is_some(result) && some_val(result) == LeaderIssue::Invalid
+    ensures is_string && string_eq(token, "KeyA") ==> is_some(result) && some_val(result) == LeaderIssue::Reserved
 {
-    if !is_string { return 8; }
-    let parsed: i64 = parse_leader_token(token);
-    if parsed < 0 { return 8; }
-    if leader_fixed(parsed % 86) { return 9; }
-    return 0;
+    if !is_string { return Some(LeaderIssue::Invalid); }
+    match parse_leader_token(token) {
+        Some(parsed) => {
+            if leader_fixed(parsed.code) { return Some(LeaderIssue::Reserved); }
+            return None;
+        }
+        None => { return Some(LeaderIssue::Invalid); }
+    }
 }
 
 fn shifted_eq(token: str, code: str) -> bool
@@ -777,285 +837,452 @@ fn shifted_eq(token: str, code: str) -> bool
         && eq_range(token, 0, "Shift+", 0, 6) && eq_range(token, 6, code, 0, len(code));
 }
 
-pub fn leader_command_for(keys: Vec<String>, code: str, shift: bool) -> i64
+pub fn leader_command_for(keys: Vec<String>, code: str, shift: bool) -> Option<usize>
     requires len(keys) == 7
-    ensures -1 <= result && result < 7
+    ensures is_some(result) ==> some_val(result) < 7
 {
     if shift {
-        let mut id: i64 = 0;
+        let mut id: usize = 0;
         while id < 7
-            invariant 0 <= id && id <= 7
+            invariant id <= 7
             decreases 7 - id
         {
-            if shifted_eq(vec_get::<String>(keys, id), code)
-            { return id; }
+            if shifted_eq(vec_get::<String>(keys, id), code) { return Some(id); }
             id = id + 1;
         }
     }
-    let mut id: i64 = 0;
+    let mut id: usize = 0;
     while id < 7
-        invariant 0 <= id && id <= 7
+        invariant id <= 7
         decreases 7 - id
     {
-        if string_eq(vec_get::<String>(keys, id), code) { return id; }
+        if string_eq(vec_get::<String>(keys, id), code) { return Some(id); }
         id = id + 1;
     }
-    return -1;
+    return None;
 }
 
-pub fn leader_key(command: i64, token: str) -> String ! alloc
+pub fn leader_key(command: usize, token: str) -> String ! alloc
     ensures len(result) > 0
 {
-    let parsed: i64 = parse_leader_token(token);
-    if parsed >= 0 { return string_from(token); }
+    match parse_leader_token(token) {
+        Some(parsed) => { return string_from(token); }
+        None => {}
+    }
     return leader_text(leader_default(command), false);
 }
 
-
-// The seven slot indices follow LEADER_SET_COMMANDS, supplied by the host.
-fn effective_leader(changed: [i64], id: i64) -> i64
-    requires len(changed) == 7 && 0 <= id && id < 7
-    ensures changed[id] >= 0 ==> result == changed[id]
-    ensures changed[id] < 0 ==> result == leader_default(id)
+fn change_position(changes: Vec<LeaderChange>, slot: usize) -> Option<usize>
+    ensures is_some(result) ==> i64(some_val(result)) < len(changes)
 {
-    if changed[id] >= 0 { return changed[id]; }
+    let mut pos: usize = 0;
+    while pos < len(changes)
+        invariant pos <= len(changes)
+        decreases len(changes) - pos
+    {
+        let change: ref LeaderChange = vec_get::<LeaderChange>(changes, pos);
+        if change.slot == slot { return Some(pos); }
+        pos = pos + 1;
+    }
+    return None;
+}
+
+fn change_set(inout changes: Vec<LeaderChange>, slot: usize, token: LeaderToken) -> () ! alloc
+    requires len(changes) <= 1000000
+    ensures len(changes) <= len(old(changes)) + 1
+{
+    match change_position(changes, slot) {
+        Some(pos) => {
+            let removed: LeaderChange = vec_remove::<LeaderChange>(inout changes, i64(pos));
+            vec_insert::<LeaderChange>(inout changes, i64(pos), LeaderChange { slot: slot, token: token });
+        }
+        None => { changes = vec_push::<LeaderChange>(move changes, LeaderChange { slot: slot, token: token }); }
+    }
+    return;
+}
+
+fn effective_leader(changes: Vec<LeaderChange>, id: usize) -> LeaderToken
+{
+    match change_position(changes, id) {
+        Some(pos) => {
+            if pos < len(changes) {
+                let change: ref LeaderChange = vec_get::<LeaderChange>(changes, pos);
+                return LeaderToken { shift: change.token.shift, code: change.token.code };
+            }
+        }
+        None => {}
+    }
     return leader_default(id);
 }
 
-fn leader_duplicate(changed: [i64], id: i64) -> i64
-    requires len(changed) == 7 && 0 <= id && id < 7
-    ensures -1 <= result && result < 7
-    ensures result >= 0 ==> result != id
+fn same_token(a: LeaderToken, b: LeaderToken) -> bool
+    ensures result == (a.shift == b.shift && a.code == b.code)
 {
-    let token: i64 = effective_leader(changed, id);
-    let mut other: i64 = 0;
-    while other < 7
-        invariant 0 <= other && other <= 7
-        decreases 7 - other
-    {
-        if other != id && effective_leader(changed, other) == token { return other; }
-        other = other + 1;
-    }
-    return -1;
+    return a.shift == b.shift && a.code == b.code;
 }
 
-fn leader_changes(status: i64, commands: [i64], strings: [bool], tokens: Vec<String>, sanitize: bool) -> [i64] ! alloc
-    requires len(commands) == len(strings) && len(commands) == len(tokens)
-    ensures len(result) == 7
-    ensures status != 2 ==> (forall id in 0..7: result[id] == -1)
+fn leader_duplicate(changes: Vec<LeaderChange>, id: usize) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < 7 && some_val(result) != id
 {
-    let mut changed: [i64] = alloc(7, -1);
-    if status != 2 { return move changed; }
-    let mut entry: i64 = 0;
-    while entry < len(commands)
-        invariant 0 <= entry && entry <= len(commands) && len(changed) == 7
-        decreases len(commands) - entry
+    let token: LeaderToken = effective_leader(changes, id);
+    let mut other: usize = 0;
+    while other < 7
+        invariant other <= 7
+        decreases 7 - other
     {
-        let command: i64 = commands[entry];
-        if command >= 0 && command < 7 && leader_token_issue(vec_get::<String>(tokens, entry), strings[entry]) == 0 {
-            let parsed: i64 = parse_leader_token(vec_get::<String>(tokens, entry));
-            if parsed != leader_default(command) { changed[command] = parsed; }
+        if other != id && same_token(effective_leader(changes, other), token) { return Some(other); }
+        other = other + 1;
+    }
+    return None;
+}
+
+// removes the last changed slot that repeats another slot's token
+fn drop_duplicate(inout changes: Vec<LeaderChange>) -> bool
+    ensures len(changes) <= len(old(changes))
+{
+    let size: i64 = len(changes);
+    let mut id: usize = 7;
+    while id > 0
+        invariant id <= 7 && len(changes) == size
+        decreases id
+    {
+        id = id - 1;
+        match change_position(changes, id) {
+            Some(pos) => {
+                match leader_duplicate(changes, id) {
+                    Some(other) => {
+                        if pos < len(changes) {
+                            let removed: LeaderChange = vec_remove::<LeaderChange>(inout changes, i64(pos));
+                            return true;
+                        }
+                    }
+                    None => {}
+                }
+            }
+            None => {}
         }
-        entry = entry + 1;
+    }
+    return false;
+}
+
+fn leader_changes(status: LeaderStatus, entries: Vec<LeaderEntry>, sanitize: bool) -> Vec<LeaderChange> ! alloc
+    requires len(entries) <= 1000
+    ensures len(result) <= len(entries)
+    ensures status != LeaderStatus::Record ==> len(result) == 0
+{
+    let mut changes: Vec<LeaderChange> = vec_new::<LeaderChange>();
+    if status != LeaderStatus::Record { return move changes; }
+    let mut pos: usize = 0;
+    while pos < len(entries)
+        invariant pos <= len(entries) && len(changes) <= pos && len(entries) <= 1000
+        decreases len(entries) - pos
+    {
+        let entry: ref LeaderEntry = vec_get::<LeaderEntry>(entries, pos);
+        match entry.command {
+            Some(command) => {
+                if command < 7 {
+                    match leader_token_issue(entry.token, entry.is_string) {
+                        Some(issue) => {}
+                        None => {
+                            match parse_leader_token(entry.token) {
+                                Some(parsed) => {
+                                    if !same_token(parsed, leader_default(command)) { change_set(inout changes, command, parsed); }
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+        pos = pos + 1;
     }
     if sanitize {
         // Each restart removes one changed slot, so seven removals suffice.
         let mut remaining: i64 = 7;
         while remaining > 0
-            invariant 0 <= remaining && remaining <= 7 && len(changed) == 7
+            invariant 0 <= remaining && remaining <= 7 && len(changes) <= len(entries)
             decreases remaining
         {
-            let mut id: i64 = 6;
-            while id >= 0
-                invariant -1 <= id && id < 7 && len(changed) == 7
-                decreases id + 1
-            {
-                if changed[id] >= 0 && leader_duplicate(changed, id) >= 0 {
-                    changed[id] = -1;
-                    break;
-                }
-                id = id - 1;
-            }
-            if id < 0 { break; }
+            if !drop_duplicate(inout changes) { break; }
             remaining = remaining - 1;
         }
     }
-    return move changed;
+    return move changes;
 }
 
-fn reject(code: i64, command: i64, key: i64, owner: i64, leader: bool) -> Vec<i64> ! alloc
-    ensures len(result) == 5 && result[0] == code && result[1] == command && result[2] == key && result[3] == owner
-    ensures leader ==> result[4] == 1
-    ensures !leader ==> result[4] == 0
-{
-    let mut out: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout out, 5);
-    out = vec_push::<i64>(move out, code);
-    out = vec_push::<i64>(move out, command);
-    out = vec_push::<i64>(move out, key);
-    out = vec_push::<i64>(move out, owner);
-    let mut mark: i64 = 0;
-    if leader { mark = 1; }
-    return vec_push::<i64>(move out, mark);
+// a key an override entry holds: a parsed key, or the default at `code` in the command's list for this platform
+pub struct StoredKey { source: KeySource, mods: Mods, code: usize }
+
+pub enum KeySource { Parsed, Default }
+
+pub struct Entry { command: usize, keys: Vec<StoredKey> }
+
+pub enum RejectKind {
+    NotARecord, UnknownCommand, Fixed, InvalidEntry, InvalidKey, Protected, TooMany, Conflict,
+    LeaderNotARecord, LeaderUnknownCommand, LeaderNotText, LeaderInvalidKey, LeaderReserved, LeaderDuplicate,
 }
 
-fn append_leader(take initial: Vec<i64>, changed: [i64]) -> Vec<i64> ! alloc
-    requires len(changed) == 7 && len(initial) <= 1000000000
-    ensures len(result) == len(initial) + 7
-    ensures forall k in 0..len(initial): result[k] == initial[k]
-    ensures forall id in 0..7: result[len(initial) + id] == changed[id]
-    ensures len(initial) == 0 ==> (forall id in 0..7: result[id] == changed[id])
+// the fields a kind does not use are zero: `raw` is a key's position in its input entry (a leader entry's position
+// for leader kinds), `source` / `mods` / `code` the key of a conflict or a duplicate leader token
+pub struct Reject { kind: RejectKind, command: usize, owner: usize, raw: usize, source: KeySource, mods: Mods, code: usize }
+
+// accepted overrides and leader changes, or the reason there are none
+pub struct Checked { rejected: Option<Reject>, entries: Vec<Entry>, leader: Vec<LeaderChange> }
+
+fn reject(kind: RejectKind, command: usize, owner: usize, raw: usize) -> Reject
+    ensures result.kind == kind && result.command == command && result.owner == owner && result.raw == raw
 {
-    let size: i64 = len(initial);
-    let mut out: Vec<i64> = move initial;
-    let mut id: i64 = 0;
+    return Reject { kind: kind, command: command, owner: owner, raw: raw, source: KeySource::Parsed, mods: no_mods(), code: 0 };
+}
+
+fn reject_key(kind: RejectKind, command: usize, owner: usize, key: StoredKey) -> Reject
+    ensures result.kind == kind && result.command == command && result.owner == owner
+{
+    return Reject { kind: kind, command: command, owner: owner, raw: 0, source: key.source, mods: key.mods, code: key.code };
+}
+
+fn rejected(reason: Reject) -> Checked ! alloc
+    ensures is_some(result.rejected) && some_val(result.rejected).kind == reason.kind
+    ensures len(result.entries) == 0 && len(result.leader) == 0
+{
+    return Checked { rejected: Some(reason), entries: vec_new::<Entry>(), leader: vec_new::<LeaderChange>() };
+}
+
+pub fn validate_leader(status: LeaderStatus, entries: Vec<LeaderEntry>) -> Checked ! alloc
+    requires len(entries) <= 1000
+    ensures status == LeaderStatus::NotARecord ==> is_some(result.rejected) && some_val(result.rejected).kind == RejectKind::LeaderNotARecord
+    ensures status == LeaderStatus::Absent ==> !is_some(result.rejected) && len(result.leader) == 0
+    ensures len(result.entries) == 0
+{
+    if status == LeaderStatus::NotARecord { return rejected(reject(RejectKind::LeaderNotARecord, 0, 0, 0)); }
+    if status != LeaderStatus::Record {
+        return Checked { rejected: None, entries: vec_new::<Entry>(), leader: vec_new::<LeaderChange>() };
+    }
+    let mut pos: usize = 0;
+    while pos < len(entries)
+        invariant pos <= len(entries)
+        decreases len(entries) - pos
+    {
+        let entry: ref LeaderEntry = vec_get::<LeaderEntry>(entries, pos);
+        let mut command: usize = 0;
+        match entry.command {
+            Some(found) => { command = found; }
+            None => { return rejected(reject(RejectKind::LeaderUnknownCommand, 0, 0, 0)); }
+        }
+        if command >= 7 { return rejected(reject(RejectKind::LeaderUnknownCommand, 0, 0, 0)); }
+        if !entry.is_string { return rejected(reject(RejectKind::LeaderNotText, command, 0, 0)); }
+        match leader_token_issue(entry.token, entry.is_string) {
+            Some(issue) => {
+                if issue == LeaderIssue::Invalid { return rejected(reject(RejectKind::LeaderInvalidKey, command, 0, pos)); }
+                return rejected(reject(RejectKind::LeaderReserved, command, 0, pos));
+            }
+            None => {}
+        }
+        pos = pos + 1;
+    }
+    let changes: Vec<LeaderChange> = leader_changes(status, entries, false);
+    let mut id: usize = 0;
     while id < 7
-        invariant 0 <= id && id <= 7 && len(out) == size + id
-        invariant forall k in 0..size: out[k] == initial[k]
-        invariant forall k in 0..id: out[size + k] == changed[k]
+        invariant id <= 7
         decreases 7 - id
     {
-        out = vec_push::<i64>(move out, changed[id]);
-        id = id + 1;
-    }
-    return move out;
-}
-
-pub fn validate_leader(status: i64, commands: [i64], strings: [bool], tokens: Vec<String>) -> Vec<i64> ! alloc
-    requires len(commands) == len(strings) && len(commands) == len(tokens)
-    ensures len(result) == 5 || len(result) == 7
-    ensures status == 1 ==> len(result) == 5 && result[0] == 8 && result[4] == 1
-    ensures status == 0 ==> len(result) == 7 && (forall id in 0..7: result[id] == -1)
-{
-    if status == 1 { return reject(8, -1, -1, -1, true); }
-    if status != 2 { return append_leader(vec_new::<i64>(), alloc(7, -1)); }
-    let mut entry: i64 = 0;
-    while entry < len(commands)
-        invariant 0 <= entry && entry <= len(commands)
-        decreases len(commands) - entry
-    {
-        let command: i64 = commands[entry];
-        if command < 0 || command >= 7 { return reject(1, -1, -1, -1, true); }
-        let issue: i64 = leader_token_issue(vec_get::<String>(tokens, entry), strings[entry]);
-        if issue != 0 {
-            let mut key: i64 = -1;
-            if strings[entry] { key = entry; }
-            return reject(issue, command, key, -1, true);
-        }
-        entry = entry + 1;
-    }
-    let changed: [i64] = leader_changes(status, commands, strings, tokens, false);
-    let mut id: i64 = 0;
-    while id < 7
-        invariant 0 <= id && id <= 7
-        decreases 7 - id
-    {
-        let other: i64 = leader_duplicate(changed, id);
-        if other >= 0 && (changed[id] >= 0 || changed[other] >= 0) {
-            return reject(10, id, effective_leader(changed, id), other, true);
+        match leader_duplicate(changes, id) {
+            Some(other) => {
+                let mut changed: bool = false;
+                match change_position(changes, id) { Some(at) => { changed = true; } None => {} }
+                match change_position(changes, other) { Some(at) => { changed = true; } None => {} }
+                if changed {
+                    let token: LeaderToken = effective_leader(changes, id);
+                    let key: StoredKey = StoredKey {
+                        source: KeySource::Parsed,
+                        mods: Mods { cmd_or_ctrl: false, ctrl: false, alt: false, shift: token.shift },
+                        code: token.code,
+                    };
+                    return rejected(reject_key(RejectKind::LeaderDuplicate, id, other, key));
+                }
+            }
+            None => {}
         }
         id = id + 1;
     }
-    return append_leader(vec_new::<i64>(), changed);
+    return Checked { rejected: None, entries: vec_new::<Entry>(), leader: move changes };
 }
 
-pub fn sanitize_leader(status: i64, commands: [i64], strings: [bool], tokens: Vec<String>) -> Vec<i64> ! alloc
-    requires len(commands) == len(strings) && len(commands) == len(tokens)
-    ensures len(result) == 7
-    ensures status != 2 ==> (forall id in 0..7: result[id] == -1)
+pub fn sanitize_leader(status: LeaderStatus, entries: Vec<LeaderEntry>) -> Vec<LeaderChange> ! alloc
+    requires len(entries) <= 1000
+    ensures status != LeaderStatus::Record ==> len(result) == 0
 {
-    return append_leader(vec_new::<i64>(), leader_changes(status, commands, strings, tokens, true));
+    return leader_changes(status, entries, true);
 }
 
-pub fn leader_token_text(token: i64) -> String ! alloc
-    requires 0 <= token && token < 172
-    requires token % 86 < 36 || token % 86 == 61 || token % 86 >= 75
+pub fn leader_token_text(token: LeaderToken) -> String ! alloc
+    requires token.code < 86
+    requires token.code < 36 || token.code == 61 || token.code >= 75
     ensures len(result) > 0
 {
     return leader_text(token, false);
 }
 
-pub fn normalized_code_text(code: i64) -> String ! alloc
-    requires 0 <= code && code < 1376
+pub fn normalized_key_text(key: Key) -> String ! alloc
+    requires key.code < 86
     ensures len(result) > 0
 {
-    return join_key(code / 86, code % 86, false);
+    return join_key(key, false);
 }
 
-// Negative values are references into the two host default-key columns.
-struct KeyRange { start: i64, end: i64, web_list: bool }
+// how a command's `web` field is written: absent (filter the desktop keys), null, one list, or { mac, other }
+pub enum WebMode { Filter, Off, Same, Split }
 
-fn default_range(base_ends: [i64], web_modes: [i64], web_ends: [i64], id: i64, on_web: bool) -> KeyRange
-    requires 0 <= id && id < len(web_modes) && len(base_ends) == len(web_modes) + 1 && len(web_ends) == len(base_ends)
-    ensures on_web && web_modes[id] == 1 ==> result.start == 0 && result.end == 0 && !result.web_list
-    ensures on_web && web_modes[id] == 2 ==> result.start == web_ends[id] && result.end == web_ends[id + 1] && result.web_list
-    ensures (!on_web || web_modes[id] == 0) ==> result.start == base_ends[id] && result.end == base_ends[id + 1] && !result.web_list
-{
-    if on_web && web_modes[id] == 1 { return KeyRange { start: 0, end: 0, web_list: false }; }
-    if on_web && web_modes[id] == 2 { return KeyRange { start: web_ends[id], end: web_ends[id + 1], web_list: true }; }
-    return KeyRange { start: base_ends[id], end: base_ends[id + 1], web_list: false };
+// one command's bind row; a desktop list that is not split by OS is `default_mac`, a `Same` web list is `web_mac`
+pub struct Bind {
+    split_default: bool,
+    default_mac: Vec<String>,
+    default_other: Vec<String>,
+    web: WebMode,
+    web_mac: Vec<String>,
+    web_other: Vec<String>,
+    fixed: bool,
 }
 
-pub fn default_keys(base: Vec<String>, base_ends: [i64], web_modes: [i64], web: Vec<String>, web_ends: [i64], id: i64, mac: bool, on_web: bool) -> Vec<i64> ! alloc
-    requires 0 <= id && id < len(web_modes) && len(base_ends) == len(web_modes) + 1 && len(web_ends) == len(base_ends)
-    requires len(base) <= 1000 && len(web) <= 1000
-    ensures len(result) <= 1000
-    ensures on_web && web_modes[id] == 1 ==> len(result) == 0
-    ensures !on_web && 0 <= base_ends[id] && base_ends[id] <= base_ends[id + 1] && base_ends[id + 1] <= len(base) ==> len(result) == base_ends[id + 1] - base_ends[id]
-    ensures on_web && web_modes[id] == 2 && 0 <= web_ends[id] && web_ends[id] <= web_ends[id + 1] && web_ends[id + 1] <= len(web) ==> len(result) == web_ends[id + 1] - web_ends[id]
+pub enum KeyList { DefaultMac, DefaultOther, WebMac, WebOther, Input }
+
+// a key by place: entry `index` of one list of the command's bind row, or of the override input
+pub struct KeyRef { list: KeyList, index: usize }
+
+// one command's override as the host read it: `command` is None for an unknown id, `is_list` false when the value
+// is not a list of strings
+pub struct OverrideEntry { command: Option<usize>, is_list: bool, keys: Vec<String> }
+
+fn default_list(bind: ref Bind, mac: bool, on_web: bool) -> Option<KeyList>
 {
-    let range: KeyRange = default_range(base_ends, web_modes, web_ends, id, on_web);
-    let mut keys: Vec<i64> = vec_new::<i64>();
-    let mut limit: i64 = len(base);
-    if range.web_list { limit = len(web); }
-    if range.start < 0 || range.end < range.start || range.end > limit { return move keys; }
-    let mut index: i64 = range.start;
-    while index < range.end
-        invariant range.start <= index && index <= range.end
-        invariant len(keys) <= index - range.start
-        invariant !on_web || range.web_list ==> len(keys) == index - range.start
-        decreases range.end - index
-    {
-        if range.web_list {
-            keys = vec_push::<i64>(move keys, -(index + len(base) + 2));
-        } else if !on_web || web_key_class(vec_get::<String>(base, index), mac) == 0 {
-            keys = vec_push::<i64>(move keys, -(index + 2));
+    if on_web {
+        match bind.web {
+            WebMode::Off => { return None; }
+            WebMode::Same => { return Some(KeyList::WebMac); }
+            WebMode::Split => {
+                if mac { return Some(KeyList::WebMac); }
+                return Some(KeyList::WebOther);
+            }
+            WebMode::Filter => {}
         }
-        index = index + 1;
+    }
+    if bind.split_default && !mac { return Some(KeyList::DefaultOther); }
+    return Some(KeyList::DefaultMac);
+}
+
+fn list_len(bind: ref Bind, list: KeyList) -> i64
+    ensures 0 <= result
+{
+    match list {
+        KeyList::DefaultMac => { return len(bind.default_mac); }
+        KeyList::DefaultOther => { return len(bind.default_other); }
+        KeyList::WebMac => { return len(bind.web_mac); }
+        KeyList::WebOther => { return len(bind.web_other); }
+        KeyList::Input => { return 0; }
+    }
+}
+
+fn ref_parsed(bind: ref Bind, key: KeyRef) -> Option<Key>
+    ensures is_some(result) ==> some_val(result).code < 86
+{
+    match key.list {
+        KeyList::DefaultMac => {
+            if key.index < len(bind.default_mac) { return parse_key(vec_get::<String>(bind.default_mac, key.index)); }
+        }
+        KeyList::DefaultOther => {
+            if key.index < len(bind.default_other) { return parse_key(vec_get::<String>(bind.default_other, key.index)); }
+        }
+        KeyList::WebMac => {
+            if key.index < len(bind.web_mac) { return parse_key(vec_get::<String>(bind.web_mac, key.index)); }
+        }
+        KeyList::WebOther => {
+            if key.index < len(bind.web_other) { return parse_key(vec_get::<String>(bind.web_other, key.index)); }
+        }
+        KeyList::Input => {}
+    }
+    return None;
+}
+
+fn listed_in_browser(bind: ref Bind, key: KeyRef, mac: bool) -> bool
+{
+    match key.list {
+        KeyList::DefaultMac => {
+            if key.index < len(bind.default_mac) {
+                match web_key_class(vec_get::<String>(bind.default_mac, key.index), mac) { Some(class) => { return false; } None => { return true; } }
+            }
+        }
+        KeyList::DefaultOther => {
+            if key.index < len(bind.default_other) {
+                match web_key_class(vec_get::<String>(bind.default_other, key.index), mac) { Some(class) => { return false; } None => { return true; } }
+            }
+        }
+        _ => {}
+    }
+    return false;
+}
+
+pub fn default_keys(binds: Vec<Bind>, id: usize, mac: bool, on_web: bool) -> Vec<KeyRef> ! alloc
+    requires id < len(binds)
+    ensures len(result) <= 1000
+{
+    let bind: ref Bind = vec_get::<Bind>(binds, id);
+    let mut keys: Vec<KeyRef> = vec_new::<KeyRef>();
+    match default_list(bind, mac, on_web) {
+        None => {}
+        Some(list) => {
+            let filter: bool = on_web && bind.web == WebMode::Filter;
+            let count: i64 = list_len(bind, list);
+            if count <= 1000 {
+                let mut index: i64 = 0;
+                while index < count
+                    invariant 0 <= index && index <= count && count <= 1000
+                    invariant len(keys) <= index
+                    decreases count - index
+                {
+                    let key: KeyRef = KeyRef { list: list, index: usize(index) };
+                    if !filter || listed_in_browser(bind, key, mac) {
+                        keys = vec_push::<KeyRef>(move keys, KeyRef { list: list, index: usize(index) });
+                    }
+                    index = index + 1;
+                }
+            }
+        }
     }
     return move keys;
 }
 
-fn default_parsed(base: Vec<String>, web: Vec<String>, key: i64) -> Parsed
-    requires len(base) <= 1000 && len(web) <= 1000
-    ensures 0 <= result.mods && result.mods <= 15 && -1 <= result.key && result.key < 86
+fn stored_concrete(bind: ref Bind, key: StoredKey, mac: bool, on_web: bool) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < 1376
 {
-    if key < -2000002 || key > -2 { return Parsed { mods: 0, key: -1 }; }
-    let index: i64 = -key - 2;
-    if index < len(base) { return parse_key(vec_get::<String>(base, index)); }
-    if index - len(base) < len(web) { return parse_key(vec_get::<String>(web, index - len(base))); }
-    return Parsed { mods: 0, key: -1 };
+    match key.source {
+        KeySource::Parsed => {
+            if key.code >= 86 { return None; }
+            return Some(concrete_slot(Key { mods: key.mods, code: key.code }, mac));
+        }
+        KeySource::Default => {
+            if key.code >= 1000 { return None; }
+            match default_list(bind, mac, on_web) {
+                Some(list) => {
+                    match ref_parsed(bind, KeyRef { list: list, index: key.code }) {
+                        Some(parsed) => { return Some(concrete_slot(parsed, mac)); }
+                        None => { return None; }
+                    }
+                }
+                None => { return None; }
+            }
+        }
+    }
 }
 
-fn stored_concrete(base: Vec<String>, web: Vec<String>, key: i64, mac: bool) -> i64
-    requires len(base) <= 1000 && len(web) <= 1000
-    ensures -1 <= result && result < 1376
+fn stored_parsed(key: Key) -> StoredKey
+    ensures result.source == KeySource::Parsed && result.code == key.code
 {
-    if key < 0 { return concrete_code(default_parsed(base, web, key), mac); }
-    if key >= 1376 { return -1; }
-    return concrete_code(Parsed { mods: key / 86, key: key % 86 }, mac);
+    return StoredKey { source: KeySource::Parsed, mods: key.mods, code: key.code };
 }
 
-fn parsed_code(parsed: Parsed) -> i64
-    requires 0 <= parsed.mods && parsed.mods <= 15 && -1 <= parsed.key && parsed.key < 86
-    ensures -1 <= result && result < 1376
-    ensures (result < 0) == (parsed.key < 0)
-{
-    if parsed.key < 0 { return -1; }
-    return parsed.mods * 86 + parsed.key;
-}
-
-fn canonical_key_eq(text: str, pos: i64, key: i64) -> bool
+fn canonical_key_eq(text: str, pos: i64, key: usize) -> bool
     requires 0 <= pos && pos <= len(text)
 {
     if key == 0 { return len(text) - pos == 1 && eq_range(text, pos, "A", 0, 1); }
@@ -1147,522 +1374,491 @@ fn canonical_key_eq(text: str, pos: i64, key: i64) -> bool
     return false;
 }
 
-fn canonical_text_eq(text: str, code: i64) -> bool
+fn canonical_text_eq(text: str, mods: Mods, code: usize) -> bool
 {
-    if code < 0 || code >= 1376 { return false; }
-    let mods: i64 = code / 86;
+    if code >= 86 { return false; }
     let mut pos: i64 = 0;
-    if mods & 8 != 0 {
+    if mods.cmd_or_ctrl {
         if len(text) - pos < 10 || !eq_range(text, pos, "CmdOrCtrl+", 0, 10) { return false; }
         pos = pos + 10;
     }
-    if mods & 1 != 0 {
+    if mods.ctrl {
         if len(text) - pos < 5 || !eq_range(text, pos, "Ctrl+", 0, 5) { return false; }
         pos = pos + 5;
     }
-    if mods & 2 != 0 {
+    if mods.alt {
         if len(text) - pos < 4 || !eq_range(text, pos, "Alt+", 0, 4) { return false; }
         pos = pos + 4;
     }
-    if mods & 4 != 0 {
+    if mods.shift {
         if len(text) - pos < 6 || !eq_range(text, pos, "Shift+", 0, 6) { return false; }
         pos = pos + 6;
     }
-    return canonical_key_eq(text, pos, code % 86);
+    return canonical_key_eq(text, pos, code);
 }
 
-fn default_eq(base: Vec<String>, web: Vec<String>, key: i64, code: i64) -> bool
-    requires len(base) <= 1000 && len(web) <= 1000
+fn default_eq(bind: ref Bind, key: KeyRef, stored: StoredKey) -> bool
 {
-    if key < -2002 || key > -2 { return false; }
-    let index: i64 = -key - 2;
-    if index < len(base) { return canonical_text_eq(vec_get::<String>(base, index), code); }
-    if index - len(base) < len(web) { return canonical_text_eq(vec_get::<String>(web, index - len(base)), code); }
+    if stored.source != KeySource::Parsed { return false; }
+    match key.list {
+        KeyList::DefaultMac => {
+            if key.index < len(bind.default_mac) { return canonical_text_eq(vec_get::<String>(bind.default_mac, key.index), stored.mods, stored.code); }
+        }
+        KeyList::DefaultOther => {
+            if key.index < len(bind.default_other) { return canonical_text_eq(vec_get::<String>(bind.default_other, key.index), stored.mods, stored.code); }
+        }
+        KeyList::WebMac => {
+            if key.index < len(bind.web_mac) { return canonical_text_eq(vec_get::<String>(bind.web_mac, key.index), stored.mods, stored.code); }
+        }
+        KeyList::WebOther => {
+            if key.index < len(bind.web_other) { return canonical_text_eq(vec_get::<String>(bind.web_other, key.index), stored.mods, stored.code); }
+        }
+        KeyList::Input => {}
+    }
     return false;
 }
 
-fn same_keys(keys: Vec<i64>, defaults: Vec<i64>, base: Vec<String>, web: Vec<String>) -> bool
-    requires len(base) <= 1000 && len(web) <= 1000
+fn same_keys(keys: Vec<StoredKey>, defaults: Vec<KeyRef>, bind: ref Bind) -> bool
     ensures result ==> len(keys) == len(defaults)
     ensures len(keys) == 0 && len(defaults) == 0 ==> result
 {
     if len(keys) != len(defaults) { return false; }
     let mut pos: i64 = 0;
     while pos < len(keys)
-        invariant 0 <= pos && pos <= len(keys)
+        invariant 0 <= pos && pos <= len(keys) && len(keys) == len(defaults)
         decreases len(keys) - pos
     {
-        if !default_eq(base, web, vec_get::<i64>(defaults, pos), vec_get::<i64>(keys, pos)) { return false; }
+        if !default_eq(bind, vec_get::<KeyRef>(defaults, pos), vec_get::<StoredKey>(keys, pos)) { return false; }
         pos = pos + 1;
     }
     return true;
 }
 
-pub fn effective_keys(base: Vec<String>, base_ends: [i64], web_modes: [i64], web: Vec<String>, web_ends: [i64], fixed: [bool],
-                      has_record: bool, commands: [i64], ends: [i64], key_count: i64, id: i64, mac: bool, on_web: bool) -> Vec<i64> ! alloc
-    requires 0 <= id && id < len(web_modes) && len(fixed) == len(web_modes)
-    requires len(base_ends) == len(web_modes) + 1 && len(web_ends) == len(base_ends)
-    requires len(base) <= 1000 && len(web) <= 1000
-    requires len(ends) == len(commands) + 1 && 0 <= key_count && key_count <= 1000
+pub fn effective_keys(binds: Vec<Bind>, has_record: bool, input: Vec<OverrideEntry>, id: usize, mac: bool, on_web: bool) -> Vec<KeyRef> ! alloc
+    requires id < len(binds) && len(binds) <= 1000
     ensures len(result) <= 1000
-    ensures !has_record && on_web && web_modes[id] == 1 ==> len(result) == 0
-    ensures has_record && !fixed[id] && len(commands) > 0 && commands[0] == id && 0 <= ends[0] && ends[0] <= ends[1] && ends[1] <= key_count ==> len(result) == ends[1] - ends[0]
 {
-    if has_record && !fixed[id] {
+    let bind: ref Bind = vec_get::<Bind>(binds, id);
+    if has_record && !bind.fixed {
         let mut entry: i64 = 0;
-        while entry < len(commands)
-            invariant 0 <= entry && entry <= len(commands)
-            invariant len(commands) > 0 && commands[0] == id ==> entry == 0
-            decreases len(commands) - entry
+        while entry < len(input)
+            invariant 0 <= entry && entry <= len(input)
+            decreases len(input) - entry
         {
-            if commands[entry] == id {
-                let start: i64 = ends[entry];
-                let end: i64 = ends[entry + 1];
-                let mut keys: Vec<i64> = vec_new::<i64>();
-                if start < 0 || end < start || end > key_count { return move keys; }
-                let mut pos: i64 = start;
-                while pos < end
-                    invariant start <= pos && pos <= end && len(keys) == pos - start
-                    decreases end - pos
+            let item: ref OverrideEntry = vec_get::<OverrideEntry>(input, entry);
+            if item.command == Some(id) {
+                let count: i64 = len(item.keys);
+                let mut keys: Vec<KeyRef> = vec_new::<KeyRef>();
+                if count > 1000 { return move keys; }
+                let mut index: i64 = 0;
+                while index < count
+                    invariant 0 <= index && index <= count && count <= 1000 && len(keys) == index
+                    decreases count - index
                 {
-                    keys = vec_push::<i64>(move keys, pos);
-                    pos = pos + 1;
+                    keys = vec_push::<KeyRef>(move keys, KeyRef { list: KeyList::Input, index: usize(index) });
+                    index = index + 1;
                 }
                 return move keys;
             }
             entry = entry + 1;
         }
     }
-    return default_keys(base, base_ends, web_modes, web, web_ends, id, mac, on_web);
+    return default_keys(binds, id, mac, on_web);
 }
 
-struct Cleaned { issue: i64, raw: i64, keys: Vec<i64> }
+struct Cleaned { issue: Option<RejectKind>, raw: usize, keys: Vec<StoredKey> }
 
-fn clean_entry(fixed: bool, status: i64, start: i64, end: i64, keys: Vec<String>, mac: bool, command: i64, quit: i64, sanitize: bool) -> Cleaned ! alloc
-    ensures len(result.keys) <= 2
-    ensures fixed ==> result.issue == 2 && result.raw == -1
-    ensures !fixed && status != 0 ==> result.issue == 3 && result.raw == -1
-    ensures !fixed && status == 0 && 0 <= start && start == end && end <= len(keys) ==> result.issue == 0 && len(result.keys) == 0
-    ensures !fixed && status == 0 && !sanitize && 0 <= start && start <= end && end <= len(keys) && end - start > 2 ==> result.issue == 6
+fn refused(kind: RejectKind, raw: usize) -> Cleaned ! alloc
+    ensures is_some(result.issue) && some_val(result.issue) == kind && result.raw == raw && len(result.keys) == 0
 {
-    if fixed { return Cleaned { issue: 2, raw: -1, keys: vec_new::<i64>() }; }
-    if status != 0 || start < 0 || end < start || end > len(keys) {
-        return Cleaned { issue: 3, raw: -1, keys: vec_new::<i64>() };
-    }
-    let mut count: i64 = end - start;
+    return Cleaned { issue: Some(kind), raw: raw, keys: vec_new::<StoredKey>() };
+}
+
+fn clean_entry(fixed: bool, entry: ref OverrideEntry, mac: bool, command: usize, quit: usize, sanitize: bool) -> Cleaned ! alloc
+    ensures len(result.keys) <= 2
+    ensures fixed ==> is_some(result.issue) && some_val(result.issue) == RejectKind::Fixed
+    ensures !fixed && !entry.is_list ==> is_some(result.issue) && some_val(result.issue) == RejectKind::InvalidEntry
+    ensures !fixed && entry.is_list && len(entry.keys) == 0 ==> !is_some(result.issue) && len(result.keys) == 0
+    ensures !fixed && entry.is_list && !sanitize && len(entry.keys) > 2 ==> is_some(result.issue) && some_val(result.issue) == RejectKind::TooMany
+{
+    if fixed { return refused(RejectKind::Fixed, 0); }
+    if !entry.is_list { return refused(RejectKind::InvalidEntry, 0); }
+    let total: i64 = len(entry.keys);
+    let mut count: i64 = total;
     if sanitize {
-        let mut pos: i64 = start;
-        while pos < end
-            invariant start <= pos && pos <= end && end - pos <= count && count <= end - start
-            decreases end - pos
+        let mut pos: i64 = 0;
+        while pos < total
+            invariant 0 <= pos && pos <= total && total == len(entry.keys) && 0 <= count && count <= total
+            decreases total - pos
         {
-            if binding_issue(vec_get::<String>(keys, pos), mac, command, quit) == 4 { count = count - 1; }
+            match binding_issue(vec_get::<String>(entry.keys, pos), mac, command, quit) {
+                Some(issue) => { if issue == Issue::Protected && count > 0 { count = count - 1; } }
+                None => {}
+            }
             pos = pos + 1;
         }
-        if count == 0 && start < end { return Cleaned { issue: 4, raw: -1, keys: vec_new::<i64>() }; }
+        if count == 0 && total > 0 { return refused(RejectKind::Protected, 0); }
     }
-    if count > 2 { return Cleaned { issue: 6, raw: -1, keys: vec_new::<i64>() }; }
-    let mut clean: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout clean, count);
-    let mut first_concrete: i64 = -1;
-    let mut pos: i64 = start;
-    while pos < end
-        invariant start <= pos && pos <= end
-        invariant len(clean) <= 2 && len(clean) <= pos - start
-        decreases end - pos
+    if count > 2 { return refused(RejectKind::TooMany, 0); }
+    let mut clean: Vec<StoredKey> = vec_new::<StoredKey>();
+    vec_reserve::<StoredKey>(inout clean, count);
+    let mut first_concrete: Option<usize> = None;
+    let mut pos: i64 = 0;
+    while pos < total
+        invariant 0 <= pos && pos <= total && total == len(entry.keys)
+        invariant len(clean) <= 2 && len(clean) <= pos
+        decreases total - pos
     {
-        let parsed: Parsed = parse_key(vec_get::<String>(keys, pos));
-        let issue: i64 = binding_issue_for(parsed, mac, command, quit);
-        if !(sanitize && issue == 4) {
-            if issue != 0 { return Cleaned { issue: issue, raw: pos, keys: vec_new::<i64>() }; }
-            let concrete: i64 = concrete_code(parsed, mac);
-            if concrete != first_concrete {
-                if len(clean) == 0 { first_concrete = concrete; }
-                // Count above bounds accepted items; the guard also pins the wire bound.
-                if len(clean) >= 2 { return Cleaned { issue: 6, raw: -1, keys: vec_new::<i64>() }; }
-                clean = vec_push::<i64>(move clean, parsed_code(parsed));
+        match parse_key(vec_get::<String>(entry.keys, pos)) {
+            Some(parsed) => {
+                match binding_issue_for(parsed, mac, command, quit) {
+                    Some(issue) => {
+                        if issue == Issue::InvalidKey { return refused(RejectKind::InvalidKey, usize(pos)); }
+                        if !sanitize { return refused(RejectKind::Protected, usize(pos)); }
+                    }
+                    None => {
+                        let slot: Option<usize> = Some(concrete_slot(parsed, mac));
+                        if slot != first_concrete {
+                            if len(clean) == 0 { first_concrete = slot; }
+                            // Count above bounds accepted items; the guard also pins the length bound.
+                            if len(clean) >= 2 { return refused(RejectKind::TooMany, 0); }
+                            clean = vec_push::<StoredKey>(move clean, stored_parsed(parsed));
+                        }
+                    }
+                }
             }
+            None => { return refused(RejectKind::InvalidKey, usize(pos)); }
         }
         pos = pos + 1;
     }
-    return Cleaned { issue: 0, raw: -1, keys: move clean };
+    return Cleaned { issue: None, raw: 0, keys: move clean };
 }
 
-struct Entries { order: Vec<i64>, starts: [i64], ends: [i64], keys: Vec<i64> }
-
-fn new_entries(count: i64) -> Entries ! alloc
-    requires 0 <= count && count <= 1000
-    ensures len(result.starts) == count && len(result.ends) == count && len(result.order) == 0 && len(result.keys) == 0
+fn entry_position(entries: Vec<Entry>, id: usize) -> Option<usize>
+    ensures is_some(result) ==> i64(some_val(result)) < len(entries)
 {
-    return Entries { order: vec_new::<i64>(), starts: alloc(count, -1), ends: alloc(count, -1), keys: vec_new::<i64>() };
-}
-
-fn entry_set(inout entries: Entries, id: i64, keys: Vec<i64>) -> () ! alloc
-    requires 0 <= id && id < len(entries.starts) && len(entries.starts) == len(entries.ends)
-    requires len(entries.order) <= 1000000 && len(entries.keys) <= 1000000000 && len(keys) <= 1000000
-    ensures len(entries.starts) == len(old(entries.starts)) && len(entries.ends) == len(old(entries.ends))
-    ensures len(entries.order) <= len(old(entries.order)) + 1
-    ensures len(entries.keys) == len(old(entries.keys)) + len(keys)
-{
-    let commands: i64 = len(entries.starts);
-    let order_size: i64 = len(entries.order);
-    if entries.starts[id] < 0 {
-        entries.order = vec_push::<i64>(move entries.order, id);
-    }
-    entries.starts[id] = len(entries.keys);
-    let start: i64 = len(entries.keys);
-    let mut pos: i64 = 0;
-    while pos < len(keys)
-        invariant len(entries.starts) == commands && len(entries.ends) == commands && len(entries.order) <= order_size + 1
-        invariant 0 <= pos && pos <= len(keys) && len(entries.keys) == start + pos
-        decreases len(keys) - pos
+    let mut pos: usize = 0;
+    while pos < len(entries)
+        invariant pos <= len(entries)
+        decreases len(entries) - pos
     {
-        entries.keys = vec_push::<i64>(move entries.keys, vec_get::<i64>(keys, pos));
+        let entry: ref Entry = vec_get::<Entry>(entries, pos);
+        if entry.command == id { return Some(pos); }
         pos = pos + 1;
     }
-    entries.ends[id] = len(entries.keys);
-    return;
+    return None;
 }
 
-fn entry_delete(inout entries: Entries, id: i64) -> ()
-    requires 0 <= id && id < len(entries.starts)
-    ensures len(entries.starts) == len(old(entries.starts)) && len(entries.ends) == len(old(entries.ends))
-    ensures len(entries.order) <= len(old(entries.order)) && len(entries.keys) == len(old(entries.keys))
+// like a JS Map: a command that is already there keeps its place
+fn entry_set(inout entries: Vec<Entry>, id: usize, take keys: Vec<StoredKey>) -> () ! alloc
+    requires len(entries) <= 1000000
+    ensures len(entries) <= len(old(entries)) + 1
 {
-    let starts_size: i64 = len(entries.starts);
-    let ends_size: i64 = len(entries.ends);
-    let order_size: i64 = len(entries.order);
-    let keys_size: i64 = len(entries.keys);
-    entries.starts[id] = -1;
-    let mut pos: i64 = 0;
-    while pos < len(entries.order)
-        invariant len(entries.starts) == starts_size && len(entries.ends) == ends_size && len(entries.order) == order_size && len(entries.keys) == keys_size
-        invariant 0 <= pos && pos <= len(entries.order)
-        decreases len(entries.order) - pos
-    {
-        if vec_get::<i64>(entries.order, pos) == id {
-            vec_drain::<i64>(inout entries.order, pos, pos + 1);
-            return;
+    match entry_position(entries, id) {
+        Some(pos) => {
+            let removed: Entry = vec_remove::<Entry>(inout entries, i64(pos));
+            vec_insert::<Entry>(inout entries, i64(pos), Entry { command: id, keys: move keys });
         }
-        pos = pos + 1;
+        None => { entries = vec_push::<Entry>(move entries, Entry { command: id, keys: move keys }); }
     }
     return;
 }
 
-struct Conflict { command: i64, owner: i64, key: i64 }
-
-fn conflict_in(base: Vec<String>, base_ends: [i64], web_modes: [i64], web: Vec<String>, web_ends: [i64], entries: Entries, mac: bool, on_web: bool) -> Conflict ! alloc
-    requires len(web_modes) == len(entries.starts) && len(entries.starts) == len(entries.ends)
-    requires len(base_ends) == len(web_modes) + 1 && len(web_ends) == len(base_ends)
-    requires len(base) <= 1000 && len(web) <= 1000
-    ensures -1 <= result.command && result.command < len(web_modes)
-    ensures result.command >= 0 ==> 0 <= result.owner && result.owner < len(web_modes)
-    ensures len(entries.order) == 0 ==> result.command == -1
+fn entry_delete(inout entries: Vec<Entry>, id: usize) -> ()
+    ensures len(entries) <= len(old(entries))
 {
-    let mut owners: [i64] = alloc(1376, -1);
-    let mut id: i64 = 0;
-    while id < len(web_modes)
-        invariant 0 <= id && id <= len(web_modes) && len(owners) == 1376
-        invariant forall k in 0..1376: -1 <= owners[k] && owners[k] < len(web_modes)
-        decreases len(web_modes) - id
-    {
-        if entries.starts[id] < 0 {
-            let defaults: Vec<i64> = default_keys(base, base_ends, web_modes, web, web_ends, id, mac, on_web);
-            let mut pos: i64 = 0;
-            while pos < len(defaults)
-                invariant 0 <= pos && pos <= len(defaults) && len(owners) == 1376
-                invariant forall k in 0..1376: -1 <= owners[k] && owners[k] < len(web_modes)
-                decreases len(defaults) - pos
-            {
-                let code: i64 = stored_concrete(base, web, vec_get::<i64>(defaults, pos), mac);
-                if code >= 0 && owners[code] < 0 { owners[code] = id; }
-                pos = pos + 1;
+    match entry_position(entries, id) {
+        Some(pos) => {
+            if pos < len(entries) {
+                let removed: Entry = vec_remove::<Entry>(inout entries, i64(pos));
             }
         }
-        id = id + 1;
+        None => {}
     }
-    let mut slot: i64 = 0;
-    while slot < len(entries.order)
-        invariant 0 <= slot && slot <= len(entries.order) && len(owners) == 1376
-        invariant forall k in 0..1376: -1 <= owners[k] && owners[k] < len(web_modes)
-        decreases len(entries.order) - slot
+    return;
+}
+
+pub struct Conflict { command: usize, owner: usize, source: KeySource, mods: Mods, code: usize }
+
+fn conflict_in(binds: Vec<Bind>, entries: Vec<Entry>, mac: bool, on_web: bool) -> Option<Conflict> ! alloc
+    requires len(binds) <= 1000
+    ensures is_some(result) ==> i64(some_val(result).command) < len(binds)
+    ensures len(entries) == 0 ==> !is_some(result)
+{
+    let mut owners: Vec<Option<usize>> = vec_new::<Option<usize>>();
+    vec_reserve::<Option<usize>>(inout owners, 1376);
+    let mut fill: i64 = 0;
+    while fill < 1376
+        invariant 0 <= fill && fill <= 1376 && len(owners) == fill
+        decreases 1376 - fill
     {
-        let command: i64 = vec_get::<i64>(entries.order, slot);
-        if command >= 0 && command < len(entries.starts) {
-            let start: i64 = entries.starts[command];
-            let end: i64 = entries.ends[command];
-            if start >= 0 && start <= end && end <= len(entries.keys) {
-                let mut pos: i64 = start;
-                while pos < end
-                    invariant start <= pos && pos <= end && len(owners) == 1376
-                    invariant forall k in 0..1376: -1 <= owners[k] && owners[k] < len(web_modes)
-                    decreases end - pos
+        owners = vec_push::<Option<usize>>(move owners, None);
+        fill = fill + 1;
+    }
+    let mut id: usize = 0;
+    while id < len(binds)
+        invariant id <= len(binds) && len(owners) == 1376
+        decreases len(binds) - id
+    {
+        match entry_position(entries, id) {
+            Some(found) => {}
+            None => {
+                let defaults: Vec<KeyRef> = default_keys(binds, id, mac, on_web);
+                let bind: ref Bind = vec_get::<Bind>(binds, id);
+                let mut pos: i64 = 0;
+                while pos < len(defaults)
+                    invariant 0 <= pos && pos <= len(defaults) && len(owners) == 1376
+                    decreases len(defaults) - pos
                 {
-                    let key: i64 = vec_get::<i64>(entries.keys, pos);
-                    let code: i64 = stored_concrete(base, web, key, mac);
-                    if code >= 0 {
-                        let owner: i64 = owners[code];
-                        if owner >= 0 && owner != command { return Conflict { command: command, owner: owner, key: key }; }
-                        owners[code] = command;
+                    match ref_parsed(bind, vec_get::<KeyRef>(defaults, pos)) {
+                        Some(parsed) => {
+                            let slot: i64 = i64(concrete_slot(parsed, mac));
+                            match vec_get::<Option<usize>>(owners, slot) {
+                                Some(taken) => {}
+                                None => { let old_owner: Option<usize> = replace(inout owners[slot], Some(id)); }
+                            }
+                        }
+                        None => {}
                     }
                     pos = pos + 1;
                 }
             }
         }
-        slot = slot + 1;
+        id = id + 1;
     }
-    return Conflict { command: -1, owner: -1, key: -1 };
+    let mut at: i64 = 0;
+    while at < len(entries)
+        invariant 0 <= at && at <= len(entries) && len(owners) == 1376
+        decreases len(entries) - at
+    {
+        let entry: ref Entry = vec_get::<Entry>(entries, at);
+        let command: usize = entry.command;
+        if command < len(binds) {
+            let mut pos: i64 = 0;
+            while pos < len(entry.keys)
+                invariant 0 <= pos && pos <= len(entry.keys) && len(owners) == 1376 && i64(command) < len(binds)
+                decreases len(entry.keys) - pos
+            {
+                let key: ref StoredKey = vec_get::<StoredKey>(entry.keys, pos);
+                match stored_concrete(vec_get::<Bind>(binds, command), key, mac, on_web) {
+                    Some(found) => {
+                        let slot: i64 = i64(found);
+                        match vec_get::<Option<usize>>(owners, slot) {
+                            Some(owner) => {
+                                if owner != command {
+                                    return Some(Conflict { command: command, owner: owner, source: key.source, mods: key.mods, code: key.code });
+                                }
+                            }
+                            None => {}
+                        }
+                        let old_owner: Option<usize> = replace(inout owners[slot], Some(command));
+                    }
+                    None => {}
+                }
+                pos = pos + 1;
+            }
+        }
+        at = at + 1;
+    }
+    return None;
 }
 
-fn used_codes(base: Vec<String>, web: Vec<String>, entries: Entries, mac: bool) -> [bool] ! alloc
-    requires len(base) <= 1000 && len(web) <= 1000 && len(entries.starts) == len(entries.ends)
+fn used_slots(binds: Vec<Bind>, entries: Vec<Entry>, mac: bool, on_web: bool) -> [bool] ! alloc
     ensures len(result) == 1376
 {
     let mut used: [bool] = alloc(1376, false);
-    let mut slot: i64 = 0;
-    while slot < len(entries.order)
-        invariant 0 <= slot && slot <= len(entries.order) && len(used) == 1376
-        decreases len(entries.order) - slot
+    let mut at: i64 = 0;
+    while at < len(entries)
+        invariant 0 <= at && at <= len(entries) && len(used) == 1376
+        decreases len(entries) - at
     {
-        let id: i64 = vec_get::<i64>(entries.order, slot);
-        if id >= 0 && id < len(entries.starts) {
-            let start: i64 = entries.starts[id];
-            let end: i64 = entries.ends[id];
-            if start >= 0 && start <= end && end <= len(entries.keys) {
-                let mut pos: i64 = start;
-                while pos < end
-                    invariant start <= pos && pos <= end && len(used) == 1376
-                    decreases end - pos
-                {
-                    let code: i64 = stored_concrete(base, web, vec_get::<i64>(entries.keys, pos), mac);
-                    if code >= 0 { used[code] = true; }
-                    pos = pos + 1;
+        let entry: ref Entry = vec_get::<Entry>(entries, at);
+        let command: usize = entry.command;
+        if command < len(binds) {
+            let mut pos: i64 = 0;
+            while pos < len(entry.keys)
+                invariant 0 <= pos && pos <= len(entry.keys) && len(used) == 1376 && i64(command) < len(binds)
+                decreases len(entry.keys) - pos
+            {
+                match stored_concrete(vec_get::<Bind>(binds, command), vec_get::<StoredKey>(entry.keys, pos), mac, on_web) {
+                    Some(slot) => { used[i64(slot)] = true; }
+                    None => {}
                 }
+                pos = pos + 1;
             }
         }
-        slot = slot + 1;
+        at = at + 1;
     }
     return move used;
 }
 
-fn retain_unused(base: Vec<String>, web: Vec<String>, take defaults: Vec<i64>, used: [bool], mac: bool) -> Vec<i64> ! alloc
-    requires len(base) <= 1000 && len(web) <= 1000 && len(used) == 1376
+// the defaults nobody else uses, stored by their index so their text stays as the table writes it
+fn retain_unused(bind: ref Bind, defaults: Vec<KeyRef>, used: [bool], mac: bool) -> Vec<StoredKey> ! alloc
+    requires len(used) == 1376
     ensures len(result) <= len(defaults)
 {
-    let mut keys: Vec<i64> = move defaults;
+    let mut keys: Vec<StoredKey> = vec_new::<StoredKey>();
     let mut pos: i64 = 0;
-    let mut remaining: i64 = len(keys);
-    while pos < len(keys)
-        invariant 0 <= pos && pos <= len(keys) && len(keys) <= len(defaults) && remaining == len(keys) - pos
-        decreases remaining
+    while pos < len(defaults)
+        invariant 0 <= pos && pos <= len(defaults) && len(keys) <= pos && len(used) == 1376
+        decreases len(defaults) - pos
     {
-        let code: i64 = stored_concrete(base, web, vec_get::<i64>(keys, pos), mac);
-        if code >= 0 && used[code] {
-            vec_drain::<i64>(inout keys, pos, pos + 1);
-        } else {
-            pos = pos + 1;
+        let index: usize = vec_get::<KeyRef>(defaults, pos).index;
+        match ref_parsed(bind, vec_get::<KeyRef>(defaults, pos)) {
+            Some(parsed) => {
+                if !used[i64(concrete_slot(parsed, mac))] && index < 1000 {
+                    keys = vec_push::<StoredKey>(move keys, StoredKey { source: KeySource::Default, mods: no_mods(), code: index });
+                }
+            }
+            None => {}
         }
-        remaining = remaining - 1;
+        pos = pos + 1;
     }
     return move keys;
 }
 
-fn overrides_of(entries: Entries) -> Vec<i64> ! alloc
-    requires len(entries.order) <= 3000 && len(entries.keys) <= 1000000000
-    requires len(entries.starts) == len(entries.ends)
-    ensures 2 <= len(result) && len(result) <= 1000000000
-    ensures result[0] == 0
-    ensures len(entries.order) == 0 ==> len(result) == 2 && result[1] == 0
+enum ReadMode { Validate, Sanitize, Parse }
+
+fn parsed_keys(keys: Vec<String>) -> Vec<StoredKey> ! alloc
+    ensures len(result) <= len(keys)
 {
-    let mut out: Vec<i64> = vec_new::<i64>();
-    out = vec_push::<i64>(move out, 0);
-    out = vec_push::<i64>(move out, len(entries.order));
-    if len(entries.order) == 0 { return move out; }
-    let mut slot: i64 = 0;
-    while slot < len(entries.order)
-        invariant 0 <= slot && slot <= len(entries.order) && 2 <= len(out) && len(out) <= 1000000000 && out[0] == 0
-        decreases len(entries.order) - slot
+    let mut parsed: Vec<StoredKey> = vec_new::<StoredKey>();
+    let mut pos: i64 = 0;
+    while pos < len(keys)
+        invariant 0 <= pos && pos <= len(keys) && len(parsed) <= pos
+        decreases len(keys) - pos
     {
-        let id: i64 = vec_get::<i64>(entries.order, slot);
-        if id >= 0 && id < len(entries.starts) {
-            let start: i64 = entries.starts[id];
-            let end: i64 = entries.ends[id];
-            if start >= 0 && start <= end && end <= len(entries.keys) && len(out) + 2 + end - start <= 1000000000 {
-                out = vec_push::<i64>(move out, id);
-                out = vec_push::<i64>(move out, end - start);
-                let mut pos: i64 = start;
-                let before: i64 = len(out);
-                while pos < end
-                    invariant start <= pos && pos <= end && len(out) == before + pos - start && out[0] == 0
-                    decreases end - pos
-                {
-                    out = vec_push::<i64>(move out, vec_get::<i64>(entries.keys, pos));
-                    pos = pos + 1;
-                }
-            }
+        match parse_key(vec_get::<String>(keys, pos)) {
+            Some(key) => { parsed = vec_push::<StoredKey>(move parsed, stored_parsed(key)); }
+            None => {}
         }
-        slot = slot + 1;
+        pos = pos + 1;
     }
-    return move out;
+    return move parsed;
 }
 
-fn overrides_record(has_record: bool) -> bool
-    ensures result == has_record
+fn read_entries(inout entries: Vec<Entry>, binds: Vec<Bind>, input: Vec<OverrideEntry>, quit: usize, mac: bool, on_web: bool, mode: ReadMode) -> Option<Reject> ! alloc
+    requires len(binds) <= 1000 && len(input) <= 1000 && len(entries) == 0
+    ensures len(entries) <= len(input)
+    ensures mode != ReadMode::Validate ==> !is_some(result)
+    ensures len(input) == 0 ==> !is_some(result)
 {
-    return has_record;
-}
-
-fn with_leader(entries: Entries, changed: [i64]) -> Vec<i64> ! alloc
-    requires len(entries.order) <= 3000 && len(entries.keys) <= 1000000000
-    requires len(entries.starts) == len(entries.ends) && len(changed) == 7
-    ensures 9 <= len(result) && result[0] == 0
-    ensures len(entries.order) == 0 ==> len(result) == 9 && result[1] == 0
-{
-    return append_leader(overrides_of(entries), changed);
-}
-
-fn read_entries(inout entries: Entries, base: Vec<String>, base_ends: [i64], web_modes: [i64], web: Vec<String>, web_ends: [i64], fixed: [bool],
-                commands: [i64], statuses: [i64], keys: Vec<String>, ends: [i64], quit: i64, mac: bool, on_web: bool, mode: i64) -> Vec<i64> ! alloc
-    requires len(fixed) == len(web_modes) && len(fixed) <= 1000 && len(base_ends) == len(fixed) + 1 && len(web_ends) == len(base_ends)
-    requires len(base) <= 1000 && len(web) <= 1000
-    requires mode == 2 ==> len(keys) <= 1000
-    requires len(commands) <= 1000 && len(statuses) == len(commands) && len(ends) == len(commands) + 1
-    requires len(entries.starts) == len(fixed) && len(entries.ends) == len(fixed) && len(entries.order) == 0 && len(entries.keys) == 0
-    ensures len(entries.starts) == len(fixed) && len(entries.ends) == len(fixed)
-    ensures len(entries.order) <= len(commands) && len(entries.keys) <= 1000 * len(commands)
-    ensures len(result) == 0 || len(result) == 5
-    ensures mode != 0 ==> len(result) == 0
-    ensures len(commands) == 0 ==> len(result) == 0
-{
-    let mut entry: i64 = 0;
-    while entry < len(commands)
-        invariant 0 <= entry && entry <= len(commands)
-        invariant len(entries.starts) == len(fixed) && len(entries.ends) == len(fixed)
-        invariant len(entries.order) <= entry && len(entries.keys) <= 1000 * entry
-        decreases len(commands) - entry
+    let mut at: i64 = 0;
+    while at < len(input)
+        invariant 0 <= at && at <= len(input) && len(entries) <= at
+        decreases len(input) - at
     {
-        let command: i64 = commands[entry];
-        if command < 0 || command >= len(fixed) {
-            if mode == 0 { return reject(1, -1, -1, -1, false); }
-        } else if mode == 2 {
-            let start: i64 = ends[entry];
-            let end: i64 = ends[entry + 1];
-            let mut parsed: Vec<i64> = vec_new::<i64>();
-            if 0 <= start && start <= end && end <= len(keys) {
-                let mut pos: i64 = start;
-                while pos < end
-                    invariant start <= pos && pos <= end && len(parsed) <= pos - start
-                    decreases end - pos
-                {
-                    let code: i64 = parsed_code(parse_key(vec_get::<String>(keys, pos)));
-                    if code >= 0 { parsed = vec_push::<i64>(move parsed, code); }
-                    pos = pos + 1;
-                }
-            }
-            entry_set(inout entries, command, parsed);
-        } else {
-            let cleaned: Cleaned = clean_entry(fixed[command], statuses[entry], ends[entry], ends[entry + 1], keys, mac, command, quit, mode == 1);
-            if cleaned.issue != 0 {
-                if mode == 0 { return reject(cleaned.issue, command, cleaned.raw, -1, false); }
+        let item: ref OverrideEntry = vec_get::<OverrideEntry>(input, at);
+        let mut command: usize = 0;
+        let mut known: bool = false;
+        match item.command {
+            Some(found) => { if found < len(binds) { command = found; known = true; } }
+            None => {}
+        }
+        if !known {
+            if mode == ReadMode::Validate { return Some(reject(RejectKind::UnknownCommand, 0, 0, 0)); }
+        } else if command < len(binds) {
+            if mode == ReadMode::Parse {
+                entry_set(inout entries, command, parsed_keys(item.keys));
             } else {
-                let defaults: Vec<i64> = default_keys(base, base_ends, web_modes, web, web_ends, command, mac, on_web);
-                if !same_keys(cleaned.keys, defaults, base, web) {
-                    entry_set(inout entries, command, cleaned.keys);
+                let bind: ref Bind = vec_get::<Bind>(binds, command);
+                let mut cleaned: Cleaned = clean_entry(bind.fixed, item, mac, command, quit, mode == ReadMode::Sanitize);
+                match cleaned.issue {
+                    Some(kind) => {
+                        if mode == ReadMode::Validate { return Some(reject(kind, command, 0, cleaned.raw)); }
+                    }
+                    None => {
+                        let defaults: Vec<KeyRef> = default_keys(binds, command, mac, on_web);
+                        if !same_keys(cleaned.keys, defaults, bind) {
+                            let keys: Vec<StoredKey> = replace(inout cleaned.keys, vec_new::<StoredKey>());
+                            entry_set(inout entries, command, move keys);
+                        }
+                    }
                 }
             }
         }
-        entry = entry + 1;
+        at = at + 1;
     }
-    return vec_new::<i64>();
+    return None;
 }
 
-pub fn find_conflict(base: Vec<String>, base_ends: [i64], web_modes: [i64], web: Vec<String>, web_ends: [i64], fixed: [bool],
-                    commands: [i64], statuses: [i64], keys: Vec<String>, ends: [i64], quit: i64, mac: bool, on_web: bool) -> Vec<i64> ! alloc
-    requires len(fixed) == len(web_modes) && len(fixed) <= 1000 && len(base_ends) == len(fixed) + 1 && len(web_ends) == len(base_ends)
-    requires len(base) <= 1000 && len(web) <= 1000 && len(keys) <= 1000
-    requires len(commands) <= 1000 && len(statuses) == len(commands) && len(ends) == len(commands) + 1
-    ensures len(result) == 0 || len(result) == 3
-    ensures len(commands) == 0 ==> len(result) == 0
+pub fn find_conflict(binds: Vec<Bind>, input: Vec<OverrideEntry>, quit: usize, mac: bool, on_web: bool) -> Option<Conflict> ! alloc
+    requires len(binds) <= 1000 && len(input) <= 1000
+    ensures len(input) == 0 ==> !is_some(result)
 {
-    let mut entries: Entries = new_entries(len(fixed));
-    let ignored: Vec<i64> = read_entries(inout entries, base, base_ends, web_modes, web, web_ends, fixed, commands, statuses, keys, ends, quit, mac, on_web, 2);
-    let clash: Conflict = conflict_in(base, base_ends, web_modes, web, web_ends, entries, mac, on_web);
-    let mut out: Vec<i64> = vec_new::<i64>();
-    if clash.command >= 0 {
-        out = vec_push::<i64>(move out, clash.command);
-        out = vec_push::<i64>(move out, clash.owner);
-        out = vec_push::<i64>(move out, clash.key);
-    }
-    return move out;
+    let mut entries: Vec<Entry> = vec_new::<Entry>();
+    let ignored: Option<Reject> = read_entries(inout entries, binds, input, quit, mac, on_web, ReadMode::Parse);
+    return conflict_in(binds, entries, mac, on_web);
 }
 
-pub fn validate_overrides(base: Vec<String>, base_ends: [i64], web_modes: [i64], web: Vec<String>, web_ends: [i64], fixed: [bool],
-                         has_record: bool, commands: [i64], statuses: [i64], keys: Vec<String>, ends: [i64], quit: i64, mac: bool, on_web: bool,
-                         leader_status: i64, leader_commands: [i64], leader_strings: [bool], tokens: Vec<String>) -> Vec<i64> ! alloc
-    requires len(fixed) == len(web_modes) && len(fixed) <= 1000 && len(base_ends) == len(fixed) + 1 && len(web_ends) == len(base_ends)
-    requires len(base) <= 1000 && len(web) <= 1000
-    requires len(commands) <= 1000 && len(statuses) == len(commands) && len(ends) == len(commands) + 1
-    requires len(leader_commands) == len(leader_strings) && len(leader_commands) == len(tokens)
-    ensures len(result) == 5 || (9 <= len(result) && result[0] == 0)
-    ensures !has_record ==> len(result) == 5 && result[0] == 3 && result[1] == -1
-    ensures has_record && len(commands) == 0 && leader_status == 0 ==> len(result) == 9 && result[0] == 0 && result[1] == 0
+pub fn validate_overrides(binds: Vec<Bind>, has_record: bool, input: Vec<OverrideEntry>, quit: usize, mac: bool, on_web: bool,
+                         leader_status: LeaderStatus, leader: Vec<LeaderEntry>) -> Checked ! alloc
+    requires len(binds) <= 1000 && len(input) <= 1000 && len(leader) <= 1000
+    ensures !has_record ==> is_some(result.rejected) && some_val(result.rejected).kind == RejectKind::NotARecord
+    ensures has_record && len(input) == 0 && leader_status == LeaderStatus::Absent ==> !is_some(result.rejected) && len(result.entries) == 0
 {
-    if !overrides_record(has_record) { return reject(3, -1, -1, -1, false); }
-    let mut entries: Entries = new_entries(len(fixed));
-    let rejected: Vec<i64> = read_entries(inout entries, base, base_ends, web_modes, web, web_ends, fixed, commands, statuses, keys, ends, quit, mac, on_web, 0);
-    if len(rejected) == 5 { return move rejected; }
-    let clash: Conflict = conflict_in(base, base_ends, web_modes, web, web_ends, entries, mac, on_web);
-    if clash.command >= 0 { return reject(5, clash.command, clash.key, clash.owner, false); }
-    // Convert the validated result to the seven fixed leader slots.
-    let outcome: Vec<i64> = validate_leader(leader_status, leader_commands, leader_strings, tokens);
-    if len(outcome) == 5 { return move outcome; }
-    let mut changed: [i64] = alloc(7, -1);
-    let mut id: i64 = 0;
-    while id < 7
-        invariant 0 <= id && id <= 7 && len(changed) == 7
-        decreases 7 - id
-    {
-        changed[id] = vec_get::<i64>(outcome, id);
-        id = id + 1;
+    if !has_record { return rejected(reject(RejectKind::NotARecord, 0, 0, 0)); }
+    let mut entries: Vec<Entry> = vec_new::<Entry>();
+    match read_entries(inout entries, binds, input, quit, mac, on_web, ReadMode::Validate) {
+        Some(reason) => { return rejected(reason); }
+        None => {}
     }
-    return with_leader(entries, changed);
+    match conflict_in(binds, entries, mac, on_web) {
+        Some(clash) => {
+            let key: StoredKey = StoredKey { source: clash.source, mods: clash.mods, code: clash.code };
+            return rejected(reject_key(RejectKind::Conflict, clash.command, clash.owner, key));
+        }
+        None => {}
+    }
+    let mut outcome: Checked = validate_leader(leader_status, leader);
+    match outcome.rejected {
+        Some(reason) => { return move outcome; }
+        None => {}
+    }
+    let changes: Vec<LeaderChange> = replace(inout outcome.leader, vec_new::<LeaderChange>());
+    return Checked { rejected: None, entries: move entries, leader: move changes };
 }
 
-pub fn sanitize_overrides(base: Vec<String>, base_ends: [i64], web_modes: [i64], web: Vec<String>, web_ends: [i64], fixed: [bool],
-                         has_record: bool, commands: [i64], statuses: [i64], keys: Vec<String>, ends: [i64], quit: i64, mac: bool, on_web: bool,
-                         leader_status: i64, leader_commands: [i64], leader_strings: [bool], tokens: Vec<String>) -> Vec<i64> ! alloc
-    requires len(fixed) == len(web_modes) && len(fixed) <= 1000 && len(base_ends) == len(fixed) + 1 && len(web_ends) == len(base_ends)
-    requires len(base) <= 1000 && len(web) <= 1000
-    requires len(commands) <= 1000 && len(statuses) == len(commands) && len(ends) == len(commands) + 1
-    requires len(leader_commands) == len(leader_strings) && len(leader_commands) == len(tokens)
-    ensures 9 <= len(result) && result[0] == 0
-    ensures !has_record ==> len(result) == 9 && result[1] == 0
+pub fn sanitize_overrides(binds: Vec<Bind>, has_record: bool, input: Vec<OverrideEntry>, quit: usize, mac: bool, on_web: bool,
+                         leader_status: LeaderStatus, leader: Vec<LeaderEntry>) -> Checked ! alloc
+    requires len(binds) <= 1000 && len(input) <= 1000 && len(leader) <= 1000
+    ensures !is_some(result.rejected)
+    ensures !has_record ==> len(result.entries) == 0 && len(result.leader) == 0
 {
-    let mut entries: Entries = new_entries(len(fixed));
-    if !overrides_record(has_record) { return with_leader(entries, alloc(7, -1)); }
-    let ignored: Vec<i64> = read_entries(inout entries, base, base_ends, web_modes, web, web_ends, fixed, commands, statuses, keys, ends, quit, mac, on_web, 1);
+    let mut entries: Vec<Entry> = vec_new::<Entry>();
+    if !has_record { return Checked { rejected: None, entries: move entries, leader: vec_new::<LeaderChange>() }; }
+    let ignored: Option<Reject> = read_entries(inout entries, binds, input, quit, mac, on_web, ReadMode::Sanitize);
     // With disjoint defaults, each pass removes one user entry or appends a
     // permanent subset of one command's defaults. The judge audits this table domain.
-    let mut budget: i64 = len(commands) + len(fixed);
+    let mut budget: i64 = len(input) + len(binds);
     while budget > 0
-        invariant 0 <= budget && budget <= len(commands) + len(fixed)
-        invariant len(entries.starts) == len(fixed) && len(entries.ends) == len(fixed)
-        invariant len(entries.order) <= 2 * len(commands) + len(fixed) - budget
-        invariant len(entries.keys) <= 1000 * (2 * len(commands) + len(fixed) - budget)
+        invariant 0 <= budget && budget <= len(input) + len(binds)
+        invariant len(entries) <= 2 * len(input) + len(binds) - budget
         decreases budget
     {
-        let clash: Conflict = conflict_in(base, base_ends, web_modes, web, web_ends, entries, mac, on_web);
-        if clash.command < 0 { break; }
-        if entries.starts[clash.owner] >= 0 || fixed[clash.owner] {
-            entry_delete(inout entries, clash.command);
-        } else {
-            let used: [bool] = used_codes(base, web, entries, mac);
-            let defaults: Vec<i64> = default_keys(base, base_ends, web_modes, web, web_ends, clash.owner, mac, on_web);
-            let kept: Vec<i64> = retain_unused(base, web, move defaults, used, mac);
-            entry_set(inout entries, clash.owner, kept);
+        match conflict_in(binds, entries, mac, on_web) {
+            Some(clash) => {
+                let owner: usize = clash.owner;
+                let mut held: bool = false;
+                match entry_position(entries, owner) { Some(found) => { held = true; } None => {} }
+                if owner < len(binds) {
+                    let bind: ref Bind = vec_get::<Bind>(binds, owner);
+                    if held || bind.fixed {
+                        entry_delete(inout entries, clash.command);
+                    } else {
+                        let used: [bool] = used_slots(binds, entries, mac, on_web);
+                        let defaults: Vec<KeyRef> = default_keys(binds, owner, mac, on_web);
+                        let kept: Vec<StoredKey> = retain_unused(bind, defaults, used, mac);
+                        entry_set(inout entries, owner, move kept);
+                    }
+                } else {
+                    entry_delete(inout entries, clash.command);
+                }
+            }
+            None => { break; }
         }
         budget = budget - 1;
     }
-    let changed: [i64] = leader_changes(leader_status, leader_commands, leader_strings, tokens, true);
-    return with_leader(entries, changed);
+    let changes: Vec<LeaderChange> = leader_changes(leader_status, leader, true);
+    return Checked { rejected: None, entries: move entries, leader: move changes };
 }

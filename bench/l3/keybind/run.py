@@ -1,8 +1,10 @@
-"""Verify and judge the Lair 8bd72631 keybinding port on both rs backends."""
+"""Verify and judge the Lair dc75b4738 keybinding port on both rs backends."""
 import argparse
-import importlib.util
+import json
 import os
 from pathlib import Path
+import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -11,27 +13,38 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 WORK = HERE / "work"
 ROOT = HERE / "root.pruv"
-COMPILER = Path("/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc")
-LAIR = Path("/Users/spica4345/Projects/lair")
-PIN = "8bd72631"
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "tests"))
+import llvm_lto
+COMPILER = Path(os.environ.get("PRUVC_RS", str(REPO / "pruvc-rs/target/release/pruvc")))
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
+PIN = "dc75b4738"
 SOURCES = ("src/logic/keybindings.ts", "src/shared/keybindings.ts", "src/shared/commands.ts")
 MUTANTS = (
-    ("minus-as-equal", "if byte == 45 { return 75; }", "if byte == 45 { return 76; }"),
-    ("event-shift-as-alt", "if flags & 8 != 0 { mods = mods | 4; }", "if flags & 8 != 0 { mods = mods | 2; }"),
-    ("allow-os-reservations", "if !mac && key_protected_other(code) { return 4; }",
-     "if !mac && key_protected_other(code) { return 0; }"),
-    ("keep-empty-after-protected", "if count == 0 && start < end { return Cleaned",
-     "if count < 0 && start < end { return Cleaned"),
+    ("minus-as-equal", "if byte == 45 { return Some(75); }", "if byte == 45 { return Some(76); }"),
+    ("event-shift-as-alt", "alt: flags.alt,\n                shift: flags.shift,",
+     "alt: flags.alt || flags.shift,\n                shift: false,"),
+    ("allow-os-reservations", "if !mac && key_protected_other(slot) { return Some(Issue::Protected); }",
+     "if !mac && key_protected_other(slot) { return None; }"),
+    ("keep-empty-after-protected", "if count == 0 && total > 0 { return refused",
+     "if count < 0 && total > 0 { return refused"),
+    # the per-OS web record read as one list: the mac list on every OS
+    ("split-web-as-same", "if mac { return Some(KeyList::WebMac); }\n                return Some(KeyList::WebOther);",
+     "return Some(KeyList::WebMac);"),
+    # the per-OS web record ignored: desktop defaults instead
+    ("split-web-ignored", "if mac { return Some(KeyList::WebMac); }\n                return Some(KeyList::WebOther);", ""),
+    # `bind: { default: [] }` rows (workspace-N) given the first desktop list of the OS-split kind
+    ("empty-default-other-os", "if bind.split_default && !mac { return Some(KeyList::DefaultOther); }",
+     "if !mac { return Some(KeyList::DefaultOther); }"),
+    # web `other: []` read as no web field (filter the desktop keys)
+    ("empty-web-list-as-filter", "WebMode::Split => {\n                if mac",
+     "WebMode::Split => {\n                if !mac && len(bind.web_other) == 0 { return Some(KeyList::DefaultMac); }\n                if mac"),
 )
 ABI = {
-    "rust": """type PruvWords = Vec<i64>;
-type PruvText = String;
-fn words_slice(value: &PruvWords) -> &[i64] { value.as_slice() }
+    "rust": """type PruvText = String;
 fn string_slice(value: &PruvText) -> &str { value.as_str() }
 """,
-    "llvm": """type PruvWords = Vec<i64>;
-type PruvText = sol::pruv_owned::PruvText;
-fn words_slice(value: &PruvWords) -> &[i64] { value.as_slice() }
+    "llvm": """type PruvText = sol::pruv_owned::PruvText;
 fn string_slice(value: &PruvText) -> &str { str::from_utf8(value.as_slice()).unwrap() }
 """,
 }
@@ -45,20 +58,38 @@ def command(*args, allowed=(0,), **kwargs):
     return result
 
 
-def tools():
-    compiler = Path(os.getenv("PRUVC_RS", str(COMPILER)))
-    if not compiler.is_file():
-        raise RuntimeError(f"Set PRUVC_RS to the prebuilt compiler (missing {compiler})")
-    os.environ["PRUVC_RS"] = str(compiler.resolve())
-    spec = importlib.util.spec_from_file_location("common", HERE.parent / "supervisor/common.py")
-    common = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(common)
-    g2, run = common.configure(WORK)
-    cargo_rustc = Path.home() / ".cargo/bin/rustc"
-    g2.RUSTC = os.getenv("RUSTC", shutil.which("rustc") or (str(cargo_rustc) if cargo_rustc.is_file() else g2.RUSTC))
-    brew_clang = Path("/opt/homebrew/opt/llvm/bin/clang")
-    g2.CLANG = os.getenv("CLANG", str(brew_clang) if brew_clang.is_file() else (shutil.which("clang") or g2.CLANG))
-    return common, g2, run
+def tool(name):
+    return shutil.which(name) or str(Path.home() / ".cargo/bin" / name)
+
+
+def one_run(exe, cell, lane, data):
+    """One process: the harness's timed passes plus that process's max RSS (bytes) from /usr/bin/time."""
+    mac = platform.system() == "Darwin"
+    result = command("/usr/bin/time", "-l" if mac else "-v", exe, "perf", cell, lane, input=data)
+    run = json.loads(result.stdout)
+    error = result.stderr.decode()
+    if mac:
+        run["rss"] = int(re.search(r"(\d+)\s+maximum resident set size", error).group(1))
+    else:
+        run["rss"] = 1024 * int(re.search(r"Maximum resident set size \(kbytes\): (\d+)", error).group(1))
+    return run
+
+
+def perf(exe, label, data, rounds):
+    median = lambda values: sorted(values)[len(values) // 2]
+    print(f"{label} performance smoke, load {os.getloadavg()[0]:.1f} ({platform.system()}; median of {rounds} "
+          "alternating processes; ratio = Pruv / hand)")
+    cells = ("normalize_key M", "key_from_event M", "validate_overrides L", "sanitize_overrides L", "find_conflict L")
+    for cell, name in enumerate(cells):
+        runs = {"hand": [], "pruv": []}
+        for r in range(rounds):
+            for lane in (("hand", "pruv") if r % 2 == 0 else ("pruv", "hand")):
+                runs[lane].append(one_run(exe, cell, lane, data))
+        value = {lane: {key: median([x[key] for x in runs[lane]]) for key in runs[lane][0]} for lane in runs}
+        h, s = value["hand"], value["pruv"]
+        print(f"  {name}: time {s['ns'] / h['ns']:.3f} ({s['ns']:.0f}/{h['ns']:.0f} ns) allocs {s['allocs']}/{h['allocs']} "
+              f"peak heap {s['peak_heap']}/{h['peak_heap']} max RSS {s['rss'] / h['rss']:.3f} ({s['rss']}/{h['rss']})",
+              flush=True)
 
 
 def main():
@@ -68,7 +99,9 @@ def main():
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--random", type=int, default=200)
     parser.add_argument("--perf", action="store_true")
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--rounds", type=int, default=9)
+    parser.add_argument("--no-verify", action="store_true")
+    parser.add_argument("--compiler", default=str(COMPILER))
     args = parser.parse_args()
     if args.rounds < 1 or args.random < 0:
         parser.error("rounds must be positive and random must be nonnegative")
@@ -87,15 +120,28 @@ def main():
     perf_input = WORK / "perf.txt"
     judge = (os.getenv("NODE", "node"), "--no-warnings", HERE / "judge.mjs", lair, perf_input, args.seed, args.random)
     print(command(*judge).stdout.decode().strip(), flush=True)
-    common, g2, run = tools()
     harness = (HERE / "harness.rs").read_text().replace("@HAND@", str(HERE / "hand/keybindings.rs"))
 
     def build(backend, source, name):
-        return common.build(
-            g2, run, "rs", backend, source, WORK / backend / name,
-            harness.replace("@ABI@", ABI[backend]), "keybind",
-            ["--manifest", str(source.with_name("pruv.json")), "--proof-cache", str(WORK / "proofs")],
-        )
+        out = WORK / backend / name
+        out.mkdir(parents=True, exist_ok=True)
+        binding = out / "solution.rs"
+        artifact = out / "gen.ll" if backend == "llvm" else binding
+        cmd = [args.compiler, source, "--manifest", source.with_name("pruv.json"), "--backend", backend, "-o", artifact,
+               "--proof-cache", WORK / "proofs", "--module-cache", WORK / "modules"]
+        if backend == "llvm":
+            cmd += ["--rust-bindings", binding]
+        if args.no_verify:
+            cmd += ["--no-verify"]
+        command(*cmd)
+        link = []
+        if backend == "llvm":
+            clang = os.environ.get("PRUV_CLANG") or shutil.which("clang") or "clang"
+            link = llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c", rustc=tool("rustc"))
+        main_rs = out / "main.rs"
+        main_rs.write_text(harness.replace("@SOL@", str(binding)).replace("@ABI@", ABI[backend]))
+        command(tool("rustc"), "-O", "--edition", "2021", main_rs, "-o", out / "runner", *link)
+        return out / "runner"
 
     def compare(exe, label, lane, expected_status=0):
         result = command(*judge, exe, lane, allowed=(0, 1))
@@ -130,8 +176,7 @@ def main():
                 baseline_ok = hand_ok and pruv_ok
                 failed |= not baseline_ok
             if baseline_ok and (args.perf or args.only == "perf"):
-                result = command(runner, "perf", args.rounds, input=perf_input.read_bytes())
-                print(f"{label} performance smoke\n" + result.stdout.decode(), end="", flush=True)
+                perf(runner, label, perf_input.read_bytes(), args.rounds)
             if mutants and baseline_ok:
                 killed = 0
                 for name, source in mutants.items():

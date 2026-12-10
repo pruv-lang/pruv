@@ -7,13 +7,13 @@ import { spawnSync } from 'node:child_process';
 
 const [lair, perfWire, seedText, randomText, runner, lane] = process.argv.slice(2);
 const pinned = {
-  'src/shared/keybindings.ts': '377d6d29ff57b9d99a4f8b36c3540e92fff458d6a6c150335cd85f5e8c631a0a',
-  'src/shared/commands.ts': 'd0b6009b71ae9a3f82177085ccee84f595c91451d94422a4edb33afb7720f2ca',
-  'src/logic/keybindings.ts': 'd4b72362fe55b3598262ce99c54f6c60aecc44d975c8125255dcc826400daf00',
+  'src/shared/keybindings.ts': '8f4a77f853391419cf0d50b8520324e246f5c0ae850aebf6d39beea10b71db83',
+  'src/shared/commands.ts': '833f9eb2861d98553410fe4d822def2b2c46c46f1e7f555cd01d6b288d89c4a5',
+  'src/logic/keybindings.ts': '158e170c677391623415f1074128974b68d4e7bdefe29eb7ebbd0b9cc8e970ff',
 };
 function load(path, imports, names) {
   const bytes = readFileSync(join(lair, path));
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), pinned[path], path + ' at 8bd72631');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), pinned[path], path + ' at dc75b4738');
   const source = bytes.toString('utf8').replace(/^import[\s\S]*?;\n/gm, '');
   const script = stripTypeScriptTypes(source).replace(/^export /gm, '');
   return new Function(...Object.keys(imports), script + '\nreturn {' + names.join(',') + '};')(...Object.values(imports));
@@ -83,17 +83,33 @@ function flatten(lists) {
   }
   return { values, ends };
 }
+// one record per command: split default, both desktop lists, web mode (0 filter, 1 off, 2 one list, 3 per OS),
+// both web lists, fixed
+function bindRow({ bind }) {
+  const split = !!bind && !Array.isArray(bind.default);
+  const web = bind?.web;
+  const mode = web === undefined ? 0 : web === null ? 1 : Array.isArray(web) ? 2 : 3;
+  const desktopMac = !bind ? [] : split ? bind.default.mac : bind.default;
+  const desktopOther = split ? bind.default.other : [];
+  const webMac = mode === 2 ? web : mode === 3 ? web.mac : [];
+  const webOther = mode === 3 ? web.other : [];
+  return [flag(split), list(desktopMac, hex), list(desktopOther, hex), mode, list(webMac, hex), list(webOther, hex),
+    flag(!!bind?.fixed)];
+}
 function facts(platform) {
-  const bindings = commands.COMMAND_TABLE.map(({ bind }) => bind);
-  const base = flatten(bindings.map(bind => !bind ? [] : Array.isArray(bind.default)
-    ? bind.default : bind.default[platform.mac ? 'mac' : 'other']));
-  const web = flatten(bindings.map(bind => bind?.web ?? []));
-  const fixed = bindings.map(bind => !!bind?.fixed);
-  const modes = bindings.map(bind => bind?.web === null ? 1 : bind?.web === undefined ? 0 : 2);
-  const columns = [flag(platform.mac), flag(platform.web), quit, list(fixed, flag), list(base.values, hex),
-    list(base.ends), list(modes), list(web.values, hex), list(web.ends)];
-  assert.ok(Math.max(ids.length, base.values.length, web.values.length) <= 1000);
-  return { columns, keys: [...base.values, ...web.values], platform };
+  assert.ok(ids.length <= 1000);
+  const rows = commands.COMMAND_TABLE.map(row => bindRow(row).flat());
+  // the list a repaired entry's kept defaults index into, per command on this platform
+  const lists = commands.COMMAND_TABLE.map(({ bind }) => {
+    if (!bind) return [];
+    const split = !Array.isArray(bind.default);
+    if (platform.web && bind.web !== undefined) {
+      if (bind.web === null) return [];
+      return Array.isArray(bind.web) ? bind.web : bind.web[platform.mac ? 'mac' : 'other'];
+    }
+    return split ? bind.default[platform.mac ? 'mac' : 'other'] : bind.default;
+  });
+  return { columns: [flag(platform.mac), flag(platform.web), quit, list(rows, row => row.join(' '))], lists, platform };
 }
 
 function overrideInput(record) {
@@ -115,10 +131,12 @@ function leaderInput(raw) {
   return { tokens, columns: [status, list(entries.map(([name]) => lid(name))), list(strings, flag), list(tokens, hex)] };
 }
 
-function decodeKey(f, code) {
+const decodeKeys = line => line === '' ? [] : line.split(' ').map(unhex);
+function decodeKey(f, id, code) {
   if (code >= 0) return normalizedText(code);
-  assert.ok(code <= -2 && -code - 2 < f.keys.length, 'default reference');
-  return f.keys[-code - 2];
+  const text = f.lists[id][-2 - code];
+  assert.ok(text !== undefined, 'kept default');
+  return text;
 }
 function decodeLeader(tokens) {
   assert.equal(tokens.length, leaders.length);
@@ -143,9 +161,9 @@ function decodeOverride(line, f, input, leader, sanitize) {
   const overrides = {};
   let at = 2;
   for (let i = 0; i < result[1]; i++) {
-    const id = ids[result[at++]];
+    const id = result[at++];
     const count = result[at++];
-    overrides[id] = result.slice(at, at + count).map(code => decodeKey(f, code));
+    overrides[ids[id]] = result.slice(at, at + count).map(code => decodeKey(f, id, code));
     at += count;
   }
   const value = { v: 1, overrides };
@@ -342,23 +360,84 @@ for (const f of platforms) {
   const effective = ts.effectiveKeys(record(override), f.platform);
   for (const id of ids) {
     const base = ts.defaultKeys(id, f.platform);
-    add(wire('default', ...f.columns, cmd(id)), base, line => words(line).map(code => decodeKey(f, code)));
-    add(wire('effective', ...f.columns, ...input.columns, cmd(id)), effective[id],
-      line => words(line).map(code => code < 0 ? decodeKey(f, code) : input.keys[code]));
+    add(wire('default', ...f.columns, cmd(id)), base, decodeKeys);
+    add(wire('effective', ...f.columns, ...input.columns, cmd(id)), effective[id], decodeKeys);
   }
   for (const value of boundaries) overridesCase(value, f);
   for (const entry of [{}, { 'go-home': ['F6'] }, { 'go-home': ['F1'] }, { 'go-home': ['F1'], 'find-next': ['F1'] },
     { 'go-home': ['CmdOrCtrl+N'] }, { 'focus-next-region': [], 'go-home': ['F6'] },
     { 'go-home': ['CmdOrCtrl+F1'], 'find-next': ['Ctrl+F1'] }]) {
-    const override = overrideInput(entry);
-    add(wire('conflict', ...f.columns, ...override.columns), ts.findConflict(new Map(Object.entries(entry)), f.platform),
-      line => {
-        if (line === '') return null;
-        const [command, conflictWith, key] = words(line);
-        return { command: ids[command], conflictWith: ids[conflictWith], key: normalizedText(key) };
-      });
+    conflictCase(entry, f);
   }
 }
+
+function conflictCase(entry, f) {
+  const override = overrideInput(entry);
+  add(wire('conflict', ...f.columns, ...override.columns), ts.findConflict(new Map(Object.entries(entry)), f.platform),
+    line => {
+      if (line === '') return null;
+      const [command, conflictWith, key] = words(line);
+      return { command: ids[command], conflictWith: ids[conflictWith], key: normalizedText(key) };
+    });
+}
+
+// dc75b4738: pane-set-N has per-OS web defaults, workspace-N has none, tool-ask-auto / tool-ask-ask are gone.
+// (`default` for every command on all four platforms is already in the loop above.)
+assert.equal(ids.length, 180);
+for (const gone of ['tool-ask-auto', 'tool-ask-ask']) assert.equal(cmd(gone), -1, gone);
+const rowEntries = [];
+for (let n = 1; n <= 9; n++) {
+  rowEntries.push(
+    { ['workspace-' + n]: ['CmdOrCtrl+' + n] },
+    { ['pane-set-' + n]: [], ['workspace-' + n]: ['CmdOrCtrl+' + n] },
+    { ['workspace-' + n]: ['Ctrl+' + n] },
+    { ['pane-set-' + n]: ['Ctrl+' + n] },
+    { ['pane-set-' + n]: ['CmdOrCtrl+' + n] },
+    { ['pane-set-' + n]: [] },
+    { ['workspace-' + n]: [] },
+  );
+}
+rowEntries.push({ 'tool-ask-auto': ['F1'] }, { 'tool-ask-ask': [] }, { 'go-home': ['F1'], 'tool-ask-auto': ['F6'] });
+for (const f of platforms) for (const entry of rowEntries) {
+  overridesCase(record(entry), f);
+  // findConflict takes a Map<CommandId, ..>: an unknown id cannot reach it
+  if (Object.keys(entry).every(name => cmd(name) >= 0)) conflictCase(entry, f);
+  for (const name of Object.keys(entry)) if (cmd(name) >= 0) {
+    add(wire('effective', ...f.columns, ...overrideInput(entry).columns, cmd(name)),
+      ts.effectiveKeys(record(entry), f.platform)[name], decodeKeys);
+  }
+}
+
+// fixed cases (GAPS LMAPWXWY-T1): characters random generators rarely make, around and inside key texts and tokens;
+// empty records, empty key lists and records that are only a version or a flag
+const fixedStart = cases.length;
+const odd = [...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)), '"', '\\', '\u2028', '\u2029', '\uFEFF'];
+const wide = new Set(['\u2028', '\u2029', '\uFEFF']);
+for (const ch of odd) {
+  for (const text of [ch, ch + 'Ctrl+K', 'Ctrl+K' + ch, 'Ctrl+' + ch + 'K', 'Ct' + ch + 'rl+K']) {
+    // String.prototype.trim also strips U+2028 / U+2029 / U+FEFF; the port trims ASCII only (KD-1)
+    const trimmed = wide.has(ch) && ts.normalizeKey(text) !== null;
+    add(wire('normalize', hex(text)), ts.normalizeKey(text), unhex, trimmed ? { name: 'KD-1 ASCII trim', expected: null } : undefined);
+    add(wire('concrete', hex(text), 1), ts.concreteKey(text, true), unhex,
+      trimmed ? { name: 'KD-1 ASCII trim', expected: text } : undefined);
+    if (!wide.has(ch)) for (const f of [platforms[0], platforms[3]]) overridesCase(record({ 'go-home': [text] }), f);
+  }
+  for (const token of [ch, ch + 'KeyO', 'KeyO' + ch, 'Shift+' + ch + 'KeyO', 'Key' + ch + 'O']) {
+    leaderCase({ 'pane-sets': token });
+    add(wire('leaderLabel', hex(token)), ts.leaderTokenLabel(token), unhex);
+    add(wire('leaderIssue', hex(token), 1), ts.leaderTokenIssue(token).code ?? null, line => rejectCodes[num(line)]);
+  }
+}
+for (const f of platforms) {
+  for (const value of [{ v: 1 }, { v: 1, overrides: {} }, { v: 1, leader: {} }, record({}, {}),
+    record({ 'go-home': [] }, {}), record({ 'go-home': [], 'find-next': [], 'pane-set-1': [] }),
+    record({ 'go-home': [''] }), record({ 'go-home': ['', ''] })]) overridesCase(value, f);
+  conflictCase({}, f);
+  conflictCase({ 'go-home': [] }, f);
+  add(wire('effective', ...f.columns, ...overrideInput({}).columns, cmd('go-home')),
+    ts.effectiveKeys(record({}), f.platform)['go-home'], decodeKeys);
+}
+const fixedCount = cases.length - fixedStart;
 
 let state = (num(seedText) >>> 0) || 1;
 function random(n) {
@@ -417,7 +496,7 @@ if (!runner) {
     wire('conflict', ...f.columns, ...input.columns),
   ].join('\n') + '\n');
   const kd = cases.filter(c => c.kd).length;
-  console.log(cases.length + ' cases, ' + kd + ' KD assertions, ' + ids.length + ' Lair commands, seed ' + seedText);
+  console.log(cases.length + ' cases (' + fixedCount + ' fixed), ' + kd + ' KD assertions, ' + ids.length + ' Lair commands, seed ' + seedText);
 } else {
   const result = spawnSync(runner, [lane], {
     input: cases.map(c => c.line).join('\n') + '\n', encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000,
