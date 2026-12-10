@@ -1,48 +1,59 @@
-// The host supplies session indexes in Map insertion order.
-pub fn descendants(parent: [i64], temporary: [i64], root: usize) -> Vec<i64> ! alloc
-  requires root < len(parent)
-  requires len(parent) == len(temporary)
-  requires len(parent) <= 1000000
-  ensures len(result) >= 1 && result[0] == i64(root)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(parent)
-  ensures forall q in 0..len(result): (forall p in q + 1..len(result): result[q] != result[p])
+// The pure parts of Lair session moves at dc75b4738.
+pub struct Node { parent: Option<usize>, temporary: bool }
+
+pub enum MoveVerdict { Apply, Missing, Clear }
+
+// The host supplies sessions in Map insertion order. A parent outside the list is any index >= len.
+pub fn descendants(nodes: Vec<Node>, root: usize) -> Vec<usize> ! alloc
+  requires root < len(nodes)
+  requires len(nodes) <= 1000000
+  ensures len(result) >= 1 && result[0] == root
+  ensures forall q in 0..i64(len(result)): result[q] < len(nodes)
+  ensures forall q in 0..i64(len(result)): (forall p in q + 1..i64(len(result)): result[q] != result[p])
 {
-  let n: i64 = len(parent);
-  let mut queue: Vec<i64> = vec_new::<i64>();
-  let mut seen: [i64] = alloc(n, 0);
-  queue = vec_push::<i64>(move queue, i64(root));
-  assert len(queue) == 1 && queue[0] == i64(root);
-  seen[root] = 1;
+  let n: usize = len(nodes);
+  let mut queue: Vec<usize> = vec_new::<usize>();
+  let mut seen: [bool] = alloc(i64(n), false);
+  queue = vec_push::<usize>(move queue, root);
+  assert len(queue) == 1 && queue[0] == root;
+  seen[root] = true;
   let mut head: usize = 0;
   // Each session can enter the queue once, so n rounds suffice.
-  while head < usize(n) && head < usize(len(queue))
+  while head < n && head < len(queue)
     invariant head <= n
-    invariant len(queue) <= 1 + i64(head) * 1000000
+    invariant len(queue) <= 1 + head * 1000000
     invariant len(seen) == n
-    invariant len(queue) >= 1 && queue[0] == i64(root)
-    invariant forall q in 0..len(queue): 0 <= queue[q] && queue[q] < n && seen[queue[q]] == 1
-    invariant forall q in 0..len(queue): (forall p in q + 1..len(queue): queue[q] != queue[p])
-    decreases n - i64(head)
+    invariant len(queue) >= 1 && queue[0] == root
+    invariant forall q in 0..i64(len(queue)): queue[q] < n && seen[queue[q]]
+    invariant forall q in 0..i64(len(queue)): (forall p in q + 1..i64(len(queue)): queue[q] != queue[p])
+    decreases n - head
   {
-    let id: i64 = vec_get::<i64>(queue, i64(head));
-    ghost let base: i64 = len(queue);
+    let id: usize = vec_get::<usize>(queue, head);
+    ghost let base: usize = len(queue);
     let mut child: usize = 0;
-    while child < usize(n)
+    while child < n
       invariant child <= n
-      invariant len(queue) <= base + i64(child)
-      invariant base <= 1 + i64(head) * 1000000
+      invariant len(queue) <= base + child
+      invariant base <= 1 + head * 1000000
       invariant len(seen) == n
-      invariant len(queue) >= 1 && queue[0] == i64(root)
-      invariant forall q in 0..len(queue): 0 <= queue[q] && queue[q] < n && seen[queue[q]] == 1
-      invariant forall q in 0..len(queue): (forall p in q + 1..len(queue): queue[q] != queue[p])
-      decreases n - i64(child)
+      invariant len(queue) >= 1 && queue[0] == root
+      invariant forall q in 0..i64(len(queue)): queue[q] < n && seen[queue[q]]
+      invariant forall q in 0..i64(len(queue)): (forall p in q + 1..i64(len(queue)): queue[q] != queue[p])
+      decreases n - child
     {
-      if parent[child] == id && temporary[child] == 0 && seen[child] == 0 {
-        assert forall q in 0..len(queue): queue[q] != i64(child);
-        ghost let end: i64 = len(queue);
-        queue = vec_push::<i64>(move queue, i64(child));
-        assert queue[end] == i64(child);
-        seen[child] = 1;
+      let node: ref Node = vec_get::<Node>(nodes, child);
+      let s: bool = seen[child];
+      let mut hit: bool = false;
+      match node.parent {
+        Some(p) => { hit = p == id; },
+        None => { }
+      }
+      if hit && !node.temporary && !s {
+        assert forall q in 0..i64(len(queue)): queue[q] != child;
+        ghost let end: usize = len(queue);
+        queue = vec_push::<usize>(move queue, child);
+        assert queue[end] == child;
+        seen[child] = true;
       }
       child = child + 1;
     }
@@ -51,28 +62,33 @@ pub fn descendants(parent: [i64], temporary: [i64], root: usize) -> Vec<i64> ! a
   return move queue;
 }
 
-pub fn move_verdict(is_null: bool, target_exists: bool) -> i64
-  ensures is_null ==> result == 2
-  ensures !is_null && !target_exists ==> result == 1
-  ensures !is_null && target_exists ==> result == 0
+pub fn move_verdict(is_null: bool, target_exists: bool) -> MoveVerdict
+  ensures is_null ==> result == MoveVerdict::Clear
+  ensures !is_null && !target_exists ==> result == MoveVerdict::Missing
+  ensures !is_null && target_exists ==> result == MoveVerdict::Apply
 {
   if is_null {
-    return 2;
+    return MoveVerdict::Clear;
   }
   if !target_exists {
-    return 1;
+    return MoveVerdict::Missing;
   }
-  return 0;
+  return MoveVerdict::Apply;
 }
 
-pub fn applied_prefix(n: i64, fail_at: i64) -> i64
-  requires n >= 0
-  ensures 0 <= result && result <= n
-  ensures (fail_at < 0 || fail_at >= n) ==> result == n
-  ensures (0 <= fail_at && fail_at < n) ==> result == fail_at
+pub fn applied_prefix(n: usize, fail_at: Option<usize>) -> usize
+  ensures result <= n
+  ensures !is_some(fail_at) ==> result == n
+  ensures is_some(fail_at) && some_val(fail_at) >= n ==> result == n
+  ensures is_some(fail_at) && some_val(fail_at) < n ==> result == some_val(fail_at)
 {
-  if fail_at < 0 || fail_at >= n {
-    return n;
+  match fail_at {
+    Some(k) => {
+      if k < n {
+        return k;
+      }
+      return n;
+    },
+    None => { return n; }
   }
-  return fail_at;
 }
