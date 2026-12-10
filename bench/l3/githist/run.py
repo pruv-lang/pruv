@@ -1,21 +1,22 @@
-"""LMAP-AT runner: generated cases (boundaries + random) judged by Node on the judged lines of the Lair source at
-b90b6c53 (src/backend/git-history.ts), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a
-structure check; perf cells (parseNameStatus M 2,000 / L 200,000 files, records M 100 KB / L 4 MB) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-AT / LMAP-ACK runner: generated cases (boundaries + random) judged by Node on the judged line ranges of the Lair
+source at dc75b4738 (src/backend/git-history.ts), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
+root.pruv; a structure check; perf cells (parse_name_status M 2,000 / L 200,000 files, records M 100 KB / L 4 MB) with
+time, allocations, peak heap and max RSS against hand. LAIR_REPO names the Lair checkout (default ~/Projects/lair).
+usage: run.py [--only structure|cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'b90b6c53'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/backend/git-history.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['structure', 'cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=600, help='random cases per function')
 ap.add_argument('--rounds', type=int, default=9)
@@ -29,116 +30,45 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/githist.rs'
 
-# The judged lines (line number, text at b90b6c53), copied as written and asserted one by one; the rest of the file
-# (Electron / node imports, the async fns, pickParent, cfg) is not loaded.
-LINES = [
-    (10, 'const FILES_MAX = 2000;'),
-    (15, 'const OUTPUT_LIMIT = 4 * 1024 * 1024;'),
-    (16, 'const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;'),
-    (17, "const FS = '\\x1f';"),
-    (18, "const RS = '\\x1e';"),
-    (38, "const firstLine = (text: string) => (text.split('\\n').find(line => line.trim()) ?? '').trim().slice(0, 300);"),
-    (41, 'function checkedPath(value: string): string {'),
-    (42, "  if (!value || value.length > 4096 || value.includes('\\0') || value.includes('\\\\') || value.startsWith('/') || /^[A-Za-z]:/.test(value)) throw new WireError(wire('wireWork.git.history.relativePathInvalid'), '폴더 안 상대 경로가 아니야.');"),
-    (43, "  if (value.split('/').some(part => part === '' || part === '.' || part === '..')) throw new WireError(wire('wireWork.git.history.relativePathInvalid'), '폴더 안 상대 경로가 아니야.');"),
-    (44, '  return value;'),
-    (45, '}'),
-    (47, "function checkedOid(value: unknown, label = '커밋', i18n: WireText = wire('wireWork.git.history.commitIdInvalid')): string {"),
-    (48, "  if (typeof value !== 'string' || !OID.test(value)) throw new WireError(i18n, `${label} 번호를 확인할 수 없어.`);"),
-    (49, '  return value;'),
-    (50, '}'),
-    (73, 'function parseRefs(decoration: string): HistoryRef[] {'),
-    (74, '  const refs: HistoryRef[] = [];'),
-    (75, "  for (const raw of decoration.split(', ')) {"),
-    (76, '    const token = raw.trim();'),
-    (77, '    if (!token) continue;'),
-    (78, '    const arrow = /^HEAD -> (refs\\/heads\\/.+)$/.exec(token);'),
-    (79, "    if (arrow) { refs.push({ name: arrow[1].slice('refs/heads/'.length), kind: 'branch', head: true }); continue; }"),
-    (80, "    if (token === 'HEAD') { refs.push({ name: 'HEAD', kind: 'head', head: true }); continue; }"),
-    (81, "    if (token.startsWith('tag: refs/tags/')) refs.push({ name: token.slice('tag: refs/tags/'.length), kind: 'tag' });"),
-    (82, "    else if (token.startsWith('refs/heads/')) refs.push({ name: token.slice('refs/heads/'.length), kind: 'branch' });"),
-    (83, "    else if (token.startsWith('refs/remotes/') && !token.endsWith('/HEAD')) refs.push({ name: token.slice('refs/remotes/'.length), kind: 'remote' });"),
-    (84, '  }'),
-    (85, '  return refs;'),
-    (86, '}'),
-    (89, 'function records(out: string): string[] {'),
-    (90, '  const pieces = out.split(RS);'),
-    (91, '  pieces.pop();'),
-    (92, "  return pieces.map(piece => piece.replace(/^\\n+/, ''));"),
-    (93, '}'),
-    (173, 'function configKey(key: string): string {'),
-    (174, "  const first = key.indexOf('.');"),
-    (175, "  const last = key.lastIndexOf('.');"),
-    (176, '  if (first < 0) return key.toLowerCase();'),
-    (177, '  if (first === last) return key.toLowerCase();'),
-    (178, '  return `${key.slice(0, first).toLowerCase()}${key.slice(first, last)}.${key.slice(last + 1).toLowerCase()}`;'),
-    (179, '}'),
-    (355, 'function trackCounts(track: string): { ahead: number; behind: number } {'),
-    (356, '  return { ahead: Number(/ahead (\\d+)/.exec(track)?.[1] ?? 0), behind: Number(/behind (\\d+)/.exec(track)?.[1] ?? 0) };'),
-    (357, '}'),
-    (493, 'function parseNameStatus(out: string, cut: boolean): CommitFile[] {'),
-    (494, "  const tokens = out.split('\\0');"),
-    (495, "  if (tokens[tokens.length - 1] === '') tokens.pop();"),
-    (496, '  const files: CommitFile[] = [];'),
-    (497, '  for (let i = 0; i < tokens.length;) {'),
-    (498, '    const status = tokens[i++];'),
-    (499, '    const code = status[0];'),
-    (500, "    if (code === 'R' || code === 'C') {"),
-    (501, '      const from = tokens[i++];'),
-    (502, '      const to = tokens[i++];'),
-    (503, '      if (from === undefined || to === undefined) break;'),
-    (504, "      files.push(code === 'R' ? { path: to, oldPath: from, kind: 'renamed' } : { path: to, kind: 'added' });"),
-    (505, '    } else {'),
-    (506, '      const path = tokens[i++];'),
-    (507, '      if (path === undefined) break;'),
-    (508, "      files.push({ path, kind: code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified' });"),
-    (509, '    }'),
-    (510, '  }'),
-    (511, '  return cut ? files.slice(0, -1) : files;'),
-    (512, '}'),
-    (595, 'function unquote(value: string): string {'),
-    (596, '  if (!value.startsWith(\'"\') || !value.endsWith(\'"\')) return value;'),
-    (597, '  const bytes: number[] = [];'),
-    (598, "  const body = Buffer.from(value.slice(1, -1), 'utf8');"),
-    (599, '  const simple: Record<string, number> = { t: 9, n: 10, r: 13, a: 7, b: 8, f: 12, v: 11, \'"\': 34, \'\\\\\': 92 };'),
-    (600, '  for (let i = 0; i < body.length; i++) {'),
-    (601, '    if (body[i] !== 0x5c) { bytes.push(body[i]); continue; }'),
-    (602, '    const next = String.fromCharCode(body[i + 1] ?? 0);'),
-    (603, '    if (next in simple) { bytes.push(simple[next]); i += 1; continue; }'),
-    (604, "    const octal = /^[0-3][0-7]{2}/.exec(body.subarray(i + 1, i + 4).toString('latin1'));"),
-    (605, '    if (octal) { bytes.push(parseInt(octal[0], 8)); i += 3; continue; }'),
-    (606, '    bytes.push(body[i]);'),
-    (607, '  }'),
-    (608, "  return Buffer.from(bytes).toString('utf8');"),
-    (609, '}'),
+# The judged lines of SRC at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n'). Each range is
+# asserted by number and hash, so a different file cannot pass; the rest of the file (Electron / node imports, the
+# async fns, pickParent, cfg) is not loaded.
+RANGES = [
+    (10, 10, 'a9384611ce0db97a394204e394e0e29f1945eb92a024233bfe29cb699be01090'),     # FILES_MAX
+    (15, 18, '0b6b763853d6e45bdb6b4f73b8df217edc29502ce6a376e97b41f05acc78e805'),     # OUTPUT_LIMIT, OID, FS, RS
+    (38, 38, '25d912c2ffedc371fb26ed456fe36ef4a95aee136fe8e0aae8b3f0d87f533a87'),     # firstLine
+    (41, 45, 'bf7f79cd9c597884e77d3216bbc4ad81ad943b94282b373885cdc05664e664c8'),     # checkedPath
+    (47, 50, 'c10392e6b689d7c90b242c8ef1878425646b27a85643aa3eb3894fe16497c1dc'),     # checkedOid
+    (73, 86, '1d29b79a0b076a54a4c06fa88cb1b8d2851a89beba4543a890e2915d90875199'),     # parseRefs
+    (89, 93, 'd342e276f19eb082d5f9e633c9cd409bbe3571653249f69282ac6ac252885711'),     # records
+    (173, 179, 'e1aef40a592a9be6dbb330e8ad37da5aec6faaf866335b5a60a130f606a783b8'),   # configKey
+    (355, 357, '991e2982179150ef6384f8185cc8db3f09656596a47696ec0f7696a76023f5b3'),   # trackCounts
+    (493, 512, '5983eeafa072cf0f4b5b2453128d48d4db3d0e1daec0169c83db627ad2b3fd29'),   # parseNameStatus
+    (595, 609, 'ffb1c38ba8911ee651b46981fe7c3ba2771af8261202dcf04d9ccad02d436b55'),   # unquote
 ]
-FILE_LINES = 658
 PRELUDE = """class WireError extends Error { constructor(_i18n: unknown, message: string) { super(message); } }
 const wire = (key: string) => key;
 """
 EXPORTS = ('export { FILES_MAX, OUTPUT_LIMIT, OID, FS, RS, firstLine, checkedPath, checkedOid, parseRefs, records, '
            'configKey, trackCounts, parseNameStatus, unquote };\n')
-# spec.ts: the port's rules. KD-1 `trim()` by ASCII 9..13 and 32; KD-2 `toLowerCase()` by ASCII; KD-3 the 300-unit cut
-# drops a high surrogate it would leave last; KD-4 counts saturate at 2^53; LMAPAT-G1 bytes that are not UTF-8 give
-# WAIT (the port's `wait`) where Lair decodes them lossily.
-SPEC_PRELUDE = """const T = (s: string) => s.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');
-const L = (s: string) => s.replace(/[A-Z]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 32));
-const CUT = (s: string, n: number) => { const t = s.slice(0, n); const u = t.charCodeAt(t.length - 1); return u >= 0xd800 && u <= 0xdbff ? t.slice(0, -1) : t; };
-const S = (x: number) => Math.min(x, 2 ** 53);
+# spec.ts: the port's rules, as method swaps on the assembled text. KD-1 `trim()` by ASCII 9..13 and 32; KD-2
+# `toLowerCase()` by ASCII; KD-3 the 300-unit cut drops a high surrogate it would leave last; KD-4 counts saturate at
+# 2^53; LMAPAT-G1 bytes that are not UTF-8 give WAIT (the port's `wait`) where Lair decodes them lossily.
+SPEC_PRELUDE = r"""const P = String.prototype as any;
+P.trimA = function () { return this.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, ''); };
+P.lowerA = function () { return this.replace(/[A-Z]/g, (ch: string) => String.fromCharCode(ch.charCodeAt(0) + 32)); };
+P.cutA = function (n: number) { const t = this.slice(0, n); const u = t.charCodeAt(t.length - 1); return u >= 0xd800 && u <= 0xdbff ? t.slice(0, -1) : t; };
+const S = (x: unknown) => Math.min(Number(x), 2 ** 53);
 const WAIT = Symbol('wait');
-const D = (bytes: number[]) => { try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(bytes)); } catch { return WAIT; } };
+(Buffer.prototype as any).utf8A = function () { try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(this); } catch { return WAIT; } };
 """
-SPEC_EDITS = [
-    ("(text.split('\\n').find(line => line.trim()) ?? '').trim().slice(0, 300)",
-     "CUT(T(text.split('\\n').find(line => T(line)) ?? ''), 300)"),
-    ('const token = raw.trim();', 'const token = T(raw);'),
-    ('if (first < 0) return key.toLowerCase();', 'if (first < 0) return L(key);'),
-    ('if (first === last) return key.toLowerCase();', 'if (first === last) return L(key);'),
-    ('${key.slice(0, first).toLowerCase()}', '${L(key.slice(0, first))}'),
-    ('${key.slice(last + 1).toLowerCase()}', '${L(key.slice(last + 1))}'),
-    ('ahead: Number(/ahead (\\d+)/.exec(track)?.[1] ?? 0)', 'ahead: S(Number(/ahead (\\d+)/.exec(track)?.[1] ?? 0))'),
-    ('behind: Number(/behind (\\d+)/.exec(track)?.[1] ?? 0)', 'behind: S(Number(/behind (\\d+)/.exec(track)?.[1] ?? 0))'),
-    ("return Buffer.from(bytes).toString('utf8');", 'return D(bytes);'),
+# (token in the judged lines, replacement, how often it occurs)
+SWAPS = [
+    ('.trim()', '.trimA()', 3),
+    ('.toLowerCase()', '.lowerA()', 4),
+    ('.slice(0, 300)', '.cutA(300)', 1),
+    ('Number(', 'S(', 2),
+    (".toString('utf8')", '.utf8A()', 1),
 ]
 
 
@@ -155,18 +85,20 @@ def lair_copy():
         shutil.rmtree(dst)
     dst.mkdir()
     src = source_text().split('\n')
-    assert len(src) == FILE_LINES + 1 and src[-1] == '', 'not the b90b6c53 file'
-    body = []
-    for no, text in LINES:
-        assert src[no - 1] == text, f'line {no} differs'
-        body.append(text)
+    body, count = [], 0
+    for a, b, h in RANGES:
+        w = '\n'.join(src[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (a, b)
+        body.append(w)
+        count += b - a + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges of {SRC} match {LAIR_COMMIT} (number, hash)')
     s = PRELUDE + '\n'.join(body) + '\n' + EXPORTS
     (dst / 'lair.ts').write_text(s)
     t = s
-    for old, new in SPEC_EDITS:
-        assert t.count(old) == 1, old
+    for old, new, n in SWAPS:
+        assert t.count(old) == n, (old, t.count(old))
         t = t.replace(old, new)
-    assert '.trim()' not in t and '.toLowerCase()' not in t and "toString('utf8')" not in t, 'every KD site is edited'
+    assert '.trim()' not in t and '.toLowerCase()' not in t and "toString('utf8')" not in t, 'every KD site is swapped'
     (dst / 'spec.ts').write_text(SPEC_PRELUDE + t.replace('unquote };', 'unquote, WAIT };'))
     return dst
 
@@ -298,6 +230,13 @@ def gen_cases():
             k = r.randrange(n)
             t = t[:k] + r.choice('ABCDEFg\n ') + t[k + 1:]
         add('O', t)
+
+    # fixed boundaries the lists above do not pin (LMAPWXWY-T1)
+    add('R', 'refs/remotes/origin/HEAD, refs/remotes/origin/main')
+    for cut in (False, True):
+        add('N', 'R\0a\0', cut=cut)
+    for t in ('a.', '.b', 'A.B.C'):
+        add('G', t)
     return cases
 
 
@@ -404,16 +343,19 @@ MUTANTS = [
     ('arrow_2029', '(s[k + 2] == 168 || s[k + 2] == 169)', '(s[k + 2] == 168)'),
     ('remote_head', '&& !(hi - lo >= 5 && has_at(s, hi - 5, hi, "/HEAD"))', ''),
     ('cut_off', 'if cut && len(files) > 0 {', 'if false && len(files) > 0 {'),
-    ('copy_renamed', 'old_path: Some(copy_span(out, from, fe)), kind: kind_renamed() });',
-     'old_path: Some(copy_span(out, from, fe)), kind: kind_modified() });'),
-    ('status_code', '    if e > a {\n      code = out[a];', '    if e > a + 1 {\n      code = out[a];'),
+    ('copy_renamed', 'old_path: Some(copy_span(out, from, fe)), kind: Kind::Renamed });',
+     'old_path: Some(copy_span(out, from, fe)), kind: Kind::Modified });'),
+    ('status_code', '    if e > a {\n      code = Some(out[a]);', '    if e > a + 1 {\n      code = Some(out[a]);'),
     ('pair_units', '  if c >= 240 {\n    return 2;', '  if c >= 240 {\n    return 1;'),
     ('path_bytes', 'utf16_len(value) > PATH_UNITS', 'len(value) > PATH_UNITS'),
     ('octal_top', 'is_octal(value[i + 1], 51)', 'is_octal(value[i + 1], 55)'),
     ('count_cap', '        if v < COUNT_CAP {\n          v = v * 10', '        if v < COUNT_CAP / 100 {\n          v = v * 10'),
     ('records_nl', 'while lo < e && out[lo] == 10', 'while lo < e && out[lo] == 13'),
     # `first == last` alone is equivalent (lower(a) + '.' + lower(b) is lower(a.b)); the middle must keep its case
-    ('mid_lower', 'string_push_str(move out2, subview(key, first, last));', 'push_lower(move out2, key, first, last);'),
+    ('mid_lower', 'string_push_str(move out2, subview(key, i64(first), i64(last)));', 'push_lower(move out2, key, first, last);'),
+    ('arrow_not_head', 'new_ref(s, lo + 19, hi, RefKind::Branch, true)', 'new_ref(s, lo + 19, hi, RefKind::Branch, false)'),
+    ('track_swap', 'Track { ahead: track_count(track, "ahead "), behind: track_count(track, "behind ") }',
+     'Track { ahead: track_count(track, "behind "), behind: track_count(track, "ahead ") }'),
 ]
 EQUIVALENT = set()
 
@@ -445,7 +387,18 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, cell, size, lane):
+    """allocations and peak heap of one call, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, size, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     nm, nl = args.files.split(',')
     bm, bl = args.sizes.split(',')
@@ -453,30 +406,61 @@ def run_perf():
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        p = subprocess.run([str(exe), 'perf', str(args.rounds), nm, nl, bm, bl], capture_output=True, text=True, timeout=3600)
-        if p.returncode:
-            print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); continue
-        rows = {}
-        for line in p.stdout.splitlines():
-            j = json.loads(line)
-            rows[(j['cell'], j['lane'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (cell, lane), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(cell, lane[:-5] + '_hand')]
-                print(f"  {cell:<3} {lane[:-5]:<8} bytes {j['bytes']:>8} files {j['files']:>6} pruv {j['median_ns']:>11} "
-                      f"hand {h['median_ns']:>11} ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} "
-                      f"allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; Pruv/hand '
+              f'allocs, peak heap bytes, max RSS KB)')
+        for cell, size in (('NM', nm), ('NL', nl), ('CM', bm), ('CL', bl)):
+            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell, size], capture_output=True, text=True, timeout=1800)
+            if p.returncode:
+                print(f'  {cell}: perf failed {p.stderr[-500:]}'); continue
+            j = json.loads(p.stdout)
+            mp, mh = memory(exe, cell, size, 'pruv'), memory(exe, cell, size, 'hand')
+            print(f"  {cell} bytes {j['bytes']:>8} pruv {j['pruv_ns']:>11} hand {j['hand_ns']:>11} "
+                  f"ratio {j['pruv_ns'] / max(j['hand_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                  f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
+                  f"{'' if j['check'] else '  CHECK MISMATCH'}")
 
 
+# ---------------------------------------------------------------- structure
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops and pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        # up to the next top-level item (a one-line fn has no closing line of its own)
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        n = re.compile(r'^(?:pub )?(?:fn|struct|enum|const) ', re.M).search(src, m.end())
+        return src[m.start():n.start() if n else len(src)]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\b(?:while|loop)\b', r'\.push(?:_str)?\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile\b', r'vec_push::|string_push_(?:str|char)\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

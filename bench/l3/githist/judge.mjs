@@ -1,6 +1,6 @@
-// LMAP-AT output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds lair.ts (the judged lines of src/backend/git-history.ts at b90b6c53, copied as written and
-// asserted line by line, after a two-line prelude for the WireError / wire imports the copy does not load, plus one
+// LMAP-AT / LMAP-ACK output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
+// run.py's lair copy holds lair.ts (the judged line ranges of src/backend/git-history.ts at dc75b4738, cut by number
+// and asserted by sha256, after a two-line prelude for the WireError / wire imports the copy does not load, plus one
 // export line) and spec.ts, which is lair.ts with the port's rules (README KD-1..KD-4 and LMAPAT-G1). Node strips the
 // types and runs the lines as written.
 // Encodings (harness.rs prints the same): text is hex UTF-8; a list is items joined by `,`.
