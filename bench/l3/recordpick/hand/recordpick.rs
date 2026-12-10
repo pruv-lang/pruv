@@ -1,4 +1,4 @@
-// LMAP-DQ hand Rust (written first): Lair 74dc1179 src/backend/session-record-view.ts, `timeOf`, `pickDelegations`,
+// LMAP-DQ hand Rust (written first): Lair dc75b4738 src/backend/session-record-view.ts, `timeOf`, `pickDelegations`,
 // `pickCompactions`, the anchor check of `readRecordScope` and the range lookup of `pickRecords`, with
 // `RECORD_VIEW_RECENT_RESULTS` and `RESULT_AREA_MODES` of src/shared/turn-diff.ts as fns. Records are per-field slices
 // (README.md "Entries"); the picks return indices into them in the original order. `iso_parse` / `digits` /
@@ -81,46 +81,66 @@ fn iso_parse(text: &str) -> Option<i64> {
     Some(day + h * 3_600_000 + mi * 60_000 + s * 1000 + f - off)
 }
 
+// pickDelegations' status / mode and pickCompactions' kind; the host maps any text outside the union to `Other`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Status { Running, Completed, Other }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode { Research, Generate, Check, Other }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CompKind { Summary, Other }
+
+// an anchor range of turn positions, both ends included
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub from: usize,
+    pub to: usize,
+}
+
+#[derive(Clone)]
+pub struct Deleg {
+    pub turn_id: String,
+    pub id: String,
+    pub direct: bool,
+    pub status: Status,
+    pub mode: Mode,
+    pub completed_ms: Option<i64>,
+    pub has_result: bool,
+    pub undelivered: bool,
+    pub correction_pending: bool,
+    pub apply_scheduled: bool,
+    pub pending_approval: bool,
+}
+
+#[derive(Clone)]
+pub struct Comp {
+    pub after_turn_id: Option<String>,
+    pub covers_turn_id: Option<String>,
+    pub status: Status,
+    pub kind: CompKind,
+    pub restart: bool,
+    pub completed_ms: Option<i64>,
+}
+
 // RECORD_VIEW_RECENT_RESULTS (turn-diff.ts:31)
-pub fn recent_results() -> i64 {
+pub fn recent_results() -> usize {
     3
 }
 
-// RESULT_AREA_MODES (turn-diff.ts:33) as mode codes: research 1, generate 2, check 3
-pub fn result_area_mode(k: i64) -> i64 {
-    if k == 0 {
-        return 1;
-    }
-    if k == 1 {
-        return 2;
-    }
-    if k == 2 {
-        return 3;
-    }
-    0
+// RESULT_AREA_MODES (turn-diff.ts:33)
+pub fn recent_mode(m: Mode) -> bool {
+    m == Mode::Research || m == Mode::Generate || m == Mode::Check
 }
 
-// status codes: running 1, completed 2 (every other status is another code); kind code: summary 1
-pub fn status_running() -> i64 {
-    1
-}
-
-pub fn status_completed() -> i64 {
-    2
-}
-
-pub fn kind_summary() -> i64 {
-    1
-}
-
-// timeOf: `at ? Date.parse(at) : NaN`, NaN -> -Infinity (i64::MIN)
-pub fn time_of(present: i64, at: &str) -> i64 {
-    if present == 0 || at.is_empty() {
-        return i64::MIN;
-    }
-    match iso_parse(at) {
-        Some(v) => v,
-        None => i64::MIN,
+// timeOf: `at ? Date.parse(at) : NaN`, NaN -> -Infinity (None, below every time)
+pub fn time_of(at: Option<&str>) -> Option<i64> {
+    match at {
+        None => None,
+        Some(s) => {
+            if s.is_empty() {
+                return None;
+            }
+            iso_parse(s)
+        }
     }
 }
 
@@ -146,167 +166,244 @@ fn anchor_item_ok(s: &str) -> bool {
     !s.is_empty() && utf16_len(s) <= 200
 }
 
-// readRecordScope: both anchor ids pass `ok` (the host checks the `unknown` shape)
-pub fn anchor_ok(a: &str, b: &str) -> i64 {
-    (anchor_item_ok(a) && anchor_item_ok(b)) as i64
+pub fn anchor_ok(a: &str, b: &str) -> bool {
+    anchor_item_ok(a) && anchor_item_ok(b)
 }
 
-// the first index of `id` in `ids`, or -1 (findIndex)
-fn find_index(ids: &[String], id: &str) -> i64 {
+// the first index of `id` in `ids` (findIndex)
+fn find_index(ids: &[String], id: &str) -> Option<usize> {
     let mut k = 0;
     while k < ids.len() {
         if ids[k] == id {
-            return k as i64;
+            return Some(k);
         }
         k += 1;
     }
-    -1
+    None
 }
 
-// pickRecords' anchor lookup: `from * 2^32 + to`, or -1 when either id is missing or from > to
-pub fn anchor_range(all_turn_ids: &[String], a: &str, b: &str) -> i64 {
-    let from = find_index(all_turn_ids, a);
-    let to = find_index(all_turn_ids, b);
-    if from >= 0 && to >= 0 && from <= to {
-        return from * 4_294_967_296 + to;
+// pickRecords' anchor lookup: None when either id is missing or from > to
+pub fn anchor_range(all_turn_ids: &[String], a: &str, b: &str) -> Option<Span> {
+    match find_index(all_turn_ids, a) {
+        None => None,
+        Some(from) => match find_index(all_turn_ids, b) {
+            None => None,
+            Some(to) => {
+                if from <= to {
+                    return Some(Span { from, to });
+                }
+                None
+            }
+        },
     }
-    -1
+}
+
+// a time takes a slot that is empty or holds an earlier time (a tie keeps the held, earlier record)
+fn beats(t: i64, held: Option<i64>) -> bool {
+    match held {
+        None => true,
+        Some(u) => t > u,
+    }
+}
+
+// the record in the slot has this id
+fn same_id(items: &[Deleg], slot: Option<usize>, id: &str) -> bool {
+    match slot {
+        None => false,
+        Some(r) => items[r].id == id,
+    }
 }
 
 // pickDelegations over the visible turns (shown + the anchor range of all_turn_ids)
-pub fn pick_delegations(shown_turn_ids: &[String], all_turn_ids: &[String], range: i64, item_turn_id: &[String],
-                        item_id: &[String], origin_direct: &[i64], status: &[i64], mode: &[i64], completed_ms: &[i64],
-                        has_result: &[i64], undelivered: &[i64], correction_pending: &[i64], apply_scheduled: &[i64],
-                        pending_approval: &[i64], pointed_ids: &[String]) -> Vec<i64> {
+pub fn pick_delegations(shown_turn_ids: &[String], all_turn_ids: &[String], range: Option<Span>, items: &[Deleg],
+                        pointed_ids: &[String]) -> Vec<usize> {
     let mut visible: HashSet<String> = HashSet::new();
-    let mut k = 0;
-    while k < shown_turn_ids.len() {
-        visible.insert(shown_turn_ids[k].to_owned());
-        k += 1;
+    let mut w = 0;
+    while w < shown_turn_ids.len() {
+        visible.insert(shown_turn_ids[w].to_owned());
+        w += 1;
     }
-    if range >= 0 {
-        let mut k = (range / 4_294_967_296) as usize;
-        let to = (range % 4_294_967_296) as usize;
-        while k <= to {
-            visible.insert(all_turn_ids[k].to_owned());
-            k += 1;
+    if let Some(s) = range {
+        let mut u = s.from;
+        while u <= s.to {
+            visible.insert(all_turn_ids[u].to_owned());
+            u += 1;
         }
     }
     let mut pointed: HashSet<String> = HashSet::new();
-    let mut k = 0;
-    while k < pointed_ids.len() {
-        pointed.insert(pointed_ids[k].to_owned());
-        k += 1;
+    let mut p = 0;
+    while p < pointed_ids.len() {
+        pointed.insert(pointed_ids[p].to_owned());
+        p += 1;
     }
     // the recent_results() latest completed result delegations, ties keep the earlier one (stable sort)
-    let n = item_id.len();
-    let (mut r0, mut r1, mut r2): (i64, i64, i64) = (-1, -1, -1);
+    let n = items.len();
+    let mut r0: Option<usize> = None;
+    let mut r1: Option<usize> = None;
+    let mut r2: Option<usize> = None;
+    let mut t0: Option<i64> = None;
+    let mut t1: Option<i64> = None;
+    let mut t2: Option<i64> = None;
     let mut i = 0;
     while i < n {
-        let m = mode[i];
-        if status[i] == status_completed() && (m == result_area_mode(0) || m == result_area_mode(1) || m == result_area_mode(2))
-            && completed_ms[i] != i64::MIN && has_result[i] == 1 {
-            let t = completed_ms[i];
-            if r0 < 0 || t > completed_ms[r0 as usize] {
-                r2 = r1;
-                r1 = r0;
-                r0 = i as i64;
-            } else if r1 < 0 || t > completed_ms[r1 as usize] {
-                r2 = r1;
-                r1 = i as i64;
-            } else if r2 < 0 || t > completed_ms[r2 as usize] {
-                r2 = i as i64;
+        let d = &items[i];
+        if d.status == Status::Completed && recent_mode(d.mode) && d.has_result {
+            match d.completed_ms {
+                Some(t) => {
+                    if beats(t, t0) {
+                        r2 = r1;
+                        t2 = t1;
+                        r1 = r0;
+                        t1 = t0;
+                        r0 = Some(i);
+                        t0 = Some(t);
+                    } else if beats(t, t1) {
+                        r2 = r1;
+                        t2 = t1;
+                        r1 = Some(i);
+                        t1 = Some(t);
+                    } else if beats(t, t2) {
+                        r2 = Some(i);
+                        t2 = Some(t);
+                    }
+                }
+                None => {}
             }
         }
         i += 1;
     }
-    let mut out: Vec<i64> = Vec::new();
-    let mut i = 0;
-    while i < n {
-        let ii = i as i64;
-        if origin_direct[i] == 1 || status[i] == status_running() || undelivered[i] == 1
-            || (r0 >= 0 && item_id[i] == item_id[r0 as usize]) || (r1 >= 0 && item_id[i] == item_id[r1 as usize])
-            || (r2 >= 0 && item_id[i] == item_id[r2 as usize])
-            || correction_pending[i] == 1 || apply_scheduled[i] == 1 || pending_approval[i] == 1
-            || visible.contains(item_turn_id[i].as_str()) || pointed.contains(item_id[i].as_str()) {
-            out.push(ii);
+    let mut out: Vec<usize> = Vec::new();
+    let mut j = 0;
+    while j < n {
+        let d = &items[j];
+        if d.direct || d.status == Status::Running || d.undelivered
+            || same_id(items, r0, &d.id) || same_id(items, r1, &d.id) || same_id(items, r2, &d.id)
+            || d.correction_pending || d.apply_scheduled || d.pending_approval
+            || visible.contains(d.turn_id.as_str()) || pointed.contains(d.id.as_str()) {
+            out.push(j);
         }
-        i += 1;
+        j += 1;
     }
     out
 }
 
 // pickCompactions over the visible turns (shown + the anchor range of all_turn_ids)
-pub fn pick_compactions(shown_turn_ids: &[String], all_turn_ids: &[String], range: i64, after_turn_id: &[String],
-                        has_after: &[i64], status: &[i64], kind: &[i64], restart: &[i64], completed_ms: &[i64],
-                        covers_turn_id: &[String], has_covers: &[i64]) -> Vec<i64> {
+pub fn pick_compactions(shown_turn_ids: &[String], all_turn_ids: &[String], range: Option<Span>, items: &[Comp]) -> Vec<usize> {
     let mut visible: HashSet<String> = HashSet::new();
-    let mut k = 0;
-    while k < shown_turn_ids.len() {
-        visible.insert(shown_turn_ids[k].to_owned());
-        k += 1;
+    let mut w = 0;
+    while w < shown_turn_ids.len() {
+        visible.insert(shown_turn_ids[w].to_owned());
+        w += 1;
     }
-    if range >= 0 {
-        let mut k = (range / 4_294_967_296) as usize;
-        let to = (range % 4_294_967_296) as usize;
-        while k <= to {
-            visible.insert(all_turn_ids[k].to_owned());
-            k += 1;
+    if let Some(s) = range {
+        let mut q = s.from;
+        while q <= s.to {
+            visible.insert(all_turn_ids[q].to_owned());
+            q += 1;
         }
     }
-    let mut position: HashMap<String, i64> = HashMap::new();
-    let mut k = 0;
-    while k < all_turn_ids.len() {
-        position.insert(all_turn_ids[k].to_owned(), k as i64);
-        k += 1;
+    let mut position: HashMap<String, usize> = HashMap::new();
+    let nt = all_turn_ids.len();
+    let mut t = 0;
+    while t < nt {
+        position.insert(all_turn_ids[t].to_owned(), t);
+        t += 1;
     }
-    let n = after_turn_id.len();
+    let n = items.len();
     // the furthest position of a completed restart record
-    let mut restart_at: i64 = -1;
+    let mut restart_at: Option<usize> = None;
     let mut i = 0;
     while i < n {
-        if restart[i] == 1 && status[i] == status_completed() && has_after[i] == 1 && !after_turn_id[i].is_empty() {
-            if let Some(&p) = position.get(after_turn_id[i].as_str()) {
-                if p > restart_at {
-                    restart_at = p;
+        let x = &items[i];
+        if x.restart && x.status == Status::Completed {
+            match &x.after_turn_id {
+                Some(after) => {
+                    if !after.is_empty() {
+                        if let Some(&p) = position.get(after.as_str()) {
+                            match restart_at {
+                                None => restart_at = Some(p),
+                                Some(r) => {
+                                    if p > r {
+                                        restart_at = Some(p);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+                None => {}
             }
         }
         i += 1;
     }
     // the first record with the latest completion time
-    let mut latest: i64 = -1;
-    let mut i = 0;
-    while i < n {
-        if completed_ms[i] != i64::MIN && (latest < 0 || completed_ms[i] > completed_ms[latest as usize]) {
-            latest = i as i64;
+    let mut latest: Option<usize> = None;
+    let mut latest_ms: Option<i64> = None;
+    let mut c = 0;
+    while c < n {
+        match items[c].completed_ms {
+            Some(at) => {
+                if beats(at, latest_ms) {
+                    latest = Some(c);
+                    latest_ms = Some(at);
+                }
+            }
+            None => {}
         }
-        i += 1;
+        c += 1;
     }
-    let last = n as i64 - 1;
-    let nt = all_turn_ids.len();
-    let mut out: Vec<i64> = Vec::new();
-    let mut i = 0;
-    while i < n {
-        let ii = i as i64;
-        if ii == last || ii == latest || status[i] == status_running() || has_after[i] != 1 || after_turn_id[i].is_empty() {
-            out.push(ii);
-        } else {
-            match position.get(after_turn_id[i].as_str()) {
-                None => out.push(ii),
-                Some(&p) => {
-                    let done = status[i] == status_completed();
-                    if visible.contains(after_turn_id[i].as_str())
-                        || (restart_at >= 0 && restart[i] == 1 && done && p == restart_at)
-                        || (kind[i] == kind_summary() && done && nt > 0
-                            && ((has_covers[i] == 1 && covers_turn_id[i] == all_turn_ids[nt - 1])
-                                || after_turn_id[i] == all_turn_ids[nt - 1])) {
-                        out.push(ii);
+    let mut out: Vec<usize> = Vec::new();
+    let mut j = 0;
+    while j < n {
+        let x = &items[j];
+        let mut keep = j + 1 == n || x.status == Status::Running;
+        if let Some(l) = latest {
+            if l == j {
+                keep = true;
+            }
+        }
+        if !keep {
+            match &x.after_turn_id {
+                None => keep = true,
+                Some(after) => {
+                    if after.is_empty() {
+                        keep = true;
+                    } else {
+                        match position.get(after.as_str()) {
+                            None => keep = true,
+                            Some(&p) => {
+                                let done = x.status == Status::Completed;
+                                if visible.contains(after.as_str()) {
+                                    keep = true;
+                                }
+                                if let Some(r) = restart_at {
+                                    if x.restart && done && p == r {
+                                        keep = true;
+                                    }
+                                }
+                                if x.kind == CompKind::Summary && done && nt > 0 {
+                                    if after == &all_turn_ids[nt - 1] {
+                                        keep = true;
+                                    }
+                                    match &x.covers_turn_id {
+                                        Some(covers) => {
+                                            if covers == &all_turn_ids[nt - 1] {
+                                                keep = true;
+                                            }
+                                        }
+                                        None => {}
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        i += 1;
+        if keep {
+            out.push(j);
+        }
+        j += 1;
     }
     out
 }

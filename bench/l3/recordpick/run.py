@@ -1,16 +1,18 @@
-"""LMAP-DQ runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 74dc1179, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; a smoke perf cell (M/L).
+"""LMAP-DQ / LMAP-ZC runner: generated and fixed cases judged by Node on the Lair source lines at dc75b4738, hand Rust and
+Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; a smoke perf cell (M/L) with
+allocations, peak heap and max RSS. LAIR_REPO names the Lair checkout (default ~/Projects/lair).
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, os, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LIB = HERE.parent / 'lib'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '74dc1179'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/backend/session-record-view.ts'
+TURN_DIFF = 'src/shared/turn-diff.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -20,81 +22,26 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--sizes', default='1000,100000', help='perf record counts for the M and L cells')
-ap.add_argument('--lair-copy', help=f'a folder holding {SRC} at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help=f'a folder holding {SRC} and {TURN_DIFF} at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 ROOT = HERE / 'root.pruv'
 
-# The exact source lines judged (asserted once each), in order: timeOf session-record-view.ts:15, pickDelegations 22-42,
-# pickCompactions 50-68, readRecordScope 71-79, pickRecords 85-96.
-LINES = [
-    'const timeOf = (at: string | undefined): number => { const value = at ? Date.parse(at) : NaN; return Number.isNaN(value) ? -Infinity : value; };',
-    "function pickDelegations(all: readonly Delegation[], shown: readonly Turn[], queue: Session['queue'], hasPendingApproval: (id: string) => boolean): Delegation[] {\n"
-    '  const visible = new Set(shown.map(turn => turn.id));\n'
-    '  // 대기열 항목·보이는 요청의 전달(delivery)·추가 지시(steers)가 가리키는 위임 번호\n'
-    '  const pointed = new Set<string>();\n'
-    '  for (const entry of queue ?? []) for (const id of entry.delivery ?? []) pointed.add(id);\n'
-    '  for (const turn of shown) {\n'
-    '    for (const id of turn.delivery?.delegationIds ?? []) pointed.add(id);\n'
-    '    for (const steer of turn.steers ?? []) for (const id of steer.delivery ?? []) pointed.add(id);\n'
-    '  }\n'
-    '  // 화면 hasResultArea 와 같은 조건: 완료됐고 결과가 있는 조사·생성·확인 위임 중 가장 늦게 끝난 것들\n'
-    '  const modes: readonly string[] = RESULT_AREA_MODES;\n'
-    '  const recent = new Set(all\n'
-    "    .filter(item => item.status === 'completed' && modes.includes(item.mode) && item.completedAt && (item.result !== undefined || item.archived?.result))\n"
-    '    .sort((a, b) => timeOf(b.completedAt) - timeOf(a.completedAt)).slice(0, RECORD_VIEW_RECENT_RESULTS).map(item => item.id));\n'
-    '  return all.filter(item => {\n'
-    "    if (visible.has(item.turnId) || item.origin === 'direct' || item.status === 'running' || pointed.has(item.id) || recent.has(item.id)) return true;\n"
-    '    // 끝났는데 부모에게 아직 안 간 것, 정정 결과가 아직 안 간 것, 메인 적용 예약, 명령 승인 대기\n'
-    '    return !item.deliveredTurnId || (Boolean(item.correctedAt) && !item.correctionDeliveredTurnId)\n'
-    "      || item.mainApply?.state === 'scheduled' || hasPendingApproval(item.id);\n"
-    '  });\n'
-    '}',
-    'function pickCompactions(all: readonly Compaction[], shown: readonly Turn[], allTurns: readonly Turn[]): Compaction[] {\n'
-    '  const visible = new Set(shown.map(turn => turn.id));\n'
-    '  const position = new Map(allTurns.map((turn, index) => [turn.id, index]));\n'
-    '  const lastTurnId = allTurns.at(-1)?.id;\n'
-    '  let restartAt = -1;\n'
-    '  for (const item of all) {\n'
-    "    const at = item.restart && item.status === 'completed' && item.afterTurnId ? position.get(item.afterTurnId) ?? -1 : -1;\n"
-    '    if (at > restartAt) restartAt = at;\n'
-    '  }\n'
-    '  let latest: Compaction | undefined;\n'
-    '  for (const item of all) if (item.completedAt && (!latest || timeOf(item.completedAt) > timeOf(latest.completedAt))) latest = item;\n'
-    '  const last = all.at(-1);\n'
-    '  return all.filter(item => {\n'
-    "    if (item === last || item === latest || item.status === 'running') return true;\n"
-    '    if (!item.afterTurnId || !position.has(item.afterTurnId) || visible.has(item.afterTurnId)) return true;\n'
-    "    if (restartAt >= 0 && item.restart && item.status === 'completed' && position.get(item.afterTurnId) === restartAt) return true;\n"
-    "    return item.kind === 'summary' && item.status === 'completed' && lastTurnId !== undefined && (item.coversTurnId === lastTurnId || item.afterTurnId === lastTurnId);\n"
-    '  });\n'
-    '}',
-    'export function readRecordScope(value: unknown): RecordScopeRequest | undefined {\n'
-    "  if (value === 'view') return 'view';\n"
-    "  if (typeof value !== 'object' || value === null) return undefined;\n"
-    '  const anchor = (value as { anchor?: unknown }).anchor;\n'
-    '  if (!Array.isArray(anchor) || anchor.length !== 2) return undefined;\n'
-    '  const [a, b] = anchor as unknown[];\n'
-    "  const ok = (item: unknown): item is string => typeof item === 'string' && item.length > 0 && item.length <= 200;\n"
-    '  return ok(a) && ok(b) ? { anchor: [a, b] } : undefined;\n'
-    '}',
-    "export function pickRecords(session: Pick<Session, 'delegations' | 'compactions' | 'queue'>, shown: readonly Turn[], allTurns: readonly Turn[], hasPendingApproval: (id: string) => boolean, scope: RecordScopeRequest = 'view'): RecordPick {\n"
-    '  const delegations = session.delegations ?? [], compactions = session.compactions ?? [];\n'
-    '  let visible = shown;\n'
-    '  let anchor: [string, string] | undefined;\n'
-    "  if (typeof scope === 'object') {\n"
-    '    const [a, b] = scope.anchor;\n'
-    '    const from = allTurns.findIndex(turn => turn.id === a), to = allTurns.findIndex(turn => turn.id === b);\n'
-    '    if (from >= 0 && to >= 0 && from <= to) { visible = [...shown, ...allTurns.slice(from, to + 1)]; anchor = [a, b]; }\n'
-    '  }\n'
-    '  return { delegations: pickDelegations(delegations, visible, session.queue, hasPendingApproval), compactions: pickCompactions(compactions, visible, allTurns),\n'
-    '    counts: { delegations: delegations.length, compactions: compactions.length, ...(anchor ? { anchor } : {}) } };\n'
-    '}',
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'), in the order they are
+# copied into record.ts.
+RANGES = [
+    (TURN_DIFF, 31, 31, '0fef71271d580db55b8e0224b67c0febe205c3f2d187bbfbfdac16b2316b6f6e'),
+    (TURN_DIFF, 33, 33, 'f5397240300b550655befc15f1e2f364f70d88f049eee6c8e372eb30d80ad4c8'),
+    (SRC, 16, 16, '149336cdfc965728d152505367ce155deb3139c5386774bb47e3f21db7c8cbe0'),
+    (SRC, 23, 43, '61cced62a2a4372ca1b3f54b2d27883a2a57204bc9cd7c4742ab9c57fd07d1ea'),
+    (SRC, 51, 69, 'e9ecac18f671099aecadffd083f18d331f75866fdba20178e9e53419d911bffa'),
+    (SRC, 72, 80, '0ab7a5f22cf1a3fdbd2ac377ce666bd443ac76ad3724e2fb67404775f4e47e57'),
+    (SRC, 86, 97, '0db9454070f4e3de442350ec4970e1764949b94603945cc9ecefa72b35ffeeec'),
 ]
-# turn-diff.ts:31 and :33 (imported by the file; given here as the same values) and the export of timeOf for the T cases
-EXTRA = ("const RECORD_VIEW_RECENT_RESULTS = 3;\nconst RESULT_AREA_MODES = ['research', 'generate', 'check'] as const;\n"
-         "export { timeOf };\n")
+
+# the export of timeOf for the T cases (the other judged fns are exported by their own lines)
+EXTRA = 'export { timeOf };\n'
 # spec.ts: the port's rules (README.md "Intent / bug / accident")
 ISO_PARSE = (r"function isoParse(s: string): number { return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"
              r"(T([01]\d|2[0-4]):[0-5]\d:[0-5]\d(\.\d{3})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d))?$/.test(s) ? Date.parse(s) : NaN; }")
@@ -109,17 +56,18 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    if args.lair_copy:
-        text = (Path(args.lair_copy) / SRC).read_text()
-    else:
-        text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{SRC}'], capture_output=True, text=True,
-                              check=True).stdout
-    lines = text.split('\n')
-    for w in LINES:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (w[:50], hits)
-    s = EXTRA + '\n'.join(LINES) + '\n'
+    texts = {}
+    parts = []
+    for f, a, b, h in RANGES:
+        if f not in texts:
+            texts[f] = ((Path(args.lair_copy) / f).read_text() if args.lair_copy else
+                        subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True,
+                                       text=True, check=True).stdout).split('\n')
+        w = '\n'.join(texts[f][a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
+        parts.append(w)
+    print(f'source: {len(RANGES)} ranges of {len(texts)} files match {LAIR_COMMIT} (number, sha256)')
+    s = '\n'.join(parts) + '\n' + EXTRA
     (dst / 'record.ts').write_text(s)
 
     def edit(s, edits):
@@ -303,7 +251,57 @@ def gen_cases():
     cases += [{'p': 'A', 'a': a, 'b': b} for a in ANCHOR_TEXTS for b in ANCHOR_TEXTS]
     cases += edge_records()
     cases += [gen_record(r) for _ in range(args.random)]
-    return cases
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} generated, {len(fixed)} fixed')
+    return cases + fixed
+
+
+def fixed_cases():
+    """GAPS LMAPWXWY-T1: inputs the random generator rarely makes. Lone surrogates stay host-side (a String is UTF-8)."""
+    E = []
+    odd = [chr(x) for x in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+    good = '2026-01-01T00:00:00Z'
+    rec = lambda turns, shown, scope, session, pending=(): E.append(
+        {'p': 'R', 'turns': turns, 'shown': shown, 'scope': scope, 'session': session, 'pending': list(pending)})
+    dl = lambda i, turn='zz', at=good, **kw: {'id': i, 'turnId': turn, 'status': 'completed', 'mode': 'research',
+                                              'result': 'r', 'deliveredTurnId': 't1', 'completedAt': at, **kw}
+    cp = lambda after, **kw: {'status': 'completed', 'kind': 'trim', 'afterTurnId': after, 'completedAt': good, **kw}
+    for ch in odd:
+        for t in (good + ch, ch + good, ch):
+            E.append({'p': 'T', 'present': 1, 'text': t})
+        for a, b in (('a' + ch, 'a'), ('a', ch + 'a'), (ch, ch)):
+            E.append({'p': 'A', 'a': a, 'b': b})
+        # turn ids, delegation ids, anchors, record turn ids and stamps carrying the char at either end
+        for x, y in (('t0' + ch, 't0'), (ch + 't0', 't0'), (ch, '')):
+            turns = [{'id': x, 'delivery': {'delegationIds': ['d' + ch]}}, {'id': y}, {'id': 't2'}, {'id': 't3'}]
+            rec(turns, [0], {'anchor': [x, x]}, {
+                'delegations': [dl('d' + ch, y), dl(ch + 'd', x), dl('d', y, good + ch), dl('e', y, ch + good)],
+                'compactions': [cp(x), cp(y), cp(ch + 't2'), cp('t2', kind='summary', coversTurnId='t3' + ch),
+                                cp('t2', kind='summary', coversTurnId=x), cp('t2', completedAt=good + ch)],
+                'queue': [{'delivery': [ch + 'd']}]}, ['d' + ch])
+    for t in ('', ):
+        E.append({'p': 'T', 'present': 1, 'text': t})
+        E.append({'p': 'A', 'a': t, 'b': t})
+    for a in ('a' * 198 + '😀', 'a' * 199 + '😀', '😀' + 'a' * 198, '😀' + 'a' * 199):
+        E.append({'p': 'A', 'a': a, 'b': 'a'})
+        E.append({'p': 'A', 'a': 'a', 'b': a})
+    # empty lists
+    rec([], [], {'anchor': ['', '']}, {'delegations': [], 'compactions': [], 'queue': []})
+    rec([{'id': 't0'}], [], 'view', {'delegations': [], 'compactions': [], 'queue': [{'delivery': []}]})
+    rec([], [], 'view', {'delegations': [dl('d0')], 'compactions': [cp('t0'), cp('t0')]})
+    # every flag false, nothing pointed: not picked
+    plain = {'id': 'd0', 'turnId': 'zz', 'status': 'failed', 'mode': 'write', 'deliveredTurnId': 't1'}
+    rec([{'id': 't0'}], [0], 'view', {'delegations': [plain, {**plain, 'id': 'd1'}], 'compactions': []})
+    # texts outside the unions
+    for odd_text in ('', 'queued', 'Running', 'completed ', 'Research', 'Summary'):
+        rec([{'id': 't0'}, {'id': 't1'}], [], 'view', {
+            'delegations': [dl('d0', status=odd_text), dl('d1', mode=odd_text), dl('d2'), dl('d3'), dl('d4'), dl('d5')],
+            'compactions': [cp('t1', status=odd_text), cp('t1', kind=odd_text), cp('t0'), cp('t0')]})
+    # the same delegation id among the recent three
+    for ids in (('a', 'a', 'b', 'c', 'a'), ('a', 'b', 'a', 'b', 'c'), ('x', 'y', 'z', 'x', 'y')):
+        rec([{'id': 't0'}], [], 'view', {'delegations': [dl(i, at=f'2026-01-01T00:00:0{9 - k}Z') for k, i in enumerate(ids)]})
+        rec([{'id': 't0'}], [], 'view', {'delegations': [dl(i, at=f'2026-01-01T00:00:0{k}Z') for k, i in enumerate(ids)]})
+    return E
 
 
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
@@ -337,7 +335,7 @@ def harness_line(cs):
     pend = set(cs['pending'])
     D = s.get('delegations') or []
     d = [[hx(x['turnId']) for x in D], [hx(x['id']) for x in D], [str(int(x.get('origin') == 'direct')) for x in D],
-         [str(STATUS[x['status']]) for x in D], [str(MODE[x['mode']]) for x in D],
+         [str(STATUS.get(x['status'], 0)) for x in D], [str(MODE.get(x['mode'], 0)) for x in D],
          [str(int('completedAt' in x)) for x in D], [hx(x.get('completedAt', '')) for x in D],
          [str(int('result' in x or truthy((x.get('archived') or {}).get('result')))) for x in D],
          [str(int(not truthy(x.get('deliveredTurnId')))) for x in D],
@@ -346,7 +344,7 @@ def harness_line(cs):
          [str(int(x['id'] in pend)) for x in D]]
     C = s.get('compactions') or []
     cc = [[hx(x.get('afterTurnId', '')) for x in C], [str(int('afterTurnId' in x)) for x in C],
-          [str(STATUS[x['status']]) for x in C], [str(KIND[x['kind']]) for x in C], [str(int(truthy(x.get('restart')))) for x in C],
+          [str(STATUS.get(x['status'], 0)) for x in C], [str(KIND.get(x['kind'], 0)) for x in C], [str(int(truthy(x.get('restart')))) for x in C],
           [str(int('completedAt' in x)) for x in C], [hx(x.get('completedAt', '')) for x in C],
           [hx(x.get('coversTurnId', '')) for x in C], [str(int('coversTurnId' in x)) for x in C]]
     return ' '.join(['R'] + [lst(x) for x in [tid, tend, tptr, [str(i) for i in cs['shown']], anchor, queue] + d + cc])
@@ -433,25 +431,30 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (string edits of root.pruv)
 MUTANTS = [
-    ('recent_ge', 'if r0 < 0 || t > completed_ms[r0] {', 'if r0 < 0 || t >= completed_ms[r0] {'),
-    ('recent_two', '          if r2 < 0 || t > completed_ms[r2] {\n            r2 = i;', '          if false {\n            r2 = i;'),
-    ('recent_no_result', ' && has_result[i] == 1 {', ' {'),
-    ('recent_any_time', '&& completed_ms[i] != neg_inf() && has_result', '&& has_result'),
-    ('mode_check', 'm == result_area_mode(1) || m == result_area_mode(2))', 'm == result_area_mode(1))'),
-    ('range_to_excl', '    while u <= to\n      invariant range / 4294967296 <= u && u <= to + 1\n      invariant len(visible) <= len(shown_turn_ids) + u - range / 4294967296\n      decreases to + 1 - u\n    {\n      let _b: bool = set_insert::<String>(inout visible, own(vec_get::<String>(all_turn_ids, u)));\n      u = u + 1;\n    }\n  }\n  let mut pointed',
-     '    while u < to\n      invariant range / 4294967296 <= u && u <= to + 1\n      invariant len(visible) <= len(shown_turn_ids) + u - range / 4294967296\n      decreases to + 1 - u\n    {\n      let _b: bool = set_insert::<String>(inout visible, own(vec_get::<String>(all_turn_ids, u)));\n      u = u + 1;\n    }\n  }\n  let mut pointed'),
-    ('recent_by_index', '|| (r0 >= 0 && string_eq(vec_get::<String>(item_id, j), vec_get::<String>(item_id, r0)))', '|| j == r0'),
-    ('pointed_off', '|| set_contains::<String>(pointed, vec_get::<String>(item_id, j))', '|| false'),
-    ('pending_off', '|| apply_scheduled[j] == 1 || pending_approval[j] == 1', '|| apply_scheduled[j] == 1'),
-    ('anchor_rev', 'if from >= 0 && to >= 0 && from <= to {', 'if from >= 0 && to >= 0 {'),
+    ('recent_rank', '          if beats(t, t0) {', '          if beats(t, t2) {'),
+    ('recent_two', '              if beats(t, t2) {\n                r2 = Some(i);', '              if false {\n                r2 = Some(i);'),
+    ('recent_no_result', ' && d.has_result {', ' {'),
+    ('recent_any_time', '                t2 = Some(t);\n              }\n            }\n          }\n        }\n        None => {}', '                t2 = Some(t);\n              }\n            }\n          }\n        }\n        None => { r2 = Some(i); }'),
+    ('mode_check', '  return m == Mode::Research || m == Mode::Generate || m == Mode::Check;', '  return m == Mode::Research || m == Mode::Generate;'),
+    ('range_to_excl', '      while u <= s.to\n', '      while u < s.to\n'),
+    ('recent_first_id', '|| same_id(items, r0, d.id) ||', '||'),
+    ('pointed_off', ' || set_contains::<String>(pointed, d.id) {', ' {'),
+    ('pending_off', '|| d.apply_scheduled || d.pending_approval\n       || set_contains', '|| d.apply_scheduled\n       || set_contains'),
+    ('anchor_rev', '          if from <= to {', '          if true {'),
     ('anchor_len', 'return len(s) > 0 && utf16_len(s) <= 200;', 'return len(s) > 0 && len(s) <= 200;'),
     ('utf16_astral', '    if s[i] >= 240 {\n      n = n + 1;', '    if s[i] >= 248 {\n      n = n + 1;'),
-    ('restart_lt', '          if p > restart_at {', '          if p < restart_at || restart_at < 0 {'),
-    ('latest_ge', 'completed_ms[c] > completed_ms[latest]', 'completed_ms[c] >= completed_ms[latest]'),
-    ('no_last', 'if j == last || j == latest', 'if j == latest'),
-    ('summary_covers', '(has_covers[j] == 1 && string_eq(', '(has_covers[j] == 0 && string_eq('),
-    ('missing_pos', '        None => {\n          out = vec_push::<i64>(move out, j);\n        },', '        None => {},'),
-    ('time_present', '  if present == 0 || len(at) == 0 {\n    return neg_inf();', '  if len(at) == 0 {\n    return neg_inf();'),
+    ('restart_lt', '                    if p > r {', '                    if p < r {'),
+    ('latest_any', '        if beats(at, latest_ms) {', '        if true {'),
+    ('no_last', 'let mut keep: bool = j + 1 == n || x.status', 'let mut keep: bool = x.status'),
+    ('summary_covers', '                      if string_eq(covers, ', '                      if !string_eq(covers, '),
+    ('missing_pos', '              None => { keep = true; }\n              Some(p) => {', '              None => {}\n              Some(p) => {'),
+    ('time_missing', '    None => { return None; }\n    Some(s) => {\n      if len(s) == 0 {', '    None => { return Some(0); }\n    Some(s) => {\n      if len(s) == 0 {'),
+    # LMAP-ZC: the new shapes
+    ('other_mode_recent', '  return m == Mode::Research || m == Mode::Generate || m == Mode::Check;', '  return m == Mode::Research || m == Mode::Generate || m == Mode::Check || m == Mode::Other;'),
+    ('none_takes_slot', '                t2 = Some(t);\n              }\n            }\n          }\n        }\n        None => {}', '                t2 = Some(t);\n              }\n            }\n          }\n        }\n        None => { r0 = Some(i); }'),
+    ('range_ignored', '      let mut u: usize = s.from;', '      let mut u: usize = s.to + 1;'),
+    ('no_after_dropped', '        None => { keep = true; }\n        Some(after) => {', '        None => {}\n        Some(after) => {'),
+    ('ties_later', '    Some(u) => { return t > u; }', '    Some(u) => { return t >= u; }'),
 ]
 
 
@@ -481,12 +484,12 @@ def run_mutants(cases, expect):
 
 # ---------------------------------------------------------------- structure (fn names, order, loop / alloc spots)
 def run_structure():
-    """the same fns in the same order (hand's iso helpers are the lib's ms_from_iso; root's neg_inf / own are hand's
-    i64::MIN / to_owned) and the same count of loops, set / map inserts and output pushes per pick."""
+    """the same fns in the same order (hand's iso helpers are the lib's ms_from_iso; root's own is hand's
+    to_owned) and the same count of loops, set / map inserts and output pushes per pick."""
     hand = (HERE / 'hand/recordpick.rs').read_text()
     root = ROOT.read_text()
     hf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', hand, re.M) if m not in ('days_from_civil', 'digits', 'iso_parse')]
-    rf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', root, re.M) if m not in ('neg_inf', 'own')]
+    rf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', root, re.M) if m != 'own']
     diffs = 0 if hf == rf else 1
     print(f'fns hand {hf}\nfns root {rf}\nfn diff {diffs}')
 
@@ -505,7 +508,18 @@ def run_structure():
     return bool(diffs)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -519,12 +533,16 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 

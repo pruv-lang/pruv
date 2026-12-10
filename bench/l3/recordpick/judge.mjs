@@ -1,9 +1,10 @@
-// LMAP-DQ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec1>\t<spec>` line per case.
-// run.py's lair copy holds record.ts: timeOf, pickDelegations, pickCompactions, readRecordScope and pickRecords of Lair
-// 74dc1179 src/backend/session-record-view.ts, the exact source lines asserted once each, plus the two turn-diff.ts
-// constants (RECORD_VIEW_RECENT_RESULTS = 3, RESULT_AREA_MODES) and an export of timeOf (the imports are not copied).
-// Node strips the types and runs the lines as written. spec_1.ts is record.ts with KD-1 edited in, spec.ts with KD-1 and
-// KD-2 (README.md "Intent / bug / accident"). Run with TZ=UTC (KD-1 texts without a zone are local time).
+// LMAP-DQ / LMAP-ZC output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec1>\t<spec>` line per
+// case. run.py's lair copy holds record.ts: the Lair lines at dc75b4738, each range asserted by line number and sha256:
+// src/shared/turn-diff.ts l31 / l33 (RECORD_VIEW_RECENT_RESULTS, RESULT_AREA_MODES) and
+// src/backend/session-record-view.ts l16 (timeOf), l23-43 (pickDelegations), l51-69 (pickCompactions), l72-80
+// (readRecordScope), l86-97 (pickRecords), plus one export line (the imports are not copied). Node strips the types and
+// runs the lines as written. spec_1.ts is record.ts with KD-1 patched in, spec.ts with KD-1 and KD-2 (README.md
+// "Intent / bug / accident"). Run with TZ=UTC (KD-1 texts without a zone are local time).
 //
 //   T case: timeOf(present ? text : undefined), `MIN` for -Infinity
 //   A case: readRecordScope({ anchor: [a, b] }) defined -> 1, else 0
