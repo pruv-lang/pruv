@@ -1,132 +1,35 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 
-// Exact pinned lines, including source comments encoded as string data.
-const EXCERPTS = [
-  [
-    "src/shared/preview-tab.ts",
-    [
-      [
-        188,
-        [
-          "export interface PreviewBrowserKey { key: string; shift?: boolean; mod: 'primary' | 'none' | 'alt' | 'ctrl' | 'primary-alt'; platform?: 'mac' | 'other'; code?: string }",
-          "export const PREVIEW_BROWSER_KEYS = {",
-          "  reload: [{ key: 'r', mod: 'primary' }, { key: 'F5', mod: 'none' }],",
-          "  'reload-hard': [{ key: 'r', shift: true, mod: 'primary' }, { key: 'F5', shift: true, mod: 'none' }, { key: 'F5', mod: 'primary', platform: 'other' }],",
-          "  address: [{ key: 'l', mod: 'primary' }],",
-          "  back: [{ key: '[', mod: 'primary', platform: 'mac' }, { key: 'ArrowLeft', mod: 'alt', platform: 'other' }],",
-          "  forward: [{ key: ']', mod: 'primary', platform: 'mac' }, { key: 'ArrowRight', mod: 'alt', platform: 'other' }],",
-          "  'new-tab': [{ key: 't', mod: 'primary' }],",
-          "  'close-tab': [{ key: 'w', mod: 'primary' }],",
-          "  'next-tab': [{ key: 'Tab', mod: 'ctrl' }, { key: ']', code: 'BracketRight', shift: true, mod: 'primary' }],",
-          "  'previous-tab': [{ key: 'Tab', shift: true, mod: 'ctrl' }, { key: '[', code: 'BracketLeft', shift: true, mod: 'primary' }],",
-          "  devtools: [{ key: 'i', code: 'KeyI', mod: 'primary-alt', platform: 'mac' }, { key: 'i', shift: true, mod: 'primary', platform: 'other' }, { key: 'F12', mod: 'none' }],",
-          "} as const satisfies Record<string, readonly PreviewBrowserKey[]>;"
-        ]
-      ]
-    ]
-  ],
-  [
-    "src/renderer/browser-shortcuts.ts",
-    [
-      [
-        58,
-        [
-          "const composing = (event: KeyboardEvent): boolean => event.isComposing || event.keyCode === 229;"
-        ]
-      ],
-      [
-        71,
-        [
-          "export function browserKeyAction(event: KeyboardEvent, typing: boolean): BrowserKeyAction | null {",
-          "  if (composing(event)) return null;",
-          "  const key = event.key.toLowerCase();",
-          "  const platform = MAC_KEYS ? 'mac' : 'other';",
-          "  const command = MAC_KEYS ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;",
-          "  // \ud0a4 \ud45c(shared/preview-tab.ts)\ub97c \uc77d\uc5b4 \ub9de\ucd98\ub2e4. \ud45c\uc758 \ub3d9\uc791 \uc774\ub984\uc774 \uace7 BrowserKeyAction \uc774\ub2e4.",
-          "  for (const action of Object.keys(PREVIEW_BROWSER_KEYS) as BrowserKeyAction[]) {",
-          "    for (const row of PREVIEW_BROWSER_KEYS[action] as readonly PreviewBrowserKey[]) {",
-          "      if (row.platform && row.platform !== platform) continue;",
-          "      if ((row.code ? row.code !== event.code : row.key.toLowerCase() !== key) || Boolean(row.shift) !== event.shiftKey) continue;",
-          "      const modOk = row.mod === 'primary' ? command && !event.altKey",
-          "        : row.mod === 'primary-alt' ? command && event.altKey",
-          "        : row.mod === 'ctrl' ? event.ctrlKey && !event.metaKey && !event.altKey",
-          "        : row.mod === 'none' ? !event.ctrlKey && !event.metaKey && !event.altKey",
-          "        : event.altKey && !event.ctrlKey && !event.metaKey && !typing;",
-          "      if (modOk) return action;",
-          "    }",
-          "  }",
-          "  return null;",
-          "}"
-        ]
-      ]
-    ]
-  ],
-  [
-    "src/renderer/capture-shortcut.ts",
-    [
-      [
-        15,
-        [
-          "const KEY_BY_CODE: Record<string, string> = {",
-          "  Space: 'Space', Enter: 'Return', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',",
-          "  ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',",
-          "  Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: \"'\", BracketLeft: '[', BracketRight: ']', Backslash: '\\\\', Backquote: '`',",
-          "};"
-        ]
-      ],
-      [
-        25,
-        [
-          "function acceleratorOf(event: KeyboardEvent, mac: boolean): { accelerator: string } | { error: 'needModifier' | 'invalid' } | null {",
-          "  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'OS'].includes(event.key)) return null;",
-          "  const mods: string[] = [];",
-          "  if (mac) {",
-          "    if (event.metaKey) mods.push('Command');",
-          "    if (event.ctrlKey) mods.push('Control');",
-          "  } else {",
-          "    if (event.ctrlKey) mods.push('Control');",
-          "    if (event.metaKey) mods.push('Super');",
-          "  }",
-          "  if (event.altKey) mods.push('Alt');",
-          "  if (event.shiftKey) mods.push('Shift');",
-          "  const code = event.code;",
-          "  let key = KEY_BY_CODE[code] ?? '';",
-          "  if (!key) {",
-          "    const letter = /^Key([A-Z])$/.exec(code);",
-          "    const digit = /^Digit([0-9])$/.exec(code);",
-          "    const fn = /^F([1-9]|1[0-9]|2[0-4])$/.exec(code);",
-          "    const pad = /^Numpad([0-9])$/.exec(code);",
-          "    key = letter ? letter[1] : digit ? digit[1] : fn ? code : pad ? `num${pad[1]}` : '';",
-          "  }",
-          "  if (!key) return { error: 'invalid' };",
-          "  if (!mods.length) return { error: 'needModifier' };",
-          "  return { accelerator: [...mods, key].join('+') };",
-          "}"
-        ]
-      ]
-    ]
-  ]
+// Judged Lair ranges: path, first line, last line, sha256 prefix of those lines.
+// No Lair source text is kept in this file.
+const RANGES = [
+  ['src/shared/preview-tab.ts', 194, 220, '83dc31c0233ae689'],
+  ['src/renderer/browser-shortcuts.ts', 73, 73, '222aa5a981ae5462'],
+  ['src/renderer/browser-shortcuts.ts', 86, 111, '5f07dfce447d2552'],
+  ['src/renderer/capture-shortcut.ts', 15, 19, '2f5e515b0d1a2d50'],
+  ['src/renderer/capture-shortcut.ts', 25, 49, '899b170b5e78f594'],
 ];
 
 const [sourceDir, work, step, answers, lane] = process.argv.slice(2);
 
 function oracle() {
-  const snippets = EXCERPTS.map(([path, sections]) => {
-    const actual = readFileSync(join(sourceDir, path), 'utf8').split(/\r?\n/);
-    return sections.flatMap(([start, lines]) => lines.map((line, offset) => {
-      assert.equal(actual[start + offset - 1], line, path + ':' + (start + offset));
-      return line;
-    })).join('\n');
+  const snippets = RANGES.map(([path, first, last, digest]) => {
+    const part = readFileSync(join(sourceDir, path), 'utf8').split('\n').slice(first - 1, last).join('\n');
+    assert(createHash('sha256').update(part).digest('hex').startsWith(digest), path + ':' + first + '-' + last);
+    return part;
   });
+  // The two host facts (platform, web client) are stubs of this judge.
   const ts = [
-    snippets[0],
-    'type BrowserKeyAction = keyof typeof PREVIEW_BROWSER_KEYS;',
+    'type BrowserKeyAction = string;',
     'let MAC_KEYS = false;',
-    'export function setMac(value: boolean) { MAC_KEYS = value; }',
-    snippets[1], snippets[2],
+    'let WEB = false;',
+    'const isWebClient = () => WEB;',
+    'export function setHost(mac: boolean, web: boolean) { MAC_KEYS = mac; WEB = web; }',
+    ...snippets,
     'export { acceleratorOf, KEY_BY_CODE };',
   ].join('\n');
   const js = stripTypeScriptTypes(ts, { mode: 'strip' });
@@ -166,7 +69,8 @@ function kd1(table) {
 
 function* cases(table, codes, proto, seed, randomCount) {
   const rows = Object.values(table).flat();
-  assert.equal(rows.length, 19);
+  assert.equal(rows.length, 37);
+  assert.equal(table['select-tab'].length, 18);
   for (const row of rows) {
     for (let flags = 0; flags < 128; flags++) {
       const [mac, metaKey, ctrlKey, altKey, shiftKey, typing, isComposing] = bits(flags, 7);
@@ -208,19 +112,69 @@ function* cases(table, codes, proto, seed, randomCount) {
   const pick = array => array[(next() >>> 8) % array.length];
   const keys = [...rows.map(r => r.key), ...modifiers, '', 'é', 'K', 'İ', '😀', 'unknown'];
   for (let i = 0; i < randomCount; i++) {
-    const [mac, metaKey, ctrlKey, altKey, shiftKey, isComposing, typing] = bits(next() >>> 16, 7);
+    const [mac, metaKey, ctrlKey, altKey, shiftKey, isComposing, typing, altGraph, web] = bits(next() >>> 16, 9);
     const key = pick(keys), code = pick(captureCodes);
-    const event = {key, code, metaKey, ctrlKey, altKey, shiftKey, isComposing, keyCode: pick([0, 228, 229, 230, -1])};
+    const event = {key, code, metaKey, ctrlKey, altKey, shiftKey, isComposing, keyCode: pick([0, 228, 229, 230, -1]), altGraph, web};
     yield ['B', mac, event, typing];
     yield ['A', mac, event];
   }
 }
 
+// Tab-number keys: every modifier set that matters, on both platforms.
+function* tabCases(table) {
+  const sets = [
+    {ctrlKey: true}, {ctrlKey: true, altKey: true}, {ctrlKey: true, altKey: true, altGraph: true},
+    {ctrlKey: true, metaKey: true}, {ctrlKey: true, shiftKey: true}, {altKey: true},
+  ];
+  const base = {metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, keyCode: 0, altGraph: false};
+  const inputs = [
+    ...table['select-tab'].flatMap(row => [[row.key, row.code], ['!', row.code], ['Tab', row.code]]),
+    ...['Digit0', 'Numpad1', 'digit1', 'Digit10', 'Digit', 'Digit1 ', 'xDigit1', 'DIGIT9'].map(code => ['1', code]),
+  ];
+  for (const [key, code] of inputs) {
+    for (const set of sets) {
+      for (let flags = 0; flags < 16; flags++) {
+        const [mac, web, typing, isComposing] = bits(flags, 4);
+        yield ['B', mac, {...base, ...set, key, code, isComposing, web}, typing];
+      }
+    }
+  }
+  // An event without getModifierState counts as not AltGraph.
+  for (const row of table['select-tab']) {
+    for (const set of sets) {
+      for (const mac of [false, true]) {
+        yield ['B', mac, {...base, ...set, key: row.key, code: row.code, isComposing: false, web: false, noState: true}, false];
+      }
+    }
+  }
+}
+
+// Fixed cases: odd characters around the key and the code of hit rows, and empty texts.
+function* fixedCases() {
+  const odd = [...Array.from({length: 32}, (_, i) => String.fromCharCode(i)), '"', '\\', '\u2028', '\u2029', '\ufeff'];
+  const base = {metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, keyCode: 0, altGraph: false, web: false};
+  const hits = [
+    ['5', 'Digit5', true, {ctrlKey: true}],
+    ['i', 'KeyI', true, {metaKey: true, altKey: true}],
+    [']', 'BracketRight', true, {metaKey: true, shiftKey: true}],
+    ['F5', 'F5', false, {}],
+  ];
+  for (const [key, code, mac, set] of hits) {
+    const texts = [[key, code], ['', code], [key, ''], ['', '']];
+    for (const c of odd) texts.push([key + c, code], [c + key, code], [key, code + c], [key, c + code]);
+    for (const [k, physical] of texts) {
+      const event = {...base, ...set, key: k, code: physical};
+      yield ['B', mac, event, false];
+      yield ['A', mac, event];
+    }
+  }
+}
+
 function normalize(result) {
-  if (result === null) return 'E0';
+  if (result === null) return 'null';
   if ('error' in result) {
     assert(['invalid', 'needModifier'].includes(result.error));
-    return result.error === 'invalid' ? 'E1' : 'E2';
+    return result.error;
   }
   return 'O' + hex(result.accelerator);
 }
@@ -228,12 +182,12 @@ function normalize(result) {
 function kd2(event, oracleAnswer) {
   // Modifier-only keys win before lookup, including inherited names.
   if (modifiers.includes(event.key)) {
-    assert.equal(oracleAnswer, 'E0');
-    return 'E0';
+    assert.equal(oracleAnswer, 'null');
+    return 'null';
   }
   const modified = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
-  assert(modified ? oracleAnswer.startsWith('O') : oracleAnswer === 'E2');
-  return 'E1';
+  assert(modified ? oracleAnswer.startsWith('O') : oracleAnswer === 'needModifier');
+  return 'invalid';
 }
 
 if (step === 'prepare') {
@@ -244,20 +198,31 @@ if (step === 'prepare') {
     name => !Object.hasOwn(ts.KEY_BY_CODE, name) && ts.KEY_BY_CODE[name]);
   kd1(table);
   const actionOrder = ['reload', 'reload-hard', 'address', 'back', 'forward',
-    'new-tab', 'close-tab', 'next-tab', 'previous-tab', 'devtools'];
+    'new-tab', 'close-tab', 'next-tab', 'previous-tab', 'select-tab', 'devtools'];
   assert.deepEqual(Object.keys(table), actionOrder);
   const inputs = [], expected = [];
-  let known = 0, browser = 0, capture = 0;
-  for (const [kind, mac, event, typing] of cases(table, codes, proto, Number(answers), Number(lane))) {
-    const {key, code, metaKey, ctrlKey, altKey, shiftKey, isComposing, keyCode} = event;
-    const flags = [mac, metaKey, ctrlKey, altKey, shiftKey, isComposing, typing]
+  const results = new Set(['null', ...actionOrder.filter(a => a !== 'select-tab'),
+    ...['1', '2', '3', '4', '5', '6', '7', '8', 'last'].map(tab => 'select-tab:' + tab)]);
+  const seen = new Set();
+  let known = 0, browser = 0, capture = 0, tabs = 0, fixed = 0;
+  function* all() {
+    yield* cases(table, codes, proto, Number(answers), Number(lane));
+    for (const c of tabCases(table)) { tabs++; yield c; }
+    for (const c of fixedCases()) { fixed++; yield c; }
+  }
+  for (const [kind, mac, event, typing] of all()) {
+    const {key, code, metaKey, ctrlKey, altKey, shiftKey, isComposing, keyCode, altGraph, web, noState} = event;
+    // Without getModifierState the host reports alt_graph false.
+    const flags = [mac, metaKey, ctrlKey, altKey, shiftKey, isComposing, typing, altGraph && !noState, web, noState]
       .reduce((mask, enabled, bit) => mask | (Number(Boolean(enabled)) << bit), 0);
     inputs.push([kind, hex(key), hex(code), flags, keyCode ?? 0].join(' '));
-    ts.setMac(mac);
+    ts.setHost(mac, Boolean(web));
+    const state = noState ? {} : {getModifierState: name => name === 'AltGraph' && Boolean(altGraph)};
     if (kind === 'B') {
-      const action = ts.browserKeyAction(event, typing);
-      assert(action === null || actionOrder.includes(action));
-      expected.push(String(actionOrder.indexOf(action) + 1));
+      const action = String(ts.browserKeyAction({...event, ...state}, typing));
+      assert(results.has(action), action);
+      seen.add(action);
+      expected.push(action);
       browser++;
     } else {
       const raw = normalize(ts.acceleratorOf(event, mac));
@@ -267,9 +232,10 @@ if (step === 'prepare') {
       capture++;
     }
   }
+  assert.equal(seen.size, results.size, 'every result occurs');
   writeFileSync(join(work, 'cases.txt'), inputs.join('\n') + '\n');
   writeFileSync(join(work, 'expected.txt'), expected.join('\n') + '\n');
-  console.log(browser + ' browser + ' + capture + ' accelerator cases, ' + known + ' KD-2 differences');
+  console.log(browser + ' browser + ' + capture + ' accelerator cases (' + tabs + ' tab-key, ' + fixed + ' fixed), ' + known + ' KD-2 differences');
 } else if (step === 'check') {
   const readLines = path => readFileSync(path, 'utf8').trimEnd().split('\n');
   const expected = readLines(join(work, 'expected.txt'));

@@ -1,7 +1,17 @@
-fn is_composing(composing: bool, key_code: i64) -> bool
-    ensures result == (composing || key_code == 229)
+pub enum Platform { Mac, Other }
+
+pub enum Tab { First, Second, Third, Fourth, Fifth, Sixth, Seventh, Eighth, Last }
+
+pub enum Action { Reload, ReloadHard, Address, Back, Forward, NewTab, CloseTab, NextTab, PreviousTab, SelectTab(tab: Tab), Devtools }
+
+pub struct KeyEvent { key: String, code: String, meta: bool, ctrl: bool, alt: bool, shift: bool, alt_graph: bool, composing: bool, key_code: i64 }
+
+pub enum CaptureError { ModifierOnly, Invalid, NeedModifier }
+
+fn is_composing(event: ref KeyEvent) -> bool
+    ensures result == (event.composing || event.key_code == 229)
 {
-    return composing || key_code == 229;
+    return event.composing || event.key_code == 229;
 }
 
 fn fold_eq(key: str, literal: str) -> bool
@@ -24,41 +34,68 @@ fn fold_eq(key: str, literal: str) -> bool
     return true;
 }
 
-pub fn browser_key_action(
-    key: str, code: str, mac: bool, meta: bool, ctrl: bool, alt: bool,
-    shift: bool, composing: bool, key_code: i64, typing: bool
-) -> i64
-    ensures 0 <= result && result <= 10
-    ensures (composing || key_code == 229) ==> result == 0
-    ensures !composing && key_code != 229 && !meta && !ctrl && !alt && !shift && len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 ==> result == 1
+fn digit_tab(code: str) -> Option<Tab>
+    ensures string_eq(code, "Digit9") ==> is_some(result) && some_val(result) == Tab::Last
 {
-    if is_composing(composing, key_code) { return 0; }
+    if string_eq(code, "Digit1") { return Some(Tab::First); }
+    if string_eq(code, "Digit2") { return Some(Tab::Second); }
+    if string_eq(code, "Digit3") { return Some(Tab::Third); }
+    if string_eq(code, "Digit4") { return Some(Tab::Fourth); }
+    if string_eq(code, "Digit5") { return Some(Tab::Fifth); }
+    if string_eq(code, "Digit6") { return Some(Tab::Sixth); }
+    if string_eq(code, "Digit7") { return Some(Tab::Seventh); }
+    if string_eq(code, "Digit8") { return Some(Tab::Eighth); }
+    if string_eq(code, "Digit9") { return Some(Tab::Last); }
+    return None;
+}
+
+pub fn browser_key_action(event: ref KeyEvent, platform: Platform, typing: bool, web: bool) -> Option<Action>
+    ensures (event.composing || event.key_code == 229) ==> !is_some(result)
+    ensures !event.composing && event.key_code != 229 && !event.meta && !event.ctrl && !event.alt && !event.shift && len(event.key) == 2 && (event.key[0] == 70 || event.key[0] == 102) && event.key[1] == 53 ==> is_some(result) && some_val(result) == Action::Reload
+    ensures web && is_some(result) ==> (some_val(result) != Action::SelectTab(Tab::First) && some_val(result) != Action::SelectTab(Tab::Second) && some_val(result) != Action::SelectTab(Tab::Third) && some_val(result) != Action::SelectTab(Tab::Fourth) && some_val(result) != Action::SelectTab(Tab::Fifth) && some_val(result) != Action::SelectTab(Tab::Sixth) && some_val(result) != Action::SelectTab(Tab::Seventh) && some_val(result) != Action::SelectTab(Tab::Eighth) && some_val(result) != Action::SelectTab(Tab::Last))
+    ensures platform == Platform::Other && event.alt_graph && is_some(result) ==> (some_val(result) != Action::SelectTab(Tab::First) && some_val(result) != Action::SelectTab(Tab::Second) && some_val(result) != Action::SelectTab(Tab::Third) && some_val(result) != Action::SelectTab(Tab::Fourth) && some_val(result) != Action::SelectTab(Tab::Fifth) && some_val(result) != Action::SelectTab(Tab::Sixth) && some_val(result) != Action::SelectTab(Tab::Seventh) && some_val(result) != Action::SelectTab(Tab::Eighth) && some_val(result) != Action::SelectTab(Tab::Last))
+    ensures !web && platform == Platform::Mac && event.ctrl && !event.meta && !event.alt && !event.shift && !event.composing && event.key_code != 229 && len(event.key) == 1 && string_eq(event.code, "Digit9") ==> is_some(result) && some_val(result) == Action::SelectTab(Tab::Last)
+{
+    if is_composing(event) { return None; }
+    let key: ref str = event.key;
+    let mac: bool = match platform { Platform::Mac => true, Platform::Other => false };
+    let meta: bool = event.meta;
+    let ctrl: bool = event.ctrl;
+    let alt: bool = event.alt;
+    let shift: bool = event.shift;
     let command: bool = (mac && meta && !ctrl) || (!mac && ctrl && !meta);
     let primary: bool = command && !alt;
     let primary_alt: bool = command && alt;
     let control: bool = ctrl && !meta && !alt;
+    let ctrl_alt: bool = ctrl && alt && !meta && !event.alt_graph;
     let none: bool = !ctrl && !meta && !alt;
     let alt_only: bool = alt && !ctrl && !meta && !typing;
-    if primary && !shift && fold_eq(key, "r") { return 1; }
-    if none && !shift && fold_eq(key, "f5") { return 1; }
-    if primary && shift && fold_eq(key, "r") { return 2; }
-    if none && shift && fold_eq(key, "f5") { return 2; }
-    if !mac && primary && !shift && fold_eq(key, "f5") { return 2; }
-    if primary && !shift && fold_eq(key, "l") { return 3; }
-    if mac && primary && !shift && fold_eq(key, "[") { return 4; }
-    if !mac && alt_only && !shift && fold_eq(key, "arrowleft") { return 4; }
-    if mac && primary && !shift && fold_eq(key, "]") { return 5; }
-    if !mac && alt_only && !shift && fold_eq(key, "arrowright") { return 5; }
-    if primary && !shift && fold_eq(key, "t") { return 6; }
-    if primary && !shift && fold_eq(key, "w") { return 7; }
-    if control && !shift && fold_eq(key, "tab") { return 8; }
-    if primary && shift && string_eq(code, "BracketRight") { return 8; }
-    if control && shift && fold_eq(key, "tab") { return 9; }
-    if primary && shift && string_eq(code, "BracketLeft") { return 9; }
-    if mac && primary_alt && !shift && string_eq(code, "KeyI") { return 10; }
-    if !mac && primary && shift && fold_eq(key, "i") { return 10; }
-    if none && !shift && fold_eq(key, "f12") { return 10; }
-    return 0;
+    if primary && !shift && fold_eq(key, "r") { return Some(Action::Reload); }
+    if none && !shift && fold_eq(key, "f5") { return Some(Action::Reload); }
+    if primary && shift && fold_eq(key, "r") { return Some(Action::ReloadHard); }
+    if none && shift && fold_eq(key, "f5") { return Some(Action::ReloadHard); }
+    if !mac && primary && !shift && fold_eq(key, "f5") { return Some(Action::ReloadHard); }
+    if primary && !shift && fold_eq(key, "l") { return Some(Action::Address); }
+    if mac && primary && !shift && fold_eq(key, "[") { return Some(Action::Back); }
+    if !mac && alt_only && !shift && fold_eq(key, "arrowleft") { return Some(Action::Back); }
+    if mac && primary && !shift && fold_eq(key, "]") { return Some(Action::Forward); }
+    if !mac && alt_only && !shift && fold_eq(key, "arrowright") { return Some(Action::Forward); }
+    if primary && !shift && fold_eq(key, "t") { return Some(Action::NewTab); }
+    if primary && !shift && fold_eq(key, "w") { return Some(Action::CloseTab); }
+    if control && !shift && fold_eq(key, "tab") { return Some(Action::NextTab); }
+    if primary && shift && string_eq(event.code, "BracketRight") { return Some(Action::NextTab); }
+    if control && shift && fold_eq(key, "tab") { return Some(Action::PreviousTab); }
+    if primary && shift && string_eq(event.code, "BracketLeft") { return Some(Action::PreviousTab); }
+    if !web && !shift && ((mac && control) || (!mac && ctrl_alt)) {
+        match digit_tab(event.code) {
+            Some(tab) => { return Some(Action::SelectTab(tab)); }
+            None => {}
+        }
+    }
+    if mac && primary_alt && !shift && string_eq(event.code, "KeyI") { return Some(Action::Devtools); }
+    if !mac && primary && shift && fold_eq(key, "i") { return Some(Action::Devtools); }
+    if none && !shift && fold_eq(key, "f12") { return Some(Action::Devtools); }
+    return None;
 }
 
 fn modifier_only(key: str) -> bool
@@ -124,24 +161,27 @@ fn key_name(code: str) -> ref str from(code)
     return "";
 }
 
-pub fn accelerator_of(
-    code: str, key: str, mac: bool, meta: bool, ctrl: bool, alt: bool, shift: bool
-) -> Result<String, i64> ! alloc
-    ensures (string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) == (!is_ok(result) && err_val(result) == 0)
-    ensures !(string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) && len(code) == 0 ==> !is_ok(result) && err_val(result) == 1
-    ensures !(string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) && string_eq(code, "Space") && !meta && !ctrl && !alt && !shift ==> !is_ok(result) && err_val(result) == 2
-    ensures !(string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) && string_eq(code, "Space") && (meta || ctrl || alt || shift) ==> is_ok(result)
-    ensures !is_ok(result) ==> 0 <= err_val(result) && err_val(result) <= 2
-    ensures !meta && !ctrl && !alt && !shift ==> !is_ok(result)
+pub fn accelerator_of(event: ref KeyEvent, platform: Platform) -> Result<String, CaptureError> ! alloc
+    ensures (string_eq(event.key, "Control") || string_eq(event.key, "Shift") || string_eq(event.key, "Alt") || string_eq(event.key, "Meta") || string_eq(event.key, "AltGraph") || string_eq(event.key, "OS")) == (!is_ok(result) && err_val(result) == CaptureError::ModifierOnly)
+    ensures !(string_eq(event.key, "Control") || string_eq(event.key, "Shift") || string_eq(event.key, "Alt") || string_eq(event.key, "Meta") || string_eq(event.key, "AltGraph") || string_eq(event.key, "OS")) && len(event.code) == 0 ==> !is_ok(result) && err_val(result) == CaptureError::Invalid
+    ensures !(string_eq(event.key, "Control") || string_eq(event.key, "Shift") || string_eq(event.key, "Alt") || string_eq(event.key, "Meta") || string_eq(event.key, "AltGraph") || string_eq(event.key, "OS")) && string_eq(event.code, "Space") && !event.meta && !event.ctrl && !event.alt && !event.shift ==> !is_ok(result) && err_val(result) == CaptureError::NeedModifier
+    ensures !(string_eq(event.key, "Control") || string_eq(event.key, "Shift") || string_eq(event.key, "Alt") || string_eq(event.key, "Meta") || string_eq(event.key, "AltGraph") || string_eq(event.key, "OS")) && string_eq(event.code, "Space") && (event.meta || event.ctrl || event.alt || event.shift) ==> is_ok(result)
+    ensures !event.meta && !event.ctrl && !event.alt && !event.shift ==> !is_ok(result)
     ensures is_ok(result) ==> 5 <= len(ok_val(result)) && len(ok_val(result)) <= 36
-    ensures string_eq(code, "Space") && !meta && ctrl && !alt && !shift && is_ok(result) ==> string_eq(ok_val(result), "Control+Space")
+    ensures string_eq(event.code, "Space") && !event.meta && event.ctrl && !event.alt && !event.shift && is_ok(result) ==> string_eq(ok_val(result), "Control+Space")
 {
-    if modifier_only(key) { return Err(0); }
+    if modifier_only(event.key) { return Err(CaptureError::ModifierOnly); }
+    let code: ref str = event.code;
     let name: ref str = key_name(code);
-    if len(name) == 0 { return Err(1); }
-    if !meta && !ctrl && !alt && !shift { return Err(2); }
+    if len(name) == 0 { return Err(CaptureError::Invalid); }
+    let meta: bool = event.meta;
+    let ctrl: bool = event.ctrl;
+    let alt: bool = event.alt;
+    let shift: bool = event.shift;
+    if !meta && !ctrl && !alt && !shift { return Err(CaptureError::NeedModifier); }
 
     let mut out: String = string_with_capacity(37);
+    let mac: bool = match platform { Platform::Mac => true, Platform::Other => false };
     if mac {
         if meta { out = string_push_str(move out, "Command+"); }
         if ctrl { out = string_push_str(move out, "Control+"); }

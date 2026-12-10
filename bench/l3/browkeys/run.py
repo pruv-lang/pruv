@@ -17,14 +17,26 @@ ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/browkeys.rs"
 MANIFEST = HERE / "pruv.json"
 LAIR = Path("/Users/spica4345/Projects/lair")
-PIN = "8bd72631"
+PIN = "dc75b4738"
 FILES = ("src/renderer/browser-shortcuts.ts", "src/shared/preview-tab.ts",
          "src/renderer/capture-shortcut.ts")
+SELECT_ROWS = """    if !web && !shift && ((mac && control) || (!mac && ctrl_alt)) {
+        match digit_tab(event.code) {
+            Some(tab) => { return Some(Action::SelectTab(tab)); }
+            None => {}
+        }
+    }
+"""
+TAB_ROWS = """    if control && !shift && fold_eq(key, "tab") { return Some(Action::NextTab); }
+    if primary && shift && string_eq(event.code, "BracketRight") { return Some(Action::NextTab); }
+    if control && shift && fold_eq(key, "tab") { return Some(Action::PreviousTab); }
+    if primary && shift && string_eq(event.code, "BracketLeft") { return Some(Action::PreviousTab); }
+"""
 MUTANTS = {
-    "ime-key-code": ("key_code == 229;\n", "key_code == 230;\n"),
+    "ime-key-code": ("event.key_code == 229;\n", "event.key_code == 230;\n"),
     "no-ascii-fold": ("byte = byte + 32;", "byte = byte + 31;"),
     "ignore-typing": ("&& !meta && !typing;", "&& !meta;"),
-    "tab-key-instead-of-code": ('primary && shift && string_eq(code, "BracketRight")',
+    "tab-key-instead-of-code": ('primary && shift && string_eq(event.code, "BracketRight")',
                                 'primary && shift && fold_eq(key, "]")'),
     "f5-platform": ('!mac && primary && !shift && fold_eq(key, "f5")',
                     'mac && primary && !shift && fold_eq(key, "f5")'),
@@ -35,6 +47,13 @@ MUTANTS = {
         'if meta { out = string_push_str(move out, "Super+"); }',
         'if meta { out = string_push_str(move out, "Super+"); }\n        '
         'if ctrl { out = string_push_str(move out, "Control+"); }'),
+    "digit9-eighth": ('"Digit9") { return Some(Tab::Last); }', '"Digit9") { return Some(Tab::Eighth); }'),
+    "ignore-alt-graph": ("&& !meta && !event.alt_graph;", "&& !meta;"),
+    "ignore-web": ("if !web && !shift && ", "if !shift && "),
+    "mac-accepts-ctrl-alt": ("(mac && control)", "(mac && (control || ctrl_alt))"),
+    # Moving the number rows behind the devtools rows changes no result (the two sets are
+    # disjoint), so the order mutant moves them in front of the Tab rows instead.
+    "select-before-tab-rows": (TAB_ROWS + SELECT_ROWS, SELECT_ROWS + TAB_ROWS),
 }
 
 
@@ -63,7 +82,7 @@ def prepare(args, work):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(command(["git", "-C", LAIR, "show", f"{PIN}:{file}"]).stdout)
     result = command(["node", HERE / "judge.mjs", src, work, "prepare", args.seed, args.random])
-    print(f"Lair excerpts match {PIN}\n{result.stdout.strip()}", flush=True)
+    print(f"Lair ranges match {PIN}\n{result.stdout.strip()}", flush=True)
     return (work / "cases.txt").read_text()
 
 
@@ -124,6 +143,19 @@ def compare(exe, work, data, lanes, *, mutant=False):
     return ok
 
 
+def max_rss(exe, side, name, size, calls, rounds=5):
+    peaks = []
+    for _ in range(rounds):
+        child = subprocess.Popen([str(exe), "rss", side, name, size, str(calls)])
+        _, status, usage = os.wait4(child.pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
+        if child.returncode:
+            raise RuntimeError(f"rss {side} {name} {size} exited {child.returncode}")
+        # ru_maxrss is bytes on macOS and KiB on Linux.
+        peaks.append(usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1))
+    return sorted(peaks)[rounds // 2]
+
+
 def mutants(g2, backend, work, data):
     source = ROOT.read_text()
     killed = 0
@@ -174,7 +206,11 @@ def run(args, work):
                 if matched and args.only in (None, "mutants"):
                     ok &= mutants(g2, backend, work, data)
             if args.only in (None, "perf"):
-                print(command([exe, "perf", args.rounds, args.calls]).stdout.strip(), flush=True)
+                print(command([exe, "perf", args.rounds, args.calls], timeout=600).stdout.strip(), flush=True)
+                for size in ("M", "L"):
+                    for name in ("browser_key_action", "accelerator_of"):
+                        h, p = (max_rss(exe, side, name, size, args.calls) for side in ("hand", "pruv"))
+                        print(f"{name} {size}: max RSS hand {h} KiB, Pruv {p} KiB, ratio {p / h:.2f}x", flush=True)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             print(f"rs/{backend}: {exc}", file=sys.stderr)
             ok = False
