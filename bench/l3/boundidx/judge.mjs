@@ -1,9 +1,9 @@
 // LMAP-DJ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
 // run.py's lair copy holds bound.ts: sessionThreads, excludedFromBound, boundSessionIndex and boundThreadIndex of Lair
-// 125f84be src/backend/engine-import/bound.ts, the exact source lines asserted line by line (the type-only import is not
-// copied). Node strips the types and runs the lines as written. spec_bound.ts is the same text with the two known
-// differences edited in (README.md "Intent / bug / accident"): KD-1 `if (origin && origin.engine)`, KD-2
-// `session.engine || 'codex'`.
+// dc75b4738 src/backend/engine-import/bound.ts, asserted by line number and sha256 (the type-only import is not
+// copied). Node strips the types and runs the lines as written. The spec column runs the same functions on sessions
+// rewritten for the two known differences (README.md "Intent / bug / accident"): KD-1 an externalThread with an empty
+// engine is dropped, KD-2 an empty session engine is dropped.
 //
 // A B case prints `<keys>|<at>`: keys = boundThreadIndex in insertion order, each `x` + UTF-8 hex, comma-joined; at = for
 // each of those keys the index of the session boundSessionIndex maps it to. The Map's key order must equal the Set's
@@ -13,9 +13,15 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
 const [lair, casesPath] = process.argv.slice(2);
-const load = f => import(pathToFileURL(join(lair, f)).href);
-const ts = await load('bound.ts');
-const spec = await load('spec_bound.ts');
+const ts = await import(pathToFileURL(join(lair, 'bound.ts')).href);
+
+function known(session) {
+  const s = { ...session };
+  if (s.externalThread && s.externalThread.engine === '') delete s.externalThread;
+  if (s.engine === '') delete s.engine;
+  return s;
+}
+const spec = c => c.p === 'E' ? c : { ...c, sessions: c.sessions.map(known) };
 
 const hx = s => 'x' + Buffer.from(s, 'utf8').toString('hex');
 
@@ -34,4 +40,4 @@ function run(m, c) {
 }
 
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
-process.stdout.write(cases.map(c => `${run(ts, c)}\t${run(spec, c)}`).join('\n') + '\n');
+process.stdout.write(cases.map(c => `${run(ts, c)}\t${run(ts, spec(c))}`).join('\n') + '\n');

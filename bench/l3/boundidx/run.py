@@ -1,20 +1,21 @@
-"""LMAP-DJ runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 125f84be, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a smoke perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+"""LMAP-DJ / LMAP-ACF runner for Lair dc75b4738, src/backend/engine-import/bound.ts: `BoundThread`, `sessionThreads`,
+`excludedFromBound`, `boundSessionIndex` and `boundThreadIndex`. Generated cases (fixed + random) judged by Node, hand
+Rust and Pruv compared on rs/rust and rs/llvm; the structure against hand; mutants of root.pruv; a smoke perf cell (M/L).
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '125f84be'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 BOUND = 'src/backend/engine-import/bound.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -24,57 +25,20 @@ args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
+ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/boundidx.rs'
 
-# The exact source lines judged (asserted once each), in order: sessionThreads bound.ts:15, excludedFromBound 30,
-# boundSessionIndex 35, boundThreadIndex 48.
-LINES = [
-    'export function* sessionThreads(session: Session): Generator<BoundThread> {\n'
-    '  const origin = session.externalThread;\n'
-    '  if (origin) {\n'
-    '    yield { engine: origin.engine, thread: origin.thread };\n'
-    '    for (const fork of origin.forks ?? []) yield { engine: origin.engine, thread: fork };\n'
-    '  }\n'
-    '  // 엔진 터미널 대화(Lair 안 터미널)도 같은 번호를 쓴다. Claude·Grok 은 앱이 정한 번호, Codex 는 훅이 알린 번호가 cliSession 에 있다.\n'
-    '  const cli = session.terminal?.cliSession;\n'
-    "  if (cli) yield { engine: session.engine ?? 'codex', thread: cli };\n"
-    '  for (const [slot, bound] of Object.entries(session.engineThreads ?? {})) {\n'
-    "    if (bound?.threadId) yield { engine: slot.split(':', 1)[0], thread: bound.threadId };\n"
-    '  }\n'
-    '}',
-    'export function excludedFromBound(session: Session, isTemporary: (id: string) => boolean): boolean {\n'
-    '  return session.temporary === true || isTemporary(session.id);\n'
-    '}',
-    'export function boundSessionIndex(sessions: Iterable<Session>, isTemporary: (id: string) => boolean): Map<string, string> {\n'
-    '  const out = new Map<string, string>();\n'
-    '  for (const session of sessions) {\n'
-    '    if (excludedFromBound(session, isTemporary)) continue;\n'
-    '    for (const bound of sessionThreads(session)) {\n'
-    '      const key = `${bound.engine}:${bound.thread}`;\n'
-    '      if (!out.has(key)) out.set(key, session.id);\n'
-    '    }\n'
-    '  }\n'
-    '  return out;\n'
-    '}',
-    'export function boundThreadIndex(sessions: Iterable<Session>, isTemporary: (id: string) => boolean): Set<string> {\n'
-    '  const index = new Set<string>();\n'
-    '  for (const session of sessions) {\n'
-    '    if (excludedFromBound(session, isTemporary)) continue;\n'
-    '    for (const { engine, thread } of sessionThreads(session)) index.add(`${engine}:${thread}`);\n'
-    '  }\n'
-    '  return index;\n'
-    '}',
-]
-# KD edits for spec_bound.ts (README.md "Intent / bug / accident")
-SPEC_EDITS = [
-    ('  if (origin) {\n', '  if (origin && origin.engine) {\n'),                                        # KD-1
-    ("engine: session.engine ?? 'codex'", "engine: session.engine || 'codex'"),                           # KD-2
+# The judged lines of BOUND at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n').
+RANGES = [
+    (15, 27, '48b4e0195ba26fa0608bd39f48b2b0cf289a44b6e288e7f021ce640dfab60008'),  # sessionThreads
+    (30, 32, '2da8d9c76a7ab731ec90a7f6094cc2e1155d67c94e8ac61caaef67b37c8986ae'),  # excludedFromBound
+    (35, 45, 'e0eaa1d28d2d20eb15ddea66960e4ae794baf5651fdb1a91c9745b1df67dd114'),  # boundSessionIndex
+    (48, 55, '4b0a98aad582719f1c975c6545965c94bce21eeb1012852fbf1513c6ca88aa7a'),  # boundThreadIndex
 ]
 
 
 # ---------------------------------------------------------------- lair copy
 def lair_copy():
-    """bound.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy); spec_bound.ts: the same with SPEC_EDITS."""
+    """work/lair/bound.ts: the judged ranges as of LAIR_COMMIT (git show, or --lair-copy)."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
@@ -85,16 +49,14 @@ def lair_copy():
         text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{BOUND}'], capture_output=True, text=True,
                               check=True).stdout
     lines = text.split('\n')
-    for w in LINES:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (w[:50], hits)
-    s = '\n'.join(LINES) + '\n'
-    (dst / 'bound.ts').write_text(s)
-    for old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
-    (dst / 'spec_bound.ts').write_text(s)
+    parts = []
+    for a, b, digest in RANGES:
+        block = '\n'.join(lines[a - 1:b])
+        assert hashlib.sha256(block.encode()).hexdigest() == digest, (BOUND, a, b)
+        parts.append(block)
+    print(f'source: {sum(b - a + 1 for a, b, _ in RANGES)} lines in {len(RANGES)} ranges of {BOUND} match '
+          f'{LAIR_COMMIT} (number, sha256)')
+    (dst / 'bound.ts').write_text('\n'.join(parts) + '\n')
     return dst
 
 
@@ -147,10 +109,39 @@ def gen_session(r, i):
     return s
 
 
+def fixed_cases():
+    """boundaries the random generator rarely makes (LMAPWXWY-T1)."""
+    full = {'externalThread': {'engine': 'codex', 'thread': 't1', 'forks': ['t2']}, 'terminal': {'cliSession': 't3'},
+            'engineThreads': {'grok': {'threadId': 't4'}}}
+    def one(session, host=False):
+        return {'p': 'B', 'sessions': [{'id': 's0', **session}], 'host': [host]}
+    yield {'p': 'B', 'sessions': [], 'host': []}
+    yield one({})
+    # all sessions excluded, each flag alone
+    yield {'p': 'B', 'sessions': [{'id': 's0', 'temporary': True, **full}, {'id': 's1', 'temporary': True, **full}],
+           'host': [False, False]}
+    yield {'p': 'B', 'sessions': [{'id': 's0', **full}, {'id': 's1', **full}], 'host': [True, True]}
+    yield one({'externalThread': {'engine': '', 'thread': 't1', 'forks': ['t2', 't3']}})   # KD-1
+    yield one({'engine': '', 'terminal': {'cliSession': 't1'}})                            # KD-2
+    yield one({'externalThread': {'engine': 'codex', 'thread': 't1', 'forks': []}})
+    for slot in ('', ':lead', 'a:b:c', '012', '7', ':'):
+        yield one({'engineThreads': {slot: {'threadId': 't1'}}})
+    yield one({'engineThreads': {'012': {'threadId': 'a'}, 'z': {'threadId': 'b'}, '7': {'threadId': 'c'}}})
+    yield one({'engineThreads': {'codex': {'threadId': ''}}})
+    # the same key from two sessions (first wins) and from two paths of one session
+    yield {'p': 'B', 'sessions': [{'id': 's0', **full}, {'id': 's1', **full}], 'host': [False, False]}
+    yield one({'terminal': {'cliSession': 't1'}, 'engineThreads': {'codex': {'threadId': 't1'}}})
+    for ch in [chr(k) for k in range(32)] + [':']:
+        t = f'{ch}x{ch}'
+        yield one({'engine': ch, 'externalThread': {'engine': t, 'thread': ch, 'forks': [t, ch]},
+                   'terminal': {'cliSession': t}, 'engineThreads': {t: {'threadId': ch}, ch: {'threadId': t}}})
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = [{'p': 'E', 'session': {'id': 's0', **({} if t is None else {'temporary': t})}, 'host': h}
              for t in (None, True, False) for h in (False, True)]
+    cases += fixed_cases()
     edge = [
         [],
         [{'id': 's0'}],
@@ -234,7 +225,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/boundidx.rs')))
+                       .replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -260,7 +251,7 @@ def judged_cases():
         if cs['p'] == 'B':
             k = e.split('\t')[1].split('|')[0]
             nkeys += len(k.split(',')) if k else 0
-    print(f'judged: {len(cases)} cases {kinds}; {nkeys} keys in total')
+    print(f'judged: {len(cases)} cases {kinds} ({len(list(fixed_cases()))} new fixed); {nkeys} keys in total')
     return cases, expect
 
 
@@ -321,12 +312,14 @@ MUTANTS = [
     ('origin_no_seen', 'if !set_contains::<String>(seen, ko) {', 'if true {'),
     ('fork_skip', '        let mut j: i64 = f0;', '        let mut j: i64 = fp;'),
     ('codex_default', 'return key("codex", cli);', 'return key("claude", cli);'),
-    ('cli_empty', 'if !is_empty(vec_get::<String>(cli, i)) {', 'if true {'),
-    ('slot_thread_empty', 'if !is_empty(vec_get::<String>(slot_thread, j)) {', 'if true {'),
-    ('slot_whole', 'key(subview(slot, 0, c), thread)', 'key(subview(slot, 0, len(slot)), thread)'),
+    ('cli_empty', 'if len(vec_get::<String>(cli, i)) != 0 {', 'if true {'),
+    ('slot_thread_empty', 'if len(vec_get::<String>(slot_thread, j)) != 0 {', 'if true {'),
+    ('slot_whole', 'key(subview(slot, 0, i64(c)), thread)', 'key(subview(slot, 0, len(slot)), thread)'),
     ('key_sep', 'string_push_char(move k, 58)', 'string_push_char(move k, 47)'),
     ('host_flag', 'host_temporary[i] == 1)', 'false)'),
-    ('origin_empty', 'if !is_empty(vec_get::<String>(origin_engine, i)) {', 'if true {'),
+    ('origin_empty', 'if len(vec_get::<String>(origin_engine, i)) != 0 {', 'if true {'),
+    ('at_shift', 'at = vec_push::<i64>(move at, i);\n        }\n        let mut j: i64 = f0;',
+     'at = vec_push::<i64>(move at, i + 1);\n        }\n        let mut j: i64 = f0;'),
 ]
 
 
@@ -353,30 +346,77 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
-def run_perf():
+# ---------------------------------------------------------------- perf (smoke)
+def run_perf(k=5):
+    """K alternating hand / Pruv processes per cell (one lane per process, so max RSS is that lane's)."""
+    failed = False
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+            print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
+        print(f'rs/{backend} perf, smoke (median of {k} processes x {args.rounds} rounds; hand/Pruv)')
         for n in args.sizes.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+            for cell in ('keys', 'at'):
+                runs = {'hand': [], 'pruv': []}
+                for _ in range(k):
+                    for lane in runs:
+                        runs[lane].append(json.loads(subprocess.check_output(
+                            [str(exe), 'perf', str(args.rounds), n, f'{cell}_{lane}'], text=True, timeout=1800)))
+                mid = lambda lane, f: sorted(row[f] for row in runs[lane])[k // 2]
+                match = runs['hand'][0]['check'] == runs['pruv'][0]['check']
+                failed |= not match
+                h, p = mid('hand', 'median_ns'), mid('pruv', 'median_ns')
+                print(f"  {cell:<4} n={n:<7} time {h}/{p} ns ratio {p / max(h, 1):.3f}, "
+                      + ', '.join(f"{f} {mid('hand', f)}/{mid('pruv', f)}" for f in ('allocs_per_round', 'peak', 'max_rss'))
+                      + ('' if match else '  CHECK MISMATCH'), flush=True)
+    return failed
 
 
-failed = False
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (with their member names) in file order, and per fn
+    the same count of loops, reservations and pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text()) + '\n'
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text()) + '\n'
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'\s+', '', re.sub(r'^pub ', '', m.strip()))
+                                          for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(q, body(hand, name))) for q in
+                  (r'\bwhile ', r'with_capacity\(', r'\.push(?:_str)?\('))
+        r = tuple(len(re.findall(q, body(root, name))) for q in
+                  (r'\bwhile ', r'with_capacity\(', r'(?:\bvec_push::<\w+>|\bstring_push_(?:str|char))\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)', flush=True)
+    return bool(diffs)
+
+
+failed = check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
@@ -384,5 +424,5 @@ if args.only in (None, 'cases', 'mutants'):
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)

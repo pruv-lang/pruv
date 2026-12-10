@@ -1,4 +1,4 @@
-// LMAP-DJ hand Rust (written first): Lair 125f84be src/backend/engine-import/bound.ts, `sessionThreads`,
+// LMAP-DJ / LMAP-ACF hand Rust (written first): Lair dc75b4738 src/backend/engine-import/bound.ts, `sessionThreads`,
 // `excludedFromBound`, `boundSessionIndex` and `boundThreadIndex`. Sessions are per-field slices (README.md "Entries");
 // forks and slots are flat lists cut by cumulative ends. The generator is one loop that builds each
 // `engine:thread` key in yield order (origin, forks, cli, slots) and keeps it when not seen yet.
