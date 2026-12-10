@@ -1,10 +1,8 @@
-// LMAP-EM output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds perm.ts: the exact source lines of Lair 590e20c4 src/desktop/browser/site-permissions.ts
-// 13-42 (WAITING_LIMIT, isKind, kindsOfRequest, kindOfCheck), 63 and 66-72 (keyOf and the load row filter, wrapped as
-// `loadRows(raw)`), 118-277 (the broker), 157 and 159-169 again (onceKey and decide, wrapped as `makeDecide(store,
-// once)`), 269-270 with line 272's test (wrapped as `onceKeyDrop`), and src/shared/preview-tab.ts:172 (the kind table),
-// each asserted once. The wrappers, a counting `randomUUID` and type aliases are run.py's EXTRA. Node strips the types
-// and runs the lines as written. spec.ts is perm.ts with KD-1 edited in (README.md "Intent / bug / accident").
+// LMAP-ACU output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
+// run.py's lair copy holds perm.ts: the source ranges of Lair dc75b4738 it asserts by line number and sha256
+// (run.py RANGES; README.md has the table) with its wrappers `loadRows(raw)`, `makeDecide(store, once)` and
+// `onceKeyDrop`, plus stand-ins for the imports (a counting `randomUUID`, the wire error). Node strips the types and
+// runs the ranges as written. spec.ts is perm.ts with KD-1 edited in (README.md "Intent / bug / accident").
 //
 //   K kindsOfRequest(permission, media | undefined) -> kind names joined by ',' or null
 //   H kindOfCheck(permission, media | undefined)    -> kind name or null
@@ -13,9 +11,9 @@
 //   D decide over a store and once marks            -> allow | block | ask:<kind names>
 //   W a broker driven by ops; the log in order:
 //     q request: Q- (kindsOfRequest null) or later R<n>:<0|1> (the callback of the n-th op)
-//     c allowed: H- (kindOfCheck null) or A<0|1>     a answer: N<0|1>     x remove: X<0|1>
+//     c allowed: H- (kindOfCheck null) or A<0|1>     a answer: N1, or N<code> when it throws     x remove: X<0|1>
 //     p prompt(): P_ or P<id>:<origin hex>:<kind names>     r reset     i invalidate
-//     changed(tab): G<tab>
+//     changed(tab): G<tab>      I invalidate with an answer made from inside the store clear
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -41,7 +39,20 @@ function fakeStore() {
 function workflow(m, ops) {
   m.resetIds();
   const log = [];
-  const broker = m.createPermissionBroker({ store: fakeStore(), changed: tab => log.push('G' + tab), log: () => undefined });
+  const store = fakeStore();
+  let during = null;
+  const clear = store.clearPartition;
+  store.clearPartition = p => { clear(p); const f = during; during = null; f?.(); };
+  const broker = m.createPermissionBroker({ store, changed: tab => log.push('G' + tab), log: () => undefined });
+  const answer = op => {
+    const id = op.cur ? (broker.prompt(op.tab)?.id ?? '') : op.id;
+    try {
+      log.push(`N${broker.answer(op.tab, id, op.answer) ? 1 : 0}`);
+    } catch (error) {
+      if (!error.code) throw error;
+      log.push(`N${error.code}`);
+    }
+  };
   ops.forEach((op, n) => {
     const request = kinds => ({ tabId: op.tab, doc: op.doc, partition: op.part, origin: op.origin, kinds });
     if (op.k === 'q') {
@@ -52,10 +63,9 @@ function workflow(m, ops) {
       const kind = m.kindOfCheck(op.perm, op.media ? op.media[0] : undefined);
       if (!kind) { log.push('H-'); return; }
       log.push(`A${broker.allowed(request([kind])) ? 1 : 0}`);
-    } else if (op.k === 'a') {
-      const id = op.cur ? (broker.prompt(op.tab)?.id ?? '') : op.id;
-      log.push(`N${broker.answer(op.tab, id, op.answer) ? 1 : 0}`);
-    } else if (op.k === 'r') broker.reset(op.tab);
+    } else if (op.k === 'a') answer(op);
+    else if (op.k === 'I') { during = () => answer(op); broker.invalidate(op.part); }
+    else if (op.k === 'r') broker.reset(op.tab);
     else if (op.k === 'i') broker.invalidate(op.part);
     else if (op.k === 'x') log.push(`X${broker.remove(op.part, op.origin, op.kind) ? 1 : 0}`);
     else if (op.k === 'p') {
