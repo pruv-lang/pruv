@@ -17,7 +17,7 @@ import llvm_lto  # noqa: E402
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/rulesargs.rs"
 MANIFEST = HERE / "pruv.json"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 COMMIT = "8bd72631"
 SOURCES = (
     "src/backend/requests/rules.ts",

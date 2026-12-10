@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SOURCE = HERE / "root.pruv"
 HAND = HERE / "hand/relaunchfd.rs"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 PIN = "330f069f:src/desktop/linux-relaunch.ts"
 Q_MUTANTS = (
     ("skip-first-close", "if stat[i - 1] == 41 { return i; }",

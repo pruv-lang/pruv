@@ -126,7 +126,7 @@ def main():
             lair = WORK / 'lair'
             dst = lair / SOURCE
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(execute(['git', '-C', '/Users/spica4345/Projects/lair', 'show', f'{COMMIT}:{SOURCE}']))
+            dst.write_text(execute(['git', '-C', os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')), 'show', f'{COMMIT}:{SOURCE}']))
         cases = WORK / 'cases.json'
         cases.write_text(json.dumps(generate(args.seed, args.random)))
 

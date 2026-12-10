@@ -15,7 +15,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = "/Users/spica4345/Projects/lair"
+LAIR = os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair"))
 COMMIT = "16373fdf"
 SOURCES = ("src/logic/icon-pack.ts", "src/shared/theme-catalog.ts")
 ATTRS = (

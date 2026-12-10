@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE / 'root.pruv'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '85998d42'
 SOURCE = 'src/renderer/voice-gate.ts'
 MUTANTS = (

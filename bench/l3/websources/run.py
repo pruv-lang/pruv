@@ -45,7 +45,7 @@ def run(args, env, check=True):
 def source_copy(arg, scratch, env):
     if arg:
         return arg.resolve()
-    lair = env.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
+    lair = env.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
     pinned = run(['git', '-C', lair, 'show', f'{COMMIT}:{SOURCE}'], env)
     dest = scratch / 'lair' / SOURCE
     dest.parent.mkdir(parents=True)

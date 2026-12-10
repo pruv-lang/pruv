@@ -1,4 +1,5 @@
 """LMAP-OY cases, mutants and loaded perf smoke for rs/rust and rs/llvm."""
+import os
 import sys
 sys.dont_write_bytecode = True
 
@@ -16,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'ebf521df'
 SOURCE = 'src/backend/migrate/work-scan-guides.ts'
 PIECES = [

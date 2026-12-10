@@ -1,4 +1,5 @@
 """Claude line decisions, pinned Lair judge, Rust/LLVM differential cases, mutants and perf."""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, platform, random, re, subprocess
@@ -6,7 +7,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR_COMMIT = '8bd72631'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 

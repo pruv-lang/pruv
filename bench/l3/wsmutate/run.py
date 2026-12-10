@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 from gen_table import policies, POLICY
 
 HERE = Path(__file__).resolve().parent
-LAIR = Path(os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair'))
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'dc75b4738'
 SOURCES = ('src/web/ws-client.ts', 'src/shared/request-policy.ts', 'src/logic/request-raise.ts')
 REPO = HERE.parents[2]

@@ -8,7 +8,7 @@ import argparse, hashlib, importlib.util, json, os, random, re, shutil, subproce
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
+LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
 LAIR_COMMIT = 'dc75b4738'
 LAIR_FILES = ['src/backend/workspace-scan.ts', 'src/backend/path-compare.ts', 'src/backend/project-relocate/map.ts',
               'src/terminal/process-id.ts']

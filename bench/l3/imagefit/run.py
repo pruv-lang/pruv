@@ -1,13 +1,14 @@
 """LMAP-GQ runner. Compare hand Rust and both Pruv back ends against Lair 85998d42.
 Support correctness cases, Pruv mutations and two loaded perf smoke cells.
 """
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, re, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '85998d42'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)

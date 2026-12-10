@@ -2,13 +2,14 @@
 Pruv compared on rs/rust and rs/llvm (the two Vec<String> entries wait on rs/llvm: L-LG13, asserted as the exact
 codegen/unsupported_type error); the hint-name table check; mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 LANG, HINTS, WEB = 'src/desktop/browser/accept-language.ts', 'src/desktop/browser/client-hints.ts', 'src/shared/web-sources.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

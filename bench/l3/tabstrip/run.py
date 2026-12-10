@@ -164,7 +164,7 @@ def judge_command(copy, *args):
 def source_text(copy):
     if copy:
         return (copy / SOURCE).read_text(encoding="utf-8")
-    return subprocess.check_output(["git", "-C", "/Users/spica4345/Projects/lair", "show",
+    return subprocess.check_output(["git", "-C", os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")), "show",
                                     f"{COMMIT}:{SOURCE}"], text=True)
 
 

@@ -15,7 +15,7 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 COMMIT = "6e7cbdaa"
 SOURCES = ("src/renderer/delegation.ts", "src/renderer/state.ts")
 TIME = 8_640_000_000_000_000

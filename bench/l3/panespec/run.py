@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '85998d42'
 SOURCES = ('src/renderer/pane-layout-spec.ts', 'src/renderer/pane-tree.ts', 'src/shared/session-run.ts')
 ROOT = HERE / 'root.pruv'

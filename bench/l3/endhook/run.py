@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/endhook.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = 'ebf521df'
 
 # File, line count, inclusive source ranges and SHA-256 prefixes.

@@ -3,13 +3,14 @@ src/backend/browser-cowork.ts (with the tables of browser-origins.ts / schedule-
 browser-tools.ts:26-27) at 67a8cfa4, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv on both back
 ends; smoke perf cells against hand (step_push L over a 199-step record, clip_text L, fill_codes L).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '67a8cfa4'
 LAIR_FILES = ['src/backend/browser-cowork.ts', 'src/shared/browser-origins.ts', 'src/shared/schedule-lists.ts',
               'src/backend/browser-tools.ts']

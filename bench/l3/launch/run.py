@@ -2,13 +2,14 @@
 Pruv compared on rs/rust; rs/llvm cells print `wait` after the exact `codegen/unsupported_type` error (every entry takes
 a `Vec<String>`: L-LG11 / L-LG13); mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 DOOR, SINGLE = 'src/shared/cli-door.ts', 'src/desktop/single-instance.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

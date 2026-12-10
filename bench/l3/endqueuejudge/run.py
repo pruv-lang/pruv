@@ -13,7 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '5d1a968f'
 SOURCES = ('src/backend/run-end.ts', 'src/backend/app-actions.ts',
            'src/backend/budget-ref.ts', 'src/shared/session-run.ts')

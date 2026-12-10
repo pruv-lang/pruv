@@ -7,13 +7,14 @@ Cases, mutants and perf run the same source built with --no-verify, whose entry 
 On rs/llvm the @LLVM_LEFT blocks (zoom_layout: Option<f64> parameter; step_zoom: enum parameter next to
 f64; selection_crop: Option result next to f64 parameters; LG-26)
 are cut out and their cases run on the hand lane only."""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, struct, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 LAIR_FILES = ['src/desktop/browser/zoom.ts', 'src/capture/overlay.ts', 'src/backend/system-resources/sample.ts',
               'src/shared/board-video.ts']

@@ -15,7 +15,7 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 SOURCE = Path("src/desktop/remote-routes/tailscale-host.ts")
 COMMIT = "33d3e35c"
 Q_MUTANTS = (

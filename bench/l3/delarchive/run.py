@@ -17,7 +17,7 @@ WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/delarchive.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 PIN = '8bd72631'
 FILES = ('src/backend/delegation-texts.ts', 'src/backend/run-record.ts',
          'src/shared/contracts.ts', 'src/backend/store.ts')

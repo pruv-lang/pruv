@@ -1,13 +1,14 @@
 """LMAP-DD runner: generated cases (every participantProblem branch, id bytes, home parts, homes prefix edges) judged
 by Node on the Lair sources at 0db0d8f2, hand Rust and Pruv compared on rs/rust and rs/llvm. Mutants of root.pruv; a small perf cell (M/L).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, itertools, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '0db0d8f2'
 PR, CONTRACTS = 'src/backend/participant-run.ts', 'src/shared/contracts.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

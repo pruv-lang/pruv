@@ -21,7 +21,7 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto  # noqa: E402
 
-LAIR = Path(os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair'))
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'dc75b4738'
 
 # File, split-line count, inclusive range, hash prefix, first line, import lines to omit.

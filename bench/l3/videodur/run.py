@@ -16,7 +16,7 @@ ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/videodur.rs'
 MANIFEST = HERE / 'pruv.json'
 PAYLOAD = WORK / 'cases.txt'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '7ef7449c'
 SOURCE = 'src/backend/video-duration.ts'
 

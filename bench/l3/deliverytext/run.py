@@ -13,7 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 HAND = HERE / 'hand/deliverytext.rs'
 ROOT = HERE / 'root.pruv'
 COMMIT = '50cca85c'

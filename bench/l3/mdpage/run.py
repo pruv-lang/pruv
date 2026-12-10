@@ -9,7 +9,7 @@ import argparse, hashlib, importlib.util, json, math, os, random, re, shutil, su
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'dc75b4738'
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / 'tests'))

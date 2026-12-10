@@ -18,7 +18,7 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto  # noqa: E402
 ROOT = HERE / 'root.pruv'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = 'dc75b4738'
 SOURCES = ('src/renderer/schedule-panel.ts', 'src/shared/schedules.ts')
 MUTANTS = [

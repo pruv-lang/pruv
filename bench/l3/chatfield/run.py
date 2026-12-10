@@ -15,7 +15,7 @@ HAND = HERE / 'hand/chatfield.rs'
 MANIFEST = HERE / 'pruv.json'
 SOURCE = 'src/renderer/chat-ref-field.ts'
 PIN = '8bd72631'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 MUTANTS = {
     'skip-first-gap': ('if !set_contains::<i64>(set, n) { return n; }',
                        'if !set_contains::<i64>(set, n) { return n + 1; }'),

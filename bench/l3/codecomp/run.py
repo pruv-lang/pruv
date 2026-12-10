@@ -2,13 +2,14 @@
 src/backend/code-completion.ts at efbc399e (plus PROVIDER_MODEL_NAME and validAccountId), hand Rust and Pruv compared
 on rs/rust and rs/llvm; mutants of root.pruv; the fn structure against hand; smoke perf cells against hand.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'efbc399e'
 LAIR_FILES = ['src/backend/code-completion.ts', 'src/backend/provider-accounts.ts', 'src/backend/accounts.ts']
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

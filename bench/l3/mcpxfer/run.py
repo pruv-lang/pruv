@@ -8,7 +8,7 @@ import argparse, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '67a8cfa4'
 SRC = 'src/backend/transfer/mcp.ts'
 I18N = 'src/backend/transfer/i18n.ts'
