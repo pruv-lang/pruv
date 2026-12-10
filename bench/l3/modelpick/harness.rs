@@ -10,31 +10,32 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(size: u64) {
+    PEAK.fetch_max(LIVE.fetch_add(size, Ordering::Relaxed) + size, Ordering::Relaxed);
+}
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
+        grow(layout.size() as u64);
         System.alloc(layout)
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         System.dealloc(ptr, layout)
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
+        grow(size as u64);
+        LIVE.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         System.realloc(ptr, layout, size)
     }
 }
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
-
-trait Text {
-    fn bytes(&self) -> &[u8];
-}
-impl Text for String {
-    fn bytes(&self) -> &[u8] { self.as_bytes() }
-}
-@OUTIMPL@
 
 fn hex(bytes: &[u8]) -> String {
     if bytes.is_empty() { return "-".into(); }
@@ -105,7 +106,7 @@ struct Session {
 }
 
 fn requests<'a>(mut tokens: impl Iterator<Item = &'a str>,
-    gate: impl Fn(bool, i64) -> i64,
+    gate: impl Fn(bool, usize) -> bool,
     found: impl Fn(bool, bool, &str, bool, bool, &Vec<String>) -> bool,
 ) -> String {
     let mut next = || tokens.next().unwrap();
@@ -125,7 +126,7 @@ fn requests<'a>(mut tokens: impl Iterator<Item = &'a str>,
     }
 
     let count: i64 = next().parse().unwrap();
-    if gate(count >= 0, count.max(0)) != 0 {
+    if gate(count >= 0, count.max(0) as usize) {
         return format!("error|{}|{}", hex("잘못된 요청이야.".as_bytes()),
             hex(b"wireRequests.comments.badRequest"));
     }
@@ -149,26 +150,48 @@ fn requests<'a>(mut tokens: impl Iterator<Item = &'a str>,
     format!("ok|{}", output.join(","))
 }
 
+macro_rules! engine {
+    ($lane:ident, $word:expr) => {
+        match $word {
+            "codex" => $lane::Engine::Codex,
+            "claude" => $lane::Engine::Claude,
+            "grok" => $lane::Engine::Grok,
+            "agy" => $lane::Engine::Agy,
+            "opencode" => $lane::Engine::Opencode,
+            "kiro" => $lane::Engine::Kiro,
+            "qwen" => $lane::Engine::Qwen,
+            "gemini" => $lane::Engine::Gemini,
+            "copilot" => $lane::Engine::Copilot,
+            "cursor" => $lane::Engine::Cursor,
+            other => panic!("unknown engine {other}"),
+        }
+    };
+}
+
+// The judge prints `indexOf`, so a missing row is -1 on the wire only.
+fn position(found: Option<usize>) -> i64 {
+    found.map_or(-1, |i| i as i64)
+}
+
 macro_rules! case {
     ($lane:ident, $line:expr) => {{
         let mut tokens = $line.split_whitespace();
         match tokens.next().unwrap() {
-            "T" => format!("{},{}", hex(Text::bytes(&$lane::fallback_from())),
-                hex(Text::bytes(&$lane::fallback_to()))),
             "R" => $lane::request_id_ok(&text(tokens.next().unwrap())).to_string(),
             "M" => {
                 let ids = texts(tokens.next().unwrap());
                 let id = text(tokens.next().unwrap());
                 let current = optional(tokens.next().unwrap());
-                let current_id = current.as_deref().unwrap_or("");
-                let listed = $lane::listed_index(&ids, &id);
-                let source = $lane::stored_row_index(&ids, current.is_some(), current_id);
+                let engine = engine!($lane, tokens.next().unwrap());
+                let listed = position($lane::listed_model(&ids, &id));
+                let by_engine = position($lane::engine_listed_model(engine, &ids, &id));
+                let source = $lane::with_stored(&ids, &current);
                 let mut models: Vec<_> = ids.iter().enumerate()
                     .map(|(index, id)| Model::fixture(id, index)).collect();
-                if source >= 0 {
-                    models.push(models[source as usize].stored(current_id));
+                if let Some(from) = source {
+                    models.push(models[from].stored(current.as_deref().unwrap()));
                 }
-                let mut output = format!("{listed}|{source}");
+                let mut output = format!("{listed}|{by_engine}|{}", position(source));
                 for row in models {
                     output.push('|');
                     output.push_str(&row.encode());
@@ -186,13 +209,16 @@ macro_rules! case {
 const HIT: &str = "abcdef12-1234-1234-1234-123456789abc";
 const MISS: &str = "abcdef12-1234-1234-1234-123456789abd";
 
-fn measure(output: &mut [i64], call: impl Fn(usize) -> i64) -> (u128, u64) {
+fn measure(output: &mut [i64], call: impl Fn(usize) -> i64) -> (u128, u64, u64) {
     let before = ALLOCS.load(Ordering::Relaxed);
+    let live = LIVE.load(Ordering::Relaxed);
+    PEAK.store(live, Ordering::Relaxed);
     let start = Instant::now();
     for (i, result) in output.iter_mut().enumerate() {
         *result = black_box(call(i));
     }
-    (start.elapsed().as_nanos(), ALLOCS.load(Ordering::Relaxed) - before)
+    let ns = start.elapsed().as_nanos();
+    (ns, ALLOCS.load(Ordering::Relaxed) - before, PEAK.load(Ordering::Relaxed) - live)
 }
 
 fn perf(name: &str, rounds: usize, calls: usize, hand: impl Fn(usize) -> i64,
@@ -215,7 +241,8 @@ fn perf(name: &str, rounds: usize, calls: usize, hand: impl Fn(usize) -> i64,
         let ns = samples[rounds / 2].0;
         let min_allocs = samples.iter().map(|sample| sample.1).min().unwrap();
         let max_allocs = samples.iter().map(|sample| sample.1).max().unwrap();
-        println!("{name} {lane} {ns} {min_allocs} {max_allocs}");
+        let peak = samples.iter().map(|sample| sample.2).max().unwrap();
+        println!("{name} {lane} {ns} {min_allocs} {max_allocs} {peak}");
     }
 }
 
@@ -225,8 +252,16 @@ fn run_perf(cell: &str, rounds: usize) {
         models.push("sonnet".into());
         let queries = ["model0", "model18", "absent", "claude-sonnet-5-5"];
         perf("listed", rounds, 1_000_000,
-            |i| hand::listed_index(black_box(&models), black_box(queries[i % queries.len()])),
-            |i| sol::listed_index(black_box(&models), black_box(queries[i % queries.len()])));
+            |i| position(hand::listed_model(black_box(&models), black_box(queries[i % queries.len()]))),
+            |i| position(sol::listed_model(black_box(&models), black_box(queries[i % queries.len()]))));
+        let mut aliases = models.clone();
+        aliases.push("opus".into());
+        let queries = ["model18", "opus[1m]", "claude-opus-5-5[1M]", "absent[1m]"];
+        perf("engine_listed", rounds, 1_000_000,
+            |i| position(hand::engine_listed_model(black_box(hand::Engine::Claude), black_box(&aliases),
+                black_box(queries[i % queries.len()]))),
+            |i| position(sol::engine_listed_model(black_box(sol::Engine::Claude), black_box(&aliases),
+                black_box(queries[i % queries.len()]))));
         let queries = [HIT, "ABCDEF12-1234-1234-1234-123456789ABC", "short",
             "abcdef12-1234-1234-1234-123456789abz"];
         perf("reqid", rounds, 1_000_000,

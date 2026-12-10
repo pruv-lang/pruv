@@ -1,6 +1,6 @@
 // Line protocol shared with run.py and harness.rs. Text is UTF-8 hex, "-" is
 // empty, "_" is absent. Lists are comma-separated texts, "." is an empty list.
-// T: fallback table. R: regex. M: lookup, stored-row source and all output rows.
+// R: regex. M: lookup, engine lookup, stored-row source and all output rows.
 // F: sessions with nested ID lists, followed by an array of items or a scalar.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -35,21 +35,21 @@ function one(line) {
   let i = 0;
   const next = () => words[i++];
   switch (next()) {
-    case 'T':
-      return Object.entries(m.STORED_MODEL_FALLBACKS).flat().map(hex).join(',');
     case 'R':
       return String(m.identifier.test(text(next())));
     case 'M': {
       const models = rows(next())?.map(({ id }, index) => model(id, index));
       const id = text(next());
       const current = optionalText(next());
+      const engine = next();
       const found = m.listedModel(models, id);
+      const byEngine = m.engineListedModel(engine, models, id);
       const base = models ?? [];
       const output = m.withStored(base, current);
       const added = output[base.length];
       // The shallow copy preserves the identity of its source's efforts array.
       const source = base.findIndex(row => row.efforts === added?.efforts);
-      return [base.indexOf(found), source, ...output.map(encodeRow)].join('|');
+      return [base.indexOf(found), base.indexOf(byEngine), source, ...output.map(encodeRow)].join('|');
     }
     case 'F': {
       const sessions = new Map();
