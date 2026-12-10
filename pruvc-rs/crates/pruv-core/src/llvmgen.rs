@@ -183,9 +183,18 @@ pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
 
 pub(crate) fn owning_record_option(tt: &TypeTable, ty: &str) -> bool {
     host_option_payload(ty).is_some_and(|t| host_enum(tt, t).is_some()) ||
+    // GAPFIX-30: `Option<Vec<R>>` / `Option<Vec<E>>` (R a native element record, E a value enum) takes the same
+    // native `{ i1, { ptr, len, cap } }` Option layout and the `pruv_conv` view path as `Option<R>`
+    opt_vec_elem_option(tt, ty).is_some() ||
     host_option_payload(ty).and_then(|t| host_record_any(tt, t))
         .is_some_and(|s| field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s)
             && !legacy_value_child_record(tt, s))
+}
+
+/// GAPFIX-30: the element key of an `Option<Vec<T>>` whose vector is a native element-record or value-enum vector
+pub(crate) fn opt_vec_elem_option<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a str> {
+    host_option_payload(ty).filter(|t| host_vec_struct_any(tt, t).is_some() || host_vec_enum(tt, t).is_some())
+        .and_then(native_vec_elem)
 }
 
 /// GAPFIX-18 (LMAPPLAN115-G1, GAPFIX16-S1): an `Option<E>` (native enum) or `Option<R>` (R with a nested owning record
@@ -248,7 +257,11 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
         || host_vec_enum(tt, &f.ty).is_some() || record_vector_field(tt, &f.ty, path, forms)
         || host_option_payload(&f.ty).is_some_and(|t|
             matches!(t, "i64" | "bool" | "string") || t == "f64" && f64_ok || crate::intwidth::is_wide_arg(t) || t == "u8" || record_on_path(tt, t, path, forms).is_some()
-                || enum_options && enum_on_path(tt, t, path).is_some())
+                || enum_options && enum_on_path(tt, t, path).is_some()
+                // GAPFIX-30: an `Option<Vec<R|E>>` field of an element or entry record (native `{ i1, { ptr, len, cap } }`)
+                // (a scalar `Option<Vec<i64>>` field stays refused: R-6f-16 / R-6e-31a)
+                || enum_options && (host_vec_enum(tt, t).is_some() || t.strip_prefix("vec<").and_then(|e| e.strip_suffix('>'))
+                    .is_some_and(|e| matches!(tt.decl(e), Some(TypeDecl::Struct(_)))) && record_vector_field(tt, t, path, forms)))
         || direct(f, path)
         || enum_on_path(tt, &f.ty, path).is_some()
         || value_enum(tt, &f.ty).is_some()));
@@ -388,7 +401,10 @@ pub(crate) fn host_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl>
 
 pub(crate) fn enum_with_expanded_records(tt: &TypeTable, ty: &str) -> bool {
     host_enum(tt, ty).is_some_and(|e| e.variants.iter().flat_map(|v| &v.fields).any(|f|
-        wide_option(&f.ty) || host_record_any(tt, &f.ty).or_else(|| host_vec_struct_any(tt, &f.ty)).is_some_and(expanded_host_record)))
+        wide_option(&f.ty) || host_record_any(tt, &f.ty).or_else(|| host_vec_struct_any(tt, &f.ty)).is_some_and(expanded_host_record)
+        // GAPFIX-30 audit: a nested native payload enum field (`Value(e: E)`, `E::Text(s: String)`) takes the
+        // recursive raw-entry walk too, so the inner tag, descriptors and UTF-8 are checked before the body
+        || value_enum(tt, &f.ty).is_none() && host_enum(tt, &f.ty).is_some_and(|n| n.variants.iter().any(|v| !v.fields.is_empty()))))
 }
 
 pub(crate) fn host_field_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
@@ -410,6 +426,10 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
             owned = true;
         } else if let Some(s) = record_on_path(tt, &f.ty, path, FieldForms::Declaration) {
             owned |= s.fields.iter().any(|f| f.ty != "bool" && crate::intwidth::of(&f.ty).is_none());
+        } else if enum_on_path(tt, &f.ty, path).is_some_and(|n| n.variants.iter().any(|v| !v.fields.is_empty())) {
+            // GAPFIX-30 (LMAPPLAN185-G1): a native payload enum field (`id: TextField`, `Text(value: String)`) nests
+            // its own `{ i64 tag, payload }` layout, as in a record field
+            owned = true;
         } else if f.ty == "f64" {
             // GAPFIX-17 (GAPFIX16-S4): an f64 payload never had the P11 word ABI, so it selects the native form too
             owned = true;
@@ -1730,7 +1750,12 @@ pub fn new_tt(prog: &Program) -> TypeTable {
     for (f, mark) in prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns)) {
         if !mark.host_entry { continue; }
         for ty in std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)) {
-            if let Some(e) = host_vec_enum(&tt, ty) { native_values.insert(e.name.clone()); }
+            // GAPFIX-30: also the element enum of an `Option<Vec<E>>` entry param or result and of the Ok vector of
+            // a `Result<Vec<E>, F>` entry result
+            if let Some(e) = host_vec_enum(&tt, ty).or_else(|| host_option_payload(ty).and_then(|t| host_vec_enum(&tt, t)))
+                .or_else(|| result_vec_ok_elem(&tt, ty).and_then(|_| host_vec_enum(&tt, g_arg(ty)))) {
+                native_values.insert(e.name.clone());
+            }
             if let Some(e) = host_enum(&tt, ty) {
                 let size = crate::abi::enum_size(&tt, e);
                 tt.union_words.insert(ty.clone(), size / 8 - 1);
@@ -1740,7 +1765,9 @@ pub fn new_tt(prog: &Program) -> TypeTable {
     for ty in &reachable {
         if let Some(s) = host_record_any(&tt, ty) {
             for f in &s.fields {
-                if let Some(e) = value_enum(&tt, &f.ty).or_else(|| host_vec_enum(&tt, &f.ty)) {
+                // GAPFIX-30 audit: and the element enum of an `Option<Vec<E>>` field
+                if let Some(e) = value_enum(&tt, &f.ty).or_else(|| host_vec_enum(&tt, &f.ty))
+                    .or_else(|| host_option_payload(&f.ty).and_then(|t| host_vec_enum(&tt, t))) {
                     native_values.insert(e.name.clone());
                 }
             }
@@ -1924,6 +1951,8 @@ pub(crate) fn host_string_sum(tt: &TypeTable, t: &str) -> Option<usize> {
     if !t.starts_with("result<") { return None; }
     match (g_arg(t), sum_error_word(tt, g_error(t))) {
         ("string", Some(_)) => Some(40),
+        // GAPFIX-30 (LMAPPLAN181-G1): `Result<Vec<R|E>, F>` (GAPFIX-29 inline owner layout) takes the same 40 bytes
+        (v, Some(_)) if result_vec_ok_elem(tt, t).is_some() && v.starts_with("vec<") => Some(40),
         ("option<string>", Some(ErrWord::I64)) => Some(48),
         _ => None,
     }
@@ -1952,6 +1981,16 @@ pub(crate) fn sum_error_word(tt: &TypeTable, e: &str) -> Option<ErrWord> {
             && en.variants.iter().all(|v| v.fields.is_empty()) => Some(ErrWord::Tag),
         _ => None,
     }
+}
+
+/// GAPFIX-30: the element key of a `Result<Vec<T>, F>` entry result whose Ok vector is a native element-record or
+/// value-enum vector and whose error has an error word (`sum_error_word`).
+pub(crate) fn result_vec_ok_elem<'a>(tt: &TypeTable, t: &'a str) -> Option<&'a str> {
+    if !t.starts_with("result<") { return None; }
+    let v = g_arg(t);
+    (host_vec_enum(tt, v).is_some() || host_vec_struct(tt, v).is_some()).then_some(())?;
+    sum_error_word(tt, g_error(t))?;
+    native_vec_elem(v)
 }
 
 /// The checker validates the nominal element against the R-6p-21 record table.
@@ -2207,7 +2246,8 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
         (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some_and(expanded_host_record)) ||
-        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none() && !host_nested_param(f, p))
+        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none() && !host_nested_param(f, p)
+            && !(p.mode_pos.is_none() && !p.take && owning_record_option(tt, &p.ty)))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -15369,6 +15409,10 @@ fn native_layout_type(tt: &TypeTable, p: Option<&Param>, ty: &str) -> bool {
     wide_option(ty) || host_enum(tt, ty).is_some() || host_vec_struct(tt, ty).is_some_and(expanded_host_record)
         || p.map_or_else(|| host_record_result(tt, ty).is_some(), |p| p.mode_pos.is_none() && host_record_param(tt, p).is_some())
         || host_option_payload(ty).is_some_and(|t| host_record_any(tt, t).is_some_and(expanded_host_record))
+        // GAPFIX-30 audit: `Option<Vec<R>>` read params and `Option<Vec<R>>` / `Result<Vec<R>, F>` results of a native
+        // element record are on the native layout too (f64 fields as `double` slots)
+        || opt_vec_elem_option(tt, ty).is_some() && p.map_or(true, |p| p.mode_pos.is_none() && !p.take)
+        || p.is_none() && result_vec_ok_elem(tt, ty).is_some()
 }
 
 pub(crate) fn float_return_type(f: &Function) -> &str {
@@ -15634,7 +15678,9 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
         && !host_unsupported_ext(f, tt)
         && (host || !host_owned_result_record(tt, &f.ret) && !f.params.iter().any(|p| host_record_param(tt, p).is_some()))
-        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_vec_enum(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()))
+        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_vec_enum(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()
+            // GAPFIX-30 audit A6: the `Option<Vec<R|E>>` / `Result<Vec<R|E>, F>` entry ABIs are explicit-host only too
+            || opt_vec_elem_option(tt, t).is_some() || result_vec_ok_elem(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         // R-6f-23 (GAPFIX-11): the `Option<Vec<T>>` result out convention, too (a legacy internal fn stays internal)

@@ -1,0 +1,213 @@
+// GAPFIX-30: entry params and results of the GAPFIX-29 owned-wrapper shapes (host ABI on rs/rust and rs/llvm).
+pub struct Ans { key: usize, name: String }
+pub enum Eng { Claude, Codex, Other(code: usize) }
+
+// Option<Vec<R>> read entry param (R holds a String)
+pub fn entry_opt_vec_rec(answers: Option<Vec<Ans>>) -> i64
+{
+  match answers {
+    None => { return -1; }
+    Some(v) => {
+      let n: usize = len(v);
+      let mut t: i64 = 0;
+      let mut i: usize = 0;
+      while i < n
+        invariant i <= n && n == len(v) && 0 <= t && t <= i64(i) * 1000
+        decreases n - i
+      {
+        let a: ref Ans = vec_get::<Ans>(v, i);
+        if a.key < 500 && len(a.name) < 500 { t = t + i64(a.key) + i64(len(a.name)); }
+        i = i + 1;
+      }
+      return t;
+    }
+  }
+}
+
+// Option<Vec<E>> read entry param (E a value enum with a payload)
+pub fn entry_opt_vec_enum(engines: Option<Vec<Eng>>) -> i64
+{
+  match engines {
+    None => { return -1; }
+    Some(es) => {
+      let n: usize = len(es);
+      let mut t: i64 = 0;
+      let mut i: usize = 0;
+      while i < n
+        invariant i <= n && n == len(es) && 0 <= t && t <= i64(i) * 100
+        decreases n - i
+      {
+        match vec_get::<Eng>(es, i) {
+          Eng::Claude => { t = t + 1; }
+          Eng::Codex => { t = t + 10; }
+          Eng::Other(c) => { if c < 50 { t = t + i64(c); } }
+        }
+        i = i + 1;
+      }
+      return t;
+    }
+  }
+}
+
+pub enum Tf { Absent, Text(value: String), Other }
+pub struct Thread { source: Tf, thread: Tf }
+pub struct Row { row_id: Tf, threads: Option<Vec<Thread>> }
+pub enum App { Chatgpt, Gemini }
+pub enum Src { Row(id: Tf, row_id: Tf), Paste(app: Option<App>, text: Tf), Other }
+
+// Vec<Row> read entry param whose element holds Option<Vec<Thread>> (String-payload enum fields)
+pub fn entry_rows(rows: Vec<Row>) -> i64
+{
+  let n: usize = len(rows);
+  let mut t: i64 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(rows) && 0 <= t && t <= i64(i) * 1000000
+    decreases n - i
+  {
+    let r: ref Row = vec_get::<Row>(rows, i);
+    let mut s: i64 = 0;
+    match r.row_id { Tf::Text(v) => { if len(v) < 100 { s = s + i64(len(v)); } } _ => {} }
+    match r.threads {
+      None => { s = s + 500; }
+      Some(ts) => {
+        let m: usize = len(ts);
+        let mut j: usize = 0;
+        while j < m && j < 100
+          invariant j <= m && m == len(ts) && 0 <= s && s <= 100 + i64(j) * 2000
+          decreases m - j
+        {
+          let th: ref Thread = vec_get::<Thread>(ts, j);
+          match th.source { Tf::Text(v) => { if len(v) < 1000 { s = s + i64(len(v)); } } _ => {} }
+          match th.thread { Tf::Text(v) => { if len(v) < 1000 { s = s + i64(len(v)); } } Tf::Other => { s = s + 7; } Tf::Absent => {} }
+          j = j + 1;
+        }
+      }
+    }
+    if s <= 1000000 { t = t + s; }
+    i = i + 1;
+  }
+  return t;
+}
+
+// payload-enum read entry param whose variant fields are String-payload enums
+pub fn entry_src(source: Src) -> i64
+{
+  match source {
+    Src::Row(id, row_id) => {
+      match id { Tf::Text(v) => { match row_id { Tf::Text(w) => { if len(v) < 1000 && len(w) < 1000 { return i64(len(v)) * 1000 + i64(len(w)); } return -3; } _ => { return -2; } } } _ => { return -1; } }
+    }
+    Src::Paste(app, text) => {
+      match app { None => { return -4; } Some(_a) => {} }
+      match text { Tf::Text(v) => { if len(v) < 1000 { return 5000000 + i64(len(v)); } return -5; } _ => { return -6; } }
+    }
+    Src::Other => { return -7; }
+  }
+}
+
+pub enum Fail { Count, Bad }
+
+// was must_reject/lg3_host_enum_nested (R-6p-16): a payload enum param nesting a String payload enum
+pub enum E { Text(s: String), Empty }
+pub enum Outer { Value(e: E), Empty }
+pub fn entry_outer(o: Outer) -> i64 {
+  match o {
+    Outer::Value(e) => { match e { E::Text(s) => { return 100 + len(s); } E::Empty => { return 2; } } }
+    Outer::Empty => { return 3; }
+  }
+}
+
+// Option<Vec<E>> entry result (E a value enum with a payload)
+pub fn entry_read_engines(n: i64) -> Option<Vec<Eng>> ! alloc
+  requires 0 <= n && n <= 100
+{
+  if n == 0 { return None; }
+  let mut out: Vec<Eng> = vec_new::<Eng>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i
+    decreases n - i
+  {
+    if i % 3 == 0 { out = vec_push::<Eng>(move out, Eng::Codex); } else { if i % 3 == 1 { out = vec_push::<Eng>(move out, Eng::Claude); } else { out = vec_push::<Eng>(move out, Eng::Other(usize(i))); } }
+    i = i + 1;
+  }
+  return Some(move out);
+}
+
+// Result<Vec<E>, F> entry result (F a fieldless enum)
+pub fn entry_list_engines(n: i64) -> Result<Vec<Eng>, Fail> ! alloc
+  requires 0 <= n && n <= 100
+{
+  if n == 0 { return Err(Fail::Bad); }
+  let mut out: Vec<Eng> = vec_new::<Eng>();
+  if n > 50 { return Err(Fail::Count); }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i
+    decreases n - i
+  {
+    if i % 2 == 0 { out = vec_push::<Eng>(move out, Eng::Claude); } else { out = vec_push::<Eng>(move out, Eng::Other(usize(i))); }
+    i = i + 1;
+  }
+  return Ok(move out);
+}
+
+// Option<Vec<R>> entry result of a String-holding record (existing GAPFIX-11 form, beside the new ones)
+pub fn entry_read_ans(n: i64) -> Option<Vec<Ans>> ! alloc
+  requires 0 <= n && n <= 100
+{
+  if n == 0 { return None; }
+  let mut out: Vec<Ans> = vec_new::<Ans>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i
+    decreases n - i
+  {
+    out = vec_push::<Ans>(move out, Ans { key: usize(i), name: string_from("ab") });
+    i = i + 1;
+  }
+  return Some(move out);
+}
+
+// a record field `Option<Vec<Two>>` of a value enum seen only there (two payload variants: union layout)
+pub enum Two { A(x: i64), B(y: i64) }
+pub struct Holder { items: Option<Vec<Two>> }
+pub fn entry_holders(rows: Vec<Holder>) -> i64 {
+  let mut acc: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(rows)
+    invariant 0 <= i && i <= len(rows) && 0 <= acc && acc <= i * 2000
+    decreases len(rows) - i
+  {
+    let r: ref Holder = vec_get::<Holder>(rows, i);
+    match r.items {
+      None => { acc = acc + 1000; }
+      Some(v) => {
+        if len(v) >= 2 {
+          match vec_get::<Two>(v, 1) {
+            Two::A(x) => { if 0 <= x && x < 1000 { acc = acc + x; } }
+            Two::B(y) => { if 0 <= y && y < 1000 { acc = acc + y; } }
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return acc;
+}
+
+// an f64 field in an `Option<Vec<R>>` element record (native double slot on LLVM)
+pub struct Pt { x: f64, k: i64 }
+pub fn entry_pts(v: Option<Vec<Pt>>) -> i64 {
+  match v {
+    None => { return -1; }
+    Some(xs) => {
+      if len(xs) == 0 { return 0; }
+      let p: ref Pt = vec_get::<Pt>(xs, len(xs) - 1);
+      if p.x > 1.5 && 0 <= p.k && p.k < 1000 { return p.k; }
+      return 0;
+    }
+  }
+}
+
+pub fn main() -> () { return; }

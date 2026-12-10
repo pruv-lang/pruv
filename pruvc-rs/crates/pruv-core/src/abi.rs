@@ -1311,8 +1311,13 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         } else if crate::llvmgen::owning_record_option(tt, &p.ty) {
             ext.push(format!("ptr %a.{q}"));
             let lt = lty(&p.ty);
-            pre.push(format!("%record.arg.{q} = load {lt}, ptr %option.{q}"));
-            args.push(format!("{lt} %record.arg.{q}"));
+            if crate::llvmgen::is_ext_t(tt, &p.ty) {
+                // GAPFIX-30: an `Option<Vec<R|E>>` body param is an extended (by-pointer) value
+                args.push(format!("ptr %option.{q}"));
+            } else {
+                pre.push(format!("%record.arg.{q} = load {lt}, ptr %option.{q}"));
+                args.push(format!("{lt} %record.arg.{q}"));
+            }
         } else if wide_option(&p.ty) || crate::llvmgen::host_enum(tt, &p.ty).is_some() || crate::llvmgen::host_record_param(tt, p).is_some() {
             ext.push(format!("ptr %a.{q}"));
             if crate::llvmgen::is_ext_t(tt, &p.ty) {

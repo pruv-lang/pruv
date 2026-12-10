@@ -3555,6 +3555,8 @@ runtime|runtime/gapfix2_entry_view_bad [--no-verify]	2 cases: exit 2	llvm=306bda
 runtime|runtime/gapfix2_entry_view_bad [default]	2 cases: exit 2	llvm=625af870e4f4	rust=254395db75ac
 runtime|runtime/gapfix2_entry_views [--no-verify]	2 cases: exit 2	llvm=d0c1492c26f5	rust=6f91ba156d66
 runtime|runtime/gapfix2_entry_views [default]	2 cases: exit 2	llvm=c0e2d00c45fe	rust=664d14975475
+runtime|runtime/gapfix30_rt_entry_shapes [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=643419b6fff3	rust=7385cdb96fe7
+runtime|runtime/gapfix30_rt_entry_shapes [default]	2 cases: exit 2	llvm=55a6754d413f	rust=ef764abef77c
 runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=252136e8f803	rust=f06612aaf8a9
 runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=879969d973d9	rust=7684d746a057
 runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=c19961defb5b	rust=1e161508ef5d
