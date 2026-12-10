@@ -1,3 +1,18 @@
+pub enum Kind { Notes, Boards, Sessions, PaneSets, Folder, Skills, Mcp, Themes }
+
+pub enum Peer { Ok, Offline, Outdated, Denied }
+
+pub enum TransferError { Failed, PeerOffline, PeerOutdated, Denied, TooLarge, UndoBlocked }
+
+pub enum Progress { Ignore, SendNow, QueueOnly, Delay(ms: u64) }
+
+pub enum Keep { Absent, Inline, Listed }
+
+// `Null` is where Lair returns null.
+pub enum Paged { Null, Page(start: usize, end: usize, next: Option<usize>) }
+
+pub struct FitPage { slim: bool, start: usize, end: usize, next: Option<usize> }
+
 fn unit_width(byte: u8) -> usize
     ensures byte >= 240 ==> result == 2
     ensures 128 <= byte && byte < 192 ==> result == 0
@@ -8,19 +23,18 @@ fn unit_width(byte: u8) -> usize
     return 1;
 }
 
-pub fn cut_end(text: str, max: i64) -> usize
-    requires max >= 0
+pub fn cut_end(text: str, max: usize) -> usize
     ensures result <= len(text) && is_char_boundary(text, i64(result))
     ensures 2 * len(text) <= max ==> result == len(text)
     ensures (forall k in 0..len(text): text[k] < 128) ==> ((max < len(text) ==> result == max) && (max >= len(text) ==> result == len(text)))
 {
     let bytes: ref [u8] = str_bytes(text);
     let mut i: usize = 0;
-    let mut left: usize = usize(max);
+    let mut left: usize = max;
     while i < usize(len(bytes))
         invariant i <= len(bytes) && len(bytes) == len(text)
-        invariant left >= max - 2 * i64(i)
-        invariant (forall k in 0..len(text): text[k] < 128) ==> left == max - i64(i)
+        invariant i64(left) >= i64(max) - 2 * i64(i)
+        invariant (forall k in 0..len(text): text[k] < 128) ==> i64(left) == i64(max) - i64(i)
         decreases len(bytes) - i64(i)
     {
         let width: usize = unit_width(u8(bytes[i]));
@@ -31,7 +45,7 @@ pub fn cut_end(text: str, max: i64) -> usize
     return i;
 }
 
-pub fn shown(text: str, max: i64) -> String ! alloc
+pub fn shown(text: str, max: usize) -> String ! alloc
     requires max >= 1 && len(text) <= 1099511627772
     ensures 2 * len(text) <= max ==> len(result) == len(text) && string_eq(result, text)
     ensures (forall k in 0..len(text): text[k] < 128) && len(text) <= max ==> len(result) == len(text) && string_eq(result, text)
@@ -39,14 +53,14 @@ pub fn shown(text: str, max: i64) -> String ! alloc
     ensures (forall k in 0..len(text): text[k] < 128) && max < len(text) ==> len(result) == max + 2 && result[max - 1] == 238 && result[max] == 128 && result[max + 1] == 128
 {
     if i64(cut_end(text, max)) == len(text) { return string_from(text); }
-    let end: i64 = i64(cut_end(text, max - 1));
-    let mut out: String = string_with_capacity(end + 3);
-    out = string_push_str(move out, subview(text, 0, end));
+    let end: usize = cut_end(text, max - 1);
+    let mut out: String = string_with_capacity(i64(end) + 3);
+    out = string_push_str(move out, subview(text, 0, i64(end)));
     out = string_push_char(move out, 57344);
     return move out;
 }
 
-pub fn shown_tail(text: str, max: i64) -> String ! alloc
+pub fn shown_tail(text: str, max: usize) -> String ! alloc
     requires max >= 2 && len(text) <= 1099511627772
     ensures 2 * len(text) <= max ==> len(result) == len(text) && string_eq(result, text)
     ensures (forall k in 0..len(text): text[k] < 128) && len(text) <= max ==> len(result) == len(text) && string_eq(result, text)
@@ -57,11 +71,11 @@ pub fn shown_tail(text: str, max: i64) -> String ! alloc
     let bytes: ref [u8] = str_bytes(text);
     let mut i: usize = usize(len(bytes));
     let mut start: usize = i;
-    let mut left: usize = usize(max - 1);
+    let mut left: usize = max - 1;
     while i > 0
         invariant i <= start && start <= len(bytes) && len(bytes) == len(text)
         invariant is_char_boundary(text, i64(start))
-        invariant (forall k in 0..len(text): text[k] < 128) ==> (i == start && left == max - 1 - (len(text) - i64(start)))
+        invariant (forall k in 0..len(text): text[k] < 128) ==> (i == start && i64(left) == i64(max) - 1 - (len(text) - i64(start)))
         decreases i64(i)
     {
         i = i - 1;
@@ -119,7 +133,7 @@ fn trim_matches(original: str, message: str) -> bool
     return true;
 }
 
-pub fn shown_reason(original: str, message: str, max: i64) -> String ! alloc
+pub fn shown_reason(original: str, message: str, max: usize) -> String ! alloc
     requires max >= 1 && len(message) <= 1099511627768
     ensures len(result) <= len(message) + 6
     ensures len(original) == 0 && len(message) == 0 ==> len(result) == 0
@@ -132,166 +146,166 @@ pub fn shown_reason(original: str, message: str, max: i64) -> String ! alloc
         return move cut;
     }
     let truncated: bool = i64(cut_end(message, max - 1)) < len(message);
-    let end: i64 = if truncated { i64(cut_end(message, max - 2)) } else { len(message) };
-    let extra: i64 = if truncated { 6 } else { 3 };
-    let mut out: String = string_with_capacity(end + extra);
+    let end: usize = if truncated { cut_end(message, max - 2) } else { usize(len(message)) };
+    let extra: usize = if truncated { 6 } else { 3 };
+    let mut out: String = string_with_capacity(i64(end + extra));
     out = string_push_char(move out, 57345);
-    out = string_push_str(move out, subview(message, 0, end));
+    out = string_push_str(move out, subview(message, 0, i64(end)));
     if truncated { out = string_push_char(move out, 57344); }
     return move out;
 }
 
-pub fn page_offset(present: bool, integer: bool, value: i64) -> i64
-    ensures !present ==> result == 0
-    ensures present && integer && value >= 0 ==> result == value
-    ensures present && (!integer || value < 0) ==> result == -1
+pub fn page_offset(present: bool, integer: bool, value: i64) -> Option<usize>
+    ensures !present ==> is_some(result) && some_val(result) == 0
+    ensures present && integer && value >= 0 ==> is_some(result) && some_val(result) == value
+    ensures present && (!integer || value < 0) ==> !is_some(result)
 {
-    if !present { return 0; }
-    if integer && value >= 0 { return value; }
-    return -1;
+    if !present { return Some(0); }
+    if integer && value >= 0 { return Some(usize(value)); }
+    return None;
 }
 
-fn page_result(status: i64, start: i64, end: i64, size: i64) -> Vec<i64> ! alloc
-    ensures len(result) == 4 && result[0] == status && result[1] == start && result[2] == end
-    ensures (end < size ==> result[3] == end) && (end >= size ==> result[3] == -1)
+fn next_page(end: usize, size: usize) -> Option<usize>
+    ensures end < size ==> is_some(result) && some_val(result) == end
+    ensures end >= size ==> !is_some(result)
 {
-    let mut out: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout out, 4);
-    out = vec_push::<i64>(move out, status);
-    out = vec_push::<i64>(move out, start);
-    out = vec_push::<i64>(move out, end);
-    out = vec_push::<i64>(move out, if end < size { end } else { -1 });
-    return move out;
+    if end < size { return Some(end); }
+    return None;
 }
 
-pub fn paged_data(sizes: Vec<i64>, offset: i64, base_bytes: i64) -> Vec<i64> ! alloc
-    requires offset >= 0 && base_bytes >= 0
-    ensures len(result) == 4 && (offset < len(sizes) ==> result[1] == offset) && (offset >= len(sizes) ==> result[1] == len(sizes))
-    ensures result[1] <= result[2] && result[2] <= len(sizes)
-    ensures (result[2] < len(sizes) ==> result[3] == result[2]) && (result[2] == len(sizes) ==> result[3] == -1)
-    ensures (result[0] == 1 || result[0] == 0) && ((result[0] == 1) == (result[1] < len(sizes) && result[1] == result[2]))
-    ensures result[1] < len(sizes) ==> ((sizes[result[1]] < 3000 - base_bytes) == (result[2] > result[1]))
+pub fn paged_data(sizes: Vec<u64>, offset: usize, base_bytes: u64) -> Paged
+    ensures offset < len(sizes) ==> (is_variant(result, Paged::Null) == (sizes[offset] >= 3000 - base_bytes))
+    ensures offset >= len(sizes) ==> is_variant(result, Paged::Page)
+    ensures is_variant(result, Paged::Page) && offset < len(sizes) ==> variant_field(result, Paged::Page, start) == offset && variant_field(result, Paged::Page, end) > offset
+    ensures is_variant(result, Paged::Page) && offset >= len(sizes) ==> variant_field(result, Paged::Page, start) == len(sizes)
+    ensures is_variant(result, Paged::Page) ==> variant_field(result, Paged::Page, start) <= variant_field(result, Paged::Page, end) && variant_field(result, Paged::Page, end) <= len(sizes)
+    ensures is_variant(result, Paged::Page) && variant_field(result, Paged::Page, end) < len(sizes) ==> is_some(variant_field(result, Paged::Page, next)) && some_val(variant_field(result, Paged::Page, next)) == variant_field(result, Paged::Page, end)
+    ensures is_variant(result, Paged::Page) && variant_field(result, Paged::Page, end) == len(sizes) ==> !is_some(variant_field(result, Paged::Page, next))
 {
     let size: usize = usize(len(sizes));
-    let start: usize = if offset < i64(size) { usize(offset) } else { size };
+    let start: usize = if offset < size { offset } else { size };
     let mut end: usize = start;
-    let mut budget: i64 = screen_command_data_max_bytes() - base_bytes;
+    let limit: u64 = screen_command_data_max_bytes();
+    let mut budget: u64 = if base_bytes < limit { limit - base_bytes } else { 0 };
     while end < size
-        invariant size == len(sizes) && start <= end && end <= size
-        invariant end == start ==> budget == 3000 - base_bytes
-        invariant end > start ==> sizes[i64(start)] < 3000 - base_bytes
+        invariant size == len(sizes) && start <= end && end <= size && limit == 3000
+        invariant end == start && base_bytes < 3000 ==> budget == 3000 - base_bytes
+        invariant end == start && base_bytes >= 3000 ==> budget == 0
+        invariant end > start ==> sizes[start] < 3000 - base_bytes
         decreases i64(size) - i64(end)
     {
-        let item: i64 = vec_get::<i64>(sizes, i64(end));
+        let item: u64 = vec_get::<u64>(sizes, i64(end));
         if item >= budget { break; }
-        budget = wrapping_add(budget, -(item + 1));
+        budget = budget - item - 1;
         end = end + 1;
     }
-    let status: i64 = if start < size && start == end { 1 } else { 0 };
-    return page_result(status, i64(start), i64(end), i64(size));
+    if start < size && start == end { return Paged::Null; }
+    return Paged::Page(start, end, next_page(end, size));
 }
 
-pub fn progress_ms() -> i64
+pub fn progress_ms() -> u64
     ensures result == 200
 {
     return 200;
 }
 
-pub fn ai_inline_list_bytes() -> i64
+pub fn ai_inline_list_bytes() -> u64
     ensures result == 300
 {
     return 300;
 }
 
-pub fn ai_single_item_bytes() -> i64
+pub fn ai_single_item_bytes() -> u64
     ensures result == 3800
 {
     return 3800;
 }
 
-pub fn ai_page_max_items() -> i64
+pub fn ai_page_max_items() -> usize
     ensures result == 1000
 {
     return 1000;
 }
 
-pub fn candidate_ttl_ms() -> i64
+pub fn candidate_ttl_ms() -> u64
     ensures result == 60000
 {
     return 60000;
 }
 
-pub fn ai_folder_head_bytes() -> i64
+pub fn ai_folder_head_bytes() -> u64
     ensures result == 1200
 {
     return 1200;
 }
 
-pub fn screen_command_data_max_bytes() -> i64
+pub fn screen_command_data_max_bytes() -> u64
     ensures result == 3000
 {
     return 3000;
 }
 
-pub fn ai_result_bytes() -> i64
+pub fn ai_result_bytes() -> u64
     ensures result == 3000
 {
     return 3000;
 }
 
-pub fn safe_offset(is_safe_integer: bool, value: i64) -> i64
+pub fn safe_offset(is_safe_integer: bool, value: i64) -> usize
     ensures is_safe_integer && value > 0 ==> result == value
     ensures (!is_safe_integer || value <= 0) ==> result == 0
 {
-    if is_safe_integer && value > 0 { return value; }
+    if is_safe_integer && value > 0 { return usize(value); }
     return 0;
 }
 
-fn fill_count(sizes: Vec<i64>, from: usize, left: usize, head_bytes: i64) -> usize
-    requires from + left <= len(sizes) && head_bytes >= 0
+fn fill_count(sizes: Vec<u64>, from: usize, left: usize, head_bytes: u64) -> usize
+    requires from + left <= len(sizes)
     ensures result <= left
-    ensures left > 0 && sizes[i64(from)] < 3000 - head_bytes ==> result > 0
-    ensures left > 0 && sizes[i64(from)] >= 3000 - head_bytes ==> result == 0
+    ensures left > 0 && sizes[from] < 3000 - head_bytes ==> result > 0
+    ensures left > 0 && sizes[from] >= 3000 - head_bytes ==> result == 0
 {
-    let mut room: i64 = ai_result_bytes() - head_bytes;
+    let limit: u64 = ai_result_bytes();
+    let mut room: u64 = if head_bytes < limit { limit - head_bytes } else { 0 };
     let mut kept: usize = 0;
     while kept < left
-        invariant kept <= left
-        invariant kept == 0 ==> room == 3000 - head_bytes
-        invariant kept > 0 ==> sizes[i64(from)] < 3000 - head_bytes
+        invariant kept <= left && limit == 3000
+        invariant kept == 0 && head_bytes < 3000 ==> room == 3000 - head_bytes
+        invariant kept == 0 && head_bytes >= 3000 ==> room == 0
+        invariant kept > 0 ==> sizes[from] < 3000 - head_bytes
         decreases i64(left) - i64(kept)
     {
-        let item: i64 = vec_get::<i64>(sizes, i64(from + kept));
+        let item: u64 = vec_get::<u64>(sizes, i64(from + kept));
         if item >= room { break; }
-        room = wrapping_add(room, -(item + 1));
+        room = room - item - 1;
         kept = kept + 1;
     }
     return kept;
 }
 
-pub fn fit_page(sizes: Vec<i64>, from: i64, head_bytes: i64, has_slim: bool, single_page_bytes: i64) -> Vec<i64> ! alloc
-    requires from >= 0 && head_bytes >= 0
-    ensures len(result) == 4 && (from < len(sizes) ==> result[1] == from) && (from >= len(sizes) ==> result[1] == len(sizes))
-    ensures result[1] <= result[2] && result[2] <= len(sizes) && result[2] - result[1] <= 1000
-    ensures (result[2] < len(sizes) ==> result[3] == result[2]) && (result[2] == len(sizes) ==> result[3] == -1)
-    ensures from < len(sizes) ==> result[2] > from
-    ensures from < len(sizes) && sizes[from] >= 3000 - head_bytes ==> result[2] == from + 1
-    ensures (result[0] == 1 || result[0] == 0) && ((result[0] == 1) == (result[2] - result[1] == 1 && has_slim && single_page_bytes > 3800))
+pub fn fit_page(sizes: Vec<u64>, from: usize, head_bytes: u64, has_slim: bool, single_page_bytes: u64) -> FitPage
+    ensures from < len(sizes) ==> result.start == from && result.end > from
+    ensures from >= len(sizes) ==> result.start == len(sizes)
+    ensures result.start <= result.end && result.end <= len(sizes) && result.end - result.start <= 1000
+    ensures result.end < len(sizes) ==> is_some(result.next) && some_val(result.next) == result.end
+    ensures result.end == len(sizes) ==> !is_some(result.next)
+    ensures from < len(sizes) && sizes[from] >= 3000 - head_bytes ==> result.end == from + 1
+    ensures result.slim == (result.end - result.start == 1 && has_slim && single_page_bytes > 3800)
 {
-    let size: i64 = len(sizes);
-    let left: i64 = if size - from < ai_page_max_items() { size - from } else { ai_page_max_items() };
-    if left <= 0 { return page_result(0, size, size, size); }
-    let kept: i64 = i64(fill_count(sizes, usize(from), usize(left), head_bytes));
-    let count: i64 = if kept < 1 { 1 } else { kept };
+    let size: usize = usize(len(sizes));
+    if from >= size { return FitPage { slim: false, start: size, end: size, next: None }; }
+    let left: usize = if size - from < ai_page_max_items() { size - from } else { ai_page_max_items() };
+    let kept: usize = fill_count(sizes, from, left, head_bytes);
+    let count: usize = if kept < 1 { 1 } else { kept };
     let slim: bool = count == 1 && has_slim && single_page_bytes > ai_single_item_bytes();
-    return page_result(if slim { 1 } else { 0 }, from, from + count, size);
+    return FitPage { slim: slim, start: from, end: from + count, next: next_page(from + count, size) };
 }
 
-pub fn fits_inline(sizes: Vec<i64>) -> bool
+pub fn fits_inline(sizes: Vec<u64>) -> bool
     ensures len(sizes) == 0 ==> result
     ensures len(sizes) == 1 ==> (result == (sizes[0] < 299))
 {
-    let mut room: i64 = ai_inline_list_bytes() - 1;
+    let mut room: u64 = ai_inline_list_bytes() - 1;
     let mut i: usize = 0;
     while i < usize(len(sizes))
         invariant i <= len(sizes)
@@ -299,9 +313,9 @@ pub fn fits_inline(sizes: Vec<i64>) -> bool
         invariant i == 1 && len(sizes) == 1 ==> sizes[0] < 299
         decreases len(sizes) - i64(i)
     {
-        let item: i64 = vec_get::<i64>(sizes, i64(i));
+        let item: u64 = vec_get::<u64>(sizes, i64(i));
         if item >= room { return false; }
-        room = wrapping_add(room, -(item + 1));
+        room = room - item - 1;
         i = i + 1;
     }
     return true;
@@ -313,37 +327,38 @@ pub fn default_path_kept(default_path: str, path: str) -> bool
     return !string_eq(default_path, path);
 }
 
-pub fn folder_paths_kept(paths_bytes: i64) -> bool
+pub fn folder_paths_kept(paths_bytes: u64) -> bool
     ensures result == (paths_bytes <= 1200)
 {
     return paths_bytes <= ai_folder_head_bytes();
 }
 
-pub fn preview_keep(present: bool, inline: bool, sizes: Vec<i64>) -> i64
-    ensures !present ==> result == 0
-    ensures present && len(sizes) == 0 ==> ((inline ==> result == 1) && (!inline ==> result == 0))
-    ensures present && !inline && len(sizes) > 0 ==> result == 2
-    ensures present && inline && len(sizes) == 1 ==> ((sizes[0] < 299 ==> result == 1) && (sizes[0] >= 299 ==> result == 2))
-    ensures present && len(sizes) > 0 ==> (result == 1 || result == 2)
+pub fn preview_keep(present: bool, inline: bool, sizes: Vec<u64>) -> Keep
+    ensures !present ==> result == Keep::Absent
+    ensures present && len(sizes) == 0 ==> ((inline ==> result == Keep::Inline) && (!inline ==> result == Keep::Absent))
+    ensures present && !inline && len(sizes) > 0 ==> result == Keep::Listed
+    ensures present && inline && len(sizes) == 1 ==> ((sizes[0] < 299 ==> result == Keep::Inline) && (sizes[0] >= 299 ==> result == Keep::Listed))
+    ensures present && len(sizes) > 0 ==> (result == Keep::Inline || result == Keep::Listed)
 {
-    if !present { return 0; }
-    if inline && fits_inline(sizes) { return 1; }
-    if len(sizes) > 0 { return 2; }
-    return 0;
+    if !present { return Keep::Absent; }
+    if inline && fits_inline(sizes) { return Keep::Inline; }
+    if len(sizes) > 0 { return Keep::Listed; }
+    return Keep::Absent;
 }
 
-pub fn preview_side(excluded: i64, needs_value: i64, projects: i64, boards: i64) -> bool
-    requires excluded >= 0 && needs_value >= 0 && projects >= 0 && boards >= 0
+pub fn preview_side(excluded: usize, needs_value: usize, projects: usize, boards: usize) -> bool
     ensures result == (excluded > 0 || needs_value > 0 || projects > 0 || boards > 0)
 {
     return excluded > 0 || needs_value > 0 || projects > 0 || boards > 0;
 }
 
-pub fn preview_continue(side: bool, next: i64) -> bool
-    requires next >= -1
-    ensures result == (side || next != -1)
+pub fn preview_continue(side: bool, next: Option<usize>) -> bool
+    ensures result == (side || is_some(next))
 {
-    return side || next != -1;
+    match next {
+        Some(_) => { return true; }
+        None => { return side; }
+    }
 }
 
 fn has_feature(features: Vec<String>, name: str) -> bool
@@ -361,50 +376,63 @@ fn has_feature(features: Vec<String>, name: str) -> bool
     return false;
 }
 
-pub fn peer_check(connected: bool, features: Vec<String>, kind: i64, permission_full: bool, participant: bool) -> i64
-    requires 0 <= kind && kind <= 5
-    ensures !connected ==> result == 1
-    ensures connected && ((exists k in 0..len(features): string_eq(features[k], "transfer")) && (kind == 0 || (kind == 1 && (exists k in 0..len(features): string_eq(features[k], "transfer-sessions"))) || (kind == 2 && (exists k in 0..len(features): string_eq(features[k], "transfer-pane-sets"))) || (kind == 3 && (exists k in 0..len(features): string_eq(features[k], "transfer-folder"))) || (kind == 4 && (exists k in 0..len(features): string_eq(features[k], "transfer-skills"))) || (kind == 5 && (exists k in 0..len(features): string_eq(features[k], "transfer-mcp"))))) ==> ((permission_full && !participant ==> result == 0) && ((!permission_full || participant) ==> result == 3))
-    ensures connected && !((exists k in 0..len(features): string_eq(features[k], "transfer")) && (kind == 0 || (kind == 1 && (exists k in 0..len(features): string_eq(features[k], "transfer-sessions"))) || (kind == 2 && (exists k in 0..len(features): string_eq(features[k], "transfer-pane-sets"))) || (kind == 3 && (exists k in 0..len(features): string_eq(features[k], "transfer-folder"))) || (kind == 4 && (exists k in 0..len(features): string_eq(features[k], "transfer-skills"))) || (kind == 5 && (exists k in 0..len(features): string_eq(features[k], "transfer-mcp"))))) ==> result == 2
+fn kind_ok(features: Vec<String>, kind: Kind) -> bool
+    ensures result == (kind == Kind::Notes || kind == Kind::Boards || (kind == Kind::Sessions && (exists k in 0..len(features): string_eq(features[k], "transfer-sessions"))) || (kind == Kind::PaneSets && (exists k in 0..len(features): string_eq(features[k], "transfer-pane-sets"))) || (kind == Kind::Folder && (exists k in 0..len(features): string_eq(features[k], "transfer-folder"))) || (kind == Kind::Skills && (exists k in 0..len(features): string_eq(features[k], "transfer-skills"))) || (kind == Kind::Mcp && (exists k in 0..len(features): string_eq(features[k], "transfer-mcp"))) || (kind == Kind::Themes && (exists k in 0..len(features): string_eq(features[k], "transfer-themes"))))
 {
-    if !connected { return 1; }
-    if !has_feature(features, "transfer") { return 2; }
-    if (kind == 1 && !has_feature(features, "transfer-sessions"))
-        || (kind == 2 && !has_feature(features, "transfer-pane-sets"))
-        || (kind == 3 && !has_feature(features, "transfer-folder"))
-        || (kind == 4 && !has_feature(features, "transfer-skills"))
-        || (kind == 5 && !has_feature(features, "transfer-mcp")) { return 2; }
-    if !permission_full || participant { return 3; }
-    return 0;
+    match kind {
+        Kind::Sessions => { return has_feature(features, "transfer-sessions"); }
+        Kind::PaneSets => { return has_feature(features, "transfer-pane-sets"); }
+        Kind::Folder => { return has_feature(features, "transfer-folder"); }
+        Kind::Skills => { return has_feature(features, "transfer-skills"); }
+        Kind::Mcp => { return has_feature(features, "transfer-mcp"); }
+        Kind::Themes => { return has_feature(features, "transfer-themes"); }
+        Kind::Notes => { return true; }
+        Kind::Boards => { return true; }
+    }
 }
 
-pub fn error_code(transfer_error: str, app_action_code: str, code: str, i18n_key: str) -> i64
-    ensures (string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) ==> result == 1
-    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && (string_eq(transfer_error, "peer-outdated")) ==> result == 2
-    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !(string_eq(transfer_error, "peer-outdated")) && (string_eq(transfer_error, "denied")) ==> result == 3
-    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !(string_eq(transfer_error, "peer-outdated")) && !(string_eq(transfer_error, "denied")) && (string_eq(code, "too-large")) ==> result == 4
-    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !(string_eq(transfer_error, "peer-outdated")) && !(string_eq(transfer_error, "denied")) && !(string_eq(code, "too-large")) && (string_eq(code, "transfer-undo-blocked") || string_eq(i18n_key, "transfer.undoBlocked")) ==> result == 5
-    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !(string_eq(transfer_error, "peer-outdated")) && !(string_eq(transfer_error, "denied")) && !(string_eq(code, "too-large")) && !(string_eq(code, "transfer-undo-blocked") || string_eq(i18n_key, "transfer.undoBlocked")) ==> result == 0
+pub fn peer_check(connected: bool, features: Vec<String>, kind: Option<Kind>, permission_full: bool, participant: bool) -> Peer
+    ensures !connected ==> result == Peer::Offline
+    ensures connected && ((exists k in 0..len(features): string_eq(features[k], "transfer")) && (!is_some(kind) || some_val(kind) == Kind::Notes || some_val(kind) == Kind::Boards || (some_val(kind) == Kind::Sessions && (exists k in 0..len(features): string_eq(features[k], "transfer-sessions"))) || (some_val(kind) == Kind::PaneSets && (exists k in 0..len(features): string_eq(features[k], "transfer-pane-sets"))) || (some_val(kind) == Kind::Folder && (exists k in 0..len(features): string_eq(features[k], "transfer-folder"))) || (some_val(kind) == Kind::Skills && (exists k in 0..len(features): string_eq(features[k], "transfer-skills"))) || (some_val(kind) == Kind::Mcp && (exists k in 0..len(features): string_eq(features[k], "transfer-mcp"))) || (some_val(kind) == Kind::Themes && (exists k in 0..len(features): string_eq(features[k], "transfer-themes"))))) ==> ((permission_full && !participant ==> result == Peer::Ok) && ((!permission_full || participant) ==> result == Peer::Denied))
+    ensures connected && !((exists k in 0..len(features): string_eq(features[k], "transfer")) && (!is_some(kind) || some_val(kind) == Kind::Notes || some_val(kind) == Kind::Boards || (some_val(kind) == Kind::Sessions && (exists k in 0..len(features): string_eq(features[k], "transfer-sessions"))) || (some_val(kind) == Kind::PaneSets && (exists k in 0..len(features): string_eq(features[k], "transfer-pane-sets"))) || (some_val(kind) == Kind::Folder && (exists k in 0..len(features): string_eq(features[k], "transfer-folder"))) || (some_val(kind) == Kind::Skills && (exists k in 0..len(features): string_eq(features[k], "transfer-skills"))) || (some_val(kind) == Kind::Mcp && (exists k in 0..len(features): string_eq(features[k], "transfer-mcp"))) || (some_val(kind) == Kind::Themes && (exists k in 0..len(features): string_eq(features[k], "transfer-themes"))))) ==> result == Peer::Outdated
 {
-    if string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found") { return 1; }
-    if string_eq(transfer_error, "peer-outdated") { return 2; }
-    if string_eq(transfer_error, "denied") { return 3; }
-    if string_eq(code, "too-large") { return 4; }
-    if string_eq(code, "transfer-undo-blocked") || string_eq(i18n_key, "transfer.undoBlocked") { return 5; }
-    return 0;
+    if !connected { return Peer::Offline; }
+    if !has_feature(features, "transfer") { return Peer::Outdated; }
+    match kind {
+        Some(wanted) => { if !kind_ok(features, wanted) { return Peer::Outdated; } }
+        None => {}
+    }
+    if !permission_full || participant { return Peer::Denied; }
+    return Peer::Ok;
 }
 
-pub fn progress_action(cancelled: bool, last: i64, now: i64, has_timer: bool) -> i64
+pub fn error_code(transfer_error: str, app_action_code: str, code: str, i18n_key: str) -> TransferError
+    ensures (string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) ==> result == TransferError::PeerOffline
+    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && string_eq(transfer_error, "peer-outdated") ==> result == TransferError::PeerOutdated
+    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !string_eq(transfer_error, "peer-outdated") && string_eq(transfer_error, "denied") ==> result == TransferError::Denied
+    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !string_eq(transfer_error, "peer-outdated") && !string_eq(transfer_error, "denied") && string_eq(code, "too-large") ==> result == TransferError::TooLarge
+    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !string_eq(transfer_error, "peer-outdated") && !string_eq(transfer_error, "denied") && !string_eq(code, "too-large") && (string_eq(code, "transfer-undo-blocked") || string_eq(i18n_key, "transfer.undoBlocked")) ==> result == TransferError::UndoBlocked
+    ensures !(string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found")) && !string_eq(transfer_error, "peer-outdated") && !string_eq(transfer_error, "denied") && !string_eq(code, "too-large") && !(string_eq(code, "transfer-undo-blocked") || string_eq(i18n_key, "transfer.undoBlocked")) ==> result == TransferError::Failed
+{
+    if string_eq(transfer_error, "peer-offline") || string_eq(app_action_code, "computer-disconnected") || string_eq(app_action_code, "computer-not-found") { return TransferError::PeerOffline; }
+    if string_eq(transfer_error, "peer-outdated") { return TransferError::PeerOutdated; }
+    if string_eq(transfer_error, "denied") { return TransferError::Denied; }
+    if string_eq(code, "too-large") { return TransferError::TooLarge; }
+    if string_eq(code, "transfer-undo-blocked") || string_eq(i18n_key, "transfer.undoBlocked") { return TransferError::UndoBlocked; }
+    return TransferError::Failed;
+}
+
+pub fn progress_action(cancelled: bool, last: i64, now: i64, has_timer: bool) -> Progress
     requires -1000000000000000 <= last && last <= 1000000000000000
     requires -1000000000000000 <= now && now <= 1000000000000000
-    ensures cancelled ==> result == -1
-    ensures !cancelled && has_timer ==> result == -2
-    ensures !cancelled && !has_timer && now - last >= 200 ==> result == 0
-    ensures !cancelled && !has_timer && now - last < 200 ==> result == 200 - (now - last)
+    ensures cancelled ==> result == Progress::Ignore
+    ensures !cancelled && has_timer ==> result == Progress::QueueOnly
+    ensures !cancelled && !has_timer && now - last >= 200 ==> result == Progress::SendNow
+    ensures !cancelled && !has_timer && now - last < 200 ==> is_variant(result, Progress::Delay) && i64(variant_field(result, Progress::Delay, ms)) == 200 - (now - last)
 {
-    if cancelled { return -1; }
-    let wait: i64 = progress_ms() - (now - last);
-    if wait <= 0 && !has_timer { return 0; }
-    if has_timer { return -2; }
-    return wait;
+    if cancelled { return Progress::Ignore; }
+    let wait: i64 = i64(progress_ms()) - (now - last);
+    if wait <= 0 && !has_timer { return Progress::SendNow; }
+    if has_timer { return Progress::QueueOnly; }
+    return Progress::Delay(u64(wait));
 }

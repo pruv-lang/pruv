@@ -1,7 +1,7 @@
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Layer { Global, Project, Session }
 pub enum AccountRef { Default, Named(String) }
-pub enum EmptyAccountKind { Rep(String), Main, Default, Chat(String), ChatDefault }
+pub enum EmptyAccountKind { Rep(String), Auto }
 
 fn chat_account(layer: Layer, has_session: bool, run_as: bool, chat_matches: bool, account: &str) -> Option<&str> {
     if layer == Layer::Session && has_session && !run_as && chat_matches { Some(account) } else { None }
@@ -16,14 +16,9 @@ pub fn inherited_account(rep: &str, layer: Layer, has_session: bool, run_as: boo
     AccountRef::Default
 }
 
-pub fn empty_account_kind(rep: &str, layer: Layer, has_session: bool, run_as: bool, chat_matches: bool, account: &str) -> EmptyAccountKind {
+pub fn empty_account_kind(rep: &str) -> EmptyAccountKind {
     if !rep.is_empty() { return EmptyAccountKind::Rep(rep.to_owned()); }
-    if layer != Layer::Session { return EmptyAccountKind::Main; }
-    match chat_account(layer, has_session, run_as, chat_matches, account) {
-        Some(id) if !id.is_empty() => EmptyAccountKind::Chat(id.to_owned()),
-        Some(_) => EmptyAccountKind::ChatDefault,
-        None => EmptyAccountKind::Default,
-    }
+    EmptyAccountKind::Auto
 }
 
 #[derive(Clone, Copy)]
@@ -63,9 +58,9 @@ pub fn target_text(engine: EngineId, model: &str, effort: &str, speed: &str) -> 
 #[derive(Clone, Copy, Debug)]
 pub enum RoleId { Research, Design, Implement, Verify, Review, Chores, Debate, Docs, Translate }
 #[derive(Clone, Copy, Debug)]
-pub enum RuleKey { Frequency, ReviewRounds, AllowWrite, MainApplies, AllowedTargets, Notes, DelegationAccounts }
+pub enum RuleKey { Frequency, ReviewRounds, AllowWrite, MainApplies, AllowedTargets, Notes, DelegationAccounts, StartFallback }
 const ROLE_IDS: [RoleId; 9] = [RoleId::Research, RoleId::Design, RoleId::Implement, RoleId::Verify, RoleId::Review, RoleId::Chores, RoleId::Debate, RoleId::Docs, RoleId::Translate];
-const RULE_KEYS: [RuleKey; 7] = [RuleKey::Frequency, RuleKey::ReviewRounds, RuleKey::AllowWrite, RuleKey::MainApplies, RuleKey::AllowedTargets, RuleKey::Notes, RuleKey::DelegationAccounts];
+const RULE_KEYS: [RuleKey; 8] = [RuleKey::Frequency, RuleKey::ReviewRounds, RuleKey::AllowWrite, RuleKey::MainApplies, RuleKey::AllowedTargets, RuleKey::Notes, RuleKey::DelegationAccounts, RuleKey::StartFallback];
 
 pub struct Diff {
     pub roles: Vec<RoleId>,
@@ -80,14 +75,14 @@ fn entry_text(text: &str) -> &str {
     }
 }
 
-pub fn policy_diff(current: Vec<String>, saved: Vec<String>, rules_current: Vec<String>, rules_saved: Vec<String>) -> Diff {
+pub fn policy_diff(current_roles: &[String], saved_roles: &[String], current_rules: &[String], saved_rules: &[String]) -> Diff {
     let mut roles = Vec::new();
-    let mut rules = Vec::new();
     for i in 0..ROLE_IDS.len() {
-        if entry_text(&current[i]) != entry_text(&saved[i]) { roles.push(ROLE_IDS[i]); }
+        if entry_text(&current_roles[i]) != entry_text(&saved_roles[i]) { roles.push(ROLE_IDS[i]); }
     }
+    let mut rules = Vec::new();
     for i in 0..RULE_KEYS.len() {
-        if rules_current[i] != rules_saved[i] { rules.push(RULE_KEYS[i]); }
+        if current_rules[i] != saved_rules[i] { rules.push(RULE_KEYS[i]); }
     }
     let count = roles.len() + rules.len();
     Diff { roles, rules, count }

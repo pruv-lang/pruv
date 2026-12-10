@@ -1,4 +1,4 @@
-"""LMAP-HY correctness gate and opt-in performance smoke."""
+"""LMAP-HY / LMAP-YB correctness gate and opt-in performance smoke."""
 import argparse
 import importlib.util
 import os
@@ -15,7 +15,7 @@ HAND = HERE / "hand/pagefit.rs"
 ROOT = HERE / "root.pruv"
 LAIR = Path("/Users/spica4345/Projects/lair")
 COMPILER = Path("/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc")
-PIN = "8bd72631"
+PIN = "dc75b4738"
 FILES = (
     "src/renderer/screen-ai-result.ts",
     "src/desktop/transfer/coordinator.ts",
@@ -26,16 +26,17 @@ MUTANTS = (
     ("page-stop", "if item >= budget { break; }", "if item >= budget || end > start { break; }"),
     ("fill-stop", "if item >= room { break; }", "if item >= room || kept > 0 { break; }"),
     ("inline-stop", "if item >= room { return false; }", "if i > 0 || item >= room { return false; }"),
+    ("themes-free", 'Kind::Themes => { return has_feature(features, "transfer-themes"); }',
+     "Kind::Themes => { return true; }"),
+    ("denied-first", """    if !has_feature(features, "transfer") { return Peer::Outdated; }
+""", """    if !permission_full || participant { return Peer::Denied; }
+    if !has_feature(features, "transfer") { return Peer::Outdated; }
+"""),
+    ("queue-for-send", "if wait <= 0 && !has_timer { return Progress::SendNow; }",
+     "if wait <= 0 && !has_timer { return Progress::QueueOnly; }"),
+    ("null-boundary", "if start < size && start == end { return Paged::Null; }",
+     "if start <= size && start == end { return Paged::Null; }"),
 )
-ABI = {
-    "rust": """
-fn result_bytes(value: &String) -> &[u8] { value.as_bytes() }
-""",
-    "llvm": """
-use sol::pruv_owned::PruvText;
-fn result_bytes(value: &PruvText) -> &[u8] { value.as_slice() }
-""",
-}
 
 
 def command(*args, allowed=(0,), **kwargs):
@@ -102,12 +103,25 @@ def main():
         print(oracle.stdout.decode().strip(), flush=True)
         g2, run = common.configure(work)
         harness = (HERE / "harness.rs").read_text().replace("@HAND@", str(HAND))
+        sys.path.insert(0, str(HERE.parents[2] / "tests"))
+        import llvm_lto
 
         def build(backend, source, dest):
-            return common.build(g2, run, "rs", backend, source, dest,
-                                harness.replace("@ABI@", ABI[backend]), "pagefit",
-                                ["--manifest", str(source.with_name("pruv.json")),
-                                 "--proof-cache", str(work / "proof-cache")])
+            dest.mkdir(parents=True, exist_ok=True)
+            flags = ["--manifest", str(source.with_name("pruv.json")), "--proof-cache", str(work / "proof-cache")]
+            compiled = g2.compile_pruv("rs", str(source), str(dest), backend, flags)
+            if compiled["rc"]:
+                raise RuntimeError("compile/verify failed: " + str(compiled["errors"] or compiled["stderr"]))
+            link = []
+            if compiled["ll"]:
+                clang = os.getenv("PRUV_CLANG") or shutil.which("clang") or "clang"
+                link = llvm_lto.bench_link_args(clang, compiled["ll"], HERE.parents[2] / "pruvc/runtime.c",
+                                                rustc=g2.RUSTC)
+            main_rs = dest / "main.rs"
+            main_rs.write_text(harness.replace("@SOL@", compiled["rs"]))
+            exe = dest / "runner"
+            run([g2.RUSTC, "-O", "--edition", "2021", main_rs, "-o", exe, *link])
+            return exe
 
         original = ROOT.read_text()
         for name, old, new in MUTANTS:
@@ -132,7 +146,14 @@ def main():
                 if pruv_ok:
                     for name, _, _ in MUTANTS:
                         mutant = work / name / "root.pruv"
-                        runner = build(backend, mutant, work / backend / name)
+                        try:
+                            runner = build(backend, mutant, work / backend / name)
+                        except RuntimeError as exc:
+                            if '"verify"' not in str(exc) and "'verify'" not in str(exc):
+                                raise
+                            print(f"{label}/{name}: rejected by the verifier", flush=True)
+                            killed += 1
+                            continue
                         killed += not compare(runner, f"{label}/{name}", "pruv", wire)
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 print(f"{label}: {exc}", file=sys.stderr, flush=True)

@@ -1,6 +1,6 @@
 pub enum Layer { Global, Project, Session }
 pub enum AccountRef { Default, Named(name: String) }
-pub enum EmptyAccountKind { Rep(name: String), Main, Default, Chat(name: String), ChatDefault }
+pub enum EmptyAccountKind { Rep(name: String), Auto }
 
 fn chat_account(layer: Layer, has_session: bool, run_as: bool, chat_matches: bool, account: str) -> Option<ref str> from(account)
   ensures is_some(result) == (layer == Layer::Session && has_session && !run_as && chat_matches)
@@ -27,27 +27,16 @@ pub fn inherited_account(rep: str, layer: Layer, has_session: bool, run_as: bool
     return AccountRef::Default;
 }
 
-pub fn empty_account_kind(rep: str, layer: Layer, has_session: bool, run_as: bool, chat_matches: bool, account: str) -> EmptyAccountKind ! alloc
+pub fn empty_account_kind(rep: str) -> EmptyAccountKind ! alloc
   ensures is_variant(result, EmptyAccountKind::Rep) == (len(rep) != 0)
   ensures is_variant(result, EmptyAccountKind::Rep) ==> string_eq(variant_field(result, EmptyAccountKind::Rep, name), rep)
-  ensures is_variant(result, EmptyAccountKind::Main) == (len(rep) == 0 && layer != Layer::Session)
-  ensures is_variant(result, EmptyAccountKind::Default) == (len(rep) == 0 && layer == Layer::Session && !(has_session && !run_as && chat_matches))
-  ensures is_variant(result, EmptyAccountKind::ChatDefault) == (len(rep) == 0 && (layer == Layer::Session && has_session && !run_as && chat_matches) && len(account) == 0)
-  ensures is_variant(result, EmptyAccountKind::Chat) ==> string_eq(variant_field(result, EmptyAccountKind::Chat, name), account)
 {
     if len(rep) != 0 { return EmptyAccountKind::Rep(string_from(rep)); }
-    if layer != Layer::Session { return EmptyAccountKind::Main; }
-    match chat_account(layer, has_session, run_as, chat_matches, account) {
-        Some(id) => {
-            if len(id) != 0 { return EmptyAccountKind::Chat(string_from(id)); }
-            return EmptyAccountKind::ChatDefault;
-        },
-        None => { return EmptyAccountKind::Default; },
-    }
+    return EmptyAccountKind::Auto;
 }
 
 pub enum EngineId { Codex, Claude, Grok, Agy, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor, Retired }
-pub fn engine_label(engine: EngineId) -> str
+fn engine_label(engine: EngineId) -> str
   ensures engine == EngineId::Codex ==> string_eq(result, "Codex")
   ensures engine == EngineId::Claude ==> string_eq(result, "Claude")
   ensures engine == EngineId::Grok ==> string_eq(result, "Grok")
@@ -99,3 +88,89 @@ pub fn target_text(engine: EngineId, model: str, effort: str, speed: str) -> Str
     return move text;
 }
 
+pub enum RoleId { Research, Design, Implement, Verify, Review, Chores, Debate, Docs, Translate }
+pub enum RuleKey { Frequency, ReviewRounds, AllowWrite, MainApplies, AllowedTargets, Notes, DelegationAccounts, StartFallback }
+pub struct Diff { roles: Vec<RoleId>, rules: Vec<RuleKey>, count: usize }
+
+fn entry_text(text: str) -> ref str from(text)
+  ensures (string_eq(text, "{}") || string_eq(text, "undefined")) ==> len(result) == 0
+  ensures !(string_eq(text, "{}") || string_eq(text, "undefined")) ==> string_eq(result, text)
+{
+    if string_eq(text, "{}") || string_eq(text, "undefined") { return ""; }
+    return text;
+}
+
+fn role_at(i: usize) -> RoleId
+  requires i < 9
+  ensures i == 0 ==> result == RoleId::Research
+  ensures i == 1 ==> result == RoleId::Design
+  ensures i == 2 ==> result == RoleId::Implement
+  ensures i == 3 ==> result == RoleId::Verify
+  ensures i == 4 ==> result == RoleId::Review
+  ensures i == 5 ==> result == RoleId::Chores
+  ensures i == 6 ==> result == RoleId::Debate
+  ensures i == 7 ==> result == RoleId::Docs
+  ensures i == 8 ==> result == RoleId::Translate
+{
+    if i == 0 { return RoleId::Research; }
+    if i == 1 { return RoleId::Design; }
+    if i == 2 { return RoleId::Implement; }
+    if i == 3 { return RoleId::Verify; }
+    if i == 4 { return RoleId::Review; }
+    if i == 5 { return RoleId::Chores; }
+    if i == 6 { return RoleId::Debate; }
+    if i == 7 { return RoleId::Docs; }
+    return RoleId::Translate;
+}
+
+fn rule_at(i: usize) -> RuleKey
+  requires i < 8
+  ensures i == 0 ==> result == RuleKey::Frequency
+  ensures i == 1 ==> result == RuleKey::ReviewRounds
+  ensures i == 2 ==> result == RuleKey::AllowWrite
+  ensures i == 3 ==> result == RuleKey::MainApplies
+  ensures i == 4 ==> result == RuleKey::AllowedTargets
+  ensures i == 5 ==> result == RuleKey::Notes
+  ensures i == 6 ==> result == RuleKey::DelegationAccounts
+  ensures i == 7 ==> result == RuleKey::StartFallback
+{
+    if i == 0 { return RuleKey::Frequency; }
+    if i == 1 { return RuleKey::ReviewRounds; }
+    if i == 2 { return RuleKey::AllowWrite; }
+    if i == 3 { return RuleKey::MainApplies; }
+    if i == 4 { return RuleKey::AllowedTargets; }
+    if i == 5 { return RuleKey::Notes; }
+    if i == 6 { return RuleKey::DelegationAccounts; }
+    return RuleKey::StartFallback;
+}
+
+pub fn policy_diff(current_roles: Vec<String>, saved_roles: Vec<String>, current_rules: Vec<String>, saved_rules: Vec<String>) -> Diff ! alloc
+  requires len(current_roles) == 9 && len(saved_roles) == 9 && len(current_rules) == 8 && len(saved_rules) == 8
+  ensures len(result.roles) <= 9 && len(result.rules) <= 8
+  ensures result.count == len(result.roles) + len(result.rules)
+{
+    let mut roles: Vec<RoleId> = vec_new::<RoleId>();
+    let mut i: usize = 0;
+    while i < 9
+        invariant i <= 9 && len(roles) <= i
+        decreases 9 - i64(i)
+    {
+        if !string_eq(entry_text(vec_get::<String>(current_roles, i64(i))), entry_text(vec_get::<String>(saved_roles, i64(i)))) {
+            roles = vec_push::<RoleId>(move roles, role_at(i));
+        }
+        i = i + 1;
+    }
+    let mut rules: Vec<RuleKey> = vec_new::<RuleKey>();
+    let mut k: usize = 0;
+    while k < 8
+        invariant k <= 8 && len(rules) <= k && len(roles) <= 9
+        decreases 8 - i64(k)
+    {
+        if !string_eq(vec_get::<String>(current_rules, i64(k)), vec_get::<String>(saved_rules, i64(k))) {
+            rules = vec_push::<RuleKey>(move rules, rule_at(k));
+        }
+        k = k + 1;
+    }
+    let count: usize = usize(len(roles) + len(rules));
+    return Diff { roles: move roles, rules: move rules, count: count };
+}
