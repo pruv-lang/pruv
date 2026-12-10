@@ -1,4 +1,4 @@
-// LMAP-AI / LMAP-XS hand Rust (written first): Lair dc75b4738 import checks. parseCsv and mapPasswordRows
+// LMAP-AI / LMAP-XS / LMAP-ZZ hand Rust (written first): Lair dc75b4738 import checks. parseCsv and mapPasswordRows
 // (src/desktop/browser/import/csv.ts), zipUncompressedTotal (src/documents/zip.ts), looksBinary
 // (src/documents/decode.ts), safeDownloadName (src/desktop/browser/format.ts), completionBlockedName
 // (src/shared/code-completion.ts). Text is UTF-8 (`&str`); every delimiter the TS tests is ASCII, so byte offsets give
@@ -194,16 +194,11 @@ pub fn completion_blocked_name(path: &str) -> bool {
 }
 
 // ---------------------------------------------------------------- parseCsv
-// One row of `string[][]` (hand Rust would write `Vec<Vec<String>>`; Pruv refuses a nested Vec, LMAPAI-G1).
-pub struct Row {
-    pub cells: Vec<String>,
-}
-
-// The TS `endRow` closure state: rows so far, the current row and the field being built.
-pub struct Rows {
-    pub rows: Vec<Row>,
-    pub row: Vec<String>,
-    pub field: String,
+// The TS `endRow` closure state: rows (`string[][]`) so far, the current row and the field being built.
+struct Rows {
+    rows: Vec<Vec<String>>,
+    row: Vec<String>,
+    field: String,
 }
 
 // endRow: push the field; a row that is just one empty field is dropped.
@@ -212,11 +207,11 @@ fn end_row(st: &mut Rows) {
         return;
     }
     st.row.push(std::mem::take(&mut st.field));
-    st.rows.push(Row { cells: std::mem::take(&mut st.row) });
+    st.rows.push(std::mem::take(&mut st.row));
 }
 
 // Field text is appended in runs `text[lo..i]` (each run ends at an ASCII byte, so a char boundary).
-pub fn parse_csv(text: &str) -> Vec<Row> {
+pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
     let b = text.as_bytes();
     let n = b.len();
     let mut i: usize = 0;
@@ -302,12 +297,12 @@ fn same_name(h: &str, name: &str) -> bool {
 }
 
 // `header.findIndex(h => names.includes(h))`
-fn find<const N: usize>(header: &Row, names: [&str; N]) -> Option<usize> {
+fn find<const N: usize>(header: &[String], names: [&str; N]) -> Option<usize> {
     let mut k: usize = 0;
-    while k < header.cells.len() {
+    while k < header.len() {
         let mut j: usize = 0;
         while j < N {
-            if same_name(&header.cells[k], names[j]) {
+            if same_name(&header[k], names[j]) {
                 return Some(k);
             }
             j += 1;
@@ -336,14 +331,14 @@ fn owned(s: &str, trim: bool) -> String {
 }
 
 // `r[col] ?? ''` (trimmed or not)
-fn cell(row: &Row, col: usize, trim: bool) -> String {
-    if col < row.cells.len() {
-        return owned(&row.cells[col], trim);
+fn cell(row: &[String], col: usize, trim: bool) -> String {
+    if col < row.len() {
+        return owned(&row[col], trim);
     }
     String::new()
 }
 
-pub fn map_password_rows(rows: &Vec<Row>) -> Option<Vec<Login>> {
+pub fn map_password_rows(rows: &Vec<Vec<String>>) -> Option<Vec<Login>> {
     let url_names: [&str; 5] = ["url", "website", "login_uri", "hostname", "web site"];
     let user_names: [&str; 4] = ["username", "user name", "login", "login_username"];
     let password_names: [&str; 2] = ["password", "login_password"];
@@ -363,22 +358,22 @@ pub fn map_password_rows(rows: &Vec<Row>) -> Option<Vec<Login>> {
     let mut items: Vec<Login> = Vec::new();
     let mut i: usize = 1;
     while i < rows.len() {
-        let row = &rows[i];
+        let line = &rows[i];
         let mut name = String::new();
         if let Some(col) = user {
-            name = cell(row, col, false);
+            name = cell(line, col, false);
         }
         let mut otpauth: Option<String> = None;
         if let Some(col) = otp {
-            let code = cell(row, col, true);
+            let code = cell(line, col, true);
             if !code.is_empty() {
                 otpauth = Some(code);
             }
         }
         items.push(Login {
-            url: cell(row, url, true),
+            url: cell(line, url, true),
             username: name,
-            password: cell(row, password, false),
+            password: cell(line, password, false),
             otpauth,
         });
         i += 1;

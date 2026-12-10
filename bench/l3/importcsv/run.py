@@ -1,15 +1,16 @@
-"""LMAP-AI / LMAP-XS runner: fixed and random cases judged by Node on the Lair source at dc75b4738, hand Rust and Pruv
+"""LMAP-AI / LMAP-XS / LMAP-ZZ runner: fixed and random cases judged by Node on the Lair source at dc75b4738, hand Rust and Pruv
 compared on rs/rust and rs/llvm; the header-name tables of root.pruv and the hand checked against the TS literals;
-mutants of root.pruv; a perf smoke (M/L) of time, allocations and peak heap against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--pruvc PATH]"""
+mutants of root.pruv; a perf smoke (M/L) of time, allocations and peak heap against hand; a structure check of the fns
+and types of root.pruv against the hand. The Lair repo is $LAIR_REPO (default ~/Projects/lair), or --lair-copy.
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--pruvc PATH]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, os, random, re, shutil, struct, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, struct, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 WORK = HERE / 'work'
-LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/Lair'))
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
 LAIR_COMMIT = 'dc75b4738'
 sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto
@@ -17,7 +18,7 @@ spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'sup
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -30,7 +31,8 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/importcsv.rs'
 
-# The judged source lines as (file, first line, last line) of the file at LAIR_COMMIT. No Lair text is kept here.
+# The judged source lines as (file, first line, last line, sha256 of the lines joined by '\n') of the file at
+# LAIR_COMMIT. No Lair text is kept here: each range is asserted by number + sha256.
 CSV = 'src/desktop/browser/import/csv.ts'
 PROTOCOL = 'src/desktop/browser/import/protocol.ts'
 ZIP = 'src/documents/zip.ts'
@@ -38,15 +40,24 @@ DECODE = 'src/documents/decode.ts'
 FORMAT = 'src/desktop/browser/format.ts'
 COMPLETION = 'src/shared/code-completion.ts'
 PIECES = [
-    (PROTOCOL, 6, 6),       # ImportLogin
-    (CSV, 2, 2),            # import type
-    (CSV, 4, 31),           # parseCsv
-    (CSV, 33, 36),          # the four header-name arrays
-    (CSV, 38, 57),          # mapPasswordRows
-    (ZIP, 2, 21),           # zipUncompressedTotal
-    (DECODE, 14, 14),       # looksBinary
-    (FORMAT, 2, 7),         # stripDownloadName, safeDownloadName
-    (COMPLETION, 13, 19),   # completionBlockedName
+    (PROTOCOL, 6, 6,       # ImportLogin
+     '3d0ecf3742673c355e5821eeac92a273a0701083a37543a6a114ae42d5e6aad5'),
+    (CSV, 2, 2,            # import type
+     '7a195a39ab67f0a5b1f3ed1474b96cb6b8e0a7c7fb6d429ddc88ee410f5f81dd'),
+    (CSV, 4, 31,           # parseCsv
+     '0f653c4e9a87d8e9f2404daa413e9fead3eaff71527447e0c679a36bcac7ed1c'),
+    (CSV, 33, 36,          # the four header-name arrays
+     'bc7344a911a5fdd49cefa75255dc1c8e2d43cedfd9855a5c1e0170dfe2b25722'),
+    (CSV, 38, 57,          # mapPasswordRows
+     'eee6c31877ffe929a02fdc4911b2710a8142a4a93df547a26faa8727aaa24d9b'),
+    (ZIP, 2, 21,           # zipUncompressedTotal
+     '8f2d94fad5c85380741bb9033dc3944e3ef18f94a938ab797869e33034b18be7'),
+    (DECODE, 14, 14,       # looksBinary
+     '9bd90ef7894a5fafd2a2baa4ea6a5d73c9aed3e876df723d572a4f5de376d57a'),
+    (FORMAT, 2, 7,         # stripDownloadName, safeDownloadName
+     '5b3c4883090947fb041d6b56f99c8ad75e8b5700b005ca6c034081a4c25ba21a'),
+    (COMPLETION, 13, 19,   # completionBlockedName
+     '5e53abacdb0113bd6dbd0d35379b33f5cff4e777b03e5a1c17be953e128a12f6'),
 ]
 ASCII_TRIM = r".replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '')"
 ASCII_LOWER = '.replace(/[A-Z]+/g, u => u.toLowerCase())'
@@ -71,10 +82,12 @@ def source_text(path):
 def piece_texts():
     files = {}
     out = []
-    for path, first, last in PIECES:
+    for path, first, last, digest in PIECES:
         if path not in files:
             files[path] = source_text(path).split('\n')
-        out.append('\n'.join(files[path][first - 1:last]))
+        text = '\n'.join(files[path][first - 1:last])
+        assert hashlib.sha256(text.encode()).hexdigest() == digest, (path, first, last)
+        out.append(text)
     return out
 
 
@@ -294,10 +307,33 @@ def fixed_cases():
     return cases
 
 
+# LMAP-ZZ: row tables past 32 rows (the LG7-8 stack / heap row-header switch on rs/llvm), empty rows next to long ones
+def table_cases():
+    head = ['url', 'password', 'username', 'otpauth']
+    cases = []
+    for n in (32, 33, 40):
+        text = 'url,password,username,otpauth\n' + ''.join(f'u{k},p{k},n{k},o{k}\n' for k in range(n - 1))
+        cases.append({'p': 'C', 't': hx(text)})
+        cases.append({'p': 'P', 'rows': [head] + [[f'u{k}', f'p{k}', f'n{k}', f'o{k}'] for k in range(n - 1)]})
+        cases.append({'p': 'P', 'rows': [head] + [['x'] * (k % 7) if k % 3 else [] for k in range(n - 1)]})
+        cases.append({'p': 'P', 'rows': [[]] * n})
+    cases.append({'p': 'C', 't': hx('\n' * 40)})
+    cases.append({'p': 'P', 'rows': [[]] * 3})
+    cases.append({'p': 'P', 'rows': [head, [], ['a'] * 50, [], ['a', 'b']]})
+    cases.append({'p': 'P', 'rows': [head + ['x'] * 60, [], ['v'] * 64]})
+    for cs in cases:
+        if cs['p'] == 'P':
+            cs['rows'] = [[hx(x) for x in row] for row in cs['rows']]
+    return cases
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = fixed_cases()
     print(f'fixed cases (LMAPWXWY-T1): {len(cases)}')
+    tables = table_cases()
+    print(f'fixed row-table cases (LMAP-ZZ): {len(tables)}')
+    cases += tables
     cases += [{'p': 'C', 't': hx(t)} for t in CSV_PINS]
     cases += [{'p': 'P', 'rows': [[hx(x) for x in row] for row in rows]} for rows in P_PINS]
     cases += [{'p': 'Z', 't': b.hex()} for b in zip_pins()]
@@ -377,6 +413,7 @@ def build(backend, tag, root=None):
 def judged_cases():
     cases = gen_cases()
     (WORK / 'cases.json').write_text(json.dumps(cases))
+    print('cases by family:', {p: sum(cs['p'] == p for cs in cases) for p in 'CPZBSK'})
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
     if p.returncode:
@@ -473,10 +510,10 @@ MUTANTS = [
     ('url_name', '"login_uri", "hostname"', '"login_url", "hostname"'),
     ('header_trim', '  while lo < hi && is_space(h[lo])\n', '  while lo < hi && h[lo] == 0\n'),
     ('pw_null', '  let Some(password) = find(header, password_names) else {\n    return None;\n  };', '  let Some(password) = find(header, password_names) else {\n    return Some(vec_new::<Login>());\n  };'),
-    ('url_trim', 'url: cell(row, url, true),', 'url: cell(row, url, false),'),
-    ('user_trim', 'name = cell(row, col, false);', 'name = cell(row, col, true);'),
-    ('pw_trim', 'password: cell(row, password, false),', 'password: cell(row, password, true),'),
-    ('otp_trim', 'let code: String = cell(row, col, true);', 'let code: String = cell(row, col, false);'),
+    ('url_trim', 'url: cell(line, url, true),', 'url: cell(line, url, false),'),
+    ('user_trim', 'name = cell(line, col, false);', 'name = cell(line, col, true);'),
+    ('pw_trim', 'password: cell(line, password, false),', 'password: cell(line, password, true),'),
+    ('otp_trim', 'let code: String = cell(line, col, true);', 'let code: String = cell(line, col, false);'),
     ('otp_empty_kept', 'if len(code) != 0 {', 'if len(code) >= 0 {'),
     ('otp_short', 'if len(code) != 0 {', 'if len(code) > 1 {'),
 ]
@@ -531,15 +568,36 @@ def run_perf():
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """the same types and fns in the same order, and per fn the same count of loops and pushes (Vec and String)"""
+    hand, root = HAND.read_text(), ROOT.read_text()
+    diffs = 0
+    for what, pat in (('types', r'^(?:pub )?(?:struct|enum) (\w+)'), ('fns', r'^(?:pub )?fn (\w+)')):
+        hd, pv = re.findall(pat, hand, re.M), re.findall(pat, root, re.M)
+        print(f'structure: {what} root.pruv {len(pv)}, hand {len(hd)}, '
+              + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
+        diffs += pv != hd
+
+    def bodies(src):
+        out = {}
+        for m in re.finditer(r'^(?:pub )?fn (\w+).*?^}', src, re.M | re.S):
+            out[m.group(1)] = re.sub(r'//.*', '', m.group(0))
+        return out
+    hb, rb = bodies(hand), bodies(root)
+    for name in hb:
+        if name not in rb:
+            continue
+        h = (len(re.findall(r'\b(?:while|for) ', hb[name])), len(re.findall(r'\.push(?:_str)?\(', hb[name])))
+        r = (len(re.findall(r'\b(?:while|for) ', rb[name])), len(re.findall(r'\b(?:vec_push|string_push\w*)\b', rb[name])))
+        if h != r:
+            print(f'  {name}: hand loops/pushes {h}, root {r}')
+            diffs += 1
+    print(f'structure diff vs hand: {diffs} (over {len(hb)} fns)')
+    return bool(diffs)
 
 
 failed = check_structure()
+if args.only == 'structure':
+    sys.exit(1 if failed else 0)
 if args.only in (None, 'cases', 'mutants'):
     failed |= check_tables()
     cases, expect = judged_cases()
