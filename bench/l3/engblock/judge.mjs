@@ -1,7 +1,7 @@
 // LMAP-AAO output judge. Usage: node judge.mjs <lair module dir> <cases.json> -> one line per case on stdout.
 // Judged at Lair dc75b4738: src/shared/contracts.ts (ENGINE_IDS, ACP_ENGINE_IDS), src/logic/engines.ts (isAcpEngine),
 // src/backend/engine-blocked.ts (terminalLoginCommand, engineBlockedError), src/backend/engine-active-count.ts
-// (engineRunCount). run.py cuts those line ranges (asserted by number and sha256) into one scratch module behind a stub
+// (engineRunCount, EngineRunCountDeps). run.py cuts those line ranges (asserted by number and sha256) into one scratch module behind a stub
 // prelude for what engine-blocked.ts imports (texts and module state, not ported), so no Electron / node import of those
 // files is loaded. Node strips the types and runs the lines as written. No known difference (README).
 // Encodings (harness.rs prints the same):
