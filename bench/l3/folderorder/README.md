@@ -1,81 +1,84 @@
-# LMAP-DO — session folder order (Lair `session-folder-order.ts`)
+# LMAP-ACH (was LMAP-DO) — session folder order (Lair `session-folder-order.ts`)
 
-Lair commit `2b94c19e`.
+Lair commit `dc75b4738`.
 
 | Piece | Lair file:line | Here |
 |---|---|---|
-| `SessionFolderOrderDeps` | `src/backend/session-folder-order.ts:5` | per-field folder lists (Map iteration order); the host keeps the Map, `saveFolder`, `changed` |
-| `sortedFolders` | `src/backend/session-folder-order.ts:12` | `pub fn sorted_folders(...) -> Vec<i64>` + `fn sorts_after`, `fn stable_order`, `fn cmp_text` |
-| `reorderSessionFolders` (check + plan half) | `src/backend/session-folder-order.ts:23` | `fn check`, `fn plan` and the entries `reorder_check`, `reorder_bad_index`, `reorder_plan`, `reorder_changed` |
+| `SessionFolderOrderDeps` | `src/backend/session-folder-order.ts:5` | `Vec<Folder>` in Map iteration order; the host keeps the Map, `saveFolder`, `changed` |
+| `sortedFolders` | `src/backend/session-folder-order.ts:12` | `pub fn sorted_folders(folders) -> Vec<usize>` + `fn order_key`, `fn sorts_after`, `fn stable_order` |
+| `reorderSessionFolders` (check + plan half) | `src/backend/session-folder-order.ts:23` | `fn check` and the entry `pub fn reorder_plan(folders, folder_ids) -> Reorder` |
 
 Not ported: `deps.saveFolder`, `deps.folders.set`, `deps.changed()`, the `try/finally`, the `WireError` texts and the
 `{ ...folder, order }` record copies. The port returns the new order as folder indices and the list of folders the save
 loop would write; the host writes them.
 
 Files: `hand/folderorder.rs` (hand Rust, written first), `root.pruv` (the port, same structure), `harness.rs` (cases +
-perf), `judge.mjs` (Node judge on the exact Lair lines), `run.py` (runner), `pruv.json`.
+perf), `judge.mjs` (Node judge on the Lair lines cut by number), `run.py` (runner), `pruv.json`.
 
 ## Entries
 
-Folders are per-field lists, one element per folder in `deps.folders` iteration order:
-
-- `has_order: [i64]` — 1 when `order` is present; `order: [i64]` — its value (ignored when `has_order` is 0).
-- `created_at`, `ids: Vec<String>` — `createdAt`, `id`.
-- `folder_ids: Vec<String>` — the `folderIds` argument.
+`Folder { id: String, created_at: String, order: Option<i64> }`, one per folder in `deps.folders` iteration order;
+`folder_ids: Vec<String>` is the `folderIds` argument.
 
 | Entry | Returns |
 |---|---|
-| `sorted_folders(has_order, order, created_at, ids)` | folder indices in `sortedFolders` order |
-| `reorder_check(ids, folder_ids)` | 0 ok, 1 not found (`대화 폴더를 찾을 수 없어.`), 2 duplicate (`겹친 대화 폴더 번호가 있어.`) |
-| `reorder_bad_index(ids, folder_ids)` | the first position of `folder_ids` that throws, -1 if none |
-| `reorder_plan(..., folder_ids)` | folder indices in the new order (position = the new `order`), empty when the check fails |
-| `reorder_changed(..., folder_ids)` | the folders `saveFolder` is called with, in call order, empty when the check fails |
+| `sorted_folders(folders)` | folder indices in `sortedFolders` order |
+| `reorder_plan(folders, folder_ids)` | `Reorder::Planned(order, changed)`: folder indices in the new order (position = the new `order`) and the folders `saveFolder` is called with, in call order; or `NotFound(at)` / `Duplicate(at)`: the first position of `folder_ids` that throws, and why |
 
-The id → index table is a local `HashMap<String, i64>` (LG-MAP-L); `seen` is a `[bool]` per folder index. The
-`requires` pin equal list lengths; the `ensures` pin codes to {0, 1, 2}, `at` in range exactly when the code is not 0,
-result indices in range, at most `n + len(folder_ids)` results, empty results on a failed check, and an empty
-`folder_ids` giving code 0 and every folder in the plan.
+The id → index table is a local `HashMap<ref str, usize>` whose keys borrow from the folders; `seen` is a `[bool]` per
+folder index. The `ensures` pin: result indices in range, `at` inside `folder_ids`, at most `n + len(folder_ids)`
+results, `changed` no longer than the order, an empty `folder_ids` giving `Planned` with every folder, and all of them
+changed when no folder has a stored order.
 
 ## Intent / bug / accident
 
 | Row | TS | Port | Kind |
 |---|---|---|---|
-| KD-1 | `createdAt` / `id` ties broken by `localeCompare` (ICU collation) | UTF-8 byte compare (`cmp_text` calls `str_cmp`, LMAPDR-G1); spec judge `spec_order.ts` replaces both `localeCompare` calls with `Buffer.compare` | accident (ids are uuids, `createdAt` ISO times: byte order = collation order for real data) |
-| KD-2 | `order` is a JS number: fractional, NaN, above 2^53 or `null` orders compare as numbers | i64 order | unreachable from Lair (it writes 0..n-1); not in the cases |
+| KD-1 | `createdAt` / `id` ties broken by `localeCompare` (ICU collation) | UTF-8 byte compare (`str_cmp`); the spec judge runs the same Lair lines with `String.prototype.localeCompare` replaced by `Buffer.compare` for that run | accident (ids are uuids, `createdAt` ISO times: byte order = collation order for real data) |
+| KD-2 | `order` is a JS number: fractional, NaN, above 2^53 or `null` orders compare as numbers | `Option<i64>` | unreachable from Lair (it writes 0..n-1); not in the cases |
 
-Every case where `order.ts` and the spec differ must meet KD-1 (run.py asserts it); the port is compared against the spec.
+Every case where Node and the spec differ must meet KD-1 (run.py asserts it); the port is compared against the spec.
 
 ## How to run
 
 ```
-python3 bench/l3/folderorder/run.py                    # cases, mutants, perf (needs /Users/spica4345/Projects/lair at 2b94c19e)
-python3 bench/l3/folderorder/run.py --only cases       # or mutants / perf
-python3 bench/l3/folderorder/run.py --random 3000      # random cases on top of the edge set (default)
-python3 bench/l3/folderorder/run.py --lair-copy DIR    # DIR/src/backend/session-folder-order.ts as it is at 2b94c19e
+python3 bench/l3/folderorder/run.py                    # structure, cases, mutants, perf
+python3 bench/l3/folderorder/run.py --only cases       # or mutants / structure / perf
+python3 bench/l3/folderorder/run.py --random 3000      # random cases on top of the fixed ones (default)
+python3 bench/l3/folderorder/run.py --lair-copy DIR    # DIR/src/backend/session-folder-order.ts as it is at dc75b4738
 ```
 
-On the PC Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/folderorder/run.py --only cases
---lair-copy <copy>'` (exit 90–93 = no lane, run on the Mac). The compiler is `PRUVC_RS` or the worktree
-`pruvc-rs/target/release/pruvc`. `run.py` asserts each TS block (the exact source lines) occurs exactly once in the
-Lair file, writes them after a small preamble (the `SessionFolder` type, `wire`, `WireError` standing in for the two
-imports) to `work/lair/order.ts` and the KD-edited `spec_order.ts`, builds both back ends, and compares every case line
-(`sorted|code|at|plan|changed`) against the judge. The judge also checks that `changed()` runs once on success and never
-on a throw, and that the Map keeps its keys.
+The Lair source is read with `git show` from `LAIR_REPO` (default `~/Projects/lair`) unless `--lair-copy` is given. The
+compiler is `PRUVC_RS` or the worktree `pruvc-rs/target/release/pruvc`. `run.py` cuts the judged line ranges (5-9,
+12-17, 23-41), checks each by sha256, writes them after two host stubs (`wire`, `WireError`) to `work/lair/order.ts`,
+builds both back ends, and compares every case line (`sorted|code|at|plan|changed`; the harness maps `Reorder` to those
+fields) against the judge. The judge also checks that `changed()` runs once on success and never on a throw, and that
+the Map keeps its keys.
 
-Results (Mac): 3017 cases (codes 0/1/2: 1862/651/504), 0 unexplained differences on rs/rust and rs/llvm, 164 KD-1.
-12 mutants: 10 killed by the cases, 2 rejected by the verifier (`at_shift`, `changed_no_flag`), 0 survived.
+Results: 3029 cases (3017 older + 12 boundary; codes 0/1/2: 1870/652/507), 0 unexplained differences on rs/rust and
+rs/llvm, 164 KD-1. 14 mutants: 12 killed by the cases, 2 rejected by the verifier (`at_shift`, `changed_no_flag`).
 
 ## Structure vs hand Rust
 
-Same functions (`cmp_text`, `sorts_after`, `stable_order`, `sorted_folders`, `check` returning `Check { code, at,
-picked }`, `plan`, the four reorder entries), same loops and branches in the same order. Two spots differ:
+Same functions (`order_key`, `sorts_after`, `stable_order`, `sorted_folders`, `check`, `reorder_plan`) and types
+(`Folder`, `Reject`, `Reorder`), same loops, reservations and pushes (`run.py --only structure`: 0 differences).
+Spellings the language forces, in both lanes unless noted:
 
-- the table key: hand Rust borrows (`HashMap<&str, i64>`), Pruv inserts an owned copy (`own(w)`, LMAPDO-G1): one
-  allocation per folder id per call;
-- the index read back from the table: Pruv has a `f < 0 || f >= n` branch (treated as not found, never taken) because
-  `map_get` gives no fact about stored values (LMAPDO-V1); hand Rust has the implicit bounds check on `seen[f]`.
+- the merge sort over indices is hand-written: `vec_sort_by` comparators cannot capture the folder list (GAPFIX5-C1);
+- `check` fills an `inout picked` and returns `Result<(), Reject>`: `Result<Vec<usize>, Reject>` is refused
+  (LMAPPLAN169-G1 / GAPSWEEP2-RP1-G1);
+- `Reorder` is its own enum: `Result<record of two Vecs, Reject>` is refused (R-6e-31g), and an entry
+  `Result<(), Reject>` with `usize` payloads is refused on rs/llvm (LMAPPLAN169-G1);
+- Pruv only: `check` has a `f >= n` branch (treated as not found, never taken) because `map_get` gives no fact about
+  stored values (LMAPDO-V1);
+- Pruv only: `has_a` / `has_b` are set by `match` where the hand calls `is_some()` (LMAPAAS-L1), and texts compare with
+  `str_cmp` (-1 / 0 / 1) where the hand uses `Ordering`.
 
-## Perf (smoke, loaded)
+The owned table keys of LMAPDO-G1 are gone.
+
+## Perf history (superseded: measured on the LMAP-DO shape with per-field lists)
+
+### Perf (smoke, loaded)
 
 Mac, load average 21–26 during the runs; median of 15 rounds, hand and Pruv rounds interleaved (the lane run second
 back to back was 2–3x slower whichever code it was). Two runs; ratio = Pruv / hand; allocs per round.
@@ -94,7 +97,7 @@ back to back was 2–3x slower whichever code it was). Two runs; ratio = Pruv / 
 `reorder_plan` on rs/llvm is ≥ 1.5x: the extra allocations are the owned table keys (LMAPDO-G1), two per folder id on
 rs/llvm (one on rs/rust). Everything else is under 1.5x: smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
+### Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 31.4-36.8 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -110,7 +113,7 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | plan n=100000 | 1.078 (0.954-1.093) | noise band (over median) |
 | rs/llvm | sorted n=100000 | 0.985 (0.942-1.095) | noise band (under median) |
 
-## Perf (PC Linux, REMEAS-4, K=5)
+### Perf (PC Linux, REMEAS-4, K=5)
 
 Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 0.9-0.9 at run start. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
