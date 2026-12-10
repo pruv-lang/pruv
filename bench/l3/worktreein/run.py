@@ -1,10 +1,18 @@
-"""Compare the view input readers with pinned Lair and run mutation and timing smoke lanes."""
+"""Compare the worktree / branch / copy input readers with pinned Lair; structure, mutation and timing smoke lanes.
+
+Judged Lair lines (by number and sha256, RANGES below): WORKTREES_INPUTS (the whole of
+src/backend/inputs/worktrees.ts), identifier (src/backend/requests/common.ts), PATH_MAX (src/shared/input-limits.ts),
+FILE_PATH_MAX, fits, idSchema, sha256Schema, filePathSchema and noNulTextSchema (src/backend/inputs/common.ts).
+"""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import platform
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -12,13 +20,20 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "8bd72631"
-SOURCES = (
-    "src/backend/inputs/worktrees.ts",
-    "src/backend/inputs/common.ts",
-    "src/backend/requests/common.ts",
-    "src/shared/input-limits.ts",
+LAIR_COMMIT = "dc75b4738"
+LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
+COMMON = "src/backend/inputs/common.ts"
+READERS = "src/backend/inputs/worktrees.ts"
+RANGES = (
+    ("src/shared/input-limits.ts", 3, 3, "4a4279c547718ac4cd6fe7375454b117d9052046f69e963d313198c6b4a93085"),
+    ("src/backend/requests/common.ts", 71, 71, "183ae81f8d47c853975466302679e53398a8a480e5c5627408e88e64cdec1cc3"),
+    (COMMON, 42, 42, "ef2908a64cecd41e14e120af095e4ada0d6551a448c8a3bd14944a6ba6356430"),
+    (COMMON, 89, 91, "ad73dcb4400823c5b5ab69dd5c680237e3ba53e5e80fdb3519c25401c056afac"),
+    (COMMON, 94, 94, "747c1421c69404edb154fe82145e8701b4dd90a66d1f16093124b66ab940cb71"),
+    (COMMON, 115, 115, "c7e9a243405a3277521f370d9618344dac83266bef79a87fcbffc5ae318d92c4"),
+    (COMMON, 117, 117, "24e40821e32962c8742d384bf7ae9c301b5a1279103302e84ce9d5729603a145"),
+    (COMMON, 123, 123, "13fe36f036d51d75f65eb166ca8d71f2483eb8b4d431b80e6cd9532190f88dff"),
+    (READERS, 1, 129, "50c5eae4f3e9b1bbb46238e52a4ce6a51f5733aa327caf974fad4d8d2c84f71c"),
 )
 ID = "abcdef00-1234-abcd-5678-0123456789ab"
 SHA = "a1" * 32
@@ -58,12 +73,21 @@ MUTANTS = {
     "shift identifier hyphen": ("if i == 8 || i == 13", "if i == 9 || i == 13"),
     "allow uppercase SHA": ("if !lower_hex(s[i])", "if !lower_hex(s[i]) && s[i] != 65"),
     "raise folder path limit": ("return 8192;", "return 8193;"),
-    "reject empty command": ("&& command_string && command_ok(command)", "&& command_string && len(command) > 0 && command_ok(command)"),
+    "reject empty command": ("if command_ok(text) {", "if len(text) > 0 && command_ok(text) {"),
     "lower minimum head size": ("n < head_min()", "n < head_min() - 1"),
     "reject NUL in file path": ("utf16_fits(s, file_path_max());", "utf16_fits(s, file_path_max()) && no_nul(s);"),
-    "drop turnId": ("verdict(4, false, turn_type == 1, false)", "verdict(4, false, false, false)"),
-    "drop rename from": ("verdict(2, false, false, from_type == 1)", "verdict(2, false, false, false)"),
+    "drop turnId": ("return Some(BranchView::CompareFiles(keep));", "return Some(BranchView::CompareFiles(false));"),
+    "drop rename from": ("return Some(BranchChange::Rename(keep));", "return Some(BranchChange::Rename(false));"),
     "count astral as one unit": ("if c >= 240 { return 2; }", "if c >= 240 { return 1; }"),
+    "action_alias": ('    if string_eq(s, "recheck") {',
+                     '    if string_eq(s, "sync_base") { return Some(Action::SyncBase); }\n    if string_eq(s, "recheck") {'),
+    "clean_needs_bool": ("""Some(_delete) => { return Some(MergeRead::Clean(step_kept(step))); }
+                        None => {}""", """Some(_delete) => { return Some(MergeRead::Clean(step_kept(step))); }
+                        None => { return Some(MergeRead::Clean(step_kept(step))); }"""),
+    "merge_method_any": ("""return Some(MergeMethod::Merge); }
+    return None;""", """return Some(MergeMethod::Merge); }
+    return Some(MergeMethod::Merge);"""),
+    "step_keep_always": ("Some(text) => { return step_token_ok(text); }", "Some(_text) => { return true; }"),
 }
 
 
@@ -72,6 +96,73 @@ def run(command):
     if result.returncode:
         raise RuntimeError(f"{command}: exit {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result.stdout
+
+
+def full(kind, base):
+    """A base record with every optional field present."""
+    fields = dict(base)
+    if kind == "worktree-merge":
+        fields["planStepToken"] = STEP
+    if base.get("action") == "compare-files":
+        fields["turnId"] = ID
+    if base.get("action") == "rename":
+        fields["from"] = "old"
+    return fields
+
+
+def fixed_cases():
+    """Inputs the random generators rarely make."""
+    bases = [(kind, full(kind, base)) for kind, base in BASES]
+    # Every text field with each of U+0000-U+001F.
+    for kind, fields in bases:
+        for key, value in fields.items():
+            if isinstance(value, str):
+                for c in range(32):
+                    yield kind, dict(fields, **{key: value + chr(c)})
+    for kind, fields in bases:
+        for key in fields:
+            # Empty command / message / name pass; empty sourceRoot / folder / path fail.
+            if key in ("command", "message", "name", "from", "sourceRoot", "folder", "path", "cwd"):
+                yield kind, dict(fields, **{key: ""})
+            if key in ("sourceRoot", "cwd", "folder", "path"):
+                limit = 4096 if key == "path" else 8192
+                for n in (limit, limit + 1):
+                    for text in ("x" * n, "\u00e9" * n, "\u524d" * n, "\U0001f600" * (n // 2) + "x" * (n % 2)):
+                        yield kind, dict(fields, **{key: text})
+            if key in ("worktreeId", "sessionId", "turnId", "after", "delegationId", "attemptId"):
+                for text in (ID[:35], ID, ID + "a", "A" + ID[1:], ID[:-1] + "F"):
+                    yield kind, dict(fields, **{key: text})
+            if key == "expectHead":
+                for n in (39, 40, 64, 65):
+                    for c in ("a", "A", "F"):
+                        yield kind, dict(fields, **{key: c * n})
+            if key == "planStepToken":
+                for text in (STEP[:35], STEP, STEP + "-", STEP.upper(), STEP.lower(), None, 5):
+                    yield kind, dict(fields, **{key: text})
+            if key in ("turnId", "from"):
+                yield kind, {k: v for k, v in fields.items() if k != key}
+                for sample in (None, ID, "not an id", 5, ""):
+                    yield kind, dict(fields, **{key: sample})
+    clean = dict(action="clean", worktreeId=ID, discard=False, deleteBranch=True)
+    for kind in ("worktree-merge", "copy-change"):
+        for key in ("discard", "deleteBranch"):
+            for sample in (True, False, "true", 1, None):
+                yield kind, dict(clean, **{key: sample})
+            yield kind, {k: v for k, v in clean.items() if k != key}
+    # Every action string (and near misses) sent to every reader.
+    actions = ("settings", "preview", "output", "env", "save-command", "approve", "rerun", "skip", "apply", "clean",
+               "merge", "sync-base", "recheck", "list", "base-files", "base-file", "compare-files", "compare-file",
+               "delegation-files", "delegation-file", "create", "switch", "rename", "sync_base", "Merge", "")
+    everything = dict(worktreeId=ID, sourceRoot="/src", cwd="/cwd", command="", hash=SHA, method="merge", message="",
+                      expectHead="f" * 40, planStepToken=STEP, discard=False, deleteBranch=True, expect=SHA,
+                      folder="/repo", path="file", sessionId=ID, turnId=ID, after=ID, delegationId=ID, attemptId=ID,
+                      name="main", **{"from": "old"})
+    for kind in dict(BASES):
+        for action in actions:
+            yield kind, dict(everything, action=action)
+            if kind == "worktree-merge":
+                for method in ("squash", "rebase", None):
+                    yield kind, dict(everything, action=action, method=method)
 
 
 def cases(seed, random_count):
@@ -106,13 +197,7 @@ def cases(seed, random_count):
 
     for kind, base in BASES:
         yield kind, base
-        fields = dict(base)
-        if kind == "worktree-merge":
-            fields["planStepToken"] = STEP
-        if base.get("action") == "compare-files":
-            fields["turnId"] = ID
-        if base.get("action") == "rename":
-            fields["from"] = "old"
+        fields = full(kind, base)
         for key, value in fields.items():
             yield kind, {k: v for k, v in fields.items() if k != key}
             for sample in variants(key, value):
@@ -146,21 +231,80 @@ def cases(seed, random_count):
         yield kind, sample
 
 
+def lines_of(lair, source):
+    return (lair / source).read_text(encoding="utf-8").splitlines()
+
+
 def prepare(work, args):
     lair = args.lair_copy
     if lair is None:
         lair = work / "lair"
-        for source in SOURCES:
+        for source in sorted({r[0] for r in RANGES}):
             target = lair / source
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(run(["git", "-C", LAIR, "show", f"{COMMIT}:{source}"]), encoding="utf-8")
-    fixtures = list(cases(args.seed, args.random))
+            target.write_text(run(["git", "-C", LAIR, "show", f"{LAIR_COMMIT}:{source}"]), encoding="utf-8")
+    for source, first, last, digest in RANGES:
+        cut = "\n".join(lines_of(lair, source)[first - 1:last])
+        if hashlib.sha256(cut.encode()).hexdigest() != digest:
+            raise RuntimeError(f"pinned Lair lines changed: {source}:{first}-{last}")
+    ranges = work / "ranges.json"
+    ranges.write_text(json.dumps(RANGES))
+    generated = list(cases(args.seed, args.random))
+    fixed = list(fixed_cases())
+    fixtures = generated + fixed
+    print(f"cases: {len(generated)} generated + {len(fixed)} fixed", flush=True)
     fixture = work / "cases.json"
     fixture.write_text(json.dumps(fixtures), encoding="ascii")
     wire = work / "cases.txt"
-    judge = [os.getenv("NODE", "node"), HERE / "judge.mjs", lair, fixture]
+    judge = [os.getenv("NODE", "node"), HERE / "judge.mjs", lair, ranges, fixture]
     run([*judge, "--wire", wire])
     return judge, wire, len(fixtures)
+
+
+def types_of(source):
+    out = []
+    for kind, name, body in re.findall(r"^(?:pub )?(struct|enum) (\w+) \{(.*?)\}", source, re.M | re.S):
+        members = [re.sub(r"\b\w+: ", "", m.strip()) for m in body.split(",") if m.strip()]
+        out.append((kind, name, tuple(members)))
+    return out
+
+
+def fns_of(source, pruv):
+    """(name, params, result, body form) per fn; contracts and preds are Pruv-only text."""
+    if pruv:
+        source = re.sub(r"^(?:pub )?pred fn .*?^}\n", "", source, flags=re.M | re.S)
+        source = re.sub(r"^ +(?:ensures|requires|invariant|decreases) .*\n", "", source, flags=re.M)
+    out = []
+    for name, params, result, body in re.findall(
+            r"^(?:pub )?fn (\w+)\((.*?)\) -> ([^\n{]+?)\s*\{(.*?)\}$(?=\n\n|\n*\Z)", source, re.M | re.S):
+        params = params.replace("&", "")
+        form = [len(re.findall(p, body)) for p in (r"\bwhile\b", r"\bif\b", r"\bmatch\b", r"=>", r"\breturn\b",
+                                                  r"&&", r"\|\|", r'string_eq\(s, "|s == "')]
+        out.append((name, params, result.strip(), tuple(form)))
+    return out
+
+
+def check_structure():
+    """root.pruv against the hand: the same types (with payload types) and fns (signatures, `&` aside) in file order,
+    and per fn the same count of loops, ifs, matches, arms, returns, && / || and text comparisons."""
+    hand = re.sub(r"(?m)^[ \t]*//.*\n", "", (HERE / "hand/worktreein.rs").read_text())
+    root = re.sub(r"(?m)^[ \t]*//.*\n", "", (HERE / "root.pruv").read_text())
+    differences = 0
+    counts = []
+    for label, h, p in (("types", types_of(hand), types_of(root)), ("fns", fns_of(hand, False), fns_of(root, True))):
+        counts.append(len(h))
+        for index in range(max(len(h), len(p))):
+            a = h[index] if index < len(h) else None
+            b = p[index] if index < len(p) else None
+            if a != b:
+                differences += 1
+                print(f"{label} differ: hand {a}\n  root {b}")
+    declared = len(re.findall(r"^(?:pub )?fn ", hand, re.M))
+    if counts[1] != declared:
+        differences += 1
+        print(f"fn parser read {counts[1]} of {declared}")
+    print(f"structure diff vs hand: {differences} ({counts[0]} types, {counts[1]} fns)", flush=True)
+    return differences == 0
 
 
 def harness():
@@ -185,6 +329,23 @@ def compare(exe, fixture, directory, label, hand_only=False):
         for example in report["examples"]:
             print(json.dumps(example, ensure_ascii=True)[:650])
     return differences
+
+
+def max_rss(exe):
+    """Max RSS of one process per cell and lane (ru_maxrss: KiB on Linux, bytes on macOS)."""
+    if not hasattr(os, "wait4"):
+        return
+    unit = 1 if platform.system() == "Darwin" else 1024
+    for cell in ("command_ok L", "path_ok L", "branch_view M", "worktree_status tiny", "worktree_merge M"):
+        sizes = []
+        for lane in ("hand", "pruv"):
+            process = subprocess.Popen([str(exe), "rss", cell, lane])
+            _, status, usage = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
+            if process.returncode:
+                raise RuntimeError(f"rss {cell} {lane}: exit {process.returncode}")
+            sizes.append(usage.ru_maxrss * unit)
+        print(f"{cell} max RSS: hand {sizes[0]} Pruv {sizes[1]} {sizes[1] / sizes[0]:.3f}x", flush=True)
 
 
 def mutate(common, compiler, compiler_run, work, fixture):
@@ -216,17 +377,22 @@ def mutate(common, compiler, compiler_run, work, fixture):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lair-copy", type=Path, help=f"tree containing the four pinned sources at {COMMIT}")
-    parser.add_argument("--only", choices=("cases", "mutants", "perf"))
+    parser.add_argument("--lair-copy", type=Path, help=f"tree containing the four pinned sources at {LAIR_COMMIT}")
+    parser.add_argument("--only", choices=("cases", "mutants", "perf", "structure"))
     parser.add_argument("--hand-only", action="store_true", help="use rustc and Node only")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--random", type=int, default=250)
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
     if args.random < 0 or args.rounds < 1:
         parser.error("--random must be nonnegative and --rounds positive")
     if args.hand_only and args.only != "cases":
         parser.error("--hand-only requires --only cases")
+    structure_ok = True
+    if args.only in (None, "structure"):
+        structure_ok = check_structure()
+        if args.only == "structure":
+            return int(not structure_ok)
     with tempfile.TemporaryDirectory(prefix=".run-", dir=HERE) as temp:
         work = Path(temp)
         os.environ["TMPDIR"] = str(work)
@@ -244,7 +410,7 @@ def main():
         module.loader.exec_module(common)
         compiler, compiler_run = common.configure(work)
         flags = ["--manifest", str(HERE / "pruv.json")]
-        failed = False
+        failed = not structure_ok
         rust_clean = False
         for backend in ("rust",) if args.only == "mutants" else ("rust", "llvm"):
             directory = work / backend
@@ -260,6 +426,7 @@ def main():
                 if args.only in (None, "perf"):
                     print(label, flush=True)
                     print(run([exe, "perf", args.rounds]), end="")
+                    max_rss(exe)
             except RuntimeError as error:
                 print(f"{label}: {error}", file=sys.stderr)
                 failed = True

@@ -1,46 +1,24 @@
+// Oracle: real Valibot over the pinned Lair lines of the session-run input readers, cut from the --lair-copy tree
+// by the ranges run.py writes (path, first, last, sha256 of the lines joined by "\n"). The host jobs are in encode().
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { isAbsolute } from "node:path/posix";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [copy, runner, seed = "1", randomCount = "1000"] = process.argv.slice(2);
-const ranges = {
-  "src/backend/requests/common.ts": [[71,71]],
-  "src/shared/contracts.ts": [[132,132]],
-  "src/shared/schedule-lists.ts": [[27,27],[35,35]],
-  "src/shared/session-run.ts": [[7,7]],
-  "src/backend/accounts.ts": [[10,10],[13,13]],
-  "src/backend/inputs/common.ts": [[28,28],[33,33],[39,39],[42,42],[89,91],[94,94],[96,96],[105,105]],
-  "src/backend/inputs/session-run.ts": [[17,17],[19,89],[91,195]],
-};
-const digests = {
-  "src/backend/requests/common.ts": "087ed24574e6e90557854ef9f787ff1b265e870adafcf084cde008727621e888",
-  "src/shared/contracts.ts": "096b1b8c5b1ceef46eb0b7fbe9b944801bdd2d32e869163c454a631bedbc87ea",
-  "src/shared/schedule-lists.ts": "1f66cced9945e2129639db4b29095a2b66d5a55e70d94e77057f02e7c6a14874",
-  "src/shared/session-run.ts": "e8e982eda4eabe3b2d8f01847e929f7af4c0f3a30b64a55bf7ee29aedce8de20",
-  "src/backend/accounts.ts": "2f6e8a90948e2d1581e284b8bb55b1389b23e9eead8509327975d88fdd35a051",
-  "src/backend/inputs/common.ts": "2390318a7ed20ae4f9e4ecb9eae120d7f83ec3a155c09a2ccbd10cfc8c4d073f",
-  "src/backend/inputs/session-run.ts": "3407e57b2381e80bb12ff2c0d5c7bf4c1c5a92f44a3c04de77a0692e6cf92cb0",
-  "valibot/index.mjs": "cc7a8f7551082a19178f8e553e34fd23bea774113e3bcc4b914abc91f19a5cd0",
-};
-const pinned = readFileSync(new URL("./lair-lines.ts", import.meta.url), "utf8").trimEnd().split("\n");
-let offset = 0;
-for (const [file, digest] of Object.entries(digests)) {
-  const data = readFileSync(resolve(copy, file));
-  assert.equal(createHash("sha256").update(data).digest("hex"), digest, file);
-  if (!ranges[file]) continue;
-  const lines = data.toString("utf8").split("\n");
-  for (const [start, end] of ranges[file]) {
-    for (let line = start; line <= end; line++) {
-      assert.equal(pinned[offset++], lines[line - 1], file + ":" + line);
-    }
-  }
-}
-assert.equal(offset, pinned.length);
+const [copy, rangesFile, runner, lane, seed = "1", randomCount = "1000"] = process.argv.slice(2);
+const sha = data => createHash("sha256").update(data).digest("hex");
+assert.equal(sha(readFileSync(resolve(copy, "valibot/index.mjs"))),
+  "cc7a8f7551082a19178f8e553e34fd23bea774113e3bcc4b914abc91f19a5cd0", "valibot/index.mjs");
+const pinned = JSON.parse(readFileSync(rangesFile, "utf8")).flatMap(([file, first, last, digest]) => {
+  const lines = readFileSync(resolve(copy, file), "utf8").split("\n").slice(first - 1, last);
+  assert.equal(sha(lines.join("\n")), digest, file + ":" + first + "-" + last);
+  return lines;
+});
+assert.equal(pinned.length, 194);
 const valibot = pathToFileURL(resolve(copy, "valibot/index.mjs")).href;
 const source = `
 import * as v from ${JSON.stringify(valibot)};
@@ -61,12 +39,14 @@ const string = x => typeof x === "string";
 const object = x => x !== null && typeof x === "object" && !Array.isArray(x);
 const present = x => x !== undefined;
 const hex = x => Buffer.from(string(x) ? x : "").toString("hex") || "-";
-const type = x => x === undefined ? 0 : string(x) ? 1 : 2;
-const typed = x => [type(x), hex(x)];
+// 0 absent, 1 a string, 2 anything else.
+const typed = x => [!present(x) ? 0 : string(x) ? 1 : 2, hex(x)];
+const optional = x => [Number(string(x)), hex(x)];
 const list = xs => [xs.length, ...xs.map(hex)];
-const nums = xs => [xs.length, ...xs];
-const pick = (x, choices) => !present(x) ? 0 : choices.includes(x) ? choices.indexOf(x) + 1 : -1;
-const revision = x => [Number(present(x)), Number(Number.isSafeInteger(x)), Number.isSafeInteger(x) ? x : 0];
+const shape = x => !present(x) ? 0 : Array.isArray(x) ? 2 : 1;
+const revision = x => !present(x) ? [0, 0] : Number.isSafeInteger(x) && x >= 0 ? [2, x + 0] : [1, 0];
+const budget = x => !present(x) ? [0, 0, "-"] : Number.isSafeInteger(x) ? [1, x, "-"] : string(x) ? [2, 0, hex(x)] : [3, 0, "-"];
+const flag = (x, literal) => !present(x) ? 0 : x === literal ? 1 : 2;
 const uuid = n => "abcdef00-0000-0000-0000-" + n.toString(16).padStart(12, "0");
 const id = uuid(0);
 const upper = id.toUpperCase();
@@ -84,77 +64,75 @@ function ids(x) {
   return Array.from({ length: x.length }, (_, i) => i in x ? x[i] : hole);
 }
 function attachments(x) {
-  return [Array.isArray(x) ? 1 : present(x) ? 2 : 0, ...list(ids(x))];
+  return [shape(x), ...list(ids(x))];
 }
 function answers(x) {
-  const entries = object(x) ? Object.entries(x) : [];
-  return [!present(x) ? 0 : object(x) ? 1 : 2,
-    ...nums(entries.map(([key]) => key.length)),
-    ...nums(entries.map(([, value]) => string(value) ? value.length : -1))];
+  if (!present(x)) return [0, 0];
+  // A value that is not a string has no length: the host sends the whole field as the wrong shape.
+  if (!object(x) || !Object.values(x).every(string)) return [1, 0];
+  const entries = Object.entries(x);
+  return [2, entries.length, ...entries.flatMap(([key, value]) => [key.length, value.length])];
 }
 function content(x) {
-  const keys = object(x) ? Object.keys(x).length : 0;
-  return [!present(x) ? 0 : object(x) ? 1 : 2, keys,
-    object(x) && keys <= 50 ? JSON.stringify(x).length : 0];
+  if (!present(x)) return [0, 0, 0];
+  if (!object(x)) return [1, 0, 0];
+  const keys = Object.keys(x).length;
+  return [2, keys, keys <= 50 ? JSON.stringify(x).length : 0];
 }
 function documents(x) {
   // every skips holes. The original sparse result is retained by the host.
   const paths = Array.isArray(x) ? Array.from({ length: x.length }, (_, i) => i in x ? x[i] : "/") : [];
-  return [Number(Array.isArray(x)), ...list(paths),
-    ...nums(paths.map(p => string(p) ? isAbsolute(p) ? 2 : 1 : 0))];
+  return [shape(x), paths.length, ...paths.flatMap(p => [hex(p), Number(string(p) && isAbsolute(p))])];
 }
 
 function encode(kind, r) {
   const session = hex(r.sessionId);
   const req = hex(r.requestId);
   const trn = hex(r.turnId);
-  const text = [Number(string(r.text)), hex(r.text)];
   switch (kind) {
     case "send":
-      return ["send_verdict", session, req, pick(r.mode, ["research", "plan", "execute"]),
-        ...typed(r.planRevision), ...revision(r.draftRevision), ...typed(r.preparedRequestId),
-        ...attachments(r.attachmentIds), pick(r.budgetSize, [1, 2, 4, 8, "unlimited"]),
-        pick(r.omitMissingFolders, [true]), ...text];
+      return ["send", session, req, ...typed(r.mode), ...typed(r.planRevision), ...revision(r.draftRevision),
+        ...typed(r.preparedRequestId), ...attachments(r.attachmentIds), ...budget(r.budgetSize),
+        flag(r.omitMissingFolders, true), ...optional(r.text)];
     case "prepare-send":
-      return ["prepare_send_verdict", session, req, ...revision(r.draftRevision), ...attachments(r.attachmentIds), ...text];
+      return [kind, session, req, ...revision(r.draftRevision), ...attachments(r.attachmentIds), ...optional(r.text)];
     case "request-receipt":
-      return ["request_receipt_verdict", session, req, ...typed(r.expectedContentHash)];
+      return [kind, session, req, ...typed(r.expectedContentHash)];
     case "discard-prepared":
     case "dismiss-prepared":
-      return ["request_ids_verdict", session, Number(Array.isArray(r.requestIds)), ...list(ids(r.requestIds))];
+      return ["request-ids", session, Number(Array.isArray(r.requestIds)),
+        ...list(Array.isArray(r.requestIds) ? ids(r.requestIds) : [])];
     case "repeat-turn":
-      return ["repeat_turn_verdict", session, trn, req];
+      return [kind, session, trn, req];
     case "respond-approval":
-      return ["respond_approval_verdict", session, trn, hex(r.attemptId), hex(r.approvalId),
-        pick(r.decision, ["accept", "decline", "cancel"]), pick(r.scope, ["once", "project", "project-all"]),
-        ...content(r.content), ...answers(r.answers), pick(r.remember, [true]), pick(r.allowFor, ["session"]),
-        pick(r.handoff, ["agent"]), pick(r.raiseToFull, [true]), ...typed(r.by), ...typed(r.byDevice),
-        pick(r.byFrom, ["local", "device"])];
+      return [kind, session, trn, hex(r.attemptId), hex(r.approvalId), ...typed(r.decision), ...typed(r.scope),
+        ...content(r.content), ...answers(r.answers), flag(r.remember, true), flag(r.allowFor, "session"),
+        flag(r.handoff, "agent"), flag(r.raiseToFull, true), ...typed(r.by), ...typed(r.byDevice), ...typed(r.byFrom)];
     case "list-prepared":
     case "stop":
     case "settings-topics-close":
-      return ["session_verdict", session];
+      return ["session", session];
     case "resolve-unknown":
     case "recovery-now":
     case "recovery-cancel":
-      return ["session_pair_verdict", session, trn];
+      return ["session-pair", session, trn];
     case "remove-attachment":
-      return ["session_pair_verdict", session, hex(r.attachmentId)];
+      return ["session-pair", session, hex(r.attachmentId)];
     case "summarize-handoff":
-      return ["session_pair_verdict", session, req];
+      return ["session-pair", session, req];
     case "continue-with-account":
-      return ["continue_with_account_verdict", session, trn, r.account === null ? 3 : type(r.account), hex(r.account)];
+      return [kind, session, trn, ...(r.account === null ? [3, "-"] : typed(r.account))];
     case "restart-session":
-      return ["restart_session_verdict", session, req, ...documents(r.documents),
-        ...typed(r.afterTurnId), ...typed(r.askId), pick(r.sendNext, [false, true])];
+      return [kind, session, req, ...documents(r.documents), ...typed(r.afterTurnId), ...typed(r.askId),
+        !present(r.sendNext) ? 0 : r.sendNext === false ? 1 : r.sendNext === true ? 2 : 3];
     case "compact":
-      return ["compact_verdict", session, req, ...revision(r.draftRevision)];
+      return [kind, session, req, ...revision(r.draftRevision)];
     case "terminal-signal":
-      return ["terminal_signal_verdict", session, pick(r.signal, ["input", "done", "asking"])];
+      return [kind, session, ...typed(r.signal)];
     case "send-cancel":
-      return ["send_cancel_verdict", session, trn, ...typed(r.steerId)];
+      return [kind, session, trn, ...typed(r.steerId)];
     case "settings-topic-start":
-      return ["settings_topic_start_verdict", session, req, hex(r.topic), ...text];
+      return [kind, session, req, hex(r.topic), ...optional(r.text)];
     default:
       throw new Error("Unexpected reader " + kind);
   }
@@ -308,6 +286,74 @@ for (const [value, error] of unencodable) {
 }
 known["non-wire content serialization throws"] = unencodable.length;
 
+// Fixed cases: the boundaries of every reader, the oracle decides each answer.
+const generated = wire.length;
+const textKinds = ["send", "prepare-send", "settings-topic-start"];
+for (let cp = 0; cp < 32; cp++) {
+  for (const kind of textKinds) caseFor(kind, { text: String.fromCharCode(cp) }, "control " + cp);
+}
+for (const text of ["", ...space.map(cp => String.fromCodePoint(cp)), space.map(cp => String.fromCodePoint(cp)).join("")]) {
+  for (const kind of textKinds) {
+    caseFor(kind, { text }, "blank without attachment " + hex(text));
+    caseFor(kind, { text, attachmentIds: [id] }, "blank with attachment " + hex(text));
+  }
+}
+for (const char of ["x", "é", "前", "😀"]) {
+  for (const n of [50000, 50001]) {
+    const text = char.repeat(Math.floor(n / char.length)) + "x".repeat(n % char.length);
+    for (const kind of textKinds) caseFor(kind, { text }, "units " + char + " " + n);
+  }
+}
+for (const bad of [id.slice(1), id, id + "0", upper, id.replace("a", "g")]) {
+  for (const kind of kinds) caseFor(kind, { sessionId: bad }, "session id " + bad);
+  caseFor("send", { planRevision: bad }, "plan id " + bad);
+  caseFor("send-cancel", { steerId: bad }, "steer id " + bad);
+}
+const many = n => Array.from({ length: n }, (_, i) => uuid(i));
+for (const attachmentIds of [[], [id], many(16), many(17), [id, id], new Array(1), [id, , upper], {}, null]) {
+  caseFor("send", { attachmentIds }, "attachments " + JSON.stringify(attachmentIds));
+  caseFor("prepare-send", { attachmentIds }, "attachments " + JSON.stringify(attachmentIds));
+}
+for (const requestIds of [[], [id], many(100), many(101), [id, id], [upper, id, upper, id], [id, 1]]) {
+  caseFor("discard-prepared", { requestIds }, "request ids " + requestIds.length);
+  caseFor("dismiss-prepared", { requestIds }, "request ids " + requestIds.length);
+}
+for (const documents of [[], ["/a"], Array(120).fill("/a"), Array(121).fill("/a"), ["a/b"], [""], [1], ["/a", null],
+  ["/" + "x".repeat(4095)], ["/" + "x".repeat(4096)], "/a", null]) {
+  caseFor("restart-session", { documents }, "documents " + JSON.stringify(documents).slice(0, 40));
+}
+const picks = [
+  ["send", "mode", ["research", "plan", "execute", "Research", "", 1]],
+  ["respond-approval", "decision", ["accept", "decline", "cancel", "Accept", "", 1]],
+  ["respond-approval", "scope", ["once", "project", "project-all", "Once", "", 1]],
+  ["send", "budgetSize", [1, 2, 4, 8, "unlimited", 3, 0, -1, 1.5, 16, "Unlimited", "1", "", true]],
+  ["terminal-signal", "signal", ["input", "done", "asking", "Done", "", 1]],
+  ["respond-approval", "byFrom", ["local", "device", "Local", "", 1]],
+];
+for (const [kind, field, values] of picks) {
+  for (const value of values) caseFor(kind, { [field]: value }, field + " " + JSON.stringify(value));
+}
+for (const name of ["allowFor", "scope", "remember", "handoff", "answers", "content", "decision", "by", "byDevice", "byFrom"]) {
+  for (const value of [undefined, ...fields["respond-approval"][name]]) {
+    caseFor("respond-approval", { raiseToFull: true, [name]: value }, "raise with " + name + " " + JSON.stringify(value));
+  }
+}
+for (const account of [null, undefined, "acc_" + "0".repeat(16), "acc_" + "A".repeat(16), "acc_" + "a".repeat(15),
+  "acc_" + "a".repeat(17), "abc_" + "a".repeat(16), 3]) {
+  caseFor("continue-with-account", { account }, "account " + account);
+}
+for (const topic of ["a", "a".repeat(40), "a".repeat(41), "1a", "A", "Ab", "aB", "a-1", "-a", "", undefined]) {
+  caseFor("settings-topic-start", { topic }, "topic " + topic);
+}
+const answerSets = [{}, ...[1, 4, 5].map(n => Object.fromEntries(Array.from({ length: n }, (_, i) => ["k" + i, "v"]))),
+  { ["k".repeat(2000)]: "" }, { ["k".repeat(2001)]: "" }, { a: "v".repeat(4000) }, { a: "v".repeat(4001) },
+  { a: "v", b: 1 }, { a: null }, [], "x", null];
+for (const answers of answerSets) caseFor("respond-approval", { answers }, "answers " + JSON.stringify(answers).slice(0, 40));
+for (const by of ["x".repeat(80), "x".repeat(81), "é".repeat(80), "é".repeat(81), "😀".repeat(40), "😀".repeat(40) + "x"]) {
+  caseFor("respond-approval", { by }, "by " + by.length);
+}
+const fixed = wire.length - generated;
+
 let state = BigInt.asUintN(32, BigInt(seed));
 function next(n) {
   state = (1664525n * state + 1013904223n) & 0xffffffffn;
@@ -327,11 +373,11 @@ for (let i = 0; i < Number(randomCount); i++) {
 }
 
 if (runner === "--oracle-only") {
-  console.log(JSON.stringify({ cases: wire.length, known }));
+  console.log(JSON.stringify({ cases: wire.length, fixed, known }));
 } else {
-  const result = spawnSync(runner, [], {
-    input: wire.join("\n") + "\n", encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
-  });
+  const input = join(dirname(resolve(rangesFile)), "wire.txt");
+  writeFileSync(input, wire.join("\n") + "\n");
+  const result = spawnSync(runner, [lane, input], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr);
   const actual = result.stdout.trimEnd().split("\n");
@@ -343,5 +389,5 @@ if (runner === "--oracle-only") {
     differences++;
     first ??= { label: labels[i], expected: expected[i], actual: actual[i] };
   }
-  console.log(JSON.stringify({ cases: expected.length, differences, known, first }));
+  console.log(JSON.stringify({ cases: expected.length, fixed, differences, known, first }));
 }

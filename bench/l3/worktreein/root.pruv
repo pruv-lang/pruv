@@ -1,34 +1,87 @@
-// Shared predicates from bench/l3/viewinput/root.pruv.
-pub struct Verdict {
-    code: i64,
-    keep_step: bool,
-    keep_turn: bool,
-    keep_from: bool
-}
+// Shape verdicts of Lair's nine worktree / branch / copy input readers (src/backend/inputs/worktrees.ts at dc75b4738).
+// Byte predicates and UTF-16 width walk follow bench/l3/delegatein / viewinput.
+pub enum Action { Settings, Preview, Output, Env, SaveCommand, Approve, Rerun, Skip, Apply, Clean, Merge, SyncBase, Recheck, List, BaseFiles, BaseFile, CompareFiles, CompareFile, DelegationFiles, DelegationFile, Create, Switch, Rename }
 
-pub fn digit(c: i64) -> bool
+pub enum MergeMethod { Squash, Merge }
+
+pub enum TextField { Absent, Text(value: String), Other }
+
+pub enum PrepView { Source, Output, Env }
+
+pub enum PrepRead { SaveCommand, Approve, Rerun }
+
+pub enum MergeRead { Merge(keep_step: bool), Sync(keep_step: bool), Clean(keep_step: bool) }
+
+pub enum CopyRead { Apply, Clean }
+
+pub enum BranchView { List, BaseFiles, BaseFile, CompareFiles(keep_turn: bool), CompareFile, DelegationFiles, DelegationFile }
+
+pub enum BranchChange { Switch, Rename(keep_from: bool) }
+
+pub fn digit(c: u8) -> bool
     ensures result == (48 <= c && c <= 57)
 { return c >= 48 && c <= 57; }
 
-pub fn lower_hex(c: i64) -> bool
+pub fn lower_hex(c: u8) -> bool
     ensures result == (digit(c) || (97 <= c && c <= 102))
 { return digit(c) || (c >= 97 && c <= 102); }
 
-pub fn id_byte(i: i64, c: i64) -> bool
-    ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && c == 45) || (!(i == 8 || i == 13 || i == 18 || i == 23) && (lower_hex(c) || (65 <= c && c <= 70))))
+pub fn hex_byte(c: u8) -> bool
+    ensures result == (lower_hex(c) || (65 <= c && c <= 70))
+{ return lower_hex(c) || (c >= 65 && c <= 70); }
+
+pub fn token_byte(c: u8) -> bool
+    ensures result == (hex_byte(c) || c == 45)
+{ return hex_byte(c) || c == 45; }
+
+pub fn id_byte(i: usize, c: u8) -> bool
+    ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && c == 45) || (!(i == 8 || i == 13 || i == 18 || i == 23) && hex_byte(c)))
 {
     if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
-    return lower_hex(c) || (c >= 65 && c <= 70);
+    return hex_byte(c);
+}
+
+pub pred fn id_shape(s: str) -> bool {
+    return len(s) == 36 && (forall j in 0..len(s): id_byte(usize(j), u8(s[j])));
+}
+
+pub pred fn sha_shape(s: str) -> bool {
+    return len(s) == 64 && (forall j in 0..len(s): lower_hex(u8(s[j])));
+}
+
+pub pred fn head_shape(s: str) -> bool {
+    return 40 <= len(s) && len(s) <= 64 && (forall j in 0..len(s): hex_byte(u8(s[j])));
+}
+
+pub pred fn step_shape(s: str) -> bool {
+    return len(s) == 36 && (forall j in 0..len(s): token_byte(u8(s[j])));
+}
+
+pub pred fn no_nul_shape(s: str) -> bool {
+    return forall j in 0..len(s): s[j] != 0;
+}
+
+pub pred fn ascii_shape(s: str) -> bool {
+    return forall j in 0..len(s): s[j] < 128;
+}
+
+// Surely accepted / surely refused path texts (the exact UTF-16 count is only stated for ASCII).
+pub pred fn path_good(s: str) -> bool {
+    return len(s) > 0 && len(s) <= 8192 && no_nul_shape(s);
+}
+
+pub pred fn file_good(s: str) -> bool {
+    return len(s) > 0 && len(s) <= 4096;
 }
 
 pub fn id_ok(s: str) -> bool
-    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+    ensures result == id_shape(s)
 {
     if len(s) != 36 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 36
-        invariant 0 <= i && i <= 36 && len(s) == 36
-        invariant (forall j in 0..i: id_byte(j, s[j]))
+        invariant i <= 36 && len(s) == 36
+        invariant (forall j in 0..i64(i): id_byte(usize(j), u8(s[j])))
         decreases 36 - i
     {
         if !id_byte(i, s[i]) { return false; }
@@ -38,13 +91,13 @@ pub fn id_ok(s: str) -> bool
 }
 
 pub fn sha256_ok(s: str) -> bool
-    ensures result == (len(s) == 64 && (forall j in 0..len(s): lower_hex(s[j])))
+    ensures result == sha_shape(s)
 {
     if len(s) != 64 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 64
-        invariant 0 <= i && i <= 64 && len(s) == 64
-        invariant (forall j in 0..i: lower_hex(s[j]))
+        invariant i <= 64 && len(s) == 64
+        invariant (forall j in 0..i64(i): lower_hex(u8(s[j])))
         decreases 64 - i
     {
         if !lower_hex(s[i]) { return false; }
@@ -53,8 +106,9 @@ pub fn sha256_ok(s: str) -> bool
     return true;
 }
 
-fn width(c: i64) -> i64
-    ensures 0 <= result && result <= 2
+// UTF-16 code units that one UTF-8 byte stands for.
+fn width(c: u8) -> usize
+    ensures result <= 2
     ensures c < 128 ==> result == 1
 {
     if c >= 128 && c < 192 { return 0; }
@@ -62,22 +116,20 @@ fn width(c: i64) -> i64
     return 1;
 }
 
-pub fn utf16_fits(s: str, max: i64) -> bool
-    ensures len(s) <= max ==> result
-    ensures max < 0 ==> !result
-    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+pub fn utf16_fits(s: str, max: usize) -> bool
+    ensures usize(len(s)) <= max ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (usize(len(s)) <= max)
 {
-    let n: i64 = len(s);
+    let n: usize = usize(len(s));
     if n <= max { return true; }
-    if max < 0 { return false; }
-    let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut units: usize = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
-        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        invariant n == usize(len(s)) && i <= n && units <= max && max < n
+        invariant (forall j in 0..i64(i): s[j] < 128) ==> units == i
         decreases n - i
     {
-        let w: i64 = width(s[i]);
+        let w: usize = width(s[i]);
         if w > max - units { return false; }
         units = units + w;
         i = i + 1;
@@ -86,13 +138,13 @@ pub fn utf16_fits(s: str, max: i64) -> bool
 }
 
 pub fn no_nul(s: str) -> bool
-    ensures result == (forall j in 0..len(s): s[j] != 0)
+    ensures result == no_nul_shape(s)
 {
-    let n: i64 = len(s);
-    let mut i: i64 = 0;
+    let n: usize = usize(len(s));
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(s)
-        invariant (forall j in 0..i: s[j] != 0)
+        invariant n == usize(len(s)) && i <= n
+        invariant (forall j in 0..i64(i): s[j] != 0)
         decreases n - i
     {
         if s[i] == 0 { return false; }
@@ -101,110 +153,98 @@ pub fn no_nul(s: str) -> bool
     return true;
 }
 
-pub fn path_max() -> i64
+pub fn path_max() -> usize
     ensures result == 8192
 {
     return 8192;
 }
 
 pub fn path_ok(s: str) -> bool
-    ensures (len(s) > 0 && len(s) <= 8192 && (forall j in 0..len(s): s[j] != 0)) ==> result
-    ensures ((len(s) > 8192 && (forall j in 0..len(s): s[j] < 128)) || len(s) == 0 || !(forall j in 0..len(s): s[j] != 0)) ==> !result
+    ensures path_good(s) ==> result
+    ensures ((len(s) > 8192 && ascii_shape(s)) || len(s) == 0 || !no_nul_shape(s)) ==> !result
 {
     return len(s) > 0 && utf16_fits(s, path_max()) && no_nul(s);
 }
 
-pub fn file_path_max() -> i64
+pub fn file_path_max() -> usize
     ensures result == 4096
 {
     return 4096;
 }
 
 pub fn file_path_ok(s: str) -> bool
-    ensures (len(s) > 0 && len(s) <= 4096) ==> result
-    ensures ((len(s) > 4096 && (forall j in 0..len(s): s[j] < 128)) || len(s) == 0) ==> !result
+    ensures file_good(s) ==> result
+    ensures ((len(s) > 4096 && ascii_shape(s)) || len(s) == 0) ==> !result
 {
     return len(s) > 0 && utf16_fits(s, file_path_max());
 }
 
-pub fn branch_name_max() -> i64
+pub fn branch_name_max() -> usize
     ensures result == 300
 {
     return 300;
 }
 
 pub fn branch_name_ok(s: str) -> bool
-    ensures (len(s) <= 300) ==> result
-    ensures ((len(s) > 300 && (forall j in 0..len(s): s[j] < 128))) ==> !result
+    ensures len(s) <= 300 ==> result
+    ensures (len(s) > 300 && ascii_shape(s)) ==> !result
 {
     return utf16_fits(s, branch_name_max());
 }
 
-pub fn command_max() -> i64
+pub fn command_max() -> usize
     ensures result == 10000
 {
     return 10000;
 }
 
 pub fn command_ok(s: str) -> bool
-    ensures (len(s) <= 10000 && (forall j in 0..len(s): s[j] != 0)) ==> result
-    ensures ((len(s) > 10000 && (forall j in 0..len(s): s[j] < 128)) || !(forall j in 0..len(s): s[j] != 0)) ==> !result
+    ensures (len(s) <= 10000 && no_nul_shape(s)) ==> result
+    ensures ((len(s) > 10000 && ascii_shape(s)) || !no_nul_shape(s)) ==> !result
 {
     return utf16_fits(s, command_max()) && no_nul(s);
 }
 
-pub fn message_max() -> i64
+pub fn message_max() -> usize
     ensures result == 4000
 {
     return 4000;
 }
 
 pub fn message_ok(s: str) -> bool
-    ensures (len(s) <= 4000 && (forall j in 0..len(s): s[j] != 0)) ==> result
-    ensures ((len(s) > 4000 && (forall j in 0..len(s): s[j] < 128)) || !(forall j in 0..len(s): s[j] != 0)) ==> !result
+    ensures (len(s) <= 4000 && no_nul_shape(s)) ==> result
+    ensures ((len(s) > 4000 && ascii_shape(s)) || !no_nul_shape(s)) ==> !result
 {
     return utf16_fits(s, message_max()) && no_nul(s);
 }
 
-pub fn head_min() -> i64
+pub fn head_min() -> usize
     ensures result == 40
 {
     return 40;
 }
 
-pub fn head_max() -> i64
+pub fn head_max() -> usize
     ensures result == 64
 {
     return 64;
 }
 
-pub fn step_token_len() -> i64
+pub fn step_token_len() -> usize
     ensures result == 36
 {
     return 36;
 }
 
-pub fn hex_byte(c: i64) -> bool
-    ensures result == (lower_hex(c) || (c >= 65 && c <= 70))
-{
-    return lower_hex(c) || (c >= 65 && c <= 70);
-}
-
-pub fn token_byte(c: i64) -> bool
-    ensures result == (hex_byte(c) || c == 45)
-{
-    return hex_byte(c) || c == 45;
-}
-
 pub fn head_ok(s: str) -> bool
-    ensures result == (40 <= len(s) && len(s) <= 64 && (forall j in 0..len(s): hex_byte(s[j])))
+    ensures result == head_shape(s)
 {
-    let n: i64 = len(s);
+    let n: usize = usize(len(s));
     if n < head_min() || n > head_max() { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(s)
-        invariant (forall j in 0..i: hex_byte(s[j]))
+        invariant n == usize(len(s)) && i <= n
+        invariant (forall j in 0..i64(i): hex_byte(u8(s[j])))
         decreases n - i
     {
         if !hex_byte(s[i]) { return false; }
@@ -214,14 +254,14 @@ pub fn head_ok(s: str) -> bool
 }
 
 pub fn step_token_ok(s: str) -> bool
-    ensures result == (len(s) == 36 && (forall j in 0..len(s): token_byte(s[j])))
+    ensures result == step_shape(s)
 {
-    let n: i64 = len(s);
+    let n: usize = usize(len(s));
     if n != step_token_len() { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(s)
-        invariant (forall j in 0..i: token_byte(s[j]))
+        invariant n == usize(len(s)) && i <= n
+        invariant (forall j in 0..i64(i): token_byte(u8(s[j])))
         decreases n - i
     {
         if !token_byte(s[i]) { return false; }
@@ -230,221 +270,294 @@ pub fn step_token_ok(s: str) -> bool
     return true;
 }
 
-pub fn action_code(s: str) -> i64
-    ensures string_eq(s, "settings") ==> result == 1
-    ensures string_eq(s, "preview") ==> result == 2
-    ensures string_eq(s, "output") ==> result == 3
-    ensures string_eq(s, "env") ==> result == 4
-    ensures string_eq(s, "save-command") ==> result == 5
-    ensures string_eq(s, "approve") ==> result == 6
-    ensures string_eq(s, "rerun") ==> result == 7
-    ensures string_eq(s, "skip") ==> result == 8
-    ensures string_eq(s, "apply") ==> result == 9
-    ensures string_eq(s, "clean") ==> result == 10
-    ensures string_eq(s, "merge") ==> result == 11
-    ensures string_eq(s, "sync-base") ==> result == 12
-    ensures string_eq(s, "recheck") ==> result == 13
-    ensures string_eq(s, "list") ==> result == 14
-    ensures string_eq(s, "base-files") ==> result == 15
-    ensures string_eq(s, "base-file") ==> result == 16
-    ensures string_eq(s, "compare-files") ==> result == 17
-    ensures string_eq(s, "compare-file") ==> result == 18
-    ensures string_eq(s, "delegation-files") ==> result == 19
-    ensures string_eq(s, "delegation-file") ==> result == 20
-    ensures string_eq(s, "create") ==> result == 21
-    ensures string_eq(s, "switch") ==> result == 22
-    ensures string_eq(s, "rename") ==> result == 23
-    ensures !(string_eq(s, "settings") || string_eq(s, "preview") || string_eq(s, "output") || string_eq(s, "env") || string_eq(s, "save-command") || string_eq(s, "approve") || string_eq(s, "rerun") || string_eq(s, "skip") || string_eq(s, "apply") || string_eq(s, "clean") || string_eq(s, "merge") || string_eq(s, "sync-base") || string_eq(s, "recheck") || string_eq(s, "list") || string_eq(s, "base-files") || string_eq(s, "base-file") || string_eq(s, "compare-files") || string_eq(s, "compare-file") || string_eq(s, "delegation-files") || string_eq(s, "delegation-file") || string_eq(s, "create") || string_eq(s, "switch") || string_eq(s, "rename")) ==> result == 0
+pub fn action_of(s: str) -> Option<Action>
+    ensures (is_some(result) && is_variant(some_val(result), Action::Settings)) == string_eq(s, "settings")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Preview)) == string_eq(s, "preview")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Output)) == string_eq(s, "output")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Env)) == string_eq(s, "env")
+    ensures (is_some(result) && is_variant(some_val(result), Action::SaveCommand)) == string_eq(s, "save-command")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Approve)) == string_eq(s, "approve")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Rerun)) == string_eq(s, "rerun")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Skip)) == string_eq(s, "skip")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Apply)) == string_eq(s, "apply")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Clean)) == string_eq(s, "clean")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Merge)) == string_eq(s, "merge")
+    ensures (is_some(result) && is_variant(some_val(result), Action::SyncBase)) == string_eq(s, "sync-base")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Recheck)) == string_eq(s, "recheck")
+    ensures (is_some(result) && is_variant(some_val(result), Action::List)) == string_eq(s, "list")
+    ensures (is_some(result) && is_variant(some_val(result), Action::BaseFiles)) == string_eq(s, "base-files")
+    ensures (is_some(result) && is_variant(some_val(result), Action::BaseFile)) == string_eq(s, "base-file")
+    ensures (is_some(result) && is_variant(some_val(result), Action::CompareFiles)) == string_eq(s, "compare-files")
+    ensures (is_some(result) && is_variant(some_val(result), Action::CompareFile)) == string_eq(s, "compare-file")
+    ensures (is_some(result) && is_variant(some_val(result), Action::DelegationFiles)) == string_eq(s, "delegation-files")
+    ensures (is_some(result) && is_variant(some_val(result), Action::DelegationFile)) == string_eq(s, "delegation-file")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Create)) == string_eq(s, "create")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Switch)) == string_eq(s, "switch")
+    ensures (is_some(result) && is_variant(some_val(result), Action::Rename)) == string_eq(s, "rename")
+    ensures !(string_eq(s, "settings") || string_eq(s, "preview") || string_eq(s, "output") || string_eq(s, "env") || string_eq(s, "save-command") || string_eq(s, "approve") || string_eq(s, "rerun") || string_eq(s, "skip") || string_eq(s, "apply") || string_eq(s, "clean") || string_eq(s, "merge") || string_eq(s, "sync-base") || string_eq(s, "recheck") || string_eq(s, "list") || string_eq(s, "base-files") || string_eq(s, "base-file") || string_eq(s, "compare-files") || string_eq(s, "compare-file") || string_eq(s, "delegation-files") || string_eq(s, "delegation-file") || string_eq(s, "create") || string_eq(s, "switch") || string_eq(s, "rename")) ==> !is_some(result)
 {
-    if string_eq(s, "settings") { return 1; }
-    if string_eq(s, "preview") { return 2; }
-    if string_eq(s, "output") { return 3; }
-    if string_eq(s, "env") { return 4; }
-    if string_eq(s, "save-command") { return 5; }
-    if string_eq(s, "approve") { return 6; }
-    if string_eq(s, "rerun") { return 7; }
-    if string_eq(s, "skip") { return 8; }
-    if string_eq(s, "apply") { return 9; }
-    if string_eq(s, "clean") { return 10; }
-    if string_eq(s, "merge") { return 11; }
-    if string_eq(s, "sync-base") { return 12; }
-    if string_eq(s, "recheck") { return 13; }
-    if string_eq(s, "list") { return 14; }
-    if string_eq(s, "base-files") { return 15; }
-    if string_eq(s, "base-file") { return 16; }
-    if string_eq(s, "compare-files") { return 17; }
-    if string_eq(s, "compare-file") { return 18; }
-    if string_eq(s, "delegation-files") { return 19; }
-    if string_eq(s, "delegation-file") { return 20; }
-    if string_eq(s, "create") { return 21; }
-    if string_eq(s, "switch") { return 22; }
-    if string_eq(s, "rename") { return 23; }
-    return 0;
+    if string_eq(s, "settings") { return Some(Action::Settings); }
+    if string_eq(s, "preview") { return Some(Action::Preview); }
+    if string_eq(s, "output") { return Some(Action::Output); }
+    if string_eq(s, "env") { return Some(Action::Env); }
+    if string_eq(s, "save-command") { return Some(Action::SaveCommand); }
+    if string_eq(s, "approve") { return Some(Action::Approve); }
+    if string_eq(s, "rerun") { return Some(Action::Rerun); }
+    if string_eq(s, "skip") { return Some(Action::Skip); }
+    if string_eq(s, "apply") { return Some(Action::Apply); }
+    if string_eq(s, "clean") { return Some(Action::Clean); }
+    if string_eq(s, "merge") { return Some(Action::Merge); }
+    if string_eq(s, "sync-base") { return Some(Action::SyncBase); }
+    if string_eq(s, "recheck") { return Some(Action::Recheck); }
+    if string_eq(s, "list") { return Some(Action::List); }
+    if string_eq(s, "base-files") { return Some(Action::BaseFiles); }
+    if string_eq(s, "base-file") { return Some(Action::BaseFile); }
+    if string_eq(s, "compare-files") { return Some(Action::CompareFiles); }
+    if string_eq(s, "compare-file") { return Some(Action::CompareFile); }
+    if string_eq(s, "delegation-files") { return Some(Action::DelegationFiles); }
+    if string_eq(s, "delegation-file") { return Some(Action::DelegationFile); }
+    if string_eq(s, "create") { return Some(Action::Create); }
+    if string_eq(s, "switch") { return Some(Action::Switch); }
+    if string_eq(s, "rename") { return Some(Action::Rename); }
+    return None;
 }
 
-pub fn method_code(s: str) -> i64
-    ensures string_eq(s, "squash") ==> result == 1
-    ensures string_eq(s, "merge") ==> result == 2
-    ensures !(string_eq(s, "squash") || string_eq(s, "merge")) ==> result == 0
+pub fn method_of(s: str) -> Option<MergeMethod>
+    ensures (is_some(result) && is_variant(some_val(result), MergeMethod::Squash)) == string_eq(s, "squash")
+    ensures (is_some(result) && is_variant(some_val(result), MergeMethod::Merge)) == string_eq(s, "merge")
+    ensures !(string_eq(s, "squash") || string_eq(s, "merge")) ==> !is_some(result)
 {
-    if string_eq(s, "squash") { return 1; }
-    if string_eq(s, "merge") { return 2; }
-    return 0;
+    if string_eq(s, "squash") { return Some(MergeMethod::Squash); }
+    if string_eq(s, "merge") { return Some(MergeMethod::Merge); }
+    return None;
 }
 
-fn verdict(code: i64, keep_step: bool, keep_turn: bool, keep_from: bool) -> Verdict
-    ensures result.code == code
-    ensures result.keep_step == keep_step
-    ensures result.keep_turn == keep_turn
-    ensures result.keep_from == keep_from
+pub fn worktree_status(id: str) -> bool
+    ensures result == id_shape(id)
 {
-    return Verdict { code: code, keep_step: keep_step, keep_turn: keep_turn, keep_from: keep_from };
+    return id_ok(id);
 }
 
-pub fn worktree_status_verdict(id: str) -> Verdict
-    ensures 0 <= result.code && result.code <= 1
-    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 1
-    ensures len(id) != 36 ==> result.code == 0
-    ensures !result.keep_step
-    ensures !result.keep_turn
-    ensures !result.keep_from
+pub fn worktree_prep_view(action: str, source: str, id: str, cwd: str) -> Option<PrepView>
+    ensures ((string_eq(action, "settings") || string_eq(action, "preview")) && path_good(source)) ==> (is_some(result) && is_variant(some_val(result), PrepView::Source))
+    ensures (is_some(result) && is_variant(some_val(result), PrepView::Source)) ==> ((string_eq(action, "settings") || string_eq(action, "preview")) && len(source) > 0 && no_nul_shape(source))
+    ensures (string_eq(action, "output") && id_shape(id)) ==> (is_some(result) && is_variant(some_val(result), PrepView::Output))
+    ensures (is_some(result) && is_variant(some_val(result), PrepView::Output)) ==> (string_eq(action, "output") && id_shape(id))
+    ensures (string_eq(action, "env") && path_good(cwd)) ==> (is_some(result) && is_variant(some_val(result), PrepView::Env))
+    ensures (is_some(result) && is_variant(some_val(result), PrepView::Env)) ==> (string_eq(action, "env") && len(cwd) > 0 && no_nul_shape(cwd))
+    ensures !(string_eq(action, "settings") || string_eq(action, "preview") || string_eq(action, "output") || string_eq(action, "env")) ==> !is_some(result)
 {
-    if id_ok(id) { return verdict(1, false, false, false); }
-    return verdict(0, false, false, false);
+    match action_of(action) {
+        Some(Action::Settings) => { if path_ok(source) { return Some(PrepView::Source); } }
+        Some(Action::Preview) => { if path_ok(source) { return Some(PrepView::Source); } }
+        Some(Action::Output) => { if id_ok(id) { return Some(PrepView::Output); } }
+        Some(Action::Env) => { if path_ok(cwd) { return Some(PrepView::Env); } }
+        _ => {}
+    }
+    return None;
 }
 
-pub fn worktree_prep_view_verdict(action: i64, source: str, id: str, cwd: str) -> Verdict
-    ensures 0 <= result.code && result.code <= 3
-    ensures ((action == 1 || action == 2) && (len(source) > 0 && len(source) <= 8192 && (forall j in 0..len(source): source[j] != 0))) ==> result.code == 1
-    ensures ((action == 3) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 2
-    ensures ((action == 4) && (len(cwd) > 0 && len(cwd) <= 8192 && (forall j in 0..len(cwd): cwd[j] != 0))) ==> result.code == 3
-    ensures !(action == 1 || action == 2 || action == 3 || action == 4) ==> result.code == 0
-    ensures !result.keep_step
-    ensures !result.keep_turn
-    ensures !result.keep_from
+pub fn worktree_prep(action: str, source: str, command: Option<String>, hash: str, id: str) -> Option<PrepRead>
+    ensures (string_eq(action, "save-command") && path_good(source) && is_some(command) && len(some_val(command)) <= 10000 && (forall j in 0..len(some_val(command)): some_val(command)[j] != 0)) ==> (is_some(result) && is_variant(some_val(result), PrepRead::SaveCommand))
+    ensures (is_some(result) && is_variant(some_val(result), PrepRead::SaveCommand)) ==> (string_eq(action, "save-command") && len(source) > 0 && no_nul_shape(source) && is_some(command) && (forall j in 0..len(some_val(command)): some_val(command)[j] != 0))
+    ensures (string_eq(action, "approve") && path_good(source) && sha_shape(hash)) ==> (is_some(result) && is_variant(some_val(result), PrepRead::Approve))
+    ensures (is_some(result) && is_variant(some_val(result), PrepRead::Approve)) ==> (string_eq(action, "approve") && len(source) > 0 && no_nul_shape(source) && sha_shape(hash))
+    ensures (is_some(result) && is_variant(some_val(result), PrepRead::Rerun)) == ((string_eq(action, "rerun") || string_eq(action, "skip")) && id_shape(id))
+    ensures !(string_eq(action, "save-command") || string_eq(action, "approve") || string_eq(action, "rerun") || string_eq(action, "skip")) ==> !is_some(result)
 {
-    if (action == 1 || action == 2) && path_ok(source) { return verdict(1, false, false, false); }
-    if action == 3 && id_ok(id) { return verdict(2, false, false, false); }
-    if action == 4 && path_ok(cwd) { return verdict(3, false, false, false); }
-    return verdict(0, false, false, false);
+    match action_of(action) {
+        Some(Action::SaveCommand) => {
+            if path_ok(source) {
+                match command {
+                    Some(text) => { if command_ok(text) { return Some(PrepRead::SaveCommand); } }
+                    None => {}
+                }
+            }
+        }
+        Some(Action::Approve) => { if path_ok(source) && sha256_ok(hash) { return Some(PrepRead::Approve); } }
+        Some(Action::Rerun) => { if id_ok(id) { return Some(PrepRead::Rerun); } }
+        Some(Action::Skip) => { if id_ok(id) { return Some(PrepRead::Rerun); } }
+        _ => {}
+    }
+    return None;
 }
 
-pub fn worktree_prep_verdict(action: i64, source: str, command: str, command_string: bool, hash: str, id: str) -> Verdict
-    ensures 0 <= result.code && result.code <= 3
-    ensures ((action == 5) && (len(source) > 0 && len(source) <= 8192 && (forall j in 0..len(source): source[j] != 0)) && command_string && (len(command) <= 10000 && (forall j in 0..len(command): command[j] != 0))) ==> result.code == 1
-    ensures ((action == 6) && (len(source) > 0 && len(source) <= 8192 && (forall j in 0..len(source): source[j] != 0)) && (len(hash) == 64 && (forall j in 0..len(hash): lower_hex(hash[j])))) ==> result.code == 2
-    ensures ((action == 7 || action == 8) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 3
-    ensures !(action == 5 || action == 6 || action == 7 || action == 8) ==> result.code == 0
-    ensures !result.keep_step
-    ensures !result.keep_turn
-    ensures !result.keep_from
+pub fn worktree_merge_view(action: str, id: str) -> bool
+    ensures result == ((string_eq(action, "merge") || string_eq(action, "clean")) && id_shape(id))
 {
-    if action == 5 && path_ok(source) && command_string && command_ok(command) { return verdict(1, false, false, false); }
-    if action == 6 && path_ok(source) && sha256_ok(hash) { return verdict(2, false, false, false); }
-    if (action == 7 || action == 8) && id_ok(id) { return verdict(3, false, false, false); }
-    return verdict(0, false, false, false);
+    match action_of(action) {
+        Some(Action::Merge) => { return id_ok(id); }
+        Some(Action::Clean) => { return id_ok(id); }
+        _ => {}
+    }
+    return false;
 }
 
-pub fn worktree_merge_view_verdict(action: i64, id: str) -> Verdict
-    ensures 0 <= result.code && result.code <= 1
-    ensures ((action == 11 || action == 10) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 1
-    ensures !(action == 11 || action == 10) ==> result.code == 0
-    ensures !result.keep_step
-    ensures !result.keep_turn
-    ensures !result.keep_from
+pub fn step_kept(step: Option<String>) -> bool
+    ensures result == (is_some(step) && len(some_val(step)) == 36 && (forall j in 0..len(some_val(step)): (((48 <= some_val(step)[j] && some_val(step)[j] <= 57) || (97 <= some_val(step)[j] && some_val(step)[j] <= 102) || (65 <= some_val(step)[j] && some_val(step)[j] <= 70)) || some_val(step)[j] == 45)))
 {
-    if (action == 11 || action == 10) && id_ok(id) { return verdict(1, false, false, false); }
-    return verdict(0, false, false, false);
+    match step {
+        Some(text) => { return step_token_ok(text); }
+        None => { return false; }
+    }
 }
 
-pub fn worktree_merge_verdict(action: i64, id: str, method: i64, message: str, message_string: bool, head: str, discard: i64, delete_branch: i64, step: str) -> Verdict
-    ensures 0 <= result.code && result.code <= 3
-    ensures !(len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) ==> result.code == 0
-    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 11) && (method == 1 || method == 2) && message_string && (len(message) <= 4000 && (forall j in 0..len(message): message[j] != 0)) && (40 <= len(head) && len(head) <= 64 && (forall j in 0..len(head): hex_byte(head[j])))) ==> result.code == 1
-    ensures result.code == 1 ==> result.keep_step == ((len(step) == 36 && (forall j in 0..len(step): token_byte(step[j]))))
-    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 12 || action == 13)) ==> result.code == 2
-    ensures result.code == 2 ==> result.keep_step == ((len(step) == 36 && (forall j in 0..len(step): token_byte(step[j]))))
-    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 10) && discard == 1 && delete_branch == 1) ==> result.code == 3
-    ensures result.code == 3 ==> result.keep_step == ((len(step) == 36 && (forall j in 0..len(step): token_byte(step[j]))))
-    ensures !(action == 11 || action == 12 || action == 13 || action == 10) ==> result.code == 0
-    ensures result.code == 0 ==> !result.keep_step
-    ensures !result.keep_turn
-    ensures !result.keep_from
+pub fn worktree_merge(action: str, id: str, method: str, message: Option<String>, head: str, discard: Option<bool>, delete_branch: Option<bool>, step: Option<String>) -> Option<MergeRead>
+    ensures !id_shape(id) ==> !is_some(result)
+    ensures (id_shape(id) && string_eq(action, "merge") && (string_eq(method, "squash") || string_eq(method, "merge")) && is_some(message) && len(some_val(message)) <= 4000 && (forall j in 0..len(some_val(message)): some_val(message)[j] != 0) && head_shape(head)) ==> (is_some(result) && is_variant(some_val(result), MergeRead::Merge))
+    ensures (is_some(result) && is_variant(some_val(result), MergeRead::Merge)) ==> (id_shape(id) && string_eq(action, "merge") && (string_eq(method, "squash") || string_eq(method, "merge")) && is_some(message) && head_shape(head))
+    ensures (is_some(result) && is_variant(some_val(result), MergeRead::Merge)) ==> variant_field(some_val(result), MergeRead::Merge, keep_step) == (is_some(step) && len(some_val(step)) == 36 && (forall j in 0..len(some_val(step)): (((48 <= some_val(step)[j] && some_val(step)[j] <= 57) || (97 <= some_val(step)[j] && some_val(step)[j] <= 102) || (65 <= some_val(step)[j] && some_val(step)[j] <= 70)) || some_val(step)[j] == 45)))
+    ensures (is_some(result) && is_variant(some_val(result), MergeRead::Sync)) == (id_shape(id) && (string_eq(action, "sync-base") || string_eq(action, "recheck")))
+    ensures (is_some(result) && is_variant(some_val(result), MergeRead::Sync)) ==> variant_field(some_val(result), MergeRead::Sync, keep_step) == (is_some(step) && len(some_val(step)) == 36 && (forall j in 0..len(some_val(step)): (((48 <= some_val(step)[j] && some_val(step)[j] <= 57) || (97 <= some_val(step)[j] && some_val(step)[j] <= 102) || (65 <= some_val(step)[j] && some_val(step)[j] <= 70)) || some_val(step)[j] == 45)))
+    ensures (is_some(result) && is_variant(some_val(result), MergeRead::Clean)) == (id_shape(id) && string_eq(action, "clean") && is_some(discard) && is_some(delete_branch))
+    ensures (is_some(result) && is_variant(some_val(result), MergeRead::Clean)) ==> variant_field(some_val(result), MergeRead::Clean, keep_step) == (is_some(step) && len(some_val(step)) == 36 && (forall j in 0..len(some_val(step)): (((48 <= some_val(step)[j] && some_val(step)[j] <= 57) || (97 <= some_val(step)[j] && some_val(step)[j] <= 102) || (65 <= some_val(step)[j] && some_val(step)[j] <= 70)) || some_val(step)[j] == 45)))
+    ensures !(string_eq(action, "merge") || string_eq(action, "sync-base") || string_eq(action, "recheck") || string_eq(action, "clean")) ==> !is_some(result)
 {
-    if !(id_ok(id)) { return verdict(0, false, false, false); }
-    if action == 11 && (method == 1 || method == 2) && message_string && message_ok(message) && head_ok(head) { return verdict(1, step_token_ok(step), false, false); }
-    if action == 12 || action == 13 { return verdict(2, step_token_ok(step), false, false); }
-    if action == 10 && discard == 1 && delete_branch == 1 { return verdict(3, step_token_ok(step), false, false); }
-    return verdict(0, false, false, false);
+    if !id_ok(id) { return None; }
+    match action_of(action) {
+        Some(Action::Merge) => {
+            match method_of(method) {
+                Some(_found) => {
+                    match message {
+                        Some(text) => { if message_ok(text) && head_ok(head) { return Some(MergeRead::Merge(step_kept(step))); } }
+                        None => {}
+                    }
+                }
+                None => {}
+            }
+        }
+        Some(Action::SyncBase) => { return Some(MergeRead::Sync(step_kept(step))); }
+        Some(Action::Recheck) => { return Some(MergeRead::Sync(step_kept(step))); }
+        Some(Action::Clean) => {
+            match discard {
+                Some(_discard) => {
+                    match delete_branch {
+                        Some(_delete) => { return Some(MergeRead::Clean(step_kept(step))); }
+                        None => {}
+                    }
+                }
+                None => {}
+            }
+        }
+        _ => {}
+    }
+    return None;
 }
 
-pub fn copy_view_verdict(action: i64, id: str) -> Verdict
-    ensures 0 <= result.code && result.code <= 1
-    ensures ((action == 9 || action == 10) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 1
-    ensures !(action == 9 || action == 10) ==> result.code == 0
-    ensures !result.keep_step
-    ensures !result.keep_turn
-    ensures !result.keep_from
+pub fn copy_view(action: str, id: str) -> bool
+    ensures result == ((string_eq(action, "apply") || string_eq(action, "clean")) && id_shape(id))
 {
-    if (action == 9 || action == 10) && id_ok(id) { return verdict(1, false, false, false); }
-    return verdict(0, false, false, false);
+    match action_of(action) {
+        Some(Action::Apply) => { return id_ok(id); }
+        Some(Action::Clean) => { return id_ok(id); }
+        _ => {}
+    }
+    return false;
 }
 
-pub fn copy_change_verdict(action: i64, id: str, expect: str, discard: i64) -> Verdict
-    ensures 0 <= result.code && result.code <= 2
-    ensures !(len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) ==> result.code == 0
-    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 9) && (len(expect) == 64 && (forall j in 0..len(expect): lower_hex(expect[j])))) ==> result.code == 1
-    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 10) && discard == 1) ==> result.code == 2
-    ensures !(action == 9 || action == 10) ==> result.code == 0
-    ensures !result.keep_step
-    ensures !result.keep_turn
-    ensures !result.keep_from
+pub fn copy_change(action: str, id: str, expect: str, discard: Option<bool>) -> Option<CopyRead>
+    ensures (is_some(result) && is_variant(some_val(result), CopyRead::Apply)) == (id_shape(id) && string_eq(action, "apply") && sha_shape(expect))
+    ensures (is_some(result) && is_variant(some_val(result), CopyRead::Clean)) == (id_shape(id) && string_eq(action, "clean") && is_some(discard))
+    ensures !(string_eq(action, "apply") || string_eq(action, "clean")) ==> !is_some(result)
 {
-    if !(id_ok(id)) { return verdict(0, false, false, false); }
-    if action == 9 && sha256_ok(expect) { return verdict(1, false, false, false); }
-    if action == 10 && discard == 1 { return verdict(2, false, false, false); }
-    return verdict(0, false, false, false);
+    if !id_ok(id) { return None; }
+    match action_of(action) {
+        Some(Action::Apply) => { if sha256_ok(expect) { return Some(CopyRead::Apply); } }
+        Some(Action::Clean) => {
+            match discard {
+                Some(_discard) => { return Some(CopyRead::Clean); }
+                None => {}
+            }
+        }
+        _ => {}
+    }
+    return None;
 }
 
-pub fn branch_view_verdict(action: i64, folder: str, id: str, file: str, session: str, turn: str, turn_type: i64, after: str, delegation: str, attempt: str) -> Verdict
-    ensures 0 <= result.code && result.code <= 7
-    ensures ((action == 14) && (len(folder) > 0 && len(folder) <= 8192 && (forall j in 0..len(folder): folder[j] != 0))) ==> result.code == 1
-    ensures ((action == 15) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 2
-    ensures ((action == 16) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (len(file) > 0 && len(file) <= 4096)) ==> result.code == 3
-    ensures ((action == 17) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (turn_type == 0 || (turn_type == 1 && (len(turn) == 36 && (forall j in 0..len(turn): id_byte(j, turn[j])))))) ==> result.code == 4
-    ensures result.code == 4 ==> result.keep_turn == (turn_type == 1)
-    ensures ((action == 18) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(after) == 36 && (forall j in 0..len(after): id_byte(j, after[j]))) && (len(file) > 0 && len(file) <= 4096)) ==> result.code == 5
-    ensures ((action == 19) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j])))) ==> result.code == 6
-    ensures ((action == 20) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && (len(file) > 0 && len(file) <= 4096)) ==> result.code == 7
-    ensures !(action == 14 || action == 15 || action == 16 || action == 17 || action == 18 || action == 19 || action == 20) ==> result.code == 0
-    ensures !result.keep_step
-    ensures result.code == 0 ==> !result.keep_turn
-    ensures !result.keep_from
+pub fn turn_ok(turn: TextField) -> Option<bool>
+    ensures is_some(result) == (is_variant(turn, TextField::Absent) || (is_variant(turn, TextField::Text) && len(variant_field(turn, TextField::Text, value)) == 36 && (forall j in 0..len(variant_field(turn, TextField::Text, value)): (((j == 8 || j == 13 || j == 18 || j == 23) && variant_field(turn, TextField::Text, value)[j] == 45) || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= variant_field(turn, TextField::Text, value)[j] && variant_field(turn, TextField::Text, value)[j] <= 57) || (97 <= variant_field(turn, TextField::Text, value)[j] && variant_field(turn, TextField::Text, value)[j] <= 102) || (65 <= variant_field(turn, TextField::Text, value)[j] && variant_field(turn, TextField::Text, value)[j] <= 70)))))))
+    ensures is_some(result) ==> some_val(result) == is_variant(turn, TextField::Text)
 {
-    if action == 14 && path_ok(folder) { return verdict(1, false, false, false); }
-    if action == 15 && id_ok(id) { return verdict(2, false, false, false); }
-    if action == 16 && id_ok(id) && file_path_ok(file) { return verdict(3, false, false, false); }
-    if action == 17 && id_ok(session) && (turn_type == 0 || (turn_type == 1 && id_ok(turn))) { return verdict(4, false, turn_type == 1, false); }
-    if action == 18 && id_ok(session) && id_ok(after) && file_path_ok(file) { return verdict(5, false, false, false); }
-    if action == 19 && id_ok(session) && id_ok(delegation) && id_ok(attempt) { return verdict(6, false, false, false); }
-    if action == 20 && id_ok(session) && id_ok(delegation) && id_ok(attempt) && file_path_ok(file) { return verdict(7, false, false, false); }
-    return verdict(0, false, false, false);
+    match turn {
+        TextField::Absent => { return Some(false); }
+        TextField::Text(text) => { if id_ok(text) { return Some(true); } }
+        TextField::Other => {}
+    }
+    return None;
 }
 
-pub fn branch_change_verdict(action: i64, folder: str, name: str, name_string: bool, from_name: str, from_type: i64) -> Verdict
-    ensures 0 <= result.code && result.code <= 2
-    ensures (!name_string || len(folder) == 0) ==> result.code == 0
-    ensures ((len(folder) > 0 && len(folder) <= 8192 && (forall j in 0..len(folder): folder[j] != 0)) && name_string && (len(name) <= 300) && (action == 21 || action == 22)) ==> result.code == 1
-    ensures ((len(folder) > 0 && len(folder) <= 8192 && (forall j in 0..len(folder): folder[j] != 0)) && name_string && (len(name) <= 300) && (action == 23) && (from_type == 0 || (from_type == 1 && (len(from_name) <= 300)))) ==> result.code == 2
-    ensures result.code == 2 ==> result.keep_from == (from_type == 1)
-    ensures !(action == 21 || action == 22 || action == 23) ==> result.code == 0
-    ensures !result.keep_step
-    ensures !result.keep_turn
-    ensures result.code == 0 ==> !result.keep_from
+pub fn branch_view(action: str, folder: str, id: str, file: str, session: str, turn: TextField, after: str, delegation: str, attempt: str) -> Option<BranchView>
+    ensures (string_eq(action, "list") && path_good(folder)) ==> (is_some(result) && is_variant(some_val(result), BranchView::List))
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::List)) ==> (string_eq(action, "list") && len(folder) > 0 && no_nul_shape(folder))
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::BaseFiles)) == (string_eq(action, "base-files") && id_shape(id))
+    ensures (string_eq(action, "base-file") && id_shape(id) && file_good(file)) ==> (is_some(result) && is_variant(some_val(result), BranchView::BaseFile))
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::BaseFile)) ==> (string_eq(action, "base-file") && id_shape(id) && len(file) > 0)
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::CompareFiles)) == (string_eq(action, "compare-files") && id_shape(session) && (is_variant(turn, TextField::Absent) || (is_variant(turn, TextField::Text) && len(variant_field(turn, TextField::Text, value)) == 36 && (forall j in 0..len(variant_field(turn, TextField::Text, value)): (((j == 8 || j == 13 || j == 18 || j == 23) && variant_field(turn, TextField::Text, value)[j] == 45) || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= variant_field(turn, TextField::Text, value)[j] && variant_field(turn, TextField::Text, value)[j] <= 57) || (97 <= variant_field(turn, TextField::Text, value)[j] && variant_field(turn, TextField::Text, value)[j] <= 102) || (65 <= variant_field(turn, TextField::Text, value)[j] && variant_field(turn, TextField::Text, value)[j] <= 70))))))))
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::CompareFiles)) ==> variant_field(some_val(result), BranchView::CompareFiles, keep_turn) == is_variant(turn, TextField::Text)
+    ensures (string_eq(action, "compare-file") && id_shape(session) && id_shape(after) && file_good(file)) ==> (is_some(result) && is_variant(some_val(result), BranchView::CompareFile))
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::CompareFile)) ==> (string_eq(action, "compare-file") && id_shape(session) && id_shape(after) && len(file) > 0)
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::DelegationFiles)) == (string_eq(action, "delegation-files") && id_shape(session) && id_shape(delegation) && id_shape(attempt))
+    ensures (string_eq(action, "delegation-file") && id_shape(session) && id_shape(delegation) && id_shape(attempt) && file_good(file)) ==> (is_some(result) && is_variant(some_val(result), BranchView::DelegationFile))
+    ensures (is_some(result) && is_variant(some_val(result), BranchView::DelegationFile)) ==> (string_eq(action, "delegation-file") && id_shape(session) && id_shape(delegation) && id_shape(attempt) && len(file) > 0)
+    ensures !(string_eq(action, "list") || string_eq(action, "base-files") || string_eq(action, "base-file") || string_eq(action, "compare-files") || string_eq(action, "compare-file") || string_eq(action, "delegation-files") || string_eq(action, "delegation-file")) ==> !is_some(result)
 {
-    if !(path_ok(folder) && name_string && branch_name_ok(name)) { return verdict(0, false, false, false); }
-    if action == 21 || action == 22 { return verdict(1, false, false, false); }
-    if action == 23 && (from_type == 0 || (from_type == 1 && branch_name_ok(from_name))) { return verdict(2, false, false, from_type == 1); }
-    return verdict(0, false, false, false);
+    match action_of(action) {
+        Some(Action::List) => { if path_ok(folder) { return Some(BranchView::List); } }
+        Some(Action::BaseFiles) => { if id_ok(id) { return Some(BranchView::BaseFiles); } }
+        Some(Action::BaseFile) => { if id_ok(id) && file_path_ok(file) { return Some(BranchView::BaseFile); } }
+        Some(Action::CompareFiles) => {
+            if id_ok(session) {
+                match turn_ok(turn) {
+                    Some(keep) => { return Some(BranchView::CompareFiles(keep)); }
+                    None => {}
+                }
+            }
+        }
+        Some(Action::CompareFile) => { if id_ok(session) && id_ok(after) && file_path_ok(file) { return Some(BranchView::CompareFile); } }
+        Some(Action::DelegationFiles) => { if id_ok(session) && id_ok(delegation) && id_ok(attempt) { return Some(BranchView::DelegationFiles); } }
+        Some(Action::DelegationFile) => { if id_ok(session) && id_ok(delegation) && id_ok(attempt) && file_path_ok(file) { return Some(BranchView::DelegationFile); } }
+        _ => {}
+    }
+    return None;
 }
 
+pub fn from_ok(from_name: TextField) -> Option<bool>
+    ensures (is_variant(from_name, TextField::Absent) || (is_variant(from_name, TextField::Text) && len(variant_field(from_name, TextField::Text, value)) <= 300)) ==> is_some(result)
+    ensures is_variant(from_name, TextField::Other) ==> !is_some(result)
+    ensures is_some(result) ==> some_val(result) == is_variant(from_name, TextField::Text)
+{
+    match from_name {
+        TextField::Absent => { return Some(false); }
+        TextField::Text(text) => { if branch_name_ok(text) { return Some(true); } }
+        TextField::Other => {}
+    }
+    return None;
+}
+
+pub fn branch_change(action: str, folder: str, name: Option<String>, from_name: TextField) -> Option<BranchChange>
+    ensures (!is_some(name) || len(folder) == 0) ==> !is_some(result)
+    ensures (path_good(folder) && is_some(name) && len(some_val(name)) <= 300 && (string_eq(action, "create") || string_eq(action, "switch"))) ==> (is_some(result) && is_variant(some_val(result), BranchChange::Switch))
+    ensures (is_some(result) && is_variant(some_val(result), BranchChange::Switch)) ==> ((string_eq(action, "create") || string_eq(action, "switch")) && len(folder) > 0 && no_nul_shape(folder) && is_some(name))
+    ensures (path_good(folder) && is_some(name) && len(some_val(name)) <= 300 && string_eq(action, "rename") && (is_variant(from_name, TextField::Absent) || (is_variant(from_name, TextField::Text) && len(variant_field(from_name, TextField::Text, value)) <= 300))) ==> (is_some(result) && is_variant(some_val(result), BranchChange::Rename))
+    ensures (is_some(result) && is_variant(some_val(result), BranchChange::Rename)) ==> (string_eq(action, "rename") && len(folder) > 0 && no_nul_shape(folder) && is_some(name) && !is_variant(from_name, TextField::Other))
+    ensures (is_some(result) && is_variant(some_val(result), BranchChange::Rename)) ==> variant_field(some_val(result), BranchChange::Rename, keep_from) == is_variant(from_name, TextField::Text)
+    ensures !(string_eq(action, "create") || string_eq(action, "switch") || string_eq(action, "rename")) ==> !is_some(result)
+{
+    if !path_ok(folder) { return None; }
+    match name {
+        Some(text) => { if !branch_name_ok(text) { return None; } }
+        None => { return None; }
+    }
+    match action_of(action) {
+        Some(Action::Create) => { return Some(BranchChange::Switch); }
+        Some(Action::Switch) => { return Some(BranchChange::Switch); }
+        Some(Action::Rename) => {
+            match from_ok(from_name) {
+                Some(keep) => { return Some(BranchChange::Rename(keep)); }
+                None => {}
+            }
+        }
+        _ => {}
+    }
+    return None;
+}
