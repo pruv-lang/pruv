@@ -1,213 +1,246 @@
-// LMAP-NH decision kernel from Lair 417befa1.
+// LMAP-NH decision kernel from Lair dc75b4738.
 
-pub fn tool_code(tool: str) -> i64
-  ensures string_eq(tool, "read_file") ==> result == 1
-  ensures string_eq(tool, "list_dir") ==> result == 2
-  ensures string_eq(tool, "grep") ==> result == 3
-  ensures string_eq(tool, "web_search") ==> result == 4
-  ensures string_eq(tool, "web_fetch") ==> result == 5
-  ensures string_eq(tool, "write") ==> result == 6
-  ensures string_eq(tool, "search_replace") ==> result == 7
-  ensures string_eq(tool, "run_terminal_command") ==> result == 8
-  ensures !(string_eq(tool, "read_file") || string_eq(tool, "list_dir") || string_eq(tool, "grep") || string_eq(tool, "web_search") || string_eq(tool, "web_fetch") || string_eq(tool, "write") || string_eq(tool, "search_replace") || string_eq(tool, "run_terminal_command")) ==> result == 0
+pub enum Mode { Research, Generate, Write, Check }
+
+pub enum Tool { ReadFile, ListDir, Grep, WebSearch, WebFetch, Write, SearchReplace, RunTerminalCommand }
+
+pub enum Guard { App, EngineRule, Open }
+
+pub struct Boundary { read_files: Guard, read_shell: Guard, write_files: Guard, write_shell: Guard, shell: Guard, network_shell: Guard, network_web: Guard }
+
+pub enum Kind { Read, Search, List, Command, Web, Edit, Other }
+
+pub enum TargetField { Command, FilePath, Path, Pattern, Url, Query }
+
+pub struct Target { field: TargetField, end: usize }
+
+pub enum Raw { Missing, NonText, Text(unverifiable: bool) }
+
+pub enum WriteField { FilePath, Path }
+
+pub enum Verdict { Allow, TextOnly, Unavailable, TooLong, NeedPath, Outside, CheckRead, CheckWrite }
+
+pub fn tool_of(tool: str) -> Option<Tool>
+  ensures string_eq(tool, "read_file") ==> result == Some(Tool::ReadFile)
+  ensures string_eq(tool, "list_dir") ==> result == Some(Tool::ListDir)
+  ensures string_eq(tool, "grep") ==> result == Some(Tool::Grep)
+  ensures string_eq(tool, "web_search") ==> result == Some(Tool::WebSearch)
+  ensures string_eq(tool, "web_fetch") ==> result == Some(Tool::WebFetch)
+  ensures string_eq(tool, "write") ==> result == Some(Tool::Write)
+  ensures string_eq(tool, "search_replace") ==> result == Some(Tool::SearchReplace)
+  ensures string_eq(tool, "run_terminal_command") ==> result == Some(Tool::RunTerminalCommand)
+  ensures !(string_eq(tool, "read_file") || string_eq(tool, "list_dir") || string_eq(tool, "grep") || string_eq(tool, "web_search") || string_eq(tool, "web_fetch") || string_eq(tool, "write") || string_eq(tool, "search_replace") || string_eq(tool, "run_terminal_command")) ==> !is_some(result)
 {
-    if string_eq(tool, "read_file") { return 1; }
-    if string_eq(tool, "list_dir") { return 2; }
-    if string_eq(tool, "grep") { return 3; }
-    if string_eq(tool, "web_search") { return 4; }
-    if string_eq(tool, "web_fetch") { return 5; }
-    if string_eq(tool, "write") { return 6; }
-    if string_eq(tool, "search_replace") { return 7; }
-    if string_eq(tool, "run_terminal_command") { return 8; }
-    return 0;
+    if string_eq(tool, "read_file") { return Some(Tool::ReadFile); }
+    if string_eq(tool, "list_dir") { return Some(Tool::ListDir); }
+    if string_eq(tool, "grep") { return Some(Tool::Grep); }
+    if string_eq(tool, "web_search") { return Some(Tool::WebSearch); }
+    if string_eq(tool, "web_fetch") { return Some(Tool::WebFetch); }
+    if string_eq(tool, "write") { return Some(Tool::Write); }
+    if string_eq(tool, "search_replace") { return Some(Tool::SearchReplace); }
+    if string_eq(tool, "run_terminal_command") { return Some(Tool::RunTerminalCommand); }
+    return None;
 }
 
-pub fn max_command() -> i64
+pub fn max_command() -> usize
   ensures result == 65536
 {
     return 65536;
 }
 
-pub fn max_failures() -> i64
+pub fn max_failures() -> usize
   ensures result == 20
 {
     return 20;
 }
 
-pub fn max_failure_text() -> i64
+pub fn max_failure_text() -> usize
   ensures result == 300
 {
     return 300;
 }
 
-pub fn acp_target_max() -> i64
+pub fn acp_target_max() -> usize
   ensures result == 500
 {
     return 500;
 }
 
-pub fn boundary_code(mode_code: i64, web: bool, dim: i64) -> i64
-  requires 0 <= mode_code && mode_code <= 3 && 0 <= dim && dim <= 6
-  ensures mode_code == 0 ==> ((dim == 0 ==> result == 0) && (dim == 6 && web ==> result == 2) && (dim != 0 && (dim != 6 || !web) ==> result == 1))
-  ensures mode_code == 1 ==> result == 0
-  ensures mode_code == 2 ==> (((dim == 0 || dim == 2) ==> result == 0) && (dim != 0 && dim != 2 ==> result == 1))
-  ensures mode_code == 3 ==> ((dim == 1 ==> result == 2) && ((dim == 2 || dim == 6) ==> result == 1) && (dim != 1 && dim != 2 && dim != 6 ==> result == 0))
+pub fn boundary(mode: Mode, web: bool) -> Boundary
+  ensures mode == Mode::Research ==> (result.read_files == Guard::App && result.read_shell == Guard::EngineRule && result.write_files == Guard::EngineRule && result.write_shell == Guard::EngineRule && result.shell == Guard::EngineRule && result.network_shell == Guard::EngineRule)
+  ensures (mode == Mode::Research && web) ==> result.network_web == Guard::Open
+  ensures (mode == Mode::Research && !web) ==> result.network_web == Guard::EngineRule
+  ensures mode == Mode::Generate ==> (result.read_files == Guard::App && result.read_shell == Guard::App && result.write_files == Guard::App && result.write_shell == Guard::App && result.shell == Guard::App && result.network_shell == Guard::App && result.network_web == Guard::App)
+  ensures mode == Mode::Write ==> (result.read_files == Guard::App && result.read_shell == Guard::EngineRule && result.write_files == Guard::App && result.write_shell == Guard::EngineRule && result.shell == Guard::EngineRule && result.network_shell == Guard::EngineRule && result.network_web == Guard::EngineRule)
+  ensures mode == Mode::Check ==> (result.read_files == Guard::App && result.read_shell == Guard::Open && result.write_files == Guard::EngineRule && result.write_shell == Guard::App && result.shell == Guard::App && result.network_shell == Guard::App && result.network_web == Guard::EngineRule)
 {
-    if mode_code == 0 {
-        if dim == 0 { return 0; }
-        if dim == 6 && web { return 2; }
-        return 1;
+    match mode {
+        Mode::Research => {
+            let mut page: Guard = Guard::EngineRule;
+            if web { page = Guard::Open; }
+            return Boundary { read_files: Guard::App, read_shell: Guard::EngineRule, write_files: Guard::EngineRule, write_shell: Guard::EngineRule, shell: Guard::EngineRule, network_shell: Guard::EngineRule, network_web: page };
+        }
+        Mode::Check => {
+            return Boundary { read_files: Guard::App, read_shell: Guard::Open, write_files: Guard::EngineRule, write_shell: Guard::App, shell: Guard::App, network_shell: Guard::App, network_web: Guard::EngineRule };
+        }
+        Mode::Write => {
+            return Boundary { read_files: Guard::App, read_shell: Guard::EngineRule, write_files: Guard::App, write_shell: Guard::EngineRule, shell: Guard::EngineRule, network_shell: Guard::EngineRule, network_web: Guard::EngineRule };
+        }
+        Mode::Generate => {
+            return Boundary { read_files: Guard::App, read_shell: Guard::App, write_files: Guard::App, write_shell: Guard::App, shell: Guard::App, network_shell: Guard::App, network_web: Guard::App };
+        }
     }
-    if mode_code == 3 {
-        if dim == 1 { return 2; }
-        if dim == 2 || dim == 6 { return 1; }
-        return 0;
-    }
-    if mode_code == 2 {
-        if dim == 0 || dim == 2 { return 0; }
-        return 1;
-    }
-    return 0;
 }
 
-pub fn acp_kind_code(kind: str) -> i64
-  ensures string_eq(kind, "read") ==> result == 1
-  ensures string_eq(kind, "search") ==> result == 2
-  ensures string_eq(kind, "execute") ==> result == 3
-  ensures string_eq(kind, "fetch") ==> result == 4
-  ensures string_eq(kind, "edit") ==> result == 5
-  ensures string_eq(kind, "delete") ==> result == 5
-  ensures string_eq(kind, "move") ==> result == 5
-  ensures !(string_eq(kind, "read") || string_eq(kind, "search") || string_eq(kind, "execute") || string_eq(kind, "fetch") || string_eq(kind, "edit") || string_eq(kind, "delete") || string_eq(kind, "move")) ==> result == 0
+pub fn activity_kind(kind: str) -> Kind
+  ensures string_eq(kind, "read") ==> result == Kind::Read
+  ensures string_eq(kind, "search") ==> result == Kind::Search
+  ensures string_eq(kind, "execute") ==> result == Kind::Command
+  ensures string_eq(kind, "fetch") ==> result == Kind::Web
+  ensures string_eq(kind, "edit") ==> result == Kind::Edit
+  ensures string_eq(kind, "delete") ==> result == Kind::Edit
+  ensures string_eq(kind, "move") ==> result == Kind::Edit
+  ensures !(string_eq(kind, "read") || string_eq(kind, "search") || string_eq(kind, "execute") || string_eq(kind, "fetch") || string_eq(kind, "edit") || string_eq(kind, "delete") || string_eq(kind, "move")) ==> result == Kind::Other
 {
-    if string_eq(kind, "read") { return 1; }
-    if string_eq(kind, "search") { return 2; }
-    if string_eq(kind, "execute") { return 3; }
-    if string_eq(kind, "fetch") { return 4; }
-    if string_eq(kind, "edit") { return 5; }
-    if string_eq(kind, "delete") { return 5; }
-    if string_eq(kind, "move") { return 5; }
-    return 0;
+    if string_eq(kind, "read") { return Kind::Read; }
+    if string_eq(kind, "search") { return Kind::Search; }
+    if string_eq(kind, "execute") { return Kind::Command; }
+    if string_eq(kind, "fetch") { return Kind::Web; }
+    if string_eq(kind, "edit") { return Kind::Edit; }
+    if string_eq(kind, "delete") { return Kind::Edit; }
+    if string_eq(kind, "move") { return Kind::Edit; }
+    return Kind::Other;
 }
 
-pub fn acp_target_field(command: str, file_path: str, path: str, pattern: str, url: str, query: str) -> i64
-  ensures len(command) != 0 ==> result == 1
-  ensures len(command) == 0 && len(file_path) != 0 ==> result == 2
-  ensures len(command) == 0 && len(file_path) == 0 && len(path) != 0 ==> result == 3
-  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) != 0 ==> result == 4
-  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) != 0 ==> result == 5
-  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) == 0 && len(query) != 0 ==> result == 6
-  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) == 0 && len(query) == 0 ==> result == 0
-{
-    if len(command) != 0 { return 1; }
-    if len(file_path) != 0 { return 2; }
-    if len(path) != 0 { return 3; }
-    if len(pattern) != 0 { return 4; }
-    if len(url) != 0 { return 5; }
-    if len(query) != 0 { return 6; }
-    return 0;
-}
-
-pub fn acp_target_end(text: str) -> i64
-  ensures 0 <= result && result <= len(text)
+fn kept_end(text: str) -> usize
+  ensures result <= len(text)
   ensures len(text) <= 500 ==> result == len(text)
-  ensures (forall k in 0..len(text): text[k] < 128) && len(text) > 500 ==> result == 500
+  ensures ((forall k in 0..len(text): text[k] < 128) && len(text) > 500) ==> result == 500
 {
-    let limit: i64 = acp_target_max();
-    // Each code point uses at least as many UTF-8 bytes as UTF-16 units.
-    if len(text) <= limit { return len(text); }
+    let limit: usize = acp_target_max();
     let bytes: ref [u8] = str_bytes(text);
-    let mut units: i64 = 0;
+    // Each code point uses at least as many UTF-8 bytes as UTF-16 units.
+    if usize(len(bytes)) <= limit { return usize(len(bytes)); }
+    let mut units: usize = 0;
     let mut i: usize = 0;
     while i < usize(len(bytes))
       invariant i <= usize(len(bytes))
-      invariant 0 <= units && units <= limit
-      invariant (forall k in 0..len(text): text[k] < 128) ==> units == i64(i)
+      invariant units <= limit
+      invariant (forall k in 0..len(text): text[k] < 128) ==> units == i
       decreases usize(len(bytes)) - i
     {
         let byte: u8 = bytes[i];
         if byte < 128 || byte >= 192 {
             units = units + 1;
             if byte >= 240 { units = units + 1; }
-            if units > limit { return i64(i); }
+            if units > limit { return i; }
         }
         i = i + 1;
     }
-    return i64(i);
+    return i;
 }
 
-pub fn path_flags(path: str) -> i64
-  ensures 0 <= result && result <= 3
-  ensures (result == 1 || result == 3) == (len(path) > 0 && path[0] == 126)
-  ensures (result >= 2) == (exists k in 0..len(path): path[k] == 36 || path[k] == 37)
+pub fn acp_target(command: str, file_path: str, path: str, pattern: str, url: str, query: str) -> Option<Target>
+  ensures is_some(result) == (len(command) > 0 || len(file_path) > 0 || len(path) > 0 || len(pattern) > 0 || len(url) > 0 || len(query) > 0)
+  ensures len(command) > 0 ==> (is_some(result) && some_val(result).field == TargetField::Command && some_val(result).end <= len(command))
+  ensures (len(command) == 0 && len(file_path) > 0) ==> (is_some(result) && some_val(result).field == TargetField::FilePath && some_val(result).end <= len(file_path))
+  ensures (len(command) == 0 && len(file_path) == 0 && len(path) > 0) ==> (is_some(result) && some_val(result).field == TargetField::Path && some_val(result).end <= len(path))
+  ensures (len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) > 0) ==> (is_some(result) && some_val(result).field == TargetField::Pattern && some_val(result).end <= len(pattern))
+  ensures (len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) > 0) ==> (is_some(result) && some_val(result).field == TargetField::Url && some_val(result).end <= len(url))
+  ensures (len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) == 0 && len(query) > 0) ==> (is_some(result) && some_val(result).field == TargetField::Query && some_val(result).end <= len(query))
+  ensures (len(command) > 0 && len(command) <= 500) ==> some_val(result).end == len(command)
+{
+    if len(command) > 0 { return Some(Target { field: TargetField::Command, end: kept_end(command) }); }
+    if len(file_path) > 0 { return Some(Target { field: TargetField::FilePath, end: kept_end(file_path) }); }
+    if len(path) > 0 { return Some(Target { field: TargetField::Path, end: kept_end(path) }); }
+    if len(pattern) > 0 { return Some(Target { field: TargetField::Pattern, end: kept_end(pattern) }); }
+    if len(url) > 0 { return Some(Target { field: TargetField::Url, end: kept_end(url) }); }
+    if len(query) > 0 { return Some(Target { field: TargetField::Query, end: kept_end(query) }); }
+    return None;
+}
+
+pub fn unverifiable(path: str) -> bool
+  ensures result == ((len(path) > 0 && path[0] == 126) || (exists k in 0..len(path): path[k] == 36 || path[k] == 37))
 {
     let bytes: ref [u8] = str_bytes(path);
-    let mut leading: i64 = 0;
-    if len(bytes) > 0 && bytes[0] == 126 { leading = 1; }
-    let mut special: i64 = 0;
+    if len(bytes) > 0 && bytes[0] == 126 { return true; }
     let mut i: usize = 0;
     while i < usize(len(bytes))
       invariant i <= usize(len(bytes))
-      invariant leading == 0 || leading == 1
-      invariant (leading == 1) == (len(path) > 0 && path[0] == 126)
-      invariant special == 0 || special == 2
-      invariant (special == 2) == (exists k in 0..i64(i): path[k] == 36 || path[k] == 37)
+      invariant !(len(path) > 0 && path[0] == 126)
+      invariant forall k in 0..i64(i): path[k] != 36 && path[k] != 37
       decreases usize(len(bytes)) - i
     {
         let byte: u8 = bytes[i];
-        if byte == 36 || byte == 37 { special = 2; }
+        if byte == 36 || byte == 37 { return true; }
         i = i + 1;
     }
-    return leading + special;
+    return false;
 }
 
-pub fn write_field_pick(file_kind: i64, path_kind: i64) -> i64
-  requires 0 <= file_kind && file_kind <= 2 && 0 <= path_kind && path_kind <= 2
-  ensures file_kind != 0 ==> result == 1
-  ensures file_kind == 0 && path_kind != 0 ==> result == 2
-  ensures file_kind == 0 && path_kind == 0 ==> result == 0
+pub fn write_field(file_path: Raw, path: Raw) -> Option<WriteField>
+  ensures !is_variant(file_path, Raw::Missing) ==> result == Some(WriteField::FilePath)
+  ensures (is_variant(file_path, Raw::Missing) && !is_variant(path, Raw::Missing)) ==> result == Some(WriteField::Path)
+  ensures (is_variant(file_path, Raw::Missing) && is_variant(path, Raw::Missing)) ==> !is_some(result)
 {
-    if file_kind != 0 { return 1; }
-    if path_kind != 0 { return 2; }
-    return 0;
+    match file_path {
+        Raw::Missing => {}
+        _ => { return Some(WriteField::FilePath); }
+    }
+    match path {
+        Raw::Missing => {}
+        _ => { return Some(WriteField::Path); }
+    }
+    return None;
 }
 
-pub fn judge_verdict(mode_code: i64, tool_code: i64, shell_approval: bool, web_on: bool, truncated: bool, field_kind: i64, path_flags: i64) -> i64
-  requires 0 <= mode_code && mode_code <= 3 && 0 <= tool_code && tool_code <= 8
-  requires 0 <= field_kind && field_kind <= 2 && 0 <= path_flags && path_flags <= 3
-  ensures mode_code == 1 ==> result == 1
-  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && truncated ==> result == 3
-  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && !truncated && field_kind == 0 ==> result == 4
-  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && !truncated && field_kind == 1 ==> result == 5
-  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && !truncated && field_kind == 2 ==> result == 7
-  ensures mode_code != 1 && shell_approval && tool_code == 8 ==> result == 2
-  ensures mode_code != 1 && (tool_code == 4 || tool_code == 5) && web_on ==> result == 0
-  ensures mode_code != 1 && (tool_code == 4 || tool_code == 5) && !web_on ==> result == 2
-  ensures mode_code != 1 && (tool_code == 0 || tool_code >= 6) && !(mode_code == 2 && (tool_code == 6 || tool_code == 7)) && !(shell_approval && tool_code == 8) ==> result == 2
-  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && truncated ==> result == 3
-  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && field_kind == 0 && tool_code == 3 ==> result == 0
-  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && field_kind == 0 && tool_code != 3 ==> result == 4
-  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && (field_kind == 1 || (field_kind == 2 && path_flags != 0)) ==> result == 5
-  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && field_kind == 2 && path_flags == 0 ==> result == 6
+pub fn judge(mode: Mode, tool: Option<Tool>, shell_approval: bool, web_on: bool, truncated: bool, raw: Raw) -> Verdict
+  ensures mode == Mode::Generate ==> result == Verdict::TextOnly
+  ensures (mode == Mode::Write && (tool == Some(Tool::Write) || tool == Some(Tool::SearchReplace)) && truncated) ==> result == Verdict::TooLong
+  ensures (mode == Mode::Write && (tool == Some(Tool::Write) || tool == Some(Tool::SearchReplace)) && !truncated && is_variant(raw, Raw::Missing)) ==> result == Verdict::NeedPath
+  ensures (mode == Mode::Write && (tool == Some(Tool::Write) || tool == Some(Tool::SearchReplace)) && !truncated && is_variant(raw, Raw::NonText)) ==> result == Verdict::Outside
+  ensures (mode == Mode::Write && (tool == Some(Tool::Write) || tool == Some(Tool::SearchReplace)) && !truncated && is_variant(raw, Raw::Text)) ==> result == Verdict::CheckWrite
+  ensures (mode != Mode::Generate && shell_approval && tool == Some(Tool::RunTerminalCommand)) ==> result == Verdict::Unavailable
+  ensures (mode != Mode::Generate && (tool == Some(Tool::WebSearch) || tool == Some(Tool::WebFetch)) && web_on) ==> result == Verdict::Allow
+  ensures (mode != Mode::Generate && (tool == Some(Tool::WebSearch) || tool == Some(Tool::WebFetch)) && !web_on) ==> result == Verdict::Unavailable
+  ensures (mode != Mode::Generate && (!is_some(tool) || tool == Some(Tool::RunTerminalCommand) || (mode != Mode::Write && (tool == Some(Tool::Write) || tool == Some(Tool::SearchReplace))))) ==> result == Verdict::Unavailable
+  ensures (mode != Mode::Generate && (tool == Some(Tool::ReadFile) || tool == Some(Tool::ListDir) || tool == Some(Tool::Grep)) && truncated) ==> result == Verdict::TooLong
+  ensures (mode != Mode::Generate && tool == Some(Tool::Grep) && !truncated && is_variant(raw, Raw::Missing)) ==> result == Verdict::Allow
+  ensures (mode != Mode::Generate && (tool == Some(Tool::ReadFile) || tool == Some(Tool::ListDir)) && !truncated && is_variant(raw, Raw::Missing)) ==> result == Verdict::NeedPath
+  ensures (mode != Mode::Generate && (tool == Some(Tool::ReadFile) || tool == Some(Tool::ListDir) || tool == Some(Tool::Grep)) && !truncated && is_variant(raw, Raw::NonText)) ==> result == Verdict::Outside
+  ensures (mode != Mode::Generate && (tool == Some(Tool::ReadFile) || tool == Some(Tool::ListDir) || tool == Some(Tool::Grep)) && !truncated && is_variant(raw, Raw::Text) && variant_field(raw, Raw::Text, unverifiable)) ==> result == Verdict::Outside
+  ensures (mode != Mode::Generate && (tool == Some(Tool::ReadFile) || tool == Some(Tool::ListDir) || tool == Some(Tool::Grep)) && !truncated && is_variant(raw, Raw::Text) && !variant_field(raw, Raw::Text, unverifiable)) ==> result == Verdict::CheckRead
 {
-    if mode_code == 1 { return 1; }
-    if mode_code == 2 && (tool_code == 6 || tool_code == 7) {
-        if truncated { return 3; }
-        if field_kind == 0 { return 4; }
-        if field_kind == 1 { return 5; }
-        return 7;
+    if mode == Mode::Generate { return Verdict::TextOnly; }
+    match tool {
+        None => { return Verdict::Unavailable; }
+        Some(t) => {
+            if mode == Mode::Write && (t == Tool::Write || t == Tool::SearchReplace) {
+                if truncated { return Verdict::TooLong; }
+                match raw {
+                    Raw::Missing => { return Verdict::NeedPath; }
+                    Raw::NonText => { return Verdict::Outside; }
+                    Raw::Text(_) => { return Verdict::CheckWrite; }
+                }
+            }
+            if shell_approval && t == Tool::RunTerminalCommand { return Verdict::Unavailable; }
+            if t == Tool::WebSearch || t == Tool::WebFetch {
+                if web_on { return Verdict::Allow; }
+                return Verdict::Unavailable;
+            }
+            if t != Tool::ReadFile && t != Tool::ListDir && t != Tool::Grep { return Verdict::Unavailable; }
+            if truncated { return Verdict::TooLong; }
+            match raw {
+                Raw::Missing => {
+                    if t == Tool::Grep { return Verdict::Allow; }
+                    return Verdict::NeedPath;
+                }
+                Raw::NonText => { return Verdict::Outside; }
+                Raw::Text(bad) => {
+                    if bad { return Verdict::Outside; }
+                    return Verdict::CheckRead;
+                }
+            }
+        }
     }
-    if shell_approval && tool_code == 8 { return 2; }
-    if tool_code == 4 || tool_code == 5 {
-        if web_on { return 0; }
-        return 2;
-    }
-    if tool_code < 1 || tool_code > 3 { return 2; }
-    if truncated { return 3; }
-    if field_kind == 0 {
-        if tool_code == 3 { return 0; }
-        return 4;
-    }
-    if field_kind == 1 || path_flags != 0 { return 5; }
-    return 6;
 }
