@@ -1,10 +1,59 @@
-// Pure browser input checks with borrowed host fields and first-error codes.
+// Pure browser input checks with borrowed host fields; the result names the first failing field.
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind { Missing, Str, Bool, Int, Array, Object, Other }
+
+pub struct Text { pub kind: Kind, pub text: String }
+
+pub struct Num { pub kind: Kind, pub value: i64 }
+
+pub struct CodeInput { pub source: String, pub text: Text, pub tab_id: Text, pub item_id: Text, pub username: Text, pub origin: Text }
+
+pub struct ProfileFill { pub section: Num, pub on: Kind }
+
+pub struct ProfileInput { pub values: Kind, pub value_kinds: Vec<Kind>, pub values_text: Vec<String>, pub label: Text, pub id: Text, pub rev: Kind }
+
+pub struct ImportInput { pub kind: String, pub browser_id: Text, pub profile_id: Text, pub token: Text, pub passwords: Kind, pub cookies: Kind, pub conflict: String, pub primary: Text }
+
+pub struct HistoryQuery { pub object: Kind, pub viewer: Text, pub query: Text, pub who: Text, pub offset: Num, pub limit: Num, pub id: Text }
+
+pub struct HistoryTarget { pub object: Kind, pub ids: Kind, pub range: String, pub who: String }
+
+pub struct BookmarkAction { pub object: Kind, pub action: String, pub id: Text, pub title: Text, pub url: Text }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StringsError { Shape, Item }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CodeInputError { Source, Text, TabId, ItemId, Username, Origin }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProfileFillError { Section, On }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProfileInputError { Values, Value, Label, Id, Rev }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ImportInputError { SourceKind, BrowserId, ProfileId, Token, Passwords, Cookies, Conflict, PrimaryPassword }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HistoryQueryError { Object, Viewer, Query, Who, Offset, Limit, Id }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HistoryTargetError { Object, Ids, IdItem, Range, Who }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BookmarkActionError { Object, Action, Url, Title, Id }
 
 fn fill_fields() -> i64 {
     30
 }
 
-fn page_limit() -> usize {
+fn fill_count() -> usize {
+    30
+}
+
+fn page_limit() -> i64 {
     100
 }
 
@@ -125,6 +174,48 @@ fn range_ok(s: &str) -> bool {
     s == range_hour_choice || s == range_day_choice || s == range_week_choice || s == range_month_choice || s == who_all_choice
 }
 
+fn is_missing(k: Kind) -> bool {
+    match k {
+        Kind::Missing => true,
+        _ => false,
+    }
+}
+
+fn is_str(k: Kind) -> bool {
+    match k {
+        Kind::Str => true,
+        _ => false,
+    }
+}
+
+fn is_bool(k: Kind) -> bool {
+    match k {
+        Kind::Bool => true,
+        _ => false,
+    }
+}
+
+fn is_int(k: Kind) -> bool {
+    match k {
+        Kind::Int => true,
+        _ => false,
+    }
+}
+
+fn is_array(k: Kind) -> bool {
+    match k {
+        Kind::Array => true,
+        _ => false,
+    }
+}
+
+fn is_object(k: Kind) -> bool {
+    match k {
+        Kind::Object => true,
+        _ => false,
+    }
+}
+
 fn is_hex(b: u8) -> bool {
     (48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)
 }
@@ -171,201 +262,157 @@ fn within(s: &str, limit: usize) -> bool {
     units <= limit
 }
 
-fn bounded(tag: i64, s: &str, limit: usize, empty: bool) -> bool {
-    tag == 1 && (empty || !s.is_empty()) && within(s, limit)
+fn bounded(t: &Text, limit: usize, empty: bool) -> bool {
+    is_str(t.kind) && (empty || !t.text.is_empty()) && within(&t.text, limit)
 }
 
-fn fill_item(item: i64, limit: i64) -> bool {
-    0 <= item && item < limit
+fn absent_or(t: &Text, limit: usize, empty: bool) -> bool {
+    is_missing(t.kind) || bounded(t, limit, empty)
+}
+
+fn fill_item(item: &Num, limit: i64) -> bool {
+    is_int(item.kind) && 0 <= item.value && item.value < limit
 }
 
 fn nonempty_id(s: &str) -> bool {
     !s.is_empty() && within(s, 200)
 }
 
-pub fn strings_code(array_tag: i64, tags: &[i64]) -> i64 {
-    if array_tag != 4 || tags.len() > strings_limit() {
-        return 1;
+pub fn strings_code(array: Kind, items: &[Kind]) -> Option<StringsError> {
+    if !is_array(array) || items.len() > strings_limit() {
+        return Some(StringsError::Shape);
     }
     let mut i: usize = 0;
-    while i < tags.len() {
-        if tags[i] != 1 {
-            return 2;
+    while i < items.len() {
+        if !is_str(items[i]) {
+            return Some(StringsError::Item);
         }
         i += 1;
     }
-    0
+    None
 }
 
-pub fn code_input_code(
-    source: &str,
-    text_tag: i64,
-    text: &str,
-    tab_id_tag: i64,
-    tab_id: &str,
-    item_id_tag: i64,
-    item_id: &str,
-    username_tag: i64,
-    username: &str,
-    origin_tag: i64,
-    origin: &str,
-) -> i64 {
-    if !code_source_ok(source) {
-        return 1;
+pub fn code_input_code(input: &CodeInput) -> Option<CodeInputError> {
+    if !code_source_ok(&input.source) {
+        return Some(CodeInputError::Source);
     }
-    if text_tag != 0 && !bounded(text_tag, text, 4096, true) {
-        return 2;
+    if !absent_or(&input.text, 4096, true) {
+        return Some(CodeInputError::Text);
     }
-    if tab_id_tag != 0 && !bounded(tab_id_tag, tab_id, 200, true) {
-        return 3;
+    if !absent_or(&input.tab_id, 200, true) {
+        return Some(CodeInputError::TabId);
     }
-    if item_id_tag != 0 && !bounded(item_id_tag, item_id, 200, true) {
-        return 4;
+    if !absent_or(&input.item_id, 200, true) {
+        return Some(CodeInputError::ItemId);
     }
-    if username_tag != 0 && !bounded(username_tag, username, 256, true) {
-        return 5;
+    if !absent_or(&input.username, 256, true) {
+        return Some(CodeInputError::Username);
     }
-    if origin_tag != 0 && !bounded(origin_tag, origin, 2048, true) {
-        return 6;
+    if !absent_or(&input.origin, 2048, true) {
+        return Some(CodeInputError::Origin);
     }
-    0
+    None
 }
 
-pub fn profile_fill_code(section_tag: i64, section: i64, on_tag: i64, on: &[i64]) -> i64 {
-    if section_tag != 3 || section < 0 || section > fill_fields() {
-        return 1;
+pub fn profile_fill_code(fill: &ProfileFill, items: &[Num]) -> Option<ProfileFillError> {
+    if !is_int(fill.section.kind) || fill.section.value < 0 || fill.section.value > fill_fields() {
+        return Some(ProfileFillError::Section);
     }
-    if on_tag != 4 || on.len() > fill_fields() as usize {
-        return 2;
+    if !is_array(fill.on) || items.len() > fill_count() {
+        return Some(ProfileFillError::On);
     }
     let mut i: usize = 0;
-    while i < on.len() {
-        if !fill_item(on[i], fill_fields()) {
-            return 2;
+    while i < items.len() {
+        if !fill_item(&items[i], fill_fields()) {
+            return Some(ProfileFillError::On);
         }
         i += 1;
     }
-    0
+    None
 }
 
-pub fn profile_input_code(
-    values_tag: i64,
-    tags: &[i64],
-    values: &[String],
-    label_tag: i64,
-    label: &str,
-    id_tag: i64,
-    id: &str,
-    rev_tag: i64,
-) -> i64 {
-    if values_tag != 5 || values.len() > profile_keys_limit() {
-        return 1;
+pub fn profile_input_code(input: &ProfileInput) -> Option<ProfileInputError> {
+    if !is_object(input.values) || input.values_text.len() > profile_keys_limit() {
+        return Some(ProfileInputError::Values);
     }
-    if tags.len() != values.len() {
-        return 2;
+    if input.value_kinds.len() != input.values_text.len() {
+        return Some(ProfileInputError::Value);
     }
     let mut i: usize = 0;
-    while i < values.len() {
-        if !bounded(tags[i], &values[i], 1000, true) {
-            return 2;
+    while i < input.values_text.len() {
+        if !is_str(input.value_kinds[i]) || !within(&input.values_text[i], 1000) {
+            return Some(ProfileInputError::Value);
         }
         i += 1;
     }
-    if !bounded(label_tag, label, 400, true) {
-        return 3;
+    if !bounded(&input.label, 400, true) {
+        return Some(ProfileInputError::Label);
     }
-    if id_tag != 0 && !bounded(id_tag, id, 200, true) {
-        return 4;
+    if !absent_or(&input.id, 200, true) {
+        return Some(ProfileInputError::Id);
     }
-    if rev_tag != 0 && rev_tag != 3 {
-        return 5;
+    if !is_missing(input.rev) && !is_int(input.rev) {
+        return Some(ProfileInputError::Rev);
     }
-    0
+    None
 }
 
-pub fn import_input_code(
-    kind: &str,
-    browser_id_tag: i64,
-    browser_id: &str,
-    profile_id_tag: i64,
-    profile_id: &str,
-    token_tag: i64,
-    token: &str,
-    passwords: i64,
-    cookies: i64,
-    conflict: &str,
-    primary_tag: i64,
-    primary: &str,
-) -> i64 {
+pub fn import_input_code(input: &ImportInput) -> Option<ImportInputError> {
     let import_browser_choice = import_browser();
     let import_file_choice = import_file();
-    if kind == import_browser_choice {
-        if !bounded(browser_id_tag, browser_id, 2000, true) {
-            return 2;
+    if input.kind == import_browser_choice {
+        if !bounded(&input.browser_id, 2000, true) {
+            return Some(ImportInputError::BrowserId);
         }
-        if !bounded(profile_id_tag, profile_id, 2000, true) {
-            return 3;
+        if !bounded(&input.profile_id, 2000, true) {
+            return Some(ImportInputError::ProfileId);
         }
     } else {
-        if kind != import_file_choice {
-            return 1;
+        if input.kind != import_file_choice {
+            return Some(ImportInputError::SourceKind);
         }
-        if !bounded(token_tag, token, 200, true) {
-            return 4;
+        if !bounded(&input.token, 200, true) {
+            return Some(ImportInputError::Token);
         }
     }
-    if passwords != 2 {
-        return 5;
+    if !is_bool(input.passwords) {
+        return Some(ImportInputError::Passwords);
     }
-    if cookies != 2 {
-        return 6;
+    if !is_bool(input.cookies) {
+        return Some(ImportInputError::Cookies);
     }
-    if !conflict_ok(conflict) {
-        return 7;
+    if !conflict_ok(&input.conflict) {
+        return Some(ImportInputError::Conflict);
     }
-    if primary_tag != 0 && !bounded(primary_tag, primary, 1024, true) {
-        return 8;
+    if !absent_or(&input.primary, 1024, true) {
+        return Some(ImportInputError::PrimaryPassword);
     }
-    0
+    None
 }
 
-pub fn history_query_code(
-    object_tag: i64,
-    viewer_tag: i64,
-    viewer: &str,
-    query_tag: i64,
-    query: &str,
-    who_tag: i64,
-    who: &str,
-    offset_tag: i64,
-    offset: i64,
-    limit_tag: i64,
-    limit: i64,
-    id_tag: i64,
-    id: &str,
-) -> i64 {
-    if object_tag != 5 {
-        return 1;
+pub fn history_query_code(q: &HistoryQuery) -> Option<HistoryQueryError> {
+    if !is_object(q.object) {
+        return Some(HistoryQueryError::Object);
     }
-    if viewer_tag != 0 && (viewer_tag != 1 || !session_id_ok(viewer)) {
-        return 2;
+    if !is_missing(q.viewer.kind) && (!is_str(q.viewer.kind) || !session_id_ok(&q.viewer.text)) {
+        return Some(HistoryQueryError::Viewer);
     }
-    if query_tag != 0 && !bounded(query_tag, query, 4096, true) {
-        return 3;
+    if !absent_or(&q.query, 4096, true) {
+        return Some(HistoryQueryError::Query);
     }
-    if who_tag != 0 && !who_ok(who) {
-        return 4;
+    if !is_missing(q.who.kind) && !who_ok(&q.who.text) {
+        return Some(HistoryQueryError::Who);
     }
-    if offset_tag != 0 && (offset_tag != 3 || offset < 0) {
-        return 5;
+    if !is_missing(q.offset.kind) && (!is_int(q.offset.kind) || q.offset.value < 0) {
+        return Some(HistoryQueryError::Offset);
     }
-    if limit_tag != 0 && (limit_tag != 3 || limit < 0 || limit > page_limit() as i64) {
-        return 6;
+    if !is_missing(q.limit.kind) && (!is_int(q.limit.kind) || q.limit.value < 0 || q.limit.value > page_limit()) {
+        return Some(HistoryQueryError::Limit);
     }
-    if id_tag != 0 && !bounded(id_tag, id, 200, true) {
-        return 7;
+    if !absent_or(&q.id, 200, true) {
+        return Some(HistoryQueryError::Id);
     }
-    0
+    None
 }
 
 pub fn history_ids_ok(ids: &[String]) -> bool {
@@ -382,66 +429,57 @@ pub fn history_ids_ok(ids: &[String]) -> bool {
     true
 }
 
-pub fn history_target_code(object_tag: i64, ids_tag: i64, ids: &[String], range: &str, who: &str) -> i64 {
-    if object_tag != 5 {
-        return 1;
+pub fn history_target_code(target: &HistoryTarget, ids: &[String]) -> Option<HistoryTargetError> {
+    if !is_object(target.object) {
+        return Some(HistoryTargetError::Object);
     }
-    if ids_tag != 0 {
-        if ids_tag != 4 || ids.len() > row_limit() {
-            return 2;
+    if !is_missing(target.ids) {
+        if !is_array(target.ids) || ids.len() > row_limit() {
+            return Some(HistoryTargetError::Ids);
         }
         if !history_ids_ok(ids) {
-            return 3;
+            return Some(HistoryTargetError::IdItem);
         }
-        return 0;
+        return None;
     }
-    if !range_ok(range) {
-        return 4;
+    if !range_ok(&target.range) {
+        return Some(HistoryTargetError::Range);
     }
-    if !who_ok(who) {
-        return 5;
+    if !who_ok(&target.who) {
+        return Some(HistoryTargetError::Who);
     }
-    0
+    None
 }
 
-pub fn bookmark_action_code(
-    object_tag: i64,
-    action: &str,
-    id_tag: i64,
-    id: &str,
-    title_tag: i64,
-    title: &str,
-    url_tag: i64,
-    url: &str,
-) -> i64 {
+pub fn bookmark_action_code(b: &BookmarkAction) -> Option<BookmarkActionError> {
     let action_add_choice = action_add();
     let action_update_choice = action_update();
     let action_remove_choice = action_remove();
-    if object_tag != 5 {
-        return 1;
+    if !is_object(b.object) {
+        return Some(BookmarkActionError::Object);
     }
-    if action == action_add_choice {
-        if !bounded(url_tag, url, bookmark_url_limit(), false) {
-            return 3;
+    if b.action == action_add_choice {
+        if !bounded(&b.url, bookmark_url_limit(), false) {
+            return Some(BookmarkActionError::Url);
         }
-        if !bounded(title_tag, title, bookmark_title_limit(), true) {
-            return 4;
+        if !bounded(&b.title, bookmark_title_limit(), true) {
+            return Some(BookmarkActionError::Title);
         }
-        return 0;
+        return None;
     }
-    if action != action_update_choice && action != action_remove_choice {
-        return 2;
+    if b.action != action_update_choice && b.action != action_remove_choice {
+        return Some(BookmarkActionError::Action);
     }
-    if !bounded(id_tag, id, 200, false) {
-        return 5;
+    if !bounded(&b.id, 200, false) {
+        return Some(BookmarkActionError::Id);
     }
-    if action == action_update_choice {
-        if title_tag != 0 && !bounded(title_tag, title, bookmark_title_limit(), true) {
-            return 4;
+    if b.action == action_update_choice {
+        if !absent_or(&b.title, bookmark_title_limit(), true) {
+            return Some(BookmarkActionError::Title);
         }
-        if url_tag != 0 && !bounded(url_tag, url, bookmark_url_limit(), false) {
-            return 3;
+        if !absent_or(&b.url, bookmark_url_limit(), false) {
+            return Some(BookmarkActionError::Url);
         }
     }
-    0
+    None
 }
