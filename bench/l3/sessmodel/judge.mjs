@@ -1,8 +1,8 @@
-// LMAP-FC output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
+// LMAP-FC output judge (re-pinned by LMAP-AAS). Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
 // run.py's lair copy holds lair.ts: a stub prelude (wire, WireError, assertEngineOn, which build texts or read the
-// settings table and are not ported) then the exact source lines at 67a8cfa4 (src/shared/contracts.ts 472-473,
-// src/logic/engines.ts 7-9, src/backend/requests/session-model.ts 37-62, 64-107, 109-122, 124-137), asserted line by
-// line. Node strips the types and runs the lines as written. The deps object (keepEffort, explicitEffort,
+// settings table and are not ported) then the exact source lines at dc75b4738 (src/shared/contracts.ts 466-467,
+// src/logic/engines.ts 7-9, src/backend/requests/session-model.ts 37-137), asserted by line number and sha256.
+// Node strips the types and runs the lines as written. The deps object (keepEffort, explicitEffort,
 // assertPickable, accountEngine, assertEngineLogin, the two model lists, assistantMode, the writes) answers from the case.
 // Encodings (harness.rs prints the same; texts hex UTF-8, `-` the empty text, `~` no value):
 //   T -> 0 ok, 2 temporaryAcp, 3 temporaryGrok

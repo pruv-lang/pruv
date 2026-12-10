@@ -1,153 +1,56 @@
-"""LMAP-FC runner: generated cases (boundaries + random) judged by Node on the Lair source at 67a8cfa4, hand Rust and
-Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf smoke cells (L/M) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-FC runner (re-pinned and re-shaped by LMAP-AAS): generated cases (boundaries + random + fixed) judged by Node on
+the exact Lair source lines at LAIR_COMMIT, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv;
+the structure check against hand (types and fns); smoke perf cells.
+Judged Lair names, per file: src/shared/contracts.ts ENGINE_IDS, ACP_ENGINE_IDS; src/logic/engines.ts isAcpEngine;
+src/backend/requests/session-model.ts SpeedLists, SessionModelDeps, speedsOf, keepSpeed, explicitSpeed,
+assertTemporaryEngine, setSessionModel, setSessionEffort, setSessionSpeed.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, itertools, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, itertools, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '67a8cfa4'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--mutants', help='comma list of mutant names (default all); lets lanes split the list')
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=6000)
 ap.add_argument('--rounds', type=int, default=21)
-ap.add_argument('--cells', default='L,M', help='perf cells: L speed_pick, M model_change')
-ap.add_argument('--lair-copy', help='a folder holding the three src/ files at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help='a folder holding the RANGES files at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/sessmodel.rs'
+ROOT, HAND = HERE / 'root.pruv', HERE / 'hand/sessmodel.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# contracts.ts 472-473 (ENGINE_IDS, ACP_ENGINE_IDS), engines.ts 7-9 (isAcpEngine), session-model.ts 37-62 (speedsOf,
-# keepSpeed, explicitSpeed, assertTemporaryEngine), 64-107 (setSessionModel), 109-122 (setSessionEffort), 124-137
-# (setSessionSpeed). Types sit in type positions only and are stripped. PRELUDE stubs what session-model.ts imports
-# (wire, WireError, assertEngineOn: texts and the settings table, not ported); each stub tags its error with a key.
-CONTRACTS = 'src/shared/contracts.ts'
-ENGINES = 'src/logic/engines.ts'
-SM = 'src/backend/requests/session-model.ts'
-PIECES = [
-    (CONTRACTS, "export const ENGINE_IDS: readonly EngineId[] = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (CONTRACTS, "export const ACP_ENGINE_IDS: readonly AcpEngineId[] = ['opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (ENGINES, '''export function isAcpEngine(id: string): id is AcpEngineId {
-  return (ACP_ENGINE_IDS as readonly string[]).includes(id);
-}'''),
-    (SM, '''/**
- * 그 모델이 알린 속도 등급. 고른 계정 자신의 목록에서만 찾는다. 추가 계정이 목록을 알리지 않았으면 기본 계정 목록으로 내려가지 않고 없음이다
- * (3절 필수3, 생각 강도 찾기의 계정→엔진 내려가기와 다르다).
- */
-export function speedsOf(lists: SpeedLists, engine: EngineId, model: string, account: string | undefined): EngineSpeed[] | undefined {
-  const models = account ? lists.accountModels(account) : lists.engineModels(engine);
-  return models?.find(item => item.id === model)?.speeds;
-}
-
-/** 지금 속도가 그 모델(계정)의 등급에 있으면 그대로, 없으면 null(엔진 기본). 모델·계정을 바꿀 때와 실행 시작 때 쓴다(D4). */
-export function keepSpeed(lists: SpeedLists, engine: EngineId, model: string, speed: string | null | undefined, account: string | undefined): string | null {
-  return speed && speedsOf(lists, engine, model, account)?.some(item => item.id === speed) ? speed : null;
-}
-
-/** 명시한 속도(문자열)가 그 모델(계정)의 등급에 없으면 거절한다. null·없음은 엔진 기본이다. */
-export function explicitSpeed(lists: SpeedLists, engine: EngineId, model: string, speed: string | null | undefined, account: string | undefined): string | null {
-  const kept = keepSpeed(lists, engine, model, speed, account);
-  if (typeof speed === 'string' && !kept) throw new WireError(wire('wireWork.request.speedUnsupported'));
-  return kept;
-}
-
-/** 임시 대화가 쓸 수 없는 엔진이면 던진다(로컬 모델 연결이 계정을 만들기 전에 같은 거절을 먼저 낸다). */
-export function assertTemporaryEngine(session: Session, engine: EngineId): void {
-  if (session.temporary && isAcpEngine(engine)) throw new WireError(wire('wireWork.request.temporaryAcp'));
-  if (session.temporary && engine === 'grok') throw new WireError(wire('wireWork.request.temporaryGrok'));
-}'''),
-    (SM, '''/** 만든 대화의 엔진·모델·계정을 바꾼다(docs/notes/engine-switch-2026-09-24.md 1번). */
-export function setSessionModel(deps: SessionModelDeps, session: Session, request: Extract<AppRequest, { kind: 'set-session-model' }>): Snapshot {
-  const engine = request.engine ?? session.engine;
-  // 다른 엔진으로 바꾸는 선택만 켜진 엔진에서 고른다. 지금 쓰는 엔진 안에서 모델·계정을 바꾸는 것은 그 엔진이 꺼져 있어도 된다(설계 6번).
-  if (request.engine && request.engine !== (session.engine ?? 'codex')) assertEngineOn(request.engine, deps.engineEnabled());
-  assertTemporaryEngine(session, engine ?? 'codex');
-  // 계정은 엔진마다 따로다. 엔진을 바꾸면서 계정을 말하지 않으면 기본 계정이다(docs/notes/accounts-2026-09-26.md 9번).
-  const account = request.account !== undefined ? request.account ?? undefined : engine !== session.engine ? undefined : session.account;
-  if (account) {
-    deps.assertPickable(account);
-    if (deps.accountEngine(account) !== (engine ?? 'codex')) throw new WireError(wire('wireEngine.account.notFound'), '고른 계정을 찾을 수 없어. 계정 목록을 다시 열어 골라 줘.');
-  } else if (!session.runAs && (engine !== session.engine || request.account === null)) deps.assertEngineLogin(engine ?? 'codex');
-  // 강도를 명시했으면 null 또는 새 모델(바뀐 계정 기준) 단계 안의 값만 받는다. 아니면 모델·계정도 저장하지 않고 거절한다(폰 지시서 4.2).
-  // 말하지 않았으면 새 모델이 지금 강도를 지원할 때만 유지하고 아니면 엔진 기본으로 되돌린다(docs/notes/effort-approval-2026-10-01.md 1.2).
-  const effort = request.effort !== undefined
-    ? deps.explicitEffort(engine ?? 'codex', request.model, request.effort, account, true)
-    : deps.keepEffort(engine ?? 'codex', request.model, session.effort, account);
-  // 속도도 새 모델(새 계정 자신의 목록)이 지금 등급을 알릴 때만 유지하고 아니면 지운다(D4).
-  const speed = keepSpeed(deps, engine ?? 'codex', request.model, session.speed, account);
-  if (session.model === request.model && engine === session.engine && account === session.account && (session.effort ?? null) === effort
-    && (session.speed ?? null) === speed) return deps.snapshot(session.id);
-  const next = session.recovery ? structuredClone(session) : { ...session };
-  next.model = request.model;
-  if (effort) next.effort = effort; else delete next.effort;
-  if (speed) next.speed = speed; else delete next.speed;
-  if (engine) next.engine = engine;
-  if (session.settingsAssistant) next.mode = deps.assistantMode(engine ?? 'codex');
-  if (account) next.account = account; else delete next.account;
-  // 대화의 모델·계정을 바꾸면 이어 가기 예약은 지운다(같은 문서 R8·논쟁 필수 9).
-  deps.invalidatePlanning(session.id);
-  deps.cancelRecoveryIn(next);
-  if (session.recovery) deps.save(next); else deps.saveHead(next);
-  if (!next.recovery && session.recovery) deps.forgetRecovery(session, next);
-  // 지금 실행은 시작 때 고정한 엔진·모델로 계속 돌고, 바꾼 선택은 다음 요청부터 쓴다. 다른 엔진이면 그때 인계 글을 붙인다
-  // (docs/notes/claude-engine-2026-09-24.md 9번, docs/notes/engine-switch-2026-09-24.md 1·3번).
-  session.model = request.model;
-  if (effort) session.effort = effort; else delete session.effort;
-  if (speed) session.speed = speed; else delete session.speed;
-  if (engine) session.engine = engine;
-  if (session.settingsAssistant) session.mode = next.mode;
-  if (account) session.account = account; else delete session.account;
-  deps.changed();
-  return deps.snapshot(session.id);
-}'''),
-    (SM, '''/** 다음 요청의 생각 강도. null 이면 엔진 기본이다(docs/notes/effort-approval-2026-10-01.md 1.2). */
-export function setSessionEffort(deps: SessionModelDeps, session: Session, request: Extract<AppRequest, { kind: 'set-session-effort' }>): Snapshot {
-  const engine = deps.engineOf(session);
-  const effort = engine ? deps.keepEffort(engine, session.model, request.effort, session.account) : null;
-  if (request.effort && !effort) throw new WireError(wire('wireRequests.service.effortUnsupported'), '이 모델은 그 effort를 지원하지 않아.');
-  if ((session.effort ?? null) === effort) return deps.snapshot(session.id);
-  const next = { ...session };
-  if (effort) next.effort = effort; else delete next.effort;
-  deps.saveHead(next);
-  // 지금 실행은 시작 때 고정한 강도로 끝나고, 바꾼 값은 다음 요청부터 쓴다.
-  if (effort) session.effort = effort; else delete session.effort;
-  deps.changed();
-  return deps.snapshot(session.id);
-}'''),
-    (SM, '''/** 다음 요청의 속도 등급. null 이면 지우고(엔진 기본), 값이면 지금 모델(고른 계정)이 알린 등급일 때만 저장한다(D5). */
-export function setSessionSpeed(deps: SessionModelDeps, session: Session, request: Extract<AppRequest, { kind: 'set-session-speed' }>): Snapshot {
-  const engine = deps.engineOf(session);
-  if (request.speed !== null && !engine) throw new WireError(wire('wireWork.request.speedUnsupported'));
-  const speed = engine ? explicitSpeed(deps, engine, session.model, request.speed, session.account) : null;
-  if ((session.speed ?? null) === speed) return deps.snapshot(session.id);
-  const next = { ...session };
-  if (speed) next.speed = speed; else delete next.speed;
-  deps.saveHead(next);
-  // 지금 실행은 시작 때 고정한 속도로 끝나고, 바꾼 값은 다음 요청부터 쓴다.
-  if (speed) session.speed = speed; else delete session.speed;
-  deps.changed();
-  return deps.snapshot(session.id);
-}'''),
+# ---------------------------------------------------------------- Lair copy
+# (file, first line, last line, sha256 of those lines joined by '\n'): each block is the exact run of lines of the file
+# at LAIR_COMMIT, asserted to occur once: ENGINE_IDS / ACP_ENGINE_IDS, isAcpEngine, speedsOf .. setSessionSpeed. Types sit
+# in type positions only and node strips them. PRELUDE stubs what session-model.ts imports (wire, WireError,
+# assertEngineOn: texts and the settings table, not ported); each stub tags its error with a key.
+RANGES = [
+    ('src/shared/contracts.ts', 466, 467, 'f40720c4ee8a5e46db4c8d3f73ae9085abf37f4514596186250c76ae899df3de'),
+    ('src/logic/engines.ts', 7, 9, '1f75403b21029f319f0901980e76f1fec9efdb606f0a2373c065978a6193494f'),
+    ('src/backend/requests/session-model.ts', 37, 137, '0d133ec33d2306de9df494f5598788f9bf2d14f56b578e86681d3cbf9a3a48d8'),
 ]
 PRELUDE = '''const wire = (key) => ({ key });
 export class WireError extends Error { constructor(w, text) { super(text ?? w.key); this.w = w; } }
 function assertEngineOn(engine, enabled) { if (!enabled[engine]) throw new WireError({ key: 'engineOff' }); }'''
 
 
-def source_text(path):
+def source(f):
     if args.lair_copy:
-        return (Path(args.lair_copy) / path).read_text()
-    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
+        return (Path(args.lair_copy) / f).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
                           check=True).stdout
 
 
@@ -157,16 +60,18 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
-        if path not in texts:
-            texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
+    blocks = []
+    for f, a, b, h in RANGES:
+        lines = source(f).split('\n')
+        w = '\n'.join(lines[a - 1:b])
+        n = b - a + 1
         hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    (dst / 'lair.ts').write_text(PRELUDE + '\n\n' + '\n\n'.join(w for _, w in PIECES) + '\n')
+        assert hits == 1, (f, a, hits)
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b, 'block changed')
+        blocks.append(w)
+    (dst / 'lair.ts').write_text(PRELUDE + '\n\n' + '\n\n'.join(blocks) + '\n')
+    print(f'judge: {len(RANGES)} blocks, {sum(b - a + 1 for _, a, b, _ in RANGES)} lines, the exact Lair lines at '
+          f'{LAIR_COMMIT} (number + sha256)')
     return dst
 
 
@@ -286,7 +191,56 @@ def pins():
     return out
 
 
+def fixed_cases():
+    """added by LMAP-AAS: control characters in every id / session field, empty and one-item lists, the first / last /
+    absent speed, and every refusal"""
+    out = []
+    base = {'p': 'M', 're': 1, 'se': 1, 'tmp': 0, 'on': 1, 'ra': None, 'sa': None, 'pick': 1, 'ae': 1, 'runAs': 0, 'login': 1,
+            'rf': None, 'ek': 1, 'ev': hx('low'), 'sf': hx('low'), 'rm': hx('m'), 'sm': hx('m'), 'ss': hx('s0'), 'asst': 0,
+            'al': None, 'el': [(hx('m'), [hx('s0')])]}
+    sbase = {'p': 'S', 'se': 1, 'rs': None, 'sm': hx('m'), 'sa': None, 'ss': None, 'al': None, 'el': [(hx('m'), [hx('s0')])]}
+    for n in range(32):
+        ch = chr(n)
+        for pre in ('', 'x'):
+            m, s, a, e = (hx(k + ch if pre else ch) for k in 'msae')
+            lst = [(m, [s])]
+            for x in (0, 1):
+                out.append({'p': 'K', 'x': x, 'sp': s, 'rm': m, 'el': lst})
+                out.append({'p': 'K', 'x': x, 'sp': hx('s'), 'rm': m, 'el': lst})
+            for ra, sa in ((a, a), (a, None), (None, a)):
+                out.append({**base, 'rm': m, 'sm': m, 'ra': ra, 'sa': sa, 'rf': e, 'ev': e, 'sf': e, 'ss': s, 'al': lst, 'el': lst})
+            out.append({**base, 'rm': m, 'ss': hx('s'), 'sf': hx('e'), 'rf': e, 'ev': e, 'el': lst})
+            for sf in (e, hx('e')):
+                out.append({'p': 'E', 'se': 1, 'rf': e, 'ek': 1, 'ev': e, 'sf': sf, 'sm': m})
+            for ss in (s, hx('s'), None):
+                out.append({**sbase, 'rs': s, 'sm': m, 'ss': ss, 'sa': a, 'al': lst})
+    lists = [None, [], [(hx('m'), None)], [(hx('m'), [])], [(hx('m'), [hx('s0')])], [(hx(''), [hx('')])],
+             [(hx('m'), [hx('first'), hx('mid'), hx('last')])]]
+    speeds = [None, 'NULL', hx(''), hx('s0'), hx('first'), hx('last'), hx('absent')]
+    for lst, sp, mid in itertools.product(lists, speeds, ['m', '']):
+        for x in (0, 1):
+            out.append({'p': 'K', 'x': x, 'sp': sp, 'rm': hx(mid), 'el': lst})
+        ss = None if sp == 'NULL' else sp
+        for cur in (None, hx(''), hx('first')):
+            out.append({**sbase, 'rs': sp, 'sm': hx(mid), 'ss': cur, 'el': lst})
+        out.append({**base, 'rm': hx(mid), 'sm': hx(mid), 'ss': ss, 'el': lst})
+    for empty in ({'ra': hx('')}, {'sa': hx('')}, {'rf': hx(''), 'ev': hx('')}, {'sf': hx(''), 'ev': hx('')}, {'rm': hx(''), 'sm': hx('')}):
+        out.append({**base, **empty})
+    # every refusal
+    out.append({**base, 'se': 0, 'on': 0})
+    for e in (3, 4, 5, 6, 7, 8, 9):
+        out.append({'p': 'T', 'tmp': 1, 'e': e})
+        out.append({**base, 're': -1, 'se': e, 'tmp': 1})
+        out.append({**base, 're': e, 'se': 0, 'tmp': 1})
+    out.append({**base, 'ra': hx('a1'), 'pick': 0})
+    out.append({**base, 'ra': hx('a1'), 'ae': 0})
+    out.append({**base, 'ra': 'NULL', 'login': 0})
+    out.append({**base, 'rf': hx('max'), 'ek': 2})
+    return out
+
+
 def gen_cases():
+    """today's generators, seed and counts"""
     r = random.Random(args.seed)
     cases = pins()
     gens = [r_m, r_m, r_m, r_e, r_s, r_k]
@@ -317,31 +271,20 @@ def harness_line(cs):
     raise ValueError(p)
 
 
-def manifest(root):
-    """pruvc wants the manifest's root to be the input file, so a copied root.pruv gets its own pruv.json."""
-    root = Path(root)
-    if root == ROOT:
-        return MANIFEST
-    mf = root.parent / 'pruv.json'
-    mf.write_text(json.dumps({**json.loads(MANIFEST.read_text()), 'root': root.name}))
-    return mf
-
-
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err)."""
+    """root: optional mutant root.pruv (its pruv.json beside it). Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    if sol['rc']:
-        return None, sol['errors'] or sol['stderr']
+    built = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(root.parent / 'pruv.json')])
+    if built['rc']:
+        return None, built['errors'] or built['stderr']
     extra = []
-    if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'sessmodel', str(out))
-        if err:
-            raise RuntimeError(err)
+    if backend == 'llvm':
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, built['ll'], REPO / 'pruvc/runtime.c', rustc=g.RUSTC)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -350,7 +293,10 @@ def build(backend, tag, root=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    generated = gen_cases()
+    fixed = fixed_cases()
+    cases = generated + fixed
+    print(f'cases: {len(generated)} generated + {len(fixed)} fixed = {len(cases)}')
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -358,6 +304,9 @@ def judged_cases():
         raise RuntimeError(p.stderr[-2000:])
     expect = p.stdout.split('\n')[:-1]
     assert len(expect) == len(cases), (len(expect), len(cases))
+    reached = set(outcomes(expect[len(generated):], fixed))
+    need = {f'M:R{k}' for k in range(1, 8)} | {'T:2', 'T:3'}
+    assert need <= reached, ('fixed cases miss', need - reached)
     (WORK / 'cases.txt').write_text('\n'.join(harness_line(cs) for cs in cases) + '\n')
     return cases, expect
 
@@ -409,25 +358,26 @@ def run_cases(cases, expect):
     return failed
 
 
-# ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
+# ---------------------------------------------------------------- mutants
+# (name, old, new): `old` occurs exactly once in root.pruv.
 MUTANTS = [
-    ('acp_table', 'let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];', 'let codes: [i64; 6] = [4, 5, 6, 7, 8, 8];'),
-    ('temp_grok', 'if temporary != 0 && engine == GROK {', 'if engine == GROK {'),
-    ('refusal_order', 'if refusal == 0 {\n    refusal = temporary_engine(temporary, target);', 'if true {\n    refusal = temporary_engine(temporary, target);'),
-    ('engine_on_default', 'req_engine != eng_or_codex(sess_engine) && engine_on == 0', 'req_engine != sess_engine && engine_on == 0'),
-    ('account_null', 'if req_acct_kind == K_TEXT {\n      return 1;', 'if req_acct_kind != K_UNDEF {\n      return 1;'),
-    ('switch_keeps_account', 'if engine != sess_engine {\n    return 0;', 'if engine != engine {\n    return 0;'),
-    ('empty_account', 'return len(req_acct) > 0;', 'return true;'),
-    ('same_account_kept', 'if src == 2 {\n    return true;', 'if src == 2 {\n    return sess_has_acct != 0;'),
-    ('login_null', '(engine != sess_engine || req_acct_kind == K_NULL) && login_ok == 0', '(engine != sess_engine) && login_ok == 0'),
-    ('speed_region', 'end = mend[m];\n  }\n  let mut skind', 'end = len(speed_ids);\n  }\n  let mut skind'),
-    ('same_speed', 'let same_speed: bool = speed >= 0 || sess_has_speed == 0;', 'let same_speed: bool = true;'),
-    ('effort_empty_set', 'if eff_kind == E_TEXT && len(eff) > 0 {\n    eff_set = 1;', 'if eff_kind == E_TEXT {\n    eff_set = 1;'),
-    ('mode_engine', 'mode = target;', 'mode = engine;'),
-    ('effort_refuse_empty', 'if truthy(req_has, req_effort) && !(set && len(ans) > 0)', 'if req_has != 0 && !(set && len(ans) > 0)'),
-    ('speed_null_no_engine', 'if req_kind != K_NULL && has_engine == 0', 'if req_kind == K_TEXT && has_engine == 0'),
-    ('keep_empty_speed', 'if kind != K_TEXT || len(speed) == 0 || start < 0', 'if kind != K_TEXT || start < 0'),
-    ('explicit_null', 'if kind == K_TEXT && kept < 0 {\n    return -2;', 'if kind != K_UNDEF && kept < 0 {\n    return -2;'),
+    ('acp_table', '    || engine == Engine::Copilot || engine == Engine::Cursor;', '    || engine == Engine::Copilot;'),
+    ('temp_grok', 'if temporary && engine == Engine::Grok {', 'if engine == Engine::Grok {'),
+    ('refusal_order', '&& !deps.engine_on {', '&& !deps.engine_on && temporary_engine(sess.temporary, target) == None {'),
+    ('engine_on_default', 'target != eng_or_codex(sess.engine)', 'req.engine != sess.engine'),
+    ('account_null', 'Given::Null => { return None; }\n    Given::Absent => {\n      if req_engine', 'Given::Null => { return Some(AccountSource::Request); }\n    Given::Absent => {\n      if req_engine'),
+    ('switch_keeps_account', 'if req_engine != None && req_engine != sess_engine {', 'if false {'),
+    ('empty_account', 'Given::Text(v) => { return len(v) > 0; }', 'Given::Text(v) => { return true; }'),
+    ('same_account_kept', 'if from == AccountSource::Session {\n        return true;', 'if from == AccountSource::Session {\n        return !absent(sess_account);'),
+    ('login_null', '(engine != sess.engine || cleared)', '(engine != sess.engine)'),
+    ('speed_region', 'vec_get::<ModelSpeeds>(models, i64(m));', 'vec_get::<ModelSpeeds>(models, 0);'),
+    ('same_speed', 'let same_speed: bool = speed != None || absent(sess.speed);', 'let same_speed: bool = true;'),
+    ('effort_empty_set', 'effort_set = len(v) > 0;', 'effort_set = true;'),
+    ('mode_engine', 'mode_engine = Some(target);', 'mode_engine = engine;'),
+    ('effort_refuse_empty', 'if len(v) > 0 && !usable {', 'if !usable {'),
+    ('speed_null_no_engine', 'Given::Absent => {\n        return SpeedChange::Refused;\n      }', 'Given::Absent => { }'),
+    ('keep_empty_speed', '  if len(speed) == 0 {\n    return None;\n  }\n', ''),
+    ('explicit_null', 'None => { return SpeedPick::Refused; }\n      }\n    }\n    Given::Null => { return SpeedPick::Null; }', 'None => { return SpeedPick::Refused; }\n      }\n    }\n    Given::Null => { return SpeedPick::Refused; }'),
 ]
 
 
@@ -444,9 +394,10 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
+        shutil.copy(HERE / 'pruv.json', d / 'pruv.json')
         exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
-            code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
+            code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else str(err)[:60]
             status = f'rejected ({code})'
         else:
             diffs, rerr = compare(exe, cases, expect, lanes=('pruv',))
@@ -457,46 +408,96 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
+# ---------------------------------------------------------------- structure
+TYPE = re.compile(r'^(?:pub )?(struct|enum) (\w+)\s*\{(.*?)\}[ \t]*$', re.M | re.S)
+FN = re.compile(r'^(?:pub )?fn (\w+)', re.M)
+
+
+def types_of(src):
+    """(kind, name, member names with a payload mark) per type, in file order"""
+    out = []
+    for kind, name, body in TYPE.findall(src):
+        body = re.sub(r'//.*', '', body)
+        body = re.sub(r'\bpub\b|\s|::std::option::', '', body)
+        # a tuple payload `V(T, U)` in Rust is `V(a:T, b:U)` in Pruv
+        if kind == 'enum':
+            body = re.sub(r'(?<![:\w])\w+:(?!:)', '', body)
+        members = [m for m in body.split(',') if m]
+        out.append((kind, name, members))
+    return out
+
+
+def shape(src, name):
+    m = re.search(r'^(?:pub )?fn ' + name + r'\b.*?^}', src, re.M | re.S)
+    b = re.sub(r'//.*', '', m.group(0))
+    # contracts sit between the signature and the body's opening brace line
+    b = b[b.index('\n{\n'):] if '\n{\n' in b else b[b.index('{'):]
+    return (len(re.findall(r'\b(?:while|for) ', b)), len(re.findall(r'\bif\b', b)), len(re.findall(r'\bmatch\b', b)),
+            len(re.findall(r'\bvec_push\b|\.push\(|\.push_str\(|string_push_str', b)))
+
+
+def run_structure():
+    hand = (HERE / 'hand' / 'sessmodel.rs').read_text()
+    root = (HERE / 'root.pruv').read_text()
+    ht, rt = types_of(hand), types_of(root)
+    tdiff = sum(1 for a, b in zip(ht, rt) if a != b) + abs(len(ht) - len(rt))
+    for a, b in zip(ht, rt):
+        if a != b:
+            print('  type', a, b)
+    hf, rf = FN.findall(hand), FN.findall(root)
+    order = hf == rf
+    diff = [(n, shape(hand, n), shape(root, n)) for n in rf if n in hf and shape(hand, n) != shape(root, n)]
+    print(f'structure: {len(rt)} types ({tdiff} differ), {len(rf)} fns, order {"same" if order else "DIFFERENT"}, '
+          f'while/if/match/push per fn: {len(diff)} differ')
+    for d in diff:
+        print('  ', d)
+    return bool(tdiff or diff or not order)
+
+
 # ---------------------------------------------------------------- perf (smoke)
+def memory(exe, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
-        for n in args.cells.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (smoke, loaded; hand and Pruv alternating, median ns per call over {args.rounds} '
-              f'rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<13} {n} pruv {j['per_call_ns']:>10} hand {h['per_call_ns']:>10} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+            print(f'rs/{backend}: compile/verify failed: {json.dumps(err)[:500]}'); continue
+        p = subprocess.run([str(exe), 'perf', str(args.rounds)], capture_output=True, text=True, timeout=1800)
+        if p.returncode:
+            print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); continue
+        rows = [json.loads(l) for l in p.stdout.splitlines()]
+        by = {r['lane']: r for r in rows}
+        print(f'rs/{backend} perf, smoke: median ns over {args.rounds} rounds, ratio = Pruv / hand; memory is Pruv/hand')
+        for r in rows:
+            if r['lane'].endswith('_pruv'):
+                name = r['lane'][:-5]
+                h = by[name + '_hand']
+                mp, mh = memory(exe, name + '_pruv'), memory(exe, name + '_hand')
+                print(f"  {name} n={r['n']}: hand {h['median_ns']} pruv {r['median_ns']} "
+                      f"ratio {r['median_ns'] / max(h['median_ns'], 1):.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']} "
+                      f"check {h['check'] == r['check']}")
 
 
-def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd_ = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd_)} in hand, '
-          + ('same names in the same order' if pv == hd_ else f'DIFFER {pv} != {hd_}'))
-    return pv != hd_
-
-
-failed = check_structure()
-if args.only in (None, 'cases', 'mutants'):
-    cases, expect = judged_cases()
-    if args.only in (None, 'cases'):
-        failed |= run_cases(cases, expect)
-    if args.only in (None, 'mutants'):
-        failed |= run_mutants(cases, expect)
-if args.only in (None, 'perf'):
-    run_perf()
-sys.exit(1 if failed else 0)
+if __name__ == '__main__':
+    bad = False
+    if args.only in (None, 'cases', 'mutants'):
+        cases, expect = judged_cases()
+        if args.only in (None, 'cases'):
+            bad |= run_cases(cases, expect)
+        if args.only in (None, 'mutants'):
+            bad |= run_mutants(cases, expect)
+    if args.only in (None, 'structure'):
+        bad |= run_structure()
+    if args.only in (None, 'perf'):
+        run_perf()
+    sys.exit(1 if bad else 0)

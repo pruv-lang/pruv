@@ -1,262 +1,390 @@
-// LMAP-FC hand Rust (written first): Lair 67a8cfa4 src/backend/requests/session-model.ts, the decision half of
-// speedsOf / keepSpeed / explicitSpeed / assertTemporaryEngine / setSessionModel / setSessionEffort / setSessionSpeed.
-// `is_acp_engine` is copied unchanged from bench/l3/engblock (LMAP-DU). The deps (assertEngineOn, assertPickable,
-// accountEngine, assertEngineLogin, keepEffort, explicitEffort, engineOf, assistantMode), the model lists, the session
-// writes, save / snapshot and the WireError texts stay on the host, which passes the dep answers in and writes the
-// fields from the returned codes. README.md has the code tables.
-// Codes: engine = ENGINE_IDS position (codex 0 .. cursor 9), -1 undefined. kind: 0 undefined, 1 null, 2 string.
-// Effort answer kind: 0 null, 1 string, 2 refused (the dep threw). Account source: 0 undefined, 1 the request's
-// text, 2 the session's account (present flag + text). Refusal: 0 none, 1 engine off, 2 temporary ACP, 3 temporary
-// grok, 4 not pickable, 5 account not found, 6 engine login removed, 7 effort refused.
+// LMAP-FC hand Rust (written first; re-shaped by LMAP-AAS): Lair dc75b4738 src/backend/requests/session-model.ts, the decision
+// half of speedsOf / keepSpeed / explicitSpeed / assertTemporaryEngine / setSessionModel / setSessionEffort /
+// setSessionSpeed. `Engine` is the enum of bench/l3/threadslot and `is_acp_engine` is copied unchanged from
+// bench/l3/dqpreds. The deps (assertEngineOn, assertPickable, accountEngine, assertEngineLogin, keepEffort,
+// explicitEffort, engineOf, assistantMode), the model lists, the session writes, save / snapshot and the WireError texts
+// stay on the host, which passes the dep answers in and writes the fields the result names.
 #![allow(dead_code)]
 
-const CODEX: i64 = 0;
-const GROK: i64 = 3;
-const K_UNDEF: i64 = 0;
-const K_NULL: i64 = 1;
-const K_TEXT: i64 = 2;
-const E_TEXT: i64 = 1;
-const E_REFUSED: i64 = 2;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+// a `string | null | undefined` request field
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Given { Absent, Null, Text(String) }
+// what keepEffort / explicitEffort answered; Refused: the dep threw
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum EffortAnswer { Null, Text(String), Refused }
+// whose account text the request ends on
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AccountSource { Request, Session }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EffortDep { Keep, Explicit }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TempRefusal { Acp, Grok }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModelRefusal { EngineOff, TemporaryAcp, TemporaryGrok, NotPickable, AccountNotFound, LoginRemoved, EffortRefused }
+// Kept: the index in the model's speed list
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SpeedPick { Refused, Null, Kept(usize) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SpeedChange { Refused, Same, Delete, Set(usize) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EffortChange { Same, Set, Delete, Refused }
+// Changed: effort_set (false = delete), speed (None = delete), engine (None = not written), mode_engine (the assistant
+// mode to write), account (None = delete)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModelOutcome {
+    Refused(ModelRefusal),
+    Same,
+    Changed(bool, Option<usize>, Option<Engine>, Option<Engine>, Option<AccountSource>),
+}
 
-// ---------------------------------------------------------------- engines.ts isAcpEngine (copied from LMAP-DU)
-pub fn is_acp_engine(engine: i64) -> bool {
-    let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];
-    let mut k = 0;
-    while k < 6 {
-        if engine == codes[k] {
-            return true;
-        }
-        k += 1;
-    }
-    false
+// one model of a list with the speed ids it reports (no `speeds` field = empty)
+pub struct ModelSpeeds { pub id: String, pub speeds: Vec<String> }
+pub struct ModelPlan { pub account: Option<AccountSource>, pub effort: EffortDep }
+pub struct SessionView {
+    pub engine: Option<Engine>, pub temporary: bool, pub run_as: bool, pub account: Option<String>,
+    pub effort: Option<String>, pub model: String, pub speed: Option<String>, pub settings_assistant: bool,
+}
+pub struct ModelRequest { pub engine: Option<Engine>, pub account: Given, pub effort_given: bool, pub model: String }
+pub struct DepAnswers { pub engine_on: bool, pub pickable: bool, pub account_engine: Option<Engine>, pub login_ok: bool, pub effort: EffortAnswer }
+
+// ---------------------------------------------------------------- engines.ts isAcpEngine (contracts.ts ACP_ENGINE_IDS)
+pub fn is_acp_engine(engine: Engine) -> bool {
+    engine == Engine::Opencode || engine == Engine::Kiro || engine == Engine::Qwen || engine == Engine::Gemini
+        || engine == Engine::Copilot || engine == Engine::Cursor
 }
 
 // `engine ?? 'codex'`
-fn eng_or_codex(engine: i64) -> i64 {
-    if engine >= 0 { engine } else { CODEX }
+pub fn eng_or_codex(engine: Option<Engine>) -> Engine {
+    match engine {
+        Some(e) => e,
+        None => Engine::Codex,
+    }
 }
 
 // JS truthiness of an optional string
-fn truthy(present: i64, s: &str) -> bool {
-    present != 0 && !s.is_empty()
+pub fn truthy(s: &Option<String>) -> bool {
+    match s {
+        Some(t) => !t.is_empty(),
+        None => false,
+    }
+}
+
+// `value === undefined`
+pub fn absent(s: &Option<String>) -> bool {
+    match s {
+        Some(_t) => false,
+        None => true,
+    }
 }
 
 // ---------------------------------------------------------------- speedsOf (41)
 // `account ? lists.accountModels(account) : lists.engineModels(engine)`: true = the account's own list
-pub fn account_list(present: i64, account: &str) -> bool {
-    truthy(present, account)
+pub fn account_list(account: &Option<String>) -> bool {
+    truthy(account)
 }
 
-// `models?.find(item => item.id === model)`: the first model index, -1 undefined (no list = empty column)
-pub fn speeds_of(models: &[String], model: &str) -> i64 {
+// `models?.find(item => item.id === model)`: the first model's position (no list = empty slice)
+pub fn speeds_of(models: &[ModelSpeeds], model: &str) -> Option<usize> {
     let mut i = 0;
     while i < models.len() {
-        if models[i] == model {
-            return i as i64;
+        if models[i].id == model {
+            return Some(i);
         }
         i += 1;
     }
-    -1
+    None
 }
 
 // ---------------------------------------------------------------- keepSpeed (47)
-// the kept speed as its index in ids[start..end] (the model's region), -1 = null
-fn keep_speed(ids: &[String], start: i64, end: i64, kind: i64, speed: &str) -> i64 {
-    if kind != K_TEXT || speed.is_empty() || start < 0 || start > end || end > ids.len() as i64 {
-        return -1;
+// the kept speed as its position in the model's speed list, None = null
+pub fn keep_speed(models: &[ModelSpeeds], model: &str, speed: &str) -> Option<usize> {
+    if speed.is_empty() {
+        return None;
     }
-    let mut k = start as usize;
-    while k < end as usize {
-        if ids[k] == speed {
-            return k as i64;
+    match speeds_of(models, model) {
+        Some(m) => {
+            let row = &models[m];
+            let mut k = 0;
+            while k < row.speeds.len() {
+                if row.speeds[k] == speed {
+                    return Some(k);
+                }
+                k += 1;
+            }
+            None
         }
-        k += 1;
+        None => None,
     }
-    -1
 }
 
 // ---------------------------------------------------------------- explicitSpeed (52)
-// -2 = refused (speedUnsupported)
-fn explicit_speed(ids: &[String], start: i64, end: i64, kind: i64, speed: &str) -> i64 {
-    let kept = keep_speed(ids, start, end, kind, speed);
-    if kind == K_TEXT && kept < 0 {
-        return -2;
+// a text the list does not hold is refused (speedUnsupported)
+pub fn explicit_speed(models: &[ModelSpeeds], model: &str, speed: &Given) -> SpeedPick {
+    match speed {
+        Given::Text(v) => match keep_speed(models, model, v) {
+            Some(k) => SpeedPick::Kept(k),
+            None => SpeedPick::Refused,
+        },
+        Given::Null => SpeedPick::Null,
+        Given::Absent => SpeedPick::Null,
     }
-    kept
 }
 
-// keepSpeed (explicit 0) / explicitSpeed (explicit 1) over one model's speed list
-pub fn speed_pick(explicit: i64, kind: i64, speeds: &[String], speed: &str) -> i64 {
-    if explicit != 0 {
-        explicit_speed(speeds, 0, speeds.len() as i64, kind, speed)
-    } else {
-        keep_speed(speeds, 0, speeds.len() as i64, kind, speed)
+// keepSpeed (explicit false) / explicitSpeed (explicit true)
+pub fn speed_pick(explicit: bool, models: &[ModelSpeeds], model: &str, speed: &Given) -> SpeedPick {
+    if explicit {
+        return explicit_speed(models, model, speed);
+    }
+    match speed {
+        Given::Text(v) => match keep_speed(models, model, v) {
+            Some(k) => SpeedPick::Kept(k),
+            None => SpeedPick::Null,
+        },
+        Given::Null => SpeedPick::Null,
+        Given::Absent => SpeedPick::Null,
     }
 }
 
 // ---------------------------------------------------------------- assertTemporaryEngine (59)
-// 0 ok, 2 temporaryAcp, 3 temporaryGrok
-pub fn temporary_engine(temporary: i64, engine: i64) -> i64 {
-    if temporary != 0 && is_acp_engine(engine) {
-        return 2;
+pub fn temporary_engine(temporary: bool, engine: Engine) -> Option<TempRefusal> {
+    if temporary && is_acp_engine(engine) {
+        return Some(TempRefusal::Acp);
     }
-    if temporary != 0 && engine == GROK {
-        return 3;
+    if temporary && engine == Engine::Grok {
+        return Some(TempRefusal::Grok);
     }
-    0
+    None
 }
 
 // ---------------------------------------------------------------- setSessionModel (65)
-// line 71: whose account the request ends on
-fn account_source(req_engine: i64, sess_engine: i64, req_acct_kind: i64) -> i64 {
-    let engine = if req_engine >= 0 { req_engine } else { sess_engine };
-    if req_acct_kind != K_UNDEF {
-        if req_acct_kind == K_TEXT { 1 } else { 0 }
-    } else if engine != sess_engine {
-        0
-    } else {
-        2
+// line 71: whose account the request ends on, None = no account
+pub fn account_source(req_engine: Option<Engine>, sess_engine: Option<Engine>, req_account: &Given) -> Option<AccountSource> {
+    match req_account {
+        Given::Text(_v) => Some(AccountSource::Request),
+        Given::Null => None,
+        Given::Absent => {
+            if req_engine.is_some() && req_engine != sess_engine {
+                return None;
+            }
+            Some(AccountSource::Session)
+        }
     }
 }
 
 // `if (account)` on the resolved account
-fn account_truthy(src: i64, req_acct: &str, sess_has_acct: i64, sess_acct: &str) -> bool {
-    if src == 1 {
-        !req_acct.is_empty()
-    } else if src == 2 {
-        truthy(sess_has_acct, sess_acct)
-    } else {
-        false
+pub fn account_truthy(src: Option<AccountSource>, req_account: &Given, sess_account: &Option<String>) -> bool {
+    match src {
+        Some(from) => {
+            if from == AccountSource::Session {
+                return truthy(sess_account);
+            }
+            match req_account {
+                Given::Text(v) => !v.is_empty(),
+                Given::Null => false,
+                Given::Absent => false,
+            }
+        }
+        None => false,
     }
 }
 
 // `account === session.account`
-fn same_account(src: i64, req_acct: &str, sess_has_acct: i64, sess_acct: &str) -> bool {
-    if src == 1 {
-        sess_has_acct != 0 && sess_acct == req_acct
-    } else if src == 2 {
-        true
-    } else {
-        sess_has_acct == 0
-    }
-}
-
-// What the host asks before model_change: [account source, effort dep (0 keepEffort, 1 explicitEffort)]. The host
-// calls assertPickable / accountEngine / assertEngineLogin / the effort dep / the speed list with that account.
-pub fn model_plan(req_engine: i64, sess_engine: i64, req_acct_kind: i64, req_effort_kind: i64) -> Vec<i64> {
-    let mut out = Vec::with_capacity(2);
-    out.push(account_source(req_engine, sess_engine, req_acct_kind));
-    out.push(if req_effort_kind != K_UNDEF { 1 } else { 0 });
-    out
-}
-
-// The model columns: `models` ids, `mstart` / `mend` each model's region of `speed_ids` (equal lengths, the host's
-// lists). [refusal, changed, effort set (1) / delete (0), speed index / -1 delete, engine set / -1, assistant-mode engine / -1,
-//  account source written (0 delete)]
-pub fn model_change(req_engine: i64, sess_engine: i64, temporary: i64, engine_on: i64, req_acct_kind: i64, req_acct: &str,
-                    sess_has_acct: i64, sess_acct: &str, pickable: i64, acct_engine: i64, run_as: i64, login_ok: i64,
-                    req_effort_kind: i64, eff_kind: i64, eff: &str, sess_has_eff: i64, sess_eff: &str, req_model: &str,
-                    sess_model: &str, models: &[String], mstart: &[i64], mend: &[i64], speed_ids: &[String],
-                    sess_has_speed: i64, sess_speed: &str, settings_assistant: i64) -> Vec<i64> {
-    let mut out = Vec::with_capacity(7);
-    let engine = if req_engine >= 0 { req_engine } else { sess_engine };
-    let target = eng_or_codex(engine);
-    let mut refusal = 0;
-    if req_engine >= 0 && req_engine != eng_or_codex(sess_engine) && engine_on == 0 {
-        refusal = 1;
-    }
-    if refusal == 0 {
-        refusal = temporary_engine(temporary, target);
-    }
-    let src = account_source(req_engine, sess_engine, req_acct_kind);
-    let acct_truthy = account_truthy(src, req_acct, sess_has_acct, sess_acct);
-    if refusal == 0 {
-        if acct_truthy {
-            if pickable == 0 {
-                refusal = 4;
-            } else if acct_engine != target {
-                refusal = 5;
+pub fn same_account(src: Option<AccountSource>, req_account: &Given, sess_account: &Option<String>) -> bool {
+    match src {
+        Some(from) => {
+            if from == AccountSource::Session {
+                return true;
             }
-        } else if run_as == 0 && (engine != sess_engine || req_acct_kind == K_NULL) && login_ok == 0 {
-            refusal = 6;
+            match req_account {
+                Given::Text(v) => match sess_account {
+                    Some(s) => s == v,
+                    None => false,
+                },
+                Given::Null => false,
+                Given::Absent => false,
+            }
+        }
+        None => absent(sess_account),
+    }
+}
+
+// What the host asks before model_change: the account the deps get and which effort dep runs
+pub fn model_plan(req: &ModelRequest, sess: &SessionView) -> ModelPlan {
+    let mut effort = EffortDep::Keep;
+    if req.effort_given {
+        effort = EffortDep::Explicit;
+    }
+    ModelPlan { account: account_source(req.engine, sess.engine, &req.account), effort }
+}
+
+// `models`: the list of the account model_plan named
+pub fn model_change(req: &ModelRequest, sess: &SessionView, deps: &DepAnswers, models: &[ModelSpeeds]) -> ModelOutcome {
+    let mut engine = sess.engine;
+    if req.engine.is_some() {
+        engine = req.engine;
+    }
+    let target = eng_or_codex(engine);
+    if req.engine.is_some() && target != eng_or_codex(sess.engine) && !deps.engine_on {
+        return ModelOutcome::Refused(ModelRefusal::EngineOff);
+    }
+    match temporary_engine(sess.temporary, target) {
+        Some(why) => {
+            if why == TempRefusal::Acp {
+                return ModelOutcome::Refused(ModelRefusal::TemporaryAcp);
+            }
+            return ModelOutcome::Refused(ModelRefusal::TemporaryGrok);
+        }
+        None => {}
+    }
+    let src = account_source(req.engine, sess.engine, &req.account);
+    let has_account = account_truthy(src, &req.account, &sess.account);
+    let mut cleared = false;
+    match &req.account {
+        Given::Null => {
+            cleared = true;
+        }
+        Given::Absent => {}
+        Given::Text(_v) => {}
+    }
+    if has_account {
+        if !deps.pickable {
+            return ModelOutcome::Refused(ModelRefusal::NotPickable);
+        }
+        if deps.account_engine != Some(target) {
+            return ModelOutcome::Refused(ModelRefusal::AccountNotFound);
+        }
+    } else if !sess.run_as && (engine != sess.engine || cleared) && !deps.login_ok {
+        return ModelOutcome::Refused(ModelRefusal::LoginRemoved);
+    }
+    let mut effort_set = false;
+    let mut same_effort = absent(&sess.effort);
+    match &deps.effort {
+        EffortAnswer::Refused => {
+            return ModelOutcome::Refused(ModelRefusal::EffortRefused);
+        }
+        EffortAnswer::Null => {}
+        EffortAnswer::Text(v) => {
+            effort_set = !v.is_empty();
+            same_effort = false;
+            match &sess.effort {
+                Some(s) => {
+                    same_effort = s == v;
+                }
+                None => {}
+            }
         }
     }
-    if refusal == 0 && eff_kind == E_REFUSED {
-        refusal = 7;
+    let mut speed = None;
+    match &sess.speed {
+        Some(s) => {
+            speed = keep_speed(models, &req.model, s);
+        }
+        None => {}
     }
-    if refusal != 0 {
-        out.push(refusal);
-        out.push(0);
-        out.push(0);
-        out.push(-1);
-        out.push(-1);
-        out.push(-1);
-        out.push(0);
-        return out;
+    let same_acct = same_account(src, &req.account, &sess.account);
+    let same_speed = speed.is_some() || absent(&sess.speed);
+    if sess.model == req.model && engine == sess.engine && same_acct && same_effort && same_speed {
+        return ModelOutcome::Same;
     }
-    let m = speeds_of(models, req_model);
-    let start = if m >= 0 { mstart[m as usize] } else { 0 };
-    let end = if m >= 0 { mend[m as usize] } else { 0 };
-    let speed = keep_speed(speed_ids, start, end, if sess_has_speed != 0 { K_TEXT } else { K_UNDEF }, sess_speed);
-    let same_acct = same_account(src, req_acct, sess_has_acct, sess_acct);
-    let same_eff = if eff_kind == E_TEXT { sess_has_eff != 0 && sess_eff == eff } else { sess_has_eff == 0 };
-    let same_speed = speed >= 0 || sess_has_speed == 0;
-    if sess_model == req_model && engine == sess_engine && same_acct && same_eff && same_speed {
-        out.push(0);
-        out.push(0);
-        out.push(0);
-        out.push(-1);
-        out.push(-1);
-        out.push(-1);
-        out.push(0);
-        return out;
+    let mut mode_engine = None;
+    if sess.settings_assistant {
+        mode_engine = Some(target);
     }
-    out.push(0);
-    out.push(1);
-    out.push(if eff_kind == E_TEXT && !eff.is_empty() { 1 } else { 0 });
-    out.push(speed);
-    out.push(engine);
-    out.push(if settings_assistant != 0 { target } else { -1 });
-    out.push(if acct_truthy { src } else { 0 });
-    out
+    let mut account = None;
+    if has_account {
+        account = src;
+    }
+    ModelOutcome::Changed(effort_set, speed, engine, mode_engine, account)
 }
 
 // ---------------------------------------------------------------- setSessionEffort (110)
-// 0 no change, 1 set to the keepEffort answer, 2 delete, 3 refused (effortUnsupported). The answer is read only when
-// engineOf(session) is defined (has_engine), as the TS calls keepEffort only then.
-pub fn effort_change(has_engine: i64, req_has: i64, req_effort: &str, ans_has: i64, ans: &str, sess_has: i64,
-                     sess_effort: &str) -> i64 {
-    let set = has_engine != 0 && ans_has != 0;
-    if truthy(req_has, req_effort) && !(set && !ans.is_empty()) {
-        return 3;
+// `answer`: what keepEffort said (None = null); the TS calls it only when engineOf(session) is defined (has_engine)
+pub fn effort_change(has_engine: bool, req_effort: &Given, answer: &Option<String>, sess_effort: &Option<String>) -> EffortChange {
+    let mut set = false;
+    let mut usable = false;
+    let mut same = absent(sess_effort);
+    match answer {
+        Some(a) => {
+            if has_engine {
+                set = true;
+                usable = !a.is_empty();
+                same = false;
+                match sess_effort {
+                    Some(s) => {
+                        same = s == a;
+                    }
+                    None => {}
+                }
+            }
+        }
+        None => {}
     }
-    let same = if set { sess_has != 0 && sess_effort == ans } else { sess_has == 0 };
+    match req_effort {
+        Given::Text(v) => {
+            if !v.is_empty() && !usable {
+                return EffortChange::Refused;
+            }
+        }
+        Given::Null => {}
+        Given::Absent => {}
+    }
     if same {
-        return 0;
+        return EffortChange::Same;
     }
-    if set && !ans.is_empty() { 1 } else { 2 }
+    if set && usable {
+        return EffortChange::Set;
+    }
+    EffortChange::Delete
 }
 
 // ---------------------------------------------------------------- setSessionSpeed (125)
-// -3 refused (speedUnsupported), -2 no change, -1 delete, k set to speed_ids[k] (the requested text)
-pub fn speed_change(has_engine: i64, req_kind: i64, req_speed: &str, sess_model: &str, models: &[String], mstart: &[i64],
-                    mend: &[i64], speed_ids: &[String], sess_has: i64, sess_speed: &str) -> i64 {
-    if req_kind != K_NULL && has_engine == 0 {
-        return -3;
-    }
-    let mut speed = -1;
-    if has_engine != 0 {
-        let m = speeds_of(models, sess_model);
-        let start = if m >= 0 { mstart[m as usize] } else { 0 };
-        let end = if m >= 0 { mend[m as usize] } else { 0 };
-        speed = explicit_speed(speed_ids, start, end, req_kind, req_speed);
-        if speed == -2 {
-            return -3;
+// Set(k): write the requested text, the model's k-th speed
+pub fn speed_change(has_engine: bool, req: &Given, models: &[ModelSpeeds], sess_model: &str, sess_speed: &Option<String>) -> SpeedChange {
+    let mut speed = None;
+    if has_engine {
+        match explicit_speed(models, sess_model, req) {
+            SpeedPick::Kept(k) => {
+                speed = Some(k);
+            }
+            SpeedPick::Null => {}
+            SpeedPick::Refused => {
+                return SpeedChange::Refused;
+            }
+        }
+    } else {
+        match req {
+            Given::Null => {}
+            Given::Absent => {
+                return SpeedChange::Refused;
+            }
+            Given::Text(_v) => {
+                return SpeedChange::Refused;
+            }
         }
     }
-    let same = if speed >= 0 { sess_has != 0 && sess_speed == req_speed } else { sess_has == 0 };
-    if same {
-        return -2;
+    match speed {
+        Some(k) => {
+            match sess_speed {
+                Some(s) => match req {
+                    Given::Text(v) => {
+                        if s == v {
+                            return SpeedChange::Same;
+                        }
+                    }
+                    Given::Null => {}
+                    Given::Absent => {}
+                },
+                None => {}
+            }
+            SpeedChange::Set(k)
+        }
+        None => {
+            if absent(sess_speed) {
+                return SpeedChange::Same;
+            }
+            SpeedChange::Delete
+        }
     }
-    speed
 }
