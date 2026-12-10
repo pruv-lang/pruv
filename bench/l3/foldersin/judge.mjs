@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { isAbsolute } from "node:path/posix";
@@ -8,80 +7,9 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [copy, runner, seed = "1", randomCount = "1000"] = process.argv.slice(2);
-const ranges = {
-  "src/backend/requests/common.ts": [
-    [
-      71,
-      71
-    ]
-  ],
-  "src/shared/input-limits.ts": [
-    [
-      3,
-      3
-    ]
-  ],
-  "src/shared/project.ts": [
-    [
-      8,
-      8
-    ]
-  ],
-  "src/backend/inputs/common.ts": [
-    [
-      26,
-      26
-    ],
-    [
-      28,
-      28
-    ],
-    [
-      89,
-      91
-    ],
-    [
-      94,
-      94
-    ],
-    [
-      103,
-      103
-    ],
-    [
-      121,
-      121
-    ]
-  ],
-  "src/backend/inputs/folders.ts": [
-    [
-      12,
-      162
-    ]
-  ]
-};
-const digests = {
-  "src/backend/requests/common.ts": "087ed24574e6e90557854ef9f787ff1b265e870adafcf084cde008727621e888",
-  "src/shared/input-limits.ts": "30c30c8e3a7a1fc78aa0dd4d58b737905eca39b6c9411375460acf67d24154e4",
-  "src/shared/project.ts": "cd31d85b6d9678107698ef565e525f4308d626281ae6b82024a49970258e3c72",
-  "src/backend/inputs/common.ts": "2390318a7ed20ae4f9e4ecb9eae120d7f83ec3a155c09a2ccbd10cfc8c4d073f",
-  "src/backend/inputs/folders.ts": "77ec83cc178c88bf64f63dd7d9eccb1c002c86d5ae0bcf5b5aa6781253fa5a8e",
-  "valibot/index.mjs": "cc7a8f7551082a19178f8e553e34fd23bea774113e3bcc4b914abc91f19a5cd0"
-};
-const pinned = readFileSync(new URL("./lair-lines.ts", import.meta.url), "utf8").trimEnd().split("\n");
-let offset = 0;
-for (const [file, digest] of Object.entries(digests)) {
-  const data = readFileSync(resolve(copy, file));
-  assert.equal(createHash("sha256").update(data).digest("hex"), digest, file);
-  if (!ranges[file]) continue;
-  const lines = data.toString("utf8").split("\n");
-  for (const [start, end] of ranges[file]) {
-    for (let line = start; line <= end; line++) {
-      assert.equal(pinned[offset++], lines[line - 1], file + ":" + line);
-    }
-  }
-}
-assert.equal(offset, pinned.length);
+// run.py cuts the judged lines of src/backend/requests/common.ts, src/shared/input-limits.ts, src/shared/project.ts,
+// src/backend/inputs/common.ts and src/backend/inputs/folders.ts (number + sha256) into <copy>/judged.ts.
+const pinned = readFileSync(resolve(copy, "judged.ts"), "utf8");
 const valibot = pathToFileURL(resolve(copy, "valibot/index.mjs")).href;
 const source = `
 import * as v from ${JSON.stringify(valibot)};
@@ -93,7 +21,7 @@ class WireError extends Error {
   }
 }
 const wire = (key, args) => ({ key, args });
-` + pinned.join("\n") + "\nexport { WireError };";
+` + pinned + "\nexport { WireError };";
 const { FOLDERS_INPUTS: readers, WireError } = await import(
   "data:text/javascript;base64," + Buffer.from(stripTypeScriptTypes(source)).toString("base64")
 );
@@ -117,8 +45,9 @@ const nums = xs => [xs.length, ...xs];
 const array = value => Array.isArray(value) ? value : [];
 const projectFolders = value => {
   const xs = array(value);
+  const each = f => nums(Array.from({length: xs.length}, (_, i) => f(i)));
   return [Number(Array.isArray(value)), ...ids(xs),
-    ...nums(Array.from({length: xs.length}, (_, i) => i in xs ? absolute(xs[i]) || 2 : 0))];
+    ...each(i => !(i in xs) ? 0 : string(xs[i]) ? 1 : 2), ...each(i => absolute(xs[i]))];
 };
 
 const encoders = {
@@ -189,7 +118,7 @@ function caseFor(kind, patch, label, spec) {
   const request = { ...defaults, ...(kind === "map-imported-folders" ? {trust: false} : {}), ...patch, kind };
   const want = oracle(kind, request);
   if (spec !== undefined) assert.equal(want, spec, kind + " / " + label);
-  wire.push([kind.replaceAll("-", "_") + "_verdict", ...encoders[kind](request)].join(" "));
+  wire.push([kind.replaceAll("-", "_"), ...encoders[kind](request)].join(" "));
   expected.push(want);
   labels.push(kind + " / " + label);
 }
@@ -248,6 +177,66 @@ caseFor("map-imported-folders", {items: new Array(100)}, "sparse at limit", "1")
 caseFor("set-project-folders", {folders: ["/", , "/xyz"]}, "sparse accepted", "1");
 caseFor("reorder-session-folders", {folderIds: [id, , id]}, "sparse rejected by valibot", "0");
 
+// Fixed cases for inputs the random generator rarely makes (GAPS LMAPWXWY-T1).
+const before = wire.length;
+const textFields = {
+  name: ["create-session-folder", "rename-session-folder", "rename-project"],
+  path: ["set-folder-root", "inspect-folder-scope", "folder-status", "set-workspace", "add-project", "relocate-project"],
+  folderId: ["rename-session-folder", "set-session-folder-path", "remove-session-folder", "move-session-folder"],
+  sessionId: ["move-session-folder", "set-session-project", "relocate-session"],
+  projectId: ["remove-project", "set-session-project", "relocate-project", "rename-project", "relocate-session"],
+  expectFrom: ["relocate-project", "rename-project", "relocate-session"],
+  planId: ["relocate-project", "rename-project"],
+  projectPath: ["relocate-session"], undoOf: ["relocate-session"],
+};
+for (let c = 0; c < 32; c++) {
+  const ch = String.fromCharCode(c);
+  for (const [field, targets] of Object.entries(textFields)) {
+    const value = field.endsWith("Id") && field !== "planId" || field === "undoOf" ? id.slice(0, 35) + ch
+      : field === "name" || field === "planId" ? "a" + ch + "b" : "/a" + ch + "b";
+    for (const kind of targets) caseFor(kind, {[field]: value}, "control " + c + " in " + field);
+  }
+  caseFor("create-session-folder", {place: {path: "/a" + ch}}, "control " + c + " in place.path");
+  caseFor("reorder-session-folders", {folderIds: [id.slice(0, 35) + ch]}, "control " + c + " in ids");
+  caseFor("set-project-folders", {folders: ["/a" + ch]}, "control " + c + " in folders");
+  caseFor("map-imported-folders", {items: [{folderId: id, path: "/a" + ch}]}, "control " + c + " in item path");
+  caseFor("map-imported-folders", {items: [{folderId: id.slice(0, 35) + ch, path: "/"}]}, "control " + c + " in item id");
+}
+for (const ch of ["\u0085", "\u009f", "\u00a0", "\u2028", "\u2029"]) {
+  for (const kind of textFields.name) caseFor(kind, {name: "a" + ch + "b"}, "name with U+" + ch.charCodeAt(0).toString(16));
+}
+for (const kind of ["create-session-folder", "rename-session-folder"]) {
+  for (const n of [58, 59]) caseFor(kind, {name: "a".repeat(n) + "😀"}, "surrogate pair at " + n);
+  for (const n of [60, 61]) caseFor(kind, {name: "a".repeat(n)}, "name length " + n);
+  caseFor(kind, {name: " \u3000\u00a0\ufeff\u2000 "}, "only JS whitespace");
+}
+for (const n of [8192, 8193]) {
+  for (const kind of textFields.path) caseFor(kind, {path: "/" + "x".repeat(n - 1)}, "path length " + n);
+}
+for (const n of [8, 9]) caseFor("set-project-folders", {folders: Array(n).fill("/")}, "folders " + n);
+for (const n of [100, 101]) caseFor("map-imported-folders", {items: items(n)}, "items " + n);
+for (const n of [1000, 1001]) caseFor("reorder-session-folders", {folderIds: Array(n).fill(id)}, "ids " + n);
+caseFor("reorder-session-folders", {folderIds: []}, "empty ids");
+caseFor("reorder-session-folders", {folderIds: new Array(1)}, "one hole");
+caseFor("set-project-folders", {folders: []}, "empty folders");
+caseFor("set-project-folders", {folders: new Array(1)}, "one hole");
+caseFor("map-imported-folders", {items: []}, "empty items");
+caseFor("map-imported-folders", {items: new Array(1)}, "one hole");
+for (const trust of flags) {
+  for (const place of [undefined, "new", {path: "/", trust}, {path: "relative", trust}, 1, null]) {
+    caseFor("create-session-folder", {place}, "place x trust");
+    caseFor("set-session-folder-path", {place}, "place x trust");
+  }
+  for (const broad of flags) {
+    caseFor("relocate-project", {trust, broad}, "trust x broad");
+    caseFor("relocate-project", {dryRun: trust, broad}, "dryRun x broad");
+  }
+  for (const projectPath of [undefined, "/p"]) {
+    caseFor("relocate-session", {projectPath, noFolder: trust}, "noFolder x path");
+  }
+}
+const fixed = wire.length - before;
+
 let state = BigInt.asUintN(64, BigInt(seed));
 function pick(xs) {
   state = BigInt.asUintN(64, state * 6364136223846793005n + 1442695040888963407n);
@@ -276,4 +265,4 @@ const replies = actual.stdout.trimEnd().split("\n");
 assert.equal(replies.length, expected.length);
 const differences = replies.flatMap((got, i) => got === expected[i] ? [] :
   [{case: labels[i], expected: expected[i], got}]);
-console.log(JSON.stringify({cases: replies.length, differences: differences.length, known: 0, first: differences[0] ?? null}));
+console.log(JSON.stringify({cases: replies.length, fixed, differences: differences.length, known: 0, first: differences[0] ?? null}));
