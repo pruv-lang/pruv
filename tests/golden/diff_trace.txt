@@ -1856,6 +1856,8 @@ must_reject|tests/must_reject/p9b_call_requires.pruv	1 case: obl=2 1	default=a4c
 must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	default=8af922cdd0e9
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	default=27172f1f4ca2
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	default=0b5bc8a87de4
+must_reject|tests/must_reject/r6a_builtin_variant_unknown.pruv	1 case: obl=0 1	default=0d8387b7497f
+must_reject|tests/must_reject/r6a_builtin_variant_unqualified.pruv	1 case: obl=0 1	default=5d088249ca13
 must_reject|tests/must_reject/r6e_25_deque_empty_some.pruv	1 case: obl=2 1	default=9dfd060c513c
 must_reject|tests/must_reject/r6e_25_deque_ensures.pruv	1 case: obl=2 1	default=99ada006ff80
 must_reject|tests/must_reject/r6e_25_deque_guard.pruv	1 case: obl=0 1	default=44e73e6fd4b6
@@ -3141,6 +3143,7 @@ runtime|tests/runtime/r34_eval_order.pruv	1 case: obl=19 1	default=740fee41ac07
 runtime|tests/runtime/r6_5_ghost.pruv	1 case: obl=6 1	default=6b839ec9a046
 runtime|tests/runtime/r6_5_ghost_closure.pruv	1 case: obl=3 1	default=87d4376a3b49
 runtime|tests/runtime/r6_5_ghost_scopes.pruv	1 case: obl=19 1	default=9cc998073b00
+runtime|tests/runtime/r6a_builtin_variant_names.pruv	1 case: obl=1 1	default=1f4aab136502
 runtime|tests/runtime/r6b_4_rt_eq_range_str.pruv	1 case: obl=29 1	default=456dd06d420b
 runtime|tests/runtime/r6e_25_deque_nested.pruv	1 case: obl=34 1	default=75fa2cfdf548
 runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	default=a11399d97125

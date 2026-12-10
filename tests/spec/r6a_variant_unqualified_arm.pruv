@@ -1,0 +1,9 @@
+// spec: R-6a-1 reject
+// an unqualified `Ok` arm keeps its Result meaning; against a user enum that declares `Ok` it is not E::Ok
+enum E { Ok, Other }
+fn f(e: E) -> i64 {
+  match e {
+    Ok(x) => { return x; }
+    E::Other => { return 0; }
+  }
+}

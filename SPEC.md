@@ -18,7 +18,7 @@ signature; no null, no exceptions, no implicit conversions, no globals, no overl
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`.
 - R-1-2 Integer literals: a decimal digit followed by digits and `_` separators (`1_000_000`; repeated separators such as `1__0` are accepted and mean `10`). A literal ending in `_` is rejected (`parse/bad_int`). Tests: [accept](tests/spec/r1_2_underscore.pruv), [reject](tests/spec/r1_2_trailing_underscore.pruv).
 - Keywords: `fn let mut if else while return match true false cost spent invariant decreases requires ensures assert forall exists in Some None Ok Err struct enum is_variant variant_field async`, and `const` at the start of a
-  top-level item (section 6t).
+  top-level item (section 6t); `Ok`, `Err`, `Some` and `None` may also name a user enum variant (R-6a-1).
 - Character and byte literals: `'a'`, `'\n'`, `'\u{1F600}'` and `b'a'` (section 6t).
 - R-1-1 `result` is not a keyword: it is an ordinary name (a local may be called `result`), and inside `ensures` it names the return value. Used as the return value where there is none yet (for example in `requires`), it is rejected (`type/result_scope`). Tests: [accept](tests/spec/r1_1_result_name.pruv), [reject](tests/spec/r1_1_result_scope.pruv).
 - Names starting with `pruv_` or containing `__`, the name `_`, and Rust keywords (`type`, `loop`, `self`, `for`, ...) are reserved; the parser rejects them (`reserved_name`).
@@ -513,6 +513,17 @@ match e {                                  // statement; every variant exactly o
   `variant_field` is defined only when `e` is that variant; the verifier proves this wherever the contract is
   evaluated, following short-circuit order (`verify` error `variant_domain`; other partial operations give `contract_domain`, section 6). Guard it:
   `requires !is_variant(e, Event::Hit) || variant_field(e, Event::Hit, point).x > 0`.
+- R-6a-1 A user enum may declare the built-in constructor names `Ok`, `Err`, `Some` and `None` as unit or payload
+  variants (`enum RunResult { Ok, Err(code: i64) }`), as Rust allows. Constructors, statement and value patterns, nested
+  patterns (`Some(E::Ok(x))`) and contract variant references (`is_variant`, `variant_field`) name the owner: `E::Ok`,
+  `E::Ok(x)`, `Self::Ok`, `E::<T>::Some(x)`, `crate::m::E::Ok(x)`, `crate::m::E::<T>::None`. Unqualified `Ok(x)`, `Err(x)`,
+  `Some(x)` and `None` keep their `Result`/`Option` meaning, so such an arm against a user enum stays `type/match_arms`, and
+  `E::Err` where E declares no `Err` is `type/unknown_variant`. The four names are accepted only as a variant name: not as
+  a type, function, binding or module name, and in a `crate::` path only as the last segment after a module and an enum
+  (`parse/path_syntax` otherwise). Tags (declaration order), the Rust output (`E::Ok`), the llvm layout and the host
+  bindings are those of any other variant name. Tests: [runtime](tests/runtime/r6a_builtin_variant_names.pruv),
+  [accept](tests/spec/r6a_qualified_variant_path/root.pruv), [reject](tests/spec/r6a_variant_unqualified_arm.pruv), [reject](tests/must_reject/r6a_builtin_variant_unqualified.pruv),
+  [reject](tests/must_reject/r6a_builtin_variant_unknown.pruv).
 - A loop that assigns any field of `p` forgets all of `p`; keep the other fields with invariants (`invariant p.y == 7`).
 - Contract arithmetic inside struct literals is mathematical, like all contract arithmetic.
 - Struct invariants (LG16): `struct S { a: i64, b: i64, invariant <bool expr>, invariant <bool expr> }`. The clauses come after the
