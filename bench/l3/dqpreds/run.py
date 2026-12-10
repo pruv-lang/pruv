@@ -1,14 +1,14 @@
-"""LMAP-CY runner: generated cases (boundaries + random) judged by Node on the Lair source at a5814a70, hand Rust and
+"""LMAP-YX runner: generated cases (boundaries + fixed + random) judged by Node on the Lair source at dc75b4738, hand Rust and
 Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf smoke cells (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells ..] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'a5814a70'
+LAIR_COMMIT = 'dc75b4738'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -18,36 +18,39 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=7)
 ap.add_argument('--cells', default='50:20:10000,2000:500:100000', help='perf cells <turns>:<delegations>:<calls> (M, L)')
-ap.add_argument('--lair-copy', help='a folder holding the four src/ files at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help='a folder holding the five src/ files at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/dqpreds.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# contracts.ts 472-473 (ENGINE_IDS, ACP_ENGINE_IDS), engines.ts 7-9 (isAcpEngine), run-record.ts 37-42 (deliveryPending),
-# delivery-queue.ts appActionToolsOn + canReadMoreOn, quietStart + fromParent + childQuiet + clearsOnSteer, childResultOf,
-# undelivered .. inFlightDelivery. The types they name sit in type positions only and are stripped.
+# The judged line ranges, in the order they go into lair.ts: (path, first, last, sha256 of the lines joined with '\n').
+# contracts.ts ENGINE_IDS / ACP_ENGINE_IDS, engines.ts isAcpEngine, run-record.ts deliveryPending, codex-app-server.ts
+# codexReadOnly, delivery-queue.ts appActionToolsOn + canReadMoreOn, quietStart, fromParent, childQuiet + clearsOnSteer,
+# childResultOf, undelivered .. inFlightDelivery. The types they name sit in type positions only and are stripped.
 CONTRACTS = 'src/shared/contracts.ts'
 ENGINES = 'src/logic/engines.ts'
 RUNREC = 'src/backend/run-record.ts'
+CODEX = 'src/backend/codex-app-server.ts'
 DQ = 'src/backend/delivery-queue.ts'
-PIECES = [
-    (CONTRACTS, "export const ENGINE_IDS: readonly EngineId[] = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];\nexport const ACP_ENGINE_IDS: readonly AcpEngineId[] = ['opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (ENGINES, 'export function isAcpEngine(id: string): id is AcpEngineId {\n  return (ACP_ENGINE_IDS as readonly string[]).includes(id);\n}'),
-    (RUNREC, '/** \uacb0\uacfc\ub97c \uc544\uc9c1 \uc804\ub2ec\ud558\uc9c0 \ubabb\ud588\uac70\ub098, \uacb0\uacfc \ubd88\uba85\uc73c\ub85c \uc54c\ub9b0 \ub4a4 \uc815\uc815 \uacb0\uacfc(correctedAt)\ub97c \uc544\uc9c1 \uc804\ub2ec\ud558\uc9c0 \ubabb\ud588\ub2e4. */\nexport function deliveryPending(item: Delegation): boolean {\n  // \ubcf4\ub0b8 \uae00 \ucde8\uc18c\uac00 \uc5c6\uc564 \uc694\uccad\uc774 \uc2dc\uc791\ud55c \uc704\uc784\uc740 \uacb0\uacfc\ub97c \ubaa8\ub378\uc5d0 \ubcf4\ub0b4\uc9c0 \uc54a\ub294\ub2e4(docs/notes/settings-topics-send-cancel-2026-11-02.md N2).\n  if (item.deliveryCanceled) return false;\n  return !item.deliveredTurnId || (item.correctedAt !== undefined && item.correctionDeliveredTurnId === undefined);\n}'),
-    (DQ, "/**\n * \uc774 \uc694\uccad\uc774 \uc571 \ub3d9\uc791 \ub3c4\uad6c(\uc774\uc5b4 \uc77d\uae30 \ub3c4\uad6c read-delegation \ud3ec\ud568)\ub97c \ubc1b\ub294\uac00. \uc11c\ube44\uc2a4\uc758 appToolsFor \uac00 \ub3c4\uad6c \ubaa9\ub85d\uc744 \ub9cc\ub4e4 \ub54c\uc640 \uacb0\uacfc \uae00\uc744 \uc790\ub97c\uc9c0 \uc815\ud560 \ub54c\uac00 \uac19\uc740 \ud310\uc815\uc744 \uc4f4\ub2e4.\n * \uc124\uc815\uc774 \ucf1c\uc838 \uc788\uace0, \uc784\uc2dc \ub300\ud654\xb7\uc124\uc815 \ub3c4\uc6b0\ubbf8\xb7\ucc38\uc5ec\uc790 \uc2e4\ud589\uc774 \uc544\ub2c8\uace0, \uc571 \ub3c4\uad6c\ub97c \ubc1b\ub294 \uc5d4\uc9c4\uc77c \ub54c\ub9cc \ucc38\uc774\ub2e4.\n */\nexport function appActionToolsOn(appActionsOn: boolean, session: Pick<Session, 'temporary' | 'settingsAssistant' | 'runAs'>, engine: string | undefined): boolean {\n  if (!appActionsOn || session.temporary || session.settingsAssistant || session.runAs) return false;\n  return engine === 'claude' || engine === 'codex' || engine === 'grok' || (engine !== undefined && isAcpEngine(engine));\n}\n\n/**\n * \uc774 \uc694\uccad\uc758 \uc5d4\uc9c4\uc774 \uc774\uc5b4 \uc77d\uae30 \ub3c4\uad6c\uc5d0 \uc2e4\uc81c\ub85c \ub2ff\ub294\uac00(\uacb0\uacfc \uae00\uc744 \uc790\ub97c\uc9c0\uc758 \ud310\uc815). appActionToolsOn \uc5d0 \ub354\ud574 Codex \ub294 \uc694\uccad \ubaa8\ub4dc\uc640 \uc774\uc5b4 \uac00\ub294 \ub300\ud654\uc778\uc9c0(threadId)\ub85c \uc571 \ub3c4\uad6c\ub97c \ub0b4\uc8fc\ub294 \uae38\uc774 \uc788\ub294\uc9c0\ub3c4 \ubcf8\ub2e4(codexAppToolsReach, \uc5f0\uacb0\ubd80\uc640 \uac19\uc740 \uc870\uac74).\n * Claude\xb7Grok\xb7ACP \uc5f0\uacb0\ubd80\ub294 \ubaa8\ub4dc\xb7\uc7ac\uac1c\uc640 \uc0c1\uad00\uc5c6\uc774 \uc571 \ub3c4\uad6c\ub97c \uadf8\ub300\ub85c \ub0b4\uc900\ub2e4(claude-cli.ts tools, grok-acp.ts appTools).\n */\nexport function canReadMoreOn(appActionsOn: boolean, session: Pick<Session, 'temporary' | 'settingsAssistant' | 'runAs'>, engine: string | undefined,\n  run: { mode: string | undefined; threadId: string | undefined; appTools?: readonly { name: string }[] }): boolean {\n  if (!appActionToolsOn(appActionsOn, session, engine)) return false;\n  return engine !== 'codex' || codexAppToolsReach({ readOnly: codexReadOnly(run.mode), resumed: Boolean(run.threadId), appTools: run.appTools });\n}"),
-    (DQ, "/**\n * \uc774 \ud134 \uc2dc\uc791\uc774 '\ubd80\ubaa8 \uc804\ub2ec \uc548 \ud568'\uc778\uac00. \uc608\uc57d\uc774 \uc9c1\uc811 \uc900 \ud45c\uc2dd(spec.noParentReport)\uc774\uac70\ub098, \ub300\uae30 \ud56d\ubaa9\uc774 \ubaa8\ub450 \uc870\uc6a9\ud55c \ud56d\ubaa9\uc77c \ub54c\ub9cc \ucc38\uc774\ub2e4.\n * \uc704\uc784 \uacb0\uacfc \ud56d\ubaa9\uc740 \uc5b4\ub290 \uacbd\ub85c(\ub098\ub214\xb7\ucd94\uac00 \uc9c0\uc2dc \uac70\uc808 \ubcf5\uc6d0\xb7\ubbf8\uc804\uc1a1 \ubcf5\uc6d0)\ub85c \ub2e4\uc2dc \ub9cc\ub4e4\uc5b4\uc838\ub3c4 \ub9e1\uae34 \ud134\uc73c\ub85c \ud310\uc815\ud55c\ub2e4(docs/notes/schedule-child-chat-2026-10-25.md M1).\n * \uc870\uc6a9\ud55c \ud56d\ubaa9\uc740 \ud56d\ubaa9 \ud45c\uc2dd\uc774 \uc788\uac70\ub098, \ubaa8\ub4e0 \ubc88\ud638\uac00 \uc704\uc784\uc774\uace0 \uadf8 \uc704\uc784\uc744 \ub9e1\uae34 \ud134\uc774 noParentReport \uc778 \ud56d\ubaa9\uc774\ub2e4(\ud558\uc704 \uacb0\uacfc \ubc88\ud638\uac00 \uc11e\uc774\uba74 \uc870\uc6a9\ud558\uc9c0 \uc54a\ub2e4).\n */\nexport function quietStart(session: Pick<Session, 'turns' | 'delegations'>, spec: { noParentReport?: true; fromQueue?: QueuedRequest[] }): boolean {\n  if (!spec.fromQueue?.length) return spec.noParentReport === true;\n  return spec.fromQueue.every(item => item.noParentReport === true || (Boolean(item.delivery?.length) && item.delivery!.every(id => {\n    const delegation = session.delegations?.find(entry => entry.id === id);\n    return Boolean(delegation && session.turns.some(turn => turn.id === delegation.turnId && turn.noParentReport));\n  })));\n}\n\n/**\n * \ud558\uc704 \ub300\ud654(parent \uc788\uc74c)\uc5d0\uc11c \uc774 \ubcf4\ub0b8 \uacf3\uc774 \ubd80\ubaa8\uac00 \ubcf4\ub0b8 \uc694\uccad\uc778\uac00(B-843). \ubd80\ubaa8 AI \uac00 \uc9c1\uc811 \ubcf4\ub0c8\uac70\ub098(\ubd80\ubaa8 \ub300\ud654 \ucd9c\ucc98),\n * \uc774 \ud558\uc704\uc5d0 \ubd80\ubaa8\uac00 \ubcf4\ub0b8 \uac19\uc740 \uc0ac\uc2ac(chainId)\uc758 \uc694\uccad\uc774 \uc774\ubbf8 \uc788\uc5b4 \ubd80\ubaa8\uac00 \ub9e1\uae34 \uc77c\uc5d0\uc11c \ub3cc\uc544\uc628 \uacb0\uacfc(\uc190\uc790 \uacb0\uacfc)\uc778 \uacbd\uc6b0\ub2e4.\n */\nexport function fromParent(session: Pick<Session, 'parent' | 'turns'>, from: SentFrom | undefined): boolean {\n  const parent = session.parent;\n  if (!parent || from?.via !== 'ai') return false;\n  return from.sessionId === parent.sessionId\n    || session.turns.some(turn => turn.sentFrom?.via === 'ai' && turn.sentFrom.sessionId === parent.sessionId && turn.sentFrom.chainId === from.chainId);\n}\n\n/**\n * \ud558\uc704 \ub300\ud654\uc758 \uc2dc\uc791\uc774 \ubd80\ubaa8\uc5d0 \uacb0\uacfc\ub97c \ubcf4\ub0b4\uc9c0 \uc54a\ub294 \uc694\uccad\uc778\uac00. \ud558\uc704 \ub300\ud654\uc774\uace0 \ubd80\ubaa8\uac00 \ubcf4\ub0b8 \uc694\uccad\uc774 \uc544\ub2d0 \ub54c\ub9cc \ucc38\uc774\ub2e4(\ubd80\ubaa8 \uc5c6\ub294 \ub300\ud654\ub294 \ub298 \uac70\uc9d3).\n * \ubd80\ubaa8\uac00 \ubcf4\ub0b8 \uc694\uccad: \ubcf4\ub0b8 \uacf3\uc774 \ubd80\ubaa8 \ucd9c\ucc98(fromParent), \ubd80\ubaa8 \uc804\ub2ec\uc744 \ucf20 \uc608\uc57d \ud68c\ucc28(parentReport), \uc704\uc784 \uacb0\uacfc\ub9cc \ubc1b\ub294 \uc2dc\uc791\uc774\uace0\n * \uadf8 \uc704\uc784\uc744 \ub9e1\uae34 \ud134\uc774 \ubaa8\ub450 \uc804\ub2ec \ub300\uc0c1\uc778 \uacbd\uc6b0(\ud558\uc704 \uacb0\uacfc \ubc88\ud638\uac00 \uc11e\uc774\uba74 \uc544\ub2c8\ub2e4).\n * \uc774\uc5b4 \uc2e4\ud589\xb7\ubcf5\uad6c\xb7\uc0c8\ub85c \uc2dc\uc791\uc740 \uc55e \uc694\uccad\uc758 \ud45c\uc2dd\uc744 \uc62e\uae30\uae30\ub9cc \ud558\ubbc0\ub85c \uc5ec\uae30\uc11c \uc0c8\ub85c \ub2ec\uc9c0 \uc54a\ub294\ub2e4.\n */\nexport function childQuiet(session: Pick<Session, 'parent' | 'turns' | 'delegations'>,\n  spec: { parentReport?: true; recovery?: unknown; autoContinue?: unknown; fromQueue?: QueuedRequest[] }, origin: SentFrom | undefined): boolean {\n  if (!session.parent || spec.parentReport || spec.recovery || spec.autoContinue || spec.fromQueue?.some(item => item.continuation)) return false;\n  if (fromParent(session, origin)) return false;\n  const queued = spec.fromQueue ?? [];\n  return !(queued.length > 0 && queued.every(item => Boolean(item.delivery?.length) && item.delivery!.every(id => {\n    const delegation = session.delegations?.find(entry => entry.id === id);\n    return Boolean(delegation && session.turns.some(turn => turn.id === delegation.turnId && !turn.noParentReport));\n  })));\n}\n\n/** \ub07c\uc6cc \ub123\uc740 \uc0ac\ub78c \uae00\uc774 \ubd80\ubaa8 \uc804\ub2ec \uc548 \ud568 \ud45c\uc2dd\uc744 \uc9c0\uc6cc\ub3c4 \ub418\ub294\uac00. \ubd80\ubaa8 \uc5c6\ub294 \ub300\ud654\ub294 \ub298 \ucc38\uc774\uace0, \ud558\uc704 \ub300\ud654\ub294 \uae00\uc758 \ucd9c\ucc98\uac00 \ubd80\ubaa8 \ucd9c\ucc98\uc77c \ub54c\ub9cc \ucc38\uc774\ub2e4. */\nexport function clearsOnSteer(session: Pick<Session, 'parent' | 'turns'>, from: SentFrom | undefined): boolean {\n  return !session.parent || fromParent(session, from);\n}\n"),
-    (DQ, 'export function childResultOf(session: Session, id: string): ChildResult | undefined {\n  return session.childResults?.find(entry => entry.id === id);\n}\n'),
-    (DQ, "export function undelivered(session: Session, id: string): boolean {\n  const child = childResultOf(session, id);\n  if (child) return !child.deliveredTurnId && !child.droppedAt && !inFlightDelivery(session, id);\n  const item = session.delegations?.find(entry => entry.id === id);\n  // \uc804\uc1a1 \uc911 \ud655\uc778(\uc694\uccad \ud6d1\uae30)\uc740 \uc55e \uc870\uac74\uc774 \ucc38\uc77c \ub54c\ub9cc \ud55c\ub2e4.\n  return Boolean(item && delegationUndelivered(item, false) && !inFlightDelivery(session, id));\n}\n\n/** \uc704\uc784 \uacb0\uacfc\uac00 \uc544\uc9c1 \uc804\ub2ec \ub300\uc0c1\uc778\uac00. \uc804\uc1a1 \uc911(inFlight)\uc778\uc9c0\ub294 \ubd80\ub978 \ucabd\uc774 \uc900\ub2e4(\uc0c8\ub85c \uc2dc\uc791 \ud310\uc815\uc740 \ubbf8\ub9ac \ubaa8\uc740 \uc9d1\ud569\uc73c\ub85c \uc900\ub2e4, B-241). \uc571 \uc885\ub8cc\ub85c \uc911\ub2e8\ub41c \uc704\uc784\uc740 \ub2e4\uc2dc \ucf20 \ub4a4 \ud55c \ubc88 \uc54c\ub9ac\ub824\uace0 \ud45c\uc9c0(restartNotice)\ub97c \ubd99\uc778 \uac83\ub9cc \uc804\ub2ec\ud55c\ub2e4(F9 f-2). */\nexport function delegationUndelivered(item: Delegation, inFlight: boolean): boolean {\n  return item.status !== 'running' && (item.status !== 'interrupted' || item.restartNotice === true) && deliveryPending(item) && !inFlight;\n}\n\n/** \ud655\uc778 \uc804 \ucd94\uac00 \uc9c0\uc2dc\ub97c \ub4e4\uace0 \uc788\uc744 \uc218 \uc788\ub294 \ub3c4\ub294 \uc694\uccad\uc778\uac00(\uc2e4\ud589 \uc911\xb7\uc2b9\uc778 \ub300\uae30\xb7\uba48\ucd94\ub294 \uc911). */\nexport function steerLive(turn: Turn): boolean {\n  return turn.status === 'running' || turn.status === 'waiting-approval' || turn.status === 'stopping';\n}\n\n/** \uc544\uc9c1 \ub3c4\ub294 \uc694\uccad\uc758 \ucd94\uac00 \uc9c0\uc2dc\uac00 \ud655\uc778 \uc804(\ubcf4\ub0b4\ub294 \uc911\xb7\uc5d4\uc9c4\uc774 \ubc1b\uc74c\xb7\ubd88\uba85)\uc73c\ub85c \ub4e4\uace0 \uc788\ub294 \uc704\uc784\uc778\uc9c0. \ubbf8\uc804\ub2ec\ub85c \ubcf4\uc9c0 \uc54a\ub294\ub2e4(docs/notes/delegation-steer-2026-10-02.md 3\ubc88). */\nexport function inFlightDelivery(session: Session, id: string): boolean {\n  return session.turns.some(turn => steerLive(turn) && turn.steers?.some(steer => steer.delivery?.includes(id) && steer.status !== 'delivered'));\n}"),
+RANGES = [
+    (CONTRACTS, 466, 467, 'f40720c4ee8a5e46db4c8d3f73ae9085abf37f4514596186250c76ae899df3de'),
+    (ENGINES, 7, 9, '1f75403b21029f319f0901980e76f1fec9efdb606f0a2373c065978a6193494f'),
+    (RUNREC, 45, 51, 'c5872020bbca5a23578f906a66ae51a08e525b05638ae81c663bf1784d437666'),
+    (CODEX, 66, 66, 'f0b28eb960a80349484f781442bc8ce51344049bc403e6c676e40931c2b69d99'),
+    (DQ, 60, 79, '9f8576f3cd29ada46bf1d9d697232eeda8250ccf5e33dd36be42eeec2b1cf29c'),
+    (DQ, 96, 107, 'bd7a4ebfb67e50d7f6de20139edddbebb6686e16b0960b5038c49ebb32f75f37'),
+    (DQ, 109, 118, '79bcc5e40e3cd9bcfa7ada1e7e22846c23f6a898acc13d881fd2e568d02ad1e4'),
+    (DQ, 120, 140, 'dcb5d4af32ac280f7950b0c072361d547ae1101ae8b2d658cb5a16aa4e15dd8e'),
+    (DQ, 142, 145, '427f2216ed4e158226ae9430acd8172793d226f649fcdd23aa13b9b608d4b017'),
+    (DQ, 168, 189, '37966432119e2a59d7a6b55d37e11d8bed1da24a085cd7fb67e6dffbdb3fe8ed'),
 ]
 
-# Not Lair lines: the not-ported host callees of canReadMoreOn. The port takes their answer as `codex_reach`; the judge
-# sets it per case (setReach) and these return it.
+# Not Lair lines: the not-ported host callee of canReadMoreOn. The port takes its answer as `codex_reach`; the judge
+# sets it per case (setReach) and it returns it.
 STUBS = '''let reach = false;
 export function setReach(v) { reach = v; }
-function codexReadOnly(mode) { return mode === 'plan'; }
 function codexAppToolsReach(input) { return reach; }'''
 
 
@@ -59,21 +62,21 @@ def source_text(path):
 
 
 def lair_copy():
-    """lair.ts: the STUBS head and the judged lines as of LAIR_COMMIT (no spec.ts: the port has no known difference)"""
+    """lair.ts: the STUBS head and the judged ranges cut from the files at LAIR_COMMIT, each checked by sha256"""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
+    texts, cuts = {}, []
+    for path, first, last, want in RANGES:
         if path not in texts:
             texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    (dst / 'lair.ts').write_text(STUBS + '\n\n' + '\n\n'.join(w for _, w in PIECES) + '\n')
+        piece = '\n'.join(texts[path][first - 1:last])
+        got = hashlib.sha256(piece.encode('utf-8')).hexdigest()
+        assert got == want, (path, first, last, got)
+        cuts.append(piece)
+    print(f'source: {len(RANGES)} line ranges match their sha256 at {LAIR_COMMIT}')
+    (dst / 'lair.ts').write_text(STUBS + '\n\n' + '\n\n'.join(cuts) + '\n')
     return dst
 
 
@@ -125,33 +128,44 @@ ENGINE_VALUES = [S(e) for e in ENGINE_IDS] + [U, S(''), S('Claude'), S('codex ')
 
 def engine_code(x):
     if x['k'] != 's':
-        return -1
+        return '~'
     t = bytes.fromhex(x['v']).decode() if x['v'] != '-' else ''
-    return ENGINE_IDS.index(t) if t in ENGINE_IDS else -1
+    return str(ENGINE_IDS.index(t)) if t in ENGINE_IDS else '~'
 
 
-def a_case(on, tmp, sa, ra, engine, reach):
-    return {'p': 'A', 'on': on, 'temporary': tmp, 'settingsAssistant': sa, 'runAs': ra, 'engine': engine, 'reach': reach}
+def a_case(on, tmp, sa, ra, engine, mode, reach):
+    return {'p': 'A', 'on': on, 'temporary': tmp, 'settingsAssistant': sa, 'runAs': ra, 'engine': engine, 'mode': mode,
+            'reach': reach}
+
+
+MODE_VALUES = [U, S('research'), S('plan'), S('write'), S(''), S('Plan')]
 
 
 def a_pins():
     out = []
+    # on x owner flags x (ten engines, absent, one non-id) x mode x reach
+    for on in (False, True):
+        for bits in range(8):
+            owner = [J(True) if bits >> k & 1 else U for k in range(3)]
+            for e in [S(x) for x in ENGINE_IDS] + [U, S('acp')]:
+                for mode in MODE_VALUES:
+                    for reach in (False, True):
+                        out.append(a_case(on, *owner, e, mode, reach))
     for e in ENGINE_VALUES:
-        for on in (False, True):
-            for reach in (False, True):
-                out.append(a_case(on, U, U, U, e, reach))
+        for mode in (U, S('plan')):
+            out.append(a_case(True, U, U, U, e, mode, True))
     for k in range(3):
         for v in FLAG_VALUES:
             for e in (S('claude'), S('codex'), S('cursor'), U):
                 f = [U, U, U]
                 f[k] = v
-                out.append(a_case(True, *f, e, True))
+                out.append(a_case(True, *f, e, U, True))
     return out
 
 
 def r_a(r):
     return a_case(r.random() < 0.8, *[r.choice([U, U, U] + FLAG_VALUES) for _ in range(3)], r.choice(ENGINE_VALUES),
-                  r.random() < 0.5)
+                  r.choice(MODE_VALUES), r.random() < 0.5)
 
 
 STAMP = [U, S(''), S('turn-1')]
@@ -220,6 +234,7 @@ def r_world(r):
         for _ in range(r.randrange(4))]
     queue = None if r.random() < 0.3 else [
         {'noParent': r.random() < 0.25, 'continuation': r.choice([U, U, U, S(''), S('go')]),
+         'parentReport': r.choice([U] * 8 + [J(True), J(False)]),
          'delivery': None if r.random() < 0.15 else [hd(r.choice(DIDS + CIDS + ['zz'])) for _ in range(r.randrange(4))]}
         for _ in range(r.randrange(4))]
     spec = {'noParent': r.random() < 0.3, 'parentReport': r.random() < 0.12,
@@ -243,7 +258,8 @@ def w_pins():
     def ai(s, ch):
         return {'via': 'ai', 'session': hd(s), 'chain': hd(ch)}
     spec0 = {'noParent': False, 'parentReport': False, 'recovery': U, 'autoContinue': U}
-    q = lambda ids, np=False, cont=U: {'noParent': np, 'continuation': cont, 'delivery': None if ids is None else [hd(i) for i in ids]}
+    q = lambda ids, np=False, cont=U, pr=U: {'noParent': np, 'continuation': cont, 'parentReport': pr,
+                                             'delivery': None if ids is None else [hd(i) for i in ids]}
     out = []
     turns = [turn('t1', np=True), turn('t2'), turn('t3', 'running', frm=ai('p', 'k1'),
                                                     steers=[{'status': 'sending', 'delivery': [hd('d3')]},
@@ -254,7 +270,8 @@ def w_pins():
     for parent in (None, '', 'p', 'q'):
         for frm in (None, {'via': 'local'}, {'via': 'remote'}, ai('p', 'k1'), ai('q', 'k1'), ai('q', 'k2'), ai('', '')):
             for queue in (None, [], [q(['d1'])], [q(['d2'])], [q(['d1', 'd2'])], [q([])], [q(None)], [q(['d1'], np=True)],
-                          [q(['d2'], np=True), q(['d1'])], [q(['zz'])], [q(['d1'], cont=S(''))], [q(['d1'], cont=S('go'))]):
+                          [q(['d2'], np=True), q(['d1'])], [q(['zz'])], [q(['d1'], cont=S(''))], [q(['d1'], cont=S('go'))], [q(['d1'], pr=J(True))],
+                          [q(['d1'], pr=J(False))], [q(['d1']), q(['d1'], np=True, pr=J(True))], [q(['d1'], pr=S('x'))]):
                 for spec in (spec0, {**spec0, 'noParent': True}, {**spec0, 'parentReport': True},
                              {**spec0, 'recovery': J(0)}, {**spec0, 'autoContinue': S('x')}):
                     out.append({'p': 'W', 'turns': turns, 'parent': None if parent is None else hd(parent), 'dels': dels,
@@ -268,59 +285,126 @@ def w_pins():
     return out
 
 
+SPECIALS = [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff', '']
+
+
+def fixed_cases():
+    """LMAPWXWY-T1: control characters and the like in every text input, empty lists, flag-only records"""
+    out = []
+
+    def world(parent, turns, dels, children, queue, frm, ids, flag=False):
+        return {'p': 'W', 'turns': turns, 'parent': parent, 'dels': dels, 'children': children,
+                'spec': {'noParent': flag, 'parentReport': flag, 'recovery': J(flag), 'autoContinue': J(flag)},
+                'queue': queue, 'from': frm, 'ids': ids}
+
+    for x in SPECIALS:
+        t, d, ch, p, k = 't' + x, 'd' + x, 'c' + x, 'p' + x, 'k' + x
+        # exact matches, then the same world asked with the character dropped
+        for t2, d2, ch2, p2, k2 in ((t, d, ch, p, k), ('t', 'd', 'c', 'p', 'k')):
+            turns = [{'id': hd(t), 'status': 'running', 'noParent': False,
+                      'from': {'via': 'ai', 'session': hd(p), 'chain': hd(k)},
+                      'steers': [{'status': 'sending', 'delivery': [hd(ch)]}]}]
+            dels = [{'id': hd(d), 'turn': hd(t2), 'status': 'completed', 'delivered': U, 'corrected': U,
+                     'correctionDelivered': U, 'restartNotice': False, 'canceled': False}]
+            queue = [{'noParent': False, 'continuation': U, 'parentReport': U, 'delivery': [hd(d2)]}]
+            for sess in (p2, 'other'):
+                out.append(world(hd(p), turns, dels, [{'id': hd(ch), 'delivered': U, 'dropped': U}], queue,
+                                 {'via': 'ai', 'session': hd(sess), 'chain': hd(k2)}, [hd(d2), hd(ch2), hd(d), hd(ch)]))
+        for mode in (x, 'research' + x, x + 'plan'):
+            for e in ('opencode', 'qwen', 'codex'):
+                out.append(a_case(True, U, U, U, S(e), S(mode), True))
+        for e in ENGINE_IDS:
+            if x:
+                for name in (e + x, x + e):
+                    out.append(a_case(True, U, U, U, S(name), U, True))
+    # empty lists, absent lists
+    for lists in (([], [], [], []), ([], None, None, None)):
+        for parent in (None, hd(''), hd('p')):
+            for frm in (None, {'via': 'local'}, {'via': 'ai', 'session': hd('p'), 'chain': hd('k')}):
+                out.append(world(parent, *lists, frm, []))
+                out.append(world(parent, *lists, frm, [hd(''), hd('d1')]))
+    # an `ai` origin without a chain id / session id (JS: undefined === undefined)
+    for a in ((None, None), (hd('q'), None), (None, hd('k'))):
+        for b_ in ((hd('p'), None), (hd('p'), hd('k')), (None, None)):
+            turns = [{'id': hd('t1'), 'status': 'completed', 'noParent': False,
+                      'from': {'via': 'ai', 'session': b_[0], 'chain': b_[1]}, 'steers': []}]
+            out.append(world(hd('p'), turns, [], [], [], {'via': 'ai', 'session': a[0], 'chain': a[1]}, []))
+    # flag-only records: every bool true, every bool false; empty delivery and steer lists
+    for v in (False, True):
+        st = J(True) if v else U
+        turns = [{'id': '-', 'status': 'running', 'noParent': v, 'from': None, 'steers': [{'status': 'sending', 'delivery': []}]},
+                 {'id': '-', 'status': 'stopping', 'noParent': v, 'from': None, 'steers': []}]
+        dels = [{'id': '-', 'turn': '-', 'status': 'interrupted', 'delivered': st, 'corrected': st, 'correctionDelivered': st,
+                 'restartNotice': v, 'canceled': v}]
+        children = [{'id': '-', 'delivered': st, 'dropped': st}]
+        queue = [{'noParent': v, 'continuation': st, 'parentReport': st, 'delivery': []},
+                 {'noParent': v, 'continuation': st, 'parentReport': st, 'delivery': None}]
+        for parent in (None, '-'):
+            out.append(world(parent, turns, dels, children, queue, None, ['-'], v))
+            out.append(world(parent, turns, dels, [], queue, None, ['-'], v))
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    cases = [{'p': 'C'}] + a_pins() + p_pins() + w_pins()
+    fixed = fixed_cases()
+    pins = [{'p': 'C'}] + a_pins() + p_pins() + w_pins()
+    print(f'cases: {len(pins)} boundary, {len(fixed)} fixed, {args.random} random (seed {args.seed})')
+    cases = pins + fixed
     for _ in range(args.random):
         k = r.random()
         cases.append(r_a(r) if k < 0.15 else r_p(r) if k < 0.3 else r_world(r))
     return cases
 
 
-def lst(xs):
-    return ','.join(str(x) for x in xs) if xs else '~'
-
-
 def opt(x):
     return '~' if x is None else x
 
 
+def lst(xs):
+    return ','.join(xs) if xs else '~'
+
+
+TURN_CODE = {'running': 0, 'waiting-approval': 1, 'stopping': 2}
+DEL_CODE = {'running': 0, 'interrupted': 1}
+
+
+def from_tokens(f):
+    if f is None:
+        return ['~']
+    if f['via'] != 'ai':
+        return ['1', '~', '~']
+    return ['0', opt(f['session']), opt(f['chain'])]
+
+
+def b(x):
+    return str(int(x))
+
+
 def world_line(w):
-    turns = w['turns']
-    via = [-1 if t['from'] is None else VIA.index(t['from']['via']) for t in turns]
-    t_sess = [t['from']['session'] if t['from'] is not None and t['from']['via'] == 'ai' else '-' for t in turns]
-    t_chain = [t['from']['chain'] if t['from'] is not None and t['from']['via'] == 'ai' else '-' for t in turns]
-    s_turn, s_status, s_off, s_ids = [], [], [0], []
-    for i, t in enumerate(turns):
-        for st in t['steers'] or []:
-            s_turn.append(i)
-            s_status.append(STEER.index(st['status']))
-            s_ids += st['delivery'] or []
-            s_off.append(len(s_ids))
+    out = ['W', str(len(w['turns']))]
+    for t in w['turns']:
+        steers = t['steers'] or []
+        out += [t['id'], str(TURN_CODE.get(t['status'], 3)), b(t['noParent']), *from_tokens(t['from']), str(len(steers))]
+        for st in steers:
+            out += ['0' if st['status'] == 'delivered' else '1', lst(st['delivery'] or [])]
     dels = w['dels'] or []
+    out.append(str(len(dels)))
+    for d in dels:
+        out += [d['id'], d['turn'], str(DEL_CODE.get(d['status'], 2)), b(d['restartNotice']), b(d['canceled']),
+                b(truthy(d['delivered'])), b(defined(d['corrected'])), b(defined(d['correctionDelivered']))]
     ch = w['children'] or []
+    out.append(str(len(ch)))
+    for x in ch:
+        out += [x['id'], b(truthy(x['delivered'])), b(truthy(x['dropped']))]
     queue = w['queue'] or []
-    q_off, q_ids = [0], []
+    out += [opt(w['parent']), str(len(queue))]
     for it in queue:
-        q_ids += it['delivery'] or []
-        q_off.append(len(q_ids))
-    f = w['from']
-    fv = -1 if f is None else VIA.index(f['via'])
+        out += [b(it['noParent']), b(it['parentReport'] == J(True)), b(truthy(it['continuation'])), lst(it['delivery'] or [])]
     sp = w['spec']
-    cols = [
-        lst([t['id'] for t in turns]), lst([TURN.index(t['status']) for t in turns]), lst([int(t['noParent']) for t in turns]),
-        lst(via), lst(t_sess), lst(t_chain), lst(s_turn), lst(s_status), lst(s_off), lst(s_ids),
-        lst([d['id'] for d in dels]), lst([d['turn'] for d in dels]), lst([DEL.index(d['status']) for d in dels]),
-        lst([int(d['restartNotice']) for d in dels]), lst([int(d['canceled']) for d in dels]),
-        lst([int(truthy(d['delivered'])) for d in dels]), lst([int(defined(d['corrected'])) for d in dels]),
-        lst([int(defined(d['correctionDelivered'])) for d in dels]),
-        lst([x['id'] for x in ch]), lst([int(truthy(x['delivered'])) for x in ch]), lst([int(truthy(x['dropped'])) for x in ch]),
-        opt(w['parent']), lst([int(it['noParent']) for it in queue]), lst([int(truthy(it['continuation'])) for it in queue]),
-        lst(q_off), lst(q_ids), str(int(sp['noParent'])), str(int(sp['parentReport'])), str(int(truthy(sp['recovery']))),
-        str(int(truthy(sp['autoContinue']))), str(fv), opt(f['session'] if fv == 2 else None),
-        opt(f['chain'] if fv == 2 else None), lst(w['ids']),
-    ]
-    return 'W ' + ' '.join(cols)
+    out += [b(sp['noParent']), b(sp['parentReport']), b(truthy(sp['recovery'])), b(truthy(sp['autoContinue']))]
+    out += [*from_tokens(w['from']), lst(w['ids'])]
+    return ' '.join(out)
 
 
 def harness_line(cs):
@@ -328,12 +412,13 @@ def harness_line(cs):
     if p == 'C':
         return 'C'
     if p == 'A':
+        mode = '~' if cs['mode']['k'] == 'u' else cs['mode']['v']
         return (f"A {int(cs['on'])} {int(truthy(cs['temporary']))} {int(truthy(cs['settingsAssistant']))} "
-                f"{int(truthy(cs['runAs']))} {engine_code(cs['engine'])} {int(cs['reach'])}")
+                f"{int(truthy(cs['runAs']))} {engine_code(cs['engine'])} {mode} {int(cs['reach'])}")
     if p == 'P':
-        return (f"P {DEL.index(cs['status'])} {int(cs['restartNotice'])} {int(cs['canceled'])} {int(truthy(cs['delivered']))} "
-                f"{int(defined(cs['corrected']))} {int(defined(cs['correctionDelivered']))} {int(cs['inFlight'])} "
-                f"{TURN.index(cs['turnStatus'])}")
+        return (f"P {DEL_CODE.get(cs['status'], 2)} {b(cs['restartNotice'])} {b(cs['canceled'])} {b(truthy(cs['delivered']))} "
+                f"{b(defined(cs['corrected']))} {b(defined(cs['correctionDelivered']))} {b(cs['inFlight'])} "
+                f"{TURN_CODE.get(cs['turnStatus'], 3)}")
     if p == 'W':
         return world_line(cs)
     raise ValueError(p)
@@ -427,26 +512,31 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('acp_table', 'let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];\n  let mut k', 'let codes: [i64; 6] = [3, 5, 6, 7, 8, 9];\n  let mut k'),
-    ('tools_grok', 'engine == CLAUDE || engine == CODEX || engine == GROK || is_acp_engine(engine);',
-     'engine == CLAUDE || engine == CODEX || is_acp_engine(engine);'),
-    ('read_codex', 'return engine != CODEX || codex_reach;', 'return codex_reach;'),
-    ('pending_corrected', 'return !delivered || (corrected && !correction_delivered);', 'return !delivered || corrected;'),
-    ('undeliv_interrupted', 'return status != D_RUNNING && (status != D_INTERRUPTED || restart_notice)',
-     'return status != D_RUNNING && (status != D_INTERRUPTED && restart_notice)'),
-    ('steer_stopping', 'return status == T_RUNNING || status == T_WAITING || status == T_STOPPING;',
-     'return status == T_RUNNING || status == T_WAITING;'),
-    ('inflight_delivered', 'if s_status[s] != S_DELIVERED && steer_live', 'if steer_live'),
-    ('quiet_empty_item', '  if a >= b {\n    return false;\n  }', '  if a > b {\n    return false;\n  }'),
-    ('quiet_flag', 'delivery_all(q_ids, q_off[i], q_off[i + 1], d_id, d_turn, t_id, t_no_parent, true)',
-     'delivery_all(q_ids, q_off[i], q_off[i + 1], d_id, d_turn, t_id, t_no_parent, false)'),
-    ('from_chain', '&& string_eq(vec_get::<String>(t_from_chain, i), chain) {', '{'),
-    ('from_session', 'if string_eq(s, p) {\n            return true;', 'if string_eq(s, s) {\n            return true;'),
-    ('child_continuation', 'if q_continuation[i] {\n      return false;', 'if q_continuation[i] && spec_recovery {\n      return false;'),
-    ('child_empty_queue', '  if len(q_continuation) == 0 {\n    return true;\n  }', '  if len(q_continuation) == 0 {\n    return false;\n  }'),
-    ('undeliv_child_dropped', 'return !c_delivered[c] && !c_dropped[c] &&', 'return !c_delivered[c] &&'),
-    ('find_last', '    if string_eq(vec_get::<String>(ids, k), id) {\n      return k;\n    }\n    k = k + 1;',
-     '    if string_eq(vec_get::<String>(ids, k), id) && k > 0 {\n      return k;\n    }\n    k = k + 1;'),
+    ('acp_table', '    || engine == Engine::Copilot || engine == Engine::Cursor;\n}', '    || engine == Engine::Copilot;\n}'),
+    ('tools_grok', 'e == Engine::Codex || e == Engine::Grok || is_acp_engine(e);', 'e == Engine::Codex || is_acp_engine(e);'),
+    ('read_codex', 'return e != Engine::Codex || codex_reach;', 'return codex_reach;'),
+    ('pending_corrected', 'return !item.delivered || (item.corrected && !item.correction_delivered);',
+     'return !item.delivered || item.corrected;'),
+    ('undeliv_interrupted', '    && (item.status != DelegationStatus::Interrupted || item.restart_notice)\n    && delivery_pending',
+     '    && (item.status != DelegationStatus::Interrupted && item.restart_notice)\n    && delivery_pending'),
+    ('steer_stopping', 'return status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping;',
+     'return status == TurnStatus::Running || status == TurnStatus::WaitingApproval;'),
+    ('inflight_delivered', 'if steer.status != SteerStatus::Delivered && has_id', 'if has_id'),
+    ('quiet_empty_item', '  if len(delivery) == 0 {\n    return false;\n  }', '  if len(delivery) == 0 {\n    return true;\n  }'),
+    ('quiet_flag', 'delivery_all(item.delivery, delegations, turns, true)', 'delivery_all(item.delivery, delegations, turns, false)'),
+    ('from_chain', 'if same_chain {', 'if same_chain || same_session {'),
+    ('from_session', 'if string_eq(s, p) {\n                return true;', 'if string_eq(s, s) {\n                return true;'),
+    ('child_continuation', 'if item.parent_report || item.continuation {',
+     'if item.parent_report || (item.continuation && spec.recovery) {'),
+    ('child_empty_queue', '  if len(queue) == 0 {\n    return true;\n  }', '  if len(queue) == 0 {\n    return false;\n  }'),
+    ('undeliv_child_dropped', 'return !child.delivered && !child.dropped &&', 'return !child.delivered &&'),
+    ('find_last', 'if string_eq(item.id, id) {\n      return Some(k);', 'if string_eq(item.id, id) && k > 0 {\n      return Some(k);'),
+    ('readonly_line_dropped', 'if (e == Engine::Opencode || e == Engine::Qwen) && codex_read_only(mode) {',
+     'if (e == Engine::Opencode && e == Engine::Qwen) && codex_read_only(mode) {'),
+    ('readonly_no_research', 'return string_eq(m, "research") || string_eq(m, "plan");', 'return string_eq(m, "plan");'),
+    ('readonly_kiro', '(e == Engine::Opencode || e == Engine::Qwen)', '(e == Engine::Opencode || e == Engine::Qwen || e == Engine::Kiro)'),
+    ('parent_report_ignored', 'if item.parent_report || item.continuation {', 'if item.continuation {'),
+    ('parent_report_for_continuation', 'if item.parent_report || item.continuation {', 'if item.parent_report {'),
 ]
 
 
@@ -474,6 +564,18 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf (smoke, loaded)
+def memory(exe, lane, kind, nt, nd, calls):
+    """one lane alone: (peak heap bytes, allocations during the calls, max RSS as wait4 reports it)"""
+    p = subprocess.Popen([str(exe), 'mem', lane, kind, nt, nd, calls], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'mem {lane} {kind}: exit {p.returncode}')
+    j = json.loads(out)
+    return j['peak_heap'], j['call_allocs'], usage.ru_maxrss
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -488,6 +590,11 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
+            for kind in ('undelivered', 'child_quiet'):
+                mem = {tag: memory(exe, tag, kind, nt, nd, calls) for tag in ('hand', 'pruv')}
+                h, q = mem['hand'], mem['pruv']
+                print(f"rs/{backend} mem {kind} turns={nt}: peak heap pruv {q[0]} hand {h[0]}, call allocs {q[1]}/{h[1]}, "
+                      f"max RSS pruv {q[2]} hand {h[2]} ratio {q[2] / max(h[2], 1):.3f}")
         print(f'\nrs/{backend} perf smoke, loaded (hand and Pruv alternating, median ns per call over {args.rounds} rounds; '
               f'ratio = Pruv / hand; allocs per round)')
         for (lane, n), j in rows.items():
