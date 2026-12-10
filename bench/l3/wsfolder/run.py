@@ -2,13 +2,14 @@
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; smoke perf cells (real_folder_name L, folder_within_code L,
 next_folder_name M) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, shutil, subprocess, unicodedata
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '5ee126a9'
 FILE = 'src/backend/workspace.ts'
 PC_FILE = 'src/backend/path-compare.ts'

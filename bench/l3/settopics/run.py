@@ -13,7 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '85998d42'
 SOURCES = ('src/logic/settings-topics.ts', 'src/shared/settings-topics.ts')
 BACKENDS = ('rust', 'llvm')

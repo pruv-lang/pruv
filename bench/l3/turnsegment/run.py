@@ -18,7 +18,7 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 SOURCE = Path("src/backend/turn-segment.ts")
 COMMIT = "8bd72631"
 SMOKE_REPEATS = {"sequence M": 500, "sequence L": 30, "forget L": 30, "over tiny": 20000}

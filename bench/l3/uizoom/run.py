@@ -1,4 +1,5 @@
 """LMAP-OP cases against exact Lair source, root.pruv mutants, and S/M perf smoke."""
+import os
 import argparse
 import hashlib
 import importlib.util
@@ -15,7 +16,7 @@ WORK = HERE / "work"
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/uizoom.rs"
 MANIFEST = HERE / "pruv.json"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 COMMIT = "ea9c703a"
 DESKTOP = "src/desktop/ui-zoom.ts"
 SHARED = "src/shared/ui-zoom.ts"

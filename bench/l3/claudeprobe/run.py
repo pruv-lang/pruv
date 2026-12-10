@@ -37,7 +37,7 @@ def pinned_source(copy, scratch, env):
     source = scratch / "lair"
     target = source / SOURCE
     target.parent.mkdir(parents=True)
-    target.write_text(run(["git", "-C", "/Users/spica4345/Projects/lair", "show",
+    target.write_text(run(["git", "-C", os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")), "show",
                            f"{COMMIT}:{SOURCE}"], env).stdout, encoding="utf-8")
     return source
 

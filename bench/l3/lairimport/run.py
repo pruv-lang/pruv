@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/lairimport.rs"
 COMMIT = "dc75b4738"
-LAIR = "/Users/spica4345/Projects/lair"
+LAIR = os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair"))
 SOURCES = (
     "src/backend/lair-import.ts", "src/logic/reply-blocks.ts", "src/shared/reply-blocks.ts",
     "src/shared/common-memory.ts", "src/shared/input-limits.ts",

@@ -5,13 +5,14 @@ names_of + has_git_part M = 8 parts, L = 10,000 parts). Every entry takes `str` 
 bool / i64 / String / `Vec<String>`, so every case runs on both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '62c32494'
 GUARD = 'src/backend/write-guard.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

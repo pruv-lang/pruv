@@ -1,13 +1,14 @@
 """LMAP-B runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 LAIR_FILES = ['src/backend/inputs/common.ts', 'src/backend/migrate/memory-split.ts', 'src/backend/transfer/schema.ts']
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

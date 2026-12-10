@@ -10,7 +10,7 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'dc75b4738'
 LAIR_FILES = ['src/backend/evidence.ts', 'src/backend/skills-off.ts', 'src/logic/lair-link.ts', 'src/web/util.ts',
               'src/backend/inputs/sessions.ts', 'src/backend/inputs/common.ts', 'src/desktop/browser/net-redact.ts']

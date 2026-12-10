@@ -7,7 +7,7 @@ import argparse, hashlib, importlib.util, json, os, random, re, shutil, subproce
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '590e20c4'
 SRC = 'src/desktop/browser/site-permissions.ts'
 KINDS_SRC = 'src/shared/preview-tab.ts'

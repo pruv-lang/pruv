@@ -4,13 +4,14 @@ LG-27 are rs/rust only, so the three entries wait on rs/llvm, asserted as the ex
 the core above the ENTRIES line is compiled there); the CHOSEONG / JONGSEONG / COMPOUND tables of root.pruv and the hand
 checked against the TS lines; mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 MATCH = 'src/logic/search-match.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

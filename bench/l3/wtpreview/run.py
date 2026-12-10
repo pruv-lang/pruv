@@ -14,7 +14,7 @@ WORK = HERE / 'work'
 sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
-LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
+LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
 COMMIT = '5144fa1c7'
 SRC = 'src/backend/worktrees.ts'
 SLICES_SHA = '40a43ada90134366860b9ea567f595462c653b0baf7a24a824095c613ee56983'  # sha256 of the extracted worktrees.ts functions at COMMIT

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Judge and time the keyglyph kernels on both Pruv back ends."""
 
+import os
 import argparse
 from collections import Counter
 import difflib
@@ -67,7 +68,7 @@ def judge(args, work):
         source = args.lair_copy / SOURCE
     else:
         source = work / 'accelerator.ts'
-        source.write_text(checked(['git', '-C', '/Users/spica4345/Projects/lair', 'show',
+        source.write_text(checked(['git', '-C', os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')), 'show',
                                    f'{COMMIT}:{SOURCE}']).stdout)
     spaces = ''.join(map(chr, [
         *range(9, 14), 0x20, 0xA0, 0x1680, *range(0x2000, 0x200B),

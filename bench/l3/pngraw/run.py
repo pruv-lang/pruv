@@ -2,13 +2,14 @@
 Pruv compared on rs/rust and rs/llvm (each lane's entries rebuild the whole PNG; Node deflates each lane's raw rows);
 mutants of root.pruv; a smoke perf cell against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, math, importlib.util, json, random, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'f5eacd9d'
 SRC = 'src/documents/png.ts'
 SRC_SHA256 = '1fff092d24015cf0bff724687a4f7955a80a9f8d6b844dcc44fe5ebcee7e6f92'

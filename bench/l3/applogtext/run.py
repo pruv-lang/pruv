@@ -7,7 +7,7 @@ import argparse, hashlib, importlib.util, json, os, random, re, shutil, subproce
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'dc75b4738'
 SOURCE = 'src/backend/app-log.ts'
 SOURCE_SHA256 = 'b36299b7c81bc2ae7e713a26af304f76cb5c726f871ff152665920b3f62e057a'

@@ -2,13 +2,14 @@
 Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
 usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds N] [--cells ...] [--lair-copy DIR]
 `--only hand` judges the hand alone (the hand built as both harness lanes), for use before root.pruv builds."""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '7afd7290'
 SOURCE = 'src/backend/migrate/other-tool-rules.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

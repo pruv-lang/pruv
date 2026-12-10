@@ -2,6 +2,7 @@
 src/backend/reply-paths.ts at 654d6c67, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv on
 both back ends; three smoke perf cells against hand (smoke, loaded).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, subprocess
@@ -9,7 +10,7 @@ from urllib.parse import quote
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '654d6c67'
 LAIR_FILES = ['src/backend/reply-paths.ts']
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

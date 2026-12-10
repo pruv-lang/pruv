@@ -18,7 +18,7 @@ ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 PAYLOAD = WORK / 'cases.txt'
 SOURCE = 'src/desktop/audio-art.ts'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '8bd72631'
 
 MUTANTS = [

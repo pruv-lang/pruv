@@ -3,13 +3,14 @@ src/remote/tailscale-serve.ts and src/remote/route-guide.ts l36-50 at efbc399e, 
 and rs/llvm; mutants of root.pruv on both back ends; smoke perf cells against hand (used_ports L, same_target M,
 inspect_phase M).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'efbc399e'
 LAIR_FILES = ['src/remote/tailscale-serve.ts', 'src/remote/route-guide.ts']
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

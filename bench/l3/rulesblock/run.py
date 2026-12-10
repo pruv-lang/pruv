@@ -2,13 +2,14 @@
 hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
 The hash is the trusted crate rulesha/ (`--rust-extern rulesha=...` to pruvc, `--extern rulesha=...` to rustc).
 usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 LAIR_FILE = 'src/backend/common-rules.ts'
 LAIR_SHA256 = 'b4e6b234e4d4a7ba265fc99ab8ac44491025b9b2ba89dce633a828e25e100e80'

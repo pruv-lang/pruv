@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/termhook.rs"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 COMMIT = "9f9b2ef1"
 SOURCES = (
     "src/backend/engine-terminal.ts",

@@ -13,7 +13,7 @@ WORK = HERE / 'work'
 sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
-LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
+LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
 COMMIT = 'e462eb0f9'
 SRC = 'src/backend/codex-home.ts'
 

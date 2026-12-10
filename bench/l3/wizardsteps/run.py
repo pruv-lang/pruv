@@ -78,7 +78,7 @@ def run(args, *, data=None, check=True):
 def pinned_copy(requested, scratch):
     if requested is not None:
         return requested
-    repo = os.environ.get("LAIR_REPO", "/Users/spica4345/Projects/lair")
+    repo = os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair"))
     copy = scratch / "lair"
     for file in json.loads(PIN.read_text(encoding="utf-8")):
         result = run(["git", "-C", repo, "show", f"{LAIR_COMMIT}:{file}"], check=False)

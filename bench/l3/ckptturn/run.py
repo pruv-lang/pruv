@@ -1,4 +1,5 @@
 """Compare checkpoint-turn ports to hash-pinned Lair slices."""
+import os
 import argparse
 import hashlib
 import importlib.util
@@ -16,7 +17,7 @@ WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/ckptturn.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '7ef7449c'
 SOURCES = {
     'src/backend/checkpoint-turn.ts': (300, [

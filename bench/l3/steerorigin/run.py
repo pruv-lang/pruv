@@ -1,13 +1,14 @@
 """LMAP-DA runner: generated cases (boundaries + random) judged by Node on the Lair source lines at a5814a70, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a smoke perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, copy, importlib.util, json, random, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'a5814a70'
 STEER, ACTIONS, CORE = 'src/backend/steer-steps.ts', 'src/backend/app-actions.ts', 'src/shared/core-types.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

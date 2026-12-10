@@ -13,7 +13,7 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 COMMIT = "5f14b25b"
 SOURCES = (Path("src/server/terminal-socket.ts"),)
 BACKENDS = ("rust", "llvm")

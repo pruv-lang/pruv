@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = os.environ.get('LAIR', '/Users/spica4345/Projects/lair')
+LAIR = os.environ.get('LAIR', str(Path.home() / 'Projects/lair'))
 COMMIT = '85998d42'
 SOURCES = ('src/logic/hidden-pty-wire.ts', 'src/shared/terminal-protocol.ts')
 ROOT = HERE / 'root.pruv'

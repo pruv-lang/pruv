@@ -2,13 +2,14 @@
 657ef63e, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
 Both back ends call the `targets_for` entry (structs holding a Vec as param and result) directly; LG-27 LLVM half is closed.
 usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, itertools, json, random, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 LAIR_FILE = 'src/backend/migrate/rule-targets.ts'
 LAIR_SHA256 = '8c3a88e513903423ea4fecbc19ddb9b23d6d1ca12a738cce5429a6567c8cf31a'

@@ -1,13 +1,14 @@
 """LMAP-EH runner: generated cases (boundaries + random) judged by Node on the Lair update feed lines at 654d6c67, hand
 Rust and Pruv compared on rs/rust and rs/llvm; mutants of the Pruv source; smoke perf cells (M/L) against hand.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, math, random, re, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '654d6c67'
 LAIR_FILES = ['src/desktop/update/feed.ts', 'src/desktop/update/asset-keys.ts', 'src/desktop/update/keys.ts',
               'src/desktop/update/types.ts', 'src/shared/release-notes.ts']

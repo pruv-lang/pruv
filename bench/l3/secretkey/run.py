@@ -5,13 +5,14 @@ L = 100,000 keys; clean_provider_key M = 100 values x1000, L = 100,000 values up
 `str` and returns bool / i64 / `Option<String>`, so every case runs on both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '653ace14'
 KEYS = 'src/logic/mcp-secret-key.ts'
 ACCOUNTS = 'src/backend/inputs/accounts.ts'

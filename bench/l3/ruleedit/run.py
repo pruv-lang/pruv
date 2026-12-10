@@ -2,13 +2,14 @@
 src/backend/migrate/work-rules.ts at Lair 7afd7290 (with src/backend/common-rules.ts), hand Rust and Pruv compared on
 rs/rust and rs/llvm; mutants of root.pruv; small perf cells (M 8 KB / L 2 MB) against hand.
 usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds M,L] [--sizes M,L] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '7afd7290'
 EDIT_FILE = 'src/backend/migrate/work-rules.ts'
 EDIT_SHA256 = '347b92367d8cff069b1f37f6ba9252df83201a2b73076ef696981677e32a92e5'

@@ -5,13 +5,14 @@ compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; perf c
 bool / `str` and returns bool / i64 / String / Option<String> / Vec<String>, so every case runs on both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'cabeafa5'
 SHARED = 'src/shared/conversation-color.ts'
 BACKEND = 'src/backend/conversation-color.ts'
