@@ -1,135 +1,235 @@
-// LMAP-AP: Lair 6b68cbdf src/shared/role-policy.ts — tierOf, pickEffort, fillSlot, fillPreset (roles part),
-// mergeRoleSlots, appUse, roleDefaultMode, with ROLE_IDS / OPTIONAL_ROLES / PRESETS and ENGINE_IDS
-// (src/shared/contracts.ts:470) as fixed tables by code — ported from hand/rolepick.rs with the same functions in the
-// same order. Codes are listed in the hand header (role, use, mode, engine, tier, effort level, preset, frequency,
-// three-state slot field). `toLowerCase()` is ASCII A..Z (KD-2). AvailableModel[] is per-field params (LMAPAM-P1):
-// engines, models, modes (bit set by mode code), efforts flattened into words + cumulative ends (LMAPAI-G1 family).
+// LMAP-ACW: Lair dc75b4738 src/shared/role-policy.ts and src/logic/role-policy-core.ts — tierOf, pickEffort,
+// fillSlot, fillPreset (roles part and the preset's own rules), mergeRoleSlots, appUse, roleDefaultMode, with ROLE_IDS /
+// OPTIONAL_ROLES / PRESETS and ENGINE_IDS (src/shared/contracts.ts:466) — ported from hand/rolepick.rs with the same
+// types and functions in the same order. `efforts?: string[]` is a Vec with empty = absent (pickEffort reads
+// `!efforts?.length`, so undefined and [] behave the same). `toLowerCase()` is ASCII A..Z (KD-2).
 
-const DELEGATE: i64 = 0;
-const MAIN: i64 = 1;
-const OFF: i64 = 2;
-const M_RESEARCH: i64 = 0;
-const M_GENERATE: i64 = 1;
-const M_WRITE: i64 = 2;
-const CHEAP: i64 = 0;
-const MID: i64 = 1;
-const STRONG: i64 = 2;
-const UNDEF: i64 = 0;
-const VALUE: i64 = 2;
-const ROLES: i64 = 9;
+const ROLES: usize = 9;
 const MAX_LIST: i64 = 1073741824;
+const MAX_ITEMS: usize = 1073741824;
 
-// one PresetSlot: tier, effort level (-1 none), otherEngine (no preset sets `example`)
-pub struct Slot { present: bool, tier: i64, effort: i64, other: bool }
+// the variants of each enum are in the TS order
+pub enum RoleId { Research, Design, Implement, Verify, Review, Chores, Debate, Docs, Translate }
+pub enum RoleUse { Delegate, Main, Off }
+pub enum WorkerMode { Research, Generate, Write, Check }
+pub enum EngineId { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum ModelTier { Cheap, Mid, Strong }
+pub enum EffortLevel { Low, Medium, High }
+pub enum PresetId { Save, Balanced, Best, LairDev }
+pub enum Frequency { Low, Normal, High }
 
-// one role of a filled preset: use, the target count (0: targets null) and the targets in order
-pub struct RoleFill { use_code: i64, n: i64, i0: i64, e0: Option<String>, i1: i64, e1: Option<String> }
+// one old slot field of a layer: Inherit is `undefined`, Clear is `null`
+pub enum Field { Inherit, Clear, Set(v: i64) }
+
+// the targets list of a layer, the same three states
+pub enum ListField { Inherit, Clear, Set(items: Vec<i64>) }
+
+pub struct Layer { targets: ListField, first: Field, second: Field }
+
+pub struct AvailableModel { engine: EngineId, model: String, efforts: Vec<String>, modes: Vec<WorkerMode> }
+
+// PresetSlot.example (no preset sets it; fill_slot takes it next to the slot)
+pub struct Example { engine: EngineId, pattern: String }
+
+pub struct PresetSlot { tier: ModelTier, effort: Option<EffortLevel>, other_engine: bool }
+
+pub struct PresetRole { role_use: RoleUse, first: Option<PresetSlot>, second: Option<PresetSlot> }
+
+pub struct RoleTarget { engine: EngineId, model: String, effort: Option<String> }
+
+// one role of a filled preset (targets None: `null`)
+pub struct RoleFill { role_use: RoleUse, targets: Option<Vec<RoleTarget>> }
+
+// PRESETS[id].rules (allowedTargets is not part of a preset)
+pub struct PresetRules { frequency: Frequency, review_rounds: usize, allow_write: bool, main_applies: bool, notes: String }
 
 // ---------------------------------------------------------------- tables
-// ROLE_IDS[role]
-pub fn role_id(role: i64) -> String ! alloc
-  requires 0 <= role && role < 9
+// ROLE_IDS[i]
+pub fn role_at(i: usize) -> RoleId
+  requires i < 9
 {
-  let names: [str; 9] = ["research", "design", "implement", "verify", "review", "chores", "debate", "docs", "translate"];
-  return string_from(names[role]);
+  if i == 0 {
+    return RoleId::Research;
+  } else if i == 1 {
+    return RoleId::Design;
+  } else if i == 2 {
+    return RoleId::Implement;
+  } else if i == 3 {
+    return RoleId::Verify;
+  } else if i == 4 {
+    return RoleId::Review;
+  } else if i == 5 {
+    return RoleId::Chores;
+  } else if i == 6 {
+    return RoleId::Debate;
+  } else if i == 7 {
+    return RoleId::Docs;
+  }
+  return RoleId::Translate;
+}
+
+// the text of a RoleId
+pub fn role_id(role: RoleId) -> String ! alloc
+{
+  match role {
+    RoleId::Research => { return string_from("research"); }
+    RoleId::Design => { return string_from("design"); }
+    RoleId::Implement => { return string_from("implement"); }
+    RoleId::Verify => { return string_from("verify"); }
+    RoleId::Review => { return string_from("review"); }
+    RoleId::Chores => { return string_from("chores"); }
+    RoleId::Debate => { return string_from("debate"); }
+    RoleId::Docs => { return string_from("docs"); }
+    RoleId::Translate => { return string_from("translate"); }
+  }
 }
 
 // OPTIONAL_ROLES.has(role)
-pub fn is_optional_role(role: i64) -> bool
-  requires 0 <= role && role < 9
-  ensures result == (role >= 6)
+pub fn is_optional_role(role: RoleId) -> bool
+  ensures result == (role == RoleId::Debate || role == RoleId::Docs || role == RoleId::Translate)
 {
-  return role >= 6;
+  return role == RoleId::Debate || role == RoleId::Docs || role == RoleId::Translate;
 }
 
-// ENGINE_IDS[engine]
-pub fn engine_id(engine: i64) -> String ! alloc
-  requires 0 <= engine && engine < 10
+// the text of an EngineId (ENGINE_IDS)
+pub fn engine_id(engine: EngineId) -> String ! alloc
 {
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  return string_from(names[engine]);
+  match engine {
+    EngineId::Codex => { return string_from("codex"); }
+    EngineId::Claude => { return string_from("claude"); }
+    EngineId::Agy => { return string_from("agy"); }
+    EngineId::Grok => { return string_from("grok"); }
+    EngineId::Opencode => { return string_from("opencode"); }
+    EngineId::Kiro => { return string_from("kiro"); }
+    EngineId::Qwen => { return string_from("qwen"); }
+    EngineId::Gemini => { return string_from("gemini"); }
+    EngineId::Copilot => { return string_from("copilot"); }
+    EngineId::Cursor => { return string_from("cursor"); }
+  }
 }
 
 // ---------------------------------------------------------------- mergeRoleSlots
-// Layer k: targets state tstate[k] with items titems[tends[k-1]..tends[k]] (ends are cumulative, a null or undefined
-// layer adds no items), first fstate[k] / fval[k], second sstate[k] / sval[k]. The slots are a source range (base or
-// one layer's targets) plus the layer that last wrote slot 0 / slot 1 (-1: not written); a slot past the source end
-// that only slot 1 fills is a hole (`slots[1] = x` on an empty array), dropped like null.
-fn merge_slots<T>(base: Vec<T>, tstate: Vec<i64>, titems: Vec<T>, tends: Vec<i64>, fstate: Vec<i64>, fval: Vec<T>,
-                  sstate: Vec<i64>, sval: Vec<T>) -> Vec<T> ! alloc
-  requires len(base) <= MAX_LIST && len(titems) <= MAX_LIST
-  requires len(tends) == len(tstate) && len(fstate) == len(tstate) && len(fval) == len(tstate)
-  requires len(sstate) == len(tstate) && len(sval) == len(tstate)
-  requires forall q in 0..len(tends): 0 <= tends[q] && tends[q] <= len(titems)
-  requires forall q in 1..len(tends): tends[q - 1] <= tends[q]
-  ensures len(tstate) == 0 ==> len(result) == len(base)
-  ensures len(tstate) == 0 ==> forall q in 0..len(base): result[q] == base[q]
-  ensures len(result) <= len(base) + len(titems) + 2
+// The slots are one source (base, or the targets of the last layer that wrote targets) plus the layer that last wrote
+// slot 0 / slot 1 after it; a slot past the source end that only slot 1 fills is a hole (`slots[1] = x` on an empty
+// array), dropped like null.
+pub fn merge_role_slots(base: Vec<i64>, layers: Vec<Layer>) -> Vec<i64> ! alloc
+  requires len(base) <= MAX_LIST && len(layers) <= MAX_LIST
+  ensures len(layers) == 0 ==> len(result) == len(base)
+  ensures len(layers) == 0 ==> forall q in 0..len(base): result[q] == base[q]
 {
-  let mut from_base: bool = true;
-  let mut lo: i64 = 0;
-  let mut hi: i64 = len(base);
-  let mut first: i64 = -1;
-  let mut second: i64 = -1;
-  let mut k: i64 = 0;
-  while k < len(tstate)
-    invariant 0 <= k && k <= len(tstate)
-    invariant 0 <= lo && lo <= hi
-    invariant from_base ==> lo == 0 && hi == len(base)
-    invariant !from_base ==> hi <= len(titems)
-    invariant -1 <= first && first < k && -1 <= second && second < k
-    invariant k == 0 ==> from_base && first == -1 && second == -1
-    decreases len(tstate) - k
+  let mut source: Option<usize> = None;
+  let mut first: Option<usize> = None;
+  let mut second: Option<usize> = None;
+  let mut n: usize = len(base);
+  let count: usize = len(layers);
+  let mut k: usize = 0;
+  while k < count
+    invariant k <= count
+    invariant is_some(source) ==> some_val(source) < k
+    invariant is_some(first) ==> some_val(first) < k
+    invariant is_some(second) ==> some_val(second) < k
+    invariant k == 0 ==> !is_some(first) && !is_some(second)
+    invariant !is_some(source) ==> n == len(base)
+    invariant n <= 1073741824
+    decreases count - k
   {
-    if vec_get::<i64>(tstate, k) != UNDEF {
-      from_base = false;
-      if k == 0 {
-        lo = 0;
-      } else {
-        lo = vec_get::<i64>(tends, k - 1);
+    let layer: ref Layer = vec_get::<Layer>(layers, k);
+    match layer.targets {
+      ListField::Inherit => {
+        match layer.first {
+          Field::Inherit => {}
+          _ => { first = Some(k); }
+        }
+        match layer.second {
+          Field::Inherit => {}
+          _ => { second = Some(k); }
+        }
       }
-      hi = vec_get::<i64>(tends, k);
-      first = -1;
-      second = -1;
-    } else {
-      if vec_get::<i64>(fstate, k) != UNDEF {
-        first = k;
+      ListField::Clear => {
+        source = Some(k);
+        n = 0;
+        first = None;
+        second = None;
       }
-      if vec_get::<i64>(sstate, k) != UNDEF {
-        second = k;
+      ListField::Set(items) => {
+        source = Some(k);
+        n = len(items);
+        // a list size bound for the proof; it never fires
+        if n > MAX_ITEMS {
+          n = MAX_ITEMS;
+        }
+        first = None;
+        second = None;
       }
     }
     k = k + 1;
   }
-  let n: i64 = hi - lo;
-  let mut size: i64 = n;
-  if first >= 0 && size < 1 {
-    size = 1;
+  let mut size: usize = n;
+  match first {
+    Some(w) => {
+      if size < 1 {
+        size = 1;
+      }
+    }
+    None => {}
   }
-  if second >= 0 && size < 2 {
-    size = 2;
+  match second {
+    Some(w) => {
+      if size < 2 {
+        size = 2;
+      }
+    }
+    None => {}
   }
-  let mut out: Vec<T> = vec_new::<T>();
-  vec_reserve::<T>(inout out, size);
-  let mut i: i64 = 0;
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, i64(size));
+  let mut i: usize = 0;
   while i < size
-    invariant 0 <= i && i <= size && len(out) <= i
-    invariant len(tstate) == 0 ==> len(out) == i && forall q in 0..i: out[q] == base[q]
+    invariant i <= size && len(out) <= i64(i) && size <= 1073741824
+    invariant n <= size && (!is_some(source) ==> n == len(base))
+    invariant is_some(source) ==> some_val(source) < count
+    invariant is_some(first) ==> some_val(first) < count
+    invariant is_some(second) ==> some_val(second) < count
+    invariant len(layers) == 0 ==> size == len(base)
+    invariant len(layers) == 0 ==> len(out) == i64(i) && forall q in 0..i64(i): out[q] == base[q]
     decreases size - i
   {
-    if i == 0 && first >= 0 {
-      if vec_get::<i64>(fstate, first) == VALUE {
-        out = vec_push::<T>(move out, vec_get::<T>(fval, first));
+    let mut written: Option<Field> = None;
+    if i == 0 {
+      match first {
+        Some(w) => { written = Some(vec_get::<Layer>(layers, w).first); }
+        None => {}
       }
-    } else if i == 1 && second >= 0 {
-      if vec_get::<i64>(sstate, second) == VALUE {
-        out = vec_push::<T>(move out, vec_get::<T>(sval, second));
+    } else if i == 1 {
+      match second {
+        Some(w) => { written = Some(vec_get::<Layer>(layers, w).second); }
+        None => {}
       }
-    } else if i < n {
-      if from_base {
-        out = vec_push::<T>(move out, vec_get::<T>(base, i));
-      } else {
-        out = vec_push::<T>(move out, vec_get::<T>(titems, lo + i));
+    }
+    match written {
+      Some(field) => {
+        match field {
+          Field::Set(v) => { out = vec_push::<i64>(move out, v); }
+          _ => {}
+        }
+      }
+      None => {
+        if i < n {
+          match source {
+            None => { out = vec_push::<i64>(move out, vec_get::<i64>(base, i)); }
+            Some(s) => {
+              let from: ref Layer = vec_get::<Layer>(layers, s);
+              match from.targets {
+                ListField::Set(items) => {
+                  if i < len(items) {
+                    out = vec_push::<i64>(move out, vec_get::<i64>(items, i));
+                  }
+                }
+                _ => {}
+              }
+            }
+          }
+        }
       }
     }
     i = i + 1;
@@ -137,54 +237,38 @@ fn merge_slots<T>(base: Vec<T>, tstate: Vec<i64>, titems: Vec<T>, tends: Vec<i64
   return move out;
 }
 
-pub fn merge_role_slots(base: Vec<i64>, tstate: Vec<i64>, titems: Vec<i64>, tends: Vec<i64>, fstate: Vec<i64>,
-                        fval: Vec<i64>, sstate: Vec<i64>, sval: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(base) <= MAX_LIST && len(titems) <= MAX_LIST
-  requires len(tends) == len(tstate) && len(fstate) == len(tstate) && len(fval) == len(tstate)
-  requires len(sstate) == len(tstate) && len(sval) == len(tstate)
-  requires forall q in 0..len(tends): 0 <= tends[q] && tends[q] <= len(titems)
-  requires forall q in 1..len(tends): tends[q - 1] <= tends[q]
-  ensures len(tstate) == 0 ==> len(result) == len(base)
-  ensures len(tstate) == 0 ==> forall q in 0..len(base): result[q] == base[q]
-{
-  return merge_slots::<i64>(base, tstate, titems, tends, fstate, fval, sstate, sval);
-}
-
 // ---------------------------------------------------------------- appUse / roleDefaultMode
-pub fn app_use(role: i64) -> i64
-  requires 0 <= role && role < 9
-  ensures role >= 6 ==> result == OFF
-  ensures (role == 1 || role == 3) ==> result == MAIN
-  ensures (role == 0 || role == 2 || role == 4 || role == 5) ==> result == DELEGATE
+pub fn app_use(role: RoleId) -> RoleUse
+  ensures (role == RoleId::Debate || role == RoleId::Docs || role == RoleId::Translate) ==> result == RoleUse::Off
+  ensures (role == RoleId::Design || role == RoleId::Verify) ==> result == RoleUse::Main
+  ensures (role == RoleId::Research || role == RoleId::Implement || role == RoleId::Review || role == RoleId::Chores) ==> result == RoleUse::Delegate
 {
   if is_optional_role(role) {
-    return OFF;
+    return RoleUse::Off;
   }
-  if role == 1 || role == 3 {
-    return MAIN;
+  if role == RoleId::Design || role == RoleId::Verify {
+    return RoleUse::Main;
   }
-  return DELEGATE;
+  return RoleUse::Delegate;
 }
 
-pub fn role_default_mode(role: i64) -> i64
-  requires 0 <= role && role < 9
-  ensures role == 2 ==> result == M_WRITE
-  ensures (role == 5 || role == 7 || role == 8) ==> result == M_GENERATE
-  ensures (role == 0 || role == 1 || role == 3 || role == 4 || role == 6) ==> result == M_RESEARCH
+pub fn role_default_mode(role: RoleId) -> WorkerMode
+  ensures role == RoleId::Implement ==> result == WorkerMode::Write
+  ensures (role == RoleId::Chores || role == RoleId::Docs || role == RoleId::Translate) ==> result == WorkerMode::Generate
 {
-  if role == 2 {
-    return M_WRITE;
+  if role == RoleId::Implement {
+    return WorkerMode::Write;
   }
-  if role == 5 || role == 7 || role == 8 {
-    return M_GENERATE;
+  if role == RoleId::Chores || role == RoleId::Docs || role == RoleId::Translate {
+    return WorkerMode::Generate;
   }
-  return M_RESEARCH;
+  return WorkerMode::Research;
 }
 
 // ---------------------------------------------------------------- tierOf
-fn lower(b: i64) -> i64
-  ensures (b >= 65 && b <= 90) ==> result == b + 32
-  ensures !(b >= 65 && b <= 90) ==> result == b
+fn lower(b: u8) -> u8
+  ensures (i64(b) >= 65 && i64(b) <= 90) ==> i64(result) == i64(b) + 32
+  ensures !(i64(b) >= 65 && i64(b) <= 90) ==> i64(result) == i64(b)
 {
   if b >= 65 && b <= 90 {
     return b + 32;
@@ -197,23 +281,25 @@ fn contains_fold(t: str, pat: str) -> bool
   ensures len(pat) == 0 ==> result
   ensures len(pat) > len(t) ==> !result
 {
-  if len(pat) > len(t) {
+  let n: usize = len(t);
+  let m: usize = len(pat);
+  if m > n {
     return false;
   }
-  let mut i: i64 = 0;
-  while i <= len(t) - len(pat)
-    invariant 0 <= i && i <= len(t) - len(pat) + 1
-    invariant len(pat) == 0 ==> i == 0
-    decreases len(t) - i
+  let mut i: usize = 0;
+  while i <= n - m
+    invariant i64(i) <= i64(n) - i64(m) + 1
+    invariant m == 0 ==> i == 0
+    decreases i64(n) - i64(i)
   {
-    let mut j: i64 = 0;
-    while j < len(pat) && lower(t[i + j]) == pat[j]
-      invariant 0 <= j && j <= len(pat)
-      decreases len(pat) - j
+    let mut j: usize = 0;
+    while j < m && lower(t[i + j]) == pat[j]
+      invariant j <= m
+      decreases m - j
     {
       j = j + 1;
     }
-    if j == len(pat) {
+    if j == m {
       return true;
     }
     i = i + 1;
@@ -221,371 +307,373 @@ fn contains_fold(t: str, pat: str) -> bool
   return false;
 }
 
-pub fn tier_of(model: str) -> i64
-  ensures 0 <= result && result <= 2
-  ensures len(model) < 3 ==> result == MID
+pub fn tier_of(model: str) -> ModelTier
+  ensures len(model) < 3 ==> result == ModelTier::Mid
 {
   let cheap: [str; 8] = ["haiku", "luna", "mini", "flash", "fast", "terra", "small", "lite"];
   let strong: [str; 5] = ["opus", "fable", "astra", "ultra", "max"];
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < 8
-    invariant 0 <= k && k <= 8
+    invariant k <= 8
     decreases 8 - k
   {
     if contains_fold(model, cheap[k]) {
-      return CHEAP;
+      return ModelTier::Cheap;
     }
     k = k + 1;
   }
   k = 0;
   while k < 5
-    invariant 0 <= k && k <= 5
+    invariant k <= 5
     decreases 5 - k
   {
     if contains_fold(model, strong[k]) {
-      return STRONG;
+      return ModelTier::Strong;
     }
     k = k + 1;
   }
-  return MID;
+  return ModelTier::Mid;
 }
 
 // ---------------------------------------------------------------- pickEffort
 // w is the word of the level (low / medium / high)
-fn is_level(w: str, level: i64) -> bool
+fn is_level(w: str, level: EffortLevel) -> bool
 {
-  if level == 0 {
-    return string_eq(w, "low");
-  } else if level == 1 {
-    return string_eq(w, "medium");
+  match level {
+    EffortLevel::Low => { return string_eq(w, "low"); }
+    EffortLevel::Medium => { return string_eq(w, "medium"); }
+    EffortLevel::High => { return string_eq(w, "high"); }
   }
-  return string_eq(w, "high");
 }
 
-// an owned copy of an effort word
+// an owned copy of a text
 fn own(w: str) -> String ! alloc
 {
   return string_from(w);
 }
 
-// pickEffort over efforts = words[lo..hi]
-fn pick_effort_in(level: i64, words: Vec<String>, lo: i64, hi: i64) -> Option<String> ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(words)
-  requires -1 <= level && level <= 2
-  ensures (level < 0 || lo == hi) ==> !is_some(result)
-  ensures (level >= 0 && lo < hi) ==> is_some(result)
+pub fn pick_effort(level: Option<EffortLevel>, efforts: Vec<String>) -> Option<String> ! alloc
+  ensures (!is_some(level) || len(efforts) == 0) ==> !is_some(result)
+  ensures (is_some(level) && len(efforts) > 0) ==> is_some(result)
 {
-  if level < 0 || lo == hi {
+  let n: usize = len(efforts);
+  let mut want: EffortLevel = EffortLevel::Low;
+  match level {
+    Some(l) => { want = l; }
+    None => { return None; }
+  }
+  if n == 0 {
     return None;
   }
-  let mut i: i64 = lo;
-  while i < hi
-    invariant lo <= i && i <= hi
-    decreases hi - i
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
   {
-    if is_level(vec_get::<String>(words, i), level) {
-      return Some(own(vec_get::<String>(words, i)));
+    if is_level(vec_get::<String>(efforts, i), want) {
+      return Some(own(vec_get::<String>(efforts, i)));
     }
     i = i + 1;
   }
-  if level == 0 {
-    return Some(own(vec_get::<String>(words, lo)));
+  match want {
+    EffortLevel::Low => { return Some(own(vec_get::<String>(efforts, 0))); }
+    EffortLevel::High => { return Some(own(vec_get::<String>(efforts, n - 1))); }
+    EffortLevel::Medium => { return Some(own(vec_get::<String>(efforts, n / 2))); }
   }
-  if level == 2 {
-    return Some(own(vec_get::<String>(words, hi - 1)));
-  }
-  return Some(own(vec_get::<String>(words, lo + (hi - lo) / 2)));
-}
-
-pub fn pick_effort(level: i64, efforts: Vec<String>) -> Option<String> ! alloc
-  requires -1 <= level && level <= 2
-  ensures (level < 0 || len(efforts) == 0) ==> !is_some(result)
-  ensures (level >= 0 && len(efforts) > 0) ==> is_some(result)
-{
-  return pick_effort_in(level, efforts, 0, len(efforts));
 }
 
 // ---------------------------------------------------------------- fillSlot
-// item i is in `usable`: it has the mode and, for otherEngine, another engine than avoid
-fn usable(i: i64, mode: i64, other: bool, avoid: i64, engines: Vec<i64>, modes: Vec<i64>) -> bool
-  requires 0 <= i && i < len(engines) && len(modes) == len(engines) && 0 <= mode && mode < 4
+fn has_mode(m: ref AvailableModel, mode: WorkerMode) -> bool
 {
-  return (vec_get::<i64>(modes, i) >> mode) & 1 == 1 && (!other || vec_get::<i64>(engines, i) != avoid);
-}
-
-// usable.find(item => tierOf(item.model) === tier), or -1
-fn find_tier(tier: i64, mode: i64, other: bool, avoid: i64, engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>) -> i64
-  requires len(engines) == len(models) && len(modes) == len(models) && 0 <= mode && mode < 4
-  ensures -1 <= result && result < len(models)
-{
-  let mut i: i64 = 0;
-  while i < len(models)
-    invariant 0 <= i && i <= len(models)
-    decreases len(models) - i
+  let n: usize = len(m.modes);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
   {
-    if usable(i, mode, other, avoid, engines, modes) && tier_of(vec_get::<String>(models, i)) == tier {
-      return i;
+    if vec_get::<WorkerMode>(m.modes, i) == mode {
+      return true;
     }
     i = i + 1;
   }
-  return -1;
+  return false;
 }
 
-// fillSlot: slot = (tier, effort, other, example engine (-1: no example), example pattern); the chosen model index
-// (-1: undefined result)
-fn fill_slot(tier: i64, other: bool, ex_engine: i64, ex_pattern: str, mode: i64, avoid: i64,
-             engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>) -> i64
-  requires len(engines) == len(models) && len(modes) == len(models)
-  requires 0 <= mode && mode < 4
-  ensures len(models) == 0 ==> result == -1
-  ensures -1 <= result && result < len(models)
+// the item is in `usable`: it has the mode and, for otherEngine, another engine than avoid
+fn usable(m: ref AvailableModel, mode: WorkerMode, other: bool, avoid: Option<EngineId>) -> bool
 {
-  let mut chosen: i64 = -1;
-  if ex_engine >= 0 {
-    let mut i: i64 = 0;
-    while i < len(models) && chosen < 0
-      invariant 0 <= i && i <= len(models) && -1 <= chosen && chosen < len(models)
-      decreases len(models) - i
-    {
-      if usable(i, mode, other, avoid, engines, modes) && vec_get::<i64>(engines, i) == ex_engine
-        && contains_fold(vec_get::<String>(models, i), ex_pattern) {
-        chosen = i;
-      }
-      i = i + 1;
+  if !has_mode(m, mode) {
+    return false;
+  }
+  if !other {
+    return true;
+  }
+  match avoid {
+    Some(e) => { return m.engine != e; }
+    None => { return true; }
+  }
+}
+
+// usable.find(item => tierOf(item.model) === tier)
+fn find_tier(tier: ModelTier, mode: WorkerMode, other: bool, avoid: Option<EngineId>, models: Vec<AvailableModel>) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(models)
+{
+  let n: usize = len(models);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
+  {
+    let m: ref AvailableModel = vec_get::<AvailableModel>(models, i);
+    if usable(m, mode, other, avoid) && tier_of(m.model) == tier {
+      return Some(i);
     }
+    i = i + 1;
   }
-  if chosen < 0 {
-    chosen = find_tier(tier, mode, other, avoid, engines, models, modes);
-  }
-  if chosen < 0 && (tier == CHEAP || tier == STRONG) {
-    chosen = find_tier(MID, mode, other, avoid, engines, models, modes);
-  }
-  return chosen;
+  return None;
 }
 
-// the effort key of the target fillSlot built for model `chosen`: pickEffort over its efforts, dropped when empty
-fn slot_effort(chosen: i64, effort: i64, words: Vec<String>, ends: Vec<i64>) -> Option<String> ! alloc
-  requires -1 <= chosen && chosen < len(ends) && -1 <= effort && effort <= 2
-  ensures (chosen < 0 || effort < 0) ==> !is_some(result)
+// usable.find(item => item.engine === example.engine && item.model.toLowerCase().includes(example.pattern))
+fn find_example(example: ref Example, mode: WorkerMode, other: bool, avoid: Option<EngineId>, models: Vec<AvailableModel>) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(models)
 {
-  if chosen < 0 {
-    return None;
+  let n: usize = len(models);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
+  {
+    let m: ref AvailableModel = vec_get::<AvailableModel>(models, i);
+    if usable(m, mode, other, avoid) && m.engine == example.engine && contains_fold(m.model, example.pattern) {
+      return Some(i);
+    }
+    i = i + 1;
   }
-  let mut lo: i64 = 0;
-  if chosen > 0 {
-    lo = vec_get::<i64>(ends, chosen - 1);
+  return None;
+}
+
+// the index of `chosen`: the example, else the slot tier, else (cheap / strong) mid
+fn choose_slot(slot: PresetSlot, example: Option<Example>, mode: WorkerMode, models: Vec<AvailableModel>,
+               avoid: Option<EngineId>) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(models)
+{
+  let mut chosen: Option<usize> = None;
+  match example {
+    Some(x) => { chosen = find_example(x, mode, slot.other_engine, avoid, models); }
+    None => {}
   }
-  let hi: i64 = vec_get::<i64>(ends, chosen);
-  // only the chosen model's range is checked (a whole-list contract would walk all n models on every call);
-  // a broken range has no effort words
-  if lo < 0 || hi < lo || hi > len(words) {
-    return None;
+  match chosen {
+    Some(c) => { return Some(c); }
+    None => {}
   }
-  let picked: Option<String> = pick_effort_in(effort, words, lo, hi);
-  match picked {
+  chosen = find_tier(slot.tier, mode, slot.other_engine, avoid, models);
+  match chosen {
+    Some(c) => { return Some(c); }
+    None => {}
+  }
+  if slot.tier == ModelTier::Cheap || slot.tier == ModelTier::Strong {
+    return find_tier(ModelTier::Mid, mode, slot.other_engine, avoid, models);
+  }
+  return None;
+}
+
+// the target built from the chosen model; an empty effort word is dropped (`effort ? { effort } : {}`)
+fn target_of(m: ref AvailableModel, level: Option<EffortLevel>) -> RoleTarget ! alloc
+{
+  let mut effort: Option<String> = None;
+  match pick_effort(level, m.efforts) {
     Some(e) => {
       if len(e) > 0 {
-        return Some(move e);
+        effort = Some(move e);
       }
-      return None;
     }
-    None => {
-      return None;
-    }
+    None => {}
   }
+  return RoleTarget { engine: m.engine, model: own(m.model), effort: move effort };
 }
 
-pub fn fill_slot_index(tier: i64, effort: i64, other: bool, ex_engine: i64, ex_pattern: str, mode: i64, avoid: i64,
-                       engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>, words: Vec<String>, ends: Vec<i64>) -> i64
-  requires len(engines) == len(models) && len(modes) == len(models) && len(ends) == len(models)
-  requires 0 <= mode && mode < 4 && -1 <= effort && effort <= 2
-  ensures len(models) == 0 ==> result == -1
-  ensures -1 <= result && result < len(models)
+pub fn fill_slot(slot: PresetSlot, example: Option<Example>, mode: WorkerMode, models: Vec<AvailableModel>,
+                 avoid: Option<EngineId>) -> Option<RoleTarget> ! alloc
+  ensures len(models) == 0 ==> !is_some(result)
 {
-  return fill_slot(tier, other, ex_engine, ex_pattern, mode, avoid, engines, models, modes);
-}
-
-pub fn fill_slot_effort(tier: i64, effort: i64, other: bool, ex_engine: i64, ex_pattern: str, mode: i64, avoid: i64,
-                        engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>, words: Vec<String>, ends: Vec<i64>) -> Option<String> ! alloc
-  requires len(engines) == len(models) && len(modes) == len(models) && len(ends) == len(models)
-  requires 0 <= mode && mode < 4 && -1 <= effort && effort <= 2
-  ensures (len(models) == 0 || effort < 0) ==> !is_some(result)
-{
-  let chosen: i64 = fill_slot(tier, other, ex_engine, ex_pattern, mode, avoid, engines, models, modes);
-  return slot_effort(chosen, effort, words, ends);
+  match choose_slot(slot, example, mode, models, avoid) {
+    Some(c) => { return Some(target_of(vec_get::<AvailableModel>(models, c), slot.effort)); }
+    None => { return None; }
+  }
 }
 
 // ---------------------------------------------------------------- PRESETS
-// PRESETS[id].roles[role].use
-fn preset_use(id: i64, role: i64) -> i64
-  requires 0 <= id && id < 4 && 0 <= role && role < 9
-  ensures 0 <= result && result <= 2
+fn slot_of(tier: ModelTier, effort: EffortLevel) -> PresetSlot
 {
-  let uses: [i64; 36] = [
-    0, 1, 0, 0, 1, 0, 2, 2, 2,
-    0, 1, 0, 0, 0, 0, 2, 2, 2,
-    0, 1, 0, 0, 0, 0, 0, 2, 2,
-    0, 1, 0, 0, 0, 0, 0, 2, 2];
-  return uses[id * 9 + role];
+  return PresetSlot { tier: tier, effort: Some(effort), other_engine: false };
 }
 
-// PRESETS[id].roles[role].first (k 0) / second (k 1); code -1 absent, else tier * 8 + (effort + 1) * 2 + otherEngine
-fn preset_slot(id: i64, role: i64, k: i64) -> Slot
-  requires 0 <= id && id < 4 && 0 <= role && role < 9 && 0 <= k && k < 2
-  ensures 0 <= result.tier && result.tier <= 2 && -1 <= result.effort && result.effort <= 2
+fn other_slot(tier: ModelTier, effort: EffortLevel) -> PresetSlot
 {
-  let codes: [i64; 72] = [
-    2, 3, -1, -1, 12, -1, 2, -1, -1, -1, 2, -1, -1, -1, -1, -1, -1, -1,
-    2, 13, -1, -1, 12, -1, 12, -1, 22, -1, 2, -1, -1, -1, -1, -1, -1, -1,
-    12, -1, -1, -1, 22, -1, 14, -1, 22, 23, 2, -1, 22, 23, -1, -1, -1, -1,
-    0, -1, -1, -1, 12, -1, 12, -1, 22, -1, 2, -1, 22, -1, -1, -1, -1, -1];
-  let c: i64 = codes[(id * 9 + role) * 2 + k];
-  if c < 0 {
-    return Slot { present: false, tier: 0, effort: -1, other: false };
-  }
-  return Slot { present: true, tier: c / 8, effort: (c / 2) % 4 - 1, other: c % 2 == 1 };
+  return PresetSlot { tier: tier, effort: Some(effort), other_engine: true };
 }
 
-// PRESETS[id].rules: frequency, reviewRounds, allowWrite, mainApplies
-pub fn preset_rules(id: i64) -> Vec<i64> ! alloc
-  requires 0 <= id && id < 4
-  ensures len(result) == 4
+fn cheap_low() -> PresetSlot
 {
-  let rules: [i64; 16] = [2, 0, 1, 0, 1, 1, 1, 0, 1, 2, 1, 0, 1, 2, 1, 0];
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, 4);
-  let mut k: i64 = 0;
-  while k < 4
-    invariant 0 <= k && k <= 4 && len(out) == k
-    decreases 4 - k
-  {
-    out = vec_push::<i64>(move out, rules[id * 4 + k]);
-    k = k + 1;
-  }
-  return move out;
+  return slot_of(ModelTier::Cheap, EffortLevel::Low);
 }
 
-// PRESETS[id].rules.notes (DEV_RULES_MARKER for lair-dev)
-pub fn preset_notes(id: i64) -> String ! alloc
-  requires 0 <= id && id < 4
+fn mid_medium() -> PresetSlot
 {
-  if id == 3 {
-    return string_from("dev-rules");
+  return slot_of(ModelTier::Mid, EffortLevel::Medium);
+}
+
+fn strong_high() -> PresetSlot
+{
+  return slot_of(ModelTier::Strong, EffortLevel::High);
+}
+
+fn one(first: PresetSlot) -> PresetRole
+{
+  return PresetRole { role_use: RoleUse::Delegate, first: Some(first), second: None };
+}
+
+fn two(first: PresetSlot, second: PresetSlot) -> PresetRole
+{
+  return PresetRole { role_use: RoleUse::Delegate, first: Some(first), second: Some(second) };
+}
+
+fn main_role() -> PresetRole
+{
+  return PresetRole { role_use: RoleUse::Main, first: None, second: None };
+}
+
+fn off_role() -> PresetRole
+{
+  return PresetRole { role_use: RoleUse::Off, first: None, second: None };
+}
+
+// PRESETS.save.roles[role]
+fn save_role(role: RoleId) -> PresetRole
+{
+  match role {
+    RoleId::Research => { return two(cheap_low(), other_slot(ModelTier::Cheap, EffortLevel::Low)); }
+    RoleId::Design => { return main_role(); }
+    RoleId::Implement => { return one(mid_medium()); }
+    RoleId::Verify => { return one(cheap_low()); }
+    RoleId::Review => { return main_role(); }
+    RoleId::Chores => { return one(cheap_low()); }
+    _ => { return off_role(); }
   }
-  return string_new();
+}
+
+// PRESETS.balanced.roles[role]
+fn balanced_role(role: RoleId) -> PresetRole
+{
+  match role {
+    RoleId::Research => { return two(cheap_low(), other_slot(ModelTier::Mid, EffortLevel::Medium)); }
+    RoleId::Design => { return main_role(); }
+    RoleId::Implement => { return one(mid_medium()); }
+    RoleId::Verify => { return one(mid_medium()); }
+    RoleId::Review => { return one(strong_high()); }
+    RoleId::Chores => { return one(cheap_low()); }
+    _ => { return off_role(); }
+  }
+}
+
+// PRESETS.best.roles[role]
+fn best_role(role: RoleId) -> PresetRole
+{
+  match role {
+    RoleId::Research => { return one(mid_medium()); }
+    RoleId::Design => { return main_role(); }
+    RoleId::Implement => { return one(strong_high()); }
+    RoleId::Verify => { return one(slot_of(ModelTier::Mid, EffortLevel::High)); }
+    RoleId::Review => { return two(strong_high(), other_slot(ModelTier::Strong, EffortLevel::High)); }
+    RoleId::Chores => { return one(cheap_low()); }
+    RoleId::Debate => { return two(strong_high(), other_slot(ModelTier::Strong, EffortLevel::High)); }
+    _ => { return off_role(); }
+  }
+}
+
+// PRESETS['lair-dev'].roles[role]
+fn lair_dev_role(role: RoleId) -> PresetRole
+{
+  match role {
+    RoleId::Research => { return one(PresetSlot { tier: ModelTier::Cheap, effort: None, other_engine: false }); }
+    RoleId::Design => { return main_role(); }
+    RoleId::Implement => { return one(mid_medium()); }
+    RoleId::Verify => { return one(mid_medium()); }
+    RoleId::Review => { return one(strong_high()); }
+    RoleId::Chores => { return one(cheap_low()); }
+    RoleId::Debate => { return one(strong_high()); }
+    _ => { return off_role(); }
+  }
+}
+
+fn preset_role(id: PresetId, role: RoleId) -> PresetRole
+{
+  match id {
+    PresetId::Save => { return save_role(role); }
+    PresetId::Balanced => { return balanced_role(role); }
+    PresetId::Best => { return best_role(role); }
+    PresetId::LairDev => { return lair_dev_role(role); }
+  }
+}
+
+// PRESETS[id].rules (notes: DEV_RULES_MARKER for lair-dev)
+pub fn preset_rules(id: PresetId) -> PresetRules ! alloc
+  ensures result.review_rounds <= 2 && result.allow_write && !result.main_applies
+{
+  match id {
+    PresetId::Save => { return PresetRules { frequency: Frequency::Low, review_rounds: 0, allow_write: true, main_applies: false, notes: string_new() }; }
+    PresetId::Balanced => { return PresetRules { frequency: Frequency::Normal, review_rounds: 1, allow_write: true, main_applies: false, notes: string_new() }; }
+    PresetId::Best => { return PresetRules { frequency: Frequency::Normal, review_rounds: 2, allow_write: true, main_applies: false, notes: string_new() }; }
+    PresetId::LairDev => { return PresetRules { frequency: Frequency::Normal, review_rounds: 2, allow_write: true, main_applies: false, notes: string_from("dev-rules") }; }
+  }
 }
 
 // ---------------------------------------------------------------- fillPreset (roles part)
-fn fill_preset(id: i64, engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>, words: Vec<String>, ends: Vec<i64>) -> Vec<RoleFill> ! alloc
-  requires 0 <= id && id < 4
-  requires len(engines) == len(models) && len(modes) == len(models) && len(ends) == len(models)
-  ensures len(result) == ROLES
-  ensures forall q in 0..ROLES: 0 <= result[q].n && result[q].n <= 2
+fn fill_role(def: PresetRole, mode: WorkerMode, models: Vec<AvailableModel>) -> RoleFill ! alloc
+{
+  let none: Option<Example> = None;
+  let mut targets: Vec<RoleTarget> = vec_new::<RoleTarget>();
+  let mut avoid: Option<EngineId> = None;
+  match def.first {
+    Some(s) => {
+      match fill_slot(s, none, mode, models, None) {
+        Some(t) => {
+          avoid = Some(t.engine);
+          targets = vec_push::<RoleTarget>(move targets, move t);
+        }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  match def.second {
+    Some(s) => {
+      match fill_slot(s, none, mode, models, avoid) {
+        Some(t) => { targets = vec_push::<RoleTarget>(move targets, move t); }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  if def.role_use == RoleUse::Delegate && len(targets) > 0 {
+    return RoleFill { role_use: def.role_use, targets: Some(move targets) };
+  }
+  return RoleFill { role_use: def.role_use, targets: None };
+}
+
+pub fn fill_preset(id: PresetId, models: Vec<AvailableModel>) -> Vec<RoleFill> ! alloc
+  ensures len(result) == 9
 {
   let mut roles: Vec<RoleFill> = vec_new::<RoleFill>();
-  vec_reserve::<RoleFill>(inout roles, ROLES);
-  let mut role: i64 = 0;
-  while role < ROLES
-    invariant 0 <= role && role <= ROLES && len(roles) == role
-    invariant forall q in 0..role: 0 <= roles[q].n && roles[q].n <= 2
-    decreases ROLES - role
+  vec_reserve::<RoleFill>(inout roles, i64(ROLES));
+  let mut i: usize = 0;
+  while i < ROLES
+    invariant i <= ROLES && len(roles) == i64(i)
+    decreases ROLES - i
   {
-    let use_code: i64 = preset_use(id, role);
-    let mode: i64 = role_default_mode(role);
-    let s1: Slot = preset_slot(id, role, 0);
-    let s2: Slot = preset_slot(id, role, 1);
-    let mut first: i64 = -1;
-    if s1.present {
-      first = fill_slot(s1.tier, s1.other, -1, "", mode, -1, engines, models, modes);
-    }
-    let mut avoid: i64 = -1;
-    if first >= 0 {
-      avoid = vec_get::<i64>(engines, first);
-    }
-    let mut second: i64 = -1;
-    if s2.present {
-      second = fill_slot(s2.tier, s2.other, -1, "", mode, avoid, engines, models, modes);
-    }
-    let mut n: i64 = 0;
-    if first >= 0 {
-      n = n + 1;
-    }
-    if second >= 0 {
-      n = n + 1;
-    }
-    if use_code != DELEGATE {
-      n = 0;
-    }
-    let e1: Option<String> = slot_effort(second, s2.effort, words, ends);
-    if first < 0 {
-      roles = vec_push::<RoleFill>(move roles, RoleFill { use_code: use_code, n: n, i0: second, e0: move e1, i1: -1, e1: None });
-    } else {
-      let e0: Option<String> = slot_effort(first, s1.effort, words, ends);
-      roles = vec_push::<RoleFill>(move roles, RoleFill { use_code: use_code, n: n, i0: first, e0: move e0, i1: second, e1: move e1 });
-    }
-    role = role + 1;
+    let role: RoleId = role_at(i);
+    roles = vec_push::<RoleFill>(move roles, fill_role(preset_role(id, role), role_default_mode(role), models));
+    i = i + 1;
   }
   return move roles;
-}
-
-// per role: use, target count (0: targets null), first target index, second target index (-1 past the count)
-pub fn fill_preset_roles(id: i64, engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>, words: Vec<String>, ends: Vec<i64>) -> Vec<i64> ! alloc
-  requires 0 <= id && id < 4
-  requires len(engines) == len(models) && len(modes) == len(models) && len(ends) == len(models)
-  ensures len(result) == 36
-{
-  let roles: Vec<RoleFill> = fill_preset(id, engines, models, modes, words, ends);
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, 36);
-  let mut role: i64 = 0;
-  while role < len(roles)
-    invariant 0 <= role && role <= len(roles) && len(out) == 4 * role
-    decreases len(roles) - role
-  {
-    let n: i64 = vec_get::<RoleFill>(roles, role).n;
-    out = vec_push::<i64>(move out, vec_get::<RoleFill>(roles, role).use_code);
-    out = vec_push::<i64>(move out, n);
-    if n >= 1 {
-      out = vec_push::<i64>(move out, vec_get::<RoleFill>(roles, role).i0);
-    } else {
-      out = vec_push::<i64>(move out, -1);
-    }
-    if n >= 2 {
-      out = vec_push::<i64>(move out, vec_get::<RoleFill>(roles, role).i1);
-    } else {
-      out = vec_push::<i64>(move out, -1);
-    }
-    role = role + 1;
-  }
-  return move out;
-}
-
-// the effort of target k of a role (None: no effort key, or no such target)
-pub fn fill_preset_effort(id: i64, role: i64, k: i64, engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>,
-                          words: Vec<String>, ends: Vec<i64>) -> Option<String> ! alloc
-  requires 0 <= id && id < 4 && 0 <= role && role < 9 && 0 <= k && k < 2
-  requires len(engines) == len(models) && len(modes) == len(models) && len(ends) == len(models)
-{
-  let roles: Vec<RoleFill> = fill_preset(id, engines, models, modes, words, ends);
-  if k >= vec_get::<RoleFill>(roles, role).n {
-    return None;
-  }
-  if k == 0 {
-    match vec_get::<RoleFill>(roles, role).e0 {
-      Some(e) => {
-        return Some(own(e));
-      }
-      None => {
-        return None;
-      }
-    }
-  }
-  match vec_get::<RoleFill>(roles, role).e1 {
-    Some(e) => {
-      return Some(own(e));
-    }
-    None => {
-      return None;
-    }
-  }
 }

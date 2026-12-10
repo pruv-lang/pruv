@@ -1,7 +1,7 @@
-// LMAP-AP output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds rolepick.ts (src/shared/role-policy.ts at 6b68cbdf, lines 8..307, asserted line for line, plus
-// the ENGINE_IDS line 470 of src/shared/contracts.ts) and spec.ts, the same lines with ASCII `toLowerCase()` (KD-2).
-// Node strips the types and runs the lines.
+// LMAP-ACW output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// run.py's lair copy holds rolepick.ts (Lair dc75b4738: src/shared/role-policy.ts lines 8-178, then
+// src/logic/role-policy-core.ts lines 11-145, then line 466 of src/shared/contracts.ts, each range asserted by number
+// and sha256) and spec.ts, the same lines with ASCII `toLowerCase()` (KD-2). Node strips the types and runs the lines.
 // Case kinds and results (texts are hex UTF-8):
 //   R role / O role / I engine      ROLE_IDS[role] S<hex>, OPTIONAL_ROLES.has 0|1, ENGINE_IDS[engine] S<hex>
 //   A role / D role                 appUse / roleDefaultMode as a code

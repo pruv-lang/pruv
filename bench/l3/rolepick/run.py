@@ -1,19 +1,21 @@
-"""LMAP-AP runner: generated cases (boundaries + random) judged by Node on the Lair source at 6b68cbdf, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small perf cell (M/L) against hand.
-The fillSlot / fillPreset entries (`&[String]` next to `Vec<i64>` params) are entries on both back ends
-(LMAPAJ-G1 closed), so the S / P cases run on rs/rust and rs/llvm.
+"""LMAP-ACW runner: generated cases (boundaries + random + fixed) judged by Node on the Lair source at dc75b4738, hand
+Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check (fns and types); a perf smoke
+(M/L, time, allocations, peak heap, max RSS) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '6b68cbdf'
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/shared/role-policy.ts'
+CORE = 'src/logic/role-policy-core.ts'
 CONTRACTS = 'src/shared/contracts.ts'
+sys.path.insert(0, str(HERE.parents[2] / 'tests'))
+import llvm_lto  # noqa: E402
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -23,20 +25,20 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=2000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--sizes', default='50,5000', help='perf model counts for the M and L cells')
-ap.add_argument('--lair-copy', help=f'a folder holding {SRC} and {CONTRACTS} at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help=f'a folder holding {SRC}, {CORE} and {CONTRACTS} at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/rolepick.rs'
 
-# The judged lines: role-policy.ts at 6b68cbdf is 307 lines; lines 1..7 are the header comment and the type-only
-# import, lines 8..307 (from the ROLE_IDS comment to the end of fillPreset) are loaded, with ENGINE_IDS (contracts.ts
-# line 470) appended. The line counts, the first and the last lines are asserted.
-FIRST = '/** 기본 6 + 선택 3(설계 1절). 순서는 화면 표 순서다. */'
-LAST_BUT_ONE = '  return { preset: id, roles, rules };'
-ENGINE_LINE = ("export const ENGINE_IDS: readonly EngineId[] = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', "
-               "'gemini', 'copilot', 'cursor'];")
+# The judged lines at LAIR_COMMIT, loaded in this order into one file (the second range uses names of the first, so no
+# import is needed): (path, first line, last line, sha256 of the lines joined by '\n').
+RANGES = [
+    (SRC, 8, 178, 'b51b68a5d0f6d52d45fa8c3de4128132759a70fb04eec6f941056f4d93bc6de8'),
+    (CORE, 11, 145, '47fe50b15070de0a53a6922ba5d099e7bbe625b7e5dba203b1a4c38c9f4081e2'),
+    (CONTRACTS, 466, 466, '9c51e8a54c67ca399e6e5891cad0669ad2a768c08487cf99ededdde0fda36f42'),
+]
 # spec.ts: the port's rule. KD-2: `toLowerCase()` is ASCII A..Z.
 SPEC_PRELUDE = "const L = (s: string) => s.replace(/[A-Z]/g, c => String.fromCharCode(c.charCodeAt(0) + 32));\n"
 
@@ -53,13 +55,14 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    lines = git_show(SRC).split('\n')
-    assert len(lines) == 308 and lines[307] == '' and lines[7] == FIRST and lines[305] == LAST_BUT_ONE \
-        and lines[306] == '}', 'not the 6b68cbdf role-policy.ts'
-    eng = git_show(CONTRACTS).split('\n')
-    assert eng[469] == ENGINE_LINE, 'not the 6b68cbdf ENGINE_IDS line'
-    body = lines[7:307] + [eng[469]]
-    s = '\n'.join(body) + '\n'
+    parts, count = [], 0
+    for path, a, b, h in RANGES:
+        w = '\n'.join(git_show(path).split('\n')[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (path, a, b)
+        parts.append(w)
+        count += b - a + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    s = '\n'.join(parts) + '\n'
     (dst / 'rolepick.ts').write_text(s)
     t = re.sub(r'([\w.]+)\.toLowerCase\(\)', lambda m: f'L({m.group(1)})', s)
     assert s.count('.toLowerCase()') == 2 and '.toLowerCase()' not in t, 'every KD-2 site is edited'
@@ -120,6 +123,29 @@ FIXED_MODELS = [
 ]
 
 
+def fixed_cases():
+    """inputs the random generator rarely makes (LMAPWXWY-T1)"""
+    out = []
+    none = [model(0, 'gpt-5', 0, ['low'])]                          # one model with no modes
+    absent, empty = [model(0, 'gpt-5', 15, None)], [model(0, 'gpt-5', 15, [])]
+    for ms in ([], none, absent, empty):
+        out.append({'p': 'S', 'tier': 1, 'l': 1, 'o': 0, 'xe': -1, 'xp': '', 'mode': 0, 'av': -1, 'ms': ms})
+        out += [{'p': 'P', 'id': i, 'ms': ms} for i in range(4)]
+    for l in (0, 1, 2):
+        out += [{'p': 'E', 'l': l, 'ef': None}, {'p': 'E', 'l': l, 'ef': []}]
+        # the level word is not in the list, 1 / 2 / 3 words
+        out += [{'p': 'E', 'l': l, 'ef': [hx(w) for w in ws]} for ws in (['a'], ['a', 'b'], ['a', 'b', 'c'])]
+    L = lambda ts=0, t=(), fs=0, f=0, ss=0, s=0: {'ts': ts, 't': list(t), 'fs': fs, 'f': f, 'ss': ss, 's': s}
+    for state in (0, 1, 2):                                          # Inherit / Clear / Set on each of the three
+        for base in ([], [5, 6, 7]):
+            out.append({'p': 'G', 'b': base, 'ly': [L(ts=state, t=[8, 9])]})
+            out.append({'p': 'G', 'b': base, 'ly': [L(fs=state, f=8)]})
+            out.append({'p': 'G', 'b': base, 'ly': [L(ss=state, s=9)]})
+    out += [{'p': 'G', 'b': b, 'ly': [L(ts=2, t=[])]} for b in ([], [5, 6, 7])]
+    out.append({'p': 'G', 'b': [5], 'ly': [L(ts=2, t=[]), L(ss=2, s=9)]})
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -169,7 +195,9 @@ def gen_cases():
                 ly.append(L(r.choice([0, 0, 1, 2]), [r.randint(1, 9) for _ in range(r.randint(0, 4))],
                             r.choice([0, 0, 1, 2]), r.randint(1, 9), r.choice([0, 0, 1, 2]), r.randint(1, 9)))
             cases.append({'p': 'G', 'b': [r.randint(1, 9) for _ in range(r.randint(0, 4))], 'ly': ly})
-    return cases
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} generated + {len(fixed)} fixed')
+    return cases + fixed
 
 
 def efforts_field(ef):
@@ -221,15 +249,14 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'rolepick', str(out))
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra, err = llvm_lto.host_objects(g.RUSTC, clang, sol['ll'], HERE.parents[2] / 'pruvc/runtime.c', str(out), 'gen')
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
-    cfg = ['--cfg', 'llvm'] if backend == 'llvm' else []
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra],
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra],
                        capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
@@ -295,21 +322,24 @@ def run_cases(cases, expect):
 MUTANTS = [
     ('lower_off', '    return b + 32;\n', '    return b + 31;\n'),
     ('cheap_lite', '"small", "lite"]', '"small", "lyte"]'),
-    ('strong_first', '    if contains_fold(model, cheap[k]) {\n      return CHEAP;', '    if contains_fold(model, cheap[k]) {\n      return STRONG;'),
-    ('effort_mid', 'words, lo + (hi - lo) / 2)', 'words, lo + (hi - lo + 1) / 2)'),
-    ('effort_high_last', 'words, hi - 1)', 'words, lo)'),
+    ('strong_first', '      return ModelTier::Cheap;\n', '      return ModelTier::Strong;\n'),
+    ('effort_mid', 'vec_get::<String>(efforts, n / 2)', 'vec_get::<String>(efforts, (n + 1) / 2)'),
+    ('effort_high_last', 'vec_get::<String>(efforts, n - 1)', 'vec_get::<String>(efforts, 0)'),
     ('effort_empty_kept', '      if len(e) > 0 {', '      if len(e) >= 0 {'),
-    ('other_engine', '(!other || vec_get::<i64>(engines, i) != avoid)', '(!other || vec_get::<i64>(engines, i) == avoid)'),
-    ('mid_fallback_strong', 'if chosen < 0 && (tier == CHEAP || tier == STRONG) {', 'if chosen < 0 && tier == CHEAP {'),
-    ('mode_bit', '(vec_get::<i64>(modes, i) >> mode) & 1 == 1', '(vec_get::<i64>(modes, i) >> mode) & 1 == 0'),
-    ('preset_best_verify', '    12, -1, -1, -1, 22, -1, 14, -1,', '    12, -1, -1, -1, 22, -1, 12, -1,'),
-    # `use_code != DELEGATE -> n = 0` is dead for the four presets (main / off roles have no slots), so its mutant is
+    ('other_engine', 'Some(e) => { return m.engine != e; }', 'Some(e) => { return m.engine == e; }'),
+    ('mid_fallback_strong', 'if slot.tier == ModelTier::Cheap || slot.tier == ModelTier::Strong {', 'if slot.tier == ModelTier::Cheap {'),
+    ('mode_bit', 'if vec_get::<WorkerMode>(m.modes, i) == mode {', 'if vec_get::<WorkerMode>(m.modes, i) != mode {'),
+    ('preset_best_verify', 'one(slot_of(ModelTier::Mid, EffortLevel::High))', 'one(slot_of(ModelTier::Mid, EffortLevel::Medium))'),
+    # `use != delegate -> no targets` is dead for the four presets (main / off roles have no slots), so its mutant is
     # equivalent; the avoid engine of the second slot is the live one.
-    ('second_avoid', '      avoid = vec_get::<i64>(engines, first);', '      avoid = -1;'),
-    ('merge_hole', '  if second >= 0 && size < 2 {\n    size = 2;', '  if second >= 0 && size < 1 {\n    size = 1;'),
-    ('merge_targets_reset', '      first = -1;\n      second = -1;\n    } else {', '      first = -1;\n    } else {'),
-    ('app_use_verify', '  if role == 1 || role == 3 {\n    return MAIN;', '  if role == 1 {\n    return MAIN;'),
-    ('example_engine', '&& vec_get::<i64>(engines, i) == ex_engine', '&& vec_get::<i64>(engines, i) != ex_engine'),
+    ('second_avoid', '          avoid = Some(t.engine);\n', '          avoid = None;\n'),
+    ('merge_hole', '      if size < 2 {\n        size = 2;', '      if size < 1 {\n        size = 1;'),
+    ('merge_targets_reset', '          n = MAX_ITEMS;\n        }\n        first = None;\n        second = None;\n', '          n = MAX_ITEMS;\n        }\n        first = None;\n'),
+    ('app_use_verify', '  if role == RoleId::Design || role == RoleId::Verify {\n    return RoleUse::Main;', '  if role == RoleId::Design {\n    return RoleUse::Main;'),
+    ('example_engine', 'm.engine == example.engine', 'm.engine != example.engine'),
+    ('save_freq', 'PresetId::Save => { return PresetRules { frequency: Frequency::Low,', 'PresetId::Save => { return PresetRules { frequency: Frequency::High,'),
+    ('field_clear', '        match layer.first {\n          Field::Inherit => {}\n', '        match layer.first {\n          Field::Inherit => {}\n          Field::Clear => {}\n'),
+    ('avoid_ignored', '  if !other {\n    return true;', '  if !other || other {\n    return true;'),
 ]
 
 
@@ -336,36 +366,79 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'allocs, peak heap B, max RSS KB are Pruv/hand; load {os.getloadavg()[0]:.1f})')
         for n in args.sizes.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<7} models={n:<5} pruv {j['median_ns']:>11} hand {h['median_ns']:>11} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+            rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+            for lane in [x[:-5] for x in rows if x.endswith('_pruv')]:
+                j, h = rows[lane + '_pruv'], rows[lane + '_hand']
+                mj, mh = memory(exe, n, lane + '_pruv'), memory(exe, n, lane + '_hand')
+                print(f"  {lane:<7} models={n:<5} pruv {j['median_ns']:>11} hand {h['median_ns']:>11} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mj['allocs']}/{mh['allocs']} "
+                      f"peak {mj['peak_heap']}/{mh['peak_heap']} rss {mj['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+# ---------------------------------------------------------------- structure
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'(?m)^\s*//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()
