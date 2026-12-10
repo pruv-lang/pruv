@@ -1,6 +1,6 @@
-// LMAP-CD output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one result line per case.
-// run.py's lair copy `lair.ts` is src/shared/file-types.ts at cabeafa5, the whole file (30 lines) as written, asserted
-// line by line (README "Pieces"); it imports nothing. Every case is also run through the spec judge below (README
+// LMAP-ACQ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one result line per case.
+// run.py's lair copy `lair.ts` is lines 1-14 and 18-33 of src/shared/file-types.ts at dc75b4738 (30 lines) as written,
+// asserted by number and sha256 (README "Pieces"); it imports nothing. Every case is also run through the spec judge below (README
 // "Known differences"): KD-1 a key inherited from Object.prototype (`constructor`, `__proto__`) gives a non-string
 // kind in the TS, the spec gives 'other'; KD-2 the TS lower case is Unicode, the spec (and the port) lowers ASCII only.
 // When the TS and the spec differ the line is `<spec>\t<KD id>`; run.py counts the tags and compares the spec value.

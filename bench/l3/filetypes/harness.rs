@@ -1,8 +1,9 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-CD harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both lanes.
+// LMAP-ACQ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both lanes;
+// `mem <M|L> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the max RSS).
 // The compiled Pruv module and hand Rust are the SOL / HAND path slots; the OUTIMPL slot adds the rs/llvm result type.
 // Encodings as judge.mjs: a text is the hex of its UTF-8 bytes (`-` = empty in case lines, '' in results), a kind its
-// text, a bool 0 / 1.
+// lower-case name (made from the enum only here), a bool 0 / 1.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,9 +13,15 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -29,7 +36,21 @@ fn unhex(h: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn hx(s: &[u8]) -> String { s.iter().map(|b| format!("{b:02x}")).collect() }
-fn st(t: &[u8]) -> String { String::from_utf8(t.to_vec()).unwrap() }
+
+// the kind as a number and its lower-case name, the same code for both enums
+macro_rules! kind_fns {
+    ($num:ident, $m:ident) => {
+        fn $num(k: $m::FileKind) -> usize {
+            match k {
+                $m::FileKind::Image => 0, $m::FileKind::Video => 1, $m::FileKind::Audio => 2,
+                $m::FileKind::Doc => 3, $m::FileKind::Code => 4, $m::FileKind::Other => 5,
+            }
+        }
+    };
+}
+kind_fns!(num_hand, hand);
+kind_fns!(num_sol, sol);
+const KINDS: [&str; 6] = ["image", "video", "audio", "doc", "code", "other"];
 
 // E name | K name | Q value | M name query
 fn case(line: &str) -> String {
@@ -37,7 +58,7 @@ fn case(line: &str) -> String {
     let a = unhex(w[1]);
     let (h, p) = match w[0] {
         "E" => (hx(hand::file_ext(&a).text()), hx(sol::file_ext(&a).text())),
-        "K" => (st(hand::file_kind(&a).text()), st(sol::file_kind(&a).text())),
+        "K" => (KINDS[num_hand(hand::file_kind(&a))].to_string(), KINDS[num_sol(sol::file_kind(&a))].to_string()),
         "Q" => (hx(hand::normalize_query(&a).text()), hx(sol::normalize_query(&a).text())),
         "M" => {
             let q = unhex(w[2]);
@@ -84,23 +105,44 @@ const QUERIES: [&str; 4] = ["", "RePort", "정리", "zz-miss-query"];
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
+type Lane<'a> = (&'static str, Box<dyn Fn() -> u64 + 'a>);
+
+// the names of a cell, built once outside every timed loop
+fn inputs(cell: &str) -> (Vec<String>, usize, Vec<String>, usize) {
+    if cell == "M" { (names(100), 2000, names(100), 2000) } else { (names(100_000), 2, names(10_000), 20) }
+}
+
+fn lanes<'a>(kn: &'a Vec<String>, kreps: usize, mn: &'a Vec<String>, mreps: usize) -> Vec<Lane<'a>> {
+    vec![
+        ("kind_hand", Box::new(move || (0..kreps).map(|_| {
+            black_box(kn).iter().map(|x| num_hand(black_box(hand::file_kind(x))) as u64).sum::<u64>()
+        }).sum())),
+        ("kind_pruv", Box::new(move || (0..kreps).map(|_| {
+            black_box(kn).iter().map(|x| num_sol(black_box(sol::file_kind(x))) as u64).sum::<u64>()
+        }).sum())),
+        ("match_hand", Box::new(move || (0..mreps).map(|_| {
+            black_box(mn).iter().enumerate().map(|(i, x)| hand::matches_file_name(x, QUERIES[i % 4]) as u64).sum::<u64>()
+        }).sum())),
+        ("match_pruv", Box::new(move || (0..mreps).map(|_| {
+            black_box(mn).iter().enumerate().map(|(i, x)| sol::matches_file_name(x, QUERIES[i % 4]) as u64).sum::<u64>()
+        }).sum())),
+    ]
+}
+
+fn mem(cell: &str, lane: &str) {
+    let (kn, kreps, mn, mreps) = inputs(cell);
+    let all = lanes(&kn, kreps, &mn, mreps);
+    let run = &all.iter().find(|l| l.0 == lane).expect("lane").1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
+}
+
 fn perf(rounds: usize, cell: &str) {
-    let (kn, kreps) = if cell == "M" { (names(100), 2000usize) } else { (names(100_000), 2usize) };
-    let (mn, mreps) = if cell == "M" { (names(100), 2000usize) } else { (names(10_000), 20usize) };
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("kind_hand", Box::new(|| (0..kreps).map(|_| {
-            black_box(&kn).iter().map(|x| hand::file_kind(x).text().len() as u64).sum::<u64>()
-        }).sum())),
-        ("kind_pruv", Box::new(|| (0..kreps).map(|_| {
-            black_box(&kn).iter().map(|x| sol::file_kind(x).text().len() as u64).sum::<u64>()
-        }).sum())),
-        ("match_hand", Box::new(|| (0..mreps).map(|_| {
-            black_box(&mn).iter().enumerate().map(|(i, x)| hand::matches_file_name(x, QUERIES[i % 4]) as u64).sum::<u64>()
-        }).sum())),
-        ("match_pruv", Box::new(|| (0..mreps).map(|_| {
-            black_box(&mn).iter().enumerate().map(|(i, x)| sol::matches_file_name(x, QUERIES[i % 4]) as u64).sum::<u64>()
-        }).sum())),
-    ];
+    let (kn, kreps, mn, mreps) = inputs(cell);
+    let lanes = lanes(&kn, kreps, &mn, mreps);
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
     for pair in lanes.chunks(2) {
         let mut times = [Vec::new(), Vec::new()];
@@ -132,6 +174,7 @@ fn main() {
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <M|L>"),
+        "mem" => mem(&args[2], &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <M|L> | mem <M|L> <lane>"),
     }
 }
