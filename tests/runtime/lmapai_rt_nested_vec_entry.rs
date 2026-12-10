@@ -84,4 +84,16 @@ fn run() {
 
     assert_eq!(f, vec![vec![true], vec![true, false], vec![true, false, true], vec![true, false, true, false]]);
     println!("{}", f.iter().flatten().filter(|b| **b).count());
+
+    // LG7-8 (R-6f-12b): the rows passed back in as hand Rust `&Vec<Vec<T>>`; up to 32 rows the rs/llvm row views
+    // live on the stack (no allocation, as the rs/rust borrow). The first call probes the String word order once per
+    // process (rs/llvm pruv__string_order, one small String), so it runs before the count.
+    assert_eq!(sol::cell_bytes(&Vec::new()), 0);
+    let before = ALLOCS.load(Ordering::Relaxed);
+    let got = (sol::cell_bytes(&owned), sol::widest(&owned), sol::head_len(&owned), sol::grid_sum(&g), sol::true_count(&f));
+    println!("params {} {} {} {} {} allocs {}", got.0, got.1, got.2, got.3, got.4, ALLOCS.load(Ordering::Relaxed) - before);
+    // more than 32 rows (rs/llvm: one heap block of row views, freed after the call), and empty outer vectors
+    let big: Vec<Vec<String>> = (0..40).map(|k| vec![k.to_string(), String::new()]).collect();
+    println!("big {} {} {}", sol::cell_bytes(&big), sol::widest(&big), sol::head_len(&big));
+    println!("empty {} {} {}", sol::cell_bytes(&Vec::new()), sol::grid_sum(&Vec::new()), sol::true_count(&vec![Vec::new()]));
 }

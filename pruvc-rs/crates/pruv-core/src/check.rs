@@ -4294,7 +4294,9 @@ impl Checker {
             // LG7-5 (R-6e-22b): `Vec<Vec<T>>` is internal only, also inside a record or enum of an entry (LG7-8).
             // LG7-7 (R-6f-12a): a bare `Vec<Vec<T>>` result moves to the host by value (Rust `-> Vec<Vec<T>>`).
             let nested_result = crate::llvmgen::host_nested_vec_ret(f).is_some();
-            for (what, ty) in f.params.iter().map(|p| (format!("parameter {}", p.name), p.ty.as_str()))
+            // LG7-8 (R-6f-12b): a bare read `Vec<Vec<T>>` parameter is lent as is (Rust `&Vec<Vec<T>>`).
+            for (what, ty) in f.params.iter().filter(|p| crate::llvmgen::host_nested_vec_param(p).is_none())
+                .map(|p| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("result".to_string(), f.ret.as_str())).filter(|_| !nested_result))
             {
                 if self.holds_nested_vec(&GType::from_key(ty), &mut HashSet::new()) {
@@ -4309,6 +4311,7 @@ impl Checker {
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6f-9 (LG-13): a read or `take` `Vec<String>` parameter (Rust `&Vec<String>` / `Vec<String>`).
                     || p.mode_pos.is_none() && p.ty == "vec<string>"
+                    || crate::llvmgen::host_nested_vec_param(p).is_some()
                     // R-6f-11 (LG-10): a read `Option<[u16]>` parameter; R-6f-15 (LMAPAS-G1): a read `Option<String>`.
                     || p.mode_pos.is_none() && !p.take && read_option_param(&p.ty)
                     || p.mode_pos.is_none() && !p.take && host_map(&p.ty)

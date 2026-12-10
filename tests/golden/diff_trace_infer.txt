@@ -1994,7 +1994,7 @@ must_reject|tests/must_reject/r6p_8_str_take.pruv	1 case: obl=0 1	--infer=a558d5
 must_reject|tests/must_reject/r6p_8_string_inout.pruv	1 case: obl=0 1	--infer=fe5891993b05
 must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	--infer=b725e6a49f62
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	--infer=a53f045f8575
-must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	--infer=dce4337a621c
+must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	--infer=bbc2b4e2f145
 must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	--infer=c01fc2f74880
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	--infer=f0b78cde8fe2
@@ -2962,8 +2962,13 @@ runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=101 1	--infer=93bd75fde6
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=d02c46b6c059
 runtime|tests/runtime/lmapai_rt_nested_vec_contract.pruv	1 case: obl=15 1	--infer=80ba2a410bad
 runtime|tests/runtime/lmapai_rt_nested_vec_drop.pruv	1 case: obl=73 1	--infer=b946661a5b50
-runtime|tests/runtime/lmapai_rt_nested_vec_entry.pruv	1 case: obl=303 1	--infer=cd6e36c3fe73
+runtime|tests/runtime/lmapai_rt_nested_vec_entry.pruv	1 case: obl=502 1	--infer=530d971a904b
+runtime|tests/runtime/lmapai_rt_nested_vec_ghost_let.pruv	1 case: obl=2 1	--infer=4a945e6f8bb4
+runtime|tests/runtime/lmapai_rt_nested_vec_ghost_read.pruv	1 case: obl=46 1	--infer=29ae763a7c75
+runtime|tests/runtime/lmapai_rt_nested_vec_len_bound.pruv	1 case: obl=2 1	--infer=114503749ec4
 runtime|tests/runtime/lmapai_rt_nested_vec_move.pruv	1 case: obl=147 1	--infer=18ff32205367
+runtime|tests/runtime/lmapai_rt_nested_vec_row_bound.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/lmapai_rt_nested_vec_rowlen.pruv	1 case: obl=22 1	--infer=85c59a6af584
 runtime|tests/runtime/lmapplan132_rt_option_enum_usize.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lmapplan132_rt_since_repro.pruv	1 case: obl=48 1	--infer=d925b430739b
 runtime|tests/runtime/lmapvb_rt_some_field_key.pruv	1 case: obl=86 1	--infer=d3a87a405c6f

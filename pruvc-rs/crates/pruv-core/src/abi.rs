@@ -1422,6 +1422,11 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             // The native descriptor goes directly to the body after the ordered record scan.
             ext.push(format!("ptr %a.{q}"));
             args.push(format!("ptr %a.{q}"));
+        } else if !field && crate::llvmgen::host_nested_param(f, p) {
+            // LG7-8 (R-6f-12b): the binding's row views; it checks the outer and row lengths (and, where the body's
+            // cell reads are not checked at the read, every String length) before the call, so nothing is walked here
+            ext.push(format!("ptr %a.{q}"));
+            args.push(format!("ptr %a.{q}"));
         } else if !field && crate::llvmgen::host_vec_string(f, p) {
             // L-LG13: the outer descriptor of { ptr, i64, i64 } elements, then each element's descriptor and UTF-8
             descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 24, i64 8)"));
@@ -1828,7 +1833,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 if take_bytes(p) { owned_bytes.insert(ptrs.len()); }
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
-            } else if crate::llvmgen::host_vec_string(f, p) {
+            } else if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_nested_param(f, p) {
                 // L-LG13: the outer descriptor itself (its element buffers are covered by the sole-owner rule)
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
             } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) && !crate::llvmgen::host_opt_vec_param(p) {

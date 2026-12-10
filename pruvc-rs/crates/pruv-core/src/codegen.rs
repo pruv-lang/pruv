@@ -2020,6 +2020,16 @@ impl<'a> Gen<'a> {
         };
         if verified {
             (g.lazy_elems, g.eq_elems) = lazy_elem_params(prog, &g.entries);
+            // LG7-8 (R-6f-12b): a read `Vec<Vec<String>>` entry parameter whose cells are read only through row
+            // locals: those reads check the 2^40 bound and the entry walks only the outer and row lengths
+            for f in prog.functions.iter().filter(|f| g.entries.contains(&f.name)) {
+                for p in f.params.iter().filter(|p| crate::llvmgen::host_nested_vec_param(p) == Some("string")) {
+                    if let Some(rows) = crate::llvmgen::nested_cell_reads(f, &p.name) {
+                        g.lazy_elems.insert((f.name.clone(), p.name.clone()));
+                        g.lazy_elems.extend(rows.into_iter().map(|r| (f.name.clone(), r)));
+                    }
+                }
+            }
             let rec = |ty: &str| g.is_recursive(ty);
             // PERF-14 S2: EqOnly fields and `take` entry parameters only under the R-6d-2 condition, and not for
             // trust_callers or raw_entries (review B8: those keep the whole walk)
@@ -9081,6 +9091,11 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || read_option(&p.ty))
         .flat_map(|p| {
             if matches!(g.table.decl(&p.ty), Some(TypeDecl::Struct(s)) if s.sealed) { return Vec::new(); }
+            if crate::llvmgen::host_nested_vec_param(p).is_some() && g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
+                // LG7-8 (R-6f-12b): the outer and row lengths; each cell is checked where a row local reads it
+                return vec![format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name),
+                    format!("for pruv_elem in {}.iter() {{ if (pruv_elem.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", pruv_elem.len()); }} }}", p.name)];
+            }
             if g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
                 // PERFRM4-E1: the elements are checked where they are read; only the vector length here
                 return vec![format!("if ({}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {}.len()); }}", p.name, p.name)];

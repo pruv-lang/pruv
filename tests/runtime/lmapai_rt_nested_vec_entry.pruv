@@ -122,3 +122,72 @@ pub fn flags(n: i64) -> Vec<Vec<bool>> ! alloc
   }
   return move rows;
 }
+
+// LG7-8 (R-6f-12b): read `Vec<Vec<T>>` parameters (hand Rust `rows: &Vec<Vec<String>>`), the rows above passed back in.
+// Cells are read through a `ref` row local, so each String's 2^40 bound is checked where it is read.
+pub fn cell_bytes(rows: Vec<Vec<String>>) -> usize {
+  let mut total: usize = 0;
+  for i in 0..len(rows) invariant total <= 1000000000 + 1099511627776 {
+    let row: ref Vec<String> = vec_get::<Vec<String>>(rows, i);
+    for j in 0..len(row) invariant total <= 1000000000 + 1099511627776 {
+      if total <= 1000000000 {
+        total = total + len(vec_get::<String>(row, j));
+      }
+    }
+  }
+  return total;
+}
+
+// only row lengths are read: no String of the rows is walked
+pub fn widest(rows: Vec<Vec<String>>) -> usize {
+  let mut w: usize = 0;
+  for i in 0..len(rows) {
+    if len(vec_get::<Vec<String>>(rows, i)) > w { w = len(vec_get::<Vec<String>>(rows, i)); }
+  }
+  return w;
+}
+
+fn first_cell_len(rows: Vec<Vec<String>>) -> usize {
+  if len(rows) == 0 { return 0; }
+  let row: ref Vec<String> = vec_get::<Vec<String>>(rows, 0);
+  if len(row) == 0 { return 0; }
+  return len(vec_get::<String>(row, 0));
+}
+
+// the whole vector passed on: every row and String is checked at entry
+pub fn head_len(rows: Vec<Vec<String>>) -> usize {
+  return first_cell_len(rows);
+}
+
+pub fn grid_sum(g: Vec<Vec<i64>>) -> i64
+  requires len(g) <= 100
+{
+  let mut s: i64 = 0;
+  for k in 0..len(g) invariant -100000000 * k <= s && s <= 100000000 * k {
+    let row: ref Vec<i64> = vec_get::<Vec<i64>>(g, k);
+    let mut t: i64 = 0;
+    for j in 0..len(row) invariant -1000000 * j <= t && t <= 1000000 * j {
+      if j < 100 {
+        let v: i64 = vec_get::<i64>(row, j);
+        if -1000000 <= v && v <= 1000000 { t = t + v; }
+      }
+    }
+    if -100000000 <= t && t <= 100000000 { s = s + t; }
+  }
+  return s;
+}
+
+pub fn true_count(f: Vec<Vec<bool>>) -> usize
+  requires len(f) <= 1000
+{
+  let mut n: usize = 0;
+  for k in 0..len(f) invariant n <= k * 1099511627776 {
+    let row: ref Vec<bool> = vec_get::<Vec<bool>>(f, k);
+    let mut c: usize = 0;
+    for j in 0..len(row) invariant c <= j {
+      if vec_get::<bool>(row, j) { c = c + 1; }
+    }
+    n = n + c;
+  }
+  return n;
+}

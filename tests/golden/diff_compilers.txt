@@ -2074,7 +2074,7 @@ must_reject|must_reject/r6p_8_str_take.pruv	2 cases: exit 2	llvm=9a980d1d1cf7	ru
 must_reject|must_reject/r6p_8_string_inout.pruv	2 cases: exit 2	llvm=62eabd940eb4	rust=62eabd940eb4
 must_reject|must_reject/r6p_8_vec_inout.pruv	2 cases: exit 2	llvm=4290877c8a6c	rust=4290877c8a6c
 must_reject|must_reject/r6p_8_vec_invariant.pruv	2 cases: exit 2	llvm=7b3a86a922b2	rust=7b3a86a922b2
-must_reject|must_reject/r6p_8_vec_nested.pruv	2 cases: exit 2	llvm=70dac347d0df	rust=70dac347d0df
+must_reject|must_reject/r6p_8_vec_nested.pruv	2 cases: exit 2	llvm=331a2399aed1	rust=331a2399aed1
 must_reject|must_reject/r6p_8_vec_u16.pruv	2 cases: exit 2	llvm=152df0747489	rust=152df0747489
 must_reject|must_reject/r6p_9_raw_u8.pruv	2 cases: exit 2	llvm=94c3518ee09d	rust=0cc698c0d485
 must_reject|must_reject/r6t_4d_fixed_inout_push.pruv	2 cases: exit 2	llvm=9a96aab932c8	rust=9a96aab932c8
@@ -3865,14 +3865,21 @@ runtime|runtime/lgmapl_set_param [default]	2 cases: exit 2	llvm=69b60a65e2b5	rus
 runtime|runtime/lgset1_set [--foreign-checks all]	2 cases: exit 2	llvm=5d0bb3b7c0f2	rust=5078742210fd
 runtime|runtime/lgset1_set [--no-verify]	2 cases: exit 2	llvm=f54ef12f46de	rust=3d8e96d79cf4
 runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=102276eb6b98	rust=e95123c39a63
-runtime|runtime/lmapai_rt_nested_vec_contract [--no-verify]	2 cases: exit 2	llvm=21da99e4f4d8	rust=995eecf5a4eb
-runtime|runtime/lmapai_rt_nested_vec_contract [default]	2 cases: exit 2	llvm=38c60c8c40b9	rust=723284156b27
-runtime|runtime/lmapai_rt_nested_vec_drop [--no-verify]	2 cases: exit 2	llvm=18946e686ac1	rust=81965b6fb36a
-runtime|runtime/lmapai_rt_nested_vec_drop [default]	2 cases: exit 2	llvm=bbe6df6a570d	rust=cd81cbd971d5
-runtime|runtime/lmapai_rt_nested_vec_entry [--no-verify]	2 cases: exit 2	llvm=9ff2da250198	rust=489413296a71
-runtime|runtime/lmapai_rt_nested_vec_entry [default]	2 cases: exit 2	llvm=04f7db2cc7f9	rust=d3d32cab704c
-runtime|runtime/lmapai_rt_nested_vec_move [--no-verify]	2 cases: exit 2	llvm=4929ba824eea	rust=4b46b94bf010
-runtime|runtime/lmapai_rt_nested_vec_move [default]	2 cases: exit 2	llvm=6aa82a39d294	rust=10fef9509510
+runtime|runtime/lmapai_rt_nested_vec_contract [--no-verify]	2 cases: exit 2	llvm=5aa955272665	rust=995eecf5a4eb
+runtime|runtime/lmapai_rt_nested_vec_contract [default]	2 cases: exit 2	llvm=2c8c101f5c61	rust=723284156b27
+runtime|runtime/lmapai_rt_nested_vec_drop [--no-verify]	2 cases: exit 2	llvm=4b0932f3eafd	rust=81965b6fb36a
+runtime|runtime/lmapai_rt_nested_vec_drop [default]	2 cases: exit 2	llvm=b9630caf91c2	rust=cd81cbd971d5
+runtime|runtime/lmapai_rt_nested_vec_entry [--no-verify]	2 cases: exit 2	llvm=dedd7cb8cf02	rust=b344ebea69a7
+runtime|runtime/lmapai_rt_nested_vec_entry [default]	2 cases: exit 2	llvm=c79f53d0988c	rust=5d66fd270458
+runtime|runtime/lmapai_rt_nested_vec_ghost_let [default]	2 cases: exit 2	llvm=da4393366dbb	rust=8c3be7a275b7
+runtime|runtime/lmapai_rt_nested_vec_ghost_read [default]	2 cases: exit 2	llvm=edeba031a579	rust=f9f2abd63456
+runtime|runtime/lmapai_rt_nested_vec_len_bound [--no-verify]	2 cases: exit 2	llvm=f16e6bb37d8c	rust=7259ed8e498b
+runtime|runtime/lmapai_rt_nested_vec_len_bound [default]	2 cases: exit 2	llvm=2d52ac0f0097	rust=3fca1f827f16
+runtime|runtime/lmapai_rt_nested_vec_move [--no-verify]	2 cases: exit 2	llvm=0c482ab4021a	rust=4b46b94bf010
+runtime|runtime/lmapai_rt_nested_vec_move [default]	2 cases: exit 2	llvm=76faf831ad8c	rust=10fef9509510
+runtime|runtime/lmapai_rt_nested_vec_row_bound [--no-verify]	2 cases: exit 2	llvm=ae537b682a5e	rust=b155166f88db
+runtime|runtime/lmapai_rt_nested_vec_row_bound [default]	2 cases: exit 2	llvm=ae537b682a5e	rust=ba90959063a5
+runtime|runtime/lmapai_rt_nested_vec_rowlen [default]	2 cases: exit 2	llvm=c5f7e52ced45	rust=62225b8e21bf
 runtime|runtime/lmapplan132_rt_option_enum_usize [--no-verify]	2 cases: exit 2	llvm=ab274653f114	rust=870744b5523d
 runtime|runtime/lmapplan132_rt_option_enum_usize [default]	2 cases: exit 2	llvm=ab274653f114	rust=febc6a9f64cf
 runtime|runtime/lmapplan132_rt_since_repro [--no-verify]	2 cases: exit 2	llvm=6229478f8497	rust=435203003ffe

@@ -1,0 +1,11 @@
+// LG7-8 (R-6f-12b): an argument of a proved (erased) lemma call is a read of the rows, so the entry keeps its walk of
+// every String even though the code left after erasure reads only row lengths (exit 101 on a cell over 2^40).
+lemma fn some_rows(rows: Vec<Vec<String>>) -> () requires len(rows) >= 1 ensures len(rows) >= 1 { }
+pub fn widest(rows: Vec<Vec<String>>) -> usize {
+  if len(rows) >= 1 { some_rows(rows); }
+  let mut w: usize = 0;
+  for i in 0..len(rows) {
+    if len(vec_get::<Vec<String>>(rows, i)) > w { w = len(vec_get::<Vec<String>>(rows, i)); }
+  }
+  return w;
+}

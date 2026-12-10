@@ -1994,7 +1994,7 @@ must_reject|tests/must_reject/r6p_8_str_take.pruv	1 case: obl=0 1	default=4a9db6
 must_reject|tests/must_reject/r6p_8_string_inout.pruv	1 case: obl=0 1	default=d30539534fa7
 must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	default=8c66a5f36852
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	default=c77d1e61afb1
-must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	default=ceee8a9f3b1c
+must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	default=52b7f0a6eea5
 must_reject|tests/must_reject/r6p_8_vec_u16.pruv	1 case: obl=0 1	default=d8978233700f
 must_reject|tests/must_reject/r6p_9_raw_u8.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r6t_4d_fixed_inout_push.pruv	1 case: obl=0 1	default=f1694a0f319c
@@ -2962,8 +2962,13 @@ runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=42 1	default=1d39c746b87
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=65 1	default=12613f44b601
 runtime|tests/runtime/lmapai_rt_nested_vec_contract.pruv	1 case: obl=15 1	default=ef343288d58d
 runtime|tests/runtime/lmapai_rt_nested_vec_drop.pruv	1 case: obl=37 1	default=0cb003a4fbe4
-runtime|tests/runtime/lmapai_rt_nested_vec_entry.pruv	1 case: obl=255 1	default=c22c6832f529
+runtime|tests/runtime/lmapai_rt_nested_vec_entry.pruv	1 case: obl=358 1	default=905782aacf84
+runtime|tests/runtime/lmapai_rt_nested_vec_ghost_let.pruv	1 case: obl=2 1	default=b3b5552a5672
+runtime|tests/runtime/lmapai_rt_nested_vec_ghost_read.pruv	1 case: obl=22 1	default=5382203ac897
+runtime|tests/runtime/lmapai_rt_nested_vec_len_bound.pruv	1 case: obl=2 1	default=2523a4c88481
 runtime|tests/runtime/lmapai_rt_nested_vec_move.pruv	1 case: obl=86 1	default=032148cf60a9
+runtime|tests/runtime/lmapai_rt_nested_vec_row_bound.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/lmapai_rt_nested_vec_rowlen.pruv	1 case: obl=10 1	default=04f5d471b329
 runtime|tests/runtime/lmapplan132_rt_option_enum_usize.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lmapplan132_rt_since_repro.pruv	1 case: obl=48 1	default=92dabc7732b4
 runtime|tests/runtime/lmapvb_rt_some_field_key.pruv	1 case: obl=74 1	default=6c77cffd132d

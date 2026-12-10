@@ -483,6 +483,68 @@ fn pruv__strings_view(xs: &[::std::string::String]) -> ::std::option::Option<pru
     ::std::option::Option::Some(pruv_owned::PruvOwnedRaw { data, len: n, cap: n })
 }"##;
 
+const ROWS_VIEW: &str = r##"// LG7-8 (R-6f-12b): a read `&Vec<Vec<T>>` crosses as an outer descriptor of row headers { ptr, len, len } built per
+// call (on the stack up to 32 rows, else one heap block), each over the host row's own buffer: an i64 / bool row as is,
+// a String row read from 8 bytes in under the { cap, ptr, len } String order (pruv__string_order; the cells' third
+// words are never read, as LMAPAU-P1), else over per-cell views in one block. No row or String byte is copied. The
+// outer and every row length are checked against 2^40 here; each String's length too in mode 2 (the entry's body
+// reads cells in a way that does not check them at the read, llvmgen::nested_cell_reads); mode 1 leaves that to each
+// cell read, and mode 0 (no cell read at all) neither checks nor views the cells. A failed check stops the
+// process at once (exit 101): nothing built here owns memory, and no unwinding crosses the entry.
+#[allow(dead_code, non_snake_case, unused)]
+#[cold]
+#[inline(never)]
+fn pruv__rows_bad(n: usize, what: &str) -> ! {
+    let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("pruv: invalid representation: {} ({})\n", n, what));
+    ::std::process::exit(101)
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+fn pruv__rows_slots(n: usize, s: &mut ::std::mem::MaybeUninit<[[i64; 3]; 32]>, h: &mut ::std::vec::Vec<[i64; 3]>) -> *mut [i64; 3] {
+    if (n as u64) > (1u64 << 40) { pruv__rows_bad(n, "array length") }
+    if n <= 32 { s.as_mut_ptr().cast() } else { h.reserve_exact(n); h.as_mut_ptr() }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+fn pruv__rows_view<T>(rows: &[::std::vec::Vec<T>], s: &mut ::std::mem::MaybeUninit<[[i64; 3]; 32]>, h: &mut ::std::vec::Vec<[i64; 3]>) -> pruv_owned::PruvOwnedRaw {
+    let n = rows.len();
+    let d = pruv__rows_slots(n, s, h);
+    for (i, r) in rows.iter().enumerate() {
+        let l = r.len();
+        if (l as u64) > (1u64 << 40) { pruv__rows_bad(l, "array length") }
+        unsafe { d.add(i).write([if l == 0 { 0 } else { r.as_ptr() as i64 }, l as i64, l as i64]) };
+    }
+    pruv_owned::PruvOwnedRaw { data: if n == 0 { ::std::ptr::null_mut() } else { d.cast() }, len: n as i64, cap: n as i64 }
+}
+#[allow(dead_code, non_snake_case, unused)]
+#[inline]
+fn pruv__rows_view_s(rows: &[::std::vec::Vec<::std::string::String>], mode: u8, s: &mut ::std::mem::MaybeUninit<[[i64; 3]; 32]>, h: &mut ::std::vec::Vec<[i64; 3]>, c: &mut ::std::vec::Vec<[i64; 3]>) -> pruv_owned::PruvOwnedRaw {
+    let n = rows.len();
+    let d = pruv__rows_slots(n, s, h);
+    // every row length (and in mode 2 every String length) is checked before the cell views are reserved
+    let mut cells = 0usize;
+    for r in rows {
+        let l = r.len();
+        if (l as u64) > (1u64 << 40) { pruv__rows_bad(l, "array length") }
+        cells += l;
+        if mode == 2 { for x in r { if (x.len() as u64) > (1u64 << 40) { pruv__rows_bad(x.len(), "str length") } } }
+    }
+    // mode 0: the body reads no cell, so a row's data word is never followed (no probe, no views)
+    let views = mode != 0 && pruv__string_order() != 1;
+    if views { c.reserve_exact(cells); }
+    for (i, r) in rows.iter().enumerate() {
+        let l = r.len();
+        let data = if l == 0 { 0 } else if mode == 0 { r.as_ptr() as i64 } else if !views { unsafe { (r.as_ptr() as *const u8).add(8) as i64 } } else {
+            // reserved above for every cell, so these pushes never move the block
+            let at = c.len();
+            for x in r { c.push(if x.is_empty() { [0; 3] } else { [x.as_ptr() as i64, x.len() as i64, x.len() as i64] }); }
+            unsafe { c.as_ptr().add(at) as i64 }
+        };
+        unsafe { d.add(i).write([data, l as i64, l as i64]) };
+    }
+    pruv_owned::PruvOwnedRaw { data: if n == 0 { ::std::ptr::null_mut() } else { d.cast() }, len: n as i64, cap: n as i64 }
+}"##;
+
 const STRINGS_TAKE: &str = r##"// LMAPLY-P1: a taken Vec<String> moves its buffers instead of copying every String. Under PRUV_RUST_ALLOCATOR (the
 // pruv__adopt_vec link marker) a Pruv byte buffer is a std::alloc block of layout cap / 1 and a Vec<String> outer
 // buffer one of cap * 24 / 8, the layouts String and Vec<String> use (the inverse of pruv__adopt_strings). With the
@@ -1054,7 +1116,9 @@ pub fn owned_collection_abi_error(
                 && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_opt_string(f, p) && !crate::llvmgen::host_opt_vec_param(p)
                     && !crate::llvmgen::owning_record_option(&tt, &p.ty))
                 // LG-MAP-L3 (LG16-L2): so does a read HashMap<String, V> one (a descriptor of entry views)
-                && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_map_param(f, p).is_none())).map(|p| &p.ty))
+                && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_map_param(f, p).is_none())
+                // LG7-8 (R-6f-12b): a read Vec<Vec<T>> one (the binding's row views, no raw C symbol)
+                && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_nested_param(f, p))).map(|p| &p.ty))
                 .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (crate::llvmgen::sealed_record(&tt, ty).is_none() && ty.as_str() != "vec<f64>" && crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
                 .map(|ty| GType::from_key(ty)).collect();
             let mut seen = std::collections::HashSet::new();
@@ -1857,7 +1921,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     if prog.functions.iter().any(|f| crate::llvmgen::host_nested_vec_ret(f).is_some()) {
         o.push(ADOPT_ROWS.to_string());
     }
-    if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::lg13_param(f, p))) {
+    let nested_param = prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_nested_param(f, p)));
+    if nested_param {
+        o.push(ROWS_VIEW.to_string());
+    }
+    if nested_param || prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::lg13_param(f, p))) {
         o.push(STRINGS_VIEW.to_string());
     }
     if prog.functions.iter().any(|f| f.params.iter().any(|p| p.take && crate::llvmgen::lg13_param(f, p))) {
@@ -1906,6 +1974,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("*const pruv_owned::PruvOwnedRaw"); // LG-MAP-L3: descriptor of entry views
      } else if crate::llvmgen::host_opt_string(f, p) {
                 ps.extend(["i64", "*const u8", "i64"]); // LGOPTSTR-L1: present flag, pointer, length
+            } else if crate::llvmgen::host_nested_param(f, p) {
+                ps.push("*const pruv_owned::PruvOwnedRaw"); // LG7-8: the row views
             } else if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if wide_option(&p.ty) || crate::llvmgen::owning_record_option(&tt, &p.ty) || crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
@@ -2006,6 +2076,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else if crate::llvmgen::host_opt_string(f, p) {
                     // LGOPTSTR-L1: the rs/rust surface of R-6f-15
                     format!("{}: &::std::option::Option<::std::string::String>", p.name)
+                } else if crate::llvmgen::host_nested_param(f, p) {
+                    // LG7-8 (R-6f-12b): the rs/rust surface (hand Rust `&Vec<Vec<T>>`)
+                    format!("{}: &{}", p.name, rty(&p.ty, false))
                 } else if crate::llvmgen::host_vec_string(f, p) {
                     // L-LG13
                     format!("{}: {}", p.name, if p.take { "::std::vec::Vec<::std::string::String>" } else { "&[::std::string::String]" })
@@ -2107,6 +2180,24 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let w = format!("pruv__o_{}", p.name);
                 pre.push(format!("let {w}: (i64, *const u16, i64) = match {} {{ ::std::option::Option::Some(s) => (1, s.as_ptr(), s.len() as i64), ::std::option::Option::None => (0, ::std::ptr::null(), 0) }};", p.name));
                 args.extend([format!("{w}.0"), format!("{w}.1"), format!("{w}.2")]);
+            } else if let Some(cell) = crate::llvmgen::host_nested_vec_param(p).filter(|_| crate::llvmgen::host_nested_param(f, p)) {
+                // LG7-8 (R-6f-12b): row views over the host buffers (ROWS_VIEW); the String cells are checked here
+                // unless every cell read of the body checks its own (verified output, llvmgen::nested_cell_reads)
+                let w = format!("pruv__w_{}", p.name);
+                pre.push(format!("let mut {w}_s = ::std::mem::MaybeUninit::<[[i64; 3]; 32]>::uninit();"));
+                pre.push(format!("let mut {w}_h: ::std::vec::Vec<[i64; 3]> = ::std::vec::Vec::new();"));
+                if cell == "string" {
+                    let mode = match crate::llvmgen::nested_cell_reads(f, &p.name) {
+                        Some(rows) if verified && rows.is_empty() => 0,
+                        Some(_) if verified => 1,
+                        _ => 2,
+                    };
+                    pre.push(format!("let mut {w}_c: ::std::vec::Vec<[i64; 3]> = ::std::vec::Vec::new();"));
+                    pre.push(format!("let {w} = pruv__rows_view_s({}, {mode}, &mut {w}_s, &mut {w}_h, &mut {w}_c);", p.name));
+                } else {
+                    pre.push(format!("let {w} = pruv__rows_view({}, &mut {w}_s, &mut {w}_h);", p.name));
+                }
+                args.push(format!("&{w}"));
             } else if crate::llvmgen::host_vec_string(f, p) {
                 // L-LG13: a read borrows the host bytes through views (no copy of the text); a `take` moves Pruv
                 // copies of each String into a Pruv-owned outer buffer that the entry then owns
