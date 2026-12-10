@@ -1,24 +1,31 @@
-// LMAP-EY: the decision half of Lair 5ee126a9 src/desktop/targets/ai-computer-route.ts, ported from
-// hand/aicomputer.rs with the same shape.
+// LMAP-EY, re-pinned and re-shaped by LMAP-AAG: the decision half of Lair dc75b4738
+// src/desktop/targets/ai-computer-route.ts, ported from hand/aicomputer.rs with the same types and fns in the same order.
 //   NAMES_MAX / clip (28-29)                        -> names_max, clip_name, unit_size
 //   computerListForAi (35)                          -> is_here
-//   computerPageForAi (46)                          -> page_extra, page_window
+//   computerPageForAi (46)                          -> page_extra, page_start
 //   resolve (69)                                    -> resolve_pick, is_ws, fold, fold_eq
 //   call (88): phase check, participant filter, catch mapping
-//                                                   -> phase_code, error_code, not_sent, unknown_code, failure_code,
+//                                                   -> phase_of, thrown_of, not_sent, unknown_code, failure,
 //                                                      sender_keep
 // The host keeps the transport call and its promise, the computer list read, the error objects, i18n and message text.
-// Host prep: computer absent (undefined / null) 0, a string 1, anything else 2; offset 1 when it is a safe integer
-// number (the value as i64), else 0; no connection is phase 0, a non-string error code is 8, no error is 0.
+// Host prep: computer undefined / null is Absent, a string Text, anything else Other; offset is Some when it is a safe
+// integer number; no connection is phase None; no throw is None, a thrown code that is not a string is NotText.
 
-pub fn names_max() -> i64
+pub struct Row { id: String, name: String }
+pub enum Computer { Absent, Text(name: String), Other }
+pub enum Pick { Here, Invalid, Ambiguous, NotFound, Row(index: usize) }
+pub enum Phase { Connected, VersionMismatch, Revoked, Other }
+pub enum Thrown { Disconnected, NotReceived, VersionMismatch, Unknown, Timeout, Rejected, OtherText, NotText }
+pub enum Failure { Go, ComputerDisconnected, ComputerVersionMismatch, RemoteDenied, Unconfirmed, Rejected, Rethrow }
+
+fn names_max() -> usize
   ensures result == 500
 {
   return 500;
 }
 
 // UTF-16 units of the char a byte starts: 2 for a 4-byte lead, 1 for any other lead, 0 for a continuation byte.
-fn unit_size(c: i64) -> i64
+fn unit_size(c: u8) -> usize
   ensures (c >= 240) ==> result == 2
   ensures (c >= 128 && c < 192) ==> result == 0
   ensures (c < 128 || (c >= 192 && c < 240)) ==> result == 1
@@ -37,17 +44,17 @@ pub fn clip_name(name: str) -> String ! alloc
   ensures len(result) <= len(name) + 3
   ensures len(result) == len(name) || len(result) >= 3
 {
-  let n: i64 = len(name);
-  let mut units: i64 = 0;
-  let mut cut: i64 = n;
-  let mut k: i64 = 0;
+  let n: usize = len(name);
+  let mut units: usize = 0;
+  let mut cut: usize = n;
+  let mut k: usize = 0;
   while k < n && units <= names_max()
-    invariant 0 <= k && k <= n && 0 <= units && units <= 502
-    invariant 0 <= cut && cut <= n && is_char_boundary(name, cut)
+    invariant k <= n && units <= 502
+    invariant cut <= n && is_char_boundary(name, i64(cut))
     invariant cut == n || cut < k
     decreases n - k
   {
-    let size: i64 = unit_size(name[k]);
+    let size: usize = unit_size(name[k]);
     if size != 0 && cut == n && units + size > names_max() - 1 {
       cut = k;
     }
@@ -57,8 +64,8 @@ pub fn clip_name(name: str) -> String ! alloc
   if units <= names_max() {
     return string_from(name);
   }
-  let mut out: String = string_with_capacity(cut + 3);
-  out = string_push_str(move out, subview(name, 0, cut));
+  let mut out: String = string_with_capacity(i64(cut) + 3);
+  out = string_push_str(move out, subview(name, 0, i64(cut)));
   out = string_push_char(move out, 8230);
   return move out;
 }
@@ -77,15 +84,19 @@ pub fn page_extra(here: bool, has_support: bool) -> bool
 }
 
 // computerPageForAi `from`: a safe integer offset above 0, at most the row count; else 0.
-pub fn page_window(offset_kind: i64, offset: i64, total: i64) -> i64
-  requires total >= 0
-  ensures (offset_kind == 1 && offset > 0 && offset < total) ==> result == offset
-  ensures (offset_kind == 1 && offset > 0 && offset >= total) ==> result == total
-  ensures (offset_kind != 1 || offset <= 0) ==> result == 0
+pub fn page_start(offset: Option<i64>, total: usize) -> usize
+  ensures (is_some(offset) && some_val(offset) > 0 && usize(some_val(offset)) < total) ==> result == usize(some_val(offset))
+  ensures (is_some(offset) && some_val(offset) > 0 && usize(some_val(offset)) >= total) ==> result == total
+  ensures (!is_some(offset) || some_val(offset) <= 0) ==> result == 0
 {
-  let mut from: i64 = 0;
-  if offset_kind == 1 && offset > 0 {
-    from = offset;
+  let mut from: usize = 0;
+  match offset {
+    Some(v) => {
+      if v > 0 {
+        from = usize(v);
+      }
+    },
+    None => {}
   }
   if from < total {
     return from;
@@ -94,14 +105,14 @@ pub fn page_window(offset_kind: i64, offset: i64, total: i64) -> i64
 }
 
 // ASCII whitespace of `trim()`: TAB LF VT FF CR SPACE.
-fn is_ws(c: i64) -> bool
+fn is_ws(c: u8) -> bool
   ensures result == (c == 32 || (c >= 9 && c <= 13))
 {
   return c == 32 || (c >= 9 && c <= 13);
 }
 
 // ASCII lower case of a byte.
-fn fold(c: i64) -> i64
+fn fold(c: u8) -> u8
   ensures (c >= 65 && c <= 90) ==> result == c + 32
   ensures !(c >= 65 && c <= 90) ==> result == c
 {
@@ -111,20 +122,19 @@ fn fold(c: i64) -> i64
   return c;
 }
 
-// q[a..b] lowered equals s lowered.
-fn fold_eq(q: str, a: i64, b: i64, s: str) -> bool
-  requires 0 <= a && a <= b && b <= len(q)
-  ensures result ==> len(s) == b - a
+// q lowered equals s lowered.
+fn fold_eq(q: [u8], s: [u8]) -> bool
+  ensures result ==> len(s) == len(q)
 {
-  if len(s) != b - a {
+  if len(s) != len(q) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s)
+    invariant k <= len(s)
     decreases len(s) - k
   {
-    if fold(q[a + k]) != fold(s[k]) {
+    if fold(u8(q[k])) != fold(u8(s[k])) {
       return false;
     }
     k = k + 1;
@@ -132,169 +142,172 @@ fn fold_eq(q: str, a: i64, b: i64, s: str) -> bool
   return true;
 }
 
-// resolve: -1 this computer, -2 invalid, -3 ambiguous, -4 not found, else the index of the one match.
-// kind: 0 absent, 1 a string (query), 2 another value.
-pub fn resolve_pick(kind: i64, query: str, ids: Vec<String>, names: Vec<String>) -> i64
-  requires len(names) == len(ids)
-  ensures kind == 0 ==> result == -1
-  ensures (kind != 0 && kind != 1) ==> result == -2
-  ensures (kind == 1 && len(query) == 0) ==> result == -1
-  ensures -4 <= result && result < len(ids)
+// resolve: this computer, an invalid argument, 2+ matches, no match, or the row of the one match.
+pub fn resolve_pick(computer: Computer, rows: Vec<Row>) -> Pick
+  ensures is_variant(computer, Computer::Absent) ==> result == Pick::Here
+  ensures is_variant(computer, Computer::Other) ==> result == Pick::Invalid
+  ensures (is_variant(computer, Computer::Text) && len(variant_field(computer, Computer::Text, name)) == 0) ==> result == Pick::Here
+  ensures is_variant(result, Pick::Row) ==> variant_field(result, Pick::Row, index) < len(rows)
 {
-  if kind == 0 {
-    return -1;
-  }
-  if kind != 1 {
-    return -2;
-  }
-  let mut a: i64 = 0;
-  while a < len(query) && is_ws(query[a])
-    invariant 0 <= a && a <= len(query)
-    decreases len(query) - a
-  {
-    a = a + 1;
-  }
-  let mut b: i64 = len(query);
-  while b > a && is_ws(query[b - 1])
-    invariant a <= b && b <= len(query)
-    decreases b - a
-  {
-    b = b - 1;
-  }
-  if a == b || fold_eq(query, a, b, "local") {
-    return -1;
-  }
-  let n: i64 = len(ids);
-  let mut found: i64 = -4;
-  let mut i: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n
-    invariant found == -4 || (0 <= found && found < i)
-    decreases n - i
-  {
-    if !is_here(vec_get::<String>(ids, i)) && (fold_eq(query, a, b, vec_get::<String>(ids, i)) || fold_eq(query, a, b, vec_get::<String>(names, i))) {
-      if found >= 0 {
-        return -3;
+  match computer {
+    Computer::Absent => { return Pick::Here; }
+    Computer::Other => { return Pick::Invalid; }
+    Computer::Text(query) => {
+      let text: ref str = query;
+      let q: ref [u8] = str_bytes(text);
+      let mut a: usize = 0;
+      while a < len(q) && is_ws(u8(q[a]))
+        invariant a <= len(q)
+        decreases len(q) - a
+      {
+        a = a + 1;
       }
-      found = i;
+      let mut b: usize = len(q);
+      while b > a && is_ws(u8(q[b - 1]))
+        invariant a <= b && b <= len(q)
+        decreases b - a
+      {
+        b = b - 1;
+      }
+      let t: ref [u8] = subview(q, i64(a), i64(b));
+      if a == b || fold_eq(t, str_bytes("local")) {
+        return Pick::Here;
+      }
+      let mut found: Option<usize> = None;
+      let mut i: usize = 0;
+      while i < len(rows)
+        invariant i <= len(rows)
+        invariant is_some(found) ==> some_val(found) < i
+        decreases len(rows) - i
+      {
+        let r: ref Row = vec_get::<Row>(rows, i);
+        let id: ref str = r.id;
+        let name: ref str = r.name;
+        if !is_here(id) && (fold_eq(t, str_bytes(id)) || fold_eq(t, str_bytes(name))) {
+          match found {
+            Some(_) => { return Pick::Ambiguous; }
+            None => { found = Some(i); }
+          }
+        }
+        i = i + 1;
+      }
+      match found {
+        Some(index) => { return Pick::Row(index); }
+        None => { return Pick::NotFound; }
+      }
     }
-    i = i + 1;
   }
-  return found;
 }
 
-// state.phase: 1 connected, 2 version-mismatch, 3 revoked, 4 other (no connection is 0, host).
-pub fn phase_code(phase: str) -> i64
-  ensures 1 <= result && result <= 4
+// state.phase of a connection (no connection is None, host).
+pub fn phase_of(phase: str) -> Phase
 {
   if string_eq(phase, "connected") {
-    return 1;
+    return Phase::Connected;
   } else if string_eq(phase, "version-mismatch") {
-    return 2;
+    return Phase::VersionMismatch;
   } else if string_eq(phase, "revoked") {
-    return 3;
+    return Phase::Revoked;
   }
-  return 4;
+  return Phase::Other;
 }
 
-// A string error code: 1 disconnected, 2 not-received, 3 version-mismatch, 4 unknown, 5 timeout, 6 rejected, 7 other
-// (no error 0, a code that is not a string 8: host).
-pub fn error_code(code: str) -> i64
-  ensures 1 <= result && result <= 7
+// A thrown string error code (no throw is None, a code that is not a string NotText: host).
+pub fn thrown_of(code: str) -> Thrown
+  ensures result != Thrown::NotText
 {
   if string_eq(code, "disconnected") {
-    return 1;
+    return Thrown::Disconnected;
   } else if string_eq(code, "not-received") {
-    return 2;
+    return Thrown::NotReceived;
   } else if string_eq(code, "version-mismatch") {
-    return 3;
+    return Thrown::VersionMismatch;
   } else if string_eq(code, "unknown") {
-    return 4;
+    return Thrown::Unknown;
   } else if string_eq(code, "timeout") {
-    return 5;
+    return Thrown::Timeout;
   } else if string_eq(code, "rejected") {
-    return 6;
+    return Thrown::Rejected;
   }
-  return 7;
+  return Thrown::OtherText;
 }
 
 // NOT_SENT_CODES
-fn not_sent(c: i64) -> bool
-  ensures result == (c == 1 || c == 2)
+fn not_sent(t: Thrown) -> bool
+  ensures result == (t == Thrown::Disconnected || t == Thrown::NotReceived)
 {
-  return c == 1 || c == 2;
+  return t == Thrown::Disconnected || t == Thrown::NotReceived;
 }
 
 // UNKNOWN_CODES
-fn unknown_code(c: i64) -> bool
-  ensures result == (c == 4 || c == 5)
+fn unknown_code(t: Thrown) -> bool
+  ensures result == (t == Thrown::Unknown || t == Thrown::Timeout)
 {
-  return c == 4 || c == 5;
+  return t == Thrown::Unknown || t == Thrown::Timeout;
 }
 
-// call: 0 go on / sent, 1 computer-disconnected, 2 computer-version-mismatch, 3 remote-denied, 4 unconfirmed,
-// 5 rejected (the host strips the code), 6 rethrow the error as is.
-pub fn failure_code(phase: i64, code: i64, mutate: bool) -> i64
-  ensures phase == 2 ==> result == 2
-  ensures phase == 3 ==> result == 3
-  ensures (phase != 1 && phase != 2 && phase != 3) ==> result == 1
-  ensures (phase == 1 && code == 0) ==> result == 0
-  ensures (phase == 1 && (code == 1 || code == 2)) ==> result == 1
-  ensures (phase == 1 && code == 3) ==> result == 2
-  ensures (phase == 1 && (code == 4 || code == 5) && mutate) ==> result == 4
-  ensures (phase == 1 && (code == 4 || code == 5) && !mutate) ==> result == 6
-  ensures (phase == 1 && code == 6) ==> result == 5
-  ensures (phase == 1 && (code < 0 || code > 6)) ==> result == 6
+// call: the phase check, then the catch mapping. Go = go on / sent; Rejected: the host strips the code; Rethrow: the
+// host rethrows the error as is.
+pub fn failure(phase: Option<Phase>, thrown: Option<Thrown>, mutate: bool) -> Failure
+  ensures (is_some(phase) && some_val(phase) == Phase::VersionMismatch) ==> result == Failure::ComputerVersionMismatch
+  ensures (is_some(phase) && some_val(phase) == Phase::Revoked) ==> result == Failure::RemoteDenied
+  ensures (!is_some(phase) || some_val(phase) == Phase::Other) ==> result == Failure::ComputerDisconnected
+  ensures ((is_some(phase) && some_val(phase) == Phase::Connected) && !is_some(thrown)) ==> result == Failure::Go
+  ensures ((is_some(phase) && some_val(phase) == Phase::Connected) && (is_some(thrown) && (some_val(thrown) == Thrown::Disconnected || some_val(thrown) == Thrown::NotReceived))) ==> result == Failure::ComputerDisconnected
+  ensures ((is_some(phase) && some_val(phase) == Phase::Connected) && (is_some(thrown) && (some_val(thrown) == Thrown::VersionMismatch))) ==> result == Failure::ComputerVersionMismatch
+  ensures ((is_some(phase) && some_val(phase) == Phase::Connected) && (is_some(thrown) && (some_val(thrown) == Thrown::Unknown || some_val(thrown) == Thrown::Timeout)) && mutate) ==> result == Failure::Unconfirmed
+  ensures ((is_some(phase) && some_val(phase) == Phase::Connected) && (is_some(thrown) && (some_val(thrown) == Thrown::Unknown || some_val(thrown) == Thrown::Timeout)) && !mutate) ==> result == Failure::Rethrow
+  ensures ((is_some(phase) && some_val(phase) == Phase::Connected) && (is_some(thrown) && (some_val(thrown) == Thrown::Rejected))) ==> result == Failure::Rejected
+  ensures ((is_some(phase) && some_val(phase) == Phase::Connected) && (is_some(thrown) && (some_val(thrown) == Thrown::OtherText || some_val(thrown) == Thrown::NotText))) ==> result == Failure::Rethrow
 {
-  if phase != 1 {
-    if phase == 2 {
-      return 2;
+  match phase {
+    Some(Phase::Connected) => {}
+    Some(Phase::VersionMismatch) => { return Failure::ComputerVersionMismatch; }
+    Some(Phase::Revoked) => { return Failure::RemoteDenied; }
+    Some(Phase::Other) | None => { return Failure::ComputerDisconnected; }
+  }
+  match thrown {
+    None => { return Failure::Go; }
+    Some(t) => {
+      if not_sent(t) {
+        return Failure::ComputerDisconnected;
+      }
+      if t == Thrown::VersionMismatch {
+        return Failure::ComputerVersionMismatch;
+      }
+      if mutate && unknown_code(t) {
+        return Failure::Unconfirmed;
+      }
+      if t == Thrown::Rejected {
+        return Failure::Rejected;
+      }
+      return Failure::Rethrow;
     }
-    if phase == 3 {
-      return 3;
-    }
-    return 1;
   }
-  if code == 0 {
-    return 0;
-  }
-  if not_sent(code) {
-    return 1;
-  }
-  if code == 3 {
-    return 2;
-  }
-  if mutate && unknown_code(code) {
-    return 4;
-  }
-  if code == 6 {
-    return 5;
-  }
-  return 6;
 }
 
 // The participant filter: the indices of the first argument's own keys that are sent (all of them unless a
 // participant connection sends; then every key but AI_SENDER_FIELD).
-pub fn sender_keep(keys: Vec<String>, participant: bool) -> Vec<i64> ! alloc
+pub fn sender_keep(keys: Vec<String>, participant: bool) -> Vec<usize> ! alloc
   ensures len(result) <= len(keys)
   ensures !participant ==> len(result) == len(keys)
-  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(keys)
+  ensures forall k in 0..len(result): result[k] < len(keys)
   ensures forall k in 1..len(result): result[k - 1] < result[k]
 {
-  let n: i64 = len(keys);
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
+  let n: usize = len(keys);
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= i && i <= n
+    invariant i <= n
     invariant len(out) <= i
     invariant !participant ==> len(out) == i
-    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 0..len(out): out[k] < i
     invariant forall k in 1..len(out): out[k - 1] < out[k]
     invariant len(out) == 0 || out[len(out) - 1] < i
     decreases n - i
   {
     if !participant || !string_eq(vec_get::<String>(keys, i), "aiSender") {
-      out = vec_push::<i64>(move out, i);
+      out = vec_push::<usize>(move out, i);
     }
     i = i + 1;
   }

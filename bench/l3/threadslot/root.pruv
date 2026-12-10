@@ -1,75 +1,124 @@
-// LMAP-DF: Lair 0db0d8f2 src/logic/records.ts (copiedTurn, threadSlot, summarizesThread) and src/backend/engine-names.ts
-// (MODE_BLOCK_KEYS, the key choice half of modeBlockTitle, originLabel), with the src/shared/contracts.ts tables as fns
-// (LMAPAL-G2) and src/logic/engines.ts isRetiredEngine copied from bench/l3/mcpusable (LMAP-CB; engine_id adds an ensures). Ported from
-// hand/threadslot.rs with the same functions in the same order.
-// Codes (as the hand header): engine = the ENGINE_IDS position (codex 0 .. cursor 9); language 0 = 'ko', 1 = 'en';
-// mode 0 = research, 1 = plan; kind -1 = undefined, else the ModeBlockKind position (checkDelegation 0 .. mcpTool 5);
-// a mode block key = mode * 7 + slot (tool 0, kind + 1).
+// LMAP-DF, re-pinned and re-shaped by LMAP-AAF: Lair dc75b4738 src/logic/records.ts (copiedTurn, threadSlot,
+// summarizesThread) and src/backend/engine-names.ts (MODE_BLOCK_KEYS, the key choice half of modeBlockTitle,
+// originLabel), with the src/shared/contracts.ts tables as fns and src/logic/engines.ts isRetiredEngine. Ported from
+// hand/threadslot.rs with the same types and functions in the same order. An absent `kind` / `account` / `tool` is None.
 
-const ENGINES: i64 = 10;
-const RETIRED: i64 = 0;
-const CLAUDE: i64 = 1;
-const KEYS_PER_MODE: i64 = 7;
+// ENGINE_IDS, in its order
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum Language { Ko, En }
+pub enum Mode { Research, Plan }
+pub enum BlockKind { CheckDelegation, WriteDelegation, CommandDelegation, FileChange, CommandRun, McpTool }
+// MODE_BLOCK_KEYS: per mode the tool key and the six kind keys
+pub enum ModeBlockKey {
+  ResearchTool, ResearchCheckDelegation, ResearchWriteDelegation, ResearchCommandDelegation, ResearchFileChange,
+  ResearchCommandRun, ResearchMcpTool,
+  PlanTool, PlanCheckDelegation, PlanWriteDelegation, PlanCommandDelegation, PlanFileChange, PlanCommandRun,
+  PlanMcpTool
+}
 
-// ---------------------------------------------------------------- contracts.ts tables (engine_id .. retired_index
-// copied from bench/l3/mcpusable/root.pruv; engine_id adds one ensures, `len(result) <= 8`, which the pushes in
-// thread_slot need for the length bound)
-// ENGINE_IDS[k]
-pub fn engine_id(k: i64) -> String ! alloc
-  requires 0 <= k && k < ENGINES
+// ---------------------------------------------------------------- contracts.ts tables
+fn engine_id(e: Engine) -> str
   ensures len(result) >= 3 && len(result) <= 8
 {
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  return string_from(names[k]);
-}
-
-// ENGINE_IDS.length
-pub fn engine_count() -> i64
-  ensures result == 10
-{
-  return 10;
-}
-
-// RETIRED_ENGINE_IDS.length (the list is empty today; the walk in retired_index stays)
-pub fn retired_engine_count() -> i64
-  ensures result == 0
-{
-  return 0;
+  match e {
+    Engine::Codex => { return "codex"; }
+    Engine::Claude => { return "claude"; }
+    Engine::Agy => { return "agy"; }
+    Engine::Grok => { return "grok"; }
+    Engine::Opencode => { return "opencode"; }
+    Engine::Kiro => { return "kiro"; }
+    Engine::Qwen => { return "qwen"; }
+    Engine::Gemini => { return "gemini"; }
+    Engine::Copilot => { return "copilot"; }
+    Engine::Cursor => { return "cursor"; }
+  }
 }
 
 // ---------------------------------------------------------------- engines.ts isRetiredEngine
-// the RETIRED_ENGINE_IDS position of value, -1 when not retired (isRetiredEngine is `retired_index(..) >= 0`)
-pub fn retired_index(is_string: bool, value: str) -> i64
-  ensures !is_string ==> result == -1
-  ensures result == -1
+// the RETIRED_ENGINE_IDS position of value (the list is empty today; the walk stays)
+fn retired_position(value: str) -> Option<usize>
+  ensures !is_some(result)
 {
-  // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
-  let names: [str; 1] = ["none"];
-  if !is_string {
-    return -1;
-  }
-  let mut k: i64 = 0;
-  while k < RETIRED
-    invariant 0 <= k && k <= RETIRED
-    decreases RETIRED - k
+  let names: [str; 0] = [""; 0];
+  let mut k: usize = 0;
+  while k < len(names)
+    invariant k <= len(names)
+    decreases len(names) - k
   {
     if string_eq(value, names[k]) {
-      return k;
+      return Some(k);
     }
     k = k + 1;
   }
-  return -1;
+  return None;
 }
 
-// ENGINE_LABELS[ENGINE_IDS[k]]
-pub fn engine_label(k: i64) -> String ! alloc
-  requires 0 <= k && k < ENGINES
-  ensures len(result) >= 4
-  ensures k == 2 ==> len(result) == 11
+// isRetiredEngine(id); None = `id` is not a string
+pub fn retired_index(id: Option<String>) -> Option<usize>
+  ensures !is_some(result)
 {
-  let labels: [str; 10] = ["Codex", "Claude", "Antigravity", "Grok", "OpenCode", "Kiro", "Qwen Code", "Gemini CLI",
-                           "GitHub Copilot", "Cursor"];
-  return string_from(labels[k]);
+  match id {
+    Some(value) => { return retired_position(value); }
+    None => { return None; }
+  }
+}
+
+// ENGINE_LABELS[e]
+fn engine_label(e: Engine) -> str
+  ensures len(result) >= 4 && len(result) <= 14
+  ensures e == Engine::Agy ==> len(result) == 11
+{
+  match e {
+    Engine::Codex => { return "Codex"; }
+    Engine::Claude => { return "Claude"; }
+    Engine::Agy => { return "Antigravity"; }
+    Engine::Grok => { return "Grok"; }
+    Engine::Opencode => { return "OpenCode"; }
+    Engine::Kiro => { return "Kiro"; }
+    Engine::Qwen => { return "Qwen Code"; }
+    Engine::Gemini => { return "Gemini CLI"; }
+    Engine::Copilot => { return "GitHub Copilot"; }
+    Engine::Cursor => { return "Cursor"; }
+  }
+}
+
+// the ENGINE_IDS member that `id` spells
+fn engine_of(id: str) -> Option<Engine>
+  ensures (len(id) > 8 || len(id) < 3) ==> !is_some(result)
+  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> (is_some(result) && some_val(result) == Engine::Agy)
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114) ==> !is_some(result)
+{
+  if string_eq(id, "codex") {
+    return Some(Engine::Codex);
+  }
+  if string_eq(id, "claude") {
+    return Some(Engine::Claude);
+  }
+  if string_eq(id, "agy") {
+    return Some(Engine::Agy);
+  }
+  if string_eq(id, "grok") {
+    return Some(Engine::Grok);
+  }
+  if string_eq(id, "opencode") {
+    return Some(Engine::Opencode);
+  }
+  if string_eq(id, "kiro") {
+    return Some(Engine::Kiro);
+  }
+  if string_eq(id, "qwen") {
+    return Some(Engine::Qwen);
+  }
+  if string_eq(id, "gemini") {
+    return Some(Engine::Gemini);
+  }
+  if string_eq(id, "copilot") {
+    return Some(Engine::Copilot);
+  }
+  if string_eq(id, "cursor") {
+    return Some(Engine::Cursor);
+  }
+  return None;
 }
 
 // ---------------------------------------------------------------- records.ts
@@ -81,8 +130,7 @@ pub fn copied_turn(has_copied_from: bool, has_imported: bool) -> bool
 }
 
 // `account ? `${engine}:${account}` : engine` (an empty account is falsy and adds no suffix)
-pub fn thread_slot(engine: i64, account: Option<String>) -> String ! alloc
-  requires 0 <= engine && engine < ENGINES
+pub fn thread_slot(engine: Engine, account: Option<String>) -> String ! alloc
   requires is_some(account) ==> len(some_val(account)) <= 1099511627000
   ensures len(result) >= 3
   ensures (!is_some(account) || len(some_val(account)) == 0) ==> len(result) <= 8
@@ -90,7 +138,8 @@ pub fn thread_slot(engine: i64, account: Option<String>) -> String ! alloc
     && result[len(result) - len(some_val(account)) - 1] == 58
     && (forall q in 0..len(some_val(account)): result[len(result) - len(some_val(account)) + q] == some_val(account)[q]))
 {
-  let mut s: String = engine_id(engine);
+  let id: str = engine_id(engine);
+  let mut s: String = string_from(id);
   match account {
     Some(a) => {
       if len(a) > 0 {
@@ -104,111 +153,137 @@ pub fn thread_slot(engine: i64, account: Option<String>) -> String ! alloc
 }
 
 // engine === 'claude'
-pub fn summarizes_thread(engine: i64) -> bool
-  ensures result == (engine == CLAUDE)
+pub fn summarizes_thread(engine: Engine) -> bool
+  ensures result == (engine == Engine::Claude)
 {
-  return engine == CLAUDE;
+  match engine {
+    Engine::Claude => { return true; }
+    _ => { return false; }
+  }
 }
 
 // ---------------------------------------------------------------- engine-names.ts
-// MODE_BLOCK_KEYS[mode][slot] as one code-indexed table: key = mode * 7 + slot (tool 0, kind + 1)
-pub fn mode_block_key_name(key: i64) -> String ! alloc
-  requires 0 <= key && key < 2 * KEYS_PER_MODE
+// the MODE_BLOCK_KEYS text of a key
+pub fn mode_block_key_name(key: ModeBlockKey) -> str
   ensures len(result) >= 34
 {
-  let keys: [str; 14] = [
-    "wireWork.activity.modeBlocked.research",
-    "wireWork.activity.modeBlocked.research.checkDelegation",
-    "wireWork.activity.modeBlocked.research.writeDelegation",
-    "wireWork.activity.modeBlocked.research.commandDelegation",
-    "wireWork.activity.modeBlocked.research.fileChange",
-    "wireWork.activity.modeBlocked.research.commandRun",
-    "wireWork.activity.modeBlocked.research.mcpTool",
-    "wireWork.activity.modeBlocked.plan",
-    "wireWork.activity.modeBlocked.plan.checkDelegation",
-    "wireWork.activity.modeBlocked.plan.writeDelegation",
-    "wireWork.activity.modeBlocked.plan.commandDelegation",
-    "wireWork.activity.modeBlocked.plan.fileChange",
-    "wireWork.activity.modeBlocked.plan.commandRun",
-    "wireWork.activity.modeBlocked.plan.mcpTool"
-  ];
-  return string_from(keys[key]);
+  match key {
+    ModeBlockKey::ResearchTool => { return "wireWork.activity.modeBlocked.research"; }
+    ModeBlockKey::ResearchCheckDelegation => { return "wireWork.activity.modeBlocked.research.checkDelegation"; }
+    ModeBlockKey::ResearchWriteDelegation => { return "wireWork.activity.modeBlocked.research.writeDelegation"; }
+    ModeBlockKey::ResearchCommandDelegation => { return "wireWork.activity.modeBlocked.research.commandDelegation"; }
+    ModeBlockKey::ResearchFileChange => { return "wireWork.activity.modeBlocked.research.fileChange"; }
+    ModeBlockKey::ResearchCommandRun => { return "wireWork.activity.modeBlocked.research.commandRun"; }
+    ModeBlockKey::ResearchMcpTool => { return "wireWork.activity.modeBlocked.research.mcpTool"; }
+    ModeBlockKey::PlanTool => { return "wireWork.activity.modeBlocked.plan"; }
+    ModeBlockKey::PlanCheckDelegation => { return "wireWork.activity.modeBlocked.plan.checkDelegation"; }
+    ModeBlockKey::PlanWriteDelegation => { return "wireWork.activity.modeBlocked.plan.writeDelegation"; }
+    ModeBlockKey::PlanCommandDelegation => { return "wireWork.activity.modeBlocked.plan.commandDelegation"; }
+    ModeBlockKey::PlanFileChange => { return "wireWork.activity.modeBlocked.plan.fileChange"; }
+    ModeBlockKey::PlanCommandRun => { return "wireWork.activity.modeBlocked.plan.commandRun"; }
+    ModeBlockKey::PlanMcpTool => { return "wireWork.activity.modeBlocked.plan.mcpTool"; }
+  }
 }
 
 // the key choice of modeBlockTitle: a non-empty tool -> the tool key (the host fills { tool: redact(tool) }); else a
 // present kind -> that kind's key; else the tool key (the host fills { tool: '' }). README: how the host reads it.
-pub fn mode_block_key(mode: i64, tool: Option<String>, kind: i64) -> i64
-  requires 0 <= mode && mode < 2
-  requires -1 <= kind && kind < 6
-  ensures (is_some(tool) && len(some_val(tool)) > 0) ==> result == mode * KEYS_PER_MODE
-  ensures (!(is_some(tool) && len(some_val(tool)) > 0) && kind >= 0) ==> result == mode * KEYS_PER_MODE + 1 + kind
-  ensures (!(is_some(tool) && len(some_val(tool)) > 0) && kind < 0) ==> result == mode * KEYS_PER_MODE
+pub fn mode_block_key(mode: Mode, tool: Option<String>, kind: Option<BlockKind>) -> ModeBlockKey
+  ensures (mode == Mode::Research && (is_some(tool) && len(some_val(tool)) > 0)) ==> result == ModeBlockKey::ResearchTool
+  ensures (mode == Mode::Research && !(is_some(tool) && len(some_val(tool)) > 0) && !is_some(kind)) ==> result == ModeBlockKey::ResearchTool
+  ensures (mode == Mode::Research && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::CheckDelegation) ==> result == ModeBlockKey::ResearchCheckDelegation
+  ensures (mode == Mode::Research && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::WriteDelegation) ==> result == ModeBlockKey::ResearchWriteDelegation
+  ensures (mode == Mode::Research && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::CommandDelegation) ==> result == ModeBlockKey::ResearchCommandDelegation
+  ensures (mode == Mode::Research && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::FileChange) ==> result == ModeBlockKey::ResearchFileChange
+  ensures (mode == Mode::Research && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::CommandRun) ==> result == ModeBlockKey::ResearchCommandRun
+  ensures (mode == Mode::Research && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::McpTool) ==> result == ModeBlockKey::ResearchMcpTool
+  ensures (mode == Mode::Plan && (is_some(tool) && len(some_val(tool)) > 0)) ==> result == ModeBlockKey::PlanTool
+  ensures (mode == Mode::Plan && !(is_some(tool) && len(some_val(tool)) > 0) && !is_some(kind)) ==> result == ModeBlockKey::PlanTool
+  ensures (mode == Mode::Plan && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::CheckDelegation) ==> result == ModeBlockKey::PlanCheckDelegation
+  ensures (mode == Mode::Plan && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::WriteDelegation) ==> result == ModeBlockKey::PlanWriteDelegation
+  ensures (mode == Mode::Plan && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::CommandDelegation) ==> result == ModeBlockKey::PlanCommandDelegation
+  ensures (mode == Mode::Plan && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::FileChange) ==> result == ModeBlockKey::PlanFileChange
+  ensures (mode == Mode::Plan && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::CommandRun) ==> result == ModeBlockKey::PlanCommandRun
+  ensures (mode == Mode::Plan && !(is_some(tool) && len(some_val(tool)) > 0) && is_some(kind) && some_val(kind) == BlockKind::McpTool) ==> result == ModeBlockKey::PlanMcpTool
 {
-  let base: i64 = mode * KEYS_PER_MODE;
+  let mut picked: Option<BlockKind> = kind;
   match tool {
     Some(t) => {
       if len(t) > 0 {
-        return base;
+        picked = None;
       }
     },
     None => {}
   }
-  if kind >= 0 {
-    return base + 1 + kind;
+  match mode {
+    Mode::Research => {
+      match picked {
+        None => { return ModeBlockKey::ResearchTool; }
+        Some(BlockKind::CheckDelegation) => { return ModeBlockKey::ResearchCheckDelegation; }
+        Some(BlockKind::WriteDelegation) => { return ModeBlockKey::ResearchWriteDelegation; }
+        Some(BlockKind::CommandDelegation) => { return ModeBlockKey::ResearchCommandDelegation; }
+        Some(BlockKind::FileChange) => { return ModeBlockKey::ResearchFileChange; }
+        Some(BlockKind::CommandRun) => { return ModeBlockKey::ResearchCommandRun; }
+        Some(BlockKind::McpTool) => { return ModeBlockKey::ResearchMcpTool; }
+      }
+    }
+    Mode::Plan => {
+      match picked {
+        None => { return ModeBlockKey::PlanTool; }
+        Some(BlockKind::CheckDelegation) => { return ModeBlockKey::PlanCheckDelegation; }
+        Some(BlockKind::WriteDelegation) => { return ModeBlockKey::PlanWriteDelegation; }
+        Some(BlockKind::CommandDelegation) => { return ModeBlockKey::PlanCommandDelegation; }
+        Some(BlockKind::FileChange) => { return ModeBlockKey::PlanFileChange; }
+        Some(BlockKind::CommandRun) => { return ModeBlockKey::PlanCommandRun; }
+        Some(BlockKind::McpTool) => { return ModeBlockKey::PlanMcpTool; }
+      }
+    }
   }
-  return base;
 }
 
-// N.retired(name) of src/shared/engine-text.ts 1229-1230 per language
-pub fn retired_label(name: str, language: i64) -> String ! alloc
-  requires 0 <= language && language < 2
+// N.retired(name) of src/shared/engine-text.ts 1368-1369 per language
+pub fn retired_label(name: str, language: Language) -> String ! alloc
   requires len(name) <= 1099511627000
-  ensures language == 0 ==> len(result) == len(name) + 12
-  ensures language == 1 ==> len(result) == len(name) + 10
+  ensures language == Language::Ko ==> len(result) == len(name) + 12
+  ensures language == Language::En ==> len(result) == len(name) + 10
   ensures forall q in 0..len(name): result[q] == name[q]
 {
   let mut s: String = string_from(name);
-  if language == 0 {
-    s = string_push_str(move s, "(지원 끝)");
-  } else {
-    s = string_push_str(move s, " (retired)");
+  match language {
+    Language::Ko => { s = string_push_str(move s, "(지원 끝)"); }
+    Language::En => { s = string_push_str(move s, " (retired)"); }
   }
   return move s;
 }
 
 // an ENGINE_IDS member -> its ENGINE_LABELS text; a retired id -> N.retired(its label); LAIR_ORIGIN -> N.lairOrigin;
 // anything else unchanged
-pub fn origin_label(id: str, language: i64) -> String ! alloc
-  requires 0 <= language && language < 2
+pub fn origin_label(id: str, language: Language) -> String ! alloc
   ensures len(id) > 8 ==> (len(result) == len(id) && (forall q in 0..len(id): result[q] == id[q]))
   ensures len(id) < 3 ==> (len(result) == len(id) && (forall q in 0..len(id): result[q] == id[q]))
-  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == 0) ==> len(result) == 11
-  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == 1) ==> len(result) == 17
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == Language::Ko) ==> len(result) == 11
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114 && language == Language::En) ==> len(result) == 17
   ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> len(result) == 11
 {
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  let mut k: i64 = 0;
-  while k < 10
-    invariant 0 <= k && k <= 10
-    invariant (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> k <= 2
-    decreases 10 - k
-  {
-    if string_eq(id, names[k]) {
-      return engine_label(k);
-    }
-    k = k + 1;
+  match engine_of(id) {
+    Some(e) => {
+      let label: str = engine_label(e);
+      return string_from(label);
+    },
+    None => {}
   }
-  let r: i64 = retired_index(true, id);
-  if r >= 0 {
-    // RETIRED_ENGINE_LABELS in RETIRED_ENGINE_IDS order (the placeholder 'none' -> '')
-    let retired_labels: [str; 1] = [""];
-    return retired_label(retired_labels[r], language);
+  match retired_position(id) {
+    Some(r) => {
+      // RETIRED_ENGINE_LABELS in RETIRED_ENGINE_IDS order (empty today)
+      let retired_labels: [str; 0] = [""; 0];
+      return retired_label(retired_labels[r], language);
+    },
+    None => {}
   }
   if string_eq(id, "lair") {
-    if language == 0 {
-      return string_from("운영 Lair");
+    match language {
+      Language::Ko => { return string_from("운영 Lair"); }
+      Language::En => { return string_from("Lair (production)"); }
     }
-    return string_from("Lair (production)");
   }
   return string_from(id);
 }

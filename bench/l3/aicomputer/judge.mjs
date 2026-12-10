@@ -1,6 +1,6 @@
-// LMAP-EY output judge. Usage: node judge.mjs <lair copy dir> <cases.json> [--print-cuts]
-// Runs the exact Lair lines of src/desktop/targets/ai-computer-route.ts at 5ee126a9 (LMAP-O form: run.py checks every
-// cut piece is a run of lines of the copy) with the types stripped, three times:
+// LMAP-EY output judge (LMAP-AAG). Usage: node judge.mjs <lair copy dir> <cases.json> <ranges json>
+// Runs the exact Lair lines of src/desktop/targets/ai-computer-route.ts at dc75b4738 with the types stripped, cut by the
+// [file, first line, last line] list run.py hands over after it checked each range's sha256. Three runs:
 //  - lair: the lines as they are;
 //  - spec: `trim()` -> an ASCII-only trim (KD-2), `toLowerCase()` -> an ASCII-only lower (KD-3), and the clip slice drops
 //    a lone high surrogate it leaves at the end (KD-1);
@@ -14,32 +14,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 
-const [lair, casesPath] = process.argv.slice(2);
-const route = readFileSync(join(lair, 'src/desktop/targets/ai-computer-route.ts'), 'utf8');
-const core = readFileSync(join(lair, 'src/shared/core-types.ts'), 'utf8');
-
-function cut(text, re, what) {
-  const m = text.match(re);
-  if (!m) throw new Error(`judge: cannot find ${what}`);
-  return m[0];
-}
-const block = (text, start, what) => cut(text, new RegExp(`^${start}[^]*?^\\}$`, 'm'), what);
-const line = (text, start, what) => cut(text, new RegExp(`^${start}.*$`, 'm'), what);
-
-const pieces = [
-  line(core, 'export const AI_SENDER_FIELD = ', 'AI_SENDER_FIELD'),
-  line(route, 'const NAMES_MAX = ', 'NAMES_MAX'),
-  line(route, 'const clip = ', 'clip'),
-  block(route, 'export function computerListForAi\\(', 'computerListForAi'),
-  block(route, 'export function computerPageForAi\\(', 'computerPageForAi'),
-  line(route, 'const UNKNOWN_CODES = ', 'UNKNOWN_CODES'),
-  line(route, 'const NOT_SENT_CODES = ', 'NOT_SENT_CODES'),
-  block(route, 'export function createAiComputerRoute\\(', 'createAiComputerRoute'),
-];
-if (process.argv[4] === '--print-cuts') {
-  process.stdout.write(JSON.stringify(pieces));
-  process.exit(0);
-}
+const [lair, casesPath, ranges] = process.argv.slice(2);
+const files = {};
+const pieces = JSON.parse(ranges).map(([path, first, last]) => {
+  files[path] ??= readFileSync(join(lair, path), 'utf8').split('\n');
+  return files[path].slice(first - 1, last).join('\n');
+});
 
 // Host stubs (not Lair lines): wire() keeps key and values, AiComputerError (its constructor parameter property is not
 // strippable) carries the code and the wire text.

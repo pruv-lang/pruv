@@ -1,19 +1,21 @@
-"""LMAP-DF runner: generated cases (boundaries + random) judged by Node on the Lair source at 0db0d8f2, hand Rust and
-Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-DF runner (LMAP-AAF): generated cases (boundaries + random + fixed) judged by Node on the pinned Lair source,
+hand Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; structure check
+against the hand; perf cells (M/L) against hand.
+usage: run.py [--only structure|cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
+The Lair checkout is $LAIR_REPO (default ~/Projects/lair)."""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '0db0d8f2'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['structure', 'cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=21)
@@ -25,71 +27,31 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/threadslot.rs'
 
-# The exact source lines judged, in lair.ts order; each piece (path set) asserted once against the file at LAIR_COMMIT.
-# Glue (path None) is not Lair source: the engine-text.ts table around the two `names` lines is 1200 lines of other
-# texts, and wire / wireKo (src/shared/i18n/wire) build the screen text; the stubs keep the key and params as given so
-# the judge reads which key modeBlockTitle picked and what it passed. Types sit in type positions only and are stripped.
+# The judged lines of LAIR_COMMIT in lair.ts order: (file, first line, last line, sha256 of the lines joined by '\n').
+# lair.ts is cut from the pinned files by number after the hash check, so a different file cannot pass. A str entry is
+# glue, not Lair source: the engine-text.ts table around the two `names` lines holds a thousand lines of other texts,
+# and wire / wireKo build the screen text; the stubs keep the key and params as given so the judge reads which key
+# modeBlockTitle picked and what it passed. Types sit in type positions only and are stripped by Node.
 CONTRACTS = 'src/shared/contracts.ts'
 ENGINES = 'src/logic/engines.ts'
 TEXT = 'src/shared/engine-text.ts'
 RECORDS = 'src/logic/records.ts'
 NAMES = 'src/backend/engine-names.ts'
-PIECES = [
-    (CONTRACTS, "export const ENGINE_IDS: readonly EngineId[] = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (CONTRACTS, 'export const RETIRED_ENGINE_IDS: readonly RetiredEngineId[] = [];'),
-    (CONTRACTS, "export const RETIRED_ENGINE_LABELS: Record<RetiredEngineId, string> = { none: '' };"),
-    (CONTRACTS, "export const ENGINE_LABELS: Record<EngineId, string> = { codex: 'Codex', claude: 'Claude', grok: 'Grok', agy: 'Antigravity', opencode: 'OpenCode', kiro: 'Kiro', qwen: 'Qwen Code', gemini: 'Gemini CLI', copilot: 'GitHub Copilot', cursor: 'Cursor', ...RETIRED_ENGINE_LABELS } as Record<EngineId, string>;"),
-    (CONTRACTS, "export const LAIR_ORIGIN = 'lair';"),
-    (ENGINES, '''export function isRetiredEngine(id: unknown): id is RetiredEngineId {
-  return typeof id === 'string' && (RETIRED_ENGINE_IDS as readonly string[]).includes(id);
-}'''),
-    (TEXT, '''export function engineText<T>(entry: EngineTextEntry<T>, language: EngineLanguage): T {
-  const value = entry[language] ?? entry.ko ?? entry.keep;
-  if (value === undefined) throw new Error('엔진 글 항목에 값이 없어.');
-  return value;
-}'''),
-    (None, 'const MODE_NAMES_KO = {}, MODE_NAMES_EN = {};\nexport const ENGINE_TEXT = { names: {'),
-    (TEXT, '''    ko: { mode: MODE_NAMES_KO, lairOrigin: '운영 Lair', retired: (name: string) => `${name}(지원 끝)` },
-    en: { mode: MODE_NAMES_EN, lairOrigin: 'Lair (production)', retired: (name: string) => `${name} (retired)` },'''),
-    (None, '} };\nconst wire = (key, params) => ({ key, params });\nconst wireKo = w => w.key;'),
-    (RECORDS, 'export function copiedTurn(turn: { copiedFrom?: unknown; imported?: unknown }): boolean { return Boolean(turn.copiedFrom || turn.imported); }'),
-    (RECORDS, '''export function threadSlot(engine: EngineId, account?: string): string {
-  return account ? `${engine}:${account}` : engine;
-}'''),
-    (RECORDS, '''export function summarizesThread(engine: EngineId): boolean {
-  return engine === 'claude';
-}'''),
-    (NAMES, '''const MODE_BLOCK_KEYS = {
-  research: {
-    tool: 'wireWork.activity.modeBlocked.research',
-    checkDelegation: 'wireWork.activity.modeBlocked.research.checkDelegation',
-    writeDelegation: 'wireWork.activity.modeBlocked.research.writeDelegation',
-    commandDelegation: 'wireWork.activity.modeBlocked.research.commandDelegation',
-    fileChange: 'wireWork.activity.modeBlocked.research.fileChange',
-    commandRun: 'wireWork.activity.modeBlocked.research.commandRun',
-    mcpTool: 'wireWork.activity.modeBlocked.research.mcpTool',
-  },
-  plan: {
-    tool: 'wireWork.activity.modeBlocked.plan',
-    checkDelegation: 'wireWork.activity.modeBlocked.plan.checkDelegation',
-    writeDelegation: 'wireWork.activity.modeBlocked.plan.writeDelegation',
-    commandDelegation: 'wireWork.activity.modeBlocked.plan.commandDelegation',
-    fileChange: 'wireWork.activity.modeBlocked.plan.fileChange',
-    commandRun: 'wireWork.activity.modeBlocked.plan.commandRun',
-    mcpTool: 'wireWork.activity.modeBlocked.plan.mcpTool',
-  },
-} as const;
-/** 모드 제한으로 막은 진행 기록의 제목. 도구 이름이 비어 있으면(빈 글자·undefined) 종류 글을 쓴다. 가리기 함수는 인자로 받는다. */
-export function modeBlockTitle(mode: 'research' | 'plan', tool: string | undefined, kind: ModeBlockKind | undefined, redact: (text: string) => string): { title: string; titleI18n: WireText } {
-  const keys = MODE_BLOCK_KEYS[mode];
-  const titleI18n = tool ? wire(keys.tool, { tool: redact(tool) }) : kind ? wire(keys[kind]) : wire(keys.tool, { tool: '' });
-  return { title: wireKo(titleI18n), titleI18n };
-}
-/** 엔진이나 가져온 출처의 이름. 은퇴 엔진(옛 기록에만 남음)은 지원 끝 표시를 붙인다. 모르는 값은 그대로 둔다. */
-export function originLabel(id: string, language: InstructionLanguage): string {
-  const N = engineText(ENGINE_TEXT.names, language);
-  return (ENGINE_IDS as readonly string[]).includes(id) ? ENGINE_LABELS[id as EngineId] : isRetiredEngine(id) ? N.retired(RETIRED_ENGINE_LABELS[id]) : id === LAIR_ORIGIN ? N.lairOrigin : id;
-}'''),
+RANGES = [
+    (CONTRACTS, 466, 466, '9c51e8a54c67ca399e6e5891cad0669ad2a768c08487cf99ededdde0fda36f42'),  # ENGINE_IDS
+    (CONTRACTS, 469, 469, '0cc85816e4bbc7ae4454ea5bbb25c3a6b592aed86460c79923eb35df013ad804'),  # RETIRED_ENGINE_IDS
+    (CONTRACTS, 472, 472, '37f691db6154961938987fe8bc31ea404a49689639da63e460ae4c28ba355fad'),  # RETIRED_ENGINE_LABELS
+    (CONTRACTS, 474, 474, '7b25b2415cab38bec70eef3370b2c058a303eb2e954b02fdb4214fa229ab0af0'),  # ENGINE_LABELS
+    (CONTRACTS, 476, 476, 'de83a057ecf455a642a32e50f452e3b5eb83ac0efe4aa2df0944c3b6a5220466'),  # LAIR_ORIGIN
+    (ENGINES, 4, 6, '6fdc3be5733cd8d8d3d482db1f70ed9dd6789bf7af481fc46c1649d8c78c8d32'),        # isRetiredEngine
+    (TEXT, 54, 58, 'ab124fbaf9700f262112d4bd3afe404ad7841c0fef914976a4e047dfab89c4a9'),         # engineText
+    'const MODE_NAMES_KO = {}, MODE_NAMES_EN = {};\nexport const ENGINE_TEXT = { names: {',
+    (TEXT, 1368, 1369, '96548e3310901a6d215d4d1f7853b93a87b2d5ac9692a0ed468bb8c259dcc5dc'),     # names.ko / names.en
+    '} };\nconst wire = (key, params) => ({ key, params });\nconst wireKo = w => w.key;',
+    (RECORDS, 4, 4, '57a863a70333718bd7e0ae6731914eb1ee2124e34445d9ce35dc23ec800b3d25'),        # copiedTurn
+    (RECORDS, 7, 9, '6e1a8fd6d8a1f3e239653e5c283b713116485e728a41b1da9574ec308513be25'),        # threadSlot
+    (RECORDS, 15, 17, '2662414fdd5864681096d3583eb9ec2f8ecb0bf32bc74ff383e3ae4a3539a13c'),      # summarizesThread
+    (NAMES, 10, 40, 'b6e5d190f23c6c2d8adb714fce64251708aa060e27bd3d401423f7400bb17f63'),        # keys .. originLabel
 ]
 
 
@@ -101,25 +63,28 @@ def source_text(path):
 
 
 def lair_copy():
-    """lair.ts: the judged lines as of LAIR_COMMIT plus the glue (no spec.ts: the port has no known difference)"""
+    """lair.ts: the judged ranges as of LAIR_COMMIT plus the glue (no spec.ts: the port has no known difference)"""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
-        if path is None:
+    texts, parts, lines_n, pieces = {}, [], 0, 0
+    for r in RANGES:
+        if isinstance(r, str):
+            parts.append(r)
             continue
+        path, first, last, want = r
         if path not in texts:
             texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    src = [w for p, w in PIECES if p]
-    print(f'source: {sum(w.count(chr(10)) + 1 for w in src)} lines in {len(src)} pieces match {LAIR_COMMIT} once each '
-          f'(+ {len(PIECES) - len(src)} glue)')
-    (dst / 'lair.ts').write_text('\n'.join(w for _, w in PIECES) + '\n')
+        block = '\n'.join(texts[path][first - 1:last])
+        got = hashlib.sha256(block.encode()).hexdigest()
+        assert got == want, (path, first, last, got)
+        parts.append(block)
+        lines_n += last - first + 1
+        pieces += 1
+    print(f'source: {lines_n} lines in {pieces} ranges match {LAIR_COMMIT} by number + sha256 '
+          f'(+ {len(RANGES) - pieces} glue)')
+    (dst / 'lair.ts').write_text('\n'.join(parts) + '\n')
     return dst
 
 
@@ -202,6 +167,32 @@ def gen_cases():
     return cases
 
 
+# ---------------------------------------------------------------- fixed cases (GAPS LMAPWXWY-T1): inputs the random
+# generator does not make. Counted apart from the boundary + random cases above.
+def fixed_cases():
+    out = []
+    for b in range(32):
+        ch = chr(b)
+        for t in (ch + 'ab', 'a' + ch + 'b', 'ab' + ch):
+            out.append(s_case(b % 10, t))
+            out.append(m_case(b % 2, t, b % 7 - 1))
+            out.append({'p': 'O', 'language': b % 2, 'id': hd(t)})
+            out.append({'p': 'R', 'language': b % 2, 'name': hd(t)})
+        # one control byte next to a real id
+        for t in (ch + 'lair', 'lair' + ch, ch + 'agy', 'agy' + ch):
+            out.append({'p': 'O', 'language': b % 2, 'id': hd(t)})
+    # Some("") account and tool
+    out += [s_case(e, '') for e in range(10)]
+    out += [m_case(md, '', k) for md in (0, 1) for k in range(-1, 6)]
+    # ids that differ only by case, the placeholder, the empty id, every engine id with a trailing space
+    ids = ['Claude', 'LAIR', 'Lair', 'none', ''] + [e + ' ' for e in ENGINE_IDS]
+    out += [{'p': 'O', 'language': lg, 'id': hd(i)} for lg in (0, 1) for i in ids]
+    out += [{'p': 'R', 'language': lg, 'name': hd(n)} for lg in (0, 1) for n in ('none', '', 'lair')]
+    # every mode x every kind (or none) x absent / empty / non-empty tool
+    out += [m_case(md, t, k) for md in (0, 1) for k in range(-1, 6) for t in (None, '', 'shell')]
+    return out
+
+
 def harness_line(cs):
     p = cs['p']
     if p == 'C':
@@ -259,7 +250,9 @@ def build(backend, tag, root=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    base, fixed = gen_cases(), fixed_cases()
+    cases = base + fixed
+    print(f'cases: {len(base)} boundary + random, {len(fixed)} fixed')
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -310,21 +303,27 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('id_name', '"copilot", "cursor"];\n  return string_from(names[k]);', '"copilot", "cursr"];\n  return string_from(names[k]);'),
-    ('label_table', '"GitHub Copilot", "Cursor"];', '"GitHub Copilot", "Cursor "];'),
-    ('origin_table', '"copilot", "cursor"];\n  let mut k', '"copilot", "cursr"];\n  let mut k'),
+    ('id_name', 'Engine::Cursor => { return "cursor"; }', 'Engine::Cursor => { return "cursr"; }'),
+    ('label_table', 'Engine::Cursor => { return "Cursor"; }', 'Engine::Cursor => { return "Cursor "; }'),
+    ('origin_table', 'if string_eq(id, "cursor") {', 'if string_eq(id, "cursr") {'),
     ('slot_colon', 's = string_push_char(move s, 58);', 's = string_push_char(move s, 59);'),
     ('slot_empty', 'if len(a) > 0 {\n        s = string_push_char', 'if len(a) >= 0 {\n        s = string_push_char'),
-    ('claude_code', 'const CLAUDE: i64 = 1;', 'const CLAUDE: i64 = 2;'),
+    ('claude_code', 'Engine::Claude => { return true; }', 'Engine::Codex => { return true; }'),
     ('copied_or', 'return has_copied_from || has_imported;', 'return has_copied_from && has_imported;'),
-    ('keys_per_mode', 'const KEYS_PER_MODE: i64 = 7;', 'const KEYS_PER_MODE: i64 = 6;'),
-    ('key_table', '"wireWork.activity.modeBlocked.plan.fileChange",', '"wireWork.activity.modeBlocked.plan.commandRun",'),
-    ('kind_plus_one', 'return base + 1 + kind;', 'return base + kind;'),
-    ('tool_empty', 'if len(t) > 0 {\n        return base;', 'if len(t) >= 0 {\n        return base;'),
+    ('keys_per_mode', 'Some(BlockKind::McpTool) => { return ModeBlockKey::PlanMcpTool; }', 'Some(BlockKind::McpTool) => { return ModeBlockKey::ResearchMcpTool; }'),
+    ('key_table', '{ return "wireWork.activity.modeBlocked.plan.fileChange"; }', '{ return "wireWork.activity.modeBlocked.plan.commandRun"; }'),
+    ('kind_plus_one', 'Some(BlockKind::FileChange) => { return ModeBlockKey::ResearchFileChange; }', 'Some(BlockKind::FileChange) => { return ModeBlockKey::ResearchCommandRun; }'),
+    ('tool_empty', 'if len(t) > 0 {\n        picked = None;', 'if len(t) >= 0 {\n        picked = None;'),
     ('lair_literal', 'string_eq(id, "lair")', 'string_eq(id, "Lair")'),
-    ('origin_language', 'if language == 0 {\n      return string_from("운영 Lair");', 'if language == 1 {\n      return string_from("운영 Lair");'),
+    ('origin_language', 'Language::Ko => { return string_from("운영 Lair"); }\n      Language::En => { return string_from("Lair (production)"); }',
+     'Language::En => { return string_from("운영 Lair"); }\n      Language::Ko => { return string_from("Lair (production)"); }'),
     ('origin_en_text', 'return string_from("Lair (production)");', 'return string_from("Lair (Production)");'),
     ('retired_suffix', 's = string_push_str(move s, " (retired)");', 's = string_push_str(move s, " (Retired)");'),
+    # LMAP-AAF
+    ('engine_of_swap', 'if string_eq(id, "qwen") {\n    return Some(Engine::Qwen);\n  }\n  if string_eq(id, "gemini") {\n    return Some(Engine::Gemini);',
+     'if string_eq(id, "qwen") {\n    return Some(Engine::Gemini);\n  }\n  if string_eq(id, "gemini") {\n    return Some(Engine::Qwen);'),
+    ('retired_none', 'let mut k: usize = 0;\n  while k < len(names)', 'if string_eq(value, "none") {\n    return Some(usize(0));\n  }\n  let mut k: usize = 0;\n  while k < len(names)'),
+    ('tool_present', 'Some(t) => {\n      if len(t) > 0 {\n        picked = None;\n      }\n    },\n    None => {}', 'Some(t) => {\n      picked = None;\n    },\n    None => {}'),
 ]
 
 
@@ -366,25 +365,56 @@ def run_perf():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
         print(f'\nrs/{backend} perf (hand and Pruv alternating, median ns per call over {args.rounds} rounds; '
-              f'ratio = Pruv / hand; allocs per round)')
+              f'ratio = Pruv / hand; allocs per round and peak heap bytes are Pruv/hand)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<13} n={n:<8} pruv {j['per_call_ns']:>8} hand {h['per_call_ns']:>8} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak bytes {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd_ = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd_)} in hand, '
-          + ('same names in the same order' if pv == hd_ else f'DIFFER {pv} != {hd_}'))
-    return pv != hd_
+    """the same types (with their variants) and fns in the same order, and per fn the same count of loops, of fresh
+    owned texts and of pushes. engine_of is the one language-forced difference: Pruv has no `match` on text
+    (SPEC R-6u-8 takes literal arms on integers and bool only), so hand's `match id` is a `string_eq` chain with the
+    same ids and variants in the same order."""
+    hand, root = HAND.read_text(), ROOT.read_text()
+    strip = lambda s: re.sub(r'//.*', '', s)
+    hand, root = strip(hand), strip(root)
+
+    def types(src):
+        return [(k, n, re.findall(r'\w+', body)) for k, n, body in
+                re.findall(r'^(?:pub )?(struct|enum) (\w+)\s*\{(.*?)\}', src, re.M | re.S)]
+    ht, rt = types(hand), types(root)
+    names = lambda src: re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+    hf, rf = names(hand), names(root)
+    diffs = (ht != rt) + (hf != rf)
+    print(f'structure: {len(ht)}/{len(rt)} types, {len(hf)}/{len(rf)} fns (hand/root), type / fn diff {diffs}')
+
+    def body(src, name):
+        return re.search(r'^(?:pub )?fn ' + name + r'\b.*?^}', src, re.M | re.S).group(0)
+    for f in [f for f in hf if f in rf]:
+        hb, rb = body(hand, f), body(root, f)
+        rb = rb[rb.index('\n{') + 1:]   # contracts are not code
+        h = (len(re.findall(r'\b(?:while|for) ', hb)), len(re.findall(r'String::from\(', hb)),
+             len(re.findall(r'\.push(?:_str)?\(', hb)))
+        r = (len(re.findall(r'\b(?:while|for) ', rb)), len(re.findall(r'\bstring_from\(', rb)),
+             len(re.findall(r'\bstring_push_(?:str|char)\(', rb)))
+        if h != r:
+            print(f'  {f}: hand loops/owned texts/pushes {h}, root {r}')
+            diffs += 1
+    hm = re.findall(r'"(\w+)" => Some\(Engine::(\w+)\)', body(hand, 'engine_of'))
+    rm = re.findall(r'string_eq\(id, "(\w+)"\) \{\s*return Some\(Engine::(\w+)\)', body(root, 'engine_of'))
+    diffs += hm != rm or len(hm) != 10
+    print(f'language-forced difference: engine_of is a match on text in hand, a string_eq chain in root.pruv '
+          f'({len(rm)} arms, same pairs: {hm == rm})')
+    print(f'structure diff vs hand: {diffs}')
+    return bool(diffs)
 
 
-failed = check_structure()
+failed = check_structure() if args.only in (None, 'structure') else False
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
