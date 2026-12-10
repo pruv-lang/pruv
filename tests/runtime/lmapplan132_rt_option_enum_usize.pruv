@@ -1,0 +1,21 @@
+// R-6e-33a (LMAPPLAN132-G1): an Option<E> of a value enum with usize / u64 payloads crosses host entries as a read
+// param and a result on both back ends (Option tag word around the P11 enum words, full 64-bit payloads)
+pub enum TurnStatus { Running, Completed, Failed }
+pub enum Since { LastTurn, Compaction(j: usize), Delegation(j: usize) }
+pub enum Span { Range(from: u64, to: u64), Empty }
+pub fn working_since(last: Option<TurnStatus>, n: usize) -> Option<Since> {
+  match last { Some(s) => { match s { TurnStatus::Running => { return Some(Since::LastTurn); } _ => {} } } None => {} }
+  if n == 0 { return None; }
+  if n > 100 { return Some(Since::Delegation(n)); }
+  return Some(Since::Compaction(n));
+}
+pub fn since_index(s: Option<Since>) -> usize {
+  match s {
+    Some(x) => { match x { Since::LastTurn => { return 1; } Since::Compaction(j) => { return j; } Since::Delegation(j) => { return j; } } }
+    None => { return 0; }
+  }
+}
+pub fn span(a: u64, b: u64) -> Option<Span> { if a == 0 { return None; } if a > b { return Some(Span::Empty); } return Some(Span::Range(a, b)); }
+pub fn span_to(s: Option<Span>) -> u64 {
+  match s { Some(x) => { match x { Span::Range(f, t) => { return t; } Span::Empty => { return 1; } } } None => { return 0; } }
+}

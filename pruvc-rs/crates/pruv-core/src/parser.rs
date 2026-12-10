@@ -628,6 +628,11 @@ fn generic_param(owner: &str, index: usize, tp: &TParam) -> GType {
     mk_param(owner, index, &name)
 }
 
+/// LG7-1: the built-in constructor names a user enum may reuse as variant names (`E::Ok`).
+fn is_builtin_ctor(s: &str) -> bool {
+    matches!(s, "Ok" | "Err" | "Some" | "None")
+}
+
 fn is_upper(s: &str) -> bool {
     s.chars().next().map_or(false, |c| c.is_ascii_uppercase())
 }
@@ -801,6 +806,18 @@ impl Parser<'_> {
 
     fn bump(&mut self) {
         self.i += 1;
+    }
+
+    /// LG7-1 R-6a-11: a variant name in a declaration or after `Enum::`: an identifier, or one of the built-in
+    /// constructor names `Ok`/`Err`/`Some`/`None` (keywords elsewhere; unqualified they keep their Result/Option meaning)
+    fn variant_name(&mut self) -> R<Tok> {
+        let t = self.peek(0);
+        if t.kind == Kind::Kw && is_builtin_ctor(&t.val) {
+            let mut v = self.next();
+            v.kind = Kind::Id;
+            return Ok(v);
+        }
+        self.ident()
     }
 
     fn ident(&mut self) -> R<Tok> {
@@ -1450,7 +1467,7 @@ impl Parser<'_> {
         }
         if ct.kind == Kind::Id && self.at("::", 0) {
             self.bump();
-            let vt = self.ident()?;
+            let vt = self.variant_name()?;
             let bs = self.arm_binders(&format!("{}::{}", ct.val, vt.val))?;
             return Ok(arm(&ct, Some(ct.val.clone()), vt.val, bs));
         }
@@ -2130,7 +2147,9 @@ impl Parser<'_> {
             }
             self.bump();
             let n = self.peek(0).clone();
-            if n.kind != Kind::Id {
+            // LG7-1 R-6a-11: a built-in constructor name only as the variant (last) segment of `crate::m::Enum::V`
+            let variant_kw = n.kind == Kind::Kw && is_builtin_ctor(&n.val) && segs.len() >= 2 && !self.at("::", 1);
+            if n.kind != Kind::Id && !variant_kw {
                 let found = if n.kind == Kind::Eof { "end of file".to_string() } else { n.repr() };
                 return Err(self.path_syntax(&n, &format!("expected a name after `::` in a path, found {}", found)));
             }
@@ -2249,7 +2268,7 @@ impl Parser<'_> {
             }
             if self.at("::", 0) {
                 self.bump();
-                let vt = self.ident()?;
+                let vt = self.variant_name()?;
                 if self.at("(", 0) || (self.at("::", 0) && self.at("<", 1)) {
                     // P9b-3: `crate::m::Owner::<A>::f::<U>(args)` may name an impl function of a generic type; the
                     // loader tells it from the variant `crate::m::Enum::<A>::V(args)` (one Call node for both)
@@ -2576,7 +2595,7 @@ impl Parser<'_> {
         self.expect("{")?;
         let mut variants = Vec::new();
         while !self.at("}", 0) {
-            let v = self.ident()?;
+            let v = self.variant_name()?;
             let mut fields = Vec::new();
             if self.at("(", 0) {
                 let lp = self.next();
@@ -4779,7 +4798,7 @@ impl Parser<'_> {
         let en = self.ident()?;
         self.skip_self_targs();
         self.expect("::")?;
-        let vt = self.ident()?;
+        let vt = self.variant_name()?;
         Ok((en, vt))
     }
 
@@ -5117,7 +5136,7 @@ impl Parser<'_> {
             }
             if self.at("::", 0) {
                 self.bump();
-                let vt = self.ident()?;
+                let vt = self.variant_name()?;
                 let mut args = Vec::new();
                 if self.at("(", 0) {
                     let lp = self.next();

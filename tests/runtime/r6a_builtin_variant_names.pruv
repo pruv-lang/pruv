@@ -1,0 +1,42 @@
+// LG7-1 R-6a-1: a user enum may name its variants Ok / Err / Some / None (unit and payload), qualified by the owner
+pub enum RunResult { Ok, Err(code: i64), Some(n: i64), None }
+pub enum Step { Ok(v: i64), Failed }
+pub fn run(n: i64) -> RunResult
+  requires 0 <= n && n <= 100
+{
+  if n == 0 { return RunResult::Ok; }
+  if n == 1 { return RunResult::None; }
+  if n < 10 { return RunResult::Some(n); }
+  return RunResult::Err(n);
+}
+pub fn score(r: RunResult) -> i64 {
+  match r {
+    RunResult::Ok => { return 0; }
+    RunResult::Err(c) => { return c; }
+    RunResult::Some(n) => { return n; }
+    RunResult::None => { return 1; }
+  }
+}
+fn first(s: Option<Step>) -> i64 {
+  let v: i64 = match s {
+    Some(Step::Ok(x)) => x,
+    Some(Step::Failed) => -1,
+    None => -2,
+  };
+  return v;
+}
+pub fn total(n: i64) -> bool {
+  let a: i64 = first(Some(Step::Ok(n)));
+  let b: i64 = first(Some(Step::Failed));
+  let c: i64 = first(None);
+  return a == n && b == -1 && c == -2;
+}
+pub fn bump(r: RunResult) -> RunResult {
+  match r {
+    RunResult::Some(n) => {
+      if n < 1000 { return RunResult::Some(n + 1); }
+      return RunResult::Ok;
+    }
+    _ => { return r; }
+  }
+}

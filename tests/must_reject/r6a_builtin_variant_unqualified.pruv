@@ -1,0 +1,8 @@
+// LG7-1 R-6a-1: an unqualified `Some(x)` keeps its Option meaning; against a user enum E it is not E::Some
+enum E { Some(v: i64), None }
+fn f(e: E) -> i64 {
+  match e {
+    Some(x) => { return x; }
+    E::None => { return 0; }
+  }
+}

@@ -1437,6 +1437,8 @@ must_reject|tests/must_reject/lgaps9_str_bytes_escape.pruv	1 case: obl=0 1	defau
 must_reject|tests/must_reject/lgaps9_str_bytes_len.pruv	1 case: obl=1 1	default=c1c8253b5814
 must_reject|tests/must_reject/lgaps9_views_subview_len.pruv	1 case: obl=5 1	default=b664f1052678
 must_reject|tests/must_reject/lgaps9_views_subview_sum.pruv	1 case: obl=5 1	default=520fbd25b7f7
+must_reject|tests/must_reject/lmapplan132_option_enum_u32_payload.pruv	1 case: obl=0 1	default=16a0d820b0e4
+must_reject|tests/must_reject/lmapplan132_option_enum_usize_cast.pruv	1 case: obl=1 1	default=f451d2ae2b3e
 must_reject|tests/must_reject/lmapxi_call_some_push_bare.pruv	1 case: obl=0 1	default=d68341cefda1
 must_reject|tests/must_reject/lmapxi_call_some_twice.pruv	1 case: obl=0 1	default=32d7e71d1ae9
 must_reject|tests/must_reject/m12_09_cast.pruv	1 case: obl=1 1	default=b9714fead431
@@ -1858,6 +1860,8 @@ must_reject|tests/must_reject/p9b_call_requires.pruv	1 case: obl=2 1	default=a4c
 must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	default=8af922cdd0e9
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	default=27172f1f4ca2
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	default=0b5bc8a87de4
+must_reject|tests/must_reject/r6a_builtin_variant_unknown.pruv	1 case: obl=0 1	default=0d8387b7497f
+must_reject|tests/must_reject/r6a_builtin_variant_unqualified.pruv	1 case: obl=0 1	default=5d088249ca13
 must_reject|tests/must_reject/r6e_25_deque_empty_some.pruv	1 case: obl=2 1	default=9dfd060c513c
 must_reject|tests/must_reject/r6e_25_deque_ensures.pruv	1 case: obl=2 1	default=99ada006ff80
 must_reject|tests/must_reject/r6e_25_deque_guard.pruv	1 case: obl=0 1	default=44e73e6fd4b6
@@ -2943,6 +2947,8 @@ runtime|tests/runtime/lgmapl_contract_oob.pruv	1 case: obl=3 1	default=575d45cec
 runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	default=e1f197d7988b
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=42 1	default=1d39c746b87a
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=65 1	default=12613f44b601
+runtime|tests/runtime/lmapplan132_rt_option_enum_usize.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/lmapplan132_rt_since_repro.pruv	1 case: obl=48 1	default=92dabc7732b4
 runtime|tests/runtime/lmapxi_rt_call_some_push.pruv	1 case: obl=96 1	default=bc6c6542bb0d
 runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	default=a0cbdc8eaa44
 runtime|tests/runtime/mixed_vec_params.pruv	1 case: obl=18 1	default=ee98c6f0de4d
@@ -3144,6 +3150,7 @@ runtime|tests/runtime/r34_eval_order.pruv	1 case: obl=19 1	default=740fee41ac07
 runtime|tests/runtime/r6_5_ghost.pruv	1 case: obl=6 1	default=6b839ec9a046
 runtime|tests/runtime/r6_5_ghost_closure.pruv	1 case: obl=3 1	default=87d4376a3b49
 runtime|tests/runtime/r6_5_ghost_scopes.pruv	1 case: obl=19 1	default=9cc998073b00
+runtime|tests/runtime/r6a_builtin_variant_names.pruv	1 case: obl=1 1	default=1f4aab136502
 runtime|tests/runtime/r6b_4_rt_eq_range_str.pruv	1 case: obl=29 1	default=456dd06d420b
 runtime|tests/runtime/r6e_25_deque_nested.pruv	1 case: obl=34 1	default=75fa2cfdf548
 runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	default=a11399d97125

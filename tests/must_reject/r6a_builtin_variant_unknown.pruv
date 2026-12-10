@@ -1,0 +1,5 @@
+// LG7-1 R-6a-1: `E::Err` names no variant when E declares only `Ok`
+enum E { Ok, Other }
+fn f() -> E {
+  return E::Err;
+}
