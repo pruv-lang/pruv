@@ -1,22 +1,21 @@
-"""LMAP-AO runner: generated cases (boundaries + random) judged by Node on the Lair source at 6b68cbdf, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a perf cell (M 100 KB / L 5 MB diff)
-against hand. with_patch_paths (three `&[String]` params, a `Vec<String>` result) is an entry on both back ends
-(LMAPAJ-G1 closed), so the W cases run on rs/rust and rs/llvm.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-ACI runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738, hand Rust
+and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check over fns and types; a perf smoke
+(M 100 KB / L 5 MB / L1 diffs, WM / WL patch paths): time, allocations, peak heap and max RSS against hand.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '6b68cbdf'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/backend/unified-diff.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -28,19 +27,14 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/unidiff.rs'
-# The judged file: all 93 lines at 6b68cbdf (the `import type` line is erased by Node's type stripping). The line
-# count, the first code line and the last line are asserted, so a different file cannot pass for this one.
-FIRST = "import type { FileChangeSummary } from '../shared/contracts';"
-LAST = '  return { changes: all.slice(0, limit), dropped: Math.max(0, all.length - limit) };'
-# spec.ts: the port's rule. KD-1: `trim()` and `\S` are ASCII 9..13 and 32.
+# The judged lines of SRC at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n'). The range is the
+# whole file, asserted by number and hash, so a different file cannot pass.
+RANGES = [(1, 93, 'bcb6f98f069ab39d138b30fc75d336d4790dff716ba583e51a643347cecd2616')]
+# spec.ts: the port's rule. KD-1: trimming and the non-space class are ASCII 9..13 and 32. Generic token swaps, each
+# with its count asserted; the prelude is host glue.
 WS = '\\t\\n\\v\\f\\r '
-SPEC_PRELUDE = "const T = (s: string) => s.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');\n"
-SPEC_EDITS = [
-    ('value.trim()', 'T(value)'),
-    ('line.slice(12).trim()', 'T(line.slice(12))'),
-    ('line.slice(10).trim()', 'T(line.slice(10))'),
-    ('(\\S+) (\\S+)', f'([^{WS}]+) ([^{WS}]+)'),
-]
+SPEC_PRELUDE = f"const ASCII_ENDS = /^[{WS}]+|[{WS}]+$/g;\n"
+SPEC_SWAPS = [('.trim()', ".replace(ASCII_ENDS, '')", 3), ('\\S', f'[^{WS}]', 2)]
 
 
 def source_text():
@@ -55,16 +49,18 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    s = source_text()
-    lines = s.split('\n')
-    assert len(lines) == 94 and lines[93] == '' and lines[2] == FIRST and lines[91] == LAST, 'not the 6b68cbdf file'
-    s += 'export { stripPrefix };\n'
+    lines = source_text().split('\n')
+    for a, b, h in RANGES:
+        assert len(lines) == b + 1 and lines[b] == '', 'line count'
+        assert hashlib.sha256('\n'.join(lines[a - 1:b]).encode()).hexdigest() == h, (a, b)
+        print(f'source: lines {a}-{b} of {SRC} match {LAIR_COMMIT} (number, hash)')
+    s = '\n'.join(lines) + 'export { stripPrefix };\n'
     (dst / 'lair.ts').write_text(s)
     t = s
-    for old, new in SPEC_EDITS:
-        assert t.count(old) == 1, old
+    for old, new, n in SPEC_SWAPS:
+        assert t.count(old) == n, (old, t.count(old))
         t = t.replace(old, new)
-    assert '.trim()' not in t and '\\S' not in t and '\\s' not in t, 'every KD-1 site is edited'
+    assert '.trim()' not in t and '\\S' not in t and '\\s' not in t, 'every KD-1 site is swapped'
     (dst / 'spec.ts').write_text(SPEC_PRELUDE + t)
     return dst
 
@@ -200,9 +196,35 @@ PINNED = [
 ]
 
 
+# Fixed boundary cases (LMAPWXWY-T1), counted apart from the pinned and random ones: (diff, limits).
+THREE = ''.join(f'--- a/f{k}\n+++ b/f{k}\n@@ -1 +1 @@\n-a\n+b\n' for k in range(3))
+FIXED_S = [
+    ('', [100]), ('\n', [100]),
+    # one count runs out while the other is left, and then a line of the finished side still comes
+    ('--- a/x\n+++ b/x\n@@ -1,1 +1,3 @@\n-a\n-b\n+c\n+d\n+e\n+f\n--- a/y\n+++ b/y\n', [100]),
+    ('--- a/x\n+++ b/x\n@@ -1,3 +1,1 @@\n+a\n+b\n-c\n-d\n-e\n-f\n--- a/y\n+++ b/y\n', [100]),
+    ('--- a/x\n+++ b/x\n@@ -1,0 +1,0 @@\n--- a/y\n+++ b/y\n', [100]),
+    (THREE, [3, 2, -3]),
+    # the same path three times: modified, added (overrides), modified (keeps)
+    ('diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/x b/x\nnew file mode 1\n@@ -0,0 +1 @@\n+c\n'
+     'diff --git a/x b/x\n@@ -1 +1 @@\n-d\n+e\n', [100]),
+]
+FIXED_W = [
+    ([], ['/r/a.ts'], ['/r']), (['a.ts'], [], ['/r']), (['a.ts'], ['/r/a.ts'], []),
+    (['a.ts'], ['/q/a.ts', '/r/a.ts'], ['/r']),
+]
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
+    for d, limits in FIXED_S:
+        for lim in limits:
+            cases.append({'p': 'S', 'd': hx(d), 'limit': lim})
+    for paths, patched, roots in FIXED_W:
+        cases.append({'p': 'W', 'paths': [hx(x) for x in paths], 'patched': [hx(x) for x in patched],
+                      'roots': [hx(x) for x in roots]})
+    print(f'fixed cases: {len(cases)}')
     for i, d in enumerate(PINNED):
         for lim in LIMITS:
             cases.append({'p': 'S', 'd': hx(d), 'limit': lim})
@@ -284,8 +306,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -360,18 +381,20 @@ MUTANTS = [
     ('dev_null_kept', 'if hi - lo == 9 && has_at(s, lo, hi, "/dev/null") {', 'if hi - lo == 8 && has_at(s, lo, hi, "/dev/null") {'),
     ('prefix_b', '|| has_at(s, lo, hi, "b/")', '|| has_at(s, lo, hi, "c/")'),
     ('utf16_astral', '    if c >= 240 {\n      units = units + 2;', '    if c >= 240 {\n      units = units + 1;'),
-    ('sort_unstable', 'lens[order[at - 1]] < lens[k]', 'lens[order[at - 1]] <= lens[k]'),
+    ('sort_unstable', '!(vec_get::<usize>(lens, vec_get::<usize>(src, i)) < vec_get', '!(vec_get::<usize>(lens, vec_get::<usize>(src, i)) <= vec_get'),
     ('root_first', '            found = u;\n            break;', '            found = u;'),
     ('root_cut', 'if u[cut] != 47 && u[cut] != 92 {', 'if u[cut] != 47 {'),
-    ('no_dedupe', 'if !contains(unique, vec_get::<String>(patched, k)) {', 'if true {'),
-    ('git_one_space', 'if p == from || p + 1 >= b || s[p] != 32 {', 'if p == from || p + 1 >= b {'),
+    ('no_dedupe', 'if set_insert::<ref str>(inout seen, t) {', 'if set_insert::<ref str>(inout seen, t) || true {'),
+    ('git_one_space', 'if p == from || b - p <= 1 || s[p] != 32 {', 'if p == from || b - p <= 1 {'),
     ('hunk_backslash', '} else if a < b && diff[a] == 92 {\n      } else {', '} else {'),
-    ('count_default', '  let mut old: i64 = 1;', '  let mut old: i64 = 0;'),
+    ('count_default', '  let mut old: usize = 1;', '  let mut old: usize = 0;'),
     ('hunk_trailer', 'if !has_at(s, e, b, " @@") {', 'if !has_at(s, e, b, " @") {'),
-    ('pair_same', '|| names(from, vec_get::<Entry>(entries, awaiting)));', ');'),
-    ('merge_kind', '            if kind != kind_modified() {', '            if kind != kind_added() {'),
-    ('slice_neg', '    end = total + limit;', '    end = total - limit;'),
-    ('rename_trim', 'let lo: i64 = trim_lo(diff, a + 12, b);', 'let lo: i64 = a + 12;'),
+    ('pair_same', ' || names(from, vec_get::<Entry>(entries, w)) {', ' {'),
+    ('merge_kind', 'if e.kind != Kind::Modified {', 'if e.kind != Kind::Added {'),
+    ('slice_neg', '      keep = total - back;', '      keep = total;'),
+    ('rename_trim', 'let lo: usize = trim_lo(diff, a + 12, b);', 'let lo: usize = a + 12;'),
+    ('merge_first_slot', 'match vec_at_mut::<FileChange>(inout merged, i64(j)) {', 'match vec_at_mut::<FileChange>(inout merged, 0) {'),
+    ('limit_neg_dropped', 'dropped = total + usize(-limit);', 'dropped = total;'),
 ]
 
 # Mutants that cannot change a result (README "equivalent mutants"): stripPrefix's `/dev/null` early return is dead
@@ -413,6 +436,16 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def max_rss(cmd):
+    """max resident set of one child process, in bytes"""
+    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL)
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = status
+    if status:
+        raise RuntimeError(f'rss run failed: {cmd}')
+    return usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
+
+
 def run_perf():
     m, l = args.sizes.split(',')
     for _, backend in c.PAIRS:
@@ -426,23 +459,56 @@ def run_perf():
         for line in p.stdout.splitlines():
             j = json.loads(line)
             rows[(j['cell'], j['lane'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (cell, lane), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(cell, lane[:-5] + '_hand')]
-                print(f"  {cell:<3} {lane[:-5]:<6} bytes {j['bytes']:>8} files {j['files']:>5} pruv {j['median_ns']:>12} "
-                      f"hand {h['median_ns']:>12} ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} "
-                      f"allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} alternating rounds; every pair is Pruv / hand)')
+        for cell in ('M', 'L', 'L1', 'WM', 'WL'):
+            s, h = rows[(cell, 'pruv')], rows[(cell, 'hand')]
+            rss = {lane: max_rss([str(exe), 'rss', cell, lane, str(args.rounds), m, l]) for lane in ('pruv', 'hand')}
+            print(f"  {cell:<3} ns {s['median_ns']:>12} / {h['median_ns']:>12} = {s['median_ns'] / max(h['median_ns'], 1):6.3f}"
+                  f"  allocs {s['allocs']}/{h['allocs']}  peak {s['peak']}/{h['peak']} = {s['peak'] / max(h['peak'], 1):.3f}"
+                  f"  rss {rss['pruv']}/{rss['hand']} = {rss['pruv'] / rss['hand']:.3f}"
+                  f"{'' if s['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+# ---------------------------------------------------------------- structure
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^([ \t]*)(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index(f'\n{m.group(1)}}}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile |\bloop \{', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

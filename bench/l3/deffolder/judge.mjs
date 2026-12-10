@@ -2,75 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { join as joinPath } from 'node:path';
 
-const [lair, seed, count, runner, lane] = process.argv.slice(2);
-
-// Exact ec8f9b03 source lines of src/backend/project-default-folder.ts (escapes keep the Korean text).
-const excerpts = [
-  ["src/backend/project-default-folder.ts", 17, [
-    "const LINE_SEPARATORS = [String.fromCharCode(0x2028), String.fromCharCode(0x2029)];",
-  ]],
-  ["src/backend/project-default-folder.ts", 20, [
-    "export function defaultFolderName(projectName: string): string {",
-    "  let text = projectName.normalize('NFC').replace(/[\\u0000-\\u001f\\u007f-\\u009f]/g, ' ');",
-    "  for (const separator of LINE_SEPARATORS) text = text.split(separator).join(' ');",
-    "  return text.trim().slice(0, 60).trim() || '\ud504\ub85c\uc81d\ud2b8';",
-    "}",
-  ]],
-  ["src/backend/project-default-folder.ts", 27, [
-    "function sameReal(candidate: string, ownerReal: () => string | null): boolean {",
-    "  const owner = ownerReal();",
-    "  if (owner === null) return false;",
-    "  try { return samePath(canonicalPath(candidate), owner); } catch { return false; }",
-    "}",
-  ]],
-  ["src/backend/project-default-folder.ts", 38, [
-    "export function defaultFolderFor(owner: Project, folders: ReadonlyMap<string, SessionFolder> | Iterable<SessionFolder>, now: string, projects: ReadonlyMap<string, Project>): DefaultFolderPick {",
-    "  const isMap = folders instanceof Map;",
-    "  // \ubaa9\ub85d(Map \uc774 \uc544\ub2cc \uc785\ub825)\uc740 \ud55c \ubc88\ub9cc \ub3c4\ub294 \uac12\uc77c \uc218 \uc788\uc5b4 \ud55c \ubc88 \ud3bc\uce5c\ub2e4. Map \uc740 \ud3bc\uce58\uc9c0 \uc54a\ub294\ub2e4.",
-    "  const list: readonly SessionFolder[] | null = isMap ? null : [...folders as Iterable<SessionFolder>];",
-    "  const each = (): Iterable<SessionFolder> => isMap ? (folders as ReadonlyMap<string, SessionFolder>).values() : list as readonly SessionFolder[];",
-    "  if (owner.defaultFolderId !== undefined) {",
-    "    const existing = isMap ? (folders as ReadonlyMap<string, SessionFolder>).get(owner.defaultFolderId) : (list as readonly SessionFolder[]).find(item => item.id === owner.defaultFolderId);",
-    "    if (existing) return { folder: existing, created: false, linked: null };",
-    "  }",
-    "  // \ub2e4\ub978 \ud504\ub85c\uc81d\ud2b8\uac00 \uae30\ubcf8\uc73c\ub85c \uc4f0\ub294 \ud3f4\ub354\ub294 \ud6c4\ubcf4\uc5d0\uc11c \ube80\ub2e4. \uccab \ub2e8\uacc4\uac00 \uc2e4\ud328\ud588\uc744 \ub54c\ub9cc \ud6d1\ub294\ub2e4.",
-    "  const taken = new Set<string>();",
-    "  for (const project of projects.values()) if (project.id !== owner.id && project.defaultFolderId !== undefined) taken.add(project.defaultFolderId);",
-    "  const earlier = (a: SessionFolder, b: SessionFolder | null): boolean => b === null || a.createdAt < b.createdAt || (a.createdAt === b.createdAt && a.id < b.id);",
-    "  let exact: SessionFolder | null = null;",
-    "  for (const item of each()) {",
-    "    if (item.path === undefined || taken.has(item.id)) continue;",
-    "    if (samePath(item.path, owner.path) && earlier(item, exact)) exact = item;",
-    "  }",
-    "  let real: string | null | undefined;",
-    "  const ownerReal = (): string | null => {",
-    "    if (real === undefined) { try { real = canonicalPath(owner.path); } catch { real = null; } }",
-    "    return real;",
-    "  };",
-    "  let byReal: SessionFolder | null = null;",
-    "  // \ubb38\uc790\uc5f4\ub85c \uc77c\uce58\ud55c \ud6c4\ubcf4\uac00 \uc5c6\uc744 \ub54c\ub9cc \uc2e4\uc81c \uacbd\ub85c\ub97c \ube44\uad50\ud55c\ub2e4.",
-    "  if (exact === null) {",
-    "    for (const item of each()) {",
-    "      if (item.path === undefined || taken.has(item.id)) continue;",
-    "      if (earlier(item, byReal) && sameReal(item.path, ownerReal)) byReal = item;",
-    "    }",
-    "  }",
-    "  const found = exact ?? byReal;",
-    "  if (found) return { folder: found, created: false, linked: { ...owner, defaultFolderId: found.id } };",
-    "  const name = defaultFolderName(owner.name);",
-    "  const folder: SessionFolder = { id: randomUUID(), name, path: owner.path, auto: true, createdAt: now };",
-    "  return { folder, created: true, linked: { ...owner, defaultFolderId: folder.id } };",
-    "}",
-  ]],
-];
-
-const sourceLines = readFileSync(joinPath(lair, 'src/backend/project-default-folder.ts'), 'utf8').split(/\r?\n/);
-const pieces = new Map(excerpts.map(([file, first, lines]) => {
-  lines.forEach((line, i) => assert.equal(sourceLines[first - 1 + i], line, file + ':' + (first + i)));
-  return [first, lines.join('\n')];
-}));
+// The judged TS is src/backend/project-default-folder.ts at Lair dc75b4738: run.py cuts the line ranges (asserted by
+// number and sha256) into `pieces`; nothing of it is written here.
+const [pieces, seed, count, runner, lane] = process.argv.slice(2);
 const strip = text => stripTypeScriptTypes(text, { mode: 'strip' });
 
 // Host facts are fakes. samePath ignores case and trailing slashes; canonicalPath resolves a few links and throws for /bad.
@@ -81,20 +16,20 @@ const canonicalPath = path => { if (path.startsWith('/bad')) throw new Error('EN
 let uuidCount = 0;
 const randomUUID = () => 'uuid-' + (++uuidCount);
 
-const order = [17, 20, 27, 38];
-const code = order.map(first => pieces.get(first)).join('\n').replace(/^export /gm, '');
+const code = readFileSync(pieces, 'utf8').replace(/^export /gm, '');
 const L = new Function('randomUUID', 'canonicalPath', 'samePath',
   strip(code) + '\nreturn { defaultFolderName, defaultFolderFor };')(randomUUID, canonicalPath, samePath);
 const rootText = readFileSync(new URL('./root.pruv', import.meta.url), 'utf8');
-assert.ok(rootText.includes('return 60;'));
+assert.ok(rootText.includes('const NAME_UNITS: usize = 60;'));
 const FALLBACK = '프로젝트';
 
 const cases = [];
 function add(label, input, expected, decode = x => x) { cases.push({ label, input, expected, decode }); }
 const hex = text => text === '' ? '-' : Buffer.from(text).toString('hex');
 const row = (...values) => values.join('\t');
-const flag = x => x ? 1 : 0;
+const flag = x => x ? '1' : '0';
 const csv = list => list.length ? list.join(',') : '-';
+const raw = text => Buffer.from(text).toString('hex');
 
 let state = Number(seed) >>> 0 || 1;
 const next = () => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state; };
@@ -164,7 +99,9 @@ for (let i = 0; i < Number(count) * 3; i++) {
   nameCase('random name/' + i, text);
 }
 
-// defaultFolderFor: the host flags every folder (path set, taken by another project, exact path match, real path match).
+// defaultFolderFor: the host gives each folder as id, createdAt, path set, exact path match, real path match, plus the
+// owner's defaultFolderId and the other projects' default ids. TS `{ linked: null }` is Existing, a linked folder is
+// Exact or Real by how its path matches, `created` is Create.
 const NOW = '2026-12-06T00:00:00.000Z';
 function pickCase(label, owner, folders, projects, asMap) {
   const input = asMap ? new Map(folders.map(f => [f.id, f])) : folders;
@@ -172,36 +109,29 @@ function pickCase(label, owner, folders, projects, asMap) {
   const result = L.defaultFolderFor(owner, input, NOW, projectMap);
   let expected;
   if (result.created) {
-    expected = -1;
+    expected = 'C';
     assert.equal(result.folder.path, owner.path, label);
     assert.equal(result.folder.name, L.defaultFolderName(owner.name), label);
     assert.equal(result.linked.defaultFolderId, result.folder.id, label);
   } else {
     const index = folders.indexOf(result.folder);
     assert.ok(index >= 0, label);
-    const kind = result.linked === null ? 0 : samePath(result.folder.path, owner.path) ? 1 : 2;
-    if (kind) assert.equal(result.linked.defaultFolderId, result.folder.id, label);
-    expected = index * 4 + kind;
+    const kind = result.linked === null ? 'E' : samePath(result.folder.path, owner.path) ? 'X' : 'R';
+    if (kind !== 'E') assert.equal(result.linked.defaultFolderId, result.folder.id, label);
+    expected = kind + index;
   }
-  const takenIds = new Set([...projectMap.values()].filter(p => p.id !== owner.id && p.defaultFolderId !== undefined).map(p => p.defaultFolderId));
-  const hasPath = folders.map(f => flag(f.path !== undefined));
-  const taken = folders.map(f => flag(takenIds.has(f.id)));
-  const eligible = folders.map((f, i) => hasPath[i] && !taken[i]);
-  const exact = folders.map((f, i) => flag(eligible[i] && samePath(f.path, owner.path)));
+  const takenIds = [...projectMap.values()].filter(p => p.id !== owner.id && p.defaultFolderId !== undefined).map(p => p.defaultFolderId);
   let ownerReal = null;
   try { ownerReal = canonicalPath(owner.path); } catch { ownerReal = null; }
-  const anyExact = exact.some(Boolean);
-  const real = folders.map((f, i) => {
-    if (anyExact || !eligible[i] || ownerReal === null) return 0;
-    try { return flag(samePath(canonicalPath(f.path), ownerReal)); } catch { return 0; }
-  });
-  const defaultIndex = owner.defaultFolderId === undefined ? -1 : folders.findIndex(f => f.id === owner.defaultFolderId);
-  const ends = list => { let total = 0; return list.map(x => total += Buffer.byteLength(x)); };
-  const created = folders.map(f => f.createdAt);
-  const ids = folders.map(f => f.id);
-  assert.ok([...created, ...ids].every(x => /^[\x20-\x7e]*$/.test(x)), label);
-  add(label, row('P', defaultIndex, csv(hasPath), csv(taken), csv(exact), csv(real),
-    hex(created.join('')), csv(ends(created)), hex(ids.join('')), csv(ends(ids))), expected, Number);
+  const real = f => {
+    if (f.path === undefined || ownerReal === null) return false;
+    try { return samePath(canonicalPath(f.path), ownerReal); } catch { return false; }
+  };
+  assert.ok(folders.every(f => /^[\x20-\x7e]*$/.test(f.createdAt + f.id)), label);
+  const rows = folders.map(f => [raw(f.id), raw(f.createdAt),
+    flag(f.path !== undefined) + flag(f.path !== undefined && samePath(f.path, owner.path)) + flag(real(f))].join(':'));
+  add(label, row('P', owner.defaultFolderId === undefined ? '-' : 'k' + raw(owner.defaultFolderId), csv(rows),
+    csv(takenIds.map(id => 'k' + raw(id)))), expected);
 }
 const folder = (id, path, createdAt = '2026-01-01T00:00:00.000Z') => ({ id, name: id, ...(path === undefined ? {} : { path }), createdAt });
 const owner = (path, defaultFolderId, id = 'o') => ({ id, name: 'Owner', path, ...(defaultFolderId === undefined ? {} : { defaultFolderId }) });
@@ -226,6 +156,8 @@ for (const asMap of [false, true]) {
   pickCase('real unresolved folder ' + tag, owner('/q/y'), [folder('a', '/bad/z'), folder('b', '/q/x')], [], asMap);
   pickCase('no path folders ' + tag, owner('/p/real'), [folder('a'), folder('b')], [], asMap);
   pickCase('no match creates ' + tag, owner('/p/real'), [folder('a', '/other')], [], asMap);
+  pickCase('default taken still reused ' + tag, owner('/p/real', 'a'), [folder('a', '/p/real')], [{ id: 'x', defaultFolderId: 'a' }], asMap);
+  pickCase('exact and real same folder ' + tag, owner('/p/real'), [folder('a', '/p/link', '2025-01-01'), folder('b', '/p/real')], [], asMap);
 }
 pickCase('list duplicate ids default', owner('/p/real', 'a'), [folder('a', '/z'), folder('a', '/p/real')], [], false);
 pickCase('list duplicate ids taken', owner('/p/real'), [folder('a', '/p/real'), folder('b', '/p/real'), folder('a', '/p/real', '2025-01-01')], [{ id: 'x', defaultFolderId: 'a' }], false);
@@ -248,7 +180,7 @@ for (let i = 0; i < Number(count) * 2; i++) {
 }
 
 if (!runner) {
-  console.log(cases.length + ' fixtures generated from pinned Lair excerpts (' + cutPairs + ' cut-pair names)');
+  console.log(cases.length + ' fixtures generated from the pinned Lair ranges (' + cutPairs + ' cut-pair names)');
 } else {
   assert.ok(lane === 'hand' || lane === 'pruv');
   const run = spawnSync(runner, ['cases'], { input: cases.map(c => c.input).join('\n') + '\n', encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });

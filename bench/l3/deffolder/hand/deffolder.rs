@@ -1,9 +1,16 @@
-// LMAP-NR hand Rust: pure parts of src/backend/project-default-folder.ts at Lair ec8f9b03 (default folder name and the
-// default-folder pick). Walks bytes as u8 / usize and never widens to i64 (LMAPHE-S1); the i64 entry values are the
-// boundary only.
+// LMAP-ACJ hand Rust: pure parts of src/backend/project-default-folder.ts at Lair dc75b4738 (default folder name and
+// the default-folder pick). Walks bytes as u8 / usize and never widens to i64 (LMAPHE-S1).
 
-// UTF-16 cap of `slice(0, 60)` (23)
-fn name_units() -> usize { 60 }
+use std::cmp::Ordering;
+use std::collections::HashSet;
+
+pub struct Candidate { pub id: String, pub created_at: String, pub has_path: bool, pub exact: bool, pub real: bool }
+
+#[derive(Clone, Copy)]
+pub enum Pick { Existing(usize), Exact(usize), Real(usize), Create }
+
+// UTF-16 cap of the TS name cut (23)
+const NAME_UNITS: usize = 60;
 
 // Byte length of a char at `i` that the TS turns into a space: U+0000..U+001F, U+007F..U+009F, U+2028, U+2029 (21-22).
 fn ctl_len(s: &[u8], i: usize) -> usize {
@@ -62,7 +69,7 @@ fn trim_hi(s: &[u8], lo: usize, hi: usize) -> usize {
     end
 }
 
-// First byte of the char that would carry the text past `name_units()` UTF-16 units (a pair is never split: KD-2).
+// First byte of the char that would carry the text past NAME_UNITS UTF-16 units (a pair is never split: KD-2).
 fn cap_end(s: &[u8], lo: usize, hi: usize) -> usize {
     let mut u = 0usize;
     let mut i = lo;
@@ -70,7 +77,7 @@ fn cap_end(s: &[u8], lo: usize, hi: usize) -> usize {
         let c = s[i];
         if c < 128 || c >= 192 {
             let w = if c >= 240 { 2 } else { 1 };
-            if u + w > name_units() { return i; }
+            if u + w > NAME_UNITS { return i; }
             u += w;
         }
         i += 1;
@@ -113,56 +120,69 @@ pub fn default_name(name: &str) -> String {
     out
 }
 
-// Byte range of element `k` of a joined text, an empty range when the host's ends are not a valid range (never reached).
-fn span(joined: &str, ends: &[i64], k: usize) -> (usize, usize) {
-    let lo = if k == 0 { 0 } else { ends[k - 1] };
-    let hi = ends[k];
-    if 0 <= lo && lo <= hi && hi as usize <= joined.len() && joined.is_char_boundary(lo as usize) && joined.is_char_boundary(hi as usize) {
-        (lo as usize, hi as usize)
-    } else {
-        (0, 0)
+// `earlier` (50) with both present: createdAt, then id, by byte order (KD-4).
+fn earlier(folders: &[Candidate], a: usize, b: usize) -> bool {
+    let fa = &folders[a];
+    let fb = &folders[b];
+    let c = fa.created_at.cmp(&fb.created_at);
+    if c != Ordering::Equal {
+        return c == Ordering::Less;
     }
+    fa.id < fb.id
 }
 
-// The earliest candidate (createdAt, then id, by byte order) among the folders with a path that no other project took
-// and whose flag is set: -1 when there is none. One left-to-right scan keeping the best equals the TS keep-earliest loops.
-fn scan(flags: &[i64], has_path: &[i64], taken: &[i64], created: &str, created_ends: &[i64], ids: &str, id_ends: &[i64]) -> i64 {
-    let mut best: i64 = -1;
-    let mut best_created = (0usize, 0usize);
-    let mut best_id = (0usize, 0usize);
-    let mut k = 0usize;
-    while k < flags.len() {
-        if has_path[k] != 0 && taken[k] == 0 && flags[k] != 0 {
-            let c = span(created, created_ends, k);
-            let d = span(ids, id_ends, k);
-            let mut better = best < 0;
-            if !better {
-                match created.as_bytes()[c.0..c.1].cmp(&created.as_bytes()[best_created.0..best_created.1]) {
-                    std::cmp::Ordering::Less => better = true,
-                    std::cmp::Ordering::Equal => better = ids.as_bytes()[d.0..d.1] < ids.as_bytes()[best_id.0..best_id.1],
-                    std::cmp::Ordering::Greater => {}
+// The earliest folder with a path, not taken by another project, whose exact (or, with `real`, real path) flag is
+// set. One left-to-right scan keeping the best equals the TS keep-earliest loops.
+fn best(folders: &[Candidate], taken: &HashSet<&str>, real: bool) -> Option<usize> {
+    let n = folders.len();
+    let mut found: Option<usize> = None;
+    let mut i = 0;
+    while i < n {
+        let f = &folders[i];
+        let hit = if real { f.real } else { f.exact };
+        if f.has_path && !taken.contains(f.id.as_str()) && hit {
+            match found {
+                None => found = Some(i),
+                Some(b) => {
+                    if earlier(folders, i, b) {
+                        found = Some(i);
+                    }
                 }
             }
-            if better {
-                best = k as i64;
-                best_created = c;
-                best_id = d;
-            }
         }
-        k += 1;
+        i += 1;
     }
-    best
+    found
 }
 
-// defaultFolderFor selection (43-69) as a verdict. -1 create; else `index * 4 + kind` with kind 0 reuse the folder
-// the owner's defaultFolderId names (no link), 1 the earliest exact path match (link), 2 the earliest real path match
-// (link; only when there is no exact match). `default_index` is the host's Map lookup of defaultFolderId (-1 none).
-pub fn pick_folder(default_index: i64, has_path: &[i64], taken: &[i64], exact: &[i64], real_match: &[i64],
-                   created_joined: &str, created_ends: &[i64], ids_joined: &str, id_ends: &[i64]) -> i64 {
-    if default_index >= 0 && (default_index as usize) < has_path.len() { return default_index * 4; }
-    let e = scan(exact, has_path, taken, created_joined, created_ends, ids_joined, id_ends);
-    if e >= 0 { return e * 4 + 1; }
-    let r = scan(real_match, has_path, taken, created_joined, created_ends, ids_joined, id_ends);
-    if r >= 0 { return r * 4 + 2; }
-    -1
+// defaultFolderFor selection (43-69): the folder the owner's defaultFolderId names, else the earliest exact path
+// match, else the earliest real path match, else a new folder. `taken_ids` are the other projects' default ids.
+pub fn pick_folder(default_id: &Option<String>, folders: &[Candidate], taken_ids: &[String]) -> Pick {
+    let n = folders.len();
+    match default_id {
+        Some(d) => {
+            let mut i = 0;
+            while i < n {
+                if folders[i].id == *d {
+                    return Pick::Existing(i);
+                }
+                i += 1;
+            }
+        }
+        None => {}
+    }
+    let mut taken: HashSet<&str> = HashSet::new();
+    let mut k = 0;
+    while k < taken_ids.len() {
+        let t: &str = &taken_ids[k];
+        taken.insert(t);
+        k += 1;
+    }
+    if let Some(at) = best(folders, &taken, false) {
+        return Pick::Exact(at);
+    }
+    if let Some(at) = best(folders, &taken, true) {
+        return Pick::Real(at);
+    }
+    Pick::Create
 }
