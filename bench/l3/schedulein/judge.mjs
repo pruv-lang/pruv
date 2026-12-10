@@ -1,24 +1,25 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [copy, fixture, ...outputs] = process.argv.slice(2);
+// Lair dc75b4738: path, first line, last line, line count, sha256 prefix of the joined lines.
 const ranges = [
-  ["src/backend/requests/common.ts", 71, 71],
-  ["src/backend/inputs/common.ts", 89, 94],
-  ["src/shared/schedules.ts", 9, 9],
-  ["src/shared/task-actions.ts", 28, 37],
-  ["src/backend/inputs/schedules.ts", 11, 201],
+  ["src/backend/requests/common.ts", 71, 71, 1, "183ae81f8d47c853"],
+  ["src/backend/inputs/common.ts", 89, 94, 6, "3a1e3d12fa3a2542"],
+  ["src/shared/schedules.ts", 11, 11, 1, "ad0ce4efc20c3787"],
+  ["src/shared/task-actions.ts", 28, 37, 10, "addf497fb8c0a932"],
+  ["src/backend/inputs/schedules.ts", 11, 206, 196, "f40331f0682e75e2"],
 ];
-const pinned = readFileSync(new URL("./lair-lines.ts", import.meta.url), "utf8").trimEnd().split("\n");
-let line = 0;
-for (const [path, first, last] of ranges) {
-  const source = readFileSync(resolve(copy, path), "utf8").split(/\r?\n/);
-  for (let n = first; n <= last; n++) assert.equal(pinned[line++], source[n - 1], path + ":" + n);
-}
-assert.equal(line, pinned.length);
+const pinned = ranges.flatMap(([path, first, last, count, digest]) => {
+  const lines = readFileSync(resolve(copy, path), "utf8").split(/\r?\n/).slice(first - 1, last);
+  assert.equal(lines.length, count, path);
+  assert.equal(createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 16), digest, path + ":" + first);
+  return lines;
+});
 
 const valibot = pathToFileURL(resolve(copy, "valibot/index.mjs")).href;
 const moduleSource = [
@@ -27,7 +28,7 @@ const moduleSource = [
   "const wire = (_key, detail) => detail;",
   "const describeReceived = () => '';",
   "const rejectInput = () => { throw new WireError({ index: 0 }); };",
-  "const checkScheduleInput = value => { if (value !== true) rejectInput(); return value; };",
+  "const checkScheduleInput = value => { if (!value || typeof value !== 'object' || value.valid !== true) rejectInput(); return value; };",
   "const checkScheduleChat = value => value === true ? value : undefined;",
   pinned.join("\n"),
   "export { readTaskActionRequest, rejectImport, WireError };",
@@ -53,6 +54,12 @@ const field = x => [state(x, string), bytes(x)];
 const present = (obj, name) => flag(Object.hasOwn(obj, name));
 const retained = (obj, name) => !present(obj, name) ? 0 : obj[name] === null ? 1 : 2;
 const list = x => Array.isArray(x) ? x : [];
+// ScheduleArg: not an object, an object the schedule check rejects, an object it accepts.
+const scheduleArg = x => !x || typeof x !== "object" || Array.isArray(x) ? 0 : x.valid === true ? 2 : 1;
+// Offset: absent, not an integer, negative, zero or more.
+const offset = x => x === undefined ? 0 : !Number.isInteger(x) ? 1 : x < 0 ? 2 : 3;
+// Chats: absent, "delete", anything else.
+const chats = x => x === undefined ? 0 : x === "delete" ? 1 : 2;
 
 const chain = x => [state(x, object), ...["maxDepth", "maxPerRoot", "maxPerHour"].map(k => flag(number(x?.[k])))];
 const settings = x => [
@@ -100,12 +107,11 @@ function bundleKeep(x) {
 
 const scheduleWire = {
   "schedule-save": r => [...field(r.requestId), ...field(r.id), state(r.taskForm, x => x === true),
-    state(r.command, string), flag(r.schedule === true)],
+    state(r.command, string), scheduleArg(r.schedule)],
   "schedule-link": r => [...field(r.id), flag(r.chat === true)],
   "schedule-precheck-get": r => field(r.id),
-  "schedule-local-log": r => [...field(r.id), state(r.offset, number), flag(Number.isInteger(r.offset)),
-    r.offset < 0 ? -1 : 0],
-  "schedule-action": r => [...field(r.id), bytes(r.action), ...field(r.requestId), ...field(r.eventKey)],
+  "schedule-local-log": r => [...field(r.id), offset(r.offset)],
+  "schedule-action": r => [...field(r.id), bytes(r.action), ...field(r.requestId), ...field(r.eventKey), chats(r.chats)],
   "schedule-list": () => [],
   "schedule-finish": r => [...field(r.id), state(r.note, string)],
 };
@@ -133,7 +139,7 @@ function expected(op, r) {
       case "schedule-save": return [...out, ...["id", "taskForm", "command"].map(k => present(result, k))];
       case "schedule-local-log": return [...out, present(result, "offset")];
       case "schedule-action": return [...out, actionNames.indexOf(result.action) + 1,
-        present(result, "requestId"), present(result, "eventKey")];
+        present(result, "requestId"), present(result, "eventKey"), present(result, "chats")];
       case "schedule-finish": return [...out, present(result, "note")];
       case "task-action-set": return [...out, ...settingsKeep(result.settings)];
       case "task-run-retry": return [...out, present(result, "eventId")];

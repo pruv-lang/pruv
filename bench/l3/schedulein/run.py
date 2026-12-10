@@ -1,11 +1,13 @@
 """Compare the schedule input readers with pinned Lair and run mutation and timing smoke lanes."""
 import argparse
+from collections import defaultdict
 import importlib.util
 import json
 import os
 from pathlib import Path
 import random
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -13,7 +15,7 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "8bd72631"
+COMMIT = "dc75b4738"
 SOURCES = (
     "src/backend/inputs/schedules.ts",
     "src/shared/schedules.ts",
@@ -38,7 +40,7 @@ ITEM = {"ref": "one", "name": "", "definition": {"any": True}, "needs": [{"name"
         "action": {"command": "x", **NUMBERS, "deliver": {"prefix": ""}, "chain": CHAIN}, "ignored": 1}
 BUNDLE = {"format": "lair-task-export", "version": 1, "exportedAt": "", "tasks": [ITEM]}
 GOOD = {
-    "schedule-save": {"requestId": ID, "id": ID, "taskForm": True, "command": "", "schedule": True},
+    "schedule-save": {"requestId": ID, "id": ID, "taskForm": True, "command": "", "schedule": {"valid": True}},
     "schedule-link": {"id": ID, "chat": True},
     "schedule-precheck-get": {"id": ID},
     "schedule-local-log": {"id": ID, "offset": 0},
@@ -57,11 +59,22 @@ GOOD = {
 MUTANTS = {
     "shift identifier hyphen": ("if i == 8 || i == 13", "if i == 9 || i == 13"),
     "allow leading dash": ("(i > 0 && c == 45); }", "(i >= 0 && c == 45); }"),
-    "raise event cap": ("if field == 1 { return 300; }", "if field == 1 { return 301; }"),
-    "drop nullable null": ("if state == 1 { return 1; }", "if state == 1 { return 0; }"),
+    "raise event cap": ("TextField::EventKey => { return 300; }", "TextField::EventKey => { return 301; }"),
+    "drop nullable null": ("Field::Null => { return Kept::Null; }", "Field::Null => { return Kept::Omitted; }"),
     "allow empty transfer": ("{ return count >= 1 && count <= 100; }", "{ return count >= 0 && count <= 100; }"),
-    "zero-based import issue": ("{ return index + 1; }", "{ return index; }"),
+    "zero-based import issue": ("return Some(i + 1);", "return Some(i);"),
+    "chats delete with any action": ("Chats::Delete => { return a == Action::Delete; }",
+                                     "Chats::Delete => { return true; }"),
+    "other chats ignored": ("Chats::Other => { return false; }", "Chats::Other => { return true; }"),
+    "editing save requires a valid schedule": ("if editing { return schedule != ScheduleArg::NotObject; }",
+                                               "if editing { return schedule == ScheduleArg::Valid; }"),
+    "editing save accepts a non-object": ("if editing { return schedule != ScheduleArg::NotObject; }",
+                                          "if editing { return true; }"),
 }
+PERF_CELLS = (("export_M", 20_000), ("export_L", 20_000), ("settings_M", 20_000),
+              ("tiny_offset", 1_000_000), ("action", 1_000_000), ("build_L", 20_000))
+
+
 def run(command):
     result = subprocess.run(list(map(str, command)), capture_output=True, text=True, timeout=600)
     if result.returncode:
@@ -117,6 +130,16 @@ def cases(seed, random_count):
         yield change("schedule-local-log", ("offset",), value)
     for op, path in (("schedule-link", ("chat",)), ("schedule-save", ("schedule",))):
         yield change(op, path, False)
+    for action in ("pause", "resume", "run", "delete", "seen"):
+        data = dict(GOOD["schedule-action"], action=action)
+        yield request("schedule-action", data)
+        for chats in (MISSING, "delete", "Delete", "", True, None):
+            yield request("schedule-action", replace_at(data, ("chats",), chats))
+    for data in (GOOD["schedule-save"], replace_at(GOOD["schedule-save"], ("id",), MISSING)):
+        for schedule in ({"valid": True}, {"valid": False}, [], None, True, "x", MISSING):
+            yield request("schedule-save", replace_at(data, ("schedule",), schedule))
+    for value in (ID, "", 7):
+        yield request("schedule-list", {"id": value})
 
     item_path = ("bundle", "tasks", 0)
     text_caps = (
@@ -208,6 +231,48 @@ def cases(seed, random_count):
         yield change(op, path, sized(rng.choice(("A", "é", "한", "😀")), rng.randrange(cap + 2)))
 
 
+def fixed_cases():
+    """Hand-picked inputs that random generation rarely reaches (LMAPWXWY-T1); counted separately."""
+    def request(op, data):
+        return op, dict(data, kind=op)
+
+    def change(op, path, value):
+        return request(op, replace_at(GOOD[op], path, value))
+
+    item = ("bundle", "tasks", 0)
+    texts = (
+        ("schedule-action", ("eventKey",)), ("task-shot-get", ("name",)),
+        ("task-import", item + ("ref",)), ("task-import", item + ("name",)),
+        ("task-import", item + ("needs", 0, "name")), ("task-import", item + ("needs", 0, "label")),
+        ("task-wait-answer", ("values", "x")),
+        ("task-action-set", ("settings", "deliver", "prefix")),
+        ("task-import", item + ("action", "deliver", "prefix")),
+        ("task-action-set", ("settings", "command")), ("task-import", item + ("action", "command")),
+    )
+    ids = (
+        ("schedule-precheck-get", ("id",), ID), ("task-export", ("ids", 0), ID),
+        ("task-run-retry", ("eventId",), ID), ("schedule-action", ("id",), REF),
+        ("task-action-get", ("id",), REF),
+    )
+    # Controls, quote, backslash, line/paragraph separators, BOM and a lone surrogate.
+    for char in [chr(n) for n in range(32)] + ['"', "\\", "\u2028", "\u2029", "\ufeff", "\ud800"]:
+        for op, path in texts:
+            yield change(op, path, char)
+            yield change(op, path, "a" + char + "b")
+        for op, path, good in ids:
+            yield change(op, path, char + good[1:])
+            yield change(op, path, good[:-1] + char)
+    for op, path in texts:
+        yield change(op, path, "")
+    for op, path, _ in ids:
+        yield change(op, path, "")
+    yield change("task-export", ("ids",), [])
+    yield change("task-import", ("bundle", "tasks"), [])
+    yield change("task-import", item + ("needs",), [])
+    for settings in ({}, {"deliver": None}, {"chain": None}, {"deliver": None, "chain": None}):
+        yield change("task-action-set", ("settings",), settings)
+
+
 def make_lair_copy(target):
     git = os.getenv("GIT") or shutil.which("git")
     for source in SOURCES:
@@ -224,7 +289,9 @@ def prepare(work, args):
     if lair is None:
         lair = work / "lair"
         make_lair_copy(lair)
-    fixtures = list(cases(args.seed, args.random))
+    fixed = list(fixed_cases())
+    fixtures = list(cases(args.seed, args.random)) + fixed
+    print(f"fixtures: {len(fixtures)} (seed {args.seed}, random {args.random}, fixed {len(fixed)})", flush=True)
     fixture = work / "cases.json"
     fixture.write_text(json.dumps(fixtures), encoding="ascii")
     wire = work / "cases.txt"
@@ -284,6 +351,23 @@ def mutate(common, compiler, compiler_run, work, fixture):
     return killed == len(MUTANTS)
 
 
+def perf(exe, backend, rounds):
+    samples = defaultdict(list)
+    for row in run([exe, "perf", rounds]).splitlines():
+        lane, cell, ns = row.split()
+        samples[lane, cell].append(int(ns))
+    for cell, count in PERF_CELLS:
+        hand, pruv = (samples[lane, cell] for lane in ("hand", "pruv"))
+        if len(hand) != rounds or len(pruv) != rounds:
+            raise RuntimeError(f"incomplete perf samples for {cell}")
+        h, p = statistics.median(hand), statistics.median(pruv)
+        print(f"rs/{backend} {cell}: smoke n={count}, hand={h:g} ns, Pruv={p:g} ns, {p / h:.3f}x")
+        memory = {lane: run([exe, "mem", lane, cell]).split() for lane in ("hand", "pruv")}
+        print(f"rs/{backend} {cell}: " + ", ".join(
+            f"{name} hand={memory['hand'][i]} Pruv={memory['pruv'][i]}"
+            for i, name in enumerate(("allocs", "peak_heap_bytes", "max_rss_bytes"))), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lair-copy", type=Path, help=f"tree containing the pinned sources and Valibot at {COMMIT}")
@@ -332,8 +416,7 @@ def main():
                     if backend == "rust":
                         rust_clean = clean
                 if args.only in (None, "perf"):
-                    print(label, flush=True)
-                    print(run([exe, "perf", args.rounds]), end="")
+                    perf(exe, backend, args.rounds)
             except RuntimeError as error:
                 print(f"{label}: {error}", file=sys.stderr)
                 failed = True

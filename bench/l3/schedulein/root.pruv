@@ -1,13 +1,22 @@
-// Lair 8bd72631. The six byte/length helpers come from bench/l3/viewinput.
-pub fn digit(c: i64) -> bool
+// Lair dc75b4738. The six byte/length helpers come from bench/l3/viewinput.
+pub enum Action { Pause, Resume, Run, Delete, Seen }
+pub enum Chats { Absent, Delete, Other }
+pub enum ScheduleArg { NotObject, Invalid, Valid }
+pub enum TextField { EventKey, Command, Session, Prefix, ShotName, NeedName, WaitValue, Label, ExportedAt }
+pub enum Field { Absent, Null, Value, Wrong }
+pub enum Kept { Omitted, Null, Value }
+pub enum Offset { Absent, NotInteger, Negative, NonNegative }
+pub enum TaskKind { ActionGet, ActionSet, StateGet, StateDetailGet, DryRun, DryRunGet, RunRetry, Resume, HandoffShow, ShotGet, WaitAnswer, Export, Import, WebhookInfo }
+
+pub fn digit(c: u8) -> bool
     ensures result == (c >= 48 && c <= 57)
 { return c >= 48 && c <= 57; }
 
-pub fn lower_hex(c: i64) -> bool
+pub fn lower_hex(c: u8) -> bool
     ensures result == (digit(c) || (c >= 97 && c <= 102))
 { return digit(c) || (c >= 97 && c <= 102); }
 
-pub fn id_byte(i: i64, c: i64) -> bool
+pub fn id_byte(i: usize, c: u8) -> bool
     ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (c == 45)
     ensures (i != 8 && i != 13 && i != 18 && i != 23) ==> result == (lower_hex(c) || (c >= 65 && c <= 70))
 {
@@ -16,23 +25,23 @@ pub fn id_byte(i: i64, c: i64) -> bool
 }
 
 pub fn id_ok(s: str) -> bool
-    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(usize(j), u8(s[j]))))
 {
     if len(s) != 36 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 36
-        invariant 0 <= i && i <= 36 && len(s) == 36
-        invariant (forall j in 0..i: id_byte(j, s[j]))
+        invariant i <= 36 && len(s) == 36
+        invariant (forall j in 0..i64(i): id_byte(usize(j), u8(s[j])))
         decreases 36 - i
     {
-        if !id_byte(i, s[i]) { return false; }
+        if !id_byte(i, u8(s[i])) { return false; }
         i = i + 1;
     }
     return true;
 }
 
-fn width(c: i64) -> i64
-    ensures 0 <= result && result <= 2
+fn width(c: u8) -> usize
+    ensures result <= 2
     ensures c < 128 ==> result == 1
 {
     if c >= 128 && c < 192 { return 0; }
@@ -40,22 +49,20 @@ fn width(c: i64) -> i64
     return 1;
 }
 
-pub fn utf16_fits(s: str, max: i64) -> bool
+pub fn utf16_fits(s: str, max: usize) -> bool
     ensures len(s) <= max ==> result
-    ensures max < 0 ==> !result
     ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
 {
-    let n: i64 = len(s);
+    let n: usize = usize(len(s));
     if n <= max { return true; }
-    if max < 0 { return false; }
-    let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut units: usize = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
-        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        invariant n == len(s) && i <= n && units <= max && max < n
+        invariant (forall j in 0..i64(i): s[j] < 128) ==> units == i
         decreases n - i
     {
-        let w: i64 = width(s[i]);
+        let w: usize = width(u8(s[i]));
         if w > max - units { return false; }
         units = units + w;
         i = i + 1;
@@ -63,89 +70,117 @@ pub fn utf16_fits(s: str, max: i64) -> bool
     return true;
 }
 
-pub fn ref_byte(i: i64, c: i64) -> bool
+pub fn ref_byte(i: usize, c: u8) -> bool
     ensures result == (lower_hex(c) || (c >= 65 && c <= 70) || (i > 0 && c == 45))
 { return lower_hex(c) || (c >= 65 && c <= 70) || (i > 0 && c == 45); }
 
 pub fn schedule_ref_ok(s: str) -> bool
-    ensures result == (8 <= len(s) && len(s) <= 36 && (forall j in 0..len(s): ref_byte(j, s[j])))
+    ensures result == (8 <= len(s) && len(s) <= 36 && (forall j in 0..len(s): ref_byte(usize(j), u8(s[j]))))
 {
-    let n: i64 = len(s);
+    let n: usize = usize(len(s));
     if n < 8 || n > 36 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(s) && 8 <= n && n <= 36
-        invariant forall j in 0..i: ref_byte(j, s[j])
+        invariant i <= n && n == len(s) && 8 <= n && n <= 36
+        invariant forall j in 0..i64(i): ref_byte(usize(j), u8(s[j]))
         decreases n - i
     {
-        if !ref_byte(i, s[i]) { return false; }
+        if !ref_byte(i, u8(s[i])) { return false; }
         i = i + 1;
     }
     return true;
 }
 
-pub fn action_code(s: str) -> i64
-    ensures string_eq(s, "pause") ==> result == 1
-    ensures string_eq(s, "resume") ==> result == 2
-    ensures string_eq(s, "run") ==> result == 3
-    ensures string_eq(s, "delete") ==> result == 4
-    ensures string_eq(s, "seen") ==> result == 5
-    ensures (!string_eq(s, "pause") && !string_eq(s, "resume") && !string_eq(s, "run") && !string_eq(s, "delete") && !string_eq(s, "seen")) ==> result == 0
+pub fn action_of(s: str) -> Option<Action>
+    ensures string_eq(s, "pause") ==> result == Some(Action::Pause)
+    ensures string_eq(s, "resume") ==> result == Some(Action::Resume)
+    ensures string_eq(s, "run") ==> result == Some(Action::Run)
+    ensures string_eq(s, "delete") ==> result == Some(Action::Delete)
+    ensures string_eq(s, "seen") ==> result == Some(Action::Seen)
+    ensures (!string_eq(s, "pause") && !string_eq(s, "resume") && !string_eq(s, "run") && !string_eq(s, "delete") && !string_eq(s, "seen")) ==> result == None
 {
-    if string_eq(s, "pause") { return 1; }
-    if string_eq(s, "resume") { return 2; }
-    if string_eq(s, "run") { return 3; }
-    if string_eq(s, "delete") { return 4; }
-    if string_eq(s, "seen") { return 5; }
-    return 0;
+    if string_eq(s, "pause") { return Some(Action::Pause); }
+    if string_eq(s, "resume") { return Some(Action::Resume); }
+    if string_eq(s, "run") { return Some(Action::Run); }
+    if string_eq(s, "delete") { return Some(Action::Delete); }
+    if string_eq(s, "seen") { return Some(Action::Seen); }
+    return None;
 }
 
-// schedules.ts:21,92–93,97,101,104,109,111,114,118,123.
-pub fn text_max(field: i64) -> i64
-    ensures ((field == 1)) ==> result == 300
-    ensures (!(field == 1) && (field == 2)) ==> result == 2200
-    ensures (!(field == 1) && !(field == 2) && (field == 3 || field == 8)) ==> result == 200
-    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && (field == 4)) ==> result == 4200
-    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && (field == 5)) ==> result == 100
-    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && !(field == 5) && (field == 6 || field == 9)) ==> result == 64
-    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && !(field == 5) && !(field == 6 || field == 9) && (field == 7)) ==> result == 4000
-    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && !(field == 5) && !(field == 6 || field == 9) && !(field == 7)) ==> result == -1
+// schedules.ts text limits.
+pub fn text_max(field: TextField) -> usize
+    ensures field == TextField::EventKey ==> result == 300
+    ensures field == TextField::Command ==> result == 2200
+    ensures field == TextField::Session ==> result == 200
+    ensures field == TextField::Prefix ==> result == 4200
+    ensures field == TextField::ShotName ==> result == 100
+    ensures field == TextField::NeedName ==> result == 64
+    ensures field == TextField::WaitValue ==> result == 4000
+    ensures field == TextField::Label ==> result == 200
+    ensures field == TextField::ExportedAt ==> result == 64
 {
-    if field == 1 { return 300; }
-    if field == 2 { return 2200; }
-    if field == 3 || field == 8 { return 200; }
-    if field == 4 { return 4200; }
-    if field == 5 { return 100; }
-    if field == 6 || field == 9 { return 64; }
-    if field == 7 { return 4000; }
-    return -1;
+    match field {
+        TextField::EventKey => { return 300; }
+        TextField::Command => { return 2200; }
+        TextField::Session => { return 200; }
+        TextField::Prefix => { return 4200; }
+        TextField::ShotName => { return 100; }
+        TextField::NeedName => { return 64; }
+        TextField::WaitValue => { return 4000; }
+        TextField::Label => { return 200; }
+        TextField::ExportedAt => { return 64; }
+    }
 }
 
-pub fn text_ok(field: i64, s: str, nonempty: bool) -> bool
-    ensures (!nonempty || len(s) > 0) && len(s) <= text_max(field) ==> result
-    ensures (nonempty && len(s) == 0) || text_max(field) < 0 ==> !result
-    ensures (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= text_max(field))
+pub fn text_ok(field: TextField, s: str, nonempty: bool) -> bool
+    ensures nonempty && len(s) == 0 ==> !result
+    ensures field == TextField::EventKey && (!nonempty || len(s) > 0) && len(s) <= 300 ==> result
+    ensures field == TextField::EventKey && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 300)
+    ensures field == TextField::Command && (!nonempty || len(s) > 0) && len(s) <= 2200 ==> result
+    ensures field == TextField::Command && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 2200)
+    ensures field == TextField::Session && (!nonempty || len(s) > 0) && len(s) <= 200 ==> result
+    ensures field == TextField::Session && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 200)
+    ensures field == TextField::Prefix && (!nonempty || len(s) > 0) && len(s) <= 4200 ==> result
+    ensures field == TextField::Prefix && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 4200)
+    ensures field == TextField::ShotName && (!nonempty || len(s) > 0) && len(s) <= 100 ==> result
+    ensures field == TextField::ShotName && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 100)
+    ensures field == TextField::NeedName && (!nonempty || len(s) > 0) && len(s) <= 64 ==> result
+    ensures field == TextField::NeedName && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 64)
+    ensures field == TextField::WaitValue && (!nonempty || len(s) > 0) && len(s) <= 4000 ==> result
+    ensures field == TextField::WaitValue && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 4000)
+    ensures field == TextField::Label && (!nonempty || len(s) > 0) && len(s) <= 200 ==> result
+    ensures field == TextField::Label && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 200)
+    ensures field == TextField::ExportedAt && (!nonempty || len(s) > 0) && len(s) <= 64 ==> result
+    ensures field == TextField::ExportedAt && (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= 64)
 { return (!nonempty || len(s) > 0) && utf16_fits(s, text_max(field)); }
 
-// Field state: 0 absent, 1 null, 2 expected type, 3 wrong type.
-pub fn optional_ok(state: i64, valid: bool) -> bool
-    ensures result == (state == 0 || (state == 2 && valid))
-{ return state == 0 || (state == 2 && valid); }
-pub fn nullable_ok(state: i64, valid: bool) -> bool
-    ensures result == (state == 1 || (state == 2 && valid))
-{ return state == 1 || (state == 2 && valid); }
-pub fn keep(state: i64) -> i64
-    ensures (state == 0) ==> result == 0
-    ensures !(state == 0) ==> result == 1
-{ if state == 0 { return 0; } return 1; }
+// State of a request field: absent, null, the expected type, or another type.
+pub fn optional_ok(state: Field, valid: bool) -> bool
+    ensures result == (state == Field::Absent || (state == Field::Value && valid))
+{ return state == Field::Absent || (state == Field::Value && valid); }
+pub fn nullable_ok(state: Field, valid: bool) -> bool
+    ensures result == (state == Field::Null || (state == Field::Value && valid))
+{ return state == Field::Null || (state == Field::Value && valid); }
+pub fn keep(state: Field) -> bool
+    ensures result == (state != Field::Absent)
+{ return state != Field::Absent; }
 
-pub fn offset_ok(present: bool, integer: bool, value: i64) -> bool
-    ensures result == (!present || (integer && value >= 0))
-{ return !present || (integer && value >= 0); }
+pub fn offset_ok(offset: Offset) -> bool
+    ensures result == (offset == Offset::Absent || offset == Offset::NonNegative)
+{ return offset == Offset::Absent || offset == Offset::NonNegative; }
 
-pub fn schedule_save_verdict(request: bool, id: bool, form: bool, command: bool, schedule: bool) -> bool
-    ensures result == (request && id && form && command && schedule)
-{ return request && id && form && command && schedule; }
+pub fn schedule_save_verdict(request: bool, id: bool, editing: bool, form: bool, command: bool,
+                             schedule: ScheduleArg) -> bool
+    ensures result ==> request && id && form && command
+    ensures editing && schedule == ScheduleArg::NotObject ==> !result
+    ensures editing && schedule != ScheduleArg::NotObject && request && id && form && command ==> result
+    ensures editing && schedule == ScheduleArg::Invalid && request && id && form && command ==> result
+    ensures !editing ==> result == (request && id && form && command && schedule == ScheduleArg::Valid)
+{
+    if !(request && id && form && command) { return false; }
+    if editing { return schedule != ScheduleArg::NotObject; }
+    return schedule == ScheduleArg::Valid;
+}
 pub fn schedule_link_verdict(id: bool, chat: bool) -> bool
     ensures result == (id && chat)
 { return id && chat; }
@@ -155,9 +190,23 @@ pub fn schedule_precheck_verdict(id: bool) -> bool
 pub fn schedule_log_verdict(id: bool, offset: bool) -> bool
     ensures result == (id && offset)
 { return id && offset; }
-pub fn schedule_action_verdict(id: bool, action: i64, request: bool, event: bool) -> bool
-    ensures result == (id && action >= 1 && action <= 5 && request && event)
-{ return id && action >= 1 && action <= 5 && request && event; }
+pub fn schedule_action_verdict(id: bool, action: Option<Action>, request: bool, event: bool, chats: Chats) -> bool
+    ensures result == (id && action != None && request && event
+        && (chats == Chats::Absent || (chats == Chats::Delete && action == Some(Action::Delete))))
+    ensures chats == Chats::Other ==> !result
+{
+    if !(id && request && event) { return false; }
+    match action {
+        None => { return false; }
+        Some(a) => {
+            match chats {
+                Chats::Absent => { return true; }
+                Chats::Delete => { return a == Action::Delete; }
+                Chats::Other => { return false; }
+            }
+        }
+    }
+}
 pub fn schedule_list_verdict() -> bool
     ensures result == (true)
 { return true; }
@@ -175,13 +224,17 @@ pub fn settings_verdict(object: bool, command: bool, idle: bool, retry: bool, de
                         daily: bool, deliver: bool, chain: bool) -> bool
     ensures result == (object && command && idle && retry && delay && daily && deliver && chain)
 { return object && command && idle && retry && delay && daily && deliver && chain; }
-pub fn settings_keep(state: i64) -> i64
-    ensures (state == 1 || state == 2) ==> result == state
-    ensures (state != 1 && state != 2) ==> result == 0
+pub fn settings_keep(state: Field) -> Kept
+    ensures (result == Kept::Null) == (state == Field::Null)
+    ensures (result == Kept::Value) == (state == Field::Value)
+    ensures (result == Kept::Omitted) == (state == Field::Absent || state == Field::Wrong)
 {
-    if state == 1 { return 1; }
-    if state == 2 { return 2; }
-    return 0;
+    match state {
+        Field::Null => { return Kept::Null; }
+        Field::Value => { return Kept::Value; }
+        Field::Absent => { return Kept::Omitted; }
+        Field::Wrong => { return Kept::Omitted; }
+    }
 }
 
 pub fn dry_run_get_verdict(id: bool, run: bool) -> bool
@@ -196,11 +249,11 @@ pub fn retry_verdict(id: bool, event: bool) -> bool
 pub fn wait_field_verdict(key: bool, value: bool) -> bool
     ensures result == (key && value)
 { return key && value; }
-pub fn wait_answer_verdict(id: bool, event: bool, record: bool, count: i64, entries: bool) -> bool
-    ensures result == (id && event && record && count >= 0 && count <= 20 && entries)
-{ return id && event && record && count >= 0 && count <= 20 && entries; }
+pub fn wait_answer_verdict(id: bool, event: bool, record: bool, count: usize, entries: bool) -> bool
+    ensures result == (id && event && record && count <= 20 && entries)
+{ return id && event && record && count <= 20 && entries; }
 
-pub fn transfer_count(count: i64) -> bool
+pub fn transfer_count(count: usize) -> bool
     ensures result == (count >= 1 && count <= 100)
 { return count >= 1 && count <= 100; }
 pub sealed struct IdRows {
@@ -214,14 +267,14 @@ pub fn id_rows_new(take ids: Vec<String>) -> IdRows ! alloc
 
 pub fn export_verdict(array: bool, strings: bool, rows: IdRows) -> bool
     ensures result == (array && strings && 1 <= len(rows.ids) && len(rows.ids) <= 100 &&
-        (forall j in 0..len(rows.ids): len(rows.ids[j]) == 36 && (forall k in 0..len(rows.ids[j]): id_byte(k, rows.ids[j][k]))))
+        (forall j in 0..len(rows.ids): len(rows.ids[j]) == 36 && (forall k in 0..len(rows.ids[j]): id_byte(usize(k), u8(rows.ids[j][k])))))
 {
-    let n: i64 = len(rows.ids);
+    let n: usize = usize(len(rows.ids));
     if !array || !strings || !transfer_count(n) { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(rows.ids) && 1 <= n && n <= 100
-        invariant forall j in 0..i: len(rows.ids[j]) == 36 && (forall k in 0..len(rows.ids[j]): id_byte(k, rows.ids[j][k]))
+        invariant i <= n && n == len(rows.ids) && 1 <= n && n <= 100
+        invariant forall j in 0..i64(i): len(rows.ids[j]) == 36 && (forall k in 0..len(rows.ids[j]): id_byte(usize(k), u8(rows.ids[j][k])))
         decreases n - i
     {
         if !id_ok(vec_get::<String>(rows.ids, i)) { return false; }
@@ -233,9 +286,9 @@ pub fn export_verdict(array: bool, strings: bool, rows: IdRows) -> bool
 pub fn need_verdict(object: bool, name: bool, label: bool) -> bool
     ensures result == (object && name && label)
 { return object && name && label; }
-pub fn needs_verdict(array: bool, count: i64, entries: bool) -> bool
-    ensures result == (array && count >= 0 && count <= 20 && entries)
-{ return array && count >= 0 && count <= 20 && entries; }
+pub fn needs_verdict(array: bool, count: usize, entries: bool) -> bool
+    ensures result == (array && count <= 20 && entries)
+{ return array && count <= 20 && entries; }
 pub fn export_deliver_verdict(object: bool, prefix: bool) -> bool
     ensures result == (object && prefix)
 { return object && prefix; }
@@ -247,32 +300,57 @@ pub fn export_item_verdict(object: bool, reference: bool, name: bool, definition
                            action: bool, needs: bool) -> bool
     ensures result == (object && reference && name && definition && action && needs)
 { return object && reference && name && definition && action && needs; }
-pub fn bundle_header_verdict(object: bool, format: str, integer: bool, version: i64,
-                             exported_at: bool) -> bool
-    ensures result == (object && string_eq(format, "lair-task-export") && integer && version == 1 && exported_at)
-{ return object && string_eq(format, "lair-task-export") && integer && version == 1 && exported_at; }
-pub fn import_verdict(header: bool, array: bool, count: i64, entries: bool) -> bool
+pub fn bundle_header_verdict(object: bool, format: str, version: Option<i64>, exported_at: bool) -> bool
+    ensures result == (object && string_eq(format, "lair-task-export") && version == Some(1) && exported_at)
+{
+    if !(object && string_eq(format, "lair-task-export")) { return false; }
+    match version {
+        Some(v) => { return v == 1 && exported_at; }
+        None => { return false; }
+    }
+}
+pub fn import_verdict(header: bool, array: bool, count: usize, entries: bool) -> bool
     ensures result == (header && array && transfer_count(count) && entries)
 { return header && array && transfer_count(count) && entries; }
-pub fn import_item_index(tasks: bool, numeric: bool, index: i64) -> i64
-    ensures (tasks && numeric && index >= 0 && index < 4294967295) ==> result == index + 1
-    ensures (!tasks || !numeric || index < 0 || index >= 4294967295) ==> result == 0
+// The one-based task number of the first issue; None when the issue is not inside a task.
+pub fn import_item_index(tasks: bool, index: Option<usize>) -> Option<usize>
+    ensures !tasks || index == None ==> result == None
 {
-    if tasks && numeric && index >= 0 && index < 4294967295 { return index + 1; }
-    return 0;
+    match index {
+        Some(i) => {
+            if tasks && i < 4294967295 { return Some(i + 1); }
+            return None;
+        }
+        None => { return None; }
+    }
 }
 
-// Codes 1..14 match the order of task readers in SCHEDULES_INPUTS.
-pub fn task_verdict(kind: i64, id: bool, details: bool) -> bool
-    ensures result == (((kind == 12 || kind == 13) && details) ||
-        (id && (kind == 1 || kind == 3 || kind == 4 || kind == 5 || kind == 8 || kind == 9 || kind == 14 ||
-            ((kind == 2 || kind == 6 || kind == 7 || kind == 10 || kind == 11) && details))))
+// Task readers in the order of SCHEDULES_INPUTS; None is an unknown kind.
+pub fn task_verdict(kind: Option<TaskKind>, id: bool, details: bool) -> bool
+    ensures kind == None ==> !result
+    ensures kind == Some(TaskKind::Export) || kind == Some(TaskKind::Import) ==> result == details
+    ensures kind == Some(TaskKind::ActionGet) ==> result == id
+    ensures kind == Some(TaskKind::ActionSet) ==> result == (id && details)
 {
-    if kind == 12 || kind == 13 { return details; }
-    if !id { return false; }
-    if kind == 1 || kind == 3 || kind == 4 || kind == 5 || kind == 8 || kind == 9 || kind == 14 {
-        return true;
+    match kind {
+        None => { return false; }
+        Some(k) => {
+            match k {
+                TaskKind::ActionGet => { return id; }
+                TaskKind::ActionSet => { return id && details; }
+                TaskKind::StateGet => { return id; }
+                TaskKind::StateDetailGet => { return id; }
+                TaskKind::DryRun => { return id; }
+                TaskKind::DryRunGet => { return id && details; }
+                TaskKind::RunRetry => { return id && details; }
+                TaskKind::Resume => { return id; }
+                TaskKind::HandoffShow => { return id; }
+                TaskKind::ShotGet => { return id && details; }
+                TaskKind::WaitAnswer => { return id && details; }
+                TaskKind::Export => { return details; }
+                TaskKind::Import => { return details; }
+                TaskKind::WebhookInfo => { return id; }
+            }
+        }
     }
-    if kind == 2 || kind == 6 || kind == 7 || kind == 10 || kind == 11 { return details; }
-    return false;
 }

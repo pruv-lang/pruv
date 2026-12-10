@@ -1,16 +1,26 @@
-pub fn command_max() -> i64
+pub enum Field { Idle, RetryMax, RetryDelay, AiDaily, MaxDepth, MaxPerRoot, MaxPerHour }
+pub enum Check { Ok, CommandLength, CommandOneLine, Range(field: Field), DeliverSession, DeliverPrefix }
+pub struct Numbers { idle: Option<i64>, retry: Option<i64>, delay: Option<i64>, daily: Option<i64> }
+pub struct Chain { depth: Option<i64>, root: Option<i64>, hour: Option<i64> }
+pub enum Prefix { Absent, NotText, Text }
+pub enum Deliver { Absent, Given(prefix: Prefix) }
+pub struct Span { start: usize, end: usize }
+pub enum Patch { Absent, Value, Null }
+pub enum Pick { Default, Stored, Patch, Removed }
+
+pub fn command_max() -> usize
   ensures result == 2000
 {
   return 2000;
 }
 
-pub fn session_max() -> i64
+pub fn session_max() -> usize
   ensures result == 200
 {
   return 200;
 }
 
-pub fn value_max() -> i64
+pub fn value_max() -> usize
   ensures result == 4000
 {
   return 4000;
@@ -40,88 +50,44 @@ pub fn default_ai_daily() -> i64
   return 10;
 }
 
-pub fn idle_min() -> i64
-  ensures result == 10
+pub fn field_min(field: Field) -> i64
+  ensures field == Field::Idle ==> result == 10
+  ensures field == Field::RetryMax ==> result == 0
+  ensures field == Field::RetryDelay ==> result == 1
+  ensures field == Field::AiDaily ==> result == 0
+  ensures field == Field::MaxDepth ==> result == 0
+  ensures field == Field::MaxPerRoot ==> result == 1
+  ensures field == Field::MaxPerHour ==> result == 1
 {
-  return 10;
+  match field {
+    Field::Idle => { return 10; }
+    Field::RetryMax => { return 0; }
+    Field::RetryDelay => { return 1; }
+    Field::AiDaily => { return 0; }
+    Field::MaxDepth => { return 0; }
+    Field::MaxPerRoot => { return 1; }
+    Field::MaxPerHour => { return 1; }
+  }
 }
 
-pub fn idle_max() -> i64
-  ensures result == 3600
+pub fn field_max(field: Field) -> i64
+  ensures field == Field::Idle ==> result == 3600
+  ensures field == Field::RetryMax ==> result == 10
+  ensures field == Field::RetryDelay ==> result == 3600
+  ensures field == Field::AiDaily ==> result == 1000
+  ensures field == Field::MaxDepth ==> result == 20
+  ensures field == Field::MaxPerRoot ==> result == 1000
+  ensures field == Field::MaxPerHour ==> result == 10000
 {
-  return 3600;
-}
-
-pub fn retry_max_min() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-pub fn retry_max_max() -> i64
-  ensures result == 10
-{
-  return 10;
-}
-
-pub fn retry_delay_min() -> i64
-  ensures result == 1
-{
-  return 1;
-}
-
-pub fn retry_delay_max() -> i64
-  ensures result == 3600
-{
-  return 3600;
-}
-
-pub fn ai_daily_min() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-pub fn ai_daily_max() -> i64
-  ensures result == 1000
-{
-  return 1000;
-}
-
-pub fn max_depth_min() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-pub fn max_depth_max() -> i64
-  ensures result == 20
-{
-  return 20;
-}
-
-pub fn max_per_root_min() -> i64
-  ensures result == 1
-{
-  return 1;
-}
-
-pub fn max_per_root_max() -> i64
-  ensures result == 1000
-{
-  return 1000;
-}
-
-pub fn max_per_hour_min() -> i64
-  ensures result == 1
-{
-  return 1;
-}
-
-pub fn max_per_hour_max() -> i64
-  ensures result == 10000
-{
-  return 10000;
+  match field {
+    Field::Idle => { return 3600; }
+    Field::RetryMax => { return 10; }
+    Field::RetryDelay => { return 3600; }
+    Field::AiDaily => { return 1000; }
+    Field::MaxDepth => { return 20; }
+    Field::MaxPerRoot => { return 1000; }
+    Field::MaxPerHour => { return 10000; }
+  }
 }
 
 // Logical models used by the exported contracts.
@@ -141,53 +107,61 @@ pub pred fn control_byte(s: str, i: i64, end: i64, allow_tab: bool) -> bool {
 
 pub pred fn command_length_ok(s: str, a: i64, z: i64) -> bool {
   return 0 <= a && a <= z && z <= len(s)
-    && sum(k in a..z: width(s[k])) >= 1
-    && sum(k in a..z: width(s[k])) <= command_max();
+    && sum(k in a..z: i64(width(u8(s[k])))) >= 1
+    && sum(k in a..z: i64(width(u8(s[k])))) <= command_max();
 }
 
-pub pred fn delivery_ok(s: str, a: i64, z: i64, has_prefix: bool, prefix_is_string: bool, prefix: str) -> bool {
+pub pred fn session_ok(s: str, a: i64, z: i64) -> bool {
   return 0 <= a && a <= z && z <= len(s) && a < z
-    && sum(k in a..z: width(s[k])) <= session_max()
-    && (forall k in a..z: !control_byte(s, k, z, false))
-    && (!has_prefix || (prefix_is_string && sum(k in 0..len(prefix): width(prefix[k])) <= value_max()));
+    && sum(k in a..z: i64(width(u8(s[k])))) <= session_max()
+    && (forall k in a..z: !control_byte(s, k, z, false));
 }
 
-pub fn within(is_int: bool, value: i64, min: i64, max: i64) -> bool
-  ensures result == (is_int && min <= value && value <= max)
+pub pred fn prefix_fits(prefix: str) -> bool {
+  return sum(k in 0..len(prefix): i64(width(u8(prefix[k])))) <= value_max();
+}
+
+pub fn within(value: Option<i64>, min: i64, max: i64) -> bool
+  requires max < 9223372036854775807
+  ensures result == (exists v in min..max + 1: value == Some(v))
 {
-    return is_int && min <= value && value <= max;
+  match value {
+    Some(v) => { return min <= v && v <= max; }
+    None => { return false; }
+  }
 }
 
-fn is_space(byte: i64) -> bool
+fn is_space(byte: u8) -> bool
   ensures result == (byte == 32 || (byte >= 9 && byte <= 13))
 {
     return byte == 32 || (byte >= 9 && byte <= 13);
 }
 
-fn trim_start(s: str) -> i64
-  ensures 0 <= result && result <= len(s)
-  ensures (forall k in 0..result: (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))) && (result == len(s) || !(s[result] == 32 || (s[result] >= 9 && s[result] <= 13)))
+fn trim_start(s: str) -> usize
+  ensures result <= len(s)
+  ensures (forall k in 0..i64(result): (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))) && (result == len(s) || !(s[result] == 32 || (s[result] >= 9 && s[result] <= 13)))
 {
-    let mut start: i64 = 0;
-    while start < len(s) && is_space(s[start])
-    invariant 0 <= start && start <= len(s)
-    invariant forall k in 0..start: (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))
-    decreases len(s) - start
+    let n: usize = usize(len(s));
+    let mut start: usize = 0;
+    while start < n && is_space(u8(s[start]))
+    invariant start <= n
+    invariant forall k in 0..i64(start): (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))
+    decreases n - start
     {
         start = start + 1;
     }
     return start;
 }
 
-fn trim_end(s: str, start: i64) -> i64
-  requires 0 <= start && start <= len(s)
+fn trim_end(s: str, start: usize) -> usize
+  requires start <= len(s)
   ensures start <= result && result <= len(s)
-  ensures (forall k in result..len(s): (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))) && (result == start || !(s[result - 1] == 32 || (s[result - 1] >= 9 && s[result - 1] <= 13)))
+  ensures (forall k in i64(result)..len(s): (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))) && (result == start || !(s[result - 1] == 32 || (s[result - 1] >= 9 && s[result - 1] <= 13)))
 {
-    let mut end: i64 = len(s);
-    while end > start && is_space(s[end - 1])
+    let mut end: usize = usize(len(s));
+    while end > start && is_space(u8(s[end - 1]))
     invariant start <= end && end <= len(s)
-    invariant forall k in end..len(s): (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))
+    invariant forall k in i64(end)..len(s): (s[k] == 32 || (s[k] >= 9 && s[k] <= 13))
     decreases end - start
     {
         end = end - 1;
@@ -195,19 +169,15 @@ fn trim_end(s: str, start: i64) -> i64
     return end;
 }
 
-pub fn trim_range(s: str) -> Vec<i64> ! alloc
-  ensures len(result) == 2
-  ensures trim_bounds(s, result[0], result[1])
+pub fn trim_span(s: str) -> Span
+  ensures trim_bounds(s, i64(result.start), i64(result.end))
 {
-    let start: i64 = trim_start(s);
-    let end: i64 = trim_end(s, start);
-    let mut out: Vec<i64> = vec_new::<i64>();
-    out = vec_push::<i64>(move out, start);
-    out = vec_push::<i64>(move out, end);
-    return move out;
+    let start: usize = trim_start(s);
+    let end: usize = trim_end(s, start);
+    return Span { start: start, end: end };
 }
 
-pub fn width(byte: i64) -> i64
+pub fn width(byte: u8) -> usize
   ensures (result == 0) == (byte >= 128 && byte <= 191)
   ensures (result == 2) == (byte >= 240)
   ensures (result == 1) == (!(byte >= 128 && byte <= 191) && byte < 240)
@@ -221,44 +191,44 @@ pub fn width(byte: i64) -> i64
     return 1;
 }
 
-fn units(s: str, start: i64, end: i64) -> i64
-  requires 0 <= start && start <= end && end <= len(s)
-  ensures 0 <= result && result <= 2 * (end - start)
-  ensures result == sum(k in start..end: width(s[k]))
+fn units(s: str, start: usize, end: usize) -> usize
+  requires start <= end && end <= len(s)
+  ensures result <= 2 * (end - start)
+  ensures i64(result) == sum(k in i64(start)..i64(end): i64(width(u8(s[k]))))
 {
-    let mut count: i64 = 0;
-    let mut i: i64 = start;
+    let mut count: usize = 0;
+    let mut i: usize = start;
     while i < end
-    invariant start <= i && i <= end && 0 <= count && count <= 2 * (i - start)
-    invariant count == sum(k in start..i: width(s[k]))
+    invariant start <= i && i <= end && count <= 2 * (i - start)
+    invariant i64(count) == sum(k in i64(start)..i64(i): i64(width(u8(s[k]))))
     decreases end - i
     {
-        count = count + width(s[i]);
+        count = count + width(u8(s[i]));
         i = i + 1;
     }
     return count;
 }
 
-fn control_at(s: str, i: i64, end: i64, allow_tab: bool) -> bool
-  requires 0 <= i && i < end && end <= len(s)
-  ensures result == control_byte(s, i, end, allow_tab)
+fn control_at(s: str, i: usize, end: usize, allow_tab: bool) -> bool
+  requires i < end && end <= len(s)
+  ensures result == control_byte(s, i64(i), i64(end), allow_tab)
 {
-    let byte: i64 = s[i];
+    let byte: u8 = u8(s[i]);
     return (byte < 32 && (byte != 9 || !allow_tab))
         || byte == 127
-        || (byte == 194 && i + 1 < end && s[i + 1] >= 128 && s[i + 1] <= 159)
-        || (byte == 226 && i + 2 < end && s[i + 1] == 128
-            && (s[i + 2] == 168 || s[i + 2] == 169));
+        || (byte == 194 && i + 1 < end && u8(s[i + 1]) >= 128 && u8(s[i + 1]) <= 159)
+        || (byte == 226 && i + 2 < end && u8(s[i + 1]) == 128
+            && (u8(s[i + 2]) == 168 || u8(s[i + 2]) == 169));
 }
 
-fn has_control(s: str, start: i64, end: i64, allow_tab: bool) -> bool
-  requires 0 <= start && start <= end && end <= len(s)
-  ensures result == (exists k in start..end: control_byte(s, k, end, allow_tab))
+fn has_control(s: str, start: usize, end: usize, allow_tab: bool) -> bool
+  requires start <= end && end <= len(s)
+  ensures result == (exists k in i64(start)..i64(end): control_byte(s, k, i64(end), allow_tab))
 {
-    let mut i: i64 = start;
+    let mut i: usize = start;
     while i < end
     invariant start <= i && i <= end
-    invariant forall k in start..i: !control_byte(s, k, end, allow_tab)
+    invariant forall k in i64(start)..i64(i): !control_byte(s, k, i64(end), allow_tab)
     decreases end - i
     {
         if control_at(s, i, end, allow_tab) {
@@ -269,105 +239,135 @@ fn has_control(s: str, start: i64, end: i64, allow_tab: bool) -> bool
     return false;
 }
 
-pub fn command_code(command: str) -> i64
-  ensures 0 <= result && result <= 2
+pub fn command_check(command: str) -> Check
+  ensures result == Check::Ok || result == Check::CommandLength || result == Check::CommandOneLine
   ensures forall ca in 0..len(command) + 1: (forall cz in ca..len(command) + 1:
-    trim_bounds(command, ca, cz) ==> (((result == 1) == !command_length_ok(command, ca, cz))
-      && ((result == 2) == (command_length_ok(command, ca, cz) && (exists k in ca..cz: control_byte(command, k, cz, true))))
-      && ((result == 0) == (command_length_ok(command, ca, cz) && !(exists k in ca..cz: control_byte(command, k, cz, true))))))
+    trim_bounds(command, ca, cz) ==> (((result == Check::CommandLength) == !command_length_ok(command, ca, cz))
+      && ((result == Check::CommandOneLine) == (command_length_ok(command, ca, cz) && (exists k in ca..cz: control_byte(command, k, cz, true))))
+      && ((result == Check::Ok) == (command_length_ok(command, ca, cz) && !(exists k in ca..cz: control_byte(command, k, cz, true))))))
 {
-    let start: i64 = trim_start(command);
-    let end: i64 = trim_end(command, start);
-    let count: i64 = units(command, start, end);
+    let start: usize = trim_start(command);
+    let end: usize = trim_end(command, start);
+    let count: usize = units(command, start, end);
     if count < 1 || count > command_max() {
-        return 1;
+        return Check::CommandLength;
     }
     if has_control(command, start, end, true) {
-        return 2;
+        return Check::CommandOneLine;
     }
-    return 0;
+    return Check::Ok;
 }
 
-pub fn deliver_code(has: bool, session_id: str, has_prefix: bool, prefix_is_string: bool, prefix: str) -> i64
-  ensures result == 0 || result == 3
-  ensures !has ==> result == 0
-  ensures forall da in 0..len(session_id) + 1: (forall dz in da..len(session_id) + 1:
-    trim_bounds(session_id, da, dz) ==> ((result == 0) == (!has || delivery_ok(session_id, da, dz, has_prefix, prefix_is_string, prefix))))
+pub fn deliver_check(deliver: Deliver, session: str, prefix: str) -> Check
+  ensures result == Check::Ok || result == Check::DeliverSession || result == Check::DeliverPrefix
+  ensures deliver == Deliver::Absent ==> result == Check::Ok
+  ensures forall da in 0..len(session) + 1: (forall dz in da..len(session) + 1:
+    trim_bounds(session, da, dz) ==> ((result == Check::Ok) == (deliver == Deliver::Absent
+      || (session_ok(session, da, dz) && (deliver == Deliver::Given(Prefix::Absent)
+        || (deliver == Deliver::Given(Prefix::Text) && prefix_fits(prefix)))))))
 {
-    if !has {
-        return 0;
+    match deliver {
+        Deliver::Absent => { return Check::Ok; }
+        Deliver::Given(kind) => {
+            let start: usize = trim_start(session);
+            let end: usize = trim_end(session, start);
+            if start == end || units(session, start, end) > session_max()
+                || has_control(session, start, end, false)
+            {
+                return Check::DeliverSession;
+            }
+            match kind {
+                Prefix::Absent => { return Check::Ok; }
+                Prefix::NotText => { return Check::DeliverPrefix; }
+                Prefix::Text => {
+                    if units(prefix, 0, usize(len(prefix))) > value_max() {
+                        return Check::DeliverPrefix;
+                    }
+                    return Check::Ok;
+                }
+            }
+        }
     }
-    let start: i64 = trim_start(session_id);
-    let end: i64 = trim_end(session_id, start);
-    if start == end || units(session_id, start, end) > session_max()
-        || has_control(session_id, start, end, false)
-    {
-        return 3;
-    }
-    if has_prefix && (!prefix_is_string || units(prefix, 0, len(prefix)) > value_max()) {
-        return 3;
-    }
-    return 0;
 }
 
-pub fn numbers_code(idle_int: bool, idle: i64, retry_int: bool, retry: i64,
-    delay_int: bool, delay: i64, ai_int: bool, ai: i64) -> i64
-  ensures result == 0 || result == 3
-  ensures (result == 0) == (within(idle_int, idle, idle_min(), idle_max())
-        && within(retry_int, retry, retry_max_min(), retry_max_max())
-        && within(delay_int, delay, retry_delay_min(), retry_delay_max())
-        && within(ai_int, ai, ai_daily_min(), ai_daily_max()))
+pub fn numbers_check(n: Numbers) -> Check
+  ensures result != Check::CommandLength && result != Check::CommandOneLine
+  ensures (result == Check::Ok) == ((exists v in 10..3601: n.idle == Some(v))
+        && (exists v in 0..11: n.retry == Some(v))
+        && (exists v in 1..3601: n.delay == Some(v))
+        && (exists v in 0..1001: n.daily == Some(v)))
+  ensures (result == Check::Range(Field::Idle)) == !(exists v in 10..3601: n.idle == Some(v))
+  ensures (result == Check::Range(Field::RetryMax)) == ((exists v in 10..3601: n.idle == Some(v))
+        && !(exists v in 0..11: n.retry == Some(v)))
 {
-    if !(within(idle_int, idle, idle_min(), idle_max())
-        && within(retry_int, retry, retry_max_min(), retry_max_max())
-        && within(delay_int, delay, retry_delay_min(), retry_delay_max())
-        && within(ai_int, ai, ai_daily_min(), ai_daily_max())) {
-        return 3;
+    if !within(n.idle, field_min(Field::Idle), field_max(Field::Idle)) {
+        return Check::Range(Field::Idle);
     }
-    return 0;
+    if !within(n.retry, field_min(Field::RetryMax), field_max(Field::RetryMax)) {
+        return Check::Range(Field::RetryMax);
+    }
+    if !within(n.delay, field_min(Field::RetryDelay), field_max(Field::RetryDelay)) {
+        return Check::Range(Field::RetryDelay);
+    }
+    if !within(n.daily, field_min(Field::AiDaily), field_max(Field::AiDaily)) {
+        return Check::Range(Field::AiDaily);
+    }
+    return Check::Ok;
 }
 
-pub fn chain_code(has_chain: bool, depth_int: bool, depth: i64,
-    root_int: bool, root: i64, hour_int: bool, hour: i64) -> i64
-  ensures result == 0 || result == 3
-  ensures (result == 0) == (!has_chain || (within(depth_int, depth, max_depth_min(), max_depth_max())
-        && within(root_int, root, max_per_root_min(), max_per_root_max())
-        && within(hour_int, hour, max_per_hour_min(), max_per_hour_max())))
+pub fn chain_check(chain: Option<Chain>) -> Check
+  ensures result != Check::CommandLength && result != Check::CommandOneLine
+  ensures chain == None ==> result == Check::Ok
 {
-    if has_chain && !(within(depth_int, depth, max_depth_min(), max_depth_max())
-        && within(root_int, root, max_per_root_min(), max_per_root_max())
-        && within(hour_int, hour, max_per_hour_min(), max_per_hour_max())) {
-        return 3;
+    match chain {
+        None => { return Check::Ok; }
+        Some(c) => {
+            if !within(c.depth, field_min(Field::MaxDepth), field_max(Field::MaxDepth)) {
+                return Check::Range(Field::MaxDepth);
+            }
+            if !within(c.root, field_min(Field::MaxPerRoot), field_max(Field::MaxPerRoot)) {
+                return Check::Range(Field::MaxPerRoot);
+            }
+            if !within(c.hour, field_min(Field::MaxPerHour), field_max(Field::MaxPerHour)) {
+                return Check::Range(Field::MaxPerHour);
+            }
+            return Check::Ok;
+        }
     }
-    return 0;
 }
 
-pub fn check_all(command: str, idle_int: bool, idle: i64, retry_int: bool, retry: i64,
-    delay_int: bool, delay: i64, ai_int: bool, ai: i64,
-    has: bool, session_id: str, has_prefix: bool, prefix_is_string: bool, prefix: str, has_chain: bool, depth_int: bool, depth: i64,
-    root_int: bool, root: i64, hour_int: bool, hour: i64) -> i64
-  ensures 0 <= result && result <= 3
+pub fn check_all(command: str, n: Numbers, deliver: Deliver, session: str, prefix: str, chain: Option<Chain>) -> Check
   ensures forall ca in 0..len(command) + 1: (forall cz in ca..len(command) + 1:
-    trim_bounds(command, ca, cz) ==> (((result == 1) == !command_length_ok(command, ca, cz))
-      && ((result == 2) == (command_length_ok(command, ca, cz) && (exists k in ca..cz: control_byte(command, k, cz, true))))))
+    trim_bounds(command, ca, cz) ==> (((result == Check::CommandLength) == !command_length_ok(command, ca, cz))
+      && ((result == Check::CommandOneLine) == (command_length_ok(command, ca, cz) && (exists k in ca..cz: control_byte(command, k, cz, true))))))
   ensures forall ca in 0..len(command) + 1: (forall cz in ca..len(command) + 1:
-    (forall da in 0..len(session_id) + 1: (forall dz in da..len(session_id) + 1:
-      (trim_bounds(command, ca, cz) && trim_bounds(session_id, da, dz))
-        ==> ((result == 0) == (command_length_ok(command, ca, cz) && !(exists k in ca..cz: control_byte(command, k, cz, true)) && (numbers_code(idle_int, idle, retry_int, retry, delay_int, delay, ai_int, ai) == 0 && chain_code(has_chain, depth_int, depth, root_int, root, hour_int, hour) == 0 && (!has || delivery_ok(session_id, da, dz, has_prefix, prefix_is_string, prefix))))))))
+    (forall da in 0..len(session) + 1: (forall dz in da..len(session) + 1:
+      (trim_bounds(command, ca, cz) && trim_bounds(session, da, dz))
+        ==> (chain == None ==> ((result == Check::Ok) == (command_length_ok(command, ca, cz) && !(exists k in ca..cz: control_byte(command, k, cz, true))
+          && (exists v in 10..3601: n.idle == Some(v)) && (exists v in 0..11: n.retry == Some(v)) && (exists v in 1..3601: n.delay == Some(v)) && (exists v in 0..1001: n.daily == Some(v))
+          && (deliver == Deliver::Absent || (session_ok(session, da, dz) && (deliver == Deliver::Given(Prefix::Absent)
+            || (deliver == Deliver::Given(Prefix::Text) && prefix_fits(prefix)))))))))))
+  ensures forall ca in 0..len(command) + 1: (forall cz in ca..len(command) + 1:
+    (forall da in 0..len(session) + 1: (forall dz in da..len(session) + 1:
+      (trim_bounds(command, ca, cz) && trim_bounds(session, da, dz))
+        ==> (result == Check::Ok ==> (command_length_ok(command, ca, cz) && !(exists k in ca..cz: control_byte(command, k, cz, true))
+          && (exists v in 10..3601: n.idle == Some(v)) && (exists v in 0..11: n.retry == Some(v)) && (exists v in 1..3601: n.delay == Some(v)) && (exists v in 0..1001: n.daily == Some(v))
+          && (deliver == Deliver::Absent || (session_ok(session, da, dz) && (deliver == Deliver::Given(Prefix::Absent)
+            || (deliver == Deliver::Given(Prefix::Text) && prefix_fits(prefix))))))))))
 {
-    let command_result: i64 = command_code(command);
-    if command_result != 0 {
+    let command_result: Check = command_check(command);
+    if command_result != Check::Ok {
         return command_result;
     }
-    let numbers_result: i64 = numbers_code(idle_int, idle, retry_int, retry, delay_int, delay, ai_int, ai);
-    if numbers_result != 0 {
+    let numbers_result: Check = numbers_check(n);
+    if numbers_result != Check::Ok {
         return numbers_result;
     }
-    let deliver_result: i64 = deliver_code(has, session_id, has_prefix, prefix_is_string, prefix);
-    if deliver_result != 0 {
+    let deliver_result: Check = deliver_check(deliver, session, prefix);
+    if deliver_result != Check::Ok {
         return deliver_result;
     }
-    return chain_code(has_chain, depth_int, depth, root_int, root, hour_int, hour);
+    return chain_check(chain);
 }
 
 pub fn keep_prefix(has_prefix: bool, prefix: str) -> bool
@@ -376,21 +376,20 @@ pub fn keep_prefix(has_prefix: bool, prefix: str) -> bool
     return has_prefix && len(prefix) > 0;
 }
 
-pub fn merge_pick(patch_state: i64, has_stored: bool) -> i64
-  requires 0 <= patch_state && patch_state <= 2
-  ensures (result == 3) == (patch_state == 2)
-  ensures (result == 2) == (patch_state == 1)
-  ensures (result == 1) == (patch_state == 0 && has_stored)
-  ensures (result == 0) == (patch_state == 0 && !has_stored)
+pub fn merge_pick(patch: Patch, has_stored: bool) -> Pick
+  ensures (result == Pick::Removed) == (patch == Patch::Null)
+  ensures (result == Pick::Patch) == (patch == Patch::Value)
+  ensures (result == Pick::Stored) == (patch == Patch::Absent && has_stored)
+  ensures (result == Pick::Default) == (patch == Patch::Absent && !has_stored)
 {
-    if patch_state == 2 {
-        return 3;
+    match patch {
+        Patch::Null => { return Pick::Removed; }
+        Patch::Value => { return Pick::Patch; }
+        Patch::Absent => {
+            if has_stored {
+                return Pick::Stored;
+            }
+            return Pick::Default;
+        }
     }
-    if patch_state == 1 {
-        return 2;
-    }
-    if has_stored {
-        return 1;
-    }
-    return 0;
 }
