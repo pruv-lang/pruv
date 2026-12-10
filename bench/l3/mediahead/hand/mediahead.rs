@@ -1,12 +1,12 @@
 // LMAP-VF hand Rust: file head sniffing and the name / memory / rule-chunk rules of Lair src/backend/files.ts
-// (afb593333). Same structure as ../root.pruv: 4-byte words compared to constants, byte walks with usize positions,
+// (dc75b4738). Same structure as ../root.pruv: 4-byte words compared to constants, byte walks with usize positions,
 // one owned builder per text result.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Image { Png, Jpeg, Webp, Gif }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Media { Image, Audio, Video, Pdf, Nothing }
+pub enum Media { Image, Audio, Video, Pdf, Document, Nothing }
 
 #[derive(Clone, Debug)]
 pub struct Head { pub kind: Option<String>, pub description: Option<String> }
@@ -49,7 +49,7 @@ fn kbps(row: u8, rate: u8) -> usize {
 }
 fn sample_hz(sample: u8) -> usize { if sample == 0 { 44100 } else if sample == 1 { 48000 } else { 32000 } }
 
-// ---- imageType (:279)
+// ---- imageType (:282)
 pub fn image_type(b: &[u8]) -> Option<Image> {
     let n = b.len();
     if n >= 8 && be32(b, 0) == 0x8950_4e47 && be32(b, 4) == 0x0d0a_1a0a { return Some(Image::Png); }
@@ -59,7 +59,7 @@ pub fn image_type(b: &[u8]) -> Option<Image> {
     None
 }
 
-// ---- mpegFrame (:406): frame length at `at`, 0 when a header field is invalid.
+// ---- mpegFrame (:409): frame length at `at`, 0 when a header field is invalid.
 pub fn mpeg_frame(b: &[u8], at: usize) -> usize {
     let n = b.len();
     if n < 4 || at > n - 4 { return 0; }
@@ -104,7 +104,7 @@ fn ogg_audio(b: &[u8]) -> bool {
     audio
 }
 
-// ---- audioHeader (:424)
+// ---- audioHeader (:427)
 pub fn audio_header(b: &[u8]) -> bool {
     let n = b.len();
     if n >= 10 && b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33 && b[3] >= 2 && b[3] <= 4
@@ -207,14 +207,19 @@ fn sniff(b: &[u8], total: u64) -> Media {
     Media::Nothing
 }
 
-// ---- thumbnailMedia (:458) + headerMedia (:463); `audio_name` is the host's fileKind(name) === 'audio'.
-pub fn header_media(b: &[u8], total: u64, audio_name: bool) -> Media {
+// ---- thumbnailMedia (:461) + headerMedia (:468); `audio_name` is the host's fileKind(name) === 'audio', `office_name`
+// the host's OFFICE_EXTENSIONS.has(extname(name).toLowerCase()). zip_head: zipHead (office-thumbnail.ts:21).
+fn zip_head(b: &[u8]) -> bool {
+    b.len() >= 4 && b[0] == 80 && b[1] == 75 && b[2] == 3 && b[3] == 4
+}
+pub fn header_media(b: &[u8], total: u64, audio_name: bool, office_name: bool) -> Media {
     let media = sniff(b, total);
+    if media == Media::Nothing && zip_head(b) && office_name { return Media::Document; }
     if media == Media::Video && audio_name { return Media::Audio; }
     media
 }
 
-// ---- safeName (:77) on the host's base name, and copyName (:59)
+// ---- safeName (:80) on the host's base name, and copyName (:62)
 fn forbidden(c: u8) -> bool {
     c < 32 || c == 127 || c == 60 || c == 62 || c == 58 || c == 34 || c == 47 || c == 92 || c == 124 || c == 63 || c == 42
 }
@@ -287,7 +292,7 @@ pub fn copy_name(name: &str) -> bool {
     !temporary(b)
 }
 
-// ---- memoryFileName (:259)
+// ---- memoryFileName (:262)
 pub fn memory_file_name(name: &str) -> bool {
     let b = name.as_bytes();
     let n = b.len();
@@ -305,7 +310,7 @@ pub fn memory_file_name(name: &str) -> bool {
     units <= 255
 }
 
-// ---- memoryHead (:263)
+// ---- memoryHead (:266)
 fn space_width(text: &str, i: usize) -> usize { head_space(text.as_bytes(), i) }
 fn space_before(text: &str, lo: usize, hi: usize) -> usize {
     if space_width(text, hi - 1) == 1 { return 1; }
@@ -423,7 +428,7 @@ pub fn memory_head(text: &str) -> Head {
     head
 }
 
-// ---- completeUtf8End (:207)
+// ---- completeUtf8End (:210)
 pub fn complete_utf8_end(b: &[u8], to: usize) -> usize {
     let lo = if to >= 3 { to - 3 } else { 0 };
     let mut i = to;
@@ -439,7 +444,7 @@ pub fn complete_utf8_end(b: &[u8], to: usize) -> usize {
     to
 }
 
-// ---- readRuleChunkAt (:237) arithmetic. The host turns the JS numbers into Option<i64> (None when not finite,
+// ---- readRuleChunkAt (:240) arithmetic. The host turns the JS numbers into Option<i64> (None when not finite,
 // else floored); None from chunk_window is 'too-large'.
 pub fn chunk_window(offset: Option<i64>, max_bytes: Option<i64>, size: u64) -> Option<Window> {
     if size > text_limit() { return None; }

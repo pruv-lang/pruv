@@ -54,7 +54,7 @@ fn hex(bytes: &[u8]) -> String {
 fn opt_hex(text: &Option<String>) -> String { match text { Some(s) => hex(s.as_bytes()), None => "~".to_string() } }
 
 fn media_name(m: Media) -> &'static str {
-    match m { Media::Image => "image", Media::Audio => "audio", Media::Video => "video", Media::Pdf => "pdf", Media::Nothing => "null" }
+    match m { Media::Image => "image", Media::Audio => "audio", Media::Video => "video", Media::Pdf => "pdf", Media::Document => "document", Media::Nothing => "null" }
 }
 
 fn case(line: &str) -> String {
@@ -73,7 +73,8 @@ fn case(line: &str) -> String {
         "H" => {
             let b = t_.bytes();
             let total = t_.number();
-            media_name(sol::header_media(&b, total, t_.flag())).to_string()
+            let audio = t_.flag();
+            media_name(sol::header_media(&b, total, audio, t_.flag())).to_string()
         }
         "N" => hex(text_str(&sol::safe_name(&t_.text())).as_bytes()),
         "C" => (sol::copy_name(&t_.text()) as u8).to_string(),
@@ -170,7 +171,7 @@ impl Lcg {
 fn small_head(r: &mut Lcg, k: usize) -> Vec<u8> {
     let mut h: Vec<u8> = (0..64).map(|_| r.byte()).collect();
     let put = |h: &mut Vec<u8>, at: usize, s: &[u8]| h[at..at + s.len()].copy_from_slice(s);
-    match k % 12 {
+    match k % 13 {
         0 => put(&mut h, 0, &[137, 80, 78, 71, 13, 10, 26, 10]),
         1 => put(&mut h, 0, b"GIF89a"),
         2 => { put(&mut h, 0, &[0, 0, 0, 40]); put(&mut h, 4, b"ftypisom"); put(&mut h, 16, b"mp41avc1iso2heic"); }
@@ -186,7 +187,8 @@ fn small_head(r: &mut Lcg, k: usize) -> Vec<u8> {
         8 => { for c in h.iter_mut() { *c = b'a' + *c % 26; } put(&mut h, 40, b"%PDF-"); }
         9 => { for c in h.iter_mut() { *c = b'a' + *c % 26; } put(&mut h, 0, b"  <?xml?>"); put(&mut h, 50, b"<SVG"); }
         10 => { for c in h.iter_mut() { *c = b' ' + *c % 90; } }
-        _ => { put(&mut h, 0, b"BM"); put(&mut h, 14, &[40, 0, 0, 0]); }
+        11 => { put(&mut h, 0, b"BM"); put(&mut h, 14, &[40, 0, 0, 0]); }
+        _ => put(&mut h, 0, b"PK\x03\x04"),
     }
     h
 }
@@ -248,7 +250,7 @@ fn smoke(rounds: usize) {
         let mut sum = 0usize;
         for i in 0..1_000_000usize {
             let h = &heads[i % 1024];
-            sum += black_box(sol::header_media(black_box(h), 1 << 20, i % 7 == 0)) as usize;
+            sum += black_box(sol::header_media(black_box(h), 1 << 20, i % 7 == 0, i % 4 == 0)) as usize;
         }
         sum
     });
@@ -261,7 +263,7 @@ fn smoke(rounds: usize) {
     }).collect();
     cell("header_media L", rounds, || {
         let mut sum = 0usize;
-        for i in 0..10_000usize { sum += black_box(sol::header_media(black_box(&big[i % 16]), 65536, false)) as usize; }
+        for i in 0..10_000usize { sum += black_box(sol::header_media(black_box(&big[i % 16]), 65536, false, false)) as usize; }
         sum
     });
     let audio: Vec<Vec<u8>> = (0..1024).map(|k| audio_head(&mut r, k)).collect();

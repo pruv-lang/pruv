@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
-// Runs the exact Lair lines (src/backend/files.ts, assembled and sha256-checked by run.py) with host stubs and prints
+// Runs the exact Lair lines (src/backend/files.ts plus zipHead and OFFICE_THUMBNAIL_EXTENSIONS, assembled and sha256-checked by run.py) with host stubs and prints
 // one answer line per case. Stubs: realpath (same path), openRegular (a handle reading the case bytes), fileSize
 // (the case size), verifyOpenFile (no-op), wire / WireError, fileKind (per case: 'audio' or 'other').
 // Every case is answered by the known-difference (KD) spec, the same lines with two swaps:
@@ -63,7 +63,7 @@ async function run(c, a) {
     case 'A': return String(Number(a.audioHeader(bytesOf(c))));
     case 'H': {
       current = { bytes: Buffer.alloc(0), size: 0, kind: c.audio ? 'audio' : 'other' };
-      return String(a.thumbnailMedia(bytesOf(c), c.total, 'name'));
+      return String(a.thumbnailMedia(bytesOf(c), c.total, c.name));
     }
     case 'N': return textHex(a.safeName(c.name));
     case 'C': return String(Number(a.copyName(c.name)));
