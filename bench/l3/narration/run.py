@@ -1,19 +1,21 @@
-"""LMAP-AA runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (the progress field is a bare Vec<String> result, LG-27 on both backends);
-mutants of root.pruv; a structure check; a small perf cell (M/L) against hand.
+"""LMAP-ACX runner: generated and fixed cases judged by Node on the Lair source at dc75b4738
+(src/logic/narration.ts), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check
+over fns and types; a perf smoke (time, allocations, peak heap, max RSS) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/logic/narration.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+sys.path.insert(0, str(HERE.parents[2] / 'tests'))
+import llvm_lto
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -28,144 +30,15 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/narration.rs'
 
-# The exact source lines judged: src/logic/narration.ts lines 6..126 at 657ef63e (`const MARK` to the end of
-# stripMarkers), asserted as one run occurring once. Lines 1..5 (comments, the type import of ../shared/contracts and
-# the unused reply-blocks import) and narrationOn / the Activity and Turn folds after line 126 are not loaded.
-NARRATION_LINES = [
-    "const MARK = '› ';",
-    '// 최상위 줄이 아닌 것: 들여쓴 줄, 인용, 목록, 표. 이 줄들은 표지로 해석하지 않는다.',
-    '// 최상위 줄은 첫 글자가 공백·탭이 아닌 줄뿐이다.',
-    'const INDENTED = /^[ \\t]/;',
-    'const QUOTE = /^>/;',
-    'const LIST = /^(?:[-*+]|\\d{1,9}[.)]) /;',
-    'const TABLE = /^\\|/;',
-    'const SEPARATOR_CELL = /^\\s*:?-{3,}:?\\s*$/;',
-    '',
-    '/** 표 구분 줄: "|" 로 나뉜 칸마다 - 3개 이상과 선택 콜론. */',
-    'function isSeparator(line: string): boolean {',
-    "  if (!line.includes('|')) return false;",
-    "  const cells = line.trim().replace(/^\\|/, '').replace(/\\|$/, '').split('|');",
-    '  return cells.every(cell => SEPARATOR_CELL.test(cell));',
-    '}',
-    'const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;',
-    '// 문장 끝 바로 뒤의 " › "는 새 진행 줄의 시작이다. 옛 브라우저를 위해 뒤돌아보기 없이 끝 글자까지 잡아 앞 조각에 되붙인다.',
-    'const INLINE = /[.!?。…] › /g;',
-    '',
-    'function splitInline(text: string): string[] {',
-    '  const pieces: string[] = [];',
-    '  let from = 0;',
-    '  INLINE.lastIndex = 0;',
-    '  for (let found = INLINE.exec(text); found; found = INLINE.exec(text)) {',
-    '    pieces.push(text.slice(from, found.index + 1));',
-    '    from = found.index + found[0].length;',
-    '  }',
-    '  pieces.push(text.slice(from));',
-    '  return pieces;',
-    '}',
-    '',
-    "type Item = { kind: 'body'; line: string; fenced: boolean } | { kind: 'progress'; text: string } | { kind: 'hidden' };",
-    '',
-    '/** 줄 단위로 표지·본문을 가른다. 펜스는 같은 문자·같거나 긴 길이로만 닫힌다(3번). */',
-    'function scan(text: string, streaming: boolean): Item[] {',
-    "  const lines = text.split('\\n');",
-    '  const items: Item[] = [];',
-    "  let fence = '';",
-    '  let inTable = false;',
-    '  lines.forEach((line, at) => {',
-    '    if (fence) {',
-    '      const close = FENCE.exec(line);',
-    "      if (close && close[1][0] === fence[0] && close[1].length >= fence.length && !close[2].trim()) fence = '';",
-    "      items.push({ kind: 'body', line, fenced: true });",
-    '      return;',
-    '    }',
-    '    const open = FENCE.exec(line);',
-    '    if (open) {',
-    '      fence = open[1];',
-    '      inTable = false;',
-    "      items.push({ kind: 'body', line, fenced: true });",
-    '      return;',
-    '    }',
-    '    // 표 상태는 "|" 가 든 줄이 이어질 때만 유지한다. 빈 줄·공백뿐인 줄·"|" 없는 줄은 들여쓰기와 상관없이 바로 푼다.',
-    "    if (!line.includes('|')) inTable = false;",
-    "    else if (!INDENTED.test(line) && (isSeparator(line) || isSeparator(lines[at + 1] ?? '') || inTable)) {",
-    '      inTable = true;',
-    "      items.push({ kind: 'body', line, fenced: false });",
-    '      return;',
-    '    }',
-    '    if (INDENTED.test(line) || QUOTE.test(line) || LIST.test(line) || TABLE.test(line)) {',
-    "      items.push({ kind: 'body', line, fenced: false });",
-    '      return;',
-    '    }',
-    "    if (streaming && at === lines.length - 1 && line === '›') {",
-    "      items.push({ kind: 'hidden' });",
-    '      return;',
-    '    }',
-    '    const marked = line.startsWith(MARK);',
-    '    const pieces = splitInline(marked ? line.slice(MARK.length) : line);',
-    '    pieces.forEach((piece, index) => {',
-    "      if (index === 0 && !marked) items.push({ kind: 'body', line: piece, fenced: false });",
-    "      else items.push({ kind: 'progress', text: piece });",
-    '    });',
-    '  });',
-    '  return items;',
-    '}',
-    '',
-    "const blank = (item: Item) => item.kind === 'body' && !item.fenced && !item.line.trim();",
-    '',
-    '/**',
-    ' * 답 글에서 진행 줄을 가른다. progress 는 표지를 뗀 글, body 는 진행 줄을 뺀 글이다.',
-    ' * 흐르는 중 끝줄이 "›" 한 글자뿐이면 그 줄만 잠시 감춘다(3번). endsWithProgress 는 마지막 내용 줄이 진행 줄인지다.',
-    ' */',
-    'export function splitProgress(text: string, streaming: boolean): { body: string; progress: string[]; endsWithProgress: boolean } {',
-    '  const items = scan(text, streaming);',
-    "  const progress = items.flatMap(item => item.kind === 'progress' && item.text.trim() ? [item.text] : []);",
-    "  const content = items.filter(item => item.kind !== 'hidden' && !blank(item));",
-    "  const endsWithProgress = content.at(-1)?.kind === 'progress';",
-    '  // 진행 줄에 붙은 빈 줄은 버리고, 진행 줄을 뺀 자리 앞뒤에 본문이 다 있으면 빈 줄 하나를 남긴다. 펜스 밖 연속 빈 줄은 둘로 줄인다.',
-    '  const lines: string[] = [];',
-    '  let run = 0;',
-    '  let gap = false;',
-    '  items.forEach((item, at) => {',
-    "    if (item.kind === 'progress') {",
-    '      gap = true;',
-    '      return;',
-    '    }',
-    "    if (item.kind !== 'body') return;",
-    '    if (blank(item)) {',
-    '      const before = items.slice(0, at).reverse().find(other => !blank(other));',
-    '      const after = items.slice(at + 1).find(other => !blank(other));',
-    "      if (before?.kind === 'progress' || after?.kind === 'progress') return;",
-    '      if (++run > 2) return;',
-    '    } else {',
-    '      run = 0;',
-    "      if (gap && lines.some(line => line.trim())) lines.push('');",
-    '      gap = false;',
-    '    }',
-    '    lines.push(item.line);',
-    '  });',
-    '  while (lines.length && !lines[0].trim()) lines.shift();',
-    '  while (lines.length && !lines.at(-1)!.trim()) lines.pop();',
-    "  return { body: lines.join('\\n'), progress, endsWithProgress };",
-    '}',
-    '',
-    '/** 진행 기록 설명 줄용: 표지 줄의 "› "만 떼고 줄은 그 자리에 둔다(쪼갠 줄은 나눈다, 설계 8번). */',
-    'export function stripMarkers(text: string): string {',
-    "  return scan(text, false).flatMap(item => item.kind === 'body' ? [item.line] : item.kind === 'progress' ? [item.text] : []).join('\\n');",
-    '}',
-    '',
-]
-# spec.ts: the port's rules (README KD-1): `trim()` and `\s` are ASCII 9..13 and 32.
-SPEC_PRELUDE = "const T = (s: string) => s.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');\n"
-SPEC_EDITS = [
-    ('const SEPARATOR_CELL = /^\\s*:?-{3,}:?\\s*$/;', 'const SEPARATOR_CELL = /^[\\t\\n\\v\\f\\r ]*:?-{3,}:?[\\t\\n\\v\\f\\r ]*$/;'),
-    ("line.trim().replace(/^\\|/, '')", "T(line).replace(/^\\|/, '')"),
-    ('!close[2].trim()', '!T(close[2])'),
-    ('!item.line.trim()', '!T(item.line)'),
-    ('item.text.trim() ?', 'T(item.text) ?'),
-    ('lines.some(line => line.trim())', 'lines.some(line => T(line))'),
-    ('!lines[0].trim()', '!T(lines[0])'),
-    ('!lines.at(-1)!.trim()', '!T(lines.at(-1)!)'),
-]
+# The judged lines, by number and sha256 of the lines joined by '\n': `const MARK` to the end of stripMarkers. Lines 1..5
+# (comments and imports) and narrationOn / the Activity and Turn folds after line 126 are not loaded.
+RANGES = [(6, 126, '53aa4bafda6570f77ad3cc83492634793d9a80cb722db7b35bb785beedf94e89')]
+
+# spec.ts: the port's rules (README KD-1): `trim()` and `\s` are ASCII 9..13 and 32. The edits are keyed by JS syntax
+# only: every `<receiver>.trim()` becomes `T(<receiver>)`, every regex `\s` the ASCII class.
+ASCII_WS = '[\\t\\n\\v\\f\\r ]'
+SPEC_PRELUDE = "const T = (s: string) => s.replace(/^" + ASCII_WS + "+|" + ASCII_WS + "+$/g, '');\n"
+TRIM = re.compile(r'\b([A-Za-z_]\w*(?:\[\d+\]|\.at\(-1\)!|\.(?!trim\()\w+)*)\.trim\(\)')
 
 
 def source_text():
@@ -176,23 +49,26 @@ def source_text():
 
 
 def lair_copy():
-    """narration.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy); spec.ts: with SPEC_EDITS."""
+    """narration.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy); spec.ts: with ASCII trim / \\s."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
     lines = source_text().split('\n')
-    n = len(NARRATION_LINES)
-    hits = [i for i in range(len(lines)) if lines[i:i + n] == NARRATION_LINES]
-    assert len(hits) == 1, hits
-    s = '\n'.join(NARRATION_LINES) + '\n'
-    assert s.count('.trim()') == 7 and s.count('\\s') == 2, 'every Unicode trim / \\s has a spec edit'
+    parts = []
+    for first, last, want in RANGES:
+        part = '\n'.join(lines[first - 1:last])
+        assert hashlib.sha256(part.encode()).hexdigest() == want, (SRC, first, last)
+        parts.append(part)
+    s = '\n'.join(parts) + '\n'
     (dst / 'narration.ts').write_text(s)
-    for old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
-    assert '.trim()' not in s and '\\s' not in s
+    s, trims = TRIM.subn(r'T(\1)', s)
+    classes = s.count('\\s')
+    assert (trims, classes) == (7, 2), ('every Unicode trim / \\s has a spec edit', trims, classes)
+    s = s.replace('\\s', ASCII_WS)
+    assert '.trim()' not in s
     (dst / 'spec.ts').write_text(SPEC_PRELUDE + s)
+    print(f'source: {sum(b - a + 1 for a, b, _ in RANGES)} lines match {LAIR_COMMIT} (number, sha256)')
     return dst
 
 
@@ -254,14 +130,26 @@ def gen_texts():
     return texts
 
 
+# boundaries the random generator rarely makes (LMAPWXWY-T1)
+FIXED = [
+    '', M, M.strip(),
+    '```\n' + M + 'open', 'body\n```\n' + M + 'open\n\n',
+    '```\n~~~\n' + M + 'x\n~~~\n```\n' + M + 'y',
+    'a | b\n| --- | --- |\n' + M + 'x | y', 'a | b\n --- | --- \n' + M + 'x | y',
+    'a. › b', 'a! › b', 'a? › b', 'a。 › b', 'a… › b',
+    '1234567890. x\n' + M + 'p', M + 'p\n\n', 'body\n' + M + 'p\n',
+]
+
+
+def text_cases(t):
+    return [{'p': 'S', 's': 0, 't': hx(t)}] + [{'p': 'P', 's': s, 't': hx(t)} for s in (0, 1)]
+
+
 def gen_cases():
-    cases = []
-    for t in gen_texts():
-        cases.append({'p': 'S', 's': 0, 't': hx(t)})
-        for s in (0, 1):
-            for p in ('B', 'E', 'P'):
-                cases.append({'p': p, 's': s, 't': hx(t)})
-    return cases
+    generated = [cs for t in gen_texts() for cs in text_cases(t)]
+    fixed = [cs for t in FIXED for cs in text_cases(t)]
+    print(f'cases: {len(generated)} generated + {len(fixed)} fixed')
+    return generated + fixed
 
 
 def harness_line(cs):
@@ -288,12 +176,12 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'narration', str(out))
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra, err = llvm_lto.host_objects(g.RUSTC, clang, sol['ll'], HERE.parents[2] / 'pruvc/runtime.c', str(out), 'gen')
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -358,14 +246,14 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('fence_min3', '  if j - i < 3 {', '  if j - i < 2 {'),
-    ('close_len', 'close.len >= fence_len', 'close.len > fence_len'),
-    ('close_ch', 'close.ch == fence_ch &&', 'close.ch >= 0 &&'),
+    ('fence_min3', '  if j - i < 3 {', '  if j - i < 1 {'),
+    ('close_len', 'close.run >= open.run', 'close.run > open.run'),
+    ('close_ch', 'close.ch == open.ch &&', 'close.ch >= 0 &&'),
     ('fence_cr', 'if t[k] == 13 || (t[k] == 226', 'if t[k] == 12 || (t[k] == 226'),
     ('list_9', 'd > a && d - a <= 9', 'd > a && d - a <= 10'),
     ('cell_3', '  if hi - lo < 3 {\n    return false;', '  if hi - lo < 2 {\n    return false;'),
     ('next_sep', '|| (!last && is_separator(', '|| (false && is_separator('),
-    ('table_reset', '          in_table = false;\n        } else if', '          in_table = in_table;\n        } else if'),
+    ('table_reset', '              in_table = false;\n            } else if', '              in_table = in_table;\n            } else if'),
     ('hidden_last', 'streaming && last && b - a == 3', 'streaming && b - a == 3'),
     ('inline_space', 't[k + p] == 32 && is_mark', 't[k + p] == 9 && is_mark'),
     ('from_5', 'from = k + p + 5;', 'from = k + p + 4;'),
@@ -373,10 +261,13 @@ MUTANTS = [
     ('run_2', '          if run <= 2 {', '          if run <= 3 {'),
     # not a mutant: `if gap {` alone is equivalent, since a gap line pushed before any text is a leading blank line,
     # which the trim after the loop removes either way (README).
-    ('near_after', '|| (j < count && vec_get::<Item>(items, j).kind == PROGRESS)', '|| (false && j < count)'),
-    ('ends_hidden', 'if kind != HIDDEN && !blank_item(', 'if !blank_item('),
+    ('near_after', '|| (j < count && is_progress(vec_get::<Item>(items, j)))', '|| (false && j < count)'),
+    ('ends_hidden', 'if !is_hidden(item) && !blank_item(text, item) {', 'if !blank_item(text, item) {'),
     ('progress_blank', 'span_ok(text, s, e) && !is_blank(text, s, e) && is_char_boundary', 'span_ok(text, s, e) && is_char_boundary'),
     ('sep_outer', '  if lo < hi && t[lo] == 124 {', '  if false && lo < hi && t[lo] == 124 {'),
+    ('hidden_as_body', 'items = vec_push::<Item>(move items, Item::Hidden);', 'items = vec_push::<Item>(move items, Item::Body(a, b, false));'),
+    ('fence_none', '  if j - i < 3 {', '  if j - i < 2 {'),
+    ('ends_flag', 'if !is_hidden(item) && !blank_item(text, item) {\n      return is_progress(item);', 'if !is_hidden(item) {\n      return is_progress(item) || blank_item(text, item);'),
 ]
 
 
@@ -404,35 +295,78 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'allocs, peak heap B, max RSS KB are Pruv/hand; load {os.getloadavg()[0]:.1f})')
         for n in args.sizes.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<9} n={n:<7} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+            rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+            for lane in [x[:-5] for x in rows if x.endswith('_pruv')]:
+                j, h = rows[lane + '_pruv'], rows[lane + '_hand']
+                mj, mh = memory(exe, n, lane + '_pruv'), memory(exe, n, lane + '_hand')
+                print(f"  {lane:<7} n={n:<6} pruv {j['median_ns']:>11} hand {h['median_ns']:>11} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mj['allocs']}/{mh['allocs']} "
+                      f"peak {mj['peak_heap']}/{mh['peak_heap']} rss {mj['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'(?m)^\s*//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::|string_push_char\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

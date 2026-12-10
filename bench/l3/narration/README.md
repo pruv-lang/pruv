@@ -1,58 +1,56 @@
-# bench/l3/narration (LMAP-AA)
+# bench/l3/narration (LMAP-AA, re-ported as LMAP-ACX)
 
 Progress narration: Lair splits an AI reply into body text and the short "› " progress lines it narrates while it
-works. This piece ports that split from Lair `src/logic/narration.ts` at commit **657ef63e** (lines 6..126, `const MARK`
-to the end of `stripMarkers`), hand Rust first, then Pruv in the same structure.
+works. This piece ports that split from Lair `src/logic/narration.ts` at commit **dc75b4738** (lines 6-126, `const MARK`
+to the end of `stripMarkers`), hand Rust first, then Pruv with the same types and functions.
 
 | file | what |
 |---|---|
 | `hand/narration.rs` | the hand Rust (the shape reference) |
-| `root.pruv`, `pruv.json` | the Pruv port, same fns in the same order |
+| `root.pruv`, `pruv.json` | the Pruv port, the same fns and types in the same order |
 | `judge.mjs` | Node judge: runs the Lair lines (`narration.ts`) and the spec copy (`spec.ts`, KD-1 below) |
 | `harness.rs` | per-case runner and perf lanes, hand vs Pruv |
-| `run.py` | cases, mutants, structure check, perf |
+| `run.py` | cases, mutants, structure check, perf smoke |
 
-Ported: `splitProgress` (one entry per field: `split_progress_body` → String, `split_progress_progress` → bare
-`Vec<String>`, `split_progress_ends` → bool), `stripMarkers`, and what they use (`isSeparator`, `splitInline`, `scan`,
-the regex constants as byte tests). Not ported: `narrationOn`, the Activity/Turn folds after line 126, and
-`reply-blocks.js`.
+Ported: `splitProgress` and `stripMarkers`, and what they use (`isSeparator`, `splitInline`, `scan`, the regex
+constants as byte tests). Not ported: `narrationOn`, the Activity/Turn folds after line 126, and `reply-blocks.js`.
+
+## Shapes and entries
+
+- `enum Item { Body(start, end, fenced), Progress(start, end), Hidden }` is Lair's `Item` union with spans into the text.
+- `fence` returns `Option<Fence { ch: u8, run: usize, rest: usize }>`; positions are `usize`.
+- Entries: `split_progress(text, streaming) -> Split { body: String, progress: Vec<String>, ends_with_progress: bool }`
+  and `strip_markers(text) -> String`, on both back ends. Both require `len(text) <= 2^30`.
 
 ## Run
 
 ```
 python3 run.py                     # structure, cases (rs/rust + rs/llvm), mutants, perf
 python3 run.py --only cases        # also: mutants | perf; --seed N --random N --rounds N --sizes M,L
-python3 run.py --lair-copy DIR     # lanes without the Lair repo: DIR/src/logic/narration.ts at 657ef63e
-# PC Linux lane (cases, mutants; perf stays on the Mac):
-bash /Users/spica4345/Projects/pruv/work/gate/linuxrun.sh -C <worktree> -- \
-  'python3 bench/l3/narration/run.py --only mutants --lair-copy <copy inside the tree>'
+python3 run.py --lair-copy DIR     # lanes without the Lair repo: DIR holds src/logic/narration.ts at LAIR_COMMIT
 ```
 
-run.py asserts the 121 judged lines occur once, contiguous, in the Lair file, writes `work/lair/{narration,spec}.ts`,
-generates the cases (≈80 boundary lines, ≈40 pinned texts, 3000 random texts of 1..10 lines; each text as stripMarkers,
-and body / ends / progress with streaming off and on) and compares every lane with the spec column.
+run.py asserts the judged lines by number and sha256, writes `work/lair/{narration,spec}.ts`, generates the cases
+(boundary lines, pinned texts, 3000 random texts of 1..10 lines; each text as stripMarkers, and splitProgress with
+streaming off and on) plus 16 fixed boundary texts, and compares every lane with the spec column.
 
-## Results (2026-12-04)
+## Results
 
-- Structure: 25 fns in root.pruv and hand, same names in the same order (diff 0).
-- Cases: 21903 (seed 1) on rs/rust and rs/llvm: **0 unexplained differences**; 836 cases where Lair and the spec differ
-  are judged by the spec (KD-1). The hand alone was 0 against the spec before the Pruv port existed.
-- rs/llvm runs every entry since LG-LLVM-2 (LMAP-AA): `split_progress_progress` returns `Vec<String>` there too, the
-  bindings adopt the runtime buffers (no copy). The String entries return `PruvOwned<u8>` there (the harness reads
-  `.as_slice()`). Cases re-run on a PC Linux lane (2026-12-04): rs/rust and rs/llvm 21903 each, 0 unexplained.
-- Mutants (PC Linux lane, rs/rust): 17/17 — 15 detected by cases, 2 rejected by the verifier (`fence_min3`, `cell_3`,
-  ensures). `if gap {` for `if gap && any_text {` is equivalent (a gap line before any text is a leading blank line,
-  trimmed after the loop either way) and is not counted.
-- Perf (Mac, load 4-30, 9 rounds, median; Pruv / hand, allocations equal in every lane):
+- Structure: 27 fns and 4 types, hand and root.pruv the same (loops, reservations and pushes per fn too).
+- Cases: 9435 (9387 generated, 48 fixed) on rs/rust and rs/llvm: 0 unexplained differences; 752 cases where Lair and
+  the spec differ are judged by the spec (KD-1).
+- Mutants: 20 of 20 killed (17 by cases, 3 rejected by the verifier: `fence_min3`, `cell_3`, `fence_none`).
+  `if gap {` for `if gap && any_text {` is equivalent (a gap line before any text is a leading blank line, trimmed after
+  the loop either way) and is not counted.
+- Perf smoke (PC Linux, 2026-12-11, 9 alternating rounds, load about 0.1; ratio = Pruv / hand; M = 2000 texts, L = 20000):
 
-| lane | rs/rust M (n=2000) | rs/rust L (n=20000) | rs/llvm M | rs/llvm L |
+| lane | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
 |---|---|---|---|---|
-| strip | 0.942 | 0.941 | 0.700 (noisy hand) | 0.955 |
-| body | 0.973 | 1.057 | 0.971 | 0.959 |
-| ends | 0.915 | 0.939 | 0.884 | 0.881 |
-| progress | 0.919 | 0.890 | 0.962 (Linux) | 0.974 (Linux) |
+| strip | 0.99 | 0.96 | 0.98 | 1.00 |
+| split | 0.96 | 0.96 | 1.00 | 0.99 |
 
-progress on rs/llvm: PC Linux lane, 9 rounds alternating, allocations 28220 / 281362 per round, equal to hand.
+Allocations are equal in every cell and max RSS is within 1%. Peak heap is equal on rs/rust and 1.32x-1.33x on
+rs/llvm (the sizes fit a 32 B `Item` element there against 24 B in Rust). Gap rows LMAPACX-P1..P4.
 
 ## Rules
 
@@ -73,8 +71,7 @@ Bug: none found.
 
 ## Gaps and guards
 
-- The verifier carries no facts about `Vec<Item>` elements, so `join_lines`, `body_of` and `progress_of` guard every
-  slice with runtime checks that always hold (`span_ok` + `is_char_boundary`, and a room test before each push) —
-  LMAPE-G6 style. Entries require `len(text) <= 2^30` so offsets and capacities stay far from i64 / 2^40 limits.
-- Enum items are i64 kind constants (`BODY`, `FENCED`, `PROGRESS`, `HIDDEN`) to stay off the enum-in-Vec rows
-  (LMAPD-G1/G5); the hand uses the same constants to keep the structure equal.
+- The verifier carries no facts about `Vec<Item>` elements (LMAPE-G6), so `join_lines` and `progress_of` guard every
+  slice with runtime checks that always hold (`span_ok` + `is_char_boundary`), and `join_lines` has a room test before
+  each push and on the capacity sum; the hand does not need them.
+- A `str` byte reads as `i64` in Pruv, so the helpers that take a `u8` are called with `u8(t[i])`.

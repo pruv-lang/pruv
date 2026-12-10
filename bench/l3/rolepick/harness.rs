@@ -1,7 +1,8 @@
 #![allow(dead_code, unused_imports, unused_variables)]
-// LMAP-AP harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv String result is read through @SB@ (`.as_bytes()` on
-// rs/rust, `.as_slice()` on rs/llvm). Both backends pass Vec<i64> arguments through iv().
+// LMAP-ACW harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes;
+// `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the max RSS of that
+// process). The compiled Pruv module is @SOL@, the hand Rust @HAND@. The case lines carry integer codes; they are
+// turned into each module's enums and records here (packets live only in the harness).
 // Line formats (texts are hex UTF-8, `-` is the empty text or an empty list):
 //   R|O|A|D <role>   I <engine>   T <model hex>   E <level> <efforts>
 //   S <tier> <level> <other 0|1> <example engine> <example pattern hex> <mode> <avoid> <models>
@@ -17,22 +18,30 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
-
-fn iv(v: &Vec<i64>) -> Vec<i64> { v.clone() }
 
 fn unhex(h: &str) -> String {
     if h == "-" || h.is_empty() { return String::new(); }
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
     String::from_utf8(b).unwrap()
 }
-fn hx(s: &[u8]) -> String { s.iter().map(|b| format!("{b:02x}")).collect() }
-fn opt(o: Option<&[u8]>) -> String { match o { None => "N".into(), Some(b) => "S".to_string() + &hx(b) } }
+fn hx(s: &str) -> String { s.bytes().map(|b| format!("{b:02x}")).collect() }
+fn opt(o: Option<&str>) -> String { match o { None => "N".into(), Some(s) => "S".to_string() + &hx(s) } }
 fn efforts(h: &str) -> Vec<String> {
     if h == "-" { return Vec::new(); }
     h.split('/').map(|w| unhex(&w[1..])).collect()
@@ -42,113 +51,169 @@ fn ids(h: &str, sep: char) -> Vec<i64> {
     h.split(sep).map(|x| x.parse().unwrap()).collect()
 }
 
-// the per-field model params: engines, models, modes, effort words, cumulative effort ends
-pub struct Models { engines: Vec<i64>, models: Vec<String>, modes: Vec<i64>, words: Vec<String>, ends: Vec<i64> }
-fn models(h: &str) -> Models {
-    let mut m = Models { engines: vec![], models: vec![], modes: vec![], words: vec![], ends: vec![] };
-    if h == "-" { return m; }
-    for item in h.split(',') {
+// one model as the case line carries it
+#[derive(Clone)]
+pub struct Raw { engine: i64, model: String, modes: i64, efforts: Vec<String> }
+fn raws(h: &str) -> Vec<Raw> {
+    if h == "-" { return Vec::new(); }
+    h.split(',').map(|item| {
         let f: Vec<&str> = item.split(':').collect();
-        m.engines.push(f[0].parse().unwrap());
-        m.models.push(unhex(f[1]));
-        m.modes.push(f[2].parse().unwrap());
-        m.words.extend(efforts(f[3]));
-        m.ends.push(m.words.len() as i64);
-    }
-    m
-}
-fn target(m: &Models, index: i64, effort: Option<&[u8]>) -> String {
-    if index < 0 { return "N".into(); }
-    let i = index as usize;
-    format!("{},{},{}", m.engines[i], hx(m.models[i].as_bytes()), opt(effort))
+        Raw { engine: f[0].parse().unwrap(), model: unhex(f[1]), modes: f[2].parse().unwrap(), efforts: efforts(f[3]) }
+    }).collect()
 }
 
-fn slot(w: &[&str], m: &Models) -> (String, String) {
-    let n = |k: usize| -> i64 { w[k].parse().unwrap() };
-    let (tier, l, o, xe, xp, mode, av) = (n(1), n(2), n(3) == 1, n(4), unhex(w[5]), n(6), n(7));
-    let hi = hand::fill_slot_index(tier, l, o, xe, &xp, mode, av, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-    let he = hand::fill_slot_effort(tier, l, o, xe, &xp, mode, av, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-    let pi = sol::fill_slot_index(tier, l, o, xe, &xp, mode, av, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends));
-    let pe = sol::fill_slot_effort(tier, l, o, xe, &xp, mode, av, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends));
-    (target(m, hi, he.as_deref().map(str::as_bytes)), target(m, pi, pe.as_ref().map(|s| s.as_bytes())))
-}
+macro_rules! lane {
+    ($name:ident, $m:ident) => {
+        pub mod $name {
+            use super::*;
+            use super::$m as m;
 
-fn preset(id: i64, m: &Models) -> (String, String) {
-    let hr = hand::fill_preset_roles(id, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-    let pr = sol::fill_preset_roles(id, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends));
-    let pr = pr.as_slice();
-    let mut h = Vec::new();
-    let mut p = Vec::new();
-    for role in 0..9usize {
-        let render = |r: &[i64], eff: &dyn Fn(i64) -> Option<Vec<u8>>| -> String {
-            let n = r[4 * role + 1];
-            let mut s = format!("{}:", r[4 * role]);
-            if n == 0 {
-                s.push('x');
-            } else {
-                let t: Vec<String> = (0..n).map(|k| target(m, r[4 * role + 2 + k as usize], eff(k).as_deref())).collect();
-                s.push_str(&t.join("+"));
+            pub fn engine(e: i64) -> m::EngineId {
+                use m::EngineId::*;
+                match e { 0 => Codex, 1 => Claude, 2 => Agy, 3 => Grok, 4 => Opencode, 5 => Kiro, 6 => Qwen, 7 => Gemini, 8 => Copilot, 9 => Cursor, _ => panic!("engine {e}") }
             }
-            s
-        };
-        h.push(render(&hr, &|k| hand::fill_preset_effort(id, role as i64, k, &m.engines, &m.models, &m.modes, &m.words, &m.ends).map(String::into_bytes)));
-        p.push(render(pr, &|k| sol::fill_preset_effort(id, role as i64, k, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends)).map(String::into_bytes)));
-    }
-    (h.join(";"), p.join(";"))
-}
+            fn engine_code(e: &m::EngineId) -> i64 {
+                use m::EngineId::*;
+                match e { Codex => 0, Claude => 1, Agy => 2, Grok => 3, Opencode => 4, Kiro => 5, Qwen => 6, Gemini => 7, Copilot => 8, Cursor => 9 }
+            }
+            pub fn mode(k: i64) -> m::WorkerMode {
+                use m::WorkerMode::*;
+                match k { 0 => Research, 1 => Generate, 2 => Write, 3 => Check, _ => panic!("mode {k}") }
+            }
+            fn mode_code(k: &m::WorkerMode) -> i64 {
+                use m::WorkerMode::*;
+                match k { Research => 0, Generate => 1, Write => 2, Check => 3 }
+            }
+            fn tier(k: i64) -> m::ModelTier {
+                use m::ModelTier::*;
+                match k { 0 => Cheap, 1 => Mid, 2 => Strong, _ => panic!("tier {k}") }
+            }
+            pub fn tier_code(k: &m::ModelTier) -> i64 {
+                use m::ModelTier::*;
+                match k { Cheap => 0, Mid => 1, Strong => 2 }
+            }
+            pub fn level(k: i64) -> Option<m::EffortLevel> {
+                use m::EffortLevel::*;
+                match k { -1 => None, 0 => Some(Low), 1 => Some(Medium), 2 => Some(High), _ => panic!("level {k}") }
+            }
+            fn use_code(u: &m::RoleUse) -> i64 {
+                use m::RoleUse::*;
+                match u { Delegate => 0, Main => 1, Off => 2 }
+            }
+            fn frequency_code(f: &m::Frequency) -> i64 {
+                use m::Frequency::*;
+                match f { Low => 0, Normal => 1, High => 2 }
+            }
+            pub fn preset(k: i64) -> m::PresetId {
+                use m::PresetId::*;
+                match k { 0 => Save, 1 => Balanced, 2 => Best, 3 => LairDev, _ => panic!("preset {k}") }
+            }
+            pub fn models(raw: &[Raw]) -> Vec<m::AvailableModel> {
+                raw.iter().map(|r| m::AvailableModel {
+                    engine: engine(r.engine), model: r.model.clone(), efforts: r.efforts.clone(),
+                    modes: (0..4).filter(|k| (r.modes >> k) & 1 == 1).map(mode).collect(),
+                }).collect()
+            }
+            fn target(t: &m::RoleTarget) -> String {
+                format!("{},{},{}", engine_code(&t.engine), hx(&t.model), opt(t.effort.as_deref()))
+            }
+            fn slot(w: &[&str]) -> String {
+                let n = |k: usize| -> i64 { w[k].parse().unwrap() };
+                let slot = m::PresetSlot { tier: tier(n(1)), effort: level(n(2)), other_engine: n(3) == 1 };
+                let example = if n(4) < 0 { None } else { Some(m::Example { engine: engine(n(4)), pattern: unhex(w[5]) }) };
+                let avoid = if n(7) < 0 { None } else { Some(engine(n(7))) };
+                let ms = models(&raws(w[8]));
+                match m::fill_slot(slot, &example, mode(n(6)), &ms, avoid) { None => "N".into(), Some(t) => target(&t) }
+            }
+            fn filled(id: i64, raw: &str) -> String {
+                let ms = models(&raws(raw));
+                let roles = m::fill_preset(preset(id), &ms);
+                let r: Vec<String> = roles.iter().map(|r| {
+                    let t = match &r.targets { None => "x".to_string(), Some(ts) => ts.iter().map(target).collect::<Vec<_>>().join("+") };
+                    format!("{}:{t}", use_code(&r.role_use))
+                }).collect();
+                let u = m::preset_rules(preset(id));
+                format!("{}|{},{},{},{},{}", r.join(";"), frequency_code(&u.frequency), u.review_rounds, u.allow_write as i64,
+                        u.main_applies as i64, hx(&u.notes))
+            }
+            fn list_field(state: &str, items: &str) -> m::ListField {
+                match state { "0" => m::ListField::Inherit, "1" => m::ListField::Clear, _ => m::ListField::Set(ids(items, '.')) }
+            }
+            fn field(state: &str, v: &str) -> m::Field {
+                match state { "0" => m::Field::Inherit, "1" => m::Field::Clear, _ => m::Field::Set(v.parse().unwrap()) }
+            }
+            pub fn layer(text: &str) -> m::Layer {
+                let f: Vec<&str> = text.split(':').collect();
+                m::Layer { targets: list_field(f[0], f[1]), first: field(f[2], f[3]), second: field(f[4], f[5]) }
+            }
+            fn merge(w: &[&str]) -> String {
+                let base = ids(w[1], ',');
+                let layers: Vec<m::Layer> = if w[2] == "-" { Vec::new() } else { w[2].split(';').map(layer).collect() };
+                m::merge_role_slots(&base, &layers).iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")
+            }
+            pub fn case(w: &[&str]) -> String {
+                let n = |k: usize| -> i64 { w[k].parse().unwrap() };
+                match w[0] {
+                    "R" => "S".to_string() + &hx(m::role_id(m::role_at(n(1) as usize)).as_str()),
+                    "I" => "S".to_string() + &hx(m::engine_id(engine(n(1))).as_str()),
+                    "O" => (m::is_optional_role(m::role_at(n(1) as usize)) as i64).to_string(),
+                    "A" => use_code(&m::app_use(m::role_at(n(1) as usize))).to_string(),
+                    "D" => mode_code(&m::role_default_mode(m::role_at(n(1) as usize))).to_string(),
+                    "T" => tier_code(&m::tier_of(&unhex(w[1]))).to_string(),
+                    "E" => opt(m::pick_effort(level(n(1)), &efforts(w[2])).as_deref()),
+                    "S" => slot(w),
+                    "P" => filled(n(1), w[2]),
+                    "G" => merge(w),
+                    _ => panic!("bad case {w:?}"),
+                }
+            }
 
-fn rules(id: i64) -> (String, String) {
-    let hr = hand::preset_rules(id);
-    let pr = sol::preset_rules(id);
-    let f = |r: &[i64], notes: &[u8]| format!("{},{},{},{},{}", r[0], r[1], r[2], r[3], hx(notes));
-    (f(&hr, hand::preset_notes(id).as_bytes()), f(pr.as_slice(), sol::preset_notes(id)@SB@))
-}
-
-fn merge(w: &[&str]) -> (String, String) {
-    let base = ids(w[1], ',');
-    let (mut ts, mut ti, mut te, mut fs, mut fv, mut ss, mut sv) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
-    if w[2] != "-" {
-        for layer in w[2].split(';') {
-            let f: Vec<&str> = layer.split(':').collect();
-            ts.push(f[0].parse::<i64>().unwrap());
-            ti.extend(ids(f[1], '.'));
-            te.push(ti.len() as i64);
-            fs.push(f[2].parse::<i64>().unwrap());
-            fv.push(f[3].parse::<i64>().unwrap());
-            ss.push(f[4].parse::<i64>().unwrap());
-            sv.push(f[5].parse::<i64>().unwrap());
+            // ---------------------------------------------------------------- perf inputs (built once, outside the timed loops)
+            pub struct Inputs { models: Vec<m::AvailableModel>, base: Vec<i64>, layers: Vec<m::Layer>, reps: usize }
+            pub fn inputs(n: usize) -> Inputs {
+                let long = if n >= 1000 { 64 } else { 8 };
+                let ms = models(&super::perf_models(n, long));
+                // layers: old slot fields, with a targets replacement every 16th layer
+                let layers: Vec<m::Layer> = (0..n).map(|i| m::Layer {
+                    targets: if i % 16 == 7 { m::ListField::Set((0..(i % 5) as i64).collect()) } else if i % 41 == 40 { m::ListField::Clear } else { m::ListField::Inherit },
+                    first: if i % 3 == 0 { m::Field::Set(i as i64) } else { m::Field::Inherit },
+                    second: if i % 5 == 0 { m::Field::Clear } else if i % 7 == 0 { m::Field::Set(i as i64) } else { m::Field::Inherit },
+                }).collect();
+                Inputs { models: ms, base: vec![1, 2, 3], layers, reps: if n >= 1000 { 20 } else { 100 } }
+            }
+            pub fn tier_lane(x: &Inputs) -> u64 {
+                x.models.iter().map(|a| tier_code(&m::tier_of(black_box(&a.model))) as u64).sum()
+            }
+            // pickEffort once per model on that model's own effort list (0..`long` words)
+            pub fn effort_lane(x: &Inputs) -> u64 {
+                x.models.iter().enumerate().map(|(k, a)| m::pick_effort(level((k % 3) as i64), black_box(&a.efforts)).map_or(0, |s| s.len() as u64)).sum()
+            }
+            pub fn slot_lane(x: &Inputs) -> u64 {
+                (0..x.reps).map(|k| {
+                    let slot = m::PresetSlot { tier: tier((k % 3) as i64), effort: level(2), other_engine: true };
+                    m::fill_slot(slot, &None, mode(2), black_box(&x.models), Some(engine(0)))
+                        .map_or(0, |t| (engine_code(&t.engine) as u64) + t.model.len() as u64 + t.effort.map_or(0, |e| e.len() as u64))
+                }).sum()
+            }
+            pub fn preset_lane(x: &Inputs) -> u64 {
+                (0..x.reps).map(|k| {
+                    m::fill_preset(preset((k % 4) as i64), black_box(&x.models)).iter()
+                        .map(|r| use_code(&r.role_use) as u64 + r.targets.as_ref().map_or(0, |ts| ts.iter().map(|t| t.model.len() as u64).sum()))
+                        .sum::<u64>()
+                }).sum()
+            }
+            pub fn merge_lane(x: &Inputs) -> u64 {
+                (0..x.reps).map(|_| m::merge_role_slots(black_box(&x.base), black_box(&x.layers)).iter().map(|&v| v as u64 + 1).sum::<u64>()).sum()
+            }
         }
-    }
-    let j = |v: &[i64]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
-    let h = hand::merge_role_slots(&base, &ts, &ti, &te, &fs, &fv, &ss, &sv);
-    let p = sol::merge_role_slots(&iv(&base), &iv(&ts), &iv(&ti), &iv(&te), &iv(&fs), &iv(&fv), &iv(&ss), &iv(&sv));
-    (j(&h), j(p.as_slice()))
+    };
 }
+lane!(h, hand);
+lane!(p, sol);
 
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
-    let n = |k: usize| -> i64 { w[k].parse().unwrap() };
-    let (h, p) = match w[0] {
-        "R" => ("S".to_string() + &hx(hand::role_id(n(1)).as_bytes()), "S".to_string() + &hx(sol::role_id(n(1))@SB@)),
-        "I" => ("S".to_string() + &hx(hand::engine_id(n(1)).as_bytes()), "S".to_string() + &hx(sol::engine_id(n(1))@SB@)),
-        "O" => ((hand::is_optional_role(n(1)) as i64).to_string(), (sol::is_optional_role(n(1)) as i64).to_string()),
-        "A" => (hand::app_use(n(1)).to_string(), sol::app_use(n(1)).to_string()),
-        "D" => (hand::role_default_mode(n(1)).to_string(), sol::role_default_mode(n(1)).to_string()),
-        "T" => { let t = unhex(w[1]); (hand::tier_of(&t).to_string(), sol::tier_of(&t).to_string()) }
-        "E" => {
-            let e = efforts(w[2]);
-            (opt(hand::pick_effort(n(1), &e).as_deref().map(str::as_bytes)), opt(sol::pick_effort(n(1), &e).as_ref().map(|s| s.as_bytes())))
-        }
-        "S" => slot(&w, &models(w[8])),
-        "P" => {
-            let (hp, pp) = preset(n(1), &models(w[2]));
-            let (hr, pr) = rules(n(1));
-            (format!("{hp}|{hr}"), format!("{pp}|{pr}"))
-        }
-        "G" => merge(&w),
-        _ => panic!("bad case {line}"),
-    };
-    format!("{h}\t{p}")
+    format!("{}\t{}", h::case(&w), p::case(&w))
 }
 
 // ---------------------------------------------------------------- perf
@@ -161,80 +226,70 @@ const WORDS: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "u
 
 // n models with names that avoid every tier pattern except the last few (so the find walks the list), modes and
 // effort lists of 0..`long` words
-fn inputs(n: usize, long: usize) -> Models {
+fn perf_models(n: usize, long: usize) -> Vec<Raw> {
     let mut s: u64 = 0x9E3779B97F4A7C15;
-    let mut m = Models { engines: vec![], models: vec![], modes: vec![], words: vec![], ends: vec![] };
-    for i in 0..n {
+    (0..n).map(|i| {
         let r = xs(&mut s);
-        m.engines.push((r % 10) as i64);
         let tier = if i + 3 >= n { ["-haiku", "", "-opus"][n - 1 - i] } else { "" };
-        m.models.push(format!("{}{}{}-{i}", NAMES[(r >> 8) as usize % 12], TAILS[(r >> 16) as usize % 6], tier));
-        m.modes.push(if i + 3 >= n { 15 } else { ((r >> 24) % 16) as i64 & 0b1011 });
+        let model = format!("{}{}{}-{i}", NAMES[(r >> 8) as usize % 12], TAILS[(r >> 16) as usize % 6], tier);
+        let modes = if i + 3 >= n { 15 } else { ((r >> 24) % 16) as i64 & 0b1011 };
         let k = (xs(&mut s) as usize) % (long + 1);
-        for j in 0..k { m.words.push(format!("{}{}", WORDS[(j + i) % 7], if j >= 7 { j.to_string() } else { String::new() })); }
-        m.ends.push(m.words.len() as i64);
-    }
-    m
+        let efforts = (0..k).map(|j| format!("{}{}", WORDS[(j + i) % 7], if j >= 7 { j.to_string() } else { String::new() })).collect();
+        Raw { engine: (r % 10) as i64, model, modes, efforts }
+    }).collect()
+}
+
+type Lane<'a> = (&'static str, Box<dyn Fn() -> u64 + 'a>);
+
+fn lanes<'a>(hx: &'a h::Inputs, px: &'a p::Inputs) -> Vec<Lane<'a>> {
+    vec![
+        ("tier_hand", Box::new(move || h::tier_lane(hx))), ("tier_pruv", Box::new(move || p::tier_lane(px))),
+        ("effort_hand", Box::new(move || h::effort_lane(hx))), ("effort_pruv", Box::new(move || p::effort_lane(px))),
+        ("slot_hand", Box::new(move || h::slot_lane(hx))), ("slot_pruv", Box::new(move || p::slot_lane(px))),
+        ("preset_hand", Box::new(move || h::preset_lane(hx))), ("preset_pruv", Box::new(move || p::preset_lane(px))),
+        ("merge_hand", Box::new(move || h::merge_lane(hx))), ("merge_pruv", Box::new(move || p::merge_lane(px))),
+    ]
 }
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 fn perf(rounds: usize, n: usize) {
-    let long = if n >= 1000 { 64 } else { 8 };
-    let m = inputs(n, long);
-    // slot / preset calls per round: one call walks all n models, so L takes fewer calls but still enough to time
-    let reps: usize = if n >= 1000 { 20 } else { 100 };
-    let ms = &m;
-    // the effort lane calls pickEffort once per model on that model's own effort list (0..`long` words)
-    let lists: Vec<Vec<String>> = (0..n).map(|i| {
-        let lo = if i == 0 { 0 } else { ms.ends[i - 1] as usize };
-        ms.words[lo..ms.ends[i] as usize].to_vec()
-    }).collect();
-    let all = &lists;
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("tier_hand", Box::new(move || ms.models.iter().map(|x| hand::tier_of(black_box(x)) as u64).sum())),
-        ("tier_pruv", Box::new(move || ms.models.iter().map(|x| sol::tier_of(black_box(x)) as u64).sum())),
-        ("effort_hand", Box::new(|| all.iter().enumerate().map(|(k, e)| hand::pick_effort((k % 3) as i64, black_box(e)).map_or(0, |s| s.len() as u64)).sum())),
-        ("effort_pruv", Box::new(|| all.iter().enumerate().map(|(k, e)| sol::pick_effort((k % 3) as i64, black_box(e)).map_or(0, |s| s.len() as u64)).sum())),
-    ];
-    sp_lanes(&mut lanes, ms, reps);
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+    let (hx, px) = (h::inputs(n), p::inputs(n));
+    let all = lanes(&hx, &px);
+    for pair in all.chunks(2) {
+        let mut times = [Vec::new(), Vec::new()];
+        let mut allocs = [0u64; 2];
+        let mut sums = [0u64; 2];
+        for j in 0..2 { black_box((pair[j].1)()); }
+        for round in 0..rounds {
+            for k in 0..2 {
+                let j = (round + k) % 2;
+                let a0 = ALLOCS.load(Ordering::Relaxed);
+                let t = Instant::now();
+                sums[j] = black_box((pair[j].1)());
+                times[j].push(t.elapsed().as_nanos());
+                allocs[j] += ALLOCS.load(Ordering::Relaxed) - a0;
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let md = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{md},\"allocs_per_round\":{allocs},\"check\":{sum}}}");
+        for j in 0..2 {
+            let (name, m, al, s) = (pair[j].0, median(times[j].clone()), allocs[j] / rounds as u64, sums[j]);
+            println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"allocs_per_round\":{al},\"check\":{s}}}");
+        }
     }
 }
 
-fn sp_lanes<'a>(lanes: &mut Vec<(&str, Box<dyn Fn() -> u64 + 'a>)>, m: &'a Models, reps: usize) {
-    // the Vec<i64> params converted once, outside the timed loops
-    let pv: &'a (_, _, _) = Box::leak(Box::new((iv(&m.engines), iv(&m.modes), iv(&m.ends))));
-    lanes.push(("slot_hand", Box::new(move || (0..reps).map(|k| {
-        let t = (k % 3) as i64;
-        let i = hand::fill_slot_index(t, 2, true, -1, "", 2, 0, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-        let e = hand::fill_slot_effort(t, 2, true, -1, "", 2, 0, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-        i as u64 + e.map_or(0, |s| s.len() as u64)
-    }).sum())));
-    lanes.push(("slot_pruv", Box::new(move || (0..reps).map(|k| {
-        let t = (k % 3) as i64;
-        let i = sol::fill_slot_index(t, 2, true, -1, "", 2, 0, &pv.0, &m.models, &pv.1, &m.words, &pv.2);
-        let e = sol::fill_slot_effort(t, 2, true, -1, "", 2, 0, &pv.0, &m.models, &pv.1, &m.words, &pv.2);
-        i as u64 + e.map_or(0, |s| s.len() as u64)
-    }).sum())));
-    lanes.push(("preset_hand", Box::new(move || (0..reps).map(|k| {
-        hand::fill_preset_roles((k % 4) as i64, &m.engines, &m.models, &m.modes, &m.words, &m.ends).iter().map(|&x| x as u64).sum::<u64>()
-    }).sum())));
-    lanes.push(("preset_pruv", Box::new(move || (0..reps).map(|k| {
-        sol::fill_preset_roles((k % 4) as i64, &pv.0, &m.models, &pv.1, &m.words, &pv.2).as_slice().iter().map(|&x| x as u64).sum::<u64>()
-    }).sum())));
+fn mem(n: usize, lane: &str) {
+    // only the inputs of the lane's own side are built, so the process max RSS is that side's
+    let side_hand = lane.ends_with("_hand");
+    let hx = h::inputs(if side_hand { n } else { 0 });
+    let px = p::inputs(if side_hand { 0 } else { n });
+    let all = lanes(&hx, &px);
+    let run = &all.iter().find(|l| l.0 == lane).expect("lane").1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
 }
 
 fn main() {
@@ -245,6 +300,7 @@ fn main() {
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "mem" => mem(args[2].parse().unwrap(), &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> | mem <n> <lane>"),
     }
 }
