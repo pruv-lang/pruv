@@ -1,6 +1,7 @@
 // Run the pinned TypeScript readers with their host imports stubbed. run.py cuts the judged lines (RANGES, asserted by
 // number and sha256) into one file: the shared constants, `identifier`, `CONTROL_CHARS`, `idSchema`, `fits`, then the
 // schemas, `groupName`, `readRule` and `PROJECT_GROUPS_INPUTS`.
+// The shared constants come from Lair `src/shared/requests/project-groups.ts`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
