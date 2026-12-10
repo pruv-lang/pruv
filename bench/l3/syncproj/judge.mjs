@@ -13,9 +13,9 @@ function pinned(path, digest) {
 }
 
 const engine = pinned('src/backend/sync-engine.ts',
-  'e3d374efd37d81345552b49313ce90a58f6bc862c7b644bc8a5eed1c1afdd25d');
+  'd492023a4d819ea62f1e04109220723a8d3add54284e3f753094cd479b180a4a');
 const contract = pinned('src/shared/sync-contract.ts',
-  '72422a7ff96a79ca5ba0e3aa98e34b521674609d6a8a32013041f2e8728c4aec');
+  'd39121c896fb24a58201dd539d59d46ba53e4e99f8928081ef1c9b0eca3dee84');
 function extract(lines, first, last, opening, closing) {
   assert.ok(lines[first - 1].startsWith(opening), 'opening line ' + first);
   assert.ok(lines[last - 1].endsWith(closing), 'closing line ' + last);
@@ -29,14 +29,14 @@ const engineParts = [
   [50, 50, 'const vvEqual = ', ';'],
   [51, 53, 'function vvValid(', '}'],
   [56, 62, 'export function conflictCopyId(', '}'],
-  [72, 77, 'function refOf(', '}'],
-  [80, 85, 'function shareCompaction(', '}'],
-  [88, 91, 'function shareBranch(', '}'],
-  [94, 121, 'export function projectSession(', '}'],
-  [137, 140, 'const safeFileName = ', '};'],
-  [747, 758, 'function needsCopy(', '}'],
+  [73, 78, 'function refOf(', '}'],
+  [81, 86, 'function shareCompaction(', '}'],
+  [89, 92, 'function shareBranch(', '}'],
+  [95, 122, 'export function projectSession(', '}'],
+  [142, 145, 'const safeFileName = ', '};'],
+  [752, 763, 'function needsCopy(', '}'],
 ];
-assert.equal(engine[758], '');
+assert.equal(engine[763], '');
 const names = [
   'SYNC_SESSION_FIELDS', 'SYNC_TURN_FIELDS', 'TERMINAL', 'SAFE_ID', 'vvLeq', 'vvMerge',
   'vvEqual', 'vvValid', 'conflictCopyId', 'refOf', 'shareCompaction', 'shareBranch',
@@ -60,12 +60,16 @@ const utf8 = value => {
   assert.ok(value.isWellFormed(), 'a JS input must have a UTF-8 representation');
   return Buffer.from(value).toString('hex') || '-';
 };
-const encoded = value => typeof value === 'string' ? utf8(value) : typeof value === 'bigint' ? value.toString() : Number(value);
+const encoded = value => value === null ? 'x' : typeof value === 'string' ? utf8(value) :
+  typeof value === 'bigint' ? value.toString() : String(Number(value));
+// A list is its length followed by the items; a record item is its fields in order.
+const list = items => [{ count: items.length }, ...items];
+const text = value => ({ text: value });
 const add = (operation, args, expected) => {
-  cases.push({ input: [operation, ...args.flatMap(value =>
-    Array.isArray(value) ? [value.length, ...value.map(encoded)] : [encoded(value)])].join(' '),
-  expected: typeof expected === 'string' ? 'S' + utf8(expected) :
-    Array.isArray(expected) ? expected.join(',') : String(Number(expected)) });
+  cases.push({ input: [operation, ...args.flat(Infinity).map(value => typeof value === 'object' && value?.count !== undefined
+    ? String(value.count) : encoded(value))].join(' '),
+  expected: typeof expected === 'string' ? expected :
+    typeof expected === 'boolean' ? String(Number(expected)) : 'S' + utf8(expected.text) });
 };
 const owns = (object, key) => Object.hasOwn(object, key);
 const ctx = { deviceId: 'mine', deviceName: 'current' };
@@ -100,7 +104,7 @@ function sessionField(key) {
       expected = 1;
     }
   }
-  add('session', [key], expected);
+  add('session', [key], ['Drop', 'Copy', 'Compactions', 'Branch', 'SyncStamp'][expected]);
 }
 function turnField(key, input) {
   const actual = project({}, [{ status: 'completed', ...Object.fromEntries([[key, input]]) }]).turns[0];
@@ -109,7 +113,7 @@ function turnField(key, input) {
   if (expected === 1) assert.deepEqual(actual[key], input);
   if (expected === 2) assert.deepEqual(actual[key], (input ?? []).map(api.refOf));
   if (expected === 3) assert.deepEqual(actual[key], { engine: input.engine, model: input.model });
-  add('turn', [key, input !== undefined, !!input], expected);
+  add('turn', [key, input !== undefined, !!input], ['Omit', 'Copy', 'AttachmentRefs', 'Execution'][expected]);
 }
 function reference(mode, sha256, originPath) {
   const input = { id: 'id', name: 'name', size: 8, mode, sha256, originPath, path: 'fallback' };
@@ -118,8 +122,9 @@ function reference(mode, sha256, originPath) {
   assert.deepEqual([actual.id, actual.name, actual.size, actual.kind], ['id', 'name', 8, mode]);
   if (owns(actual, 'sha256')) assert.equal(actual.sha256, sha256);
   if (owns(actual, 'originPath')) assert.equal(actual.originPath, originPath ?? input.path);
-  add('ref', [mode, !!sha256, originPath != null], Number(owns(actual, 'sha256')) +
-    (owns(actual, 'originPath') ? (actual.originPath === input.path ? 4 : 2) : 0));
+  const fallback = owns(actual, 'originPath') && actual.originPath === input.path;
+  add('ref', [mode, !!sha256, originPath != null],
+    [owns(actual, 'sha256'), owns(actual, 'originPath') && !fallback, fallback].map(Number).join(''));
 }
 function stamp(own, mine, conflict, path, name) {
   const original = own ? {
@@ -137,7 +142,7 @@ function stamp(own, mine, conflict, path, name) {
     assert.deepEqual(sync, original);
   }
   assert.equal(sync.conflictOf, original?.conflictOf);
-  add('stamp', [own, mine, conflict, !!path, !!name], bits);
+  add('stamp', [own, mine, conflict, !!path, !!name], [1, 2, 4, 8, 16, 32].map(b => bits & b ? 1 : 0).join(''));
 }
 
 let cuts = 0;
@@ -151,19 +156,19 @@ function file(name) {
     assert.ok(expected.isWellFormed());
     cuts++;
   }
-  add('file', [name], expected);
+  add('file', [name], text(expected));
 }
 function conflict(id, loser) {
   const expected = api.conflictCopyId(id, loser);
   assert.equal(shaInput, id + '|' + loser);
-  add('conflict', [hash(shaInput)], expected);
+  add('conflict', [hash(shaInput)], text(expected));
 }
 let orders = 0;
 function vectors(a, b) {
   const ao = Object.fromEntries(a), bo = Object.fromEntries(b);
   const ak = a.map(([key]) => key), an = a.map(([, value]) => value);
   const bk = b.map(([key]) => key), bn = b.map(([, value]) => value);
-  const args = [ak, an, bk, bn];
+  const args = [list(a.map(([key, n]) => [key, n])), list(b.map(([key, n]) => [key, n]))];
   add('leq', args, api.vvLeq(ao, bo));
   add('equal', args, api.vvEqual(ao, bo));
   const merged = api.vvMerge(ao, bo);
@@ -179,30 +184,29 @@ function vectors(a, b) {
   }
   const sources = incoming.map(key => {
     const i = ak.indexOf(key), j = bk.indexOf(key);
-    if (i >= 0 && an[i] === merged[key]) return i;
+    if (i >= 0 && an[i] === merged[key]) return 'A' + i;
     assert.ok(j >= 0 && bn[j] === merged[key]);
-    return ak.length + j;
+    return 'B' + j;
   });
-  add('merge', args, sources);
+  add('merge', args, sources.join(','));
 }
 function valid(value) {
   const object = !!value && typeof value === 'object' && !Array.isArray(value);
   const entries = object ? Object.entries(value) : [];
-  add('valid', [object, entries.map(([key]) => key.startsWith('ok:')),
-    entries.map(([, n]) => typeof n === 'number' && Number.isInteger(n) &&
-      n >= -(2 ** 63) && n < 2 ** 63 ? BigInt(n).toString() : '-1').map(n => BigInt(n))],
-    api.vvValid(value));
+  // VvCheck.n is None for anything but a safe non-negative integer.
+  add('valid', [object, list(entries.map(([key, n]) =>
+    [key.startsWith('ok:'), Number.isSafeInteger(n) && n >= 0 ? BigInt(n) : null]))], api.vvValid(value));
 }
 function copy(loser, winner, tomb) {
-  const columns = turns => [
-    turns.map(t => String(t.id)),
-    turns.map(t => { assert.equal(typeof t.prompt, 'string'); return t.prompt; }),
-    turns.map(t => { assert.equal(typeof t.reply, 'string'); return t.reply; }),
-  ];
+  const texts = turns => list(turns.map(t => {
+    assert.equal(typeof t.prompt, 'string');
+    assert.equal(typeof t.reply, 'string');
+    return [String(t.id), t.prompt, t.reply];
+  }));
   const actual = api.needsCopy({ turns: loser }, winner && { turns: winner }, tomb);
-  assert.ok([null, 'diverged', 'deleted-elsewhere'].includes(actual));
-  add('copy', [...columns(loser), !!winner, ...columns(winner ?? []), tomb ?? []],
-    [null, 'diverged', 'deleted-elsewhere'].indexOf(actual));
+  const at = [null, 'diverged', 'deleted-elsewhere'].indexOf(actual);
+  assert.ok(at >= 0);
+  add('copy', [texts(loser), !!winner, texts(winner ?? []), list(tomb ?? [])], ['Same', 'Diverged', 'DeletedElsewhere'][at]);
 }
 const turn = (id, prompt = '질문', reply = '😀') => ({ id, prompt, reply });
 
@@ -220,6 +224,7 @@ for (const key of [...api.SYNC_TURN_FIELDS, 'private', '', 'execution\0']) {
   }
   const values = key === 'attachments' ? [undefined, null, [], [{ id: 'a', name: 'n', size: 1, mode: 'copy' }]] :
     key === 'execution' ? [undefined, null, false, 0, '', { engine: 'e', model: 'm', account: 'local' }] :
+      key === 'autoCompactions' ? [undefined, null, [], [{ at: 1 }]] :
       [undefined, null, false, 0, '', 'value'];
   for (const value of values) turnField(key, value);
 }
@@ -238,7 +243,7 @@ function compaction(key, value) {
     assert.deepEqual(shared[key], value);
   }
   // The host decides whether to apply the restart action for a specific value.
-  if (key !== 'restart' || (value && typeof value === 'object')) add('compaction', [key], expected);
+  if (key !== 'restart' || (value && typeof value === 'object')) add('compaction', [key], ['Keep', 'DropField', 'ResetDocuments'][expected]);
   else assert.equal(expected, 0);
 }
 function branch(key, value) {
@@ -310,14 +315,57 @@ copy([turn('t')], [turn('t'), turn('t', 'different')], []);
 copy([turn('t')], [turn('t', '질문', 'different')], []);
 copy([turn(0)], [turn('0')], []);
 
-// Guards on malformed host columns and digests have no TypeScript analogue.
-add('conflict', ['f'.repeat(31)], '');
-add('conflict', ['f'.repeat(31) + 'g' + 'f'.repeat(32)], '');
-add('leq', [['a'], [], [], []], false);
-add('merge', [['a'], [], [], []], []);
-add('equal', [[], [], [], [0]], false);
-add('valid', [true, [], [0]], false);
-add('copy', [['a'], [], [], true, [], [], [], []], 1);
+// Port-only guards with no TypeScript analogue: a short or non-hex digest, and a number the host should have mapped to None.
+add('conflict', ['f'.repeat(31)], text(''));
+add('conflict', ['f'.repeat(31) + 'g' + 'f'.repeat(32)], text(''));
+add('valid', [true, list([[true, 9007199254740992n]])], false);
+add('valid', [true, list([[true, 18446744073709551615n]])], false);
+
+// Fixed boundary cases (GAPS LMAPWXWY-T1): every text input with each special text, every list empty, bools all false / true.
+const fixedStart = cases.length;
+const special = [...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)), '"', '\\', '\u2028', '\u2029', '\ufeff',
+  'a'.repeat(150), 'a'.repeat(151), 'a'.repeat(4096), '\ud83d\ude00'.repeat(1024)];
+for (const s of special) {
+  for (const value of [s, 'completed' + s]) status(value);
+  for (const value of [s, uuid + s, s + uuid.slice(s.length)]) add('safe_id', [value], api.SAFE_ID.test(value));
+  conflict(s, 'x');
+  conflict('x', s);
+  for (const value of [s, 'a' + s + 'b', s + 'a' + s]) file(value);
+  for (const value of [s, 'title' + s]) sessionField(value);
+  for (const value of [s, 'prompt' + s]) turnField(value, 'value');
+  for (const value of [s, 'account' + s]) compaction(value, 'value');
+  for (const value of [s, 'startOp' + s]) branch(value, 7);
+  for (const value of [s, 'copy' + s, 'reference' + s]) reference(value, 'sha', 'origin');
+  vectors([[s, 1]], [[s, 1]]);
+  vectors([['k' + s, 2]], [['k', 1]]);
+  vectors([['k', 1]], [[s, 2], ['k', 1]]);
+  valid({ ['ok:' + s]: 1 });
+  valid({ ['bad' + s]: 1 });
+  copy([turn(s, s, s)], [turn(s, s, s)], []);
+  copy([turn(s, s, s)], [turn(s, s + 'x', s)], []);
+  copy([turn(s, s, s)], [turn(s, s, s + 'x')], []);
+  copy([turn(s)], undefined, [s]);
+  copy([turn(s)], undefined, [s + 'x']);
+}
+status('');
+add('safe_id', [''], false);
+file('');
+sessionField('');
+turnField('', undefined);
+reference('', undefined, undefined);
+keep(null);
+keep({ status: 'running' });
+for (const all of [false, true]) stamp(all, all, all, all ? '/p' : '', all ? 'n' : undefined);
+for (const value of [null, {}, []]) valid(value);
+vectors([], []);
+vectors([['a', 1]], []);
+vectors([], [['a', 1]]);
+for (const losers of [[], [turn('t')]]) {
+  for (const winner of [undefined, [], [turn('t')]]) {
+    for (const tomb of [undefined, [], ['t']]) copy(losers, winner, tomb);
+  }
+}
+const fixed = cases.length - fixedStart;
 
 let state = Number(seed) >>> 0;
 const rand = n => {
@@ -372,7 +420,7 @@ for (let i = 0; i < Number(count); i++) {
   }
 }
 
-console.error('Node oracle: ' + cases.length + ' cases; KD-1 ' + cuts +
+console.error('Node oracle: ' + cases.length + ' cases (' + fixed + ' fixed LMAPWXWY-T1); KD-1 ' + cuts +
   ' surrogate cuts; KD-2 4 inherited-key probes; KD-3 ' + orders +
   ' reordered merges; KD-4 2 lone-surrogate probes');
 process.stdout.write(JSON.stringify(cases));

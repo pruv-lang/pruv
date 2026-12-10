@@ -48,6 +48,31 @@ fn push_tail(mut output: String, src: &str, run: usize, i: usize) -> String {
 
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick { A(usize), B(usize) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SessionField { Drop, Copy, Compactions, Branch, SyncStamp }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompactionField { Keep, DropField, ResetDocuments }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TurnField { Omit, Copy, AttachmentRefs, Execution }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CopyNeed { Same, Diverged, DeletedElsewhere }
+
+pub struct VvEntry { pub key: String, pub n: u64 }
+pub struct VvCheck { pub key_ok: bool, pub n: Option<u64> }
+pub struct RefFields { pub sha: bool, pub origin: bool, pub path_fallback: bool }
+pub struct StampOps {
+    pub fresh: bool,
+    pub set_owner_name: bool,
+    pub set_project_path: bool,
+    pub delete_project_path: bool,
+    pub set_project_name: bool,
+    pub delete_project_name: bool,
+}
+pub struct TurnText { pub id: String, pub prompt: String, pub reply: String }
+
+
 pub fn terminal_status(status: &str) -> bool {
     status == "completed" || status == "failed" || status == "interrupted" || status == "unknown"
 }
@@ -73,72 +98,56 @@ pub fn safe_id(s: &str) -> bool {
     true
 }
 
-pub fn vv_leq(a_keys: &[String], a_n: &[i64], b_keys: &[String], b_n: &[i64]) -> bool {
-    if a_keys.len() != a_n.len() || b_keys.len() != b_n.len() { return false; }
-    let mut positions: HashMap<&str, i64> = HashMap::new();
-    let mut j = 0;
-    while j < b_keys.len() {
-        positions.insert(&b_keys[j], j as i64);
-        j += 1;
+pub fn vv_leq(a: &[VvEntry], b: &[VvEntry]) -> bool {
+    let mut theirs: HashMap<&str, usize> = HashMap::new();
+    for (j, e) in b.iter().enumerate() {
+        theirs.insert(&e.key, j);
     }
-    let mut i = 0;
-    while i < a_keys.len() {
+    for e in a {
         let mut other = 0;
-        if let Some(&index) = positions.get(a_keys[i].as_str()) {
-            if index >= 0 && (index as usize) < b_n.len() {
-                other = b_n[index as usize];
-            }
+        if let Some(&at) = theirs.get(e.key.as_str()) {
+            if at < b.len() { other = b[at].n; }
         }
-        if a_n[i] > other { return false; }
-        i += 1;
+        if e.n > other { return false; }
     }
     true
 }
 
-pub fn vv_merge(a_keys: &[String], a_n: &[i64], b_keys: &[String], b_n: &[i64]) -> Vec<i64> {
-    assert!(a_keys.len() as u64 + b_keys.len() as u64 <= 1099511627776);
-    let mut out = Vec::new();
-    if a_keys.len() != a_n.len() || b_keys.len() != b_n.len() { return out; }
-    let mut positions: HashMap<&str, i64> = HashMap::new();
-    let mut j = 0;
-    while j < b_keys.len() {
-        positions.insert(&b_keys[j], j as i64);
-        j += 1;
+pub fn vv_merge(a: &[VvEntry], b: &[VvEntry]) -> Vec<Pick> {
+    let mut theirs: HashMap<&str, usize> = HashMap::new();
+    for (j, e) in b.iter().enumerate() {
+        theirs.insert(&e.key, j);
     }
     let mut seen: HashSet<&str> = HashSet::new();
-    let mut i = 0;
-    while i < a_keys.len() {
-        let key = a_keys[i].as_str();
-        seen.insert(key);
-        let mut source = i as i64;
-        if let Some(&index) = positions.get(key) {
-            if index >= 0 && (index as usize) < b_n.len() && b_n[index as usize] > a_n[i] {
-                source = a_keys.len() as i64 + index;
-            }
-        }
-        out.push(source);
-        i += 1;
+    let mut out = Vec::new();
+    for (i, e) in a.iter().enumerate() {
+        seen.insert(&e.key);
+        let pick = match theirs.get(e.key.as_str()) {
+            Some(&j) if j < b.len() && b[j].n > e.n => Pick::B(j),
+            _ => Pick::A(i),
+        };
+        out.push(pick);
     }
-    let mut k = 0;
-    while k < b_keys.len() {
-        if !seen.contains(b_keys[k].as_str()) {
-            out.push(a_keys.len() as i64 + k as i64);
+    for (k, e) in b.iter().enumerate() {
+        if !seen.contains(e.key.as_str()) {
+            out.push(Pick::B(k));
         }
-        k += 1;
     }
     out
 }
 
-pub fn vv_equal(a_keys: &[String], a_n: &[i64], b_keys: &[String], b_n: &[i64]) -> bool {
-    vv_leq(a_keys, a_n, b_keys, b_n) && vv_leq(b_keys, b_n, a_keys, a_n)
+pub fn vv_equal(a: &[VvEntry], b: &[VvEntry]) -> bool {
+    vv_leq(a, b) && vv_leq(b, a)
 }
 
-pub fn vv_valid(is_object: bool, key_ok: &[bool], n: &[i64]) -> bool {
-    if !is_object || key_ok.len() != n.len() { return false; }
-    let mut i = 0;
-    while i < n.len() {
-        if !key_ok[i] || n[i] < 0 || n[i] > 9007199254740991 { return false; }
-        i += 1;
+pub fn vv_valid(is_object: bool, checks: &[VvCheck]) -> bool {
+    if !is_object { return false; }
+    for c in checks {
+        if !c.key_ok { return false; }
+        match c.n {
+            Some(n) => if n > 9007199254740991 { return false; },
+            None => return false,
+        }
     }
     true
 }
@@ -185,32 +194,36 @@ pub fn compaction_keep(item_truthy: bool, running: bool) -> bool {
     item_truthy && !running
 }
 
-pub fn compaction_field(name: &str) -> i64 {
-    if name == "account" || name == "threadId" { return 1; }
-    if name == "restart" { return 2; }
-    0
+pub fn compaction_field(name: &str) -> CompactionField {
+    if name == "account" || name == "threadId" { return CompactionField::DropField; }
+    if name == "restart" { return CompactionField::ResetDocuments; }
+    CompactionField::Keep
 }
 
 pub fn branch_field(name: &str) -> bool {
     name != "startOp" && name != "compare"
 }
 
-pub fn ref_fields(mode: &str, has_sha: bool, has_origin: bool) -> i64 {
-    if mode == "copy" && has_sha { return 1; }
-    if mode == "reference" {
-        if has_origin { return 2; }
-        return 4;
+pub fn ref_fields(mode: &str, has_sha: bool, has_origin: bool) -> RefFields {
+    let reference = mode == "reference";
+    RefFields {
+        sha: mode == "copy" && has_sha,
+        origin: reference && has_origin,
+        path_fallback: reference && !has_origin,
     }
-    0
 }
 
 pub fn sync_stamp(own_exists: bool, owner_is_me: bool, has_conflict_of: bool,
-                  has_project_path: bool, has_project_name: bool) -> i64 {
-    if own_exists && (!owner_is_me || has_conflict_of) { return 0; }
-    let fresh = if own_exists { 0 } else { 1 };
-    let path = if has_project_path { 4 } else { 8 };
-    let name = if has_project_name { 16 } else { 32 };
-    fresh + 2 + path + name
+                  has_project_path: bool, has_project_name: bool) -> StampOps {
+    let mine = !own_exists || (owner_is_me && !has_conflict_of);
+    StampOps {
+        fresh: !own_exists,
+        set_owner_name: mine,
+        set_project_path: mine && has_project_path,
+        delete_project_path: mine && !has_project_path,
+        set_project_name: mine && has_project_name,
+        delete_project_name: mine && !has_project_name,
+    }
 }
 
 fn replace_byte(c: u8) -> bool {
@@ -258,104 +271,89 @@ pub fn safe_file_name(name: &str) -> String {
     push_tail(out, name, run, cut)
 }
 
-pub fn need_copy(loser_ids: &[String], loser_prompts: &[String], loser_replies: &[String],
-                 has_winner: bool, winner_ids: &[String], winner_prompts: &[String],
-                 winner_replies: &[String], tomb_ids: &[String]) -> i64 {
-    if !has_winner {
-        if tomb_ids.is_empty() && !loser_ids.is_empty() { return 2; }
+pub fn need_copy(losers: &[TurnText], winner: Option<&[TurnText]>, tomb_ids: &[String]) -> CopyNeed {
+    let Some(winner) = winner else {
+        if tomb_ids.is_empty() && !losers.is_empty() { return CopyNeed::DeletedElsewhere; }
         let mut known: HashSet<&str> = HashSet::new();
-        let mut t = 0;
-        while t < tomb_ids.len() {
-            known.insert(&tomb_ids[t]);
-            t += 1;
+        for id in tomb_ids {
+            known.insert(id);
         }
-        let mut i = 0;
-        while i < loser_ids.len() {
-            if !known.contains(loser_ids[i].as_str()) { return 2; }
-            i += 1;
+        for turn in losers {
+            if !known.contains(turn.id.as_str()) { return CopyNeed::DeletedElsewhere; }
         }
-        return 0;
+        return CopyNeed::Same;
+    };
+    let mut theirs: HashMap<&str, usize> = HashMap::new();
+    for (w, turn) in winner.iter().enumerate() {
+        theirs.insert(&turn.id, w);
     }
-    if loser_ids.len() != loser_prompts.len() || loser_ids.len() != loser_replies.len()
-        || winner_ids.len() != winner_prompts.len() || winner_ids.len() != winner_replies.len() {
-        return 1;
-    }
-    let mut theirs: HashMap<&str, i64> = HashMap::new();
-    let mut w = 0;
-    while w < winner_ids.len() {
-        theirs.insert(&winner_ids[w], w as i64);
-        w += 1;
-    }
-    let mut i = 0;
-    while i < loser_ids.len() {
-        match theirs.get(loser_ids[i].as_str()) {
-            Some(&index) => {
-                if index < 0 || (index as usize) >= winner_ids.len() { return 1; }
-                let j = index as usize;
-                if winner_prompts[j] != loser_prompts[i] || winner_replies[j] != loser_replies[i] {
-                    return 1;
-                }
+    for turn in losers {
+        match theirs.get(turn.id.as_str()) {
+            Some(&j) => {
+                if j >= winner.len() { return CopyNeed::Diverged; }
+                let other = &winner[j];
+                if other.prompt != turn.prompt || other.reply != turn.reply { return CopyNeed::Diverged; }
             }
-            None => return 1,
+            None => return CopyNeed::Diverged,
         }
-        i += 1;
     }
-    0
+    CopyNeed::Same
 }
 
-pub fn session_field(name: &str) -> i64 {
-    if name == "id" { return 1; }
-    if name == "title" { return 1; }
-    if name == "customTitle" { return 1; }
-    if name == "pinned" { return 1; }
-    if name == "folderId" { return 1; }
-    if name == "engine" { return 1; }
-    if name == "model" { return 1; }
-    if name == "effort" { return 1; }
-    if name == "mode" { return 1; }
-    if name == "createdAt" { return 1; }
-    if name == "updatedAt" { return 1; }
-    if name == "compactions" { return 2; }
-    if name == "branch" { return 3; }
-    if name == "instructionLanguage" { return 1; }
-    if name == "sync" { return 4; }
-    0
+pub fn session_field(name: &str) -> SessionField {
+    if name == "id" { return SessionField::Copy; }
+    if name == "title" { return SessionField::Copy; }
+    if name == "customTitle" { return SessionField::Copy; }
+    if name == "pinned" { return SessionField::Copy; }
+    if name == "folderId" { return SessionField::Copy; }
+    if name == "engine" { return SessionField::Copy; }
+    if name == "model" { return SessionField::Copy; }
+    if name == "effort" { return SessionField::Copy; }
+    if name == "mode" { return SessionField::Copy; }
+    if name == "createdAt" { return SessionField::Copy; }
+    if name == "updatedAt" { return SessionField::Copy; }
+    if name == "compactions" { return SessionField::Compactions; }
+    if name == "branch" { return SessionField::Branch; }
+    if name == "instructionLanguage" { return SessionField::Copy; }
+    if name == "sync" { return SessionField::SyncStamp; }
+    SessionField::Drop
 }
 
-fn turn_field_kind(name: &str) -> i64 {
-    if name == "id" { return 1; }
-    if name == "prompt" { return 1; }
-    if name == "reply" { return 1; }
-    if name == "status" { return 1; }
-    if name == "error" { return 1; }
-    if name == "failure" { return 1; }
-    if name == "createdAt" { return 1; }
-    if name == "completedAt" { return 1; }
-    if name == "usage" { return 1; }
-    if name == "costUsd" { return 1; }
-    if name == "attachments" { return 2; }
-    if name == "resultFiles" { return 1; }
-    if name == "changes" { return 1; }
-    if name == "changesDropped" { return 1; }
-    if name == "merged" { return 1; }
-    if name == "steers" { return 1; }
-    if name == "plan" { return 1; }
-    if name == "planOf" { return 1; }
-    if name == "reviseOf" { return 1; }
-    if name == "handoff" { return 1; }
-    if name == "engineModels" { return 1; }
-    if name == "execution" { return 3; }
-    if name == "answerLanguage" { return 1; }
-    if name == "suggestions" { return 1; }
-    if name == "report" { return 1; }
-    if name == "activity" { return 1; }
-    if name == "activityDropped" { return 1; }
-    0
+fn turn_field_kind(name: &str) -> TurnField {
+    if name == "id" { return TurnField::Copy; }
+    if name == "prompt" { return TurnField::Copy; }
+    if name == "reply" { return TurnField::Copy; }
+    if name == "status" { return TurnField::Copy; }
+    if name == "error" { return TurnField::Copy; }
+    if name == "failure" { return TurnField::Copy; }
+    if name == "createdAt" { return TurnField::Copy; }
+    if name == "completedAt" { return TurnField::Copy; }
+    if name == "usage" { return TurnField::Copy; }
+    if name == "costUsd" { return TurnField::Copy; }
+    if name == "attachments" { return TurnField::AttachmentRefs; }
+    if name == "resultFiles" { return TurnField::Copy; }
+    if name == "changes" { return TurnField::Copy; }
+    if name == "changesDropped" { return TurnField::Copy; }
+    if name == "merged" { return TurnField::Copy; }
+    if name == "steers" { return TurnField::Copy; }
+    if name == "plan" { return TurnField::Copy; }
+    if name == "planOf" { return TurnField::Copy; }
+    if name == "reviseOf" { return TurnField::Copy; }
+    if name == "handoff" { return TurnField::Copy; }
+    if name == "engineModels" { return TurnField::Copy; }
+    if name == "execution" { return TurnField::Execution; }
+    if name == "answerLanguage" { return TurnField::Copy; }
+    if name == "suggestions" { return TurnField::Copy; }
+    if name == "report" { return TurnField::Copy; }
+    if name == "activity" { return TurnField::Copy; }
+    if name == "activityDropped" { return TurnField::Copy; }
+    if name == "autoCompactions" { return TurnField::Copy; }
+    TurnField::Omit
 }
 
-pub fn turn_field(name: &str, defined: bool, truthy: bool) -> i64 {
-    if !defined { return 0; }
+pub fn turn_field(name: &str, defined: bool, truthy: bool) -> TurnField {
+    if !defined { return TurnField::Omit; }
     let kind = turn_field_kind(name);
-    if kind == 3 && !truthy { return 0; }
+    if kind == TurnField::Execution && !truthy { return TurnField::Omit; }
     kind
 }
