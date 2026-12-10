@@ -1,10 +1,127 @@
-// LMAP-EC hand Rust: Lair 38275d93 src/backend/browser-tools.ts, the display half (l153-264): `SECRET_NAME`,
-// `SECRET_PAIR`, `URL_DEPTH`, the verdict half of `urlForDisplay`, `chars`, `browserResultForDisplay`, `OMITTED_TEXT`,
-// `browserDetailI18n`, `browserToolShortName`, the decisions of `browserInputForDisplay`. Written first; root.pruv has the
-// same fns in the same order. The regexes are byte scanners with ASCII case folding (`c | 32`); `\s` is the exact JS
-// white space set in UTF-8 (`space_len`, copied from LMAP-AZ diagredact / LMAP-CM echoredact). The WHATWG URL parse,
-// the JSON walk and the text building stay in the host, which passes codes and borrowed texts.
+// LMAP-EC / LMAP-YA hand Rust (written first): Lair dc75b4738 src/backend/browser-tools.ts, the display half
+// (l159-270): `SECRET_NAME`, `SECRET_PAIR`, `URL_DEPTH`, the verdict half of `urlForDisplay`, `chars`,
+// `browserResultForDisplay`, `OMITTED_TEXT`, `browserDetailI18n`, `browserToolShortName`, the decisions of
+// `browserInputForDisplay`. root.pruv has the same fns in the same order. The regexes are byte scanners with ASCII case
+// folding (`ascii_lower`); `\s` is the exact JS white space set in UTF-8 (`space_len`, copied from LMAP-AZ diagredact /
+// LMAP-CM echoredact). The WHATWG URL parse, the JSON walk and the text building stay in the host, which passes enums
+// and borrowed texts.
 #![allow(dead_code)]
+
+// the frame of urlForDisplay(value, depth): `***`, the length text, or the rebuilt address (hide user / fragment)
+#[derive(Clone, Copy)]
+pub enum UrlHide {
+    Stars,
+    Length,
+    Show(bool, bool),
+}
+
+// a nested address in a query value: `//..` or `scheme://..`
+#[derive(Clone, Copy, PartialEq)]
+pub enum Nested {
+    Slash,
+    Scheme,
+}
+
+#[derive(Clone, Copy)]
+pub enum QueryValue {
+    Keep,
+    Hide,
+    NestedSlash,
+    NestedScheme,
+}
+
+// a start and the end before the match's tail, in bytes
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum Lang {
+    Ko,
+    En,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Op {
+    Other,
+    Evaluate,
+    Drag,
+    Type,
+    Dialog,
+    Fill,
+    Open,
+    Navigate,
+    Run,
+}
+
+// an input key: `Unlisted` is not in the tool's schema, `Other` is in it with no rule of its own
+#[derive(Clone, Copy, PartialEq)]
+pub enum Key {
+    Unlisted,
+    Other,
+    Expression,
+    From,
+    To,
+    Text,
+    Html,
+    Value,
+    Values,
+    Fields,
+    Url,
+    Steps,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum VType {
+    Str,
+    Number,
+    Boolean,
+    Array,
+    Object,
+    Null,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Rule {
+    Plain,
+    ScriptLength,
+    DragEntry,
+    TextLength,
+    ValuesCount,
+    Fields,
+    Url,
+    Steps,
+    Dropped,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Form {
+    Omitted,
+    ScriptLength,
+    DragEntry,
+    TextLength,
+    Count,
+    Fields,
+    Url,
+    Steps,
+    PlainText,
+    KeptScalar,
+    Dropped,
+}
+
+pub struct InputForms {
+    pub forms: Vec<Form>,
+    pub dropped: usize,
+}
+
+#[derive(Clone, Copy)]
+pub enum StepTool {
+    Omitted,
+    KeptWithArgs,
+    KeptNoArgs,
+}
 
 // ---------------------------------------------------------------- JS white space (`\s`)
 // The JS `\s` char starting at `k`: its UTF-8 length, 0 if none. (LMAP-AZ diagredact `space_len`, unchanged.)
@@ -52,7 +169,12 @@ fn skip_space(b: &[u8], k: usize) -> usize {
     p
 }
 
-// ---------------------------------------------------------------- SECRET_NAME / SECRET_PAIR (l153, l155)
+// ---------------------------------------------------------------- SECRET_NAME / SECRET_PAIR (l159, l161)
+// ASCII lower case
+fn ascii_lower(c: u8) -> u8 {
+    c.to_ascii_lowercase()
+}
+
 // `lit` (lower case ASCII) at `i`, ASCII case folded (`/i` without `u` folds only ASCII)
 fn lit_at(b: &[u8], i: usize, lit: &[u8]) -> bool {
     let m = lit.len();
@@ -61,7 +183,7 @@ fn lit_at(b: &[u8], i: usize, lit: &[u8]) -> bool {
     }
     let mut j = 0;
     while j < m {
-        if (b[i + j] | 32) != lit[j] {
+        if ascii_lower(b[i + j]) != lit[j] {
             return false;
         }
         j += 1;
@@ -71,7 +193,7 @@ fn lit_at(b: &[u8], i: usize, lit: &[u8]) -> bool {
 
 // `token|secret|key|session|auth|password|code|sig` at `i` (each keyword is whole `\w`, so which one does not matter)
 fn keyword_at(b: &[u8], i: usize) -> bool {
-    let c = b[i] | 32;
+    let c = ascii_lower(b[i]);
     if c == b't' {
         return lit_at(b, i, b"token");
     }
@@ -108,7 +230,8 @@ pub fn secret_name(name: &str) -> bool {
 
 // `[\w.-]`
 fn word_dot_dash(c: u8) -> bool {
-    (c | 32) >= b'a' && (c | 32) <= b'z' || (c >= b'0' && c <= b'9') || c == b'_' || c == b'.' || c == b'-'
+    let l = ascii_lower(c);
+    (l >= b'a' && l <= b'z') || (c >= b'0' && c <= b'9') || c == b'_' || c == b'.' || c == b'-'
 }
 
 // SECRET_PAIR.test(text): a keyword, `[\w.-]*`, `\s*`, then `=` or `:`. The three classes are disjoint, so each step is
@@ -135,49 +258,42 @@ pub fn secret_pair(text: &str) -> bool {
     false
 }
 
-// ---------------------------------------------------------------- urlForDisplay verdicts (l156-179)
+// ---------------------------------------------------------------- urlForDisplay verdicts (l162-185)
 // URL_DEPTH
-pub fn url_depth() -> i64 {
+pub fn url_depth() -> usize {
     return 3;
 }
 
-// The frame of urlForDisplay(value, depth): 1 = `***` (depth over URL_DEPTH), 2 = the length text (`new URL` threw:
-// parse < 0), else 4 (rebuild) + 8 (hide the user and password) + 16 (hide the fragment).
-pub fn url_hide_code(parse: i64, has_user: i64, has_hash: i64, depth: i64) -> i64 {
+// The frame of urlForDisplay(value, depth): `***` when the depth is over URL_DEPTH, the length text when `new URL` threw,
+// else the rebuilt address with the user and password / the fragment hidden.
+pub fn url_hide(parsed: bool, has_user: bool, has_hash: bool, depth: usize) -> UrlHide {
     if depth > url_depth() {
-        return 1;
+        return UrlHide::Stars;
     }
-    if parse < 0 {
-        return 2;
+    if !parsed {
+        return UrlHide::Length;
     }
-    let mut code = 4;
-    if has_user != 0 {
-        code += 8;
-    }
-    if has_hash != 0 {
-        code += 16;
-    }
-    code
+    UrlHide::Show(has_user, has_hash)
 }
 
-// A query value: 1 = `//` nested address (/^\/\//), 2 = a scheme nested address (/^[a-z][\w+.-]*:\/\//i), 0 = neither
-pub fn nested_url_kind(raw: &str) -> i64 {
+// A query value: `//` nested address (/^\/\//), a scheme nested address (/^[a-z][\w+.-]*:\/\//i), or neither
+pub fn nested_url_kind(raw: &str) -> Option<Nested> {
     let b = raw.as_bytes();
     let n = b.len();
     if n >= 2 && b[0] == b'/' && b[1] == b'/' {
-        return 1;
+        return Some(Nested::Slash);
     }
-    if n == 0 || (b[0] | 32) < b'a' || (b[0] | 32) > b'z' {
-        return 0;
+    if n == 0 || ascii_lower(b[0]) < b'a' || ascii_lower(b[0]) > b'z' {
+        return None;
     }
     let mut j = 1;
     while j < n && (word_dot_dash(b[j]) || b[j] == b'+') {
         j += 1;
     }
     if j + 3 <= n && b[j] == b':' && b[j + 1] == b'/' && b[j + 2] == b'/' {
-        return 2;
+        return Some(Nested::Scheme);
     }
-    0
+    None
 }
 
 // /[^\s/]+:[^\s/]*@/.test(raw): inside one run of `[^\s/]` chars, a `:` after the run's first char and an `@` after it
@@ -207,33 +323,35 @@ fn userinfo_like(raw: &str) -> bool {
     false
 }
 
-// One query pair (decoded name, raw value) of urlForDisplay: 1 = `***`, 2 = nested `//` address (the host shows
-// urlForDisplay(`https:` + raw, depth + 1) without `https:`), 3 = nested scheme address (urlForDisplay(raw, depth + 1)),
-// 0 = keep
-pub fn query_value_code(name: &str, raw: &str) -> i64 {
+// One query pair (decoded name, raw value) of urlForDisplay: `***`, a nested `//` address (the host shows
+// urlForDisplay(`https:` + raw, depth + 1) without `https:`), a nested scheme address (urlForDisplay(raw, depth + 1)),
+// or keep
+pub fn query_value(name: &str, raw: &str) -> QueryValue {
     if secret_name(name) {
-        return 1;
+        return QueryValue::Hide;
     }
-    let kind = nested_url_kind(raw);
-    if kind == 1 {
-        return 2;
-    }
-    if kind == 2 {
-        return 3;
+    match nested_url_kind(raw) {
+        Some(kind) => {
+            if kind == Nested::Slash {
+                return QueryValue::NestedSlash;
+            }
+            return QueryValue::NestedScheme;
+        }
+        None => {}
     }
     if secret_pair(raw) || userinfo_like(raw) {
-        return 1;
+        return QueryValue::Hide;
     }
-    0
+    QueryValue::Keep
 }
 
-// ---------------------------------------------------------------- chars (l183), counts
+// ---------------------------------------------------------------- chars (l189), counts
 // `1 char` / `N chars`, `1 item` / `N items`: true when the count takes the plural
-pub fn plural(count: i64) -> bool {
+pub fn plural(count: usize) -> bool {
     count != 1
 }
 
-// ---------------------------------------------------------------- browserResultForDisplay (l186-195)
+// ---------------------------------------------------------------- browserResultForDisplay (l192-201)
 // /(?:^|__|\.)browser_evaluate$/.test(tool)
 pub fn is_evaluate(name: &str) -> bool {
     let b = name.as_bytes();
@@ -262,15 +380,15 @@ fn tail_char(c: u8) -> bool {
 
 // /https?:\/\/[^\s<>"'`]+/gi over the text: per match the start and the end before its tail /[.,;:!?)\]}]+$/ (the host
 // shows urlForDisplay of the span and keeps the tail). Left to right, non-overlapping, the next search from the match end.
-pub fn url_spans(text: &str) -> Vec<i64> {
+pub fn url_spans(text: &str) -> Vec<Span> {
     let b = text.as_bytes();
     let n = b.len();
-    let mut out: Vec<i64> = Vec::new();
+    let mut out: Vec<Span> = Vec::new();
     let mut i = 0;
     while i + 7 < n {
-        if (b[i] | 32) == b'h' && lit_at(b, i, b"http") {
+        if ascii_lower(b[i]) == b'h' && lit_at(b, i, b"http") {
             let mut q = i + 4;
-            if (b[q] | 32) == b's' {
+            if ascii_lower(b[q]) == b's' {
                 q += 1;
             }
             if q + 3 < n && b[q] == b':' && b[q + 1] == b'/' && b[q + 2] == b'/' && url_char(b, q + 3) {
@@ -282,8 +400,7 @@ pub fn url_spans(text: &str) -> Vec<i64> {
                 while t > q + 3 && tail_char(b[t - 1]) {
                     t -= 1;
                 }
-                out.push(i as i64);
-                out.push(t as i64);
+                out.push(Span { start: i, end: t });
                 i = e;
                 continue;
             }
@@ -293,13 +410,13 @@ pub fn url_spans(text: &str) -> Vec<i64> {
     out
 }
 
-// ---------------------------------------------------------------- OMITTED_TEXT (l197), browserDetailI18n (l200)
-// OMITTED_TEXT[lang]: 0 = ko, else en
-pub fn omitted_text(lang: i64) -> &'static str {
-    if lang == 0 {
-        return "값 생략";
+// ---------------------------------------------------------------- OMITTED_TEXT (l203), browserDetailI18n (l206)
+// OMITTED_TEXT[lang]
+pub fn omitted_text(lang: Lang) -> String {
+    match lang {
+        Lang::Ko => String::from("값 생략"),
+        Lang::En => String::from("value omitted"),
     }
-    "value omitted"
 }
 
 // browserDetailI18n(ko, en) !== undefined (an absent text is ''): both set and different
@@ -307,9 +424,9 @@ pub fn detail_i18n(ko: &str, en: &str) -> bool {
     ko.len() > 0 && en.len() > 0 && ko.as_bytes() != en.as_bytes()
 }
 
-// ---------------------------------------------------------------- browserToolShortName (l205)
+// ---------------------------------------------------------------- browserToolShortName (l211)
 // the byte start of the name after /^(mcp__lair_app__|lair_app__|lair_app\.)/
-pub fn short_name(name: &str) -> i64 {
+pub fn short_name(name: &str) -> usize {
     let b = name.as_bytes();
     if b.starts_with(b"mcp__lair_app__") {
         return 15;
@@ -323,9 +440,9 @@ pub fn short_name(name: &str) -> i64 {
     0
 }
 
-// ---------------------------------------------------------------- browserInputForDisplay (l213-264)
+// ---------------------------------------------------------------- browserInputForDisplay (l219-270)
 // `s.length` in UTF-16 units, from the UTF-8 bytes (LMAP-CM echoredact `utf16_units`, unchanged)
-pub fn utf16_units(s: &str) -> i64 {
+pub fn utf16_units(s: &str) -> usize {
     let b = s.as_bytes();
     let mut u = 0;
     let mut i = 0;
@@ -342,23 +459,23 @@ pub fn utf16_units(s: &str) -> i64 {
     u
 }
 
-// `plain`: value.length > 300 ? value.slice(0, 300) + '…' : value -> the byte end of the 300-unit cut, -1 if whole. A cut
-// inside a surrogate pair ends before the pair (TS keeps a lone high surrogate: KD-1).
-pub fn plain_cut(text: &str) -> i64 {
+// `plain`: value.length > 300 ? value.slice(0, 300) + '…' : value -> the byte end of the 300-unit cut, None if whole. A
+// cut inside a surrogate pair ends before the pair (TS keeps a lone high surrogate: KD-1).
+pub fn plain_cut(text: &str) -> Option<usize> {
     let b = text.as_bytes();
     let n = b.len();
-    let mut u = 0;
+    let mut u: usize = 0;
     let mut i = 0;
     while i < n {
         let c = b[i];
-        let w = if c >= 240 { 2 } else if c < 128 || c >= 192 { 1 } else { 0 };
+        let w: usize = if c >= 240 { 2 } else if c < 128 || c >= 192 { 1 } else { 0 };
         if w > 0 && u + w > 300 {
-            return i as i64;
+            return Some(i);
         }
         u += w;
         i += 1;
     }
-    -1
+    None
 }
 
 // item.ref kept when a string of at most 200 units, item.selector at most 300 (drag ends and fill fields)
@@ -370,122 +487,125 @@ pub fn selector_kept(text: &str) -> bool {
     utf16_units(text) <= 300
 }
 
-// Field rules (op x key): ops 1 evaluate, 2 drag, 3 type, 4 dialog, 5 fill, 6 open, 7 navigate, 8 run, 0 any other;
-// keys 1 expression, 2 from, 3 to, 4 text, 5 value, 6 values, 7 fields, 8 url, 9 steps, 0 any other in the schema, -1 not
-// in the schema. Rules: 0 plain, 1 script length, 2 drag entry, 3 text length, 4 values count, 5 fields, 6 url, 7 steps,
-// 8 dropped.
-pub fn field_rule(op: i64, key: i64) -> i64 {
-    if key < 0 {
-        return 8;
+// The rule of a field (op x key); a key outside the schema is dropped.
+pub fn field_rule(op: Op, key: Key) -> Rule {
+    if key == Key::Unlisted {
+        return Rule::Dropped;
     }
-    if op == 1 && key == 1 {
-        return 1;
+    if op == Op::Evaluate && key == Key::Expression {
+        return Rule::ScriptLength;
     }
-    if op == 2 && (key == 2 || key == 3) {
-        return 2;
+    if op == Op::Drag && (key == Key::From || key == Key::To) {
+        return Rule::DragEntry;
     }
-    if (op == 3 || op == 4) && key == 4 {
-        return 3;
+    if (op == Op::Type || op == Op::Dialog) && (key == Key::Text || key == Key::Html) {
+        return Rule::TextLength;
     }
-    if op == 5 && key == 5 {
-        return 3;
+    if op == Op::Fill && key == Key::Value {
+        return Rule::TextLength;
     }
-    if op == 5 && key == 6 {
-        return 4;
+    if op == Op::Fill && key == Key::Values {
+        return Rule::ValuesCount;
     }
-    if op == 5 && key == 7 {
-        return 5;
+    if op == Op::Fill && key == Key::Fields {
+        return Rule::Fields;
     }
-    if key == 8 && (op == 6 || op == 7) {
-        return 6;
+    if key == Key::Url && (op == Op::Open || op == Op::Navigate) {
+        return Rule::Url;
     }
-    if op == 8 && key == 9 {
-        return 7;
+    if op == Op::Run && key == Key::Steps {
+        return Rule::Steps;
     }
-    0
+    Rule::Plain
 }
 
-// The shown form of a value under a rule. Value types: 0 string, 1 number, 2 boolean, 3 array, 4 object, 5 other (null).
-// Forms: 0 omitted, 1 script length, 2 drag entry, 3 text length, 4 count, 5 fields, 6 url, 7 steps, 8 plain text,
-// 9 kept scalar, 10 dropped.
-pub fn value_form(rule: i64, vtype: i64) -> i64 {
-    if rule == 8 {
-        return 10;
-    }
-    if rule == 2 {
-        return 2;
-    }
-    if rule == 1 || rule == 3 || rule == 6 {
-        if vtype != 0 {
-            return 0;
+// The shown form of a value under a rule.
+pub fn value_form(rule: Rule, vtype: VType) -> Form {
+    match rule {
+        Rule::Dropped => Form::Dropped,
+        Rule::DragEntry => Form::DragEntry,
+        Rule::ScriptLength => {
+            if vtype == VType::Str {
+                return Form::ScriptLength;
+            }
+            Form::Omitted
         }
-        if rule == 1 {
-            return 1;
+        Rule::TextLength => {
+            if vtype == VType::Str {
+                return Form::TextLength;
+            }
+            Form::Omitted
         }
-        if rule == 3 {
-            return 3;
+        Rule::Url => {
+            if vtype == VType::Str {
+                return Form::Url;
+            }
+            Form::Omitted
         }
-        return 6;
+        Rule::ValuesCount => {
+            if vtype == VType::Array {
+                return Form::Count;
+            }
+            Form::Omitted
+        }
+        Rule::Fields => {
+            if vtype == VType::Array {
+                return Form::Fields;
+            }
+            Form::Omitted
+        }
+        Rule::Steps => {
+            if vtype == VType::Array {
+                return Form::Steps;
+            }
+            Form::Omitted
+        }
+        Rule::Plain => {
+            if vtype == VType::Str {
+                return Form::PlainText;
+            }
+            if vtype == VType::Number || vtype == VType::Boolean {
+                return Form::KeptScalar;
+            }
+            Form::Omitted
+        }
     }
-    if rule == 4 || rule == 5 || rule == 7 {
-        if vtype != 3 {
-            return 0;
-        }
-        if rule == 4 {
-            return 4;
-        }
-        if rule == 5 {
-            return 5;
-        }
-        return 7;
-    }
-    if vtype == 0 {
-        return 8;
-    }
-    if vtype == 1 || vtype == 2 {
-        return 9;
-    }
-    0
 }
 
-// The decisions of one browserInputForDisplay call: op -1 (not a browser tool) -> empty (undefined); else the form of
-// each field in order, then the dropped count.
-pub fn input_forms(op: i64, keys: &[i64], vtypes: &[i64]) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
-    if op < 0 {
-        return out;
-    }
-    let mut dropped = 0;
+// The decisions of one browserInputForDisplay call (the host calls it only for a tool with a spec): the form of each
+// field in order, and the dropped count.
+pub fn input_forms(op: Op, keys: &[Key], vtypes: &[VType]) -> InputForms {
+    let mut forms: Vec<Form> = Vec::new();
+    let mut dropped: usize = 0;
     let mut k = 0;
     while k < keys.len() {
         let f = value_form(field_rule(op, keys[k]), vtypes[k]);
-        if f == 10 {
+        if f == Form::Dropped {
             dropped += 1;
         }
-        out.push(f);
+        forms.push(f);
         k += 1;
     }
-    out.push(dropped);
-    out
+    InputForms { forms, dropped }
 }
 
 // run steps shown: at most 20
-pub fn run_step_cap(count: i64) -> i64 {
+pub fn run_step_cap(count: usize) -> usize {
     if count > 20 {
         return 20;
     }
     count
 }
 
-// One run step: 0 = tool omitted (not a string or over 100 units), no args; 1 = tool kept, args shown by recursion (the
-// host looks the tool up; an unknown tool shows none); 2 = tool kept, no args (args not an object, or the tool is
+// One run step: the tool omitted (not a string or over 100 units), no args; the tool kept, args shown by recursion (the
+// host looks the tool up; an unknown tool shows none); or the tool kept, no args (args not an object, or the tool is
 // exactly `browser_run`).
-pub fn step_tool_code(is_string: bool, tool: &str, args_vtype: i64) -> i64 {
+pub fn step_tool(is_string: bool, tool: &str, args: VType) -> StepTool {
     if !is_string || utf16_units(tool) > 100 {
-        return 0;
+        return StepTool::Omitted;
     }
-    if args_vtype != 4 || tool.as_bytes() == b"browser_run" {
-        return 2;
+    if args != VType::Object || tool.as_bytes() == b"browser_run" {
+        return StepTool::KeptNoArgs;
     }
-    1
+    StepTool::KeptWithArgs
 }

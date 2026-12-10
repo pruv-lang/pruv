@@ -1,11 +1,13 @@
-// LMAP-EC output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case:
+// LMAP-EC / LMAP-YA output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case:
 // `<harness case line>\t<expected>\t<KD row or ->`.
-// run.py's lair copy `lair.ts` is a two-line stub prelude (`wire`, `browserTools`: imports of the file that l200 and
-// l213's default use) and then src/backend/browser-tools.ts lines 153-265 at 38275d93 as written, then one export line.
-// `lines.json` holds the same lines by number; the regex literals the port matches alone (l170, l171, l172, l188, l189,
-// l190) and the query branch (l168-172) are taken from it, so they are the Lair text too.
-// Encodings (harness.rs reads the same): a text is `-` for '', else the hex of its UTF-8 bytes; lists are `,` joined, `-`
-// when empty. The host half (`new URL`, the JSON walk) is done here and handed to the harness as codes (H, T, G).
+// run.py's lair copy `lair.ts` is a two-line stub prelude (`wire`, `browserTools`: imports of the file that l206 and
+// l219's default use) and then src/backend/browser-tools.ts lines 159-271 at dc75b4738 as written, then one export line.
+// `lines.json` holds the same lines by number; the regex literals the port matches alone (l176, l177, l178, l194, l195,
+// l196) and the query branch (l174-178) are taken from it, so they are the Lair text too.
+// Encodings (harness.rs reads the same): a text is `-` for '', else the hex of its UTF-8 bytes; an enum is its word;
+// lists are `,` joined, `-` when empty. The host half (`new URL`, the JSON walk, the spec lookup) is done here and
+// handed to the harness as words (H, T, G). A G case of a tool with no spec is `G none - -`: the host's lookup, no port
+// call (harness.rs prints `none`).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -28,35 +30,35 @@ function literal(no, before, after) {
   if (a < before.length || b < 0) throw new Error(`no literal on line ${no}`);
   return (0, eval)(s.slice(a, b));
 }
-const NESTED_SLASH = literal(170, 'else if (', '.test(raw)');
-const NESTED_SCHEME = literal(171, 'else if (', '.test(raw)');
-const USERINFO = literal(172, '|| ', '.test(raw)');
-const EVALUATE = literal(188, 'if (tool && ', '.test(tool)');
-const URL_IN_TEXT = literal(189, 'text.replace(', ', found');
-const TAIL = literal(190, 'const tail = ', '.exec');
+const NESTED_SLASH = literal(176, 'else if (', '.test(raw)');
+const NESTED_SCHEME = literal(177, 'else if (', '.test(raw)');
+const USERINFO = literal(178, '|| ', '.test(raw)');
+const EVALUATE = literal(194, 'if (tool && ', '.test(tool)');
+const URL_IN_TEXT = literal(195, 'text.replace(', ', found');
+const TAIL = literal(196, 'const tail = ', '.exec');
 if (!USERINFO.test('a:b@c') || !URL_IN_TEXT.global) throw new Error('literal');
-// l168-172: one query pair, the recursive call stubbed to record its argument
+// l174-178: one query pair, the recursive call stubbed to record its argument
 const QUERY = new Function('name', 'raw', 'depth', 'language', 'urlForDisplay', 'SECRET_NAME', 'SECRET_PAIR',
-  `let next = raw;\n${[168, 169, 170, 171, 172].map(n => L[n]).join('\n')}\nreturn next;`);
+  `let next = raw;\n${[174, 175, 176, 177, 178].map(n => L[n]).join('\n')}\nreturn next;`);
 
 const OMITTED = m.OMITTED_TEXT.ko;
 const OPS = ['click', 'evaluate', 'drag', 'type', 'dialog', 'fill', 'open', 'navigate', 'run'];
-const KEYS = { expression: 1, from: 2, to: 3, text: 4, value: 5, values: 6, fields: 7, url: 8, steps: 9 };
-const vtype = v => typeof v === 'string' ? 0 : typeof v === 'number' ? 1 : typeof v === 'boolean' ? 2
-  : Array.isArray(v) ? 3 : v !== null && typeof v === 'object' ? 4 : 5;
+const KEYS = ['expression', 'from', 'to', 'text', 'html', 'value', 'values', 'fields', 'url', 'steps'];
+const vtype = v => typeof v === 'string' ? 'string' : typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'boolean'
+  : Array.isArray(v) ? 'array' : v !== null && typeof v === 'object' ? 'object' : 'null';
 const spec = (name, op, props) => ({ name, op, inputSchema: { properties: Object.fromEntries(props.map(p => [p, {}])) } });
 
 // the shown form of one output value (ko), README "Forms"
 function form(key, v) {
-  if (v === OMITTED) return 0;
-  if (typeof v === 'number' || typeof v === 'boolean') return 9;
-  if (Array.isArray(v)) return v.length ? ('tool' in v[0] ? 7 : 5) : key === 'steps' ? 7 : 5;
-  if (v !== null && typeof v === 'object') return 2;
-  if (/^스크립트 \d+자$/.test(v)) return 1;
-  if (/^글 \d+자$/.test(v)) return 3;
-  if (/^\d+개$/.test(v)) return 4;
-  if (/^주소 \d+자$/.test(v)) return 6;
-  return 8;
+  if (v === OMITTED) return 'omitted';
+  if (typeof v === 'number' || typeof v === 'boolean') return 'kept';
+  if (Array.isArray(v)) return v.length ? ('tool' in v[0] ? 'steps' : 'fields') : key === 'steps' ? 'steps' : 'fields';
+  if (v !== null && typeof v === 'object') return 'drag';
+  if (/^스크립트 \d+자$/.test(v)) return 'script';
+  if (/^글 \d+자$/.test(v)) return 'text';
+  if (/^\d+개$/.test(v)) return 'count';
+  if (/^주소 \d+자$/.test(v)) return 'url';
+  return 'plain';
 }
 
 function one(line) {
@@ -65,33 +67,33 @@ function one(line) {
   switch (w[0]) {
     case 'N': return [line, bit(m.SECRET_NAME.test(t))];
     case 'P': return [line, bit(m.SECRET_PAIR.test(t))];
-    case 'K': return [line, String(NESTED_SLASH.test(t) ? 1 : NESTED_SCHEME.test(t) ? 2 : 0)];
+    case 'K': return [line, NESTED_SLASH.test(t) ? 'slash' : NESTED_SCHEME.test(t) ? 'scheme' : 'none'];
     case 'Q': {
       const raw = field(w[2]);
       if (raw === '***') throw new Error('Q raw *** is ambiguous');
       let called;
       const next = QUERY(t, raw, 0, 'ko', v => { called = v; return '\u0001'; }, m.SECRET_NAME, m.SECRET_PAIR);
-      const code = called !== undefined ? (called === raw ? 3 : 2) : next === '***' ? 1 : 0;
-      if (code === 2 && called !== `https:${raw}`) throw new Error('Q call');
-      return [line, String(code)];
+      const word = called !== undefined ? (called === raw ? 'scheme' : 'slash') : next === '***' ? 'hide' : 'keep';
+      if (word === 'slash' && called !== `https:${raw}`) throw new Error('Q call');
+      return [line, word];
     }
     case 'H': {
       const depth = Number(w[2]);
-      let parse = 0, user = 0, hash = 0;
+      let parsed = 1, user = 0, hash = 0;
       try {
         const u = new URL(t);
         user = u.username || u.password ? 1 : 0;
         hash = u.hash ? 1 : 0;
-      } catch { parse = -1; }
+      } catch { parsed = 0; }
       const out = m.urlForDisplay(t, depth, 'ko');
-      let code;
-      if (out === '***') code = 1;
-      else if (out === `주소 ${t.length}자`) code = 2;
+      let word;
+      if (out === '***') word = 'stars';
+      else if (out === `주소 ${t.length}자`) word = 'length';
       else {
         const u = new URL(out);
-        code = 4 + (u.username === '***' ? 8 : 0) + (u.hash === '#***' ? 16 : 0);
+        word = `show:${bit(u.username === '***')}:${bit(u.hash === '#***')}`;
       }
-      return [`H ${parse} ${user} ${hash} ${depth}`, String(code)];
+      return [`H ${parsed} ${user} ${hash} ${depth}`, word];
     }
     case 'E': {
       const shown = m.browserResultForDisplay('abc', t, 'ko');
@@ -121,12 +123,12 @@ function one(line) {
     }
     case 'S': return [line, String(bytes(t) - bytes(m.browserToolShortName(t)))];
     case 'C': return [line, bit(m.chars(Number(w[1])).endsWith(' chars'))];
-    case 'O': return [line, enc(m.OMITTED_TEXT[w[1] === '0' ? 'ko' : 'en'])];
+    case 'O': return [line, enc(m.OMITTED_TEXT[w[1]])];
     case 'I': return [line, bit(m.browserDetailI18n(t, field(w[2])) !== undefined)];
     case 'L': return [line, String(t.length)];
     case 'X': {
       const out = m.browserInputForDisplay('browser_x', { v: t }, 'ko', [spec('browser_x', 'click', ['v'])]).v;
-      if (out === t) return [line, '-1', '-'];
+      if (out === t) return [line, '-', '-'];
       if (!out.endsWith('…') || out.length !== 301 || !t.startsWith(out.slice(0, 300))) throw new Error('X');
       const cut = out.slice(0, 300);
       const hi = cut.charCodeAt(299);
@@ -148,28 +150,28 @@ function one(line) {
         specs.push(spec(m.browserToolShortName(tool), 'click', ['a']));
       }
       const got = m.browserInputForDisplay('browser_run', { steps: [step] }, 'ko', specs).steps[0];
-      const code = 'args' in got ? 1 : got.tool === OMITTED ? 0 : 2;
+      const word = 'args' in got ? 'args' : got.tool === OMITTED ? 'omitted' : 'noargs';
       const isStr = typeof tool === 'string';
-      return [`T ${bit(isStr)} ${isStr ? enc(tool) : '-'} ${vtype(step.args)}`, String(code)];
+      return [`T ${bit(isStr)} ${isStr ? enc(tool) : '-'} ${vtype(step.args)}`, word];
     }
     case 'G': {
       const g = JSON.parse(t);
       const specs = g.op === null ? [] : [spec(m.browserToolShortName(g.name), g.op, g.props)];
       const out = m.browserInputForDisplay(g.name, g.input, 'ko', specs);
-      if (out === undefined) { if (g.op !== null) throw new Error('G spec'); return ['G -1 - -', '-']; }
+      if (out === undefined) { if (g.op !== null) throw new Error('G spec'); return ['G none - -', 'none']; }
       const keys = [], types = [], forms = [];
       let dropped = 0;
       for (const [k, v] of Object.entries(g.input)) {
         const allowed = g.props.includes(k);
-        keys.push(allowed ? (Object.hasOwn(KEYS, k) ? KEYS[k] : 0) : -1);
+        keys.push(allowed ? (KEYS.includes(k) ? k : 'other') : 'unlisted');
         types.push(vtype(v));
-        if (!allowed) { dropped++; forms.push(10); if (k in out && k !== '다른 칸') throw new Error('G drop'); continue; }
+        if (!allowed) { dropped++; forms.push('dropped'); if (k in out && k !== '다른 칸') throw new Error('G drop'); continue; }
         forms.push(form(k, out[k]));
       }
       const shownDropped = out['다른 칸'] === undefined ? 0 : Number(out['다른 칸'].slice(0, -1));
       if (shownDropped !== dropped) throw new Error('G dropped');
-      forms.push(dropped);
-      return [`G ${OPS.indexOf(g.op)} ${list(keys)} ${list(types)}`, list(forms)];
+      if (!OPS.includes(g.op)) throw new Error('G op');
+      return [`G ${g.op} ${list(keys)} ${list(types)}`, `${list(forms)}|${dropped}`];
     }
     default: throw new Error('bad case ' + line);
   }
