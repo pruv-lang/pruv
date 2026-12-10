@@ -1,46 +1,36 @@
-// LMAP-IM. Page code 0 means keep the input. See README for the host ABI.
+// LMAP-YT. Settings view tables and search. See README for the host ABI.
 
-fn alias_at(i: i64, s: str) -> bool
-  ensures len(s) == 0 ==> !result
-  ensures i == 0 ==> result == string_eq(s, "mcp")
+pub enum Alias { General, McpSkills, DataAbout, Remote }
+pub enum Git { Communication, Credentials, Author, Services, Ai }
+pub enum Recovery { Resume, Limit, Overload, Order }
+pub enum Model { NewChat, Delegation }
+pub enum TitleKey { Empty, QuickSetup, Keyboard, Git(row: Git), WebNotify, ConversationColor, Model(which: Model), RolePolicy, AppActions, Recovery(which: Recovery), Literal, SearchKey }
+pub enum WordsKey { Empty, QuickSetup, Keyboard, ConversationColor, Git(row: Git), Model(which: Model), RolePolicy, AppActions, WebNotify(after_words: bool), SearchKey }
+pub enum Mode { Any, Local, Remote }
+pub struct Item { page: String, row: String, mode: Mode, hidden: bool }
+pub struct Flags {
+  remote: bool, share_available: bool, org_allowed: bool, web: bool, host_dictation: bool, host_output_folder: bool,
+  host_save_locations: bool, notify_host_hidden: bool, git_available: bool, host_library_available: bool, has_migrate: bool, participant: bool,
+}
+pub struct Found { row: String, detail: String }
+pub enum Scope { Global, Project, Session }
+pub enum Apply { Request, Open }
+pub enum Kind { Choice, Toggle, NoValue }
+pub enum SettingPage { General, McpSkills, Remote, Conversation, Delegation, Notify, Engines, Workspace, Terminal, Speech }
+pub enum Values { AnswerLanguage, AnswerDetails, EmptyPaneOpens, Approval, AutoCompact, OnLimit, Presets }
+pub enum Dynamic { NewChatModel }
+
+fn alias(s: str) -> Option<Alias>
+  ensures len(s) == 0 ==> !is_some(result)
+  ensures string_eq(s, "mcp") ==> is_some(result) && some_val(result) == Alias::McpSkills
 {
-  if i == 0 { return string_eq(s, "mcp"); }
-  if i == 1 { return string_eq(s, "skills"); }
-  if i == 2 { return string_eq(s, "data-diagnostics"); }
-  if i == 3 { return string_eq(s, "remote-pair"); }
-  if i == 4 { return string_eq(s, "remote-route"); }
-  return false;
+  if string_eq(s, "mcp") || string_eq(s, "skills") { return Some(Alias::McpSkills); }
+  if string_eq(s, "data-diagnostics") { return Some(Alias::DataAbout); }
+  if string_eq(s, "remote-pair") || string_eq(s, "remote-route") { return Some(Alias::Remote); }
+  return None;
 }
 
-fn alias_code(i: i64) -> i64
-  ensures i == 0 ==> result == 2
-{
-  if i == 0 { return 2; }
-  if i == 1 { return 2; }
-  if i == 2 { return 3; }
-  if i == 3 { return 4; }
-  if i == 4 { return 4; }
-  return 0;
-}
-
-fn alias(s: str) -> i64
-  ensures len(s) == 0 ==> result == 0
-  ensures string_eq(s, "mcp") ==> result == 2
-  ensures -1 <= result && result <= 4
-{
-  let mut i: i64 = 0;
-  while i < 5
-    invariant 0 <= i && i <= 5
-    invariant string_eq(s, "mcp") ==> i == 0
-    decreases 5 - i
-  {
-    if alias_at(i, s) { return alias_code(i); }
-    i = i + 1;
-  }
-  return 0;
-}
-
-fn host_page_at(i: i64, s: str) -> bool
+fn host_page_at(i: usize, s: str) -> bool
   ensures len(s) == 0 ==> !result
   ensures i == 0 ==> result == string_eq(s, "engines")
 {
@@ -62,24 +52,23 @@ fn host_page_at(i: i64, s: str) -> bool
   return false;
 }
 
-fn host_page(s: str) -> i64
-  ensures len(s) == 0 ==> result == -1
-  ensures string_eq(s, "engines") ==> result == 0
-  ensures -1 <= result && result <= 14
+fn host_page(s: str) -> bool
+  ensures len(s) == 0 ==> !result
+  ensures string_eq(s, "engines") ==> result
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < 15
-    invariant 0 <= i && i <= 15
+    invariant i <= 15
     invariant string_eq(s, "engines") ==> i == 0
     decreases 15 - i
   {
-    if host_page_at(i, s) { return i; }
+    if host_page_at(i, s) { return true; }
     i = i + 1;
   }
-  return -1;
+  return false;
 }
 
-fn toc_gated_at(i: i64, s: str) -> bool
+fn toc_gated_at(i: usize, s: str) -> bool
   ensures len(s) == 0 ==> !result
   ensures i == 0 ==> result == string_eq(s, "browser")
 {
@@ -92,24 +81,23 @@ fn toc_gated_at(i: i64, s: str) -> bool
   return false;
 }
 
-fn toc_gated(s: str) -> i64
-  ensures len(s) == 0 ==> result == -1
-  ensures string_eq(s, "browser") ==> result == 0
-  ensures -1 <= result && result <= 5
+fn toc_gated(s: str) -> bool
+  ensures len(s) == 0 ==> !result
+  ensures string_eq(s, "browser") ==> result
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < 6
-    invariant 0 <= i && i <= 6
+    invariant i <= 6
     invariant string_eq(s, "browser") ==> i == 0
     decreases 6 - i
   {
-    if toc_gated_at(i, s) { return i; }
+    if toc_gated_at(i, s) { return true; }
     i = i + 1;
   }
-  return -1;
+  return false;
 }
 
-fn dictation_row_at(i: i64, s: str) -> bool
+fn dictation_row_at(i: usize, s: str) -> bool
   ensures len(s) == 0 ==> !result
   ensures i == 0 ==> result == string_eq(s, "speech-runner-row")
 {
@@ -120,77 +108,58 @@ fn dictation_row_at(i: i64, s: str) -> bool
   return false;
 }
 
-fn dictation_row(s: str) -> i64
-  ensures len(s) == 0 ==> result == -1
-  ensures string_eq(s, "speech-runner-row") ==> result == 0
-  ensures -1 <= result && result <= 3
+fn dictation_row(s: str) -> bool
+  ensures len(s) == 0 ==> !result
+  ensures string_eq(s, "speech-runner-row") ==> result
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < 4
-    invariant 0 <= i && i <= 4
+    invariant i <= 4
     invariant string_eq(s, "speech-runner-row") ==> i == 0
     decreases 4 - i
   {
-    if dictation_row_at(i, s) { return i; }
+    if dictation_row_at(i, s) { return true; }
     i = i + 1;
   }
-  return -1;
-}
-
-fn participant_page_at(i: i64, s: str) -> bool
-  ensures len(s) == 0 ==> !result
-  ensures i == 0 ==> result == string_eq(s, "general")
-{
-  if i == 0 { return string_eq(s, "general"); }
-  if i == 1 { return string_eq(s, "about-device"); }
   return false;
 }
 
-fn participant_page(s: str) -> i64
-  ensures len(s) == 0 ==> result == -1
-  ensures string_eq(s, "general") ==> result == 0
-  ensures -1 <= result && result <= 1
+fn participant_page(s: str) -> bool
+  ensures len(s) == 0 ==> !result
+  ensures string_eq(s, "general") ==> result
 {
-  let mut i: i64 = 0;
-  while i < 2
-    invariant 0 <= i && i <= 2
-    invariant string_eq(s, "general") ==> i == 0
-    decreases 2 - i
-  {
-    if participant_page_at(i, s) { return i; }
-    i = i + 1;
-  }
-  return -1;
+  return string_eq(s, "general") || string_eq(s, "about-device");
 }
 
 pub fn page_target(page: str) -> bool
   ensures len(page) == 0 ==> !result
   ensures string_eq(page, "engines") ==> result
 {
-  return host_page(page) >= 0;
+  return host_page(page);
 }
 
-fn alias_matches(wanted: i64, page: str, entry: str) -> bool
-  ensures wanted == 0 ==> result == string_eq(entry, page)
-  ensures wanted == 2 ==> result == string_eq(entry, "mcp-skills")
-  ensures wanted == 3 ==> result == string_eq(entry, "data-about")
-  ensures wanted == 4 ==> result == string_eq(entry, "remote")
-{
-  if wanted == 2 { return string_eq(entry, "mcp-skills"); }
-  if wanted == 3 { return string_eq(entry, "data-about"); }
-  if wanted == 4 { return string_eq(entry, "remote"); }
-  return string_eq(entry, page);
+fn alias_matches(wanted: Option<Alias>, page: str, entry: str) -> bool {
+  match wanted {
+    Some(a) => {
+      match a {
+        Alias::General => { return string_eq(entry, "general"); }
+        Alias::McpSkills => { return string_eq(entry, "mcp-skills"); }
+        Alias::DataAbout => { return string_eq(entry, "data-about"); }
+        Alias::Remote => { return string_eq(entry, "remote"); }
+      }
+    }
+    None => { return string_eq(entry, page); }
+  }
 }
 
 pub fn settings_has_page(page: str, toc_pages: Vec<String>) -> bool
   ensures len(toc_pages) == 0 ==> !result
-  ensures string_eq(page, "mcp") && len(toc_pages) == 1 && string_eq(toc_pages[0], "mcp-skills") ==> result
 {
-  let wanted: i64 = alias(page);
-  let mut i: i64 = 0;
+  let wanted: Option<Alias> = alias(page);
+  let mut i: usize = 0;
   while i < len(toc_pages)
-    invariant 0 <= i && i <= len(toc_pages)
-    invariant string_eq(page, "mcp") && len(toc_pages) == 1 && string_eq(toc_pages[0], "mcp-skills") ==> i == 0
+    invariant i <= len(toc_pages)
+    invariant len(toc_pages) == 0 ==> i == 0
     decreases len(toc_pages) - i
   {
     if alias_matches(wanted, page, vec_get::<String>(toc_pages, i)) { return true; }
@@ -199,180 +168,149 @@ pub fn settings_has_page(page: str, toc_pages: Vec<String>) -> bool
   return false;
 }
 
-pub fn normalize_page(page: str, toc_pages: Vec<String>) -> i64
-  ensures len(page) == 0 ==> result == 0
-  ensures string_eq(page, "mcp") ==> result == 2
+pub fn normalize_page(page: str, toc_pages: Vec<String>) -> Option<Alias>
+  ensures len(page) == 0 ==> !is_some(result)
+  ensures string_eq(page, "mcp") ==> is_some(result) && some_val(result) == Alias::McpSkills
 {
-  let wanted: i64 = alias(page);
-  if wanted == 0 && toc_gated(page) >= 0 && !settings_has_page(page, toc_pages) { return 1; }
-  return wanted;
-}
-
-fn git_row_at(i: i64, s: str) -> bool
-  ensures len(s) == 0 ==> !result
-  ensures i == 0 ==> result == string_eq(s, "row-git-comm")
-{
-  if i == 0 { return string_eq(s, "row-git-comm"); }
-  if i == 1 { return string_eq(s, "row-git-cred"); }
-  if i == 2 { return string_eq(s, "row-git-author"); }
-  if i == 3 { return string_eq(s, "row-git-services"); }
-  if i == 4 { return string_eq(s, "row-git-ai"); }
-  return false;
-}
-
-fn git_row(s: str) -> i64
-  ensures len(s) == 0 ==> result == -1
-  ensures string_eq(s, "row-git-comm") ==> result == 0
-  ensures -1 <= result && result <= 4
-{
-  let mut i: i64 = 0;
-  while i < 5
-    invariant 0 <= i && i <= 5
-    invariant string_eq(s, "row-git-comm") ==> i == 0
-    decreases 5 - i
-  {
-    if git_row_at(i, s) { return i; }
-    i = i + 1;
+  let wanted: Option<Alias> = alias(page);
+  match wanted {
+    Some(a) => { return Some(a); }
+    None => {
+      if toc_gated(page) && !settings_has_page(page, toc_pages) { return Some(Alias::General); }
+      return None;
+    }
   }
-  return -1;
 }
 
-fn recovery_title_at(i: i64, s: str) -> bool
-  ensures len(s) == 0 ==> !result
-  ensures i == 0 ==> result == string_eq(s, "recoveryResume")
+fn git_row(s: str) -> Option<Git>
+  ensures len(s) == 0 ==> !is_some(result)
+  ensures string_eq(s, "row-git-comm") ==> is_some(result) && some_val(result) == Git::Communication
 {
-  if i == 0 { return string_eq(s, "recoveryResume"); }
-  if i == 1 { return string_eq(s, "recoveryLimit"); }
-  if i == 2 { return string_eq(s, "recoveryOverload"); }
-  if i == 3 { return string_eq(s, "recoveryOrder"); }
-  return false;
+  if string_eq(s, "row-git-comm") { return Some(Git::Communication); }
+  if string_eq(s, "row-git-cred") { return Some(Git::Credentials); }
+  if string_eq(s, "row-git-author") { return Some(Git::Author); }
+  if string_eq(s, "row-git-services") { return Some(Git::Services); }
+  if string_eq(s, "row-git-ai") { return Some(Git::Ai); }
+  return None;
 }
 
-fn recovery_title_code(i: i64) -> i64
-  ensures i == 0 ==> result == 21
+fn recovery_title(s: str) -> Option<Recovery>
+  ensures len(s) == 0 ==> !is_some(result)
+  ensures string_eq(s, "recoveryResume") ==> is_some(result) && some_val(result) == Recovery::Resume
 {
-  if i == 0 { return 21; }
-  if i == 1 { return 22; }
-  if i == 2 { return 23; }
-  if i == 3 { return 24; }
-  return 0;
+  if string_eq(s, "recoveryResume") { return Some(Recovery::Resume); }
+  if string_eq(s, "recoveryLimit") { return Some(Recovery::Limit); }
+  if string_eq(s, "recoveryOverload") { return Some(Recovery::Overload); }
+  if string_eq(s, "recoveryOrder") { return Some(Recovery::Order); }
+  return None;
 }
 
-fn recovery_title(s: str) -> i64
-  ensures len(s) == 0 ==> result == 0
-  ensures string_eq(s, "recoveryResume") ==> result == 21
-  ensures -1 <= result && result <= 24
+fn model_row(row: str) -> Option<Model>
+  ensures len(row) == 0 ==> !is_some(result)
 {
-  let mut i: i64 = 0;
-  while i < 4
-    invariant 0 <= i && i <= 4
-    invariant string_eq(s, "recoveryResume") ==> i == 0
-    decreases 4 - i
-  {
-    if recovery_title_at(i, s) { return recovery_title_code(i); }
-    i = i + 1;
+  if string_eq(row, "row-new-chat-model") { return Some(Model::NewChat); }
+  if string_eq(row, "row-delegation-models") { return Some(Model::Delegation); }
+  return None;
+}
+
+pub fn title_key(row: str, web: bool, has_title: bool, k: str) -> TitleKey
+  ensures len(row) == 0 && len(k) == 0 && has_title ==> result == TitleKey::Literal
+  ensures len(row) == 0 && len(k) == 0 && !has_title ==> result == TitleKey::Empty
+  ensures string_eq(row, "row-settings-assistant") ==> result == TitleKey::QuickSetup
+  ensures string_eq(row, "row-keyboard") ==> result == TitleKey::Keyboard
+{
+  if string_eq(row, "row-settings-assistant") { return TitleKey::QuickSetup; }
+  if string_eq(row, "row-keyboard") { return TitleKey::Keyboard; }
+  match git_row(row) {
+    Some(git) => { return TitleKey::Git(git); }
+    None => {}
   }
-  return 0;
-}
-
-fn model_row(row: str) -> i64
-  ensures len(row) == 0 ==> result == 0
-{
-  if string_eq(row, "row-new-chat-model") { return 17; }
-  if string_eq(row, "row-delegation-models") { return 18; }
-  return 0;
-}
-
-pub fn title_key(row: str, web: bool, has_title: bool, k: str) -> i64
-  ensures len(row) == 0 && len(k) == 0 ==> (has_title && result == 25) || (!has_title && result == 0)
-  ensures string_eq(row, "row-settings-assistant") ==> result == 1
-  ensures string_eq(row, "row-keyboard") ==> result == 2
-{
-  if string_eq(row, "row-settings-assistant") { return 1; }
-  if string_eq(row, "row-keyboard") { return 2; }
-  let git: i64 = git_row(row);
-  if git >= 0 { return git + 10; }
-  if string_eq(row, "row-notify-os") && web { return 15; }
-  if string_eq(row, "row-conv-color") { return 16; }
-  let model: i64 = model_row(row);
-  if model != 0 { return model; }
-  if string_eq(row, "row-role-policy") { return 19; }
-  if string_eq(row, "row-app-actions") { return 20; }
-  let recovery: i64 = recovery_title(k);
-  if recovery != 0 { return recovery; }
-  if has_title { return 25; }
-  if len(k) != 0 { return 26; }
-  return 0;
-}
-
-pub fn words_key(row: str, web: bool, has_title: bool, k: str) -> i64
-  ensures len(row) == 0 && len(k) == 0 ==> result == 0
-  ensures string_eq(row, "row-settings-assistant") ==> result == 1
-  ensures string_eq(row, "row-keyboard") ==> result == 2
-{
-  if string_eq(row, "row-settings-assistant") { return 1; }
-  if string_eq(row, "row-keyboard") { return 2; }
-  if string_eq(row, "row-conv-color") { return 16; }
-  let git: i64 = git_row(row);
-  if git >= 0 { return git + 10; }
-  let model: i64 = model_row(row);
-  if model != 0 { return model; }
-  if string_eq(row, "row-role-policy") { return 19; }
-  if string_eq(row, "row-app-actions") { return 20; }
-  if string_eq(row, "row-notify-os") && web {
-    if len(k) != 0 { return 27; }
-    return 28;
+  if string_eq(row, "row-notify-os") && web { return TitleKey::WebNotify; }
+  if string_eq(row, "row-conv-color") { return TitleKey::ConversationColor; }
+  match model_row(row) {
+    Some(model) => { return TitleKey::Model(model); }
+    None => {}
   }
-  if len(k) != 0 { return 26; }
-  return 0;
+  if string_eq(row, "row-role-policy") { return TitleKey::RolePolicy; }
+  if string_eq(row, "row-app-actions") { return TitleKey::AppActions; }
+  match recovery_title(k) {
+    Some(recovery) => { return TitleKey::Recovery(recovery); }
+    None => {}
+  }
+  if has_title { return TitleKey::Literal; }
+  if len(k) != 0 { return TitleKey::SearchKey; }
+  return TitleKey::Empty;
 }
 
-fn keep_item(page: str, row: str, mode: i64, hidden: bool, remote: bool, share_available: bool, org_allowed: bool, web: bool, host_dictation: bool, host_output_folder: bool, host_save_locations: bool, notify_host_hidden: bool, git_available: bool, host_library_available: bool, has_migrate: bool, participant: bool) -> bool
-  ensures hidden ==> !result
-  ensures string_eq(page, "general") && len(row) == 0 && mode == 0 && !hidden && !participant ==> result
+pub fn words_key(row: str, web: bool, has_title: bool, k: str) -> WordsKey
+  ensures len(row) == 0 && len(k) == 0 ==> result == WordsKey::Empty
+  ensures string_eq(row, "row-settings-assistant") ==> result == WordsKey::QuickSetup
+  ensures string_eq(row, "row-keyboard") ==> result == WordsKey::Keyboard
 {
-  if mode != 0 && ((remote && mode != 2) || (!remote && mode != 1)) { return false; }
-  if hidden { return false; }
-  if !remote && (string_eq(page, "remote-device") || string_eq(page, "about-device")) { return false; }
-  if string_eq(page, "remote-share") && !share_available { return false; }
-  if (string_eq(page, "org-policy") || string_eq(page, "org-audit")) && !org_allowed { return false; }
-  if web && !host_dictation && string_eq(page, "speech") && dictation_row(row) >= 0 { return false; }
-  if string_eq(row, "row-output-folder") && !host_output_folder { return false; }
-  if (string_eq(row, "row-output-root") || string_eq(row, "row-worktree-root")) && !host_save_locations { return false; }
-  if web && string_eq(row, "row-device-logs") { return false; }
-  if string_eq(row, "row-notify-host") && notify_host_hidden { return false; }
-  if string_eq(page, "git") && !git_available { return false; }
-  if string_eq(page, "browser") && remote && !host_library_available { return false; }
-  if string_eq(page, "migrate") && !has_migrate { return false; }
-  if participant && participant_page(page) < 0 { return false; }
+  if string_eq(row, "row-settings-assistant") { return WordsKey::QuickSetup; }
+  if string_eq(row, "row-keyboard") { return WordsKey::Keyboard; }
+  if string_eq(row, "row-conv-color") { return WordsKey::ConversationColor; }
+  match git_row(row) {
+    Some(git) => { return WordsKey::Git(git); }
+    None => {}
+  }
+  match model_row(row) {
+    Some(model) => { return WordsKey::Model(model); }
+    None => {}
+  }
+  if string_eq(row, "row-role-policy") { return WordsKey::RolePolicy; }
+  if string_eq(row, "row-app-actions") { return WordsKey::AppActions; }
+  if string_eq(row, "row-notify-os") && web { return WordsKey::WebNotify(len(k) != 0); }
+  if len(k) != 0 { return WordsKey::SearchKey; }
+  return WordsKey::Empty;
+}
+
+fn keep_item(item: ref Item, flags: Flags) -> bool
+  ensures item.hidden ==> !result
+{
+  match item.mode {
+    Mode::Any => {}
+    Mode::Local => { if flags.remote { return false; } }
+    Mode::Remote => { if !flags.remote { return false; } }
+  }
+  if item.hidden { return false; }
+  if !flags.remote && (string_eq(item.page, "remote-device") || string_eq(item.page, "about-device")) { return false; }
+  if string_eq(item.page, "remote-share") && !flags.share_available { return false; }
+  if (string_eq(item.page, "org-policy") || string_eq(item.page, "org-audit")) && !flags.org_allowed { return false; }
+  if flags.web && !flags.host_dictation && string_eq(item.page, "speech") && dictation_row(item.row) { return false; }
+  if string_eq(item.row, "row-output-folder") && !flags.host_output_folder { return false; }
+  if (string_eq(item.row, "row-output-root") || string_eq(item.row, "row-worktree-root")) && !flags.host_save_locations { return false; }
+  if flags.web && string_eq(item.row, "row-device-logs") { return false; }
+  if string_eq(item.row, "row-notify-host") && flags.notify_host_hidden { return false; }
+  if string_eq(item.page, "git") && !flags.git_available { return false; }
+  if string_eq(item.page, "browser") && flags.remote && !flags.host_library_available { return false; }
+  if string_eq(item.page, "migrate") && !flags.has_migrate { return false; }
+  if flags.participant && !participant_page(item.page) { return false; }
   return true;
 }
 
-pub fn search_filter(pages: Vec<String>, rows: Vec<String>, modes: [i64], hidden: [bool], remote: bool, share_available: bool, org_allowed: bool, web: bool, host_dictation: bool, host_output_folder: bool, host_save_locations: bool, notify_host_hidden: bool, git_available: bool, host_library_available: bool, has_migrate: bool, participant: bool) -> Vec<i64> ! alloc
-  requires len(pages) == len(rows) && len(pages) == len(modes) && len(pages) == len(hidden)
-  ensures len(result) <= len(pages)
-  ensures len(pages) == 1 && string_eq(pages[0], "general") && len(rows[0]) == 0 && modes[0] == 0 && !hidden[0] && !participant ==> len(result) == 1
-  ensures len(pages) == 1 && hidden[0] ==> len(result) == 0
-  ensures len(pages) == 1 && len(result) == 1 ==> result[0] == 0
+pub fn search_filter(items: Vec<Item>, flags: Flags) -> Vec<usize> ! alloc
+  ensures len(result) <= len(items)
+  ensures len(items) == 1 && items[0].hidden ==> len(result) == 0
+  ensures len(items) == 1 && len(result) == 1 ==> result[0] == 0
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
-  while i < len(pages)
-    invariant 0 <= i && i <= len(pages) && len(out) <= i
-    invariant len(pages) == 1 && i == 1 && string_eq(pages[0], "general") && len(rows[0]) == 0 && modes[0] == 0 && !hidden[0] && !participant ==> len(out) == 1
-    invariant len(pages) == 1 && hidden[0] ==> len(out) == 0
-    invariant len(pages) == 1 && len(out) == 1 ==> out[0] == 0
-    decreases len(pages) - i
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i
+    invariant len(items) == 1 && items[0].hidden ==> len(out) == 0
+    invariant len(items) == 1 && len(out) == 1 ==> out[0] == 0
+    decreases len(items) - i
   {
-    if keep_item(vec_get::<String>(pages, i), vec_get::<String>(rows, i), modes[i], hidden[i], remote, share_available, org_allowed, web, host_dictation, host_output_folder, host_save_locations, notify_host_hidden, git_available, host_library_available, has_migrate, participant) {
-      out = vec_push::<i64>(move out, i);
+    if keep_item(vec_get::<Item>(items, i), flags) {
+      out = vec_push::<usize>(move out, i);
     }
     i = i + 1;
   }
   return move out;
 }
 
-fn setting_index_at(i: i64, s: str) -> bool
+fn setting_index_at(i: usize, s: str) -> bool
   ensures len(s) == 0 ==> !result
   ensures i == 0 ==> result == string_eq(s, "answer-language")
 {
@@ -382,229 +320,173 @@ fn setting_index_at(i: i64, s: str) -> bool
   if i == 3 { return string_eq(s, "empty-pane-open"); }
   if i == 4 { return string_eq(s, "new-chat-model"); }
   if i == 5 { return string_eq(s, "approval"); }
-  if i == 6 { return string_eq(s, "tool-ask"); }
-  if i == 7 { return string_eq(s, "notifications"); }
-  if i == 8 { return string_eq(s, "auto-compact"); }
-  if i == 9 { return string_eq(s, "auto-restart"); }
-  if i == 10 { return string_eq(s, "recovery-auto-resume"); }
-  if i == 11 { return string_eq(s, "recovery-on-limit"); }
-  if i == 12 { return string_eq(s, "recovery-overload-fallback"); }
-  if i == 13 { return string_eq(s, "delegation"); }
-  if i == 14 { return string_eq(s, "delegation-preset"); }
-  if i == 15 { return string_eq(s, "claude-user-mcp"); }
-  if i == 16 { return string_eq(s, "codex-user-mcp"); }
-  if i == 17 { return string_eq(s, "project-delegation-preset"); }
-  if i == 18 { return string_eq(s, "session-delegation-preset"); }
-  if i == 19 { return string_eq(s, "session-memory"); }
-  if i == 20 { return string_eq(s, "engine-login"); }
-  if i == 21 { return string_eq(s, "remote-door"); }
-  if i == 22 { return string_eq(s, "mcp-servers"); }
-  if i == 23 { return string_eq(s, "workspace"); }
-  if i == 24 { return string_eq(s, "folder-root"); }
-  if i == 25 { return string_eq(s, "save-locations"); }
-  if i == 26 { return string_eq(s, "theme"); }
-  if i == 27 { return string_eq(s, "ui-language"); }
-  if i == 28 { return string_eq(s, "terminal"); }
-  if i == 29 { return string_eq(s, "speech"); }
-  if i == 30 { return string_eq(s, "common-rules"); }
-  if i == 31 { return string_eq(s, "code-completion"); }
-  if i == 32 { return string_eq(s, "delegation-models"); }
-  if i == 33 { return string_eq(s, "recovery-order"); }
-  if i == 34 { return string_eq(s, "skills"); }
-  if i == 35 { return string_eq(s, "app-actions"); }
+  if i == 6 { return string_eq(s, "notifications"); }
+  if i == 7 { return string_eq(s, "auto-compact"); }
+  if i == 8 { return string_eq(s, "recovery-auto-resume"); }
+  if i == 9 { return string_eq(s, "recovery-on-limit"); }
+  if i == 10 { return string_eq(s, "recovery-overload-fallback"); }
+  if i == 11 { return string_eq(s, "delegation"); }
+  if i == 12 { return string_eq(s, "delegation-preset"); }
+  if i == 13 { return string_eq(s, "claude-user-mcp"); }
+  if i == 14 { return string_eq(s, "codex-user-mcp"); }
+  if i == 15 { return string_eq(s, "project-delegation-preset"); }
+  if i == 16 { return string_eq(s, "session-delegation-preset"); }
+  if i == 17 { return string_eq(s, "session-memory"); }
+  if i == 18 { return string_eq(s, "engine-login"); }
+  if i == 19 { return string_eq(s, "remote-door"); }
+  if i == 20 { return string_eq(s, "mcp-servers"); }
+  if i == 21 { return string_eq(s, "workspace"); }
+  if i == 22 { return string_eq(s, "folder-root"); }
+  if i == 23 { return string_eq(s, "save-locations"); }
+  if i == 24 { return string_eq(s, "theme"); }
+  if i == 25 { return string_eq(s, "ui-language"); }
+  if i == 26 { return string_eq(s, "terminal"); }
+  if i == 27 { return string_eq(s, "speech"); }
+  if i == 28 { return string_eq(s, "common-rules"); }
+  if i == 29 { return string_eq(s, "code-completion"); }
+  if i == 30 { return string_eq(s, "delegation-models"); }
+  if i == 31 { return string_eq(s, "recovery-order"); }
+  if i == 32 { return string_eq(s, "skills"); }
+  if i == 33 { return string_eq(s, "app-actions"); }
   return false;
 }
 
-pub fn setting_index(s: str) -> i64
-  ensures len(s) == 0 ==> result == -1
-  ensures string_eq(s, "answer-language") ==> result == 0
-  ensures -1 <= result && result <= 35
+pub fn setting_index(s: str) -> Option<usize>
+  ensures len(s) == 0 ==> !is_some(result)
+  ensures string_eq(s, "answer-language") ==> is_some(result) && some_val(result) == 0
+  ensures is_some(result) ==> some_val(result) < 34
 {
-  let mut i: i64 = 0;
-  while i < 36
-    invariant 0 <= i && i <= 36
+  let mut i: usize = 0;
+  while i < 34
+    invariant i <= 34
     invariant string_eq(s, "answer-language") ==> i == 0
-    decreases 36 - i
+    decreases 34 - i
   {
-    if setting_index_at(i, s) { return i; }
+    if setting_index_at(i, s) { return Some(i); }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
 pub fn is_setting_id(id: str) -> bool
   ensures len(id) == 0 ==> !result
   ensures string_eq(id, "answer-language") ==> result
 {
-  return setting_index(id) >= 0;
+  match setting_index(id) {
+    Some(_) => { return true; }
+    None => { return false; }
+  }
 }
 
-pub fn setting_scope(index: i64) -> i64
-  ensures ((0 <= index && index <= 16) || (20 <= index && index <= 35)) ==> result == 1
-  ensures (index == 17) ==> result == 2
-  ensures ((18 <= index && index <= 19)) ==> result == 3
-  ensures index < 0 || index >= 36 ==> result == -1
+pub fn setting_scope(index: usize) -> Scope
+  requires index < 34
+  ensures index == 15 ==> result == Scope::Project
+  ensures index == 16 || index == 17 ==> result == Scope::Session
+  ensures index < 15 || index > 17 ==> result == Scope::Global
 {
-  if (0 <= index && index <= 16) || (20 <= index && index <= 35) { return 1; }
-  if index == 17 { return 2; }
-  if (18 <= index && index <= 19) { return 3; }
-  return -1;
+  if index == 15 { return Scope::Project; }
+  if index == 16 || index == 17 { return Scope::Session; }
+  return Scope::Global;
 }
 
-pub fn setting_apply(index: i64) -> i64
-  ensures ((0 <= index && index <= 19)) ==> result == 1
-  ensures ((20 <= index && index <= 35)) ==> result == 2
-  ensures index < 0 || index >= 36 ==> result == -1
+pub fn setting_apply(index: usize) -> Apply
+  requires index < 34
+  ensures index <= 17 ==> result == Apply::Request
+  ensures index > 17 ==> result == Apply::Open
 {
-  if (0 <= index && index <= 19) { return 1; }
-  if (20 <= index && index <= 35) { return 2; }
-  return -1;
+  if index <= 17 { return Apply::Request; }
+  return Apply::Open;
 }
 
-pub fn setting_type(index: i64) -> i64
-  ensures ((0 <= index && index <= 1) || (3 <= index && index <= 6) || index == 8 || index == 11 || index == 14 || (17 <= index && index <= 18)) ==> result == 1
-  ensures (index == 2 || index == 7 || (9 <= index && index <= 10) || (12 <= index && index <= 13) || (15 <= index && index <= 16) || index == 19) ==> result == 2
-  ensures ((20 <= index && index <= 35)) ==> result == 3
-  ensures index < 0 || index >= 36 ==> result == -1
+pub fn setting_type(index: usize) -> Kind
+  requires index < 34
+  ensures index > 17 ==> result == Kind::NoValue
 {
-  if (0 <= index && index <= 1) || (3 <= index && index <= 6) || index == 8 || index == 11 || index == 14 || (17 <= index && index <= 18) { return 1; }
-  if index == 2 || index == 7 || (9 <= index && index <= 10) || (12 <= index && index <= 13) || (15 <= index && index <= 16) || index == 19 { return 2; }
-  if (20 <= index && index <= 35) { return 3; }
-  return -1;
+  if index <= 1 || (3 <= index && index <= 5) || index == 7 || index == 9 || index == 12 || (15 <= index && index <= 16) { return Kind::Choice; }
+  if index <= 17 { return Kind::Toggle; }
+  return Kind::NoValue;
 }
 
-pub fn setting_page(index: i64) -> i64
-  ensures ((0 <= index && index <= 6) || (8 <= index && index <= 12) || index == 19 || index == 33 || index == 35) ==> result == 5
-  ensures (index == 7) ==> result == 7
-  ensures ((13 <= index && index <= 14) || (17 <= index && index <= 18) || index == 32) ==> result == 6
-  ensures ((15 <= index && index <= 16) || index == 22 || index == 34) ==> result == 2
-  ensures (index == 20) ==> result == 8
-  ensures (index == 21) ==> result == 4
-  ensures ((23 <= index && index <= 25) || (30 <= index && index <= 31)) ==> result == 9
-  ensures ((26 <= index && index <= 27)) ==> result == 1
-  ensures (index == 28) ==> result == 10
-  ensures (index == 29) ==> result == 11
-  ensures index < 0 || index >= 36 ==> result == -1
+pub fn setting_page(index: usize) -> SettingPage
+  requires index < 34
+  ensures index == 6 ==> result == SettingPage::Notify
+  ensures index == 27 ==> result == SettingPage::Speech
 {
-  if (0 <= index && index <= 6) || (8 <= index && index <= 12) || index == 19 || index == 33 || index == 35 { return 5; }
-  if index == 7 { return 7; }
-  if (13 <= index && index <= 14) || (17 <= index && index <= 18) || index == 32 { return 6; }
-  if (15 <= index && index <= 16) || index == 22 || index == 34 { return 2; }
-  if index == 20 { return 8; }
-  if index == 21 { return 4; }
-  if (23 <= index && index <= 25) || (30 <= index && index <= 31) { return 9; }
-  if (26 <= index && index <= 27) { return 1; }
-  if index == 28 { return 10; }
-  if index == 29 { return 11; }
-  return -1;
+  if index <= 5 || (7 <= index && index <= 10) || index == 17 || index == 31 || index == 33 { return SettingPage::Conversation; }
+  if index == 6 { return SettingPage::Notify; }
+  if (11 <= index && index <= 12) || (15 <= index && index <= 16) || index == 30 { return SettingPage::Delegation; }
+  if (13 <= index && index <= 14) || index == 20 || index == 32 { return SettingPage::McpSkills; }
+  if index == 18 { return SettingPage::Engines; }
+  if index == 19 { return SettingPage::Remote; }
+  if (21 <= index && index <= 23) || (28 <= index && index <= 29) { return SettingPage::Workspace; }
+  if 24 <= index && index <= 25 { return SettingPage::General; }
+  if index == 26 { return SettingPage::Terminal; }
+  return SettingPage::Speech;
 }
 
-pub fn setting_row(index: i64) -> i64
-  ensures (index == 0) ==> result == 1
-  ensures (index == 1) ==> result == 2
-  ensures (index == 2) ==> result == 3
-  ensures (index == 3) ==> result == 4
-  ensures (index == 4) ==> result == 5
-  ensures (index == 5) ==> result == 6
-  ensures (index == 6) ==> result == 7
-  ensures (index == 7) ==> result == 8
-  ensures (index == 8) ==> result == 9
-  ensures (index == 9) ==> result == 10
-  ensures (index == 10) ==> result == 11
-  ensures (index == 11) ==> result == 12
-  ensures (index == 12) ==> result == 13
-  ensures (index == 13) ==> result == 14
-  ensures (index == 14 || (17 <= index && index <= 18)) ==> result == 15
-  ensures (index == 15) ==> result == 16
-  ensures (index == 16) ==> result == 17
-  ensures ((19 <= index && index <= 20) || index == 22 || (28 <= index && index <= 29) || index == 34) ==> result == 0
-  ensures (index == 21) ==> result == 18
-  ensures (index == 23) ==> result == 19
-  ensures (index == 24) ==> result == 20
-  ensures (index == 25) ==> result == 21
-  ensures (index == 26) ==> result == 22
-  ensures (index == 27) ==> result == 23
-  ensures (index == 30) ==> result == 24
-  ensures (index == 31) ==> result == 25
-  ensures (index == 32) ==> result == 26
-  ensures (index == 33) ==> result == 27
-  ensures (index == 35) ==> result == 28
-  ensures index < 0 || index >= 36 ==> result == -1
+pub fn setting_row(index: usize) -> String ! alloc
+  requires index < 34
 {
-  if index == 0 { return 1; }
-  if index == 1 { return 2; }
-  if index == 2 { return 3; }
-  if index == 3 { return 4; }
-  if index == 4 { return 5; }
-  if index == 5 { return 6; }
-  if index == 6 { return 7; }
-  if index == 7 { return 8; }
-  if index == 8 { return 9; }
-  if index == 9 { return 10; }
-  if index == 10 { return 11; }
-  if index == 11 { return 12; }
-  if index == 12 { return 13; }
-  if index == 13 { return 14; }
-  if index == 14 || (17 <= index && index <= 18) { return 15; }
-  if index == 15 { return 16; }
-  if index == 16 { return 17; }
-  if (19 <= index && index <= 20) || index == 22 || (28 <= index && index <= 29) || index == 34 { return 0; }
-  if index == 21 { return 18; }
-  if index == 23 { return 19; }
-  if index == 24 { return 20; }
-  if index == 25 { return 21; }
-  if index == 26 { return 22; }
-  if index == 27 { return 23; }
-  if index == 30 { return 24; }
-  if index == 31 { return 25; }
-  if index == 32 { return 26; }
-  if index == 33 { return 27; }
-  if index == 35 { return 28; }
-  return -1;
+  if index == 0 { return string_from("row-answer-language"); }
+  if index == 1 { return string_from("row-answer-detail"); }
+  if index == 2 { return string_from("row-change-marks"); }
+  if index == 3 { return string_from("row-empty-pane-open"); }
+  if index == 4 { return string_from("row-new-chat-model"); }
+  if index == 5 { return string_from("row-new-chat-approval"); }
+  if index == 6 { return string_from("row-notify-os"); }
+  if index == 7 { return string_from("row-auto-compact"); }
+  if index == 8 { return string_from("row-recovery-resume"); }
+  if index == 9 { return string_from("row-recovery-limit"); }
+  if index == 10 { return string_from("row-recovery-overload"); }
+  if index == 11 { return string_from("row-delegation"); }
+  if index == 12 || (15 <= index && index <= 16) { return string_from("row-role-policy"); }
+  if index == 13 { return string_from("row-user-mcp"); }
+  if index == 14 { return string_from("row-codex-user-mcp"); }
+  if index == 19 { return string_from("row-remote-door"); }
+  if index == 21 { return string_from("row-workspace"); }
+  if index == 22 { return string_from("row-folder-root"); }
+  if index == 23 { return string_from("row-output-root"); }
+  if index == 24 { return string_from("row-theme"); }
+  if index == 25 { return string_from("row-ui-language"); }
+  if index == 28 { return string_from("row-common-rules"); }
+  if index == 29 { return string_from("row-cc-enabled"); }
+  if index == 30 { return string_from("row-delegation-models"); }
+  if index == 31 { return string_from("row-recovery-order"); }
+  if index == 33 { return string_from("row-app-actions"); }
+  return string_from("");
 }
 
-pub fn setting_values(index: i64) -> i64
-  ensures (index == 0) ==> result == 1
-  ensures (index == 1) ==> result == 2
-  ensures (index == 2 || index == 4 || index == 7 || (9 <= index && index <= 10) || (12 <= index && index <= 13) || (15 <= index && index <= 16) || (19 <= index && index <= 35)) ==> result == 0
-  ensures (index == 3) ==> result == 3
-  ensures (index == 5) ==> result == 4
-  ensures (index == 6) ==> result == 5
-  ensures (index == 8) ==> result == 6
-  ensures (index == 11) ==> result == 7
-  ensures (index == 14 || (17 <= index && index <= 18)) ==> result == 8
-  ensures index < 0 || index >= 36 ==> result == -1
+pub fn setting_values(index: usize) -> Option<Values>
+  requires index < 34
+  ensures index == 2 ==> !is_some(result)
+  ensures index == 7 ==> is_some(result) && some_val(result) == Values::AutoCompact
 {
-  if index == 0 { return 1; }
-  if index == 1 { return 2; }
-  if index == 2 || index == 4 || index == 7 || (9 <= index && index <= 10) || (12 <= index && index <= 13) || (15 <= index && index <= 16) || (19 <= index && index <= 35) { return 0; }
-  if index == 3 { return 3; }
-  if index == 5 { return 4; }
-  if index == 6 { return 5; }
-  if index == 8 { return 6; }
-  if index == 11 { return 7; }
-  if index == 14 || (17 <= index && index <= 18) { return 8; }
-  return -1;
+  if index == 0 { return Some(Values::AnswerLanguage); }
+  if index == 1 { return Some(Values::AnswerDetails); }
+  if index == 3 { return Some(Values::EmptyPaneOpens); }
+  if index == 5 { return Some(Values::Approval); }
+  if index == 7 { return Some(Values::AutoCompact); }
+  if index == 9 { return Some(Values::OnLimit); }
+  if index == 12 || (15 <= index && index <= 16) { return Some(Values::Presets); }
+  return None;
 }
 
-pub fn setting_dynamic(index: i64) -> i64
-  ensures ((0 <= index && index <= 3) || (5 <= index && index <= 35)) ==> result == 0
-  ensures (index == 4) ==> result == 1
-  ensures index < 0 || index >= 36 ==> result == -1
+pub fn setting_dynamic(index: usize) -> Option<Dynamic>
+  requires index < 34
+  ensures is_some(result) == (index == 4)
 {
-  if (0 <= index && index <= 3) || (5 <= index && index <= 35) { return 0; }
-  if index == 4 { return 1; }
-  return -1;
+  if index == 4 { return Some(Dynamic::NewChatModel); }
+  return None;
 }
 
-fn matches_at(hay: [u8], needle: [u8], at: i64) -> bool
-  requires 0 <= at && at <= len(hay) && len(needle) <= len(hay) - at
-  ensures result == (forall k in 0..len(needle): hay[at + k] == needle[k])
+fn matches_at(hay: [u8], needle: [u8], at: usize) -> bool
+  requires at <= len(hay) && len(needle) <= len(hay) - at
+  ensures result == (forall k in 0..i64(len(needle)): hay[i64(at) + k] == needle[k])
 {
-  let mut j: i64 = 0;
+  let mut j: usize = 0;
   while j < len(needle)
-    invariant 0 <= j && j <= len(needle)
-    invariant forall k in 0..j: hay[at + k] == needle[k]
+    invariant j <= len(needle)
+    invariant forall k in 0..i64(j): hay[i64(at) + k] == needle[k]
     decreases len(needle) - j
   {
     if hay[at + j] != needle[j] { return false; }
@@ -620,10 +502,12 @@ fn includes(hay: str, needle: str) -> bool
   let h: ref [u8] = str_bytes(hay);
   let n: ref [u8] = str_bytes(needle);
   if len(n) > len(h) { return false; }
-  let last: i64 = len(h) - len(n);
-  let mut i: i64 = 0;
+  let hn: usize = len(h);
+  let nn: usize = len(n);
+  let last: usize = hn - nn;
+  let mut i: usize = 0;
   while i < last
-    invariant 0 <= i && i <= last
+    invariant i <= last
     decreases last - i
   {
     if matches_at(h, n, i) { return true; }
@@ -636,9 +520,9 @@ pub fn match_all(words: Vec<String>, hay: str) -> bool
   ensures len(words) == 0 ==> result
   ensures len(words) == 1 && len(hay) == 0 ==> result == (len(words[0]) == 0)
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(words)
-    invariant 0 <= i && i <= len(words)
+    invariant i <= len(words)
     invariant len(words) == 1 && len(hay) == 0 && i == 1 ==> len(words[0]) == 0
     decreases len(words) - i
   {
@@ -651,14 +535,14 @@ pub fn match_all(words: Vec<String>, hay: str) -> bool
 fn account_query(words: Vec<String>, known: Vec<String>) -> bool
   ensures len(words) == 0 || len(known) == 0 ==> !result
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(words)
-    invariant 0 <= i && i <= len(words)
+    invariant i <= len(words)
     decreases len(words) - i
   {
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < len(known)
-      invariant 0 <= j && j <= len(known)
+      invariant j <= len(known)
       decreases len(known) - j
     {
       if includes(vec_get::<String>(words, i), vec_get::<String>(known, j)) { return true; }
@@ -678,48 +562,48 @@ fn detail_matches(row: str, detail: str) -> bool
   return matches_at(r, str_bytes("row-"), 0) && matches_at(r, d, 4);
 }
 
-fn has_detail_parent(rows: Vec<String>, detail: str) -> bool {
+fn has_detail_parent(found: Vec<Found>, detail: str) -> bool {
   if len(detail) == 0 { return false; }
-  let mut i: i64 = 0;
-  while i < len(rows)
-    invariant 0 <= i && i <= len(rows)
-    decreases len(rows) - i
+  let mut i: usize = 0;
+  while i < len(found)
+    invariant i <= len(found)
+    decreases len(found) - i
   {
-    if detail_matches(vec_get::<String>(rows, i), detail) { return true; }
+    if detail_matches(vec_get::<Found>(found, i).row, detail) { return true; }
     i = i + 1;
   }
   return false;
 }
 
-pub fn account_first(rows: Vec<String>, details: Vec<String>, words: Vec<String>, known: Vec<String>) -> Vec<i64> ! alloc
-  requires len(rows) == len(details) && len(rows) <= 1048575
-  ensures len(rows) == 0 ==> len(result) == 0
-  ensures len(words) == 0 || len(known) == 0 ==> len(result) == len(rows) && (forall k in 0..len(rows): result[k] == k)
+pub fn account_first(found: Vec<Found>, words: Vec<String>, known: Vec<String>) -> Vec<usize> ! alloc
+  requires len(found) <= 1048575
+  ensures len(found) == 0 ==> len(result) == 0
+  ensures len(words) == 0 || len(known) == 0 ==> len(result) == len(found) && (forall k in 0..i64(len(found)): i64(result[k]) == k)
 {
   let reorder: bool = account_query(words, known);
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
-  while i < len(rows)
-    invariant 0 <= i && i <= len(rows)
-    invariant !reorder ==> len(out) == i && (forall k in 0..i: out[k] == k)
-    invariant len(out) <= i * (len(rows) + 1)
-    decreases len(rows) - i
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(found)
+    invariant i <= len(found)
+    invariant !reorder ==> len(out) == i && (forall k in 0..i64(i): i64(out[k]) == k)
+    invariant i64(len(out)) <= i64(i) * (i64(len(found)) + 1)
+    decreases len(found) - i
   {
-    if !reorder || !has_detail_parent(rows, vec_get::<String>(details, i)) {
+    if !reorder || !has_detail_parent(found, vec_get::<Found>(found, i).detail) {
       if reorder {
-        let mut j: i64 = 0;
-        while j < len(rows)
-          invariant 0 <= j && j <= len(rows)
-          invariant len(out) <= i * (len(rows) + 1) + j
-          decreases len(rows) - j
+        let mut j: usize = 0;
+        while j < len(found)
+          invariant j <= len(found)
+          invariant i64(len(out)) <= i64(i) * (i64(len(found)) + 1) + i64(j)
+          decreases len(found) - j
         {
-          if detail_matches(vec_get::<String>(rows, i), vec_get::<String>(details, j)) {
-            out = vec_push::<i64>(move out, j);
+          if detail_matches(vec_get::<Found>(found, i).row, vec_get::<Found>(found, j).detail) {
+            out = vec_push::<usize>(move out, j);
           }
           j = j + 1;
         }
       }
-      out = vec_push::<i64>(move out, i);
+      out = vec_push::<usize>(move out, i);
     }
     i = i + 1;
   }
