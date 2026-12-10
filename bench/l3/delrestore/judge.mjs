@@ -1,14 +1,18 @@
-// LMAP-EE output judge. Usage: TZ=UTC node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds lair.ts (a stub header for what the port does not take, then the exact source lines at 38275d93,
-// asserted piece by piece: delegation-restore.ts 10-32 and 51-224, runs.ts 116-125, delegation-write.ts 905-906,
-// contract.ts 241-252) and spec.ts (lair.ts with README KD-1 / KD-2). Node strips the types and runs the lines as written.
+// LMAP-EE / LMAP-ZH output judge. Usage: TZ=UTC node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
+// run.py's lair copy holds lair.ts (a stub header for what the port does not take, then the exact source lines at
+// dc75b4738, asserted piece by piece: delegation-restore.ts 11-33 and 52-235, runs.ts 144-153, delegation-write.ts
+// 905-906, contract.ts 241-252, command-run.ts 14-24, provider-accounts.ts 27 and 248-340) and spec.ts (lair.ts with
+// README KD-1 / KD-2 / KD-3). Node strips the types and runs the lines as written.
 // The stub header stands in for the left-out lines (README "Not ported"): processExists reads the case's live pids,
-// readFileSync the case's files, readOutputTail gives '', wire texts are `{ key, args }`, commandResultFile appends `.result`.
-// Encodings (harness.rs prints the same):
+// readFileSync / readOutputTail the case's files, wire texts are `{ key, args }`, commandResultFile appends `.result`,
+// everKeys / everKeysEscaped are filled from the case, tablesOf only builds failureTable (no memo).
+// Encodings (harness.rs prints the same); h(t) = `utf8 bytes:fnv32`, a(meta) = `-` or h(string args joined by U+0001):
 //   B -> `touched|holds|writes|items`: holds `group:id,id;...` in call order (0 exit, 1 restored, 2 unknown, 3 corrected),
 //        writes `id:attemptIds:opId~wasWriting,...;...`, items space-joined
 //        `status/appExit/reason/process/notice queued/corrected correctionDelivered/mainApply/errorParts/fileError/runs/ops/attempts`
-//   E -> `bytes.i18nKept` of outputFileError; C -> bytes of item.error; L -> the run index (-1 none); A -> 1 or 0.
+//        with fileError `-` or `h(text)~a(meta)`
+//   E -> `h(outputFileError)~a(outputFileErrorI18n)`; C -> `h(error)/h(reason)/h(reasonEn)` (-1 none);
+//   T -> h(result) of restoreCommandEnd (the redacted tail; `-` none); L -> the run index (-1 none); A -> 1 or 0.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -22,7 +26,13 @@ const REASON = { fileMissingGone: 1, fileMissingUnchecked: 2, notReaped: 3, work
 const PROCESS = { gone: 1, unchecked: 2 };
 const GROUP = { 'wireWork.held.exitDelegation': 0, 'wireWork.held.restoredDelegation': 1, 'wireWork.held.unknownDelegation': 2,
   'wireWork.held.correctedDelegation': 3 };
-const bytes = s => Buffer.byteLength(s, 'utf8');
+function h(s) {
+  const b = Buffer.from(s, 'utf8');
+  let x = 2166136261;
+  for (let i = 0; i < b.length; i++) x = Math.imul(x ^ b[i], 16777619) >>> 0;
+  return `${b.length}:${x.toString(16).padStart(8, '0')}`;
+}
+const meta = i => i === undefined ? '-' : h(Object.values(i.args ?? {}).filter(v => typeof v === 'string').join('\u0001'));
 const list = (v, sep = ',') => v.length ? v.join(sep) : '_';
 
 // item.error back to the end_error_parts code: first part 1 exit code / 2 signal / 3 unknown signal, + 4 notReaped
@@ -35,7 +45,7 @@ function errorParts(e) {
 
 function item(d) {
   const key = d.unknownReasonI18n?.key?.replace('wireWork.unknown.', '');
-  const ofe = d.outputFileError === undefined ? '-' : `${bytes(d.outputFileError)}.${d.outputFileErrorI18n ? 1 : 0}`;
+  const ofe = d.outputFileError === undefined ? '-' : `${h(d.outputFileError)}~${meta(d.outputFileErrorI18n)}`;
   return [d.status, d.interruption === 'app-exit' ? 1 : 0, key === undefined ? 0 : REASON[key] ?? 9,
     d.unknownProcess === undefined ? 0 : PROCESS[d.unknownProcess] ?? 9,
     `${d.restartNotice === true ? 1 : 0}${d.restartQueued ? 1 : 0}`,
@@ -47,6 +57,7 @@ function item(d) {
 
 function one(m, c0) {
   const c = structuredClone(c0);
+  m.setKeys(c.keys ?? [], c.escaped ?? []);
   switch (c.p) {
     case 'B': {
       m.setWorld(c.alive, c.files);
@@ -57,13 +68,23 @@ function one(m, c0) {
     }
     case 'E': {
       const d = {};
-      m.recordOutputFileError(d, c.raw, c.i18n ? { key: 'x' } : undefined);
-      return `${bytes(d.outputFileError)}.${d.outputFileErrorI18n ? 1 : 0}`;
+      const args = c.args === null ? undefined : { ...Object.fromEntries(c.args.map((v, i) => ['a' + i, v])), n: 3 };
+      m.recordOutputFileError(d, c.raw, c.i18n ? { key: 'x', ...(args ? { args } : {}) } : undefined);
+      return `${h(d.outputFileError)}~${meta(d.outputFileErrorI18n)}`;
     }
     case 'C': {
       const d = {};
       m.recordCommandEndError(d, { failure: c.failure, failed: false, code: null, signal: null, reaped: true, folderHeld: false });
-      return String(d.error === undefined ? -1 : bytes(d.error));
+      return d.error === undefined ? '-1' : `${h(d.error)}/${h(d.errorI18n.args.reason)}/${h(d.errorI18n.args.reasonEn)}`;
+    }
+    case 'T': {
+      const raw = { delegationId: 't', attempt: 1, code: 0, reaped: true };
+      if (c.tail !== null) raw.tail = c.tail;
+      if (c.tailCut !== null) raw.tailCut = c.tailCut;
+      m.setWorld([], { '/o/t.result': JSON.stringify(raw), '/o/t': c.fileTail });
+      const d = { id: 't', status: 'running', outputFile: '/o/t' };
+      m.restoreCommandEnd(d, '2026-12-05T00:00:00.000Z');
+      return d.result === undefined ? '-' : h(d.result);
     }
     case 'L': {
       const runs = c.runs === null ? undefined : c.runs;
