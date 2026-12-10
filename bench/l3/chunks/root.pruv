@@ -1,10 +1,12 @@
-// LMAP-T: document chunks of documents/chunker.ts `splitText` and documents/context.ts `joinRangeParts` (Lair commit
-// 657ef63e), ported from hand/chunks.rs with the same structure (README.md has the structure table, the gap rows and
-// the known differences). UTF-16 units are counted over the UTF-8 bytes by one loop on both sides.
+// LMAP-T: document chunks of documents/chunker.ts `splitText` and documents/context.ts `joinRangeParts` (Lair
+// dc75b4738), ported from hand/chunks.rs with the same structure (re-shaped by LMAP-ADA: u8 bytes, usize positions and
+// units, `Option<usize>` finds, `split_text` returns its pieces). README.md has the structure table, the gap rows and
+// the known differences. UTF-16 units are counted over the UTF-8 bytes by one loop on both sides.
 
 // ---------------------------------------------------------------- UTF-16 units of UTF-8 bytes
 // Units a byte adds: 0 for a continuation byte (128..=191), 2 for a 4-byte lead (a surrogate pair), else 1.
-fn width(c: i64) -> i64
+fn width(c: u8) -> usize
+  ensures result <= 2
   ensures (c >= 128 && c < 192) ==> result == 0
   ensures c >= 240 ==> result == 2
   ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
@@ -19,16 +21,16 @@ fn width(c: i64) -> i64
 }
 
 // `s.length` (UTF-16 units).
-fn units(s: str) -> i64
-  ensures 0 <= result && result <= 2 * len(s)
-  ensures (forall k in 0..len(s): s[k] < 128) ==> result == len(s)
+fn units(s: str) -> usize
+  ensures i64(result) <= 2 * len(s)
+  ensures (forall k in 0..len(s): s[k] < 128) ==> i64(result) == len(s)
 {
-  let mut n: i64 = 0;
-  let mut k: i64 = 0;
+  let mut n: usize = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
-    invariant (forall j in 0..k: s[j] < 128) ==> n == k
-    decreases len(s) - k
+    invariant i64(k) <= len(s) && i64(n) <= 2 * i64(k)
+    invariant (forall j in 0..i64(k): s[j] < 128) ==> n == k
+    decreases len(s) - i64(k)
   {
     n = n + width(s[k]);
     k = k + 1;
@@ -37,24 +39,24 @@ fn units(s: str) -> i64
 }
 
 // `trim()` white space, ASCII set 9..13 and 32 (KD-1: the TS uses the Unicode set).
-fn is_space(c: i64) -> bool
+fn is_space(c: u8) -> bool
   ensures result == (c == 32 || (c >= 9 && c <= 13))
 {
   return c == 32 || (c >= 9 && c <= 13);
 }
 
 // The first byte of `s[lo..hi]` after leading white space (`hi` if all white space).
-fn trim_start(s: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(s) && is_char_boundary(s, lo)
-  ensures lo <= result && result <= hi && is_char_boundary(s, result)
-  ensures forall k in lo..result: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
-  ensures result < hi ==> !(s[result] == 32 || (s[result] >= 9 && s[result] <= 13))
+fn trim_start(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && i64(hi) <= len(s) && is_char_boundary(s, i64(lo))
+  ensures lo <= result && result <= hi && is_char_boundary(s, i64(result))
+  ensures forall k in i64(lo)..i64(result): s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+  ensures result < hi ==> !(s[i64(result)] == 32 || (s[i64(result)] >= 9 && s[i64(result)] <= 13))
 {
-  let mut i: i64 = lo;
+  let mut i: usize = lo;
   while i < hi && is_space(s[i])
-    invariant lo <= i && i <= hi && is_char_boundary(s, i)
-    invariant forall k in lo..i: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
-    decreases hi - i
+    invariant lo <= i && i <= hi && is_char_boundary(s, i64(i))
+    invariant forall k in i64(lo)..i64(i): s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+    decreases i64(hi) - i64(i)
   {
     i = i + 1;
   }
@@ -62,17 +64,17 @@ fn trim_start(s: str, lo: i64, hi: i64) -> i64
 }
 
 // The end of `s[lo..hi]` before trailing white space (`lo` if all white space).
-fn trim_end(s: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(s) && is_char_boundary(s, hi)
-  ensures lo <= result && result <= hi && is_char_boundary(s, result)
-  ensures forall k in result..hi: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
-  ensures result > lo ==> !(s[result - 1] == 32 || (s[result - 1] >= 9 && s[result - 1] <= 13))
+fn trim_end(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && i64(hi) <= len(s) && is_char_boundary(s, i64(hi))
+  ensures lo <= result && result <= hi && is_char_boundary(s, i64(result))
+  ensures forall k in i64(result)..i64(hi): s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+  ensures result > lo ==> !(s[i64(result) - 1] == 32 || (s[i64(result) - 1] >= 9 && s[i64(result) - 1] <= 13))
 {
-  let mut j: i64 = hi;
+  let mut j: usize = hi;
   while j > lo && is_space(s[j - 1])
-    invariant lo <= j && j <= hi && is_char_boundary(s, j)
-    invariant forall k in j..hi: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
-    decreases j - lo
+    invariant lo <= j && j <= hi && is_char_boundary(s, i64(j))
+    invariant forall k in i64(j)..i64(hi): s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+    decreases i64(j) - i64(lo)
   {
     j = j - 1;
   }
@@ -81,17 +83,17 @@ fn trim_end(s: str, lo: i64, hi: i64) -> i64
 
 // ---------------------------------------------------------------- splitText (chunker.ts:7)
 // `rest.length > max` for `rest = s[lo..hi]` (stops at the first unit past `max`).
-fn longer_than(s: str, lo: i64, hi: i64, max: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(s) && 0 <= max
+fn longer_than(s: str, lo: usize, hi: usize, max: usize) -> bool
+  requires lo <= hi && i64(hi) <= len(s) && max <= 1099511627776
   ensures result ==> lo < hi
-  ensures (forall k in lo..hi: s[k] < 128) ==> result == (hi - lo > max)
+  ensures (forall k in i64(lo)..i64(hi): s[k] < 128) ==> result == (i64(hi) - i64(lo) > i64(max))
 {
-  let mut u: i64 = 0;
-  let mut i: i64 = lo;
+  let mut u: usize = 0;
+  let mut i: usize = lo;
   while i < hi
-    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo) && u <= max
-    invariant (forall k in lo..hi: s[k] < 128) ==> u == i - lo
-    decreases hi - i
+    invariant lo <= i && i <= hi && i64(u) <= 2 * (i64(i) - i64(lo)) && u <= max
+    invariant (forall k in i64(lo)..i64(hi): s[k] < 128) ==> i64(u) == i64(i) - i64(lo)
+    decreases i64(hi) - i64(i)
   {
     u = u + width(s[i]);
     if u > max {
@@ -102,25 +104,27 @@ fn longer_than(s: str, lo: i64, hi: i64, max: i64) -> bool
   return false;
 }
 
-// `rest.lastIndexOf(ch, max)` for an ASCII `ch` (a unit index, -1 if absent).
-fn last_unit_of(s: str, lo: i64, hi: i64, ch: i64, max: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(s) && 0 <= max
-  ensures -1 <= result && result <= max
-  ensures (forall k in lo..hi: s[k] < 128) ==> (result == -1 || (result < hi - lo && s[lo + result] == ch))
-  ensures (forall k in lo..hi: s[k] < 128) ==> (forall k in lo..hi: (k - lo > result && k - lo <= max) ==> s[k] != ch)
+// `rest.lastIndexOf(ch, max)` for an ASCII `ch`: a unit index, None if absent.
+fn last_unit_of(s: str, lo: usize, hi: usize, ch: u8, max: usize) -> Option<usize>
+  requires lo <= hi && i64(hi) <= len(s) && max <= 1099511627776
+  ensures is_some(result) ==> some_val(result) <= max
+  ensures (forall k in i64(lo)..i64(hi): s[k] < 128) ==> (is_some(result) ==> (i64(some_val(result)) < i64(hi) - i64(lo) && s[i64(lo) + i64(some_val(result))] == i64(ch)))
+  ensures (forall k in i64(lo)..i64(hi): s[k] < 128) ==> (forall k in i64(lo)..i64(hi): ((!is_some(result) || k - i64(lo) > i64(some_val(result))) && k - i64(lo) <= i64(max)) ==> s[k] != i64(ch))
 {
-  let mut found: i64 = -1;
-  let mut u: i64 = 0;
-  let mut i: i64 = lo;
+  let mut found: Option<usize> = None;
+  let mut u: usize = 0;
+  let mut i: usize = lo;
   while i < hi && u <= max
-    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo) && -1 <= found && found <= max && found < u + 1
-    invariant (forall k in lo..hi: s[k] < 128) ==> (u == i - lo && (found == -1 || (found < i - lo && s[lo + found] == ch)))
-    invariant (forall k in lo..hi: s[k] < 128) ==> (forall k in lo..i: k - lo > found ==> s[k] != ch)
-    decreases hi - i
+    invariant lo <= i && i <= hi && i64(u) <= 2 * (i64(i) - i64(lo)) && u <= max + 2
+    invariant is_some(found) ==> (some_val(found) <= max && some_val(found) <= u)
+    invariant (forall k in i64(lo)..i64(hi): s[k] < 128) ==> i64(u) == i64(i) - i64(lo)
+    invariant (forall k in i64(lo)..i64(hi): s[k] < 128) ==> (is_some(found) ==> (i64(some_val(found)) < i64(i) - i64(lo) && s[i64(lo) + i64(some_val(found))] == i64(ch)))
+    invariant (forall k in i64(lo)..i64(hi): s[k] < 128) ==> (forall k in i64(lo)..i64(i): (!is_some(found) || k - i64(lo) > i64(some_val(found))) ==> s[k] != i64(ch))
+    decreases i64(hi) - i64(i)
   {
-    let c: i64 = s[i];
+    let c: u8 = s[i];
     if c == ch {
-      found = u;
+      found = Some(u);
     }
     u = u + width(c);
     i = i + 1;
@@ -128,18 +132,36 @@ fn last_unit_of(s: str, lo: i64, hi: i64, ch: i64, max: i64) -> i64
   return found;
 }
 
-// `rest.charCodeAt(cut - 1)` is a high surrogate (0xD800..0xDBFF): unit `cut - 1` is the first unit of a 4-byte char.
-fn high_before(s: str, lo: i64, hi: i64, cut: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(s)
-  ensures (forall k in lo..hi: s[k] < 128) ==> !result
+// A found cut is used only at or past half of `max` (an absent one is below it).
+fn cut_of(found: Option<usize>, max: usize) -> Option<usize>
+  requires max <= 1099511627776 && (is_some(found) ==> some_val(found) <= max)
+  ensures is_some(result) ==> (some_val(result) <= max && 2 * some_val(result) >= max)
 {
-  let mut u: i64 = 0;
-  let mut i: i64 = lo;
+  match found {
+    Some(u) => {
+      if 2 * u >= max {
+        return Some(u);
+      }
+      return None;
+    }
+    None => {
+      return None;
+    }
+  }
+}
+
+// `rest.charCodeAt(cut - 1)` is a high surrogate (0xD800..0xDBFF): unit `cut - 1` is the first unit of a 4-byte char.
+fn high_before(s: str, lo: usize, hi: usize, cut: usize) -> bool
+  requires lo <= hi && i64(hi) <= len(s) && cut <= 1099511627776
+  ensures (forall k in i64(lo)..i64(hi): s[k] < 128) ==> !result
+{
+  let mut u: usize = 0;
+  let mut i: usize = lo;
   while i < hi && u < cut
-    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo)
-    decreases hi - i
+    invariant lo <= i && i <= hi && i64(u) <= 2 * (i64(i) - i64(lo)) && u <= cut + 1
+    decreases i64(hi) - i64(i)
   {
-    let c: i64 = s[i];
+    let c: u8 = s[i];
     if c >= 240 && u == cut - 1 {
       return true;
     }
@@ -150,19 +172,19 @@ fn high_before(s: str, lo: i64, hi: i64, cut: i64) -> bool
 }
 
 // The byte index of unit `cut` of `s[lo..hi]` (the first char start at or after it; `hi` past the end).
-fn byte_at(s: str, lo: i64, hi: i64, cut: i64) -> i64
-  requires 0 <= lo && lo < hi && hi <= len(s) && is_char_boundary(s, hi) && 1 <= cut
-  ensures lo < result && result <= hi && is_char_boundary(s, result)
-  ensures ((forall k in lo..hi: s[k] < 128) && cut <= hi - lo) ==> result == lo + cut
+fn byte_at(s: str, lo: usize, hi: usize, cut: usize) -> usize
+  requires lo < hi && i64(hi) <= len(s) && is_char_boundary(s, i64(hi)) && 1 <= cut && cut <= 1099511627776
+  ensures lo < result && result <= hi && is_char_boundary(s, i64(result))
+  ensures ((forall k in i64(lo)..i64(hi): s[k] < 128) && i64(cut) <= i64(hi) - i64(lo)) ==> i64(result) == i64(lo) + i64(cut)
 {
-  let mut u: i64 = 0;
-  let mut i: i64 = lo;
+  let mut u: usize = 0;
+  let mut i: usize = lo;
   while i < hi
-    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo) && (i == lo ==> u == 0)
-    invariant (forall k in lo..hi: s[k] < 128) ==> (u == i - lo && i - lo <= cut)
-    decreases hi - i
+    invariant lo <= i && i <= hi && i64(u) <= 2 * (i64(i) - i64(lo)) && (i == lo ==> u == 0) && u <= cut + 1
+    invariant (forall k in i64(lo)..i64(hi): s[k] < 128) ==> (i64(u) == i64(i) - i64(lo) && i64(i) - i64(lo) <= i64(cut))
+    decreases i64(hi) - i64(i)
   {
-    let c: i64 = s[i];
+    let c: u8 = s[i];
     if (c < 128 || c >= 192) && u >= cut {
       return i;
     }
@@ -173,32 +195,40 @@ fn byte_at(s: str, lo: i64, hi: i64, cut: i64) -> i64
 }
 
 // `s[a..b]` copied.
-fn piece(s: str, a: i64, b: i64) -> String ! alloc
-  requires 0 <= a && a <= b && b <= len(s) && is_char_boundary(s, a) && is_char_boundary(s, b)
-  ensures len(result) == b - a && forall k in 0..b - a: result[k] == s[a + k]
+fn piece(s: str, a: usize, b: usize) -> String ! alloc
+  requires a <= b && i64(b) <= len(s) && is_char_boundary(s, i64(a)) && is_char_boundary(s, i64(b))
+  ensures len(result) == i64(b) - i64(a) && forall k in 0..i64(b) - i64(a): result[k] == s[i64(a) + k]
 {
-  return string_from(subview(s, a, b));
+  return string_from(subview(s, i64(a), i64(b)));
 }
 
-fn split_text(text: str, max: i64) -> Vec<String> ! alloc
+pub fn split_text(text: str, max: usize) -> Vec<String> ! alloc
   requires 2 <= max && max <= 1099511627776
   ensures len(result) <= len(text)
   ensures len(text) == 0 ==> len(result) == 0
 {
   let mut out: Vec<String> = vec_new::<String>();
-  let mut lo: i64 = trim_start(text, 0, len(text));
-  let mut hi: i64 = trim_end(text, lo, len(text));
+  let n: usize = len(text);
+  let mut lo: usize = trim_start(text, 0, n);
+  let mut hi: usize = trim_end(text, lo, n);
   while longer_than(text, lo, hi, max)
-    invariant 0 <= lo && lo <= hi && hi <= len(text) && is_char_boundary(text, lo) && is_char_boundary(text, hi)
-    invariant len(out) <= lo
-    decreases hi - lo
+    invariant lo <= hi && i64(hi) <= len(text) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    invariant len(out) <= i64(lo)
+    decreases i64(hi) - i64(lo)
   {
-    let mut cut: i64 = last_unit_of(text, lo, hi, 10, max);
-    if 2 * cut < max {
-      cut = last_unit_of(text, lo, hi, 32, max);
-    }
-    if 2 * cut < max {
-      cut = max;
+    let mut cut: usize = max;
+    match cut_of(last_unit_of(text, lo, hi, 10, max), max) {
+      Some(u) => {
+        cut = u;
+      }
+      None => {
+        match cut_of(last_unit_of(text, lo, hi, 32, max), max) {
+          Some(u) => {
+            cut = u;
+          }
+          None => {}
+        }
+      }
     }
     if high_before(text, lo, hi, cut) {
       cut = cut - 1;
@@ -208,9 +238,9 @@ fn split_text(text: str, max: i64) -> Vec<String> ! alloc
     if cut < 1 {
       cut = 1;
     }
-    let at: i64 = byte_at(text, lo, hi, cut);
-    let a: i64 = trim_start(text, lo, at);
-    let b: i64 = trim_end(text, a, at);
+    let at: usize = byte_at(text, lo, hi, cut);
+    let a: usize = trim_start(text, lo, at);
+    let b: usize = trim_end(text, a, at);
     if b > a {
       out = vec_push::<String>(move out, piece(text, a, b));
     }
@@ -224,81 +254,56 @@ fn split_text(text: str, max: i64) -> Vec<String> ! alloc
 }
 
 // ---------------------------------------------------------------- joinRangeParts (context.ts:103)
-fn push_word(take out: String, w: str) -> String ! alloc
-  ensures len(w) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(w)
-{
-  if len(w) > 1099511627776 - len(out) {
-    return move out;
-  }
-  return string_push_str(move out, w);
-}
-
+// Every push keeps the text within 2^40 bytes (LMAPE-G6: the prover needs the bound at each push).
 pub fn join_range_parts(parts: Vec<String>) -> String ! alloc
   ensures len(parts) == 0 ==> len(result) == 0
 {
+  let n: usize = len(parts);
   let mut full: String = string_new();
-  let mut k: i64 = 0;
-  while k < len(parts)
-    invariant 0 <= k && k <= len(parts) && (k == 0 ==> len(full) == 0)
-    decreases len(parts) - k
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n && (k == 0 ==> len(full) == 0)
+    decreases i64(n) - i64(k)
   {
-    if k > 0 {
-      full = push_word(move full, ", ");
+    if k > 0 && len(full) <= 1099511627774 {
+      full = string_push_str(move full, ", ");
     }
-    full = push_word(move full, vec_get::<String>(parts, k));
+    let p: ref str = vec_get::<String>(parts, k);
+    if len(p) <= 1099511627776 - len(full) {
+      full = string_push_str(move full, p);
+    }
     k = k + 1;
   }
   if units(full) <= 400 {
     return move full;
   }
   let mut kept: String = string_new();
-  let mut size: i64 = 0;
+  let mut size: usize = 0;
   k = 0;
-  while k < len(parts)
-    invariant 0 <= k && k <= len(parts) && 0 <= size && size <= 397
-    decreases len(parts) - k
+  while k < n
+    invariant k <= n && size <= 397
+    decreases i64(n) - i64(k)
   {
-    let part: i64 = units(vec_get::<String>(parts, k));
-    let mut next: i64 = part;
+    let p: ref str = vec_get::<String>(parts, k);
+    let part: usize = units(p);
+    let mut next: usize = part;
     if len(kept) > 0 {
       next = size + 2 + part;
     }
     if next + 3 > 400 {
       break;
     }
-    if len(kept) > 0 {
-      kept = push_word(move kept, ", ");
+    if len(kept) > 0 && len(kept) <= 1099511627774 {
+      kept = string_push_str(move kept, ", ");
     }
-    kept = push_word(move kept, vec_get::<String>(parts, k));
+    if len(p) <= 1099511627776 - len(kept) {
+      kept = string_push_str(move kept, p);
+    }
     size = next;
     k = k + 1;
   }
-  return push_word(move kept, ", …");
-}
-
-// ---------------------------------------------------------------- test driver
-// `ends[0]` = piece count, `ends[1 + k]` = end of piece k in the returned joined text.
-fn joined(words: Vec<String>, inout ends: [i64]) -> String ! alloc
-  requires len(ends) >= len(words) + 1
-{
-  let mut out: String = string_new();
-  ends[0] = len(words);
-  let mut k: i64 = 0;
-  while k < len(words)
-    invariant 0 <= k && k <= len(words) && len(ends) >= len(words) + 1
-    decreases len(words) - k
-  {
-    out = push_word(move out, vec_get::<String>(words, k));
-    ends[k + 1] = len(out);
-    k = k + 1;
+  if len(kept) <= 1099511627771 {
+    kept = string_push_str(move kept, ", …");
   }
-  return move out;
-}
-
-// LG-27: `splitText` returns a bare `Vec<String>`, which is not an entry result.
-pub fn split_text_test(text: str, max: i64, inout ends: [i64]) -> String ! alloc
-  requires 2 <= max && max <= 1099511627776 && len(ends) == len(text) + 1
-{
-  let pieces: Vec<String> = split_text(text, max);
-  return joined(pieces, inout ends);
+  return move kept;
 }

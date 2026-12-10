@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-T harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@, the hand Rust @HAND@. `sol_join` is @SOLJOIN@: on rs/rust it calls the entry
-// `join_range_parts` (a `&[String]` entry with a `PruvText` result on rs/llvm, handled by `sol_text` in run.py).
+// LMAP-T harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes in
+// alternation; `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the max RSS
+// of that process). The compiled Pruv module is @SOL@, the hand Rust @HAND@.
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -12,16 +12,22 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
-
-fn sol_join(parts: &Vec<String>) -> Option<String> { @SOLJOIN@ }
-// The `String` result of `split_text_test`: a Rust `String` on rs/rust, `PruvText` (C ABI buffer) on rs/llvm.
-@SOLTEXT@
 
 fn unhex(w: &str) -> String {
     let h = &w[1..];
@@ -29,17 +35,9 @@ fn unhex(w: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn hex(s: &str) -> String { let mut o = String::from("x"); for b in s.bytes() { o.push_str(&format!("{b:02x}")); } o }
-/// joined text + ends -> `count:word,word` (each word hex).
-fn words(s: &str, ends: &[i64]) -> String {
-    let n = ends[0] as usize;
-    let mut out = Vec::new();
-    let mut at = 0usize;
-    for k in 0..n {
-        let e = ends[k + 1] as usize;
-        out.push(hex(&s[at..e]));
-        at = e;
-    }
-    format!("{n}:{}", out.join(","))
+/// pieces -> `count:word,word` (each word hex).
+fn words(list: &[String]) -> String {
+    format!("{}:{}", list.len(), list.iter().map(|w| hex(w)).collect::<Vec<_>>().join(","))
 }
 
 // T max text      splitText(text, max)
@@ -48,17 +46,14 @@ fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     match w[0] {
         "T" => {
-            let max: i64 = w[1].parse().unwrap();
+            let max: usize = w[1].parse().unwrap();
             let text = unhex(w[2]);
-            let (mut eh, mut ep) = (vec![0i64; text.len() + 1], vec![0i64; text.len() + 1]);
-            let th = hand::split_text_test(&text, max, &mut eh);
-            let tp = sol::split_text_test(&text, max, &mut ep);
-            format!("{}|{}", words(&th, &eh), words(&sol_text(tp), &ep))
+            format!("{}|{}", words(&hand::split_text(&text, max)), words(&sol::split_text(&text, max)))
         }
         "J" => {
             let parts: Vec<String> = w[1..].iter().map(|x| unhex(x)).collect();
             let h = hex(&hand::join_range_parts(&parts));
-            format!("{}|{}", h, sol_join(&parts).map_or("wait".to_string(), |s| hex(&s)))
+            format!("{}|{}", h, hex(sol::join_range_parts(&parts).as_str()))
         }
         _ => panic!("bad case {line}"),
     }
@@ -91,33 +86,54 @@ fn lists(n: usize) -> Vec<Vec<String>> {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
+fn total(list: &[String]) -> u64 { list.len() as u64 + list.iter().map(|w| w.len() as u64).sum::<u64>() }
+
+type Lane<'a> = (&'static str, Box<dyn Fn() -> u64 + 'a>);
+
+// each Pruv lane follows its hand lane
+fn lanes<'a>(t: &'a [String], l: &'a [Vec<String>]) -> Vec<Lane<'a>> {
+    let max: usize = 40;
+    vec![
+        ("split_hand", Box::new(move || t.iter().map(|v| total(&hand::split_text(black_box(v), max))).sum())),
+        ("split_pruv", Box::new(move || t.iter().map(|v| total(&sol::split_text(black_box(v), max))).sum())),
+        ("join_hand", Box::new(move || l.iter().map(|v| hand::join_range_parts(black_box(v)).len() as u64).sum())),
+        ("join_pruv", Box::new(move || l.iter().map(|v| sol::join_range_parts(black_box(v)).len() as u64).sum())),
+    ]
+}
+
 fn perf(rounds: usize, n: usize) {
     let t = texts(n);
     let l = lists(n);
-    let max: i64 = 40;
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("split_hand", Box::new(|| { let mut e = vec![0i64; 4096]; t.iter().map(|v| hand::split_text_test(black_box(v), max, &mut e[..v.len() + 1]).len() as u64 + e[0] as u64).sum() })),
-        ("split_pruv", Box::new(|| { let mut e = vec![0i64; 4096]; t.iter().map(|v| sol::split_text_test(black_box(v), max, &mut e[..v.len() + 1]).len() as u64 + e[0] as u64).sum() })),
-        ("join_hand", Box::new(|| l.iter().map(|v| hand::join_range_parts(black_box(v)).len() as u64).sum())),
-    ];
-    if sol_join(&Vec::new()).is_some() {
-        lanes.push(("join_pruv", Box::new(|| l.iter().map(|v| sol_join(black_box(v)).unwrap().len() as u64).sum())));
-    }
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+    let all = lanes(&t, &l);
+    for pair in all.chunks(2) {
+        let mut times = [Vec::new(), Vec::new()];
+        let mut sums = [0u64; 2];
+        for j in 0..2 { black_box(pair[j].1()); }
+        for r in 0..rounds {
+            for k in 0..2 {
+                let j = (r + k) % 2;
+                let start = Instant::now();
+                sums[j] = black_box(pair[j].1());
+                times[j].push(start.elapsed().as_nanos());
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
+        for j in 0..2 {
+            let m = median(times[j].clone());
+            println!("{{\"lane\":\"{}\",\"n\":{n},\"median_ns\":{m},\"check\":{}}}", pair[j].0, sums[j]);
+        }
     }
+}
+
+fn mem(n: usize, lane: &str) {
+    let t = texts(n);
+    let l = lists(n);
+    let all = lanes(&t, &l);
+    let run = &all.iter().find(|x| x.0 == lane).expect("lane").1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
 }
 
 fn main() {
@@ -128,6 +144,7 @@ fn main() {
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "mem" => mem(args[2].parse().unwrap(), &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> | mem <n> <lane>"),
     }
 }
