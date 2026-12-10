@@ -2276,7 +2276,15 @@ fn tree_count(t: Tree) -> i64
   compare and print), so values above `i64::MAX` survive construction, `match`, and `==` (R-6e-30)
   (both backends at runtime). A `pub enum` with `u64` / `usize` payloads in a host entry signature works on both backends:
   on LLVM a value-only enum keeps the P11 word ABI (one i64 word per payload; the binding converts with `as`, every bit
-  pattern is a valid value, so the raw entry adds no payload check). Other narrow payloads still need P11. Tests (usize):
+  pattern is a valid value, so the raw entry adds no payload check). Other narrow payloads still need P11. Such a value enum E
+  (payloads only `i64` / `bool` / `u64` / `usize` / fieldless enums) is also admitted inside `Option<E>` as a host read
+  parameter and result (LMAPPLAN132-G1, 2026-12-10; hand Rust `fn working_since(last: Option<TurnStatus>, n: usize) ->
+  Option<Since>`, no alloc, clone or drop): on LLVM the Option tag word precedes the enum tag word and one word per payload
+  slot (read = pointer to the words, result = out pointer), full 64-bit values kept; the proof is unchanged. An `Option<E>`
+  whose E has any other payload keeps the whole-type scan, and `take` / `inout` of a value Option stays refused. Tests:
+  [runtime](tests/runtime/lmapplan132_rt_option_enum_usize.pruv), [repro shape, --no-verify](tests/runtime/lmapplan132_rt_since_repro.pruv),
+  rejected: [u32 payload in Option](tests/must_reject/lmapplan132_option_enum_u32_payload.pruv),
+  [unguarded narrowing](tests/must_reject/lmapplan132_option_enum_usize_cast.pruv). Tests (usize):
   [accept](tests/spec/r6e_33a_usize_payload.pruv), [runtime](tests/runtime/r6e_33a_usize_payload.pruv), rejected:
   [ensures above i64::MAX](tests/must_reject/r6e_33a_usize_top_bit.pruv), [u32 payload](tests/must_reject/r6e_33a_u32_payload.pruv), [u8 in a tuple payload, llvm](tests/spec/r6e_33a_tuple_u8_reject.pruv). Tests: [accept](tests/spec/r6e_33_u64_payload.pruv),
   [i64 value](tests/spec/r6e_33_u64_payload_i64.pruv), [runtime](tests/runtime/m12_09_u64_enum.pruv), rejected:
