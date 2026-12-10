@@ -1,23 +1,25 @@
-"""LMAP-DP runner: generated cases (boundaries + random) judged by Node on the Lair source at 2b94c19e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf smoke cells (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-DP / LMAP-AAP runner: generated cases (fixed + random) judged by Node on the Lair source at LAIR_COMMIT, hand
+Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; structure check; perf
+smoke cells (M/L) against hand with memory.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
+The Lair repo is $LAIR_REPO (default ~/Projects/lair)."""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '2b94c19e'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=21)
-ap.add_argument('--cells', default='1000,100000', help='perf cells: model ids / extra accounts (M, L)')
+ap.add_argument('--cells', default='1000,100000', help='perf cells: model ids / accounts (M, L)')
 ap.add_argument('--lair-copy', help='a folder holding the four src/ files at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
@@ -25,68 +27,22 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/aitgtin.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# contracts.ts 472 (ENGINE_IDS), 475 (RETIRED_ENGINE_IDS), 478 (RETIRED_ENGINE_LABELS) and 480 (ENGINE_LABELS, read by
-# aiTargetEngines), engines.ts 4-6 (isRetiredEngine), role-policy-resolve.ts 134 (DEFAULT_ACCOUNT), ai-targets-input.ts
-# 26-70 (targetEngineIds, enginesWithModel, aiTargetEngines). Types sit in type positions only and are stripped.
+# The judged Lair lines, cut by number and checked by sha256 (of the lines joined by '\n', no final newline), so a
+# different file cannot pass. Judged names: ENGINE_IDS, RETIRED_ENGINE_IDS, RETIRED_ENGINE_LABELS, ENGINE_LABELS,
+# isRetiredEngine, DEFAULT_ACCOUNT, targetEngineIds, hasDelegableExtraAccount, enginesWithModel, aiTargetEngines (with
+# the type AiTargetEnginesDeps in a type position). Types sit in type positions only and are stripped.
 CONTRACTS = 'src/shared/contracts.ts'
 ENGINES = 'src/logic/engines.ts'
 RPR = 'src/backend/role-policy-resolve.ts'
 ATI = 'src/backend/ai-targets-input.ts'
-PIECES = [
-    (CONTRACTS, "export const ENGINE_IDS: readonly EngineId[] = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (CONTRACTS, 'export const RETIRED_ENGINE_IDS: readonly RetiredEngineId[] = [];'),
-    (CONTRACTS, "export const RETIRED_ENGINE_LABELS: Record<RetiredEngineId, string> = { none: '' };"),
-    (CONTRACTS, "export const ENGINE_LABELS: Record<EngineId, string> = { codex: 'Codex', claude: 'Claude', grok: 'Grok', agy: 'Antigravity', opencode: 'OpenCode', kiro: 'Kiro', qwen: 'Qwen Code', gemini: 'Gemini CLI', copilot: 'GitHub Copilot', cursor: 'Cursor', ...RETIRED_ENGINE_LABELS } as Record<EngineId, string>;"),
-    (ENGINES, '''export function isRetiredEngine(id: unknown): id is RetiredEngineId {
-  return typeof id === 'string' && (RETIRED_ENGINE_IDS as readonly string[]).includes(id);
-}'''),
-    (RPR, "export const DEFAULT_ACCOUNT = 'default';"),
-    (ATI, '''/** ai_targets 가 대상으로 삼는 엔진 번호: 켜져 있고 퇴역하지 않은 엔진(ENGINE_IDS 순서). */
-export function targetEngineIds(enabled: EngineEnabled): EngineId[] {
-  return ENGINE_IDS.filter(id => !isRetiredEngine(id) && enabled[id]);
-}
-
-/** 그 모델 번호를 엔진 모델 목록이나 계정 모델 목록에 가진 대상 엔진(ENGINE_IDS 순서). aiTargetEngines 가 쓰는 자료와 같은 칸을 읽는다. */
-export function enginesWithModel(views: Record<EngineId, EngineInfo>, enabled: EngineEnabled, model: string): EngineId[] {
-  return targetEngineIds(enabled).filter(id => (views[id].models ?? []).some(item => item.id === model)
-    || (views[id].accounts ?? []).some(account => (account.models ?? []).some(item => item.id === model)));
-}
-
-/** 켜진 엔진마다 ai_targets 엔진 입력 하나를 만든다. */
-export function aiTargetEngines(deps: AiTargetEnginesDeps): AiTargetsEngineInput[] {
-  const { views, context, defaultName, limitedTargets } = deps;
-  return targetEngineIds(deps.enabled).map((id): AiTargetsEngineInput => {
-    const view = views[id];
-    const metered = view.account?.kind === 'api-key' || view.account?.kind === 'bedrock';
-    const limitsOn = deps.readsLimits(id);
-    const models = view.models ?? [];
-    // 제거한 엔진 로그인 행은 removed 로 싣고 준비 안 됨으로 둔다. 한도는 갱신하지 않는다(docs/notes/settings-accounts-2026-10-08.md 3번 S3).
-    const removed = deps.engineLogins?.[id]?.removed === true;
-    const defaultPolicy = deps.policyOf(context, id, undefined, models, view.defaultModel);
-    const defaultAccount: AiTargetsAccountInput = { id: DEFAULT_ACCOUNT, name: deps.loginName(id) ?? defaultName, kind: 'default', state: removed ? 'removed' : view.state, available: removed ? false : view.available,
-      ...(view.account?.plan ? { plan: view.account.plan } : {}), limits: view.limits, limitsApplicable: limitsOn && !metered && !removed,
-      ...(view.limitResetsAt ? { limitResetsAt: view.limitResetsAt } : {}),
-      ...(deps.engineLogins?.[id]?.creditUse ? { creditUse: true } : {}),
-      policy: removed ? { ...defaultPolicy, ready: false, readyReason: 'engine-login-removed' } : defaultPolicy,
-      ...(limitedTargets ? { modelAllow: deps.modelAllowOf(id, undefined, models) } : {}) };
-    const extra = (view.accounts ?? []).map((account): AiTargetsAccountInput => ({ id: account.id, name: account.name, kind: account.provider ? 'provider' : 'extra',
-      state: account.state, available: account.available, ...(account.authBusy ? { authBusy: true } : {}), ...(account.hasKey !== undefined ? { hasKey: account.hasKey } : {}),
-      ...(account.plan ? { plan: account.plan } : {}), ...(account.models?.length ? { models: account.models } : {}), limits: account.limits,
-      // 감사 1 고침 D3: 기본 계정처럼 실제 인증 종류(API 키·Bedrock)도 본다.
-      limitsApplicable: limitsOn && !account.provider && !account.providerInvalid
-        && deps.authKind(account.id) !== 'api-key' && deps.authKind(account.id) !== 'bedrock',
-      ...(account.limitResetsAt ? { limitResetsAt: account.limitResetsAt } : {}),
-      ...(account.creditUse ? { creditUse: true } : {}),
-      policy: deps.policyOf(context, id, account.id, account.models?.length ? account.models : models, view.defaultModel),
-      ...(limitedTargets ? { modelAllow: deps.modelAllowOf(id, account.id, account.models?.length ? account.models : models) } : {}) }));
-    return { id, label: ENGINE_LABELS[id], state: view.state, available: view.available, ...(view.checkedAt ? { checkedAt: view.checkedAt } : {}),
-      ...(view.defaultModel ? { defaultModel: view.defaultModel } : {}), ...(view.capabilities ? { capabilities: view.capabilities } : {}),
-      models, accounts: [defaultAccount, ...extra],
-      // engineViews 는 상태 목록(엔진이 알린 것·저장 목록)이 없을 때만 fallbackModels 를 채운다. 같은 조건으로 가르고, 저장 목록이면 saved 다.
-      ...deps.modelsSourceOf(id) };
-  });
-}'''),
+RANGES = [
+    (CONTRACTS, 466, 466, '9c51e8a54c67ca399e6e5891cad0669ad2a768c08487cf99ededdde0fda36f42'),
+    (CONTRACTS, 469, 469, '0cc85816e4bbc7ae4454ea5bbb25c3a6b592aed86460c79923eb35df013ad804'),
+    (CONTRACTS, 472, 472, '37f691db6154961938987fe8bc31ea404a49689639da63e460ae4c28ba355fad'),
+    (CONTRACTS, 474, 474, '7b25b2415cab38bec70eef3370b2c058a303eb2e954b02fdb4214fa229ab0af0'),
+    (ENGINES, 4, 6, '6fdc3be5733cd8d8d3d482db1f70ed9dd6789bf7af481fc46c1649d8c78c8d32'),
+    (RPR, 158, 158, '0fe530cf5294b4bb354bc0e5cb8cec974312f5656beb8f837257224cd3ce27e0'),
+    (ATI, 26, 76, 'd878d26deff7e8ec5feb4aa4d882f7a9704a692ecf75dde99f09256c8dcfc7ec'),
 ]
 
 
@@ -103,16 +59,16 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
+    texts, parts, count = {}, [], 0
+    for path, first, last, digest in RANGES:
         if path not in texts:
             texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    (dst / 'lair.ts').write_text('\n\n'.join(w for _, w in PIECES) + '\n')
+        w = '\n'.join(texts[path][first - 1:last])
+        assert hashlib.sha256(w.encode()).hexdigest() == digest, (path, first, last)
+        parts.append(w)
+        count += last - first + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    (dst / 'lair.ts').write_text('\n\n'.join(parts) + '\n')
     return dst
 
 
@@ -207,8 +163,8 @@ AUTH = [None] + KINDS
 
 
 def kind_code(k):
-    """host: view.account?.kind / deps.authKind(..) -> 0 other or absent, 1 'api-key', 2 'bedrock' (exact)"""
-    return 1 if k == 'api-key' else 2 if k == 'bedrock' else 0
+    """host: view.account?.kind / deps.authKind(..) -> 3 absent (None), 1 'api-key', 2 'bedrock' (exact), 0 other"""
+    return 3 if k is None else 1 if k == 'api-key' else 2 if k == 'bedrock' else 0
 
 
 def a_engine(kind, limits, removed, state, avail, ready, extras):
@@ -251,15 +207,74 @@ def r_a(r):
     return a_case(r_enabled(r), engines, logins_absent=r.random() < 0.1)
 
 
+ENGINE_NAMES = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor']
+# account engine strings that are no engine: the host has no `Engine` for them and passes no row
+OTHER_ENGINES = ['none', '', 'Codex', 'codex ', 'unknown']
+
+
+def d_case(enabled, accounts):
+    """accounts: the engine string of every extra account"""
+    return {'p': 'D', 'enabled': enabled, 'accounts': accounts}
+
+
+def r_d(r):
+    enabled = r_enabled(r)
+    off = [n for k, n in enumerate(ENGINE_NAMES) if not enabled[k]]
+    pool = off + OTHER_ENGINES if off and r.random() < 0.4 else ENGINE_NAMES * 3 + OTHER_ENGINES
+    return d_case(enabled, [r.choice(pool) for _ in range(r.choice([0, 1, 1, 2, 3, 6, 20]))])
+
+
+def fixed_cases():
+    """LMAPWXWY-T1: inputs the random generators rarely make"""
+    r = random.Random(13)
+    out = []
+    # U+0000-U+001F in the model, in model ids and in account kind / auth strings
+    for k in range(32):
+        ch = chr(k)
+        for model in (ch, 'gpt-5' + ch, ch + 'gpt-5'):
+            views = [{'models': [], 'accounts': []} for _ in range(10)]
+            views[k % 10] = {'models': [model], 'accounts': None}
+            views[(k + 3) % 10] = {'models': None, 'accounts': [[model]]}
+            views[(k + 5) % 10] = {'models': ['gpt-5', ''], 'accounts': [['gpt-5' + chr((k + 1) % 32)]]}
+            out.append(w_case([1] * 10, model, views, r))
+        for kind in (ch, 'api-key' + ch, ch + 'bedrock'):
+            e = a_engine(kind, 1, 'absent', 'ready', 1, 1, [(None, None, kind)])
+            out.append(a_case([1] * 10, [e] * 10))
+    # empty model against empty ids / no rows; empty rows with non-empty account rows and the reverse
+    for views in ([{'models': [''], 'accounts': None}] * 10, [{'models': [], 'accounts': [['']]}] * 10,
+                  [{'models': [], 'accounts': []}] * 10):
+        for en in ENABLED_PINS:
+            out.append(w_case(en, '', views, r))
+    # D: no accounts; accounts only on disabled engines; each engine alone with one account per engine; duplicates
+    for en in ENABLED_PINS:
+        out.append(d_case(en, []))
+        out.append(d_case(en, [n for k, n in enumerate(ENGINE_NAMES) if not en[k]]))
+        out.append(d_case(en, ENGINE_NAMES))
+        out.append(d_case(en, OTHER_ENGINES))
+    for e in range(10):
+        alone = [int(k == e) for k in range(10)]
+        for a in range(10):
+            out.append(d_case(alone, [ENGINE_NAMES[a]]))
+        out.append(d_case(alone, [ENGINE_NAMES[(e + 1) % 10]] * 3 + [ENGINE_NAMES[e]] * 2))
+    # no extra accounts anywhere
+    for limits in (0, 1):
+        out.append(a_case([1] * 10, [a_engine(None, limits, 'absent', 'ready', 1, 1, [])] * 10))
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = [{'p': 'T', 'enabled': en} for en in ENABLED_PINS]
-    cases += w_pins() + a_pins()
+    fixed = fixed_cases()
+    cases += w_pins() + a_pins() + fixed
+    print(f'cases: {len(cases)} fixed ({len(fixed)} added by LMAP-AAP) + {args.random} random')
     for _ in range(args.random):
         k = r.random()
         if k < 0.1:
             cases.append({'p': 'T', 'enabled': r_enabled(r)})
-        elif k < 0.55:
+        elif k < 0.3:
+            cases.append(r_d(r))
+        elif k < 0.65:
             cases.append(r_w(r))
         else:
             cases.append(r_a(r))
@@ -271,14 +286,17 @@ def flags(en):
 
 
 def harness_line(cs):
-    """the host side: the flags / codes it passes (removed `=== true`, provider / providerInvalid truthiness,
-    kind codes from exact strings)"""
+    """the host side: the flags / kinds it passes (removed `=== true`, provider / providerInvalid truthiness,
+    kinds from exact strings, an account engine that is no engine dropped)"""
     p = cs['p']
     if p == 'T':
         return f"T {flags(cs['enabled'])}"
     if p == 'W':
         rows = lambda rs: '/'.join(f'{e}:{x}' for e, x in rs) or '-'
         return f"W {flags(cs['enabled'])} {cs['model']} {rows(cs['mrows'])} {rows(cs['arows'])}"
+    if p == 'D':
+        known = ','.join(str(ENGINE_NAMES.index(x)) for x in cs['accounts'] if x in ENGINE_NAMES) or '-'
+        return f"D {flags(cs['enabled'])} {known}"
     if p == 'A':
         parts = []
         for e in cs['engines']:
@@ -372,21 +390,22 @@ def run_cases(cases, expect):
 
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
+FIRST_WALK = 'if want[e] && !found[e] && string_eq(id, model) {\n      found[e] = true;\n    }\n    i = i + 1;'
 MUTANTS = [
-    ('target_enabled', 'if retired_index(true, names[k]) < 0 && enabled[k] != 0 {', 'if retired_index(true, names[k]) < 0 && enabled[k] == 0 {'),
-    ('want_skip', 'if want[e] && !found[e] && string_eq(vec_get::<String>(model_ids, i), model)',
-     'if !found[e] && string_eq(vec_get::<String>(model_ids, i), model)'),
-    ('model_eq', 'string_eq(vec_get::<String>(model_ids, i), model)', 'len(vec_get::<String>(model_ids, i)) == len(model)'),
-    ('model_never', '      found[e] = true;\n    }\n    i = i + 1;', '      found[e] = false;\n    }\n    i = i + 1;'),
-    ('account_skip', 'while j < len(account_model_ids)\n', 'while j < 0\n'),
+    ('target_enabled', 'if !retired && enabled_at(enabled, e) {', 'if !retired && !enabled_at(enabled, e) {'),
+    ('want_skip', FIRST_WALK, FIRST_WALK.replace('want[e] && ', '')),
+    ('model_eq', FIRST_WALK, FIRST_WALK.replace('string_eq(id, model)', 'len(id) == len(model)')),
+    ('model_never', FIRST_WALK, FIRST_WALK.replace('found[e] = true', 'found[e] = false')),
+    ('account_skip', 'while j < len(account_rows)\n', 'while j < 0\n'),
     ('out_want', '    if found[k] {', '    if want[k] {'),
-    ('metered_bedrock', 'let metered: bool = account_kind == KIND_API_KEY || account_kind == KIND_BEDROCK;',
-     'let metered: bool = account_kind == KIND_API_KEY;'),
-    ('limits_removed', 'if limits_on != 0 && !metered && removed == 0 {', 'if limits_on != 0 && !metered {'),
-    ('ready_bit', 'f = f + 4 + 8;', 'f = f + 4;'),
-    ('extra_limits_on', 'if limits_on != 0 && provider[i] == 0', 'if provider[i] == 0'),
-    ('extra_invalid', 'provider[i] == 0 && provider_invalid[i] == 0 && a', 'provider[i] == 0 && a'),
-    ('extra_bedrock', 'a != KIND_API_KEY && a != KIND_BEDROCK {', 'a != KIND_API_KEY {'),
+    ('metered_bedrock', 'return k != AuthKind::Other;', 'return k == AuthKind::ApiKey;'),
+    ('limits_removed', 'limits_applicable: limits_on && !metered && !removed,', 'limits_applicable: limits_on && !metered,'),
+    ('ready_off', 'ready_off: removed }', 'ready_off: false }'),
+    ('extra_limits_on', 'move out, limits_on && !a.provider', 'move out, !a.provider'),
+    ('extra_invalid', '&& !a.provider_invalid && !is_metered(a.auth)', '&& !is_metered(a.auth)'),
+    ('extra_metered', '&& !a.provider_invalid && !is_metered(a.auth)', '&& !a.provider_invalid'),
+    ('delegable_never', '{\n      return true;\n    }\n    i = i + 1;', '{\n      return false;\n    }\n    i = i + 1;'),
+    ('delegable_any_engine', 'if want[engine_pos(a.engine)] {', 'if engine_pos(a.engine) < 10 {'),
 ]
 
 
@@ -414,6 +433,17 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one call of a lane, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -427,23 +457,58 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (smoke, loaded; hand and Pruv alternating, median ns per call over {args.rounds} '
-              f'rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf (smoke; hand and Pruv alternating, median ns per call over {args.rounds} rounds; '
+              f'ratio = Pruv / hand; Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<10} n={n:<7} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<10} n={n:<7} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+# ---------------------------------------------------------------- structure
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd_ = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd_)} in hand, '
-          + ('same names in the same order' if pv == hd_ else f'DIFFER {pv} != {hd_}'))
-    return pv != hd_
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body_ in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body_.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^([ \t]*)(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index(f'\n{m.group(1)}}}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()
