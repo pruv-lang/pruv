@@ -1,76 +1,110 @@
+// LMAP-ACA hand Rust: the remote result filters of Lair dc75b4738 src/backend/remote-result.ts.
 use std::collections::HashSet;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gate { Skip, ListOnly, SelectionOnly, Both }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sandbox { Absent, Plain, Commands }
 
 pub fn phone_engine_keep(enabled: bool, has_install: bool) -> bool {
     enabled || has_install
 }
 
-pub fn row_keep(temporary: &[i64]) -> Vec<i64> {
+pub fn row_keep(temporary: &[bool]) -> Vec<usize> {
+    let n = temporary.len();
     let mut out = Vec::new();
-    for (i, &flag) in temporary.iter().enumerate() {
-        if flag == 0 {
-            out.push(i as i64);
+    let mut i = 0;
+    while i < n {
+        let t = temporary[i];
+        if !t {
+            out.push(i);
         }
+        i += 1;
     }
     out
 }
 
-pub fn gate_code(has_list: bool, hidden_selected: bool) -> i64 {
-    let mut code = 0;
+pub fn gate(has_list: bool, hidden_selected: bool) -> Gate {
     if has_list {
-        code += 1;
+        if hidden_selected {
+            return Gate::Both;
+        }
+        return Gate::ListOnly;
     }
     if hidden_selected {
-        code += 2;
+        return Gate::SelectionOnly;
     }
-    code
+    Gate::Skip
 }
 
 pub fn first_request_hidden(is_temporary: bool) -> bool {
     is_temporary
 }
 
-pub fn temp_only_paths(shared: &[String], temp_paths: &[String]) -> Vec<i64> {
+pub fn temp_only_paths(shared: &[String], temp_paths: &[String]) -> Vec<usize> {
     let mut excluded: HashSet<&str> = HashSet::new();
-    for key in shared {
-        excluded.insert(key.as_str());
+    let m = shared.len();
+    let mut j = 0;
+    while j < m {
+        excluded.insert(&shared[j]);
+        j += 1;
     }
+    let n = temp_paths.len();
     let mut out = Vec::new();
-    for (i, item) in temp_paths.iter().enumerate() {
-        if shared.is_empty() || !excluded.contains(item.as_str()) {
-            out.push(i as i64);
+    let mut i = 0;
+    while i < n {
+        if m == 0 || !excluded.contains(temp_paths[i].as_str()) {
+            out.push(i);
         }
+        i += 1;
     }
     out
 }
 
-pub fn status_keep(paths: &[String], temp_only: &[String]) -> Vec<i64> {
+pub fn status_keep(paths: &[String], temp_only: &[String]) -> Vec<usize> {
     let mut excluded: HashSet<&str> = HashSet::new();
-    for key in temp_only {
-        excluded.insert(key.as_str());
+    let m = temp_only.len();
+    let mut j = 0;
+    while j < m {
+        excluded.insert(&temp_only[j]);
+        j += 1;
     }
+    let n = paths.len();
     let mut out = Vec::new();
-    for (i, item) in paths.iter().enumerate() {
-        if temp_only.is_empty() || !excluded.contains(item.as_str()) {
-            out.push(i as i64);
+    let mut i = 0;
+    while i < n {
+        if m == 0 || !excluded.contains(paths[i].as_str()) {
+            out.push(i);
         }
+        i += 1;
     }
     out
 }
 
-pub fn attention_keep(items: &[String], hidden: &[String]) -> Vec<i64> {
+pub fn attention_keep(items: &[String], hidden: &[String]) -> Vec<usize> {
     let mut excluded: HashSet<&str> = HashSet::new();
-    for key in hidden {
-        excluded.insert(key.as_str());
+    let m = hidden.len();
+    let mut j = 0;
+    while j < m {
+        excluded.insert(&hidden[j]);
+        j += 1;
     }
+    let n = items.len();
     let mut out = Vec::new();
-    for (i, item) in items.iter().enumerate() {
-        if hidden.is_empty() || !excluded.contains(item.as_str()) {
-            out.push(i as i64);
+    let mut i = 0;
+    while i < n {
+        if m == 0 || !excluded.contains(items[i].as_str()) {
+            out.push(i);
         }
+        i += 1;
     }
     out
 }
 
-pub fn strip_sandbox(has_commands: bool) -> bool {
-    has_commands
+pub fn strip_sandbox(sandbox: Sandbox) -> bool {
+    match sandbox {
+        Sandbox::Commands => true,
+        _ => false,
+    }
 }

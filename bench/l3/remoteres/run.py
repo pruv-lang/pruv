@@ -1,123 +1,117 @@
-"""LMAP-OW remote-result differential judge, proof mutants, and performance smoke."""
+"""LMAP-ACA remote-result differential judge, proof mutants, structure check and performance smoke.
+
+Judged Lair code: `withoutSandboxCommands`, `phoneEngines` and `forRemote` of src/backend/remote-result.ts,
+and the engine id list of src/shared/contracts.ts. No Lair text is kept here: ranges are cut by number and hash.
+"""
 import argparse
+import functools
+import hashlib
 import importlib.util
 import json
+import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
+
 WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/remoteres.rs'
-LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = 'ebf521df'
+LAIR_COMMIT = 'dc75b4738'
+LAIR = Path(os.environ.get('LAIR_REPO') or Path.home() / 'Projects/lair')
 SOURCE = 'src/backend/remote-result.ts'
-ENGINE_IDS = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor']
+CONTRACTS = 'src/shared/contracts.ts'
+# (path, first line, last line, sha256 of those lines joined by '\n'). Lines 2-3 of SOURCE are its imports.
+RANGES = (
+    (SOURCE, 1, 1, '9caef07098ecefb956b5aba83f56ee937e92a6effb3fa394040829f15a5aea44'),
+    (SOURCE, 4, 68, 'eb5a2b8aa5f15c766e2dda1d2e181ec94b6695512517917d6b610b5c8ce916b7'),
+    (CONTRACTS, 466, 466, '9c51e8a54c67ca399e6e5891cad0669ad2a768c08487cf99ededdde0fda36f42'),
+)
+# the line of SOURCE that lists the keys a hidden selection deletes
+SELECTION_LINE = 52
 
-# The two imports (2–3) are replaced by the runtime prelude. Node erases the types.
-EXCERPTS = [(1, r'''// 원격 기기로 돌려주는 응답에서 임시 대화와 Codex 격리 복구 명령을 거르는 함수들(service.ts 에서 꺼냄).
-'''), (4, r'''
-/** 다른 컴퓨터로 가는 엔진 상태에서 Codex 격리 복구 명령(sandbox.commands)을 뺀 복사본. 원본은 바꾸지 않고, 뺄 것이 없으면 그대로 돌려준다. */
-export function withoutSandboxCommands<T extends { engine?: EngineInfo; engines?: Record<EngineId, EngineInfo> }>(state: T): T {
-  const strip = (info: EngineInfo | undefined): EngineInfo | undefined => {
-    if (!info?.sandbox || !('commands' in info.sandbox)) return info;
-    const { commands: _commands, ...sandbox } = info.sandbox;
-    return { ...info, sandbox };
-  };
-  let next = state;
-  if (state.engines && typeof state.engines === 'object' && !Array.isArray(state.engines)) {
-    const engines = Object.fromEntries(Object.entries(state.engines).map(([id, info]) => [id, strip(info)])) as Record<EngineId, EngineInfo>;
-    next = { ...next, engines };
-  }
-  if (state.engine && typeof state.engine === 'object') next = { ...next, engine: strip(state.engine) };
-  return next;
-}
 
-/**
- * 폰에 보내는 엔진 목록(remote-meta)에서 꺼진 엔진을 뺀다(docs/notes/engine-switch-2026-11-06.md 설계 5번). 폰 와이어 형식은 그대로고 목록이 짧아질 뿐이다.
- * 목록은 '새로 고를 수 있는 엔진'이라 켜진 엔진만 싣는다. 폰은 기존 대화의 엔진 이름을 폰 계약의 엔진 id 로 표시할 수 있다.
- */
-export function phoneEngines(engines: Record<EngineId, EngineInfo>, enabled: EngineEnabled): Record<EngineId, EngineInfo> {
-  // 설치·업데이트가 도는 엔진은 꺼졌어도 남겨 폰이 그 작업을 취소할 수 있게 한다(engine.updateCancel 이 이 목록에서 작업 번호를 찾는다).
-  return Object.fromEntries(ENGINE_IDS.filter(id => enabled[id] || engines[id]?.install).map(id => [id, engines[id]])) as Record<EngineId, EngineInfo>;
-}
-
-/**
- * 원격에 돌려주는 값이 화면 상태면 임시 대화를 통째로 뺀다: 대화 목록·선택한 대화 본문·초안·확인할 일·그 대화 작업 폴더 상태.
- * 소식 수·실행 중 수는 화면이 이 목록과 확인할 일에서 세므로 따로 빼지 않아도 된다. 화면 상태가 아닌 값은 그대로 둔다.
- */
-export function forRemote(result: AppRequestResult, deps: { isTemporary(id: string): boolean; sessions(): Iterable<Session> }): AppRequestResult {
-  let state = result as Partial<Snapshot> | null;
-  if (!state || typeof state !== 'object' || Array.isArray(state)) return result;
-  state = withoutSandboxCommands(state);
-  // 기계 자원 보기 자세히 결과: 임시 대화의 줄(대화 줄·위임 줄)은 제목·번호가 새지 않게 뺀다. rows 가 없으면 그대로다.
-  const resourceRows = (state as { rows?: unknown }).rows;
-  if (Array.isArray(resourceRows)) {
-    const kept = resourceRows.filter((row: { sessionId?: unknown } | null) => { const id = row?.sessionId; return typeof id !== 'string' || !deps.isTemporary(id); });
-    if (kept.length !== resourceRows.length) state = { ...state, rows: kept } as Partial<Snapshot>;
-  }
-  const firstLink = state.firstRun?.firstRequest;
-  if (firstLink && deps.isTemporary(firstLink.sessionId)) state = { ...state, firstRun: { ...state.firstRun!, firstRequest: null } };
-  const hasList = Array.isArray(state.sessions);
-  const hiddenSelected = Boolean(state.session?.temporary);
-  if (!hasList && !hiddenSelected) return state === result ? result : state as AppRequestResult;
-  const next = { ...state } as Partial<Snapshot> & Record<string, unknown>;
-  if (hiddenSelected) {
-    next.session = null; next.draft = null;
-    for (const key of ['olderTurns', 'directDelegations', 'usage', 'sessionLockReason', 'sessionRelocatable', 'handoffPlan', 'steerable', 'sessionRun']) delete next[key];
-  }
-  if (hasList) {
-    const hidden = new Set(state.sessions!.filter(row => row.temporary).map(row => row.id));
-    const keptPaths = new Set<string>(state.sessions!.filter(row => !row.temporary).map(row => row.projectPath));
-    next.sessions = state.sessions!.filter(row => !row.temporary);
-    if (Array.isArray(state.attention)) next.attention = state.attention.filter(item => !hidden.has(item.sessionId));
-    // 임시 대화만 쓰는 작업 폴더의 상태는 뺀다. 프로젝트·정리 폴더·앱 작업 폴더가 가리키는 것은 남긴다.
-    if (state.folderStatus && hidden.size) {
-      const shared = new Set<string>([state.workspace?.path ?? '', ...(state.projects ?? []).map(project => project.path),
-        ...(state.folders ?? []).flatMap(folder => folder.path ? [folder.path] : []), ...keptPaths]);
-      const tempOnly = [...deps.sessions()].filter(session => session.temporary).map(session => session.projectPath).filter(path => !shared.has(path));
-      if (tempOnly.length) next.folderStatus = Object.fromEntries(Object.entries(state.folderStatus).filter(([path]) => !tempOnly.includes(path)));
-    }
-  }
-  return next as AppRequestResult;
-}
-''')]
+def source_text(directory, path):
+    if directory:
+        return (directory / path).read_text(encoding='utf-8')
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'],
+                          check=True, capture_output=True, encoding='utf-8').stdout
 
 
 def lair_copy(directory):
-    orig = ((directory / SOURCE).read_text(encoding='utf-8') if directory else
-            subprocess.run(['git', '-C', str(LAIR), 'show', f'{COMMIT}:{SOURCE}'],
-                           check=True, capture_output=True, encoding='utf-8').stdout)
-    source_lines = orig.split('\n')
-    for start, excerpt in EXCERPTS:
-        for i, line in enumerate(excerpt.split('\n')[:-1], start):
-            if i > len(source_lines) or line != source_lines[i - 1]:
-                raise ValueError(f'{SOURCE}:{i} differs from {COMMIT}')
+    """Cut the judged ranges into work/lair/lair.ts. Returns (directory, engine ids, selection keys)."""
+    texts = {path: source_text(directory, path).split('\n') for path in (SOURCE, CONTRACTS)}
+    cuts = []
+    for path, first, last, want in RANGES:
+        cut = texts[path][first - 1:last]
+        if len(cut) != last - first + 1 or hashlib.sha256('\n'.join(cut).encode()).hexdigest() != want:
+            raise ValueError(f'{path}:{first}-{last} differs from {LAIR_COMMIT}')
+        cuts.append('\n'.join(cut))
+    header, body, ids_line = cuts
+    ids = re.findall(r"'(\w+)'", ids_line)
+    line = texts[SOURCE][SELECTION_LINE - 1]
+    keys = re.findall(r"'(\w+)'", line[line.index('['):line.index(']') + 1])
+    if not ids or not keys:
+        raise ValueError('no engine ids or selection keys in the cut lines')
     dst = WORK / 'lair'
     dst.mkdir(exist_ok=True)
-    prelude = f'const ENGINE_IDS = {json.dumps(ENGINE_IDS)};\n'
-    (dst / 'lair.ts').write_text(prelude + ''.join(t for _, t in EXCERPTS), encoding='utf-8')
-    return dst
+    # host glue: the EngineId type stub (Node strips the types)
+    (dst / 'lair.ts').write_text(f'type EngineId = string;\n{ids_line}\n{header}\n{body}\n', encoding='utf-8')
+    print(f'source: {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    return dst, ids, keys
 
 
 def session(id_, path, temporary):
     return {'id': id_, 'projectPath': path, 'temporary': temporary}
 
 
-def fixture(**fields):
+def fixture(engines, **fields):
     return {
         'rows': [], 'all': [], 'resource': [], 'attention': [], 'first': None,
         'selected': False, 'workspace': None, 'projects': [], 'folders': [], 'status': [],
-        'enabled': [False] * len(ENGINE_IDS), 'install': [False] * len(ENGINE_IDS), 'sandbox': [0, 0],
+        'enabled': [False] * engines, 'install': [False] * engines, 'sandbox': [0, 0],
         **fields,
     }
 
 
-def gen_cases(seed, size):
+def fixed_cases(fx, engines):
+    """Boundaries that the random generator rarely makes (LMAPWXWY-T1)."""
+    shown = session('shown', '/kept', False)
+    temp = session('temp', '/temp', True)
+    both = [shown, temp]
+    # no resource rows; one row: temporary, not temporary, a non-string id, a null row
+    cases = [fx(resource=r, all=both, rows=both) for r in ([], ['temp'], ['shown'], [4], [None])]
+    # all rows temporary
+    cases.append(fx(rows=[temp, session('temp2', '/temp2', True)], all=[temp], resource=['temp', 'temp'],
+                    attention=['temp', 'temp2'], status=['/temp', '/temp2']))
+    # all four gate values
+    cases += [fx(rows=rows, selected=selected, all=both, attention=['temp', 'shown'])
+              for rows in (None, both) for selected in (False, True)]
+    # nothing hidden, attention not empty
+    cases.append(fx(rows=[shown], all=[shown], attention=['shown', 'temp']))
+    # a temporary-only path equal to the workspace path
+    cases.append(fx(rows=[temp], all=[temp], workspace='/temp', status=['/temp']))
+    # empty workspace and a temporary session with an empty path
+    cases.append(fx(rows=[temp], all=[session('empty', '', True)], workspace='', status=['', '/temp']))
+    # duplicate status keys
+    cases.append(fx(rows=[temp], all=[temp], status=['/temp', '/temp', '/kept', '/kept']))
+    # every sandbox value on `engine` and on one `engines` entry
+    cases += [fx(sandbox=[a, b]) for a in range(3) for b in range(3)]
+    # all engines disabled, one installing
+    cases.append(fx(install=[i == engines - 1 for i in range(engines)]))
+    return cases
+
+
+def gen_cases(seed, size, engines):
+    fx = functools.partial(fixture, engines)
     visible = session('visible', '/kept', False)
     hidden = session('hidden', '/hidden', True)
     mounted = [
@@ -125,75 +119,111 @@ def gen_cases(seed, size):
         for i, path in enumerate(['/root', '/project', '/folder', '/kept', '/hidden', '', '/한😀', '/한😀'])
     ]
     cases = [
-        fixture(rows=rows, selected=selected, all=[hidden], first='hidden',
+        fx(rows=rows, selected=selected, all=[hidden], first='hidden',
                 resource=['hidden', 'visible', None, 4, {}, False], attention=['hidden', 'visible'],
                 status=['/hidden'], sandbox=[2, 1])
         for rows in (None, [], [visible, hidden])
         for selected in (False, True)
     ]
     cases += [
-        fixture(rows=[hidden, visible, session('another', '/kept', False)], all=[hidden, *mounted],
+        fx(rows=[hidden, visible, session('another', '/kept', False)], all=[hidden, *mounted],
                 attention=['hidden', 'visible', 'hidden', 'unknown'], first='visible',
                 workspace='/root', projects=['/project', '/project'], folders=['', '/folder'],
                 status=['/root', '/project', '/folder', '/kept', '/hidden', '', '/한😀', '/한', '2', '1'],
-                enabled=[True, False, False, True] + [False] * 6,
-                install=[False, True, False, True] + [False] * 6, sandbox=[1, 2]),
-        fixture(rows=[hidden], all=[hidden, session('empty', '', True)], status=['', '/hidden']),
-        fixture(rows=[hidden], all=[], status=['', '/hidden']),
-        fixture(rows=[visible], all=[hidden], status=['/hidden']),
-        fixture(),
+                enabled=[True, False, False, True] + [False] * (engines - 4),
+                install=[False, True, False, True] + [False] * (engines - 4), sandbox=[1, 2]),
+        fx(rows=[hidden], all=[hidden, session('empty', '', True)], status=['', '/hidden']),
+        fx(rows=[hidden], all=[], status=['', '/hidden']),
+        fx(rows=[visible], all=[hidden], status=['/hidden']),
+        fx(),
     ]
+    base = len(cases)
+    cases += fixed_cases(fx, engines)
+    fixed = len(cases) - base
     rng = random.Random(seed)
     paths = ['', '/root', '/root/', '/ROOT', '/project', '/폴더', '/😀', '/é', '/e\u0301', '2', '__proto__']
     ids = ['', 'a', 'b', '가', '😀', 'missing']
     for _ in range(size):
         all_sessions = [session(id_, rng.choice(paths), bool(rng.getrandbits(1))) for id_ in ids[:-1]]
-        cases.append(fixture(
+        cases.append(fx(
             rows=None if rng.random() < .25 else rng.sample(all_sessions, rng.randrange(len(ids))),
             all=all_sessions, resource=rng.choices(ids + [None, 2, {}, False], k=rng.randrange(9)),
             attention=rng.choices(ids, k=rng.randrange(9)), first=rng.choice(ids + [None]),
             selected=bool(rng.getrandbits(1)), workspace=rng.choice(paths + [None]),
             projects=rng.choices(paths, k=rng.randrange(5)), folders=rng.choices(paths, k=rng.randrange(5)),
             status=rng.choices(paths, k=rng.randrange(12)),
-            enabled=[bool(rng.getrandbits(1)) for _ in ENGINE_IDS],
-            install=[bool(rng.getrandbits(1)) for _ in ENGINE_IDS],
+            enabled=[bool(rng.getrandbits(1)) for _ in range(engines)],
+            install=[bool(rng.getrandbits(1)) for _ in range(engines)],
             sandbox=[rng.randrange(3), rng.randrange(3)],
         ))
-    return cases
+    return cases, fixed
 
 
 def check_structure():
-    pattern = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pruv, hand = (pattern.findall(path.read_text()) for path in (ROOT, HAND))
-    if pruv != hand or not pruv:
-        raise ValueError(f'function order differs: {pruv} != {hand}')
-    print(f'structure diff 0 ({len(pruv)} functions)')
+    """root.pruv against the hand: the same types (with member names) and fns in file order, and per fn the same count
+    of loops, ifs, matches, equality tests, pushes, set inserts and set lookups."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text(encoding='utf-8'))
+    root = re.sub(r'//[^\n]*', '', ROOT.read_text(encoding='utf-8'))
+
+    def types(src):
+        return [(kind, name, tuple(m.strip() for m in body.split(',') if m.strip()))
+                for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S)]
+
+    def shape(body, pruv):
+        # contract lines are not code
+        body = re.sub(r'(?m)^\s*(?:requires|ensures|invariant|decreases)\b.*$', '', body)
+        calls = (r'vec_push::', r'set_insert::', r'set_contains::') if pruv else (r'\.push\(', r'\.insert\(', r'\.contains\(')
+        return tuple(len(re.findall(p, body)) for p in (r'\bwhile\b', r'\bif\b', r'\bmatch\b', r'==|!=') + calls)
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)(.*?)^\}', src, re.M | re.S)
+
+    diffs = 0
+    ht, rt = types(hand), types(root)
+    hf, rf = fns(hand), fns(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    if [n for n, _ in hf] != [n for n, _ in rf]:
+        diffs += 1
+        print(f'fns differ: hand {[n for n, _ in hf]}\n  root {[n for n, _ in rf]}')
+    for (name, h), (_, r) in zip(hf, rf):
+        if shape(h, False) != shape(r, True):
+            diffs += 1
+            print(f'  {name}: loop/if/match/eq/push/insert/contains hand {shape(h, False)}, root {shape(r, True)}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs) or not hf
 
 
 def judge(args):
-    fixtures = gen_cases(args.seed, args.random)
+    lair, ids, keys = lair_copy(args.lair_copy)
+    fixtures, fixed = gen_cases(args.seed, args.random, len(ids))
     source = WORK / 'cases.json'
-    source.write_text(json.dumps(fixtures), encoding='utf-8')
+    source.write_text(json.dumps({'selectionKeys': keys, 'cases': fixtures}), encoding='utf-8')
     output = subprocess.check_output(
-        ['node', str(HERE / 'judge.mjs'), str(lair_copy(args.lair_copy)), str(source)],
+        ['node', str(HERE / 'judge.mjs'), str(lair), str(source)],
         encoding='utf-8', timeout=120,
     ).splitlines()
     if len(output) != len(fixtures):
         raise ValueError('judge returned the wrong number of cases')
     wire, expected = zip(*(line.split('\t') for line in output))
     (WORK / 'cases.txt').write_text('\n'.join(wire) + '\n', encoding='utf-8')
+    print(f'{len(fixtures)} cases, {fixed} of them new fixed cases')
     return expected
 
 
 MUTANTS = [
-    ('negate_temporary', 'if temporary[i] == 0 {', 'if temporary[i] != 0 {'),
-    ('drop_hidden', 'if len(hidden) == 0 || !set_contains::<ref str>(excluded, vec_get::<String>(items, i)) {',
-     'if true {'),
+    ('negate_temporary', 'if !t {', 'if t {'),
+    ('drop_hidden', 'if m == 0 || !set_contains::<ref str>(excluded, vec_get::<String>(items, i)) {', 'if true {'),
     ('missing_workspace', 'let _added: bool = set_insert::<ref str>(inout excluded, vec_get::<String>(shared, j));',
      'if j > 0 { let _added: bool = set_insert::<ref str>(inout excluded, vec_get::<String>(shared, j)); }'),
-    ('index_off_by_one', 'if temporary[i] == 0 {\n      out = vec_push::<i64>(move out, i);',
-     'if temporary[i] == 0 {\n      out = vec_push::<i64>(move out, i + 1);'),
+    ('index_off_by_one', 'if !t {\n      out = vec_push::<usize>(move out, i);',
+     'if !t {\n      out = vec_push::<usize>(move out, i + 1);'),
     ('enabled_install_mixup', 'return enabled || has_install;', 'return enabled || enabled;'),
+    ('gate-swap', '    return Gate::ListOnly;\n  }\n  if hidden_selected {\n    return Gate::SelectionOnly;',
+     '    return Gate::SelectionOnly;\n  }\n  if hidden_selected {\n    return Gate::ListOnly;'),
+    ('sandbox-plain-strips', 'Sandbox::Commands => { return true; }',
+     'Sandbox::Commands => { return true; }\n    Sandbox::Plain => { return true; }'),
 ]
 
 
@@ -201,21 +231,22 @@ class Rejected(Exception):
     pass
 
 
-def build(g, compiler, backend, label, root=ROOT):
+def build(g, compiler, backend, label, root=ROOT, extra_flags=()):
     out = WORK / label
     out.mkdir(parents=True, exist_ok=True)
     manifest = out / 'pruv.json'
     manifest.write_text((HERE / 'pruv.json').read_text())
     local_root = out / 'root.pruv'
     local_root.write_text(root.read_text())
-    result = g.compile_pruv(compiler, str(local_root), str(out), backend, ['--manifest', str(manifest)])
+    result = g.compile_pruv(compiler, str(local_root), str(out), backend, ['--manifest', str(manifest), *extra_flags])
     if result['rc']:
         if result['rc'] > 0 and any(error.get('code') for error in result['errors']):
             raise Rejected(result['errors'])
         raise RuntimeError(result['stderr'])
     extra = []
     if result['ll']:
-        extra, error = g.build_llvm_objects(result['ll'], 'remoteres', str(out))
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra, error = llvm_lto.host_objects(g.RUSTC, clang, result['ll'], REPO / 'pruvc/runtime.c', str(out), 'remoteres')
         if error:
             raise RuntimeError(error)
     harness = out / 'main.rs'
@@ -246,7 +277,7 @@ def differences(exe, expected, mutant=False):
     return diffs
 
 
-def run_mutants(g, compiler, backend, expected):
+def run_mutants(g, compiler, backend, expected, flags):
     original = ROOT.read_text()
     survived = False
     for name, old, new in MUTANTS:
@@ -257,7 +288,7 @@ def run_mutants(g, compiler, backend, expected):
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text(original.replace(old, new))
         try:
-            exe = build(g, compiler, backend, label, source)
+            exe = build(g, compiler, backend, label, source, flags)
         except Rejected as error:
             print(f'{name}: rejected ({error.args[0][0].get("code")})')
             continue
@@ -267,6 +298,18 @@ def run_mutants(g, compiler, backend, expected):
     return survived
 
 
+def memory(exe, cell, lane):
+    """allocations and peak heap of one lane run alone, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'mem {cell} {lane}: exit {p.returncode}')
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf(exe, rounds, cells):
     failed = False
     for cell in cells:
@@ -274,41 +317,46 @@ def run_perf(exe, rounds, cells):
         rows = {row['lane']: row for row in map(json.loads, output.splitlines())}
         for lane, pruv in rows.items():
             if lane.endswith('_pruv'):
-                hand = rows[lane[:-5] + '_hand']
+                name = lane[:-5]
+                hand = rows[name + '_hand']
                 ratio = pruv['median_ns'] / max(1, hand['median_ns'])
                 matches = pruv['check'] == hand['check']
                 failed |= not matches
-                print(f'{cell:4} {lane[:-5]:16} {hand["per_call_ns"]:10.2f} ns hand  '
-                      f'{pruv["per_call_ns"]:10.2f} ns pruv  ratio {ratio:.3f}  '
-                      f'allocs/round {hand["allocs_per_round"]}/{pruv["allocs_per_round"]}'
+                mp, mh = memory(exe, cell, lane), memory(exe, cell, name + '_hand')
+                print(f'{cell:4} {name:18} {hand["per_call_ns"]:12.2f} ns hand {pruv["per_call_ns"]:12.2f} ns pruv  '
+                      f'ratio {ratio:.3f}  allocs {mh["allocs_per_round"]}/{mp["allocs_per_round"]}  '
+                      f'heap {mh["peak_heap"]}/{mp["peak_heap"]}  rss {mh["rss_kb"]}/{mp["rss_kb"]} (hand/pruv)'
                       f'{" CHECK MISMATCH" if not matches else ""}')
     return failed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+    parser.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=4000)
     parser.add_argument('--rounds', type=int, default=5)
     parser.add_argument('--cells', default='M,L,tiny')
     parser.add_argument('--lair-copy', type=Path)
+    parser.add_argument('--no-verify', action='store_true', help='pass --no-verify to pruvc (cases must kill mutants)')
     args = parser.parse_args()
+    flags = ('--no-verify',) if args.no_verify else ()
     cells = args.cells.split(',')
     if args.random < 0 or args.rounds < 1 or any(cell not in {'M', 'L', 'tiny'} for cell in cells):
         parser.error('use --random >= 0, --rounds >= 1 and --cells selected from M,L,tiny')
-    check_structure()
+    failed = check_structure()
+    if args.only == 'structure':
+        return int(failed)
     WORK.mkdir(exist_ok=True)
     expected = judge(args) if args.only != 'perf' else None
     spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
     common = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(common)
     g, _ = common.configure(WORK)
-    failed = False
     for compiler, backend in common.PAIRS:
         print(f'{compiler}/{backend}', flush=True)
         try:
-            exe = build(g, compiler, backend, f'{compiler}_{backend}')
+            exe = build(g, compiler, backend, f'{compiler}_{backend}', extra_flags=flags)
             if expected is not None:
                 diffs = differences(exe, expected)
                 print(f'{len(expected)} cases, {len(diffs)} unexplained differences')
@@ -316,7 +364,7 @@ def main():
                     print(diff)
                 failed |= bool(diffs)
                 if not diffs and args.only in (None, 'mutants'):
-                    failed |= run_mutants(g, compiler, backend, expected)
+                    failed |= run_mutants(g, compiler, backend, expected, flags)
             if args.only in (None, 'perf'):
                 failed |= run_perf(exe, args.rounds, cells)
         except (Rejected, RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
