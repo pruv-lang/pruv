@@ -1,9 +1,19 @@
-// LMAP-CD hand Rust: Lair cabeafa5 src/shared/file-types.ts (whole file: KIND_BY_EXT, fileExt, fileKind,
+// LMAP-ACQ (re-port of LMAP-CD) hand Rust: Lair dc75b4738 src/shared/file-types.ts (whole file: KIND_BY_EXT, fileExt, fileKind,
 // normalizeQuery, matchesFileName), written first. Text is UTF-8 and is scanned as bytes; every table entry is ASCII.
 // The lower case is ASCII (README KD-2), NFC stays on the host (LG-19). KIND_BY_EXT is one fixed table per kind, its
 // entries compared directly against the name bytes (STRCOPY-F1: no text-constant fn per element). The substring search
 // is a byte loop (LMAPCA-G1). The fns are in the same order as root.pruv.
 #![allow(dead_code)]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Image,
+    Video,
+    Audio,
+    Doc,
+    Code,
+    Other,
+}
 
 fn is_upper(b: u8) -> bool {
     b >= 65 && b <= 90
@@ -36,7 +46,7 @@ fn ext_start(name: &str) -> usize {
     k
 }
 
-// fileExt (l15)
+// fileExt (l18)
 pub fn file_ext(name: &str) -> String {
     let lo = ext_start(name);
     push_lower(String::with_capacity(name.len() - lo), name, lo, name.len())
@@ -74,8 +84,8 @@ fn listed<const N: usize>(table: [&str; N], name: &str, lo: usize) -> bool {
     false
 }
 
-// fileKind (l19) over KIND_BY_EXT (l2), one table per kind in the TS order
-pub fn file_kind(name: &str) -> String {
+// fileKind (l22) over KIND_BY_EXT (l2), one table per kind in the TS order
+pub fn file_kind(name: &str) -> FileKind {
     let image: [&str; 13] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "tif", "jfif"];
     let video: [&str; 7] = ["mp4", "mov", "webm", "mkv", "avi", "m4v", "ogv"];
     let audio: [&str; 9] = ["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "oga", "weba"];
@@ -86,24 +96,24 @@ pub fn file_kind(name: &str) -> String {
     ];
     let lo = ext_start(name);
     if listed(image, name, lo) {
-        return String::from("image");
+        return FileKind::Image;
     }
     if listed(video, name, lo) {
-        return String::from("video");
+        return FileKind::Video;
     }
     if listed(audio, name, lo) {
-        return String::from("audio");
+        return FileKind::Audio;
     }
     if listed(doc, name, lo) {
-        return String::from("doc");
+        return FileKind::Doc;
     }
     if listed(code, name, lo) {
-        return String::from("code");
+        return FileKind::Code;
     }
-    String::from("other")
+    FileKind::Other
 }
 
-// normalizeQuery (l23): the host passes NFC text (LG-19), the lower case is ASCII (KD-2)
+// normalizeQuery (l26): the host passes NFC text (LG-19), the lower case is ASCII (KD-2)
 pub fn normalize_query(value: &str) -> String {
     push_lower(String::with_capacity(value.len()), value, 0, value.len())
 }
@@ -129,7 +139,7 @@ fn contains(text: &str, part: &str) -> bool {
     false
 }
 
-// matchesFileName (l27)
+// matchesFileName (l30)
 pub fn matches_file_name(name: &str, query: &str) -> bool {
     if query.len() == 0 {
         return true;

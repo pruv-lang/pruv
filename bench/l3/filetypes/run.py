@@ -1,9 +1,9 @@
-"""LMAP-CD runner: generated cases (boundaries + random) judged by Node on the Lair source at cabeafa5
-(src/shared/file-types.ts, the whole file) with the spec judge for the known differences (README KD-1, KD-2); hand Rust
+"""LMAP-ACQ runner: generated cases (fixed + random) judged by Node on the Lair source at dc75b4738
+(src/shared/file-types.ts, lines 1-14 and 18-33) with the spec judge for the known differences (README KD-1, KD-2); hand Rust
 and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; perf cells against hand
 (file_kind M = 100 names, L = 100,000 names; matches_file_name M = 100 names, L = 10,000 names, the query taken in turn
-from an empty, an ASCII, a Korean and a missing one). Every entry takes `str` and returns `String` / bool, so every case
-runs on both back ends.
+from an empty, an ASCII, a Korean and a missing one), with allocations, peak heap and max RSS. Every entry takes `str`
+and returns `String` / `FileKind` / bool, so every case runs on both back ends. LAIR_REPO names the Lair checkout.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import os
@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = 'cabeafa5'
+LAIR_COMMIT = 'dc75b4738'
 FILE_TYPES = 'src/shared/file-types.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -34,11 +34,12 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/filetypes.rs'
 
-# The whole file at LAIR_COMMIT: 30 lines and a final newline, asserted by line count, the sha256 prefix of each line
-# and of the whole text, so a different file cannot pass.
-SOURCE_LINES = 31
-SOURCE_HASH = 'f17441b0e2fc9135'
-FIRST_LINE = "const KIND_BY_EXT: Record<string, string> = {"
+# The judged lines of FILE_TYPES at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n'). Each range
+# is asserted by number and hash, so a different file cannot pass. Lines 15-17 (an unrelated constant) are not judged.
+RANGES = [
+    (1, 14, '725da96887cc58b933a6c168a60417120ab4ffc233db77a769598466237588e7'),
+    (18, 33, '49ffe7b395ca65e41f7f00bf46a77c6951f21d2862f86a2d94c058ab4b40ea1a'),
+]
 
 
 def source_text(f):
@@ -48,18 +49,29 @@ def source_text(f):
                           check=True).stdout
 
 
+def judged_lines():
+    lines = source_text(FILE_TYPES).split('\n')
+    parts = []
+    for a, b, h in RANGES:
+        w = '\n'.join(lines[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (a, b)
+        parts.append(w)
+    return '\n'.join(parts) + '\n'
+
+
+SOURCE = judged_lines()
+# The table exts are the keys of the kind table in the judged text (lines 2-13), not a copy kept here.
+EXTS = re.findall(r"(\w+): '\w+'", '\n'.join(SOURCE.split('\n')[1:13]))
+assert len(EXTS) == 71 and len(set(EXTS)) == 71, len(EXTS)
+
+
 def lair_copy():
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    s = source_text(FILE_TYPES)
-    lines = s.split('\n')
-    assert len(lines) == SOURCE_LINES, len(lines)
-    assert lines[1] == FIRST_LINE, lines[1][:60]
-    assert hashlib.sha256(s.encode()).hexdigest()[:16] == SOURCE_HASH
-    print(f'source: {len(lines) - 1} lines of {FILE_TYPES} match {LAIR_COMMIT} (count, line 2, hash)')
-    (dst / 'lair.ts').write_text(s)
+    print(f'source: {SOURCE.count(chr(10))} lines in {len(RANGES)} ranges of {FILE_TYPES} match {LAIR_COMMIT} (number, hash)')
+    (dst / 'lair.ts').write_text(SOURCE)
     return dst
 
 
@@ -68,12 +80,6 @@ def hx(s):
     return s.encode('utf-8').hex() or '-'
 
 
-EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'heic', 'avif', 'tiff', 'tif', 'jfif', 'mp4', 'mov',
-        'webm', 'mkv', 'avi', 'm4v', 'ogv', 'mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac', 'opus', 'oga', 'weba', 'md', 'txt',
-        'pdf', 'docx', 'doc', 'csv', 'xlsx', 'xls', 'rtf', 'odt', 'ppt', 'pptx', 'js', 'ts', 'jsx', 'tsx', 'py', 'go',
-        'rs', 'rb', 'java', 'c', 'cpp', 'h', 'hpp', 'sh', 'zsh', 'bash', 'json', 'yaml', 'yml', 'toml', 'html', 'css',
-        'scss', 'sql', 'xml', 'php', 'swift', 'kt', 'dart', 'lua']
-assert len(EXTS) == 71
 # near misses (one byte off, a prefix, a suffix), other exts, prototype keys (KD-1), non-ASCII (KD-2: Kelvin sign
 # U+212A lowers to `k` in the TS only, so `m\u212av` and `\u212at` are a video / code ext there)
 OTHER_EXTS = ['', 'pn', 'pngg', 'jpe', 'mp', 'mp44', 'zip', 'tar', 'gz', 'exe', 'bak', 'markdown', 'htm', 'mjs', 'cc',
@@ -107,9 +113,21 @@ def name_of(r):
     return nfc(stem + '.' + ext)
 
 
+# Fixed boundary cases random generation rarely makes (LMAPWXWY-T1), counted apart.
+PINNED_NAMES = ['', '.', 'x.', 'a.tar.gz', 'x.PNG', 'x.SvG', '.bashrc', 'x.constructor', 'x.__proto__']
+PINNED_MATCHES = [('', ''), ('a.png', ''), ('a.png', '   '), ('a b   c.png', '   '), ('a', 'aaaaaaaa'), ('a.png', 'a.png '),
+                  ('결과 정리.png', '정리'), ('결과 정리.png', '결과 정리.PNG'), ('결과', '정리')]
+
+
+def pinned_cases():
+    cases = [f'{k} {hx(n)}' for n in PINNED_NAMES for k in 'EKQ']
+    return cases + [f'M {hx(n)} {hx(q)}' for n, q in PINNED_MATCHES]
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    cases = []
+    cases = pinned_cases()
+    print(f'fixed cases pinned apart: {len(cases)}')
     fixed = ['', '.', '..', 'a.', '.a', 'png', 'PNG', '.png', 'a.png', 'a.PNG', 'a.PnG', 'a.b.png', 'a.png.', 'a.png.zip',
              'a.tar.gz', 'a.JPEG', 'a.Md', 'a.C', 'a.H', 'a.c++', 'a.constructor', 'constructor', 'CONSTRUCTOR',
              '__proto__', 'x.__proto__', 'x.toString', 'x.hasOwnProperty', 'x.m\u212av', 'x.\u212at', '\u212at',
@@ -248,26 +266,30 @@ def run_cases(cases, expect):
 MUTANTS = [
     ('upper_lo', '  return b >= 65 && b <= 90;\n}', '  return b >= 66 && b <= 90;\n}'),
     ('upper_hi', '  return b >= 65 && b <= 90;\n}', '  return b >= 65 && b <= 89;\n}'),
-    ('lower_off', '      res = string_push_char(move res, t[k] + 32);', '      res = string_push_char(move res, t[k] + 31);'),
-    ('lower_tail', '  return string_push_str(move res, subview(t, a, hi));', '  return move res;'),
-    ('ext_first_dot', '  let mut k: i64 = len(name);\n  while k > 0 && name[k - 1] != 46',
-     '  let mut k: i64 = len(name);\n  while k > 1 && name[k - 1] != 46'),
-    ('ext_dot_kept', '  return push_lower(string_with_capacity(len(name) - lo), name, lo, len(name));',
-     '  return push_lower(string_with_capacity(len(name) - lo + 1), name, lo - 1, len(name));'),
+    ('lower_off', '      res = string_push_char(move res, i64(t[k]) + 32);', '      res = string_push_char(move res, i64(t[k]) + 31);'),
+    ('lower_tail', '  return string_push_str(move res, subview(t, i64(a), i64(hi)));', '  return move res;'),
+    ('ext_first_dot', '  let mut k: usize = len(name);\n  while k > 0 && name[k - 1] != 46',
+     '  let mut k: usize = len(name);\n  while k > 1 && name[k - 1] != 46'),
+    ('ext_dot_kept', '  return push_lower(string_with_capacity(i64(n - lo)), name, lo, n);',
+     '  return push_lower(string_with_capacity(i64(n - lo) + 1), name, lo - 1, n);'),
     ('is_no_fold', '    if is_upper(c) {\n      c = c + 32;', '    if is_upper(c) && k > 0 {\n      c = c + 32;'),
     ('is_prefix', '  if len(name) - lo != len(entry) {\n    return false;', '  if len(name) - lo < len(entry) {\n    return false;'),
-    ('listed_skip_last', '  while i < len(table)\n', '  while i + 1 < len(table)\n'),
+    ('listed_skip_last', '  while i < n\n', '  while i + 1 < n\n'),
     ('image_entry', '"heic", "avif"', '"heif", "avif"'),
     ('video_entry', '"mkv", "avi"', '"mkv", "av1"'),
     ('audio_entry', '"opus", "oga", "weba"]', '"opus", "oga", "webm"]'),
     ('doc_entry', '"rtf", "odt", "ppt", "pptx"]', '"rtf", "odt", "ppt", "ppt"]'),
     ('code_entry', '"kt", "dart", "lua"', '"kt", "dart", "luA"'),
-    ('kind_order', '    return string_from("video");', '    return string_from("audio");'),
-    ('kind_other', '  return string_from("other");', '  return string_from("Other");'),
+    ('kind_order', '    return FileKind::Video;', '    return FileKind::Audio;'),
+    ('kind_other', '  return FileKind::Other;', '  return FileKind::Code;'),
     ('match_empty', '  if len(query) == 0 {\n    return true;', '  if len(query) == 0 {\n    return false;'),
     ('match_raw_query', '  let q: String = normalize_query(query);', '  let q: String = string_from(query);'),
     ('contains_last', '  while at + len(part) <= len(text)\n', '  while at + len(part) < len(text)\n'),
-    ('contains_first', '  let mut at: i64 = 0;\n  while at + len(part)', '  let mut at: i64 = 1;\n  while at + len(part)'),
+    ('contains_first', '  let mut at: usize = 0;\n  while at + len(part)', '  let mut at: usize = 1;\n  while at + len(part)'),
+    ('svg-as-other', '"webp", "svg", "bmp"', '"webp", "webp", "bmp"'),
+    ('ext-no-dot-kept', '    k = k - 1;\n  }\n  return k;\n}',
+     '    k = k - 1;\n  }\n  if k == 0 && len(name) > 0 {\n    return 1;\n  }\n  return k;\n}'),
+    ('match-case-fold-off', '  let n: String = normalize_query(name);', '  let n: String = string_from(name);'),
 ]
 
 
@@ -296,6 +318,18 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def measure_mem(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', n, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'mem {lane} {n} exit {p.returncode}')
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -309,21 +343,57 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
+                mp, mh = measure_mem(exe, n, lane), measure_mem(exe, n, lane[:-5] + '_hand')
                 print(f"  {lane[:-5]:<9} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns (methods included) and the same types (structs / enums with their member
+    names) in file order, and per fn the same count of loops, vector reservations and pushes (a one-char push included)."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^([ \t]*)(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index(f'\n{m.group(1)}}}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::|string_push_char\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()
