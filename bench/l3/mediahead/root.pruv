@@ -3,7 +3,7 @@
 // conversion of readRuleChunkAt's offset / maxBytes (non-finite -> None, else Math.floor, saturated to i64).
 
 pub enum Image { Png, Jpeg, Webp, Gif }
-pub enum Media { Image, Audio, Video, Pdf, Nothing }
+pub enum Media { Image, Audio, Video, Pdf, Document, Nothing }
 pub struct Head { kind: Option<String>, description: Option<String> }
 pub struct Window { start: u64, length: usize }
 pub struct Cut { from: usize, to: usize, next: u64, more: bool }
@@ -57,7 +57,7 @@ fn sample_hz(sample: u8) -> usize
   return 32000;
 }
 
-// ---- imageType (:279)
+// ---- imageType (:282)
 pub fn image_type(b: [u8]) -> Option<Image> {
   let n: usize = usize(len(b));
   if n >= 8 && be32(b, 0) == 2303741511 && be32(b, 4) == 218765834 { return Some(Image::Png); }
@@ -67,7 +67,7 @@ pub fn image_type(b: [u8]) -> Option<Image> {
   return None;
 }
 
-// ---- mpegFrame (:406): frame length at `at`, 0 when a header field is invalid.
+// ---- mpegFrame (:409): frame length at `at`, 0 when a header field is invalid.
 pub fn mpeg_frame(b: [u8], at: usize) -> usize {
   let n: usize = usize(len(b));
   if n < 4 || at > n - 4 { return 0; }
@@ -128,7 +128,7 @@ fn ogg_audio(b: [u8]) -> bool {
   return audio;
 }
 
-// ---- audioHeader (:424)
+// ---- audioHeader (:427)
 pub fn audio_header(b: [u8]) -> bool {
   let n: usize = usize(len(b));
   if n >= 10 && b[0] == 73 && b[1] == 68 && b[2] == 51 && b[3] >= 2 && b[3] <= 4
@@ -265,14 +265,19 @@ fn sniff(b: [u8], total: u64) -> Media {
   return Media::Nothing;
 }
 
-// ---- thumbnailMedia (:458) + headerMedia (:463); `audio_name` is the host's fileKind(name) === 'audio'.
-pub fn header_media(b: [u8], total: u64, audio_name: bool) -> Media {
+// ---- thumbnailMedia (:461) + headerMedia (:468); `audio_name` is the host's fileKind(name) === 'audio', `office_name`
+// the host's OFFICE_EXTENSIONS.has(extname(name).toLowerCase()). zip_head: zipHead (office-thumbnail.ts:21).
+fn zip_head(b: [u8]) -> bool {
+  return usize(len(b)) >= 4 && b[0] == 80 && b[1] == 75 && b[2] == 3 && b[3] == 4;
+}
+pub fn header_media(b: [u8], total: u64, audio_name: bool, office_name: bool) -> Media {
   let media: Media = sniff(b, total);
+  if media == Media::Nothing && zip_head(b) && office_name { return Media::Document; }
   if media == Media::Video && audio_name { return Media::Audio; }
   return media;
 }
 
-// ---- safeName (:77) on the host's base name, and copyName (:59)
+// ---- safeName (:80) on the host's base name, and copyName (:62)
 fn forbidden(c: u8) -> bool
   ensures result ==> c < 128
 {
@@ -419,7 +424,7 @@ pub fn copy_name(name: str) -> bool {
   return !temporary(b);
 }
 
-// ---- memoryFileName (:259)
+// ---- memoryFileName (:262)
 pub fn memory_file_name(name: str) -> bool {
   let b: ref [u8] = str_bytes(name);
   let n: usize = usize(len(b));
@@ -443,7 +448,7 @@ pub fn memory_file_name(name: str) -> bool {
   return units <= 255;
 }
 
-// ---- memoryHead (:263). space_width / space_before: bench/l3/ghwatch (unchanged).
+// ---- memoryHead (:266). space_width / space_before: bench/l3/ghwatch (unchanged).
 fn space_width(text: str, i: usize) -> usize
     requires i < usize(len(text))
     ensures result <= 3 && result <= usize(len(text)) - i
@@ -647,7 +652,7 @@ pub fn memory_head(text: str) -> Head ! alloc
   return Head { kind: move kind, description: move description };
 }
 
-// ---- completeUtf8End (:207)
+// ---- completeUtf8End (:210)
 pub fn complete_utf8_end(b: [u8], to: usize) -> usize
   requires to <= usize(len(b))
   ensures result <= to
@@ -672,7 +677,7 @@ pub fn complete_utf8_end(b: [u8], to: usize) -> usize
   return to;
 }
 
-// ---- readRuleChunkAt (:232-256) arithmetic. None from chunk_window is 'too-large'.
+// ---- readRuleChunkAt (:235-259) arithmetic. None from chunk_window is 'too-large'.
 pub fn chunk_window(offset: Option<i64>, max_bytes: Option<i64>, size: u64) -> Option<Window> {
   if size > text_limit() { return None; }
   let mut start: u64 = 0;

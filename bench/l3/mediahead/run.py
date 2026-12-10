@@ -17,26 +17,31 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = 'afb593333'
+COMMIT = 'dc75b4738'
 LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
 BACKEND = 'src/backend/files.ts'
+OFFICE = 'src/backend/office-thumbnail.ts'
+FILE_TYPES = 'src/shared/file-types.ts'
 RANGES = [
-    (BACKEND, 22, 22, '185907f325ed8fd9561da8c4e46620ac757bfb950efcadc1ab781b6a5564cb3b'),
-    (BACKEND, 35, 47, '3b68d37673cabc5b34889b86f18766c6a6b2c343854a5f8043a8cc74432ce2bd'),
-    (BACKEND, 57, 59, '4a907acd3a5fbb9fb490f059c4ab0aba1200c0720645aaf9d2f6bb2528023c68'),
-    (BACKEND, 77, 84, 'a031a9c11d9ae98d2b7c7b2a1d3e6c8c7c94711ec87eaa5fc35837bd9933c365'),
-    (BACKEND, 169, 169, '5091f474add2d97aa9a24c429ebbe22b84aa01aa58f69b53b5f0735f1b2d1c57'),
-    (BACKEND, 207, 214, 'b3c7929bc1ca94391800893fb44a044b1613934e4100111b41e24d779eeee59e'),
-    (BACKEND, 221, 256, '9186a49348b738d81ae16250c6c03f40395aeb7be6cd2f2f153a0d1fd4a84ff4'),
-    (BACKEND, 259, 261, '36971380f647953bc548e1be9e9c00630fd7a0a7a2562bed523e8e2fa2703741'),
-    (BACKEND, 263, 276, '538e2d1ab21be57207105044e281dac9949663592f0eb049060bd82a8c9b5a45'),
-    (BACKEND, 279, 285, 'c97070e9af747be6676697beb9e1a237d6cce23cc428825718a5b369f5ad4d97'),
-    (BACKEND, 406, 418, 'b3da221f60ea8b4c7a31698baa3bf8b478b5d02b8710642e6af1e948052c8343'),
-    (BACKEND, 424, 451, '895e580952672e9b37ba0b401e555102390f010e58640a4718d87f1f6e6ba7bb'),
-    (BACKEND, 458, 461, 'ab4e5d46f1748beeb0b93fe5ea1ff450b5453b5ff2a1d2521d6348f087caeb49'),
-    (BACKEND, 463, 492, '1b801679d39a1aed46c0ee070dbde75238b96d1ab4b4208e7d2ea4d710576d52'),
+    (FILE_TYPES, 16, 16, 'bd20d15b6fe2de19a9ac62dd7451de4eccbfd002f0508ca947d3502f0b68d2f0'),
+    (OFFICE, 21, 23, '6dcc25680f49778586788c1b2f12632bce905d9788eabcf67c878b2c4fd0468b'),
+    (BACKEND, 23, 23, '185907f325ed8fd9561da8c4e46620ac757bfb950efcadc1ab781b6a5564cb3b'),
+    (BACKEND, 36, 36, '29f4d38a3bd310e77d3e35c9e141728b6baf3b90b2e5622e2a36c7342418db1e'),
+    (BACKEND, 38, 50, '3b68d37673cabc5b34889b86f18766c6a6b2c343854a5f8043a8cc74432ce2bd'),
+    (BACKEND, 60, 62, '4a907acd3a5fbb9fb490f059c4ab0aba1200c0720645aaf9d2f6bb2528023c68'),
+    (BACKEND, 80, 87, 'a031a9c11d9ae98d2b7c7b2a1d3e6c8c7c94711ec87eaa5fc35837bd9933c365'),
+    (BACKEND, 172, 172, '5091f474add2d97aa9a24c429ebbe22b84aa01aa58f69b53b5f0735f1b2d1c57'),
+    (BACKEND, 210, 217, 'b3c7929bc1ca94391800893fb44a044b1613934e4100111b41e24d779eeee59e'),
+    (BACKEND, 224, 259, '9186a49348b738d81ae16250c6c03f40395aeb7be6cd2f2f153a0d1fd4a84ff4'),
+    (BACKEND, 262, 264, '36971380f647953bc548e1be9e9c00630fd7a0a7a2562bed523e8e2fa2703741'),
+    (BACKEND, 266, 279, '538e2d1ab21be57207105044e281dac9949663592f0eb049060bd82a8c9b5a45'),
+    (BACKEND, 282, 288, 'c97070e9af747be6676697beb9e1a237d6cce23cc428825718a5b369f5ad4d97'),
+    (BACKEND, 409, 421, 'b3da221f60ea8b4c7a31698baa3bf8b478b5d02b8710642e6af1e948052c8343'),
+    (BACKEND, 427, 454, '895e580952672e9b37ba0b401e555102390f010e58640a4718d87f1f6e6ba7bb'),
+    (BACKEND, 461, 466, '9d60d5aaa3af73eeeef2f58af8ecd23eab1a28edff343ca60bedacfd7a5734c8'),
+    (BACKEND, 468, 497, '1b801679d39a1aed46c0ee070dbde75238b96d1ab4b4208e7d2ea4d710576d52'),
 ]
-PREFIX = "import { basename } from 'node:path';"
+PREFIX = "import { basename, extname } from 'node:path';"
 EXPORTS = ('export { copyName, safeName, completeUtf8End, memoryHead, mpegFrame, audioHeader, thumbnailMedia, '
            'headerMedia };')
 PIECES = {
@@ -62,15 +67,15 @@ def source(copy, path):
 
 
 def oracle(work, copy):
-    lines = source(copy, BACKEND).split('\n')
+    files = {path: source(copy, path).split('\n') for path in (BACKEND, OFFICE, FILE_TYPES)}
 
-    def block(first, last, digest):
-        text = '\n'.join(lines[first - 1:last])
+    def block(path, first, last, digest):
+        text = '\n'.join(files[path][first - 1:last])
         if hashlib.sha256(text.encode()).hexdigest() != digest:
-            raise RuntimeError(f'{BACKEND}:{first}-{last} differs from Lair {COMMIT}')
+            raise RuntimeError(f'{path}:{first}-{last} differs from Lair {COMMIT}')
         return text
 
-    blocks = [PREFIX] + [block(*r[1:]) for r in RANGES]
+    blocks = [PREFIX] + [block(*r) for r in RANGES]
     blocks.append(EXPORTS)
     path = work / 'lair.ts'
     path.write_text('\n\n'.join(blocks), encoding='utf-8')
@@ -108,6 +113,40 @@ def frame_length(b1, b2):
     if layer == 3:
         return (12 * bits // hz + padding) * 4
     return (72 if layer == 1 and version != 3 else 144) * bits // hz + padding
+
+
+def extname(path):
+    """Node's posix path.extname."""
+    start_dot, start_part, end, matched_slash, pre_dot = -1, 0, -1, True, 0
+    for i in range(len(path) - 1, -1, -1):
+        c = path[i]
+        if c == '/':
+            if not matched_slash:
+                start_part = i + 1
+                break
+            continue
+        if end == -1:
+            matched_slash, end = False, i + 1
+        if c == '.':
+            if start_dot == -1:
+                start_dot = i
+            elif pre_dot != 1:
+                pre_dot = 1
+        elif start_dot != -1:
+            pre_dot = -1
+    if start_dot == -1 or end == -1 or pre_dot == 0 or (pre_dot == 1 and start_dot == end - 1 and start_dot == start_part + 1):
+        return ''
+    return path[start_dot:end]
+
+
+def office_name(name):
+    """OFFICE_EXTENSIONS.has(extname(name).toLowerCase()); no non-ASCII character lower-cases into these letters."""
+    return extname(name).lower() in ('.docx', '.xlsx', '.pptx')
+
+
+OFFICE_NAMES = ['a.docx', 'a.xlsx', 'a.pptx', 'a.DOCX', 'a.Docx', 'a.doc', 'a.zip', 'docx', '.docx', '..docx', 'a.docx.',
+                'a.docx ', 'a.do cx', 'a.ｄｏｃｘ', 'a.docx\x00', 'a.\x1fdocx', 'x.docx', 'x.bin', 'x.PPTX', 'd/a.xlsx',
+                'a.docx/', 'd.docx/a', 'a.b.pptx', '/.docx', 'a/..docx', '...docx', 'a.XLSX']
 
 
 def generate(seed, count):
@@ -257,10 +296,10 @@ def generate(seed, count):
             body = body[:k] + bytes([body[k] ^ (1 << rng.randrange(8))]) + body[k + 1:]
         return body
 
-    def add_head(body, total=None, audio=None):
+    def add_head(body, total=None, audio=None, name='name'):
         if total is None:
             total = pick([len(body), len(body) + 1000, 0, 7, 8, 100, 1000, 70000, 2**32, 2**40])
-        add('H', bytes=body.hex(), total=total, audio=rng.random() < 0.3 if audio is None else audio)
+        add('H', bytes=body.hex(), total=total, audio=rng.random() < 0.3 if audio is None else audio, name=name)
 
     # fixed heads
     for body in [b'', b'\x89PNG\r\n\x1a\n', b'\x89PNG\r\n\x1a', b'\xff\xd8\xff', b'RIFF\x00\x00\x00\x00WEBP', b'RIFF\x00\x00\x00\x00WAVE',
@@ -271,8 +310,27 @@ def generate(seed, count):
                  b'II*\x00', b'MM\x00*', b'\x00\x00\x01\x00', b'\xff\xfe\x00\x00']:
         for audio in (False, True):
             add_head(body, len(body), audio)
+            for name in ('x.docx', 'x.bin', 'x.PPTX'):
+                add_head(body, len(body), audio, name)
             add('I', bytes=body.hex())
             add('A', bytes=body.hex())
+    # ZIP heads against office-looking names.
+    zips = [b'PK\x03\x04', b'PK\x03\x04junk\x00\xff', b'PK\x03\x04' + bytes(range(256)) * 16, b'PK\x03\x03', b'PK\x05\x06',
+            b'PK\x03', b'pk\x03\x04', b'PK\x04\x04', b'PL\x03\x04', b'QK\x03\x04',
+            # ZIP heads another rule claims first: a PDF mark in the window, ftyp / moov at byte 4.
+            b'PK\x03\x04 %PDF-', b'PK\x03\x04ftypisom\x00\x00\x00\x00', b'PK\x03\x04moov\x00\x00\x00\x00']
+    for body in zips:
+        for name in OFFICE_NAMES:
+            for audio in (False, True):
+                add_head(body, len(body), audio, name)
+                add_head(body, 2**31, audio, name)
+    # LMAPWXWY-T1: control characters around the extension, the empty name, line / paragraph separators and a BOM.
+    odd = [chr(c) for c in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+    for c in odd:
+        for name in ('a.' + c + 'docx', 'a.docx' + c, 'a' + c + '.docx', c, c + '.xlsx'):
+            add_head(zips[0], 4, False, name)
+    add_head(zips[0], 4, False, '')
+    add_head(zips[0], 4, True, '')
     for total in [0, 7, 8, 99, 100, 101]:
         add_head((100).to_bytes(4, 'big') + b'moov', total, False)
     for size in [16, 20, 24, 28]:
@@ -340,7 +398,7 @@ def generate(seed, count):
         add('D', text=text)
     # completeUtf8End
     for body in [b'', b'a', b'ab\xc3', b'ab\xc3\xa9', b'\xe2\x82', b'\xe2\x82\xac', b'\xf0\x9f\x98', b'\xf0\x9f\x98\x80', b'\x80\x80\x80',
-                 b'\x80\x80\x80\x80', b'a\xf0', b'\xff\xff', b'\xc3\xa9\xc3']:
+                 b'\x80\x80\x80\x80', b'a\xf0', b'\xff\xff', b'\xc3\xa9\xc3', b'\xe2a', b'\xf0a', b'\xf0ab', b'a\xf0\x9fa']:
         for to in range(len(body) + 1):
             add('U', bytes=body.hex(), to=to)
     # rule chunks
@@ -378,7 +436,13 @@ def generate(seed, count):
     for _ in range(count):
         op = pick('HHHHHIAAFNNCCMDDDUR')
         if op == 'H':
-            add_head(head())
+            body = head()
+            if rng.random() < 0.125:
+                body = b'PK\x03\x04' + body[:rng.randrange(len(body) + 1)]
+            name = pick(OFFICE_NAMES)
+            if rng.random() < 0.2:
+                name = ''.join(pick(list('ab./ ') + ['docx', 'XlSx', 'pptx', '.', '한', '\x00']) for _ in range(rng.randrange(6)))
+            add_head(body, name=name)
         elif op == 'I':
             add('I', bytes=image().hex())
         elif op == 'A':
@@ -438,7 +502,7 @@ def harness_line(case):
     elif op == 'F':
         fields = [raw(case['bytes']), case['at']]
     elif op == 'H':
-        fields = [raw(case['bytes']), case['total'], int(case['audio'])]
+        fields = [raw(case['bytes']), case['total'], int(case['audio']), int(office_name(case['name']))]
     elif op in ('N', 'C', 'M'):
         fields = [text(case['name'])]
     elif op == 'D':
@@ -597,6 +661,13 @@ MUTANTS = [
      'be32(b, 8) == 1464156752'),
     ('audio_name', 'root', 'if media == Media::Video && audio_name { return Media::Audio; }',
      ''),
+    ('zip_byte3', 'root', '&& b[2] == 3 && b[3] == 4;',
+     '&& b[2] == 3;'),
+    ('zip_any_name', 'root', 'zip_head(b) && office_name { return Media::Document; }',
+     'zip_head(b) { return Media::Document; }'),
+    ('zip_over_sniff', 'root', 'if media == Media::Nothing && zip_head(b)', 'if zip_head(b)'),
+    ('name_flags_swap', 'root', 'zip_head(b) && office_name { return Media::Document; }\n  if media == Media::Video && audio_name {',
+     'zip_head(b) && audio_name { return Media::Document; }\n  if media == Media::Video && office_name {'),
     ('forbidden_del', 'root', 'c < 32 || c == 127 ||',
      'c < 32 ||'),
     ('reserved_dot', 'root', 'if three && (end == 3 || b[3] == 46) { return true; }',
