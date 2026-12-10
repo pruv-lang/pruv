@@ -48,7 +48,7 @@ impl super::pruv_owned::PruvElement for State {
 }
 impl State { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 }
-#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+#[allow(dead_code, non_snake_case, unused, unused_braces, unsafe_op_in_unsafe_fn, clippy::all)]
 mod pruv_conv {
     use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
     use super::pruv_elements as pe;
@@ -81,16 +81,16 @@ mod pruv_conv {
     #[inline(always)]
     pub fn pruv_ck_or<const N: usize>(ns: [usize; N]) { let mut m = 0usize; for n in ns { m |= n; } if (m as u64) > (1u64 << 40) { for n in ns { pruv_ck(n) } } }
     #[inline(always)]
-    pub fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
+    pub unsafe fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
     #[inline(always)]
-    pub fn view_str_u(s: &str) -> PruvText {
+    pub unsafe fn view_str_u(s: &str) -> PruvText {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
     }
-    pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+    pub unsafe fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
         pruv_ck(a.len());
         let mut a = ::std::mem::ManuallyDrop::new(a);
         let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_mut_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
@@ -102,12 +102,12 @@ mod pruv_conv {
         }
         unsafe { PruvOwned::from_pruv(raw) }
     }
-    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+    pub unsafe fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
         pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
-    pub fn view_str(s: &str) -> PruvText {
+    pub unsafe fn view_str(s: &str) -> PruvText {
         pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
@@ -118,7 +118,7 @@ mod pruv_conv {
     /// element's ptr and len words only (LMAPAU-P1), never the third (the next String's cap, past the buffer for the
     /// last). Every length is checked against 2^40 (one OR, then the exact check names the first). Any other order
     /// keeps the collected views.
-    pub fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
+    pub unsafe fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
         use ::std::sync::atomic::{AtomicU8, Ordering};
         static ORDER: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 { cap, ptr, len }, 2 other
         pruv_ck(s.len());
@@ -161,9 +161,9 @@ mod pruv_conv {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
-    pub fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { text: view_str((&x.text)) } }
+    pub unsafe fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { text: view_str((&x.text)) } }
     pub fn move_Item(x: super::Item) -> pe::Item { let super::Item { text } = x; pe::Item { text: text_in(text) } }
-    pub fn view_State(x: &super::State, k: &mut Keep) -> pe::State { pe::State { tag: *(&x.tag), delta: *(&x.delta), count: *(&x.count), ready: *(&x.ready), n: *(&x.n), title: view_str((&x.title)), bytes: view_slice((&x.bytes)) } }
+    pub unsafe fn view_State(x: &super::State, k: &mut Keep) -> pe::State { pe::State { tag: *(&x.tag), delta: *(&x.delta), count: *(&x.count), ready: *(&x.ready), n: *(&x.n), title: view_str((&x.title)), bytes: view_slice((&x.bytes)) } }
     pub fn move_State(x: super::State) -> pe::State { let super::State { tag, delta, count, ready, n, title, bytes } = x; pe::State { tag: tag, delta: delta, count: count, ready: ready, n: n, title: text_in(title), bytes: vec_in(bytes) } }
 }
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
@@ -479,7 +479,7 @@ pub fn records(st: &mut State, v: &::std::vec::Vec<Item>) -> i64 {
 unsafe extern "C" fn pruv_hl_7records_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Item = &*(base as *const Item).add(i as usize);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
-    (out as *mut pruv_elements::Item).write({ use pruv_conv::*; use pruv_elements as pe; pe::Item { text: view_str("") } });
+    (out as *mut pruv_elements::Item).write(unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Item { text: view_str("") } });
 }
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]

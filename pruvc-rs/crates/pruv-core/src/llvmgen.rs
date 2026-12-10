@@ -16259,7 +16259,126 @@ fn hv_site_masks(f: &Function, hv: &HashMap<String, (String, String)>, tt: &Type
     for c in eq {
         masks.insert(c, 0);
     }
+    // GAPFIX-28 (GAPFIX27-R3): a site bound whole by a `let x = vec_get(q, i)` asks for the fields executed code reads
+    // through `x` (hv_bound_fields), not all ones
+    let mut bound = Vec::new();
+    walk_stmts(&f.body, &mut |n: Node<'_>| {
+        let Node::Let(l) = n else { return };
+        if let Expr::Call(c) = &l.value {
+            if c.name == "vec_get" && !funcs.contains_key("vec_get") && matches!(c.args.first(), Some(Expr::Var(v)) if hv.contains_key(&v.name)) {
+                if let Some(ty) = c.ty.as_deref() {
+                    bound.push((c as *const Call, l.name.clone(), ty.to_string()));
+                }
+            }
+        }
+    });
+    for (c, x, ty) in bound {
+        if let Some(m) = hv_bound_fields(f, &x, &ty, true, tt, funcs, 0) {
+            masks.insert(c, m);
+        }
+    }
     masks
+}
+
+/// GAPFIX-28: whether the local `y` of `f` is bound once, never assigned, and every executed mention is a direct operand
+/// of the builtin `string_eq` (R-6f-9a: equality does not depend on the 2^40 bound).
+fn hv_eq_only(f: &Function, y: &str, funcs: &HashMap<String, &Function>) -> bool {
+    use crate::foreign_shim::Node;
+    if funcs.contains_key("string_eq") { return false; }
+    let (mut lets, mut total, mut ok, mut bad) = (0usize, 0usize, 0usize, false);
+    walk_exec_stmts(&f.body, &mut |n: Node<'_>| match n {
+        Node::Let(l) if l.name == y => lets += 1,
+        Node::Expr(Expr::Var(v)) if v.name == y => total += 1,
+        Node::Expr(Expr::Move(v)) if v.name == y => bad = true,
+        Node::Expr(Expr::Call(c)) if c.name == "string_eq" => ok += c.args.iter().filter(|a| matches!(a, Expr::Var(v) if v.name == y)).count(),
+        _ => {}
+    });
+    fn assigns(stmts: &[Stmt], y: &str) -> bool {
+        stmts.iter().any(|s| match s {
+            Stmt::Assign(a) => a.name == y,
+            Stmt::If(i) => assigns(&i.then, y) || assigns(&i.els, y),
+            Stmt::While(w) => assigns(&w.body, y),
+            Stmt::ForMap(w) => assigns(&w.body, y),
+            Stmt::Match(m) => m.arms.iter().any(|a| assigns(&a.body, y)),
+            _ => false,
+        })
+    }
+    !bad && lets == 1 && total == ok && !assigns(&f.body, y) && f.params.iter().all(|p| p.name != y)
+}
+
+/// GAPFIX-28 (GAPFIX27-R3): the check mask (hv_site_masks bits) of the record value `x` of type `ty` in `f` (`local`: a
+/// `let` bound once in `f`; else a parameter of `f`): bit j when executed code reads field j through `x` other than as a
+/// direct `string_eq` operand (R-6f-9a), the bits a plain read parameter of a Pruv function needs when `x` is passed
+/// to it whole. None (check all) when some executed mention is anything else, `x` is assigned or bound twice, a field
+/// has no bit, or the call chain is deeper than 8.
+fn hv_bound_fields(f: &Function, x: &str, ty: &str, local: bool, tt: &TypeTable, funcs: &HashMap<String, &Function>, depth: usize) -> Option<u64> {
+    use crate::foreign_shim::{walk_expr, Node};
+    fn assigns(stmts: &[Stmt], x: &str) -> bool {
+        stmts.iter().any(|s| match s {
+            Stmt::Assign(a) => a.name == x,
+            Stmt::IndexAssign(a) => a.name == x,
+            Stmt::FieldAssign(_) => true,
+            Stmt::If(i) => assigns(&i.then, x) || assigns(&i.els, x),
+            Stmt::While(w) => assigns(&w.body, x),
+            Stmt::ForMap(w) => assigns(&w.body, x),
+            Stmt::Match(m) => m.arms.iter().any(|a| assigns(&a.body, x)),
+            _ => false,
+        })
+    }
+    if depth > 8 || assigns(&f.body, x) { return None; }
+    let is_x = |e: &Expr| matches!(e, Expr::Var(v) if v.name == x);
+    let proj = |e: &Expr| matches!(e, Expr::FieldAccess(fa) if is_x(&fa.base));
+    let (mut total, mut ok, mut lets, mut bad, mut mask) = (0usize, 0usize, 0usize, false, 0u64);
+    let (mut eq, mut calls) = (HashSet::new(), Vec::new());
+    // `let y = x.g` where `y` is only ever a direct `string_eq` operand reads field g as equality too
+    let mut eq_lets = HashSet::new();
+    walk_exec_stmts(&f.body, &mut |n: Node<'_>| {
+        if let Node::Let(l) = n {
+            if proj(&l.value) && hv_eq_only(f, &l.name, funcs) { eq_lets.insert(&l.value as *const Expr); }
+        }
+    });
+    let mut visit = |n: Node<'_>| match n {
+        Node::Let(l) if l.name == x => lets += 1,
+        Node::Expr(e) => match e {
+            Expr::Var(v) if v.name == x => total += 1,
+            Expr::Move(v) if v.name == x => bad = true,
+            Expr::FieldAccess(fa) if is_x(&fa.base) => {
+                ok += 1;
+                match tt.field_index(ty, &fa.field, None).filter(|j| *j < 63) {
+                    Some(j) if !eq.contains(&(e as *const Expr)) && !eq_lets.contains(&(e as *const Expr)) => mask |= 1u64 << j,
+                    Some(_) => {}
+                    None => bad = true,
+                }
+            }
+            Expr::Call(c) => {
+                // operands are visited after their call: mark the direct `string_eq` projections first
+                if c.name == "string_eq" && !funcs.contains_key("string_eq") {
+                    eq.extend(c.args.iter().filter(|a| proj(a)).map(|a| a as *const Expr));
+                }
+                for (k, a) in c.args.iter().enumerate().filter(|(_, a)| is_x(a)) {
+                    match funcs.get(&c.name).and_then(|h| h.params.get(k).map(|hp| (*h, hp))) {
+                        Some((h, hp)) if h.foreign.is_none() && !h.trusted() && !hp.take && hp.mode_pos.is_none() && hp.ty == ty => {
+                            ok += 1;
+                            calls.push((h, hp.name.clone()));
+                        }
+                        _ => bad = true,
+                    }
+                }
+            }
+            _ => {}
+        },
+        _ => {}
+    };
+    // `requires` too (as host_view_params: a checked entry runs it), so a read there also asks for its bound
+    for e in &f.requires {
+        walk_expr(e, &mut visit);
+    }
+    walk_exec_stmts(&f.body, &mut visit);
+    if bad || ok != total || lets != usize::from(local) { return None; }
+    for (h, q) in calls {
+        mask |= hv_bound_fields(h, &q, ty, false, tt, funcs, depth + 1)?;
+    }
+    Some(mask)
 }
 
 /// GAPFIX-23: a copy of the definition of `def` named `to_def`, with trailing `ptr %hv.t, ptr %hv.k` parameters (the

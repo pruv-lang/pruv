@@ -59,7 +59,7 @@ impl super::pruv_owned::PruvElement for Packet {
 }
 const _: () = assert!(core::mem::size_of::<Packet>() == 48 && core::mem::align_of::<Packet>() == 8);
 }
-#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+#[allow(dead_code, non_snake_case, unused, unused_braces, unsafe_op_in_unsafe_fn, clippy::all)]
 mod pruv_conv {
     use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
     use super::pruv_elements as pe;
@@ -92,16 +92,16 @@ mod pruv_conv {
     #[inline(always)]
     pub fn pruv_ck_or<const N: usize>(ns: [usize; N]) { let mut m = 0usize; for n in ns { m |= n; } if (m as u64) > (1u64 << 40) { for n in ns { pruv_ck(n) } } }
     #[inline(always)]
-    pub fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
+    pub unsafe fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
     #[inline(always)]
-    pub fn view_str_u(s: &str) -> PruvText {
+    pub unsafe fn view_str_u(s: &str) -> PruvText {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
     }
-    pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+    pub unsafe fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
         pruv_ck(a.len());
         let mut a = ::std::mem::ManuallyDrop::new(a);
         let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_mut_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
@@ -113,12 +113,12 @@ mod pruv_conv {
         }
         unsafe { PruvOwned::from_pruv(raw) }
     }
-    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+    pub unsafe fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
         pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
-    pub fn view_str(s: &str) -> PruvText {
+    pub unsafe fn view_str(s: &str) -> PruvText {
         pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
@@ -129,7 +129,7 @@ mod pruv_conv {
     /// element's ptr and len words only (LMAPAU-P1), never the third (the next String's cap, past the buffer for the
     /// last). Every length is checked against 2^40 (one OR, then the exact check names the first). Any other order
     /// keeps the collected views.
-    pub fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
+    pub unsafe fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
         use ::std::sync::atomic::{AtomicU8, Ordering};
         static ORDER: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 { cap, ptr, len }, 2 other
         pruv_ck(s.len());
@@ -172,10 +172,10 @@ mod pruv_conv {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
-    pub fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { flag: *(&x.flag), title: view_str((&x.title)), code: *(&x.code) } }
+    pub unsafe fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { flag: *(&x.flag), title: view_str((&x.title)), code: *(&x.code) } }
     pub fn move_Item(x: super::Item) -> pe::Item { let super::Item { flag, title, code } = x; pe::Item { flag: flag, title: text_in(title), code: code } }
-    pub fn view_Packet(x: &super::Packet, k: &mut Keep) -> pe::Packet { match x { super::Packet::Empty => pe::Packet::Empty, super::Packet::Text(v0) => pe::Packet::Text(view_str(v0)), super::Packet::Bytes(v0) => pe::Packet::Bytes(view_slice(v0)), super::Packet::Numbers(v0) => pe::Packet::Numbers(view_slice(v0)), super::Packet::Flags(v0) => pe::Packet::Flags(view_slice(v0)), super::Packet::Items(v0) => pe::Packet::Items({ pruv_ck(v0.len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v0.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) }), super::Packet::Record(v0) => pe::Packet::Record(view_Item(v0, &mut *k)), super::Packet::Scalar(v0, v1) => pe::Packet::Scalar(*v0, *v1) } }
-    pub fn blank_Packet(x: &super::Packet, k: &mut Keep) -> pe::Packet { match x { super::Packet::Empty => pe::Packet::Empty, super::Packet::Text(v0) => pe::Packet::Text(view_str("")), super::Packet::Bytes(v0) => pe::Packet::Bytes(blank_owned()), super::Packet::Numbers(v0) => pe::Packet::Numbers(blank_owned()), super::Packet::Flags(v0) => pe::Packet::Flags(blank_owned()), super::Packet::Items(v0) => pe::Packet::Items(blank_owned()), super::Packet::Record(v0) => pe::Packet::Record(pe::Item { flag: *(&v0.flag), title: view_str(""), code: *(&v0.code) }), super::Packet::Scalar(v0, v1) => pe::Packet::Scalar(*v0, *v1) } }
+    pub unsafe fn view_Packet(x: &super::Packet, k: &mut Keep) -> pe::Packet { match x { super::Packet::Empty => pe::Packet::Empty, super::Packet::Text(v0) => pe::Packet::Text(view_str(v0)), super::Packet::Bytes(v0) => pe::Packet::Bytes(view_slice(v0)), super::Packet::Numbers(v0) => pe::Packet::Numbers(view_slice(v0)), super::Packet::Flags(v0) => pe::Packet::Flags(view_slice(v0)), super::Packet::Items(v0) => pe::Packet::Items({ pruv_ck(v0.len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v0.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) }), super::Packet::Record(v0) => pe::Packet::Record(view_Item(v0, &mut *k)), super::Packet::Scalar(v0, v1) => pe::Packet::Scalar(*v0, *v1) } }
+    pub unsafe fn blank_Packet(x: &super::Packet, k: &mut Keep) -> pe::Packet { match x { super::Packet::Empty => pe::Packet::Empty, super::Packet::Text(v0) => pe::Packet::Text(view_str("")), super::Packet::Bytes(v0) => pe::Packet::Bytes(blank_owned()), super::Packet::Numbers(v0) => pe::Packet::Numbers(blank_owned()), super::Packet::Flags(v0) => pe::Packet::Flags(blank_owned()), super::Packet::Items(v0) => pe::Packet::Items(blank_owned()), super::Packet::Record(v0) => pe::Packet::Record(pe::Item { flag: *(&v0.flag), title: view_str(""), code: *(&v0.code) }), super::Packet::Scalar(v0, v1) => pe::Packet::Scalar(*v0, *v1) } }
     pub fn move_Packet(x: super::Packet) -> pe::Packet { match x { super::Packet::Empty => pe::Packet::Empty, super::Packet::Text(v0) => pe::Packet::Text(text_in(v0)), super::Packet::Bytes(v0) => pe::Packet::Bytes(vec_in(v0)), super::Packet::Numbers(v0) => pe::Packet::Numbers(vec_in(v0)), super::Packet::Flags(v0) => pe::Packet::Flags(vec_in(v0)), super::Packet::Items(v0) => pe::Packet::Items({ let pruv_m = v0; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(|e| move_Item(e)).collect::<::std::vec::Vec<_>>()) }), super::Packet::Record(v0) => pe::Packet::Record(move_Item(v0)), super::Packet::Scalar(v0, v1) => pe::Packet::Scalar(v0, v1) } }
 }
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
@@ -438,7 +438,7 @@ extern "C" {
 pub fn read(p: &Packet) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let pruv__a = &p; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Packet((*pruv__a), &mut *k) } });
+        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let pruv__a = &p; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; view_Packet((*pruv__a), &mut *k) } });
         pruv_abi_read__typed((&*pruv__v_p as *const pruv_elements::Packet).cast())
     }
 }
@@ -447,7 +447,7 @@ pub fn read(p: &Packet) -> i64 {
 pub fn overlap(b: &mut [u8], p: &Packet) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let pruv__a = &p; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Packet((*pruv__a), &mut *k) } });
+        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let pruv__a = &p; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; view_Packet((*pruv__a), &mut *k) } });
         pruv_abi_overlap__typed(b.as_mut_ptr(), b.len() as i64, (&*pruv__v_p as *const pruv_elements::Packet).cast())
     }
 }
@@ -464,7 +464,7 @@ pub fn make(k: i64) -> Packet {
 #[inline]
 pub fn discard(p: Packet) -> i64 {
     unsafe {
-        let mut pruv__take_p = ::std::mem::ManuallyDrop::new({ use pruv_conv::*; use pruv_elements as pe; move_Packet(p) });
+        let mut pruv__take_p = ::std::mem::ManuallyDrop::new(unsafe { use pruv_conv::*; use pruv_elements as pe; move_Packet(p) });
         pruv_abi_discard__typed((&mut *pruv__take_p as *mut pruv_elements::Packet).cast())
     }
 }
@@ -472,7 +472,7 @@ pub fn discard(p: Packet) -> i64 {
 #[inline]
 pub fn keep(p: Packet, ok: bool) -> Packet {
     unsafe {
-        let mut pruv__take_p = ::std::mem::ManuallyDrop::new({ use pruv_conv::*; use pruv_elements as pe; move_Packet(p) });
+        let mut pruv__take_p = ::std::mem::ManuallyDrop::new(unsafe { use pruv_conv::*; use pruv_elements as pe; move_Packet(p) });
         let mut pruv__out = ::std::mem::MaybeUninit::<pruv_elements::Packet>::uninit();
         pruv_abi_keep__typed((&mut *pruv__take_p as *mut pruv_elements::Packet).cast(), ok as i64, pruv__out.as_mut_ptr().cast());
         let pruv__r = pruv__out.assume_init(); match pruv__r { pruv_elements::Packet::Empty => Packet::Empty, pruv_elements::Packet::Text(v0) => Packet::Text(v0.into_string()), pruv_elements::Packet::Bytes(v0) => Packet::Bytes({ let raw = v0.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) }), pruv_elements::Packet::Numbers(v0) => Packet::Numbers({ let raw = v0.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }), pruv_elements::Packet::Flags(v0) => Packet::Flags({ let raw = v0.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }), pruv_elements::Packet::Items(v0) => Packet::Items({ let raw = v0.into_raw(); pruv__adopt_vec_drop(raw.data.cast::<pruv_elements::Item>(), raw.len, raw.cap, |v| Item { flag: v.flag, title: v.title.into_string(), code: v.code }) }), pruv_elements::Packet::Record(v0) => Packet::Record(Item { flag: v0.flag, title: v0.title.into_string(), code: v0.code }), pruv_elements::Packet::Scalar(v0, v1) => Packet::Scalar(v0, v1) }
@@ -482,8 +482,8 @@ pub fn keep(p: Packet, ok: bool) -> Packet {
 #[inline]
 pub fn take_pair(first: Packet, second: Packet, ok: bool) -> i64 {
     unsafe {
-        let mut pruv__take_first = ::std::mem::ManuallyDrop::new({ use pruv_conv::*; use pruv_elements as pe; move_Packet(first) });
-        let mut pruv__take_second = ::std::mem::ManuallyDrop::new({ use pruv_conv::*; use pruv_elements as pe; move_Packet(second) });
+        let mut pruv__take_first = ::std::mem::ManuallyDrop::new(unsafe { use pruv_conv::*; use pruv_elements as pe; move_Packet(first) });
+        let mut pruv__take_second = ::std::mem::ManuallyDrop::new(unsafe { use pruv_conv::*; use pruv_elements as pe; move_Packet(second) });
         pruv_abi_take_pair__typed((&mut *pruv__take_first as *mut pruv_elements::Packet).cast(), (&mut *pruv__take_second as *mut pruv_elements::Packet).cast(), ok as i64)
     }
 }

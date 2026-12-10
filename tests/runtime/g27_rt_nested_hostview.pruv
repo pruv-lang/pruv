@@ -3,6 +3,8 @@
 // String buffer itself (no per-call array): String / Vec<String> / enum (with a String payload) / Option<String>
 // fields, empty vectors and multi-byte text. Same results on both back ends; the harness counts Rust allocations
 // around read-only calls (0 after the first call).
+// GAPFIX-28: `count_first` reads its elements through `let` bindings passed whole to callees (the shim views the
+// element inline; the site's check mask holds only the fields read other than by `string_eq`).
 pub enum Kind { Read, Search, Other(text: String) }
 pub struct Row { id: String, speeds: Vec<String>, kind: Kind, note: Option<String> }
 
@@ -97,5 +99,36 @@ pub fn text_bytes(rows: Vec<Row>) -> usize
     if m <= 100000 { n = n + m; }
     i = i + 1;
   }
+  return n;
+}
+
+fn same_id(a: ref Row, b: ref Row) -> bool {
+  let x: ref str = a.id;
+  let y: ref str = b.id;
+  return string_eq(x, y);
+}
+
+fn id_bytes(r: ref Row) -> usize {
+  return len(r.id);
+}
+
+// GAPFIX-28: the rows whose id is the first row's id, plus the first id's bytes when below 1000
+pub fn count_first(rows: Vec<Row>) -> usize
+  requires len(rows) < 1000
+{
+  if len(rows) == 0 { return 0; }
+  let first: ref Row = vec_get::<Row>(rows, 0);
+  let mut i: usize = 0;
+  let mut n: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && n <= i
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i64(i));
+    if same_id(first, row) { n = n + 1; }
+    i = i + 1;
+  }
+  let b: usize = id_bytes(first);
+  if b < 1000 { return n + b; }
   return n;
 }

@@ -28,6 +28,8 @@ fn main() {
     println!("{:?} {:?} {:?}", sol::find_speed(&rows, "c", "x"), sol::find_speed(&rows, "zz", "fast"), sol::find_speed(&rows, "é모델", ""));
     println!("{} {} {} {}", sol::all_same(&rows), sol::all_same(&same), sol::all_same(&empty), sol::all_same(&rows[..1].iter().map(|r| row(&r.id, &[], sol::Kind::Read, None)).collect()));
     println!("{} {} {}", sol::text_bytes(&rows), sol::text_bytes(&same), sol::text_bytes(&empty));
+    let dup = vec![row("é모델", &[], sol::Kind::Read, None), row("é모델", &["x"], sol::Kind::Search, Some("n"))];
+    println!("{} {} {} {}", sol::count_first(&rows), sol::count_first(&same), sol::count_first(&empty), sol::count_first(&dup));
     // read-only calls after the first: no allocation in the binding or the body
     let before = ALLOCS.load(Ordering::Relaxed);
     let mut acc = 0usize;
@@ -35,6 +37,7 @@ fn main() {
         acc += sol::find_speed(&rows, "é모델", "priority").unwrap_or(9);
         acc += sol::all_same(&same) as usize;
         acc += sol::text_bytes(&rows);
+        acc += sol::count_first(&dup);
     }
     let after = ALLOCS.load(Ordering::Relaxed);
     println!("acc {} allocs {}", acc, after - before);
