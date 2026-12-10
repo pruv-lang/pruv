@@ -1990,6 +1990,8 @@ must_reject|must_reject/r6f_8_option_param.pruv	2 cases: exit 2	llvm=688027feb4a
 must_reject|must_reject/r6f_8_string_error.pruv	2 cases: exit 2	llvm=9ca4f4ea50a2	rust=9ca4f4ea50a2
 must_reject|must_reject/r6f_9_inout_vec_string.pruv	2 cases: exit 2	llvm=306fe407e2ed	rust=306fe407e2ed
 must_reject|must_reject/r6g8_3_branch_let_scope.pruv	2 cases: exit 2	llvm=d59aa2b24a9f	rust=d59aa2b24a9f
+must_reject|must_reject/r6g8_3_mut_ref_branch.pruv	2 cases: exit 2	llvm=8ef3eea7c2ab	rust=8ef3eea7c2ab
+must_reject|must_reject/r6g8_3_owned_branch_effect.pruv	2 cases: exit 2	llvm=88598601c4e5	rust=88598601c4e5
 must_reject|must_reject/r6g9_22_arm_name.pruv	2 cases: exit 2	llvm=178b9f7258df	rust=178b9f7258df
 must_reject|must_reject/r6g9_22_decreases_targ.pruv	2 cases: exit 2	llvm=4688f9a2feac	rust=4688f9a2feac
 must_reject|must_reject/r6g9_22_dup_name.pruv	2 cases: exit 2	llvm=fd4b459aca8f	rust=fd4b459aca8f
@@ -2833,8 +2835,8 @@ runtime|runtime/g14a_2b_entry_u16_view [--no-verify]	2 cases: exit 2	llvm=3c9b49
 runtime|runtime/g14a_2b_entry_u16_view [default]	2 cases: exit 2	llvm=b803997386f0	rust=6f7619b57215
 runtime|runtime/g14a_2c_entry_ref_record [--no-verify]	2 cases: exit 2	llvm=0e009fa3b597	rust=15e5c0933632
 runtime|runtime/g14a_2c_entry_ref_record [default]	2 cases: exit 2	llvm=e75cd3d43ffc	rust=bc6c2bddda98
-runtime|runtime/g14a_2d_audit2 [--no-verify]	2 cases: exit 2	llvm=46c4da83592f	rust=16b6016179e6
-runtime|runtime/g14a_2d_audit2 [default]	2 cases: exit 2	llvm=ab74b3945a5b	rust=62d61e40b6be
+runtime|runtime/g14a_2d_audit2 [--no-verify]	2 cases: exit 2	llvm=46c4da83592f	rust=a27403433bd3
+runtime|runtime/g14a_2d_audit2 [default]	2 cases: exit 2	llvm=ab74b3945a5b	rust=65dd2329de9e
 runtime|runtime/g14b2_rt_some_val_byte_msg [--no-verify]	2 cases: exit 2	llvm=bcb6d48e2bce	rust=b3874b02d674
 runtime|runtime/g14b3_rt_audit_sym_guards [--no-verify]	2 cases: exit 2	llvm=227b635bdbc4	rust=54a9f55f9fc2
 runtime|runtime/g14b3_rt_audit_sym_guards [default]	2 cases: exit 2	llvm=fae963a70048	rust=f7fcd8ba5048
@@ -4282,6 +4284,8 @@ runtime|runtime/r6g8_2d_boundary_take [--no-verify]	2 cases: exit 2	llvm=cc286fe
 runtime|runtime/r6g8_2d_boundary_take [default]	2 cases: exit 2	llvm=81ae22fee58b	rust=933841e04b82
 runtime|runtime/r6g8_2d_string_truncate [default]	2 cases: exit 2	llvm=d13df094affc	rust=228eb5924e0b
 runtime|runtime/r6g8_2d_string_truncate_nv [--no-verify]	2 cases: exit 2	llvm=bf3d6cc8e7f9	rust=aaee19955a8e
+runtime|runtime/r6g8_3_static_branch [--no-verify]	2 cases: exit 2	llvm=23338226b9d6	rust=9fe47ca9e273
+runtime|runtime/r6g8_3_static_branch [default]	2 cases: exit 2	llvm=e6c42da8e569	rust=dfa1798be19f
 runtime|runtime/r6g9_21_ref_struct [--no-verify]	2 cases: exit 2	llvm=074c6eec7a85	rust=74dd7475088b
 runtime|runtime/r6g9_21_ref_struct [default]	2 cases: exit 2	llvm=b67b66464d20	rust=61dcdc4f9024
 runtime|runtime/r6g9_21_ref_value [--no-verify]	2 cases: exit 2	llvm=96b092a305a9	rust=dd8c35f6ae73

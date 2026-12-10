@@ -1910,6 +1910,8 @@ must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	default=76
 must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	default=9c7171c1e816
 must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	default=00830f758e47
 must_reject|tests/must_reject/r6g8_3_branch_let_scope.pruv	1 case: obl=0 1	default=d9d98911f62f
+must_reject|tests/must_reject/r6g8_3_mut_ref_branch.pruv	1 case: obl=0 1	default=5596f45462b0
+must_reject|tests/must_reject/r6g8_3_owned_branch_effect.pruv	1 case: obl=0 1	default=b7037cf453e7
 must_reject|tests/must_reject/r6g9_22_arm_name.pruv	1 case: obl=0 1	default=3a8340f8e470
 must_reject|tests/must_reject/r6g9_22_decreases_targ.pruv	1 case: obl=0 1	default=0e26f0440972
 must_reject|tests/must_reject/r6g9_22_dup_name.pruv	1 case: obl=0 1	default=09e194d1a6bb
@@ -3206,6 +3208,7 @@ runtime|tests/runtime/r6g8_2d_boundary_string.pruv	1 case: obl=2 1	default=dfa39
 runtime|tests/runtime/r6g8_2d_boundary_take.pruv	1 case: obl=2 1	default=eee9a7307a2c
 runtime|tests/runtime/r6g8_2d_string_truncate.pruv	1 case: obl=20 1	default=a60fc6c6bbb1
 runtime|tests/runtime/r6g8_2d_string_truncate_nv.pruv	1 case: obl=20 1	default=359a78df8143
+runtime|tests/runtime/r6g8_3_static_branch.pruv	1 case: obl=1 1	default=366165c531fa
 runtime|tests/runtime/r6g9_21_ref_struct.pruv	1 case: obl=79 1	default=e24c9369f3ec
 runtime|tests/runtime/r6g9_21_ref_value.pruv	1 case: obl=99 1	default=1a2fb9636f28
 runtime|tests/runtime/r6o_7_lemma.pruv	1 case: obl=31 1	default=4eee51aeddc8

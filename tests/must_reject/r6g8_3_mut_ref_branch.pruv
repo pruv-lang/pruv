@@ -1,0 +1,8 @@
+// LG7-12 (LMAPWZ-G2): `let mut word: ref str` assigned in match arms stays a borrowed signature error; write
+// `let word: str = match status { .. };` instead
+pub enum Status { Ok, Fail }
+pub fn word_len(s: Status) -> usize {
+  let mut word: ref str = "";
+  match s { Status::Ok => { word = "fine"; }, Status::Fail => { word = "bad"; }, }
+  return len(word);
+}

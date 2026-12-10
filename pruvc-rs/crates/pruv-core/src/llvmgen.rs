@@ -3050,6 +3050,9 @@ pub struct FnGen<'a> {
     /// P9a-5: the result slots of the value `match`es being lowered, with the values their arms stored
     /// P9a-5: per open value `match`: its result slot, its arm values, and (LG7-4, R-6g9-24) whether the arms are views
     vmatch: Vec<(Slot, Vec<V>, bool)>,
+    /// R-6g8-3 (LG7-12): the view `if` being lowered is a static text local's value, so a value `match` arm (as
+    /// well as a literal or static text call) is a view of read-only globals too
+    static_sel: bool,
     /// P3 M3: String locals whose string_to_str in the return result position takes the buffer (ret_takable)
     ret_take: HashSet<String>,
     /// P3 M3: the String local the let / assignment being lowered takes (take_src)
@@ -3121,6 +3124,7 @@ impl<'a> FnGen<'a> {
             frames: Vec::new(),
             moving: HashSet::new(),
             vmatch: Vec::new(),
+            static_sel: false,
             ret_take: HashSet::new(),
             take_let: HashSet::new(),
             unbox_next: false,
@@ -7026,6 +7030,22 @@ impl<'a> FnGen<'a> {
                 self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
                     .names.insert(x.name.clone(), Bind::Slot(slot));
                 Ok(())
+            }
+            Stmt::Let(x) if self.static_strs.contains(&x.name) && crate::codegen::static_select(&x.value) => {
+                // LG7-12 (R-6g8-3): a value `if` / `match` choosing static text joins the chosen arm's read-only
+                // `{ ptr, len }`: no copy, nothing registered to free
+                self.begin_temps();
+                let sel = std::mem::replace(&mut self.static_sel, true);
+                let v = self.ev_view_if(&x.value);
+                self.static_sel = sel;
+                let mut v = v?;
+                v.layout = "i8";
+                v.ty = Some(STR.into());
+                let sl = self.new_slot(&x.name, &x.ty)?;
+                self.store(&sl, &v)?;
+                let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
+                sc.names.insert(x.name.clone(), Bind::Slot(sl));
+                self.end_temps()
             }
             Stmt::Let(x) if self.m.stack.contains(x) && !self.resize_slots.contains(&x.name) => self.stack_let(x),
             Stmt::Let(x) if self.m.stack.base.lit(x) && !self.cost
@@ -11232,6 +11252,8 @@ impl<'a> FnGen<'a> {
     fn ev_view_if(&mut self, e: &Expr) -> R<V> {
         let x = match e {
             Expr::Call(x) if crate::ast::ValueIf::matches(x) => x,
+            // LG7-12: a static text local's value match stores the chosen arm's view (no copy, no drop)
+            Expr::Call(x) if self.static_sel && crate::ast::ValueMatch::matches(x) => return self.value_match(x, false, true),
             _ => return self.ev_text_view(e),
         };
         let ty = need_ty(&x.ty)?;
