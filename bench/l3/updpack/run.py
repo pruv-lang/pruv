@@ -1,7 +1,13 @@
-"""LMAP-PE source comparison, mutation checks and performance smoke."""
+"""LMAP-ACG (was LMAP-PE) source comparison, mutation checks, structure check and performance smoke.
+
+Judged at LAIR_COMMIT: `archiveExtension`, `rangeMatches` and `downloadAsset` of src/desktop/update/download.ts, and
+`linuxJob` of src/desktop/update/apply.ts. The lines are cut by number and checked by sha256; no Lair text is kept here.
+"""
 import argparse
+import hashlib
 import importlib.util
 import json
+import os
 import random
 import re
 import subprocess
@@ -14,43 +20,21 @@ WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/updpack.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '509849fc'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 DOWNLOAD = 'src/desktop/update/download.ts'
 APPLY = 'src/desktop/update/apply.ts'
 
-EXCERPTS = [
-    (DOWNLOAD, 55, r'''function rangeMatches(response: IncomingMessage, offset: number, total: number): boolean {
-  const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(response.headers['content-range'] ?? '').trim());
-  return Boolean(match) && Number(match![1]) === offset && Number(match![3]) === total;
-}
-'''),
-    (DOWNLOAD, 79, r'''export function archiveExtension(url: string): '.tar.gz' | '.zip' {
-  let path = url;
-  try { path = new URL(url).pathname; } catch { /* 주소 확인은 받을 때 한다 */ }
-  return path.toLowerCase().endsWith('.tar.gz') ? '.tar.gz' : '.zip';
-}
-'''),
-    (DOWNLOAD, 91, r'''  // 다른 꾸러미의 남은 부분 파일은 지운다.
-  for (const name of readdirSync(directory)) if (name.endsWith('.part') && name !== `${asset.sha256}.part`) rmSync(join(directory, name), { force: true });
-  let offset = existsSync(partPath) ? statSync(partPath).size : 0;
-  if (offset > asset.size) { rmSync(partPath, { force: true }); offset = 0; }
-  // 공간: 꾸러미 크기의 3배(받은 ZIP·푼 것·여유)가 남아 있어야 받기 시작한다.
-  const space = await statfs(directory);
-  const free = Number(space.bavail) * Number(space.bsize);
-  if (free < (asset.size - offset) * 3) {
-    throw new Error(t('desktopSystem.update.noSpace', { mb: Math.ceil(asset.size * 3 / 1048576).toLocaleString(uiLocale()) }));
-  }
-'''),
-    (APPLY, 16, r'''function linuxJob(job: UpdateJob): boolean {
-  return job.platform.startsWith('linux-');
-}
-'''),
+# (file, first line, last line, sha256 of those lines joined by '\n', no final newline)
+RANGES = [
+    (DOWNLOAD, 55, 58, 'e0be999eef97913376f042f21e0a0277ad5cc2d8eeb57f0ce3b97317476fef99'),   # rangeMatches
+    (DOWNLOAD, 79, 83, 'daa8335be170e70312a8b9d6693e36219171ebe4f3de3794761142f6752b285e'),   # archiveExtension
+    (DOWNLOAD, 91, 100, 'c9b78df30e53c16c61c1eb973ac688f08cbe84c9628298455728f85f8ac2876d'),  # downloadAsset prechecks
+    (APPLY, 16, 18, '3bf18765f7e538afcbacbe49cadcfe2fc12da069b7be0b6305f3052d03a0f857'),      # linuxJob
 ]
 
+# Host glue around the cut precheck lines (fake filesystem, the async wrapper and the error parse).
 PRELUDE = '''
-type IncomingMessage = { headers: Record<string, string | undefined> };
-type UpdateJob = { platform: string };
 
 export async function prechecks(names, sha, part, size, freeBytes) {
   const directory = '/fixture';
@@ -85,17 +69,20 @@ export { rangeMatches, linuxJob };
 
 
 def lair_copy(copy):
-    sources = {}
-    for path, first, excerpt in EXCERPTS:
+    sources, blocks, count = {}, [], 0
+    for path, first, last, digest in RANGES:
         if path not in sources:
             sources[path] = ((Path(copy) / path).read_text() if copy else subprocess.check_output(
                 ['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], text=True)).split('\n')
-        for number, line in enumerate(excerpt.splitlines(), first):
-            if sources[path][number - 1:number] != [line]:
-                raise ValueError(f'{path}:{number} differs from the pinned judge line')
+        block = '\n'.join(sources[path][first - 1:last])
+        if hashlib.sha256(block.encode()).hexdigest() != digest:
+            raise ValueError(f'{path}:{first}-{last} differs from the pinned judge lines')
+        blocks.append(block + '\n')
+        count += last - first + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)', flush=True)
     dst = WORK / 'lair'
     dst.mkdir(parents=True, exist_ok=True)
-    range_match, archive, prechecks, linux = (excerpt for _, _, excerpt in EXCERPTS)
+    range_match, archive, prechecks, linux = blocks
     (dst / 'lair.ts').write_text(PRELUDE + prechecks + POSTLUDE + range_match + archive + linux,
                                  encoding='utf-8')
     return dst
@@ -182,8 +169,33 @@ def fixtures(seed, count):
             yield dict(op=op, platform=rng.choice(('linux-', 'linux', 'Linux-', '')) + text)
 
 
+def boundary_cases():
+    """Fixed boundary inputs (GAPS LMAPWXWY-T1), counted apart from the older fixtures."""
+    for header, offset, total in (
+        (' \t bytes 7-8/9 \t ', 7, 9), ('bytes 0-0/0', 0, 0),
+        ('bytes 100000000000000000-0/9', SAFE, 9), ('bytes 7-0/999999999999999999', 7, SAFE),
+        ('bytes ' + '9' * 128 + '-0/9', SAFE, 9), ('bytes 7-0/' + '9' * 128, 7, SAFE),
+    ):
+        yield dict(op='R', header=header, offset=offset, total=total)
+    for offset in (SAFE, SAFE - 1):
+        for total in (SAFE, SAFE - 1):
+            yield dict(op='R', header=f'bytes {offset}-0/{total}', offset=offset, total=total)
+    sha = '0123456789abcdef' * 4
+    for name, digest in (('.part', sha), (sha + '.part', sha), (sha + 'x.part', sha), (sha[:-1] + '.part', sha),
+                         (sha + '.part', '')):
+        yield dict(op='P', name=name, sha=digest)
+    for size, offset in ((0, 0), (SIZE_MAX, 0), (SIZE_MAX, SIZE_MAX)):
+        need = (size - offset) * 3
+        for free in sorted({need, max(0, need - 1)}):
+            yield dict(op='S', size=size, offset=offset, free=free)
+    for platform in ('linux-', 'linux', 'Linux-', 'linux_'):
+        yield dict(op='L', platform=platform)
+
+
 def judged_cases(args):
-    cases = list(fixtures(args.seed, args.random))
+    boundary = list(boundary_cases())
+    cases = list(fixtures(args.seed, args.random)) + boundary
+    print(f'cases: {len(cases)} ({len(boundary)} added boundary cases)', flush=True)
     path = WORK / 'cases.json'
     path.write_text(json.dumps(cases), encoding='utf-8')
     inputs = WORK / 'cases.txt'
@@ -213,20 +225,47 @@ MUTANTS = [
     ('archive_case', 'ascii_lower(u8(bytes[n - 6])) == 116', 'bytes[n - 6] == 116'),
     ('range_dash', 'bytes[dash] != 45', 'bytes[dash] != 58'),
     ('range_slash', 'bytes[slash] != 47', 'bytes[slash] != 58'),
-    ('range_total', 'total_field.1 == total &&', 'total_field.1 != total &&'),
+    ('range_total', 'total_field.value == total &&', 'total_field.value != total &&'),
     ('part_prefix', 'if bytes[i] != hash[i] {', 'if bytes[i] == hash[i] {'),
     ('reset_equal', 'return part_size > asset_size;', 'return part_size >= asset_size;'),
     ('space_exact', 'if free >= (size - offset) * 3 {', 'if free > (size - offset) * 3 {'),
     ('linux_dash', '&& bytes[5] == 45;', '&& bytes[5] == 95;'),
+    ('space_mib_offset', 'return Some((size * 3 + 1048575) / 1048576);',
+     'return Some(((size - offset) * 3 + 1048575) / 1048576);'),
+    ('part_keep_other', 'if n - 5 != len(hash) {\n        return PartAction::Delete;',
+     'if n - 5 != len(hash) {\n        return PartAction::Keep;'),
 ]
 
 
 def check_structure(source):
-    pattern = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pruv, hand = pattern.findall(source), pattern.findall(HAND.read_text())
-    if pruv != hand:
-        raise ValueError(f'function order mismatch: {pruv} vs {hand}')
-    print(f'structure: {len(pruv)} functions in the same order')
+    """root.pruv against the hand: the same fns and the same types (structs / enums with member names) in file order,
+    and per fn the same count of loops."""
+    hand = re.sub(r'(?m)//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)//[^\n]*', '', source)
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(m.strip().removeprefix('pub ') for m in body.split(',') if m.strip())))
+        return out
+
+    def loops(src, name):
+        start = re.search(rf'^(?:pub )?fn {name}\b', src, re.M).start()
+        return len(re.findall(r'\bwhile ', src[start:src.index('\n}\n', start)]))
+
+    differences = []
+    if fns(hand) != fns(root):
+        differences.append(f'fns: hand {fns(hand)}, root {fns(root)}')
+    if types(hand) != types(root):
+        differences.append(f'types: hand {types(hand)}, root {types(root)}')
+    differences += [f'{name}: loop count' for name in fns(hand)
+                    if name in fns(root) and loops(hand, name) != loops(root, name)]
+    print(f'structure diff vs hand: {len(differences)} ({len(fns(hand))} fns, {len(types(hand))} types)', flush=True)
+    if differences:
+        raise ValueError('; '.join(differences))
     for name, old, _ in MUTANTS:
         if source.count(old) != 1:
             raise ValueError(f'mutant {name}: expected exactly one edit site')
@@ -303,9 +342,13 @@ def run_perf(exe, cells, rounds):
             failed |= not match
             ratio = pruv['median_ns'] / max(hand['median_ns'], 1)
             print(f"{cell} {name}: hand {hand['per_call_ns']:.2f} ns, Pruv {pruv['per_call_ns']:.2f} ns, "
-                  f"ratio {ratio:.3f}, allocs/round {hand['allocs_per_round']}/{pruv['allocs_per_round']}"
-                  f"{'' if match else ' CHECK MISMATCH'}"
-                  f"{' (LMAPJE-P1)' if name.endswith('_tiny') and ratio > 1.5 else ''}")
+                  f"ratio {ratio:.3f}, allocs/round {hand['allocs_per_round']}/{pruv['allocs_per_round']}, "
+                  f"peak heap {hand['peak']}/{pruv['peak']} B"
+                  f"{'' if match else ' CHECK MISMATCH'}")
+        rss = {lane: int(subprocess.check_output([str(exe), 'rss', cell, lane], text=True, timeout=1800).split()[-1])
+               for lane in ('hand', 'pruv')}
+        print(f"{cell} max RSS (one pass, own process): hand {rss['hand']} B, Pruv {rss['pruv']} B, "
+              f"ratio {rss['pruv'] / rss['hand']:.3f}")
     return failed
 
 
