@@ -3,13 +3,9 @@ import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
 import vm from 'node:vm';
 
-const [sourcePath, excerptPath, seed, randomCount] = process.argv.slice(2);
-const source = readFileSync(sourcePath, 'utf8').split(/\r?\n/);
-const excerpt = readFileSync(excerptPath, 'utf8').trimEnd().split('\n');
-const range = (lo, hi) => Array.from({length: hi - lo + 1}, (_, i) => lo + i);
-const lines = [...range(81, 113), 116, ...range(123, 143)];
-assert.equal(excerpt.length, lines.length);
-lines.forEach((line, i) => assert.equal(source[line - 1], excerpt[i], `Lair line ${line}`));
+// The oracle: the judged Lair ranges (run.py cuts them by number and checks each sha256) run in a VM with a fake
+// database. Prints {cases: [[input row, expected]], fixed: <number of fixed cases at the end>}.
+const [blockPath, seed, randomCount] = process.argv.slice(2);
 
 let lastParsed;
 const context = vm.createContext({JSON: {
@@ -18,9 +14,7 @@ const context = vm.createContext({JSON: {
         return lastParsed;
     },
 }});
-// The excerpt stops before the closing brace of readMemoryOrigins.
-const script = stripTypeScriptTypes(excerpt.join('\n') + '\n}\n')
-    .replace(/^export /gm, '');
+const script = stripTypeScriptTypes(readFileSync(blockPath, 'utf8') + '\n').replace(/^export /gm, '');
 vm.runInContext(script, context);
 const {parseDetail, parseUndo, toRun, toItem, readMemoryOrigins} = context;
 const owns = Object.hasOwn;
@@ -40,9 +34,7 @@ const put = (op, args, expected) => cases.push([
     [op, ...args.map(value => typeof value === 'boolean' ? +value : value)].join(' '),
     (Array.isArray(expected) ? expected : [expected]).join(' '),
 ]);
-function flags(row, names) {
-    return names.reduce((bits, key, i) => bits + (owns(row, key) ? 2 ** i : 0), 0);
-}
+const flags = (row, names) => names.map(key => +owns(row, key));
 
 const texts = [null, '{broken', '', ...[{}, {origin: {}}, [], [1], null, 0, -7, '', '한', false, true]
     .map(value => JSON.stringify(value))];
@@ -53,8 +45,6 @@ for (const text of texts) {
     put('D', [code], +(detail === lastParsed));
     put('U', [code], +(parseUndo(text) !== undefined));
 }
-put('K', [], [0, 1, 2, 3, 4, 5]);
-
 function item(detailText, undoText, target, outcome, code) {
     const actual = toItem({seq: '12', kind: 'memory', source_ref: 'src', state: 'done',
         target_ref: target, outcome, code, detail_json: detailText, undo_json: undoText});
@@ -99,10 +89,9 @@ function origins(text) {
     const origin = parseKind(text) === 2 ? JSON.parse(text).origin : undefined;
     const object = plain(origin);
     const fields = ['tool', 'app', 'display'];
-    put('O', [object, ...fields.flatMap(key => {
-        const value = object ? origin[key] : undefined;
-        return [typeof value === 'string', Boolean(value)];
-    })], flags(found.get('0'), fields));
+    // Text kinds: 0 non-empty string, 1 empty string, 2 not a string. A non-object origin is the single word 0.
+    const textKind = value => typeof value !== 'string' ? 2 : value ? 0 : 1;
+    put('O', object ? [1, ...fields.map(key => textKind(origin[key]))] : [0], flags(found.get('0'), fields));
 }
 const values = [undefined, null, '', '한', ' ', 0, 8, false, true, [], {}];
 const originTexts = [...texts, ...values.map(origin => JSON.stringify({origin}))];
@@ -141,14 +130,15 @@ function originsBatch(ids, refs, textAt) {
     });
     put('C', [ids.length], expected);
     const positions = new Map(rows.map((row, i) => [row.started_at, i]));
-    put('L', rows.map(row => row.target_ref), Array.from(found, ([key, row]) => {
+    put('L', rows.map(row => 'k' + Buffer.from(row.target_ref).toString('hex')), Array.from(found, ([key, row]) => {
         const i = positions.get(row.at);
         assert.equal(rows[i].target_ref, key);
         return i;
     }));
 }
 
-const id = i => String(-9223372036854775808n + BigInt(i) * 104729n);
+// Target refs as the strings themselves, the empty and non-ASCII ones included.
+const id = i => i === 0 ? '' : i % 7 === 3 ? `ref-한-${i}` : String(-9223372036854775808n + BigInt(i) * 104729n);
 const fixedText = i => originTexts[i % originTexts.length];
 for (const n of [0, 1, 499, 500, 501, 999, 1000, 1001]) {
     const ids = Array.from({length: n}, (_, i) => id(i));
@@ -173,4 +163,31 @@ for (let i = 0; i < Number(randomCount); i++) {
     const refs = Array.from({length: pick(128)}, () => choose(ids));
     originsBatch(ids, refs, () => originTexts[pick(originTexts.length)]);
 }
-process.stdout.write(JSON.stringify(cases));
+// Fixed cases (LMAPWXWY-T1): boundaries the random generators rarely make.
+const randomEnd = cases.length;
+for (const text of [null, '{broken', '{}', '[]', 'null', '7']) {
+    const code = parseKind(text);
+    lastParsed = undefined;
+    const detail = parseDetail(text);
+    put('D', [code], +(detail === lastParsed));
+    put('U', [code], +(parseUndo(text) !== undefined));
+}
+for (const n of [0, 1, 499, 500, 501, 1000, 1001]) {
+    const {chunks} = read(Array.from({length: n}, (_, i) => `n${i}`), new Map());
+    let from = 0;
+    put('C', [n], chunks.flatMap(chunk => [from, from += chunk.length]));
+}
+origins('{}');
+const triple = ['x', '', 0];
+for (const tool of triple) {
+    for (const app of triple) {
+        for (const display of triple) origins(JSON.stringify({origin: {tool, app, display}}));
+    }
+}
+originsBatch([], [], fixedText);
+originsBatch(['a'], ['a'], fixedText);
+originsBatch(['same'], Array(7).fill('same'), fixedText);
+originsBatch(['', 'a', 'b', '한', '한글', 'A'], ['', 'a', 'b', '한', '한글', 'A'], fixedText);
+originsBatch(['', 'é', 'e\u0301'], ['é', '', 'e\u0301', 'é'], fixedText);
+originsBatch(['a', 'b', 'c'], ['a', 'b', 'c', 'a'], fixedText);
+process.stdout.write(JSON.stringify({cases, fixed: cases.length - randomEnd}));

@@ -1,20 +1,37 @@
+// Hand Rust for Lair dc75b4738 src/backend/store-migrate.ts 81-113, 116, 123-144 (the migration-ledger row readers).
+// Written first; root.pruv has the same types and fns in the same order.
+#![allow(dead_code)]
 use std::collections::HashMap;
 
-pub fn kind_sql_null() -> i64 { 0 }
-pub fn kind_parse_failure() -> i64 { 1 }
-pub fn kind_object() -> i64 { 2 }
-pub fn kind_array() -> i64 { 3 }
-pub fn kind_json_null() -> i64 { 4 }
-pub fn kind_scalar() -> i64 { 5 }
-
-pub fn detail_kind(code: i64) -> i64 {
-    if code == kind_object() { 1 } else { 0 }
+// The host's outcome of reading a JSON column: SQL NULL, a parse failure, or the kind of the parsed value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ParseKind {
+    SqlNull,
+    ParseFailure,
+    Object,
+    Array,
+    JsonNull,
+    Scalar,
 }
 
-pub fn undo_present(code: i64) -> bool {
-    code >= kind_object()
+// l81-87: the parsed value is kept as the detail only when it is a plain object.
+pub fn detail_kept(kind: ParseKind) -> bool {
+    match kind {
+        ParseKind::Object => true,
+        _ => false,
+    }
 }
 
+// l89-92: undo is present for every value that parsed, JSON null included.
+pub fn undo_present(kind: ParseKind) -> bool {
+    match kind {
+        ParseKind::SqlNull => false,
+        ParseKind::ParseFailure => false,
+        _ => true,
+    }
+}
+
+// l94-101
 pub struct Counts {
     pub imported: i64,
     pub already: i64,
@@ -31,56 +48,87 @@ pub struct RunFields {
     pub has_ended: bool,
 }
 
-pub fn run_fields(
-    folders: i64, imported: i64, already: i64, needs_action: i64,
-    failed: i64, planned: i64, undone: i64, undoable: i64, has_ended: bool,
-) -> RunFields {
-    RunFields {
-        folders,
-        counts: Counts { imported, already, needs_action, failed, planned, undone, undoable },
-        has_ended,
-    }
+pub fn run_fields(folders: i64, counts: Counts, has_ended: bool) -> RunFields {
+    RunFields { folders, counts, has_ended }
 }
 
-pub fn item_fields(has_target: bool, has_outcome: bool, has_code: bool, undo_code: i64) -> i64 {
-    (if has_target { 1 } else { 0 }) + (if has_outcome { 2 } else { 0 })
-        + (if has_code { 4 } else { 0 }) + (if undo_present(undo_code) { 8 } else { 0 })
+// l103-113: which optional fields the item carries.
+pub struct ItemFields {
+    pub target: bool,
+    pub outcome: bool,
+    pub code: bool,
+    pub undo: bool,
 }
 
-pub fn chunk_plan(n: i64) -> Vec<i64> {
-    let mut out = Vec::with_capacity((2 * ((n + 499) / 500)) as usize);
-    let mut from = 0;
+pub fn item_fields(has_target: bool, has_outcome: bool, has_code: bool, undo: ParseKind) -> ItemFields {
+    ItemFields { target: has_target, outcome: has_outcome, code: has_code, undo: undo_present(undo) }
+}
+
+// l126-127: the id ranges bound to one query each.
+pub struct Chunk {
+    pub from: usize,
+    pub end: usize,
+}
+
+pub fn chunk_plan(n: usize) -> Vec<Chunk> {
+    let mut out = Vec::with_capacity((n + 499) / 500);
+    let mut from: usize = 0;
     while from < n {
-        let next = from + 500;
-        let end = if next < n { next } else { n };
-        out.push(from);
-        out.push(end);
+        let end = if n - from > 500 { from + 500 } else { n };
+        out.push(Chunk { from, end });
         from += 500;
     }
     out
 }
 
-pub fn origin_fields(
-    origin_is_object: bool, tool_is_string: bool, tool_nonempty: bool,
-    app_is_string: bool, app_nonempty: bool, display_is_string: bool, display_nonempty: bool,
-) -> i64 {
-    if !origin_is_object { return 0; }
-    (if tool_is_string && tool_nonempty { 1 } else { 0 })
-        + (if app_is_string && app_nonempty { 2 } else { 0 })
-        + (if display_is_string && display_nonempty { 4 } else { 0 })
+// l134-139: a source field is copied only when it is a non-empty string.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Text {
+    NonEmpty,
+    Empty,
+    NotText,
 }
 
-pub fn latest_per_ref(ids: &[i64]) -> Vec<i64> {
-    let mut slots = HashMap::new();
-    let mut out = Vec::new();
-    let mut i = 0_i64;
-    while i < ids.len() as i64 {
-        let id = ids[i as usize];
-        match slots.get(&id).copied() {
-            Some(slot) => { let _old = std::mem::replace(&mut out[slot as usize], i); }
+pub struct Source {
+    pub tool: Text,
+    pub app: Text,
+    pub display: Text,
+}
+
+pub struct Origin {
+    pub tool: bool,
+    pub app: bool,
+    pub display: bool,
+}
+
+fn text_kept(text: Text) -> bool {
+    match text {
+        Text::NonEmpty => true,
+        _ => false,
+    }
+}
+
+// `None`: the origin is not a plain object.
+pub fn origin_fields(source: Option<Source>) -> Origin {
+    match source {
+        None => Origin { tool: false, app: false, display: false },
+        Some(s) => Origin { tool: text_kept(s.tool), app: text_kept(s.app), display: text_kept(s.display) },
+    }
+}
+
+// l140: one row per target ref, in first-seen order; the last row of a ref wins.
+pub fn latest_per_ref(ids: &[String]) -> Vec<usize> {
+    let mut slots: HashMap<&str, usize> = HashMap::new();
+    let mut out: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < ids.len() {
+        match slots.get(ids[i].as_str()).copied() {
+            Some(slot) => {
+                let _old = std::mem::replace(&mut out[slot], i);
+            }
             None => {
-                let slot = out.len() as i64;
-                slots.insert(id, slot);
+                let slot = out.len();
+                slots.insert(ids[i].as_str(), slot);
                 out.push(i);
             }
         }

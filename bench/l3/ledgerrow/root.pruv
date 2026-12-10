@@ -1,133 +1,173 @@
-pub fn kind_sql_null() -> i64 ensures result == 0 { return 0; }
-pub fn kind_parse_failure() -> i64 ensures result == 1 { return 1; }
-pub fn kind_object() -> i64 ensures result == 2 { return 2; }
-pub fn kind_array() -> i64 ensures result == 3 { return 3; }
-pub fn kind_json_null() -> i64 ensures result == 4 { return 4; }
-pub fn kind_scalar() -> i64 ensures result == 5 { return 5; }
+// Lair dc75b4738 src/backend/store-migrate.ts 81-113, 116, 123-144 (the migration-ledger row readers),
+// ported from hand/ledgerrow.rs with the same types and fns in the same order.
 
-pub fn detail_kind(code: i64) -> i64
-    ensures code == 2 ==> result == 1
-    ensures code != 2 ==> result == 0
+// The host's outcome of reading a JSON column: SQL NULL, a parse failure, or the kind of the parsed value.
+pub enum ParseKind { SqlNull, ParseFailure, Object, Array, JsonNull, Scalar }
+
+// l81-87: the parsed value is kept as the detail only when it is a plain object.
+pub fn detail_kept(kind: ParseKind) -> bool
+    ensures result == (kind == ParseKind::Object)
 {
-    return if code == kind_object() { 1 } else { 0 };
+    match kind {
+        ParseKind::Object => { return true; }
+        _ => { return false; }
+    }
 }
 
-pub fn undo_present(code: i64) -> bool
-    ensures result == (code >= 2)
+// l89-92: undo is present for every value that parsed, JSON null included.
+pub fn undo_present(kind: ParseKind) -> bool
+    ensures result == !(kind == ParseKind::SqlNull || kind == ParseKind::ParseFailure)
 {
-    return code >= kind_object();
+    match kind {
+        ParseKind::SqlNull => { return false; }
+        ParseKind::ParseFailure => { return false; }
+        _ => { return true; }
+    }
 }
 
+// l94-101
 pub struct Counts {
-    imported: i64, already: i64, needs_action: i64, failed: i64,
-    planned: i64, undone: i64, undoable: i64,
+    imported: i64,
+    already: i64,
+    needs_action: i64,
+    failed: i64,
+    planned: i64,
+    undone: i64,
+    undoable: i64,
 }
 
-pub struct RunFields { folders: i64, counts: Counts, has_ended: bool }
+pub struct RunFields {
+    folders: i64,
+    counts: Counts,
+    has_ended: bool,
+}
 
-pub fn run_fields(
-    folders: i64, imported: i64, already: i64, needs_action: i64,
-    failed: i64, planned: i64, undone: i64, undoable: i64, has_ended: bool
-) -> RunFields
+pub fn run_fields(folders: i64, counts: Counts, has_ended: bool) -> RunFields
     ensures result.folders == folders && result.has_ended == has_ended
-    ensures result.counts.imported == imported && result.counts.already == already
-    ensures result.counts.needs_action == needs_action && result.counts.failed == failed
-    ensures result.counts.planned == planned && result.counts.undone == undone
-    ensures result.counts.undoable == undoable
+    ensures result.counts.imported == counts.imported && result.counts.already == counts.already
+    ensures result.counts.needs_action == counts.needs_action && result.counts.failed == counts.failed
+    ensures result.counts.planned == counts.planned && result.counts.undone == counts.undone
+    ensures result.counts.undoable == counts.undoable
 {
-    return RunFields {
-        folders: folders,
-        counts: Counts {
-            imported: imported, already: already, needs_action: needs_action,
-            failed: failed, planned: planned, undone: undone, undoable: undoable,
-        },
-        has_ended: has_ended,
-    };
+    return RunFields { folders: folders, counts: counts, has_ended: has_ended };
 }
 
-pub fn item_fields(has_target: bool, has_outcome: bool, has_code: bool, undo_code: i64) -> i64
-    ensures 0 <= result && result <= 15
-    ensures (result % 2 == 1) == has_target
-    ensures (result / 2 % 2 == 1) == has_outcome
-    ensures (result / 4 % 2 == 1) == has_code
-    ensures (result >= 8) == (undo_code >= 2)
-{
-    return (if has_target { 1 } else { 0 }) + (if has_outcome { 2 } else { 0 })
-        + (if has_code { 4 } else { 0 }) + (if undo_present(undo_code) { 8 } else { 0 });
+// l103-113: which optional fields the item carries.
+pub struct ItemFields {
+    target: bool,
+    outcome: bool,
+    code: bool,
+    undo: bool,
 }
 
-pub fn chunk_plan(n: i64) -> Vec<i64> ! alloc
-    requires 0 <= n && n <= 1099511627776
-    ensures len(result) == 2 * ((n + 499) / 500)
-    ensures forall j in 0..((n + 499) / 500): result[2 * j] == 500 * j
-    ensures forall j in 0..((n + 499) / 500):
-        (500 * j + 500 < n ==> result[2 * j + 1] == 500 * j + 500)
-        && (500 * j + 500 >= n ==> result[2 * j + 1] == n)
+pub fn item_fields(has_target: bool, has_outcome: bool, has_code: bool, undo: ParseKind) -> ItemFields
+    ensures result.target == has_target && result.outcome == has_outcome && result.code == has_code
+    ensures result.undo == !(undo == ParseKind::SqlNull || undo == ParseKind::ParseFailure)
 {
-    let mut out: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout out, 2 * ((n + 499) / 500));
-    let mut from: i64 = 0;
+    return ItemFields { target: has_target, outcome: has_outcome, code: has_code, undo: undo_present(undo) };
+}
+
+// l126-127: the id ranges bound to one query each.
+pub struct Chunk {
+    from: usize,
+    end: usize,
+}
+
+pub fn chunk_plan(n: usize) -> Vec<Chunk> ! alloc
+    requires n <= 1099511627776
+    ensures len(result) == (n + 499) / 500
+    ensures forall j in 0..i64(len(result)): i64(result[j].from) == 500 * j
+    ensures forall j in 0..i64(len(result)):
+        (500 * j + 500 < i64(n) ==> i64(result[j].end) == 500 * j + 500)
+        && (500 * j + 500 >= i64(n) ==> result[j].end == n)
+{
+    let mut out: Vec<Chunk> = vec_new::<Chunk>();
+    vec_reserve::<Chunk>(inout out, i64((n + 499) / 500));
+    let mut from: usize = 0;
     while from < n
-        invariant 0 <= from && from < n + 500 && from % 500 == 0
-        invariant len(out) == 2 * (from / 500)
-        invariant forall j in 0..(from / 500): out[2 * j] == 500 * j
-        invariant forall j in 0..(from / 500):
-            (500 * j + 500 < n ==> out[2 * j + 1] == 500 * j + 500)
-            && (500 * j + 500 >= n ==> out[2 * j + 1] == n)
+        invariant from % 500 == 0 && from < n + 500
+        invariant len(out) == from / 500
+        invariant forall j in 0..i64(len(out)): i64(out[j].from) == 500 * j
+        invariant forall j in 0..i64(len(out)):
+            (500 * j + 500 < i64(n) ==> i64(out[j].end) == 500 * j + 500)
+            && (500 * j + 500 >= i64(n) ==> out[j].end == n)
         decreases n + 500 - from
     {
-        let next: i64 = from + 500;
-        let end: i64 = if next < n { next } else { n };
-        out = vec_push::<i64>(move out, from);
-        out = vec_push::<i64>(move out, end);
+        let end: usize = if n - from > 500 { from + 500 } else { n };
+        out = vec_push::<Chunk>(move out, Chunk { from: from, end: end });
         from = from + 500;
     }
     return move out;
 }
 
-pub fn origin_fields(
-    origin_is_object: bool, tool_is_string: bool, tool_nonempty: bool,
-    app_is_string: bool, app_nonempty: bool, display_is_string: bool, display_nonempty: bool
-) -> i64
-    ensures 0 <= result && result <= 7
-    ensures (result % 2 == 1) == (origin_is_object && tool_is_string && tool_nonempty)
-    ensures (result / 2 % 2 == 1) == (origin_is_object && app_is_string && app_nonempty)
-    ensures (result >= 4) == (origin_is_object && display_is_string && display_nonempty)
-{
-    if !origin_is_object { return 0; }
-    return (if tool_is_string && tool_nonempty { 1 } else { 0 })
-        + (if app_is_string && app_nonempty { 2 } else { 0 })
-        + (if display_is_string && display_nonempty { 4 } else { 0 });
+// l134-139: a source field is copied only when it is a non-empty string.
+pub enum Text { NonEmpty, Empty, NotText }
+
+pub struct Source {
+    tool: Text,
+    app: Text,
+    display: Text,
 }
 
-pub fn latest_per_ref(ids: [i64]) -> Vec<i64> ! alloc
+pub struct Origin {
+    tool: bool,
+    app: bool,
+    display: bool,
+}
+
+fn text_kept(text: Text) -> bool
+    ensures result == (text == Text::NonEmpty)
+{
+    match text {
+        Text::NonEmpty => { return true; }
+        _ => { return false; }
+    }
+}
+
+// `None`: the origin is not a plain object.
+pub fn origin_fields(source: Option<Source>) -> Origin
+    ensures source == None ==> !result.tool && !result.app && !result.display
+    ensures is_some(source) ==> result.tool == (some_val(source).tool == Text::NonEmpty)
+    ensures is_some(source) ==> result.app == (some_val(source).app == Text::NonEmpty)
+    ensures is_some(source) ==> result.display == (some_val(source).display == Text::NonEmpty)
+{
+    match source {
+        None => { return Origin { tool: false, app: false, display: false }; }
+        Some(s) => { return Origin { tool: text_kept(s.tool), app: text_kept(s.app), display: text_kept(s.display) }; }
+    }
+}
+
+fn own(id: str) -> ref str from(id) {
+    return id;
+}
+
+// l140: one row per target ref, in first-seen order; the last row of a ref wins.
+pub fn latest_per_ref(ids: Vec<String>) -> Vec<usize> ! alloc
     requires len(ids) <= 1099511627776
     ensures len(result) <= len(ids)
     ensures (len(result) == 0) == (len(ids) == 0)
-    ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(ids)
-    ensures len(ids) > 0 ==> (exists j in 0..len(result): result[j] == len(ids) - 1)
+    ensures forall j in 0..i64(len(result)): result[j] < len(ids)
+    ensures len(ids) > 0 ==> (exists j in 0..i64(len(result)): i64(result[j]) == i64(len(ids)) - 1)
 {
-    let mut slots: HashMap<i64, i64> = map_new::<i64, i64>();
-    let mut out: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0;
+    let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+    let mut out: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
     while i < len(ids)
-        invariant 0 <= i && i <= len(ids)
+        invariant i <= len(ids)
         invariant len(out) <= i && len(slots) <= i
         invariant (len(out) == 0) == (i == 0)
-        invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
-        invariant forall j in 0..len(ids): is_some(map_lookup::<i64, i64>(slots, ids[j])) ==>
-            (0 <= some_val(map_lookup::<i64, i64>(slots, ids[j]))
-             && some_val(map_lookup::<i64, i64>(slots, ids[j])) < len(out))
-        invariant i > 0 ==> (exists j in 0..len(out): out[j] == i - 1)
+        invariant forall j in 0..i64(len(out)): out[j] < i
+        invariant forall j in 0..i64(len(ids)): is_some(map_lookup::<ref str, usize>(slots, ids[j])) ==>
+            some_val(map_lookup::<ref str, usize>(slots, ids[j])) < len(out)
+        invariant i > 0 ==> (exists j in 0..i64(len(out)): i64(out[j]) == i64(i) - 1)
         decreases len(ids) - i
     {
-        let id: i64 = ids[i];
-        match map_get::<i64, i64>(slots, id) {
-            Some(slot) => { let _old: i64 = replace(inout out[slot], i); },
+        match map_get::<ref str, usize>(slots, vec_get::<String>(ids, i)) {
+            Some(slot) => { let _old: usize = replace(inout out[slot], i); },
             None => {
-                let slot: i64 = len(out);
-                slots = map_insert::<i64, i64>(move slots, id, slot);
-                out = vec_push::<i64>(move out, i);
+                let slot: usize = len(out);
+                slots = map_insert::<ref str, usize>(move slots, own(vec_get::<String>(ids, i)), slot);
+                out = vec_push::<usize>(move out, i);
             }
         }
         i = i + 1;

@@ -1,51 +1,48 @@
-"""LMAP-CT runner: generated cases (boundaries + random) judged by Node on the Lair source at 17101ad5
-(src/desktop/update/workdir.ts line 149, src/desktop/update/resume.ts lines 5-42), hand Rust and Pruv compared on rs/rust
-and rs/llvm; mutants of root.pruv; a structure check; perf cells against hand (decide_resume, M = 10,000 calls,
-L = 1,000,000 calls). Every entry takes i64 / `str` / bool and returns i64, so every case runs on both back ends.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
+"""Generated cases (boundaries + random + fixed) judged by Node on the Lair source (decideResume of
+src/desktop/update/resume.ts, its ResumeDecision / ResumeFacts types, ACTIVE_STAGES of src/desktop/update/workdir.ts;
+the host passes swapMarkMatches), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure
+check; perf smoke against hand.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '17101ad5'
+LAIR_COMMIT = 'dc75b4738'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
 WORKDIR = 'src/desktop/update/workdir.ts'
 RESUME = 'src/desktop/update/resume.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=11)
-ap.add_argument('--cells', default='M,L', help='perf cells')
 ap.add_argument('--lair-copy', help=f'a folder holding {WORKDIR} and {RESUME} at LAIR_COMMIT (lanes without the Lair repo)')
 ap.add_argument('--mutants', help='a slice a:b of MUTANTS')
 ap.add_argument('--no-verify', action='store_true', help='pass --no-verify to pruvc')
 args = ap.parse_args()
 
-WORK.mkdir(exist_ok=True)
-g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/updresume.rs'
+g = None
 
-# The judged lines at LAIR_COMMIT: (file, line count, first line, last line, sha256 prefix of the lines joined by '\n'
-# plus a final '\n', the first line's text). Each range is asserted by number, text and hash, so a different file
-# cannot pass.
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n' without a final
+# newline). Each range is asserted by number and hash, so a different file cannot pass.
 RANGES = [
-    (WORKDIR, 266, 149, 149, 'c629eccb73bc7bee',
-     "export const ACTIVE_STAGES: readonly JobStage[] = ['helper-started', 'waiting-exit', 'swapped', 'launched'];"),
-    (RESUME, 43, 5, 42, '9c3009f61a9a42ec', '/**'),
+    (WORKDIR, 149, 149, '6312ff5518e2c864a9bc0debc82887d91cc2b209fb1506a1970f55c2d3f3f243'),
+    (RESUME, 5, 42, '5160c208429a78cbb1a50150dc0c7636f041be7e13ee2f3e94156d0bdcc5c93d'),
 ]
 
 
 def source_text(f):
     if args.lair_copy:
-        return (Path(args.lair_copy) / f).read_text()
-    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
+        return (Path(args.lair_copy) / f).read_text(encoding='utf-8')
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, encoding='utf-8',
                           check=True).stdout
 
 
@@ -55,17 +52,14 @@ def lair_copy():
         shutil.rmtree(dst)
     dst.mkdir()
     parts, count = [], 0
-    for f, total, a, b, h, first in RANGES:
-        lines = source_text(f).split('\n')
-        assert len(lines) == total, (f, len(lines))
-        w = '\n'.join(lines[a - 1:b])
-        assert lines[a - 1] == first, (f, a, lines[a - 1][:60])
-        assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (f, a, b)
+    for f, a, b, h in RANGES:
+        w = '\n'.join(source_text(f).split('\n')[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
         parts.append(w)
         count += b - a + 1
-    print(f'source: {count} lines in {len(RANGES)} ranges of {WORKDIR} and {RESUME} match {LAIR_COMMIT} (number, first line, hash)')
-    # ACTIVE_STAGES, then resume.ts after its imports (l2-3, dropped: both sit in one module)
-    (dst / 'lair.ts').write_text(parts[0] + '\n\n' + parts[1] + '\n')
+    print(f'source: {count} lines in {len(RANGES)} ranges of {WORKDIR} and {RESUME} match {LAIR_COMMIT} (number, sha256)')
+    # ACTIVE_STAGES, then resume.ts after its imports (dropped: both sit in one module)
+    (dst / 'lair.ts').write_text(parts[0] + '\n\n' + parts[1] + '\n', encoding='utf-8')
     return dst
 
 
@@ -106,7 +100,18 @@ def gen_cases():
         t = f if r.random() < 0.2 else r.choice(pool)
         a = r.choice([f, t, r.choice(pool)])
         cases.append(f'D {r.choice(STAGES)} {hx(f)} {hx(t)} {hx(a)} {bits(r.randrange(64))}')
-    return cases
+    return cases + fixed_cases()
+
+
+# Fixed cases (LMAPWXWY-T1): boundaries named one by one, appended after the generated ones.
+def fixed_cases():
+    row = lambda st, f, t, a, n: f'D {st} {hx(f)} {hx(t)} {hx(a)} {bits(n)}'
+    out = [row('x', f, t, a, 0) for f, t, a in relations()]                     # not a JobStage, each build relation
+    out += [row(st, B16, B16, B16, 0) for st in STAGES[:10]]                    # each stage, a reinstall of the same build
+    for st in STAGES[:10]:                                                      # empty and non-ASCII builds, app == to
+        out += [row(st, 'x', '', '', 0), row(st, '판-1', '판-2', '판-2', 0)]
+    out += [row(st, B16, B64, B64, n) for st in STAGES[2:6] for n in (0, 63)]   # active stages, all facts false / true
+    return out
 
 
 def manifest(root):
@@ -128,11 +133,12 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'updresume', str(out))
-        if err:
-            raise RuntimeError(err)
+        sys.path.insert(0, str(REPO / 'tests'))
+        import llvm_lto
+        extra = llvm_lto.bench_link_args(g.CLANG, sol['ll'], REPO / 'pruvc/runtime.c', 'gen', rustc=g.RUSTC)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
+    harness.write_text((HERE / 'harness.rs').read_text(encoding='utf-8').replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)),
+                       encoding='utf-8')
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -178,6 +184,7 @@ def run_cases(cases, expect):
     for cs, e in zip(cases, expect):
         per[cs[0]] = per.get(cs[0], 0) + 1
         ones[f'{cs[0]}={e}'] = ones.get(f'{cs[0]}={e}', 0) + 1
+    print(f'{len(cases)} cases ({len(fixed_cases())} fixed)')
     print('judge results:', dict(sorted(ones.items(), key=lambda kv: -kv[1])[:12]))
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -198,21 +205,23 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('build_gate_or', '  if !is_from && !is_to {\n    return resume_none();', '  if !is_from || !is_to {\n    return resume_none();'),
-    ('healthy_from', '    if !result_for_job && is_to {\n      return resume_finish();', '    if !result_for_job && is_from {\n      return resume_finish();'),
-    ('failed_hold', '  if stage == stage_failed() {\n    return resume_none();', '  if stage == stage_failed() {\n    return resume_hold();'),
-    ('held_flip', '    if result_for_job {\n      return resume_none();\n    }\n    return resume_finish();',
-     '    if result_for_job {\n      return resume_finish();\n    }\n    return resume_none();'),
-    ('rolled_to', '    if !result_for_job && is_from {\n      return resume_handoff();', '    if !result_for_job && is_to {\n      return resume_handoff();'),
-    ('active_table', '    return 3;\n  } else if i == 2', '    return 6;\n  } else if i == 2'),
-    ('active_drop', ' || stage == active_stage_at(3);', ';'),
-    ('fail_mark_drop', '  if back_begin || fail_mark {', '  if back_begin {'),
-    ('swapped_launched', 'stage == stage_launched() || new_moving', 'new_moving'),
-    ('swap_mark_drop', ' || new_moved || swap_mark_matches;', ' || new_moved;'),
-    ('hold_none', '  return resume_hold();\n}', '  return resume_none();\n}'),
-    ('entry_to_from', '  let is_to: bool = string_eq(app_build, to_build);', '  let is_to: bool = string_eq(app_build, from_build);'),
-    ('entry_from_swap', '  let is_from: bool = string_eq(app_build, from_build);', '  let is_from: bool = string_eq(to_build, from_build);'),
-    ('code_watch', '  ensures result == 2\n{\n  return 2;', '  ensures result == 2\n{\n  return 3;'),
+    ('build_gate_or', '    if !is_from && !is_to {\n', '    if !is_from || !is_to {\n'),
+    ('healthy_from', 'if !facts.result_for_job && is_to {', 'if !facts.result_for_job && is_from {'),
+    ('failed_hold', 'Stage::Failed => { return Decision::Nothing; }', 'Stage::Failed => { return Decision::Hold; }'),
+    ('held_flip', '                    if facts.result_for_job {\n                        return Decision::Nothing;\n                    }\n                    return Decision::Finish;',
+     '                    if facts.result_for_job {\n                        return Decision::Finish;\n                    }\n                    return Decision::Nothing;'),
+    ('rolled_to', 'if !facts.result_for_job && is_from {', 'if !facts.result_for_job && is_to {'),
+    ('active_drop_launched', '        Stage::Launched => { return true; }\n', ''),
+    ('active_add_healthy', '        Stage::Launched => { return true; }\n',
+     '        Stage::Launched => { return true; }\n        Stage::Healthy => { return true; }\n'),
+    ('fail_mark_drop', 'if facts.steps.back_begin || facts.fail_mark {', 'if facts.steps.back_begin {'),
+    ('swapped_launched', 'if s == Stage::Swapped || s == Stage::Launched || ', 'if s == Stage::Swapped || '),
+    ('swap_mark_drop', '\n                            || facts.swap_mark_matches\n', '\n'),
+    ('hold_none', 'return Decision::Hold;', 'return Decision::Nothing;'),
+    ('entry_to_from', 'let is_to: bool = string_eq(app_build, to_build);', 'let is_to: bool = string_eq(app_build, from_build);'),
+    ('entry_from_swap', 'let is_from: bool = string_eq(app_build, from_build);', 'let is_from: bool = string_eq(to_build, from_build);'),
+    ('none_stage_hold', 'None => { return Decision::Nothing; }', 'None => { return Decision::Hold; }'),
+    ('steps_new_moved_drop', 'facts.steps.new_moving || facts.steps.new_moved\n', 'facts.steps.new_moving\n'),
 ]
 
 
@@ -220,64 +229,120 @@ def run_mutants(cases, expect):
     mdir = WORK / 'mutants'
     mdir.mkdir(exist_ok=True)
     results = []
-    src = ROOT.read_text()
+    src = ROOT.read_text(encoding='utf-8')
     a, b = (int(x) if x else None for x in (args.mutants or ':').split(':'))
-    for name, old, new in MUTANTS[a:b]:
-        assert src.count(old) == 1, name
-        d = mdir / name
-        d.mkdir(exist_ok=True)
-        (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
-        if err:
-            code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
-            status = f'rejected ({code})'
-        else:
-            res, rerr = compare(exe, cases, expect, lanes=('pruv',))
-            status = 'detected (runner failed)' if rerr else f'detected ({len(res)} cases)' if res else 'SURVIVED'
-        results.append({'mutant': name, 'status': status})
-        print(f'mutant {name}: {status}', flush=True)
-    (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    return any(r['status'] == 'SURVIVED' for r in results)
+    for _, backend in c.PAIRS:
+        for name, old, new in MUTANTS[a:b]:
+            assert src.count(old) == 1, name
+            d = mdir / name
+            d.mkdir(exist_ok=True)
+            (d / 'root.pruv').write_text(src.replace(old, new), encoding='utf-8')
+            exe, err = build(backend, f'mut_{backend}_{name}', d / 'root.pruv')
+            if err:
+                # only a verifier diagnostic kills; any other failure to build is BROKEN, not a kill
+                stages = {e.get('stage') for e in err} if isinstance(err, list) else set()
+                status = f'rejected ({err[0].get("code")})' if stages == {'verify'} else f'BROKEN ({str(err)[:120]})'
+            else:
+                res, rerr = compare(exe, cases, expect, lanes=('pruv',))
+                status = 'detected (runner failed)' if rerr else f'detected ({len(res)} cases)' if res else 'SURVIVED'
+            results.append((backend, name, status))
+            print(f'rs/{backend} mutant {name}: {status}', flush=True)
+        mine = [s for b_, _, s in results if b_ == backend]
+        killed = sum(not s.startswith(('SURVIVED', 'BROKEN')) for s in mine)
+        print(f'rs/{backend}: {killed}/{len(mine)} mutants killed ({sum(s.startswith("rejected") for s in mine)} by the verifier'
+              f'{", --no-verify" if args.no_verify else ""})', flush=True)
+    return any(s.startswith(('SURVIVED', 'BROKEN')) for _, _, s in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, cell, lane):
+    """allocations and peak heap bytes of one pass, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read().split()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return f'{out[0]} allocs, peak {out[1]} B, rss {rss} KB'
+
+
 def run_perf():
+    if sys.platform == 'darwin':
+        print('performance smoke skipped on macOS')
+        return
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
-        for n in args.cells.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<9} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        p = subprocess.run([str(exe), 'perf', str(args.rounds)], capture_output=True, text=True, timeout=1800)
+        if p.returncode:
+            print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); continue
+        print(f'rs/{backend} perf smoke (ratio = Pruv / hand, median (min-max) of {args.rounds} alternating rounds)')
+        print(p.stdout, end='')
+        for cell in ('decide M', 'decide L', 'decide tiny'):
+            print(f'  {cell}: hand {memory(exe, cell, "hand")} | Pruv {memory(exe, cell, "pruv")}', flush=True)
 
 
+# ---------------------------------------------------------------- structure
 def check_structure():
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same types (members in order) and fns, and per fn the same count of loops, ifs,
+    matches and equality tests."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text(encoding='utf-8'))
+    root = re.sub(r'//[^\n]*', '', ROOT.read_text(encoding='utf-8'))
+    # contracts are not code: they sit between the signature and the `{` that opens the body
+    root = re.sub(r'(?ms)^\s*(?:requires|ensures)\b.*?^\{', '{', root)
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            members = tuple(re.sub(r'\s+', ' ', re.sub(r'^pub ', '', m.strip())) for m in body.split(',') if m.strip())
+            out.append((kind, name, members))
+        return out
+
+    def body(src, name):
+        start = re.search(rf'^(?:pub )?fn {name}\b', src, re.M).start()
+        return src[start:src.index('\n}\n', start)]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        pats = [r'\b(?:while|for) ', r'\bif ', r'\bmatch ', r'==']
+        h = tuple(len(re.findall(p, body(hand, name))) for p in pats)
+        x = tuple(len(re.findall(p, body(root, name))) for p in pats)
+        # the entry's byte compares are `string_eq` calls in Pruv
+        if name == 'decide':
+            x = x[:3] + (x[3] + body(root, name).count('string_eq'),)
+        if h != x:
+            diffs += 1
+            print(f'  {name}: hand loops/ifs/matches/eqs {h}, root {x}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
-failed = check_structure()
-if args.only in (None, 'cases', 'mutants'):
-    cases, expect = judged_cases()
-    if args.only in (None, 'cases'):
-        failed |= run_cases(cases, expect)
-    if args.only in (None, 'mutants'):
-        failed |= run_mutants(cases, expect)
-if args.only in (None, 'perf'):
-    run_perf()
+failed = False
+if args.only in (None, 'structure'):
+    failed |= check_structure()
+if args.only != 'structure':
+    WORK.mkdir(exist_ok=True)
+    g, _ = c.configure(WORK)
+    if args.only in (None, 'cases', 'mutants'):
+        cases, expect = judged_cases()
+        if args.only in (None, 'cases'):
+            failed |= run_cases(cases, expect)
+        if args.only in (None, 'mutants'):
+            failed |= run_mutants(cases, expect)
+    if args.only in (None, 'perf'):
+        run_perf()
 sys.exit(1 if failed else 0)
