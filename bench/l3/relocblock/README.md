@@ -1,10 +1,10 @@
-# LMAP-TU — relocate scope back part + job record (Lair `project-relocate/scope.ts`, `job.ts`)
+# LMAP-TU / LMAP-ZT — relocate scope back part + job record (Lair `project-relocate/scope.ts`, `job.ts`)
 
-Lair commit `813f560de`. From `src/backend/project-relocate/scope.ts`: `BUSY_STAGES`, `liveWorktree`, `relocateBlocks`,
+Lair commit `dc75b4738`. From `src/backend/project-relocate/scope.ts`: `BUSY_STAGES`, `liveWorktree`, `relocateBlocks`,
 `unmanagedWorktrees`, `gitTopLevel`, `planIdOf` (its JSON text). From `src/backend/project-relocate/job.ts`: `readShape`,
 `recoveryAction`, `renameRecoveryAction`, `rollbackArchives` (the per-move step). `path-compare.ts` is read as it is at that
 commit. The path prefix of `root.pruv` / `hand/relocblock.rs` (`is_sep` … `within_path`, `map_path`) is `bench/l3/relocrows`'
-code, copied unchanged (also used by `relocscope`); `json_string` is `bench/l3/riskgate`'s.
+Rust-shape map_path (ZJ, fbcad28b; `Vec<Span>`, usize, u8), copied as is; `json_string` is `bench/l3/riskgate`'s.
 
 ## Entries (`hand/relocblock.rs`, `root.pruv`, same functions in the same order)
 
@@ -45,8 +45,17 @@ The judge runs as linux with cwd `/`.
 
 From this folder in the full Pruv worktree; `PRUVC_RS`, `RUSTC`, `CLANG`, `LAIR_REPO` override. Without the Lair repo pass
 `--lair-copy DIR` (`DIR/src/backend/{project-relocate/scope.ts,project-relocate/job.ts,path-compare.ts}` at the pin; the copy is
-never committed). `run.py` slices the blocks out of `scope.ts` and `job.ts`, checks their sha256 and runs them under a preamble
-standing in for the imports.
+never committed). `run.py` cuts the 13 judged blocks out of `scope.ts` and `job.ts` by line number, checks each block's
+sha256 (and the three whole files'), replaces planIdOf's hashing line (asserted by line number and sha256) with a `return` of
+the text, and runs them under a preamble standing in for the imports.
+
+## Structure
+
+`run.py --only structure` compares every function (name, parameter names, order) and every type (fields / variants, order) of
+`hand/relocblock.rs` and `root.pruv`: 0 differences, after these language-forced ones (LMAPTU-G4) are set aside:
+`push_c` / `push_s` / `push_u` (Pruv's bounded push helpers; hand pushes plainly) and the `inout bad` parameter they need on
+`push_count` / `join_pair`. `push_spans`' first parameter is `base` in the copied Pruv block and `out` in hand. Sort
+comparators return `i64` in Pruv (SPEC R-6z2-5) and `Ordering` in hand.
 
 ```sh
 python3 run.py [--only cases|mutants|structure|perf] [--lair-copy DIR] [--rounds 9]

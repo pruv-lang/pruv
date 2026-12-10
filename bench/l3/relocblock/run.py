@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LMAP-TU runner: generated cases (boundaries + random) judged by Node on the Lair 813f560de source blocks of
+"""LMAP-TU / LMAP-ZT runner: generated cases (boundaries + random) judged by Node on the Lair dc75b4738 source blocks of
 project-relocate/scope.ts (relocateBlocks, unmanagedWorktrees, gitTopLevel, planIdOf) and project-relocate/job.ts (readShape,
 recoveryAction, renameRecoveryAction, rollbackArchives); hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
 root.pruv; structure check; smoke perf cells with allocs and peak heap.
@@ -16,12 +16,10 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
 LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
-COMMIT = '813f560de'
+COMMIT = 'dc75b4738'
 SCOPE = 'src/backend/project-relocate/scope.ts'
 JOB = 'src/backend/project-relocate/job.ts'
 PATHCMP = 'src/backend/path-compare.ts'
-SCOPE_SHA = '5e3064b75a694df85a4894bd190b382be18b3aa3cc18e519d7e5e7a395122c30'
-JOB_SHA = 'b527ca2f9a42859a9a24f195d6903fe5f7ca6ad745f50188af2018a20734465b'
 
 SCOPE_PREAMBLE = r'''import { samePath, withinPath as realWithinPath } from './src/backend/path-compare.ts';
 type RelocateBlock = any; type RelocateBlockCode = any; type RelocatePlan = any; type RelocateBlockDeps = any;
@@ -44,11 +42,16 @@ const existsSync = (p: string) => have(p);
 const renameSync = (a: string, b: string) => { renames.push(a + '>' + b); };
 '''
 JOB_TAIL = '\nexport { readShape, recoveryAction, renameRecoveryAction, rollbackArchives };\n'
-# (first line starts with, end line regex or None = one line)
-SCOPE_BLOCKS = [('const BUSY_STAGES', None), ('export const liveWorktree', None), ('export function relocateBlocks', r'^}$'),
-                ('export async function unmanagedWorktrees', r'^}$'), ('export async function gitTopLevel', r'^}$'), ('export function planIdOf', r'^}$')]
-JOB_BLOCKS = [('const JOB_STAGES', None), ('const object =', None), ('const text =', None), ('function readShape', r'^}$'),
-              ('export function recoveryAction', r'^}$'), ('export function renameRecoveryAction', r'^}$'), ('export function rollbackArchives', r'^}$')]
+# the judged blocks, by line number: (name, first line, last line, sha256 prefix of the lines, each ending in '\n')
+SCOPE_RANGES = [('BUSY_STAGES', 171, 171, '8a30d6e350eba5ac'), ('liveWorktree', 99, 99, 'd4f89ecac5a4d16f'),
+                ('relocateBlocks', 178, 221, '86e7763959dc077c'), ('unmanagedWorktrees', 230, 247, 'deb502f699d09cdf'),
+                ('gitTopLevel', 250, 256, '6230a1f8533c18d8'), ('planIdOf', 282, 286, '107d824f6887c083')]
+JOB_RANGES = [('JOB_STAGES', 11, 11, '360724c6507aec0f'), ('object', 53, 53, '409aa34d4628ad35'), ('text', 54, 54, 'd118e3530831a745'),
+              ('readShape', 56, 66, 'd4e84e2ce857b7b7'), ('recoveryAction', 92, 94, '8e0395147efdad0a'),
+              ('renameRecoveryAction', 102, 108, 'a97ea09b3c791399'), ('rollbackArchives', 114, 126, '7b1c341e87967b04')]
+HASH_LINE = (285, 'c121603864244a29')    # planIdOf's hashing line: the judge returns the text it would hash
+# whole-file sha256 prefixes (path-compare.ts goes into the lair copy whole)
+FILE_SHA = {SCOPE: '530abf6c3a1f4d24', JOB: '2e0d16d17df2088b', PATHCMP: '787d093891684bea'}
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
@@ -59,22 +62,25 @@ ap.add_argument('--lair-copy', help='a folder holding the Lair files at the pinn
 args = ap.parse_args()
 
 
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def lair_text(f):
     if args.lair_copy:
-        return (Path(args.lair_copy) / f).read_text()
-    return subprocess.run(['git', '-C', LAIR, 'show', f'{COMMIT}:{f}'], capture_output=True, text=True, check=True).stdout
+        text = (Path(args.lair_copy) / f).read_text()
+    else:
+        text = subprocess.run(['git', '-C', LAIR, 'show', f'{COMMIT}:{f}'], capture_output=True, text=True, check=True).stdout
+    assert sha(text) == FILE_SHA[f], f'{f} is not the file at {COMMIT}'
+    return text
 
 
-def slice_blocks(text, blocks):
-    lines = text.split('\n')
+def slice_blocks(lines, ranges):
     out = []
-    for start, end in blocks:
-        i = next(k for k, l in enumerate(lines) if l.startswith(start))
-        j = i
-        if end is not None:
-            while not re.search(end, lines[j]):
-                j += 1
-        out.append('\n'.join(lines[i:j + 1]).replace('export ', '', 1) + '\n')
+    for name, a, b, h in ranges:
+        block = '\n'.join(lines[a - 1:b])
+        assert sha(block + '\n') == h, (name, a, b)
+        out.append(block.replace('export ', '', 1) + '\n')
     return '\n'.join(out)
 
 
@@ -85,18 +91,19 @@ def lair_copy():
     pc = dst / PATHCMP
     pc.parent.mkdir(parents=True, exist_ok=True)
     pc.write_text(lair_text(PATHCMP))
-    scope = slice_blocks(lair_text(SCOPE), SCOPE_BLOCKS)
-    assert hashlib.sha256(scope.encode()).hexdigest() == SCOPE_SHA, ('scope blocks changed', hashlib.sha256(scope.encode()).hexdigest())
-    job = slice_blocks(lair_text(JOB), JOB_BLOCKS)
-    assert hashlib.sha256(job.encode()).hexdigest() == JOB_SHA, ('job blocks changed', hashlib.sha256(job.encode()).hexdigest())
-    # planIdOf: the judge wants the JSON text the host hashes
-    hashed = "return createHash('sha256').update(text).digest('hex').slice(0, 16);"
-    assert scope.count(hashed) == 1
-    scope = scope.replace(hashed, 'return text;')
+    lines = lair_text(SCOPE).split('\n')
+    n, h = HASH_LINE
+    assert sha(lines[n - 1] + '\n') == h, 'planIdOf hashing line changed'
+    plan = lines[:n - 1] + ['  return text;'] + lines[n:]
+    slice_blocks(lines, SCOPE_RANGES)    # the sha256 asserts, on the unchanged lines
+    scope = slice_blocks(plan, [r if r[0] != 'planIdOf' else (*r[:3], sha('\n'.join(plan[r[1] - 1:r[2]]) + '\n')) for r in SCOPE_RANGES])
+    job = slice_blocks(lair_text(JOB).split('\n'), JOB_RANGES)
+    print(f'source: {sum(b - a + 1 for _, a, b, _ in SCOPE_RANGES + JOB_RANGES)} lines in {len(SCOPE_RANGES + JOB_RANGES)} ranges and three whole files match {COMMIT}')
     spec = scope
-    sortline = 'a.path.localeCompare(b.path) || a.root.localeCompare(b.root)'
-    assert spec.count(sortline) == 1 and spec.count('result.out.trim()') == 1
-    spec = spec.replace(sortline, 'cmpBytes(a.path, b.path) || cmpBytes(a.root, b.root)').replace('result.out.trim()', 'asciiTrim(result.out)')
+    sortkeys = re.compile(r'a\.(path)\.localeCompare\(b\.path\) \|\| a\.(root)\.localeCompare\(b\.root\)')
+    spec, n1 = sortkeys.subn(lambda m: ' || '.join(f'cmpBytes(a.{k}, b.{k})' for k in m.groups()), spec)
+    spec, n2 = re.subn(r'result\.out\.trim\(\)', 'asciiTrim(result.out)', spec)
+    assert (n1, n2) == (1, 1)
     (dst / 'blocks_ts.ts').write_text(SCOPE_PREAMBLE + WITHIN_TS + scope + SCOPE_TAIL)
     (dst / 'blocks_spec.ts').write_text(SCOPE_PREAMBLE + WITHIN_SPEC + spec + SCOPE_TAIL)
     (dst / 'job_ts.ts').write_text(JOB_PREAMBLE + job + JOB_TAIL)
@@ -283,6 +290,56 @@ def shape_line(raw):
     return ' '.join(toks)
 
 
+def fixed_cases():
+    """LMAPWXWY-T1: every text input with each control character, quote, backslash, U+2028 / U+2029, U+FEFF appended and
+    prepended, then empty lists and flag-only rows. A lone surrogate cannot be UTF-8: host-side."""
+    out = []
+    counts = {k: 1 for k in COUNTS}
+    for ch in [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']:
+        for f in (lambda t: t + ch, lambda t: ch + t):
+            wt = {'dir': f('/w/a'), 'sourceRoot': f('/w'), 'stage': 'creating', 'kind': 'worktree', 'inside': True, 'sessionIds': [f('a')]}
+            cs = {'k': 'B', 'from': f('/w'), 'to': f('/n'), 'rename': False, 'oldExists': True, 'noWorkspace': False, 'restart': False,
+                  'sourceRead': False, 'coedit': True, 'scopeSessions': [f('a')],
+                  'sessions': [{'id': f('a'), 'projectPath': f('/w/a'), 'running': True, 'busy': 'terminal', 'foreign': True},
+                               {'id': 'b', 'projectPath': f('/w/b'), 'running': True, 'busy': None, 'foreign': False}],
+                  'worktrees': [wt], 'gitRoots': [f('/w')], 'gitTops': [f('/w')], 'held': [f('/w/a')], 'precheck': [f('/n')],
+                  'prCreating': [f('/w')], 'github': [f('/n')]}
+            cs['rel'] = rel(cs['from'], cs['to'], wt['dir'])
+            out.append(cs)
+            text = 'worktree /r1\nHEAD abc\n\nworktree ' + f('/r1/a') + '\nHEAD abc\n\nworktree ' + f('/r1/b') + '\n'
+            out.append({'k': 'U', 'roots': [f('/r1')], 'outs': [{'ok': True, 'how': 'code', 'out': text}], 'known': [f('/r1/b')], 'kd2': True})
+            out.append({'k': 'U', 'roots': ['/r1', f('/r2')], 'outs': [{'ok': True, 'how': 'code', 'out': f(text)}, {'ok': False, 'how': 'code', 'out': ''}], 'known': [], 'kd2': True})
+            out.append({'k': 'T', 'ok': True, 'how': 'code', 'out': f('/a/b'), 'kd3': ch in '\u2028\u2029\ufeff'})
+            out.append({'k': 'J', 'from': f('/w'), 'to': f('/n'), 'ids': [f('a'), 'a'], 'counts': counts, 'found': [{'root': f('/r'), 'path': f('/r/x')}],
+                        'unknown': [f('/u'), '/u'], 'rename': {'fromName': f('a'), 'toName': f('b')}})
+            job = {'version': 1, 'projectId': f('p'), 'from': f('/a'), 'to': f('/b'), 'planId': f('x'), 'stage': 'db', 'at': 5,
+                   'archives': [{'from': f('/f'), 'to': f('/t'), 'done': True}]}
+            out.append({'k': 'R', 'raw': json.dumps(job)})
+            out.append({'k': 'R', 'raw': json.dumps({**job, 'stage': f('db')})})
+            for db, to in ((f('/b'), f('/b')), ('/b', f('/b'))):
+                out.append({'k': 'A', 'to': to, 'db': db, 'rel': False})
+                out.append({'k': 'N', 'stage': 'archive', 'to': to, 'db': db, 'fromExists': True, 'toExists': False, 'rel': False})
+    empty = {'k': 'B', 'from': '/w', 'to': '/n', 'rename': False, 'oldExists': False, 'noWorkspace': False, 'restart': False, 'sourceRead': False,
+             'coedit': False, 'scopeSessions': [], 'sessions': [], 'worktrees': [], 'gitRoots': [], 'gitTops': [], 'held': [], 'precheck': [],
+             'prCreating': [], 'github': [], 'rel': False}
+    out.append(empty)
+    out.append({**empty, 'oldExists': True, 'noWorkspace': True, 'restart': True, 'sourceRead': True, 'coedit': True,
+                'held': ['/w', '/n'], 'precheck': ['/w', '/n'], 'prCreating': ['/w', '/n'], 'github': ['/w', '/n']})
+    out.append({**empty, 'rename': True})
+    out.append({'k': 'U', 'roots': [], 'outs': [], 'known': [], 'kd2': False})
+    out.append({'k': 'U', 'roots': ['/r1'], 'outs': [{'ok': True, 'how': 'code', 'out': ''}], 'known': [], 'kd2': False})
+    out.append({'k': 'T', 'ok': True, 'how': 'code', 'out': '', 'kd3': False})
+    out.append({'k': 'J', 'from': '', 'to': '', 'ids': [], 'counts': {k: 0 for k in COUNTS}, 'found': [], 'unknown': [], 'rename': None})
+    out.append({'k': 'R', 'raw': json.dumps({'version': 1, 'projectId': 'p', 'from': '/a', 'to': '/b', 'planId': 'x', 'stage': 'db', 'at': 5, 'archives': []})})
+    out.append({'k': 'R', 'raw': '{}'})
+    out.append({'k': 'A', 'to': '', 'db': '', 'rel': False})
+    for top, path in (('/w', '/w/a/..'), ('/w', '/w/../o'), ('/w/a/..', '/w/b'), ('/w', '/o/../w/a'), ('/w', '/../w'), ('/w/a/../../n', '/n/x')):
+        out.append({**empty, 'sessions': [{'id': 'a', 'projectPath': path, 'running': True, 'busy': None, 'foreign': False}], 'gitTops': [top]})
+    for cs in out:
+        cs['fixed'] = True
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -316,6 +373,7 @@ def gen_cases():
             else:
                 job['archives'][0][key] = val
             cases.append({'k': 'R', 'raw': json.dumps(job).replace('"@@INF@@"', '1e999')})
+    cases += fixed_cases()
     big = 'a' * 1048577
     cases.append({'k': 'J', 'from': big, 'to': 'b', 'ids': [], 'counts': {k: 1 for k in COUNTS}, 'found': [], 'unknown': [], 'rename': None, 'big': True})
     cases.append({'k': 'J', 'from': 'a' * 1048576, 'to': 'b', 'ids': ['i'], 'counts': {k: 0 for k in COUNTS}, 'found': [], 'unknown': [], 'rename': None})
@@ -487,6 +545,11 @@ MUTANTS = {
     'shape_version': ('return n == 1;', 'return n >= 1;'),
     'shape_num_other': ('JVal::NumOther => { return true; },', 'JVal::NumOther => { return false; },'),
     'shape_done': ('&& is_bool(item.done)', ''),
+    # inside the copied map_path block (bench/l3/relocrows' and relocscope's mutants of the same fns)
+    # (keeping the pop when the last kept span is '..' is an equivalent change here: only absolute paths are normalised)
+    'norm_dotdot_no_pop': ('if k > 0 && !is_dotdot(p, vec_get::<Span>(spans, k - 1).lo, vec_get::<Span>(spans, k - 1).hi) {', 'if false {'),
+    'sep_posix_backslash': ('return b == 47 || (windows && b == 92);', 'return b == 47 || b == 92;'),
+    'within_key_boundary': ('return n < len(p) && eq_range(p, 0, r, 0, n) && p[n] == 47;', 'return n < len(p) && eq_range(p, 0, r, 0, n);'),
     'rename_db_stage': ('stage == JobStage::Links || stage == JobStage::Db', 'stage == JobStage::Links'),
     'rename_to_only': ('if to_exists && !from_exists {', 'if to_exists {'),
     'recovery_inverted': ('if string_eq(p, to) {\n        return Recover::Finished;\n      }\n      return Recover::Rollback;', 'if string_eq(p, to) {\n        return Recover::Rollback;\n      }\n      return Recover::Finished;'),
@@ -510,25 +573,38 @@ def run_mutants(cases):
     return failed
 
 
+# Language-forced differences (GAPS LMAPTU-G4: a push must stay in bounds, so Pruv has bounded push helpers and passes `bad`
+# through the two builders that use them; hand pushes plainly). `base`: relocrows' copied block names push_spans' first
+# parameter so in Pruv and `out` in hand.
+PUSH_HELPERS = {'push_c', 'push_s', 'push_u'}
+BAD_THREADED = {'push_count', 'join_pair'}
+
+
 def structure():
     def shapes(file):
-        src = (HERE / file).read_text()
-        src = src[src.index('// ------------------------------------------------------------------ scope.ts (back part)'):]
+        src = re.sub(r'(?m)//.*$', '', (HERE / file).read_text())
         fns = []
-        for vis, name, params in re.findall(r'^(pub )?fn (\w+)\(([^)]*)\)', src, re.M):
-            if vis:
-                fns.append((name, re.findall(r'(?:^|,)\s*(?:(?:mut|take) )?(\w+)\s*:', params)))
+        for name, params in re.findall(r'^(?:pub )?fn (\w+)\(([^)]*)\)', src, re.M):
+            names = re.findall(r'(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:', params)
+            if name in PUSH_HELPERS:
+                continue
+            if name in BAD_THREADED:
+                names = [a for a in names if a != 'bad']
+            if name == 'push_spans':
+                names = ['out' if a == 'base' else a for a in names]
+            fns.append((name, names))
         types = []
-        for kind, name, body in re.findall(r'^pub (enum|struct) (\w+)\s*\{([^}]*)}', src, re.M):
-            types.append((kind, name, re.findall(r'(\w+)\s*:', body) if kind == 'struct' else re.findall(r'(\w+)\s*(?:\([^)]*\))?\s*(?:,|$)', body.strip())))
+        for kind, name, body in re.findall(r'^(?:pub )?(enum|struct) (\w+)\s*\{([^}]*)}', src, re.M):
+            types.append((kind, name, re.findall(r'(\w+)\s*:', body) if kind == 'struct' else re.findall(r'\w+', re.sub(r'\([^)]*\)', '', body))))
         return fns, types
     h, p = shapes('hand/relocblock.rs'), shapes('root.pruv')
-    print(f'structure: {len(p[0])} entries, {len(p[1])} types; entry shape/order diff = {int(h != p)}')
+    print(f'structure: {len(p[0])} fns, {len(p[1])} types in root.pruv; {len(h[0])} / {len(h[1])} in hand; shape/order diff = {int(h != p)}')
     if h != p:
-        for a, b2 in zip(h[0] + h[1], p[0] + p[1]):
-            if a != b2:
-                print('  hand', a, '\n  pruv', b2)
-                break
+        for a, b2 in zip(h, p):
+            for x, y in zip(a, b2):
+                if x != y:
+                    print('  hand', x, '\n  pruv', y)
+                    break
     return h != p
 
 
@@ -598,7 +674,7 @@ def main():
         return failed
     cases = judged_cases() if args.only != 'perf' else []
     if cases:
-        print(f'judged: {len(cases)} cases {dict(Counter(c["k"] for c in cases))} KD {dict(Counter(c["kd"] for c in cases if c["kd"]))}', flush=True)
+        print(f'judged: {len(cases)} cases ({sum(bool(c.get("fixed")) for c in cases)} fixed incl. their P rows) {dict(Counter(c["k"] for c in cases))} KD {dict(Counter(c["kd"] for c in cases if c["kd"]))}', flush=True)
     binaries = {}
     for backend in (('rust',) if args.only == 'mutants' else ('rust', 'llvm')):
         try:

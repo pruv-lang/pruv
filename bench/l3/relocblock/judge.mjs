@@ -1,6 +1,6 @@
 // LMAP-TU output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<row>\t<aux>` line per case.
-// run.py's lair copy holds Lair 813f560de src/backend/path-compare.ts and project-relocate/map.ts as written (`.ts` added to
-// relative imports), plus blocks_ts.ts / blocks_spec.ts (the exact source blocks of project-relocate/scope.ts: BUSY_STAGES,
+// run.py's lair copy holds Lair dc75b4738 src/backend/path-compare.ts as written, plus blocks_ts.ts / blocks_spec.ts (the
+// source blocks of project-relocate/scope.ts, cut by line number and sha256: BUSY_STAGES,
 // liveWorktree, relocateBlocks, unmanagedWorktrees, gitTopLevel, planIdOf) and job_ts.ts / job_spec.ts (the blocks of
 // project-relocate/job.ts: JOB_STAGES, object, text, readShape, recoveryAction, renameRecoveryAction, rollbackArchives), each
 // after a preamble standing in for the imports. The spec files differ from the TS ones only by the KDs of README.md:

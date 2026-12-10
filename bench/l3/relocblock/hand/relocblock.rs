@@ -1,8 +1,8 @@
-// LMAP-TU hand Rust: the decision half of Lair 813f560de src/backend/project-relocate/scope.ts, back part
+// LMAP-TU / LMAP-ZT hand Rust: the decision half of Lair dc75b4738 src/backend/project-relocate/scope.ts, back part
 // (relocateBlocks, the PR folder list, unmanagedWorktrees parse / sort, gitTopLevel, the planIdOf JSON text) and
 // project-relocate/job.ts (readShape, recoveryAction, renameRecoveryAction, the rollbackArchives step pick). The host keeps
 // every deps closure and Set, runGit, createHash, the fs calls and JSON.parse, and passes materialised rows (README.md
-// "Entries"). within_path is bench/l3/relocrows' function, copied unchanged with the helpers it calls; json_string is
+// "Entries"). The map_path / within_path block is bench/l3/relocrows' (ZJ, `Vec<Span>`), copied as is; json_string is
 // bench/l3/riskgate's JSON.stringify escape. Bytes are walked as u8 with usize positions, never widened to i64 (LMAPHE-S1).
 #![allow(dead_code)]
 use std::collections::HashSet;
@@ -26,36 +26,43 @@ fn is_dotdot(p: &[u8], a: usize, b: usize) -> bool {
     b - a == 2 && p[a] == b'.' && p[a + 1] == b'.'
 }
 
-/// normalizeString: the kept segments of `p` as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
-/// segment unless there is none or it is '..' itself, and then stays only when `above_root`.
-fn norm_spans(p: &[u8], above_root: bool, lo: &mut Vec<usize>, hi: &mut Vec<usize>) {
+/// A kept path segment `[lo, hi)`.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub lo: usize,
+    pub hi: usize,
+}
+
+/// normalizeString: the kept segments of `p`. '.' and empty segments drop; '..' pops the last kept segment unless
+/// there is none or it is '..' itself, and then stays only when `above_root`.
+fn norm_spans(p: &[u8], above_root: bool) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
     let mut i = 0;
     while i <= p.len() {
         let e = seg_end(p, false, i);
         if is_dotdot(p, i, e) {
-            let k = lo.len();
-            if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
-                lo.truncate(k - 1);
-                hi.truncate(k - 1);
+            let k = spans.len();
+            if k > 0 && !is_dotdot(p, spans[k - 1].lo, spans[k - 1].hi) {
+                spans.truncate(k - 1);
             } else if above_root {
-                lo.push(i);
-                hi.push(e);
+                spans.push(Span { lo: i, hi: e });
             }
         } else if e > i && !(e - i == 1 && p[i] == b'.') {
-            lo.push(i);
-            hi.push(e);
+            spans.push(Span { lo: i, hi: e });
         }
         i = e + 1;
     }
+    spans
 }
 
-fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
+/// The spans joined by '/', appended to out.
+fn push_spans(mut out: String, p: &str, spans: &[Span]) -> String {
     let mut k = 0;
-    while k < lo.len() {
+    while k < spans.len() {
         if k > 0 {
             out.push('/');
         }
-        out.push_str(&p[lo[k]..hi[k]]);
+        out.push_str(&p[spans[k].lo..spans[k].hi]);
         k += 1;
     }
     out
@@ -63,11 +70,9 @@ fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
 
 /// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
 pub fn resolve_abs(p: &str) -> String {
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(p.as_bytes(), false, &mut lo, &mut hi);
+    let spans = norm_spans(p.as_bytes(), false);
     let out = String::from("/");
-    push_spans(out, p, &lo, &hi)
+    push_spans(out, p, &spans)
 }
 
 /// posix.normalize.
@@ -78,17 +83,15 @@ pub fn normalize(p: &str) -> String {
     }
     let abs = b[0] == b'/';
     let trailing = b[b.len() - 1] == b'/';
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(b, !abs, &mut lo, &mut hi);
-    if lo.is_empty() {
+    let spans = norm_spans(b, !abs);
+    if spans.is_empty() {
         if abs {
             return String::from("/");
         }
         return String::from(if trailing { "./" } else { "." });
     }
     let out = if abs { String::from("/") } else { String::new() };
-    let mut out = push_spans(out, p, &lo, &hi);
+    let mut out = push_spans(out, p, &spans);
     if trailing {
         out.push('/');
     }
@@ -163,6 +166,10 @@ fn within(from: &str, key: &str) -> bool {
     from.len() <= MAX_TEXT && key.len() <= MAX_TEXT && within_path(from, key)
 }
 
+fn copy_text(s: &str) -> String {
+    String::from(s)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Code {
     NoWorkspace, RestartPending, Running, Terminal, Delegation, Apply, Restore, WorktreeBusy, SchedulePrecheck, PrCreate,
@@ -195,26 +202,32 @@ fn live(record: &WtB) -> bool {
     record.stage != Stage::Removed
 }
 
+fn has_text(v: &[String], s: &str) -> bool {
+    v.iter().any(|item| item == s)
+}
+
+fn push_new(mut out: Vec<String>, folder: &str) -> Vec<String> {
+    if !has_text(&out, folder) {
+        out.push(copy_text(folder));
+    }
+    out
+}
+
 /// The PR-creation check folders: from, to, gitRoots, live worktree dirs, gitTops, deduped by samePath in that order.
 fn pr_folder_list(from: &str, to: &str, git_roots: &[String], worktrees: &[WtB], git_tops: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut add = |folder: &str, out: &mut Vec<String>| {
-        if !out.iter().any(|item| item == folder) {
-            out.push(folder.to_string());
-        }
-    };
-    add(from, &mut out);
-    add(to, &mut out);
+    out = push_new(out, from);
+    out = push_new(out, to);
     for root in git_roots {
-        add(root, &mut out);
+        out = push_new(out, root);
     }
     for record in worktrees {
         if record.inside && live(record) {
-            add(&record.dir, &mut out);
+            out = push_new(out, &record.dir);
         }
     }
     for top in git_tops {
-        add(top, &mut out);
+        out = push_new(out, top);
     }
     out
 }
@@ -259,6 +272,18 @@ fn sorted_ids(evs: &[Ev], code: Code) -> Vec<String> {
     out
 }
 
+fn within_any(tops: &[String], key: &str) -> bool {
+    tops.iter().any(|top| within(top, key))
+}
+
+fn top_holds(tops: &[String], key: &str) -> bool {
+    tops.iter().any(|top| top == key || within(top, key))
+}
+
+fn order_has(order: &[Code], code: Code) -> bool {
+    order.contains(&code)
+}
+
 /// relocateBlocks: the blocks by code in first-add order, session ids merged and sorted, the first path kept.
 /// Check order of Lair: no-workspace, restart-pending, per sorted candidate session (running, busy reason, foreign owner),
 /// worktree-busy by stage / hold per live inside worktree, from / to hold, precheck, PR create, coedit, github read,
@@ -282,14 +307,14 @@ pub fn relocate_blocks(
     for entry in wt_sessions {
         if entry.owner < worktrees.len() {
             let record = &worktrees[entry.owner];
-            if live(record) && git_tops.iter().any(|top| *top == record.source_root || within(top, &record.source_root)) {
+            if live(record) && top_holds(git_tops, &record.source_root) {
                 candidates.insert(entry.session.clone());
             }
         }
     }
     let mut keys: Vec<IdKey> = Vec::new();
     for (i, session) in sessions.iter().enumerate() {
-        if candidates.contains(&session.id) || git_tops.iter().any(|top| within(top, &session.project_path)) {
+        if candidates.contains(&session.id) || within_any(git_tops, &session.project_path) {
             keys.push(IdKey { id: session.id.clone(), index: i });
         }
     }
@@ -364,7 +389,7 @@ pub fn relocate_blocks(
     }
     let mut order: Vec<Code> = Vec::new();
     for ev in &evs {
-        if !order.contains(&ev.code) {
+        if !order_has(&order, ev.code) {
             order.push(ev.code);
         }
     }
@@ -389,6 +414,50 @@ fn by_path(a: &Found, b: &Found) -> std::cmp::Ordering {
     a.path.as_bytes().cmp(b.path.as_bytes())
 }
 
+fn has_path(found: &[Found], path: &str) -> bool {
+    found.iter().any(|item| item.path == path)
+}
+
+/// A found path not equal to its root, not a known dir and not found earlier.
+fn is_fresh(path: &str, root: &str, known: &[String], found: &[Found]) -> bool {
+    path != root && !has_text(known, path) && !has_path(found, path)
+}
+
+/// "worktree " at byte `at` of `text` (the porcelain line prefix).
+fn at_worktree(text: &str, at: usize) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 9 && at <= bytes.len() - 9 && &bytes[at..at + 9] == b"worktree "
+}
+
+/// One root's porcelain text: `worktree ` lines (the first skipped) not equal to the root, known or found earlier.
+fn scan_root(text: &str, root: &str, r: usize, known: &[String], found0: Vec<Found>) -> Vec<Found> {
+    let mut found = found0;
+    let n = byte_len(text);
+    let mut first = true;
+    let mut start = 0;
+    while start <= n {
+        let mut end = start;
+        while end < n && byte(text, end) != b'\n' {
+            end += 1;
+        }
+        let mut line_end = end;
+        if end < n && line_end > start && byte(text, line_end - 1) == b'\r' {
+            line_end -= 1;
+        }
+        if line_end - start >= 9 && at_worktree(text, start) {
+            if let Some(path) = text.get(start + 9..line_end) {
+                if first {
+                    first = false;
+                } else if is_fresh(path, root, known, &found) {
+                    found.push(Found { root: r, path: copy_text(path) });
+                }
+            }
+        }
+        start = end + 1;
+    }
+    found
+}
+
 /// unmanagedWorktrees after the host ran `git worktree list --porcelain` per root: `worktree ` lines, the first skipped,
 /// then those equal to the root, known dirs or an earlier find skipped; found sorted by path (byte order; the Lair
 /// `localeCompare` is ICU, README KD-2), unknown roots (a failed run) sorted by text.
@@ -398,31 +467,8 @@ pub fn unmanaged(roots: &[String], outs: &[GitOut], known: &[String]) -> Unman {
     for (r, root) in roots.iter().enumerate() {
         if r >= outs.len() || !outs[r].ok {
             unknown.push(IdKey { id: root.clone(), index: r });
-            continue;
-        }
-        let text = outs[r].out.as_str();
-        let bytes = text.as_bytes();
-        let mut first = true;
-        let mut start = 0;
-        while start <= bytes.len() {
-            let mut end = start;
-            while end < bytes.len() && bytes[end] != b'\n' {
-                end += 1;
-            }
-            let mut line_end = end;
-            if end < bytes.len() && line_end > start && bytes[line_end - 1] == b'\r' {
-                line_end -= 1;
-            }
-            if line_end - start >= 9 && &bytes[start..start + 9] == b"worktree " {
-                if let Some(path) = text.get(start + 9..line_end) {
-                    if first {
-                        first = false;
-                    } else if path != root.as_str() && !known.iter().any(|dir| dir == path) && !found.iter().any(|item| item.path == path) {
-                        found.push(Found { root: r, path: path.to_string() });
-                    }
-                }
-            }
-            start = end + 1;
+        } else {
+            found = scan_root(&outs[r].out, root, r, known, found);
         }
     }
     found.sort_by(by_path);
@@ -455,78 +501,22 @@ pub fn top_level(ok: bool, out: &str) -> Option<String> {
 }
 
 // ------------------------------------------------------------------ planIdOf JSON text
-// copied unchanged from bench/l3/riskgate (JSON.stringify of one text)
-fn hex_digit(v: u8) -> char {
-    if v < 10 {
-        (48 + v) as char
-    } else {
-        (87 + v) as char
-    }
-}
-
-fn byte(s: &str, i: usize) -> u8 {
-    s.as_bytes()[i]
-}
-
-fn json_string(out: String, s: &str, lo: usize, hi: usize) -> String {
-    let mut o = out;
-    o.push('"');
-    let mut run: usize = lo;
-    let mut i: usize = lo;
-    while i < hi {
-        let c = byte(s, i);
-        if c >= 32 && c != 34 && c != 92 {
-            i += 1;
-        } else {
-            if s.is_char_boundary(run) && s.is_char_boundary(i) {
-                o.push_str(&s[run..i]);
-            }
-            match c {
-                34 => o.push_str("\\\""),
-                92 => o.push_str("\\\\"),
-                8 => o.push_str("\\b"),
-                12 => o.push_str("\\f"),
-                10 => o.push_str("\\n"),
-                13 => o.push_str("\\r"),
-                9 => o.push_str("\\t"),
-                _ => {
-                    o.push_str("\\u00");
-                    o.push(hex_digit(c / 16));
-                    o.push(hex_digit(c % 16));
-                }
-            }
-            i += 1;
-            run = i;
-        }
-    }
-    if s.is_char_boundary(run) && s.is_char_boundary(hi) {
-        o.push_str(&s[run..hi]);
-    }
-    o.push('"');
-    o
-}
-
-
-fn bad_text(text: &str) -> bool {
-    text.len() > 1_048_576
-}
-
-fn push_json(mut out: String, text: &str, bad: &mut bool) -> String {
-    if bad_text(text) || out.len() > 1_000_000_000 {
+fn push_json(out: String, text: &str, bad: &mut bool) -> String {
+    if text.len() > 1_048_576 || out.len() > 1_000_000_000 {
         *bad = true;
         return out;
     }
     json_string(out, text, 0, text.len())
 }
 
-/// The sorted copy of a text list (JS `sort()`: byte order here, README KD-2).
-fn sorted_texts(texts: &[String]) -> Vec<String> {
+/// The sorted keys of a text list (JS `sort()`: byte order here, README KD-2); emitted straight from the keys.
+fn text_keys(texts: &[String]) -> Vec<IdKey> {
     let mut keys: Vec<IdKey> = Vec::new();
     for (i, text) in texts.iter().enumerate() {
         keys.push(IdKey { id: text.clone(), index: i });
     }
     keys.sort_by(by_id);
-    keys.into_iter().map(|key| key.id).collect()
+    keys
 }
 
 #[derive(Clone, Copy)]
@@ -537,13 +527,13 @@ pub struct Counts {
 }
 pub struct PlanFound { pub root: String, pub path: String }
 
-fn push_array(mut out: String, texts: &[String], bad: &mut bool) -> String {
+fn push_array(mut out: String, keys: &[IdKey], bad: &mut bool) -> String {
     out.push('[');
-    for (i, text) in texts.iter().enumerate() {
+    for (i, key) in keys.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out = push_json(out, text, bad);
+        out = push_json(out, &key.id, bad);
     }
     out.push(']');
     out
@@ -562,6 +552,14 @@ fn push_count(mut out: String, key: &str, value: usize, last: bool) -> String {
 
 /// planIdOf's JSON.stringify text (the host hashes it): [from, to, sorted ids, counts, sorted `root|path`, sorted unknown
 /// roots, rename names when present]. A text over 1 MiB or a result over 1e9 bytes returns "" (README KD-4: unported).
+fn join_pair(root: &str, path: &str) -> String {
+    let mut text = String::with_capacity(root.len() + path.len() + 1);
+    text.push_str(root);
+    text.push('|');
+    text.push_str(path);
+    text
+}
+
 pub fn plan_text(
     from: &str, to: &str, session_ids: &[String], counts: Counts, found: &[PlanFound], unknown: &[String],
     has_rename: bool, from_name: &str, to_name: &str,
@@ -573,7 +571,7 @@ pub fn plan_text(
     out.push(',');
     out = push_json(out, to, &mut bad);
     out.push(',');
-    out = push_array(out, &sorted_texts(session_ids), &mut bad);
+    out = push_array(out, &text_keys(session_ids), &mut bad);
     out.push_str(",{");
     out = push_count(out, "sessions", counts.sessions, false);
     out = push_count(out, "sessionFolders", counts.session_folders, false);
@@ -587,17 +585,14 @@ pub fn plan_text(
     out = push_count(out, "ruleTargets", counts.rule_targets, false);
     out = push_count(out, "extraFolders", counts.extra_folders, true);
     out.push_str("},");
-    let mut joined: Vec<String> = Vec::new();
-    for item in found {
-        let mut text = String::with_capacity(item.root.len() + item.path.len() + 1);
-        text.push_str(&item.root);
-        text.push('|');
-        text.push_str(&item.path);
-        joined.push(text);
+    let mut joined: Vec<IdKey> = Vec::new();
+    for (i, item) in found.iter().enumerate() {
+        joined.push(IdKey { id: join_pair(&item.root, &item.path), index: i });
     }
-    out = push_array(out, &sorted_texts(&joined), &mut bad);
+    joined.sort_by(by_id);
+    out = push_array(out, &joined, &mut bad);
     out.push(',');
-    out = push_array(out, &sorted_texts(unknown), &mut bad);
+    out = push_array(out, &text_keys(unknown), &mut bad);
     if has_rename {
         out.push(',');
         out = push_json(out, from_name, &mut bad);
@@ -650,9 +645,21 @@ fn finite(value: &JVal) -> bool {
     matches!(value, JVal::Num(_) | JVal::NumOther)
 }
 
+fn is_version_one(value: &JVal) -> bool {
+    matches!(value, JVal::Num(1))
+}
+
+fn is_bool(value: &JVal) -> bool {
+    matches!(value, JVal::BoolT | JVal::BoolF)
+}
+
+fn arch_ok(item: &ArchIn) -> bool {
+    item.obj && text_ok(&item.from) && text_ok(&item.to) && is_bool(&item.done)
+}
+
 /// readShape's verdict: the job's stage when the record has the shape, None when it is broken. `rename` is only copied.
 pub fn read_shape(job: &JobIn, archives: &[ArchIn]) -> Option<JobStage> {
-    if !job.obj || !matches!(job.version, JVal::Num(1)) {
+    if !job.obj || !is_version_one(&job.version) {
         return None;
     }
     if !text_ok(&job.project_id) || !text_ok(&job.from) || !text_ok(&job.to) || !text_ok(&job.plan_id) {
@@ -663,7 +670,7 @@ pub fn read_shape(job: &JobIn, archives: &[ArchIn]) -> Option<JobStage> {
         return None;
     }
     for item in archives {
-        if !item.obj || !text_ok(&item.from) || !text_ok(&item.to) || !matches!(item.done, JVal::BoolT | JVal::BoolF) {
+        if !arch_ok(item) {
             return None;
         }
     }
@@ -712,4 +719,59 @@ pub fn archive_step(to_exists: bool, from_exists: bool) -> ArchStep {
         return ArchStep::Occupied;
     }
     ArchStep::Rename
+}
+
+// ------------------------------------------------------------------ copied from bench/l3/riskgate (JSON.stringify of one text)
+fn byte_len(s: &str) -> usize {
+    s.len()
+}
+
+fn byte(s: &str, i: usize) -> u8 {
+    s.as_bytes()[i]
+}
+
+fn hex_digit(v: u8) -> u8 {
+    if v < 10 {
+        48 + v
+    } else {
+        87 + v
+    }
+}
+
+fn json_string(out: String, s: &str, lo: usize, hi: usize) -> String {
+    let mut o = out;
+    o.push('"');
+    let mut run: usize = lo;
+    let mut i: usize = lo;
+    while i < hi {
+        let c = byte(s, i);
+        if c >= 32 && c != 34 && c != 92 {
+            i += 1;
+        } else {
+            if s.is_char_boundary(run) && s.is_char_boundary(i) {
+                o.push_str(&s[run..i]);
+            }
+            match c {
+                34 => o.push_str("\\\""),
+                92 => o.push_str("\\\\"),
+                8 => o.push_str("\\b"),
+                12 => o.push_str("\\f"),
+                10 => o.push_str("\\n"),
+                13 => o.push_str("\\r"),
+                9 => o.push_str("\\t"),
+                _ => {
+                    o.push_str("\\u00");
+                    o.push(hex_digit(c / 16) as char);
+                    o.push(hex_digit(c % 16) as char);
+                }
+            }
+            i += 1;
+            run = i;
+        }
+    }
+    if s.is_char_boundary(run) && s.is_char_boundary(hi) {
+        o.push_str(&s[run..hi]);
+    }
+    o.push('"');
+    o
 }
