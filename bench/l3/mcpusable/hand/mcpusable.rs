@@ -1,85 +1,158 @@
-// LMAP-CB hand Rust (written first): Lair 653ace14 src/logic/session-mcp-servers.ts (engineIdOf, usableMcpServers,
-// sessionMcpServersOf, sessionMcpLocked) with src/logic/engines.ts isRetiredEngine and the src/shared/contracts.ts
-// tables ENGINE_IDS / RETIRED_ENGINE_IDS as fns (LMAPAL-G2). Servers come as per-field columns (LMAPAM-P1), never a
-// Vec of records; `engine_on[i]` is `server.engines[engine]` read on the host (LG-16, a string-keyed record). Results
-// are server indices in order; the host rebuilds the McpServerSummary objects from them.
-// Codes: engine = the ENGINE_IDS position (codex 0, claude 1, agy 2, grok 3, opencode 4, kiro 5, qwen 6, gemini 7,
-// copilot 8, cursor 9), a retired id = 10 + its RETIRED_ENGINE_IDS position (none today). README.md has the rows.
+// LMAP-CB hand Rust (written first), re-pinned and re-shaped by LMAP-AAM: Lair dc75b4738
+// src/logic/session-mcp-servers.ts (engineIdOf, usableMcpServers, sessionMcpServersOf, sessionMcpLocked) with
+// src/logic/engines.ts isRetiredEngine and the src/shared/contracts.ts tables ENGINE_IDS / RETIRED_ENGINE_IDS as fns
+// (LMAPAL-G2). engine_id, retired_position, retired_index and engine_of are copied from ../threadslot. A value that is
+// not a string is None. Results are server indices in order; the host rebuilds the McpServerSummary objects.
 #![allow(dead_code)]
 
-const RETIRED: usize = 0;
+// ENGINE_IDS, in its order
+#[derive(Clone, Copy, PartialEq)]
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+#[derive(Clone, Copy, PartialEq)]
+pub enum RecordEngine { Live(Engine), Retired(usize) }
+
+// McpServerSummary.engines: one flag per ENGINE_IDS member
+pub struct EngineFlags {
+    pub codex: bool,
+    pub claude: bool,
+    pub agy: bool,
+    pub grok: bool,
+    pub opencode: bool,
+    pub kiro: bool,
+    pub qwen: bool,
+    pub gemini: bool,
+    pub copilot: bool,
+    pub cursor: bool,
+}
+
+// `scope.kind === 'all'` is scope_all; scope_project is `scope.projectId` of a project scope
+pub struct McpServer {
+    pub enabled: bool,
+    pub engines: EngineFlags,
+    pub scope_all: bool,
+    pub scope_project: Option<String>,
+}
+
+// temporary: `temporary === true`; engine: None when the record's `engine` is not a string
+pub struct Session {
+    pub engine: Option<String>,
+    pub project_id: Option<String>,
+    pub temporary: bool,
+}
 
 // ---------------------------------------------------------------- contracts.ts tables
-// ENGINE_IDS[k]
-pub fn engine_id(k: i64) -> String {
-    let names: [&str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-    String::from(names[k as usize])
-}
-
-// ENGINE_IDS.length
-pub fn engine_count() -> i64 {
-    10
-}
-
-// RETIRED_ENGINE_IDS.length (the list is empty today; the walk in retired_index stays)
-pub fn retired_engine_count() -> i64 {
-    0
+pub fn engine_id(e: Engine) -> &'static str {
+    match e {
+        Engine::Codex => "codex",
+        Engine::Claude => "claude",
+        Engine::Agy => "agy",
+        Engine::Grok => "grok",
+        Engine::Opencode => "opencode",
+        Engine::Kiro => "kiro",
+        Engine::Qwen => "qwen",
+        Engine::Gemini => "gemini",
+        Engine::Copilot => "copilot",
+        Engine::Cursor => "cursor",
+    }
 }
 
 // ---------------------------------------------------------------- engines.ts isRetiredEngine
-// the RETIRED_ENGINE_IDS position of value, -1 when not retired (isRetiredEngine is `retired_index(..) >= 0`)
-pub fn retired_index(is_string: bool, value: &str) -> i64 {
-    // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
-    let names: [&str; 1] = ["none"];
-    if !is_string {
-        return -1;
-    }
-    let mut k = 0;
-    while k < RETIRED {
+// the RETIRED_ENGINE_IDS position of value (the list is empty today; the walk stays)
+fn retired_position(value: &str) -> Option<usize> {
+    let names: [&str; 0] = [""; 0];
+    let mut k: usize = 0;
+    while k < names.len() {
         if value == names[k] {
-            return k as i64;
+            return Some(k);
         }
         k += 1;
     }
-    -1
+    None
+}
+
+// isRetiredEngine(id); None = `id` is not a string
+pub fn retired_index(id: &Option<String>) -> Option<usize> {
+    match id {
+        Some(value) => retired_position(value),
+        None => None,
+    }
+}
+
+// the ENGINE_IDS member that `id` spells
+fn engine_of(id: &str) -> Option<Engine> {
+    match id {
+        "codex" => Some(Engine::Codex),
+        "claude" => Some(Engine::Claude),
+        "agy" => Some(Engine::Agy),
+        "grok" => Some(Engine::Grok),
+        "opencode" => Some(Engine::Opencode),
+        "kiro" => Some(Engine::Kiro),
+        "qwen" => Some(Engine::Qwen),
+        "gemini" => Some(Engine::Gemini),
+        "copilot" => Some(Engine::Copilot),
+        "cursor" => Some(Engine::Cursor),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------- engineIdOf
-// value: the record's `engine` (is_string: typeof value === 'string'; value is '' otherwise)
-pub fn engine_id_of(is_string: bool, value: &str) -> i64 {
-    let r = retired_index(is_string, value);
-    if r >= 0 {
-        return 10 + r;
-    }
-    if !is_string {
-        return 0;
-    }
-    let names: [&str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-    let mut k = 0;
-    while k < 10 {
-        if value == names[k] {
-            return k as i64;
+pub fn engine_id_of(value: Option<&str>) -> RecordEngine {
+    match value {
+        Some(v) => {
+            if let Some(position) = retired_position(v) {
+                return RecordEngine::Retired(position);
+            }
+            match engine_of(v) {
+                Some(engine) => RecordEngine::Live(engine),
+                None => RecordEngine::Live(Engine::Codex),
+            }
         }
-        k += 1;
+        None => RecordEngine::Live(Engine::Codex),
     }
-    0
 }
 
 // ---------------------------------------------------------------- usableMcpServers
-// server i: enabled[i], engine_on[i] (server.engines[engine]), scope_all[i] (scope.kind === 'all'), scope_project[i]
-// (scope.projectId when the kind is 'project'); projectId as (has_project, project); Boolean(projectId) is has and
-// non-empty. Result: the usable indices in order.
-pub fn usable_mcp_servers(enabled: &[i64], engine_on: &[i64], scope_all: &[i64], scope_project: &[String], engine: i64,
-                          has_project: bool, project: &str) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
-    if engine == 2 {
+// server.engines[engine]; a retired id has no slot
+fn engine_on(flags: &EngineFlags, engine: RecordEngine) -> bool {
+    match engine {
+        RecordEngine::Live(e) => match e {
+            Engine::Codex => flags.codex,
+            Engine::Claude => flags.claude,
+            Engine::Agy => flags.agy,
+            Engine::Grok => flags.grok,
+            Engine::Opencode => flags.opencode,
+            Engine::Kiro => flags.kiro,
+            Engine::Qwen => flags.qwen,
+            Engine::Gemini => flags.gemini,
+            Engine::Copilot => flags.copilot,
+            Engine::Cursor => flags.cursor,
+        },
+        RecordEngine::Retired(_) => false,
+    }
+}
+
+// Boolean(projectId) is Some and non-empty. Result: the usable indices in order.
+pub fn usable_mcp_servers(servers: &[McpServer], engine: RecordEngine, project: Option<&str>) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    if engine == RecordEngine::Live(Engine::Agy) {
         return out;
     }
-    let with_project = has_project && !project.is_empty();
-    let mut i = 0;
-    while i < enabled.len() {
-        if enabled[i] != 0 && engine_on[i] != 0 && (scope_all[i] != 0 || (with_project && scope_project[i] == project)) {
-            out.push(i as i64);
+    let n: usize = servers.len();
+    let mut i: usize = 0;
+    while i < n {
+        let s: &McpServer = &servers[i];
+        if s.enabled && engine_on(&s.engines, engine) {
+            let mut ok: bool = s.scope_all;
+            if let Some(p) = project {
+                if let Some(q) = &s.scope_project {
+                    if !p.is_empty() && q == p {
+                        ok = true;
+                    }
+                }
+            }
+            if ok {
+                out.push(i);
+            }
         }
         i += 1;
     }
@@ -87,20 +160,29 @@ pub fn usable_mcp_servers(enabled: &[i64], engine_on: &[i64], scope_all: &[i64],
 }
 
 // ---------------------------------------------------------------- sessionMcpServersOf
-// session: has_session (not null), temporary (`temporary === true`), the engine value as (is_string, value), projectId
-// as (has_project, project). engine_on[i] is server.engines[engine_id_of(..)] read on the host.
-pub fn session_mcp_servers_of(enabled: &[i64], engine_on: &[i64], scope_all: &[i64], scope_project: &[String],
-                              has_session: bool, temporary: bool, is_string: bool, value: &str, has_project: bool,
-                              project: &str) -> Vec<i64> {
-    if !has_session || temporary {
-        return Vec::new();
+pub fn session_mcp_servers_of(servers: &[McpServer], session: Option<&Session>) -> Vec<usize> {
+    match session {
+        Some(s) => {
+            if s.temporary {
+                return Vec::new();
+            }
+            usable_mcp_servers(servers, engine_id_of(s.engine.as_deref()), s.project_id.as_deref())
+        }
+        None => Vec::new(),
     }
-    usable_mcp_servers(enabled, engine_on, scope_all, scope_project, engine_id_of(is_string, value), has_project, project)
 }
 
 // ---------------------------------------------------------------- sessionMcpLocked
-// has_last: the last turn's status is defined (session, turns and the last turn exist and status is a string)
-pub fn session_mcp_locked(has_last: bool, status: &str, has_mode: bool, mode: &str) -> bool {
-    let replying = has_last && (status == "running" || status == "waiting-approval" || status == "stopping");
-    (has_mode && (mode == "research" || mode == "plan")) || replying
+// status: the last turn's status when the session, its turns, the last turn and a string status exist
+pub fn session_mcp_locked(status: Option<&str>, mode: Option<&str>) -> bool {
+    let mut replying: bool = false;
+    if let Some(s) = status {
+        replying = s == "running" || s == "waiting-approval" || s == "stopping";
+    }
+    if let Some(m) = mode {
+        if m == "research" || m == "plan" {
+            return true;
+        }
+    }
+    replying
 }
