@@ -11,15 +11,19 @@ use std::time::Instant;
 
 const KINDS: &[&str] = &[@KINDS@];
 
-macro_rules! classified {
-    ($module:ident, $tag:expr) => {
-        match $tag {
-            "Yes" => $module::Classified::Yes,
-            "No" => $module::Classified::No,
-            "Unknown" => $module::Classified::Unknown,
-            tag => panic!("unknown classification {tag}"),
-        }
-    };
+fn classified(tag: &str) -> Option<bool> {
+    match tag {
+        "true" => Some(true),
+        "false" => Some(false),
+        "none" => None,
+        tag => panic!("unknown classification {tag}"),
+    }
+}
+
+// channel and kind travel as hex of UTF-8: they may hold tabs and newlines
+fn unhex(text: &str) -> String {
+    let bytes = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect();
+    String::from_utf8(bytes).unwrap()
 }
 
 fn check_line(line: &str) -> (u64, u64) {
@@ -27,11 +31,13 @@ fn check_line(line: &str) -> (u64, u64) {
     let &[op, channel, kind, raised, verdict, long] = fields.as_slice() else {
         panic!("invalid case packet");
     };
+    let (channel, kind) = (unhex(channel), unhex(kind));
+    let (channel, kind) = (channel.as_str(), kind.as_str());
     match op {
         "M" => {
             let raised = raised.parse().unwrap();
-            let a = hand::channel_mutate(channel, kind, raised, classified!(hand, verdict));
-            let b = sol::channel_mutate(channel, kind, raised, classified!(sol, verdict));
+            let a = hand::channel_mutate(channel, kind, raised, classified(verdict));
+            let b = sol::channel_mutate(channel, kind, raised, classified(verdict));
             (flags(a.mutate, a.long), flags(b.mutate, b.long))
         }
         "W" => {
@@ -54,17 +60,26 @@ fn display_flags(bits: u64) -> String {
 
 struct Meter;
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn grew(bytes: usize) {
+    let live = LIVE.fetch_add(bytes, Relaxed) + bytes;
+    PEAK.fetch_max(live, Relaxed);
+}
 
 unsafe impl GlobalAlloc for Meter {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             ALLOCATIONS.fetch_add(1, Relaxed);
+            grew(layout.size());
         }
         pointer
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
         unsafe { System.dealloc(pointer, layout) }
     }
 
@@ -72,6 +87,8 @@ unsafe impl GlobalAlloc for Meter {
         let pointer = unsafe { System.realloc(pointer, layout, bytes) };
         if !pointer.is_null() {
             ALLOCATIONS.fetch_add(1, Relaxed);
+            LIVE.fetch_sub(layout.size(), Relaxed);
+            grew(bytes);
         }
         pointer
     }
@@ -84,7 +101,10 @@ fn measure(rounds: usize, mut operation: impl FnMut(usize) -> u64) {
     let mut times = Vec::with_capacity(rounds);
     let mut allocations = Vec::with_capacity(rounds);
     let mut checksum = 0u64;
+    let mut peak = 0;
     for _ in 0..rounds {
+        let baseline = LIVE.load(Relaxed);
+        PEAK.store(baseline, Relaxed);
         ALLOCATIONS.store(0, Relaxed);
         let start = Instant::now();
         for index in 0..1_000_000 {
@@ -92,11 +112,12 @@ fn measure(rounds: usize, mut operation: impl FnMut(usize) -> u64) {
         }
         let elapsed = start.elapsed().as_nanos();
         allocations.push(ALLOCATIONS.load(Relaxed));
+        peak = peak.max(PEAK.load(Relaxed) - baseline);
         times.push(elapsed);
     }
     times.sort_unstable();
     allocations.sort_unstable();
-    println!("{} {} {checksum}", times[rounds / 2], allocations[rounds / 2]);
+    println!("{} {} {checksum} {peak}", times[rounds / 2], allocations[rounds / 2]);
 }
 
 fn perf(cell: &str, lane: &str, rounds: usize) {
@@ -105,10 +126,10 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
             match cell {
                 "channel_mutate" => measure(rounds, |i| {
                     let (channel, verdict) = match i % 8 {
-                        0 => ("lair:attach-folder-files", $module::Classified::Yes),
-                        1 => ("remote:export-note", $module::Classified::Unknown),
-                        2 => ("lair:read-example", $module::Classified::Unknown),
-                        _ => ("lair:request", $module::Classified::Unknown),
+                        0 => ("lair:attach-folder-files", Some(true)),
+                        1 => ("remote:export-note", None),
+                        2 => ("lair:read-example", None),
+                        _ => ("lair:request", None),
                     };
                     let result = $module::channel_mutate(
                         black_box(channel), black_box(KINDS[i % KINDS.len()]),

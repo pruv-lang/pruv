@@ -1,8 +1,8 @@
-pub enum Classified { Yes, No, Unknown }
-
 pub struct MutateCall { mutate: bool, long: bool }
 
-pub fn first_wait_ms(channel: str, kind: str, long: bool) -> u64 {
+pub fn first_wait_ms(channel: str, kind: str, long: bool) -> u64
+    ensures result == 45000 || result == 1800000 || result == 300000 || result == 30000
+{
     if string_eq(channel, "lair:request") {
         if string_eq(kind, "skill-translate-run") { return 1800000; }
         if string_eq(kind, "code-complete") { return 45000; }
@@ -10,7 +10,9 @@ pub fn first_wait_ms(channel: str, kind: str, long: bool) -> u64 {
     return default_wait_ms(long);
 }
 
-fn default_wait_ms(long: bool) -> u64 {
+fn default_wait_ms(long: bool) -> u64
+    ensures result == 300000 || result == 30000
+{
     if long { return 300000; }
     return 30000;
 }
@@ -185,7 +187,6 @@ fn request_policy(kind: str) -> MutateCall {
     if string_eq(kind, "create-project-filter") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "update-project-filter") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "delete-project-filter") { return MutateCall { mutate: true, long: false }; }
-    if string_eq(kind, "set-tool-ask") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "set-app-actions") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "set-new-chat-default") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "role-policy-read") { return MutateCall { mutate: false, long: false }; }
@@ -198,13 +199,13 @@ fn request_policy(kind: str) -> MutateCall {
     if string_eq(kind, "set-auto-compact") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "auto-compact-read") { return MutateCall { mutate: false, long: false }; }
     if string_eq(kind, "set-auto-compact-override") { return MutateCall { mutate: true, long: false }; }
-    if string_eq(kind, "set-auto-restart") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "set-output-folder") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "set-save-locations") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "set-sub-session-running") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "set-request-budget") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "release-notes-seen") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "set-release-notes-after-update") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "recovery-read") { return MutateCall { mutate: false, long: false }; }
     if string_eq(kind, "set-recovery") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "recovery-now") { return MutateCall { mutate: true, long: false }; }
     if string_eq(kind, "recovery-cancel") { return MutateCall { mutate: true, long: false }; }
@@ -388,7 +389,7 @@ fn read_only(channel: str) -> bool {
         starts_with(channel, "lair:read-");
 }
 
-pub fn channel_mutate(channel: str, kind: str, raised: bool, classified: Classified) -> MutateCall {
+pub fn channel_mutate(channel: str, kind: str, raised: bool, classified: Option<bool>) -> MutateCall {
     if string_eq(channel, "lair:request") {
         let policy: MutateCall = request_policy(kind);
         return MutateCall { mutate: raised || policy.mutate, long: policy.long };
@@ -396,8 +397,9 @@ pub fn channel_mutate(channel: str, kind: str, raised: bool, classified: Classif
     if string_eq(channel, "lair:save-draft") {
         return MutateCall { mutate: true, long: false };
     }
-    if classified != Classified::Unknown {
-        return MutateCall { mutate: classified == Classified::Yes, long: classified_long(channel) };
+    match classified {
+        Some(mutate) => { return MutateCall { mutate: mutate, long: classified_long(channel) }; },
+        None => {},
     }
     if starts_with(channel, "lair:") || starts_with(channel, "door:") || starts_with(channel, "remote:") {
         return MutateCall { mutate: !read_only(channel), long: fallback_long(channel) };

@@ -1,6 +1,3 @@
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Classified { Yes, No, Unknown }
-
 pub struct MutateCall { pub mutate: bool, pub long: bool }
 
 pub fn first_wait_ms(channel: &str, kind: &str, long: bool) -> u64 {
@@ -190,7 +187,6 @@ fn request_policy(kind: &str) -> MutateCall {
         "create-project-filter" => MutateCall { mutate: true, long: false },
         "update-project-filter" => MutateCall { mutate: true, long: false },
         "delete-project-filter" => MutateCall { mutate: true, long: false },
-        "set-tool-ask" => MutateCall { mutate: true, long: false },
         "set-app-actions" => MutateCall { mutate: true, long: false },
         "set-new-chat-default" => MutateCall { mutate: true, long: false },
         "role-policy-read" => MutateCall { mutate: false, long: false },
@@ -203,13 +199,13 @@ fn request_policy(kind: &str) -> MutateCall {
         "set-auto-compact" => MutateCall { mutate: true, long: false },
         "auto-compact-read" => MutateCall { mutate: false, long: false },
         "set-auto-compact-override" => MutateCall { mutate: true, long: false },
-        "set-auto-restart" => MutateCall { mutate: true, long: false },
         "set-output-folder" => MutateCall { mutate: true, long: false },
         "set-save-locations" => MutateCall { mutate: true, long: false },
         "set-sub-session-running" => MutateCall { mutate: true, long: false },
         "set-request-budget" => MutateCall { mutate: true, long: false },
         "release-notes-seen" => MutateCall { mutate: true, long: false },
         "set-release-notes-after-update" => MutateCall { mutate: true, long: false },
+        "recovery-read" => MutateCall { mutate: false, long: false },
         "set-recovery" => MutateCall { mutate: true, long: false },
         "recovery-now" => MutateCall { mutate: true, long: false },
         "recovery-cancel" => MutateCall { mutate: true, long: false },
@@ -340,6 +336,10 @@ fn request_policy(kind: &str) -> MutateCall {
     }
 }
 
+fn starts_with(text: &str, prefix: &str) -> bool {
+    text.starts_with(prefix)
+}
+
 fn classified_long(channel: &str) -> bool {
     match channel {
         "lair:build-diagnostics" => true,
@@ -394,11 +394,11 @@ fn read_only(channel: &str) -> bool {
         "remote:export-session" => true,
         "remote:export-delegation" => true,
         "remote:export-note" => true,
-        _ => channel.starts_with("lair:read-"),
+        _ => starts_with(channel, "lair:read-"),
     }
 }
 
-pub fn channel_mutate(channel: &str, kind: &str, raised: bool, classified: Classified) -> MutateCall {
+pub fn channel_mutate(channel: &str, kind: &str, raised: bool, classified: Option<bool>) -> MutateCall {
     if channel == "lair:request" {
         let policy = request_policy(kind);
         return MutateCall { mutate: raised || policy.mutate, long: policy.long };
@@ -406,10 +406,11 @@ pub fn channel_mutate(channel: &str, kind: &str, raised: bool, classified: Class
     if channel == "lair:save-draft" {
         return MutateCall { mutate: true, long: false };
     }
-    if classified != Classified::Unknown {
-        return MutateCall { mutate: classified == Classified::Yes, long: classified_long(channel) };
+    match classified {
+        Some(mutate) => { return MutateCall { mutate, long: classified_long(channel) }; }
+        None => {}
     }
-    if channel.starts_with("lair:") || channel.starts_with("door:") || channel.starts_with("remote:") {
+    if starts_with(channel, "lair:") || starts_with(channel, "door:") || starts_with(channel, "remote:") {
         return MutateCall { mutate: !read_only(channel), long: fallback_long(channel) };
     }
     MutateCall { mutate: true, long: false }
