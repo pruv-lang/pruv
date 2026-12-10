@@ -19,8 +19,6 @@ pub enum TurnLimit { Absent, Int(i64), Other }
 pub enum ThroughField { Absent, Date(String, bool), Other }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListShape { Absent, NotArray, Array }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TargetShape { Absent, Object, Other }
 #[derive(Clone, Debug)]
 pub struct TranslateTarget { pub engine: TextField, pub model: TextField, pub effort: TextField, pub account: TextField }
 #[derive(Clone, Copy, Debug)]
@@ -226,9 +224,11 @@ fn extra_field_ok(field: &TextField) -> bool {
     }
 }
 
-pub fn target_keep(target_shape: TargetShape, target: &TranslateTarget) -> bool {
-    if target_shape != TargetShape::Object { return false; }
-    return engine_field_ok(&target.engine) && model_field_ok(&target.model) && extra_field_ok(&target.effort) && extra_field_ok(&target.account);
+pub fn target_keep(target: &Option<TranslateTarget>) -> bool {
+    match target {
+        Some(t) => { return engine_field_ok(&t.engine) && model_field_ok(&t.model) && extra_field_ok(&t.effort) && extra_field_ok(&t.account); }
+        None => { return false; }
+    }
 }
 
 pub fn fingerprint_keep(fingerprint: &TextField) -> bool {
@@ -273,12 +273,12 @@ pub fn skill_translate_plan(list_id: &str, language: &TextField, stop: FlagField
 }
 
 // A wrong target or fingerprint is dropped, not refused.
-pub fn skill_translate_run(object: bool, list_id: &str, language: &TextField, stop: FlagField, target_shape: TargetShape, target: &TranslateTarget, fingerprint: &TextField) -> Result<TranslateKeep, TranslateFail> {
+pub fn skill_translate_run(object: bool, list_id: &str, language: &TextField, stop: FlagField, target: &Option<TranslateTarget>, fingerprint: &TextField) -> Result<TranslateKeep, TranslateFail> {
     if !object { return Err(TranslateFail::Object); }
     if !skill_id_ok(list_id) { return Err(TranslateFail::ListId); }
     if !required_language(language) { return Err(TranslateFail::Language); }
     if stop == FlagField::Other { return Err(TranslateFail::Stop); }
-    let keep_target: bool = target_keep(target_shape, target);
+    let keep_target: bool = target_keep(target);
     let keep_fingerprint: bool = fingerprint_keep(fingerprint);
     return Ok(TranslateKeep { stop: stop == FlagField::True, target: keep_target, fingerprint: keep_fingerprint });
 }
