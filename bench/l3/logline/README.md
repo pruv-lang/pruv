@@ -24,7 +24,8 @@ Callees, copied unchanged with their private fns from main (never ported again):
 - `redact_provider_keys(text, keys, escaped)` from `bench/l3/keyredact/root.pruv` (and its hand). The only edit:
   keyredact's `redacted()` is renamed `provider_redacted()` (and its one use), because diagredact has its own
   `redacted()`; both return `<redacted>`.
-- `redact_text(text, home)` from `bench/l3/diagredact/root.pruv` (and its hand), unchanged.
+- `redact_text(text, home)`: copied from bench/l3/diagredact as of Pruv 396c5c76 (LMAP-AZ form, Lair 5a1b2e62);
+  diagredact moved to dc75b4738 in LMAP-AAB.
 - Lair `src/backend/provider-accounts.ts` and `src/backend/diagnostics.ts` are unchanged between 5a1b2e62 (the commit
   those two ports were judged at) and a82308fe (`git log 5a1b2e62..a82308fe -- <both files>` is empty). The judge
   copy re-asserts the keyredact ranges and diagredact pieces against a82308fe.

@@ -17,7 +17,7 @@ Share-draft pieces from Lair commit `8bd72631`. The hand Rust implementation wal
 | `pre_gate`, `body_gate`, `total_gate` | `src/backend/share-build.ts:176–186,204–212,222–224` |
 | `redact_text`, `redact_counts` | `src/backend/diagnostics.ts:12–14,253–280` |
 
-The callee `redact_text` / `redact_counts` / `redact` / `Redactions` and all its helpers are copied unchanged from [diagredact](../diagredact/README.md), which cites Lair `5a1b2e62`. The judge checks the diagnostics source at `8bd72631`.
+The callee `redact_text` / `redact_counts` / `redact` / `Redactions` and all its helpers are copied from bench/l3/diagredact as of Pruv 396c5c76 (LMAP-AZ form, Lair `5a1b2e62`); [diagredact](../diagredact/README.md) moved to `dc75b4738` in LMAP-AAB. The judge checks the diagnostics source at `8bd72631`.
 
 ## Host boundary
 

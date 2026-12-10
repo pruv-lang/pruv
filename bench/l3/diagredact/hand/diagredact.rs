@@ -1,10 +1,10 @@
-// LMAP-AZ hand Rust (written first): Lair 5a1b2e62 src/backend/diagnostics.ts `redact` (253) and the constants
-// REDACTED (12), EMAIL (13), HOME (14) as fns (LMAPAL-G2). `home` is a plain `&str`: the `homedir()` default stays on
-// the host, at the boundary `home` is always a string (no Option, so no LMAPAS-G1). Each global regex of the TS is a
-// byte loop (`match_*` gives the match end, or 0 for no match, and the end of the kept `$1` / `$1$2` text), applied
-// in the TS order by `replace_all`, which counts every match in its kind's counter. `\b` and `/i` (no `u` flag) are
-// ASCII; `\s` is the exact JS set (`space_len`). The result `{text, redactions}` is two entries (`redact_text` and
-// the i64 record `redact_counts`, LMAPAH-G1 for the owned text field). README.md has the rows.
+// LMAP-AZ / LMAP-AAB hand Rust (written first): Lair dc75b4738 src/backend/diagnostics.ts `redact` and the constants
+// REDACTED, EMAIL, HOME as fns (LMAPAL-G2). `home` is a plain `&str`: the `homedir()` default stays on the host, at
+// the boundary `home` is always a string (no Option, so no LMAPAS-G1). Each global regex of the TS is a byte loop
+// (`match_*` gives `Some` match end, or a `Hit` with the end of the kept `$1` / `$1$2` text), applied in the TS order
+// by `replace_all`, one `Rule` per pass, which counts every match in its rule's counter. `\b` and `/i` (no `u` flag)
+// are ASCII; `\s` is the exact JS set (`space_len`). The one entry `redact` gives `{ text, redactions }`; the counters
+// are i64 because the llvm back end refuses small-int fields next to a String field (LMAPUS-L1). README.md has the rows.
 #![allow(dead_code)]
 
 // ---------------------------------------------------------------- diagnostics.ts constants
@@ -25,6 +25,62 @@ pub struct Redactions {
     pub secrets: i64,
     pub emails: i64,
     pub paths: i64,
+}
+
+// the TS result `{ text, redactions }`
+pub struct Redacted {
+    pub text: String,
+    pub redactions: Redactions,
+}
+
+// One replace pass of `redact`, in the TS order
+#[derive(Clone, Copy)]
+enum Rule {
+    Cookie,
+    Sk,
+    Xai,
+    Gh,
+    Pat,
+    Akia,
+    Aiza,
+    Jwt,
+    Hex,
+    Bearer,
+    Query,
+    Name,
+    Email,
+    Home,
+    Users,
+}
+
+// A match: its end, and the end of the kept text at its start (the start itself when nothing is kept)
+struct Hit {
+    end: usize,
+    keep: usize,
+}
+
+// The ASCII classes: [A-Za-z0-9_-], [A-Za-z0-9], [A-Za-z0-9_], [0-9A-Z], [0-9a-f] with /i, [A-Za-z0-9._~+/=-],
+// [A-Za-z0-9_.-] (also `[\w.-]` and the home lookahead [A-Za-z0-9._-]), [A-Za-z0-9._%+-], [A-Za-z0-9.-], [A-Za-z]
+#[derive(Clone, Copy)]
+enum Class {
+    Key,
+    Alnum,
+    Word,
+    UpperDigit,
+    Hex,
+    Bearer,
+    Name,
+    Local,
+    Domain,
+    Alpha,
+}
+
+// The negated classes with `\s`: [^&\s"'<>#], [^\s,;&"'], [^\\/\s"'`)]
+#[derive(Clone, Copy)]
+enum Rest {
+    Query,
+    Value,
+    Segment,
 }
 
 // ---------------------------------------------------------------- character classes (ASCII, as without the u flag)
@@ -94,42 +150,25 @@ fn skip_space(b: &[u8], k: usize) -> usize {
     k
 }
 
-// The ASCII classes, by number: 0 [A-Za-z0-9_-], 1 [A-Za-z0-9], 2 [A-Za-z0-9_], 3 [0-9A-Z], 4 [0-9a-f] with /i,
-// 5 [A-Za-z0-9._~+/=-], 6 [A-Za-z0-9_.-] (also the home lookahead [A-Za-z0-9._-]), 7 [A-Za-z0-9._%+-],
-// 8 [A-Za-z0-9.-], 9 [A-Za-z]
-fn in_class(c: u8, class: u8) -> bool {
-    if class == 0 {
-        return is_alpha(c) || is_digit(c) || c == 95 || c == 45;
+fn in_class(c: u8, class: Class) -> bool {
+    match class {
+        Class::Key => is_alpha(c) || is_digit(c) || c == 95 || c == 45,
+        Class::Alnum => is_alpha(c) || is_digit(c),
+        Class::Word => is_word(c),
+        Class::UpperDigit => (c >= 65 && c <= 90) || is_digit(c),
+        Class::Hex => is_digit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70),
+        Class::Bearer => {
+            is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 126 || c == 43 || c == 47 || c == 61 || c == 45
+        }
+        Class::Name => is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45,
+        Class::Local => is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 37 || c == 43 || c == 45,
+        Class::Domain => is_alpha(c) || is_digit(c) || c == 46 || c == 45,
+        Class::Alpha => is_alpha(c),
     }
-    if class == 1 {
-        return is_alpha(c) || is_digit(c);
-    }
-    if class == 2 {
-        return is_word(c);
-    }
-    if class == 3 {
-        return (c >= 65 && c <= 90) || is_digit(c);
-    }
-    if class == 4 {
-        return is_digit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
-    }
-    if class == 5 {
-        return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 126 || c == 43 || c == 47 || c == 61 || c == 45;
-    }
-    if class == 6 {
-        return is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45;
-    }
-    if class == 7 {
-        return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 37 || c == 43 || c == 45;
-    }
-    if class == 8 {
-        return is_alpha(c) || is_digit(c) || c == 46 || c == 45;
-    }
-    is_alpha(c)
 }
 
 // `[class]*` from `k` (greedy): the end of the run
-fn run_end(b: &[u8], k: usize, class: u8) -> usize {
+fn run_end(b: &[u8], k: usize, class: Class) -> usize {
     let mut k = k;
     while k < b.len() && in_class(b[k], class) {
         k += 1;
@@ -137,9 +176,8 @@ fn run_end(b: &[u8], k: usize, class: u8) -> usize {
     k
 }
 
-// The negated classes with `\s`, by number: 0 [^&\s"'<>#], 1 [^\s,;&"'], 2 [^\\/\s"'`)]. A non-ASCII char is in the
-// class unless it is JS white space.
-fn in_rest(b: &[u8], k: usize, class: u8) -> bool {
+// A non-ASCII char is in a negated class unless it is JS white space.
+fn in_rest(b: &[u8], k: usize, class: Rest) -> bool {
     let c = b[k];
     if c >= 128 {
         return space_len(b, k) == 0;
@@ -147,17 +185,15 @@ fn in_rest(b: &[u8], k: usize, class: u8) -> bool {
     if c == 32 || (c >= 9 && c <= 13) || c == 34 || c == 39 {
         return false;
     }
-    if class == 0 {
-        return c != 38 && c != 60 && c != 62 && c != 35;
+    match class {
+        Rest::Query => c != 38 && c != 60 && c != 62 && c != 35,
+        Rest::Value => c != 44 && c != 59 && c != 38,
+        Rest::Segment => c != 92 && c != 47 && c != 96 && c != 41,
     }
-    if class == 1 {
-        return c != 44 && c != 59 && c != 38;
-    }
-    c != 92 && c != 47 && c != 96 && c != 41
 }
 
 // `[^...]*` from `k` (greedy): the end of the run
-fn rest_end(b: &[u8], k: usize, class: u8) -> usize {
+fn rest_end(b: &[u8], k: usize, class: Rest) -> usize {
     let mut k = k;
     while k < b.len() && in_rest(b, k, class) {
         k += 1;
@@ -187,131 +223,158 @@ fn same_at(b: &[u8], at: usize, w: &[u8]) -> bool {
     at + w.len() <= b.len() && b[at..at + w.len()] == *w
 }
 
+// ---------------------------------------------------------------- the cookie rule (first pass)
+// (?<![\w.-])((?:set-)?cookie:[ \t]*)[^\r\n]* with /i -> `$1REDACTED`: the rest of the line after the header name and
+// its blanks (it may be empty). With `set-` there but no `cookie:` after it, nothing else can match at `i`.
+fn match_cookie(b: &[u8], i: usize) -> Option<Hit> {
+    let c = b[i] | 32;
+    if c != 99 && c != 115 {
+        return None;
+    }
+    if i > 0 && in_class(b[i - 1], Class::Name) {
+        return None;
+    }
+    let mut word = i;
+    if fold_at(b, i, b"set-") {
+        word = i + 4;
+    }
+    if !fold_at(b, word, b"cookie:") {
+        return None;
+    }
+    let mut keep = word + 7;
+    while keep < b.len() && (b[keep] == 32 || b[keep] == 9) {
+        keep += 1;
+    }
+    let mut end = keep;
+    while end < b.len() && b[end] != 13 && b[end] != 10 {
+        end += 1;
+    }
+    Some(Hit { end, keep })
+}
+
 // ---------------------------------------------------------------- the secret list (replacement REDACTED)
 // \b(?:sk|rk|pk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}: the optional prefix is made of class chars, so the
 // match is the whole class run after `sk-`, at least 16 long, with or without it
-fn match_sk(b: &[u8], i: usize) -> usize {
+fn match_sk(b: &[u8], i: usize) -> Option<usize> {
     let c = b[i];
     if (c != 115 && c != 114 && c != 112) || !same_at(b, i + 1, b"k-") || !boundary(b, i) {
-        return 0;
+        return None;
     }
-    let e = run_end(b, i + 3, 0);
-    if e - (i + 3) >= 16 { e } else { 0 }
+    let e = run_end(b, i + 3, Class::Key);
+    if e - (i + 3) >= 16 { Some(e) } else { None }
 }
 
 // \bxai-[A-Za-z0-9_-]{16,}
-fn match_xai(b: &[u8], i: usize) -> usize {
+fn match_xai(b: &[u8], i: usize) -> Option<usize> {
     if b[i] != 120 || !same_at(b, i, b"xai-") || !boundary(b, i) {
-        return 0;
+        return None;
     }
-    let e = run_end(b, i + 4, 0);
-    if e - (i + 4) >= 16 { e } else { 0 }
+    let e = run_end(b, i + 4, Class::Key);
+    if e - (i + 4) >= 16 { Some(e) } else { None }
 }
 
 // \bgh[pousr]_[A-Za-z0-9]{20,}
-fn match_gh(b: &[u8], i: usize) -> usize {
+fn match_gh(b: &[u8], i: usize) -> Option<usize> {
     if b[i] != 103 || !same_at(b, i, b"gh") || i + 3 >= b.len() || !boundary(b, i) {
-        return 0;
+        return None;
     }
     let c = b[i + 2];
     if (c != 112 && c != 111 && c != 117 && c != 115 && c != 114) || b[i + 3] != 95 {
-        return 0;
+        return None;
     }
-    let e = run_end(b, i + 4, 1);
-    if e - (i + 4) >= 20 { e } else { 0 }
+    let e = run_end(b, i + 4, Class::Alnum);
+    if e - (i + 4) >= 20 { Some(e) } else { None }
 }
 
 // \bgithub_pat_[A-Za-z0-9_]{20,}
-fn match_pat(b: &[u8], i: usize) -> usize {
+fn match_pat(b: &[u8], i: usize) -> Option<usize> {
     if b[i] != 103 || !same_at(b, i, b"github_pat_") || !boundary(b, i) {
-        return 0;
+        return None;
     }
-    let e = run_end(b, i + 11, 2);
-    if e - (i + 11) >= 20 { e } else { 0 }
+    let e = run_end(b, i + 11, Class::Word);
+    if e - (i + 11) >= 20 { Some(e) } else { None }
 }
 
 // \bAKIA[0-9A-Z]{16}\b: exactly 16, then a word boundary
-fn match_akia(b: &[u8], i: usize) -> usize {
+fn match_akia(b: &[u8], i: usize) -> Option<usize> {
     if b[i] != 65 || !same_at(b, i, b"AKIA") || i + 20 > b.len() || !boundary(b, i) {
-        return 0;
+        return None;
     }
     let mut k = i + 4;
     while k < i + 20 {
-        if !in_class(b[k], 3) {
-            return 0;
+        if !in_class(b[k], Class::UpperDigit) {
+            return None;
         }
         k += 1;
     }
-    if boundary(b, i + 20) { i + 20 } else { 0 }
+    if boundary(b, i + 20) { Some(i + 20) } else { None }
 }
 
 // \bAIza[0-9A-Za-z_-]{30,}
-fn match_aiza(b: &[u8], i: usize) -> usize {
+fn match_aiza(b: &[u8], i: usize) -> Option<usize> {
     if b[i] != 65 || !same_at(b, i, b"AIza") || !boundary(b, i) {
-        return 0;
+        return None;
     }
-    let e = run_end(b, i + 4, 0);
-    if e - (i + 4) >= 30 { e } else { 0 }
+    let e = run_end(b, i + 4, Class::Key);
+    if e - (i + 4) >= 30 { Some(e) } else { None }
 }
 
 // \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}: `.` is not a class char, so each run is maximal
-fn match_jwt(b: &[u8], i: usize) -> usize {
+fn match_jwt(b: &[u8], i: usize) -> Option<usize> {
     if b[i] != 101 || !same_at(b, i, b"eyJ") || !boundary(b, i) {
-        return 0;
+        return None;
     }
-    let e1 = run_end(b, i + 3, 0);
+    let e1 = run_end(b, i + 3, Class::Key);
     if e1 - (i + 3) < 8 || e1 >= b.len() || b[e1] != 46 {
-        return 0;
+        return None;
     }
-    let e2 = run_end(b, e1 + 1, 0);
+    let e2 = run_end(b, e1 + 1, Class::Key);
     if e2 - (e1 + 1) < 8 || e2 >= b.len() || b[e2] != 46 {
-        return 0;
+        return None;
     }
-    let e3 = run_end(b, e2 + 1, 0);
-    if e3 - (e2 + 1) >= 8 { e3 } else { 0 }
+    let e3 = run_end(b, e2 + 1, Class::Key);
+    if e3 - (e2 + 1) >= 8 { Some(e3) } else { None }
 }
 
 // \b[0-9a-f]{32,}\b with /i: a shorter run would end before a hex char (no boundary), so only the whole run counts
-fn match_hex(b: &[u8], i: usize) -> usize {
-    if !in_class(b[i], 4) || !boundary(b, i) {
-        return 0;
+fn match_hex(b: &[u8], i: usize) -> Option<usize> {
+    if !in_class(b[i], Class::Hex) || !boundary(b, i) {
+        return None;
     }
-    let e = run_end(b, i, 4);
-    if e - i >= 32 && boundary(b, e) { e } else { 0 }
+    let e = run_end(b, i, Class::Hex);
+    if e - i >= 32 && boundary(b, e) { Some(e) } else { None }
 }
 
 // ---------------------------------------------------------------- the rules with kept groups
 // \b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,} with /i -> `$1 REDACTED`; the class has no white space, so both runs
-// are maximal. Result (end, end of $1).
-fn match_bearer(b: &[u8], i: usize) -> (usize, usize) {
+// are maximal. The kept text is $1.
+fn match_bearer(b: &[u8], i: usize) -> Option<Hit> {
     if (b[i] | 32) != 98 || !boundary(b, i) {
-        return (0, 0);
+        return None;
     }
-    let mut g = 0;
-    if fold_at(b, i, b"bearer") {
-        g = i + 6;
-    } else if fold_at(b, i, b"basic") {
+    let mut g = i + 6;
+    if !fold_at(b, i, b"bearer") {
+        if !fold_at(b, i, b"basic") {
+            return None;
+        }
         g = i + 5;
-    }
-    if g == 0 {
-        return (0, 0);
     }
     let k = skip_space(b, g);
     if k == g {
-        return (0, 0);
+        return None;
     }
-    let e = run_end(b, k, 5);
-    if e - k >= 8 { (e, g) } else { (0, 0) }
+    let e = run_end(b, k, Class::Bearer);
+    if e - k >= 8 { Some(Hit { end: e, keep: g }) } else { None }
 }
 
 // ([?&](?:token|...|password)=)[^&\s"'<>#]+ with /i -> `$1REDACTED`: `$1` is the name with its `=` (one name at
-// most is followed by `=`, so the order of the tests does not matter). Result (end, end of $1).
-fn match_query(b: &[u8], i: usize) -> (usize, usize) {
+// most is followed by `=`, so the order of the tests does not matter). The kept text is $1.
+fn match_query(b: &[u8], i: usize) -> Option<Hit> {
     if b[i] != 63 && b[i] != 38 {
-        return (0, 0);
+        return None;
     }
     let at = i + 1;
-    let mut g = 0;
+    let g;
     if fold_at(b, at, b"token=") {
         g = at + 6;
     } else if fold_at(b, at, b"access_token=") {
@@ -338,12 +401,11 @@ fn match_query(b: &[u8], i: usize) -> (usize, usize) {
         g = at + 5;
     } else if fold_at(b, at, b"password=") {
         g = at + 9;
+    } else {
+        return None;
     }
-    if g == 0 {
-        return (0, 0);
-    }
-    let e = rest_end(b, g, 0);
-    if e > g { (e, g) } else { (0, 0) }
+    let e = rest_end(b, g, Rest::Query);
+    if e > g { Some(Hit { end: e, keep: g }) } else { None }
 }
 
 // One keyword of the name rule at `at`: token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key
@@ -351,15 +413,14 @@ fn keyword_at(b: &[u8], at: usize) -> bool {
     if fold_at(b, at, b"token") || fold_at(b, at, b"secret") || fold_at(b, at, b"passwd") || fold_at(b, at, b"password") {
         return true;
     }
-    let mut k = 0;
+    let k;
     if fold_at(b, at, b"api") {
         k = at + 3;
     } else if fold_at(b, at, b"access") {
         k = at + 6;
     } else if fold_at(b, at, b"private") {
         k = at + 7;
-    }
-    if k == 0 {
+    } else {
         return false;
     }
     if k < b.len() && (b[k] == 95 || b[k] == 45) && fold_at(b, k + 1, b"key") {
@@ -371,35 +432,30 @@ fn keyword_at(b: &[u8], at: usize) -> bool {
 // \b([A-Za-z0-9_.-]*(?:token|...)[A-Za-z0-9_.-]*)(\s*["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&"']+) with /i
 // -> `$1$2REDACTED`. The keyword chars are name chars and `:` `=` white space and quotes are not, so $1 is the whole
 // name run from `i` (whichever keyword the backtracking lands on), $2 starts at the run end, and every later part is
-// fixed by its first char. Result (end, end of $2).
-fn match_name(b: &[u8], i: usize) -> (usize, usize) {
+// fixed by its first char. The kept text is $1$2.
+fn match_name(b: &[u8], i: usize) -> Option<Hit> {
     let n = b.len();
-    if !in_class(b[i], 6) || !boundary(b, i) {
-        return (0, 0);
+    if !in_class(b[i], Class::Name) || !boundary(b, i) {
+        return None;
     }
-    let e1 = run_end(b, i, 6);
+    let e1 = run_end(b, i, Class::Name);
     let mut p = i;
-    let mut found = false;
-    while p < e1 {
-        if keyword_at(b, p) {
-            found = true;
-            break;
-        }
+    while p < e1 && !keyword_at(b, p) {
         p += 1;
     }
-    if !found {
-        return (0, 0);
+    if p >= e1 {
+        return None;
     }
     let mut k = skip_space(b, e1);
     if k < n && (b[k] == 34 || b[k] == 39) {
         k = skip_space(b, k + 1);
     }
     if k >= n || (b[k] != 58 && b[k] != 61) {
-        return (0, 0);
+        return None;
     }
     let g = skip_space(b, k + 1);
     if g >= n {
-        return (0, 0);
+        return None;
     }
     let c = b[g];
     if c == 34 || c == 39 {
@@ -408,161 +464,141 @@ fn match_name(b: &[u8], i: usize) -> (usize, usize) {
             q += 1;
         }
         if q < n && b[q] == c {
-            return (q + 1, g);
+            return Some(Hit { end: q + 1, keep: g });
         }
-        return (0, 0);
+        return None;
     }
-    let e = rest_end(b, g, 1);
-    if e > g { (e, g) } else { (0, 0) }
+    let e = rest_end(b, g, Rest::Value);
+    if e > g { Some(Hit { end: e, keep: g }) } else { None }
 }
 
 // ---------------------------------------------------------------- email and paths
 // [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}: `@` ends the local run; the domain run gives back chars until a
 // `.` (not its first char) is followed by two letters or more (the last such `.` wins)
-fn match_email(b: &[u8], i: usize) -> usize {
+fn match_email(b: &[u8], i: usize) -> Option<usize> {
     let n = b.len();
-    if !in_class(b[i], 7) {
-        return 0;
+    if !in_class(b[i], Class::Local) {
+        return None;
     }
-    let e1 = run_end(b, i, 7);
+    let e1 = run_end(b, i, Class::Local);
     if e1 >= n || b[e1] != 64 {
-        return 0;
+        return None;
     }
     let d = e1 + 1;
-    let de = run_end(b, d, 8);
+    let de = run_end(b, d, Class::Domain);
     let mut p = de;
     while p > d + 1 {
         p -= 1;
         if b[p] == 46 {
-            let le = run_end(b, p + 1, 9);
+            let le = run_end(b, p + 1, Class::Alpha);
             if le - (p + 1) >= 2 {
-                return le;
+                return Some(le);
             }
         }
     }
-    0
+    None
 }
 
 // `home` (regex-escaped, so literal) followed by no [A-Za-z0-9._-]
-fn match_home(b: &[u8], i: usize, h: &[u8]) -> usize {
+fn match_home(b: &[u8], i: usize, h: &[u8]) -> Option<usize> {
     let e = i + h.len();
     if b[i] != h[0] || !same_at(b, i, h) {
-        return 0;
+        return None;
     }
-    if e < b.len() && in_class(b[e], 6) {
-        return 0;
+    if e < b.len() && in_class(b[e], Class::Name) {
+        return None;
     }
-    e
+    Some(e)
 }
 
 // (?:\/Users|\/home|\b[A-Za-z]:\\Users)[\\/][^\\/\s"'`)]+
-fn match_users(b: &[u8], i: usize) -> usize {
+fn match_users(b: &[u8], i: usize) -> Option<usize> {
     let n = b.len();
     let c = b[i];
-    let mut k = 0;
-    if c == 47 {
-        if same_at(b, i, b"/Users") {
-            k = i + 6;
-        } else if same_at(b, i, b"/home") {
-            k = i + 5;
-        }
+    let k;
+    if c == 47 && same_at(b, i, b"/Users") {
+        k = i + 6;
+    } else if c == 47 && same_at(b, i, b"/home") {
+        k = i + 5;
     } else if is_alpha(c) && same_at(b, i + 1, b":\\Users") && boundary(b, i) {
         k = i + 8;
+    } else {
+        return None;
     }
-    if k == 0 || k >= n || (b[k] != 92 && b[k] != 47) {
-        return 0;
+    if k >= n || (b[k] != 92 && b[k] != 47) {
+        return None;
     }
-    let e = rest_end(b, k + 1, 2);
-    if e > k + 1 { e } else { 0 }
+    let e = rest_end(b, k + 1, Rest::Segment);
+    if e > k + 1 { Some(e) } else { None }
 }
 
 // ---------------------------------------------------------------- the replace loop
-// The match of rule `kind` at `i`: 0-7 the secret list, 8 Bearer / Basic, 9 query, 10 name, 11 email, 12 home,
-// 13 user folders. Result (end, end of the kept text); end 0 is no match (a match is never empty).
-fn match_at(b: &[u8], i: usize, kind: u8, home: &[u8]) -> (usize, usize) {
-    if kind == 0 {
-        return (match_sk(b, i), i);
+// A match with nothing kept
+fn whole(i: usize, end: Option<usize>) -> Option<Hit> {
+    match end {
+        Some(end) => Some(Hit { end, keep: i }),
+        None => None,
     }
-    if kind == 1 {
-        return (match_xai(b, i), i);
+}
+
+// The match of `rule` at `i` (a match is never empty)
+fn match_at(b: &[u8], i: usize, rule: Rule, home: &[u8]) -> Option<Hit> {
+    match rule {
+        Rule::Cookie => match_cookie(b, i),
+        Rule::Sk => whole(i, match_sk(b, i)),
+        Rule::Xai => whole(i, match_xai(b, i)),
+        Rule::Gh => whole(i, match_gh(b, i)),
+        Rule::Pat => whole(i, match_pat(b, i)),
+        Rule::Akia => whole(i, match_akia(b, i)),
+        Rule::Aiza => whole(i, match_aiza(b, i)),
+        Rule::Jwt => whole(i, match_jwt(b, i)),
+        Rule::Hex => whole(i, match_hex(b, i)),
+        Rule::Bearer => match_bearer(b, i),
+        Rule::Query => match_query(b, i),
+        Rule::Name => match_name(b, i),
+        Rule::Email => whole(i, match_email(b, i)),
+        Rule::Home => whole(i, match_home(b, i, home)),
+        Rule::Users => whole(i, match_users(b, i)),
     }
-    if kind == 2 {
-        return (match_gh(b, i), i);
-    }
-    if kind == 3 {
-        return (match_pat(b, i), i);
-    }
-    if kind == 4 {
-        return (match_akia(b, i), i);
-    }
-    if kind == 5 {
-        return (match_aiza(b, i), i);
-    }
-    if kind == 6 {
-        return (match_jwt(b, i), i);
-    }
-    if kind == 7 {
-        return (match_hex(b, i), i);
-    }
-    if kind == 8 {
-        return match_bearer(b, i);
-    }
-    if kind == 9 {
-        return match_query(b, i);
-    }
-    if kind == 10 {
-        return match_name(b, i);
-    }
-    if kind == 11 {
-        return (match_email(b, i), i);
-    }
-    if kind == 12 {
-        return (match_home(b, i, home), i);
-    }
-    (match_users(b, i), i)
 }
 
 // value.replace(pattern, ...) with a global regex: every match from left to right, the search going on after it;
-// each match counts once in its kind's counter.
-fn replace_all(t: &str, kind: u8, home: &str, c: &mut Redactions) -> String {
+// each match counts once in its rule's counter.
+fn replace_all(t: &str, rule: Rule, home: &str, c: &mut Redactions) -> String {
     let b = t.as_bytes();
     let mut out = String::with_capacity(t.len());
-    let mut count = 0;
+    let mut count: usize = 0;
     let mut run = 0;
     let mut i = 0;
     while i < b.len() {
-        let (e, keep) = match_at(b, i, kind, home.as_bytes());
-        if e == 0 {
+        let Some(hit) = match_at(b, i, rule, home.as_bytes()) else {
             i += 1;
             continue;
-        }
+        };
         out.push_str(&t[run..i]);
-        if kind <= 7 {
-            out.push_str("<redacted>");
-        } else if kind == 8 {
-            out.push_str(&t[i..keep]);
-            out.push_str(" <redacted>");
-        } else if kind <= 10 {
-            out.push_str(&t[i..keep]);
-            out.push_str("<redacted>");
-        } else if kind == 11 {
-            out.push_str("<email>");
-        } else if kind == 12 {
-            out.push_str("~");
-        } else {
-            out.push_str("<home>");
+        match rule {
+            Rule::Cookie | Rule::Query | Rule::Name => {
+                out.push_str(&t[i..hit.keep]);
+                out.push_str("<redacted>");
+            }
+            Rule::Bearer => {
+                out.push_str(&t[i..hit.keep]);
+                out.push_str(" <redacted>");
+            }
+            Rule::Email => out.push_str("<email>"),
+            Rule::Home => out.push_str("~"),
+            Rule::Users => out.push_str("<home>"),
+            _ => out.push_str("<redacted>"),
         }
         count += 1;
-        i = e;
-        run = e;
+        i = hit.end;
+        run = hit.end;
     }
     out.push_str(&t[run..]);
-    if kind <= 10 {
-        c.secrets += count;
-    } else if kind == 11 {
-        c.emails += count;
-    } else {
-        c.paths += count;
+    match rule {
+        Rule::Email => c.emails += count as i64,
+        Rule::Home | Rule::Users => c.paths += count as i64,
+        _ => c.secrets += count as i64,
     }
     out
 }
@@ -603,38 +639,28 @@ fn slash_home(h: &str) -> String {
 
 // The rules in the TS order. Homes: `new Set([home, home with \ -> /])`, length > 1, longest first; the two have
 // the same length (one byte each way), so the stable sort keeps `home` first and the slash form (when it differs) next.
-fn redact(text: &str, home: &str, c: &mut Redactions) -> String {
-    let mut value = replace_all(text, 0, home, c);
-    value = replace_all(&value, 1, home, c);
-    value = replace_all(&value, 2, home, c);
-    value = replace_all(&value, 3, home, c);
-    value = replace_all(&value, 4, home, c);
-    value = replace_all(&value, 5, home, c);
-    value = replace_all(&value, 6, home, c);
-    value = replace_all(&value, 7, home, c);
-    value = replace_all(&value, 8, home, c);
-    value = replace_all(&value, 9, home, c);
-    value = replace_all(&value, 10, home, c);
-    value = replace_all(&value, 11, home, c);
+pub fn redact(text: &str, home: &str) -> Redacted {
+    let mut c = Redactions { secrets: 0, emails: 0, paths: 0 };
+    let mut value = replace_all(text, Rule::Cookie, home, &mut c);
+    value = replace_all(&value, Rule::Sk, home, &mut c);
+    value = replace_all(&value, Rule::Xai, home, &mut c);
+    value = replace_all(&value, Rule::Gh, home, &mut c);
+    value = replace_all(&value, Rule::Pat, home, &mut c);
+    value = replace_all(&value, Rule::Akia, home, &mut c);
+    value = replace_all(&value, Rule::Aiza, home, &mut c);
+    value = replace_all(&value, Rule::Jwt, home, &mut c);
+    value = replace_all(&value, Rule::Hex, home, &mut c);
+    value = replace_all(&value, Rule::Bearer, home, &mut c);
+    value = replace_all(&value, Rule::Query, home, &mut c);
+    value = replace_all(&value, Rule::Name, home, &mut c);
+    value = replace_all(&value, Rule::Email, home, &mut c);
     if units_over_one(home.as_bytes()) {
-        value = replace_all(&value, 12, home, c);
+        value = replace_all(&value, Rule::Home, home, &mut c);
         let slash = slash_home(home);
         if !same_at(slash.as_bytes(), 0, home.as_bytes()) {
-            value = replace_all(&value, 12, &slash, c);
+            value = replace_all(&value, Rule::Home, &slash, &mut c);
         }
     }
-    replace_all(&value, 13, home, c)
-}
-
-// redact(text, home).text
-pub fn redact_text(text: &str, home: &str) -> String {
-    let mut c = Redactions { secrets: 0, emails: 0, paths: 0 };
-    redact(text, home, &mut c)
-}
-
-// redact(text, home).redactions
-pub fn redact_counts(text: &str, home: &str) -> Redactions {
-    let mut c = Redactions { secrets: 0, emails: 0, paths: 0 };
-    redact(text, home, &mut c);
-    c
+    let out = replace_all(&value, Rule::Users, home, &mut c);
+    Redacted { text: out, redactions: c }
 }

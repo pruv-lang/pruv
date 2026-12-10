@@ -1,6 +1,6 @@
-// LMAP-AZ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
-// run.py's lair copy holds lair.ts: the exact source lines of src/backend/diagnostics.ts at 5a1b2e62 (the three marks
-// at 11-14, `Redactions` at 47 and `redact` at 249-280), asserted line by line, plus one appended line exporting the
+// LMAP-AZ / LMAP-AAB output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
+// run.py's lair copy holds lair.ts: the source lines of src/backend/diagnostics.ts at dc75b4738 (the three marks
+// at 11-14, `Redactions` at 47 and `redact` at 249-280), asserted by number and sha256, plus one appended line exporting the
 // marks. node:os is never imported: every case passes `home`, so the `homedir()` default is never evaluated. Node
 // strips the types and runs the lines as written.
 // Encodings (harness.rs prints the same): `C` -> the three marks as hex, `,`-joined; `R` -> the redacted text as hex

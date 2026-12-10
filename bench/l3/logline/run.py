@@ -54,8 +54,14 @@ export function setKeys(keys: string[], escaped: string[]): void {
   for (const k of keys) everKeys.add(k);
   for (const e of escaped) everKeysEscaped.add(e);
 }'''
-# diagnostics.ts: the pieces bench/l3/diagredact judges (read from its run.py, each asserted once), and a `homedir`
-# stand-in: `redact(text)` is called with one arg, so the default `home = homedir()` is evaluated here.
+# diagnostics.ts: the ranges asserted here (LMAP-AZ ranges at a82308fe: the marks, `Redactions`, `redact` with its doc
+# comment; (first, last, sha256 of the lines joined by '\n')), and a `homedir` stand-in: `redact(text)` is called with one
+# arg, so the default `home = homedir()` is evaluated here.
+DIAG_RANGES = [
+    (11, 14, 'ea911a75e92f4de0548f344c82473fc3ef8770b9bd4a6544f4fe33f292973494'),
+    (47, 47, 'd478547d4dc5d6980b0d74f881926c7ada2adbd49d32f8dfbc2e25518d9ed159'),
+    (249, 280, '5a63c13347154dce21402a8ef8e44fa01bf94ac5ac3288031cf0905b855bd4f5'),
+]
 DIAG_GLUE = '''let homeDir = '';
 function homedir(): string { return homeDir; }
 export function setHome(home: string): void { homeDir = home; }'''
@@ -71,13 +77,6 @@ def source_text(path):
         return (Path(args.lair_copy) / path).read_text()
     return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
                           check=True).stdout
-
-
-def diag_pieces():
-    """PIECES of bench/l3/diagredact/run.py, read as text (that script parses args at import)"""
-    src = (HERE.parent / 'diagredact/run.py').read_text()
-    block = src[src.index('PIECES = ['):src.index("EXPORTS = 'export")]
-    return [eval(m.group(1)) for m in re.finditer(r"\(DIAG, (r'''.*?''')\)", block, re.S)]
 
 
 def lair_copy():
@@ -110,15 +109,15 @@ def lair_copy():
     (dst / 'provider.ts').write_text('\n'.join(parts) + '\n' + PROV_GLUE + '\n')
     # diagnostics.ts
     dlines = source_text(DIAG).split('\n')
-    pieces = diag_pieces()
-    for w in pieces:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(dlines)) if '\n'.join(dlines[i:i + n]) == w)
-        assert hits == 1, (w[:60], hits)
+    pieces = []
+    for a, b, h in DIAG_RANGES:
+        w = '\n'.join(dlines[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (DIAG, a, b)
+        pieces.append(w)
     (dst / 'diagnostics.ts').write_text('\n\n'.join(pieces) + '\n\n' + DIAG_GLUE + '\n')
     print(f'source: {LAIR_COMMIT} {LOG} {LOG_LINES} lines (sha256 {LOG_SHA}); {PROV} '
           f'{sum(b - a + 1 for a, b, _, _ in PROV_RANGES)} lines in {len(PROV_RANGES)} ranges; {DIAG} '
-          f'{sum(w.count(chr(10)) + 1 for w in pieces)} lines in {len(pieces)} pieces')
+          f'{sum(b - a + 1 for a, b, _ in DIAG_RANGES)} lines in {len(pieces)} ranges')
     return dst
 
 
