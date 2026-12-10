@@ -1,22 +1,30 @@
-// LMAP-NN: MCP OAuth discovery rules, URL checks and authorize query assembly
-// (src/backend/mcp-oauth.ts at Lair d0be5789).
+// LMAP-ACN: MCP OAuth discovery rules, URL checks and authorize query assembly
+// (src/backend/mcp-oauth.ts at Lair dc75b4738).
 // Host (not ported): new URL parsing and serializing, fetch, JSON bodies, McpOAuthError, PKCE, form-urlencoding.
 
-const LIM: i64 = 1073741824;
+pub enum Access { Allowed, Insecure }
 
-pub struct Span { found: bool, start: i64, len: i64 }
+pub enum MetaVerdict { Ok, IssuerMismatch, NoPkce, NoMetadata, Insecure }
+
+pub enum DiscoverVerdict { Ok, ResourceDiffers, NoIssuer }
+
+pub enum ScopeSource { Challenge, Declared, Absent }
+
+pub struct Span { start: usize, end: usize }
+
+pub struct Extra { name: String, value: String }
 
 // trailing `/` bytes stripped from [0, len(s)): the length that is left
-fn trim_slashes(s: str) -> i64
-  requires len(s) <= LIM
-  ensures 0 <= result && result <= len(s)
+fn trim_slashes(s: str) -> usize
+  requires len(s) <= 1073741824
+  ensures result <= len(s)
   ensures result > 0 ==> s[result - 1] != 47
   ensures len(s) > 0 && s[0] != 47 ==> result >= 1
   ensures len(s) > 0 && s[len(s) - 1] != 47 ==> result == len(s)
 {
-  let mut end: i64 = len(s);
-  while end > 0 && s[end - 1] == 47
-    invariant 0 <= end && end <= len(s) && (forall k in end..len(s): s[k] == 47)
+  let mut end: usize = len(s);
+  while end > 0 && u8(s[end - 1]) == 47
+    invariant end <= len(s) && (forall k in i64(end)..i64(len(s)): s[k] == 47)
     decreases end
   {
     end = end - 1;
@@ -26,21 +34,21 @@ fn trim_slashes(s: str) -> i64
 
 // canonicalResource (53-58): `protocol//host` + path (`/` is empty, trailing `/` runs stripped) + search
 pub fn canonical_resource(proto: str, host: str, pathname: str, search: str) -> String ! alloc
-  requires len(proto) <= 1024 && len(host) <= 4096 && len(pathname) <= LIM && len(search) <= LIM
+  requires len(proto) <= 1024 && len(host) <= 4096 && len(pathname) <= 1073741824 && len(search) <= 1073741824
   ensures len(result) >= len(proto) + 2 + len(host) + len(search)
   ensures len(result) <= len(proto) + 2 + len(host) + len(pathname) + len(search)
   ensures string_eq(pathname, "/") ==> len(result) == len(proto) + 2 + len(host) + len(search)
 {
-  let mut end: i64 = 0;
+  let mut end: usize = 0;
   if !string_eq(pathname, "/") {
     end = trim_slashes(pathname);
   }
-  let mut out: String = string_with_capacity(len(proto) + len(host) + end + len(search) + 2);
+  let mut out: String = string_with_capacity(i64(len(proto)) + i64(len(host)) + i64(end) + i64(len(search)) + 2);
   out = string_push_str(move out, proto);
   out = string_push_str(move out, "//");
   out = string_push_str(move out, host);
-  if is_char_boundary(pathname, 0) && is_char_boundary(pathname, end) {
-    out = string_push_str(move out, subview(pathname, 0, end));
+  if is_char_boundary(pathname, 0) && is_char_boundary(pathname, i64(end)) {
+    out = string_push_str(move out, subview(pathname, 0, i64(end)));
   }
   out = string_push_str(move out, search);
   return move out;
@@ -57,42 +65,40 @@ pub fn is_loopback_http(http: bool, host: str) -> bool
   return http && (string_eq(host, "127.0.0.1") || string_eq(host, "localhost") || string_eq(host, "[::1]"));
 }
 
-// checkSecure (66-73): 0 allowed, 1 insecure
-pub fn secure_verdict(parse_ok: bool, https: bool, mcp_loopback: bool, target_loopback: bool, same_host: bool) -> i64
-  ensures result == 0 || result == 1
-  ensures !parse_ok ==> result == 1
-  ensures parse_ok && https ==> result == 0
-  ensures parse_ok && !https && mcp_loopback && target_loopback && same_host ==> result == 0
-  ensures parse_ok && !https && !(mcp_loopback && target_loopback && same_host) ==> result == 1
+// checkSecure (66-73)
+pub fn secure_access(parse_ok: bool, https: bool, mcp_loopback: bool, target_loopback: bool, same_host: bool) -> Access
+  ensures !parse_ok ==> result == Access::Insecure
+  ensures parse_ok && https ==> result == Access::Allowed
+  ensures parse_ok && !https && mcp_loopback && target_loopback && same_host ==> result == Access::Allowed
+  ensures parse_ok && !https && !(mcp_loopback && target_loopback && same_host) ==> result == Access::Insecure
 {
   if parse_ok && (https || (mcp_loopback && target_loopback && same_host)) {
-    return 0;
+    return Access::Allowed;
   }
-  return 1;
+  return Access::Insecure;
 }
 
-// checkEndpoint (76-80): 0 allowed, 1 insecure
-pub fn endpoint_verdict(parse_ok: bool, https: bool, loopback: bool) -> i64
-  ensures result == 0 || result == 1
-  ensures !parse_ok ==> result == 1
-  ensures parse_ok && (https || loopback) ==> result == 0
-  ensures parse_ok && !https && !loopback ==> result == 1
+// checkEndpoint (76-80)
+pub fn endpoint_access(parse_ok: bool, https: bool, loopback: bool) -> Access
+  ensures !parse_ok ==> result == Access::Insecure
+  ensures parse_ok && (https || loopback) ==> result == Access::Allowed
+  ensures parse_ok && !https && !loopback ==> result == Access::Insecure
 {
   if parse_ok && (https || loopback) {
-    return 0;
+    return Access::Allowed;
   }
-  return 1;
+  return Access::Insecure;
 }
 
 // JS `\s` ASCII subset (KD: LMAPCF-G1): tab, line feed, vertical tab, form feed, carriage return, space
-fn is_ws(c: i64) -> bool
+fn is_ws(c: u8) -> bool
   ensures result == ((c >= 9 && c <= 13) || c == 32)
 {
   return (c >= 9 && c <= 13) || c == 32;
 }
 
-fn fold(c: i64) -> i64
-  ensures c >= 65 && c <= 90 ==> result == c + 32
+fn fold(c: u8) -> u8
+  ensures c >= 65 && c <= 90 ==> i64(result) == i64(c) + 32
   ensures !(c >= 65 && c <= 90) ==> result == c
 {
   if c >= 65 && c <= 90 {
@@ -102,45 +108,45 @@ fn fold(c: i64) -> i64
 }
 
 // challengeParam (128-131): the span of the value of `name=value` / `name="value"` (first match wins; an empty quoted value is none)
-pub fn challenge_param(header: str, name: str) -> Span
-  requires len(header) <= LIM && len(name) > 0 && len(name) <= 64
-  ensures result.found ==> 0 <= result.start && result.len >= 1 && result.start + result.len <= len(header)
-  ensures len(header) < len(name) + 2 ==> !result.found
+pub fn challenge_param(header: str, name: str) -> Option<Span>
+  requires len(header) <= 1073741824 && len(name) > 0 && len(name) <= 64
+  ensures is_some(result) ==> some_val(result).start < some_val(result).end && some_val(result).end <= len(header)
+  ensures len(header) < len(name) + 2 ==> !is_some(result)
 {
-  let n: i64 = len(header);
-  let m: i64 = len(name);
-  let mut s: i64 = 0;
+  let n: usize = len(header);
+  let m: usize = len(name);
+  let mut s: usize = 0;
   while s + m + 2 <= n
-    invariant 0 <= s && s <= n
+    invariant s <= n
     decreases n - s
   {
-    if s == 0 || is_ws(header[s - 1]) || header[s - 1] == 44 {
-      let mut k: i64 = 0;
-      while k < m && fold(header[s + k]) == fold(name[k])
-        invariant 0 <= k && k <= m && s + m + 2 <= n
+    if s == 0 || is_ws(u8(header[s - 1])) || u8(header[s - 1]) == 44 {
+      let mut k: usize = 0;
+      while k < m && fold(u8(header[s + k])) == fold(u8(name[k]))
+        invariant k <= m && s + m + 2 <= n
         decreases m - k
       {
         k = k + 1;
       }
       if k == m {
-        let mut p: i64 = s + m;
-        while p < n && is_ws(header[p])
+        let mut p: usize = s + m;
+        while p < n && is_ws(u8(header[p]))
           invariant s + m <= p && p <= n
           decreases n - p
         {
           p = p + 1;
         }
-        if p < n && header[p] == 61 {
+        if p < n && u8(header[p]) == 61 {
           p = p + 1;
-          while p < n && is_ws(header[p])
-            invariant 0 <= p && p <= n
+          while p < n && is_ws(u8(header[p]))
+            invariant p <= n
             decreases n - p
           {
             p = p + 1;
           }
-          if p < n && header[p] == 34 {
-            let mut j: i64 = p + 1;
-            while j < n && header[j] != 34
+          if p < n && u8(header[p]) == 34 {
+            let mut j: usize = p + 1;
+            while j < n && u8(header[j]) != 34
               invariant p + 1 <= j && j <= n
               decreases n - j
             {
@@ -148,20 +154,20 @@ pub fn challenge_param(header: str, name: str) -> Span
             }
             if j < n {
               if j == p + 1 {
-                return Span { found: false, start: 0, len: 0 };
+                return None;
               }
-              return Span { found: true, start: p + 1, len: j - p - 1 };
+              return Some(Span { start: p + 1, end: j });
             }
           } else {
-            let mut r: i64 = p;
-            while r < n && !(is_ws(header[r]) || header[r] == 44 || header[r] == 34)
-              invariant 0 <= p && p <= r && r <= n
+            let mut r: usize = p;
+            while r < n && !(is_ws(u8(header[r])) || u8(header[r]) == 44 || u8(header[r]) == 34)
+              invariant p <= r && r <= n
               decreases n - r
             {
               r = r + 1;
             }
             if r > p {
-              return Span { found: true, start: p, len: r - p };
+              return Some(Span { start: p, end: r });
             }
           }
         }
@@ -169,89 +175,105 @@ pub fn challenge_param(header: str, name: str) -> Span
     }
     s = s + 1;
   }
-  return Span { found: false, start: 0, len: 0 };
+  return None;
 }
 
-// protectedResource (139-146): the index-th URL to try, "" when there is none
-pub fn protected_url(origin: str, pathname: str, hinted: str, index: i64) -> String ! alloc
-  requires len(origin) <= 4096 && len(pathname) <= LIM && len(hinted) <= LIM
-  ensures len(hinted) > 0 && index == 0 ==> len(result) == len(hinted)
-  ensures len(hinted) > 0 && index != 0 ==> len(result) == 0
-  ensures len(hinted) == 0 && index == 0 ==> len(result) >= len(origin) + 37
-  ensures len(hinted) == 0 && index == 1 && !string_eq(pathname, "/") && len(pathname) > 0 ==> len(result) == len(origin) + 37
-  ensures len(hinted) == 0 && index != 0 && index != 1 ==> len(result) == 0
+// protectedResource (139-146): the URLs to try, in order
+pub fn protected_urls(origin: str, pathname: str, hinted: Option<String>) -> Vec<String> ! alloc
+  requires len(origin) <= 4096 && len(pathname) <= 1073741824
+  requires is_some(hinted) ==> len(some_val(hinted)) <= 1073741824
+  ensures len(result) >= 1 && len(result) <= 2
+  ensures is_some(hinted) ==> len(result) == 1
+  ensures !is_some(hinted) && string_eq(pathname, "/") ==> len(result) == 1
+  ensures !is_some(hinted) && !string_eq(pathname, "/") && len(pathname) > 0 ==> len(result) == 2
 {
-  let mut out: String = string_with_capacity(len(origin) + len(pathname) + len(hinted) + 40);
-  if len(hinted) > 0 {
-    if index == 0 {
-      out = string_push_str(move out, hinted);
+  let mut out: Vec<String> = vec_new::<String>();
+  match hinted {
+    Some(h) => {
+      let t: ref str = subview(h, 0, len(h));
+      let mut u: String = string_with_capacity(i64(len(t)));
+      u = string_push_str(move u, t);
+      out = vec_push::<String>(move out, move u);
+      return move out;
     }
-    return move out;
+    None => {}
   }
-  let path_len: i64 = if string_eq(pathname, "/") { 0 } else { len(pathname) };
-  if index == 0 {
-    out = string_push_str(move out, origin);
-    out = string_push_str(move out, "/.well-known/oauth-protected-resource");
-    if path_len > 0 {
-      out = string_push_str(move out, pathname);
-    }
-  } else if index == 1 && path_len > 0 {
-    out = string_push_str(move out, origin);
-    out = string_push_str(move out, "/.well-known/oauth-protected-resource");
+  let mut path_len: usize = len(pathname);
+  if string_eq(pathname, "/") {
+    path_len = 0;
+  }
+  let mut a: String = string_with_capacity(i64(len(origin)) + i64(path_len) + 37);
+  a = string_push_str(move a, origin);
+  a = string_push_str(move a, "/.well-known/oauth-protected-resource");
+  if path_len > 0 {
+    a = string_push_str(move a, pathname);
+  }
+  out = vec_push::<String>(move out, move a);
+  if path_len > 0 {
+    let mut b: String = string_with_capacity(i64(len(origin)) + 37);
+    b = string_push_str(move b, origin);
+    b = string_push_str(move b, "/.well-known/oauth-protected-resource");
+    out = vec_push::<String>(move out, move b);
   }
   return move out;
 }
 
-// authServerMeta (155-162): the index-th URL to try, "" when there is none
-pub fn auth_meta_url(origin: str, pathname: str, index: i64) -> String ! alloc
-  requires len(origin) <= 4096 && len(pathname) <= LIM
-  ensures index < 0 || index > 2 ==> len(result) == 0
-  ensures index == 0 ==> len(result) >= len(origin) + 39
-  ensures index == 1 ==> len(result) >= len(origin) + 33
+// authServerMeta (155-162): the URLs to try, in order
+pub fn auth_meta_urls(origin: str, pathname: str) -> Vec<String> ! alloc
+  requires len(origin) <= 4096 && len(pathname) <= 1073741824
+  ensures len(result) >= 2 && len(result) <= 3
+  ensures string_eq(pathname, "/") ==> len(result) == 2
+  ensures !string_eq(pathname, "/") && len(pathname) > 0 && pathname[0] != 47 ==> len(result) == 3
 {
-  let mut end: i64 = 0;
+  let mut end: usize = 0;
   if !string_eq(pathname, "/") {
     end = trim_slashes(pathname);
   }
-  let mut out: String = string_with_capacity(len(origin) + end + 50);
-  if index == 0 {
-    out = string_push_str(move out, origin);
-    out = string_push_str(move out, "/.well-known/oauth-authorization-server");
-  } else if index == 1 {
-    out = string_push_str(move out, origin);
-    out = string_push_str(move out, "/.well-known/openid-configuration");
-  } else if index == 2 && end > 0 {
-    out = string_push_str(move out, origin);
-  } else {
-    return move out;
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut a: String = string_with_capacity(i64(len(origin)) + i64(end) + 39);
+  a = string_push_str(move a, origin);
+  a = string_push_str(move a, "/.well-known/oauth-authorization-server");
+  if is_char_boundary(pathname, 0) && is_char_boundary(pathname, i64(end)) {
+    a = string_push_str(move a, subview(pathname, 0, i64(end)));
   }
-  if is_char_boundary(pathname, 0) && is_char_boundary(pathname, end) {
-    out = string_push_str(move out, subview(pathname, 0, end));
+  out = vec_push::<String>(move out, move a);
+  let mut b: String = string_with_capacity(i64(len(origin)) + i64(end) + 33);
+  b = string_push_str(move b, origin);
+  b = string_push_str(move b, "/.well-known/openid-configuration");
+  if is_char_boundary(pathname, 0) && is_char_boundary(pathname, i64(end)) {
+    b = string_push_str(move b, subview(pathname, 0, i64(end)));
   }
-  if index == 2 {
-    out = string_push_str(move out, "/.well-known/openid-configuration");
+  out = vec_push::<String>(move out, move b);
+  if end > 0 {
+    let mut c: String = string_with_capacity(i64(len(origin)) + i64(end) + 33);
+    c = string_push_str(move c, origin);
+    if is_char_boundary(pathname, 0) && is_char_boundary(pathname, i64(end)) {
+      c = string_push_str(move c, subview(pathname, 0, i64(end)));
+    }
+    c = string_push_str(move c, "/.well-known/openid-configuration");
+    out = vec_push::<String>(move out, move c);
   }
   return move out;
 }
 
 // 167: equal after stripping trailing `/` runs of both
 pub fn issuer_same(a: str, b: str) -> bool
-  requires len(a) <= LIM && len(b) <= LIM
+  requires len(a) <= 1073741824 && len(b) <= 1073741824
   ensures len(a) == 0 && len(b) == 0 ==> result
   ensures len(a) == 0 && len(b) > 0 && b[0] != 47 ==> !result
   ensures len(a) > 0 && len(b) > 0 && a[0] != 47 && b[0] != 47 && a[0] != b[0] ==> !result
 {
-  let ea: i64 = trim_slashes(a);
-  let eb: i64 = trim_slashes(b);
+  let ea: usize = trim_slashes(a);
+  let eb: usize = trim_slashes(b);
   if ea != eb {
     return false;
   }
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < ea
-    invariant 0 <= i && i <= ea && ea <= len(a) && ea <= len(b) && (i > 0 ==> a[0] == b[0])
+    invariant i <= ea && ea <= len(a) && ea <= len(b) && (i > 0 ==> a[0] == b[0])
     decreases ea - i
   {
-    if a[i] != b[i] {
+    if u8(a[i]) != u8(b[i]) {
       return false;
     }
     i = i + 1;
@@ -259,70 +281,68 @@ pub fn issuer_same(a: str, b: str) -> bool
   return true;
 }
 
-// 167-178: 0 ok, 1 issuer mismatch, 2 no PKCE, 3 no metadata, 4 insecure
+// 167-178
 pub fn meta_verdict(issuer_ok: bool, pkce: bool, has_auth: bool, has_token: bool, auth_ok: bool, token_ok: bool,
-                    has_reg: bool, reg_ok: bool, has_rev: bool, rev_ok: bool) -> i64
-  ensures 0 <= result && result <= 4
-  ensures !issuer_ok ==> result == 1
-  ensures issuer_ok && !pkce ==> result == 2
-  ensures issuer_ok && pkce && !(has_auth && has_token) ==> result == 3
-  ensures issuer_ok && pkce && has_auth && has_token && !(auth_ok && token_ok) ==> result == 4
-  ensures issuer_ok && pkce && has_auth && has_token && auth_ok && token_ok && has_reg && !reg_ok ==> result == 4
-  ensures issuer_ok && pkce && has_auth && has_token && auth_ok && token_ok && (!has_reg || reg_ok) && has_rev && !rev_ok ==> result == 4
-  ensures issuer_ok && pkce && has_auth && has_token && auth_ok && token_ok && (!has_reg || reg_ok) && (!has_rev || rev_ok) ==> result == 0
+                    has_reg: bool, reg_ok: bool, has_rev: bool, rev_ok: bool) -> MetaVerdict
+  ensures !issuer_ok ==> result == MetaVerdict::IssuerMismatch
+  ensures issuer_ok && !pkce ==> result == MetaVerdict::NoPkce
+  ensures issuer_ok && pkce && !(has_auth && has_token) ==> result == MetaVerdict::NoMetadata
+  ensures issuer_ok && pkce && has_auth && has_token && !(auth_ok && token_ok) ==> result == MetaVerdict::Insecure
+  ensures issuer_ok && pkce && has_auth && has_token && auth_ok && token_ok && has_reg && !reg_ok ==> result == MetaVerdict::Insecure
+  ensures issuer_ok && pkce && has_auth && has_token && auth_ok && token_ok && (!has_reg || reg_ok) && has_rev && !rev_ok ==> result == MetaVerdict::Insecure
+  ensures issuer_ok && pkce && has_auth && has_token && auth_ok && token_ok && (!has_reg || reg_ok) && (!has_rev || rev_ok) ==> result == MetaVerdict::Ok
 {
   if !issuer_ok {
-    return 1;
+    return MetaVerdict::IssuerMismatch;
   }
   if !pkce {
-    return 2;
+    return MetaVerdict::NoPkce;
   }
   if !has_auth || !has_token {
-    return 3;
+    return MetaVerdict::NoMetadata;
   }
   if !auth_ok || !token_ok {
-    return 4;
+    return MetaVerdict::Insecure;
   }
   if has_reg && !reg_ok {
-    return 4;
+    return MetaVerdict::Insecure;
   }
   if has_rev && !rev_ok {
-    return 4;
+    return MetaVerdict::Insecure;
   }
-  return 0;
+  return MetaVerdict::Ok;
 }
 
-// 191-226: 0 ok, 1 declared resource differs, 2 no issuer
-pub fn discover_verdict(declared: bool, same: bool, has_server: bool, has_hint: bool) -> i64
-  ensures 0 <= result && result <= 2
-  ensures declared && !same ==> result == 1
-  ensures !(declared && !same) && !has_server && !has_hint ==> result == 2
-  ensures !(declared && !same) && (has_server || has_hint) ==> result == 0
+// 191-226
+pub fn discover_verdict(declared: bool, same: bool, has_server: bool, has_hint: bool) -> DiscoverVerdict
+  ensures declared && !same ==> result == DiscoverVerdict::ResourceDiffers
+  ensures !(declared && !same) && !has_server && !has_hint ==> result == DiscoverVerdict::NoIssuer
+  ensures !(declared && !same) && (has_server || has_hint) ==> result == DiscoverVerdict::Ok
 {
   if declared && !same {
-    return 1;
+    return DiscoverVerdict::ResourceDiffers;
   }
   if !has_server && !has_hint {
-    return 2;
+    return DiscoverVerdict::NoIssuer;
   }
-  return 0;
+  return DiscoverVerdict::Ok;
 }
 
 // challengeScope.split(/\s+/).filter(Boolean).length (ASCII whitespace subset, KD LMAPCF-G1)
-pub fn scope_words(text: str) -> i64
-  requires len(text) <= LIM
-  ensures 0 <= result && result <= len(text)
+pub fn scope_words(text: str) -> usize
+  requires len(text) <= 1073741824
+  ensures result <= len(text)
   ensures len(text) == 0 ==> result == 0
   ensures len(text) > 0 && text[0] > 32 ==> result >= 1
 {
-  let mut n: i64 = 0;
+  let mut n: usize = 0;
   let mut inside: bool = false;
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(text)
-    invariant 0 <= i && i <= len(text) && 0 <= n && n <= i && (i == 0 ==> n == 0) && (inside ==> n >= 1) && (len(text) > 0 && text[0] > 32 && i > 0 ==> n >= 1)
+    invariant i <= len(text) && n <= i && (i == 0 ==> n == 0) && (inside ==> n >= 1) && (len(text) > 0 && text[0] > 32 && i > 0 ==> n >= 1)
     decreases len(text) - i
   {
-    if is_ws(text[i]) {
+    if is_ws(u8(text[i])) {
       inside = false;
     } else {
       if !inside {
@@ -335,20 +355,19 @@ pub fn scope_words(text: str) -> i64
   return n;
 }
 
-// 207-222: 0 challenge scope, 1 declared scopes_supported, 2 none
-pub fn scope_source(challenge_words: i64, has_body: bool) -> i64
-  ensures 0 <= result && result <= 2
-  ensures challenge_words > 0 ==> result == 0
-  ensures challenge_words <= 0 && has_body ==> result == 1
-  ensures challenge_words <= 0 && !has_body ==> result == 2
+// 207-222
+pub fn scope_source(challenge_words: usize, has_body: bool) -> ScopeSource
+  ensures challenge_words > 0 ==> result == ScopeSource::Challenge
+  ensures challenge_words == 0 && has_body ==> result == ScopeSource::Declared
+  ensures challenge_words == 0 && !has_body ==> result == ScopeSource::Absent
 {
   if challenge_words > 0 {
-    return 0;
+    return ScopeSource::Challenge;
   }
   if has_body {
-    return 1;
+    return ScopeSource::Declared;
   }
-  return 2;
+  return ScopeSource::Absent;
 }
 
 // AUTHORIZE_RESERVED (42) as a literal compare chain
@@ -366,39 +385,39 @@ pub fn authorize_reserved(name: str) -> bool
 
 // URLSearchParams.set on an encoded `a=b&c=d` list: the first pair of that name takes the value, later ones go, a missing name is appended
 pub fn set_pair(q: str, name: str, value: str) -> String ! alloc
-  requires len(q) <= 10000000 && len(name) <= 100000 && len(value) <= 100000
+  requires len(q) <= 1073741824 && len(name) <= 100000 && len(value) <= 100000
   ensures len(result) >= len(name) + len(value) + 1
   ensures len(result) <= len(q) + len(name) + len(value) + 3
 {
-  let mut out: String = string_with_capacity(len(q) + len(name) + len(value) + 2);
+  let mut out: String = string_with_capacity(i64(len(q)) + i64(len(name)) + i64(len(value)) + 2);
   let mut seen: bool = false;
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(q)
-    invariant 0 <= i && i <= len(q) + 1 && len(out) >= 0 && (!seen ==> len(out) <= i) && (seen ==> len(out) <= i + len(name) + len(value) + 2 && len(out) >= len(name) + len(value) + 1)
-    decreases len(q) - i
+    invariant i <= len(q) + 1 && (!seen ==> len(out) <= i) && (seen ==> len(out) <= i + len(name) + len(value) + 2 && len(out) >= len(name) + len(value) + 1)
+    decreases i64(len(q)) - i64(i)
   {
-    let mut j: i64 = i;
-    while j < len(q) && q[j] != 38
+    let mut j: usize = i;
+    while j < len(q) && u8(q[j]) != 38
       invariant i <= j && j <= len(q)
       decreases len(q) - j
     {
       j = j + 1;
     }
     if j > i {
-      let mut e: i64 = i;
-      while e < j && q[e] != 61
+      let mut e: usize = i;
+      while e < j && u8(q[e]) != 61
         invariant i <= e && e <= j
         decreases j - e
       {
         e = e + 1;
       }
       let mut same: bool = e - i == len(name);
-      let mut k: i64 = 0;
+      let mut k: usize = 0;
       while same && k < len(name)
-        invariant 0 <= k && k <= len(name) && (same ==> e - i == len(name))
+        invariant k <= len(name) && (same ==> e - i == len(name))
         decreases len(name) - k
       {
-        if q[i + k] != name[k] {
+        if u8(q[i + k]) != u8(name[k]) {
           same = false;
         }
         k = k + 1;
@@ -417,8 +436,8 @@ pub fn set_pair(q: str, name: str, value: str) -> String ! alloc
         if len(out) > 0 {
           out = string_push_char(move out, 38);
         }
-        if is_char_boundary(q, i) && is_char_boundary(q, j) {
-          out = string_push_str(move out, subview(q, i, j));
+        if is_char_boundary(q, i64(i)) && is_char_boundary(q, i64(j)) {
+          out = string_push_str(move out, subview(q, i64(i), i64(j)));
         }
       }
     }
@@ -436,10 +455,12 @@ pub fn set_pair(q: str, name: str, value: str) -> String ! alloc
 }
 
 // authorizeUrl (254-269): the query of the authorization URL from already encoded parts
+// An extra whose name or value is over 100000 bytes is skipped (LMAPACN-G1: no per-element bound in a runtime requires).
 pub fn authorize_query(base: str, client_id: str, redirect_uri: str, challenge: str, state: str,
-                       has_scope: bool, scope: str, resource: str, extra: str) -> String ! alloc
+                       scope: Option<String>, resource: str, extras: Vec<Extra>) -> String ! alloc
   requires len(base) <= 100000 && len(client_id) <= 100000 && len(redirect_uri) <= 100000 && len(challenge) <= 100000
-    && len(state) <= 100000 && len(scope) <= 100000 && len(resource) <= 100000 && len(extra) <= 100000
+    && len(state) <= 100000 && len(resource) <= 100000 && len(extras) <= 1000
+  requires is_some(scope) ==> len(some_val(scope)) <= 100000
   ensures len(result) >= 1
 {
   let mut q: String = set_pair(base, "response_type", "code");
@@ -448,38 +469,28 @@ pub fn authorize_query(base: str, client_id: str, redirect_uri: str, challenge: 
   q = set_pair(q, "code_challenge", challenge);
   q = set_pair(q, "code_challenge_method", "S256");
   q = set_pair(q, "state", state);
-  if has_scope {
-    q = set_pair(q, "scope", scope);
+  match scope {
+    Some(sc) => {
+      let t: ref str = subview(sc, 0, len(sc));
+      q = set_pair(q, "scope", t);
+    }
+    None => {}
   }
   q = set_pair(q, "resource", resource);
-  let cap: i64 = len(base) + len(client_id) + len(redirect_uri) + len(challenge) + len(state) + len(scope) + len(resource) + 200;
-  let mut i: i64 = 0;
-  while i < len(extra)
-    invariant 0 <= i && i <= len(extra) + 1
+  let mut i: usize = 0;
+  while i < len(extras)
+    invariant i <= len(extras)
     invariant len(q) >= 1
-    invariant len(q) <= cap + 4 * i
-    decreases len(extra) - i
+    invariant len(q) <= 1000000 + 200003 * i
+    decreases len(extras) - i
   {
-    let mut j: i64 = i;
-    while j < len(extra) && extra[j] != 38
-      invariant i <= j && j <= len(extra)
-      decreases len(extra) - j
-    {
-      j = j + 1;
+    let e: ref Extra = vec_get::<Extra>(extras, i);
+    let n: ref str = subview(e.name, 0, len(e.name));
+    let v: ref str = subview(e.value, 0, len(e.value));
+    if len(n) <= 100000 && len(v) <= 100000 && !authorize_reserved(n) {
+      q = set_pair(q, n, v);
     }
-    let mut k: i64 = i;
-    while k < j && extra[k] != 61
-      invariant i <= k && k <= j
-      decreases j - k
-    {
-      k = k + 1;
-    }
-    if k < j && is_char_boundary(extra, i) && is_char_boundary(extra, k) && is_char_boundary(extra, k + 1) && is_char_boundary(extra, j) {
-      if !authorize_reserved(subview(extra, i, k)) {
-        q = set_pair(q, subview(extra, i, k), subview(extra, k + 1, j));
-      }
-    }
-    i = j + 1;
+    i = i + 1;
   }
   return move q;
 }

@@ -1,196 +1,37 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join as joinPath } from 'node:path';
 
 const [lair, seed, count, runner, lane] = process.argv.slice(2);
 
-// Exact d0be5789 source lines of src/backend/mcp-oauth.ts (Unicode escapes keep the Korean text).
-const excerpts = [
-  ["src/backend/mcp-oauth.ts", 38, [
-    "const META_LIMIT = 64 * 1024;",
-    "const REQUEST_TIMEOUT = 10_000;",
-    "const REVOKE_TIMEOUT = 5000;",
-    "const PROTOCOL = '2025-11-25';",
-    "const AUTHORIZE_RESERVED = new Set(['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'scope', 'resource']);",
-    "const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);",
-  ]],
-  ["src/backend/mcp-oauth.ts", 45, [
-    "const object = (value: unknown): RecordValue | undefined =>",
-    "  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : undefined;",
-    "const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;",
-  ]],
-  ["src/backend/mcp-oauth.ts", 49, [
-    "function parse(url: string): URL | undefined {",
-    "  try { return new URL(url); } catch { return undefined; }",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 53, [
-    "export function canonicalResource(url: string): string {",
-    "  const parsed = new URL(url);",
-    "  parsed.hash = '';",
-    "  const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\\/+$/, '');",
-    "  return `${parsed.protocol}//${parsed.host}${path}${parsed.search}`;",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 60, [
-    "export function isLoopbackHttp(url: string): boolean {",
-    "  const parsed = parse(url);",
-    "  return !!parsed && parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname);",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 66, [
-    "function checkSecure(mcpUrl: string, target: string): URL {",
-    "  const parsed = parse(target);",
-    "  const base = parse(mcpUrl);",
-    "  const ok = !!parsed && (parsed.protocol === 'https:'",
-    "    || (isLoopbackHttp(mcpUrl) && isLoopbackHttp(target) && !!base && base.hostname === parsed.hostname));",
-    "  if (!parsed || !ok) throw new McpOAuthError('insecure', '\ub85c\uadf8\uc778 \uc8fc\uc18c\uac00 \ubcf4\uc548 \uc5f0\uacb0\uc774 \uc544\ub2c8\ub77c \uc4f0\uc9c0 \uc54a\uc544.', wire('wireWork.mcp.oauth.insecure'));",
-    "  return parsed;",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 76, [
-    "function checkEndpoint(target: string): URL {",
-    "  const parsed = parse(target);",
-    "  if (!parsed || (parsed.protocol !== 'https:' && !isLoopbackHttp(target))) throw new McpOAuthError('insecure', '\ub85c\uadf8\uc778 \uc8fc\uc18c\uac00 \ubcf4\uc548 \uc5f0\uacb0\uc774 \uc544\ub2c8\ub77c \uc4f0\uc9c0 \uc54a\uc544.', wire('wireWork.mcp.oauth.insecure'));",
-    "  return parsed;",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 124, [
-    "function json(reply: Reply): RecordValue | undefined {",
-    "  try { return object(JSON.parse(reply.body)); } catch { return undefined; }",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 128, [
-    "function challengeParam(header: string, name: string): string | undefined {",
-    "  const match = new RegExp(`(?:^|[\\\\s,])${name}\\\\s*=\\\\s*(?:\"([^\"]*)\"|([^\\\\s,\"]+))`, 'i').exec(header);",
-    "  return match?.[1] || match?.[2] || undefined;",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 133, [
-    "function stringList(value: unknown): string[] | undefined {",
-    "  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && !!item) : undefined;",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 137, [
-    "const noMetadata = () => new McpOAuthError('no-metadata', '\uc774 \uc11c\ubc84\uc758 \ub85c\uadf8\uc778 \uc815\ubcf4\ub97c \ucc3e\uc9c0 \ubabb\ud588\uc5b4.', wire('wireWork.mcp.oauth.noMetadata'));",
-  ]],
-  ["src/backend/mcp-oauth.ts", 139, [
-    "async function protectedResource(mcpUrl: string, resource: string, hinted: string | undefined, signal: AbortSignal): Promise<RecordValue | undefined> {",
-    "  const canon = new URL(resource);",
-    "  const path = canon.pathname === '/' ? '' : canon.pathname;",
-    "  const urls = hinted",
-    "    ? [hinted]",
-    "    : [`${canon.origin}/.well-known/oauth-protected-resource${path}`, ...(path ? [`${canon.origin}/.well-known/oauth-protected-resource`] : [])];",
-    "  for (const url of urls) {",
-    "    checkSecure(mcpUrl, url);",
-    "    const reply = await send(url, { method: 'GET', headers: { Accept: 'application/json' } }, signal);",
-    "    if (reply.status < 200 || reply.status >= 300) continue;",
-    "    const body = json(reply);",
-    "    if (body) return body;",
-    "  }",
-    "  return undefined;",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 155, [
-    "async function authServerMeta(mcpUrl: string, issuer: string, signal: AbortSignal): Promise<OAuthServerMeta> {",
-    "  const base = checkSecure(mcpUrl, issuer);",
-    "  const path = base.pathname === '/' ? '' : base.pathname.replace(/\\/+$/, '');",
-    "  const urls = path",
-    "    ? [`${base.origin}/.well-known/oauth-authorization-server${path}`, `${base.origin}/.well-known/openid-configuration${path}`, `${base.origin}${path}/.well-known/openid-configuration`]",
-    "    : [`${base.origin}/.well-known/oauth-authorization-server`, `${base.origin}/.well-known/openid-configuration`];",
-    "  for (const url of urls) {",
-    "    const reply = await send(url, { method: 'GET', headers: { Accept: 'application/json' } }, signal);",
-    "    if (reply.status < 200 || reply.status >= 300) continue;",
-    "    const body = json(reply);",
-    "    if (!body) continue;",
-    "    const got = text(body.issuer);",
-    "    if (!got || got.replace(/\\/+$/, '') !== issuer.replace(/\\/+$/, '')) throw new McpOAuthError('issuer-mismatch', '\ub85c\uadf8\uc778 \uc11c\ubc84\uac00 \uc54c\ub9b0 \uc8fc\uc18c\uac00 \ub2ec\ub77c\uc11c \uc4f0\uc9c0 \uc54a\uc544.', wire('wireWork.mcp.oauth.issuerMismatch'));",
-    "    const methods = stringList(body.code_challenge_methods_supported);",
-    "    if (!methods?.includes('S256')) throw new McpOAuthError('no-pkce', '\uc774 \uc11c\ubc84\ub294 \uc548\uc804\ud55c \ub85c\uadf8\uc778 \ubc29\uc2dd(PKCE)\uc744 \uc9c0\uc6d0\ud558\uc9c0 \uc54a\uc544.', wire('wireWork.mcp.oauth.noPkce'));",
-    "    const authorization = text(body.authorization_endpoint);",
-    "    const token = text(body.token_endpoint);",
-    "    if (!authorization || !token) throw noMetadata();",
-    "    checkSecure(mcpUrl, authorization);",
-    "    checkSecure(mcpUrl, token);",
-    "    const registration = text(body.registration_endpoint);",
-    "    const revocation = text(body.revocation_endpoint);",
-    "    if (registration) checkSecure(mcpUrl, registration);",
-    "    if (revocation) checkSecure(mcpUrl, revocation);",
-    "    const scopes = stringList(body.scopes_supported);",
-    "    return {",
-    "      issuer: got, authorizationEndpoint: authorization, tokenEndpoint: token,",
-    "      ...(registration ? { registrationEndpoint: registration } : {}),",
-    "      ...(revocation ? { revocationEndpoint: revocation } : {}),",
-    "      issParameter: body.authorization_response_iss_parameter_supported === true,",
-    "      ...(scopes?.length ? { scopesSupported: scopes } : {}),",
-    "    };",
-    "  }",
-    "  throw noMetadata();",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 191, [
-    "export async function discoverOAuth(mcpUrl: string, opts: { authServerHint?: string; signal: AbortSignal }): Promise<OAuthDiscovery> {",
-    "  const resource = canonicalResource(mcpUrl);",
-    "  const { signal } = opts;",
-    "  let hintedMetadata: string | undefined;",
-    "  let challengeScope: string | undefined;",
-    "  const probe = await send(mcpUrl, {",
-    "    method: 'POST',",
-    "    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': PROTOCOL },",
-    "    body: JSON.stringify({",
-    "      jsonrpc: '2.0', id: 1, method: 'initialize',",
-    "      params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'lair', version: '1' } },",
-    "    }),",
-    "  }, signal, REQUEST_TIMEOUT, 4096);",
-    "  if (probe.status === 401) {",
-    "    const challenge = probe.headers.get('www-authenticate') ?? '';",
-    "    hintedMetadata = challengeParam(challenge, 'resource_metadata');",
-    "    challengeScope = challengeParam(challenge, 'scope');",
-    "  }",
-    "  const body = await protectedResource(mcpUrl, resource, hintedMetadata, signal);",
-    "  let issuer: string | undefined;",
-    "  let scopes: string[] = challengeScope ? challengeScope.split(/\\s+/).filter(Boolean) : [];",
-    "  if (body) {",
-    "    const declared = text(body.resource);",
-    "    if (declared) {",
-    "      const same = (() => { try { return canonicalResource(declared) === resource; } catch { return false; } })();",
-    "      if (!same) throw new McpOAuthError('no-metadata', '\uc11c\ubc84\uac00 \uc54c\ub9b0 \uc790\uc6d0 \uc8fc\uc18c\uac00 \uc774 \uc8fc\uc18c\uc640 \ub2ec\ub77c.', wire('wireWork.mcp.oauth.resourceMismatch'));",
-    "    }",
-    "    issuer = stringList(body.authorization_servers)?.[0];",
-    "    if (!scopes.length) scopes = stringList(body.scopes_supported) ?? [];",
-    "  }",
-    "  issuer ??= opts.authServerHint;",
-    "  if (!issuer) throw noMetadata();",
-    "  const meta = await authServerMeta(mcpUrl, issuer, signal);",
-    "  return { resource, meta, scopes };",
-    "}",
-  ]],
-  ["src/backend/mcp-oauth.ts", 254, [
-    "export function authorizeUrl(p: { meta: OAuthServerMeta; clientId: string; redirectUri: string; challenge: string; state: string; scopes: string[]; resource: string; extraParams?: Record<string, string> }): string {",
-    "  const url = new URL(p.meta.authorizationEndpoint);",
-    "  url.searchParams.set('response_type', 'code');",
-    "  url.searchParams.set('client_id', p.clientId);",
-    "  url.searchParams.set('redirect_uri', p.redirectUri);",
-    "  url.searchParams.set('code_challenge', p.challenge);",
-    "  url.searchParams.set('code_challenge_method', 'S256');",
-    "  url.searchParams.set('state', p.state);",
-    "  if (p.scopes.length) url.searchParams.set('scope', p.scopes.join(' '));",
-    "  url.searchParams.set('resource', p.resource);",
-    "  // \ud504\ub9ac\uc14b\uc774 \ub354\ud558\ub294 \uc778\uc790(\uad6c\uae00 \uac31\uc2e0 \ud1a0\ud070 \ub4f1). \uc704\uc5d0\uc11c \uc815\ud55c \uc774\ub984\uc740 \ub36e\uc9c0 \uc54a\ub294\ub2e4.",
-    "  for (const [name, value] of Object.entries(p.extraParams ?? {})) {",
-    "    if (!AUTHORIZE_RESERVED.has(name)) url.searchParams.set(name, value);",
-    "  }",
-    "  return url.toString();",
-    "}",
-  ]],
+// The judged ranges of src/backend/mcp-oauth.ts at LAIR_COMMIT: [first, last, sha256 of the lines joined by '\n'].
+const LAIR_COMMIT = 'dc75b4738';
+const RANGES = [
+  [38, 43, '00462a13189d7cb597691d434b10c6ca696817b9c90b0962acb22d94229f42f1'],
+  [45, 47, 'f9088f72733b8c82223c116c33b7bdd780370fbd5d9f0da93b5b96753615f8b5'],
+  [49, 51, '69575ad175dc410a010dca0c5d318281d3957fa86c814447f5c892221fb8f940'],
+  [53, 58, '4bcc707e9f5ebfe341a415691eddecb56abf3f28618519b8bf34a90ef3d27d38'],
+  [60, 63, '86289cfa710c696175ea4e2e1bd5cd55d37c749e61ef244a315e1a566d4b0fae'],
+  [66, 73, '321d8c053c5254f8307e25051fbbff0e1534c59ade72e49a3ffb96944f01b702'],
+  [76, 80, '7c844006a7825d297217f7a8b60aaa84730e0872b5f75abb52362731eb6047c4'],
+  [124, 126, 'd9daca3afe281da4692c1c7ceb240ab0229f82064c369a86326e1ac4b205c074'],
+  [128, 131, 'a474d96e3382a53b09bd5c2894dbc338fbc866c57ae755f91a001752b0d0a853'],
+  [133, 135, 'f76a7d520d1237912dc201d99e48fb50d716fd1dc9e8c2eccedc19529b5feb32'],
+  [137, 137, '41676f9f67df580b2d655a5cd90ecb62dc67a4c436ef5fe0e19b7cbde0b0155f'],
+  [139, 153, 'c868e411d6d4e44d98cb7237df1d22f1ca9644375db920a175b66c0baf33f381'],
+  [155, 189, 'b6795817d74443847571c0fcdd982eae421cc693a71453ec885f32e7334eccf2'],
+  [191, 225, '1f2a0a9f7f95fa35cda7e24d963028e62399038c72860168cbf7cd540c53d8b8'],
+  [254, 269, '7a54acae6ed848775cada1dc7545d8e580836bf8c3cdfd00e8e4f923c05be2f9'],
 ];
 
-const sourceLines = readFileSync(joinPath(lair, 'src/backend/mcp-oauth.ts'), 'utf8').split(/\r?\n/);
-const pieces = new Map(excerpts.map(([file, first, lines]) => {
-  lines.forEach((line, i) => assert.equal(sourceLines[first - 1 + i], line, file + ':' + (first + i)));
-  return [first, lines.join('\n')];
+const sourceLines = readFileSync(joinPath(lair, 'src/backend/mcp-oauth.ts'), 'utf8').split('\n');
+const pieces = new Map(RANGES.map(([first, last, digest]) => {
+  const text = sourceLines.slice(first - 1, last).join('\n');
+  assert.equal(createHash('sha256').update(text).digest('hex'), digest, `mcp-oauth.ts ${first}-${last} at ${LAIR_COMMIT}`);
+  return [first, text];
 }));
 const strip = text => stripTypeScriptTypes(text, { mode: 'strip' });
 
@@ -211,13 +52,17 @@ const lair_ = new Function('McpOAuthError', 'wire', 'send', 'URL', 'Headers',
 const L = lair_;
 const signal = new AbortController().signal;
 
-assert.deepEqual([...L.AUTHORIZE_RESERVED], ['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'scope', 'resource']);
-assert.deepEqual([...L.LOOPBACK_HOSTS], ['127.0.0.1', 'localhost', '[::1]']);
+// The compare chains of the port and the hand hold exactly Lair's reserved names and loopback hosts.
 const rootText = readFileSync(new URL('./root.pruv', import.meta.url), 'utf8');
-for (const name of L.AUTHORIZE_RESERVED) assert.ok(rootText.includes('string_eq(name, "' + name + '")'));
-for (const host of L.LOOPBACK_HOSTS) assert.ok(rootText.includes('string_eq(host, "' + host + '")'));
-for (const name of ['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'scope', 'resource'])
-  assert.ok(pieces.get(254).includes("'" + name + "'"));
+const handText = readFileSync(new URL('./hand/oauthrules.rs', import.meta.url), 'utf8');
+for (const [fn, set, pruvAtom, handAtom] of [
+  ['authorize_reserved', L.AUTHORIZE_RESERVED, /string_eq\(name, "([^"]*)"\)/g, /name == "([^"]*)"/g],
+  ['is_loopback_http', L.LOOPBACK_HOSTS, /string_eq\(host, "([^"]*)"\)/g, /host == "([^"]*)"/g]]) {
+  for (const [text, open, atom] of [[rootText, '\\n\\{', pruvAtom], [handText, '\\{', handAtom]]) {
+    const body = text.match(new RegExp('fn ' + fn + '\\([^{]*?' + open + '([\\s\\S]*?)\\n\\}'))[1];
+    assert.deepEqual([...body.matchAll(atom)].map(m => m[1]).sort(), [...set].sort(), fn);
+  }
+}
 
 const cases = [];
 function add(label, input, expected, decode = x => x) { cases.push({ label, input, expected, decode }); }
@@ -262,17 +107,17 @@ for (const mcp of mcps) {
   for (const target of targets) {
     const parsed = L.parse(target);
     const base = L.parse(mcp);
-    let verdict = 0;
-    try { L.checkSecure(mcp, target); } catch (error) { assert.equal(error.code, 'insecure'); verdict = 1; }
+    let verdict = 'Allowed';
+    try { L.checkSecure(mcp, target); } catch (error) { assert.equal(error.code, 'insecure'); verdict = 'Insecure'; }
     add('secure/' + pairCount++, row('S', flag(parsed), flag(parsed?.protocol === 'https:'), flag(L.isLoopbackHttp(mcp)), flag(L.isLoopbackHttp(target)),
-      flag(base && parsed && base.hostname === parsed.hostname)), verdict, Number);
+      flag(base && parsed && base.hostname === parsed.hostname)), verdict);
   }
 }
 for (const [i, target] of targets.entries()) {
   const parsed = L.parse(target);
-  let verdict = 0;
-  try { L.checkEndpoint(target); } catch (error) { assert.equal(error.code, 'insecure'); verdict = 1; }
-  add('endpoint/' + i, row('E', flag(parsed), flag(parsed?.protocol === 'https:'), flag(L.isLoopbackHttp(target))), verdict, Number);
+  let verdict = 'Allowed';
+  try { L.checkEndpoint(target); } catch (error) { assert.equal(error.code, 'insecure'); verdict = 'Insecure'; }
+  add('endpoint/' + i, row('E', flag(parsed), flag(parsed?.protocol === 'https:'), flag(L.isLoopbackHttp(target))), verdict);
 }
 
 // challengeParam (ASCII whitespace; KD: JS \s also holds U+00A0 etc., LMAPCF-G1)
@@ -285,14 +130,15 @@ const headers = ['', 'Bearer', 'Bearer resource_metadata="https://x/.well-known/
   'Bearer realm=scope, scope=x', 'Bearer realm="scope=x"', 'Bearer scope=é한', 'Bearer scope="한 글"', 'Bearer  ,  ,scope=x', 'scope=x,scope=y', 'a,scope=1',
   'scope=', 'scope="x"', 'sc', 'scope=1', 'scope="1"', ' scope=1', 'Bearer\tscope=1', 'Bearer\rscope=1', 'Bearer\u000bscope=1', 'Bearer\fscope=1',
   'Bearer resource_metadata="a", resource_metadata="b"', 'Bearer resource_metadata=a,scope=b', 'Bearer resource_metadata="", resource_metadata="b"'];
+function challengeCase(label, header, name) {
+  add(label, row('H', hex(header), hex(name)), L.challengeParam(header, name), field => {
+    if (field === 'none') return undefined;
+    const [start, end] = field.split(',');
+    return bytes(header).subarray(Number(start), Number(end)).toString();
+  });
+}
 for (const [i, header] of headers.entries()) {
-  for (const name of ['scope', 'resource_metadata']) {
-    const value = L.challengeParam(header, name);
-    add('challenge/' + name + '/' + i, row('H', hex(header), hex(name)), value, field => {
-      const [found, start, len] = field.split(',');
-      return found === 'true' ? bytes(header).subarray(Number(start), Number(start) + Number(len)).toString() : undefined;
-    });
-  }
+  for (const name of ['scope', 'resource_metadata']) challengeCase('challenge/' + name + '/' + i, header, name);
 }
 
 // well-known URL order of protectedResource and authServerMeta (real functions, a send that answers 404 everywhere)
@@ -306,6 +152,11 @@ async function metaOrder(mcp, issuer) {
   try { await L.authServerMeta(mcp, issuer, signal); assert.fail('answered'); } catch (error) { assert.equal(error.code, 'no-metadata'); }
   return [...sendLog];
 }
+const unlist = field => field.split(',').map(unhex);
+function protectedCase(label, url, hint, log) {
+  add(label, row('U', hex(url.origin), hex(url.pathname), hint === undefined ? '~' : hex(hint)), log, unlist);
+}
+function metaUrlCase(label, url, log) { add(label, row('V', hex(url.origin), hex(url.pathname)), log, unlist); }
 const resources = ['https://m.example', 'https://m.example/', 'https://m.example/mcp', 'https://m.example/mcp/', 'https://m.example/a/b//', 'https://m.example:8443/x?y=1',
   'http://localhost:3000/mcp', 'http://127.0.0.1:8080/', 'http://[::1]:1/p/', 'https://m.example//'];
 const hints = [undefined, 'https://m.example/.well-known/oauth-protected-resource/mcp', 'https://other.example/pr'];
@@ -314,20 +165,14 @@ for (const [i, resource] of resources.entries()) {
     if (hint === 'https://other.example/pr' && !resource.startsWith('http')) continue;
     const log = await protectedOrder(resource, hint);
     const canon = new URL(L.canonicalResource(resource));
-    for (let index = 0; index < 4; index++) {
-      add('protected/' + i + '/' + index + '/' + (hint ?? 'none'), row('U', hex(canon.origin), hex(canon.pathname), hex(hint ?? ''), index), log[index] ?? '', unhex);
-    }
+    protectedCase('protected/' + i + '/' + (hint ?? 'none'), canon, hint, log);
   }
 }
 const issuers = ['https://auth.example', 'https://auth.example/', 'https://auth.example//', 'https://auth.example/tenant', 'https://auth.example/tenant/', 'https://auth.example/a/b///',
   'https://auth.example:8443/t?x=1', 'http://localhost:9000', 'http://localhost:9000/realm/', 'http://[::1]:9000/', 'http://127.0.0.1:9000/r'];
 for (const [i, issuer] of issuers.entries()) {
   const mcp = issuer.startsWith('http://') ? 'http://' + new URL(issuer).host + '/mcp' : 'https://m.example/mcp';
-  const log = await metaOrder(mcp, issuer);
-  const base = new URL(issuer);
-  for (let index = -1; index < 5; index++) {
-    add('meta-url/' + i + '/' + index, row('V', hex(base.origin), hex(base.pathname), index), log[index] ?? '', unhex);
-  }
+  metaUrlCase('meta-url/' + i, new URL(issuer), await metaOrder(mcp, issuer));
 }
 
 // issuer compare (line 167)
@@ -343,12 +188,12 @@ for (const [i, [a, b]] of issuerPairs.entries()) {
 const MCP = 'https://m.example/mcp';
 const ISSUER = 'https://auth.example';
 const goodBody = () => ({ issuer: ISSUER, code_challenge_methods_supported: ['S256'], authorization_endpoint: 'https://auth.example/authorize', token_endpoint: 'https://auth.example/token' });
-const codeOf = { 'issuer-mismatch': 1, 'no-pkce': 2, 'no-metadata': 3, insecure: 4 };
+const verdictOf = { 'issuer-mismatch': 'IssuerMismatch', 'no-pkce': 'NoPkce', 'no-metadata': 'NoMetadata', insecure: 'Insecure' };
 async function metaVerdict(label, body, mcp = MCP, issuer = ISSUER) {
   routes = new Map([[new URL(issuer).origin + '/.well-known/oauth-authorization-server' + (new URL(issuer).pathname === '/' ? '' : new URL(issuer).pathname.replace(/\/+$/, '')), { status: 200, headers: {}, body }]]);
   sendLog = [];
-  let verdict = 0;
-  try { await L.authServerMeta(mcp, issuer, signal); } catch (error) { verdict = codeOf[error.code]; assert.ok(verdict, error.code); }
+  let verdict = 'Ok';
+  try { await L.authServerMeta(mcp, issuer, signal); } catch (error) { verdict = verdictOf[error.code]; assert.ok(verdict, error.code); }
   const got = L.text(body?.issuer);
   const secure = target => { try { L.checkSecure(mcp, target); return true; } catch { return false; } };
   const methods = L.stringList(body?.code_challenge_methods_supported);
@@ -358,7 +203,7 @@ async function metaVerdict(label, body, mcp = MCP, issuer = ISSUER) {
   const revocation = L.text(body?.revocation_endpoint);
   const issuerOk = !!got && got.replace(/\/+$/, '') === issuer.replace(/\/+$/, '');
   add('meta/' + label, row('M', flag(issuerOk), flag(methods?.includes('S256')), flag(authorization), flag(token), flag(authorization && secure(authorization)), flag(token && secure(token)),
-    flag(registration), flag(registration && secure(registration)), flag(revocation), flag(revocation && secure(revocation))), verdict, Number);
+    flag(registration), flag(registration && secure(registration)), flag(revocation), flag(revocation && secure(revocation))), verdict);
 }
 const variants = [
   ['good', {}], ['issuer-slash', { issuer: ISSUER + '/' }], ['issuer-other', { issuer: 'https://evil.example' }], ['issuer-missing', { issuer: undefined }], ['issuer-empty', { issuer: '' }],
@@ -397,12 +242,12 @@ async function discoverCase(label, { challenge, body, hint, hintedUrl }) {
   if (body !== undefined) routes.set(prUrl, { status: 200, headers: {}, body });
   routes.set('https://auth.example/.well-known/oauth-authorization-server', { status: 200, headers: {}, body: authMeta });
   sendLog = [];
-  let verdict = 0; let result;
+  let verdict = 'Ok'; let result;
   try { result = await L.discoverOAuth(DMCP, { authServerHint: hint, signal }); } catch (error) {
     if (error.code !== 'no-metadata') console.error(label, error);
     assert.equal(error.code, 'no-metadata');
-    verdict = error.i18n === 'wireWork.mcp.oauth.resourceMismatch' ? 1 : 2;
-    assert.ok(verdict === 1 || error.i18n === 'wireWork.mcp.oauth.noMetadata');
+    verdict = error.i18n === 'wireWork.mcp.oauth.resourceMismatch' ? 'ResourceDiffers' : 'NoIssuer';
+    assert.ok(verdict === 'ResourceDiffers' || error.i18n === 'wireWork.mcp.oauth.noMetadata');
   }
   const resource = L.canonicalResource(DMCP);
   const object = body !== undefined && typeof body === 'object' && body !== null && !Array.isArray(body) ? body : undefined;
@@ -411,13 +256,13 @@ async function discoverCase(label, { challenge, body, hint, hintedUrl }) {
   const hasServer = !!L.stringList(object?.authorization_servers)?.[0];
   const challengeScope = challenge === undefined ? undefined : L.challengeParam(challenge, 'scope');
   const words = challengeScope ? challengeScope.split(/\s+/).filter(Boolean).length : 0;
-  add('discover/' + label, row('D', flag(declared), flag(same), flag(hasServer), flag(hint)), verdict, Number);
+  add('discover/' + label, row('D', flag(declared), flag(same), flag(hasServer), flag(hint)), verdict);
   add('scope-words/' + label, row('W', hex(challengeScope ?? '')), words, Number);
-  if (verdict === 0) {
-    const source = words > 0 ? 0 : object ? 1 : 2;
-    const expectedScopes = source === 0 ? challengeScope.split(/\s+/).filter(Boolean) : source === 1 ? L.stringList(object.scopes_supported) ?? [] : [];
+  if (verdict === 'Ok') {
+    const source = words > 0 ? 'Challenge' : object ? 'Declared' : 'Absent';
+    const expectedScopes = source === 'Challenge' ? challengeScope.split(/\s+/).filter(Boolean) : source === 'Declared' ? L.stringList(object.scopes_supported) ?? [] : [];
     assert.deepEqual(result.scopes, expectedScopes, label);
-    add('scope-source/' + label, row('O', words, flag(object)), source, Number);
+    add('scope-source/' + label, row('O', words, flag(object)), source);
   }
 }
 const prBodies = [undefined, { authorization_servers: [ISSUER] }, { resource: DMCP, authorization_servers: [ISSUER] }, { resource: DMCP + '/', authorization_servers: [ISSUER] },
@@ -469,8 +314,8 @@ function authorizeCase(label, { endpoint, scopes = [], extra, clientId = 'cid', 
     list = [...list, ...repeats];
   }
   const baseQuery = new URL(endpoint).search.slice(1);
-  const extraText = list.map(([name, value]) => encName(name) + '=' + enc(value)).join('&');
-  add('authorize/' + label, row('Q', hex(baseQuery), hex(enc(clientId)), hex(enc(redirectUri)), hex(enc(challenge)), hex(enc(state)), flag(scopes.length), hex(enc(scopes.join(' '))), hex(enc(resource)), hex(extraText)),
+  const extraList = list.map(([name, value]) => hex(encName(name)) + ':' + hex(enc(value))).join(',') || '-';
+  add('authorize/' + label, row('Q', hex(baseQuery), hex(enc(clientId)), hex(enc(redirectUri)), hex(enc(challenge)), hex(enc(state)), scopes.length ? hex(enc(scopes.join(' '))) : '~', hex(enc(resource)), extraList),
     expected, unhex);
 }
 const endpoints = ['https://auth.example/authorize', 'https://auth.example/authorize?', 'https://auth.example/authorize?audience=x', 'https://auth.example/authorize?client_id=old&x=1',
@@ -504,11 +349,7 @@ for (let i = 0; i < Number(count); i++) {
   let header = '';
   for (let n = 1 + next() % 10; n > 0; n--) header += pick(headerBits);
   const name = pick(['scope', 'resource_metadata']);
-  const value = L.challengeParam(header, name);
-  add('random challenge', row('H', hex(header), hex(name)), value, field => {
-    const [found, start, len] = field.split(',');
-    return found === 'true' ? bytes(header).subarray(Number(start), Number(start) + Number(len)).toString() : undefined;
-  });
+  challengeCase('random challenge', header, name);
   const pairs = Array.from({ length: next() % 5 }, () => [pick(tokens), pick(tokens)]);
   const query = sp(pairs);
   const setName = pick(tokens); const setValue = pick(tokens);
@@ -518,28 +359,49 @@ for (let i = 0; i < Number(count); i++) {
     next() % 3 === 0 ? Array.from({ length: 1 + next() % 3 }, () => [pick(tokens.slice(0, 7)), pick(tokens)]) : undefined);
   const mcp = pick(mcps); const target = pick(targets);
   const parsed = L.parse(target); const base = L.parse(mcp);
-  let verdict = 0;
-  try { L.checkSecure(mcp, target); } catch { verdict = 1; }
-  add('random secure', row('S', flag(parsed), flag(parsed?.protocol === 'https:'), flag(L.isLoopbackHttp(mcp)), flag(L.isLoopbackHttp(target)), flag(base && parsed && base.hostname === parsed.hostname)), verdict, Number);
+  let verdict = 'Allowed';
+  try { L.checkSecure(mcp, target); } catch { verdict = 'Insecure'; }
+  add('random secure', row('S', flag(parsed), flag(parsed?.protocol === 'https:'), flag(L.isLoopbackHttp(mcp)), flag(L.isLoopbackHttp(target)), flag(base && parsed && base.hostname === parsed.hostname)), verdict);
 }
 
+// fixed boundary cases (counted apart from the rest)
+const fixedStart = cases.length;
+authorizeCase('fixed/no-extras', { endpoint: endpoints[0], extra: {} });
+authorizeCase('fixed/one-extra', { endpoint: endpoints[0], extra: { prompt: 'consent' } });
+authorizeCase('fixed/same-name', { endpoint: endpoints[0] }, [['prompt', 'a'], ['prompt', 'b']]);
+authorizeCase('fixed/order', { endpoint: endpoints[0] }, [['b', '2'], ['a', '1']]);
+authorizeCase('fixed/reserved-state', { endpoint: endpoints[0], extra: { state: 'evil' } });
+authorizeCase('fixed/scope-none', { endpoint: endpoints[4], scopes: [] });
+authorizeCase('fixed/scope-empty-word', { endpoint: endpoints[4], scopes: [''] });
+authorizeCase('fixed/scope-some', { endpoint: endpoints[4], scopes: ['r'] });
+for (const [label, header] of [['offset-0', 'scope=a'], ['after-comma', 'x=1,scope=a'], ['inside-name', 'Bearer xscope=a'], ['empty-quoted', 'Bearer scope=""'], ['unterminated', 'Bearer scope="a']])
+  challengeCase('fixed/challenge/' + label, header, 'scope');
+for (const resource of ['https://m.example/', 'https://m.example/a/']) {
+  for (const hint of [undefined, 'https://m.example/pr']) {
+    routes = new Map(); sendLog = [];
+    await L.protectedResource(resource, resource, hint, signal);
+    protectedCase('fixed/protected/' + resource + '/' + (hint ?? 'none'), new URL(resource), hint, [...sendLog]);
+  }
+}
+for (const issuer of ['https://auth.example/', 'https://auth.example/a', 'https://auth.example/a//'])
+  metaUrlCase('fixed/meta-url/' + issuer, new URL(issuer), await metaOrder('https://m.example/mcp', issuer));
+const fixedCount = cases.length - fixedStart;
+
 if (!runner) {
-  console.log(cases.length + ' fixtures generated from pinned Lair excerpts');
+  console.log(cases.length + ' fixtures (' + fixedCount + ' fixed boundary cases) from the pinned Lair ranges');
 } else {
   assert.ok(lane === 'hand' || lane === 'pruv');
-  const run = spawnSync(runner, ['cases'], { input: cases.map(c => c.input).join('\n') + '\n', encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+  const run = spawnSync(runner, ['cases', lane], { input: cases.map(c => c.input).join('\n') + '\n', encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
   if (run.error) throw run.error;
   if (run.status !== 0) throw Error(run.stderr || 'runner failed');
   const lines = run.stdout.trimEnd().split('\n');
   assert.equal(lines.length, cases.length);
   let differences = 0;
   for (const [i, fixture] of cases.entries()) {
-    const fields = lines[i].split('|');
-    assert.equal(fields.length, 2);
     try {
-      assert.deepStrictEqual(fixture.decode(fields[lane === 'hand' ? 0 : 1]), fixture.expected);
+      assert.deepStrictEqual(fixture.decode(lines[i]), fixture.expected);
     } catch (e) {
-      if (differences++ < 12) console.error(i, fixture.label, fields.map(f => f.slice(0, 80)), e.message.slice(0, 350));
+      if (differences++ < 12) console.error(i, fixture.label, lines[i].slice(0, 80), e.message.slice(0, 350));
     }
   }
   console.log(lane + ': ' + cases.length + ' fixtures, ' + differences + ' unexplained differences');
