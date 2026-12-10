@@ -5434,6 +5434,45 @@ impl Checker {
         Ok(typed.then_some((m.line, m.col)))
     }
 
+    /// GAPFIX-33 (LMAPPLAN202-G1): one `move d.f` anywhere in a `return` value (`return Some(move h.name);`) whose root
+    /// is named nowhere else in the value is a consuming partial move under the field_move_out root rules: nothing
+    /// runs after the return, so the rest of `d` only drops (hand Rust `Some(h) => Some(h.name)`).
+    fn return_field_move(&self, value: &Expr, scope: &Scope) -> Res<Option<(i64, i64)>> {
+        // only a move the result owns qualifies: the value itself or a constructor argument (`Some(..)`, a struct or
+        // enum literal) down from it. A move under a call argument (a take argument is field_move_arg's; a read one
+        // stays refused), an index or an operator would leave the moved buffer unowned (GAPFIX-33 audit: a leak)
+        fn collect<'a>(e: &'a Expr, out: &mut Vec<(&'a Move, bool)>, owned: bool) {
+            if let Expr::Move(m) = e {
+                if !m.fields.is_empty() {
+                    out.push((m, !owned));
+                }
+            }
+            let owned = owned && matches!(e, Expr::Ctor(_) | Expr::StructLit(_) | Expr::EnumCtor(_));
+            for k in crate::refine::kids(e) {
+                collect(k, out, owned);
+            }
+        }
+        fn count(e: &Expr, name: &str) -> usize {
+            let here = matches!(e, Expr::Var(x) if x.name == name) || matches!(e, Expr::Move(x) if x.name == name);
+            usize::from(here) + crate::refine::kids(e).into_iter().map(|k| count(k, name)).sum::<usize>()
+        }
+        let mut moves = Vec::new();
+        collect(value, &mut moves, true);
+        let [(m, false)] = moves[..] else { return Ok(None) };
+        if count(value, &m.name) != 1 {
+            return Ok(None);
+        }
+        let Some(source) = scope.get(&m.name) else { return Ok(None) };
+        let mut ty = source.ty.clone();
+        for field in &m.fields {
+            if !self.is_struct(&ty) {
+                return Ok(None);
+            }
+            ty = self.field_type(m.line, m.col, &ty, field)?;
+        }
+        self.field_move_out(&Expr::Move(m.clone()), &ty, None, scope, None)
+    }
+
     fn field_move_out(
         &self,
         value: &Expr,
@@ -6179,11 +6218,16 @@ impl Checker {
                     Some(Expr::Call(call)) => self.field_move_arg(call, scope, None)?,
                     // P10 (G-B2-L1): `return move d.f;` of an owned local or take parameter moves the field out
                     // (the rest of d drops at the return, as a Rust partial move); a consuming match binder keeps
-                    // R-6g8-4's refusal
-                    Some(v @ Expr::Move(m)) if !m.fields.is_empty() && !self.match_movable.contains(&m.name) =>
+                    // R-6g8-4's refusal (lifted by GAPFIX-33 below: nothing runs after the return)
+                    Some(v @ Expr::Move(m)) if !m.fields.is_empty() =>
                         self.field_move_out(v, &ret, None, scope, None)?,
                     _ => None,
                 };
+                if self.field_move.is_none() {
+                    if let Some(v) = &s.value {
+                        self.field_move = self.return_field_move(v, scope)?;
+                    }
+                }
                 if let Some(m) = s.value.as_ref().and_then(first_field_move).filter(|_| self.field_move.is_none()) {
                     self.check_borrow(m.line, m.col, &m.name, &m.fields)?;
                     self.lookup(m.line, m.col, &m.name, scope, &m.fields)?;
@@ -7331,6 +7375,15 @@ impl Checker {
                 }
             }
         }
+        // GAPFIX-33: an owned option scrutinee (a user call result, or an owned local no arm names; see the Some arm)
+        let owned_opt_scrut = !user && !m.borrow && t.name == "option" && match &m.scrutinee {
+            Expr::Call(c) => self.funcs.contains_key(&c.name),
+            Expr::Var(v) => !self.arm_binders.contains(&v.name) && !self.open_scruts.contains(&v.name)
+                && !self.active_roots.iter().any(|(r, _)| *r == v.name)
+                && scope.get(&v.name).is_some_and(|e| e.kind == "local")
+                && { let mut named = HashSet::new(); for a in &m.arms { crate::refine::stmt_names(&a.body, &mut named); } !named.contains(&v.name) },
+            _ => false,
+        };
         let groups = or_groups(&m.arms.iter().map(|a| a.body.as_slice()).collect::<Vec<_>>());
         let mut alt_names: Vec<Option<Vec<(String, GType)>>> = vec![None; m.arms.len()];
         let view = m.borrow;
@@ -7410,7 +7463,9 @@ impl Checker {
             if user {
                 let fnames: Vec<String> = self.fields_of(&t, Some(a.ctor.as_str()))?.into_iter().map(|(n, _)| n).collect();
                 for ((b, bt), fname) in a.binders.iter().zip(ftypes.iter()).zip(fnames.iter()) {
-                    if self.is_struct(bt) || self.is_enum(bt) {
+                    // GAPFIX-33 audit: a `Vec<T>` binder too, so it moves only out of a movable scrutinee (an outer
+                    // arm on the same owner would keep reading the moved buffer)
+                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "vec" {
                         self.record_binders.insert(b.clone());
                         if self.boxed.contains(&field_label(&t.name, Some(a.ctor.as_str()), fname)) {
                             self.boxed_binders.insert(b.clone());
@@ -7425,7 +7480,16 @@ impl Checker {
                 for (b, bt) in a.binders.iter().zip(ftypes.iter()) {
                     // LG9 (G-DB15-2): a str binder too, for `return x` (see Return)
                     // LB9 (R-6g8-4): a struct binder too, for `let t = move b.f;` (see field_move_out)
-                    if bt.is_array() || *bt == strt() || self.is_struct(bt) {
+                    if bt.is_array() || *bt == strt() || self.is_struct(bt) || bt.name == "vec" {
+                        self.match_movable.insert(b.clone());
+                    }
+                }
+            }
+            // GAPFIX-33 (LMAPPLAN202-G1): the struct Some binder of an owned option (a call result, or an owned local
+            // no arm names) owns its record (SD-LANG-11), so `return Some(move h.name);` may move a field out of it
+            if owned_opt_scrut && a.ctor == "Some" {
+                for (b, bt) in a.binders.iter().zip(ftypes.iter()) {
+                    if self.is_struct(bt) {
                         self.match_movable.insert(b.clone());
                     }
                 }

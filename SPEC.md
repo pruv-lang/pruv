@@ -1533,7 +1533,8 @@ fn tree_count(t: Tree) -> i64
   [inout parameter](tests/spec/r6e_12_inout_param.pruv), [bare field initializer](tests/spec/r6e_12_bare_var.pruv),
   [move in dead code](tests/spec/r6e_12_dead_move.pruv), [take parameter in a contract](tests/spec/r6e_12_take_contract_index.pruv),
   [move in a loop condition](tests/spec/r6e_12_loop_cond_move.pruv).
-- R-6e-12a **Moving an array out of a match binder (G-DB16-1).** `move b` of an array-typed binder `b` of a
+- R-6e-12a **Moving an array out of a match binder (G-DB16-1).** `move b` of an array-typed (GAPFIX-33,
+  LMAPPLAN200-G1: or `Vec<T>`-typed, hand Rust `E::Some(k) => k`) binder `b` of a
   user-enum arm is allowed when the scrutinee is a plain name (not a field path or call) of a non-generic enum
   that is an owned local (not a `take`, plain or `inout` parameter, and not another arm's binder), no arm of that
   `match` names the scrutinee, and no enclosing `match` arm on the same local is still open (LG36, G-LG35-1: the
@@ -1551,7 +1552,10 @@ fn tree_count(t: Tree) -> i64
   [enclosing arm on the same owner](tests/must_reject/lg36_move_under_outer_arm.pruv),
   [str binder under an enclosing arm](tests/must_reject/lg36_str_move_under_outer_arm.pruv),
   [str binder moved on one branch](tests/must_reject/lg36_str_move_branch_read.pruv),
-  [str binder moved in a loop](tests/must_reject/lg36_str_move_in_loop.pruv).
+  [str binder moved in a loop](tests/must_reject/lg36_str_move_in_loop.pruv),
+  GAPFIX-33 `Vec<T>` binder: [runtime](tests/runtime/gapfix33_rt_return_move.pruv),
+  [borrowed scrutinee](tests/must_reject/gapfix33_vec_binder_borrowed.pruv), [use after](tests/must_reject/gapfix33_vec_binder_use_after.pruv),
+  [under an open outer arm](tests/must_reject/gapfix33_vec_binder_outer_arm.pruv) (a `Vec<T>` binder outside this rule is `array_alias`).
 - R-6e-12b **Moving a struct binder whole (L-gaps 16, LG15-MB).** Under the scrutinee rule of R-6e-12a, `move d`
   of a struct-typed binder `d` (for example `Parse::Parsed(doc)` pushed with `vec_push(move docs, move doc)`) hands
   the whole payload over; the binder is then moved (a second use, a use after a field move `move d.f`, or a move in a
@@ -2400,7 +2404,7 @@ fn tree_count(t: Tree) -> i64
   names `d` (otherwise the field move keeps its non-consuming errors, e.g. `type/array_alias` for
   `let n = f(move d.a, d.n);`, while `return f(move d.a, d.n);` gives `type/foreign_move` from the return check).
   P10 (G-B2-L1): `return move d.f;` is the consuming form too, under the same root rules (the rest of `d` drops at
-  the return; a consuming match binder keeps R-6g8-4's refusal). The consuming form on a match binder (also a `map_take` binder) and on a plain or `inout` root stays
+  the return; since GAPFIX-33 a consuming match binder too, see R-6g8-4). The consuming form on a match binder (also a `map_take` binder) and on a plain or `inout` root stays
   `type/foreign_move`. It moves the field out of `d` (a partial move, R-6g8-5): a later use of that field or of
   `d` whole is `type/foreign_move` "use after move" ("binding may have been moved" on some
   paths, `type/foreign_loop_move` for a loop that does not restore it), the other fields stay usable, and
@@ -3916,15 +3920,20 @@ borrowed value is live.
   one field with `let t = move b.f;`. As with G-R09-4 the move is a partial move (R-6g8-5): a later use of
   `b.f` or of `b` whole in that arm is `type/foreign_move` (a move on only some paths leaves it maybe moved),
   the other fields of `b` stay readable,
-  `return move b.f` is still refused, and a whole `move b` follows R-6e-12b. A binder of a match that is not consuming keeps the R-6e-16 rule. Rust emits the
+  `return move b.f` moves the field out too (GAPFIX-33: nothing of the arm runs after it), and a whole `move b` follows R-6e-12b. A binder of a match that is not consuming keeps the R-6e-16 rule. Rust emits the
   partial move `let t = b.f;` with no `Clone` and no `mem::take`, as hand Rust writes `Ok(doc) => doc.tape`;
   LLVM moves the field out of the payload slot and empties it, with no `@pruv_copy`.
   Tests: [field](tests/spec/r6g8_4_binder_field.pruv), [use after](tests/spec/r6g8_4_binder_after.pruv),
   [return](tests/spec/r6g8_4_binder_return.pruv), [named scrutinee](tests/spec/r6g8_4_binder_named.pruv),
   [branch](tests/spec/r6g8_4_binder_branch.pruv), [whole move](tests/spec/r6g8_4_binder_whole.pruv).
 - R-6g8-5 **Partial moves (L-gaps M).** A consuming field move (G-R09-4: `let t = move s.f;` or the single
-  `f(move s.f)` take argument, with no restore in the next statement) may take from an immutable `let` local
-  record as well as a `let mut` one, a `take` parameter or a consuming-match binder, as Rust's partial move
+  `f(move s.f)` take argument, with no restore in the next statement; GAPFIX-33 (LMAPPLAN202-G1): or the single field
+  move of a `return` value that the result owns: the value itself or a constructor argument (`Some(..)`, a struct or
+  enum literal) down from it, `return Some(move h.name);`, when the value names `s` nowhere else; a move under a
+  call argument, an index or an operator stays refused, [index](tests/must_reject/gapfix33_return_move_index.pruv)) may take from an immutable `let` local
+  record as well as a `let mut` one, a `take` parameter or a consuming-match binder (GAPFIX-33: also the struct
+  `Some(h)` binder of an owned option, a user call result or an owned local no arm names, which owns its record as in
+  SD-LANG-11; hand Rust `Some(h) => Some(h.name)`), as Rust's partial move
   `let t = s.f;`. It moves only the path `s.f`, not `s`: afterwards a read or move of `s.f` (or a path under
   it), and any use of `s` whole (a read argument, `inout s`, `move s`, `return s`), is
   `type/foreign_move` "use after move"; a proof clause is checked after its calls are expanded, so it conflicts
@@ -3936,6 +3945,10 @@ borrowed value is live.
   plain parameters keep their errors. Rust emits `::std::mem::take(&mut s.f)` and declares an immutable source
   `let mut s` (a match binder keeps the real move `let t = b.f;`); LLVM moves the field out and empties its slot,
   and the scope-end drop of `s` frees the other fields once (the emptied slot frees nothing).
+  GAPFIX-33 tests: [runtime](tests/runtime/gapfix33_rt_return_move.pruv) (both backends, allocation balance),
+  [read parameter](tests/must_reject/gapfix33_return_move_read_param.pruv),
+  [root named twice](tests/must_reject/gapfix33_return_move_named_twice.pruv),
+  [Some binder used after](tests/must_reject/gapfix33_some_binder_use_after.pruv).
   Tests: [accept](tests/spec/r6g8_5_partial_move.pruv) (runtime on both backends, allocation balance),
   [whole after](tests/spec/r6g8_5_whole_after.pruv), [field after](tests/spec/r6g8_5_field_after.pruv),
   [maybe](tests/spec/r6g8_5_maybe.pruv), [read whole](tests/spec/r6g8_5_read_whole.pruv),
@@ -5997,7 +6010,14 @@ read by the checker, the verifier and both backends.
   ([tag](tests/runtime/g18_rt_raw_enum_inner_tag.pruv), [flag](tests/runtime/g18_rt_raw_enum_inner_flag.pruv)).
   An `Option<R>` result of such a record, and an `Option<E>` result of a native host enum, keep the internal
   `{ tag byte, payload }` layout (`pruv_elements::PruvOption<T>`), which the Rust binding returns as `Option<T>`
-  ([test](tests/runtime/g18_rt_option_nested_result.pruv), [enum](tests/runtime/g18_rt_option_enum_result.pruv)). Narrow integer fields of a native record parameter have
+  ([test](tests/runtime/g18_rt_option_nested_result.pruv), [enum](tests/runtime/g18_rt_option_enum_result.pruv)). GAPFIX-33
+  (LMAPPLAN204-G1): so does an `Option<R>` result whose record R has no word result form because a direct field is a
+  `Vec` of native element records or of value enums (`Plan { items: Vec<Item { text: String }>, more: usize }`,
+  `Marks { statuses: Vec<Status>, .. }`); the binding adopts the payload's buffers as a `Vec<R>` result does (no copy).
+  R may also hold narrow integer fields and value-record siblings of that vector (GAPFIX-33 audit,
+  [runtime](tests/runtime/gapfix33_rt_audit_opt.pruv)).
+  An R with an `Option<record>` field keeps the refusal ([runtime](tests/runtime/gapfix33_rt_entry_abi.pruv),
+  [refused](tests/must_reject/g17_option_record_vec_result.pruv)). Narrow integer fields of a native record parameter have
   their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
   R-6e-6 declaration restrictions still apply, except that (GAPFIX-19, LMAPPLAN117-G1) a record this rule lays out
   natively may hold an R-6e-6 nested-collection record (`A { labels: Vec<String> }`) as a direct field beside any field
@@ -7592,6 +7612,10 @@ and R-6z1-7.
   receives a handle wrapper ([runtime](tests/runtime/sdl38_rt_f64_raw_c.pruv), [stateless entry](tests/spec/r6z1_host_raw_c_llvm.pruv),
   [mixed arguments, unit and bool results, `[bool]` and `str` checks, batch](tests/runtime/sdl38_rt_f64_raw_c_mix.pruv),
   [NaN postcondition](tests/must_reject/sdl38_f64_raw_c_ident_ensures.pruv)).
+  GAPFIX-33 (LMAPBT-G1): a host entry whose only `f64` positions are plain `f64` values (the result, read parameters)
+  and that has a parameter the float adapter above has no form for (a read `Vec<String>`, an `[i64]` slice, ...) takes the
+  typed entry of the native layout (GAPFIX-16), which carries the `f64` as a `double`; the other parameters keep their
+  typed-entry ABI. Entries the adapter takes keep it ([runtime](tests/runtime/gapfix33_rt_entry_abi.pruv)).
   Other unsupported floating-point host signatures, including [raw C float slices](tests/spec/r6z1_host_raw_c_slice.pruv), keep the LLVM `codegen/unsupported_type`
   diagnostic (a raw C entry whose signature also fails the raw-entry integer check reports that earlier
   `codegen/small_int_unsupported` first; the `f64` check runs after it). A `[f64]` argument longer than 2^40 elements stops with `pruv: invalid representation: <len> (array length)` as other

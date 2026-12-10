@@ -1,0 +1,24 @@
+// GAPFIX-33 audit (#3, #4): the native `Option<R>` entry result also takes R with a narrow int field and R with a
+// value-record sibling of the `Vec<E>` field (before: small_int_unsupported / no C ABI on llvm)
+pub struct E { text: String }
+pub struct L3 { items: Vec<E>, more: u8 }
+pub struct Meta { n: i64, ok: bool }
+pub struct L4 { items: Vec<E>, meta: Meta }
+
+pub fn narrow(n: u8) -> Option<L3> ! alloc
+{
+  if n == 0 { return None; }
+  let mut v: Vec<E> = vec_new::<E>();
+  v = vec_push::<E>(move v, E { text: string_from("u") });
+  return Some(L3 { items: move v, more: n });
+}
+
+pub fn meta(n: i64) -> Option<L4> ! alloc
+  requires n >= 0 && n <= 1000
+{
+  if n == 0 { return None; }
+  let mut v: Vec<E> = vec_new::<E>();
+  v = vec_push::<E>(move v, E { text: string_from("m") });
+  v = vec_push::<E>(move v, E { text: string_from("mm") });
+  return Some(L4 { items: move v, meta: Meta { n: n + 1, ok: true } });
+}

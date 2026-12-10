@@ -1,0 +1,24 @@
+// audit #1: the inner Vec binder moves while the outer binder still views the same payload
+enum Pk { Nums(v: Vec<i64>), Nil }
+
+fn eat(take u: Vec<i64>) -> i64 { return len(u); }
+
+pub fn run(n: i64) -> i64 ! alloc
+{
+  let mut a: Vec<i64> = vec_new::<i64>();
+  a = vec_push::<i64>(move a, 7);
+  a = vec_push::<i64>(move a, n);
+  let p: Pk = Pk::Nums(move a);
+  match p {
+    Pk::Nums(outer) => {
+      match p {
+        Pk::Nums(inner) => {
+          let k: i64 = eat(move inner);
+          return k + vec_get::<i64>(outer, 0);
+        }
+        Pk::Nil => { return 0; }
+      }
+    }
+    Pk::Nil => { return 1; }
+  }
+}

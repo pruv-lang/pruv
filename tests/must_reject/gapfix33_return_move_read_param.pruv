@@ -1,0 +1,7 @@
+// GAPFIX-33: a field move in a return value still needs an owned root: a read parameter's field cannot move out
+struct Hit { name: String, at: i64 }
+
+fn pick(h: Hit) -> Option<String> ! alloc
+{
+  return Some(move h.name);
+}

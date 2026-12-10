@@ -1626,7 +1626,8 @@ impl<'a> Ownership<'a> {
                         // after move on every path; L-gaps 16 (R-6e-12b): a whole `move b` of a struct binder too
                         // (check.rs refuses it for an enum binder and for any non-consuming match)
                         srcs = a.binders.iter().zip(&fields)
-                            .filter(|(_, t)| key_is_array(t) || t.as_str() == "str" || self.enums.contains(*t))
+                            // GAPFIX-33 (LMAPPLAN200-G1): a `Vec<T>` binder too (Rust `E::Some(k) => k`)
+                            .filter(|(_, t)| key_is_array(t) || t.as_str() == "str" || self.enums.contains(*t) || t.starts_with("vec<"))
                             .map(|(b, _)| b.clone()).collect();
                         for b in &srcs {
                             arm_state.set(b, V::Live);

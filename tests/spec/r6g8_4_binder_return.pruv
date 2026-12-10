@@ -1,4 +1,4 @@
-// spec: R-6g8-4 reject
+// spec: R-6g8-4 accept (GAPFIX-33: `return move doc.tape` of a consuming match binder, formerly refused)
 struct Doc { tape: [i64], n: i64 }
 enum Parse { Parsed(d: Doc), Failed(code: i64) }
 
@@ -23,6 +23,6 @@ fn root(k: i64) -> [i64] ! alloc {
 pub fn checksum() -> i64 ! alloc {
   let a: [i64] = root(2);
   let b: [i64] = root(-4);
-  if len(a) != 3 || len(b) != 1 { return 0; }
-  return a[0] + a[2] + b[0];
+  if len(a) != 3 || len(b) != 1 || a[0] != 7 || a[2] != 7 || b[0] != -4 { return 0; }
+  return len(a) + len(b) + 6;
 }
