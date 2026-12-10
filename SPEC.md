@@ -2530,13 +2530,20 @@ fn tree_count(t: Tree) -> i64
   `String`), a push keeps the old rows, and every outer and inner index needs its own bound proof
   (`verify/call_requires`). Contracts may read `rows[i]` and `len(rows[i])`. A third level
   (`Vec<Vec<Vec<T>>>`), `Vec<HashMap<..>>` and other row elements stay `type/foreign_owned_type`; host entries with
-  a nested vector, also inside a record or enum, are `type/entry_signature` (LG7-7/8); the LLVM backend refuses it with
-  `codegen/unsupported_type` naming LG7-6. Tests: [accept parameter](tests/spec/r6e_22b_nested_vec_param.pruv),
+  a nested vector, also inside a record or enum, are `type/entry_signature` (LG7-7/8). On LLVM (LG7-6) each row's
+  `{ ptr, len, cap }` header is stored inline in the outer slot (24 bytes, align 8 on 64-bit), as hand Rust: a push
+  or a move copies the row header only, outer regrowth moves the headers and never touches the row buffers, a
+  `ref Vec<T>` row local is a non-owning copy of the header, the outer drop frees every initialised row (and each
+  `String` cell) once on every exit path, and the clone of an owning value (such as a record holding the outer vector)
+  builds independent row and cell buffers. Allocations equal hand Rust (no per-row extra allocation). Tests:
+  [accept parameter](tests/spec/r6e_22b_nested_vec_param.pruv),
   [accept push keeps old rows](tests/spec/r6e_22b_nested_vec_push_keeps.pruv),
   [accept runtime rows, UTF-8 cells, move from a field, regrow](tests/runtime/lmapai_rt_nested_vec_move.pruv),
   [reject lost row length](tests/spec/r6e_22b_reject_push_lost_row.pruv),
   [reject row bound](tests/spec/r6e_22b_reject_row_bound.pruv),
-  [reject row copy](tests/spec/r6e_22b_reject_row_copy.pruv), [reject entry record](tests/spec/r6e_22b_reject_entry_record.pruv), [reject LLVM](tests/spec/r6e_22b_reject_llvm.pruv),
+  [reject row copy](tests/spec/r6e_22b_reject_row_copy.pruv), [reject entry record](tests/spec/r6e_22b_reject_entry_record.pruv), [accept LLVM native](tests/spec/r6e_22b_nested_vec_llvm.pruv),
+  [accept drop once on early return](tests/runtime/lmapai_rt_nested_vec_drop.pruv),
+  [accept runtime contract rows, size, clear, take](tests/runtime/lmapai_rt_nested_vec_contract.pruv),
   [reject depth](tests/must_reject/lmapai_nested_vec_depth.pruv),
   [reject missing move](tests/must_reject/lmapai_nested_vec_missing_move.pruv).
 - R-6e-23 **Handing a String over as a str (L-gaps 3).** `string_into_str(move s) -> str` consumes the owned

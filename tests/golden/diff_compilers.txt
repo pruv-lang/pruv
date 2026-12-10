@@ -3865,8 +3865,12 @@ runtime|runtime/lgmapl_set_param [default]	2 cases: exit 2	llvm=69b60a65e2b5	rus
 runtime|runtime/lgset1_set [--foreign-checks all]	2 cases: exit 2	llvm=5d0bb3b7c0f2	rust=5078742210fd
 runtime|runtime/lgset1_set [--no-verify]	2 cases: exit 2	llvm=f54ef12f46de	rust=3d8e96d79cf4
 runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=102276eb6b98	rust=e95123c39a63
-runtime|runtime/lmapai_rt_nested_vec_move [--no-verify]	2 cases: exit 2	llvm=a2be99de2470	rust=4b46b94bf010
-runtime|runtime/lmapai_rt_nested_vec_move [default]	2 cases: exit 2	llvm=a2be99de2470	rust=10fef9509510
+runtime|runtime/lmapai_rt_nested_vec_contract [--no-verify]	2 cases: exit 2	llvm=21da99e4f4d8	rust=995eecf5a4eb
+runtime|runtime/lmapai_rt_nested_vec_contract [default]	2 cases: exit 2	llvm=38c60c8c40b9	rust=723284156b27
+runtime|runtime/lmapai_rt_nested_vec_drop [--no-verify]	2 cases: exit 2	llvm=18946e686ac1	rust=81965b6fb36a
+runtime|runtime/lmapai_rt_nested_vec_drop [default]	2 cases: exit 2	llvm=bbe6df6a570d	rust=cd81cbd971d5
+runtime|runtime/lmapai_rt_nested_vec_move [--no-verify]	2 cases: exit 2	llvm=4929ba824eea	rust=4b46b94bf010
+runtime|runtime/lmapai_rt_nested_vec_move [default]	2 cases: exit 2	llvm=6aa82a39d294	rust=10fef9509510
 runtime|runtime/lmapplan132_rt_option_enum_usize [--no-verify]	2 cases: exit 2	llvm=ab274653f114	rust=870744b5523d
 runtime|runtime/lmapplan132_rt_option_enum_usize [default]	2 cases: exit 2	llvm=ab274653f114	rust=febc6a9f64cf
 runtime|runtime/lmapplan132_rt_since_repro [--no-verify]	2 cases: exit 2	llvm=6229478f8497	rust=435203003ffe
