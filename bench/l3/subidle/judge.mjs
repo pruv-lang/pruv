@@ -1,9 +1,8 @@
-// LMAP-CZ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>` line per case on stdout.
-// run.py's lair copy holds lair.ts: the exact Lair a5814a70 lines of SUB_SESSION_LIMITS (sub-session-types.ts l9),
-// hasOpenWait (browser-wait.ts l18-21), runningLimitOf / hasOpenQuestion / isIdle (sub-sessions.ts l62-84) and childWait
-// (sub-sessions.ts l548-552), each asserted line by line against the source. Only types are erased (Node type stripping).
-// Encodings (harness.rs prints the same): `L` -> the limit; `Q` / `W` / `I` -> 1 / 0; `C` -> `<sessionId hex>|<title hex>|1`
-// (`-` for ''). Codes are README.md's tables.
+// Output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>` line per case on stdout.
+// run.py's lair copy holds lair.ts: the judged Lair lines at dc75b4738 (SUB_SESSION_LIMITS, hasOpenWait,
+// runningLimitOf / hasOpenQuestion / isIdle, childWait), cut by number and checked by sha256. Only types are erased
+// (Node type stripping). Encodings (harness.rs prints the same): `L` -> the limit; `Q` / `W` / `I` -> 1 / 0;
+// `C` -> `<sessionId hex>|<title hex>|1` (`-` for ''). cases.json holds union members as list positions.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';

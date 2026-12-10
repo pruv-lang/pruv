@@ -1,71 +1,52 @@
-"""LMAP-CZ runner: generated cases (boundaries + random) judged by Node on the exact Lair a5814a70 lines, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf smoke (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""Runner: generated cases (fixed + boundaries + random) judged by Node on the Lair lines at LAIR_COMMIT, hand Rust and
+Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small perf smoke (M/L) against hand.
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--no-verify]
+
+Judged Lair code (RANGES holds line numbers and sha256 only, no Lair text):
+- src/shared/sub-session-types.ts: `SUB_SESSION_LIMITS`
+- src/backend/browser-wait.ts: `hasOpenWait`
+- src/backend/sub-sessions.ts: `runningLimitOf`, `hasOpenQuestion`, `isIdle` (its deps are `IdleDeps`), `childWait`
+  (its deps are `SubSessionDeps`)
+"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'a5814a70'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+spec = importlib.util.spec_from_file_location('llvm_lto', REPO / 'tests/llvm_lto.py')
+llvm_lto = importlib.util.module_from_spec(spec); spec.loader.exec_module(llvm_lto)
 LANES = c.PAIRS
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=5)
 ap.add_argument('--cells', default='M,L')
 ap.add_argument('--lair-copy', help='a folder holding the three source files (src/...) at LAIR_COMMIT')
+ap.add_argument('--no-verify', action='store_true', help='mutants: pass --no-verify to pruvc')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/subidle.rs'
 
-# The judged lines: (file, first line, text). Each is asserted equal to those lines of the file at LAIR_COMMIT, then they
-# are joined into the judge's lair.ts (only types erased by Node). Kept here so a changed source is caught with --lair-copy.
-EXCERPTS = [
-    ('src/shared/sub-session-types.ts', 9, r'''export const SUB_SESSION_LIMITS = { running: 3, runningMin: 1, runningMax: 8 } as const;
-'''),
-    ('src/backend/browser-wait.ts', 18, r'''/** 열린 기다림이 하나라도 있는가(하위 대화 한가함 판정이 쓴다). */
-export function hasOpenWait(turn: Turn | undefined): boolean {
-  return turn?.browser?.waits?.some(item => item.state === 'waiting') ?? false;
-}
-'''),
-    ('src/backend/sub-sessions.ts', 62, r'''/** 지금 동시 상한: 설정 값이 있으면 그 값, 없으면 기본값. 스냅숏 칸과 claim 이 같은 식을 쓴다. */
-export function runningLimitOf(settings: Readonly<Pick<AppSettings, 'subSessionRunning'>>): number {
-  return settings.subSessionRunning ?? SUB_SESSION_LIMITS.running;
-}
-
-/**
- * 마지막 요청에 Codex 비동기 질문이 있는가. 있으면 사람이 답할 일로 보고 보고하지 않는다(질문마다 답이 왔는지는 백엔드가 알 수 없어 보수적으로).
- * 사람이 답하면 새 요청이 생겨 마지막 요청이 바뀌므로 그 요청이 끝날 때 보고된다(docs/notes/codex-async-question-2026-10-14.md).
- */
-export function hasOpenQuestion(turn: Turn | undefined): boolean {
-  return (turn?.asyncQuestions?.length ?? 0) > 0;
-}
-
-/** 하위 대화가 한가한가: 보낼 일도 기다리는 일도 없다. 멈춰 둔(held) 대기는 사람 몫이라 한가함으로 본다. 사람이 돌려주길 기다리는 브라우저 탭(B-617)이 있으면 한가하지 않다. */
-export function isIdle(session: Session, deps: IdleDeps): boolean {
-  if (deps.isRunning(session.id) || hasOpenQuestion(session.turns.at(-1)) || hasOpenWait(session.turns.at(-1))) return false;
-  if (session.queue?.some(item => item.state === 'pending' || item.state === 'waiting')) return false;
-  // 직접 위임은 요청과 따로 도는 사람의 일이라 세지 않는다.
-  if (session.delegations?.some(item => item.status === 'running' && item.origin !== 'direct')) return false;
-  // 계획 승인 대기, 답 안 한 질문(승인 대기 요청)
-  if (session.turns.some(turn => turn.plan?.status === 'pending' || turn.status === 'waiting-approval')) return false;
-  return !deps.recoveryReserved(session) && !deps.mainApplyReserved(session);
-}
-'''),
-    ('src/backend/sub-sessions.ts', 548, r'''/** 동시 상한에 막힌 하위 대화의 요청이 기다릴 곳: 부모(번호·제목)와 children 표시. */
-export function childWait(child: Session, deps: SubSessionDeps): NonNullable<QueuedRequest['waitingFor']> {
-  const parentId = child.parent!.sessionId;
-  return { sessionId: parentId, title: deps.session(parentId)?.title.trim() || parentId, children: true };
-}
-'''),
+# (file, first line, last line, sha256 of those lines joined by '\n' with no final newline)
+RANGES = [
+    ('src/shared/sub-session-types.ts', 9, 9,
+     '4be696f52b4dd5a4435235286aa60e6b550837fc8685ad8075a962771a8647b3'),
+    ('src/backend/browser-wait.ts', 18, 21,
+     '92e33782205bffa977ff1c565e9aac20b710982c2d6b57d9099459f6ee261075'),
+    ('src/backend/sub-sessions.ts', 66, 88,
+     'ec65616c6b843a8d66d0197007577ba36718fcee238c5318bd68957c37583e29'),
+    ('src/backend/sub-sessions.ts', 554, 558,
+     '557ba99b638c135acbf74b05855bd08e5e432c0257268f81c35c734114438259'),
 ]
 
 
@@ -81,16 +62,16 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    total = 0
-    for path, first, text in EXCERPTS:
-        want = text.split('\n')[:-1]
-        got = source_text(path).split('\n')[first - 1:first - 1 + len(want)]
-        for k, (w, h) in enumerate(zip(want, got)):
-            assert w == h, f'{path}:{first + k} differs from the judged line\n  judged {w}\n  source {h}'
-        assert len(got) == len(want), path
-        total += len(want)
-    (dst / 'lair.ts').write_text('\n'.join(text for _, _, text in EXCERPTS))
-    print(f'source: {total} judged lines in {len(EXCERPTS)} excerpts match {LAIR_COMMIT} line by line')
+    parts, total = [], 0
+    for path, first, last, digest in RANGES:
+        lines = source_text(path).split('\n')[first - 1:last]
+        text = '\n'.join(lines)
+        assert len(lines) == last - first + 1 and hashlib.sha256(text.encode('utf-8')).hexdigest() == digest, \
+            f'{path}:{first}-{last} differs from {LAIR_COMMIT}'
+        parts.append(text)
+        total += len(lines)
+    (dst / 'lair.ts').write_text('\n'.join(parts) + '\n')
+    print(f'source: {total} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
     return dst
 
 
@@ -184,8 +165,38 @@ def gen_cases():
     return cases
 
 
-def cs_codes(v):
-    return ','.join(str(x) for x in v) if v else '-'
+def fixed_cases():
+    """Inputs the random generator rarely makes (LMAPWXWY-T1), counted apart."""
+    base = {'p': 'I', 'running': 0, 'recovery': 0, 'apply': 0, 'turns': [], 'queue': None, 'deleg': None}
+    # no turns, with a non-empty queue / delegation list
+    edits = [{'queue': [q]} for q in range(3)] + [{'deleg': [[0, o]]} for o in (-1, 0, 1)]
+    # one turn that is both plan-pending and waiting-approval
+    edits += [{'turns': [turn(status=1, plan=0)]}]
+    # a running delegation with each origin (absent, tool, direct), and a non-blocking approved plan
+    edits += [{'turns': [turn()], 'deleg': [[0, o]]} for o in (-1, 0, 1)] + [{'turns': [turn(plan=1)]}]
+    # every queue state alone
+    edits += [{'turns': [turn()], 'queue': [q]} for q in range(3)]
+    # the last turn has (closed) waits, an earlier turn has questions that must not count
+    edits += [{'turns': [turn(questions=1), turn(browser={'waits': [1]})]}]
+    cases = [{**base, **e} for e in edits]
+    # one 3-byte trim member alone; trim members meeting at the cut bounds; near misses ending in a trim lead byte
+    titles = ['\u3000', '\ufeff', '\u00a0\u3000', '\u3000\u00a0', '\u2000x\u2000', 'x\u3001', '\u3001', 'x\u00c2', '\u00a1']
+    cases += [{'p': 'C', 'parent': hx('p1'), 'title': hx(t)} for t in titles]
+    cases += [{'p': 'C', 'parent': hx(''), 'title': None}]
+    cases += [{**cs, 'p': 'D'} for cs in cases if cs['p'] == 'C']
+    return cases
+
+
+WAIT = ['Waiting', 'Returned', 'Closed']
+QUEUE = ['Pending', 'Held', 'Waiting']
+DELEG = ['Running', 'Completed', 'Failed', 'Timeout', 'Stopped', 'Interrupted', 'Unknown']
+ORIGIN = ['Tool', 'Direct']
+PLAN = ['Pending', 'Approved', 'Dismissed', 'Superseded']
+TURN = ['Running', 'WaitingApproval', 'Stopping', 'Completed', 'Failed', 'Interrupted', 'Unknown']
+
+
+def joined(words):
+    return ','.join(words) or '-'
 
 
 def waits_of(t):
@@ -204,13 +215,14 @@ def harness_line(cs):
     if p == 'Q':
         return f"Q {int(cs['turn'] is not None)} {questions_of(cs['turn'])}"
     if p == 'W':
-        return f"W {cs_codes(waits_of(cs['turn']))}"
+        return f"W {joined(WAIT[w] for w in waits_of(cs['turn']))}"
     if p == 'I':
         last = cs['turns'][-1] if cs['turns'] else None
         deleg = cs['deleg'] or []
-        return ' '.join(['I', str(cs['running']), str(questions_of(last)), cs_codes(waits_of(last)), cs_codes(cs['queue'] or []),
-                         cs_codes([d[0] for d in deleg]), cs_codes([d[1] for d in deleg]),
-                         cs_codes([t['plan'] for t in cs['turns']]), cs_codes([t['status'] for t in cs['turns']]),
+        delegs = (DELEG[st] + ':' + ('-' if o < 0 else ORIGIN[o]) for st, o in deleg)
+        turns = (('-' if t['plan'] < 0 else PLAN[t['plan']]) + ':' + TURN[t['status']] for t in cs['turns'])
+        return ' '.join(['I', str(cs['running']), str(questions_of(last)), joined(WAIT[w] for w in waits_of(last)),
+                         joined(QUEUE[q] for q in cs['queue'] or []), joined(delegs), joined(turns),
                          str(cs['recovery']), str(cs['apply'])])
     return f"{p} {cs['parent']} {'N' if cs['title'] is None else 'S' + cs['title']}"
 
@@ -227,31 +239,33 @@ def manifest(root):
 OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes_of(&self) -> &[u8] { self.as_slice() } }'
 
 
-def build(backend, tag, root=None):
+def build(backend, tag, root=None, verify=True):
     """root: optional mutant root.pruv. Returns (exe, err)."""
     root = Path(root or ROOT)
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
+    flags = ['--manifest', str(manifest(root))] + ([] if verify else ['--no-verify'])
+    sol = g.compile_pruv('rs', str(root), str(out), backend, flags)
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'subidle', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(g.CLANG, sol['ll'], REPO / 'pruvc/runtime.c', 'gen', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([g.RUSTC, '-C', 'opt-level=3', '--edition', '2021', str(harness), '-o', str(exe), *extra],
+                       capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
     return exe, None
 
 
 def judged_cases():
-    cases = gen_cases()
+    generated, fixed = gen_cases(), fixed_cases()
+    print(f'cases: {len(generated)} generated + {len(fixed)} fixed')
+    cases = generated + fixed
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -304,24 +318,29 @@ def run_cases(cases, expect):
 MUTANTS = [
     ('limit_default', 'ensures result == 3\n{\n  return 3;', 'ensures result == 4\n{\n  return 4;'),
     ('question_turn', 'return has_turn && async_questions > 0;', 'return async_questions > 0;'),
-    ('idle_last_turn', 'has_open_question(len(turn_status) > 0, last_questions)', 'has_open_question(true, last_questions)'),
-    ('queue_held', 'if queue[k] == queue_pending() || queue[k] == queue_waiting() {', 'if queue[k] != 1 {'),
-    ('deleg_direct', 'if status[k] == delegation_running() && origin[k] != origin_direct() {',
-     'if status[k] == delegation_running() {'),
+    ('idle_last_turn', 'has_open_question(len(turns) > 0, last_questions)', 'has_open_question(true, last_questions)'),
+    ('queue_held', 'if q.state == QueueState::Pending || q.state == QueueState::Waiting {',
+     'if q.state == QueueState::Pending || q.state == QueueState::Waiting || q.state == QueueState::Held {'),
+    ('deleg_direct', 'if d.status == DelegStatus::Running && !direct {', 'if d.status == DelegStatus::Running {'),
     ('idle_apply', 'return !recovery_reserved && !main_apply_reserved;', 'return !recovery_reserved;'),
     ('nbsp', 'if k + 1 < len(s) && s[k + 1] == 160 {', 'if k + 1 < len(s) && s[k + 1] == 161 {'),
     ('en_quad_range', '((d >= 128 && d <= 138) || d == 168', '((d >= 128 && d <= 139) || d == 168'),
     ('nel_in_set', '  if b == 194 {\n    if k + 1 < len(s) && s[k + 1] == 160 {',
      '  if b == 194 {\n    if k + 1 < len(s) && (s[k + 1] == 160 || s[k + 1] == 133) {'),
     ('bom', 'if c == 187 && d == 191 {', 'if c == 187 && d == 190 {'),
-    ('trail_nbsp', 'if k - 2 >= lo && b == 160 && s[k - 2] == 194 {', 'if k - 2 >= lo && b == 160 {'),
-    ('trail_3', 'if k - 3 >= lo && space_at(s, k - 3) == 3 {', 'if k - 3 >= lo && space_at(s, k - 3) == 4 {'),
-    ('blank_title', 'if hi > lo && is_char_boundary(t, lo)', 'if hi >= lo && is_char_boundary(t, lo)'),
+    ('trail_nbsp', 'if k >= lo + 2 && b == 160 && s[k - 2] == 194 {', 'if k >= lo + 2 && b == 160 {'),
+    ('trail_3', 'space_at(s, k - 3) == Some(3) {', 'space_at(s, k - 3) == Some(2) {'),
+    ('blank_title', 'if hi > lo && is_char_boundary(t, i64(lo))', 'if hi >= lo && is_char_boundary(t, i64(lo))'),
+    ('origin-absent-direct', 'Some(o) => { direct = o == Origin::Direct; },\n      None => { }',
+     'Some(o) => { direct = o == Origin::Direct; },\n      None => { direct = true; }'),
+    ('plan-approved-blocks', 'pending = p == PlanStatus::Pending;',
+     'pending = p == PlanStatus::Pending || p == PlanStatus::Approved;'),
 ]
 
 
 def run_mutants(cases, expect):
-    mdir = WORK / 'mutants'
+    verify = not args.no_verify
+    mdir = WORK / ('mutants' if verify else 'mutants_noverify')
     mdir.mkdir(exist_ok=True)
     results = []
     src = ROOT.read_text()
@@ -330,7 +349,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'{mdir.name}_{name}', d / 'root.pruv', verify)
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -339,40 +358,93 @@ def run_mutants(cases, expect):
             status = 'detected (runner failed)' if rerr else f'detected ({len(diffs)} cases)' if diffs else 'SURVIVED'
         results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
-    (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    return any(r['status'] == 'SURVIVED' for r in results)
+    rejected = sum(r['status'].startswith('rejected') for r in results)
+    survived = [r['mutant'] for r in results if r['status'] == 'SURVIVED']
+    print(f'mutants ({"verified" if verify else "--no-verify"}): {len(results)} total, {rejected} rejected by pruvc, '
+          f'{len(results) - rejected - len(survived)} killed by cases, {len(survived)} survived {survived}')
+    return bool(survived)
 
 
 # ---------------------------------------------------------------- perf (smoke only; counted numbers are REMEAS-n's)
+def memory(exe, cell, lane):
+    """Max RSS (KB) of a process that runs one lane once."""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.DEVNULL)
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    return usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+
+
 def run_perf():
+    failed = False
     for _, backend in LANES:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
+            print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         rows = {}
         for n in args.cells.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
             if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
+                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); failed = True; break
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf smoke, loaded (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf smoke (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand '
+              'allocations per round, peak heap bytes, max RSS KB)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<5} {n:<3} calls {j['calls']:<8} pruv {j['per_call_ns']:>8} hand {h['per_call_ns']:>8} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                print(f"  {name:<5} {n} pruv {j['per_call_ns']} hand {h['per_call_ns']} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {j['peak_bytes']}/{h['peak_bytes']} rss {memory(exe, n, lane)}/{memory(exe, n, name + '_hand')}"
+                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+                failed |= j['check'] != h['check']
+    return failed
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and types (with member names) in file order, and per fn the same count
+    of loops, ifs, matches and `==` comparisons."""
+    def clean(path):
+        return re.sub(r'//[^\n]*', '', path.read_text())
+
+    hand, pruv = clean(HAND), clean(ROOT)
+    fn = r'^(?:pub )?fn (\w+)'
+
+    def types(src):
+        found = re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S)
+        return [(kind, name, tuple(m.strip().removeprefix('pub ').split(':')[0] for m in body.split(',') if m.strip()))
+                for kind, name, body in found]
+
+    def form(src, name, is_pruv):
+        start = re.search(rf'^(?:pub )?fn {name}\b', src, re.M).start()
+        body = src[start:src.index('\n}\n', start)]
+        if is_pruv:
+            # contracts, invariants and proof statements have no hand counterpart
+            body = body[body.index('\n{\n'):]
+            body = re.sub(r'(?m)^\s*(?:invariant|decreases|assert|ghost)\b.*$', '', body)
+        else:
+            body = body[body.index('{'):]
+        return tuple(len(re.findall(p, body)) for p in (r'\b(?:while|for) ', r'\bif ', r'\bmatch ', r' == '))
+
+    diffs = 0
+    hand_fns, pruv_fns = re.findall(fn, hand, re.M), re.findall(fn, pruv, re.M)
+    if hand_fns != pruv_fns:
+        diffs += 1
+        print(f'fns differ: hand {hand_fns}\n  root {pruv_fns}')
+    if types(hand) != types(pruv):
+        diffs += 1
+        print(f'types differ: hand {types(hand)}\n  root {types(pruv)}')
+    for name in hand_fns:
+        if name not in pruv_fns:
+            continue
+        h, p = form(hand, name, False), form(pruv, name, True)
+        if h != p:
+            diffs += 1
+            print(f'  {name}: hand loops/if/match/== {h}, root {p}')
+    print(f'structure diff vs hand: {diffs} ({len(hand_fns)} fns, {len(types(hand))} types)')
+    return bool(diffs)
 
 
 failed = check_structure()
@@ -383,5 +455,5 @@ if args.only in (None, 'cases', 'mutants'):
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)

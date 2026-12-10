@@ -1,10 +1,25 @@
-// LMAP-CZ: Lair a5814a70 src/backend/sub-sessions.ts (runningLimitOf l63, hasOpenQuestion l71, isIdle l76, childWait l549)
-// and src/backend/browser-wait.ts (hasOpenWait l19), ported from hand/subidle.rs with the same fns in the same order.
-// The host computes the `deps` callbacks (isRunning, recoveryReserved, mainApplyReserved, session) and passes them as
-// bool / `Option<String>` params; string-union states are i64 codes (the fns below) in `[i64]` params. Text is UTF-8.
-// README.md has the code tables and the known differences.
+// Lair dc75b4738 src/backend/sub-sessions.ts (runningLimitOf l67, hasOpenQuestion l75, isIdle l80, childWait l555)
+// and src/backend/browser-wait.ts (hasOpenWait l19), ported from hand/subidle.rs with the same types and fns in the
+// same order. The host computes the `deps` callbacks (isRunning, recoveryReserved, mainApplyReserved, session) and
+// passes them as bool / `Option<String>` params. Text is UTF-8.
 
-// ---------------------------------------------------------------- codes (fixed tables as fns)
+// ---------------------------------------------------------------- rows (the string unions of the Lair types)
+pub enum WaitState { Waiting, Returned, Closed }
+pub enum QueueState { Pending, Held, Waiting }
+pub enum DelegStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
+pub enum Origin { Tool, Direct }
+pub enum PlanStatus { Pending, Approved, Dismissed, Superseded }
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+
+// a browser wait / a queued request: only the state is read
+pub struct Wait { state: WaitState }
+pub struct Queued { state: QueueState }
+// `origin` None: the field is absent
+pub struct Deleg { status: DelegStatus, origin: Option<Origin> }
+// `plan` None: the turn has no plan
+pub struct TurnRow { plan: Option<PlanStatus>, status: TurnStatus }
+
+// ---------------------------------------------------------------- runningLimitOf
 // SUB_SESSION_LIMITS.running (src/shared/sub-session-types.ts l9)
 pub fn default_running_limit() -> i64
   ensures result == 3
@@ -12,56 +27,7 @@ pub fn default_running_limit() -> i64
   return 3;
 }
 
-// BROWSER_WAIT_STATES ['waiting', 'returned', 'closed']: 'waiting'
-fn wait_waiting() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-// QueuedRequest state 'pending' | 'held' | 'waiting': 'pending' and 'waiting'
-fn queue_pending() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-fn queue_waiting() -> i64
-  ensures result == 2
-{
-  return 2;
-}
-
-// DelegationStatus ['running', 'completed', 'failed', 'timeout', 'stopped', 'interrupted', 'unknown']: 'running'
-fn delegation_running() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-// Delegation origin: tool 0, direct 1, absent -1
-fn origin_direct() -> i64
-  ensures result == 1
-{
-  return 1;
-}
-
-// PlanStatus ['pending', 'approved', 'dismissed', 'superseded'] (no plan -1): 'pending'
-fn plan_pending() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-// TurnStatus ['running', 'waiting-approval', 'stopping', 'completed', 'failed', 'interrupted', 'unknown']: 'waiting-approval'
-fn turn_waiting_approval() -> i64
-  ensures result == 1
-{
-  return 1;
-}
-
-// ---------------------------------------------------------------- runningLimitOf
-// settings.subSessionRunning ?? SUB_SESSION_LIMITS.running
+// settings.subSessionRunning ?? SUB_SESSION_LIMITS.running (the setting is any number, so i64)
 pub fn running_limit_of(setting: Option<i64>) -> i64
   ensures !is_some(setting) ==> result == 3
   ensures is_some(setting) ==> result == some_val(setting)
@@ -74,8 +40,7 @@ pub fn running_limit_of(setting: Option<i64>) -> i64
 
 // ---------------------------------------------------------------- hasOpenQuestion
 // (turn?.asyncQuestions?.length ?? 0) > 0; async_questions is the array length (0 when absent)
-pub fn has_open_question(has_turn: bool, async_questions: i64) -> bool
-  requires async_questions >= 0
+pub fn has_open_question(has_turn: bool, async_questions: usize) -> bool
   ensures result == (has_turn && async_questions > 0)
 {
   return has_turn && async_questions > 0;
@@ -83,16 +48,17 @@ pub fn has_open_question(has_turn: bool, async_questions: i64) -> bool
 
 // ---------------------------------------------------------------- hasOpenWait (browser-wait.ts)
 // turn?.browser?.waits?.some(item => item.state === 'waiting') ?? false; the host passes [] when a link is absent
-pub fn has_open_wait(wait_state: [i64]) -> bool
-  ensures result == (exists j in 0..len(wait_state): wait_state[j] == 0)
+pub fn has_open_wait(waits: Vec<Wait>) -> bool
+  ensures result == (exists j in 0..i64(len(waits)): waits[j].state == WaitState::Waiting)
 {
-  let mut k: i64 = 0;
-  while k < len(wait_state)
-    invariant 0 <= k && k <= len(wait_state)
-    invariant forall j in 0..k: wait_state[j] != 0
-    decreases len(wait_state) - k
+  let mut k: usize = 0;
+  while k < len(waits)
+    invariant k <= len(waits)
+    invariant forall j in 0..i64(k): waits[j].state != WaitState::Waiting
+    decreases len(waits) - k
   {
-    if wait_state[k] == wait_waiting() {
+    let w: ref Wait = vec_get::<Wait>(waits, k);
+    if w.state == WaitState::Waiting {
       return true;
     }
     k = k + 1;
@@ -102,16 +68,17 @@ pub fn has_open_wait(wait_state: [i64]) -> bool
 
 // ---------------------------------------------------------------- isIdle
 // session.queue?.some(item => item.state === 'pending' || item.state === 'waiting')
-fn queue_busy(queue: [i64]) -> bool
-  ensures result == (exists j in 0..len(queue): queue[j] == 0 || queue[j] == 2)
+fn queue_busy(queue: Vec<Queued>) -> bool
+  ensures result == (exists j in 0..i64(len(queue)): queue[j].state == QueueState::Pending || queue[j].state == QueueState::Waiting)
 {
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(queue)
-    invariant 0 <= k && k <= len(queue)
-    invariant forall j in 0..k: queue[j] != 0 && queue[j] != 2
+    invariant k <= len(queue)
+    invariant forall j in 0..i64(k): queue[j].state != QueueState::Pending && queue[j].state != QueueState::Waiting
     decreases len(queue) - k
   {
-    if queue[k] == queue_pending() || queue[k] == queue_waiting() {
+    let q: ref Queued = vec_get::<Queued>(queue, k);
+    if q.state == QueueState::Pending || q.state == QueueState::Waiting {
       return true;
     }
     k = k + 1;
@@ -120,17 +87,22 @@ fn queue_busy(queue: [i64]) -> bool
 }
 
 // session.delegations?.some(item => item.status === 'running' && item.origin !== 'direct')
-fn delegation_busy(status: [i64], origin: [i64]) -> bool
-  requires len(status) == len(origin)
-  ensures result == (exists j in 0..len(status): status[j] == 0 && origin[j] != 1)
+fn delegation_busy(delegs: Vec<Deleg>) -> bool
+  ensures result == (exists j in 0..i64(len(delegs)): delegs[j].status == DelegStatus::Running && delegs[j].origin != Some(Origin::Direct))
 {
-  let mut k: i64 = 0;
-  while k < len(status)
-    invariant 0 <= k && k <= len(status)
-    invariant forall j in 0..k: !(status[j] == 0 && origin[j] != 1)
-    decreases len(status) - k
+  let mut k: usize = 0;
+  while k < len(delegs)
+    invariant k <= len(delegs)
+    invariant forall j in 0..i64(k): !(delegs[j].status == DelegStatus::Running && delegs[j].origin != Some(Origin::Direct))
+    decreases len(delegs) - k
   {
-    if status[k] == delegation_running() && origin[k] != origin_direct() {
+    let d: ref Deleg = vec_get::<Deleg>(delegs, k);
+    let mut direct: bool = false;
+    match d.origin {
+      Some(o) => { direct = o == Origin::Direct; },
+      None => { }
+    }
+    if d.status == DelegStatus::Running && !direct {
       return true;
     }
     k = k + 1;
@@ -139,17 +111,22 @@ fn delegation_busy(status: [i64], origin: [i64]) -> bool
 }
 
 // session.turns.some(turn => turn.plan?.status === 'pending' || turn.status === 'waiting-approval')
-fn turn_blocked(plan_status: [i64], turn_status: [i64]) -> bool
-  requires len(plan_status) == len(turn_status)
-  ensures result == (exists j in 0..len(turn_status): plan_status[j] == 0 || turn_status[j] == 1)
+fn turn_blocked(turns: Vec<TurnRow>) -> bool
+  ensures result == (exists j in 0..i64(len(turns)): turns[j].plan == Some(PlanStatus::Pending) || turns[j].status == TurnStatus::WaitingApproval)
 {
-  let mut k: i64 = 0;
-  while k < len(turn_status)
-    invariant 0 <= k && k <= len(turn_status)
-    invariant forall j in 0..k: plan_status[j] != 0 && turn_status[j] != 1
-    decreases len(turn_status) - k
+  let mut k: usize = 0;
+  while k < len(turns)
+    invariant k <= len(turns)
+    invariant forall j in 0..i64(k): turns[j].plan != Some(PlanStatus::Pending) && turns[j].status != TurnStatus::WaitingApproval
+    decreases len(turns) - k
   {
-    if plan_status[k] == plan_pending() || turn_status[k] == turn_waiting_approval() {
+    let t: ref TurnRow = vec_get::<TurnRow>(turns, k);
+    let mut pending: bool = false;
+    match t.plan {
+      Some(p) => { pending = p == PlanStatus::Pending; },
+      None => { }
+    }
+    if pending || t.status == TurnStatus::WaitingApproval {
       return true;
     }
     k = k + 1;
@@ -158,30 +135,26 @@ fn turn_blocked(plan_status: [i64], turn_status: [i64]) -> bool
 }
 
 // isIdle(session, deps): running / recovery_reserved / main_apply_reserved are the deps callbacks' answers; the last
-// turn (turns.at(-1)) exists when turn_status is non-empty, last_questions / last_waits are its fields.
-pub fn is_idle(running: bool, last_questions: i64, last_waits: [i64], queue: [i64], deleg_status: [i64],
-               deleg_origin: [i64], plan_status: [i64], turn_status: [i64], recovery_reserved: bool,
-               main_apply_reserved: bool) -> bool
-  requires last_questions >= 0
-  requires len(deleg_status) == len(deleg_origin)
-  requires len(plan_status) == len(turn_status)
-  ensures result == (!running && !(len(turn_status) > 0 && last_questions > 0)
-    && !(exists j in 0..len(last_waits): last_waits[j] == 0)
-    && !(exists j in 0..len(queue): queue[j] == 0 || queue[j] == 2)
-    && !(exists j in 0..len(deleg_status): deleg_status[j] == 0 && deleg_origin[j] != 1)
-    && !(exists j in 0..len(turn_status): plan_status[j] == 0 || turn_status[j] == 1)
+// turn (turns.at(-1)) exists when turns is non-empty, last_questions / last_waits are its fields.
+pub fn is_idle(running: bool, last_questions: usize, last_waits: Vec<Wait>, queue: Vec<Queued>,
+               delegs: Vec<Deleg>, turns: Vec<TurnRow>, recovery_reserved: bool, main_apply_reserved: bool) -> bool
+  ensures result == (!running && !(len(turns) > 0 && last_questions > 0)
+    && !(exists j in 0..i64(len(last_waits)): last_waits[j].state == WaitState::Waiting)
+    && !(exists j in 0..i64(len(queue)): queue[j].state == QueueState::Pending || queue[j].state == QueueState::Waiting)
+    && !(exists j in 0..i64(len(delegs)): delegs[j].status == DelegStatus::Running && delegs[j].origin != Some(Origin::Direct))
+    && !(exists j in 0..i64(len(turns)): turns[j].plan == Some(PlanStatus::Pending) || turns[j].status == TurnStatus::WaitingApproval)
     && !recovery_reserved && !main_apply_reserved)
 {
-  if running || has_open_question(len(turn_status) > 0, last_questions) || has_open_wait(last_waits) {
+  if running || has_open_question(len(turns) > 0, last_questions) || has_open_wait(last_waits) {
     return false;
   }
   if queue_busy(queue) {
     return false;
   }
-  if delegation_busy(deleg_status, deleg_origin) {
+  if delegation_busy(delegs) {
     return false;
   }
-  if turn_blocked(plan_status, turn_status) {
+  if turn_blocked(turns) {
     return false;
   }
   return !recovery_reserved && !main_apply_reserved;
@@ -189,79 +162,79 @@ pub fn is_idle(running: bool, last_questions: i64, last_waits: [i64], queue: [i6
 
 // ---------------------------------------------------------------- childWait
 // String.prototype.trim's set (WhiteSpace + LineTerminator, ECMA-262): TAB LF VT FF CR SP, U+00A0, U+1680,
-// U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF. The byte length of the one starting at k, else 0.
-fn space_at(s: str, k: i64) -> i64
-  requires 0 <= k && k < len(s)
-  ensures 0 <= result && result <= 3 && k + result <= len(s)
-  ensures (s[k] == 32 || (s[k] >= 9 && s[k] <= 13)) ==> result == 1
-  ensures (s[k] < 128 && !(s[k] == 32 || (s[k] >= 9 && s[k] <= 13))) ==> result == 0
+// U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF. The byte length of the one starting at k, else None.
+fn space_at(s: str, k: usize) -> Option<usize>
+  requires k < len(s)
+  ensures is_some(result) ==> some_val(result) >= 1 && some_val(result) <= 3 && k + some_val(result) <= len(s)
+  ensures (s[k] == 32 || (s[k] >= 9 && s[k] <= 13)) ==> result == Some(1)
+  ensures (s[k] < 128 && !(s[k] == 32 || (s[k] >= 9 && s[k] <= 13))) ==> !is_some(result)
 {
-  let b: i64 = s[k];
+  let b: u8 = s[k];
   if b == 32 || (b >= 9 && b <= 13) {
-    return 1;
+    return Some(1);
   }
   if b == 194 {
     if k + 1 < len(s) && s[k + 1] == 160 {
-      return 2;
+      return Some(2);
     }
-    return 0;
+    return None;
   }
   if k + 2 >= len(s) {
-    return 0;
+    return None;
   }
-  let c: i64 = s[k + 1];
-  let d: i64 = s[k + 2];
+  let c: u8 = s[k + 1];
+  let d: u8 = s[k + 2];
   if b == 225 {
     if c == 154 && d == 128 {
-      return 3;
+      return Some(3);
     }
-    return 0;
+    return None;
   }
   if b == 226 {
     if c == 128 && ((d >= 128 && d <= 138) || d == 168 || d == 169 || d == 175) {
-      return 3;
+      return Some(3);
     }
     if c == 129 && d == 159 {
-      return 3;
+      return Some(3);
     }
-    return 0;
+    return None;
   }
   if b == 227 {
     if c == 128 && d == 128 {
-      return 3;
+      return Some(3);
     }
-    return 0;
+    return None;
   }
   if b == 239 {
     if c == 187 && d == 191 {
-      return 3;
+      return Some(3);
     }
-    return 0;
+    return None;
   }
-  return 0;
+  return None;
 }
 
-// The byte length of the set member ending at k that starts at lo or later, else 0.
-fn space_before(s: str, lo: i64, k: i64) -> i64
-  requires 0 <= lo && lo < k && k <= len(s)
-  ensures 0 <= result && result <= 3 && lo <= k - result
-  ensures (s[k - 1] == 32 || (s[k - 1] >= 9 && s[k - 1] <= 13)) ==> result == 1
-  ensures (s[k - 1] < 128 && !(s[k - 1] == 32 || (s[k - 1] >= 9 && s[k - 1] <= 13))) ==> result == 0
+// The byte length of the set member ending at k that starts at lo or later, else None.
+fn space_before(s: str, lo: usize, k: usize) -> Option<usize>
+  requires lo < k && k <= len(s)
+  ensures is_some(result) ==> some_val(result) >= 1 && some_val(result) <= 3 && lo + some_val(result) <= k
+  ensures (s[k - 1] == 32 || (s[k - 1] >= 9 && s[k - 1] <= 13)) ==> result == Some(1)
+  ensures (s[k - 1] < 128 && !(s[k - 1] == 32 || (s[k - 1] >= 9 && s[k - 1] <= 13))) ==> !is_some(result)
 {
-  let b: i64 = s[k - 1];
+  let b: u8 = s[k - 1];
   if b == 32 || (b >= 9 && b <= 13) {
-    return 1;
+    return Some(1);
   }
   if b < 128 {
-    return 0;
+    return None;
   }
-  if k - 2 >= lo && b == 160 && s[k - 2] == 194 {
-    return 2;
+  if k >= lo + 2 && b == 160 && s[k - 2] == 194 {
+    return Some(2);
   }
-  if k - 3 >= lo && space_at(s, k - 3) == 3 {
-    return 3;
+  if k >= lo + 3 && space_at(s, k - 3) == Some(3) {
+    return Some(3);
   }
-  return 0;
+  return None;
 }
 
 // deps.session(parentId)?.title.trim() || parentId: parent_title is the parent session's title (None: no such session)
@@ -278,33 +251,31 @@ pub fn child_wait_title(parent_id: str, parent_title: Option<String>) -> String 
   match parent_title {
     None => { return string_from(parent_id); },
     Some(t) => {
-      let mut lo: i64 = 0;
+      let mut lo: usize = 0;
       while lo < len(t)
-        invariant 0 <= lo && lo <= len(t)
+        invariant lo <= len(t)
         invariant len(t) > 0 && t[0] >= 33 && t[0] <= 126 ==> lo == 0
         decreases len(t) - lo
       {
-        let w: i64 = space_at(t, lo);
-        if w == 0 {
-          break;
+        match space_at(t, lo) {
+          Some(w) => { lo = lo + w; },
+          None => { break; }
         }
-        lo = lo + w;
       }
-      let mut hi: i64 = len(t);
+      let mut hi: usize = len(t);
       while hi > lo
         invariant lo <= hi && hi <= len(t)
         invariant len(t) > 0 && t[len(t) - 1] >= 33 && t[len(t) - 1] <= 126 ==> hi == len(t)
         decreases hi - lo
       {
-        let w: i64 = space_before(t, lo, hi);
-        if w == 0 {
-          break;
+        match space_before(t, lo, hi) {
+          Some(w) => { hi = hi - w; },
+          None => { break; }
         }
-        hi = hi - w;
       }
       // the set members are whole code points, so lo and hi are always char boundaries of valid UTF-8 (kept as a check)
-      if hi > lo && is_char_boundary(t, lo) && is_char_boundary(t, hi) {
-        return string_from(subview(t, lo, hi));
+      if hi > lo && is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) {
+        return string_from(subview(t, i64(lo), i64(hi)));
       }
       return string_from(parent_id);
     }
