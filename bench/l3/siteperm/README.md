@@ -10,7 +10,7 @@ Lair commit `dc75b4738`. First ported as LMAP-EM; re-pinned and re-ported in Rus
 | `kindsOfRequest` | `SP:23-37` | `kinds_of_request(permission, media) -> Vec<PermKind>` (empty = `null`) |
 | `kindOfCheck` | `SP:40-43` | `kind_of_check(permission, media: Option<String>) -> Option<PermKind>` |
 | the store load filter | `SP:67-73` | `load_ok(version_is_1, entries_is_array) -> bool`, `row_value(partition, origin, kind, value) -> Option<StoredValue>` |
-| broker (`createPermissionBroker`) `decide` | `SP:161-170` | `decide(kinds: Vec<KindState>, at: usize)`; hand `Decision { Allow, Block, Ask(Vec<PermKind>) }`, Pruv `Decided { verdict, ask }` |
+| broker (`createPermissionBroker`) `decide` | `SP:161-170` | private `decide(kinds: Vec<KindState>, at: usize) -> Decision { Allow, Block, Ask(Vec<PermKind>) }`; Pruv entry `decide_entry -> Decided { verdict, ask }` |
 | `askKey` equality | `SP:171` | private `ask_matches(...)` (field compares, KD-1) |
 | `settle` | `SP:182-204` | `settle_plan(waiters: Vec<Waiter>, prompt: Option<Prompt>) -> Settle { steps: Vec<WaiterStep>, prompt: PromptStep }` |
 | `request` | `SP:208-218` | `request_step(..) -> RequestStep { Granted, Denied, Refused, Enqueue }` |
@@ -25,10 +25,11 @@ Judged source ranges (run.py `RANGES`, each asserted by line number and sha256):
 now throws the wire error with code `stale` instead of returning false: `Err(AnswerError::Stale)` here, `Nstale` in the
 case log on every lane.
 
-**One shape difference from the hand Rust:** `Decision::Ask(Vec<PermKind>)` is `Verdict` + `Decided { verdict, ask }`
-in `root.pruv`. Pruv refuses a `Vec<FieldlessEnum>` payload in an entry-result enum (GAPS LMAPPLAN177-G1, entry part)
-and refuses moving a `Vec` payload binder out of an owned local enum (GAPS LMAPPLAN200-G1). `request_step` therefore
-takes the `Verdict` (the hand one takes `&Decision`).
+**One shape difference from the hand Rust:** the hand's `decide` and `Decision` are public; in `root.pruv` they are
+private and shaped like the hand (`settle_plan` and `dismiss_plan` match on them), because Pruv refuses a
+`Vec<FieldlessEnum>` payload in an entry-result enum (GAPS LMAPPLAN177-G1, entry part). The host calls `decide_entry`,
+which turns the `Decision` into `Decided { verdict, ask }` (moving the list), and gives `request_step` the `Verdict`
+(the hand one takes `&Decision`).
 
 Not ported (host): the store (`Map` rows, file read / write, `keyOf`), the `once` / `queues` / `generations` Maps,
 waiter callbacks and `callOnce`, `randomUUID`, `deps.changed` / `deps.log`, `reset` (no decision left once the maps are
@@ -39,8 +40,8 @@ Files: `hand/siteperm.rs` (hand Rust, written first), `root.pruv` (the port, sam
 `harness.rs` (cases + perf; plays the broker host in Lair's order), `judge.mjs` (Node judge on the Lair ranges),
 `run.py` (runner), `pruv.json`. No callees from other pieces.
 
-Contracts pin: `waiting_limit` = 20; which names are kinds; `decide` asks at most `len(kinds)` kinds, the verdict is
-ask exactly when that list is non-empty, no kinds -> allow, a leading block -> block; `settle_plan` one step per waiter,
+Contracts pin: `waiting_limit` = 20; which names are kinds; `decide` / `decide_entry` ask at most `len(kinds)` kinds,
+the answer is ask exactly when that list is non-empty, no kinds -> allow, a leading block -> block; `settle_plan` one step per waiter,
 a stale waiter (`at != part_gen`) -> `Stale`, an empty queue -> `Clear`; `request_step` its cases at 20;
 `answer_check` no prompt -> `Err(Stale)`; the plan fns' lengths; `once_key_drop` false when the key is too short.
 `root.pruv` has the full list.
@@ -75,6 +76,28 @@ raw JSON (the two flags computed in Python), `O` once_key_drop, `D` decide over 
 (`q` request, `c` allowed, `a` answer, `r` reset, `i` invalidate, `I` invalidate with an answer made from inside the
 store clear (the only way to reach "right id, old generation" through Lair's own code), `x` remove, `p` prompt) logged
 as `Q-`, `R<op>:<0|1>`, `H-`, `A<0|1>`, `N1` / `Nstale`, `X<0|1>`, `P_` / `P<id>:<origin hex>:<kinds>`, `G<tab>`.
+
+## Results (FOLLOW-33, 2026-12-11, Mac; private `Decision` restored after GAPFIX-33)
+
+- Cases: the same 7,470 on rs/rust and rs/llvm, 0 unexplained differences; KD-1 3 W cases.
+- Mutants: 26, all killed (the new one, `entry_block_allow`, is rejected by the verifier).
+- Structure vs hand: 0 over 17 fns and 14 types, apart from `Verdict`, `Decided` and `decide_entry`.
+- Perf smoke, before / after on the same Mac, 5 alternating runs x 15 rounds, median of the time ratios (Pruv / hand);
+  allocations, peak heap and max RSS are unchanged:
+
+| back end | cell | before | after |
+|---|---|---|---|
+| rs/rust | decide n=10000 | 0.908 | 0.938 |
+| rs/rust | decide n=100000 | 0.979 | 0.957 |
+| rs/rust | settle n=10000 | 0.959 | 1.017 |
+| rs/rust | settle n=100000 | 0.968 | 1.008 |
+| rs/llvm | decide n=10000 | 1.614 | 1.584 |
+| rs/llvm | decide n=100000 | 1.510 | 1.511 |
+| rs/llvm | settle n=10000 | 2.558 | 2.393 |
+| rs/llvm | settle n=100000 | 2.413 | 2.514 |
+
+  rs/rust `settle_plan` went from about 0.96x to about 1.01x of the hand (perf debt); the rs/llvm cells over 1.0x are
+  the same LMAPACU rows as before.
 
 ## Results (LMAP-ACU, 2026-12-11, Mac)
 

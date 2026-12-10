@@ -2,8 +2,8 @@
 // the kind table (src/shared/preview-tab.ts:177), `kindsOfRequest`, `kindOfCheck`, the store load row filter, and the
 // broker's `decide`, `askKey` equality (as fields, KD-1), `settle`, `request`, `answer`, `invalidate` and `remove`
 // decisions. The maps (store rows, once marks, queues, generations), callbacks, prompt ids and logs stay on the host
-// (README.md "Entries"). The one shape difference from the hand: `Decision::Ask(Vec<PermKind>)` is `Verdict` plus
-// `Decided { verdict, ask }` here (LMAPPLAN177-G1 entry part, LMAPPLAN200-G1).
+// (README.md "Entries"). The one shape difference from the hand: `Decision` is private, so the host calls
+// `decide_entry` (`Decided { verdict, ask }`) and gives `request_step` the `Verdict` (LMAPPLAN177-G1 entry part).
 
 // WAITING_LIMIT
 pub fn waiting_limit() -> usize
@@ -17,6 +17,9 @@ pub enum PermKind { Camera, Microphone, Geolocation, Notifications, ClipboardRea
 
 pub enum StoredValue { Allow, Block }
 
+enum Decision { Allow, Block, Ask(kinds: Vec<PermKind>) }
+
+// `Decision` as the entry result (`decide_entry`)
 pub enum Verdict { Allow, Block, Ask }
 
 pub struct Decided { verdict: Verdict, ask: Vec<PermKind> }
@@ -220,11 +223,11 @@ pub fn row_value(partition: Option<String>, origin: Option<String>, kind: Option
 }
 
 // decide: any block blocks; else ask for the kinds neither allowed nor marked once at generation `at`
-pub fn decide(kinds: Vec<KindState>, at: usize) -> Decided ! alloc
-  ensures len(result.ask) <= len(kinds)
-  ensures (result.verdict == Verdict::Ask) == (len(result.ask) > 0)
-  ensures len(kinds) == 0 ==> result.verdict == Verdict::Allow
-  ensures len(kinds) >= 1 && kinds[0].stored == Some(StoredValue::Block) ==> result.verdict == Verdict::Block
+fn decide(kinds: Vec<KindState>, at: usize) -> Decision ! alloc
+  ensures is_variant(result, Decision::Ask) ==> len(variant_field(result, Decision::Ask, kinds)) > 0
+  ensures is_variant(result, Decision::Ask) ==> len(variant_field(result, Decision::Ask, kinds)) <= len(kinds)
+  ensures len(kinds) == 0 ==> is_variant(result, Decision::Allow)
+  ensures len(kinds) >= 1 && kinds[0].stored == Some(StoredValue::Block) ==> is_variant(result, Decision::Block)
 {
   let mut ask: Vec<PermKind> = vec_new::<PermKind>();
   let n: usize = len(kinds);
@@ -239,7 +242,7 @@ pub fn decide(kinds: Vec<KindState>, at: usize) -> Decided ! alloc
     match s.stored {
       Some(v) => {
         if v == StoredValue::Block {
-          return Decided { verdict: Verdict::Block, ask: vec_new::<PermKind>() };
+          return Decision::Block;
         }
       }
       None => {
@@ -252,9 +255,30 @@ pub fn decide(kinds: Vec<KindState>, at: usize) -> Decided ! alloc
     i = i + 1;
   }
   if len(ask) == 0 {
-    return Decided { verdict: Verdict::Allow, ask: move ask };
+    return Decision::Allow;
   }
-  return Decided { verdict: Verdict::Ask, ask: move ask };
+  return Decision::Ask(move ask);
+}
+
+// the entry form of `decide`: an enum with a Vec payload cannot be an entry result (LMAPPLAN177-G1)
+pub fn decide_entry(kinds: Vec<KindState>, at: usize) -> Decided ! alloc
+  ensures len(result.ask) <= len(kinds)
+  ensures (result.verdict == Verdict::Ask) == (len(result.ask) > 0)
+  ensures len(kinds) == 0 ==> result.verdict == Verdict::Allow
+  ensures len(kinds) >= 1 && kinds[0].stored == Some(StoredValue::Block) ==> result.verdict == Verdict::Block
+{
+  let d: Decision = decide(kinds, at);
+  match d {
+    Decision::Allow => {
+      return Decided { verdict: Verdict::Allow, ask: vec_new::<PermKind>() };
+    }
+    Decision::Block => {
+      return Decided { verdict: Verdict::Block, ask: vec_new::<PermKind>() };
+    }
+    Decision::Ask(k) => {
+      return Decided { verdict: Verdict::Ask, ask: move k };
+    }
+  }
 }
 
 // askKey(waiter) == the prompt's key, as fields: the same partition, origin and undecided kinds in order
@@ -302,21 +326,24 @@ pub fn settle_plan(waiters: Vec<Waiter>, prompt: Option<Prompt>) -> Settle ! all
     if x.at != x.part_gen {
       steps = vec_push::<WaiterStep>(move steps, WaiterStep::Stale);
     } else {
-      let d: Decided = decide(x.kinds, x.at);
-      if d.verdict == Verdict::Allow {
-        steps = vec_push::<WaiterStep>(move steps, WaiterStep::Allow);
-      } else if d.verdict == Verdict::Block {
-        steps = vec_push::<WaiterStep>(move steps, WaiterStep::Block);
-      } else {
-        steps = vec_push::<WaiterStep>(move steps, WaiterStep::Wait);
-        remaining = true;
-        match prompt {
-          Some(p) => {
-            if !keep && ask_matches(d.ask, x, p) {
-              keep = true;
+      match decide(x.kinds, x.at) {
+        Decision::Allow => {
+          steps = vec_push::<WaiterStep>(move steps, WaiterStep::Allow);
+        }
+        Decision::Block => {
+          steps = vec_push::<WaiterStep>(move steps, WaiterStep::Block);
+        }
+        Decision::Ask(ask) => {
+          steps = vec_push::<WaiterStep>(move steps, WaiterStep::Wait);
+          remaining = true;
+          match prompt {
+            Some(p) => {
+              if !keep && ask_matches(ask, x, p) {
+                keep = true;
+              }
             }
+            None => {}
           }
-          None => {}
         }
       }
     }
@@ -401,11 +428,13 @@ pub fn dismiss_plan(waiters: Vec<Waiter>, prompt: Prompt) -> Vec<usize> ! alloc
     decreases n - w
   {
     let x: ref Waiter = vec_get::<Waiter>(waiters, w);
-    let d: Decided = decide(x.kinds, x.at);
-    if d.verdict == Verdict::Ask {
-      if ask_matches(d.ask, x, prompt) {
-        refused = vec_push::<usize>(move refused, w);
+    match decide(x.kinds, x.at) {
+      Decision::Ask(ask) => {
+        if ask_matches(ask, x, prompt) {
+          refused = vec_push::<usize>(move refused, w);
+        }
       }
+      _ => {}
     }
     w = w + 1;
   }

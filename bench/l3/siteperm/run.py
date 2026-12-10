@@ -415,8 +415,10 @@ MUTANTS = [
     ('row_kind_any', '      if kind_of_name(k) == None {', '      if false {'),
     ('decide_block_skip', '        if v == StoredValue::Block {', '        if v == StoredValue::Allow {'),
     ('decide_once_off', '        if !marked {', '        if true {'),
-    ('decide_allow_off', '          return Decided { verdict: Verdict::Block, ask: vec_new::<PermKind>() };\n        }\n',
-     '          return Decided { verdict: Verdict::Block, ask: vec_new::<PermKind>() };\n        }\n        ask = vec_push::<PermKind>(move ask, s.kind);\n'),
+    ('decide_allow_off', '          return Decision::Block;\n        }\n',
+     '          return Decision::Block;\n        }\n        ask = vec_push::<PermKind>(move ask, s.kind);\n'),
+    ('entry_block_allow', '      return Decided { verdict: Verdict::Block, ask: vec_new::<PermKind>() };',
+     '      return Decided { verdict: Verdict::Allow, ask: vec_new::<PermKind>() };'),
     ('ask_origin_off', ' && string_eq(waiter.origin, prompt.origin);', ';'),
     ('ask_kinds_prefix', '  if n != len(prompt.kinds) {', '  if n > len(prompt.kinds) {'),
     ('settle_stale_off', '    if x.at != x.part_gen {', '    if false {'),
@@ -424,7 +426,7 @@ MUTANTS = [
     ('request_limit_gt', '  if waiting >= waiting_limit() {', '  if waiting > waiting_limit() {'),
     ('answer_gen_off', 'if string_eq(p.id, id) && p.at == part_gen {', 'if string_eq(p.id, id) {'),
     ('answer_once_dismiss', '    return Answer::Once;', '    return Answer::Dismiss;'),
-    ('dismiss_all', '      if ask_matches(d.ask, x, prompt) {', '      if true {'),
+    ('dismiss_all', '        if ask_matches(ask, x, prompt) {', '        if true {'),
     ('invalidate_keep_prompt', '          fate = PromptFate::Dropped;', '          fate = PromptFate::Kept;'),
     ('invalidate_untouched_off', '  if len(refused) > 0 {', '  if true {'),
     ('drop_no_newline', ' || key[pn] != 10 {', ' {'),
@@ -462,8 +464,8 @@ def run_mutants(cases, expect):
 # ---------------------------------------------------------------- structure
 def run_structure():
     """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
-    order, and per fn the same count of loops, vector reservations and pushes. One listed difference: the hand's
-    `Decision { Allow, Block, Ask(..) }` is `Verdict` + `Decided` in Pruv (LMAPPLAN177-G1, LMAPPLAN200-G1)."""
+    order, and per fn the same count of loops, vector reservations and pushes. One listed difference: `Decision` cannot
+    be an entry result (LMAPPLAN177-G1), so Pruv adds `Verdict`, `Decided` and the entry `decide_entry`."""
     hand = re.sub(r'//[^\n]*', '', (HERE / 'hand/siteperm.rs').read_text())
     root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
 
@@ -483,16 +485,16 @@ def run_structure():
 
     diffs = 0
     hf, rf = fns(hand), fns(root)
-    if hf != rf:
-        diffs += 1
-        print(f'fns differ: hand {hf}\n  root {rf}')
     ht, rt = types(hand), types(root)
     pair = [('enum', 'Verdict', ('Allow', 'Block', 'Ask')), ('struct', 'Decided', ('verdict', 'ask'))]
     at = rt.index(pair[0]) if pair[0] in rt else -1
-    if at >= 0 and rt[at:at + 2] == pair:
-        rt[at:at + 2] = [('enum', 'Decision', ('Allow', 'Block', 'Ask'))]
-        print('listed difference: Decision::Ask(Vec<PermKind>) is Verdict + Decided { verdict, ask } in root.pruv '
-              '(LMAPPLAN177-G1, LMAPPLAN200-G1)')
+    if at >= 0 and rt[at:at + 2] == pair and 'decide_entry' in rf:
+        del rt[at:at + 2]
+        rf.remove('decide_entry')
+        print('listed difference: root.pruv adds Verdict, Decided and the entry decide_entry (LMAPPLAN177-G1)')
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
     if ht != rt:
         diffs += 1
         print(f'types differ: hand {ht}\n  root {rt}')
