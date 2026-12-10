@@ -1,71 +1,182 @@
-// LMAP-EN hand Rust (written first): Lair 590e20c4 src/backend/sent-context.ts, the decision half: `BLOCKS`,
-// `RESENDLESS_ENGINES`, `pickContextBlocks`, the `markCompacted` drop test and `recordCompleted`'s apply test and kept
-// prints (README.md "Entries"). Blocks are slots 0 memory, 1 rules, 2 output (bit `1 << b`); the host passes the
-// 16-char print of each present block (`contextFingerprint` is crypto) and keeps the pending map by turn id.
+// LMAP-EN / LMAP-AAV hand Rust (written first): Lair dc75b4738 src/backend/sent-context.ts, the decision half:
+// `RESENDLESS_ENGINES`, `pickContextBlocks`, the `markCompacted` drop test and `recordCompleted` (README.md "Entries").
+// The host passes the 16-char print of each block that has text (`contextFingerprint` is crypto), maps the engine
+// string to `Engine` (any other string is None) and keeps the pending map by turn id. The three blocks are written out
+// one by one (a fixed array of `Block` is refused in Pruv, LMAPPLAN136-G1).
 #![allow(dead_code)]
 
-// engine codes (the host maps the engine string; any other engine is 0)
-pub fn engine_claude() -> i64 { 1 }
-pub fn engine_codex() -> i64 { 2 }
-
-// BLOCKS: memory, rules, output
-pub fn block_count() -> i64 { 3 }
+// ENGINE_IDS, in its order
+#[derive(Clone, Copy)]
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+// BLOCKS, in its order
+#[derive(Clone, Copy)]
+pub enum Block { Memory, Rules, Output }
+// SentContext: a print per block, None = no key
+#[derive(Clone)]
+pub struct Prints { pub memory: Option<String>, pub rules: Option<String>, pub output: Option<String> }
+// EngineThread, the fields read here; `rewind` is set when the object is there; `sent` None = no `sentContext`
+#[derive(Clone)]
+pub struct Binding { pub thread_id: Option<String>, pub fork: bool, pub rewind: bool, pub sent: Option<Prints> }
+// the keys of ContextPick.send (the texts stay with the host)
+#[derive(Clone, Copy)]
+pub struct BlockSet { pub memory: bool, pub rules: bool, pub output: bool }
+// ContextPick without the echoed resumeThreadId
+#[derive(Clone)]
+pub struct ContextPick { pub send: BlockSet, pub pending: Prints, pub skipped: bool }
+// the pending entry of a turn, with its resumeThreadId
+#[derive(Clone)]
+pub struct Waiting { pub pick: ContextPick, pub resume: Option<String>, pub compacted: bool }
 
 // RESENDLESS_ENGINES.has(engine)
-pub fn resendless(engine: i64) -> bool {
-    engine == engine_claude() || engine == engine_codex()
+pub fn resendless(engine: Option<Engine>) -> bool {
+    match engine {
+        None => false,
+        Some(e) => match e {
+            Engine::Claude => true,
+            Engine::Codex => true,
+            _ => false,
+        },
+    }
 }
 
-// pickContextBlocks: send mask | pending mask << 3 | skipped << 6
-pub fn pick_blocks(engine: i64, resume: &str, has_resume: bool, has_binding: bool, bound_thread: &str, has_bound: bool,
-    fork: bool, rewind: bool, stored: &Vec<String>, stored_has: i64, prints: &Vec<String>, present: i64) -> i64 {
-    let listed = resendless(engine);
-    let reusable = listed && has_resume && !resume.is_empty() && has_binding && has_bound && bound_thread == resume
-        && !fork && !rewind;
-    let mut send: i64 = 0;
-    let mut pending: i64 = 0;
-    let mut skipped: i64 = 0;
-    let mut b: i64 = 0;
-    while b < 3 {
-        let bit: i64 = 1 << b;
-        if present & bit != 0 {
+// resumeThreadId is a non-empty id and the binding is bound to it with no fork or rewind waiting
+fn reusable_thread(resume: &Option<String>, binding: &Option<Binding>) -> bool {
+    match resume {
+        None => false,
+        Some(r) => match binding {
+            None => false,
+            Some(b) => match &b.thread_id {
+                None => false,
+                Some(t) => {
+                    !r.is_empty() && t == r && !b.fork && !b.rewind
+                }
+            },
+        },
+    }
+}
+
+fn same_print(stored: &Option<String>, print: &Option<String>) -> bool {
+    match stored {
+        None => false,
+        Some(s) => match print {
+            None => false,
+            Some(p) => s == p,
+        },
+    }
+}
+
+// binding?.sentContext?.[block] === print, for a block that has text
+fn already_sent(binding: &Option<Binding>, prints: &Prints, block: Block) -> bool {
+    match binding {
+        None => false,
+        Some(b) => match &b.sent {
+            None => false,
+            Some(s) => match block {
+                Block::Memory => same_print(&s.memory, &prints.memory),
+                Block::Rules => same_print(&s.rules, &prints.rules),
+                Block::Output => same_print(&s.output, &prints.output),
+            },
+        },
+    }
+}
+
+// blocks[block] !== undefined
+fn has_text(prints: &Prints, block: Block) -> bool {
+    match block {
+        Block::Memory => match prints.memory { None => false, Some(_) => true },
+        Block::Rules => match prints.rules { None => false, Some(_) => true },
+        Block::Output => match prints.output { None => false, Some(_) => true },
+    }
+}
+
+// the print a listed engine keeps pending
+fn pending_print(listed: bool, print: &Option<String>) -> Option<String> {
+    match print {
+        None => None,
+        Some(p) => {
             if listed {
-                pending |= bit;
-            }
-            if reusable && stored_has & bit != 0 && stored[b as usize] == prints[b as usize] {
-                skipped = 1;
+                Some(p.clone())
             } else {
-                send |= bit;
+                None
             }
         }
-        b += 1;
     }
-    send | pending << 3 | skipped << 6
 }
 
-// recordCompleted's early return: a pending entry, not compacted, a binding whose thread is the result thread
-pub fn record_applies(has_pending: bool, compacted: bool, has_binding: bool, bound_thread: &str, has_bound: bool,
-    thread: &str) -> bool {
-    has_pending && !compacted && has_binding && has_bound && bound_thread == thread
+// pickContextBlocks
+pub fn pick_blocks(engine: Option<Engine>, resume: &Option<String>, binding: &Option<Binding>, prints: &Prints) -> ContextPick {
+    let listed = resendless(engine);
+    let reusable = listed && reusable_thread(resume, binding);
+    let skip_memory = reusable && already_sent(binding, prints, Block::Memory);
+    let skip_rules = reusable && already_sent(binding, prints, Block::Rules);
+    let skip_output = reusable && already_sent(binding, prints, Block::Output);
+    let send = BlockSet {
+        memory: has_text(prints, Block::Memory) && !skip_memory,
+        rules: has_text(prints, Block::Rules) && !skip_rules,
+        output: has_text(prints, Block::Output) && !skip_output,
+    };
+    let pending = Prints {
+        memory: pending_print(listed, &prints.memory),
+        rules: pending_print(listed, &prints.rules),
+        output: pending_print(listed, &prints.output),
+    };
+    ContextPick { send, pending, skipped: skip_memory || skip_rules || skip_output }
 }
 
-// recordCompleted's kept prints: a pending print whose block was sent, or every pending print when the request
-// resumed the result thread
-pub fn record_kept(pending: i64, sent: i64, resume: &str, has_resume: bool, thread: &str) -> i64 {
-    let same = has_resume && resume == thread;
-    let mut kept: i64 = 0;
-    let mut b: i64 = 0;
-    while b < 3 {
-        let bit: i64 = 1 << b;
-        if pending & bit != 0 && (same || sent & bit != 0) {
-            kept |= bit;
+// a pending print is kept when the request resumed the result thread or its block was sent
+fn kept_print(same: bool, sent: bool, pending: &Option<String>) -> Option<String> {
+    match pending {
+        None => None,
+        Some(p) => {
+            if same || sent {
+                Some(p.clone())
+            } else {
+                None
+            }
         }
-        b += 1;
     }
-    kept
+}
+
+fn kept_prints(pick: &ContextPick, same: bool) -> Prints {
+    Prints {
+        memory: kept_print(same, pick.send.memory, &pick.pending.memory),
+        rules: kept_print(same, pick.send.rules, &pick.pending.rules),
+        output: kept_print(same, pick.send.output, &pick.pending.output),
+    }
+}
+
+fn resumed(resume: &Option<String>, thread: &str) -> bool {
+    match resume {
+        None => false,
+        Some(r) => r == thread,
+    }
+}
+
+// recordCompleted: None = the early return (nothing written); Some = the new sentContext (all None drops the field).
+// `bound_thread` is the slot binding's threadId (None without a binding or a thread id).
+pub fn record_completed(waiting: &Option<Waiting>, bound_thread: &Option<String>, thread: &str) -> Option<Prints> {
+    match waiting {
+        None => None,
+        Some(w) => match bound_thread {
+            None => None,
+            Some(t) => {
+                if w.compacted || t != thread {
+                    None
+                } else {
+                    Some(kept_prints(&w.pick, resumed(&w.resume, thread)))
+                }
+            }
+        },
+    }
 }
 
 // markCompacted: the slot binding's sentContext is dropped when it has one
-pub fn compact_drops(has_sent_context: bool) -> bool {
-    has_sent_context
+pub fn compact_drops(binding: &Option<Binding>) -> bool {
+    match binding {
+        None => false,
+        Some(b) => match &b.sent {
+            None => false,
+            Some(_) => true,
+        },
+    }
 }

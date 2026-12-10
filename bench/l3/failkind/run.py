@@ -1,19 +1,24 @@
-"""LMAP-BK runner: generated cases (pins + random) judged by Node on the Lair source at a82308fe, hand Rust and Pruv
-compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-BK / LMAP-AAW runner: generated cases (fixed + pins + random) judged by Node on the Lair source lines, hand Rust
+and Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; the structure check against
+hand; smoke perf cells (M/L) against hand.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'a82308fe'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
+# Judged names: clip, lines, plainTitle, failureOf, causeOf, activityKind (src/backend/grok-acp.ts); MODEL, NOT_SIGNED_IN,
+# LOST_CONVERSATION, failureOf, causeOf, parseVersion, older, parseModels, agyModelsVerdict (src/backend/agy-engine.ts);
+# failureKind, failureCause (src/backend/claude-cli.ts). Their result types: FailureKind, FailureCause
+# (src/shared/turn-parts.ts), Activity (src/shared/session-run.ts), EngineModel (src/shared/engine-model.ts).
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=6000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -23,56 +28,71 @@ ap.add_argument('--lair-copy', help='a folder holding the three src/backend file
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
-g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/failkind.rs'
 
-# The judged source lines (LMAP-O form): per module, (file, first line, last line, first line text, sha256[:16] of the
-# lines joined by \n). Each range is copied from the file at LAIR_COMMIT and asserted by number, first line and hash.
+# The judged source lines: (file, first line, last line, sha256 of those lines joined by \n)
 GROK, AGY, CLAUDE = 'src/backend/grok-acp.ts', 'src/backend/agy-engine.ts', 'src/backend/claude-cli.ts'
-PIECES = {
+RANGES = {
     'grok': [
-        (GROK, 59, 61, 'function clip(value: string, limit: number): {', 'db9902b7472a4ea2'),
-        (GROK, 65, 66, '/** 글의 줄 수. 끝의 줄바꿈 하나는 줄로 세지 않는다. */', '9ba30af00d97c36f'),
-        (GROK, 68, 71, '/** grok이 권한 질문 제목 끝에 붙이는 훅 설명', '9d2dd5451429e6d0'),
-        (GROK, 82, 88, 'export function failureOf(reason: string): FailureKind {', '93eb785ea1732368'),
-        (GROK, 90, 93, '/** 과부하 원인인가(글의 overloaded·529·capacity', '18098c04449b430a'),
-        (GROK, 118, 130, 'function activityKind(name: string | undefined, acpKind: string | undefined', '3ad6f2edc4b845aa'),
+        (GROK, 65, 67, 'db9902b7472a4ea249dad7463b1517dcf656d4cfdc0b0eb33892a6b27168a847'),
+        (GROK, 71, 72, '9ba30af00d97c36f0473f4e8065ecacea138ece812b3f23b341c93a4f516830f'),
+        (GROK, 74, 77, '9d2dd5451429e6d01a4568930a0476b7a3ba07daa9f2dafebe310f29626fffb3'),
+        (GROK, 88, 94, '93eb785ea1732368f08077556ebddc51bca06f685e2924f2c5843807bff91c70'),
+        (GROK, 96, 99, '18098c04449b430acb076bcc3a074a2d346ca440fb64751eb1d0b75567f347db'),
+        (GROK, 124, 136, '3ad6f2edc4b845aa84cde385ae5bf9ed88ab0f37c24475fc0e61fc81ae51aa5d'),
     ],
     'agy': [
-        (AGY, 25, 25, 'const MODEL = ', 'e89bc436a594dd72'),
-        (AGY, 27, 27, 'const NOT_SIGNED_IN = ', 'fcd03e2954af136c'),
-        (AGY, 29, 29, 'const LOST_CONVERSATION = ', '28d84dde17a20e38'),
-        (AGY, 34, 43, 'function failureOf(reason: string): FailureKind {', '06993a264801c685'),
-        (AGY, 55, 64, 'function parseVersion(output: string): number[] | null {', '289689d4ae5a0fed'),
-        (AGY, 66, 76, '/** `agy models` 줄 "id<TAB>이름". 같은 id 는 한 번만. */', 'c77b0690b029d9b4'),
-        (AGY, 78, 83, '/** `agy models` 결과의 판정.', '3f08bc0f0e43ff82'),
+        (AGY, 25, 25, 'e89bc436a594dd724d22be1698ba581d3c7436d1579400b3ef2034b5eadbd644'),
+        (AGY, 27, 27, 'fcd03e2954af136c3615c5513e67e5a1396b8c34d91ef372161fe20c3f94797c'),
+        (AGY, 29, 29, '28d84dde17a20e382e81b91e76fd367de7116f0531754252d0806074b332a7b0'),
+        (AGY, 34, 43, '06993a264801c68575204f7745cb1b26a7d061924df8f71cee1c11b97fbec825'),
+        (AGY, 55, 64, '289689d4ae5a0fed9c04df6c640f81c143c48285401452eb446aa2a158cabb0f'),
+        (AGY, 66, 76, 'c77b0690b029d9b41b4a2f65549ffff0e32907d371d136b6dfb16f892a529141'),
+        (AGY, 78, 83, '3f08bc0f0e43ff82ca63139f1cdaf4213e6cd39fbbad5a04051450d45cd4e1c0'),
     ],
     'claude': [
-        (CLAUDE, 194, 204, '/** Claude가 알린 오류 종류와 문장을 결과 카드의 다음 행동 분류로 묶는다', 'bc8e75a1866b0fa6'),
-        (CLAUDE, 206, 209, '/** 과부하 원인인가(오류 종류·글의 overloaded·529).', '7c8825ef9fc35fce'),
+        (CLAUDE, 194, 204, 'bc8e75a1866b0fa64da5add1cd0033c7fd39eda2b451a4334612d63fa502fab4'),
+        (CLAUDE, 206, 209, '7c8825ef9fc35fce969a97203f1593c3d68426da8d46b3c42538379b6d9bb039'),
     ],
 }
+# not Lair text: the export line of each module copy
 EXPORTS = {
     'grok': 'export { clip, lines, plainTitle, activityKind };',
     'agy': 'export { MODEL, NOT_SIGNED_IN, LOST_CONVERSATION, failureOf, causeOf, parseVersion, older, parseModels, agyModelsVerdict };',
     'claude': '',
 }
-# *.spec.ts: the port's rules (README KD rows). ASCII = [\t\n\v\f\r ] (the port's is_space).
-ASCII_TRIM = ".replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')"
-SPEC_EDITS = {
-    'grok': [
-        ('KD-1', "value?.replace(/\\s+—\\s+hook '[^']*' asks:.*$/s, '').trim()",
-         "value?.replace(/[\\t\\n\\v\\f\\r ]+—[\\t\\n\\v\\f\\r ]+hook '[^']*' asks:.*$/s, '')" + ASCII_TRIM, 1),
-        ('KD-2', '`${value.slice(0, limit)}…`',
-         '`${value.slice(0, limit - (/[\\uD800-\\uDBFF]/.test(value[limit - 1] ?? "") ? 1 : 0))}…`', 1),
-    ],
-    'agy': [
-        ('KD-1', '.trim()', ASCII_TRIM, 5),
-        ('KD-3', 'match.slice(1, 4).map(Number)',
-         'match.slice(1, 4).map(d => Number(BigInt(d) < 9007199254740991n ? BigInt(d) : 9007199254740991n))', 1),
-    ],
-    'claude': [],
-}
+# *.spec.mts: the port's rules (README KD rows). ASCII = [\t\n\v\f\r ] (the port's is_space).
+SPACE = '[\\t\\n\\v\\f\\r ]'
+ASCII_TRIM = f".replace(/^{SPACE}+|{SPACE}+$/g, '')"
+# The known differences, by place: (file, line, column, length, sha256 of that fragment, rule). The replacement is built
+# from the fragment by spec_form.
+KD = [
+    (GROK, 76, 15, 52, 'daea831b8eddde769d966ce016e1029884ea2870a40742aa2dc7ddd1e4082de1', 'hook'),
+    (GROK, 66, 44, 21, 'cb2aac192da1e3d9be7fba62e8e7eed54107de32edafd5e8b0a648b87817a9c9', 'cut'),
+    (AGY, 71, 32, 7, '0cde4248705a2ca1c54dce326a156dd5571f37731fbe1e94805cbf1f2d992fa1', 'trim'),
+    (AGY, 72, 29, 7, '0cde4248705a2ca1c54dce326a156dd5571f37731fbe1e94805cbf1f2d992fa1', 'trim'),
+    (AGY, 72, 77, 7, '0cde4248705a2ca1c54dce326a156dd5571f37731fbe1e94805cbf1f2d992fa1', 'trim'),
+    (AGY, 73, 24, 7, '0cde4248705a2ca1c54dce326a156dd5571f37731fbe1e94805cbf1f2d992fa1', 'trim'),
+    (AGY, 73, 50, 7, '0cde4248705a2ca1c54dce326a156dd5571f37731fbe1e94805cbf1f2d992fa1', 'trim'),
+    (AGY, 57, 17, 29, '930d03861d7d46b4a00f59be48e2ed6a6266860bfd4c27481dfe70f21d045a2b', 'number'),
+]
+
+
+def spec_form(frag, rule):
+    """KD-1 'hook' / 'trim': ASCII \\s and trim. KD-2 'cut': never half a surrogate pair. KD-3 'number': saturate."""
+    if rule == 'trim':
+        return ASCII_TRIM
+    if rule == 'hook':
+        assert frag.count('\\s+') == 2 and frag.endswith('.trim()')
+        return frag[:-len('.trim()')].replace('\\s+', SPACE + '+') + ASCII_TRIM
+    if rule == 'cut':
+        out, n = re.subn(r'^(\w+)\.slice\(0, (\w+)\)$',
+                         r'\1.slice(0, \2 - (/[\\uD800-\\uDBFF]/.test(\1[\2 - 1] ?? "") ? 1 : 0))', frag)
+    else:
+        out, n = re.subn(r'map\(Number\)$',
+                         'map(d => Number(BigInt(d) < 9007199254740991n ? BigInt(d) : 9007199254740991n))', frag)
+    assert n == 1, (rule, n)
+    return out
 
 
 def source_text(path):
@@ -83,30 +103,34 @@ def source_text(path):
 
 
 def lair_copy():
-    """<module>.ts (the judged lines as of LAIR_COMMIT + export line), <module>.spec.ts (+ SPEC_EDITS)"""
+    """<module>.mts (the judged lines as of LAIR_COMMIT + export line), <module>.spec.mts (+ KD)"""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts, n = {}, 0
-    for mod, pieces in PIECES.items():
-        parts = []
-        for path, a, b, first, sha in pieces:
-            if path not in texts:
-                texts[path] = source_text(path).split('\n')
-            lines = texts[path][a - 1:b]
-            t = '\n'.join(lines)
-            assert lines[0].startswith(first), (path, a, lines[0][:80])
-            assert hashlib.sha256(t.encode()).hexdigest()[:16] == sha, (path, a, b)
+    n, used = 0, 0
+    for mod, ranges in RANGES.items():
+        parts, spec_parts = [], []
+        for path, a, b, sha in ranges:
+            lines = source_text(path).split('\n')
+            t = '\n'.join(lines[a - 1:b])
+            assert hashlib.sha256(t.encode()).hexdigest() == sha, (path, a, b, 'block changed')
             parts.append(t)
+            # right to left, so an earlier column stays valid after a replacement on the same line
+            for kf, line, col, size, kh, rule in sorted(KD, key=lambda k: (k[1], -k[2])):
+                if kf == path and a <= line <= b:
+                    old = lines[line - 1]
+                    frag = old[col:col + size]
+                    assert hashlib.sha256(frag.encode()).hexdigest() == kh, (kf, line, 'fragment changed')
+                    lines[line - 1] = old[:col] + spec_form(frag, rule) + old[col + size:]
+                    used += 1
+            spec_parts.append('\n'.join(lines[a - 1:b]))
             n += b - a + 1
-        s = '\n\n'.join(parts + [EXPORTS[mod]]) + '\n'
-        (dst / f'{mod}.mts').write_text(s)
-        for _, old, new, k in SPEC_EDITS[mod]:
-            assert s.count(old) == k, (mod, old)
-            s = s.replace(old, new)
-        (dst / f'{mod}.spec.mts').write_text(s)
-    print(f'source: {n} lines in {sum(map(len, PIECES.values()))} pieces match {LAIR_COMMIT} by number, first line and hash')
+        (dst / f'{mod}.mts').write_text('\n\n'.join(parts + [EXPORTS[mod]]) + '\n')
+        (dst / f'{mod}.spec.mts').write_text('\n\n'.join(spec_parts + [EXPORTS[mod]]) + '\n')
+    assert used == len(KD), used
+    print(f'source: {n} lines in {sum(map(len, RANGES.values()))} ranges match {LAIR_COMMIT} by number and sha256; '
+          f'{used} KD places')
     return dst
 
 
@@ -191,9 +215,51 @@ def lost_pins():
     return out
 
 
+def fixed():
+    """inputs the random generators rarely make (GAPS LMAPWXWY-T1)"""
+    F = []
+    # each of U+0000-U+001F in the reasons, claude messages and kinds, titles, activity names and model output
+    for n in range(32):
+        ch = chr(n)
+        for s in (ch, '401' + ch, ch + 'overloaded' + ch, 'rate' + ch + 'limit', 'timed' + ch + 'out',
+                  'conversation' + ch + 'unknown', 'please' + ch + 'log in'):
+            t = tx(s)
+            F += [f'GF {t}', f'GC {t}', f'AF {t}', f'AC {t}', f'NS {t}', f'LC {t}', f'CK 0 - {t} 0', f'CC 0 - {t}']
+        F += [f'CK 1 {tx("overloaded" + ch)} {tx(ch)} 0', f'CC 1 {tx("overloaded" + ch)} {tx(ch)}']
+        for s in (ch, ch + 'Title' + ch, 'T' + ch + '— hook \'x\' asks:', 'T —' + ch + 'hook \'x\' asks:'):
+            F += [f'PT 1 {tx(s)}', f'LN {tx(s)}', f'CL {tx(s)} 1']
+        F += [f'AK 1 {tx("grep" + ch)} 1 {tx("read" + ch)} 0', f'AK 1 {tx("image_" + ch)} 0 - 0']
+        for s in (ch, 'a' + ch + '\tA', 'a\t' + ch + 'A' + ch, ch + 'a' + ch + '\tA' + ch + 'B'):
+            F += [f'PM {tx(s)}', f'MS 1 0 {tx(s)} -', f'MO {tx(s)}']
+    # empty reason / title / output; plain_title absent and present-but-empty
+    F += ['GF -', 'GC -', 'AF -', 'AC -', 'NS -', 'LC -', 'CK 0 - - 0', 'CC 0 - -', 'CK 1 - - 0', 'CC 1 - -',
+          'PT 0 -', 'PT 1 -', 'PM -', 'MO -', 'PV -', 'MS 1 0 - -', 'MS 0 0 - -']
+    # clip: limit 0, 1, the length, and a cut inside a surrogate pair
+    for s in ('', 'a', 'abcdef', E, 'ab' + E + 'cd'):
+        units = len(s.encode('utf-16-le')) // 2
+        F += [f'CL {tx(s)} {k}' for k in sorted({0, 1, units, 3, max(units - 1, 0), units + 1})]
+    F += [f'LN {tx(s)}' for s in ('', '\n', 'a\n\n')]
+    # one model line, a duplicate id, a \r\n line, a tab-only name; exit code absent, 0, 1, -1
+    for s in ('m\tM', 'm\tM\nm\tN', 'm\tM\r\n', 'm\t\t', 'm\t'):
+        F.append(f'PM {tx(s)}')
+        F += [f'MS 0 0 {tx(s)} -', f'MS 1 0 {tx(s)} -', f'MS 1 1 {tx(s)} -', f'MS 1 -1 {tx(s)} -']
+    # a version part past 2^53
+    F += [f'PV {tx(s)}' for s in ('9007199254740993.2.3', '1.9007199254740992.3', '1.2.340282366920938463463374607431768211456')]
+    # every FailureKind and FailureCause the classifiers can give (policy, sandbox, local-input: none of them can)
+    for s in ('quota', 'too long', 'try again', 'overloaded', '401 unauthorized', 'nothing', 'api error: 529',
+              'prompt is too long', 'usage limit'):
+        t = tx(s)
+        F += [f'GF {t}', f'GC {t}', f'AF {t}', f'AC {t}', f'CK 0 - {t} 0', f'CC 0 - {t}']
+    # every ActivityKind the classifier can give (note, notice: it cannot), and name / acpKind absent against ""
+    F += [f'AK 1 {tx(n)} 0 - 0' for n in ('run_terminal_command', 'write', 'read_file', 'grep', 'list_dir',
+                                         'spawn_subagent', 'todo_write', 'image_x', 'x')]
+    F += [f'AK 0 - 1 {tx("think")} 0', 'AK 0 - 0 - 1', 'AK 0 - 0 - 0', 'AK 1 - 0 - 0', 'AK 0 - 1 - 0', 'AK 1 - 1 - 0']
+    return F
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    L = []
+    L = fixed()
     # clip
     for s in ['', 'a', 'abc', E, 'a' + E, E + 'a', E * 3, '가나다', 'aé' + E + 'b', '﻿' + E]:
         for n in range(0, 9):
@@ -249,9 +315,9 @@ def gen_cases():
           '1.2.3' + E, '', '.1.2.3', '1.2.3.', 'agy 1.2.16 (build 9)', '18446744073709551616.1.1', '1.2\n.3 4.5.6']
     L += [f'PV {tx(s)}' for s in PV]
     # older
-    MINS = [[1, 2, 16], [], [0], [1], [0, 0, 0], [5, -1]]
+    MINS = [[1, 2, 16], [], [0], [1], [0, 0, 0], [5, 4]]
     VERS = [[], [1], [1, 2], [1, 2, 15], [1, 2, 16], [1, 2, 17], [1, 3], [0, 9, 99], [2], [1, 2, 16, 1], [0], [0, 0],
-            [-1], [9007199254740991, 0, 0]]
+            [4], [9007199254740991, 0, 0]]
     li = lambda v: ','.join(map(str, v)) or '-'
     L += [f'OL {li(v)} {li(m)}' for v in VERS for m in MINS]
     # parseModels / agyModelsVerdict
@@ -282,7 +348,7 @@ def gen_cases():
             L.append(f'CL {tx(s)} {r.randint(0, len(s) * 2 + 1)}')
         elif k < 0.8:
             L.append(f'PV {tx(r_text(r, ["1", "2.", ".", "9", "16", "007", "v", " ", "١"]))}')
-            v = [r.choice([0, 1, 2, 3, 16, -1]) for _ in range(r.randint(0, 4))]
+            v = [r.choice([0, 1, 2, 3, 16, 4]) for _ in range(r.randint(0, 4))]
             m = [r.choice([0, 1, 2, 16]) for _ in range(r.randint(0, 4))]
             L.append(f'OL {li(v)} {li(m)}')
         elif k < 0.95:
@@ -315,17 +381,12 @@ def manifest(root):
     return m
 
 
-OUT_RUST = '''type SolInts = Vec<i64>;
-fn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }'''
-OUT_LLVM = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }\n' + OUT_RUST
-
-
-def build(backend, tag, root=None):
+def build(backend, tag, root=None, flags=()):
     """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
+    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root)), *flags])
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
     extra = []
@@ -334,8 +395,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUT_LLVM if sol['ll'] else OUT_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -353,6 +413,7 @@ def judged_cases():
         raise RuntimeError(p.stderr[-2000:])
     expect = p.stdout.split('\n')[:-1]
     assert len(expect) == len(cases), (len(expect), len(cases))
+    print(f'judged: {len(cases)} cases ({len(fixed())} fixed)')
     return cases, expect
 
 
@@ -421,8 +482,8 @@ MUTANTS = [
     ('ctx_token', '|| has_ci(t, "token limit");', '|| has_ci(t, "token");'),
     ('retry_unavail', '|| has_ci(t, "unavailable");', '|| has_ci(t, "available");'),
     ('cause_cap', 'word_ci(t, "529") || has_ci(t, "capacity");', 'word_ci(t, "529");'),
-    ('kind_think', 'if has_acp && string_eq(acp, "think") {', 'if has_name && string_eq(acp, "think") {'),
-    ('image_prefix', 'starts(name, "image_")', 'starts(name, "image")'),
+    ('kind_think', 'if is_text(acp_kind, "think") {', 'if is_text(name, "think") {'),
+    ('image_prefix', 'text_starts(name, "image_")', 'text_starts(name, "image")'),
     ('model_128', '|| len(id) > 128 ||', '|| len(id) > 129 ||'),
     ('agy_perm', '|| has_ci(reason, "permission denied")', '|| has_ci(reason, "permission")'),
     ('agy_exhausted', 'gap_ci(reason, "resource", "exhausted")', 'has_ci(reason, "resource exhausted")'),
@@ -431,81 +492,155 @@ MUTANTS = [
     ('lost_words', '|| at_ci(t, i, "unknown") || at_ci(t, i, "invalid") {', '|| at_ci(t, i, "invalid") {'),
     ('sat', 'if v > SAFE_INT {\n      return SAFE_INT;', 'if v > SAFE_INT + 1 {\n      return SAFE_INT;'),
     # `v <= m` under `v != m` and a dropped `\r$` strip (every piece is trimmed after it) are equivalent; these are not
-    ('older_cmp', 'let mut v: i64 = 0;\n    if index < len(version) {', 'let mut v: i64 = 1;\n    if index < len(version) {'),
+    ('older_cmp', 'let mut v: u64 = 0;\n    if index < len(version) {', 'let mut v: u64 = 1;\n    if index < len(version) {'),
     ('tab_split', 'while tab < b && output[tab] != 9', 'while tab < b && output[tab] != 32'),
-    ('dedupe', '       && !listed(ids, subview(output, lo, hi)) {', '       && true {'),
-    ('label_trim', '        nhi = trim_hi(output, nlo, b);', '        nhi = b;'),
-    ('state_code', 'if !has_code || code != 0 {', 'if !has_code {'),
-    ('claude_billing', 'string_eq(kind, "billing_error")', 'string_eq(kind, "billing")'),
+    ('dedupe', 'if model_ok(id) && !listed(models, id) {', 'if model_ok(id) {'),
+    ('label_trim', '          nhi = trim_hi(output, nlo, b);', '          nhi = b;'),
+    ('state_code', 'if c != 0 {', 'if c < 0 {'),
+    ('claude_billing', 'is_text(kind, "billing_error")', 'is_text(kind, "billing")'),
     ('claude_conn', '|| has_ci(message, "connection error")', '|| has_ci(message, "connection")'),
     ('claude_529', 'has_ci(message, "overloaded") || word_ci(message, "529") {', 'has_ci(message, "overloaded") || has_ci(message, "529") {'),
+    # one per new enum mapping
+    ('kind_arm_swap', '|| has_ci(message, "too many tokens") {\n    return FailureKind::ContextWindow;',
+     '|| has_ci(message, "too many tokens") {\n    return FailureKind::UsageLimit;'),
+    ('action_swap', 'action: Some(ToolAction::Search)', 'action: Some(ToolAction::List)'),
+    ('ready_empty', '      if len(models) == 0 {\n        return ModelsVerdict::Unknown;\n      }\n', ''),
 ]
 
 
 def run_mutants(cases, expect):
     mdir = WORK / 'mutants'
     mdir.mkdir(exist_ok=True)
-    results = []
     src = ROOT.read_text()
-    for name, old, new in MUTANTS:
+
+    def one(m):
+        name, old, new = m
         assert src.count(old) == 1, (name, src.count(old))
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
         exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
-            code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else str(err)[:60]
-            status = f'rejected ({code})'
+            code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else None
+            status = f'rejected ({code})' if code else f'BROKEN ({str(err)[:80]})'
+            if code == 'verify_unknown':
+                # an unknown is not a refutation: run the unverified build on the cases as well
+                exe2, err2 = build('rust', f'mut_{name}_nv', d / 'root.pruv', ['--no-verify'])
+                res, rerr = (None, err2) if err2 else compare(exe2, cases, expect, lanes=('pruv',))
+                status += '; unverified build ' + ('failed' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED')
         else:
             res, rerr = compare(exe, cases, expect, lanes=('pruv',))
             status = 'detected (runner failed)' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED'
-        results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
+        return {'mutant': name, 'status': status}
+    # mutants verify in parallel (one compiler process each); each has its own folder
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(6) as ex:
+        results = list(ex.map(one, MUTANTS))
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    return any(r['status'] == 'SURVIVED' for r in results)
+    return any(r['status'].endswith('SURVIVED') or r['status'].startswith('BROKEN') for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- structure (types, fns, per-fn branch spots)
+def types_of(src):
+    """[(kind, name, variants or field names)] in order"""
+    out = []
+    # a variant's payload: Pruv names it (`Ready(models: T)`), Rust does not (`Ready(T)`)
+    src = re.sub(r'\((\w+): ', '(', re.sub(r'//.*', '', src))
+    for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+        items = [x.strip() for x in body.split(',') if x.strip()]
+        names = [re.sub(r'^pub ', '', x).split(':')[0].strip() + ':' + x.split(':', 1)[1].strip() if ':' in x else x
+                 for x in items]
+        out.append((kind, name, names))
+    return out
+
+
+def fn_body(src, name):
+    """the body of a top-level fn, without comments, Pruv contracts and assert lines"""
+    one = re.search(r'^(?:pub )?fn ' + name + r'\b[^\n]*\{[^\n]*\}$', src, re.M)
+    if one:
+        text = one.group(0)
+    else:
+        text = re.search(r'^(?:pub )?fn ' + name + r'\b.*?^}', src, re.M | re.S).group(0)
+    text = re.sub(r'//.*', '', text)
+    contract = re.search(r'^\{$', text, re.M)
+    body = text[contract.start():] if contract else text[text.index('{'):]
+    return '\n'.join(x for x in body.split('\n') if not x.strip().startswith(('assert ', 'invariant ', 'decreases ')))
+
+
+def run_structure():
+    hand = HAND.read_text()
+    root = ROOT.read_text()
+    ht, rt = types_of(hand), types_of(root)
+    hf = re.findall(r'^(?:pub )?fn (\w+)', hand, re.M)
+    rf = re.findall(r'^(?:pub )?fn (\w+)', root, re.M)
+    diffs = (ht != rt) + (hf != rf)
+    print(f'types ({len(ht)} / {len(rt)}) {[t[1] for t in ht]} equal {ht == rt}\nfns hand {hf}\nfns root {rf}')
+
+    def shape(name, body):
+        """loops, ifs, matches, calls of this file's fns in order"""
+        # Pruv guards each `subview` with `is_char_boundary` (a proof the hand slice does by panicking): not a branch
+        # of the source, so the guard and a fallback arm it alone needs are left out of the count
+        guards = len(re.findall(r'\bif is_char_boundary', body))
+        return (len(re.findall(r'\b(?:while|for|loop) ', body)), len(re.findall(r'\bif ', body)) - guards,
+                len(re.findall(r'\bmatch ', body)),
+                [x for x in re.findall(r'\b(\w+)\(', body) if x in hf and x != name])
+    for f in hf:
+        h, r = shape(f, fn_body(hand, f)), shape(f, fn_body(root, f))
+        print(f'  {f}: loops/ifs/matches {h[:3]} / {r[:3]}, calls {h[3]}{"" if h == r else f"  DIFF root calls {r[3]}"}')
+        diffs += h != r
+    print(f'structure diff vs hand: {diffs} (over {len(ht)} types and {len(hf)} fns)')
+    return bool(diffs)
+
+
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, cell, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', *cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'\nrs/{backend} perf, smoke (hand and Pruv rounds alternate; median ns over {args.rounds} rounds; '
+              f'ratio = Pruv / hand; Pruv/hand allocs, peak heap bytes, max RSS KB)', flush=True)
         for cell in args.cells.split(','):
-            ncls, nmod, nlines = cell.split(':')
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), ncls, nmod, nlines], capture_output=True, text=True,
-                               timeout=3600)
+            cell = cell.split(':')
+            p = subprocess.run([str(exe), 'perf', str(args.rounds), *cell], capture_output=True, text=True, timeout=3600)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (Mac only, PC re-measure pending; hand and Pruv rounds alternate; median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<9} {n:<16} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+            rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+            for lane, j in rows.items():
+                if lane.endswith('_pruv'):
+                    name = lane[:-5]
+                    h = rows[name + '_hand']
+                    mp, mh = memory(exe, cell, lane), memory(exe, cell, name + '_hand')
+                    print(f"  {name:<9} {j['n']:<16} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                          f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                          f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
+                          f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
-def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
-
-
-failed = check_structure()
+failed = False
+if args.only == 'structure':
+    sys.exit(1 if run_structure() else 0)
+g, run = c.configure(WORK)
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
         failed |= run_cases(cases, expect)
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
+if args.only is None:
+    failed |= run_structure()
 if args.only in (None, 'perf'):
     run_perf()
 sys.exit(1 if failed else 0)

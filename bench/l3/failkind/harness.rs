@@ -1,9 +1,9 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-BK harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <class bytes> <models bytes>
-// <models lines>` times both lanes. The compiled Pruv module is the SOL path, the hand Rust the HAND path. The OUTIMPL
-// slot supplies the vector builder for older and the rs/llvm PruvText implementation.
-// The input vector is built once per case or before the timed loop.
-// Texts are `<hex>*<count>` runs joined by `+` (`-` for empty); outputs as judge.mjs prints them.
+// LMAP-BK / LMAP-AAW harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <class bytes>
+// <models bytes> <models lines>` times both lanes; `mem <class bytes> <models bytes> <models lines> <lane>` counts one
+// run's allocations and peak heap. The compiled Pruv module is @SOL@, the hand Rust is @HAND@.
+// Texts are `<hex>*<count>` runs joined by `+` (`-` for empty); outputs as judge.mjs prints them. The number codes of
+// the enums exist only here and in judge.mjs. Inputs are built before the timed loop.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -13,17 +13,18 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
-
-/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
-trait Bytes { fn bytes(&self) -> &[u8]; }
-impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
-@OUTIMPL@
 
 fn unhex(h: &str) -> String {
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
@@ -45,94 +46,137 @@ fn dig(b: &[u8]) -> String {
     for &c in b { h ^= c as u32; h = h.wrapping_mul(0x01000193); }
     format!("#{}:{:08x}", b.len(), h)
 }
-fn ints(w: &str) -> Vec<i64> { if w == "-" { Vec::new() } else { w.split(',').map(|x| x.parse().unwrap()).collect() } }
+fn ints(w: &str) -> Vec<u64> { if w == "-" { Vec::new() } else { w.split(',').map(|x| x.parse().unwrap()).collect() } }
 fn b(x: bool) -> &'static str { if x { "1" } else { "0" } }
-fn list<S: AsRef<str>>(v: &[S]) -> String { v.iter().map(|s| dig(s.as_ref().as_bytes())).collect::<Vec<_>>().join(",") }
 
-macro_rules! both {
-    ($w:ident, $hand:expr, $pruv:expr) => {{ let h: String = $hand; let p: String = $pruv; format!("{h}\t{p}") }};
+type Lane = Box<dyn Fn() -> u64>;
+
+macro_rules! host {
+    ($m:ident, $name:ident) => {
+        mod $name {
+            use super::{b, dig, ints, text_of, Lane, $m};
+            use std::hint::black_box;
+
+            fn failure(k: $m::FailureKind) -> i64 {
+                use $m::FailureKind as K;
+                match k {
+                    K::UsageLimit => 0, K::ContextWindow => 1, K::RetryLater => 2, K::Auth => 3, K::Policy => 4,
+                    K::Sandbox => 5, K::Other => 6,
+                }
+            }
+            fn cause(c: Option<$m::FailureCause>) -> i64 {
+                match c { None => -1, Some($m::FailureCause::Overloaded) => 0, Some($m::FailureCause::LocalInput) => 1 }
+            }
+            fn activity(a: $m::Activity) -> String {
+                use $m::ActivityKind as K;
+                let kind = match a.kind {
+                    K::Note => 0, K::Reasoning => 1, K::Plan => 2, K::Command => 3, K::FileChange => 4, K::Tool => 5,
+                    K::WebSearch => 6, K::Image => 7, K::Agent => 8, K::Notice => 9,
+                };
+                let action = match a.action {
+                    None => -1, Some($m::ToolAction::Read) => 0, Some($m::ToolAction::Search) => 1,
+                    Some($m::ToolAction::List) => 2,
+                };
+                format!("{kind}|{action}")
+            }
+            fn state(v: &$m::ModelsVerdict) -> i64 {
+                match v {
+                    $m::ModelsVerdict::LoginRequired => 0,
+                    $m::ModelsVerdict::Unknown => 1,
+                    $m::ModelsVerdict::Ready(..) => 2,
+                }
+            }
+            fn models(v: &[$m::EngineModel]) -> String {
+                let ids: Vec<String> = v.iter().map(|m| dig(m.id.as_bytes())).collect();
+                let labels: Vec<String> = v.iter().map(|m| dig(m.label.as_bytes())).collect();
+                format!("{}|{}", ids.join(","), labels.join(","))
+            }
+            fn given(has: &str, text: &str) -> Option<String> { if has == "1" { Some(text_of(text)) } else { None } }
+
+            pub fn case(w: &[&str]) -> String {
+                let t = |i: usize| text_of(w[i]);
+                match w[0] {
+                    "CL" => {
+                        let r = $m::clip(&t(1), w[2].parse().unwrap());
+                        format!("{}|{}", b(r.truncated), dig(r.value.as_bytes()))
+                    }
+                    "LN" => $m::lines(&t(1)).to_string(),
+                    "PT" => match $m::plain_title(&given(w[1], w[2])) {
+                        Some(v) => format!("S{}", dig(v.as_bytes())),
+                        None => "N".into(),
+                    },
+                    "GF" => failure($m::grok_failure_of(&t(1))).to_string(),
+                    "GC" => cause($m::grok_cause_of(&t(1))).to_string(),
+                    "AK" => activity($m::activity_kind(&given(w[1], w[2]), &given(w[3], w[4]), w[5] == "1")),
+                    "MO" => b($m::model_ok(&t(1))).into(),
+                    "NS" => b($m::not_signed_in(&t(1))).into(),
+                    "LC" => b($m::lost_conversation(&t(1))).into(),
+                    "AF" => failure($m::agy_failure_of(&t(1))).to_string(),
+                    "AC" => cause($m::agy_cause_of(&t(1))).to_string(),
+                    "PV" => match $m::parse_version(&t(1)) {
+                        Some(v) => format!("1|{}|{}|{}", v.major, v.minor, v.patch),
+                        None => "0|0|0|0".into(),
+                    },
+                    "OL" => b($m::older(&ints(w[1]), &ints(w[2]))).into(),
+                    "PM" => models(&$m::parse_models(&t(1))),
+                    "MS" => {
+                        let code: Option<i64> = if w[1] == "1" { Some(w[2].parse().unwrap()) } else { None };
+                        let out = t(3);
+                        let v = $m::agy_models_verdict(code, &out, &t(4));
+                        // a ready verdict carries parse_models(stdout)
+                        if let $m::ModelsVerdict::Ready(list) = &v {
+                            if models(list) != models(&$m::parse_models(&out)) { return "BADMODELS".into(); }
+                        }
+                        state(&v).to_string()
+                    }
+                    "CK" => failure($m::claude_failure_kind(&given(w[1], w[2]), &t(3), w[4] == "1")).to_string(),
+                    "CC" => cause($m::claude_failure_cause(&given(w[1], w[2]), &t(3))).to_string(),
+                    x => panic!("bad case {x}"),
+                }
+            }
+
+            /// the five perf lanes in order: grokfail, agyfail, claude, title, models
+            pub fn lanes(class: &str, listing: &str) -> Vec<Lane> {
+                let (g, a, c) = (class.to_string(), class.to_string(), class.to_string());
+                let title = Some(class.to_string());
+                let text = class.to_string();
+                let m = listing.to_string();
+                vec![
+                    Box::new(move || {
+                        let t = black_box(g.as_str());
+                        (failure($m::grok_failure_of(t)) + cause($m::grok_cause_of(t))) as u64
+                    }),
+                    Box::new(move || {
+                        let t = black_box(a.as_str());
+                        (failure($m::agy_failure_of(t)) + cause($m::agy_cause_of(t))) as u64
+                            + $m::lost_conversation(t) as u64
+                    }),
+                    Box::new(move || {
+                        let t = black_box(c.as_str());
+                        (failure($m::claude_failure_kind(&None, t, false)) + cause($m::claude_failure_cause(&None, t))) as u64
+                    }),
+                    Box::new(move || {
+                        $m::plain_title(black_box(&title)).map_or(0, |v| v.len()) as u64 + $m::lines(&text) as u64
+                    }),
+                    Box::new(move || {
+                        let t = black_box(m.as_str());
+                        $m::parse_models(t).len() as u64 + state(&$m::agy_models_verdict(Some(0), t, "")) as u64
+                    }),
+                ]
+            }
+        }
+    };
 }
+host!(hand, on_hand);
+host!(sol, on_sol);
 
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
-    let t = |i: usize| text_of(w[i]);
-    match w[0] {
-        "CL" => {
-            let (s, n) = (t(1), w[2].parse::<i64>().unwrap());
-            both!(w, format!("{}|{}", b(hand::clip_truncated(&s, n)), dig(hand::clip_value(&s, n).as_bytes())),
-                  format!("{}|{}", b(sol::clip_truncated(&s, n)), dig(sol::clip_value(&s, n).bytes())))
-        }
-        "LN" => { let s = t(1); both!(w, hand::lines(&s).to_string(), sol::lines(&s).to_string()) }
-        "PT" => {
-            let (has, s) = (w[1] == "1", t(2));
-            let hp = if hand::plain_title_has(has, &s) { format!("S{}", dig(hand::plain_title_text(has, &s).as_bytes())) } else { "N".into() };
-            let sp = if sol::plain_title_has(has, &s) { format!("S{}", dig(sol::plain_title_text(has, &s).bytes())) } else { "N".into() };
-            both!(w, hp, sp)
-        }
-        "GF" => { let s = t(1); both!(w, hand::grok_failure_of(&s).to_string(), sol::grok_failure_of(&s).to_string()) }
-        "GC" => { let s = t(1); both!(w, hand::grok_cause_of(&s).to_string(), sol::grok_cause_of(&s).to_string()) }
-        "AK" => {
-            let (hn, n, ha, a, web) = (w[1] == "1", t(2), w[3] == "1", t(4), w[5] == "1");
-            both!(w, format!("{}|{}", hand::activity_kind(hn, &n, ha, &a, web), hand::activity_action(hn, &n, ha, &a, web)),
-                  format!("{}|{}", sol::activity_kind(hn, &n, ha, &a, web), sol::activity_action(hn, &n, ha, &a, web)))
-        }
-        "MO" => { let s = t(1); both!(w, b(hand::model_ok(&s)).into(), b(sol::model_ok(&s)).into()) }
-        "NS" => { let s = t(1); both!(w, b(hand::not_signed_in(&s)).into(), b(sol::not_signed_in(&s)).into()) }
-        "LC" => { let s = t(1); both!(w, b(hand::lost_conversation(&s)).into(), b(sol::lost_conversation(&s)).into()) }
-        "AF" => { let s = t(1); both!(w, hand::agy_failure_of(&s).to_string(), sol::agy_failure_of(&s).to_string()) }
-        "AC" => { let s = t(1); both!(w, hand::agy_cause_of(&s).to_string(), sol::agy_cause_of(&s).to_string()) }
-        "PV" => {
-            let s = t(1);
-            both!(w, format!("{}|{}|{}|{}", b(hand::version_has(&s)), hand::version_major(&s), hand::version_minor(&s), hand::version_patch(&s)),
-                  format!("{}|{}|{}|{}", b(sol::version_has(&s)), sol::version_major(&s), sol::version_minor(&s), sol::version_patch(&s)))
-        }
-        "OL" => {
-            let (v, m) = (ints(w[1]), ints(w[2]));
-            both!(w, b(hand::older(&v, &m)).into(), b(sol::older(&sol_ints(&v), &sol_ints(&m))).into())
-        }
-        "PM" => {
-            let s = t(1);
-            both!(w, format!("{}|{}", list(&hand::parse_models_ids(&s)), list(&hand::parse_models_labels(&s))),
-                  format!("{}|{}", list(&sol::parse_models_ids(&s)), list(&sol::parse_models_labels(&s))))
-        }
-        "MS" => {
-            let (hc, code, out, err) = (w[1] == "1", w[2].parse::<i64>().unwrap(), t(3), t(4));
-            both!(w, hand::models_state(hc, code, &out, &err).to_string(), sol::models_state(hc, code, &out, &err).to_string())
-        }
-        "CK" => {
-            let (hk, k, m, lim) = (w[1] == "1", t(2), t(3), w[4] == "1");
-            both!(w, hand::claude_failure_kind(hk, &k, &m, lim).to_string(), sol::claude_failure_kind(hk, &k, &m, lim).to_string())
-        }
-        "CC" => {
-            let (hk, k, m) = (w[1] == "1", t(2), t(3));
-            both!(w, hand::claude_failure_cause(hk, &k, &m).to_string(), sol::claude_failure_cause(hk, &k, &m).to_string())
-        }
-        x => panic!("bad case {x}"),
-    }
+    format!("{}\t{}", on_hand::case(&w), on_sol::case(&w))
 }
 
-fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
-
-/// one hand / Pruv lane pair, timed alternately (hand round, Pruv round, ...) so drift hits both: median ns and allocs
-/// per round, and a check value folded from the results
-fn pair(name: &str, n: &str, rounds: usize, mut fh: impl FnMut() -> u64, mut fp: impl FnMut() -> u64) {
-    let (ch, cp) = (fh(), fp());
-    let (mut th, mut tp, mut ah, mut ap) = (Vec::new(), Vec::new(), 0u64, 0u64);
-    for _ in 0..rounds {
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let t0 = Instant::now();
-        black_box(fh());
-        th.push(t0.elapsed().as_nanos());
-        let a1 = ALLOCS.load(Ordering::Relaxed);
-        let t1 = Instant::now();
-        black_box(fp());
-        tp.push(t1.elapsed().as_nanos());
-        ah += a1 - a0;
-        ap += ALLOCS.load(Ordering::Relaxed) - a1;
-    }
-    println!("{{\"lane\":\"{name}_hand\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{},\"check\":{ch}}}", median(th), ah / rounds as u64);
-    println!("{{\"lane\":\"{name}_pruv\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{},\"check\":{cp}}}", median(tp), ap / rounds as u64);
-}
+// ---------------------------------------------------------------- perf (smoke)
+const NAMES: [&str; 5] = ["grokfail", "agyfail", "claude", "title", "models"];
 
 /// classifier text of `n` bytes with no pattern hit: ASCII words with near-miss prefixes and an astral char
 fn class_text(n: usize) -> String {
@@ -156,21 +200,41 @@ fn models_text(n: usize, lines: usize) -> String {
     s
 }
 
+fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
+
+/// one hand / Pruv lane pair per cell, timed alternately (the order flips each round) so drift hits both
 fn perf(rounds: usize, nclass: usize, nmodels: usize, nlines: usize) {
-    let t = class_text(nclass);
-    let n = format!("{nclass}");
-    pair("grokfail", &n, rounds, || hand::grok_failure_of(&t) as u64 + hand::grok_cause_of(&t) as u64,
-         || sol::grok_failure_of(&t) as u64 + sol::grok_cause_of(&t) as u64);
-    pair("agyfail", &n, rounds, || hand::agy_failure_of(&t) as u64 + hand::agy_cause_of(&t) as u64 + hand::lost_conversation(&t) as u64,
-         || sol::agy_failure_of(&t) as u64 + sol::agy_cause_of(&t) as u64 + sol::lost_conversation(&t) as u64);
-    pair("claude", &n, rounds, || hand::claude_failure_kind(false, "", &t, false) as u64 + hand::claude_failure_cause(false, "", &t) as u64,
-         || sol::claude_failure_kind(false, "", &t, false) as u64 + sol::claude_failure_cause(false, "", &t) as u64);
-    pair("title", &n, rounds, || hand::plain_title_text(true, &t).len() as u64 + hand::lines(&t) as u64,
-         || sol::plain_title_text(true, &t).bytes().len() as u64 + sol::lines(&t) as u64);
-    let m = models_text(nmodels, nlines);
-    let n = format!("{nmodels}/{nlines}");
-    pair("models", &n, rounds, || hand::parse_models_ids(&m).len() as u64 + hand::models_state(true, 0, &m, "") as u64,
-         || sol::parse_models_ids(&m).len() as u64 + sol::models_state(true, 0, &m, "") as u64);
+    let (class, listing) = (class_text(nclass), models_text(nmodels, nlines));
+    let (hand, pruv) = (on_hand::lanes(&class, &listing), on_sol::lanes(&class, &listing));
+    for (k, name) in NAMES.iter().enumerate() {
+        let n = if *name == "models" { format!("{nmodels}/{nlines}") } else { format!("{nclass}") };
+        let pair = [&hand[k], &pruv[k]];
+        let checks = [pair[0](), pair[1]()];
+        let mut times: [Vec<u128>; 2] = [Vec::new(), Vec::new()];
+        for r in 0..rounds {
+            for j in 0..2 {
+                let x = (r + j) % 2;
+                let t = Instant::now();
+                black_box(pair[x]());
+                times[x].push(t.elapsed().as_nanos());
+            }
+        }
+        for (x, lane) in ["hand", "pruv"].iter().enumerate() {
+            println!("{{\"lane\":\"{name}_{lane}\",\"n\":\"{n}\",\"median_ns\":{},\"check\":{}}}", median(times[x].clone()), checks[x]);
+        }
+    }
+}
+
+fn mem(nclass: usize, nmodels: usize, nlines: usize, lane: &str) {
+    let (class, listing) = (class_text(nclass), models_text(nmodels, nlines));
+    let (name, side) = lane.rsplit_once('_').unwrap();
+    let lanes = if side == "hand" { on_hand::lanes(&class, &listing) } else { on_sol::lanes(&class, &listing) };
+    let run = &lanes[NAMES.iter().position(|n| *n == name).expect("lane")];
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
 }
 
 fn main() {
@@ -183,6 +247,7 @@ fn main() {
             print!("{out}");
         }
         "perf" => perf(a[2].parse().unwrap(), a[3].parse().unwrap(), a[4].parse().unwrap(), a[5].parse().unwrap()),
+        "mem" => mem(a[2].parse().unwrap(), a[3].parse().unwrap(), a[4].parse().unwrap(), &a[5]),
         x => panic!("bad mode {x}"),
     }
 }
