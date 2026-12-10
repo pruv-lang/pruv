@@ -1,0 +1,7 @@
+// LG7-9 (R-6g-14a): an entry claims its inout String keeps its length across an append
+pub fn write_to(s: str, inout out: String) -> () ! alloc
+  requires len(out) + len(s) <= 1099511627776
+  ensures len(out) == len(old(out))
+{
+  out = string_push_str(move out, s);
+}

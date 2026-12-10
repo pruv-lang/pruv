@@ -3335,11 +3335,46 @@ set_at(inout w, 0, 7);
   code the builder forms become `s.push_str(t)`, `s.push(c)`, `s.truncate(n)` on the reference with no clone and
   no `mem::take`; under `--no-verify` a take-function round trip is `*s = f(::std::mem::take(s), ..)`. LLVM passes a
   `noalias nocapture` pointer to the caller's `{ptr, len, cap}` slot and grows the buffer in place (`realloc` through
-  the slot), the same code as for a `let mut` String local. A host entry (root `pub`) with an `inout String`
-  parameter is `type/entry_signature` (bindings do not map `&mut String` across the host ABI): keep the `inout`
-  function internal and expose an entry that owns the String and returns it.
+  the slot), the same code as for a `let mut` String local. A host entry (root `pub`) may take an `inout String`
+  under R-6g-14a.
   Tests: `tests/spec/r6g_14_inout_string.pruv`, `tests/spec/r6g_14_inout_string_post.pruv`,
   `tests/runtime/gapfix25_rt_inout_string.pruv` (and its `_nv` twin), `tests/must_reject/gapfix25_*.pruv`.
+- R-6g-14a **`inout String` host entry parameters (LG7-9, LMAPPLAN134-G1).** A root `pub fn` may declare
+  `inout out: String`; the Rust output and the `--rust-bindings` of the LLVM output both expose `out: &mut String`
+  (hand Rust `pub fn write_to(s: &str, out: &mut String)`). Inside the entry the parameter follows R-6g-14 unchanged.
+  Length: on entry `len(out)` (bytes) <= 2^40 is checked before the representation checks, the `requires` and the first
+  write, in every mode (`--trust-callers` and `--no-verify` too; message `pruv: invalid representation: n (str length)`,
+  exit 101), so the verifier assumes it like every host `str` (section 7, "Length bound at host boundaries"). Growth
+  inside is bounded as for an internal `inout String`: proved in verified code (an append needs a `requires` on
+  `len(out)`, else `verify/call_requires`), checked before the growth otherwise. `old(out)` is the entry value; the host
+  caller learns the final length only from the `ensures`. Rust output: the entry is `out: &mut String` with the
+  length check in the public wrapper and the body called with the same reference (no clone, no `mem::take` in verified
+  code). LLVM: only the typed entry `pruv_abi_<f>__typed` exists; it takes a `pruv_owned_v1 *` to a `{ptr, len, cap}`
+  slot and hands that slot to the body as its own inout String slot (in-place growth through `realloc`, R-6g-14). The
+  binding checks the length and writes nothing to `*out` before the call. A non-empty String with capacity <= 2^40
+  lends its own block (capacity included) and, after the call, the String rebuilt from the UPDATED slot
+  (`pruv__adopt_string`) is written over `*out` without dropping the old value, whose block the slot took over. An
+  empty String goes over as null / 0 / 0, and a capacity above 2^40 (length within the bound) as an exact-capacity
+  copy (normalised, not truncated); in both cases `*out` keeps its own block until the call returns, and the rebuilt
+  String is assigned over it (dropping a reserved block then). So the entry's checks of the other inputs (a `str` over
+  2^40, a bad record) and the `requires` run before any write, and a stop there leaves `*out`, its capacity included,
+  as it was. It never assumes Rust
+  `String` field order. A stop inside the entry (a failed `requires`, a growth past 2^40 under `--no-verify`) exits the
+  process (R-6p-11), so no path frees the caller's block twice or after a `realloc`. The entry keeps its typed symbol
+  even when another parameter would take the host-view shape
+  ([record vector and inout String](tests/spec/r6g_14a_inout_hostview.pruv)). Allocator: the slot's block is the host's own, so the body grows and frees it with the
+  host's allocator; this needs the runtime built with `PRUV_RUST_ALLOCATOR`, and the binding references the runtime
+  marker `pruv_runtime_rust_allocator_v2`, so linking against a `malloc` runtime fails at link time instead of copying
+  the String in and out on every call (a copy per call would cost O(len) where Rust costs O(1)). Cost: O(1) handoff,
+  zero bytes copied (below a 2^40 capacity), the realloc count of the hand Rust `push_str` loop. A raw C export is `codegen/unsupported_type`
+  (`&mut String` has no C ABI; also under manifest `raw_entries = "c"`). `inout str` stays `type/inout_type`,
+  an `inout Vec<String>` entry parameter stays `type/entry_signature`, and aliasing stays `type/inout_alias`
+  ([inout str](tests/spec/r6g_14a_inout_str.pruv), [inout Vec<String>](tests/spec/r6g_14a_inout_vec_string.pruv)).
+  Tests: [runtime](tests/runtime/gapfix25_rt_entry_string.pruv),
+  [typed only](tests/spec/r6p_13_string_inout.pruv), [growth without requires](tests/must_reject/gapfix25_entry_growth.pruv),
+  [length claim](tests/must_reject/gapfix25_entry_old_len.pruv), [allocator counts, stop order and no raw symbol](tests/abi/check_owned_string.py),
+  [check order and over-bound check](pruvc-rs/crates/pruv-core/src/bindings.rs) (unit test
+  `inout_string_checks_first_and_writes_back_after_call`).
 - **Generics.** `fn swap<T: Element>(inout a: [T], ...)` works like any G3 function; `swap::<i64>(inout w, i, j)`
   (`examples/g5_generic_swap.pruv`). It is specialized per element type, also across modules.
 - **Loops.** A loop that passes an array as `inout` treats it as changed: an `inout` parameter or a local keeps its
@@ -5485,7 +5520,7 @@ read by the checker, the verifier and both backends.
   once to the body on success and unwinds on failure. Descriptor handoff costs O(1) with zero copied bytes.
   Nested validation costs O(n) in the elements visited. Vector `inout`, invariant-bearing state or vector
   elements, scalar `inout`, and non-first state remain `type/entry_signature`; R-6p-21 admits record vector elements that hold `Vec` fields ([accept](tests/spec/r6p_8_reject_llvm.pruv)) while a `HashMap` field stays `codegen/unsupported_type` on LLVM ([reject](tests/spec/r6p_8_reject_map_element_llvm.pruv)); the state is a public
-  non-generic struct. `inout String` is `type/entry_signature` (R-6g-14), `inout str` is `type/inout_type`, `take str` is `type/foreign_move`,
+  non-generic struct. `inout String` is admitted by R-6g-14a (`&mut String`, typed entry only), `inout str` is `type/inout_type`, `take str` is `type/foreign_move`,
   nested vectors (`Vec<Vec<i64>>`, internal only by R-6e-22b) are `type/entry_signature` (a bare result is R-6f-12a, a bare read parameter R-6f-12b), and non-i64 integer vector elements
   (`Vec<u16>`) are `small_int_unsupported` (stage `type` since R-6p-5d; `Vec<u8>` stays stage `parse`). R-6p-12 admits direct scalar vectors on LLVM and R-6p-13 admits direct String. R-6p-14 admits eligible record vectors and R-6p-15 admits first inout flat state. Owned enum and tuple entries follow R-6p-16 and R-6p-17. Other newly admitted signatures have no LLVM, LLVM Rust bindings
   or raw C ABI (`codegen/unsupported_type`).
@@ -5494,7 +5529,7 @@ read by the checker, the verifier and both backends.
   [LLVM](tests/spec/r6p_8_reject_llvm.pruv), [native record vector](tests/spec/r6p_14_struct_vec.pruv),
   [raw C](tests/must_reject/r6p_8_raw_c.pruv), [nested](tests/must_reject/r6p_8_vec_nested.pruv),
   [`Vec<u16>`](tests/must_reject/r6p_8_vec_u16.pruv), [`take str`](tests/must_reject/r6p_8_str_take.pruv),
-  [`inout String`](tests/must_reject/r6p_8_string_inout.pruv).
+  [`inout String`](tests/spec/r6p_13_string_inout.pruv) (R-6g-14a).
 - R-6p-9 **Narrow integers and `[u16]` at the LLVM host boundary (P12d).** On the LLVM backend a root host entry
   (and an implicit entry of a legacy file) may take and return `u8 u16 u32 u64 usize i8 i16 i32 isize` as the C
   integer of the declared width (`uint8_t` .. `int64_t`; `usize`/`isize` are 64-bit), take a read `sid: [u16]` as
@@ -5623,7 +5658,7 @@ read by the checker, the verifier and both backends.
   transfer, before requires. A subsequent failure releases each taken input once. Only a normal
   return writes the output, which the host frees once. Descriptor validation and handoff cost
   O(1) with zero buffer bytes copied. UTF-8 validation costs O(len). The Rust binding borrows, consumes or returns `PruvText`. Its constructors accept Rust text or validate a byte slice once. The typed entry relies on this UTF-8 invariant. Tests: [entries](tests/spec/r6f_4_take_string_llvm.pruv),
-  [inout rejection](tests/spec/r6p_13_string_inout.pruv),
+  [inout String, typed entry only (R-6g-14a)](tests/spec/r6p_13_string_inout.pruv),
   [`Result<i64, String>` result rejection](tests/must_reject/r6p_13_result_string.pruv), [C caller](tests/abi/winci/c_caller_p12g_str.c),
   [allocation counts and Rust bindings](tests/abi/check_owned_string.py).
 
@@ -7677,7 +7712,7 @@ and collection fields of ordinary record parameters outside R-6p-8: those
 lengths are not walked per call, so the caller keeps them at most 2^40 from the last entry call on (section 7 caller
 obligations):
 - Generated Rust (every output form): every public function that takes an array or `str` (including an `inout` array)
-  starts with one check per such parameter, `pruv: invalid representation: n (array length)` / `(str length)`, exit
+  starts with one check per such parameter (an `inout String` too, R-6g-14a), `pruv: invalid representation: n (array length)` / `(str length)`, exit
   101 when not caught. A public function without `requires` that has such a parameter is emitted like one with
   `requires`: a private body `f__pruv_body` and the public `f` that runs the checks and calls it. Verified Pruv callers
   call the body (the caller proved the bound), so the check runs once per host call and never on an internal call;

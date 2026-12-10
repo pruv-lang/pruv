@@ -1058,7 +1058,8 @@ must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	default=
 must_reject|tests/must_reject/gapfix25_alias_twice.pruv	1 case: obl=0 1	default=61362dc16049
 must_reject|tests/must_reject/gapfix25_call_len.pruv	1 case: obl=3 1	default=0f30ae122c4a
 must_reject|tests/must_reject/gapfix25_contract.pruv	1 case: obl=0 1	default=d091cdf21d1c
-must_reject|tests/must_reject/gapfix25_entry.pruv	1 case: obl=0 1	default=8104d3e1c550
+must_reject|tests/must_reject/gapfix25_entry_growth.pruv	1 case: obl=1 1	default=ed282b1d961a
+must_reject|tests/must_reject/gapfix25_entry_old_len.pruv	1 case: obl=2 1	default=97097a9d59d9
 must_reject|tests/must_reject/gapfix25_field_len.pruv	1 case: obl=3 1	default=c8dcced98157
 must_reject|tests/must_reject/gapfix25_immutable.pruv	1 case: obl=0 1	default=fd68a6a724a7
 must_reject|tests/must_reject/gapfix25_index_read.pruv	1 case: obl=0 1	default=c805740ffd2d
@@ -1991,7 +1992,6 @@ must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: obl=0 1	default
 must_reject|tests/must_reject/r6p_8_state_position.pruv	1 case: obl=0 1	default=ebb37cefd02e
 must_reject|tests/must_reject/r6p_8_str_inout.pruv	1 case: obl=0 1	default=2960b0cc897f
 must_reject|tests/must_reject/r6p_8_str_take.pruv	1 case: obl=0 1	default=4a9db665ab7a
-must_reject|tests/must_reject/r6p_8_string_inout.pruv	1 case: obl=0 1	default=d30539534fa7
 must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	default=8c66a5f36852
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	default=c77d1e61afb1
 must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	default=52b7f0a6eea5
@@ -2814,6 +2814,7 @@ runtime|tests/runtime/g9_r26_ctor_payload_select.pruv	1 case: obl=6 1	default=09
 runtime|tests/runtime/g9_r27_ctor_copy_budget.pruv	1 case: obl=3 1	default=5e4900c447db
 runtime|tests/runtime/g9_r28_ctor_scalar_select.pruv	1 case: obl=5 1	default=91583c7d7aad
 runtime|tests/runtime/g9_r29_ret_move_position.pruv	1 case: obl=35 1	default=05c7fc5f776a
+runtime|tests/runtime/gapfix25_rt_entry_string.pruv	1 case: obl=12 1	default=bdbba6a91d78
 runtime|tests/runtime/gapfix25_rt_inout_string.pruv	1 case: obl=41 1	default=6f3509b263e7
 runtime|tests/runtime/gapfix25_rt_inout_string_nv.pruv	1 case: obl=41 1	default=519b24cd83a8
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	default=b734a4ca6c38

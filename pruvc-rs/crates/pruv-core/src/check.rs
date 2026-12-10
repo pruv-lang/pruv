@@ -4243,14 +4243,6 @@ impl Checker {
                 return Err(terr(f.line, f.col, "entry_signature",
                     format!("host entry {} cannot take scalar inout parameter {}", f.name, p.name), ""));
             }
-            // GAPFIX-25: an inout String is a Pruv-internal buffer parameter; a host entry would have to adopt the
-            // host's String allocation on the LLVM back end, which the inout array binding path does not do
-            if let Some(p) = f.params.iter().find(|p| p.mode_pos.is_some() && p.ty == "string") {
-                let (line, col) = p.mode_pos.unwrap_or((f.line, f.col));
-                return Err(terr(line, col, "entry_signature",
-                    format!("host entry {} cannot take inout String parameter {}", f.name, p.name),
-                    "keep the inout String function internal and expose an entry that owns the String and returns it"));
-            }
             for (j, p) in f.params.iter().enumerate() {
                 if GType::from_key(&p.ty).is_array() && resizes.contains(&(f.name.clone(), j)) {
                     let (line, col) = p.mode_pos.unwrap_or((f.line, f.col));
@@ -4309,6 +4301,8 @@ impl Checker {
                 !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed) || *i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
+                    // R-6g-14a (LG7-9): an `inout String` parameter (Rust `&mut String`)
+                    || p.mode_pos.is_some() && p.ty == "string"
                     // R-6f-9 (LG-13): a read or `take` `Vec<String>` parameter (Rust `&Vec<String>` / `Vec<String>`).
                     || p.mode_pos.is_none() && p.ty == "vec<string>"
                     || crate::llvmgen::host_nested_vec_param(p).is_some()

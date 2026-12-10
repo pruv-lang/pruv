@@ -1,1 +1,1 @@
-{"backend":"llvm","stage":"type","code":"entry_signature"}
+{"backend": "llvm", "gen_contains": ["define i64 @pruv_abi_edit__typed("], "gen_absent": ["define i64 @pruv_abi_edit("]}
