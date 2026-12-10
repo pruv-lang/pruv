@@ -2901,7 +2901,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `inout`, the host changes the vector between calls), unit test `elem_touch::gapfix21_tests::option_binder_projection`.
   GAPFIX-23 (2026-12-10), host view of read record vectors (LLVM output with `--rust-bindings`, verified only). A read
   parameter `q: Vec<S>` (S a host record, not `take`, `inout` or by-reference, entry not mixed) is a host view when
-  every contract mentions it only as `len(q)` and the body uses it only as `len(q)`, `vec_get(q, i)` or passed whole
+  every contract mentions it only as `len(q)` (GAPFIX-27 below: only `requires`) and the body uses it only as `len(q)`, `vec_get(q, i)` or passed whole
   to a read `Vec<S>` parameter of a Pruv function that is itself a host view (closure). For a host view, what is
   borrowed: the host's `&Vec<S>` buffer itself for the call (data pointer and the real length; no mirror array is
   built). What is checked, where: the binding checks the length against 2^40 before the call, as for any vector; the
@@ -2953,6 +2953,21 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [equality site](tests/runtime/g26_rt_hostview_eq_site.pruv) (both back ends: a field over 2^40 compared only by
   `string_eq` and an unread nested string over 2^40 do not stop the call; [its --no-verify run](tests/runtime/g26_rt_hostview_eq_site_nv.pruv) stops),
   [length site](tests/runtime/g26_rt_hostview_site_len.pruv) (the same field read by `len` at another site stops in every mode).
+  GAPFIX-27 (2026-12-10), nested host views. Only executed code decides whether a read `Vec<S>` parameter is a host
+  view: `requires` (checked at the entry) may still mention it only as `len(q)`, but `ensures`, loop invariants and
+  `decreases` and `assert`s, which verified output erases, may read its elements (`q[j].f`); the rule above for the
+  body is unchanged. A `Vec<String>` field or payload inside a viewed value (a host-view element, a record or enum
+  parameter) is the host's own String buffer, not a view array built per call: under Rust's `{cap, ptr, len}` String
+  layout (the once-per-process probe of R-6f-12b / LMAPAU-P1) the buffer read from 8 bytes in is a run of
+  `{ptr, len, _}` cells, and the LLVM body reads only the ptr and length words of a `Vec<String>` element (the third
+  word is the next String's capacity, past the buffer for the last cell). Each String length of that field is checked
+  against 2^40 where the view is made (one combined test, then the exact check names the first). Any other String
+  layout keeps the per-call view array. So a read-only entry whose element reads reach only String, `Vec<String>`,
+  enum and `Option<String>` fields allocates nothing per call; nested record vectors are still built and kept per
+  call. rs/rust and the raw C entry are unchanged; `--no-verify` keeps the mirror path (its `Vec<String>` fields use
+  the same buffer view). Test:
+  [nested host view](tests/runtime/g27_rt_nested_hostview.pruv) (both back ends; the harness counts 0 allocations
+  over 300 read-only calls).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view

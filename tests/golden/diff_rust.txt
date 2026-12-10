@@ -6051,6 +6051,7 @@ runtime|tests/runtime/g24_rt_vec_record_inout.pruv	4 cases: ok 4	VT=68ee0267d4fc
 runtime|tests/runtime/g26_rt_hostview_eq_site.pruv	4 cases: ok 4	VT=f2b06b066428	Vt=2aac6306b812	vT=3c44f6c12cc3	vt=3c44f6c12cc3
 runtime|tests/runtime/g26_rt_hostview_eq_site_nv.pruv	4 cases: ok 4	VT=f2b06b066428	Vt=2aac6306b812	vT=3c44f6c12cc3	vt=3c44f6c12cc3
 runtime|tests/runtime/g26_rt_hostview_site_len.pruv	4 cases: ok 4	VT=7ea1f4777b67	Vt=cca561fb63d7	vT=58f12a2697f4	vt=a38f4fd7e4ff
+runtime|tests/runtime/g27_rt_nested_hostview.pruv	4 cases: ok 4	VT=5b5a0f3790df	Vt=9558782dbb05	vT=ae56f680cb4d	vt=4be18cbf2e11
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	4 cases: ok 4	VT=0dc5e655ab5a	Vt=0dc5e655ab5a	vT=ac9480d61560	vt=ac9480d61560
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	4 cases: ok 4	VT=bfed12a0eb82	Vt=bfed12a0eb82	vT=bf029efee458	vt=bf029efee458
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	4 cases: ok 4	VT=abc6a89ce543	Vt=abc6a89ce543	vT=efe17ab5f571	vt=efe17ab5f571

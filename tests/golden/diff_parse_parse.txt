@@ -6145,6 +6145,7 @@ runtime|tests/runtime/g24_rt_vec_record_inout.pruv	1 case: ok 1	parse=783eba1276
 runtime|tests/runtime/g26_rt_hostview_eq_site.pruv	1 case: ok 1	parse=78f1c563781c
 runtime|tests/runtime/g26_rt_hostview_eq_site_nv.pruv	1 case: ok 1	parse=c5dd1e82049f
 runtime|tests/runtime/g26_rt_hostview_site_len.pruv	1 case: ok 1	parse=dc1ac50f8e63
+runtime|tests/runtime/g27_rt_nested_hostview.pruv	1 case: ok 1	parse=bb76db159136
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: ok 1	parse=26315b7d82a0
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: ok 1	parse=0114015ad78b
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: ok 1	parse=bf8bc26c7b5f

@@ -16117,7 +16117,7 @@ fn requires_bound_elems(f: &Function, q: &str) -> bool {
 /// each `vec_get` fills a mirror element view through the binding's `pruv_hl_<f>_<p>` shim (its touched parts only;
 /// LTO inlines it). Any other mention keeps the mirror array path. The raw C entry keeps the mirror ABI.
 pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -> HashSet<(String, String)> {
-    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    use crate::foreign_shim::{walk_expr, Node};
     let mut out = HashSet::new();
     let Some(x) = &prog.explicit else { return out };
     if !verified { return out; }
@@ -16156,11 +16156,14 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
             }
             _ => {}
         };
-        for e in f.requires.iter().chain(f.ensures.iter()) {
+        // GAPFIX-27: only executed code counts. `requires` runs in the checked `__pruv_entry` (it may say `len(p)`
+        // only); `ensures`, loop invariants / decreases and `assert`s are erased in verified output, so they may read
+        // elements (`p[j].kind`) without the binding building them.
+        for e in &f.requires {
             walk_expr(e, &mut visit);
         }
         contract.set(false);
-        walk_stmts(&f.body, &mut visit);
+        walk_exec_stmts(&f.body, &mut visit);
         (!bad && ok == total).then_some(edges)
     };
     for (f, mk) in prog.functions.iter().zip(&x.fns) {
@@ -16185,6 +16188,28 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
         }
     }
     out
+}
+
+/// GAPFIX-27: `foreign_shim::walk_stmts` without the parts verified output erases (loop invariants and decreases,
+/// `assert`s): the statements and expressions that run.
+fn walk_exec_stmts(stmts: &[Stmt], f: &mut dyn FnMut(crate::foreign_shim::Node<'_>)) {
+    use crate::foreign_shim::{walk_expr, Node};
+    for s in stmts {
+        match s {
+            Stmt::Let(l) => { f(Node::Let(l)); walk_expr(&l.value, f); }
+            Stmt::Assign(a) => walk_expr(&a.value, f),
+            Stmt::IndexAssign(a) => { walk_expr(&a.index, f); walk_expr(&a.value, f); }
+            Stmt::If(i) => { walk_expr(&i.cond, f); walk_exec_stmts(&i.then, f); walk_exec_stmts(&i.els, f); }
+            Stmt::While(w) => { walk_expr(&w.cond, f); walk_exec_stmts(&w.body, f); }
+            Stmt::ForMap(w) => { f(Node::ForMap(w)); walk_expr(&w.place, f); walk_exec_stmts(&w.body, f); }
+            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Assert(_) => {}
+            Stmt::Return(r) => if let Some(v) = &r.value { walk_expr(v, f); },
+            Stmt::Par(x) => for c in &x.calls { walk_expr(c, f); },
+            Stmt::ExprStmt(x) => walk_expr(&x.expr, f),
+            Stmt::FieldAssign(x) => walk_expr(&x.value, f),
+            Stmt::Match(m) => { walk_expr(&m.scrutinee, f); for arm in &m.arms { walk_exec_stmts(&arm.body, f); } }
+        }
+    }
 }
 
 /// GAPFIX-23: the `define` block of `def` (`@name(`) in `text`, as (start, end) byte offsets.

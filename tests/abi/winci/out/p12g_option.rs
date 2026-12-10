@@ -158,6 +158,37 @@ mod pruv_conv {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
     }
+    /// GAPFIX-27: a view of a read `Vec<String>` inside a viewed value with no per-call array. Under Rust's
+    /// { cap, ptr, len } String order (probed once per process against a String whose three words differ) the host
+    /// buffer read from 8 bytes in is a run of Pruv { ptr, len, _ } descriptors; the LLVM body reads a `vec<string>`
+    /// element's ptr and len words only (LMAPAU-P1), never the third (the next String's cap, past the buffer for the
+    /// last). Every length is checked against 2^40 (one OR, then the exact check names the first). Any other order
+    /// keeps the collected views.
+    pub fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
+        use ::std::sync::atomic::{AtomicU8, Ordering};
+        static ORDER: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 { cap, ptr, len }, 2 other
+        pruv_ck(s.len());
+        let mut order = ORDER.load(Ordering::Relaxed);
+        if order == 0 {
+            let mut p = ::std::string::String::with_capacity(3);
+            p.push('a');
+            order = 2;
+            if ::std::mem::size_of::<::std::string::String>() == 24 && ::std::mem::align_of::<::std::string::String>() == 8 && p.capacity() != p.len() {
+                let w: [usize; 3] = unsafe { ::std::mem::transmute_copy(&p) };
+                if w == [p.capacity(), p.as_ptr() as usize, p.len()] { order = 1; }
+            }
+            ORDER.store(order, Ordering::Relaxed);
+        }
+        if order != 1 {
+            let a: ::std::vec::Vec<::std::mem::ManuallyDrop<PruvText>> = s.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect();
+            return keep(k, a);
+        }
+        let mut m = 0usize;
+        for x in s { m |= x.len(); }
+        if (m as u64) > (1u64 << 40) { for x in s { pruv_ck(x.len()) } }
+        let data = if s.is_empty() { ::std::ptr::null_mut() } else { unsafe { (s.as_ptr() as *mut u8).add(8) } };
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data, len: s.len() as i64, cap: s.len() as i64 }) }
+    }
     /// GAPFIX-21: an empty buffer for a part the entry never reads.
     pub fn blank_owned<T>() -> PruvOwned<T> {
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) }
@@ -176,7 +207,7 @@ mod pruv_conv {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
-    pub fn view_Event(x: &super::Event, k: &mut Keep) -> pe::Event { pe::Event { kind: view_EventKind((&x.kind), &mut *k), status: view_Status((&x.status), &mut *k), at_ms: match (&x.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str((&x.key)), ids: view_slice((&x.ids)), latest: match (&x.latest) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_Inner(pruv_v, &mut *k)), ::std::option::Option::None => pe::PruvOption::None }, note: match (&x.note) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_str(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, flag: match (&x.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: view_slice((&x.bits)), labels: { pruv_ck((&x.labels).len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (&x.labels).iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect(); keep(k, a) }, items: { pruv_ck((&x.items).len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (&x.items).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Inner(e, &mut *k))).collect(); keep(k, a) } } }
+    pub fn view_Event(x: &super::Event, k: &mut Keep) -> pe::Event { pe::Event { kind: view_EventKind((&x.kind), &mut *k), status: view_Status((&x.status), &mut *k), at_ms: match (&x.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str((&x.key)), ids: view_slice((&x.ids)), latest: match (&x.latest) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_Inner(pruv_v, &mut *k)), ::std::option::Option::None => pe::PruvOption::None }, note: match (&x.note) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_str(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, flag: match (&x.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: view_slice((&x.bits)), labels: view_strs(&mut *k, (&x.labels)), items: { pruv_ck((&x.items).len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (&x.items).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Inner(e, &mut *k))).collect(); keep(k, a) } } }
     pub fn move_Event(x: super::Event) -> pe::Event { let super::Event { kind, status, at_ms, key, ids, latest, note, flag, bits, labels, items } = x; pe::Event { kind: move_EventKind(kind), status: move_Status(status), at_ms: match at_ms { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: text_in(key), ids: vec_in(ids), latest: match latest { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(move_Inner(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, note: match note { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(text_in(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, flag: match flag { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: vec_in(bits), labels: { let pruv_m = labels; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(text_in).collect::<::std::vec::Vec<PruvText>>()) }, items: { let pruv_m = items; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(|e| move_Inner(e)).collect::<::std::vec::Vec<_>>()) } } }
     pub fn view_Inner(x: &super::Inner, k: &mut Keep) -> pe::Inner { pe::Inner { ids: view_slice((&x.ids)) } }
     pub fn move_Inner(x: super::Inner) -> pe::Inner { let super::Inner { ids } = x; pe::Inner { ids: vec_in(ids) } }
