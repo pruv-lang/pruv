@@ -1,12 +1,12 @@
-// LMAP-AY output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
-// run.py's lair copy holds lair.ts (the exact source lines of src/backend/provider-accounts.ts at 5a1b2e62, asserted
-// line by line: MAX_REDACTED_VALUE, REDACTED, everKeys / everKeysEscaped / rememberRedacted / addRedacted,
-// registerRedactedValue, redactProviderKeys .. failureTable, plus a glue tail: `tablesOf` = a fresh failureTable (the
-// Lair one caches it per form, same table), the module sets exported, a `setKeys` that fills them) and spec.ts =
-// lair.ts with the port's rule (README KD-1: `trim()` is ASCII 9..13 and 32). Node strips the types and runs the lines
-// as written; node:crypto and the rest of the file are never loaded.
+// LMAP-AY / LMAP-ZP output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line
+// per case. run.py's lair copy holds lair.ts (the exact source lines of src/backend/provider-accounts.ts at dc75b4738,
+// asserted by line number and sha256: MAX_REDACTED_VALUE, REDACTED, everKeys / everKeysEscaped / rememberRedacted /
+// addRedacted, registerRedactedValue, stderrDiagnosticTail, redactProviderKeys .. failureTable, plus a glue tail:
+// `tablesOf` = a fresh failureTable (the Lair one caches it per form, same table), the module sets exported, a `setKeys`
+// that fills them) and spec.ts = lair.ts with the port's rules (README KD-1: `trim()` is ASCII 9..13 and 32; KD-3: a
+// pair cut by `slice(-max)` is dropped whole). Node strips the types and runs the lines as written.
 // Encodings (harness.rs prints the same): a text is the hex of its UTF-8 bytes; a text list is `L` + `,`-joined hex
-// items; an int list is `I` + `,`-joined decimals; a bool is 0 / 1.
+// items; an int list is `I` + `,`-joined decimals; a bool is 0 / 1. A merged run list is the flat [start, end, ..] list.
 // failureTable is judged over the UTF-8 bytes of the pattern (each byte a char of a binary string): the port's table is
 // over bytes, the alphabet its KMP runs on (README "Bytes and units").
 import { readFileSync } from 'node:fs';
@@ -43,6 +43,11 @@ function one(m, c) {
       out = hx(well(m.redactFoundValues(unhex(w[3]), list(w[1]), unhex(w[2]), m.failureTable)));
       break;
     }
+    case 'S': { // stderrDiagnosticTail(buffer, cap, max) with everKeys = keys, everKeysEscaped = escaped
+      m.setKeys(list(w[1]), list(w[2]));
+      out = hx(well(m.stderrDiagnosticTail(unhex(w[5]), Number(w[3]), Number(w[4]))));
+      break;
+    }
     case 'T': out = I(m.failureTable(bytes(unhex(w[1])))); break;
     case 'M': out = I(m.mergeRunLists(ints(w[1]), ints(w[2]))); break;
     case 'G': { // the registerRedactedValue guard: did it register anything from empty sets
@@ -69,8 +74,9 @@ function one(m, c) {
 const lines = cases.map(c => {
   const [a, badA] = one(ts, c);
   const [b, badB] = one(spec, c);
-  // KD-1: the TS and spec columns differ (Unicode trim); LS: a result holds a lone surrogate (no case should)
-  const kd = a !== b ? 'KD1' : (badA || badB) ? 'LS' : '-';
+  // the TS and spec columns differ: KD3 (only the TS result holds a lone surrogate) or KD1 (Unicode trim); LS: a
+  // result holds a lone surrogate on both sides (no case should)
+  const kd = a !== b ? (badA && !badB ? 'KD3' : 'KD1') : (badA || badB) ? 'LS' : '-';
   return `${a}\t${b}\t${kd}`;
 });
 process.stdout.write(lines.join('\n') + '\n');
