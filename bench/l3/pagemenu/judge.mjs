@@ -1,6 +1,6 @@
-// LMAP-DS output judge. Usage: node judge.mjs <lair copy dir> <cases.txt> -> one `<ts>|<spec>` line per case.
-// run.py's lair copy `lair.ts` holds the exact Lair lines (asserted line by line against 74dc1179, README "Pieces"):
-// src/shared/preview-tab.ts l232 (PREVIEW_PAGE_MENU_ITEMS) and src/desktop/browser/page-menu.ts l12, l14, l16
+// LMAP-DS / LMAP-ZB output judge. Usage: node judge.mjs <lair copy dir> <cases.txt> -> one `<ts>|<spec>` line per case.
+// run.py's lair copy `lair.ts` holds the Lair lines at dc75b4738, each range asserted by line number and sha256:
+// src/shared/preview-tab.ts l255 (PREVIEW_PAGE_MENU_ITEMS) and src/desktop/browser/page-menu.ts l12, l14, l16
 // (constants), l24-25 (humanBasisValid), l30-31 (sameMenuLayout), l49 (webUrl), l56-64 (pageMenuFacts), l67-80
 // (pageMenuItems), plus one export line. page-menu.ts's electron / i18n imports are not copied (they serve
 // popupEditMenu); Node strips the types and runs the lines as written.
@@ -11,7 +11,8 @@
 //   `W text`                                 webUrl                                          -> T / F
 //   `K text`                                 pageMenuFacts({ linkURL: text }).link kept       -> T / F
 //   `S text`                                 pageMenuFacts({ selectionText: text }).selection -> hex, `N` for none
-//   `M link src media sel back fwd dl`       pageMenuItems(pageMenuFacts(..), state)         -> codes `c,c,..`
+//   `F link src media sel`                   pageMenuFacts(..) (media is a text)             -> `link,linkWeb,image,hasImage,selection`
+//   `M link src media sel back fwd dl`       pageMenuItems(pageMenuFacts(..), state)         -> item positions `c,c,..`
 //     (media `I` = 'image', else 'none'; back / fwd / dl are 0 / 1)
 // The spec column is the TS column except KD-1 (README): when `slice(0, MENU_TEXT_LIMIT)` cuts inside a surrogate
 // pair, the TS keeps a lone high surrogate (UTF-8 `EF BF BD` once encoded); the spec drops it.
@@ -26,6 +27,14 @@ const text = h => (h === '-' ? '' : Buffer.from(h, 'hex').toString('utf8'));
 const hex = s => Buffer.from(s, 'utf8').toString('hex') || '-';
 const tf = b => (b ? 'T' : 'F');
 const facts = (linkURL, srcURL, mediaType, selectionText) => m.pageMenuFacts({ linkURL, srcURL, mediaType, selectionText });
+
+// [TS, spec] of a selection: KD-1 drops a trailing lone high surrogate.
+function selection(s) {
+  if (s === undefined) return ['N', 'N'];
+  const last = s.charCodeAt(s.length - 1);
+  const spec = last >= 0xd800 && last <= 0xdbff ? s.slice(0, -1) : s;
+  return [hex(s), spec ? hex(spec) : 'N'];
+}
 
 function one(line) {
   const w = line.split(' ');
@@ -54,11 +63,14 @@ function one(line) {
     return `${v}|${v}`;
   }
   if (w[0] === 'S') {
-    const s = facts('', '', 'none', text(w[1])).selection;
-    if (s === undefined) return 'N|N';
-    const last = s.charCodeAt(s.length - 1);
-    const spec = last >= 0xd800 && last <= 0xdbff ? s.slice(0, -1) : s;
-    return `${hex(s)}|${spec ? hex(spec) : 'N'}`;
+    const [ts, spec] = selection(facts('', '', 'none', text(w[1])).selection);
+    return `${ts}|${spec}`;
+  }
+  if (w[0] === 'F') {
+    const f = facts(text(w[1]), text(w[2]), text(w[3]), text(w[4]));
+    const flags = [f.link !== undefined, f.link !== undefined && m.webUrl(f.link), f.image !== undefined, f.hasImage].map(tf).join(',');
+    const [ts, spec] = selection(f.selection);
+    return `${flags},${ts}|${flags},${spec}`;
   }
   if (w[0] === 'M') {
     const f = facts(text(w[1]), text(w[2]), w[3] === 'I' ? 'image' : 'none', text(w[4]));
