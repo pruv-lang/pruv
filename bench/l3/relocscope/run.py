@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LMAP-TT runner: generated cases (boundaries + random) judged by Node on the Lair 813f560de source blocks of
+"""LMAP-TT / LMAP-ZQ runner (pin dc75b4738): generated cases (boundaries + random) judged by Node on the source blocks of
 project-relocate/scope.ts, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; structure check;
 smoke perf cells (relocate_scope M/L, count_within M, inside_paths M, target_verdict M) with allocs and peak heap.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
@@ -15,14 +15,12 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
 LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
-COMMIT = '813f560de'
+COMMIT = 'dc75b4738'
 FILES = {
     'scope': ('src/backend/project-relocate/scope.ts', None),
     'pathcmp': ('src/backend/path-compare.ts', None),
     'map': ('src/backend/project-relocate/map.ts', None),
 }
-SCOPE_SHA = None  # pinned below once measured
-
 PREAMBLE = '''import { resolve } from 'node:path';
 import { withinPath as realWithinPath, samePath } from './src/backend/path-compare.ts';
 import { createPathMap } from './src/backend/project-relocate/@MAP@.ts';
@@ -40,9 +38,12 @@ function directoryExists(_path: string): boolean { return true; }
 WITHIN_TS = 'const withinPath = realWithinPath;\n'
 WITHIN_SPEC = ("const withinPath = (a: string, b: string) => a.startsWith('/') && b.startsWith('/') && realWithinPath(a, b);\n")
 TAIL = '\nexport { validateRelocateTarget, countWithin, relocateScope, checkRelocateInside };\n'
-# (first line starts with, end line regex): validateRelocateTarget, countWithin, worktreeInside, liveWorktree, relocateScope, checkRelocateInside
-BLOCKS = [('export function validateRelocateTarget', r'^}$'), ('const countWithin', r'^};$'), ('const worktreeInside', None),
-          ('export const liveWorktree', None), ('export function relocateScope', r'^}$'), ('export function checkRelocateInside', r'^}$')]
+# The judged blocks of scope.ts at COMMIT: (first line, last line, sha256 prefix of the lines joined by '\n' plus a final
+# '\n'): validateRelocateTarget, countWithin, worktreeInside, liveWorktree, relocateScope, checkRelocateInside.
+RANGES = [(30, 48, 'c57c58ec81d45388'), (83, 87, '8e548ef8a555064a'), (95, 96, 'b23c6d14f2c69e7e'),
+          (99, 99, 'd4f89ecac5a4d16f'), (102, 140, 'c3083227ef34db47'), (262, 279, '9c607b03b3888dec')]
+# whole-file sha256 prefixes (path-compare.ts and map.ts go into the lair copy whole)
+FILE_SHA = {'scope': '530abf6c3a1f4d24', 'pathcmp': '787d093891684bea', 'map': '1b57f2dba81dbe47'}
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
@@ -59,33 +60,34 @@ def lair_text(f):
     return subprocess.run(['git', '-C', LAIR, 'show', f'{COMMIT}:{f}'], capture_output=True, text=True, check=True).stdout
 
 
+def pinned(key):
+    text = lair_text(FILES[key][0])
+    assert hashlib.sha256(text.encode()).hexdigest()[:16] == FILE_SHA[key], f'{FILES[key][0]} is not the file at {COMMIT}'
+    return text
+
+
 def lair_copy():
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
-    for f in (FILES['pathcmp'][0], FILES['map'][0]):
-        p = dst / f
+    for key in ('pathcmp', 'map'):
+        p = dst / FILES[key][0]
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(re.sub(r"from '(\.{1,2}/[^']+?)(?<!\.ts)'", r"from '\1.ts'", lair_text(f)))
-    lines = lair_text(FILES['scope'][0]).split('\n')
+        p.write_text(re.sub(r"from '(\.{1,2}/[^']+?)(?<!\.ts)'", r"from '\1.ts'", pinned(key)))
+    lines = pinned('scope').split('\n')
     out = []
-    for start, end in BLOCKS:
-        i = next(k for k, l in enumerate(lines) if l.startswith(start))
-        j = i
-        if start == 'const worktreeInside':
-            j = i + 1
-        elif end is None:
-            pass
-        else:
-            while not re.search(end, lines[j]):
-                j += 1
-        out.append('\n'.join(lines[i:j + 1]).replace('export ', '', 1) + '\n')
+    for a, b, h in RANGES:
+        w = '\n'.join(lines[a - 1:b])
+        assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (a, b)
+        out.append(w.replace('export ', '', 1) + '\n')
     block = '\n'.join(out)
     assert hashlib.sha256(block.encode()).hexdigest() == BLOCK_SHA, 'judged blocks changed'
+    print(f'source: {sum(b - a + 1 for a, b, _ in RANGES)} lines in {len(RANGES)} ranges of scope.ts and three whole files match {COMMIT}')
     mp = dst / FILES['map'][0]
-    spec_map = mp.read_text().replace("import { withinPath } from '../path-compare.ts';",
-        "import { withinPath as realWithinPath } from '../path-compare.ts';\nconst withinPath = (a: string, b: string) => a.startsWith('/') && b.startsWith('/') && realWithinPath(a, b);")
-    assert spec_map != mp.read_text()
+    # spec map.ts: the same file, its withinPath demanding both sides absolute (KD-1)
+    renamed = mp.read_text().replace('import { withinPath }', 'import { withinPath as realWithinPath }', 1)
+    spec_map, n = re.subn(r'(?m)^(import \{ withinPath as realWithinPath \}.*)$', lambda m: m.group(1) + '\n' + WITHIN_SPEC.rstrip('\n'), renamed)
+    assert n == 1
     (mp.parent / 'map_spec.ts').write_text(spec_map)
     (dst / 'scope_ts.ts').write_text(PREAMBLE.replace('@MAP@', 'map') + WITHIN_TS + block + TAIL)
     (dst / 'spec_scope.ts').write_text(PREAMBLE.replace('@MAP@', 'map_spec') + WITHIN_SPEC + block + TAIL)
@@ -186,7 +188,49 @@ def gen_cases():
                 for real_ok in (True, False):
                     cases.append({'k': 'V', 'from': f, 'path': canonical, 'projectId': 'P1', 'real': canonical if real_ok else '/real',
                                   'canonical': canonical, 'projects': [{'id': 'P2', 'path': other}, {'id': 'P1', 'path': canonical}], 'rel': False})
+    random_count = len(cases)
+    fixed_cases(cases)
+    print(f'{len(cases)} cases: {random_count} generated, {len(cases) - random_count} fixed')
     return cases
+
+
+def scope_case(f, t, pid, sessions, worktrees):
+    paths = [s['projectPath'] for s in sessions] + [w[k] for w in worktrees for k in ('sourceRoot', 'dir')]
+    paths += [w[k] for w in worktrees for k in ('prepRoot', 'managedDir') if w[k]]
+    paths += [d['write']['root'] for s in sessions for d in s['delegations'] if 'write' in d]
+    return {'k': 'S', 'from': f, 'to': t, 'projectId': pid, 'sessions': sessions, 'worktrees': worktrees, 'rel': rel(f, t, *paths)}
+
+
+def inside_case(f, t, sessions, sids, sources, stored):
+    paths = [s['projectPath'] for s in sessions] + [s['path'] for s in sources] + stored
+    return {'k': 'I', 'from': f, 'to': t, 'projectId': 'P1', 'sessions': sessions, 'sessionIds': sids, 'sources': sources,
+            'stored': stored, 'rel': rel(f, t, *paths)}
+
+
+# GAPS LMAPWXWY-T1: from / to / paths / session ids / project ids with each control character and the JSON / Unicode edge
+# characters appended and prepended; empty session / root / worktree / path lists; relative targets with stacked '..'.
+def fixed_cases(cases):
+    for ch in [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']:
+        for x in (lambda s: s + ch, lambda s: ch + s):
+            f, t, inner = x('/w'), x('/n'), x('/w/a')
+            cases.append({'k': 'C', 'from': '/w', 'paths': [inner, x('/w'), '/w/' + ch + '/b'], 'rel': rel('/w', inner, x('/w'))})
+            cases.append({'k': 'C', 'from': f, 'paths': [f + '/a', '/w/a'], 'rel': rel(f, f + '/a')})
+            wt = {'id': x('wt0'), 'sourceRoot': inner, 'dir': '/w/d', 'prepRoot': x('/w/p'), 'managedDir': None, 'removed': False, 'kind': 'worktree'}
+            sess = [{'id': x('s1'), 'projectId': x('P1'), 'projectPath': inner, 'worktreeId': x('wt0'), 'delegations': [{'write': {'root': x('/w/r')}}]},
+                    {'id': 's1', 'projectId': 'P1', 'projectPath': '/o', 'worktreeId': None, 'delegations': []}]
+            cases.append(scope_case('/w', '/n', x('P1'), sess, [wt]))
+            cases.append(scope_case(f, t, 'P1', sess, [wt]))
+            cases.append(inside_case('/w', t, [{'id': x('i0'), 'projectPath': inner}], [x('i0')], [{'mode': 'reference', 'path': x('/w/b')}], [inner, '/o']))
+            cases.append(inside_case(f, '/n', [], [], [{'mode': 'reference', 'path': f + '/c'}], [f + '/c']))
+            canonical = x('/n')
+            cases.append({'k': 'V', 'from': '/w', 'path': canonical, 'projectId': x('P1'), 'real': os.path.normpath(canonical) if canonical.startswith('/') else canonical,
+                          'canonical': canonical, 'projects': [{'id': x('P1'), 'path': canonical}], 'rel': rel('/w', canonical)})
+    cases.append({'k': 'C', 'from': '/w', 'paths': [], 'rel': False})
+    cases.append(scope_case('/w', '/n', 'P1', [], []))
+    cases.append(inside_case('/w', '/n', [], [], [], []))
+    cases.append({'k': 'V', 'from': '/w', 'path': '/n', 'projectId': 'P1', 'real': '/n', 'canonical': '/n', 'projects': [], 'rel': False})
+    for t in ['..', '../..', '../../n', 'a/../../..', './../../b']:
+        cases.append(inside_case('/w', t, [], [], [{'mode': 'reference', 'path': '/w/a'}], ['/w', '/w/a/b']))
 
 
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
@@ -291,7 +335,7 @@ def judged_cases():
     bad = [(cs, e) for cs, e in zip(cases, expect) if e.split('\t')[2] == 'UNEXPLAINED']
     assert not bad, f'ts != spec outside KD-1: {bad[:2]}'
     for cs, e in zip(cases, expect):
-        cs['line'] = harness_line(cs, e.split('\t')[3])
+        cs['line'] = harness_line(cs, bytes.fromhex(e.split('\t')[3][1:]).decode())
         cs['want'] = e.split('\t')[1]
         cs['kd'] = 'KD-1' if e.split('\t')[2] else ''
     return cases
@@ -311,6 +355,10 @@ def diffs(exe, lane, cases):
 
 
 MUTANTS = {
+    # the map block (relocrows' map_path copy)
+    'map_dotdot_pops_dotdot': ('      if k > 0 && !is_dotdot(p, vec_get::<Span>(spans, k - 1).lo, vec_get::<Span>(spans, k - 1).hi) {', '      if k > 0 {'),
+    'map_backslash_sep': ('    let e: usize = seg_end(p, false, i);', '    let e: usize = seg_end(p, true, i);'),
+    'within_no_boundary': ('  return n < len(p) && eq_range(p, 0, r, 0, n) && p[n] == 47;', '  return n < len(p) && eq_range(p, 0, r, 0, n);'),
     'verdict_order': ('  if string_eq(from, canonical) {\n    return Some(TargetBad::Same);', '  if string_eq(from, canonical) {\n    return Some(TargetBad::Nested);'),
     'linked_inverted': ('  if !string_eq(real, given) {', '  if string_eq(real, given) {'),
     'other_self': ('if !string_eq(project_id, vec_get::<Proj>(projects, i).id) &&', 'if'),
@@ -349,22 +397,24 @@ def run_mutants(cases):
     return failed
 
 
+# Every fn (name, parameter names) and type (name, fields / variants) of both files, pub and private, in order.
+# `by_id` returns i64 in Pruv and Ordering in hand (SPEC R-6z2-5): return types are not compared.
 def structure():
     def shapes(file):
-        src = (HERE / file).read_text()
-        src = src[src.index('// ------------------------------------------------------------------ scope.ts (front part)'):]
-        fns = []
-        for vis, name, params in re.findall(r'^(pub )?fn (\w+)\(([^)]*)\)', src, re.M):
-            if vis:
-                fns.append((name, re.findall(r'(?:^|,)\s*(?:(?:mut|take) )?(\w+)\s*:', params)))
+        src = re.sub(r'(?m)//.*$', '', (HERE / file).read_text())
+        fns = [(name, re.findall(r'(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:', params))
+               for name, params in re.findall(r'^(?:pub )?fn (\w+)(?:<[^>]*>)?\(([^)]*)\)', src, re.M)]
         types = []
-        for kind, name, body in re.findall(r'^pub (enum|struct) (\w+)\s*\{([^}]*)}', src, re.M):
+        for kind, name, body in re.findall(r'^(?:pub )?(enum|struct) (\w+)\s*\{([^}]*)}', src, re.M):
             types.append((kind, name, re.findall(r'(\w+)\s*:', body) if kind == 'struct' else re.findall(r'\w+', body)))
+        # relocrows' copied block names push_spans' first parameter `base` in Pruv and `out` in hand
+        fns = [(n, ['out' if (n, a) == ('push_spans', 'base') else a for a in args_]) for n, args_ in fns]
         return fns, types
     h, p = shapes('hand/relocscope.rs'), shapes('root.pruv')
-    print(f'structure: {len(p[0])} entries, {len(p[1])} types; entry shape/order diff = {int(h != p)}')
+    diff = [x for pair in zip(h, p) for x in set(map(str, pair[0])) ^ set(map(str, pair[1]))]
+    print(f'structure: {len(p[0])} fns, {len(p[1])} types in root.pruv; {len(h[0])} / {len(h[1])} in hand; shape/order diff = {int(h != p)}')
     if h != p:
-        print(h, p)
+        print(sorted(diff))
     return h != p
 
 

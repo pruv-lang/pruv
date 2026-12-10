@@ -1,17 +1,16 @@
-"""LMAP-AY runner: generated cases (boundaries + random) judged by Node on the Lair source at 5a1b2e62, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small perf cell (M 64 KB / L 4 MB
-text) against hand. The entries take `str` and `Vec<String>` (rs/llvm since LG-LLVM-4, with the LMAPAU-P1 per-call
-rewrap) or `Vec<i64>`, and return String / Vec<String> / Vec<i64> / bool / i64, so every case runs on both back ends.
+"""LMAP-AY / LMAP-ZP runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738,
+hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small perf cell (M 64 KB /
+L 4 MB text, stderr tail on 64 KB) against hand. One harness serves both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '5a1b2e62'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/backend/provider-accounts.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -32,13 +31,14 @@ g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/keyredact.rs'
 
 # The judged lines of SRC at LAIR_COMMIT: (first line, last line, sha256 prefix of the lines joined by '\n' plus a
-# final '\n', the first line's text). Each range is asserted by number, text and hash, so a different file cannot pass.
+# final '\n'). Each range is asserted by number and hash, so a different file cannot pass.
 RANGES = [
-    (15, 16, '401869718bf376a6', '/** 공통 가림 등록부에 넣을 수 있는 값 길이(OAuth 토큰·MCP 비밀). */'),  # MAX_REDACTED_VALUE
-    (27, 27, '4bca5ed072db02f7', "export const REDACTED = '<redacted>';"),
-    (171, 186, 'a47ce6df4592547d', '/** 이 프로세스가 한 번이라도 받은 키(8자 이상). 바뀌거나 지워져도 앱이 끝날 때까지 가린다. 디스크에 쓰지 않는다. */'),  # everKeys .. addRedacted
-    (210, 216, 'f1ce1dc04bdb77a8', '/**'),  # registerRedactedValue
-    (238, 330, 'bf3c25a568c697c7', '/** 메모리에 든 연결 계정 키(8자 이상)를 글자 그대로 "<redacted>"로 바꾼다. 패턴 가림보다 앞에 건다(논쟁 1). */'),  # redactProviderKeys .. failureTable
+    (15, 16, '401869718bf376a6'),    # MAX_REDACTED_VALUE
+    (27, 27, '4bca5ed072db02f7'),    # REDACTED
+    (171, 186, 'a47ce6df4592547d'),  # everKeys .. addRedacted
+    (212, 218, 'f1ce1dc04bdb77a8'),  # registerRedactedValue
+    (240, 246, 'e4b1f60f339b67c5'),  # stderrDiagnosticTail
+    (248, 340, 'bf3c25a568c697c7'),  # redactProviderKeys .. failureTable
 ]
 # Glue after the judged lines: tablesOf (the Lair one caches {fail, reversed, reversedFail} per form in a module Map;
 # only `.fail` is read here, the same table), the module-private names exported, and a setter for the module sets.
@@ -49,9 +49,13 @@ export function setKeys(keys: string[], escaped: string[]): void {
   for (const k of keys) everKeys.add(k);
   for (const e of escaped) everKeysEscaped.add(e);
 }'''
-# spec.ts: the port's rule. KD-1: `trim()` is ASCII 9..13 and 32.
+# spec.ts: the port's rules. KD-1: `trim()` is ASCII 9..13 and 32. KD-3: a surrogate pair cut by `slice(-max)` is
+# dropped whole.
+ASCII_TRIM = ".replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')"
 SPEC_EDITS = [
-    ('const trimmed = value.trim();', "const trimmed = value.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');"),
+    ('value.trim()', 'value' + ASCII_TRIM),
+    ('.trim()', ASCII_TRIM),
+    ('.slice(-max)', ".slice(-max).replace(/^[\\udc00-\\udfff]/, '')"),
 ]
 
 
@@ -69,13 +73,12 @@ def lair_copy():
     dst.mkdir()
     lines = source_text().split('\n')
     parts, count = [], 0
-    for a, b, h, first in RANGES:
+    for a, b, h in RANGES:
         w = '\n'.join(lines[a - 1:b])
-        assert lines[a - 1] == first, (a, lines[a - 1][:60])
         assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (a, b)
         parts.append(w)
         count += b - a + 1
-    print(f'source: {count} lines in {len(RANGES)} ranges of {SRC} match {LAIR_COMMIT} (number, first line, hash)')
+    print(f'source: {count} lines in {len(RANGES)} ranges of {SRC} match {LAIR_COMMIT} (number, hash)')
     s = '\n'.join(parts) + '\n' + GLUE + '\n'
     (dst / 'lair.ts').write_text(s)
     for old, new in SPEC_EDITS:
@@ -183,7 +186,74 @@ def gen_cases():
             v = r.choice([' ', '', '\t']) + (vs[0] if vs else 'abcd') + r.choice([' ', '', '\n'])
             cases.append(f'A {lst(vs[1:])} {hx(v)}')
             cases.append(f'G {hx(v)}')
+    stderr_cases(r, cases)
+    fixed_cases(cases)
     return cases
+
+
+def u16(s):
+    return len(s.encode('utf-16-le')) // 2
+
+
+def tail_case(keys, escs, cap, mx, buf):
+    return f'S {lst(keys)} {lst(escs)} {cap} {mx} {hx(buf)}'
+
+
+# stderrDiagnosticTail: the cap test at units-1 / units / units+1, the first-line drop, trim, redaction, the unit tail
+def stderr_cases(r, cases):
+    key = 'sk-secret'
+    bufs = ['', '\n', 'a', 'no newline here', 'first\nsecond', 'first\r\nsecond\r\n', 'abcé', 'abc한', 'abc😀', 'é\n한\n😀',
+            '😀abc\nxyz', 'cret tail\nkeep sk-secret end', 'sk-sec\nret sk-secret', 'head sk-secret\ntail',
+            '  \t padded sk-secret \r\n ', '\u00a0 uni \u3000', 'x\n\ufeff sk-secret \u2028', 'x😀😀😀', '😀😀\n😀😀',
+            'a\n\n', '\n\nsk-secret', 'sk-secretsk-secret', 'aaaa sk-secret', 'q "sk-secret" \\z']
+    for b in bufs:
+        n = u16(b)
+        for cap in sorted({0, max(n - 1, 0), n, n + 1}):
+            for mx in sorted({0, 1, 2, 3, 500, max(n - 1, 0), n, n + 1}):
+                cases.append(tail_case([key], [], cap, mx, b))
+    for b in ['x sk-secret y', 'a q\\"k b q"k']:
+        for keys, escs in [([], []), ([], ['sk-secret']), (['sk-secret'], []), (['q"k'], ['q\\"k'])]:
+            for mx in (0, 3, 5, 500):
+                cases.append(tail_case(keys, escs, 100, mx, b))
+    alpha = ['a', 'b', 'a', 'b', ' ', '\n', '\r', '\t', 'é', '한', '😀', '😀', '"', '\\']
+    for _ in range(args.random // 3):
+        b = ''.join(r.choice(alpha) for _ in range(r.randint(0, 60)))
+        keys = []
+        for _ in range(r.randint(0, 3)):
+            if b:
+                a = r.randrange(len(b))
+                keys.append(b[a:a + r.randint(1, 5)])
+        n = u16(b)
+        cap = r.choice([0, n, n + 1, max(n - 1, 0), 10000])
+        mx = r.choice([0, 1, 500, r.randint(1, 20), max(n - 1, 0)])
+        cases.append(tail_case(keys, [esc(x) for x in keys if esc(x) != x], cap, mx, b))
+
+
+# GAPS LMAPWXWY-T1: every text input with each control character and the JSON / Unicode edge characters, and the empty
+# inputs. A lone surrogate cannot reach a `str` entry (host side).
+FIXED_COUNT = 0
+
+
+def fixed_cases(cases):
+    global FIXED_COUNT
+    start = len(cases)
+    for ch in [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']:
+        v = 'key' + ch + 'val'
+        text = 'a ' + v + ' b ' + ch + 'keyval' + ch
+        cases += [
+            f'G {hx(v)}', f'G {hx(ch + "abcd")}', f'G {hx("abcd" + ch)}',
+            f'A - {hx(v)}', f'A - {hx(ch + "abcd" + ch)}', f'A {lst([ch + "abcd"])} {hx(ch + "abcd")}',
+            f'T {hx(ch + "a" + ch + "a")}',
+            f'F {lst([v])} {hx(ch)} {hx(text)}', f'F {lst([ch + "keyval"])} {hx("#")} {hx(text)}',
+            f'F {lst(["keyval" + ch])} {hx("#")} {hx(text)}',
+            f'R {lst([v])} {lst([esc(v)])} {hx(text + esc(v))}', f'R {lst([ch + "keyval"])} - {hx(text)}',
+            f'R - {lst(["keyval" + ch])} {hx(text)}',
+            tail_case([v], [esc(v)], 1000, 500, text), tail_case([ch + 'keyval'], [], 0, 4, 'x\n' + text),
+            tail_case(['keyval' + ch], [], 1000, 0, ch + text + ch),
+        ]
+    cases += ['G -', 'A - -', 'T -', 'F - - -', 'F - 23 6162', 'F k - 6162', 'R - - -', 'R k k 6162', 'M - -',
+              tail_case([], [], 0, 0, ''), tail_case([], [], 1, 500, ''), tail_case([''], [''], 0, 1, 'a\nbc')]
+    FIXED_COUNT = len(cases) - start
 
 
 GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
@@ -229,6 +299,7 @@ def judged_cases():
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
     expect = p.stdout.split('\n')[:-1]
+    print(f'{len(cases)} cases, {FIXED_COUNT} fixed')
     assert len(expect) == len(cases), (len(expect), len(cases))
     (WORK / 'cases.txt').write_text('\n'.join(cases) + '\n')
     return cases, expect
@@ -283,30 +354,81 @@ def run_cases(cases, expect):
 
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
+CALL = '  let clean: String = redact_trimmed(subview(buffer, i64(from), i64(len(buffer))), keys, escaped);\n'
+TAIL = CALL + '''  if max == 0 {
+    return move clean;
+  }
+  if len(clean) > MAX_TEXT {
+    return move clean;
+  }
+  let n: usize = units_of(clean);
+  if n <= max {
+    return move clean;
+  }
+  let start: usize = skip_units(clean, n - max);
+  return rest_of(clean, start);
+'''
+# redaction moved after the unit slice
+REDACT_LATE = '''  let none: Vec<String> = vec_new::<String>();
+  let nothing: Vec<String> = vec_new::<String>();
+  let raw: String = redact_trimmed(subview(buffer, i64(from), i64(len(buffer))), none, nothing);
+  if len(raw) > MAX_TEXT {
+    return move raw;
+  }
+  let n: usize = units_of(raw);
+  let mut start: usize = 0;
+  if max > 0 && n > max {
+    start = skip_units(raw, n - max);
+  }
+  let cut: String = rest_of(raw, start);
+  return redact_provider_keys(cut, keys, escaped);
+'''
+FIRST_LINE = '''    match after_newline(buffer) {
+      None => { from = len(buffer); }
+      Some(next) => { from = next; }
+    }
+'''
+# leading blanks trimmed before the first line is cut off
+TRIM_EARLY = '''    let lead: usize = trim_lo(buffer);
+    if is_char_boundary(buffer, i64(lead)) {
+      match after_newline(subview(buffer, i64(lead), i64(len(buffer)))) {
+        None => { from = len(buffer); }
+        Some(next) => { if next <= len(buffer) - lead { from = lead + next; } }
+      }
+    }
+'''
 MUTANTS = [
-    ('max_16k', '  return 16 * 1024;', '  return 16 * 1023;'),
-    ('units_astral', '      n = n + 2;', '      n = n + 1;'),
+    ('max_16k', '  return 16384;', '  return 16383;'),
+    ('units_astral', '  if c >= 240 {\n    return 2;', '  if c >= 240 {\n    return 1;'),
     ('guard_ge4', '  return n >= 4 && n <= max_redacted_value()', '  return n > 4 && n <= max_redacted_value()'),
-    ('guard_break_nul', '    if b == 13 || b == 10 || b == 0 {', '    if b == 13 || b == 10 {'),
-    ('ws_vt', '  return b == 32 || (b >= 9 && b <= 13);\n}', '  return b == 32 || (b >= 9 && b <= 12);\n}'),
-    ('esc_ctrl', '    if b == 34 || b == 92 || b < 32 {', '    if b == 34 || b == 92 || b < 31 {'),
+    ('guard_break_nul', '    if c == 13 || c == 10 || c == 0 {', '    if c == 13 || c == 10 {'),
+    ('ws_vt', '  return c == 32 || (c >= 9 && c <= 13);\n}', '  return c == 32 || (c >= 9 && c <= 12);\n}'),
+    ('esc_ctrl', '    if c == 34 || c == 92 || c < 32 {', '    if c == 34 || c == 92 || c < 31 {'),
     ('esc_hex', '  return 87 + d;', '  return 55 + d;'),
     ('esc_ff', '        out = string_push_char(move out, 102);', '        out = string_push_char(move out, 70);'),
-    ('trim_len4', '  if units(trimmed) >= 4 && !has_form(known, trimmed) {', '  if units(trimmed) >= 3 && !has_form(known, trimmed) {'),
-    ('trim_known', '  if units(trimmed) >= 4 && !has_form(known, trimmed) {', '  if units(trimmed) >= 4 {'),
+    ('trim_len4', '  if units_of(trimmed) >= 4 && !has_form(known, trimmed) {', '  if units_of(trimmed) >= 3 && !has_form(known, trimmed) {'),
+    ('trim_known', '  if units_of(trimmed) >= 4 && !has_form(known, trimmed) {', '  if units_of(trimmed) >= 4 {'),
     ('known_skip', '  if has_form(known, value) {\n    return move f;', '  if false {\n    return move f;'),
-    ('fail_back', '      k = vec_get::<i64>(fail, k - 1);', '      k = 0;'),
-    ('kmp_reset', '      q = vec_get::<i64>(fail, q - 1);\n    }\n  }\n  if open {', '      q = 0;\n    }\n  }\n  if open {'),
+    ('fail_back', '      k = vec_get::<usize>(fail, k - 1);', '      k = 0;'),
+    ('kmp_reset', '      q = vec_get::<usize>(fail, q - 1);\n    }\n  }\n  if open {', '      q = 0;\n    }\n  }\n  if open {'),
     ('runs_touch', '      if open && end >= start {', '      if open && end > start {'),
     ('merge_touch', '    if open && start <= hi {', '    if open && start < hi {'),
     ('merge_keep_end', '      if end > hi {\n        hi = end;', '      if end > hi + 1 {\n        hi = end;'),
     ('runs_last', '  if open {\n    runs = vec_push', '  if false {\n    runs = vec_push'),
     # (a[x] < b[y] for <= is equivalent: on a tie both runs start together and merge the same either way)
-    ('merge_order', '(x < len(a) && vec_get::<i64>(a, x) <= vec_get::<i64>(b, y))', '(x < len(a) && vec_get::<i64>(a, x) >= vec_get::<i64>(b, y))'),
+    ('merge_order', 'vec_get::<Run>(a, x).start <= vec_get::<Run>(b, y).start', 'vec_get::<Run>(a, x).start >= vec_get::<Run>(b, y).start'),
     ('skip_empty', '  if len(form) > 0 && len(form) <= MAX_TEXT {', '  if len(form) > 1 && len(form) <= MAX_TEXT {'),
     ('no_keys', '  if len(keys) == 0 || len(text) == 0 {', '  if len(text) == 0 {'),
-    ('escaped_off', '  let all: Vec<i64> = runs_of(text, escaped, move runs);', '  let all: Vec<i64> = move runs;'),
+    ('escaped_off', '  let all: Vec<Run> = runs_of(text, escaped, move runs);', '  let all: Vec<Run> = move runs;'),
     ('mark_text', '  return "<redacted>";', '  return "<redacted]";'),
+    # stderrDiagnosticTail (keeping the `\n` of the first line is equivalent: the trim removes it)
+    ('cap_gt', '  if units_of(buffer) >= cap {', '  if units_of(buffer) > cap {'),
+    ('first_line_kept', '      Some(next) => { from = next; }', '      Some(next) => { from = 0; }'),
+    ('no_newline_keeps', '      None => { from = len(buffer); }', '      None => { from = 0; }'),
+    ('trim_before_cap', FIRST_LINE, TRIM_EARLY),
+    ('redact_after_slice', TAIL, REDACT_LATE),
+    ('max0_empty', '  if max == 0 {\n    return move clean;', '  if max == 0 {\n    return string_new();'),
+    ('tail_astral_one', '    let u: usize = byte_units(c);\n    if u > 0 && n >= skip {', '    let mut u: usize = byte_units(c);\n    if u == 2 {\n      u = 1;\n    }\n    if u > 0 && n >= skip {'),
 ]
 
 
@@ -354,6 +476,7 @@ def run_perf():
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<9} bytes={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f" peak {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 

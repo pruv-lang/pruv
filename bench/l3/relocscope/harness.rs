@@ -120,7 +120,7 @@ macro_rules! lane {
                     let names = session_ids(line);
                     let wnames = wt_ids(line);
                     run!(n, $api::relocate_scope(bb(&pid), bb(&from), bb(&to), bb(&sessions), bb(&roots), bb(&worktrees)), |v| {
-                        let pick = |ix: &[usize], names: &Vec<String>| lst(ix.iter().map(|&i| names[i].clone()).collect());
+                        let pick = |ix: &[usize], names: &Vec<String>| lst(ix.iter().map(|&i| hex(&names[i])).collect());
                         format!("{}|{}|{}|{}|{}", pick(v.session_ids.as_slice(), &names), v.rewritten, v.delegations,
                             pick(v.inside.as_slice(), &wnames), pick(v.git_roots.as_slice(), &wnames))
                     })

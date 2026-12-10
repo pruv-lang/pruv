@@ -1,24 +1,24 @@
-// LMAP-TT: the decision half of Lair 813f560de src/backend/project-relocate/scope.ts, front part (validateRelocateTarget
-// verdict order, countWithin, worktreeInside, relocateScope, the pick part of checkRelocateInside), ported from
-// hand/relocscope.rs with the same structure. The host keeps the filesystem calls, the WireError texts, the deps closures
-// and validateProjectFolders. within_path / map_path are bench/l3/relocrows' functions, copied unchanged with the
-// private functions they call (they stay as they were: i64 byte walks of the old shape; not re-ported here).
+// LMAP-TT / LMAP-ZQ: the decision half of Lair dc75b4738 src/backend/project-relocate/scope.ts, front part
+// (validateRelocateTarget verdict order, countWithin, worktreeInside, relocateScope, the pick part of
+// checkRelocateInside), ported from hand/relocscope.rs with the same structure. The host keeps the filesystem calls, the
+// WireError texts, the deps closures and validateProjectFolders. The block from the separator rule to within_path is
+// bench/l3/relocrows' Rust-shape map_path (`Vec<Span>`, usize, u8), copied as is.
 
 // ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
 // Path separator of one OS: '/' everywhere, '\' too on Windows.
-pub fn is_sep(windows: bool, b: i64) -> bool
+pub fn is_sep(windows: bool, b: u8) -> bool
   ensures result == (b == 47 || (windows && b == 92))
 {
   return b == 47 || (windows && b == 92);
 }
 
 // End of the segment that starts at i: the next separator or the end.
-fn seg_end(p: str, windows: bool, i: i64) -> i64
-  requires 0 <= i && i <= len(p)
+fn seg_end(p: str, windows: bool, i: usize) -> usize
+  requires i <= len(p)
   ensures i <= result && result <= len(p)
-  ensures result == len(p) || is_sep(windows, p[result])
+  ensures result == len(p) || p[result] == 47 || (windows && p[result] == 92)
 {
-  let mut j: i64 = i;
+  let mut j: usize = i;
   while j < len(p) && !is_sep(windows, p[j])
     invariant i <= j && j <= len(p)
     decreases len(p) - j
@@ -29,67 +29,72 @@ fn seg_end(p: str, windows: bool, i: i64) -> i64
 }
 
 // ------------------------------------------------------------------ node:path posix, the parts map.ts uses
-fn is_dotdot(p: str, a: i64, b: i64) -> bool
-  requires 0 <= a && a <= b && b <= len(p)
+fn is_dotdot(p: str, a: usize, b: usize) -> bool
+  requires a <= b && b <= len(p)
 {
   return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
 }
 
-// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
-// segment unless there is none or it is '..' itself, and then stays only when above_root.
-fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
-  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
-  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
-  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
-  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+// A kept path segment [lo, hi).
+pub struct Span {
+  lo: usize,
+  hi: usize,
+}
+
+// normalizeString: the kept segments of p. '.' and empty segments drop; '..' pops the last kept segment unless there is
+// none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool) -> Vec<Span> ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+  ensures forall m in 0..len(result): result[m].lo <= result[m].hi && result[m].hi <= len(p)
+  ensures forall m in 0..len(result) - 1: result[m].hi < result[m + 1].lo
 {
-  let mut i: i64 = 0;
+  let mut spans: Vec<Span> = vec_new::<Span>();
+  let mut i: usize = 0;
   while i <= len(p)
-    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
-    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
-    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
-    decreases len(p) + 1 - i
+    invariant i <= len(p) + 1 && len(spans) <= i
+    invariant forall m in 0..len(spans): spans[m].lo <= spans[m].hi && spans[m].hi < i && spans[m].hi <= len(p)
+    invariant forall m in 0..len(spans) - 1: spans[m].hi < spans[m + 1].lo
+    decreases len(p) + 1 - i64(i)
   {
-    let e: i64 = seg_end(p, false, i);
+    let e: usize = seg_end(p, false, i);
     if is_dotdot(p, i, e) {
-      let k: i64 = len(lo);
-      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
-        lo = truncate(lo, k - 1);
-        hi = truncate(hi, k - 1);
+      let k: usize = len(spans);
+      if k > 0 && !is_dotdot(p, vec_get::<Span>(spans, k - 1).lo, vec_get::<Span>(spans, k - 1).hi) {
+        vec_truncate::<Span>(inout spans, i64(k - 1));
       } else if above_root {
-        arr_push(inout lo, i);
-        arr_push(inout hi, e);
+        spans = vec_push::<Span>(move spans, Span { lo: i, hi: e });
       }
     } else if e > i && !(e - i == 1 && p[i] == 46) {
-      arr_push(inout lo, i);
-      arr_push(inout hi, e);
+      spans = vec_push::<Span>(move spans, Span { lo: i, hi: e });
     }
     i = e + 1;
   }
+  return move spans;
 }
 
 // The spans joined by '/', appended to out.
-fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
-  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
-  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
-  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+fn push_spans(take base: String, p: str, spans: Vec<Span>) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000
+  requires forall m in 0..len(spans): spans[m].lo <= spans[m].hi && spans[m].hi <= len(p)
+  requires forall m in 0..len(spans) - 1: spans[m].hi < spans[m + 1].lo
   ensures len(result) <= len(p) + 1
 {
   let mut out: String = move base;
-  let mut k: i64 = 0;
-  while k < len(lo)
-    invariant 0 <= k && k <= len(lo)
+  let mut k: usize = 0;
+  while k < len(spans)
+    invariant k <= len(spans)
     invariant k == 0 ==> len(out) <= 1
-    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
-    decreases len(lo) - k
+    invariant k > 0 ==> len(out) <= spans[k - 1].hi + 1
+    decreases len(spans) - k
   {
     if k > 0 {
       out = string_push_str(move out, "/");
     }
-    let a: i64 = lo[k];
-    let b: i64 = hi[k];
-    if is_char_boundary(p, a) && is_char_boundary(p, b) {
-      out = string_push_str(move out, subview(p, a, b));
+    let a: usize = vec_get::<Span>(spans, k).lo;
+    let b: usize = vec_get::<Span>(spans, k).hi;
+    if is_char_boundary(p, i64(a)) && is_char_boundary(p, i64(b)) {
+      out = string_push_str(move out, subview(p, i64(a), i64(b)));
     }
     k = k + 1;
   }
@@ -101,11 +106,9 @@ fn resolve_abs(p: str) -> String ! alloc
   requires len(p) <= 4000000
   ensures len(result) <= len(p) + 1
 {
-  let mut lo: [i64] = alloc(0, 0);
-  let mut hi: [i64] = alloc(0, 0);
-  norm_spans(p, false, inout lo, inout hi);
+  let spans: Vec<Span> = norm_spans(p, false);
   let out: String = string_from("/");
-  return push_spans(move out, p, lo, hi);
+  return push_spans(move out, p, spans);
 }
 
 // posix.normalize.
@@ -118,10 +121,8 @@ fn normalize(p: str) -> String ! alloc
   }
   let abs: bool = p[0] == 47;
   let trailing: bool = p[len(p) - 1] == 47;
-  let mut lo: [i64] = alloc(0, 0);
-  let mut hi: [i64] = alloc(0, 0);
-  norm_spans(p, !abs, inout lo, inout hi);
-  if len(lo) == 0 {
+  let spans: Vec<Span> = norm_spans(p, !abs);
+  if len(spans) == 0 {
     if abs {
       return string_from("/");
     }
@@ -134,7 +135,7 @@ fn normalize(p: str) -> String ! alloc
   if abs {
     out = string_from("/");
   }
-  out = push_spans(move out, p, lo, hi);
+  out = push_spans(move out, p, spans);
   if trailing {
     out = string_push_str(move out, "/");
   }
@@ -361,7 +362,7 @@ pub fn relocate_scope(project_id: str, from: str, to: str, sessions: Vec<Sess>, 
   }
   vec_sort_by::<IdKey>(inout keys, by_id);
   let mut session_ids: Vec<usize> = vec_new::<usize>();
-  vec_reserve::<usize>(inout session_ids, i64(len(keys)));
+  vec_reserve::<usize>(inout session_ids, len(keys));
   let mut j: usize = 0;
   while j < len(keys)
     invariant j <= len(keys) && len(session_ids) == j
@@ -441,7 +442,7 @@ pub fn mapped_folders(from: str, to: str, stored: Vec<String>) -> Vec<String> ! 
   ensures len(result) == len(stored)
 {
   let mut out: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout out, i64(len(stored)));
+  vec_reserve::<String>(inout out, len(stored));
   let mut i: usize = 0;
   while i < len(stored)
     invariant i <= len(stored) && len(out) == i

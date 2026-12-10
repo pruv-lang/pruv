@@ -1,18 +1,24 @@
-// LMAP-AY: Lair 5a1b2e62 src/backend/provider-accounts.ts key redaction in Pruv, ported from hand/keyredact.rs with
-// the same fns in the same order. Text is UTF-8 `str` searched as bytes (KMP over bytes where the TS runs over UTF-16
-// units: same occurrence set for well-formed text, README "Bytes and units"). The module sets `everKeys` /
-// `everKeysEscaped` are the params `keys` / `escaped`. `trim()` is ASCII 9..13 and 32 (KD-1). Constants are fns
-// (LMAPAL-G2). `addRedacted` results are per-field entries (LMAPAH-G1).
+// LMAP-AY / LMAP-ZP: Lair dc75b4738 src/backend/provider-accounts.ts key redaction and stderrDiagnosticTail in Pruv,
+// ported from hand/keyredact.rs with the same fns in the same order. Text is UTF-8 `str` searched as bytes (KMP over
+// bytes where the TS runs over UTF-16 units: same occurrence set for well-formed text, README "Bytes and units"). The
+// module sets `everKeys` / `everKeysEscaped` are the params `keys` / `escaped`. `trim()` is ASCII 9..13 and 32 (KD-1).
+// Constants are fns (LMAPAL-G2).
 
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
 
 pub struct Forms { forms: Vec<String>, escaped: Vec<String> }
 
+// one [start, end) byte run to mask
+pub struct Run {
+  start: usize,
+  end: usize,
+}
+
 // MAX_REDACTED_VALUE (l16)
-pub fn max_redacted_value() -> i64
+pub fn max_redacted_value() -> usize
   ensures result == 16384
 {
-  return 16 * 1024;
+  return 16384;
 }
 
 // REDACTED (l27)
@@ -22,24 +28,34 @@ pub fn redacted() -> str ! alloc
   return "<redacted>";
 }
 
-// UTF-16 length of UTF-8 text
-fn units(t: str) -> i64
-  ensures 0 <= result && result <= 2 * len(t)
-  ensures len(t) == 0 ==> result == 0
+// UTF-16 units of one UTF-8 byte: 4-byte lead 2, other lead 1, continuation 0
+fn byte_units(c: u8) -> usize
+  ensures result <= 2
+  ensures c < 128 ==> result == 1
 {
-  let mut n: i64 = 0;
-  let mut i: i64 = 0;
-  while i < len(t)
-    invariant 0 <= i && i <= len(t) && 0 <= n && n <= 2 * i
-    decreases len(t) - i
+  if c >= 240 {
+    return 2;
+  } else if c < 128 || c >= 192 {
+    return 1;
+  }
+  return 0;
+}
+
+// text.length in UTF-16 units
+fn units_of(text: str) -> usize
+  requires len(text) <= MAX_TEXT
+  ensures result <= 2 * len(text)
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut n: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text)
+    invariant k <= len(text) && n <= 2 * k
+    decreases len(text) - k
   {
-    let b: i64 = t[i];
-    if b >= 240 {
-      n = n + 2;
-    } else if b < 128 || b >= 192 {
-      n = n + 1;
-    }
-    i = i + 1;
+    let c: u8 = b[k];
+    n = n + byte_units(c);
+    k = k + 1;
   }
   return n;
 }
@@ -48,13 +64,14 @@ fn units(t: str) -> i64
 fn has_break(t: str) -> bool
   ensures len(t) == 0 ==> !result
 {
-  let mut i: i64 = 0;
+  let b: ref [u8] = str_bytes(t);
+  let mut i: usize = 0;
   while i < len(t)
-    invariant 0 <= i && i <= len(t)
+    invariant i <= len(t)
     decreases len(t) - i
   {
-    let b: i64 = t[i];
-    if b == 13 || b == 10 || b == 0 {
+    let c: u8 = b[i];
+    if c == 13 || c == 10 || c == 0 {
       return true;
     }
     i = i + 1;
@@ -62,54 +79,64 @@ fn has_break(t: str) -> bool
   return false;
 }
 
-fn is_ws(b: i64) -> bool
-  ensures result == (b == 32 || (b >= 9 && b <= 13))
+fn is_ws(c: u8) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
 {
-  return b == 32 || (b >= 9 && b <= 13);
+  return c == 32 || (c >= 9 && c <= 13);
 }
 
-fn trim_lo(t: str) -> i64
-  ensures 0 <= result && result <= len(t)
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
 {
-  let mut i: i64 = 0;
-  while i < len(t) && is_ws(t[i])
-    invariant 0 <= i && i <= len(t)
+  let b: ref [u8] = str_bytes(t);
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
     decreases len(t) - i
   {
+    let c: u8 = b[i];
+    if !is_ws(c) {
+      break;
+    }
     i = i + 1;
   }
   return i;
 }
 
-fn trim_hi(t: str, lo: i64) -> i64
-  requires 0 <= lo && lo <= len(t)
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
   ensures lo <= result && result <= len(t)
 {
-  let mut i: i64 = len(t);
-  while i > lo && is_ws(t[i - 1])
+  let b: ref [u8] = str_bytes(t);
+  let mut i: usize = len(t);
+  while i > lo
     invariant lo <= i && i <= len(t)
     decreases i - lo
   {
+    let c: u8 = b[i - 1];
+    if !is_ws(c) {
+      break;
+    }
     i = i - 1;
   }
   return i;
 }
 
 // out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
-fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+fn push_span(take out: String, t: str, a: usize, b: usize) -> String ! alloc
   requires len(out) <= MAX_TEXT * 8
-  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || (a <= b && len(result) == len(out) + (b - a))
   ensures len(result) == len(out) || len(result) <= MAX_TEXT
 {
   let mut o: String = move out;
-  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
-    o = string_push_str(move o, subview(t, a, b));
+  if a <= b && b <= len(t) && is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, i64(a), i64(b)));
   }
   return move o;
 }
 
-fn hex_digit(d: i64) -> i64
-  requires 0 <= d && d < 16
+fn hex_digit(d: u8) -> u8
+  requires d < 16
   ensures (d < 10 ==> result == 48 + d) && (d >= 10 ==> result == 87 + d)
 {
   if d < 10 {
@@ -123,33 +150,34 @@ fn json_escaped(value: str) -> String ! alloc
   requires len(value) <= MAX_TEXT
   ensures len(result) <= 6 * len(value)
 {
-  let mut out: String = string_with_capacity(len(value));
-  let mut from: i64 = 0;
-  let mut i: i64 = 0;
+  let v: ref [u8] = str_bytes(value);
+  let mut out: String = string_with_capacity(i64(len(value)));
+  let mut from: usize = 0;
+  let mut i: usize = 0;
   while i < len(value)
-    invariant 0 <= from && from <= i && i <= len(value) && len(out) <= 6 * from
+    invariant from <= i && i <= len(value) && len(out) <= 6 * from
     decreases len(value) - i
   {
-    let b: i64 = value[i];
-    if b == 34 || b == 92 || b < 32 {
+    let c: u8 = v[i];
+    if c == 34 || c == 92 || c < 32 {
       out = push_span(move out, value, from, i);
       out = string_push_char(move out, 92);
-      if b == 34 || b == 92 {
-        out = string_push_char(move out, b);
-      } else if b == 8 {
+      if c == 34 || c == 92 {
+        out = string_push_char(move out, i64(c));
+      } else if c == 8 {
         out = string_push_char(move out, 98);
-      } else if b == 9 {
+      } else if c == 9 {
         out = string_push_char(move out, 116);
-      } else if b == 10 {
+      } else if c == 10 {
         out = string_push_char(move out, 110);
-      } else if b == 12 {
+      } else if c == 12 {
         out = string_push_char(move out, 102);
-      } else if b == 13 {
+      } else if c == 13 {
         out = string_push_char(move out, 114);
       } else {
         out = string_push_str(move out, "u00");
-        out = string_push_char(move out, hex_digit(b / 16));
-        out = string_push_char(move out, hex_digit(b % 16));
+        out = string_push_char(move out, i64(hex_digit(c / 16)));
+        out = string_push_char(move out, i64(hex_digit(c % 16)));
       }
       from = i + 1;
     }
@@ -161,9 +189,9 @@ fn json_escaped(value: str) -> String ! alloc
 // everKeys.has(value)
 fn has_form(known: Vec<String>, value: str) -> bool
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(known)
-    invariant 0 <= i && i <= len(known)
+    invariant i <= len(known)
     decreases len(known) - i
   {
     if string_eq(vec_get::<String>(known, i), value) {
@@ -174,233 +202,216 @@ fn has_form(known: Vec<String>, value: str) -> bool
   return false;
 }
 
-// addRedacted (l182); returns 1 when an escaped form was added
-fn add_redacted(inout f: Forms, value: str) -> i64 ! alloc
+// addRedacted (l182); true when an escaped form was added
+fn add_redacted(inout f: Forms, value: str) -> bool ! alloc
   requires len(value) <= MAX_TEXT && len(f.forms) < MAX_TEXT && len(f.escaped) < MAX_TEXT
-  ensures 0 <= result && result <= 1
-  ensures len(f.forms) == len(old(f).forms) + 1 && len(f.escaped) == len(old(f).escaped) + result
+  ensures len(f.forms) == len(old(f).forms) + 1
+  ensures result ==> len(f.escaped) == len(old(f).escaped) + 1
+  ensures !result ==> len(f.escaped) == len(old(f).escaped)
 {
   f.forms = vec_push::<String>(move f.forms, string_from(value));
   let escaped: String = json_escaped(value);
   if !string_eq(escaped, value) {
     f.escaped = vec_push::<String>(move f.escaped, move escaped);
-    return 1;
+    return true;
   }
-  return 0;
+  return false;
 }
 
 // the trimmed branch of rememberRedacted (l179): add it when it is >= 4 UTF-16 units and not known
-fn add_trimmed(inout f: Forms, trimmed: str, known: Vec<String>) -> i64 ! alloc
+fn add_trimmed(inout f: Forms, trimmed: str, known: Vec<String>) -> bool ! alloc
   requires len(trimmed) <= MAX_TEXT && len(f.forms) < MAX_TEXT && len(f.escaped) < MAX_TEXT
-  ensures 0 <= result && result <= 1
 {
-  if units(trimmed) >= 4 && !has_form(known, trimmed) {
+  if units_of(trimmed) >= 4 && !has_form(known, trimmed) {
     return add_redacted(inout f, trimmed);
   }
-  return 0;
+  return false;
 }
 
-// rememberRedacted (l176) over known = everKeys
-fn redacted_forms(value: str, known: Vec<String>) -> Forms ! alloc
+// rememberRedacted (l176) over known = everKeys: the forms and escaped forms it adds
+pub fn redacted_forms(value: str, known: Vec<String>) -> Forms ! alloc
   requires len(value) <= MAX_TEXT
 {
   let mut f: Forms = Forms { forms: vec_new::<String>(), escaped: vec_new::<String>() };
   if has_form(known, value) {
     return move f;
   }
-  let added: i64 = add_redacted(inout f, value);
-  let lo: i64 = trim_lo(value);
-  let hi: i64 = trim_hi(value, lo);
-  if (lo > 0 || hi < len(value)) && is_char_boundary(value, lo) && is_char_boundary(value, hi) {
-    let more: i64 = add_trimmed(inout f, subview(value, lo, hi), known);
+  let added: bool = add_redacted(inout f, value);
+  let lo: usize = trim_lo(value);
+  let hi: usize = trim_hi(value, lo);
+  if (lo > 0 || hi < len(value)) && is_char_boundary(value, i64(lo)) && is_char_boundary(value, i64(hi)) {
+    let more: bool = add_trimmed(inout f, subview(value, i64(lo), i64(hi)), known);
   }
   return move f;
 }
 
-pub fn redacted_new_forms(value: str, known: Vec<String>) -> Vec<String> ! alloc
-  requires len(value) <= MAX_TEXT
-{
-  let mut f: Forms = redacted_forms(value, known);
-  let forms: Vec<String> = move f.forms;
-  f.forms = vec_new::<String>();
-  return move forms;
-}
-
-pub fn redacted_new_escaped(value: str, known: Vec<String>) -> Vec<String> ! alloc
-  requires len(value) <= MAX_TEXT
-{
-  let mut f: Forms = redacted_forms(value, known);
-  let escaped: Vec<String> = move f.escaped;
-  f.escaped = vec_new::<String>();
-  return move escaped;
-}
-
-// the guard of registerRedactedValue (l214)
+// the guard of registerRedactedValue (l216)
 pub fn redactable_value(value: str) -> bool
+  requires len(value) <= MAX_TEXT
   ensures len(value) < 2 ==> !result
   ensures result ==> 2 <= len(value)
 {
-  let n: i64 = units(value);
+  let n: usize = units_of(value);
   return n >= 4 && n <= max_redacted_value() && !has_break(value);
 }
 
 // text.indexOf(form, from) over bytes (form not empty)
-fn index_of(text: str, form: str, from: i64) -> i64
-  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && 0 <= from && from <= len(text)
-  ensures result == -1 || (from <= result && result + len(form) <= len(text))
+fn index_of(text: str, form: str, from: usize) -> Option<usize>
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && from <= len(text)
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) + len(form) <= len(text)
 {
-  let first: i64 = form[0];
-  let mut i: i64 = from;
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut i: usize = from;
   while i + len(form) <= len(text)
     invariant from <= i && i <= len(text)
     decreases len(text) - i
   {
-    if text[i] == first {
-      let mut k: i64 = 1;
-      while k < len(form) && text[i + k] == form[k]
+    if t[i] == f[0] {
+      let mut k: usize = 1;
+      while k < len(form) && t[i + k] == f[k]
         invariant 1 <= k && k <= len(form)
         decreases len(form) - k
       {
         k = k + 1;
       }
       if k == len(form) {
-        return i;
+        return Some(i);
       }
     }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
-// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
-pub fn failure_table(pattern: str) -> Vec<i64> ! alloc
+// failureTable (l331) over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: str) -> Vec<usize> ! alloc
   requires len(pattern) <= MAX_TEXT
   ensures len(result) == len(pattern)
-  ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= j
+  ensures forall j in 0..len(result): result[j] <= j
 {
-  let mut fail: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout fail, len(pattern));
+  let p: ref [u8] = str_bytes(pattern);
+  let mut fail: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout fail, len(pattern));
   if len(pattern) > 0 {
-    fail = vec_push::<i64>(move fail, 0);
+    fail = vec_push::<usize>(move fail, 0);
   }
-  let mut k: i64 = 0;
-  let mut i: i64 = 1;
+  let mut k: usize = 0;
+  let mut i: usize = 1;
   while i < len(pattern)
     invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
     invariant len(pattern) > 0 ==> len(fail) == i
     invariant len(pattern) == 0 ==> len(fail) == 0
-    invariant 0 <= k && k < i
-    invariant forall j in 0..len(fail): 0 <= fail[j] && fail[j] <= j
+    invariant k < i
+    invariant forall j in 0..len(fail): fail[j] <= j
     decreases len(pattern) - i
   {
-    while k > 0 && pattern[i] != pattern[k]
-      invariant 0 <= k && k < i
+    while k > 0 && p[i] != p[k]
+      invariant k < i
       decreases k
     {
-      k = vec_get::<i64>(fail, k - 1);
+      k = vec_get::<usize>(fail, k - 1);
     }
-    if pattern[i] == pattern[k] {
+    if p[i] == p[k] {
       k = k + 1;
     }
-    fail = vec_push::<i64>(move fail, k);
+    fail = vec_push::<usize>(move fail, k);
     i = i + 1;
   }
   return move fail;
 }
 
-// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
-fn occurrence_runs(text: str, form: str) -> Vec<i64> ! alloc
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<Run> ! alloc
   requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
-  ensures len(result) % 2 == 0
 {
-  let mut runs: Vec<i64> = vec_new::<i64>();
-  let first: i64 = index_of(text, form, 0);
-  if first < 0 {
-    return move runs;
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut runs: Vec<Run> = vec_new::<Run>();
+  let mut i: usize = 0;
+  match index_of(text, form, 0) {
+    None => { return move runs; }
+    Some(first) => { i = first; }
   }
-  let mut i: i64 = first;
-  let fail: Vec<i64> = failure_table(form);
-  let mut q: i64 = 0;
+  let fail: Vec<usize> = failure_table(form);
+  let mut q: usize = 0;
   let mut open: bool = false;
-  let mut begin: i64 = 0;
-  let mut end: i64 = 0;
+  let mut begin: usize = 0;
+  let mut end: usize = 0;
   while i < len(text)
-    invariant 0 <= i && i <= len(text) && 0 <= q && q < len(form) && q <= i
-    invariant len(runs) % 2 == 0 && len(fail) == len(form)
-    invariant open ==> 0 <= begin && begin < end && end <= i && len(runs) <= 2 * begin
+    invariant i <= len(text) && q < len(form) && q <= i
+    invariant len(fail) == len(form)
+    invariant forall j in 0..len(fail): fail[j] <= j
+    invariant open ==> begin < end && end <= i && len(runs) <= begin
     invariant !open ==> len(runs) == 0
     decreases len(text) - i
   {
     if q == 0 {
-      let next: i64 = index_of(text, form, i);
-      if next < 0 {
-        break;
+      match index_of(text, form, i) {
+        None => { break; }
+        Some(next) => { i = next; }
       }
-      i = next;
     }
-    let c: i64 = text[i];
-    while q > 0 && form[q] != c
-      invariant 0 <= q && q < len(form) && q <= i
+    while q > 0 && f[q] != t[i]
+      invariant q < len(form) && q <= i
       decreases q
     {
-      q = vec_get::<i64>(fail, q - 1);
+      q = vec_get::<usize>(fail, q - 1);
     }
-    if form[q] == c {
+    if f[q] == t[i] {
       q = q + 1;
     }
     i = i + 1;
     if q == len(form) {
-      let start: i64 = i - len(form);
+      let start: usize = i - len(form);
       if open && end >= start {
         end = i;
       } else {
         if open {
-          runs = vec_push::<i64>(move runs, begin);
-          runs = vec_push::<i64>(move runs, end);
+          runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
         }
         open = true;
         begin = start;
         end = i;
       }
-      q = vec_get::<i64>(fail, q - 1);
+      q = vec_get::<usize>(fail, q - 1);
     }
   }
   if open {
-    runs = vec_push::<i64>(move runs, begin);
-    runs = vec_push::<i64>(move runs, end);
+    runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
   }
   return move runs;
 }
 
-// mergeRunLists (l277); a and b are even-length start-sorted run lists
-pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(a) % 2 == 0 && len(b) % 2 == 0 && len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
-  ensures len(result) % 2 == 0
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+pub fn merge_run_lists(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
   ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut x: i64 = 0;
-  let mut y: i64 = 0;
+  let mut out: Vec<Run> = vec_new::<Run>();
+  let mut x: usize = 0;
+  let mut y: usize = 0;
   let mut open: bool = false;
-  let mut lo: i64 = 0;
-  let mut hi: i64 = 0;
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
   while x < len(a) || y < len(b)
-    invariant 0 <= x && x <= len(a) && x % 2 == 0 && 0 <= y && y <= len(b) && y % 2 == 0
-    invariant len(out) % 2 == 0 && open == (x + y > 0)
-    invariant open ==> len(out) + 2 <= x + y
-    invariant !open ==> len(out) == 0
-    decreases len(a) + len(b) - x - y
+    invariant x <= len(a) && y <= len(b)
+    invariant open ==> len(out) + 1 <= x + y
+    invariant !open ==> len(out) == 0 && x == 0 && y == 0
+    decreases (len(a) - x) + (len(b) - y)
   {
-    let mut start: i64 = 0;
-    let mut end: i64 = 0;
-    if y >= len(b) || (x < len(a) && vec_get::<i64>(a, x) <= vec_get::<i64>(b, y)) {
-      start = vec_get::<i64>(a, x);
-      end = vec_get::<i64>(a, x + 1);
-      x = x + 2;
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<Run>(a, x).start <= vec_get::<Run>(b, y).start) {
+      let r: ref Run = vec_get::<Run>(a, x);
+      start = r.start;
+      end = r.end;
+      x = x + 1;
     } else {
-      start = vec_get::<i64>(b, y);
-      end = vec_get::<i64>(b, y + 1);
-      y = y + 2;
+      let r: ref Run = vec_get::<Run>(b, y);
+      start = r.start;
+      end = r.end;
+      y = y + 1;
     }
     if open && start <= hi {
       if end > hi {
@@ -408,8 +419,7 @@ pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
       }
     } else {
       if open {
-        out = vec_push::<i64>(move out, lo);
-        out = vec_push::<i64>(move out, hi);
+        out = vec_push::<Run>(move out, Run { start: lo, end: hi });
       }
       open = true;
       lo = start;
@@ -417,20 +427,18 @@ pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
     }
   }
   if open {
-    out = vec_push::<i64>(move out, lo);
-    out = vec_push::<i64>(move out, hi);
+    out = vec_push::<Run>(move out, Run { start: lo, end: hi });
   }
   return move out;
 }
 
-// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
-fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
-  ensures len(result) % 2 == 0
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut runs: Vec<i64> = move runs0;
+  let mut runs: Vec<Run> = move runs0;
   if len(form) > 0 && len(form) <= MAX_TEXT {
-    let next: Vec<i64> = occurrence_runs(text, form);
+    let next: Vec<Run> = occurrence_runs(text, form);
     if len(next) > 0 {
       if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
         runs = merge_run_lists(runs, next);
@@ -442,15 +450,13 @@ fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
   return move runs;
 }
 
-// the loop of redactFoundValues (l297): the runs of every form merged into runs
-fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
-  ensures len(result) % 2 == 0
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut runs: Vec<i64> = move runs0;
-  let mut k: i64 = 0;
+  let mut runs: Vec<Run> = move runs0;
+  let mut k: usize = 0;
   while k < len(forms)
-    invariant 0 <= k && k <= len(forms) && len(runs) % 2 == 0
+    invariant k <= len(forms)
     decreases len(forms) - k
   {
     runs = form_runs(text, vec_get::<String>(forms, k), move runs);
@@ -459,49 +465,145 @@ fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! al
   return move runs;
 }
 
-// replaceRuns (l310)
-fn replace_runs(text: str, runs: Vec<i64>, mark: str) -> String ! alloc
+// replaceRuns
+fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut out: String = string_with_capacity(len(text));
-  let mut last: i64 = 0;
-  let mut k: i64 = 0;
-  while k + 1 < len(runs)
-    invariant 0 <= k && k <= len(runs) && len(out) <= MAX_TEXT
+  let mut out: String = string_with_capacity(i64(len(text)));
+  let mut last: usize = 0;
+  let mut k: usize = 0;
+  while k < len(runs)
+    invariant k <= len(runs) && len(out) <= MAX_TEXT
     decreases len(runs) - k
   {
-    out = push_span(move out, text, last, vec_get::<i64>(runs, k));
-    if len(out) + len(mark) <= MAX_TEXT {
+    let r: ref Run = vec_get::<Run>(runs, k);
+    out = push_span(move out, text, last, r.start);
+    let filled: usize = len(out);
+    if filled + len(mark) <= MAX_TEXT {
       out = string_push_str(move out, mark);
     }
-    last = vec_get::<i64>(runs, k + 1);
-    k = k + 2;
+    last = r.end;
+    k = k + 1;
   }
   return push_span(move out, text, last, len(text));
 }
 
-// redactFoundValues (l297) without the failOf param: the table is built per form (README "tablesOf")
+// redactFoundValues (l307) without the failOf param: the table is built per form (README "tablesOf")
 pub fn redact_found_values(text: str, values: Vec<String>, mark: str) -> String ! alloc
   requires len(text) <= MAX_TEXT
 {
-  let runs: Vec<i64> = runs_of(text, values, vec_new::<i64>());
+  let runs: Vec<Run> = runs_of(text, values, vec_new::<Run>());
   if len(runs) == 0 {
     return string_from(text);
   }
   return replace_runs(text, runs, mark);
 }
 
-// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
 pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
   requires len(text) <= MAX_TEXT
 {
   if len(keys) == 0 || len(text) == 0 {
     return string_from(text);
   }
-  let runs: Vec<i64> = runs_of(text, keys, vec_new::<i64>());
-  let all: Vec<i64> = runs_of(text, escaped, move runs);
+  let runs: Vec<Run> = runs_of(text, keys, vec_new::<Run>());
+  let all: Vec<Run> = runs_of(text, escaped, move runs);
   if len(all) == 0 {
     return string_from(text);
   }
   let mark: str = redacted();
   return replace_runs(text, all, mark);
+}
+
+// the `.slice(-max)` of stderrDiagnosticTail: byte start of the first char at or after `skip` units (KD-3: a pair cut in
+// two is left out whole)
+fn skip_units(text: str, skip: usize) -> usize
+  requires len(text) <= MAX_TEXT
+  ensures result <= len(text)
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut n: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text)
+    invariant k <= len(text) && n <= 2 * k
+    decreases len(text) - k
+  {
+    let c: u8 = b[k];
+    let u: usize = byte_units(c);
+    if u > 0 && n >= skip {
+      return k;
+    }
+    n = n + u;
+    k = k + 1;
+  }
+  return len(text);
+}
+
+// `^[^\n]*\n?`: the byte after the first newline
+fn after_newline(text: str) -> Option<usize>
+  requires len(text) <= MAX_TEXT
+  ensures is_some(result) ==> some_val(result) <= len(text)
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut k: usize = 0;
+  while k < len(text)
+    invariant k <= len(text)
+    decreases len(text) - k
+  {
+    let c: u8 = b[k];
+    if c == 10 {
+      return Some(k + 1);
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+// text[from..] as an owned String
+fn rest_of(text: str, from: usize) -> String ! alloc
+  ensures len(result) <= MAX_TEXT
+{
+  return push_span(string_new(), text, from, len(text));
+}
+
+// `redactProviderKeys(rest.trim())`
+fn redact_trimmed(rest: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(rest) <= MAX_TEXT
+{
+  let lo: usize = trim_lo(rest);
+  let hi: usize = trim_hi(rest, lo);
+  if !is_char_boundary(rest, i64(lo)) || !is_char_boundary(rest, i64(hi)) {
+    return string_new();
+  }
+  return redact_provider_keys(subview(rest, i64(lo), i64(hi)), keys, escaped);
+}
+
+// stderrDiagnosticTail (l244): a buffer that reached its cap drops its first line, then trim, redact, and the last
+// `max` UTF-16 units (`max` 0 is `slice(-0)`: the whole text)
+pub fn stderr_diagnostic_tail(buffer: str, cap: usize, max: usize, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(buffer) <= MAX_TEXT
+{
+  let mut from: usize = 0;
+  if units_of(buffer) >= cap {
+    match after_newline(buffer) {
+      None => { from = len(buffer); }
+      Some(next) => { from = next; }
+    }
+  }
+  if from > len(buffer) || !is_char_boundary(buffer, i64(from)) {
+    return string_new();
+  }
+  let clean: String = redact_trimmed(subview(buffer, i64(from), i64(len(buffer))), keys, escaped);
+  if max == 0 {
+    return move clean;
+  }
+  if len(clean) > MAX_TEXT {
+    return move clean;
+  }
+  let n: usize = units_of(clean);
+  if n <= max {
+    return move clean;
+  }
+  let start: usize = skip_units(clean, n - max);
+  return rest_of(clean, start);
 }
