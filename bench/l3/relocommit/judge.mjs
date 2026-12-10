@@ -1,5 +1,5 @@
-// LMAP-TZ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<row>` line per case.
-// run.py's lair copy holds Lair 5144fa1c7 src/backend/path-compare.ts and project-relocate/map.ts as written (`.ts` added to
+// LMAP-TZ / LMAP-ZS output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<row>` line per case.
+// run.py's lair copy holds Lair dc75b4738 src/backend/path-compare.ts and project-relocate/map.ts as written (`.ts` added to
 // relative imports) plus commit_ts.ts / commit_spec.ts: the exact source lines of project-relocate/commit.ts (the inside filter
 // and hold list, the settings-key conflict, the first archive pick, abandonRename, abandon, the archive merge, the repo
 // groups, the repair output cut, the session id union, the session folder filter, the rule-target remap, mapWorktree,
