@@ -1,24 +1,40 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-U harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (everything above the ARGS line on rs/llvm) and @TXT@ (the six *Args entries, bare
-// Vec<String> results: the same file on rs/rust, a stub on rs/llvm where they wait on LG-27 / LG-25, so TXT_WAIT is true).
-// The hand Rust is @HAND@. Text results are printed as hex, so any byte survives the line format.
+// LMAP-U harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n> <what> <lane>` times one
+// lane of one cell. The compiled Pruv module is @SOL@, the hand Rust @HAND@. Text results are printed as hex, so any
+// byte survives the line format.
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const TXT_WAIT: bool = @TXTWAIT@;
-
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static CUR: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let c = CUR.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(c, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { CUR.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        if n >= l.size() {
+            let c = CUR.fetch_add((n - l.size()) as u64, Ordering::Relaxed) + (n - l.size()) as u64;
+            PEAK.fetch_max(c, Ordering::Relaxed);
+        } else {
+            CUR.fetch_sub((l.size() - n) as u64, Ordering::Relaxed);
+        }
+        System.realloc(p, l, n)
+    }
 }
+extern "C" { fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32; }
+/// ru_maxrss as the OS reports it (KiB on Linux, bytes on macOS)
+fn max_rss_raw() -> i64 { let mut u = [0i64; 18]; unsafe { getrusage(0, &mut u); } u[4] }
 #[global_allocator]
 static A: Counting = Counting;
 
@@ -83,18 +99,16 @@ fn case(line: &str) -> String {
                 1 => words(hand::create_args(&s[0], &s[1], &s[2])),
                 2 => words(hand::route_dns_args(&s[0], &s[1], &s[2])),
                 3 => words(hand::delete_args(&s[0], &s[1])),
-                4 => words(hand::run_args(port, &s[0], &s[1])),
-                _ => words(hand::run_token_args(port)),
+                4 => words(hand::run_args(&hand::RunOptions { metrics_port: port, config_path: s[0].clone(), tunnel_id: s[1].clone() })),
+                _ => words(hand::run_token_args(hand::RunTokenOptions { metrics_port: port })),
             };
-            let p = if TXT_WAIT { "wait".into() } else {
-                match k {
-                    0 => words(txt::login_args()),
-                    1 => words(txt::create_args(&s[0], &s[1], &s[2])),
-                    2 => words(txt::route_dns_args(&s[0], &s[1], &s[2])),
-                    3 => words(txt::delete_args(&s[0], &s[1])),
-                    4 => words(txt::run_args(port, &s[0], &s[1])),
-                    _ => words(txt::run_token_args(port)),
-                }
+            let p = match k {
+                0 => words(sol::login_args()),
+                1 => words(sol::create_args(&s[0], &s[1], &s[2])),
+                2 => words(sol::route_dns_args(&s[0], &s[1], &s[2])),
+                3 => words(sol::delete_args(&s[0], &s[1])),
+                4 => words(sol::run_args(&sol::RunOptions { metrics_port: port, config_path: s[0].clone(), tunnel_id: s[1].clone() })),
+                _ => words(sol::run_token_args(sol::RunTokenOptions { metrics_port: port })),
             };
             format!("{h}\t{p}")
         }
@@ -132,48 +146,48 @@ fn inputs(n: usize) -> Inputs {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, n: usize) {
+fn perf(rounds: usize, n: usize, what: &str, lane: &str) {
     let it = inputs(n);
     let sum_o = |r: Option<String>| r.map(|s| s.len() as u64).unwrap_or(1);
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("parse_hand", Box::new(|| (0..n).map(|i| sum_o(hand::parse_cloudflared_version(black_box(&it.outs[i])))
-            + sum_o(hand::parse_login_url(black_box(&it.logins[i])))).sum())),
-        ("parse_pruv", Box::new(|| (0..n).map(|i| sum_o(sol::parse_cloudflared_version(black_box(&it.outs[i])))
-            + sum_o(sol::parse_login_url(black_box(&it.logins[i])))).sum())),
-        ("names_hand", Box::new(|| (0..n).map(|i| hand::version_at_least(black_box(&it.vers[i].0), &it.vers[i].1) as u64
+    let cert = "/home/u/.cloudflared/cert.pem";
+    let yml = "/home/u/.lair/cloudflared.yml";
+    let f: Box<dyn Fn() -> u64 + '_> = match (what, lane) {
+        ("parse", "hand") => Box::new(|| (0..n).map(|i| sum_o(hand::parse_cloudflared_version(black_box(&it.outs[i])))
+            + sum_o(hand::parse_login_url(black_box(&it.logins[i])))).sum()),
+        ("parse", "pruv") => Box::new(|| (0..n).map(|i| sum_o(sol::parse_cloudflared_version(black_box(&it.outs[i])))
+            + sum_o(sol::parse_login_url(black_box(&it.logins[i])))).sum()),
+        ("names", "hand") => Box::new(|| (0..n).map(|i| hand::version_at_least(black_box(&it.vers[i].0), &it.vers[i].1) as u64
             + hand::is_domain_name(black_box(&it.names[i])) as u64 * 2
             + hand::default_subdomain(black_box(&it.comps[i].0), &it.comps[i].1).len() as u64
-            + hand::tunnel_cname_target(black_box(&it.comps[i].1)).len() as u64).sum())),
-        ("names_pruv", Box::new(|| (0..n).map(|i| sol::version_at_least(black_box(&it.vers[i].0), &it.vers[i].1) as u64
+            + hand::tunnel_cname_target(black_box(&it.comps[i].1)).len() as u64).sum()),
+        ("names", "pruv") => Box::new(|| (0..n).map(|i| sol::version_at_least(black_box(&it.vers[i].0), &it.vers[i].1) as u64
             + sol::is_domain_name(black_box(&it.names[i])) as u64 * 2
             + sol::default_subdomain(black_box(&it.comps[i].0), &it.comps[i].1).text().len() as u64
-            + sol::tunnel_cname_target(black_box(&it.comps[i].1)).text().len() as u64).sum())),
-    ];
-    if !TXT_WAIT {
-        lanes.push(("args_hand", Box::new(|| (0..n).map(|i| hand::create_args(black_box("/home/u/.cloudflared/cert.pem"),
-            &it.comps[i].1, &it.names[i]).len() as u64).sum())));
-        lanes.push(("args_pruv", Box::new(|| (0..n).map(|i| txt::create_args(black_box("/home/u/.cloudflared/cert.pem"),
-            &it.comps[i].1, &it.names[i]).len() as u64).sum())));
-        lanes.push(("run_hand", Box::new(|| (0..n).map(|i| hand::run_args(black_box(20000 + i as i64),
-            "/home/u/.lair/cloudflared.yml", &it.comps[i].1)[5].len() as u64).sum())));
-        lanes.push(("run_pruv", Box::new(|| (0..n).map(|i| txt::run_args(black_box(20000 + i as i64),
-            "/home/u/.lair/cloudflared.yml", &it.comps[i].1)[5].len() as u64).sum())));
+            + sol::tunnel_cname_target(black_box(&it.comps[i].1)).text().len() as u64).sum()),
+        ("args", "hand") => Box::new(|| (0..n).map(|i| hand::create_args(black_box(cert), &it.comps[i].1, &it.names[i]).len() as u64).sum()),
+        ("args", "pruv") => Box::new(|| (0..n).map(|i| sol::create_args(black_box(cert), &it.comps[i].1, &it.names[i]).len() as u64).sum()),
+        ("run", "hand") => Box::new(|| (0..n).map(|i| hand::run_args(black_box(&hand::RunOptions { metrics_port: 20000 + i as i64,
+            config_path: String::from(yml), tunnel_id: it.comps[i].1.clone() }))[5].len() as u64).sum()),
+        ("run", "pruv") => Box::new(|| (0..n).map(|i| sol::run_args(black_box(&sol::RunOptions { metrics_port: 20000 + i as i64,
+            config_path: String::from(yml), tunnel_id: it.comps[i].1.clone() }))[5].len() as u64).sum()),
+        _ => panic!("bad lane {what} {lane}"),
+    };
+    black_box(f());
+    let mut times = Vec::with_capacity(rounds);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    let base = CUR.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let mut sum = 0;
+    for _ in 0..rounds {
+        let t = Instant::now();
+        sum = black_box(f());
+        times.push(t.elapsed().as_nanos());
     }
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
-        }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
-    }
+    let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+    let peak = PEAK.load(Ordering::Relaxed) - base;
+    let m = median(times);
+    println!("{{\"median_ns\":{m},\"allocs_per_round\":{allocs},\"peak_heap_bytes\":{peak},\"max_rss_raw\":{},\"check\":{sum}}}",
+        max_rss_raw());
 }
 
 fn main() {
@@ -183,7 +197,7 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), &args[4], &args[5]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> <what> <lane>"),
     }
 }

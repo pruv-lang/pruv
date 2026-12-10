@@ -1,9 +1,10 @@
 // LMAP-U output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds route.ts (the exact source lines of parseCloudflaredVersion, versionParts, versionAtLeast,
-// the six *Args, parseLoginUrl, tunnelCnameTarget, LABEL, isSubdomainLabel, isDomainName, defaultSubdomain and fqdnOf of
-// src/remote/cloudflare-route.ts at 657ef63e, asserted line by line) and spec.ts, which is route.ts with the Unicode
-// rules in their ASCII forms (KD-1 `\s` / trim, KD-2 toLowerCase) and BigInt version parts (KD-3); README.md has the
-// rows. Node strips the types and runs the lines as written. Text results are hex, as the harness prints them.
+// run.py's lair copy holds route.ts (16 line ranges of src/remote/cloudflare-route.ts at dc75b4738, asserted by number
+// and sha256: parseCloudflaredVersion, versionParts, versionAtLeast, loginArgs, createArgs, routeDnsArgs, deleteArgs,
+// runArgs, runTokenArgs, parseLoginUrl, tunnelCnameTarget, LABEL, isSubdomainLabel, isDomainName, defaultSubdomain,
+// fqdnOf) and spec.ts, which is route.ts with the Unicode rules in their ASCII forms (KD-1, KD-2) and BigInt version
+// parts (KD-3), made by regex edits; README.md has the rows. Node strips the types and runs the lines as written. Text
+// results are hex, as the harness prints them.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
