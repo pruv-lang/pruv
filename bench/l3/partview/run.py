@@ -1,24 +1,25 @@
-"""LMAP-NT runner: generated cases (boundaries + random) judged by Node on src/backend/participant-view.ts at ec8f9b03
-(with the path-compare.ts lines it calls), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a
-perf smoke (smoke, loaded) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
-       run.py --hand-only   (dev: judge the hand alone, @SOL@ = hand)"""
+"""LMAP-NT / LMAP-AAQ runner: generated cases (fixed + boundaries + random) judged by Node on the Lair source at
+LAIR_COMMIT, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; structure check; perf smoke
+cells against hand with memory.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
+       run.py --hand-only   (dev: judge the hand alone, @SOL@ = hand)
+The Lair repo is $LAIR_REPO (default ~/Projects/lair)."""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'ec8f9b03'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
-ap.add_argument('--rounds', type=int, default=5)
+ap.add_argument('--rounds', type=int, default=21)
 ap.add_argument('--lair-copy', help='a folder holding src/backend/{participant-view,path-compare}.ts at LAIR_COMMIT')
 ap.add_argument('--hand-only', action='store_true', help='dev: run the cases with the hand on both lanes')
 args = ap.parse_args()
@@ -27,12 +28,13 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand'
 
-# The exact source line ranges judged (path, first, last, sha1 of the lines joined by \n, first 12 hex), each asserted
-# against the file at LAIR_COMMIT: path-compare.ts comparableForm .. withinPath (76-108); participant-view.ts
-# participantRelative .. participantState (6-41). Not loaded: imports and types, windowsForm / comparePaths.
-PIECES = [
-    ('src/backend/path-compare.ts', 76, 108, '0d2ec2c0fd45'),
-    ('src/backend/participant-view.ts', 6, 41, '285acca35f3b'),
+# The judged Lair lines, cut by number and checked by sha256 (of the lines joined by '\n', no final newline), so a
+# different file cannot pass: src/backend/path-compare.ts 76-108 (comparableForm, insideKey, withinPath);
+# src/backend/participant-view.ts 6-41 (participantRelative, participantTurn, participantState). Not loaded: imports and
+# types, windowsForm / comparePaths.
+RANGES = [
+    ('src/backend/path-compare.ts', 76, 108, 'd0c0c2afc62f0b7f38fed5316f41bc4b45af6aed07689f2ae78247bc23237a19'),
+    ('src/backend/participant-view.ts', 6, 41, '3af1b6f1c8b1f16c6fcb15773a4b5d7278f189d62c5cb9c0377279defed31a35'),
 ]
 
 PRELUDE = r'''import { posix } from 'node:path';
@@ -44,13 +46,11 @@ const sep = '/';
 const windowsForm = (path: string): string | null => path;
 const win32 = posix;'''
 
-# spec.ts = lair.ts with the port's rules (README KD rows): KD-2 a relative root is outside (no cwd); KD-3 no NFC
-# (darwin -> linux compare, LG-19).
-SPEC_EDITS = [
-    ('KD-2', '  const a = insideKey(root, platform), b = insideKey(path, platform);',
-     "  if (!root.startsWith('/') || !path.startsWith('/')) return false;\n  const a = insideKey(root, platform), b = insideKey(path, platform);"),
-    ('KD-3', "let PLATFORM = 'darwin';", "let PLATFORM = 'linux';"),
-]
+# spec.ts = lair.ts with the port's rules (README KD rows): KD-2 a relative root is outside (no cwd), a guard inserted
+# before path-compare.ts line KD2_LINE; KD-3 no NFC (darwin -> linux compare, LG-19), an edit of the prelude.
+KD2_LINE = 106
+KD2_GUARD = "  if (!root.startsWith('/') || !path.startsWith('/')) return false;"
+KD3 = ("let PLATFORM = 'darwin';", "let PLATFORM = 'linux';")
 
 
 def source_text(path):
@@ -61,24 +61,25 @@ def source_text(path):
 
 
 def lair_copy():
-    """lair.ts (prelude + the judged lines as of LAIR_COMMIT), spec.ts (lair.ts + SPEC_EDITS)"""
+    """lair.ts (prelude + the judged lines as of LAIR_COMMIT), spec.ts (lair.ts + the KD edits)"""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    parts = []
-    for path, first, last, h in PIECES:
-        w = '\n'.join(source_text(path).split('\n')[first - 1:last])
-        got = hashlib.sha1(w.encode()).hexdigest()[:12]
-        assert got == h, (path, first, last, got)
-        print(f'source: {path} {first}-{last} ({last - first + 1} lines) match {LAIR_COMMIT} (sha1 {h})')
+    parts, spec_parts = [], []
+    for path, first, last, digest in RANGES:
+        lines = source_text(path).split('\n')[first - 1:last]
+        w = '\n'.join(lines)
+        assert hashlib.sha256(w.encode()).hexdigest() == digest, (path, first, last)
+        print(f'source: {path} {first}-{last} ({last - first + 1} lines) match {LAIR_COMMIT} (number, sha256)')
         parts.append(w)
-    s = PRELUDE + '\n\n' + '\n\n'.join(parts) + '\nexport { participantRelative };\n'
-    (dst / 'lair.ts').write_text(s)
-    for _, old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
-    (dst / 'spec.ts').write_text(s)
+        if path.endswith('path-compare.ts'):
+            lines.insert(KD2_LINE - first, KD2_GUARD)
+        spec_parts.append('\n'.join(lines))
+    tail = '\nexport { participantRelative };\n'
+    (dst / 'lair.ts').write_text(PRELUDE + '\n\n' + '\n\n'.join(parts) + tail)
+    assert PRELUDE.count(KD3[0]) == 1
+    (dst / 'spec.ts').write_text(PRELUDE.replace(*KD3) + '\n\n' + '\n\n'.join(spec_parts) + tail)
     return dst
 
 
@@ -109,6 +110,31 @@ def r_path(r):
     return p
 
 
+def fixed_cases():
+    """inputs the random generators rarely or never make (LMAPWXWY-T1)"""
+    R = lambda roots, path: dict(p='R', roots=hex_list(roots), path=hx(path))
+    K = lambda roots, paths: dict(p='K', roots=hex_list(roots), paths=hex_list(paths))
+    out = []
+    for code in range(32):
+        ch = chr(code)
+        root = '/w' + ch + 'r'
+        out.append(R(['/w'], '/w/a' + ch + 'b/c'))
+        out.append(R([root], root + '/f' + ch))
+        out.append(K([root, '/w'], [root + '/f', '/w/' + ch, '/w' + ch + '/f', ch, '/' + ch]))
+    some = ['/w', '/w/', '/w/a', '/', '/..', '/w/..', '/w/../..', '/w/../../w/a', '/../w/a', 'w/a', 'a', '', './w/a']
+    for roots in [[], ['/w'], ['/'], ['/..'], ['/w/../..'], ['w'], ['./w'], [''], ['w', '/w']]:
+        out += [R(roots, p) for p in some]
+        out += [K(roots, some), K(roots, []), K(roots, ['/w/a'])]
+    # KD-3: the same name composed and decomposed (written as escapes: the NFD constant above holds the composed bytes)
+    nfc, nfd = '\u00e9', 'e\u0301'
+    for root_name, path_name in [(nfc, nfd), (nfd, nfc), (nfd, nfd), (nfc, nfc)]:
+        out.append(R(['/' + root_name], '/' + path_name + '/f'))
+    for n in [0, 1, 7]:
+        for limit in sorted({0, -1, -1000000000, n - 1, n, n + 1, 1000000000}):
+            out.append(dict(p='C', n=n, limit=limit))
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -134,7 +160,9 @@ def gen_cases():
     for chosen in (0, 1):
         for project in (0, 1):
             cases.append(dict(p='E', chosen=chosen, project=project))
-    return cases
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} from the LMAP-NT generators (none dropped), {len(fixed)} fixed cases added')
+    return cases + fixed
 
 
 ORDER = {'R': 'roots path', 'K': 'roots paths', 'C': 'n limit', 'E': 'chosen project'}
@@ -142,9 +170,6 @@ ORDER = {'R': 'roots path', 'K': 'roots paths', 'C': 'n limit', 'E': 'chosen pro
 
 def harness_line(cs):
     return ' '.join([cs['p']] + [str(cs[k]) for k in ORDER[cs['p']].split()])
-
-
-OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
 def manifest(root):
@@ -177,8 +202,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -260,14 +284,14 @@ def run_cases(cases, expect):
 # ---------------------------------------------------------------- mutants
 # (name, old, new): each old text is in root.pruv once.
 MUTANTS = [
-    ('root_must_be_absolute', 'if e > start && roots[start] == 47 && e - start <= MAX_KEY {', 'if e > start && e - start <= MAX_KEY {'),
-    ('allow_same', 'within_key(key, path_key, false,\x00            if len(key) < len(path_key) {', 'within_key(key, path_key, true,\x00            if len(key) <= len(path_key) {'),
-    ('slash_offset', '            return len(key) + 1;', '            return len(key);'),
-    ('second_root_start', '      start = e;\n    }\n    k = k + 1;', '    }\n    k = k + 1;'),
-    ('cut_off_by_one', '  if turn_count - limit > 0 {\n    return turn_count - limit;', '  if turn_count - limit > 1 {\n    return turn_count - limit;'),
-    ('keep_dropped', '          keep = 1;', '          keep = 0;'),
+    ('root_must_be_absolute', 'if len(root) > 0 && root[0] == 47 && len(root) <= MAX_KEY {', 'if len(root) > 0 && len(root) <= MAX_KEY {'),
+    ('allow_same', 'within_key(key, path_key, false,\x00          if n < len(path_key) {', 'within_key(key, path_key, true,\x00          if n <= len(path_key) {'),
+    ('slash_offset', 'return Some(n + 1);', 'return Some(n);'),
+    ('first_root_only', 'while k < len(roots)\n', 'while k < len(roots) && k < 1\n'),
+    ('cut_off_by_one', '  if cut > 0 {', '  if cut > 1 {'),
+    ('keep_dropped', 'Some(at) => { keep = true; }', 'Some(at) => { keep = false; }'),
     ('has_view_or', '  return has_chosen && has_project;', '  return has_chosen || has_project;'),
-    ('path_not_absolute', '      if e > start && paths[start] == 47 && e - start <= MAX_KEY {', '      if e > start && e - start <= MAX_KEY {'),
+    ('path_not_absolute', 'if len(p) > 0 && p[0] == 47 && len(p) <= MAX_KEY {', 'if len(p) > 0 && len(p) <= MAX_KEY {'),
 ]
 
 
@@ -297,36 +321,79 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, cell, lane):
+    """allocations and peak heap of one run of a lane, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'\nrs/{backend} perf (smoke; hand and Pruv alternating, median ns per round over {args.rounds} rounds; '
+              f'ratio = Pruv / hand; Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for cell in ['keep_l', 'keep_m', 'rel_m', 'cut']:
             p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=3600)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<22} {n:<12} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+            rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+            j, h = rows['pruv'], rows['hand']
+            mp, mh = memory(exe, cell, 'pruv'), memory(exe, cell, 'hand')
+            print(f"  {j['cell']:<14} n={j['n']:<8} pruv {j['median_ns']:>10} hand {h['median_ns']:>10} "
+                  f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                  f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
+                  f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+
+
+# ---------------------------------------------------------------- structure
+# form.pruv fns that stand for a std call in the hand (str::eq_ignore_ascii_case).
+STD_EQUIV = ('fold_eq', 'eq_ignore_ascii_case')
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall((HAND / 'partview.rs').read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv + form.pruv against hand/partview.rs + hand/form.rs: the same fns and the same types (structs / enums
+    with their member names) in file order, and per fn the same count of loops, vector reservations and pushes."""
+    hand = ''.join(re.sub(r'//[^\n]*', '', (HAND / f).read_text()) for f in ('partview.rs', 'form.rs'))
+    root = ''.join(re.sub(r'(?m)^\s*//[^\n]*', '', (HERE / f).read_text()) for f in ('root.pruv', 'form.pruv'))
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body_ in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body_.split(',') if m.strip())))
+        return out
+
+    def bodies(src):
+        return [(m.group(1), src[m.start():src.index('\n}\n', m.start())]) for m in re.finditer(r'^(?:pub )?fn (\w+)', src, re.M)]
+
+    diffs = 0
+    hf, rf = fns(hand), [f for f in fns(root) if f not in STD_EQUIV]
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    rb = [b for b in bodies(root) if b[0] not in STD_EQUIV]
+    for (name, hb), (_, pb) in zip(bodies(hand), rb):
+        h = tuple(len(re.findall(p, hb)) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'(?:spans|out)\.push\(S|\bout\.push\(keep'))
+        r = tuple(len(re.findall(p, pb)) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types; std equivalents in form.pruv only: {", ".join(STD_EQUIV)})')
+    return bool(diffs)
 
 
 failed = False if args.hand_only else check_structure()

@@ -1,4 +1,5 @@
-// LMAP-Y hand Rust, piece 1: src/backend/path-compare.ts at Lair 657ef63e
+// LMAP-Y hand Rust, piece 1 (copied from bench/l3/pathcmp; the unreached platform_of dropped by LMAP-AAQ; the same
+// lines are in the file at LMAP-AAQ's pin): src/backend/path-compare.ts
 //   DRIVE_RELATIVE (16), windowsForm (19), comparePaths (33), samePath (46), withinKey (98).
 // Strings are UTF-8 and read as bytes; every cut point is an ASCII byte.
 // Case folding is ASCII only (TS toLowerCase is Unicode, KD-1). darwin compares as given: the caller passes NFC text
@@ -135,15 +136,4 @@ pub fn within_key(root_key: &str, path_key: &str, allow_same: bool, platform: Pa
         return p.starts_with(r);
     }
     p.len() > r.len() && p.starts_with(r) && p[r.len()] == sep
-}
-
-// Platform code of the host entries (cmp.rs, pieces.rs): 0 win32, 1 darwin, anything else other.
-pub fn platform_of(code: i64) -> PathPlatform {
-    if code == 0 {
-        PathPlatform::Win32
-    } else if code == 1 {
-        PathPlatform::Darwin
-    } else {
-        PathPlatform::Other
-    }
 }

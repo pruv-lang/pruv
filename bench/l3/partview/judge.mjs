@@ -1,9 +1,9 @@
-// LMAP-NT output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// LMAP-NT / LMAP-AAQ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
 // run.py's lair copy holds lair.ts and spec.ts: a small host prelude (posix isAbsolute / relative / sep, a settable
-// process.platform), then the exact source lines of src/backend/path-compare.ts (comparableForm .. withinPath) and
-// src/backend/participant-view.ts (participantRelative .. participantState), each range asserted by hash at the pinned
-// Lair commit. spec.ts is lair.ts with the port's rules (README KD rows). Node strips the types and runs the lines as
-// written. Output forms: harness.rs `case!`.
+// process.platform), then the judged lines of src/backend/path-compare.ts (comparableForm, insideKey, withinPath) and
+// src/backend/participant-view.ts (participantRelative, participantTurn, participantState), each range asserted by
+// sha256 at the pinned Lair commit. spec.ts is lair.ts with the port's rules (README KD rows). Node strips the types and
+// runs the lines as written. Output forms: harness.rs `case!`.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';

@@ -1,25 +1,23 @@
-// LMAP-Y piece 1 (child module of cmp.pruv and pieces.pruv): src/backend/path-compare.ts at Lair 657ef63e,
-//   DRIVE_RELATIVE (16), windowsForm (19), comparePaths (33), samePath (46), withinKey (98),
-// ported from hand/form.rs with the same shape. Strings are UTF-8 `str` read as bytes; every cut point is an ASCII
-// byte. Case folding is ASCII only (TS toLowerCase is Unicode, KD-1). darwin compares as given: the caller passes NFC
-// text (TS normalizes to NFC, LG-19, KD-2).
-// The functions here take the platform enum, so they are for Pruv callers only; the host entries take a code
-// (LMAPK-N2) and live in cmp.pruv and pieces.pruv.
+// Copied from bench/l3/pathcmp (LMAP-Y), re-typed to u8 / usize like hand/form.rs by LMAP-AAQ (the unreached
+// platform_of dropped): src/backend/path-compare.ts DRIVE_RELATIVE, windowsForm, comparePaths, samePath, withinKey.
+// Strings are UTF-8 `str` read as bytes; every cut point is an ASCII byte. Case folding is ASCII only (TS toLowerCase
+// is Unicode, KD-1). darwin compares as given: the caller passes NFC text (TS normalizes to NFC, LG-19, KD-2).
+// fold_eq / eq_ignore_ascii_case stand for std's str::eq_ignore_ascii_case in the hand.
 
 pub enum PathPlatform { Win32, Darwin, Other }
 
 pub enum PathComparison { Same, Case, Different }
 
 // Paths longer than 2 GiB are refused by the entries (keeps every push inside the 2^40 string bound).
-const MAX_PATH: i64 = 2147483648;
+const MAX_PATH: usize = 2147483648;
 
-pub fn is_sep(b: i64) -> bool
+pub fn is_sep(b: u8) -> bool
   ensures result == (b == 92 || b == 47)
 {
   return b == 92 || b == 47;
 }
 
-pub fn is_letter(b: i64) -> bool
+pub fn is_letter(b: u8) -> bool
   ensures result == ((65 <= b && b <= 90) || (97 <= b && b <= 122))
 {
   return (65 <= b && b <= 90) || (97 <= b && b <= 122);
@@ -27,40 +25,40 @@ pub fn is_letter(b: i64) -> bool
 
 // `\\?\UNC\` (either separator, any case of UNC) at the start.
 pub fn unc_prefix(v: str) -> bool
-  ensures result == (len(v) >= 8 && is_sep(v[0]) && is_sep(v[1]) && v[2] == 63 && is_sep(v[3])
-    && (v[4] == 85 || v[4] == 117) && (v[5] == 78 || v[5] == 110) && (v[6] == 67 || v[6] == 99) && is_sep(v[7]))
+  ensures result == (len(v) >= 8 && is_sep(u8(v[0])) && is_sep(u8(v[1])) && v[2] == 63 && is_sep(u8(v[3]))
+    && (v[4] == 85 || v[4] == 117) && (v[5] == 78 || v[5] == 110) && (v[6] == 67 || v[6] == 99) && is_sep(u8(v[7])))
 {
-  return len(v) >= 8 && is_sep(v[0]) && is_sep(v[1]) && v[2] == 63 && is_sep(v[3])
-    && (v[4] == 85 || v[4] == 117) && (v[5] == 78 || v[5] == 110) && (v[6] == 67 || v[6] == 99) && is_sep(v[7]);
+  return len(v) >= 8 && is_sep(u8(v[0])) && is_sep(u8(v[1])) && v[2] == 63 && is_sep(u8(v[3]))
+    && (v[4] == 85 || v[4] == 117) && (v[5] == 78 || v[5] == 110) && (v[6] == 67 || v[6] == 99) && is_sep(u8(v[7]));
 }
 
 // `X:\` or `X:/` at i.
-pub fn drive_root_at(v: str, i: i64) -> bool
-  requires 0 <= i && i <= 8
-  ensures result == (len(v) >= i + 3 && is_letter(v[i]) && v[i + 1] == 58 && is_sep(v[i + 2]))
+pub fn drive_root_at(v: str, i: usize) -> bool
+  requires i <= 8
+  ensures result == (len(v) >= i + 3 && is_letter(u8(v[i])) && v[i + 1] == 58 && is_sep(u8(v[i + 2])))
 {
   return len(v) >= i + 3 && is_letter(v[i]) && v[i + 1] == 58 && is_sep(v[i + 2]);
 }
 
 // DRIVE_RELATIVE = /^[A-Za-z]:(?![\\/])/ on v[i..].
-pub fn drive_relative_at(v: str, i: i64) -> bool
-  requires 0 <= i && i <= 8
-  ensures result == (len(v) >= i + 2 && is_letter(v[i]) && v[i + 1] == 58 && !(len(v) >= i + 3 && is_sep(v[i + 2])))
+pub fn drive_relative_at(v: str, i: usize) -> bool
+  requires i <= 8
+  ensures result == (len(v) >= i + 2 && is_letter(u8(v[i])) && v[i + 1] == 58 && !(len(v) >= i + 3 && is_sep(u8(v[i + 2]))))
 {
   return len(v) >= i + 2 && is_letter(v[i]) && v[i + 1] == 58 && !(len(v) >= i + 3 && is_sep(v[i + 2]));
 }
 
 // `\\?\` and `\\.\` (either separator) at the start.
 pub fn long_prefix(v: str) -> bool
-  ensures result == (len(v) >= 4 && is_sep(v[0]) && is_sep(v[1]) && v[2] == 63 && is_sep(v[3]))
+  ensures result == (len(v) >= 4 && is_sep(u8(v[0])) && is_sep(u8(v[1])) && v[2] == 63 && is_sep(u8(v[3])))
 {
-  return len(v) >= 4 && is_sep(v[0]) && is_sep(v[1]) && v[2] == 63 && is_sep(v[3]);
+  return len(v) >= 4 && is_sep(u8(v[0])) && is_sep(u8(v[1])) && v[2] == 63 && is_sep(u8(v[3]));
 }
 
 pub fn device_prefix(v: str) -> bool
-  ensures result == (len(v) >= 4 && is_sep(v[0]) && is_sep(v[1]) && v[2] == 46 && is_sep(v[3]))
+  ensures result == (len(v) >= 4 && is_sep(u8(v[0])) && is_sep(u8(v[1])) && v[2] == 46 && is_sep(u8(v[3])))
 {
-  return len(v) >= 4 && is_sep(v[0]) && is_sep(v[1]) && v[2] == 46 && is_sep(v[3]);
+  return len(v) >= 4 && is_sep(u8(v[0])) && is_sep(u8(v[1])) && v[2] == 46 && is_sep(u8(v[3]));
 }
 
 // windowsForm: `/` -> `\`, `\\?\UNC\` -> `\\`, `\\?\X:\` -> `X:\`, other `\\?\` and `\\.\` -> None, drive-relative
@@ -70,18 +68,18 @@ pub fn device_prefix(v: str) -> bool
 pub fn windows_form(path: str) -> Option<String> ! alloc
   requires len(path) <= MAX_PATH
   ensures is_some(result) ==> len(some_val(result)) <= len(path)
-  ensures len(path) >= 4 && is_sep(path[0]) && is_sep(path[1]) && path[2] == 46 && is_sep(path[3]) ==> !is_some(result)
-  ensures len(path) >= 2 && is_letter(path[0]) && path[1] == 58 && !(len(path) >= 3 && is_sep(path[2]))
+  ensures len(path) >= 4 && is_sep(u8(path[0])) && is_sep(u8(path[1])) && path[2] == 46 && is_sep(u8(path[3])) ==> !is_some(result)
+  ensures len(path) >= 2 && is_letter(u8(path[0])) && path[1] == 58 && !(len(path) >= 3 && is_sep(u8(path[2])))
     ==> !is_some(result)
-  ensures !(len(path) >= 4 && is_sep(path[0]) && is_sep(path[1]) && (path[2] == 63 || path[2] == 46) && is_sep(path[3]))
-    && !(len(path) >= 2 && is_letter(path[0]) && path[1] == 58 && !(len(path) >= 3 && is_sep(path[2])))
+  ensures !(len(path) >= 4 && is_sep(u8(path[0])) && is_sep(u8(path[1])) && (path[2] == 63 || path[2] == 46) && is_sep(u8(path[3])))
+    && !(len(path) >= 2 && is_letter(u8(path[0])) && path[1] == 58 && !(len(path) >= 3 && is_sep(u8(path[2]))))
     ==> is_some(result) && len(some_val(result)) == len(path)
-  ensures len(path) >= 8 && is_sep(path[0]) && is_sep(path[1]) && path[2] == 63 && is_sep(path[3])
+  ensures len(path) >= 8 && is_sep(u8(path[0])) && is_sep(u8(path[1])) && path[2] == 63 && is_sep(u8(path[3]))
     && (path[4] == 85 || path[4] == 117) && (path[5] == 78 || path[5] == 110) && (path[6] == 67 || path[6] == 99)
-    && is_sep(path[7]) ==> is_some(result) && len(some_val(result)) == len(path) - 6
+    && is_sep(u8(path[7])) ==> is_some(result) && len(some_val(result)) == len(path) - 6
 {
-  let n: i64 = len(path);
-  let mut start: i64 = 0;
+  let n: usize = len(path);
+  let mut start: usize = 0;
   let mut unc: bool = false;
   if long_prefix(path) {
     if unc_prefix(path) {
@@ -98,56 +96,56 @@ pub fn windows_form(path: str) -> Option<String> ! alloc
   if !unc && drive_relative_at(path, start) {
     return None;
   }
-  let mut out: String = string_with_capacity(n - start + 2);
-  let mut i: i64 = start;
+  let mut out: String = string_with_capacity(i64(n - start + 2));
+  let mut i: usize = start;
   if unc {
     out = string_push_str(move out, "\\\\");
   } else if drive_root_at(path, start) {
-    let c: i64 = path[start];
+    let c: u8 = path[start];
     if c >= 97 {
-      out = string_push_char(move out, c - 32);
+      out = string_push_char(move out, i64(c - 32));
     } else {
-      out = string_push_char(move out, c);
+      out = string_push_char(move out, i64(c));
     }
     i = start + 1;
   }
-  let pre: i64 = len(out);
-  let first: i64 = i;
-  let mut run: i64 = i;
+  let pre: usize = len(out);
+  let first: usize = i;
+  let mut run: usize = i;
   while i < n
     invariant first <= run && run <= i && i <= n
-    invariant is_char_boundary(path, run)
+    invariant is_char_boundary(path, i64(run))
     invariant len(out) == pre + run - first
     decreases n - i
   {
-    if path[i] == 47 && is_char_boundary(path, i) && is_char_boundary(path, i + 1) {
-      out = string_push_str(move out, subview(path, run, i));
+    if path[i] == 47 && is_char_boundary(path, i64(i)) && is_char_boundary(path, i64(i + 1)) {
+      out = string_push_str(move out, subview(path, i64(run), i64(i)));
       out = string_push_char(move out, 92);
       run = i + 1;
     }
     i = i + 1;
   }
-  out = string_push_str(move out, subview(path, run, n));
+  out = string_push_str(move out, subview(path, i64(run), i64(n)));
   return Some(move out);
 }
 
 // ASCII case-insensitive equality (str::eq_ignore_ascii_case): bytes equal after A-Z -> a-z.
-fn fold_eq(x: i64, y: i64) -> bool
+fn fold_eq(x: u8, y: u8) -> bool
   ensures result == (x == y || (65 <= x && x <= 90 && y == x + 32) || (65 <= y && y <= 90 && x == y + 32))
 {
   return x == y || (65 <= x && x <= 90 && y == x + 32) || (65 <= y && y <= 90 && x == y + 32);
 }
 
 fn eq_ignore_ascii_case(a: str, b: str) -> bool
-  ensures result == (len(a) == len(b) && (forall k in 0..len(a): fold_eq(a[k], b[k])))
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): fold_eq(u8(a[k]), u8(b[k]))))
 {
   if len(a) != len(b) {
     return false;
   }
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(a)
-    invariant 0 <= i && i <= len(a)
-    invariant forall k in 0..i: fold_eq(a[k], b[k])
+    invariant i <= len(a)
+    invariant forall k in 0..i64(i): fold_eq(u8(a[k]), u8(b[k]))
     decreases len(a) - i
   {
     if !fold_eq(a[i], b[i]) {
@@ -163,7 +161,7 @@ fn compare_forms(left: str, right: str) -> PathComparison
   ensures (result == PathComparison::Same) == (len(left) == len(right) && (forall k in 0..len(left): left[k] == right[k]))
   ensures result == PathComparison::Case ==> len(left) == len(right)
   ensures len(left) == len(right) && !(forall k in 0..len(left): left[k] == right[k])
-    && (forall k in 0..len(left): fold_eq(left[k], right[k])) ==> result == PathComparison::Case
+    && (forall k in 0..len(left): fold_eq(u8(left[k]), u8(right[k]))) ==> result == PathComparison::Case
     ==> result == PathComparison::Case
 {
   if string_eq(left, right) {
@@ -179,7 +177,7 @@ pub fn compare_paths(actual: str, given: str, platform: PathPlatform) -> PathCom
   requires len(actual) <= MAX_PATH && len(given) <= MAX_PATH
   ensures platform != PathPlatform::Win32 ==> (result == PathComparison::Same) == (len(actual) == len(given) && (forall k in 0..len(actual): actual[k] == given[k]))
   ensures platform == PathPlatform::Win32
-    && len(actual) >= 4 && is_sep(actual[0]) && is_sep(actual[1]) && actual[2] == 46 && is_sep(actual[3])
+    && len(actual) >= 4 && is_sep(u8(actual[0])) && is_sep(u8(actual[1])) && actual[2] == 46 && is_sep(u8(actual[3]))
     ==> result == PathComparison::Different
 {
   if platform == PathPlatform::Win32 {
@@ -214,28 +212,14 @@ pub fn within_key(root_key: str, path_key: str, allow_same: bool, platform: Path
   if string_eq(root_key, path_key) {
     return allow_same;
   }
-  let mut sep: i64 = 47;
+  let mut sep: u8 = 47;
   if platform == PathPlatform::Win32 {
     sep = 92;
   }
-  let r: i64 = len(root_key);
-  let p: i64 = len(path_key);
+  let r: usize = len(root_key);
+  let p: usize = len(path_key);
   if r > 0 && root_key[r - 1] == sep {
-    return r <= p && eq_range(path_key, 0, root_key, 0, r);
+    return r <= p && eq_range(path_key, 0, root_key, 0, i64(r));
   }
-  return r < p && eq_range(path_key, 0, root_key, 0, r) && path_key[r] == sep;
-}
-
-// Platform code of the host entries (cmp.pruv, pieces.pruv): 0 win32, 1 darwin, anything else other.
-pub fn platform_of(code: i64) -> PathPlatform
-  ensures (result == PathPlatform::Win32) == (code == 0)
-  ensures (result == PathPlatform::Darwin) == (code == 1)
-{
-  if code == 0 {
-    return PathPlatform::Win32;
-  }
-  if code == 1 {
-    return PathPlatform::Darwin;
-  }
-  return PathPlatform::Other;
+  return r < p && eq_range(path_key, 0, root_key, 0, i64(r)) && path_key[r] == sep;
 }
