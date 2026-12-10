@@ -1,8 +1,8 @@
-// LMAP-FI judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// LMAP-FI / LMAP-ZF judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
 // run.py's lair copy holds lair.ts and spec.ts: a host prelude (wire / wireOf / wireLocal, limitBlocksPicked,
-// createSessionIssue, cleanWebPolicy, assertFolderChoice, joinCardLines stand-ins driven by the case) and then the exact
-// source lines of src/backend/app-action-create-session.ts (13-304), inputs/sessions.ts (21-26) and inputs/common.ts
-// (CONTROL_CHARS 26, TEXT_MAX 39) at efbc399e (asserted line by line). spec.ts is lair.ts with the port's rules (README
+// isLimitedNow, createSessionIssue, cleanWebPolicy, assertFolderChoice, joinCardLines stand-ins driven by the case) and then the exact
+// source lines of src/backend/app-action-create-session.ts (13-309), inputs/sessions.ts (21-26) and inputs/common.ts
+// (CONTROL_CHARS 26, TEXT_MAX 39) at dc75b4738 (read by run.py, asserted by sha256). spec.ts is lair.ts with the port's rules (README
 // KD rows). Value fields: `-` absent (undefined), `#` not a string (5, or null where the TS reads string | null),
 // `s<hex>` a string. Output forms: harness.rs `case!`.
 import { readFileSync } from 'node:fs';
@@ -48,16 +48,18 @@ async function one(m, c) {
     }
     case 'A': {
       const args = put(put(put({}, 'account', val(c.account)), 'engine', val(c.engine)), 'parentSessionId', val(c.psid));
+      if (c.preauto) args.accountAuto = true;
       const uk = hexList(c.ukeys), uv = numList(c.uvals);
       m.fillCreateAccount('request.create-session', args, {
         parent: parentOf(c), newChatAccount: () => val(c.fallback, null),
         use: (_e, id) => USES[id === undefined ? c.login : uk.includes(id) ? uv[uk.indexOf(id)] : 0] });
-      return repr(args.account);
+      const auto = args.accountAuto === true ? '1' : args.accountAuto === undefined ? '0' : '?';
+      return `${repr(args.account)} auto=${auto}`;
     }
     case 'U': {
       const login = c.login === 0 ? undefined : { removed: c.login === 1 };
       return m.accountUse(val(c.engine), val(c.account), {
-        login: () => login, info: () => ({ state: c.state ? 'login-required' : 'ready', lim: !!c.lim }),
+        login: () => login, info: () => ({ state: c.state ? 'login-required' : 'ready', lim: !!c.lim, limNow: !!c.limnow }),
         find: () => c.found ? { engine: val(c.fengine) } : undefined, authBlocked: () => !!c.blocked });
     }
     case 'W': {
@@ -127,7 +129,7 @@ async function one(m, c) {
     }
     case 'M': {
       const p = m.createSessionParams('en');
-      return `${p.title.maxLength},${p.tag.maxLength},${p.text.maxLength}`;
+      return `${Object.keys(p).join(',')} ${p.title.maxLength},${p.tag.maxLength},${p.text.maxLength}`;
     }
     default: throw new Error('bad case ' + c.p);
   }
