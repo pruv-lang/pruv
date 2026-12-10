@@ -1,32 +1,51 @@
 # Schedule local log
 
-This bundle ports pagination and visible-row planning from Lair commit `8bd72631`,
-`src/renderer/schedule-local-log.ts`. The Pruv workspace base is `901fe8c7`.
+This bundle ports pagination and visible-row planning from Lair commit
+`dc75b47387aa08588e86098859d61bbf3e1d59a4` (pin `dc75b4738`),
+`src/renderer/schedule-local-log.ts`. The Pruv workspace base is `d4b26cd2`.
 
 | Lair piece | Port |
 | --- | --- |
-| `keyOf` (138), `timeOfLog` (141) | Host encodes keys and timestamps |
-| `mergeFirst` (146–153), `mergeMore` (155–159) | `merge_first_plan`, `merge_more_plan` |
-| `heldFrom` (187–190), `floorOf` (193–197), `visibleRows` (199–209) | `held_from`, `floor_of`, `visible_rows` |
+| `keyOf` (138), `effectKeyOf` (139), `timeOfLog` (141) | Host supplies keys and timestamps |
+| `mergeFirst` (146–153), `mergeMore` (155–159) | `merge_first`, `merge_more` |
+| `heldFrom` (187–190), `floorOf` (193–197) | `held_from`, `floor_of` |
+| `visibleRows` (199–209) | `visible_rows` |
+| `labelOf` (213–216) | Host supplies `Effect.label` |
+| `groupEffects` (218–227) | `group_effects`, `joins`, `continues` |
+| `KNOWN_EFFECTS` (274–276), `effectLine` (417–451) | Not ported: host rendering |
 
-The host passes literal UTF-8 keys in a joined string and the exclusive byte
-end of each key. Adjacent ends may be equal for an empty key. Run keys use
-`run-` plus `startedAt`, gap keys use `gap-` plus `fromAt`, and effects use
-their IDs. The set borrows the key slices. Page plans list the selected row
-indexes followed by the next offset and a 0/1 presence flag. An absent offset
-is encoded as zero. The first-page plan selects an old suffix after the last
-overlap. The additional-page plan checks membership against the old page
-only, so repeated fresh keys in the new page are retained.
+## Shapes
 
-Run timestamps come from `endedAt`, gap timestamps from `toAt`, and effect
-timestamps from `at`. The host performs `Date.parse` and supplies valid i64
-milliseconds. Invalid JS dates and ill-formed UTF-16 strings are outside the
-input domain. There are no known differences within that domain. The error
-flag corresponds to a nonempty error string. A run's row code is its index;
-an effect's code is its index plus the run count. For all rows, the bottom-up
-stable merge sort follows `bench/l3/clipnotice`, adapted to compare the
-timestamps of these codes. The effects-only route preserves input order.
-Page requests, local summaries, and DOM rendering belong to the host.
+- `merge_first(old, new, old_next, new_next) -> Page { from, next }`: the kept
+  older rows are `old[from..]` (`from == len(old)` when none are kept).
+- `merge_more(old, new) -> Vec<usize>`: indexes of the fresh rows of the new
+  page. Its next offset is the new page's, which the host already holds.
+  Repeated fresh keys in the new page are retained, as in Lair.
+- `visible_rows(effects_only, run_at, runs, effects, effect_stream) ->
+  Vec<Shown>`. Runs are their times (`endedAt` or `toAt`). Effects are
+  `Effect { at, action, label, result }`; `label` is `detail.label` when it is a
+  string and empty otherwise. `Stream { more, failed }` says whether a next
+  offset exists and whether the last read failed.
+- `Shown { source, index, fold }`: `index` points into the runs or the effects.
+  A group is a `Lead(count)` row (the newest effect) followed by its
+  `count - 1` `Member` rows. Members stay in the flat result because a nested
+  Vec result is not available yet; the host drops `Member` rows from the visible
+  list and reads them to render the group.
+
+The host performs `Date.parse` and supplies valid i64 milliseconds. Invalid
+dates and ill-formed UTF-16 are outside the input domain. Page requests, local
+summaries and DOM rendering belong to the host.
+
+## Structure
+
+Hand Rust and Pruv have the same functions in the same order: `key_set`,
+`merge_first`, `merge_more`, `held_from`, `floor_of`, `row_at`, `stable_order`,
+`same_outcome`, `joins`, `continues`, `group_effects`, `visible_rows`.
+Differences: 0. Pruv also has two contract-only predicates (`runs_hold`,
+`effects_hold`), and `stable_order` takes the two streams for its contracts
+only (unused in the hand version). Both sides keep the same bottom-up merge
+sort over row positions (a position in runs followed by effects, as in Lair's
+concatenated array).
 
 ## Running
 
@@ -40,76 +59,67 @@ python3 bench/l3/schedlog/run.py --lair-copy path/to/pinned-copy --only cases --
 python3 bench/l3/schedlog/run.py --only perf
 ```
 
-The pinned directory must contain `src/renderer/schedule-local-log.ts`
-from the named commit. Without `--lair-copy`, the driver reads the file via
-`git show` from the local Lair checkout. The judge checks each embedded source
-line against the pinned file and evaluates the extracted module. It compares
-each lane's plan exactly. The default runs boundaries, 500 seeded random
-worlds, three mutants on each backend, and four smoke cells per backend.
-`--only mutants` includes the baseline case check. `--backend` selects a
-single backend; `--hand-only` runs the hand reference and optionally its
-mutants. Smoke timings alternate which lane runs first in each round and
-report median nanoseconds per call and the Pruv/hand ratio. These timings
-are owed to REMEAS-n and carry no performance gate.
+The pinned directory must contain `src/renderer/schedule-local-log.ts` from the
+named commit. Without `--lair-copy`, the driver reads the file with `git show`
+from the local Lair checkout. No Lair source is stored here: the judge cuts
+three line ranges from the pinned file, checks each by line count and sha256
+prefix, and evaluates them. The default run covers 2,228 cases (228 fixed, among
+them every control character U+0000–U+001F in keys, actions and labels), eight
+mutants on each backend and five smoke cells per backend.
 
 ## Verification scope
 
-The key-slice proofs need the per-end range, UTF-8 boundary, and monotonicity
-preconditions. The visibility entry needs equal effect-column lengths and a
-bound on the total row count. It has no per-timestamp or per-flag
-precondition. Both implementations use the same loops, borrowed keys, and
-allocation sites. In Rust, slice positions are `usize`, and the internal sort
-accepts an unused floor argument to match the Pruv signature.
+Proved:
 
-The contracts prove page-index bounds, suffix shape or increasing page
-indexes, the documented short-page length boundaries, and both pagination
-words. Visibility contracts prove row-code bounds, the exact output length,
-the effects-only index sequence, and the inclusive floor in all-rows mode.
+- `merge_first`: `from` is in range, a non-empty kept suffix starts after row 0
+  and takes the old offset, otherwise the new offset is used.
+- `merge_more`: indexes are in range and strictly increasing.
+- `visible_rows`: effects-only keeps every effect in input order; all-rows
+  results are in range and at or above the inclusive floor; with no effects and
+  no held run stream every run is shown; every `Member` follows a `Lead` or
+  `Member` effect row; every `Lead` has a count of at least 2.
 
-- The merge contracts do not prove key-based selection or its exact
-  cardinality in general. In particular an empty new page in
-  `merge_first_plan` and an empty old page in `merge_more_plan` are tested
-  boundaries. Keeping the corresponding length invariants produced
-  `verify/invariant_preserved: cannot prove loop invariant preserved` even
-  when the key-set result length was bounded by the number of input keys.
-  This is the empty-membership limitation in the LMAPFU-V1 / LMAPDT-G2 family.
-- Non-increasing all-rows timestamps are tested. The block-order proof hit
-  `verify/verify_unknown: solver gave up proving loop invariant preserved in
-  crate::stable_order (canceled)`. A split merge proof also timed out when
-  combining the sorted prefix with the merged block. Stable tie order and
-  the exact retained row identities in all-rows mode are checked by the
-  oracle and are outside the active proof.
+Not proved, checked by the cases:
 
-## Local results
+- Key-based selection and its exact count (LMAPFU-V1 / LMAPDT-G2 family).
+- The exact all-rows length: it depends on the text test for `local-command`,
+  and contracts cannot compare strings (`type/eq_type: collections cannot be
+  compared with ==`, LMAPBZ-C1).
+- Time order of the all-rows result, stable ties, and which effects join a
+  group.
 
-The pinned-copy run on PC Linux exited 0 and matched all 2,046 cases on hand
-Rust, `rs/rust`, and `rs/llvm`. Both compiler lanes killed all three mutants:
-the judge cases killed the first-overlap and right-first-tie mutants, and the
-verifier rejected the exclusive-floor mutant.
+## Results (2026-12-10)
 
-| Cell | rs/rust | rs/llvm |
-| --- | ---: | ---: |
-| merge first, 50 + 50 | 1.341× | 0.601× |
-| merge first, 500 + 500 | 0.745× | 1.347× |
-| visible rows, 50 + 50 | 0.811× | 0.830× |
-| visible rows, 500 + 500 | 0.690× | 0.948× |
+All 2,228 cases match on hand Rust, `rs/rust` and `rs/llvm`. All eight mutants
+are killed on both backends: seven by the cases, and grouping across a run row
+by the verifier.
 
-These are smoke ratios from a loaded machine (PC Linux, 20 cores, 1-minute load
-61.33, 9 rounds). No cell reached 1.5×. The two above-parity cells are owed to a
-quiet remeasurement in REMEAS-n; there is no performance gate.
+Smoke only (PC Linux, tree `d4b26cd2` plus this change, 15 alternating rounds,
+load 0.6–0.8). Ratios and alloc counts are Pruv / hand.
 
-## Perf (PC Linux, REMEAS-7, K=5)
+| cell | rs/rust time | rs/rust allocs, peak heap | rs/llvm time | rs/llvm allocs, peak heap |
+|---|---:|---|---:|---|
+| merge_first 50+50 | 1.005 | 5/5, 1.00 | 0.531 | 3/5, 4.62 |
+| merge_first 500+500 | 1.015 | 9/9, 1.00 | 1.059 | 7/9, 4.70 |
+| visible_rows 50+50 | 0.725 | 9/9, 1.00 | 0.936 | 10/9, 1.93 |
+| visible_rows 500+500 | 0.784 | 12/12, 1.00 | 1.025 | 13/12, 1.92 |
+| group 500 | 1.085 | 2/2, 1.00 | 1.388 | 3/2, 2.60 |
 
-Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.2-2.3 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+Max RSS is within 0.1% in every cell. The `rs/llvm` heap cost comes from the
+runtime string set (merge cells) and the per-call host view of `Vec<Effect>`
+(visible and group cells). Every cell above 1.0 is recorded as a language gap.
 
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | merge_first 50+50 | 1.034 (1.013-1.053) | over hand in every run |
-| rs/rust | visible_rows 50+50 | 0.815 (0.805-0.886) | at or under hand |
-| rs/rust | merge_first 500+500 | 1.038 (1.030-1.046) | over hand in every run |
-| rs/rust | visible_rows 500+500 | 0.887 (0.876-0.900) | at or under hand |
-| rs/llvm | merge_first 50+50 | 0.527 (0.523-0.546) | at or under hand |
-| rs/llvm | visible_rows 50+50 | 0.679 (0.669-0.681) | at or under hand |
-| rs/llvm | merge_first 500+500 | 1.676 (1.152-1.710) | over hand in every run |
-| rs/llvm | visible_rows 500+500 | 0.823 (0.821-0.828) | at or under hand |
+## History: REMEAS-7 (pin `8bd72631`, flat integer packets, main `24a2956d`)
+
+Measured 2026-12-06, 15 rounds, K=5. These cells used the earlier signatures.
+
+| back end | cell | ratio |
+|---|---|---|
+| rs/rust | merge_first 50+50 | 1.034 |
+| rs/rust | visible_rows 50+50 | 0.815 |
+| rs/rust | merge_first 500+500 | 1.038 |
+| rs/rust | visible_rows 500+500 | 0.887 |
+| rs/llvm | merge_first 50+50 | 0.527 |
+| rs/llvm | visible_rows 50+50 | 0.679 |
+| rs/llvm | merge_first 500+500 | 1.676 |
+| rs/llvm | visible_rows 500+500 | 0.823 |
