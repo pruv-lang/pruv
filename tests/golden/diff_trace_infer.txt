@@ -1858,6 +1858,8 @@ must_reject|tests/must_reject/p9b_call_requires.pruv	1 case: obl=2 1	--infer=de9
 must_reject|tests/must_reject/p9b_false_ensures.pruv	1 case: obl=2 1	--infer=d81d01030a7c
 must_reject|tests/must_reject/p9b_take_use.pruv	1 case: obl=0 1	--infer=cfdd3e7cfc5d
 must_reject|tests/must_reject/p9b_unknown_method.pruv	1 case: obl=0 1	--infer=af13fcd98219
+must_reject|tests/must_reject/r6a_builtin_variant_unknown.pruv	1 case: obl=0 1	--infer=3c3774e9517b
+must_reject|tests/must_reject/r6a_builtin_variant_unqualified.pruv	1 case: obl=0 1	--infer=18962cfa6387
 must_reject|tests/must_reject/r6e_25_deque_empty_some.pruv	1 case: obl=2 1	--infer=23fb9d4f1d30
 must_reject|tests/must_reject/r6e_25_deque_ensures.pruv	1 case: obl=2 1	--infer=3034f1b1d19d
 must_reject|tests/must_reject/r6e_25_deque_guard.pruv	1 case: obl=0 1	--infer=840342c33930
@@ -3145,6 +3147,7 @@ runtime|tests/runtime/r34_eval_order.pruv	1 case: obl=19 1	--infer=d790bca04a1e
 runtime|tests/runtime/r6_5_ghost.pruv	1 case: obl=6 1	--infer=ec18f08e8b08
 runtime|tests/runtime/r6_5_ghost_closure.pruv	1 case: obl=3 1	--infer=0ffa8b1c710c
 runtime|tests/runtime/r6_5_ghost_scopes.pruv	1 case: obl=51 1	--infer=30eaa3a5f28f
+runtime|tests/runtime/r6a_builtin_variant_names.pruv	1 case: obl=1 1	--infer=50e29b0d48e6
 runtime|tests/runtime/r6b_4_rt_eq_range_str.pruv	1 case: obl=29 1	--infer=80a3fe4c44d0
 runtime|tests/runtime/r6e_25_deque_nested.pruv	1 case: obl=34 1	--infer=a30af4ce36f9
 runtime|tests/runtime/r6e_25_deque_window.pruv	1 case: obl=37 1	--infer=8210cb7ba956

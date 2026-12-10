@@ -1938,6 +1938,8 @@ must_reject|must_reject/p9b_call_requires.pruv	2 cases: exit 2	llvm=9a6d17225d72
 must_reject|must_reject/p9b_false_ensures.pruv	2 cases: exit 2	llvm=93d55cbda7f8	rust=93d55cbda7f8
 must_reject|must_reject/p9b_take_use.pruv	2 cases: exit 2	llvm=47303e2e629b	rust=47303e2e629b
 must_reject|must_reject/p9b_unknown_method.pruv	2 cases: exit 2	llvm=b7e7a6ffcfe9	rust=b7e7a6ffcfe9
+must_reject|must_reject/r6a_builtin_variant_unknown.pruv	2 cases: exit 2	llvm=b9e5da01f801	rust=b9e5da01f801
+must_reject|must_reject/r6a_builtin_variant_unqualified.pruv	2 cases: exit 2	llvm=c6496065acb2	rust=c6496065acb2
 must_reject|must_reject/r6e_25_deque_empty_some.pruv	2 cases: exit 2	llvm=cb2644558b0e	rust=cb2644558b0e
 must_reject|must_reject/r6e_25_deque_ensures.pruv	2 cases: exit 2	llvm=a5f950db9b1b	rust=a5f950db9b1b
 must_reject|must_reject/r6e_25_deque_guard.pruv	2 cases: exit 2	llvm=88f1e056b0ca	rust=88f1e056b0ca
@@ -4185,6 +4187,8 @@ runtime|runtime/r6_5_ghost_closure [--no-verify]	2 cases: exit 2	llvm=f070931f3b
 runtime|runtime/r6_5_ghost_closure [default]	2 cases: exit 2	llvm=f070931f3bf1	rust=f3963eebef37
 runtime|runtime/r6_5_ghost_scopes [--no-verify]	2 cases: exit 2	llvm=4852b3b42bf4	rust=6c2f8aef45a5
 runtime|runtime/r6_5_ghost_scopes [default]	2 cases: exit 2	llvm=ebf00bb99689	rust=e1ceb243f13e
+runtime|runtime/r6a_builtin_variant_names [--no-verify]	2 cases: exit 2	llvm=255079d49f48	rust=9f8d52260334
+runtime|runtime/r6a_builtin_variant_names [default]	2 cases: exit 2	llvm=d549f65627df	rust=bf6ce78d2e6d
 runtime|runtime/r6b_4_rt_eq_range_str [--no-verify]	2 cases: exit 2	llvm=b3203a3d7aee	rust=78566fb1f6a5
 runtime|runtime/r6b_4_rt_eq_range_str [default]	2 cases: exit 2	llvm=029338b7ab66	rust=fe523864f82c
 runtime|runtime/r6e_25_deque_nested [--no-verify]	2 cases: exit 2	llvm=9191ae77eb53	rust=652a8c0866c7

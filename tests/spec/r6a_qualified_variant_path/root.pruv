@@ -1,0 +1,40 @@
+// spec: R-6a-1 accept
+mod m;
+enum Local { Ok(n: i64), None }
+enum Wrap<T> { Some(v: T), None }
+fn code(r: crate::m::Res) -> i64
+  requires is_variant(r, crate::m::Res::Err) && variant_field(r, crate::m::Res::Err, code) > 0
+  ensures result > 0
+{
+  match r {
+    crate::m::Res::Ok => { return 1; }
+    crate::m::Res::Err(c) => { return c; }
+  }
+}
+fn pick(s: crate::m::Slot<i64>) -> i64 {
+  match s {
+    crate::m::Slot::Some(v) => { return v; }
+    crate::m::Slot::None => { return 0; }
+  }
+}
+fn local(l: Local) -> i64
+  requires !is_variant(l, Local::Ok) || variant_field(l, Local::Ok, n) < 100
+  ensures result < 100
+{
+  match l {
+    Local::Ok(n) => { return n; }
+    Local::None => { return 0; }
+  }
+}
+pub fn main_value() -> i64 {
+  let a: i64 = code(crate::m::Res::Err(3));
+  let b: i64 = pick(crate::m::Slot::<i64>::Some(4));
+  let c: i64 = pick(crate::m::Slot::<i64>::None);
+  let d: i64 = local(Local::Ok(5));
+  let ok: crate::m::Res = crate::m::Res::Ok;
+  let e: i64 = match ok { crate::m::Res::Ok => 1, crate::m::Res::Err(x) => 0 };
+  let w: Wrap<i64> = Wrap::<i64>::Some(2);
+  let f: i64 = match w { Wrap::Some(x) => x, Wrap::None => 0 };
+  if f == 2 && a == 3 && b == 4 && c == 0 && d == 5 && e == 1 { return 1; }
+  return 0;
+}
