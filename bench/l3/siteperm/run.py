@@ -1,5 +1,6 @@
-"""LMAP-EM runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 590e20c4, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; smoke perf cells.
+"""LMAP-ACU runner (Lair dc75b4738): generated cases (boundaries + random + fixed) judged by Node on the Lair source
+ranges, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand
+(fns and types); smoke perf cells with time, allocations, peak heap and max RSS.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -8,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '590e20c4'
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/desktop/browser/site-permissions.ts'
 KINDS_SRC = 'src/shared/preview-tab.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
@@ -27,29 +28,29 @@ WORK.mkdir(exist_ok=True)
 ROOT = HERE / 'root.pruv'
 KINDS = ['camera', 'microphone', 'geolocation', 'notifications', 'clipboard-read', 'midi']
 
-# The exact source lines judged, each asserted to occur once: (file, first line, last line, sha256 of the joined text).
-# site-permissions.ts 13-42 (WAITING_LIMIT .. kindOfCheck), 63 (keyOf), 66-72 (the load row filter), 118-277 (the broker),
-# 157 + 159-169 again (onceKey, decide), 269-270 (remove's suffix / prefix); preview-tab.ts:172 (the kind table).
-LINES = [
-    (KINDS_SRC, 172, 172, '@'),
-    (SRC, 13, 42, '@'),
-    (SRC, 63, 63, '@'),
-    (SRC, 66, 72, '@'),
-    (SRC, 118, 277, '@'),
-    (SRC, 157, 157, '@'),
-    (SRC, 159, 169, '@'),
-    (SRC, 269, 270, '@'),
+# The judged ranges at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Cut by number
+# and asserted by hash, so a different file cannot pass; no source text is kept here.
+RANGES = [
+    (KINDS_SRC, 177, 177, '61164ff0d11ccdedb168b4d3b358b0508b71839c15da7c4940e7196b8c01acf8'),  # the kind table
+    (SRC, 14, 43, '795944b18b00b54b8ebc85d3852fc2603c5f387aa42d36dccf1c1af1ec7f08d1'),     # the limit .. kindOfCheck
+    (SRC, 64, 64, 'e4b84468063148d276b579c77d2e77f85fbdf41226c007eddd93646eed63325f'),     # the store row key
+    (SRC, 67, 73, '54609ef5f2c51fe1c475c67b9ccedb71aadd1e1ab40ae42dba10bcbb963f174c'),     # the load row filter
+    (SRC, 119, 280, '32a289dc160d0a8410d65f5738275d4327bf72fb6a1f6397223d335319db3019'),   # the broker
+    (SRC, 158, 158, 'df39498df7c87c95f1bd876064c6ef4be17568afce947480dca0e7d58b31d902'),   # the once key (again)
+    (SRC, 160, 170, 'c781c1378fa09c661ffc17fe688bc1731752eef723e17c77b0b39bb7097e252a'),   # decide (again)
+    (SRC, 272, 273, '591797c1c0e86d8bf0683b10da3afc2dccc374f74a4f4b974930f42a91a20cde'),   # remove: suffix / prefix
+    (SRC, 275, 275, 'c6522f2e2b588d846cf1605aaa81af7492db652143b34b0e4882bf6e47d28a7f'),   # remove: the key test
 ]
-# line 272's test, a substring asserted once in the file
-DROP_TEST = 'key.startsWith(prefix) && key.endsWith(suffix)'
-# the imports (types, randomUUID) given as stand-ins; ids count from u1 per case (resetIds)
+# the imports given as stand-ins (types, randomUUID with ids counting from u1 per case, the wire error)
 EXTRA_HEAD = ('type PreviewPermissionAnswer = string;\ntype PreviewSitePermission = any;\n'
-              'type PreviewSitePermissionKind = string;\n'
-              "let uuidN = 0;\nconst randomUUID = (): string => 'u' + (++uuidN);\nexport const resetIds = (): void => { uuidN = 0; };\n")
-# KD-1 (spec.ts): askKey joins with "\n", so a partition / origin holding "\n" collides ('a' + 'b\no1' vs 'a\nb' + 'o1');
-# the port compares the fields
-KD1 = [("`${request.partition}\\n${request.origin}\\n${kinds.join(',')}`",
-        "JSON.stringify([request.partition, request.origin, kinds.join(',')])")]
+              'type PreviewSitePermissionKind = string;\ntype StoredRow = any;\n'
+              "let uuidN = 0;\nconst randomUUID = (): string => 'u' + (++uuidN);\nexport const resetIds = (): void => { uuidN = 0; };\n"
+              'class WireError extends Error {\n  code: string | undefined;\n'
+              '  constructor(text: string, sentence?: unknown, code?: string) { super(text); this.code = code; }\n}\n'
+              'const wire = (key: string): string => key;\n')
+# KD-1 (spec.ts): the ask key is a template joined with "\n", so a partition / origin holding "\n" collides ('a' +
+# 'b\no1' vs 'a\nb' + 'o1'); the port compares the fields. Matched by syntax: three holes, the last one a .join(',').
+KD1_RE = r"`\$\{([^}]*)\}\\n\$\{([^}]*)\}\\n\$\{([^}]*\.join\(','\))\}`"
 
 
 # ---------------------------------------------------------------- lair copy
@@ -66,30 +67,27 @@ def lair_copy():
         shutil.rmtree(dst)
     dst.mkdir()
     files = {p: source(p).split('\n') for p in (SRC, KINDS_SRC)}
-    got = {}
-    for path, a, b, digest in LINES:
-        lines = files[path]
-        w = '\n'.join(lines[a - 1:b])
-        n = b - a + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, a, hits)
-        h = hashlib.sha256(w.encode()).hexdigest()[:16]
-        assert digest in ('@', h), (path, a, b, h)
+    got, count = {}, 0
+    for path, a, b, digest in RANGES:
+        w = '\n'.join(files[path][a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == digest, (path, a, b)
         got[(path, a)] = w
-    assert '\n'.join(files[SRC]).count(DROP_TEST) == 1
-    s = (EXTRA_HEAD + got[(KINDS_SRC, 172)] + '\n' + got[(SRC, 13)] + '\n'
+        count += b - a + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, hash)')
+    # the key test of line 275: the condition of its `if`
+    tests = re.findall(r'\bif \((.*?\))\) ', got[(SRC, 275)])
+    assert len(tests) == 1, tests
+    s = (EXTRA_HEAD + got[(KINDS_SRC, 177)] + '\n' + got[(SRC, 14)] + '\n'
          + 'export function loadRows(raw: any) {\n  const rows = new Map<string, StoredRow>();\n'
-         + got[(SRC, 63)] + '\n' + got[(SRC, 66)] + '\n  return rows;\n}\n'
-         + 'interface StoredRow { partition: string; origin: string; kind: Kind; value: Value }\n'
-         + got[(SRC, 118)] + '\n'
+         + got[(SRC, 64)] + '\n' + got[(SRC, 67)] + '\n  return rows;\n}\n'
+         + got[(SRC, 119)] + '\n'
          + 'export function makeDecide(store: any, once: Map<string, Map<string, number>>) {\n'
-         + got[(SRC, 157)] + '\n' + got[(SRC, 159)] + '\n  return decide;\n}\n'
+         + got[(SRC, 158)] + '\n' + got[(SRC, 160)] + '\n  return decide;\n}\n'
          + 'export function onceKeyDrop(key: string, partition: string, origin: string, kind: string): boolean {\n'
-         + got[(SRC, 269)] + '\n  return ' + DROP_TEST + ';\n}\n')
+         + got[(SRC, 272)] + '\n  return ' + tests[0] + ';\n}\n')
     (dst / 'perm.ts').write_text(s)
-    for old, new in KD1:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
+    s, hits = re.subn(KD1_RE, r'JSON.stringify([\1, \2, \3])', s)
+    assert hits == 1, hits
     (dst / 'spec.ts').write_text(s)
     return dst
 
@@ -243,9 +241,43 @@ def gen_w(r):
     return {'p': 'W', 'ops': ops}
 
 
+def fixed_cases():
+    """boundaries the random generator rarely makes (LMAPWXWY-T1), counted apart"""
+    p = wop('p')
+    F = []
+    w = lambda ops: F.append({'p': 'W', 'ops': ops})
+    # no waiters (an empty broker: answer, invalidate, prompt); one waiter
+    w([p, wop('a', answer='allow'), wop('i'), p])
+    w([q(), p])
+    w([q(), wop('a', answer='once'), p, wop('c', perm='media', media=['video'])])
+    # the waiting limit: one less than, exactly at, and one past 20 waiters
+    for n in (19, 20, 21):
+        w([q(origin=f'f{i}') for i in range(n)] + [p, wop('a', answer='allow'), q(origin='late'), q(origin='later'), p])
+    # an answer with the right id and an old generation: `I` answers from inside invalidate, after the generation rose
+    w([q(), wop('I', answer='allow'), p])
+    w([q(), q(perm='midi'), wop('I', answer='dismiss'), p])
+    # ... and with the prompt on another partition the same call is a good answer
+    w([q(part='persist:p2'), wop('I', part='a', answer='allow'), p])
+    # invalidate with no prompt, and with the prompt on another partition (kept)
+    w([wop('i'), p])
+    w([q(part='a'), q(part='persist:p2'), wop('i', part='persist:p2'), p, wop('a', answer='allow'), p])
+    w([q(part='a'), wop('i', part='persist:p2'), p])
+    # media lists: empty, one, both
+    for m in ([], ['video'], ['audio'], ['video', 'audio'], ['audio', 'video']):
+        F.append({'p': 'K', 'perm': 'media', 'media': m})
+    # a once grant at its generation, one past and one before
+    for gen, mark in ((3, 3), (3, 4), (3, 2), (0, 0), (0, 1)):
+        F.append({'p': 'D', 'kinds': ['camera'], 'st': [None] * 6, 'on': [mark] + [None] * 5, 'gen': gen})
+    # block after allow; one stored allow
+    F.append({'p': 'D', 'kinds': ['camera', 'microphone'], 'st': ['allow', 'block'] + [None] * 4, 'on': [None] * 6, 'gen': 0})
+    F.append({'p': 'D', 'kinds': ['midi'], 'st': [None] * 5 + ['allow'], 'on': [None] * 6, 'gen': 0})
+    return F
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    return gen_k(r) + gen_h() + gen_l(r) + gen_o(r) + gen_d(r) + edge_w() + [gen_w(r) for _ in range(args.random)]
+    return (gen_k(r) + gen_h() + gen_l(r) + gen_o(r) + gen_d(r) + edge_w() + [gen_w(r) for _ in range(args.random)]
+            + fixed_cases())
 
 
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
@@ -253,8 +285,9 @@ def hx(s):
     return 'x' + s.encode('utf-8').hex()
 
 
-def is_str(v):
-    return isinstance(v, str)
+def opt(v):
+    """a field that is `x<hex>` when it is a string, else `-`"""
+    return hx(v) if isinstance(v, str) else '-'
 
 
 def l_line(raw):
@@ -263,9 +296,7 @@ def l_line(raw):
     items = []
     for it in raw['entries'] if arr else []:
         get = (lambda f: it.get(f)) if isinstance(it, dict) else (lambda f: None)
-        p, o, k, v = get('partition'), get('origin'), get('kind'), get('value')
-        items.append(','.join([str(int(is_str(p))), str(int(is_str(o)))]
-                              + [hx(x if is_str(x) else '') for x in (p, o, k, v)]))
+        items.append(','.join(opt(get(f)) for f in ('partition', 'origin', 'kind', 'value')))
     return ' '.join(['L', str(int(v1)), str(int(arr))] + items)
 
 
@@ -276,9 +307,9 @@ def media_word(m):
 def harness_line(cs):
     p = cs['p']
     if p == 'K':
-        return ' '.join(['K', hx(cs['perm']), str(int(cs['media'] is not None))] + [hx(m) for m in cs['media'] or []])
+        return ' '.join(['K', hx(cs['perm'])] + [hx(m) for m in cs['media'] or []])
     if p == 'H':
-        return f"H {hx(cs['perm'])} {int(cs['media'] is not None)} {hx(cs['media'] or '')}"
+        return f"H {hx(cs['perm'])} {opt(cs['media'])}"
     if p == 'L':
         return l_line(cs['raw'])
     if p == 'O':
@@ -289,7 +320,7 @@ def harness_line(cs):
                                                   f"{-1 if cs['on'][KINDS.index(k)] is None else cs['on'][KINDS.index(k)]}"
                                                   for k in cs['kinds']])
     return ' '.join(['W'] + [','.join([o['k'], hx(o['tab']), str(o['doc']), hx(o['part']), hx(o['origin']), hx(o['perm']),
-                                       str(int(o['media'] is not None)), media_word(o['media']), str(o['cur']), hx(o['id']),
+                                       media_word(o['media']), str(o['cur']), hx(o['id']),
                                        hx(o['answer']), hx(o['kind'])]) for o in cs['ops']])
 
 
@@ -333,7 +364,7 @@ def judged_cases():
             for w in e[1].split(' '):
                 key = 'R1' if w.endswith(':1') and w[0] == 'R' else w[0]
                 logs[key] = logs.get(key, 0) + 1
-    print(f'judged: {len(cases)} cases {kinds}; W log words {dict(sorted(logs.items()))}')
+    print(f'judged: {len(cases)} cases {kinds}, of them fixed {len(fixed_cases())}; W log words {dict(sorted(logs.items()))}')
     return cases, expect
 
 
@@ -375,29 +406,32 @@ def run_cases(cases, expect):
 MUTANTS = [
     ('limit_21', '  return 20;\n}', '  return 21;\n}'),
     ('midi_sysex_off', 'string_eq(permission, "midi") || string_eq(permission, "midiSysex")', 'string_eq(permission, "midi")'),
-    ('media_keep_bad', '      if k < 0 {\n        return vec_new::<i64>();\n      }', '      if k < 0 - 5 {\n        return vec_new::<i64>();\n      }'),
-    ('media_dups', '      if !seen {\n        kinds', '      if true {\n        kinds'),
-    ('check_no_media', '    if !has_media {\n      return 0 - 1;', '    if !has_media {\n      return 0;'),
-    ('row_value_any', '  if string_eq(value, "block") {\n    return 2;\n  }\n  return 0;',
-     '  if string_eq(value, "block") {\n    return 2;\n  }\n  return 1;'),
-    ('row_kind_any', '|| !origin_is_str || kind_of_name(kind) < 0 {', '|| !origin_is_str {'),
-    ('decide_block_skip', '    if stored[i] == 2 {\n      return 0 - 1;', '    if stored[i] == 3 {\n      return 0 - 1;'),
-    ('decide_once_off', 'if stored[i] != 1 && once_gen[i] != at_gen {', 'if stored[i] != 1 {'),
-    ('decide_allow_off', 'if stored[i] != 1 && once_gen[i] != at_gen {', 'if once_gen[i] != at_gen {'),
-    ('ask_origin_off', '&& string_eq(partition, prompt_partition) && string_eq(origin, prompt_origin);',
-     '&& string_eq(partition, prompt_partition);'),
-    ('ask_kinds_prefix', '  return j == len(prompt_kinds) && string_eq(partition', '  return string_eq(partition'),
-    ('settle_stale_off', '    if waiter_gen[w] != part_gen[w] {', '    if false {'),
-    ('settle_keep_off', '  } else if keep {\n    out = vec_push::<i64>(move out, 1);', '  } else if false {\n    out = vec_push::<i64>(move out, 1);'),
+    ('media_keep_bad', '        None => {\n          return vec_new::<PermKind>();\n        }', '        None => {}'),
+    ('media_dups', '          if !seen {\n', '          if true {\n'),
+    ('check_no_media', '      None => {\n        return None;\n      }\n    }\n  }\n  return request_kind(permission);',
+     '      None => {\n        return Some(PermKind::Camera);\n      }\n    }\n  }\n  return request_kind(permission);'),
+    ('row_value_any', '        return Some(StoredValue::Block);\n      }\n      return None;',
+     '        return Some(StoredValue::Block);\n      }\n      return Some(StoredValue::Allow);'),
+    ('row_kind_any', '      if kind_of_name(k) == None {', '      if false {'),
+    ('decide_block_skip', '        if v == StoredValue::Block {', '        if v == StoredValue::Allow {'),
+    ('decide_once_off', '        if !marked {', '        if true {'),
+    ('decide_allow_off', '          return Decided { verdict: Verdict::Block, ask: vec_new::<PermKind>() };\n        }\n',
+     '          return Decided { verdict: Verdict::Block, ask: vec_new::<PermKind>() };\n        }\n        ask = vec_push::<PermKind>(move ask, s.kind);\n'),
+    ('ask_origin_off', ' && string_eq(waiter.origin, prompt.origin);', ';'),
+    ('ask_kinds_prefix', '  if n != len(prompt.kinds) {', '  if n > len(prompt.kinds) {'),
+    ('settle_stale_off', '    if x.at != x.part_gen {', '    if false {'),
+    ('settle_keep_off', '  } else if keep {', '  } else if false {'),
     ('request_limit_gt', '  if waiting >= waiting_limit() {', '  if waiting > waiting_limit() {'),
-    ('answer_gen_off', '|| !string_eq(prompt_id, id) || prompt_gen != part_gen {', '|| !string_eq(prompt_id, id) {'),
-    ('answer_once_dismiss', '  if string_eq(answer, "once") {\n    return 3;', '  if string_eq(answer, "once") {\n    return 4;'),
-    ('dismiss_all', '    if d > 0 && ask_matches(subview(kinds, lo, hi), d, vec_get::<String>(partitions, w), vec_get::<String>(origins, w),',
-     '    if d > 0 || ask_matches(subview(kinds, lo, hi), d, vec_get::<String>(partitions, w), vec_get::<String>(origins, w),'),
-    ('invalidate_keep_prompt', '  } else if has_prompt && string_eq(prompt_partition, partition) {', '  } else if false {'),
-    ('invalidate_untouched_off', '  if !any {\n    out = vec_push::<i64>(move out, 0 - 1);', '  if false {\n    out = vec_push::<i64>(move out, 0 - 1);'),
-    ('drop_no_newline', '|| !eq_range(key, 0, partition, 0, p) || key[p] != 10 {', '|| !eq_range(key, 0, partition, 0, p) {'),
-    ('drop_origin_off', 'key[at] == 10 && eq_range(key, at + 1, origin, 0, o) && key', 'key[at] == 10 && key'),
+    ('answer_gen_off', 'if string_eq(p.id, id) && p.at == part_gen {', 'if string_eq(p.id, id) {'),
+    ('answer_once_dismiss', '    return Answer::Once;', '    return Answer::Dismiss;'),
+    ('dismiss_all', '      if ask_matches(d.ask, x, prompt) {', '      if true {'),
+    ('invalidate_keep_prompt', '          fate = PromptFate::Dropped;', '          fate = PromptFate::Kept;'),
+    ('invalidate_untouched_off', '  if len(refused) > 0 {', '  if true {'),
+    ('drop_no_newline', ' || key[pn] != 10 {', ' {'),
+    ('drop_origin_off', ' && eq_range(key, i64(at + 1), origin, 0, i64(on))', ''),
+    ('stale_ok', 'if string_eq(p.id, id) && p.at == part_gen {', 'if string_eq(p.id, id) && (p.at == part_gen || p.at < part_gen) {'),
+    ('limit_off', '  if waiting >= waiting_limit() {', '  if waiting >= waiting_limit() && waiting != 20 {'),
+    ('once_forever', 'Some(g) => g == at,', 'Some(g) => true,'),
 ]
 
 
@@ -425,52 +459,88 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' or r['status'].startswith('BROKEN') for r in results)
 
 
-# ---------------------------------------------------------------- structure (fn names, order, loop / branch / push spots)
+# ---------------------------------------------------------------- structure
 def run_structure():
-    hand = (HERE / 'hand/siteperm.rs').read_text()
-    root = ROOT.read_text()
-    hf = re.findall(r'^(?:pub )?fn (\w+)', hand, re.M)
-    rf = re.findall(r'^(?:pub )?fn (\w+)', root, re.M)
-    diffs = 0 if hf == rf else 1
-    print(f'fns hand {hf}\nfns root {rf}\nfn diff {diffs}')
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and pushes. One listed difference: the hand's
+    `Decision { Allow, Block, Ask(..) }` is `Verdict` + `Decided` in Pruv (LMAPPLAN177-G1, LMAPPLAN200-G1)."""
+    hand = re.sub(r'//[^\n]*', '', (HERE / 'hand/siteperm.rs').read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
 
     def body(src, name):
         i = src.index(f'fn {name}(')
-        j = src.find('\nfn ', i + 1)
-        k = src.find('\npub fn ', i + 1)
-        return src[i:min(x for x in (j, k, len(src)) if x > 0)]
-    for f in hf:
-        hb, rb = body(hand, f), body(root, f)
-        h = (hb.count('while '), hb.count('if '), hb.count('.push('))
-        r = (rb.count('while '), rb.count('if '), rb.count('vec_push'))
+        return src[i:src.index('\n}\n', i)]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    pair = [('enum', 'Verdict', ('Allow', 'Block', 'Ask')), ('struct', 'Decided', ('verdict', 'ask'))]
+    at = rt.index(pair[0]) if pair[0] in rt else -1
+    if at >= 0 and rt[at:at + 2] == pair:
+        rt[at:at + 2] = [('enum', 'Decision', ('Allow', 'Block', 'Ask'))]
+        print('listed difference: Decision::Ask(Vec<PermKind>) is Verdict + Decided { verdict, ask } in root.pruv '
+              '(LMAPPLAN177-G1, LMAPPLAN200-G1)')
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
         if h != r:
-            print(f'  {f}: hand loops/ifs/pushes {h}, root {r}')
-        diffs += h != r
-    print(f'structure diff vs hand: {diffs}')
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
     return bool(diffs)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for n in args.sizes.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][0], kv[0][1])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+            rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+            for lane, j in rows.items():
+                if lane.endswith('_pruv'):
+                    name = lane[:-5]
+                    h = rows[name + '_hand']
+                    mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                    print(f"  {name:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                          f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                          f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
+                          f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 failed = False

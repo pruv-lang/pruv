@@ -1,38 +1,49 @@
-# LMAP-EM — site permissions, decision half (Lair `site-permissions.ts`)
+# LMAP-ACU — site permissions, decision half (Lair `site-permissions.ts`)
 
-Lair commit `590e20c4`.
+Lair commit `dc75b4738`. First ported as LMAP-EM; re-pinned and re-ported in Rust shape (enums, records, `Option`,
+`usize`). `SP` = `src/desktop/browser/site-permissions.ts`, `PT` = `src/shared/preview-tab.ts`.
 
 | Piece | Lair file:line | Here |
 |---|---|---|
-| `WAITING_LIMIT` | `src/desktop/browser/site-permissions.ts:14` | `pub fn waiting_limit() -> i64` (20) |
-| the kind table, `isKind` | `src/shared/preview-tab.ts:172`, `site-permissions.ts:19` | `pub fn kind_of_name(name: str) -> i64` (codes 0..5 in table order, -1 = not a kind) |
-| `kindsOfRequest` | `site-permissions.ts:22-36` | `pub fn kinds_of_request(permission: str, media: Vec<String>) -> Vec<i64>` (empty = `null`) |
-| `kindOfCheck` | `site-permissions.ts:39-42` | `pub fn kind_of_check(permission: str, media: str, has_media: bool) -> i64` (-1 = `null`) |
-| the store load filter | `site-permissions.ts:66-72` | `pub fn load_ok(version_is_1, entries_is_array) -> bool`, `pub fn row_ok(partition_is_str, origin_is_str, kind: str, value: str) -> i64` (0 drop, 1 allow, 2 block) |
-| broker `decide` | `site-permissions.ts:159-169` | `pub fn decide(stored: [i64], once_gen: [i64], at_gen: i64) -> i64` (0 allow, -1 block, > 0 ask: bit i = kinds[i] undecided) |
-| `askKey` equality | `site-permissions.ts:170` | private `ask_matches(...)` (field compares, KD-1) |
-| `settle` | `site-permissions.ts:181-203` | `pub fn settle_plan(...) -> Vec<i64>` (per waiter -2 stale or its decide code; last = 0 clear, 1 keep, 2 new prompt for the head) |
-| `request` | `site-permissions.ts:207-217` | `pub fn request_code(decision, waiting) -> i64` (0 false, 1 true, 2 refused at the limit, 3 enqueue + settle) |
-| `answer` | `site-permissions.ts:218-240` | `pub fn answer_code(...) -> i64` (0 stale / wrong id, 1 allow, 2 block, 3 once, 4 dismiss), `pub fn dismiss_plan(...) -> Vec<i64>` (per waiter 1 refuse / 0 keep) |
-| `invalidate` | `site-permissions.ts:249-261` | `pub fn invalidate_plan(partitions, partition, has_prompt, prompt_partition) -> Vec<i64>` (per waiter 1 refuse / 0 keep; last = -1 untouched, 0 prompt kept, 1 prompt dropped) |
-| `remove`'s once-mark test | `site-permissions.ts:269-272` | `pub fn once_key_drop(key, partition, origin, kind) -> bool` (`eq_range` on the key, no built prefix / suffix) |
+| `WAITING_LIMIT` | `SP:15` | `waiting_limit() -> usize` (20) |
+| the kind table, `isKind` | `PT:177`, `SP:20` | `enum PermKind`, `kind_of_name(&str) -> Option<PermKind>` |
+| `kindsOfRequest` | `SP:23-37` | `kinds_of_request(permission, media) -> Vec<PermKind>` (empty = `null`) |
+| `kindOfCheck` | `SP:40-43` | `kind_of_check(permission, media: Option<String>) -> Option<PermKind>` |
+| the store load filter | `SP:67-73` | `load_ok(version_is_1, entries_is_array) -> bool`, `row_value(partition, origin, kind, value) -> Option<StoredValue>` |
+| broker (`createPermissionBroker`) `decide` | `SP:161-170` | `decide(kinds: Vec<KindState>, at: usize)`; hand `Decision { Allow, Block, Ask(Vec<PermKind>) }`, Pruv `Decided { verdict, ask }` |
+| `askKey` equality | `SP:171` | private `ask_matches(...)` (field compares, KD-1) |
+| `settle` | `SP:182-204` | `settle_plan(waiters: Vec<Waiter>, prompt: Option<Prompt>) -> Settle { steps: Vec<WaiterStep>, prompt: PromptStep }` |
+| `request` | `SP:208-218` | `request_step(..) -> RequestStep { Granted, Denied, Refused, Enqueue }` |
+| `answer` | `SP:219-243` | `answer_check(..) -> Result<(), AnswerError>`, `answer_of(&str) -> Answer`, `dismiss_plan(waiters, prompt) -> Vec<usize>` |
+| `invalidate` | `SP:252-264` | `invalidate_plan(..) -> Invalidate { refused: Vec<usize>, prompt: PromptFate }` |
+| `remove`'s once-mark test | `SP:272-275` | `once_key_drop(key, partition, origin, kind) -> bool` (compares the key bytes, no built prefix / suffix) |
+
+Judged source ranges (run.py `RANGES`, each asserted by line number and sha256): `PT` 177; `SP` 14-43, 64, 67-73,
+119-280, 158, 160-170, 272-273, 275.
+
+**One output change since 590e20c4:** an `answer` for a stale target (no prompt, wrong id, old partition generation)
+now throws the wire error with code `stale` instead of returning false: `Err(AnswerError::Stale)` here, `Nstale` in the
+case log on every lane.
+
+**One shape difference from the hand Rust:** `Decision::Ask(Vec<PermKind>)` is `Verdict` + `Decided { verdict, ask }`
+in `root.pruv`. Pruv refuses a `Vec<FieldlessEnum>` payload in an entry-result enum (GAPS LMAPPLAN177-G1, entry part)
+and refuses moving a `Vec` payload binder out of an owned local enum (GAPS LMAPPLAN200-G1). `request_step` therefore
+takes the `Verdict` (the hand one takes `&Decision`).
 
 Not ported (host): the store (`Map` rows, file read / write, `keyOf`), the `once` / `queues` / `generations` Maps,
-waiter and prompt objects, callbacks and `callOnce`, `randomUUID`, `deps.changed` / `deps.log`, `reset` (no decision
-left once the maps are host state: refuse every waiter, `changed` iff a prompt), `prompt(tabId)`, `allowed` (`decide == 0`).
-The host passes looked-up values in: per request kind the stored value (0 none / 1 allow / 2 block) and the once mark
-(-1 none, else its generation), per waiter the partition generation, kinds flattened with `starts` offsets.
+waiter callbacks and `callOnce`, `randomUUID`, `deps.changed` / `deps.log`, `reset` (no decision left once the maps are
+host state: refuse every waiter, `changed` iff a prompt), `prompt(tabId)`, `allowed` (verdict is allow). The host passes
+looked-up values in: per request kind a `KindState { kind, stored, once }`, per waiter the partition generation.
 
-Files: `hand/siteperm.rs` (hand Rust, written first), `root.pruv` (the port, same fns in the same order and the same
-loops / ifs / pushes), `harness.rs` (cases + perf; plays the broker host in Lair's order), `judge.mjs` (Node judge on
-the exact Lair lines), `run.py` (runner), `pruv.json`. No callees from other pieces.
+Files: `hand/siteperm.rs` (hand Rust, written first), `root.pruv` (the port, same fns and types in the same order),
+`harness.rs` (cases + perf; plays the broker host in Lair's order), `judge.mjs` (Node judge on the Lair ranges),
+`run.py` (runner), `pruv.json`. No callees from other pieces.
 
-Contracts pin: `waiting_limit` = 20; the code ranges of `kind_of_name` / `media_kind` / `request_kind` /
-`kind_of_check` / `row_ok` / `answer_code`; `kinds_of_request` at most `len(media) + 1` kinds, each 0..5;
-`decide` empty -> 0, a leading block -> -1, never below -1; `settle_plan` / `dismiss_plan` / `invalidate_plan` lengths
-and code ranges, a stale waiter (`waiter_gen != part_gen`) -> -2, an empty queue -> -1 untouched; `request_code` all
-four cases at 20; `answer_code` no prompt or an old generation -> 0; `once_key_drop` false when the key is too short.
-`decide`'s mask bound (`mask < 2^len`) is not in the contract (the solver gives up on the shift); cases and mutants pin it.
+Contracts pin: `waiting_limit` = 20; which names are kinds; `decide` asks at most `len(kinds)` kinds, the verdict is
+ask exactly when that list is non-empty, no kinds -> allow, a leading block -> block; `settle_plan` one step per waiter,
+a stale waiter (`at != part_gen`) -> `Stale`, an empty queue -> `Clear`; `request_step` its cases at 20;
+`answer_check` no prompt -> `Err(Stale)`; the plan fns' lengths; `once_key_drop` false when the key is too short.
+`root.pruv` has the full list.
 
 ## Intent / bug / accident
 
@@ -47,25 +58,58 @@ fake store by JSON), and `once_key_drop` keeps the TS prefix / suffix test byte 
 ## How to run
 
 ```
-python3 bench/l3/siteperm/run.py                    # cases, mutants, structure, perf (needs /Users/spica4345/Projects/lair at 590e20c4)
+python3 bench/l3/siteperm/run.py                    # cases, mutants, structure, perf (Lair repo: LAIR_REPO or ~/Projects/lair)
 python3 bench/l3/siteperm/run.py --only cases       # or mutants / structure / perf
-python3 bench/l3/siteperm/run.py --lair-copy DIR    # DIR/src/desktop/browser/site-permissions.ts and DIR/src/shared/preview-tab.ts at 590e20c4
+python3 bench/l3/siteperm/run.py --lair-copy DIR    # DIR/src/desktop/browser/site-permissions.ts and DIR/src/shared/preview-tab.ts at dc75b4738
 ```
 
-On the PC Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/siteperm/run.py --only cases
---lair-copy <copy>'` (exit 90–93 = no lane, run on the Mac). The compiler is `PRUVC_RS` or the worktree
-`pruvc-rs/target/release/pruvc`. `run.py` asserts each Lair block occurs exactly once, writes `work/lair/perm.ts`
-(the blocks plus type aliases, a counting `randomUUID` and wrappers `loadRows`, `makeDecide`, `onceKeyDrop`) and
-`spec.ts`, runs `judge.mjs` and compares every case line on rs/rust and rs/llvm.
+The compiler is `PRUVC_RS` or the worktree `pruvc-rs/target/release/pruvc`. `run.py` asserts every range, writes
+`work/lair/perm.ts` (the ranges plus type stubs, stand-ins for `randomUUID` and the wire error, and wrappers
+`loadRows`, `makeDecide`, `onceKeyDrop`) and `spec.ts`, runs `judge.mjs` and compares every case line on rs/rust and
+rs/llvm.
 
 ## Entries
 
-Case lines (`x<hex>` = UTF-8 hex): `K` kindsOfRequest, `H` kindOfCheck, `L` the load filter over raw JSON (flags
-computed in Python), `O` once_key_drop, `D` decide over 0..6 kinds, `W` a broker op stream (`q` request, `c` allowed,
-`a` answer, `r` reset, `i` invalidate, `x` remove, `p` prompt) logged as `Q-`, `R<op>:<0|1>`, `H-`, `A<0|1>`,
-`N<0|1>`, `X<0|1>`, `P_` / `P<id>:<origin hex>:<kinds>`, `G<tab>`.
+Case lines (`x<hex>` = UTF-8 hex, `-` = not a string): `K` kindsOfRequest, `H` kindOfCheck, `L` the load filter over
+raw JSON (the two flags computed in Python), `O` once_key_drop, `D` decide over 0..6 kinds, `W` a broker op stream
+(`q` request, `c` allowed, `a` answer, `r` reset, `i` invalidate, `I` invalidate with an answer made from inside the
+store clear (the only way to reach "right id, old generation" through Lair's own code), `x` remove, `p` prompt) logged
+as `Q-`, `R<op>:<0|1>`, `H-`, `A<0|1>`, `N1` / `Nstale`, `X<0|1>`, `P_` / `P<id>:<origin hex>:<kinds>`, `G<tab>`.
 
-## Results (2026-12-05, Mac)
+## Results (LMAP-ACU, 2026-12-11, Mac)
+
+- Cases: 7,470 (740 K, 105 H, 509 L, 1,580 O, 1,508 D, 3,028 W; 24 of them fixed boundary cases), 0 unexplained
+  differences on rs/rust and rs/llvm; KD-1 3 W cases.
+- Mutants: 25, all killed (16 by cases, 9 rejected by the verifier).
+- Structure vs hand: 0 over 17 fns and 14 types, apart from the `Decision` / `Decided` spot above.
+
+Perf, smoke only (PC Linux, main e4464830 + LMAP-ACU, 2026-12-11, 9 alternating rounds; Pruv / hand):
+
+| back end | cell | time ratio | allocs | peak heap B | max RSS KB |
+|---|---|---|---|---|---|
+| rs/rust | kinds n=10000 | 0.928 | 6858/6858 | 8/8 | 21440/21440 |
+| rs/rust | decide n=10000 | 0.895 | 7795/7795 | 8/8 | 21440/21440 |
+| rs/rust | settle n=10000 | 0.854 | 19538/19538 | 28/28 | 21440/21440 |
+| rs/rust | oncekey n=10000 | 0.382 | 0/0 | 0/0 | 21440/21440 |
+| rs/rust | kinds n=100000 | 0.929 | 67549/67549 | 8/8 | 197120/197120 |
+| rs/rust | decide n=100000 | 0.742 | 77364/77364 | 8/8 | 197120/197120 |
+| rs/rust | settle n=100000 | 0.859 | 195346/195346 | 28/28 | 197120/197120 |
+| rs/rust | oncekey n=100000 | 0.554 | 0/0 | 0/0 | 197120/197120 |
+| rs/llvm | kinds n=10000 | 1.452 | 13418/6858 | 34/8 | 21440/21600 |
+| rs/llvm | decide n=10000 | 1.333 | 15583/7795 | 70/8 | 21440/21600 |
+| rs/llvm | settle n=10000 | 1.691 | 44538/19538 | 2024/28 | 21440/21440 |
+| rs/llvm | oncekey n=10000 | 0.341 | 0/0 | 0/0 | 21600/21440 |
+| rs/llvm | kinds n=100000 | 1.361 | 132193/67549 | 34/8 | 196960/197280 |
+| rs/llvm | decide n=100000 | 1.024 | 154585/77364 | 70/8 | 197120/197120 |
+| rs/llvm | settle n=100000 | 1.661 | 445346/195346 | 2104/28 | 197120/197280 |
+| rs/llvm | oncekey n=100000 | 0.524 | 0/0 | 0/0 | 197120/197120 |
+
+rs/rust is at or under 1.0x in every cell. The rs/llvm cells over 1.0x are GAPS LMAPACU-P1..P7: the `Vec<PermKind>`
+results are re-collected from 8-byte into 1-byte elements, and `settle_plan` rebuilds each waiter's nested `Vec` per call.
+
+## Old shape: results and perf (LMAP-EM, Lair 590e20c4; kept for history, not this code)
+
+### Results (2026-12-05, Mac)
 
 - Cases: 7,446 (735 K, 105 H, 509 L, 1,580 O, 1,501 D, 3,016 W incl. the edge streams: 19–22 waiters, once then
   invalidate, remove across `\n` partitions, KD-1 collisions, stale / wrong ids, reset), 0 unexplained differences on
@@ -86,7 +130,7 @@ Perf, smoke, loaded (Mac 1-min load 58; 9 rounds, median ns; ratio Pruv / hand):
 
 Every cell under 1.5x: smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-3, K=5)
+### Perf (PC Linux, REMEAS-3, K=5)
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.0-2.2 at run start. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.

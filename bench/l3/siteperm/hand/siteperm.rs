@@ -1,287 +1,430 @@
-// LMAP-EM hand Rust (written first): Lair 590e20c4 src/desktop/browser/site-permissions.ts, the decision half:
-// `isKind` / the kind table (src/shared/preview-tab.ts:172), `kindsOfRequest`, `kindOfCheck`, the store load row filter,
-// and the broker's `decide`, `askKey` equality, `settle`, `request`, `answer`, `invalidate` and `remove` decisions. The
-// maps (store rows, once marks, queues, generations), callbacks, prompt ids and logs stay on the host (README.md).
+// LMAP-ACU hand Rust (written first): Lair dc75b4738 src/desktop/browser/site-permissions.ts, the decision half:
+// the kind table (src/shared/preview-tab.ts:177), `kindsOfRequest`, `kindOfCheck`, the store load row filter, and the
+// broker's `decide`, `askKey` equality, `settle`, `request`, `answer`, `invalidate` and `remove` decisions. The maps
+// (store rows, once marks, queues, generations), callbacks, prompt ids and logs stay on the host (README.md).
 #![allow(dead_code)]
 
-// WAITING_LIMIT (site-permissions.ts:14)
-pub fn waiting_limit() -> i64 {
+// WAITING_LIMIT
+pub fn waiting_limit() -> usize {
     20
 }
 
-// PREVIEW_SITE_PERMISSION_KINDS (preview-tab.ts:172) as codes 0..5; -1 = not a kind (`isKind`)
-pub fn kind_of_name(name: &str) -> i64 {
+// PREVIEW_SITE_PERMISSION_KINDS, in table order
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PermKind {
+    Camera,
+    Microphone,
+    Geolocation,
+    Notifications,
+    ClipboardRead,
+    Midi,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StoredValue {
+    Allow,
+    Block,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Decision {
+    Allow,
+    Block,
+    Ask(Vec<PermKind>),
+}
+
+// settle: what happens to one waiter
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WaiterStep {
+    Stale,
+    Allow,
+    Block,
+    Wait,
+}
+
+// settle: what happens to the prompt (New = built for the first waiter that stays)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PromptStep {
+    Clear,
+    Keep,
+    New,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RequestStep {
+    Granted,
+    Denied,
+    Refused,
+    Enqueue,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    Allow,
+    Block,
+    Once,
+    Dismiss,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AnswerError {
+    Stale,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PromptFate {
+    Untouched,
+    Kept,
+    Dropped,
+}
+
+// one requested kind with its looked-up stored value and once mark (the generation it was given at)
+#[derive(Clone, Debug)]
+pub struct KindState {
+    pub kind: PermKind,
+    pub stored: Option<StoredValue>,
+    pub once: Option<usize>,
+}
+
+// a queued request: `at` is the generation it was queued at, `part_gen` its partition's generation now
+#[derive(Clone, Debug)]
+pub struct Waiter {
+    pub partition: String,
+    pub origin: String,
+    pub at: usize,
+    pub part_gen: usize,
+    pub kinds: Vec<KindState>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Prompt {
+    pub id: String,
+    pub at: usize,
+    pub partition: String,
+    pub origin: String,
+    pub kinds: Vec<PermKind>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Settle {
+    pub steps: Vec<WaiterStep>,
+    pub prompt: PromptStep,
+}
+
+// invalidate for one queue: the positions of the refused waiters
+#[derive(Clone, Debug)]
+pub struct Invalidate {
+    pub refused: Vec<usize>,
+    pub prompt: PromptFate,
+}
+
+// `isKind` over the table
+pub fn kind_of_name(name: &str) -> Option<PermKind> {
     if name == "camera" {
-        return 0;
+        return Some(PermKind::Camera);
     }
     if name == "microphone" {
-        return 1;
+        return Some(PermKind::Microphone);
     }
     if name == "geolocation" {
-        return 2;
+        return Some(PermKind::Geolocation);
     }
     if name == "notifications" {
-        return 3;
+        return Some(PermKind::Notifications);
     }
     if name == "clipboard-read" {
-        return 4;
+        return Some(PermKind::ClipboardRead);
     }
     if name == "midi" {
-        return 5;
+        return Some(PermKind::Midi);
     }
-    -1
+    None
 }
 
-// a media type: video -> camera, audio -> microphone, else -1
-fn media_kind(media: &str) -> i64 {
+// a media type: video -> camera, audio -> microphone
+fn media_kind(media: &str) -> Option<PermKind> {
     if media == "video" {
-        return 0;
+        return Some(PermKind::Camera);
     }
     if media == "audio" {
-        return 1;
+        return Some(PermKind::Microphone);
     }
-    -1
+    None
 }
 
-// a non-media permission name: midi / midiSysex -> midi; geolocation / notifications / clipboard-read -> itself; else -1
-fn request_kind(permission: &str) -> i64 {
+// a non-media permission name: midi / midiSysex -> midi; geolocation / notifications / clipboard-read -> itself
+fn request_kind(permission: &str) -> Option<PermKind> {
     if permission == "midi" || permission == "midiSysex" {
-        return 5;
+        return Some(PermKind::Midi);
     }
     if permission == "geolocation" {
-        return 2;
+        return Some(PermKind::Geolocation);
     }
     if permission == "notifications" {
-        return 3;
+        return Some(PermKind::Notifications);
     }
     if permission == "clipboard-read" {
-        return 4;
+        return Some(PermKind::ClipboardRead);
     }
-    -1
+    None
 }
 
 // kindsOfRequest: the kinds in first order, empty = null (every non-null answer has a kind)
-pub fn kinds_of_request(permission: &str, media: &[String]) -> Vec<i64> {
-    let mut kinds: Vec<i64> = Vec::new();
+pub fn kinds_of_request(permission: &str, media: &[String]) -> Vec<PermKind> {
+    let mut kinds: Vec<PermKind> = Vec::new();
     if permission == "media" {
-        let mut i = 0;
+        let mut i: usize = 0;
         while i < media.len() {
-            let k = media_kind(&media[i]);
-            if k < 0 {
-                return Vec::new();
-            }
-            let mut seen = false;
-            let mut j = 0;
-            while j < kinds.len() {
-                if kinds[j] == k {
-                    seen = true;
+            match media_kind(&media[i]) {
+                Some(k) => {
+                    let mut seen = false;
+                    let mut j: usize = 0;
+                    while j < kinds.len() {
+                        if kinds[j] == k {
+                            seen = true;
+                        }
+                        j += 1;
+                    }
+                    if !seen {
+                        kinds.push(k);
+                    }
                 }
-                j += 1;
-            }
-            if !seen {
-                kinds.push(k);
+                None => return Vec::new(),
             }
             i += 1;
         }
         return kinds;
     }
-    let k = request_kind(permission);
-    if k >= 0 {
+    if let Some(k) = request_kind(permission) {
         kinds.push(k);
     }
     kinds
 }
 
-// kindOfCheck: the kind or -1
-pub fn kind_of_check(permission: &str, media: &str, has_media: bool) -> i64 {
+// kindOfCheck: `media` is the check's mediaType when it has one
+pub fn kind_of_check(permission: &str, media: &Option<String>) -> Option<PermKind> {
     if permission == "media" {
-        if !has_media {
-            return -1;
+        match media {
+            Some(m) => return media_kind(m),
+            None => return None,
         }
-        return media_kind(media);
     }
     request_kind(permission)
 }
 
-// the store load: `raw.version === 1 && Array.isArray(raw.entries)`
+// the store load: version is 1 and entries is an array
 pub fn load_ok(version_is_1: bool, entries_is_array: bool) -> bool {
     version_is_1 && entries_is_array
 }
 
-// one stored row: 0 drop, 1 allow, 2 block (the host passes "" for a kind / value that is not a string)
-pub fn row_ok(partition_is_str: bool, origin_is_str: bool, kind: &str, value: &str) -> i64 {
-    if !partition_is_str || !origin_is_str || kind_of_name(kind) < 0 {
-        return 0;
+// one stored row, each field `Some` when it is a string; None drops the row
+pub fn row_value(
+    partition: &Option<String>,
+    origin: &Option<String>,
+    kind: &Option<String>,
+    value: &Option<String>,
+) -> Option<StoredValue> {
+    if partition.is_none() || origin.is_none() {
+        return None;
     }
-    if value == "allow" {
-        return 1;
+    match kind {
+        Some(k) => {
+            if kind_of_name(k).is_none() {
+                return None;
+            }
+        }
+        None => return None,
     }
-    if value == "block" {
-        return 2;
+    match value {
+        Some(v) => {
+            if v == "allow" {
+                return Some(StoredValue::Allow);
+            }
+            if v == "block" {
+                return Some(StoredValue::Block);
+            }
+            None
+        }
+        None => None,
     }
-    0
 }
 
-// decide: per request kind the stored value (0 none, 1 allow, 2 block) and the once mark (-1 none); 0 allow, -1 block,
-// > 0 ask with bit i set for each undecided kinds[i]
-pub fn decide(stored: &[i64], once_gen: &[i64], at_gen: i64) -> i64 {
-    let mut mask = 0;
-    let mut i = 0;
-    while i < stored.len() {
-        if stored[i] == 2 {
-            return -1;
-        }
-        if stored[i] != 1 && once_gen[i] != at_gen {
-            mask |= 1 << i;
+// decide: any block blocks; else ask for the kinds neither allowed nor marked once at generation `at`
+pub fn decide(kinds: &[KindState], at: usize) -> Decision {
+    let mut ask: Vec<PermKind> = Vec::new();
+    let n = kinds.len();
+    let mut i: usize = 0;
+    while i < n {
+        let s = &kinds[i];
+        match s.stored {
+            Some(v) => {
+                if v == StoredValue::Block {
+                    return Decision::Block;
+                }
+            }
+            None => {
+                if s.once != Some(at) {
+                    ask.push(s.kind);
+                }
+            }
         }
         i += 1;
     }
-    mask
+    if ask.is_empty() {
+        return Decision::Allow;
+    }
+    Decision::Ask(ask)
 }
 
 // askKey(waiter) == the prompt's key, as fields: the same partition, origin and undecided kinds in order
-fn ask_matches(kinds: &[i64], mask: i64, partition: &str, origin: &str, prompt_partition: &str, prompt_origin: &str,
-               prompt_kinds: &[i64]) -> bool {
-    let mut j = 0;
-    let mut i = 0;
-    while i < kinds.len() {
-        if mask & (1 << i) != 0 {
-            if j >= prompt_kinds.len() || prompt_kinds[j] != kinds[i] {
-                return false;
-            }
-            j += 1;
+fn ask_matches(ask: &[PermKind], waiter: &Waiter, prompt: &Prompt) -> bool {
+    let n = ask.len();
+    if n != prompt.kinds.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n {
+        if ask[i] != prompt.kinds[i] {
+            return false;
         }
         i += 1;
     }
-    j == prompt_kinds.len() && partition == prompt_partition && origin == prompt_origin
+    waiter.partition == prompt.partition && waiter.origin == prompt.origin
 }
 
-// settle: per waiter -2 stale (refuse) or its decide code (0 answer true, -1 answer false, > 0 stays); the last element
-// is the prompt action: 0 clear, 1 keep, 2 a new prompt for the first waiter that stays
-pub fn settle_plan(kinds: &[i64], starts: &[i64], stored: &[i64], once_gen: &[i64], waiter_gen: &[i64], part_gen: &[i64],
-                   partitions: &[String], origins: &[String], has_prompt: bool, prompt_partition: &str,
-                   prompt_origin: &str, prompt_kinds: &[i64]) -> Vec<i64> {
-    let n = waiter_gen.len();
-    let mut out: Vec<i64> = Vec::with_capacity(n + 1);
+// settle: refuse stale waiters, answer the decided ones, keep the prompt while a waiter that stays asks the same
+pub fn settle_plan(waiters: &[Waiter], prompt: &Option<Prompt>) -> Settle {
+    let n = waiters.len();
+    let mut steps: Vec<WaiterStep> = Vec::with_capacity(n);
     let mut remaining = false;
     let mut keep = false;
-    let mut w = 0;
+    let mut w: usize = 0;
     while w < n {
-        if waiter_gen[w] != part_gen[w] {
-            out.push(-2);
+        let x = &waiters[w];
+        if x.at != x.part_gen {
+            steps.push(WaiterStep::Stale);
         } else {
-            let (lo, hi) = (starts[w] as usize, starts[w + 1] as usize);
-            let d = decide(&stored[lo..hi], &once_gen[lo..hi], waiter_gen[w]);
-            out.push(d);
-            if d > 0 {
-                remaining = true;
-                if has_prompt && !keep && ask_matches(&kinds[lo..hi], d, &partitions[w], &origins[w], prompt_partition,
-                                                      prompt_origin, prompt_kinds) {
-                    keep = true;
+            match decide(&x.kinds, x.at) {
+                Decision::Allow => steps.push(WaiterStep::Allow),
+                Decision::Block => steps.push(WaiterStep::Block),
+                Decision::Ask(ask) => {
+                    steps.push(WaiterStep::Wait);
+                    remaining = true;
+                    if let Some(p) = prompt {
+                        if !keep && ask_matches(&ask, x, p) {
+                            keep = true;
+                        }
+                    }
                 }
             }
         }
         w += 1;
     }
-    if !remaining {
-        out.push(0);
+    let step = if !remaining {
+        PromptStep::Clear
     } else if keep {
-        out.push(1);
+        PromptStep::Keep
     } else {
-        out.push(2);
-    }
-    out
+        PromptStep::New
+    };
+    Settle { steps, prompt: step }
 }
 
-// request: 0 answer false, 1 answer true, 2 refuse (WAITING_LIMIT waiters), 3 enqueue and settle
-pub fn request_code(decision: i64, waiting: i64) -> i64 {
-    if decision == 0 {
-        return 1;
+// request: answer at once, refuse at WAITING_LIMIT waiters, or queue and settle
+pub fn request_step(decision: &Decision, waiting: usize) -> RequestStep {
+    match decision {
+        Decision::Allow => RequestStep::Granted,
+        Decision::Block => RequestStep::Denied,
+        Decision::Ask(_) => {
+            if waiting >= waiting_limit() {
+                return RequestStep::Refused;
+            }
+            RequestStep::Enqueue
+        }
     }
-    if decision < 0 {
-        return 0;
-    }
-    if waiting >= waiting_limit() {
-        return 2;
-    }
-    3
 }
 
-// answer: 0 stale or wrong prompt (false), 1 store allow, 2 store block, 3 once marks at the prompt gen, 4 dismiss
-pub fn answer_code(has_prompt: bool, prompt_id: &str, id: &str, prompt_gen: i64, part_gen: i64, answer: &str) -> i64 {
-    if !has_prompt || prompt_id != id || prompt_gen != part_gen {
-        return 0;
-    }
+// the answer word; anything else dismisses
+pub fn answer_of(answer: &str) -> Answer {
     if answer == "allow" {
-        return 1;
+        return Answer::Allow;
     }
     if answer == "block" {
-        return 2;
+        return Answer::Block;
     }
     if answer == "once" {
-        return 3;
+        return Answer::Once;
     }
-    4
+    Answer::Dismiss
 }
 
-// answer's dismiss: per waiter 1 refuse (decided at its own gen it asks with the prompt's key) or 0 keep
-pub fn dismiss_plan(kinds: &[i64], starts: &[i64], stored: &[i64], once_gen: &[i64], waiter_gen: &[i64],
-                    partitions: &[String], origins: &[String], prompt_partition: &str, prompt_origin: &str,
-                    prompt_kinds: &[i64]) -> Vec<i64> {
-    let n = waiter_gen.len();
-    let mut out: Vec<i64> = Vec::with_capacity(n);
-    let mut w = 0;
+// answer's target: the current prompt's id at its partition's current generation, else Lair throws code `stale`
+pub fn answer_check(prompt: &Option<Prompt>, id: &str, part_gen: usize) -> Result<(), AnswerError> {
+    match prompt {
+        Some(p) => {
+            if p.id == id && p.at == part_gen {
+                return Ok(());
+            }
+            Err(AnswerError::Stale)
+        }
+        None => Err(AnswerError::Stale),
+    }
+}
+
+// answer's dismiss: the waiters that, decided at their own generation, ask with the prompt's key
+pub fn dismiss_plan(waiters: &[Waiter], prompt: &Prompt) -> Vec<usize> {
+    let n = waiters.len();
+    let mut refused: Vec<usize> = Vec::with_capacity(n);
+    let mut w: usize = 0;
     while w < n {
-        let (lo, hi) = (starts[w] as usize, starts[w + 1] as usize);
-        let d = decide(&stored[lo..hi], &once_gen[lo..hi], waiter_gen[w]);
-        if d > 0 && ask_matches(&kinds[lo..hi], d, &partitions[w], &origins[w], prompt_partition, prompt_origin,
-                                prompt_kinds) {
-            out.push(1);
-        } else {
-            out.push(0);
+        let x = &waiters[w];
+        if let Decision::Ask(ask) = decide(&x.kinds, x.at) {
+            if ask_matches(&ask, x, prompt) {
+                refused.push(w);
+            }
         }
         w += 1;
     }
-    out
+    refused
 }
 
-// invalidate for one queue: per waiter 1 refuse (its partition) or 0 keep; the last element -1 = the queue has no such
-// waiter (untouched), 0 = prompt kept, 1 = prompt dropped
-pub fn invalidate_plan(partitions: &[String], partition: &str, has_prompt: bool, prompt_partition: &str) -> Vec<i64> {
+// invalidate for one queue (`partitions` per waiter): refuse the waiters of that partition; a queue without one is
+// untouched, else the prompt drops when it is of that partition
+pub fn invalidate_plan(partitions: &[String], partition: &str, prompt_partition: &Option<String>) -> Invalidate {
     let n = partitions.len();
-    let mut out: Vec<i64> = Vec::with_capacity(n + 1);
-    let mut any = false;
-    let mut w = 0;
+    let mut refused: Vec<usize> = Vec::with_capacity(n);
+    let mut w: usize = 0;
     while w < n {
         if partitions[w] == partition {
-            out.push(1);
-            any = true;
-        } else {
-            out.push(0);
+            refused.push(w);
         }
         w += 1;
     }
-    if !any {
-        out.push(-1);
-    } else if has_prompt && prompt_partition == partition {
-        out.push(1);
-    } else {
-        out.push(0);
+    let mut fate = PromptFate::Untouched;
+    if !refused.is_empty() {
+        fate = PromptFate::Kept;
+        if let Some(p) = prompt_partition {
+            if p == partition {
+                fate = PromptFate::Dropped;
+            }
+        }
     }
-    out
+    Invalidate { refused, prompt: fate }
 }
 
-// remove: `key.startsWith(`${partition}\n`) && key.endsWith(`\n${origin}\n${kind}`)`
+// remove: the once key starts with partition + "\n" and ends with "\n" + origin + "\n" + kind
 pub fn once_key_drop(key: &str, partition: &str, origin: &str, kind: &str) -> bool {
     let (k, p, o, t) = (key.as_bytes(), partition.as_bytes(), origin.as_bytes(), kind.as_bytes());
     let n = k.len();
-    if p.len() + 1 > n || &k[..p.len()] != p || k[p.len()] != b'\n' {
+    let pn = p.len();
+    if pn >= n || &k[..pn] != p || k[pn] != b'\n' {
         return false;
     }
-    let s = o.len() + t.len() + 2;
-    if s > n {
+    let on = o.len();
+    let tn = t.len();
+    if on >= n || tn >= n || on + tn + 2 > n {
         return false;
     }
-    let at = n - s;
-    k[at] == b'\n' && &k[at + 1..at + 1 + o.len()] == o && k[n - t.len() - 1] == b'\n' && &k[n - t.len()..] == t
+    let at = n - (on + tn + 2);
+    k[at] == b'\n' && &k[at + 1..at + 1 + on] == o && k[n - tn - 1] == b'\n' && &k[n - tn..] == t
 }
