@@ -1,3 +1,24 @@
+// LMAP-ACL: Lair dc75b4738 src/desktop/browser/import/detect.ts, `parseIni` and the pure profile selection and
+// ordering of `detectFirefoxProfiles` (README.md). Reading files and joining paths stay with the host.
+
+#[derive(Debug)]
+pub struct Profile { pub id: String, pub name: String, pub relative: bool }
+
+#[derive(Clone, Copy)]
+struct Span { start: usize, end: usize }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Header { Profile, Install, Other }
+
+// the current section: the last value written for each key; an empty span is absent (JS truthiness)
+struct Section { header: Header, path: Span, name: Span, relative: Span, default: Span }
+
+struct Entry { path: Span, name: Span, relative: bool }
+
+struct Ranked { rank: usize, at: usize }
+
+pub const TEXT_LIMIT: usize = 400000000;
+
 fn space_len(b: &[u8], k: usize) -> usize {
     let n = b.len();
     let c = b[k];
@@ -29,8 +50,6 @@ fn space_len(b: &[u8], k: usize) -> usize {
     }
     return 0;
 }
-
-struct Span { start: usize, end: usize }
 
 fn trim(b: &[u8], mut start: usize, mut end: usize) -> Span {
     while start < end {
@@ -72,45 +91,71 @@ fn profile(b: &[u8], start: usize, end: usize) -> bool {
     return true;
 }
 
-fn flush(mut out: Vec<i64>, size: i64, value: &Span, name: &Span, relative: i64) -> Vec<i64> {
-    if value.start < value.end {
-        out.push(value.start as i64);
-        out.push(value.end as i64);
-        if size == 5 {
-            if name.start < name.end {
-                out.push(name.start as i64);
-                out.push(name.end as i64);
-            } else {
-                out.push(value.start as i64);
-                out.push(value.end as i64);
-            }
-            out.push(relative);
+fn header_of(b: &[u8], start: usize, end: usize) -> Header {
+    if profile(b, start, end) {
+        return Header::Profile;
+    }
+    if end - start >= 7 && bytes_equal(b, start, start + 7, "Install".as_bytes(), 0, 7) {
+        return Header::Install;
+    }
+    return Header::Other;
+}
+
+fn open_section(header: Header) -> Section {
+    return Section { header: header, path: Span { start: 0, end: 0 }, name: Span { start: 0, end: 0 }, relative: Span { start: 0, end: 0 }, default: Span { start: 0, end: 0 } };
+}
+
+fn push_entry(mut out: Vec<Entry>, b: &[u8], s: &Section) -> Vec<Entry> {
+    if s.path.start < s.path.end {
+        let relative = !bytes_equal(b, s.relative.start, s.relative.end, "0".as_bytes(), 0, 1);
+        let mut shown = s.path;
+        if s.name.start < s.name.end {
+            shown = s.name;
         }
+        out.push(Entry { path: s.path, name: shown, relative: relative });
     }
     return out;
 }
 
-fn rank_of(b: &[u8], start: usize, end: usize, defaults: &Vec<i64>) -> i64 {
-    let mut i = 0;
-    while i < defaults.len() / 2 {
-        let first = defaults[2 * i] as usize;
-        let last = defaults[2 * i + 1] as usize;
-        if bytes_equal(b, start, end, b, first, last) { return i as i64; }
-        i = i + 1;
+fn push_default(mut out: Vec<Span>, _b: &[u8], s: &Section) -> Vec<Span> {
+    if s.default.start < s.default.end {
+        out.push(Span { start: s.default.start, end: s.default.end });
     }
-    return i as i64;
+    return out;
 }
 
+// the first default equal to the path, else the number of defaults
+fn rank_of(b: &[u8], path: Span, defaults: &Vec<Span>) -> usize {
+    let mut i = 0;
+    while i < defaults.len() {
+        let d = defaults[i];
+        if bytes_equal(b, path.start, path.end, b, d.start, d.end) { return i; }
+        i = i + 1;
+    }
+    return i;
+}
 
-pub fn firefox_profiles(text: &str) -> Vec<i64> {
+fn rank_key(r: &Ranked) -> i64 {
+    if r.rank > 4611686018427387903 {
+        return 4611686018427387903;
+    }
+    return r.rank as i64;
+}
+
+fn copy_span(s: &str, lo: usize, hi: usize) -> String {
+    if !s.is_char_boundary(lo) || !s.is_char_boundary(hi) {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str(&s[lo..hi]);
+    return out;
+}
+
+pub fn firefox_profiles(text: &str) -> Vec<Profile> {
     let b = text.as_bytes();
     let mut entries = Vec::new();
     let mut defaults = Vec::new();
-    let mut kind = 0;
-    let mut path = Span { start: 0, end: 0 };
-    let mut name = Span { start: 0, end: 0 };
-    let mut relative = Span { start: 0, end: 0 };
-    let mut default = Span { start: 0, end: 0 };
+    let mut section = open_section(Header::Other);
     let mut start = 0;
     let mut end = 0;
     while end <= b.len() {
@@ -118,25 +163,13 @@ pub fn firefox_profiles(text: &str) -> Vec<i64> {
             let line = trim(b, start, end);
             if line.start < line.end && b[line.start] != 59 && b[line.start] != 35 {
                 if line.end - line.start >= 2 && b[line.start] == 91 && b[line.end - 1] == 93 {
-                    if kind == 1 {
-                        let flag = if bytes_equal(b, relative.start, relative.end, "0".as_bytes(), 0, 1) { 0 } else { 1 };
-                        entries = flush(entries, 5, &path, &name, flag);
-                    } else if kind == 2 {
-                        defaults = flush(defaults, 2, &default, &name, 0);
+                    if section.header == Header::Profile {
+                        entries = push_entry(entries, b, &section);
+                    } else if section.header == Header::Install {
+                        defaults = push_default(defaults, b, &section);
                     }
-                    kind = 0;
-                    let first = line.start + 1;
-                    let last = line.end - 1;
-                    if profile(b, first, last) {
-                        kind = 1;
-                    } else if last - first >= 7 && bytes_equal(b, first, first + 7, "Install".as_bytes(), 0, 7) {
-                        kind = 2;
-                    }
-                    path = Span { start: 0, end: 0 };
-                    name = Span { start: 0, end: 0 };
-                    relative = Span { start: 0, end: 0 };
-                    default = Span { start: 0, end: 0 };
-                } else if kind != 0 {
+                    section = open_section(header_of(b, line.start + 1, line.end - 1));
+                } else if section.header != Header::Other {
                     let mut eq = line.start;
                     while eq < line.end && b[eq] != 61 {
                         eq = eq + 1;
@@ -144,16 +177,16 @@ pub fn firefox_profiles(text: &str) -> Vec<i64> {
                     if eq > line.start && eq < line.end {
                         let key = trim(b, line.start, eq);
                         let value = trim(b, eq + 1, line.end);
-                        if kind == 1 {
+                        if section.header == Header::Profile {
                             if bytes_equal(b, key.start, key.end, "Path".as_bytes(), 0, 4) {
-                                path = value;
+                                section.path = value;
                             } else if bytes_equal(b, key.start, key.end, "Name".as_bytes(), 0, 4) {
-                                name = value;
+                                section.name = value;
                             } else if bytes_equal(b, key.start, key.end, "IsRelative".as_bytes(), 0, 10) {
-                                relative = value;
+                                section.relative = value;
                             }
                         } else if bytes_equal(b, key.start, key.end, "Default".as_bytes(), 0, 7) {
-                            default = value;
+                            section.default = value;
                         }
                     }
                 }
@@ -163,35 +196,28 @@ pub fn firefox_profiles(text: &str) -> Vec<i64> {
         }
         end = end + 1;
     }
-    if kind == 1 {
-        let flag = if bytes_equal(b, relative.start, relative.end, "0".as_bytes(), 0, 1) { 0 } else { 1 };
-        entries = flush(entries, 5, &path, &name, flag);
-    } else if kind == 2 {
-        defaults = flush(defaults, 2, &default, &name, 0);
+    if section.header == Header::Profile {
+        entries = push_entry(entries, b, &section);
+    } else if section.header == Header::Install {
+        defaults = push_default(defaults, b, &section);
     }
-    let count = entries.len() / 5;
-    let mut ranks = Vec::with_capacity(count);
+    let mut ranked = Vec::with_capacity(entries.len());
     let mut i = 0;
-    while i < count {
-        let at = 5 * i;
-        ranks.push(rank_of(b, entries[at] as usize, entries[at + 1] as usize, &defaults));
+    while i < entries.len() {
+        let path = entries[i].path;
+        ranked.push(Ranked { rank: rank_of(b, path, &defaults), at: i });
         i = i + 1;
     }
-    let mut out = Vec::with_capacity(entries.len());
-    let mut r = 0;
-    while r <= defaults.len() / 2 {
-        i = 0;
-        while i < count {
-            if ranks[i] == r as i64 {
-                out.push(entries[5 * i + 0]);
-                out.push(entries[5 * i + 1]);
-                out.push(entries[5 * i + 2]);
-                out.push(entries[5 * i + 3]);
-                out.push(entries[5 * i + 4]);
-            }
-            i = i + 1;
+    ranked.sort_by_key(rank_key);
+    let mut out = Vec::with_capacity(ranked.len());
+    let mut o = 0;
+    while o < ranked.len() {
+        let at = ranked[o].at;
+        if at < entries.len() {
+            let e = &entries[at];
+            out.push(Profile { id: copy_span(text, e.path.start, e.path.end), name: copy_span(text, e.name.start, e.name.end), relative: e.relative });
         }
-        r = r + 1;
+        o = o + 1;
     }
     return out;
 }
