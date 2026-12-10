@@ -1,3 +1,22 @@
+pub enum Pick { A(at: usize), B(at: usize) }
+pub enum SessionField { Drop, Copy, Compactions, Branch, SyncStamp }
+pub enum CompactionField { Keep, DropField, ResetDocuments }
+pub enum TurnField { Omit, Copy, AttachmentRefs, Execution }
+pub enum CopyNeed { Same, Diverged, DeletedElsewhere }
+
+pub struct VvEntry { key: String, n: u64 }
+pub struct VvCheck { key_ok: bool, n: Option<u64> }
+pub struct RefFields { sha: bool, origin: bool, path_fallback: bool }
+pub struct StampOps {
+    fresh: bool,
+    set_owner_name: bool,
+    set_project_path: bool,
+    delete_project_path: bool,
+    set_project_name: bool,
+    delete_project_name: bool,
+}
+pub struct TurnText { id: String, prompt: String, reply: String }
+
 fn unit_width(byte: u8) -> usize
     ensures byte >= 240 ==> result == 2
     ensures 128 <= byte && byte < 192 ==> result == 0
@@ -129,119 +148,114 @@ pub fn safe_id(s: str) -> bool
     return true;
 }
 
-pub fn vv_leq(a_keys: Vec<String>, a_n: Vec<i64>, b_keys: Vec<String>, b_n: Vec<i64>) -> bool ! alloc
-  ensures (len(a_keys) != len(a_n) || len(b_keys) != len(b_n)) ==> !result
-  ensures len(a_keys) == len(a_n) && len(b_keys) == len(b_n) && len(a_keys) == 0 ==> result
-  ensures len(a_keys) == len(a_n) && len(b_keys) == 0 && len(b_n) == 0
-      ==> (result == (forall k in 0..len(a_n): a_n[k] <= 0))
+pub fn vv_leq(a: Vec<VvEntry>, b: Vec<VvEntry>) -> bool ! alloc
+  ensures len(a) == 0 ==> result
+  ensures len(b) == 0 ==> (result == (forall k in 0..i64(len(a)): a[usize(k)].n == 0))
 {
-    if len(a_keys) != len(a_n) || len(b_keys) != len(b_n) { return false; }
-    let mut positions: HashMap<ref str, i64> = map_new::<ref str, i64>();
-    let mut j: i64 = 0;
-    while j < len(b_keys)
-        invariant 0 <= j && j <= len(b_keys) && len(positions) <= j
-        decreases len(b_keys) - j
+    let mut theirs: HashMap<ref str, usize> = map_new::<ref str, usize>();
+    let mut j: usize = 0;
+    while j < len(b)
+        invariant j <= len(b) && len(theirs) <= j
+        decreases len(b) - j
     {
-        positions = map_insert::<ref str, i64>(move positions, vec_get::<String>(b_keys, j), j);
+        let e: ref VvEntry = vec_get::<VvEntry>(b, j);
+        theirs = map_insert::<ref str, usize>(move theirs, e.key, j);
         j = j + 1;
     }
-    let mut i: i64 = 0;
-    while i < len(a_keys)
-        invariant 0 <= i && i <= len(a_keys)
-        invariant len(b_n) == 0 ==> (forall k in 0..i: a_n[k] <= 0)
-        decreases len(a_keys) - i
+    let mut i: usize = 0;
+    while i < len(a)
+        invariant i <= len(a)
+        invariant len(b) == 0 ==> (forall k in 0..i64(i): a[usize(k)].n == 0)
+        decreases len(a) - i
     {
-        let mut other: i64 = 0;
-        match map_get::<ref str, i64>(positions, vec_get::<String>(a_keys, i)) {
-            Some(index) => {
-                if index >= 0 && index < len(b_n) { other = vec_get::<i64>(b_n, index); }
-            },
-            None => {},
+        let e: ref VvEntry = vec_get::<VvEntry>(a, i);
+        let mut other: u64 = 0;
+        match map_get::<ref str, usize>(theirs, e.key) {
+            Some(at) => { if at < len(b) { other = vec_get::<VvEntry>(b, at).n; } }
+            None => {}
         }
-        if vec_get::<i64>(a_n, i) > other { return false; }
+        if e.n > other { return false; }
         i = i + 1;
     }
     return true;
 }
 
-pub fn vv_merge(a_keys: Vec<String>, a_n: Vec<i64>, b_keys: Vec<String>, b_n: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(a_keys) + len(b_keys) <= 1099511627776
-  ensures (len(a_keys) != len(a_n) || len(b_keys) != len(b_n)) ==> len(result) == 0
-  ensures len(a_keys) == len(a_n) && len(b_keys) == len(b_n)
-      ==> (len(a_keys) <= len(result) && len(result) <= len(a_keys) + len(b_keys))
-  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(a_keys) + len(b_keys)
-  ensures len(a_keys) == len(a_n) && len(b_keys) == 0 && len(b_n) == 0
-      ==> (forall k in 0..len(result): result[k] == k)
+pub fn vv_merge(a: Vec<VvEntry>, b: Vec<VvEntry>) -> Vec<Pick> ! alloc
+  requires len(a) <= 549755813888 && len(b) <= 549755813888
+  ensures len(a) <= len(result) && len(result) <= len(a) + len(b)
+  ensures len(b) == 0 ==> (len(result) == len(a)
+      && (forall k in 0..i64(len(result)): result[usize(k)] == Pick::A(usize(k))))
 {
-    let mut out: Vec<i64> = vec_new::<i64>();
-    if len(a_keys) != len(a_n) || len(b_keys) != len(b_n) { return move out; }
-    let mut positions: HashMap<ref str, i64> = map_new::<ref str, i64>();
-    let mut j: i64 = 0;
-    while j < len(b_keys)
-        invariant 0 <= j && j <= len(b_keys) && len(positions) <= j
-        decreases len(b_keys) - j
+    let mut theirs: HashMap<ref str, usize> = map_new::<ref str, usize>();
+    let mut j: usize = 0;
+    while j < len(b)
+        invariant j <= len(b) && len(theirs) <= j
+        decreases len(b) - j
     {
-        positions = map_insert::<ref str, i64>(move positions, vec_get::<String>(b_keys, j), j);
+        let e: ref VvEntry = vec_get::<VvEntry>(b, j);
+        theirs = map_insert::<ref str, usize>(move theirs, e.key, j);
         j = j + 1;
     }
     let mut seen: HashSet<ref str> = set_new::<ref str>();
-    let mut i: i64 = 0;
-    while i < len(a_keys)
-        invariant 0 <= i && i <= len(a_keys) && len(out) == i && len(seen) <= i
-        invariant forall k in 0..i: 0 <= out[k] && out[k] < len(a_keys) + len(b_keys)
-        invariant len(b_keys) == 0 ==> (forall k in 0..i: out[k] == k)
-        decreases len(a_keys) - i
+    let mut out: Vec<Pick> = vec_new::<Pick>();
+    let mut i: usize = 0;
+    while i < len(a)
+        invariant i <= len(a) && len(out) == i && len(seen) <= i
+        invariant len(b) == 0 ==> (forall q in 0..i64(len(out)): out[usize(q)] == Pick::A(usize(q)))
+        decreases len(a) - i
     {
-        let key: ref str = vec_get::<String>(a_keys, i);
-        let _added: bool = set_insert::<ref str>(inout seen, key);
-        let mut source: i64 = i;
-        match map_get::<ref str, i64>(positions, key) {
-            Some(index) => {
-                if index >= 0 && index < len(b_n) && vec_get::<i64>(b_n, index) > vec_get::<i64>(a_n, i) {
-                    source = len(a_keys) + index;
-                }
-            },
-            None => {},
+        let e: ref VvEntry = vec_get::<VvEntry>(a, i);
+        let _added: bool = set_insert::<ref str>(inout seen, e.key);
+        let mut pick: Pick = Pick::A(i);
+        match map_get::<ref str, usize>(theirs, e.key) {
+            Some(at) => {
+                if at < len(b) && vec_get::<VvEntry>(b, at).n > e.n { pick = Pick::B(at); }
+            }
+            None => {}
         }
-        out = vec_push::<i64>(move out, source);
+        out = vec_push::<Pick>(move out, pick);
         i = i + 1;
     }
-    let mut k: i64 = 0;
-    while k < len(b_keys)
-        invariant 0 <= k && k <= len(b_keys)
-        invariant len(a_keys) <= len(out) && len(out) <= len(a_keys) + k
-        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < len(a_keys) + len(b_keys)
-        invariant len(b_keys) == 0 ==> (forall q in 0..len(out): out[q] == q)
-        decreases len(b_keys) - k
+    let mut k: usize = 0;
+    while k < len(b)
+        invariant k <= len(b)
+        invariant len(a) <= len(out) && len(out) <= len(a) + k
+        invariant len(b) == 0 ==> (forall q in 0..i64(len(out)): out[usize(q)] == Pick::A(usize(q)))
+        decreases len(b) - k
     {
-        if !set_contains::<ref str>(seen, vec_get::<String>(b_keys, k)) {
-            out = vec_push::<i64>(move out, len(a_keys) + k);
+        let e: ref VvEntry = vec_get::<VvEntry>(b, k);
+        if !set_contains::<ref str>(seen, e.key) {
+            out = vec_push::<Pick>(move out, Pick::B(k));
         }
         k = k + 1;
     }
     return move out;
 }
 
-pub fn vv_equal(a_keys: Vec<String>, a_n: Vec<i64>, b_keys: Vec<String>, b_n: Vec<i64>) -> bool ! alloc
-  ensures (len(a_keys) != len(a_n) || len(b_keys) != len(b_n)) ==> !result
-  ensures len(a_keys) == len(a_n) && len(b_keys) == len(b_n) && len(b_keys) == 0
-      ==> (result == (forall k in 0..len(a_n): a_n[k] <= 0))
+pub fn vv_equal(a: Vec<VvEntry>, b: Vec<VvEntry>) -> bool ! alloc
+  ensures len(b) == 0 ==> (result == (forall k in 0..i64(len(a)): a[usize(k)].n == 0))
 {
-    return vv_leq(a_keys, a_n, b_keys, b_n) && vv_leq(b_keys, b_n, a_keys, a_n);
+    return vv_leq(a, b) && vv_leq(b, a);
 }
 
-pub fn vv_valid(is_object: bool, key_ok: Vec<bool>, n: Vec<i64>) -> bool
-  ensures result == (is_object && len(key_ok) == len(n) &&
-    (forall k in 0..len(n): key_ok[k] && 0 <= n[k] && n[k] <= 9007199254740991))
+pub fn vv_valid(is_object: bool, checks: Vec<VvCheck>) -> bool
+  ensures result == (is_object && (forall k in 0..i64(len(checks)):
+      checks[usize(k)].key_ok && is_some(checks[usize(k)].n) && some_val(checks[usize(k)].n) <= 9007199254740991))
 {
-    if !is_object || len(key_ok) != len(n) { return false; }
-    let mut i: i64 = 0;
-    while i < len(n)
-        invariant 0 <= i && i <= len(n)
-        invariant forall k in 0..i: key_ok[k] && 0 <= n[k] && n[k] <= 9007199254740991
-        decreases len(n) - i
+    if !is_object { return false; }
+    let mut i: usize = 0;
+    while i < len(checks)
+        invariant i <= len(checks)
+        invariant forall k in 0..i64(i):
+            checks[usize(k)].key_ok && is_some(checks[usize(k)].n) && some_val(checks[usize(k)].n) <= 9007199254740991
+        decreases len(checks) - i
     {
-        if !vec_get::<bool>(key_ok, i) || vec_get::<i64>(n, i) < 0 || vec_get::<i64>(n, i) > 9007199254740991 { return false; }
+        let c: ref VvCheck = vec_get::<VvCheck>(checks, i);
+        if !c.key_ok { return false; }
+        match c.n {
+            Some(n) => { if n > 9007199254740991 { return false; } }
+            None => { return false; }
+        }
         i = i + 1;
     }
     return true;
@@ -322,14 +336,13 @@ pub fn compaction_keep(item_truthy: bool, running: bool) -> bool
     return item_truthy && !running;
 }
 
-pub fn compaction_field(name: str) -> i64
-  ensures (result == 1) == (string_eq(name, "account") || string_eq(name, "threadId"))
-  ensures (result == 2) == string_eq(name, "restart")
-  ensures 0 <= result && result <= 2
+pub fn compaction_field(name: str) -> CompactionField
+  ensures (result == CompactionField::DropField) == (string_eq(name, "account") || string_eq(name, "threadId"))
+  ensures (result == CompactionField::ResetDocuments) == string_eq(name, "restart")
 {
-    if string_eq(name, "account") || string_eq(name, "threadId") { return 1; }
-    if string_eq(name, "restart") { return 2; }
-    return 0;
+    if string_eq(name, "account") || string_eq(name, "threadId") { return CompactionField::DropField; }
+    if string_eq(name, "restart") { return CompactionField::ResetDocuments; }
+    return CompactionField::Keep;
 }
 
 pub fn branch_field(name: str) -> bool
@@ -338,37 +351,37 @@ pub fn branch_field(name: str) -> bool
     return !string_eq(name, "startOp") && !string_eq(name, "compare");
 }
 
-pub fn ref_fields(mode: str, has_sha: bool, has_origin: bool) -> i64
-  ensures (result == 1) == (string_eq(mode, "copy") && has_sha)
-  ensures (result == 2) == (string_eq(mode, "reference") && has_origin)
-  ensures (result == 4) == (string_eq(mode, "reference") && !has_origin)
-  ensures result == 0 || result == 1 || result == 2 || result == 4
+pub fn ref_fields(mode: str, has_sha: bool, has_origin: bool) -> RefFields
+  ensures result.sha == (string_eq(mode, "copy") && has_sha)
+  ensures result.origin == (string_eq(mode, "reference") && has_origin)
+  ensures result.path_fallback == (string_eq(mode, "reference") && !has_origin)
 {
-    if string_eq(mode, "copy") && has_sha { return 1; }
-    if string_eq(mode, "reference") {
-        if has_origin { return 2; }
-        return 4;
-    }
-    return 0;
+    let reference: bool = string_eq(mode, "reference");
+    return RefFields {
+        sha: string_eq(mode, "copy") && has_sha,
+        origin: reference && has_origin,
+        path_fallback: reference && !has_origin,
+    };
 }
 
 pub fn sync_stamp(own_exists: bool, owner_is_me: bool, has_conflict_of: bool,
-                  has_project_path: bool, has_project_name: bool) -> i64
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && !own_exists && !has_project_path && !has_project_name ==> result == 43
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && own_exists && !has_project_path && !has_project_name ==> result == 42
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && !own_exists && has_project_path && !has_project_name ==> result == 39
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && own_exists && has_project_path && !has_project_name ==> result == 38
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && !own_exists && !has_project_path && has_project_name ==> result == 27
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && own_exists && !has_project_path && has_project_name ==> result == 26
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && !own_exists && has_project_path && has_project_name ==> result == 23
-  ensures (!own_exists || (owner_is_me && !has_conflict_of)) && own_exists && has_project_path && has_project_name ==> result == 22
-  ensures own_exists && (!owner_is_me || has_conflict_of) ==> result == 0
+                  has_project_path: bool, has_project_name: bool) -> StampOps
+  ensures result.fresh == !own_exists
+  ensures result.set_owner_name == (!own_exists || (owner_is_me && !has_conflict_of))
+  ensures result.set_project_path == (result.set_owner_name && has_project_path)
+  ensures result.delete_project_path == (result.set_owner_name && !has_project_path)
+  ensures result.set_project_name == (result.set_owner_name && has_project_name)
+  ensures result.delete_project_name == (result.set_owner_name && !has_project_name)
 {
-    if own_exists && (!owner_is_me || has_conflict_of) { return 0; }
-    let fresh: i64 = if own_exists { 0 } else { 1 };
-    let path: i64 = if has_project_path { 4 } else { 8 };
-    let name: i64 = if has_project_name { 16 } else { 32 };
-    return fresh + 2 + path + name;
+    let mine: bool = !own_exists || (owner_is_me && !has_conflict_of);
+    return StampOps {
+        fresh: !own_exists,
+        set_owner_name: mine,
+        set_project_path: mine && has_project_path,
+        delete_project_path: mine && !has_project_path,
+        set_project_name: mine && has_project_name,
+        delete_project_name: mine && !has_project_name,
+    };
 }
 
 fn replace_byte(c: u8) -> bool
@@ -442,75 +455,68 @@ pub fn safe_file_name(name: str) -> String ! alloc
     return push_tail(move out, name, run, cut);
 }
 
-pub fn need_copy(loser_ids: Vec<String>, loser_prompts: Vec<String>, loser_replies: Vec<String>,
-                 has_winner: bool, winner_ids: Vec<String>, winner_prompts: Vec<String>,
-                 winner_replies: Vec<String>, tomb_ids: Vec<String>) -> i64 ! alloc
-  ensures has_winner ==> (result == 0 || result == 1)
-  ensures !has_winner ==> (result == 0 || result == 2)
-  ensures !has_winner && len(loser_ids) == 0 ==> result == 0
-  ensures !has_winner && len(loser_ids) > 0 && len(tomb_ids) == 0 ==> result == 2
-  ensures has_winner && (len(loser_ids) != len(loser_prompts) || len(loser_ids) != len(loser_replies)
-      || len(winner_ids) != len(winner_prompts) || len(winner_ids) != len(winner_replies)) ==> result == 1
-  ensures has_winner && len(loser_ids) == 0 && len(loser_prompts) == 0 && len(loser_replies) == 0
-      && len(winner_ids) == len(winner_prompts) && len(winner_ids) == len(winner_replies) ==> result == 0
+pub fn need_copy(losers: Vec<TurnText>, winner: Vec<TurnText>, has_winner: bool,
+                 tomb_ids: Vec<String>) -> CopyNeed ! alloc
+  ensures has_winner ==> result != CopyNeed::DeletedElsewhere
+  ensures !has_winner ==> result != CopyNeed::Diverged
+  ensures len(losers) == 0 ==> result == CopyNeed::Same
+  ensures !has_winner && len(losers) > 0 && len(tomb_ids) == 0 ==> result == CopyNeed::DeletedElsewhere
 {
     if !has_winner {
-        if len(tomb_ids) == 0 && len(loser_ids) > 0 { return 2; }
+        if len(tomb_ids) == 0 && len(losers) > 0 { return CopyNeed::DeletedElsewhere; }
         let mut known: HashSet<ref str> = set_new::<ref str>();
-        let mut t: i64 = 0;
+        let mut t: usize = 0;
         while t < len(tomb_ids)
-            invariant 0 <= t && t <= len(tomb_ids) && len(known) <= t
+            invariant t <= len(tomb_ids) && len(known) <= t
             decreases len(tomb_ids) - t
         {
             let _added: bool = set_insert::<ref str>(inout known, vec_get::<String>(tomb_ids, t));
             t = t + 1;
         }
-        let mut i: i64 = 0;
-        while i < len(loser_ids)
-            invariant 0 <= i && i <= len(loser_ids)
-            decreases len(loser_ids) - i
+        let mut i: usize = 0;
+        while i < len(losers)
+            invariant i <= len(losers)
+            decreases len(losers) - i
         {
-            if !set_contains::<ref str>(known, vec_get::<String>(loser_ids, i)) { return 2; }
+            let turn: ref TurnText = vec_get::<TurnText>(losers, i);
+            if !set_contains::<ref str>(known, turn.id) { return CopyNeed::DeletedElsewhere; }
             i = i + 1;
         }
-        return 0;
+        return CopyNeed::Same;
     }
-    if len(loser_ids) != len(loser_prompts) || len(loser_ids) != len(loser_replies)
-        || len(winner_ids) != len(winner_prompts) || len(winner_ids) != len(winner_replies) {
-        return 1;
-    }
-    let mut theirs: HashMap<ref str, i64> = map_new::<ref str, i64>();
-    let mut w: i64 = 0;
-    while w < len(winner_ids)
-        invariant 0 <= w && w <= len(winner_ids) && len(theirs) <= w
-        decreases len(winner_ids) - w
+    let mut theirs: HashMap<ref str, usize> = map_new::<ref str, usize>();
+    let mut w: usize = 0;
+    while w < len(winner)
+        invariant w <= len(winner) && len(theirs) <= w
+        decreases len(winner) - w
     {
-        theirs = map_insert::<ref str, i64>(move theirs, vec_get::<String>(winner_ids, w), w);
+        let turn: ref TurnText = vec_get::<TurnText>(winner, w);
+        theirs = map_insert::<ref str, usize>(move theirs, turn.id, w);
         w = w + 1;
     }
-    let mut i: i64 = 0;
-    while i < len(loser_ids)
-        invariant 0 <= i && i <= len(loser_ids)
-        decreases len(loser_ids) - i
+    let mut i: usize = 0;
+    while i < len(losers)
+        invariant i <= len(losers)
+        decreases len(losers) - i
     {
-        match map_get::<ref str, i64>(theirs, vec_get::<String>(loser_ids, i)) {
-            Some(index) => {
-                if index < 0 || index >= len(winner_ids) { return 1; }
-                let j: i64 = index;
-                if !string_eq(vec_get::<String>(winner_prompts, j), vec_get::<String>(loser_prompts, i))
-                    || !string_eq(vec_get::<String>(winner_replies, j), vec_get::<String>(loser_replies, i)) {
-                    return 1;
+        let turn: ref TurnText = vec_get::<TurnText>(losers, i);
+        match map_get::<ref str, usize>(theirs, turn.id) {
+            Some(j) => {
+                if j >= len(winner) { return CopyNeed::Diverged; }
+                let other: ref TurnText = vec_get::<TurnText>(winner, j);
+                if !string_eq(other.prompt, turn.prompt) || !string_eq(other.reply, turn.reply) {
+                    return CopyNeed::Diverged;
                 }
-            },
-            None => { return 1; },
+            }
+            None => { return CopyNeed::Diverged; }
         }
         i = i + 1;
     }
-    return 0;
+    return CopyNeed::Same;
 }
 
-pub fn session_field(name: str) -> i64
-  ensures (result == 1) == (string_eq(name, "id") ||
+pub fn session_field(name: str) -> SessionField
+  ensures (result == SessionField::Copy) == (string_eq(name, "id") ||
     string_eq(name, "title") ||
     string_eq(name, "customTitle") ||
     string_eq(name, "pinned") ||
@@ -522,31 +528,30 @@ pub fn session_field(name: str) -> i64
     string_eq(name, "createdAt") ||
     string_eq(name, "updatedAt") ||
     string_eq(name, "instructionLanguage"))
-  ensures (result == 2) == string_eq(name, "compactions")
-  ensures (result == 3) == string_eq(name, "branch")
-  ensures (result == 4) == string_eq(name, "sync")
-  ensures 0 <= result && result <= 4
+  ensures (result == SessionField::Compactions) == string_eq(name, "compactions")
+  ensures (result == SessionField::Branch) == string_eq(name, "branch")
+  ensures (result == SessionField::SyncStamp) == string_eq(name, "sync")
 {
-    if string_eq(name, "id") { return 1; }
-    if string_eq(name, "title") { return 1; }
-    if string_eq(name, "customTitle") { return 1; }
-    if string_eq(name, "pinned") { return 1; }
-    if string_eq(name, "folderId") { return 1; }
-    if string_eq(name, "engine") { return 1; }
-    if string_eq(name, "model") { return 1; }
-    if string_eq(name, "effort") { return 1; }
-    if string_eq(name, "mode") { return 1; }
-    if string_eq(name, "createdAt") { return 1; }
-    if string_eq(name, "updatedAt") { return 1; }
-    if string_eq(name, "compactions") { return 2; }
-    if string_eq(name, "branch") { return 3; }
-    if string_eq(name, "instructionLanguage") { return 1; }
-    if string_eq(name, "sync") { return 4; }
-    return 0;
+    if string_eq(name, "id") { return SessionField::Copy; }
+    if string_eq(name, "title") { return SessionField::Copy; }
+    if string_eq(name, "customTitle") { return SessionField::Copy; }
+    if string_eq(name, "pinned") { return SessionField::Copy; }
+    if string_eq(name, "folderId") { return SessionField::Copy; }
+    if string_eq(name, "engine") { return SessionField::Copy; }
+    if string_eq(name, "model") { return SessionField::Copy; }
+    if string_eq(name, "effort") { return SessionField::Copy; }
+    if string_eq(name, "mode") { return SessionField::Copy; }
+    if string_eq(name, "createdAt") { return SessionField::Copy; }
+    if string_eq(name, "updatedAt") { return SessionField::Copy; }
+    if string_eq(name, "compactions") { return SessionField::Compactions; }
+    if string_eq(name, "branch") { return SessionField::Branch; }
+    if string_eq(name, "instructionLanguage") { return SessionField::Copy; }
+    if string_eq(name, "sync") { return SessionField::SyncStamp; }
+    return SessionField::Drop;
 }
 
-fn turn_field_kind(name: str) -> i64
-  ensures (result == 1) == (string_eq(name, "id") ||
+fn turn_field_kind(name: str) -> TurnField
+  ensures (result == TurnField::Copy) == (string_eq(name, "id") ||
     string_eq(name, "prompt") ||
     string_eq(name, "reply") ||
     string_eq(name, "status") ||
@@ -570,43 +575,44 @@ fn turn_field_kind(name: str) -> i64
     string_eq(name, "suggestions") ||
     string_eq(name, "report") ||
     string_eq(name, "activity") ||
-    string_eq(name, "activityDropped"))
-  ensures (result == 2) == string_eq(name, "attachments")
-  ensures (result == 3) == string_eq(name, "execution")
-  ensures 0 <= result && result <= 3
+    string_eq(name, "activityDropped") ||
+    string_eq(name, "autoCompactions"))
+  ensures (result == TurnField::AttachmentRefs) == string_eq(name, "attachments")
+  ensures (result == TurnField::Execution) == string_eq(name, "execution")
 {
-    if string_eq(name, "id") { return 1; }
-    if string_eq(name, "prompt") { return 1; }
-    if string_eq(name, "reply") { return 1; }
-    if string_eq(name, "status") { return 1; }
-    if string_eq(name, "error") { return 1; }
-    if string_eq(name, "failure") { return 1; }
-    if string_eq(name, "createdAt") { return 1; }
-    if string_eq(name, "completedAt") { return 1; }
-    if string_eq(name, "usage") { return 1; }
-    if string_eq(name, "costUsd") { return 1; }
-    if string_eq(name, "attachments") { return 2; }
-    if string_eq(name, "resultFiles") { return 1; }
-    if string_eq(name, "changes") { return 1; }
-    if string_eq(name, "changesDropped") { return 1; }
-    if string_eq(name, "merged") { return 1; }
-    if string_eq(name, "steers") { return 1; }
-    if string_eq(name, "plan") { return 1; }
-    if string_eq(name, "planOf") { return 1; }
-    if string_eq(name, "reviseOf") { return 1; }
-    if string_eq(name, "handoff") { return 1; }
-    if string_eq(name, "engineModels") { return 1; }
-    if string_eq(name, "execution") { return 3; }
-    if string_eq(name, "answerLanguage") { return 1; }
-    if string_eq(name, "suggestions") { return 1; }
-    if string_eq(name, "report") { return 1; }
-    if string_eq(name, "activity") { return 1; }
-    if string_eq(name, "activityDropped") { return 1; }
-    return 0;
+    if string_eq(name, "id") { return TurnField::Copy; }
+    if string_eq(name, "prompt") { return TurnField::Copy; }
+    if string_eq(name, "reply") { return TurnField::Copy; }
+    if string_eq(name, "status") { return TurnField::Copy; }
+    if string_eq(name, "error") { return TurnField::Copy; }
+    if string_eq(name, "failure") { return TurnField::Copy; }
+    if string_eq(name, "createdAt") { return TurnField::Copy; }
+    if string_eq(name, "completedAt") { return TurnField::Copy; }
+    if string_eq(name, "usage") { return TurnField::Copy; }
+    if string_eq(name, "costUsd") { return TurnField::Copy; }
+    if string_eq(name, "attachments") { return TurnField::AttachmentRefs; }
+    if string_eq(name, "resultFiles") { return TurnField::Copy; }
+    if string_eq(name, "changes") { return TurnField::Copy; }
+    if string_eq(name, "changesDropped") { return TurnField::Copy; }
+    if string_eq(name, "merged") { return TurnField::Copy; }
+    if string_eq(name, "steers") { return TurnField::Copy; }
+    if string_eq(name, "plan") { return TurnField::Copy; }
+    if string_eq(name, "planOf") { return TurnField::Copy; }
+    if string_eq(name, "reviseOf") { return TurnField::Copy; }
+    if string_eq(name, "handoff") { return TurnField::Copy; }
+    if string_eq(name, "engineModels") { return TurnField::Copy; }
+    if string_eq(name, "execution") { return TurnField::Execution; }
+    if string_eq(name, "answerLanguage") { return TurnField::Copy; }
+    if string_eq(name, "suggestions") { return TurnField::Copy; }
+    if string_eq(name, "report") { return TurnField::Copy; }
+    if string_eq(name, "activity") { return TurnField::Copy; }
+    if string_eq(name, "activityDropped") { return TurnField::Copy; }
+    if string_eq(name, "autoCompactions") { return TurnField::Copy; }
+    return TurnField::Omit;
 }
 
-pub fn turn_field(name: str, defined: bool, truthy: bool) -> i64
-  ensures (result == 1) == (defined && (string_eq(name, "id") ||
+pub fn turn_field(name: str, defined: bool, truthy: bool) -> TurnField
+  ensures (result == TurnField::Copy) == (defined && (string_eq(name, "id") ||
     string_eq(name, "prompt") ||
     string_eq(name, "reply") ||
     string_eq(name, "status") ||
@@ -630,13 +636,13 @@ pub fn turn_field(name: str, defined: bool, truthy: bool) -> i64
     string_eq(name, "suggestions") ||
     string_eq(name, "report") ||
     string_eq(name, "activity") ||
-    string_eq(name, "activityDropped")))
-  ensures (result == 2) == (defined && string_eq(name, "attachments"))
-  ensures (result == 3) == (defined && truthy && string_eq(name, "execution"))
-  ensures 0 <= result && result <= 3
+    string_eq(name, "activityDropped") ||
+    string_eq(name, "autoCompactions")))
+  ensures (result == TurnField::AttachmentRefs) == (defined && string_eq(name, "attachments"))
+  ensures (result == TurnField::Execution) == (defined && truthy && string_eq(name, "execution"))
 {
-    if !defined { return 0; }
-    let kind: i64 = turn_field_kind(name);
-    if kind == 3 && !truthy { return 0; }
+    if !defined { return TurnField::Omit; }
+    let kind: TurnField = turn_field_kind(name);
+    if kind == TurnField::Execution && !truthy { return TurnField::Omit; }
     return kind;
 }

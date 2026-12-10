@@ -1,104 +1,101 @@
 # syncproj
 
-This benchmark ports the pure synchronization decisions from Lair commit
-`8bd72631`. The two pinned sources are `src/backend/sync-engine.ts` and
-`src/shared/sync-contract.ts`. Hand Rust and Pruv use the same branches,
-loops, borrowed string keys, and allocation sites. The host passes UTF-8
-strings and parallel columns. The Rust lane walks UTF-8 bytes as `u8`
-with `usize` offsets.
+The pure synchronization decisions of Lair `src/backend/sync-engine.ts` and `src/shared/sync-contract.ts`, pinned at
+`dc75b4738` and written in Rust shape: enums for verdicts and field kinds, records of bools instead of bit masks,
+`Vec<VvEntry>` instead of parallel key / number columns, `Option<u64>` instead of a `-1` sentinel. No Lair source text
+is committed: the judge reads both files by line range at run time and checks their SHA-256.
 
-The `js_space` predicate and `space_len` classifier originate in
-[`resultfacts`](../resultfacts). This benchmark copies the unchanged
-`usize`/`u8` version of that classifier and the backward `space_before`
-check from [`wirereason`](../wirereason). It also copies `unit_width`
-and `push_tail` from that benchmark, including their Pruv contracts.
+`space_len` (and the `js_space` predicate) come from [`resultfacts`](../resultfacts); `space_before`, `unit_width` and
+`push_tail` from [`wirereason`](../wirereason), unchanged.
+
+## Pieces
+
+| Piece | Lair file:line | Here (hand Rust and Pruv, same names) |
+|---|---|---|
+| `TERMINAL` | `sync-engine.ts:22` | `terminal_status(status) -> bool` |
+| `SAFE_ID` | `sync-engine.ts:23` | `safe_id(s) -> bool` |
+| `vvLeq`, `vvMerge`, `vvEqual` | `sync-engine.ts:44-50` | `vv_leq(a, b)`, `vv_merge(a, b) -> Vec<Pick { A(at), B(at) }>`, `vv_equal(a, b)` over `Vec<VvEntry { key, n }>` |
+| `vvValid` | `sync-engine.ts:51-53` | `vv_valid(is_object, checks)` over `VvCheck { key_ok, n: Option<u64> }` |
+| `conflictCopyId` | `sync-engine.ts:56-62` | `conflict_copy_id(sha256_hex) -> String` |
+| `refOf` | `sync-engine.ts:73-78` | `ref_fields(mode, has_sha, has_origin) -> RefFields { sha, origin, path_fallback }` |
+| `shareCompaction` | `sync-engine.ts:81-86` | `compaction_field(name) -> CompactionField { Keep, DropField, ResetDocuments }` |
+| `shareBranch` | `sync-engine.ts:89-92` | `branch_field(name) -> bool` |
+| `projectSession` | `sync-engine.ts:95-122`, `sync-contract.ts:31`, `33-34` | `session_field(name) -> SessionField`, `compaction_keep`, `sync_stamp(..) -> StampOps`, `turn_field(name, defined, truthy) -> TurnField { Omit, Copy, AttachmentRefs, Execution }` |
+| `safeFileName` | `sync-engine.ts:142-145` | `safe_file_name(name) -> String` |
+| `needsCopy` | `sync-engine.ts:752-763` | `need_copy(losers, winner, has_winner, tomb_ids) -> CopyNeed { Same, Diverged, DeletedElsewhere }` |
+
+Not ported (host): setting and folder projection (`SYNC_SETTING_KEYS`, `projectSetting`, `applySetting`),
+canonicalization, hashing, JS coercion and truthiness, JSON cleaning and copies, device ID validation, object assembly,
+session hydration and SyncEngine I/O.
 
 ## Host interface
 
-| Entry | Input and result |
-| --- | --- |
-| `terminal_status`, `safe_id` | Check the four terminal strings and the case-insensitive 36-byte ID format. |
-| `vv_leq`, `vv_equal` | Compare unique own device keys and their non-negative versions. Missing keys have value zero. A column length mismatch returns false. |
-| `vv_merge` | Emit source indexes. An index below `len(a_keys)` selects A, and a larger index selects B at the offset from `len(a_keys)`. A keys keep their order, followed by B-only keys in B order. Equal versions select A. A column length mismatch returns an empty vector. The combined length must fit the Pruv vector bound. |
-| `vv_valid` | Pass whether the source is a non-null, non-array object, with a `validDeviceId` result per key. Use `-1` for non-numbers and non-integers or for numbers that the host cannot represent in `i64`. Safe integers range from zero through 9007199254740991. |
-| `conflict_copy_id` | The host supplies the 64-character SHA-256 hex of `id + "|" + loserHash`. The port emits the dashed UUID-shaped string. A short or non-hex prefix of 32 bytes returns an empty string outside the Lair oracle domain. |
-| `session_field` | 0 drops, 1 copies defined values, 2 filters and shares a compactions array or copies a defined non-array, 3 shares a truthy branch or copies a defined falsy branch, and 4 supplies the sync stamp. Visit fields in `SYNC_SESSION_FIELDS` order. |
-| `compaction_keep`, `compaction_field` | Supply item truthiness and whether status is exactly `running`. For a kept item's fields, 0 keeps, 1 drops `account` or `threadId`, and 2 resets `restart.documents` to an empty array when `restart` is a truthy JS object. |
-| `branch_field` | Copy the branch fields for which this returns true. |
-| `turn_field` | First filter turns by `terminal_status`, then visit `SYNC_TURN_FIELDS` in order. 0 omits, 1 copies a defined value, 2 maps attachment refs over the value or an empty array for nullish input, and 3 projects a truthy execution to its engine and model. |
-| `ref_fields` | Copy attachment id, name, size, and mode as kind. Bit 1 adds a truthy copy-mode SHA. Bit 2 adds a non-nullish reference-mode origin path. Bit 4 uses the attachment path as the reference-mode fallback. |
-| `sync_stamp` | For a truthy existing stamp, the host starts from a shallow copy. Bit 1 creates a fresh owner and owner name. Bit 2 sets the owner name. Bits 4 and 8 set and delete the origin project path. Bits 16 and 32 set and delete the origin project name. Supply JS truthiness for the existing stamp, conflict marker, project path, and project name. A fresh stamp ignores the supplied owner and conflict flags. |
-| `safe_file_name` | Replace forbidden ASCII bytes, trim JS whitespace, and cap the filename at 150 UTF-16 units using UTF-8 lead bytes. Whitespace controls become underscores before trimming. Empty and dot-only special names `.` and `..` fall back to `file`. The builder checks a 450-byte bound, which follows from the unit cap for valid UTF-8. |
-| `need_copy` | Pass string-coerced turn IDs and the unchanged string prompts and replies. Result 0 means no copy, 1 diverged, and 2 deleted elsewhere. The winner lookup uses the last duplicate ID. With a winner, mismatched turn columns return 1. Without a winner, only loser and tombstone IDs are used. |
-
-The host handles canonicalization, hashing, JS coercion and truthiness,
-JSON cleaning and copies, device ID validation, field traversal and object
-assembly, folder and setting projection, session hydration, and SyncEngine
-I/O. Prompts and replies are strings at this boundary. Arbitrary JS values
-in those fields would require preserving JS strict-equality semantics.
+- `vv_merge` lists A keys in order, then B-only keys in B order; equal versions pick A. Duplicate keys do not occur in a
+  JS object. It requires each side to hold at most 2^39 entries.
+- `VvCheck.n` is `None` for anything but a safe non-negative integer; `vv_valid` still refuses a larger `Some`.
+- `conflict_copy_id` takes the 64-character SHA-256 hex of `id + "|" + loserHash`; a short or non-hex 32-byte prefix
+  returns an empty string (outside the Lair domain).
+- `session_field` / `turn_field`: visit the fields in the Lair table order. `turn_field` is called after
+  `terminal_status` filtered the turns; `autoCompactions` is copied when defined.
+- `sync_stamp`: for a truthy existing stamp the host starts from a shallow copy. `fresh` creates the owner and name.
+- `need_copy`: pass string-coerced turn IDs and the unchanged prompt / reply strings. With `has_winner == false` the
+  host passes an empty `winner`.
 
 ## Known differences
 
 | ID | Difference and oracle handling |
-| --- | --- |
-| KD-1 | A JS slice can retain a high surrogate at unit 150. The port drops that scalar whole. The oracle removes only a trailing high surrogate at this exact cut and reports the count. |
-| KD-2 | JS version vectors look up inherited keys such as `toString` and `__proto__`. Borrowed maps use only supplied keys. The judge probes the pinned inherited-key behavior separately. Ordinary vector comparisons use device keys outside those prototype properties. |
-| KD-3 | JS enumerates array-index keys before other keys and in numeric order. The judge checks that reordering rule in Lair's merge and compares its values in the incoming port order. |
-| KD-4 | UTF-8 cannot carry lone input surrogates. The judge probes their handling on the JS side and rejects ill-formed text before encoding a lane input. |
+|---|---|
+| KD-1 | A JS slice can keep a high surrogate at unit 150. The port drops that scalar whole; the oracle removes only that trailing surrogate. |
+| KD-2 | JS version vectors look up inherited keys such as `toString` and `__proto__`. The port uses only supplied keys; the judge probes the pinned behavior separately. |
+| KD-3 | JS enumerates array-index keys first, in numeric order. The judge checks that reordering and compares values in the incoming order. |
+| KD-4 | UTF-8 cannot carry lone surrogates. The judge probes them on the JS side only (host-side). |
+
+## Structure vs hand
+
+`run.py --only structure`: 10 types and 25 functions in the same order; per function the same count of loops, output
+pushes, map / set inserts and helper calls. Differences: 0.
+
+| Spot | Hand Rust | Pruv | Why |
+|---|---|---|---|
+| `need_copy` winner | `Option<&[TurnText]>` | `winner: Vec<TurnText>`, `has_winner: bool` | an `Option<Vec<record with String>>` param is refused (GAPFIX11-D1) |
+| `need_copy` `tomb_ids` binding | `&[String]` | rs/llvm binds `&[String]`, rs/rust `&Vec<String>` | K14G2-S1; one harness line serves both |
+| `String` results | `String` | rs/llvm returns `PruvText` | K14G2-S1; the harness reads `.as_str()` |
 
 ## Proofs and oracle
 
-Contracts pin scalar decisions, the safe-ID format, integer validity, UUID
-shape and rejected-prefix behavior, and exact results for selected collection
-and filename boundaries. They leave general version-vector lookups, merge
-precedence and ordering, turn and tombstone matching, exact UUID hex copying,
-and the full replace/trim/cut behavior to the judge. JS field assembly and
-coercion are exercised as host behavior in the oracle.
+Contracts pin the field decisions and every `StampOps` / `RefFields` field, the safe-ID format, `vv_valid` exactly,
+`vv_leq` / `vv_equal` against an empty side, `vv_merge` length bounds and its identity result when B is empty, the
+`need_copy` verdict range, the UUID shape and the filename boundaries. General version-vector lookups, merge precedence,
+turn matching and the full replace / trim / cut behavior are left to the judge.
 
-The judge verifies both source SHA-256 hashes, checks the fixed line ranges,
-and evaluates the exact fragments after stripping TypeScript types. It
-injects Node's SHA-256 and JSON operations and a deterministic device-ID
-predicate. It checks boundary cases and seeded inputs, including duplicate
-turn IDs, unsafe integers, every JavaScript trim character, and astral scalars
-around the filename cut. Malformed port-only inputs also have explicit guard
-cases. The runner requires each mutant to fail verification or differ from
-the oracle in the Pruv lane.
+The judge evaluates the pinned fragments after stripping TypeScript types, with Node's SHA-256 and a deterministic
+device-ID predicate. Seed 1: 2,825 cases, 1,557 of them fixed boundary cases (every text input with each of
+U+0000-U+001F, `"`, `\`, U+2028, U+2029, U+FEFF, 150 / 151 / 4,096-unit and astral texts; empty lists; all-false and
+all-true flags). rs/rust and rs/llvm: 0 differences. 13 / 13 mutants of `root.pruv` are rejected by the verifier or
+caught by a case.
 
 ## Run
 
-Use Node with `node:module.stripTypeScriptTypes`, Python 3, Rust, and the
-proof solver used by the prebuilt `pruvc`. The LLVM lane also uses Clang.
-Both Rust harnesses are compiled with `rustc -O`.
+Needs Node with `node:module.stripTypeScriptTypes`, Python 3, Rust, a built `pruvc` and, for rs/llvm, Clang.
 
 ```sh
-python3 bench/l3/syncproj/run.py --hand-only
-PRUVC_RS=/path/to/pruvc python3 bench/l3/syncproj/run.py
-PRUVC_RS=/path/to/pruvc python3 bench/l3/syncproj/run.py --lair-copy /path/to/pinned-files --backend llvm
+python3 bench/l3/syncproj/run.py                    # cases, mutants, structure, perf
+python3 bench/l3/syncproj/run.py --only cases
+python3 bench/l3/syncproj/run.py --only cases --lair-copy /path/to/pinned-files
 ```
 
-With `--lair-copy`, the supplied directory must contain the two pinned
-sources at their original relative paths. Otherwise the runner uses
-`git show` against `LAIR_REPO`, which defaults to `~/Projects/lair`.
-Without `PRUVC_RS`, the runner builds `pruvc` into its temporary directory.
-Use `--seed` and `--random` to choose the random input stream and sample
-count. The default backend selection runs both `rust` and `llvm`.
+Without `--lair-copy` the runner uses `git show dc75b4738:<path>` in `LAIR_REPO` (default `~/Projects/lair`).
 
-`--bench N` takes N samples per lane for `vv_leq-M`, `need_copy-L`,
-`safe_file_name-M`, and `turn_field-tiny`. Both lanes reuse the same
-inputs and call the entries directly in the timed loop.
+## Perf (smoke, PC Linux, 2026-12-10, compiler main 0ff2533)
 
-## Perf (PC Linux, REMEAS-7, K=5)
+9 rounds x 5 alternating process pairs, load 0.1-0.3. Ratio = Pruv / hand. Smoke only, not a counted measurement.
 
-Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.1-3.4 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+| Cell | rs/rust time | allocs, peak heap | rs/llvm time | allocs | peak heap |
+|---|---|---|---|---|---|
+| `vv_leq-M` 64 + 64 devices | 1.065 | equal | 0.351 | 0.83 | 3.60 |
+| `need_copy-L` 512 + 512 turns | 1.066 | equal | 0.998 | 0.78 | 3.20 |
+| `safe_file_name-M` | 0.778 | equal | 1.107 | equal | equal |
+| `turn_field-tiny` | 0.784 | equal (none) | 0.915 | equal (none) | equal |
 
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | vv_leq-M | 1.008 (1.005-1.009) | over hand in every run |
-| rs/rust | need_copy-L | 1.011 (1.009-1.015) | over hand in every run |
-| rs/rust | safe_file_name-M | 0.865 (0.860-0.873) | at or under hand |
-| rs/rust | turn_field-tiny | 0.926 (0.924-0.939) | at or under hand |
-| rs/llvm | vv_leq-M | 0.331 (0.323-0.332) | at or under hand |
-| rs/llvm | need_copy-L | 1.285 (1.235-1.293) | over hand in every run |
-| rs/llvm | safe_file_name-M | 0.840 (0.836-0.845) | at or under hand |
-| rs/llvm | turn_field-tiny | 1.379 (1.349-1.400) | over hand in every run |
+The rs/llvm peak comes from its string-keyed map (40-byte slots, a larger table than std at the grow step:
+15,360 B and 122,880 B), plus a 2,048 B per-call view of one `Vec<VvEntry>` param in `vv_leq`.
