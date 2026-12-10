@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Compare the reply summary ports with Lair 0441a2dc."""
+"""Compare the reply summary ports with Lair at LAIR_COMMIT."""
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -13,16 +15,34 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = '0441a2dc'
-SOURCES = ('src/backend/requests/reply-summary.ts', 'src/shared/requests/reply-summary.ts')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
+SHARED = 'src/shared/requests/reply-summary.ts'
+BACKEND = 'src/backend/requests/reply-summary.ts'
 BACKENDS = ('rust', 'llvm')
+
+# The judged Lair lines: (file, first line, last line, sha256 of those lines joined by '\n'). judge.mjs evaluates
+# them in this order.
+RANGES = [
+    (SHARED, 4, 4, 'a9e0d7d943cd44cfc2422afb4e21e04924267092ca98e0d02a1f7cc27034c8c2'),  # REPLY_SUMMARY_LIMITS
+    (BACKEND, 18, 19, 'e88013e053abfec5ea3d099791c482654c75a6eaf7ff8a5e35d020a4970fb02d'),  # limits, QUOTE_CHARS
+    (BACKEND, 23, 23, '80243defc02d591d9933875109fda3920e2a61b4080305257af84f0cf3daac09'),  # GROWING
+    (BACKEND, 25, 25, '213ab662aa6cd93fdf2a391ed7bbf709eb0722987706ddf26e881a81f2d3c667'),  # LIGHT_PATTERNS
+    (BACKEND, 66, 69, 'ebeeeffc51cf0c66f4cb1e7662bfaf770de384b9d5ce0367570810d5d345e02c'),  # matchesPattern
+    (BACKEND, 72, 79, '129a4736487b4011cfc8a53fb7ca2d45b7603feb749dd2d01400c2e70fbe6f99'),  # lightestModel
+    (BACKEND, 82, 92, '01ffcc0005588229c6d03eb512eb3d7b0545b95f65bed64c632a7381a973dc78'),  # languageRule
+    (BACKEND, 95, 109, '750d01941038930082251966ef3b1eb15403a9edbb3784ec2ca43c71daa8153a'),  # summaryPrompt
+    (BACKEND, 112, 116, 'd86edb0be74b258107e0a56ce21b76bb53ef38a7266713d790479568624f688a'),  # cleanReply
+    (BACKEND, 132, 139, '9a40a10bbce34aa20510933898651c0e5a0c1bb5ef14e8a74cdd945c170051da'),  # latestFinishedTurn
+    (BACKEND, 142, 148, '48c8f2d37ad1a337a839942ff3b5f5288e7220becff695370a753cc6d6626dec'),  # replyBody
+    (BACKEND, 151, 161, '89c52dac415b6ff8dec8767eeacd04b23adc3e401d8d60fe8bc5f0da52a2cbdc'),  # targetOf
+]
 
 MUTANTS = [
     ('mini_suffix', '!letter(id[i + m])', 'letter(id[i + m])'),
-    ('pattern_priority', 'if pattern == 0 { return "haiku"; }', 'if pattern == 0 { return "luna"; }'),
+    ('pattern_priority', 'Pattern::Haiku => { return Some(Pattern::Luna); }', 'Pattern::Haiku => { return Some(Pattern::Mini); }'),
     ('include_fast', '!scan(id, fast, false) && matches_pattern', 'matches_pattern'),
-    ('ignore_stopping', 'return status == 0 || status == 1 || status == 2;', 'return status == 0 || status == 1;'),
+    ('ignore_stopping', 'Status::Stopping => { return true; }', 'Status::Stopping => { return false; }'),
     ('kana_strict', 'if kana * 20 >= letters', 'if kana * 20 > letters'),
     ('hangul_strict', 'if hangul * 5 >= letters', 'if hangul * 5 > letters'),
     ('cjk_strict', 'if cjk * 10 >= letters * 3', 'if cjk * 10 > letters * 3'),
@@ -30,6 +50,11 @@ MUTANTS = [
     ('selection_max_exclusive', 'if units > selection_max()', 'if units >= selection_max()'),
     ('reply_min_exclusive', 'if units < reply_min()', 'if units <= reply_min()'),
     ('cut_strict', 'if units + width > max_units', 'if units + width >= max_units'),
+    ('last_eligible', 'if eligible(vec_get::<String>(ids, i), p) { return Some(i); }',
+     'let count: usize = len(ids);\n            let k: usize = count - 1 - i;\n            if eligible(vec_get::<String>(ids, k), p) { return Some(k); }'),
+    ('latest_skips_first', 'while i > 0\n', 'while i > 1\n'),
+    ('finished_is_growing', 'return Body::Ok;', 'return Body::Growing;'),
+    ('empty_reply_short', 'if units == 0 { return Reply::NoReply; }', 'if units == 0 { return Reply::TooShort; }'),
 ]
 
 
@@ -42,19 +67,76 @@ def driver(work):
     return tools
 
 
+def cut_lair(args, work):
+    """Check every range of RANGES by number and hash; write the cut lines to one file."""
+    files = {}
+    for name in (SHARED, BACKEND):
+        if args.lair_copy:
+            files[name] = (args.lair_copy / name).read_text(encoding='utf-8').split('\n')
+        else:
+            files[name] = subprocess.check_output(
+                ['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{name}']).decode().split('\n')
+    blocks = []
+    for name, first, last, digest in RANGES:
+        block = '\n'.join(files[name][first - 1:last])
+        if hashlib.sha256(block.encode()).hexdigest() != digest:
+            raise RuntimeError(f'{name}:{first}-{last} is not the text of {LAIR_COMMIT}')
+        blocks.append(block)
+    print(f'source: {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)', flush=True)
+    out = work / 'cut.ts'
+    out.write_text('\n'.join(blocks) + '\n', encoding='utf-8')
+    return out
+
+
 def fixtures(args, work):
-    lair = args.lair_copy
-    if lair is None:
-        lair = work / 'lair'
-        for name in SOURCES:
-            path = lair / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(subprocess.check_output(['git', '-C', str(LAIR), 'show', f'{COMMIT}:{name}']))
     result = subprocess.check_output(
-        ['node', str(HERE / 'judge.mjs'), str(lair), str(args.seed), str(args.random)],
+        ['node', str(HERE / 'judge.mjs'), str(cut_lair(args, work)), str(args.seed), str(args.random)],
         timeout=120,
     )
     return json.loads(result)
+
+
+def check_structure():
+    """root.pruv against the hand: the same types (member names) and fns in file order, and per fn the same count of
+    loops and string allocations / appends. `next_pattern` is the one root-only fn: it stands for the hand's
+    `LIGHT_PATTERNS` array (LMAPPLAN136-G1)."""
+    hand = re.sub(r'//[^\n]*', '', (HERE / 'hand' / 'replysum.rs').read_text())
+    root = re.sub(r'//[^\n]*', '', (HERE / 'root.pruv').read_text())
+
+    def types(src):
+        found = re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S)
+        return [(kind, name, tuple(m.strip().removeprefix('pub ').split(':')[0] for m in body.split(',') if m.strip()))
+                for kind, name, body in found]
+
+    def fns(src):
+        marks = list(re.finditer(r'^(?:pub )?(?:fn|const|struct|enum) (\w+)', src, re.M))
+        ends = [m.start() for m in marks[1:]] + [len(src)]
+        return {m.group(1): src[m.start():end] for m, end in zip(marks, ends) if ' fn ' in ' ' + m.group(0)}
+
+    def shape(body, allocs):
+        return len(re.findall(r'\b(?:while|for) ', body)), tuple(len(re.findall(p, body)) for p in allocs)
+
+    hf, rf = fns(hand), fns(root)
+    rf.pop('next_pattern', None)
+    diffs = 0
+    if types(hand) != types(root):
+        diffs += 1
+        print(f'types differ: hand {types(hand)}\n  root {types(root)}')
+    if list(hf) != list(rf):
+        diffs += 1
+        print(f'fns differ: hand {list(hf)}\n  root {list(rf)}')
+    for name in hf:
+        if name not in rf:
+            continue
+        # `forall` / `exists` clauses of root contracts hold no `while` / `for ` word.
+        h = shape(hf[name], (r'String::with_capacity\(', r'String::from\(', r'\.push_str\('))
+        r = shape(rf[name], (r'string_with_capacity\(', r'string_from\(', r'string_push_str\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/allocs {h}, root {r}')
+    print('language-forced difference: next_pattern (root) for the LIGHT_PATTERNS array (hand), LMAPPLAN136-G1')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(types(hand))} types)', flush=True)
+    return bool(diffs)
 
 
 def build(tools, backend, source, out):
@@ -64,19 +146,17 @@ def build(tools, backend, source, out):
     if result['rc']:
         return None, result
     link = []
-    cfg = []
     if backend == 'llvm':
         link, error = tools.build_llvm_objects(result['ll'], 'replysum', str(out))
         if error:
             raise RuntimeError(error)
-        cfg = ['--cfg', 'llvm_backend']
     harness = out / 'main.rs'
     harness.write_text(
         (HERE / 'harness.rs').read_text()
         .replace('@SOL@', result['rs']).replace('@HAND@', str(HERE / 'hand' / 'replysum.rs'))
     )
     binary = out / 'runner'
-    subprocess.run([tools.RUSTC, '-O', '--edition', '2021', *cfg, str(harness),
+    subprocess.run([tools.RUSTC, '-O', '--edition', '2021', str(harness),
                     '-o', str(binary), *link], check=True, timeout=120)
     return binary, None
 
@@ -104,7 +184,7 @@ def describe(error):
 def cases_run(tools, work, cases, payload):
     failed = False
     kd = Counter(case['difference'] for case in cases if case['difference'])
-    print(f'Lair {COMMIT}: {len(cases)} fixtures, spec differences {dict(kd)}', flush=True)
+    print(f'Lair {LAIR_COMMIT}: {len(cases)} fixtures, spec differences {dict(kd)}', flush=True)
     for backend in BACKENDS:
         try:
             binary, error = build(tools, backend, HERE / 'root.pruv', work / backend)
@@ -164,13 +244,19 @@ def perf_run(tools, work, rounds, size):
                 raise RuntimeError(describe(error))
             stdout = subprocess.check_output([binary, 'perf', str(rounds), str(size)], text=True, timeout=600)
             times = defaultdict(list)
+            memory = {}
             for row in stdout.splitlines():
-                _, lane, cell, ns = row.split()
-                times[lane, cell].append(int(ns))
+                words = row.split()
+                if words[0] == 'mem':
+                    memory[words[1], words[2]] = int(words[3]), int(words[4])
+                else:
+                    times[words[1], words[2]].append(int(words[3]))
             for cell in ('language', 'model', 'clean'):
                 hand = statistics.median(times['hand', cell])
                 pruv = statistics.median(times['pruv', cell])
-                print(f'rs/{backend} {cell} n={size} median ns: hand {hand:g}, Pruv {pruv:g}')
+                (ha, hp), (pa, pp) = memory['hand', cell], memory['pruv', cell]
+                print(f'rs/{backend} {cell} n={size} median ns: hand {hand:g}, Pruv {pruv:g}, ratio {pruv/hand:.3f}; '
+                      f'allocs hand {ha}, Pruv {pa}; peak heap bytes hand {hp}, Pruv {pp}', flush=True)
         except (RuntimeError, subprocess.SubprocessError) as error:
             print(f'rs/{backend}: ERROR {error}', flush=True)
             failed = True
@@ -179,20 +265,22 @@ def perf_run(tools, work, rounds, size):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--only', choices=('cases', 'mutants', 'perf'))
+    cli.add_argument('--only', choices=('cases', 'mutants', 'structure', 'perf'))
     cli.add_argument('--seed', type=int, default=1)
     cli.add_argument('--random', type=int, default=2000)
     cli.add_argument('--rounds', type=int, default=5)
     cli.add_argument('--size', type=int, default=100000, help='items per perf cell')
-    cli.add_argument('--lair-copy', type=Path, help=f'source tree containing both files at {COMMIT}')
+    cli.add_argument('--lair-copy', type=Path, help=f'source tree containing both files at {LAIR_COMMIT}')
     args = cli.parse_args()
     if args.random < 0 or args.rounds < 1 or args.size < 1:
         cli.error('random must be nonnegative, rounds and size must be positive')
+    if args.only == 'structure':
+        return int(check_structure())
     with tempfile.TemporaryDirectory(prefix='run-', dir=HERE) as tmp:
         work = Path(tmp)
         os.environ['TMPDIR'] = str(work)
         tools = driver(work)
-        failed = False
+        failed = check_structure() if args.only is None else False
         if args.only != 'perf':
             cases = fixtures(args, work)
             payload = ''.join(case['input'] + '\n' for case in cases)

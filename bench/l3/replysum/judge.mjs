@@ -1,123 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
-const [lair, seed, randomCount] = process.argv.slice(2);
-const backend = readFileSync(join(lair, 'src/backend/requests/reply-summary.ts'), 'utf8');
-const shared = readFileSync(join(lair, 'src/shared/requests/reply-summary.ts'), 'utf8');
-const pinnedBackend = [
-  [
-    "const { selectionMin: SELECTION_MIN, selectionMax: SELECTION_MAX, replyMin: REPLY_MIN, replyMax: REPLY_MAX } = REPLY_SUMMARY_LIMITS;",
-    "const QUOTE_CHARS = 80;"
-  ],
-  [
-    "const GROWING: ReadonlySet<TurnStatus> = new Set<TurnStatus>(['running', 'waiting-approval', 'stopping']);"
-  ],
-  [
-    "const LIGHT_PATTERNS = ['haiku', 'luna', 'mini', 'flash-lite', 'lite', 'flash', 'small', 'terra'];"
-  ],
-  [
-    "function matchesPattern(id: string, pattern: string): boolean {",
-    "  const lower = id.toLowerCase();",
-    "  return pattern === 'mini' ? /(?:^|[^a-z])mini(?:[^a-z]|$)/.test(lower) : lower.includes(pattern);",
-    "}"
-  ],
-  [
-    "function lightestModel(ids: readonly string[] | undefined, fallback: string): string {",
-    "  const candidates = (ids ?? []).filter(id => !id.toLowerCase().includes('fast'));",
-    "  for (const pattern of LIGHT_PATTERNS) {",
-    "    const found = candidates.find(id => matchesPattern(id, pattern));",
-    "    if (found) return found;",
-    "  }",
-    "  return fallback;",
-    "}"
-  ],
-  [
-    "function languageRule(text: string): string {",
-    "  const sample = text.slice(0, 4000);",
-    "  const letters = sample.match(/\\p{L}/gu)?.length ?? 0;",
-    "  if (letters === 0) return '- Write the bullets in the same language as the text.';",
-    "  const count = (pattern: RegExp): number => sample.match(pattern)?.length ?? 0;",
-    "  if (count(/[぀-ヿ]/gu) / letters >= 0.05) return '- Write every bullet in Japanese.';",
-    "  if (count(/[가-힣]/gu) / letters >= 0.2) return '- Write every bullet in Korean.';",
-    "  if (count(/[㐀-鿿]/gu) / letters >= 0.3) return '- Write every bullet in Chinese.';",
-    "  return '- Write the bullets in the same language as the text.';",
-    "}"
-  ],
-  [
-    "function summaryPrompt(text: string): string {",
-    "  return [",
-    "    'Summarize the text between the <<<TEXT and TEXT>>> markers as 3 to 5 bullet points.',",
-    "    languageRule(text),",
-    "    '- Start every line with \"- \". Output only the list: no heading, no closing remark.',",
-    "    '- Every file name, path and code identifier that appears in the text (for example src/app.ts) must appear in the bullets, copied character for character.',",
-    "    '- Every number, unit and command that appears in the text must also appear in the bullets, copied character for character.',",
-    "    '- Never flip the meaning of a negation (for example \"did not\", \"no\", \"could not\").',",
-    "    '- Do not add anything that is not in the text.',",
-    "    '',",
-    "    '<<<TEXT',",
-    "    text,",
-    "    'TEXT>>>',",
-    "  ].join('\\n');",
-    "}"
-  ],
-  [
-    "function cleanReply(raw: string): string {",
-    "  const trimmed = raw.trim();",
-    "  const fenced = /^(?:```|~~~)[^\\n]*\\n([\\s\\S]*?)\\n?(?:```|~~~)$/.exec(trimmed);",
-    "  return (fenced ? fenced[1] : trimmed).trim();",
-    "}"
-  ],
-  [
-    "  function latestFinishedTurn(session: Session): string {",
-    "    for (let index = session.turns.length - 1; index >= 0; index -= 1) {",
-    "      const turn = session.turns[index];",
-    "      if (GROWING.has(turn.status)) continue;",
-    "      if (splitProgress(turnDisplay(turn, false).body, false).body.trim()) return turn.id;",
-    "    }",
-    "    throw failure('no-reply');",
-    "  }"
-  ],
-  [
-    "  function replyBody(session: Session, turnId: string): string {",
-    "    const turn = session.turns.find(item => item.id === turnId);",
-    "    if (!turn) throw failure('no-reply');",
-    "    if (GROWING.has(turn.status)) throw failure('reply-growing');",
-    "    return splitProgress(turnDisplay(turn, false).body, false).body.trim();",
-    "  }"
-  ],
-  [
-    "  function targetOf(session: Session, turnId: string, scope: ReplySummaryScope, given: string | undefined): { text: string; quote?: string } {",
-    "    const body = replyBody(session, turnId);",
-    "    if (scope === 'selection') {",
-    "      const text = (given ?? '').trim();",
-    "      if (text.length < SELECTION_MIN) throw failure('too-short');",
-    "      if (text.length > SELECTION_MAX) throw failure('too-long');",
-    "      return { text, quote: text.slice(0, QUOTE_CHARS) };",
-    "    }",
-    "    if (body.length < REPLY_MIN) throw failure(body ? 'too-short' : 'no-reply');",
-    "    return { text: body.length > REPLY_MAX ? body.slice(0, REPLY_MAX) : body };",
-    "  }"
-  ]
-];
-const pinnedShared = [
-  'export const REPLY_SUMMARY_LIMITS = { replyMin: 400, replyMax: 40000, selectionMin: 80, selectionMax: 20000, selectionPerTurn: 20 } as const;',
-];
-
-function extract(source, blocks) {
-  const lines = source.split(/\r?\n/).filter(line => !line.trimStart().startsWith('//'));
-  let cursor = 0;
-  return blocks.map(block => {
-    const start = lines.indexOf(block[0], cursor);
-    assert(start >= cursor, block[0]);
-    const actual = lines.slice(start, start + block.length);
-    assert.deepEqual(actual, block);
-    cursor = start + block.length;
-    return actual.join('\n');
-  }).join('\n');
-}
-
-const ts = extract(shared, [pinnedShared]) + '\n' + extract(backend, pinnedBackend);
+// `cutFile` holds the Lair line ranges run.py checked by number and hash, shared file first. No Lair text lives here.
+const [cutFile, seed, randomCount] = process.argv.slice(2);
+const ts = readFileSync(cutFile, 'utf8').split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n');
 const js = ts
   .replace('export const', 'const').replace(' as const;', ';')
   .replace(': ReadonlySet<TurnStatus>', '').replace('new Set<TurnStatus>', 'new Set')
@@ -141,23 +27,18 @@ const verdict = (fn, errors) => {
     return errors[error.message];
   }
 };
-const asciiFold = text => text.replace(/[A-Z]/g, c => c.toLowerCase());
-const asciiMatch = (id, pattern) => {
-  const text = asciiFold(id);
-  return pattern === 'mini' ? /(?:^|[^a-z])mini(?:[^a-z]|$)/.test(text) : text.includes(pattern);
-};
+// Spec judge: the Lair functions themselves, with the non-ASCII characters they would fold or trim hidden first.
+const asciiFold = text => text.replace(/[^\x00-\x7f]/g, '\x01');
+const asciiMatch = (id, pattern) => oracle.matchesPattern(asciiFold(id), pattern);
 const asciiPick = ids => {
-  for (const pattern of oracle.LIGHT_PATTERNS) {
-    const index = ids.findIndex(id => !asciiFold(id).includes('fast') && asciiMatch(id, pattern));
-    if (index >= 0) return index;
-  }
-  return -1;
+  const masked = ids.map(asciiFold);
+  const picked = oracle.lightestModel(masked, '');
+  return picked ? masked.indexOf(picked) : -1;
 };
-const asciiTrim = text => text.replace(/^[\x09-\x0d ]+|[\x09-\x0d ]+$/g, '');
+const unicodeSpace = [...'\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'];
 const asciiClean = raw => {
-  const text = asciiTrim(raw);
-  const match = /^(?:\x60{3}|~{3})[^\n]*\n([\s\S]*?)\n?(?:\x60{3}|~{3})$/.exec(text);
-  return asciiTrim(match ? match[1] : text);
+  const hidden = unicodeSpace.reduce((text, c, i) => text.replaceAll(c, String.fromCharCode(0xe000 + i)), raw);
+  return unicodeSpace.reduce((text, c, i) => text.replaceAll(String.fromCharCode(0xe000 + i), c), oracle.cleanReply(hidden));
 };
 const wholeCut = (text, cap) => {
   const units = Math.max(0, cap);
@@ -203,10 +84,9 @@ function cut(text, limit, tsValue = text.slice(0, Math.max(0, limit))) {
   add('cut', [text, limit], tsValue, wholeCut(text, limit), 'surrogate');
 }
 function latest(statuses, bodies) {
+  assert.equal(statuses.length, bodies.length);
   const session = turns(statuses, bodies);
-  const expected = statuses.length === bodies.length
-    ? verdict(() => Number(oracle.latestFinishedTurn(session)), {'no-reply': -1})
-    : -1;
+  const expected = verdict(() => Number(oracle.latestFinishedTurn(session)), {'no-reply': -1});
   add('latest', [statuses.length, ...statuses, ...bodies], expected);
 }
 function body(found, code) {
@@ -271,7 +151,6 @@ for (const code of [-1, 0, 1, 2, 3, 4]) {
   latest([code], [false]);
 }
 latest([], []);
-latest([3], []);
 latest([3, 3, 3], [true, true, false]);
 
 let state = Number(seed) >>> 0;
@@ -301,6 +180,33 @@ for (let i = 0; i < Number(randomCount); i++) {
     case 6: target(next(40002), pick(['reply', 'selection'])); break;
   }
 }
+// Fixed cases (inputs the generator rarely or never makes), appended after the random ones.
+const generated = cases.length;
+for (let code = 0; code < 32; code++) {
+  const c = String.fromCharCode(code);
+  for (const id of [c + 'mini', 'mi' + c + 'ni', 'mini' + c]) { match(id, 2); model([id]); }
+  for (const text of [c + '한글', '한' + c + '글', '한글' + c]) language(text);
+  for (const raw of [c + 'ab', 'a' + c + 'b', 'ab' + c, c + '~~~\nbody\n~~~' + c]) clean(raw);
+  cut(c + 'ab' + c, 3);
+}
+for (const list of [[], ['mini'], ['MINI'], ['x-mini-y'], ['minimal'], ['fast'], ['FAST'], ['fast', 'FAST']]) model(list);
+for (const text of ['', 'a', 'a'.repeat(4000)]) language(text);
+for (const units of [0, 79, 80, 81, 399, 400, 401, 19999, 20000, 20001, 39999, 40000, 40001]) {
+  target(units, 'selection');
+  target(units, 'reply');
+}
+latest([], []);
+for (const code of [0, 1, 2, 3]) {
+  body(true, code);
+  latest([code], [true]);
+  latest([code], [false]);
+}
+for (let limit = 0; limit <= 4; limit++) {
+  cut('🙂🙂', limit);
+  cut('a🙂b', limit);
+}
+for (const raw of ['~~~\n\n~~~', '\x60\x60\x60\n\x60\x60\x60', '~~~\nbody', '\x60\x60\x60ts\nbody', '~~~\n']) clean(raw);
+process.stderr.write(`fixed cases ${cases.length - generated}\n`);
 for (const difference of ['case fold', 'trim', 'surrogate']) {
   assert(cases.some(test => test.difference === difference), difference);
 }
