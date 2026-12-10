@@ -1,32 +1,47 @@
-pub fn text_language_source(has_session: bool) -> i64 {
-  if has_session { return 1; }
-  return 0;
+#[derive(Clone, Copy, PartialEq)]
+pub enum TextSource { Screen, Session }
+#[derive(Clone, Copy, PartialEq)]
+pub enum EngineSource { English, Text }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Lineage { Nothing, Earlier, RetryOf }
+#[derive(Clone, Copy, PartialEq)]
+pub enum AnswerSource { Nothing, Current, Asked, AskHost }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Postpone { IdMismatch, Saved, SaveThrew }
+#[derive(Clone, Copy, PartialEq)]
+pub enum RootError { Control, Missing }
+#[derive(Clone, Copy, PartialEq)]
+pub enum RealRoot { Ok, Link, Missing }
+
+pub fn text_language_source(has_session: bool) -> TextSource {
+  if has_session { return TextSource::Session; }
+  return TextSource::Screen;
 }
 
-pub fn engine_language_source(follows_screen: bool) -> i64 {
-  if follows_screen { return 1; }
-  return 0;
+pub fn engine_language_source(follows_screen: bool) -> EngineSource {
+  if follows_screen { return EngineSource::Text; }
+  return EngineSource::English;
 }
 
-pub fn lineage_pick(earlier_found: bool, retry_of_present: bool, retry_found: bool) -> i64 {
-  if !earlier_found { return 0; }
-  if retry_of_present && retry_found { return 2; }
-  return 1;
+pub fn lineage_pick(earlier_found: bool, retry_of_present: bool, retry_found: bool) -> Lineage {
+  if !earlier_found { return Lineage::Nothing; }
+  if retry_of_present && retry_found { return Lineage::RetryOf; }
+  return Lineage::Earlier;
 }
 
-pub fn answer_lang_source(has_current: bool, current_lang_present: bool, asked_present: bool) -> i64 {
+pub fn answer_lang_source(has_current: bool, current_lang_present: bool, asked_present: bool) -> AnswerSource {
   if has_current {
-    if current_lang_present { return 1; }
-    return 0;
+    if current_lang_present { return AnswerSource::Current; }
+    return AnswerSource::Nothing;
   }
-  if asked_present { return 2; }
-  return 3;
+  if asked_present { return AnswerSource::Asked; }
+  return AnswerSource::AskHost;
 }
 
-pub fn postpone_verdict(id_matches: bool, save_ok: bool) -> i64 {
-  if !id_matches { return 0; }
-  if save_ok { return 1; }
-  return 2;
+pub fn postpone_verdict(id_matches: bool, save_ok: bool) -> Postpone {
+  if !id_matches { return Postpone::IdMismatch; }
+  if save_ok { return Postpone::Saved; }
+  return Postpone::SaveThrew;
 }
 
 pub fn save_root_control(path: &str) -> bool {
@@ -49,14 +64,14 @@ pub fn save_root_control(path: &str) -> bool {
   return false;
 }
 
-pub fn save_root_check(control: bool, present: bool) -> i64 {
-  if control { return 1; }
-  if !present { return 2; }
-  return 0;
+pub fn save_root_check(control: bool, present: bool) -> Option<RootError> {
+  if control { return Some(RootError::Control); }
+  if !present { return Some(RootError::Missing); }
+  return None;
 }
 
-pub fn real_root_verdict(resolved: bool, is_dir: bool, same_path: bool) -> i64 {
-  if !resolved || !is_dir { return 2; }
-  if !same_path { return 1; }
-  return 0;
+pub fn real_root_verdict(resolved: bool, is_dir: bool, same_path: bool) -> RealRoot {
+  if !resolved || !is_dir { return RealRoot::Missing; }
+  if !same_path { return RealRoot::Link; }
+  return RealRoot::Ok;
 }

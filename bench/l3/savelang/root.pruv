@@ -1,51 +1,59 @@
-pub fn text_language_source(has_session: bool) -> i64
-  ensures has_session ==> result == 1
-  ensures !has_session ==> result == 0
+pub enum TextSource { Screen, Session }
+pub enum EngineSource { English, Text }
+pub enum Lineage { Nothing, Earlier, RetryOf }
+pub enum AnswerSource { Nothing, Current, Asked, AskHost }
+pub enum Postpone { IdMismatch, Saved, SaveThrew }
+pub enum RootError { Control, Missing }
+pub enum RealRoot { Ok, Link, Missing }
+
+pub fn text_language_source(has_session: bool) -> TextSource
+  ensures has_session ==> result == TextSource::Session
+  ensures !has_session ==> result == TextSource::Screen
 {
-  if has_session { return 1; }
-  return 0;
+  if has_session { return TextSource::Session; }
+  return TextSource::Screen;
 }
 
-pub fn engine_language_source(follows_screen: bool) -> i64
-  ensures follows_screen ==> result == 1
-  ensures !follows_screen ==> result == 0
+pub fn engine_language_source(follows_screen: bool) -> EngineSource
+  ensures follows_screen ==> result == EngineSource::Text
+  ensures !follows_screen ==> result == EngineSource::English
 {
-  if follows_screen { return 1; }
-  return 0;
+  if follows_screen { return EngineSource::Text; }
+  return EngineSource::English;
 }
 
-pub fn lineage_pick(earlier_found: bool, retry_of_present: bool, retry_found: bool) -> i64
-  ensures !earlier_found ==> result == 0
-  ensures earlier_found && retry_of_present && retry_found ==> result == 2
-  ensures earlier_found && !(retry_of_present && retry_found) ==> result == 1
+pub fn lineage_pick(earlier_found: bool, retry_of_present: bool, retry_found: bool) -> Lineage
+  ensures !earlier_found ==> result == Lineage::Nothing
+  ensures earlier_found && retry_of_present && retry_found ==> result == Lineage::RetryOf
+  ensures earlier_found && !(retry_of_present && retry_found) ==> result == Lineage::Earlier
 {
-  if !earlier_found { return 0; }
-  if retry_of_present && retry_found { return 2; }
-  return 1;
+  if !earlier_found { return Lineage::Nothing; }
+  if retry_of_present && retry_found { return Lineage::RetryOf; }
+  return Lineage::Earlier;
 }
 
-pub fn answer_lang_source(has_current: bool, current_lang_present: bool, asked_present: bool) -> i64
-  ensures has_current && current_lang_present ==> result == 1
-  ensures has_current && !current_lang_present ==> result == 0
-  ensures !has_current && asked_present ==> result == 2
-  ensures !has_current && !asked_present ==> result == 3
+pub fn answer_lang_source(has_current: bool, current_lang_present: bool, asked_present: bool) -> AnswerSource
+  ensures has_current && current_lang_present ==> result == AnswerSource::Current
+  ensures has_current && !current_lang_present ==> result == AnswerSource::Nothing
+  ensures !has_current && asked_present ==> result == AnswerSource::Asked
+  ensures !has_current && !asked_present ==> result == AnswerSource::AskHost
 {
   if has_current {
-    if current_lang_present { return 1; }
-    return 0;
+    if current_lang_present { return AnswerSource::Current; }
+    return AnswerSource::Nothing;
   }
-  if asked_present { return 2; }
-  return 3;
+  if asked_present { return AnswerSource::Asked; }
+  return AnswerSource::AskHost;
 }
 
-pub fn postpone_verdict(id_matches: bool, save_ok: bool) -> i64
-  ensures !id_matches ==> result == 0
-  ensures id_matches && save_ok ==> result == 1
-  ensures id_matches && !save_ok ==> result == 2
+pub fn postpone_verdict(id_matches: bool, save_ok: bool) -> Postpone
+  ensures !id_matches ==> result == Postpone::IdMismatch
+  ensures id_matches && save_ok ==> result == Postpone::Saved
+  ensures id_matches && !save_ok ==> result == Postpone::SaveThrew
 {
-  if !id_matches { return 0; }
-  if save_ok { return 1; }
-  return 2;
+  if !id_matches { return Postpone::IdMismatch; }
+  if save_ok { return Postpone::Saved; }
+  return Postpone::SaveThrew;
 }
 
 pub fn save_root_control(path: str) -> bool
@@ -80,22 +88,22 @@ pub fn save_root_control(path: str) -> bool
   return false;
 }
 
-pub fn save_root_check(control: bool, present: bool) -> i64
-  ensures control ==> result == 1
-  ensures !control && !present ==> result == 2
-  ensures !control && present ==> result == 0
+pub fn save_root_check(control: bool, present: bool) -> Option<RootError>
+  ensures control ==> is_some(result) && some_val(result) == RootError::Control
+  ensures !control && !present ==> is_some(result) && some_val(result) == RootError::Missing
+  ensures !control && present ==> !is_some(result)
 {
-  if control { return 1; }
-  if !present { return 2; }
-  return 0;
+  if control { return Some(RootError::Control); }
+  if !present { return Some(RootError::Missing); }
+  return None;
 }
 
-pub fn real_root_verdict(resolved: bool, is_dir: bool, same_path: bool) -> i64
-  ensures (!resolved || !is_dir) ==> result == 2
-  ensures resolved && is_dir && !same_path ==> result == 1
-  ensures resolved && is_dir && same_path ==> result == 0
+pub fn real_root_verdict(resolved: bool, is_dir: bool, same_path: bool) -> RealRoot
+  ensures (!resolved || !is_dir) ==> result == RealRoot::Missing
+  ensures resolved && is_dir && !same_path ==> result == RealRoot::Link
+  ensures resolved && is_dir && same_path ==> result == RealRoot::Ok
 {
-  if !resolved || !is_dir { return 2; }
-  if !same_path { return 1; }
-  return 0;
+  if !resolved || !is_dir { return RealRoot::Missing; }
+  if !same_path { return RealRoot::Link; }
+  return RealRoot::Ok;
 }

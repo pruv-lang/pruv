@@ -4,34 +4,41 @@ import hashlib
 import importlib.util
 from itertools import product
 import json
+import os
 from pathlib import Path
 import random
 import re
+import shutil
 import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
 LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = 'ea9c703a'
+COMMIT = 'dc75b4738'
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 HAND = HERE / 'hand/savelang.rs'
 BACKEND = Path('src/backend')
 
-# Whole files, pinned by first and last line number, first line and SHA-256 prefix.
+# Whole files (src/backend/conversation-language.ts, src/backend/recovery-postpone.ts, src/backend/save-locations.ts),
+# pinned by line count and SHA-256 prefix. No Lair text is pasted here.
 RANGES = {
-    'conversation-language.ts': (1, 49, 'dbd5a23447a93b146', '// 대화의 언어를 읽는 사람별로 둘로 나눈다.'),
-    'recovery-postpone.ts': (1, 15, 'aa7b67454c110b2f', "import type { Session } from '../shared/contracts';"),
-    'save-locations.ts': (1, 28, '843ba4045c0ef3aa8', "// 설정 '결과 폴더 위치'·'새 작업트리 위치'(B-958)가 쓰는 폴더 확인. 이 위치는 앱 작업 루트 밖일 수 있어 범위 검사와 따로 본다."),
+    'conversation-language.ts': (1, 49, 'dbd5a23447a93b146'),
+    'recovery-postpone.ts': (1, 23, '1ac0cdff94f42873d'),
+    'save-locations.ts': (1, 28, '843ba4045c0ef3aa8'),
 }
 IMPORTS = {
     'conversation-language.ts': {
         9: ('../shared/engine-text', '../shared/engine-text.ts'),
     },
     'recovery-postpone.ts': {
-        2: ('./app-log', './app-log.ts'),
+        2: ('../shared/i18n/wire', '../shared/i18n/wire.ts'),
+        3: ('./app-log', './app-log.ts'),
     },
     'save-locations.ts': {
         3: ('node:fs/promises', './fs-promises.ts'),
@@ -68,18 +75,19 @@ export class WireError extends Error {
 def source_bytes(file, copy):
     if copy is not None:
         return (copy / file).read_bytes()
+    if not LAIR.is_dir():
+        sys.exit(f'no Lair repository at {LAIR}: pass --lair-copy DIR (an untracked copy of the pinned files)')
     return subprocess.check_output(['git', '-C', str(LAIR), 'show', f'{COMMIT}:{file.as_posix()}'])
 
 
 def lair_copy(copy):
     dst = WORK / 'lair'
     modules = []
-    for name, (first, last, digest, heading) in RANGES.items():
+    for name, (first, last, digest) in RANGES.items():
         file = BACKEND / name
         source = source_bytes(file, copy)
         lines = source.split(b'\n')
         assert len(lines) == last + 1 and lines[-1] == b'', file
-        assert lines[first - 1] == heading.encode(), file
         assert hashlib.sha256(source).hexdigest().startswith(digest), file
         rewritten = lines.copy()
         changes = IMPORTS[name]
@@ -104,7 +112,7 @@ def lair_copy(copy):
         modules.append(output)
     for module in [HERE / 'judge.mjs', *modules]:
         subprocess.run(['node', '--check', str(module)], check=True)
-    print(f'source: {sum(last for _, last, _, _ in RANGES.values())} lines match Lair {COMMIT}')
+    print(f'source: {sum(last - first + 1 for first, last, _ in RANGES.values())} lines match Lair {COMMIT}')
     return dst
 
 
@@ -143,12 +151,24 @@ def gen_cases(seed, count):
     return out
 
 
+def fixed_cases():
+    """Inputs the random generator rarely makes (LMAPWXWY-T1), and a fresh load of the recovery module."""
+    odd = [chr(n) for n in (*range(32), 127, *range(128, 160), 0x2028, 0x2029)] + ['"', '\\', '\ufeff']
+    paths = ['']
+    for char in odd:
+        pad = 'a' * (4096 - len(char.encode('utf-8')))
+        paths += [char, char + '/abc', '/abc' + char, char + pad, pad + char]
+    out = [('C', args) for args in product(paths, range(2))]
+    out += [('L', (recovery, 'id', save_ok, 60000)) for recovery in ('id', 'other') for save_ok in range(2)]
+    return out
+
+
 def harness_line(case):
     kind, args = case
     if kind == 'C':
         path, exists = args
         fields = (path.encode('utf-8').hex() or '-', exists)
-    elif kind == 'P':
+    elif kind in ('P', 'L'):
         recovery, pending, save_ok, delay = args
         ids = {None: -1, '': 0, 'id': 1, 'other': 2}
         fields = ids[recovery], ids[pending], save_ok, delay
@@ -172,21 +192,25 @@ def judged_cases(cases, copy):
 
 # Each old string targets a single implementation site.
 MUTANTS = [
-    ('text_inverted', 'if has_session { return 1; }', 'if !has_session { return 1; }'),
-    ('engine_inverted', 'if follows_screen { return 1; }', 'if !follows_screen { return 1; }'),
-    ('lineage_missing', 'if !earlier_found { return 0; }', 'if !earlier_found { return 1; }'),
-    ('retry_fallback', 'if retry_of_present && retry_found { return 2; }', 'if retry_of_present { return 2; }'),
-    ('current_missing', 'if current_lang_present { return 1; }\n    return 0;', 'if current_lang_present { return 1; }\n    return 3;'),
-    ('asked_ignored', 'if asked_present { return 2; }', 'if !asked_present { return 2; }'),
-    ('postpone_mismatch', 'if !id_matches { return 0; }', 'if !id_matches { return 1; }'),
-    ('postpone_failure', 'if save_ok { return 1; }', 'if save_ok { return 2; }'),
+    ('text_inverted', 'if has_session { return TextSource::Session; }', 'if !has_session { return TextSource::Session; }'),
+    ('engine_inverted', 'if follows_screen { return EngineSource::Text; }', 'if !follows_screen { return EngineSource::Text; }'),
+    ('lineage_missing', 'if !earlier_found { return Lineage::Nothing; }', 'if !earlier_found { return Lineage::Earlier; }'),
+    ('retry_fallback', 'if retry_of_present && retry_found { return Lineage::RetryOf; }', 'if retry_of_present { return Lineage::RetryOf; }'),
+    ('current_missing', 'return AnswerSource::Nothing;', 'return AnswerSource::AskHost;'),
+    ('asked_ignored', 'if asked_present { return AnswerSource::Asked; }', 'if !asked_present { return AnswerSource::Asked; }'),
+    ('postpone_mismatch', 'if !id_matches { return Postpone::IdMismatch; }', 'if !id_matches { return Postpone::Saved; }'),
+    ('postpone_failure', 'if save_ok { return Postpone::Saved; }', 'if save_ok { return Postpone::SaveThrew; }'),
     ('c0_edge', 'if c < 32 || c == 127', 'if c <= 32 || c == 127'),
     ('del_ignored', 'if c < 32 || c == 127', 'if c < 32'),
     ('c1_edge', 'path[i + 1] <= 159', 'path[i + 1] < 159'),
     ('paragraph_ignored', 'path[i + 2] == 168 || path[i + 2] == 169', 'path[i + 2] == 168'),
-    ('control_precedence', 'if control { return 1; }\n  if !present { return 2; }', 'if !present { return 2; }\n  if control { return 1; }'),
-    ('directory_ignored', 'if !resolved || !is_dir { return 2; }', 'if !resolved { return 2; }'),
-    ('linked_ignored', 'if !same_path { return 1; }', 'if !same_path { return 0; }'),
+    ('control_precedence', 'if control { return Some(RootError::Control); }\n  if !present { return Some(RootError::Missing); }',
+     'if !present { return Some(RootError::Missing); }\n  if control { return Some(RootError::Control); }'),
+    ('directory_ignored', 'if !resolved || !is_dir { return RealRoot::Missing; }', 'if !resolved { return RealRoot::Missing; }'),
+    ('linked_ignored', 'if !same_path { return RealRoot::Link; }', 'if !same_path { return RealRoot::Ok; }'),
+    ('lineage_swapped', '{ return Lineage::RetryOf; }\n  return Lineage::Earlier;', '{ return Lineage::Earlier; }\n  return Lineage::RetryOf;'),
+    ('root_error_swapped', 'if control { return Some(RootError::Control); }\n  if !present { return Some(RootError::Missing); }',
+     'if control { return Some(RootError::Missing); }\n  if !present { return Some(RootError::Control); }'),
 ]
 
 
@@ -203,9 +227,8 @@ def build(g, backend, tag, no_verify, root=ROOT):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, error = g.build_llvm_objects(sol['ll'], 'savelang', str(out))
-        if error:
-            raise RuntimeError(error)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, sol['ll'], REPO / 'pruvc/runtime.c', 'savelang', g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
@@ -285,10 +308,18 @@ def run_perf(g, pairs, args):
             rows = {row['lane']: row for row in map(json.loads, result.stdout.splitlines())}
             hand, pruv = rows['savelang_hand'], rows['savelang_pruv']
             ratio = pruv['median_ns'] / max(hand['median_ns'], 1)
+            rss = {}
+            for lane in ('hand', 'pruv'):
+                child = subprocess.Popen([str(exe), 'perf', '1', cell, lane])
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                failed |= child.returncode != 0
+                rss[lane] = usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
             mismatch = pruv['check'] != hand['check']
             cite = ' LMAPJM-P1 / LMAPEV-P1' if cell.startswith('S') and ratio > 1.5 else ''
             print(f"rs/{backend} {cell}: median ns Pruv {pruv['median_ns']} / hand {hand['median_ns']}, "
                   f"ratio {ratio:.3f}, allocs {pruv['allocs_per_round']}/{hand['allocs_per_round']}, "
+                  f"peak heap {pruv['peak_heap_bytes']}/{hand['peak_heap_bytes']}, max RSS {rss['pruv']}/{rss['hand']}, "
                   f"checksum {pruv['check']}/{hand['check']}{cite}{' MISMATCH' if mismatch else ''}")
             failed |= mismatch
     return failed
@@ -308,7 +339,7 @@ def main():
     parser.add_argument('--random', type=int, default=1500)
     parser.add_argument('--rounds', type=int, default=11)
     parser.add_argument('--cells', default='S100,S4096,tiny,M')
-    parser.add_argument('--lair-copy', type=Path, default=None if LAIR.is_dir() else HERE / 'lair-copy')
+    parser.add_argument('--lair-copy', type=Path)
     parser.add_argument('--no-verify', action='store_true')
     parser.add_argument('--mutants', help='mutant slice a:b')
     args = parser.parse_args()
@@ -323,7 +354,9 @@ def main():
 
     failed = False
     if args.only in (None, 'cases', 'mutants'):
-        lines, expected = judged_cases(gen_cases(args.seed, args.random), args.lair_copy)
+        fixed = fixed_cases()
+        lines, expected = judged_cases(gen_cases(args.seed, args.random) + fixed, args.lair_copy)
+        print(f'cases: {len(lines)}, of which fixed: {len(fixed)}')
         if args.only in (None, 'cases'):
             failed |= run_cases(g, common.PAIRS, args, lines, expected)
         if args.only in (None, 'mutants'):
