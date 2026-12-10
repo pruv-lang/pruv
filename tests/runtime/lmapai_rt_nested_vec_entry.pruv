@@ -1,0 +1,124 @@
+// LG7-7 (R-6e-22b, R-6f-12a): a host entry returns `Vec<Vec<T>>` (hand Rust `-> Vec<Vec<String>>`); the rows and
+// every cell move to the Rust caller (rs/llvm: the binding adopts the Pruv buffers in place, no String byte copy).
+pub struct Rows { rows: Vec<Vec<String>>, row: Vec<String>, field: String }
+
+// bench/l3/importcsv endRow: push the field; a row that is just one empty field is dropped
+fn end_row(inout st: Rows) -> () ! alloc
+  requires len(st.rows) < 1099511627776 && len(st.row) < 1099511627776
+  ensures (len(old(st.row)) == 0 && len(old(st.field)) == 0) == (len(st.rows) == len(old(st.rows)))
+  ensures len(old(st.rows)) <= len(st.rows) && len(st.rows) <= len(old(st.rows)) + 1
+  ensures len(st.field) == 0 && len(st.row) == 0
+{
+  if len(st.row) == 0 && len(st.field) == 0 {
+    return;
+  }
+  let f: String = move st.field;
+  st.field = string_new();
+  st.row = vec_push::<String>(move st.row, move f);
+  let r: Vec<String> = move st.row;
+  st.row = vec_new::<String>();
+  st.rows = vec_push::<Vec<String>>(move st.rows, move r);
+}
+
+// bench/l3/importcsv parse_csv with hand Rust's `Vec<Vec<String>>` result
+pub fn parse_csv(text: str) -> Vec<Vec<String>> ! alloc
+  requires len(text) <= 1073741824
+  ensures len(result) <= len(text) + 1
+  ensures len(text) != 0 || len(result) == 0
+{
+  let n: usize = len(text);
+  let mut i: usize = 0;
+  if n >= 3 && text[0] == 239 && text[1] == 187 && text[2] == 191 {
+    i = 3;
+    assert is_char_boundary(text, 3);
+  }
+  let mut st: Rows = Rows { rows: vec_new::<Vec<String>>(), row: vec_new::<String>(), field: string_new() };
+  let mut quoted: bool = false;
+  let mut lo: usize = i;
+  while i < n
+    invariant lo <= i && i <= n && n == len(text)
+    invariant lo == 0 || text[lo - 1] < 128 || (lo == 3 && is_char_boundary(text, 3))
+    invariant len(st.field) <= lo
+    invariant len(st.row) <= i && len(st.rows) <= i
+    decreases n - i
+  {
+    let c: u8 = text[i];
+    if quoted {
+      if c == 34 {
+        st.field = string_push_str(move st.field, subview(text, lo, i));
+        if i + 1 < n && text[i + 1] == 34 {
+          lo = i + 1;
+          i = i + 2;
+          continue;
+        }
+        quoted = false;
+        lo = i + 1;
+      }
+    } else if c == 34 && lo == i && len(st.field) == 0 {
+      quoted = true;
+      lo = i + 1;
+    } else if c == 44 {
+      st.field = string_push_str(move st.field, subview(text, lo, i));
+      let f: String = move st.field;
+      st.field = string_new();
+      st.row = vec_push::<String>(move st.row, move f);
+      lo = i + 1;
+    } else if c == 13 {
+      st.field = string_push_str(move st.field, subview(text, lo, i));
+      if i + 1 < n && text[i + 1] == 10 {
+        i = i + 1;
+      }
+      end_row(inout st);
+      lo = i + 1;
+    } else if c == 10 {
+      st.field = string_push_str(move st.field, subview(text, lo, i));
+      end_row(inout st);
+      lo = i + 1;
+    }
+    i = i + 1;
+  }
+  st.field = string_push_str(move st.field, subview(text, lo, n));
+  if len(st.field) != 0 || len(st.row) != 0 {
+    end_row(inout st);
+  }
+  return move st.rows;
+}
+
+// row k holds k numbers (row 0 is empty): empty rows and regrown outer buffers cross too
+pub fn grid(n: i64) -> Vec<Vec<i64>> ! alloc
+  requires 0 <= n && n <= 100
+  ensures len(result) == n
+{
+  let mut rows: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(rows) == k decreases n - k {
+    let mut row: Vec<i64> = vec_new::<i64>();
+    let mut j: i64 = 0;
+    while j < k invariant 0 <= j && j <= k && len(row) == j decreases k - j {
+      row = vec_push::<i64>(move row, k * 100 + j);
+      j = j + 1;
+    }
+    rows = vec_push::<Vec<i64>>(move rows, move row);
+    k = k + 1;
+  }
+  return move rows;
+}
+
+// bool rows: row k has k + 1 cells, true on even columns
+pub fn flags(n: i64) -> Vec<Vec<bool>> ! alloc
+  requires 0 <= n && n <= 100
+{
+  let mut rows: Vec<Vec<bool>> = vec_new::<Vec<bool>>();
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(rows) == k decreases n - k {
+    let mut row: Vec<bool> = vec_new::<bool>();
+    let mut j: i64 = 0;
+    while j <= k invariant 0 <= j && j <= k + 1 && len(row) == j decreases k + 1 - j {
+      row = vec_push::<bool>(move row, j % 2 == 0);
+      j = j + 1;
+    }
+    rows = vec_push::<Vec<bool>>(move rows, move row);
+    k = k + 1;
+  }
+  return move rows;
+}

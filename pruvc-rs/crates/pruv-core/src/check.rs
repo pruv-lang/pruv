@@ -4291,9 +4291,11 @@ impl Checker {
                         || !dependencies(v).iter().any(|n| self.extended.contains(n))
                             && !v.contains_collection() && !v.has_buffer_value() && !self.holds_owned_option(v, &mut HashSet::new()))
             };
-            // LG7-5 (R-6e-22b): `Vec<Vec<T>>` is internal only, also inside a record or enum of an entry (LG7-7/8)
+            // LG7-5 (R-6e-22b): `Vec<Vec<T>>` is internal only, also inside a record or enum of an entry (LG7-8).
+            // LG7-7 (R-6f-12a): a bare `Vec<Vec<T>>` result moves to the host by value (Rust `-> Vec<Vec<T>>`).
+            let nested_result = crate::llvmgen::host_nested_vec_ret(f).is_some();
             for (what, ty) in f.params.iter().map(|p| (format!("parameter {}", p.name), p.ty.as_str()))
-                .chain(std::iter::once(("result".to_string(), f.ret.as_str())))
+                .chain(std::iter::once(("result".to_string(), f.ret.as_str())).filter(|_| !nested_result))
             {
                 if self.holds_nested_vec(&GType::from_key(ty), &mut HashSet::new()) {
                     return Err(terr(f.line, f.col, "entry_signature",
@@ -4386,7 +4388,7 @@ impl Checker {
                 }
             }
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
-            if f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !nested_result && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {

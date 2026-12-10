@@ -2009,12 +2009,20 @@ pub(crate) fn host_vec_string_c(f: &Function, p: &Param) -> bool {
 /// GAPFIX-1b: a Vec<String> parameter accepted only by the relaxed rule, so the entry has no raw C symbol.
 pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
     f.params.iter().any(|p| host_vec_string(f, p) && !host_vec_string_c(f, p)) || opt_string_typed_only(f)
+        // LG7-7 (R-6f-12a): a `Vec<Vec<T>>` result has no C ABI (no C free walks three levels); only the Rust binding
+        || host_nested_vec_ret(f).is_some()
 }
 
 /// LG-27 (LLVM half): a bare `Vec<String>` entry result leaves through the out pointer as an R-6p-13 descriptor of
 /// String descriptors (outer layout 24 / 8, each element a { ptr, len, cap } byte buffer); the host adopts both levels.
+/// LG7-7 (R-6f-12a): a bare `Vec<Vec<T>>` result leaves the same way (each outer slot a row's { ptr, len, cap }).
 pub(crate) fn host_vec_string_ret(f: &Function) -> bool {
-    f.ret == "vec<string>"
+    f.ret == "vec<string>" || host_nested_vec_ret(f).is_some()
+}
+
+/// LG7-7 (R-6f-12a): the row element key (`i64` / `bool` / `string`) of a bare `Vec<Vec<T>>` entry result.
+pub(crate) fn host_nested_vec_ret(f: &Function) -> Option<&str> {
+    f.ret.strip_prefix("vec<vec<")?.strip_suffix(">>").filter(|e| matches!(*e, "i64" | "bool" | "string"))
 }
 
 /// L-LG10: a read `Option<[u16]>` entry parameter (present flag + pointer + length), next to plain bool/int params only.

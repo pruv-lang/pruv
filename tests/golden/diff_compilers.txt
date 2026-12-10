@@ -3869,6 +3869,8 @@ runtime|runtime/lmapai_rt_nested_vec_contract [--no-verify]	2 cases: exit 2	llvm
 runtime|runtime/lmapai_rt_nested_vec_contract [default]	2 cases: exit 2	llvm=38c60c8c40b9	rust=723284156b27
 runtime|runtime/lmapai_rt_nested_vec_drop [--no-verify]	2 cases: exit 2	llvm=18946e686ac1	rust=81965b6fb36a
 runtime|runtime/lmapai_rt_nested_vec_drop [default]	2 cases: exit 2	llvm=bbe6df6a570d	rust=cd81cbd971d5
+runtime|runtime/lmapai_rt_nested_vec_entry [--no-verify]	2 cases: exit 2	llvm=9ff2da250198	rust=489413296a71
+runtime|runtime/lmapai_rt_nested_vec_entry [default]	2 cases: exit 2	llvm=04f7db2cc7f9	rust=d3d32cab704c
 runtime|runtime/lmapai_rt_nested_vec_move [--no-verify]	2 cases: exit 2	llvm=4929ba824eea	rust=4b46b94bf010
 runtime|runtime/lmapai_rt_nested_vec_move [default]	2 cases: exit 2	llvm=6aa82a39d294	rust=10fef9509510
 runtime|runtime/lmapplan132_rt_option_enum_usize [--no-verify]	2 cases: exit 2	llvm=ab274653f114	rust=870744b5523d
