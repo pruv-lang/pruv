@@ -1,4 +1,4 @@
-// LMAP-J output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>|<spec>` line per case on stdout.
+// LMAP-J / LMAP-AAE output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>|<spec>` line per case on stdout.
 // settings-compare.ts and window-registry.ts run as written (Node strips the types) on fake dependencies: no Electron,
 // no IO. run.py's lair copy swaps settings-compare.ts's one value import (sameValue from backend/settings-compare/keys,
 // used only when both snapshots have rows; the fakes return none) for a stub. The spec column runs a copy of the
@@ -70,18 +70,21 @@ function registry(create, events) {
     const known = ctxs.get(pageId);
     return known && known.contentsId === contentsId ? known : { pageId, contentsId, targetId: 'x' };
   };
+  // One reply per event: a<page> for add, t/f for activate and isLive, the page id or n for lastFocused, - otherwise.
   const out = [];
   for (const e of events) {
-    let v = 0;
+    let v = '-';
     if (e.op === 0) {
       const c = reg.add(win(e.a), cont(e.b), e.s, e.c === 1 ? { staged: true } : undefined);
-      ctxs.set(c.pageId, c); v = c.pageId;
+      ctxs.set(c.pageId, c); v = `a${c.pageId}`;
     } else if (e.op === 1) reg.remove(e.b);
     else if (e.op === 2) win(e.a).emit('focus');
-    else if (e.op === 3) v = reg.activate(ctx(e.a, e.b), e.c >= 0 ? ctx(e.c, e.d) : undefined) ? 1 : 0;
+    else if (e.op === 3) v = reg.activate(ctx(e.a, e.b), e.c >= 0 ? ctx(e.c, e.d) : undefined) ? 't' : 'f';
     else if (e.op === 4) cont(e.b).dead = true;
     else if (e.op === 5) win(e.a).dead = true;
-    else if (e.op === 6) { const p = reg.lastFocused(e.c === 1 ? e.s : undefined); v = p ? p.ctx.pageId : 0; }
+    else if (e.op === 6) { const p = reg.lastFocused(e.c === 1 ? e.s : undefined); v = p ? String(p.ctx.pageId) : 'n'; }
+    else if (e.op === 7) v = reg.isLive(ctx(e.a, e.b)) ? 't' : 'f';
+    else throw new Error(`bad op ${e.op}`);
     out.push(v);
   }
   return out.join(' ');
