@@ -1,8 +1,7 @@
-// LMAP-CR output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout, in the
-// harness format. run.py's lair copy holds budget.ts: the exact source lines of BUDGET_COUNTERS (shared/schedule-lists.ts),
-// BUDGET_COUNT_KEYS and DEFAULT_BUDGET (shared/request-budget.ts), engineText (shared/engine-text.ts) and COUNTER_NAME,
-// BUDGET_TEXT, NO_LIMIT_TEXT, limitText, amountText, refusalWire, refusal, continueText, cardMissing, budgetUnitOf
-// (backend/request-budget.ts) at 17101ad5, asserted line by line. Node strips the types and runs the lines as written.
+// LMAP-ACS output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout, in the
+// harness format. run.py's lair copy holds budget.ts: the judged line ranges of Lair dc75b4738, cut by number and
+// asserted by sha256 (BUDGET_COUNTERS, BUDGET_COUNT_KEYS, DEFAULT_BUDGET, engineText and the budget text fns of
+// backend/request-budget.ts). Node strips the types and runs the lines as written.
 // There is no spec copy: no known difference needs one (README). Text results are hex, as the harness prints them.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +11,7 @@ const [lair, casesPath] = process.argv.slice(2);
 const m = await import(pathToFileURL(join(lair, 'budget.ts')).href);
 
 const hx = s => Buffer.from(s, 'utf8').toString('hex');
-const LANG = ['ko', 'en', 'ja', 'zh'];
+const LANG = ['ko', 'en'];  // InstructionLanguage
 // the RequestBudget fields the pieces read: unlimited, used.activeMs, used.<count>, limits.timeMinutes, limits.<count>
 function budget(c) {
   const used = { activeMs: c.ms };

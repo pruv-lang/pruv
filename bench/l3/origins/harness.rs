@@ -1,26 +1,35 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-V harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (the hostKnowsSessionProject driver above the TEXT ENTRIES line) and @TXT@ (the
-// three origin entries: the same file on rs/rust, a stub on rs/llvm where they wait on LG-25, so TXT_WAIT is true
-// there). The hand Rust is @HAND@.
+// LMAP-ACT harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes in
+// alternation; `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the max RSS of
+// that process). Case lines are packets that live only here. The hand takes one `Features` value, Pruv a `FeatureState`
+// plus the names (LMAPPLAN199-G1, LMAPV-G1); this file maps the K row's state code to each.
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const TXT_WAIT: bool = @TXTWAIT@;
-
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
+
+// An owned Pruv text result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl). Perf reads tlen in
+// place, so the copy in text() is not timed.
+trait Out { fn text(self) -> String; fn tlen(&self) -> usize; }
+impl Out for String { fn text(self) -> String { self } fn tlen(&self) -> usize { self.len() } }
+@OUTIMPL@
 
 // every text is `x` + hex (so an empty text is `x`)
 fn unhex(h: &str) -> String {
@@ -29,26 +38,41 @@ fn unhex(h: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn list(w: &str) -> Vec<String> { if w == "-" { vec![] } else { w.split(',').map(unhex).collect() } }
-fn opt(r: Option<String>) -> String {
-    match r { None => "-".to_string(), Some(s) => format!("x{}", s.bytes().map(|c| format!("{c:02x}")).collect::<String>()) }
+fn opt<T: Out>(r: Option<T>) -> String {
+    match r { None => "-".to_string(), Some(s) => format!("x{}", s.text().bytes().map(|c| format!("{c:02x}")).collect::<String>()) }
+}
+fn hand_features(state: usize, v: &[String]) -> hand::Features<'_> {
+    match state {
+        0 => hand::Features::Null,
+        1 => hand::Features::Missing,
+        2 => hand::Features::List(v),
+        _ => panic!("bad state {state}"),
+    }
+}
+fn sol_state(state: usize) -> sol::FeatureState {
+    match state {
+        0 => sol::FeatureState::Null,
+        1 => sol::FeatureState::Missing,
+        2 => sol::FeatureState::Listed,
+        _ => panic!("bad state {state}"),
+    }
 }
 
 // O xhex   channelOrigin           G xhex   guestChannelOrigin      D xhex   developmentLoopbackOrigin
-// K state list   hostKnowsSessionProject driver (state 0 null, 1 undefined, 2 list; list: comma-separated x-hex or -)
+// K state list   hostKnowsSessionProject (state 0 null, 1 undefined, 2 list; list: comma-separated x-hex or -)
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
-    let pw = |s: String| if TXT_WAIT { "wait".to_string() } else { s };
     match w[0] {
-        "O" => { let t = unhex(w[1]); format!("{}\t{}", opt(hand::channel_origin(&t)), pw(opt(txt::channel_origin(&t)))) }
-        "G" => { let t = unhex(w[1]); format!("{}\t{}", opt(hand::guest_channel_origin(&t)), pw(opt(txt::guest_channel_origin(&t)))) }
+        "O" => { let t = unhex(w[1]); format!("{}\t{}", opt(hand::channel_origin(&t)), opt(sol::channel_origin(&t))) }
+        "G" => { let t = unhex(w[1]); format!("{}\t{}", opt(hand::guest_channel_origin(&t)), opt(sol::guest_channel_origin(&t))) }
         "D" => {
             let t = unhex(w[1]);
-            format!("{}\t{}", opt(hand::development_loopback_origin(&t)), pw(opt(txt::development_loopback_origin(&t))))
+            format!("{}\t{}", opt(hand::development_loopback_origin(&t)), opt(sol::development_loopback_origin(&t)))
         }
         "K" => {
-            let (s, v) = (w[1].parse::<i64>().unwrap(), list(w[2]));
-            format!("{}\t{}", hand::host_knows_session_project_test(s, &v) as u8,
-                    sol::host_knows_session_project_test(s, &v) as u8)
+            let (s, v) = (w[1].parse::<usize>().unwrap(), list(w[2]));
+            format!("{}\t{}", hand::host_knows_session_project(hand_features(s, &v)) as u8,
+                    sol::host_knows_session_project(sol_state(s), &v) as u8)
         }
         _ => panic!("bad case {line}"),
     }
@@ -78,36 +102,57 @@ fn inputs(n: usize) -> Inputs {
 }
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
-fn olen(r: Option<String>) -> u64 { r.map(|s| s.len() as u64 + 1).unwrap_or(0) }
+fn olen<T: Out>(r: Option<T>) -> u64 { r.map(|s| s.tlen() as u64 + 1).unwrap_or(0) }
+
+type Lane<'a> = (&'static str, Box<dyn Fn() -> u64 + 'a>);
+
+// inputs are built once, outside the timed loop
+fn lanes<'a>(it: &'a Inputs) -> Vec<Lane<'a>> {
+    vec![
+        ("dev_hand", Box::new(move || it.texts.iter().map(|t| olen(hand::development_loopback_origin(black_box(t)))).sum())),
+        ("dev_pruv", Box::new(move || it.texts.iter().map(|t| olen(sol::development_loopback_origin(black_box(t)))).sum())),
+        ("feat_hand", Box::new(move || it.feats.iter().map(|v| hand::host_knows_session_project(hand::Features::List(black_box(v))) as u64).sum())),
+        ("feat_pruv", Box::new(move || it.feats.iter().map(|v| sol::host_knows_session_project(sol::FeatureState::Listed, black_box(v)) as u64).sum())),
+        ("guest_hand", Box::new(move || it.texts.iter().map(|t| olen(hand::guest_channel_origin(black_box(t)))).sum())),
+        ("guest_pruv", Box::new(move || it.texts.iter().map(|t| olen(sol::guest_channel_origin(black_box(t)))).sum())),
+    ]
+}
 
 fn perf(rounds: usize, n: usize) {
     let it = inputs(n);
-    let itr = &it;
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("feat_hand", Box::new(|| it.feats.iter().map(|v| hand::host_knows_session_project_test(2, black_box(v)) as u64).sum())),
-        ("feat_pruv", Box::new(|| it.feats.iter().map(|v| sol::host_knows_session_project_test(2, black_box(v)) as u64).sum())),
-    ];
-    if !TXT_WAIT {
-        lanes.push(("guest_hand", Box::new(move || itr.texts.iter().map(|t| olen(hand::guest_channel_origin(black_box(t)))).sum())));
-        lanes.push(("guest_pruv", Box::new(move || itr.texts.iter().map(|t| olen(txt::guest_channel_origin(black_box(t)))).sum())));
-        lanes.push(("dev_hand", Box::new(move || itr.texts.iter().map(|t| olen(hand::development_loopback_origin(black_box(t)))).sum())));
-        lanes.push(("dev_pruv", Box::new(move || itr.texts.iter().map(|t| olen(txt::development_loopback_origin(black_box(t)))).sum())));
-    }
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+    let lanes = lanes(&it);
+    // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
+    for pair in lanes.chunks(2) {
+        let mut times = [Vec::new(), Vec::new()];
+        let mut allocs = [0u64, 0u64];
+        let mut sums = [0u64, 0u64];
+        for j in 0..2 { black_box((pair[j].1)()); }
+        for r in 0..rounds {
+            for o in 0..2 {
+                let j = (r + o) % 2;
+                let a0 = ALLOCS.load(Ordering::Relaxed);
+                let t = Instant::now();
+                sums[j] = black_box((pair[j].1)());
+                times[j].push(t.elapsed().as_nanos());
+                allocs[j] += ALLOCS.load(Ordering::Relaxed) - a0;
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
+        for j in 0..2 {
+            let (name, m, al, s) = (pair[j].0, median(times[j].clone()), allocs[j] / rounds as u64, sums[j]);
+            println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"allocs_per_round\":{al},\"check\":{s}}}");
+        }
     }
+}
+
+fn mem(n: usize, lane: &str) {
+    let it = inputs(n);
+    let lanes = lanes(&it);
+    let run = &lanes.iter().find(|l| l.0 == lane).expect("lane").1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
 }
 
 fn main() {
@@ -118,6 +163,7 @@ fn main() {
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "mem" => mem(args[2].parse().unwrap(), &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> | mem <n> <lane>"),
     }
 }

@@ -1,53 +1,58 @@
-# LMAP-V — channel origins (Lair `src/remote/shared.ts`)
+# LMAP-ACT — channel origins (Lair `src/remote/shared.ts`)
 
-Lair commit `657ef63e1320da98ee1498670afb17dae220bfff`, file `src/remote/shared.ts`.
+Lair commit `dc75b4738`, file `src/remote/shared.ts`. Re-ported in Rust shape (first port: LMAP-V).
 
-| Piece | Lair line | Here |
+| Piece | Lair lines | Here |
 |---|---|---|
-| `GUEST_FEATURE_SESSION_PROJECT` | 111 | local constant `"session-project"` in `has_session_project` |
-| `hostKnowsSessionProject` | 238 | `has_session_project` + driver `host_knows_session_project_test(state: i64, features: Vec<String>)` (R-6f-9, LMAPV-G1) |
-| `channelOrigin` | 1093 | `pub fn channel_origin(text: str) -> Option<String>` (R-6f-8) |
-| `sshTunnelOrigin` | 1114 | `fn ssh_tunnel_origin` (private; reached through `guest_channel_origin`) |
-| `guestChannelOrigin` | 1128 | `pub fn guest_channel_origin(text: str) -> Option<String>` (R-6f-8) |
-| `developmentLoopbackOrigin` | 1136 | `pub fn development_loopback_origin(text: str) -> Option<String>` (R-6f-8) |
+| `GUEST_FEATURE_SESSION_PROJECT` | 136 | local constant `"session-project"` in `has_session_project` |
+| `hostKnowsSessionProject` | 278-280 | `host_knows_session_project` (hand: `features: Features`; Pruv: `state: FeatureState, names: Vec<String>`) |
+| `channelOrigin` | 1153-1166 | `pub fn channel_origin(text: str) -> Option<String>` |
+| `sshTunnelOrigin` | 1174-1182 | `fn ssh_tunnel_origin` (private; reached through `guest_channel_origin`) |
+| `guestChannelOrigin` | 1188-1190 | `pub fn guest_channel_origin(text: str) -> Option<String>` |
+| `developmentLoopbackOrigin` | 1196-1203 | `pub fn development_loopback_origin(text: str) -> Option<String>` |
 
 Files: `hand/origins.rs` (hand Rust, written first), `root.pruv` (the port, same structure), `harness.rs` (cases + perf),
-`judge.mjs` (Node judge on the exact Lair lines), `run.py` (runner), `pruv.json`.
+`judge.mjs` (Node judge on the Lair lines), `run.py` (runner), `pruv.json`.
 
 ## How to run
 
 ```
-python3 bench/l3/origins/run.py                       # cases, mutants, perf (needs /Users/spica4345/Projects/lair at 657ef63e)
-python3 bench/l3/origins/run.py --only cases          # or mutants / perf
-python3 bench/l3/origins/run.py --lair-copy DIR       # DIR/src/remote/shared.ts = the file at 657ef63e (lanes without the Lair repo)
+python3 bench/l3/origins/run.py                       # structure, cases, mutants, perf (Lair repo: LAIR_REPO or ~/Projects/lair)
+python3 bench/l3/origins/run.py --only cases          # or structure / mutants / perf
+python3 bench/l3/origins/run.py --lair-copy DIR       # DIR/src/remote/shared.ts = the file at dc75b4738 (lanes without the Lair repo)
 ```
 
 On the PC Linux lanes: `bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/origins/run.py --lair-copy <copy>'`
-(exit 90–93 = no lane, fall back to the Mac). `run.py` asserts each TS block occurs exactly once in `shared.ts`, copies the
-lines to `work/lair/shared.ts`, and writes `spec_shared.ts` (the KD-1 spots in ASCII form) next to it.
+(exit 90–93 = no lane, fall back to the Mac). `run.py` cuts the judged lines by line number, asserts each range by
+sha256, writes them to `work/lair/shared.ts`, and writes `spec_shared.ts` (the KD-1 calls in ASCII form) next to it.
 
 ## Structure vs hand Rust
 
-Structure diff 0 for code: the same 22 functions with the same loops and branches. Two things differ, and neither is code:
-`lower_is` is a contract-only helper (used only in `eq_ci`'s `ensures`/invariant), and the hostKnowsSessionProject part
-sits above the `TEXT ENTRIES` marker (it let rs/llvm build that prefix while the text entries waited on LG-25).
+`run.py --only structure`: 0 differences over 22 functions and 2 types, in file order. Bytes are `u8`, positions and
+ports `usize`, "no value" is `Option`, and the three-way port suffix is `enum PortTail { Bad, Bare, Port(usize) }`.
 
-## Contracts (all verified on rs/rust)
+| Listed difference | Why |
+|---|---|
+| hand `Features<'a> { Null, Missing, List(&[String]) }` is Pruv `FeatureState { Null, Missing, Listed }` + a `names` param | LMAPPLAN199-G1 (an enum variant cannot carry `Vec<String>`), LMAPV-G1 (`Option<Vec<String>>` cannot be a type argument) |
+| `lower_is` exists only in Pruv | contract-only helper (`eq_ci`'s `ensures` / invariant), not code |
+
+## Contracts
 
 - `lower`, `is_auth`, `is_space`… pin their exact byte sets. `trim_lo`/`trim_hi` pin first/last kept byte.
-- `host_ok` loop invariant `dots >= 0 && dots <= k - a && (dots == 0 || start >= a + 2)`; `label_63`/`host_dot` mutants are
-  rejected by it and the ensures.
+- `port_digits`: `Some` exactly when `a..b` is 1..5 digits, and the value is `<= 99999`.
+- `host_ok` loop invariant `dots <= k - a && (dots == 0 || start >= a + 2)`.
 - `origin_text` ensures `len(result) <= len(scheme) + (b - a) + 6`.
-- `loop_host_end` pins `result ∈ {-1, p+9, p+5 (v6 only)}`, pins that `"localhost"` gives `p+9` and `"[::1]"` (v6) gives
-  `p+5`, and pins the ASCII / not-space ending.
-- `port_tail`: `hi != q || result == -1`; `result < 0 || (q < hi && t[q] == ':')`.
+- `loop_host_end` pins `Some(p+9)` or `Some(p+5)` (v6 only), that `"localhost"` gives `p+9` and `"[::1]"` (v6) gives
+  `p+5`, and the ASCII / not-space ending.
+- `port_tail` (through `is_variant` / `variant_field`): an empty tail is `Bare`; `Bare` only for an empty tail or `/`;
+  `Port(n)` only after a `:` and `n <= 99999`.
 - `channel_origin`: negative pin `!(len >= 5 && text[0]=='h' && text[4]==':') || None` (an `http:` text is refused).
 - `guest_channel_origin`, `ssh_tunnel_origin`: positive pin `text == "http://localhost"` → `Some` of length 16.
 - `development_loopback_origin`: positive pin `text == "http://[::1]"` → `Some` of length 12.
-- driver: `state 0 → true`, `state 1 → false`, `true → state 0 || len(features) > 0`.
+- `host_knows_session_project`: `Null → true`, `Missing → false`, `true → Null || len(names) > 0`.
 
 No contract is also true for an always-None result. Exception: `channel_origin` has only a negative pin, because a
-positive one needs a per-label `host_ok` contract (LG-14). The judge holds the positive side (129 non-null O results).
+positive one needs a per-label `host_ok` contract (LG-14). The judge holds the positive side (134 non-null O results).
 
 ## TS behaviour: intent / bug / accident
 
@@ -60,69 +65,36 @@ positive one needs a per-label `host_ok` contract (LG-14). The judge holds the p
 
 ## Gaps
 
-- LG-25 (rs/llvm): closed by LG-LLVM-3 (2026-12-04); the full file builds on rs/llvm and no cell waits.
-- LMAPV-G1: the TS input `string[] | null | undefined` has no Pruv entry type, so a driver with an `i64` state +
-  `Vec<String>` stands in. Exact errors (on both rs/rust and rs/llvm):
-  - `features: Option<Option<Vec<String>>>` →
-    `{"stage":"type","line":16,"col":5,"code":"foreign_owned_type","message":"Option<Vec<String>> cannot be a type argument"}`
-  - `pub fn host_knows_session_project(features: Option<Vec<String>>) -> bool` →
-    `{"stage":"type","line":16,"col":5,"code":"entry_signature","message":"host entry crate::host_knows_session_project cannot have the type Option<Vec<String>> in parameter features: it holds an Option with an owned String, array or Vec payload"}`
-- LG-14: no per-element pin for the features list (Vec<String> elements are not readable in a contract) and no per-label
-  contracts, so `channel_origin` has no positive pin.
+- LMAPPLAN199-G1, LMAPV-G1: the TS input `string[] | null | undefined` cannot be one Pruv value, so the state and the
+  list are two params (table above).
+- LG-14: no per-element pin for the features list (`Vec<String>` elements are not readable in a contract) and no
+  per-label contracts, so `channel_origin` has no positive pin.
 
-## Results (Linux lane, 2026-12-04, seed 1, 3000 random cases)
+## Results (LMAP-ACT, seed 1, 3000 random cases)
 
-- Cases: 3582 judged (non-null / true: O 129, G 160, D 42, K 120).
-  - rs/rust 0 unexplained differences; KD-1 judged by spec 49 (O 17, G 25, D 7).
-  - rs/llvm 0 unexplained; KD-1 49; 3267 origin cells waiting (LG-25). Since LG-LLVM-3: 0 waiting,
-    0 unexplained.
-- Mutants: 10/10 killed — rejected by the verifier: knows_null, trim_end, auth_at, label_63, host_dot, ssh_v6 (ensures),
-  port_five (invariant_preserved); detected by cases: feature_name (71), port_443 (30), dev_port0 (4).
-- Perf (median ns over 9 rounds, ratio Pruv / hand, allocs per round Pruv/hand; lane load ~3.6–6, 20 cores):
+- Cases: 3693 judged = 3582 generated + 111 fixed (non-null / true: O 134, G 173, D 56, K 121). rs/rust and rs/llvm 0
+  unexplained differences; KD-1 judged by spec 49 (O 17, G 25, D 7). Output unchanged from the old shape.
+- Mutants: 13/13 killed — detected by cases: feature_name (72), port_443 (32), dev_port0 (7); rejected by the verifier:
+  knows_null, trim_end, auth_at, port_five, label_63, host_dot, ssh_v6, bare-as-bad, missing-true (ensures),
+  digits-six (invariant_preserved).
 
-| backend | lane | n | Pruv | hand | ratio | allocs |
+## Perf smoke of this shape (Mac mini, main 0f9bd08f, 2026-12-11)
+
+`run.py --only perf`, median of 9 alternating rounds. Smoke only, not a counted measurement.
+
+| back end | cell | n | time (Pruv/hand) | allocs | peak heap B | max RSS KB |
 |---|---|---|---|---|---|---|
-| rs/rust | dev | 10 000 | 196 150 | 203 956 | 0.962 | 2931/2931 |
-| rs/rust | feat | 10 000 | 151 912 | 108 697 | 1.398 | 0/0 |
-| rs/rust | guest | 10 000 | 449 366 | 523 711 | 0.858 | 5968/5968 |
-| rs/rust | dev | 200 000 | 8 447 627 | 8 994 093 | 0.939 | 60145/60145 |
-| rs/rust | feat | 200 000 | 7 433 511 | 6 316 302 | 1.177 | 0/0 |
-| rs/rust | guest | 200 000 | 12 997 863 | 14 667 395 | 0.886 | 120091/120091 |
-| rs/llvm | feat | 10 000 | 1 421 483 | 119 217 | 11.923 | 10000/0 |
-| rs/llvm | feat | 200 000 | 30 501 808 | 7 137 747 | 4.273 | 200000/0 |
+| rs/rust | dev | 10000 | 0.887 | 2931/2931 | 22/22 | 6320/6400 |
+| rs/rust | feat | 10000 | 0.885 | 0/0 | 0/0 | 6176/6304 |
+| rs/rust | guest | 10000 | 0.910 | 5968/5968 | 37/37 | 6240/6416 |
+| rs/rust | dev | 200000 | 0.864 | 60145/60145 | 22/22 | 95488/95456 |
+| rs/rust | feat | 200000 | 0.922 | 0/0 | 0/0 | 97536/97408 |
+| rs/rust | guest | 200000 | 0.890 | 120091/120091 | 37/37 | 95488/95488 |
+| rs/llvm | dev | 10000 | 0.967 | 2931/2931 | 22/22 | 6208/6432 |
+| rs/llvm | feat | 10000 | 1.335 | 1/0 | 3/0 | 6432/6416 |
+| rs/llvm | guest | 10000 | 0.917 | 5968/5968 | 37/37 | 6160/6432 |
+| rs/llvm | dev | 200000 | 0.988 | 60145/60145 | 22/22 | 95232/95520 |
+| rs/llvm | feat | 200000 | 1.155 | 1/0 | 3/0 | 97520/97504 |
+| rs/llvm | guest | 200000 | 0.853 | 120091/120091 | 37/37 | 95248/95488 |
 
-rs/llvm feat took one allocation per call (the `Vec<String>` crossing the entry boundary); guest/dev waited on LG-25.
-
-LG-LLVM-3 run (2026-12-04, PC Linux lane, median of 9, rs/llvm):
-
-| lane | n | Pruv | hand | ratio | allocs |
-|---|---|---|---|---|---|
-| dev | 10 000 | 198 759 | 199 021 | 0.999 | 2931/2931 |
-| feat | 10 000 | 1 358 153 | 116 278 | 11.680 | 0/0 |
-| guest | 10 000 | 445 606 | 508 689 | 0.876 | 5968/5968 |
-| dev | 200 000 | 8 201 156 | 8 396 316 | 0.977 | 60145/60145 |
-| feat | 200 000 | 28 385 748 | 5 657 859 | 5.017 | 0/0 |
-| guest | 200 000 | 13 022 456 | 13 592 613 | 0.958 | 120091/120091 |
-
-guest/dev run on rs/llvm since LG-25 and match hand. feat no longer allocates (LG-LLVM-2 zero-copy) but is still 5-12x
-hand: open gap, carried in work/lgllvm3 NOTES (not investigated).
-
-## Perf (PC Linux, REMEAS-2, K=5)
-
-Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
-
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | dev n=10000 | 0.667 (0.337-0.899) | at or under hand |
-| rs/rust | feat n=10000 | 0.987 (0.588-1.122) | noise band (under median) |
-| rs/rust | guest n=10000 | 0.876 (0.794-0.940) | at or under hand |
-| rs/rust | dev n=200000 | 0.950 (0.823-0.983) | at or under hand |
-| rs/rust | feat n=200000 | 1.010 (0.860-1.036) | noise band (over median) |
-| rs/rust | guest n=200000 | 0.928 (0.742-1.108) | noise band (under median) |
-| rs/llvm | dev n=10000 | 0.884 (0.827-1.007) | noise band (under median) |
-| rs/llvm | feat n=10000 | 1.211 (0.478-1.583) | noise band (over median) |
-| rs/llvm | guest n=10000 | 0.813 (0.668-0.878) | at or under hand |
-| rs/llvm | dev n=200000 | 0.800 (0.643-0.946) | at or under hand |
-| rs/llvm | feat n=200000 | 1.101 (0.990-1.342) | noise band (over median) |
-| rs/llvm | guest n=200000 | 0.977 (0.866-1.702) | noise band (under median) |
+rs/llvm `feat` is over hand in time (1.34x / 1.16x, GAPS LMAPACT-P1, P2) and has one 3-byte allocation per process, the String layout probe (LMAPACT-P3, P4). A few RSS cells are a page or so over (LMAPACT-P5..P8).
