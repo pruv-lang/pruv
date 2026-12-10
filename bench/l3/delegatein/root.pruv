@@ -1,13 +1,40 @@
-// Lair 8bd72631. The six byte and length helpers are from bench/l3/viewinput.
-pub fn digit(c: i64) -> bool
+// Lair dc75b4738, src/backend/inputs/delegation.ts: which field shapes each delegation reader accepts.
+
+pub enum Decision { Accept, Decline }
+
+pub enum RoleId { Research, Design, Implement, Verify, Review, Chores, Debate, Docs, Translate }
+
+pub enum ChangeAction { Apply, Undo, Discard, CancelSchedule, ScheduleApply }
+
+pub enum SkipConflicts { Absent, Yes, No, Wrong }
+
+pub enum TextField { Absent, Wrong, Text(value: String) }
+
+pub enum ValueField { Absent, Wrong, Present }
+
+pub enum TargetOutcome { Absent, Kept, PlainError, WireError }
+
+pub enum ChangeRead { Apply(skip_conflicts: bool), Undo, Discard, CancelSchedule, ScheduleApply }
+
+pub struct DirectKeep { role: bool, mode: bool, folder: bool, continuation: bool, timeout: bool, target: bool }
+
+pub enum DirectVerdict { Shape, TargetError, TargetWireError, Read(keep: DirectKeep) }
+
+pub struct DirectInput { session: String, client: String, task: Option<String>, role: TextField, mode: TextField, folder: TextField, continuation: TextField, timeout: ValueField, target: TargetOutcome }
+
+pub fn digit(c: u8) -> bool
     ensures result == (c >= 48 && c <= 57)
-{ return c >= 48 && c <= 57; }
+{
+    return c >= 48 && c <= 57;
+}
 
-pub fn lower_hex(c: i64) -> bool
+pub fn lower_hex(c: u8) -> bool
     ensures result == (digit(c) || (c >= 97 && c <= 102))
-{ return digit(c) || (c >= 97 && c <= 102); }
+{
+    return digit(c) || (c >= 97 && c <= 102);
+}
 
-pub fn id_byte(i: i64, c: i64) -> bool
+pub fn id_byte(i: usize, c: u8) -> bool
     ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (c == 45)
     ensures (i != 8 && i != 13 && i != 18 && i != 23) ==> result == (lower_hex(c) || (c >= 65 && c <= 70))
 {
@@ -15,14 +42,18 @@ pub fn id_byte(i: i64, c: i64) -> bool
     return lower_hex(c) || (c >= 65 && c <= 70);
 }
 
+pub pred fn id_shape(s: str) -> bool {
+    return len(s) == 36 && (forall j in 0..len(s): id_byte(usize(j), u8(s[j])));
+}
+
 pub fn id_ok(s: str) -> bool
-    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+    ensures result == id_shape(s)
 {
     if len(s) != 36 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 36
-        invariant 0 <= i && i <= 36 && len(s) == 36
-        invariant (forall j in 0..i: id_byte(j, s[j]))
+        invariant i <= 36 && len(s) == 36
+        invariant (forall j in 0..i64(i): id_byte(usize(j), u8(s[j])))
         decreases 36 - i
     {
         if !id_byte(i, s[i]) { return false; }
@@ -31,8 +62,9 @@ pub fn id_ok(s: str) -> bool
     return true;
 }
 
-fn width(c: i64) -> i64
-    ensures 0 <= result && result <= 2
+// UTF-16 code units that one UTF-8 byte stands for.
+fn width(c: u8) -> usize
+    ensures result <= 2
     ensures c < 128 ==> result == 1
 {
     if c >= 128 && c < 192 { return 0; }
@@ -40,22 +72,20 @@ fn width(c: i64) -> i64
     return 1;
 }
 
-pub fn utf16_fits(s: str, max: i64) -> bool
-    ensures len(s) <= max ==> result
-    ensures max < 0 ==> !result
-    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+pub fn utf16_fits(s: str, max: usize) -> bool
+    ensures usize(len(s)) <= max ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (usize(len(s)) <= max)
 {
-    let n: i64 = len(s);
+    let n: usize = usize(len(s));
     if n <= max { return true; }
-    if max < 0 { return false; }
-    let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut units: usize = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
-        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        invariant n == usize(len(s)) && i <= n && units <= max && max < n
+        invariant (forall j in 0..i64(i): s[j] < 128) ==> units == i
         decreases n - i
     {
-        let w: i64 = width(s[i]);
+        let w: usize = width(s[i]);
         if w > max - units { return false; }
         units = units + w;
         i = i + 1;
@@ -63,202 +93,262 @@ pub fn utf16_fits(s: str, max: i64) -> bool
     return true;
 }
 
-// delegation.ts:17.
-pub fn decision_code(s: str) -> i64
-    ensures string_eq(s, "accept") ==> result == 1
-    ensures string_eq(s, "decline") ==> result == 2
-    ensures (!string_eq(s, "accept") && !string_eq(s, "decline")) ==> result == 0
+pub fn decision(s: str) -> Option<Decision>
+    ensures (is_some(result) && is_variant(some_val(result), Decision::Accept)) == string_eq(s, "accept")
+    ensures (is_some(result) && is_variant(some_val(result), Decision::Decline)) == string_eq(s, "decline")
 {
-    if string_eq(s, "accept") { return 1; }
-    if string_eq(s, "decline") { return 2; }
-    return 0;
+    if string_eq(s, "accept") { return Some(Decision::Accept); }
+    if string_eq(s, "decline") { return Some(Decision::Decline); }
+    return None;
 }
 
-// ROLE_IDS in shared/role-policy.ts:9 (LMAPLI-P1).
-pub fn role_code(s: str) -> i64
-    ensures string_eq(s, "research") ==> result == 1
-    ensures string_eq(s, "design") ==> result == 2
-    ensures string_eq(s, "implement") ==> result == 3
-    ensures string_eq(s, "verify") ==> result == 4
-    ensures string_eq(s, "review") ==> result == 5
-    ensures string_eq(s, "chores") ==> result == 6
-    ensures string_eq(s, "debate") ==> result == 7
-    ensures string_eq(s, "docs") ==> result == 8
-    ensures string_eq(s, "translate") ==> result == 9
-    ensures (!string_eq(s, "research") && !string_eq(s, "design") && !string_eq(s, "implement") && !string_eq(s, "verify") && !string_eq(s, "review") && !string_eq(s, "chores") && !string_eq(s, "debate") && !string_eq(s, "docs") && !string_eq(s, "translate")) ==> result == 0
+pub fn role(s: str) -> Option<RoleId>
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Research)) == string_eq(s, "research")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Design)) == string_eq(s, "design")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Implement)) == string_eq(s, "implement")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Verify)) == string_eq(s, "verify")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Review)) == string_eq(s, "review")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Chores)) == string_eq(s, "chores")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Debate)) == string_eq(s, "debate")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Docs)) == string_eq(s, "docs")
+    ensures (is_some(result) && is_variant(some_val(result), RoleId::Translate)) == string_eq(s, "translate")
 {
-    if string_eq(s, "research") { return 1; }
-    if string_eq(s, "design") { return 2; }
-    if string_eq(s, "implement") { return 3; }
-    if string_eq(s, "verify") { return 4; }
-    if string_eq(s, "review") { return 5; }
-    if string_eq(s, "chores") { return 6; }
-    if string_eq(s, "debate") { return 7; }
-    if string_eq(s, "docs") { return 8; }
-    if string_eq(s, "translate") { return 9; }
-    return 0;
+    if string_eq(s, "research") { return Some(RoleId::Research); }
+    if string_eq(s, "design") { return Some(RoleId::Design); }
+    if string_eq(s, "implement") { return Some(RoleId::Implement); }
+    if string_eq(s, "verify") { return Some(RoleId::Verify); }
+    if string_eq(s, "review") { return Some(RoleId::Review); }
+    if string_eq(s, "chores") { return Some(RoleId::Chores); }
+    if string_eq(s, "debate") { return Some(RoleId::Debate); }
+    if string_eq(s, "docs") { return Some(RoleId::Docs); }
+    if string_eq(s, "translate") { return Some(RoleId::Translate); }
+    return None;
 }
 
-// delegation.ts:80–86.
-pub fn change_action_code(s: str) -> i64
-    ensures string_eq(s, "apply") ==> result == 1
-    ensures string_eq(s, "undo") ==> result == 2
-    ensures string_eq(s, "discard") ==> result == 3
-    ensures string_eq(s, "cancel-schedule") ==> result == 4
-    ensures string_eq(s, "schedule-apply") ==> result == 5
-    ensures (!string_eq(s, "apply") && !string_eq(s, "undo") && !string_eq(s, "discard") && !string_eq(s, "cancel-schedule") && !string_eq(s, "schedule-apply")) ==> result == 0
+pub fn change_action(s: str) -> Option<ChangeAction>
+    ensures (is_some(result) && is_variant(some_val(result), ChangeAction::Apply)) == string_eq(s, "apply")
+    ensures (is_some(result) && is_variant(some_val(result), ChangeAction::Undo)) == string_eq(s, "undo")
+    ensures (is_some(result) && is_variant(some_val(result), ChangeAction::Discard)) == string_eq(s, "discard")
+    ensures (is_some(result) && is_variant(some_val(result), ChangeAction::CancelSchedule)) == string_eq(s, "cancel-schedule")
+    ensures (is_some(result) && is_variant(some_val(result), ChangeAction::ScheduleApply)) == string_eq(s, "schedule-apply")
 {
-    if string_eq(s, "apply") { return 1; }
-    if string_eq(s, "undo") { return 2; }
-    if string_eq(s, "discard") { return 3; }
-    if string_eq(s, "cancel-schedule") { return 4; }
-    if string_eq(s, "schedule-apply") { return 5; }
-    return 0;
+    if string_eq(s, "apply") { return Some(ChangeAction::Apply); }
+    if string_eq(s, "undo") { return Some(ChangeAction::Undo); }
+    if string_eq(s, "discard") { return Some(ChangeAction::Discard); }
+    if string_eq(s, "cancel-schedule") { return Some(ChangeAction::CancelSchedule); }
+    if string_eq(s, "schedule-apply") { return Some(ChangeAction::ScheduleApply); }
+    return None;
 }
 
-// UTF-16 length in delegation.ts:23.
 pub fn task_ok(s: str) -> bool
-    ensures (len(s) <= 20000) ==> result
+    ensures len(s) <= 20000 ==> result
     ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= 20000)
 {
     return utf16_fits(s, 20000);
 }
 
-// UTF-16 length in inputs/common.ts:42/119.
 pub fn folder_ok(s: str) -> bool
-    ensures (len(s) <= 4096) ==> result
+    ensures len(s) <= 4096 ==> result
     ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= 4096)
 {
     return utf16_fits(s, 4096);
 }
 
-// UTF-16 length in delegation.ts:39.
 pub fn version_ok(s: str) -> bool
     ensures (len(s) > 0 && len(s) <= 200) ==> result
+    ensures len(s) == 0 ==> !result
     ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) > 0 && len(s) <= 200)
 {
     return len(s) > 0 && utf16_fits(s, 200);
 }
 
-// Field states: 0 absent, 1 null, 2 expected type, 3 wrong type.
-pub fn optional_ok(state: i64, valid: bool) -> bool
-    ensures result == (state == 0 || (state == 2 && valid))
+pub fn stop(session: str, delegation: str) -> bool
+    ensures result == (id_shape(session) && id_shape(delegation))
 {
-    return state == 0 || (state == 2 && valid);
+    return id_ok(session) && id_ok(delegation);
 }
 
-pub fn keep(state: i64) -> i64
-    ensures state == 0 ==> result == 0
-    ensures state != 0 ==> result == 1
+pub fn retry(session: str, delegation: str) -> bool
+    ensures result == (id_shape(session) && id_shape(delegation))
 {
-    if state == 0 { return 0; }
-    return 1;
+    return id_ok(session) && id_ok(delegation);
 }
 
-// Skip states: 0 absent, 1 true, 2 false, 3 other.
-pub fn skip_ok(skip: i64) -> bool
-    ensures result == (skip == 0 || skip == 1 || skip == 2)
+pub fn release(session: str, delegation: str) -> bool
+    ensures result == (id_shape(session) && id_shape(delegation))
 {
-    return skip == 0 || skip == 1 || skip == 2;
+    return id_ok(session) && id_ok(delegation);
 }
 
-pub fn apply_code(skip: i64) -> i64
-    ensures skip == 1 ==> result == 2
-    ensures skip != 1 ==> result == 1
+pub fn steer(session: str, turn: str, steer: str) -> bool
+    ensures result == (id_shape(session) && id_shape(turn) && id_shape(steer))
 {
-    if skip == 1 { return 2; }
-    return 1;
+    return id_ok(session) && id_ok(turn) && id_ok(steer);
 }
 
-pub fn stop_verdict(session: str, delegation: str) -> i64
-    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))))
-    ensures result == 0 || result == 1
+pub fn approval(session: str, delegation: str, approval: str, decision: Option<Decision>) -> Option<Decision>
+    ensures is_some(result) == (id_shape(session) && id_shape(delegation) && id_shape(approval) && is_some(decision))
+    ensures is_some(result) ==> is_variant(some_val(result), Decision::Accept) == is_variant(some_val(decision), Decision::Accept)
 {
-    if id_ok(session) && id_ok(delegation) { return 1; }
-    return 0;
+    if !id_ok(session) || !id_ok(delegation) || !id_ok(approval) { return None; }
+    return decision;
 }
 
-pub fn retry_verdict(session: str, delegation: str) -> i64
-    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))))
-    ensures result == 0 || result == 1
+// None rejects the request; Some(kept) says whether the reader keeps skipConflicts.
+fn skip_slot(skip: SkipConflicts) -> Option<bool>
+    ensures is_some(result) == !is_variant(skip, SkipConflicts::Wrong)
+    ensures is_some(result) ==> some_val(result) == is_variant(skip, SkipConflicts::Yes)
 {
-    if id_ok(session) && id_ok(delegation) { return 1; }
-    return 0;
-}
-
-pub fn release_verdict(session: str, delegation: str) -> i64
-    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))))
-    ensures result == 0 || result == 1
-{
-    if id_ok(session) && id_ok(delegation) { return 1; }
-    return 0;
-}
-
-pub fn steer_verdict(session: str, turn: str, steer: str) -> i64
-    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(turn) == 36 && (forall j in 0..len(turn): id_byte(j, turn[j]))) && (len(steer) == 36 && (forall j in 0..len(steer): id_byte(j, steer[j]))))
-    ensures result == 0 || result == 1
-{
-    if id_ok(session) && id_ok(turn) && id_ok(steer) { return 1; }
-    return 0;
-}
-
-pub fn approval_verdict(session: str, delegation: str, approval: str, decision: i64) -> i64
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(approval) == 36 && (forall j in 0..len(approval): id_byte(j, approval[j]))) && (decision == 1 || decision == 2)) ==> result == decision
-    ensures !((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(approval) == 36 && (forall j in 0..len(approval): id_byte(j, approval[j]))) && (decision == 1 || decision == 2)) ==> result == 0
-{
-    if id_ok(session) && id_ok(delegation) && id_ok(approval) && (decision == 1 || decision == 2) { return decision; }
-    return 0;
-}
-
-pub fn view_verdict(session: str, delegation: str, action: i64, attempt: str, skip: i64) -> i64
-    ensures (action == 1 && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip)) ==> result == apply_code(skip)
-    ensures !(action == 1 && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip)) ==> result == 0
-{
-    if action == 1 && id_ok(session) && id_ok(delegation) && id_ok(attempt) && skip_ok(skip) { return apply_code(skip); }
-    return 0;
-}
-
-pub fn change_verdict(session: str, delegation: str, action: i64, attempt: str, version: str, skip: i64) -> i64
-    ensures !((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j])))) ==> result == 0
-    ensures (action == 1 && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip) && 0 < len(version) && len(version) <= 200) ==> result == apply_code(skip)
-    ensures (action == 1 && (!((len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip)) || len(version) == 0 || (len(version) > 200 && (forall j in 0..len(version): version[j] < 128)))) ==> result == 0
-    ensures action == 1 ==> (result == 0 || result == apply_code(skip))
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 2) ==> result == 3
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 3) ==> result == 4
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 4) ==> result == 5
-    ensures (result == 6) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 5 && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))))
-    ensures (action == 5 && !(len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j])))) ==> result == 0
-    ensures (action < 1 || action > 5) ==> result == 0
-{
-    if !id_ok(session) || !id_ok(delegation) { return 0; }
-    if action == 1 {
-        if id_ok(attempt) && version_ok(version) && skip_ok(skip) { return apply_code(skip); }
-        return 0;
+    match skip {
+        SkipConflicts::Absent => { return Some(false); }
+        SkipConflicts::Yes => { return Some(true); }
+        SkipConflicts::No => { return Some(false); }
+        SkipConflicts::Wrong => { return None; }
     }
-    if action == 2 { return 3; }
-    if action == 3 { return 4; }
-    if action == 4 { return 5; }
-    if action == 5 && id_ok(attempt) { return 6; }
-    return 0;
 }
 
-// Target codes: 0 absent, 1 retained, 2 plain error, 3 wire error.
-// Result: shape error 1, target error 2/3, or 10 plus the keep mask (target adds 32).
-pub fn direct_verdict(session: str, client: str, task_string: bool, task: str, role_state: i64, role: i64,
-                      mode: i64, folder_state: i64, folder: str, continuation: i64, timeout: i64, target: i64) -> i64
-    ensures (!((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true)) || (len(task) > 20000 && (forall j in 0..len(task): task[j] < 128)) || (folder_state == 2 && len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) ==> result == 1
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target == 2) ==> result == 2
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target == 3) ==> result == 3
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target == 1) ==> result == 10 + keep(role_state) + 2 * keep(mode) + 4 * keep(folder_state) + 8 * keep(continuation) + 16 * keep(timeout) + 32
-    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target != 1 && target != 2 && target != 3) ==> result == 10 + keep(role_state) + 2 * keep(mode) + 4 * keep(folder_state) + 8 * keep(continuation) + 16 * keep(timeout)
+pub fn view(action: Option<ChangeAction>, session: str, delegation: str, attempt: str, skip: SkipConflicts) -> Option<bool>
+    ensures is_some(result) == (is_some(action) && is_variant(some_val(action), ChangeAction::Apply) && id_shape(session) && id_shape(delegation) && id_shape(attempt) && !is_variant(skip, SkipConflicts::Wrong))
+    ensures is_some(result) ==> some_val(result) == is_variant(skip, SkipConflicts::Yes)
 {
-    if !id_ok(session) || !id_ok(client) || !task_string || !task_ok(task)
-        || !optional_ok(role_state, 1 <= role && role <= 9) || !optional_ok(mode, true)
-        || !(folder_state == 0 || (folder_state == 2 && folder_ok(folder)))
-        || !optional_ok(continuation, true) || !optional_ok(timeout, true) { return 1; }
-    if target == 2 { return 2; }
-    if target == 3 { return 3; }
-    let code: i64 = 10 + keep(role_state) + 2 * keep(mode) + 4 * keep(folder_state) + 8 * keep(continuation) + 16 * keep(timeout);
-    if target == 1 { return code + 32; }
-    return code;
+    match action {
+        None => { return None; }
+        Some(a) => {
+            match a {
+                ChangeAction::Apply => {}
+                _ => { return None; }
+            }
+        }
+    }
+    if !id_ok(session) || !id_ok(delegation) || !id_ok(attempt) { return None; }
+    return skip_slot(skip);
+}
+
+pub fn change(session: str, delegation: str, action: Option<ChangeAction>, attempt: str, version: str, skip: SkipConflicts) -> Option<ChangeRead>
+    ensures !(id_shape(session) && id_shape(delegation) && is_some(action)) ==> !is_some(result)
+    ensures (is_some(result) && is_variant(some_val(result), ChangeRead::Apply)) ==> (id_shape(session) && id_shape(delegation) && is_some(action) && is_variant(some_val(action), ChangeAction::Apply) && id_shape(attempt) && !is_variant(skip, SkipConflicts::Wrong) && len(version) > 0 && variant_field(some_val(result), ChangeRead::Apply, skip_conflicts) == is_variant(skip, SkipConflicts::Yes))
+    ensures (id_shape(session) && id_shape(delegation) && is_some(action) && is_variant(some_val(action), ChangeAction::Apply) && id_shape(attempt) && !is_variant(skip, SkipConflicts::Wrong) && len(version) > 0 && len(version) <= 200) ==> (is_some(result) && is_variant(some_val(result), ChangeRead::Apply))
+    ensures (is_some(action) && is_variant(some_val(action), ChangeAction::Apply) && (!id_shape(attempt) || len(version) == 0 || is_variant(skip, SkipConflicts::Wrong))) ==> !is_some(result)
+    ensures (is_some(action) && is_variant(some_val(action), ChangeAction::Apply) && len(version) > 200 && (forall j in 0..len(version): version[j] < 128)) ==> !is_some(result)
+    ensures (is_some(result) && is_variant(some_val(result), ChangeRead::Undo)) == (id_shape(session) && id_shape(delegation) && is_some(action) && is_variant(some_val(action), ChangeAction::Undo))
+    ensures (is_some(result) && is_variant(some_val(result), ChangeRead::Discard)) == (id_shape(session) && id_shape(delegation) && is_some(action) && is_variant(some_val(action), ChangeAction::Discard))
+    ensures (is_some(result) && is_variant(some_val(result), ChangeRead::CancelSchedule)) == (id_shape(session) && id_shape(delegation) && is_some(action) && is_variant(some_val(action), ChangeAction::CancelSchedule))
+    ensures (is_some(result) && is_variant(some_val(result), ChangeRead::ScheduleApply)) == (id_shape(session) && id_shape(delegation) && is_some(action) && is_variant(some_val(action), ChangeAction::ScheduleApply) && id_shape(attempt))
+    ensures (is_some(action) && is_variant(some_val(action), ChangeAction::ScheduleApply) && !id_shape(attempt)) ==> !is_some(result)
+{
+    if !id_ok(session) || !id_ok(delegation) { return None; }
+    match action {
+        None => { return None; }
+        Some(a) => {
+            match a {
+                ChangeAction::Apply => {
+                    if !id_ok(attempt) || !version_ok(version) { return None; }
+                    match skip_slot(skip) {
+                        None => { return None; }
+                        Some(kept) => { return Some(ChangeRead::Apply(kept)); }
+                    }
+                }
+                ChangeAction::Undo => { return Some(ChangeRead::Undo); }
+                ChangeAction::Discard => { return Some(ChangeRead::Discard); }
+                ChangeAction::CancelSchedule => { return Some(ChangeRead::CancelSchedule); }
+                ChangeAction::ScheduleApply => {
+                    if id_ok(attempt) { return Some(ChangeRead::ScheduleApply); }
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+// An optional string field: None is a shape error; Some(kept). `max` is None where Lair sets no cap.
+fn text_slot(f: TextField, max: Option<usize>) -> Option<bool>
+    ensures is_variant(f, TextField::Absent) ==> is_some(result)
+    ensures is_variant(f, TextField::Wrong) ==> !is_some(result)
+    ensures is_some(result) ==> some_val(result) == !is_variant(f, TextField::Absent)
+    ensures (is_variant(f, TextField::Text) && !is_some(max)) ==> is_some(result)
+    ensures (is_variant(f, TextField::Text) && is_some(max) && usize(len(variant_field(f, TextField::Text, value))) <= some_val(max)) ==> is_some(result)
+    ensures (is_variant(f, TextField::Text) && is_some(max) && usize(len(variant_field(f, TextField::Text, value))) > some_val(max) && (forall j in 0..len(variant_field(f, TextField::Text, value)): variant_field(f, TextField::Text, value)[j] < 128)) ==> !is_some(result)
+{
+    match f {
+        TextField::Absent => { return Some(false); }
+        TextField::Wrong => { return None; }
+        TextField::Text(value) => {
+            match max {
+                None => { return Some(true); }
+                Some(m) => {
+                    if utf16_fits(value, m) { return Some(true); }
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+fn role_slot(f: TextField) -> Option<bool>
+    ensures is_variant(f, TextField::Absent) ==> is_some(result)
+    ensures is_variant(f, TextField::Wrong) ==> !is_some(result)
+    ensures is_some(result) ==> some_val(result) == !is_variant(f, TextField::Absent)
+    ensures is_variant(f, TextField::Text) ==> is_some(result) == (string_eq(variant_field(f, TextField::Text, value), "research") || string_eq(variant_field(f, TextField::Text, value), "design") || string_eq(variant_field(f, TextField::Text, value), "implement") || string_eq(variant_field(f, TextField::Text, value), "verify") || string_eq(variant_field(f, TextField::Text, value), "review") || string_eq(variant_field(f, TextField::Text, value), "chores") || string_eq(variant_field(f, TextField::Text, value), "debate") || string_eq(variant_field(f, TextField::Text, value), "docs") || string_eq(variant_field(f, TextField::Text, value), "translate"))
+{
+    match f {
+        TextField::Absent => { return Some(false); }
+        TextField::Wrong => { return None; }
+        TextField::Text(value) => {
+            match role(value) {
+                None => { return None; }
+                Some(r) => { return Some(true); }
+            }
+        }
+    }
+}
+
+// Every shape check comes before the target outcome.
+pub fn direct(input: DirectInput) -> DirectVerdict
+    ensures (!((len(input.session) == 36 && (forall j in 0..len(input.session): id_byte(usize(j), u8(input.session[j])))) && (len(input.client) == 36 && (forall j in 0..len(input.client): id_byte(usize(j), u8(input.client[j]))))) || !is_some(input.task) || is_variant(input.role, TextField::Wrong) || (is_variant(input.role, TextField::Text) && !(string_eq(variant_field(input.role, TextField::Text, value), "research") || string_eq(variant_field(input.role, TextField::Text, value), "design") || string_eq(variant_field(input.role, TextField::Text, value), "implement") || string_eq(variant_field(input.role, TextField::Text, value), "verify") || string_eq(variant_field(input.role, TextField::Text, value), "review") || string_eq(variant_field(input.role, TextField::Text, value), "chores") || string_eq(variant_field(input.role, TextField::Text, value), "debate") || string_eq(variant_field(input.role, TextField::Text, value), "docs") || string_eq(variant_field(input.role, TextField::Text, value), "translate"))) || is_variant(input.mode, TextField::Wrong) || is_variant(input.folder, TextField::Wrong) || is_variant(input.continuation, TextField::Wrong) || is_variant(input.timeout, ValueField::Wrong)) ==> is_variant(result, DirectVerdict::Shape)
+    ensures (is_some(input.task) && len(some_val(input.task)) > 20000 && (forall j in 0..len(some_val(input.task)): some_val(input.task)[j] < 128)) ==> is_variant(result, DirectVerdict::Shape)
+    ensures (is_variant(input.folder, TextField::Text) && len(variant_field(input.folder, TextField::Text, value)) > 4096 && (forall j in 0..len(variant_field(input.folder, TextField::Text, value)): variant_field(input.folder, TextField::Text, value)[j] < 128)) ==> is_variant(result, DirectVerdict::Shape)
+    ensures ((len(input.session) == 36 && (forall j in 0..len(input.session): id_byte(usize(j), u8(input.session[j])))) && (len(input.client) == 36 && (forall j in 0..len(input.client): id_byte(usize(j), u8(input.client[j])))) && is_some(input.task) && len(some_val(input.task)) <= 20000 && !is_variant(input.role, TextField::Wrong) && (is_variant(input.role, TextField::Text) ==> (string_eq(variant_field(input.role, TextField::Text, value), "research") || string_eq(variant_field(input.role, TextField::Text, value), "design") || string_eq(variant_field(input.role, TextField::Text, value), "implement") || string_eq(variant_field(input.role, TextField::Text, value), "verify") || string_eq(variant_field(input.role, TextField::Text, value), "review") || string_eq(variant_field(input.role, TextField::Text, value), "chores") || string_eq(variant_field(input.role, TextField::Text, value), "debate") || string_eq(variant_field(input.role, TextField::Text, value), "docs") || string_eq(variant_field(input.role, TextField::Text, value), "translate"))) && !is_variant(input.mode, TextField::Wrong) && !is_variant(input.folder, TextField::Wrong) && (is_variant(input.folder, TextField::Text) ==> len(variant_field(input.folder, TextField::Text, value)) <= 4096) && !is_variant(input.continuation, TextField::Wrong) && !is_variant(input.timeout, ValueField::Wrong) && is_variant(input.target, TargetOutcome::PlainError)) ==> is_variant(result, DirectVerdict::TargetError)
+    ensures ((len(input.session) == 36 && (forall j in 0..len(input.session): id_byte(usize(j), u8(input.session[j])))) && (len(input.client) == 36 && (forall j in 0..len(input.client): id_byte(usize(j), u8(input.client[j])))) && is_some(input.task) && len(some_val(input.task)) <= 20000 && !is_variant(input.role, TextField::Wrong) && (is_variant(input.role, TextField::Text) ==> (string_eq(variant_field(input.role, TextField::Text, value), "research") || string_eq(variant_field(input.role, TextField::Text, value), "design") || string_eq(variant_field(input.role, TextField::Text, value), "implement") || string_eq(variant_field(input.role, TextField::Text, value), "verify") || string_eq(variant_field(input.role, TextField::Text, value), "review") || string_eq(variant_field(input.role, TextField::Text, value), "chores") || string_eq(variant_field(input.role, TextField::Text, value), "debate") || string_eq(variant_field(input.role, TextField::Text, value), "docs") || string_eq(variant_field(input.role, TextField::Text, value), "translate"))) && !is_variant(input.mode, TextField::Wrong) && !is_variant(input.folder, TextField::Wrong) && (is_variant(input.folder, TextField::Text) ==> len(variant_field(input.folder, TextField::Text, value)) <= 4096) && !is_variant(input.continuation, TextField::Wrong) && !is_variant(input.timeout, ValueField::Wrong) && is_variant(input.target, TargetOutcome::WireError)) ==> is_variant(result, DirectVerdict::TargetWireError)
+    ensures ((len(input.session) == 36 && (forall j in 0..len(input.session): id_byte(usize(j), u8(input.session[j])))) && (len(input.client) == 36 && (forall j in 0..len(input.client): id_byte(usize(j), u8(input.client[j])))) && is_some(input.task) && len(some_val(input.task)) <= 20000 && !is_variant(input.role, TextField::Wrong) && (is_variant(input.role, TextField::Text) ==> (string_eq(variant_field(input.role, TextField::Text, value), "research") || string_eq(variant_field(input.role, TextField::Text, value), "design") || string_eq(variant_field(input.role, TextField::Text, value), "implement") || string_eq(variant_field(input.role, TextField::Text, value), "verify") || string_eq(variant_field(input.role, TextField::Text, value), "review") || string_eq(variant_field(input.role, TextField::Text, value), "chores") || string_eq(variant_field(input.role, TextField::Text, value), "debate") || string_eq(variant_field(input.role, TextField::Text, value), "docs") || string_eq(variant_field(input.role, TextField::Text, value), "translate"))) && !is_variant(input.mode, TextField::Wrong) && !is_variant(input.folder, TextField::Wrong) && (is_variant(input.folder, TextField::Text) ==> len(variant_field(input.folder, TextField::Text, value)) <= 4096) && !is_variant(input.continuation, TextField::Wrong) && !is_variant(input.timeout, ValueField::Wrong) && (is_variant(input.target, TargetOutcome::Absent) || is_variant(input.target, TargetOutcome::Kept))) ==> is_variant(result, DirectVerdict::Read)
+    ensures is_variant(result, DirectVerdict::Read) ==> (variant_field(result, DirectVerdict::Read, keep).role == !is_variant(input.role, TextField::Absent) && variant_field(result, DirectVerdict::Read, keep).mode == !is_variant(input.mode, TextField::Absent) && variant_field(result, DirectVerdict::Read, keep).folder == !is_variant(input.folder, TextField::Absent) && variant_field(result, DirectVerdict::Read, keep).continuation == !is_variant(input.continuation, TextField::Absent) && variant_field(result, DirectVerdict::Read, keep).timeout == is_variant(input.timeout, ValueField::Present) && variant_field(result, DirectVerdict::Read, keep).target == is_variant(input.target, TargetOutcome::Kept))
+{
+    if !id_ok(input.session) || !id_ok(input.client) { return DirectVerdict::Shape; }
+    match input.task {
+        None => { return DirectVerdict::Shape; }
+        Some(task) => { if !task_ok(task) { return DirectVerdict::Shape; } }
+    }
+    let mut role_kept: bool = false;
+    match role_slot(input.role) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { role_kept = kept; }
+    }
+    let mut mode_kept: bool = false;
+    match text_slot(input.mode, None) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { mode_kept = kept; }
+    }
+    let mut folder_kept: bool = false;
+    match text_slot(input.folder, Some(4096)) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { folder_kept = kept; }
+    }
+    let mut continuation_kept: bool = false;
+    match text_slot(input.continuation, None) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { continuation_kept = kept; }
+    }
+    let mut timeout_kept: bool = false;
+    match input.timeout {
+        ValueField::Absent => { timeout_kept = false; }
+        ValueField::Present => { timeout_kept = true; }
+        ValueField::Wrong => { return DirectVerdict::Shape; }
+    }
+    let mut target_kept: bool = false;
+    match input.target {
+        TargetOutcome::Absent => { target_kept = false; }
+        TargetOutcome::Kept => { target_kept = true; }
+        TargetOutcome::PlainError => { return DirectVerdict::TargetError; }
+        TargetOutcome::WireError => { return DirectVerdict::TargetWireError; }
+    }
+    return DirectVerdict::Read(DirectKeep { role: role_kept, mode: mode_kept, folder: folder_kept, continuation: continuation_kept, timeout: timeout_kept, target: target_kept });
 }

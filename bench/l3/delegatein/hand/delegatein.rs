@@ -1,150 +1,262 @@
-// Lair 8bd72631, inputs/delegation.ts.
-pub fn digit(c: u8) -> bool { (b'0'..=b'9').contains(&c) }
-pub fn lower_hex(c: u8) -> bool { digit(c) || (b'a'..=b'f').contains(&c) }
+// Hand Rust for Lair's delegation input readers (src/backend/inputs/delegation.ts at dc75b4738): which field shapes
+// each reader accepts and which optional fields it keeps. root.pruv follows this file function by function and type
+// by type.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision { Accept, Decline }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoleId { Research, Design, Implement, Verify, Review, Chores, Debate, Docs, Translate }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeAction { Apply, Undo, Discard, CancelSchedule, ScheduleApply }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipConflicts { Absent, Yes, No, Wrong }
+
+#[derive(Clone, Debug)]
+pub enum TextField { Absent, Wrong, Text(String) }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueField { Absent, Wrong, Present }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetOutcome { Absent, Kept, PlainError, WireError }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeRead { Apply(bool), Undo, Discard, CancelSchedule, ScheduleApply }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectKeep { pub role: bool, pub mode: bool, pub folder: bool, pub continuation: bool, pub timeout: bool, pub target: bool }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectVerdict { Shape, TargetError, TargetWireError, Read(DirectKeep) }
+
+#[derive(Clone, Debug)]
+pub struct DirectInput { pub session: String, pub client: String, pub task: Option<String>, pub role: TextField, pub mode: TextField, pub folder: TextField, pub continuation: TextField, pub timeout: ValueField, pub target: TargetOutcome }
+
+pub fn digit(c: u8) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+pub fn lower_hex(c: u8) -> bool {
+    return digit(c) || (c >= 97 && c <= 102);
+}
+
 pub fn id_byte(i: usize, c: u8) -> bool {
-    if i == 8 || i == 13 || i == 18 || i == 23 { return c == b'-'; }
-    lower_hex(c) || (b'A'..=b'F').contains(&c)
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
 }
+
 pub fn id_ok(s: &str) -> bool {
-    s.len() == 36 && s.bytes().enumerate().all(|(i, c)| id_byte(i, c))
+    if s.len() != 36 { return false; }
+    let mut i: usize = 0;
+    while i < 36 {
+        if !id_byte(i, s.as_bytes()[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
 }
+
+// UTF-16 code units that one UTF-8 byte stands for.
 fn width(c: u8) -> usize {
     if c >= 128 && c < 192 { return 0; }
     if c >= 240 { return 2; }
-    1
+    return 1;
 }
-pub fn utf16_fits(s: &str, max: i64) -> bool {
-    let Ok(max) = usize::try_from(max) else { return false; };
+
+pub fn utf16_fits(s: &str, max: usize) -> bool {
     if s.len() <= max { return true; }
-    let mut units = 0;
-    for c in s.bytes() {
-        let w = width(c);
+    let mut units: usize = 0;
+    let mut i: usize = 0;
+    while i < s.len() {
+        let w: usize = width(s.as_bytes()[i]);
         if w > max - units { return false; }
-        units += w;
+        units = units + w;
+        i = i + 1;
     }
-    true
+    return true;
 }
 
-// delegation.ts:17.
-pub fn decision_code(s: &str) -> i64 {
-    if s == "accept" { return 1; }
-    if s == "decline" { return 2; }
-    0
+pub fn decision(s: &str) -> Option<Decision> {
+    if s == "accept" { return Some(Decision::Accept); }
+    if s == "decline" { return Some(Decision::Decline); }
+    return None;
 }
 
-// ROLE_IDS in shared/role-policy.ts:9 (LMAPLI-P1).
-pub fn role_code(s: &str) -> i64 {
-    if s == "research" { return 1; }
-    if s == "design" { return 2; }
-    if s == "implement" { return 3; }
-    if s == "verify" { return 4; }
-    if s == "review" { return 5; }
-    if s == "chores" { return 6; }
-    if s == "debate" { return 7; }
-    if s == "docs" { return 8; }
-    if s == "translate" { return 9; }
-    0
+pub fn role(s: &str) -> Option<RoleId> {
+    if s == "research" { return Some(RoleId::Research); }
+    if s == "design" { return Some(RoleId::Design); }
+    if s == "implement" { return Some(RoleId::Implement); }
+    if s == "verify" { return Some(RoleId::Verify); }
+    if s == "review" { return Some(RoleId::Review); }
+    if s == "chores" { return Some(RoleId::Chores); }
+    if s == "debate" { return Some(RoleId::Debate); }
+    if s == "docs" { return Some(RoleId::Docs); }
+    if s == "translate" { return Some(RoleId::Translate); }
+    return None;
 }
 
-// delegation.ts:80–86.
-pub fn change_action_code(s: &str) -> i64 {
-    if s == "apply" { return 1; }
-    if s == "undo" { return 2; }
-    if s == "discard" { return 3; }
-    if s == "cancel-schedule" { return 4; }
-    if s == "schedule-apply" { return 5; }
-    0
+pub fn change_action(s: &str) -> Option<ChangeAction> {
+    if s == "apply" { return Some(ChangeAction::Apply); }
+    if s == "undo" { return Some(ChangeAction::Undo); }
+    if s == "discard" { return Some(ChangeAction::Discard); }
+    if s == "cancel-schedule" { return Some(ChangeAction::CancelSchedule); }
+    if s == "schedule-apply" { return Some(ChangeAction::ScheduleApply); }
+    return None;
 }
 
-// UTF-16 length in delegation.ts:23.
 pub fn task_ok(s: &str) -> bool {
-    utf16_fits(s, 20000)
+    return utf16_fits(s, 20000);
 }
 
-// UTF-16 length in inputs/common.ts:42/119.
 pub fn folder_ok(s: &str) -> bool {
-    utf16_fits(s, 4096)
+    return utf16_fits(s, 4096);
 }
 
-// UTF-16 length in delegation.ts:39.
 pub fn version_ok(s: &str) -> bool {
-    s.len() > 0 && utf16_fits(s, 200)
+    return s.len() > 0 && utf16_fits(s, 200);
 }
 
-// Field states: 0 absent, 1 null, 2 expected type, 3 wrong type.
-pub fn optional_ok(state: i64, valid: bool) -> bool {
-    state == 0 || (state == 2 && valid)
+pub fn stop(session: &str, delegation: &str) -> bool {
+    return id_ok(session) && id_ok(delegation);
 }
 
-pub fn keep(state: i64) -> i64 {
-    if state == 0 { return 0; }
-    1
+pub fn retry(session: &str, delegation: &str) -> bool {
+    return id_ok(session) && id_ok(delegation);
 }
 
-// Skip states: 0 absent, 1 true, 2 false, 3 other.
-pub fn skip_ok(skip: i64) -> bool {
-    skip == 0 || skip == 1 || skip == 2
+pub fn release(session: &str, delegation: &str) -> bool {
+    return id_ok(session) && id_ok(delegation);
 }
 
-pub fn apply_code(skip: i64) -> i64 {
-    if skip == 1 { return 2; }
-    1
+pub fn steer(session: &str, turn: &str, steer: &str) -> bool {
+    return id_ok(session) && id_ok(turn) && id_ok(steer);
 }
 
-pub fn stop_verdict(session: &str, delegation: &str) -> i64 {
-    if id_ok(session) && id_ok(delegation) { return 1; }
-    0
+pub fn approval(session: &str, delegation: &str, approval: &str, decision: Option<Decision>) -> Option<Decision> {
+    if !id_ok(session) || !id_ok(delegation) || !id_ok(approval) { return None; }
+    return decision;
 }
 
-pub fn retry_verdict(session: &str, delegation: &str) -> i64 {
-    if id_ok(session) && id_ok(delegation) { return 1; }
-    0
-}
-
-pub fn release_verdict(session: &str, delegation: &str) -> i64 {
-    if id_ok(session) && id_ok(delegation) { return 1; }
-    0
-}
-
-pub fn steer_verdict(session: &str, turn: &str, steer: &str) -> i64 {
-    if id_ok(session) && id_ok(turn) && id_ok(steer) { return 1; }
-    0
-}
-
-pub fn approval_verdict(session: &str, delegation: &str, approval: &str, decision: i64) -> i64 {
-    if id_ok(session) && id_ok(delegation) && id_ok(approval) && (decision == 1 || decision == 2) { return decision; }
-    0
-}
-
-pub fn view_verdict(session: &str, delegation: &str, action: i64, attempt: &str, skip: i64) -> i64 {
-    if action == 1 && id_ok(session) && id_ok(delegation) && id_ok(attempt) && skip_ok(skip) { return apply_code(skip); }
-    0
-}
-
-pub fn change_verdict(session: &str, delegation: &str, action: i64, attempt: &str, version: &str, skip: i64) -> i64 {
-    if !id_ok(session) || !id_ok(delegation) { return 0; }
-    if action == 1 {
-        if id_ok(attempt) && version_ok(version) && skip_ok(skip) { return apply_code(skip); }
-        return 0;
+// None rejects the request; Some(kept) says whether the reader keeps skipConflicts.
+fn skip_slot(skip: SkipConflicts) -> Option<bool> {
+    match skip {
+        SkipConflicts::Absent => { return Some(false); }
+        SkipConflicts::Yes => { return Some(true); }
+        SkipConflicts::No => { return Some(false); }
+        SkipConflicts::Wrong => { return None; }
     }
-    if action == 2 { return 3; }
-    if action == 3 { return 4; }
-    if action == 4 { return 5; }
-    if action == 5 && id_ok(attempt) { return 6; }
-    0
 }
 
-// Target codes: 0 absent, 1 retained, 2 plain error, 3 wire error.
-// Result: shape error 1, target error 2/3, or 10 plus the keep mask (target adds 32).
-pub fn direct_verdict(session: &str, client: &str, task_string: bool, task: &str, role_state: i64, role: i64,
-                      mode: i64, folder_state: i64, folder: &str, continuation: i64, timeout: i64, target: i64) -> i64 {
-    if !id_ok(session) || !id_ok(client) || !task_string || !task_ok(task)
-        || !optional_ok(role_state, 1 <= role && role <= 9) || !optional_ok(mode, true)
-        || !(folder_state == 0 || (folder_state == 2 && folder_ok(folder)))
-        || !optional_ok(continuation, true) || !optional_ok(timeout, true) { return 1; }
-    if target == 2 { return 2; }
-    if target == 3 { return 3; }
-    let code: i64 = 10 + keep(role_state) + 2 * keep(mode) + 4 * keep(folder_state) + 8 * keep(continuation) + 16 * keep(timeout);
-    if target == 1 { return code + 32; }
-    code
+pub fn view(action: Option<ChangeAction>, session: &str, delegation: &str, attempt: &str, skip: SkipConflicts) -> Option<bool> {
+    match action {
+        None => { return None; }
+        Some(a) => {
+            match a {
+                ChangeAction::Apply => {}
+                _ => { return None; }
+            }
+        }
+    }
+    if !id_ok(session) || !id_ok(delegation) || !id_ok(attempt) { return None; }
+    return skip_slot(skip);
+}
+
+pub fn change(session: &str, delegation: &str, action: Option<ChangeAction>, attempt: &str, version: &str, skip: SkipConflicts) -> Option<ChangeRead> {
+    if !id_ok(session) || !id_ok(delegation) { return None; }
+    match action {
+        None => { return None; }
+        Some(a) => {
+            match a {
+                ChangeAction::Apply => {
+                    if !id_ok(attempt) || !version_ok(version) { return None; }
+                    match skip_slot(skip) {
+                        None => { return None; }
+                        Some(kept) => { return Some(ChangeRead::Apply(kept)); }
+                    }
+                }
+                ChangeAction::Undo => { return Some(ChangeRead::Undo); }
+                ChangeAction::Discard => { return Some(ChangeRead::Discard); }
+                ChangeAction::CancelSchedule => { return Some(ChangeRead::CancelSchedule); }
+                ChangeAction::ScheduleApply => {
+                    if id_ok(attempt) { return Some(ChangeRead::ScheduleApply); }
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+// An optional string field: None is a shape error; Some(kept). `max` is None where Lair sets no cap.
+fn text_slot(f: &TextField, max: Option<usize>) -> Option<bool> {
+    match f {
+        TextField::Absent => { return Some(false); }
+        TextField::Wrong => { return None; }
+        TextField::Text(value) => {
+            match max {
+                None => { return Some(true); }
+                Some(m) => {
+                    if utf16_fits(value, m) { return Some(true); }
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+fn role_slot(f: &TextField) -> Option<bool> {
+    match f {
+        TextField::Absent => { return Some(false); }
+        TextField::Wrong => { return None; }
+        TextField::Text(value) => {
+            match role(value) {
+                None => { return None; }
+                Some(_) => { return Some(true); }
+            }
+        }
+    }
+}
+
+// Every shape check comes before the target outcome.
+pub fn direct(input: &DirectInput) -> DirectVerdict {
+    if !id_ok(&input.session) || !id_ok(&input.client) { return DirectVerdict::Shape; }
+    match &input.task {
+        None => { return DirectVerdict::Shape; }
+        Some(task) => { if !task_ok(task) { return DirectVerdict::Shape; } }
+    }
+    let mut role_kept: bool = false;
+    match role_slot(&input.role) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { role_kept = kept; }
+    }
+    let mut mode_kept: bool = false;
+    match text_slot(&input.mode, None) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { mode_kept = kept; }
+    }
+    let mut folder_kept: bool = false;
+    match text_slot(&input.folder, Some(4096)) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { folder_kept = kept; }
+    }
+    let mut continuation_kept: bool = false;
+    match text_slot(&input.continuation, None) {
+        None => { return DirectVerdict::Shape; }
+        Some(kept) => { continuation_kept = kept; }
+    }
+    let mut timeout_kept: bool = false;
+    match input.timeout {
+        ValueField::Absent => { timeout_kept = false; }
+        ValueField::Present => { timeout_kept = true; }
+        ValueField::Wrong => { return DirectVerdict::Shape; }
+    }
+    let mut target_kept: bool = false;
+    match input.target {
+        TargetOutcome::Absent => { target_kept = false; }
+        TargetOutcome::Kept => { target_kept = true; }
+        TargetOutcome::PlainError => { return DirectVerdict::TargetError; }
+        TargetOutcome::WireError => { return DirectVerdict::TargetWireError; }
+    }
+    return DirectVerdict::Read(DirectKeep { role: role_kept, mode: mode_kept, folder: folder_kept, continuation: continuation_kept, timeout: timeout_kept, target: target_kept });
 }
