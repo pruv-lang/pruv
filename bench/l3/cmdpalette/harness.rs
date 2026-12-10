@@ -1,3 +1,4 @@
+// Test harness for Lair dc75b4738 palette decisions: packets in, hand and Pruv answers (or timing) out.
 #![allow(dead_code)]
 #[path = "@HAND@"] mod hand;
 #[allow(unused_parens)]
@@ -12,11 +13,8 @@ mod rust_storage {
 mod hand_lane {
     pub use super::{hand::*, rust_storage::*};
     pub use super::rust_storage::vector as back_flags;
-    pub fn raw_count(id: String, is_int: bool, n: i64) -> RawCount {
-        RawCount { id, value: if is_int { CountVal::Int(n) } else { CountVal::Other } }
-    }
-    pub fn sessions(rows: &[Sess], current: Option<&str>) -> Vec<String> {
-        session_picks(rows, current)
+    pub fn sessions(rows: &[Sess], current: &Option<String>) -> Vec<String> {
+        session_picks(rows, current.as_deref())
     }
     pub fn select(back: &[bool], query: bool, state: &PState) -> Sel {
         first_select(back, query, *state)
@@ -28,11 +26,8 @@ mod hand_lane {
 
 mod pruv_lane {
     pub use super::{rust_storage::*, sol::*};
-    pub fn raw_count(id: String, is_int: bool, n: i64) -> RawCount {
-        RawCount { id, is_int, n }
-    }
-    pub fn sessions(rows: &Vec<Sess>, current: Option<&str>) -> Vec<String> {
-        session_picks(rows, current.is_some(), current.unwrap_or_default())
+    pub fn sessions(rows: &Vec<Sess>, current: &Option<String>) -> Vec<String> {
+        session_picks(rows, current)
     }
     pub use super::rust_storage::vector as back_flags;
     type BackFlags = Vec<bool>;
@@ -40,7 +35,7 @@ mod pruv_lane {
         first_select(back, query, *state)
     }
     pub fn key(active: Option<usize>, length: usize, down: bool) -> Sel {
-        key_move(active.map(|i| i as i64), length, down)
+        key_move(active, length, down)
     }
 }
 
@@ -53,20 +48,31 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grew(size: usize) {
+    let live = LIVE.fetch_add(size as u64, Relaxed) + size as u64;
+    PEAK.fetch_max(live, Relaxed);
+}
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        grew(layout.size());
         System.alloc(layout)
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        grew(layout.size());
         System.alloc_zeroed(layout)
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        LIVE.fetch_sub(layout.size() as u64, Relaxed);
+        grew(size);
         System.realloc(ptr, layout, size)
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as u64, Relaxed);
         System.dealloc(ptr, layout)
     }
 }
@@ -262,13 +268,22 @@ macro_rules! operation {
         match entry {
             "recent" => {
                 let rows = $lane::vector(p.rows(|p| $lane::RawRecent {
-                    is_str: p.bit(), s: $lane::text(p.text()),
+                    text: {
+                        let (is_str, s) = (p.bit(), p.text());
+                        is_str.then(|| $lane::text(s))
+                    },
                 }));
                 let known = p.texts();
                 Box::new(move || $lane::read_recent(black_box(&rows), &known).as_slice().$method())
             }
             "counts" => {
-                let rows = $lane::vector(p.rows(|p| $lane::raw_count(p.text(), p.bit(), p.number())));
+                let rows = $lane::vector(p.rows(|p| {
+                    let (id, is_int, n) = (p.text(), p.bit(), p.number());
+                    $lane::RawCount {
+                        id: $lane::text(id),
+                        value: if is_int { $lane::CountVal::Int(n) } else { $lane::CountVal::Other },
+                    }
+                }));
                 let known = p.texts();
                 Box::new(move || $lane::read_counts(black_box(&rows), &known).as_slice().$method())
             }
@@ -281,11 +296,11 @@ macro_rules! operation {
                 Box::new(move || $lane::bump_count(black_box(&rows), &id).as_slice().$method())
             }
             "sessions" => {
-                let current = p.optional(decode);
+                let current = p.optional(decode).map($lane::text);
                 let rows = $lane::vector(p.rows(|p| $lane::Sess {
                     id: $lane::text(p.text()), score: $lane::score(p.score()), updated_ms: p.number(),
                 }));
-                Box::new(move || $lane::sessions(black_box(&rows), current.as_deref()).as_slice().$method())
+                Box::new(move || $lane::sessions(black_box(&rows), black_box(&current)).as_slice().$method())
             }
             "sets" => {
                 let rows = $lane::vector(p.rows(|p| $lane::SetRow {
@@ -356,18 +371,22 @@ fn perf(rounds: usize, calls: usize, cell: &str, lane: &str) {
     let mut times = Vec::with_capacity(rounds);
     let mut allocs = Vec::with_capacity(rounds);
     let mut check = 0u64;
+    let mut peak = 0u64;
     for _ in 0..rounds {
         let before = ALLOCS.load(Relaxed);
+        let base = LIVE.load(Relaxed);
+        PEAK.store(base, Relaxed);
         let start = Instant::now();
         for i in 0..calls {
             check = check.wrapping_add(black_box(operations[i % operations.len()]()));
         }
         times.push(start.elapsed().as_nanos());
         allocs.push(ALLOCS.load(Relaxed) - before);
+        peak = peak.max(PEAK.load(Relaxed) - base);
     }
     times.sort_unstable();
     allocs.sort_unstable();
-    println!("{{\"median_ns\":{},\"allocs_per_round\":{},\"check\":{check}}}", times[rounds / 2], allocs[rounds / 2]);
+    println!("{{\"median_ns\":{},\"allocs_per_round\":{},\"peak_heap\":{peak},\"check\":{check}}}", times[rounds / 2], allocs[rounds / 2]);
 }
 
 fn main() {

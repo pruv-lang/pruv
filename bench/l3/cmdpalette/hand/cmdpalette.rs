@@ -1,3 +1,4 @@
+// Hand Rust for the command palette decisions of Lair dc75b4738, src/renderer/palette.ts.
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -8,7 +9,7 @@ pub enum Group { Go, Chat, Pane, View, Project, Settings, Help }
 pub enum PState { Top, InGroup, Legacy }
 pub enum Sel { Nothing, At(usize) }
 
-pub struct RawRecent { pub is_str: bool, pub s: String }
+pub struct RawRecent { pub text: Option<String> }
 pub enum CountVal { Int(i64), Other }
 pub struct RawCount { pub id: String, pub value: CountVal }
 pub struct Count { pub id: String, pub n: i64 }
@@ -63,8 +64,8 @@ pub fn read_recent(raw: &[RawRecent], known: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < raw.len() && out.len() < 50 {
-        if raw[i].is_str && contains(known, &raw[i].s) {
-            out.push(copy_text(&raw[i].s));
+        if let Some(text) = &raw[i].text {
+            if contains(known, text) { out.push(copy_text(text)); }
         }
         i += 1;
     }
@@ -425,7 +426,7 @@ pub fn key_move(active: Option<usize>, length: usize, down: bool) -> Sel {
     if length == 0 { return Sel::Nothing; }
     if let Some(at) = active {
         if down {
-            if at + 1 < length { return Sel::At(at + 1); }
+            if at < length - 1 { return Sel::At(at + 1); }
             return Sel::At(length - 1);
         }
         if at > 0 { return Sel::At(at - 1); }
