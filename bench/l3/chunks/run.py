@@ -1,22 +1,22 @@
-"""LMAP-T runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (`join_range_parts` takes a `&[String]` and returns `PruvText` on both
-back ends since L-LG13 closed, so the J and T cells run on both). Mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-T runner (re-pinned by LMAP-ADA to Lair dc75b4738): fixed and generated cases judged by Node on the judged line
+ranges of the pinned Lair sources, hand Rust and Pruv compared on rs/rust and rs/llvm. Structure check (fns and types),
+mutants of root.pruv, a small perf cell (M/L, time and memory) against hand.
+usage: run.py [--only cases|structure|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, itertools, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, itertools, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 CHUNKER, CONTEXT = 'src/documents/chunker.ts', 'src/documents/context.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'structure', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -26,68 +26,43 @@ args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-# The exact rs/llvm refusal: an entry with a `Vec<String>` param has no C ABI (L-LG13).
-LLVM_WAIT = 'host entry crate::join_range_parts has owned collections in its signature, which have no C ABI'
-TEXT_RUST = 'fn sol_text(s: String) -> String { s }'
-TEXT_LLVM = 'fn sol_text(s: sol::pruv_owned::PruvText) -> String { s.into_string() }'
-JOIN_PUB = 'pub fn join_range_parts(parts: Vec<String>) -> String ! alloc'
-
-# The exact source lines judged (asserted once each).
-CHUNKER_LINES = [
-    'export function splitText(text: string, max: number): string[] {\n'
-    '  const out: string[] = [];\n'
-    '  let rest = text.trim();\n'
-    '  while (rest.length > max) {\n'
-    "    let cut = rest.lastIndexOf('\\n', max);\n"
-    "    if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max);\n"
-    '    if (cut < max * 0.5) cut = max;\n'
-    '    // 서로게이트 쌍 가운데를 자르지 않는다\n'
-    '    const code = rest.charCodeAt(cut - 1);\n'
-    '    if (code >= 0xd800 && code <= 0xdbff) cut -= 1;\n'
-    '    out.push(rest.slice(0, cut).trim());\n'
-    '    rest = rest.slice(cut).trim();\n'
-    '  }\n'
-    '  if (rest) out.push(rest);\n'
-    '  return out.filter(Boolean);\n'
-    '}',
+SRC, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/chunks.rs'
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Each range is
+# asserted by number and hash, so a different file cannot pass. `splitText`, then `joinRangeParts`.
+RANGES = [
+    (CHUNKER, 7, 22, 'a963752892e0da5c229d71066146b4d773a517957b1ea18cddfb94d3d6a06c42'),
+    (CONTEXT, 103, 113, 'cc69149700b4b9a9d8150d94a9946db7126368b6df5472d5cfd743cb5b0b73e6'),
 ]
-CONTEXT_LINES = [
-    'export function joinRangeParts(parts: string[]): string {\n'
-    "  const full = parts.join(', ');\n"
-    '  if (full.length <= 400) return full;\n'
-    "  let kept = '';\n"
-    '  for (const part of parts) {\n'
-    '    const next = kept ? `${kept}, ${part}` : part;\n'
-    '    if (next.length + 3 > 400) break;\n'
-    '    kept = next;\n'
-    '  }\n'
-    '  return `${kept}, …`;\n'
-    '}',
-]
+# spec.ts: the judged text with every `.trim()` replaced by a strip of ASCII 9..13 and 32 (README KD-1).
+TRIM_CALL, TRIM_HITS = r'\.trim\(\)', 3
+ASCII_TRIM = ".replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')"
 
 
 # ---------------------------------------------------------------- cases
+def source_text(path):
+    if args.lair_copy:
+        return (Path(args.lair_copy) / path).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
+                          check=True).stdout
+
+
 def lair_copy():
-    """chunks.ts: the judged lines of the two files as of LAIR_COMMIT (git show, or --lair-copy)."""
+    """chunks.ts (the judged ranges; both functions are already exported) and spec.ts (chunks.ts with the KD-1 edit)."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    out = []
-    for f, wanted in ((CHUNKER, CHUNKER_LINES), (CONTEXT, CONTEXT_LINES)):
-        if args.lair_copy:
-            text = (Path(args.lair_copy) / f).read_text()
-        else:
-            text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
-                                  check=True).stdout
-        lines = text.split('\n')
-        for w in wanted:
-            n = w.count('\n') + 1
-            hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-            assert hits == 1, (f, w[:50], hits)
-            out.append(w)
-    (dst / 'chunks.ts').write_text('\n'.join(out) + '\n')
+    cuts = []
+    for path, a, b, h in RANGES:
+        w = '\n'.join(source_text(path).split('\n')[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (path, a, b)
+        cuts.append(w)
+    print(f'source: {sum(b - a + 1 for _, a, b, _ in RANGES)} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    text = '\n'.join(cuts) + '\n'
+    (dst / 'chunks.ts').write_text(text)
+    spec_text, hits = re.subn(TRIM_CALL, lambda _: ASCII_TRIM, text)
+    assert hits == TRIM_HITS, hits
+    (dst / 'spec.ts').write_text(spec_text)
     return dst
 
 
@@ -104,9 +79,20 @@ def units(s):
     return len(s.encode('utf-16-le')) // 2
 
 
+def fixed_cases():
+    """Inputs the generators rarely make exactly."""
+    t = [('T', 8, ''), ('T', 8, ' \t\n\x0b\x0c\r  '), ('T', 8, 'abcd efg'), ('T', 8, '  abcd efg  '),
+         ('T', 8, 'abcdef\U0001F980'), ('T', 2, 'a\U0001F980b'), ('T', 2, '\U0001F980\U0001F980'),
+         ('T', 2, 'ab\U0001F980\U0001F980')]
+    j = [('J', []), ('J', ['one']), ('J', ['x' * 199, 'y' * 199]), ('J', ['x' * 199, 'y' * 200]),
+         ('J', ['x' * 400]), ('J', ['x' * 401])]
+    assert [units(', '.join(p)) for _, p in j[2:]] == [400, 401, 400, 401]
+    return t + j
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    cases = []
+    cases = fixed_cases()
     # splitText: every text of up to 5 SMALL tokens at max 2..7
     for n in range(6):
         for combo in itertools.product(SMALL, repeat=n):
@@ -175,17 +161,14 @@ def compile_pkg(backend, out, src=SRC):
 
 
 def build(backend, tag, src=SRC):
-    """Returns (exe, err, wait); wait is always None now (the L-LG13 refusal is gone)."""
+    """Returns (exe, err)."""
     out = WORK / tag
     out.mkdir(exist_ok=True)
     r = compile_pkg(backend, out, src)
-    wait = None
     if r['rc']:
-        return None, r['errors'] or r['stderr'], None
+        return None, r['errors'] or r['stderr']
     harness = out / 'main.rs'
-    join = 'Some(sol_text(sol::join_range_parts(parts)))'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs']).replace('@HAND@', str(HERE / 'hand/chunks.rs'))
-                       .replace('@SOLJOIN@', join).replace('@SOLTEXT@', TEXT_LLVM if r.get('ll') else TEXT_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs']).replace('@HAND@', str(HAND)))
     extra = []
     if r.get('ll'):
         extra, error = g.build_llvm_objects(r['ll'], tag, str(out))
@@ -196,7 +179,7 @@ def build(backend, tag, src=SRC):
                        capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
-    return exe, None, wait
+    return exe, None
 
 
 def judged_cases():
@@ -216,7 +199,8 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
     if p.returncode:
         return None, p.stderr[-500:]
     got = p.stdout.splitlines()
-    diffs, kd, waits = [], [], 0
+    assert len(got) == len(cases), (len(got), len(cases))
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('|')
         ts, want = e.split('|')
@@ -224,12 +208,9 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs)
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and s == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
@@ -238,19 +219,18 @@ def run_cases(cases, expect):
     for cs in cases:
         ops[cs[0]] = ops.get(cs[0], 0) + 1
     for _, backend in c.PAIRS:
-        exe, err, wait = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by = {}
         for _, cs, _, _ in diffs:
             by[cs[0]] = by.get(cs[0], 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {ops}, {len(diffs)} unexplained differences {by}; KD-1 judged by spec: '
-              f'{len(kd)} {[ascii(k) for k in kd[:3]]}; pruv wait: {waits}'
-              + (f' (L-LG13: codegen/unsupported_type "{wait}")' if wait else ''))
+        print(f'rs/{backend}: {len(cases)} cases {ops} (fixed {len(fixed_cases())}), {len(diffs)} unexplained differences {by}; '
+              f'KD-1 judged by spec: {len(kd)} {[ascii(k) for k in kd[:3]]}')
         for d in diffs[:10]:
             print('  DIFF', ascii(d))
         failed |= bool(diffs)
@@ -264,18 +244,20 @@ MUTANTS = [
     ('room_2', '    if next + 3 > 400 {', '    if next + 2 > 400 {'),
     ('room_ge', '    if next + 3 > 400 {', '    if next + 3 >= 400 {'),
     ('sep_count_1', '      next = size + 2 + part;', '      next = size + 1 + part;'),
-    ('tail_ascii', 'return push_word(move kept, ", …");', 'return push_word(move kept, ", ...");'),
-    ('kept_by_count', '    let mut next: i64 = part;\n    if len(kept) > 0 {', '    let mut next: i64 = part;\n    if k > 0 {'),
+    ('tail_ascii', 'kept = string_push_str(move kept, ", …");', 'kept = string_push_str(move kept, ", ...");'),
+    ('kept_by_count', '    let mut next: usize = part;\n    if len(kept) > 0 {', '    let mut next: usize = part;\n    if k > 0 {'),
     ('pair_one_unit', '  if c >= 240 {\n    return 2;', '  if c >= 240 {\n    return 1;'),
-    ('half_strict', '    if 2 * cut < max {\n      cut = last_unit_of', '    if 2 * cut <= max {\n      cut = last_unit_of'),
-    ('no_newline_first', 'let mut cut: i64 = last_unit_of(text, lo, hi, 10, max);', 'let mut cut: i64 = last_unit_of(text, lo, hi, 32, max);'),
+    ('half_strict', '      if 2 * u >= max {', '      if 2 * u > max {'),
+    ('no_newline_first', 'match cut_of(last_unit_of(text, lo, hi, 10, max), max) {', 'match cut_of(last_unit_of(text, lo, hi, 32, max), max) {'),
     ('search_below_max', '  while i < hi && u <= max\n', '  while i < hi && u < max\n'),
     ('no_pair_step', '    if high_before(text, lo, hi, cut) {\n      cut = cut - 1;', '    if false {\n      cut = cut - 1;'),
     ('keep_empty', '    if b > a {\n      out = vec_push', '    if b >= a {\n      out = vec_push'),
-    ('no_piece_trim', '    let b: i64 = trim_end(text, a, at);', '    let b: i64 = at;'),
+    ('no_piece_trim', '    let b: usize = trim_end(text, a, at);', '    let b: usize = at;'),
     ('space_no_tab', '  return c == 32 || (c >= 9 && c <= 13);', '  return c == 32 || (c >= 10 && c <= 13);'),
     ('last_keep_empty', '  if lo < hi {\n    out = vec_push', '  if lo <= hi {\n    out = vec_push'),
     ('longer_ge', '    if u > max {\n      return true;', '    if u >= max {\n      return true;'),
+    ('none_as_zero', '  let mut found: Option<usize> = None;', '  let mut found: Option<usize> = Some(0);'),
+    ('trim_one_side', 'out = vec_push::<String>(move out, piece(text, a, b));', 'out = vec_push::<String>(move out, piece(text, a, at));'),
 ]
 # Equivalent by construction: `rest` is trimmed, so `rest.slice(0, cut)` (cut >= 1) starts with a non-space byte and is
 # never empty after `trim()`; the TS `filter(Boolean)` drops nothing (README: accident, kept for structure).
@@ -293,7 +275,7 @@ def run_mutants(cases, expect):
         d.mkdir(exist_ok=True)
         (d / 'pruv.json').write_text(MANIFEST.read_text())
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -308,10 +290,63 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops and pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', SRC.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'\.push\(', r'\.push_str\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_push::', r'string_push_str\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/pushes/text pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, wait = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -322,17 +357,22 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + (' join: wait (L-LG13)' if wait else ''))
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 failed = False
+if args.only in (None, 'structure'):
+    failed |= check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
