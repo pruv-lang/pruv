@@ -404,7 +404,9 @@ pub(crate) fn key_is_vec_slice_arg(actual: &str, expected: &str) -> bool {
 }
 
 pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
-    matches!(key, "vec<string>" | "hashmap<string,bool>" | "hashmap<i64,bool>" | "hashmap<string,i64>" | "hashmap<i64,i64>")
+    // LG7-5 (R-6e-22b): a `Vec<Vec<T>>` field holds nested owned rows like a `Vec<String>` field
+    matches!(key, "vec<string>" | "hashmap<string,bool>" | "hashmap<i64,bool>" | "hashmap<string,i64>" | "hashmap<i64,i64>"
+        | "vec<vec<string>>" | "vec<vec<i64>>" | "vec<vec<bool>>")
 }
 
 /// Collection types permitted as owned fields of non-generic declarations.
@@ -929,6 +931,11 @@ pub fn encode(ty: &GType) -> Result<String, String> {
             return Ok(format!("e{}{}", inner, encode(e)?));
         }
         return Ok(format!("{}{}", prefix, inner));
+    }
+    // LG7-5 (R-6e-22b): the row type of `Vec<Vec<T>>` as a catalog type argument (`vec_get::<Vec<String>>`)
+    if ty.owner.is_none() && ty.name == "vec" && ty.args.len() == 1 {
+        let e = &ty.args[0];
+        return Ok(if e.to_key() == "string" { "vstring".to_string() } else { format!("v{}", encode(e)?) });
     }
     if is_nominal(ty) {
         let mut s = format!("n{}_{}_{}", ty.name.len(), ty.name, ty.args.len());

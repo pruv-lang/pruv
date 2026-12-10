@@ -14896,6 +14896,48 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>, records: &HashSet<&str>) ->
     !contains_collection(t)
 }
 
+/// LG7-5 (R-6e-22b): `Vec<Vec<T>>` (a field, signature, local or catalog type argument) is lowered by the Rust backend
+/// only; the LLVM inner-header layout is LG7-6.
+pub fn nested_vec_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
+    use crate::foreign_shim::{walk_stmts, Node};
+    fn nested(t: &crate::gtype::GType) -> bool {
+        t.name == "vec" && t.args.first().is_some_and(|a| a.name == "vec") || t.args.iter().any(nested)
+    }
+    let key = |k: &str| crate::gtype::GType::try_from_key(k).is_ok_and(|t| nested(&t));
+    let diag = |line, col| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
+        "Vec<Vec<T>> is not implemented by the llvm codegen layer yet (LLVM nested vectors are LG7-6)", "use the Rust backend"));
+    for d in &prog.types {
+        for fd in d.all_fields() {
+            if key(&fd.ty) {
+                return diag(fd.line, fd.col);
+            }
+        }
+    }
+    for f in &prog.functions {
+        if key(&f.ret) || f.params.iter().any(|p| key(&p.ty)) {
+            return diag(f.line, f.col);
+        }
+        let mut at: Option<(i64, i64)> = None;
+        walk_stmts(&f.body, &mut |n: Node<'_>| {
+            if at.is_some() {
+                return;
+            }
+            match n {
+                Node::Let(l) if key(&l.ty) => at = Some((l.line, l.col)),
+                Node::Expr(Expr::Call(c)) if c.targs.as_deref().is_some_and(|ts| ts.iter().any(|t| t.name == "vec" || nested(t))) =>
+                    at = Some((c.line, c.col)),
+                // an unnamed temporary (`len(vec_new::<Vec<i64>>())`) is found by its checked type
+                Node::Expr(e) if expr_ty(e).as_deref().is_some_and(key) => at = Some((e.line(), e.col())),
+                _ => {}
+            }
+        });
+        if let Some((line, col)) = at {
+            return diag(line, col);
+        }
+    }
+    None
+}
+
 /// Reject f64 positions without a native representation or a supported host adapter.
 fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     use crate::foreign_shim::{walk_stmts, Node};
@@ -15627,6 +15669,10 @@ pub fn gen_llvm_with_plan(
     target: AbiTarget,
     foreign_checks: &str,
 ) -> Result<(String, String), crate::codegen::GenError> {
+    // LG7-5: the nested-vector refusal names LG7-6 before other signature refusals (an inout Vec<Vec<T>>)
+    if let Some(e) = nested_vec_llvm_error(source) {
+        return Err(crate::codegen::GenError::Diag(e));
+    }
     if let Some(e) = crate::bindings::llvm_param_abi_error(source, g4)
         .or_else(|| crate::bindings::enum_specialization_error(source, &plan.program, g4)) {
         return Err(crate::codegen::GenError::Diag(e));
@@ -15769,6 +15815,9 @@ pub fn gen_llvm_with_specializations(
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
+    }
+    if let Some(e) = nested_vec_llvm_error(prog) {
+        return Err(GenError::Diag(e));
     }
     if let Some(e) = crate::bindings::llvm_param_abi_error(prog, None) {
         return Err(GenError::Diag(e));

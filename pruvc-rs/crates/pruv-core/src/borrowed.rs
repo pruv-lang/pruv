@@ -138,7 +138,8 @@ pub(crate) fn is_view_list_targ(targs: &Option<Vec<GType>>) -> bool {
 
 /// R-6g9-10: a view list after `prepare` (a borrowed `let` of type `vec<string>`).
 pub(crate) fn is_view_list(s: &Let) -> bool {
-    s.borrowed && s.ty == "vec<string>"
+    // LG7-5 (R-6e-22b): a `ref Vec<String>` row local is borrowed `vec<string>` too, but never starts as `vec_new`
+    s.borrowed && s.ty == "vec<string>" && matches!(&s.value, Expr::Call(c) if c.name == "vec_new")
 }
 
 /// L3-VB: a view list of `[u8]` views. Its `vec_new::<ref [u8]>()` keeps the element type argument (the checker
@@ -197,11 +198,21 @@ fn struct_key(ty: &str) -> bool {
 }
 
 /// SD-LANG-16 (R-6g9-21): the struct of a `ref S` type key when S is a non-generic, non-borrowing user struct.
+/// LG7-5 (R-6e-22b): `ref Vec<T>` in source spelling (the row local of a two-level vector).
+fn row_ref(ty: &str) -> bool {
+    GType::try_from_key(ty).is_ok_and(|t| t.name == "@ref" && t.args.first().is_some_and(|b| b.name == "Vec"))
+}
+
 fn struct_ref(ty: &str, records: &HashSet<String>) -> Option<String> {
     let parsed = GType::from_key(ty);
     match parsed.args.as_slice() {
         [base] if parsed.name == "@ref" && parsed.owner.is_none() && base.args.is_empty() && base.owner.is_none()
             && records.contains(&base.name) => Some(base.name.clone()),
+        // LG7-5 (R-6e-22b): `ref Vec<T>`, a row of `Vec<Vec<T>>` borrowed in place like a record element
+        // (source spelling here: the let type is resolved after this pass)
+        [base] if parsed.name == "@ref" && parsed.owner.is_none() && base.owner.is_none() && base.name == "Vec"
+            && matches!(base.args.as_slice(), [e] if e.owner.is_none() && e.args.is_empty()
+                && matches!(e.name.as_str(), "i64" | "bool" | "String")) => Some(base.to_key()),
         _ => None,
     }
 }
@@ -221,6 +232,12 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                 if !(place(&s.value) || matches!(&s.value, Expr::Call(c) if c.name == "vec_get" && c.args.first().is_some_and(place))) {
                     return Err(error(s.line, s.col, "borrow_signature", "a ref struct local borrows a name, a field path or a vec_get element"));
                 }
+                // LG7-5 (R-6e-22b): a `ref Vec<T>` local is a row read in place, `vec_get::<Vec<T>>(rows, i)` only
+                if row_ref(&s.ty) && !matches!(&s.value, Expr::Call(c) if c.name == "vec_get"
+                    && c.targs.as_deref().is_some_and(|t| matches!(t, [r] if r.name == "Vec")))
+                {
+                    return Err(error(s.line, s.col, "borrow_signature", "a ref Vec<T> local borrows a row: vec_get::<Vec<T>>(rows, i)"));
+                }
                 s.ty = struct_ref(&s.ty, records).unwrap();
                 s.borrowed = true;
             }
@@ -237,6 +254,11 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                     if c.name == "vec_new" && view_list_targ(&c.targs).is_some_and(|b| Some(b) != base) {
                         return Err(signature(c.line, c.col));
                     }
+                }
+                // R-6g9-10: a view list starts empty (LG7-5: this keeps it apart from a `ref Vec<String>` row local)
+                if !matches!(&s.value, Expr::Call(c) if c.name == "vec_new") {
+                    let v = &s.value;
+                    return Err(error(v.line(), v.col(), "borrow_signature", "a Vec<ref str> local starts as vec_new::<ref str>()"));
                 }
                 s.ty = "vec<string>".into();
                 s.borrowed = true;
@@ -370,6 +392,10 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             }
             // SD-LANG-16 (R-6g9-21): a read `ref S` parameter of a plain user struct is a read parameter that Rust
             // passes as `&S`; the checker and the verifier see `S`.
+            // LG7-5 (R-6e-22b): `ref Vec<T>` is a row local only; a read `Vec<T>` parameter is already a borrow
+            if row_ref(&p.ty) {
+                return Err(error(f.line, f.col, "borrow_signature", "a ref Vec<T> is a local bound to a row; a read Vec<T> parameter is already borrowed"));
+            }
             if let Some(base) = struct_ref(&p.ty, &records) {
                 // GAPFIX-14a S4a: a root host entry takes a read `ref S` too (hand `pub fn plan(facts: &SlotFacts)`)
                 let entry_ok = host && f.tparams.is_empty() && f.foreign.is_none();
@@ -1181,6 +1207,9 @@ impl Analysis<'_> {
                 // SD-LANG-16 (R-6g9-21): `let d: ref S = vec_get::<S>(P, i)` borrows the element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
                     && expr_ty(e).as_deref().is_some_and(struct_key) => return self.provenance(&c.args[0], locals),
+                // LG7-5 (R-6e-22b): `let row: ref Vec<T> = vec_get::<Vec<T>>(P, i)` borrows the row in place
+                Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
+                    && c.targs.as_ref().and_then(|t| t.first()).is_some_and(crate::check::nested_row) => return self.provenance(&c.args[0], locals),
                 // LG-BORROW-F (R-6e-9): `let e: ref str = vec_get::<String>(P, i)` borrows the String element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
                     && c.targs.as_ref().and_then(|t| t.first()).is_some_and(|t| t.name == "string") => return self.provenance(&c.args[0], locals),

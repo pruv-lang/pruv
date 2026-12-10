@@ -1,0 +1,8 @@
+// spec: R-6e-22b reject
+// LG7-5: each row index needs its own bound proof; a bound on the outer vector says nothing about row 1
+fn f(rows: Vec<Vec<i64>>) -> i64
+  requires len(rows) >= 1
+{
+  let r: ref Vec<i64> = vec_get::<Vec<i64>>(rows, 1);
+  return len(r);
+}

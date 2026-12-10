@@ -654,7 +654,7 @@ must_reject|must_reject/g10p_v_write_unconfirmed.pruv	2 cases: exit 2	llvm=d8a2e
 must_reject|must_reject/g12_1_inout_vec_opt_string.pruv	2 cases: exit 2	llvm=c628a1382c55	rust=c628a1382c55
 must_reject|must_reject/g12_2_opt_opt_vec_rec.pruv	2 cases: exit 2	llvm=41bac569041a	rust=41bac569041a
 must_reject|must_reject/g12_2_opt_vec_inout_param.pruv	2 cases: exit 2	llvm=b90592ec08ad	rust=b90592ec08ad
-must_reject|must_reject/g12_2_opt_vec_nested_element.pruv	2 cases: exit 2	llvm=ebb7431090b8	rust=ebb7431090b8
+must_reject|must_reject/g12_2_opt_vec_nested_element.pruv	2 cases: exit 2	llvm=336e6c66e4b0	rust=336e6c66e4b0
 must_reject|must_reject/g12_2_opt_vec_rec_move_reuse.pruv	2 cases: exit 2	llvm=feddb3fcfe0f	rust=feddb3fcfe0f
 must_reject|must_reject/g12_4_opt_record_inout.pruv	2 cases: exit 2	llvm=832ebb56f1ac	rust=832ebb56f1ac
 must_reject|must_reject/g12_4_vec_enum_u32_payload.pruv	2 cases: exit 2	llvm=5ae195667b34	rust=5ae195667b34
@@ -964,7 +964,6 @@ must_reject|must_reject/g6_move_use_after.pruv	2 cases: exit 2	llvm=db6e457f8049
 must_reject|must_reject/g6_owned_bad_key.pruv	2 cases: exit 2	llvm=9d4e52bdaef2	rust=9d4e52bdaef2
 must_reject|must_reject/g6_owned_field.pruv	2 cases: exit 2	llvm=fbbbd30aa950	rust=fbbbd30aa950
 must_reject|must_reject/g6_owned_map_str.pruv	2 cases: exit 2	llvm=0961cc0d5150	rust=0961cc0d5150
-must_reject|must_reject/g6_owned_nested_vec.pruv	2 cases: exit 2	llvm=b76d41ab8f7d	rust=b76d41ab8f7d
 must_reject|must_reject/g6_owned_option_string.pruv	2 cases: exit 2	llvm=aedecfbe2321	rust=aedecfbe2321
 must_reject|must_reject/g6_owned_refinement.pruv	2 cases: exit 2	llvm=bbb0315d110b	rust=bbb0315d110b
 must_reject|must_reject/g6_owned_type_arg.pruv	2 cases: exit 2	llvm=2f234d41de98	rust=2f234d41de98
@@ -1517,6 +1516,8 @@ must_reject|must_reject/lgaps9_str_bytes_escape.pruv	2 cases: exit 2	llvm=386b97
 must_reject|must_reject/lgaps9_str_bytes_len.pruv	2 cases: exit 2	llvm=bf5bcc882fb4	rust=bf5bcc882fb4
 must_reject|must_reject/lgaps9_views_subview_len.pruv	2 cases: exit 2	llvm=0b37769bc998	rust=0b37769bc998
 must_reject|must_reject/lgaps9_views_subview_sum.pruv	2 cases: exit 2	llvm=27d244e74916	rust=27d244e74916
+must_reject|must_reject/lmapai_nested_vec_depth.pruv	2 cases: exit 2	llvm=995bbbadb868	rust=995bbbadb868
+must_reject|must_reject/lmapai_nested_vec_missing_move.pruv	2 cases: exit 2	llvm=6d3961f6de2b	rust=6d3961f6de2b
 must_reject|must_reject/lmapplan132_option_enum_u32_payload.pruv	2 cases: exit 2	llvm=85b5e4c5e9ff	rust=85b5e4c5e9ff
 must_reject|must_reject/lmapplan132_option_enum_usize_cast.pruv	2 cases: exit 2	llvm=65fdcd8af1c2	rust=65fdcd8af1c2
 must_reject|must_reject/lmapvb_some_key_inner_owner.pruv	2 cases: exit 2	llvm=208dd71614d1	rust=208dd71614d1
@@ -2073,7 +2074,7 @@ must_reject|must_reject/r6p_8_str_take.pruv	2 cases: exit 2	llvm=9a980d1d1cf7	ru
 must_reject|must_reject/r6p_8_string_inout.pruv	2 cases: exit 2	llvm=62eabd940eb4	rust=62eabd940eb4
 must_reject|must_reject/r6p_8_vec_inout.pruv	2 cases: exit 2	llvm=4290877c8a6c	rust=4290877c8a6c
 must_reject|must_reject/r6p_8_vec_invariant.pruv	2 cases: exit 2	llvm=7b3a86a922b2	rust=7b3a86a922b2
-must_reject|must_reject/r6p_8_vec_nested.pruv	2 cases: exit 2	llvm=be65527a98ff	rust=be65527a98ff
+must_reject|must_reject/r6p_8_vec_nested.pruv	2 cases: exit 2	llvm=70dac347d0df	rust=70dac347d0df
 must_reject|must_reject/r6p_8_vec_u16.pruv	2 cases: exit 2	llvm=152df0747489	rust=152df0747489
 must_reject|must_reject/r6p_9_raw_u8.pruv	2 cases: exit 2	llvm=94c3518ee09d	rust=0cc698c0d485
 must_reject|must_reject/r6t_4d_fixed_inout_push.pruv	2 cases: exit 2	llvm=9a96aab932c8	rust=9a96aab932c8
@@ -3864,6 +3865,8 @@ runtime|runtime/lgmapl_set_param [default]	2 cases: exit 2	llvm=69b60a65e2b5	rus
 runtime|runtime/lgset1_set [--foreign-checks all]	2 cases: exit 2	llvm=5d0bb3b7c0f2	rust=5078742210fd
 runtime|runtime/lgset1_set [--no-verify]	2 cases: exit 2	llvm=f54ef12f46de	rust=3d8e96d79cf4
 runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=102276eb6b98	rust=e95123c39a63
+runtime|runtime/lmapai_rt_nested_vec_move [--no-verify]	2 cases: exit 2	llvm=a2be99de2470	rust=4b46b94bf010
+runtime|runtime/lmapai_rt_nested_vec_move [default]	2 cases: exit 2	llvm=a2be99de2470	rust=10fef9509510
 runtime|runtime/lmapplan132_rt_option_enum_usize [--no-verify]	2 cases: exit 2	llvm=ab274653f114	rust=870744b5523d
 runtime|runtime/lmapplan132_rt_option_enum_usize [default]	2 cases: exit 2	llvm=ab274653f114	rust=febc6a9f64cf
 runtime|runtime/lmapplan132_rt_since_repro [--no-verify]	2 cases: exit 2	llvm=6229478f8497	rust=435203003ffe

@@ -1,0 +1,7 @@
+// spec: R-6e-22b reject
+// LG7-5: vec_get of a row is a read view (`ref Vec<T>`), never an implicit deep copy into an owned local
+fn f(rows: Vec<Vec<String>>) -> i64 ! alloc {
+  if len(rows) == 0 { return 0; }
+  let r: Vec<String> = vec_get::<Vec<String>>(rows, 0);
+  return len(r);
+}

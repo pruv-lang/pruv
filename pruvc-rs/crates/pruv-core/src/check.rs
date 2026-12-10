@@ -346,6 +346,12 @@ fn option_wide_vec(ty: &GType) -> bool {
 }
 
 /// GAPFIX-18 (LMAPWC-G1): `Vec<Option<w>>`, a vector of wide optional integers (hand Rust `Vec<Option<usize>>`).
+/// LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>`, a `Vec<T>` of an i64, bool or String element (two levels only)
+pub(crate) fn nested_row(ty: &GType) -> bool {
+    ty.owner.is_none() && ty.name == "vec"
+        && matches!(ty.args.as_slice(), [e] if e.owner.is_none() && matches!(e.to_key().as_str(), "i64" | "bool" | "string"))
+}
+
 fn vec_wide_option(ty: &GType) -> bool {
     ty.owner.is_none() && ty.name == "vec" && ty.args.len() == 1 && ty.args[0].name == "option" && wide_int_wrapper(&ty.args[0])
 }
@@ -2967,6 +2973,10 @@ impl Checker {
                 self.check_type_rec(line, col, a)?;
             }
             if ty.name == "vec" && ty.args.len() == 1 {
+                // LG7-5 (R-6e-22b): one more Vec level, a row `Vec<T>` of a scalar or String element T
+                if nested_row(&ty.args[0]) {
+                    return Ok(());
+                }
                 if ty.args[0].to_key() != "string" && !vec_wide_option(ty) {
                     self.collection_payload(line, col, &ty.args[0], "a Vec element")?;
                 }
@@ -4101,6 +4111,17 @@ impl Checker {
                     .any(|(_, fd)| self.holds_owned_option(&GType::from_key(&fd.ty), seen)))
     }
 
+    /// LG7-5 (R-6e-22b): `ty` is, or holds as a type argument, tuple component or declaration field, a `Vec<Vec<T>>`.
+    fn holds_nested_vec(&self, ty: &GType, seen: &mut HashSet<String>) -> bool {
+        ty.owner.is_none() && ty.name == "vec" && ty.args.first().is_some_and(nested_row)
+            || ty.args.iter().any(|a| self.holds_nested_vec(a, seen))
+            || crate::gtype::tuple_components(&ty.name)
+                .is_some_and(|cs| cs.iter().any(|c| self.holds_nested_vec(&GType::from_key(c), seen)))
+            || ty.is_user_type() && seen.insert(ty.name.clone())
+                && self.decls.get(&ty.name).is_some_and(|d| decl_fields(d).iter()
+                    .any(|(_, fd)| self.holds_nested_vec(&GType::from_key(&fd.ty), seen)))
+    }
+
     /// GAPFIX15-2 (LMAPPLAN110-G1 / G3 b, LMAPPLAN109-G1): the first declaration field, at any depth of record, enum
     /// payload, Option or Vec fields, whose type mentions f64, as `Decl.field: T` (`Decl::Variant.field: T`).
     fn f64_field_path(&self, ty: &GType, seen: &mut HashSet<String>) -> Option<String> {
@@ -4270,6 +4291,16 @@ impl Checker {
                         || !dependencies(v).iter().any(|n| self.extended.contains(n))
                             && !v.contains_collection() && !v.has_buffer_value() && !self.holds_owned_option(v, &mut HashSet::new()))
             };
+            // LG7-5 (R-6e-22b): `Vec<Vec<T>>` is internal only, also inside a record or enum of an entry (LG7-7/8)
+            for (what, ty) in f.params.iter().map(|p| (format!("parameter {}", p.name), p.ty.as_str()))
+                .chain(std::iter::once(("result".to_string(), f.ret.as_str())))
+            {
+                if self.holds_nested_vec(&GType::from_key(ty), &mut HashSet::new()) {
+                    return Err(terr(f.line, f.col, "entry_signature",
+                        format!("host entry {} cannot have the type Vec<Vec<T>> in the {what}", f.name),
+                        "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root"));
+                }
+            }
             let mut sig: Vec<(String, &str)> = f.params.iter().enumerate().filter(|(i, p)| {
                 !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed) || *i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
@@ -7925,7 +7956,7 @@ impl Checker {
         if (is_narrow(ty) || ty.name == "vecdeque" || crate::gtype::is_tuple_name(&ty.name)) && matches!(e, Expr::Call(x) if ValueIf::matches(x) || crate::ast::ValueMatch::matches(x)) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
-        let got = if borrow_vector && (self.recursive_vec_element(ty) || self.owned_aggregate(ty)) {
+        let got = if borrow_vector && (self.recursive_vec_element(ty) || self.owned_aggregate(ty) || nested_row(ty)) {
             self.read_expr(e, scope, c, &["vec_get"])?
         } else {
             self.expr(e, scope, c)?
@@ -11030,7 +11061,10 @@ impl Checker {
                 if !c && matches!(e.args[0], Expr::StrLit(_)) {
                     self.static_lit = true;
                 }
-                let ty = self.text_expr(&mut e.args[0], scope, c)?;
+                // LG7-5 (R-6e-22b): `len(vec_get::<Vec<T>>(v, i))` reads the row in place (hand `rows[i].len()`)
+                let row = matches!(&e.args[0], Expr::Call(x) if x.name == "vec_get" && !self.funcs.contains_key("vec_get")
+                    && x.targs.as_deref().is_some_and(|t| matches!(t, [r] if nested_row(r))));
+                let ty = if row { self.read_expr(&mut e.args[0], scope, c, &["vec_get"])? } else { self.text_expr(&mut e.args[0], scope, c)? };
                 if ty.is_fixed() {
                     return Ok(i64t()); // P7-1: len(a) is N
                 }
@@ -11555,7 +11589,8 @@ impl Checker {
         if cat.is_some() && !direct && (matches!(n.as_str(), "vec_get" | "map_get")
             || n == "map_lookup" && targs.as_ref().unwrap()[0].to_key() != "string") {
             let payload = targs.as_ref().and_then(|a| a.last()).unwrap();
-            if !string_element && self.is_extended(payload) {
+            // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is read in place too (`ref Vec<T>` local or read argument)
+            if !string_element && (self.is_extended(payload) || nested_row(payload)) {
                 return Err(terr(line, col, "foreign_owned_type", format!("{} cannot copy {}", n, tn(payload)), ""));
             }
         }

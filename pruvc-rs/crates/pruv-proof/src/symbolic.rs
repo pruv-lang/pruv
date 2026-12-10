@@ -3783,6 +3783,23 @@ impl<'a> FnVerifier<'a> {
                 if arr.elem_ty() == Ty::User("string".into()) {
                     return self.field_val(&arr.elem_ty(), v, &arr.name);
                 }
+                // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is its length-carrying buffer with the facts vec_get gives
+                // (length range), guarded by the index bound (quantified under a forall, as the text cells above)
+                if Model::is_buf(&arr.elem_ty()) {
+                    let ty = arr.elem_ty();
+                    let row = self.field_val(&ty, v, &arr.name)?;
+                    if let Some(wf) = self.wf_of_val(&ty, &row)? {
+                        let mut valid_index = g.to_vec();
+                        valid_index.push(self.z.and(&[i.ge_i(0), i.lt(&arr.n)]));
+                        if self.qstack.is_empty() {
+                            self.assume(st, &valid_index, wf);
+                        } else {
+                            let guarded = self.z.and(&valid_index).implies(&wf);
+                            st.pc.push(self.z.forall(&self.qstack, &guarded, &[]));
+                        }
+                    }
+                    return Ok(row);
+                }
                 if arr.elem == Elem::Abs {
                     if !code && (model.has_vec_sums() || matches!(arr.elem_ty(), Ty::Narrow(_))) {
                         self.observe_vec_element(st, g, &arr, &i)?;
@@ -6808,7 +6825,8 @@ impl<'a> FnVerifier<'a> {
                     self.prove_core(&st, g, &ob, pos(e), "call_requires", &what, None);
                 }
                 let r = v.a.select(&i);
-                if v.elem_ty() == Ty::User("string".into()) {
+                // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is rebuilt as a length-carrying buffer like a String element
+                if v.elem_ty() == Ty::User("string".into()) || Model::is_buf(&v.elem_ty()) {
                     let ty = v.elem_ty();
                     let text = self.field_val(&ty, r, n)?;
                     if code {

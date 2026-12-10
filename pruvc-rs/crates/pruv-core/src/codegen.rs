@@ -3203,6 +3203,13 @@ impl<'a> Gen<'a> {
             Expr::FieldAccess(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
             Expr::VariantField(x) if x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
             Expr::Index(x) if x.ty.as_deref() == Some("str") => self.c(e),
+            // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` in a contract is borrowed in place (`&rows[i]`)
+            Expr::Index(x) if x.ty.as_deref().and_then(|t| GType::try_from_key(t).ok()).is_some_and(|t| crate::check::nested_row(&t))
+                && expr_ty(&x.array).as_deref().is_some_and(|t| key_name(t) == "vec") => {
+                let vector = self.carr(&x.array)?;
+                let index = self.c(&x.index)?;
+                Ok(format!("(&({vector})[<usize as ::std::convert::TryFrom<i128>>::try_from({index}).ok().filter(|pruv_i| *pruv_i < ({vector}).len()).unwrap_or_else(|| pruv_ud(\"vector index out of range\"))])"))
+            }
             // P7-1 B: a fixed-array literal in a contract is an array of contract values
             Expr::Call(x) if x.name == "@array" => {
                 let mut parts = Vec::new();
@@ -6653,13 +6660,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let v = self.e(arg(&x.args, 0)?)?;
             let pos = arg(&x.args, 1)?;
             let i = self.idx_usize(pos)?;
-            if low.first().is_some_and(|t| self.is_ext(Some(&t.to_key()))) {
+            // LG7-5 (R-6e-22b): a row of `Vec<Vec<T>>` is a place too (hand `&rows[i]`)
+            if low.first().is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::nested_row(t)) {
                 // L-gaps 13 (R-6e-3): an owned aggregate element is a place, borrowed by `&` at a read-only argument
                 return Ok(format!("(*unsafe {{ ({v}).get_unchecked({i}) }})"));
             }
             return Ok(format!("(unsafe {{ *({v}).get_unchecked({i}) }})"));
         }
-        if x.name == "vec_get" && low.first().is_some_and(|t| self.is_ext(Some(&t.to_key()))) {
+        if x.name == "vec_get" && low.first().is_some_and(|t| self.is_ext(Some(&t.to_key())) || crate::check::nested_row(t)) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
             let pos = arg(&x.args, 1)?;
@@ -6773,7 +6781,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let requires = self.fg.as_ref().is_some_and(|fg| fg.req);
             let compare = all && low.first().is_some_and(|t|
                 !self.is_ext(Some(&t.to_key())) && !self.holds_f64_payload(t, &mut Vec::new()));
-            let compare_last = compare && low.first().is_some_and(|t| t.to_key() != "string");
+            // LG7-5 (R-6e-22b): a moved row is not compared after the push (pruv_x is gone)
+            let compare_last = compare && low.first().is_some_and(|t| t.to_key() != "string" && !crate::check::nested_row(t));
             let mut code = format!("{{ let pruv_x = {value}; let pruv_n = {place}.len();");
             if requires {
                 code.push_str(r#" if (pruv_n as u64) >= (1u64 << 40) { pruv_g6_req("vec_push", "len(v) < 2^40"); }"#);
