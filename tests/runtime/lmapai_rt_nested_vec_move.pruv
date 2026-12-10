@@ -1,0 +1,130 @@
+// LG7-5 (R-6e-22b): `Vec<Vec<String>>` and `Vec<Vec<i64>>` in locals, fields, read / inout params and results;
+// rows move in (hand `rows.push(row)`), a row is read in place (hand `let row = &rows[i];`), no element copy.
+pub struct Rows { rows: Vec<Vec<String>>, row: Vec<String>, field: String }
+
+// bench/l3/importcsv end_row shape, both pushes under strict length requires
+fn end_row(inout st: Rows) -> () ! alloc
+  requires len(st.rows) < 1099511627776 && len(st.row) < 1099511627776
+  ensures (len(old(st.row)) == 0 && len(old(st.field)) == 0) == (len(st.rows) == len(old(st.rows)))
+  ensures len(old(st.rows)) <= len(st.rows) && len(st.rows) <= len(old(st.rows)) + 1
+  ensures len(st.field) == 0 && len(st.row) == 0
+{
+  if len(st.row) == 0 && len(st.field) == 0 {
+    return;
+  }
+  let f: String = move st.field;
+  st.field = string_new();
+  st.row = vec_push::<String>(move st.row, move f);
+  let r: Vec<String> = move st.row;
+  st.row = vec_new::<String>();
+  st.rows = vec_push::<Vec<String>>(move st.rows, move r);
+}
+
+// one finished field moves into the current row
+fn push_field(inout st: Rows, piece: str) -> () ! alloc
+  requires len(st.row) < 1000 && len(piece) <= 100 && len(st.field) == 0
+  ensures len(st.row) == len(old(st.row)) + 1 && len(st.rows) == len(old(st.rows)) && len(st.field) == 0
+{
+  st.field = string_push_str(move st.field, piece);
+  let f: String = move st.field;
+  st.field = string_new();
+  st.row = vec_push::<String>(move st.row, move f);
+}
+
+fn parse(k: i64) -> Vec<Vec<String>> ! alloc
+  ensures len(result) <= 3
+{
+  let mut st: Rows = Rows { rows: vec_new::<Vec<String>>(), row: vec_new::<String>(), field: string_new() };
+  if k == 1 {
+    push_field(inout st, "가나");
+    push_field(inout st, "b");
+    end_row(inout st);
+    push_field(inout st, "ccc");
+    push_field(inout st, "");
+    push_field(inout st, "é");
+    end_row(inout st);
+    st.field = string_from("x");
+  }
+  end_row(inout st);
+  return move st.rows;
+}
+
+// the bytes of every cell, row by row (a read param; each index proves its own bound)
+fn cell_bytes(rows: Vec<Vec<String>>) -> i64
+  ensures 0 <= result && result <= 1000000000
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(rows) invariant 0 <= i && i <= len(rows) && 0 <= t && t <= 1000000000 decreases len(rows) - i {
+    let row: ref Vec<String> = vec_get::<Vec<String>>(rows, i);
+    let mut j: i64 = 0;
+    while j < len(row) invariant 0 <= j && j <= len(row) && 0 <= t && t <= 1000000000 decreases len(row) - j {
+      let w: i64 = len(vec_get::<String>(row, j));
+      if t + w <= 1000000000 { t = t + w; }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return t;
+}
+
+fn first_cell_len(rows: Vec<Vec<String>>) -> i64
+  ensures -2 <= result && result <= 1099511627776
+{
+  if len(rows) == 0 { return -1; }
+  let head: ref Vec<String> = vec_get::<Vec<String>>(rows, 0);
+  if len(head) == 0 { return -2; }
+  return len(vec_get::<String>(head, 0));
+}
+
+// an inout outer vector grows by a moved row (regrow past the first capacity)
+fn add_rows(inout g: Vec<Vec<i64>>, n: i64) -> () ! alloc
+  requires 0 <= n && n <= 100 && len(g) <= 1000
+  ensures len(g) == len(old(g)) + n
+{
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(g) == len(old(g)) + k decreases n - k {
+    let mut r: Vec<i64> = vec_new::<i64>();
+    r = vec_push::<i64>(move r, k);
+    r = vec_push::<i64>(move r, k * 2);
+    g = vec_push::<Vec<i64>>(move g, move r);
+    k = k + 1;
+  }
+}
+
+fn grid_sum(g: Vec<Vec<i64>>) -> i64
+  ensures 0 <= result && result <= 1000000000
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(g) invariant 0 <= i && i <= len(g) && 0 <= t && t <= 1000000000 decreases len(g) - i {
+    let row: ref Vec<i64> = vec_get::<Vec<i64>>(g, i);
+    if len(row) == 2 {
+      let a: i64 = vec_get::<i64>(row, 0);
+      let b: i64 = vec_get::<i64>(row, 1);
+      if 0 <= a && a <= 1000 && 0 <= b && b <= 1000 && t <= 999990000 { t = t + a + b; }
+    }
+    i = i + 1;
+  }
+  return t;
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  if k == 0 {
+    // empty rows
+    let rows: Vec<Vec<String>> = parse(0);
+    let mut g: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+    add_rows(inout g, 0);
+    return len(rows) * 1000 + first_cell_len(rows) * 10 + len(g);
+  }
+  if k == 1 {
+    // UTF-8 cells, a trailing row, an empty field
+    let rows: Vec<Vec<String>> = parse(1);
+    return len(rows) * 10000 + cell_bytes(rows) * 100 + first_cell_len(rows);
+  }
+  // many rows, regrow
+  let mut g: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+  add_rows(inout g, 100);
+  add_rows(inout g, 37);
+  return len(g) * 1000000 + grid_sum(g);
+}

@@ -2273,7 +2273,9 @@ impl<'a> Ownership<'a> {
                 if i == 1 && e.name == "vec_push" && matches!(&e.args[0], Expr::InoutArg(a)
                     if matches!(&*a.expr, Expr::Var(v) if self.view_lists.contains(&v.name))) { return false; }
                 p.take || (e.name == "set_insert" && i == 1 && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_))) || (e.name == "map_insert" && i == 1 && matches!(crate::llvmgen::expr_ty(&e.args[i]).as_deref(), Some("string" | "array_u16"))) || (i + 1 == e.args.len() && matches!(e.name.as_str(), "vec_push" | "map_insert")
-                    && crate::llvmgen::expr_ty(&e.args[i]).as_ref().is_some_and(|t| t == "string" || self.aggregates.contains(t)))
+                    && crate::llvmgen::expr_ty(&e.args[i]).as_ref().is_some_and(|t| t == "string" || self.aggregates.contains(t)
+                        // LG7-5 (R-6e-22b): a pushed row of `Vec<Vec<T>>` moves into the outer vector
+                        || e.name == "vec_push" && crate::check::nested_row(&GType::from_key(t))))
             }).collect(),
             None => match self.funcs.get(&e.name) {
                 Some(t) => t.clone(),

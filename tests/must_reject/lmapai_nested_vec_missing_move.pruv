@@ -1,0 +1,7 @@
+// foreign_move: LG7-5 (R-6e-22b) a row moves into `Vec<Vec<T>>`; pushing it without `move` would be a hidden deep copy
+fn rows() -> Vec<Vec<i64>> ! alloc {
+  let mut rows: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+  let row: Vec<i64> = vec_new::<i64>();
+  rows = vec_push::<Vec<i64>>(move rows, row);
+  return move rows;
+}

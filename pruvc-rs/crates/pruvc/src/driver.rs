@@ -162,6 +162,9 @@ fn generate(a: &Args, prog: &Program, g4: Option<&pruv_core::modules::G4>, plan:
 
 /// G6_SPEC 13.1: `--emit exe|obj` of a G6 program needs the Rust host build (the shim lives in the generated bindings).
 fn foreign_target_error(prog: &Program, g4: Option<&pruv_core::modules::G4>) -> Option<PruvError> {
+    if let Some(e) = pruv_core::llvmgen::nested_vec_llvm_error(prog) {
+        return Some(e); // LG7-5: Vec<Vec<T>> names LG7-6 on every LLVM output (IR, obj, exe)
+    }
     if let Some(e) = pruv_core::bindings::owned_collection_abi_error(prog, g4) {
         return Some(e);
     }

@@ -1,0 +1,10 @@
+// spec: R-6e-22b reject
+// LG7-5: the old row keeps its own length after a push; claiming the pushed row's length for it is refused
+fn f(take rows: Vec<Vec<i64>>, take row: Vec<i64>) -> i64 ! alloc
+  requires len(rows) == 1 && len(rows[0]) == 3 && len(row) == 2
+{
+  let g: Vec<Vec<i64>> = vec_push::<Vec<i64>>(move rows, move row);
+  let a: ref Vec<i64> = vec_get::<Vec<i64>>(g, 0);
+  assert len(a) == 2;
+  return 0;
+}

@@ -2781,6 +2781,12 @@ impl Parser<'_> {
         if self.at_ident(crate::lexer::REF_IDENT, 0) && self.peek(1).kind == Kind::Id {
             let rt = self.next();
             let (base, refinement) = self.type_g(allow)?;
+            // LG7-5 (R-6e-22b): `ref Vec<T>` names a row of `Vec<Vec<T>>` read in place (hand `let row = &rows[i];`)
+            if base.owner.is_none() && base.name == "Vec" && matches!(base.args.as_slice(),
+                [e] if e.owner.is_none() && e.args.is_empty() && matches!(e.name.as_str(), "i64" | "bool" | "String"))
+            {
+                return Ok((GType::new("@ref", vec![base]), refinement));
+            }
             if !base.args.is_empty() || base.owner.is_some() || crate::typeinfo::is_builtin_type_name(&base.name) || base.name.starts_with('@') {
                 return Err(self.err("`ref` takes an array, str or struct type", "write ref [T], ref str or ref S", Some(&rt)));
             }

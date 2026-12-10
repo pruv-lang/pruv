@@ -491,7 +491,8 @@ impl ForeignGen {
                 if self.ens {
                     body.push("pruv_g6_charge(&mut pruv_budget, 1);".to_string()); // one visited element (G6_SPEC 12.3)
                 }
-                if self.ens && (owned_payload || deque || g(0)?.to_key() == "string") {
+                // LG7-5 (R-6e-22b): a pushed row moved into the vector is not compared afterwards (it is no longer `x`)
+                if self.ens && (owned_payload || deque || g(0)?.to_key() == "string" || crate::check::nested_row(g(0)?)) {
                     body.extend(self.ens_line("v.get(pruv_snap.len()).is_some()", "result contains the pushed value"));
                 } else {
                     body.extend(self.ens_line("v[pruv_snap.len()] == x", "result[len(v)] == x"));

@@ -1,0 +1,4 @@
+// foreign_owned_type: LG7-5 (R-6e-22b) allows two Vec levels only; a third level stays refused
+fn depth(v: Vec<Vec<Vec<i64>>>) -> i64 {
+  return 0;
+}
