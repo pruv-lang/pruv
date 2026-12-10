@@ -1,2 +1,3 @@
-// spec: R-6p-23 reject
-fn f(x: Option<u8>) -> i64 { return 0; }
+// spec: R-6p-5g accept
+// a read Option<u8> parameter; the Some binder is 0..=255
+fn f(x: Option<u8>) -> i64 ensures result <= 255 { match x { Some(v) => { return i64(v); } None => { return 0; } } }

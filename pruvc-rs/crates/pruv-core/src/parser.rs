@@ -2465,7 +2465,9 @@ impl Parser<'_> {
             // SD-LANG-7 R-6e-31d: `Option<[u16]>` (an owned UTF-16 buffer payload); the checker gates the position
             let key_slot = u16_key_ok && out.is_empty();
             let borrowed_map_value = u16_key_ok && matches!(out.as_slice(), [k] if k.to_key() == "@ref<str>");
-            if (intwidth::is_narrow(&arg.name) && arg.name != "u16" && !intwidth::is_wide_arg(&arg.name) && !borrowed_map_value) || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
+            // LG7-10 R-6p-5e: `Option<u8>` / `Some::<u8>` / `None::<u8>` (the direct Option argument only)
+            let option_u8 = arg.name == "u8" && u16_buffer_ok && out.is_empty();
+            if (intwidth::is_narrow(&arg.name) && arg.name != "u16" && !intwidth::is_wide_arg(&arg.name) && !borrowed_map_value && !option_u8) || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
                 || arg.view_base().is_some_and(|base| base.name == "array_u16")
             {
                 return Err(self.small_int_unsupported(&at, "non-i64 integer and [u16] type arguments require P11"));
@@ -3077,7 +3079,7 @@ impl Parser<'_> {
             for key in std::iter::once(&ret).chain(params.iter().map(|p| &p.ty)) {
                 let ty = self.shape(GType::from_key(key), kw.line, kw.col)?;
                 if matches!(ty.name.as_str(), "option" | "vec" | "result")
-                    && ty.args.iter().any(|arg| crate::intwidth::is_wide_arg(&arg.name)) {
+                    && ty.args.iter().any(|arg| crate::intwidth::is_wide_arg(&arg.name) || arg.name == "u8") {
                     return Err(self.small_int_unsupported(&kw, "non-i64 integer and [u16] type arguments require P11"));
                 }
                 if ty.name == "char" {

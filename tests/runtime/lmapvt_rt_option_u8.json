@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["-10011", "-9", "2552806", "-10011"], "gen_contains": ["-> ::std::option::Option<u8>", "Some::<u8>(1u8)", "None::<u8>"], "ll_contains": ["{ i1, i8 }", "zext i8"]}
