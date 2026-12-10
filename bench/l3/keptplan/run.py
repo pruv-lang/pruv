@@ -1,12 +1,20 @@
-"""Check keptplan against Lair and optionally run the performance smoke cells."""
+"""LMAP-ABT runner: generated cases (exhaustive tables, boundaries, random) judged by Node on the Lair source lines at
+LAIR_COMMIT, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against the
+hand; smoke perf cells (item_verdict tiny / M, write_gate tiny, turn_step tiny) in time and memory against hand.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--no-verify]
+Env: LAIR_REPO (the Lair checkout, default ~/Projects/lair), PRUVC_RS (the compiler)."""
+# Judged: Lair src/backend/kept-restore.ts at LAIR_COMMIT, lines 8-116. Names in that file: Place, same, KeptRestore.
+import sys
+sys.dont_write_bytecode = True
 import argparse
+import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -16,31 +24,63 @@ import llvm_lto  # noqa: E402
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/keptplan.rs"
 MANIFEST = HERE / "pruv.json"
-LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "33d3e35c"
-SOURCES = ("src/backend/kept-restore.ts",)
-Q_MUTANTS = (
-    ("same-absent-needs-present", "if b_present && b_kind == 0 {\n      return 1;", "if b_kind == 0 {\n      return 1;"),
-    ("same-skipped-equal", "if a_kind != 2 && b_present && b_kind == a_kind && blob_equal {", "if b_present && b_kind == a_kind && blob_equal {"),
-    ("same-blob-ignored", "b_kind == a_kind && blob_equal {", "b_kind == a_kind {"),
-    ("gate-snapshot-first", "if slot_present && moved {\n    return 0 - 1;", "if slot_present && moved && !has_snapshot {\n    return 0 - 1;"),
-    ("gate-overflow-ignored", "(has_concurrent || overflow)", "(has_concurrent)"),
-    ("gate-mixed-dropped", "if mixed_in || (slot_present && slot_mixed) {", "if mixed_in {"),
-    ("pre-unsafe-ignored", "if !has_before || before_kind == 2 || !before_safe {", "if !has_before || before_kind == 2 {"),
-    ("pre-skipped-ignored", "if !has_before || before_kind == 2 || !before_safe {", "if !has_before || !before_safe {"),
-    ("need-read-absent", "if before_kind != 0 {\n    return 1;", "if before_kind != 5 {\n    return 1;"),
-    ("verdict-skipped-state-ok", "if state_kind == 2 {\n    return 106;", "if state_kind == 2 {\n    return 105;"),
-    ("verdict-unreadable-ignored", "if before_kind != 0 && !blob_readable {", "if before_kind != 0 && !blob_readable && false {"),
-    ("verdict-mixed-before-shared", "if shared {\n    reason = 1;\n  } else if mixed {\n    reason = 2;", "if mixed {\n    reason = 2;\n  } else if shared {\n    reason = 1;"),
-    ("verdict-skipped-after-ok", "} else if !has_after || after_kind == 2 {", "} else if !has_after {"),
-    ("verdict-changed-ignored", "} else if kept_same(state_kind, true, after_kind, blob_eq_after) == 0 {", "} else if false {"),
-    ("verdict-action-swapped", "let mut action: i64 = 2;\n  if before_kind == 0 {\n    action = 1;", "let mut action: i64 = 1;\n  if before_kind == 0 {\n    action = 2;"),
-    ("write-trash-written", "if action == 1 {\n    return 1;\n  }\n  if before_kind == 0", "if action == 1 {\n    return 9;\n  }\n  if before_kind == 0"),
-    ("write-changed-ignored", "if !has_item || kept_same(probe_kind, true, current_kind, blob_eq_current) == 0 {", "if !has_item {"),
-    ("write-missing-ignored", "if before_kind == 0 || before_kind == 2 {\n    return 2;", "if before_kind == 0 {\n    return 2;"),
-    ("end-place-ignored", "if place_failed {\n    return 4;", "if place_failed && false {\n    return 4;"),
-    ("trash-expect-absent", "if state_kind == 0 || state_kind == 2 {\n    return 0;", "if state_kind == 2 {\n    return 0;"),
-    ("trash-expect-no-item", "return kept_same(state_kind, has_item, current_kind, blob_eq_current);", "return kept_same(state_kind, true, current_kind, blob_eq_current);"),
+LAIR_COMMIT = 'dc75b4738'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+FILE = 'src/backend/kept-restore.ts'
+# The judged source: (file, first line, last line, sha256 of the lines joined by '\n')
+RANGES = [(FILE, 8, 116, 'bbac6b3c920e264e0d26130597a59ace39338e14cfcccdaad6b651b623630aee')]
+# (cell, size): tiny cells run `size` calls per round, the M cell runs 20 passes over `size` path states
+CELLS = [('item_verdict_tiny', 2_000_000), ('write_gate_tiny', 2_000_000), ('item_verdict_M', 100_000),
+         ('turn_step_tiny', 2_000_000)]
+MUTANTS = (
+    ('same-absent-needs-present', 'return b == Some(Kind::Absent);',
+     'return true;'),
+    ('same-skipped-equal', 'return a != Kind::Skipped && b == Some(a) && blob_equal;',
+     'return b == Some(a) && blob_equal;'),
+    ('same-blob-ignored', 'return a != Kind::Skipped && b == Some(a) && blob_equal;',
+     'return a != Kind::Skipped && b == Some(a);'),
+    ('gate-snapshot-first', 'if s.moved {',
+     'if s.moved && !s.has_snapshot {'),
+    ('gate-overflow-ignored', '|| s.overflow, ',
+     ', '),
+    ('gate-mixed-dropped', 'mixed_in || s.mixed)',
+     'mixed_in)'),
+    ('pre-unsafe-ignored', '|| before == Some(Kind::Skipped) || !before_safe {',
+     '|| before == Some(Kind::Skipped) {'),
+    ('pre-skipped-ignored', 'if before == None || before == Some(Kind::Skipped) || !before_safe {',
+     'if before == None || !before_safe {'),
+    ('need-read-absent', 'return before != Kind::Absent;',
+     'return true;'),
+    ('verdict-skipped-state-ok', 'return Verdict::ReadFailed;',
+     'return Verdict::Missing;'),
+    ('verdict-unreadable-ignored', 'if before != Kind::Absent && !blob_readable {',
+     'if before != Kind::Absent && !blob_readable && false {'),
+    ('verdict-mixed-before-shared', '    if shared {\n        return Verdict::Protect(action, Reason::Shared);\n    }\n    if mixed {\n        return Verdict::Protect(action, Reason::Mixed);\n    }\n',
+     '    if mixed {\n        return Verdict::Protect(action, Reason::Mixed);\n    }\n    if shared {\n        return Verdict::Protect(action, Reason::Shared);\n    }\n'),
+    ('verdict-skipped-after-ok', 'if after == None || after == Some(Kind::Skipped) {',
+     'if after == None {'),
+    ('verdict-changed-ignored', 'if !same(state, after, blob_eq_after) {',
+     'if false {'),
+    ('verdict-action-swapped', 'let mut action: Action = Action::Write;\n    if before == Kind::Absent {\n        action = Action::Trash;',
+     'let mut action: Action = Action::Trash;\n    if before == Kind::Absent {\n        action = Action::Write;'),
+    ('write-trash-written', 'return Gate::Pending;',
+     'return Gate::ReadBlob;'),
+    ('write-changed-ignored', 'if !same(probe, Some(current), blob_eq_current) {',
+     'if false {'),
+    ('write-missing-ignored', 'if i.before == Kind::Absent || i.before == Kind::Skipped {',
+     'if i.before == Kind::Absent {'),
+    ('end-place-ignored', 'if place_failed {',
+     'if place_failed && false {'),
+    ('trash-expect-absent', 'if state == Kind::Absent || state == Kind::Skipped {\n        return false;',
+     'if state == Kind::Skipped {\n        return false;'),
+    ('trash-expect-no-item', 'return item && same(',
+     'return same('),
+    ('same-undefined-is-absent', 'return b == Some(Kind::Absent);',
+     'return b == None || b == Some(Kind::Absent);'),
+    ('verdict-reason-unknown-first', '    if mixed {\n        return Verdict::Protect(action, Reason::Mixed);\n    }\n    if after == None || after == Some(Kind::Skipped) {\n        return Verdict::Protect(action, Reason::Unknown);\n    }\n',
+     '    if after == None || after == Some(Kind::Skipped) {\n        return Verdict::Protect(action, Reason::Unknown);\n    }\n    if mixed {\n        return Verdict::Protect(action, Reason::Mixed);\n    }\n'),
+    ('turn-slot-absent-mixed', 'None => { return TurnStep::Go(shared_in, mixed_in); }',
+     'None => { return TurnStep::Go(shared_in, true); }'),
 )
 
 
@@ -52,7 +92,7 @@ def command(args, check=True):
     return result
 
 
-def build(compiler, backend, source, directory):
+def build(compiler, backend, source, directory, extra=()):
     directory.mkdir(parents=True, exist_ok=True)
     generated = directory / "generated.rs"
     llvm = directory / "generated.ll"
@@ -60,7 +100,7 @@ def build(compiler, backend, source, directory):
         flags = ["--emit", "rs", "-o", generated]
     else:
         flags = ["--backend", "llvm", "--emit", "ll", "--rust-bindings", generated, "-o", llvm]
-    result = command([compiler, source, "--manifest", source.with_name("pruv.json"), *flags], check=False)
+    result = command([compiler, source, "--manifest", source.with_name("pruv.json"), *flags, *extra], check=False)
     if result.returncode:
         errors = []
         for line in (result.stdout + result.stderr).decode(errors="replace").splitlines():
@@ -90,6 +130,10 @@ def compare(judge, exe, lane, mutation=False):
     output = result.stdout.decode().strip()
     verdict = re.fullmatch(rf"{lane}: \d+ fixtures, (\d+) unexplained differences", output)
     if not verdict or result.returncode != int(int(verdict[1]) != 0):
+        # a mutant may stop the runner (a runtime-checked contract): that is a detection by the cases
+        if mutation and "panicked at" in result.stderr.decode():
+            print("the runner stopped on a case", flush=True)
+            return False
         raise RuntimeError(f"judge failed\n{output}\n{result.stderr.decode()}")
     print(output, flush=True)
     if result.returncode and not mutation:
@@ -97,76 +141,164 @@ def compare(judge, exe, lane, mutation=False):
     return result.returncode == 0
 
 
+def types_of(source):
+    out = []
+    for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', source, re.M | re.S):
+        members = [m.strip().removeprefix('pub ') for m in body.split(',') if m.strip()]
+        if kind == 'enum':
+            members = [re.sub(r'\b\w+: ', '', m) for m in members]
+        out.append((kind, name, tuple(members)))
+    return out
+
+
+def fns_of(source, pruv):
+    """(name, params, result, body form) per fn; contracts are Pruv-only lines; `&x` and `&[T]` read as the Pruv form."""
+    if pruv:
+        source = re.sub(r'^ +(?:ensures|requires|invariant|decreases) .*\n', '', source, flags=re.M)
+    out = []
+    for name, params, result, body in re.findall(
+            r'^(?:pub )?fn (\w+)\((.*?)\) -> ([^\n{]+?)\s*\{(.*?)^\}$', source, re.M | re.S):
+        params = re.sub(r'&\[(\w+)\]', r'Vec<\1>', params).replace('&', '')
+        form = [len(re.findall(p, body)) for p in (r'\bwhile\b', r'\bif\b', r'\bmatch\b', r'=>', r'&&', r'\|\|',
+                                                  r'==|!=|string_eq\(|\.is_empty\(\)')]
+        out.append((name, params, result.strip(), tuple(form)))
+    return out
+
+
+def check_structure():
+    """The same types (fields, variants and payload types) and fns (signatures) in file order, and per fn the same count
+    of loops, ifs, matches, arms, &&, || and comparisons."""
+    hand = re.sub(r'(?m)^[ \t]*//.*\n', '', HAND.read_text())
+    root = re.sub(r'(?m)^[ \t]*//.*\n', '', ROOT.read_text())
+    differences, counts = 0, []
+    for label, h, p in (('types', types_of(hand), types_of(root)), ('fns', fns_of(hand, False), fns_of(root, True))):
+        counts.append(len(h))
+        for k in range(max(len(h), len(p))):
+            a = h[k] if k < len(h) else None
+            x = p[k] if k < len(p) else None
+            if a != x:
+                differences += 1
+                print(f'{label} differ: hand {a}\n  root {x}')
+    for label, text, got in (('types', hand, counts[0]), ('fns', hand, counts[1])):
+        pat = r'^(?:pub )?(?:struct|enum) ' if label == 'types' else r'^(?:pub )?fn '
+        declared = len(re.findall(pat, text, re.M))
+        if got != declared:
+            differences += 1
+            print(f'{label}: parser read {got} of {declared}')
+    print(f'structure diff vs hand: {differences} ({counts[0]} types, {counts[1]} fns)', flush=True)
+    return bool(differences)
+
+
+def lair_copy(work, given):
+    if given:
+        text = (given / FILE).read_text()
+    else:
+        text = command(["git", "-C", LAIR, "show", f"{LAIR_COMMIT}:{FILE}"]).stdout.decode()
+    (_, first, end, sha), = RANGES
+    block = "\n".join(text.split("\n")[first - 1:end])
+    if hashlib.sha256(block.encode()).hexdigest() != sha:
+        raise RuntimeError("judged lines changed")
+    print(f"source: {end - first + 1} lines in {len(RANGES)} range of {FILE} match {LAIR_COMMIT} (number, hash)", flush=True)
+    dest = work / "lair" / FILE
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text)
+    return work / "lair"
+
+
+def max_rss(exe, cell, n, lane):
+    pid = os.posix_spawn(str(exe), [str(exe), "rss", cell, str(n), lane], os.environ)
+    _, status, usage = os.wait4(pid, 0)
+    if status:
+        raise RuntimeError(f"rss {cell} {lane} failed")
+    return usage.ru_maxrss * (1 if platform.system() == "Darwin" else 1024)
+
+
+def run_perf(exe, backend, rounds):
+    print(f"perf rs/{backend}: {platform.node()} {platform.system()}, 1-min load {os.getloadavg()[0]:.2f}, {rounds} rounds")
+    bad = False
+    for cell, n in CELLS:
+        lines = command([exe, "perf", rounds, cell, n]).stdout.decode().split("\n")
+        got = {r["lane"]: r for r in map(json.loads, filter(None, lines))}
+        h, p = got["hand"], got["pruv"]
+        if h["check"] != p["check"]:
+            print(f"  {cell}: CHECK MISMATCH {h['check']} {p['check']}")
+            bad = True
+        rh, rp = max_rss(exe, cell, n, "hand"), max_rss(exe, cell, n, "pruv")
+        print(f"  {cell} n={n}: ns pruv/hand = {p['median_ns']}/{h['median_ns']} = {p['median_ns'] / h['median_ns']:.3f}"
+              f"  allocs {p['allocs_per_round']}/{h['allocs_per_round']}  peak heap {p['peak_bytes']}/{h['peak_bytes']}"
+              f"  max RSS {rp}/{rh} = {rp / rh:.3f}", flush=True)
+    return bad
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lair-copy", type=Path, help="directory containing the pinned src tree")
+    parser.add_argument("--only", choices=["cases", "mutants", "structure", "perf"])
+    parser.add_argument("--lair-copy", type=Path, help=f"a folder holding {FILE} at LAIR_COMMIT")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--random", type=int, default=200)
-    parser.add_argument("--perf", action="store_true")
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--rounds", type=int, default=9)
+    parser.add_argument("--no-verify", action="store_true", help="pass --no-verify to pruvc")
     args = parser.parse_args()
     if args.rounds < 1 or args.random < 0:
         parser.error("rounds must be positive and random must be nonnegative")
-
-    original = ROOT.read_text()
-    functions = r"^((?:pub )?)fn (\w+)"
-    if re.findall(functions, original, re.M) != re.findall(functions, HAND.read_text(), re.M):
-        raise RuntimeError("hand and Pruv function order or visibility differs")
-    local = REPO / "pruvc-rs/target/release/pruvc"
-    installed = LAIR.parent / "pruv/pruvc-rs/target/release/pruvc"
-    compiler = Path(os.getenv("PRUVC_RS") or (local if local.is_file() else installed))
+    failed = False
+    if args.only in (None, "structure"):
+        failed |= check_structure()
+        if args.only == "structure":
+            return int(failed)
+    compiler = Path(os.getenv("PRUVC_RS") or REPO / "pruvc-rs/target/release/pruvc")
     if not compiler.is_file():
         raise RuntimeError("set PRUVC_RS to an existing pruvc-rs executable")
+    extra = ["--no-verify"] if args.no_verify else []
 
+    original = ROOT.read_text()
     with tempfile.TemporaryDirectory(prefix=".gate-", dir=HERE) as tmp:
         work = Path(tmp)
         os.environ["TMPDIR"] = str(work)
-        lair = args.lair_copy.resolve() if args.lair_copy else work / "lair"
-        if not args.lair_copy:
-            for source in SOURCES:
-                dest = lair / source
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(command(["git", "-C", LAIR, "show", f"{COMMIT}:{source}"]).stdout)
-        judge = [os.getenv("NODE", "node"), HERE / "judge.mjs", lair, args.seed, args.random]
-        print(command(judge).stdout.decode().strip(), flush=True)
+        judge = None
+        if args.only != "perf":
+            lair = lair_copy(work, args.lair_copy and args.lair_copy.resolve())
+            judge = [os.getenv("NODE", "node"), HERE / "judge.mjs", lair, args.seed, args.random]
+            print(command(judge).stdout.decode().strip(), flush=True)
 
         mutants = {}
-        for name, before, after in Q_MUTANTS:
-            if original.count(before) != 1:
-                raise RuntimeError(f"ambiguous mutation anchor: {name}")
-            source = work / name / ROOT.name
-            source.parent.mkdir()
-            source.write_text(original.replace(before, after))
-            shutil.copyfile(MANIFEST, source.with_name("pruv.json"))
-            mutants[name] = source
+        if args.only in (None, "mutants"):
+            for name, before, after in MUTANTS:
+                if original.count(before) != 1:
+                    raise RuntimeError(f"ambiguous mutation anchor: {name} ({original.count(before)})")
+                source = work / name / ROOT.name
+                source.parent.mkdir()
+                source.write_text(original.replace(before, after))
+                shutil.copyfile(MANIFEST, source.with_name("pruv.json"))
+                mutants[name] = source
 
-        failed = False
         for backend in ("rust", "llvm"):
-            try:
-                exe, errors = build(compiler, backend, ROOT, work / backend)
-                if errors:
-                    raise RuntimeError(f"baseline verification failed: {errors}")
+            exe, errors = build(compiler, backend, ROOT, work / backend, extra)
+            if errors:
+                raise RuntimeError(f"baseline verification failed: {errors}")
+            if args.only in (None, "cases"):
                 print(f"rs/{backend}", flush=True)
                 hand_ok = compare(judge, exe, "hand")
                 pruv_ok = compare(judge, exe, "pruv")
                 failed |= not (hand_ok and pruv_ok)
-                if args.perf and hand_ok and pruv_ok:
-                    print(command([exe, "perf", args.rounds]).stdout.decode(), end="", flush=True)
-                killed = 0
+            if mutants:
+                rejected = detected = survived = 0
                 for name, source in mutants.items():
                     print(f"rs/{backend}/{name}", flush=True)
-                    mutant, errors = build(compiler, backend, source, work / backend / name)
+                    mutant, errors = build(compiler, backend, source, work / backend / name, extra)
                     if errors:
-                        print("killed by verification", flush=True)
-                        killed += 1
+                        print("rejected by the compiler", flush=True)
+                        rejected += 1
+                    elif compare(judge, mutant, "pruv", mutation=True):
+                        survived += 1
                     else:
-                        killed += not compare(judge, mutant, "pruv", mutation=True)
-                print(f"rs/{backend}: {killed}/{len(mutants)} mutants killed", flush=True)
-                failed |= killed != len(mutants)
-            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-                print(f"rs/{backend}: {exc}", file=sys.stderr, flush=True)
-                failed = True
-        return int(failed)
+                        detected += 1
+                print(f"rs/{backend} mutants: {len(mutants)}, rejected by the compiler {rejected}, detected by cases "
+                      f"{detected}, survived {survived}", flush=True)
+                failed |= survived != 0
+            if args.only in (None, "perf"):
+                failed |= run_perf(exe, backend, args.rounds)
+    return int(failed)
 
 
 if __name__ == "__main__":

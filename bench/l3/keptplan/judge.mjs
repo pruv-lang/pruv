@@ -7,34 +7,31 @@ import { join as joinPath } from 'node:path';
 
 const [lair, seed, count, runner, lane] = process.argv.slice(2);
 
-// Pinned Lair 33d3e35c src/backend/kept-restore.ts lines 8-116 (type Place, same, class KeptRestore), checked by digest
-// plus a few anchor lines, then run for real (types transformed away) with fake store / wire / keptPath.
+// The judged block is lines 8-116 of the pinned src/backend/kept-restore.ts; run.py asserts them by number and sha256
+// before this file reads them. The block runs for real (types stripped) with a fake store / wire / keptPath.
 const sourceLines = readFileSync(joinPath(lair, 'src/backend/kept-restore.ts'), 'utf8').split(/\r?\n/);
 const block = sourceLines.slice(7, 116);
-assert.equal(createHash('sha256').update(block.join('\n') + '\n').digest('hex'),
-  '91fd464dc01a567fa39b36e448cbcc498e72aa354e04a5b6655030779c585acc', 'kept-restore.ts lines 8-116 changed');
-assert.equal(sourceLines[9], 'function same(a: KeptState, b?: KeptState): boolean {');
-assert.equal(sourceLines[24], '  async plan(): Promise<RestorePlan> {');
-assert.equal(sourceLines[95], '  async write(path: string, action: \'write\' | \'trash\', place: Place): Promise<RestoreFileResult> {');
-assert.equal(sourceLines[110], '  async trashExpectation(path: string) {');
-// strip mode cannot do constructor parameter properties: that one signature (lines 20-21) becomes plain assignments.
-const ctor = block.slice(12, 14).join('\n');
-assert.ok(ctor.startsWith('  constructor(private readonly store') && ctor.includes('private readonly safeParts'));
-const code = block.join('\n').replace(/^export class/m, 'class').replace(ctor,
-  '  constructor(store, session, turn, title, safeParts) { this.store = store; this.session = session; this.turn = turn; this.title = title; this.safeParts = safeParts;');
+// strip mode cannot do constructor parameter properties: that one signature (block lines 13-14) becomes assignments.
+const signature = block.slice(12, 14).join('\n');
+const names = [...signature.matchAll(/\breadonly\s+(\w+)\s*:/g)].map(m => m[1]);
+assert.equal(names.length, 5, 'constructor parameter list moved');
+const plain = signature.slice(0, signature.indexOf('(')) + `(${names.join(', ')}) { ` + names.map(n => `this.${n} = ${n};`).join(' ');
+const code = block.join('\n').replace(/^export class/m, 'class').replace(signature, () => plain);
 const L = new Function('createHash', 'wire', 'wireKo', 'keptPath',
   stripTypeScriptTypes(code, { mode: 'strip' }) + '\nreturn { KeptRestore, same };')(
   createHash, key => key, key => key, async (_dir, path) => path);
 
 // Host fakes: a path state is { kind, blob?, size? }; probes and reads are recorded to prove the lazy IO order.
-const NAMES = { absent: 0, file: 1, skipped: 2, exec: 3, link: 4 };
-const kindOf = state => state ? NAMES[state.kind] : 0;
+const NAMES = { absent: 'Absent', file: 'File', skipped: 'Skipped', exec: 'Exec', link: 'Link' };
+const kindOf = state => state ? NAMES[state.kind] : '~';
 const blobEq = (a, b) => (a?.blob === b?.blob);
 const flag = x => x ? 1 : 0;
 const row = (...values) => values.join('\t');
 
 const cases = [];
-function add(label, input, expected, decode = typeof expected === 'number' ? Number : x => x) { cases.push({ label, input, expected, decode }); }
+const counts = { table: 0, boundary: 0, random: 0 };
+let group = 'table';
+function add(label, input, expected) { counts[group]++; cases.push({ label, input, expected: String(expected) }); }
 
 let state = Number(seed) >>> 0 || 1;
 const next = () => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state; };
@@ -60,22 +57,21 @@ function make(slots, probes, readable, safeSecond = true) {
   };
   let calls = 0;
   const safeParts = path => (calls++ < 1 || safeSecond ? path.split('/') : undefined);
-  const turn = session(slots, undefined).turns[0];
   const sess = session(slots, undefined);
-  return { log, restore: new L.KeptRestore(store, sess, sess.turns[0], 'title', safeParts) };
+  return { log, restore: new L.KeptRestore(store, sess, sess.turns[0] ?? { id: 'alone' }, 'title', safeParts) };
 }
 const slotOf = (before, after, flags = {}) => ({ dir: '/p', worktreeId: undefined, ...flags,
   kept: { entries: [{ path: 'f', before, after }] } });
 
-const itemCode = item => {
-  if (!item) return 0;
-  if (item.group === 'trash') return 200;
-  if (item.group === 'restore') return 300;
+const verdictName = item => {
+  if (!item) return 'Nothing';
+  if (item.group === 'trash') return 'Trash';
+  if (item.group === 'restore') return 'Restore';
   assert.equal(item.group, 'protect');
-  if (item.note === 'wireWork.restore.keptMissing') return 105;
-  if (item.note === 'wireWork.restore.keptReadFailed') return 106;
-  const reason = { shared: 1, mixed: 2, unknown: 3, changed: 4 }[item.reason];
-  return 100 + { trash: 1, write: 2 }[item.wouldDo] * 10 + reason;
+  if (item.note === 'wireWork.restore.keptMissing') return 'Missing';
+  if (item.note === 'wireWork.restore.keptReadFailed') return 'ReadFailed';
+  const reason = { shared: 'Shared', mixed: 'Mixed', unknown: 'Unknown', changed: 'Changed' }[item.reason];
+  return `Protect(${{ trash: 'Trash', write: 'Write' }[item.wouldDo]} ${reason})`;
 };
 
 // item ladder: one path through plan(); the flags are what the host reads from the facts, the expected value is the real TS
@@ -85,9 +81,9 @@ async function itemCase(before, safe, st, readable, after, shared, mixed, label)
   const plan = await restore.plan();
   assert.equal(plan.ok, true, label);
   assert.ok(plan.items.length <= 1, label);
-  const expected = `${log.probes ? 0 : 1},${log.reads},${itemCode(plan.items[0])}`;
-  add(label, row('I', flag(before), kindOf(before), flag(safe), kindOf(st), flag(blobEq(st, before)), flag(readable),
-    flag(after), kindOf(after), flag(blobEq(st, after)), flag(shared), flag(mixed)), expected);
+  const expected = `${log.probes ? 'Probe' : 'ProtectMissing'},${log.reads},${verdictName(plan.items[0])}`;
+  add(label, row('I', kindOf(before), flag(safe), kindOf(st), flag(blobEq(st, before)), flag(readable),
+    kindOf(after), flag(blobEq(st, after)), flag(shared), flag(mixed)), expected);
 }
 for (const before of befores) for (const st of states) for (const after of afters)
   for (const readable of [true, false]) for (const [shared, mixed] of [[false, false], [true, false], [false, true], [true, true]])
@@ -104,19 +100,19 @@ async function writeCase(before, s0, s1, action, readOk, placeFail, label) {
   const readAfter = restore;
   let placed = 0;
   const result = await readAfter.write('f', action, async () => { placed++; return placeFail ? { text: 'T', i18n: 'place' } : undefined; });
-  const expected = result.outcome === 'pending' ? 1 : result.outcome === 'written' ? 5
-    : result.reasonI18n === 'wireWork.restore.keptWriteChanged' ? 0 : result.reasonI18n === 'wireWork.restore.keptWriteMissing' ? 2
-    : result.reasonI18n === 'wireWork.restore.keptReadFailed' ? 3 : 4;
-  assert.equal(placed > 0, expected >= 4, label);
-  const planned = s0;
-  add(label, row('W', 1, kindOf(s1), kindOf(planned), flag(blobEq(s1, planned)), action === 'trash' ? 1 : 2, kindOf(before), flag(readOk), flag(placeFail)), expected);
+  const expected = result.outcome === 'pending' ? 'Pending' : result.outcome === 'written' ? 'Written'
+    : result.reasonI18n === 'wireWork.restore.keptWriteChanged' ? 'Changed' : result.reasonI18n === 'wireWork.restore.keptWriteMissing' ? 'Missing'
+    : result.reasonI18n === 'wireWork.restore.keptReadFailed' ? 'ReadFailed' : 'PlaceFailed';
+  assert.equal(placed > 0, expected === 'Written' || expected === 'PlaceFailed', label);
+  const asked = action === 'trash' ? 'Trash' : 'Write';
+  add(label, row('W', `${asked}:${kindOf(before)}`, kindOf(s1), kindOf(s0), flag(blobEq(s1, s0)), flag(readOk), flag(placeFail)), expected);
 }
 async function missingItemCase(label, probe, action) {
   const { restore } = make([slotOf(A, B)], [probe], () => true);
   // no plan(): the work map is empty, so the write is skipped as changed
   const result = await restore.write('f', action, async () => assert.fail('place'));
   assert.equal(result.reasonI18n, 'wireWork.restore.keptWriteChanged');
-  add(label, row('W', 0, kindOf(probe), 0, 0, action === 'trash' ? 1 : 2, 1, 1, 0), 0);
+  add(label, row('W', '~', kindOf(probe), kindOf(probe), 1, 1, 0), 'Changed');
 }
 for (const before of [ABS, A, X, K]) for (const s0 of states) {
   if (s0.kind === 'skipped' || L.same(s0, before)) continue;
@@ -136,16 +132,16 @@ for (const s1 of states) {
   const { restore } = make([slotOf(A, B)], [s1], () => true);
   const got = await restore.trashExpectation('f');
   assert.equal(got, undefined);
-  add(`trash expect no item now ${s1.kind}`, row('E', kindOf(s1), 0, 0, 0), 0);
+  add(`trash expect no item now ${s1.kind}`, row('E', kindOf(s1), 0, kindOf(s1), 1), 0);
 }
 for (const s1 of [ABS, A, B, SK]) for (const action of ['write', 'trash']) await missingItemCase(`write no item ${s1.kind} ${action}`, s1, action);
 
 // same()
 for (const a of states) for (const b of [undefined, ...states])
-  add(`same ${a.kind}/${a.blob} ${b?.kind}/${b?.blob}`, row('S', kindOf(a), flag(b), kindOf(b), flag(blobEq(a, b))), flag(L.same(a, b)));
+  add(`same ${a.kind}/${a.blob} ${b?.kind}/${b?.blob}`, row('S', kindOf(a), kindOf(b), flag(blobEq(a, b))), flag(L.same(a, b)));
 
 // turn gate: the folder / snapshot refusals and the shared / mixed flags, observed through plan()
-const gateCode = plan => plan.ok ? undefined : plan.reasonI18n === 'wireWork.restore.turnMovedFolder' ? -1 : -2;
+const refusalName = plan => plan.reasonI18n === 'wireWork.restore.turnMovedFolder' ? 'OtherFolder' : 'Snapshots';
 async function turnCase(slotsSpec, label) {
   const slots = slotsSpec.map(s => s && ({
     dir: s.moved ? '/other' : '/p', worktreeId: undefined,
@@ -156,20 +152,21 @@ async function turnCase(slotsSpec, label) {
   const { restore } = make(slots, [A], () => true);
   const plan = await restore.plan();
   let expected;
-  if (!plan.ok) expected = gateCode(plan);
+  if (!plan.ok) expected = refusalName(plan);
   else {
     const item = plan.items[0];
     // before ABS, state A: trash; reason shared > mixed > none (after equals the state)
-    expected = item?.reason === 'shared' ? 1 : item?.reason === 'mixed' ? 2 : 0;
+    expected = item?.reason === 'shared' ? 'Shared' : item?.reason === 'mixed' ? 'Mixed' : 'Clean';
   }
-  const text = slotsSpec.map(s => s ? [1, flag(s.moved), flag(s.snapshot), flag(s.concurrent), flag(s.overflow), flag(s.mixed)].join(',') : '0,0,0,0,0,0').join(';');
-  add(label, row('T', text), expected, Number);
+  const text = slotsSpec.map(s => s ? [s.moved, s.snapshot, s.concurrent, s.overflow, s.mixed].map(flag).join(',') : '~').join(';');
+  add(label, row('T', text || '_'), expected);
 }
 const turnFlags = ['moved', 'snapshot', 'concurrent', 'overflow', 'mixed'];
 for (let mask = 0; mask < 32; mask++) {
   const one = Object.fromEntries(turnFlags.map((name, i) => [name, !!(mask & (1 << i))]));
   await turnCase([one], 'turn single ' + mask);
 }
+group = 'random';
 for (let i = 0; i < Number(count) + 200; i++) {
   const slots = Array.from({ length: 1 + next() % 3 }, () => next() % 6 === 0 ? undefined
     : Object.fromEntries(turnFlags.map(name => [name, next() % (name === 'moved' || name === 'snapshot' ? 9 : 3) === 0])));
@@ -180,8 +177,44 @@ for (let i = 0; i < Number(count) * 3; i++) {
   await itemCase(before, next() % 12 !== 0, st, next() % 4 !== 0, after, next() % 5 === 0, next() % 5 === 0, 'item random ' + i);
 }
 
+// boundaries the generators above rarely or never make
+group = 'boundary';
+// same() over every kind pair, the undefined and the absent right side, with equal and unequal blobs
+for (const a of ['absent', 'file', 'skipped', 'exec', 'link']) for (const b of [undefined, 'absent', 'file', 'skipped', 'exec', 'link'])
+  for (const equal of [true, false]) {
+    const left = { kind: a, blob: 'a' }, right = b && { kind: b, blob: equal ? 'a' : 'b' };
+    add(`same boundary ${a} ${b} ${equal}`, row('S', kindOf(left), kindOf(right), flag(equal)), flag(L.same(left, right)));
+  }
+await turnCase([], 'turn no slot at all');
+await turnCase([undefined], 'turn one turn without a checkpoint');
+await turnCase([{ moved: true, snapshot: true }], 'turn moved and snapshot');
+await turnCase([{ concurrent: true }, undefined, { mixed: true }], 'turn flags kept across an empty slot');
+for (const before of [undefined, ABS, SK]) await itemCase(before, false, A, true, A, false, false, `unsafe before ${before?.kind}`);
+// every verdict once, every action x reason pair
+await itemCase(A, true, A, true, A, false, false, 'verdict nothing');
+await itemCase(A, true, B, false, B, false, false, 'verdict missing');
+await itemCase(A, true, SK, true, A, false, false, 'verdict read failed');
+await itemCase(ABS, true, A, true, A, false, false, 'verdict trash');
+await itemCase(A, true, B, true, B, false, false, 'verdict restore');
+for (const [before, now] of [[ABS, A], [A, B]]) for (const [after, shared, mixed] of
+  [[now, true, false], [now, false, true], [undefined, false, false], [X, false, false]])
+  await itemCase(before, true, now, true, after, shared, mixed, `verdict protect ${before.kind} ${after?.kind} s${shared} m${mixed}`);
+for (const action of ['write', 'trash']) await missingItemCase(`write unplanned ${action}`, A, action);
+for (const readOk of [true, false]) for (const placeFail of [false, true])
+  await writeCase(A, B, B, 'write', readOk, placeFail, `write end r${readOk} p${placeFail}`);
+// a queued item whose before state holds no blob: plan() never queues a skipped one, so the work map is filled by hand
+for (const before of [ABS, SK]) for (const action of ['write', 'trash']) {
+  const { restore } = make([slotOf(A, B)], [B], () => true);
+  restore.work.set('f', { current: B, before });
+  const result = await restore.write('f', action, async () => assert.fail('place'));
+  const expected = result.outcome === 'pending' ? 'Pending' : 'Missing';
+  if (expected === 'Missing') assert.equal(result.reasonI18n, 'wireWork.restore.keptWriteMissing');
+  const asked = action === 'trash' ? 'Trash' : 'Write';
+  add(`write item without a blob ${before.kind} ${action}`, row('W', `${asked}:${kindOf(before)}`, kindOf(B), kindOf(B), 1, 1, 0), expected);
+}
+
 if (!runner) {
-  console.log(cases.length + ' fixtures generated from pinned Lair source');
+  console.log(`${cases.length} fixtures generated from pinned Lair source (${counts.table} table, ${counts.boundary} boundary, ${counts.random} random)`);
 } else {
   assert.ok(lane === 'hand' || lane === 'pruv');
   const run = spawnSync(runner, ['cases'], { input: cases.map(c => c.input).join('\n') + '\n', encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
@@ -194,7 +227,7 @@ if (!runner) {
     const fields = lines[i].split('|');
     assert.equal(fields.length, 2);
     try {
-      assert.deepStrictEqual(fixture.decode(fields[lane === 'hand' ? 0 : 1]), fixture.expected);
+      assert.strictEqual(fields[lane === 'hand' ? 0 : 1], fixture.expected);
     } catch (e) {
       if (differences++ < 12) console.error(i, fixture.label, fields.map(f => f.slice(0, 80)), e.message.slice(0, 350));
     }
