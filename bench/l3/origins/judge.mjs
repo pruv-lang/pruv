@@ -1,9 +1,9 @@
-// LMAP-V output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// LMAP-ACT output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
 // run.py's lair copy holds shared.ts (GUEST_FEATURE_SESSION_PROJECT, hostKnowsSessionProject, channelOrigin,
-// sshTunnelOrigin, guestChannelOrigin, developmentLoopbackOrigin of remote/shared.ts at 657ef63e, the exact source
-// lines asserted line by line, so the other imports of that 4k-line file are not loaded) and spec_shared.ts, the same
-// with the Unicode trim / toLowerCase spots in ASCII form (KD-1 in README.md). Node strips the types and runs the lines
-// as written. sshTunnelOrigin is not exported; the G cases reach it through guestChannelOrigin.
+// sshTunnelOrigin, guestChannelOrigin, developmentLoopbackOrigin of remote/shared.ts at dc75b4738, cut by line number and
+// asserted by hash, so the other imports of that file are not loaded) and spec_shared.ts, the same with the Unicode
+// trim / toLowerCase calls in ASCII form (KD-1 in README.md). Node strips the types and runs the lines as written.
+// sshTunnelOrigin is not exported; the G cases reach it through guestChannelOrigin.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
