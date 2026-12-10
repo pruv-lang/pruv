@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Judge the window geometry ports against the pinned Lair source, or time smoke cells."""
+"""Judge the window geometry ports against Lair dc75b4738, or time smoke cells."""
 import argparse
 from collections import Counter
 import json
@@ -16,21 +16,32 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = "8bd72631"
+COMMIT = "dc75b4738"
 SOURCES = ("src/desktop/work-window-state.ts",)
 
 # Keys are protocol operations, values map guarded calls to their documented gap.
 OFF = {"rust": {}, "llvm": {}}
 MUTANTS = {
-    "drop_minimum": ("|| w < min_size() || h < min_size() {", "|| w < 99 || h < min_size() {"),
+    "drop_minimum": ("&& w.bounds.width >= min_size() && w.bounds.height >= min_size();",
+                     "&& w.bounds.width >= 99 && w.bounds.height >= min_size();"),
     "keep_eleven": ("start > 0 && count < max_windows()", "start > 0 && count < 11"),
     "prefer_last_tie": ("if area > best_area {", "if area >= best_area {"),
-    "exclude_visibility_boundary": ("common.width >= min(w, min_visible_width())",
-                                    "common.width > min(w, min_visible_width())"),
-    "center_on_best": ("round_half(area_w[0] - width)", "round_half(area_w[best] - width)"),
+    "exclude_visibility_boundary": ("common.width >= min(b.width, min_visible_width())",
+                                    "common.width > min(b.width, min_visible_width())"),
+    "center_on_best": ("round_half(primary.width - width)", "round_half(chosen.width - width)"),
+    "id_limit_127": ("units <= max_id_units();", "units <= 127;"),
+    "keep_31_ids": ("start > 0 && count < max_saved()", "start > 0 && count < 31"),
+    "tail_before_filter": ("if id_ok(vec_get::<String>(ids, start)) {", "if start < len(ids) {"),
+    "target_not_appended": ("if source != IdSource::Saved {\n        output = vec_push",
+                            "if source == IdSource::Neither {\n        output = vec_push"),
+    "target_dropped_on_saved": ("(source == IdSource::Saved || !string_eq(vec_get::<String>(ids, i), target))",
+                                "!string_eq(vec_get::<String>(ids, i), target)"),
+    "astral_one_unit": ("units = units + 2;", "units = units + 1;"),
 }
 MUTANT_OP = dict(drop_minimum="parse", keep_eleven="plan", prefer_last_tie="fit",
-                 exclude_visibility_boundary="fit", center_on_best="fit")
+                 exclude_visibility_boundary="fit", center_on_best="fit", id_limit_127="saved",
+                 keep_31_ids="saved", tail_before_filter="saved", target_not_appended="saved",
+                 target_dropped_on_saved="saved", astral_one_unit="saved")
 
 
 def tool(name):
@@ -72,7 +83,6 @@ def build(compiler, backend, source, out, env):
     link = []
     if llvm:
         clang = env.get("CLANG") or shutil.which("clang")
-        generated, runtime = out / "generated.o", out.parent / "runtime.o"
         link = llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c")
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text()
@@ -100,32 +110,39 @@ def compare(exe, backend, cases, env):
                 off[op] += 1
                 if value != "off":
                     raise RuntimeError(f"{op} should be off")
-            elif list(map(int, value.split())) != expected:
+            elif value != expected:
                 diffs.append((lane, case, value))
     return diffs, off, kd
 
 
 def perf_inputs():
-    yield "fit", "fit 100 100 500 400 0 0 800 600 800 0 800 600 -800 0 800 600 0 -600 800 600"
-    yield "plan", "plan " + " ".join(f"63 {i} {-i} 500 400 {i + 1}" for i in range(20))
+    yield "fit_bounds M", "fit", 20000, ("fit 100 100 500 400 0 0 800 600 800 0 800 600 "
+                                         "-800 0 800 600 0 -600 800 600")
+    yield "window_plan M", "plan", 20000, "plan " + " ".join(
+        f"1 1 {i} {-i} 500 400 0 {i + 1}" for i in range(20))
+    ids = ["local" if i == 20 else f"target-{i:033d}" for i in range(40)]
+    yield "saved_ids M", "saved", 5000, " ".join(["saved", "O", b"local".hex()] + [s.encode().hex() for s in ids])
 
 
-def smoke(exe, backend, env):
-    for op, payload in perf_inputs():
-        label = {"fit": "fit_bounds", "plan": "parse_window_plan"}[op]
-        size, repeats = "M", 20000
+def smoke(exe, backend, env, rounds):
+    for label, op, repeats, payload in perf_inputs():
         if op in OFF[backend]:
-            print(f"rs/{backend} smoke {label} {size}: off ({OFF[backend][op][1]})", flush=True)
+            print(f"rs/{backend} smoke {label}: off ({OFF[backend][op][1]})", flush=True)
             continue
         samples = {"hand": [], "pruv": []}
-        for i in range(4):
+        memory = {}
+        for i in range(rounds):
             for lane in ("hand", "pruv") if i % 2 == 0 else ("pruv", "hand"):
-                result = run([exe, lane, repeats], env, payload + "\n")
-                samples[lane].append(float(result.stderr))
+                ns, allocs, peak = run([exe, lane, repeats], env, payload + "\n").stderr.split()
+                samples[lane].append(float(ns))
+                memory[lane] = (int(allocs), int(peak))
         hand = statistics.median(samples["hand"])
         pruv = statistics.median(samples["pruv"])
-        print(f"rs/{backend} smoke {label} {size}: hand {hand:.1f} ns, Pruv {pruv:.1f} ns, "
-              f"ratio {pruv / max(hand, 1e-9):.3f}", flush=True)
+        ratios = [p / max(h, 1e-9) for h, p in zip(samples["hand"], samples["pruv"])]
+        print(f"rs/{backend} smoke {label}: hand {hand:.1f} ns, Pruv {pruv:.1f} ns, "
+              f"ratio {pruv / max(hand, 1e-9):.3f} (rounds {min(ratios):.3f}-{max(ratios):.3f}); "
+              f"allocs/call {memory['hand'][0]} vs {memory['pruv'][0]}, "
+              f"peak bytes {memory['hand'][1]} vs {memory['pruv'][1]}", flush=True)
 
 
 def main():
@@ -134,6 +151,7 @@ def main():
     parser.add_argument("--lair-copy", type=Path)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--random", type=int, default=100)
+    parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
     if args.random < 0:
         parser.error("--random must be nonnegative")
@@ -149,7 +167,9 @@ def main():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     repo = env.get("LAIR_REPO", str(Path.home() / "Projects/lair"))
                     path.write_text(run(["git", "-C", repo, "show", f"{COMMIT}:{source}"], env).stdout)
-            cases = json.loads(run(["node", HERE / "judge.mjs", copy, args.seed, args.random], env).stdout)
+            judged = run(["node", HERE / "judge.mjs", copy, args.seed, args.random], env)
+            print(judged.stderr.strip(), flush=True)
+            cases = json.loads(judged.stdout)
         compiler = env.get("PRUVC_RS")
         if not compiler:
             target = work / "target"
@@ -163,7 +183,7 @@ def main():
             if error:
                 raise RuntimeError(error)
             if args.only == "perf":
-                smoke(exe, backend, env)
+                smoke(exe, backend, env, args.rounds)
                 continue
             diffs, off, kd = compare(exe, backend, cases, env)
             print(f"rs/{backend}: {len(cases)} hand cases, {len(cases)-sum(off.values())} Pruv cases, "

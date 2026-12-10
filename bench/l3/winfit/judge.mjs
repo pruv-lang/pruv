@@ -1,67 +1,37 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 
 const [copy, seed, random] = process.argv.slice(2);
-const source = readFileSync(join(copy, "src/desktop/work-window-state.ts"), "utf8").split(/\r?\n/);
-const pinned = [
-  [23, `const MAX_WINDOWS = 12;`],
-  [26, `const MIN_VISIBLE = { width: 200, height: 120 };`],
-  [42, `const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 100000;`],
-  [44, `function parseWindow(item: unknown): SavedWindow | null {
-  const value = item as { targetId?: unknown; bounds?: Partial<Record<keyof Rect, unknown>>; maximized?: unknown; slot?: unknown } | null;
-  const bounds = value?.bounds;
-  if (typeof value?.targetId !== 'string' || !value.targetId || !bounds || !finite(bounds.x) || !finite(bounds.y) || !finite(bounds.width) || !finite(bounds.height)) return null;
-  if (bounds.width < 100 || bounds.height < 100) return null;
-  const slot = value.slot;
-  const slotOk = typeof slot === 'number' && Number.isSafeInteger(slot) && slot >= 1;
-  return { targetId: value.targetId, bounds: { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.round(bounds.width), height: Math.round(bounds.height) }, maximized: value.maximized === true, ...(slotOk ? { slot } : {}) };
-}
-
-const overlap = (a: Rect, b: Rect): { width: number; height: number } => ({
-  width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)),
-  height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)),
-});`],
-  [63, `export function fitBounds(bounds: Rect, areas: readonly Rect[]): Rect {
-  if (!areas.length) return bounds;
-  let best = areas[0]!;
-  let bestArea = -1;
-  for (const area of areas) {
-    const common = overlap(bounds, area);
-    if (common.width * common.height > bestArea) { best = area; bestArea = common.width * common.height; }
-  }
-  const common = overlap(bounds, best);
-  const width = Math.min(bounds.width, best.width);
-  const height = Math.min(bounds.height, best.height);
-  const visible = common.width >= Math.min(bounds.width, MIN_VISIBLE.width) && common.height >= Math.min(bounds.height, MIN_VISIBLE.height);
-  if (!visible) {
-    const primary = areas[0]!;
-    return { x: primary.x + Math.round((primary.width - width) / 2), y: primary.y + Math.round((primary.height - height) / 2), width, height };
-  }
-  return {
-    x: Math.min(Math.max(bounds.x, best.x), best.x + best.width - width),
-    y: Math.min(Math.max(bounds.y, best.y), best.y + best.height - height),
-    width, height,
-  };
-}`],
-  [107, `      return saved.windows.map(parseWindow).filter((item): item is SavedWindow => item !== null).slice(-MAX_WINDOWS);`],
+const source = readFileSync(join(copy, "src/desktop/work-window-state.ts"), "utf8").split("\n");
+assert.equal(source.length - 1, 208, "pinned Lair file length");
+// [first line, last line, sha256 prefix of those lines with their newlines] at the pinned commit.
+const RANGES = [
+  [25, 25, "35fc516985c28822"], // window cap
+  [27, 27, "78b0dd53aa85aac2"], // saved-id cap
+  [30, 30, "2d4fdbe27e35fb05"], // visible size
+  [48, 48, "3f0a97179d6ee2f9"], // coordinate check
+  [50, 61, "1e6700b2616a0e58"], // parseWindow
+  [63, 66, "0798e283d7f8441e"], // overlap
+  [72, 93, "6454ad340ba6c49b"], // fitBounds
+  [116, 116, "266b8b54be853ddb"], // load-time list
 ];
-for (const [start, block] of pinned) {
-  for (const [offset, line] of block.split("\n").entries()) {
-    assert.equal(source[start + offset - 1], line, `pinned Lair line ${start + offset}`);
-  }
-}
+const blocks = RANGES.map(([first, last, digest]) => {
+  const text = source.slice(first - 1, last).map(line => line + "\n").join("");
+  assert.equal(createHash("sha256").update(text).digest("hex").slice(0, 16), digest, `pinned Lair lines ${first}-${last}`);
+  return text;
+});
 
-const [, , , , , [ , loadLine]] = pinned;
-const ts = pinned.slice(0, -1).map(([, block]) => block).join("\n") + `
+const loadLine = blocks.pop();
+const ts = blocks.join("") + `
 function load(saved: {windows: unknown[]}, parseWindow: (item: unknown, index: number) => SavedWindow | null) {
-${loadLine}
-}
+${loadLine}}
 `;
 const reference = stripTypeScriptTypes(ts);
 const { parseWindow, overlap, fitBounds, load } = new Function(
-  reference.replace(/^export function /gm, "function ") + "\nreturn { parseWindow, overlap, fitBounds, load };"
+  reference.replace(/^export /gm, "") + "\nreturn { parseWindow, overlap, fitBounds, load };"
 )();
 
 const axes = ["x", "y", "width", "height"];
@@ -70,26 +40,25 @@ const coords = r => axes.map(key => r[key]);
 const window = (bounds = rect(0, 0, 100, 100), slot = 1) => ({ targetId: "local", bounds, slot });
 const cases = [];
 function add(op, input, expected, spec = null, kd = null) {
-  cases.push({ op, input: [op, ...input].join(" "), expected, spec, kd });
+  cases.push({ op, input: [op, ...input].join(" "), expected: expected.join(" "), spec: spec?.join(" "), kd });
 }
 
+// The boundary decodes the JSON typeof facts into bools and rounded pixels.
 function encode(item) {
-  let flags = typeof item?.targetId === "string" && item.targetId.length ? 1 : 0;
-  const pixels = axes.map((key, i) => {
+  const targetOk = typeof item?.targetId === "string" && item.targetId.length > 0;
+  let numbersOk = !!item?.bounds;
+  const pixels = axes.map(key => {
     const value = item?.bounds?.[key];
-    if (!Number.isFinite(value)) return 0;
-    flags += 2 ** (i + 1);
+    if (!Number.isFinite(value)) { numbersOk = false; return 0; }
     // Keep the wire value representable as i64 even for huge invalid inputs.
     const rounded = Math.round(value);
     if (rounded >= 2 ** 63) return 100001;
     if (rounded < -(2 ** 63)) return -100001;
     return BigInt(rounded);
   });
-  const integral = Number.isInteger(item?.slot);
-  if (integral) flags += 32;
-  const slot = !integral ? 0 : item.slot >= 2 ** 63 ? 9007199254740992
-    : item.slot < -(2 ** 63) ? -1 : BigInt(item.slot);
-  return [flags, ...pixels, slot];
+  const slot = !Number.isInteger(item?.slot) ? "-" : item.slot >= 2 ** 63 ? "9007199254740992"
+    : item.slot < -(2 ** 63) ? "-1" : String(BigInt(item.slot));
+  return [+targetOk, +numbersOk, ...pixels, +(item?.maximized === true), slot];
 }
 
 function rounded(item) {
@@ -110,10 +79,10 @@ function knownDifference(item) {
 }
 
 function parseCase(item) {
-  const code = value => value ? value.slot ?? 0 : -1;
+  const code = value => value ? [...coords(value.bounds), +value.maximized, value.slot ?? "-"] : ["none"];
   const expected = code(parseWindow(item));
   const spec = code(parseWindow(rounded(item)));
-  add("parse", encode(item), [expected], [spec], expected === spec ? null : knownDifference(item));
+  add("parse", encode(item), expected, spec, expected.join() === spec.join() ? null : knownDifference(item));
 }
 
 function plan(items, parse) {
@@ -143,7 +112,24 @@ function overlapCase(a, b) {
 function fitCase(bounds, areas) {
   const valid = areas.every(a => Math.abs(a.x) <= 100000 && Math.abs(a.y) <= 100000 &&
     a.width >= 0 && a.width <= 100000 && a.height >= 0 && a.height <= 100000);
-  add("fit", [...coords(bounds), ...areas.flatMap(coords)], valid ? coords(fitBounds(bounds, areas)) : []);
+  add("fit", [...coords(bounds), ...areas.flatMap(coords)], valid ? coords(fitBounds(bounds, areas)) : ["none"]);
+}
+
+const hex = s => s.length ? Buffer.from(s, "utf8").toString("hex") : "-";
+// KD-3: a Rust String cannot hold a lone surrogate, so the host keeps such ids to itself.
+function savedCase(target, saved, opened) {
+  const item = { targetId: target, bounds: rect(0, 0, 100, 100), saved, opened };
+  const source = Array.isArray(saved) ? "S" : Array.isArray(opened) ? "O" : "N";
+  const list = source === "S" ? saved : source === "O" ? opened : [];
+  const strings = list.filter(id => typeof id === "string");
+  const ids = strings.filter(id => id.isWellFormed());
+  assert.ok(target.length && target.isWellFormed());
+  const expected = parseWindow(item).saved.map(hex);
+  const held = { ...item, [source === "S" ? "saved" : "opened"]: source === "N" ? undefined : ids };
+  const spec = parseWindow(held).saved.map(hex);
+  const kd = ids.length === strings.length ? null : "KD-3";
+  if (!kd) assert.deepEqual(spec, expected);
+  add("saved", [source, hex(target), ...ids.map(hex)], expected, spec, kd);
 }
 
 const malformed = [null, {}, { targetId: "" }, { targetId: 4, bounds: rect(0, 0, 100, 100) },
@@ -183,6 +169,62 @@ overlapCase(bounds, rect(500, 0, 1, 400));
 overlapCase(bounds, rect(450, 350, 200, 200));
 overlapCase(rect(-100000, -100000, 100000, 100000), rect(-100000, -100000, 100000, 100000));
 
+// saved family: which list wins, id length edges, tail after filter, target placement.
+const astral = "\u{1F600}";
+const edges = ["", "a", "a".repeat(128), "a".repeat(129), astral.repeat(64), astral.repeat(64) + "a",
+  "a".repeat(126) + astral, "a".repeat(127) + astral, "\uD55C".repeat(128), "\uD55C".repeat(129), "\u00e9".repeat(128)];
+const junk = [null, 4, {}, [], true, undefined];
+const numbered = n => Array.from({ length: n }, (_, i) => `id${i}`);
+const beforeSaved = cases.length;
+for (const key of ["saved", "opened"]) {
+  const send = list => key === "saved" ? savedCase("local", list, undefined) : savedCase("local", undefined, list);
+  edges.forEach(id => send([id]));
+  send(edges);
+  for (const n of [0, 1, 31, 32, 33, 40]) {
+    send(numbered(n));
+    send(numbered(n).flatMap((id, i) => [id, i % 2 ? "" : junk[i % junk.length]]));
+    send(numbered(n).flatMap(id => [id, "a".repeat(129)]));
+    for (const times of [1, 3]) {
+      for (const at of [0, Math.floor(n / 2), n]) {
+        const list = numbered(n);
+        list.splice(at, 0, ...Array(times).fill("local"));
+        send(list);
+      }
+    }
+  }
+}
+savedCase("local", undefined, undefined);
+savedCase("local", ["a"], ["b"]);
+savedCase("local", [], ["b"]);
+for (const other of [null, "a", 4, {}, true]) {
+  savedCase("local", other, ["b", "local", "c"]);
+  savedCase("local", ["a"], other);
+  savedCase("local", other, other);
+}
+savedCase("a".repeat(200), undefined, ["a".repeat(200), "b"]);
+const savedFamily = cases.length - beforeSaved;
+
+// Fixed cases (LMAPWXWY-T1): control and quoting characters in ids and the target, empty lists, lone surrogates.
+const beforeFixed = cases.length;
+const marks = [...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)), '"', "\\", "\u2028", "\u2029", "\uFEFF"];
+for (const mark of marks) {
+  for (const id of [mark, "local" + mark, mark + "local"]) {
+    savedCase("local", [id, "local"], undefined);
+    savedCase("local", undefined, [id, "local"]);
+    savedCase(id, undefined, [id, "local"]);
+    savedCase(id, undefined, undefined);
+  }
+}
+planCase([]);
+fitCase(rect(0, 0, 0, 0), []);
+savedCase("local", [], undefined);
+savedCase("local", undefined, []);
+for (const lone of ["\uD800", "\uDFFF", "a\uD800b"]) {
+  savedCase("local", [lone, "a"], undefined);
+  savedCase("local", undefined, [lone, "a"]);
+}
+const fixedCount = cases.length - beforeFixed;
+
 let state = Number(seed) >>> 0;
 function int(lo, hi) {
   state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -193,14 +235,20 @@ const randomRect = () => int(0, 1)
   : rect(int(-100000, 100000), int(-100000, 100000), int(0, 100000), int(0, 100000));
 function randomWindow() {
   if (int(0, 4) === 0) return malformed[int(0, malformed.length - 1)];
-  return window(rect(int(-100001, 100001), int(-100001, 100001),
-    int(99, 100000), int(99, 100000)), int(-2, 100));
+  return { ...window(rect(int(-100001, 100001), int(-100001, 100001),
+    int(99, 100000), int(99, 100000)), int(-2, 100)), maximized: int(0, 1) === 1 };
 }
+const pool = ["local", "other", "", "a".repeat(128), "a".repeat(129), astral.repeat(64), astral.repeat(65), "\uD55C\uAE00", ...junk];
+const randomIds = () => Array.from({ length: int(0, 1) ? int(0, 8) : int(28, 48) },
+  (_, i) => int(0, 2) ? `r${i}` : pool[int(0, pool.length - 1)]);
+const maybeIds = () => int(0, 3) ? randomIds() : [undefined, null, "x", 4][int(0, 3)];
 for (let i = 0; i < Number(random); i++) {
   parseCase(randomWindow());
   planCase(Array.from({ length: i % 2 ? int(9, 16) : int(0, 40) }, randomWindow));
   const a = randomRect();
   overlapCase(a, randomRect());
   fitCase(a, Array.from({ length: int(0, 5) }, randomRect));
+  savedCase(int(0, 1) ? "local" : "other", maybeIds(), maybeIds());
 }
+console.error(`judge: ${cases.length} cases, saved family ${savedFamily}, fixed ${fixedCount}`);
 console.log(JSON.stringify(cases));
