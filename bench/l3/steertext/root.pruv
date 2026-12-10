@@ -1,46 +1,50 @@
-// LMAP-NQ: phone delegation steer text paging and the direct / retry record picks
-// (src/remote/phone-delegation.ts at Lair ec8f9b03), in the shape of hand/steertext.rs.
+// LMAP-NQ / LMAP-ABY: phone delegation steer text paging and the direct / retry record picks
+// (src/remote/phone-delegation.ts at Lair dc75b4738), in the shape of hand/steertext.rs.
 // Host (not ported): host.view / host.change, delegationOf, the retryTails promise chain, host.lost() / host.waiting(),
-// the id compare behind the flag arrays, slicing the text by the returned byte offsets.
+// the id compare behind the bool records, slicing the text by the returned byte offsets.
 
-pub struct PageBounds { start_byte: i64, end_byte: i64, start_units: i64, next_units: i64 }
+pub struct Page { start_byte: usize, end_byte: usize, start_units: usize, next_units: Option<usize> }
 
-// DELEGATION_STEER_PAGE_CHARS (53): 32 * 1024 UTF-16 units
+pub enum Source { Missing, Pending, Ready }
+
+pub struct Candidate { was_before: bool, same_lineage: bool }
+
+pub enum Retry { Lost, Waiting, Created(index: usize) }
+
+// DELEGATION_STEER_PAGE_CHARS (54): 32 * 1024 UTF-16 units
 fn page_units() -> usize
   ensures result == 32768
 {
   return 32768;
 }
 
-// delegationSteerText paging (64-79): see hand/steertext.rs
-pub fn page_bounds(text: str, offset_units: i64) -> PageBounds
-  requires len(text) <= 1073741824 && 0 <= offset_units && offset_units <= 4294967296
-  ensures 0 <= result.start_byte && result.start_byte <= result.end_byte && result.end_byte <= len(text)
-  ensures 0 <= result.start_units && result.start_units <= offset_units
+// delegationSteerText paging (64-76): see hand/steertext.rs
+pub fn page_bounds(text: str, offset_units: usize) -> Page
+  requires len(text) <= 1073741824 && offset_units <= 4294967296
+  ensures result.start_byte <= result.end_byte && result.end_byte <= len(text)
+  ensures result.start_units <= offset_units
   ensures result.start_units + 1 >= offset_units || result.start_byte == len(text)
-  ensures result.next_units == 0 - 1 || result.next_units >= result.start_units
-  ensures result.end_byte == len(text) ==> result.next_units == 0 - 1
-  ensures result.end_byte < len(text) ==> result.next_units >= 0
+  ensures is_some(result.next_units) ==> some_val(result.next_units) >= result.start_units
+  ensures result.end_byte == len(text) ==> !is_some(result.next_units)
+  ensures result.end_byte < len(text) ==> is_some(result.next_units) && some_val(result.next_units) >= result.start_units
 {
   let n: usize = len(text);
-  let s: usize = usize(offset_units);
   let mut started: bool = false;
   let mut ended: bool = false;
   let mut start_byte: usize = 0;
   let mut start_units: usize = 0;
   let mut limit: usize = 0;
   let mut end_byte: usize = n;
-  let mut next_units: i64 = 0 - 1;
+  let mut next_units: Option<usize> = None;
   let mut u: usize = 0;
   let mut i: usize = 0;
   while i < n && !ended
     invariant i <= n && u <= 2 * i && start_byte <= i && start_byte <= end_byte && end_byte <= n
-    invariant started ==> start_units <= s && start_units + 1 >= s && start_units <= u && limit == start_units + 32768
-    invariant !started ==> u <= s && start_byte == 0 && start_units == 0
-    invariant !started ==> offset_units == i64(s)
-    invariant !ended ==> end_byte == n && next_units == 0 - 1
-    invariant ended ==> end_byte < n && end_byte >= start_byte && next_units >= i64(start_units) && next_units >= 0
-    invariant ended ==> started
+    invariant started ==> start_units <= offset_units && start_units + 1 >= offset_units && start_units <= u && limit == start_units + 32768
+    invariant !started ==> u <= offset_units && start_byte == 0 && start_units == 0
+    invariant !ended ==> end_byte == n && !is_some(next_units)
+    invariant ended ==> end_byte < n && end_byte >= start_byte && is_some(next_units) && started
+    invariant is_some(next_units) ==> some_val(next_units) >= start_units
     decreases n - i
   {
     let c: u8 = text[i];
@@ -50,7 +54,7 @@ pub fn page_bounds(text: str, offset_units: i64) -> PageBounds
         w = 2;
       }
       if !started {
-        if u + w > s {
+        if u + w > offset_units {
           started = true;
           start_byte = i;
           start_units = u;
@@ -59,7 +63,7 @@ pub fn page_bounds(text: str, offset_units: i64) -> PageBounds
       } else if u + w > limit {
         ended = true;
         end_byte = i;
-        next_units = i64(u);
+        next_units = Some(u);
       }
       u = u + w;
     }
@@ -69,65 +73,70 @@ pub fn page_bounds(text: str, offset_units: i64) -> PageBounds
     start_byte = n;
     start_units = u;
   }
-  return PageBounds { start_byte: i64(start_byte), end_byte: i64(end_byte), start_units: i64(start_units), next_units: next_units };
+  return Page { start_byte: start_byte, end_byte: end_byte, start_units: start_units, next_units: next_units };
 }
 
-// delegationDirect lookup (105-114): first matching record index, -1 lost
-pub fn direct_pick(match_flags: [i64]) -> i64
-  ensures -1 <= result && result < len(match_flags)
-  ensures result >= 0 ==> match_flags[result] != 0
-  ensures result == 0 - 1 ==> (forall k in 0..len(match_flags): match_flags[k] == 0)
-  ensures result >= 0 ==> (forall k in 0..result: match_flags[k] == 0)
+// delegationDirect lookup (105-114): the first record whose direct.clientRequestId matches, or None (lost).
+pub fn direct_pick(matches: Vec<bool>) -> Option<usize>
+  ensures is_some(result) ==> i64(some_val(result)) < len(matches) && matches[i64(some_val(result))]
+  ensures is_some(result) ==> (forall k in 0..i64(some_val(result)): !matches[k])
+  ensures !is_some(result) ==> (forall k in 0..len(matches): !matches[k])
 {
-  let n: usize = len(match_flags);
+  let n: usize = len(matches);
   let mut i: usize = 0;
   while i < n
-    invariant i <= n && n == len(match_flags) && (forall k in 0..i64(i): match_flags[k] == 0)
+    invariant i <= n && n == len(matches) && (forall k in 0..i64(i): !matches[k])
     decreases n - i
   {
-    if match_flags[i] != 0 {
-      return i64(i);
+    let m: bool = vec_get::<bool>(matches, i);
+    if m {
+      return Some(i);
     }
     i = i + 1;
   }
-  return 0 - 1;
+  return None;
 }
 
-// delegationRetry pick (125-146): -1 lost, -2 waiting, else the index of the one fresh record of the source lineage
-pub fn retry_pick(source_found: bool, source_pending: bool, was_before: [i64], same_lineage: [i64]) -> i64
-  requires len(was_before) == len(same_lineage)
-  ensures -2 <= result && result < len(was_before)
-  ensures !source_found ==> result == 0 - 1
-  ensures source_found && source_pending ==> result == 0 - 2
-  ensures result >= 0 ==> source_found && !source_pending && was_before[result] == 0 && same_lineage[result] != 0
+// delegationRetry pick (125-146): lost, waiting, or the one fresh record of the source lineage.
+pub fn retry_pick(source: Source, list: Vec<Candidate>) -> Retry
+  ensures source == Source::Missing ==> result == Retry::Lost
+  ensures source == Source::Pending ==> result == Retry::Waiting
+  ensures source == Source::Ready ==> result != Retry::Waiting
+  ensures is_variant(result, Retry::Created) ==> source == Source::Ready && i64(variant_field(result, Retry::Created, index)) < len(list)
+  ensures is_variant(result, Retry::Created) ==> !list[i64(variant_field(result, Retry::Created, index))].was_before && list[i64(variant_field(result, Retry::Created, index))].same_lineage
+  ensures is_variant(result, Retry::Created) ==> (forall k in 0..len(list): k != i64(variant_field(result, Retry::Created, index)) ==> list[k].was_before || !list[k].same_lineage)
 {
-  if !source_found {
-    return 0 - 1;
+  match source {
+    Source::Missing => { return Retry::Lost; }
+    Source::Pending => { return Retry::Waiting; }
+    Source::Ready => {}
   }
-  if source_pending {
-    return 0 - 2;
-  }
-  let n: usize = len(was_before);
-  let mut found: i64 = 0 - 1;
+  let n: usize = len(list);
+  let mut found: Option<usize> = None;
   let mut count: usize = 0;
   let mut i: usize = 0;
   while i < n
-    invariant i <= n && n == len(was_before) && n == len(same_lineage) && count <= i
-    invariant found == 0 - 1 || (0 <= found && found < i64(i) && was_before[found] == 0 && same_lineage[found] != 0)
-    invariant count == 0 ==> found == 0 - 1
-    invariant count > 0 ==> found >= 0
+    invariant i <= n && n == len(list) && count <= i
+    invariant is_some(found) ==> i64(some_val(found)) < i64(i) && !list[i64(some_val(found))].was_before && list[i64(some_val(found))].same_lineage
+    invariant count == 0 ==> !is_some(found) && (forall k in 0..i64(i): list[k].was_before || !list[k].same_lineage)
+    invariant count > 0 ==> is_some(found)
+    invariant count == 1 ==> (forall k in 0..i64(i): k != i64(some_val(found)) ==> list[k].was_before || !list[k].same_lineage)
     decreases n - i
   {
-    if was_before[i] == 0 && same_lineage[i] != 0 {
+    let r: ref Candidate = vec_get::<Candidate>(list, i);
+    if !r.was_before && r.same_lineage {
       if count == 0 {
-        found = i64(i);
+        found = Some(i);
       }
       count = count + 1;
     }
     i = i + 1;
   }
   if count == 1 {
-    return found;
+    match found {
+      Some(f) => { return Retry::Created(f); }
+      None => { return Retry::Lost; }
+    }
   }
-  return 0 - 1;
+  return Retry::Lost;
 }

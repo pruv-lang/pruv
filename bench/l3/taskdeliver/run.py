@@ -1,7 +1,9 @@
 """LMAP-PG pinned Lair comparison, mutations and performance smoke."""
 import argparse
+import hashlib
 import importlib.util
 import json
+import os
 import random
 import re
 import subprocess
@@ -14,33 +16,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/taskdeliver.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '509849fc'
+# Judged Lair names, both from src/backend/automation/deliver.ts: deliveryRequestId, deliveryText.
+LAIR_COMMIT = 'dc75b4738'
 SOURCE = 'src/backend/automation/deliver.ts'
-
-# Real source text at the pinned line numbers, including comments and blank lines.
-EXCERPTS = [
-    (9, "const DELIVER_TEXT_MAX = 40_000;\n"),
-    (15, r"""export function deliveryRequestId(scheduleId: string, eventKey: string): string {
-  const hex = createHash('sha256').update(scheduleId + eventKey).digest('hex').slice(0, 32);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-}
-"""),
-    (21, r"""export function deliveryText(event: TaskEvent, prefix: string | undefined): string {
-  const data = event.data;
-  // 주기 사건(자료 없음)은 작업 번호와 사건 번호만 싣는다.
-  const lines = [`[lair task event: ${data?.kind ?? 'tick'}]`];
-  if (!data) lines.push(`task: ${event.scheduleId}`, `event: ${event.id}`);
-  else switch (data.kind) {
-    case 'delegation': lines.push(`delegation: ${data.delegationId} (${data.state})`, ...(data.title ? [`title: ${data.title}`] : []), '', data.excerpt); break;
-    case 'task': lines.push(`task: ${data.scheduleId}`, `event: ${data.eventId}`, `result: ${data.result}`); break;
-    case 'webhook': lines.push(...(data.contentType ? [`content-type: ${data.contentType}`] : []), '', data.body); break;
-    case 'connector': lines.push(`id: ${data.id}`, '', JSON.stringify(data.data) ?? 'null'); break;
-  }
-  const head = prefix?.trim() ? prefix.trim() + '\n\n' : '';
-  return (head + lines.join('\n')).slice(0, DELIVER_TEXT_MAX);
-}
-"""),
+LAIR = Path(os.getenv('LAIR_REPO') or Path.home() / 'Projects/lair')
+# (first line, last line, sha256 of those lines joined by '\n'); no Lair text is stored here
+RANGES = [
+    (9, 9, '3dbc46ddd581cd87de142552cd869008d0773f877ae5ebcd004e58c016322de3'),
+    (15, 18, 'eac09e6785b0dfe4e08c7f3f934d82336450ed1b08313c51aab80153114af890'),
+    (21, 34, '33f10d54c91da69ac6f022d79a4f12460d704d190fdb4eef37fb1a1196ee1f04'),
 ]
 PRELUDE = """import { createHash } from 'node:crypto';
 type TaskEvent = { scheduleId: string; id: string; data?: unknown };
@@ -54,13 +38,15 @@ def lair_copy(copy, work):
         source = subprocess.check_output(
             ['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{SOURCE}'], encoding='utf-8')
     lines = source.split('\n')
-    parts = [PRELUDE]
-    for first, excerpt in EXCERPTS:
-        pinned = excerpt.split('\n')[:-1]
-        for number, line in enumerate(pinned, first):
-            if lines[number - 1:number] != [line]:
-                raise ValueError(f'{SOURCE}:{number} differs from {LAIR_COMMIT}')
-        parts.append('\n'.join(lines[first - 1:first - 1 + len(pinned)]) + '\n')
+    parts, total = [PRELUDE], 0
+    for first, last, digest in RANGES:
+        piece = lines[first - 1:last]
+        joined = '\n'.join(piece)
+        if len(piece) != last - first + 1 or hashlib.sha256(joined.encode()).hexdigest() != digest:
+            raise ValueError(f'{SOURCE} {first}-{last} does not match {LAIR_COMMIT}')
+        parts.append(joined + '\n')
+        total += len(piece)
+    print(f'source: {total} lines in {len(RANGES)} ranges of {SOURCE} match {LAIR_COMMIT} (number, sha256)', flush=True)
     dst = work / 'lair'
     dst.mkdir()
     (dst / 'lair.ts').write_text(''.join(parts), encoding='utf-8')
@@ -130,8 +116,26 @@ def gen_cases(seed, count):
         yield event(kind, prefix=prefix, **fields)
 
 
+def fixed_cases():
+    """boundaries the generators rarely make (LMAPWXWY-T1). The connector JSON is never empty (`null` at least)."""
+    def event(kind, **fields):
+        return {'op': 'text', 'kind': kind, 'prefix': '', **fields}
+    # every kind with all payloads empty and an empty prefix: the exact-length ensures
+    yield event(0, a='', b='')
+    yield event(1, a='', b='', title='', excerpt='')
+    yield event(2, a='', b='', result='')
+    yield event(3, contentType='', body='')
+    yield event(4, a='', payload=None)
+    yield event(0, a='t', b='e', prefix=' \t\n ')
+    yield event(1, a='d', b='completed', title='x', excerpt='')
+    yield event(3, contentType='text/plain', body='')
+    yield event(1, a='d', b='failed', title=' ', excerpt='x')
+    yield event(3, contentType=' ', body='x')
+
+
 def judged_cases(args, work):
-    cases = list(gen_cases(args.seed, args.random))
+    fixed = list(fixed_cases())
+    cases = list(gen_cases(args.seed, args.random)) + fixed
     path = work / 'cases.json'
     path.write_text(json.dumps(cases), encoding='utf-8')
     inputs = work / 'cases.txt'
@@ -150,7 +154,7 @@ def judged_cases(args, work):
             raise ValueError(f'case {index}: expected difference={kd}, Lair={lair[:100]!r}, spec={spec[:100]!r}')
         known_differences += kd
         expected.append(spec.encode('utf-8').hex())
-    print(f'Node: {len(expected)} cases, {known_differences} known-difference cases', flush=True)
+    print(f'Node: {len(expected)} cases ({len(fixed)} added fixed), {known_differences} known-difference cases', flush=True)
     return inputs, expected
 
 
@@ -163,26 +167,60 @@ MUTANTS = [
     ('connector_label', '\\nid: ', '\\nID: '),
     ('emoji_width', 'if byte >= 240 { 2 } else { 1 }', 'if byte >= 240 { 1 } else { 1 }'),
     ('digest_second_word', 'subview(hex, 8, 12)', 'subview(hex, 12, 16)'),
+    ('title_always', 'if len(title) != 0 {', 'if len(title) >= 0 {'),
+    ('arm_swap', 'string_push_str(move out, outcome)', 'string_push_str(move out, id)'),
 ]
 
 
 def check_structure(source):
-    pattern = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pruv, hand = pattern.findall(source), pattern.findall(HAND.read_text())
-    if pruv != hand:
-        raise ValueError(f'function order mismatch: {pruv} vs {hand}')
-    print(f'structure: {len(pruv)} functions in the same order')
+    """the same fns and types (struct members, enum variants with payload counts) in file order, per fn the same count
+    of loops, ifs, matches and equality / emptiness tests, and one edit site per mutant."""
+    hand = re.sub(r'(?m)^\s*//.*\n|\s//[^\n"]*$', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//.*\n', '', source)
+    root = re.sub(r'(?m)^\s*(?:requires|ensures|invariant|decreases)\b.*\n', '', root)
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            members = re.findall(r'(?:pub )?(\w+)(\([^)]*\))?(?::[^,]*)?(?:,|$)', body.strip())
+            out.append((kind, name, tuple((m.strip(), p.count(',') + 1 if p else 0) for m, p in members)))
+        return out
+
+    def form(src, name):
+        start = re.search(rf'^(?:pub )?fn {name}\b', src, re.M).start()
+        body = src[start:src.index('\n}\n', start)]
+        return tuple(len(re.findall(p, body)) for p in (r'\bwhile ', r'\bif ', r'\bmatch ', r'==|!=|is_empty\(\)'))
+
+    diffs = 0
+    hf, rf, ht, rt = fns(hand), fns(root), types(hand), types(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name in rf and form(hand, name) != form(root, name):
+            diffs += 1
+            print(f'  {name}: loops/ifs/matches/eq hand {form(hand, name)}, root {form(root, name)}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    if diffs:
+        raise ValueError('structure differs')
     for name, old, _ in MUTANTS:
         if source.count(old) != 1:
             raise ValueError(f'mutant {name}: expected exactly one edit site')
 
 
-def build(g, backend, root, out):
+def build(g, backend, root, out, verify=True):
     out.mkdir(parents=True, exist_ok=True)
     manifest = root.parent / MANIFEST.name
     if root != ROOT:
         manifest.write_text(MANIFEST.read_text())
-    compiled = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest)])
+    flags = ['--manifest', str(manifest)] + ([] if verify else ['--no-verify'])
+    compiled = g.compile_pruv('rs', str(root), str(out), backend, flags)
     if compiled['rc']:
         if compiled['errors']:
             return None, compiled['errors']
@@ -215,14 +253,14 @@ def compare(exe, inputs, expected, *, mutant=False):
     return differences
 
 
-def run_mutants(g, work, source, inputs, expected):
+def run_mutants(g, work, source, inputs, expected, verify):
     results = {}
     for name, old, new in MUTANTS:
         directory = work / 'mutants' / name
         directory.mkdir(parents=True, exist_ok=True)
         root = directory / ROOT.name
         root.write_text(source.replace(old, new, 1))
-        exe, rejection = build(g, 'rust', root, directory / 'build')
+        exe, rejection = build(g, 'rust', root, directory / 'build', verify)
         if rejection:
             if any(error.get('stage') not in ('parse', 'type', 'verify', 'proof') for error in rejection):
                 raise RuntimeError(f'{name}: unexpected compiler failure: {rejection}')
@@ -231,8 +269,21 @@ def run_mutants(g, work, source, inputs, expected):
             differences = compare(exe, inputs, expected, mutant=True)
             status = f'killed ({len(differences)} cases)' if differences else 'SURVIVED'
         results[name] = status
-        print(f'{name}: {status}', flush=True)
+        print(f'{name}: {status[:200]}', flush=True)
+    killed = sum(status != 'SURVIVED' for status in results.values())
+    rejected = sum(status.startswith('rejected') for status in results.values())
+    print(f'mutants: {killed}/{len(results)} killed ({rejected} by the compiler)')
     return 'SURVIVED' in results.values()
+
+
+def max_rss(exe, cell, lane):
+    """max RSS (KB) of a process that runs one lane of one cell once"""
+    p = subprocess.Popen([str(exe), 'perf', '1', cell, lane], stdout=subprocess.DEVNULL)
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'perf {cell} {lane} exited {p.returncode}')
+    return usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
 
 
 def run_perf(exe, cells, rounds):
@@ -243,22 +294,23 @@ def run_perf(exe, cells, rounds):
         for line in output.splitlines():
             row = json.loads(line)
             rows.setdefault(row['name'], {})[row['lane']] = row
+        rss = {lane: max_rss(exe, cell, lane) for lane in ('hand', 'pruv')}
         for name, lanes in rows.items():
             hand, pruv = lanes['hand'], lanes['pruv']
             match = hand['check'] == pruv['check']
             failed |= not match
             ratio = pruv['median_ns'] / max(hand['median_ns'], 1)
-            if name == 'delivery_text' and ratio > 1.5:
-                print(f'{cell}: builder ratio > 1.5; see LMAPFN-P1 / LMAPJW-P1/P2')
             print(f"{cell} {name}: hand {hand['per_call_ns']:.2f} ns, Pruv {pruv['per_call_ns']:.2f} ns, "
-                  f"ratio {ratio:.3f}, allocs/round {hand['allocs_per_round']}/{pruv['allocs_per_round']}"
+                  f"ratio {ratio:.3f}, allocs/round hand/pruv {hand['allocs_per_round']}/{pruv['allocs_per_round']}, "
+                  f"peak heap B {hand['peak']}/{pruv['peak']}, cell max RSS KB {rss['hand']}/{rss['pruv']}"
                   f"{'' if match else ' CHECK MISMATCH'}")
     return failed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=('cases', 'mutants', 'perf'))
+    parser.add_argument('--only', choices=('structure', 'cases', 'mutants', 'perf'))
+    parser.add_argument('--no-verify', action='store_true', help='build mutants without the verifier')
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=4000)
     parser.add_argument('--rounds', type=int, default=5)
@@ -270,6 +322,8 @@ def main():
         parser.error('expected positive rounds, non-negative random count, and cells M,L')
     source = ROOT.read_text()
     check_structure(source)
+    if args.only == 'structure':
+        return 0
     with TemporaryDirectory(prefix='work-', dir=HERE) as directory:
         work = Path(directory)
         if args.only != 'perf':
@@ -298,7 +352,7 @@ def main():
                 print(f'{compiler}/{backend}: performance smoke')
                 failed |= run_perf(exe, cells, args.rounds)
         if not failed and args.only in (None, 'mutants'):
-            failed |= run_mutants(g, work, source, inputs, expected)
+            failed |= run_mutants(g, work, source, inputs, expected, not args.no_verify)
         return int(failed)
 
 
