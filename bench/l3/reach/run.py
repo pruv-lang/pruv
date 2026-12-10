@@ -1,15 +1,15 @@
-"""LMAP-N runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
+"""LMAP-N runner: generated cases (boundaries + random) judged by Node on the Lair sources at dc75b4738, hand Rust and
 Pruv compared on rs/rust and rs/llvm; the port's kind tables checked against the TS sets; mutants of root.pruv; a small
 perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 POLICY = 'src/shared/request-policy.ts'
 GUEST = 'src/desktop/remote-guest.ts'
 REACH = 'src/remote/reachable.ts'
@@ -88,6 +88,12 @@ STATES = ['prepared', 'accepted', 'queued', 'dispatching', 'running', 'completed
           'absent', 'content-mismatch', 'discarded']
 
 
+NEW_VIEW_KINDS = ['role-policy-read', 'new-chat-default-read', 'engine-auto-update-state', 'auto-compact-read',
+                  'recovery-read', 'list-effects', 'schedule-local-log', 'task-state-get', 'task-state-detail-get',
+                  'task-dry-run-get', 'task-shot-get']
+REMOVED_KINDS = ['set-tool-ask', 'set-auto-restart']
+
+
 def near(word):
     """Near misses of one word: one byte short / long, case, spaces, a NUL, a lookalike."""
     out = [word[:-1], word + 'x', word + ' ', ' ' + word, word.upper(), word[:1].upper() + word[1:], word + '\0',
@@ -132,6 +138,15 @@ def gen_cases(kinds):
         cases.append({'p': 'K', 'kind': s})
     for _ in range(args.random):
         cases.append({'p': 'K', 'kind': rand_text(r, kinds)})
+    # kinds removed from the table since the last pin, and rarely generated text around the new kinds and states
+    for s in [w for k in REMOVED_KINDS for w in [k] + near(k)]:
+        cases.append({'p': 'K', 'kind': s})
+    for ch in [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']:
+        for k in NEW_VIEW_KINDS:
+            cases += [{'p': 'K', 'kind': k + ch}, {'p': 'K', 'kind': ch + k}]
+        for state in ('prepared', 'accepted'):
+            cases += [{'p': 'P', 'state': state + ch}, {'p': 'P', 'state': ch + state}]
+    cases += [{'p': 'K', 'kind': ''}, {'p': 'P', 'state': ''}]
     return cases
 
 
@@ -266,13 +281,17 @@ MUTANTS = [
     ('prepared_default_sent', '  return PreparedKind::Unclear;', '  return PreparedKind::Sent;'),
     ('same_len_skip', '  if len(a) != len(b) {\n    return false;\n  }\n  let mut k', '  let mut k'),
     ('view_name_typo', '"snapshot",', '"snapshots",'),
-    ('view_skip_first', '"import-card-folder"];\n  let mut i: i64 = 0;', '"import-card-folder"];\n  let mut i: i64 = 1;'),
-    ('view_drop_last', '"import-card-folder"];\n  let mut i: i64 = 0;\n  while i < len(names)\n',
-     '"import-card-folder"];\n  let mut i: i64 = 0;\n  while i + 1 < len(names)\n'),
+    ('view_skip_first', '"import-card-folder"];\n  let mut i: usize = 0;', '"import-card-folder"];\n  let mut i: usize = 1;'),
+    ('view_drop_last', '"import-card-folder"];\n  let mut i: usize = 0;\n  while i < len(names)\n',
+     '"import-card-folder"];\n  let mut i: usize = 0;\n  while i + 1 < len(names)\n'),
     ('read_mark_as_view', '    return Group::ReadMark;', '    return Group::View;'),
     ('read_mark_one_name', '["mark-seen", "mark-all-seen"]', '["mark-seen", "mark-seen"]'),
     ('read_mark_before_view', '  if view_kind(kind) {\n    return Group::View;\n  }\n  if read_mark_kind(kind) {\n    return Group::ReadMark;\n  }',
      '  if read_mark_kind(kind) {\n    return Group::View;\n  }\n  if view_kind(kind) {\n    return Group::ReadMark;\n  }'),
+    ('view_drop_new_kind', '"task-shot-get"', '"task-dry-run-get"'),
+    ('view_new_kind_order', '"role-policy-read", "new-chat-default-read"', '"new-chat-default-read", "role-policy-read"'),
+    ('local_log_as_read_mark', '  if view_kind(kind) {\n    return Group::View;',
+     '  if same(kind, "schedule-local-log") {\n    return Group::ReadMark;\n  }\n  if view_kind(kind) {\n    return Group::View;'),
 ]
 
 
@@ -297,6 +316,10 @@ def run_mutants(cases, expect):
         else:
             diffs, rerr = compare(exe, cases, expect, lanes=('pruv',))
             status = 'detected (runner failed)' if rerr else f'detected ({len(diffs)} cases)' if diffs else 'SURVIVED'
+            if status == 'SURVIVED':
+                tabs = port_tables(mdir / 'root.pruv', 'pruv')
+                if any(tabs[key][1] != TABLES[key] for key in tabs):
+                    status = 'detected (table check)'
         results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
@@ -304,6 +327,16 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def max_rss(argv):
+    """Peak resident set of one child, in KiB on Linux and bytes on macOS (compare within one machine)."""
+    child = subprocess.Popen(argv, stdout=subprocess.DEVNULL)
+    _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    if child.returncode:
+        raise RuntimeError(f'{argv}: exit {child.returncode}')
+    return usage.ru_maxrss
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
@@ -316,6 +349,7 @@ def run_perf():
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
             for l in p.stdout.splitlines():
                 j = json.loads(l)
+                j['max_rss'] = max_rss([str(exe), 'perf', str(args.rounds), n, j['lane']])
                 rows[(j['lane'], j['n'])] = j
         print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -323,6 +357,7 @@ def run_perf():
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<12} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f" peak heap {j['peak_heap']}/{h['peak_heap']} max RSS {j['max_rss']}/{h['max_rss']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
