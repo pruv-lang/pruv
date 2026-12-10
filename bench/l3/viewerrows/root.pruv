@@ -1,3 +1,12 @@
+// Viewer tab and editor row decisions, Lair dc75b4738 src/renderer/panels/viewer.ts (462-519, 533-546).
+pub enum TabKind { File, Tool, Source, Preview }
+pub enum Label { Tool, ProjectRel, Path, Name }
+pub enum Mode { Preview, Code, Canvas }
+pub enum ModesFrom { Doc, View, Guess }
+pub enum AbsFrom { TabPath, Joined }
+pub enum FileSource { Files, Path }
+pub enum TargetFrom { Tab, Workspace }
+
 pub struct TabFacts {
     temp: bool,
     tool: bool,
@@ -20,17 +29,25 @@ pub struct ViewFacts {
     restarting: bool,
 }
 
+pub struct SaveInfo {
+    busy: bool,
+}
+
+pub struct FileInfo {
+    source: FileSource,
+    target: Option<TargetFrom>,
+    attach_busy: bool,
+}
+
 pub struct ViewerInfo {
     active: bool,
-    count: i64,
+    count: usize,
     temp: bool,
     named: bool,
     jump: bool,
     editor_save: bool,
-    save: i64,
-    file: i64,
-    target: i64,
-    attach_busy: bool,
+    save: Option<SaveInfo>,
+    file: Option<FileInfo>,
 }
 
 pub struct RowFacts {
@@ -43,8 +60,8 @@ pub struct RowFacts {
 }
 
 pub struct TabRow {
-    kind: i64,
-    label: i64,
+    kind: TabKind,
+    label: Label,
     active: bool,
     dirty: bool,
     temp: bool,
@@ -52,13 +69,14 @@ pub struct TabRow {
 
 pub struct EditorFacts {
     active: bool,
-    has_doc: bool,
-    has_doc_view: bool,
+    doc_mode: Option<Mode>,
+    view_mode: Option<Mode>,
     project: bool,
     opens_as_text: bool,
     guess_markdown: bool,
     guess_html: bool,
-    has_tab_mode: bool,
+    tab_mode: Option<Mode>,
+    guess_mode: Mode,
     tool: bool,
     source: bool,
     has_path: bool,
@@ -67,19 +85,15 @@ pub struct EditorFacts {
     locked: bool,
     has_editor: bool,
     editor_is_tab: bool,
-    doc_mode: i64,
-    view_mode: i64,
-    guess_mode: i64,
-    tab_mode: i64,
 }
 
 pub struct EditorRow {
-    kind: i64,
-    label: i64,
+    kind: TabKind,
+    label: Label,
     project: bool,
-    abs: i64,
-    mode: i64,
-    modes_from: i64,
+    abs: Option<AbsFrom>,
+    mode: Mode,
+    modes_from: Option<ModesFrom>,
     temp: bool,
     dirty: bool,
     active: bool,
@@ -87,165 +101,179 @@ pub struct EditorRow {
     editor: bool,
 }
 
-pub fn save_code(show: bool, busy: bool) -> i64
-    ensures (!show) ==> result == 0
-    ensures (show && busy) ==> result == 2
-    ensures (show && !busy) ==> result == 1
+pub fn save_info(show: bool, busy: bool) -> Option<SaveInfo>
+    ensures is_some(result) == show
+    ensures is_some(result) ==> some_val(result).busy == busy
 {
-    if !show { return 0; }
-    if busy { return 2; }
-    return 1;
+    if !show { return None; }
+    return Some(SaveInfo { busy: busy });
 }
 
-pub fn file_code(project: bool, outside_path: bool) -> i64
-    ensures (project) ==> result == 1
-    ensures (!project && outside_path) ==> result == 2
-    ensures (!project && !outside_path) ==> result == 0
+pub fn file_info(tab: TabFacts, view: ViewFacts) -> Option<FileInfo>
+    ensures is_some(result) == (tab.project || (tab.outside_more && tab.path_nonempty))
+    ensures is_some(result) ==> (some_val(result).source == FileSource::Files) == tab.project
+    ensures is_some(result) && tab.tab_target ==> some_val(result).target == Some(TargetFrom::Tab)
+    ensures is_some(result) && !tab.tab_target && tab.project ==> some_val(result).target == Some(TargetFrom::Workspace)
+    ensures is_some(result) && !tab.tab_target && !tab.project ==> some_val(result).target == None
+    ensures is_some(result) ==> some_val(result).attach_busy == (tab.project && (view.backend_unavailable || view.restarting))
 {
-    if project { return 1; }
-    if outside_path { return 2; }
-    return 0;
-}
-
-pub fn target_code(file: i64, tab_target: bool) -> i64
-    ensures (file != 0 && tab_target) ==> result == 1
-    ensures (file == 1 && !tab_target) ==> result == 2
-    ensures (file == 0 || (file != 1 && !tab_target)) ==> result == 0
-{
-    if file != 0 && tab_target { return 1; }
-    if file == 1 { return 2; }
-    return 0;
-}
-
-fn viewer_info_of(present: bool, active: bool, count: i64, tab: TabFacts, view: ViewFacts) -> Option<ViewerInfo>
-    requires 0 <= count && count <= 10000
-    ensures !(present) ==> result == None
-    ensures (present) && (tab.tool || tab.source) ==> result == Some(ViewerInfo {
-        active: active, count: count, temp: tab.temp, named: false, jump: false,
-        editor_save: false, save: 0, file: 0, target: 0, attach_busy: false
-    })
-    ensures (present) && !tab.tool && !tab.source ==> result == Some(ViewerInfo {
-        active: active, count: count, temp: tab.temp, named: true, jump: tab.can_jump,
-        editor_save: active && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty,
-        save: save_code(active && view.preview_target && !tab.project, view.save_blocked),
-        file: file_code(tab.project, tab.outside_more && tab.path_nonempty),
-        target: target_code(file_code(tab.project, tab.outside_more && tab.path_nonempty), tab.tab_target),
-        attach_busy: tab.project && (view.backend_unavailable || view.restarting)
-    })
-{
-    if !present { return None; }
-    if tab.tool || tab.source {
-        return Some(ViewerInfo {
-            active: active, count: count, temp: tab.temp, named: false, jump: false,
-            editor_save: false, save: 0, file: 0, target: 0, attach_busy: false,
-        });
+    if tab.project {
+        let target: TargetFrom = if tab.tab_target { TargetFrom::Tab } else { TargetFrom::Workspace };
+        return Some(FileInfo { source: FileSource::Files, target: Some(target), attach_busy: view.backend_unavailable || view.restarting });
     }
-    let file: i64 = file_code(tab.project, tab.outside_more && tab.path_nonempty);
-    return Some(ViewerInfo {
-        active: active, count: count, temp: tab.temp, named: true, jump: tab.can_jump,
-        editor_save: active && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty,
-        save: save_code(active && view.preview_target && !tab.project, view.save_blocked),
-        file: file, target: target_code(file, tab.tab_target),
-        attach_busy: tab.project && (view.backend_unavailable || view.restarting),
-    });
-}
-
-pub fn viewer_tab_info(panel_is_file: bool, index: i64, active_index: i64, count: i64, tab: TabFacts, view: ViewFacts) -> Option<ViewerInfo>
-    requires 0 <= count && count <= 10000
-    ensures !(panel_is_file && 0 <= index && index < count) ==> result == None
-    ensures (panel_is_file && 0 <= index && index < count) && (tab.tool || tab.source) ==> result == Some(ViewerInfo {
-        active: (index == active_index), count: count, temp: tab.temp, named: false, jump: false,
-        editor_save: false, save: 0, file: 0, target: 0, attach_busy: false
-    })
-    ensures (panel_is_file && 0 <= index && index < count) && !tab.tool && !tab.source ==> result == Some(ViewerInfo {
-        active: (index == active_index), count: count, temp: tab.temp, named: true, jump: tab.can_jump,
-        editor_save: (index == active_index) && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty,
-        save: save_code((index == active_index) && view.preview_target && !tab.project, view.save_blocked),
-        file: file_code(tab.project, tab.outside_more && tab.path_nonempty),
-        target: target_code(file_code(tab.project, tab.outside_more && tab.path_nonempty), tab.tab_target),
-        attach_busy: tab.project && (view.backend_unavailable || view.restarting)
-    })
-{
-    let present: bool = 0 <= index && index < count;
-    return viewer_info_of(panel_is_file && present, index == active_index, count, tab, view);
-}
-
-pub fn shown_viewer_info(panel_is_file: bool, active_index: i64, count: i64, tab: TabFacts, view: ViewFacts) -> Option<ViewerInfo>
-    requires 0 <= count && count <= 10000
-    ensures !(panel_is_file && 0 <= active_index && active_index < count) ==> result == None
-    ensures (panel_is_file && 0 <= active_index && active_index < count) && (tab.tool || tab.source) ==> result == Some(ViewerInfo {
-        active: true, count: count, temp: tab.temp, named: false, jump: false,
-        editor_save: false, save: 0, file: 0, target: 0, attach_busy: false
-    })
-    ensures (panel_is_file && 0 <= active_index && active_index < count) && !tab.tool && !tab.source ==> result == Some(ViewerInfo {
-        active: true, count: count, temp: tab.temp, named: true, jump: tab.can_jump,
-        editor_save: true && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty,
-        save: save_code(true && view.preview_target && !tab.project, view.save_blocked),
-        file: file_code(tab.project, tab.outside_more && tab.path_nonempty),
-        target: target_code(file_code(tab.project, tab.outside_more && tab.path_nonempty), tab.tab_target),
-        attach_busy: tab.project && (view.backend_unavailable || view.restarting)
-    })
-{
-    return viewer_tab_info(panel_is_file, active_index, active_index, count, tab, view);
-}
-
-pub fn info_line(is_front: bool, has_editor_line: bool, editor_line: i64, has_project_line: bool, project_line: i64) -> Option<i64>
-    ensures (is_front && has_editor_line) ==> result == Some(editor_line)
-    ensures (!(is_front && has_editor_line) && has_project_line) ==> result == Some(project_line)
-    ensures (!(is_front && has_editor_line) && !has_project_line) ==> result == None
-{
-    if is_front && has_editor_line { return Some(editor_line); }
-    if has_project_line { return Some(project_line); }
+    if tab.outside_more && tab.path_nonempty {
+        let target: Option<TargetFrom> = if tab.tab_target { Some(TargetFrom::Tab) } else { None };
+        return Some(FileInfo { source: FileSource::Path, target: target, attach_busy: false });
+    }
     return None;
 }
 
-pub fn kind_of_tab(tool: bool, source: bool, project: bool) -> i64
-    ensures (tool) ==> result == 1
-    ensures (!tool && source) ==> result == 2
-    ensures (!tool && !source && project) ==> result == 0
-    ensures (!tool && !source && !project) ==> result == 3
+fn viewer_info_of(active: bool, count: usize, tab: TabFacts, view: ViewFacts) -> ViewerInfo
+    ensures result.active == (active) && result.count == count && result.temp == tab.temp
+    ensures result.named == !(tab.tool || tab.source) && result.jump == (!(tab.tool || tab.source) && tab.can_jump)
+    ensures result.editor_save == (!(tab.tool || tab.source) && (active) && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty)
+    ensures is_some(result.save) == (!(tab.tool || tab.source) && (active) && view.preview_target && !tab.project)
+    ensures (is_some(result.save) ==> some_val(result.save).busy == view.save_blocked)
+    ensures is_some(result.file) == (!(tab.tool || tab.source) && (tab.project || (tab.outside_more && tab.path_nonempty)))
+    ensures (is_some(result.file) ==> (some_val(result.file).source == FileSource::Files) == tab.project)
+    ensures (is_some(result.file) && tab.tab_target ==> some_val(result.file).target == Some(TargetFrom::Tab))
+    ensures (is_some(result.file) && !tab.tab_target && tab.project ==> some_val(result.file).target == Some(TargetFrom::Workspace))
+    ensures (is_some(result.file) && !tab.tab_target && !tab.project ==> some_val(result.file).target == None)
+    ensures (is_some(result.file) ==> some_val(result.file).attach_busy == (tab.project && (view.backend_unavailable || view.restarting)))
 {
-    if tool { return 1; }
-    if source { return 2; }
-    if project { return 0; }
-    return 3;
+    if tab.tool || tab.source {
+        return ViewerInfo { active: active, count: count, temp: tab.temp, named: false, jump: false, editor_save: false, save: None, file: None };
+    }
+    return ViewerInfo {
+        active: active, count: count, temp: tab.temp, named: true, jump: tab.can_jump,
+        editor_save: active && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty,
+        save: save_info(active && view.preview_target && !tab.project, view.save_blocked),
+        file: file_info(tab, view),
+    };
 }
 
-pub fn label_choice(tool: bool, project: bool, has_path: bool) -> i64
-    ensures (tool) ==> result == 0
-    ensures (!tool && project) ==> result == 1
-    ensures (!tool && !project && has_path) ==> result == 2
-    ensures (!tool && !project && !has_path) ==> result == 3
+pub fn viewer_tab_info(panel_is_file: bool, index: usize, active: Option<usize>, count: usize, tab: TabFacts, view: ViewFacts) -> Option<ViewerInfo>
+    requires count <= 10000
+    ensures is_some(result) == (panel_is_file && index < count)
+    ensures is_some(result) ==> some_val(result).active == (active == Some(index)) && some_val(result).count == count && some_val(result).temp == tab.temp
+    ensures is_some(result) ==> some_val(result).named == !(tab.tool || tab.source) && some_val(result).jump == (!(tab.tool || tab.source) && tab.can_jump)
+    ensures is_some(result) ==> some_val(result).editor_save == (!(tab.tool || tab.source) && (active == Some(index)) && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty)
+    ensures is_some(result) ==> is_some(some_val(result).save) == (!(tab.tool || tab.source) && (active == Some(index)) && view.preview_target && !tab.project)
+    ensures is_some(result) ==> (is_some(some_val(result).save) ==> some_val(some_val(result).save).busy == view.save_blocked)
+    ensures is_some(result) ==> is_some(some_val(result).file) == (!(tab.tool || tab.source) && (tab.project || (tab.outside_more && tab.path_nonempty)))
+    ensures is_some(result) ==> (is_some(some_val(result).file) ==> (some_val(some_val(result).file).source == FileSource::Files) == tab.project)
+    ensures is_some(result) ==> (is_some(some_val(result).file) && tab.tab_target ==> some_val(some_val(result).file).target == Some(TargetFrom::Tab))
+    ensures is_some(result) ==> (is_some(some_val(result).file) && !tab.tab_target && tab.project ==> some_val(some_val(result).file).target == Some(TargetFrom::Workspace))
+    ensures is_some(result) ==> (is_some(some_val(result).file) && !tab.tab_target && !tab.project ==> some_val(some_val(result).file).target == None)
+    ensures is_some(result) ==> (is_some(some_val(result).file) ==> some_val(some_val(result).file).attach_busy == (tab.project && (view.backend_unavailable || view.restarting)))
 {
-    if tool { return 0; }
-    if project { return 1; }
-    if has_path { return 2; }
-    return 3;
+    if !(panel_is_file && index < count) { return None; }
+    let is_active: bool = match active {
+        Some(a) => a == index,
+        None => false,
+    };
+    return Some(viewer_info_of(is_active, count, tab, view));
 }
 
-pub fn viewer_tab_rows(tabs: Vec<RowFacts>, active_index: i64) -> Vec<TabRow> ! alloc
+pub fn shown_viewer_info(panel_is_file: bool, active: Option<usize>, count: usize, tab: TabFacts, view: ViewFacts) -> Option<ViewerInfo>
+    requires count <= 10000
+    ensures is_some(result) == (panel_is_file && is_some(active) && some_val(active) < count)
+    ensures is_some(result) ==> some_val(result).active == (true) && some_val(result).count == count && some_val(result).temp == tab.temp
+    ensures is_some(result) ==> some_val(result).named == !(tab.tool || tab.source) && some_val(result).jump == (!(tab.tool || tab.source) && tab.can_jump)
+    ensures is_some(result) ==> some_val(result).editor_save == (!(tab.tool || tab.source) && (true) && view.has_editor && view.editor_is_tab && view.editor_writable && view.editor_dirty)
+    ensures is_some(result) ==> is_some(some_val(result).save) == (!(tab.tool || tab.source) && (true) && view.preview_target && !tab.project)
+    ensures is_some(result) ==> (is_some(some_val(result).save) ==> some_val(some_val(result).save).busy == view.save_blocked)
+    ensures is_some(result) ==> is_some(some_val(result).file) == (!(tab.tool || tab.source) && (tab.project || (tab.outside_more && tab.path_nonempty)))
+    ensures is_some(result) ==> (is_some(some_val(result).file) ==> (some_val(some_val(result).file).source == FileSource::Files) == tab.project)
+    ensures is_some(result) ==> (is_some(some_val(result).file) && tab.tab_target ==> some_val(some_val(result).file).target == Some(TargetFrom::Tab))
+    ensures is_some(result) ==> (is_some(some_val(result).file) && !tab.tab_target && tab.project ==> some_val(some_val(result).file).target == Some(TargetFrom::Workspace))
+    ensures is_some(result) ==> (is_some(some_val(result).file) && !tab.tab_target && !tab.project ==> some_val(some_val(result).file).target == None)
+    ensures is_some(result) ==> (is_some(some_val(result).file) ==> some_val(some_val(result).file).attach_busy == (tab.project && (view.backend_unavailable || view.restarting)))
+{
+    match active {
+        Some(a) => { return viewer_tab_info(panel_is_file, a, active, count, tab, view); }
+        None => { return None; }
+    }
+}
+
+pub fn info_line(is_front: bool, editor_line: Option<i64>, project_line: Option<i64>) -> Option<i64>
+    ensures is_front && is_some(editor_line) ==> result == editor_line
+    ensures !(is_front && is_some(editor_line)) ==> result == project_line
+{
+    if is_front {
+        match editor_line {
+            Some(l) => { return Some(l); }
+            None => {}
+        }
+    }
+    return project_line;
+}
+
+pub fn kind_of_tab(tool: bool, source: bool, project: bool) -> TabKind
+    ensures (result == TabKind::Tool) == tool
+    ensures (result == TabKind::Source) == (!tool && source)
+    ensures (result == TabKind::File) == (!tool && !source && project)
+    ensures (result == TabKind::Preview) == (!tool && !source && !project)
+{
+    if tool { return TabKind::Tool; }
+    if source { return TabKind::Source; }
+    if project { return TabKind::File; }
+    return TabKind::Preview;
+}
+
+pub fn label_choice(tool: bool, project: bool, has_path: bool) -> Label
+    ensures (result == Label::Tool) == tool
+    ensures (result == Label::ProjectRel) == (!tool && project)
+    ensures (result == Label::Path) == (!tool && !project && has_path)
+    ensures (result == Label::Name) == (!tool && !project && !has_path)
+{
+    if tool { return Label::Tool; }
+    if project { return Label::ProjectRel; }
+    if has_path { return Label::Path; }
+    return Label::Name;
+}
+
+pub fn viewer_tab_rows(tabs: Vec<RowFacts>, active: Option<usize>) -> Vec<TabRow> ! alloc
     requires len(tabs) <= 10000
     ensures len(result) == len(tabs)
-    ensures forall k in 0..len(result): result[k].kind == kind_of_tab(tabs[k].tool, tabs[k].source, tabs[k].project)
-        && result[k].label == label_choice(tabs[k].tool, tabs[k].project, tabs[k].has_path)
-        && result[k].active == (k == active_index) && result[k].dirty == tabs[k].dirty && result[k].temp == tabs[k].temp
+    ensures forall k in 0..i64(len(result)): ((result[k].kind == TabKind::Tool) == tabs[k].tool
+        && (result[k].kind == TabKind::Source) == (!tabs[k].tool && tabs[k].source)
+        && (result[k].kind == TabKind::File) == (!tabs[k].tool && !tabs[k].source && tabs[k].project)
+        && (result[k].kind == TabKind::Preview) == (!tabs[k].tool && !tabs[k].source && !tabs[k].project)
+        && (result[k].label == Label::Tool) == tabs[k].tool
+        && (result[k].label == Label::ProjectRel) == (!tabs[k].tool && tabs[k].project)
+        && (result[k].label == Label::Path) == (!tabs[k].tool && !tabs[k].project && tabs[k].has_path)
+        && (result[k].label == Label::Name) == (!tabs[k].tool && !tabs[k].project && !tabs[k].has_path)
+        && result[k].active == (is_some(active) && i64(some_val(active)) == k)
+        && result[k].dirty == tabs[k].dirty && result[k].temp == tabs[k].temp)
 {
+    let n: usize = len(tabs);
     let mut rows: Vec<TabRow> = vec_new::<TabRow>();
-    vec_reserve::<TabRow>(inout rows, len(tabs));
-    let mut index: i64 = 0;
-    while index < len(tabs)
-        decreases len(tabs) - index
-        invariant 0 <= index && index <= len(tabs)
-        invariant len(rows) == index
-        invariant forall k in 0..len(rows): rows[k].kind == kind_of_tab(tabs[k].tool, tabs[k].source, tabs[k].project)
-        && rows[k].label == label_choice(tabs[k].tool, tabs[k].project, tabs[k].has_path)
-        && rows[k].active == (k == active_index) && rows[k].dirty == tabs[k].dirty && rows[k].temp == tabs[k].temp
+    vec_reserve::<TabRow>(inout rows, i64(n));
+    let mut index: usize = 0;
+    while index < n
+        decreases n - index
+        invariant index <= n && len(rows) == index
+        invariant forall k in 0..i64(len(rows)): ((rows[k].kind == TabKind::Tool) == tabs[k].tool
+        && (rows[k].kind == TabKind::Source) == (!tabs[k].tool && tabs[k].source)
+        && (rows[k].kind == TabKind::File) == (!tabs[k].tool && !tabs[k].source && tabs[k].project)
+        && (rows[k].kind == TabKind::Preview) == (!tabs[k].tool && !tabs[k].source && !tabs[k].project)
+        && (rows[k].label == Label::Tool) == tabs[k].tool
+        && (rows[k].label == Label::ProjectRel) == (!tabs[k].tool && tabs[k].project)
+        && (rows[k].label == Label::Path) == (!tabs[k].tool && !tabs[k].project && tabs[k].has_path)
+        && (rows[k].label == Label::Name) == (!tabs[k].tool && !tabs[k].project && !tabs[k].has_path)
+        && rows[k].active == (is_some(active) && i64(some_val(active)) == k)
+        && rows[k].dirty == tabs[k].dirty && rows[k].temp == tabs[k].temp)
     {
         let tab: RowFacts = vec_get::<RowFacts>(tabs, index);
+        let is_active: bool = match active {
+            Some(a) => a == index,
+            None => false,
+        };
         rows = vec_push::<TabRow>(move rows, TabRow {
             kind: kind_of_tab(tab.tool, tab.source, tab.project),
             label: label_choice(tab.tool, tab.project, tab.has_path),
-            active: index == active_index,
+            active: is_active,
             dirty: tab.dirty,
             temp: tab.temp,
         });
@@ -254,65 +282,109 @@ pub fn viewer_tab_rows(tabs: Vec<RowFacts>, active_index: i64) -> Vec<TabRow> ! 
     return move rows;
 }
 
-pub fn abs_code(project: bool, has_path: bool) -> i64
-    ensures (!project) ==> result == 0
-    ensures (project && has_path) ==> result == 1
-    ensures (project && !has_path) ==> result == 2
+pub fn abs_from(project: bool, has_path: bool) -> Option<AbsFrom>
+    ensures (result == None) == !project
+    ensures (result == Some(AbsFrom::TabPath)) == (project && has_path)
+    ensures (result == Some(AbsFrom::Joined)) == (project && !has_path)
 {
-    if !project { return 0; }
-    if has_path { return 1; }
-    return 2;
+    if !project { return None; }
+    if has_path { return Some(AbsFrom::TabPath); }
+    return Some(AbsFrom::Joined);
 }
 
-pub fn modes_source(f: EditorFacts) -> i64
-    ensures (f.active && f.has_doc) ==> result == 1
-    ensures (!f.active && f.has_doc_view) ==> result == 2
-    ensures (!f.active && !f.has_doc_view && f.project && f.opens_as_text) ==> result == 3
-    ensures ((f.active && !f.has_doc) || (!f.active && !f.has_doc_view && !(f.project && f.opens_as_text))) ==> result == 0
+pub fn modes_source(f: EditorFacts) -> Option<ModesFrom>
+    ensures (result == Some(ModesFrom::Doc)) == (f.active && is_some(f.doc_mode))
+    ensures (result == Some(ModesFrom::View)) == (!f.active && is_some(f.view_mode))
+    ensures (result == Some(ModesFrom::Guess)) == (!f.active && !is_some(f.view_mode) && f.project && f.opens_as_text)
+    ensures (result == None) == ((f.active && !is_some(f.doc_mode)) || (!f.active && !is_some(f.view_mode) && !(f.project && f.opens_as_text)))
 {
-    if f.active && f.has_doc { return 1; }
-    if !f.active && f.has_doc_view { return 2; }
-    if !f.active && !f.has_doc_view && f.project && f.opens_as_text { return 3; }
-    return 0;
-}
-
-pub fn editor_mode(f: EditorFacts, modes_from: i64) -> i64
-    ensures (modes_from == 1) ==> result == f.doc_mode
-    ensures (modes_from == 2) ==> result == f.view_mode
-    ensures (modes_from == 3 && (f.guess_markdown || f.guess_html) && f.has_tab_mode) ==> result == f.tab_mode
-    ensures (modes_from == 3 && (!(f.guess_markdown || f.guess_html) || !f.has_tab_mode)) ==> result == f.guess_mode
-    ensures (modes_from != 1 && modes_from != 2 && modes_from != 3) ==> result == 1
-{
-    if modes_from == 1 { return f.doc_mode; }
-    if modes_from == 2 { return f.view_mode; }
-    if modes_from == 3 {
-        if (f.guess_markdown || f.guess_html) && f.has_tab_mode { return f.tab_mode; }
-        return f.guess_mode;
+    if f.active {
+        match f.doc_mode {
+            Some(m) => { return Some(ModesFrom::Doc); }
+            None => { return None; }
+        }
     }
-    return 1;
+    match f.view_mode {
+        Some(m) => { return Some(ModesFrom::View); }
+        None => {}
+    }
+    if f.project && f.opens_as_text { return Some(ModesFrom::Guess); }
+    return None;
+}
+
+pub fn editor_mode(f: EditorFacts, from: Option<ModesFrom>) -> Mode
+    ensures from == Some(ModesFrom::Doc) && is_some(f.doc_mode) ==> result == some_val(f.doc_mode)
+    ensures from == Some(ModesFrom::View) && is_some(f.view_mode) ==> result == some_val(f.view_mode)
+    ensures from == Some(ModesFrom::Guess) && (f.guess_markdown || f.guess_html) && is_some(f.tab_mode) ==> result == some_val(f.tab_mode)
+    ensures from == Some(ModesFrom::Guess) && (!(f.guess_markdown || f.guess_html) || !is_some(f.tab_mode)) ==> result == f.guess_mode
+    ensures from == None ==> result == Mode::Code
+{
+    match from {
+        Some(s) => {
+            match s {
+                ModesFrom::Doc => {
+                    match f.doc_mode {
+                        Some(m) => { return m; }
+                        None => { return Mode::Code; }
+                    }
+                }
+                ModesFrom::View => {
+                    match f.view_mode {
+                        Some(m) => { return m; }
+                        None => { return Mode::Code; }
+                    }
+                }
+                ModesFrom::Guess => {
+                    if f.guess_markdown || f.guess_html {
+                        match f.tab_mode {
+                            Some(m) => { return m; }
+                            None => {}
+                        }
+                    }
+                    return f.guess_mode;
+                }
+            }
+        }
+        None => { return Mode::Code; }
+    }
 }
 
 pub fn editor_row_of(f: EditorFacts) -> EditorRow
-    ensures result.kind == kind_of_tab(f.tool, f.source, f.project)
-    ensures result.label == label_choice(f.tool, f.project, f.has_path)
+    ensures (result.kind == TabKind::Tool) == f.tool
+    ensures (result.kind == TabKind::Source) == (!f.tool && f.source)
+    ensures (result.kind == TabKind::File) == (!f.tool && !f.source && f.project)
+    ensures (result.kind == TabKind::Preview) == (!f.tool && !f.source && !f.project)
+    ensures (result.label == Label::Tool) == f.tool
+    ensures (result.label == Label::ProjectRel) == (!f.tool && f.project)
+    ensures (result.label == Label::Path) == (!f.tool && !f.project && f.has_path)
+    ensures (result.label == Label::Name) == (!f.tool && !f.project && !f.has_path)
     ensures result.project == f.project
-    ensures result.abs == abs_code(f.project, f.has_path)
-    ensures result.mode == editor_mode(f, modes_source(f))
-    ensures result.modes_from == modes_source(f)
+    ensures (result.abs == None) == !f.project
+    ensures (result.abs == Some(AbsFrom::TabPath)) == (f.project && f.has_path)
+    ensures (result.abs == Some(AbsFrom::Joined)) == (f.project && !f.has_path)
+    ensures (result.modes_from == Some(ModesFrom::Doc)) == (f.active && is_some(f.doc_mode))
+    ensures (result.modes_from == Some(ModesFrom::View)) == (!f.active && is_some(f.view_mode))
+    ensures (result.modes_from == Some(ModesFrom::Guess)) == (!f.active && !is_some(f.view_mode) && f.project && f.opens_as_text)
+    ensures (result.modes_from == None) == ((f.active && !is_some(f.doc_mode)) || (!f.active && !is_some(f.view_mode) && !(f.project && f.opens_as_text)))
+    ensures f.active && is_some(f.doc_mode) ==> result.mode == some_val(f.doc_mode)
+    ensures !f.active && is_some(f.view_mode) ==> result.mode == some_val(f.view_mode)
+    ensures result.modes_from == Some(ModesFrom::Guess) && (f.guess_markdown || f.guess_html) && is_some(f.tab_mode) ==> result.mode == some_val(f.tab_mode)
+    ensures result.modes_from == Some(ModesFrom::Guess) && (!(f.guess_markdown || f.guess_html) || !is_some(f.tab_mode)) ==> result.mode == f.guess_mode
+    ensures result.modes_from == None ==> result.mode == Mode::Code
     ensures result.temp == f.temp
     ensures result.dirty == f.dirty
     ensures result.active == f.active
     ensures result.locked == f.locked
     ensures result.editor == (f.active && f.has_editor && f.editor_is_tab)
 {
-    let modes_from: i64 = modes_source(f);
+    let from: Option<ModesFrom> = modes_source(f);
     return EditorRow {
         kind: kind_of_tab(f.tool, f.source, f.project),
         label: label_choice(f.tool, f.project, f.has_path),
         project: f.project,
-        abs: abs_code(f.project, f.has_path),
-        mode: editor_mode(f, modes_from),
-        modes_from: modes_from,
+        abs: abs_from(f.project, f.has_path),
+        mode: editor_mode(f, from),
+        modes_from: from,
         temp: f.temp,
         dirty: f.dirty,
         active: f.active,

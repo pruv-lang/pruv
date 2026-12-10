@@ -1,6 +1,7 @@
 """Check Lair viewer rows against hand Rust and Pruv on the Rust and LLVM backends."""
 import argparse
 from collections import Counter
+import hashlib
 import importlib.util
 from itertools import product
 import json
@@ -14,103 +15,35 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path.home() / 'Projects/lair'
-COMMIT = '8bd72631'
+LAIR_COMMIT = 'dc75b4738'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 SOURCE = 'src/renderer/panels/viewer.ts'
+# Judged Lair ranges by line number; sha256 of the lines joined by newlines.
+RANGES = [
+    (462, 519, '30f8606b355bca3378a21bf7aff79a2e29911c717c134e8574752edc9084bbe3'),
+    (533, 546, 'a25d25d82df428e936dbeeb46b30f8f82fa371f0170822df5e7e0b67c1cd7846'),
+]
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 HAND = HERE / 'hand/viewerrows.rs'
 CELLS = ('M', 'L', 'editor_row')
-EXCERPTS = [
-    (462, """function viewerInfoOf(tab: FileTab | undefined): ViewerTabInfo | null {
-  if (!tab) return null;
-  const info: ViewerTabInfo = { key: tab.key, active: preview.tabs[preview.active] === tab, count: preview.tabs.length };
-  if (tab.temp) info.temp = true;
-  if (tab.tool || tab.source) return info;
-  info.name = tab.name;
-  const context = tab.context;
-  if (canJumpToMessage(context)) info.jump = () => jumpToMessage(context);
-  const project = tab.project;
-  if (info.active && preview.editor && preview.editorTab === tab && preview.editor.writable() && preview.editor.dirty()) info.editorSave = true;
-  if (info.active && preview.target && !project) info.save = { busy: saveBlocked() };
-  if (project) {
-    info.file = {
-      folder: project.folder,
-      path: project.rel,
-      abs: joinFolder(project.folder, project.rel),
-      source: 'files',
-      target: tab.target ?? { workspacePath: joinFolder(project.folder, project.rel) },
-      line: () => (preview.tabs[preview.active] === tab ? preview.editor?.line() ?? project.line : project.line),
-      attach: { block: attachBlockReason(project), busy: app.backendUnavailable || app.restarting },
-    };
-  } else if (outsideMoreShown(tab) && tab.path) {
-    info.file = { folder: '', path: tab.path, abs: tab.path, source: 'path', target: tab.target, line: () => undefined };
-  }
-  return info;
-}
-
-/** 탭 줄의 index 번째 탭. 없으면 null. */
-export function viewerTabInfo(index: number): ViewerTabInfo | null {
-  return app.panel === 'file' ? viewerInfoOf(preview.tabs[index]) : null;
-}
-
-/** 앞에 둔 파일 탭(미리보기 본문 메뉴가 쓴다). 글 보기·탭 없음이면 null. */
-export function shownViewerInfo(): ViewerTabInfo | null {
-  return app.panel === 'file' && preview.active >= 0 ? viewerInfoOf(preview.tabs[preview.active]) : null;
-}
-
-/** 지금 열린 파일 보기 탭 수(AI 화면 명령이 패널을 바꾸기 전에 탭이 사라지는지 본다). */
-export function viewerTabCount(): number { return preview.tabs.length; }
-
-/** AI 화면 명령이 읽는 파일 보기 탭 한 줄. label 은 프로젝트 파일이면 작업 폴더 기준 경로, 아니면 탭 이름이다. */
-export interface ViewerTabRow { key: string; kind: 'file' | 'tool' | 'source' | 'preview'; label: string; active: boolean; dirty: boolean; temp: boolean }
-
-const kindOfTab = (tab: FileTab): ViewerTabRow['kind'] => (tab.tool ? 'tool' : tab.source ? 'source' : tab.project ? 'file' : 'preview');
-const labelOfTab = (tab: FileTab): string => (tab.tool ? toolLabel(tab) : tab.project?.rel ?? tab.path ?? tab.name);
-
-/** 파일 보기 탭 목록(메모리 상태만 읽는다). */
-export function viewerTabRows(): ViewerTabRow[] {
-  return preview.tabs.map((tab, index) => ({
-    key: tab.key,
-    kind: kindOfTab(tab),
-    label: labelOfTab(tab),
-    active: index === preview.active,
-    dirty: tab.dirty === true,
-    temp: tab.temp === true,
-  }));
-}
-
-"""),
-    (533, """function editorRowOf(tab: FileTab, active: boolean): ActiveEditorRow {
-  const doc = active ? currentDoc() : undefined;
-  // 뒤 탭은 읽어 그릴 때 탭에 남긴 실제 보기(docView)를 쓴다. 한 번도 읽지 않은 탭(되살린 뒤 탭 등)만 showProjectText 와 같은 textDoc 판정으로 추정한다.
-  const guess = !active && !tab.docView && tab.project && projectOpensAsText(tab.project.rel) ? textDoc(-1, tab.name, '') : undefined;
-  if (guess && (guess.markdown || guess.html) && tab.mode) guess.mode = tab.mode;
-  const known = doc ? { mode: doc.mode, modes: docModesOf(doc) } : !active && tab.docView ? tab.docView : guess ? { mode: guess.mode, modes: docModesOf(guess) } : undefined;
-  const project = tab.project;
-  return {
-    key: tab.key, kind: kindOfTab(tab), label: labelOfTab(tab), ...(project ? { folder: project.folder, rel: project.rel, abs: tab.path ?? joinFolder(project.folder, project.rel) } : {}),
-    mode: known?.mode ?? 'code', modes: known ? [...known.modes] : [], temp: tab.temp === true, dirty: tab.dirty === true,
-    active, locked: projectTabLocked(tab),
-    editor: active && preview.editor && preview.editorTab === tab ? preview.editor : null,
-  };
-}
-"""),
-]
-
 MUTANTS = [
     ('source_not_early', 'if tab.tool || tab.source {', 'if tab.tool {'),
-    ('save_background', 'save_code(active && view.preview_target && !tab.project, view.save_blocked),\n        file: file,',
-     'save_code(view.preview_target && !tab.project, view.save_blocked),\n        file: file,'),
-    ('target_no_fallback', 'if file == 1 { return 2; }', 'if file == 1 { return 0; }'),
-    ('line_background', 'if is_front && has_editor_line {', 'if has_editor_line {'),
-    ('source_over_tool', 'if tool { return 1; }\n    if source { return 2; }',
-     'if source { return 2; }\n    if tool { return 1; }'),
-    ('rows_all_inactive', 'active: index == active_index,', 'active: false,'),
-    ('background_ignores_view', 'if !f.active && f.has_doc_view { return 2; }',
-     'if f.active && f.has_doc_view { return 2; }'),
-    ('html_no_mode_override', 'if (f.guess_markdown || f.guess_html) && f.has_tab_mode {',
-     'if f.guess_markdown && f.has_tab_mode {'),
+    ('save_background', 'save: save_info(active && view.preview_target && !tab.project, view.save_blocked),',
+     'save: save_info(view.preview_target && !tab.project, view.save_blocked),'),
+    ('target_no_fallback', 'if tab.tab_target { TargetFrom::Tab } else { TargetFrom::Workspace };',
+     'if tab.tab_target { TargetFrom::Tab } else { TargetFrom::Tab };'),
+    ('line_background', 'if is_front {\n        match editor_line {', 'if true {\n        match editor_line {'),
+    ('source_over_tool', 'if tool { return TabKind::Tool; }\n    if source { return TabKind::Source; }',
+     'if source { return TabKind::Source; }\n    if tool { return TabKind::Tool; }'),
+    ('rows_all_inactive', 'active: is_active,\n            dirty', 'active: false,\n            dirty'),
+    ('background_ignores_view', 'Some(m) => { return Some(ModesFrom::View); }', 'Some(m) => {}'),
+    ('html_no_mode_override', 'if f.guess_markdown || f.guess_html {', 'if f.guess_markdown {'),
+    ('attach-on-path', 'target: target, attach_busy: false });',
+     'target: target, attach_busy: view.backend_unavailable || view.restarting });'),
+    ('count-from-index', 'return Some(viewer_info_of(is_active, count, tab, view));',
+     'return Some(viewer_info_of(is_active, index, tab, view));'),
+    ('abs-joined-always', 'if has_path { return Some(AbsFrom::TabPath); }', 'if has_path { return Some(AbsFrom::Joined); }'),
 ]
 
 
@@ -132,27 +65,76 @@ def lair_copy(directory, work):
     if directory:
         source = (directory / SOURCE).read_text(encoding='utf-8')
     else:
-        source = checked(['git', '-C', LAIR, 'show', f'{COMMIT}:{SOURCE}'])
-    source = source.splitlines()
-    for first, excerpt in EXCERPTS:
-        lines = excerpt.splitlines()
-        for number, want in enumerate(lines, first):
-            got = source[number - 1] if number <= len(source) else None
-            if want != got:
-                raise RuntimeError(f'{SOURCE}:{number}\n  judged {want!r}\n  source {got!r}')
-    (work / 'lair.ts').write_text('\n'.join(text for _, text in EXCERPTS) + '\nexport { editorRowOf };\n',
-                                  encoding='utf-8')
-    print(f'source: {sum(len(text.splitlines()) for _, text in EXCERPTS)} exact Lair lines at {COMMIT}')
+        source = checked(['git', '-C', LAIR, 'show', f'{LAIR_COMMIT}:{SOURCE}'])
+    source = source.split('\n')
+    parts = []
+    for first, last, want in RANGES:
+        text = '\n'.join(source[first - 1:last])
+        got = hashlib.sha256(text.encode()).hexdigest()
+        if got != want:
+            raise RuntimeError(f'{SOURCE}:{first}-{last} at {LAIR_COMMIT}: sha256 {got}, want {want}')
+        parts.append(text)
+    (work / 'lair.ts').write_text('\n'.join(parts) + '\nexport { editorRowOf };\n', encoding='utf-8')
+    print(f'source: {sum(b - a + 1 for a, b, _ in RANGES)} Lair lines at {LAIR_COMMIT}, sha256 matched')
 
 
 def structure():
-    def names(path):
-        return re.findall(r'^(?:pub )?fn (\w+)\(', path.read_text(), re.M)
+    """root.pruv against the hand: the same fns and the same types (with member names) in file order, and per fn the
+    same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'(?m)^\s*(//|#\[)[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
 
-    hand, pruv = names(HAND), names(ROOT)
-    if hand != pruv or not hand:
-        raise RuntimeError(f'structure mismatch: hand={hand}, Pruv={pruv}')
-    print(f'structure: {len(hand)} functions in identical order (diff 0)')
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            members = tuple(re.sub(r'^pub ', '', ' '.join(m.split())) for m in body.split(',') if m.strip())
+            out.append((kind, name, members))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = []
+    hf, rf = fns(hand), fns(root)
+    if hf != rf or not hf:
+        diffs.append(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt or not ht:
+        diffs.append(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        p = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != p:
+            diffs.append(f'{name}: hand loops/reservations/pushes {h}, root {p}')
+    if diffs:
+        raise RuntimeError('structure mismatch:\n' + '\n'.join(diffs))
+    print(f'structure: {len(hf)} functions and {len(ht)} types in identical order (diff 0)')
+
+
+FIXED = [
+    ('I', 1, 0, -1, 0, 0, 0, 0),          # no tabs
+    ('I', 1, 0, 0, 1, 248, 255, 0),       # one tab
+    ('I', 1, 0, -1, 3, 8, 255, 0),        # active -1 with tabs present
+    ('I', 1, 3, 0, 3, 8, 255, 0),         # index == count
+    ('I', 1, 1, 1, 3, 2, 255, 0),         # a tool tab
+    ('I', 1, 1, 1, 3, 4, 255, 0),         # a source tab
+    ('I', 1, 0, 0, 1, 8, 255, 0),         # project tab without tab.target: workspace fallback
+    ('I', 1, 0, 0, 1, 32, 255, 1),        # outside tab with an empty path
+    ('R', -1),
+    ('R', 0, 8),
+    ('E', 1 | 2, 2, 1, 0, 0, 0),          # modes from the current document
+    ('E', 4, 0, 2, 1, 0, 0),              # modes from the saved view
+    ('E', 8 | 16 | 32, 0, 0, 2, 0, 0),    # guess without tab.mode
+    ('E', 8 | 16 | 32 | 128, 0, 0, 2, 0, 0),  # guess with tab.mode
+    ('E', 0, 0, 0, 0, 0, 0),              # no modes
+]
 
 
 def gen_cases(seed, count):
@@ -173,6 +155,9 @@ def gen_cases(seed, count):
         yield ('R', active, *range(128))
         yield ('R', active)
     yield ('R', 9999, *(k % 128 for k in range(10000)))
+
+    # Fixed boundaries (GAPS LMAPWXWY-T1), counted by FIXED below.
+    yield from FIXED
 
     # Sweep all editor flags with independent seeded mode codes and pin
     # every mode combination at each reachable source of modes.
@@ -199,7 +184,7 @@ def judged_cases(args, work):
         raise RuntimeError(f'Node produced {len(expect)} outputs for {len(cases)} cases')
     payload = work / 'cases.txt'
     payload.write_text(''.join(' '.join(map(str, c)) + '\n' for c in cases), encoding='utf-8')
-    print(f'node exit 0: {len(cases)} cases {dict(Counter(c[0] for c in cases))}')
+    print(f'node exit 0: {len(cases)} cases {dict(Counter(c[0] for c in cases))}, fixed {len(FIXED)}')
     return cases, payload, expect
 
 
@@ -296,8 +281,8 @@ def perf_report(runner, backend, cells, args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--only', choices=('cases', 'mutants', 'perf'))
-    ap.add_argument('--lair-copy', type=Path, help=f'folder holding {SOURCE} at {COMMIT}')
+    ap.add_argument('--only', choices=('cases', 'mutants', 'perf', 'structure'))
+    ap.add_argument('--lair-copy', type=Path, help=f'folder holding {SOURCE} at {LAIR_COMMIT}')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--random', type=int, default=1000, help='number of random info and row cases each')
     ap.add_argument('--rounds', type=int, default=5)
@@ -309,6 +294,8 @@ def main():
         ap.error('require positive rounds, nonnegative random count, and cells M,L,editor_row')
 
     structure()
+    if args.only == 'structure':
+        return 0
     with TemporaryDirectory(dir=HERE, prefix='.viewerrows-') as directory:
         work = Path(directory)
         cargo_target = work / 'cargo-target'

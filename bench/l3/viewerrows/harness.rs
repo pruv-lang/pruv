@@ -97,19 +97,31 @@ macro_rules! row_facts {
     }};
 }
 
+macro_rules! mode {
+    ($m:ident, $code:expr) => {
+        match $code {
+            0 => $m::Mode::Preview,
+            1 => $m::Mode::Code,
+            2 => $m::Mode::Canvas,
+            _ => panic!("unknown mode code"),
+        }
+    };
+}
+
 macro_rules! editor_facts {
     ($m:ident, $mask:expr, $modes:expr) => {{
         let mask = $mask;
         let modes = $modes;
         $m::EditorFacts {
             active: bit(mask, 0),
-            has_doc: bit(mask, 1),
-            has_doc_view: bit(mask, 2),
+            doc_mode: if bit(mask, 1) { Some(mode!($m, modes[0])) } else { None },
+            view_mode: if bit(mask, 2) { Some(mode!($m, modes[1])) } else { None },
             project: bit(mask, 3),
             opens_as_text: bit(mask, 4),
             guess_markdown: bit(mask, 5),
             guess_html: bit(mask, 6),
-            has_tab_mode: bit(mask, 7),
+            tab_mode: if bit(mask, 7) { Some(mode!($m, modes[3])) } else { None },
+            guess_mode: mode!($m, modes[2]),
             tool: bit(mask, 8),
             source: bit(mask, 9),
             has_path: bit(mask, 10),
@@ -118,10 +130,6 @@ macro_rules! editor_facts {
             locked: bit(mask, 13),
             has_editor: bit(mask, 14),
             editor_is_tab: bit(mask, 15),
-            doc_mode: modes[0],
-            view_mode: modes[1],
-            guess_mode: modes[2],
-            tab_mode: modes[3],
         }
     }};
 }
@@ -135,10 +143,38 @@ fn fields(values: &[i64]) -> String {
     out
 }
 
+// The protocol rows keep the judge's integer codes; they exist only here.
+macro_rules! kind_code {
+    ($m:ident, $v:expr) => {
+        match $v { $m::TabKind::File => 0i64, $m::TabKind::Tool => 1, $m::TabKind::Source => 2, $m::TabKind::Preview => 3 }
+    };
+}
+macro_rules! label_code {
+    ($m:ident, $v:expr) => {
+        match $v { $m::Label::Tool => 0i64, $m::Label::ProjectRel => 1, $m::Label::Path => 2, $m::Label::Name => 3 }
+    };
+}
+macro_rules! mode_code {
+    ($m:ident, $v:expr) => {
+        match $v { $m::Mode::Preview => 0i64, $m::Mode::Code => 1, $m::Mode::Canvas => 2 }
+    };
+}
+
 macro_rules! info {
-    ($output:expr) => {
+    ($m:ident, $output:expr) => {
         match $output {
-            Some(r) => fields(&[r.active as i64, r.count, r.temp as i64, r.named as i64, r.jump as i64, r.editor_save as i64, r.save, r.file, r.target, r.attach_busy as i64]),
+            Some(r) => {
+                let save = match r.save { None => 0, Some(s) => if s.busy { 2 } else { 1 } };
+                let (file, target, attach) = match r.file {
+                    None => (0, 0, false),
+                    Some(f) => (
+                        match f.source { $m::FileSource::Files => 1, $m::FileSource::Path => 2 },
+                        match f.target { None => 0, Some($m::TargetFrom::Tab) => 1, Some($m::TargetFrom::Workspace) => 2 },
+                        f.attach_busy,
+                    ),
+                };
+                fields(&[r.active as i64, r.count as i64, r.temp as i64, r.named as i64, r.jump as i64, r.editor_save as i64, save, file, target, attach as i64])
+            }
             None => "-".to_owned(),
         }
     };
@@ -146,6 +182,11 @@ macro_rules! info {
 
 fn line(output: Option<i64>) -> String {
     output.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+// Lair's -1 (no active tab) is None on the typed side.
+fn position(n: i64) -> Option<usize> {
+    usize::try_from(n).ok()
 }
 
 // Adapt the host buffer to each generated binding before timing the call.
@@ -160,25 +201,34 @@ macro_rules! case {
             "I" => {
                 let tab = tab_facts!($m, a[4]);
                 let view = view_facts!($m, a[5]);
-                let indexed = $m::viewer_tab_info(a[0] != 0, a[1], a[2], a[3], tab, view);
-                let shown = $m::shown_viewer_info(a[0] != 0, a[2], a[3], tab, view);
-                format!("{}|{}", info!(indexed), info!(shown))
+                let active = position(a[2]);
+                let count = a[3] as usize;
+                // a negative index names no tab: the host answers None without calling.
+                let indexed = match position(a[1]) {
+                    Some(index) => $m::viewer_tab_info(a[0] != 0, index, active, count, tab, view),
+                    None => None,
+                };
+                let shown = $m::shown_viewer_info(a[0] != 0, active, count, tab, view);
+                format!("{}|{}", info!($m, indexed), info!($m, shown))
             }
             "L" => {
                 let first = a[0] != 0;
-                let has_editor_line = a[1] != 0 && a[5] != 0;
-                let get = |front| line($m::info_line(front, has_editor_line, a[2], a[3] != 0, a[4]));
+                let editor_line = if a[1] != 0 && a[5] != 0 { Some(a[2]) } else { None };
+                let project_line = if a[3] != 0 { Some(a[4]) } else { None };
+                let get = |front| line($m::info_line(front, editor_line, project_line));
                 format!("{}|{}", get(first), get(!first))
             }
             "R" => {
                 let tabs = tab_buffer!($m, a[1..].iter().map(|&mask| row_facts!($m, mask)));
-                let rows = $m::viewer_tab_rows(&tabs, a[0]);
-                let values: Vec<_> = rows.as_slice().iter().map(|r| fields(&[r.kind, r.label, r.active as i64, r.dirty as i64, r.temp as i64])).collect();
+                let rows = $m::viewer_tab_rows(&tabs, position(a[0]));
+                let values: Vec<_> = rows.as_slice().iter().map(|r| fields(&[kind_code!($m, r.kind), label_code!($m, r.label), r.active as i64, r.dirty as i64, r.temp as i64])).collect();
                 format!("[{}]", values.join(";"))
             }
             "E" => {
                 let r = $m::editor_row_of(editor_facts!($m, a[0], &a[1..5]));
-                fields(&[r.kind, r.label, r.project as i64, r.abs, r.mode, r.modes_from, r.temp as i64, r.dirty as i64, r.active as i64, r.locked as i64, r.editor as i64])
+                let abs = match r.abs { None => 0, Some($m::AbsFrom::TabPath) => 1, Some($m::AbsFrom::Joined) => 2 };
+                let from = match r.modes_from { None => 0, Some($m::ModesFrom::Doc) => 1, Some($m::ModesFrom::View) => 2, Some($m::ModesFrom::Guess) => 3 };
+                fields(&[kind_code!($m, r.kind), label_code!($m, r.label), r.project as i64, abs, mode_code!($m, r.mode), from, r.temp as i64, r.dirty as i64, r.active as i64, r.locked as i64, r.editor as i64])
             }
             _ => panic!("unknown case operation"),
         }
@@ -189,8 +239,8 @@ macro_rules! rows_work {
     ($m:ident, $tabs:expr, $calls:expr) => {{
         let mut sum = 0;
         for k in 0..$calls {
-            let rows = $m::viewer_tab_rows(black_box($tabs), black_box((k % $tabs.len()) as i64));
-            sum += black_box(rows.as_slice())[k % rows.len()].kind;
+            let rows = $m::viewer_tab_rows(black_box($tabs), black_box(Some(k % $tabs.len())));
+            sum += kind_code!($m, black_box(rows.as_slice())[k % rows.len()].kind);
         }
         sum
     }};
@@ -201,7 +251,7 @@ macro_rules! editor_work {
         let mut sum = 0;
         for k in 0..$calls {
             let r = $m::editor_row_of(black_box($facts[k % $facts.len()]));
-            sum += black_box(r).mode;
+            sum += mode_code!($m, black_box(r).mode);
         }
         sum
     }};
