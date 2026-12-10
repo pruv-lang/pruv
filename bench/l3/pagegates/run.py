@@ -13,9 +13,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 import llvm_lto  # noqa: E402
 
+LAIR_COMMIT = "dc75b4738"
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
+SOURCES = ("src/desktop/browser/page-basics.ts", "src/desktop/file-input.ts", "src/shared/preview-tab.ts",
+           "src/renderer/browser-shortcuts.ts")
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-PINNED = REPO / "work/lmapqpqqqr/lair"
 BACKENDS = ("rust", "llvm")
 MUTANTS = (
     ("image_axis", "width > 16384 || height > 16384", "width >= 16384 || height > 16384"),
@@ -23,6 +26,15 @@ MUTANTS = (
     ("devtools_platform", "text: KeyText::KeyI, modifier: Modifier::PrimaryAlt, shift: false, platform: Platform::Mac",
      "text: KeyText::KeyI, modifier: Modifier::PrimaryAlt, shift: false, platform: Platform::Other"),
     ("owner_evict", "len(order) == 32 && slot == usize(len(order)) { 1 }", "len(order) == 32 && slot == usize(len(order)) { 0 }"),
+    ("select_mac_platform", "text: KeyText::Digit1, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac",
+     "text: KeyText::Digit1, modifier: Modifier::Ctrl, shift: false, platform: Platform::Other"),
+    ("ctrl_alt_any_text", "ctrl && alt && !meta && digit_key(row.text, key),", "ctrl && alt && !meta,"),
+    ("key9_eighth", "action: Action::SelectTab(Tab::Last), text: KeyText::Digit9, modifier: Modifier::Ctrl,",
+     "action: Action::SelectTab(Tab::Eighth), text: KeyText::Digit9, modifier: Modifier::Ctrl,"),
+    # the first select-tab row and the first devtools row trade places
+    ("select_after_devtools", "if index == 16 {", "if index == 99 {", "if index == 34 {", "if index == 16 {",
+     "if index == 99 {", "if index == 34 {"),
+    ("inspect_shown", "MenuItem::ImageCopy | MenuItem::Inspect => true,", "MenuItem::ImageCopy => true,"),
 )
 
 
@@ -49,7 +61,7 @@ def build(root, backend, out, env):
     if llvm:
         clang = env.get("CLANG", "clang")
         llvm_link = llvm_lto.bench_link_args(clang, out / "solution.ll", REPO / "pruvc/runtime.c")
-        link = ["--cfg", "llvm", *llvm_link]
+        link = llvm_link
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text(encoding="utf-8")
                     .replace("@SOL@", str(binding)).replace("@HAND@", str(HERE / "hand/pagegates.rs")),
@@ -90,14 +102,17 @@ def killed_by_proof(error):
 def mutants(cases, scratch, env):
     source = (HERE / "root.pruv").read_text(encoding="utf-8")
     failed = False
-    for name, old, new in MUTANTS:
-        if source.count(old) != 1:
-            raise RuntimeError(f"Stale mutant {name}")
+    for name, *edits in MUTANTS:
+        mutated = source
+        for old, new in zip(edits[::2], edits[1::2]):
+            if mutated.count(old) != 1:
+                raise RuntimeError(f"Stale mutant {name}")
+            mutated = mutated.replace(old, new)
         mutation = scratch / name
         mutation.mkdir()
         shutil.copyfile(HERE / "pruv.json", mutation / "pruv.json")
         root = mutation / "root.pruv"
-        root.write_text(source.replace(old, new), encoding="utf-8")
+        root.write_text(mutated, encoding="utf-8")
         exe, error = build(root, "rust", mutation / "rust", env)
         if error:
             if not killed_by_proof(error):
@@ -124,9 +139,10 @@ def sample(exe, lane, cell, env):
             if process.returncode != 0:
                 raise subprocess.CalledProcessError(process.returncode, process.args)
         output.seek(0)
-        elapsed_ms = int(output.read()) / 1e6
+        ns, allocs, peak = map(int, output.read().split())
+        elapsed_ms = ns / 1e6
     rss_kib = usage.ru_maxrss / (1024 if sys.platform == "darwin" else 1)
-    return elapsed_ms, rss_kib
+    return elapsed_ms, rss_kib, allocs, peak
 
 
 def smoke(exe, rounds, env):
@@ -141,7 +157,9 @@ def smoke(exe, rounds, env):
         hand_rss = max(row[1] for row in measurements["hand"])
         pruv_rss = max(row[1] for row in measurements["pruv"])
         print(f"{cell} {hand_ms:.3f} {pruv_ms:.3f} {pruv_ms / hand_ms:.4f} "
-              f"{hand_rss:.0f} {pruv_rss:.0f} {pruv_rss / hand_rss:.4f}", flush=True)
+              f"{hand_rss:.0f} {pruv_rss:.0f} {pruv_rss / hand_rss:.4f} "
+              f"{measurements['hand'][0][2]} {measurements['pruv'][0][2]} "
+              f"{measurements['hand'][0][3]} {measurements['pruv'][0][3]}", flush=True)
 
 
 def main():
@@ -153,7 +171,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
     if args.only == "perf":
-        print("cell hand_ms pruv_ms time_ratio hand_KiB pruv_KiB RSS_ratio", flush=True)
+        print("cell hand_ms pruv_ms time_ratio hand_KiB pruv_KiB RSS_ratio hand_allocs pruv_allocs hand_peak_B pruv_peak_B", flush=True)
     if args.rounds < 1 or args.random < 0:
         parser.error("--rounds must be positive and --random nonnegative")
 
@@ -161,7 +179,14 @@ def main():
         scratch = Path(temp)
         env = dict(os.environ, TMPDIR=temp)
         if args.only != "perf":
-            source = args.lair_copy or PINNED
+            source = args.lair_copy
+            if source is None:
+                source = scratch / "lair"
+                for path in SOURCES:
+                    target = source / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(subprocess.run(["git", "-C", str(LAIR), "show", f"{LAIR_COMMIT}:{path}"],
+                                                      capture_output=True, check=True).stdout)
             cases = json.loads(run(["node", "--disable-warning=ExperimentalWarning", HERE / "judge.mjs", source, args.seed, args.random], env).stdout)
             if args.only == "mutants":
                 return mutants(cases, scratch, env)
