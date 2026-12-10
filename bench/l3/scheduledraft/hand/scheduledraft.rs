@@ -1,6 +1,27 @@
 use std::collections::HashSet;
 
-struct Span { start: usize, end: usize }
+#[derive(Clone, Copy)]
+pub struct Span { pub start: usize, pub end: usize }
+#[derive(Clone, Copy)]
+pub enum TimedKind { Once, Hourly, Daily, Weekdays, Weekly }
+#[derive(Clone, Copy)]
+pub enum Event { PrOpened, ChecksFailed, IssueLabeled }
+#[derive(Clone, Copy)]
+pub enum Load { Ready, Loading, Failed }
+#[derive(Clone, Copy)]
+pub enum Tier { Cheap, Mid, Strong }
+#[derive(Clone, Copy)]
+pub enum Account { Unset, Auto, Login, Extra }
+#[derive(Clone, Copy)]
+pub enum Fallback { Inherit, On, Off }
+#[derive(Clone, Copy)]
+pub enum ChatPick { New, Nothing, Missing, Prefixed, Same }
+#[derive(Clone, Copy)]
+pub enum DraftError {
+    NameRequired, Folder, DateTime, Minute, Time, Interval, Timeout, LocalLoading, ScriptLoading, CommandFailed,
+    Command, OneLine, TooLong, Prompt, GhNoGit, Labels, PickProblem, Account, PrecheckLoading, PrecheckFailed,
+    PrecheckOneLine, PrecheckTooLong, StopMaxRuns, StopUntil, StopWhen, EngineAnySameChat,
+}
 
 fn space_width(text: &str, i: usize) -> usize {
     let b = text.as_bytes();
@@ -57,14 +78,14 @@ fn has_text(text: &str) -> bool {
     return span.start < span.end;
 }
 
-fn list(text: &str, authors: bool) -> Vec<i64> {
+fn list(text: &str, authors: bool) -> Vec<Span> {
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut seen = HashSet::<&str>::new();
     let mut lo: usize = 0;
     let mut hi: usize = 0;
-    let mut done: i64 = 0;
-    while done == 0 {
+    let mut done = false;
+    while !done {
         if hi == b.len() || b[hi] == 44 {
             let span = trim_span(text, lo, hi);
             if span.start < span.end {
@@ -72,12 +93,11 @@ fn list(text: &str, authors: bool) -> Vec<i64> {
                 if fresh {
                     let mut start = span.start;
                     if authors && b[start] == 64 { start = start + 1; }
-                    out.push(start as i64);
-                    out.push(span.end as i64);
+                    out.push(Span { start, end: span.end });
                 }
             }
             if hi == b.len() {
-                done = 1;
+                done = true;
             } else {
                 hi = hi + 1;
                 lo = hi;
@@ -89,20 +109,21 @@ fn list(text: &str, authors: bool) -> Vec<i64> {
     return out;
 }
 
-pub fn split_list(text: &str) -> Vec<i64> { return list(text, false); }
-pub fn author_list(text: &str) -> Vec<i64> { return list(text, true); }
+pub fn split_list(text: &str) -> Vec<Span> { return list(text, false); }
+pub fn author_list(text: &str) -> Vec<Span> { return list(text, true); }
 
-fn decimal(b: &[u8], span: &Span, limit: usize) -> i64 {
+fn decimal(b: &[u8], span: &Span, limit: usize) -> Option<i64> {
     let mut i = span.start;
     let mut n: usize = 0;
     while i < span.end {
         let byte = b[i];
-        if byte < 48 || byte > 57 { return 0; }
+        if byte < 48 || byte > 57 { return None; }
         n = n * 10 + usize::from(byte - 48);
-        if n > limit { return 0; }
+        if n > limit { return None; }
         i = i + 1;
     }
-    return n as i64;
+    if n == 0 { return None; }
+    return Some(n as i64);
 }
 
 fn line_error(b: &[u8], span: &Span, strict: bool) -> bool {
@@ -121,9 +142,9 @@ fn line_error(b: &[u8], span: &Span, strict: bool) -> bool {
     return false;
 }
 
-fn exceeds(b: &[u8], span: &Span, limit: i64, utf16: bool) -> bool {
+fn exceeds(b: &[u8], span: &Span, limit: usize, utf16: bool) -> bool {
     let mut i = span.start;
-    let mut count: i64 = 0;
+    let mut count: usize = 0;
     while i < span.end {
         let byte = b[i];
         if byte < 128 || byte >= 192 {
@@ -136,138 +157,260 @@ fn exceeds(b: &[u8], span: &Span, limit: i64, utf16: bool) -> bool {
     return false;
 }
 
-pub fn timed_check(kind: i64, date: &str, time: &str, minute: i64) -> i64 {
-    if kind == 0 {
-        if date.len() == 0 || time.len() == 0 { return 3; }
-    } else if kind == 1 {
-        if minute < 0 || minute > 59 { return 4; }
-    } else if time.len() == 0 {
-        return 5;
-    }
-    return 0;
-}
-
-pub struct TaskResult { pub code: i64, pub every_seconds: i64, pub timeout_seconds: i64 }
-
-fn task_error(code: i64) -> TaskResult {
-    return TaskResult { code: code, every_seconds: 0, timeout_seconds: 0 };
-}
-
-pub fn task_check(name: &str, project: &str, woken: bool, kind: i64, date: &str, time: &str,
-                  minute: i64, every: &str, is_local: bool, timeout: &str,
-                  command_state: i64, saved_script: bool, command: &str) -> TaskResult {
-    if !has_text(name) { return task_error(1); }
-    if project.len() == 0 { return task_error(2); }
-    let mut every_seconds: i64 = 0;
-    if !woken {
-        if kind == 5 {
-            let bytes = every.as_bytes();
-            let span = trim_span(every, 0, bytes.len());
-            every_seconds = decimal(bytes, &span, 86400);
-            if every_seconds == 0 { return task_error(6); }
-        } else {
-            let code = timed_check(kind, date, time, minute);
-            if code != 0 { return task_error(code); }
+pub fn timed_check(kind: TimedKind, date: &str, time: &str, minute: Option<i64>) -> Option<DraftError> {
+    match kind {
+        TimedKind::Once => {
+            if date.is_empty() || time.is_empty() { return Some(DraftError::DateTime); }
+        }
+        TimedKind::Hourly => {
+            match minute {
+                Some(value) => { if value < 0 || value > 59 { return Some(DraftError::Minute); } }
+                None => { return Some(DraftError::Minute); }
+            }
+        }
+        _ => {
+            if time.is_empty() { return Some(DraftError::Time); }
         }
     }
-    let mut timeout_seconds: i64 = 0;
-    if is_local {
+    return None;
+}
+
+pub struct TaskDraft {
+    pub name: String,
+    pub project: String,
+    pub woken: bool,
+    // None: the "every N seconds" repeat.
+    pub kind: Option<TimedKind>,
+    pub date: String,
+    pub time: String,
+    pub minute: Option<i64>,
+    pub every: String,
+    pub local: bool,
+    pub timeout: String,
+    pub command_state: Load,
+    pub saved_script: bool,
+    pub command: String,
+}
+
+pub struct TaskOk { pub every: Option<i64>, pub timeout: Option<i64> }
+
+pub fn task_check(draft: &TaskDraft) -> Result<TaskOk, DraftError> {
+    if !has_text(&draft.name) { return Err(DraftError::NameRequired); }
+    if draft.project.is_empty() { return Err(DraftError::Folder); }
+    let mut every_seconds: Option<i64> = None;
+    if !draft.woken {
+        match draft.kind {
+            None => {
+                let every: &str = &draft.every;
+                let bytes = every.as_bytes();
+                let span = trim_span(every, 0, bytes.len());
+                every_seconds = decimal(bytes, &span, 86400);
+                if every_seconds.is_none() { return Err(DraftError::Interval); }
+            }
+            Some(timed) => {
+                if let Some(error) = timed_check(timed, &draft.date, &draft.time, draft.minute) { return Err(error); }
+            }
+        }
+    }
+    let mut timeout_seconds: Option<i64> = None;
+    if draft.local {
+        let timeout: &str = &draft.timeout;
         let bytes = timeout.as_bytes();
         let span = trim_span(timeout, 0, bytes.len());
         if span.start == span.end {
-            timeout_seconds = 60;
+            timeout_seconds = Some(60);
         } else {
             timeout_seconds = decimal(bytes, &span, 3600);
-            if timeout_seconds == 0 { return task_error(7); }
+            if timeout_seconds.is_none() { return Err(DraftError::Timeout); }
         }
     }
-    if command_state == 1 {
-        if saved_script { return task_error(9); }
-        return task_error(8);
+    match draft.command_state {
+        Load::Loading => {
+            if draft.saved_script { return Err(DraftError::ScriptLoading); }
+            return Err(DraftError::LocalLoading);
+        }
+        Load::Failed => { return Err(DraftError::CommandFailed); }
+        Load::Ready => {}
     }
-    if command_state == 2 { return task_error(10); }
+    let command: &str = &draft.command;
     let bytes = command.as_bytes();
     let span = trim_span(command, 0, bytes.len());
-    if span.start == span.end { return task_error(11); }
-    if line_error(bytes, &span, true) { return task_error(12); }
-    if exceeds(bytes, &span, 2000, true) { return task_error(13); }
-    return TaskResult { code: 0, every_seconds: every_seconds, timeout_seconds: timeout_seconds };
+    if span.start == span.end { return Err(DraftError::Command); }
+    if line_error(bytes, &span, true) { return Err(DraftError::OneLine); }
+    if exceeds(bytes, &span, 2000, true) { return Err(DraftError::TooLong); }
+    return Ok(TaskOk { every: every_seconds, timeout: timeout_seconds });
 }
 
-pub struct AiResult { pub code: i64, pub max_runs: i64, pub flags: i64 }
-
-fn ai_error(code: i64) -> AiResult {
-    return AiResult { code: code, max_runs: 0, flags: 0 };
+pub struct AiDraft {
+    pub name: String,
+    pub prompt: String,
+    pub project: String,
+    // None: the GitHub event repeat.
+    pub kind: Option<TimedKind>,
+    pub is_git: bool,
+    pub event: Event,
+    pub labels: String,
+    pub branch: String,
+    pub drafts: bool,
+    pub date: String,
+    pub time: String,
+    pub minute: Option<i64>,
+    pub pick_problem: bool,
+    pub tier: Option<Tier>,
+    pub account: Account,
+    pub check_locked: bool,
+    pub precheck_state: Load,
+    pub precheck: String,
+    pub attach: bool,
+    pub editing: bool,
+    pub stop_max: String,
+    pub stop_date: String,
+    pub stop_time: String,
+    pub saved_until: bool,
+    pub saved_date: String,
+    pub saved_time: String,
+    pub stop_when: String,
+    pub chat: String,
+    pub fallback: Fallback,
+    pub saved_fixed_account: bool,
+    pub saved_engine_any: bool,
+    pub saved_fallback: bool,
 }
 
-pub fn ai_check(name: &str, prompt: &str, project: &str, kind: i64, is_git: bool,
-                event: i64, labels: &str, date: &str, time: &str, minute: i64,
-                pick_problem: bool, account_unset: bool, check_locked: bool,
-                precheck_state: i64, precheck: &str, attach: bool, editing: bool,
-                branch: &str, drafts: bool, stop_max: &str, stop_date: &str,
-                stop_time: &str, saved_until_present: bool, saved_date: &str,
-                saved_time: &str, stop_when: &str) -> AiResult {
-    if !has_text(name) { return ai_error(1); }
-    if !has_text(prompt) { return ai_error(14); }
-    if project.len() == 0 { return ai_error(2); }
-    let mut flags: i64 = 0;
-    if kind == 5 {
-        if !is_git { return ai_error(15); }
-        let label_spans = split_list(labels);
-        if event == 2 && label_spans.len() == 0 { return ai_error(16); }
-        if event != 2 && has_text(branch) { flags = flags + 1; }
-        if event == 0 && drafts { flags = flags + 2; }
-    } else {
-        let code = timed_check(kind, date, time, minute);
-        if code != 0 { return ai_error(code); }
-    }
-    if pick_problem { return ai_error(17); }
-    if account_unset { return ai_error(18); }
-    if !check_locked && kind != 0 && kind != 5 {
-        if precheck_state == 1 { return ai_error(19); }
-        if precheck_state == 2 { return ai_error(20); }
-        let bytes = precheck.as_bytes();
-        let span = trim_span(precheck, 0, bytes.len());
-        if line_error(bytes, &span, false) { return ai_error(21); }
-        if exceeds(bytes, &span, 2000, true) { return ai_error(22); }
-        if span.start < span.end {
-            flags = flags + 4;
-            if attach { flags = flags + 8; }
-        } else if editing {
-            flags = flags + 16;
+#[derive(Clone, Copy)]
+pub enum PrecheckOut { Omit, Send, Clear }
+#[derive(Clone, Copy)]
+pub enum Until { Omit, Saved, Built }
+#[derive(Clone, Copy)]
+pub enum EngineAny { Omit, Set(Tier), Clear }
+#[derive(Clone, Copy)]
+pub enum AccountOut { Auto, Saved, Login, Draft }
+#[derive(Clone, Copy)]
+pub enum FallbackOut { Omit, Set(bool), Clear }
+
+pub struct AiOk {
+    pub max_runs: Option<i64>,
+    pub branch: bool,
+    pub drafts: bool,
+    pub precheck: PrecheckOut,
+    pub attach: bool,
+    pub until: Until,
+    pub when: bool,
+    pub engine_any: EngineAny,
+    pub account: AccountOut,
+    pub fallback: FallbackOut,
+}
+
+fn account_out(draft: &AiDraft, chat: ChatPick) -> AccountOut {
+    if draft.tier.is_some() { return AccountOut::Auto; }
+    let picked = match chat { ChatPick::Prefixed => draft.chat.len() > 2, _ => false };
+    if !picked { return AccountOut::Draft; }
+    if let Account::Auto = draft.account { return AccountOut::Auto; }
+    if draft.saved_fixed_account { return AccountOut::Saved; }
+    return AccountOut::Login;
+}
+
+pub fn ai_check(draft: &AiDraft, chat: ChatPick) -> Result<AiOk, DraftError> {
+    if !has_text(&draft.name) { return Err(DraftError::NameRequired); }
+    if !has_text(&draft.prompt) { return Err(DraftError::Prompt); }
+    if draft.project.is_empty() { return Err(DraftError::Folder); }
+    let mut branch = false;
+    let mut drafts = false;
+    let mut github = false;
+    let mut once = false;
+    match draft.kind {
+        None => {
+            github = true;
+            if !draft.is_git { return Err(DraftError::GhNoGit); }
+            let labels = split_list(&draft.labels);
+            match draft.event {
+                Event::PrOpened => {
+                    branch = has_text(&draft.branch);
+                    drafts = draft.drafts;
+                }
+                Event::ChecksFailed => { branch = has_text(&draft.branch); }
+                Event::IssueLabeled => {
+                    if labels.is_empty() { return Err(DraftError::Labels); }
+                }
+            }
+        }
+        Some(timed) => {
+            once = match timed { TimedKind::Once => true, _ => false };
+            if let Some(error) = timed_check(timed, &draft.date, &draft.time, draft.minute) { return Err(error); }
         }
     }
-    let mut max_runs: i64 = 0;
-    if kind != 0 {
+    if draft.pick_problem { return Err(DraftError::PickProblem); }
+    let any = draft.tier.is_some();
+    let unset = match draft.account { Account::Unset => true, _ => false };
+    if !any && unset { return Err(DraftError::Account); }
+    let mut check = PrecheckOut::Omit;
+    let mut attach = false;
+    if !draft.check_locked && !github {
+        match draft.precheck_state {
+            Load::Loading => { return Err(DraftError::PrecheckLoading); }
+            Load::Failed => { return Err(DraftError::PrecheckFailed); }
+            Load::Ready => {}
+        }
+        let precheck: &str = &draft.precheck;
+        let bytes = precheck.as_bytes();
+        let span = trim_span(precheck, 0, bytes.len());
+        if line_error(bytes, &span, false) { return Err(DraftError::PrecheckOneLine); }
+        if exceeds(bytes, &span, 2000, true) { return Err(DraftError::PrecheckTooLong); }
+        if span.start < span.end {
+            check = PrecheckOut::Send;
+            attach = draft.attach;
+        } else if draft.editing {
+            check = PrecheckOut::Clear;
+        }
+    }
+    let mut max_runs: Option<i64> = None;
+    let mut until = Until::Omit;
+    let mut when = false;
+    if !once {
+        let stop_max: &str = &draft.stop_max;
         let max_bytes = stop_max.as_bytes();
         let max_span = trim_span(stop_max, 0, max_bytes.len());
         if max_span.start < max_span.end {
             max_runs = decimal(max_bytes, &max_span, 999);
-            if max_runs == 0 { return ai_error(23); }
+            if max_runs.is_none() { return Err(DraftError::StopMaxRuns); }
         }
-        if stop_date.len() != 0 || stop_time.len() != 0 {
-            if stop_date.len() == 0 || stop_time.len() == 0 { return ai_error(24); }
-            if saved_until_present && saved_date == stop_date && saved_time == stop_time {
-                flags = flags + 32;
+        if !draft.stop_date.is_empty() || !draft.stop_time.is_empty() {
+            if draft.stop_date.is_empty() || draft.stop_time.is_empty() { return Err(DraftError::StopUntil); }
+            if draft.saved_until && draft.saved_date == draft.stop_date && draft.saved_time == draft.stop_time {
+                until = Until::Saved;
             } else {
-                flags = flags + 64;
+                until = Until::Built;
             }
         }
+        let stop_when: &str = &draft.stop_when;
         let when_bytes = stop_when.as_bytes();
         let when_span = trim_span(stop_when, 0, when_bytes.len());
         if when_span.start < when_span.end {
-            if exceeds(when_bytes, &when_span, 500, false) { return ai_error(25); }
-            flags = flags + 128;
+            if exceeds(when_bytes, &when_span, 500, false) { return Err(DraftError::StopWhen); }
+            when = true;
         }
     }
-    return AiResult { code: 0, max_runs: max_runs, flags: flags };
+    let same = match chat { ChatPick::New => false, ChatPick::Nothing => false, _ => true };
+    if any && same { return Err(DraftError::EngineAnySameChat); }
+    let engine_any = match draft.tier {
+        Some(tier) => EngineAny::Set(tier),
+        None => if draft.saved_engine_any { EngineAny::Clear } else { EngineAny::Omit },
+    };
+    let account = account_out(draft, chat);
+    let fallback = match draft.fallback {
+        Fallback::On => FallbackOut::Set(true),
+        Fallback::Off => FallbackOut::Set(false),
+        Fallback::Inherit => if draft.saved_fallback { FallbackOut::Clear } else { FallbackOut::Omit },
+    };
+    return Ok(AiOk { max_runs, branch, drafts, precheck: check, attach,
+                     until, when, engine_any, account, fallback });
 }
 
-pub fn chat_choice(chat: &str, missing_id: &str) -> i64 {
-    if chat == "new" { return 0; }
-    if chat == "none" { return 1; }
-    if chat == "missing" && missing_id.len() != 0 { return 2; }
+pub fn chat_choice(chat: &str, missing_id: &str) -> ChatPick {
+    if chat == "new" { return ChatPick::New; }
+    if chat == "none" { return ChatPick::Nothing; }
+    if chat == "missing" && !missing_id.is_empty() { return ChatPick::Missing; }
     let bytes = chat.as_bytes();
-    if bytes.len() >= 2 && bytes[0] == 115 && bytes[1] == 58 { return 3; }
-    return 4;
+    if bytes.len() >= 2 && bytes[0] == 115 && bytes[1] == 58 { return ChatPick::Prefixed; }
+    return ChatPick::Same;
 }

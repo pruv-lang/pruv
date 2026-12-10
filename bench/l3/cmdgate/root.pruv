@@ -1,256 +1,280 @@
-// Lair 8bd72631 command gates and engine codes. See README.md for table provenance.
+// Lair command gates and engine labels (Lair dc75b4738). Tables follow src/shared/commands.ts order.
 
-const ENGINES: i64 = 10;
-const RETIRED: i64 = 0;
+pub enum Group { Go, Chat, Pane, View, Project, Settings, Help }
+pub enum Runs { Screen, Main }
+pub enum Mode { Local, Remote }
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+// Empty is the placeholder key `none` of the label table; an unknown id has no name at all
+pub enum EngineName { Known(engine: Engine), Empty }
+pub enum Origin { Engine(engine: Engine), Lair, Verbatim }
+pub enum Phase { Receiving, Installing, Checking, Waiting }
+pub struct Install { update: bool, phase: Phase }
+// Alias shows the alias itself; the other two pick the translated default name
+pub enum LoginLabel { Alias, Local, Remote }
 
-pub fn command_count() -> i64
-  ensures result == 182
+pub fn command_count() -> usize
+  ensures result == 180
 {
-  return 182;
+  return 180;
 }
 
-pub fn command_id(i: i64) -> String ! alloc
-  requires 0 <= i && i < 182
+pub fn command_id(i: usize) -> String ! alloc
+  requires i < 180
 {
-  let ids: [str; 182] = [
+  let ids: [str; 180] = [
     "command-palette", "go-home", "toggle-sidebar", "focus-composer", "workspace-1", "workspace-2", "workspace-3",
     "workspace-4", "workspace-5", "workspace-6", "workspace-7", "workspace-8", "workspace-9", "workspace-next",
     "workspace-previous", "focus-next-region", "focus-previous-region", "next-attention", "project-view-attention",
-    "project-view-menu", "quick-open", "search-files", "next-tab", "previous-tab", "session-back", "session-forward",
-    "close-tab", "close-window", "new-window", "open-computer-list", "switch-to-local", "new-chat",
-    "role-policy-session", "delegate-direct", "temporary-chat", "stop-reply", "rename-chat", "copy-chat-name",
-    "copy-chat-ref", "favorite-chat", "move-chat-folder", "export-chat", "share-chat", "restart-here",
-    "mode-research", "mode-plan", "mode-run", "chat-approval-ask", "chat-approval-workspace", "chat-approval-full",
-    "open-model-picker", "open-add-menu", "copy-last-reply", "reply.summarize", "find-in-chat", "find-next",
-    "find-previous", "voice-chat", "dictation", "common-memory", "split", "split-down", "close-pane",
-    "collapse-panes", "equalize-panes", "pane-focus-left", "pane-focus-right", "pane-focus-up", "pane-focus-down",
-    "pane-swap-left", "pane-swap-right", "pane-swap-up", "pane-swap-down", "pane-zoom", "pane-last", "pane-sets",
-    "pane-set-next", "pane-set-prev", "pane-set-last", "pane-set-new", "pane-set-move-left", "pane-set-move-right",
-    "pane-set-1", "pane-set-2", "pane-set-3", "pane-set-4", "pane-set-5", "pane-set-6", "pane-set-7", "pane-set-8",
-    "pane-set-9", "pane-leader", "file-library", "file-library-workspace", "file-library-session", "file-library-all",
-    "file-library-filter", "attention", "schedule", "notepad", "board", "board-capture-area", "board-capture-window",
-    "board-capture-display", "board-capture-lair-area", "board-capture-lair-screen", "board-record-web",
-    "board-capture-browser", "board-capture-browser-area", "board-record-area", "board-record-window",
-    "board-record-display", "board-new", "board-add-text", "theme-light", "theme-dark", "theme-system",
-    "theme-custom-off", "theme-custom-next", "theme-custom-undo", "style-main", "style-line", "files-folder-view",
-    "files-package-view", "status-bar", "open-resources", "md-change-next", "md-change-previous", "md-change-marks",
-    "zoom-in", "zoom-out", "zoom-reset", "project-changes", "project-files", "project-search", "project-scripts",
-    "project-browser", "project-sources", "issue-start", "terminal", "terminal-claude", "terminal-codex",
-    "terminal-grok", "settings", "keyboard-shortcuts", "keyboard-cheatsheet", "settings-assistant",
-    "settings-general", "check-local-providers", "settings-engines", "settings-mcp", "settings-skills",
-    "settings-conversation", "settings-delegation", "settings-workspace", "settings-terminal", "settings-speech",
-    "settings-remote", "settings-notify", "tool-ask-auto", "tool-ask-ask", "notify-os-on", "notify-os-off",
-    "settings-data", "ui-language", "remote-connect", "remote-popover", "open-work-window", "backup", "restore",
-    "import-lair", "diagnostics", "remote-backup", "remote-restore", "remote-import", "remote-restart",
-    "remote-diagnostics", "remote-logs", "open-start-guide", "log-folder", "quit", "restart"
+    "project-view-menu", "quick-open", "search-files", "next-tab", "previous-tab", "session-back",
+    "session-forward", "close-tab", "close-window", "new-window", "open-computer-list", "switch-to-local",
+    "new-chat", "role-policy-session", "delegate-direct", "temporary-chat", "stop-reply", "rename-chat",
+    "copy-chat-name", "copy-chat-ref", "favorite-chat", "move-chat-folder", "export-chat", "share-chat",
+    "restart-here", "mode-research", "mode-plan", "mode-run", "chat-approval-ask", "chat-approval-workspace",
+    "chat-approval-full", "open-model-picker", "open-add-menu", "copy-last-reply", "reply.summarize",
+    "find-in-chat", "find-next", "find-previous", "voice-chat", "dictation", "common-memory", "split", "split-down",
+    "close-pane", "collapse-panes", "equalize-panes", "pane-focus-left", "pane-focus-right", "pane-focus-up",
+    "pane-focus-down", "pane-swap-left", "pane-swap-right", "pane-swap-up", "pane-swap-down", "pane-zoom",
+    "pane-last", "pane-sets", "pane-set-next", "pane-set-prev", "pane-set-last", "pane-set-new",
+    "pane-set-move-left", "pane-set-move-right", "pane-set-1", "pane-set-2", "pane-set-3", "pane-set-4",
+    "pane-set-5", "pane-set-6", "pane-set-7", "pane-set-8", "pane-set-9", "pane-leader", "file-library",
+    "file-library-workspace", "file-library-session", "file-library-all", "file-library-filter", "attention",
+    "schedule", "notepad", "board", "board-capture-area", "board-capture-window", "board-capture-display",
+    "board-capture-lair-area", "board-capture-lair-screen", "board-record-web", "board-capture-browser",
+    "board-capture-browser-area", "board-record-area", "board-record-window", "board-record-display", "board-new",
+    "board-add-text", "theme-light", "theme-dark", "theme-system", "theme-custom-off", "theme-custom-next",
+    "theme-custom-undo", "style-main", "style-line", "files-folder-view", "files-package-view", "status-bar",
+    "open-resources", "md-change-next", "md-change-previous", "md-change-marks", "zoom-in", "zoom-out",
+    "zoom-reset", "project-changes", "project-files", "project-search", "project-scripts", "project-browser",
+    "project-sources", "issue-start", "terminal", "terminal-claude", "terminal-codex", "terminal-grok", "settings",
+    "keyboard-shortcuts", "keyboard-cheatsheet", "settings-assistant", "settings-general", "check-local-providers",
+    "settings-engines", "settings-mcp", "settings-skills", "settings-conversation", "settings-delegation",
+    "settings-workspace", "settings-terminal", "settings-speech", "settings-remote", "settings-notify",
+    "notify-os-on", "notify-os-off", "settings-data", "ui-language", "remote-connect", "remote-popover",
+    "open-work-window", "backup", "restore", "import-lair", "diagnostics", "remote-backup", "remote-restore",
+    "remote-import", "remote-restart", "remote-diagnostics", "remote-logs", "open-start-guide", "log-folder",
+    "quit", "restart"
   ];
   return string_from(ids[i]);
 }
 
-pub fn command_index(id: str) -> i64
-  ensures -1 <= result && result < 182
+pub fn command_index(id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < 180
+  ensures string_eq(id, "tool-ask-auto") ==> !is_some(result)
 {
-  let ids: [str; 182] = [
+  let ids: [str; 180] = [
     "command-palette", "go-home", "toggle-sidebar", "focus-composer", "workspace-1", "workspace-2", "workspace-3",
     "workspace-4", "workspace-5", "workspace-6", "workspace-7", "workspace-8", "workspace-9", "workspace-next",
     "workspace-previous", "focus-next-region", "focus-previous-region", "next-attention", "project-view-attention",
-    "project-view-menu", "quick-open", "search-files", "next-tab", "previous-tab", "session-back", "session-forward",
-    "close-tab", "close-window", "new-window", "open-computer-list", "switch-to-local", "new-chat",
-    "role-policy-session", "delegate-direct", "temporary-chat", "stop-reply", "rename-chat", "copy-chat-name",
-    "copy-chat-ref", "favorite-chat", "move-chat-folder", "export-chat", "share-chat", "restart-here",
-    "mode-research", "mode-plan", "mode-run", "chat-approval-ask", "chat-approval-workspace", "chat-approval-full",
-    "open-model-picker", "open-add-menu", "copy-last-reply", "reply.summarize", "find-in-chat", "find-next",
-    "find-previous", "voice-chat", "dictation", "common-memory", "split", "split-down", "close-pane",
-    "collapse-panes", "equalize-panes", "pane-focus-left", "pane-focus-right", "pane-focus-up", "pane-focus-down",
-    "pane-swap-left", "pane-swap-right", "pane-swap-up", "pane-swap-down", "pane-zoom", "pane-last", "pane-sets",
-    "pane-set-next", "pane-set-prev", "pane-set-last", "pane-set-new", "pane-set-move-left", "pane-set-move-right",
-    "pane-set-1", "pane-set-2", "pane-set-3", "pane-set-4", "pane-set-5", "pane-set-6", "pane-set-7", "pane-set-8",
-    "pane-set-9", "pane-leader", "file-library", "file-library-workspace", "file-library-session", "file-library-all",
-    "file-library-filter", "attention", "schedule", "notepad", "board", "board-capture-area", "board-capture-window",
-    "board-capture-display", "board-capture-lair-area", "board-capture-lair-screen", "board-record-web",
-    "board-capture-browser", "board-capture-browser-area", "board-record-area", "board-record-window",
-    "board-record-display", "board-new", "board-add-text", "theme-light", "theme-dark", "theme-system",
-    "theme-custom-off", "theme-custom-next", "theme-custom-undo", "style-main", "style-line", "files-folder-view",
-    "files-package-view", "status-bar", "open-resources", "md-change-next", "md-change-previous", "md-change-marks",
-    "zoom-in", "zoom-out", "zoom-reset", "project-changes", "project-files", "project-search", "project-scripts",
-    "project-browser", "project-sources", "issue-start", "terminal", "terminal-claude", "terminal-codex",
-    "terminal-grok", "settings", "keyboard-shortcuts", "keyboard-cheatsheet", "settings-assistant",
-    "settings-general", "check-local-providers", "settings-engines", "settings-mcp", "settings-skills",
-    "settings-conversation", "settings-delegation", "settings-workspace", "settings-terminal", "settings-speech",
-    "settings-remote", "settings-notify", "tool-ask-auto", "tool-ask-ask", "notify-os-on", "notify-os-off",
-    "settings-data", "ui-language", "remote-connect", "remote-popover", "open-work-window", "backup", "restore",
-    "import-lair", "diagnostics", "remote-backup", "remote-restore", "remote-import", "remote-restart",
-    "remote-diagnostics", "remote-logs", "open-start-guide", "log-folder", "quit", "restart"
+    "project-view-menu", "quick-open", "search-files", "next-tab", "previous-tab", "session-back",
+    "session-forward", "close-tab", "close-window", "new-window", "open-computer-list", "switch-to-local",
+    "new-chat", "role-policy-session", "delegate-direct", "temporary-chat", "stop-reply", "rename-chat",
+    "copy-chat-name", "copy-chat-ref", "favorite-chat", "move-chat-folder", "export-chat", "share-chat",
+    "restart-here", "mode-research", "mode-plan", "mode-run", "chat-approval-ask", "chat-approval-workspace",
+    "chat-approval-full", "open-model-picker", "open-add-menu", "copy-last-reply", "reply.summarize",
+    "find-in-chat", "find-next", "find-previous", "voice-chat", "dictation", "common-memory", "split", "split-down",
+    "close-pane", "collapse-panes", "equalize-panes", "pane-focus-left", "pane-focus-right", "pane-focus-up",
+    "pane-focus-down", "pane-swap-left", "pane-swap-right", "pane-swap-up", "pane-swap-down", "pane-zoom",
+    "pane-last", "pane-sets", "pane-set-next", "pane-set-prev", "pane-set-last", "pane-set-new",
+    "pane-set-move-left", "pane-set-move-right", "pane-set-1", "pane-set-2", "pane-set-3", "pane-set-4",
+    "pane-set-5", "pane-set-6", "pane-set-7", "pane-set-8", "pane-set-9", "pane-leader", "file-library",
+    "file-library-workspace", "file-library-session", "file-library-all", "file-library-filter", "attention",
+    "schedule", "notepad", "board", "board-capture-area", "board-capture-window", "board-capture-display",
+    "board-capture-lair-area", "board-capture-lair-screen", "board-record-web", "board-capture-browser",
+    "board-capture-browser-area", "board-record-area", "board-record-window", "board-record-display", "board-new",
+    "board-add-text", "theme-light", "theme-dark", "theme-system", "theme-custom-off", "theme-custom-next",
+    "theme-custom-undo", "style-main", "style-line", "files-folder-view", "files-package-view", "status-bar",
+    "open-resources", "md-change-next", "md-change-previous", "md-change-marks", "zoom-in", "zoom-out",
+    "zoom-reset", "project-changes", "project-files", "project-search", "project-scripts", "project-browser",
+    "project-sources", "issue-start", "terminal", "terminal-claude", "terminal-codex", "terminal-grok", "settings",
+    "keyboard-shortcuts", "keyboard-cheatsheet", "settings-assistant", "settings-general", "check-local-providers",
+    "settings-engines", "settings-mcp", "settings-skills", "settings-conversation", "settings-delegation",
+    "settings-workspace", "settings-terminal", "settings-speech", "settings-remote", "settings-notify",
+    "notify-os-on", "notify-os-off", "settings-data", "ui-language", "remote-connect", "remote-popover",
+    "open-work-window", "backup", "restore", "import-lair", "diagnostics", "remote-backup", "remote-restore",
+    "remote-import", "remote-restart", "remote-diagnostics", "remote-logs", "open-start-guide", "log-folder",
+    "quit", "restart"
   ];
-  let mut i: i64 = 0;
-  while i < len(ids)
-    invariant 0 <= i && i <= len(ids)
-    decreases len(ids) - i
+  let mut i: usize = 0;
+  while i < 180
+    invariant i <= 180
+    decreases 180 - i
   {
     if string_eq(id, ids[i]) {
-      return i;
+      return Some(i);
     }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
-pub fn command_group(i: i64) -> i64
-  requires 0 <= i && i < 182
-  ensures 0 <= result && result < 7
+pub fn command_group(i: usize) -> Group
+  requires i < 180
 {
-  let group: [i64; 182] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5,
-    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6
+  if i < 31 {
+    return Group::Go;
+  }
+  if i < 60 {
+    return Group::Chat;
+  }
+  if i < 92 {
+    return Group::Pane;
+  }
+  if i < 132 {
+    return Group::View;
+  }
+  if i < 143 {
+    return Group::Project;
+  }
+  if i < 165 {
+    return Group::Settings;
+  }
+  return Group::Help;
+}
+
+pub fn command_runs(i: usize) -> Runs
+  requires i < 180
+  ensures i < 27 ==> result == Runs::Screen
+{
+  let main: [bool; 180] = [
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, true, true, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, true, true, true, true, true, false, false, false, false, false, false,
+    false, true, true, true
   ];
-  return group[i];
+  if main[i] {
+    return Runs::Main;
+  }
+  return Runs::Screen;
 }
 
-pub fn command_runs(i: i64) -> i64
-  requires 0 <= i && i < 182
-  ensures 0 <= result && result <= 1
-  ensures i < 27 ==> result == 0
+pub fn command_web(i: usize) -> bool
+  requires i < 180
+  ensures i == 82 ==> result
 {
-  let runs: [i64; 182] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1
-  ];
-  return runs[i];
-}
-
-pub fn command_web(i: i64) -> bool
-  requires 0 <= i && i < 182
-{
-  let web: [bool; 182] = [
-    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-    true, true, true, true, true, true, true, false, false, false, false, false, true, true, true, true, true, true,
-    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-    true, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, true,
-    true, true, true, true, true, true, true, true, true, false, false, false, true, true, true, true, true, false,
-    false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+  let web: [bool; 180] = [
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, false, false, false, false, false, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, false, false, false, true, true, true, true,
     true, false, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-    false, false, false, false, false, false, false, true, true, true, true, true, true, true, false, false, false
+    true, true, true, false, false, false, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
+    true, false, false, false, false, false, false, false, true, true, true, true, true, true, true, false, false,
+    false
   ];
   return web[i];
 }
 
-pub fn command_guest_hidden(i: i64) -> bool
-  requires 0 <= i && i < 182
+// only new-window is hidden from a guest
+pub fn command_guest_hidden(i: usize) -> bool
+  requires i < 180
+  ensures result == (i == 28)
 {
-  let hidden: [bool; 182] = [
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
-    false, false, false, false, false, false
-  ];
-  return hidden[i];
+  return i == 28;
 }
 
-fn add_new(take found: Vec<i64>, c: i64) -> Vec<i64> ! alloc
-  requires 0 <= c && c < 182 && len(found) < 182
-  requires forall q in 0..len(found): 0 <= found[q] && found[q] < 182
-  requires forall a in 0..len(found): forall b in 0..len(found): a < b ==> found[a] != found[b]
+fn add_new(take found: Vec<usize>, c: usize) -> Vec<usize> ! alloc
+  requires c < 180 && len(found) < 180
+  requires forall q in 0..i64(len(found)): found[q] < 180
+  requires forall a in 0..i64(len(found)): forall b in 0..i64(len(found)): a < b ==> found[a] != found[b]
   ensures len(result) >= 1 && len(result) >= len(found) && len(result) <= len(found) + 1
   ensures len(found) == 0 ==> result[0] == c
-  ensures exists q in 0..len(result): result[q] == c
-  ensures forall q in 0..len(found): result[q] == found[q]
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 182
-  ensures forall a in 0..len(result): forall b in 0..len(result): a < b ==> result[a] != result[b]
+  ensures exists q in 0..i64(len(result)): result[q] == c
+  ensures forall q in 0..i64(len(found)): result[q] == found[q]
+  ensures forall q in 0..i64(len(result)): result[q] < 180
+  ensures forall a in 0..i64(len(result)): forall b in 0..i64(len(result)): a < b ==> result[a] != result[b]
 {
-  let mut q: i64 = 0;
+  let mut q: usize = 0;
   while q < len(found)
-    invariant 0 <= q && q <= len(found)
-    invariant forall p in 0..q: found[p] != c
+    invariant q <= len(found)
+    invariant forall p in 0..i64(q): found[p] != c
     decreases len(found) - q
   {
-    if vec_get::<i64>(found, q) == c {
+    if vec_get::<usize>(found, q) == c {
       return move found;
     }
     q = q + 1;
   }
-  let out: Vec<i64> = vec_push::<i64>(move found, c);
+  let out: Vec<usize> = vec_push::<usize>(move found, c);
   return move out;
 }
 
-fn walk(entries: [i64], take found: Vec<i64>) -> Vec<i64> ! alloc
-  requires forall k in 0..len(entries): entries[k] < 182
-  requires len(found) + len(entries) <= 182
+// negative entries are separators, system roles and submenu openers
+fn walk(entries: [i64], take found: Vec<usize>) -> Vec<usize> ! alloc
+  requires forall k in 0..i64(len(entries)): entries[k] < 180
+  requires len(found) + len(entries) <= 180
   requires len(found) >= 1 || (len(entries) >= 1 && entries[0] >= 0)
-  requires forall q in 0..len(found): 0 <= found[q] && found[q] < 182
-  requires forall a in 0..len(found): forall b in 0..len(found): a < b ==> found[a] != found[b]
+  requires forall q in 0..i64(len(found)): found[q] < 180
+  requires forall a in 0..i64(len(found)): forall b in 0..i64(len(found)): a < b ==> found[a] != found[b]
   ensures len(result) >= 1 && len(result) >= len(found) && len(result) <= len(found) + len(entries)
-  ensures (len(found) == 0 && len(entries) > 0 && entries[0] >= 0) ==> result[0] == entries[0]
-  ensures forall q in 0..len(found): result[q] == found[q]
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 182
-  ensures forall a in 0..len(result): forall b in 0..len(result): a < b ==> result[a] != result[b]
+  ensures (len(found) == 0 && len(entries) > 0 && entries[0] >= 0) ==> result[0] == usize(entries[0])
+  ensures (len(entries) > 31 && entries[31] == 82) ==> (exists q in 0..i64(len(result)): result[q] == 82)
+  ensures forall q in 0..i64(len(found)): result[q] == found[q]
+  ensures forall q in 0..i64(len(result)): result[q] < 180
+  ensures forall a in 0..i64(len(result)): forall b in 0..i64(len(result)): a < b ==> result[a] != result[b]
 {
-  let n0: i64 = len(found);
-  let mut out: Vec<i64> = move found;
-  let mut k: i64 = 0;
+  let n0: usize = len(found);
+  let mut out: Vec<usize> = move found;
+  let mut k: usize = 0;
   while k < len(entries)
-    invariant 0 <= k && k <= len(entries)
+    invariant k <= len(entries)
     invariant n0 <= len(out) && len(out) <= n0 + k
-    invariant (n0 == 0 && k > 0 && entries[0] >= 0) ==> (len(out) > 0 && out[0] == entries[0])
+    invariant (k > 31 && entries[31] == 82) ==> (exists q in 0..i64(len(out)): out[q] == 82)
+    invariant (n0 == 0 && k > 0 && entries[0] >= 0) ==> (len(out) > 0 && out[0] == usize(entries[0]))
     invariant len(out) >= 1 || (k == 0 && len(entries) >= 1 && entries[0] >= 0)
-    invariant forall q in 0..n0: out[q] == found[q]
-    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < 182
-    invariant forall a in 0..len(out): forall b in 0..len(out): a < b ==> out[a] != out[b]
+    invariant forall q in 0..i64(n0): out[q] == found[q]
+    invariant forall q in 0..i64(len(out)): out[q] < 180
+    invariant forall a in 0..i64(len(out)): forall b in 0..i64(len(out)): a < b ==> out[a] != out[b]
     decreases len(entries) - k
   {
     let c: i64 = entries[k];
     if c >= 0 {
-      out = add_new(move out, c);
+      out = add_new(move out, usize(c));
     }
     k = k + 1;
   }
   return move out;
 }
 
-pub fn menu_command_ids(mode: i64) -> Vec<i64> ! alloc
-  requires 0 <= mode && mode <= 1
+pub fn menu_command_ids(mode: Mode) -> Vec<usize> ! alloc
   ensures len(result) >= 1
-  ensures len(result) <= 66
+  ensures len(result) <= 75
   ensures result[0] == 143
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 182
-  ensures forall a in 0..len(result): forall b in 0..len(result): a < b ==> result[a] != result[b]
+  ensures exists q in 0..i64(len(result)): result[q] == 82
+  ensures forall q in 0..i64(len(result)): result[q] < 180
+  ensures forall a in 0..i64(len(result)): forall b in 0..i64(len(result)): a < b ==> result[a] != result[b]
 {
   let lair_local: [i64; 12] = [
-    143, -1, 167, 29, 168, 169, 170, 171, 179, 181, -1, 180
+    143, -1, 165, 29, 166, 167, 168, 169, 177, 179, -1, 178
   ];
   let lair_remote: [i64; 13] = [
-    143, -1, 172, 173, 174, 175, -1, 167, 29, 30, 179, -1, 180
+    143, -1, 170, 171, 172, 173, -1, 165, 29, 30, 177, -1, 178
   ];
   let file: [i64; 4] = [
     31, -1, 26, 27
   ];
   let edit: [i64; 11] = [
-    -10, -11, -1, -12, -13, -14, -15, -1, 54, 55, 56
+    -10, -10, -1, -10, -10, -10, -10, -1, 54, 55, 56
   ];
-  let view: [i64; 35] = [
+  let view: [i64; 44] = [
     92, 97, 60, 61, 62, 63, 73, 139, 132, 20, 21, -1, 22, 23, 24, 25, -1, -2, 13, 14, -1, 4, 5, 6, 7, 8, 9, 10, 11,
-    12, -3, -1, 129, 130, 131
+    12, -2, 82, 83, 84, 85, 86, 87, 88, 89, 90, -1, 129, 130, 131
   ];
   let window: [i64; 3] = [
-    -16, 28, 167
+    -10, 28, 165
   ];
-  let mut found: Vec<i64> = vec_new::<i64>();
-  if mode == 0 {
+  let mut found: Vec<usize> = vec_new::<usize>();
+  if mode == Mode::Local {
     found = walk(lair_local, move found);
   } else {
     found = walk(lair_remote, move found);
@@ -262,58 +286,16 @@ pub fn menu_command_ids(mode: i64) -> Vec<i64> ! alloc
   return move found;
 }
 
-pub fn engine_id(k: i64) -> String ! alloc
-  requires 0 <= k && k < ENGINES
-  ensures len(result) >= 3
+fn menu_has(entries: Vec<usize>, i: usize) -> bool
+  ensures result == (exists q in 0..i64(len(entries)): entries[q] == i)
 {
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  return string_from(names[k]);
-}
-
-pub fn engine_count() -> i64
-  ensures result == 10
-{
-  return 10;
-}
-
-pub fn retired_engine_count() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-pub fn retired_index(is_string: bool, value: str) -> i64
-  ensures !is_string ==> result == -1
-  ensures result == -1
-{
-  // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
-  let names: [str; 1] = ["none"];
-  if !is_string {
-    return -1;
-  }
-  let mut k: i64 = 0;
-  while k < RETIRED
-    invariant 0 <= k && k <= RETIRED
-    decreases RETIRED - k
-  {
-    if string_eq(value, names[k]) {
-      return k;
-    }
-    k = k + 1;
-  }
-  return -1;
-}
-
-fn menu_has(entries: Vec<i64>, i: i64) -> bool
-  ensures result == (exists q in 0..len(entries): entries[q] == i)
-{
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(entries)
-    invariant 0 <= k && k <= len(entries)
-    invariant forall q in 0..k: entries[q] != i
+    invariant k <= len(entries)
+    invariant forall q in 0..i64(k): entries[q] != i
     decreases len(entries) - k
   {
-    if vec_get::<i64>(entries, k) == i {
+    if vec_get::<usize>(entries, k) == i {
       return true;
     }
     k = k + 1;
@@ -321,68 +303,71 @@ fn menu_has(entries: Vec<i64>, i: i64) -> bool
   return false;
 }
 
-pub fn command_usable(i: i64, web: bool, remote: bool) -> bool ! alloc
-  requires 0 <= i && i < 182
+pub fn command_usable(i: usize, web: bool, mode: Mode) -> bool ! alloc
+  requires i < 180
   ensures (!web && (i == 104 || i == 105 || i == 106)) ==> !result
-  ensures (i == 143 && !web && !remote) ==> result
+  ensures (i == 143 && !web && mode == Mode::Local) ==> result
+  ensures (i == 82 && web) ==> result
 {
   if web && !command_web(i) {
     return false;
   }
+  // the web-only board commands
   if !web && (i == 104 || i == 105 || i == 106) {
     return false;
   }
-  let mut mode: i64 = 0;
-  if remote {
-    mode = 1;
-  }
+  let remote: bool = mode == Mode::Remote;
   if remote && command_guest_hidden(i) {
     return false;
   }
-  let here: Vec<i64> = menu_command_ids(mode);
-  if command_runs(i) == 1 {
+  let here: Vec<usize> = menu_command_ids(mode);
+  if command_runs(i) == Runs::Main {
     return menu_has(here, i);
   }
   if menu_has(here, i) {
     return true;
   }
-  let other: Vec<i64> = menu_command_ids(1 - mode);
+  let mut other_mode: Mode = Mode::Remote;
+  if remote {
+    other_mode = Mode::Local;
+  }
+  let other: Vec<usize> = menu_command_ids(other_mode);
   return !menu_has(other, i);
 }
 
-pub fn usable_commands(web: bool, remote: bool) -> Vec<i64> ! alloc
-  ensures len(result) <= 182
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 182
-  ensures forall q in 1..len(result): result[q - 1] < result[q]
-  ensures (!web && !remote) ==> (exists q in 0..len(result): result[q] == 143)
+pub fn usable_commands(web: bool, mode: Mode) -> Vec<usize> ! alloc
+  ensures len(result) <= 180
+  ensures forall q in 0..i64(len(result)): result[q] < 180
+  ensures forall q in 1..i64(len(result)): result[q - 1] < result[q]
+  ensures (!web && mode == Mode::Local) ==> (exists q in 0..i64(len(result)): result[q] == 143)
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
   while i < command_count()
-    invariant 0 <= i && i <= 182 && len(out) <= i
-    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i
-    invariant forall q in 1..len(out): out[q - 1] < out[q]
-    invariant (!web && !remote && i > 143) ==> (exists q in 0..len(out): out[q] == 143)
-    decreases 182 - i
+    invariant i <= 180 && len(out) <= i
+    invariant forall q in 0..i64(len(out)): out[q] < i
+    invariant forall q in 1..i64(len(out)): out[q - 1] < out[q]
+    invariant (!web && mode == Mode::Local && i > 143) ==> (exists q in 0..i64(len(out)): out[q] == 143)
+    decreases 180 - i
   {
-    if command_usable(i, web, remote) {
-      out = vec_push::<i64>(move out, i);
+    if command_usable(i, web, mode) {
+      out = vec_push::<usize>(move out, i);
     }
     i = i + 1;
   }
   return move out;
 }
 
-pub fn needs_workspace(i: i64) -> bool
-  requires 0 <= i && i < 182
+pub fn needs_workspace(i: usize) -> bool
+  requires i < 180
   ensures (i == 26 || i == 0 || i == 58) ==> !result
   ensures (i == 60 || i == 123) ==> result
 {
   if i == 26 || i == 0 || i == 58 {
     return false;
   }
-  let group: i64 = command_group(i);
-  if group == 0 || group == 1 || group == 4 || group == 2 {
+  let group: Group = command_group(i);
+  if group == Group::Go || group == Group::Chat || group == Group::Project || group == Group::Pane {
     return true;
   }
   return i == 60 || i == 61 || i == 62 || i == 63 || i == 64 || i == 92 || i == 93 || i == 94
@@ -391,54 +376,109 @@ pub fn needs_workspace(i: i64) -> bool
     || i == 113 || i == 122 || i == 123;
 }
 
-pub fn engine_name_code(id: str) -> i64
-  ensures -2 <= result && result < 10
-  ensures (len(id) < 3 || len(id) > 8) ==> result == -1
-  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> result == 2
-  ensures (len(id) == 4 && id[0] == 110 && id[1] == 111 && id[2] == 110 && id[3] == 101) ==> result == -2
-  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114) ==> result == -1
+fn engine_of(id: str) -> Option<Engine>
+  ensures (len(id) < 3 || len(id) > 8) ==> !is_some(result)
+  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> (is_some(result) && some_val(result) == Engine::Agy)
+  ensures (len(id) == 4 && id[0] == 110 && id[1] == 111 && id[2] == 110 && id[3] == 101) ==> !is_some(result)
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114) ==> !is_some(result)
 {
-  let r: i64 = retired_index(true, id);
-  if r >= 0 {
-    return 10 + r;
+  if string_eq(id, "codex") {
+    return Some(Engine::Codex);
   }
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  let mut k: i64 = 0;
-  while k < 10
-    invariant 0 <= k && k <= 10
-    invariant (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> k <= 2
-    decreases 10 - k
-  {
-    if string_eq(id, names[k]) {
-      return k;
+  if string_eq(id, "claude") {
+    return Some(Engine::Claude);
+  }
+  if string_eq(id, "agy") {
+    return Some(Engine::Agy);
+  }
+  if string_eq(id, "grok") {
+    return Some(Engine::Grok);
+  }
+  if string_eq(id, "opencode") {
+    return Some(Engine::Opencode);
+  }
+  if string_eq(id, "kiro") {
+    return Some(Engine::Kiro);
+  }
+  if string_eq(id, "qwen") {
+    return Some(Engine::Qwen);
+  }
+  if string_eq(id, "gemini") {
+    return Some(Engine::Gemini);
+  }
+  if string_eq(id, "copilot") {
+    return Some(Engine::Copilot);
+  }
+  if string_eq(id, "cursor") {
+    return Some(Engine::Cursor);
+  }
+  return None;
+}
+
+pub fn engine_name(id: str) -> Option<EngineName>
+  ensures (len(id) < 3 || len(id) > 8) ==> !is_some(result)
+  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> is_some(result)
+  ensures (len(id) == 4 && id[0] == 110 && id[1] == 111 && id[2] == 110 && id[3] == 101) ==> is_some(result)
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114) ==> !is_some(result)
+{
+  match engine_of(id) {
+    Some(engine) => {
+      return Some(EngineName::Known(engine));
     }
-    k = k + 1;
+    None => {}
   }
   if string_eq(id, "none") {
-    return -2;
+    return Some(EngineName::Empty);
   }
-  return -1;
+  return None;
 }
 
-pub fn origin_code(id: str) -> i64
-  ensures -4 <= result && result < 10 && result != -1 && result != -2
-  ensures (len(id) < 3 || len(id) > 8) ==> result == -4
-  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> result == 2
-  ensures (len(id) == 4 && id[0] == 110 && id[1] == 111 && id[2] == 110 && id[3] == 101) ==> result == -4
-  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114) ==> result == -3
+pub fn origin(id: str) -> Origin
+  ensures (len(id) < 3 || len(id) > 8) ==> result == Origin::Verbatim
+  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> result == Origin::Engine(Engine::Agy)
+  ensures (len(id) == 4 && id[0] == 110 && id[1] == 111 && id[2] == 110 && id[3] == 101) ==> result == Origin::Verbatim
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114) ==> result == Origin::Lair
 {
-  let name: i64 = engine_name_code(id);
-  if name >= 0 {
-    return name;
+  match engine_of(id) {
+    Some(engine) => {
+      return Origin::Engine(engine);
+    }
+    None => {}
   }
   if string_eq(id, "lair") {
-    return -3;
+    return Origin::Lair;
   }
-  return -4;
+  return Origin::Verbatim;
 }
 
-pub fn install_busy(has_install: bool, action: str, phase: str) -> bool
-  ensures result == (has_install && !((len(action) == 6 && action[0] == 117 && action[1] == 112 && action[2] == 100 && action[3] == 97 && action[4] == 116 && action[5] == 101) && (len(phase) == 7 && phase[0] == 119 && phase[1] == 97 && phase[2] == 105 && phase[3] == 116 && phase[4] == 105 && phase[5] == 110 && phase[6] == 103)))
+// None is an engine with no install record
+pub fn install_busy(install: Option<Install>) -> bool
+  ensures !is_some(install) ==> !result
+  ensures (is_some(install) && !some_val(install).update) ==> result
+  ensures (is_some(install) && some_val(install).phase != Phase::Waiting) ==> result
+  ensures (is_some(install) && some_val(install).update && some_val(install).phase == Phase::Waiting) ==> !result
 {
-  return has_install && !(string_eq(action, "update") && string_eq(phase, "waiting"));
+  match install {
+    Some(job) => {
+      return !(job.update && job.phase == Phase::Waiting);
+    }
+    None => {
+      return false;
+    }
+  }
+}
+
+// the host passes "" for a missing alias
+pub fn login_label(alias: str, remote: bool) -> LoginLabel
+  ensures len(alias) > 0 ==> result == LoginLabel::Alias
+  ensures (len(alias) == 0 && remote) ==> result == LoginLabel::Remote
+  ensures (len(alias) == 0 && !remote) ==> result == LoginLabel::Local
+{
+  if len(alias) > 0 {
+    return LoginLabel::Alias;
+  }
+  if remote {
+    return LoginLabel::Remote;
+  }
+  return LoginLabel::Local;
 }

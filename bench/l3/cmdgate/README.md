@@ -1,70 +1,88 @@
 # Command gates and engine labels
 
-This benchmark ports the pure decisions from Lair commit `8bd72631`. The host resolves a command ID
-with `command_index` and passes a table index in `0..182`. Unknown command IDs return `-1` from lookup.
-The host supplies the web and remote flags and renders any translated label from the returned code.
+This benchmark ports the pure decisions of Lair commit `dc75b4738`. The host resolves a command id with
+`command_index` (`Option<usize>`) and passes table positions in `0..180`. It supplies the web flag and the
+`Mode`, and renders any translated text from the returned value.
 
 | Pruv entry | Lair source and lines | Result |
 | --- | --- | --- |
-| `command_usable` | `src/renderer/command-handlers.ts:75,93-104` | Usability in the given web and remote mode |
-| `usable_commands` | Table-order traversal of the same gate | Strictly increasing table indices |
+| `command_id`, `command_index`, `command_group`, `command_runs`, `command_web`, `command_guest_hidden` | `src/shared/commands.ts` table | One fact of the 180-row table |
+| `menu_command_ids` | `src/shared/commands.ts` menu layout and walk | Positions in menu order, no repeats |
+| `command_usable` | `src/renderer/command-handlers.ts:74,92-104` | Usable with this web flag and `Mode` |
+| `usable_commands` | Table-order pass over the same gate | Strictly increasing positions |
 | `needs_workspace` | `src/renderer/command-handlers.ts:111-118` | Whether the command needs a workspace view |
-| `engine_name_code` | `src/renderer/engine-label.ts:8-10` | Engine label code |
-| `origin_code` | `src/renderer/engine-label.ts:13-15` | Engine or origin label code |
-| `install_busy` | `src/renderer/engine-label.ts:18-21` | Presence of an install except a waiting update |
+| `login_label` | `src/renderer/engine-label.ts:8-10` | `LoginLabel::{Alias, Local, Remote}` |
+| `engine_name` | `src/renderer/engine-label.ts:13-15` | `Option<EngineName>` |
+| `origin` | `src/renderer/engine-label.ts:18-20` | `Origin::{Engine, Lair, Verbatim}` |
+| `install_busy` | `src/renderer/engine-label.ts:23-26` | Takes `Option<Install>` |
 
-The gates use menu mode 0 for local and 1 for remote. A menu is built each time the TypeScript reaches
-its construction. Main-process commands use the current menu only. Group codes are 0 go, 1 chat,
-2 pane, 3 view, 4 project, 5 settings, and 6 help. Run codes are 0 screen and 1 main. The
-desktop-excluded board command indices are 104, 105, and 106.
-
-Engine codes 0 through 9 follow `ENGINE_IDS`: codex, claude, agy, grok, opencode, kiro, qwen, gemini,
-copilot, cursor. A retired ID would use 10 plus its retired index. The pinned retired list is empty.
-Engine code -2 represents the own key `none` with the empty label, and -1 represents JS `undefined`.
-Origin code -3 is the localized Lair origin, and -4 tells the host to use the input string verbatim
-(including `none`). The judge uses the real tables at `src/shared/contracts.ts:472,475,478,480,482`
-and `isRetiredEngine` at `src/logic/engines.ts:4-6`. Strings remain UTF-8.
+Line 94 of the gate (a screen command without a handler) never fires on the pinned table, so the port has
+no handler input; the judge answers every table id as handled and rejects any other lookup. The engine ids
+and labels are read from `src/shared/contracts.ts:466,469,472,474,476` and `src/logic/engines.ts:4-6`.
+The retired engine list is empty at this pin, so the port has no retired case. The host passes `""` for a
+missing alias.
 
 | Known difference | Lair | Port and judge |
 | --- | --- | --- |
-| KD-1: inherited keys such as `toString`, `constructor`, and `__proto__` | `engineDisplayName` returns a non-string through the prototype | Engine code -1. The judge reports the exact inherited keys it normalizes. Origin still passes these names through. |
+| KD-1: inherited keys such as `toString`, `constructor`, and `__proto__` | `engineDisplayName` returns a non-string through the prototype | `None`. The judge reports the exact keys it normalizes. `origin` still says `Verbatim`. |
 
-## Table provenance and proofs
+## Tables, shapes and proofs
 
-The Rust twin was written first. Both versions reuse the executable definitions of
-`command_count`, `command_id`, `command_index`, `command_group`, `command_runs`, `command_web`,
-`command_guest_hidden`, `add_new`, `walk`, and `menu_command_ids` from [cmdtable](../cmdtable/README.md)
-and `engine_id`, `engine_count`, `retired_engine_count`, and `retired_index` from
-[mcpusable](../mcpusable/README.md). The Pruv copy adds proof annotations to `add_new`, `walk`,
-and `menu_command_ids` to establish that the first menu entry is index 143. This supplies a positive
-boundary for the desktop/local gate and list contracts. The copied executable statements are unchanged.
+The tables in `root.pruv` and `hand/cmdgate.rs` were generated from the pinned `commands.ts`; the `T` cases
+compare every row again. Both files declare the same 19 functions in the same order, and `run.py` checks
+that. Since `8bd72631` the table lost `tool-ask-auto` and `tool-ask-ask` (later positions moved down by two),
+`pane-set-1`..`pane-set-9` became web commands and joined the view menu as a submenu, and the login label
+was added.
 
-The diff of Lair's `src/shared/commands.ts` from cmdtable's `125f84be` to `8bd72631` changes
-only seven `ai` entries (closed to setting) and their comments. The judge checks the pinned 348-line
-file by full SHA-256 before replacing the line 5 keybindings import. It checks the selected renderer,
-contract, and logic lines verbatim before evaluating them with the web, remote, and translation stubs.
-DOM imports, handlers, runner and setter registration stay on the Lair side.
+Menu arrays stay `[i64; N]` because separators, system roles and submenu openers are negative entries and
+`[usize; N]` literals are refused. Fixed arrays of enums are refused too, so `command_group` is written as
+position ranges (the table is sorted by group) and `engine_of` as a compare chain (`match` in hand Rust).
+
+Contracts cover table bounds, the first menu entry (`settings`), membership of `pane-set-1` in both menus
+and its usability on the web, the web-only board commands, `command_index("tool-ask-auto") == None`, and the
+labels of the short engine ids, install states and login labels.
 
 ## Run
 
-Use Python 3, Node with TypeScript stripping (Node 22.18 or newer), Rust, and the repository's LLVM
-toolchain for the LLVM lane. The runner uses the repo's compiler discovery and honors `PRUVC_RS`.
+Use Python 3, Node with TypeScript stripping (Node 22.18 or newer), Rust, and clang for the LLVM lane. The
+runner honors `PRUVC_RS`.
 
 ```sh
-python3 bench/l3/cmdgate/run.py --only structure
+python3 bench/l3/cmdgate/run.py --hand-only
 python3 bench/l3/cmdgate/run.py --only cases
 python3 bench/l3/cmdgate/run.py --only mutants
-python3 bench/l3/cmdgate/run.py --only perf --cells M,L --rounds 5
+python3 bench/l3/cmdgate/run.py --only perf
 ```
 
-Omit `--only` to run all checks. On a machine without the Lair checkout, supply `--lair-copy DIR`
-with the five pinned original files named above under their `src/` paths. Case mode compares both hand and
-compiled output against Node on rs/rust and rs/llvm. Mutant mode checks ten Pruv variants on rs/rust.
-The perf cells use 16 (M) and 256 (L) sweeps with alternating hand/Pruv order and print the ratio
-of median Pruv time to median hand time for each entry. Work files live in a temporary directory
-under this benchmark.
+The Lair files are read with `git show dc75b4738:<path>` and never stored here. On a machine without the
+checkout, pass `--lair-copy DIR` holding the five files under their `src/` paths. `commands.ts` is pinned
+by line count and SHA-256, and every other judged range by a SHA-256 prefix in `judge.mjs`.
 
 ## Performance (smoke only, PC Linux)
+
+2026-12-10, 15 rounds in each of 5 alternating hand / Pruv processes per back end. Ratio = Pruv / hand time.
+
+| Cell | rs/rust | rs/llvm |
+| --- | --- | --- |
+| `usable_commands` M | 1.370 | 1.300 |
+| `usable_commands` L | 1.368 | 1.295 |
+| `command_usable` M | 1.373 | 1.288 |
+| `command_usable` L | 1.367 | 1.292 |
+| `needs_workspace` M | 1.310 | 1.084 |
+| `needs_workspace` L | 1.325 | 1.085 |
+| `origin` M | 0.951 | 0.927 |
+| `origin` L | 0.956 | 0.919 |
+| `command_index` M | 0.989 | 1.191 |
+| `command_index` L | 1.002 | 1.197 |
+
+Allocation counts and peak heap are equal in every cell; max RSS is 1.000x on both back ends. The target
+stays 1.0x. The menu gates are 1.29-1.37x because hand Rust searches the menu with `slice::contains` and
+Pruv has only the element loop; `needs_workspace` on rs/rust is 1.31-1.33x because hand Rust uses range
+patterns in `matches!` and Pruv writes the comparison chain. With the same loop and chain in hand Rust those
+cells measured about 1.0x (a check on a loaded Mac, not kept in the source). Both are missing language
+features and are listed in the project gap list (LMAPYQ-G1, G2).
+
+## History: performance of the old shapes (smoke only, PC Linux)
 
 Nine rounds, median Pruv time over median hand time. These are smoke numbers, not acceptance numbers:
 the target stays hand Rust 1.0x.
@@ -80,10 +98,10 @@ The cells over 1.0x are rs/rust `origin_code` (M, L) and `needs_workspace` (L); 
 later re-measurement. No cell reaches 1.5x. The cause of the very low rs/llvm `needs_workspace` ratio
 has not been isolated, so it is not claimed as a speedup.
 
-## Perf (PC Linux, REMEAS-7, K=5)
+## History: perf of the old shapes (PC Linux, REMEAS-7, K=5)
 
 Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 1.6-2.0 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+median (min-max) of the per-run ratios. These numbers belong to the integer-coded port of Lair `8bd72631`.
 
 | back end | cell | ratio | verdict |
 |---|---|---|---|
