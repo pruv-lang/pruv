@@ -1,14 +1,15 @@
 # LMAP-P: launch arguments (bench/l3/launch)
 
-Lair source (read only): `/Users/spica4345/Projects/lair` at commit **657ef63e** (657ef63e1320da98ee1498670afb17dae220bfff).
+Lair source (read only): `/Users/spica4345/Projects/lair` at commit **dc75b4738** (re-pinned and re-shaped by LMAP-ADB,
+the judged text is unchanged from the first pin 657ef63e).
 
 | Lair piece | file:line | Pruv | kind |
 |---|---|---|---|
-| `classifyLaunch` | src/desktop/single-instance.ts:35 | `classify_launch` (internal) + `classify_launch_test` driver | driver (LMAPP-G1) |
+| `classifyLaunch` | src/desktop/single-instance.ts:35 | `pub fn classify_launch(argv: Vec<String>) -> Launch` | entry |
 | `dataDirArgument` | src/desktop/single-instance.ts:58 | `pub fn data_dir_argument(argv: Vec<String>) -> Option<String>` | entry (R-6f-8, R-6f-9) |
 | `VALUE_FLAGS` | src/desktop/single-instance.ts:68 | local `[str; 2]` table in `is_value_flag` | table |
-| `withoutValueFlag` | src/desktop/single-instance.ts:71 | `without_value_flag` (internal) + `without_value_flag_test` | driver (LG-27) |
-| `withoutStandaloneFlag` | src/desktop/single-instance.ts:151 | `without_standalone_flag` (internal) + `without_standalone_flag_test` | driver (LG-27) |
+| `withoutValueFlag` | src/desktop/single-instance.ts:71 | `pub fn without_value_flag(args: Vec<String>, flag: str) -> Vec<String>` | entry |
+| `withoutStandaloneFlag` | src/desktop/single-instance.ts:151 | `pub fn without_standalone_flag(args: Vec<String>, flag: str) -> Vec<String>` | entry |
 | `hasStandaloneFlag` | src/desktop/single-instance.ts:165 | `pub fn has_standalone_flag(args: Vec<String>, flag: str) -> bool` | entry (R-6f-9) |
 | `CLI_LINK_FLAG`, `CLI_START_FLAG`, `CLI_DATA_DIR_FLAG` | src/shared/cli-door.ts:31, 20, 21 | string literals at the use sites | table |
 
@@ -17,36 +18,41 @@ Files: `hand/launch.rs` (hand Rust, written first), `root.pruv` + `pruv.json` (t
 ## How to run
 
 ```
-python3 bench/l3/launch/run.py --only cases      # Node judge vs hand + Pruv on rs/rust; rs/llvm prints wait
-python3 bench/l3/launch/run.py --only mutants    # 14 string edits of root.pruv
-python3 bench/l3/launch/run.py --only perf       # M/L cells vs hand (--sizes, --rounds)
-# lanes without the Lair repo: --lair-copy DIR, DIR holding src/shared/cli-door.ts and src/desktop/single-instance.ts at 657ef63e
+python3 bench/l3/launch/run.py --only cases      # Node judge vs hand + Pruv on rs/rust and rs/llvm
+python3 bench/l3/launch/run.py --only structure  # fns and types of root.pruv against the hand
+python3 bench/l3/launch/run.py --only mutants    # 16 string edits of root.pruv, both back ends
+python3 bench/l3/launch/run.py --only perf       # M/L cells vs hand, time and memory (--sizes 10000,1000000, --rounds 9)
+# lanes without the Lair repo: --lair-copy DIR, DIR holding src/shared/cli-door.ts and src/desktop/single-instance.ts at dc75b4738
 bash /Users/spica4345/Projects/pruv/work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/launch/run.py --only cases --lair-copy <dir>'
 ```
 
-The judge's Lair copy (`work/lair/launch.ts`) holds the exact source lines of the three flag constants, `LaunchPurpose`,
-`classifyLaunch`, `dataDirArgument`, `VALUE_FLAGS`, `withoutValueFlag`, `withoutStandaloneFlag` and `hasStandaloneFlag`,
-each asserted to occur once at 657ef63e, plus one export line; Node 26 strips the types, so no Electron / node import of
-the file is loaded. Words travel as `x` + hex of their UTF-8 bytes.
+`PRUVC_RS` picks the compiler binary (default: the checkout's release build). The judged line ranges (60 lines in 10
+ranges) are asserted by line number and sha256; no Lair text is committed. The judge's copy (`work/lair/launch.ts`) is
+those ranges plus one export line, and `work/lair/spec.ts` is the same text with its one `.trim()` call replaced by an
+ASCII-set strip (the hit count is asserted). Node strips the types, so no Electron / node import of the file is loaded.
+Words travel as `x` + hex of their UTF-8 bytes.
 
 ## Structure (hand vs Pruv)
 
-- Same fns, same order, same loops: `same` / `starts_with` / `starts_with_eq` / `starts_dashdash` / `is_blank` are byte
-  loops for `===`, `startsWith`, `` startsWith(`${flag}=`) ``, `startsWith('--')`, `trim() === ''`; `index_of` /
-  `find_prefixed` are the `.indexOf` / `.includes` / `.find` loops over argv (i64 indices); `is_value_flag` loops over a
-  local two-entry table (`Set.has`).
+- Same 16 fns in the same order and the same 2 types (`run.py --only structure`: 0 differences): `same` /
+  `starts_with` / `starts_with_eq` / `starts_dashdash` / `is_blank` are byte (`u8`) loops for `===`, `startsWith`,
+  `` startsWith(`${flag}=`) ``, `startsWith('--')`, `trim() === ''`; `index_of` / `find_prefixed` are the `.indexOf` /
+  `.includes` / `.find` loops over argv and return `Option<usize>`; positions are `usize`; `is_value_flag` loops over a
+  local two-entry table (`Set.has`). The purpose numbering the judge prints lives only in `harness.rs` / `judge.mjs`.
+- Language-forced spots: `classify_launch` keeps `has_backup: bool` next to `backup` (a `match` on the owned
+  `Option<String>` moves it and `is_some` is contract-only; hand: `backup.is_some()`); `.is_some()` on the two flag
+  searches is a `match` in Pruv; `after` has `requires n <= 64` for the `i64(n)` cast.
 - Allocation spots: one `String` per kept or returned word (`copy_of`, `after`, `spaced_value`), one `Vec` per
-  `without_*` call; the drivers add one joined `String`. Allocation counts per perf round are equal on both sides.
-- `copy_of` / `push_word` are user helpers on both sides because a `Vec<String>` element may only be a direct borrowed
-  `str` argument to a user fn (LG-14); `after` checks `is_char_boundary` at run time on both sides (hand `&s[n..]` would
-  panic, Pruv needs the boundary proven and cannot get it from a word it may not read in a contract).
-- Structure diff vs hand = 0 (the only extra fns in the generated Rust are the `__pruv_body` halves of the pub entries).
+  `without_*` call.
+- `copy_of` is a user helper on both sides because a `Vec<String>` element may only be a direct borrowed `str` argument
+  to a user fn (LG-14); `after` checks `is_char_boundary` at run time on both sides.
+- Harness glue: argv is passed as `&argv` on both back ends (rs/rust takes `&Vec<String>`, rs/llvm `&[String]`).
 
 ## Contracts
 
 - Exact pins: `same`, `starts_with`, `starts_with_eq` (prefix and byte 61 at `len(flag)`), `starts_dashdash`, `is_blank`
   (ASCII set 9..13, 32), `copy_of`, `after` (the suffix from `n`, under a boundary), `spaced_value` (both outcomes:
-  a `--` word gives "", any other word itself), `index_of` / `find_prefixed` (-1 or an index in range from `from`).
+  a `--` word gives "", any other word itself), `index_of` / `find_prefixed` (`None`, or an index in range, at or after `from`).
 - `dataDirArgument`'s three outcomes are pinned on the pieces (`spaced_value` for Some("") vs the value; None only when
   no word starts with `--data-dir=` and none equals `--data-dir`), but the entry contract can only say `len(argv) == 0 ==> None`: it cannot read
   the words (LG-14). The `=` form winning and the three outcomes are held by the Node judge and the mutants
@@ -72,28 +78,41 @@ the file is loaded. Words travel as `x` + hex of their UTF-8 bytes.
 
 | row | what | effect here |
 |---|---|---|
-| LMAPP-G1 | `pub fn classify_launch(argv: Vec<String>) -> Launch`: `type/entry_signature` "host entry crate::classify_launch cannot have the type crate::Launch in the result: it holds an Option with an owned String, array or Vec payload" | internal fn + `classify_launch_test` driver (purpose code, quit, (present, end) per field + joined text) |
-| LG-27 (was the "LG-11 scope note") | bare `Vec<String>` entry result | `without_value_flag` / `without_standalone_flag` internal, driven by `_test` (joined text + ends) |
-| LG-14 | no per-word contracts on `Vec<String>`; elements only as direct `str` args | weak entry contracts; `copy_of` / `push_word` helpers; run-time boundary check in `after` |
+| LG-14 | no per-word contracts on `Vec<String>`; elements only as direct `str` args | weak entry contracts; `copy_of` helper; run-time boundary check in `after` |
 | LG-6 / LG-2 (shape) | `==` on `str` is a byte loop (`same`); `str == literal` not in contracts | hand loops too, so shape only; `is_value_flag` pin is a length pin |
-| L-LG11 / L-LG13 (rs/llvm) | every entry takes a `Vec<String>`: `codegen/unsupported_type` "host entry crate::data_dir_argument has owned collections in its signature, which have no C ABI" | all rs/llvm cells print `wait`; run.py checks this exact stage, code and message |
+| LMAPAAS-L1 | `is_some` is contract-only | `has_backup` flag, `match` for presence tests |
+| K14G2-S1 / LMAPZA-P4..P6 | `Vec<String>` parameters on rs/llvm are passed as `&[String]` and converted | perf rows LMAPADB-* |
+| LMAPJE-P1 | rs/llvm moves a `Launch` result through one `text_in` per present `Option<String>` field | perf rows LMAPADB-* |
 
-## Results (2026-12-04, PC Linux lane)
+Lifted since the first port (PLAN-203 r1): `Launch` as an entry result (was LMAPP-G1), `Vec<String>` entry results
+(was LG-27), `Vec<String>` entry parameters on rs/llvm (was L-LG11 / L-LG13). The four `_test` drivers are gone.
 
-- cases: 18443 (D 1551, H 5099, V 5063, S 5088, L 1642), boundaries + 3000 random, seed 1: rs/rust **0 unexplained
-  differences**, KD-1 judged by spec: 9; rs/llvm: 18443 `wait` (exact error above).
-- mutants: 14/14 killed: 11 detected by cases (9..1861 cases each), 3 rejected by the verifier (`data_dash_value` and
-  `blank_no_tab`: `ensures`; `standalone_no_skip`: `invariant_preserved`).
-- perf rs/rust (median ns over 9 rounds, ratio Pruv / hand, allocs equal on every lane). The lane was loaded (load
-  average 21 on 20 cores), so ratios are noisy:
+## Results (LMAP-ADB, 2026-12-11)
 
-| cell | n=10000 | n=200000 |
-|---|---|---|
-| classify | 0.915 | 0.922 |
-| data_dir | 1.154 | 1.139 |
-| has_flag | 1.171 | 1.083 |
-| without_standalone | 0.950 | 0.980 |
-| without_value | 1.095 | 1.053 |
+- cases: 18465 (D 1555, H 5101, V 5065, S 5092, L 1652; 22 of them fixed), seed 1: rs/rust and rs/llvm **0
+  unexplained differences**, KD-1 judged by spec: 10.
+- mutants (16, each on both back ends): 12 detected by cases, 3 rejected by the verifier (`data_dash_value` and
+  `blank_no_tab`: `ensures`; `standalone_no_skip`: `invariant_preserved`), 1 equivalent (`link_sep_from`: the word at
+  `marker` is the link flag, never `--`).
+- perf smoke (PC Linux, 9 alternating rounds, ratio Pruv / hand, M = 10000 and L = 1000000 argv lists; "before" = the
+  old shape with the `_test` drivers, measured with this runner):
 
-  The entries `data_dir` / `has_flag` also run the generated representation check (one length test per argv word) in
-  the pub wrapper, which hand does not have. rs/llvm perf: wait.
+| rs/rust cell | time M before → after | time L before → after | allocs M after (pruv / hand) |
+|---|---|---|---|
+| classify | 0.946 → 1.060 | 1.124 → 1.042 | 9989 / 9989 (before 17977 / 17977) |
+| data_dir | 1.016 → 1.040 | 1.016 → 1.040 | 3211 / 3211 (before 3211 / 3211) |
+| has_flag | 0.938 → 0.898 | 0.907 → 0.946 | 0 / 0 (before 0 / 0) |
+| without_standalone | 1.143 → 0.964 | 1.129 → 0.983 | 53304 / 53304 (before 81514 / 81514) |
+| without_value | 1.003 → 0.951 | 1.077 → 0.964 | 48020 / 48020 (before 74035 / 74035) |
+
+| rs/llvm cell | time M before → after | time L before → after | allocs M after (pruv / hand) |
+|---|---|---|---|
+| classify | 0.828 → 1.078 | 0.872 → 1.053 | 9990 / 9989 (before 17978 / 17977) |
+| data_dir | 1.055 → 1.105 | 0.903 → 1.091 | 3212 / 3211 (before 3212 / 3211) |
+| has_flag | 0.961 → 1.054 | 1.196 → 1.009 | 1 / 0 (before 1 / 0) |
+| without_standalone | 1.011 → 1.168 | 1.054 → 1.146 | 53305 / 53304 (before 81515 / 81514) |
+| without_value | 1.077 → 1.206 | 1.041 → 1.203 | 48021 / 48020 (before 74036 / 74035) |
+
+  Removing the drivers cut the Pruv time of `classify` and `without_*` by about 40% or more at L on rs/rust. Peak heap
+  equals hand on every cell except one 3-byte allocation per run in rs/llvm `has_flag`; max RSS is within 160 KB.
+  Cells over 1.0x have rows LMAPADB-P1..P15 in `work/lgapplan/GAPS.md`.

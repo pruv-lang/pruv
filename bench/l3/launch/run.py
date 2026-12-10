@@ -1,22 +1,22 @@
-"""LMAP-P runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust; rs/llvm cells print `wait` after the exact `codegen/unsupported_type` error (every entry takes
-a `Vec<String>`: L-LG11 / L-LG13); mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-P runner (re-pinned by LMAP-ADB to Lair dc75b4738): fixed and generated cases judged by Node on the judged line
+ranges of the pinned Lair sources, hand Rust and Pruv compared on rs/rust and rs/llvm. Structure check (fns and types),
+mutants of root.pruv on both back ends, a small perf cell (M/L, time and memory) against hand.
+usage: run.py [--only cases|structure|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 DOOR, SINGLE = 'src/shared/cli-door.ts', 'src/desktop/single-instance.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'structure', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -26,99 +26,53 @@ args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-# The exact rs/llvm refusal: an entry with `Vec<String>` params / `Option<String>` result has no C ABI (L-LG11 / L-LG13).
-LLVM_WAIT = 'has owned collections in its signature, which have no C ABI'
-
-# The exact source lines judged (asserted once each), in order.
-DOOR_LINES = [
-    "export const CLI_START_FLAG = '--lair-cli-start';",
-    "export const CLI_DATA_DIR_FLAG = '--data-dir';",
-    "export const CLI_LINK_FLAG = '--lair-link';",
+SRC, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/launch.rs'
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Each range is
+# asserted by number and hash, so a different file cannot pass. In order: the three flag constants, `LaunchPurpose`,
+# `classifyLaunch`, `dataDirArgument`, `VALUE_FLAGS`, `withoutValueFlag`, `withoutStandaloneFlag`, `hasStandaloneFlag`.
+RANGES = [
+    (DOOR, 20, 20, '6179c46a266789b43a4bc3b0190882d66a651ab69c722d9c811973ff9bae82e6'),
+    (DOOR, 21, 21, 'fe86532da0febc6ff1988cbfb7959392e3a82ebb352c9158a722759c32218936'),
+    (DOOR, 31, 31, '26cb144a5111b2dd85954180e00f0787026ea3a36ff74adb7147edcd2d0b6c1b'),
+    (SINGLE, 19, 19, '9bbff7d917593c531c09aa1d0e25f7c1b9bd6adb2b51f0c99632a2c87706dbb2'),
+    (SINGLE, 35, 51, 'e1209b40bbc34f34ab44e02cd2f23f82c63e902d457bf119e1bd88fa8c4228fb'),
+    (SINGLE, 58, 65, 'c741b91504a4c936fe1276f8e34115d6feba7fb197b19578437d465b96cf8bcf'),
+    (SINGLE, 68, 68, 'e2f3927f6c4b7109eefe8bdd677409a3f8105084149743193bdfa05c021c0281'),
+    (SINGLE, 71, 80, '137470b3bc070c9ecea2c8a7c888c0b85aa04a30818061d8e983a15b7e26df22'),
+    (SINGLE, 151, 162, '515dd218d1979d585d69e391e34e6983ebdc737c4b587b3d5713f7bc4d677258'),
+    (SINGLE, 165, 172, '6d332a254ab0b88647c718027c822e41331422477692f116a739ae97b72516f0'),
 ]
-SINGLE_LINES = [
-    "export type LaunchPurpose = 'link' | 'cli-start' | 'quit' | 'backup' | 'normal';",
-    'export function classifyLaunch(argv: string[]): Launch {\n'
-    '  const marker = argv.indexOf(CLI_LINK_FLAG);\n'
-    '  if (marker >= 0) {\n'
-    "    const separator = argv.indexOf('--', marker + 1);\n"
-    '    const link = separator >= 0 ? argv[separator + 1] : undefined;\n'
-    "    const usable = typeof link === 'string' && link.trim() !== '' ? link : null;\n"
-    "    return { purpose: usable === null ? 'normal' : 'link', link: usable, quit: false, backup: undefined, dataArgument: undefined, explicitRoot: undefined };\n"
-    '  }\n'
-    "  const quit = argv.includes('--lair-quit');\n"
-    "  const backup = argv.find(value => value.startsWith('--backup-records-to='))?.slice('--backup-records-to='.length);\n"
-    '  const dataArgument = dataDirArgument(argv);\n'
-    "  const rootArgument = argv.find(value => value.startsWith('--work-root='));\n"
-    "  const rootFlagIndex = argv.indexOf('--work-root');\n"
-    "  const explicitRoot = rootArgument?.slice('--work-root='.length) ?? (rootFlagIndex >= 0 ? argv[rootFlagIndex + 1] : undefined);\n"
-    "  const purpose: LaunchPurpose = quit ? 'quit' : backup !== undefined ? 'backup' : argv.includes(CLI_START_FLAG) ? 'cli-start' : 'normal';\n"
-    '  return { purpose, link: null, quit, backup, dataArgument, explicitRoot };\n'
-    '}',
-    'function dataDirArgument(argv: string[]): string | undefined {\n'
-    '  const joined = argv.find(value => value.startsWith(`${CLI_DATA_DIR_FLAG}=`));\n'
-    '  if (joined !== undefined) return joined.slice(CLI_DATA_DIR_FLAG.length + 1);\n'
-    '  const index = argv.indexOf(CLI_DATA_DIR_FLAG);\n'
-    '  if (index < 0) return undefined;\n'
-    '  const next = argv[index + 1];\n'
-    "  return next !== undefined && !next.startsWith('--') ? next : '';\n"
-    '}',
-    "const VALUE_FLAGS: ReadonlySet<string> = new Set(['--work-root', CLI_DATA_DIR_FLAG]);",
-    'export function withoutValueFlag(args: string[], flag: string): string[] {\n'
-    '  const kept: string[] = [];\n'
-    '  for (let index = 0; index < args.length; index += 1) {\n'
-    '    const value = args[index]!;\n'
-    '    if (value.startsWith(`${flag}=`)) continue;\n'
-    "    if (value === flag) { if (args[index + 1] !== undefined && !args[index + 1]!.startsWith('--')) index += 1; continue; }\n"
-    '    kept.push(value);\n'
-    '  }\n'
-    '  return kept;\n'
-    '}',
-    'export function withoutStandaloneFlag(args: string[], flag: string): string[] {\n'
-    '  const kept: string[] = [];\n'
-    '  for (let index = 0; index < args.length; index += 1) {\n'
-    '    const value = args[index]!;\n'
-    '    if (VALUE_FLAGS.has(value)) {\n'
-    '      kept.push(value);\n'
-    '      if (index + 1 < args.length) kept.push(args[index + 1]!);\n'
-    '      index += 1;\n'
-    '    } else if (value !== flag) kept.push(value);\n'
-    '  }\n'
-    '  return kept;\n'
-    '}',
-    'export function hasStandaloneFlag(args: string[], flag: string): boolean {\n'
-    '  for (let index = 0; index < args.length; index += 1) {\n'
-    '    const value = args[index]!;\n'
-    '    if (VALUE_FLAGS.has(value)) index += 1;\n'
-    '    else if (value === flag) return true;\n'
-    '  }\n'
-    '  return false;\n'
-    '}',
-]
+EXPORT = 'export { dataDirArgument };'
+# spec.ts: the judged text with `.trim()` replaced by a strip of ASCII 9..13 and 32 (README KD-1).
+TRIM_CALL, TRIM_HITS = r'\.trim\(\)', 1
+ASCII_TRIM = ".replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')"
 
 
 # ---------------------------------------------------------------- cases
+def source_text(path):
+    if args.lair_copy:
+        return (Path(args.lair_copy) / path).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
+                          check=True).stdout
+
+
 def lair_copy():
-    """launch.ts: the judged lines of the two files as of LAIR_COMMIT (git show, or --lair-copy) and one export."""
+    """launch.ts (the judged ranges and one export) and spec.ts (launch.ts with the KD-1 edit)."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    out = []
-    for f, wanted in ((DOOR, DOOR_LINES), (SINGLE, SINGLE_LINES)):
-        if args.lair_copy:
-            text = (Path(args.lair_copy) / f).read_text()
-        else:
-            text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
-                                  check=True).stdout
-        lines = text.split('\n')
-        for w in wanted:
-            n = w.count('\n') + 1
-            hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-            assert hits == 1, (f, w[:50], hits)
-            out.append(w)
-    out.append('export { dataDirArgument };')
-    (dst / 'launch.ts').write_text('\n'.join(out) + '\n')
+    cuts = []
+    for path, a, b, h in RANGES:
+        w = '\n'.join(source_text(path).split('\n')[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (path, a, b)
+        cuts.append(w)
+    print(f'source: {sum(b - a + 1 for _, a, b, _ in RANGES)} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    text = '\n'.join(cuts + [EXPORT]) + '\n'
+    (dst / 'launch.ts').write_text(text)
+    spec_text, hits = re.subn(TRIM_CALL, lambda _: ASCII_TRIM, text)
+    assert hits == TRIM_HITS, hits
+    (dst / 'spec.ts').write_text(spec_text)
     return dst
 
 
@@ -142,9 +96,22 @@ def rand_word(r):
     return ''.join(r.choice('-= ab\t\u00a0é한🦀') for _ in range(r.randint(0, 6)))
 
 
+def fixed_cases():
+    """Inputs the generators rarely make exactly."""
+    f = '--lair-cli-start'
+    out = [('D', None, []), ('L', None, []), ('H', f, []), ('V', f, []), ('S', f, [])]
+    out += [(op, f if op in 'HVS' else None, ['x']) for op in 'DLHVS']
+    out += [('L', None, ['--lair-link']), ('L', None, ['--lair-link', '--']), ('L', None, ['--lair-link', '--', ' \t ']),
+            ('L', None, ['--lair-link', '--', '\u00a0']), ('D', None, ['--data-dir']), ('L', None, ['--data-dir']),
+            ('D', None, ['--data-dir=']), ('L', None, ['--data-dir=']), ('L', None, ['--work-root']),
+            ('L', None, ['--lair-quit', '--backup-records-to=']), ('S', f, ['x', '--work-root']),
+            ('S', f, ['x', '--data-dir'])]
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    cases = []
+    cases = fixed_cases()
     one = lambda op, argv, flag=None: cases.append((op, flag, argv))
     # every op on: empty argv, each word alone, each flag followed by each word, a flag last
     for op in 'DL':
@@ -205,23 +172,25 @@ def compile_pkg(backend, out, src=SRC):
 
 
 def build(backend, tag, src=SRC):
-    """Returns (exe, err, waits). On rs/llvm the exact refusal makes every cell `wait` (no runner is built)."""
+    """Returns (exe, err)."""
     out = WORK / tag
     out.mkdir(exist_ok=True)
     r = compile_pkg(backend, out, src)
     if r['rc']:
-        errs = r['errors']
-        if (backend == 'llvm' and errs and errs[0].get('stage') == 'codegen' and errs[0].get('code') == 'unsupported_type'
-                and LLVM_WAIT in errs[0].get('message', '')):
-            return None, None, errs[0]['message']
-        return None, errs or r['stderr'], None
+        return None, r['errors'] or r['stderr']
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs']).replace('@HAND@', str(HERE / 'hand/launch.rs')))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs']).replace('@HAND@', str(HAND)))
+    extra = []
+    if r.get('ll'):
+        extra, error = g.build_llvm_objects(r['ll'], tag, str(out))
+        if error:
+            raise RuntimeError(error)
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe)], capture_output=True, text=True)
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe)] + [str(x) for x in extra],
+                       capture_output=True, text=True)
     if p.returncode:
-        raise RuntimeError(p.stderr[-2000:])
-    return exe, None, None
+        raise RuntimeError(p.stderr[-3000:])
+    return exe, None
 
 
 def judged_cases():
@@ -241,6 +210,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
     if p.returncode:
         return None, p.stderr[-500:]
     got = p.stdout.splitlines()
+    assert len(got) == len(cases), (len(got), len(cases))
     diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('|')
@@ -257,10 +227,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, wait = build(backend, f'rs_{backend}')
-        if wait:
-            print(f'rs/{backend}: {len(cases)} cases: wait (L-LG11 / L-LG13: codegen/unsupported_type "{wait}")')
-            continue
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
@@ -273,7 +240,7 @@ def run_cases(cases, expect):
         ops = {}
         for cs in cases:
             ops[cs[0]] = ops.get(cs[0], 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {ops}, {len(diffs)} unexplained differences {by}; KD-1 judged by spec: '
+        print(f'rs/{backend}: {len(cases)} cases {ops} (fixed {len(fixed_cases())}), {len(diffs)} unexplained differences {by}; KD-1 judged by spec: '
               f'{len(kd)} {[ascii(k) for k in kd[:4]]}')
         for d in diffs[:10]:
             print('  DIFF', ascii(d))
@@ -283,15 +250,15 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('data_spaced_wins', '  let joined: i64 = find_prefixed(argv, "--data-dir=");\n  if joined >= 0 {',
-     '  let joined: i64 = find_prefixed(argv, "--data-dir=");\n  if joined >= 0 && index_of(argv, "--data-dir", 0) < 0 {'),
-    ('data_last_none', '  return Some(string_new());\n}', '  return None;\n}'),
+    ('data_spaced_wins', '    Some(joined) => { return Some(after(vec_get::<String>(argv, joined), 11)); }\n',
+     '    Some(joined) => {\n      match index_of(argv, "--data-dir", 0) {\n        Some(_) => {}\n        None => { return Some(after(vec_get::<String>(argv, joined), 11)); }\n      }\n    }\n'),
+    ('data_last_none', '      return Some(string_new());\n    }\n    None => { return None; }', '      return None;\n    }\n    None => { return None; }'),
     ('data_dash_value', '  if starts_dashdash(next) {\n    return string_new();', '  if false {\n    return string_new();'),
     ('data_off_by_one', 'return Some(after(vec_get::<String>(argv, joined), 11));', 'return Some(after(vec_get::<String>(argv, joined), 10));'),
     ('value_keep_eq', '    if starts_with_eq(vec_get::<String>(args, index), flag) {\n    } else if',
      '    if false {\n    } else if'),
-    ('value_eat_dash', '      if index + 1 < len(args) && !starts_dashdash(vec_get::<String>(args, index + 1)) {',
-     '      if index + 1 < len(args) {'),
+    ('value_eat_dash', '      if index + 1 < n && !starts_dashdash(vec_get::<String>(args, index + 1)) {',
+     '      if index + 1 < n {'),
     ('standalone_no_skip', '      }\n      index = index + 1;\n    } else if !same(vec_get::<String>(args, index), flag) {',
      '      }\n    } else if !same(vec_get::<String>(args, index), flag) {'),
     ('has_no_skip', '    if is_value_flag(vec_get::<String>(args, index)) {\n      index = index + 1;\n    } else if same(',
@@ -299,10 +266,20 @@ MUTANTS = [
     ('table_one_flag', 'let table: [str; 2] = ["--work-root", "--data-dir"];', 'let table: [str; 2] = ["--work-root", "--work-root"];'),
     ('link_blank_ok', ' && !is_blank(vec_get::<String>(argv, separator + 1)) {', ' {'),
     ('blank_no_tab', '    if c != 32 && !(c >= 9 && c <= 13) {', '    if c != 32 && !(c >= 10 && c <= 13) {'),
-    ('purpose_cli_first', '  if quit {\n    purpose = Purpose::Quit;', '  if index_of(argv, "--lair-cli-start", 0) >= 0 {\n    purpose = Purpose::CliStart;\n  } else if quit {\n    purpose = Purpose::Quit;'),
-    ('root_spaced_wins', '  if root_argument >= 0 {\n    explicit_root', '  if root_argument >= 0 && root_flag_index < 0 {\n    explicit_root'),
-    ('link_from_marker', 'let separator: i64 = index_of(argv, "--", marker + 1);', 'let separator: i64 = index_of(argv, "--", 0);'),
+    ('purpose_cli_first', '    purpose = Purpose::Backup;\n  } else {\n    match index_of(argv, "--lair-cli-start", 0) {\n      Some(_) => { purpose = Purpose::CliStart; }\n      None => {}\n    }\n  }\n',
+     '    purpose = Purpose::Backup;\n  }\n  match index_of(argv, "--lair-cli-start", 0) {\n    Some(_) => { purpose = Purpose::CliStart; }\n    None => {}\n  }\n'),
+    ('root_spaced_wins', '      explicit_root = Some(after(vec_get::<String>(argv, joined), 12));\n',
+     '      explicit_root = Some(after(vec_get::<String>(argv, joined), 12));\n      match index_of(argv, "--work-root", 0) {\n        Some(index) => {\n          let m: usize = len(argv);\n          if index + 1 < m {\n            explicit_root = Some(copy_of(vec_get::<String>(argv, index + 1)));\n          }\n        }\n        None => {}\n      }\n'),
+    ('link_from_marker', 'match index_of(argv, "--", marker + 1) {', 'match index_of(argv, "--", 0) {'),
+    # equivalent by construction: the word at `marker` is the link flag itself, never `--`.
+    ('link_sep_from', 'match index_of(argv, "--", marker + 1) {', 'match index_of(argv, "--", marker) {'),
+    ('root_flag_last', '          if index + 1 < m {\n            explicit_root = Some(copy_of(vec_get::<String>(argv, index + 1)));\n          }\n',
+     '          if index + 1 < m {\n            explicit_root = Some(copy_of(vec_get::<String>(argv, index + 1)));\n          } else {\n            explicit_root = Some(string_new());\n          }\n'),
 ]
+
+
+# No input can tell these from the original; they must survive.
+EQUIVALENT = {'link_sep_from'}
 
 
 def run_mutants(cases, expect):
@@ -316,25 +293,79 @@ def run_mutants(cases, expect):
         d.mkdir(exist_ok=True)
         (d / 'pruv.json').write_text(MANIFEST.read_text())
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
-        if err:
-            code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
-            status = f'rejected ({code})'
-        else:
-            res, rerr = compare(exe, cases, expect, lanes=('pruv',))
-            status = 'detected (runner failed)' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED'
-        results.append({'mutant': name, 'status': status})
-        print(f'mutant {name}: {status}', flush=True)
+        for _, backend in c.PAIRS:
+            exe, err = build(backend, f'mut_{name}_{backend}', d / 'root.pruv')
+            if err:
+                code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else None
+                status = f'rejected ({code})' if code else f'BROKEN ({str(err)[:80]})'
+            else:
+                res, rerr = compare(exe, cases, expect, lanes=('pruv',))
+                status = 'detected (runner failed)' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED'
+            if name in EQUIVALENT and status == 'SURVIVED':
+                status = 'equivalent'
+            results.append({'mutant': name, 'backend': backend, 'status': status})
+            print(f'mutant {name} rs/{backend}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    return any(r['status'] == 'SURVIVED' for r in results)
+    return any(r['status'] == 'SURVIVED' or r['status'].startswith('BROKEN') for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops and pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', SRC.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'\.push\(', r'\.push_str\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_push::', r'string_push_str\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/pushes/text pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, wait = build(backend, f'rs_{backend}')
-        if wait:
-            print(f'\nrs/{backend} perf: wait (L-LG11 / L-LG13)'); continue
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -345,16 +376,22 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<20} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<18} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 failed = False
+if args.only in (None, 'structure'):
+    failed |= check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
