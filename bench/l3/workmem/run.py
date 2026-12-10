@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build and judge the LMAP-FQ decision core on rs/rust and rs/llvm."""
+import os
 import argparse
 import importlib.util
 import itertools
@@ -13,7 +14,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 WORK = HERE / "work"
 ROOT = HERE / "root.pruv"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 COMMIT = "0441a2dc"
 FILES = ("src/backend/migrate/work-memory.ts", "src/shared/requests/migrate.ts",
          "src/shared/common-memory.ts")

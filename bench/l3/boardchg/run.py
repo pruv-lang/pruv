@@ -1,13 +1,14 @@
 """LMAP-DL runner: generated cases (boundaries + random) judged by Node on the Lair source at 2b94c19e through the spec
 judge (KD-1, KD-2), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; perf smoke cells (M/L).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells N,N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '2b94c19e'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)

@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LIB = HERE.parent / 'lib'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'ec8f9b03'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)

@@ -13,7 +13,7 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 COMPILER = HERE.parents[2] / "pruvc-rs/target/release/pruvc"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 COMMIT = "0441a2dc"
 LAIR_FILES = ("src/backend/source-bundle.ts", "src/shared/session-run.ts")
 BACKENDS = ("rust", "llvm")

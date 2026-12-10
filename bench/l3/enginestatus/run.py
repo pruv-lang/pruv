@@ -17,7 +17,7 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 SOURCES = (Path("src/renderer/first-run.ts"), Path("src/backend/engine-choice.ts"))
 COMMIT = "8bd72631"
 MUTANTS = {

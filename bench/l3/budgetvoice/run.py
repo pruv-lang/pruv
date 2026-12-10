@@ -178,7 +178,7 @@ def source_modules(work, copy, env):
     for path, start, end, expected in PIECES:
         if path not in sources:
             sources[path] = ((copy / path).read_text() if copy else run(
-                ["git", "-C", "/Users/spica4345/Projects/lair", "show", f"{COMMIT}:{path}"], env).stdout).splitlines()
+                ["git", "-C", os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")), "show", f"{COMMIT}:{path}"], env).stdout).splitlines()
         lines = sources[path]
         block = expected.splitlines()
         hits = sum(lines[i:i + len(block)] == block for i in range(len(lines)))

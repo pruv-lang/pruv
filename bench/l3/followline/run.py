@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '85998d42'
 SOURCES = ('src/backend/delegation/followup.ts', 'src/backend/delegation-write.ts', 'src/shared/delegation-types.ts')
 ROOT = HERE / 'root.pruv'

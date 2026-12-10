@@ -18,7 +18,7 @@ import llvm_lto  # noqa: E402
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 HAND = HERE / 'hand/visitreplay.rs'
-LAIR = Path(os.environ.get('LAIR_REPO') or '/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO') or str(Path.home() / 'Projects/lair'))
 PIN = 'dc75b4738'
 HISTORY = 'src/desktop/browser/history.ts'
 REDACT = 'src/desktop/browser/net-redact.ts'

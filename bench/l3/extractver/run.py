@@ -6,13 +6,14 @@ M = 100 texts x1000, L = 100,000 texts). Every entry takes i64 / `str` and retur
 runs on both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'f5eacd9d'
 SOURCE = 'src/documents/versions.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

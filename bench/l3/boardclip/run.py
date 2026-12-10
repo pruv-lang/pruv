@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare the board clip port against the pinned Lair implementation."""
+import os
 import argparse
 from collections import defaultdict
 import importlib.util
@@ -12,7 +13,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 COMMIT = '2572645e'
 SOURCES = ('src/backend/board-media.ts', 'src/shared/board-video.ts',
            'src/shared/contracts.ts', 'src/shared/schedule-lists.ts')

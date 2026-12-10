@@ -8,13 +8,14 @@ guard_active); mutants of root.pruv; a structure check; perf smoke cells against
 guard_name on 100,000 names (L); guard_plan 1,000 calls over 200 files (M)).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, itertools, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '5ee126a9'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)

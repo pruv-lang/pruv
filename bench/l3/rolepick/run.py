@@ -3,13 +3,14 @@ Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a
 The fillSlot / fillPreset entries (`&[String]` next to `Vec<i64>` params) are entries on both back ends
 (LMAPAJ-G1 closed), so the S / P cases run on rs/rust and rs/llvm.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '6b68cbdf'
 SRC = 'src/shared/role-policy.ts'
 CONTRACTS = 'src/shared/contracts.ts'

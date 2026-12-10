@@ -2,13 +2,14 @@
 Pruv compared bit-exactly on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; perf M/L
 against hand (rounds alternate hand / Pruv).
 usage: run.py [--only verify|cases|mutants|structure|perf] [--seed N] [--random N] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, math, random, re, struct, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'e148099a5d44c5884150c11bc2dd87253b4459cd'
 # (file, first line, last line, sha256[:16] of the lines, first line text)
 LAIR_LINES = [

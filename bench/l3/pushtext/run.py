@@ -120,7 +120,7 @@ def prepare(args):
         source = WORK / "pinned"
         target = source / SOURCE
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(command(["git", "-C", "/Users/spica4345/Projects/lair",
+        target.write_text(command(["git", "-C", os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")),
                                    "show", f"{PIN}:{SOURCE}"]).stdout)
     (WORK / "cases.json").write_text(json.dumps(list(cases(args.seed, args.random))))
     print(f"{PIN}: {judge(source, WORK, 'prepare').stdout.strip()}", flush=True)

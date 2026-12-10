@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 from llvm_lto import bench_link_args
 import assemble
 
-LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
+LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
 COMMIT = 'f332d96f1'
 
 ap = argparse.ArgumentParser(description=__doc__)

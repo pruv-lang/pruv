@@ -16,7 +16,7 @@ REPO = HERE.parents[2]
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/browkeys.rs"
 MANIFEST = HERE / "pruv.json"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 PIN = "dc75b4738"
 FILES = ("src/renderer/browser-shortcuts.ts", "src/shared/preview-tab.ts",
          "src/renderer/capture-shortcut.ts")

@@ -13,7 +13,7 @@ WORK = HERE / 'work'
 REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto  # noqa: E402
-LAIR = Path(os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair'))
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/logic/schedule-details.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

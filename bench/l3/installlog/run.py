@@ -18,7 +18,7 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 SOURCE = Path("src/renderer/engine-install-view.ts")
 COMMIT = "8bd72631"
 NS = 'xmlns="http://schemas.microsoft.com/powershell/2004/04"'

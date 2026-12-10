@@ -7,7 +7,7 @@ import argparse, importlib.util, json, math, os, random, re, shutil, statistics,
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path(os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair'))
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 sys.path.insert(0, str(HERE.parents[2] / 'tests'))
 import llvm_lto  # noqa: E402
 LAIR_COMMIT = 'dc75b4738'

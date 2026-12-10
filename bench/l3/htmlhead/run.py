@@ -3,13 +3,14 @@ src/backend/svg-image.ts at Lair 657ef63e, hand Rust and Pruv compared on rs/rus
 a small perf cell (M/L) against hand. `Number(text)` is the trusted crate jsnum/ (LMAPAF-G1; `--rust-extern
 jsnum=...` to pruvc, `--extern jsnum=...` to rustc).
 usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, hashlib, importlib.util, json, random, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = '657ef63e'
 FILES = {  # judge copy name: (Lair file, SHA-256, line count)
     'canvas.ts': ('src/backend/canvas-scrollbar.ts', 'e3ade6f4ccda8f77c4b49aad25091a060ad172b1ebd5d3fea4d12e646e1b1316', 91),

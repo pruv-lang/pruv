@@ -14,7 +14,7 @@ WORK = HERE / 'work'
 sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
-LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
+LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
 COMMIT = '5144fa1c7'
 SRC = 'src/backend/engine-children.ts'
 BODY_SHA = ''   # filled by the first run (sha256 of lines 16-end); checked afterwards

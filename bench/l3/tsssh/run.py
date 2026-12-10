@@ -19,7 +19,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import llvm_lto
 
 COMMIT = "6e0d8b40"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 SOURCES = tuple(Path("src/renderer") / f"remote-{stem}.ts"
                 for stem in ("tailscale-steps", "ssh-connect"))
 BACKENDS = ("rust", "llvm")

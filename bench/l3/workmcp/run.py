@@ -1,4 +1,5 @@
 """LMAP-OZ pinned Lair cases, Pruv mutants, and performance smoke."""
+import os
 import sys
 sys.dont_write_bytecode = True
 
@@ -16,7 +17,7 @@ WORK = HERE / "work"
 ROOT = HERE / "root.pruv"
 MANIFEST = HERE / "pruv.json"
 HAND = HERE / "hand"
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 PIN = "ebf521df"
 SOURCE = "src/backend/migrate/work-mcp.ts"
 BUNDLED = HERE.parents[2] / "work/lmapoyozpa/src/work-mcp.ts"

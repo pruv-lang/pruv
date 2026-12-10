@@ -3,13 +3,14 @@ Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a
 Every entry but FIELD_FOCUS takes `Vec<String>` next to `str` params; rs/llvm builds them since LG-LLVM-4 (LMAPAJ-G1
 closed), so both backends run every case from the full root.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+import os
 import sys
 sys.dont_write_bytecode = True
 import argparse, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 LAIR_COMMIT = 'b90b6c53'
 SRC = 'src/desktop/browser/fill-frame.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')

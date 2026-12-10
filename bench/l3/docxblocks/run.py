@@ -14,7 +14,7 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path("/Users/spica4345/Projects/lair")
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 LAIR_COMMIT = "9f9b2ef1"
 DOCX = Path("src/documents/docx.ts")
 BACKENDS = ("rust", "llvm")

@@ -14,7 +14,7 @@ WORK = HERE / 'work'
 sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
-LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
+LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
 COMMIT = 'dc75b4738'
 FILES = {
     'scope': ('src/backend/project-relocate/scope.ts', None),

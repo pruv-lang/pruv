@@ -67,7 +67,7 @@ def judge(args, work):
         source = args.lair_copy / SOURCE
     else:
         source = work / 'brand.ts'
-        source.write_text(checked(['git', '-C', '/Users/spica4345/Projects/lair', 'show',
+        source.write_text(checked(['git', '-C', os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')), 'show',
                                    f'{COMMIT}:{SOURCE}']).stdout)
     rng = random.Random(args.seed)
     engines = IDS + PROTOTYPE + ['unknown', 'Codex', 'codex ', '', '엔진😀', 'codex\x00']

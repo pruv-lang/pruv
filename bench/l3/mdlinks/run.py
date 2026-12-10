@@ -36,7 +36,7 @@ def prepare(work, args):
         copy = work / "lair"
         path = copy / "src/renderer/markdown.ts"
         path.parent.mkdir(parents=True)
-        path.write_text(run(["git", "-C", "/Users/spica4345/Projects/lair", "show",
+        path.write_text(run(["git", "-C", os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")), "show",
                              "08544590:src/renderer/markdown.ts"]), encoding="utf8")
     cases, wire, answers = (work / name for name in ("cases.json", "wire.txt", "answers.json"))
     cases.write_text(json.dumps(list(fixtures(args.seed, args.random))))
