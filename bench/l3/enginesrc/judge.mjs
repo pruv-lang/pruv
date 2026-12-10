@@ -1,10 +1,8 @@
 // LMAP-BH output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<kd3>\t<kd1>\t<spec>` line
-// per case. run.py's lair copy holds lair.ts (the exact source lines of src/backend/engine-source.ts at 7afd7290, asserted
-// line by line: NPM_PACKAGES 65-76, norm 84-88, inside 90-92, contains 94-96, same 98-100, unsetOr 102-106, npmRoot
-// 117-134, brewCask 136-145, quoteForCommand 147-151, parseGrokCli 180-208, plus one appended line exporting the
-// private fns), kd3.ts (lair.ts with README KD-3: `toLowerCase()` keeps `İ` (U+0130) one unit, so the npmRoot /
-// brewCask offsets do not shift), kd1.ts (kd3.ts with KD-1: `trim()` / `\s` of ASCII white space only) and spec.ts
-// (kd1.ts with KD-2: `toLowerCase()` of A-Z only). Node strips the types and runs the lines as written.
+// per case. run.py's lair copy holds lair.ts (lines of src/backend/engine-source.ts at dc75b4738, cut by number, sha256
+// asserted, plus one appended line exporting the private fns), kd3.ts (lair.ts with README KD-3: `toLowerCase()` keeps
+// `İ` (U+0130) one unit, so the npmRoot / brewCask offsets do not shift), kd1.ts (kd3.ts with KD-1: `trim()` / `\s` of
+// ASCII white space only) and spec.ts (kd1.ts with KD-2: `toLowerCase()` of A-Z only). Node strips the types.
 // Encodings (harness.rs prints the same): text is hex (`-` for empty); bools 0 / 1; `N` -> norm hex; `I` / `C` / `S` /
 // `U` -> bool; `R` -> `S<root>,<modules>` or `N-,-`; `B` -> `S<prefix>,<cask>` or `N-,-`; `Q` -> hex;
 // `G` -> `<installer or _>|<channel or _>|<ambiguous>`.

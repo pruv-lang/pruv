@@ -1,10 +1,48 @@
-// LMAP-BH hand Rust: Lair 7afd7290 src/backend/engine-source.ts path helpers (`norm`, `inside`, `contains`, `same`,
+// LMAP-BH hand Rust: Lair dc75b4738 src/backend/engine-source.ts path helpers (`norm`, `inside`, `contains`, `same`,
 // `unsetOr`), the npm / Homebrew install roots (`npmRoot`, `brewCask`), `quoteForCommand` and `parseGrokCli`.
 // Text is UTF-8; the JS rules that count UTF-16 units give the same answers here because every cut is at an ASCII
 // byte. `toLowerCase()` / `trim()` / `\s` are ASCII here (README KD-1 / KD-2); `npmRoot` / `brewCask` slice the
 // original at the offset found in the folded text, which is the same offset (README KD-3: the TS shifts after `İ`).
 // root.pruv has the same fns in the same order.
 #![allow(dead_code)]
+
+// ---------------------------------------------------------------- types
+// the engines in NPM_PACKAGES order
+#[derive(Clone, Copy, PartialEq)]
+pub enum EngineId {
+    Claude,
+    Codex,
+    Grok,
+    Opencode,
+    Agy,
+    Qwen,
+    Kiro,
+    Gemini,
+    Copilot,
+    Cursor,
+}
+
+pub struct NpmRoot {
+    pub root: String,
+    pub modules: String,
+}
+
+pub struct BrewCask {
+    pub prefix: String,
+    pub cask: String,
+}
+
+// the value of a key line, as a range of the text
+struct Span {
+    lo: usize,
+    hi: usize,
+}
+
+pub struct GrokCli {
+    pub installer: Option<String>,
+    pub channel: Option<String>,
+    pub ambiguous: bool,
+}
 
 // ---------------------------------------------------------------- byte helpers
 // the ASCII part of the JS `trim()` / `\s` set (KD-1)
@@ -46,10 +84,13 @@ fn trim_end(t: &[u8], lo: usize, hi: usize) -> usize {
     k
 }
 
-// `lower.indexOf(needle, from)` over t where `lower` is t seen through `key`; -1 when absent
-fn find(t: &[u8], needle: &[u8], from: usize, slash: bool, fold: bool) -> i64 {
+// `lower.indexOf(needle, from)` over t where `lower` is t seen through `key`
+fn find(t: &[u8], needle: &[u8], from: usize, slash: bool, fold: bool) -> Option<usize> {
     let n = t.len();
     let m = needle.len();
+    if m > n {
+        return None;
+    }
     let mut at = from;
     while at + m <= n {
         let mut q = 0;
@@ -57,11 +98,11 @@ fn find(t: &[u8], needle: &[u8], from: usize, slash: bool, fold: bool) -> i64 {
             q += 1;
         }
         if q == m {
-            return at as i64;
+            return Some(at);
         }
         at += 1;
     }
-    -1
+    None
 }
 
 // t[a..b] onto out with A-Z folded and, when `slash`, `\` -> `/` (the win half of `norm`; the needle of `contains`)
@@ -130,7 +171,10 @@ pub fn contains(path: &str, piece: &str, win: bool) -> bool {
     if needle.as_bytes()[needle.len() - 1] != 47 {
         needle.push('/');
     }
-    find(hay.as_bytes(), needle.as_bytes(), 0, false, true) >= 0
+    match find(hay.as_bytes(), needle.as_bytes(), 0, false, true) {
+        Some(_) => true,
+        None => false,
+    }
 }
 
 // same (98)
@@ -138,66 +182,52 @@ pub fn same(a: &str, b: &str, win: bool) -> bool {
     norm(a, win) == norm(b, win)
 }
 
-// unsetOr (103): value `undefined` and '' are the same after `?.trim()` and `!text`, so a plain str
-pub fn unset_or(value: &str, fallback: &str, win: bool) -> bool {
-    let v = value.as_bytes();
-    let lo = trim_start(v, 0, v.len());
-    let hi = trim_end(v, lo, v.len());
-    hi == lo || same(&value[lo..hi], fallback, win)
+// unsetOr (103): `None` is `undefined`
+pub fn unset_or(value: &Option<String>, fallback: &str, win: bool) -> bool {
+    match value {
+        Some(text) => {
+            let v = text.as_bytes();
+            let lo = trim_start(v, 0, v.len());
+            let hi = trim_end(v, lo, v.len());
+            hi == lo || same(&text[lo..hi], fallback, win)
+        }
+        None => true,
+    }
 }
 
 // ---------------------------------------------------------------- npm (NPM_PACKAGES 65, npmRoot 118)
-// engine codes in NPM_PACKAGES order: 0 claude, 1 codex, 2 grok, 3 opencode, 4 agy, 5 qwen, 6 kiro, 7 gemini,
-// 8 copilot, 9 cursor (any other code has no package)
-// NPM_PACKAGES[engine].scope ("" for opencode and the codes with no package)
-fn npm_scope(engine: i64) -> &'static str {
-    if engine == 0 {
-        return "@anthropic-ai";
-    } else if engine == 1 {
-        return "@openai";
-    } else if engine == 2 {
-        return "@xai-official";
-    } else if engine == 5 {
-        return "@qwen-code";
-    } else if engine == 7 {
-        return "@google";
-    } else if engine == 8 {
-        return "@github";
+// NPM_PACKAGES[engine].scope ("" for opencode and the engines with no package)
+fn npm_scope(engine: EngineId) -> &'static str {
+    match engine {
+        EngineId::Claude => "@anthropic-ai",
+        EngineId::Codex => "@openai",
+        EngineId::Grok => "@xai-official",
+        EngineId::Qwen => "@qwen-code",
+        EngineId::Gemini => "@google",
+        EngineId::Copilot => "@github",
+        _ => "",
     }
-    ""
 }
 
-// NPM_PACKAGES[engine].name ("" for a code with no package)
-fn npm_name(engine: i64) -> &'static str {
-    if engine == 0 {
-        return "claude-code";
-    } else if engine == 1 {
-        return "codex";
-    } else if engine == 2 {
-        return "grok";
-    } else if engine == 3 {
-        return "opencode-ai";
-    } else if engine == 5 {
-        return "qwen-code";
-    } else if engine == 7 {
-        return "gemini-cli";
-    } else if engine == 8 {
-        return "copilot";
+// NPM_PACKAGES[engine].name ("" for an engine with no package)
+fn npm_name(engine: EngineId) -> &'static str {
+    match engine {
+        EngineId::Claude => "claude-code",
+        EngineId::Codex => "codex",
+        EngineId::Grok => "grok",
+        EngineId::Opencode => "opencode-ai",
+        EngineId::Qwen => "qwen-code",
+        EngineId::Gemini => "gemini-cli",
+        EngineId::Copilot => "copilot",
+        _ => "",
     }
-    ""
-}
-
-pub struct NpmRoot {
-    has: bool,
-    root: String,
-    modules: String,
 }
 
 // the outermost `/node_modules/<scope>/<name>` that ends the text or a part; root and modules sliced from `real`
-fn npm_root(real: &str, engine: i64, win: bool) -> NpmRoot {
+pub fn npm_root(real: &str, engine: EngineId, win: bool) -> Option<NpmRoot> {
     let name = npm_name(engine);
     if name.is_empty() {
-        return NpmRoot { has: false, root: String::new(), modules: String::new() };
+        return None;
     }
     let scope = npm_scope(engine);
     let mut needle = String::with_capacity(30 + name.len());
@@ -209,90 +239,65 @@ fn npm_root(real: &str, engine: i64, win: bool) -> NpmRoot {
     needle.push_str(name);
     let t = real.as_bytes();
     let mut from = 0;
-    loop {
-        let at = find(t, needle.as_bytes(), from, win, win);
-        if at < 0 {
-            return NpmRoot { has: false, root: String::new(), modules: String::new() };
+    while from <= t.len() {
+        match find(t, needle.as_bytes(), from, win, win) {
+            Some(at) => {
+                let end = at + needle.len();
+                if end == t.len() || key(t[end], win, win) == 47 {
+                    return Some(NpmRoot { root: String::from(&real[..end]), modules: String::from(&real[..at + 13]) });
+                }
+                from = at + 1;
+            }
+            None => return None,
         }
-        let at = at as usize;
-        let end = at + needle.len();
-        if end == t.len() || key(t[end], win, win) == 47 {
-            return NpmRoot { has: true, root: String::from(&real[..end]), modules: String::from(&real[..at + 13]) };
-        }
-        from = at + 1;
     }
-}
-
-// npmRoot as one entry per field (LMAPAH-G1)
-pub fn npm_root_has(real: &str, engine: i64, win: bool) -> bool {
-    npm_root(real, engine, win).has
-}
-
-pub fn npm_root_root(real: &str, engine: i64, win: bool) -> String {
-    npm_root(real, engine, win).root
-}
-
-pub fn npm_root_modules(real: &str, engine: i64, win: bool) -> String {
-    npm_root(real, engine, win).modules
+    None
 }
 
 // ---------------------------------------------------------------- brewCask (136)
 // the casks tried per engine: claude `claude-code`, `claude-code@latest`; codex `codex`; agy `antigravity-cli`
-fn cask_count(engine: i64) -> i64 {
+fn cask_count(engine: EngineId) -> usize {
     match engine {
-        0 => 2,
-        1 | 4 => 1,
+        EngineId::Claude => 2,
+        EngineId::Codex | EngineId::Agy => 1,
         _ => 0,
     }
 }
 
-fn cask_name(engine: i64, k: i64) -> &'static str {
-    if engine == 0 {
-        if k == 0 {
-            return "claude-code";
+fn cask_name(engine: EngineId, k: usize) -> &'static str {
+    match engine {
+        EngineId::Claude => {
+            if k == 0 {
+                return "claude-code";
+            }
+            "claude-code@latest"
         }
-        return "claude-code@latest";
+        EngineId::Codex => "codex",
+        _ => "antigravity-cli",
     }
-    if engine == 1 {
-        return "codex";
-    }
-    "antigravity-cli"
 }
 
-pub struct BrewCask {
-    has: bool,
-    prefix: String,
-    cask: String,
-}
-
-fn brew_cask(real: &str, engine: i64, win: bool) -> BrewCask {
+pub fn brew_cask(real: &str, engine: EngineId, win: bool) -> Option<BrewCask> {
     let text = norm(real, win);
+    let count = cask_count(engine);
     let mut k = 0;
-    while k < cask_count(engine) {
+    while k < count {
         let cask = cask_name(engine, k);
         let mut marker = String::with_capacity(cask.len() + 11);
         marker.push_str("/caskroom/");
         marker.push_str(cask);
         marker.push('/');
-        let at = find(text.as_bytes(), marker.as_bytes(), 0, false, true);
-        if at > 0 {
-            return BrewCask { has: true, prefix: String::from(&real[..at as usize]), cask: String::from(cask) };
+        match find(text.as_bytes(), marker.as_bytes(), 0, false, true) {
+            Some(at) => {
+                if at > 0 {
+                    return Some(BrewCask { prefix: String::from(&real[..at]), cask: String::from(cask) });
+                }
+            }
+            None => {}
         }
         k += 1;
     }
-    BrewCask { has: false, prefix: String::new(), cask: String::new() }
-}
-
-pub fn brew_cask_has(real: &str, engine: i64, win: bool) -> bool {
-    brew_cask(real, engine, win).has
-}
-
-pub fn brew_cask_prefix(real: &str, engine: i64, win: bool) -> String {
-    brew_cask(real, engine, win).prefix
-}
-
-pub fn brew_cask_cask(real: &str, engine: i64, win: bool) -> String {
-    brew_cask(real, engine, win).cask
+    None
 }
 
 // ---------------------------------------------------------------- quoteForCommand (148)
@@ -352,8 +357,8 @@ fn no_term(t: &[u8], a: usize, b: usize) -> bool {
     true
 }
 
-// the word at t[lo..hi] start bare or in `"` / `'` quotes: the end past it, or -1
-fn word_at(t: &[u8], lo: usize, hi: usize, w: &[u8]) -> i64 {
+// the word at t[lo..hi] start bare or in `"` / `'` quotes: the end past it
+fn word_at(t: &[u8], lo: usize, hi: usize, w: &[u8]) -> Option<usize> {
     let m = w.len();
     let mut s = lo;
     let mut q: u8 = 0;
@@ -362,200 +367,201 @@ fn word_at(t: &[u8], lo: usize, hi: usize, w: &[u8]) -> i64 {
         s = lo + 1;
     }
     if s + m > hi {
-        return -1;
+        return None;
     }
     let mut k = 0;
     while k < m && t[s + k] == w[k] {
         k += 1;
     }
     if k < m {
-        return -1;
+        return None;
     }
     if q == 0 {
-        return (s + m) as i64;
+        return Some(s + m);
     }
     if s + m < hi && t[s + m] == q {
-        return (s + m + 1) as i64;
+        return Some(s + m + 1);
     }
-    -1
+    None
 }
 
-// the first byte b in t[a..hi], or hi
-fn index_of(t: &[u8], b: u8, a: usize, hi: usize) -> usize {
+// the first byte b in t[a..hi]
+fn index_of(t: &[u8], b: u8, a: usize, hi: usize) -> Option<usize> {
     let mut k = a;
     while k < hi && t[k] != b {
         k += 1;
     }
-    k
+    if k < hi {
+        return Some(k);
+    }
+    None
 }
 
-// /^\[([^\]]+)\]\s*(?:#.*)?$/ on t[lo..hi]: the index of the closing `]`, or -1
-fn header_end(t: &[u8], lo: usize, hi: usize) -> i64 {
+// /^\[([^\]]+)\]\s*(?:#.*)?$/ on t[lo..hi]: the index of the closing `]`
+fn header_end(t: &[u8], lo: usize, hi: usize) -> Option<usize> {
     if hi - lo < 3 || t[lo] != 91 {
-        return -1;
+        return None;
     }
-    let j = index_of(t, 93, lo + 1, hi);
-    if j == lo + 1 || j == hi {
-        return -1;
+    match index_of(t, 93, lo + 1, hi) {
+        Some(j) => {
+            if j == lo + 1 {
+                return None;
+            }
+            let k = trim_start(t, j + 1, hi);
+            if k < hi && (t[k] != 35 || !no_term(t, k, hi)) {
+                return None;
+            }
+            Some(j)
+        }
+        None => None,
     }
-    let k = trim_start(t, j + 1, hi);
-    if k < hi && (t[k] != 35 || !no_term(t, k, hi)) {
-        return -1;
-    }
-    j as i64
 }
 
 // the value of a key line: /^(?:"([^"]*)"|'([^']*)'|([^#\s][^#]*?))\s*(?:#.*)?$/ on t[v..hi] (no line end in it)
-struct Value {
-    ok: bool,
-    lo: usize,
-    hi: usize,
-}
-
-fn quoted_value(t: &[u8], v: usize, hi: usize) -> Value {
-    let q = index_of(t, t[v], v + 1, hi);
-    if q < hi {
-        let k = trim_start(t, q + 1, hi);
-        if k == hi || t[k] == 35 {
-            return Value { ok: true, lo: v + 1, hi: q };
+fn quoted_value(t: &[u8], v: usize, hi: usize) -> Option<Span> {
+    match index_of(t, t[v], v + 1, hi) {
+        Some(q) => {
+            let k = trim_start(t, q + 1, hi);
+            if k == hi || t[k] == 35 {
+                return Some(Span { lo: v + 1, hi: q });
+            }
+            None
         }
+        None => None,
     }
-    Value { ok: false, lo: v, hi: v }
 }
 
-fn value_of(t: &[u8], v: usize, hi: usize) -> Value {
+fn value_of(t: &[u8], v: usize, hi: usize) -> Option<Span> {
     if v < hi && (t[v] == 34 || t[v] == 39) {
-        let quoted = quoted_value(t, v, hi);
-        if quoted.ok {
-            return quoted;
+        match quoted_value(t, v, hi) {
+            Some(quoted) => return Some(quoted),
+            None => {}
         }
     }
     if v < hi && t[v] != 35 && !is_space(t[v]) {
-        let end = trim_end(t, v, index_of(t, 35, v, hi));
-        return Value { ok: true, lo: v, hi: end };
+        let mut stop = hi;
+        match index_of(t, 35, v, hi) {
+            Some(h) => stop = h,
+            None => {}
+        }
+        let end = trim_end(t, v, stop);
+        return Some(Span { lo: v, hi: end });
     }
-    Value { ok: false, lo: v, hi: v }
-}
-
-pub struct GrokCli {
-    has_installer: bool,
-    installer: String,
-    has_channel: bool,
-    channel: String,
-    ambiguous: bool,
+    None
 }
 
 // one trimmed line t[lo..hi] outside `[cli]`: `cli.channel` (not followed by `\w` / `-`) or `cli = {` is ambiguous
 fn outside_ambiguous(t: &[u8], lo: usize, hi: usize) -> bool {
-    let c = word_at(t, lo, hi, b"cli");
-    if c < 0 {
-        return false;
+    match word_at(t, lo, hi, b"cli") {
+        Some(c) => {
+            let k = trim_start(t, c, hi);
+            if k < hi && t[k] == 46 {
+                let w = trim_start(t, k + 1, hi);
+                match word_at(t, w, hi, b"channel") {
+                    Some(e) => return e == hi || !is_word(t[e]),
+                    None => return false,
+                }
+            }
+            if k < hi && t[k] == 61 {
+                let w = trim_start(t, k + 1, hi);
+                return w < hi && t[w] == 123;
+            }
+            false
+        }
+        None => false,
     }
-    let k = trim_start(t, c as usize, hi);
-    if k < hi && t[k] == 46 {
-        let w = trim_start(t, k + 1, hi);
-        let e = word_at(t, w, hi, b"channel");
-        return e >= 0 && (e as usize == hi || !is_word(t[e as usize]));
+}
+
+fn is_set(o: &Option<String>) -> bool {
+    match o {
+        Some(_) => true,
+        None => false,
     }
-    if k < hi && t[k] == 61 {
-        let w = trim_start(t, k + 1, hi);
-        return w < hi && t[w] == 123;
-    }
-    false
 }
 
 // one trimmed line t[lo..hi] inside `[cli]`: an `installer` / `channel` key sets the field once; a channel line whose
 // value does not read is ambiguous
-fn cli_line(t: &[u8], lo: usize, hi: usize, mut rec: GrokCli) -> GrokCli {
-    let mut e = word_at(t, lo, hi, b"installer");
-    let channel = e < 0;
-    if channel {
-        e = word_at(t, lo, hi, b"channel");
-        if e < 0 {
-            return rec;
-        }
+fn cli_line(t: &str, lo: usize, hi: usize, mut rec: GrokCli) -> GrokCli {
+    let s = t.as_bytes();
+    let mut e = 0;
+    let mut channel = false;
+    match word_at(s, lo, hi, b"installer") {
+        Some(end) => e = end,
+        None => match word_at(s, lo, hi, b"channel") {
+            Some(end) => {
+                e = end;
+                channel = true;
+            }
+            None => return rec,
+        },
     }
-    let k = trim_start(t, e as usize, hi);
-    if k == hi || t[k] != 61 {
+    let k = trim_start(s, e, hi);
+    if k == hi || s[k] != 61 {
         return rec;
     }
-    let v = trim_start(t, k + 1, hi);
-    if !no_term(t, v, hi) {
+    let v = trim_start(s, k + 1, hi);
+    if !no_term(s, v, hi) {
         return rec;
     }
-    let value = value_of(t, v, hi);
-    if !value.ok {
-        if channel {
-            rec.ambiguous = true;
+    match value_of(s, v, hi) {
+        Some(value) => {
+            if channel {
+                if !is_set(&rec.channel) {
+                    rec.channel = Some(String::from(&t[value.lo..value.hi]));
+                }
+            } else if !is_set(&rec.installer) {
+                rec.installer = Some(String::from(&t[value.lo..value.hi]));
+            }
         }
-        return rec;
-    }
-    let text = unsafe { std::str::from_utf8_unchecked(&t[value.lo..value.hi]) };
-    if channel {
-        if !rec.has_channel {
-            rec.has_channel = true;
-            rec.channel = String::from(text);
+        None => {
+            if channel {
+                rec.ambiguous = true;
+            }
         }
-    } else if !rec.has_installer {
-        rec.has_installer = true;
-        rec.installer = String::from(text);
     }
     rec
 }
 
-fn parse_grok_cli(text: &str) -> GrokCli {
+pub fn parse_grok_cli(text: &str) -> GrokCli {
     let t = text.as_bytes();
     let n = t.len();
-    let mut rec = GrokCli { has_installer: false, installer: String::new(), has_channel: false, channel: String::new(),
-        ambiguous: false };
+    let mut rec = GrokCli { installer: None, channel: None, ambiguous: false };
     let mut in_cli = false;
     let mut start = 0;
     while start <= n {
-        let end = index_of(t, 10, start, n);
+        let mut end = n;
+        match index_of(t, 10, start, n) {
+            Some(at) => end = at,
+            None => {}
+        }
         let lo = trim_start(t, start, end);
         let hi = trim_end(t, lo, end);
-        let j = header_end(t, lo, hi);
-        if j >= 0 {
-            let nlo = trim_start(t, lo + 1, j as usize);
-            let nhi = trim_end(t, nlo, j as usize);
-            let c = word_at(t, nlo, nhi, b"cli");
-            in_cli = c == nhi as i64;
-            if c >= 0 {
-                let k = trim_start(t, c as usize, nhi);
-                if k < nhi && t[k] == 46 {
-                    rec.ambiguous = true;
+        match header_end(t, lo, hi) {
+            Some(j) => {
+                let nlo = trim_start(t, lo + 1, j);
+                let nhi = trim_end(t, nlo, j);
+                match word_at(t, nlo, nhi, b"cli") {
+                    Some(c) => {
+                        in_cli = c == nhi;
+                        let k = trim_start(t, c, nhi);
+                        if k < nhi && t[k] == 46 {
+                            rec.ambiguous = true;
+                        }
+                    }
+                    None => in_cli = false,
                 }
             }
-        } else if !in_cli {
-            if outside_ambiguous(t, lo, hi) {
-                rec.ambiguous = true;
+            None => {
+                if !in_cli {
+                    if outside_ambiguous(t, lo, hi) {
+                        rec.ambiguous = true;
+                    }
+                } else {
+                    rec = cli_line(text, lo, hi, rec);
+                }
             }
-        } else {
-            rec = cli_line(t, lo, hi, rec);
         }
         start = end + 1;
     }
     rec
-}
-
-// parseGrokCli as one entry per field (LMAPAH-G1): `installer` / `channel` present (`has_*`) and their text,
-// `ambiguous` (absent = false)
-pub fn parse_grok_cli_has_installer(text: &str) -> bool {
-    parse_grok_cli(text).has_installer
-}
-
-pub fn parse_grok_cli_installer(text: &str) -> String {
-    parse_grok_cli(text).installer
-}
-
-pub fn parse_grok_cli_has_channel(text: &str) -> bool {
-    parse_grok_cli(text).has_channel
-}
-
-pub fn parse_grok_cli_channel(text: &str) -> String {
-    parse_grok_cli(text).channel
-}
-
-pub fn parse_grok_cli_ambiguous(text: &str) -> bool {
-    parse_grok_cli(text).ambiguous
 }
