@@ -1,16 +1,16 @@
-// LMAP-AN hand Rust: Lair 657ef63e text guards, written before the Pruv port (README.md has the piece table).
+// LMAP-AN / LMAP-XT hand Rust: Lair dc75b4738 text guards, written before the Pruv port (README.md has the piece table).
 // - sentenceBefore (src/backend/evidence.ts): text is the JS string as UTF-16 units (`&[u16]`, LMAP-X), so `start`,
 //   `start - 600` and `slice(-300)` are the TS unit offsets. The citation regex is a loop; `\s` and `trim()` use the JS
 //   white space set (`js_space`). The result is decoded from the units; a lone surrogate becomes U+FFFD, which is also
 //   what the UTF-8 encoding of the JS string gives.
 // - tomlString, stripUnsafeText, sessionTitleProblem, redactPasswordQuery, decodeConfigText, encodeConfigText,
-//   base64urlEncode take a `&str` and walk its UTF-8 bytes. Every character they test is ASCII or a fixed multi-byte
+//   base64urlEncode, redactUrlQuery take a `&str` and walk its UTF-8 bytes. Every character they test is ASCII or a fixed multi-byte
 //   sequence, so byte matching is exact; runs of kept bytes are copied with `push_str`.
 #![allow(dead_code)]
 
 // ---------------------------------------------------------------- shared: JS white space
 // JS `\s` (no `u` flag) and `String.prototype.trim` on one UTF-16 unit: WhiteSpace and LineTerminator.
-pub fn js_space(u: i64) -> bool {
+pub fn js_space(u: u16) -> bool {
     (9..=13).contains(&u) || u == 32 || u == 160 || u == 5760 || (8192..=8202).contains(&u) || u == 8232 || u == 8233
         || u == 8239 || u == 8287 || u == 12288 || u == 65279
 }
@@ -64,46 +64,48 @@ fn digit_end(t: &[u16], from: usize) -> usize {
 
 fn skip_space(t: &[u16], from: usize) -> usize {
     let mut k = from;
-    while k < t.len() && js_space(t[k] as i64) {
+    while k < t.len() && js_space(t[k]) {
         k += 1;
     }
     k
 }
 
-// `S\d{1,6}-\d{1,6}` at `at`: its end, or -1. A run of 7+ digits never matches (no shorter run is followed by `-` or a
+// `S\d{1,6}-\d{1,6}` at `at`: its end. A run of 7+ digits never matches (no shorter run is followed by `-` or a
 // non-digit).
-fn pair_end(t: &[u16], at: usize) -> i64 {
+fn pair_end(t: &[u16], at: usize) -> Option<usize> {
     let n = t.len();
     if at >= n || t[at] != 83 {
-        return -1;
+        return None;
     }
     let d = digit_end(t, at + 1);
     if d - (at + 1) < 1 || d - (at + 1) > 6 || d >= n || t[d] != 45 {
-        return -1;
+        return None;
     }
     let e = digit_end(t, d + 1);
     if e - (d + 1) < 1 || e - (d + 1) > 6 {
-        return -1;
+        return None;
     }
-    e as i64
+    Some(e)
 }
 
-// `\[\s*S\d{1,6}-\d{1,6}(?:\s*,\s*S\d{1,6}-\d{1,6})*\s*\]` at `p` (t[p] is `[`): its end, or -1.
-fn group_end(t: &[u16], p: usize) -> i64 {
+// `\[\s*S\d{1,6}-\d{1,6}(?:\s*,\s*S\d{1,6}-\d{1,6})*\s*\]` at `p` (t[p] is `[`): its end.
+fn group_end(t: &[u16], p: usize) -> Option<usize> {
     let n = t.len();
-    let mut j = pair_end(t, skip_space(t, p + 1));
-    if j < 0 {
-        return -1;
+    let mut k;
+    match pair_end(t, skip_space(t, p + 1)) {
+        Some(j) => k = skip_space(t, j),
+        None => return None,
     }
-    let mut k = skip_space(t, j as usize);
     while k < n && t[k] == 44 {
-        j = pair_end(t, skip_space(t, k + 1));
-        if j < 0 {
-            return -1;
+        match pair_end(t, skip_space(t, k + 1)) {
+            Some(j) => k = skip_space(t, j),
+            None => return None,
         }
-        k = skip_space(t, j as usize);
     }
-    if k < n && t[k] == 93 { k as i64 + 1 } else { -1 }
+    if k < n && t[k] == 93 {
+        return Some(k + 1);
+    }
+    None
 }
 
 // `.!?。` (the strip set besides `\s`); `\n` is also a sentence cut.
@@ -112,7 +114,7 @@ fn stop(u: u16) -> bool {
 }
 
 // Units h[lo..hi] as text; a lone surrogate becomes U+FFFD.
-fn push_units(mut out: String, h: &[u16], lo: usize, hi: usize) -> String {
+fn push_units(out: &mut String, h: &[u16], lo: usize, hi: usize) {
     let mut i = lo;
     while i < hi {
         let u = h[i] as u32;
@@ -130,7 +132,6 @@ fn push_units(mut out: String, h: &[u16], lo: usize, hi: usize) -> String {
         out.push(char::from_u32(c).unwrap());
         i += 1;
     }
-    out
 }
 
 // `head` is `text.slice(max(0, start - 600), start)`.
@@ -141,22 +142,25 @@ fn sentence_in(head: &[u16]) -> String {
     let mut k = 0;
     let mut i = 0;
     while i < m {
-        let mut e = -1;
+        let mut group = None;
         if head[i] == 91 {
-            e = group_end(head, i);
+            group = group_end(head, i);
         }
-        if e >= 0 {
-            h[k] = 32;
-            i = e as usize;
-        } else {
-            h[k] = head[i];
-            i += 1;
+        match group {
+            Some(e) => {
+                h[k] = 32;
+                i = e;
+            }
+            None => {
+                h[k] = head[i];
+                i += 1;
+            }
         }
         k += 1;
     }
     // .replace(/[\s.!?。]+$/, '')
     let mut end = k;
-    while end > 0 && (js_space(h[end - 1] as i64) || stop(h[end - 1])) {
+    while end > 0 && (js_space(h[end - 1]) || stop(h[end - 1])) {
         end -= 1;
     }
     // the last of `.!?。\n`
@@ -165,32 +169,34 @@ fn sentence_in(head: &[u16]) -> String {
         lo -= 1;
     }
     // .trim().slice(-300)
-    while lo < end && js_space(h[lo] as i64) {
+    while lo < end && js_space(h[lo]) {
         lo += 1;
     }
-    while end > lo && js_space(h[end - 1] as i64) {
+    while end > lo && js_space(h[end - 1]) {
         end -= 1;
     }
     if end - lo > 300 {
         lo = end - 300;
     }
-    push_units(String::with_capacity(3 * (end - lo)), &h, lo, end)
+    let mut out = String::with_capacity(3 * (end - lo));
+    push_units(&mut out, &h, lo, end);
+    out
 }
 
-pub fn sentence_before(text: &[u16], start: i64) -> String {
-    let n = text.len() as i64;
+pub fn sentence_before(text: &[u16], start: usize) -> String {
+    let n = text.len();
     let mut b = start;
     if b > n {
         b = n;
     }
-    let mut a = start - 600;
-    if a < 0 {
-        a = 0;
+    let mut a = 0;
+    if start > 600 {
+        a = start - 600;
     }
     if a > b {
         a = b;
     }
-    sentence_in(&text[a as usize..b as usize])
+    sentence_in(&text[a..b])
 }
 
 // ---------------------------------------------------------------- tomlString (backend/skills-off.ts)
@@ -276,7 +282,7 @@ pub fn strip_unsafe_text(text: &str) -> String {
 
 // ---------------------------------------------------------------- base64 (web/util.ts, logic/lair-link.ts)
 // The base64url alphabet: A-Z a-z 0-9 - _.
-fn b64_char(v: u32) -> char {
+fn b64_char(v: usize) -> char {
     (if v < 26 { 65 + v } else if v < 52 { 71 + v } else if v < 62 { v - 4 } else if v == 62 { 45 } else { 95 }) as u8 as char
 }
 
@@ -287,7 +293,7 @@ pub fn base64url_encode(text: &str) -> String {
     let mut out = String::with_capacity((4 * n + 2) / 3);
     let mut i = 0;
     while i + 3 <= n {
-        let x = (s[i] as u32) << 16 | (s[i + 1] as u32) << 8 | s[i + 2] as u32;
+        let x = (s[i] as usize) << 16 | (s[i + 1] as usize) << 8 | s[i + 2] as usize;
         out.push(b64_char(x >> 18));
         out.push(b64_char((x >> 12) & 63));
         out.push(b64_char((x >> 6) & 63));
@@ -295,11 +301,11 @@ pub fn base64url_encode(text: &str) -> String {
         i += 3;
     }
     if n - i == 1 {
-        let x = (s[i] as u32) << 16;
+        let x = (s[i] as usize) << 16;
         out.push(b64_char(x >> 18));
         out.push(b64_char((x >> 12) & 63));
     } else if n - i == 2 {
-        let x = (s[i] as u32) << 16 | (s[i + 1] as u32) << 8;
+        let x = (s[i] as usize) << 16 | (s[i + 1] as usize) << 8;
         out.push(b64_char(x >> 18));
         out.push(b64_char((x >> 12) & 63));
         out.push(b64_char((x >> 6) & 63));
@@ -312,24 +318,32 @@ pub fn encode_config_text(text: &str) -> String {
     base64url_encode(text)
 }
 
-// The 6-bit value of a body character after the replaces (` ` and `-` are `+`, `_` is `/`), or -1.
-fn sextet(c: u8) -> i64 {
+// The 6-bit value of a body character after the replaces (` ` and `-` are `+`, `_` is `/`).
+fn sextet(c: u8) -> Option<usize> {
     if (65..=90).contains(&c) {
-        return c as i64 - 65;
+        return Some((c - 65) as usize);
     }
     if (97..=122).contains(&c) {
-        return c as i64 - 71;
+        return Some((c - 71) as usize);
     }
     if (48..=57).contains(&c) {
-        return c as i64 + 4;
+        return Some((c + 4) as usize);
     }
     if c == 43 || c == 32 || c == 45 {
-        return 62;
+        return Some(62);
     }
     if c == 47 || c == 95 {
-        return 63;
+        return Some(63);
     }
-    -1
+    None
+}
+
+// The value of a body character the first loop of decode_config_text accepted.
+fn six(c: u8) -> usize {
+    match sextet(c) {
+        Some(v) => v,
+        None => 0,
+    }
 }
 
 // TextDecoder('utf-8', { fatal: true }) on the bytes after the BOM: the text, or None on invalid UTF-8.
@@ -350,7 +364,7 @@ pub fn decode_config_text(text: &str) -> Option<String> {
     }
     let mut k = 0;
     while k < n {
-        if sextet(s[k]) < 0 {
+        if sextet(s[k]).is_none() {
             return None;
         }
         k += 1;
@@ -363,7 +377,7 @@ pub fn decode_config_text(text: &str) -> Option<String> {
     let mut i = 0;
     let mut o = 0;
     while i + 4 <= n {
-        let x = (sextet(s[i]) << 18) | (sextet(s[i + 1]) << 12) | (sextet(s[i + 2]) << 6) | sextet(s[i + 3]);
+        let x = (six(s[i]) << 18) | (six(s[i + 1]) << 12) | (six(s[i + 2]) << 6) | six(s[i + 3]);
         buf[o] = ((x >> 16) & 255) as u8;
         buf[o + 1] = ((x >> 8) & 255) as u8;
         buf[o + 2] = (x & 255) as u8;
@@ -371,10 +385,10 @@ pub fn decode_config_text(text: &str) -> Option<String> {
         o += 3;
     }
     if n - i >= 2 {
-        let x = (sextet(s[i]) << 18) | (sextet(s[i + 1]) << 12);
+        let x = (six(s[i]) << 18) | (six(s[i + 1]) << 12);
         buf[o] = ((x >> 16) & 255) as u8;
         if n - i == 3 {
-            buf[o + 1] = (((x | (sextet(s[i + 2]) << 6)) >> 8) & 255) as u8;
+            buf[o + 1] = (((x | (six(s[i + 2]) << 6)) >> 8) & 255) as u8;
         }
     }
     let mut from = 0;
@@ -509,5 +523,201 @@ pub fn redact_password_query(url: &str) -> String {
         i += 1;
     }
     out.push_str(&url[run..n]);
+    out
+}
+
+// ---------------------------------------------------------------- redactUrlQuery (desktop/browser/net-redact.ts)
+// The first `c` in s[lo..hi].
+fn byte_pos(s: &[u8], lo: usize, hi: usize, c: u8) -> Option<usize> {
+    let mut k = lo;
+    while k < hi {
+        if s[k] == c {
+            return Some(k);
+        }
+        k += 1;
+    }
+    None
+}
+
+// `[\w-]` without the `u` flag: ASCII only.
+fn name_byte(c: u8) -> bool {
+    (48..=57).contains(&c) || (65..=90).contains(&c) || (97..=122).contains(&c) || c == 95 || c == 45
+}
+
+// s[lo..hi] is the lower-case ASCII `lit` with ASCII case folding.
+fn ci_word(s: &[u8], lo: usize, hi: usize, lit: &str) -> bool {
+    hi - lo == lit.len() && ci_at(s, lo, hi, lit)
+}
+
+// The word alternatives of SECRET_QUERY that may follow a `[\w-]*[_-]` prefix.
+fn secret_word(s: &[u8], lo: usize, hi: usize) -> bool {
+    ci_word(s, lo, hi, "token") || ci_word(s, lo, hi, "key") || ci_word(s, lo, hi, "secret")
+        || ci_word(s, lo, hi, "auth") || ci_word(s, lo, hi, "authorization") || ci_word(s, lo, hi, "session")
+        || ci_word(s, lo, hi, "sessionid") || ci_word(s, lo, hi, "sid") || ci_word(s, lo, hi, "code")
+        || ci_word(s, lo, hi, "sig") || ci_word(s, lo, hi, "signature") || ci_word(s, lo, hi, "credential")
+        || ci_word(s, lo, hi, "otp") || ci_word(s, lo, hi, "jwt") || ci_word(s, lo, hi, "password")
+        || ci_word(s, lo, hi, "passwd") || ci_word(s, lo, hi, "passcode") || ci_word(s, lo, hi, "pwd")
+        || ci_word(s, lo, hi, "pass") || ci_word(s, lo, hi, "apikey")
+}
+
+// The alternatives of SECRET_QUERY that must be the whole name.
+fn secret_compound(s: &[u8], lo: usize, hi: usize) -> bool {
+    ci_word(s, lo, hi, "accesstoken") || ci_word(s, lo, hi, "refreshtoken") || ci_word(s, lo, hi, "idtoken")
+        || ci_word(s, lo, hi, "authcode") || ci_word(s, lo, hi, "authorizationcode")
+        || ci_word(s, lo, hi, "verificationcode") || ci_word(s, lo, hi, "clientsecret")
+}
+
+// SECRET_QUERY.test(name). No word holds `_` or `-`, so the word of the first alternative is the part after the last one.
+fn secret_query_name(name: &str) -> bool {
+    let s = name.as_bytes();
+    let n = s.len();
+    if secret_compound(s, 0, n) {
+        return true;
+    }
+    let mut cut = n;
+    while cut > 0 && s[cut - 1] != 95 && s[cut - 1] != 45 {
+        cut -= 1;
+    }
+    if !secret_word(s, cut, n) {
+        return false;
+    }
+    let mut k = 0;
+    while k < cut {
+        if !name_byte(s[k]) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+fn hex_value(c: u8) -> Option<usize> {
+    if (48..=57).contains(&c) {
+        return Some((c - 48) as usize);
+    }
+    if (65..=70).contains(&c) {
+        return Some((c - 55) as usize);
+    }
+    if (97..=102).contains(&c) {
+        return Some((c - 87) as usize);
+    }
+    None
+}
+
+// decodeURIComponent(name); None where it throws (a `%` without two hex digits, or bytes that are not UTF-8).
+fn decode_name(name: &str) -> Option<String> {
+    let s = name.as_bytes();
+    let n = s.len();
+    let mut buf = vec![0u8; n];
+    let mut k = 0;
+    let mut i = 0;
+    while i < n {
+        if s[i] == 37 {
+            if n - i < 3 {
+                return None;
+            }
+            match hex_value(s[i + 1]) {
+                Some(h) => match hex_value(s[i + 2]) {
+                    Some(l) => buf[k] = (h * 16 + l) as u8,
+                    None => return None,
+                },
+                None => return None,
+            }
+            i += 3;
+        } else {
+            buf[k] = s[i];
+            i += 1;
+        }
+        k += 1;
+    }
+    text_of(&buf[..k])
+}
+
+// The test of the replace callback: the name is decoded only when it holds `%`, and stays raw when decoding throws.
+fn masked_name(name: &str) -> bool {
+    let s = name.as_bytes();
+    match byte_pos(s, 0, s.len(), 37) {
+        Some(_) => match decode_name(name) {
+            Some(decoded) => return secret_query_name(&decoded),
+            None => {}
+        },
+        None => {}
+    }
+    secret_query_name(name)
+}
+
+// s[lo..hi] holds a JS `\s` character.
+fn has_space(s: &[u8], lo: usize, hi: usize) -> bool {
+    let mut k = lo;
+    while k < hi {
+        if space_at(s, k) > 0 {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+// QUERY_PAIR on the `&` segment url[lo..hi]: where its `=` is, when the value is to be masked.
+fn pair_mask(url: &str, lo: usize, hi: usize) -> Option<usize> {
+    let s = url.as_bytes();
+    match byte_pos(s, lo, hi, 61) {
+        Some(eq) => {
+            if eq > lo && !has_space(s, lo, eq) && masked_name(&url[lo..eq]) {
+                return Some(eq);
+            }
+            None
+        }
+        None => None,
+    }
+}
+
+// redactUrlQuery, appended to `out`. Text between masked values is copied in one piece.
+fn redact_query_into(url: &str, out: &mut String) {
+    let s = url.as_bytes();
+    let n = s.len();
+    let query;
+    match byte_pos(s, 0, n, 63) {
+        Some(q) => query = q,
+        None => {
+            out.push_str(url);
+            return;
+        }
+    }
+    let mut end = n;
+    match byte_pos(s, 0, n, 35) {
+        Some(f) => {
+            if f < query {
+                out.push_str(url);
+                return;
+            }
+            end = f;
+        }
+        None => {}
+    }
+    let mut run = 0;
+    let mut lo = query + 1;
+    while lo <= end {
+        let mut hi = end;
+        match byte_pos(s, lo, end, 38) {
+            Some(a) => hi = a,
+            None => {}
+        }
+        match pair_mask(url, lo, hi) {
+            Some(eq) => {
+                out.push_str(&url[run..eq + 1]);
+                out.push_str("***");
+                run = hi;
+            }
+            None => {}
+        }
+        lo = hi + 1;
+    }
+    out.push_str(&url[run..n]);
+}
+
+pub fn redact_url_query(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    redact_query_into(url, &mut out);
     out
 }
