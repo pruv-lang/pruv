@@ -1,7 +1,8 @@
 // LMAP-DB output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds lair.ts and spec.ts: src/backend/app-log.ts at 0db0d8f2 (whole file, sha256 asserted) with the
-// two redaction imports as identity stubs (the host redacts first), probe edits (the stamp is `probe.at`; `append` records
-// its text in `probe.out` and throws while `probe.fail`; the stream object gets `get rest()`) and one export line. spec.ts
+// run.py's lair copy holds lair.ts and spec.ts: src/backend/app-log.ts at dc75b4738 (whole file, sha256 asserted) with the
+// two redaction imports as identity stubs (the host redacts first), probe edits by line number (the stamp is `probe.at`;
+// `append` records its text in `probe.out` and throws while `probe.fail`; the stream object gets `get rest()` and
+// `get oversized()`) and one export line. spec.ts
 // is lair.ts with the port's rule (README KD-1). Node strips the types and runs the lines as written. readEnd and
 // readLogTail run for real on files the judge writes in a temp folder. Output forms: harness.rs `case!`.
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -42,26 +43,38 @@ function one(m, c) {
       return dig(m.probe.out.join(''));
     }
     case 'D': {
-      m.probe.at = unhex(c.at); m.probe.out = []; m.probe.fail = true;
-      for (const n of c.fails) m.logLine('speech', 'x\n'.repeat(n));
-      m.probe.out = []; m.probe.fail = false;
+      m.probe.at = unhex(c.at);
+      const out = [];
+      for (const op of c.ops) {
+        m.probe.out = []; m.probe.fail = op < 0;
+        m.logLine('speech', 'x\n'.repeat(Math.abs(op)));
+        if (m.probe.out.length !== 1) throw new Error('not one append');
+        out.push(dig(m.probe.out[0]));
+      }
+      // a successful write clears the dropped count for the next case
+      m.probe.fail = false;
       m.logLine('main', 'y');
-      if (m.probe.out.length !== 2) throw new Error('no dropped notice');
-      return hx(m.probe.out[0]);
+      return out.join(',');
     }
     case 'S': {
-      let got = [];
-      const stream = m.logStream('backend', line => { got.push(line); return false; });
+      let got = [], echoes = [];
+      // keep records the flushed lines and keeps them all, so writeLog runs and calls echo
+      const stream = m.logStream(SOURCES[c.source], line => { got.push(line); return true; }, t => { echoes.push(t); });
+      const echo = () => {
+        if (echoes.length > 1) throw new Error('echo ran twice');
+        return echoes.length ? dig(echoes[0]) : '-';
+      };
+      const lines = () => `${got.length}:${got.map(dig).join(',')}`;
+      m.probe.fail = false;
       const out = [];
       for (const ch of c.chunks) {
-        got = [];
+        got = []; echoes = []; m.probe.out = [];
         stream.write(textOf(ch));
-        out.push(`L${got.map(dig).join(',')}|${dig(stream.rest)}`);
+        out.push(`L${lines()}|${dig(stream.rest)}|${Number(stream.oversized)}|${echo()}`);
       }
-      got = [];
+      got = []; echoes = []; m.probe.out = [];
       stream.end();
-      if (got.length > 1) throw new Error('end flushed two lines');
-      out.push(got.length ? `E${dig(got[0])}` : 'N');
+      out.push(`E${lines()}|${Number(stream.oversized)}|${echo()}`);
       return out.join(';');
     }
     case 'T': {
