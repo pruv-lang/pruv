@@ -15,17 +15,20 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = "8bd72631"
+COMMIT = "dc75b4738"
 SOURCES = ("src/shared/pane-sets-policy.ts", "src/logic/pane-set-identity.ts",
            "src/shared/i18n/panes.ts")
 MUTANTS = {
     "treat_nel_as_space": ("    c == 8287 || c == 12288 || c == 65279;",
-                         "    c == 8287 || c == 12288 || c == 65279 || c == 133;"),
+                           "    c == 8287 || c == 12288 || c == 65279 || c == 133;"),
     "accept_unsafe_auto": ("(9007199254740991 - digit) / 10", "(9007199254740992 - digit) / 10"),
-    "ignore_bad_right": ("if !walk(kind, left, right, dir, size, leaf, b, emit, inout out) { return false; }",
-                         ""),
+    "ignore_bad_right": ("if !walk(nodes, b, emit, inout out) { return false; }", ""),
+    "child_equal_parent": ("if a <= i || a >= len(nodes) ||", "if a < i || a >= len(nodes) ||"),
+    "leaf_not_emitted": ("if emit { return push_text(inout out, n.text); }", ""),
+    "auto_zero_is_auto": ("let emit: bool = number >= 1;", "let emit: bool = number >= 0;"),
+    "cut_at_41": ("let limit: usize = name_max();", "let limit: usize = 41;"),
+    "no_length_guard": ("  if len(text) > 1099511627776 - len(out) { return false; }\n", ""),
 }
-
 
 def run(args, env, payload=None, check=True):
     result = subprocess.run(list(map(str, args)), cwd=HERE, env=env, input=payload,
@@ -79,9 +82,8 @@ def build(compiler, backend, source, out, env):
         clang = env.get("CLANG") or shutil.which("clang")
         if not clang:
             raise RuntimeError("clang not found")
-        generated, runtime = out / "generated.o", out.parent / "runtime.o"
         llvm_link = llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c")
-        flags = ["--cfg", "pruv_llvm", *llvm_link]
+        flags = llvm_link
     return link(out, env, *flags), ""
 
 
@@ -100,31 +102,35 @@ def perf_cells():
     for label, depth in (("M", 64), ("L", 2500)):
         n = 2 * depth + 1
         kind = [1] * depth + [2] * (depth + 1)
-        left = list(range(1, depth + 1)) + [-1] * (depth + 1)
-        right = list(range(depth + 1, n)) + [-1] * (depth + 1)
+        left = list(range(1, depth + 1)) + [0] * (depth + 1)
+        right = list(range(depth + 1, n)) + [0] * (depth + 1)
         dirs = [encoded("col")] * depth + ["-"] * (depth + 1)
         sizes = [encoded("0.5")] * depth + ["-"] * (depth + 1)
         leaves = ["-"] * depth + [encoded("null")] * (depth + 1)
         columns = " ".join(f"{n} " + " ".join(map(str, c))
                            for c in (kind, left, right, dirs, sizes, leaves))
-        yield f"set_identity {label}", f"identity 69 0 5365742031 1 -1 0 {columns}", 500
+        yield f"set_identity {label}", f"identity 69 0 5365742031 1 none 0 {columns}", 500 if label == "M" else 100
     yield "clean_set_name M", "clean " + encoded("  한 😀 a\u00a0" * 20), 20000
-    yield "legacy_auto tiny", "legacy " + encoded("Set 7"), 100000
+    yield "legacy_auto tiny", "legacy " + encoded("Set 7"), 1000000
 
 
 def smoke(exe, backend, rounds, env, paired):
     for label, payload, repeats in perf_cells():
         samples = {"hand": [], "pruv": []}
+        memory = {}
         for i in range(rounds):
             lanes = ("hand", "pruv") if i % 2 == 0 else ("pruv", "hand")
             for lane in lanes if paired else ("hand",):
                 result = run([exe, lane, repeats], env, payload + "\n")
-                samples[lane].append(float(result.stderr))
+                ns, allocs, peak = result.stderr.split()
+                samples[lane].append(float(ns))
+                memory[lane] = (allocs, peak)
         hand = statistics.median(samples["hand"])
         result = f"{backend} {label}: hand {hand:.1f} ns"
         if paired:
             pruv = statistics.median(samples["pruv"])
-            result += f", Pruv {pruv:.1f} ns, ratio {pruv / hand:.3f}"
+            result += (f", Pruv {pruv:.1f} ns, ratio {pruv / hand:.3f}, allocs {memory['pruv'][0]}/{memory['hand'][0]}, "
+                       f"peak heap {memory['pruv'][1]}/{memory['hand'][1]}")
         print(result, flush=True)
 
 
@@ -156,7 +162,7 @@ def main():
     parser.add_argument("--only", choices=("hand", "cases", "mutants", "perf"))
     parser.add_argument("--lair-copy", type=Path)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--random", type=int, default=100)
+    parser.add_argument("--random", type=int, default=3000)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--rounds", type=int, default=4)
     args = parser.parse_args()
@@ -167,6 +173,8 @@ def main():
         env = dict(os.environ, TMPDIR=str(work))
         cases = [] if args.only == "perf" else load_cases(args, work, env)
         kd = dict(Counter(c["kd"] for c in cases if c["kd"]))
+        if cases:
+            print(f"cases: {len(cases)}, of them fixed {sum(c['fixed'] for c in cases)}", flush=True)
         hand_dir = work / "hand-only"
         hand_dir.mkdir()
         hand = link(hand_dir, env, "--cfg", "hand_only")

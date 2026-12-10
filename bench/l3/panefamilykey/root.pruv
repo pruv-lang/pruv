@@ -1,10 +1,16 @@
+// LMAP-XQ: Lair dc75b4738 src/logic/pane-set-identity.ts (`cleanSetName`, `legacyAuto`, `layoutShape`, `setIdentity`),
+// the limits of src/shared/pane-sets-policy.ts and the default names. Same types and fns as hand/panefamilykey.rs.
+
 pub fn storage_key() -> str ! alloc
   ensures string_eq(result, "lair-next.paneSets.v1")
 { return "lair-next.paneSets.v1"; }
-pub fn sets_max() -> i64 ensures result == 9 { return 9; }
-pub fn import_max() -> i64 ensures result == 64 { return 64; }
-pub fn name_max() -> i64 ensures result == 40 { return 40; }
-pub fn record_max() -> i64 ensures result == 262144 { return 262144; }
+pub fn last_chosen_key() -> str ! alloc
+  ensures string_eq(result, "lair-next.paneSets.lastChosen")
+{ return "lair-next.paneSets.lastChosen"; }
+pub fn sets_max() -> usize ensures result == 9 { return 9; }
+pub fn import_max() -> usize ensures result == 64 { return 64; }
+pub fn name_max() -> usize ensures result == 40 { return 40; }
+pub fn record_max() -> usize ensures result == 262144 { return 262144; }
 pub fn default_ko() -> str ! alloc
   ensures string_eq(result, "세트 {n}")
 { return "세트 {n}"; }
@@ -12,7 +18,8 @@ pub fn default_en() -> str ! alloc
   ensures string_eq(result, "Set {n}")
 { return "Set {n}"; }
 
-fn js_space(c: i64) -> bool
+// JS `\s`
+fn js_space(c: u32) -> bool
   ensures result == ((9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 ||
     (8192 <= c && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
     c == 8287 || c == 12288 || c == 65279)
@@ -22,6 +29,7 @@ fn js_space(c: i64) -> bool
     c == 8287 || c == 12288 || c == 65279;
 }
 
+// `\s+` to one space, trimmed, cut at 40 UTF-16 units
 pub fn clean_set_name(s: str) -> String ! alloc
   ensures len(result) <= 120
   ensures len(s) == 0 ==> len(result) == 0
@@ -29,13 +37,13 @@ pub fn clean_set_name(s: str) -> String ! alloc
   ensures len(s) == 1 && s[0] < 128 && !(9 <= s[0] && s[0] <= 13) && s[0] != 32 ==>
     len(result) == 1 && result[0] == s[0]
 {
-  let limit: i64 = name_max();
-  let mut out: String = string_with_capacity(3 * limit);
-  let mut i: i64 = 0;
-  let mut units: i64 = 0;
+  let limit: usize = name_max();
+  let mut out: String = string_with_capacity(i64(3 * limit));
+  let mut i: usize = 0;
+  let mut units: usize = 0;
   let mut pending: bool = false;
   while i < len(s) && units < limit
-    invariant 0 <= i && i <= len(s) && 0 <= units && units <= limit
+    invariant i <= len(s) && units <= limit
     invariant len(out) <= 3 * units
     invariant units <= i && (pending ==> 0 < units && units < i)
     invariant len(s) == 1 && ((9 <= s[0] && s[0] <= 13) || s[0] == 32) ==> units == 0
@@ -43,25 +51,24 @@ pub fn clean_set_name(s: str) -> String ! alloc
       len(out) == 1 && out[0] == s[0]
     decreases len(s) - i
   {
-    let first: i64 = s[i];
-    let width: i64 = if first < 128 { 1 } else if first < 224 { 2 }
-                     else if first < 240 { 3 } else { 4 };
+    let first: u8 = u8(s[i]);
+    let width: usize = if first < 128 { 1 } else if first < 224 { 2 }
+                       else if first < 240 { 3 } else { 4 };
     if width > len(s) - i { break; }
-    let mut c: i64 = if width == 1 { first } else if width == 2 { first % 32 }
-                    else if width == 3 { first % 16 } else { first % 8 };
-    let mut j: i64 = 1;
+    let mut c: u32 = u32(if width == 1 { first } else if width == 2 { first % 32 }
+                         else if width == 3 { first % 16 } else { first % 8 });
+    let mut j: usize = 1;
     while j < width
       invariant 1 <= j && j <= width
-      invariant 0 <= c
       invariant width == 1 ==> c < 128
       invariant width == 2 ==> ((j == 1 && c < 32) || (j == 2 && c < 2048))
       invariant width == 3 ==> ((j == 1 && c < 16) || (j == 2 && c < 1024) || (j == 3 && c < 65536))
       invariant width == 4 ==> ((j == 1 && c < 8) || (j == 2 && c < 512) ||
         (j == 3 && c < 32768) || (j == 4 && c < 2097152))
-      invariant j == 1 && width == 1 ==> c == first
+      invariant j == 1 && width == 1 ==> c == u32(first)
       decreases width - j
     {
-      c = c * 64 + s[i + j] % 64;
+      c = c * 64 + u32(u8(s[i + j]) % 64);
       j = j + 1;
     }
     i = i + width;
@@ -74,10 +81,10 @@ pub fn clean_set_name(s: str) -> String ! alloc
       units = units + 1;
       pending = false;
     }
-    let char_units: i64 = if width == 4 { 2 } else { 1 };
+    let char_units: usize = if width == 4 { 2 } else { 1 };
     if units + char_units > limit { break; }
     if c <= 1114111 && (c < 55296 || c > 57343) {
-      out = string_push_char(move out, c);
+      out = string_push_char(move out, i64(c));
     } else {
       break;
     }
@@ -86,108 +93,131 @@ pub fn clean_set_name(s: str) -> String ! alloc
   return move out;
 }
 
-pub fn legacy_auto(name: str) -> i64
-  ensures 0 <= result && result <= 9007199254740991
-  ensures len(name) < 5 ==> result == 0
+// the number of a default name `Set N` / `세트 N` (N a safe integer >= 1)
+pub fn legacy_auto(name: str) -> Option<u64>
+  ensures is_some(result) ==> some_val(result) <= 9007199254740991
+  ensures len(name) < 5 ==> !is_some(result)
   ensures len(name) == 5 && name[0] == 83 && name[1] == 101 && name[2] == 116 &&
-    name[3] == 32 && 49 <= name[4] && name[4] <= 57 ==> result == name[4] - 48
+    name[3] == 32 && 49 <= name[4] && name[4] <= 57 ==> is_some(result) && i64(some_val(result)) == name[4] - 48
+  ensures len(name) == 8 && name[0] == 236 && name[1] == 132 && name[2] == 184 && name[3] == 237 &&
+    name[4] == 138 && name[5] == 184 && name[6] == 32 && 49 <= name[7] && name[7] <= 57 ==>
+    is_some(result) && i64(some_val(result)) == name[7] - 48
 {
-  if len(name) < 5 { return 0; }
-  let mut i: i64 = if name[0] == 83 && name[1] == 101 && name[2] == 116 && name[3] == 32 { 4 }
-    else if len(name) >= 7 && name[0] == 236 && name[1] == 132 && name[2] == 184 &&
-      name[3] == 237 && name[4] == 138 && name[5] == 184 && name[6] == 32 { 7 }
-    else { 0 };
-  if i == 0 || i >= len(name) || name[i] < 49 || name[i] > 57 { return 0; }
-  let mut n: i64 = 0;
+  if len(name) < 5 { return None; }
+  let mut i: usize = 4;
+  if eq_range(name, 0, "Set ", 0, 4) {
+    i = 4;
+  } else if len(name) >= 7 && eq_range(name, 0, "세트 ", 0, 7) {
+    i = 7;
+  } else {
+    return None;
+  }
+  if i >= len(name) || name[i] < 49 || name[i] > 57 { return None; }
+  let mut n: u64 = 0;
   while i < len(name)
     invariant 4 <= i && i <= len(name)
-    invariant 0 <= n && n <= 9007199254740991
+    invariant n <= 9007199254740991
     invariant len(name) == 5 && name[0] == 83 && name[1] == 101 && name[2] == 116 &&
       name[3] == 32 && 49 <= name[4] && name[4] <= 57 ==>
-      ((i == 4 && n == 0) || (i == 5 && n == name[4] - 48))
+      ((i == 4 && n == 0) || (i == 5 && i64(n) == name[4] - 48))
+    invariant len(name) == 8 && name[0] == 236 && name[1] == 132 && name[2] == 184 && name[3] == 237 &&
+      name[4] == 138 && name[5] == 184 && name[6] == 32 && 49 <= name[7] && name[7] <= 57 ==>
+      ((i == 7 && n == 0) || (i == 8 && i64(n) == name[7] - 48))
     decreases len(name) - i
   {
-    let b: i64 = name[i];
-    if b < 48 || b > 57 { return 0; }
-    let digit: i64 = b - 48;
-    if n > (9007199254740991 - digit) / 10 { return 0; }
+    let b: u8 = u8(name[i]);
+    if b < 48 || b > 57 { return None; }
+    let digit: u64 = u64(b - 48);
+    if n > (9007199254740991 - digit) / 10 { return None; }
     n = 10 * n + digit;
     i = i + 1;
   }
-  return n;
+  return Some(n);
 }
 
-struct Builder { text: String }
+// A payload enum would be the natural shape; it is refused as a Vec element (GAPFIX11-D2), so both sides use a kind and
+// a struct. `text` is the leaf's JSON; `dir` / `size` / `a` / `b` belong to a split.
+pub enum NodeKind { Leaf, Split, Broken }
 
-fn push_text(text: str, inout out: Builder) -> bool ! alloc
-  requires len(out.text) <= 1099511627776
-  ensures len(out.text) <= 1099511627776
-  ensures result == (len(old(out).text) + len(text) <= 1099511627776)
-  ensures result ==> len(out.text) == len(old(out).text) + len(text)
+pub struct Node { kind: NodeKind, text: String, dir: String, size: String, a: usize, b: usize }
+
+// appends unless the key would pass 2^40 bytes
+fn push_text(inout out: String, text: str) -> bool ! alloc
+  requires len(out) <= 1099511627776
+  ensures len(out) <= 1099511627776
+  ensures result == (len(old(out)) + len(text) <= 1099511627776)
+  ensures result ==> len(out) == len(old(out)) + len(text)
+  ensures !result ==> len(out) == len(old(out))
 {
-  if len(text) > 1099511627776 - len(out.text) { return false; }
-  out.text = string_push_str(move out.text, text);
+  if len(text) > 1099511627776 - len(out) { return false; }
+  out = string_push_str(move out, text);
   return true;
 }
 
-fn walk(kind: [i64], left: [i64], right: [i64], dir: Vec<String>,
-        size: Vec<String>, leaf: Vec<String>, i: i64, emit: bool, inout out: Builder) -> bool ! alloc
-  requires len(left) == len(kind) && len(right) == len(kind) && len(dir) == len(kind) &&
-    len(size) == len(kind) && len(leaf) == len(kind)
-  requires 0 <= i && i < len(kind)
-  requires len(out.text) <= 1099511627776
-  ensures len(out.text) <= 1099511627776
-  ensures !emit ==> len(out.text) == len(old(out).text)
-  ensures !emit && kind[i] == 2 ==> result
-  ensures kind[i] != 1 && kind[i] != 2 ==> !result
-  decreases len(kind) - i
+fn walk(nodes: Vec<Node>, i: usize, emit: bool, inout out: String) -> bool ! alloc
+  requires i < len(nodes)
+  requires len(out) <= 1099511627776
+  ensures len(out) <= 1099511627776
+  ensures !emit ==> len(out) == len(old(out))
+  ensures !emit && nodes[i].kind == NodeKind::Leaf ==> result
+  ensures nodes[i].kind == NodeKind::Broken ==> !result
+  decreases len(nodes) - i
 {
-  if kind[i] == 2 {
-    if emit { return push_text(vec_get::<String>(leaf, i), inout out); }
-    return true;
+  let n: ref Node = vec_get::<Node>(nodes, i);
+  match n.kind {
+    NodeKind::Leaf => {
+      if emit { return push_text(inout out, n.text); }
+      return true;
+    }
+    NodeKind::Split => {
+      let a: usize = n.a;
+      let b: usize = n.b;
+      if a <= i || a >= len(nodes) || b <= i || b >= len(nodes) { return false; }
+      if emit {
+        if !push_text(inout out, "[") { return false; }
+        if !push_text(inout out, n.dir) { return false; }
+        if !push_text(inout out, ",") { return false; }
+        if !push_text(inout out, n.size) { return false; }
+        if !push_text(inout out, ",") { return false; }
+      }
+      if !walk(nodes, a, emit, inout out) { return false; }
+      if emit { if !push_text(inout out, ",") { return false; } }
+      if !walk(nodes, b, emit, inout out) { return false; }
+      if emit { if !push_text(inout out, "]") { return false; } }
+      return true;
+    }
+    NodeKind::Broken => { return false; }
   }
-  if kind[i] != 1 { return false; }
-  let a: i64 = left[i];
-  let b: i64 = right[i];
-  if a <= i || a >= len(kind) || b <= i || b >= len(kind) { return false; }
-  if emit {
-    if !push_text("[", inout out) { return false; }
-    if !push_text(vec_get::<String>(dir, i), inout out) { return false; }
-    if !push_text(",", inout out) { return false; }
-    if !push_text(vec_get::<String>(size, i), inout out) { return false; }
-    if !push_text(",", inout out) { return false; }
-  }
-  if !walk(kind, left, right, dir, size, leaf, a, emit, inout out) { return false; }
-  if emit { if !push_text(",", inout out) { return false; } }
-  if !walk(kind, left, right, dir, size, leaf, b, emit, inout out) { return false; }
-  if emit { if !push_text("]", inout out) { return false; } }
-  return true;
 }
 
-pub fn set_identity(id: str, copy: bool, name: str, layout_ok: bool, auto: i64,
-                    kind: [i64], left: [i64], right: [i64], dir: Vec<String>,
-                    size: Vec<String>, leaf: Vec<String>, root: i64) -> Option<String> ! alloc
+// `auto` is Some only for a safe integer >= 0 (host)
+pub fn set_identity(id: str, copy: bool, name: str, layout_ok: bool, auto: Option<u64>, nodes: Vec<Node>,
+                    root: usize) -> Option<String> ! alloc
   ensures len(id) == 0 || copy || !layout_ok || len(name) == 0 ==> !is_some(result)
-  ensures len(left) != len(kind) || len(right) != len(kind) || len(dir) != len(kind) ||
-    len(size) != len(kind) || len(leaf) != len(kind) || root < 0 || root >= len(kind) ==> !is_some(result)
-  ensures len(id) > 0 && !copy && layout_ok && string_eq(name, "x") && auto == 0 &&
-    len(kind) == 1 && len(left) == 1 && len(right) == 1 && len(dir) == 1 &&
-    len(size) == 1 && len(leaf) == 1 && root == 0 && kind[0] == 2 ==> is_some(result) && len(some_val(result)) == 6
+  ensures root >= len(nodes) ==> !is_some(result)
+  ensures len(id) > 0 && !copy && layout_ok && string_eq(name, "x") && !is_some(auto) &&
+    len(nodes) == 1 && root == 0 && nodes[0].kind == NodeKind::Leaf ==> is_some(result) && len(some_val(result)) == 6
 {
   if len(id) == 0 || copy || !layout_ok { return None; }
   let cleaned: String = clean_set_name(name);
   if len(cleaned) == 0 { return None; }
-  let n: i64 = len(kind);
-  if len(left) != n || len(right) != n || len(dir) != n || len(size) != n ||
-    len(leaf) != n || root < 0 || root >= n { return None; }
-  let number: i64 = if 0 <= auto && auto <= 9007199254740991 { auto } else { legacy_auto(cleaned) };
-  let tag: str = if number >= 1 { "auto:" } else { "name:" };
-  let mut out: Builder = Builder { text: string_with_capacity(6 + len(cleaned)) };
-  out.text = string_push_str(move out.text, tag);
-  if !push_text(cleaned, inout out) { return None; }
-  if number >= 1 { out.text = string_push_char(move out.text, 58); }
-  if !walk(kind, left, right, dir, size, leaf, root, number >= 1, inout out) { return None; }
-  let key: String = move out.text;
-  out.text = string_new();
-  return Some(move key);
+  if root >= len(nodes) { return None; }
+  let mut number: u64 = 0;
+  match auto {
+    Some(n) => { number = n; }
+    None => {
+      match legacy_auto(cleaned) {
+        Some(n) => { number = n; }
+        None => { number = 0; }
+      }
+    }
+  }
+  let emit: bool = number >= 1;
+  let tag: ref str = if emit { "auto:" } else { "name:" };
+  let mut out: String = string_with_capacity(6 + i64(len(cleaned)));
+  out = string_push_str(move out, tag);
+  if !push_text(inout out, cleaned) { return None; }
+  if emit { if !push_text(inout out, ":") { return None; } }
+  if !walk(nodes, root, emit, inout out) { return None; }
+  return Some(move out);
 }

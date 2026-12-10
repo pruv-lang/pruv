@@ -60,7 +60,8 @@ const policyLines = [
   "// 다중대화창 세트의 한도(docs/notes/pane-sets-2026-11-05.md). 화면(src/renderer/pane-sets.ts)과 AI 화면 명령 표(screen-ai-commands.ts)가 같은 값을 쓰도록 한 곳에 둔다.",
   "/** 화면 저장소(localStorage)의 세트 목록 캐시 키(연결 창은 끝에 '@<호스트 번호>'가 붙는다, storage-scope.ts). 화면과 주 프로세스(옛 원본 꺼내기)가 같은 이름을 쓴다. */",
   "export const PANE_SETS_STORAGE_KEY = 'lair-next.paneSets.v1';",
-  "/** 세트 수 상한(⌃⌘1–9 와 맞춘다). */",
+  "export const PANE_SET_LAST_CHOSEN_KEY = 'lair-next.paneSets.lastChosen';",
+  "/** 세트 수 상한(Cmd/Ctrl+1–9 와 맞춘다). */",
   "export const PANE_SETS_MAX = 9;",
   "/** 옛 자료·요청 한 번에 읽어 들이는 세트·번호 수 상한(세트 상한 9 보다 넉넉히, 깨진 큰 자료만 거른다). 백엔드 입력 검사와 화면의 옛 원문 읽기가 같이 쓴다. */",
   "export const PANE_SETS_IMPORT_MAX = 64;",
@@ -70,8 +71,8 @@ const policyLines = [
   "export const PANE_SET_RECORD_MAX = 256 * 1024;"
 ];
 const dictionary = {
-  354: "  'panes.sets.defaultName': '세트 {n}',",
-  802: "  'panes.sets.defaultName': 'Set {n}',",
+  361: "  'panes.sets.defaultName': '세트 {n}',",
+  816: "  'panes.sets.defaultName': 'Set {n}',",
 };
 function read(path) {
   return readFileSync(join(copy, 'src', path), 'utf8').split(/\r?\n/);
@@ -86,8 +87,8 @@ const panes = read('shared/i18n/panes.ts');
 for (const [line, content] of Object.entries(dictionary)) {
   assert.equal(panes[Number(line) - 1], content, `panes.ts:${line}`);
 }
-const ko = dictionary[354].split("'")[3];
-const en = dictionary[802].split("'")[3];
+const ko = dictionary[361].split("'")[3];
+const en = dictionary[816].split("'")[3];
 const policy = pin('shared/pane-sets-policy.ts', policyLines);
 const identity = pin('logic/pane-set-identity.ts', identityLines);
 const ts = policy + '\n' +
@@ -101,14 +102,15 @@ const cases = [];
 const hex = s => Buffer.from(s).toString('hex') || '-';
 const MAX = Number.MAX_SAFE_INTEGER;
 const spaces = [...'\x09\x0a\x0b\x0c\x0d \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'];
-const add = (input, expected, kd = '') => cases.push({input, expected, kd});
+let fixed = false;
+const add = (input, expected, kd = '') => cases.push({input, expected, kd, fixed});
 const half = s => /[\uD800-\uDBFF]$/.test(s);
 function clean(s) {
   const value = oracle.cleanSetName(s);
   add('clean ' + hex(s), hex(half(value) ? value.slice(0, -1) : value), half(value) ? 'KD-1' : '');
 }
 function legacy(s) {
-  add('legacy ' + hex(s), String(oracle.legacyAuto(s) ?? 0));
+  add('legacy ' + hex(s), String(oracle.legacyAuto(s) ?? 'none'));
 }
 
 const leaf = (paneId = 'a') => ({type: 'leaf', paneId});
@@ -124,7 +126,7 @@ const stringify = value => JSON.stringify(value, (_key, item) =>
 function flatten(layout) {
   const columns = [[], [], [], [], [], []];
   const ok = !!layout && typeof layout.panes === 'object' && !!layout.panes;
-  if (!ok) return { columns, ok, root: -1 };
+  if (!ok) return { columns, ok, root: 0 };
   const stack = [[layout.tree, -1, 0]];
   while (stack.length) {
     const [node, parent, side] = stack.pop();
@@ -132,7 +134,7 @@ function flatten(layout) {
     if (parent >= 0) columns[side][parent] = i;
     const isSplit = node?.type === 'split';
     const isLeaf = node?.type === 'leaf' && typeof node.paneId === 'string';
-    const row = [isSplit ? 1 : isLeaf ? 2 : 0, -1, -1,
+    const row = [isSplit ? 1 : isLeaf ? 2 : 0, 0, 0,
       isSplit ? String(node.dir) : '', isSplit ? String(node.sizeA) : '',
       isLeaf ? stringify(layout.panes[node.paneId] ?? null) : ''];
     row.forEach((value, col) => columns[col].push(value));
@@ -144,11 +146,8 @@ function flatten(layout) {
 function encode(r, { columns, root, ok }) {
   const id = typeof r.id === 'string' ? r.id : '';
   const name = typeof r.name === 'string' ? r.name : '';
-  let auto = -1n;
-  if (Number.isInteger(r.auto)) {
-    const n = BigInt(r.auto);
-    if (n >= -(1n << 63n) && n < (1n << 63n)) auto = n;
-  }
+  // the host passes `auto` only for a safe integer >= 0
+  const auto = Number.isSafeInteger(r.auto) && r.auto >= 0 ? String(r.auto + 0) : 'none';
   return ['identity', hex(id), Number(!!r.copy), hex(name), Number(ok), auto, root,
     ...columns.flatMap((col, i) => [col.length, ...col.map(i < 3 ? String : hex)])].join(' ');
 }
@@ -192,7 +191,7 @@ function identityCase(r, deep = false) {
   add(encode(r, flat), expected === null ? 'none' : hex(expected), kd);
 }
 
-add('constants', [hex(oracle.PANE_SETS_STORAGE_KEY), oracle.PANE_SETS_MAX,
+add('constants', [hex(oracle.PANE_SETS_STORAGE_KEY), hex(oracle.PANE_SET_LAST_CHOSEN_KEY), oracle.PANE_SETS_MAX,
   oracle.PANE_SETS_IMPORT_MAX, oracle.PANE_SET_NAME_MAX, oracle.PANE_SET_RECORD_MAX,
   hex(ko), hex(en)].join(' '));
 for (const s of ['', 'x', ' ', '\0', '\u0085', ...spaces.flatMap(s => [s, s + 'a' + s + 'b' + s]),
@@ -216,18 +215,40 @@ for (const override of [{id: ''}, {id: 3}, {copy: true}, {copy: 'yes'},
   identityCase(record('Set 5', leaf(), undefined, override));
 }
 // Wire-only invalid layouts and a valid nonzero root.
-for (const fault of ['length', 'negative', 'oob', 'backedge', 'self', 'child-oob', 'shifted']) {
+for (const fault of ['oob', 'backedge', 'self', 'child-oob', 'shifted']) {
   const r = record('Set 1', split(leaf(), leaf('missing')));
   const flat = flatten(r.layout);
-  if (fault === 'length') flat.columns[5].pop();
-  if (fault === 'negative') flat.root = -1;
   if (fault === 'oob') flat.root = 3;
-  if (fault === 'backedge') { flat.root = 1; flat.columns[0][1] = 1; flat.columns[1][1] = 0; }
+  if (fault === 'backedge') { flat.root = 1; flat.columns[0][1] = 1; flat.columns[1][1] = 0; flat.columns[2][1] = 2; }
   if (fault === 'self') flat.columns[2][0] = 0;
   if (fault === 'child-oob') flat.columns[2][0] = 3;
   if (fault === 'shifted') flat.root = 2;
   add(encode(r, flat), fault === 'shifted' ? hex('auto:Set 1:null') : 'none');
 }
+
+// LMAPWXWY-T1: fixed inputs the random generator rarely makes. A lone surrogate is not UTF-8: host-side, not made here.
+fixed = true;
+const odd = [...Array.from({length: 32}, (_, k) => String.fromCharCode(k)), '"', '\\', '\u2028', '\u2029', '\ufeff', '\u00a0', '\u3000'];
+for (const c of odd) {
+  for (const s of [c, c + 'a', 'a' + c, 'a' + c + 'b']) clean(s);
+  legacy('Set 1' + c);
+  identityCase(record('a' + c + 'b', leaf(), 0));
+  identityCase(record(c, leaf(), 1));
+  identityCase(record('Set 1', leaf(), undefined, {id: c}));
+  identityCase({id: 'id', name: 'Set 1', layout: {tree: leaf(), panes: {a: c}}});
+  identityCase(record('Set 1', split(leaf(), leaf('missing'), c, c), 1));
+}
+// empty node list, a single broken node, flag-only records
+add(encode(record('x', leaf(), 0), {columns: [[], [], [], [], [], []], ok: true, root: 0}), 'none');
+identityCase(record('x', {type: 'unknown'}, 0));
+identityCase(record('Set 1', leaf(), 1, {copy: true}));
+identityCase(record('Set 1', leaf(), 1, {layout: null}));
+for (const name of ['x', 'Set 1', 'Set 0', 'Set 01', '세트 9007199254740992', '세트 9007199254740991']) {
+  legacy(name);
+  for (const auto of [undefined, 0, MAX]) identityCase(record(name, split(leaf(), leaf('missing')), auto));
+}
+fixed = false;
+
 let deep = leaf();
 for (let i = 0; i < 10000; i++) deep = split(deep, leaf('missing'));
 identityCase(record('Set 1', deep), true);
