@@ -4,8 +4,8 @@
 
 pub enum RunEvent { Pending, Latest }
 
-// SCHEDULE_AUTO_RESULTS, plus `Other`. `Ok` as a variant name is a parse error (LMAPPLAN131-G1).
-pub enum RunResult { Okay, Empty, Fail, Timeout, Other }
+// SCHEDULE_AUTO_RESULTS, plus `Other`.
+pub enum RunResult { Ok, Empty, Fail, Timeout, Other }
 
 // scheduleRunEvent (l9-14): `first` is the truthiness of `pending[0]`
 pub fn schedule_run_event(repeat_is_github: bool, has_github: bool, first: bool, has_latest: bool) -> Option<RunEvent>
