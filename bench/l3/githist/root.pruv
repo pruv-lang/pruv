@@ -1,20 +1,20 @@
-// LMAP-AT: Lair b90b6c53 src/backend/git-history.ts, the sync parsers, ported from hand/githist.rs with the same
-// structure (README.md has the table and the known differences): the constants FILES_MAX / OUTPUT_LIMIT / OID / FS /
-// RS (as fns, LMAPAL-G2), firstLine, checkedPath / checkedOid (bool drivers: throw is false), parseRefs, records,
+// LMAP-AT / LMAP-ACK: Lair dc75b4738 src/backend/git-history.ts, the sync parsers, ported from hand/githist.rs with
+// the same structure (README.md has the table and the known differences): the constants FILES_MAX / OUTPUT_LIMIT / OID /
+// FS / RS (as fns, LMAPAL-G2), firstLine, checkedPath / checkedOid (bool drivers: throw is false), parseRefs, records,
 // configKey, trackCounts, parseNameStatus and unquote. Text is UTF-8 (`str`); `===` on strings is byte equality;
 // `.length` counts UTF-16 units by hand. `trim()` is ASCII (KD-1), `toLowerCase()` is ASCII (KD-2), the 300-unit cut
 // stops before a pair (KD-3), counts saturate at 2^53 (KD-4).
 
 // ---------------------------------------------------------------- constants (git-history.ts:10-18)
 // `const FILES_MAX = 2000`
-pub fn files_max() -> i64
+pub fn files_max() -> usize
   ensures result == 2000
 {
   return 2000;
 }
 
 // `const OUTPUT_LIMIT = 4 * 1024 * 1024`
-pub fn output_limit() -> i64
+pub fn output_limit() -> usize
   ensures result == 4194304
 {
   return 4194304;
@@ -44,88 +44,88 @@ pub fn is_oid(value: str) -> bool
 }
 
 // `const FS = '\x1f'` (the one UTF-16 unit, as its code)
-pub fn fs() -> i64
+pub fn fs() -> u8
   ensures result == 31
 {
   return 31;
 }
 
 // `const RS = '\x1e'`
-pub fn rs() -> i64
+pub fn rs() -> u8
   ensures result == 30
 {
   return 30;
 }
 
-// `CommitFile['kind']` codes
-fn kind_modified() -> i64 { return 0; }
-fn kind_added() -> i64 { return 1; }
-fn kind_deleted() -> i64 { return 2; }
-fn kind_renamed() -> i64 { return 3; }
-
-// `HistoryRef['kind']` codes
-fn ref_branch() -> i64 { return 0; }
-fn ref_head() -> i64 { return 1; }
-fn ref_tag() -> i64 { return 2; }
-fn ref_remote() -> i64 { return 3; }
-
 // JS `Number` of a digit run past 2^53 is not exact (KD-4): the count saturates here.
-pub const COUNT_CAP: i64 = 9007199254740992;
+pub const COUNT_CAP: usize = 9007199254740992;
 
 // `firstLine` keeps at most 300 UTF-16 units.
-pub const LINE_UNITS: i64 = 300;
+pub const LINE_UNITS: usize = 300;
 
 // `checkedPath` takes at most 4096 UTF-16 units.
-pub const PATH_UNITS: i64 = 4096;
+pub const PATH_UNITS: usize = 4096;
 
 // Texts the contracts take (git output is read up to OUTPUT_LIMIT; 2^34 leaves room for every count).
-pub const TEXT_LIMIT: i64 = 17179869184;
+pub const TEXT_LIMIT: usize = 17179869184;
 
-struct HistoryRef { name: String, kind: i64, head: bool }
+// `CommitFile['kind']`
+pub enum Kind { Modified, Added, Deleted, Renamed }
+
+// `HistoryRef['kind']`
+pub enum RefKind { Branch, Head, Tag, Remote }
+
+pub struct HistoryRef { name: String, kind: RefKind, head: bool }
 
 // `CommitFile` without the fields parseNameStatus never sets
-struct CommitFile { path: String, old_path: Option<String>, kind: i64 }
+pub struct CommitFile { path: String, old_path: Option<String>, kind: Kind }
+
+// `trackCounts`' result
+pub struct Track { ahead: usize, behind: usize }
 
 // ---------------------------------------------------------------- text helpers
 // `trim()` by ASCII (KD-1).
-fn is_space(c: i64) -> bool
+fn is_space(c: u8) -> bool
   ensures result == (c == 32 || (c >= 9 && c <= 13))
 {
   return c == 32 || (c >= 9 && c <= 13);
 }
 
 // `t[at..hi]` starts with `p`.
-fn has_at(t: str, at: i64, hi: i64, p: str) -> bool
-  requires 0 <= at && at <= hi && hi <= len(t)
-  ensures result == (at + len(p) <= hi && (forall k in 0..len(p): t[at + k] == p[k]))
+fn has_at(t: str, at: usize, hi: usize, p: str) -> bool
+  requires at <= hi && hi <= len(t)
+  ensures result == (i64(at) + len(p) <= i64(hi) && (forall k in 0..len(p): t[i64(at) + k] == p[k]))
 {
-  return at + len(p) <= hi && eq_range(t, at, p, 0, len(p));
+  return len(p) <= hi - at && eq_range(t, i64(at), p, 0, len(p));
 }
 
-// The first `c` in `s[a..b]`, or `b`.
-fn find_from(s: str, a: i64, b: i64, c: i64) -> i64
-  requires 0 <= a && a <= b && b <= len(s)
-  ensures a <= result && result <= b
-  ensures result == b || s[result] == c
-  ensures forall q in a..result: s[q] != c
+// The first `c` in `s[a..b]`.
+fn find_from(s: str, a: usize, b: usize, c: u8) -> Option<usize>
+  requires a <= b && b <= len(s)
+  ensures is_some(result) ==> a <= some_val(result) && some_val(result) < b && s[some_val(result)] == i64(c)
+  ensures is_some(result) ==> (forall q in i64(a)..i64(some_val(result)): s[q] != i64(c))
+  ensures !is_some(result) ==> (forall q in i64(a)..i64(b): s[q] != i64(c))
 {
-  let mut k: i64 = a;
-  while k < b && s[k] != c
+  let mut k: usize = a;
+  while k < b
     invariant a <= k && k <= b
-    invariant forall q in a..k: s[q] != c
+    invariant forall q in i64(a)..i64(k): s[q] != i64(c)
     decreases b - k
   {
+    if s[k] == c {
+      return Some(k);
+    }
     k = k + 1;
   }
-  return k;
+  return None;
 }
 
-fn trim_lo(s: str, a: i64, b: i64) -> i64
-  requires 0 <= a && a <= b && b <= len(s)
+fn trim_lo(s: str, a: usize, b: usize) -> usize
+  requires a <= b && b <= len(s)
   ensures a <= result && result <= b
-  ensures result == b || !is_space(s[result])
+  ensures result == b || !(s[result] == 32 || (s[result] >= 9 && s[result] <= 13))
 {
-  let mut lo: i64 = a;
+  let mut lo: usize = a;
   while lo < b && is_space(s[lo])
     invariant a <= lo && lo <= b
     decreases b - lo
@@ -135,12 +135,12 @@ fn trim_lo(s: str, a: i64, b: i64) -> i64
   return lo;
 }
 
-fn trim_hi(s: str, lo: i64, b: i64) -> i64
-  requires 0 <= lo && lo <= b && b <= len(s)
+fn trim_hi(s: str, lo: usize, b: usize) -> usize
+  requires lo <= b && b <= len(s)
   ensures lo <= result && result <= b
-  ensures result == lo || !is_space(s[result - 1])
+  ensures result == lo || !(s[result - 1] == 32 || (s[result - 1] >= 9 && s[result - 1] <= 13))
 {
-  let mut hi: i64 = b;
+  let mut hi: usize = b;
   while hi > lo && is_space(s[hi - 1])
     invariant lo <= hi && hi <= b
     decreases hi - lo
@@ -151,26 +151,19 @@ fn trim_hi(s: str, lo: i64, b: i64) -> i64
 }
 
 // s[lo..hi]; every cut is next to an ASCII byte or at the ends, so the check is never false on a str.
-fn copy_span(s: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(s)
+fn copy_span(s: str, lo: usize, hi: usize) -> String ! alloc
+  requires lo <= hi && hi <= len(s)
   ensures len(result) <= hi - lo
 {
-  if is_char_boundary(s, lo) && is_char_boundary(s, hi) {
-    return string_from(subview(s, lo, hi));
+  if is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return string_from(subview(s, i64(lo), i64(hi)));
   }
   return string_new();
 }
 
-// A String field as a new String.
-fn copy_text(s: str) -> String ! alloc
-  ensures len(result) == len(s)
-{
-  return string_from(s);
-}
-
 // UTF-16 units of the char whose UTF-8 byte is `c`: 2 for a 4-byte lead, 1 for ASCII or a lead, 0 for a continuation.
-fn units_of(c: i64) -> i64
-  ensures 0 <= result && result <= 2
+fn units_of(c: u8) -> usize
+  ensures result <= 2
   ensures c < 128 ==> result == 1
 {
   if c >= 240 {
@@ -183,13 +176,14 @@ fn units_of(c: i64) -> i64
 }
 
 // `.length` of s (UTF-16 units).
-fn utf16_len(s: str) -> i64
-  ensures 0 <= result && result <= 2 * len(s)
+fn utf16_len(s: str) -> usize
+  requires len(s) <= TEXT_LIMIT
+  ensures result <= 2 * len(s)
 {
-  let mut units: i64 = 0;
-  let mut k: i64 = 0;
+  let mut units: usize = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s) && 0 <= units && units <= 2 * k
+    invariant k <= len(s) && units <= 2 * k
     decreases len(s) - k
   {
     units = units + units_of(s[k]);
@@ -200,20 +194,19 @@ fn utf16_len(s: str) -> i64
 
 // ---------------------------------------------------------------- firstLine (git-history.ts:38)
 // The end of the longest prefix of s[lo..hi] with at most `max` UTF-16 units that does not end inside a pair (KD-3).
-fn unit_cut(s: str, lo: i64, hi: i64, max: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(s) && 2 <= max && max <= TEXT_LIMIT
+fn unit_cut(s: str, lo: usize, hi: usize, max: usize) -> usize
+  requires lo <= hi && hi <= len(s) && 2 <= max && max <= TEXT_LIMIT
   ensures lo <= result && result <= hi
   ensures lo < hi ==> lo < result
 {
-  let mut units: i64 = 0;
-  let mut k: i64 = lo;
+  let mut units: usize = 0;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k && k <= hi && 0 <= units && units <= max
-    invariant k == lo || units >= 1 || k > lo
+    invariant lo <= k && k <= hi && units <= max
     invariant k > lo || units == 0
     decreases hi - k
   {
-    let u: i64 = units_of(s[k]);
+    let u: usize = units_of(s[k]);
     if units + u > max {
       break;
     }
@@ -228,16 +221,15 @@ pub fn first_line(text: str) -> String ! alloc
   requires len(text) <= TEXT_LIMIT
   ensures len(result) <= len(text)
 {
-  let n: i64 = len(text);
-  let mut a: i64 = 0;
+  let n: usize = len(text);
+  let mut a: usize = 0;
   while a <= n
-    invariant 0 <= a && a <= n + 1
-    invariant a == 0 || a >= 1
+    invariant a <= n + 1
     decreases n + 1 - a
   {
-    let e: i64 = find_from(text, a, n, 10);
-    let lo: i64 = trim_lo(text, a, e);
-    let hi: i64 = trim_hi(text, lo, e);
+    let e: usize = match find_from(text, a, n, 10) { Some(x) => x, None => n };
+    let lo: usize = trim_lo(text, a, e);
+    let hi: usize = trim_hi(text, lo, e);
     if lo < hi {
       return copy_span(text, lo, unit_cut(text, lo, hi, LINE_UNITS));
     }
@@ -250,7 +242,7 @@ pub fn first_line(text: str) -> String ! alloc
 }
 
 // ---------------------------------------------------------------- checkedPath / checkedOid (git-history.ts:41, 47)
-fn is_alpha(c: i64) -> bool
+fn is_alpha(c: u8) -> bool
   ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122))
 {
   return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
@@ -258,18 +250,19 @@ fn is_alpha(c: i64) -> bool
 
 // `value.split('/').some(part => part === '' || part === '.' || part === '..')`
 fn has_bad_part(value: str) -> bool
+  requires len(value) <= TEXT_LIMIT
   ensures len(value) == 0 ==> result
   ensures len(value) >= 1 && value[0] == 47 ==> result
 {
-  let n: i64 = len(value);
-  let mut a: i64 = 0;
+  let n: usize = len(value);
+  let mut a: usize = 0;
   while a <= n
-    invariant 0 <= a && a <= n + 1
+    invariant a <= n + 1
     invariant a == 0 || (n >= 1 && value[0] != 47)
     decreases n + 1 - a
   {
-    let e: i64 = find_from(value, a, n, 47);
-    let w: i64 = e - a;
+    let e: usize = match find_from(value, a, n, 47) { Some(x) => x, None => n };
+    let w: usize = e - a;
     if w == 0 || (w == 1 && value[a] == 46) || (w == 2 && value[a] == 46 && value[a + 1] == 46) {
       return true;
     }
@@ -288,14 +281,22 @@ pub fn checked_path(value: str) -> bool
   ensures result ==> (forall q in 0..len(value): value[q] != 0 && value[q] != 92)
   ensures result ==> !(len(value) >= 2 && ((value[0] >= 65 && value[0] <= 90) || (value[0] >= 97 && value[0] <= 122)) && value[1] == 58)
 {
-  let n: i64 = len(value);
+  let n: usize = len(value);
   if n == 0 || utf16_len(value) > PATH_UNITS {
     return false;
   }
-  if find_from(value, 0, n, 0) < n || find_from(value, 0, n, 92) < n || value[0] == 47 {
+  match find_from(value, 0, n, 0) {
+    Some(k) => { return false; }
+    None => {}
+  }
+  match find_from(value, 0, n, 92) {
+    Some(k) => { return false; }
+    None => {}
+  }
+  if value[0] == 47 {
     return false;
   }
-  if n >= 2 && is_alpha(value[0]) && value[1] == 58 {
+  if n >= 2 && is_alpha(u8(value[0])) && value[1] == 58 {
     return false;
   }
   return !has_bad_part(value);
@@ -311,22 +312,22 @@ pub fn checked_oid(value: str) -> bool
 
 // ---------------------------------------------------------------- parseRefs (git-history.ts:73)
 // A line terminator at s[k] (LF, CR, U+2028, U+2029): what `.` does not match.
-fn is_terminator_at(s: str, k: i64, hi: i64) -> bool
-  requires 0 <= k && k < hi && hi <= len(s)
+fn is_terminator_at(s: str, k: usize, hi: usize) -> bool
+  requires k < hi && hi <= len(s)
   ensures (s[k] == 10 || s[k] == 13) ==> result
 {
   return s[k] == 10 || s[k] == 13 || (s[k] == 226 && k + 2 < hi && s[k + 1] == 128 && (s[k + 2] == 168 || s[k + 2] == 169));
 }
 
 // `/^HEAD -> (refs\/heads\/.+)$/` on s[lo..hi]: the prefix, then one or more chars that are not line terminators.
-fn is_arrow(s: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(s)
+fn is_arrow(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s) && len(s) <= TEXT_LIMIT
   ensures result ==> lo + 19 < hi
 {
   if !has_at(s, lo, hi, "HEAD -> refs/heads/") || lo + 19 >= hi {
     return false;
   }
-  let mut k: i64 = lo + 19;
+  let mut k: usize = lo + 19;
   while k < hi
     invariant lo + 19 <= k && k <= hi
     decreases hi - k
@@ -339,68 +340,67 @@ fn is_arrow(s: str, lo: i64, hi: i64) -> bool
   return true;
 }
 
-fn new_ref(s: str, lo: i64, hi: i64, kind: i64, head: bool) -> HistoryRef ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(s)
-  ensures result.kind == kind && result.head == head
+fn new_ref(s: str, lo: usize, hi: usize, kind: RefKind, head: bool) -> HistoryRef ! alloc
+  requires lo <= hi && hi <= len(s)
+  ensures result.head == head
 {
   return HistoryRef { name: copy_span(s, lo, hi), kind: kind, head: head };
 }
 
 // One `raw.trim()` token s[lo..hi] (not empty); pushes at most one ref.
-fn push_ref(take refs: Vec<HistoryRef>, s: str, lo: i64, hi: i64) -> Vec<HistoryRef> ! alloc
-  requires 0 <= lo && lo < hi && hi <= len(s) && len(refs) < TEXT_LIMIT
+fn push_ref(take refs: Vec<HistoryRef>, s: str, lo: usize, hi: usize) -> Vec<HistoryRef> ! alloc
+  requires lo < hi && hi <= len(s) && len(s) <= TEXT_LIMIT && len(refs) < TEXT_LIMIT
   ensures len(result) <= len(refs) + 1
 {
   if is_arrow(s, lo, hi) {
-    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 19, hi, ref_branch(), true));
+    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 19, hi, RefKind::Branch, true));
   }
   if hi - lo == 4 && has_at(s, lo, hi, "HEAD") {
-    return vec_push::<HistoryRef>(move refs, new_ref(s, lo, hi, ref_head(), true));
+    return vec_push::<HistoryRef>(move refs, new_ref(s, lo, hi, RefKind::Head, true));
   }
   if has_at(s, lo, hi, "tag: refs/tags/") {
-    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 15, hi, ref_tag(), false));
+    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 15, hi, RefKind::Tag, false));
   } else if has_at(s, lo, hi, "refs/heads/") {
-    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 11, hi, ref_branch(), false));
+    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 11, hi, RefKind::Branch, false));
   } else if has_at(s, lo, hi, "refs/remotes/") && !(hi - lo >= 5 && has_at(s, hi - 5, hi, "/HEAD")) {
-    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 13, hi, ref_remote(), false));
+    return vec_push::<HistoryRef>(move refs, new_ref(s, lo + 13, hi, RefKind::Remote, false));
   }
   return move refs;
 }
 
-// The first `, ` in s[a..], or len(s).
-fn find_sep(s: str, a: i64) -> i64
-  requires 0 <= a && a <= len(s)
-  ensures a <= result && result <= len(s)
-  ensures result == len(s) || (result + 1 < len(s) && s[result] == 44 && s[result + 1] == 32)
+// The first `, ` in s[a..].
+fn find_sep(s: str, a: usize) -> Option<usize>
+  requires a <= len(s) && len(s) <= TEXT_LIMIT
+  ensures is_some(result) ==> a <= some_val(result) && some_val(result) + 1 < len(s)
 {
-  let n: i64 = len(s);
-  let mut k: i64 = a;
-  while k + 1 < n && !(s[k] == 44 && s[k + 1] == 32)
+  let n: usize = len(s);
+  let mut k: usize = a;
+  while k + 1 < n
     invariant a <= k && k <= n
     decreases n - k
   {
+    if s[k] == 44 && s[k + 1] == 32 {
+      return Some(k);
+    }
     k = k + 1;
   }
-  if k + 1 < n {
-    return k;
-  }
-  return n;
+  return None;
 }
 
-fn parse_refs(decoration: str) -> Vec<HistoryRef> ! alloc
+pub fn parse_refs(decoration: str) -> Vec<HistoryRef> ! alloc
   requires len(decoration) <= TEXT_LIMIT
   ensures len(result) <= len(decoration)
 {
-  let n: i64 = len(decoration);
+  let n: usize = len(decoration);
   let mut refs: Vec<HistoryRef> = vec_new::<HistoryRef>();
-  let mut a: i64 = 0;
+  let mut a: usize = 0;
   while a <= n
-    invariant 0 <= a && a <= n + 2 && len(refs) <= a && len(refs) <= n
+    invariant a <= n + 2 && len(refs) <= a && len(refs) <= n
     decreases n + 2 - a
   {
-    let e: i64 = find_sep(decoration, a);
-    let lo: i64 = trim_lo(decoration, a, e);
-    let hi: i64 = trim_hi(decoration, lo, e);
+    let e: usize = match find_sep(decoration, a) { Some(x) => x, None => n };
+    let lo: usize = trim_lo(decoration, a, e);
+    let hi: usize = trim_hi(decoration, lo, e);
     if lo < hi {
       refs = push_ref(move refs, decoration, lo, hi);
     }
@@ -412,62 +412,6 @@ fn parse_refs(decoration: str) -> Vec<HistoryRef> ! alloc
   return move refs;
 }
 
-// `HistoryRef[]` per field (LMAPAH-G1: a record with a String field is no entry result)
-pub fn parse_refs_names(decoration: str) -> Vec<String> ! alloc
-  requires len(decoration) <= TEXT_LIMIT
-  ensures len(result) <= len(decoration)
-{
-  let r: Vec<HistoryRef> = parse_refs(decoration);
-  let mut out: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout out, len(r));
-  let mut k: i64 = 0;
-  while k < len(r)
-    invariant 0 <= k && k <= len(r) && len(out) == k
-    decreases len(r) - k
-  {
-    out = vec_push::<String>(move out, copy_text(vec_get::<HistoryRef>(r, k).name));
-    k = k + 1;
-  }
-  return move out;
-}
-
-pub fn parse_refs_kinds(decoration: str) -> Vec<i64> ! alloc
-  requires len(decoration) <= TEXT_LIMIT
-  ensures len(result) <= len(decoration)
-{
-  let r: Vec<HistoryRef> = parse_refs(decoration);
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(r));
-  let mut k: i64 = 0;
-  while k < len(r)
-    invariant 0 <= k && k <= len(r) && len(out) == k
-    decreases len(r) - k
-  {
-    out = vec_push::<i64>(move out, vec_get::<HistoryRef>(r, k).kind);
-    k = k + 1;
-  }
-  return move out;
-}
-
-// `head: true` or no `head` field (false)
-pub fn parse_refs_head(decoration: str) -> Vec<bool> ! alloc
-  requires len(decoration) <= TEXT_LIMIT
-  ensures len(result) <= len(decoration)
-{
-  let r: Vec<HistoryRef> = parse_refs(decoration);
-  let mut out: Vec<bool> = vec_new::<bool>();
-  vec_reserve::<bool>(inout out, len(r));
-  let mut k: i64 = 0;
-  while k < len(r)
-    invariant 0 <= k && k <= len(r) && len(out) == k
-    decreases len(r) - k
-  {
-    out = vec_push::<bool>(move out, vec_get::<HistoryRef>(r, k).head);
-    k = k + 1;
-  }
-  return move out;
-}
-
 // ---------------------------------------------------------------- records (git-history.ts:89)
 // `out.split(RS)`, the last piece dropped, `/^\n+/` cut from each.
 pub fn records(out: str) -> Vec<String> ! alloc
@@ -475,19 +419,20 @@ pub fn records(out: str) -> Vec<String> ! alloc
   ensures len(result) <= len(out)
   ensures len(out) >= 1 && out[len(out) - 1] == 30 ==> len(result) >= 1
 {
-  let n: i64 = len(out);
+  let n: usize = len(out);
   let mut pieces: Vec<String> = vec_new::<String>();
-  let mut a: i64 = 0;
+  let mut a: usize = 0;
   while a <= n
-    invariant 0 <= a && a <= n + 1 && len(pieces) <= a && len(pieces) <= n
+    invariant a <= n + 1 && len(pieces) <= a && len(pieces) <= n
     invariant len(pieces) >= 1 || a == 0
     decreases n + 1 - a
   {
-    let e: i64 = find_from(out, a, n, 30);
-    if e == n {
-      break;
+    let mut e: usize = 0;
+    match find_from(out, a, n, 30) {
+      Some(x) => { e = x; }
+      None => { break; }
     }
-    let mut lo: i64 = a;
+    let mut lo: usize = a;
     while lo < e && out[lo] == 10
       invariant a <= lo && lo <= e
       decreases e - lo
@@ -502,91 +447,100 @@ pub fn records(out: str) -> Vec<String> ! alloc
 
 // ---------------------------------------------------------------- configKey (git-history.ts:173)
 // `out + s[lo..hi].toLowerCase()` with ASCII case (KD-2): runs without A-Z are pushed as is.
-fn push_lower(take acc: String, s: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(s) && len(acc) + len(s) <= TEXT_LIMIT
-  requires is_char_boundary(s, lo) && is_char_boundary(s, hi)
+fn push_lower(take acc: String, s: str, lo: usize, hi: usize) -> String ! alloc
+  requires lo <= hi && hi <= len(s) && len(s) <= TEXT_LIMIT && len(acc) + len(s) <= TEXT_LIMIT
+  requires is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi))
   ensures len(result) == len(acc) + hi - lo
 {
-  let base: i64 = len(acc);
+  let base: usize = len(acc);
   let mut out: String = move acc;
-  let mut a: i64 = lo;
-  let mut k: i64 = lo;
+  let mut a: usize = lo;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= a && a <= k && k <= hi && len(out) == base + a - lo && is_char_boundary(s, a)
+    invariant lo <= a && a <= k && k <= hi && len(out) == base + a - lo && is_char_boundary(s, i64(a))
     decreases hi - k
   {
     if s[k] >= 65 && s[k] <= 90 {
-      out = string_push_str(move out, subview(s, a, k));
-      out = string_push_char(move out, s[k] + 32);
+      out = string_push_str(move out, subview(s, i64(a), i64(k)));
+      out = string_push_char(move out, i64(s[k]) + 32);
       a = k + 1;
     }
     k = k + 1;
   }
-  out = string_push_str(move out, subview(s, a, hi));
+  out = string_push_str(move out, subview(s, i64(a), i64(hi)));
   return move out;
 }
 
-// The last `.` in s, or len(s).
-fn find_last_dot(s: str) -> i64
-  ensures 0 <= result && result <= len(s)
-  ensures result == len(s) || s[result] == 46
-  ensures forall q in result + 1..len(s): s[q] != 46
-  ensures result == len(s) ==> (forall q in 0..len(s): s[q] != 46)
+// The last `.` in s.
+fn find_last_dot(s: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(s) && s[some_val(result)] == 46
+  ensures is_some(result) ==> (forall q in i64(some_val(result)) + 1..len(s): s[q] != 46)
+  ensures !is_some(result) ==> (forall q in 0..len(s): s[q] != 46)
 {
-  let mut k: i64 = len(s);
+  let mut k: usize = len(s);
   while k > 0
-    invariant 0 <= k && k <= len(s)
-    invariant forall q in k..len(s): s[q] != 46
+    invariant k <= len(s)
+    invariant forall q in i64(k)..len(s): s[q] != 46
     decreases k
   {
     if s[k - 1] == 46 {
-      return k - 1;
+      return Some(k - 1);
     }
     k = k - 1;
   }
-  return len(s);
+  return None;
 }
 
 pub fn config_key(key: str) -> String ! alloc
   requires len(key) <= TEXT_LIMIT / 4
   ensures len(result) == len(key)
 {
-  let n: i64 = len(key);
-  let first: i64 = find_from(key, 0, n, 46);
-  let last: i64 = find_last_dot(key);
-  let out: String = string_with_capacity(n);
-  if first == n || first == last {
-    return push_lower(move out, key, 0, n);
+  let n: usize = len(key);
+  let out: String = string_with_capacity(i64(n));
+  match find_from(key, 0, n, 46) {
+    Some(first) => {
+      match find_last_dot(key) {
+        Some(last) => {
+          if first != last {
+            let mut out2: String = push_lower(move out, key, 0, first);
+            out2 = string_push_str(move out2, subview(key, i64(first), i64(last)));
+            out2 = string_push_str(move out2, ".");
+            let from: usize = last + 1;
+            return push_lower(move out2, key, from, n);
+          }
+        }
+        None => {}
+      }
+    }
+    None => {}
   }
-  let mut out2: String = push_lower(move out, key, 0, first);
-  out2 = string_push_str(move out2, subview(key, first, last));
-  out2 = string_push_str(move out2, ".");
-  return push_lower(move out2, key, last + 1, n);
+  return push_lower(move out, key, 0, n);
 }
 
 // ---------------------------------------------------------------- trackCounts (git-history.ts:355)
 // `Number(new RegExp(word + '(\\d+)').exec(track)?.[1] ?? 0)`: the first `word` with a digit after it; the digits,
 // saturated at 2^53 (KD-4).
-fn track_count(track: str, word: str) -> i64
+fn track_count(track: str, word: str) -> usize
   requires len(track) <= TEXT_LIMIT && len(word) <= 8
-  ensures 0 <= result && result <= COUNT_CAP
+  ensures result <= COUNT_CAP
 {
-  let n: i64 = len(track);
-  let mut k: i64 = 0;
-  while k + len(word) < n
-    invariant 0 <= k && k <= n
+  let n: usize = len(track);
+  let w: usize = len(word);
+  let mut k: usize = 0;
+  while k + w < n
+    invariant k <= n
     decreases n - k
   {
-    let d: i64 = k + len(word);
+    let d: usize = k + w;
     if has_at(track, k, n, word) && track[d] >= 48 && track[d] <= 57 {
-      let mut v: i64 = 0;
-      let mut q: i64 = d;
+      let mut v: usize = 0;
+      let mut q: usize = d;
       while q < n && track[q] >= 48 && track[q] <= 57
-        invariant d <= q && q <= n && 0 <= v && v <= COUNT_CAP
+        invariant d <= q && q <= n && v <= COUNT_CAP
         decreases n - q
       {
         if v < COUNT_CAP {
-          v = v * 10 + (track[q] - 48);
+          v = v * 10 + usize(track[q] - 48);
           if v > COUNT_CAP {
             v = COUNT_CAP;
           }
@@ -600,194 +554,92 @@ fn track_count(track: str, word: str) -> i64
   return 0;
 }
 
-// `trackCounts(track)` per field
-pub fn track_ahead(track: str) -> i64
+pub fn track_counts(track: str) -> Track
   requires len(track) <= TEXT_LIMIT
-  ensures 0 <= result && result <= COUNT_CAP
+  ensures result.ahead <= COUNT_CAP && result.behind <= COUNT_CAP
 {
-  return track_count(track, "ahead ");
-}
-
-pub fn track_behind(track: str) -> i64
-  requires len(track) <= TEXT_LIMIT
-  ensures 0 <= result && result <= COUNT_CAP
-{
-  return track_count(track, "behind ");
+  return Track { ahead: track_count(track, "ahead "), behind: track_count(track, "behind ") };
 }
 
 // ---------------------------------------------------------------- parseNameStatus (git-history.ts:493)
 // The tokens of `out.split('\0')` with a last empty token popped: a token starts at `a` exactly when `a < len(out)`.
-fn parse_name_status(out: str, cut: bool) -> Vec<CommitFile> ! alloc
+pub fn parse_name_status(out: str, cut: bool) -> Vec<CommitFile> ! alloc
   requires len(out) <= TEXT_LIMIT
   ensures len(result) <= len(out)
-  ensures forall q in 0..len(result): 0 <= result[q].kind && result[q].kind <= 3
 {
-  let n: i64 = len(out);
+  let n: usize = len(out);
   let mut files: Vec<CommitFile> = vec_new::<CommitFile>();
-  let mut a: i64 = 0;
+  let mut a: usize = 0;
   while a < n
-    invariant 0 <= a && a <= n + 1 && 2 * len(files) <= a
-    invariant forall q in 0..len(files): 0 <= files[q].kind && files[q].kind <= 3
+    invariant a <= n + 1 && len(files) <= a && 2 * len(files) <= a
     decreases n + 1 - a
   {
-    let e: i64 = find_from(out, a, n, 0);
-    let mut code: i64 = -1;
+    let e: usize = match find_from(out, a, n, 0) { Some(x) => x, None => n };
+    // `status[0]`: none for an empty token
+    let mut code: Option<u8> = None;
     if e > a {
-      code = out[a];
+      code = Some(out[a]);
     }
     a = e + 1;
-    if code == 82 || code == 67 {
+    if code == Some(82) || code == Some(67) {
       if a >= n {
         break;
       }
-      let fe: i64 = find_from(out, a, n, 0);
-      let from: i64 = a;
+      let fe: usize = match find_from(out, a, n, 0) { Some(x) => x, None => n };
+      let from: usize = a;
       a = fe + 1;
       if a >= n {
         break;
       }
-      let te: i64 = find_from(out, a, n, 0);
-      let to: i64 = a;
+      let te: usize = match find_from(out, a, n, 0) { Some(x) => x, None => n };
+      let to: usize = a;
       a = te + 1;
-      if code == 82 {
-        files = vec_push::<CommitFile>(move files, CommitFile { path: copy_span(out, to, te), old_path: Some(copy_span(out, from, fe)), kind: kind_renamed() });
+      if code == Some(82) {
+        files = vec_push::<CommitFile>(move files, CommitFile { path: copy_span(out, to, te), old_path: Some(copy_span(out, from, fe)), kind: Kind::Renamed });
       } else {
-        files = vec_push::<CommitFile>(move files, CommitFile { path: copy_span(out, to, te), old_path: None, kind: kind_added() });
+        files = vec_push::<CommitFile>(move files, CommitFile { path: copy_span(out, to, te), old_path: None, kind: Kind::Added });
       }
     } else {
       if a >= n {
         break;
       }
-      let pe: i64 = find_from(out, a, n, 0);
-      let path: i64 = a;
+      let pe: usize = match find_from(out, a, n, 0) { Some(x) => x, None => n };
+      let path: usize = a;
       a = pe + 1;
-      let mut kind: i64 = kind_modified();
-      if code == 65 {
-        kind = kind_added();
-      } else if code == 68 {
-        kind = kind_deleted();
+      let mut kind: Kind = Kind::Modified;
+      if code == Some(65) {
+        kind = Kind::Added;
+      } else if code == Some(68) {
+        kind = Kind::Deleted;
       }
       files = vec_push::<CommitFile>(move files, CommitFile { path: copy_span(out, path, pe), old_path: None, kind: kind });
     }
   }
   if cut && len(files) > 0 {
-    let keep: i64 = len(files) - 1;
-    vec_truncate::<CommitFile>(inout files, keep);
+    let count: usize = len(files);
+    let keep: usize = count - 1;
+    vec_truncate::<CommitFile>(inout files, i64(keep));
   }
   return move files;
 }
 
-fn has_old(f: CommitFile) -> bool
-{
-  match f.old_path {
-    Some(o) => { return true; }
-    None => { return false; }
-  }
-}
-
-// `oldPath ?? ''`
-fn old_text(f: CommitFile) -> String ! alloc
-{
-  match f.old_path {
-    Some(o) => { return copy_text(o); }
-    None => { return string_new(); }
-  }
-}
-
-// `CommitFile[]` per field (LMAPAH-G1)
-pub fn parse_name_status_paths(out: str, cut: bool) -> Vec<String> ! alloc
-  requires len(out) <= TEXT_LIMIT
-  ensures len(result) <= len(out)
-{
-  let f: Vec<CommitFile> = parse_name_status(out, cut);
-  let mut r: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout r, len(f));
-  let mut k: i64 = 0;
-  while k < len(f)
-    invariant 0 <= k && k <= len(f) && len(r) == k
-    decreases len(f) - k
-  {
-    r = vec_push::<String>(move r, copy_text(vec_get::<CommitFile>(f, k).path));
-    k = k + 1;
-  }
-  return move r;
-}
-
-// `oldPath ?? ''` (`has_old` tells the two apart)
-pub fn parse_name_status_old_paths(out: str, cut: bool) -> Vec<String> ! alloc
-  requires len(out) <= TEXT_LIMIT
-  ensures len(result) <= len(out)
-{
-  let f: Vec<CommitFile> = parse_name_status(out, cut);
-  let mut r: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout r, len(f));
-  let mut k: i64 = 0;
-  while k < len(f)
-    invariant 0 <= k && k <= len(f) && len(r) == k
-    decreases len(f) - k
-  {
-    r = vec_push::<String>(move r, old_text(vec_get::<CommitFile>(f, k)));
-    k = k + 1;
-  }
-  return move r;
-}
-
-pub fn parse_name_status_has_old(out: str, cut: bool) -> Vec<bool> ! alloc
-  requires len(out) <= TEXT_LIMIT
-  ensures len(result) <= len(out)
-{
-  let f: Vec<CommitFile> = parse_name_status(out, cut);
-  let mut r: Vec<bool> = vec_new::<bool>();
-  vec_reserve::<bool>(inout r, len(f));
-  let mut k: i64 = 0;
-  while k < len(f)
-    invariant 0 <= k && k <= len(f) && len(r) == k
-    decreases len(f) - k
-  {
-    r = vec_push::<bool>(move r, has_old(vec_get::<CommitFile>(f, k)));
-    k = k + 1;
-  }
-  return move r;
-}
-
-pub fn parse_name_status_kinds(out: str, cut: bool) -> Vec<i64> ! alloc
-  requires len(out) <= TEXT_LIMIT
-  ensures len(result) <= len(out)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] <= 3
-{
-  let f: Vec<CommitFile> = parse_name_status(out, cut);
-  let mut r: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout r, len(f));
-  let mut k: i64 = 0;
-  while k < len(f)
-    invariant 0 <= k && k <= len(f) && len(r) == k
-    invariant forall q in 0..k: 0 <= r[q] && r[q] <= 3
-    decreases len(f) - k
-  {
-    r = vec_push::<i64>(move r, vec_get::<CommitFile>(f, k).kind);
-    k = k + 1;
-  }
-  return move r;
-}
-
 // ---------------------------------------------------------------- unquote (git-history.ts:595)
-// The byte of a simple escape `\x` (`t n r a b f v " \`), or -1.
-fn simple_escape(c: i64) -> i64
-  ensures -1 <= result && result <= 116
+// The byte of a simple escape `\x` (`t n r a b f v " \`).
+fn simple_escape(c: u8) -> Option<u8>
 {
-  if c == 116 { return 9; }
-  if c == 110 { return 10; }
-  if c == 114 { return 13; }
-  if c == 97 { return 7; }
-  if c == 98 { return 8; }
-  if c == 102 { return 12; }
-  if c == 118 { return 11; }
-  if c == 34 { return 34; }
-  if c == 92 { return 92; }
-  return -1;
+  if c == 116 { return Some(9); }
+  if c == 110 { return Some(10); }
+  if c == 114 { return Some(13); }
+  if c == 97 { return Some(7); }
+  if c == 98 { return Some(8); }
+  if c == 102 { return Some(12); }
+  if c == 118 { return Some(11); }
+  if c == 34 { return Some(34); }
+  if c == 92 { return Some(92); }
+  return None;
 }
 
-fn is_octal(c: i64, top: i64) -> bool
+fn is_octal(c: u8, top: u8) -> bool
   ensures result == (c >= 48 && c <= top)
 {
   return c >= 48 && c <= top;
@@ -807,47 +659,51 @@ fn text_of(b: [u8]) -> Option<String> ! alloc
 pub fn unquote(value: str) -> Option<String> ! alloc
   requires len(value) <= TEXT_LIMIT
 {
-  let n: i64 = len(value);
+  let n: usize = len(value);
   if n == 0 || value[0] != 34 || value[n - 1] != 34 {
     return Some(string_from(value));
   }
   if n == 1 {
     return Some(string_new());
   }
-  let hi: i64 = n - 1;
-  let mut buf: [u8] = alloc(hi - 1, 0);
-  let mut o: i64 = 0;
-  let mut i: i64 = 1;
+  let hi: usize = n - 1;
+  let size: usize = hi - 1;
+  let mut buf: [u8] = alloc(i64(size), 0);
+  let mut o: usize = 0;
+  let mut i: usize = 1;
   while i < hi
-    invariant 1 <= i && i <= hi && 0 <= o && o <= i - 1 && len(buf) == hi - 1
+    invariant 1 <= i && i <= hi && o <= i - 1 && len(buf) == hi - 1
     decreases hi - i
   {
-    let c: i64 = value[i];
+    let c: u8 = value[i];
     if c != 92 {
-      buf[o] = c;
+      buf[o] = i64(c);
       o = o + 1;
       i = i + 1;
       continue;
     }
-    let mut next: i64 = -1;
+    let mut next: Option<u8> = None;
     if i + 1 < hi {
       next = simple_escape(value[i + 1]);
     }
-    if next >= 0 {
-      buf[o] = next;
-      o = o + 1;
-      i = i + 2;
-      continue;
+    match next {
+      Some(byte) => {
+        buf[o] = i64(byte);
+        o = o + 1;
+        i = i + 2;
+        continue;
+      }
+      None => {}
     }
     if i + 3 < hi && is_octal(value[i + 1], 51) && is_octal(value[i + 2], 55) && is_octal(value[i + 3], 55) {
-      buf[o] = (value[i + 1] - 48) * 64 + (value[i + 2] - 48) * 8 + (value[i + 3] - 48);
+      buf[o] = i64(value[i + 1] - 48) * 64 + i64(value[i + 2] - 48) * 8 + i64(value[i + 3] - 48);
       o = o + 1;
       i = i + 4;
       continue;
     }
-    buf[o] = c;
+    buf[o] = i64(c);
     o = o + 1;
     i = i + 1;
   }
-  return text_of(subview(buf, 0, o));
+  return text_of(subview(buf, 0, i64(o)));
 }
