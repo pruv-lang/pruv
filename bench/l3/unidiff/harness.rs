@@ -1,9 +1,9 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-AO harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M bytes> <L bytes>` times
-// both lanes. The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text); a
-// list is `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@: `.as_bytes()` on
-// rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns; a Vec<i64> result through `.as_slice()` on
-// both. with_patch_paths takes `&[String]` params and returns a `Vec<String>` on both back ends.
+// LMAP-ACI harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M bytes> <L bytes>` times
+// both lanes, alternating; `rss <cell> <lane> <rounds> <M bytes> <L bytes>` runs one lane alone for max RSS. The
+// compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text); a list is `-`
+// (none) or `k<hex>` items joined by `,`. One harness serves both back ends: a String result is read through
+// `.as_str()` (String on rs/rust, PruvText on rs/llvm). Packets live only here.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -13,9 +13,19 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -25,43 +35,72 @@ fn unhex(h: &str) -> String {
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
     String::from_utf8(b).unwrap()
 }
-fn hx(s: &[u8]) -> String { s.iter().map(|b| format!("{b:02x}")).collect() }
+fn hx(s: &str) -> String { s.bytes().map(|b| format!("{b:02x}")).collect() }
 fn list(h: &str) -> Vec<String> {
     if h == "-" { return Vec::new(); }
     h.split(',').map(|k| unhex(if k.len() == 1 { "-" } else { &k[1..] })).collect()
 }
-fn words(v: &[String]) -> String { v.iter().map(|w| hx(w.as_bytes())).collect::<Vec<_>>().join(",") }
-fn nums(v: &[i64]) -> String { v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
 
-fn hand_summary(d: &str, l: i64) -> String {
-    format!("P{}|K{}|A{}|R{}|D{}", words(&hand::summarize_diff_paths(d, l)), nums(&hand::summarize_diff_kinds(d, l)),
-        nums(&hand::summarize_diff_added(d, l)), nums(&hand::summarize_diff_removed(d, l)), hand::summarize_diff_dropped(d, l))
+// `<path hex>:<kind>:<added>:<removed>`
+fn hand_rows(v: &[hand::FileChange]) -> String {
+    v.iter().map(|c| {
+        let k = match c.kind {
+            hand::Kind::Modified => "modified", hand::Kind::Added => "added",
+            hand::Kind::Deleted => "deleted", hand::Kind::Renamed => "renamed",
+        };
+        format!("{}:{k}:{}:{}", hx(&c.path), c.added, c.removed)
+    }).collect::<Vec<_>>().join(",")
 }
-fn sol_summary(d: &str, l: i64) -> String {
-    format!("P{}|K{}|A{}|R{}|D{}", words(&sol::summarize_diff_paths(d, l)), nums(sol::summarize_diff_kinds(d, l).as_slice()),
-        nums(sol::summarize_diff_added(d, l).as_slice()), nums(sol::summarize_diff_removed(d, l).as_slice()),
-        sol::summarize_diff_dropped(d, l))
+fn sol_rows(v: &[sol::FileChange]) -> String {
+    v.iter().map(|c| {
+        let k = match c.kind {
+            sol::Kind::Modified => "modified", sol::Kind::Added => "added",
+            sol::Kind::Deleted => "deleted", sol::Kind::Renamed => "renamed",
+        };
+        format!("{}:{k}:{}:{}", hx(&c.path), c.added, c.removed)
+    }).collect::<Vec<_>>().join(",")
 }
 
-fn patch(p: &Vec<String>, q: &Vec<String>, r: &Vec<String>) -> (String, String) {
-    ("W".to_string() + &words(&hand::with_patch_paths(p, q, r)), "W".to_string() + &words(&sol::with_patch_paths(p, q, r)))
+// The changes a W case passes in (judge.mjs builds the same): kind by position, added i, removed 2i.
+fn hand_changes(paths: &[String]) -> Vec<hand::FileChange> {
+    paths.iter().enumerate().map(|(i, p)| hand::FileChange {
+        path: p.clone(),
+        kind: [hand::Kind::Modified, hand::Kind::Added, hand::Kind::Deleted, hand::Kind::Renamed][i % 4],
+        added: i, removed: 2 * i,
+    }).collect()
+}
+fn sol_changes(paths: &[String]) -> Vec<sol::FileChange> {
+    paths.iter().enumerate().map(|(i, p)| sol::FileChange {
+        path: p.clone(),
+        kind: match i % 4 {
+            0 => sol::Kind::Modified, 1 => sol::Kind::Added, 2 => sol::Kind::Deleted, _ => sol::Kind::Renamed,
+        },
+        added: i, removed: 2 * i,
+    }).collect()
 }
 
-// S limit hex       summarizeDiff(text, limit): P<paths>|K<kinds>|A<added>|R<removed>|D<dropped>
-// X - hex           stripPrefix(text): S<hex>
-// W paths patched roots   withPatchPaths: W<paths>
+// S limit hex             summarizeDiff(text, limit): C<rows ,>|D<dropped>
+// X - hex                 stripPrefix(text): S<hex>
+// W paths patched roots   withPatchPaths: W<rows ,>
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     let (h, p) = match w[0] {
         "S" => {
             let (d, l) = (unhex(w[2]), w[1].parse::<i64>().unwrap());
-            (hand_summary(&d, l), sol_summary(&d, l))
+            let h = hand::summarize_diff(&d, l);
+            let s = sol::summarize_diff(&d, l);
+            (format!("C{}|D{}", hand_rows(&h.changes), h.dropped), format!("C{}|D{}", sol_rows(&s.changes), s.dropped))
         }
         "X" => {
             let t = unhex(w[2]);
-            ("S".to_string() + &hx(hand::strip_prefix(&t).as_bytes()), "S".to_string() + &hx(sol::strip_prefix(&t)@SB@))
+            ("S".to_string() + &hx(hand::strip_prefix(&t).as_str()), "S".to_string() + &hx(sol::strip_prefix(&t).as_str()))
         }
-        "W" => patch(&list(w[1]), &list(w[2]), &list(w[3])),
+        "W" => {
+            let (paths, patched, roots) = (list(w[1]), list(w[2]), list(w[3]));
+            let h = hand::with_patch_paths(&hand_changes(&paths), &patched, &roots);
+            let s = sol::with_patch_paths(&sol_changes(&paths), &patched, &roots);
+            ("W".to_string() + &hand_rows(&h), "W".to_string() + &sol_rows(&s))
+        }
         _ => panic!("bad case {line}"),
     };
     format!("{h}\t{p}")
@@ -97,67 +136,75 @@ fn diff_text(bytes: usize, files: usize) -> String {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, cells: &[(&str, usize, usize)]) {
-    for &(cell, bytes, files) in cells {
-        let d = diff_text(bytes, files);
-        let lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-            ("paths_hand", Box::new(|| hand::summarize_diff_paths(black_box(&d), 100000).iter().map(|p| p.len() as u64).sum())),
-            ("paths_pruv", Box::new(|| sol::summarize_diff_paths(black_box(&d), 100000).iter().map(|p| p.len() as u64).sum())),
-            ("added_hand", Box::new(|| hand::summarize_diff_added(black_box(&d), 100000).iter().map(|&x| x as u64).sum())),
-            ("added_pruv", Box::new(|| sol::summarize_diff_added(black_box(&d), 100000).as_slice().iter().map(|&x| x as u64).sum())),
-        ];
-        run_lanes(cell, d.len(), files, rounds, &lanes);
-    }
-    wp_perf(rounds);
+// One timed call: (ns, check, allocations, peak heap bytes above what was live before the call).
+fn timed(f: &dyn Fn() -> u64) -> (u128, u64, u64, u64) {
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    let t = Instant::now();
+    let sum = black_box(f());
+    let ns = t.elapsed().as_nanos();
+    (ns, sum, ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base)
 }
 
-fn run_lanes(cell: &str, bytes: usize, files: usize, rounds: usize, lanes: &[(&str, Box<dyn Fn() -> u64 + '_>)]) {
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+// hand and Pruv alternate round by round; `only` runs one lane alone (max RSS).
+fn run_cell(cell: &str, rounds: usize, only: Option<&str>, hand: &dyn Fn() -> u64, pruv: &dyn Fn() -> u64) {
+    let lanes: [(&str, &dyn Fn() -> u64); 2] = [("hand", hand), ("pruv", pruv)];
+    let mut times = [Vec::new(), Vec::new()];
+    let mut last = [(0, 0, 0), (0, 0, 0)];
+    for r in 0..rounds + 1 {
+        for i in 0..2 {
+            let i = (i + r) % 2;
+            if only.map_or(false, |o| o != lanes[i].0) { continue; }
+            let (ns, sum, allocs, peak) = timed(lanes[i].1);
+            if r > 0 { times[i].push(ns); }
+            last[i] = (sum, allocs, peak);
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        println!("{{\"cell\":\"{cell}\",\"lane\":\"{name}\",\"bytes\":{bytes},\"files\":{files},\"median_ns\":{},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            median(times));
+    }
+    for i in 0..2 {
+        if only.map_or(false, |o| o != lanes[i].0) { continue; }
+        let (sum, allocs, peak) = last[i];
+        println!("{{\"cell\":\"{cell}\",\"lane\":\"{}\",\"median_ns\":{},\"allocs\":{allocs},\"peak\":{peak},\"check\":{sum}}}",
+            lanes[i].0, median(times[i].clone()));
     }
 }
 
-// withPatchPaths over n diff paths and the n absolute patch paths (shuffled, a few duplicates).
-fn wp_perf(rounds: usize) {
+fn perf(rounds: usize, m: usize, l: usize, cell_only: Option<&str>, lane_only: Option<&str>) {
+    // L1: the L bytes over 100 files, to show the many-files share of L
+    for (cell, bytes, files) in [("M", m, 100), ("L", l, 5000), ("L1", l, 100)] {
+        if cell_only.map_or(false, |c| c != cell) { continue; }
+        let d = diff_text(bytes, files);
+        run_cell(cell, rounds, lane_only,
+            &|| { let s = hand::summarize_diff(black_box(&d), 100000); s.changes.iter().map(|c| (c.path.len() + c.added + 3 * c.removed) as u64).sum::<u64>() + s.dropped as u64 },
+            &|| { let s = sol::summarize_diff(black_box(&d), 100000); s.changes.iter().map(|c| (c.path.len() + c.added + 3 * c.removed) as u64).sum::<u64>() + s.dropped as u64 });
+    }
+    // withPatchPaths over n diff paths and the n absolute patch paths (shuffled, a few duplicates).
     for (cell, n) in [("WM", 100usize), ("WL", 1000)] {
+        if cell_only.map_or(false, |c| c != cell) { continue; }
         let mut s: u64 = 0x2545F4914F6CDD1D;
         let paths: Vec<String> = (0..n).map(|f| format!("src/m{}/file_{f}.rs", f % 7)).collect();
         let mut patched: Vec<String> = paths.iter().map(|p| format!("/home/u/repo/{p}")).collect();
         for k in (1..n).rev() { let j = (xs(&mut s) % (k as u64 + 1)) as usize; patched.swap(k, j); }
         for k in 0..n / 10 { let p = patched[k].clone(); patched.push(p); }
         let roots = vec!["/home/u/repo".to_string()];
-        let lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-            ("patch_hand", Box::new(|| hand::with_patch_paths(black_box(&paths), &patched, &roots).iter().map(|p| p.len() as u64).sum())),
-            ("patch_pruv", Box::new(|| sol::with_patch_paths(black_box(&paths), &patched, &roots).iter().map(|p| p.len() as u64).sum())),
-        ];
-        run_lanes(cell, 0, n, rounds, &lanes);
+        let hc = hand_changes(&paths);
+        let sc = sol_changes(&paths);
+        run_cell(cell, rounds, lane_only,
+            &|| hand::with_patch_paths(black_box(&hc), &patched, &roots).iter().map(|c| (c.path.len() + c.added) as u64).sum(),
+            &|| sol::with_patch_paths(black_box(&sc), &patched, &roots).iter().map(|c| (c.path.len() + c.added) as u64).sum());
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    let num = |i: usize| -> usize { args[i].parse().unwrap() };
     match args[1].as_str() {
         "cases" => {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => {
-            let m: usize = args[3].parse().unwrap();
-            let l: usize = args[4].parse().unwrap();
-            // L1: the L bytes over 100 files, to show the O(files^2) merge share of L
-            perf(args[2].parse().unwrap(), &[("M", m, 100), ("L", l, 5000), ("L1", l, 100)]);
-        }
-        _ => panic!("usage: cases <file> | perf <rounds> <M bytes> <L bytes>"),
+        "perf" => perf(num(2), num(3), num(4), None, None),
+        "rss" => perf(num(4), num(5), num(6), Some(&args[2]), Some(&args[3])),
+        _ => panic!("usage: cases <file> | perf <rounds> <M> <L> | rss <cell> <lane> <rounds> <M> <L>"),
     }
 }
