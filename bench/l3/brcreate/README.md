@@ -11,7 +11,7 @@ the host; the host passes them in as bools, counts and codes, and the port retur
 
 | Lair source | lines | Port (hand and Pruv, same order) |
 |---|---|---|
-| `src/logic/engines.ts` `isAcpEngine` (+ `contracts.ts` 472-473 `ENGINE_IDS` / `ACP_ENGINE_IDS`) | 7-9 | `is_acp_engine(engine) -> bool`, copied unchanged from bench/l3/engblock |
+| `src/logic/engines.ts` `isAcpEngine` (+ `contracts.ts` 472-473 `ENGINE_IDS` / `ACP_ENGINE_IDS`) | 7-9 | `is_acp_engine(engine) -> bool`, the i64-code version engblock had at its 74dc1179 pin (engblock now takes threadslot's `Engine` enum, LMAP-AAO) |
 | `src/logic/records.ts` `copiedTurn` | 4 | `copied_turn(has_copied_from, has_imported) -> bool`, copied unchanged from bench/l3/threadslot |
 | `src/backend/requests/common.ts` `RUNNING` | 13 | `running(status) -> bool` (the Set as a status-code fn) |
 | `src/backend/branch-copy.ts` `branchStartRefusal` | 11-89 | `branch_start_refusal(whole, status, copied) -> i64` 0 / 1 copied / 2 running |

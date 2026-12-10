@@ -8,7 +8,7 @@ and 16, same order).
 
 | Lair source (67a8cfa4) | entry | notes |
 |---|---|---|
-| src/logic/engines.ts 7-9 `isAcpEngine` (+ contracts.ts 473) | `is_acp_engine(engine) -> bool` | copied unchanged from bench/l3/engblock |
+| src/logic/engines.ts 7-9 `isAcpEngine` (+ contracts.ts 473) | `is_acp_engine(engine) -> bool` | the i64-code version engblock had at its 74dc1179 pin (engblock now takes threadslot's `Engine` enum, LMAP-AAO) |
 | src/backend/requests/session-model.ts 41-44 `speedsOf` | `account_list(present, account) -> bool`, `speeds_of(models, model) -> i64` | which list (account's own or the engine's), then the first model index |
 | session-model.ts 47-49 `keepSpeed`, 52-56 `explicitSpeed` | `speed_pick(explicit, kind, speeds, speed) -> i64` (inner `keep_speed` / `explicit_speed` over a model's region) | -2 refused, -1 null, k the kept index |
 | session-model.ts 59-62 `assertTemporaryEngine` | `temporary_engine(temporary, engine) -> i64` | 0 ok, 2 temporaryAcp, 3 temporaryGrok |

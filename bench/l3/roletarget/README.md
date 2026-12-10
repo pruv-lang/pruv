@@ -9,7 +9,7 @@ Pure port of the role-policy target choice in `src/backend/role-policy-resolve.t
 - `spread_role_targets` returns `Vec<Idx>`, one row index per delegate, not `Vec<usize>` (no `Vec<usize>` entry on rs/llvm: LG-USIZE-G1 / LMAPLA-G1).
 - `parse_delegate_target` takes the object already split into per-key entries (`TEntry` key enum, value state, text), because JS key order and "not text" values are host facts. UTF-16 length (`> 200`) is counted from UTF-8 once (`units_over`); `trim()` is the JS whitespace set (`trim_*` copied from [appsettings](../appsettings/)).
 - Engine is non-optional in `Slot` and `Matcher` (LMAPSC-G1). No `Option<usize>` anywhere (LMAPQN-G1): `found` plus `usize`.
-- `DEFAULT_ACCOUNT` (`role-policy-resolve.ts:137`) is the constant cited by [aitgtin](../aitgtin/) (README line 26). `within_key` is the `allowSame = true` copy of [pathcmp](../pathcmp/) `form.pruv`.
+- `DEFAULT_ACCOUNT` (`role-policy-resolve.ts:137`) is the constant cited by [aitgtin](../aitgtin/) (README line 28, there at line 158 of its newer pin). `within_key` is the `allowSame = true` copy of [pathcmp](../pathcmp/) `form.pruv`.
 - Hand Rust walks bytes as `u8` / `usize` and never widens them to `i64`.
 
 Entries: `containing_project`, `target_account_id`, `target_readiness`, `select_role_target`, `spread_role_targets`, `mode_default_role`, `parse_delegate_target`, `parse_delegate_folder`, `target_matches`, `target_allowed`. `resolveDelegationTarget` (340-427) is not ported.

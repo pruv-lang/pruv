@@ -1,6 +1,6 @@
 // LMAP-FC: Lair 67a8cfa4 src/backend/requests/session-model.ts, the decision half of speedsOf / keepSpeed /
 // explicitSpeed / assertTemporaryEngine / setSessionModel / setSessionEffort / setSessionSpeed, ported from
-// hand/sessmodel.rs with the same fns in the same order. `is_acp_engine` is copied unchanged from bench/l3/engblock
+// hand/sessmodel.rs with the same fns in the same order. `is_acp_engine` is the i64-code version engblock had before LMAP-AAO
 // (LMAP-DU). Deps, model lists, session writes, save / snapshot and WireError texts stay on the host (README).
 // Codes (as the hand header): engine = ENGINE_IDS position (codex 0 .. cursor 9), -1 undefined; kind 0 undefined,
 // 1 null, 2 string; effort answer kind 0 null, 1 string, 2 refused; account source 0 undefined, 1 the request's text,

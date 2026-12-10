@@ -4,7 +4,7 @@
 // functions in the same order. Codes as the hand header. The String-map pieces (remap_cites, compaction_keep_code)
 // are in maps/root.pruv (rs/rust only, LG16-L1).
 
-// ---------------------------------------------------------------- engines.ts isAcpEngine (copied from bench/l3/engblock)
+// ---------------------------------------------------------------- engines.ts isAcpEngine (the i64-code version engblock had before LMAP-AAO)
 pub fn is_acp_engine(engine: i64) -> bool
   ensures result == (4 <= engine && engine <= 9)
 {
