@@ -4513,8 +4513,10 @@ impl Checker {
                     if let Some(t) = self.closure_targets.get(&unq(&c.name)) {
                         found.push((c.line, c.col, t.clone()));
                     } else if crate::foreign::is_vec_sort(&c.name) {
-                        if let Some(Expr::Var(callback)) = c.args.get(1) {
-                            found.push((c.line, c.col, unq(&callback.name)));
+                        match c.args.get(1) {
+                            Some(Expr::Var(callback)) => found.push((c.line, c.col, unq(&callback.name))),
+                            Some(Expr::Call(lit)) => found.push((c.line, c.col, unq(&lit.name))),
+                            _ => {}
                         }
                     }
                 }
@@ -9766,11 +9768,30 @@ impl Checker {
         Ok(())
     }
 
-    fn check_sort_callback(&self, arg: &mut Expr, elem: &GType, keyed: bool, scope: &Scope) -> Res<()> {
+    fn check_sort_callback(&mut self, arg: &mut Expr, elem: &GType, keyed: bool, scope: &Scope) -> Res<()> {
         let (line, col) = (arg.line(), arg.col());
         let count = if keyed { 1 } else { 2 };
         let signature = || terr(line, col, "closure_kind",
-            format!("expected a non-generic function name with {count} read {} parameter(s) and an i64 result", tn(elem)), "");
+            format!("expected a non-generic function name or a closure literal with {count} read {} parameter(s) and an i64 result", tn(elem)), "");
+        if let Expr::Call(lit) = arg {
+            // GAPFIX-32: a lifted comparator closure `pruv_cls<n>_<caller>(captures..)` (closures.rs sort_literal);
+            // the sort passes the elements in front of the read captures
+            let f = self.funcs.get(&lit.name).filter(|_| is_sort_literal(&lit.name)).ok_or_else(signature)?.clone();
+            if f.params.len() != count + lit.args.len() || f.params[..count].iter().any(|ty| ty != elem)
+                || f.ret != i64t() || f.inout.iter().any(|mode| *mode) || self.takes[&lit.name].iter().any(|take| *take)
+            {
+                return Err(signature());
+            }
+            if self.invariant_owner(&elem.to_key()).is_some() {
+                return Err(terr(line, col, "callback_contract",
+                    "a comparator sort callback cannot take an element type with a struct invariant: the sort does not prove it per element", ""));
+            }
+            for (k, capture) in lit.args.iter_mut().enumerate() {
+                let want = f.params[count + k].clone();
+                self.expect(capture, &want, scope, false, None)?;
+            }
+            return Ok(());
+        }
         let Expr::Var(callback) = arg else { return Err(signature()); };
         if scope.get(&callback.name).is_some() {
             return Err(signature());
@@ -13838,4 +13859,9 @@ fn fixed_contract_field(arg: &Expr, fty: &GType, c: bool) -> Res<()> {
             "bind the array with a let before the function, or compare its elements directly"));
     }
     Ok(())
+}
+
+/// GAPFIX-32: the name of a comparator sort closure lifted by closures.rs (`pruv_cls<n>_<caller>`, maybe qualified).
+pub fn is_sort_literal(name: &str) -> bool {
+    name.rsplit("::").next().is_some_and(|base| base.starts_with("pruv_cls"))
 }

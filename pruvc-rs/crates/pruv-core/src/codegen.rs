@@ -1909,6 +1909,76 @@ struct Gen<'a> {
 }
 
 impl<'a> Gen<'a> {
+    /// The Rust arguments of a call of `n` (a user function, a P13 closure call or a builtin taking the
+    /// ordinary argument forms), one string per argument (GAPFIX-32: shared with the capturing comparator sort).
+    fn user_call_args(&mut self, n: &str, a: &[Expr], callee: Option<&'a Function>) -> R<Vec<String>> {
+        let mut args: Vec<String> = Vec::new();
+        for (i, xa) in a.iter().enumerate() {
+            let is_move = matches!(xa, Expr::Move(_));
+            let coll = expr_ty(xa).as_deref().map_or(false, key_is_collection_owner);
+            if let Expr::InoutArg(ia) = xa {
+                // Mutable borrow / reborrow in source order.
+                let (root, path) = field_place(&ia.expr);
+                let Expr::Var(v) = root else {
+                    return Err(format!("codegen: inout operand is not a place: {:?}", ia.expr));
+                };
+                let ty = v.ty.as_deref().unwrap_or("");
+                args.push(if !path.is_empty() {
+                    format!("&mut {}.{}", v.name, path.join("."))
+                } else if is_array_name(ty) {
+                    self.array_mut_arg(&v.name, self.resize_params.contains(&(n.to_string(), i)))
+                } else if !self.cost && self.inouts.contains(&v.name) {
+                    v.name.clone()
+                } else {
+                    self.mut_ref(&v.name)
+                });
+            } else if self.fmap.get(n).is_some_and(|f| f.foreign.is_none()
+                && f.params.get(i).is_some_and(|p| crate::borrowed::static_str_argument(xa, p))) {
+                let Expr::StrLit(lit) = xa else { unreachable!() };
+                args.push(lit_str(&lit.value));
+            } else if is_move && expr_ty(xa).as_deref().is_some_and(is_array_name) {
+                args.push(self.e(xa)?);
+            } else if callee.is_some_and(|c| c.params.get(i).is_some_and(|p| p.ty == "str"))
+                && expr_ty(xa).as_deref() == Some("string") {
+                args.push(self.borrowed_map_key(xa)?);
+            } else if self.fmap.get(n).and_then(|c| c.params.get(i)).is_some_and(|p| {
+                expr_ty(xa).as_deref().is_some_and(|ty| crate::gtype::key_is_fixed_borrow(ty, &p.ty))
+            }) {
+                // P7-1 B: a [T; N] borrowed as a read-only [T] for the call
+                args.push(format!("&({})[..]", self.e(xa)?));
+            } else if callee.and_then(|c| c.params.get(i)).is_some_and(|p| {
+                expr_ty(xa).as_deref().is_some_and(|ty| key_is_vec_slice_arg(ty, &p.ty))
+            }) {
+                args.push(format!("{}.as_slice()", self.e(xa)?));
+            } else if self.g6 && (is_move || coll) {
+                let take = is_move || callee.map_or(false, |c| c.params.get(i).map_or(false, |p| p.take));
+                if take {
+                    args.push(self.e(xa)?);
+                } else {
+                    args.push(self.cref(xa)?);
+                }
+            } else if callee.is_some_and(|f| f.params.get(i).is_some_and(|p| p.take)) {
+                args.push(self.own_e(xa)?);
+            } else if self.fmap.get(n).is_some_and(|f| f.params.get(i).is_some_and(|p| p.by_ref)) {
+                args.push(self.view(xa)?); // SD-LANG-16 (R-6g9-21): a `ref S` parameter borrows the argument
+            } else if !self.ext.is_empty() && self.is_ext(expr_ty(xa).as_deref()) {
+                args.push(self.view(xa)?); // G9: an extended argument is a read view; a fresh temporary lives through the call
+            } else if expr_ty(xa).as_deref().map_or(false, |t| is_array_name(t) || t == "str") {
+                args.push(self.arr_ref(xa)?);
+            } else if let Expr::IntLit(lit) = xa {
+                if self.fmap.get(n).copied().is_some_and(has_struct_inout) && !lit.value.starts_with('-')
+                    && lit.kind == crate::ast::LitKind::Int {
+                    args.push(lit.value.clone());
+                } else {
+                    args.push(self.e(xa)?);
+                }
+            } else {
+                args.push(self.e(xa)?);
+            }
+        }
+        Ok(args)
+    }
+
     fn new(prog: &'a Program, verified: bool, trust_callers: bool, budget: u64, foreign_checks: &str) -> Gen<'a> {
         fn collect_par(stmts: &[Stmt], names: &mut HashSet<String>) {
             for stmt in stmts {
@@ -6573,17 +6643,27 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
         if crate::foreign::is_vec_sort(&x.name) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
-            let [Expr::InoutArg(place), Expr::Var(callback)] = x.args.as_slice() else {
-                return Err("invalid comparator sort arguments".into());
+            let (place, callback, captures) = match x.args.as_slice() {
+                [Expr::InoutArg(place), Expr::Var(callback)] => (place, &callback.name, &[][..]),
+                // GAPFIX-32: a lifted comparator closure with its read captures
+                [Expr::InoutArg(place), Expr::Call(lit)] => (place, &lit.name, lit.args.as_slice()),
+                _ => return Err("invalid comparator sort arguments".into()),
             };
-            let f = self.fmap[&callback.name];
+            let f = self.fmap[callback];
             let name = if self.explicit {
-                self.callee(&callback.name)
-            } else if self.verified && self.body_named.contains(&callback.name) {
-                format!("{}__pruv_body", callback.name)
+                self.callee(callback)
+            } else if self.verified && self.body_named.contains(callback) {
+                format!("{}__pruv_body", callback)
             } else {
-                callback.name.clone()
+                callback.clone()
             };
+            // the captures pass as the call's own read arguments would (the element slots first)
+            let count = if x.name == "vec_sort_by_key" { 1 } else { 2 };
+            let mut slots: Vec<Expr> = (0..count).map(|_| Expr::IntLit(IntLit { line: x.line, col: x.col,
+                value: "0".into(), kind: crate::ast::LitKind::Int, ty: Default::default() })).collect();
+            slots.extend(captures.iter().cloned());
+            let extra: String = self.user_call_args(callback, &slots, self.g6.then_some(f))?[count..].iter()
+                .map(|a| format!(", {a}")).collect();
             let p = self.e(&place.expr)?;
             let operand = |i: usize, binding: &str| {
                 let p = &f.params[i];
@@ -6594,9 +6674,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
             };
             if x.name == "vec_sort_by_key" {
-                return Ok(format!("({p}).sort_by_key(|e| self::{name}({}))", operand(0, "e")));
+                return Ok(format!("({p}).sort_by_key(|e| self::{name}({}{extra}))", operand(0, "e")));
             }
-            return Ok(format!("({p}).sort_by(|a, b| self::{name}({}, {}).cmp(&0))",
+            return Ok(format!("({p}).sort_by(|a, b| self::{name}({}, {}{extra}).cmp(&0))",
                 operand(0, "a"), operand(1, "b")));
         }
         if matches!(x.name.as_str(), "vec_truncate" | "vec_reverse") {
@@ -8178,70 +8258,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.trusted_helper(cf)?; // emitted on first use; the helper checks the selected requires itself
                     }
                 }
-                let mut args: Vec<String> = Vec::new();
-                for (i, xa) in a.iter().enumerate() {
-                    let is_move = matches!(xa, Expr::Move(_));
-                    let coll = expr_ty(xa).as_deref().map_or(false, key_is_collection_owner);
-                    if let Expr::InoutArg(ia) = xa {
-                        // Mutable borrow / reborrow in source order.
-                        let (root, path) = field_place(&ia.expr);
-                        let Expr::Var(v) = root else {
-                            return Err(format!("codegen: inout operand is not a place: {:?}", ia.expr));
-                        };
-                        let ty = v.ty.as_deref().unwrap_or("");
-                        args.push(if !path.is_empty() {
-                            format!("&mut {}.{}", v.name, path.join("."))
-                        } else if is_array_name(ty) {
-                            self.array_mut_arg(&v.name, self.resize_params.contains(&(n.to_string(), i)))
-                        } else if !self.cost && self.inouts.contains(&v.name) {
-                            v.name.clone()
-                        } else {
-                            self.mut_ref(&v.name)
-                        });
-                    } else if self.fmap.get(n).is_some_and(|f| f.foreign.is_none()
-                        && f.params.get(i).is_some_and(|p| crate::borrowed::static_str_argument(xa, p))) {
-                        let Expr::StrLit(lit) = xa else { unreachable!() };
-                        args.push(lit_str(&lit.value));
-                    } else if is_move && expr_ty(xa).as_deref().is_some_and(is_array_name) {
-                        args.push(self.e(xa)?);
-                    } else if callee.is_some_and(|c| c.params.get(i).is_some_and(|p| p.ty == "str"))
-                        && expr_ty(xa).as_deref() == Some("string") {
-                        args.push(self.borrowed_map_key(xa)?);
-                    } else if self.fmap.get(n).and_then(|c| c.params.get(i)).is_some_and(|p| {
-                        expr_ty(xa).as_deref().is_some_and(|ty| crate::gtype::key_is_fixed_borrow(ty, &p.ty))
-                    }) {
-                        // P7-1 B: a [T; N] borrowed as a read-only [T] for the call
-                        args.push(format!("&({})[..]", self.e(xa)?));
-                    } else if callee.and_then(|c| c.params.get(i)).is_some_and(|p| {
-                        expr_ty(xa).as_deref().is_some_and(|ty| key_is_vec_slice_arg(ty, &p.ty))
-                    }) {
-                        args.push(format!("{}.as_slice()", self.e(xa)?));
-                    } else if self.g6 && (is_move || coll) {
-                        let take = is_move || callee.map_or(false, |c| c.params.get(i).map_or(false, |p| p.take));
-                        if take {
-                            args.push(self.e(xa)?);
-                        } else {
-                            args.push(self.cref(xa)?);
-                        }
-                    } else if callee.is_some_and(|f| f.params.get(i).is_some_and(|p| p.take)) {
-                        args.push(self.own_e(xa)?);
-                    } else if self.fmap.get(n).is_some_and(|f| f.params.get(i).is_some_and(|p| p.by_ref)) {
-                        args.push(self.view(xa)?); // SD-LANG-16 (R-6g9-21): a `ref S` parameter borrows the argument
-                    } else if !self.ext.is_empty() && self.is_ext(expr_ty(xa).as_deref()) {
-                        args.push(self.view(xa)?); // G9: an extended argument is a read view; a fresh temporary lives through the call
-                    } else if expr_ty(xa).as_deref().map_or(false, |t| is_array_name(t) || t == "str") {
-                        args.push(self.arr_ref(xa)?);
-                    } else if let Expr::IntLit(lit) = xa {
-                        if self.fmap.get(n).copied().is_some_and(has_struct_inout) && !lit.value.starts_with('-')
-                            && lit.kind == crate::ast::LitKind::Int {
-                            args.push(lit.value.clone());
-                        } else {
-                            args.push(self.e(xa)?);
-                        }
-                    } else {
-                        args.push(self.e(xa)?);
-                    }
-                }
+                let mut args: Vec<String> = self.user_call_args(n, a, callee)?;
                 if let Some(p)=self.prog.closures.calls.get(n){return Ok(format!("{p}({})",args.join(", ")));}
                 let mut captured = Vec::new();
                 if self.cost && self.fmap.contains_key(n) {

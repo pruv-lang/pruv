@@ -6609,7 +6609,9 @@ impl<'a> FnVerifier<'a> {
                 } else {
                     z.forall_multi(indices, &in_bounds(&i).implies(&backward), &[before_i])
                 });
-                if n == "vec_sort_by_key" {
+                // GAPFIX-32: a capturing key closure (a partial call) depends on its captures: length and
+                // permutation only, as for a comparator
+                if n == "vec_sort_by_key" && matches!(&x.args[1], Expr::Var(_)) {
                     let Expr::Var(key) = &x.args[1] else { return Err("missing sort key name".into()); };
                     let f = self.funcs[&key.name];
                     let elem = Ty::from_name(&f.params[0].ty);

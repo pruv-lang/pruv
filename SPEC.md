@@ -4456,6 +4456,12 @@ borrowed value is live.
   is `&c` in Rust, and the name is a plain value again after its block. Tests:
   [value sources, runtime](tests/runtime/r6g9_21_ref_value.pruv), [field reborrow](tests/must_reject/sdl16_ref_local_reborrow_field.pruv),
   [moved source](tests/must_reject/sdl16_ref_local_moved.pruv), [temporary source](tests/must_reject/sdl16_ref_local_temp.pruv).
+  Enum parameters (GAPFIX-32, LMAPPLAN176-G1): `e: ref E` with `E` a non-generic user enum (with payloads or
+  fieldless) is the same read parameter: Rust takes `e: &E`, a call passes `&x` (a `ref E` name passes on as is),
+  and a `match e` matches `*e`; LLVM passes the value like `e: E`. It is not a host entry parameter, and a `ref E`
+  local, an `inout`/`take` `ref E` parameter (`type/borrow_signature`) and a generic enum (`parse/syntax`) stay
+  rejected. Tests: [runtime](tests/runtime/gf32_ref_enum.pruv), [inout](tests/spec/r6g9_21_enum_inout.pruv),
+  [take](tests/spec/r6g9_21_enum_take.pruv), [generic](tests/spec/r6g9_21_enum_generic.pruv).
   The LLVM shallow copy of a `ref S` local is sound because no write to the source (a field, a nested field, a
   buffer push, an `inout` pass) is accepted while `d` is live (SD-LANG-17, [field write](tests/must_reject/sdl17_ref_local_field_write.pruv),
   [buffer push](tests/must_reject/sdl17_ref_local_buf_push.pruv), [runtime](tests/runtime/sdl17_ref_local_buf.pruv)).
@@ -7254,7 +7260,8 @@ fn run(k: i64) -> i64 requires k >= 0 && k <= 50 { let mut c: Counter = Counter:
 ## 6y. Closures (P13)
 
 A closure is a function literal passed as an argument. It cannot escape: it lives only for the call it is passed to. Design and encoding:
-docs/RUST_PARITY_SPEC.md section 10. Closures are single-file only (module mode is P13-2) and only on the Rust back end.
+docs/RUST_PARITY_SPEC.md section 10. Closures are single-file only (module mode is P13-2) and only on the Rust back end, except the comparator sort
+closure literal of R-6z2-5, which both back ends take, also in a one-module program (GAPFIX-32).
 
 - R-6y-1 **Syntax.** A closure-kind type is `Fn(T1, inout T2) -> R`, `FnMut(..) -> R` or `FnOnce(..) -> R`, where `-> R`
   can be omitted for unit. Its parameters are read or `inout`. A closure literal is `|p: T, inout q: U| -> R { stmts }`,
@@ -7690,12 +7697,12 @@ docs/RUST_PARITY_SPEC.md section 17.
   `codegen/unsupported_type` ("search and sort (P19) needs the Rust backend"), also for `sorted` in a struct
   invariant: [LLVM](tests/spec/r6z2_llvm.pruv), [invariant](tests/spec/r6z2_llvm_inv.pruv).
   Must-reject copies of the reject tests are in tests/must_reject/r6z2_*. `partition_point`, `dedup`,
-  comparator sorts on slices, closure literals for comparator sorts and an `Ord` generic form remain P19-2.
+  comparator sorts on slices and an `Ord` generic form remain P19-2 (closure literals for comparator sorts: R-6z2-5).
 
 - R-6z2-5 **Comparator sorts.** `vec_sort_by::<T>(inout v, cmp)` and `vec_sort_by_key::<T>(inout v, key)`
   are whole statements with method forms `v.sort_by(cmp)` and `v.sort_by_key(key)`. The destination
   is a mutable `Vec<T>` place under R-6e-10b. The callback is the name of a non-generic Pruv function
-  outside the host entry boundary. It has read parameters and an `i64` result. The comparator takes
+  outside the host entry boundary, or a closure literal (below). It has read parameters and an `i64` result. The comparator takes
   two `T` parameters and returns a negative, zero or positive value for less, equal or greater.
   The key function takes one `T`. Both have empty effects (`effect/missing_effect`) and allow every
   argument of their parameter types (`type/callback_contract` for a refinement, a `requires` other
@@ -7724,6 +7731,25 @@ docs/RUST_PARITY_SPEC.md section 17.
   [reversed ties](tests/spec/r6z2_vec_sort_unstable.pruv), [callback precondition](tests/spec/r6z2_vec_sort_requires.pruv),
   [LLVM](tests/spec/r6z2_vec_sort_llvm.pruv) and [inconsistent comparator, LLVM only](tests/runtime/r6z2_vec_sort_cyclic_run.pruv);
   the LLVM, merge-path and enum tests run on both back ends.
+  Closure literal callback (GAPFIX-32, LMAPKG-G1): `v.sort_by(|a: T, b: T| -> i64 { .. })` and
+  `v.sort_by_key(|e: T| -> i64 { .. })` may read locals and parameters of the enclosing function (hand Rust
+  `v.sort_by(|a, b| key(a, &ctx).cmp(&key(b, &ctx)))`). The literal is lifted to a function of the elements followed by
+  the captures, each capture a read parameter of its declared type (a `ref S` capture stays `&S`), with empty effects and
+  no contract; its body is verified like any function with no precondition, so a read such as `vec_get(keys, a)` by an
+  element value needs its own bounds guard (`verify/call_requires`). Rust calls it inside the method closure,
+  `(v).sort_by(|a, b| self::f(a, b, ctx).cmp(&0))`, with no clone; LLVM lowers the captures once before the sort and
+  passes them to every direct call. A keyed sort with captures gets only the length and permutation facts (no key order).
+  Both back ends and a one-module program (R-6g) take it. Rejected: an element parameter that is `inout`/`take`, of
+  another type or of the wrong count (`type/closure_kind`); a body that assigns, passes `inout` or moves a capture
+  (`type/closure_kind`); a capture with no declared type such as a `for` binder (`type/closure_capture`); capturing
+  the vector being sorted (`type/inout_alias`); an effect in the body (`effect/missing_effect`); a capture moved
+  before the sort (`type/foreign_move`). Tests: [runtime](tests/runtime/gf32_sort_capture.pruv),
+  [mutating capture](tests/spec/r6z2_vec_sort_closure.pruv), [move](tests/spec/r6z2_sort_cap_move.pruv),
+  [inout capture](tests/spec/r6z2_sort_cap_inout.pruv), [sorted vector](tests/spec/r6z2_sort_cap_self.pruv),
+  [binder](tests/spec/r6z2_sort_cap_binder.pruv), [effect](tests/spec/r6z2_sort_cap_effect.pruv),
+  [unguarded index](tests/spec/r6z2_sort_cap_index.pruv), [moved capture](tests/spec/r6z2_sort_cap_moved.pruv),
+  [inout element](tests/spec/r6z2_sort_cap_param_inout.pruv), [element type](tests/spec/r6z2_sort_cap_param_type.pruv),
+  [key arity](tests/spec/r6z2_sort_cap_arity.pruv).
 
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.

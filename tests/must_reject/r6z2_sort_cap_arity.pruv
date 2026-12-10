@@ -1,0 +1,4 @@
+// spec: R-6z2-5 reject (GAPFIX-32): a key closure with two parameters
+fn sort(inout v: Vec<i64>, k: i64) -> () {
+  v.sort_by_key(|a: i64, b: i64| -> i64 { return k; });
+}

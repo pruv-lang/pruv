@@ -248,6 +248,44 @@ struct Lower<'a> {
     data: &'a mut Closures,
     defs: HashMap<String, Function>,
     extra: Vec<Function>,
+    sorts: usize,
+}
+// Nested callback arguments would require a second closure lifetime.
+fn validate(ctx: &Lower<'_>, f: &Function, body: &mut [Stmt]) -> R<()> {
+    for s in body {
+        if matches!(&*s,Stmt::Let(a) if closure_ty(&a.ty)) {
+            let (l, c) = s.position();
+            return Err(position(l, c))
+        }
+        for e in roots(s) {
+            ctx.rewrite(e, f, &mut HashMap::new(), false)?;
+        }
+        for (_, b) in nested(s) { validate(ctx, f, b)?; }
+    }
+    Ok(())
+}
+/// The literal at `arg` (an `@closure` placeholder) and its typed captures in `scope`, after the P13 capture rules.
+fn literal_captures(data: &Closures, arg: &Expr, scope: &Scope)
+    -> R<(Vec<Param>, String, Vec<Stmt>, BTreeMap<String, u8>)> {
+    let (l, c) = (arg.line(), arg.col());
+    let Expr::Call(a) = arg else { return Err(position(l, c)) };
+    let Some(Expr::IntLit(i)) = a.args.first() else { return Err(position(l, c)) };
+    let (ps, ret, mut body) = data.literals[i.value.parse::<usize>().unwrap()].clone();
+    let mut free = scope.clone();
+    for p in &ps { free.remove(&p.name); }
+    // Callback parameters cannot be captured indirectly by calling them from the lifted body.
+    let mut invalid = None;
+    crate::foreign_shim::walk_stmts(&body, &mut |node| {
+        if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
+            if free.get(&c.name).is_some_and(|ty| closure_ty(ty)) {
+                invalid = Some(position(c.line, c.col));
+            }
+        }
+    });
+    if let Some(e) = invalid { return Err(e) }
+    let mut uses = BTreeMap::new();
+    captures(&mut body, free, &mut uses)?;
+    Ok((ps, ret, body, uses))
 }
 impl Lower<'_> {
     fn rewrite(&self, e: &mut Expr, f: &Function,
@@ -351,27 +389,7 @@ impl Lower<'_> {
         let (params, ret, target, caps, body) =
             match arg {
                 Expr::Call(a) if a.name == "@closure" => {
-                    let Some(Expr::IntLit(i)) =
-                        a.args.first() else { return Err(position(l, c)) };
-                    let (ps, ret, mut body) =
-                        self.data.literals[i.value.parse::<usize>().unwrap()].clone();
-                    let mut free = scope.clone();
-                    for p in &ps { free.remove(&p.name); }
-                    // Callback parameters cannot be captured indirectly by calling them from the lifted body.
-                    let mut invalid = None;
-                    crate::foreign_shim::walk_stmts(&body,
-                        &mut |node|
-                                {
-                                    if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node
-                                        {
-                                        if free.get(&c.name).is_some_and(|ty| closure_ty(ty)) {
-                                            invalid = Some(position(c.line, c.col));
-                                        }
-                                    }
-                                });
-                    if let Some(e) = invalid { return Err(e) }
-                    let mut uses = BTreeMap::new();
-                    captures(&mut body, free, &mut uses)?;
+                    let (ps, ret, body, uses) = literal_captures(self.data, arg, scope)?;
                     let mut caps = Vec::new();
                     for (name, mode) in uses {
                         let ty = scope[&name].clone();
@@ -433,21 +451,6 @@ impl Lower<'_> {
             let mut lifted =
                 generated(callee, target.clone(), ps, ret, Some(Vec::new()),
                     l, c);
-            // Nested callback arguments would require a second closure lifetime.
-            fn validate(ctx: &Lower<'_>, f: &Function, body: &mut [Stmt])
-                -> R<()> {
-                for s in body {
-                    if matches!(&*s,Stmt::Let(a) if closure_ty(&a.ty)) {
-                        let (l, c) = s.position();
-                        return Err(position(l, c))
-                    }
-                    for e in roots(s) {
-                        ctx.rewrite(e, f, &mut HashMap::new(), false)?;
-                    }
-                    for (_, b) in nested(s) { validate(ctx, f, b)?; }
-                }
-                Ok(())
-            }
             validate(self, &lifted, &mut body)?;
             lifted.body = body;
             self.extra.push(lifted);
@@ -509,6 +512,48 @@ impl Lower<'_> {
         }
         Ok(caps)
     }
+    /// GAPFIX-32 (R-6z2-5): a closure literal at a comparator sort becomes the plain function
+    /// `pruv_cls<n>_<caller>(elements.., captures..) -> i64` (empty effects, no contract, verified on its own), and the
+    /// callback argument the partial call `pruv_cls<n>_<caller>(captures..)`: the sort passes the elements in front.
+    /// Captures are read only (the sort takes an `Fn`) and cannot be the sorted vector.
+    fn sort_literal(&mut self, call: &mut Call, caller: &Function, scope: &Scope) -> R<()> {
+        let arg = &call.args[1];
+        let (l, c) = (arg.line(), arg.col());
+        let (ps, ret, mut body, uses) = literal_captures(self.data, arg, scope)?;
+        let sorted = match &call.args[0] { Expr::InoutArg(a) => place(&a.expr).map(str::to_owned), _ => None };
+        if ps.iter().any(|p| p.take || p.mode_pos.is_some()) {
+            return Err(err(l, c, "closure_kind", "a comparator sort closure takes its elements as read parameters"))
+        }
+        let mut caps = Vec::new();
+        for (name, mode) in uses {
+            let ty = scope[&name].clone();
+            if ty.is_empty() || ty == "_" {
+                return Err(err(l, c, "closure_capture", "callback cannot capture this binding"))
+            }
+            if closure_ty(&ty) { return Err(position(l, c)) }
+            if mode != 0 {
+                return Err(err(l, c, "closure_kind",
+                    "a comparator sort closure only reads its captures (no assignment, inout or move)"))
+            }
+            if sorted.as_deref() == Some(name.as_str()) {
+                return Err(err(l, c, "inout_alias", "a comparator sort closure cannot capture the vector it sorts"))
+            }
+            caps.push(Param { proof_read: false, borrowed_keys: false, by_ref: false, name, ty,
+                mode_pos: None, take: false, refine: None });
+        }
+        let target = format!("pruv_cls{}_{}", self.sorts, caller.name);
+        self.sorts += 1;
+        let mut params = ps;
+        params.extend(caps.iter().cloned());
+        let mut lifted = generated(caller, target.clone(), params, ret, Some(Vec::new()), l, c);
+        lifted.effects = vec![];
+        validate(self, &lifted, &mut body)?;
+        lifted.body = body;
+        self.extra.push(lifted);
+        let args = caps.into_iter().map(|p| Expr::Var(Var { line: l, col: c, name: p.name, ty: None })).collect();
+        call.args[1] = self::call(l, c, &target, args);
+        Ok(())
+    }
     fn block(&mut self, body: &mut Vec<Stmt>, f: &Function, mut scope: Scope,
         counts: &mut HashMap<String, u8>) -> R<bool> {
         let mut live = true;
@@ -534,6 +579,10 @@ impl Lower<'_> {
                     _ => None,
                 };
             if let Some(Expr::Call(call)) = top {
+                if crate::foreign::is_vec_sort(&call.name) && call.args.len() == 2
+                    && matches!(&call.args[1], Expr::Call(a) if a.name == "@closure") {
+                    self.sort_literal(call, f, &scope)?;
+                }
                 if let Some(cf) =
                         self.defs.get(&call.name).filter(|cf|
                                     cf.params.iter().any(|p| closure_ty(&p.ty))).cloned() {
@@ -635,6 +684,7 @@ pub fn lower(prog: &mut Program) -> R<()> {
             defs: prog.functions.iter().map(|f|
                         (f.name.clone(), f.clone())).collect(),
             extra: vec![],
+            sorts: 0,
         };
     for a in &prog.aliases {
         if closure_ty(&a.rhs) { return Err(position(a.line, a.col)) }

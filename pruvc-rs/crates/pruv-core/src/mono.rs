@@ -601,6 +601,12 @@ impl<'a> Mono<'a> {
                             callback.name = stem.clone();
                         }
                     }
+                    // GAPFIX-32: a lifted comparator closure (a partial call) is renamed like its function
+                    if let Some(Expr::Call(lit)) = args.get_mut(1) {
+                        if let Some(stem) = self.rfns.get(&lit.name) {
+                            lit.name = stem.clone();
+                        }
+                    }
                 }
                 let ty = self.ty_opt(&x.ty)?;
                 // Casts keep their spelling and their checked operand and result types.
