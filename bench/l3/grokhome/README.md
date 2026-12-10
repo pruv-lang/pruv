@@ -1,53 +1,55 @@
-# grokhome (LMAP-BM): the pure pieces of Lair's grok home
+# grokhome (LMAP-BM / LMAP-ZW): the pure pieces of Lair's grok home
 
-Lair commit **a82308fe**, `src/backend/grok-home.ts`. Ported:
+Lair commit **dc75b4738** (`grok-home.ts` is byte-identical to the first port's a82308fe), `src/backend/grok-home.ts`. Ported:
 
 | Lair (line) | port | note |
 |---|---|---|
 | `ASK_TOOLS` (52), `DENY_TOOLS` (55) | `ask_tools` / `deny_tools` (+ `ask_tool_at` / `deny_tool_at`) | consts → fns (LMAPAL-G2) |
 | `grokAsks` (59) | `grok_asks` (+ `has_pair`) | `ASK_SET.has` → a linear find over the 9 names (LMAPBB-G1), `includes('__')` → a byte-pair scan |
 | `CONFIG` (63) | `config` | the text as a `str` fn |
-| `hookCommand` (96) | `hook_command(decision, reason, platform)` | `process.platform` → an i64 code (2 = win32, any other code non-Windows) |
-| `hookFile` (104) | `hook_file(ask, deny, platform)` (+ `push_exact` / `push_entry`) | `engineText(ENGINE_TEXT.grokHook, 'en').ask/.deny` → params; `JSON.stringify(…, null, 2)` printed by hand |
+| `hookCommand` (96) | `hook_command(decision: Decision, reason, platform: Platform)` | `'ask' \| 'deny'` → `enum Decision`; `process.platform` → `enum Platform { Darwin, Win32, Other }` |
+| `hookFile` (104) | `hook_file(ask, deny, platform: Platform)` (+ `push_exact` / `push_entry`) | `engineText(ENGINE_TEXT.grokHook, 'en').ask/.deny` → params; `JSON.stringify(…, null, 2)` printed by hand |
 | `WORKER_SANDBOX` (246) | `worker_sandbox` | |
 | `RG_START_FAILURE` (251), `isRipgrepStartFailure` (252) | `rg_start_failure` / `is_ripgrep_start_failure` (+ `rg_phrase_at`, `lower_ascii`, `has_phrase`) | the `/…/i` alternation → 5 phrases, ASCII fold |
 | `isGrepTool` (254) | `is_grep_tool(has, name)` | `string \| undefined` → a `(has, text)` pair |
-| `grepStartFailure` (268) | `grep_verdict_kind` / `grep_verdict_text` (+ `collapse_ws`, `cut_units`, `verdict_of`, `grep_short`) | the `GrepIssue \| undefined` result as two entries: kind 0 undefined / 1 start / 2 error, and the text (LMAPAH-G1: no struct result) |
+| `grepStartFailure` (268) | `grep_start_failure(code: Option<i64>, err, body, keys, escaped) -> Option<GrepIssue>` (+ `collapse_ws`, `cut_units`, `verdict_of`, `grep_short`) | `GrepIssue { kind: IssueKind, text: String }`, `undefined` → `None` |
 | `workerSandboxToml` (319) | `worker_sandbox_toml(vendor)` | |
 
-`redactProviderKeys` and its private fns (`redacted` … `redact_provider_keys`, the tail of both files) are
-`bench/l3/keyredact/root.pruv` and `bench/l3/keyredact/hand/keyredact.rs` copied unchanged (the keyredact folder is not
-touched; `src/backend/provider-accounts.ts` is the same at 5a1b2e62 and a82308fe in the keyredact ranges, which
-run.py asserts). Not ported: `grokHomeOf`, `grokHomesFor`, `accountFolder`, `prepareGrok*`, `grokEnvironment` (LG-16:
+`redactProviderKeys` and its private fns (`Run`, `redacted` … `redact_provider_keys`, the tail of both files) are
+`bench/l3/keyredact/root.pruv` and `bench/l3/keyredact/hand/keyredact.rs` as of LMAP-ZP (local main b8380fd0, Lair
+dc75b4738), copied unchanged (the keyredact folder is not touched). Not ported: `grokHomeOf`, `grokHomesFor`, `accountFolder`, `prepareGrok*`, `grokEnvironment` (LG-16:
 file system / env), `vendorIssue` (LMAPBB-G2: `new Date()`), `stderrText` / `toolOutputText` (`unknown` walks; the
 inputs `err` / `body` come in as already decoded texts).
 
 | file | what |
 |---|---|
 | `hand/grokhome.rs` | hand Rust, written first |
-| `root.pruv` | the port, the same 40 fns in the same order (`run.py` checks the names) |
+| `root.pruv` | the port: the same 39 fns and 5 types in the same order (`run.py` compares every signature) |
 | `judge.mjs` | Node runs the exact Lair lines (`lair.ts`) and the spec (`spec.ts` = lair.ts + the KD-1 / KD-S edits) |
-| `harness.rs` | runs hand and Pruv per case line; `perf` lanes (hand / Pruv timed in alternation, allocs counted) |
-| `run.py` | Lair lines in 9 grok-home ranges + the 5 keyredact ranges asserted at a82308fe (number, first line, hash), cases, compare, mutants, structure, perf |
+| `harness.rs` | runs hand and Pruv per case line; `perf` lanes (hand / Pruv timed in alternation, allocs and peak heap) |
+| `run.py` | the Lair lines (9 grok-home ranges + 5 provider-accounts ranges, asserted by line number and sha256), cases, compare, mutants, structure, perf |
 
 Run: `python3 bench/l3/grokhome/run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N]
-[--cells M,L] [--mutants a:b] [--no-verify] [--lair-copy DIR]` (`--lair-copy` = a folder holding
-`src/backend/grok-home.ts` and `src/backend/provider-accounts.ts` at a82308fe, for lanes without the Lair repo; perf
-alone needs neither). Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/grokhome/run.py
---only perf --rounds 11'` (exit 90-93 = lane down, run it on the Mac).
+[--cells M,L] [--mutants a:b] [--no-verify] [--lair-copy DIR]`. The pinned files are read from the repo in `LAIR_REPO`
+(default `~/Projects/lair`) at dc75b4738, or from `--lair-copy DIR` (a folder holding `src/backend/grok-home.ts` and
+`src/backend/provider-accounts.ts` at that commit). Linux lane: `bash work/gate/linuxrun.sh -C <worktree> --
+'python3 bench/l3/grokhome/run.py --only perf --rounds 15'` (exit 90-93 = lane down, run it on the Mac).
 
 ## Shape
 
-- Every exported text is a `str` fn; a `pub` str return that builds is `! alloc` (LMAPAS-G1). Static str fns are bound
-  with `let` before use, `subview` only as a direct call argument.
-- `grepStartFailure`'s input: `has` (exit_code is a number), `code`, `err` (= `stderrText(raw.stderr)`), `body`
+- Static str fns are bound with `let` before use, `subview` only as a direct call argument.
+- Language-forced: `is_grep_tool(has, name)` stays a pair (an `Option<str>` param is refused, LMAPUZ-G1); constants and
+  `str` tables are fns (LMAPAL-G2, LMAPPLAN136-G1 / G2).
+- Pruv-only run-time guards: the char-boundary check before the trimmed `subview`s in `grep_start_failure` (never taken:
+  trim bounds are boundaries) and `len(command) <= MAX_TEXT` in `push_entry`.
+- `grepStartFailure`'s input: `code` (`Some` when exit_code is a number), `err` (= `stderrText(raw.stderr)`), `body`
   (= `toolOutputText(content, rest)`), and the keyredact `keys` / `escaped` lists. The judge builds
   `{ content: body, rawOutput: { stderr: err, exit_code? } }`, so `err` / `body` reach the Lair lines unchanged
   (stderr under 2000 units and a string body pass `stderrText` / `toolOutputText` as they are).
-- Codes: the judge passes `exit_code` as a JS number. The port's `code` is i64; JS values that are not integers map
+- Codes: the judge passes `exit_code` as a JS number. The port's `code` is `Option<i64>`; JS values that are not integers map
   (in `run.py code_i64`) to the i64 that gives the same verdict: an integer stays itself, NaN → 2, a non-integer x < 0
   → -1 else 2, -Infinity → -1, Infinity → 2 (only `=== 0`, `=== 1` and `< 0` are asked).
-- LG-11 / LMAPAM-P1: no clock, no env, no fs; the platform is a param. LMAPAR-G2: the verdict text is the Lair text
+- No clock, no env, no fs; the platform is a param. LMAPAR-G2: the verdict text is the Lair text
   (no reformatting); the judge compares bytes.
 
 ## Semantics
@@ -98,7 +100,35 @@ alone needs neither). Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- '
 | KD-2 | none (lower) | `toLowerCase()` | ASCII fold | no difference by the brute force above; no case differs |
 | KD-S | accident (surrogate cut) | `slice(0, 300)` may end in a lone high surrogate | whole char dropped | spec.ts drops a trailing high surrogate. V 196 cases |
 
-## Results (2026-12-04, pruvc at f41fcdd9 = main after e47)
+## Results (LMAP-ZW: Lair dc75b4738, Rust shape)
+
+- Source: 226 lines in 14 ranges of `grok-home.ts` and `provider-accounts.ts` match dc75b4738 (line number and hash).
+- Cases (Mac): 6741 in all: the first port's 5515 (same generator and seed) and 1226 fixed cases.
+
+  | C | K | H | J | P | I | V | T |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 685 | 1090 | 96 | 670 | 695 | 2817 | 687 |
+
+- rs/rust: **0 unexplained differences**. rs/llvm: **0 unexplained differences**.
+- KD judged by spec: 1066 (KD-1: I 176, V 694; KD-S: V 196).
+- Mutants (rs/rust, PC Linux): 29 of 29 killed; 8 rejected by the prover (deny_name, config_text, fold_range,
+  phrase_text, code_ok, code_neg, nocode_err: ensures; deny_n: invariant_entry), 21 detected by cases.
+- Structure: 44 items (39 fns, 5 types) in root.pruv and in hand, same signatures in the same order. Diff 0.
+
+### Perf smoke (PC Linux, 15 rounds, median, 1-min load 0.7-0.8; ratio = Pruv / hand)
+
+| cell | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
+|---|---|---|---|---|
+| asks | 0.889 | 1.102 | 0.953 | 1.066 |
+| verdict (`grep_start_failure`) | 0.678 | 0.790 | 0.701 | 0.850 |
+| hook (`hook_file`) | 0.936 | 0.908 | 0.965 | 0.930 |
+| toml (`worker_sandbox_toml`) | 1.057 | 0.980 | 1.019 | 0.952 |
+
+Allocations and peak heap are equal (Pruv / hand) in every cell except rs/llvm `verdict` L: allocs 164 / 162, peak
+3190221 / 2184934 B (1.46x). Cells over 1.0x: LMAPZW-P1..P5. The `verdict` cell is now one call (it was a kind call
+plus a text call), so it does not compare one to one with the history below.
+
+## Results (2026-12-04, history: Lair a82308fe, i64 shape, pruvc at f41fcdd9)
 
 - Source: the 9 grok-home ranges and 5 provider-accounts ranges match a82308fe. Structure: 40 fns in root.pruv, 40 in
   hand, same names, same order. All fns verify on both back ends.
@@ -113,7 +143,7 @@ alone needs neither). Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- '
   asks_count, pair_byte, win32_code, printf_text, exact_sep, ask_pair, timeout, phrases_count, grep_len, grep_p,
   collapse_one, cut_astral, cut_300, nocode_body, err_first, toml_del, toml_tab, toml_cr).
 
-## Perf
+## Perf (history: Lair a82308fe, i64 shape)
 
 PC Linux lane (x86_64), 11 rounds, hand / Pruv alternated, median, ratio = Pruv / hand.
 
@@ -149,7 +179,7 @@ The verdict lanes use exit code 2, 8 keys, and a stderr that ends in `Failed To 
 - LGLLVM6-V1: the only long `Vec<String>` params are the verdict `keys` / `escaped`, and the verdict cells are under
   1.0 on rs/llvm (0.83 / 0.81), so nothing to record there.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## Perf (PC Linux, REMEAS-2, K=5; history: Lair a82308fe, i64 shape)
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.

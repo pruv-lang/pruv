@@ -1,16 +1,43 @@
-// LMAP-BM hand Rust: Lair a82308fe src/backend/grok-home.ts, the pure pieces (tool tables, grokAsks, CONFIG,
-// hookCommand / hookFile, RG_START_FAILURE / isRipgrepStartFailure, isGrepTool, the verdict of grepStartFailure,
-// WORKER_SANDBOX / workerSandboxToml), written first. Text is UTF-8 and is scanned as bytes. Constants are fns
-// (LMAPAL-G2), the verdict is one entry per field (LMAPAH-G1), `name: string | undefined` is a (has, text) pair
-// (LMAPAS-G1), `process.platform` is an i64 code (2 = win32). `trim()` and `\s` are ASCII 9..13 and 32 (KD-1).
-// The tail from `redacted` on is bench/l3/keyredact/hand/keyredact.rs copied unchanged (redactProviderKeys and the
-// fns it calls, plus is_ws / trim_lo / trim_hi / json_escaped). The fns are in the same order as root.pruv.
+// LMAP-BM / LMAP-ZW hand Rust: Lair dc75b4738 src/backend/grok-home.ts, the pure pieces (tool tables, grokAsks,
+// CONFIG, hookCommand / hookFile, RG_START_FAILURE / isRipgrepStartFailure, isGrepTool, the verdict of
+// grepStartFailure, WORKER_SANDBOX / workerSandboxToml), written first. Text is UTF-8 and is scanned as bytes.
+// Constants are fns (LMAPAL-G2); `name: string | undefined` is a (has, text) pair because Pruv refuses an
+// `Option<str>` param (LMAPUZ-G1). `trim()` and `\s` are ASCII 9..13 and 32 (KD-1). The tail from `Run` on is
+// bench/l3/keyredact/hand/keyredact.rs as of LMAP-ZP (local main b8380fd0), copied unchanged (redactProviderKeys
+// and the fns it calls, plus is_ws / trim_lo / trim_hi / hex_digit / json_escaped). Same order as root.pruv.
 #![allow(dead_code)]
 
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
+
+// `process.platform`: only win32 changes the text here
+#[derive(Clone, Copy, PartialEq)]
+pub enum Platform {
+    Darwin,
+    Win32,
+    Other,
+}
+
+// `decision: 'ask' | 'deny'`
+#[derive(Clone, Copy, PartialEq)]
+pub enum Decision {
+    Ask,
+    Deny,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum IssueKind {
+    Start,
+    Error,
+}
+
+// GrokSearchIssue: the result of grepStartFailure
+pub struct GrepIssue {
+    pub kind: IssueKind,
+    pub text: String,
+}
 
 // ASK_TOOLS (l52)
-fn ask_tool_at(i: i64) -> &'static str {
+fn ask_tool_at(i: usize) -> &'static str {
     if i == 0 {
         return "run_terminal_command";
     } else if i == 1 {
@@ -34,7 +61,7 @@ fn ask_tool_at(i: i64) -> &'static str {
 pub fn ask_tools() -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     out.reserve(9);
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 9 {
         out.push(ask_tool_at(i).to_string());
         i = i + 1;
@@ -43,7 +70,7 @@ pub fn ask_tools() -> Vec<String> {
 }
 
 // DENY_TOOLS (l55)
-fn deny_tool_at(i: i64) -> &'static str {
+fn deny_tool_at(i: usize) -> &'static str {
     if i == 0 {
         return "scheduler_create";
     } else if i == 1 {
@@ -57,7 +84,7 @@ fn deny_tool_at(i: i64) -> &'static str {
 pub fn deny_tools() -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     out.reserve(4);
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 4 {
         out.push(deny_tool_at(i).to_string());
         i = i + 1;
@@ -80,7 +107,7 @@ fn has_pair(tool: &str) -> bool {
 
 // grokAsks (l59): ASK_SET.has(tool) is a linear find over the 9 names (LMAPBB-G1)
 pub fn grok_asks(tool: &str) -> bool {
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 9 {
         if tool == ask_tool_at(i) {
             return true;
@@ -96,15 +123,19 @@ pub fn config() -> &'static str {
 }
 
 // hookCommand (l96): JSON.stringify({ decision, reason }) in `echo '…'` (win32) or `printf '%s' '…'`
-pub fn hook_command(decision: &str, reason: &str, platform: i64) -> String {
-    let mut out = String::with_capacity(decision.len() + reason.len() + 40);
-    if platform == 2 {
+pub fn hook_command(decision: Decision, reason: &str, platform: Platform) -> String {
+    let mut word: &str = "ask";
+    if decision == Decision::Deny {
+        word = "deny";
+    }
+    let mut out = String::with_capacity(reason.len() + 44);
+    if platform == Platform::Win32 {
         out.push_str("echo '");
     } else {
         out.push_str("printf '%s' '");
     }
     out.push_str("{\"decision\":\"");
-    out.push_str(&json_escaped(decision));
+    out.push_str(&json_escaped(word));
     out.push_str("\",\"reason\":\"");
     out.push_str(&json_escaped(reason));
     out.push_str("\"}'");
@@ -112,15 +143,18 @@ pub fn hook_command(decision: &str, reason: &str, platform: i64) -> String {
 }
 
 // exact(names) of hookFile (l105): `^(a|b|…)$`; the names hold no char JSON.stringify escapes
-fn push_exact(mut out: String, deny: bool) -> String {
+fn push_exact(mut out: String, decision: Decision) -> String {
     out.push_str("^(");
-    let n: i64 = if deny { 4 } else { 9 };
-    let mut i: i64 = 0;
+    let mut n: usize = 9;
+    if decision == Decision::Deny {
+        n = 4;
+    }
+    let mut i: usize = 0;
     while i < n {
         if i > 0 {
             out.push('|');
         }
-        if deny {
+        if decision == Decision::Deny {
             out.push_str(deny_tool_at(i));
         } else {
             out.push_str(ask_tool_at(i));
@@ -132,26 +166,26 @@ fn push_exact(mut out: String, deny: bool) -> String {
 }
 
 // one PreToolUse entry of hookFile, as JSON.stringify(…, null, 2) prints it at depth 3
-fn push_entry(mut out: String, deny: bool, text: &str, platform: i64) -> String {
+fn push_entry(mut out: String, decision: Decision, text: &str, platform: Platform) -> String {
     out.push_str("      {\n        \"matcher\": \"");
-    out = push_exact(out, deny);
-    if !deny {
+    out = push_exact(out, decision);
+    if decision == Decision::Ask {
         out.push_str("|__");
     }
     out.push_str("\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"");
-    let command = hook_command(if deny { "deny" } else { "ask" }, text, platform);
+    let command = hook_command(decision, text, platform);
     out.push_str(&json_escaped(&command));
     out.push_str("\",\n            \"timeout\": 10\n          }\n        ]\n      }");
     return out;
 }
 
 // hookFile (l104): ask / deny are engineText(ENGINE_TEXT.grokHook, 'en').ask / .deny
-pub fn hook_file(ask: &str, deny: &str, platform: i64) -> String {
+pub fn hook_file(ask: &str, deny: &str, platform: Platform) -> String {
     let mut out = String::with_capacity(720 + 2 * (ask.len() + deny.len()));
     out.push_str("{\n  \"hooks\": {\n    \"PreToolUse\": [\n");
-    out = push_entry(out, false, ask, platform);
+    out = push_entry(out, Decision::Ask, ask, platform);
     out.push_str(",\n");
-    out = push_entry(out, true, deny, platform);
+    out = push_entry(out, Decision::Deny, deny, platform);
     out.push_str("\n    ]\n  }\n}\n");
     return out;
 }
@@ -162,7 +196,7 @@ pub fn worker_sandbox() -> &'static str {
 }
 
 // the five phrases of RG_START_FAILURE (l251), lower case
-fn rg_phrase_at(i: i64) -> &'static str {
+fn rg_phrase_at(i: usize) -> &'static str {
     if i == 0 {
         return "failed to launch rg";
     } else if i == 1 {
@@ -176,11 +210,11 @@ fn rg_phrase_at(i: i64) -> &'static str {
 }
 
 // /i without the u flag folds ASCII only (README "Case folding")
-fn lower_ascii(b: u8) -> u8 {
-    if b >= 65 && b <= 90 {
-        return b + 32;
+fn lower_ascii(c: u8) -> u8 {
+    if c >= 65 && c <= 90 {
+        return c + 32;
     }
-    return b;
+    return c;
 }
 
 // phrase (lower case ASCII) occurs in text, ASCII case folded
@@ -190,7 +224,12 @@ fn has_phrase(text: &str, phrase: &str) -> bool {
     let mut i: usize = 0;
     while i + p.len() <= t.len() {
         let mut k: usize = 0;
-        while k < p.len() && lower_ascii(t[i + k]) == p[k] {
+        while k < p.len() {
+            let c = t[i + k];
+            let w = p[k];
+            if lower_ascii(c) != w {
+                break;
+            }
             k = k + 1;
         }
         if k == p.len() {
@@ -203,7 +242,7 @@ fn has_phrase(text: &str, phrase: &str) -> bool {
 
 // RG_START_FAILURE.test(text) (l251)
 pub fn rg_start_failure(text: &str) -> bool {
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 5 {
         if has_phrase(text, rg_phrase_at(i)) {
             return true;
@@ -229,8 +268,11 @@ pub fn is_grep_tool(has: bool, name: &str) -> bool {
     if hi - lo != 4 {
         return false;
     }
-    return lower_ascii(t[lo]) == 103 && lower_ascii(t[lo + 1]) == 114 && lower_ascii(t[lo + 2]) == 101
-        && lower_ascii(t[lo + 3]) == 112;
+    let g = t[lo];
+    let r = t[lo + 1];
+    let e = t[lo + 2];
+    let p = t[lo + 3];
+    return lower_ascii(g) == 103 && lower_ascii(r) == 114 && lower_ascii(e) == 101 && lower_ascii(p) == 112;
 }
 
 // text.replace(/\s+/g, ' ') with ASCII \s (KD-1)
@@ -240,11 +282,16 @@ fn collapse_ws(text: &str) -> String {
     let mut from: usize = 0;
     let mut i: usize = 0;
     while i < t.len() {
-        if is_ws(t[i]) {
+        let c = t[i];
+        if is_ws(c) {
             out = push_span(out, text, from, i);
             out.push(' ');
             i = i + 1;
-            while i < t.len() && is_ws(t[i]) {
+            while i < t.len() {
+                let d = t[i];
+                if !is_ws(d) {
+                    break;
+                }
                 i = i + 1;
             }
             from = i;
@@ -256,16 +303,21 @@ fn collapse_ws(text: &str) -> String {
 }
 
 // the byte end of the first `units` UTF-16 units; a char that does not fit whole is left out (KD-S)
-fn cut_units(t: &str, units: i64) -> usize {
+fn cut_units(t: &str, units: usize) -> usize {
     let b = t.as_bytes();
-    if b.len() as i64 <= units {
+    if b.len() <= units {
         return b.len();
     }
-    let mut n: i64 = 0;
+    let mut n: usize = 0;
     let mut k: usize = 0;
     while k < b.len() {
         let c = b[k];
-        let w: i64 = if c >= 240 { 2 } else if c < 128 || c >= 192 { 1 } else { 0 };
+        let mut w: usize = 0;
+        if c >= 240 {
+            w = 2;
+        } else if c < 128 || c >= 192 {
+            w = 1;
+        }
         if w > 0 && n + w > units {
             return k;
         }
@@ -275,27 +327,31 @@ fn cut_units(t: &str, units: i64) -> usize {
     return k;
 }
 
-// the kind of grepStartFailure (l268) over the trimmed err / body: 0 none (undefined), 1 start, 2 error
-fn verdict_of(has_code: bool, code: i64, err: &str, body: &str) -> i64 {
-    if has_code && (code == 0 || code == 1) {
-        return 0;
-    }
-    if has_code && code < 0 {
-        return 1;
-    }
-    if !has_code {
-        if rg_start_failure(err) || rg_start_failure(body) {
-            return 1;
+// the kind of grepStartFailure (l268) over the trimmed err / body; None is undefined. The exit code can be negative.
+fn verdict_of(code: Option<i64>, err: &str, body: &str) -> Option<IssueKind> {
+    match code {
+        Some(c) => {
+            if c == 0 || c == 1 {
+                return None;
+            }
+            if c < 0 {
+                return Some(IssueKind::Start);
+            }
+            if rg_start_failure(err) {
+                return Some(IssueKind::Start);
+            }
+            return Some(IssueKind::Error);
         }
-        if err.len() > 0 {
-            return 2;
+        None => {
+            if rg_start_failure(err) || rg_start_failure(body) {
+                return Some(IssueKind::Start);
+            }
+            if err.len() > 0 {
+                return Some(IssueKind::Error);
+            }
+            return None;
         }
-        return 0;
     }
-    if rg_start_failure(err) {
-        return 1;
-    }
-    return 2;
 }
 
 // the text of grepStartFailure (l274) over the trimmed err / body:
@@ -308,25 +364,21 @@ fn grep_short(err: &str, body: &str, keys: &[String], escaped: &[String]) -> Str
     return short;
 }
 
-// grepStartFailure(update).kind: err / body are stderrText(raw.stderr) / toolOutputText(content, rest) before trim
-pub fn grep_verdict_kind(has_code: bool, code: i64, err: &str, body: &str, keys: &[String], escaped: &[String]) -> i64 {
+// grepStartFailure(update): err / body are stderrText(raw.stderr) / toolOutputText(content, rest) before trim
+pub fn grep_start_failure(code: Option<i64>, err: &str, body: &str, keys: &[String], escaped: &[String]) -> Option<GrepIssue> {
     let elo = trim_lo(err);
     let ehi = trim_hi(err, elo);
     let blo = trim_lo(body);
     let bhi = trim_hi(body, blo);
-    return verdict_of(has_code, code, &err[elo..ehi], &body[blo..bhi]);
-}
-
-// grepStartFailure(update).text ("" when the kind is none)
-pub fn grep_verdict_text(has_code: bool, code: i64, err: &str, body: &str, keys: &[String], escaped: &[String]) -> String {
-    let elo = trim_lo(err);
-    let ehi = trim_hi(err, elo);
-    let blo = trim_lo(body);
-    let bhi = trim_hi(body, blo);
-    if verdict_of(has_code, code, &err[elo..ehi], &body[blo..bhi]) == 0 {
-        return String::new();
+    match verdict_of(code, &err[elo..ehi], &body[blo..bhi]) {
+        Some(kind) => {
+            let text = grep_short(&err[elo..ehi], &body[blo..bhi], keys, escaped);
+            return Some(GrepIssue { kind: kind, text: text });
+        }
+        None => {
+            return None;
+        }
     }
-    return grep_short(&err[elo..ehi], &body[blo..bhi], keys, escaped);
 }
 
 // workerSandboxToml (l319): `\` `"` \n \t \r, the other C0 and 0x7f as \u00xx (lower case hex)
@@ -353,8 +405,8 @@ pub fn worker_sandbox_toml(vendor: &str) -> String {
                 out.push('r');
             } else {
                 out.push_str("u00");
-                out.push(hex_digit(b / 16));
-                out.push(hex_digit(b % 16));
+                out.push(hex_digit(b / 16) as char);
+                out.push(hex_digit(b % 16) as char);
             }
             from = i + 1;
         }
@@ -365,47 +417,61 @@ pub fn worker_sandbox_toml(vendor: &str) -> String {
     return out;
 }
 
-// ---------------------------------------------------------------- bench/l3/keyredact/hand/keyredact.rs, unchanged
-// REDACTED (l27)
-pub fn redacted() -> &'static str {
-    return "<redacted>";
+// ---------------------------------------------------------------- bench/l3/keyredact/hand/keyredact.rs (b8380fd0), unchanged
+// one [start, end) byte run to mask
+pub struct Run {
+    pub start: usize,
+    pub end: usize,
 }
 
-fn is_ws(b: u8) -> bool {
-    return b == 32 || (b >= 9 && b <= 13);
+// REDACTED (l27)
+pub fn redacted() -> &'static str {
+    "<redacted>"
+}
+
+fn is_ws(c: u8) -> bool {
+    c == 32 || (c >= 9 && c <= 13)
 }
 
 fn trim_lo(t: &str) -> usize {
     let b = t.as_bytes();
     let mut i: usize = 0;
-    while i < b.len() && is_ws(b[i]) {
-        i = i + 1;
+    while i < b.len() {
+        let c = b[i];
+        if !is_ws(c) {
+            break;
+        }
+        i += 1;
     }
-    return i;
+    i
 }
 
 fn trim_hi(t: &str, lo: usize) -> usize {
     let b = t.as_bytes();
     let mut i: usize = b.len();
-    while i > lo && is_ws(b[i - 1]) {
-        i = i - 1;
+    while i > lo {
+        let c = b[i - 1];
+        if !is_ws(c) {
+            break;
+        }
+        i -= 1;
     }
-    return i;
+    i
 }
 
 // out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
 fn push_span(mut out: String, t: &str, a: usize, b: usize) -> String {
-    if a <= b && b <= t.len() && t.is_char_boundary(a) && t.is_char_boundary(b) && (out.len() + (b - a)) as i64 <= MAX_TEXT {
+    if a <= b && b <= t.len() && t.is_char_boundary(a) && t.is_char_boundary(b) && out.len() + (b - a) <= MAX_TEXT {
         out.push_str(&t[a..b]);
     }
-    return out;
+    out
 }
 
-fn hex_digit(d: u8) -> char {
+fn hex_digit(d: u8) -> u8 {
     if d < 10 {
-        return (48 + d) as char;
+        return 48 + d;
     }
-    return (87 + d) as char;
+    87 + d
 }
 
 // JSON.stringify(value).slice(1, -1): `"` `\` and the controls below 0x20 are escaped; the rest is copied
@@ -415,149 +481,138 @@ fn json_escaped(value: &str) -> String {
     let mut from: usize = 0;
     let mut i: usize = 0;
     while i < v.len() {
-        let b = v[i];
-        if b == 34 || b == 92 || b < 32 {
+        let c = v[i];
+        if c == 34 || c == 92 || c < 32 {
             out = push_span(out, value, from, i);
             out.push('\\');
-            if b == 34 || b == 92 {
-                out.push(b as char);
-            } else if b == 8 {
+            if c == 34 || c == 92 {
+                out.push(c as char);
+            } else if c == 8 {
                 out.push('b');
-            } else if b == 9 {
+            } else if c == 9 {
                 out.push('t');
-            } else if b == 10 {
+            } else if c == 10 {
                 out.push('n');
-            } else if b == 12 {
+            } else if c == 12 {
                 out.push('f');
-            } else if b == 13 {
+            } else if c == 13 {
                 out.push('r');
             } else {
                 out.push_str("u00");
-                out.push(hex_digit(b / 16));
-                out.push(hex_digit(b % 16));
+                out.push(hex_digit(c / 16) as char);
+                out.push(hex_digit(c % 16) as char);
             }
             from = i + 1;
         }
-        i = i + 1;
+        i += 1;
     }
-    return push_span(out, value, from, v.len());
+    push_span(out, value, from, v.len())
 }
 
 // text.indexOf(form, from) over bytes (form not empty)
-fn index_of(text: &[u8], form: &[u8], from: usize) -> i64 {
-    let first = form[0];
-    let mut i: usize = from;
+fn index_of(text: &[u8], form: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
     while i + form.len() <= text.len() {
-        if text[i] == first {
+        if text[i] == form[0] {
             let mut k: usize = 1;
             while k < form.len() && text[i + k] == form[k] {
-                k = k + 1;
+                k += 1;
             }
             if k == form.len() {
-                return i as i64;
+                return Some(i);
             }
         }
-        i = i + 1;
+        i += 1;
     }
-    return -1;
+    None
 }
 
-// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
-pub fn failure_table(pattern: &str) -> Vec<i64> {
+// failureTable over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: &str) -> Vec<usize> {
     let p = pattern.as_bytes();
-    let mut fail: Vec<i64> = Vec::new();
-    fail.reserve(p.len());
-    if p.len() > 0 {
+    let mut fail: Vec<usize> = Vec::with_capacity(p.len());
+    if !p.is_empty() {
         fail.push(0);
     }
     let mut k: usize = 0;
     let mut i: usize = 1;
     while i < p.len() {
         while k > 0 && p[i] != p[k] {
-            k = fail[k - 1] as usize;
+            k = fail[k - 1];
         }
         if p[i] == p[k] {
-            k = k + 1;
+            k += 1;
         }
-        fail.push(k as i64);
-        i = i + 1;
+        fail.push(k);
+        i += 1;
     }
-    return fail;
+    fail
 }
 
-// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
-fn occurrence_runs(text: &str, form: &str) -> Vec<i64> {
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: &str, form: &str) -> Vec<Run> {
     let t = text.as_bytes();
     let f = form.as_bytes();
-    let mut runs: Vec<i64> = Vec::new();
-    let first = index_of(t, f, 0);
-    if first < 0 {
-        return runs;
-    }
-    let mut i: usize = first as usize;
+    let mut runs: Vec<Run> = Vec::new();
+    let Some(first) = index_of(t, f, 0) else { return runs };
+    let mut i = first;
     let fail = failure_table(form);
     let mut q: usize = 0;
     let mut open = false;
-    let mut begin: i64 = 0;
-    let mut end: i64 = 0;
+    let mut begin: usize = 0;
+    let mut end: usize = 0;
     while i < t.len() {
         if q == 0 {
-            let next = index_of(t, f, i);
-            if next < 0 {
-                break;
-            }
-            i = next as usize;
+            let Some(next) = index_of(t, f, i) else { break };
+            i = next;
         }
-        let c = t[i];
-        while q > 0 && f[q] != c {
-            q = fail[q - 1] as usize;
+        while q > 0 && f[q] != t[i] {
+            q = fail[q - 1];
         }
-        if f[q] == c {
-            q = q + 1;
+        if f[q] == t[i] {
+            q += 1;
         }
-        i = i + 1;
+        i += 1;
         if q == f.len() {
-            let start = (i - f.len()) as i64;
+            let start = i - f.len();
             if open && end >= start {
-                end = i as i64;
+                end = i;
             } else {
                 if open {
-                    runs.push(begin);
-                    runs.push(end);
+                    runs.push(Run { start: begin, end });
                 }
                 open = true;
                 begin = start;
-                end = i as i64;
+                end = i;
             }
-            q = fail[q - 1] as usize;
+            q = fail[q - 1];
         }
     }
     if open {
-        runs.push(begin);
-        runs.push(end);
+        runs.push(Run { start: begin, end });
     }
-    return runs;
+    runs
 }
 
-// mergeRunLists (l277); a and b are even-length start-sorted run lists
-pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+pub fn merge_run_lists(a: &[Run], b: &[Run]) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
     let mut x: usize = 0;
     let mut y: usize = 0;
     let mut open = false;
-    let mut lo: i64 = 0;
-    let mut hi: i64 = 0;
+    let mut lo: usize = 0;
+    let mut hi: usize = 0;
     while x < a.len() || y < b.len() {
-        let start: i64;
-        let end: i64;
-        if y >= b.len() || (x < a.len() && a[x] <= b[y]) {
-            start = a[x];
-            end = a[x + 1];
-            x = x + 2;
+        let start: usize;
+        let end: usize;
+        if y >= b.len() || (x < a.len() && a[x].start <= b[y].start) {
+            start = a[x].start;
+            end = a[x].end;
+            x += 1;
         } else {
-            start = b[y];
-            end = b[y + 1];
-            y = y + 2;
+            start = b[y].start;
+            end = b[y].end;
+            y += 1;
         }
         if open && start <= hi {
             if end > hi {
@@ -565,8 +620,7 @@ pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
             }
         } else {
             if open {
-                out.push(lo);
-                out.push(hi);
+                out.push(Run { start: lo, end: hi });
             }
             open = true;
             lo = start;
@@ -574,63 +628,57 @@ pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
         }
     }
     if open {
-        out.push(lo);
-        out.push(hi);
+        out.push(Run { start: lo, end: hi });
     }
-    return out;
+    out
 }
 
-// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
-fn form_runs(text: &str, form: &str, mut runs: Vec<i64>) -> Vec<i64> {
-    if form.len() > 0 && form.len() as i64 <= MAX_TEXT {
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: &str, form: &str, mut runs: Vec<Run>) -> Vec<Run> {
+    if !form.is_empty() && form.len() <= MAX_TEXT {
         let next = occurrence_runs(text, form);
-        if next.len() > 0 {
-            if runs.len() > 0 && runs.len() as i64 <= MAX_TEXT && next.len() as i64 <= MAX_TEXT {
+        if !next.is_empty() {
+            if !runs.is_empty() && runs.len() <= MAX_TEXT && next.len() <= MAX_TEXT {
                 runs = merge_run_lists(&runs, &next);
             } else {
                 runs = next;
             }
         }
     }
-    return runs;
+    runs
 }
 
-// the loop of redactFoundValues (l297): the runs of every form merged into runs
-fn runs_of(text: &str, forms: &[String], mut runs: Vec<i64>) -> Vec<i64> {
-    let mut k: usize = 0;
-    while k < forms.len() {
-        runs = form_runs(text, &forms[k], runs);
-        k = k + 1;
+fn runs_of(text: &str, forms: &[String], mut runs: Vec<Run>) -> Vec<Run> {
+    for form in forms {
+        runs = form_runs(text, form, runs);
     }
-    return runs;
+    runs
 }
 
-// replaceRuns (l310)
-fn replace_runs(text: &str, runs: &[i64], mark: &str) -> String {
+// replaceRuns
+fn replace_runs(text: &str, runs: &[Run], mark: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last: usize = 0;
-    let mut k: usize = 0;
-    while k + 1 < runs.len() {
-        out = push_span(out, text, last, runs[k] as usize);
-        if (out.len() + mark.len()) as i64 <= MAX_TEXT {
+    for r in runs {
+        out = push_span(out, text, last, r.start);
+        if out.len() + mark.len() <= MAX_TEXT {
             out.push_str(mark);
         }
-        last = runs[k + 1] as usize;
-        k = k + 2;
+        last = r.end;
     }
-    return push_span(out, text, last, text.len());
+    push_span(out, text, last, text.len())
 }
 
-// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
 pub fn redact_provider_keys(text: &str, keys: &[String], escaped: &[String]) -> String {
-    if keys.len() == 0 || text.len() == 0 {
+    if keys.is_empty() || text.is_empty() {
         return text.to_string();
     }
     let runs = runs_of(text, keys, Vec::new());
     let all = runs_of(text, escaped, runs);
-    if all.len() == 0 {
+    if all.is_empty() {
         return text.to_string();
     }
     let mark: &str = redacted();
-    return replace_runs(text, &all, mark);
+    replace_runs(text, &all, mark)
 }

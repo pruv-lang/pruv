@@ -1,16 +1,19 @@
-"""LMAP-BL runner: generated cases (boundaries + random) judged by Node on the Lair source at a82308fe, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; perf cells (M / L) against hand. The
-entries take `str` and `Vec<String>` and return String / Vec<i64> / bool, so every case runs on both back ends.
+"""LMAP-BL / LMAP-ZV runner: generated cases (boundaries + random + fixed) judged by Node on the Lair source at dc75b4738, hand Rust and
+Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; perf cells (M / L) against hand. One
+harness serves both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--no-verify]
           [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'a82308fe'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/backend/mcp-import-sources.ts'
 CALLEE = 'src/backend/provider-accounts.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
@@ -31,23 +34,23 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/mcpimport.rs'
 
-# The judged lines at LAIR_COMMIT: (first line, last line, sha256 prefix of the lines joined by '\n' plus a final '\n',
-# the first line's text). Each range is asserted by number, first line and hash, so a different file cannot pass.
+# The judged lines at LAIR_COMMIT: (first line, last line, sha256 prefix of the lines joined by '\n' plus a final
+# '\n'). Each range is asserted by number and hash, so a different file cannot pass.
 RANGES = [
-    (117, 142, 'e7a9f1207dab2a9b', '/** 문자열 안을 지키며 줄 주석, 블록 주석, 끝 쉼표를 지우고 JSON.parse 한다. 앞 BOM 은 뗀다. */'),  # parseJsonc
-    (144, 165, '08e1ae80e39d13a2', 'function removeTrailingCommas(text: string): string {'),
-    (229, 232, '677d958ad7952b5f', '/** 대소문자를 가리지 않는 플랫폼이면 대소문자 없이 같은 글인가 */'),  # samePathText
-    (291, 291, '1be2639a4520c3f8', "export type McpVariableKind = 'input' | 'file-ref' | 'variable';"),
-    (293, 304, 'a342fa214eb7cc25', '/** 값 안의 변수 종류들. `${...}`, `{env:X}`, `{file:X}`, 앞이 줄 시작·공백·/·:·= 인 `$NAME`, 어디든 `%NAME%`. */'),  # findVariables
-    (324, 324, 'b1128670c9bfcb6b', 'const SECRET_FLAG = /^--?(?:[a-z0-9-]*(?:token|api-?key|password|passwd|secret)[a-z0-9-]*)$/i;'),
-    (357, 360, 'fd25957b94e30002', '/** 칸(command·args·cwd) 안의 변수는 command-variable, input·file-ref 는 그대로 구분한다. */'),  # commandKinds
-    (454, 466, '14f8d4e1d539545c', 'function secretLooking(args: string[]): boolean {'),
+    (118, 143, 'e7a9f1207dab2a9b'),  # parseJsonc
+    (145, 166, '08e1ae80e39d13a2'),  # removeTrailingCommas
+    (230, 233, '677d958ad7952b5f'),  # samePathText
+    (292, 292, '1be2639a4520c3f8'),  # McpVariableKind
+    (294, 305, 'a342fa214eb7cc25'),  # findVariables
+    (326, 326, 'b1128670c9bfcb6b'),  # SECRET_FLAG
+    (359, 362, 'fd25957b94e30002'),  # commandKinds
+    (456, 468, '14f8d4e1d539545c'),  # secretLooking
 ]
-# The callee's lines (the lines bench/l3/keyredact judges at 5a1b2e62; unchanged at a82308fe, same hashes)
+# The callee's lines (the lines bench/l3/keyredact judges at dc75b4738)
 CALLEE_RANGES = [
-    (27, 27, '4bca5ed072db02f7', "export const REDACTED = '<redacted>';"),
-    (171, 186, 'a47ce6df4592547d', '/** 이 프로세스가 한 번이라도 받은 키(8자 이상). 바뀌거나 지워져도 앱이 끝날 때까지 가린다. 디스크에 쓰지 않는다. */'),  # everKeys .. addRedacted
-    (238, 330, 'bf3c25a568c697c7', '/** 메모리에 든 연결 계정 키(8자 이상)를 글자 그대로 "<redacted>"로 바꾼다. 패턴 가림보다 앞에 건다(논쟁 1). */'),  # redactProviderKeys .. failureTable
+    (27, 27, '4bca5ed072db02f7'),    # REDACTED
+    (171, 186, 'a47ce6df4592547d'),  # everKeys .. addRedacted
+    (248, 340, 'bf3c25a568c697c7'),  # redactProviderKeys .. failureTable
 ]
 # Glue: SRC's import of redactProviderKeys as a relative .ts import and the module-private names exported; for the
 # callee, tablesOf (the Lair one caches {fail, reversed, reversedFail} per form; only `.fail` is read here, the same
@@ -80,13 +83,12 @@ def source_text(path):
 def pick(path, ranges):
     lines = source_text(path).split('\n')
     parts, count = [], 0
-    for a, b, h, first in ranges:
+    for a, b, h in ranges:
         w = '\n'.join(lines[a - 1:b])
-        assert lines[a - 1] == first, (path, a, lines[a - 1][:60])
         assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (path, a, b)
         parts.append(w)
         count += b - a + 1
-    print(f'source: {count} lines in {len(ranges)} ranges of {path} match {LAIR_COMMIT} (number, first line, hash)')
+    print(f'source: {count} lines in {len(ranges)} ranges of {path} match {LAIR_COMMIT} (number, hash)')
     return '\n'.join(parts)
 
 
@@ -211,11 +213,41 @@ def gen_cases():
             keys = r.choice([[], [], ['secretkey1'], ['a"bcdefgh'], ['secretkey1', 'word=x']])
             esc = ['a\\"bcdefgh'] if 'a"bcdefgh' in keys and r.random() < 0.7 else []
             cases.append(f'S {lst(keys)} {lst(esc)} {lst(a)}')
+    fixed_cases(cases)
     return cases
 
 
-GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
-GLUE_RUST = ''
+# GAPS LMAPWXWY-T1: inputs random generators rarely make: every C0 control character and the JSON / Unicode edge
+# characters in every text input, empty texts and lists. A lone surrogate cannot reach a `str` entry (host side).
+FIXED_COUNT = 0
+
+
+def fixed_cases(cases):
+    global FIXED_COUNT
+    start = len(cases)
+    for ch in [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']:
+        # inside a JSONC string, outside it, and after a `\`
+        for t in ['{"a' + ch + 'b":1,}', '[1,' + ch + ']' + ch + '//x', '{"a\\' + ch + '":1,}', ch, '/*' + ch + '*/,' + ch + '}']:
+            cases += [f'J {hx(t)}', f'C {hx(t)}']
+        for t in [ch + '$NAME', 'a' + ch + '$NAME', '${' + ch + '}', '%A' + ch + '%', '{env:' + ch + '}', ch]:
+            cases += [f'V {hx(t)}', f'K {hx(t)}']
+        for k in range(3):
+            cases.append(f'P {k} {hx("A" + ch)} {hx("a" + ch)}')
+        cases += [f'F {hx("--token" + ch)}', f'F {hx(ch + "--token")}', f'F {hx(ch)}']
+        key = 'secretkey1'
+        cases += [
+            f'S {lst([key])} - {lst([ch + key + ch])}', f'S {lst([key + ch])} - {lst(["x" + key + ch])}',
+            f'S - {lst([ch + key])} {lst([ch + key])}', f'S - - {lst(["--token" + ch, "v"])}',
+            f'S - - {lst(["--token=" + ch])}', f'S - - {lst([ch])}',
+        ]
+    for t in ['', BOM, '/*', 'a/*', '"a"/*']:
+        cases += [f'J {hx(t)}', f'C {hx(t)}']
+    for t in ['', '%E2%80%', '%A%', '%AB%C%']:
+        cases += [f'V {hx(t)}', f'K {hx(t)}']
+    cases += ['P 0 - -', 'F -', f'F {hx("-")}', f'F {hx("--")}', 'S - - -', 'S k k -', 'S k k k',
+              f'S {lst(["secretkey1"])} - {lst(["secretkey1"])}', f'S - - {lst(["-"])}', f'S - - {lst(["--"])}',
+              f'S - - {lst(["-", "v"])}', f'S - - {lst(["--", "v"])}']
+    FIXED_COUNT = len(cases) - start
 
 
 def manifest(root):
@@ -237,12 +269,11 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'mcpimport', str(out))
+        extra, err = llvm_lto.host_objects(g.RUSTC, g.CLANG, sol['ll'], REPO / 'pruvc/runtime.c', str(out), 'gen')
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', GLUE_LLVM if sol['ll'] else GLUE_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -259,6 +290,7 @@ def judged_cases():
         raise RuntimeError(p.stderr[-2000:])
     expect = p.stdout.split('\n')[:-1]
     assert len(expect) == len(cases), (len(expect), len(cases))
+    print(f'{len(cases)} cases, {FIXED_COUNT} fixed')
     (WORK / 'cases.txt').write_text('\n'.join(cases) + '\n')
     return cases, expect
 
@@ -314,38 +346,41 @@ def run_cases(cases, expect):
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
     ('bom_len', '    index = 3;\n', '    index = 2;\n'),
-    ('str_escape', '    if t[end] == 92 {\n      end = end + 2;', '    if t[end] == 92 {\n      end = end + 1;'),
-    ('line_lf', '  while end < len(t) && t[end] != 10', '  while end < len(t) && t[end] != 13'),
+    ('str_escape', '    if b[end] == 92 {\n      end = end + 2;', '    if b[end] == 92 {\n      end = end + 1;'),
+    ('line_lf', '  while end < len(t) && b[end] != 10', '  while end < len(t) && b[end] != 13'),
     ('line_keep', '      out = push_span(move out, text, from, index);\n      index = line_end',
      '      out = push_span(move out, text, from, index + 2);\n      index = line_end'),
     ('block_from', 'block_end(text, index + 2)', 'block_end(text, index + 1)'),
-    ('block_unclosed', 'return Stripped { ok: false, text: string_new() };', 'return Stripped { ok: true, text: string_new() };'),
-    ('block_space', '        out = string_push_str(move out, " ");', '        out = string_push_str(move out, "\\n");'),
-    ('block_skip', '      index = end + 2;', '      index = end + 1;'),
+    ('block_unclosed', 'None => { return None; }', 'None => { return Some(string_new()); }'),
+    ('block_space', 'out = string_push_str(move out, " ");', 'out = string_push_str(move out, "\\n");'),
+    ('block_skip', 'index = end + 2;', 'index = end + 1;'),
     ('ws_vt', '  return b == 32 || (b >= 9 && b <= 13);\n}', '  return b == 32 || (b >= 9 && b <= 12);\n}'),
-    ('comma_bracket', '(text[next] == 125 || text[next] == 93)', '(text[next] == 125)'),
+    ('comma_bracket', '(t[next] == 125 || t[next] == 93)', '(t[next] == 125)'),
     ('comma_keep', '        from = index + 1;\n', '        from = index;\n'),
-    ('path_win', '  let fold: bool = platform == 1 || platform == 2;', '  let fold: bool = platform == 1;'),
+    ('path_win', 'platform == Platform::Darwin || platform == Platform::Win32;', 'platform == Platform::Darwin;'),
     ('path_len', '  if len(a) != len(b) {\n    return false;', '  if false {\n    return false;'),
     ('vars_input', '  if starts_at(t, a, "input:") {', '  if starts_at(t, a, "input") {'),
     ('vars_file', '  if starts_at(t, a, "file:") {', '  if starts_at(t, a, "file") {'),
     ('vars_env', 'starts_at(text, p + 1, "env:")', 'starts_at(text, p + 1, "env")'),
-    ('vars_file_kind', '        if text[p + 1] == 102 {', '        if text[p + 1] == 101 {'),
-    ('vars_resume', '      p = close + 1;', '      p = p + 1;'),
-    ('dollar_eq', ' || t[i - 1] == 58 || t[i - 1] == 61 {', ' || t[i - 1] == 58 {'),
-    ('percent_encoded', ' && t[i + 3] == 37;', ' && t[i + 3] == 38;'),
-    ('percent_hex2', 'is_hex(t[i + 1]) && is_hex(t[i + 2])', 'is_hex(t[i + 1])'),
-    ('percent_close', '        if j < len(t) && t[j] == 37 {', '        if j < len(t) {'),
+    ('vars_file_kind', 'if t[p + 1] == 102 {', 'if t[p + 1] == 101 {'),
+    ('vars_resume', 'p = close + 1;', 'p = p + 1;'),
+    ('dollar_eq', ' || w == 58 || w == 61 {', ' || w == 58 {'),
+    ('percent_encoded', ' && b[i + 3] == 37;', ' && b[i + 3] == 38;'),
+    ('percent_hex2', 'is_hex(first) && is_hex(second)', 'is_hex(first)'),
+    ('percent_close', 'if j < len(t) && b[j] == 37 {', 'if j < len(t) {'),
     ('flag_dash', '    if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45) {',
      '    if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) {'),
     ('flag_apikey', 'fold_at(flag, k, "apikey") || ', ''),
     ('flag_passwd', '      || fold_at(flag, k, "passwd") || ', '      || '),
-    ('cmd_map', '    if vec_get::<i64>(kinds, k) == 2 {', '    if vec_get::<i64>(kinds, k) == 1 {'),
-    ('sec_redact', '    if !string_eq(red, arg) {', '    if false {'),
-    ('sec_value', '    if eq > 0 && len(arg) > eq + 1 {', '    if eq > 0 && len(arg) > eq {'),
-    ('sec_next', '    if eq < 0 && has_next {', '    if eq < 0 {'),
-    ('sec_cut', '    flagged = secret_flag(subview(arg, 0, eq));', '    flagged = secret_flag(arg);'),
+    ('cmd_map', 'out = vec_push::<ReconnectKind>(move out, ReconnectKind::FileRef);',
+     'out = vec_push::<ReconnectKind>(move out, ReconnectKind::CommandVariable);'),
+    ('sec_redact', 'if !string_eq(red, arg) {', 'if false {'),
+    ('sec_value', 'len(arg) > e + 1 {', 'len(arg) > e {'),
+    ('sec_next', 'if has_next {', 'if true {'),
+    ('sec_cut', 'flagged = secret_flag(subview(arg, 0, i64(e)));', 'if len(arg) <= MAX_TEXT { flagged = secret_flag(arg); }'),
     ('sec_has_next', 'index + 1 < len(args), keys', 'index < len(args), keys'),
+    ('unclosed_some', 'None => { return None; }', 'None => { return Some(move out); }'),
+    ('cmd_var_input', 'move out, ReconnectKind::CommandVariable)', 'move out, ReconnectKind::Input)'),
 ]
 
 
@@ -393,14 +428,45 @@ def run_perf():
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<7} {n} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f" peak {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+def signatures(path):
+    """every struct / enum / fn in file order, with fields, variants, params and result in one common spelling
+    (&str and &[u8] are str; &[T] is Vec<T>; `take x0` / `mut x` is x; `inout x: T` is x: &mut T)"""
+    text = re.sub(r'//[^\n]*', '', path.read_text())
+    out = []
+    pat = re.compile(r'^(?:pub )?(?:(struct|enum) (\w+) \{(.*?)\}|fn (\w+)\((.*?)\)(?:\s*->\s*([^\n{!]+))?)', re.M | re.S)
+
+    def ty(t):
+        t = t.strip().replace("&'static str", 'str').replace('&[u8]', 'str').replace('&str', 'str')
+        t = t.replace('ref [u8]', 'str')
+        return re.sub(r'&\[(\w+)\]', r'Vec<\1>', t)
+    for m in pat.finditer(text):
+        kind, name, body, fn, params, ret = m.groups()
+        if kind:
+            items = [re.sub(r'^pub ', '', x.strip()) for x in body.split(',') if x.strip()]
+            out.append(f'{kind} {name} {{{", ".join(items)}}}')
+            continue
+        ps = []
+        for p in filter(None, (x.strip() for x in params.split(','))):
+            n, t = p.split(':', 1)
+            mutref = n.startswith('inout ') or t.strip().startswith('&mut ')
+            n = re.sub(r'^(take|mut|inout) ', '', n.strip())
+            n = re.sub(r'0$', '', n)
+            t = ty(t.replace('&mut ', ''))
+            ps.append(f'{n}: {"&mut " if mutref else ""}{t}')
+        out.append(f'fn {fn}({", ".join(ps)}) -> {ty(ret or "()")}')
+    return out
+
+
 def check_structure():
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
+    pv, hd = signatures(ROOT), signatures(HAND)
+    diff = [(a, b) for a, b in zip(pv, hd) if a != b]
+    fns = sum(x.startswith('fn ') for x in pv)
+    print(f'structure: {len(pv)} items ({fns} fns, {len(pv) - fns} types) in root.pruv, {len(hd)} in hand, '
+          + ('same signatures in the same order' if pv == hd else f'DIFFER {diff[:4]}'))
     return pv != hd
 
 

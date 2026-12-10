@@ -1,8 +1,8 @@
 // LMAP-BM output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
-// run.py's lair copy holds lair.ts: the exact source lines of src/backend/grok-home.ts at a82308fe (ASK_TOOLS ..
+// run.py's lair copy holds lair.ts: the exact source lines of src/backend/grok-home.ts at dc75b4738 (ASK_TOOLS ..
 // grokAsks, CONFIG, hookCommand / hookFile, WORKER_SANDBOX, RG_START_FAILURE .. isGrepTool, stderrText ..
 // grepStartFailure, toolOutputText, workerSandboxToml) and of src/backend/provider-accounts.ts (the keyredact ranges:
-// redactProviderKeys and what it calls), asserted line by line, plus a glue tail (engineText returns the hook texts set
+// redactProviderKeys and what it calls), asserted by line number and sha256, plus a glue tail (engineText returns the hook texts set
 // by `setHook`, the module-private names exported, `setKeys` fills the key sets). spec.ts = lair.ts with the port's
 // rules (README KD-1, KD-S). Node strips the types and runs the lines as written.
 // Encodings (harness.rs prints the same): a text is the hex of its UTF-8 bytes; a text list is `L` + `,`-joined hex
