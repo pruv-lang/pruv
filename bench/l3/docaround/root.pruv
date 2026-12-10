@@ -1,25 +1,29 @@
+// docaround: Lair src/documents/preview.ts at dc75b4738, lines 101-220 (byte and line arithmetic).
 pub struct Range {
-    target: i64, from: i64, to: i64, max_bytes: i64,
+    target: usize, from: usize, to: usize, max_bytes: usize,
 }
 
 pub struct Scan {
-    from: i64, target: i64, to: i64,
-    newlines: i64, start_offset: i64, end_offset: i64,
-    target_start: i64, target_end: i64, last_start: i64,
-    prev_start: i64, offset: i64, last: u8,
+    from: usize, target: usize, to: usize,
+    newlines: usize, start_offset: Option<usize>, end_offset: Option<usize>,
+    target_start: Option<usize>, target_end: Option<usize>, last_start: usize,
+    prev_start: usize, offset: usize, last: u8,
+}
+
+pub struct Window {
+    shown: usize, start_offset: usize, target_start: usize, target_end: usize, end: usize,
 }
 
 pub struct Totals {
-    ok: bool, total_lines: i64, shown: i64,
-    start_offset: i64, target_start: i64, target_end: i64, end: i64,
+    total_lines: usize, window: Option<Window>,
 }
 
 pub struct Budget {
-    before_len: i64, target_len: i64, after_len: i64,
+    before_len: usize, target_len: usize, after_len: usize,
     target_cut: bool, before_cut: bool, after_cut: bool,
 }
 
-pub struct Lines { from: i64, to: i64 }
+pub struct Lines { from: usize, to: usize }
 
 pub fn read_block() -> usize
   ensures result == 1048576
@@ -30,11 +34,11 @@ pub fn default_before() -> i64
 pub fn default_after() -> i64
   ensures result == 200
 { return 200; }
-pub fn default_max_bytes() -> i64
+pub fn default_max_bytes() -> usize
   ensures result == 262144
 { return 262144; }
 
-pub fn min(a: i64, b: i64) -> i64
+pub fn min(a: usize, b: usize) -> usize
   ensures a <= b ==> result == a
   ensures a > b ==> result == b
 {
@@ -50,227 +54,243 @@ pub fn max(a: i64, b: i64) -> i64
     return b;
 }
 
-pub fn around_range(line: i64, has_before: bool, before: i64, has_after: bool, after: i64, has_max: bool, max_bytes: i64) -> Range
+pub fn around_range(line: i64, before: Option<i64>, after: Option<i64>, max_bytes: Option<usize>) -> Range
   requires -1099511627776 <= line && line <= 1099511627776
-  requires -1099511627776 <= before && before <= 1099511627776
-  requires -1099511627776 <= after && after <= 1099511627776
-  requires 0 <= max_bytes && max_bytes <= 1099511627776
-  ensures result.target == max(1, line)
-  ensures has_before ==> result.from == max(1, result.target - max(0, before))
-  ensures !has_before ==> result.from == max(1, result.target - 200)
-  ensures has_after ==> result.to == result.target + max(0, after)
-  ensures !has_after ==> result.to == result.target + 200
-  ensures has_max ==> result.max_bytes == max_bytes
-  ensures !has_max ==> result.max_bytes == 262144
+  requires is_some(before) ==> -1099511627776 <= some_val(before) && some_val(before) <= 1099511627776
+  requires is_some(after) ==> -1099511627776 <= some_val(after) && some_val(after) <= 1099511627776
+  requires is_some(max_bytes) ==> some_val(max_bytes) <= 1099511627776
+  ensures i64(result.target) == max(1, line)
+  ensures 1 <= result.from && result.from <= result.target && result.target <= result.to && result.to <= 2199023255552
+  ensures is_some(before) ==> i64(result.from) == max(1, i64(result.target) - max(0, some_val(before)))
+  ensures !is_some(before) ==> i64(result.from) == max(1, i64(result.target) - 200)
+  ensures is_some(after) ==> i64(result.to) == i64(result.target) + max(0, some_val(after))
+  ensures !is_some(after) ==> i64(result.to) == i64(result.target) + 200
+  ensures is_some(max_bytes) ==> result.max_bytes == some_val(max_bytes)
+  ensures !is_some(max_bytes) ==> result.max_bytes == 262144
 {
     let mut back: i64 = default_before();
     let mut ahead: i64 = default_after();
-    let mut budget: i64 = default_max_bytes();
-    if has_before { back = max(0, before); }
-    if has_after { ahead = max(0, after); }
-    if has_max { budget = max_bytes; }
-    let target: i64 = max(1, line);
-    return Range { target: target, from: max(1, target - back), to: target + ahead, max_bytes: budget };
+    let mut budget: usize = default_max_bytes();
+    match before { Some(b) => { back = max(0, b); } None => {} }
+    match after { Some(a) => { ahead = max(0, a); } None => {} }
+    match max_bytes { Some(m) => { budget = m; } None => {} }
+    let target: usize = usize(max(1, line));
+    let behind: usize = usize(back);
+    let mut from: usize = 1;
+    if target > behind { from = target - behind; }
+    return Range { target: target, from: from, to: target + usize(ahead), max_bytes: budget };
 }
 
-pub fn new_scan(from: i64, target: i64, to: i64) -> Scan
+pub fn new_scan(from: usize, target: usize, to: usize) -> Scan
   requires 1 <= from && from <= target && target <= to && to <= 2199023255552
   ensures 1 <= result.from && result.from <= result.target && result.target <= result.to && result.to <= 2199023255552
-  ensures 0 <= result.offset && result.offset <= 1099511627776
-  ensures 0 <= result.newlines && result.newlines <= result.last_start
-  ensures 0 <= result.prev_start && result.prev_start <= result.last_start && result.last_start <= result.offset
-  ensures -1 <= result.start_offset && result.start_offset <= result.last_start
-  ensures -1 <= result.target_start && result.target_start <= result.last_start
-  ensures -1 <= result.target_end && result.target_end <= result.last_start
-  ensures -1 <= result.end_offset && result.end_offset <= result.last_start
-  ensures (result.start_offset >= 0) == (result.newlines + 1 >= result.from)
-  ensures (result.target_start >= 0) == (result.newlines + 1 >= result.target)
-  ensures (result.target_end >= 0) == (result.newlines >= result.target)
-  ensures (result.end_offset >= 0) == (result.newlines >= result.to)
-  ensures result.target_start >= 0 ==> result.start_offset <= result.target_start
-  ensures result.target_end >= 0 ==> result.target_start <= result.target_end
-  ensures result.end_offset >= 0 ==> result.target_end <= result.end_offset
-  ensures result.newlines + 1 > result.from ==> result.start_offset <= result.prev_start
+  ensures result.offset <= 1099511627776
+  ensures result.newlines <= result.last_start
+  ensures result.prev_start <= result.last_start && result.last_start <= result.offset
+  ensures is_some(result.start_offset) ==> some_val(result.start_offset) <= result.last_start
+  ensures is_some(result.target_start) ==> some_val(result.target_start) <= result.last_start
+  ensures is_some(result.target_end) ==> some_val(result.target_end) <= result.last_start
+  ensures is_some(result.end_offset) ==> some_val(result.end_offset) <= result.last_start
+  ensures is_some(result.start_offset) == (result.newlines + 1 >= result.from)
+  ensures is_some(result.target_start) == (result.newlines + 1 >= result.target)
+  ensures is_some(result.target_end) == (result.newlines >= result.target)
+  ensures is_some(result.end_offset) == (result.newlines >= result.to)
+  ensures is_some(result.target_start) ==> is_some(result.start_offset) && some_val(result.start_offset) <= some_val(result.target_start)
+  ensures is_some(result.target_end) ==> is_some(result.target_start) && some_val(result.target_start) <= some_val(result.target_end)
+  ensures is_some(result.end_offset) ==> is_some(result.target_end) && some_val(result.target_end) <= some_val(result.end_offset)
+  ensures result.newlines + 1 > result.from ==> is_some(result.start_offset) && some_val(result.start_offset) <= result.prev_start
   ensures result.last == 10 ==> result.last_start == result.offset && result.newlines > 0
   ensures result.from == from && result.target == target && result.to == to
   ensures result.offset == 0 && result.newlines == 0 && result.last == 0
 {
-    let mut start_offset: i64 = -1;
-    let mut target_start: i64 = -1;
-    if from == 1 { start_offset = 0; }
-    if target == 1 { target_start = 0; }
+    let mut start_offset: Option<usize> = None;
+    let mut target_start: Option<usize> = None;
+    if from == 1 { start_offset = Some(0); }
+    if target == 1 { target_start = Some(0); }
     return Scan { from: from, target: target, to: to, newlines: 0,
-        start_offset: start_offset, end_offset: -1, target_start: target_start,
-        target_end: -1, last_start: 0, prev_start: 0, offset: 0, last: 0 };
+        start_offset: start_offset, end_offset: None, target_start: target_start,
+        target_end: None, last_start: 0, prev_start: 0, offset: 0, last: 0 };
 }
 
-pub fn scan_block(inout state: Scan, block: [u8]) -> ()
+pub fn scan_block(state: Scan, block: [u8]) -> Scan
   requires len(block) > 0 && len(block) <= 1048576
+  requires i64(state.offset) + len(block) <= 1099511627776
   requires 1 <= state.from && state.from <= state.target && state.target <= state.to && state.to <= 2199023255552
-  requires 0 <= state.offset && state.offset <= 1099511627776
-  requires state.offset + len(block) <= 1099511627776
-  requires 0 <= state.newlines && state.newlines <= state.last_start
-  requires 0 <= state.prev_start && state.prev_start <= state.last_start && state.last_start <= state.offset
-  requires -1 <= state.start_offset && state.start_offset <= state.last_start
-  requires -1 <= state.target_start && state.target_start <= state.last_start
-  requires -1 <= state.target_end && state.target_end <= state.last_start
-  requires -1 <= state.end_offset && state.end_offset <= state.last_start
-  requires (state.start_offset >= 0) == (state.newlines + 1 >= state.from)
-  requires (state.target_start >= 0) == (state.newlines + 1 >= state.target)
-  requires (state.target_end >= 0) == (state.newlines >= state.target)
-  requires (state.end_offset >= 0) == (state.newlines >= state.to)
-  requires state.target_start >= 0 ==> state.start_offset <= state.target_start
-  requires state.target_end >= 0 ==> state.target_start <= state.target_end
-  requires state.end_offset >= 0 ==> state.target_end <= state.end_offset
-  requires state.newlines + 1 > state.from ==> state.start_offset <= state.prev_start
+  requires state.offset <= 1099511627776
+  requires state.newlines <= state.last_start
+  requires state.prev_start <= state.last_start && state.last_start <= state.offset
+  requires is_some(state.start_offset) ==> some_val(state.start_offset) <= state.last_start
+  requires is_some(state.target_start) ==> some_val(state.target_start) <= state.last_start
+  requires is_some(state.target_end) ==> some_val(state.target_end) <= state.last_start
+  requires is_some(state.end_offset) ==> some_val(state.end_offset) <= state.last_start
+  requires is_some(state.start_offset) == (state.newlines + 1 >= state.from)
+  requires is_some(state.target_start) == (state.newlines + 1 >= state.target)
+  requires is_some(state.target_end) == (state.newlines >= state.target)
+  requires is_some(state.end_offset) == (state.newlines >= state.to)
+  requires is_some(state.target_start) ==> is_some(state.start_offset) && some_val(state.start_offset) <= some_val(state.target_start)
+  requires is_some(state.target_end) ==> is_some(state.target_start) && some_val(state.target_start) <= some_val(state.target_end)
+  requires is_some(state.end_offset) ==> is_some(state.target_end) && some_val(state.target_end) <= some_val(state.end_offset)
+  requires state.newlines + 1 > state.from ==> is_some(state.start_offset) && some_val(state.start_offset) <= state.prev_start
   requires state.last == 10 ==> state.last_start == state.offset && state.newlines > 0
-  ensures 1 <= state.from && state.from <= state.target && state.target <= state.to && state.to <= 2199023255552
-  ensures 0 <= state.offset && state.offset <= 1099511627776
-  ensures 0 <= state.newlines && state.newlines <= state.last_start
-  ensures 0 <= state.prev_start && state.prev_start <= state.last_start && state.last_start <= state.offset
-  ensures -1 <= state.start_offset && state.start_offset <= state.last_start
-  ensures -1 <= state.target_start && state.target_start <= state.last_start
-  ensures -1 <= state.target_end && state.target_end <= state.last_start
-  ensures -1 <= state.end_offset && state.end_offset <= state.last_start
-  ensures (state.start_offset >= 0) == (state.newlines + 1 >= state.from)
-  ensures (state.target_start >= 0) == (state.newlines + 1 >= state.target)
-  ensures (state.target_end >= 0) == (state.newlines >= state.target)
-  ensures (state.end_offset >= 0) == (state.newlines >= state.to)
-  ensures state.target_start >= 0 ==> state.start_offset <= state.target_start
-  ensures state.target_end >= 0 ==> state.target_start <= state.target_end
-  ensures state.end_offset >= 0 ==> state.target_end <= state.end_offset
-  ensures state.newlines + 1 > state.from ==> state.start_offset <= state.prev_start
-  ensures state.last == 10 ==> state.last_start == state.offset && state.newlines > 0
-  ensures state.newlines == old(state).newlines + count(k in 0..len(block): block[k] == 10)
-  ensures state.offset == old(state).offset + len(block)
-  ensures i64(state.last) == block[len(block) - 1]
-  ensures state.from == old(state).from && state.target == old(state).target && state.to == old(state).to
+  ensures 1 <= result.from && result.from <= result.target && result.target <= result.to && result.to <= 2199023255552
+  ensures result.offset <= 1099511627776
+  ensures result.newlines <= result.last_start
+  ensures result.prev_start <= result.last_start && result.last_start <= result.offset
+  ensures is_some(result.start_offset) ==> some_val(result.start_offset) <= result.last_start
+  ensures is_some(result.target_start) ==> some_val(result.target_start) <= result.last_start
+  ensures is_some(result.target_end) ==> some_val(result.target_end) <= result.last_start
+  ensures is_some(result.end_offset) ==> some_val(result.end_offset) <= result.last_start
+  ensures is_some(result.start_offset) == (result.newlines + 1 >= result.from)
+  ensures is_some(result.target_start) == (result.newlines + 1 >= result.target)
+  ensures is_some(result.target_end) == (result.newlines >= result.target)
+  ensures is_some(result.end_offset) == (result.newlines >= result.to)
+  ensures is_some(result.target_start) ==> is_some(result.start_offset) && some_val(result.start_offset) <= some_val(result.target_start)
+  ensures is_some(result.target_end) ==> is_some(result.target_start) && some_val(result.target_start) <= some_val(result.target_end)
+  ensures is_some(result.end_offset) ==> is_some(result.target_end) && some_val(result.target_end) <= some_val(result.end_offset)
+  ensures result.newlines + 1 > result.from ==> is_some(result.start_offset) && some_val(result.start_offset) <= result.prev_start
+  ensures result.last == 10 ==> result.last_start == result.offset && result.newlines > 0
+  ensures i64(result.newlines) == i64(state.newlines) + count(k in 0..len(block): block[k] == 10)
+  ensures i64(result.offset) == i64(state.offset) + len(block)
+  ensures i64(result.last) == block[len(block) - 1]
+  ensures result.from == state.from && result.target == state.target && result.to == state.to
 {
+    let mut s: Scan = state;
     let n: usize = usize(len(block));
     let mut i: usize = 0;
     while i < n
       invariant i <= n && i64(n) == len(block)
-      invariant state.newlines == old(state).newlines + count(k in 0..i64(i): block[k] == 10)
-      invariant state.offset == old(state).offset
-      invariant state.from == old(state).from && state.target == old(state).target && state.to == old(state).to
-      invariant 1 <= state.from && state.from <= state.target && state.target <= state.to && state.to <= 2199023255552
-      invariant 0 <= state.offset && state.offset <= 1099511627776
-      invariant 0 <= state.newlines && state.newlines <= state.last_start
-      invariant 0 <= state.prev_start && state.prev_start <= state.last_start && state.last_start <= state.offset + i64(i)
-      invariant -1 <= state.start_offset && state.start_offset <= state.last_start
-      invariant -1 <= state.target_start && state.target_start <= state.last_start
-      invariant -1 <= state.target_end && state.target_end <= state.last_start
-      invariant -1 <= state.end_offset && state.end_offset <= state.last_start
-      invariant (state.start_offset >= 0) == (state.newlines + 1 >= state.from)
-      invariant (state.target_start >= 0) == (state.newlines + 1 >= state.target)
-      invariant (state.target_end >= 0) == (state.newlines >= state.target)
-      invariant (state.end_offset >= 0) == (state.newlines >= state.to)
-      invariant state.target_start >= 0 ==> state.start_offset <= state.target_start
-      invariant state.target_end >= 0 ==> state.target_start <= state.target_end
-      invariant state.end_offset >= 0 ==> state.target_end <= state.end_offset
-      invariant state.newlines + 1 > state.from ==> state.start_offset <= state.prev_start
-      invariant i > 0 && block[i - 1] == 10 ==> state.last_start == state.offset + i64(i) && state.newlines > 0
+      invariant i64(s.newlines) == i64(state.newlines) + count(k in 0..i64(i): block[k] == 10)
+      invariant s.offset == state.offset
+      invariant s.from == state.from && s.target == state.target && s.to == state.to
+      invariant i64(state.offset) + len(block) <= 1099511627776
+      invariant 1 <= s.from && s.from <= s.target && s.target <= s.to && s.to <= 2199023255552
+      invariant s.offset <= 1099511627776
+      invariant s.newlines <= s.last_start
+      invariant s.prev_start <= s.last_start && s.last_start <= s.offset + i
+      invariant is_some(s.start_offset) ==> some_val(s.start_offset) <= s.last_start
+      invariant is_some(s.target_start) ==> some_val(s.target_start) <= s.last_start
+      invariant is_some(s.target_end) ==> some_val(s.target_end) <= s.last_start
+      invariant is_some(s.end_offset) ==> some_val(s.end_offset) <= s.last_start
+      invariant is_some(s.start_offset) == (s.newlines + 1 >= s.from)
+      invariant is_some(s.target_start) == (s.newlines + 1 >= s.target)
+      invariant is_some(s.target_end) == (s.newlines >= s.target)
+      invariant is_some(s.end_offset) == (s.newlines >= s.to)
+      invariant is_some(s.target_start) ==> is_some(s.start_offset) && some_val(s.start_offset) <= some_val(s.target_start)
+      invariant is_some(s.target_end) ==> is_some(s.target_start) && some_val(s.target_start) <= some_val(s.target_end)
+      invariant is_some(s.end_offset) ==> is_some(s.target_end) && some_val(s.target_end) <= some_val(s.end_offset)
+      invariant s.newlines + 1 > s.from ==> is_some(s.start_offset) && some_val(s.start_offset) <= s.prev_start
+      invariant i > 0 && block[i - 1] == 10 ==> s.last_start == s.offset + i && s.newlines > 0
       decreases n - i
     {
         let b: u8 = u8(block[i]);
         i = i + 1;
         if b == 10 {
-            state.newlines = state.newlines + 1;
-            state.prev_start = state.last_start;
-            state.last_start = state.offset + i64(i);
-            if state.newlines + 1 == state.from { state.start_offset = state.last_start; }
-            if state.newlines + 1 == state.target { state.target_start = state.last_start; }
-            if state.newlines == state.target { state.target_end = state.last_start; }
-            if state.newlines == state.to { state.end_offset = state.last_start; }
+            s.newlines = s.newlines + 1;
+            s.prev_start = s.last_start;
+            let at: usize = s.offset + i;
+            s.last_start = at;
+            if s.newlines + 1 == s.from { s.start_offset = Some(at); }
+            if s.newlines + 1 == s.target { s.target_start = Some(at); }
+            if s.newlines == s.target { s.target_end = Some(at); }
+            if s.newlines == s.to { s.end_offset = Some(at); }
         }
     }
-    state.last = u8(block[n - 1]);
-    state.offset = state.offset + i64(n);
+    s.last = u8(block[n - 1]);
+    s.offset = s.offset + n;
+    return s;
 }
 
-pub fn around_totals(state: Scan, size: i64) -> Totals
+pub fn around_totals(state: Scan, size: usize) -> Totals
   requires size == state.offset
   requires 1 <= state.from && state.from <= state.target && state.target <= state.to && state.to <= 2199023255552
-  requires 0 <= state.offset && state.offset <= 1099511627776
-  requires 0 <= state.newlines && state.newlines <= state.last_start
-  requires 0 <= state.prev_start && state.prev_start <= state.last_start && state.last_start <= state.offset
-  requires -1 <= state.start_offset && state.start_offset <= state.last_start
-  requires -1 <= state.target_start && state.target_start <= state.last_start
-  requires -1 <= state.target_end && state.target_end <= state.last_start
-  requires -1 <= state.end_offset && state.end_offset <= state.last_start
-  requires (state.start_offset >= 0) == (state.newlines + 1 >= state.from)
-  requires (state.target_start >= 0) == (state.newlines + 1 >= state.target)
-  requires (state.target_end >= 0) == (state.newlines >= state.target)
-  requires (state.end_offset >= 0) == (state.newlines >= state.to)
-  requires state.target_start >= 0 ==> state.start_offset <= state.target_start
-  requires state.target_end >= 0 ==> state.target_start <= state.target_end
-  requires state.end_offset >= 0 ==> state.target_end <= state.end_offset
-  requires state.newlines + 1 > state.from ==> state.start_offset <= state.prev_start
+  requires state.offset <= 1099511627776
+  requires state.newlines <= state.last_start
+  requires state.prev_start <= state.last_start && state.last_start <= state.offset
+  requires is_some(state.start_offset) ==> some_val(state.start_offset) <= state.last_start
+  requires is_some(state.target_start) ==> some_val(state.target_start) <= state.last_start
+  requires is_some(state.target_end) ==> some_val(state.target_end) <= state.last_start
+  requires is_some(state.end_offset) ==> some_val(state.end_offset) <= state.last_start
+  requires is_some(state.start_offset) == (state.newlines + 1 >= state.from)
+  requires is_some(state.target_start) == (state.newlines + 1 >= state.target)
+  requires is_some(state.target_end) == (state.newlines >= state.target)
+  requires is_some(state.end_offset) == (state.newlines >= state.to)
+  requires is_some(state.target_start) ==> is_some(state.start_offset) && some_val(state.start_offset) <= some_val(state.target_start)
+  requires is_some(state.target_end) ==> is_some(state.target_start) && some_val(state.target_start) <= some_val(state.target_end)
+  requires is_some(state.end_offset) ==> is_some(state.target_end) && some_val(state.target_end) <= some_val(state.end_offset)
+  requires state.newlines + 1 > state.from ==> is_some(state.start_offset) && some_val(state.start_offset) <= state.prev_start
   requires state.last == 10 ==> state.last_start == state.offset && state.newlines > 0
   ensures size == 0 ==> result.total_lines == 0
   ensures size > 0 && state.last == 10 ==> result.total_lines == state.newlines
   ensures size > 0 && state.last != 10 ==> result.total_lines == state.newlines + 1
-  ensures result.ok == (result.total_lines > 0 && state.from <= result.total_lines && state.start_offset >= 0)
-  ensures result.ok ==> 0 <= result.start_offset && result.start_offset <= result.target_start && result.target_start <= result.target_end && result.target_end <= result.end && result.end <= size
-  ensures result.ok ==> result.shown == min(state.target, result.total_lines)
-  ensures result.ok ==> result.start_offset == state.start_offset
-  ensures result.ok && (state.target_start < 0 || state.target > result.total_lines) && state.last == 10 ==> result.target_start == state.prev_start
-  ensures result.ok && (state.target_start < 0 || state.target > result.total_lines) && state.last != 10 ==> result.target_start == state.last_start
-  ensures result.ok && !(state.target_start < 0 || state.target > result.total_lines) ==> result.target_start == state.target_start
-  ensures result.ok && (state.target_end < 0 || state.target > result.total_lines) ==> result.target_end == size
-  ensures result.ok && !(state.target_end < 0 || state.target > result.total_lines) ==> result.target_end == state.target_end
-  ensures result.ok && (state.end_offset >= 0) ==> result.end == state.end_offset
-  ensures result.ok && !(state.end_offset >= 0) ==> result.end == size
-  ensures !result.ok ==> result.shown == 0 && result.start_offset == 0 && result.target_start == 0 && result.target_end == 0 && result.end == 0
+  ensures is_some(result.window) == (result.total_lines > 0 && state.from <= result.total_lines && is_some(state.start_offset))
+  ensures is_some(result.window) ==> some_val(result.window).start_offset <= some_val(result.window).target_start && some_val(result.window).target_start <= some_val(result.window).target_end
+  ensures is_some(result.window) ==> some_val(result.window).target_end <= some_val(result.window).end && some_val(result.window).end <= size
+  ensures is_some(result.window) && state.target <= result.total_lines ==> some_val(result.window).shown == state.target
+  ensures is_some(result.window) && state.target > result.total_lines ==> some_val(result.window).shown == result.total_lines
+  ensures is_some(result.window) ==> some_val(result.window).start_offset == some_val(state.start_offset)
+  ensures is_some(result.window) && (!is_some(state.target_start) || state.target > result.total_lines) && state.last == 10 ==> some_val(result.window).target_start == state.prev_start
+  ensures is_some(result.window) && (!is_some(state.target_start) || state.target > result.total_lines) && state.last != 10 ==> some_val(result.window).target_start == state.last_start
+  ensures is_some(result.window) && is_some(state.target_start) && state.target <= result.total_lines ==> some_val(result.window).target_start == some_val(state.target_start)
+  ensures is_some(result.window) && (!is_some(state.target_end) || state.target > result.total_lines) ==> some_val(result.window).target_end == size
+  ensures is_some(result.window) && is_some(state.target_end) && state.target <= result.total_lines ==> some_val(result.window).target_end == some_val(state.target_end)
+  ensures is_some(result.window) && is_some(state.end_offset) ==> some_val(result.window).end == some_val(state.end_offset)
+  ensures is_some(result.window) && !is_some(state.end_offset) ==> some_val(result.window).end == size
 {
-    let mut total_lines: i64 = state.newlines;
+    let mut total_lines: usize = state.newlines;
     if state.last != 10 { total_lines = total_lines + 1; }
     if size == 0 { total_lines = 0; }
-    if total_lines == 0 || state.from > total_lines || state.start_offset < 0 {
-        return Totals { ok: false, total_lines: total_lines, shown: 0,
-            start_offset: 0, target_start: 0, target_end: 0, end: 0 };
+    if total_lines == 0 || state.from > total_lines {
+        return Totals { total_lines: total_lines, window: None };
     }
-    let shown: i64 = min(state.target, total_lines);
-    let mut target_start: i64 = state.target_start;
-    let mut target_end: i64 = state.target_end;
-    let mut end: i64 = size;
-    if target_start < 0 || state.target > total_lines {
-        target_start = state.last_start;
-        if state.last == 10 { target_start = state.prev_start; }
+    let mut start: usize = 0;
+    match state.start_offset {
+        Some(x) => { start = x; }
+        None => { return Totals { total_lines: total_lines, window: None }; }
     }
-    if target_end < 0 || state.target > total_lines { target_end = size; }
-    if state.end_offset >= 0 { end = state.end_offset; }
-    return Totals { ok: true, total_lines: total_lines, shown: shown,
-        start_offset: state.start_offset, target_start: target_start, target_end: target_end, end: end };
+    let shown: usize = min(state.target, total_lines);
+    let past: bool = state.target > total_lines;
+    let mut target_start: usize = state.last_start;
+    if state.last == 10 { target_start = state.prev_start; }
+    match state.target_start { Some(t) => { if !past { target_start = t; } } None => {} }
+    let mut target_end: usize = size;
+    match state.target_end { Some(t) => { if !past { target_end = t; } } None => {} }
+    let mut end: usize = size;
+    match state.end_offset { Some(e) => { end = e; } None => {} }
+    return Totals { total_lines: total_lines,
+        window: Some(Window { shown: shown, start_offset: start, target_start: target_start, target_end: target_end, end: end }) };
 }
 
-pub fn split_budget(start_offset: i64, target_start: i64, target_end: i64, end: i64, max_bytes: i64) -> Budget
-  requires 0 <= start_offset && start_offset <= target_start && target_start <= target_end && target_end <= end && end <= 1099511627776
-  requires 0 <= max_bytes && max_bytes <= 1099511627776
-  ensures result.target_len == min(target_end - target_start, max_bytes)
-  ensures ((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) ==> result.before_len == min((target_start - start_offset), (max_bytes - result.target_len) - (end - target_end))
-  ensures !((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) ==> result.before_len == min((target_start - start_offset), ((max_bytes - result.target_len) / 2))
-  ensures (target_start - start_offset) < ((max_bytes - result.target_len) / 2) ==> result.after_len == min((end - target_end), (max_bytes - result.target_len) - (target_start - start_offset))
-  ensures (target_start - start_offset) >= ((max_bytes - result.target_len) / 2) ==> result.after_len == min((end - target_end), ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2)))
-  ensures 0 <= result.before_len && 0 <= result.target_len && 0 <= result.after_len
+pub fn split_budget(start_offset: usize, target_start: usize, target_end: usize, end: usize, max_bytes: usize) -> Budget
+  requires start_offset <= target_start && target_start <= target_end && target_end <= end && end <= 1099511627776
+  requires max_bytes <= 1099511627776
+  ensures target_end - target_start <= max_bytes ==> result.target_len == target_end - target_start
+  ensures target_end - target_start > max_bytes ==> result.target_len == max_bytes
+  ensures ((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) <= (max_bytes - result.target_len) - (end - target_end) ==> result.before_len == target_start - start_offset
+  ensures ((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) > (max_bytes - result.target_len) - (end - target_end) ==> result.before_len == (max_bytes - result.target_len) - (end - target_end)
+  ensures !((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) <= ((max_bytes - result.target_len) / 2) ==> result.before_len == target_start - start_offset
+  ensures !((target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) < ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2))) && (target_start - start_offset) > ((max_bytes - result.target_len) / 2) ==> result.before_len == (max_bytes - result.target_len) / 2
+  ensures (target_start - start_offset) < ((max_bytes - result.target_len) / 2) && (end - target_end) <= (max_bytes - result.target_len) - (target_start - start_offset) ==> result.after_len == end - target_end
+  ensures (target_start - start_offset) < ((max_bytes - result.target_len) / 2) && (end - target_end) > (max_bytes - result.target_len) - (target_start - start_offset) ==> result.after_len == (max_bytes - result.target_len) - (target_start - start_offset)
+  ensures (target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) <= ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2)) ==> result.after_len == end - target_end
+  ensures (target_start - start_offset) >= ((max_bytes - result.target_len) / 2) && (end - target_end) > ((max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2)) ==> result.after_len == (max_bytes - result.target_len) - ((max_bytes - result.target_len) / 2)
   ensures result.before_len + result.target_len + result.after_len <= max_bytes
   ensures result.before_cut == (result.before_len < (target_start - start_offset)) && result.after_cut == (result.after_len < (end - target_end)) && result.target_cut == (target_end - target_start > max_bytes)
   ensures result.before_len < (target_start - start_offset) ==> target_start - result.before_len >= 1
 {
-    let target_bytes: i64 = target_end - target_start;
+    let target_bytes: usize = target_end - target_start;
     let target_cut: bool = target_bytes > max_bytes;
-    let target_len: i64 = min(target_bytes, max_bytes);
-    let before_need: i64 = target_start - start_offset;
-    let after_need: i64 = end - target_end;
-    let mut before_budget: i64 = (max_bytes - target_len) / 2;
-    let mut after_budget: i64 = max_bytes - target_len - before_budget;
+    let target_len: usize = min(target_bytes, max_bytes);
+    let before_need: usize = target_start - start_offset;
+    let after_need: usize = end - target_end;
+    let mut before_budget: usize = (max_bytes - target_len) / 2;
+    let mut after_budget: usize = max_bytes - target_len - before_budget;
     if before_need < before_budget {
         after_budget = after_budget + (before_budget - before_need);
     } else if after_need < after_budget {
         before_budget = before_budget + (after_budget - after_need);
     }
-    let before_len: i64 = min(before_need, before_budget);
-    let after_len: i64 = min(after_need, after_budget);
+    let before_len: usize = min(before_need, before_budget);
+    let after_len: usize = min(after_need, after_budget);
     return Budget { before_len: before_len, target_len: target_len, after_len: after_len,
         target_cut: target_cut, before_cut: before_len < before_need, after_cut: after_len < after_need };
 }
@@ -341,17 +361,17 @@ pub fn whole_len(buf: [u8]) -> usize
     return n;
 }
 
-pub fn count_lf(buf: [u8]) -> i64
-  ensures 0 <= result && result <= len(buf)
-  ensures result == count(k in 0..len(buf): buf[k] == 10)
+pub fn count_lf(buf: [u8]) -> usize
+  ensures result <= len(buf)
+  ensures i64(result) == count(k in 0..len(buf): buf[k] == 10)
 {
     let n: usize = usize(len(buf));
     let mut i: usize = 0;
-    let mut count: i64 = 0;
+    let mut count: usize = 0;
     while i < n
       invariant i <= n && i64(n) == len(buf)
-      invariant 0 <= count && count <= i64(i)
-      invariant count == count(k in 0..i64(i): buf[k] == 10)
+      invariant count <= i
+      invariant i64(count) == count(k in 0..i64(i): buf[k] == 10)
       decreases n - i
     {
         if u8(buf[i]) == 10 { count = count + 1; }
@@ -360,21 +380,23 @@ pub fn count_lf(buf: [u8]) -> i64
     return count;
 }
 
-pub fn window_lines(text: str, used_len: i64, shown: i64, before_lines: i64, total_lines: i64) -> Lines
-  requires 0 <= used_len && used_len <= 1099511627776 && len(text) <= 3298534883328
+pub fn window_lines(text: str, used_len: usize, shown: usize, before_lines: usize, total_lines: usize) -> Lines
+  requires used_len <= 1099511627776 && len(text) <= 3298534883328
   requires 1 <= shown && shown <= total_lines && total_lines <= 1099511627777
-  requires 0 <= before_lines && before_lines < shown
+  requires before_lines < shown
   ensures result.from == shown - before_lines
-  ensures len(text) == 0 && used_len == 0 ==> result.to == min(result.from - 1, total_lines)
+  ensures len(text) == 0 && used_len == 0 ==> result.to == result.from - 1
   ensures len(text) == 0 && used_len != 0 ==> result.to == result.from
-  ensures len(text) > 0 && text[len(text) - 1] == 10 ==> result.to == min(result.from + count(k in 0..len(text): text[k] == 10) - 1, total_lines)
-  ensures len(text) > 0 && text[len(text) - 1] != 10 ==> result.to == min(result.from + count(k in 0..len(text): text[k] == 10), total_lines)
+  ensures len(text) > 0 && text[len(text) - 1] == 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) - 1 <= i64(total_lines) ==> i64(result.to) == i64(result.from) + count(k in 0..len(text): text[k] == 10) - 1
+  ensures len(text) > 0 && text[len(text) - 1] == 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) - 1 > i64(total_lines) ==> result.to == total_lines
+  ensures len(text) > 0 && text[len(text) - 1] != 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) <= i64(total_lines) ==> i64(result.to) == i64(result.from) + count(k in 0..len(text): text[k] == 10)
+  ensures len(text) > 0 && text[len(text) - 1] != 10 && i64(result.from) + count(k in 0..len(text): text[k] == 10) > i64(total_lines) ==> result.to == total_lines
 {
     let bytes: ref [u8] = str_bytes(text);
     let n: usize = usize(len(bytes));
-    let mut lines: i64 = count_lf(bytes) + 1;
+    let mut lines: usize = count_lf(bytes) + 1;
     if n > 0 && u8(bytes[n - 1]) == 10 { lines = lines - 1; }
     if n == 0 && used_len == 0 { lines = 0; }
-    let from: i64 = shown - before_lines;
+    let from: usize = shown - before_lines;
     return Lines { from: from, to: min(from + lines - 1, total_lines) };
 }
