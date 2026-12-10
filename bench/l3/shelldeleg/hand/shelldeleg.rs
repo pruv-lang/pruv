@@ -1,28 +1,31 @@
-// LMAP-AJ hand Rust: Lair 657ef63e src/backend/shell-delegation-check.ts (the whole file) in plain Rust.
+// LMAP-AJ / LMAP-ACZ hand Rust: Lair dc75b4738 src/backend/shell-delegation-check.ts (the whole file) in plain Rust.
 // Text is UTF-8 read as bytes; every cut is at an ASCII byte, and a copied character is copied whole, so the result
 // matches the TS on UTF-16 (every byte the TS tests is ASCII). Regexes are byte loops that follow the JS engine's
 // backtracking order (the heredoc tag is tried longest first). `\s` / `trim()` are ASCII 9..13 and 32 (KD-1);
 // `toLowerCase()` is ASCII (KD-2). The module Map is an explicit key list (`configure_shell_scripts`).
-// A hit is (kind, name): kind 0 none, 1 script, 2 engine.
 
-pub const NONE: i64 = 0;
-pub const SCRIPT: i64 = 1;
-pub const ENGINE: i64 = 2;
+#[derive(Clone, Copy)]
+pub enum HitKind {
+    Script,
+    Engine,
+}
 
 pub struct Hit {
-    pub kind: i64,
     pub name: String,
+    pub kind: HitKind,
 }
 
-// the scan state: words of every simple command, ends[k] closing command k, nested texts as start/end pairs
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+// the scan state: words of every simple command, ends[k] closing command k, the nested texts
 pub struct Lexed {
     pub words: Vec<String>,
-    pub ends: Vec<i64>,
-    pub nest: Vec<i64>,
-}
-
-fn no_hit() -> Hit {
-    Hit { kind: NONE, name: String::new() }
+    pub ends: Vec<usize>,
+    pub nest: Vec<Span>,
 }
 
 // ---------------------------------------------------------------- bytes
@@ -63,16 +66,16 @@ fn line_start(t: &[u8], i: usize) -> bool {
     i == 0 || t[i - 1] == b'\n' || t[i - 1] == b'\r' || (i >= 3 && t[i - 3] == 0xE2 && t[i - 2] == 0x80 && (t[i - 1] == 0xA8 || t[i - 1] == 0xA9))
 }
 
-// text.indexOf(c, from) below `to`, or -1
-fn index_of(t: &[u8], c: u8, from: usize, to: usize) -> i64 {
+// text.indexOf(c, from) below `to`
+fn index_of(t: &[u8], c: u8, from: usize, to: usize) -> Option<usize> {
     let mut i = from;
     while i < to {
         if t[i] == c {
-            return i as i64;
+            return Some(i);
         }
         i += 1;
     }
-    -1
+    None
 }
 
 fn skip_ws(t: &[u8], from: usize) -> usize {
@@ -227,59 +230,55 @@ fn is_shell_script(keys: &[String], name: &str) -> bool {
 }
 
 // ---------------------------------------------------------------- tables
-const W_NONE: i64 = 0;
-const W_ENV: i64 = 1;
-const W_EXEC: i64 = 2;
-const W_SUDO: i64 = 3;
-const W_NICE: i64 = 4;
-const W_XARGS: i64 = 5;
-const W_TIMEOUT: i64 = 6;
-const W_COMMAND: i64 = 7;
-const W_PLAIN: i64 = 8;
+#[derive(Clone, Copy, PartialEq)]
+enum Wrapper {
+    Env,
+    Exec,
+    Sudo,
+    Nice,
+    Xargs,
+    Timeout,
+    Command,
+    Plain,
+}
 
-fn wrapper_code(name: &str) -> i64 {
+fn wrapper_code(name: &str) -> Option<Wrapper> {
     let plain: [&str; 14] = ["builtin", "nohup", "time", "stdbuf", "setsid", "!", "{", "then", "do", "else", "elif", "if", "while", "until"];
     if name == "env" {
-        W_ENV
+        Some(Wrapper::Env)
     } else if name == "exec" {
-        W_EXEC
+        Some(Wrapper::Exec)
     } else if name == "sudo" {
-        W_SUDO
+        Some(Wrapper::Sudo)
     } else if name == "nice" {
-        W_NICE
+        Some(Wrapper::Nice)
     } else if name == "xargs" {
-        W_XARGS
+        Some(Wrapper::Xargs)
     } else if name == "timeout" {
-        W_TIMEOUT
+        Some(Wrapper::Timeout)
     } else if name == "command" {
-        W_COMMAND
+        Some(Wrapper::Command)
     } else if listed(&plain, name) {
-        W_PLAIN
+        Some(Wrapper::Plain)
     } else {
-        W_NONE
+        None
     }
 }
 
 // SHELL_WRAPPERS[name].includes(item)
-fn wrapper_value(code: i64, item: &str) -> bool {
+fn wrapper_value(wrapper: Wrapper, item: &str) -> bool {
     let env: [&str; 3] = ["-u", "-C", "-S"];
     let sudo: [&str; 6] = ["-u", "-g", "-h", "-p", "-C", "-U"];
     let xargs: [&str; 7] = ["-I", "-n", "-P", "-L", "-d", "-E", "-s"];
     let timeout: [&str; 2] = ["-s", "-k"];
-    if code == W_ENV {
-        listed(&env, item)
-    } else if code == W_EXEC {
-        item == "-a"
-    } else if code == W_SUDO {
-        listed(&sudo, item)
-    } else if code == W_NICE {
-        item == "-n"
-    } else if code == W_XARGS {
-        listed(&xargs, item)
-    } else if code == W_TIMEOUT {
-        listed(&timeout, item)
-    } else {
-        false
+    match wrapper {
+        Wrapper::Env => listed(&env, item),
+        Wrapper::Exec => item == "-a",
+        Wrapper::Sudo => listed(&sudo, item),
+        Wrapper::Nice => item == "-n",
+        Wrapper::Xargs => listed(&xargs, item),
+        Wrapper::Timeout => listed(&timeout, item),
+        _ => false,
     }
 }
 
@@ -292,86 +291,74 @@ fn is_help(w: &str) -> bool {
     w == "--help" || w == "-h" || w == "--version" || w == "-V"
 }
 
-const E_NONE: i64 = 0;
-const E_CLAUDE: i64 = 1;
-const E_CODEX: i64 = 2;
-const E_GROK: i64 = 3;
-const E_AGY: i64 = 4;
-const E_OPENCODE: i64 = 5;
-const E_GEMINI: i64 = 6;
-const E_QWEN: i64 = 7;
+#[derive(Clone, Copy, PartialEq)]
+enum Engine {
+    Claude,
+    Codex,
+    Grok,
+    Agy,
+    Opencode,
+    Gemini,
+    Qwen,
+}
 
-fn engine_of(key: &str) -> i64 {
+fn engine_of(key: &str) -> Option<Engine> {
     if key == "claude" {
-        E_CLAUDE
+        Some(Engine::Claude)
     } else if key == "codex" {
-        E_CODEX
+        Some(Engine::Codex)
     } else if key == "grok" {
-        E_GROK
+        Some(Engine::Grok)
     } else if key == "agy" {
-        E_AGY
+        Some(Engine::Agy)
     } else if key == "opencode" {
-        E_OPENCODE
+        Some(Engine::Opencode)
     } else if key == "gemini" {
-        E_GEMINI
+        Some(Engine::Gemini)
     } else if key == "qwen" {
-        E_QWEN
+        Some(Engine::Qwen)
     } else {
-        E_NONE
+        None
     }
 }
 
-fn manage_word(code: i64, w: &str) -> bool {
+fn manage_word(engine: Engine, w: &str) -> bool {
     let claude: [&str; 12] = ["mcp", "auth", "doctor", "update", "upgrade", "install", "plugin", "plugins", "config", "setup-token", "agents", "migrate-installer"];
     let grok: [&str; 10] = ["agent", "login", "logout", "whoami", "models", "mcp", "update", "config", "auth", "doctor"];
     let agy: [&str; 6] = ["models", "auth", "login", "logout", "mcp", "update"];
     let gemini: [&str; 4] = ["mcp", "extensions", "auth", "update"];
-    if code == E_CLAUDE {
-        listed(&claude, w)
-    } else if code == E_GROK {
-        listed(&grok, w)
-    } else if code == E_AGY {
-        listed(&agy, w)
-    } else if code == E_GEMINI || code == E_QWEN {
-        listed(&gemini, w)
-    } else {
-        false
+    match engine {
+        Engine::Claude => listed(&claude, w),
+        Engine::Grok => listed(&grok, w),
+        Engine::Agy => listed(&agy, w),
+        Engine::Gemini | Engine::Qwen => listed(&gemini, w),
+        _ => false,
     }
 }
 
-fn value_option(code: i64, w: &str) -> bool {
+fn value_option(engine: Engine, w: &str) -> bool {
     let codex: [&str; 19] = ["-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "-a", "--ask-for-approval", "-i", "--image", "--add-dir", "--enable", "--disable", "--local-provider", "--color"];
     let opencode: [&str; 7] = ["--log-level", "--port", "--hostname", "--cors", "-m", "--model", "--mdns-domain"];
     let claude: [&str; 24] = ["--output-format", "--input-format", "--permission-mode", "--permission-prompt-tool", "--settings", "--tools", "--append-system-prompt", "--model", "--effort", "--resume", "--mcp-config", "--add-dir", "--system-prompt", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--session-id", "--fallback-model", "--agents", "--plugin-dir", "--max-turns", "--setting-sources", "-r"];
     let agy: [&str; 5] = ["--output-format", "--model", "--effort", "--conversation", "--mode"];
     let grok: [&str; 4] = ["--agent-profile", "--leader-socket", "-m", "--model"];
     let gemini: [&str; 10] = ["-m", "--model", "--approval-mode", "-o", "--output-format", "--include-directories", "--allowed-tools", "--extensions", "-e", "--allowed-mcp-server-names"];
-    if code == E_CODEX {
-        listed(&codex, w)
-    } else if code == E_OPENCODE {
-        listed(&opencode, w)
-    } else if code == E_CLAUDE {
-        listed(&claude, w)
-    } else if code == E_AGY {
-        listed(&agy, w)
-    } else if code == E_GROK {
-        listed(&grok, w)
-    } else if code == E_GEMINI || code == E_QWEN {
-        listed(&gemini, w)
-    } else {
-        false
+    match engine {
+        Engine::Codex => listed(&codex, w),
+        Engine::Opencode => listed(&opencode, w),
+        Engine::Claude => listed(&claude, w),
+        Engine::Agy => listed(&agy, w),
+        Engine::Grok => listed(&grok, w),
+        Engine::Gemini | Engine::Qwen => listed(&gemini, w),
     }
 }
 
-fn prompt_option(code: i64, w: &str) -> bool {
-    if code == E_CLAUDE {
-        w == "-p" || w == "--print" || starts(w, "--print=")
-    } else if code == E_GROK || code == E_AGY {
-        w == "-p" || starts(w, "-p=")
-    } else if code == E_GEMINI || code == E_QWEN {
-        w == "-p" || w == "--prompt" || starts(w, "--prompt=")
-    } else {
-        false
+fn prompt_option(engine: Engine, w: &str) -> bool {
+    match engine {
+        Engine::Claude => w == "-p" || w == "--print" || starts(w, "--print="),
+        Engine::Grok | Engine::Agy => w == "-p" || starts(w, "-p="),
+        Engine::Gemini | Engine::Qwen => w == "-p" || w == "--prompt" || starts(w, "--prompt="),
+        _ => false,
     }
 }
 
@@ -403,7 +390,7 @@ fn any_help(words: &[String], a: usize, b: usize) -> bool {
 }
 
 // hasPromptOption over optionWords(words[a..b])
-fn has_prompt_option(code: i64, words: &[String], a: usize, b: usize) -> bool {
+fn has_prompt_option(engine: Engine, words: &[String], a: usize, b: usize) -> bool {
     let end = option_end(words, a, b);
     if any_help(words, a, end) {
         return false;
@@ -416,13 +403,13 @@ fn has_prompt_option(code: i64, words: &[String], a: usize, b: usize) -> bool {
             if skip {
                 skip = false;
             } else {
-                if manage_word(code, item) {
+                if manage_word(engine, item) {
                     return false;
                 }
-                if prompt_option(code, item) {
+                if prompt_option(engine, item) {
                     return true;
                 }
-                if value_option(code, item) {
+                if value_option(engine, item) {
                     skip = true;
                 }
             }
@@ -432,8 +419,8 @@ fn has_prompt_option(code: i64, words: &[String], a: usize, b: usize) -> bool {
     false
 }
 
-// firstSubcommand over optionWords(words[a..b]): its index, or -1
-fn first_subcommand(code: i64, words: &[String], a: usize, b: usize) -> i64 {
+// firstSubcommand over optionWords(words[a..b]): its index
+fn first_subcommand(engine: Engine, words: &[String], a: usize, b: usize) -> Option<usize> {
     let end = option_end(words, a, b);
     let mut skip = false;
     let mut i = a;
@@ -444,33 +431,34 @@ fn first_subcommand(code: i64, words: &[String], a: usize, b: usize) -> i64 {
                 skip = false;
             } else {
                 if !starts(item, "-") {
-                    return i as i64;
+                    return Some(i);
                 }
-                if value_option(code, item) {
+                if value_option(engine, item) {
                     skip = true;
                 }
             }
         }
         i += 1;
     }
-    -1
+    None
 }
 
 // ENGINE_MODEL_RUN[key](words[a..b])
-fn engine_run(code: i64, words: &[String], a: usize, b: usize) -> bool {
-    if code == E_CODEX || code == E_OPENCODE {
+fn engine_run(engine: Engine, words: &[String], a: usize, b: usize) -> bool {
+    if engine == Engine::Codex || engine == Engine::Opencode {
         let end = option_end(words, a, b);
         if any_help(words, a, end) {
             return false;
         }
-        let sub = first_subcommand(code, words, a, b);
-        if sub < 0 {
-            return false;
+        match first_subcommand(engine, words, a, b) {
+            None => false,
+            Some(sub) => {
+                let w = words[sub].as_str();
+                if engine == Engine::Codex { w == "exec" || w == "e" } else { w == "run" }
+            }
         }
-        let w = words[sub as usize].as_str();
-        if code == E_CODEX { w == "exec" || w == "e" } else { w == "run" }
     } else {
-        has_prompt_option(code, words, a, b)
+        has_prompt_option(engine, words, a, b)
     }
 }
 
@@ -622,7 +610,7 @@ fn key_is(name: &str, windows: bool, lit: &str) -> bool {
     if windows { win_key_end(name) == lit.len() && fold_at(name, 0, lit) } else { name == lit }
 }
 
-fn engine_code(name: &str, windows: bool) -> i64 {
+fn engine_code(name: &str, windows: bool) -> Option<Engine> {
     if windows {
         let end = win_key_end(name);
         let key = push_lower(String::with_capacity(end), name, 0, end);
@@ -696,20 +684,19 @@ fn join(words: &[String], a: usize, b: usize) -> String {
 
 // ---------------------------------------------------------------- pairs
 // shellCloseParen over t[..to]
-fn close_paren(t: &[u8], from: usize, to: usize, windows: bool) -> i64 {
+fn close_paren(t: &[u8], from: usize, to: usize, windows: bool) -> Option<usize> {
     let escape = if windows { b'`' } else { b'\\' };
-    let mut depth: i64 = 0;
+    let mut depth: usize = 0;
     let mut i = from;
     while i < to {
         let ch = t[i];
         if ch == escape {
             i += 1;
         } else if ch == b'\'' {
-            let e = index_of(t, b'\'', i + 1, to);
-            if e < 0 {
-                return -1;
+            match index_of(t, b'\'', i + 1, to) {
+                Some(e) => i = e,
+                None => return None,
             }
-            i = e as usize;
         } else if ch == b'"' {
             i += 1;
             while i < to && t[i] != b'"' {
@@ -719,37 +706,39 @@ fn close_paren(t: &[u8], from: usize, to: usize, windows: bool) -> i64 {
                 i += 1;
             }
             if i >= to {
-                return -1;
+                return None;
             }
         } else if ch == b'(' {
             depth += 1;
         } else if ch == b')' {
+            if depth == 0 {
+                return None; // never: t[from] is the opening byte
+            }
             depth -= 1;
             if depth == 0 {
-                return i as i64;
+                return Some(i);
             }
         }
         i += 1;
     }
-    -1
+    None
 }
 
 // shellCloseBrace
-fn close_brace(t: &[u8], from: usize, windows: bool) -> i64 {
+fn close_brace(t: &[u8], from: usize, windows: bool) -> Option<usize> {
     let escape = if windows { b'`' } else { b'\\' };
     let n = t.len();
-    let mut depth: i64 = 0;
+    let mut depth: usize = 0;
     let mut i = from;
     while i < n {
         let ch = t[i];
         if ch == escape {
             i += 1;
         } else if ch == b'\'' {
-            let e = index_of(t, b'\'', i + 1, n);
-            if e < 0 {
-                return -1;
+            match index_of(t, b'\'', i + 1, n) {
+                Some(e) => i = e,
+                None => return None,
             }
-            i = e as usize;
         } else if ch == b'"' {
             i += 1;
             while i < n && t[i] != b'"' {
@@ -759,25 +748,27 @@ fn close_brace(t: &[u8], from: usize, windows: bool) -> i64 {
                 i += 1;
             }
             if i >= n {
-                return -1;
+                return None;
             }
         } else if ch == b'#' && (i == 0 || is_ws(t[i - 1])) {
-            let e = index_of(t, b'\n', i, n);
-            if e < 0 {
-                return -1;
+            match index_of(t, b'\n', i, n) {
+                Some(e) => i = e,
+                None => return None,
             }
-            i = e as usize;
         } else if ch == b'{' {
             depth += 1;
         } else if ch == b'}' {
+            if depth == 0 {
+                return None; // never: t[from] is the opening byte
+            }
             depth -= 1;
             if depth == 0 {
-                return i as i64;
+                return Some(i);
             }
         }
         i += 1;
     }
-    -1
+    None
 }
 
 // ---------------------------------------------------------------- heredocs
@@ -797,14 +788,13 @@ fn push_substitutions(mut out: String, src: &str, a: usize, b: usize) -> String 
         if ch == b'\\' {
             i += 1;
         } else if ch == b'$' && i + 1 < b && t[i + 1] == b'(' {
-            let end = close_paren(t, i + 1, b, false);
-            if end >= 0 {
+            if let Some(end) = close_paren(t, i + 1, b, false) {
                 if !first {
                     out.push(' ');
                 }
                 first = false;
-                out.push_str(&src[i..end as usize + 1]);
-                i = end as usize;
+                out.push_str(&src[i..end + 1]);
+                i = end;
             }
         } else if ch == b'`' {
             let mut end = i + 1;
@@ -825,102 +815,88 @@ fn push_substitutions(mut out: String, src: &str, a: usize, b: usize) -> String 
     out
 }
 
-// one heredoc match at p (the replaced span and its parts); end < 0 is no match
+// one heredoc match at p (the replaced span's end and its parts)
 #[derive(Clone, Copy)]
 struct Here {
-    end: i64,
+    end: usize,
     quoted: bool,
-    rest_start: usize,
-    rest_end: usize,
-    body_start: usize,
-    body_end: usize,
+    rest: Span,
+    body: Span,
 }
 
-fn no_here() -> Here {
-    Here { end: -1, quoted: false, rest_start: 0, rest_end: 0, body_start: 0, body_end: 0 }
-}
-
-// `^[ \t]*TAG[ \t]*$` at e (multiline), TAG = t[ts..ts+tl]: the match end, or -1
-fn closing_at(t: &[u8], e: usize, ts: usize, tl: usize) -> i64 {
+// `^[ \t]*TAG[ \t]*$` at e (multiline), TAG = t[ts..ts+tl]: the match end
+fn closing_at(t: &[u8], e: usize, ts: usize, tl: usize) -> Option<usize> {
     if !line_start(t, e) {
-        return -1;
+        return None;
     }
     let mut j = skip_blank(t, e);
     if j + tl > t.len() {
-        return -1;
+        return None;
     }
     let mut k = 0;
     while k < tl {
         if t[j + k] != t[ts + k] {
-            return -1;
+            return None;
         }
         k += 1;
     }
     j = skip_blank(t, j + tl);
-    if j == t.len() || is_term(t, j) { j as i64 } else { -1 }
+    if j == t.len() || is_term(t, j) { Some(j) } else { None }
 }
 
 // /(?<!<)<<(?!<)-?[ \t]*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)^[ \t]*\2[ \t]*$/m at p
-fn heredoc_at(t: &[u8], p: usize) -> Here {
+fn heredoc_at(t: &[u8], p: usize) -> Option<Here> {
     let n = t.len();
     if p + 1 >= n || t[p] != b'<' || t[p + 1] != b'<' || (p > 0 && t[p - 1] == b'<') || (p + 2 < n && t[p + 2] == b'<') {
-        return no_here();
+        return None;
     }
     let mut q = p + 2;
     if q < n && t[q] == b'-' {
         q += 1;
     }
     q = skip_blank(t, q);
-    let mut quote: u8 = 0;
+    let mut quote: Option<u8> = None;
     if q < n && (t[q] == b'\'' || t[q] == b'"') {
-        quote = t[q];
+        quote = Some(t[q]);
         q += 1;
     }
     let ts = q;
     if ts >= n || !(is_alpha(t[ts]) || t[ts] == b'_') {
-        return no_here();
+        return None;
     }
     let mut te = ts + 1;
     while te < n && is_word(t[te]) {
         te += 1;
     }
-    if quote != 0 {
-        if te >= n || t[te] != quote {
-            return no_here();
+    if let Some(mark) = quote {
+        if te >= n || t[te] != mark {
+            return None;
         }
-        let nl = index_of(t, b'\n', te + 1, n);
-        if nl < 0 {
-            return no_here();
-        }
-        let bs = nl as usize + 1;
+        let nl = index_of(t, b'\n', te + 1, n)?;
+        let bs = nl + 1;
         let mut e = bs;
         while e <= n {
-            let end = closing_at(t, e, ts, te - ts);
-            if end >= 0 {
-                return Here { end, quoted: true, rest_start: te + 1, rest_end: nl as usize, body_start: bs, body_end: e };
+            if let Some(end) = closing_at(t, e, ts, te - ts) {
+                return Some(Here { end, quoted: true, rest: Span { start: te + 1, end: nl }, body: Span { start: bs, end: e } });
             }
             e += 1;
         }
-        return no_here();
+        return None;
     }
-    let nl = index_of(t, b'\n', te, n);
-    if nl < 0 {
-        return no_here();
-    }
-    let bs = nl as usize + 1;
+    let nl = index_of(t, b'\n', te, n)?;
+    let bs = nl + 1;
     let mut tl = te - ts;
     while tl >= 1 {
         let mut e = bs;
         while e <= n {
-            let end = closing_at(t, e, ts, tl);
-            if end >= 0 {
-                return Here { end, quoted: false, rest_start: ts + tl, rest_end: nl as usize, body_start: bs, body_end: e };
+            if let Some(end) = closing_at(t, e, ts, tl) {
+                return Some(Here { end, quoted: false, rest: Span { start: ts + tl, end: nl }, body: Span { start: bs, end: e } });
             }
             e += 1;
         }
         tl -= 1;
     }
-    no_here()
+    None
 }
 
 // source.replace(heredoc regex /gm, ...)
@@ -931,17 +907,16 @@ fn without_heredocs(src: &str) -> String {
     let mut copied = 0;
     let mut p = 0;
     while p < n {
-        let m = heredoc_at(t, p);
-        if m.end >= 0 {
+        if let Some(m) = heredoc_at(t, p) {
             out.push_str(&src[copied..p]);
             if !m.quoted {
                 out.push(' ');
-                out = push_substitutions(out, src, m.body_start, m.body_end);
+                out = push_substitutions(out, src, m.body.start, m.body.end);
                 out.push(' ');
             }
-            out.push_str(&src[m.rest_start..m.rest_end]);
-            copied = m.end as usize;
-            p = m.end as usize;
+            out.push_str(&src[m.rest.start..m.rest.end]);
+            copied = m.end;
+            p = m.end;
         } else {
             p += 1;
         }
@@ -950,11 +925,11 @@ fn without_heredocs(src: &str) -> String {
     out
 }
 
-// /@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/ at p: the match end, or -1
-fn here_string_at(t: &[u8], p: usize) -> i64 {
+// /@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/ at p: the match end
+fn here_string_at(t: &[u8], p: usize) -> Option<usize> {
     let n = t.len();
     if p + 1 >= n || t[p] != b'@' || (t[p + 1] != b'\'' && t[p + 1] != b'"') {
-        return -1;
+        return None;
     }
     let quote = t[p + 1];
     let mut j = skip_blank(t, p + 2);
@@ -963,19 +938,19 @@ fn here_string_at(t: &[u8], p: usize) -> i64 {
     } else if j < n && t[j] == b'\n' {
         j += 1;
     } else {
-        return -1;
+        return None;
     }
     let mut e = j;
     while e < n {
         if t[e] == b'\n' {
             let k = skip_blank(t, e + 1);
             if k + 1 < n && t[k] == quote && t[k + 1] == b'@' {
-                return (k + 2) as i64;
+                return Some(k + 2);
             }
         }
         e += 1;
     }
-    -1
+    None
 }
 
 // source.replace(here-string regex /g, "''")
@@ -986,12 +961,11 @@ fn without_here_strings(src: &str) -> String {
     let mut copied = 0;
     let mut p = 0;
     while p < n {
-        let end = here_string_at(t, p);
-        if end >= 0 {
+        if let Some(end) = here_string_at(t, p) {
             out.push_str(&src[copied..p]);
             out.push_str("''");
-            copied = end as usize;
-            p = end as usize;
+            copied = end;
+            p = end;
         } else {
             p += 1;
         }
@@ -1001,19 +975,19 @@ fn without_here_strings(src: &str) -> String {
 }
 
 // ---------------------------------------------------------------- env -S
-fn env_escape(b: u8) -> u8 {
+fn env_escape(b: u8) -> Option<u8> {
     if b == b'f' {
-        12
+        Some(12)
     } else if b == b'n' {
-        10
+        Some(10)
     } else if b == b'r' {
-        13
+        Some(13)
     } else if b == b't' {
-        9
+        Some(9)
     } else if b == b'v' {
-        11
+        Some(11)
     } else {
-        0
+        None
     }
 }
 
@@ -1037,13 +1011,12 @@ fn env_split(text: &str, windows: bool, lx: &mut Lexed) -> bool {
     while i < n && !stopped {
         let ch = t[i];
         if ch == b'\'' {
-            let end = index_of(t, b'\'', i + 1, n);
-            if end < 0 {
+            let Some(end) = index_of(t, b'\'', i + 1, n) else {
                 return false;
-            }
-            word.push_str(&text[i + 1..end as usize]);
+            };
+            word.push_str(&text[i + 1..end]);
             in_word = true;
-            i = end as usize;
+            i = end;
         } else if ch == b'"' {
             in_word = true;
             i += 1;
@@ -1059,8 +1032,8 @@ fn env_split(text: &str, windows: bool, lx: &mut Lexed) -> bool {
                     if t[i + 1] == b'_' {
                         word.push(' ');
                         i += 1;
-                    } else if env_escape(t[i + 1]) != 0 {
-                        word.push(env_escape(t[i + 1]) as char);
+                    } else if let Some(e) = env_escape(t[i + 1]) {
+                        word.push(e as char);
                         i += 1;
                     } else {
                         let ce = char_end(t, i + 1);
@@ -1091,8 +1064,8 @@ fn env_split(text: &str, windows: bool, lx: &mut Lexed) -> bool {
                     in_word = false;
                 }
                 i += 1;
-            } else if env_escape(t[i + 1]) != 0 {
-                word.push(env_escape(t[i + 1]) as char);
+            } else if let Some(e) = env_escape(t[i + 1]) {
+                word.push(e as char);
                 in_word = true;
                 i += 1;
             } else {
@@ -1123,22 +1096,21 @@ fn env_split(text: &str, windows: bool, lx: &mut Lexed) -> bool {
 }
 
 // ---------------------------------------------------------------- words
-// /^\(\s*\)/ at i: the index of ")", or -1
-fn empty_parens(t: &[u8], i: usize) -> i64 {
+// /^\(\s*\)/ at i: the index of ")"
+fn empty_parens(t: &[u8], i: usize) -> Option<usize> {
     let j = skip_ws(t, i + 1);
-    if j < t.len() && t[j] == b')' { j as i64 } else { -1 }
+    if j < t.len() && t[j] == b')' { Some(j) } else { None }
 }
 
-fn push_end(lx: &mut Lexed, v: i64) {
+fn push_end(lx: &mut Lexed, v: usize) {
     lx.ends.push(v);
 }
 
-fn push_nest(lx: &mut Lexed, s: i64, e: i64) {
-    lx.nest.push(s);
-    lx.nest.push(e);
+fn push_nest(lx: &mut Lexed, s: usize, e: usize) {
+    lx.nest.push(Span { start: s, end: e });
 }
 
-// The scan loop: words of every simple command (ends[k] closes command k) and the nested texts as start/end pairs.
+// The scan loop: words of every simple command (ends[k] closes command k) and the nested texts.
 // false is undefined (an unmatched quote or substitution, or a final escape).
 fn split_words(src: &str, windows: bool, lx: &mut Lexed) -> bool {
     let t = src.as_bytes();
@@ -1151,6 +1123,8 @@ fn split_words(src: &str, windows: bool, lx: &mut Lexed) -> bool {
     let mut i = 0;
     while i < n {
         let ch = t[i];
+        // the ")" of an empty pair after a function name
+        let definition = if !windows && ch == b'(' { empty_parens(t, i).filter(|_| function_name(&lx.words, cmd_start, in_word)) } else { None };
         if ch == escape {
             if i + 1 >= n {
                 return false;
@@ -1210,21 +1184,19 @@ fn split_words(src: &str, windows: bool, lx: &mut Lexed) -> bool {
                         i += 1;
                     }
                 } else if !windows && c == b'`' {
-                    let end = index_of(t, b'`', i + 1, n);
-                    if end < 0 {
+                    let Some(end) = index_of(t, b'`', i + 1, n) else {
                         return false;
-                    }
-                    push_nest(lx, (i + 1) as i64, end);
+                    };
+                    push_nest(lx, i + 1, end);
                     unsure = true;
-                    i = end as usize;
+                    i = end;
                 } else if c == b'$' && i + 1 < n && t[i + 1] == b'(' {
-                    let end = close_paren(t, i + 1, n, windows);
-                    if end < 0 {
+                    let Some(end) = close_paren(t, i + 1, n, windows) else {
                         return false;
-                    }
-                    push_nest(lx, (i + 2) as i64, end);
+                    };
+                    push_nest(lx, i + 2, end);
                     unsure = true;
-                    i = end as usize;
+                    i = end;
                 } else {
                     if c == b'$' {
                         unsure = true;
@@ -1239,34 +1211,31 @@ fn split_words(src: &str, windows: bool, lx: &mut Lexed) -> bool {
                 return false;
             }
         } else if !windows && ch == b'`' {
-            let end = index_of(t, b'`', i + 1, n);
-            if end < 0 {
+            let Some(end) = index_of(t, b'`', i + 1, n) else {
                 return false;
-            }
-            push_nest(lx, (i + 1) as i64, end);
+            };
+            push_nest(lx, i + 1, end);
             unsure = true;
             in_word = true;
-            i = end as usize;
+            i = end;
         } else if ch == b'$' && i + 1 < n && t[i + 1] == b'(' {
-            let end = close_paren(t, i + 1, n, windows);
-            if end < 0 {
+            let Some(end) = close_paren(t, i + 1, n, windows) else {
                 return false;
-            }
-            push_nest(lx, (i + 2) as i64, end);
+            };
+            push_nest(lx, i + 2, end);
             unsure = true;
             in_word = true;
-            i = end as usize;
+            i = end;
         } else if ch == b'$' {
             unsure = true;
             word.push('$');
             in_word = true;
         } else if ch == b'#' && !in_word {
-            let end = index_of(t, b'\n', i, n);
-            if end < 0 {
+            let Some(end) = index_of(t, b'\n', i, n) else {
                 break;
-            }
-            i = end as usize - 1;
-        } else if !windows && ch == b'(' && empty_parens(t, i) >= 0 && function_name(&lx.words, cmd_start, in_word) {
+            };
+            i = end - 1;
+        } else if let Some(close) = definition {
             if in_word {
                 word = String::new();
                 in_word = false;
@@ -1274,7 +1243,7 @@ fn split_words(src: &str, windows: bool, lx: &mut Lexed) -> bool {
             } else {
                 lx.words.pop();
             }
-            i = empty_parens(t, i) as usize;
+            i = close;
         } else if ch == b';' || ch == b'&' || ch == b'|' || ch == b'\n' || ch == b'(' || ch == b')' {
             if in_word {
                 push_word(lx, if unsure { unsure_word() } else { std::mem::take(&mut word) });
@@ -1283,7 +1252,7 @@ fn split_words(src: &str, windows: bool, lx: &mut Lexed) -> bool {
             in_word = false;
             unsure = false;
             if lx.words.len() > cmd_start {
-                push_end(lx, lx.words.len() as i64);
+                push_end(lx, lx.words.len());
                 cmd_start = lx.words.len();
             }
         } else if is_ws(ch) {
@@ -1305,7 +1274,7 @@ fn split_words(src: &str, windows: bool, lx: &mut Lexed) -> bool {
         push_word(lx, if unsure { unsure_word() } else { word });
     }
     if lx.words.len() > cmd_start {
-        push_end(lx, lx.words.len() as i64);
+        push_end(lx, lx.words.len());
     }
     true
 }
@@ -1318,48 +1287,48 @@ fn function_name(words: &[String], cmd_start: usize, in_word: bool) -> bool {
 
 // ---------------------------------------------------------------- scan
 // scan(source, windows, depth); measure 3 * (4 - depth) + 2
-fn scan(source: &str, windows: bool, depth: i64, keys: &[String]) -> Hit {
+fn scan(source: &str, windows: bool, depth: usize, keys: &[String]) -> Option<Hit> {
     if depth > 3 {
-        return no_hit();
+        return None;
     }
     let text = if windows { without_here_strings(source) } else { without_heredocs(source) };
     let mut lx = Lexed { words: Vec::new(), ends: Vec::new(), nest: Vec::new() };
     if !split_words(&text, windows, &mut lx) {
-        return no_hit();
+        return None;
     }
-    let fuel = text.len() as i64 + 2;
+    let fuel = text.len() + 2;
     let count = lx.ends.len();
     let mut start: usize = 0;
     let mut k = 0;
     while k < count {
-        let end = lx.ends[k] as usize;
+        let end = lx.ends[k];
         let found = executed(&mut lx, start, end, windows, depth, keys, fuel);
-        if found.kind != NONE {
+        if found.is_some() {
             return found;
         }
         start = end;
         k += 1;
     }
     let mut j = 0;
-    while j + 1 < lx.nest.len() {
-        let (s, e) = (lx.nest[j] as usize, lx.nest[j + 1] as usize);
-        let found = scan(&text[s..e], windows, depth + 1, keys);
-        if found.kind != NONE {
+    while j < lx.nest.len() {
+        let sp = lx.nest[j];
+        let found = scan(&text[sp.start..sp.end], windows, depth + 1, keys);
+        if found.is_some() {
             return found;
         }
-        j += 2;
+        j += 1;
     }
-    no_hit()
+    None
 }
 
 // scan(join(words[a..b]), depth + 1); measure 3 * (4 - depth)
-fn scan_joined(words: &[String], a: usize, b: usize, windows: bool, depth: i64, keys: &[String]) -> Hit {
+fn scan_joined(words: &[String], a: usize, b: usize, windows: bool, depth: usize, keys: &[String]) -> Option<Hit> {
     let joined = join(words, a, b);
     scan(&joined, windows, depth + 1, keys)
 }
 
-fn script_hit(w: &str, windows: bool) -> Hit {
-    Hit { kind: SCRIPT, name: last_name(w, windows) }
+fn script_hit(w: &str, windows: bool) -> Option<Hit> {
+    Some(Hit { name: last_name(w, windows), kind: HitKind::Script })
 }
 
 // w[from..] as a String
@@ -1369,7 +1338,7 @@ fn tail(w: &str, from: usize) -> String {
 
 // executed(words[from..to]); the TS tail calls (function body, launchers, wrappers, env -S) are turns of the loop,
 // each one dropping at least one word (sum of word lengths + 1 falls, and starts below fuel). Measure 3 * (4 - depth) + 1.
-fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64, keys: &[String], fuel0: i64) -> Hit {
+fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: usize, keys: &[String], fuel0: usize) -> Option<Hit> {
     let mut from = from0;
     let mut to = to0;
     let mut fuel = fuel0;
@@ -1380,7 +1349,7 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
             at += 1;
         }
         if at >= to || is_unsure(&lx.words[at]) {
-            return no_hit();
+            return None;
         }
         if lx.words[at] == "function" && to > at + 1 {
             from = at + 2;
@@ -1391,7 +1360,7 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
         }
         let name: String = last_name(&lx.words[at], windows);
         if is_shell_script(keys, &name) {
-            return Hit { kind: SCRIPT, name };
+            return Some(Hit { name, kind: HitKind::Script });
         }
         if windows {
             if key_is(&name, true, ".") || key_is(&name, true, "call") || key_is(&name, true, "start") || key_is(&name, true, "start-process") || key_is(&name, true, "saps") {
@@ -1407,7 +1376,7 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
                     f += 1;
                 }
                 if f >= to {
-                    return no_hit();
+                    return None;
                 }
                 return scan_joined(&lx.words, f + 1, to, windows, depth, keys);
             }
@@ -1416,7 +1385,7 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
                 while next < to {
                     let item = lx.words[next].as_str();
                     if is_unsure(item) {
-                        return no_hit();
+                        return None;
                     }
                     if is_dash_prefix(item, "-command") {
                         return scan_joined(&lx.words, next + 1, to, windows, depth, keys);
@@ -1425,20 +1394,19 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
                         if next + 1 < to && is_shell_script(keys, &last_name(&lx.words[next + 1], windows)) {
                             return script_hit(&lx.words[next + 1], windows);
                         }
-                        return no_hit();
+                        return None;
                     }
                     next += 1;
                 }
-                return no_hit();
+                return None;
             }
         }
-        let wrapper = wrapper_code(&name);
-        if wrapper != W_NONE {
-            if wrapper == W_COMMAND {
+        if let Some(wrapper) = wrapper_code(&name) {
+            if wrapper == Wrapper::Command {
                 let mut r = at + 1;
                 while r < to {
                     if is_lookup_flag(&lx.words[r]) {
-                        return no_hit();
+                        return None;
                     }
                     r += 1;
                 }
@@ -1447,10 +1415,10 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
             let mut split = false;
             while next < to && !is_unsure(&lx.words[next]) {
                 let item = lx.words[next].as_str();
-                if wrapper == W_ENV && is_split_option(item) {
+                if wrapper == Wrapper::Env && is_split_option(item) {
                     let bare = item == "-S" || item == "--split-string";
                     if bare && (next + 1 >= to || is_unsure(&lx.words[next + 1])) {
-                        return no_hit();
+                        return None;
                     }
                     let text: String = if bare {
                         tail(&lx.words[next + 1], 0)
@@ -1460,12 +1428,12 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
                         tail(item, 2)
                     };
                     if is_unsure(&text) {
-                        return no_hit();
+                        return None;
                     }
                     let after = if bare { next + 2 } else { next + 1 };
                     let base = lx.words.len();
                     if !env_split(&text, windows, lx) {
-                        return no_hit();
+                        return None;
                     }
                     let mut r = after;
                     while r < to {
@@ -1480,7 +1448,7 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
                 }
                 if starts(item, "-") && item != "-" {
                     next += if wrapper_value(wrapper, item) { 2 } else { 1 };
-                } else if is_assign(item) || ((wrapper == W_TIMEOUT || wrapper == W_NICE) && is_duration(item)) {
+                } else if is_assign(item) || ((wrapper == Wrapper::Timeout || wrapper == Wrapper::Nice) && is_duration(item)) {
                     next += 1;
                 } else {
                     break;
@@ -1491,9 +1459,10 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
             }
             continue;
         }
-        let engine = engine_code(&name, windows);
-        if engine != E_NONE && engine_run(engine, &lx.words, at + 1, to) {
-            return Hit { kind: ENGINE, name: key_of(&name, windows) };
+        if let Some(engine) = engine_code(&name, windows) {
+            if engine_run(engine, &lx.words, at + 1, to) {
+                return Some(Hit { name: key_of(&name, windows), kind: HitKind::Engine });
+            }
         }
         if name == "eval" {
             return scan_joined(&lx.words, at + 1, to, windows, depth, keys);
@@ -1503,11 +1472,11 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
             while next < to {
                 let item = lx.words[next].as_str();
                 if is_unsure(item) {
-                    return no_hit();
+                    return None;
                 }
                 if is_command_flag(item) {
                     if next + 1 >= to || is_unsure(&lx.words[next + 1]) {
-                        return no_hit();
+                        return None;
                     }
                     return scan(&lx.words[next + 1].clone(), windows, depth + 1, keys);
                 }
@@ -1515,21 +1484,20 @@ fn executed(lx: &mut Lexed, from0: usize, to0: usize, windows: bool, depth: i64,
                     if is_shell_script(keys, &last_name(item, windows)) {
                         return script_hit(item, windows);
                     }
-                    return no_hit();
+                    return None;
                 }
                 next += 1;
             }
         }
-        return no_hit();
+        return None;
     }
-    no_hit()
+    None
 }
 
 // ---------------------------------------------------------------- function definitions
-// one definition head: start (after the separator) and open (after the head and its white space); found false is none
+// one definition head: start (after the separator) and open (after the head and its white space)
 #[derive(Clone, Copy)]
 struct Head {
-    found: bool,
     start: usize,
     open: usize,
 }
@@ -1547,8 +1515,8 @@ fn is_name_byte(b: u8, windows: bool) -> bool {
     }
 }
 
-// the definition alternatives at q: the end before the trailing \s*, or -1
-fn head_body_at(t: &[u8], q: usize, windows: bool) -> i64 {
+// the definition alternatives at q: the end before the trailing \s*
+fn head_body_at(t: &[u8], q: usize, windows: bool) -> Option<usize> {
     let n = t.len();
     let word = b"function";
     let mut fun = q + 8 <= n;
@@ -1575,11 +1543,11 @@ fn head_body_at(t: &[u8], q: usize, windows: bool) -> i64 {
                     }
                 }
             }
-            return c as i64;
+            return Some(c);
         }
     }
     if windows || q >= n || !(is_alpha(t[q]) || t[q] == b'_') {
-        return -1;
+        return None;
     }
     let mut c = q + 1;
     while c < n && (is_word(t[c]) || t[c] == b'.' || t[c] == b':' || t[c] == b'+' || t[c] == b'-') {
@@ -1587,35 +1555,33 @@ fn head_body_at(t: &[u8], q: usize, windows: bool) -> i64 {
     }
     c = skip_ws(t, c);
     if c >= n || t[c] != b'(' {
-        return -1;
+        return None;
     }
     c = skip_ws(t, c + 1);
     if c >= n || t[c] != b')' {
-        return -1;
+        return None;
     }
-    (c + 1) as i64
+    Some(c + 1)
 }
 
 // head.exec(text) (no g flag: the first match from 0)
-fn find_head(t: &[u8], windows: bool) -> Head {
+fn find_head(t: &[u8], windows: bool) -> Option<Head> {
     let n = t.len();
     let mut p = 0;
     while p < n {
         if p == 0 {
-            let end = head_body_at(t, skip_ws(t, 0), windows);
-            if end >= 0 {
-                return Head { found: true, start: 0, open: skip_ws(t, end as usize) };
+            if let Some(end) = head_body_at(t, skip_ws(t, 0), windows) {
+                return Some(Head { start: 0, open: skip_ws(t, end) });
             }
         }
         if is_head_sep(t[p]) {
-            let end = head_body_at(t, skip_ws(t, p + 1), windows);
-            if end >= 0 {
-                return Head { found: true, start: p + 1, open: skip_ws(t, end as usize) };
+            if let Some(end) = head_body_at(t, skip_ws(t, p + 1), windows) {
+                return Some(Head { start: p + 1, open: skip_ws(t, end) });
             }
         }
         p += 1;
     }
-    Head { found: false, start: 0, open: 0 }
+    None
 }
 
 // withoutFunctionDefinitions; None is undefined
@@ -1625,29 +1591,22 @@ fn without_function_definitions(source: &str, windows: bool) -> Option<String> {
     while guard < 1000 {
         let t = text.as_bytes();
         let n = t.len();
-        let head = find_head(t, windows);
-        if !head.found {
+        let Some(head) = find_head(t, windows) else {
             return Some(text);
-        }
+        };
         let mut open = head.open;
         if windows && open < n && t[open] == b'(' {
-            let close = close_paren(t, open, n, true);
-            if close < 0 {
-                return None;
-            }
-            open = skip_ws(t, close as usize + 1);
+            let close = close_paren(t, open, n, true)?;
+            open = skip_ws(t, close + 1);
         }
         if open >= n || t[open] != b'{' {
             return None;
         }
-        let close = close_brace(t, open, windows);
-        if close < 0 {
-            return None;
-        }
+        let close = close_brace(t, open, windows)?;
         let mut next = String::with_capacity(n);
         next.push_str(&text[..head.start]);
         next.push(';');
-        next.push_str(&text[close as usize + 1..]);
+        next.push_str(&text[close + 1..]);
         text = next;
         guard += 1;
     }
@@ -1655,21 +1614,11 @@ fn without_function_definitions(source: &str, windows: bool) -> Option<String> {
 }
 
 // ---------------------------------------------------------------- entries
-pub fn shell_delegation_target_name(source: &str, windows: bool, keys: &[String]) -> Option<String> {
-    let hit = scan(source, windows, 0, keys);
-    if hit.kind == NONE { None } else { Some(hit.name) }
-}
-
-pub fn shell_delegation_target_kind(source: &str, windows: bool, keys: &[String]) -> i64 {
-    scan(source, windows, 0, keys).kind
+pub fn shell_delegation_target(source: &str, windows: bool, keys: &[String]) -> Option<Hit> {
+    scan(source, windows, 0, keys)
 }
 
 pub fn shell_delegation_mark(source: &str, windows: bool, keys: &[String]) -> Option<String> {
-    match without_function_definitions(source, windows) {
-        None => None,
-        Some(rest) => {
-            let hit = scan(&rest, windows, 0, keys);
-            if hit.kind == NONE { None } else { Some(hit.name) }
-        }
-    }
+    let rest = without_function_definitions(source, windows)?;
+    scan(&rest, windows, 0, keys).map(|h| h.name)
 }
