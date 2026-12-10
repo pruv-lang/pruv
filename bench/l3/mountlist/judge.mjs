@@ -1,6 +1,6 @@
 // LMAP-BR output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>\t<host>` line
 // per case.
-// run.py's lair copy holds (all asserted against the Lair checkout at 62c32494, README "Pieces"):
+// run.py's lair copy holds (all asserted against the Lair checkout at dc75b4738, README "Pieces"):
 //   lair.ts   src/backend/system-resources/disks.ts lines 14, 19-38, 40-44, 46-57, 59-64, 66-86, 88-89 as written, plus
 //             glue: the real `basename` (node:path), stand-ins for runCommand / systemPowerShellPath /
 //             POWERSHELL_TIMEOUT_MS and readFile / readdir / readlink fed by setters, and one export line
