@@ -1,17 +1,30 @@
-"""LMAP-DZ runner: generated cases (boundaries + random) judged by Node on the Lair source lines at b64726c5, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; smoke perf cells.
+"""LMAP-DZ / LMAP-ABO runner: generated cases (boundaries + random + fixed) judged by Node on the pinned Lair source ranges,
+hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; smoke perf.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--iso N]
               [--lair-copy DIR]"""
+# Judged Lair source (lines and hashes: RANGES below). src/backend/change-stamps.ts: ExpiryEdge, createChangeStamps.
+# src/shared/common-memory.ts: EXPIRY_TIMER_MAX_DELAY_MS.
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, os, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, platform, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LIB = HERE.parent / 'lib'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'b64726c5'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/backend/change-stamps.ts'
+COMMON = 'src/shared/common-memory.ts'
+HAND = HERE / 'hand/chstamps.rs'
+# (path, first line, last line, sha256 of those lines joined by '\n'), asserted on the source before the judge runs.
+RANGES = [
+    (COMMON, 10, 10, '5abc4b1ce2d59d1760f3e64b60bdd903c2d6ec72751806aa475219185608519c'),
+    (SRC, 11, 18, '20194cf665fc95e7b90cddcccfdd1dddc9e5e5b10f34dd84d0b3f6ff91888971'),
+    (SRC, 20, 60, '6a9ecd159708e4f5d568981243139d4579c7801a43c5bc988caa3e176d8caf97'),
+]
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -22,7 +35,7 @@ ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--sizes', default='10000,1000000', help='perf fold_stamps op counts for the M and L cells')
 ap.add_argument('--iso', type=int, default=100000, help='perf arm_delay ISO stamp count (L cell)')
-ap.add_argument('--lair-copy', help=f'a folder holding {SRC} at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help=f'a folder holding {SRC} and {COMMON} at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
@@ -30,60 +43,8 @@ ROOT = HERE / 'root.pruv'
 MAX = 2147483647
 SAFE = 9007199254740991
 
-# The exact source lines judged (asserted once each): change-stamps.ts:10-60 (ExpiryEdge and createChangeStamps).
-LINES = [
-    'export interface ExpiryEdge {\n'
-    '  /** 지금 이후 가장 먼저 끝나는 기억의 시각(ISO). */\n'
-    '  next(): string | undefined;\n'
-    '  /** 번호를 올린 뒤 스냅숏을 다시 알린다. */\n'
-    '  notify(): void;\n'
-    '  /** 닫는 중이면 참. 경계 타이머의 해제 경로다: 닫는 중에 깨어나면 저장소를 읽지 않고 다시 걸지 않는다(타이머는 unref 라 종료를 붙들지 않는다). */\n'
-    '  closed(): boolean;\n'
-    '}',
-    'export function createChangeStamps(start: number = Date.now(), edge?: ExpiryEdge) {\n'
-    '  let commonMemory = 0;\n'
-    '  // commonMemory 중 경계가 올린 횟수. 끝남을 스스로 처리하는 새 화면은 (commonMemory - edges) 만 쓰기 번호로 본다.\n'
-    '  let edges = 0;\n'
-    '  let rules = start;\n'
-    '  // 경계 타이머는 하나뿐이다. 기억이 바뀌면 표지만 세우고, 다음 fields() 에서 한 번 다시 건다(바뀔 때마다 질의하지 않는다).\n'
-    '  let timer: ReturnType<typeof setTimeout> | undefined;\n'
-    '  let stale = true;\n'
-    '  let disposed = false;\n'
-    '  const disarm = () => { if (timer) clearTimeout(timer); timer = undefined; };\n'
-    '  const arm = () => {\n'
-    '    stale = false;\n'
-    '    disarm();\n'
-    '    if (!edge || disposed || edge.closed()) return;\n'
-    '    let next: string | undefined;\n'
-    '    try { next = edge.next(); } catch { return; }\n'
-    '    const at = next ? Date.parse(next) : NaN;\n'
-    '    if (!Number.isFinite(at)) return;\n'
-    '    timer = setTimeout(() => {\n'
-    '      timer = undefined;\n'
-    '      if (disposed || edge.closed()) return;\n'
-    '      // 상한(약 24.8일)으로 깨어났으면 번호를 올리지 않고 다시 건다.\n'
-    '      if (Date.now() >= at) { commonMemory++; edges++; stale = true; try { edge.notify(); } catch { /* 알림 실패는 다음 바뀜에서 다시 알린다 */ } }\n'
-    '      else arm();\n'
-    '    }, Math.min(EXPIRY_TIMER_MAX_DELAY_MS, Math.max(0, at - Date.now() + 50)));\n'
-    '    timer.unref?.();\n'
-    '  };\n'
-    '  return {\n'
-    '    /** 공통 기억이 바뀌었다. 화면이 후보 상태와 기억 패널을 다시 받는다. edge 가 참이면 끝나는 경계만 바뀐 것이라 경계 횟수로 센다(새 화면은 다시 받지 않는다). */\n'
-    '    memoryChanged(edge?: boolean): void { commonMemory++; if (edge) edges++; stale = true; },\n'
-    '    /** 공통 규칙·지시 파일·기억 파일이 바뀌었다. 화면이 보는 중인 규칙 패널을 다시 읽는다. */\n'
-    '    rulesChanged(): void { rules++; },\n'
-    '    /** 규칙 번호는 늘 싣는다. 경계 타이머는 기억이 바뀐 뒤 처음 부를 때만 다시 건다. */\n'
-    '    fields(): ChangeStampFields {\n'
-    '      if (stale) arm();\n'
-    '      return { ...(commonMemory ? { commonMemoryStamp: commonMemory } : {}), ...(edges ? { commonMemoryEdges: edges } : {}), rulesStamp: rules };\n'
-    '    },\n'
-    '    /** 종료 확정 때 부른다. 경계 타이머를 풀고 다시 걸지 않는다. */\n'
-    '    dispose(): void { disposed = true; disarm(); },\n'
-    '  };\n'
-    '}',
-]
-# common-memory.ts:10 (imported by the file; given here as the same value) and the imported type
-EXTRA = 'const EXPIRY_TIMER_MAX_DELAY_MS = 2147483647;\ntype ChangeStampFields = any;\n'
+# the type change-stamps.ts imports and the judged ranges only annotate with
+EXTRA = 'type ChangeStampFields = any;\n'
 # spec.ts: the port's rule (README.md "Intent / bug / accident")
 ISO_PARSE = (r"function isoParse(s: string): number { return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"
              r"(T([01]\d|2[0-4]):[0-5]\d:[0-5]\d(\.\d{3})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d))?$/.test(s) ? Date.parse(s) : NaN; }")
@@ -96,17 +57,22 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    if args.lair_copy:
-        text = (Path(args.lair_copy) / SRC).read_text()
-    else:
-        text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{SRC}'], capture_output=True, text=True,
-                              check=True).stdout
-    lines = text.split('\n')
-    for w in LINES:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (w[:50], hits)
-    s = EXTRA + '\n'.join(LINES) + '\n'
+    blocks, texts = [], {}
+    for path, first, last, digest in RANGES:
+        if path not in texts:
+            if args.lair_copy:
+                texts[path] = (Path(args.lair_copy) / path).read_text(encoding='utf-8')
+            else:
+                texts[path] = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True,
+                                             text=True, check=True).stdout
+        block = '\n'.join(texts[path].split('\n')[first - 1:last])
+        if hashlib.sha256(block.encode()).hexdigest() != digest:
+            raise RuntimeError(f'{path} {first}-{last} differs from {LAIR_COMMIT}')
+        blocks.append(block)
+    count = sum(last - first + 1 for _, first, last, _ in RANGES)
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)', flush=True)
+    assert blocks[0].startswith('export ')
+    s = EXTRA + '\n'.join([blocks[0][len('export '):], *blocks[1:]]) + '\n'
     (dst / 'stamps.ts').write_text(s)
     for old, new in KD1:
         assert s.count(old) == 1, old
@@ -247,9 +213,45 @@ def gen_s(r):
     return {'p': 'S', 'start': start, 'edge': edge, 'ops': ops}
 
 
+def fixed_cases():
+    """hand-picked cases of the Op / Event shape, on top of the generators"""
+    F = []
+    add = lambda start, edge, ops: F.append({'p': 'S', 'start': start, 'edge': edge, 'ops': ops})
+    at = T0 + 1000
+    t = iso(at)
+    read = lambda now: op('f', now, nk=1, text=t)
+    add(0, 1, [])
+    for edge in (0, 1):
+        # one op of each kind on a fresh state (x and l have no timer yet: the host skips them)
+        for k in 'merfxld':
+            add(0, edge, [op(k, T0, nk=1, text=t)])
+        # fields twice: one arm; memoryChanged(true) then fields: both keys
+        add(7, edge, [read(T0), read(T0)])
+        add(7, edge, [op('e', T0), read(T0)])
+        # start 0 and the largest start the domain takes
+        ops = [op('m', T0), op('r', T0), read(T0)]
+        add(0, edge, ops)
+        add(SAFE - len(ops), edge, ops)
+    # fire after dispose / while closed / due exactly at the instant / not due by 1 ms, then a read
+    add(3, 1, [read(T0), op('d', T0), op('l', at), read(at)])
+    add(3, 1, [read(T0), op('x', at, closed=1, nk=1, text=t), read(at)])
+    add(3, 1, [read(T0), op('x', at, nk=1, text=t), read(at)])
+    add(3, 1, [read(T0), op('x', at - 1, nk=1, text=t), read(at - 1)])
+    # arm delays at the clamp edges: at - now + 50 = -1, 0, 1, MAX-1, MAX, MAX+1
+    for d in (-1, 0, 1, MAX - 1, MAX, MAX + 1):
+        F.append({'p': 'D', 'has': 1, 'text': t, 'now': at + 50 - d})
+    # next() absent, empty, each ISO form, a KD-1 text
+    F.append({'p': 'D', 'has': 0, 'text': '', 'now': T0})
+    F.append({'p': 'D', 'has': 1, 'text': '', 'now': T0})
+    for form in (0, 1, 2, 3):
+        F.append({'p': 'D', 'has': 1, 'text': iso(T0, form), 'now': T0})
+    F.append({'p': 'D', 'has': 1, 'text': 'Jan 1 2026', 'now': T0})
+    return F
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    return gen_d(r) + edge_stamps() + [gen_s(r) for _ in range(args.random)]
+    return gen_d(r) + edge_stamps() + [gen_s(r) for _ in range(args.random)] + fixed_cases()
 
 
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
@@ -274,12 +276,11 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'chstamps', str(out))
-        if err:
-            raise RuntimeError(err)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, sol['ll'], REPO / 'pruvc/runtime.c', 'chstamps', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/chstamps.rs')))
+                       .replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -305,7 +306,7 @@ def judged_cases():
             for w in e[1].split(' '):
                 logs[w[0]] = logs.get(w[0], 0) + 1
     timers = sum(1 for cs, e in zip(cases, expect) if cs['p'] == 'D' and e[1] != '-1')
-    print(f'judged: {len(cases)} cases {kinds}; D with a timer {timers}; S log words {dict(sorted(logs.items()))}')
+    print(f'judged: {len(cases)} cases ({len(fixed_cases())} fixed) {kinds}; D with a timer {timers}; S log words {dict(sorted(logs.items()))}')
     return cases, expect
 
 
@@ -348,25 +349,25 @@ MUTANTS = [
     ('max_delay', '  return 2147483647;', '  return 2147483646;'),
     ('delay_slack', 'let d: i64 = at_ms - now + 50;', 'let d: i64 = at_ms - now + 49;'),
     ('delay_floor', '  if d < 0 {\n    return 0;', '  if d < 0 - 1 {\n    return 0;'),
-    ('empty_text', '  if has_next == 0 || len(next_at) == 0 {\n    return no_at();', '  if has_next == 0 {\n    return no_at();'),
+    ('empty_text', '  if !has_next || len(next_at) == 0 {\n    return None;', '  if !has_next {\n    return None;'),
     ('fire_gt', 'return now >= at_ms;', 'return now > at_ms;'),
-    ('bits_edges', 'b = b + 2;', 'b = b + 1;'),
+    ('fields_swap', 'Event::Fields(common_memory, edges, rules));', 'Event::Fields(edges, common_memory, rules));'),
     ('rules_zero', 'let mut rules: i64 = start;', 'let mut rules: i64 = 0;'),
-    ('arm_after_dispose', '        if !disposed {', '        if true {'),
-    ('fields_keep_stale', '      if stale {\n        stale = false;', '      if stale {'),
-    ('memory_no_stale', '      common_memory = common_memory + 1;\n      stale = true;\n    } else if op == op_memory_edge()',
-     '      common_memory = common_memory + 1;\n    } else if op == op_memory_edge()'),
-    ('edge_no_count', '      edges = edges + 1;\n      stale = true;\n    } else if op == op_rules()',
-     '      stale = true;\n    } else if op == op_rules()'),
-    ('fire_no_stale', '        edges = edges + 1;\n        stale = true;\n        out = vec_push::<i64>(move out, out_notify());',
-     '        edges = edges + 1;\n        out = vec_push::<i64>(move out, out_notify());'),
-    ('fire_disposed_off', '      if disposed {\n        out = vec_push::<i64>(move out, out_stop_disposed());',
-     '      if false {\n        out = vec_push::<i64>(move out, out_stop_disposed());'),
-    ('fire_closed_off', '} else if args[3 * i + 2] != 0 {', '} else if false {'),
-    ('fire_swap', '} else if fire_due(args[3 * i], args[3 * i + 1]) {', '} else if fire_due(args[3 * i + 1], args[3 * i]) {'),
-    ('rearm_keep_stale', '      } else {\n        stale = false;\n        out = vec_push::<i64>(move out, out_arm());',
-     '      } else {\n        out = vec_push::<i64>(move out, out_arm());'),
-    ('dispose_off', '      disposed = true;', '      disposed = false;'),
+    ('arm_after_dispose', '          if !disposed {', '          if true {'),
+    ('fields_keep_stale', '        if stale {\n          stale = false;\n', '        if stale {\n'),
+    ('memory_no_stale', '      Op::Memory => {\n        common_memory = common_memory + 1;\n        stale = true;\n',
+     '      Op::Memory => {\n        common_memory = common_memory + 1;\n'),
+    ('edge_no_count', '      Op::MemoryEdge => {\n        common_memory = common_memory + 1;\n        edges = edges + 1;\n',
+     '      Op::MemoryEdge => {\n        common_memory = common_memory + 1;\n'),
+    ('fire_no_stale', '          stale = true;\n          out = vec_push::<Event>(move out, Event::Notify);',
+     '          out = vec_push::<Event>(move out, Event::Notify);'),
+    ('fire_disposed_off', '        if disposed {\n          out = vec_push::<Event>(move out, Event::StopDisposed);',
+     '        if false {\n          out = vec_push::<Event>(move out, Event::StopDisposed);'),
+    ('fire_closed_off', '} else if closed {', '} else if false {'),
+    ('fire_swap', '} else if fire_due(at, now) {', '} else if fire_due(now, at) {'),
+    ('rearm_keep_stale', '          stale = false;\n          out = vec_push::<Event>(move out, Event::Arm);\n        }\n      }\n      Op::Dispose',
+     '          out = vec_push::<Event>(move out, Event::Arm);\n        }\n      }\n      Op::Dispose'),
+    ('dispose_off', '        disposed = true;', '        disposed = false;'),
 ]
 
 
@@ -394,56 +395,85 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' or r['status'].startswith('BROKEN') for r in results)
 
 
-# ---------------------------------------------------------------- structure (fn names, order, loop / push spots)
+# ---------------------------------------------------------------- structure (types, fns, per-fn shape)
 def run_structure():
-    """the same fns in the same order (hand's iso helpers are the lib's ms_from_iso; root's no_at is hand's i64::MIN) and
-    the same count of loops, branches and output pushes in fold_stamps."""
-    hand = (HERE / 'hand/chstamps.rs').read_text()
-    root = ROOT.read_text()
-    hf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', hand, re.M) if m not in ('days_from_civil', 'digits', 'iso_parse')]
-    rf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', root, re.M) if m not in ('no_at',)]
-    diffs = 0 if hf == rf else 1
-    print(f'fns hand {hf}\nfns root {rf}\nfn diff {diffs}')
+    """root.pruv against the hand: the same types (member names) and fns in file order, and per fn the same count of
+    loops, ifs, matches, match arms, equality tests and pushes. The hand's ISO parser is the lib's `ms_from_iso`."""
+    def code(path):
+        text = re.sub(r'//[^\n]*', '', path.read_text(encoding='utf-8'))
+        return re.sub(r'(?m)^\s*(requires|ensures|invariant|decreases)\b[^\n]*\n', '', text)
 
-    def body(src, name):
-        i = src.index(f'fn {name}(')
-        j = src.find('\nfn ', i + 1)
-        k = src.find('\npub fn ', i + 1)
-        return src[i:min(x for x in (j, k, len(src)) if x > 0)]
-    for f in ('fold_stamps', 'delay_for', 'arm_delay', 'next_at_ms', 'present_bits'):
-        hb, rb = body(hand, f), body(root, f)
-        h = (hb.count('while '), hb.count('if '), hb.count('out.push('))
-        r = (rb.count('while '), rb.count('if '), rb.count('vec_push'))
-        print(f'  {f}: hand loops/ifs/pushes {h}, root {r}')
-        diffs += h != r
-    print(f'structure diff vs hand: {diffs}')
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',')
+                                          if m.strip())))
+        return out
+
+    def fns(src):
+        starts = list(re.finditer(r'^(?:pub )?fn (\w+)', src, re.M))
+        ends = [m.start() for m in starts[1:]] + [len(src)]
+        return [(m.group(1), src[m.start():end]) for m, end in zip(starts, ends)
+                if m.group(1) not in ('days_from_civil', 'digits', 'iso_parse')]
+
+    forms = (r'\b(?:while|for)\s', r'\bif\s', r'\bmatch\s', r'=>', r'[=!]=', r'\.push\(|\bvec_push\b')
+    hand, root = code(HAND), code(HERE / 'root.pruv')
+    diffs = 0
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ:\n  hand {ht}\n  root {rt}')
+    hf, rf = fns(hand), fns(root)
+    if [n for n, _ in hf] != [n for n, _ in rf]:
+        diffs += 1
+        print(f'fns differ:\n  hand {[n for n, _ in hf]}\n  root {[n for n, _ in rf]}')
+    for (name, h), (_, g) in zip(hf, rf):
+        a, b = [[len(re.findall(f, body)) for f in forms] for body in (h, g)]
+        if a != b:
+            diffs += 1
+            print(f'  {name}: hand loop/if/match/arm/eq/push {a}, root {b}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)', flush=True)
     return bool(diffs)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, lane, n_fold, n_iso):
+    """one run of one lane in its own process: allocations, peak heap bytes, max RSS KiB"""
+    p = subprocess.Popen([str(exe), 'mem', lane, str(n_fold), str(n_iso)], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'mem {lane} exited {p.returncode}')
+    j = json.loads(out)
+    j['rss_kib'] = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return j
+
+
 def run_perf():
-    sizes = args.sizes.split(',')
+    m, big = (int(x) for x in args.sizes.split(','))
+    # (cell, lane, perf run's n_fold / n_iso, memory run's n_fold / n_iso)
+    cells = [(f'fold n={m}', 'fold', (m, 1), (m, 1)), (f'fold n={big}', 'fold', (big, args.iso), (big, 1)),
+             ('fold tiny (one Fields op)', 'tiny', (big, args.iso), (1, 1)),
+             (f'arm n={args.iso}', 'arm', (big, args.iso), (1, args.iso))]
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
-        for n in sizes:
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n, str(args.iso if n == sizes[-1] else 1)],
-                               capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                if j['n'] > 1:
-                    rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][0], kv[0][1])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        runs = {}
+        for key in dict.fromkeys(cell[2] for cell in cells):
+            p = subprocess.run([str(exe), 'perf', str(args.rounds), str(key[0]), str(key[1])],
+                               capture_output=True, text=True, timeout=1800, check=True)
+            runs[key] = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+        print(f'\nrs/{backend} perf, smoke ({platform.system()}; median ns over {args.rounds} rounds; ratio = Pruv / hand)')
+        for name, lane, key, mem_key in cells:
+            h, s = runs[key][f'{lane}_hand'], runs[key][f'{lane}_pruv']
+            hm, sm = (memory(exe, f'{lane}_{side}', *mem_key) for side in ('hand', 'pruv'))
+            print(f"  {name:<26} ns/item pruv {s['per_call_ns']:9.3f} hand {h['per_call_ns']:9.3f} "
+                  f"time {s['median_ns'] / max(h['median_ns'], 1):6.3f}; allocs {sm['allocs']}/{hm['allocs']}; "
+                  f"peak heap B {sm['peak_bytes']}/{hm['peak_bytes']}; max RSS KiB {sm['rss_kib']}/{hm['rss_kib']} "
+                  f"({sm['rss_kib'] / hm['rss_kib']:.3f}){'' if s['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
 failed = False

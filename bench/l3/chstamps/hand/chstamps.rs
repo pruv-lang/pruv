@@ -1,8 +1,8 @@
-// LMAP-DZ hand Rust (written first): Lair b64726c5 src/backend/change-stamps.ts, `createChangeStamps` minus the timer
-// object: the state, `arm`'s delay, the timer fire decision, `memoryChanged`, `rulesChanged`, `fields`, `dispose`, as an
-// op-stream fold (README.md "Entries"), with `EXPIRY_TIMER_MAX_DELAY_MS` of src/shared/common-memory.ts:10 as a fn.
-// `iso_parse` / `digits` / `days_from_civil` are copied unchanged from bench/l3/isotime/hand/isotime.rs (the hand side
-// of `ms_from_iso`).
+// LMAP-DZ / LMAP-ABO hand Rust (written first): Lair dc75b4738 src/backend/change-stamps.ts, `createChangeStamps` minus
+// the timer object: the state, `arm`'s delay, the timer fire decision, `memoryChanged`, `rulesChanged`, `fields`,
+// `dispose`, as a fold of a list of `Op` into a list of `Event` (README.md "Entries"), with `EXPIRY_TIMER_MAX_DELAY_MS`
+// of src/shared/common-memory.ts:10 as a fn. `iso_parse` / `digits` / `days_from_civil` are copied unchanged from
+// bench/l3/isotime/hand/isotime.rs (the hand side of `ms_from_iso`).
 #![allow(dead_code)]
 
 const DAY_MS: i64 = 86_400_000;
@@ -80,35 +80,27 @@ fn iso_parse(text: &str) -> Option<i64> {
     Some(day + h * 3_600_000 + mi * 60_000 + s * 1000 + f - off)
 }
 
+// memoryChanged(), memoryChanged(true), rulesChanged(), fields(), the timer callback (the instant it was armed for, the
+// clock at the wake, the host's edge.closed() answer), dispose()
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Op { Memory, MemoryEdge, Rules, Fields, Fire(i64, i64, bool), Dispose }
+
+// an arm request, one fields() answer (common_memory, edges, rules), edge.notify(), a wake after dispose(), a wake while
+// closing
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Event { Arm, Fields(usize, usize, i64), Notify, StopDisposed, StopClosed }
+
 // EXPIRY_TIMER_MAX_DELAY_MS (common-memory.ts:10)
 pub fn expiry_timer_max_delay_ms() -> i64 {
     2_147_483_647
 }
 
-// op codes of the fold
-pub fn op_memory() -> i64 { 1 }
-pub fn op_memory_edge() -> i64 { 2 }
-pub fn op_rules() -> i64 { 3 }
-pub fn op_fields() -> i64 { 4 }
-pub fn op_fire() -> i64 { 5 }
-pub fn op_dispose() -> i64 { 6 }
-
-// output codes of the fold
-pub fn out_arm() -> i64 { 1 }
-pub fn out_fields() -> i64 { 2 }
-pub fn out_notify() -> i64 { 3 }
-pub fn out_stop_disposed() -> i64 { 4 }
-pub fn out_stop_closed() -> i64 { 5 }
-
-// `next ? Date.parse(next) : NaN` with `Number.isFinite`: the instant, or i64::MIN for no timer
-pub fn next_at_ms(has_next: i64, next_at: &str) -> i64 {
-    if has_next == 0 || next_at.is_empty() {
-        return i64::MIN;
+// `next ? Date.parse(next) : NaN` with `Number.isFinite`: the instant, or None for no timer
+pub fn next_at_ms(has_next: bool, next_at: &str) -> Option<i64> {
+    if !has_next || next_at.len() == 0 {
+        return None;
     }
-    match iso_parse(next_at) {
-        Some(v) => v,
-        None => i64::MIN,
-    }
+    iso_parse(next_at)
 }
 
 // Math.min(EXPIRY_TIMER_MAX_DELAY_MS, Math.max(0, at - now + 50))
@@ -123,13 +115,12 @@ pub fn delay_for(at_ms: i64, now: i64) -> i64 {
     d
 }
 
-// arm's timer delay for the host's next() answer, -1 = no timer
-pub fn arm_delay(has_next: i64, next_at: &str, now: i64) -> i64 {
-    let at = next_at_ms(has_next, next_at);
-    if at == i64::MIN {
-        return -1;
+// arm's timer delay for the host's next() answer, None = no timer
+pub fn arm_delay(has_next: bool, next_at: &str, now: i64) -> Option<i64> {
+    match next_at_ms(has_next, next_at) {
+        None => { None }
+        Some(at) => { Some(delay_for(at, now)) }
     }
-    delay_for(at, now)
 }
 
 // the timer callback's `Date.now() >= at`
@@ -137,66 +128,58 @@ pub fn fire_due(at_ms: i64, now: i64) -> bool {
     now >= at_ms
 }
 
-// fields(): 1 = commonMemoryStamp present, 2 = commonMemoryEdges present
-pub fn present_bits(common_memory: i64, edges: i64) -> i64 {
-    let mut b = 0;
-    if common_memory != 0 {
-        b += 1;
-    }
-    if edges != 0 {
-        b += 2;
-    }
-    b
-}
-
-// the change stamps over an op stream; args holds (at, now, closed) per op (only fire ops read them)
-pub fn fold_stamps(start: i64, ops: &[i64], args: &[i64]) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
-    let mut common_memory: i64 = 0;
-    let mut edges: i64 = 0;
+// the change stamps over a list of ops
+pub fn fold_stamps(start: i64, ops: &[Op]) -> Vec<Event> {
+    let mut out: Vec<Event> = Vec::new();
+    let mut common_memory: usize = 0;
+    let mut edges: usize = 0;
     let mut rules: i64 = start;
     let mut stale = true;
     let mut disposed = false;
+    let n = ops.len();
     let mut i = 0;
-    while i < ops.len() {
+    while i < n {
         let op = ops[i];
-        if op == op_memory() {
-            common_memory += 1;
-            stale = true;
-        } else if op == op_memory_edge() {
-            common_memory += 1;
-            edges += 1;
-            stale = true;
-        } else if op == op_rules() {
-            rules += 1;
-        } else if op == op_fields() {
-            if stale {
-                stale = false;
-                if !disposed {
-                    out.push(out_arm());
-                }
+        match op {
+            Op::Memory => {
+                common_memory += 1;
+                stale = true;
             }
-            out.push(out_fields());
-            out.push(present_bits(common_memory, edges));
-            out.push(common_memory);
-            out.push(edges);
-            out.push(rules);
-        } else if op == op_fire() {
-            if disposed {
-                out.push(out_stop_disposed());
-            } else if args[3 * i + 2] != 0 {
-                out.push(out_stop_closed());
-            } else if fire_due(args[3 * i], args[3 * i + 1]) {
+            Op::MemoryEdge => {
                 common_memory += 1;
                 edges += 1;
                 stale = true;
-                out.push(out_notify());
-            } else {
-                stale = false;
-                out.push(out_arm());
             }
-        } else if op == op_dispose() {
-            disposed = true;
+            Op::Rules => {
+                rules += 1;
+            }
+            Op::Fields => {
+                if stale {
+                    stale = false;
+                    if !disposed {
+                        out.push(Event::Arm);
+                    }
+                }
+                out.push(Event::Fields(common_memory, edges, rules));
+            }
+            Op::Fire(at, now, closed) => {
+                if disposed {
+                    out.push(Event::StopDisposed);
+                } else if closed {
+                    out.push(Event::StopClosed);
+                } else if fire_due(at, now) {
+                    common_memory += 1;
+                    edges += 1;
+                    stale = true;
+                    out.push(Event::Notify);
+                } else {
+                    stale = false;
+                    out.push(Event::Arm);
+                }
+            }
+            Op::Dispose => {
+                disposed = true;
+            }
         }
         i += 1;
     }
