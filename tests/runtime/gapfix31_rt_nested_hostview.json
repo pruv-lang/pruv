@@ -1,0 +1,1 @@
+{"sig_equal": true, "backends": ["rust", "llvm"], "alloc_balance": true, "flags_matrix": [[]], "exit": 0, "stdout_lines": ["1053 1247 1058 3", "0 0 5 0", "acc 335800 allocs 0"]}

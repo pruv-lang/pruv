@@ -2825,6 +2825,7 @@ runtime|tests/runtime/gapfix29_rt_owned_wrappers.pruv	1 case: obl=111 1	default=
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	default=b734a4ca6c38
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	default=dd8cc5ef846b
 runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: obl=403 1	default=b5f0188cce34
+runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=100 1	default=b38e6dfa4224
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	default=bfaeec40500b
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: obl=32 1	default=6eb8f957485e
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: obl=5 1	default=06a7c0ff2648
