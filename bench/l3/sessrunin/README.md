@@ -1,95 +1,90 @@
-# LMAP-LV session-run input readers
+# sessrunin: session-run input readers
 
-This benchmark ports the input-shape checks from Lair commit `8bd72631`,
-`src/backend/inputs/session-run.ts` lines 17, 19–89 and 91–195. The Rust and
-Pruv implementations share function order, control flow, key borrows, and
-allocation sites. The `digit`, `lower_hex`, `id_byte`, `id_ok`, `width`,
-and `utf16_fits` implementations are copied from [viewinput](../viewinput).
-The JavaScript whitespace byte patterns come from [acctname](../acctname).
+The input-shape checks of Lair's session-run readers at commit `dc75b4738`, in hand Rust (`hand/sessrunin.rs`) and
+Pruv (`root.pruv`) with the same types and functions in the same order. The judge runs the real Valibot over the
+pinned Lair lines and compares every case.
 
-- `hand/sessrunin.rs` and `root.pruv` take primitive presence and type
-  codes, strings, and vectors. Verdict 0 rejects, 1 accepts, and 2 represents
-  the restart document limit error, including its precedence over invalid IDs.
-  Discard and dismiss return first-occurrence indices on success.
-- `lair-lines.ts` contains verbatim extracts. `judge.mjs` checks every
-  extracted line against the supplied source and pins SHA-256 for each source
-  file and the Valibot module. Node executes those lines as the oracle.
-- `run.py` builds and compares the hand runner and the `rs/rust` and
-  `rs/llvm` runners. It also checks four targeted Rust mutants.
-  `harness.rs` measures time and allocations on identical inputs while
-  alternating hand and compiled runs.
+Pinned ranges (path, lines, sha256 in `run.py`'s `RANGES`): `src/backend/requests/common.ts` 71,
+`src/shared/contracts.ts` 135, `src/shared/schedule-lists.ts` 27 and 35, `src/shared/session-run.ts` 7,
+`src/backend/accounts.ts` 10 and 13, `src/backend/inputs/common.ts` 28, 33, 39, 42, 89-91, 94, 96, 105,
+`src/backend/inputs/session-run.ts` 17, 19-89, 91-195. The Valibot module is pinned by hash in `judge.mjs`.
+
+## Shapes
+
+- Picklists are enums (`RequestMode`, `Decision`, `Scope`, `BudgetSize`, `Signal`, `ByFrom`). A field that may be
+  absent or have the wrong JSON type is an enum too (`TextField`, `IdField`, `AccountField`, `BudgetField`,
+  `RevisionField`, `Flag`, `BoolField`, `ListShape`, `AnswersShape`, `ContentField`). The words of a picklist are
+  parsed in `root.pruv` (`mode_of`, `decision_of`, `scope_of`, `signal_of`, `by_from_of`, `budget_of`).
+- Lists are `Vec<String>`, `Vec<Document>` and `Vec<AnswerLen>`; a missing text is `Option<String>`.
+- Verdicts are `bool`; `restart_session` returns `RestartRead` (`TooMany` comes before any other rejection);
+  `request_ids` returns the first-occurrence positions as `Option<Vec<usize>>`.
+
+## Files
+
+- `root.pruv`, `hand/sessrunin.rs`: the two implementations.
+- `harness.rs`: wire parsing, case replies, perf cells with allocation count and peak heap. Packets exist only here.
+- `judge.mjs`: cuts the oracle lines from the Lair copy, generates the cases, runs a lane and compares.
+- `run.py`: structure check, cases, mutants, perf smoke and max RSS.
 
 ## Run
 
-From the repository root:
-
 ```sh
-python3 bench/l3/sessrunin/run.py --only structure
-python3 bench/l3/sessrunin/run.py --lair-copy bench/l3/sessrunin/lair-copy
+python3 bench/l3/sessrunin/run.py                    # everything
+python3 bench/l3/sessrunin/run.py --only structure   # or cases, mutants, perf
+python3 bench/l3/sessrunin/run.py --only cases --hand-only
 ```
 
-The second command is for the PC Linux lane and runs cases, mutants, and
-performance smoke tests for both backends. Select an individual phase with
-`--only cases`, `--only mutants`, or `--only perf`. The random corpus defaults
-to `--seed 1 --random 1000`. Set `SESSRUNIN_NODE` to select a Node executable
+The pinned sources are read with `git -C $LAIR_REPO show dc75b4738:<path>` (default `~/Projects/lair`), and Valibot
+from that checkout's `node_modules`. Where that checkout is not usable, stage a copy with
+`work/gapfix14c7/prep_lair_copy.py bench/l3/sessrunin` and pass `--lair-copy DIR`. `SESSRUNIN_NODE` selects a Node
 with `stripTypeScriptTypes`.
-
-Without `--lair-copy`, the runner snapshots the pinned sources and local
-Valibot into this benchmark's `work/lair`. To stage that same snapshot under
-the benchmark for the PC lane:
-
-```sh
-python3 -c 'import runpy; from pathlib import Path; b = Path("bench/l3/sessrunin"); runpy.run_path(str(b / "run.py"))["lair_checkout_copy"](b / "lair-copy")'
-```
-
-The snapshot needs the paths in `run.py`'s `SOURCES` and Valibot's
-`node_modules/valibot/dist/index.mjs` at `valibot/index.mjs`. Remove the
-temporary snapshot after the run. To run only the Node checks with a staged
-snapshot, pass `--oracle-only` in place of the Rust runner path to `judge.mjs`.
 
 ## Host responsibilities and known differences
 
-The host handles reader kind strings, object construction, retry-save and
-list-prepared-all, POSIX path absoluteness, safe integer detection, and
-lengths of answer keys, answer values, and serialized content. The runner
-models the input-shape API over request records and ordinary wire data.
-The host keeps the original strings and arrays when constructing output.
+The host maps reader kind strings to functions, builds the output objects, and handles retry-save and
+list-prepared-all. It classifies each field by JSON type into the field enums, including: a safe non-negative
+integer for `draftRevision`; an integer or a string for `budgetSize`; the literal `true` / `'session'` / `'agent'`
+for the flags; POSIX absoluteness per document (a non-string document is sent as not absolute); the key and value
+lengths of `answers` (a value that is not a string makes the whole field the wrong shape); and the key count and
+serialized length of `content`.
 
-Sparse array holes are encoded by the host. UUID arrays use one absent
-UUID as a common stand-in for holes, so only one hole can pass attachment
-uniqueness and the first hole survives request ID deduplication as
-`undefined`. Document holes use an absolute stand-in and keep their slots
-in the original array. An explicitly present `undefined` still fails the
-element check. JavaScript lone surrogates are encoded as the replacement
-character for the pure checks. This preserves UTF-16 unit count and these
-predicates' treatment of the character. The host retains the original
-code units in output.
+Sparse array holes are encoded by the host: ID arrays use one unused UUID for every hole, so only one hole can pass
+attachment uniqueness and the first hole survives request ID deduplication. Document holes use an absolute
+stand-in. Lone surrogates become the replacement character, which keeps the UTF-16 length and these checks' answer.
 
-JSON serialization of content can throw for non-wire values. The pure
-length-based API has no exception channel for those inputs. The judge
-checks four oracle cases covering cycles, BigInt, and custom
-`toJSON` returns or throws, including the earlier invalid-session check.
+JSON serialization of `content` can throw for non-wire values (cycles, BigInt, custom `toJSON`). The length-based
+shape has no exception channel; the judge counts these four as known differences.
 
 ## Contract coverage
 
-The copied `digit`, `lower_hex`, and `id_byte` have no explicit ensures
-(LMAPKF-C1). The copied `utf16_fits` pins the ASCII boundary and a byte-length
-sufficient condition. Exact non-ASCII UTF-16 counting and the full JS trim
-predicate are covered by the judge. Contracts on attachment IDs pin empty
-acceptance and the maximum count, with item validity and exact uniqueness
-covered by the judge. Request ID contracts specify acceptance and a
-nonempty bounded result. First-occurrence ordering and index selection
-are checked against the oracle.
+- Exact: ID, account ID, topic, 64-hex, optional ID, revision, content, answers, the word parsers, and the verdicts
+  of session, session pair, repeat turn, compact, request receipt, continue with account, terminal signal and send
+  cancel.
+- Request IDs: acceptance and a nonempty bounded result. First-occurrence order is checked by the judge.
+- Attachment IDs: empty is accepted, more than 16 is rejected. Item validity and uniqueness are checked by the judge.
+- Send, prepare send, respond approval, restart session and settings topic start: partial contracts (the plain
+  accepted request, the prepared-ID mismatch, the raise-to-full conflicts, `TooMany`).
+- Gaps: `utf16_fits` states only the byte-length and ASCII cases, and the JS whitespace set is covered by the judge
+  (LMAPKF-C1, LGCF-E1). Contracts spell byte ranges on `i64` (`id_code`, `hex_code`) because `u8()` on bytes of a
+  `String` payload is outside the contract domain (LMAPABD-L1).
 
-To avoid calls to loop functions in contracts (LGCF-E1), composite
-verdicts use byte predicates and explicit acceptance cases. Send,
-prepare-send, respond-approval, restart-session, and settings-topic-start
-have partial verdict contracts. Document path contents, optional field
-combinations, and the remaining schema boundaries are covered by the judge.
+## Results (2026-12-11, base main 18b3f8bd)
 
-## Verification
+- Structure vs hand: 0 differences (19 types, 67 functions).
+- Cases (Mac): 2211 (1631 generated and earlier boundary cases + 580 fixed) on hand, rs/rust and rs/llvm, 0
+  unexplained, 4 known.
+- Mutants: 11 / 11 killed (8 by the verifier, 3 by cases).
+- Perf smoke (PC Linux, 9 alternating rounds, median time Pruv / hand):
 
-Run on the PC Linux lane (2026-12-06, base 2e90513a): structure 41 matching
-functions, 0 differences; cases 1,631 per back end (hand, rs/rust, rs/llvm), 0
-unexplained differences, 4 known (non-wire content serialization throws);
-4 of 4 mutants killed; perf is smoke only (see work notes), not counted.
+| cell | rs/rust | rs/llvm | memory |
+| --- | --- | --- | --- |
+| text_fits L | 0.93 | 0.83 | no allocations |
+| attachment_ids_ok M | 1.03 | 0.60 | peak llvm 5.15x |
+| attachment_ids_ok L | 0.95 | 0.57 | peak llvm 4.53x |
+| request_ids L | 1.16 | 0.72 | peak llvm 4.80x |
+| terminal_signal tiny | 1.20 | 0.87 | no allocations |
+| restart M | 1.00 | 1.19 | no allocations |
+| respond_approval tiny | 0.98 | 0.92 | no allocations |
+
+  rs/rust allocations and peak heap equal the hand. rs/llvm peak heap on the three set cells comes from the runtime
+  string set layout. Max RSS 1.00x in every cell. Rows: LMAPABE-P1..P7.

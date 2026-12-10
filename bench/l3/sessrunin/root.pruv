@@ -1,21 +1,101 @@
-// Shared validators copied from ../viewinput.
-pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
+// Shape verdicts of Lair's session-run input readers (src/backend/inputs/session-run.ts at dc75b4738).
+// Byte predicates and the UTF-16 width walk follow bench/l3/viewinput; whitespace bytes follow acctname.
+pub enum RequestMode { Research, Plan, Execute }
 
-pub fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
+pub enum Decision { Accept, Decline, Cancel }
 
-pub fn id_byte(i: i64, c: i64) -> bool {
+pub enum Scope { Once, Project, ProjectAll }
+
+pub enum BudgetSize { One, Two, Four, Eight, Unlimited }
+
+pub enum Signal { Input, Done, Asking }
+
+pub enum ByFrom { Local, Device }
+
+pub enum RestartRead { Accept, Reject, TooMany }
+
+pub enum TextField { Absent, Text(value: String), Other }
+
+pub enum IdField { Absent, Id(value: String), Other }
+
+pub enum AccountField { Null, Id(value: String), Other }
+
+pub enum RevisionField { Absent, Wrong, Value(n: u64) }
+
+pub enum BudgetField { Absent, Number(value: i64), Text(value: String), Other }
+
+pub enum Flag { Absent, Set, Wrong }
+
+pub enum BoolField { Absent, Value(set: bool), Wrong }
+
+pub enum ListShape { Absent, Wrong, Items }
+
+pub enum AnswersShape { Absent, Wrong, Items }
+
+pub enum ContentField { Absent, Wrong, Object(keys: usize, json_len: usize) }
+
+pub struct Document { path: String, absolute: bool }
+
+pub struct AnswerLen { key: usize, value: usize }
+
+pub fn digit(c: u8) -> bool
+    ensures result == (48 <= c && c <= 57)
+{ return c >= 48 && c <= 57; }
+
+pub fn lower_hex(c: u8) -> bool
+    ensures result == (digit(c) || (97 <= c && c <= 102))
+{ return digit(c) || (c >= 97 && c <= 102); }
+
+pub fn any_hex(c: u8) -> bool
+    ensures result == (lower_hex(c) || (65 <= c && c <= 70))
+{ return lower_hex(c) || (c >= 65 && c <= 70); }
+
+pub fn id_byte(i: usize, c: u8) -> bool
+    ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && c == 45) || (!(i == 8 || i == 13 || i == 18 || i == 23) && any_hex(c)))
+{
     if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
-    return lower_hex(c) || (c >= 65 && c <= 70);
+    return any_hex(c);
+}
+
+pub fn lower_alpha(c: u8) -> bool
+    ensures result == (97 <= c && c <= 122)
+{ return c >= 97 && c <= 122; }
+
+pub fn topic_byte(c: u8) -> bool
+    ensures result == (lower_alpha(c) || digit(c) || c == 45)
+{ return lower_alpha(c) || digit(c) || c == 45; }
+
+// Byte ranges spelled on i64 so contracts can apply them to String payload bytes (LMAPABD-L1).
+pub pred fn lower_code(c: i64) -> bool {
+    return (48 <= c && c <= 57) || (97 <= c && c <= 102);
+}
+
+pub pred fn hex_code(c: i64) -> bool {
+    return (48 <= c && c <= 57) || (97 <= c && c <= 102) || (65 <= c && c <= 70);
+}
+
+pub pred fn id_code(i: i64, c: i64) -> bool {
+    return ((i == 8 || i == 13 || i == 18 || i == 23) && c == 45)
+        || (!(i == 8 || i == 13 || i == 18 || i == 23) && ((48 <= c && c <= 57) || (97 <= c && c <= 102) || (65 <= c && c <= 70)));
+}
+
+pub pred fn id_shape(s: str) -> bool {
+    return len(s) == 36 && (forall pos in 0..len(s): id_code(pos, s[pos]));
+}
+
+pub pred fn topic_shape(s: str) -> bool {
+    return 1 <= len(s) && len(s) <= 40 && 97 <= s[0] && s[0] <= 122
+        && (forall pos in 1..len(s): (97 <= s[pos] && s[pos] <= 122) || (48 <= s[pos] && s[pos] <= 57) || s[pos] == 45);
 }
 
 pub fn id_ok(s: str) -> bool
-    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+    ensures result == id_shape(s)
 {
     if len(s) != 36 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 36
-        invariant 0 <= i && i <= 36 && len(s) == 36
-        invariant (forall j in 0..i: id_byte(j, s[j]))
+        invariant i <= 36 && len(s) == 36
+        invariant (forall j in 0..i64(i): id_code(j, s[j]))
         decreases 36 - i
     {
         if !id_byte(i, s[i]) { return false; }
@@ -24,8 +104,9 @@ pub fn id_ok(s: str) -> bool
     return true;
 }
 
-fn width(c: i64) -> i64
-    ensures 0 <= result && result <= 2
+// UTF-16 code units that one UTF-8 byte stands for.
+fn width(c: u8) -> usize
+    ensures result <= 2
     ensures c < 128 ==> result == 1
 {
     if c >= 128 && c < 192 { return 0; }
@@ -33,22 +114,20 @@ fn width(c: i64) -> i64
     return 1;
 }
 
-pub fn utf16_fits(s: str, max: i64) -> bool
-    ensures len(s) <= max ==> result
-    ensures max < 0 ==> !result
-    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+pub fn utf16_fits(s: str, max: usize) -> bool
+    ensures usize(len(s)) <= max ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (usize(len(s)) <= max)
 {
-    let n: i64 = len(s);
+    let n: usize = usize(len(s));
     if n <= max { return true; }
-    if max < 0 { return false; }
-    let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut units: usize = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
-        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        invariant n == usize(len(s)) && i <= n && units <= max && max < n
+        invariant (forall j in 0..i64(i): s[j] < 128) ==> units == i
         decreases n - i
     {
-        let w: i64 = width(s[i]);
+        let w: usize = width(s[i]);
         if w > max - units { return false; }
         units = units + w;
         i = i + 1;
@@ -56,32 +135,22 @@ pub fn utf16_fits(s: str, max: i64) -> bool
     return true;
 }
 
-pub pred fn id_shape(s: str) -> bool {
-    return len(s) == 36 && (forall pos in 0..len(s): id_byte(pos, s[pos]));
-}
-pub pred fn topic_shape(s: str) -> bool {
-    return 1 <= len(s) && len(s) <= 40 && lower_alpha(s[0]) && (forall pos in 1..len(s): topic_byte(s[pos]));
-}
-pub pred fn account_shape(s: str) -> bool {
-    return len(s) == 20 && s[0] == 97 && s[1] == 99 && s[2] == 99 && s[3] == 95
-        && (forall pos in 4..len(s): lower_hex(s[pos]));
-}
-pub pred fn ascii_text(is_string: bool, text: str) -> bool {
-    return is_string && 1 <= len(text) && len(text) <= 50000 && 33 <= text[0] && text[0] <= 126;
-}
-
 pub fn restart_document_limit() -> i64
     ensures result == 120
 { return 120; }
+
 pub fn text_max() -> i64
     ensures result == 50000
 { return 50000; }
+
 pub fn file_path_max() -> i64
     ensures result == 4096
 { return 4096; }
+
 pub fn by_max() -> i64
     ensures result == 80
 { return 80; }
+
 pub fn attachment_limit() -> i64
     ensures result == 16
 { return 16; }
@@ -127,33 +196,38 @@ pub fn has_non_ws(text: str) -> bool
     return false;
 }
 
-pub fn text_fits(text: str, is_string: bool, attachment_count: i64) -> bool
-    ensures !is_string ==> !result
-    ensures (is_string && len(text) <= 50000 && attachment_count > 0) ==> result
-    ensures (is_string && len(text) <= 50000 && len(text) > 0 && text[0] >= 33 && text[0] <= 126) ==> result
-    ensures (forall j in 0..len(text): text[j] < 128) && len(text) > 50000 ==> !result
+pub fn text_fits(text: Option<String>, attachments: usize) -> bool
+    ensures !is_some(text) ==> !result
+    ensures (is_some(text) && len(some_val(text)) <= 50000 && attachments > 0) ==> result
+    ensures (is_some(text) && len(some_val(text)) > 0 && len(some_val(text)) <= 50000 && some_val(text)[0] >= 33 && some_val(text)[0] <= 126) ==> result
+    ensures (is_some(text) && len(some_val(text)) > 50000 && (forall j in 0..len(some_val(text)): some_val(text)[j] < 128)) ==> !result
 {
-    return is_string && (has_non_ws(text) || attachment_count > 0) && utf16_fits(text, text_max());
+    match text {
+        None => { return false; }
+        Some(value) => {
+            return (has_non_ws(value) || attachments > 0) && utf16_fits(value, usize(text_max()));
+        }
+    }
 }
 
-pub fn revision_ok(present: bool, is_safe_int: bool, value: i64) -> bool
-    ensures result == (!present || (is_safe_int && 0 <= value && value <= 9007199254740991))
+pub fn revision_ok(revision: RevisionField) -> bool
+    ensures result == (is_variant(revision, RevisionField::Absent) || (is_variant(revision, RevisionField::Value) && variant_field(revision, RevisionField::Value, n) <= 9007199254740991))
 {
-    return !present || (is_safe_int && value >= 0 && value <= 9007199254740991);
-}
-
-pub fn any_hex(c: i64) -> bool {
-    return lower_hex(c) || (c >= 65 && c <= 70);
+    match revision {
+        RevisionField::Absent => { return true; }
+        RevisionField::Wrong => { return false; }
+        RevisionField::Value(n) => { return n <= 9007199254740991; }
+    }
 }
 
 pub fn hex64_any_case(s: str) -> bool
-    ensures result == (len(s) == 64 && (forall j in 0..len(s): any_hex(s[j])))
+    ensures result == (len(s) == 64 && (forall j in 0..len(s): hex_code(s[j])))
 {
     if len(s) != 64 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 64
-        invariant 0 <= i && i <= 64 && len(s) == 64
-        invariant forall j in 0..i: any_hex(s[j])
+        invariant i <= 64 && len(s) == 64
+        invariant (forall j in 0..i64(i): hex_code(s[j]))
         decreases 64 - i
     {
         if !any_hex(s[i]) { return false; }
@@ -162,23 +236,15 @@ pub fn hex64_any_case(s: str) -> bool
     return true;
 }
 
-pub fn lower_alpha(c: i64) -> bool {
-    return c >= 97 && c <= 122;
-}
-
-pub fn topic_byte(c: i64) -> bool {
-    return lower_alpha(c) || digit(c) || c == 45;
-}
-
 pub fn topic_ok(s: str) -> bool
     ensures result == topic_shape(s)
 {
-    let n: i64 = len(s);
-    if n < 1 || n > 40 || !lower_alpha(s[0]) { return false; }
-    let mut i: i64 = 1;
+    let n: usize = usize(len(s));
+    if n < 1 || n > 40 || !lower_alpha(u8(s[0])) { return false; }
+    let mut i: usize = 1;
     while i < n
-        invariant 1 <= i && i <= n && n == len(s) && n <= 40 && lower_alpha(s[0])
-        invariant forall j in 1..i: topic_byte(s[j])
+        invariant 1 <= i && i <= n && n == usize(len(s)) && n <= 40 && 97 <= s[0] && s[0] <= 122
+        invariant (forall j in 1..i64(i): (97 <= s[j] && s[j] <= 122) || (48 <= s[j] && s[j] <= 57) || s[j] == 45)
         decreases n - i
     {
         if !topic_byte(s[i]) { return false; }
@@ -187,17 +253,14 @@ pub fn topic_ok(s: str) -> bool
     return true;
 }
 
-pub fn account_ok(t: i64, s: str) -> bool
-    ensures result == (t == 3 || (t == 1 && account_shape(s)))
+pub fn account_id_ok(s: str) -> bool
+    ensures result == (len(s) == 20 && s[0] == 97 && s[1] == 99 && s[2] == 99 && s[3] == 95 && (forall j in 4..len(s): lower_code(s[j])))
 {
-    if t == 3 { return true; }
-    if t != 1 || len(s) != 20 || s[0] != 97 || s[1] != 99 || s[2] != 99 || s[3] != 95 {
-        return false;
-    }
-    let mut i: i64 = 4;
+    if len(s) != 20 || s[0] != 97 || s[1] != 99 || s[2] != 99 || s[3] != 95 { return false; }
+    let mut i: usize = 4;
     while i < 20
-        invariant 4 <= i && i <= 20 && len(s) == 20 && t == 1 && s[0] == 97 && s[1] == 99 && s[2] == 99 && s[3] == 95
-        invariant forall j in 4..i: lower_hex(s[j])
+        invariant 4 <= i && i <= 20 && len(s) == 20 && s[0] == 97 && s[1] == 99 && s[2] == 99 && s[3] == 95
+        invariant (forall j in 4..i64(i): lower_code(s[j]))
         decreases 20 - i
     {
         if !lower_hex(s[i]) { return false; }
@@ -206,25 +269,294 @@ pub fn account_ok(t: i64, s: str) -> bool
     return true;
 }
 
-pub fn opt_id_ok(t: i64, s: str) -> bool
-    ensures result == (t == 0 || (t == 1 && id_shape(s)))
+pub fn account_ok(account: AccountField) -> bool
+    ensures result == (is_variant(account, AccountField::Null) || (is_variant(account, AccountField::Id) && len(variant_field(account, AccountField::Id, value)) == 20 && variant_field(account, AccountField::Id, value)[0] == 97 && variant_field(account, AccountField::Id, value)[1] == 99 && variant_field(account, AccountField::Id, value)[2] == 99 && variant_field(account, AccountField::Id, value)[3] == 95 && (forall j in 4..len(variant_field(account, AccountField::Id, value)): lower_code(variant_field(account, AccountField::Id, value)[j]))))
 {
-    return t == 0 || (t == 1 && id_ok(s));
+    match account {
+        AccountField::Null => { return true; }
+        AccountField::Id(value) => { return account_id_ok(value); }
+        AccountField::Other => { return false; }
+    }
+}
+
+pub fn opt_id_ok(field: IdField) -> bool
+    ensures result == (is_variant(field, IdField::Absent) || (is_variant(field, IdField::Id) && len(variant_field(field, IdField::Id, value)) == 36 && (forall j in 0..len(variant_field(field, IdField::Id, value)): id_code(j, variant_field(field, IdField::Id, value)[j]))))
+{
+    match field {
+        IdField::Absent => { return true; }
+        IdField::Id(value) => { return id_ok(value); }
+        IdField::Other => { return false; }
+    }
+}
+
+pub fn mode_of(s: str) -> Option<RequestMode>
+    ensures is_some(result) == (string_eq(s, "research") || string_eq(s, "plan") || string_eq(s, "execute"))
+    ensures (is_some(result) && is_variant(some_val(result), RequestMode::Research)) == string_eq(s, "research")
+    ensures (is_some(result) && is_variant(some_val(result), RequestMode::Plan)) == string_eq(s, "plan")
+    ensures (is_some(result) && is_variant(some_val(result), RequestMode::Execute)) == string_eq(s, "execute")
+{
+    if string_eq(s, "research") { return Some(RequestMode::Research); }
+    if string_eq(s, "plan") { return Some(RequestMode::Plan); }
+    if string_eq(s, "execute") { return Some(RequestMode::Execute); }
+    return None;
+}
+
+pub fn decision_of(s: str) -> Option<Decision>
+    ensures is_some(result) == (string_eq(s, "accept") || string_eq(s, "decline") || string_eq(s, "cancel"))
+    ensures (is_some(result) && is_variant(some_val(result), Decision::Accept)) == string_eq(s, "accept")
+    ensures (is_some(result) && is_variant(some_val(result), Decision::Decline)) == string_eq(s, "decline")
+    ensures (is_some(result) && is_variant(some_val(result), Decision::Cancel)) == string_eq(s, "cancel")
+{
+    if string_eq(s, "accept") { return Some(Decision::Accept); }
+    if string_eq(s, "decline") { return Some(Decision::Decline); }
+    if string_eq(s, "cancel") { return Some(Decision::Cancel); }
+    return None;
+}
+
+pub fn scope_of(s: str) -> Option<Scope>
+    ensures is_some(result) == (string_eq(s, "once") || string_eq(s, "project") || string_eq(s, "project-all"))
+    ensures (is_some(result) && is_variant(some_val(result), Scope::Once)) == string_eq(s, "once")
+    ensures (is_some(result) && is_variant(some_val(result), Scope::Project)) == string_eq(s, "project")
+    ensures (is_some(result) && is_variant(some_val(result), Scope::ProjectAll)) == string_eq(s, "project-all")
+{
+    if string_eq(s, "once") { return Some(Scope::Once); }
+    if string_eq(s, "project") { return Some(Scope::Project); }
+    if string_eq(s, "project-all") { return Some(Scope::ProjectAll); }
+    return None;
+}
+
+pub fn signal_of(s: str) -> Option<Signal>
+    ensures is_some(result) == (string_eq(s, "input") || string_eq(s, "done") || string_eq(s, "asking"))
+    ensures (is_some(result) && is_variant(some_val(result), Signal::Input)) == string_eq(s, "input")
+    ensures (is_some(result) && is_variant(some_val(result), Signal::Done)) == string_eq(s, "done")
+    ensures (is_some(result) && is_variant(some_val(result), Signal::Asking)) == string_eq(s, "asking")
+{
+    if string_eq(s, "input") { return Some(Signal::Input); }
+    if string_eq(s, "done") { return Some(Signal::Done); }
+    if string_eq(s, "asking") { return Some(Signal::Asking); }
+    return None;
+}
+
+pub fn by_from_of(s: str) -> Option<ByFrom>
+    ensures is_some(result) == (string_eq(s, "local") || string_eq(s, "device"))
+    ensures (is_some(result) && is_variant(some_val(result), ByFrom::Local)) == string_eq(s, "local")
+    ensures (is_some(result) && is_variant(some_val(result), ByFrom::Device)) == string_eq(s, "device")
+{
+    if string_eq(s, "local") { return Some(ByFrom::Local); }
+    if string_eq(s, "device") { return Some(ByFrom::Device); }
+    return None;
+}
+
+pub fn budget_of(n: i64) -> Option<BudgetSize>
+    ensures is_some(result) == (n == 1 || n == 2 || n == 4 || n == 8)
+{
+    if n == 1 { return Some(BudgetSize::One); }
+    if n == 2 { return Some(BudgetSize::Two); }
+    if n == 4 { return Some(BudgetSize::Four); }
+    if n == 8 { return Some(BudgetSize::Eight); }
+    return None;
+}
+
+pub fn budget_text_of(s: str) -> Option<BudgetSize>
+    ensures is_some(result) == string_eq(s, "unlimited")
+{
+    if string_eq(s, "unlimited") { return Some(BudgetSize::Unlimited); }
+    return None;
+}
+
+pub fn budget_ok(budget: BudgetField) -> bool
+    ensures is_variant(budget, BudgetField::Absent) ==> result
+    ensures is_variant(budget, BudgetField::Other) ==> !result
+    ensures is_variant(budget, BudgetField::Number) ==> result == (variant_field(budget, BudgetField::Number, value) == 1 || variant_field(budget, BudgetField::Number, value) == 2 || variant_field(budget, BudgetField::Number, value) == 4 || variant_field(budget, BudgetField::Number, value) == 8)
+{
+    match budget {
+        BudgetField::Absent => { return true; }
+        BudgetField::Number(value) => {
+            match budget_of(value) {
+                Some(_found) => { return true; }
+                None => { return false; }
+            }
+        }
+        BudgetField::Text(value) => {
+            match budget_text_of(value) {
+                Some(_found) => { return true; }
+                None => { return false; }
+            }
+        }
+        BudgetField::Other => { return false; }
+    }
+}
+
+pub fn mode_ok(field: TextField) -> bool
+    ensures result == (is_variant(field, TextField::Absent) || (is_variant(field, TextField::Text) && (string_eq(variant_field(field, TextField::Text, value), "research") || string_eq(variant_field(field, TextField::Text, value), "plan") || string_eq(variant_field(field, TextField::Text, value), "execute"))))
+{
+    match field {
+        TextField::Absent => { return true; }
+        TextField::Other => { return false; }
+        TextField::Text(value) => {
+            match mode_of(value) {
+                Some(_found) => { return true; }
+                None => { return false; }
+            }
+        }
+    }
+}
+
+pub fn decision_ok(field: TextField) -> bool
+    ensures result == ((is_variant(field, TextField::Text) && (string_eq(variant_field(field, TextField::Text, value), "accept") || string_eq(variant_field(field, TextField::Text, value), "decline") || string_eq(variant_field(field, TextField::Text, value), "cancel"))))
+{
+    match field {
+        TextField::Absent => { return false; }
+        TextField::Other => { return false; }
+        TextField::Text(value) => {
+            match decision_of(value) {
+                Some(_found) => { return true; }
+                None => { return false; }
+            }
+        }
+    }
+}
+
+pub fn scope_ok(field: TextField) -> bool
+    ensures result == (is_variant(field, TextField::Absent) || (is_variant(field, TextField::Text) && (string_eq(variant_field(field, TextField::Text, value), "once") || string_eq(variant_field(field, TextField::Text, value), "project") || string_eq(variant_field(field, TextField::Text, value), "project-all"))))
+{
+    match field {
+        TextField::Absent => { return true; }
+        TextField::Other => { return false; }
+        TextField::Text(value) => {
+            match scope_of(value) {
+                Some(_found) => { return true; }
+                None => { return false; }
+            }
+        }
+    }
+}
+
+pub fn signal_ok(field: TextField) -> bool
+    ensures result == ((is_variant(field, TextField::Text) && (string_eq(variant_field(field, TextField::Text, value), "input") || string_eq(variant_field(field, TextField::Text, value), "done") || string_eq(variant_field(field, TextField::Text, value), "asking"))))
+{
+    match field {
+        TextField::Absent => { return false; }
+        TextField::Other => { return false; }
+        TextField::Text(value) => {
+            match signal_of(value) {
+                Some(_found) => { return true; }
+                None => { return false; }
+            }
+        }
+    }
+}
+
+pub fn by_from_ok(field: TextField) -> bool
+    ensures result == (is_variant(field, TextField::Absent) || (is_variant(field, TextField::Text) && (string_eq(variant_field(field, TextField::Text, value), "local") || string_eq(variant_field(field, TextField::Text, value), "device"))))
+{
+    match field {
+        TextField::Absent => { return true; }
+        TextField::Other => { return false; }
+        TextField::Text(value) => {
+            match by_from_of(value) {
+                Some(_found) => { return true; }
+                None => { return false; }
+            }
+        }
+    }
+}
+
+pub fn is_accept(field: TextField) -> bool
+    ensures result == (is_variant(field, TextField::Text) && string_eq(variant_field(field, TextField::Text, value), "accept"))
+{
+    match field {
+        TextField::Text(value) => {
+            match decision_of(value) {
+                Some(found) => {
+                    match found {
+                        Decision::Accept => { return true; }
+                        _ => { return false; }
+                    }
+                }
+                None => { return false; }
+            }
+        }
+        _ => { return false; }
+    }
+}
+
+pub fn flag_ok(flag: Flag) -> bool
+    ensures result == !is_variant(flag, Flag::Wrong)
+{
+    match flag {
+        Flag::Wrong => { return false; }
+        _ => { return true; }
+    }
+}
+
+pub fn flag_set(flag: Flag) -> bool
+    ensures result == is_variant(flag, Flag::Set)
+{
+    match flag {
+        Flag::Set => { return true; }
+        _ => { return false; }
+    }
+}
+
+pub fn flag_present(flag: Flag) -> bool
+    ensures result == !is_variant(flag, Flag::Absent)
+{
+    match flag {
+        Flag::Absent => { return false; }
+        _ => { return true; }
+    }
+}
+
+pub fn text_present(field: TextField) -> bool
+    ensures result == !is_variant(field, TextField::Absent)
+{
+    match field {
+        TextField::Absent => { return false; }
+        _ => { return true; }
+    }
+}
+
+pub fn content_present(content: ContentField) -> bool
+    ensures result == !is_variant(content, ContentField::Absent)
+{
+    match content {
+        ContentField::Absent => { return false; }
+        _ => { return true; }
+    }
+}
+
+pub fn answers_present(shape: AnswersShape) -> bool
+    ensures result == !is_variant(shape, AnswersShape::Absent)
+{
+    match shape {
+        AnswersShape::Absent => { return false; }
+        _ => { return true; }
+    }
+}
+
+pub fn is_items(shape: ListShape) -> bool
+    ensures result == is_variant(shape, ListShape::Items)
+{
+    match shape {
+        ListShape::Items => { return true; }
+        _ => { return false; }
+    }
 }
 
 pub fn attachment_ids_ok(ids: Vec<String>) -> bool ! alloc
     ensures len(ids) == 0 ==> result
     ensures len(ids) > 16 ==> !result
 {
-    let n: i64 = len(ids);
-    if n > attachment_limit() { return false; }
+    let n: usize = usize(len(ids));
+    if n > usize(attachment_limit()) { return false; }
     let mut seen: HashSet<ref str> = set_new::<ref str>();
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(ids) && n <= 16 && len(seen) <= i
+        invariant i <= n && n == usize(len(ids)) && n <= 16 && len(seen) <= i64(i)
         decreases n - i
     {
-        let id: ref str = vec_get::<String>(ids, i);
+        let id: ref str = vec_get::<String>(ids, i64(i));
         if !id_ok(id) { return false; }
         if !set_insert::<ref str>(inout seen, id) { return false; }
         i = i + 1;
@@ -232,205 +564,249 @@ pub fn attachment_ids_ok(ids: Vec<String>) -> bool ! alloc
     return true;
 }
 
-pub fn request_ids_verdict(session: str, is_array: bool, ids: Vec<String>) -> Result<Vec<i64>, i64> ! alloc
-    ensures is_ok(result) == (id_shape(session) && is_array && 1 <= len(ids) && len(ids) <= 100 && (forall j in 0..len(ids): id_shape(ids[j])))
-    ensures is_ok(result) ==> 1 <= len(ok_val(result)) && len(ok_val(result)) <= len(ids)
-    ensures !is_ok(result) ==> err_val(result) == 0
+pub fn first_ids(ids: Vec<String>) -> Option<Vec<usize>> ! alloc
+    ensures is_some(result) == (1 <= len(ids) && len(ids) <= 100 && (forall j in 0..len(ids): id_shape(ids[j])))
+    ensures is_some(result) ==> 1 <= len(some_val(result)) && len(some_val(result)) <= len(ids)
 {
-    let n: i64 = len(ids);
-    if !id_ok(session) || !is_array || n < 1 || n > 100 { return Err(0); }
-    let mut i: i64 = 0;
+    let n: usize = usize(len(ids));
+    if n < 1 || n > 100 { return None; }
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(ids) && 1 <= n && n <= 100
-        invariant forall j in 0..i: id_shape(ids[j])
+        invariant i <= n && n == usize(len(ids)) && 1 <= n && n <= 100
+        invariant (forall j in 0..i64(i): id_shape(ids[j]))
         decreases n - i
     {
-        if !id_ok(vec_get::<String>(ids, i)) { return Err(0); }
+        if !id_ok(vec_get::<String>(ids, i64(i))) { return None; }
         i = i + 1;
     }
     let mut seen: HashSet<ref str> = set_new::<ref str>();
-    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<usize> = vec_new::<usize>();
     i = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(ids) && 1 <= n && n <= 100
-        invariant forall j in 0..n: id_shape(ids[j])
-        invariant len(seen) <= i && len(seen) == len(out)
+        invariant i <= n && n == usize(len(ids)) && 1 <= n && n <= 100
+        invariant (forall j in 0..len(ids): id_shape(ids[j]))
+        invariant len(seen) <= i64(i) && len(seen) == len(out)
         invariant i == 0 ==> !set_contains::<ref str>(seen, ids[0])
         invariant i > 0 ==> len(out) > 0
         decreases n - i
     {
-        if set_insert::<ref str>(inout seen, vec_get::<String>(ids, i)) { out = vec_push::<i64>(move out, i); }
+        if set_insert::<ref str>(inout seen, vec_get::<String>(ids, i64(i))) { out = vec_push::<usize>(move out, i); }
         i = i + 1;
     }
-    return Ok(move out);
+    return Some(move out);
 }
 
-pub fn answer_lengths_ok(key: i64, value: i64) -> bool {
-    return key >= 0 && key <= 2000 && value >= 0 && value <= 4000;
-}
-
-pub fn answers_ok(key_lens: [i64], value_lens: [i64]) -> bool
-    ensures result == (len(key_lens) == len(value_lens) && len(key_lens) <= 4 && (forall j in 0..len(key_lens): answer_lengths_ok(key_lens[j], value_lens[j])))
+pub fn request_ids(session: str, ids: Option<Vec<String>>) -> Option<Vec<usize>> ! alloc
+    ensures !id_shape(session) ==> !is_some(result)
+    ensures !is_some(ids) ==> !is_some(result)
+    ensures is_some(result) ==> 1 <= len(some_val(result)) && len(some_val(result)) <= len(some_val(ids))
+    ensures (id_shape(session) && is_some(ids)) ==> is_some(result) == (1 <= len(some_val(ids)) && len(some_val(ids)) <= 100 && (forall j in 0..len(some_val(ids)): id_shape(some_val(ids)[j])))
 {
-    let n: i64 = len(key_lens);
-    if n != len(value_lens) || n > 4 { return false; }
+    if !id_ok(session) { return None; }
+    match ids {
+        None => { return None; }
+        Some(list) => { return first_ids(list); }
+    }
+}
+
+pub fn answer_ok(answer: AnswerLen) -> bool
+    ensures result == (answer.key <= 2000 && answer.value <= 4000)
+{
+    return answer.key <= 2000 && answer.value <= 4000;
+}
+
+pub fn answers_ok(answers: Vec<AnswerLen>) -> bool
+    ensures result == (len(answers) <= 4 && (forall j in 0..len(answers): answers[j].key <= 2000 && answers[j].value <= 4000))
+{
+    let n: usize = usize(len(answers));
+    if n > 4 { return false; }
     let mut i: usize = 0;
-    while i < usize(n)
-        invariant i <= n && n == len(key_lens) && n == len(value_lens) && n <= 4
-        invariant forall j in 0..i64(i): answer_lengths_ok(key_lens[j], value_lens[j])
-        decreases usize(n) - i
+    while i < n
+        invariant i <= n && n == usize(len(answers)) && n <= 4
+        invariant (forall j in 0..i64(i): answers[j].key <= 2000 && answers[j].value <= 4000)
+        decreases n - i
     {
-        if !answer_lengths_ok(key_lens[i], value_lens[i]) { return false; }
+        if !answer_ok(vec_get::<AnswerLen>(answers, i64(i))) { return false; }
         i = i + 1;
     }
     return true;
 }
 
-pub fn content_ok(is_object: bool, keys: i64, json_len: i64) -> bool
-    ensures result == (is_object && 0 <= keys && keys <= 50 && 0 <= json_len && json_len <= 262144)
+pub fn answers_field_ok(shape: AnswersShape, answers: Vec<AnswerLen>) -> bool
+    ensures is_variant(shape, AnswersShape::Absent) ==> result
+    ensures is_variant(shape, AnswersShape::Wrong) ==> !result
+    ensures (is_variant(shape, AnswersShape::Items) && len(answers) > 4) ==> !result
 {
-    return is_object && keys >= 0 && keys <= 50 && json_len >= 0 && json_len <= 262144;
+    match shape {
+        AnswersShape::Absent => { return true; }
+        AnswersShape::Wrong => { return false; }
+        AnswersShape::Items => { return answers_ok(answers); }
+    }
 }
 
-fn attachments_ok(t: i64, ids: Vec<String>) -> bool ! alloc
-    ensures t == 0 ==> result
+pub fn content_ok(content: ContentField) -> bool
+    ensures result == (is_variant(content, ContentField::Absent) || (is_variant(content, ContentField::Object) && variant_field(content, ContentField::Object, keys) <= 50 && variant_field(content, ContentField::Object, json_len) <= 262144))
 {
-    return t == 0 || (t == 1 && attachment_ids_ok(ids));
+    match content {
+        ContentField::Absent => { return true; }
+        ContentField::Wrong => { return false; }
+        ContentField::Object(keys, json_len) => { return keys <= 50 && json_len <= 262144; }
+    }
 }
 
-pub fn session_verdict(session: str) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session))
+pub fn by_ok(by: TextField) -> bool
+    ensures is_variant(by, TextField::Absent) ==> result
+    ensures is_variant(by, TextField::Other) ==> !result
 {
-    if id_ok(session) { return 1; }
-    return 0;
+    match by {
+        TextField::Absent => { return true; }
+        TextField::Text(value) => { return utf16_fits(value, usize(by_max())); }
+        TextField::Other => { return false; }
+    }
 }
 
-pub fn session_pair_verdict(session: str, id: str) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session) && id_shape(id))
+pub fn attachments_ok(shape: ListShape, ids: Vec<String>) -> bool ! alloc
+    ensures is_variant(shape, ListShape::Absent) ==> result
 {
-    if id_ok(session) && id_ok(id) { return 1; }
-    return 0;
+    match shape {
+        ListShape::Absent => { return true; }
+        ListShape::Wrong => { return false; }
+        ListShape::Items => { return attachment_ids_ok(ids); }
+    }
 }
 
-pub fn repeat_turn_verdict(session: str, turn: str, request: str) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session) && id_shape(turn) && id_shape(request))
+pub fn send_next_ok(send_next: BoolField) -> bool
+    ensures result == !is_variant(send_next, BoolField::Wrong)
 {
-    if id_ok(session) && id_ok(turn) && id_ok(request) { return 1; }
-    return 0;
+    match send_next {
+        BoolField::Wrong => { return false; }
+        _ => { return true; }
+    }
 }
 
-pub fn compact_verdict(session: str, request: str, rev_p: bool, rev_i: bool, rev: i64) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session) && id_shape(request) && revision_ok(rev_p, rev_i, rev))
+pub fn session_ok(session: str) -> bool
+    ensures result == id_shape(session)
 {
-    if id_ok(session) && id_ok(request) && revision_ok(rev_p, rev_i, rev) { return 1; }
-    return 0;
+    return id_ok(session);
 }
 
-pub fn request_receipt_verdict(session: str, request: str, hash_t: i64, hash: str) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session) && id_shape(request) && (hash_t == 0 || (hash_t == 1 && len(hash) == 64 && (forall j in 0..len(hash): any_hex(hash[j])))))
+pub fn session_pair_ok(session: str, id: str) -> bool
+    ensures result == (id_shape(session) && id_shape(id))
 {
-    if id_ok(session) && id_ok(request) && (hash_t == 0 || (hash_t == 1 && hex64_any_case(hash))) { return 1; }
-    return 0;
+    return id_ok(session) && id_ok(id);
 }
 
-pub fn prepare_send_verdict(session: str, request: str, rev_p: bool, rev_i: bool, rev: i64,
-                            att_t: i64, ids: Vec<String>, text_t: bool, text: str) -> i64 ! alloc
-    ensures id_shape(session) && id_shape(request) && !rev_p && att_t == 0 && ascii_text(text_t, text) ==> result == 1
+pub fn repeat_turn_ok(session: str, turn: str, request: str) -> bool
+    ensures result == (id_shape(session) && id_shape(turn) && id_shape(request))
 {
-    if !id_ok(session) || !id_ok(request) || !revision_ok(rev_p, rev_i, rev) || !attachments_ok(att_t, ids) { return 0; }
-    if text_fits(text, text_t, len(ids)) { return 1; }
-    return 0;
+    return id_ok(session) && id_ok(turn) && id_ok(request);
 }
 
-pub fn send_verdict(session: str, request: str, mode: i64, plan_t: i64, plan: str, rev_p: bool, rev_i: bool, rev: i64,
-                    prepared_t: i64, prepared: str, att_t: i64, ids: Vec<String>, budget: i64, omit: i64,
-                    text_t: bool, text: str) -> i64 ! alloc
-    ensures id_shape(session) && id_shape(request) && mode == 0 && plan_t == 0 && !rev_p && prepared_t == 0 && att_t == 0 && budget == 0 && omit == 0 && ascii_text(text_t, text) ==> result == 1
-    ensures prepared_t != 0 && !string_eq(prepared, request) ==> result == 0
+pub fn compact_ok(session: str, request: str, revision: RevisionField) -> bool
+    ensures result == (id_shape(session) && id_shape(request) && (is_variant(revision, RevisionField::Absent) || (is_variant(revision, RevisionField::Value) && variant_field(revision, RevisionField::Value, n) <= 9007199254740991)))
 {
-    if !id_ok(session) || !id_ok(request) || mode < 0 || mode > 3 || !opt_id_ok(plan_t, plan)
-        || !revision_ok(rev_p, rev_i, rev) || !opt_id_ok(prepared_t, prepared) || !attachments_ok(att_t, ids)
-        || budget < 0 || budget > 5 || omit < 0 || omit > 1 { return 0; }
-    if prepared_t != 0 && !string_eq(prepared, request) { return 0; }
-    if text_fits(text, text_t, len(ids)) { return 1; }
-    return 0;
+    return id_ok(session) && id_ok(request) && revision_ok(revision);
 }
 
-pub fn respond_approval_verdict(session: str, turn: str, attempt: str, approval: str,
-                                decision: i64, scope: i64, content_t: i64, keys: i64, json_len: i64,
-                                answers_t: i64, key_lens: [i64], value_lens: [i64],
-                                remember: i64, allow_for: i64, handoff: i64, raise: i64,
-                                by_t: i64, by: str, device_t: i64, device: str, from: i64) -> i64
-    ensures id_shape(session) && id_shape(turn) && id_shape(attempt) && id_shape(approval) && decision == 1 && scope == 0 && content_t == 0 && answers_t == 0 && remember == 0 && allow_for == 0 && handoff == 0 && 0 <= raise && raise <= 1 && by_t == 0 && device_t == 0 && from == 0 ==> result == 1
-    ensures raise != 0 && (decision != 1 || allow_for != 0 || scope != 0 || remember != 0 || handoff != 0 || answers_t != 0 || content_t != 0) ==> result == 0
+pub fn request_receipt_ok(session: str, request: str, hash: TextField) -> bool
+    ensures result == (id_shape(session) && id_shape(request) && (is_variant(hash, TextField::Absent) || (is_variant(hash, TextField::Text) && len(variant_field(hash, TextField::Text, value)) == 64 && (forall j in 0..len(variant_field(hash, TextField::Text, value)): hex_code(variant_field(hash, TextField::Text, value)[j])))))
+{
+    if !id_ok(session) || !id_ok(request) { return false; }
+    match hash {
+        TextField::Absent => { return true; }
+        TextField::Text(value) => { return hex64_any_case(value); }
+        TextField::Other => { return false; }
+    }
+}
+
+pub fn prepare_send_ok(session: str, request: str, revision: RevisionField, shape: ListShape, ids: Vec<String>,
+                       text: Option<String>) -> bool ! alloc
+    ensures (id_shape(session) && id_shape(request) && is_variant(revision, RevisionField::Absent) && is_variant(shape, ListShape::Absent) && is_some(text) && len(some_val(text)) > 0 && len(some_val(text)) <= 50000 && some_val(text)[0] >= 33 && some_val(text)[0] <= 126) ==> result
+{
+    if !id_ok(session) || !id_ok(request) || !revision_ok(revision) || !attachments_ok(shape, ids) { return false; }
+    return text_fits(text, usize(len(ids)));
+}
+
+pub fn send_ok(session: str, request: str, mode: TextField, plan: IdField, revision: RevisionField, prepared: IdField,
+               shape: ListShape, ids: Vec<String>, budget: BudgetField, omit: Flag, text: Option<String>) -> bool ! alloc
+    ensures (id_shape(session) && id_shape(request) && is_variant(mode, TextField::Absent) && is_variant(plan, IdField::Absent) && is_variant(revision, RevisionField::Absent) && is_variant(prepared, IdField::Absent) && is_variant(shape, ListShape::Absent) && is_variant(budget, BudgetField::Absent) && is_variant(omit, Flag::Absent) && is_some(text) && len(some_val(text)) > 0 && len(some_val(text)) <= 50000 && some_val(text)[0] >= 33 && some_val(text)[0] <= 126) ==> result
+    ensures (is_variant(prepared, IdField::Id) && !string_eq(variant_field(prepared, IdField::Id, value), request)) ==> !result
+{
+    if !id_ok(session) || !id_ok(request) || !mode_ok(mode) || !opt_id_ok(plan)
+        || !revision_ok(revision) || !opt_id_ok(prepared) || !attachments_ok(shape, ids)
+        || !budget_ok(budget) || !flag_ok(omit) { return false; }
+    match prepared {
+        IdField::Id(value) => {
+            if !string_eq(value, request) { return false; }
+        }
+        _ => {}
+    }
+    return text_fits(text, usize(len(ids)));
+}
+
+pub fn respond_approval_ok(session: str, turn: str, attempt: str, approval: str, decision: TextField, scope: TextField,
+                           content: ContentField, shape: AnswersShape, answers: Vec<AnswerLen>, remember: Flag,
+                           allow_for: Flag, handoff: Flag, raise: Flag, by: TextField, device: IdField,
+                           from: TextField) -> bool
+    ensures (id_shape(session) && id_shape(turn) && id_shape(attempt) && id_shape(approval) && is_variant(decision, TextField::Text) && string_eq(variant_field(decision, TextField::Text, value), "accept") && is_variant(scope, TextField::Absent) && is_variant(content, ContentField::Absent) && is_variant(shape, AnswersShape::Absent) && is_variant(remember, Flag::Absent) && is_variant(allow_for, Flag::Absent) && is_variant(handoff, Flag::Absent) && !is_variant(raise, Flag::Wrong) && is_variant(by, TextField::Absent) && is_variant(device, IdField::Absent) && is_variant(from, TextField::Absent)) ==> result
+    ensures (is_variant(raise, Flag::Set) && (!(is_variant(decision, TextField::Text) && string_eq(variant_field(decision, TextField::Text, value), "accept")) || !is_variant(allow_for, Flag::Absent) || !is_variant(scope, TextField::Absent) || !is_variant(remember, Flag::Absent) || !is_variant(handoff, Flag::Absent) || !is_variant(shape, AnswersShape::Absent) || !is_variant(content, ContentField::Absent))) ==> !result
 {
     if !id_ok(session) || !id_ok(turn) || !id_ok(attempt) || !id_ok(approval)
-        || decision < 1 || decision > 3 || scope < 0 || scope > 3
-        || !(content_t == 0 || content_ok(content_t == 1, keys, json_len))
-        || !(answers_t == 0 || (answers_t == 1 && answers_ok(key_lens, value_lens)))
-        || remember < 0 || remember > 1 || allow_for < 0 || allow_for > 1
-        || handoff < 0 || handoff > 1 || raise < 0 || raise > 1
-        || !(by_t == 0 || (by_t == 1 && utf16_fits(by, by_max())))
-        || !opt_id_ok(device_t, device) || from < 0 || from > 2 { return 0; }
-    if raise != 0 && (decision != 1 || allow_for != 0 || scope != 0 || remember != 0
-        || handoff != 0 || answers_t != 0 || content_t != 0) { return 0; }
-    return 1;
+        || !decision_ok(decision) || !scope_ok(scope) || !content_ok(content) || !answers_field_ok(shape, answers)
+        || !flag_ok(remember) || !flag_ok(allow_for) || !flag_ok(handoff) || !flag_ok(raise)
+        || !by_ok(by) || !opt_id_ok(device) || !by_from_ok(from) { return false; }
+    if flag_set(raise) && (!is_accept(decision) || flag_present(allow_for) || text_present(scope) || flag_present(remember)
+        || flag_present(handoff) || answers_present(shape) || content_present(content)) { return false; }
+    return true;
 }
 
-pub fn continue_with_account_verdict(session: str, turn: str, account_t: i64, account: str) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session) && id_shape(turn) && (account_t == 3 || (account_t == 1 && account_shape(account))))
+pub fn continue_with_account_ok(session: str, turn: str, account: AccountField) -> bool
+    ensures result == (id_shape(session) && id_shape(turn) && (is_variant(account, AccountField::Null) || (is_variant(account, AccountField::Id) && len(variant_field(account, AccountField::Id, value)) == 20 && variant_field(account, AccountField::Id, value)[0] == 97 && variant_field(account, AccountField::Id, value)[1] == 99 && variant_field(account, AccountField::Id, value)[2] == 99 && variant_field(account, AccountField::Id, value)[3] == 95 && (forall j in 4..len(variant_field(account, AccountField::Id, value)): lower_code(variant_field(account, AccountField::Id, value)[j])))))
 {
-    if id_ok(session) && id_ok(turn) && account_ok(account_t, account) { return 1; }
-    return 0;
+    return id_ok(session) && id_ok(turn) && account_ok(account);
 }
 
-pub fn restart_session_verdict(session: str, request: str, is_array: bool, documents: Vec<String>, flags: [i64],
-                               after_t: i64, after: str, ask_t: i64, ask: str, send_next: i64) -> i64
-    ensures (result == 2) == (is_array && len(documents) > 120)
-    ensures id_shape(session) && id_shape(request) && is_array && len(documents) == 0 && len(flags) == 0 && after_t == 0 && ask_t == 0 && send_next == 0 ==> result == 1
+pub fn restart_session(session: str, request: str, shape: ListShape, documents: Vec<Document>, after: IdField,
+                       ask: IdField, send_next: BoolField) -> RestartRead
+    ensures is_variant(result, RestartRead::TooMany) == (is_variant(shape, ListShape::Items) && len(documents) > 120)
+    ensures (id_shape(session) && id_shape(request) && is_variant(shape, ListShape::Items) && len(documents) == 0 && is_variant(after, IdField::Absent) && is_variant(ask, IdField::Absent) && is_variant(send_next, BoolField::Absent)) ==> is_variant(result, RestartRead::Accept)
 {
-    let n: i64 = len(documents);
-    if is_array && n > restart_document_limit() { return 2; }
-    if !id_ok(session) || !id_ok(request) || !is_array || n != len(flags) { return 0; }
-    let mut i: i64 = 0;
+    let n: usize = usize(len(documents));
+    if is_items(shape) && n > usize(restart_document_limit()) { return RestartRead::TooMany; }
+    if !id_ok(session) || !id_ok(request) || !is_items(shape) { return RestartRead::Reject; }
+    let mut i: usize = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(documents) && n == len(flags) && n <= 120
+        invariant i <= n && n == usize(len(documents)) && n <= 120
         decreases n - i
     {
-        if flags[i] != 2 || !utf16_fits(vec_get::<String>(documents, i), file_path_max()) { return 0; }
+        let document: ref Document = vec_get::<Document>(documents, i64(i));
+        if !document.absolute || !utf16_fits(document.path, usize(file_path_max())) { return RestartRead::Reject; }
         i = i + 1;
     }
-    if opt_id_ok(after_t, after) && opt_id_ok(ask_t, ask) && send_next >= 0 && send_next <= 2 { return 1; }
-    return 0;
+    if opt_id_ok(after) && opt_id_ok(ask) && send_next_ok(send_next) { return RestartRead::Accept; }
+    return RestartRead::Reject;
 }
 
-pub fn terminal_signal_verdict(session: str, signal: i64) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session) && 1 <= signal && signal <= 3)
+pub fn terminal_signal_ok(session: str, signal: TextField) -> bool
+    ensures result == (id_shape(session) && is_variant(signal, TextField::Text) && (string_eq(variant_field(signal, TextField::Text, value), "input") || string_eq(variant_field(signal, TextField::Text, value), "done") || string_eq(variant_field(signal, TextField::Text, value), "asking")))
 {
-    if id_ok(session) && signal >= 1 && signal <= 3 { return 1; }
-    return 0;
+    return id_ok(session) && signal_ok(signal);
 }
 
-pub fn send_cancel_verdict(session: str, turn: str, steer_t: i64, steer: str) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (id_shape(session) && id_shape(turn) && (steer_t == 0 || (steer_t == 1 && id_shape(steer))))
+pub fn send_cancel_ok(session: str, turn: str, steer: IdField) -> bool
+    ensures result == (id_shape(session) && id_shape(turn) && (is_variant(steer, IdField::Absent) || (is_variant(steer, IdField::Id) && len(variant_field(steer, IdField::Id, value)) == 36 && (forall j in 0..len(variant_field(steer, IdField::Id, value)): id_code(j, variant_field(steer, IdField::Id, value)[j])))))
 {
-    if id_ok(session) && id_ok(turn) && opt_id_ok(steer_t, steer) { return 1; }
-    return 0;
+    return id_ok(session) && id_ok(turn) && opt_id_ok(steer);
 }
 
-pub fn settings_topic_start_verdict(session: str, request: str, topic: str, text_t: bool, text: str) -> i64
-    ensures id_shape(session) && id_shape(request) && topic_shape(topic) && ascii_text(text_t, text) ==> result == 1
+pub fn settings_topic_start_ok(session: str, request: str, topic: str, text: Option<String>) -> bool
+    ensures (id_shape(session) && id_shape(request) && topic_shape(topic) && is_some(text) && len(some_val(text)) > 0 && len(some_val(text)) <= 50000 && some_val(text)[0] >= 33 && some_val(text)[0] <= 126) ==> result
 {
-    if !id_ok(session) || !id_ok(request) || !topic_ok(topic) || !text_t || len(text) == 0
-        || !utf16_fits(text, text_max()) { return 0; }
-    if has_non_ws(text) { return 1; }
-    return 0;
+    if !id_ok(session) || !id_ok(request) || !topic_ok(topic) { return false; }
+    match text {
+        None => { return false; }
+        Some(value) => {
+            return len(value) > 0 && utf16_fits(value, usize(text_max())) && has_non_ws(value);
+        }
+    }
 }
