@@ -1437,6 +1437,8 @@ must_reject|tests/must_reject/lgaps9_str_bytes_escape.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/lgaps9_str_bytes_len.pruv	1 case: obl=1 1	--infer=11eba76955b5
 must_reject|tests/must_reject/lgaps9_views_subview_len.pruv	1 case: obl=5 1	--infer=2045f5952500
 must_reject|tests/must_reject/lgaps9_views_subview_sum.pruv	1 case: obl=5 1	--infer=38c14c9536a5
+must_reject|tests/must_reject/lmapxi_call_some_push_bare.pruv	1 case: obl=0 1	--infer=4a2757bf1709
+must_reject|tests/must_reject/lmapxi_call_some_twice.pruv	1 case: obl=0 1	--infer=53257527cbfd
 must_reject|tests/must_reject/m12_09_cast.pruv	1 case: obl=1 1	--infer=7fed9dd0c02d
 must_reject|tests/must_reject/m12_09_mixed.pruv	1 case: obl=0 1	--infer=a58c9e4c943f
 must_reject|tests/must_reject/m12_09_u8_payload.pruv	1 case: obl=0 1	--infer=88faf5a942f7
@@ -2941,6 +2943,7 @@ runtime|tests/runtime/lgmapl_contract_oob.pruv	1 case: obl=3 1	--infer=841c57d38
 runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	--infer=58796db09664
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=101 1	--infer=93bd75fde6ad
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=d02c46b6c059
+runtime|tests/runtime/lmapxi_rt_call_some_push.pruv	1 case: obl=128 1	--infer=91b4951a9ed1
 runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	--infer=ec2ea097e235
 runtime|tests/runtime/mixed_vec_params.pruv	1 case: obl=18 1	--infer=3346ffc7f8f4
 runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	--infer=29e7d836a040

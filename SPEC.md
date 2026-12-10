@@ -2057,6 +2057,22 @@ fn tree_count(t: Tree) -> i64
   [read parameter field](tests/must_reject/sdl11_opt_readparam_field_match.pruv), [inout field](tests/must_reject/sdl11_opt_inout_field_match.pruv),
   [Some of a borrowed binder field](tests/must_reject/sdl11_opt_borrowed_binder_some.pruv), [tuple Some](tests/must_reject/sdl11_opt_tuple_some.pruv),
   [17-deep wrapper](tests/must_reject/sdl11_opt_enum_payload_deep.pruv).
+  LG7-3 (LMAPXI-G1, 2026-12-10): a call of a user function returning an owned `Option<P>` used directly as a statement
+  `match` / `if let` / `let .. else` scrutinee is evaluated once and consumed like an owned local (a value-form match
+  keeps borrowing its binder): the `Some` binder owns the
+  record and may be moved once (`out = vec_push::<P>(move out, move row)`), `None` reads no payload, and a binder that
+  is not moved is dropped once at the end of its path (also on an early return inside the arm). Rust prints the hand
+  shape `match find(n) { Some(row) => { out.push(row); } .. }` / `if let Some(row) = find(n)` with no clone (the
+  verified build; `--no-verify` calls the checked push helper with the same moved `row`); LLVM keeps the call result in
+  a temporary owner for the whole match, moves the payload slot into the vector, zeroes it and drops the temporary
+  once. An `Option<P>` field of such a binder (`Some(b) => match b.inner { Some(row) => .. move row .. }`, also when
+  `b` is the binder of an owned local's match) is moved out of the binder's payload storage, which LLVM zeroes in place
+  (before, the inner binder was a bare value and LLVM emitted invalid IR). A read or borrowing accessor result
+  (`vec_get`, `map_get`, ..), a read option and a vector element give no consuming binder (unchanged; `map_take` /
+  `vec_pop_front` keep their own owning binder); moving the binder twice and pushing it without `move` stay `type/foreign_move`.
+  Proof story: nothing new; the binder is the payload value of the call result. Tests:
+  [runtime](tests/runtime/lmapxi_rt_call_some_push.pruv), rejected: [move twice](tests/must_reject/lmapxi_call_some_twice.pruv),
+  [push without move](tests/must_reject/lmapxi_call_some_push_bare.pruv).
   `Option<P>` of an owned record nested in another type argument or payload (`Result<Option<P>, E>`, `Option<Option<P>>`)
   stays `type/type_argument`; the message names the owned value and R-6e-31g
   ([nested payload](tests/must_reject/sdl11_opt_nested_payload.pruv)).
