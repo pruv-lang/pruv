@@ -1,125 +1,223 @@
-// LMAP-CB: Lair 653ace14 src/logic/session-mcp-servers.ts — engineIdOf, usableMcpServers, sessionMcpServersOf,
-// sessionMcpLocked — with src/logic/engines.ts isRetiredEngine and the src/shared/contracts.ts tables ENGINE_IDS /
-// RETIRED_ENGINE_IDS as fns (LMAPAL-G2), ported from hand/mcpusable.rs with the same functions in the same order.
-// Servers are per-field columns (LMAPAM-P1); `engine_on[i]` is `server.engines[engine]` read on the host (LG-16).
-// Codes (as the hand header): engine = the ENGINE_IDS position (codex 0, claude 1, agy 2, grok 3, opencode 4, kiro 5,
-// qwen 6, gemini 7, copilot 8, cursor 9), a retired id = 10 + its RETIRED_ENGINE_IDS position (none today).
+// LMAP-CB, re-pinned and re-shaped by LMAP-AAM: Lair dc75b4738 src/logic/session-mcp-servers.ts (engineIdOf,
+// usableMcpServers, sessionMcpServersOf, sessionMcpLocked) with src/logic/engines.ts isRetiredEngine and the
+// src/shared/contracts.ts tables ENGINE_IDS / RETIRED_ENGINE_IDS as fns (LMAPAL-G2). Ported from hand/mcpusable.rs
+// with the same types and functions in the same order. engine_id, retired_position, retired_index and engine_of are
+// copied from ../threadslot. A value that is not a string is None.
 
-const ENGINES: i64 = 10;
-const AGY: i64 = 2;
-const RETIRED_BASE: i64 = 10;
-const RETIRED: i64 = 0;
+// ENGINE_IDS, in its order
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum RecordEngine { Live(engine: Engine), Retired(position: usize) }
+
+// McpServerSummary.engines: one flag per ENGINE_IDS member
+pub struct EngineFlags {
+  codex: bool,
+  claude: bool,
+  agy: bool,
+  grok: bool,
+  opencode: bool,
+  kiro: bool,
+  qwen: bool,
+  gemini: bool,
+  copilot: bool,
+  cursor: bool
+}
+
+// `scope.kind === 'all'` is scope_all; scope_project is `scope.projectId` of a project scope
+pub struct McpServer {
+  enabled: bool,
+  engines: EngineFlags,
+  scope_all: bool,
+  scope_project: Option<String>
+}
+
+// temporary: `temporary === true`; engine: None when the record's `engine` is not a string
+pub struct Session {
+  engine: Option<String>,
+  project_id: Option<String>,
+  temporary: bool
+}
 
 // ---------------------------------------------------------------- contracts.ts tables
-// ENGINE_IDS[k]
-pub fn engine_id(k: i64) -> String ! alloc
-  requires 0 <= k && k < ENGINES
-  ensures len(result) >= 3
+pub fn engine_id(e: Engine) -> str
+  ensures len(result) >= 3 && len(result) <= 8
 {
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  return string_from(names[k]);
-}
-
-// ENGINE_IDS.length
-pub fn engine_count() -> i64
-  ensures result == 10
-{
-  return 10;
-}
-
-// RETIRED_ENGINE_IDS.length (the list is empty today; the walk in retired_index stays)
-pub fn retired_engine_count() -> i64
-  ensures result == 0
-{
-  return 0;
+  match e {
+    Engine::Codex => { return "codex"; }
+    Engine::Claude => { return "claude"; }
+    Engine::Agy => { return "agy"; }
+    Engine::Grok => { return "grok"; }
+    Engine::Opencode => { return "opencode"; }
+    Engine::Kiro => { return "kiro"; }
+    Engine::Qwen => { return "qwen"; }
+    Engine::Gemini => { return "gemini"; }
+    Engine::Copilot => { return "copilot"; }
+    Engine::Cursor => { return "cursor"; }
+  }
 }
 
 // ---------------------------------------------------------------- engines.ts isRetiredEngine
-// the RETIRED_ENGINE_IDS position of value, -1 when not retired (isRetiredEngine is `retired_index(..) >= 0`)
-pub fn retired_index(is_string: bool, value: str) -> i64
-  ensures !is_string ==> result == -1
-  ensures result == -1
+// the RETIRED_ENGINE_IDS position of value (the list is empty today; the walk stays)
+fn retired_position(value: str) -> Option<usize>
+  ensures !is_some(result)
 {
-  // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
-  let names: [str; 1] = ["none"];
-  if !is_string {
-    return -1;
-  }
-  let mut k: i64 = 0;
-  while k < RETIRED
-    invariant 0 <= k && k <= RETIRED
-    decreases RETIRED - k
+  let names: [str; 0] = [""; 0];
+  let mut k: usize = 0;
+  while k < len(names)
+    invariant k <= len(names)
+    decreases len(names) - k
   {
     if string_eq(value, names[k]) {
-      return k;
+      return Some(k);
     }
     k = k + 1;
   }
-  return -1;
+  return None;
+}
+
+// isRetiredEngine(id); None = `id` is not a string
+pub fn retired_index(id: Option<String>) -> Option<usize>
+  ensures !is_some(result)
+{
+  match id {
+    Some(value) => { return retired_position(value); }
+    None => { return None; }
+  }
+}
+
+// the ENGINE_IDS member that `id` spells
+fn engine_of(id: str) -> Option<Engine>
+  ensures (len(id) > 8 || len(id) < 3) ==> !is_some(result)
+  ensures (len(id) == 3 && id[0] == 97 && id[1] == 103 && id[2] == 121) ==> (is_some(result) && some_val(result) == Engine::Agy)
+  ensures (len(id) == 4 && id[0] == 108 && id[1] == 97 && id[2] == 105 && id[3] == 114) ==> !is_some(result)
+{
+  if string_eq(id, "codex") {
+    return Some(Engine::Codex);
+  }
+  if string_eq(id, "claude") {
+    return Some(Engine::Claude);
+  }
+  if string_eq(id, "agy") {
+    return Some(Engine::Agy);
+  }
+  if string_eq(id, "grok") {
+    return Some(Engine::Grok);
+  }
+  if string_eq(id, "opencode") {
+    return Some(Engine::Opencode);
+  }
+  if string_eq(id, "kiro") {
+    return Some(Engine::Kiro);
+  }
+  if string_eq(id, "qwen") {
+    return Some(Engine::Qwen);
+  }
+  if string_eq(id, "gemini") {
+    return Some(Engine::Gemini);
+  }
+  if string_eq(id, "copilot") {
+    return Some(Engine::Copilot);
+  }
+  if string_eq(id, "cursor") {
+    return Some(Engine::Cursor);
+  }
+  return None;
 }
 
 // ---------------------------------------------------------------- engineIdOf
-// value: the record's `engine` (is_string: typeof value === 'string'; value is '' otherwise)
-pub fn engine_id_of(is_string: bool, value: str) -> i64
-  ensures 0 <= result && result < ENGINES
-  ensures !is_string ==> result == 0
-  ensures len(value) < 3 ==> result == 0
-  ensures (is_string && len(value) == 3 && value[0] == 97 && value[1] == 103 && value[2] == 121) ==> result == AGY
+pub fn engine_id_of(value: Option<String>) -> RecordEngine
+  ensures !is_some(value) ==> result == RecordEngine::Live(Engine::Codex)
+  ensures (is_some(value) && len(some_val(value)) < 3) ==> result == RecordEngine::Live(Engine::Codex)
+  ensures (is_some(value) && len(some_val(value)) == 3 && some_val(value)[0] == 97 && some_val(value)[1] == 103 && some_val(value)[2] == 121) ==> result == RecordEngine::Live(Engine::Agy)
 {
-  let r: i64 = retired_index(is_string, value);
-  if r >= 0 {
-    return RETIRED_BASE + r;
-  }
-  if !is_string {
-    return 0;
-  }
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  let mut k: i64 = 0;
-  while k < 10
-    invariant 0 <= k && k <= 10
-    invariant (len(value) == 3 && value[0] == 97 && value[1] == 103 && value[2] == 121) ==> k <= AGY
-    decreases 10 - k
-  {
-    if string_eq(value, names[k]) {
-      return k;
+  match value {
+    Some(v) => {
+      match retired_position(v) {
+        Some(position) => { return RecordEngine::Retired(position); }
+        None => {}
+      }
+      match engine_of(v) {
+        Some(engine) => { return RecordEngine::Live(engine); }
+        None => { return RecordEngine::Live(Engine::Codex); }
+      }
     }
-    k = k + 1;
+    None => { return RecordEngine::Live(Engine::Codex); }
   }
-  return 0;
 }
 
 // ---------------------------------------------------------------- usableMcpServers
-// server i: enabled[i], engine_on[i] (server.engines[engine]), scope_all[i] (scope.kind === 'all'), scope_project[i]
-// (scope.projectId when the kind is 'project'); projectId as (has_project, project); Boolean(projectId) is has and
-// non-empty. Result: the usable indices in order.
-pub fn usable_mcp_servers(enabled: [i64], engine_on: [i64], scope_all: [i64], scope_project: Vec<String>, engine: i64,
-                          has_project: bool, project: str) -> Vec<i64> ! alloc
-  requires len(engine_on) == len(enabled) && len(scope_all) == len(enabled) && len(scope_project) == len(enabled)
-  ensures engine == AGY ==> len(result) == 0
-  ensures len(result) <= len(enabled)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(enabled)
-  ensures forall q in 1..len(result): result[q - 1] < result[q]
-  ensures forall q in 0..len(result): enabled[result[q]] != 0 && engine_on[result[q]] != 0
-  ensures forall q in 0..len(result): scope_all[result[q]] != 0 || (has_project && len(project) > 0)
-  ensures (engine != AGY && (forall i in 0..len(enabled): enabled[i] != 0 && engine_on[i] != 0 && scope_all[i] != 0)) ==> len(result) == len(enabled)
+// server.engines[engine]; a retired id has no slot
+fn engine_on(flags: EngineFlags, engine: RecordEngine) -> bool
+  ensures engine == RecordEngine::Live(Engine::Codex) ==> result == flags.codex
+  ensures engine == RecordEngine::Live(Engine::Claude) ==> result == flags.claude
+  ensures engine == RecordEngine::Live(Engine::Agy) ==> result == flags.agy
+  ensures engine == RecordEngine::Live(Engine::Grok) ==> result == flags.grok
+  ensures engine == RecordEngine::Live(Engine::Opencode) ==> result == flags.opencode
+  ensures engine == RecordEngine::Live(Engine::Kiro) ==> result == flags.kiro
+  ensures engine == RecordEngine::Live(Engine::Qwen) ==> result == flags.qwen
+  ensures engine == RecordEngine::Live(Engine::Gemini) ==> result == flags.gemini
+  ensures engine == RecordEngine::Live(Engine::Copilot) ==> result == flags.copilot
+  ensures engine == RecordEngine::Live(Engine::Cursor) ==> result == flags.cursor
+  ensures (engine != RecordEngine::Live(Engine::Codex) && engine != RecordEngine::Live(Engine::Claude) && engine != RecordEngine::Live(Engine::Agy) && engine != RecordEngine::Live(Engine::Grok) && engine != RecordEngine::Live(Engine::Opencode) && engine != RecordEngine::Live(Engine::Kiro) && engine != RecordEngine::Live(Engine::Qwen) && engine != RecordEngine::Live(Engine::Gemini) && engine != RecordEngine::Live(Engine::Copilot) && engine != RecordEngine::Live(Engine::Cursor)) ==> !result
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  if engine == AGY {
+  match engine {
+    RecordEngine::Live(e) => {
+      match e {
+        Engine::Codex => { return flags.codex; }
+        Engine::Claude => { return flags.claude; }
+        Engine::Agy => { return flags.agy; }
+        Engine::Grok => { return flags.grok; }
+        Engine::Opencode => { return flags.opencode; }
+        Engine::Kiro => { return flags.kiro; }
+        Engine::Qwen => { return flags.qwen; }
+        Engine::Gemini => { return flags.gemini; }
+        Engine::Copilot => { return flags.copilot; }
+        Engine::Cursor => { return flags.cursor; }
+      }
+    }
+    RecordEngine::Retired(position) => { return false; }
+  }
+}
+
+// Boolean(projectId) is Some and non-empty. Result: the usable indices in order.
+pub fn usable_mcp_servers(servers: Vec<McpServer>, engine: RecordEngine, project: Option<String>) -> Vec<usize> ! alloc
+  ensures engine == RecordEngine::Live(Engine::Agy) ==> len(result) == 0
+  ensures len(result) <= len(servers)
+  ensures forall q in 0..len(result): result[q] < len(servers)
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures forall q in 0..len(result): servers[result[q]].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[result[q]].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[result[q]].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[result[q]].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[result[q]].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[result[q]].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[result[q]].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[result[q]].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[result[q]].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[result[q]].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[result[q]].engines.cursor))
+  ensures forall q in 0..len(result): servers[result[q]].scope_all || is_some(project)
+  ensures (engine != RecordEngine::Live(Engine::Agy) && (forall i in 0..len(servers): servers[i].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[i].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[i].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[i].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[i].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[i].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[i].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[i].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[i].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[i].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[i].engines.cursor)) && servers[i].scope_all)) ==> len(result) == len(servers)
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  if engine == RecordEngine::Live(Engine::Agy) {
     return move out;
   }
-  let with_project: bool = has_project && len(project) > 0;
-  let mut i: i64 = 0;
-  while i < len(enabled)
-    invariant 0 <= i && i <= len(enabled) && len(out) <= i
-    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i
+  let n: usize = len(servers);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(servers) && len(out) <= i
+    invariant forall q in 0..len(out): out[q] < i
     invariant forall q in 1..len(out): out[q - 1] < out[q]
-    invariant forall q in 0..len(out): enabled[out[q]] != 0 && engine_on[out[q]] != 0
-    invariant forall q in 0..len(out): scope_all[out[q]] != 0 || with_project
-    invariant (forall j in 0..len(enabled): enabled[j] != 0 && engine_on[j] != 0 && scope_all[j] != 0) ==> len(out) == i
-    decreases len(enabled) - i
+    invariant forall q in 0..len(out): servers[out[q]].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[out[q]].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[out[q]].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[out[q]].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[out[q]].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[out[q]].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[out[q]].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[out[q]].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[out[q]].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[out[q]].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[out[q]].engines.cursor))
+    invariant forall q in 0..len(out): servers[out[q]].scope_all || is_some(project)
+    invariant (forall j in 0..len(servers): servers[j].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[j].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[j].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[j].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[j].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[j].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[j].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[j].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[j].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[j].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[j].engines.cursor)) && servers[j].scope_all) ==> len(out) == i
+    decreases n - i
   {
-    if enabled[i] != 0 && engine_on[i] != 0 && (scope_all[i] != 0 || (with_project && string_eq(vec_get::<String>(scope_project, i), project))) {
-      out = vec_push::<i64>(move out, i);
+    let s: ref McpServer = vec_get::<McpServer>(servers, i64(i));
+    if s.enabled && engine_on(s.engines, engine) {
+      let mut ok: bool = s.scope_all;
+      match project {
+        Some(p) => {
+          match s.scope_project {
+            Some(q) => { if len(p) > 0 && string_eq(q, p) { ok = true; } }
+            None => {}
+          }
+        }
+        None => {}
+      }
+      if ok {
+        out = vec_push::<usize>(move out, i);
+      }
     }
     i = i + 1;
   }
@@ -127,33 +225,42 @@ pub fn usable_mcp_servers(enabled: [i64], engine_on: [i64], scope_all: [i64], sc
 }
 
 // ---------------------------------------------------------------- sessionMcpServersOf
-// session: has_session (not null), temporary (`temporary === true`), the engine value as (is_string, value), projectId
-// as (has_project, project). engine_on[i] is server.engines[engine_id_of(..)] read on the host.
-pub fn session_mcp_servers_of(enabled: [i64], engine_on: [i64], scope_all: [i64], scope_project: Vec<String>,
-                              has_session: bool, temporary: bool, is_string: bool, value: str, has_project: bool,
-                              project: str) -> Vec<i64> ! alloc
-  requires len(engine_on) == len(enabled) && len(scope_all) == len(enabled) && len(scope_project) == len(enabled)
-  ensures (!has_session || temporary) ==> len(result) == 0
-  ensures len(result) <= len(enabled)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(enabled)
+pub fn session_mcp_servers_of(servers: Vec<McpServer>, session: Option<Session>) -> Vec<usize> ! alloc
+  ensures !is_some(session) ==> len(result) == 0
+  ensures (is_some(session) && some_val(session).temporary) ==> len(result) == 0
+  ensures len(result) <= len(servers)
+  ensures forall q in 0..len(result): result[q] < len(servers)
   ensures forall q in 1..len(result): result[q - 1] < result[q]
-  ensures forall q in 0..len(result): enabled[result[q]] != 0 && engine_on[result[q]] != 0
-  ensures (has_session && !temporary && !is_string && (forall i in 0..len(enabled): enabled[i] != 0 && engine_on[i] != 0 && scope_all[i] != 0)) ==> len(result) == len(enabled)
+  ensures forall q in 0..len(result): servers[result[q]].enabled
+  ensures (is_some(session) && !some_val(session).temporary && !is_some(some_val(session).engine) && (forall i in 0..len(servers): servers[i].enabled && servers[i].engines.codex && servers[i].scope_all)) ==> len(result) == len(servers)
 {
-  if !has_session || temporary {
-    return vec_new::<i64>();
+  match session {
+    Some(s) => {
+      if s.temporary {
+        return vec_new::<usize>();
+      }
+      return usable_mcp_servers(servers, engine_id_of(s.engine), s.project_id);
+    }
+    None => { return vec_new::<usize>(); }
   }
-  return usable_mcp_servers(enabled, engine_on, scope_all, scope_project, engine_id_of(is_string, value), has_project, project);
 }
 
 // ---------------------------------------------------------------- sessionMcpLocked
-// has_last: the last turn's status is defined (session, turns and the last turn exist and status is a string)
-pub fn session_mcp_locked(has_last: bool, status: str, has_mode: bool, mode: str) -> bool
-  ensures (!has_last && !has_mode) ==> !result
-  ensures (!has_last && has_mode && len(mode) != 4 && len(mode) != 8) ==> !result
-  ensures (has_mode && len(mode) == 4 && mode[0] == 112 && mode[1] == 108 && mode[2] == 97 && mode[3] == 110) ==> result
-  ensures (!has_mode && has_last && len(status) != 7 && len(status) != 8 && len(status) != 16) ==> !result
+// status: the last turn's status when the session, its turns, the last turn and a string status exist
+pub fn session_mcp_locked(status: Option<String>, mode: Option<String>) -> bool
+  ensures (!is_some(status) && !is_some(mode)) ==> !result
+  ensures (!is_some(status) && is_some(mode) && len(some_val(mode)) != 4 && len(some_val(mode)) != 8) ==> !result
+  ensures (is_some(mode) && len(some_val(mode)) == 4 && some_val(mode)[0] == 112 && some_val(mode)[1] == 108 && some_val(mode)[2] == 97 && some_val(mode)[3] == 110) ==> result
+  ensures (!is_some(mode) && is_some(status) && len(some_val(status)) != 7 && len(some_val(status)) != 8 && len(some_val(status)) != 16) ==> !result
 {
-  let replying: bool = has_last && (string_eq(status, "running") || string_eq(status, "waiting-approval") || string_eq(status, "stopping"));
-  return (has_mode && (string_eq(mode, "research") || string_eq(mode, "plan"))) || replying;
+  let mut replying: bool = false;
+  match status {
+    Some(s) => { replying = string_eq(s, "running") || string_eq(s, "waiting-approval") || string_eq(s, "stopping"); }
+    None => {}
+  }
+  match mode {
+    Some(m) => { if string_eq(m, "research") || string_eq(m, "plan") { return true; } }
+    None => {}
+  }
+  return replying;
 }

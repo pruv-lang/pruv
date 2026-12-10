@@ -1,25 +1,29 @@
-# LMAP-LW: folder and project request input checks
+# LMAP-LW / LMAP-AAL: folder and project request input checks
 
 Ports the name and place checks and the input verdicts of the 20 readers in Lair `src/backend/inputs/folders.ts:12-162`
-(Lair commit `8bd72631`). `PROJECT_FOLDER_LIMIT = 8` comes from `src/shared/project.ts:8` and `PATH_MAX = 8192` from
-`src/shared/input-limits.ts:3`. Path and id schemas follow `src/backend/inputs/common.ts:94,103,121`.
+(Lair commit `dc75b4738`). `PROJECT_FOLDER_LIMIT = 8` comes from `src/shared/project.ts:9` and `PATH_MAX = 8192` from
+`src/shared/input-limits.ts:3`. Path and id schemas follow `src/backend/inputs/common.ts:94,103,121`; the id pattern is
+`src/backend/requests/common.ts:71`.
 
 ## Pieces
 
-- `hand/foldersin.rs` hand Rust, `root.pruv` Pruv with the same function structure (`run.py --only structure`).
-- `digit`, `lower_hex`, `id_byte`, `id_ok`, `sha256_ok`, `width`, `utf16_fits` are copied unchanged from
-  [viewinput](../viewinput); the JS whitespace scan `space_at` is copied from [sessrunin](../sessrunin).
-  New name and NUL walks use `u8` bytes and `usize` offsets.
-- `harness.rs`, `judge.mjs`, `lair-lines.ts` (exact Lair lines, asserted line by line), `run.py`.
+- `hand/foldersin.rs` hand Rust, `root.pruv` Pruv with the same fns and types (`run.py --only structure`).
+- `digit`, `lower_hex`, `id_byte`, `id_ok`, `sha256_ok`, `width`, `utf16_fits` come from [viewinput](../viewinput),
+  retyped to `u8` / `usize`; the JS whitespace scan `space_at` is from [sessrunin](../sessrunin).
+- `harness.rs`, `judge.mjs`, `run.py`.
 
-## Host and verdict codes
+## Shapes
 
 The host reads fields, decides types and `isAbsolute`, passes the NFC-normalized name (LG-19), picks the reader, and builds
-output objects and error text. Verdict `0` is a plain reject, `1` accept; name type/control error is `-1`, length error
-`-2`, place error `-3`. An accepted name carries the half-open byte range `[start, end)` of the trimmed name (no borrowed
-str is returned: LMAPKO-G1 / LMAPJU-G1). `place_code` returns 1 for `'new'` and 2 for an object. Optional values are
-absent / null / value; optional booleans are absent / false / true. Array holes follow Lair (counted in the length,
-skipped by item checks in import and project-folder arrays, rejected in reorder). Known differences in the judged range: 0.
+output objects and error text. Value kinds arrive as `PlaceKind`, `OptFlag`, `OptValue` and `Slot`; array items are
+`ImportItem` / `FolderItem` records. Readers that can reject in more than one way return `Result<(), Reject>`, the others
+`bool`. Name entries return the half-open byte range of the trimmed name (no borrowed str is returned: LMAPKO-G1 /
+LMAPJU-G1). Array holes follow Lair (counted in the length, skipped by item checks in import and project-folder arrays,
+rejected in reorder). The harness converts these to the judge's text codes. Known differences in the judged range: 0.
+
+One language-forced difference: hand returns `Result<NameRange, Reject>` from `folder_name`, `create_session_folder` and
+`rename_session_folder`; Pruv returns `NameCheck { reject: Option<Reject>, range: NameRange }` because rs/llvm refuses
+that entry result (GAPS LMAPPLAN169-G1).
 
 ## Run
 
@@ -27,9 +31,10 @@ skipped by item checks in import and project-folder arrays, rejected in reorder)
 python3 bench/l3/foldersin/run.py --only structure|cases|mutants|perf
 ```
 
-The judge asserts the pinned Lair lines and the SHA-256 of the Lair files and valibot, then runs the real Lair readers
-and compares verdict code, error kind and name byte range. Defaults: `--seed 1 --random 1000`. On a machine without a
-Lair checkout pass `--lair-copy <dir>` (made by `lair_checkout_copy(dir)` in `run.py`).
+`run.py` cuts the judged Lair lines by number, checks each block's SHA-256 (and valibot's), and the judge runs those real
+readers and compares verdict, error kind and name byte range. Defaults: `--seed 1 --random 1000`. The Lair checkout is
+`$LAIR_REPO` (default `~/Projects/lair`). Without one pass `--lair-copy <dir>` holding the five source files (as made by
+`work/gapfix14c7/prep_lair_copy.py`) and `valibot/index.mjs`.
 
 ## Contracts and results
 
@@ -38,7 +43,11 @@ character and the accepted range; the full JS whitespace set, non-ASCII UTF-16 l
 array item walks are only partly covered by contracts and are checked by the judge. No per-element `forall` is required on
 array entries.
 
-PC Linux: structure 40 functions, 0 differences; hand, rs/rust and rs/llvm each 1638 cases, 0 unexplained differences; 4/4
-mutants killed. Perf is smoke only (owed to REMEAS-n): folder_name_code L 0.86x rs/rust, 1.14x rs/llvm; status_path_ok L
-0.99x / 0.96x; reorder_session_folders L 0.97x / 0.97x; remove_project tiny 1.06x / 1.12x (tiny calls: LMAPJE-P1 /
-LMAPKR-P1; Vec<String> entry: LMAPIZ-P1 / LMAPGC-P1 / LMAPEK-P1).
+Structure: 41 fns and 8 types, 0 differences besides the one above. Hand, rs/rust and rs/llvm each 2899 cases (1261
+fixed: control characters in every text field, length and count boundaries, empty and holed arrays, flag x place
+combinations), 0 unexplained differences. 13/13 mutants of `root.pruv` dead (6 by cases, 7 rejected by verification).
+
+Perf is smoke only (owed to REMEAS-n), PC Linux, main `0017854e` + this change, rs/rust / rs/llvm: folder_name L 0.81x /
+1.14x; status_path_ok L 1.01x / 0.98x; reorder_session_folders L 0.97x / 0.95x; remove_project tiny 0.98x / 0.94x;
+map_imported_folders L (100 items) 0.88x / 0.97x. No cell allocates on either side; max RSS 1920 kB for hand and Pruv.
+Cells over 1.0x: GAPS LMAPAAL-P1, LMAPAAL-P2.

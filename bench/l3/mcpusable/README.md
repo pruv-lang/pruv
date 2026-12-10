@@ -1,4 +1,6 @@
-# LMAP-CB: usable MCP servers for a chat, MCP switch lock (Lair @ 653ace14)
+# LMAP-CB: usable MCP servers for a chat, MCP switch lock (Lair @ dc75b4738)
+
+Re-pinned from 653ace14 and re-shaped into enums / records / `Option` by LMAP-AAM (2026-12-10).
 
 The whole of Lair's `src/logic/session-mcp-servers.ts`: which app MCP servers a chat can use (`usableMcpServers`,
 `sessionMcpServersOf`), the record's engine (`engineIdOf`), and whether the model picker locks the MCP switch
@@ -6,61 +8,86 @@ The whole of Lair's `src/logic/session-mcp-servers.ts`: which app MCP servers a 
 first (`hand/mcpusable.rs`), Pruv in the same structure (`root.pruv`), contracts pin the values. Node runs the Lair
 lines as the judge.
 
-## Pieces (Lair commit 653ace14)
+## Pieces (Lair commit dc75b4738)
 
 | Lair source | lines | Port (hand and root.pruv, same order) |
 |---|---|---|
-| `src/shared/contracts.ts` `ENGINE_IDS` | 472 | `engine_id(k) -> String`, `engine_count()` (LMAPAL-G2) |
-| same file, `RETIRED_ENGINE_IDS` (empty today) | 475 | `retired_engine_count()`; the walk stays in `retired_index` |
-| `src/logic/engines.ts` `isRetiredEngine` | 4-6 | `retired_index(is_string, value) -> i64` (`-1` = not retired; isRetiredEngine is `>= 0`) |
-| `src/logic/session-mcp-servers.ts` `engineIdOf` | 6-13 | `engine_id_of(is_string, value) -> i64` |
-| same file, `usableMcpServers` | 15-21 | `usable_mcp_servers(enabled, engine_on, scope_all, scope_project, engine, has_project, project) -> Vec<i64>` |
-| same file, `sessionMcpServersOf` | 23-27 | `session_mcp_servers_of(.., has_session, temporary, is_string, value, has_project, project) -> Vec<i64>` |
-| same file, `sessionMcpLocked` | 29-37 | `session_mcp_locked(has_last, status, has_mode, mode) -> bool` |
+| `src/shared/contracts.ts` `ENGINE_IDS` | 466 | `enum Engine`, `engine_id(e) -> str` (LMAPAL-G2) |
+| same file, `RETIRED_ENGINE_IDS` (empty today) | 469 | `retired_position(value) -> Option<usize>` over `[str; 0]` |
+| `src/logic/engines.ts` `isRetiredEngine` | 4-6 | `retired_index(id: Option<String>) -> Option<usize>` (isRetiredEngine is `Some`) |
+| `src/logic/session-mcp-servers.ts` `engineIdOf` | 6-13 | `engine_of`, `engine_id_of(value: Option<String>) -> RecordEngine` |
+| same file, `usableMcpServers` | 15-21 | `engine_on`, `usable_mcp_servers(servers: Vec<McpServer>, engine, project: Option<String>) -> Vec<usize>` |
+| same file, `sessionMcpServersOf` | 23-27 | `session_mcp_servers_of(servers, session: Option<Session>) -> Vec<usize>` |
+| same file, `sessionMcpLocked` | 29-37 | `session_mcp_locked(status: Option<String>, mode: Option<String>) -> bool` |
 
-Lines 1-5 are comments and imports. The judge runs 37 lines in 4 pieces, each asserted once against the file at
-653ace14. Callers for context: `src/renderer/session-mcp.ts`, `src/renderer/model-picker.ts`,
-`src/remote/phone-chat-more.ts`.
+Lines 1-5 are comments and imports. `run.py` cuts the 37 judged lines out of the Lair repo by line number (`RANGES`)
+and checks each range by SHA-256; no Lair source line is stored in this folder. Callers for context:
+`src/renderer/session-mcp.ts`, `src/renderer/model-picker.ts`, `src/remote/phone-chat-more.ts`.
 
 Port notes:
-- Engine codes: the `ENGINE_IDS` position (codex 0, claude 1, agy 2, grok 3, opencode 4, kiro 5, qwen 6, gemini 7,
-  copilot 8, cursor 9); a retired id is `10 +` its `RETIRED_ENGINE_IDS` position. The list is empty today, so
-  `retired_index` keeps the walk over a one-entry table holding the `RetiredEngineId` placeholder `'none'` and walks
-  its first `RETIRED = 0` entries. Pruv has no empty static `str` table (`[str; 0] = []` and `ref [str]` are refused),
-  hence the placeholder; the hand does the same so the structure matches. A new retired id is one table entry and one
-  `RETIRED` bump in both.
-- `engineIdOf(value: unknown)`: `(is_string, value)`, the value `''` when it is not a string; anything that is not a
-  known id (non-string, `''`, case or space near misses) is codex 0.
-- Servers come as per-field columns (LMAPAM-P1). `engine_on[i]` is `server.engines[engine]`, a string-keyed record
-  read on the host (LG-16); in `sessionMcpServersOf` the host reads it at `engine_id_of(..)` (the harness calls the
-  lane's own `engine_id_of` for that). Results are server indices in order; the host maps them back to the objects.
-- `Boolean(projectId)` is `has_project && project != ''`; `scope.kind === 'all'` is `scope_all[i] != 0`.
+- `Engine`, `engine_id`, `retired_position`, `retired_index` and `engine_of` are copied from threadslot.
+  `RecordEngine` is `Live(Engine)` or `Retired(position)`; the retired list is empty today and the walk stays.
+- `engineIdOf(value: unknown)`: a non-string is `None`; anything that is not a known id (`''`, case or space near
+  misses) is codex.
+- A server is `McpServer { enabled, engines: EngineFlags, scope_all, scope_project }`. `server.engines[engine]` is
+  `engine_on` over the ten flags (a retired id has no slot). The scope stays two fields in hand and Pruv: a record
+  holding an enum with a String payload cannot be a Vec element (LMAPPLAN169-G2), and the judgment only reads "all, or
+  the same project id". Results are server indices in order; the host maps them back.
+- `Boolean(projectId)` is `Some` and non-empty.
 - `session.temporary === true` is the `temporary` flag (the host passes false for absent, `false` or a non-boolean).
-- `sessionMcpLocked`: `has_last` is "the last turn's status is defined" (session, turns, a last turn and its status all
-  present); `mode` as `(has_mode, mode)`.
-- No known differences (no KD rows): every comparison is exact string equality, so the port matches the TS byte for
-  byte.
+- `sessionMcpLocked`: `status` is `Some` when the session, its turns, a last turn and its status all exist.
+- Language-forced difference: hand `engine_of` is a `match` on the text, Pruv a `string_eq` chain (LMAPAAF-G1). The
+  structure check compares types, signatures, loops, reservations and pushes (0 differences).
+- No known behaviour differences (no KD rows): every comparison is exact string equality.
 
-Contracts (z3): `engine_id_of` in `[0, 10)`, non-string and short values are codex, `agy` is 2; `usable_mcp_servers`
-empty for agy, indices in range and strictly increasing, each picked server enabled and on with an all scope or a
-real project, and all `n` picked when every server is enabled, on and all-scope (so an always-empty result does not
-prove); `session_mcp_servers_of` empty for no session or a temporary one, plus the same facts; `session_mcp_locked`
-false with neither a status nor a mode, true for `plan`, false for status / mode lengths no locking value has.
+Contracts (z3): `engine_id_of` is codex for a non-string or a value shorter than 3, `agy` is Agy; `engine_on` returns
+the flag of each live engine and false otherwise; `usable_mcp_servers` empty for agy, indices in range and strictly
+increasing, each picked server enabled with its engine flag on and an all scope or a given project, and all `n` picked
+when every server is enabled, on and all-scope (so an always-empty result does not prove); `session_mcp_servers_of`
+empty for no session or a temporary one; `session_mcp_locked` false with neither a status nor a mode, true for `plan`,
+false for status / mode lengths no locking value has.
 
 ## Run
 
 ```
-python3 bench/l3/mcpusable/run.py                  # structure + cases + mutants + perf
-python3 bench/l3/mcpusable/run.py --only cases     # judged cases on rs/rust and rs/llvm
+python3 bench/l3/mcpusable/run.py                    # structure + cases + mutants + perf
+python3 bench/l3/mcpusable/run.py --only structure
+python3 bench/l3/mcpusable/run.py --only cases       # judged cases on rs/rust and rs/llvm
 python3 bench/l3/mcpusable/run.py --only mutants
 python3 bench/l3/mcpusable/run.py --only perf [--rounds 41] [--cells 20:100,10000:100000]
 ```
 
-`cases` needs Node 26 and the Lair checkout (`git show 653ace14:...`), or `--lair-copy DIR` holding the three `src/`
-files at 653ace14. On the PC Linux lane:
-`work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/mcpusable/run.py --only cases --lair-copy <copy>'`.
+The runner needs Node 26 and the Lair repo (`~/Projects/lair`, or `LAIR_REPO`), or `--lair-copy DIR` holding the three
+`src/` files at dc75b4738. On the PC Linux lane, first run `work/gapfix14c7/prep_lair_copy.py bench/l3/mcpusable`, then
+`work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/mcpusable/run.py --only perf --lair-copy bench/l3/mcpusable/gapfix14c7_lair'`.
 
-## Results (2026-12-04)
+## Results (2026-12-10, LMAP-AAM)
+
+- Structure: 9 fns and 5 types, 0 differences.
+- Cases (Mac, seed 1, 4000 random): 5655 cases (C 1, E 716, U 1643, S 1570, L 1725; 560 of them fixed), 0 unexplained
+  differences on rs/rust and rs/llvm, hand and Pruv.
+- Mutants 18/18 killed: 6 by cases (`id_name`, `usable_boolean`, `usable_project_eq`, `locked_stopping`,
+  `cursor_to_copilot`, `session_ignores_project`), 12 rejected by the verifier.
+
+## Perf smoke (2026-12-10, PC Linux, one run of 21 rounds)
+
+Ratio = Pruv / hand. M = 20 servers / 100 values, L = 10,000 servers / 100,000 values.
+
+| cell | rs/rust time | rs/rust allocs, peak heap | rs/llvm time | rs/llvm allocs, peak heap |
+|---|---|---|---|---|
+| usable M | 1.123 | 1000/1000, 512/512 B | 1.792 | 1500/1000, 1056/512 B |
+| engine_id_of M | 1.091 | 0/0, equal | 0.840 | 0/0, equal |
+| usable L | 1.376 | 11/11, 49152/49152 B | 2.950 | 12/11, 529152/49152 B |
+| engine_id_of L | 1.013 | 0/0, equal | 0.788 | 0/0, equal |
+
+Max RSS (Pruv / hand, kB): M cells 1760/1760 on both; L cells rs/rust 7852/7848, rs/llvm 8320/7852.
+
+The rs/llvm `usable` cells are over 1.5x because the entry wrapper rebuilds the server list on every call
+(`view_McpServer` per element into a new Vec, 48 B per server): `McpServer` holds a nested record and an
+`Option<String>`, which GAPFIX20-E1 still copies. GAPS rows LMAPAAM-P1..P6. The sections below are history of the
+earlier column-shaped port.
+
+## History: results (2026-12-04, column shape, 653ace14)
 
 - Structure: 8 fns in root.pruv and hand, same names in the same order (diff 0).
 - Cases (PC Linux lane, seed 1, 4000 random): 5095 cases (C 1, E 614, U 1523, S 1431, L 1526), 0 unexplained
@@ -69,7 +96,7 @@ files at 653ace14. On the PC Linux lane:
   `usable_scope_all`, `usable_boolean`, `session_temp`, `locked_has_last`, `locked_plan`, `locked_and`), 4 by cases
   (`id_name` 1, `of_table_skip` 33, `usable_project_eq` 473, `locked_stopping` 95).
 
-## Perf (Mac only, PC remeasure owed)
+## History: perf (Mac only)
 
 Hand and Pruv run alternately round by round (even rounds hand first, odd rounds Pruv first); median ns per call,
 ratio = Pruv / hand. Two runs (21 and 41 rounds) on a loaded Mac (load 7-8). M = 20 servers / 100 values,
@@ -88,7 +115,7 @@ rs/llvm usable M cell is over 1.05 in both runs and usable L in one: recorded he
 Hot loops compare entries directly (the local table in `engine_id_of`, `string_eq` on the column in
 `usable_mcp_servers`); no text-constant fn is called per element (STR-COPY-1).
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## History: perf (PC Linux, REMEAS-2, K=5)
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.

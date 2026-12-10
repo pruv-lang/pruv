@@ -1,19 +1,20 @@
-"""LMAP-CB runner: generated cases (boundaries + random) judged by Node on the Lair source at 653ace14, hand Rust and
+"""LMAP-CB runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738, hand Rust and
 Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
+from itertools import zip_longest
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '653ace14'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=21)
@@ -25,51 +26,13 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/mcpusable.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# contracts.ts 472 (ENGINE_IDS) and 475 (RETIRED_ENGINE_IDS), engines.ts 4-6 (isRetiredEngine), session-mcp-servers.ts
-# 6-37 (engineIdOf, usableMcpServers, sessionMcpServersOf, sessionMcpLocked). The types they name sit in type
-# positions only and are stripped.
-CONTRACTS = 'src/shared/contracts.ts'
-ENGINES = 'src/logic/engines.ts'
-SMS = 'src/logic/session-mcp-servers.ts'
-PIECES = [
-    (CONTRACTS, "export const ENGINE_IDS: readonly EngineId[] = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (CONTRACTS, 'export const RETIRED_ENGINE_IDS: readonly RetiredEngineId[] = [];'),
-    (ENGINES, '''export function isRetiredEngine(id: unknown): id is RetiredEngineId {
-  return typeof id === 'string' && (RETIRED_ENGINE_IDS as readonly string[]).includes(id);
-}'''),
-    (SMS, '''/**
- * 기록의 엔진. 엔진 필드가 없던 옛 기록은 Codex다. 이 버전이 모르는 엔진도 Codex로 보이고 보내기는 실행부가 막는다.
- * 은퇴 엔진은 Codex 로 바꾸지 않고 그대로 돌려준다(타입은 EngineId 로 맞춘 은퇴 id 라, 엔진별 표를 찾는 곳은 isRetiredEngine 으로 먼저 거른다).
- */
-export function engineIdOf(value: unknown): EngineId {
-  if (isRetiredEngine(value)) return value as unknown as EngineId;
-  return typeof value === 'string' && (ENGINE_IDS as readonly string[]).includes(value) ? value as EngineId : 'codex';
-}
-
-/** 엔진·프로젝트로 쓸 수 있는 서버(켜짐, 그 엔진 칸이 켜짐, 범위가 전체이거나 그 프로젝트). */
-export function usableMcpServers(servers: readonly McpServerSummary[], engine: EngineId, projectId: string | undefined): McpServerSummary[] {
-  // 앱 도구가 붙는 엔진은 모두 관문(mcp_find·mcp_call)으로 쓴다. agy 만 앱 도구가 없다(B-749).
-  if (engine === 'agy') return [];
-  return servers.filter(server => server.enabled && server.engines[engine]
-    && (server.scope.kind === 'all' || (Boolean(projectId) && server.scope.projectId === projectId)));
-}
-
-/** 이 대화에 쓸 수 있는 앱 MCP 서버. 대화가 없거나 임시 대화면 비운다(임시 대화에는 앱 MCP 를 주지 않는다, 백엔드 관문과 같다). 이 대화 금지(mcpOff)는 거르지 않는다. */
-export function sessionMcpServersOf(servers: readonly McpServerSummary[], session: { engine?: unknown; projectId?: string; temporary?: boolean } | null): McpServerSummary[] {
-  if (!session || session.temporary === true) return [];
-  return usableMcpServers(servers, engineIdOf(session.engine), session.projectId);
-}
-
-/**
- * 모델 고르기 창이 MCP 스위치를 잠그는지: 조사·계획 모드이거나 요청이 도는 중이면 참이다(서버 줄은 그대로 보인다).
- * mode 는 화면이 고른(아직 저장 전일 수 있는) 모드이고 폰은 대화의 모드를 넘긴다.
- */
-export function sessionMcpLocked(session: { turns?: ReadonlyArray<{ status?: string }> } | null, mode: string | undefined): boolean {
-  const status = session?.turns?.at(-1)?.status;
-  const replying = status === 'running' || status === 'waiting-approval' || status === 'stopping';
-  return mode === 'research' || mode === 'plan' || replying;
-}'''),
+# The judged lines at LAIR_COMMIT: (path, first line, last line, sha256 of the lines joined by '\n'): ENGINE_IDS,
+# RETIRED_ENGINE_IDS, isRetiredEngine, then engineIdOf .. sessionMcpLocked.
+RANGES = [
+    ('src/shared/contracts.ts', 466, 466, '9c51e8a54c67ca399e6e5891cad0669ad2a768c08487cf99ededdde0fda36f42'),
+    ('src/shared/contracts.ts', 469, 469, '0cc85816e4bbc7ae4454ea5bbb25c3a6b592aed86460c79923eb35df013ad804'),
+    ('src/logic/engines.ts', 4, 6, '6fdc3be5733cd8d8d3d482db1f70ed9dd6789bf7af481fc46c1649d8c78c8d32'),
+    ('src/logic/session-mcp-servers.ts', 6, 37, 'b4a8476e0ebaeeb89adfd1e2438713c9d09b8fb21de05e3f734dbe383ec00999'),
 ]
 
 
@@ -86,16 +49,16 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
+    texts, blocks, count = {}, [], 0
+    for path, first, last, digest in RANGES:
         if path not in texts:
             texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    (dst / 'lair.ts').write_text('\n\n'.join(w for _, w in PIECES) + '\n')
+        block = '\n'.join(texts[path][first - 1:last])
+        assert hashlib.sha256(block.encode()).hexdigest() == digest, (path, first, last)
+        blocks.append(block)
+        count += last - first + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, hash)')
+    (dst / 'lair.ts').write_text('\n\n'.join(blocks) + '\n')
     return dst
 
 
@@ -222,11 +185,48 @@ def r_locked(r):
     return l_case(s, turns, r.choice([None, None] + L_MODES))
 
 
+def fixed_cases():
+    """Inputs the random generator rarely makes (GAPS LMAPWXWY-T1)."""
+    on = [1] * 10
+    out = []
+    for code in range(32):
+        ch = chr(code)
+        for text in (ch, 'agy' + ch, ch + 'codex'):
+            out.append(e_case(('s', text)))
+        out.append(s_case(True, False, ('s', 'grok' + ch), 1, 'p1', [row(1, on, 1, '')]))
+        for project, scope in (('p' + ch, 'p' + ch), ('p' + ch, 'p'), ('p', 'p' + ch)):
+            out.append({'p': 'U', 'engine': 1, 'hasProject': 1, 'project': hd(project), 'servers': [row(1, on, 0, scope)]})
+            out.append(s_case(True, False, ('s', 'claude'), 1, project, [row(1, on, 0, scope)]))
+        for text in ('running' + ch, ch, 'stopping' + ch):
+            out.append(l_case('turns', [text], None))
+        for text in ('plan' + ch, ch, 'research' + ch):
+            out.append(l_case('turns', ['done'], text))
+    for e in range(10):
+        out.append({'p': 'U', 'engine': e, 'hasProject': 0, 'project': '-', 'servers': []})
+        out.append({'p': 'U', 'engine': e, 'hasProject': 0, 'project': '-', 'servers': [row(0, [0] * 10, 0, '')]})
+    for engine in [('s', ''), ('s', 'none'), ('s', 'Agy'), ('s', ' agy'), ('s', 'retired-agy'), ('i',), ('absent',)]:
+        if engine[0] != 'absent':
+            out.append(e_case(engine))
+        out.append(s_case(True, False, engine, 0, '', [row(1, on, 1, '')]))
+    for hp, project in ((0, ''), (1, '')):
+        for scope in ('', 'p1'):
+            out.append({'p': 'U', 'engine': 0, 'hasProject': hp, 'project': hd(project), 'servers': [row(1, on, 0, scope)]})
+            out.append(s_case(True, False, ('absent',), hp, project, [row(1, on, 0, scope)]))
+    for status in ('running', 'waiting-approval', 'stopping', ''):
+        out.append(l_case('turns', [status], None))
+    for mode in ('plan', 'research', ''):
+        out.append(l_case('turns', [None], mode))
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = [{'p': 'C'}]
     cases += [e_case(('s', s)) for s in E_STRINGS] + [e_case((k,)) for k in E_OTHER]
     cases += u_pins() + s_pins() + l_pins()
+    fixed = fixed_cases()
+    print(f'fixed cases: {len(fixed)}')
+    cases += fixed
     for _ in range(args.random):
         k = r.random()
         if k < 0.15:
@@ -278,9 +278,6 @@ def manifest(root):
     return mf
 
 
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }'
-
-
 def build(backend, tag, root=None):
     """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
@@ -295,8 +292,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -356,23 +352,28 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('id_name', '"opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];\n  return string_from',
-     '"opencode", "kiro", "qwen", "gemini", "copilot", "curser"];\n  return string_from'),
-    ('of_fallback', '    k = k + 1;\n  }\n  return 0;\n}', '    k = k + 1;\n  }\n  return 1;\n}'),
-    ('of_table_skip', 'while k < 10\n    invariant 0 <= k && k <= 10\n    invariant (len(value)',
-     'while k < 9\n    invariant 0 <= k && k <= 10\n    invariant (len(value)'),
-    ('of_nonstring', 'if !is_string {\n    return 0;\n  }', 'if !is_string {\n    return 1;\n  }'),
-    ('agy_code', 'const AGY: i64 = 2;', 'const AGY: i64 = 3;'),
-    ('usable_enabled', 'if enabled[i] != 0 && engine_on[i] != 0 && (', 'if engine_on[i] != 0 && ('),
-    ('usable_scope_all', '(scope_all[i] != 0 || (with_project && string_eq', '(scope_all[i] == 0 || (with_project && string_eq'),
-    ('usable_boolean', 'let with_project: bool = has_project && len(project) > 0;', 'let with_project: bool = has_project;'),
-    ('usable_project_eq', 'string_eq(vec_get::<String>(scope_project, i), project)', 'len(vec_get::<String>(scope_project, i)) == len(project)'),
-    ('session_temp', 'if !has_session || temporary {', 'if !has_session {'),
-    ('locked_stopping', 'string_eq(status, "stopping")', 'string_eq(status, "stopped")'),
-    ('locked_has_last', 'let replying: bool = has_last && (', 'let replying: bool = ('),
-    ('locked_plan', 'string_eq(mode, "plan")', 'string_eq(mode, "ask")'),
-    ('locked_and', '(has_mode && (string_eq(mode, "research") || string_eq(mode, "plan"))) || replying',
-     '(has_mode && (string_eq(mode, "research") || string_eq(mode, "plan"))) && replying'),
+    ('id_name', 'Engine::Cursor => { return "cursor"; }', 'Engine::Cursor => { return "curser"; }'),
+    ('of_fallback', '        None => { return RecordEngine::Live(Engine::Codex); }',
+     '        None => { return RecordEngine::Live(Engine::Claude); }'),
+    ('of_table_skip', 'if string_eq(id, "opencode") {', 'if string_eq(id, "opencode!") {'),
+    ('of_nonstring', '\n    None => { return RecordEngine::Live(Engine::Codex); }',
+     '\n    None => { return RecordEngine::Live(Engine::Claude); }'),
+    ('agy_code', 'if engine == RecordEngine::Live(Engine::Agy) {\n    return move out;',
+     'if engine == RecordEngine::Live(Engine::Grok) {\n    return move out;'),
+    ('usable_enabled', 'if s.enabled && engine_on(s.engines, engine) {', 'if engine_on(s.engines, engine) {'),
+    ('usable_scope_all', 'let mut ok: bool = s.scope_all;', 'let mut ok: bool = !s.scope_all;'),
+    ('usable_boolean', 'if len(p) > 0 && string_eq(q, p)', 'if string_eq(q, p)'),
+    ('usable_project_eq', 'string_eq(q, p) { ok = true; }', 'len(q) == len(p) { ok = true; }'),
+    ('session_temp', 'if s.temporary {', 'if s.temporary && !s.temporary {'),
+    ('locked_stopping', 'string_eq(s, "stopping")', 'string_eq(s, "stopped")'),
+    ('locked_no_status', 'let mut replying: bool = false;', 'let mut replying: bool = true;'),
+    ('locked_plan', 'string_eq(m, "plan")', 'string_eq(m, "ask")'),
+    ('locked_mode_needs_reply', '{ return true; }', '{ return replying; }'),
+    ('cursor_to_copilot', 'return Some(Engine::Cursor);', 'return Some(Engine::Copilot);'),
+    ('kiro_reads_qwen', 'Engine::Kiro => { return flags.kiro; }', 'Engine::Kiro => { return flags.qwen; }'),
+    ('retired_reads_true', 'RecordEngine::Retired(position) => { return false; }',
+     'RecordEngine::Retired(position) => { return true; }'),
+    ('session_ignores_project', 'engine_id_of(s.engine), s.project_id);', 'engine_id_of(s.engine), None);'),
 ]
 
 
@@ -420,17 +421,52 @@ def run_perf():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<13} n={n:<7} pruv {j['per_call_ns']:>10} hand {h['per_call_ns']:>10} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {j['peak']}/{h['peak']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        if sys.platform == 'linux':
+            for cell in args.cells.split(','):
+                ns, nv = cell.split(':')
+                kb = [subprocess.run([str(exe), 'rss', lane, str(args.rounds), ns, nv], capture_output=True, text=True,
+                                     check=True).stdout.strip() for lane in ('pruv', 'hand')]
+                print(f'  max RSS cell {cell}: pruv {kb[0]} kB, hand {kb[1]} kB')
+
+
+def shape(path):
+    """(types, fns) in file order: types with members; per fn the signature and its loop / reservation / push counts."""
+    src = re.sub(r'//[^\n]*', '', path.read_text())
+    src = re.sub(r'(?m)^#!?\[.*\n', '', src)
+
+    def norm(text):
+        text = re.sub(r'\s+', ' ', text).strip().replace('pub ', '').replace("&'static ", '&')
+        text = re.sub(r'Option<&(\w+)>', lambda m: 'Option<' + {'str': 'String'}.get(m[1], m[1]) + '>', text)
+        text = re.sub(r'&\[(\w+)\]', r'Vec<\1>', text)
+        text = re.sub(r'&Option<', 'Option<', text)
+        return re.sub(r'&(\w+)', r'\1', text).rstrip(',')
+
+    types = []
+    for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+        body = re.sub(r'\(\w+: (\w+)\)', r'(\1)', body)
+        types.append((kind, name, tuple(norm(m) for m in body.split(',') if m.strip())))
+    fns = []
+    for m in re.finditer(r'^(?:pub )?fn (\w+)\((.*?)\) -> ([^\n{!]+)', src, re.M | re.S):
+        body = src[m.end():src.index('\n}\n', m.end())]
+        counts = tuple(len(re.findall(p, body)) for p in
+                       (r'\bwhile ', r'Vec::with_capacity\(|vec_reserve::', r'\.push\(|vec_push::'))
+        fns.append((m[1], norm(m[2]), norm(m[3]), counts))
+    return types, fns
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd_ = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd_)} in hand, '
-          + ('same names in the same order' if pv == hd_ else f'DIFFER {pv} != {hd_}'))
-    return pv != hd_
+    """root.pruv against the hand: the same types and the same fns (signature, loops, pushes) in file order."""
+    (ht, hf), (pt, pf) = shape(HAND), shape(ROOT)
+    diffs = 0
+    for h, p in zip_longest(ht + hf, pt + pf):
+        if h != p:
+            diffs += 1
+            print(f'structure mismatch:\n  hand {h}\n  root {p}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

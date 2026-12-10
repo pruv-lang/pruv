@@ -1,8 +1,7 @@
 // LMAP-CB output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
-// run.py's lair copy holds lair.ts: the exact source lines at 653ace14 (src/shared/contracts.ts 472 and 475,
-// src/logic/engines.ts 4-6, src/logic/session-mcp-servers.ts 6-37), asserted line by line, so no Electron / node import
-// of those files is loaded. Node strips the types and runs the lines as written. No spec.ts: the port has no known
-// difference (README).
+// run.py's lair copy holds lair.ts: the judged lines at dc75b4738 of src/shared/contracts.ts, src/logic/engines.ts and
+// src/logic/session-mcp-servers.ts, cut by line number and checked by SHA-256, so no Electron / node import of those
+// files is loaded. Node strips the types and runs the lines as written. No spec.ts: the port has no known difference.
 // Encodings (harness.rs prints the same): `C` -> ENGINE_IDS `,`-joined `|` RETIRED_ENGINE_IDS `,`-joined; `E` ->
 // `<engine code>,<isRetiredEngine 0|1>` (code: ENGINE_IDS position, a retired id 10 + its position); `U` / `S` ->
 // `<count>|<server indices ,-joined>`; `L` -> 0|1.
