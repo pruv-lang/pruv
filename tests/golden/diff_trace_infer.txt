@@ -1058,7 +1058,8 @@ must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	--infer=
 must_reject|tests/must_reject/gapfix25_alias_twice.pruv	1 case: obl=0 1	--infer=23dfeae2a4b6
 must_reject|tests/must_reject/gapfix25_call_len.pruv	1 case: obl=3 1	--infer=a2ed74ba0e7c
 must_reject|tests/must_reject/gapfix25_contract.pruv	1 case: obl=0 1	--infer=bc806b017b30
-must_reject|tests/must_reject/gapfix25_entry.pruv	1 case: obl=0 1	--infer=83d1932b6d07
+must_reject|tests/must_reject/gapfix25_entry_growth.pruv	1 case: obl=1 1	--infer=6bc196442bc9
+must_reject|tests/must_reject/gapfix25_entry_old_len.pruv	1 case: obl=2 1	--infer=d611083459b5
 must_reject|tests/must_reject/gapfix25_field_len.pruv	1 case: obl=3 1	--infer=e3c39b48163e
 must_reject|tests/must_reject/gapfix25_immutable.pruv	1 case: obl=0 1	--infer=a08a6a28b686
 must_reject|tests/must_reject/gapfix25_index_read.pruv	1 case: obl=0 1	--infer=758c0ebb7612
@@ -1991,7 +1992,6 @@ must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: obl=0 1	--infer
 must_reject|tests/must_reject/r6p_8_state_position.pruv	1 case: obl=0 1	--infer=2d6ff89fe778
 must_reject|tests/must_reject/r6p_8_str_inout.pruv	1 case: obl=0 1	--infer=e71b21924ae8
 must_reject|tests/must_reject/r6p_8_str_take.pruv	1 case: obl=0 1	--infer=a558d5ba27de
-must_reject|tests/must_reject/r6p_8_string_inout.pruv	1 case: obl=0 1	--infer=fe5891993b05
 must_reject|tests/must_reject/r6p_8_vec_inout.pruv	1 case: obl=0 1	--infer=b725e6a49f62
 must_reject|tests/must_reject/r6p_8_vec_invariant.pruv	1 case: obl=0 1	--infer=a53f045f8575
 must_reject|tests/must_reject/r6p_8_vec_nested.pruv	1 case: obl=0 1	--infer=bbc2b4e2f145
@@ -2814,6 +2814,7 @@ runtime|tests/runtime/g9_r26_ctor_payload_select.pruv	1 case: obl=6 1	--infer=89
 runtime|tests/runtime/g9_r27_ctor_copy_budget.pruv	1 case: obl=3 1	--infer=25b102bf0d5a
 runtime|tests/runtime/g9_r28_ctor_scalar_select.pruv	1 case: obl=5 1	--infer=0aee57170603
 runtime|tests/runtime/g9_r29_ret_move_position.pruv	1 case: obl=35 1	--infer=ea27c0a2c687
+runtime|tests/runtime/gapfix25_rt_entry_string.pruv	1 case: obl=12 1	--infer=df9f60ce8cf6
 runtime|tests/runtime/gapfix25_rt_inout_string.pruv	1 case: obl=53 1	--infer=8544de1007d7
 runtime|tests/runtime/gapfix25_rt_inout_string_nv.pruv	1 case: obl=53 1	--infer=dcaf3cc554fd
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	--infer=9fa87e953500

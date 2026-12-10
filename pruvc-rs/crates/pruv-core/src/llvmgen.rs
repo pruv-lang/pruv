@@ -2013,6 +2013,14 @@ pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
         || host_nested_vec_ret(f).is_some()
         // LG7-8 (R-6f-12b): a nested parameter's row views come from the Rust binding only
         || f.params.iter().any(|p| host_nested_param(f, p))
+        // LG7-9 (R-6g-14a): an `inout String` parameter is `&mut String` for the Rust binding only
+        || f.params.iter().any(host_inout_string)
+}
+
+/// LG7-9 (R-6g-14a): an `inout String` entry parameter. The `__typed` entry takes a pointer to the host's
+/// `{ptr, len, cap}` slot and hands it to the body as the body's own inout String slot.
+pub(crate) fn host_inout_string(p: &Param) -> bool {
+    p.mode_pos.is_some() && p.ty == "string"
 }
 
 /// LG-27 (LLVM half): a bare `Vec<String>` entry result leaves through the out pointer as an R-6p-13 descriptor of
@@ -16133,7 +16141,8 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
         (!bad && ok == total).then_some(edges)
     };
     for (f, mk) in prog.functions.iter().zip(&x.fns) {
-        if !mk.host_entry || f.params.iter().any(|p| mixed_vec_string(tt, f, p)) { continue; }
+        // LG7-9 (R-6g-14a): an `inout String` entry keeps its `__typed` symbol (no host-view twin)
+        if !mk.host_entry || f.params.iter().any(|p| mixed_vec_string(tt, f, p) || host_inout_string(p)) { continue; }
         for p in &f.params {
             if !plain(f, &p.name, &p.ty) || host_vec_struct_any(tt, &p.ty).is_none() || !host_descriptor(tt, &p.ty) {
                 continue;

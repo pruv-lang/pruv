@@ -1,0 +1,30 @@
+// LG7-9 (R-6g-14a): a root `pub fn` takes `inout out: String` (Rust `out: &mut String`) on both back ends: an empty
+// host buffer, spare capacity (the host block is kept), growth past the capacity, multi-byte UTF-8, a whole replacement
+// and a `len(old(out))` postcondition the caller can rely on.
+fn put_tag(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 100000 && len(t) < 1000
+  ensures len(s) == len(old(s)) + len(t) + 2
+{
+  s = string_push_char(move s, '<');
+  s = string_push_str(move s, t);
+  s = string_push_char(move s, '>');
+}
+pub fn write_to(s: str, inout out: String) -> () ! alloc
+  requires len(out) + len(s) <= 1099511627776
+  ensures len(out) == len(old(out)) + len(s)
+{
+  out = string_push_str(move out, s);
+}
+pub fn tag(t: str, inout out: String) -> () ! alloc
+  requires len(out) < 100000 && len(t) < 1000
+  ensures len(out) == len(old(out)) + len(t) + 2
+{
+  put_tag(inout out, t);
+}
+pub fn reset(inout out: String) -> i64 ! alloc
+  ensures len(out) == 3 && result == len(old(out))
+{
+  let n: i64 = len(out);
+  out = string_from("new");
+  return n;
+}

@@ -861,10 +861,17 @@ fn struct_inout_abi_error_at(
             return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
                 format!("host entry {name} returns a borrowed or static view, which has no C ABI"), "use Rust raw_entries crate or unsafe")));
         }
+        if host && prog.raw_entries.as_deref() == Some("c") && f.params.iter().any(|p| p.mode_pos.is_some() && p.ty == "string") {
+            // R-6g-14a (LG7-9): `&mut String` has no C ABI; only the typed entry of the Rust binding takes it
+            let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
+            return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
+                format!("host entry {name} takes an inout String parameter, which has no C ABI"), "use Rust raw_entries crate or unsafe")));
+        }
         if entries_only && !host {
             continue;
         }
         if f.params.iter().enumerate().any(|(j,p)| p.mode_pos.is_some() && !GType::from_key(&p.ty).is_array()
+            && !(host && p.ty == "string")
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && crate::llvmgen::float_signature(f, &tt)
                 && tt.decl(&p.ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls)))
             && !(host && !entries_only && prog.raw_entries.as_deref() != Some("c") && j == 0 && crate::llvmgen::host_state(&tt, p).is_some())) {
@@ -1964,7 +1971,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         let mut ps: Vec<&str> = Vec::new();
         for p in &f.params {
-            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if p.take && p.ty == "array_u8" {
+            if p.take && crate::llvmgen::host_tuple(&tt,&p.ty).is_some() { ps.push("*mut i64"); } else if crate::llvmgen::host_inout_string(p) {
+                ps.push("*mut pruv_owned::PruvOwnedRaw"); // LG7-9 (R-6g-14a): the host String's slot, rebuilt after the call
+            } else if p.take && p.ty == "array_u8" {
                 ps.push("*mut pruv_owned::PruvOwnedRaw"); // LMAPAL-G3
             } else if crate::llvmgen::host_opt_vec_param(p) {
                 ps.extend(["i64", "*const pruv_owned::PruvOwnedRaw"]);
@@ -2060,7 +2069,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             .params
             .iter()
             .map(|p| {
-                if crate::llvmgen::sealed_record(&tt, &p.ty).is_some() {
+                if crate::llvmgen::host_inout_string(p) {
+                    format!("{}: &mut ::std::string::String", p.name) // LG7-9 (R-6g-14a)
+                } else if crate::llvmgen::sealed_record(&tt, &p.ty).is_some() {
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, p.ty)
                 } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&p.ty) {
                     format!("{}: {}{}",p.name,if p.take { "" } else { "&" },tuple_rust_ty(&tt,s))
@@ -2134,7 +2145,24 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut hv_keep = false;
         let mut hv_slots: Vec<String> = Vec::new();
         for p in &f.params {
-            if p.take && p.ty == "array_u8" {
+            if crate::llvmgen::host_inout_string(p) {
+                // LG7-9 (R-6g-14a): the `__typed` entry takes the String unchecked, so its 2^40 length bound is checked
+                // here first. Nothing writes `*out` before the call: the entry's checks of the other inputs and the
+                // `requires` run first, and a stop exits the process (R-6p-11) with `*out` untouched. A non-empty String
+                // with capacity <= 2^40 lends its own block (real capacity); the body grows it in place
+                // (PRUV_RUST_ALLOCATOR: the same allocator) and the UPDATED slot is written over `*out` without dropping
+                // the old value (its block is the slot's). An empty String goes over as null / 0 / 0 and a capacity
+                // above 2^40 as an exact-capacity copy; both leave `*out` owning its block, so plain assignment drops it
+                let w = format!("pruv__w_{}", p.name);
+                pre.insert(len_checks, len_bound_stop(&p.name).replace("(array length)", "(str length)"));
+                len_checks += 1;
+                let f = format!("pruv__f_{}", p.name);
+                pre.push(format!("let {f} = {0}.is_empty() || {0}.capacity() > 1 << 40;", p.name));
+                pre.push(format!("let mut pruv__c_{0} = ::std::mem::ManuallyDrop::new(if {f} && !{0}.is_empty() {{ {0}.as_bytes().to_vec() }} else {{ ::std::vec::Vec::new() }});", p.name));
+                pre.push(format!("let mut {w} = if {0}.is_empty() {{ pruv_owned::PruvOwnedRaw {{ data: ::std::ptr::null_mut(), len: 0, cap: 0 }} }} else {{ let pruv__v: &mut ::std::vec::Vec<u8> = if {f} {{ &mut pruv__c_{0} }} else {{ {0}.as_mut_vec() }}; pruv_owned::PruvOwnedRaw {{ data: pruv__v.as_mut_ptr(), len: pruv__v.len() as i64, cap: pruv__v.capacity() as i64 }} }};", p.name));
+                args.push(format!("&mut {w}"));
+                post.push(format!("if {f} {{ *{0} = pruv__adopt_string({w}.data, {w}.len, {w}.cap); }} else {{ ::std::ptr::write({0}, pruv__adopt_string({w}.data, {w}.len, {w}.cap)); }}", p.name));
+            } else if p.take && p.ty == "array_u8" {
                 // LMAPAL-G3: the Vec's own block moves to the entry (no copy). Capacity >= 1: the take handoff finds its
                 // buffer by address, so a later growth must not start from null
                 let w = format!("pruv__w_{}", p.name);
@@ -3535,6 +3563,30 @@ mod tests {
         let check = |n: &str| s.find(&format!("if ({n}.len() as u64) > (1u64 << 40)")).unwrap();
         let first_move = s.find("::std::mem::ManuallyDrop::new(a)").unwrap();
         assert!(check("a") < check("b") && check("b") < check("c") && check("c") < first_move, "{s}");
+        assert!(s.contains("pruv_runtime_rust_allocator_v2"), "{s}");
+    }
+
+    #[test]
+    fn inout_string_checks_first_and_writes_back_after_call() {
+        // LG7-9 (R-6g-14a): `out: &mut String`; the 2^40 bound is checked first, nothing writes `*out` before the call
+        // (empty = null / 0 / 0, an over-2^40 capacity copied), the updated slot is written back after
+        let mut prog = crate::parser::parse_source("
+            pub fn w(s: str, inout out: String) -> () ! alloc requires len(out) < 100 { out = string_push_str(move out, s); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        prog.explicit = Some(Explicit { fns: vec![FnMark { is_pub: true, host_entry: true, disp: "w".into() }], ..Explicit::default() });
+        let s = gen_bindings(&prog).unwrap();
+        assert!(s.contains("pub fn w(s: &str, out: &mut ::std::string::String) {"), "{s}");
+        assert!(s.contains("fn pruv_abi_w__typed(p0: *const u8, p1: i64, p2: *mut pruv_owned::PruvOwnedRaw);"), "{s}");
+        let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
+        let check = at("if (out.len() as u64) > (1u64 << 40) { let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!(\"pruv: invalid representation: {} (str length)\\n\", out.len())); ::std::process::exit(101) }");
+        let take = at("let pruv__f_out = out.is_empty() || out.capacity() > 1 << 40;");
+        let call = at("pruv_abi_w__typed(s.as_ptr(), s.len() as i64, &mut pruv__w_out);");
+        let adopt = at("if pruv__f_out { *out = pruv__adopt_string(pruv__w_out.data, pruv__w_out.len, pruv__w_out.cap); } else { ::std::ptr::write(out, pruv__adopt_string(pruv__w_out.data, pruv__w_out.len, pruv__w_out.cap)); }");
+        assert!(!s.contains("::std::mem::take(out)") && !s.contains("shrink_to_fit"), "{s}");
+        assert!(check < take && take < call && call < adopt, "{s}");
+        assert!(s.contains("let mut pruv__w_out = if out.is_empty() { pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 } }"), "{s}");
+        assert!(s.contains("if pruv__f_out && !out.is_empty() { out.as_bytes().to_vec() }"), "{s}");
         assert!(s.contains("pruv_runtime_rust_allocator_v2"), "{s}");
     }
 

@@ -1,2 +1,3 @@
-// spec: R-6p-13 R-6f-4 reject
+// spec: R-6p-13 R-6f-4 R-6g-14a accept
+// LG7-9: a root entry with an `inout String` parameter has only the `__typed` entry (no raw C symbol)
 pub fn edit(inout s: String) -> i64 { return len(s); }

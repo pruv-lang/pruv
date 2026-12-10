@@ -1138,7 +1138,8 @@ must_reject|must_reject/g9p_unit_phase_equal.pruv	2 cases: exit 2	llvm=069729492
 must_reject|must_reject/gapfix25_alias_twice.pruv	2 cases: exit 2	llvm=f3f504d51833	rust=f3f504d51833
 must_reject|must_reject/gapfix25_call_len.pruv	2 cases: exit 2	llvm=a852d4672148	rust=a852d4672148
 must_reject|must_reject/gapfix25_contract.pruv	2 cases: exit 2	llvm=b7a1dcc92c54	rust=b7a1dcc92c54
-must_reject|must_reject/gapfix25_entry.pruv	2 cases: exit 2	llvm=ac7f5f9796ef	rust=ac7f5f9796ef
+must_reject|must_reject/gapfix25_entry_growth.pruv	2 cases: exit 2	llvm=a5a060e3d85d	rust=a5a060e3d85d
+must_reject|must_reject/gapfix25_entry_old_len.pruv	2 cases: exit 2	llvm=ac740e8be4bb	rust=ac740e8be4bb
 must_reject|must_reject/gapfix25_field_len.pruv	2 cases: exit 2	llvm=f90429ca2397	rust=f90429ca2397
 must_reject|must_reject/gapfix25_immutable.pruv	2 cases: exit 2	llvm=ed8244ec1802	rust=ed8244ec1802
 must_reject|must_reject/gapfix25_index_read.pruv	2 cases: exit 2	llvm=5dc75c8f8319	rust=5dc75c8f8319
@@ -2071,7 +2072,6 @@ must_reject|must_reject/r6p_8_state_invariant.pruv	2 cases: exit 2	llvm=96f7e71e
 must_reject|must_reject/r6p_8_state_position.pruv	2 cases: exit 2	llvm=a01ac2b743fe	rust=a01ac2b743fe
 must_reject|must_reject/r6p_8_str_inout.pruv	2 cases: exit 2	llvm=8f2e568458da	rust=8f2e568458da
 must_reject|must_reject/r6p_8_str_take.pruv	2 cases: exit 2	llvm=9a980d1d1cf7	rust=9a980d1d1cf7
-must_reject|must_reject/r6p_8_string_inout.pruv	2 cases: exit 2	llvm=62eabd940eb4	rust=62eabd940eb4
 must_reject|must_reject/r6p_8_vec_inout.pruv	2 cases: exit 2	llvm=4290877c8a6c	rust=4290877c8a6c
 must_reject|must_reject/r6p_8_vec_invariant.pruv	2 cases: exit 2	llvm=7b3a86a922b2	rust=7b3a86a922b2
 must_reject|must_reject/r6p_8_vec_nested.pruv	2 cases: exit 2	llvm=331a2399aed1	rust=331a2399aed1
@@ -3540,6 +3540,9 @@ runtime|runtime/g9_r27_ctor_copy_budget [--no-verify]	2 cases: exit 2	llvm=68d0a
 runtime|runtime/g9_r28_ctor_scalar_select [--no-verify]	2 cases: exit 2	llvm=17b3cfba7546	rust=35b419778420
 runtime|runtime/g9_r28_ctor_scalar_select [default]	2 cases: exit 2	llvm=731271452cad	rust=1420017c6974
 runtime|runtime/g9_r29_ret_move_position [--no-verify]	2 cases: exit 2	llvm=0784c24064e1	rust=e828af5deb90
+runtime|runtime/gapfix25_rt_entry_string [--no-verify]	2 cases: exit 2	llvm=80b03472ab2b	rust=612165a27114
+runtime|runtime/gapfix25_rt_entry_string [--trust-callers]	2 cases: exit 2	llvm=e595fd2ce40e	rust=79195e8bd00d
+runtime|runtime/gapfix25_rt_entry_string [default]	2 cases: exit 2	llvm=b79b8dcddf7b	rust=152fa9619db4
 runtime|runtime/gapfix25_rt_inout_string	2 cases: exit 2	llvm=7c92202aefc5	rust=34aa7a642d97
 runtime|runtime/gapfix25_rt_inout_string_nv	2 cases: exit 2	llvm=14610c69768c	rust=ec9208b2f7d9
 runtime|runtime/gapfix2_entry_view_bad [--no-verify]	2 cases: exit 2	llvm=306bda3cdbcf	rust=87a435f4e32e
