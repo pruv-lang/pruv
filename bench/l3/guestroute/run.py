@@ -1,20 +1,24 @@
-"""LMAP-CL runner: generated channel cases (boundaries + random) judged by Node on the Lair source at cabeafa5
-(src/desktop/guest-events.ts, the whole file): the judge drives the Lair closure and a rebuilt host fed by the hand Rust
-and Pruv route codes with fake deps that log their calls, and compares the logs (LMAP-O form). Hand Rust and Pruv on
+"""LMAP-CL / LMAP-XY runner: generated channel cases (boundaries + random) judged by Node on the Lair source at dc75b4738
+(src/desktop/guest-events.ts, the whole file, and src/shared/ipc-channels.ts line 397): the judge drives the Lair closure and a rebuilt host fed by the hand Rust
+and Pruv routes with fake deps that log their calls, and compares the logs (LMAP-O form). Hand Rust and Pruv on
 rs/rust and rs/llvm; the two constant tables via their count / at fns; mutants of root.pruv; a structure check; a perf
 smoke cell for guest_event_route (M = 100 channels, L = 100,000 channels) against hand. Entries take `str` and return
-i64 / bool / `String`, so every case runs on both back ends.
+usize / `Option<Route>` / bool / `String`, so every case runs on both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'cabeafa5'
+REPO = HERE.parents[2]
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 GUEST_EVENTS = 'src/desktop/guest-events.ts'
+IPC_CHANNELS = 'src/shared/ipc-channels.ts'
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -24,7 +28,7 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=11)
 ap.add_argument('--cells', default='M,L', help='perf cells')
-ap.add_argument('--lair-copy', help=f'a folder holding {GUEST_EVENTS} at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help=f'a folder holding {GUEST_EVENTS} and {IPC_CHANNELS} at LAIR_COMMIT (lanes without the Lair repo)')
 ap.add_argument('--mutants', help='a slice a:b of MUTANTS')
 ap.add_argument('--no-verify', action='store_true', help='pass --no-verify to pruvc')
 args = ap.parse_args()
@@ -33,12 +37,17 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/guestroute.rs'
 
-# The whole file at LAIR_COMMIT, asserted line by line (sha256 prefix of each of the 37 lines) and as a whole, so a
-# different file cannot pass. The judge copy appends one line exporting the two constant sets.
-SOURCE_HASH = 'ca348e167c3e7e87'
-LINE_HASHES = ('5d25e2 5fcb11 e3b0c4 5f3666 e3b0c4 8ef5ff e3b0c4 4452f6 0b74f8 ba0316 b78e67 9ab074 f1f1ca f2713a 52156f '
-               'b7f2fa cfdb33 d10b36 e3b0c4 c4fb1c 1a80f6 6bf074 f85b85 b8648d 32cf41 e05ed9 1dbf42 6178be ee65c3 02b467 '
-               'e0e500 28d867 6792b8 373d48 1b28bf 5c0254 d10b36').split()
+# guest-events.ts at LAIR_COMMIT, asserted line by line (sha256 prefix of each of the 41 lines) and as a whole, so a
+# different file cannot pass. In the judge copy line 3's import specifier gets the `.ts` extension Node ESM needs, and
+# one line exporting the two constant sets is appended. Of ipc-channels.ts only line 397 is used (the whole file
+# imports modules the judge does not need), asserted by line number and sha256 prefix.
+SOURCE_HASH = 'a79399480fa542bb'
+LINE_HASHES = (
+               '5d25e2 5fcb11 535f1a e3b0c4 5f3666 e3b0c4 67ad41 e3b0c4 4452f6 0b74f8 ba0316 b78e67 9ab074 f1f1ca f2713a '
+               '52156f b7f2fa cfdb33 4c28d9 8f2f4c d10b36 e3b0c4 c4fb1c 1a80f6 6bf074 f85b85 b8648d 32cf41 236c42 e05ed9 '
+               '1dbf42 6178be ee65c3 02b467 e0e500 28d867 6792b8 373d48 1b28bf 5c0254 d10b36').split()
+IPC_LINE, IPC_LINE_HASH = 397, '3d487f767b0ffea9'
+SPECIFIER = ("'../shared/ipc-channels'", "'../shared/ipc-channels.ts'")
 EXPORT_LINE = 'export { FORWARD_TO_WINDOW, REMOTE_LIBRARY_EVENTS };\n'
 N_ARGS = 14  # judge.mjs ARGS
 
@@ -54,15 +63,21 @@ def lair_copy():
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
-    dst.mkdir()
     s = source_text(GUEST_EVENTS)
     lines = s.split('\n')
     assert lines[-1] == '' and len(lines) - 1 == len(LINE_HASHES), len(lines)
     for k, (line, h) in enumerate(zip(lines, LINE_HASHES)):
         assert hashlib.sha256(line.encode()).hexdigest()[:6] == h, f'line {k + 1} differs'
     assert hashlib.sha256(s.encode()).hexdigest()[:16] == SOURCE_HASH
-    print(f'source: {len(LINE_HASHES)} lines of {GUEST_EVENTS} match {LAIR_COMMIT} (each line and the whole)')
-    (dst / 'lair.ts').write_text(s + EXPORT_LINE)
+    assert lines[2].count(SPECIFIER[0]) == 1
+    lines[2] = lines[2].replace(*SPECIFIER)
+    ipc = source_text(IPC_CHANNELS).split('\n')[IPC_LINE - 1]
+    assert hashlib.sha256(ipc.encode()).hexdigest()[:16] == IPC_LINE_HASH, f'{IPC_CHANNELS} line {IPC_LINE} differs'
+    for path, text in ((GUEST_EVENTS, '\n'.join(lines) + EXPORT_LINE), (IPC_CHANNELS, ipc + '\n')):
+        (dst / path).parent.mkdir(parents=True, exist_ok=True)
+        (dst / path).write_text(text)
+    print(f'source: {len(LINE_HASHES)} lines of {GUEST_EVENTS} (each line and the whole) and {IPC_CHANNELS} line '
+          f'{IPC_LINE} match {LAIR_COMMIT}')
     return dst
 
 
@@ -75,13 +90,19 @@ ROUTED = ['lair:attention', 'remote:attention-count', 'remote:speech-status', 'l
           'remote:permission', 'remote:devices-changed', 'remote:restarting', 'lair:browser-downloads-changed',
           'lair:browser-history-changed', 'lair:browser-bookmarks-changed', 'lair:changed', 'lair:error',
           'lair:draft-changed', 'lair:notes-changed', 'lair:boards-changed', 'lair:file-changed',
-          'lair:workspace-changed', 'lair:coedit', 'lair:comments-changed']
-assert len(ROUTED) == 20
+          'lair:workspace-changed', 'lair:coedit', 'lair:comments-changed', 'remote:theme-changed',
+          'lair:browser-detected']
+assert len(ROUTED) == 22
 # other channels a host or a window uses, prefix-only, empty, odd bytes
 OTHERS = ['', 'remote:', 'lair:', 'remote', 'lair', ':', 'lair:remote-event', 'remote:attention', 'lair:attention-count',
           'remote:app-command', 'lair:speech-status', 'lair:hello', 'lair:permission', 'remote:changed',
           'remote:browser-history-changed', 'lair:status', 'lair:browser-downloads', 'remote:app-command-reply',
-          'internal:dictation', 'lair:changed\0', '\0', 'lair:파일-changed', '원격:hello', 'lair:changed😀', 'ℒair:changed']
+          'internal:dictation', 'lair:changed\0', '\0', 'lair:파일-changed', '원격:hello', 'lair:changed😀', 'ℒair:changed',
+          'remote:theme-read', 'remote:theme-transfer', 'lair:theme-changed', 'remote:browser-detected',
+          'lair:browser-detect']
+# fixed cases (LMAPWXWY-T1): every routed name with each control character, '"', '\\', U+2028, U+2029 and U+FEFF
+# appended and prepended, those characters alone, and the empty channel. A lone surrogate cannot be a Rust str: host-side.
+ODD_CHARS = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
 
 
 def near(r, s):
@@ -123,11 +144,11 @@ def gen_cases():
         else:
             s = r.choice(OTHERS)
         chans.append((s, r.randrange(N_ARGS)))
+    generated = len(chans)
+    fixed = [''] + ODD_CHARS + [t for s in ROUTED for ch in ODD_CHARS for t in (s + ch, ch + s)]
+    chans += [(s, k % N_ARGS) for k, s in enumerate(fixed)]
+    print(f'cases: {generated} generated + {len(chans) - generated} fixed')
     return [(hx(s), a) for s, a in chans]
-
-
-GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
-GLUE_RUST = ''
 
 
 def manifest(root):
@@ -149,12 +170,10 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'guestroute', str(out))
-        if err:
-            raise RuntimeError(err)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, sol['ll'], REPO / 'pruvc/runtime.c', rustc=g.RUSTC)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', GLUE_LLVM if sol['ll'] else GLUE_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -236,27 +255,30 @@ def run_cases(cases):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('fw_entry', '"lair:notes-changed", "lair:boards-changed",\n    "lair:file-changed", "lair:workspace-changed", "lair:coedit", "lair:comments-changed"\n  ];\n  let mut i',
-     '"lair:notes-changed", "lair:boards-changed",\n    "lair:file-changed", "lair:workspace-changed", "lair:coedit", "lair:comment-changed"\n  ];\n  let mut i'),
-    ('fw_skip_last', '  while i < len(table)\n    invariant 0 <= i && i <= len(table)\n    decreases len(table) - i\n  {\n    if string_eq(channel, table[i]) {\n      return true;\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// REMOTE_LIBRARY_EVENTS.has',
-     '  while i + 1 < len(table)\n    invariant 0 <= i && i <= len(table)\n    decreases len(table) - i\n  {\n    if string_eq(channel, table[i]) {\n      return true;\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// REMOTE_LIBRARY_EVENTS.has'),
-    ('lib_entry', '"lair:browser-history-changed", "lair:browser-bookmarks-changed"];\n  let mut i',
-     '"lair:browser-history-changed", "lair:browser-bookmark-changed"];\n  let mut i'),
-    ('remote_entry', '"remote:devices-changed", "remote:restarting"];\n  let mut i',
-     '"remote:devices-changed", "remote:restarted"];\n  let mut i'),
-    ('fw_at_entry', '"lair:file-changed", "lair:workspace-changed", "lair:coedit", "lair:comments-changed"\n  ];\n  return',
-     '"lair:file-changed", "lair:workspace-changed", "lair:coedits", "lair:comments-changed"\n  ];\n  return'),
+    ('fw_entry', '"lair:coedit", "lair:comments-changed"\n  ];\n  let mut i',
+     '"lair:coedit", "lair:comment-changed"\n  ];\n  let mut i'),
+    ('fw_skip_last', '  while i < len(table)\n    invariant i <= len(table)\n    decreases len(table) - i\n  {\n    if string_eq(channel, table[i]) {\n      return true;\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// REMOTE_LIBRARY_EVENTS.has',
+     '  while i < 8 && i < len(table)\n    invariant i <= len(table)\n    decreases len(table) - i\n  {\n    if string_eq(channel, table[i]) {\n      return true;\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// REMOTE_LIBRARY_EVENTS.has'),
+    ('lib_entry', '"lair:browser-bookmarks-changed",\n    "lair:browser-detected"\n  ];\n  let mut i',
+     '"lair:browser-bookmark-changed",\n    "lair:browser-detected"\n  ];\n  let mut i'),
+    ('lib_detected_dropped', '"lair:browser-bookmarks-changed",\n    "lair:browser-detected"\n  ];\n  let mut i',
+     '"lair:browser-bookmarks-changed",\n    "lair:browser-bookmarks-changed"\n  ];\n  let mut i'),
+    ('remote_entry', '"remote:devices-changed", "remote:restarting"\n  ];\n  let mut i',
+     '"remote:devices-changed", "remote:restarted"\n  ];\n  let mut i'),
+    ('fw_at_entry', '"lair:coedit", "lair:comments-changed"\n  ];\n  return',
+     '"lair:coedits", "lair:comments-changed"\n  ];\n  return'),
     ('fw_count', '  ensures result == 9\n{\n  return 9;', '  ensures result == 8\n{\n  return 8;'),
-    ('lib_count', '  ensures result == 3\n{\n  return 3;', '  ensures result == 2\n{\n  return 2;'),
-    ('route_attention', '  if string_eq(channel, "lair:attention") {\n    return 1;',
-     '  if string_eq(channel, "lair:attention") {\n    return 4;'),
+    ('lib_count', '  ensures result == 4\n{\n  return 4;', '  ensures result == 3\n{\n  return 3;'),
+    ('route_attention', 'return Some(Route::Attention);', 'return Some(Route::AppCommand);'),
     ('route_count_name', '"remote:attention-count"', '"lair:attention-count"'),
-    ('route_speech', '  if string_eq(channel, "remote:speech-status") {\n    return 3;',
-     '  if string_eq(channel, "remote:speech-status") {\n    return 0;'),
-    ('route_lib_as_fw', '  if is_remote_library_event(channel) {\n    return 6;',
-     '  if is_remote_library_event(channel) {\n    return 7;'),
-    ('route_remote_as_lib', '  if is_remote_event(channel) {\n    return 5;', '  if is_remote_event(channel) {\n    return 6;'),
-    ('route_drop', '    return 7;\n  }\n  return 0;', '    return 7;\n  }\n  return 7;'),
+    ('route_speech', 'return Some(Route::SpeechStatus);', 'return None;'),
+    ('theme_line_dropped', '  if string_eq(channel, "remote:theme-changed") {\n    return Some(Route::ThemeChanged);\n  }\n', ''),
+    ('theme_as_app_command', 'return Some(Route::ThemeChanged);', 'return Some(Route::AppCommand);'),
+    ('route_lib_as_fw', '  if is_remote_library_event(channel) {\n    return Some(Route::RemoteLibraryEvent);',
+     '  if is_remote_library_event(channel) {\n    return Some(Route::ForwardToWindow);'),
+    ('route_remote_as_lib', '  if is_remote_event(channel) {\n    return Some(Route::RemoteEvent);',
+     '  if is_remote_event(channel) {\n    return Some(Route::RemoteLibraryEvent);'),
+    ('route_drop', '  }\n  return None;\n}', '  }\n  return Some(Route::ForwardToWindow);\n}'),
     ('perm_name', '  return string_eq(channel, "remote:permission");', '  return string_eq(channel, "remote:hello");'),
 ]
 
@@ -288,7 +310,7 @@ def run_mutants(cases):
             if rerr:
                 status = 'detected (runner failed)'
             else:
-                # the pruv lane of a mutant: rebuild the host logs from its route codes
+                # the pruv lane of a mutant: rebuild the host logs from its routes
                 mjudged, _ = judge(cases, mports)
                 n = len(diffs_of(cases, mports, mjudged, lanes=('pruv',)))
                 if not tables_ok(exe, tab):
@@ -319,14 +341,15 @@ def run_perf():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<9} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak B {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
+    pat = re.compile(r'^(?:pub )?(?:fn|enum|struct) (\w+)', re.M)
     pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
+    print(f'structure: {len(pv)} items in root.pruv, {len(hd)} in hand, '
           + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
     return pv != hd
 
