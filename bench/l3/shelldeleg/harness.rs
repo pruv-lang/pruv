@@ -1,9 +1,10 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-AJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text); a key list is
-// `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@: `.as_bytes()` on rs/rust,
-// `.as_slice()` of the PruvText an rs/llvm entry returns. An Option<String> result is a std String on both backends.
-// Both backends build the target / mark entries (LMAPAJ-G1 closed by LG-LLVM-4).
+// LMAP-AJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times the hand and Pruv
+// lanes in alternation; `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the
+// max RSS of that process). The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the
+// empty text); a key list is `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@:
+// `.as_bytes()` on rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns. An Option<String> result is a std
+// String on both backends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -13,9 +14,15 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -103,34 +110,59 @@ fn inputs(n: usize) -> Vec<String> {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
+type Lane<'a> = (&'static str, Box<dyn Fn() -> u64 + 'a>);
+
+// hand / Pruv pairs, in this order
+fn lanes<'a>(it: &'a [String], hk: &'a Vec<String>, pk: &'a Vec<String>, n: usize) -> Vec<Lane<'a>> {
+    let mut lanes: Vec<Lane<'a>> = vec![
+        ("key_hand", Box::new(move || (0..n).map(|i| hand::shell_script_key(black_box(&it[i])).len() as u64).sum())),
+        ("key_pruv", Box::new(move || (0..n).map(|i| sol::shell_script_key(black_box(&it[i]))@SB@.len() as u64).sum())),
+    ];
+    tm_lanes(&mut lanes, it, hk, pk, n);
+    lanes
+}
+
+fn key_names() -> Vec<String> { vec!["my-delegate.sh".to_string(), "run.cmd".to_string()] }
+
 fn perf(rounds: usize, n: usize) {
     let it = inputs(n);
-    let names = vec!["my-delegate.sh".to_string(), "run.cmd".to_string()];
+    let names = key_names();
     let hk = hand::configure_shell_scripts(&names);
     let pk = sol::configure_shell_scripts(&names);
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("key_hand", Box::new(|| (0..n).map(|i| hand::shell_script_key(black_box(&it[i])).len() as u64).sum())),
-        ("key_pruv", Box::new(|| (0..n).map(|i| sol::shell_script_key(black_box(&it[i]))@SB@.len() as u64).sum())),
-    ];
-    tm_lanes(&mut lanes, &it, &hk, &pk, n);
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+    for pair in lanes(&it, &hk, &pk, n).chunks(2) {
+        let mut times = [Vec::new(), Vec::new()];
+        let mut sums = [0u64; 2];
+        for lane in pair { black_box((lane.1)()); }
+        for round in 0..rounds {
+            for k in 0..2 {
+                let j = (round + k) % 2;
+                let t = Instant::now();
+                sums[j] = black_box((pair[j].1)());
+                times[j].push(t.elapsed().as_nanos());
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
+        for j in 0..2 {
+            let (name, m, s) = (pair[j].0, median(times[j].clone()), sums[j]);
+            println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"check\":{s}}}");
+        }
     }
 }
 
-fn tm_lanes<'a>(lanes: &mut Vec<(&str, Box<dyn Fn() -> u64 + 'a>)>, it: &'a [String], hk: &'a Vec<String>, pk: &'a Vec<String>, n: usize) {
+fn mem(n: usize, lane: &str) {
+    let it = inputs(n);
+    let names = key_names();
+    let hk = hand::configure_shell_scripts(&names);
+    let pk = sol::configure_shell_scripts(&names);
+    let lanes = lanes(&it, &hk, &pk, n);
+    let run = &lanes.iter().find(|l| l.0 == lane).expect("lane").1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
+}
+
+fn tm_lanes<'a>(lanes: &mut Vec<Lane<'a>>, it: &'a [String], hk: &'a Vec<String>, pk: &'a Vec<String>, n: usize) {
     lanes.push(("target_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_target_kind(black_box(&it[i]), false, hk) as u64).sum())));
     lanes.push(("target_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_target_kind(black_box(&it[i]), false, pk) as u64).sum())));
     lanes.push(("targetw_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_target_kind(black_box(&it[i]), true, hk) as u64).sum())));
@@ -147,6 +179,7 @@ fn main() {
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "mem" => mem(args[2].parse().unwrap(), &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> | mem <n> <lane>"),
     }
 }

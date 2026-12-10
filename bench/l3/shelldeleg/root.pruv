@@ -1,4 +1,4 @@
-// LMAP-AJ: Lair 657ef63e src/backend/shell-delegation-check.ts (the whole file) in Pruv, ported from
+// LMAP-AJ / LMAP-ACY: Lair dc75b4738 src/backend/shell-delegation-check.ts (the whole file) in Pruv, ported from
 // hand/shelldeleg.rs with the same functions in the same order. Text is UTF-8 `str` read as bytes; every cut is at an
 // ASCII byte or at a whole character (copied runs are tested with is_char_boundary, always true at run time on valid
 // UTF-8). `\s` / `trim()` are ASCII 9..13 and 32 (KD-1); `toLowerCase()` is ASCII (KD-2). The module Map is an

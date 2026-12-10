@@ -1,10 +1,12 @@
-# bench/l3/shelldeleg (LMAP-AJ)
+# bench/l3/shelldeleg (LMAP-AJ / LMAP-ACY)
 
 Shell delegation check: Lair looks at a shell command an AI is about to run and tells whether it starts a registered
 delegation script or an engine CLI model run (`claude -p`, `codex exec`, `grok -p`, ...), through wrappers (`env`,
 `sudo`, `timeout`, `xargs`, ...), interpreters (`sh -c`, `eval`, `cmd /c`, `pwsh -Command`), command substitution,
 heredocs / here-strings and Windows launchers. This piece ports Lair `src/backend/shell-delegation-check.ts` at commit
-**657ef63e** (the whole file, 427 lines; lines 30..427 are judged), hand Rust first, then Pruv in the same structure.
+**dc75b4738** (the whole file, 427 lines; lines 30..427 are judged: `ShellDelegationHit`, `shellScriptKey`,
+`configureShellScripts`, `shellScripts`, `shellDelegationTarget`, `shellDelegationMark` and their helpers), hand Rust
+first, then Pruv in the same structure.
 
 | file | what |
 |---|---|
@@ -12,7 +14,7 @@ heredocs / here-strings and Windows launchers. This piece ports Lair `src/backen
 | `root.pruv`, `pruv.json` | the Pruv port, the same 92 fns in the same order |
 | `judge.mjs` | Node judge: runs the Lair lines (`shelldeleg.ts`) and the spec copy (`spec.ts`, KD-1/KD-2 below) |
 | `harness.rs` | per-case runner and perf lanes, hand vs Pruv |
-| `run.py` | cases, LLVM wait check, mutants, structure check, perf |
+| `run.py` | cases, mutants, structure check, perf |
 
 ## Entries and contract
 
@@ -36,46 +38,44 @@ not a slice).
 ```
 python3 run.py                     # structure, cases (rs/rust + rs/llvm), mutants, perf
 python3 run.py --only cases        # also: mutants | perf; --seed N --random N --rounds N --sizes M,L
-python3 run.py --lair-copy DIR     # lanes without the Lair repo: DIR/src/backend/shell-delegation-check.ts at 657ef63e
-# PC Linux lane (the copy must sit inside the tree, untracked):
-bash /Users/spica4345/Projects/pruv/work/gate/linuxrun.sh -C <worktree> -- \
-  'python3 bench/l3/shelldeleg/run.py --only cases --lair-copy <copy inside the tree>'
+python3 run.py --lair-copy DIR     # lanes without the Lair repo: DIR/src/backend/shell-delegation-check.ts at the pin
 ```
 
-run.py asserts the file is the 657ef63e one (427 lines, first and last judged line), writes `work/lair/{shelldeleg,spec}.ts`
-(asserting every KD site is edited: 18 `\s` outside `[\s\S]`, 1 `trim()`, 3 `toLowerCase()`), generates the cases and
+run.py cuts the judged lines by number and asserts their sha256, writes `work/lair/{shelldeleg,spec}.ts` (the spec
+edits are keyed by JS syntax; hit counts asserted: 18 `\s` outside `[\s\S]`, 1 `trim()`, 3 `toLowerCase()`), generates the cases and
 compares every lane with the spec column. Cases: 249 boundary texts (engine options and manage words, wrappers and
 their value options, env -S escapes and quoting, interpreters, eval, substitutions to depth 4, heredocs and here-strings,
 function definitions, comments, Windows launchers / cmd / pwsh / backtick escapes, Unicode and line separators), 9 pinned
 (text, keys) pairs, 3000 random texts (seed 1); each text as target and mark, Linux and Windows, with 9 key lists
 (empty, mixed case and extensions, blanks, NBSP, non-ASCII); plus key / shellScripts / configured-key cases.
+Fixed cases (`FIXED_TEXTS` x `FIXED_KEYS`): empty and blank texts, `sh -c` nested to depth 3 (seen) and 4 (not seen),
+unclosed `$(` / backtick / quote, quoted and unquoted heredocs with a substitution, here-strings, both function forms,
+`env -S`, Windows `&` / `cmd /c` / `pwsh -Command` / backtick escape; with an empty, a one-element and a blanks-only
+key list.
 
-## Results (2026-12-04, PC Linux lane)
+## Results (LMAP-ACY, 2026-12-11, PC Linux)
 
 - Structure: 92 fns in root.pruv and hand, same names in the same order (diff 0).
-- Cases: 13277 (seed 1) and 25277 (seed 7, 6000 random) on rs/rust and rs/llvm: **0 unexplained differences**.
-  Cases where Lair and the spec differ are judged by the spec: 75 / 81 on rs/rust (T, M: Unicode white space; K, C, D:
-  non-ASCII case and NBSP trim).
-- rs/llvm: since LG-LLVM-4 the backend takes the read `Vec<String>` key list next to the `str` / `bool` parameters
-  (SPEC R-6f-9), so run.py builds the full root and runs every case there: 13277 cases, **0 unexplained**
-  (was LMAPAJ-G1: target / mark printed `wait`).
+- Cases: 13623 (seed 1, 346 of them fixed) on rs/rust and on rs/llvm: **0 unexplained differences**. 77 cases where
+  Lair and the spec differ are judged by the spec (T, M: Unicode white space; K, C, D: non-ASCII case and NBSP trim).
 - Mutants (rs/rust): 16/16 — 15 detected by cases, 1 rejected by the verifier (`lower_off`, ensures). `-S` in the env
   value-option list is dead in the TS too (env -S is taken before the option skip), so its mutant is equivalent and was
   replaced by `env_u`.
-- Perf (PC Linux lane, load average 8-10 — **not quiet, carried**; 9 rounds, median, Pruv / hand; inputs: 1..6 of 16
-  commands joined by `; && | \n`, keys `my-delegate.sh`, `run.cmd`):
+- Perf smoke (9 alternating rounds, median, Pruv / hand; M = 2000 texts, L = 20000; each text is 1..6 of 16 commands
+  joined by `; && | \n`, keys `my-delegate.sh`, `run.cmd`; inputs built outside the timed loop). Max RSS is 1.000x
+  in every cell.
 
-| lane | rs/rust M (n=2000) | rs/rust L (n=20000) | rs/llvm M | rs/llvm L |
+| lane | rs/rust M time / peak heap | rs/rust L | rs/llvm M | rs/llvm L |
 |---|---|---|---|---|
-| key | 0.946 | 0.929 | 1.045 | 1.124 |
-| target (Linux) | 1.095 | 1.126 | carried | carried |
-| target (Windows) | 1.148 | 1.117 | carried | carried |
-| mark | 1.096 | 1.128 | carried | carried |
+| key | 0.920 / 1.000 | 0.865 / 1.000 | 0.892 / 1.000 | 0.930 / 1.000 |
+| target (Linux) | 1.034 / 1.003 | 1.067 / 1.005 | 1.150 / 5.838 | 1.052 / 6.644 |
+| target (Windows) | 1.061 / 1.003 | 1.091 / 1.002 | 1.155 / 5.903 | 1.075 / 4.996 |
+| mark | 1.048 / 1.002 | 1.063 / 1.004 | 1.033 / 5.471 | 1.035 / 6.046 |
 
-rs/llvm target / mark cells: the entries build since LG-LLVM-4; perf is carried to the next quiet-lane run.
-
-Allocations: key equal; target / mark +0.5% in Pruv (per command ±1: one more for a script hit through `sudo` /
-`timeout`, one fewer for `sh -c '...'`). Not investigated further; rerun on a quiet lane before reading the 1.1x.
+Allocations: key equal; rs/rust target / mark +0.4..0.5% in Pruv; rs/llvm -1.4%..+0.01%. The rs/llvm peak heap is
+the runtime's per-thread cache of freed blocks (`pruv_fc` in `pruvc/runtime.c`, bounded at 64 KB), which the counting
+allocator still sees as live; the largest single input peaks within 4 B of the hand. Cells over 1.0x: GAPS
+LMAPACY-P1..P12.
 
 ## Rules
 
@@ -99,7 +99,6 @@ Bug: none found.
 
 ## Gaps and guards
 
-- LMAPAJ-G1 (rs/llvm): closed by LG-LLVM-4 (SPEC R-6f-9, read `Vec<String>` next to read parameters).
 - Recursion: `scan` → `executed` → `scan`/`scan_joined` carries depth measures (`3*(4-depth)+2`, `+1`, `+0`); the
   word loop in `executed` takes a fuel argument (`len(text)+2`, at most MAX_TEXT) that falls by at least one per step.
 - The verifier carries no facts about `Vec<String>` element lengths, so pushes are guarded by `len + piece <= 2^40` and

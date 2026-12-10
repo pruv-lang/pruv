@@ -1,7 +1,7 @@
 // LMAP-AJ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds shelldeleg.ts (src/backend/shell-delegation-check.ts at 657ef63e, lines 30..427: the code
-// after the header comment, asserted line for line) and spec.ts, which is the same lines with ASCII `\s` / `trim()`
-// (KD-1) and ASCII `toLowerCase()` (KD-2), README. Node strips the types and runs the lines.
+// run.py's lair copy holds shelldeleg.ts (src/backend/shell-delegation-check.ts at dc75b4738, lines 30..427: the code
+// after the header comment, asserted by number and sha256) and spec.ts, which is the same lines with ASCII `\s` /
+// `trim()` (KD-1) and ASCII `toLowerCase()` (KD-2), README. Node strips the types and runs the lines.
 // Texts are hex UTF-8; a key list is `k<hex>` items. Results: `N0` / `H<kind><hex>` (target, kind 1 script 2 engine),
 // `N` / `S<hex>` (mark, key), `W<hex>,..` (shellScripts, configured keys).
 import { readFileSync } from 'node:fs';

@@ -1,17 +1,16 @@
-"""LMAP-AJ runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small perf cell (M/L) against hand.
-The target / mark entries take (str, bool, Vec<String>); rs/llvm builds them since LG-LLVM-4 (LMAPAJ-G1 closed), so
-both backends run every case from the full root.
+"""LMAP-AJ / LMAP-ACY runner (Lair dc75b4738): generated cases (boundaries + random) and fixed cases judged by Node on
+the Lair source, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small
+perf cell (M/L) against hand with time, allocations, peak heap and max RSS.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 SRC = 'src/backend/shell-delegation-check.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -29,23 +28,28 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/shelldeleg.rs'
 
-# The judged lines: the whole file at 657ef63e is 427 lines; lines 1..29 are the header comment, lines 30..427 (from
-# `export type ShellDelegationHit` to the end of shellDelegationMark) are loaded. The line count, the first and the last
-# line are asserted, so a different file cannot pass for this one.
-FIRST = "export type ShellDelegationHit = { name: string; kind: 'script' | 'engine' };"
-LAST = '  return rest === undefined ? undefined : scan(rest, windows, 0)?.name;'
-# spec.ts: the port's rules. KD-1: `\s` and `trim()` are ASCII 9..13 and 32. KD-2: `toLowerCase()` is ASCII.
+# The judged lines, by number and by the sha256 of the lines joined with '\n' (no trailing newline); the lines before
+# them are the file's header comment and are not loaded.
+RANGES = [(30, 427, 'b5c013467f62cfe073a89cb775842b49fd2b05c175b12d485dbea6a4057c5b1d')]
+# spec.ts: the port's rules, as edits keyed by JS syntax only. KD-1: `\s` and `trim()` are ASCII 9..13 and 32.
+# KD-2: `toLowerCase()` is ASCII. Each edit's hit count is asserted, so no site is missed.
 WS = '\\t\\n\\v\\f\\r '
 SPEC_PRELUDE = ("const T = (s: string) => s.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');\n"
                 "const L = (s: string) => s.replace(/[A-Z]/g, c => String.fromCharCode(c.charCodeAt(0) + 32));\n")
+TRIM = r'(\w+)\.trim\(\)'
+# the receiver is a dotted name, optionally followed by one call whose parentheses balance one level deep
+LOWER = r'([\w$]+(?:\.[\w$]+)*(?:\((?:[^()]|\([^()]*\))*\))?)\.toLowerCase\(\)'
 
 
-def spec_line(line):
-    line = line.replace('[\\s\\S]', '\u0001').replace('[^\\s', '[^' + WS).replace('\\s', '[' + WS + ']').replace('\u0001', '[\\s\\S]')
-    line = line.replace('raw.trim()', 'T(raw)')
-    line = re.sub(r'(\w+)\.toLowerCase\(\)', r'L(\1)', line)
-    line = line.replace("name.replace(SCRIPT_EXTENSION, '').toLowerCase()", "L(name.replace(SCRIPT_EXTENSION, ''))")
-    return line
+def spec_text(s):
+    s = s.replace('[\\s\\S]', '\u0001')
+    spaces = s.count('\\s')
+    s = s.replace('[^\\s', '[^' + WS).replace('\\s', '[' + WS + ']').replace('\u0001', '[\\s\\S]')
+    s, trims = re.subn(TRIM, r'T(\1)', s)
+    s, lowers = re.subn(LOWER, r'L(\1)', s)
+    assert (spaces, trims, lowers) == (18, 1, 3), ('KD sites', spaces, trims, lowers)
+    assert '.trim()' not in s and '.toLowerCase()' not in s, 'KD edits'
+    return s
 
 
 def source_text():
@@ -61,14 +65,14 @@ def lair_copy():
         shutil.rmtree(dst)
     dst.mkdir()
     lines = source_text().split('\n')
-    assert len(lines) == 428 and lines[427] == '' and lines[29] == FIRST and lines[425] == LAST, 'not the 657ef63e file'
-    body = lines[29:427]
-    s = '\n'.join(body) + '\n'
+    parts = []
+    for a, b, h in RANGES:
+        w = '\n'.join(lines[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, ('not the pinned lines', a, b)
+        parts.append(w)
+    s = '\n'.join(parts) + '\n'
     (dst / 'shelldeleg.ts').write_text(s)
-    t = '\n'.join(spec_line(x) for x in body) + '\n'
-    assert t.count('\\s') == t.count('[\\s\\S]') == 2 and '.trim()' not in t and '.toLowerCase()' not in t, 'KD edits'
-    assert s.count('\\s') == 20 and s.count('.trim()') == 1 and s.count('.toLowerCase()') == 3, 'every KD site is edited'
-    (dst / 'spec.ts').write_text(SPEC_PRELUDE + t)
+    (dst / 'spec.ts').write_text(SPEC_PRELUDE + spec_text(s))
     return dst
 
 
@@ -164,6 +168,35 @@ def rand_text(r):
     return ''.join(out)
 
 
+def sh_wrap(t, levels):
+    """t inside `levels` nested `sh -c "..."`"""
+    for _ in range(levels):
+        t = 'sh -c "' + t.replace('\\', '\\\\').replace('"', '\\"').replace('$', '\\$') + '"'
+    return t
+
+
+# Fixed cases (LMAPWXWY-T1): inputs the random generator rarely makes, each as target and mark on both platforms with an
+# empty, a one-element and a blanks-only key list; the key lists are also judged on their own.
+FIXED_TEXTS = [
+    '', ' ', ' \t\r\n\v\f ', '\u00a0\u3000',
+    sh_wrap('claude -p x', 3), sh_wrap('claude -p x', 4), sh_wrap('my-delegate', 3), sh_wrap('my-delegate', 4),
+    'echo $(claude -p x', 'echo `claude -p x', 'claude -p "x', "claude -p 'x", 'claude -p x; echo "$(', 'sh -c "claude -p x',
+    "cat <<'EOF'\n$(claude -p x)\nEOF", 'cat <<"EOF"\n$(claude -p x)\nEOF', 'cat <<EOF\n$(claude -p x)\nEOF',
+    'cat <<<claude -p x', 'cat <<< "$(claude -p x)"', 'cat <<< claude; claude -p x',
+    'function f { claude -p x; }', 'f() { claude -p x; }', "env -S 'claude -p x'",
+    '& "C:\\tools\\my-delegate.cmd"', 'cmd /c claude -p x', 'pwsh -Command claude -p x', 'cla`ude -p x', 'claude `-p x',
+]
+FIXED_KEYS = [[], ['my-delegate'], [' ', '\u00a0', '  \t']]
+
+
+def fixed_cases():
+    keyhex = [['k' + hx(k) for k in ks] for ks in FIXED_KEYS]
+    cases = [{'p': op, 'w': w, 'k': ks, 't': hx(t)} for t in FIXED_TEXTS for ks in keyhex for w in (0, 1) for op in 'TM']
+    cases += [{'p': op, 'w': 0, 'k': ks, 't': ''} for ks in keyhex for op in 'CD']
+    cases += [{'p': 'K', 'w': 0, 'k': [], 't': hx(t)} for t in [' ', '\u00a0', 'a', '.cmd']]
+    return cases
+
+
 def gen_cases():
     r = random.Random(args.seed)
     texts = [''] + ENGINE_FORMS + WRAP_FORMS + SHELL_FORMS + WIN_FORMS
@@ -193,7 +226,7 @@ def gen_cases():
         ks = ['k' + hx(r.choice(['a', 'A.sh', ' b ', 'B', 'c.EXE', 'Ä', '\u3000x', '', 'x/y.sh', '😀', 'İ.bat']))
               for _ in range(r.randint(0, 5))]
         cases.append({'p': r.choice('CD'), 'w': 0, 'k': ks, 't': ''})
-    return cases
+    return cases + fixed_cases()
 
 
 def harness_line(cs):
@@ -210,14 +243,13 @@ def manifest(root):
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, tm): tm is whether the target / mark entries are in."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
-    tm = True  # LG-LLVM-4 closed LMAPAJ-G1: both backends build the full root
     out = WORK / tag
     out.mkdir(exist_ok=True)
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], tm
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'shelldeleg', str(out))
@@ -227,11 +259,10 @@ def build(backend, tag, root=None):
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
     exe = out / 'runner'
-    cfg = []
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, tm
+    return exe, None
 
 
 def judged_cases():
@@ -253,41 +284,36 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
-        if s == 'wait':
-            assert h == 'wait' and cs['p'] in 'TM'
-            waits += 1
-            continue
         if ts != want:                    # only KD-1 / KD-2 make the spec column differ (judge.mjs)
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, tm = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kinds = {}, {}
         for _, cs, _, _ in diffs:
             by[cs['p']] = by.get(cs['p'], 0) + 1
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        note = '' if tm else f'; wait (LMAPAJ-G1, exact codegen/unsupported_type checked): {waits} T/M cases'
-        print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD-1/KD-2 judged by spec: '
-              f'{len(kd)} {kinds}{note}')
+        print(f'rs/{backend}: {len(cases)} cases ({len(fixed_cases())} fixed), {len(diffs)} unexplained differences {by}; '
+              f'KD-1/KD-2 judged by spec: {len(kd)} {kinds}')
         for d in diffs[:12]:
             print('  DIFF', str(d)[:500])
         failed |= bool(diffs)
@@ -327,7 +353,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -340,10 +366,21 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, tm = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -354,13 +391,16 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('' if tm else ' — target / mark wait (LMAPAJ-G1)'))
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<9} n={n:<7} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<8} n={n:<6} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 

@@ -1,4 +1,4 @@
-// LMAP-AJ hand Rust: Lair 657ef63e src/backend/shell-delegation-check.ts (the whole file) in plain Rust.
+// LMAP-AJ / LMAP-ACY hand Rust: Lair dc75b4738 src/backend/shell-delegation-check.ts (the whole file) in plain Rust.
 // Text is UTF-8 read as bytes; every cut is at an ASCII byte, and a copied character is copied whole, so the result
 // matches the TS on UTF-16 (every byte the TS tests is ASCII). Regexes are byte loops that follow the JS engine's
 // backtracking order (the heredoc tag is tried longest first). `\s` / `trim()` are ASCII 9..13 and 32 (KD-1);
