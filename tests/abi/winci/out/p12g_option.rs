@@ -569,7 +569,7 @@ pub fn make() -> Event {
 unsafe extern "C" fn pruv_hl_9read_rows_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Event = &*(base as *const Event).add(i as usize);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
-    (out as *mut pruv_elements::Event).write(unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Event { kind: blank_EventKind((&e.kind), &mut *k), status: view_Status((&e.status), &mut *k), at_ms: match (&e.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str(""), ids: blank_owned(), latest: pe::PruvOption::None, note: pe::PruvOption::None, flag: match (&e.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: blank_owned(), labels: blank_owned(), items: blank_owned() } });
+    (out as *mut pruv_elements::Event).write(unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Event { kind: blank_EventKind((&e.kind), &mut *k), status: view_Status((&e.status), &mut *k), at_ms: match (&e.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str(""), ids: blank_owned(), latest: pe::PruvOption::None, note: pe::PruvOption::None, flag: match (&e.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: blank_owned(), labels: blank_owned(), items: pruv__view_host((&e.items)) } });
 }
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]
@@ -577,5 +577,25 @@ unsafe extern "C" fn pruv_hl_9read_rows_1v__t(base: *const ::std::ffi::c_void, i
 pub unsafe extern "C" fn pruv_hl_9read_rows_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
     pruv_hl_9read_rows_1v__t(base, i, out, k, m)
 }
+#[allow(dead_code, clippy::all)]
+#[inline(always)]
+unsafe fn pruv__view_host<T, U>(s: &[U]) -> pruv_owned::PruvOwned<T> {
+    pruv_conv::pruv_ck(s.len());
+    let raw = pruv_owned::PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+    unsafe { pruv_owned::PruvOwned::from_pruv(raw) }
+}
+#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+#[inline(always)]
+unsafe extern "C" fn pruv_hl_9read_rows_1v_n0__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
+    let e: &Inner = &*(base as *const Inner).add(i as usize);
+    let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
+    (out as *mut pruv_elements::Inner).write(unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Inner { ids: view_slice((&e.ids)) } });
+}
+#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
+#[no_mangle]
+#[inline(always)]
+pub unsafe extern "C" fn pruv_hl_9read_rows_1v_n0(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
+    pruv_hl_9read_rows_1v_n0__t(base, i, out, k, m)
+}
 #[allow(non_upper_case_globals)]
-static pruv__hvt_read_rows: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 1] = [pruv_hl_9read_rows_1v__t];
+static pruv__hvt_read_rows: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 2] = [pruv_hl_9read_rows_1v__t, pruv_hl_9read_rows_1v_n0__t];

@@ -2519,6 +2519,12 @@ define weak void @pruv_hl_9read_rows_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, 
   call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
+define weak void @pruv_hl_9read_rows_1v_n0(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
+  %p = getelementptr inbounds ptr, ptr %t, i64 1
+  %f = load ptr, ptr %p, align 8, !invariant.load !{}
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
+  ret void
+}
 define i64 @pruv_abi_read_rows(ptr %a.v) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 248, i64 8)
