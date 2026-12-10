@@ -3,11 +3,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+// Oracle for run.py: the readers of `MCP_INPUTS` (src/backend/inputs/mcp.ts, with `mcpImportKeysSchema`) run over
+// `idSchema`, `engineSchema`, `modeSchema`, `plainObjectSchema` (src/backend/inputs/common.ts), `identifier`
+// (src/backend/requests/common.ts), `REQUEST_MODES` and `ENGINE_IDS` (src/shared/contracts.ts). The source text is
+// cut from the pinned copy by the line numbers run.py passes; run.py has already checked their sha256.
 const [lair, fixture, ...outputs] = process.argv.slice(2);
-const lines = fs.readFileSync(path.join(lair, 'src/backend/inputs/mcp.ts'), 'utf8').split('\n');
-const pinned = fs.readFileSync(new URL('./pinned-mcp.ts.txt', import.meta.url), 'utf8').split('\n');
-assert.equal(lines.length, pinned.length, 'MCP source line count');
-for (const [i, line] of lines.entries()) assert.equal(line, pinned[i], 'MCP source line ' + (i + 1));
+const ranges = JSON.parse(process.env.MCPIN_RANGES);
+const cut = ([file, first, last]) => {
+  const lines = fs.readFileSync(path.join(lair, file), 'utf8').split('\n');
+  return lines.slice(first - 1, last).join('\n');
+};
+const [mcp, ...shared] = ranges.map(cut);
+const mcpLines = mcp.split('\n');
+assert.equal(mcpLines.length, 136, 'MCP source line count');
 
 const v = {
   string: () => x => typeof x === 'string',
@@ -28,30 +36,13 @@ const v = {
   object: fields => x => x !== null && typeof x === 'object'
     && Object.entries(fields).every(([key, check]) => check(x[key])),
 };
-const common = fs.readFileSync(path.join(lair, 'src/backend/inputs/common.ts'), 'utf8').split('\n');
-const commonLines = new Map([
-  [94, 'export const idSchema = v.pipe(v.string(), v.regex(identifier));'],
-  [100, 'export const engineSchema = v.picklist(ENGINE_IDS);'],
-  [105, 'export const modeSchema = v.custom<RequestMode>(value => REQUEST_MODES.includes(value as RequestMode));'],
-  [113, "export const plainObjectSchema = v.custom<Record<string, unknown>>(value => value !== null && typeof value === 'object' && !Array.isArray(value));"],
-]);
-for (const [n, line] of commonLines) assert.equal(common[n - 1], line, 'common.ts line ' + n);
-const identifier = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
-const requests = fs.readFileSync(path.join(lair, 'src/backend/requests/common.ts'), 'utf8').split('\n');
-assert.equal(requests[70], 'export const identifier = ' + identifier.source.replace(/^/, '/').replace(/$/, '/i;'));
-const ENGINE_IDS = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];
-const REQUEST_MODES = ['research', 'plan', 'execute'];
-// The minimal pinned copy can omit contracts.ts, which supplies these host facts.
-const contractsPath = path.join(lair, 'src/shared/contracts.ts');
-if (fs.existsSync(contractsPath)) {
-  const contracts = fs.readFileSync(contractsPath, 'utf8').split('\n');
-  const assertList = (n, name, type, entries) => {
-    assert.equal(contracts[n - 1], "export const " + name + ": readonly " + type
-      + "[] = ['" + entries.join("', '") + "'];");
-  };
-  assertList(132, 'REQUEST_MODES', 'RequestMode', REQUEST_MODES);
-  assertList(472, 'ENGINE_IDS', 'EngineId', ENGINE_IDS);
-}
+// shared: idSchema, engineSchema, modeSchema, plainObjectSchema, identifier, REQUEST_MODES, ENGINE_IDS
+const [idLine, engineLine, modeLine, objectLine, identifierLine, modesLine, enginesLine] = shared;
+const strip = line => line.replace(/^export /, '').replace(/: readonly \w+\[\]/, '');
+const [identifier, REQUEST_MODES, ENGINE_IDS] = new Function(
+  [identifierLine, modesLine, enginesLine].map(strip).join('\n') + '\nreturn [identifier, REQUEST_MODES, ENGINE_IDS];')();
+assert.equal(ENGINE_IDS.length, 10);
+assert.equal(REQUEST_MODES.length, 3);
 const fits = (schema, value) => schema(value);
 function eraseTypes(source) {
   return source.replace(/^export /gm, '')
@@ -59,55 +50,51 @@ function eraseTypes(source) {
     .replace(/ as (?:'execute' \| 'research' \| 'plan'|'cloud' \| 'datacenter'|'linear' \| 'jira'|McpPolicy \| null|string\[\]|RequestMode|McpServerInput|UiLanguage|EngineId|McpPolicy|string|boolean|number)/g, '')
     .replace(/ satisfies InputReaders<McpInputKind>/g, '');
 }
-const shared = [...commonLines.values()].join('\n');
-const source = lines.slice(lines.findIndex(line => line.startsWith('const MCP_URL_MAX'))).join('\n');
+const helpers = [idLine, engineLine, modeLine, objectLine].join('\n');
+const body = mcpLines.slice(mcpLines.findIndex(line => line.startsWith('const MCP_URL_MAX'))).join('\n');
 const readers = new Function('v', 'fits', 'identifier', 'ENGINE_IDS', 'REQUEST_MODES',
-  eraseTypes(shared + '\n' + source) + '\nreturn MCP_INPUTS;')(v, fits, identifier, ENGINE_IDS, REQUEST_MODES);
+  eraseTypes(helpers + '\n' + body) + '\nreturn MCP_INPUTS;')(v, fits, identifier, ENGINE_IDS, REQUEST_MODES);
 assert.equal(Object.keys(readers).length, 20);
 
 const isString = x => typeof x === 'string';
-const isBool = x => typeof x === 'boolean';
-const optional = (x, check) => x === undefined ? 0 : check(x) ? 1 : 2;
+// The wire carries only types and raw strings; every picklist is judged by the lanes.
+const boolean = x => typeof x === 'boolean' ? Number(x) : 2;
 const plainObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
-const sourceCode = x => x === 'linear' ? 1 : x === 'jira' ? 2 : 0;
 const text = x => isString(x) && x !== '' ? Buffer.from(x, 'utf8').toString('hex') : '-';
-const project = r => [optional(r.projectId, isString), text(r.projectId)];
+const textField = x => [x === undefined ? 0 : isString(x) ? 1 : 2, text(x)];
 
 function fields(kind, r) {
   switch (kind) {
     case 'set-claude-user-mcp':
-    case 'set-codex-user-mcp': return [isBool(r.enabled)];
+    case 'set-codex-user-mcp': return [boolean(r.enabled)];
     case 'mcp-save': return [plainObject(r.server)];
-    case 'set-session-mcp': return [text(r.sessionId), text(r.serverId), isBool(r.off)];
+    case 'set-session-mcp': return [text(r.sessionId), text(r.serverId), boolean(r.off)];
     case 'mcp-calls': {
       const integer = Number.isInteger(r.limit);
-      // Clamp outside the allowed interval before crossing the i64 wire.
-      return [text(r.id), optional(r.limit, x => typeof x === 'number'), integer,
-        integer ? Math.max(0, Math.min(101, r.limit)) : 0];
+      // Clamp outside the allowed interval before crossing the i64 wire (a negative stays negative).
+      return [text(r.id), r.limit === undefined ? 0 : typeof r.limit === 'number' ? 1 : 2, integer,
+        integer ? Math.max(-1, Math.min(101, r.limit)) : 0];
     }
     case 'mcp-login-finish': return [text(r.id), text(r.url)];
-    case 'mcp-oauth-port': return [optional(r.change, isBool)];
+    case 'mcp-oauth-port': return [r.change === undefined ? 0 : typeof r.change === 'boolean' ? 1 : 2];
     case 'mcp-delete':
     case 'mcp-get':
     case 'mcp-test':
     case 'mcp-login-cancel':
     case 'mcp-logout': return [text(r.id)];
-    case 'mcp-mentionable': return [text(r.sessionId), ENGINE_IDS.includes(r.engine),
-      optional(r.mode, x => REQUEST_MODES.includes(x)), ...project(r)];
-    case 'mcp-login': return [text(r.id), optional(r.language, x => x === 'ko' || x === 'en')];
-    case 'issue-source-save': return [sourceCode(r.source), r.jiraKind === 'cloud' || r.jiraKind === 'datacenter',
-      isString(r.site), text(r.site), optional(r.email, isString), text(r.email)];
-    case 'issue-source-remove': return [sourceCode(r.source)];
-    case 'mcp-set-enabled': return [text(r.id), isBool(r.enabled)];
-    case 'mcp-set-policy': return [text(r.id), optional(r.defaultPolicy, isString), text(r.defaultPolicy),
-      optional(r.tool, isString), text(r.tool),
+    case 'mcp-mentionable': return [text(r.sessionId), text(r.engine), ...textField(r.mode), ...textField(r.projectId)];
+    case 'mcp-login': return [text(r.id), ...textField(r.language)];
+    case 'issue-source-save': return [text(r.source), text(r.jiraKind), isString(r.site), text(r.site), ...textField(r.email)];
+    case 'issue-source-remove': return [text(r.source)];
+    case 'mcp-set-enabled': return [text(r.id), boolean(r.enabled)];
+    case 'mcp-set-policy': return [text(r.id), ...textField(r.defaultPolicy), ...textField(r.tool),
       r.policy === undefined ? 0 : r.policy === null ? 1 : isString(r.policy) ? 2 : 3, text(r.policy)];
-    case 'mcp-import-scan': return project(r);
+    case 'mcp-import-scan': return textField(r.projectId);
     case 'mcp-import': {
       const keys = Array.isArray(r.keys) ? r.keys : [];
       const present = keys.filter(isString);
       return [Array.isArray(r.keys) && keys.every(isString), keys.length, present.length,
-        ...present.map(text), ...project(r)];
+        ...present.map(text), ...textField(r.projectId)];
     }
     default: throw Error('Unknown reader ' + kind);
   }

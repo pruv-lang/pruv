@@ -1,74 +1,90 @@
 # mcpin
 
-This benchmark ports the schemas and all 20 readers in `MCP_INPUTS` from
-Lair commit `8bd72631`, `src/backend/inputs/mcp.ts`. The Rust and Pruv
-ports use the same branch order and byte walks. The identifier and UTF-16
-helpers come from [viewinput](../viewinput/). The shared Pruv bodies are
-copied verbatim, with contracts added to the three scalar exports. The hand
-port walks bytes as `u8` with `usize` indexes (LMAPHE-S1).
+This benchmark ports all 20 readers in `MCP_INPUTS` and `mcpImportKeysSchema`
+from Lair commit `dc75b4738`, `src/backend/inputs/mcp.ts`. `hand/mcpin.rs` and
+`root.pruv` use the same types, functions, parameters and branches in the same
+order (`run.py --only structure` checks this). The identifier and UTF-16
+helpers follow [viewinput](../viewinput/).
 
-- `hand/mcpin.rs` and `root.pruv` contain the predicates and verdicts.
-  Code 0 is an absent result. Code 1 selects the first shape and code 2
-  selects the alternate shape for `mcp-mentionable` and `issue-source-save`.
-  The `keep` bitmask uses 1 for limit, 2 for change, 4 for language, 8 for
-  email, 16 for mode, 32 for projectId, 64 for defaultPolicy, and 128 for
-  tool. Policy is absent if neither 256 nor 512 is set, null at 256, and a
-  string at 512.
-- The host reads types and reconstructs the original returned fields.
-  Optional arguments use 0 for undefined, 1 for a matching type or
-  host-validated value, and 2 for an invalid type or value. Nullable
-  policy uses 0 for undefined, 1 for null, 2 for a string, and 3 for
-  any other type. Booleans such as `enabled` and `off` in verdict
-  inputs are type facts. Engine, mode and plain object validity also come
-  from the host. A non-string maps to an empty string when the rule
-  already rejects empty strings.
-- For import keys the host distinguishes arrays and rejects present
-  non-strings. It passes the original array length and only present
-  strings to `import_keys_ok`. The Node judge checks the preserved
-  sparse-array behavior (KD), including all-hole arrays, present
-  undefined, and trailing holes. No other known differences. Lone
-  surrogates become U+FFFD on the Rust wire, which preserves both
-  UTF-16 length and identifier acceptance. Returned objects use the
-  original JavaScript values.
-- `judge.mjs` checks every line against `pinned-mcp.ts.txt` and runs the
-  schemas and readers with a small Valibot stand-in. The judge compares
-  entire returned objects using Node's `isDeepStrictEqual`.
-  `run.py` and `harness.rs` drive the judge, mutations and alternating
-  timing rounds.
+## Shape
 
-Run from the repository root with Node, Rust, Clang for LLVM, and a built
-`pruvc` (set `PRUVC_RS` when needed).
+- Picklists are enums picked from the raw string inside the module:
+  `policy_of` (`McpPolicy`), `engine_of` (`Engine`), `mode_of` (`RequestMode`),
+  `language_of` (`UiLanguage`), `source_of` (`IssueSource`), `jira_kind_of`
+  (`JiraKind`).
+- Fields the host only knows by type are `TextField`, `PolicyField`,
+  `LimitField` and `BoolField`. Required booleans are `Option<bool>` and the
+  Jira site is `Option<String>`.
+- Each reader returns `bool`, or `Option` of what it keeps: `CallsRead`,
+  `PortRead`, `LoginRead`, `Mentionable`, `IssueSave`, `ScanRead`, or
+  `PolicyKeep` (with `KeptPolicy`). `None` is an absent result.
+- Required id strings are `str` parameters. A non-string reaches them as `""`,
+  which `id_ok` and `mcp_id_ok` reject the same way as a wrong type.
+- `import_keys_ok(keys, original_len)` takes the present string keys and the
+  original array length. The host distinguishes arrays and rejects present
+  non-strings; the judge checks the sparse-array behaviour (all holes, present
+  undefined, trailing holes).
+- Lengths and positions are `usize` in hand Rust. Pruv indexes `str` with
+  `i64`, so its limit functions return `i64`.
+
+The numbered packet and the `[code, keep]` answer exist only in `harness.rs` and
+`judge.mjs`. Lone surrogates become U+FFFD on the way to Rust, which keeps both
+UTF-16 length and identifier acceptance. Returned objects use the original
+JavaScript values. No known differences.
+
+## Oracle
+
+`judge.mjs` cuts these ranges from the Lair sources, erases the types and runs
+them with a small Valibot stand-in; it compares whole returned objects with
+`isDeepStrictEqual`. `run.py` checks the sha256 of each range first (`RANGES`):
+
+| file under `src/` | lines |
+|---|---|
+| `backend/inputs/mcp.ts` | 1-136 |
+| `backend/inputs/common.ts` | 94, 100, 105, 113 |
+| `backend/requests/common.ts` | 71 |
+| `shared/contracts.ts` | 135, 466 |
+
+## Run
+
+From the repository root with Node, Rust, Clang for LLVM and a built `pruvc`
+(set `PRUVC_RS` when needed).
 
 ```sh
-python3 bench/l3/mcpin/run.py --lair-copy work/deleg_lr/lair
-python3 bench/l3/mcpin/run.py --lair-copy work/deleg_lr/lair --only cases --hand-only
-python3 bench/l3/mcpin/run.py --lair-copy work/deleg_lr/lair --only mutants
-python3 bench/l3/mcpin/run.py --only perf --rounds 3
+python3 bench/l3/mcpin/run.py                        # structure, cases, perf, mutants
+python3 bench/l3/mcpin/run.py --only structure
+python3 bench/l3/mcpin/run.py --only cases           # add --hand-only for rustc + Node only
+python3 bench/l3/mcpin/run.py --only mutants
+python3 bench/l3/mcpin/run.py --only perf --rounds 11
 ```
 
-`--lair-copy` takes a directory containing the pinned `src/` tree.
-The minimal copy needs `src/backend/inputs/{mcp,common}.ts` and
-`src/backend/requests/common.ts`. If supplied, `src/shared/contracts.ts`
-also pins the engine and mode lists. Without the flag the driver reads
-all four files with `git show` from `/Users/spica4345/Projects/lair`.
+The sources are read with `git show` at `dc75b4738` from `LAIR_REPO` (default
+`~/Projects/lair`). On a machine without a usable Lair repository, extract them
+first with `python3 work/gapfix14c7/prep_lair_copy.py bench/l3/mcpin` and pass
+`--lair-copy bench/l3/mcpin/gapfix14c7_lair`.
 
-## Performance
+## Results
 
-`key_rows_new` validates the keys once and stores them in the sealed `KeyRows` record (R-6f-20);
-`import_keys_ok` borrows the record, like hand Rust's `KeyRows` newtype. The timed
-`import_keys_ok` calls reuse a record built once outside the timed region.
+2026-12-11, main `8d7f3073` plus this re-port.
 
-PC Linux, 15 rounds alternating hand and Pruv, Pruv/hand median (min-max), 2026-12-06:
+- Cases: 1887 (701 fixed), 0 differences for hand and Pruv on rs/rust and rs/llvm (Mac).
+- Structure: 18 types, 48 fns, 0 differences.
+- Mutants: 12/12 rejected by the verifier or killed by the cases.
 
-| cell | rs/rust | rs/llvm |
-|---|---|---|
-| `import_keys_ok` M | 1.038 (0.94-1.15) | 1.018 (0.96-1.13) |
-| `import_keys_ok` L | 1.002 (0.97-1.06) | 0.989 (0.95-1.03) |
-| `key_rows_new` L (clone + build + check) | 1.008 (0.98-1.05) | 1.774 (1.72-1.80) |
-| `url_ok` L | 0.996 | 1.000 |
-| `mcp_oauth_port` tiny | 0.985 | 0.995 |
+Performance smoke, PC Linux, 11 alternating rounds, median Pruv/hand (min-max).
+rs/rust allocated nothing in either lane and max RSS was equal.
 
-Before the port `import_keys_ok` M was 1.31x (rs/rust) and 2.29x (rs/llvm). The hand and Pruv
-distributions of the M cell now overlap on both back ends (noise). The remaining over-1.0x cell is the
-one-time rs/llvm constructor crossing of `Vec<String>` (1.77x, paid once per record). Memory was not
-measured by this harness; both lanes move the same `Vec<String>` into the record and allocate nothing in the entry.
+| cell | rs/rust time | rs/llvm time | rs/llvm allocs (Pruv/hand) | rs/llvm peak heap B | rs/llvm max RSS KB |
+|---|---|---|---|---|---|
+| `import_keys_ok M` | 1.823 (1.659-2.227) | 2.342 (1.772-2.407) | 1/0 | 3/0 | 11704/11704 |
+| `import_keys_ok L` | 1.005 (0.992-1.026) | 1.003 (0.996-1.016) | 1/0 | 3/0 | 11704/11704 |
+| `url_ok L` | 0.991 (0.982-1.001) | 1.004 (0.919-1.012) | 0/0 | 0/0 | 11704/11704 |
+| `mcp_oauth_port tiny` | 1.000 (0.994-1.011) | 1.410 (1.352-1.475) | 0/0 | 0/0 | 11704/11704 |
+| `set_policy M` | 1.006 (1.000-1.029) | 1.293 (0.793-1.622) | 0/0 | 0/0 | 11704/11704 |
+| `mentionable tiny` | 1.160 (1.141-1.173) | 1.502 (1.458-1.521) | 0/0 | 0/0 | 11704/11704 |
+
+Over 1.0x (GAPS LMAPABF-P1..P11): `import_keys_ok` M is slower on both back ends
+because the generated entry checks every key's length before the body, which
+here does one compare per key. `mentionable` tiny on rs/llvm pays for building
+views of two enum params around a body of a few nanoseconds. The `key_rows_new` L
+cell of the earlier port is gone with the sealed `KeyRows` record.
