@@ -1,4 +1,4 @@
-// LMAP-DQ / LMAP-ZC: Lair dc75b4738 src/backend/session-record-view.ts, `timeOf`, `pickDelegations`, `pickCompactions`,
+// LMAP-DQ / LMAP-ZC / LMAP-AAA: Lair dc75b4738 src/backend/session-record-view.ts, `timeOf`, `pickDelegations`, `pickCompactions`,
 // the anchor check of `readRecordScope` and the range lookup of `pickRecords`, with `RECORD_VIEW_RECENT_RESULTS` and
 // `RESULT_AREA_MODES` of src/shared/turn-diff.ts as fns, in the shape of hand/recordpick.rs. The picks take records and
 // return their indices in the original order. `Date.parse` is `ms_from_iso` of the shared isotime lib
@@ -156,9 +156,11 @@ fn same_id(items: Vec<Deleg>, slot: Option<usize>, id: str) -> bool
 
 // pickDelegations over the visible turns (shown + the anchor range of all_turn_ids)
 pub fn pick_delegations(shown_turn_ids: Vec<String>, all_turn_ids: Vec<String>, range: Option<Span>, items: Vec<Deleg>,
-                        pointed_ids: Vec<String>) -> Vec<usize> ! alloc
-  requires len(items) < 1000000000 && len(shown_turn_ids) < 1000000000 && len(pointed_ids) < 1000000000
+                        queue_delivery: Vec<Vec<String>>, shown_ptrs: Vec<Vec<String>>,
+                        turn_ptrs: Vec<Vec<String>>) -> Vec<usize> ! alloc
+  requires len(items) < 1000000000 && len(shown_turn_ids) < 1000000000
   requires len(all_turn_ids) < 1000000000
+  requires len(shown_ptrs) == len(shown_turn_ids) && len(turn_ptrs) == len(all_turn_ids)
   requires is_some(range) ==> (some_val(range).from <= some_val(range).to && some_val(range).to < len(all_turn_ids))
   ensures len(result) <= len(items)
   ensures forall k in 0..len(result): result[k] < len(items)
@@ -190,14 +192,68 @@ pub fn pick_delegations(shown_turn_ids: Vec<String>, all_turn_ids: Vec<String>, 
     }
     None => {}
   }
+  // pointed ids: every queue entry's delivery, then the pointer row of each shown turn and of each turn in the range
+  // (a turn's row is its delivery.delegationIds then each steer's delivery). The rows of an entry param carry no length
+  // fact, so each insert sits under a bound no host input reaches (the hand inserts unconditionally; LMAPPLAN163-G1).
   let mut pointed: HashSet<String> = set_new::<String>();
-  let mut p: usize = 0;
-  while p < len(pointed_ids)
-    invariant p <= len(pointed_ids) && len(pointed) <= p
-    decreases len(pointed_ids) - p
+  let mut qi: usize = 0;
+  while qi < len(queue_delivery)
+    invariant qi <= len(queue_delivery)
+    decreases len(queue_delivery) - qi
   {
-    let _c: bool = set_insert::<String>(inout pointed, own(vec_get::<String>(pointed_ids, p)));
-    p = p + 1;
+  let qrow: ref Vec<String> = vec_get::<Vec<String>>(queue_delivery, qi);
+  let mut qk: usize = 0;
+  while qk < len(qrow)
+    invariant qk <= len(qrow) && qi < len(queue_delivery)
+    decreases len(qrow) - qk
+  {
+    if len(pointed) < 1099511627776 {
+      let _q: bool = set_insert::<String>(inout pointed, own(vec_get::<String>(qrow, qk)));
+    }
+    qk = qk + 1;
+  }
+  qi = qi + 1;
+  }
+  let mut si: usize = 0;
+  while si < len(shown_ptrs)
+    invariant si <= len(shown_ptrs)
+    decreases len(shown_ptrs) - si
+  {
+  let srow: ref Vec<String> = vec_get::<Vec<String>>(shown_ptrs, si);
+  let mut sk: usize = 0;
+  while sk < len(srow)
+    invariant sk <= len(srow) && si < len(shown_ptrs)
+    decreases len(srow) - sk
+  {
+    if len(pointed) < 1099511627776 {
+      let _s: bool = set_insert::<String>(inout pointed, own(vec_get::<String>(srow, sk)));
+    }
+    sk = sk + 1;
+  }
+  si = si + 1;
+  }
+  match range {
+    Some(s) => {
+      let mut ti: usize = s.from;
+      while ti <= s.to
+        invariant s.from <= ti && ti <= s.to + 1 && s.to < len(turn_ptrs)
+        decreases s.to + 1 - ti
+      {
+      let trow: ref Vec<String> = vec_get::<Vec<String>>(turn_ptrs, ti);
+      let mut tk: usize = 0;
+      while tk < len(trow)
+        invariant tk <= len(trow) && ti <= s.to && s.to < len(turn_ptrs)
+        decreases len(trow) - tk
+      {
+        if len(pointed) < 1099511627776 {
+          let _t: bool = set_insert::<String>(inout pointed, own(vec_get::<String>(trow, tk)));
+        }
+        tk = tk + 1;
+      }
+      ti = ti + 1;
+      }
+    }
+    None => {}
   }
   // the recent_results() latest completed result delegations, ties keep the earlier one (stable sort)
   let n: usize = len(items);

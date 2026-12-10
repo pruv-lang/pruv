@@ -1,4 +1,4 @@
-# LMAP-DQ / LMAP-ZC — session view record pick (Lair `session-record-view.ts`)
+# LMAP-DQ / LMAP-ZC / LMAP-AAA — session view record pick (Lair `session-record-view.ts`)
 
 Lair commit `dc75b4738` (LMAP-ZC; first ported at `74dc1179`, where every judged block sat one line higher with the same
 text, so the output is unchanged).
@@ -6,7 +6,7 @@ text, so the output is unchanged).
 | Piece | Lair file:line | Here |
 |---|---|---|
 | `timeOf` | `src/backend/session-record-view.ts:16` | `pub fn time_of(at: Option<String>) -> Option<i64>` (`ms_from_iso` of `bench/l3/lib/isotime.pruv`, LG-TIME-F) |
-| `pickDelegations` | `src/backend/session-record-view.ts:23` | `pub fn pick_delegations(shown_turn_ids, all_turn_ids, range: Option<Span>, items: Vec<Deleg>, pointed_ids) -> Vec<usize>` |
+| `pickDelegations` | `src/backend/session-record-view.ts:23` | `pub fn pick_delegations(shown_turn_ids, all_turn_ids, range: Option<Span>, items: Vec<Deleg>, queue_delivery, shown_ptrs, turn_ptrs: Vec<Vec<String>>) -> Vec<usize>` (builds the `pointed` set, TS lines 25-31) |
 | `pickCompactions` | `src/backend/session-record-view.ts:51` | `pub fn pick_compactions(shown_turn_ids, all_turn_ids, range: Option<Span>, items: Vec<Comp>) -> Vec<usize>` |
 | `readRecordScope` (anchor check) | `src/backend/session-record-view.ts:72` | `pub fn anchor_ok(a: str, b: str) -> bool` + `fn anchor_item_ok`, `fn utf16_len -> usize` |
 | `pickRecords` (anchor lookup, `from <= to`, shown + range) | `src/backend/session-record-view.ts:86` | `pub fn anchor_range(all_turn_ids, a, b) -> Option<Span>` + `fn find_index -> Option<usize>`; the range is the `range` param of both picks |
@@ -18,9 +18,9 @@ Types: `enum Status { Running, Completed, Other }`, `enum Mode { Research, Gener
 `struct Span { from: usize, to: usize }`, and the records `Deleg` and `Comp`.
 
 Not ported: `slimDelegations`, `slimCompactions`, `recordsOfTurns` (copies / deletes / text slicing on host records), the
-`hasPendingApproval` callback (the host passes its answer per delegation), the flatten of the pointed ids (`pointed_ids`:
-the queue entries' `delivery` ids plus, for every visible turn, its `delivery.delegationIds` and its steers' `delivery`
-ids; nested lists stay on the host side until `Vec<Vec<T>>` entries exist, LG7-5), the `unknown` shape checks of
+`hasPendingApproval` callback (the host passes its answer per delegation), the join of a turn's pointer ids into one row
+(its `delivery.delegationIds` then each steer's `delivery`: three levels of `Vec` are refused, R-6e-6, and the hand takes
+the same rows), the `unknown` shape checks of
 `readRecordScope` and the `{ delegations, compactions, counts }` record (the host builds it from the index lists; counts
 are their lengths).
 
@@ -35,6 +35,9 @@ The picks take one record per delegation / compaction in the session's order and
 - `range`: `anchor_range(all_turn_ids, a, b)` = `Some(Span)` of the first index of each id (`findIndex`), `None` when an
   id is missing or `from > to`; the host passes `None` when there is no anchor. The picks add `all_turn_ids[from..=to]`
   to the visible set from the borrowed list (no concatenated `[...shown, ...slice]`).
+- Pointer rows (`Vec<Vec<String>>` read params, LG7-8 5d5c5573): `queue_delivery[q]` is queue entry q's `delivery`
+  (empty when absent); `shown_ptrs[k]` is the pointer row of shown turn k (`len == len(shown_turn_ids)`);
+  `turn_ptrs[t]` is the row of turn t of `all_turn_ids` (`len == len(all_turn_ids)`), read only for t in `range`.
 - `Deleg`: `turn_id`, `id`, `direct` (`origin === 'direct'`), `status`, `mode`, `completed_ms`
   (= `time_of(completedAt)`), `has_result` (`result !== undefined || archived?.result`), `undelivered`
   (`!deliveredTurnId`), `correction_pending` (`Boolean(correctedAt) && !correctionDeliveredTurnId`), `apply_scheduled`
@@ -49,6 +52,9 @@ by `map_get` only, keys owned copies (`own()` = hand's `to_owned()`). The 3 rece
 slots (with their times) filled in one walk (strict `>` = the stable sort's tie order), and a delegation is kept when its
 id equals one of theirs (the TS `recent` is a Set of ids, so a duplicate id is kept too).
 
+Pruv alone puts each `pointed` insert under `if len(pointed) < 1099511627776`: the rows of an entry param carry no
+length fact for the verifier (GAPS LMAPPLAN163-G1). No host input reaches the bound.
+
 One type differs from the hand: the position map's value and `restart_at` are `i64` (hand `usize`), because a `usize`
 map value is refused (`type/small_int_unsupported`, P11; GAPS LMAPZC-G1).
 
@@ -56,7 +62,8 @@ Contracts: results increasing, in range, at most n; every direct / running / und
 delegation is in the result; for compactions the last index is always in a non-empty result and every running or
 after-less one is in it (an always-empty result fails all of these). `time_of` pins missing -> `None`; `anchor_ok` pins
 empty -> false and short (<= 100 bytes) -> true; `anchor_range` pins `from <= to < len` and `None` for no turns. The
-picks require lengths under 1,000,000,000 and a `range` inside `all_turn_ids`; `utf16_len` and the anchor check require
+picks require lengths under 1,000,000,000 and a `range` inside `all_turn_ids` (`pick_delegations` also one pointer row
+per shown turn and per turn); `utf16_len` and the anchor check require
 texts under 10^12 bytes.
 
 ## Intent / bug / accident
@@ -86,29 +93,31 @@ the KD patches (short (old, new) replacements asserted once each: they are the s
 repo `pruvc-rs/target/release/pruvc`; `--lib ../lib` for `isotime`. PC Linux:
 `bash work/gate/linuxrun.sh -C <worktree> -- '<cmd>'`.
 
-## Results at `dc75b4738` (LMAP-ZC, record shape; 2026-12-10, PC Linux, tree c0279a60 + LMAP-ZC)
+## Results at `dc75b4738` (LMAP-AAA; 2026-12-10, main 5d150359 + LMAP-ZZ + LMAP-AAA)
 
-- Cases: 4,917 (4,558 generated + 359 fixed; 460 `T`, 316 `A`, 4,141 `R`), 0 unexplained differences on rs/rust and
-  rs/llvm; judged by spec: KD-1 43 T + 27 R, KD-2 190 R.
-- Mutants: 23, all killed (15 by cases, 8 rejected by the verifier: `mode_check`, `anchor_rev`, `time_missing`,
-  `other_mode_recent`, `ties_later` ensures; `no_last`, `no_after_dropped` invariant; `pending_off` verify_unknown).
-- Structure vs hand: 0 (same 12 fns in the same order; same loops, set / map inserts, output pushes).
+- Cases (Mac): 4,976 (4,558 generated + 359 fixed + 59 fixed pointer-row cases; 460 `T`, 316 `A`, 4,200 `R`),
+  0 unexplained differences on rs/rust and rs/llvm; judged by spec: KD-1 43 T + 27 R, KD-2 190 R.
+- Mutants (Mac, rs/rust): 26, all killed (18 by cases, 8 rejected by the verifier: `mode_check`, `anchor_rev`,
+  `time_missing`, `other_mode_recent`, `ties_later` ensures; `no_last`, `no_after_dropped`, `pending_off` invariant).
+- Structure vs hand: 0 (same types and 12 fns in the same order; same loops, set / map inserts, output pushes). The three
+  bound guards on the `pointed` inserts are the one listed difference.
 
-Perf, smoke (11 rounds, median ns; ratio Pruv / hand; allocs and peak heap bytes Pruv / hand):
+Perf, smoke (PC Linux, 11 rounds, median ns; ratio Pruv / hand; allocs and peak heap bytes Pruv / hand):
 
 | back end | cell | time | allocs | peak heap | max RSS |
 |---|---|---|---|---|---|
-| rs/rust | `pick_compactions` M 1,000 | 1.011 | 320 / 320 | 36,892 / 36,892 | 1.000 |
-| rs/rust | `pick_delegations` M 1,000 | 1.029 | 122 / 122 | 11,072 / 11,072 | 1.000 |
-| rs/rust | `pick_compactions` L 100,000 | 1.014 | 25,080 / 25,080 | 2,141,596 / 2,141,596 | 1.000 |
-| rs/rust | `pick_delegations` L 100,000 | 1.053 | 5,027 / 5,027 | 517,396 / 517,396 | 1.000 |
-| rs/llvm | `pick_compactions` M 1,000 | 0.903 | 322 / 320 | 181,468 / 36,892 | 1.000 |
-| rs/llvm | `pick_delegations` M 1,000 | 0.884 | 124 / 122 | 115,088 / 11,072 | 1.000 |
-| rs/llvm | `pick_compactions` L 100,000 | 1.064 | 25,082 / 25,080 | 14,856,220 / 2,141,596 | 1.027 |
-| rs/llvm | `pick_delegations` L 100,000 | 1.283 | 5,029 / 5,027 | 10,720,028 / 517,396 | 1.000 |
+| rs/rust | `pick_compactions` M 1,000 | 1.006 | 320 / 320 | 36,892 / 36,892 | 1.000 |
+| rs/rust | `pick_delegations` M 1,000 | 1.072 | 122 / 122 | 11,072 / 11,072 | 1.000 |
+| rs/rust | `pick_compactions` L 100,000 | 1.067 | 25,080 / 25,080 | 2,141,596 / 2,141,596 | 1.000 |
+| rs/rust | `pick_delegations` L 100,000 | 1.103 | 5,027 / 5,027 | 517,396 / 517,396 | 1.000 |
+| rs/llvm | `pick_compactions` M 1,000 | 0.922 | 322 / 320 | 181,468 / 36,892 | 1.000 |
+| rs/llvm | `pick_delegations` M 1,000 | 1.075 | 125 / 122 | 121,088 / 11,072 | 1.000 |
+| rs/llvm | `pick_compactions` L 100,000 | 0.986 | 25,082 / 25,080 | 14,856,220 / 2,141,596 | 1.026 |
+| rs/llvm | `pick_delegations` L 100,000 | 1.349 | 5,031 / 5,027 | 11,379,404 / 517,396 | 1.000 |
 
-Cells over 1.0x are GAPS rows LMAPZC-P1..P8. The rs/llvm peak heap comes from the generated bindings, which build one
-`Vec` of record views for `items` on every call.
+Cells over 1.0x are GAPS rows LMAPAAA-P1..P8. The rs/llvm peak heap comes from the generated bindings: one `Vec` of
+record views for `items` on every call, and for each pointer param over 32 rows one block of row headers, 24 B per row
+(LMAPLG78-G2).
 
 ## History: results at `74dc1179` (per-field lists; 2026-12-05, Mac, PC lane busy)
 
