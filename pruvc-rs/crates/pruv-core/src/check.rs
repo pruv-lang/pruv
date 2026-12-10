@@ -9775,9 +9775,11 @@ impl Checker {
             format!("expected a non-generic function name or a closure literal with {count} read {} parameter(s) and an i64 result", tn(elem)), "");
         if let Expr::Call(lit) = arg {
             // GAPFIX-32: a lifted comparator closure `pruv_cls<n>_<caller>(captures..)` (closures.rs sort_literal);
-            // the sort passes the elements in front of the read captures
+            // the captures are its first parameters (so the partial call maps onto them by position in every
+            // analysis) and the sort passes the elements after them
             let f = self.funcs.get(&lit.name).filter(|_| is_sort_literal(&lit.name)).ok_or_else(signature)?.clone();
-            if f.params.len() != count + lit.args.len() || f.params[..count].iter().any(|ty| ty != elem)
+            let caps = lit.args.len();
+            if f.params.len() != count + caps || f.params[caps..].iter().any(|ty| ty != elem)
                 || f.ret != i64t() || f.inout.iter().any(|mode| *mode) || self.takes[&lit.name].iter().any(|take| *take)
             {
                 return Err(signature());
@@ -9787,7 +9789,13 @@ impl Checker {
                     "a comparator sort callback cannot take an element type with a struct invariant: the sort does not prove it per element", ""));
             }
             for (k, capture) in lit.args.iter_mut().enumerate() {
-                let want = f.params[count + k].clone();
+                let want = f.params[k].clone();
+                // the lifted body assumes the invariants of its read parameters, which the sort call does not
+                // prove (an invariant may be broken between field writes)
+                if self.invariant_owner(&want.to_key()).is_some() {
+                    return Err(terr(capture.line(), capture.col(), "callback_contract",
+                        "a comparator sort closure cannot capture a value whose type has a struct invariant", ""));
+                }
                 self.expect(capture, &want, scope, false, None)?;
             }
             return Ok(());

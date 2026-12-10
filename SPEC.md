@@ -7733,15 +7733,19 @@ docs/RUST_PARITY_SPEC.md section 17.
   the LLVM, merge-path and enum tests run on both back ends.
   Closure literal callback (GAPFIX-32, LMAPKG-G1): `v.sort_by(|a: T, b: T| -> i64 { .. })` and
   `v.sort_by_key(|e: T| -> i64 { .. })` may read locals and parameters of the enclosing function (hand Rust
-  `v.sort_by(|a, b| key(a, &ctx).cmp(&key(b, &ctx)))`). The literal is lifted to a function of the elements followed by
-  the captures, each capture a read parameter of its declared type (a `ref S` capture stays `&S`), with empty effects and
-  no contract; its body is verified like any function with no precondition, so a read such as `vec_get(keys, a)` by an
+  `v.sort_by(|a, b| key(a, &ctx).cmp(&key(b, &ctx)))`). The literal is lifted to a function of the captures followed by
+  the elements (so the callback argument, the partial call of the captures, maps onto the parameters by position in
+  every analysis), each capture a read parameter of its declared type (a `ref S` capture stays `&S`, a fixed array is a
+  copy), with empty effects and no contract; its body is verified like any function with no precondition, so a read such as `vec_get(keys, a)` by an
   element value needs its own bounds guard (`verify/call_requires`). Rust calls it inside the method closure,
-  `(v).sort_by(|a, b| self::f(a, b, ctx).cmp(&0))`, with no clone; LLVM lowers the captures once before the sort and
+  `(v).sort_by(|pruv_a, pruv_b| self::f(ctx, pruv_a, pruv_b).cmp(&0))` (reserved binder names, so a capture named
+  `a`, `b` or `e` is never shadowed), with no clone; LLVM lowers the captures once before the sort and
   passes them to every direct call. A keyed sort with captures gets only the length and permutation facts (no key order).
   Both back ends and a one-module program (R-6g) take it. Rejected: an element parameter that is `inout`/`take`, of
   another type or of the wrong count (`type/closure_kind`); a body that assigns, passes `inout` or moves a capture
-  (`type/closure_kind`); a capture with no declared type such as a `for` binder (`type/closure_capture`); capturing
+  (`type/closure_kind`); a capture with no declared type such as a `for` binder, including the `enumerate` index and
+  the second `zip` binder (`type/closure_capture`); a capture whose type holds a struct invariant, which the lifted
+  body would assume while the sort does not prove it (`type/callback_contract`); capturing
   the vector being sorted (`type/inout_alias`); an effect in the body (`effect/missing_effect`); a capture moved
   before the sort (`type/foreign_move`). Tests: [runtime](tests/runtime/gf32_sort_capture.pruv),
   [mutating capture](tests/spec/r6z2_vec_sort_closure.pruv), [move](tests/spec/r6z2_sort_cap_move.pruv),
@@ -7749,7 +7753,9 @@ docs/RUST_PARITY_SPEC.md section 17.
   [binder](tests/spec/r6z2_sort_cap_binder.pruv), [effect](tests/spec/r6z2_sort_cap_effect.pruv),
   [unguarded index](tests/spec/r6z2_sort_cap_index.pruv), [moved capture](tests/spec/r6z2_sort_cap_moved.pruv),
   [inout element](tests/spec/r6z2_sort_cap_param_inout.pruv), [element type](tests/spec/r6z2_sort_cap_param_type.pruv),
-  [key arity](tests/spec/r6z2_sort_cap_arity.pruv).
+  [key arity](tests/spec/r6z2_sort_cap_arity.pruv), [invariant capture](tests/spec/r6z2_sort_cap_invariant.pruv),
+  [enumerate index](tests/spec/r6z2_sort_cap_enumerate.pruv), [zip binder](tests/spec/r6z2_sort_cap_zip.pruv),
+  [binder names, fixed array, key set, entry](tests/runtime/gf32_sort_audit.pruv).
 
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.

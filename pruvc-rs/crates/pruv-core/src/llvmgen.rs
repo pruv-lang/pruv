@@ -4369,6 +4369,13 @@ impl<'a> FnGen<'a> {
     /// One read argument of a user call (no `inout`, no `take`) for parameter `prm`, as `ev_call` passes it
     /// (GAPFIX-32: also the read captures of a comparator sort closure).
     fn read_call_arg(&mut self, prm: &Param, x: &Expr, args: &mut Vec<String>) -> R<()> {
+        if fixed_key(&prm.ty).is_some() {
+            // P7-1: a fixed-array read parameter is a pointer to a fresh copy (GAPFIX-32: also a sort capture)
+            let tmp = self.new_out(&prm.ty);
+            self.fixed_fill(&tmp, x)?;
+            args.push(format!("ptr {}", tmp));
+            return Ok(());
+        }
         if self.is_ext(&prm.ty) {
             // G9 A3: a read argument is a pointer to valid caller-owned storage
             let vp = self.view_ptr(x)?;
@@ -4596,10 +4603,10 @@ impl<'a> FnGen<'a> {
         };
         let funcs = self.funcs;
         let f = *funcs.get(callback.as_str()).ok_or_else(|| format!("llvmgen: unknown sort callback {callback}"))?;
-        // the captures are lowered once, as read arguments of the callback, and appended to every compare
-        let count = if e.name == "vec_sort_by_key" { 1 } else { 2 };
+        // the captures are lowered once, as read arguments of the callback (its first parameters), and passed
+        // in front of the elements to every compare
         let mut extra = Vec::new();
-        for (prm, x) in f.params[count..].iter().zip(captures) {
+        for (prm, x) in f.params.iter().zip(captures) {
             self.read_call_arg(prm, x, &mut extra)?;
         }
         let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
@@ -4701,8 +4708,8 @@ impl<'a> FnGen<'a> {
     /// The callback's result for borrowed elements at these slot addresses (the argument passing of a user call:
     /// an extended element by address, a scalar or plain aggregate by value).
     fn sort_callback(&mut self, s: &SortCb, slots: &[&str]) -> R<String> {
-        let mut args = Vec::new();
-        for (p, slot) in s.f.params.iter().zip(slots) {
+        let mut args = s.extra.clone();
+        for (p, slot) in s.f.params[s.extra.len()..].iter().zip(slots) {
             if self.is_ext(&p.ty) {
                 args.push(format!("ptr {slot}"));
                 continue;
@@ -4717,7 +4724,6 @@ impl<'a> FnGen<'a> {
                 args.push(format!("{} {raw}", s.lt));
             }
         }
-        args.extend(s.extra.iter().cloned());
         if self.cost { self.cost_call(&s.f.name, &args)?; }
         let callee = if self.m.explicit {
             format!("@{}__pruv_{}", mangle(&s.f.name), if !self.verified && !s.f.requires.is_empty() { "entry" } else { "body" })

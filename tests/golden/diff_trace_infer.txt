@@ -2057,13 +2057,16 @@ must_reject|tests/must_reject/r6z2_sort_bool.pruv	1 case: obl=0 1	--infer=a4ffc5
 must_reject|tests/must_reject/r6z2_sort_cap_arity.pruv	1 case: obl=0 1	--infer=10f96a9dfce9
 must_reject|tests/must_reject/r6z2_sort_cap_binder.pruv	1 case: obl=0 1	--infer=eefda2b0a0b4
 must_reject|tests/must_reject/r6z2_sort_cap_effect.pruv	1 case: obl=0 1	--infer=03f8039628bd
-must_reject|tests/must_reject/r6z2_sort_cap_index.pruv	1 case: obl=2 1	--infer=53645d9ffeaf
+must_reject|tests/must_reject/r6z2_sort_cap_enumerate.pruv	1 case: obl=0 1	--infer=31f38b8fa3e9
+must_reject|tests/must_reject/r6z2_sort_cap_index.pruv	1 case: obl=2 1	--infer=7d1d6ad237b2
 must_reject|tests/must_reject/r6z2_sort_cap_inout.pruv	1 case: obl=0 1	--infer=4c79a6494699
+must_reject|tests/must_reject/r6z2_sort_cap_invariant.pruv	1 case: obl=0 1	--infer=dbfc73d5e5cc
 must_reject|tests/must_reject/r6z2_sort_cap_move.pruv	1 case: obl=0 1	--infer=1500a3e86c4f
 must_reject|tests/must_reject/r6z2_sort_cap_moved.pruv	1 case: obl=0 1	--infer=bc7cea12a010
 must_reject|tests/must_reject/r6z2_sort_cap_param_inout.pruv	1 case: obl=0 1	--infer=5294e085438e
 must_reject|tests/must_reject/r6z2_sort_cap_param_type.pruv	1 case: obl=0 1	--infer=c7845df7a9c8
 must_reject|tests/must_reject/r6z2_sort_cap_self.pruv	1 case: obl=0 1	--infer=4f620c8111c0
+must_reject|tests/must_reject/r6z2_sort_cap_zip.pruv	1 case: obl=0 1	--infer=31f38b8fa3e9
 must_reject|tests/must_reject/r6z2_sort_f64.pruv	1 case: obl=0 1	--infer=04fc99c0303c
 must_reject|tests/must_reject/r6z2_sort_immut.pruv	1 case: obl=0 1	--infer=fc7d0d01141c
 must_reject|tests/must_reject/r6z2_sort_noinout.pruv	1 case: obl=0 1	--infer=e12424e550be
@@ -2846,7 +2849,8 @@ runtime|tests/runtime/gapfix5b_insert_stop.pruv	1 case: obl=4 1	--infer=75229345
 runtime|tests/runtime/gapfix5b_owned_vec.pruv	1 case: obl=84 1	--infer=25810a1cd0e5
 runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: obl=3 1	--infer=1a3f654516da
 runtime|tests/runtime/gf32_ref_enum.pruv	1 case: obl=21 1	--infer=be8ace0d408e
-runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=285 1	--infer=9829717d08c4
+runtime|tests/runtime/gf32_sort_audit.pruv	1 case: obl=44 1	--infer=b5e9faf8be64
+runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=285 1	--infer=0a5741d161ee
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	--infer=bacd811ad599
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	--infer=ec17497485d8
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	--infer=848b4d59ccb6

@@ -6657,16 +6657,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             } else {
                 callback.clone()
             };
-            // the captures pass as the call's own read arguments would (the element slots first)
-            let count = if x.name == "vec_sort_by_key" { 1 } else { 2 };
-            let mut slots: Vec<Expr> = (0..count).map(|_| Expr::IntLit(IntLit { line: x.line, col: x.col,
-                value: "0".into(), kind: crate::ast::LitKind::Int, ty: Default::default() })).collect();
-            slots.extend(captures.iter().cloned());
-            let extra: String = self.user_call_args(callback, &slots, self.g6.then_some(f))?[count..].iter()
-                .map(|a| format!(", {a}")).collect();
+            // the captures pass as the call's own read arguments would; they are the callback's first parameters
+            // and the elements follow them
+            let caps = captures.len();
+            let extra: String = self.user_call_args(callback, captures, self.g6.then_some(f))?.iter()
+                .map(|a| format!("{a}, ")).collect();
             let p = self.e(&place.expr)?;
+            // the closure binders are reserved names (`pruv_` prefix), so they never shadow a capture
             let operand = |i: usize, binding: &str| {
-                let p = &f.params[i];
+                let p = &f.params[caps + i];
                 if p.by_ref || self.rt_width(&p.ty, true, self.storage.layout_of(p)).starts_with('&') {
                     binding.to_string()
                 } else {
@@ -6674,10 +6673,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
             };
             if x.name == "vec_sort_by_key" {
-                return Ok(format!("({p}).sort_by_key(|e| self::{name}({}{extra}))", operand(0, "e")));
+                return Ok(format!("({p}).sort_by_key(|pruv_e| self::{name}({extra}{}))", operand(0, "pruv_e")));
             }
-            return Ok(format!("({p}).sort_by(|a, b| self::{name}({}, {}{extra}).cmp(&0))",
-                operand(0, "a"), operand(1, "b")));
+            return Ok(format!("({p}).sort_by(|pruv_a, pruv_b| self::{name}({extra}{}, {}).cmp(&0))",
+                operand(0, "pruv_a"), operand(1, "pruv_b")));
         }
         if matches!(x.name.as_str(), "vec_truncate" | "vec_reverse") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);

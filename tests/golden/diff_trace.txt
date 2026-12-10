@@ -2057,13 +2057,16 @@ must_reject|tests/must_reject/r6z2_sort_bool.pruv	1 case: obl=0 1	default=0a03bd
 must_reject|tests/must_reject/r6z2_sort_cap_arity.pruv	1 case: obl=0 1	default=644d4f7a2786
 must_reject|tests/must_reject/r6z2_sort_cap_binder.pruv	1 case: obl=0 1	default=339eee47bcf6
 must_reject|tests/must_reject/r6z2_sort_cap_effect.pruv	1 case: obl=0 1	default=ae804725a43b
-must_reject|tests/must_reject/r6z2_sort_cap_index.pruv	1 case: obl=2 1	default=68243d506ac8
+must_reject|tests/must_reject/r6z2_sort_cap_enumerate.pruv	1 case: obl=0 1	default=5266eec76848
+must_reject|tests/must_reject/r6z2_sort_cap_index.pruv	1 case: obl=2 1	default=bcf01045c060
 must_reject|tests/must_reject/r6z2_sort_cap_inout.pruv	1 case: obl=0 1	default=021fef3c67ef
+must_reject|tests/must_reject/r6z2_sort_cap_invariant.pruv	1 case: obl=0 1	default=71ff908a6a64
 must_reject|tests/must_reject/r6z2_sort_cap_move.pruv	1 case: obl=0 1	default=8aeeb4f41509
 must_reject|tests/must_reject/r6z2_sort_cap_moved.pruv	1 case: obl=0 1	default=85858ef0df04
 must_reject|tests/must_reject/r6z2_sort_cap_param_inout.pruv	1 case: obl=0 1	default=a05fb579de08
 must_reject|tests/must_reject/r6z2_sort_cap_param_type.pruv	1 case: obl=0 1	default=f1958a80935b
 must_reject|tests/must_reject/r6z2_sort_cap_self.pruv	1 case: obl=0 1	default=bfaa9166e6f7
+must_reject|tests/must_reject/r6z2_sort_cap_zip.pruv	1 case: obl=0 1	default=5266eec76848
 must_reject|tests/must_reject/r6z2_sort_f64.pruv	1 case: obl=0 1	default=ee7687657558
 must_reject|tests/must_reject/r6z2_sort_immut.pruv	1 case: obl=0 1	default=01f23619c225
 must_reject|tests/must_reject/r6z2_sort_noinout.pruv	1 case: obl=0 1	default=22784950a836
@@ -2846,7 +2849,8 @@ runtime|tests/runtime/gapfix5b_insert_stop.pruv	1 case: obl=4 1	default=eb8444f8
 runtime|tests/runtime/gapfix5b_owned_vec.pruv	1 case: obl=84 1	default=410e40cd8565
 runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: obl=3 1	default=d3ce875ebb0d
 runtime|tests/runtime/gf32_ref_enum.pruv	1 case: obl=21 1	default=6d9a402723ef
-runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=171 1	default=a1e32de33c3a
+runtime|tests/runtime/gf32_sort_audit.pruv	1 case: obl=36 1	default=9eae3bd62321
+runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=171 1	default=62aecac9ccc2
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	default=079c3e3f497d
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	default=96991fc1a587
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	default=ef0a48a95990

@@ -193,9 +193,15 @@ fn assigned(s: &Stmt) -> Option<&str> {
 fn nested(s: &mut Stmt) -> Vec<(Vec<String>, &mut Vec<Stmt>)> {
     match s {
         Stmt::If(i) => vec![(vec![],&mut i.then),(vec![],&mut i.els)],
-        Stmt::While(w) =>
-            vec![(w.for_head.iter().map(|h|h.var.clone()).collect(),&mut
-                w.body)],
+        Stmt::While(w) => {
+            let mut binders: Vec<String> = w.for_head.iter().map(|h|h.var.clone()).collect();
+            // GAPFIX-32: the `enumerate` index and the second `zip` binder are the parser's second prefix `let`;
+            // they are `for` binders too (untyped for captures), like the element binder
+            if w.for_head.as_ref().is_some_and(|h| matches!(h.kind, ForKind::Enumerate | ForKind::Zip)) {
+                if let Some(Stmt::Let(a)) = w.body.get(1) { binders.push(a.name.clone()); }
+            }
+            vec![(binders, &mut w.body)]
+        }
         Stmt::ForMap(m) =>
             vec![(vec![m.key.clone(),m.val.clone()],&mut m.body)],
         Stmt::Match(m) => {
@@ -543,8 +549,9 @@ impl Lower<'_> {
         }
         let target = format!("pruv_cls{}_{}", self.sorts, caller.name);
         self.sorts += 1;
-        let mut params = ps;
-        params.extend(caps.iter().cloned());
+        // captures first: the partial call `target(captures..)` then maps onto the parameters by position
+        let mut params = caps.clone();
+        params.extend(ps);
         let mut lifted = generated(caller, target.clone(), params, ret, Some(Vec::new()), l, c);
         lifted.effects = vec![];
         validate(self, &lifted, &mut body)?;
