@@ -1,3 +1,16 @@
+// LMAP-PG / LMAP-ABZ: deliveryRequestId and deliveryText of src/backend/automation/deliver.ts at Lair dc75b4738, in
+// the shape of hand/taskdeliver.rs. An empty title or content type omits its line (the TS rule is string truthiness;
+// Option<String> cannot be an enum payload field, R-6e-29). Host (not ported): SHA-256, TaskEvent parsing, connector
+// JSON serialisation.
+
+pub enum Event {
+  Tick(task: String, event: String),
+  Delegation(id: String, state: String, title: String, excerpt: String),
+  Task(task: String, event: String, outcome: String),
+  Webhook(content_type: String, body: String),
+  Connector(id: String, json: String),
+}
+
 struct Trim { start: usize, end: usize }
 
 fn ascii_space(byte: u8) -> bool
@@ -71,72 +84,123 @@ pub fn request_id_shape(hex: str) -> String ! alloc
   return move out;
 }
 
-pub fn delivery_text(kind: i64, a: str, b: str, c: str, d: str, prefix: str) -> String ! alloc
-  requires 0 <= kind && kind <= 4
-  requires len(a) + len(b) + len(c) + len(d) + len(prefix) + 57 <= 1099511627776
-  ensures len(result) <= len(a) + len(b) + len(c) + len(d) + len(prefix) + 57
-  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && kind == 0 ==> len(result) == 38
-  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && (kind == 1 || kind == 2) ==> len(result) == 47
-  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && kind == 3 ==> len(result) == 28
-  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && kind == 4 ==> len(result) == 35
+pub fn payload_len(event: Event) -> i64
+  ensures is_variant(event, Event::Tick) ==> result == len(variant_field(event, Event::Tick, task)) + len(variant_field(event, Event::Tick, event))
+  ensures is_variant(event, Event::Webhook) ==> result == len(variant_field(event, Event::Webhook, content_type)) + len(variant_field(event, Event::Webhook, body))
+  ensures result >= 0
+{
+  match event {
+    Event::Tick(task, id) => {
+      return len(task) + len(id);
+    }
+    Event::Delegation(id, state, title, excerpt) => {
+      return len(id) + len(state) + len(title) + len(excerpt);
+    }
+    Event::Task(task, id, outcome) => {
+      return len(task) + len(id) + len(outcome);
+    }
+    Event::Webhook(content_type, body) => {
+      return len(content_type) + len(body);
+    }
+    Event::Connector(id, json) => {
+      return len(id) + len(json);
+    }
+  }
+}
+
+// the text length when every payload and the prefix are empty
+pub fn base_len(event: Event) -> i64
+  ensures is_variant(event, Event::Tick) ==> result == 38
+  ensures is_variant(event, Event::Delegation) || is_variant(event, Event::Task) ==> result == 47
+  ensures is_variant(event, Event::Webhook) ==> result == 28
+  ensures is_variant(event, Event::Connector) ==> result == 35
+{
+  match event {
+    Event::Tick(task, id) => {
+      return 38;
+    }
+    Event::Delegation(id, state, title, excerpt) => {
+      return 47;
+    }
+    Event::Task(task, id, outcome) => {
+      return 47;
+    }
+    Event::Webhook(content_type, body) => {
+      return 28;
+    }
+    Event::Connector(id, json) => {
+      return 35;
+    }
+  }
+}
+
+pub fn delivery_text(event: Event, prefix: str) -> String ! alloc
+  requires payload_len(event) + len(prefix) + 57 <= 1099511627776
+  ensures len(result) <= payload_len(event) + len(prefix) + 57
+  ensures payload_len(event) + len(prefix) == 0 ==> len(result) == base_len(event)
 {
   let trim: Trim = trim_bounds(prefix);
   let head: usize = if trim.start < trim.end { trim.end - trim.start + 2 } else { 0 };
-  let body: usize = if kind == 0 {
-    38 + usize(len(a)) + usize(len(b))
-  } else if kind == 1 {
-    47 + usize(len(a)) + usize(len(b)) + (if len(c) == 0 { 0 } else { 8 + usize(len(c)) }) + usize(len(d))
-  } else if kind == 2 {
-    47 + usize(len(a)) + usize(len(b)) + usize(len(c))
-  } else if kind == 3 {
-    28 + (if len(c) == 0 { 0 } else { 15 + usize(len(c)) }) + usize(len(d))
-  } else {
-    35 + usize(len(a)) + usize(len(d))
+  let body: usize = match event {
+    Event::Tick(task, id) => 38 + usize(len(task)) + usize(len(id)),
+    Event::Delegation(id, state, title, excerpt) => {
+      47 + usize(len(id)) + usize(len(state)) + (if len(title) == 0 { 0 } else { 8 + usize(len(title)) }) + usize(len(excerpt))
+    }
+    Event::Task(task, id, outcome) => 47 + usize(len(task)) + usize(len(id)) + usize(len(outcome)),
+    Event::Webhook(content_type, content) => {
+      28 + (if len(content_type) == 0 { 0 } else { 15 + usize(len(content_type)) }) + usize(len(content))
+    }
+    Event::Connector(id, json) => 35 + usize(len(id)) + usize(len(json)),
   };
 
-  let mut out: String = string_new();
-  out = string_reserve(move out, i64(head + body));
+  let mut out: String = string_with_capacity(i64(head + body));
   if trim.start < trim.end {
     out = string_push_str(move out, subview(prefix, trim.start, trim.end));
     out = string_push_str(move out, "\n\n");
   }
-  if kind == 0 {
-    out = string_push_str(move out, "[lair task event: tick]\ntask: ");
-    out = string_push_str(move out, a);
-    out = string_push_str(move out, "\nevent: ");
-    out = string_push_str(move out, b);
-  } else if kind == 1 {
-    out = string_push_str(move out, "[lair task event: delegation]\ndelegation: ");
-    out = string_push_str(move out, a);
-    out = string_push_str(move out, " (");
-    out = string_push_str(move out, b);
-    out = string_push_str(move out, ")");
-    if len(c) != 0 {
-      out = string_push_str(move out, "\ntitle: ");
-      out = string_push_str(move out, c);
+  match event {
+    Event::Tick(task, id) => {
+      out = string_push_str(move out, "[lair task event: tick]\ntask: ");
+      out = string_push_str(move out, task);
+      out = string_push_str(move out, "\nevent: ");
+      out = string_push_str(move out, id);
     }
-    out = string_push_str(move out, "\n\n");
-    out = string_push_str(move out, d);
-  } else if kind == 2 {
-    out = string_push_str(move out, "[lair task event: task]\ntask: ");
-    out = string_push_str(move out, a);
-    out = string_push_str(move out, "\nevent: ");
-    out = string_push_str(move out, b);
-    out = string_push_str(move out, "\nresult: ");
-    out = string_push_str(move out, c);
-  } else if kind == 3 {
-    out = string_push_str(move out, "[lair task event: webhook]");
-    if len(c) != 0 {
-      out = string_push_str(move out, "\ncontent-type: ");
-      out = string_push_str(move out, c);
+    Event::Delegation(id, state, title, excerpt) => {
+      out = string_push_str(move out, "[lair task event: delegation]\ndelegation: ");
+      out = string_push_str(move out, id);
+      out = string_push_str(move out, " (");
+      out = string_push_str(move out, state);
+      out = string_push_str(move out, ")");
+      if len(title) != 0 {
+        out = string_push_str(move out, "\ntitle: ");
+        out = string_push_str(move out, title);
+      }
+      out = string_push_str(move out, "\n\n");
+      out = string_push_str(move out, excerpt);
     }
-    out = string_push_str(move out, "\n\n");
-    out = string_push_str(move out, d);
-  } else {
-    out = string_push_str(move out, "[lair task event: connector]\nid: ");
-    out = string_push_str(move out, a);
-    out = string_push_str(move out, "\n\n");
-    out = string_push_str(move out, d);
+    Event::Task(task, id, outcome) => {
+      out = string_push_str(move out, "[lair task event: task]\ntask: ");
+      out = string_push_str(move out, task);
+      out = string_push_str(move out, "\nevent: ");
+      out = string_push_str(move out, id);
+      out = string_push_str(move out, "\nresult: ");
+      out = string_push_str(move out, outcome);
+    }
+    Event::Webhook(content_type, content) => {
+      out = string_push_str(move out, "[lair task event: webhook]");
+      if len(content_type) != 0 {
+        out = string_push_str(move out, "\ncontent-type: ");
+        out = string_push_str(move out, content_type);
+      }
+      out = string_push_str(move out, "\n\n");
+      out = string_push_str(move out, content);
+    }
+    Event::Connector(id, json) => {
+      out = string_push_str(move out, "[lair task event: connector]\nid: ");
+      out = string_push_str(move out, id);
+      out = string_push_str(move out, "\n\n");
+      out = string_push_str(move out, json);
+    }
   }
   if len(out) > 40000 {
     let end: usize = cut_offset(out);
