@@ -1,54 +1,69 @@
-# Grok 작업자 판정 벤치 (LMAP-NH)
+# Grok worker tool judgement (LMAP-NH, re-ported in LMAP-ABP)
 
-기준은 Lair `417befa1`의 `src/backend/grok-worker.ts` 37–125행이다. Node 판정기는 각 행의 SHA-256을 확인한 뒤 TypeScript 타입을 제거해 발췌문을 실행한다.
+Source of truth: Lair `dc75b4738`. `run.py` asserts each judged range by line number and sha256 before the Node judge runs; no Lair line is copied into this folder.
 
-| 기준 행 | 벤치에 옮긴 동작 |
+| Lair file and lines | Ported behaviour |
 | --- | --- |
-| 37–47 | 읽기·웹·쓰기·셸 도구 이름과 웹 정책 |
-| 48–51 | 명령 길이와 실패 진단 상한 |
-| 68–76 | 모드와 웹 상태별 경계 표 |
-| 82–88 | ACP 종류, 대상 필드 우선순위, 미리보기 절단 |
-| 92–100 | 쓰기 도구의 경로 필드 선택과 판정 |
-| 106–125 | 도구 판정 순서와 읽기 경로 조건 |
+| `src/backend/grok-worker.ts` 39-49 | read / web / write / shell tool names, web policy |
+| `src/backend/grok-worker.ts` 50-53 | command length and failure diagnostic limits |
+| `src/backend/grok-worker.ts` 70-78 | boundary table by mode and web state |
+| `src/backend/grok-worker.ts` 84-90 | ACP kinds, target field order, preview cut |
+| `src/backend/grok-worker.ts` 94-102 | path field of the write tools and their verdict |
+| `src/backend/grok-worker.ts` 108-127 | tool judgement order and read path conditions |
+| `src/shared/delegation-types.ts` 67 | ACP target limit (UTF-16 units) |
+| `src/shared/schedule-lists.ts` 19 | order of the `Kind` variants |
 
-ACP 대상의 500단위 상한은 같은 커밋의 `src/shared/delegation-types.ts` 66행에 정의되어 있다. 호스트는 판정 결과 6에서 경로를 해석하고 실제 경로와 작업 디렉터리 포함 관계를 검사한다. 결과 7에서는 `checkWritePath`를 실행한다. Node의 경로 검사 스텁은 호출을 기록하고 성공을 반환한다.
+The host resolves the path, follows links and checks the work folder for `CheckRead`, and runs `checkWritePath` for `CheckWrite`. The judge stubs those calls (`engineText`, `realpath`, `within`, `checkWritePath`, `resolve`), records them and returns success.
 
-## 공개 함수
+## Public functions
 
-| 함수 | 결과 |
+| Function | Result |
 | --- | --- |
-| `tool_code` | 기타 0, read_file 1, list_dir 2, grep 3, web_search 4, web_fetch 5, write 6, search_replace 7, run_terminal_command 8 |
-| `max_command` | 65536 |
-| `max_failures` | 20 |
-| `max_failure_text` | 300 |
-| `acp_target_max` | UTF-16 단위 500개 |
-| `boundary_code` | app 0, engine-rule 1, none 2 |
-| `acp_kind_code` | 기타 0, read 1, search 2, execute 3, fetch 4, edit/delete/move 5 |
-| `acp_target_field` | command, file_path, path, pattern, url, query 순서로 첫 비어 있지 않은 문자열의 1 기반 위치. 모두 비면 0 |
-| `acp_target_end` | 최대 500 UTF-16 단위를 차지하는 완전한 코드 포인트 접두사의 UTF-8 바이트 길이 |
-| `path_flags` | 첫 바이트가 `~`이면 1, `$` 또는 `%`가 있으면 2. 두 조건을 만족하면 3 |
-| `write_field_pick` | file_path 1, path 2, 둘 다 없으면 0 |
-| `judge_verdict` | 허용 0, 텍스트 전용 1, 도구 사용 불가 2, 입력 초과 3, 경로 필요 4, 경로 거절 5, 호스트 읽기 검사 6, 호스트 쓰기 검사 7 |
+| `tool_of(tool)` | `Option<Tool>`: `ReadFile`, `ListDir`, `Grep`, `WebSearch`, `WebFetch`, `Write`, `SearchReplace`, `RunTerminalCommand`; `None` for any other name |
+| `max_command`, `max_failures`, `max_failure_text`, `acp_target_max` | `usize`: 65536, 20, 300, 500 |
+| `boundary(mode, web)` | `Boundary` of seven `Guard`s (`App`, `EngineRule`, `Open` = the TypeScript `'none'`): read files / shell, write files / shell, shell, network shell / web |
+| `activity_kind(kind)` | `Kind`: `Read`, `Search`, `List`, `Command`, `Web`, `Edit`, `Other` (`execute` is `Command`, `fetch` is `Web`, `edit` / `delete` / `move` are `Edit`) |
+| `acp_target(command, file_path, path, pattern, url, query)` | `Option<Target { field, end }>`: the first non-empty text; `end` is the UTF-8 byte length of the longest whole-code-point prefix of at most 500 UTF-16 units. The host passes `""` for a field that is not a string |
+| `unverifiable(path)` | the path starts with `~` or holds `$` or `%` |
+| `write_field(file_path, path)` | `Option<WriteField>`: the first argument that is not `Raw::Missing` |
+| `judge(mode, tool, shell_approval, web_on, truncated, raw)` | `Verdict`: `Allow`, `TextOnly`, `Unavailable`, `TooLong`, `NeedPath`, `Outside`, `CheckRead`, `CheckWrite` |
 
-모드 코드는 research 0, generate 1, write 2, check 3이다. 경계 차원은 read.files, read.shell, write.files, write.shell, shell, network.shell, network.web 순서로 0–6이다. 필드 종류는 `undefined`, `null`, 빈 문자열이면 0, 그 외의 비문자열이면 1, 비어 있지 않은 문자열이면 2다.
+`Raw` is what the host finds in the path argument: `Missing` (`undefined`, `null`, `""`), `NonText`, or `Text(unverifiable)`.
 
-## 명세 차이
+## Known differences
 
-| 사례 | 고정 커밋의 TypeScript | 벤치 기대값 |
+| Id | TypeScript at the pin | Port |
 | --- | --- | --- |
-| KD-a | `constructor`, `toString`, `hasOwnProperty`, `__proto__`를 프로토타입에서 찾는다. 도구 판정은 생성 모드와 잘린 입력의 우선 분기를 지난 뒤 경로 필요(4)를 반환한다. ACP는 상속된 함수 또는 객체를 얻는다. | 도구 사용 불가(2), ACP 기타(0). 생성 모드는 텍스트 전용(1). |
-| KD-b | `slice(0, 500)`이 500번째 UTF-16 단위에서 서로게이트 쌍을 나눌 수 있다. | 쌍을 통째로 제외한다. ASCII 499자 뒤에 이모지가 오면 499바이트를 유지한다. |
-| KD-c | `String(raw).slice(0, 300)`으로 진단 메시지의 입력 부분을 만든다. | 판정 코드만 비교한다. 문자열 변환과 메시지 조합은 호스트에서 처리한다. |
+| KD-a | `constructor`, `toString`, `hasOwnProperty`, `__proto__` are found on the prototype: the tool judgement ends in `NeedPath` (or `TooLong`), and the ACP kind is an inherited function or object. | `Unavailable`, `Kind::Other`. Generate mode stays `TextOnly`. |
+| KD-b | `slice(0, 500)` can split a surrogate pair at unit 500. | The whole pair is dropped (499 ASCII characters and an emoji keep 499 bytes). |
+| KD-c | The refusal message holds `String(raw).slice(0, 300)`. | Only the verdict is compared; the message is host-side. |
 
-## 실행
+## Run
 
-기존 Pruv 컴파일러, Rust·LLVM 도구와 `stripTypeScriptTypes`를 지원하는 Node가 필요하다. `DIR/src/backend/grok-worker.ts`에 고정 커밋의 파일을 준비한다. 필요하면 `PRUVC_RS`로 컴파일러 실행 파일을 지정한다.
+Needs the Pruv compiler (`pruvc-rs/target/release/pruvc`, or `PRUVC_RS`), the Rust and LLVM tools, and a Node with `stripTypeScriptTypes`. The Lair sources come from `LAIR_REPO` (default `~/Projects/lair`) at the pin, or from `--lair-copy DIR` (on a lane without a usable Lair repo: `work/gapfix14c7/prep_lair_copy.py bench/l3/grokjudge`).
 
 ```sh
-python3 run.py --lair-copy DIR
-python3 run.py --lair-copy DIR --perf --rounds 3
+python3 run.py                      # structure, cases on rs/rust and rs/llvm, mutants
+python3 run.py --only structure
+python3 run.py --only perf --rounds 9
 ```
 
-`--seed`와 `--random`으로 무작위 케이스를 재현할 수 있다. 각 행은 공백으로 구분되며 마지막 필드가 기대값이다. 문자열은 UTF-8 바이트를 16진수로 직렬화하고 빈 문자열은 `-`로 표시한다. `A` 행의 결과는 필드 위치와 유지 바이트 수를 쉼표로 연결한다.
+Each case row is space separated and ends with the expected value; strings are hex (`-` = empty), enums are variant names. Each of the 12 mutants is compiled once with verification and once with `--no-verify`; the second build must differ on the cases.
 
-드라이버는 `rs/rust`와 `rs/llvm`에서 hand와 Pruv 결과를 비교한다. 여덟 변이체는 `rs/rust --no-verify`로 빌드하고, 런타임 불일치가 확인된 경우에만 제거된 것으로 집계한다. 선택 실행하는 타이밍 셀은 Pruv/hand 비율을 출력한다.
+## Results (2026-12-11, base main 62616aa9)
+
+- Cases: 17 447 (46 of them fixed boundary cases), 0 mismatches for hand and Pruv on rs/rust and rs/llvm (Mac). Before the re-port: 17 449 cases, 8 / 8 mutants.
+- Mutants: 12 / 12 rejected by the verifier; 12 / 12 also killed by cases with `--no-verify`.
+- Structure vs hand: 0 differences over 10 types and 12 functions.
+- Perf smoke (PC Linux, 9 alternating rounds, Pruv / hand, time). Every cell: 0 allocations, 0 peak heap, max RSS equal.
+
+| Cell | rs/rust | rs/llvm |
+| --- | --- | --- |
+| judge tiny | 0.988 | 1.445 (LMAPABP-P1) |
+| boundary tiny | 0.991 | 2.125 (LMAPABP-P2) |
+| tool_of M | 0.862 | 0.750 |
+| acp_target M ASCII | 0.989 | 0.976 |
+| acp_target M multibyte | 1.007 (LMAPABP-P3) | 0.995 |
+| unverifiable M | 0.983 | 0.989 |
+
+`boundary tiny` on rs/llvm: a fieldless enum is 8 bytes there, so the seven-field result is 56 bytes written through a pointer and converted field by field by the binding (hand returns 7 bytes).

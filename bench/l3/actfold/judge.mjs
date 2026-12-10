@@ -1,10 +1,12 @@
-// LMAP-DW output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds activity.ts: Lair b64726c5 src/backend/delegation-activity.ts after its import lines (asserted
-// exact), with the constants and kind / state lists of delegation-types.ts:65-67 and schedule-lists.ts:19-20 copied in
-// front (asserted exact, `export` dropped). Node strips the types and runs the lines as written. spec.ts is activity.ts
-// with the six `slice` cuts replaced by headCut / tailCut, which drop the half of a surrogate pair a cut splits (KD-1,
-// README.md "Intent / bug / accident"). Texts are compared as UTF-8 hex (a lone surrogate encodes as EF BF BD).
+// LMAP-DW / LMAP-ABQ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
+// run.py writes activity.ts into <lair copy dir>: Lair dc75b4738 src/backend/delegation-activity.ts after its import
+// lines, with the constant and list lines they name from src/shared/delegation-types.ts and src/shared/schedule-lists.ts
+// in front (all taken by line number and checked by sha256, `export` dropped). Node strips the types and runs the lines
+// as written. spec.ts is activity.ts with the six `slice` cuts replaced by headCut / tailCut, which drop the half of a
+// surrogate pair a cut splits (KD-1, README.md "Intent / bug / accident"). Texts are compared as UTF-8 hex (a lone
+// surrogate encodes as EF BF BD).
 //
+//   A case: attachActivity on `total` calls with `kept` details -> `n` nothing, `s` summary, `sd` summary + activity
 //   C case: `<hex t.slice(0, units)>,<hex t.slice(-units)>`
 //   F case: a tracker with isRunning -> true and notify a no-op; record(s, d, event) per event, markDropped(s, d) when
 //           dropped, then take(d), progress(d) and attachActivity({}, take(d)) ->
@@ -25,6 +27,11 @@ const STATES = ['started', 'ok', 'error', 'unknown'];
 
 function run(m, c) {
   if (c.p === 'C') return `${hx(m.headCut(c.text, c.units))},${hx(m.tailCut(c.text, c.units))}`;
+  if (c.p === 'A') {
+    const item = {};
+    m.attachActivity(item, { activity: Array.from({ length: c.kept }, () => ({})), summary: { total: c.total } });
+    return item.activitySummary ? (item.activity ? 'sd' : 's') : 'n';
+  }
   const tracker = m.createDelegationActivity({ isRunning: () => true, notify() {} });
   for (const e of c.events) tracker.record('s', 'd', e);
   if (c.dropped) tracker.markDropped('s', 'd');
