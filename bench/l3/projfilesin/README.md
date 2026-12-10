@@ -8,7 +8,7 @@ The checked surface is acceptance and which of the four optional fields stay.
 | `src/backend/requests/common.ts:71` | `identifier` as `id_ok`. |
 | `src/backend/inputs/common.ts:89–91,94,115,123` | `fits` and `noNulTextSchema` as `utf16_fits` / `text_ok(s, max, allow_empty)`, `idSchema`, `sha256Schema` as `sha256_ok`. |
 | `src/backend/replace-limits.ts:3–6` | 2000 targets, 20000 matches, 10000 units of match text. |
-| `src/backend/inputs/project-files.ts:9–147` | `kind_of -> Option<FileKind>`; `list_dir` (also locate), `read_text`, `write_text`, `create`, `rename`, `exists_read`, `scripts -> bool`; `search -> Option<SearchKeep>`; `quick_open`, `trash -> Option<bool>` (is the budget / restore id kept); `replace_head -> Option<GlobKeep>`, `replace_targets(count, Vec<ReplaceTarget>)`; `glob_keep`, `budget_ok`, `match_ok`, `action_ok`. |
+| `src/backend/inputs/project-files.ts:9–147` | `kind_of -> Option<FileKind>`; `list_dir` (also locate), `read_text`, `write_text`, `create`, `rename`, `exists_read(folder, Option<ExistsInput>)`, `scripts -> bool`; `search -> Option<SearchKeep>`; `quick_open`, `trash -> Option<bool>` (is the budget / restore id kept); `replace_head -> Option<GlobKeep>`, `replace_targets(count, Vec<ReplaceTarget>)`; `glob_keep`, `budget_ok`, `match_ok`, `action_ok`. |
 
 `digit`, `lower_hex`, `id_byte`, `id_ok`, `sha256_ok`, `width` and `utf16_fits` started as
 copies of [`bench/l3/viewinput`](../viewinput/).
@@ -20,10 +20,9 @@ return objects and the common rejection. Bit masks exist only in the harness pro
 
 Lists:
 
-- `exists_read(folder, count, paths)`: `count` is the array length with its holes;
-  `paths` is `None` when it is not an array or a present item is not a string. This is
-  deliberately two values: a record holding a `Vec` cannot be an `Option` parameter
-  (LMAPPLAN177-G1).
+- `exists_read(folder, input: Option<ExistsInput { count, paths }>)`: `count` is the array
+  length with its holes; `input` is `None` when the value is not an array or a present item
+  is not a string.
 - `replace_targets(count, targets)`: `count` is the array length with its holes. The host
   stops building at the first item that is not a target, so a shorter list rejects. A
   value that is not an array is `count` 1 with an empty list. A hole in `matches` counts
@@ -69,7 +68,24 @@ predicate adapter. `PROJFILESIN_VALIBOT=<valibot/dist/index.mjs>` also checks ev
 case with real Valibot. Without the repository, build a copy with
 `work/gapfix14c7/prep_lair_copy.py` and pass `--lair-copy DIR`.
 
-## Results (2026-12-11, LMAP-ABC)
+## Results (2026-12-11, LMAP-GF29C: main `6f27c1be` + `Option<ExistsInput>`)
+
+Mac: cases 1,942, 0 unexplained for hand and Pruv on rs/rust and rs/llvm; structure 0
+differences (34 fns, 8 types); mutants 11/11 killed (10 by the verifier, 1 by cases).
+
+Smoke only, PC Linux, 9 alternating rounds, Pruv/hand time:
+
+| Cell | rs/rust | rs/llvm |
+|---|---:|---:|
+| text_ok L (1 MiB) | 1.00x | 0.99x |
+| replace targets M (128 x 16) | 1.04x | 1.24x |
+| scripts tiny | 1.00x | 1.00x |
+| search tiny | 1.23x | 1.88x |
+
+Memory as in LMAP-ABC. rs/rust `search tiny` was 0.97x there; `search` did not change and
+the difference was not profiled. Rows: LMAPLP-P1, LMAPABC-P2, P4, LMAPGF29C-P2.
+
+## Earlier results (2026-12-11, LMAP-ABC)
 
 Cases on the Mac, main `65b43126` + this change: 1,942 (1,667 generated + 275 fixed),
 0 unexplained for hand and Pruv on rs/rust and rs/llvm. The Valibot 1.5.0 cross-check

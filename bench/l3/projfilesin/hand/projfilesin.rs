@@ -16,6 +16,9 @@ pub struct SearchKeep { pub include: bool, pub exclude: bool, pub budget: bool }
 pub struct ReplaceMatch { pub line: i64, pub start: i64, pub end: i64, pub text: String }
 #[derive(Clone, Debug)]
 pub struct ReplaceTarget { pub path: String, pub version: String, pub matches: Vec<ReplaceMatch> }
+/// `count` is the array length with its holes.
+#[derive(Clone, Debug)]
+pub struct ExistsInput { pub count: usize, pub paths: Vec<String> }
 
 pub fn digit(c: u8) -> bool { c >= 48 && c <= 57 }
 
@@ -259,16 +262,16 @@ pub fn replace_head(folder: &Option<String>, mode: Option<ReplaceMode>, query: &
     glob_pair(include, exclude)
 }
 
-/// `count` is the array length with its holes; `paths` is `None` when it is not an array of strings.
-pub fn exists_read(folder: &Option<String>, count: usize, paths: &Option<Vec<String>>) -> bool {
-    if count > 20 || !path_ok(folder) { return false; }
-    match paths {
+/// `input` is `None` when the paths are not an array of strings.
+pub fn exists_read(folder: &Option<String>, input: &Option<ExistsInput>) -> bool {
+    match input {
         None => { return false; }
-        Some(items) => {
-            if items.len() > count { return false; }
+        Some(list) => {
+            if list.count > 20 || !path_ok(folder) { return false; }
+            if list.paths.len() > list.count { return false; }
             let mut i: usize = 0;
-            while i < items.len() {
-                if !text_ok(&items[i], 4096, false) { return false; }
+            while i < list.paths.len() {
+                if !text_ok(&list.paths[i], 4096, false) { return false; }
                 i += 1;
             }
             return true;

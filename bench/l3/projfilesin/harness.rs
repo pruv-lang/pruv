@@ -134,7 +134,7 @@ macro_rules! lane {
                         let listed = w.flag();
                         let count = w.size();
                         let items: Vec<String> = (0..w.size()).map(|_| w.string()).collect();
-                        zero(port::exists_read(&folder, count, &if listed { Some(items) } else { None }))
+                        zero(port::exists_read(&folder, &listed.then(|| port::ExistsInput { count, paths: items })))
                     }
                     port::FileKind::Scripts => zero(port::scripts(&w.field())),
                 }
