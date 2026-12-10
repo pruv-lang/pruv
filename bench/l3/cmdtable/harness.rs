@@ -1,29 +1,44 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-DG harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both lanes.
-// The OUTIMPL slot adds the rs/llvm PruvText result impl. Encodings as judge.mjs: text hex
-// (`-` empty), bool 0 / 1, and comma-separated indices (`-` empty).
+// LMAP-DG / LMAP-YU harness: `cases <file>` prints `<hand>\t<pruv>` per case line;
+// `perf <hand|pruv> <index|menu|ai> <M|L>` runs one lane and prints `ns allocs peak check`.
+// The OUTIMPL slot adds the rs/llvm PruvText result impl. Encodings as judge.mjs: text hex (`-` empty), bool 0 / 1,
+// enums by variant name, position lists comma-separated (`-` empty), a lookup as the position or `None`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+// allocation count and peak heap of one measured round
 struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static ON: AtomicBool = AtomicBool::new(false);
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if ON.load(Ordering::Relaxed) {
+            ALLOCS.fetch_add(1, Ordering::Relaxed);
+            let live = LIVE.fetch_add(l.size(), Ordering::Relaxed) + l.size();
+            PEAK.fetch_max(live, Ordering::Relaxed);
+        }
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if ON.load(Ordering::Relaxed) {
+            let _ = LIVE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(l.size())));
+        }
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
+/// A text result: `str` / `String` (hand, rs/rust) or `PruvText` (rs/llvm).
 trait Text { fn text(&self) -> &[u8]; }
 impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
-/// An index list: `Vec<i64>` on all lanes.
-trait Codes { fn codes(&self) -> &[i64]; }
-impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self } }
+impl Text for &str { fn text(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@
 
 fn unhex(h: &str) -> String {
@@ -32,37 +47,47 @@ fn unhex(h: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn hx(s: &[u8]) -> String { if s.is_empty() { "-".to_string() } else { s.iter().map(|b| format!("{b:02x}")).collect() } }
-fn list<C: Codes>(c: &C) -> String {
-    let v = c.codes();
+fn list(v: &[usize]) -> String {
     if v.is_empty() { "-".to_string() } else { v.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(",") }
 }
 fn b(x: bool) -> u8 { x as u8 }
 
-// N | G | T i | I name | A runs | M mode
+// N | G | T i | I name | A Screen|Main | M Local|Remote
+macro_rules! lane {
+    ($p:ident, $w:expr) => {{
+        use $p as p;
+        let group = |g: p::Group| match g {
+            p::Group::Go => "Go", p::Group::Chat => "Chat", p::Group::Pane => "Pane", p::Group::View => "View",
+            p::Group::Project => "Project", p::Group::Settings => "Settings", p::Group::Help => "Help",
+        };
+        match $w[0] {
+            "N" => p::command_count().to_string(),
+            "G" => (0..p::group_order_count())
+                .map(|k| format!("{}:{}", group(p::group_order_at(k)), hx(p::group_name(p::group_order_at(k)).text())))
+                .collect::<Vec<_>>().join(","),
+            "T" => {
+                let i: usize = $w[1].parse().unwrap();
+                format!("{}|{}|{}|{}|{}|{}|{}|{}|{}", hx(p::command_id(i).text()), group(p::command_group(i)),
+                    match p::command_runs(i) { p::Runs::Screen => "Screen", p::Runs::Main => "Main" },
+                    match p::command_target(i) { p::Target::Window => "Window", p::Target::Data => "Data" },
+                    b(p::command_web(i)),
+                    match p::command_ai(i) {
+                        p::Ai::View => "View", p::Ai::Setting => "Setting", p::Ai::Read => "Read",
+                        p::Ai::Change => "Change", p::Ai::Closed => "Closed",
+                    },
+                    b(p::command_key_owner_renderer(i)), b(p::command_has_menu_label(i)), b(p::command_guest_hidden(i)))
+            }
+            "I" => { let n = unhex($w[1]); p::command_index(&n).map_or("None".to_string(), |k| k.to_string()) }
+            "A" => list(&p::commands_run_by(if $w[1] == "Screen" { p::Runs::Screen } else { p::Runs::Main })),
+            "M" => list(&p::menu_command_ids(if $w[1] == "Local" { p::Mode::Local } else { p::Mode::Remote })),
+            other => panic!("bad case {other}"),
+        }
+    }};
+}
+
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
-    let (h, p) = match w[0] {
-        "N" => (hand::command_count().to_string(), sol::command_count().to_string()),
-        "G" => {
-            let hg: Vec<String> = (0..hand::group_order_count()).map(|k| format!("{}:{}", hand::group_order_at(k), hx(hand::group_name(hand::group_order_at(k)).as_bytes()))).collect();
-            let sg: Vec<String> = (0..sol::group_order_count()).map(|k| format!("{}:{}", sol::group_order_at(k), hx(sol::group_name(sol::group_order_at(k)).text()))).collect();
-            (hg.join(","), sg.join(","))
-        }
-        "T" => {
-            let i: i64 = w[1].parse().unwrap();
-            (format!("{}|{}|{}|{}|{}|{}|{}|{}|{}", hx(hand::command_id(i).as_bytes()), hand::command_group(i), hand::command_runs(i),
-                     hand::command_target(i), b(hand::command_web(i)), hand::command_ai(i), b(hand::command_key_owner_renderer(i)),
-                     b(hand::command_has_menu_label(i)), b(hand::command_guest_hidden(i))),
-             format!("{}|{}|{}|{}|{}|{}|{}|{}|{}", hx(sol::command_id(i).text()), sol::command_group(i), sol::command_runs(i),
-                     sol::command_target(i), b(sol::command_web(i)), sol::command_ai(i), b(sol::command_key_owner_renderer(i)),
-                     b(sol::command_has_menu_label(i)), b(sol::command_guest_hidden(i))))
-        }
-        "I" => { let n = unhex(w[1]); (hand::command_index(&n).to_string(), sol::command_index(&n).to_string()) }
-        "A" => { let r: i64 = w[1].parse().unwrap(); (list(&hand::commands_run_by(r)), list(&sol::commands_run_by(r))) }
-        "M" => { let m: i64 = w[1].parse().unwrap(); (list(&hand::menu_command_ids(m)), list(&sol::menu_command_ids(m))) }
-        _ => panic!("bad case {line}"),
-    };
-    format!("{h}\t{p}")
+    format!("{}\t{}", lane!(hand, w), lane!(sol, w))
 }
 
 // ---------------------------------------------------------------- perf
@@ -90,39 +115,46 @@ fn names(n: usize) -> Vec<String> {
     (0..n).map(|_| pool[(xs(&mut s) % pool.len() as u64) as usize].clone()).collect()
 }
 
-fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
-
-// index cell: M 10,000 calls, L 1,000,000 calls; menu cell: M 10,000 calls, L 1,000,000 calls (both modes alternate)
-fn perf(rounds: usize, cell: &str) {
-    let n = if cell == "M" { 10_000usize } else { 1_000_000usize };
-    let ns = names(n);
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("index_hand", Box::new(|| ns.iter().map(|x| hand::command_index(black_box(x)) as u64).fold(0u64, |a, x| a.wrapping_add(x)))),
-        ("index_pruv", Box::new(|| ns.iter().map(|x| sol::command_index(black_box(x)) as u64).fold(0u64, |a, x| a.wrapping_add(x)))),
-        ("menu_hand", Box::new(|| (0..n).map(|k| { let r = hand::menu_command_ids(black_box((k % 2) as i64)); r.codes().iter().sum::<i64>() as u64 }).sum())),
-        ("menu_pruv", Box::new(|| (0..n).map(|k| { let r = sol::menu_command_ids(black_box((k % 2) as i64)); r.codes().iter().sum::<i64>() as u64 }).sum())),
-    ];
-    // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
-    for pair in lanes.chunks(2) {
-        let mut times = [Vec::new(), Vec::new()];
-        let mut allocs = [0u64, 0u64];
-        let mut sums = [0u64, 0u64];
-        for j in 0..2 { black_box((pair[j].1)()); }
-        for r in 0..rounds {
-            for o in 0..2 {
-                let j = (r + o) % 2;
-                let a0 = ALLOCS.load(Ordering::Relaxed);
-                let t = Instant::now();
-                sums[j] = black_box((pair[j].1)());
-                times[j].push(t.elapsed().as_nanos());
-                allocs[j] += ALLOCS.load(Ordering::Relaxed) - a0;
-            }
-        }
-        for j in 0..2 {
-            let (name, m, al, sum) = (pair[j].0, median(times[j].clone()), allocs[j] / rounds as u64, sums[j]);
-            println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"allocs_per_round\":{al},\"check\":{sum}}}");
-        }
+/// (ns per round, allocations of one round, peak heap bytes of one round, checksum)
+fn time(mut body: impl FnMut() -> u64) -> (u128, usize, usize, u64) {
+    black_box(body());
+    ON.store(true, Ordering::Relaxed);
+    let check = black_box(body());
+    ON.store(false, Ordering::Relaxed);
+    let mut times = Vec::with_capacity(5);
+    for _ in 0..5 {
+        let t = Instant::now();
+        black_box(body());
+        times.push(t.elapsed().as_nanos());
     }
+    times.sort();
+    (times[2], ALLOCS.load(Ordering::Relaxed), PEAK.load(Ordering::Relaxed), check)
+}
+
+// one round is n calls: M 10,000, L 1,000,000; menu alternates both modes, ai walks random positions
+macro_rules! perf {
+    ($p:ident, $cell:expr, $n:expr) => {{
+        use $p as p;
+        let n: usize = $n;
+        match $cell {
+            "index" => {
+                let ns = names(n);
+                time(|| ns.iter().map(|x| p::command_index(black_box(x)).map_or(999, |k| k as u64)).fold(0u64, u64::wrapping_add))
+            }
+            "menu" => time(|| (0..n).map(|k| {
+                let mode = if k % 2 == 0 { p::Mode::Local } else { p::Mode::Remote };
+                p::menu_command_ids(black_box(mode)).iter().map(|&x| x as u64).sum::<u64>()
+            }).sum()),
+            "ai" => {
+                let mut s: u64 = 0x9E3779B97F4A7C15;
+                let at: Vec<usize> = (0..n).map(|_| (xs(&mut s) % 180) as usize).collect();
+                time(|| at.iter().map(|&i| match p::command_ai(black_box(i)) {
+                    p::Ai::View => 1u64, p::Ai::Setting => 2, p::Ai::Read => 3, p::Ai::Change => 4, p::Ai::Closed => 5,
+                }).sum())
+            }
+            other => panic!("bad perf cell {other}"),
+        }
+    }};
 }
 
 fn main() {
@@ -132,7 +164,15 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <M|L>"),
+        "perf" => {
+            let n = if args[4] == "M" { 10_000 } else { 1_000_000 };
+            let (ns, allocs, peak, check) = match args[2].as_str() {
+                "hand" => perf!(hand, args[3].as_str(), n),
+                "pruv" => perf!(sol, args[3].as_str(), n),
+                other => panic!("bad lane {other}"),
+            };
+            println!("{ns} {allocs} {peak} {check}");
+        }
+        _ => panic!("usage: cases <file> | perf <hand|pruv> <index|menu|ai> <M|L>"),
     }
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
@@ -15,15 +16,24 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = "8bd72631"
+COMMIT = "dc75b4738"
 SOURCES = ("src/renderer/settings-view.ts", "src/shared/settings-catalog.ts")
 CELLS = ("search_filter-M", "match_all-M", "match_all-L", "account_first-M", "setting_index-M")
 MUTANTS = {
-    "ignore_git_gate": ('if string_eq(page, "git") && !git_available', 'if false'),
+    "ignore_git_gate": ('if string_eq(item.page, "git") && !flags.git_available', 'if false'),
     "skip_last_match": ("return matches_at(h, n, last);", "return false;"),
     "ignore_account_parent": ("!reorder || !has_detail_parent", "true || !has_detail_parent"),
     "swap_second_id": ('if i == 1 { return string_eq(s, "answer-detail"); }',
                        'if i == 1 { return string_eq(s, "wrong-id"); }'),
+    "keep_tool_ask": ('if i == 6 { return string_eq(s, "notifications"); }',
+                      'if i == 6 { return string_eq(s, "tool-ask"); }'),
+    "auto_compact_old_index": ('if i == 7 { return string_eq(s, "auto-compact"); }',
+                               'if i == 8 { return string_eq(s, "auto-compact"); }'),
+    "local_as_any": ("Mode::Local => { if flags.remote { return false; } }", "Mode::Local => {}"),
+    "swap_recovery": ('"recoveryLimit") { return Some(Recovery::Limit); }',
+                      '"recoveryLimit") { return Some(Recovery::Overload); }'),
+    "drop_orphan_details": ("if !reorder || !has_detail_parent(found, vec_get::<Found>(found, i).detail) {",
+                            "if !reorder || len(vec_get::<Found>(found, i).detail) == 0 {"),
 }
 
 
@@ -108,16 +118,26 @@ def compare(exe, cases, env, hand_only=False):
     return diffs, known
 
 
+RSS_WRAPPER = ("import resource,subprocess,sys; c=subprocess.run(sys.argv[1:]); "
+               "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, file=sys.stderr); sys.exit(c.returncode)")
+
+
 def bench(exe, backend, rounds, env):
+    scale = 1 if sys.platform == "darwin" else 1024
     for cell in CELLS:
         samples = {"hand": [], "pruv": []}
         for i in range(rounds):
             for lane in ("hand", "pruv") if i % 2 == 0 else ("pruv", "hand"):
-                samples[lane].append(float(run([exe, "bench", lane, cell], env).stdout))
+                result = run([sys.executable, "-c", RSS_WRAPPER, exe, "bench", lane, cell], env)
+                ns, allocs, peak = result.stdout.split()
+                samples[lane].append((float(ns), int(allocs), int(peak), int(result.stderr.split()[-1]) * scale))
         hand, pruv = samples["hand"], samples["pruv"]
-        ratio = statistics.median(p / h for h, p in zip(hand, pruv))
-        print(f"rs/{backend} {cell} hand {statistics.median(hand):.1f} ns "
-              f"pruv {statistics.median(pruv):.1f} ns ratio {ratio:.3f}", flush=True)
+        ratios = [p[0] / h[0] for h, p in zip(hand, pruv)]
+        rss = [statistics.median(x[3] for x in lane) for lane in (hand, pruv)]
+        print(f"rs/{backend} {cell} hand {statistics.median(x[0] for x in hand):.1f} ns "
+              f"pruv {statistics.median(x[0] for x in pruv):.1f} ns ratio {statistics.median(ratios):.3f} "
+              f"(per run {min(ratios):.3f}-{max(ratios):.3f}); allocs/peak hand {hand[0][1]}/{hand[0][2]} "
+              f"pruv {pruv[0][1]}/{pruv[0][2]}; max RSS ratio {rss[1] / rss[0]:.3f} ({rss[0]:.0f}/{rss[1]:.0f})", flush=True)
 
 
 def structure():
@@ -136,7 +156,7 @@ def structure():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lair-copy", type=Path)
+    parser.add_argument("--lair-copy", type=Path, help="directory holding the pinned files at their src/... paths")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--random", type=int, default=600)
     parser.add_argument("--backend", choices=("rust", "llvm"), action="append")
@@ -158,9 +178,9 @@ def main():
         env = dict(os.environ, TMPDIR=str(work))
         copy = args.lair_copy.resolve() if args.lair_copy else work / "lair"
         if not args.lair_copy:
-            copy.mkdir()
             for source in SOURCES:
-                path = copy / Path(source).name
+                path = copy / source
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(run(["git", "-C", env.get("LAIR_REPO", str(Path.home() / "Projects/lair")),
                                      "show", f"{COMMIT}:{source}"], env).stdout)
         cases = json.loads(run(["node", HERE / "judge.mjs", copy, args.seed, args.random], env).stdout)
