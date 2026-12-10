@@ -1,36 +1,41 @@
-# actfold — LMAP-DW: a delegation's worker activity fold
+# actfold — LMAP-DW / LMAP-ABQ: a delegation's worker activity fold
 
-Port of Lair `src/backend/delegation-activity.ts` at commit **b64726c5** (the file is unchanged up to Lair 57c89a93).
-Written hand-first: `hand/actfold.rs` came first, `root.pruv` has the same fns in the same order with contracts that pin
-boundary values (SEEN_MAX, the 300-detail cap, empty input, `dropped`, the cut ends at 0 and at the full text).
+Port of Lair `src/backend/delegation-activity.ts` at commit **dc75b4738**. Written hand-first: `hand/actfold.rs` came
+first, `root.pruv` has the same types and fns in the same order, with contracts that pin boundary values (SEEN_MAX, the
+300-detail cap, empty input, `dropped`, ignored events, the cut ends at 0 and at the full text). LMAP-ABQ (2026-12-11)
+moved the pin and reshaped both to Rust types (enums, record vectors, `Option`); no output changed.
 
 ## Pieces
 
-| Lair b64726c5 | Here | Notes |
+| Lair dc75b4738 | Here | Notes |
 |---|---|---|
 | `delegation-activity.ts:8` `SEEN_MAX = 10_000` | `seen_max()` | constants as fns (`pub const` is not exported, LMAPAL-G2) |
-| `delegation-types.ts:65-67` `DELEGATION_ACTIVITY_MAX` / `_TARGET_MAX` / `_OUTPUT_MAX` | `activity_max()` 300, `target_max()` 500, `output_max()` 600 | |
-| `schedule-lists.ts:19-20` `WORKER_ACTIVITY_KINDS` / `_STATES` | codes: kinds read 0, search 1, list 2, command 3, web 4, edit 5, other 6; states started 0, ok 1, error 2, unknown 3 | `kind_count`, `kind_other`, `state_count`, `state_started`, `state_error`, `state_unknown` |
-| `createDelegationActivity` 57: `create` 60, `record` 75, `take` 114, `progress` 122, `markDropped` 127 | `fold_activity` | one fold over a delegation's event list; the id -> slot map is a local `HashMap<String, i64>` (`map_get` / `map_insert`, no `map_contains` on rs/llvm) |
-| `record` 75: `item.title.slice(0, 200)`, `item.title.slice(0, 100)`, `target.slice(0, 500)`, `outputTail.slice(-600)` | `cut_head`, `cut_tail`, `last_max()` 200, `tool_max()` 100 | UTF-16 unit cuts as byte ends over UTF-8 (`width`: continuation 0, lead >= 240 counts 2, else 1) |
-| `attachActivity` 39 | `attach_verdict(total, kept)` | 0 nothing, 1 the summary only, 2 the summary and the details |
+| `delegation-types.ts:66-68` `DELEGATION_ACTIVITY_MAX` / `_TARGET_MAX` / `_OUTPUT_MAX` | `activity_max()` 300, `target_max()` 500, `output_max()` 600 | |
+| `schedule-lists.ts:19-20` `WORKER_ACTIVITY_KINDS` / `_STATES` | `enum Kind`, `enum State` | variant order = list order, asserted by `run.py` |
+| `createDelegationActivity` 57: `create` 60, `record` 75, `take` 114, `progress` 122, `markDropped` 127 | `fold_activity` | one fold over a delegation's event list; the id -> slot map is a local map keyed by the events' ids (`HashMap<ref str, usize>`) |
+| `record` 75: the `slice(0, 200)`, `slice(0, 100)`, `slice(0, 500)`, `slice(-600)` cuts | `cut_head`, `cut_tail`, `last_max()` 200, `tool_max()` 100 | UTF-16 unit cuts as byte positions over UTF-8 (`width`: continuation 0, lead >= 240 counts 2, else 1) |
+| `attachActivity` 39 | `attach(total, kept) -> Attach` | `Nothing`, `Summary`, `Details` |
 
 Not ported: `schedule` 67 and `drop` 134 (the notify timer and the run removal), `isRunning`, the outer `runs` map
 (one delegation per call here), the ISO `at` stamps.
 
 ## Entries
 
-- `fold_activity(ids, has_kind, kind, has_state, state, dropped) -> Vec<i64>`: `record` over the events in order
-  (`markDropped` when `dropped != 0`), then `take` / `progress`. Packed result:
-  - per event: its slot (>= 0, a kept detail), -1 (no kept detail: past 300, or a re-event of one), -2 (a new id over
-    SEEN_MAX, ignored);
-  - per kept detail (`min(total, 300)`): its final kind, state;
-  - then total, the 7 kind counts, failed (`error`), unconfirmed (`started` + `unknown`), capped (0/1), tools, the index
-    of the event that set `last` (-1 none).
+- `fold_activity(events, dropped) -> Fold`: `record` over the events in order (`markDropped` when `dropped`), then
+  `take` / `progress`. An event is `Activity { id, kind: Option<Kind>, state: Option<State> }`. `Fold` holds
+  - `seen`: per event `Kept(slot)` (a kept detail), `NoDetail` (past 300) or `Ignored` (a new id over SEEN_MAX);
+  - `details`: per kept detail, in first-seen order, `Detail { kind, state }`;
+  - the summary (`total`, the 7 kind counts, `failed`, `unconfirmed` = started + unknown, `capped`), `tools`, and
+    `last: Option<usize>`, the event that set `last`.
   The text fields (tool, target, exitCode, outputTail, outputTruncated, `last`) are copied by the host from the events
-  the slots name, with the cut ends below (`harness.rs`, the `fold!` macro).
-- `cut_head(t, units)` / `cut_tail(t, units)`: byte ends of `t.slice(0, units)` / `t.slice(-units)` (units >= 1).
-- `attach_verdict(total, kept)`.
+  `seen` names, with the cut positions below (`harness.rs`, `lane!`).
+- `cut_head(t, units)` / `cut_tail(t, units)`: byte end of `t.slice(0, units)` / byte start of `t.slice(-units)`.
+- `attach(total, kept)`.
+
+Where the Pruv differs from the hand: `Fold` carries the 11 `Summary` fields flat, because a nested plain record next
+to owned fields in an entry result is refused (LMAPPLAN110-G2). Shared by both, for Pruv's sake: a guard on the stored
+slot (map values carry no facts, LMAPDO-V1), an `if > 0` guard before a counter decrement (LMAPABQ-V1), and counters
+in a `Vec<usize>` made by `zeros` (no `[usize]` array, LMAPABQ-V2).
 
 ## Intent / bug / accident
 
@@ -47,19 +52,46 @@ Not ported: `schedule` 67 and `drop` 134 (the notify timer and the run removal),
 ## How to run
 
 ```
-python3 bench/l3/actfold/run.py                    # cases, mutants, structure, perf (needs /Users/spica4345/Projects/lair at b64726c5)
-python3 bench/l3/actfold/run.py --only cases       # or mutants / structure / perf
-python3 bench/l3/actfold/run.py --lair-copy DIR    # DIR/src/backend/delegation-activity.ts, src/shared/delegation-types.ts,
-                                                   # src/shared/schedule-lists.ts as they are at b64726c5
+python3 bench/l3/actfold/run.py                    # structure, cases, mutants (Lair repo: LAIR_REPO, default ~/Projects/lair)
+python3 bench/l3/actfold/run.py --only cases       # or structure / mutants / perf
+python3 bench/l3/actfold/run.py --perf             # also the perf smoke
+python3 bench/l3/actfold/run.py --lair-copy DIR    # DIR/src/... holding the three judged files at the pinned commit
 ```
 
-On the PC Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/actfold/run.py --only cases
---lair-copy <copy>'` (exit 90–93 = no lane, run on the Mac). The compiler is `PRUVC_RS` or the worktree
-`pruvc-rs/target/release/pruvc`. `run.py` asserts the import lines and the five constant lines occur exactly once,
-writes `work/lair/activity.ts` (the source after its imports, the constants in front) and `spec.ts` (each of the six
-cuts asserted by count), runs `judge.mjs` (Node strips the types) and compares every case line on rs/rust and rs/llvm.
+On the PC Linux lane make the copy first (`python3 work/gapfix14c7/prep_lair_copy.py bench/l3/actfold`), then
+`bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/actfold/run.py --perf --lair-copy
+bench/l3/actfold/gapfix14c7_lair'`. The compiler is `PRUVC_RS` or the worktree `pruvc-rs/target/release/pruvc`.
+`run.py` takes the judged lines by number, checks their sha256, builds the judge's `activity.ts` and `spec.ts` (the
+cut helpers and the KD-1 replacements are host-side text in `run.py`, not Lair lines) and compares every case line on
+rs/rust and rs/llvm.
 
-## Results (2026-12-05)
+## Results (2026-12-11, LMAP-ABQ)
+
+- Cases (Mac): 3,619 = 36 fixed + 3,583 generated (same generators and seed as the first port); 3,050 folds, 565 cut
+  cases, 4 `attach` cases; 87,791 events. 0 unexplained differences, hand and Pruv, rs/rust and rs/llvm. KD-1: 168 cut
+  cases + 704 folds.
+- Mutants (Mac): 14 / 14 killed; 13 by cases (2 of them by a runner panic), 6 rejected by the verifier.
+  `ignored_not_capped` is killed only by the verifier (`Ignored` in `seen` implies `capped`): at run time the detail
+  cap has set `capped` long before SEEN_MAX.
+- Structure vs hand: 0 (7 types, 14 fns; per fn the same loops, ifs, matches, arms, returns, pushes and map inserts),
+  apart from the flattened `Summary`.
+
+Perf smoke (PC Linux, 9 alternating rounds, one run; ratio and values are Pruv / hand):
+
+| back end | cell | time | allocs | peak heap B | max RSS KB |
+|---|---|---|---|---|---|
+| rs/rust | fold tiny (1 event) | 1.007x | 7 / 7 | 292 / 292 | 11612 / 11612 |
+| rs/rust | fold M (10,000) | 1.005x | 48 / 48 | 614512 / 614512 | 11612 / 11612 |
+| rs/rust | fold L (1,000,000) | 1.043x | 56 / 56 | 25608304 / 25608304 | 120388 / 120384 |
+| rs/llvm | fold tiny | 0.915x | 9 / 7 | 632 / 292 | 11500 / 11500 |
+| rs/llvm | fold M | 1.570x | 50 / 48 | 1180728 / 614512 | 11500 / 11500 |
+| rs/llvm | fold L | 1.422x | 58 / 56 | 26739768 / 25608304 | 122272 / 120396 |
+
+rs/llvm causes (read from the `.ll` and the binding, not split by a profile): a binding shim call per `vec_get` of the
+host-view events (GAPFIX27-R3), the runtime string map's 40 B entries (LMAPABM-P5, LMAPDJ-M1), and `Detail` being 16 B
+in LLVM (2 B in Rust), converted on return. Rows LMAPABQ-P1..P6.
+
+## Results (2026-12-05, history: the first port, flat `Vec<i64>` shape, pin b64726c5)
 
 - Cases (PC Linux lane): 3,583 (560 `C` cut cases, 3,023 `F` folds incl. edge folds at 299-305 ids and 9,999-10,003 ids;
   56,866 events), 0 unexplained differences on rs/rust and rs/llvm; KD-1 166 C + 704 F cases.
@@ -83,7 +115,7 @@ is not a Pruv cost. rs/llvm L >= 1.5x: one extra allocation per new key (20,020 
 node per entry — LMAPDJ-M1 / LMAPDO-G1, being fixed by LG-MAP-L2; off the gate. rs/llvm M 1.37-1.39 (< 1.5x, same
 cause): smoke only.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## Perf (PC Linux, REMEAS-2, K=5; history, first-port shape)
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.

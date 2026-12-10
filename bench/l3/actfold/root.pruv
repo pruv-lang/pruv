@@ -1,100 +1,119 @@
-// LMAP-DW: Lair b64726c5 src/backend/delegation-activity.ts, `record` / `take` / `progress` / `markDropped` of
-// `createDelegationActivity` as one fold over a delegation's event list, `attachActivity` as a verdict code, and the
-// UTF-16 unit cuts of `slice(0, n)` / `slice(-n)` as byte ends, in the shape of hand/actfold.rs. Constants of
-// delegation-activity.ts:8 and src/shared/delegation-types.ts:65-67, the kind / state lists of
-// src/shared/schedule-lists.ts:19-20 as codes (README.md "Entries"). The id -> slot map is a local HashMap<String, i64>
-// read with `map_get` and written with `map_insert` (no map_contains on rs/llvm).
+// LMAP-ABQ: Lair dc75b4738 src/backend/delegation-activity.ts, `record` / `take` / `progress` / `markDropped` of
+// `createDelegationActivity` as one fold over a delegation's event list, `attachActivity` as a verdict, and the UTF-16
+// unit cuts of `slice(0, n)` / `slice(-n)` as byte positions, in the shape of hand/actfold.rs. SEEN_MAX of that file,
+// the limits of src/shared/delegation-types.ts and the kind / state lists of src/shared/schedule-lists.ts (README.md
+// "Entries"). One forced difference: `Fold` carries the fields of the hand's `Summary` flat (LMAPPLAN110-G2). The id
+// -> slot map is a local HashMap<ref str, usize> over the events' ids, read with `map_get` and written with
+// `map_insert`.
 
-// an owned copy of a borrowed text (the hand's `to_owned` for map keys)
-fn own(w: str) -> String ! alloc
-{
-  return string_from(w);
-}
+// WORKER_ACTIVITY_KINDS / WORKER_ACTIVITY_STATES, in list order
+pub enum Kind { Read, Search, List, Command, Web, Edit, Other }
+pub enum State { Started, Ok, Error, Unknown }
 
-// SEEN_MAX (delegation-activity.ts:8)
-pub fn seen_max() -> i64
+// the fields of one ActivityEvent the fold reads
+pub struct Activity { id: String, kind: Option<Kind>, state: Option<State> }
+
+// what one event did: it belongs to kept detail `slot`, to no kept detail, or is a new id over SEEN_MAX
+pub enum Seen { Kept(slot: usize), NoDetail, Ignored }
+
+// the final kind and state of one call
+pub struct Detail { kind: Kind, state: State }
+
+// `details` in first-seen order; `last` is the event that set `run.last`
+pub struct Fold { seen: Vec<Seen>, details: Vec<Detail>, total: usize, read: usize, search: usize, list: usize, command: usize, web: usize, edit: usize, other: usize, failed: usize, unconfirmed: usize, capped: bool, tools: usize, last: Option<usize> }
+
+pub enum Attach { Nothing, Summary, Details }
+
+// SEEN_MAX
+pub fn seen_max() -> usize
   ensures result == 10000
 {
   return 10000;
 }
 
-// DELEGATION_ACTIVITY_MAX / _TARGET_MAX / _OUTPUT_MAX (delegation-types.ts:65-67)
-pub fn activity_max() -> i64
+// DELEGATION_ACTIVITY_MAX / _TARGET_MAX / _OUTPUT_MAX
+pub fn activity_max() -> usize
   ensures result == 300
 {
   return 300;
 }
 
-pub fn target_max() -> i64
+pub fn target_max() -> usize
   ensures result == 500
 {
   return 500;
 }
 
-pub fn output_max() -> i64
+pub fn output_max() -> usize
   ensures result == 600
 {
   return 600;
 }
 
 // `run.last = item.title.slice(0, 200)` and the default tool `item.title.slice(0, 100)`
-pub fn last_max() -> i64
+pub fn last_max() -> usize
   ensures result == 200
 {
   return 200;
 }
 
-pub fn tool_max() -> i64
+pub fn tool_max() -> usize
   ensures result == 100
 {
   return 100;
 }
 
-// kinds: read 0, search 1, list 2, command 3, web 4, edit 5, other 6; states: started 0, ok 1, error 2, unknown 3
-pub fn kind_count() -> i64
-  ensures result == 7
+// the counter of a kind / a state
+fn kind_index(k: Kind) -> usize
+  ensures result < 7
 {
-  return 7;
+  match k {
+    Kind::Read => { return 0; }
+    Kind::Search => { return 1; }
+    Kind::List => { return 2; }
+    Kind::Command => { return 3; }
+    Kind::Web => { return 4; }
+    Kind::Edit => { return 5; }
+    Kind::Other => { return 6; }
+  }
 }
 
-pub fn kind_other() -> i64
-  ensures result == 6
+fn state_index(s: State) -> usize
+  ensures result < 4
 {
-  return 6;
+  match s {
+    State::Started => { return 0; }
+    State::Ok => { return 1; }
+    State::Error => { return 2; }
+    State::Unknown => { return 3; }
+  }
 }
 
-pub fn state_count() -> i64
-  ensures result == 4
+// `n` counters at 0 (no [usize] array, LMAPABQ-V2)
+fn zeros(n: usize) -> Vec<usize> ! alloc
+  requires n <= 7
+  ensures len(result) == n
+  ensures forall c in 0..len(result): result[c] == 0
 {
-  return 4;
-}
-
-pub fn state_started() -> i64
-  ensures result == 0
-{
-  return 0;
-}
-
-pub fn state_error() -> i64
-  ensures result == 2
-{
-  return 2;
-}
-
-pub fn state_unknown() -> i64
-  ensures result == 3
-{
-  return 3;
+  let mut v: Vec<usize> = vec_new::<usize>();
+  while len(v) < n
+    invariant len(v) <= n && n <= 7
+    invariant forall c in 0..len(v): v[c] == 0
+    decreases n - len(v)
+  {
+    v = vec_push::<usize>(move v, 0);
+  }
+  return move v;
 }
 
 // the UTF-16 width of the char a byte starts: 0 for a continuation byte, 2 for a 4-byte lead, else 1
-fn width(c: i64) -> i64
-  ensures 0 <= result && result <= 2
+fn width(c: u8) -> usize
+  ensures result <= 2
   ensures (c < 128 || (c >= 192 && c < 240)) ==> result == 1
   ensures (c >= 128 && c < 192) ==> result == 0
   ensures c >= 240 ==> result == 2
 {
-  let mut w: i64 = 0;
+  let mut w: usize = 0;
   if c < 128 || c >= 192 {
     w = 1;
   }
@@ -105,19 +124,20 @@ fn width(c: i64) -> i64
 }
 
 // `t.slice(0, units)`: the byte end of the longest char prefix of at most `units` UTF-16 units
-pub fn cut_head(t: str, units: i64) -> i64
-  ensures 0 <= result && result <= len(t)
+pub fn cut_head(t: str, units: usize) -> usize
+  requires len(t) <= 1000000000000
+  ensures result <= len(t)
   ensures units >= 2 * len(t) ==> result == len(t)
-  ensures (len(t) > 0 && units <= 0 && t[0] < 128) ==> result == 0
+  ensures (len(t) > 0 && units == 0 && t[0] < 128) ==> result == 0
 {
-  let mut u: i64 = 0;
-  let mut i: i64 = 0;
+  let mut u: usize = 0;
+  let mut i: usize = 0;
   while i < len(t)
-    invariant 0 <= i && i <= len(t) && 0 <= u && u <= 2 * i
+    invariant i <= len(t) && u <= 2 * i
     invariant (i > 0 && t[0] < 128) ==> units >= 1
     decreases len(t) - i
   {
-    let w: i64 = width(t[i]);
+    let w: usize = width(t[i]);
     if w > 0 {
       if u + w > units {
         return i;
@@ -130,22 +150,23 @@ pub fn cut_head(t: str, units: i64) -> i64
 }
 
 // `t.slice(-units)`: the byte start of the longest char suffix of at most `units` UTF-16 units
-pub fn cut_tail(t: str, units: i64) -> i64
-  ensures 0 <= result && result <= len(t)
+pub fn cut_tail(t: str, units: usize) -> usize
+  requires len(t) <= 1000000000000
+  ensures result <= len(t)
   ensures units >= 2 * len(t) ==> result == 0
-  ensures (len(t) > 0 && units <= 0 && t[len(t) - 1] < 128) ==> result == len(t)
+  ensures (len(t) > 0 && units == 0 && t[len(t) - 1] < 128) ==> result == len(t)
 {
-  let mut u: i64 = 0;
-  let mut i: i64 = len(t);
-  let mut start: i64 = len(t);
+  let mut u: usize = 0;
+  let mut i: usize = len(t);
+  let mut start: usize = len(t);
   while i > 0
-    invariant 0 <= i && i <= start && start <= len(t) && 0 <= u && u <= 2 * (len(t) - i)
+    invariant i <= start && start <= len(t) && u <= 2 * (len(t) - i)
     invariant (i == len(t)) ==> (u == 0 && start == len(t))
     invariant (i < len(t) && len(t) > 0 && t[len(t) - 1] < 128) ==> units >= 1
     decreases i
   {
     i = i - 1;
-    let w: i64 = width(t[i]);
+    let w: usize = width(t[i]);
     if w > 0 {
       if u + w > units {
         return start;
@@ -157,165 +178,160 @@ pub fn cut_tail(t: str, units: i64) -> i64
   return 0;
 }
 
-// attachActivity: 0 nothing (total <= 0), 1 the summary only, 2 the summary and the details
-pub fn attach_verdict(total: i64, kept: i64) -> i64
-  ensures total <= 0 ==> result == 0
-  ensures (total > 0 && kept > 0) ==> result == 2
-  ensures (total > 0 && kept <= 0) ==> result == 1
+// attachActivity: nothing without a call, else the summary, with the details when one is kept
+pub fn attach(total: usize, kept: usize) -> Attach
+  ensures total == 0 ==> result == Attach::Nothing
+  ensures (total > 0 && kept > 0) ==> result == Attach::Details
+  ensures (total > 0 && kept == 0) ==> result == Attach::Summary
 {
-  if total <= 0 {
-    return 0;
+  if total == 0 {
+    return Attach::Nothing;
   }
   if kept > 0 {
-    return 2;
+    return Attach::Details;
   }
-  return 1;
+  return Attach::Summary;
 }
 
-// `record` over the events in order (+ `markDropped` when `dropped != 0`), then `take` / `progress`. Packed result:
-// per event its slot (>= 0, a kept detail), -1 (no kept detail), -2 (a new id over SEEN_MAX, ignored); per kept detail
-// its final kind, state; then total, the 7 kind counts, failed, unconfirmed, capped, tools, the event that set `last`.
-pub fn fold_activity(ids: Vec<String>, has_kind: [i64], kind: [i64], has_state: [i64], state: [i64], dropped: i64)
-  -> Vec<i64> ! alloc
-  requires len(ids) < 1000000000
-  requires len(has_kind) == len(ids) && len(kind) == len(ids) && len(has_state) == len(ids) && len(state) == len(ids)
-  requires forall k in 0..len(ids): has_kind[k] != 1 || (0 <= kind[k] && kind[k] < 7)
-  requires forall k in 0..len(ids): has_state[k] != 1 || (0 <= state[k] && state[k] < 4)
-  ensures len(result) >= len(ids) + 13
-  ensures forall k in 0..len(ids): -2 <= result[k] && result[k] < 300
-  ensures len(ids) <= 10000 ==> (forall k in 0..len(ids): result[k] >= -1)
-  ensures dropped != 0 ==> result[len(result) - 3] == 1
-  ensures -1 <= result[len(result) - 1] && result[len(result) - 1] < len(ids)
-  ensures len(ids) == 0 ==> (len(result) == 13 && result[0] == 0 && result[len(result) - 2] == 0)
+// `record` over the events in order (+ `markDropped` when `dropped`), then `take` / `progress`
+pub fn fold_activity(events: Vec<Activity>, dropped: bool) -> Fold ! alloc
+  requires len(events) <= 1000000000
+  ensures len(result.seen) == len(events)
+  ensures len(result.details) <= 300
+  ensures len(result.details) <= result.total
+  ensures result.total <= 10000
+  ensures dropped ==> result.capped
+  ensures len(events) == 0 ==> (result.total == 0 && !is_some(result.last))
+  ensures is_some(result.last) ==> some_val(result.last) < len(events)
+  ensures forall k in 0..len(result.seen): is_variant(result.seen[k], Seen::Kept) ==> variant_field(result.seen[k], Seen::Kept, slot) < 300
+  ensures forall k in 0..len(result.seen): is_variant(result.seen[k], Seen::Ignored) ==> result.capped
+  ensures len(events) <= 10000 ==> (forall k in 0..len(result.seen): !is_variant(result.seen[k], Seen::Ignored))
 {
-  let n: i64 = len(ids);
-  let mut cap: i64 = n;
-  if cap > seen_max() {
-    cap = seen_max();
-  }
-  let mut slot_of: HashMap<String, i64> = map_new::<String, i64>();
-  let mut slot_kind: [i64] = alloc(cap, 0);
-  let mut slot_state: [i64] = alloc(cap, 0);
-  let mut kinds: [i64] = alloc(kind_count(), 0);
-  let mut states: [i64] = alloc(state_count(), 0);
-  let mut used: i64 = 0;
-  let mut tools: i64 = 0;
-  let mut capped: i64 = 0;
-  if dropped != 0 {
-    capped = 1;
-  }
-  let mut last: i64 = -1;
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
+  let n: usize = len(events);
+  let mut slot_of: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut slots: Vec<Detail> = vec_new::<Detail>();
+  let mut kinds: Vec<usize> = zeros(7);
+  let mut states: Vec<usize> = zeros(4);
+  let mut seen: Vec<Seen> = vec_new::<Seen>();
+  let mut tools: usize = 0;
+  let mut capped: bool = dropped;
+  let mut last: Option<usize> = None;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= i && i <= n && 0 <= used && used <= i && used <= cap && len(out) == i && len(slot_of) <= used
-    invariant cap <= n && cap <= 10000 && (n <= 10000 ==> cap == n)
-    invariant len(slot_kind) == cap && len(slot_state) == cap && len(kinds) == 7 && len(states) == 4
-    invariant forall q in 0..used: 0 <= slot_kind[q] && slot_kind[q] < 7 && 0 <= slot_state[q] && slot_state[q] < 4
-    invariant forall c in 0..7: 0 - i <= kinds[c] && kinds[c] <= i
-    invariant forall c in 0..4: 0 - i <= states[c] && states[c] <= i
-    invariant 0 <= tools && tools <= i && -1 <= last && last < i
-    invariant (capped == 0 || capped == 1) && (dropped != 0 ==> capped == 1)
-    invariant forall k in 0..len(out): -2 <= out[k] && out[k] < 300
-    invariant n <= 10000 ==> (forall k in 0..len(out): out[k] >= -1)
+    invariant i <= n && n == len(events) && len(seen) == i && len(slots) <= i && len(slots) <= 10000 && len(slot_of) <= len(slots)
+    invariant len(kinds) == 7 && len(states) == 4 && tools <= i && (dropped ==> capped)
+    invariant forall c in 0..7: kinds[c] <= i
+    invariant forall c in 0..4: states[c] <= i
+    invariant is_some(last) ==> some_val(last) < i
+    invariant forall k in 0..len(seen): is_variant(seen[k], Seen::Kept) ==> variant_field(seen[k], Seen::Kept, slot) < 300
+    invariant forall k in 0..len(seen): is_variant(seen[k], Seen::Ignored) ==> capped
+    invariant n <= 10000 ==> (forall k in 0..len(seen): !is_variant(seen[k], Seen::Ignored))
     decreases n - i
   {
-    match map_get::<String, i64>(slot_of, vec_get::<String>(ids, i)) {
+    let a: ref Activity = vec_get::<Activity>(events, i);
+    match map_get::<ref str, usize>(slot_of, a.id) {
       None => {
-        if used >= cap {
-          capped = 1;
-          out = vec_push::<i64>(move out, -2);
+        if len(slots) >= seen_max() {
+          capped = true;
+          seen = vec_push::<Seen>(move seen, Seen::Ignored);
         } else {
-          let mut k: i64 = kind_other();
-          if has_kind[i] == 1 {
-            k = kind[i];
+          let mut k: Kind = Kind::Other;
+          match a.kind {
+            Some(v) => { k = v; }
+            None => {}
           }
-          let mut s: i64 = state_unknown();
-          if has_state[i] == 1 {
-            s = state[i];
+          let mut s: State = State::Unknown;
+          match a.state {
+            Some(v) => { s = v; }
+            None => {}
           }
-          slot_of = map_insert::<String, i64>(move slot_of, own(vec_get::<String>(ids, i)), used);
-          slot_kind[used] = k;
-          slot_state[used] = s;
-          kinds[k] = kinds[k] + 1;
-          states[s] = states[s] + 1;
+          let slot: usize = len(slots);
+          slot_of = map_insert::<ref str, usize>(move slot_of, a.id, slot);
+          slots = vec_push::<Detail>(move slots, Detail { kind: k, state: s });
+          let ki: usize = kind_index(k);
+          let si: usize = state_index(s);
+          let kind_ki: usize = vec_get::<usize>(kinds, ki);
+          kinds[ki] = kind_ki + 1;
+          let state_si: usize = vec_get::<usize>(states, si);
+          states[si] = state_si + 1;
           tools = tools + 1;
-          last = i;
-          if used < activity_max() {
-            out = vec_push::<i64>(move out, used);
-          } else {
-            capped = 1;
-            out = vec_push::<i64>(move out, -1);
-          }
-          used = used + 1;
-        }
-      },
-      Some(slot) => {
-        // a stored slot is below `used` (map_get carries no fact about values, LMAPDO-V1: the hand has the same guard)
-        if slot < 0 || slot >= used {
-          out = vec_push::<i64>(move out, -1);
-        } else {
-          let ks: i64 = slot_state[slot];
-          let kk: i64 = slot_kind[slot];
-          let mut s: i64 = ks;
-          if has_state[i] == 1 && (state[i] != state_started() || ks == state_started()) {
-            s = state[i];
-          }
-          let mut k: i64 = kk;
-          if has_kind[i] == 1 {
-            k = kind[i];
-          }
-          if s != ks {
-            states[ks] = states[ks] - 1;
-            states[s] = states[s] + 1;
-            slot_state[slot] = s;
-          }
-          if k != kk {
-            kinds[kk] = kinds[kk] - 1;
-            kinds[k] = kinds[k] + 1;
-            slot_kind[slot] = k;
-          }
+          last = Some(i);
           if slot < activity_max() {
-            out = vec_push::<i64>(move out, slot);
+            seen = vec_push::<Seen>(move seen, Seen::Kept(slot));
           } else {
-            out = vec_push::<i64>(move out, -1);
+            capped = true;
+            seen = vec_push::<Seen>(move seen, Seen::NoDetail);
+          }
+        }
+      }
+      Some(slot) => {
+        // a stored slot is below `len(slots)` (map_get carries no fact about values, LMAPDO-V1: the hand has the same guard)
+        if slot >= len(slots) {
+          seen = vec_push::<Seen>(move seen, Seen::NoDetail);
+        } else {
+          let old: ref Detail = vec_get::<Detail>(slots, slot);
+          let old_kind: Kind = old.kind;
+          let old_state: State = old.state;
+          let mut s: State = old_state;
+          match a.state {
+            Some(v) => {
+              if v != State::Started || old_state == State::Started {
+                s = v;
+              }
+            }
+            None => {}
+          }
+          let mut k: Kind = old_kind;
+          match a.kind {
+            Some(v) => { k = v; }
+            None => {}
+          }
+          if s != old_state {
+            let from: usize = state_index(old_state);
+            let to: usize = state_index(s);
+            // a counted state has a count above 0 (not a fact the proof has, LMAPABQ-V1)
+            if vec_get::<usize>(states, from) > 0 {
+              let state_from: usize = vec_get::<usize>(states, from);
+              states[from] = state_from - 1;
+            }
+            let state_to: usize = vec_get::<usize>(states, to);
+            states[to] = state_to + 1;
+          }
+          if k != old_kind {
+            let from: usize = kind_index(old_kind);
+            let to: usize = kind_index(k);
+            if vec_get::<usize>(kinds, from) > 0 {
+              let kind_from: usize = vec_get::<usize>(kinds, from);
+              kinds[from] = kind_from - 1;
+            }
+            let kind_to: usize = vec_get::<usize>(kinds, to);
+            kinds[to] = kind_to + 1;
+          }
+          slots[slot] = Detail { kind: k, state: s };
+          if slot < activity_max() {
+            seen = vec_push::<Seen>(move seen, Seen::Kept(slot));
+          } else {
+            seen = vec_push::<Seen>(move seen, Seen::NoDetail);
           }
         }
       }
     }
     i = i + 1;
   }
-  let mut kept: i64 = used;
+  let total: usize = len(slots);
+  let mut kept: usize = total;
   if kept > activity_max() {
     kept = activity_max();
   }
-  let mut q: i64 = 0;
+  let mut details: Vec<Detail> = vec_new::<Detail>();
+  let mut q: usize = 0;
   while q < kept
-    invariant 0 <= q && q <= kept && kept <= used && len(out) == n + 2 * q
-    invariant forall k in 0..n: -2 <= out[k] && out[k] < 300
-    invariant n <= 10000 ==> (forall k in 0..n: out[k] >= -1)
+    invariant q <= kept && kept <= len(slots) && len(details) == q
     decreases kept - q
   {
-    out = vec_push::<i64>(move out, slot_kind[q]);
-    out = vec_push::<i64>(move out, slot_state[q]);
+    let d: ref Detail = vec_get::<Detail>(slots, q);
+    details = vec_push::<Detail>(move details, Detail { kind: d.kind, state: d.state });
     q = q + 1;
   }
-  out = vec_push::<i64>(move out, used);
-  let mut c: i64 = 0;
-  while c < kind_count()
-    invariant 0 <= c && c <= 7 && len(out) == n + 2 * kept + 1 + c
-    invariant forall k in 0..n: -2 <= out[k] && out[k] < 300
-    invariant n <= 10000 ==> (forall k in 0..n: out[k] >= -1)
-    invariant n == 0 ==> out[0] == 0
-    decreases 7 - c
-  {
-    out = vec_push::<i64>(move out, kinds[c]);
-    c = c + 1;
-  }
-  out = vec_push::<i64>(move out, states[state_error()]);
-  out = vec_push::<i64>(move out, states[state_started()] + states[state_unknown()]);
-  out = vec_push::<i64>(move out, capped);
-  out = vec_push::<i64>(move out, tools);
-  out = vec_push::<i64>(move out, last);
-  return move out;
+  return Fold { seen: move seen, details: move details, total: total, read: vec_get::<usize>(kinds, 0), search: vec_get::<usize>(kinds, 1), list: vec_get::<usize>(kinds, 2), command: vec_get::<usize>(kinds, 3), web: vec_get::<usize>(kinds, 4), edit: vec_get::<usize>(kinds, 5), other: vec_get::<usize>(kinds, 6), failed: vec_get::<usize>(states, 2), unconfirmed: vec_get::<usize>(states, 0) + vec_get::<usize>(states, 3), capped: capped, tools: tools, last: last };
 }
