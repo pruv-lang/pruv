@@ -1,8 +1,8 @@
-// LMAP-FL output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one canonical output line per case.
-// run.py's lair copy holds records.ts: the exact source lines of Lair d4ba65e3 src/backend/transfer/records.ts 7-36,
-// 38-58, 60-66, 67-115 and 117-203 (asserted once each), after ENGINE_IDS copied from src/shared/contracts.ts:472 and a
-// no-op normalizeTurnMemoryFields (the host's, not ported); the imports are not copied. Node strips the types and runs
-// the lines as written.
+// LMAP-XV output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one canonical output line per case.
+// run.py's lair copy holds records.ts: line ranges of Lair dc75b4738 src/backend/transfer/records.ts (7-36, 38-58,
+// 60-66, 67-115, 117-203; the file digest and each first line are checked) after the ENGINE_IDS line of
+// src/shared/contracts.ts:466 and a no-op normalizeTurnMemoryFields (the host's, not ported); the imports are not
+// copied. Node strips the types and runs the lines as written.
 //
 //   case { p: 'T', v }: transferTurn(v)       case { p: 'D', v }: transferDelegation(v)
 // JSON cannot hold undefined / NaN / Infinity / -0, so the cases carry the strings @@undef, @@nan, @@inf, @@-inf, @@-0
