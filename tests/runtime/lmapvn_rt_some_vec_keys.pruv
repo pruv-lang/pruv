@@ -1,0 +1,39 @@
+// LG7-4 (LMAPVN-G2, R-6e-31h): the Some binder of a read `Option<Vec<String>>` parameter is a borrowed `Vec<String>`;
+// `vec_get::<String>(v, i)` on it is a `str` view whose source is the parameter, so it keys a `HashSet<ref str>`
+// declared before the match without a copy (Rust `if let Some(v) = names.as_ref() { for s in v { seen.insert(s.as_str()); } }`).
+// Duplicates, None, an empty list, and a membership test after the match.
+fn known(names: Option<Vec<String>>, probe: str) -> i64 ! alloc ensures 0 - 1 <= result && result <= 2000000 {
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  match names {
+    Some(v) => {
+      if len(v) > 1000 { return 0; }
+      let mut i: usize = 0;
+      while i < len(v) invariant i <= len(v) && len(seen) <= i decreases len(v) - i {
+        let fresh: bool = set_insert::<ref str>(inout seen, vec_get::<String>(v, i));
+        i = i + 1;
+      }
+    }
+    None => { return 0 - 1; }
+  }
+  let n: usize = len(seen);
+  if n > 1000 { return 0; }
+  if set_contains::<ref str>(seen, probe) { return i64(n) * 1000 + 1; }
+  return i64(n) * 1000;
+}
+
+fn names(n: i64) -> Vec<String> ! alloc requires 0 <= n && n <= 100 {
+  let mut out: Vec<String> = vec_new::<String>();
+  for i in 0..n invariant len(out) == i {
+    if i % 3 == 0 { out = vec_push::<String>(move out, string_from("lint")); }
+    else if i % 3 == 1 { out = vec_push::<String>(move out, string_from("test")); }
+    else { out = vec_push::<String>(move out, string_from("build")); }
+  }
+  return move out;
+}
+
+pub fn run(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 {
+  let a: i64 = known(Some(names(n)), "test");
+  let b: i64 = known(Some(names(1)), "test");
+  let c: i64 = known(None, "test");
+  return a * 100000 + b * 10 + c;
+}

@@ -1,0 +1,13 @@
+// LG7-4 (R-6e-31h): the table holds a view of the matched vector's element; pushing to the vector while the table
+// is still read later conflicts
+pub struct Item { item_id: Option<String> }
+pub fn count(n: usize) -> i64 ! alloc {
+  let mut items: Vec<Item> = vec_push::<Item>(vec_new::<Item>(), Item { item_id: Some(string_from("a")) });
+  let mut last: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  match vec_get::<Item>(items, 0).item_id {
+    Some(id) => { last = map_insert::<ref str, usize>(move last, id, 0); }
+    None => {}
+  }
+  items = vec_push::<Item>(move items, Item { item_id: None });
+  return len(last) + len(items);
+}

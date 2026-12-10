@@ -1,0 +1,4 @@
+// spec: R-6g9-24 reject
+// LG7-4 (R-6f-7, R-6g9-24): a root pub entry cannot return a view borrowed from a record parameter
+pub struct Act { title: String, detail: Option<String> }
+pub fn note_text(a: ref Act) -> ref str from(a) { return a.title; }

@@ -1,0 +1,4 @@
+// LG7-4 (R-6g9-24): a nested value match over an owned scrutinee inside a view arm is not a view either
+pub struct S { title: String, detail: Option<String> }
+fn f(a: S, k: Option<i64>) -> ref str from(a) ! alloc { return match a.detail { Some(d) => d, None => match k { Some(n) => "x", None => "y" } }; }
+pub fn g() -> usize ! alloc { let s: S = S { title: string_from("x"), detail: None }; return len(f(s, None)); }

@@ -1,0 +1,4 @@
+// LG7-4 (R-6g9-24): a record literal lent to a view result is a temporary that ends before the view's use
+pub struct S { title: String }
+fn title(a: S) -> ref str from(a) { return a.title; }
+pub fn g() -> usize ! alloc { let t: ref str = title(S { title: string_from("x") }); return len(t); }

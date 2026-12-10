@@ -1,0 +1,11 @@
+// LG7-4 (R-6g9-24): the caller shares the record's storage until the view's last use; writing the record conflicts
+pub struct Act { title: String, detail: Option<String> }
+fn note_text(a: ref Act) -> ref str from(a) {
+  match a.detail { Some(d) => { return d; } None => { return a.title; } }
+}
+pub fn text_len() -> usize ! alloc {
+  let mut a: Act = Act { title: string_from("t"), detail: None };
+  let t: ref str = note_text(a);
+  a.title = string_from("u");
+  return len(t);
+}

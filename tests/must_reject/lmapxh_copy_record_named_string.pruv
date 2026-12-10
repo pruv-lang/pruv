@@ -1,0 +1,5 @@
+// LG7-4 (R-6g9-24): a Copy record stays rejected even when a field type's name contains `String`
+pub struct StringTag { n: i64 }
+pub struct Flag { tag: StringTag }
+fn f(a: Flag) -> ref str from(a) { return "x"; }
+pub fn g() -> usize { let s: Flag = Flag { tag: StringTag { n: 1 } }; return len(f(s)); }

@@ -1,0 +1,19 @@
+// LG7-4 (R-6e-31h): the Some binder of a read-matched field of an element of a vector declared inside the loop borrows
+// that inner vector; the table declared before the loop would outlive it
+pub struct Item { item_id: Option<String> }
+fn mk() -> Vec<Item> ! alloc { return vec_push::<Item>(vec_new::<Item>(), Item { item_id: Some(string_from("a")) }); }
+pub fn count(n: usize) -> usize ! alloc {
+  let mut last: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut j: usize = 0;
+  while j < n invariant j <= n && len(last) <= j decreases n - j {
+    let row: Vec<Item> = mk();
+    if len(row) > 0 {
+      match vec_get::<Item>(row, 0).item_id {
+        Some(id) => { last = map_insert::<ref str, usize>(move last, id, j); }
+        None => {}
+      }
+    }
+    j = j + 1;
+  }
+  return len(last);
+}

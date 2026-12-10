@@ -1,0 +1,61 @@
+// LG7-4 (LMAPVB-G1, R-6e-31h): the Some binder of a read-matched `Option<String>` field of a read `Vec<AItem>` element
+// is a `str` view whose source is the vector; it keys a `HashMap<ref str, usize>` declared before the loop without a
+// copy (Rust `if let Some(id) = items[j].item.item_id.as_deref() { last.insert(id, j); }`). Duplicate Some keys, None
+// rows, and a lookup after the loop.
+pub enum AStatus { Pending, Accepted }
+pub struct Item { item_id: Option<String>, status: AStatus }
+pub struct AItem { item: Item, auto: bool }
+
+fn row(id: i64, n: i64) -> AItem ! alloc requires n >= 0 {
+  if id < 0 { return AItem { item: Item { item_id: None, status: AStatus::Pending }, auto: false }; }
+  let mut s: String = string_from("id0");
+  if id == 1 { s = string_from("id1"); }
+  if id == 2 { s = string_from("id2"); }
+  return AItem { item: Item { item_id: Some(move s), status: AStatus::Accepted }, auto: n % 2 == 0 };
+}
+
+fn last_index(items: Vec<AItem>, probe: str) -> i64 ! alloc requires len(items) <= 1000 ensures 0 - 1 <= result && result < 1000 {
+  let mut last: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut j: usize = 0;
+  while j < len(items)
+    invariant j <= len(items) && len(last) <= j
+    decreases len(items) - j
+  {
+    match vec_get::<AItem>(items, j).item.item_id {
+      Some(id) => { last = map_insert::<ref str, usize>(move last, id, j); }
+      None => {}
+    }
+    j = j + 1;
+  }
+  let found: Option<usize> = map_get::<ref str, usize>(last, probe);
+  match found {
+    Some(k) => { if k > 999 { return 0 - 1; } return i64(k); }
+    None => { return 0 - 1; }
+  }
+}
+
+fn distinct(items: Vec<AItem>) -> usize ! alloc requires len(items) <= 1000 ensures result <= len(items) {
+  let mut seen: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut j: usize = 0;
+  while j < len(items) invariant j <= len(items) && len(seen) <= j decreases len(items) - j {
+    match vec_get::<AItem>(items, j).item.item_id {
+      Some(id) => { if len(id) > 0 { seen = map_insert::<ref str, usize>(move seen, id, j); } }
+      None => {}
+    }
+    j = j + 1;
+  }
+  return len(seen);
+}
+
+pub fn run(n: i64) -> i64 ! alloc requires 0 <= n && n <= 50 {
+  let mut items: Vec<AItem> = vec_new::<AItem>();
+  for i in 0..n invariant len(items) == i {
+    if i % 5 == 4 { items = vec_push::<AItem>(move items, row(0 - 1, i)); }
+    else { items = vec_push::<AItem>(move items, row(i % 3, i)); }
+  }
+  let a: i64 = last_index(items, "id1");
+  let b: i64 = last_index(items, "id9");
+  let d: usize = distinct(items);
+  if d > 99 { return 0; }
+  return a * 10000 + (b + 1) * 100 + i64(d);
+}

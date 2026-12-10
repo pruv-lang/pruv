@@ -2126,6 +2126,16 @@ fn tree_count(t: Tree) -> i64
   [`Option<Vec<T>>` binder moved](tests/must_reject/sdl14_vec_view_move.pruv), [`Option<Vec<T>>` binder passed inout](tests/must_reject/sdl14_vec_view_inout.pruv),
   [vector mutated in the arm](tests/must_reject/sdl12_view_vec_mutate.pruv), [array binder moved](tests/must_reject/sdl12_view_array_move.pruv),
   [array binder written](tests/must_reject/sdl12_view_array_write.pruv).
+  LG7-4 (2026-12-10): a stored view of the Some binder borrows the place root (the vector for a `vec_get` element,
+  the parameter for a read parameter or its field). Inserting it as a key of a `HashMap<ref str, V>` /
+  `HashSet<ref str>` (R-6g9-22) merges that root into the table's borrow set, and `vec_get::<String>(v, i)` on an
+  `Option<Vec<String>>` binder `v` is a view with the same root. A table that outlives the root (a vector declared in
+  an inner block) is `type/borrow_escape`; writing, moving or passing the root as `inout` while the table is still
+  used is `type/borrow_conflict`. An owned (consuming) match gets no such view. Rust
+  `if let Some(id) = items[j].item.item_id.as_deref() { last.insert(id, j); }` and
+  `for s in v { seen.insert(s.as_str()); }`, with no copy. Tests: [field key](tests/runtime/lmapvb_rt_some_field_key.pruv),
+  [vector keys](tests/runtime/lmapvn_rt_some_vec_keys.pruv), rejected: [inner owner](tests/must_reject/lmapvb_some_key_inner_owner.pruv),
+  [root written while the table lives](tests/must_reject/lmapvb_some_key_write_live.pruv).
 - R-6e-31i **`take o: Option<P>` (SD-LANG-13, 2026-12-02).** A `take` parameter may have the type `Option<P>` of an
   R-6e-31g plain collection struct `P`. The callee owns the option: a `match o` moves the payload into the binder, a
   `move o` gives it away, and a use after either is `type/foreign_move` (also a second use in the same loop body; a
@@ -4326,6 +4336,28 @@ borrowed value is live.
   [read parameters](tests/spec/r6g9_23_place_read.pruv), [immutable locals](tests/spec/r6g9_23_place_local.pruv), [a non-owned element path](tests/spec/r6g9_23_place_nonowned.pruv),
   [out-of-range writes](tests/spec/r6g9_23_place_oob.pruv), and the [unchecked out-of-range write](tests/spec/r6g9_23_place_nocheck.pruv)
   that stops at run time (exit 101) under `--no-verify`.
+- R-6g9-24 **Record text views (LG7-4, 2026-12-10).** A non-generic internal function returning `ref str` can list a
+  read record parameter (`a: S` or `a: ref S`, a plain record that is not itself a borrowing struct) in `from(a)`. It
+  can return `a.f` for an owned `String` field, the Some binder of a read-matched `Option<String>` field (R-6e-31h),
+  or a value `match` whose every arm is such a view (the result is the chosen arm's view; its sources are the union of
+  the arms' sources). `from(a.f)` narrows the result to the field `a.f`; returning a sibling field's view, or a view of
+  a local, is `type/borrow_escape`. Listing an `inout` or `take` record stays `type/borrow_signature`, and so does a
+  root `pub` entry that lists a record in `from` (R-6f-7). The caller shares the record's storage until the result's
+  last use: writing, moving or passing the record as `inout` meanwhile is `type/borrow_conflict`. The argument must be
+  a place; a temporary (a record literal, or a value `if` / `match` of them) is `type/borrow_signature`, and so is a
+  record that owns no heap storage, directly or through nested records (a Copy value passed by value). A value `match` is returned as a view only when its scrutinee is a borrowed place
+  (R-6e-31h), and so must every value `match` nested in its arms; a match over an owned scrutinee is `type/type_mismatch`. Rust
+  `fn note_text<'a>(a: &'a Act) -> &'a str` returning `&a.title` or the `as_deref()` binder; LLVM returns the field's
+  `{ptr, len}` in place. No copy is made. Tests: [runtime](tests/runtime/lmapxh_rt_record_text_view.pruv), rejected:
+  [local returned](tests/must_reject/lmapxh_record_text_local.pruv), [sibling field under a narrow from](tests/must_reject/lmapxh_record_text_wrong_field.pruv),
+  [record written while the view lives](tests/must_reject/lmapxh_record_text_write_live.pruv),
+  [entry result from a record](tests/must_reject/lmapxh_entry_record_text_from.pruv),
+  [temporary argument](tests/must_reject/lmapxh_record_text_temp_arg.pruv), [owned scrutinee](tests/must_reject/lmapxh_record_text_owned_match.pruv),
+  [Copy record](tests/must_reject/lmapxh_copy_record_from.pruv), [branch temporary](tests/must_reject/lmapxh_record_text_branch_temp.pruv),
+  [nested owned match](tests/must_reject/lmapxh_record_text_nested_owned_match.pruv), [Copy record with a `String`-named type](tests/must_reject/lmapxh_copy_record_named_string.pruv),
+  accepted: [nested record storage and nested view match](tests/runtime/lmapxh_rt_nested_record_text.pruv); spec: [views](tests/spec/r6g9_24_views.pruv),
+  [sibling](tests/spec/r6g9_24_sibling.pruv), [local](tests/spec/r6g9_24_local.pruv), [live view](tests/spec/r6g9_24_live.pruv),
+  [entry](tests/spec/r6g9_24_entry.pruv).
 
 ## 6h. Files (G10)
 

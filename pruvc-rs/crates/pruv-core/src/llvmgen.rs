@@ -2939,7 +2939,8 @@ pub struct FnGen<'a> {
     /// P3: names the copy of the let / assignment being lowered moves (move_src)
     moving: HashSet<String>,
     /// P9a-5: the result slots of the value `match`es being lowered, with the values their arms stored
-    vmatch: Vec<(Slot, Vec<V>)>,
+    /// P9a-5: per open value `match`: its result slot, its arm values, and (LG7-4, R-6g9-24) whether the arms are views
+    vmatch: Vec<(Slot, Vec<V>, bool)>,
     /// P3 M3: String locals whose string_to_str in the return result position takes the buffer (ret_takable)
     ret_take: HashSet<String>,
     /// P3 M3: the String local the let / assignment being lowered takes (take_src)
@@ -7322,7 +7323,11 @@ impl<'a> FnGen<'a> {
                 };
                 if let (true, Some(val)) = (view_ret(self.f), x.value.as_ref()) {
                     // R-6g9-1: a view result borrows its `from` sources; nothing moves out
-                    v = self.ev(val, false)?;
+                    v = match val {
+                        // LG7-4 (R-6g9-24): a value match of views returns the chosen arm's view
+                        Expr::Call(c) if crate::ast::ValueMatch::is_view(c) && c.ty.as_deref() == Some(STR) => self.value_match(c, false, true)?,
+                        _ => self.ev_text_view(val)?,
+                    };
                 } else if let (Some(_), Some(val)) = (fixed_key(&self.f.ret), x.value.as_ref()) {
                     // P7-1: the result array is copied into the caller's %out storage
                     self.fixed_fill("%out", val)?;
@@ -8165,11 +8170,11 @@ impl<'a> FnGen<'a> {
     /// P9a-5: `match v { P => e, .. }` as a value. It is lowered as the statement `match` whose arm k ends with the
     /// marker `@arm_value(ek)`, which stores the owned arm value into a result slot, so only the chosen arm runs and
     /// its temporaries end inside the arm. The joined value is handled as for a value `if`.
-    fn value_match(&mut self, x: &Call, owned: bool) -> R<V> {
+    fn value_match(&mut self, x: &Call, owned: bool, view: bool) -> R<V> {
         let ty = need_ty(&x.ty)?;
         let kind = vkind(&ty);
         let slot = self.new_slot("vmatch", &ty)?;
-        self.vmatch.push((slot.clone(), Vec::new()));
+        self.vmatch.push((slot.clone(), Vec::new(), view));
         let moving = std::mem::take(&mut self.moving);
         // An arm body is lowered as its own statement, which cannot see the rest of the enclosing statement: a
         // barrier frame (like a loop body) keeps every last-use take of an outer local off inside the arms.
@@ -8177,9 +8182,15 @@ impl<'a> FnGen<'a> {
         let r = self.stmt(&Stmt::Match(crate::ast::ValueMatch::as_match(x)));
         self.frames.pop();
         self.moving = moving;
-        let (slot, arms) = self.vmatch.pop().ok_or_else(|| IDX_ERR.to_string())?;
+        let (slot, arms, _) = self.vmatch.pop().ok_or_else(|| IDX_ERR.to_string())?;
         r?;
         let mut v = self.load(&slot)?;
+        if view {
+            // LG7-4 (R-6g9-24): each arm stored a view (`{ data, len }` of a place); nothing is owned or freed
+            v.layout = "i8";
+            v.ty = Some(STR.into());
+            return Ok(v);
+        }
         if kind == Kind::Arr {
             let first = arms.first().ok_or_else(|| IDX_ERR.to_string())?;
             if arms.iter().any(|a| a.layout != first.layout) {
@@ -8200,8 +8211,14 @@ impl<'a> FnGen<'a> {
 
     /// P9a-5: the arm value of a value `match` goes to the innermost result slot.
     fn arm_value(&mut self, x: &Call) -> R<V> {
-        let v = self.ev(&x.args[0], true)?;
-        let (slot, arms) = self.vmatch.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
+        let view = self.vmatch.last().is_some_and(|m| m.2);
+        let v = match &x.args[0] {
+            // LG7-4 (R-6g9-24): a nested value match of views stores its chosen arm's view as well
+            Expr::Call(c) if view && crate::ast::ValueMatch::is_view(c) => self.value_match(c, false, true)?,
+            a if view => self.ev_view_if(a)?,
+            a => self.ev(a, true)?,
+        };
+        let (slot, arms, _) = self.vmatch.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
         let slot = slot.clone();
         arms.push(v.clone());
         self.store(&slot, &v)?;
@@ -8464,7 +8481,7 @@ impl<'a> FnGen<'a> {
                 Ok(V::with_b(Kind::Opt, if x.name == "Some" || x.name == "Ok" { "true" } else { "false" }, v.a))
             }
             Expr::Call(x) if crate::ast::ValueIf::matches(x) => self.value_if(x, owned),
-            Expr::Call(x) if crate::ast::ValueMatch::matches(x) => self.value_match(x, owned),
+            Expr::Call(x) if crate::ast::ValueMatch::matches(x) => self.value_match(x, owned, false),
             Expr::Call(x) if crate::ast::ValueMatch::is_yield(x) => self.arm_value(x),
             Expr::Call(x) => self.ev_call(x, owned, self.m.storage.layout_of(e), self.m.storage.range_of(e)),
             Expr::StructLit(x) => {

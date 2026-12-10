@@ -1691,6 +1691,8 @@ struct Gen<'a> {
     /// P9a-6 remaining: a value `match` printed through the statement form never consumes its scrutinee (the
     /// rest of the enclosing statement may still read it; a value-match arm cannot move a binder)
     value_view: bool,
+    /// LG7-4 (R-6g9-24): the arm values of the value `match` being printed are views (`Some(d) => d, None => &a.title`)
+    view_yield: bool,
     /// the value `match` being printed is the whole value of a `return` (P9a-6 remaining; its dead local may move)
     value_sole: bool,
     budget: u64,
@@ -1913,6 +1915,7 @@ impl<'a> Gen<'a> {
             function_name: String::new(),
             view_wrappers: false,
             value_view: false,
+            view_yield: false,
             value_sole: false,
             prog,
             explicit,
@@ -2560,7 +2563,8 @@ impl<'a> Gen<'a> {
                 if self.table.decl(&p.ty).is_some_and(crate::borrowed::borrowing_decl) {
                     format!("&{}<'a>", p.ty)
                 } else {
-                    format!("&'a {}", &ty[1..])
+                    // LG7-4 (R-6g9-24): a Copy record is passed by value (no leading `&`)
+                    format!("&'a {}", ty.strip_prefix('&').unwrap_or(&ty))
                 }
             } else {
                 ty
@@ -5773,7 +5777,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Stmt::Par(p) => self.parallel(p, ind)?,
             Stmt::ExprStmt(ExprStmt { expr: Expr::Call(c), .. }) if crate::ast::ValueMatch::is_yield(c) => {
                 // P9a-6 remaining: the arm value of a value `match` printed through the statement form (tail expression)
-                let t = self.e(&c.args[0])?;
+                let view = std::mem::take(&mut self.view_yield);
+                let t = if view { self.borrowed_value(&c.args[0]) } else { self.e(&c.args[0]) };
+                self.view_yield = view;
+                let t = t?;
                 self.emit(ind, &t);
             }
             Stmt::ExprStmt(x) => {
@@ -6121,6 +6128,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     x => format!("{{ {} }}", self.borrowed_value(x)?),
                 };
                 return Ok(format!("if {} {{ {} }} else {}", self.e(&c.args[0])?, self.borrowed_value(&c.args[1])?, els));
+            }
+            if crate::ast::ValueMatch::is_view(c) {
+                // LG7-4 (R-6g9-24): the statement `match` over the viewed place whose arms end in their views
+                let saved = std::mem::take(&mut self.out);
+                let view = std::mem::replace(&mut self.value_view, true);
+                let yield_view = std::mem::replace(&mut self.view_yield, true);
+                let r = self.stmt(&Stmt::Match(crate::ast::ValueMatch::as_match(c)), 0);
+                self.view_yield = yield_view;
+                self.value_view = view;
+                let body = std::mem::replace(&mut self.out, saved);
+                r?;
+                return Ok(format!("({})", body.iter().map(|l| l.trim_start()).collect::<Vec<_>>().join(" ")));
             }
         }
         self.arr_ref(e)
