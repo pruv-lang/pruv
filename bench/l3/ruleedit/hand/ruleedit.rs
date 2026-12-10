@@ -1,29 +1,37 @@
-// LMAP-BG hand Rust: the pure text helpers of src/backend/migrate/work-rules.ts (lines 80-146) at Lair 7afd7290.
+// LMAP-BG hand Rust: the pure text helpers of src/backend/migrate/work-rules.ts (lines 78 and 83-146) at Lair dc75b4738.
 // Strings are UTF-8 and read as bytes; every cut point is an ASCII byte, the 3-byte BOM or a code point lead byte.
-// `normalizeBody`, `findBlock` and `RULES_END` come from src/backend/common-rules.ts (the same file at 657ef63e and
-// 7afd7290). Their hand Rust is copied unchanged from bench/l3/rulesblock/hand/rules.rs (LMAP-AB): the section
-// "copied from rulesblock" below. `findBlock` is `split_lines(text, split_bom(text))` + `find_in`; the callers here
-// keep the line bounds, so they call those two themselves. `blockHash` / `hash12` is not reached.
+// `normalizeBody`, `findBlock` and `RULES_END` come from src/backend/common-rules.ts: the section "common-rules.ts"
+// below (first copied from bench/l3/rulesblock, LMAP-AB, now in this folder's own shape). `findBlock` is
+// `split_lines(text, split_bom(text))` + `find_in`; the callers here keep the line bounds, so they call those two
+// themselves. `blockHash` / `hash12` is not reached.
 // JS `trim()` and `\s` read ASCII whitespace only here (KD-1, spec judge).
 
 pub const RULES_END: &str = "<!-- lair:rules:end -->";
 pub const EXCERPT_LIMIT: usize = 200;
 
-// ------------------------------------------------------------------ copied from rulesblock (LMAP-AB), unchanged
-pub const FOUND: i64 = 0;
-pub const NONE: i64 = 1;
-pub const MULTIPLE: i64 = 2;
-pub const NESTED: i64 = 3;
-pub const NO_END: i64 = 4;
+// ------------------------------------------------------------------ common-rules.ts
+/// One line of a text as byte bounds (the line break excluded).
+pub struct Line {
+    pub start: usize,
+    pub end: usize,
+}
 
 pub struct RulesBlock {
-    pub code: i64,
     pub start_line: usize,
     pub end_line: usize,
     pub marker_hash: String,
     pub body: String,
     pub start_text: String,
     pub end_text: String,
+}
+
+/// What findBlock finds: nothing, the one block, or why the markers are broken.
+pub enum BlockFind {
+    Absent,
+    Found(RulesBlock),
+    Multiple,
+    Nested,
+    NoEnd,
 }
 
 fn is_space(b: u8) -> bool {
@@ -38,8 +46,9 @@ fn is_word(b: u8) -> bool {
     (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
 }
 
-fn has_at(t: &[u8], at: usize, p: &[u8]) -> bool {
-    at + p.len() <= t.len() && &t[at..at + p.len()] == p
+// Bytes `t[at..hi]` start with `p`.
+fn has_at(t: &[u8], at: usize, hi: usize, p: &[u8]) -> bool {
+    at + p.len() <= hi && &t[at..at + p.len()] == p
 }
 
 pub fn normalize_body(body: &str) -> String {
@@ -67,7 +76,7 @@ pub fn normalize_body(body: &str) -> String {
 }
 
 fn split_bom(text: &str) -> usize {
-    if has_at(text.as_bytes(), 0, b"\xEF\xBB\xBF") { 3 } else { 0 }
+    if has_at(text.as_bytes(), 0, text.len(), b"\xEF\xBB\xBF") { 3 } else { 0 }
 }
 
 // newlineOf (common-rules.ts and work-rules.ts have the same body): true for CRLF.
@@ -91,15 +100,14 @@ fn newline_of(text: &str) -> bool {
     crlf > lf
 }
 
-fn split_lines(text: &str, from: usize) -> Vec<usize> {
+fn split_lines(text: &str, from: usize) -> Vec<Line> {
     let b = text.as_bytes();
-    let mut lines: Vec<usize> = Vec::with_capacity(16);
+    let mut lines: Vec<Line> = Vec::with_capacity(8);
     let mut start = from;
     let mut i = from;
     while i < b.len() {
         if b[i] == 10 || b[i] == 13 {
-            lines.push(start);
-            lines.push(i);
+            lines.push(Line { start, end: i });
             if b[i] == 13 && i + 1 < b.len() && b[i + 1] == 10 {
                 i += 1;
             }
@@ -107,8 +115,7 @@ fn split_lines(text: &str, from: usize) -> Vec<usize> {
         }
         i += 1;
     }
-    lines.push(start);
-    lines.push(b.len());
+    lines.push(Line { start, end: b.len() });
     lines
 }
 
@@ -126,15 +133,15 @@ fn trim_is(text: &str, lo: usize, hi: usize, want: &str) -> bool {
 }
 
 fn match_start(text: &str, lo: usize, hi: usize) -> Option<usize> {
-    let b = &text.as_bytes()[..hi];
-    if !has_at(b, lo, b"<!--") {
+    let b = text.as_bytes();
+    if !has_at(b, lo, hi, b"<!--") {
         return None;
     }
     let mut p = lo + 4;
     while p < hi && is_space(b[p]) {
         p += 1;
     }
-    if !has_at(b, p, b"lair:rules:start") {
+    if !has_at(b, p, hi, b"lair:rules:start") {
         return None;
     }
     p += 16;
@@ -142,7 +149,7 @@ fn match_start(text: &str, lo: usize, hi: usize) -> Option<usize> {
     while n < hi && is_space(b[n]) {
         n += 1;
     }
-    if n == p || !has_at(b, n, b"v1") {
+    if n == p || !has_at(b, n, hi, b"v1") {
         return None;
     }
     p = n + 2;
@@ -150,7 +157,7 @@ fn match_start(text: &str, lo: usize, hi: usize) -> Option<usize> {
     while n < hi && is_space(b[n]) {
         n += 1;
     }
-    if n == p || !has_at(b, n, b"hash=") {
+    if n == p || !has_at(b, n, hi, b"hash=") {
         return None;
     }
     let h = n + 5;
@@ -169,7 +176,7 @@ fn match_start(text: &str, lo: usize, hi: usize) -> Option<usize> {
     while z > after && is_space(b[z - 1]) {
         z -= 1;
     }
-    if z < after + 3 || !has_at(b, z - 3, b"-->") {
+    if z < after + 3 || !has_at(b, z - 3, hi, b"-->") {
         return None;
     }
     let mut q = after;
@@ -182,20 +189,15 @@ fn match_start(text: &str, lo: usize, hi: usize) -> Option<usize> {
     Some(h)
 }
 
-fn empty_block(code: i64) -> RulesBlock {
-    RulesBlock { code, start_line: 0, end_line: 0, marker_hash: String::new(), body: String::new(),
-        start_text: String::new(), end_text: String::new() }
-}
-
-fn join_body(text: &str, lines: &[usize], start: usize, end: usize) -> String {
+fn join_body(text: &str, lines: &[Line], start: usize, end: usize) -> String {
     let mut last = end;
-    while last > start && lines[2 * last - 2] == lines[2 * last - 1] {
+    while last > start && lines[last - 1].start == lines[last - 1].end {
         last -= 1;
     }
     let mut cap = 0;
     let mut k = start;
     while k < last {
-        cap += lines[2 * k + 1] - lines[2 * k] + 1;
+        cap += lines[k].end - lines[k].start + 1;
         k += 1;
     }
     let mut out = String::with_capacity(cap);
@@ -204,67 +206,72 @@ fn join_body(text: &str, lines: &[usize], start: usize, end: usize) -> String {
         if k > start {
             out.push('\n');
         }
-        out.push_str(&text[lines[2 * k]..lines[2 * k + 1]]);
+        out.push_str(&text[lines[k].start..lines[k].end]);
         k += 1;
     }
     out
 }
 
-/// findBlock: the one block, NONE, or the error code.
+/// findBlock: the one block, or why there is none.
 #[allow(dead_code)]
-pub fn find_block(text: &str) -> RulesBlock {
+pub fn find_block(text: &str) -> BlockFind {
     let lines = split_lines(text, split_bom(text));
     find_in(text, &lines)
 }
 
-fn find_in(text: &str, lines: &[usize]) -> RulesBlock {
-    let n = lines.len() / 2;
-    let mut found = empty_block(NONE);
+// The first start marker decides: its end line, then no other start marker may follow.
+fn find_in(text: &str, lines: &[Line]) -> BlockFind {
+    let n = lines.len();
     let mut i = 0;
     while i < n {
-        let m = match_start(text, lines[2 * i], lines[2 * i + 1]);
-        if let Some(h) = m {
-            if found.code == FOUND {
-                return empty_block(MULTIPLE);
-            }
+        let first = &lines[i];
+        if let Some(h) = match_start(text, first.start, first.end) {
             let mut end = n;
             let mut j = i + 1;
             while j < n {
-                if match_start(text, lines[2 * j], lines[2 * j + 1]).is_some() {
-                    return empty_block(NESTED);
+                let line = &lines[j];
+                if match_start(text, line.start, line.end).is_some() {
+                    return BlockFind::Nested;
                 }
-                if trim_is(text, lines[2 * j], lines[2 * j + 1], RULES_END) {
+                if trim_is(text, line.start, line.end, RULES_END) {
                     end = j;
                     break;
                 }
                 j += 1;
             }
             if end == n {
-                return empty_block(NO_END);
+                return BlockFind::NoEnd;
             }
-            found = RulesBlock {
-                code: FOUND,
+            let mut k = end + 1;
+            while k < n {
+                let line = &lines[k];
+                if match_start(text, line.start, line.end).is_some() {
+                    return BlockFind::Multiple;
+                }
+                k += 1;
+            }
+            let last = &lines[end];
+            return BlockFind::Found(RulesBlock {
                 start_line: i,
                 end_line: end,
                 marker_hash: String::from(&text[h..h + 12]),
                 body: join_body(text, lines, i + 1, end),
-                start_text: String::from(&text[lines[2 * i]..lines[2 * i + 1]]),
-                end_text: String::from(&text[lines[2 * end]..lines[2 * end + 1]]),
-            };
-            i = end;
+                start_text: String::from(&text[first.start..first.end]),
+                end_text: String::from(&text[last.start..last.end]),
+            });
         }
         i += 1;
     }
-    found
+    BlockFind::Absent
 }
 
-fn push_lines(out: &mut String, text: &str, lines: &[usize], a: usize, b: usize, nl: &str, sep: bool) {
+fn push_lines(out: &mut String, text: &str, lines: &[Line], a: usize, b: usize, nl: &str, sep: bool) {
     let mut k = a;
     while k < b {
         if sep || k > a {
             out.push_str(nl);
         }
-        out.push_str(&text[lines[2 * k]..lines[2 * k + 1]]);
+        out.push_str(&text[lines[k].start..lines[k].end]);
         k += 1;
     }
 }
@@ -324,7 +331,7 @@ pub fn newline_crlf(text: &str) -> bool {
 }
 
 /// lineCount: 0 for '', else the parts of split(/\r\n|\n|\r/) after one trailing break is removed.
-pub fn line_count(text: &str) -> i64 {
+pub fn line_count(text: &str) -> usize {
     let b = text.as_bytes();
     if b.len() == 0 {
         return 0;
@@ -482,15 +489,17 @@ fn push_split(out: &mut String, text: &str, nl: &str) {
     out.push_str(&text[start..]);
 }
 
-/// appendPiece. `from: string | undefined` is (has_from, from): undefined (no comment) and '' (`<!-- from  -->`)
-/// differ (LMAPAS-G1).
-pub fn append_piece(before: &str, has_from: bool, from: &str, piece: &str) -> String {
+/// appendPiece. `from` None is TS `undefined` (no comment); Some("") writes `<!-- from  -->`.
+pub fn append_piece(before: &str, from: &Option<String>, piece: &str) -> String {
     let breaks = "\r\n";
     let cut = if newline_of(before) { 0 } else { 1 };
     let nl = &breaks[cut..];
-    let comment = has_from && comment_ok(from);
+    let from_len = match from {
+        Some(f) => f.len(),
+        None => 0,
+    };
     let body = body_of(piece);
-    let mut out = String::with_capacity(before.len() + from.len() + 2 * body.len() + 24);
+    let mut out = String::with_capacity(before.len() + from_len + 2 * body.len() + 24);
     if !is_blank(before) {
         out.push_str(before);
         let mut k = trailing_breaks(before);
@@ -499,9 +508,11 @@ pub fn append_piece(before: &str, has_from: bool, from: &str, piece: &str) -> St
             k += 1;
         }
     }
-    if comment {
-        push_comment(&mut out, from);
-        out.push_str(nl);
+    if let Some(f) = from {
+        if comment_ok(f) {
+            push_comment(&mut out, f);
+            out.push_str(nl);
+        }
     }
     push_split(&mut out, &body, nl);
     out.push_str(nl);
@@ -513,22 +524,21 @@ pub fn append_piece(before: &str, has_from: bool, from: &str, piece: &str) -> St
 pub fn block_lines_of(text: &str) -> Vec<String> {
     let bom = split_bom(text);
     let lines = split_lines(text, bom);
-    let found = find_in(text, &lines);
     let mut out: Vec<String> = Vec::new();
-    if found.code != FOUND {
-        return out;
-    }
-    let mut k = found.start_line;
-    while k <= found.end_line {
-        let lo = if k == 0 { 0 } else { lines[2 * k] };
-        out.push(String::from(&text[lo..lines[2 * k + 1]]));
-        k += 1;
+    if let BlockFind::Found(found) = find_in(text, &lines) {
+        let mut k = found.start_line;
+        while k <= found.end_line {
+            let line = &lines[k];
+            let lo = if k == 0 { 0 } else { line.start };
+            out.push(String::from(&text[lo..line.end]));
+            k += 1;
+        }
     }
     out
 }
 
 // The block lines joined by nl (line 0 starts at 0, so it keeps a BOM, as text.split does).
-fn push_block(out: &mut String, text: &str, lines: &[usize], bom: usize, s: usize, e: usize, nl: &str) {
+fn push_block(out: &mut String, text: &str, lines: &[Line], bom: usize, s: usize, e: usize, nl: &str) {
     if s == 0 {
         out.push_str(&text[..bom]);
     }
@@ -542,20 +552,19 @@ pub fn replace_with_link(before: &str, line: &str) -> String {
     let nl = &breaks[cut..];
     let bom = split_bom(before);
     let lines = split_lines(before, bom);
-    let found = find_in(before, &lines);
-    if found.code != FOUND {
-        let mut out = String::with_capacity(line.len() + 2);
+    if let BlockFind::Found(found) = find_in(before, &lines) {
+        // The block and the text after it (as the Pruv port: a bound its solver gets without line order transitivity).
+        let span = before.len() - lines[found.start_line].start + bom;
+        let mut out = String::with_capacity(line.len() + 2 * span + 6);
         out.push_str(line);
+        out.push_str(nl);
+        out.push_str(nl);
+        push_block(&mut out, before, &lines, bom, found.start_line, found.end_line, nl);
         out.push_str(nl);
         return out;
     }
-    // The block and the text after it (as the Pruv port: a bound its solver gets without line order transitivity).
-    let span = before.len() - lines[2 * found.start_line] + bom;
-    let mut out = String::with_capacity(line.len() + 2 * span + 6);
+    let mut out = String::with_capacity(line.len() + 2);
     out.push_str(line);
-    out.push_str(nl);
-    out.push_str(nl);
-    push_block(&mut out, before, &lines, bom, found.start_line, found.end_line, nl);
     out.push_str(nl);
     out
 }
@@ -564,19 +573,18 @@ pub fn replace_with_link(before: &str, line: &str) -> String {
 pub fn keep_block_only(before: &str) -> String {
     let bom = split_bom(before);
     let lines = split_lines(before, bom);
-    let found = find_in(before, &lines);
-    if found.code != FOUND {
-        return String::new();
+    if let BlockFind::Found(found) = find_in(before, &lines) {
+        let breaks = "\r\n";
+        let cut = if newline_of(before) { 0 } else { 1 };
+        let nl = &breaks[cut..];
+        // The block and the text after it (as the Pruv port: a bound its solver gets without line order transitivity).
+        let span = before.len() - lines[found.start_line].start + bom;
+        let mut out = String::with_capacity(2 * span + 2);
+        push_block(&mut out, before, &lines, bom, found.start_line, found.end_line, nl);
+        out.push_str(nl);
+        return out;
     }
-    let breaks = "\r\n";
-    let cut = if newline_of(before) { 0 } else { 1 };
-    let nl = &breaks[cut..];
-    // The block and the text after it (as the Pruv port: a bound its solver gets without line order transitivity).
-    let span = before.len() - lines[2 * found.start_line] + bom;
-    let mut out = String::with_capacity(2 * span + 2);
-    push_block(&mut out, before, &lines, bom, found.start_line, found.end_line, nl);
-    out.push_str(nl);
-    out
+    String::new()
 }
 
 // /<!--\s*lair:rules:start/ (ASCII \s, KD-1): each `<` is a candidate (memchr).
@@ -584,12 +592,12 @@ fn has_start(text: &str) -> bool {
     let b = text.as_bytes();
     let mut i = find_byte(b, 60, 0, b.len());
     while i < b.len() {
-        if has_at(b, i, b"<!--") {
+        if has_at(b, i, b.len(), b"<!--") {
             let mut p = i + 4;
             while p < b.len() && is_space(b[p]) {
                 p += 1;
             }
-            if has_at(b, p, b"lair:rules:start") {
+            if has_at(b, p, b.len(), b"lair:rules:start") {
                 return true;
             }
         }
@@ -605,7 +613,7 @@ pub fn has_marker(text: &str) -> bool {
 
 /// HIDDEN match count: U+200B-200F, U+202A-202E, U+2060-2064, U+2066-2069, U+FEFF, U+E0000-E007F by their UTF-8
 /// bytes (E2 80 8B-8F / AA-AE, E2 81 A0-A4 / A6-A9, EF BB BF, F3 A0 80-81 xx).
-pub fn hidden_count(text: &str) -> i64 {
+pub fn hidden_count(text: &str) -> usize {
     let b = text.as_bytes();
     let mut n = 0;
     let mut i = 0;

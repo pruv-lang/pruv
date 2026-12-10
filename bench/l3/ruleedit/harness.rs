@@ -1,5 +1,6 @@
 #![allow(dead_code, unused_imports, unused_macros)]
-// LMAP-BG harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <bytes>` times both lanes.
+// LMAP-BG harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <bytes>` times both lanes;
+// `mem <bytes> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the max RSS).
 // Compiled Pruv module: @SOL@ (root.pruv, or a stub when the back end cannot build it: HAVE = false and every line
 // prints `wait`). Hand Rust: @HAND@. A `String` result is `String` on rs/rust and `PruvText` on rs/llvm (run.py
 // fills @LLVM_OUT@); `Option<String>` and `Vec<String>` results are std types on both back ends.
@@ -13,9 +14,15 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -43,7 +50,7 @@ macro_rules! case {
             "K" => ($m::contains(a, b) as u8).to_string(),
             "M" => match $m::comment_of(a) { None => "N".to_string(), Some(s) => format!("S{}", hex(s.as_bytes())) },
             "B" => hex($m::body_of(a).b()),
-            "P" => hex($m::append_piece(a, $f, b, d).b()),
+            "P" => hex($m::append_piece(a, &(if $f { Some(b.to_string()) } else { None }), d).b()),
             "L" => format!("V{}", $m::block_lines_of(a).iter().map(|s| hex(s.as_bytes())).collect::<Vec<_>>().join(",")),
             "W" => hex($m::replace_with_link(a, b).b()),
             "O" => hex($m::keep_block_only(a).b()),
@@ -95,22 +102,32 @@ fn perf_text(bytes: usize) -> (String, String) {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, bytes: usize) {
+/// `rounds` = None: run `only` once and print its memory instead of timing every lane.
+fn perf(rounds: usize, bytes: usize, only: Option<&str>) {
     let (t, piece) = perf_text(bytes);
-    let from = "docs/rules/CLAUDE.md";
+    let from = Some(String::from("docs/rules/CLAUDE.md"));
     let link = "See @AGENTS.md";
     let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = Vec::new();
-    lanes.push(("append_hand", Box::new(|| hand::append_piece(black_box(&t), true, black_box(from), black_box(&piece)).len() as u64)));
+    lanes.push(("append_hand", Box::new(|| hand::append_piece(black_box(&t), black_box(&from), black_box(&piece)).len() as u64)));
     lanes.push(("link_hand", Box::new(|| hand::replace_with_link(black_box(&t), black_box(link)).len() as u64)));
     lanes.push(("keep_hand", Box::new(|| hand::keep_block_only(black_box(&t)).len() as u64)));
     lanes.push(("contains_hand", Box::new(|| hand::contains(black_box(&t), black_box(&piece)) as u64)));
     lanes.push(("hidden_hand", Box::new(|| hand::hidden_count(black_box(&t)) as u64)));
     if HAVE {
-        lanes.push(("append_pruv", Box::new(|| sol::append_piece(black_box(&t), true, black_box(from), black_box(&piece)).b().len() as u64)));
+        lanes.push(("append_pruv", Box::new(|| sol::append_piece(black_box(&t), black_box(&from), black_box(&piece)).b().len() as u64)));
         lanes.push(("link_pruv", Box::new(|| sol::replace_with_link(black_box(&t), black_box(link)).b().len() as u64)));
         lanes.push(("keep_pruv", Box::new(|| sol::keep_block_only(black_box(&t)).b().len() as u64)));
         lanes.push(("contains_pruv", Box::new(|| sol::contains(black_box(&t), black_box(&piece)) as u64)));
         lanes.push(("hidden_pruv", Box::new(|| sol::hidden_count(black_box(&t)) as u64)));
+    }
+    if let Some(lane) = only {
+        let run = &lanes.iter().find(|l| l.0 == lane).expect("lane").1;
+        let base = LIVE.load(Ordering::Relaxed);
+        PEAK.store(base, Ordering::Relaxed);
+        let a0 = ALLOCS.load(Ordering::Relaxed);
+        black_box(run());
+        println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
+        return;
     }
     for (name, f) in lanes.iter() {
         black_box(f());
@@ -135,7 +152,8 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <bytes>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), None),
+        "mem" => perf(1, args[2].parse().unwrap(), Some(&args[3])),
+        _ => panic!("usage: cases <file> | perf <rounds> <bytes> | mem <bytes> <lane>"),
     }
 }

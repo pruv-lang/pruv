@@ -1,7 +1,7 @@
 // LMAP-BG output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>|<spec>` line per case.
-// run.py's lair copy holds edit.ts: the exact lines 28, 80 and 83-146 of src/backend/migrate/work-rules.ts at Lair
-// 7afd7290 (asserted line by line; its node:crypto / fs / path / Electron imports are not loaded), importing
-// common.ts: lines 6-108 of src/backend/common-rules.ts (the LMAP-AB copy). spec.ts / common-spec.ts are the same
+// run.py's lair copy holds edit.ts: the exact lines 16, 28, 78 and 83-146 of src/backend/migrate/work-rules.ts at Lair
+// dc75b4738 (each range asserted by SHA-256; its node:crypto / fs / path / Electron imports are not loaded), importing
+// common.ts: lines 3-4 and 6-108 of src/backend/common-rules.ts (the LMAP-AB copy). spec.ts / common-spec.ts are the same
 // text with the KD-1 rule: JS `\s` and `trim()` read as ASCII whitespace only.
 // Canonical lines: N: C | L; C: count; T / B / P / W / O / X: hex; K / H: 0 | 1; M: N | S<hex>;
 // L: V<hex,hex,...> (V alone for none); Z: count.

@@ -1,7 +1,7 @@
 """LMAP-BG runner: generated cases (boundaries + random) judged by Node on the text helpers of
-src/backend/migrate/work-rules.ts at Lair 7afd7290 (with src/backend/common-rules.ts), hand Rust and Pruv compared on
+src/backend/migrate/work-rules.ts at Lair dc75b4738 (with src/backend/common-rules.ts), hand Rust and Pruv compared on
 rs/rust and rs/llvm; mutants of root.pruv; small perf cells (M 8 KB / L 2 MB) against hand.
-usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds M,L] [--sizes M,L] [--lair-copy DIR]"""
+usage: run.py [--only cases|mutants|structure|perf|hand] [--seed N] [--random N] [--rounds M,L] [--sizes M,L] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
@@ -10,7 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '7afd7290'
+LAIR_COMMIT = 'dc75b4738'
 EDIT_FILE = 'src/backend/migrate/work-rules.ts'
 EDIT_SHA256 = '347b92367d8cff069b1f37f6ba9252df83201a2b73076ef696981677e32a92e5'
 COMMON_FILE = 'src/backend/common-rules.ts'
@@ -19,7 +19,7 @@ spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'sup
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'hand'], help='hand: judge hand Rust only (no compiler)')
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf', 'hand'], help='hand: judge hand Rust only (no compiler)')
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', default='501,21', help='perf rounds for the M and L cells')
@@ -39,74 +39,102 @@ STUBS = ("const wire = (key) => key;\n"
          "class WireError extends Error { constructor(wire, message) { super(message); this.wire = wire; } }\n")
 ATRIM = "const atrim = (s) => s.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');\n"
 WS = r'[\t\n\v\f\r ]'
-COMMON_EDITS = [
-    (r"const RULES_START = /^<!--\s*lair:rules:start\s+v1\s+hash=([a-f\d]{12})\b.*-->\s*$/;",
-     rf"const RULES_START = /^<!--{WS}*lair:rules:start{WS}+v1{WS}+hash=([a-f\d]{{12}})\b.*-->{WS}*$/;"),
-    ("if (lines[j].trim() === RULES_END)", "if (atrim(lines[j]) === RULES_END)"),
-    ("if (lines[0]?.trim() !== '---')", "if (atrim(lines[0]) !== '---')"),
-    ("if (lines[i].trim() === '---')", "if (atrim(lines[i]) === '---')"),
-    ("a.block.startText.trim() !== b.block.startText.trim()", "atrim(a.block.startText) !== atrim(b.block.startText)"),
+# The Lair ranges read at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n'), 1-based. Each is
+# asserted by number and hash, so a different file cannot pass. The first range of each file is its import lines
+# (checked, not judged).
+COMMON_RANGES = [
+    (3, 4, 'f549cc749806c47902f76125b8766930c81ba270b3bbaeb8bf7ce15ce2a4c236'),      # imports
+    (6, 108, 'fe93e1baf75f8204b715ce680159904c26da076f0eb339c5735a4a83c96c3611'),    # judged
 ]
-EDIT_EDITS = [
-    ("const flat = (text: string): string => text.replace(/\\r\\n?/g, '\\n').trim();",
-     "const flat = (text: string): string => atrim(text.replace(/\\r\\n?/g, '\\n'));"),
-    ("body.trim() !== ''", "atrim(body) !== ''"),
-    ("if (before.trim() === '')", "if (atrim(before) === '')"),
-    (r"/<!--\s*lair:rules:start/", rf"/<!--{WS}*lair:rules:start/"),
-    ("[...body.trim().slice(", "[...atrim(body).slice("),
+EDIT_RANGES = [
+    (16, 16, 'ff20a096e61a732c8b609ad51bada5e3a21babb89a7fdb9220e8917dab11805a'),    # import
+    (28, 28, 'cadd566c31a4ba2cc8f356dcc0ceaa9ef82d0a1ecff215d6c24ae24d058e0367'),    # judged
+    (78, 78, '9daaad15904cfef4d55b479e2566e786ed0d974377e3913e14f58fb143113998'),    # judged
+    (83, 146, '9fa40f8fc8d48a984d483f29c77b79d2bdab52880dc359a1851318aa0c1883d8'),   # judged
 ]
-# The judged lines of work-rules.ts (1-based), each asserted against the file at LAIR_COMMIT.
-EDIT_LINES = [28, 78] + list(range(83, 147))
-EDIT_FIRST = {28: 'const EXCERPT_LIMIT = 200;', 78: 'const LINE_BREAK = /\\r\\n|\\n|\\r/;',
-              83: 'function newlineOf(text: string): string {',
-              146: "const excerptOf = (body: string): string => [...body.trim().slice(0, EXCERPT_LIMIT * 2)].slice(0, EXCERPT_LIMIT).join('');"}
+# spec edits (KD-1), made on the loaded text: `\s` inside the regex literal that reads the start marker becomes the
+# ASCII class, and every `<receiver>.trim()` / `<receiver>?.trim()` becomes `atrim(<receiver>)`.
+MARKER_REGEX = re.compile(r'/\^?<!--\\s[^\n]*?lair:rules:start[^\n]*?/(?=[;.)])')
+
+
+def receiver_start(s, end):
+    """The start of the member / call / index chain that ends at s[end]."""
+    j = end
+    while j > 0 and s[j - 3:j] != '...':
+        ch = s[j - 1]
+        if ch in ')]':
+            opener, depth = '(' if ch == ')' else '[', 0
+            while True:
+                j -= 1
+                depth += (s[j] == ch) - (s[j] == opener)
+                if depth == 0:
+                    break
+        elif ch.isalnum() or ch in '_.?':
+            j -= 1
+        else:
+            break
+    return j
+
+
+def spec_edit(body, regexes, trims):
+    """The judged text with the KD-1 edits; the number of edited regex literals and trim calls is asserted."""
+    body, n = MARKER_REGEX.subn(lambda m: m.group(0).replace('\\s', WS), body)
+    assert n == regexes, ('regex literals', n)
+    hits = 0
+    while True:
+        m = re.search(r'\??\.trim\(\)', body)
+        if not m:
+            break
+        j = receiver_start(body, m.start())
+        body = body[:j] + f'atrim({body[j:m.start()]})' + body[m.end():]
+        hits += 1
+    assert hits == trims, ('trim calls', hits)
+    return body
+
+
 EXPORTS = ('export { newlineOf, lineCount, flat, contains, commentOf, bodyOf, appendPiece, blockLinesOf, replaceWithLink, '
            'keepBlockOnly, hasMarker, excerptOf };\n')
 
 
-def source(rel, sha):
+def source(rel, sha, ranges):
+    """The lines of a Lair file at LAIR_COMMIT, with the whole file and every range asserted by hash."""
     if args.lair_copy:
         text = (Path(args.lair_copy) / rel).read_text()
     else:
         text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{rel}'], capture_output=True,
                               text=True, check=True).stdout
     assert hashlib.sha256(text.encode()).hexdigest() == sha, f'Lair source changed: {rel}'
-    return text.split('\n')
+    lines = text.split('\n')
+    for a, b, h in ranges:
+        assert hashlib.sha256('\n'.join(lines[a - 1:b]).encode()).hexdigest() == h, (rel, a, b)
+    return lines
+
+
+def judged(lines, ranges):
+    """The judged ranges (all but the import range) as one text."""
+    return ''.join('\n'.join(lines[a - 1:b]) + '\n' for a, b, _ in ranges[1:])
 
 
 def lair_copy():
-    """common.ts / common-spec.ts: lines 6-108 of common-rules.ts (as LMAP-AB). edit.ts: EDIT_LINES of work-rules.ts
-    importing common.ts; spec.ts: the same with EDIT_EDITS importing common-spec.ts."""
-    cl = source(COMMON_FILE, COMMON_SHA256)
-    assert cl[2] == "import { createHash } from 'node:crypto';", cl[2]
-    assert cl[3] == "import { wire, WireError, type WireText } from '../shared/i18n/wire';", cl[3]
-    assert cl[107] == '}' and cl[108] == '', cl[107:]
-    cbody = '\n'.join(cl[5:108]) + '\n'
+    """common.ts / common-spec.ts: lines 6-108 of common-rules.ts (as LMAP-AB). edit.ts: the judged ranges of
+    work-rules.ts importing common.ts; spec.ts: the same with the KD-1 edits importing common-spec.ts."""
+    cl = source(COMMON_FILE, COMMON_SHA256, COMMON_RANGES)
+    cbody = judged(cl, COMMON_RANGES)
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
     chead = cl[2] + '\ntype WireText = string;\n' + STUBS
     (dst / 'common.ts').write_text(chead + cbody)
-    sbody = cbody
-    for old, new in COMMON_EDITS:
-        assert sbody.count(old) == 1, old
-        sbody = sbody.replace(old, new)
+    sbody = spec_edit(cbody, 1, 5)
     assert '.trim()' not in sbody and '\\s' not in sbody
     (dst / 'common-spec.ts').write_text(chead + ATRIM + sbody)
 
-    el = source(EDIT_FILE, EDIT_SHA256)
-    assert el[15] == "import { COMMON_RULES_LIMIT, RULES_END, findBlock, normalizeBody, removeBlock } from '../common-rules';", el[15]
-    for n, want in EDIT_FIRST.items():
-        assert el[n - 1] == want, (n, el[n - 1])
-    assert el[146] == '' and el[147].startswith('/** '), el[146:148]
-    ebody = '\n'.join(el[n - 1] for n in EDIT_LINES) + '\n'
+    el = source(EDIT_FILE, EDIT_SHA256, EDIT_RANGES)
+    ebody = judged(el, EDIT_RANGES)
     imp = "import { RULES_END, findBlock, normalizeBody } from './{}';\n"
     (dst / 'edit.ts').write_text(imp.replace('{}', 'common.ts') + ebody + EXPORTS)
-    sbody = ebody
-    for old, new in EDIT_EDITS:
-        assert sbody.count(old) == 1, old
-        sbody = sbody.replace(old, new)
+    sbody = spec_edit(ebody, 1, 4)
     # AT_REFERENCE (line 144) is copied but not judged; every judged `\s` / `trim()` is edited.
     assert '.trim()' not in sbody and '\\s' not in sbody.replace(el[143], '')
     (dst / 'spec.ts').write_text(imp.replace('{}', 'common-spec.ts') + ATRIM + sbody + EXPORTS)
@@ -263,7 +291,30 @@ def gen_cases():
         else:
             add('K', t, text(r))
         add('M', r.choice(FROMS) + r.choice(FROMS))
+    n = len(cases)
+    fixed_cases(add)
+    print(f'cases: {n} generated + {len(cases) - n} fixed', flush=True)
     return cases
+
+
+def fixed_cases(add):
+    """Boundaries the generator rarely makes (counted apart from the generated cases)."""
+    every = 'NCTBLOHXZ'
+    start, thirteen = marker(H), f'<!-- lair:rules:start v1 hash={H}c -->'
+    texts = ['', '\ufeff', '\r', '\n', 'a\r\nb\rc\nd\r\n',
+             f'{start}\nbody\n', f'{start}\na\n{END}\n{start}\nb\n{END}\n', f'{start}\n{start}\n{END}\n',
+             f'{thirteen}\nbody\n{END}\n', f'{start}\n{END}\n', f'{start}\n\n\n{END}']
+    for t in texts:
+        for p in every:
+            add(p, t)
+        add('W', t, 'See @AGENTS.md')
+    for before in ['a', 'a\n', 'a\n\n', 'a\r\n', 'a\r\n\r\n']:
+        for fr, has in [('', False), ('', True), ('docs/rules.md', True)]:
+            add('P', before, fr, 'x\ny', has)
+    for t in ['a' * 199 + '\U0001f600', 'a' * 200 + '\U0001f600']:
+        add('X', t)
+    for t in ['\ufeff', '\u2028']:
+        add('Z', t)
 
 
 def harness_line(cs):
@@ -279,11 +330,11 @@ def short(err):
 
 
 STUB = ''.join(f'pub fn {sig} {{ unreachable!() }}\n' for sig in [
-    'newline_crlf(_: &str) -> bool', 'line_count(_: &str) -> i64', 'flat(_: &str) -> String',
+    'newline_crlf(_: &str) -> bool', 'line_count(_: &str) -> usize', 'flat(_: &str) -> String',
     'contains(_: &str, _: &str) -> bool', 'comment_of(_: &str) -> Option<String>', 'body_of(_: &str) -> String',
-    'append_piece(_: &str, _: bool, _: &str, _: &str) -> String', 'block_lines_of(_: &str) -> Vec<String>',
+    'append_piece(_: &str, _: &Option<String>, _: &str) -> String', 'block_lines_of(_: &str) -> Vec<String>',
     'replace_with_link(_: &str, _: &str) -> String', 'keep_block_only(_: &str) -> String',
-    'has_marker(_: &str) -> bool', 'excerpt_of(_: &str) -> String', 'hidden_count(_: &str) -> i64'])
+    'has_marker(_: &str) -> bool', 'excerpt_of(_: &str) -> String', 'hidden_count(_: &str) -> usize'])
 
 
 def build(backend, tag=None, src=None):
@@ -380,9 +431,9 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits)
 MUTANTS = [
-    ('lf_every', '} else if i == from || i > next {', '} else {'),
+    ('lf_every', '} else if i == 0 || i > next {', '} else {'),
     ('crlf_tie', 'return crlf > lf;', 'return crlf >= lf;'),
-    ('count_cut1', 'if len(text) >= 2 && text[len(text) - 2] == 13 && text[len(text) - 1] == 10 {', 'if false {'),
+    ('count_cut1', 'if end >= 2 && text[end - 2] == 13 && text[end - 1] == 10 {', 'if false {'),
     ('flat_cr', 'if i + 1 < z && text[i + 1] == 10 {', 'if false {'),
     ('blank_skip', 'if is_blank(body) {', 'if len(body) == 0 {'),
     ('comment_arrow', 'from[i + 1] == 45 && from[i + 2] == 62', 'from[i + 1] == 45'),
@@ -393,6 +444,11 @@ MUTANTS = [
     ('hidden_feff', 'text[i + 1] == 187 && text[i + 2] == 191', 'text[i + 1] == 187 && text[i + 2] == 190'),
     ('hidden_tag', '(text[i + 2] == 128 || text[i + 2] == 129)', 'text[i + 2] == 128'),
     ('excerpt_cut', 'points < EXCERPT_LIMIT', 'points <= EXCERPT_LIMIT'),
+    # the shapes of the re-port: the enum variant and the Option
+    # (`Nested` returned as `Multiple` would be equivalent: no export tells the non-`Found` variants apart.)
+    ('nested_ignored', 'Some(x) => { return BlockFind::Nested; }', 'Some(x) => {}'),
+    ('from_empty_none', 'if comment_ok(f) {\n        push_comment(inout out, f);',
+     'if len(f) > 0 && comment_ok(f) {\n        push_comment(inout out, f);'),
 ]
 
 
@@ -417,7 +473,62 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
+# ---------------------------------------------------------------- structure
+def run_structure():
+    """root.pruv against the hand: the same types (member names) and fns in file order and, per fn, the same count of
+    loops, capacity reservations and pushes. One listed difference: the hand's `find_byte` is a memchr wrapper, a
+    builtin in Pruv."""
+    hand = re.sub(r'//[^\n]*', '', (HERE / 'hand/ruleedit.rs').read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', (HERE / 'root.pruv').read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)^\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(m.strip().removeprefix('pub ').split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        return re.search(rf'^(?:pub )?fn {name}\b.*?^}}', src, re.M | re.S).group(0)
+
+    diffs = 0
+    hf, rf = [f for f in fns(hand) if f != 'find_byte'], fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in
+                  (r'\bwhile ', r'::with_capacity\(', r'\.push(?:_str)?\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in
+                  (r'\bwhile ', r'string_with_capacity\(|vec_reserve::', r'\b(?:vec_push::<\w+>|string_push_str|string_push_char)\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
 # ---------------------------------------------------------------- perf
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     rounds = args.rounds.split(',')
     for _, backend in c.PAIRS:
@@ -432,16 +543,21 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns; rounds {args.rounds}; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns; rounds {args.rounds}; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, lane[:-5] + '_hand')
                 ok = 'ok' if j['check'] == h['check'] else 'CHECK DIFFERS'
                 print(f"  {lane[:-5]:<9} bytes={j['bytes']:<9} pruv {j['median_ns']:>11} hand {h['median_ns']:>11} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} {ok}")
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']} {ok}")
 
 
-failed = False
+if args.only == 'structure':
+    sys.exit(1 if run_structure() else 0)
+failed = run_structure() if args.only in (None, 'cases') else False
 if args.only in (None, 'cases', 'mutants', 'hand'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases', 'hand'):

@@ -1,36 +1,48 @@
 # LMAP-BG: Lair rules file edit text
 
-Port of the pure text helpers of Lair `src/backend/migrate/work-rules.ts` (lines 80-146) at commit `7afd7290`.
-`createWorkRules` (223 on) and everything inside it, `sha16` / `slash` and `readProblemCode` are not ported.
+Port of the pure text helpers of Lair `src/backend/migrate/work-rules.ts` (lines 78 and 83-146) at commit
+`dc75b4738`. `createWorkRules` and everything inside it, `sha16` / `slash` and `readProblemCode` are not ported.
+Re-pinned and re-ported in Rust shape (LMAP-ADK, 2026-12-11); no output change.
 
-`normalizeBody`, `findBlock` and `RULES_END` come from `src/backend/common-rules.ts`. Its body is the same at
-`657ef63e` and `7afd7290`. They are copied unchanged, as callees, from bench/l3/rulesblock (LMAP-AB). This includes the
-Pruv fns in `root.pruv` and the hand Rust in `hand/ruleedit.rs`, each in its section "copied from rulesblock". The
-copied `find_block` path does not reach `blockHash` / `hash12`, so the trusted extern (LMAPAB-G1) is not needed here.
+`normalizeBody`, `findBlock` and `RULES_END` come from `src/backend/common-rules.ts`. Their port started as a copy of
+bench/l3/rulesblock (LMAP-AB) and now has this folder's own shape (section "common-rules.ts" in both sources).
+`findBlock` does not reach `blockHash` / `hash12`, so the trusted extern (LMAPAB-G1) is not needed here.
 
 ## Pieces
 
 | TS | hand Rust (`hand/ruleedit.rs`) | Pruv (`root.pruv`) |
 |---|---|---|
 | `newlineOf` (83) | `newline_of` / entry `newline_crlf` | the same. It counts `/\r\n/g` against `/(^\|[^\r])\n/g` (non-overlapping, so `\n\n\n` counts 2). |
-| `lineCount` (89) | `line_count` | `line_count` |
+| `lineCount` (89) | `line_count -> usize` | `line_count` |
 | `flat` (94) | `flat` | `flat` |
 | `contains` (95) | `contains` (`includes`, `is_blank`) | the same |
 | `commentOf` (98) | `comment_of -> Option<String>` (`comment_ok`, `push_comment`) | the same |
 | `bodyOf` (101) | `body_of` (`lead_blank`) | the same |
-| `appendPiece` (107) | `append_piece(before, has_from, from, piece)` (`trailing_breaks`, `push_split`) | the same. `from: string \| undefined` is a `(has_from, from)` pair because `undefined` (no comment) and `''` (`<!-- from  -->`) differ (LMAPAS-G1). |
+| `appendPiece` (107) | `append_piece(before, from: &Option<String>, piece)` (`trailing_breaks`, `push_split`) | `from: Option<String>`. `None` (no comment) and `Some("")` (`<!-- from  -->`) differ. |
 | `blockLinesOf` (117) | `block_lines_of -> Vec<String>` | the same (a bare `Vec<String>` result) |
 | `replaceWithLink` (123) | `replace_with_link` (`push_block`) | the same |
 | `keepBlockOnly` (130) | `keep_block_only` | the same |
 | `hasMarker` (135) | `has_marker` (`has_start`, memchr on `<`) | the same (`find_byte`) |
-| `HIDDEN` (140), its one use (320) | `hidden_count -> i64` | the same |
+| `HIDDEN` (140), its one use | `hidden_count -> usize` | the same |
 | `excerptOf` (146) | `excerpt_of` | the same |
 
 No entry takes a `Vec<String>` param, so every cell runs on both back ends.
 
-Structure diff vs hand = 0, with two exceptions:
-- Hand has `find_byte`, a `memchr` wrapper. Pruv uses its builtin `find_byte` (R-6g5-3a).
-- Neither side calls the copied `find_block`: the callers here keep the line bounds and call `split_lines` + `find_in` themselves. It is kept on both sides because it is copied unchanged.
+## Shape
+
+Types on both sides: `Line { start, end: usize }` (`Vec<Line>` from `split_lines`), `RulesBlock`, and the payload enum
+`BlockFind { Absent, Found(RulesBlock), Multiple, Nested, NoEnd }`. Bytes are `u8`, positions and counts `usize`,
+`match_start -> Option<usize>`, the builders take `inout String` where hand takes `&mut String`.
+
+`run.py --only structure` compares types (member names), fn order and per-fn loop / reservation / push counts: 0
+differences over 36 fns and 3 types. Spellings that differ:
+
+- Hand has `find_byte`, a `memchr` wrapper. Pruv uses its builtin `find_byte` (R-6g5-3a, `i64` arguments, so call sites cast).
+- `subview` cannot be bound to a local, so Pruv repeats `subview(breaks, cut, 2)` where hand binds `nl` (LMAPADK-S1).
+- `is_some` is contract-only, so `find_in` uses a two-arm `match` (LMAPAAS-L1).
+- Slice equality (`&b[a..z] == p`) is `eq_range` plus a length test.
+- `append_piece` keeps `t0` (the first pad count) as its own local for the loop invariant.
+- Neither side calls `find_block` outside itself: the callers keep the line bounds and call `split_lines` + `find_in`.
 
 ## Known differences
 
@@ -46,47 +58,52 @@ Structure diff vs hand = 0, with two exceptions:
 export PATH=$HOME/.cargo/bin:$PATH
 python3 bench/l3/ruleedit/run.py --only cases      # judge: TS vs spec vs hand vs Pruv, rs/rust + rs/llvm
 python3 bench/l3/ruleedit/run.py --only mutants
+python3 bench/l3/ruleedit/run.py --only structure
 python3 bench/l3/ruleedit/run.py --only perf       # M 8 KB / L 2 MB rule files, rounds 501,21
 ```
 
 The judge (`judge.mjs`) runs the TS itself:
-- work-rules.ts lines 28, 78 and 83-146, checked line by line;
-- common-rules.ts lines 6-108 with the i18n import stubbed (as LMAP-AB).
+- work-rules.ts lines 16, 28, 78 and 83-146, each range checked by SHA-256;
+- common-rules.ts lines 3-4 and 6-108 with the i18n import stubbed (as LMAP-AB).
 
-So `node:crypto`, `fs` and `path` are never loaded. `run.py` reads the TS from `~/Projects/lair` at `7afd7290`, or
-from the folder given in `--lair-copy`, and checks both files' SHA-256.
+So `node:crypto`, `fs` and `path` are never loaded. `run.py` reads the TS from `~/Projects/lair` at `dc75b4738`, or
+from the folder given in `--lair-copy`, and checks both files' SHA-256. The spec judge is made by regex edits on the
+loaded text, with asserted counts; no Lair source text is committed here.
 
-## Results (2026-12-04)
+## Results (2026-12-11, LMAP-ADK)
 
-- **Cases:** 56683 generated cases (seed 1, `--random 3000`).
+- **Cases:** 56683 generated (seed 1, `--random 3000`) + 129 fixed (Mac).
   - rs/rust and rs/llvm each have 0 unexplained differences.
-  - 3896 cases are KD-1. On those, hand and Pruv both match the spec judge.
-  - Run on the PC Linux lane.
-- **Mutants:** 13 of 13 killed.
-  - The verifier rejects 2: `crlf_tie` and `blank_skip`.
-  - The cases detect 11: `lf_every`, `count_cut1`, `flat_cr`, `comment_arrow`, `lead_tab`, `pad_two`, `block_bom`, `start_ws`, `hidden_feff`, `hidden_tag` and `excerpt_cut`.
-- **Perf:** run on the PC Linux lane (loadavg 1.5-3.0). Two runs: rounds 501,21 and 501,61. Ratio = Pruv / hand, allocations equal in every cell.
+  - 3898 cases are KD-1 (3896 generated, 2 fixed). On those, hand and Pruv both match the spec judge.
+- **Mutants:** 15 of 15 killed.
+  - The verifier rejects 2: `crlf_tie` and `blank_skip`. The cases detect the other 13, including `nested_ignored` and
+    `from_empty_none`.
+  - `Nested` returned as `Multiple` is an equivalent mutant (no export tells the non-`Found` variants apart), so
+    `nested_ignored` stands in for it.
 
-| cell | rs/rust M / L | rs/llvm M / L |
-|---|---|---|
-| append | 0.59-0.96 / 0.93-0.99 | 1.65-1.66 / 1.26-1.52 |
-| contains | 0.99 / 0.98-1.01 | 1.11-1.14 / 1.04 |
-| hidden | 1.00 / 1.00 | 2.60-2.66 / 2.50-2.58 |
-| keep | 0.98-1.12 / 1.11-1.20 | 0.77-0.78 / 0.68-0.69 |
-| link | 0.78-0.92 / 0.97-0.98 | 1.22-1.23 / 1.18-1.27 |
+## Perf (smoke, PC Linux, 706c8604 + LMAP-ADK, 2026-12-11)
 
-Two cells are above 1.05:
-- **rs/llvm byte-scan loops** (`hidden`, `append`, `link`, `contains`) are the LMAPAN-P2 family.
-  - `hidden_count` has no pushes, so the cost is the byte loop itself.
-  - Kept off the perf gate until that row closes.
-- **rs/rust keep L (1.11-1.20)** is new row LMAPBG-P1, cause not split.
-  - Same structure and allocations as hand.
-  - `link` uses the same `find_in` and `push_block` and is at 0.97-0.98.
+Ratio = Pruv / hand time, rounds 501 (M, 8 KB) / 21 (L, 2 MB). "old" is the i64 shape on the same tree and machine;
+"new" is three runs of the re-port (the first before three `if`-expression edits). Allocations, peak heap and max RSS
+are equal to hand in every cell, old and new. Rows LMAPADK-P1..P14.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+| cell | rs/rust M old / new | rs/rust L old / new | rs/llvm M old / new | rs/llvm L old / new |
+|---|---|---|---|---|
+| append | 1.73 / 1.01-1.65 | 1.62 / 1.37-1.44 | 1.65 / 0.57-1.01 | 1.49 / 0.59-0.99 |
+| contains | 0.98 / 0.98-0.99 | 0.98 / 0.79-0.97 | 1.09 / 1.08-1.09 | 1.05 / 1.04-1.10 |
+| hidden | 1.00 / 1.00 | 1.00 / 0.97-1.01 | 2.58 / 2.59-2.62 | 2.67 / 2.57-2.67 |
+| keep | 0.96 / 1.00-1.18 | 0.92 / 1.12-1.15 | 0.95 / 0.79-0.95 | 0.82 / 0.92-1.02 |
+| link | 0.96 / 1.00-1.18 | 0.97 / 1.05-1.16 | 0.94 / 0.94-0.96 | 0.97 / 0.94-1.11 |
+
+- **rs/llvm `hidden` (2.6x, unchanged by the re-port):** clang turns each `c == X && i + 2 < len` into a `select` and
+  forms no `switch`, so a plain byte pays three tests; rustc dispatches hand's chain with one `switch` (LMAPADK-P10).
+- **rs/rust `append` M:** the same function takes about 2.6 us or 4.4 us on either side from run to run, so the ratio
+  follows that; cause not confirmed (LMAPADK-P1).
+
+## Earlier perf (PC Linux, REMEAS-2, K=5, i64 shape)
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with the harness's fixed rounds per run. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+median (min-max) of the per-run ratios. They were taken at the old pin and shape.
 
 | back end | cell | ratio | verdict |
 |---|---|---|---|
