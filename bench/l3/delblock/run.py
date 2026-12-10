@@ -1,24 +1,27 @@
-"""LMAP-DT runner: generated cases (boundaries + random) judged by Node on the exact Lair 74dc1179 lines, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf smoke (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-DT / LMAP-ABM runner (Lair dc75b4738): generated and fixed cases judged by Node on the exact Lair lines, hand Rust
+and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check; a small perf smoke against hand.
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--cells M,L,T] [--lair-copy DIR]"""
+# Ported names, by judged file:
+#   src/backend/requests/common.ts: RUNNING
+#   src/backend/session-delete-block.ts: deleteBlocker, keptFilesOf
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '74dc1179'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 LANES = c.PAIRS   # rs/rust and rs/llvm
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=5)
-ap.add_argument('--cells', default='M,L')
+ap.add_argument('--cells', default='M,L,T')
 ap.add_argument('--lair-copy', help='a folder holding the two source files (src/...) at LAIR_COMMIT')
 args = ap.parse_args()
 
@@ -31,41 +34,12 @@ ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/delb
 GLUE = ('const wire = (key: string, args?: unknown) => ({ key, args });\n'
         'export class WireError { wire: { key: string }; text: string; constructor(wire: { key: string }, text: string) '
         '{ this.wire = wire; this.text = text; } }\n')
-# The judged lines: (file, first line, text). Each is asserted equal to those lines of the file at LAIR_COMMIT, then they
-# are joined after GLUE into the judge's lair.ts (only types erased by Node).
-EXCERPTS = [
-    ('src/backend/requests/common.ts', 13, r'''export const RUNNING = new Set<TurnStatus>(['running', 'waiting-approval', 'stopping']);
-'''),
-    ('src/backend/session-delete-block.ts', 6, r'''export function deleteBlocker(session: Session, state: { backingUp: boolean; importing: boolean; preparing: boolean; active: boolean; delegationRunning: () => boolean; pendingResult: () => boolean }): WireError | undefined {
-  if (state.backingUp) return new WireError(wire('wireRequests.deleteBlock.backup'), '기록 백업이 끝난 뒤 다시 지워 줘.');
-  if (state.importing) return new WireError(wire('wireRequests.deleteBlock.importing'), '운영 Lair 기록을 가져오는 중이야. 끝난 뒤 다시 지워 줘.');
-  if (state.preparing) return new WireError(wire('wireRequests.deleteBlock.preparing'), '첨부나 전송을 준비하고 있어. 끝난 뒤 다시 지워 줘.');
-  const running = session.compactions?.find(item => item.status === 'running');
-  if (running) {
-    if (running.restart) return new WireError(wire('wireRequests.deleteBlock.restartSummary'), '새로 시작할 요약을 만드는 중이야. 끝난 뒤 다시 지워 줘.');
-    if (running.kind === 'summary') return new WireError(wire('wireRequests.deleteBlock.handoffSummary'), '넘길 요약을 만드는 중이야. 끝난 뒤 다시 지워 줘.');
-    return new WireError(wire('wireRequests.deleteBlock.compacting'), '문맥을 줄이는 중이야. 끝난 뒤 다시 지워 줘.');
-  }
-  if (state.active || session.turns.some(turn => RUNNING.has(turn.status))) return new WireError(wire('wireRequests.deleteBlock.running'), '진행 중인 요청을 멈춘 뒤 지울 수 있어.');
-  if ((session.delegations ?? []).some(item => item.status === 'running')
-    || state.delegationRunning()) return new WireError(wire('wireRequests.deleteBlock.delegation'), '뒤에서 도는 위임을 멈춘 뒤 지울 수 있어.');
-  if (state.pendingResult()) return new WireError(wire('wireRequests.deleteBlock.pendingResult'), '저장하지 못한 결과가 있어. 저장을 다시 시도한 뒤 지워 줘.');
-  return undefined;
-}
-
-/** 복사해 둔 첨부만 남긴다. 원본을 가리키는 첨부는 원래 자리에 그대로 있다(같은 노트 4번). */
-export function keptFilesOf(session: Session): Attachment[] {
-  const files = new Map<string, Attachment>();
-  const keep = (list: Attachment[] | undefined) => {
-    for (const file of list ?? []) if (file.mode === 'copy' && !files.has(file.id.toLowerCase())) files.set(file.id.toLowerCase(), file);
-  };
-  for (const turn of session.turns) keep(turn.attachments);
-  for (const item of session.queue ?? []) keep(item.attachments);
-  keep(session.pendingAttachments);
-  keep(session.excludedScenes);
-  return [...files.values()];
-}
-'''),
+# The judged ranges: (file, first line, last line, sha256 of the lines joined by '\n'), cut from the file at LAIR_COMMIT
+# by number and joined after GLUE into the judge's lair.ts (only types erased by Node).
+RANGES = [
+    ('src/backend/requests/common.ts', 13, 13, '8ddb576739102fbc232dc4b1953bc9a128c343b08d962a734d5ae3e24fd898ab'),
+    ('src/backend/session-delete-block.ts', 6, 21, '031087be0772e49afee14a2541aef0dd13ed85b558cb5865228fe6cc087fb82e'),
+    ('src/backend/session-delete-block.ts', 40, 51, '3fda96deeb25d7e8f10c0b01e24cbcf790877732d798bb94e16dd246ab3d2745'),
 ]
 
 
@@ -81,16 +55,15 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    total = 0
-    for path, first, text in EXCERPTS:
-        want = text.split('\n')[:-1]
-        got = source_text(path).split('\n')[first - 1:first - 1 + len(want)]
-        for k, (w, h) in enumerate(zip(want, got)):
-            assert w == h, f'{path}:{first + k} differs from the judged line\n  judged {w}\n  source {h}'
-        assert len(got) == len(want), path
-        total += len(want)
-    (dst / 'lair.ts').write_text(GLUE + '\n'.join(text for _, _, text in EXCERPTS))
-    print(f'source: {total} judged lines in {len(EXCERPTS)} excerpts match {LAIR_COMMIT} line by line')
+    parts, total = [], 0
+    for path, first, last_line, want in RANGES:
+        text = '\n'.join(source_text(path).split('\n')[first - 1:last_line])
+        got = hashlib.sha256(text.encode()).hexdigest()
+        assert got == want, f'{path}:{first}-{last_line} sha256 {got} differs from the judged range'
+        parts.append(text + '\n')
+        total += last_line - first + 1
+    (dst / 'lair.ts').write_text(GLUE + '\n'.join(parts))
+    print(f'source: {total} judged lines in {len(RANGES)} ranges match {LAIR_COMMIT} (sha256)')
     return dst
 
 
@@ -164,7 +137,46 @@ def gen_cases():
         cases.append({'p': 'F', 'turns': [[[a, 1]]], 'queue': None, 'pending': [[b, 1]], 'excluded': None})
     for _ in range(args.random):
         cases.append(r_block(r) if r.random() < 0.4 else r_kept(r))
-    return cases
+    return cases + fixed_cases()
+
+
+# inputs the random generator rarely makes (LMAPWXWY-T1), appended after the generated cases
+def fixed_cases():
+    out = []
+    # every flag alone, and all on
+    for k in range(6):
+        on = [int(j == k) for j in range(6)]
+        out.append(blk(tuple(on[:3]), None, on[3], [], None, on[4], on[5]))
+    out.append(blk((1, 1, 1), None, 1, [], None, 1, 1))
+    # compactions absent / empty / one running of each restart x kind / after a completed one / two running (first wins)
+    comps = [None, []]
+    for restart in (0, 1):
+        for kind in (0, 1):
+            comps.append([[0, restart, kind]])
+            comps.append([[1, 1 - restart, 1 - kind], [0, restart, kind]])
+            comps.append([[0, restart, kind], [0, 1 - restart, 1 - kind]])
+    out += [blk(comps=x) for x in comps]
+    # turns of each status with active false
+    out += [blk(turns=[st]) for st in range(7)]
+    # delegations absent / empty / each status / a running record with the host flag
+    out += [blk(delegs=x) for x in [None, []] + [[st] for st in range(7)]]
+    out.append(blk(delegs=[0], host=1))
+
+    def kept(turns=(), queue=None, pending=None, excluded=None):
+        return {'p': 'F', 'turns': list(turns), 'queue': queue, 'pending': pending, 'excluded': excluded}
+
+    out.append(kept())
+    out.append(kept([[]], [[]], [], []))
+    out.append(kept([[['a', 0], ['b', 0]]], [[['A', 0]]], [['b', 0]], [['a', 0]]))
+    out.append(kept([[['A', 1]]], [[['a', 1]]], [['A', 1]], [['a', 1]]))
+    out.append(kept([[['a', 0]]], [[['A', 1]]], [['a', 1]]))
+    out.append(kept(pending=[['one', 1]]))
+    controls = [chr(k) for k in range(32)]
+    out.append(kept([[[ch, 1] for ch in controls]], pending=[[ch, 1] for ch in controls]))
+    out += [kept([[['X' + ch, 1], ['x' + ch, 1]]]) for ch in controls]
+    for a, b in [('Ä', 'ä'), ('İ', 'i̇'), ('K', 'k'), ('ẞ', 'ß'), ('Σ', 'σ'), ('Σ', 'ς'), ('\u212a', 'k')]:
+        out.append(kept([[[a, 1], [b, 1], [a, 1]]], excluded=[[b, 1]]))
+    return out
 
 
 def cs_codes(v):
@@ -280,21 +292,25 @@ def run_cases(cases, expect):
 
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
+RUNNING_BODY = 'return status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping;'
+RESTART = '      if vec_get::<Compaction>(compactions, r).restart {\n        return Some(DeleteBlock::RestartSummary);\n      }\n'
+KIND = ('      match vec_get::<Compaction>(compactions, r).kind {\n        Some(k) => {\n          if k == CompKind::Summary {\n'
+        '            return Some(DeleteBlock::HandoffSummary);\n          }\n        }\n        None => {}\n      }\n')
 MUTANTS = [
-    ('running_no_stopping', 'return status == turn_running() || status == turn_waiting_approval() || status == turn_stopping();',
-     'return status == turn_running() || status == turn_waiting_approval();'),
-    ('flag_order', 'if importing != 0 {\n    return block_importing();', 'if importing != 0 {\n    return block_preparing();'),
-    ('comp_completed_too', 'if comp_status[k] == compaction_running() {', 'if comp_status[k] <= 1 {'),
-    ('restart_before_kind', '    if comp_restart[r] != 0 {\n      return block_restart_summary();\n    }\n    if comp_kind[r] == kind_summary() {\n      return block_handoff_summary();\n    }',
-     '    if comp_kind[r] == kind_summary() {\n      return block_handoff_summary();\n    }\n    if comp_restart[r] != 0 {\n      return block_restart_summary();\n    }'),
-    ('kind_first_comp', 'if comp_kind[r] == kind_summary() {', 'if comp_kind[0] == kind_summary() {'),
-    ('active_ignored', 'if active != 0 || any_turn_running(turn_status) {', 'if any_turn_running(turn_status) {'),
-    ('host_ignored', 'if any_delegation_running(deleg_status) || deleg_running_host != 0 {', 'if any_delegation_running(deleg_status) {'),
-    ('pending_ignored', 'if pending_result != 0 {\n    return block_pending_result();', 'if pending_result != 0 {\n    return block_none();'),
-    ('keep_reference', '    if copy[i] != 0 {\n      buf = lower_into', '    if copy[i] >= 0 {\n      buf = lower_into'),
-    ('no_dedupe', '      if !set_contains::<String>(seen, buf) {', '      if true {'),
-    ('no_fold', '    if c >= 65 && c <= 90 {', '    if c >= 65 && c <= 64 {'),
-    ('fold_range', '    if c >= 65 && c <= 90 {', '    if c >= 65 && c <= 89 {'),
+    ('running_no_stopping', RUNNING_BODY, 'return status == TurnStatus::Running || status == TurnStatus::WaitingApproval;'),
+    ('flag_order', 'return Some(DeleteBlock::Importing);', 'return Some(DeleteBlock::Preparing);'),
+    ('comp_completed_too', 'if vec_get::<Compaction>(compactions, i).status == CompStatus::Running {',
+     'if vec_get::<Compaction>(compactions, i).status != CompStatus::Failed {'),
+    ('restart_before_kind', RESTART + KIND, KIND + RESTART),
+    ('kind_first_comp', 'match vec_get::<Compaction>(compactions, r).kind {', 'match vec_get::<Compaction>(compactions, 0).kind {'),
+    ('active_ignored', 'if state.active || any_turn_running(turns) {', 'if any_turn_running(turns) {'),
+    ('host_ignored', 'if any_delegation_running(delegations) || state.delegation_running {',
+     'if any_delegation_running(delegations) {'),
+    ('pending_ignored', '  if state.pending_result {\n    return Some(DeleteBlock::PendingResult);\n  }\n', ''),
+    ('keep_reference', 'if f.mode == Mode::Copy {', 'if f.mode == Mode::Copy || f.mode == Mode::Reference {'),
+    ('no_dedupe', 'if !set_contains::<String>(seen, buf) {', 'if true {'),
+    ('no_fold', 'if c >= 65 && c <= 90 {', 'if c >= 65 && c < 65 {'),
+    ('fold_range', 'if c >= 65 && c <= 90 {', 'if c >= 65 && c < 90 {'),
 ]
 
 
@@ -335,22 +351,68 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf smoke, loaded (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf smoke (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round and peak heap bytes Pruv/hand)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<6} {n:<3} calls {j['calls']:<8} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                print(f"  {lane[:-5]:<5} {n:<3} calls {j['calls']:<8} pruv {j['per_call_ns']:>10} hand {h['per_call_ns']:>10} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        for n in args.cells.split(','):
+            kib = {}
+            for side in ('hand', 'pruv'):
+                p = subprocess.run([str(exe), 'rss', n, side], capture_output=True, text=True, timeout=600, check=True)
+                kib[side] = int(p.stdout)
+            print(f"  max RSS {n:<3} pruv {kib['pruv']} hand {kib['hand']} ratio {kib['pruv'] / kib['hand']:.3f}")
 
 
+# ---------------------------------------------------------------- structure
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same types (members with their types) and the same fns in file order, and per fn
+    the same count of while / for / if / match / == and != in the body."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()) for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name, is_pruv):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        text = src[m.start():src.index('\n}\n', m.start())]
+        if is_pruv:   # drop the contracts and loop annotations
+            text = text[text.index('\n{\n'):]
+            text = re.sub(r'(?m)^\s*(invariant|decreases)\b.*$', '', text)
+        return text
+
+    def form(text):
+        return tuple(len(re.findall(p, text)) for p in (r'\bwhile\b', r'\bfor\b', r'\bif\b', r'\bmatch\b', r'==|!='))
+
+    # language-forced: lower_into has a room guard the hand does not need (one more `if`; GAPS LMAPDK-C1)
+    forced = {'lower_into': (0, 0, 1, 0, 0)}
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name in rf:
+            h, r = form(body(hand, name, False)), form(body(root, name, True))
+            if tuple(a + b for a, b in zip(h, forced.get(name, (0,) * 5))) != r:
+                diffs += 1
+                print(f'  {name}: hand while/for/if/match/eq {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types; language-forced: {len(forced)}, lower_into room guard)')
+    return bool(diffs)
 
 
 failed = check_structure()

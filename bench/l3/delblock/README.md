@@ -1,38 +1,39 @@
-# LMAP-DT: session delete block and kept files (Lair @ 74dc1179)
+# LMAP-DT / LMAP-ABM: session delete block and kept files (Lair @ dc75b4738)
 
 Why a session cannot be deleted now (`deleteBlocker`) and which attachments a delete keeps (`keptFilesOf`). Hand Rust
 first (`hand/delblock.rs`), Pruv in the same structure (`root.pruv`), contracts pin the boundaries. Node runs the exact
 Lair lines as the judge.
 
-## Pieces (Lair commit 74dc1179)
+## Pieces (Lair commit dc75b4738)
 
 | Lair source | lines | Port (hand and root.pruv, same order) |
 |---|---|---|
-| `src/backend/requests/common.ts` `RUNNING` | 13 | `turn_running` / `turn_waiting_approval` / `turn_stopping` (code fns 0, 1, 2) and `is_running(status) -> bool`, copied unchanged from LMAP-DN `bench/l3/sesswait` (branch `lair/read-then-read-and-do-e78d`); turn codes of LMAP-CZ `bench/l3/subidle` |
-| `src/backend/session-delete-block.ts` `deleteBlocker` | 6-21 | `delete_block(backing_up, importing, preparing, comp_status: [i64], comp_restart: [i64], comp_kind: [i64], active, turn_status: [i64], deleg_status: [i64], deleg_running_host, pending_result) -> i64` (block code, 0 none), with `first_running_compaction` (-1 none), `any_turn_running`, `any_delegation_running` |
-| same file, `keptFilesOf` | 23-34 (fn l24) | `kept_files(ids: Vec<String>, copy: [i64]) -> Vec<i64>` (indices of the kept files, first seen per lower-case id, in first-seen order), with `lower_into` (ASCII fold into one reused buffer) |
+| `src/backend/requests/common.ts` `RUNNING` | 13 | `is_running(status: TurnStatus) -> bool`, copied from `bench/l3/sesswait` (LMAP-ABL) |
+| `src/backend/session-delete-block.ts` `deleteBlocker` | 6-21 | `delete_block(state: DeleteState, compactions: Vec<Compaction>, turns: Vec<Turn>, delegations: Vec<Delegation>) -> Option<DeleteBlock>`, with `first_running_compaction -> Option<usize>`, `any_turn_running`, `any_delegation_running` |
+| same file, `keptFilesOf` | 40-51 (fn l41) | `kept_files(files: Vec<Attachment>) -> Vec<usize>` (indices of the kept files, first seen per lower-case id, in first-seen order), with `lower_into` (ASCII fold into one reused buffer) |
 
 Host side (not ported): the `WireError` values, every `wire('wireRequests.deleteBlock.*')` key and Korean text (the port
 returns the code; the host maps it to its error), and the `state.delegationRunning()` / `state.pendingResult()`
 callbacks (the host passes their answers as flags). The TS asks `delegationRunning()` only when no delegation record is
 running; the port's `||` keeps the records first, and the judge checks the TS never asked after a running record.
 The host lays the four attachment lists out flat in the TS order: every turn's `attachments`, every queue item's
-`attachments`, `pendingAttachments`, `excludedScenes` (absent lists are empty), as ids + copy flags; the indices map back
-to the host's records. Caller: `src/backend/service.ts:10894` (`keptFilesOf`), `:10931` (`sessionDeleteBlocker`).
+`attachments`, `pendingAttachments`, `excludedScenes` (absent lists are empty), as one `Vec<Attachment>`; the indices
+map back to the host's records.
 
-Codes (`[i64]` params; the code fns in root.pruv name the ones compared):
+Types (the number is the code the test case lines use; harness.rs turns it into the variant):
 
-| field | codes |
+| type | variants |
 |---|---|
-| turn status (LMAP-CZ subidle codes) | running 0, waiting-approval 1, stopping 2, completed 3, failed 4, interrupted 5, unknown 6 |
-| compaction status | running 0, completed 1, failed 2, interrupted 3, unknown 4 |
-| compaction restart | 1 when the `restart` object is present, else 0 |
-| compaction kind | absent 0, 'summary' 1 |
-| delegation status | running 0, completed 1, failed 2, timeout 3, stopped 4, interrupted 5, unknown 6 |
-| attachment mode (`copy`) | reference 0, copy 1 |
-| block code | none 0, backup 1, importing 2, preparing 3, restartSummary 4, handoffSummary 5, compacting 6, running 7, delegation 8, pendingResult 9 |
+| `TurnStatus` | Running 0, WaitingApproval 1, Stopping 2, Completed 3, Failed 4, Interrupted 5, Unknown 6 |
+| `CompStatus` | Running 0, Completed 1, Failed 2, Interrupted 3, Unknown 4 |
+| `CompKind` | Summary (`Compaction.kind` is `None` when absent) |
+| `DelegStatus` | Running 0, Completed 1, Failed 2, Timeout 3, Stopped 4, Interrupted 5, Unknown 6 |
+| `Mode` | Reference 0, Copy 1 |
+| `DeleteBlock` | Backup 1, Importing 2, Preparing 3, RestartSummary 4, HandoffSummary 5, Compacting 6, Running 7, Delegation 8, PendingResult 9 (`None` is 0) |
 
-`compactions` / `delegations` absent and `[]` are the same empty slice for the port.
+Records: `DeleteState` (six bools), `Compaction { status, restart: bool, kind }`, `Turn { status }`,
+`Delegation { status }`, `Attachment { id: String, mode }`. `compactions` / `delegations` absent and `[]` are the same
+empty list for the port.
 
 ## Behaviour sorted (intent / bug / accident)
 
@@ -41,67 +42,73 @@ Codes (`[i64]` params; the code fns in root.pruv name the ones compared):
   `copy` attachments are kept; one file per id ignoring case, the first seen wins, in source order.
 - KD-1 (accident): `file.id.toLowerCase()` is Unicode lower-casing (`'Ä'` and `'ä'`, `'K'` (Kelvin) and `'k'`, `'ẞ'` and
   `'ß'`, `'İ'` and `'i̇'` are one key in Lair). Attachment ids are app-made ASCII ids; the port folds A-Z only (as LMAP-H
-  KD-2). Spec judge: the `F` spec column folds ASCII A-Z only; Lair and spec differ on 155 of the 4,218 cases, all `F`
+  KD-2). Spec judge: the `F` spec column folds ASCII A-Z only; Lair and spec differ on 160 of the 4,302 cases, all `F`
   cases with non-ASCII case pairs, and hand and Pruv are compared to the spec column.
 - No bug found.
 
 ## Run
 
 ```
+python3 bench/l3/delblock/run.py --only structure         # hand vs root.pruv: types, fns, per-fn form
 python3 bench/l3/delblock/run.py --only cases             # judge (Node 26) vs hand and Pruv, rs/rust and rs/llvm
 python3 bench/l3/delblock/run.py --only mutants           # root.pruv mutants on rs/rust
-python3 bench/l3/delblock/run.py --only perf --rounds 5   # smoke: M and L cells vs hand
+python3 bench/l3/delblock/run.py --only perf --rounds 9   # smoke: M, L and T cells vs hand
 ```
 
-`cases` and `mutants` need Node 26 and the Lair checkout (`git show 74dc1179:...`), or `--lair-copy DIR` holding the two
-source files (`src/backend/session-delete-block.ts`, `src/backend/requests/common.ts`) at that commit. Every judged line
-is asserted equal to the source line by line. `PRUVC_RS` picks the compiler.
+`cases` and `mutants` need Node 26 and the Lair repository (`LAIR_REPO`, default `~/Projects/lair`), or
+`--lair-copy DIR` holding the two source files (`src/backend/session-delete-block.ts`,
+`src/backend/requests/common.ts`) at dc75b4738 (`work/gapfix14c7/prep_lair_copy.py bench/l3/delblock` makes one).
+run.py cuts the judged ranges by line number and checks each against its sha256. `PRUVC_RS` picks the compiler.
 
-## Results (2026-12-05, PC Linux lane via work/gate/linuxrun.sh with `--lair-copy`)
+## Contracts
 
-- Structure: 23 fns in root.pruv and in the hand, same names in the same order (structure diff 0).
-- Cases: 4,218 (D 1,806: every flag combination x compaction shapes, every turn status x active, delegation x host x
-  pending; F 2,412: each source alone, absent / empty lists, case-only repeats across sources, KD-1 pairs; plus 4,000
-  random, seed 1). rs/rust and rs/llvm: 0 unexplained differences for hand and Pruv (also 0 on the Mac).
-- Mutants 12/12 killed: 9 rejected by the verifier (7 by `ensures`, 2 on `kept_files` by `invariant_preserved`:
-  `len(seen) == len(out)` catches a reference file kept and a dropped dedupe),
-  3 detected by cases (`kind_first_comp` 40, `no_fold` 284, `fold_range` 39).
-- Contracts: `delete_block` pins every branch (each flag, compaction running iff 4..6 with the first entry's code,
-  running iff 7, then 8, then 9 / 0). `kept_files` pins indices in range, copy-mode only, strictly increasing (each
-  index at most once) and one set key per kept file. Not provable: the dedupe and "a copy file is kept" (ids are not readable in a contract,
+- `delete_block` pins every branch: each flag; with no flag, a compaction code exactly when some compaction is running,
+  and the first entry's restart / kind when it is the running one; then Running, then Delegation, then PendingResult or
+  `None`.
+- `kept_files` (`requires len < 2^30`): indices in range, copy mode only, strictly increasing (each index at most once),
+  one set key per kept file. Not provable: the dedupe and "a copy file is kept" (ids are not readable in a contract,
   LMAPDK-C1, and set membership is not carried across a loop), so cases and mutants pin them.
-- Perf (smoke, loaded; PC Linux lane under the ~60% cap, 5 rounds, median, hand and Pruv alternated; ratio = Pruv /
-  hand): rs/rust block M 1.021, kept M 1.007, block L 1.016, kept L 1.009; rs/llvm block M 0.989, kept M 1.089,
-  block L 1.025, kept L 1.229 (allocs per round 1,125,220 vs 750,320). No cell at 1.5x: smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
+## Structure
 
-Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 13.4-46.8 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+Types and fns are the same in the same order with the same while / for / if / match / == count per fn, with one
+language-forced difference: `lower_into` has a room guard (`len(id) + 4 > TEXT_MAX`) that the hand does not need,
+because the length of a `String` inside a `Vec` element cannot be bounded in a contract (LMAPDK-C1); without it the
+verifier rejects `string_push_char`.
 
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | block M calls 1000 | 1.074 (0.910-1.229) | noise band (over median) |
-| rs/rust | kept M calls 1000 | 0.976 (0.680-0.995) | at or under hand |
-| rs/rust | block L calls 100 | 0.986 (0.895-1.405) | noise band (under median) |
-| rs/rust | kept L calls 10 | 0.953 (0.738-1.010) | noise band (under median) |
-| rs/llvm | block M calls 1000 | 1.003 (0.921-1.312) | noise band (over median) |
-| rs/llvm | kept M calls 1000 | 0.906 (0.466-1.558) | noise band (under median) |
-| rs/llvm | block L calls 100 | 0.983 (0.962-1.194) | noise band (under median) |
-| rs/llvm | kept L calls 10 | 1.352 (0.952-2.456) | noise band (over median) |
+## Results (2026-12-11, LMAP-ABM; PC Linux, main e049edab + LMAP-ABL / ABM)
 
-## Perf (PC Linux, REMEAS-4, K=5)
+- Structure: 0 differences (7 fns, 11 types), plus the one language-forced difference above.
+- Source: 29 judged lines in 3 ranges match dc75b4738 (sha256).
+- Cases: 4,302 (D 1,844, F 2,458; 84 of them fixed cases), 0 unexplained differences on rs/rust and rs/llvm.
+  160 cases where Lair differs from the spec, all KD-1.
+- Mutants: 12/12. Rejected by `ensures` 7 (running_no_stopping, flag_order, comp_completed_too, restart_before_kind,
+  active_ignored, host_ignored, pending_ignored); rejected as `verify_unknown` 2 (keep_reference, no_dedupe: the
+  verifier does not prove them, it does not show a counterexample either); killed by cases 3 (kind_first_comp 42,
+  no_fold 319, fold_range 39).
 
-Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.6-1.8 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+Perf smoke, one run of 9 alternating rounds (ratio = Pruv / hand):
 
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | block M calls 1000 | 1.002 (0.993-1.005) | noise band (over median) |
-| rs/rust | kept M calls 1000 | 0.992 (0.985-1.006) | noise band (under median) |
-| rs/rust | block L calls 100 | 1.005 (0.990-1.011) | noise band (over median) |
-| rs/rust | kept L calls 10 | 0.992 (0.970-1.018) | noise band (under median) |
-| rs/llvm | block M calls 1000 | 1.007 (1.001-1.009) | over hand in every run |
-| rs/llvm | kept M calls 1000 | 0.911 (0.888-0.926) | at or under hand |
-| rs/llvm | block L calls 100 | 0.999 (0.987-1.025) | noise band (under median) |
-| rs/llvm | kept L calls 10 | 1.280 (1.124-1.313) | over hand in every run |
+| cell | rs/rust time | rs/rust peak heap | rs/llvm time | rs/llvm peak heap | rs/llvm allocs per round |
+|---|---|---|---|---|---|
+| block M | 0.977 | 0 / 0 | 0.983 | 0 / 0 | 0 / 0 |
+| kept M | 0.982 | 24,880 / 24,880 | 0.892 | 67,088 / 24,880 (2.70) | 766,000 / 768,000 |
+| block L | 0.985 | 0 / 0 | 1.009 | 0 / 0 | 0 / 0 |
+| kept L | 1.015 | 3,178,544 / 3,178,544 | 1.251 | 8,585,232 / 3,178,544 (2.70) | 750,300 / 750,320 |
+| delete_block tiny | 3.541 (2.17 / 0.61 ns) | 0 / 0 | 4.516 (3.09 / 0.68 ns) | 0 / 0 | 0 / 0 |
+
+rs/rust allocation counts equal the hand's. Max RSS is 1.000 in every cell except rs/llvm L (19,564 / 13,212 KB, 1.481;
+the L run holds both lanes).
+
+Causes of the cells over 1.5x (read from the generated code):
+
+- tiny, rs/rust: same body as the hand; the public wrapper adds one length check per list param around a sub-ns body.
+- tiny, rs/llvm: the binding is not inlined; it copies the flags into an array, builds three list headers and decodes
+  the `Option<DeleteBlock>` result from an out array.
+- kept peak heap, rs/llvm: the runtime string set has 40-byte slots and keeps the old table while growing.
+
+Every cell over 1.0x has a row in `work/lgapplan/GAPS.md` (LMAPABM-P1 to P8).
+
+## Earlier counted perf
+
+The REMEAS-3 / REMEAS-4 tables measured the i64-code port (before LMAP-ABM); see git history.
