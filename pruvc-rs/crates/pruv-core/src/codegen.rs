@@ -3259,6 +3259,13 @@ impl<'a> Gen<'a> {
                 let o = self.c(arg(&x.args, 0)?)?;
                 Ok(format!("({o}).unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
             }
+            // GAPFIX-29: the Vec payload of an owned `Result<Vec<T>, E>` is borrowed from the active Ok
+            Expr::Call(x) if x.name == "ok_val"
+                && x.args.first().and_then(|arg| expr_ty(arg).as_deref())
+                    .is_some_and(|t| GType::try_from_key(t).is_ok_and(|g| g.has_vec_ok_value())) => {
+                let o = self.c_borrowed(arg(&x.args, 0)?)?;
+                Ok(format!("({o}).as_ref().ok().unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))"))
+            }
             // R-6t-4: the payload of an `Option<[T; N]>` is a fixed-array value
             Expr::Call(x) if x.name == "some_val" && x.ty.as_deref().is_some_and(|t| fixed_key(t).is_some()) => self.c(e),
             // G9: a buffer field of a real (extended) value

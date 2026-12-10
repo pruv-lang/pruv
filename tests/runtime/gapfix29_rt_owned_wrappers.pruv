@@ -1,0 +1,299 @@
+// GAPFIX-29: owned collections and String-holding records inside Option, Result, enum payloads and Vec elements.
+enum St { A, B, C }
+pub enum Scope { All, Project(id: String) }
+struct Srv { on: bool, scope: Scope }
+struct Pair { key: usize, value: usize }
+struct Lst { present: bool, states: Option<Vec<St>> }
+pub struct Ex { count: usize, paths: Vec<String> }
+pub enum Tf { Absent, Text(value: String) }
+pub struct Tg { on: bool, model: Tf }
+enum Read { Bad, Kept(states: Vec<St>) }
+enum Fail { Empty, Long }
+pub struct Flags { a: bool, b: bool }
+pub struct Mcp { on: bool, flags: Flags, scope: Scope }
+
+fn slot(s: St) -> i64 {
+  match s { St::A => { return 1; } St::B => { return 2; } St::C => { return 3; } }
+}
+
+// Option<Vec<E>> result
+fn read_states(n: i64) -> Option<Vec<St>> ! alloc
+  requires 0 <= n && n <= 100
+  ensures is_some(result) == (n > 0)
+  ensures is_some(result) ==> len(some_val(result)) == n
+{
+  if n == 0 { return None; }
+  let mut out: Vec<St> = vec_new::<St>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i
+    decreases n - i
+  {
+    if i % 2 == 0 { out = vec_push::<St>(move out, St::B); } else { out = vec_push::<St>(move out, St::C); }
+    i = i + 1;
+  }
+  return Some(move out);
+}
+
+pub fn probe_opt_vec_enum(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let dropped: Option<Vec<St>> = read_states(n);
+  match read_states(n) {
+    None => { return -1; }
+    Some(v) => {
+      let mut sum: i64 = 0;
+      let mut i: i64 = 0;
+      while i < len(v)
+        invariant 0 <= i && i <= len(v) && 0 <= sum && sum <= 3 * i
+        decreases len(v) - i
+      {
+        sum = sum + slot(vec_get::<St>(v, i));
+        i = i + 1;
+      }
+      return sum;
+    }
+  }
+}
+
+// Option<Vec<E>> record field
+pub fn probe_opt_vec_field(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let l: Lst = Lst { present: n > 0, states: read_states(n) };
+  let k: Lst = Lst { present: true, states: read_states(2) };
+  if !l.present { return 0; }
+  match l.states { None => { return -1; } Some(s) => { return len(s); } }
+}
+
+// Vec<Record> whose record holds a String-payload enum
+pub fn probe_vec_rec_str_enum(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let mut v: Vec<Srv> = vec_new::<Srv>();
+  v = vec_push::<Srv>(move v, Srv { on: true, scope: Scope::Project(string_from("ab")) });
+  v = vec_push::<Srv>(move v, Srv { on: false, scope: Scope::All });
+  let mut total: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v) && 0 <= total && total <= 1000000 * i
+    decreases len(v) - i
+  {
+    let s: ref Srv = vec_get::<Srv>(v, i);
+    if s.on {
+      match s.scope { Scope::Project(q) => { if len(q) <= 1000000 { total = total + len(q); } } Scope::All => {} }
+    }
+    i = i + 1;
+  }
+  return total + n;
+}
+
+// Option<Vec<Record>> read parameter
+fn pairs_ok(a: Option<Vec<Pair>>) -> bool {
+  match a { None => { return true; } Some(v) => { return len(v) <= 4; } }
+}
+
+pub fn probe_opt_vec_rec(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let mut v: Vec<Pair> = vec_new::<Pair>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(v) == i
+    decreases n - i
+  {
+    v = vec_push::<Pair>(move v, Pair { key: 1, value: 2 });
+    i = i + 1;
+  }
+  let o: Option<Vec<Pair>> = Some(move v);
+  if pairs_ok(o) { return 1; }
+  return 0;
+}
+
+// Option<Record> whose record holds a Vec<String>
+fn mk_ex(n: i64) -> Option<Ex> ! alloc
+  requires 0 <= n && n <= 100
+{
+  if n == 0 { return None; }
+  let mut p: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(p) == i
+    decreases n - i
+  {
+    p = vec_push::<String>(move p, string_from("xy"));
+    i = i + 1;
+  }
+  return Some(Ex { count: 1, paths: move p });
+}
+
+fn ex_len(e: Option<Ex>) -> i64 {
+  match e { None => { return -1; } Some(x) => { return len(x.paths); } }
+}
+
+pub fn probe_opt_rec_vec(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let kept: Option<Ex> = mk_ex(n);
+  let seen: i64 = ex_len(kept);
+  match mk_ex(n) {
+    None => { return seen; }
+    Some(e) => {
+      if len(e.paths) == 0 { return 0; }
+      let l: i64 = len(vec_get::<String>(e.paths, 0));
+      if seen < 0 || seen > 1000 || l > 1000 { return 0; }
+      return seen + l;
+    }
+  }
+}
+
+// Option<Record> whose record holds a String-payload enum
+fn mk_tg(n: i64) -> Option<Tg> ! alloc {
+  if n < 0 { return None; }
+  if n == 0 { return Some(Tg { on: false, model: Tf::Absent }); }
+  return Some(Tg { on: true, model: Tf::Text(string_from("abc")) });
+}
+
+pub fn probe_opt_rec_str_enum(n: i64) -> i64 ! alloc {
+  let unused: Option<Tg> = mk_tg(n);
+  match mk_tg(n) {
+    None => { return -1; }
+    Some(t) => {
+      if !t.on { return 0; }
+      match t.model { Tf::Text(v) => { return len(v); } Tf::Absent => { return -2; } }
+    }
+  }
+}
+
+// enum variant payload Vec<E>
+fn read_kept(n: i64) -> Read ! alloc
+  requires 0 <= n && n <= 100
+  ensures is_variant(result, Read::Kept) == (n > 0)
+  ensures !is_variant(result, Read::Kept) || len(variant_field(result, Read::Kept, states)) == n
+{
+  match read_states(n) { None => { return Read::Bad; } Some(v) => { return Read::Kept(move v); } }
+}
+
+pub fn probe_enum_payload_vec(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let unused: Read = read_kept(n);
+  match read_kept(n) {
+    Read::Bad => { return -1; }
+    Read::Kept(v) => {
+      return slot(vec_get::<St>(v, len(v) - 1));
+    }
+  }
+}
+
+// Result<Vec<E>, F>
+fn read_all(n: i64) -> Result<Vec<St>, Fail> ! alloc
+  requires 0 <= n && n <= 100
+  ensures is_ok(result) ==> len(ok_val(result)) == n
+{
+  if n > 50 { return Err(Fail::Long); }
+  match read_states(n) { None => { return Err(Fail::Empty); } Some(v) => { return Ok(move v); } }
+}
+
+fn fail_code(f: Fail) -> i64 {
+  match f { Fail::Empty => { return -1; } Fail::Long => { return -2; } }
+}
+
+// a contract reads the Ok vector of a Result<Vec<E>, F> read parameter
+fn ok_len(r: Result<Vec<St>, Fail>) -> bool
+  requires is_ok(r) ==> len(ok_val(r)) <= 100
+{
+  return true;
+}
+
+pub fn probe_result_vec(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let unused: Result<Vec<St>, Fail> = read_all(n);
+  let probe: Result<Vec<St>, Fail> = read_all(n);
+  if !ok_len(probe) { return -7; }
+  let mut acc: Vec<St> = vec_new::<St>();
+  match read_all(n) {
+    Err(e) => { return fail_code(e); }
+    Ok(v) => { acc = move v; }
+  }
+  return len(acc);
+}
+
+// Result<Vec<R>, F> of a record that owns a String-payload enum, and Result<Vec<i64>, F>
+fn servers(n: i64) -> Result<Vec<Srv>, Fail> ! alloc
+  requires 0 <= n && n <= 100
+{
+  if n == 0 { return Err(Fail::Empty); }
+  let mut v: Vec<Srv> = vec_new::<Srv>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(v) == i
+    decreases n - i
+  {
+    v = vec_push::<Srv>(move v, Srv { on: true, scope: Scope::Project(string_from("abc")) });
+    i = i + 1;
+  }
+  return Ok(move v);
+}
+
+fn counts(n: i64) -> Result<Vec<i64>, Fail> ! alloc
+  requires 0 <= n && n <= 100
+{
+  if n == 0 { return Err(Fail::Empty); }
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, n);
+  return Ok(move v);
+}
+
+pub fn probe_result_vec_rec(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let unused: Result<Vec<Srv>, Fail> = servers(n);
+  let unused2: Result<Vec<i64>, Fail> = counts(n);
+  match servers(n) {
+    Err(e) => { return fail_code(e); }
+    Ok(v) => { return len(v); }
+  }
+}
+
+// entry parameters: Vec<Record> holding a value record and a String-payload enum, Option<Record> holding a
+// Vec<String>, Option<Record> holding a String-payload enum
+pub fn entry_usable(servers: Vec<Mcp>, project: str) -> i64
+  ensures 0 <= result && result <= len(servers)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(servers)
+    invariant 0 <= i && i <= len(servers) && 0 <= n && n <= i
+    decreases len(servers) - i
+  {
+    let s: ref Mcp = vec_get::<Mcp>(servers, i);
+    if s.on && s.flags.a {
+      match s.scope { Scope::All => { n = n + 1; } Scope::Project(q) => { if string_eq(q, project) { n = n + 1; } } }
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+pub fn entry_ex(e: Option<Ex>) -> i64 {
+  match e {
+    None => { return -1; }
+    Some(x) => {
+      if len(x.paths) == 0 { return 0; }
+      let l: i64 = len(vec_get::<String>(x.paths, 0));
+      if l > 1000 { return 0; }
+      return l;
+    }
+  }
+}
+
+pub fn entry_tg(t: Option<Tg>) -> i64 {
+  match t {
+    None => { return -1; }
+    Some(x) => { match x.model { Tf::Text(v) => { return len(v); } Tf::Absent => { return 0; } } }
+  }
+}
+
+pub fn main() -> () { return; }
