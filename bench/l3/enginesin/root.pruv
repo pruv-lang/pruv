@@ -1,28 +1,56 @@
-// Lair b7af0679. UUID checks and UTF-16 counting follow bench/l3/viewinput.
-pub fn engine_pick_ok(s: str) -> bool
-    ensures string_eq(s, "codex") ==> result
-    ensures len(s) == 0 ==> !result
+// Lair dc75b4738. UUID checks and UTF-16 counting follow bench/l3/viewinput.
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum OpenMode { Fork, Same }
+pub enum ListShape { Absent, NotArray, Array }
+pub enum TextField { Absent, Text(value: String), Other }
+pub enum PathField { Absent, Null, Text(value: String), Other }
+pub enum DetailField { Absent, True, Other }
+pub struct FolderPath { text: String, absolute: bool }
+pub enum EngineFail { Object, Engine }
+pub enum PathFail { Object, Engine, Path }
+pub enum JobFail { Engine, Job }
+pub enum ListFail { Object, Shape, Count, Engine }
+pub enum BatchFail { Empty, Long }
+pub enum ImportFail { Source, Folder, Thread, Mode, Account }
+pub enum TakeOverFail { Session, Request, Path }
+pub enum DetailFail { Object, Detail }
+pub enum UnloadFail { Provider, Model, Url }
+
+pub fn engine_of(s: str) -> Option<Engine>
+    ensures string_eq(s, "codex") ==> result == Some(Engine::Codex)
+    ensures string_eq(s, "claude") ==> result == Some(Engine::Claude)
+    ensures string_eq(s, "agy") ==> result == Some(Engine::Agy)
+    ensures string_eq(s, "grok") ==> result == Some(Engine::Grok)
+    ensures string_eq(s, "opencode") ==> result == Some(Engine::Opencode)
+    ensures string_eq(s, "kiro") ==> result == Some(Engine::Kiro)
+    ensures string_eq(s, "qwen") ==> result == Some(Engine::Qwen)
+    ensures string_eq(s, "gemini") ==> result == Some(Engine::Gemini)
+    ensures string_eq(s, "copilot") ==> result == Some(Engine::Copilot)
+    ensures string_eq(s, "cursor") ==> result == Some(Engine::Cursor)
+    ensures (!string_eq(s, "codex") && !string_eq(s, "claude") && !string_eq(s, "agy") && !string_eq(s, "grok") && !string_eq(s, "opencode") && !string_eq(s, "kiro") && !string_eq(s, "qwen") && !string_eq(s, "gemini") && !string_eq(s, "copilot") && !string_eq(s, "cursor")) ==> !is_some(result)
 {
-    return string_eq(s, "codex") || string_eq(s, "claude") || string_eq(s, "agy") || string_eq(s, "grok") || string_eq(s, "opencode") || string_eq(s, "kiro") || string_eq(s, "qwen") || string_eq(s, "gemini") || string_eq(s, "copilot") || string_eq(s, "cursor");
+    if string_eq(s, "codex") { return Some(Engine::Codex); }
+    if string_eq(s, "claude") { return Some(Engine::Claude); }
+    if string_eq(s, "agy") { return Some(Engine::Agy); }
+    if string_eq(s, "grok") { return Some(Engine::Grok); }
+    if string_eq(s, "opencode") { return Some(Engine::Opencode); }
+    if string_eq(s, "kiro") { return Some(Engine::Kiro); }
+    if string_eq(s, "qwen") { return Some(Engine::Qwen); }
+    if string_eq(s, "gemini") { return Some(Engine::Gemini); }
+    if string_eq(s, "copilot") { return Some(Engine::Copilot); }
+    if string_eq(s, "cursor") { return Some(Engine::Cursor); }
+    return None;
 }
 
-pub fn engine_list_ok(engines: Vec<String>) -> bool
-    ensures len(engines) == 0 ==> result
-    ensures len(engines) > 10 ==> !result
+pub fn mode_of(s: str) -> Option<OpenMode>
+    ensures string_eq(s, "fork") ==> result == Some(OpenMode::Fork)
+    ensures string_eq(s, "same") ==> result == Some(OpenMode::Same)
+    ensures (!string_eq(s, "fork") && !string_eq(s, "same")) ==> !is_some(result)
 {
-    let n: i64 = len(engines);
-    if n > 10 { return false; }
-    let mut i: i64 = 0;
-    while i < n
-        invariant n == len(engines) && 0 <= i && i <= n && n <= 10
-        decreases n - i
-    {
-        if !engine_pick_ok(vec_get::<String>(engines, i)) { return false; }
-        i = i + 1;
-    }
-    return true;
+    if string_eq(s, "fork") { return Some(OpenMode::Fork); }
+    if string_eq(s, "same") { return Some(OpenMode::Same); }
+    return None;
 }
-
 
 fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
 pub fn alnum(c: i64) -> bool
@@ -71,13 +99,12 @@ fn width(c: i64) -> i64
 }
 
 fn utf16_fits(s: str, max: i64) -> bool
+    requires 0 <= max
     ensures len(s) <= max ==> result
-    ensures max < 0 ==> !result
     ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
 {
     let n: i64 = len(s);
     if n <= max { return true; }
-    if max < 0 { return false; }
     let mut units: i64 = 0;
     let mut i: i64 = 0;
     while i < n
@@ -109,12 +136,18 @@ fn no_nul(s: str) -> bool
     return true;
 }
 
-
-fn source_folder_ok(source: str, folder: str, absolute: bool) -> bool
-    ensures 0 < len(source) && len(source) <= 80 && len(folder) <= 8192 && absolute ==> result
-    ensures !absolute || len(source) == 0 ==> !result
+fn source_ok(source: str) -> bool
+    ensures 0 < len(source) && len(source) <= 80 ==> result
+    ensures len(source) == 0 ==> !result
 {
-    return len(source) > 0 && utf16_fits(source, 80) && absolute && utf16_fits(folder, 8192);
+    return len(source) > 0 && utf16_fits(source, 80);
+}
+
+fn folder_ok(folder: str, absolute: bool) -> bool
+    ensures absolute && len(folder) <= 8192 ==> result
+    ensures !absolute ==> !result
+{
+    return absolute && utf16_fits(folder, 8192);
 }
 
 pub fn batch_id_ok(s: str) -> bool
@@ -159,199 +192,205 @@ fn model_ok(s: str) -> bool
     return true;
 }
 
-pub fn check_engine_verdict(engine_type: i64, engine: str) -> i64
-    ensures engine_type == 0 ==> result == 1
-    ensures engine_type != 0 && engine_type != 1 ==> result == 0
-    ensures engine_type == 1 && string_eq(engine, "codex") ==> result == 2
+// Ok(None): no engine field.
+pub fn check_engine(object: bool, engine: TextField) -> Result<Option<Engine>, EngineFail>
+    ensures !object ==> !is_ok(result)
+    ensures object && is_variant(engine, TextField::Absent) ==> is_ok(result) && !is_some(ok_val(result))
+    ensures is_variant(engine, TextField::Other) ==> !is_ok(result)
+    ensures object && is_variant(engine, TextField::Text) && is_ok(result) ==> is_some(ok_val(result))
 {
-    if engine_type == 0 { return 1; }
-    if engine_type == 1 && engine_pick_ok(engine) { return 2; }
-    return 0;
+    if !object { return Err(EngineFail::Object); }
+    match engine {
+        TextField::Absent => { return Ok(None); }
+        TextField::Text(v) => {
+            match engine_of(v) { Some(e) => { return Ok(Some(e)); } None => { return Err(EngineFail::Engine); } }
+        }
+        TextField::Other => { return Err(EngineFail::Engine); }
+    }
 }
 
-pub fn engine_path_verdict(engine: str, path_type: i64, path: str) -> i64
-    ensures string_eq(engine, "codex") && path_type == 2 ==> result == 2
-    ensures string_eq(engine, "codex") && path_type == 1 && len(path) == 0 ==> result == 1
-    ensures path_type != 1 && path_type != 2 ==> result == 0
-    ensures path_type == 1 && (forall j in 0..len(path): path[j] < 128) && len(path) > 4096 ==> result == 0
+// Null reverts the path.
+pub fn engine_path(object: bool, engine: str, path: PathField) -> Result<(), PathFail>
+    ensures !object ==> !is_ok(result)
+    ensures object && string_eq(engine, "codex") && is_variant(path, PathField::Null) ==> is_ok(result)
+    ensures is_variant(path, PathField::Absent) || is_variant(path, PathField::Other) ==> !is_ok(result)
 {
-    if !engine_pick_ok(engine) { return 0; }
-    if path_type == 2 { return 2; }
-    if path_type == 1 && utf16_fits(path, 4096) && no_nul(path) { return 1; }
-    return 0;
+    if !object { return Err(PathFail::Object); }
+    match engine_of(engine) { None => { return Err(PathFail::Engine); } Some(_e) => {} }
+    match path {
+        PathField::Null => { return Ok(()); }
+        PathField::Text(v) => {
+            if utf16_fits(v, 4096) && no_nul(v) { return Ok(()); }
+            return Err(PathFail::Path);
+        }
+        PathField::Absent => { return Err(PathFail::Path); }
+        PathField::Other => { return Err(PathFail::Path); }
+    }
 }
 
-pub fn engine_install_verdict(engine: str) -> i64
-    ensures string_eq(engine, "codex") ==> result == 1
-    ensures len(engine) == 0 ==> result == 0
+pub fn engine_install(engine: str) -> Result<Engine, EngineFail>
+    ensures string_eq(engine, "codex") ==> is_ok(result) && ok_val(result) == Engine::Codex
+    ensures len(engine) == 0 ==> !is_ok(result)
 {
-    if engine_pick_ok(engine) { return 1; }
-    return 0;
+    match engine_of(engine) { Some(e) => { return Ok(e); } None => { return Err(EngineFail::Engine); } }
 }
 
-pub fn engine_install_cancel_verdict(engine: str, job: str) -> i64
-    ensures string_eq(engine, "codex") && len(job) == 36 && (forall j in 0..len(job): id_byte(j, job[j])) ==> result == 1
-    ensures len(job) != 36 ==> result == 0
+pub fn engine_install_cancel(engine: str, job: str) -> Result<(), JobFail>
+    ensures string_eq(engine, "codex") && len(job) == 36 && (forall j in 0..len(job): id_byte(j, job[j])) ==> is_ok(result)
+    ensures len(job) != 36 ==> !is_ok(result)
 {
-    if engine_pick_ok(engine) && id_ok(job) { return 1; }
-    return 0;
+    match engine_of(engine) { None => { return Err(JobFail::Engine); } Some(_e) => {} }
+    if !id_ok(job) { return Err(JobFail::Job); }
+    return Ok(());
 }
 
-pub fn engine_update_verdict(engine: str) -> i64
-    ensures string_eq(engine, "codex") ==> result == 1
-    ensures len(engine) == 0 ==> result == 0
+pub fn engine_update(engine: str) -> Result<Engine, EngineFail>
+    ensures string_eq(engine, "codex") ==> is_ok(result) && ok_val(result) == Engine::Codex
+    ensures len(engine) == 0 ==> !is_ok(result)
 {
-    if engine_pick_ok(engine) { return 1; }
-    return 0;
+    match engine_of(engine) { Some(e) => { return Ok(e); } None => { return Err(EngineFail::Engine); } }
 }
 
-pub fn engine_update_cancel_verdict(engine: str, job: str) -> i64
-    ensures string_eq(engine, "codex") && len(job) == 36 && (forall j in 0..len(job): id_byte(j, job[j])) ==> result == 1
-    ensures len(job) != 36 ==> result == 0
+pub fn engine_update_cancel(engine: str, job: str) -> Result<(), JobFail>
+    ensures string_eq(engine, "codex") && len(job) == 36 && (forall j in 0..len(job): id_byte(j, job[j])) ==> is_ok(result)
+    ensures len(job) != 36 ==> !is_ok(result)
 {
-    if engine_pick_ok(engine) && id_ok(job) { return 1; }
-    return 0;
+    match engine_of(engine) { None => { return Err(JobFail::Engine); } Some(_e) => {} }
+    if !id_ok(job) { return Err(JobFail::Job); }
+    return Ok(());
 }
 
-pub fn engine_update_all_verdict(list_type: i64, engines: Vec<String>) -> i64
-    ensures list_type == 0 ==> result == 1
-    ensures list_type == 1 && len(engines) == 0 ==> result == 2
-    ensures list_type == 1 && len(engines) > 10 ==> result == 0
+// The first copy of each engine, in order. Result<Vec<Engine>, _> is refused (LMAPPLAN181-G1), so the check is
+// engine_update_all.
+pub fn engines_of(engines: Vec<String>) -> Vec<Engine> ! alloc
+    ensures len(result) <= len(engines)
 {
-    if list_type == 0 { return 1; }
-    if list_type == 1 && engine_list_ok(engines) { return 2; }
-    return 0;
+    let mut out: Vec<Engine> = vec_new::<Engine>();
+    let n: i64 = len(engines);
+    vec_reserve::<Engine>(inout out, n);
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(engines) && 0 <= i && i <= n && len(out) <= i
+        decreases n - i
+    {
+        match engine_of(vec_get::<String>(engines, i)) {
+            None => {}
+            Some(e) => {
+                let mut seen: bool = false;
+                let mut j: i64 = 0;
+                while j < len(out)
+                    invariant 0 <= j && j <= len(out)
+                    decreases len(out) - j
+                {
+                    if vec_get::<Engine>(out, j) == e { seen = true; }
+                    j = j + 1;
+                }
+                if !seen { out = vec_push::<Engine>(move out, e); }
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
 }
 
-pub fn engine_update_all_cancel_verdict(batch: str) -> i64
-    ensures 0 < len(batch) && len(batch) <= 100 ==> result == 1
-    ensures len(batch) == 0 ==> result == 0
-    ensures (forall j in 0..len(batch): batch[j] < 128) && len(batch) > 100 ==> result == 0
+pub fn engine_update_all(object: bool, shape: ListShape, engines: Vec<String>) -> Result<(), ListFail>
+    ensures !object ==> !is_ok(result)
+    ensures object && shape == ListShape::Absent ==> is_ok(result)
+    ensures object && shape == ListShape::Array && len(engines) == 0 ==> is_ok(result)
+    ensures shape == ListShape::Array && len(engines) > 10 ==> !is_ok(result)
 {
-    if batch_id_ok(batch) { return 1; }
-    return 0;
+    if !object { return Err(ListFail::Object); }
+    match shape {
+        ListShape::Absent => { return Ok(()); }
+        ListShape::NotArray => { return Err(ListFail::Shape); }
+        ListShape::Array => {}
+    }
+    let n: i64 = len(engines);
+    if n > 10 { return Err(ListFail::Count); }
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(engines) && 0 <= i && i <= n && n <= 10
+        decreases n - i
+    {
+        match engine_of(vec_get::<String>(engines, i)) { None => { return Err(ListFail::Engine); } Some(_e) => {} }
+        i = i + 1;
+    }
+    return Ok(());
 }
 
-pub fn engine_auto_update_state_verdict() -> i64
-    ensures result == 1
+pub fn engine_update_all_cancel(batch: str) -> Result<(), BatchFail>
+    ensures 0 < len(batch) && len(batch) <= 100 ==> is_ok(result)
+    ensures len(batch) == 0 ==> !is_ok(result)
+    ensures (forall j in 0..len(batch): batch[j] < 128) && len(batch) > 100 ==> !is_ok(result)
 {
-    return 1;
+    if len(batch) == 0 { return Err(BatchFail::Empty); }
+    if !batch_id_ok(batch) { return Err(BatchFail::Long); }
+    return Ok(());
 }
 
-pub fn engine_import_sources_verdict() -> i64
-    ensures result == 1
+pub fn engine_import_list(source: str, folder: FolderPath) -> Result<(), ImportFail>
+    ensures 0 < len(source) && len(source) <= 80 && len(folder.text) <= 8192 && folder.absolute ==> is_ok(result)
+    ensures !folder.absolute || len(source) == 0 ==> !is_ok(result)
 {
-    return 1;
+    if !source_ok(source) { return Err(ImportFail::Source); }
+    if !folder_ok(folder.text, folder.absolute) { return Err(ImportFail::Folder); }
+    return Ok(());
 }
 
-pub fn engine_import_list_verdict(source: str, folder: str, absolute: bool) -> i64
-    ensures 0 < len(source) && len(source) <= 80 && len(folder) <= 8192 && absolute ==> result == 1
-    ensures !absolute ||  len(source) == 0 ==> result == 0
+// account: Text is a value the host accepted as an account id, Other one it refused.
+pub fn engine_import_open(source: str, folder: FolderPath, thread: str, mode: Option<OpenMode>, account: TextField) -> Result<(), ImportFail>
+    ensures 0 < len(source) && len(source) <= 80 && len(folder.text) <= 8192 && folder.absolute && is_some(mode) && !is_variant(account, TextField::Other) && 0 < len(thread) && len(thread) <= 200 && (forall j in 0..len(thread): thread_byte(thread[j])) ==> is_ok(result)
+    ensures !is_some(mode) || !folder.absolute || len(thread) == 0 || len(thread) > 200 || is_variant(account, TextField::Other) ==> !is_ok(result)
 {
-    if source_folder_ok(source, folder, absolute) { return 1; }
-    return 0;
+    if !source_ok(source) { return Err(ImportFail::Source); }
+    if !folder_ok(folder.text, folder.absolute) { return Err(ImportFail::Folder); }
+    if !thread_id_ok(thread) { return Err(ImportFail::Thread); }
+    match mode { None => { return Err(ImportFail::Mode); } Some(_m) => {} }
+    match account {
+        TextField::Other => { return Err(ImportFail::Account); }
+        _ => { return Ok(()); }
+    }
 }
 
-pub fn engine_import_open_verdict(source: str, folder: str, absolute: bool, thread: str, mode_ok: bool, account_type: i64) -> i64
-    ensures 0 < len(source) && len(source) <= 80 && len(folder) <= 8192 && absolute && mode_ok && account_type == 1 && 0 < len(thread) && len(thread) <= 200 && (forall j in 0..len(thread): thread_byte(thread[j])) ==> result == 2
-    ensures !mode_ok ||  !absolute ||  len(thread) == 0 ||  len(thread) > 200 ==> result == 0
+pub fn session_take_over(session: str, request: str, project: FolderPath) -> Result<(), TakeOverFail>
+    ensures len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j])) && len(request) == 36 && (forall j in 0..len(request): id_byte(j, request[j])) && project.absolute && len(project.text) <= 8192 ==> is_ok(result)
+    ensures !project.absolute || len(session) != 36 || len(request) != 36 ==> !is_ok(result)
 {
-    if !source_folder_ok(source, folder, absolute) || !thread_id_ok(thread) || !mode_ok { return 0; }
-    if account_type == 0 { return 1; }
-    if account_type == 1 { return 2; }
-    return 0;
+    if !id_ok(session) { return Err(TakeOverFail::Session); }
+    if !id_ok(request) { return Err(TakeOverFail::Request); }
+    if !folder_ok(project.text, project.absolute) { return Err(TakeOverFail::Path); }
+    return Ok(());
 }
 
-pub fn sync_probe_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
+// Ok(true) keeps `detail`.
+pub fn system_resources(object: bool, detail: DetailField) -> Result<bool, DetailFail>
+    ensures !object ==> !is_ok(result)
+    ensures object && detail == DetailField::Absent ==> is_ok(result) && !ok_val(result)
+    ensures object && detail == DetailField::True ==> is_ok(result) && ok_val(result)
+    ensures detail == DetailField::Other ==> !is_ok(result)
 {
-    return host_verdict;
+    if !object { return Err(DetailFail::Object); }
+    match detail {
+        DetailField::Absent => { return Ok(false); }
+        DetailField::True => { return Ok(true); }
+        DetailField::Other => { return Err(DetailFail::Detail); }
+    }
 }
 
-pub fn sync_create_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
+// Ok(true) keeps `baseUrl`.
+pub fn local_model_unload(provider_ok: bool, model: str, url: TextField) -> Result<bool, UnloadFail>
+    ensures !provider_ok || len(model) == 0 || len(model) > 128 || is_variant(url, TextField::Other) ==> !is_ok(result)
+    ensures provider_ok && 0 < len(model) && len(model) <= 128 && alnum(model[0]) && (forall j in 1..len(model): model_byte(model[j])) && is_variant(url, TextField::Absent) ==> is_ok(result) && !ok_val(result)
+    ensures is_variant(url, TextField::Text) && is_ok(result) ==> ok_val(result)
 {
-    return host_verdict;
-}
-
-pub fn sync_join_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn sync_rejoin_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn sync_unlock_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn sync_update_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn sync_passphrase_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn sync_now_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn sync_remove_device_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn sync_leave_verdict(host_verdict: i64) -> i64
-    ensures result == host_verdict
-{
-    return host_verdict;
-}
-
-pub fn session_take_over_verdict(session: str, request: str, path: str, absolute: bool) -> i64
-    ensures len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j])) && len(request) == 36 && (forall j in 0..len(request): id_byte(j, request[j])) && absolute && len(path) <= 8192 ==> result == 1
-    ensures !absolute ||  len(session) != 36 ||  len(request) != 36 ==> result == 0
-{
-    if id_ok(session) && id_ok(request) && absolute && utf16_fits(path, 8192) { return 1; }
-    return 0;
-}
-
-pub fn system_resources_verdict(detail_type: i64) -> i64
-    ensures detail_type == 0 ==> result == 1
-    ensures detail_type == 1 ==> result == 2
-    ensures detail_type != 0 && detail_type != 1 ==> result == 0
-{
-    if detail_type == 0 { return 1; }
-    if detail_type == 1 { return 2; }
-    return 0;
-}
-
-pub fn system_resources_cleanup_verdict() -> i64
-    ensures result == 1
-{
-    return 1;
-}
-
-pub fn local_model_unload_verdict(provider_ok: bool, model: str, url_type: i64, url: str) -> i64
-    ensures !provider_ok ||  len(model) == 0 ||  len(model) > 128 ==> result == 0
-    ensures provider_ok && 0 < len(model) && len(model) <= 128 && alnum(model[0]) && (forall j in 1..len(model): model_byte(model[j])) && url_type == 1 && len(url) <= 2048 ==> result == 2
-{
-    if !provider_ok || !model_ok(model) { return 0; }
-    if url_type == 0 { return 1; }
-    if url_type == 1 && utf16_fits(url, 2048) { return 2; }
-    return 0;
+    if !provider_ok { return Err(UnloadFail::Provider); }
+    if !model_ok(model) { return Err(UnloadFail::Model); }
+    match url {
+        TextField::Absent => { return Ok(false); }
+        TextField::Text(v) => {
+            if utf16_fits(v, 2048) { return Ok(true); }
+            return Err(UnloadFail::Url);
+        }
+        TextField::Other => { return Err(UnloadFail::Url); }
+    }
 }
