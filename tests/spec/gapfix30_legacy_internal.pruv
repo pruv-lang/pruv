@@ -1,0 +1,12 @@
+// spec: R-6f-7 accept
+// GAPFIX-30 audit A6: in a program without `pub` items the GAPFIX-30 entry shapes (Option<Vec<R|E>> params and
+// results, Result<Vec<R|E>, F> results) stay internal: no pruv_abi_* wrapper, like `Vec<R>` and `Option<Vec<R>>` before
+struct R { x: i64 }
+enum E { A(x: i64), B }
+enum F { Bad }
+fn count(v: Option<Vec<R>>) -> i64 { return 0; }
+fn count_e(v: Option<Vec<E>>) -> i64 { return 0; }
+fn read_e() -> Option<Vec<E>> ! alloc { return None; }
+fn list_r() -> Result<Vec<R>, F> ! alloc { return Err(F::Bad); }
+fn list_e() -> Result<Vec<E>, F> ! alloc { return Err(F::Bad); }
+fn run() -> i64 { return 1; }

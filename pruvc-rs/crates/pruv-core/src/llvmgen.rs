@@ -15678,7 +15678,9 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
         && !host_unsupported_ext(f, tt)
         && (host || !host_owned_result_record(tt, &f.ret) && !f.params.iter().any(|p| host_record_param(tt, p).is_some()))
-        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_vec_enum(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()))
+        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_vec_enum(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()
+            // GAPFIX-30 audit A6: the `Option<Vec<R|E>>` / `Result<Vec<R|E>, F>` entry ABIs are explicit-host only too
+            || opt_vec_elem_option(tt, t).is_some() || result_vec_ok_elem(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         // R-6f-23 (GAPFIX-11): the `Option<Vec<T>>` result out convention, too (a legacy internal fn stays internal)

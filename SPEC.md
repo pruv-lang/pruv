@@ -2120,10 +2120,11 @@ fn tree_count(t: Tree) -> i64
   before the body. Entry results: (4) `Option<Vec<E>>` / `Option<Vec<R>>` take
   the 32-byte tagged descriptor (`[tag, ptr, len, cap]`) and (5) `Result<Vec<E|R>, F>` with `F` a plain error word
   takes the 40-byte one (`[ok, ptr, len, cap, err]`); the host adopts the buffer (`Vec::from_raw_parts`) and the LLVM
-  balance counts it as adopted. Proof story: nothing new; the entry boundary only changes the ABI. Still refused
+  balance counts it as adopted. These ABIs exist only for explicit host entries: in a program without `pub` items a
+  fn with one of these params or results stays internal (no `pruv_abi_*` wrapper, R-6f-7). Proof story: nothing new; the entry boundary only changes the ABI. Still refused
   (`type/entry_signature`): `Vec<E>` of a payload enum whose variant holds an `Option<usize>` or a String (LMAPAAC-G1,
   needs a native-enum vector element kind), a result enum with a `Vec<E>` payload, and `Vec<Vec<E>>`.
-  Test: [runtime](tests/runtime/gapfix30_rt_entry_shapes.pruv).
+  Test: [runtime](tests/runtime/gapfix30_rt_entry_shapes.pruv), [legacy internal](tests/spec/gapfix30_legacy_internal.pruv).
 - R-6e-31h **Borrowed read of an owned String / buffer payload (SD-LANG-12, 2026-12-01).** A statement `match`, `if let`
   or `let else` whose scrutinee is a borrowed place of type `Option<String>` or `Option<[T]>` (an R-6e-29 / R-6e-31
   buffer payload) views the payload and moves nothing. A borrowed place is a read parameter, a field path of a read
