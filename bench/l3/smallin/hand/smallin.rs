@@ -1,122 +1,274 @@
-// ID and UTF-16 checks from viewinput, with native byte and index types.
-fn digit(c: u8) -> bool { return c >= 48 && c <= 57; }
-fn lower_hex(c: u8) -> bool { return digit(c) || (c >= 97 && c <= 102); }
-fn id_byte(i: usize, c: u8) -> bool {
+// Hand Rust for the readers of seven small Lair input files at Lair dc75b4738. root.pruv follows it function by
+// function. ID and UTF-16 checks mirror bench/l3/viewinput; bytes are u8 and lengths / positions usize.
+
+#[derive(Clone, Copy)]
+pub enum ParentKind { SetParent, DetachParent, Children, ReportToParent, LocalHandoffDraft }
+#[derive(Clone, Copy)]
+pub enum AllowKind { List, Remove }
+#[derive(Clone, Copy)]
+pub enum ClipKind { ClipRemove, SceneSet }
+#[derive(Clone, Copy)]
+pub enum SettingsKind { Read, Write }
+pub enum ParentFail { Kind, Object, SessionId, ParentSessionId, TurnId }
+pub enum AllowFail { Kind, Object, SessionId, Offset, AllowId }
+pub enum ClipFail { Kind, Object, SessionId, ClipId, AttachmentId, Included }
+pub enum CliFail { Object, NotNumber, NotInteger, BelowMin, AboveMax }
+pub enum SettingsFail { Kind, Object, Changes, Entry, KeyType, KeyLength, Value, ListLength, Confirmed }
+pub enum BudgetFail { Object, SessionId, BudgetId, Choice, Size }
+pub enum ApprovalFail { Object, SessionId, Approval }
+pub enum BudgetChoice { Extend, End }
+#[derive(Clone, Copy)]
+pub enum BudgetSize { One, Two, Four, Eight, Unlimited }
+#[derive(Clone, Copy)]
+pub enum SizeField { Absent, Size(BudgetSize), Other }
+pub enum ApprovalMode { Ask, Workspace, Full }
+pub enum ApprovalField { Null, Text(String), Other }
+#[derive(Clone, Copy)]
+pub enum NumberField { Absent, Number(i64, bool), Other }
+pub enum EntryShape { Object, NotObject }
+pub struct ChangeEntry { pub shape: EntryShape, pub key: Option<String>, pub has_value: bool }
+
+pub fn digit(c: u8) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+pub fn lower_hex(c: u8) -> bool {
+    return digit(c) || (c >= 97 && c <= 102);
+}
+
+pub fn id_byte(i: usize, c: u8) -> bool {
     if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
     return lower_hex(c) || (c >= 65 && c <= 70);
 }
 
-fn id_ok(s: &str) -> bool {
-    if s.len() != 36 { return false; }
+pub fn id_ok(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() != 36 { return false; }
     let mut i: usize = 0;
     while i < 36 {
-        if !id_byte(i, s.as_bytes()[i]) { return false; }
-        i = i + 1;
+        if !id_byte(i, bytes[i]) { return false; }
+        i += 1;
     }
     return true;
 }
 
-fn width(c: u8) -> i64 {
+fn width(c: u8) -> usize {
     if c >= 128 && c < 192 { return 0; }
     if c >= 240 { return 2; }
     return 1;
 }
 
-fn utf16_fits(s: &str, max: i64) -> bool {
-    let n = s.len();
-    if max < 0 { return false; }
-    if n as u64 <= max as u64 { return true; }
-    let mut units: i64 = 0;
+fn utf16_fits(s: &str, max: usize) -> bool {
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    if n <= max { return true; }
+    let mut units: usize = 0;
     let mut i: usize = 0;
     while i < n {
-        let w = width(s.as_bytes()[i]);
+        let w = width(bytes[i]);
         if w > max - units { return false; }
-        units = units + w;
-        i = i + 1;
+        units += w;
+        i += 1;
     }
     return true;
 }
 
-fn safe_max() -> i64 { return 9_007_199_254_740_991; }
-fn cli_max() -> i64 { return 200; }
-fn key_max() -> i64 { return 100; }
-fn changes_max() -> usize { return 64; }
-
-// Lair b7af0679. The host supplies shape facts and retains original values.
-pub fn session_parent_verdict(kind: i64, object: bool, session: &str, other: &str) -> i64 {
-    if kind < 1 || kind > 5 { return 1; }
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if kind == 1 && !id_ok(other) { return 4; }
-    if kind == 5 && !id_ok(other) { return 5; }
-    return 0;
+pub fn safe_max() -> i64 {
+    return 9_007_199_254_740_991;
 }
 
-pub fn command_allows_verdict(kind: i64, object: bool, session: &str, allow: &str,
-                             present: bool, integer: bool, offset: i64) -> i64 {
-    if kind < 1 || kind > 2 { return 1; }
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if kind == 1 && present && (!integer || offset < 0 || offset > safe_max()) { return 4; }
-    if kind == 2 && !id_ok(allow) { return 5; }
-    return 0;
+pub fn cli_max() -> i64 {
+    return 200;
 }
 
-pub fn attachment_clips_verdict(kind: i64, object: bool, session: &str, target: &str,
-                                included_bool: bool) -> i64 {
-    if kind < 1 || kind > 2 { return 1; }
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if !id_ok(target) {
-        if kind == 1 { return 4; }
-        return 5;
+pub fn key_max() -> usize {
+    return 100;
+}
+
+pub fn changes_max() -> usize {
+    return 64;
+}
+
+pub fn parent_kind_of(s: &str) -> Option<ParentKind> {
+    if s == "session-set-parent" { return Some(ParentKind::SetParent); }
+    if s == "session-detach-parent" { return Some(ParentKind::DetachParent); }
+    if s == "session-children" { return Some(ParentKind::Children); }
+    if s == "report-to-parent" { return Some(ParentKind::ReportToParent); }
+    if s == "local-handoff-draft" { return Some(ParentKind::LocalHandoffDraft); }
+    return None;
+}
+
+pub fn allow_kind_of(s: &str) -> Option<AllowKind> {
+    if s == "command-allows-list" { return Some(AllowKind::List); }
+    if s == "command-allow-remove" { return Some(AllowKind::Remove); }
+    return None;
+}
+
+pub fn clip_kind_of(s: &str) -> Option<ClipKind> {
+    if s == "attachment-clip-remove" { return Some(ClipKind::ClipRemove); }
+    if s == "attachment-scene-set" { return Some(ClipKind::SceneSet); }
+    return None;
+}
+
+pub fn settings_kind_of(s: &str) -> Option<SettingsKind> {
+    if s == "settings-read" { return Some(SettingsKind::Read); }
+    if s == "settings-write" { return Some(SettingsKind::Write); }
+    return None;
+}
+
+pub fn choice_of(s: &str) -> Option<BudgetChoice> {
+    if s == "extend" { return Some(BudgetChoice::Extend); }
+    if s == "end" { return Some(BudgetChoice::End); }
+    return None;
+}
+
+pub fn approval_of(s: &str) -> Option<ApprovalMode> {
+    if s == "ask" { return Some(ApprovalMode::Ask); }
+    if s == "workspace" { return Some(ApprovalMode::Workspace); }
+    if s == "full" { return Some(ApprovalMode::Full); }
+    return None;
+}
+
+pub fn session_parent(kind: Option<ParentKind>, object: bool, session: &str, other: &str) -> Result<(), ParentFail> {
+    match kind {
+        None => { return Err(ParentFail::Kind); }
+        Some(k) => {
+            if !object { return Err(ParentFail::Object); }
+            if !id_ok(session) { return Err(ParentFail::SessionId); }
+            match k {
+                ParentKind::SetParent => {
+                    if !id_ok(other) { return Err(ParentFail::ParentSessionId); }
+                }
+                ParentKind::LocalHandoffDraft => {
+                    if !id_ok(other) { return Err(ParentFail::TurnId); }
+                }
+                ParentKind::DetachParent => {}
+                ParentKind::Children => {}
+                ParentKind::ReportToParent => {}
+            }
+            return Ok(());
+        }
     }
-    if kind == 2 && !included_bool { return 6; }
-    return 0;
 }
 
-pub fn cli_verdict(object: bool, present: bool, number: bool, integer: bool, limit: i64) -> i64 {
-    if !object { return 2; }
-    if !present { return 0; }
-    if !number { return 3; }
-    if !integer { return 4; }
-    if limit < 1 { return 5; }
-    if limit > cli_max() { return 6; }
-    return 0;
+pub fn command_allows(kind: Option<AllowKind>, object: bool, session: &str, allow: &str, offset: NumberField) -> Result<(), AllowFail> {
+    match kind {
+        None => { return Err(AllowFail::Kind); }
+        Some(k) => {
+            if !object { return Err(AllowFail::Object); }
+            if !id_ok(session) { return Err(AllowFail::SessionId); }
+            match k {
+                AllowKind::List => {
+                    match offset {
+                        NumberField::Absent => {}
+                        NumberField::Other => { return Err(AllowFail::Offset); }
+                        NumberField::Number(value, integer) => {
+                            if !integer || value < 0 || value > safe_max() { return Err(AllowFail::Offset); }
+                        }
+                    }
+                }
+                AllowKind::Remove => {
+                    if !id_ok(allow) { return Err(AllowFail::AllowId); }
+                }
+            }
+            return Ok(());
+        }
+    }
 }
 
-pub fn settings_compare_verdict(kind: i64, object: bool, array: bool, keys: &[String],
-                                 facts: &[i64], confirmed: bool) -> i64 {
-    assert_eq!(keys.len(), facts.len());
-    if kind == 1 { return 0; }
-    if kind != 2 { return 1; }
-    if !object { return 2; }
-    if !array { return 3; }
+pub fn attachment_clips(kind: Option<ClipKind>, object: bool, session: &str, target: &str, included: Option<bool>) -> Result<(), ClipFail> {
+    match kind {
+        None => { return Err(ClipFail::Kind); }
+        Some(k) => {
+            if !object { return Err(ClipFail::Object); }
+            if !id_ok(session) { return Err(ClipFail::SessionId); }
+            match k {
+                ClipKind::ClipRemove => {
+                    if !id_ok(target) { return Err(ClipFail::ClipId); }
+                }
+                ClipKind::SceneSet => {
+                    if !id_ok(target) { return Err(ClipFail::AttachmentId); }
+                    match included {
+                        None => { return Err(ClipFail::Included); }
+                        Some(_v) => {}
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+}
+
+pub fn cli(object: bool, limit: NumberField) -> Result<(), CliFail> {
+    if !object { return Err(CliFail::Object); }
+    match limit {
+        NumberField::Absent => { return Ok(()); }
+        NumberField::Other => { return Err(CliFail::NotNumber); }
+        NumberField::Number(value, integer) => {
+            if !integer { return Err(CliFail::NotInteger); }
+            if value < 1 { return Err(CliFail::BelowMin); }
+            if value > cli_max() { return Err(CliFail::AboveMax); }
+            return Ok(());
+        }
+    }
+}
+
+pub fn settings_compare(kind: Option<SettingsKind>, object: bool, array: bool, changes: &[ChangeEntry], confirmed: bool) -> Result<(), SettingsFail> {
+    match kind {
+        None => { return Err(SettingsFail::Kind); }
+        Some(SettingsKind::Read) => { return Ok(()); }
+        Some(SettingsKind::Write) => {}
+    }
+    if !object { return Err(SettingsFail::Object); }
+    if !array { return Err(SettingsFail::Changes); }
+    let n = changes.len();
     let mut i: usize = 0;
-    while i < keys.len() {
-        if facts[i] == 1 { return 4; }
-        if facts[i] == 2 { return 5; }
-        if !utf16_fits(&keys[i], key_max()) { return 6; }
-        if facts[i] == 3 { return 7; }
-        i = i + 1;
+    while i < n {
+        let change = &changes[i];
+        match change.shape {
+            EntryShape::NotObject => { return Err(SettingsFail::Entry); }
+            EntryShape::Object => {}
+        }
+        match &change.key {
+            None => { return Err(SettingsFail::KeyType); }
+            Some(key) => {
+                if !utf16_fits(key, key_max()) { return Err(SettingsFail::KeyLength); }
+            }
+        }
+        if !change.has_value { return Err(SettingsFail::Value); }
+        i += 1;
     }
-    if keys.len() > changes_max() { return 8; }
-    if !confirmed { return 9; }
-    return 0;
+    if n > changes_max() { return Err(SettingsFail::ListLength); }
+    if !confirmed { return Err(SettingsFail::Confirmed); }
+    return Ok(());
 }
 
-pub fn budget_verdict(object: bool, session: &str, budget: &str, choice: i64, size: i64) -> i64 {
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if !id_ok(budget) { return 4; }
-    if choice != 1 && choice != 2 { return 5; }
-    if size < 0 || size > 5 { return 6; }
-    return 0;
+pub fn budget(object: bool, session: &str, budget_id: &str, choice: &str, size: SizeField) -> Result<(), BudgetFail> {
+    if !object { return Err(BudgetFail::Object); }
+    if !id_ok(session) { return Err(BudgetFail::SessionId); }
+    if !id_ok(budget_id) { return Err(BudgetFail::BudgetId); }
+    match choice_of(choice) {
+        None => { return Err(BudgetFail::Choice); }
+        Some(_c) => {}
+    }
+    match size {
+        SizeField::Absent => { return Ok(()); }
+        SizeField::Size(_s) => { return Ok(()); }
+        SizeField::Other => { return Err(BudgetFail::Size); }
+    }
 }
 
-pub fn session_approval_verdict(object: bool, session: &str, approval: i64) -> i64 {
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if approval < 0 || approval > 3 { return 4; }
-    return 0;
+pub fn session_approval(object: bool, session: &str, approval: &ApprovalField) -> Result<(), ApprovalFail> {
+    if !object { return Err(ApprovalFail::Object); }
+    if !id_ok(session) { return Err(ApprovalFail::SessionId); }
+    match approval {
+        ApprovalField::Null => { return Ok(()); }
+        ApprovalField::Other => { return Err(ApprovalFail::Approval); }
+        ApprovalField::Text(value) => {
+            match approval_of(value) {
+                None => { return Err(ApprovalFail::Approval); }
+                Some(_m) => { return Ok(()); }
+            }
+        }
+    }
 }

@@ -1,7 +1,41 @@
-// ID and UTF-16 helpers from bench/l3/viewinput.
-pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
-pub fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
-pub fn id_byte(i: i64, c: i64) -> bool {
+// The readers of seven small Lair input files at Lair dc75b4738, following hand/smallin.rs function by function.
+// ID and UTF-16 helpers mirror bench/l3/viewinput.
+
+pub enum ParentKind { SetParent, DetachParent, Children, ReportToParent, LocalHandoffDraft }
+pub enum AllowKind { List, Remove }
+pub enum ClipKind { ClipRemove, SceneSet }
+pub enum SettingsKind { Read, Write }
+pub enum ParentFail { Kind, Object, SessionId, ParentSessionId, TurnId }
+pub enum AllowFail { Kind, Object, SessionId, Offset, AllowId }
+pub enum ClipFail { Kind, Object, SessionId, ClipId, AttachmentId, Included }
+pub enum CliFail { Object, NotNumber, NotInteger, BelowMin, AboveMax }
+pub enum SettingsFail { Kind, Object, Changes, Entry, KeyType, KeyLength, Value, ListLength, Confirmed }
+pub enum BudgetFail { Object, SessionId, BudgetId, Choice, Size }
+pub enum ApprovalFail { Object, SessionId, Approval }
+pub enum BudgetChoice { Extend, End }
+pub enum BudgetSize { One, Two, Four, Eight, Unlimited }
+pub enum SizeField { Absent, Size(size: BudgetSize), Other }
+pub enum ApprovalMode { Ask, Workspace, Full }
+pub enum ApprovalField { Null, Text(value: String), Other }
+pub enum NumberField { Absent, Number(value: i64, integer: bool), Other }
+pub enum EntryShape { Object, NotObject }
+pub struct ChangeEntry { shape: EntryShape, key: Option<String>, has_value: bool }
+
+pub fn digit(c: i64) -> bool
+    ensures result == (c >= 48 && c <= 57)
+{
+    return c >= 48 && c <= 57;
+}
+
+pub fn lower_hex(c: i64) -> bool
+    ensures result == (digit(c) || (c >= 97 && c <= 102))
+{
+    return digit(c) || (c >= 97 && c <= 102);
+}
+
+pub fn id_byte(i: i64, c: i64) -> bool
+    ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && c == 45) || (!(i == 8 || i == 13 || i == 18 || i == 23) && (lower_hex(c) || (c >= 65 && c <= 70))))
+{
     if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
     return lower_hex(c) || (c >= 65 && c <= 70);
 }
@@ -31,14 +65,13 @@ fn width(c: i64) -> i64
     return 1;
 }
 
-pub fn utf16_fits(s: str, max: i64) -> bool
+fn utf16_fits(s: str, max: i64) -> bool
+    requires 0 <= max
     ensures len(s) <= max ==> result
-    ensures max < 0 ==> !result
     ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
 {
     let n: i64 = len(s);
     if n <= max { return true; }
-    if max < 0 { return false; }
     let mut units: i64 = 0;
     let mut i: i64 = 0;
     while i < n
@@ -54,125 +87,282 @@ pub fn utf16_fits(s: str, max: i64) -> bool
     return true;
 }
 
-fn safe_max() -> i64
+pub fn safe_max() -> i64
     ensures result == 9007199254740991
-{ return 9_007_199_254_740_991; }
-fn cli_max() -> i64
+{
+    return 9007199254740991;
+}
+
+pub fn cli_max() -> i64
     ensures result == 200
-{ return 200; }
-fn key_max() -> i64
+{
+    return 200;
+}
+
+pub fn key_max() -> i64
     ensures result == 100
-{ return 100; }
-fn changes_max() -> i64
+{
+    return 100;
+}
+
+pub fn changes_max() -> i64
     ensures result == 64
-{ return 64; }
-
-// Lair b7af0679. The host supplies shape facts and retains original values.
-pub fn session_parent_verdict(kind: i64, object: bool, session: str, other: str) -> i64
-    ensures 0 <= result && result <= 5
-    ensures (result == 1) == (kind < 1 || kind > 5)
-    ensures (result == 0) == (1 <= kind && kind <= 5 && object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && ((kind != 1 && kind != 5) || (len(other) == 36 && (forall j in 0..len(other): id_byte(j, other[j])))))
 {
-    if kind < 1 || kind > 5 { return 1; }
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if kind == 1 && !id_ok(other) { return 4; }
-    if kind == 5 && !id_ok(other) { return 5; }
-    return 0;
+    return 64;
 }
 
-pub fn command_allows_verdict(kind: i64, object: bool, session: str, allow: str,
-                             present: bool, integer: bool, offset: i64) -> i64
-    ensures 0 <= result && result <= 5
-    ensures (result == 0) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && ((kind == 1 && (!present || (integer && 0 <= offset && offset <= 9007199254740991))) || (kind == 2 && (len(allow) == 36 && (forall j in 0..len(allow): id_byte(j, allow[j]))))))
+pub fn parent_kind_of(s: str) -> Option<ParentKind>
+    ensures string_eq(s, "session-set-parent") ==> result == Some(ParentKind::SetParent)
+    ensures string_eq(s, "session-detach-parent") ==> result == Some(ParentKind::DetachParent)
+    ensures string_eq(s, "session-children") ==> result == Some(ParentKind::Children)
+    ensures string_eq(s, "report-to-parent") ==> result == Some(ParentKind::ReportToParent)
+    ensures string_eq(s, "local-handoff-draft") ==> result == Some(ParentKind::LocalHandoffDraft)
+    ensures !string_eq(s, "session-set-parent") && !string_eq(s, "session-detach-parent") && !string_eq(s, "session-children") && !string_eq(s, "report-to-parent") && !string_eq(s, "local-handoff-draft") ==> !is_some(result)
+    ensures is_some(result) ==> string_eq(s, "session-set-parent") || string_eq(s, "session-detach-parent") || string_eq(s, "session-children") || string_eq(s, "report-to-parent") || string_eq(s, "local-handoff-draft")
 {
-    if kind < 1 || kind > 2 { return 1; }
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if kind == 1 && present && (!integer || offset < 0 || offset > safe_max()) { return 4; }
-    if kind == 2 && !id_ok(allow) { return 5; }
-    return 0;
+    if string_eq(s, "session-set-parent") { return Some(ParentKind::SetParent); }
+    if string_eq(s, "session-detach-parent") { return Some(ParentKind::DetachParent); }
+    if string_eq(s, "session-children") { return Some(ParentKind::Children); }
+    if string_eq(s, "report-to-parent") { return Some(ParentKind::ReportToParent); }
+    if string_eq(s, "local-handoff-draft") { return Some(ParentKind::LocalHandoffDraft); }
+    return None;
 }
 
-pub fn attachment_clips_verdict(kind: i64, object: bool, session: str, target: str,
-                                included_bool: bool) -> i64
-    ensures 0 <= result && result <= 6
-    ensures (result == 0) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(target) == 36 && (forall j in 0..len(target): id_byte(j, target[j]))) && (kind == 1 || (kind == 2 && included_bool)))
+pub fn allow_kind_of(s: str) -> Option<AllowKind>
+    ensures string_eq(s, "command-allows-list") ==> result == Some(AllowKind::List)
+    ensures string_eq(s, "command-allow-remove") ==> result == Some(AllowKind::Remove)
+    ensures !string_eq(s, "command-allows-list") && !string_eq(s, "command-allow-remove") ==> !is_some(result)
+    ensures is_some(result) ==> string_eq(s, "command-allows-list") || string_eq(s, "command-allow-remove")
 {
-    if kind < 1 || kind > 2 { return 1; }
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if !id_ok(target) {
-        if kind == 1 { return 4; }
-        return 5;
+    if string_eq(s, "command-allows-list") { return Some(AllowKind::List); }
+    if string_eq(s, "command-allow-remove") { return Some(AllowKind::Remove); }
+    return None;
+}
+
+pub fn clip_kind_of(s: str) -> Option<ClipKind>
+    ensures string_eq(s, "attachment-clip-remove") ==> result == Some(ClipKind::ClipRemove)
+    ensures string_eq(s, "attachment-scene-set") ==> result == Some(ClipKind::SceneSet)
+    ensures !string_eq(s, "attachment-clip-remove") && !string_eq(s, "attachment-scene-set") ==> !is_some(result)
+    ensures is_some(result) ==> string_eq(s, "attachment-clip-remove") || string_eq(s, "attachment-scene-set")
+{
+    if string_eq(s, "attachment-clip-remove") { return Some(ClipKind::ClipRemove); }
+    if string_eq(s, "attachment-scene-set") { return Some(ClipKind::SceneSet); }
+    return None;
+}
+
+pub fn settings_kind_of(s: str) -> Option<SettingsKind>
+    ensures string_eq(s, "settings-read") ==> result == Some(SettingsKind::Read)
+    ensures string_eq(s, "settings-write") ==> result == Some(SettingsKind::Write)
+    ensures !string_eq(s, "settings-read") && !string_eq(s, "settings-write") ==> !is_some(result)
+    ensures is_some(result) ==> string_eq(s, "settings-read") || string_eq(s, "settings-write")
+{
+    if string_eq(s, "settings-read") { return Some(SettingsKind::Read); }
+    if string_eq(s, "settings-write") { return Some(SettingsKind::Write); }
+    return None;
+}
+
+pub fn choice_of(s: str) -> Option<BudgetChoice>
+    ensures string_eq(s, "extend") ==> result == Some(BudgetChoice::Extend)
+    ensures string_eq(s, "end") ==> result == Some(BudgetChoice::End)
+    ensures !string_eq(s, "extend") && !string_eq(s, "end") ==> !is_some(result)
+    ensures is_some(result) ==> string_eq(s, "extend") || string_eq(s, "end")
+{
+    if string_eq(s, "extend") { return Some(BudgetChoice::Extend); }
+    if string_eq(s, "end") { return Some(BudgetChoice::End); }
+    return None;
+}
+
+pub fn approval_of(s: str) -> Option<ApprovalMode>
+    ensures string_eq(s, "ask") ==> result == Some(ApprovalMode::Ask)
+    ensures string_eq(s, "workspace") ==> result == Some(ApprovalMode::Workspace)
+    ensures string_eq(s, "full") ==> result == Some(ApprovalMode::Full)
+    ensures !string_eq(s, "ask") && !string_eq(s, "workspace") && !string_eq(s, "full") ==> !is_some(result)
+    ensures is_some(result) ==> string_eq(s, "ask") || string_eq(s, "workspace") || string_eq(s, "full")
+{
+    if string_eq(s, "ask") { return Some(ApprovalMode::Ask); }
+    if string_eq(s, "workspace") { return Some(ApprovalMode::Workspace); }
+    if string_eq(s, "full") { return Some(ApprovalMode::Full); }
+    return None;
+}
+
+pub fn session_parent(kind: Option<ParentKind>, object: bool, session: str, other: str) -> Result<(), ParentFail>
+    ensures is_ok(result) == (is_some(kind) && object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && ((some_val(kind) != ParentKind::SetParent && some_val(kind) != ParentKind::LocalHandoffDraft) || (len(other) == 36 && (forall j in 0..len(other): id_byte(j, other[j])))))
+    ensures (result == Err(ParentFail::Kind)) == !is_some(kind)
+    ensures is_some(kind) && !object ==> result == Err(ParentFail::Object)
+    ensures is_some(kind) && object && !(len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) ==> result == Err(ParentFail::SessionId)
+{
+    match kind {
+        None => { return Err(ParentFail::Kind); }
+        Some(k) => {
+            if !object { return Err(ParentFail::Object); }
+            if !id_ok(session) { return Err(ParentFail::SessionId); }
+            match k {
+                ParentKind::SetParent => {
+                    if !id_ok(other) { return Err(ParentFail::ParentSessionId); }
+                }
+                ParentKind::LocalHandoffDraft => {
+                    if !id_ok(other) { return Err(ParentFail::TurnId); }
+                }
+                ParentKind::DetachParent => {}
+                ParentKind::Children => {}
+                ParentKind::ReportToParent => {}
+            }
+            return Ok(());
+        }
     }
-    if kind == 2 && !included_bool { return 6; }
-    return 0;
 }
 
-pub fn cli_verdict(object: bool, present: bool, number: bool, integer: bool, limit: i64) -> i64
-    ensures (result == 2) == !object
-    ensures (result == 3) == (object && present && !number)
-    ensures (result == 4) == (object && present && number && !integer)
-    ensures (result == 5) == (object && present && number && integer && limit < 1)
-    ensures (result == 6) == (object && present && number && integer && limit > 200)
-    ensures (result == 0) == (object && (!present || (number && integer && 1 <= limit && limit <= 200)))
+pub fn command_allows(kind: Option<AllowKind>, object: bool, session: str, allow: str, offset: NumberField) -> Result<(), AllowFail>
+    ensures is_ok(result) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (((is_some(kind) && some_val(kind) == AllowKind::List) && (is_variant(offset, NumberField::Absent) || (is_variant(offset, NumberField::Number) && variant_field(offset, NumberField::Number, integer) && 0 <= variant_field(offset, NumberField::Number, value) && variant_field(offset, NumberField::Number, value) <= 9007199254740991))) || ((is_some(kind) && some_val(kind) == AllowKind::Remove) && (len(allow) == 36 && (forall j in 0..len(allow): id_byte(j, allow[j]))))))
+    ensures (result == Err(AllowFail::Kind)) == !is_some(kind)
+    ensures is_some(kind) && !object ==> result == Err(AllowFail::Object)
+    ensures is_some(kind) && object && !(len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) ==> result == Err(AllowFail::SessionId)
 {
-    if !object { return 2; }
-    if !present { return 0; }
-    if !number { return 3; }
-    if !integer { return 4; }
-    if limit < 1 { return 5; }
-    if limit > cli_max() { return 6; }
-    return 0;
+    match kind {
+        None => { return Err(AllowFail::Kind); }
+        Some(k) => {
+            if !object { return Err(AllowFail::Object); }
+            if !id_ok(session) { return Err(AllowFail::SessionId); }
+            match k {
+                AllowKind::List => {
+                    match offset {
+                        NumberField::Absent => {}
+                        NumberField::Other => { return Err(AllowFail::Offset); }
+                        NumberField::Number(value, integer) => {
+                            if !integer || value < 0 || value > safe_max() { return Err(AllowFail::Offset); }
+                        }
+                    }
+                }
+                AllowKind::Remove => {
+                    if !id_ok(allow) { return Err(AllowFail::AllowId); }
+                }
+            }
+            return Ok(());
+        }
+    }
 }
 
-pub fn settings_compare_verdict(kind: i64, object: bool, array: bool, keys: Vec<String>,
-                                 facts: [i64], confirmed: bool) -> i64
-    requires len(keys) == len(facts)
-    ensures 0 <= result && result <= 9
-    ensures kind == 1 ==> result == 0
-    ensures (kind == 2 && object && array && len(keys) == 0) ==> (result == 0) == confirmed
-    ensures (kind == 2 && (len(keys) > 64 || !confirmed || !object || !array)) ==> result != 0
+pub fn attachment_clips(kind: Option<ClipKind>, object: bool, session: str, target: str, included: Option<bool>) -> Result<(), ClipFail>
+    ensures is_ok(result) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(target) == 36 && (forall j in 0..len(target): id_byte(j, target[j]))) && ((is_some(kind) && some_val(kind) == ClipKind::ClipRemove) || ((is_some(kind) && some_val(kind) == ClipKind::SceneSet) && is_some(included))))
+    ensures (result == Err(ClipFail::Kind)) == !is_some(kind)
+    ensures is_some(kind) && !object ==> result == Err(ClipFail::Object)
+    ensures is_some(kind) && object && !(len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) ==> result == Err(ClipFail::SessionId)
 {
-    if kind == 1 { return 0; }
-    if kind != 2 { return 1; }
-    if !object { return 2; }
-    if !array { return 3; }
+    match kind {
+        None => { return Err(ClipFail::Kind); }
+        Some(k) => {
+            if !object { return Err(ClipFail::Object); }
+            if !id_ok(session) { return Err(ClipFail::SessionId); }
+            match k {
+                ClipKind::ClipRemove => {
+                    if !id_ok(target) { return Err(ClipFail::ClipId); }
+                }
+                ClipKind::SceneSet => {
+                    if !id_ok(target) { return Err(ClipFail::AttachmentId); }
+                    match included {
+                        None => { return Err(ClipFail::Included); }
+                        Some(_v) => {}
+                    }
+                }
+            }
+            return Ok(());
+        }
+    }
+}
+
+pub fn cli(object: bool, limit: NumberField) -> Result<(), CliFail>
+    ensures (result == Err(CliFail::Object)) == !object
+    ensures (result == Err(CliFail::NotNumber)) == (object && is_variant(limit, NumberField::Other))
+    ensures (result == Err(CliFail::NotInteger)) == (object && is_variant(limit, NumberField::Number) && !variant_field(limit, NumberField::Number, integer))
+    ensures (result == Err(CliFail::BelowMin)) == (object && is_variant(limit, NumberField::Number) && variant_field(limit, NumberField::Number, integer) && variant_field(limit, NumberField::Number, value) < 1)
+    ensures (result == Err(CliFail::AboveMax)) == (object && is_variant(limit, NumberField::Number) && variant_field(limit, NumberField::Number, integer) && variant_field(limit, NumberField::Number, value) > 200)
+    ensures is_ok(result) == (object && (is_variant(limit, NumberField::Absent) || (is_variant(limit, NumberField::Number) && variant_field(limit, NumberField::Number, integer) && 1 <= variant_field(limit, NumberField::Number, value) && variant_field(limit, NumberField::Number, value) <= 200)))
+{
+    if !object { return Err(CliFail::Object); }
+    match limit {
+        NumberField::Absent => { return Ok(()); }
+        NumberField::Other => { return Err(CliFail::NotNumber); }
+        NumberField::Number(value, integer) => {
+            if !integer { return Err(CliFail::NotInteger); }
+            if value < 1 { return Err(CliFail::BelowMin); }
+            if value > cli_max() { return Err(CliFail::AboveMax); }
+            return Ok(());
+        }
+    }
+}
+
+pub fn settings_compare(kind: Option<SettingsKind>, object: bool, array: bool, changes: Vec<ChangeEntry>, confirmed: bool) -> Result<(), SettingsFail>
+    ensures (result == Err(SettingsFail::Kind)) == !is_some(kind)
+    ensures (is_some(kind) && some_val(kind) == SettingsKind::Read) ==> is_ok(result)
+    ensures (is_some(kind) && some_val(kind) == SettingsKind::Write) && object && array && len(changes) == 0 ==> is_ok(result) == confirmed
+    ensures (is_some(kind) && some_val(kind) == SettingsKind::Write) && (len(changes) > 64 || !confirmed || !object || !array) ==> !is_ok(result)
+{
+    match kind {
+        None => { return Err(SettingsFail::Kind); }
+        Some(SettingsKind::Read) => { return Ok(()); }
+        Some(SettingsKind::Write) => {}
+    }
+    if !object { return Err(SettingsFail::Object); }
+    if !array { return Err(SettingsFail::Changes); }
+    let n: i64 = len(changes);
     let mut i: i64 = 0;
-    while i < len(keys)
-        invariant 0 <= i && i <= len(keys) && len(keys) == len(facts)
-        decreases len(keys) - i
+    while i < n
+        invariant n == len(changes) && 0 <= i && i <= n
+        decreases n - i
     {
-        if facts[i] == 1 { return 4; }
-        if facts[i] == 2 { return 5; }
-        if !utf16_fits(vec_get::<String>(keys, i), key_max()) { return 6; }
-        if facts[i] == 3 { return 7; }
+        let change: ref ChangeEntry = vec_get::<ChangeEntry>(changes, i);
+        match change.shape {
+            EntryShape::NotObject => { return Err(SettingsFail::Entry); }
+            EntryShape::Object => {}
+        }
+        match change.key {
+            None => { return Err(SettingsFail::KeyType); }
+            Some(key) => {
+                if !utf16_fits(key, key_max()) { return Err(SettingsFail::KeyLength); }
+            }
+        }
+        if !change.has_value { return Err(SettingsFail::Value); }
         i = i + 1;
     }
-    if len(keys) > changes_max() { return 8; }
-    if !confirmed { return 9; }
-    return 0;
+    if n > changes_max() { return Err(SettingsFail::ListLength); }
+    if !confirmed { return Err(SettingsFail::Confirmed); }
+    return Ok(());
 }
 
-pub fn budget_verdict(object: bool, session: str, budget: str, choice: i64, size: i64) -> i64
-    ensures 0 <= result && result <= 6
-    ensures (result == 0) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(budget) == 36 && (forall j in 0..len(budget): id_byte(j, budget[j]))) && (choice == 1 || choice == 2) && 0 <= size && size <= 5)
+pub fn budget(object: bool, session: str, budget_id: str, choice: str, size: SizeField) -> Result<(), BudgetFail>
+    ensures is_ok(result) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(budget_id) == 36 && (forall j in 0..len(budget_id): id_byte(j, budget_id[j]))) && (string_eq(choice, "extend") || string_eq(choice, "end")) && !is_variant(size, SizeField::Other))
+    ensures (result == Err(BudgetFail::Object)) == !object
+    ensures object && !(len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) ==> result == Err(BudgetFail::SessionId)
 {
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if !id_ok(budget) { return 4; }
-    if choice != 1 && choice != 2 { return 5; }
-    if size < 0 || size > 5 { return 6; }
-    return 0;
+    if !object { return Err(BudgetFail::Object); }
+    if !id_ok(session) { return Err(BudgetFail::SessionId); }
+    if !id_ok(budget_id) { return Err(BudgetFail::BudgetId); }
+    match choice_of(choice) {
+        None => { return Err(BudgetFail::Choice); }
+        Some(_c) => {}
+    }
+    match size {
+        SizeField::Absent => { return Ok(()); }
+        SizeField::Size(_s) => { return Ok(()); }
+        SizeField::Other => { return Err(BudgetFail::Size); }
+    }
 }
 
-pub fn session_approval_verdict(object: bool, session: str, approval: i64) -> i64
-    ensures 0 <= result && result <= 4
-    ensures (result == 0) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && 0 <= approval && approval <= 3)
+pub fn session_approval(object: bool, session: str, approval: ApprovalField) -> Result<(), ApprovalFail>
+    ensures is_ok(result) == (object && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (is_variant(approval, ApprovalField::Null) || (is_variant(approval, ApprovalField::Text) && (string_eq(variant_field(approval, ApprovalField::Text, value), "ask") || string_eq(variant_field(approval, ApprovalField::Text, value), "workspace") || string_eq(variant_field(approval, ApprovalField::Text, value), "full")))))
+    ensures (result == Err(ApprovalFail::Object)) == !object
+    ensures object && !(len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) ==> result == Err(ApprovalFail::SessionId)
 {
-    if !object { return 2; }
-    if !id_ok(session) { return 3; }
-    if approval < 0 || approval > 3 { return 4; }
-    return 0;
+    if !object { return Err(ApprovalFail::Object); }
+    if !id_ok(session) { return Err(ApprovalFail::SessionId); }
+    match approval {
+        ApprovalField::Null => { return Ok(()); }
+        ApprovalField::Other => { return Err(ApprovalFail::Approval); }
+        ApprovalField::Text(value) => {
+            match approval_of(value) {
+                None => { return Err(ApprovalFail::Approval); }
+                Some(_m) => { return Ok(()); }
+            }
+        }
+    }
 }
