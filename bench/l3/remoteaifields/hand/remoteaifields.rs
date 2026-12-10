@@ -1,31 +1,58 @@
-pub fn name_chars() -> i64 { 80 }
-pub fn os_chars() -> i64 { 80 }
-pub fn version_chars() -> i64 { 40 }
-pub fn detail_chars() -> i64 { 160 }
-pub fn check_rows() -> i64 { 8 }
-pub fn device_id_max() -> i64 { 200 }
+// Lair dc75b4738, src/desktop/remote-ai-actions.ts; the InviteState / ServePhase orders are src/remote/shared.ts 328 / 979.
+// `listen_state` None = the door is not on (no listen field); Listen::Failed(tailscale, cloudflare) names the failed tunnels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Tunnel { pub enabled: bool, pub listening: bool }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Listen { Ok, Failed(bool, bool) }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Device { pub revoked: bool }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InviteState { Open, Used, Expired, Revoked }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Invite { pub state: InviteState }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Revocable { pub devices: usize, pub invites: usize }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RemoteError { DeviceIdInvalid, NameInvalid, DeviceGone }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ServePhase { Missing, Stopped, NeedsLogin, NeedsMachineAuth, Ready, On, Conflict, NeedsApproval, Denied, Error }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Settle { Fields, Rethrow, Partial }
 
-pub fn listen_state(door_on: bool, ts_enabled: bool, ts_listening_null: bool, cf_enabled: bool, cf_listening_null: bool) -> i64 {
-    if !door_on { return 0; }
-    let mut failed = 0;
-    if ts_enabled && !ts_listening_null { failed += 1; }
-    if cf_enabled && !cf_listening_null { failed += 2; }
-    if failed == 0 { return 1; }
-    2 + failed
+pub fn name_chars() -> usize { 80 }
+pub fn os_chars() -> usize { 80 }
+pub fn version_chars() -> usize { 40 }
+pub fn detail_chars() -> usize { 160 }
+pub fn check_rows() -> usize { 8 }
+pub fn device_id_max() -> usize { 200 }
+
+pub fn listen_state(door_on: bool, tailscale: Tunnel, cloudflare: Tunnel) -> Option<Listen> {
+    if !door_on { return None; }
+    let ts = tailscale.enabled && tailscale.listening;
+    let cf = cloudflare.enabled && cloudflare.listening;
+    if !ts && !cf { return Some(Listen::Ok); }
+    Some(Listen::Failed(ts, cf))
 }
 
-fn count_flags(flags: &[i64], wanted: i64) -> usize {
-    let mut count = 0;
+pub fn revocable(devices: &[Device], invites: &[Invite]) -> Revocable {
+    let device_total = devices.len();
+    let mut live = 0;
     let mut i = 0;
-    while i < flags.len() {
-        if flags[i] == wanted { count += 1; }
+    while i < device_total {
+        let device = devices[i];
+        if !device.revoked { live += 1; }
         i += 1;
     }
-    count
+    let invite_total = invites.len();
+    let mut open = 0;
+    let mut j = 0;
+    while j < invite_total {
+        let invite = invites[j];
+        if invite.state == InviteState::Open { open += 1; }
+        j += 1;
+    }
+    Revocable { devices: live, invites: open }
 }
-
-pub fn live_devices(revoked: &[i64]) -> i64 { count_flags(revoked, 0) as i64 }
-pub fn open_invites(open: &[i64]) -> i64 { count_flags(open, 1) as i64 }
 
 fn utf16_units(bytes: &[u8], mut i: usize, end: usize, limit: usize) -> usize {
     let mut units = 0;
@@ -74,44 +101,57 @@ fn trim_bounds(bytes: &[u8]) -> (usize, usize) {
     (left, right)
 }
 
-pub fn device_id_code(is_text: bool, value: &str) -> i64 {
-    if !is_text || value.is_empty() { return 1; }
-    if utf16_units(value.as_bytes(), 0, value.len(), device_id_max() as usize) > device_id_max() as usize {
-        return 1;
-    }
-    0
-}
-
-pub fn name_code(is_text: bool, value: &str) -> i64 {
-    if !is_text { return 1; }
+pub fn device_id_of(is_text: bool, value: &str) -> Result<(), RemoteError> {
     let bytes = value.as_bytes();
-    let (left, right) = trim_bounds(bytes);
-    if left == right || utf16_units(bytes, left, right, name_chars() as usize) > name_chars() as usize {
-        return 1;
+    let total = bytes.len();
+    if !is_text || total == 0 { return Err(RemoteError::DeviceIdInvalid); }
+    if utf16_units(bytes, 0, total, device_id_max()) > device_id_max() {
+        return Err(RemoteError::DeviceIdInvalid);
     }
-    0
+    Ok(())
 }
 
-pub fn name_trimmed(value: &str) -> String {
-    let (left, right) = trim_bounds(value.as_bytes());
-    value[left..right].to_owned()
+// Returns the trimmed name.
+pub fn name_of(is_text: bool, value: &str) -> Result<String, RemoteError> {
+    if !is_text { return Err(RemoteError::NameInvalid); }
+    let bytes = value.as_bytes();
+    let bounds = trim_bounds(bytes);
+    if bounds.0 == bounds.1 || utf16_units(bytes, bounds.0, bounds.1, name_chars()) > name_chars() {
+        return Err(RemoteError::NameInvalid);
+    }
+    let mut out = String::new();
+    if value.is_char_boundary(bounds.0) && value.is_char_boundary(bounds.1) {
+        out.push_str(&value[bounds.0..bounds.1]);
+    }
+    Ok(out)
 }
 
-pub fn needs_human(phase: &str, approval_opened: bool, not_owned_off: bool) -> i64 {
-    if not_owned_off || approval_opened { return 1; }
-    if phase == "needs-approval" || phase == "needs-login" || phase == "needs-machine-auth"
-        || phase == "stopped" || phase == "missing" || phase == "denied" || phase == "conflict"
-    { return 1; }
-    0
+pub fn needs_human(phase: ServePhase, approval_opened: bool, not_owned_off: bool) -> bool {
+    if not_owned_off || approval_opened { return true; }
+    match phase {
+        ServePhase::NeedsApproval => { true }
+        ServePhase::NeedsLogin => { true }
+        ServePhase::NeedsMachineAuth => { true }
+        ServePhase::Stopped => { true }
+        ServePhase::Missing => { true }
+        ServePhase::Denied => { true }
+        ServePhase::Conflict => { true }
+        _ => { false }
+    }
 }
 
-pub fn device_live_code(found: bool, revoked: bool) -> i64 {
-    if !found || revoked { return 1; }
-    0
+pub fn live_device(device: Option<Device>) -> Result<(), RemoteError> {
+    match device {
+        None => { Err(RemoteError::DeviceGone) }
+        Some(found) => {
+            if found.revoked { return Err(RemoteError::DeviceGone); }
+            Ok(())
+        }
+    }
 }
 
-pub fn settle_code(run_failed: bool, before: bool, reflected_after: bool) -> i64 {
-    if !run_failed { return 0; }
-    if before || !reflected_after { return 1; }
-    2
+pub fn settle(run_failed: bool, before: bool, reflected_after: bool) -> Settle {
+    if !run_failed { return Settle::Fields; }
+    if before || !reflected_after { return Settle::Rethrow; }
+    Settle::Partial
 }

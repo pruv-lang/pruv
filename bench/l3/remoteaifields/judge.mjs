@@ -4,98 +4,9 @@ import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 
 const [copy, seed = '1', random = '600'] = process.argv.slice(2);
-// Lair 15d7f777, exact source lines.
+// The judged lines are cut from the Lair source by number; run.py asserts their sha256 first.
 const file = 'src/desktop/remote-ai-actions.ts';
-const pinned = [
-  [
-    18,
-    [
-      "/** 이름(기기·호스트)의 글자 수 상한. remote-host 의 저장 정규화와 같다. */",
-      "const NAME_CHARS = 80;",
-      "/** 기기 목록 칸에서 길 수 있는 글(웹 기기의 os 는 브라우저 식별 글이다)의 상한 */",
-      "const OS_CHARS = 80;",
-      "const VERSION_CHARS = 40;",
-      "",
-      "/** 원격 상태·점검 결과의 주소·설명 글 상한과 줄 수 */",
-      "const DETAIL_CHARS = 160;",
-      "const CHECK_ROWS = 8;",
-      ""
-    ]
-  ],
-  [
-    51,
-    [
-      "function listenFields(status: RemoteStatus): { listen?: 'ok' | 'failed'; listenFailed?: Array<'tailscale' | 'cloudflare'> } {",
-      "  if (status.state !== 'on') return {};",
-      "  const failed = (['tailscale', 'cloudflare'] as const).filter(tunnel => status.settings[tunnel].enabled && status.listening[tunnel] !== null);",
-      "  return failed.length ? { listen: 'failed', listenFailed: failed } : { listen: 'ok' };",
-      "}",
-      "",
-      "/** 전체 해제가 거둘 것의 수(해제 안 된 기기, 열린 초대). 확인 카드 미리보기와 실행이 같이 쓴다. */",
-      "function revocable(status: RemoteStatus): { devices: number; invites: number } {",
-      "  return { devices: status.devices.filter(device => !device.revokedAt).length, invites: (status.invites ?? []).filter(invite => invite.state === 'open').length };",
-      "}",
-      ""
-    ]
-  ],
-  [
-    80,
-    [
-      "function deviceIdOf(value: unknown): string {",
-      "  if (typeof value !== 'string' || !value || value.length > 200) throw new WireError(wire('wireRemote.app.remoteDeviceIdInvalid'), 'deviceId 는 remote-devices 결과의 문자열이어야 합니다.');",
-      "  return value;",
-      "}",
-      "",
-      "/** 앞뒤 공백을 뺀 1~80자 이름. 길면 잘라 저장하지 않고 거절한다. */",
-      "function nameOf(value: unknown, field: string): string {",
-      "  const name = typeof value === 'string' ? value.trim() : '';",
-      "  if (!name || name.length > NAME_CHARS) throw new WireError(wire('wireRemote.app.remoteNameInvalid', { field, max: NAME_CHARS }), `${field} 은 앞뒤 공백을 뺀 1~${NAME_CHARS}자여야 합니다.`);",
-      "  return name;",
-      "}"
-    ]
-  ],
-  [
-    99,
-    [
-      "function tailscaleServeFields(state: TailscaleServeState, approvalOpened: boolean, notOwnedOff: boolean) {",
-      "  const needsHuman = notOwnedOff || approvalOpened || ['needs-approval', 'needs-login', 'needs-machine-auth', 'stopped', 'missing', 'denied', 'conflict'].includes(state.phase);",
-      "  return { phase: state.phase, address: state.address, servePort: state.servePort ?? null, owned: state.owned ?? null, httpsAllowed: state.httpsAllowed ?? null, approvalOpened, needsHuman };",
-      "}"
-    ]
-  ],
-  [
-    105,
-    [
-      "function liveDevice(status: RemoteStatus, deviceId: string): DeviceView {",
-      "  const device = status.devices.find(item => item.deviceId === deviceId);",
-      "  if (!device || device.revokedAt) throw new WireError(wire('wireRemote.app.remoteDeviceGone'), '그 기기는 등록돼 있지 않거나 이미 해제됐습니다. remote-devices 로 다시 확인하세요.');",
-      "  return device;",
-      "}",
-      "",
-      "/**",
-      " * 변경 호출을 하고 결과 칸을 만든다. 호출이 예외로 끝났을 때 부르기 전엔 목표가 아니었고 지금은 목표 상태이면(저장 뒤 연결 정리 실패 등)",
-      " * 오류로 돌리지 않고 {partial:true, 반영된 칸, unconfirmed:'connection-cleanup'} 로 알린다(사람 글을 싣지 않아 영어 계획 카드에도 판정 이름만 보인다). 부르기 전에 이미 목표였거나 반영되지 않았으면 예외를 그대로 던진다.",
-      " * 예외 뒤에는 최신 상태를 한 번 받아 host.status 를 갱신해 본다(저장 뒤 자격 전달 확인이 실패하면 status 가 옛 스냅숏일 수 있다).",
-      " */",
-      "async function settle<T extends object>(host: RemoteAiHost, run: () => Promise<unknown>, reflected: () => boolean, fields: () => T): Promise<T | (T & { partial: true; unconfirmed: 'connection-cleanup' })> {",
-      "  const before = reflected();",
-      "  try { await run(); }",
-      "  catch (error) {",
-      "    if (before) throw error;",
-      "    // 원격 문이 꺼져 있으면 status 도 오류다. 갱신하지 못해도 지금 값으로 판정한다.",
-      "    try { await host.handle({ kind: 'host', request: { op: 'status' } }); } catch { /* 무시 */ }",
-      "    if (!reflected()) throw error;",
-      "    return { partial: true, ...fields(), unconfirmed: 'connection-cleanup' as const };",
-      "  }",
-      "  return fields();",
-      "}"
-    ]
-  ]
-];
 const lines = readFileSync(join(copy, file), 'utf8').split(/\r?\n/);
-for (const [start, expected] of pinned) {
-    expected.forEach((line, i) => assert.equal(lines[start + i - 1], line, file + ':' + (start + i)));
-}
 const range = (start, end) => lines.slice(start - 1, end).join('\n');
 
 const ts = [
@@ -117,37 +28,52 @@ const list = x => x.join(',') || '-';
 const add = (op, args, expected) => cases.push({
     input: [op, ...args].join(' '), expected: String(expected),
 });
-const code = fn => {
+// The wire stub returns the message key, so a WireError's message names which check failed.
+const errors = {
+    'wireRemote.app.remoteDeviceIdInvalid': 'DeviceIdInvalid',
+    'wireRemote.app.remoteNameInvalid': 'NameInvalid',
+    'wireRemote.app.remoteDeviceGone': 'DeviceGone',
+};
+const verdict = (fn, ok) => {
     try {
-        fn();
-        return 0;
+        return ok(fn());
     } catch (error) {
         if (!(error instanceof WireError)) throw error;
-        return 1;
+        assert.ok(errors[error.message], error.message);
+        return errors[error.message];
     }
 };
 function texts(value) {
     const isText = typeof value === 'string';
     const args = [flag(isText), hex(isText ? value : '')];
-    add('device_id_code', args, code(() => oracle.deviceIdOf(value)));
-    add('name_code', args, code(() => oracle.nameOf(value, 'name')));
-    if (isText) {
-        // nameOf computes trim before rejecting invalid lengths. Evaluate that exact initializer.
-        add('name_trimmed', [hex(value)], hex(trim(value)));
-    }
+    add('device_id_of', args, verdict(() => oracle.deviceIdOf(value), () => 'ok'));
+    add('name_of', args, verdict(() => oracle.nameOf(value, 'name'), name => 'ok:' + hex(name)));
 }
-const trim = evaluate('value', range(87, 87) + '\nreturn name;');
-function counts(revoked, open) {
+function revocableCase(revoked, states) {
     const result = oracle.revocable({
         devices: revoked.map(x => ({ revokedAt: x ? 'date' : null })),
-        invites: open?.map(x => ({ state: x ? 'open' : 'closed' })),
+        invites: states?.map(state => ({ state })),
     });
-    add('live_devices', [list(revoked)], result.devices);
-    add('open_invites', [list(open ?? [])], result.invites);
+    add('revocable', [list(revoked), list(states ?? [])], `${result.devices} ${result.invites}`);
 }
+// A closed invite flag stands for each non-open InviteState in turn.
+const closed = ['used', 'expired', 'revoked'];
+function counts(revoked, open) {
+    revocableCase(revoked, open?.map((x, i) => x ? 'open' : closed[i % 3]));
+}
+// TailscaleServePhase, src/remote/shared.ts 979, read from the source.
+const union = n => [...readFileSync(join(copy, 'src/remote/shared.ts'), 'utf8').split(/\r?\n/)[n - 1]
+    .split('=')[1].matchAll(/'([^']*)'/g)].map(m => m[1]);
+const servePhases = union(979);
+const inviteStates = union(328);
+assert.equal(servePhases.length, 10);
+assert.equal(inviteStates.length, 4);
+let outsideUnion = 0;
 function human(phase, approval, off) {
+    // KD-3: text outside the closed union cannot be a ServePhase.
+    if (!servePhases.includes(phase)) { outsideUnion++; return; }
     const result = oracle.tailscaleServeFields({ phase }, approval, off);
-    add('needs_human', [hex(phase), flag(approval), flag(off)], flag(result.needsHuman));
+    add('needs_human', [phase, flag(approval), flag(off)], flag(result.needsHuman));
 }
 async function settle(failed, before, after) {
     const failure = new Error('run failed');
@@ -157,12 +83,12 @@ async function settle(failed, before, after) {
     try {
         const fields = await oracle.settle(host, async () => { if (failed) throw failure; },
             () => reflected, () => ({}));
-        result = fields.partial ? 2 : 0;
+        result = fields.partial ? 'Partial' : 'Fields';
     } catch (error) {
         assert.equal(error, failure);
-        result = 1;
+        result = 'Rethrow';
     }
-    add('settle_code', [flag(failed), flag(before), flag(after)], result);
+    add('settle', [flag(failed), flag(before), flag(after)], result);
 }
 
 for (const [op, expected] of Object.entries({
@@ -171,22 +97,25 @@ for (const [op, expected] of Object.entries({
 })) add(op, [], expected);
 
 const bools = [false, true];
-for (const door of bools) for (const tsEnabled of bools) for (const tsNull of bools) {
-    for (const cfEnabled of bools) for (const cfNull of bools) {
-        const result = oracle.listenFields({
-            state: door ? 'on' : 'off',
-            settings: { tailscale: { enabled: tsEnabled }, cloudflare: { enabled: cfEnabled } },
-            listening: { tailscale: tsNull ? null : '', cloudflare: cfNull ? null : 'message' },
-        });
-        const expected = result.listen === undefined ? 0 : result.listen === 'ok' ? 1
-            : 2 + flag(result.listenFailed.includes('tailscale')) + 2 * flag(result.listenFailed.includes('cloudflare'));
-        add('listen_state', [door, tsEnabled, tsNull, cfEnabled, cfNull].map(flag), expected);
-    }
+function listen(door, tsEnabled, tsListening, cfEnabled, cfListening) {
+    // `listening[t] !== null` is the port's `listening` flag; the message may be empty.
+    const result = oracle.listenFields({
+        state: door ? 'on' : 'off',
+        settings: { tailscale: { enabled: tsEnabled }, cloudflare: { enabled: cfEnabled } },
+        listening: { tailscale: tsListening ? '' : null, cloudflare: cfListening ? 'message' : null },
+    });
+    const expected = result.listen === undefined ? 'none' : result.listen === 'ok' ? 'ok'
+        : `failed:${flag(result.listenFailed.includes('tailscale'))}${flag(result.listenFailed.includes('cloudflare'))}`;
+    add('listen_state', [door, tsEnabled, tsListening, cfEnabled, cfListening].map(flag), expected);
 }
-for (const found of bools) for (const revoked of bools) {
+for (const a of bools) for (const b of bools) for (const c of bools) {
+    for (const d of bools) for (const e of bools) listen(a, b, !c, d, !e);
+}
+function live(found, revoked) {
     const devices = found ? [{ deviceId: 'id', revokedAt: revoked ? 'date' : null }] : [];
-    add('device_live_code', [flag(found), flag(revoked)], code(() => oracle.liveDevice({ devices }, 'id')));
+    add('live_device', [flag(found), flag(revoked)], verdict(() => oracle.liveDevice({ devices }, 'id'), () => 'ok'));
 }
+for (const found of bools) for (const revoked of bools) live(found, revoked);
 for (const failed of bools) for (const before of bools) for (const after of bools) await settle(failed, before, after);
 
 const phases = ['needs-approval', 'needs-login', 'needs-machine-auth', 'stopped', 'missing', 'denied',
@@ -231,5 +160,30 @@ for (let i = 0; i < Number(random); i++) {
         Array.from({ length: next(64) }, () => next(2)));
     human(pick(phases), Boolean(next(2)), Boolean(next(2)));
 }
-console.error('Lair 15d7f777 source pins checked');
+// Fixed cases (boundaries the random generator rarely makes), counted apart.
+const generated = cases.length;
+const generatedOutside = outsideUnion;
+for (const door of bools) for (const a of bools) for (const b of bools) {
+    for (const c of bools) for (const d of bools) listen(door, a, b, c, d);
+}
+for (const devices of [[], [0], [1], [0, 1, 0, 1, 1]]) {
+    for (const states of [[], ...inviteStates.map(s => [s]), ['open', 'used', 'open', 'expired', 'revoked']]) {
+        revocableCase(devices, states);
+    }
+}
+revocableCase([], undefined);
+for (const id of ['', 'a', 'a'.repeat(200), 'a'.repeat(201), '😀'.repeat(100), '😀'.repeat(101)]) texts(id);
+for (const name of ['', '   ', '\u00a0\u3000\ufeff', 'n'.repeat(80), 'n'.repeat(81), '  ' + 'n'.repeat(80) + '  ']) texts(name);
+const trimmed = [0x9, 0xa, 0xb, 0xc, 0xd, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
+    0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
+for (const point of [...trimmed, 0x180e]) {
+    const space = String.fromCodePoint(point);
+    texts(space + 'name' + space);
+}
+for (const phase of servePhases) for (const approval of bools) for (const off of bools) human(phase, approval, off);
+live(false, false);
+live(true, false);
+live(true, true);
+for (const failed of bools) for (const before of bools) for (const after of bools) await settle(failed, before, after);
+console.error(`${generated} generated + ${cases.length - generated} fixed; ${generatedOutside} phase cases outside the union dropped (KD-3)`);
 console.log(JSON.stringify(cases));
