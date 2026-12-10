@@ -1,4 +1,4 @@
-"""LMAP-EU runner: generated cases judged by Node on the Lair source lines at 5ee126a9 (judged kinds) or by the hand Rust
+"""LMAP-EU / LMAP-ZI runner: generated cases judged by Node on the Lair source lines at dc75b4738 (judged kinds) or by the hand Rust
 (hand-compared kinds, README.md "Gaps"), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the
 structure check against hand; smoke perf cells.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
@@ -9,8 +9,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LIB = HERE.parent / 'lib'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '5ee126a9'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -19,23 +19,31 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
-ap.add_argument('--lair-copy', help='a folder holding src/backend/restore.ts and backup.ts at LAIR_COMMIT')
+ap.add_argument('--lair-copy', help='a folder holding src/backend/restore.ts, backup.ts and store.ts at LAIR_COMMIT')
 args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 ROOT = HERE / 'root.pruv'
 
-# (file, first line, last line, sha256[:16] of the lines joined by '\n'), in the order they are concatenated
+# (file, first line, last line, sha256[:16] of the lines joined by '\n', text before, text after), in the order they are
+# concatenated
 PIECES = [
-    ('src/backend/restore.ts', 17, 28, '77f1a4b136b9ea17'),    # PLAN .. LEFTOVER
-    ('src/backend/restore.ts', 74, 84, '661a23c573364323'),    # safeEntry
-    ('src/backend/restore.ts', 179, 204, '2d891cd16232e867'),  # findJobUpgradeBackup
-    ('src/backend/restore.ts', 541, 548, 'cade7f1b34076007'),  # readLastRestore
-    ('src/backend/backup.ts', 102, 110, 'ac233a7da92f2178'),   # tagOutcome, backupOutcomeOf
-    ('src/backend/backup.ts', 519, 530, 'f3a61f2a5c1a3d35'),   # UPDATE_JOB_ID, upgradeBackupFolder, upgradeBackupName
+    ('src/backend/store.ts', 6107, 6107, '1d0e24211cd566be', '', ''),        # STORE_VERSION
+    ('src/backend/restore.ts', 18, 29, '77f1a4b136b9ea17', '', ''),        # PLAN .. LEFTOVER
+    ('src/backend/restore.ts', 75, 85, '661a23c573364323', '', ''),        # safeEntry
+    ('src/backend/restore.ts', 94, 98, '53c9de19715a046a',           # inspectRecordsBackup's inside-data block
+     'async function insideData(root, dataDirectory) {', '}'),
+    ('src/backend/restore.ts', 184, 188, '3fe144a66663cc33', '', ''),      # requireSameRecordsBackup
+    ('src/backend/restore.ts', 196, 221, '2d891cd16232e867', '', ''),      # findJobUpgradeBackup
+    ('src/backend/restore.ts', 563, 570, 'cade7f1b34076007', '', ''),      # readLastRestore
+    ('src/backend/backup.ts', 102, 110, 'ac233a7da92f2178', '', ''),       # tagOutcome, backupOutcomeOf
+    ('src/backend/backup.ts', 521, 532, 'f3a61f2a5c1a3d35', '', ''),       # UPDATE_JOB_ID, upgradeBackupFolder, upgradeBackupName
 ]
 # the imports the copied lines call; each reads the case's world from globalThis.G (judge.mjs)
-HEADER = """import { basename, dirname, isAbsolute, join } from 'node:path';
-const STORE_VERSION = 66;
+HEADER = """import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+class WireError extends Error { constructor(text) { super(text.key); this.text = text; } }
+class RestorePrepareError extends Error { constructor(_kind, text) { super(text.key); this.text = text; } }
+function wire(key) { return { key }; }
+function recordsBackupFingerprint(backup) { return backup.fingerprint; }
 async function realpath(p) { return p; }
 async function readdir(folder, _o) {
   const d = globalThis.G.dirs?.[folder];
@@ -51,7 +59,7 @@ function readFileSync(_p, _e) { const t = globalThis.G.last; if (t === undefined
 function lastRestoreFile(d) { return join(d, 'last-restore.json'); }
 function isWireText(_v) { return false; }
 """
-EXPORTS = 'export { safeEntry, LEFTOVER, tagOutcome };\n'
+EXPORTS = 'export { safeEntry, LEFTOVER, tagOutcome, insideData };\n'
 ISO_PARSE = (r"function isoParse(s: string): number { return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"
              r"(T([01]\d|2[0-4]):[0-5]\d:[0-5]\d(\.\d{3})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d))?$/.test(s) ? Date.parse(s) : NaN; }")
 # KD-1 (createdAt is ISO only) and KD-4 (format numbers saturate at 2^31-1); KD-2 / KD-3 live in pieces not judged here
@@ -67,7 +75,7 @@ def lair_copy():
     dst.mkdir()
     texts = {}
     parts = []
-    for f, a, b, want in PIECES:
+    for f, a, b, want, before, after in PIECES:
         if f not in texts:
             texts[f] = ((Path(args.lair_copy) / f).read_text() if args.lair_copy else
                         subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True,
@@ -75,7 +83,7 @@ def lair_copy():
         piece = '\n'.join(texts[f][a - 1:b])
         got = hashlib.sha256(piece.encode()).hexdigest()[:16]
         assert got == want, (f, a, b, got)
-        parts.append(piece)
+        parts.append('\n'.join(x for x in (before, piece, after) if x))
     s = HEADER + '\n'.join(parts) + '\n' + EXPORTS
     (dst / 'restore.ts').write_text(s)
     for old, new in KD:
@@ -165,6 +173,62 @@ def gen_cases():
            {'backupOutcome': 'str'}, {'backupOutcome': {}}]
     cs += [{'p': 'T', 'value': v, 'of': o} for v in vals for o in ofs]
     cs += [gen_job(r) for _ in range(args.random)]
+    n_generated = len(cs)
+    cs += fixed_judged()
+    print(f'judged generated {n_generated}, fixed {len(cs) - n_generated}')
+    return cs
+
+
+# every text input with each U+0000..U+001F, `"`, `\\`, U+2028, U+2029, U+FEFF before and after it, and the empty text.
+# A lone surrogate cannot be a Rust str: the host decides that before the entries (README "Gaps").
+ODD = [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def odd(base):
+    return [''] + [base + x for x in ODD] + [x + base for x in ODD]
+
+
+def job_case(job=None, format=67, name='lair-backup-20261204-093000-format66-to-67', kind='lair-next-records-backup',
+             created=TIMES[0], update='JOB', entries=1):
+    job = IDS[0] if job is None else job
+    es = [{'name': name, 'dir': True}] if entries else []
+    m = {'format': kind, 'createdAt': created, 'updateJob': job if update == 'JOB' else update}
+    return {'p': 'J', 'job': job, 'format': format,
+            'g': {'dirs': {'/d 갱신 전 백업': es}, 'manifests': {f'/d 갱신 전 백업/{name}/manifest.json': m}}}
+
+
+def fixed_judged():
+    cs = []
+    for p in odd('attachments/a'):
+        cs += [{'p': 'S', 'path': p, 'archive': a} for a in (False, True)]
+    cs += [{'p': 'S', 'path': p, 'archive': True} for p in odd('archive/archive.sqlite') + odd('archive/files/ab/' + SHA)]
+    cs += [{'p': 'U', 'name': n} for n in odd(UPG[0])]
+    cs += [{'p': 'V', 'id': i} for i in odd(IDS[0])]
+    cs += [{'p': 'F', 'dir': '/a/d' + x} for x in ODD] + [{'p': 'F', 'dir': '/a/' + x + 'd'} for x in ODD]
+    cs += [{'p': 'X', 'name': n} for n in odd(LEFT[0]) + odd(LEFT[1])]
+    for o in odd('restored') + odd('rolled-back') + odd('stuck'):
+        cs.append({'p': 'R', 'g': {'last': json.dumps({'at': 'a', 'ok': True, 'outcome': o})}})
+    cs += [{'p': 'R', 'g': {'last': json.dumps({'at': a, 'ok': True, 'outcome': 'stuck'})}} for a in odd('a')]
+    # inside the data folder: `/` and a child, data equal to the path, a sibling sharing the prefix
+    pairs = [('/x', '/'), ('/', '/'), ('/', '/x'), ('/d', '/d'), ('/d/e', '/d'), ('/d/e', '/d/'), ('/d', '/d/'), ('/d/', '/d/'),
+             ('/dx', '/d'), ('/dx/e', '/d'), ('/dx', '/d/'), ('/d', '/dx'), ('/d/e', '/d/e/f'), ('', ''), ('/d', ''), ('', '/d')]
+    pairs += [(p, '/d') for p in odd('/d/e')] + [('/d/e', d) for d in odd('/d')]
+    cs += [{'p': 'N', 'root': a, 'data': b} for a, b in pairs]
+    gs = [('/b', '/b', 'f', 'f'), ('/b', '/b', 'f', 'g'), ('/b', '/c', 'f', 'f'), ('/b', '/c', 'f', 'g'), ('', '', '', ''),
+          ('/b', '/b', '', 'f'), ('/b', '/b', 'f', '')]
+    for x in odd('/b'):
+        gs += [(x, '/b', 'f', 'f'), ('/b', x, 'f', 'f'), (x, x, 'f', 'f')]
+    for x in odd('f'):
+        gs += [('/b', '/b', x, 'f'), ('/b', '/b', 'f', x), ('/b', '/b', x, x)]
+    cs += [{'p': 'G', 'path': a, 'planPath': b, 'fp': d, 'planFp': e} for a, b, d, e in gs]
+    # STORE_VERSION 67: a backup upgraded from 66 / 67 is picked, from 68 is not
+    cs += [job_case(name=f'lair-backup-20261204-093000-format{k}-to-67') for k in (65, 66, 67, 68)]
+    cs += [job_case(job=j) for j in odd(IDS[0])]
+    cs += [job_case(name=n) for n in odd('lair-backup-20261204-093000-format66-to-67') if n and '/' not in n]
+    cs += [job_case(kind=k) for k in odd('lair-next-records-backup')]
+    cs += [job_case(created=k) for k in odd(TIMES[0])]
+    cs += [job_case(update=k) for k in odd(IDS[0])]
+    cs.append(job_case(entries=0))
     return cs
 
 
@@ -176,6 +240,10 @@ def harness_line(cs):
         return f"{p} {hx(cs['name'])}"
     if p == 'V':
         return f"V {hx(cs['id'])}"
+    if p == 'N':
+        return f"N {hx(cs['root'])} {hx(cs['data'])}"
+    if p == 'G':
+        return f"G {hx(cs['path'])} {hx(cs['planPath'])} {hx(cs['fp'])} {hx(cs['planFp'])}"
     if p == 'F':
         return f"F {hx(cs['dir'])}"
     if p == 'R':
@@ -266,10 +334,62 @@ def hand_lines():
                             L.append(f'K {hx(n)} {pe} {ls} {d} {lk} {rs}')
     for o in ['restored', 'rolled-back', 'stuck', 'Restored', '', 'stuck ']:
         L.append(f'E {hx(o)}')
+    n_generated = len(L)
+    L += fixed_hand()
+    print(f'hand-compared generated {n_generated}, fixed {len(L) - n_generated}')
     return L
 
 
-OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+def manifest_line(**kw):
+    m = dict(raw=0, parsed=1, null=0, format='lair-next-records-backup', one=1, dbt=1, db='lair.sqlite', uvn=1, tt=1, fa=1,
+             cs=1, integ='ok', match=1, miss=1, uv=67, arp=1, aro=1, arf='archive/archive.sqlite', aruvs=1, aruv=1, aris=1,
+             ari='ok', arsz=1, arsha=SHA, arfs=1)
+    m.update(kw)
+    return ' '.join(['M'] + [hx(v) if isinstance(v, str) else str(v) for v in m.values()])
+
+
+def table_line(a, b, head=None):
+    """a: (name, rows, sha kind, sha); b: (name, rows, sha). head = (schema_same, version_same) makes a W line."""
+    cols = [lst([hx(x[0]) for x in a]), lst([str(x[1]) for x in a]), lst([str(x[2]) for x in a]), lst([hx(x[3]) for x in a]),
+            lst([hx(x[0]) for x in b]), lst([str(x[1]) for x in b]), lst([hx(x[2]) for x in b])]
+    return ' '.join((['Q'] if head is None else ['W', str(head[0]), str(head[1])]) + cols)
+
+
+def fixed_hand():
+    L = [manifest_line()]
+    for uv in (66, 67, 68):
+        L.append(manifest_line(uv=uv))
+        L.append(manifest_line(uv=uv, arp=0))
+    L += [manifest_line(raw=52428800), manifest_line(raw=52428801), manifest_line(aruv=2), manifest_line(aruv=-1)]
+    for key, base in (('format', 'lair-next-records-backup'), ('db', 'lair.sqlite'), ('integ', 'ok'),
+                      ('arf', 'archive/archive.sqlite'), ('ari', 'ok'), ('arsha', SHA)):
+        L += [manifest_line(**{key: t}) for t in odd(base)]
+    one = [('t', 1, 1, 's')]
+    dig = [('t', 1, 's')]
+    L += [table_line([], []), table_line(one, []), table_line([], dig), table_line(one, dig)]
+    for sc in (0, 1):
+        for vs in (0, 1):
+            L += [table_line(one, dig, (sc, vs)), table_line([], [], (sc, vs)), table_line(one, [], (sc, vs))]
+    for t in odd('t'):
+        L += [table_line([(t, 1, 1, 's')], dig), table_line(one, [(t, 1, 's')]), table_line([(t, 1, 1, 's')], [(t, 1, 's')])]
+    for s in odd('s'):
+        L += [table_line([('t', 1, 1, s)], dig), table_line([('t', 1, 1, s)], [('t', 1, s)])]
+    for p in odd('attachments/a'):
+        L.append(f'I {hx(p)} 1 {hx(SHA)} 0')
+    L += [f'I {hx("attachments/a")} 1 {hx(s)} 0' for s in odd(SHA)]
+    L += [f'P {hx(p)}' for p in odd('/d/e')]
+    for p in odd('/d/e'):
+        L.append(f'D {hx(p)} {hx("/d")}')
+    for d in odd('/d'):
+        L.append(f'D {hx("/d/e")} {hx(d)}')
+    L += [f'D {hx(a)} {hx(b)}' for a, b in (('/x', '/'), ('/', '/'), ('/d', '/d'), ('/dx', '/d'), ('/d/e', '/d/'))]
+    for part in ('lair.sqlite', 'attachments', 'outcomes', 'project-sources', 'boards', 'archive'):
+        L += [f'B {hx(p)}' for p in odd(part)]
+        L += ['C ' + lst([hx(p)]) for p in odd(part)]
+    L += ['C _', 'O _', 'Y _', 'O 3,3,3', 'O 1,2,1,2,1,2']
+    L += [f'K {hx(n)} 0 0 1 0 1' for n in odd(LEFT[0])]
+    L += [f'E {hx(o)}' for o in odd('restored') + odd('rolled-back') + odd('stuck')]
+    return L
 
 
 def build(backend, tag, root=None):
@@ -286,7 +406,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/restorerec.rs')).replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+                       .replace('@HAND@', str(HERE / 'hand/restorerec.rs')))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -355,24 +475,33 @@ def run_cases(cases, expect, nhand):
 
 # ---------------------------------------------------------------- mutants (string edits of root.pruv)
 MUTANTS = [
-    ('safe_len', 'if n == 0 || utf16_len(path) > 4096 || path[0] == 47 {', 'if n == 0 || len(path) > 4096 || path[0] == 47 {'),
+    ('safe_len', 'if n == 0 || n > 16384 || utf16_len(path) > 4096 || path[0] == 47 {', 'if n == 0 || n > 4096 || path[0] == 47 {'),
     ('archive_db', 'if n == 22 && eq_range(path, 0, "archive/archive.sqlite", 0, 22) {', 'if n == 21 && eq_range(path, 0, "archive/archive.sqlite", 0, 21) {'),
-    ('sha_prefix', '&& path[17] == path[14]\n      && path[18] == path[15];', '&& path[17] == path[14];'),
+    ('sha_prefix', '&& h2 == h0 && h3 == h1;', '&& h2 == h0;'),
     ('dot_part', 'if s == n || path[s] == 47 || path[s] == 46 {', 'if s == n || path[s] == 47 {'),
     ('bytes_cap', 'if s > 4611686018427387904 {', 'if s > 4611686018427387905 {'),
-    ('uv_ceil', 'if uv_ceil > store_version() {', 'if uv_ceil >= store_version() {'),
-    ('ar_newer', 'if ar_uv > archive_version() {', 'if ar_uv > archive_version() + 1 {'),
-    ('ar_integrity', 'if !string_eq(ar_integrity, "ok") {\n      return 3;', 'if false {\n      return 3;'),
-    ('rows_undef', 'if a_rows[i] != 0 - 9223372036854775807 - 1 || a_sha_kind[i] != 0 {', 'if a_sha_kind[i] != 0 {'),
-    ('upg_time', 'if run_end(name, 21) != 27 {', 'if run_end(name, 21) < 26 {'),
+    ('uv_ceil', 'if m.uv_ceil > store_version() {', 'if m.uv_ceil >= store_version() {'),
+    ('ar_newer', 'return 1;', 'return 2;'),
+    ('ar_integrity', 'if !string_eq(m.ar_integrity, "ok") {', 'if false {'),
+    ('rows_undef', 'if x.rows_kind != RowsKind::Undefined || x.sha_kind != ShaKind::Undefined {', 'if x.sha_kind != ShaKind::Undefined {'),
+    ('upg_time', 'if digit_run(name, 21).end != 27 {', 'if digit_run(name, 21).end < 26 {'),
     ('upg_sat', 'if v > 2147483647 {', 'if v > 2147483648 {'),
-    ('other_min', 'if !has_other || at > newest_other {', 'if !has_other || at < newest_other {'),
-    ('from_ceil', '} else if nm / TWO31 <= store_version() && (best < 0 || at > best_at) {', '} else if (best < 0 || at > best_at) {'),
-    ('best_tie', '} else if nm / TWO31 <= store_version() && (best < 0 || at > best_at) {', '} else if nm / TWO31 <= store_version() && (best < 0 || at >= best_at) {'),
-    ('other_tie', 'if best >= 0 && (!has_other || newest_other <= best_at) {', 'if best >= 0 && (!has_other || newest_other < best_at) {'),
-    ('to_format', 'nm % TWO31 == format', 'nm % TWO31 >= format'),
-    ('order_stable', 'ms[vec_get::<i64>(src, a)] >= ms[vec_get::<i64>(src, b)]', 'ms[vec_get::<i64>(src, a)] > ms[vec_get::<i64>(src, b)]'),
+    ('other_min', 'if at > n {', 'if at < n {'),
+    ('from_ceil', '} else if nm.from <= store_version() {', '} else if true {'),
+    ('best_tie', 'later = at > best_at;', 'later = at >= best_at;'),
+    ('other_tie', 'if n > best_at {', 'if n >= best_at {'),
+    ('to_format', 'if nm.to == format &&', 'if nm.to >= format &&'),
+    ('order_stable', 'if b >= hi || (a < mid && ms[vec_get::<usize>(src, a)] >= ms[vec_get::<usize>(src, b)]) {', 'if b >= hi || (a < mid && ms[vec_get::<usize>(src, a)] > ms[vec_get::<usize>(src, b)]) {'),
+    # LMAP-ZI: the changes of Lair dc75b4738 and the new record shapes
+    ('store_version_66', 'return 67;', 'return 66;'),
+    ('inside_no_sep_rule', 'if d > 0 && data[d - 1] == 47 {\n    return true;\n  }\n', ''),
+    ('copy_ignores_schema', 'return schema_same && version_same && tables_match(a, b);', 'return version_same && tables_match(a, b);'),
+    ('same_fingerprint_only', 'return string_eq(path, plan_path) && string_eq(fingerprint, plan_fingerprint);', 'return string_eq(fingerprint, plan_fingerprint);'),
+    ('failed_gives_restored', 'return Some(ApplyResult { key: ResultKey::FailedRolledBack, outcome: Outcome::RolledBack, ok: false });',
+     'return Some(ApplyResult { key: ResultKey::Restored, outcome: Outcome::Restored, ok: true });'),
 ]
+# only a verifier diagnostic kills at compile time; a compiler that did not run or crashed is BROKEN
+VERIFY_CODES = {'ensures', 'assert', 'requires', 'invariant_entry', 'invariant_preserved', 'decreases', 'call_requires'}
 
 
 def run_mutants(cases, expect, nhand):
@@ -388,7 +517,7 @@ def run_mutants(cases, expect, nhand):
         exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else None
-            status = f'rejected ({code})' if code else f'BROKEN ({str(err)[:80]})'
+            status = f'rejected ({code})' if code in VERIFY_CODES else f'BROKEN ({str(err)[:160]})'
         else:
             res, rerr = compare(exe, cases, expect, nhand, lanes=('pruv',))
             status = 'detected (runner failed)' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED'
@@ -400,12 +529,11 @@ def run_mutants(cases, expect, nhand):
 
 # ---------------------------------------------------------------- structure (fn names and order, loops per fn)
 def run_structure():
-    """the same fns in the same order (hand's iso helpers are the lib's ms_from_iso; hand's digit_run is root's run_end /
-    run_value pair) and the same loop count per pub fn."""
+    """the same fns in the same order (hand's iso helpers are the lib's ms_from_iso) and the same loop count per fn."""
     hand = (HERE / 'hand/restorerec.rs').read_text()
     root = ROOT.read_text()
-    hf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', hand, re.M) if m not in ('days_from_civil', 'digits', 'iso_parse', 'digit_run')]
-    rf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', root, re.M) if m not in ('run_end', 'run_value')]
+    hf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', hand, re.M) if m not in ('days_from_civil', 'digits', 'iso_parse')]
+    rf = re.findall(r'^(?:pub )?fn (\w+)', root, re.M)
     diffs = 0 if hf == rf else 1
     print(f'fns hand {hf}\nfns root {rf}\nfn diff {diffs}')
 
@@ -413,7 +541,8 @@ def run_structure():
         i = src.index(f'fn {name}(')
         ends = [x for x in (src.find('\nfn ', i + 1), src.find('\npub fn ', i + 1)) if x > 0]
         return src[i:min(ends) if ends else len(src)]
-    for f in [x for x in hf if x not in ('upgrade_name',)]:
+    # hand utf16_len is a `for`
+    for f in [x for x in hf if x != 'utf16_len']:
         h, r = body(hand, f).count('while '), body(root, f).count('while ')
         if h != r:
             print(f'  {f}: hand loops {h}, root {r}')
@@ -423,25 +552,38 @@ def run_structure():
 
 
 # ---------------------------------------------------------------- perf (smoke, loaded)
+def one_cell(exe, cell):
+    """one cell in its own process: the harness line plus the process max RSS in bytes"""
+    out = WORK / 'perf.line'
+    with open(out, 'w') as f:
+        p = subprocess.Popen([str(exe), 'perf', str(args.rounds), cell], stdout=f)
+        _, status, usage = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'perf {cell} failed: {p.returncode}')
+    j = json.loads(out.read_text())
+    j['max_rss'] = usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
+    return j
+
+
 def run_perf():
+    failed = False
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
-        for n in ('1000', '100000'):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for lane, n in (('safe_entry', 100000), ('upgrade_name', 100000), ('job_backup_pick', 1000)):
-            j, h = rows[(lane + '_pruv', n)], rows[(lane + '_hand', n)]
-            print(f"  {lane:<16} n={n:<7} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                  f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                  f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+            print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
+        p = subprocess.run([str(exe), 'perf', '1'], capture_output=True, text=True, check=True)
+        print(f'\nrs/{backend} perf, smoke (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; '
+              f'allocs per round, peak heap bytes above the input, process max RSS bytes: pruv/hand)')
+        for line in p.stdout.splitlines():
+            name, n = line.split()
+            h, j = one_cell(exe, name + '_hand'), one_cell(exe, name + '_pruv')
+            print(f"  {name:<18} n={n:<7} pruv {j['per_call_ns']:>10} hand {h['per_call_ns']:>10} "
+                  f"time {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                  f"peak {j['peak_heap']}/{h['peak_heap']} rss {j['max_rss']}/{h['max_rss']} "
+                  f"({j['max_rss'] / h['max_rss']:.3f}){'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+            failed |= j['check'] != h['check']
+    return failed
 
 
 failed = False
@@ -457,5 +599,5 @@ if args.only in (None, 'cases', 'mutants'):
 if args.only is None:
     failed |= run_structure()
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)
