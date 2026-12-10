@@ -5475,12 +5475,22 @@ read by the checker, the verifier and both backends.
   is `type/int_range`; `Some(u8(x))` needs `0 <= x <= 255` proved (`verify/cast_range`, R-6p-2). Proof story: as
   R-6p-5d, the payload carries the `u8` well-formedness fact `0 <= v <= 255` under `is_some`, so `some_val(o)` in a
   contract and the `Some(v)` binder are in range (no overflow check on `i64(a) + i64(b)` of two binders). Rust prints
-  `Option<u8>` (`Some::<u8>(1u8)`); LLVM lowers it internally as `{ i1, i8 }` (the payload widened with `zext`). A
-  `pub` LLVM host entry with an `Option<u8>` parameter or result (directly or inside its type key) is
-  `codegen/unsupported_type` naming LG7-11 (the host ABI is that item).
+  `Option<u8>` (`Some::<u8>(1u8)`); LLVM lowers it internally as `{ i1, i8 }` (the payload widened with `zext`).
+  LLVM host ABI (LG7-11, 2026-12-10): at a root host entry an `Option<u8>` read parameter, result, record field or
+  enum payload field takes the native optional layout of R-6p-23 with size 2 and alignment 1: the tag byte (0 None,
+  1 Some) at offset 0 and the payload byte at offset 1, `PruvOption<u8>` (`repr(C, u8)`) in `--rust-bindings`. A
+  parameter is passed as a pointer, a result through a trailing out pointer (the caller provides 2 writable bytes); the
+  raw `pruv_abi_*` entry checks each parameter pointer and that every such tag byte is 0 or 1 before the body (else
+  `pruv: invalid representation: ... (record tag or pointer)`, exit 101); the payload byte of a `None` may be loaded
+  with the 2-byte value but is never used. A record that keeps the R-6p-9 word serialization (a value-enum field
+  beside it, GAPFIX-17) carries an `Option<u8>` field as an `Option<u32>` field there: a tag word (nonzero is `Some`)
+  and a payload word truncated to 8 bits. The safe binding takes and returns
+  `Option<u8>` (`fn channel(x: i64) -> Option<u8>`, the rs/rust signature) and converts with a `match`, with no
+  allocation and no drop. A tuple component stays `codegen/tuple_host_unsupported` (R-6p-10), as for `Option<u32>`.
   Tests: [result](tests/spec/r6p_5d_option_u8.pruv), [parameter](tests/spec/r6p_23_option_u8.pruv),
   [literal range](tests/spec/r6p_5g_literal_range.pruv), [generic argument](tests/spec/r6p_5g_generic_arg.pruv),
   [LLVM host entry](tests/spec/r6p_5g_llvm_host.pruv), [runtime](tests/runtime/lmapvt_rt_option_u8.pruv),
+  [raw tag check](tests/runtime/lmapvt_rt_option_u8_tag.pruv),
   [literal](tests/must_reject/lmapvt_option_u8_literal.pruv), [unproved cast](tests/must_reject/lmapvt_option_u8_unproved_cast.pruv),
   [Result<u8, i64>](tests/must_reject/lmapvt_result_u8.pruv).
 - R-6p-6 **Narrow integers and `[u16]` at the Rust host boundary (P12a).** On the Rust backend a `pub` function (a
@@ -5572,7 +5582,7 @@ read by the checker, the verifier and both backends.
   R-6p-10. Direct String entries follow R-6p-13. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
   R-6p-23 adds native optional payloads and vector elements of size and alignment (8,8) for
-  u64/usize or (4,4) for u32/i32.
+  u64/usize or (4,4) for u32/i32; R-6p-5g adds the `Option<u8>` payload (size 2, alignment 1).
   Tests: [accept](tests/spec/r6p_9_narrow.pruv), [legacy entry](tests/spec/r6p_9_legacy.pruv),
   [inout reject](tests/spec/r6p_9_inout.pruv), [nested owned Vec accept (R-6p-21)](tests/spec/r6p_9_owned_vec.pruv), [owned Vec accept (R-6p-21)](tests/spec/r6p_8_reject_llvm.pruv), [HashMap element reject](tests/spec/r6p_8_reject_map_element_llvm.pruv),
   [take reject](tests/spec/r6p_6_host_reject_llvm.pruv), [field reject](tests/spec/r6p_6_host_reject_llvm_field.pruv),

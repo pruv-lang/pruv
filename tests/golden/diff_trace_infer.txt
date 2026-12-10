@@ -2976,7 +2976,8 @@ runtime|tests/runtime/lmapplan132_rt_option_enum_usize.pruv	1 case: obl=0 1	--in
 runtime|tests/runtime/lmapplan132_rt_since_repro.pruv	1 case: obl=48 1	--infer=d925b430739b
 runtime|tests/runtime/lmapvb_rt_some_field_key.pruv	1 case: obl=86 1	--infer=d3a87a405c6f
 runtime|tests/runtime/lmapvn_rt_some_vec_keys.pruv	1 case: obl=63 1	--infer=b9560a8d225f
-runtime|tests/runtime/lmapvt_rt_option_u8.pruv	1 case: obl=21 1	--infer=3c93665405c4
+runtime|tests/runtime/lmapvt_rt_option_u8.pruv	1 case: obl=22 1	--infer=eecd84fee254
+runtime|tests/runtime/lmapvt_rt_option_u8_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lmapxh_rt_nested_record_text.pruv	1 case: obl=7 1	--infer=86f23c0b074a
 runtime|tests/runtime/lmapxh_rt_record_text_view.pruv	1 case: obl=57 1	--infer=c469784da64c
 runtime|tests/runtime/lmapxi_rt_call_some_push.pruv	1 case: obl=128 1	--infer=91b4951a9ed1
