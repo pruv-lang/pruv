@@ -1,25 +1,89 @@
-// LMAP-EF hand Rust: the decision half of Lair 654d6c67 src/backend/branch-create.ts (createBranchRequest),
-// src/backend/branch-copy.ts (branchStartRefusal, branchCopyEnd, branchFill, the decisions of copiedTurnOf and
-// copiedCompactions) and src/backend/web-refusal.ts (webRefusalKind). The host keeps the async plumbing, the store,
-// the git lookups, structuredClone, randomUUID and the wire texts (README.md "Entries").
-// Codes: turn status running 0, waiting-approval 1, stopping 2, completed 3, failed 4, interrupted 5, unknown 6;
-// engine -1 none, the ENGINE_IDS position 0..9, 10 an unknown non-empty id, 11 the empty string;
-// branch kind rewind 0, edit 1, regenerate 2, compare 3; mode code 0 absent, 1 execute, 2 another mode.
-// The String-map pieces (remap_cites, compaction_keep_code) are in the same file here; Pruv keeps them in maps/.
+// LMAP-EF hand Rust, re-pinned and re-shaped by LMAP-AAR: the decision half of Lair dc75b4738
+// src/backend/branch-create.ts (createBranchRequest), src/backend/branch-copy.ts (branchStartRefusal, branchCopyEnd,
+// branchFill, the decisions of copiedTurnOf and copiedCompactions) and src/backend/web-refusal.ts (webRefusalKind,
+// createWebOf). The host keeps the async plumbing, the store, the git lookups, structuredClone, randomUUID and the wire
+// texts (README.md "Pieces"). An absent value is None; the host maps Lair's strings to the enums.
 #![allow(dead_code)]
 use std::collections::{HashMap, HashSet};
 
-// ---------------------------------------------------------------- engines.ts isAcpEngine (copied from bench/l3/engblock)
-pub fn is_acp_engine(engine: i64) -> bool {
-    let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];
-    let mut k = 0;
-    while k < 6 {
-        if engine == codes[k] {
-            return true;
-        }
-        k += 1;
-    }
-    false
+// ENGINE_IDS, in its order (the enum of bench/l3/threadslot)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+// a request / source engine text: a known id, another non-empty text, or ''
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EngineName { Known(Engine), Unknown, Empty }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BranchKind { Rewind, Edit, Regenerate, Compare }
+// a request mode: 'execute' or another one
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AskedMode { Execute, Other }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StartRefusal { Copied, Running }
+// the text that fills the input box
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FillSource { None, Input, AtPrompt }
+// the status of a copied turn; UnknownNow: unknown, and unknownResolvedAt is stamped now
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CopiedStatus { Completed, Failed, Interrupted, Unknown, UnknownNow }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WebRefusal { Acp, Engine }
+// createWebOf: undefined, a copy of the request's policy, or a thrown refusal
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CreateWeb { Absent, Keep, Refused(WebRefusal) }
+// the refusals of createBranchRequest before anything is made, in the TS order
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BranchRefusal {
+    Copied, Running, RestoreOp, EngineUnknown, AskedMode, WebAcp, WebEngine, ReproMode, CompareRunUnavailable,
+    CompareRunNotGit, CompareRunCommitGone, NoWorkspace,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KeepEffort { Null, Request, Source }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stop { Refused, Missing, Check }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompactionKeep { Drop, Keep, KeepCovers }
+
+#[derive(Clone, Copy)]
+pub struct Fill { pub source: FillSource, pub attachments: bool }
+// SessionWebPolicy: `off` and `sites?.length`
+#[derive(Clone, Copy)]
+pub struct WebPolicy { pub off: bool, pub sites: usize }
+// What the refusal chain reads of the request and the source. op_bad: the host's restore-op lookup failed.
+// asked_mode: `atTurn.execution?.mode ?? source.mode`; asked_refused: deps.modeRefusal answered for it.
+#[derive(Clone, Copy)]
+pub struct BranchAsk {
+    pub whole: bool,
+    pub status: TurnStatus,
+    pub copied: bool,
+    pub op_bad: bool,
+    pub kind: BranchKind,
+    pub req_engine: Option<EngineName>,
+    pub src_engine: Option<EngineName>,
+    pub assistant: bool,
+    pub asked_mode: Option<AskedMode>,
+    pub asked_refused: bool,
+    pub sites_cap: bool,
+    pub web: WebPolicy,
+    pub repro: bool,
+}
+// The compare-run lookups: the repro mode, whether deps.modeRefusal answered for it, and compareStart / gitScopeTop /
+// hasGitCommit / workspacePath.
+#[derive(Clone, Copy)]
+pub struct CompareRun {
+    pub repro_mode: Option<AskedMode>,
+    pub repro_refused: bool,
+    pub found: bool,
+    pub top: bool,
+    pub commit: bool,
+    pub workspace: bool,
+}
+
+// ---------------------------------------------------------------- engines.ts isAcpEngine (copied from bench/l3/dqpreds)
+pub fn is_acp_engine(engine: Engine) -> bool {
+    engine == Engine::Opencode || engine == Engine::Kiro || engine == Engine::Qwen || engine == Engine::Gemini
+        || engine == Engine::Copilot || engine == Engine::Cursor
 }
 
 // ---------------------------------------------------------------- records.ts copiedTurn (copied from bench/l3/threadslot)
@@ -29,13 +93,13 @@ pub fn copied_turn(has_copied_from: bool, has_imported: bool) -> bool {
 }
 
 // ---------------------------------------------------------------- requests/common.ts RUNNING
-pub fn running(status: i64) -> bool {
-    status == 0 || status == 1 || status == 2
+pub fn running(status: TurnStatus) -> bool {
+    status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping
 }
 
 // ---------------------------------------------------------------- text
 // Units a byte adds: 0 for a continuation byte, 2 for a 4-byte lead (a surrogate pair), else 1.
-fn width(c: u8) -> i64 {
+fn width(c: u8) -> usize {
     if c >= 128 && c < 192 {
         return 0;
     }
@@ -60,190 +124,219 @@ pub fn blank(s: &str) -> bool {
 }
 
 // The byte end of `s.slice(0, max)` (UTF-16 units). KD-2: a cut inside a surrogate pair drops the whole character.
-pub fn cut_end(s: &str, max: i64) -> i64 {
+pub fn cut_end(s: &str, max: usize) -> usize {
     let b = s.as_bytes();
     let mut n = 0;
     let mut k = 0;
     while k < b.len() {
         let w = width(b[k]);
         if w > 0 && n + w > max {
-            return k as i64;
+            return k;
         }
         n += w;
         k += 1;
     }
-    b.len() as i64
+    b.len()
 }
 
 // ---------------------------------------------------------------- branch-copy.ts
-// branchStartRefusal (58): 0 none, 1 copied, 2 running
-pub fn branch_start_refusal(whole: bool, status: i64, copied: bool) -> i64 {
+// branchStartRefusal
+pub fn branch_start_refusal(whole: bool, status: TurnStatus, copied: bool) -> Option<StartRefusal> {
     if !whole {
         if copied {
-            return 1;
+            return Some(StartRefusal::Copied);
         }
-        return 0;
+        return None;
     }
     if running(status) {
-        return 2;
+        return Some(StartRefusal::Running);
     }
-    0
+    None
 }
 
-// branchCopyEnd (64)
-pub fn branch_copy_end(whole: bool, at: i64) -> i64 {
+// branchCopyEnd
+pub fn branch_copy_end(whole: bool, at: usize) -> usize {
     if whole {
         return at + 1;
     }
     at
 }
 
-// branchFill (72): text source (0 none, 1 the input text, 2 the turn prompt) + 4 when attachments fill
-pub fn branch_fill_code(whole: bool, sending: bool, kind: i64, has_text: bool, has_attachments: bool, attachments: bool) -> i64 {
+// branchFill. has_text / has_attachments: the input carries that field; attachments: its value.
+pub fn branch_fill(whole: bool, sending: bool, kind: BranchKind, has_text: bool, has_attachments: bool, attachments: bool) -> Fill {
     if sending || whole {
-        return 0;
+        return Fill { source: FillSource::None, attachments: false };
     }
-    let mut text = 0;
+    let mut source = FillSource::None;
     if has_text {
-        text = 1;
-    } else if kind == 0 {
-        text = 2;
+        source = FillSource::Input;
+    } else if kind == BranchKind::Rewind {
+        source = FillSource::AtPrompt;
     }
-    let mut fill = kind == 0;
+    let mut fill = kind == BranchKind::Rewind;
     if has_attachments {
         fill = attachments;
     }
-    if fill {
-        return text + 4;
-    }
-    text
+    Fill { source, attachments: fill }
 }
 
-// copiedTurnOf (25-26): the copied status; 7 = unknown and stamp unknownResolvedAt now
-pub fn copied_status(status: i64, resolved: bool) -> i64 {
+// copiedTurnOf: the status of the copy
+pub fn copied_status(status: TurnStatus, resolved: bool) -> CopiedStatus {
     if running(status) {
-        return 5;
+        return CopiedStatus::Interrupted;
     }
-    if status == 6 && !resolved {
-        return 7;
+    if status == TurnStatus::Unknown {
+        if resolved {
+            return CopiedStatus::Unknown;
+        }
+        return CopiedStatus::UnknownNow;
     }
-    status
+    if status == TurnStatus::Completed {
+        return CopiedStatus::Completed;
+    }
+    if status == TurnStatus::Failed {
+        return CopiedStatus::Failed;
+    }
+    CopiedStatus::Interrupted
 }
 
-// ---------------------------------------------------------------- web-refusal.ts webRefusalKind (8)
-// sites_cap: -1 no capabilities.web, 0 sites 'none', 1 another value. Result 0 none, 1 acp, 2 engine.
-pub fn web_refusal_kind(engine: i64, sites_cap: i64, sites: i64, off: bool) -> i64 {
-    if sites == 0 || off {
-        return 0;
+// ---------------------------------------------------------------- web-refusal.ts
+// webRefusalKind. sites_cap: capabilities.web is set and its sites is not 'none'.
+pub fn web_refusal_kind(engine: Engine, sites_cap: bool, web: WebPolicy) -> Option<WebRefusal> {
+    if web.sites == 0 || web.off {
+        return None;
     }
-    if sites_cap == 1 {
-        return 0;
+    if sites_cap {
+        return None;
     }
     if is_acp_engine(engine) {
-        return 1;
+        return Some(WebRefusal::Acp);
     }
-    2
+    Some(WebRefusal::Engine)
+}
+
+// an unknown or empty engine text is not ACP, as codex is not
+pub fn engine_for_web(name: EngineName) -> Engine {
+    match name {
+        EngineName::Known(engine) => engine,
+        EngineName::Unknown => Engine::Codex,
+        EngineName::Empty => Engine::Codex,
+    }
+}
+
+// createWebOf: the policy is copied only when it is off or has sites, and refused when the engine cannot scope sites
+pub fn create_web(web: Option<WebPolicy>, engine: Option<EngineName>, sites_cap: bool) -> CreateWeb {
+    match web {
+        None => CreateWeb::Absent,
+        Some(w) => {
+            if !w.off && w.sites == 0 {
+                return CreateWeb::Absent;
+            }
+            match web_refusal_kind(engine_for_web(engine_or_codex(engine)), sites_cap, w) {
+                Some(kind) => CreateWeb::Refused(kind),
+                None => CreateWeb::Keep,
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- branch-create.ts
 // `engine ?? 'codex'`
-pub fn engine_or_codex(engine: i64) -> i64 {
-    if engine == -1 {
-        return 0;
+pub fn engine_or_codex(engine: Option<EngineName>) -> EngineName {
+    match engine {
+        Some(e) => e,
+        None => EngineName::Known(Engine::Codex),
     }
-    engine
 }
 
-// line 76: `compare ? request.engine ?? source.engine : source.engine`
-pub fn pick_engine(compare: bool, req_engine: i64, src_engine: i64) -> i64 {
-    if compare && req_engine != -1 {
-        return req_engine;
+// `compare ? request.engine ?? source.engine : source.engine`
+pub fn pick_engine(compare: bool, req_engine: Option<EngineName>, src_engine: Option<EngineName>) -> Option<EngineName> {
+    if compare {
+        match req_engine {
+            Some(e) => return Some(e),
+            None => return src_engine,
+        }
     }
     src_engine
 }
 
-// line 78
-pub fn same_engine(engine: i64, src_engine: i64) -> bool {
+// `(engine ?? 'codex') === (source.engine ?? 'codex')`; two unknown texts count as equal
+pub fn same_engine(engine: Option<EngineName>, src_engine: Option<EngineName>) -> bool {
     engine_or_codex(engine) == engine_or_codex(src_engine)
 }
 
-// Lines 64-104 in the TS order. op_bad: the host's restore-op lookup failed (67-69). asked_mode: the code of
-// `atTurn.execution?.mode ?? source.mode`; asked_refused / repro_refused: deps.modeRefusal answered for that mode;
-// found / top / commit / workspace: the compare-run lookups (98-102). Result: 0 none, 1 copied, 2 running, 3 restore op,
-// 4 engine unknown, 5 asked mode, 6 web acp, 7 web engine, 8 repro mode, 9 compareRunUnavailable, 10 compareRunNotGit,
-// 11 compareRunCommitGone, 12 noWorkspace.
-pub fn branch_refusal_code(whole: bool, status: i64, copied: bool, op_bad: bool, kind: i64, req_engine: i64,
-                           src_engine: i64, assistant: bool, asked_mode: i64, asked_refused: bool, sites_cap: i64,
-                           sites: i64, off: bool, repro: bool, repro_mode: i64, repro_refused: bool, found: bool,
-                           top: bool, commit: bool, workspace: bool) -> i64 {
-    let start = branch_start_refusal(whole, status, copied);
-    if start != 0 {
-        return start;
+// The refusals in the TS order
+pub fn branch_refusal(ask: BranchAsk, run: CompareRun) -> Option<BranchRefusal> {
+    match branch_start_refusal(ask.whole, ask.status, ask.copied) {
+        Some(StartRefusal::Copied) => return Some(BranchRefusal::Copied),
+        Some(StartRefusal::Running) => return Some(BranchRefusal::Running),
+        None => {}
     }
-    if op_bad {
-        return 3;
+    if ask.op_bad {
+        return Some(BranchRefusal::RestoreOp);
     }
-    let compare = kind == 3;
-    let engine = pick_engine(compare, req_engine, src_engine);
-    if compare && engine == 10 {
-        return 4;
+    if ask.kind != BranchKind::Compare {
+        return None;
     }
-    if compare && !assistant && asked_mode == 2 && asked_refused {
-        return 5;
+    let engine = engine_or_codex(pick_engine(true, ask.req_engine, ask.src_engine));
+    if engine == EngineName::Unknown {
+        return Some(BranchRefusal::EngineUnknown);
     }
-    if compare {
-        let web = web_refusal_kind(engine_or_codex(engine), sites_cap, sites, off);
-        if web != 0 {
-            return 5 + web;
+    if !ask.assistant && ask.asked_mode == Some(AskedMode::Other) && ask.asked_refused {
+        return Some(BranchRefusal::AskedMode);
+    }
+    match web_refusal_kind(engine_for_web(engine), ask.sites_cap, ask.web) {
+        Some(WebRefusal::Acp) => return Some(BranchRefusal::WebAcp),
+        Some(WebRefusal::Engine) => return Some(BranchRefusal::WebEngine),
+        None => {}
+    }
+    if ask.repro && !ask.assistant {
+        if run.repro_refused {
+            return Some(BranchRefusal::ReproMode);
         }
-    }
-    if compare && repro && !assistant {
-        if repro_refused {
-            return 8;
-        }
-        if repro_mode == 1 {
-            if !found {
-                return 9;
+        if run.repro_mode == Some(AskedMode::Execute) {
+            if !run.found {
+                return Some(BranchRefusal::CompareRunUnavailable);
             }
-            if !top {
-                return 10;
+            if !run.top {
+                return Some(BranchRefusal::CompareRunNotGit);
             }
-            if !commit {
-                return 11;
+            if !run.commit {
+                return Some(BranchRefusal::CompareRunCommitGone);
             }
-            if !workspace {
-                return 12;
+            if !run.workspace {
+                return Some(BranchRefusal::NoWorkspace);
             }
         }
     }
-    0
+    None
 }
 
-// line 106-107: the effort the branch keeps. 0 null, 1 request.effort, 2 source.effort. In a compare the host passes it
-// to deps.keepEffort; otherwise it is the effort (`source.effort ?? null`).
-pub fn keep_effort_code(compare: bool, has_req_effort: bool, same: bool, has_req_model: bool, req_model: &str,
-                        src_model: &str, has_src_effort: bool) -> i64 {
+// the effort the branch keeps: in a compare the host passes it to deps.keepEffort; otherwise it is the effort
+// (`source.effort ?? null`)
+pub fn keep_effort(compare: bool, has_req_effort: bool, same: bool, has_req_model: bool, req_model: &str,
+                   src_model: &str, has_src_effort: bool) -> KeepEffort {
     if !compare {
         if has_src_effort {
-            return 2;
+            return KeepEffort::Source;
         }
-        return 0;
+        return KeepEffort::Null;
     }
     if has_req_effort {
-        return 1;
+        return KeepEffort::Request;
     }
     if same && (!has_req_model || req_model == src_model) {
-        return 2;
+        return KeepEffort::Source;
     }
-    0
+    KeepEffort::Null
 }
 
-// lines 124-129: the wanted indexes whose copy failed (copied[i] == 0) and count as refused
-pub fn attach_refused(n: i64, held_back: i64, repro: bool, copied: &[i64]) -> Vec<i64> {
+// the wanted indexes whose copy failed and count as refused
+pub fn attach_refused(held_back: usize, repro: bool, copied: &[bool]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut i = 0;
-    while i < n {
-        if copied[i as usize] == 0 && repro && i >= held_back {
+    while i < copied.len() {
+        if !copied[i] && repro && i >= held_back {
             out.push(i);
         }
         i += 1;
@@ -251,27 +344,27 @@ pub fn attach_refused(n: i64, held_back: i64, repro: bool, copied: &[i64]) -> Ve
     out
 }
 
-// lines 134-137 (repro only): 0 go on, 1 attachments refused, 2 missing inputs not allowed, 3 check only
-pub fn stop_code(refused: i64, missing: i64, allow_missing: bool, check: bool) -> i64 {
+// repro only: why the create stops before making anything (None: go on)
+pub fn stop(refused: usize, missing: usize, allow_missing: bool, check: bool) -> Option<Stop> {
     if refused > 0 {
-        return 1;
+        return Some(Stop::Refused);
     }
     if missing > 0 && !allow_missing {
-        return 2;
+        return Some(Stop::Missing);
     }
     if check {
-        return 3;
+        return Some(Stop::Check);
     }
-    0
+    None
 }
 
-// line 158
-pub fn branch_input_gone(text: &str, first_attachments: i64, has_delivery: bool) -> bool {
+// no input is left to send
+pub fn branch_input_gone(text: &str, first_attachments: usize, has_delivery: bool) -> bool {
     blank(text) && first_attachments == 0 && !has_delivery
 }
 
-// line 168: missing.slice(0, 20)
-pub fn missing_kept(n: i64) -> i64 {
+// the count `missing.slice(0, 20)` keeps
+pub fn missing_kept(n: usize) -> usize {
     if n > 20 {
         return 20;
     }
@@ -279,12 +372,12 @@ pub fn missing_kept(n: i64) -> i64 {
 }
 
 // ` · 갈래` (U+00B7, 갈 U+AC08, 래 U+B798)
-fn suffix_byte(k: i64) -> u8 {
+fn suffix_byte(k: usize) -> u8 {
     let b: [u8; 10] = [32, 0xc2, 0xb7, 32, 0xea, 0xb0, 0x88, 0xeb, 0x9e, 0x98];
-    b[k as usize]
+    b[k]
 }
 
-// lines 152, 170: title.replace(/ · 갈래$/, '') + ' · 갈래', cut to 120 units; a settings assistant keeps the title
+// title.replace(/ · 갈래$/, '') + ' · 갈래', cut to 120 units; a settings assistant keeps the title
 pub fn branch_title(title: &str, assistant: bool) -> String {
     if assistant {
         return String::from(title);
@@ -293,7 +386,7 @@ pub fn branch_title(title: &str, assistant: bool) -> String {
     let mut base = t.len();
     if base >= 10 {
         let mut k = 0;
-        while k < 10 && t[base - 10 + k] == suffix_byte(k as i64) {
+        while k < 10 && t[base - 10 + k] == suffix_byte(k) {
             k += 1;
         }
         if k == 10 {
@@ -303,17 +396,17 @@ pub fn branch_title(title: &str, assistant: bool) -> String {
     let mut s = String::with_capacity(base + 10);
     s.push_str(&title[..base]);
     s.push_str(" · 갈래");
-    let end = cut_end(&s, 120) as usize;
+    let end = cut_end(&s, 120);
     s.truncate(end);
     s
 }
 
-// line 194: the byte end of fillText.slice(0, 50_000), -1 when the text is blank (no draft)
-pub fn draft_end(text: &str) -> i64 {
+// the byte end of fillText.slice(0, 50_000); None when the text is blank (no draft)
+pub fn draft_end(text: &str) -> Option<usize> {
     if blank(text) {
-        return -1;
+        return None;
     }
-    cut_end(text, 50000)
+    Some(cut_end(text, 50000))
 }
 
 // String::from (Pruv: a Vec<String> element is passed straight to a str param)
@@ -323,7 +416,7 @@ fn own(s: &str) -> String {
     o
 }
 
-// lines 189, 191: [...new Set([...record.sessionIds, id])] (insertion order)
+// [...new Set([...record.sessionIds, id])] (insertion order)
 pub fn merge_session_ids(ids: &[String], id: &str) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::with_capacity(ids.len() + 1);
@@ -344,10 +437,10 @@ pub fn merge_session_ids(ids: &[String], id: &str) -> Vec<String> {
     out
 }
 
-// ---------------------------------------------------------------- String maps (Pruv: maps/root.pruv, rs/rust only)
+// ---------------------------------------------------------------- String maps
 // `ids.get(x)` per cite in order, "" when the copy does not hold it (copied ids are UUIDs, never empty): the evidence
-// cite filter and remap (35-36), web cite refs (39-43), planOf / reviseOf / plan.executionTurnId (46-48), and the
-// evidence attachment id remap through attachmentIds (34)
+// cite filter and remap, web cite refs, planOf / reviseOf / plan.executionTurnId, and the evidence attachment id remap
+// through attachmentIds
 pub fn remap_cites(ids: &HashMap<String, String>, cites: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(cites.len());
     let mut i = 0;
@@ -361,18 +454,18 @@ pub fn remap_cites(ids: &HashMap<String, String>, cites: &[String]) -> Vec<Strin
     out
 }
 
-// copiedCompactions (82-87): 0 drop, 1 keep, 2 keep with coversTurnId. after / covers "" when absent. `covered` is the
-// set of copied ids (the values of ids), so `covered.has(ids.get(covers) ?? '')` is `ids` holding covers.
-pub fn compaction_keep_code(ids: &HashMap<String, String>, summary_kind: bool, restart: bool, completed: bool,
-                            has_summary: bool, summary: &str, after: &str, covers: &str) -> i64 {
+// copiedCompactions. after / covers "" when absent. `covered` is the set of copied ids (the values of ids), so
+// `covered.has(ids.get(covers) ?? '')` is `ids` holding covers.
+pub fn compaction_keep(ids: &HashMap<String, String>, summary_kind: bool, restart: bool, completed: bool,
+                       has_summary: bool, summary: &str, after: &str, covers: &str) -> CompactionKeep {
     if !(summary_kind && restart && completed && has_summary) || blank(summary) {
-        return 0;
+        return CompactionKeep::Drop;
     }
     if after.is_empty() || !ids.contains_key(after) {
-        return 0;
+        return CompactionKeep::Drop;
     }
     if !covers.is_empty() && ids.contains_key(covers) {
-        return 2;
+        return CompactionKeep::KeepCovers;
     }
-    1
+    CompactionKeep::Keep
 }
