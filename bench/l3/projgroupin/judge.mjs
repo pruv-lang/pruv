@@ -1,39 +1,24 @@
-// Run the pinned TypeScript readers with their host imports stubbed.
+// Run the pinned TypeScript readers with their host imports stubbed. run.py cuts the judged lines (RANGES, asserted by
+// number and sha256) into one file: the shared constants, `identifier`, `CONTROL_CHARS`, `idSchema`, `fits`, then the
+// schemas, `groupName`, `readRule` and `PROJECT_GROUPS_INPUTS`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import assert from "node:assert/strict";
 
-const [copy, fixture, ...args] = process.argv.slice(2);
-const read = path => readFileSync(resolve(copy, path), "utf8");
-const shared = read("src/shared/requests/project-groups.ts");
-const common = read("src/backend/inputs/common.ts");
-const requestCommon = read("src/backend/requests/common.ts");
-function line(source, prefix) {
-  const found = source.split("\n").filter(text => text.startsWith(prefix));
-  if (found.length !== 1) throw new Error("Expected one pinned line for " + prefix);
-  return found[0];
-}
-const definitions = [
-  ...["PROJECT_GROUP_NAME_MAX", "PROJECT_FILTER_STATES", "PROJECT_FILTER_ACTIVITIES",
-      "PROJECT_GROUP_NONE"].map(key => line(shared, "export const " + key + " =")),
-  line(requestCommon, "export const identifier ="),
-  line(common, "export const CONTROL_CHARS ="),
-  line(common, "export const idSchema ="),
-  common.match(/^export function fits\([^\n]+\n[^\n]+\n\}/m)[0],
-].join("\n").replaceAll(" as const", "")
-  .replace("schema: v.GenericSchema, value: unknown): boolean", "schema, value)");
-
-const body = read("src/backend/inputs/project-groups.ts").split("\n").slice(9).join("\n")
+const [judged, dist, fixture, ...args] = process.argv.slice(2);
+const body = readFileSync(judged, "utf8")
+  .replaceAll(" as const", "")
+  .replace("schema: v.GenericSchema, value: unknown): boolean", "schema, value)")
   .replace(/\(value: string\): string/, "(value)")
   .replace(/\(rule: ProjectFilterRule\): ProjectFilterRule/, "(rule)")
   .replace(/ as (?:string \| null|-1 \| 1|ProjectFilterRule|string)/g, "")
   .replace(" satisfies InputReaders<ProjectGroupsInputKind>", "");
-const valibot = pathToFileURL(resolve(copy, "valibot/index.mjs")).href;
+const valibot = pathToFileURL(resolve(dist)).href;
 const source = 'import * as v from ' + JSON.stringify(valibot) + ';\n'
   + 'class WireError extends Error {} const wire = key => key;\n'
-  + definitions + "\n" + body;
+  + body;
 const lair = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
 const kinds = Object.keys(lair.PROJECT_GROUPS_INPUTS);
 const fixtures = JSON.parse(readFileSync(fixture, "utf8"));

@@ -1,36 +1,56 @@
-// Lair 8bd72631. Identifier and UTF-16 routines from bench/l3/viewinput.
-pub fn digit(c: i64) -> bool
+// Field-shape verdicts of Lair's project group and saved filter readers at dc75b4738. Identifier and UTF-16
+// routines from bench/l3/viewinput. Same types, functions and function order as hand/projgroupin.rs.
+
+pub enum FilterState { Attention, Running, Unread, Failed }
+pub enum Activity { Today, Week, Month }
+pub enum GroupRef { NoGroup, Id }
+// A `name` slot. `Read` carries `name_ok` over the raw text and the trimmed view the host borrows.
+pub enum NameField { Absent, Wrong, Read(ok: bool) }
+pub enum MoveField { Absent, Up, Down, Wrong }
+// set-project-group's required but nullable `groupId`.
+pub enum GroupField { Absent, Null, Id(value: String), Wrong }
+pub enum TextField { Absent, Wrong, Text(value: String) }
+// An optional list of strings; the items travel next to it and are empty unless `Items`.
+pub enum ListShape { Absent, Wrong, Items }
+pub enum RuleField { Absent, Wrong, Object }
+pub enum GroupVerdict { Reject, Accept, NameError, GroupChangeError, FilterChangeError }
+
+pub fn digit(c: u8) -> bool
     ensures result == (48 <= c && c <= 57)
 { return c >= 48 && c <= 57; }
-pub fn lower_hex(c: i64) -> bool
+
+pub fn lower_hex(c: u8) -> bool
     ensures result == (digit(c) || (97 <= c && c <= 102))
 { return digit(c) || (c >= 97 && c <= 102); }
-pub fn id_byte(i: i64, c: i64) -> bool
+
+pub fn id_byte(i: usize, c: u8) -> bool
     ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (c == 45)
     ensures (i != 8 && i != 13 && i != 18 && i != 23) ==> result == (lower_hex(c) || (65 <= c && c <= 70))
 {
     if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
     return lower_hex(c) || (c >= 65 && c <= 70);
 }
+
 pub fn id_ok(s: str) -> bool
-    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(usize(j), u8(s[j]))))
 {
     if len(s) != 36 { return false; }
-    let mut i: i64 = 0;
+    let b: ref [u8] = str_bytes(s);
+    let mut i: usize = 0;
     while i < 36
-        invariant 0 <= i && i <= 36 && len(s) == 36
-        invariant (forall j in 0..i: id_byte(j, s[j]))
+        invariant i <= 36 && len(s) == 36
+        invariant forall j in 0..i64(i): id_byte(usize(j), u8(s[j]))
         decreases 36 - i
     {
-        if !id_byte(i, s[i]) { return false; }
+        let c: u8 = b[i];
+        if !id_byte(i, c) { return false; }
         i = i + 1;
     }
     return true;
 }
 
-
-fn width(c: i64) -> i64
-    ensures 0 <= result && result <= 2
+fn width(c: u8) -> usize
+    ensures result <= 2
     ensures c < 128 ==> result == 1
 {
     if c >= 128 && c < 192 { return 0; }
@@ -38,22 +58,22 @@ fn width(c: i64) -> i64
     return 1;
 }
 
-pub fn utf16_fits(s: str, max: i64) -> bool
-    ensures len(s) <= max ==> result
-    ensures max < 0 ==> !result
-    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+pub fn utf16_fits(s: str, max: usize) -> bool
+    ensures len(s) <= i64(max) ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= i64(max))
 {
-    let n: i64 = len(s);
+    let n: usize = len(s);
     if n <= max { return true; }
-    if max < 0 { return false; }
-    let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let b: ref [u8] = str_bytes(s);
+    let mut units: usize = 0;
+    let mut i: usize = 0;
     while i < n
-        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
-        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        invariant i64(n) == len(s) && i <= n && units <= max && max < n && units <= 2 * i
+        invariant (forall j in 0..i64(i): s[j] < 128) ==> units == i
         decreases n - i
     {
-        let w: i64 = width(s[i]);
+        let c: u8 = b[i];
+        let w: usize = width(c);
         if w > max - units { return false; }
         units = units + w;
         i = i + 1;
@@ -61,74 +81,74 @@ pub fn utf16_fits(s: str, max: i64) -> bool
     return true;
 }
 
-
-
 pub fn has_control(s: str) -> bool
     ensures (forall j in 0..len(s): 32 <= s[j] && s[j] < 127) ==> !result
     ensures !result ==> (forall j in 0..len(s): 32 <= s[j] && s[j] != 127)
 {
-    let n: i64 = len(s);
-    let mut i: i64 = 0;
+    let n: usize = len(s);
+    let b: ref [u8] = str_bytes(s);
+    let mut i: usize = 0;
     while i < n
-        invariant n == len(s) && 0 <= i && i <= n
-        invariant forall j in 0..i: 32 <= s[j] && s[j] != 127
+        invariant i64(n) == len(s) && i <= n
+        invariant forall j in 0..i64(i): 32 <= s[j] && s[j] != 127
         decreases n - i
     {
-        let c: i64 = s[i];
+        let c: u8 = b[i];
         if c < 32 || c == 127 { return true; }
-        if c == 194 && n - i >= 2 && s[i+1] >= 128 && s[i+1] <= 159 { return true; }
-        if c == 226 && n - i >= 3 && s[i+1] == 128 && (s[i+2] == 168 || s[i+2] == 169) { return true; }
+        if c == 194 && n - i >= 2 && b[i + 1] >= 128 && b[i + 1] <= 159 { return true; }
+        if c == 226 && n - i >= 3 && b[i + 1] == 128 && (b[i + 2] == 168 || b[i + 2] == 169) { return true; }
         i = i + 1;
     }
     return false;
 }
 
-fn space_width(s: str, i: i64, end: i64) -> i64
-    requires 0 <= i && i < end && end <= len(s)
-    ensures 0 <= result && result <= end - i
+fn space_width(s: str, i: usize, end: usize) -> usize
+    requires i < end && i64(end) <= len(s)
+    ensures result <= end - i
     ensures 33 <= s[i] && s[i] <= 126 ==> result == 0
 {
-    let c: i64 = s[i];
-    if (9 <= c && c <= 13) || c == 32 { return 1; }
-    if end - i >= 2 && c == 194 && s[i+1] == 160 { return 2; }
+    let t: ref [u8] = str_bytes(s);
+    let c: u8 = t[i];
+    if (c >= 9 && c <= 13) || c == 32 { return 1; }
+    if end - i >= 2 && c == 194 && t[i + 1] == 160 { return 2; }
     if end - i < 3 { return 0; }
-    let b: i64 = s[i+1];
-    let d: i64 = s[i+2];
+    let b: u8 = t[i + 1];
+    let d: u8 = t[i + 2];
     if (c == 225 && b == 154 && d == 128)
-        || (c == 226 && b == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175))
+        || (c == 226 && b == 128 && ((d >= 128 && d <= 138) || d == 168 || d == 169 || d == 175))
         || (c == 226 && b == 129 && d == 159)
         || (c == 227 && b == 128 && d == 128)
         || (c == 239 && b == 187 && d == 191) { return 3; }
     return 0;
 }
 
-pub fn trim_lo(s: str) -> i64
-    ensures 0 <= result && result <= len(s)
+pub fn trim_lo(s: str) -> usize
+    ensures i64(result) <= len(s)
     ensures (len(s) > 0 && 33 <= s[0] && s[0] <= 126) ==> result == 0
 {
-    let n: i64 = len(s);
-    let mut lo: i64 = 0;
+    let n: usize = len(s);
+    let mut lo: usize = 0;
     while lo < n
-        invariant n == len(s) && 0 <= lo && lo <= n
-        invariant (n > 0 && 33 <= s[0] && s[0] <= 126) ==> lo == 0
+        invariant i64(n) == len(s) && lo <= n
+        invariant (len(s) > 0 && 33 <= s[0] && s[0] <= 126) ==> lo == 0
         decreases n - lo
     {
-        let w: i64 = space_width(s, lo, n);
+        let w: usize = space_width(s, lo, n);
         if w == 0 { return lo; }
         lo = lo + w;
     }
     return lo;
 }
 
-pub fn trim_hi(s: str, lo: i64) -> i64
-    requires 0 <= lo && lo <= len(s)
-    ensures lo <= result && result <= len(s)
-    ensures (forall j in 0..len(s): 33 <= s[j] && s[j] <= 126) ==> result == len(s)
+pub fn trim_hi(s: str, lo: usize) -> usize
+    requires i64(lo) <= len(s)
+    ensures lo <= result && i64(result) <= len(s)
+    ensures (forall j in 0..len(s): 33 <= s[j] && s[j] <= 126) ==> i64(result) == len(s)
 {
-    let mut hi: i64 = len(s);
+    let mut hi: usize = len(s);
     while hi > lo
-        invariant lo <= hi && hi <= len(s)
-        invariant (forall j in 0..len(s): 33 <= s[j] && s[j] <= 126) ==> hi == len(s)
+        invariant lo <= hi && i64(hi) <= len(s)
+        invariant (forall j in 0..len(s): 33 <= s[j] && s[j] <= 126) ==> i64(hi) == len(s)
         decreases hi - lo
     {
         if hi - lo >= 3 && space_width(s, hi - 3, hi) == 3 { hi = hi - 3; }
@@ -139,72 +159,98 @@ pub fn trim_hi(s: str, lo: i64) -> i64
     return hi;
 }
 
-pub fn name_code(raw: str, trimmed: str) -> i64
-    ensures result == 1 || result == 2
-    ensures len(trimmed) == 0 ==> result == 2
-    ensures (len(trimmed) > 40 && (forall j in 0..len(trimmed): trimmed[j] < 128)) ==> result == 2
-    ensures ((forall j in 0..len(raw): 32 <= raw[j] && raw[j] < 127) && 1 <= len(trimmed) && len(trimmed) <= 40) ==> result == 1
+pub fn name_ok(raw: str, trimmed: str) -> bool
+    ensures len(trimmed) == 0 ==> !result
+    ensures (len(trimmed) > 40 && (forall j in 0..len(trimmed): trimmed[j] < 128)) ==> !result
+    ensures ((forall j in 0..len(raw): 32 <= raw[j] && raw[j] < 127) && 1 <= len(trimmed) && len(trimmed) <= 40) ==> result
 {
-    if has_control(raw) || len(trimmed) == 0 || !utf16_fits(trimmed, 40) { return 2; }
-    return 1;
+    return !has_control(raw) && len(trimmed) != 0 && utf16_fits(trimmed, 40);
 }
 
-pub fn state_code(s: str) -> i64
-    ensures (result == 1) == string_eq(s, "attention")
-    ensures (result == 2) == string_eq(s, "running")
-    ensures (result == 3) == string_eq(s, "unread")
-    ensures (result == 4) == string_eq(s, "failed")
-    ensures 0 <= result && result <= 4
+pub fn state_of(s: str) -> Option<FilterState>
+    ensures string_eq(s, "attention") ==> result == Some(FilterState::Attention)
+    ensures string_eq(s, "running") ==> result == Some(FilterState::Running)
+    ensures string_eq(s, "unread") ==> result == Some(FilterState::Unread)
+    ensures string_eq(s, "failed") ==> result == Some(FilterState::Failed)
+    ensures is_some(result) ==> string_eq(s, "attention") || string_eq(s, "running") || string_eq(s, "unread") || string_eq(s, "failed")
 {
-    if string_eq(s, "attention") { return 1; }
-    if string_eq(s, "running") { return 2; }
-    if string_eq(s, "unread") { return 3; }
-    if string_eq(s, "failed") { return 4; }
-    return 0;
+    if string_eq(s, "attention") { return Some(FilterState::Attention); }
+    if string_eq(s, "running") { return Some(FilterState::Running); }
+    if string_eq(s, "unread") { return Some(FilterState::Unread); }
+    if string_eq(s, "failed") { return Some(FilterState::Failed); }
+    return None;
 }
 
-pub fn activity_code(s: str) -> i64
-    ensures (result == 1) == string_eq(s, "today")
-    ensures (result == 2) == string_eq(s, "7d")
-    ensures (result == 3) == string_eq(s, "30d")
-    ensures 0 <= result && result <= 3
+pub fn activity_of(s: str) -> Option<Activity>
+    ensures string_eq(s, "today") ==> result == Some(Activity::Today)
+    ensures string_eq(s, "7d") ==> result == Some(Activity::Week)
+    ensures string_eq(s, "30d") ==> result == Some(Activity::Month)
+    ensures is_some(result) ==> string_eq(s, "today") || string_eq(s, "7d") || string_eq(s, "30d")
 {
-    if string_eq(s, "today") { return 1; }
-    if string_eq(s, "7d") { return 2; }
-    if string_eq(s, "30d") { return 3; }
-    return 0;
+    if string_eq(s, "today") { return Some(Activity::Today); }
+    if string_eq(s, "7d") { return Some(Activity::Week); }
+    if string_eq(s, "30d") { return Some(Activity::Month); }
+    return None;
 }
 
-pub fn group_id_code(s: str) -> i64
-    ensures -1 <= result && result <= 1
-    ensures (result == 0) == string_eq(s, "none")
-    ensures !string_eq(s, "none") ==> ((result == 1) == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j]))))
+pub fn group_ref(s: str) -> Option<GroupRef>
+    ensures string_eq(s, "none") ==> result == Some(GroupRef::NoGroup)
+    ensures !string_eq(s, "none") && len(s) != 36 ==> !is_some(result)
+    ensures !string_eq(s, "none") && is_some(result) ==> result == Some(GroupRef::Id)
 {
-    if string_eq(s, "none") { return 0; }
-    if id_ok(s) { return 1; }
-    return -1;
+    if string_eq(s, "none") { return Some(GroupRef::NoGroup); }
+    if id_ok(s) { return Some(GroupRef::Id); }
+    return None;
 }
 
-pub fn dedupe_states(codes: [i64]) -> Vec<i64> ! alloc
-    requires len(codes) <= 1000000
-    ensures len(result) <= len(codes)
-    ensures len(codes) > 0 && 1 <= codes[0] && codes[0] <= 4 ==> len(result) > 0 && result[0] == codes[0]
+fn slot(state: FilterState) -> usize
+    ensures result < 4
+{
+    match state {
+        FilterState::Attention => { return 0; }
+        FilterState::Running => { return 1; }
+        FilterState::Unread => { return 2; }
+        FilterState::Failed => { return 3; }
+    }
+}
+
+pub fn states_ok(raw: Vec<String>) -> bool
+    ensures len(raw) == 0 ==> result
+{
+    let mut i: usize = 0;
+    while i < len(raw)
+        invariant i64(i) <= len(raw)
+        decreases len(raw) - i64(i)
+    {
+        match state_of(vec_get::<String>(raw, i64(i))) {
+            None => { return false; }
+            Some(_found) => {}
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn read_states(raw: Vec<String>) -> Vec<FilterState> ! alloc
+    requires len(raw) <= 1000000
+    ensures len(result) <= len(raw)
 {
     let mut seen: [bool; 4] = [false, false, false, false];
-    let mut out: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0;
-    while i < len(codes)
-        invariant 0 <= i && i <= len(codes)
-        invariant len(out) <= i
-        invariant i > 0 && 1 <= codes[0] && codes[0] <= 4 ==> len(out) > 0 && out[0] == codes[0]
-        decreases len(codes) - i
+    let mut out: Vec<FilterState> = vec_new::<FilterState>();
+    let mut i: usize = 0;
+    while i < len(raw)
+        invariant i64(i) <= len(raw)
+        invariant len(out) <= i64(i)
+        decreases len(raw) - i64(i)
     {
-        let code: i64 = codes[i];
-        if 1 <= code && code <= 4 {
-            let slot: i64 = code - 1;
-            if i == 0 || !seen[slot] {
-                seen[slot] = true;
-                out = vec_push::<i64>(move out, code);
+        match state_of(vec_get::<String>(raw, i64(i))) {
+            None => {}
+            Some(state) => {
+                let k: usize = slot(state);
+                if !seen[k] {
+                    seen[k] = true;
+                    out = vec_push::<FilterState>(move out, state);
+                }
             }
         }
         i = i + 1;
@@ -212,86 +258,207 @@ pub fn dedupe_states(codes: [i64]) -> Vec<i64> ! alloc
     return move out;
 }
 
-pub fn dedupe_ids(ids: Vec<String>) -> Vec<i64> ! alloc
+pub fn dedupe_ids(ids: Vec<String>) -> Vec<usize> ! alloc
     requires len(ids) <= 1000000
     ensures len(result) <= len(ids)
     ensures len(ids) > 0 ==> len(result) > 0 && result[0] == 0
-    ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(ids)
+    ensures forall j in 0..len(result): i64(result[j]) < len(ids)
     ensures forall j in 1..len(result): result[j - 1] < result[j]
 {
-    let mut out: Vec<i64> = vec_new::<i64>();
-    if len(ids) == 0 { return move out; }
+    let mut out: Vec<usize> = vec_new::<usize>();
+    let n: usize = len(ids);
+    if n == 0 { return move out; }
     let mut seen: HashSet<ref str> = set_new::<ref str>();
     let first: ref str = vec_get::<String>(ids, 0);
     let _fresh: bool = set_insert::<ref str>(inout seen, first);
-    out = vec_push::<i64>(move out, 0);
-    let mut i: i64 = 1;
-    while i < len(ids)
-        invariant 1 <= i && i <= len(ids)
-        invariant 1 <= len(out) && len(out) <= i && out[0] == 0
-        invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
+    out = vec_push::<usize>(move out, 0);
+    let mut i: usize = 1;
+    while i < n
+        invariant i64(n) == len(ids) && 1 <= i && i <= n
+        invariant 1 <= len(out) && len(out) <= i64(i) && out[0] == 0
+        invariant forall j in 0..len(out): out[j] < i
         invariant forall j in 1..len(out): out[j - 1] < out[j]
-        invariant len(seen) <= i
-        decreases len(ids) - i
+        invariant len(seen) <= i64(i)
+        decreases n - i
     {
-        let id: ref str = vec_get::<String>(ids, i);
-        let fresh: bool = set_insert::<ref str>(inout seen, id);
-        if fresh { out = vec_push::<i64>(move out, i); }
+        let id: ref str = vec_get::<String>(ids, i64(i));
+        if set_insert::<ref str>(inout seen, id) { out = vec_push::<usize>(move out, i); }
         i = i + 1;
     }
     return move out;
 }
 
-pub fn rule_verdict(object: bool, states: bool, activity: bool, ids: bool) -> bool
-    ensures result == (object && states && activity && ids)
-{ return object && states && activity && ids; }
-
-pub fn create_group_verdict(name: i64, project: bool) -> i64
-    ensures project ==> result == name
-    ensures !project ==> result == 0
-{ if project { return name; } return 0; }
-
-pub fn update_group_verdict(group: bool, present: bool, name: i64, move_code: i64) -> i64
-    ensures (!group || (present && name == 0) || move_code < -1 || move_code > 1) ==> result == 0
-    ensures group && present && -1 <= move_code && move_code <= 1 ==> result == name
-    ensures group && !present && move_code == 0 ==> result == 3
-    ensures group && !present && (move_code == -1 || move_code == 1) ==> result == 1
+fn ids_ok(items: Vec<String>) -> bool
+    ensures len(items) == 0 ==> result
 {
-    if !group || (present && name == 0) || move_code < -1 || move_code > 1 { return 0; }
-    if present { return name; }
-    if move_code == 0 { return 3; }
-    return 1;
+    let mut i: usize = 0;
+    while i < len(items)
+        invariant i64(i) <= len(items)
+        decreases len(items) - i64(i)
+    {
+        match group_ref(vec_get::<String>(items, i64(i))) {
+            None => { return false; }
+            Some(_found) => {}
+        }
+        i = i + 1;
+    }
+    return true;
 }
 
-pub fn delete_group_verdict(group: bool) -> i64
-    ensures group ==> result == 1
-    ensures !group ==> result == 0
-{ if group { return 1; } return 0; }
-
-pub fn set_group_verdict(project: bool, key: bool, group: i64) -> i64
-    ensures (project && key && (group == 1 || group == 2)) ==> result == 1
-    ensures !(project && key && (group == 1 || group == 2)) ==> result == 0
-{ if project && key && (group == 1 || group == 2) { return 1; } return 0; }
-
-pub fn create_filter_verdict(name: i64, rule: bool) -> i64
-    ensures rule ==> result == name
-    ensures !rule ==> result == 0
-{ if rule { return name; } return 0; }
-
-pub fn update_filter_verdict(filter: bool, present: bool, name: i64,
-                             rule_present: bool, rule: bool) -> i64
-    ensures (!filter || (rule_present && !rule)) ==> result == 0
-    ensures filter && (!rule_present || rule) && present ==> result == name
-    ensures filter && !rule_present && !present ==> result == 4
-    ensures filter && rule_present && rule && !present ==> result == 1
-{
-    if !filter || (rule_present && !rule) { return 0; }
-    if present { return name; }
-    if !rule_present { return 4; }
-    return 1;
+fn activity_ok(activity: TextField) -> bool {
+    match activity {
+        TextField::Absent => { return true; }
+        TextField::Wrong => { return false; }
+        TextField::Text(value) => {
+            match activity_of(value) {
+                None => { return false; }
+                Some(_found) => { return true; }
+            }
+        }
+    }
 }
 
-pub fn delete_filter_verdict(filter: bool) -> i64
-    ensures filter ==> result == 1
-    ensures !filter ==> result == 0
-{ if filter { return 1; } return 0; }
+pub fn rule_ok(rule: RuleField, states: ListShape, state_items: Vec<String>, activity: TextField,
+               ids: ListShape, id_items: Vec<String>) -> bool
+    ensures rule != RuleField::Object ==> !result
+    ensures states == ListShape::Wrong || ids == ListShape::Wrong ==> !result
+{
+    if rule != RuleField::Object { return false; }
+    let mut states_fine: bool = false;
+    match states {
+        ListShape::Absent => { states_fine = true; }
+        ListShape::Wrong => { states_fine = false; }
+        ListShape::Items => { states_fine = states_ok(state_items); }
+    }
+    let mut ids_fine: bool = false;
+    match ids {
+        ListShape::Absent => { ids_fine = true; }
+        ListShape::Wrong => { ids_fine = false; }
+        ListShape::Items => { ids_fine = ids_ok(id_items); }
+    }
+    return states_fine && activity_ok(activity) && ids_fine;
+}
+
+fn id_given(id: Option<String>) -> bool
+    ensures !is_some(id) ==> !result
+    ensures result ==> is_some(id) && len(some_val(id)) == 36
+{
+    match id {
+        None => { return false; }
+        Some(value) => { return id_ok(value); }
+    }
+}
+
+fn name_verdict(ok: bool) -> GroupVerdict
+    ensures ok ==> result == GroupVerdict::Accept
+    ensures !ok ==> result == GroupVerdict::NameError
+{
+    if ok { return GroupVerdict::Accept; }
+    return GroupVerdict::NameError;
+}
+
+pub fn create_group(name: NameField, project: TextField) -> GroupVerdict
+    ensures result == GroupVerdict::Accept ==> name == NameField::Read(true)
+    ensures result == GroupVerdict::NameError ==> name == NameField::Read(false)
+    ensures name == NameField::Absent || name == NameField::Wrong ==> result == GroupVerdict::Reject
+    ensures result != GroupVerdict::GroupChangeError && result != GroupVerdict::FilterChangeError
+{
+    let mut project_fine: bool = false;
+    match project {
+        TextField::Absent => { project_fine = true; }
+        TextField::Wrong => { project_fine = false; }
+        TextField::Text(value) => { project_fine = id_ok(value); }
+    }
+    if !project_fine { return GroupVerdict::Reject; }
+    match name {
+        NameField::Absent => { return GroupVerdict::Reject; }
+        NameField::Wrong => { return GroupVerdict::Reject; }
+        NameField::Read(ok) => { return name_verdict(ok); }
+    }
+}
+
+pub fn update_group(group_id: Option<String>, name: NameField, mv: MoveField) -> GroupVerdict
+    ensures !is_some(group_id) || mv == MoveField::Wrong || name == NameField::Wrong ==> result == GroupVerdict::Reject
+    ensures result == GroupVerdict::Accept ==> name == NameField::Read(true) || (name == NameField::Absent && mv != MoveField::Absent)
+    ensures result == GroupVerdict::NameError ==> name == NameField::Read(false)
+    ensures result == GroupVerdict::GroupChangeError ==> name == NameField::Absent && mv == MoveField::Absent
+    ensures result != GroupVerdict::FilterChangeError
+{
+    if !id_given(group_id) || mv == MoveField::Wrong { return GroupVerdict::Reject; }
+    match name {
+        NameField::Wrong => { return GroupVerdict::Reject; }
+        NameField::Read(ok) => { return name_verdict(ok); }
+        NameField::Absent => {
+            if mv == MoveField::Absent { return GroupVerdict::GroupChangeError; }
+            return GroupVerdict::Accept;
+        }
+    }
+}
+
+pub fn delete_group(group_id: Option<String>) -> bool
+    ensures !is_some(group_id) ==> !result
+    ensures result ==> is_some(group_id) && len(some_val(group_id)) == 36
+{ return id_given(group_id); }
+
+pub fn set_group(project_id: Option<String>, group: GroupField) -> bool
+    ensures !is_some(project_id) ==> !result
+    ensures result ==> is_some(project_id) && len(some_val(project_id)) == 36
+{
+    if !id_given(project_id) { return false; }
+    match group {
+        GroupField::Absent => { return false; }
+        GroupField::Wrong => { return false; }
+        GroupField::Null => { return true; }
+        GroupField::Id(value) => { return id_ok(value); }
+    }
+}
+
+pub fn create_filter(name: NameField, rule: Option<bool>) -> GroupVerdict
+    ensures !is_some(rule) ==> result == GroupVerdict::Reject
+    ensures result == GroupVerdict::Accept ==> name == NameField::Read(true) && is_some(rule) && some_val(rule)
+    ensures result == GroupVerdict::NameError ==> name == NameField::Read(false) && is_some(rule) && some_val(rule)
+    ensures result != GroupVerdict::GroupChangeError && result != GroupVerdict::FilterChangeError
+{
+    match rule {
+        None => { return GroupVerdict::Reject; }
+        Some(fine) => {
+            if !fine { return GroupVerdict::Reject; }
+        }
+    }
+    match name {
+        NameField::Absent => { return GroupVerdict::Reject; }
+        NameField::Wrong => { return GroupVerdict::Reject; }
+        NameField::Read(ok) => { return name_verdict(ok); }
+    }
+}
+
+pub fn update_filter(filter_id: Option<String>, name: NameField, rule: Option<bool>) -> GroupVerdict
+    ensures !is_some(filter_id) || (is_some(rule) && !some_val(rule)) || name == NameField::Wrong ==> result == GroupVerdict::Reject
+    ensures result == GroupVerdict::Accept ==> name == NameField::Read(true) || (name == NameField::Absent && is_some(rule))
+    ensures result == GroupVerdict::NameError ==> name == NameField::Read(false)
+    ensures result == GroupVerdict::FilterChangeError ==> name == NameField::Absent && !is_some(rule)
+    ensures result != GroupVerdict::GroupChangeError
+{
+    if !id_given(filter_id) { return GroupVerdict::Reject; }
+    let mut ruled: bool = false;
+    match rule {
+        None => {}
+        Some(fine) => {
+            if !fine { return GroupVerdict::Reject; }
+            ruled = true;
+        }
+    }
+    match name {
+        NameField::Wrong => { return GroupVerdict::Reject; }
+        NameField::Read(ok) => { return name_verdict(ok); }
+        NameField::Absent => {
+            if !ruled { return GroupVerdict::FilterChangeError; }
+            return GroupVerdict::Accept;
+        }
+    }
+}
+
+pub fn delete_filter(filter_id: Option<String>) -> bool
+    ensures !is_some(filter_id) ==> !result
+    ensures result ==> is_some(filter_id) && len(some_val(filter_id)) == 36
+{ return id_given(filter_id); }

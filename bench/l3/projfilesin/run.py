@@ -1,10 +1,12 @@
 """Compare the project file input readers with pinned Lair and run mutation and timing smoke lanes."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -12,26 +14,36 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "8bd72631"
-SOURCES = (
-    "src/backend/inputs/project-files.ts",
-    "src/backend/inputs/common.ts",
-    "src/backend/requests/common.ts",
-    "src/backend/replace-limits.ts",
-)
+LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
+LAIR_COMMIT = "dc75b4738"
+RANGES = [
+    ("src/backend/requests/common.ts", 71, 71, "183ae81f8d47c853975466302679e53398a8a480e5c5627408e88e64cdec1cc3"),
+    ("src/backend/inputs/common.ts", 89, 91, "ad73dcb4400823c5b5ab69dd5c680237e3ba53e5e80fdb3519c25401c056afac"),
+    ("src/backend/inputs/common.ts", 94, 94, "747c1421c69404edb154fe82145e8701b4dd90a66d1f16093124b66ab940cb71"),
+    ("src/backend/inputs/common.ts", 115, 115, "c7e9a243405a3277521f370d9618344dac83266bef79a87fcbffc5ae318d92c4"),
+    ("src/backend/inputs/common.ts", 123, 123, "13fe36f036d51d75f65eb166ca8d71f2483eb8b4d431b80e6cd9532190f88dff"),
+    ("src/backend/replace-limits.ts", 3, 6, "6035adbbb4c2068c785d96c319793d564844ce70264fe0d844e86fe0148c5d55"),
+    ("src/backend/inputs/project-files.ts", 9, 147, "dd35324e6f9ffab89f9f2de4d546c7903994194f11cd99da9222efcb2d9254b9"),
+]
 ID = "abcdef00-1234-abcd-5678-0123456789ab"
 SHA = "a1" * 32
 SAFE = 2**53 - 1
 MUTANTS = {
     "keep ASCII space glob": ("|| a == 32 { return 1; }", "{ return 1; }"),
-    "allow empty read path": ("path_ok(ft, folder) && path_ok(pt, path) { return 0; }",
-                              "path_ok(ft, folder) && pt && text_ok(path, 4096, true) { return 0; }"),
-    "drop budget at the lower bound": ("v >= 1000 && v <= 8000;", "v > 1000 && v <= 8000;"),
+    "allow empty read path": ("if path_ok(folder) && path_ok(path) { return true; }",
+                              "if path_ok(folder) && field_ok(path, 4096, true) { return true; }"),
+    "drop budget at the lower bound": ("{ return v >= 1000 && v <= 8000; }", "{ return v > 1000 && v <= 8000; }"),
     "lower replace match cap": ("if size > 20000 - total", "if size > 19999 - total"),
-    "skip last exists item": ("if !text_ok(vec_get::<String>(paths, i), 4096, false)",
-                              "if i + 1 < len(paths) && !text_ok(vec_get::<String>(paths, i), 4096, false)"),
-    "allow uppercase SHA": ("if !lower_hex(s[i])", "if !lower_hex(s[i]) && s[i] != 65"),
+    "skip last exists item": ("if !text_ok(vec_get::<String>(items, i64(i)), 4096, false)",
+                              "if i + 1 < len(items) && !text_ok(vec_get::<String>(items, i64(i)), 4096, false)"),
+    "allow uppercase SHA": ("if !lower_hex(c) { return false; }", "if !lower_hex(c) && c != 65 { return false; }"),
+    "apply_without_targets": ("if count > 2000 || len(targets) < count { return false; }",
+                              "if count > 2000 { return false; }\n    if len(targets) < count { return true; }"),
+    "exists_cap": ("if count > 20 || !path_ok(folder)", "if count > 21 || !path_ok(folder)"),
+    "match_end_before_start": ("&& end >= start && end <= 9007199254740991;", "&& end >= 0 && end <= 9007199254740991;"),
+    "restore_wrong_ok": ("GlobField::Wrong => { return None; }\n        GlobField::Absent",
+                         "GlobField::Wrong => { return Some(false); }\n        GlobField::Absent"),
+    "kind_scripts_dropped": ('    if string_eq(s, "scripts") { return Some(FileKind::Scripts); }\n', ""),
 }
 
 
@@ -76,9 +88,9 @@ def cases(seed, random_count):
 
     for invalid in (None, 7, [], {}, {"kind": "toString"}, {"kind": "unknown"}, {"kind": 12}):
         yield "action", invalid
-    for record, kind, mask in ((True, 0, 0), (True, 11, 8), (True, -1, 0),
-                                (True, 12, 0), (False, 0, 0), (True, 11, -1)):
-        yield "action-ok", [record, kind, mask]
+    for name, ok in (("list-dir", True), ("scripts", True), ("unknown", True),
+                     ("", True), (7, True), ("scripts", False)):
+        yield "action-ok", [name, ok]
     for kind, base in requests.items():
         yield request(kind)
         for key in base:
@@ -149,12 +161,13 @@ def cases(seed, random_count):
     for item in (None, [], {}, 0, dict(match, start=2, end=1)):
         yield "match", item
         yield request("replace", {"targets": [dict(target, matches=[item])]})
-    arrays = [["p"], [SHA], [1], [1], [0], [0], [""]]
-    for missing in range(len(arrays)):
-        yield "flat", {"isArray": True, "count": 1,
-                       "arrays": [array if i != missing else [] for i, array in enumerate(arrays)]}
-    yield "flat", {"isArray": True, "count": -1, "arrays": arrays}
-    yield "flat", {"isArray": False, "count": 1, "arrays": arrays}
+    good = dict(path="p", version=SHA, matches=[match])
+    for count, targets in (
+            (1, []), (2, [good]), (2001, []),
+            (1, [dict(good, path="\0")]), (1, [dict(good, version="")]),
+            *((1, [dict(good, matches=[dict(match, **{key: value})])])
+              for key, value in (("line", -1), ("start", -1), ("end", -1), ("text", "\0")))):
+        yield "short", dict(count=count, targets=targets)
 
     rng = random.Random(seed)
     alphabet = ("x", "/", ".", " ", "é", "한", "😀", "\0", "\ufeff", "\u0085")
@@ -166,19 +179,113 @@ def cases(seed, random_count):
         yield "glob", value
 
 
+def fixed_cases():
+    """Edges listed for the dc75b4738 re-pin, counted apart from the generated cases."""
+    match = dict(line=1, start=0, end=0, text="")
+    target = dict(path="p", version=SHA, matches=[match])
+    replace = dict(kind="replace", folder="f", mode="apply", query="q", replacement="", targets=[target])
+    search = dict(kind="search", folder="f", query="q")
+    quick = dict(kind="quick-open", folder="f", query="")
+    read = dict(kind="read-text", folder="f", path="p")
+    write = dict(kind="write-text", folder="f", path="p", text="", version=SHA)
+    trash = dict(kind="trash", folder="f", path="p")
+    exists = dict(kind="exists", folder="f", paths=["p"])
+
+    def put(base, **fields):
+        return "action", {**base, **fields}
+
+    def units(n):
+        return {"$units": n, "char": "x"}
+
+    # only U+0000 rejects among the C0 controls
+    for code in range(32):
+        value = "a" + chr(code) + "b"
+        yield put(read, folder=value)
+        yield put(read, path=value)
+        yield put(search, query=value)
+        yield put(replace, replacement=value)
+        yield put(search, include=value)
+        yield put(write, text=value)
+    yield put(read, folder="")
+    yield put(read, path="")
+    yield put(search, query="")
+    yield put(quick, query="")
+    yield put(search, include="")
+    for n in (4096, 4097):
+        yield put(read, folder=units(n))
+        yield put(read, path=units(n))
+    for n in (1000, 1001):
+        yield put(search, query=units(n))
+    for n in (200, 201):
+        yield put(quick, query=units(n))
+    for n in (2000, 2001):
+        yield put(search, include=units(n))
+    for n in (10000, 10001):
+        yield put(replace, replacement=units(n))
+    for glob in (" ", "a", "\u3000"):
+        yield "glob", glob
+        yield put(search, include=glob)
+    for value in (999, 1000, 8000, 8001, 1500.5, "1500"):
+        yield put(search, budgetMs=value)
+        yield put(quick, budgetMs=value)
+    yield "action", trash
+    for value in (None, ID, "bad"):
+        yield put(trash, restoreOp=value)
+    for mode in ("preview", "apply", "Apply"):
+        yield put(replace, mode=mode)
+    yield "action", {k: v for k, v in replace.items() if k != "mode"}
+    empty = dict(target, matches=[])
+    for targets in (None, {}, [], {"$repeat": 2000, "item": empty}, {"$repeat": 2001, "item": empty},
+                    {"$holes": 2, "items": {"0": target}}, [target, 7], [7, target]):
+        yield put(replace, targets=targets)
+    for total in (20000, 20001):
+        yield put(replace, targets={"$targets": [total - 1, 1]})
+    for fields in (dict(line=0), dict(start=-1), dict(start=2, end=1), dict(line=SAFE), dict(line=SAFE + 1),
+                   dict(start=SAFE, end=SAFE), dict(end=SAFE + 1), dict(text=units(10000)), dict(text=units(10001))):
+        yield "match", dict(match, **fields)
+        yield put(replace, targets=[dict(target, matches=[dict(match, **fields)])])
+    for paths in ([], ["p"] * 20, ["p"] * 21, {"$holes": 3, "items": {"0": "p"}}, [7], ["p", 7]):
+        yield put(exists, paths=paths)
+    yield put(write, version="A" + SHA[1:])
+    yield put(replace, targets=[dict(target, version="A" + SHA[1:])])
+    for n in (2097152, 2097153):
+        yield put(write, text=units(n))
+    for kind in ("unknown", 7):
+        yield "action", dict(read, kind=kind)
+
+
+def judged_source(lair):
+    """The judged lines, each range asserted by number and sha256."""
+    parts, count = [], 0
+    for source, first, last, digest in RANGES:
+        lines = (lair / source).read_text(encoding="utf-8").split("\n")
+        text = "\n".join(lines[first - 1:last])
+        if hashlib.sha256(text.encode()).hexdigest() != digest:
+            raise RuntimeError(f"{source} {first}-{last} does not match {LAIR_COMMIT}")
+        parts.append(text)
+        count += last - first + 1
+    print(f"source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)")
+    return "\n".join(parts) + "\n"
+
+
 def prepare(work, args):
     lair = args.lair_copy
     if lair is None:
         lair = work / "lair"
-        for source in SOURCES:
+        for source in sorted({entry[0] for entry in RANGES}):
             target = lair / source
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(run(["git", "-C", LAIR, "show", f"{COMMIT}:{source}"]), encoding="utf-8")
-    fixtures = list(cases(args.seed, args.random))
+            target.write_text(run(["git", "-C", LAIR, "show", f"{LAIR_COMMIT}:{source}"]), encoding="utf-8")
+    judged = work / "judged.ts"
+    judged.write_text(judged_source(lair), encoding="utf-8")
+    generated = list(cases(args.seed, args.random))
+    added = list(fixed_cases())
+    fixtures = generated + added
+    print(f"cases: {len(generated)} generated + {len(added)} fixed", flush=True)
     fixture = work / "cases.json"
     fixture.write_text(json.dumps(fixtures), encoding="ascii")
     wire = work / "cases.txt"
-    judge = [os.getenv("NODE", "node"), HERE / "judge.mjs", lair, fixture]
+    judge = [os.getenv("NODE", "node"), HERE / "judge.mjs", judged, fixture]
     run([*judge, "--wire", wire])
     if os.getenv("PROJFILESIN_VALIBOT"):
         print("Valibot cross-check enabled", flush=True)
@@ -236,15 +343,88 @@ def mutate(common, compiler, compiler_run, work, fixture):
     return killed == len(MUTANTS)
 
 
+def function_body(source, name):
+    """The braces of fn `name`, contract lines removed."""
+    start = re.search(rf"^(?:pub )?fn {name}\b", source, re.M).start()
+    text = re.sub(r"(?m)^\s*(?:requires|ensures|invariant|decreases)\b.*$", "", source[start:])
+    depth = 0
+    for i, char in enumerate(text):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[text.index("{"):i + 1]
+    raise RuntimeError(f"no body: {name}")
+
+
+def structure():
+    """root.pruv against the hand Rust: the same types (with variant names) and fns in the same order, and per fn the
+    same count of loops, ifs, matches, equality tests, pushes and set inserts."""
+    hand = re.sub(r"//[^\n]*", "", (HERE / "hand/projfilesin.rs").read_text())
+    root = re.sub(r"(?m)^\s*//[^\n]*", "", (HERE / "root.pruv").read_text())
+
+    def types(source):
+        found = re.findall(r"^(?:pub )?(struct|enum) (\w+) \{(.*?)\}", source, re.M | re.S)
+        return [(kind, name, [re.sub(r"^pub ", "", m.strip()).split(":")[0] for m in re.sub(r"\([^)]*\)", "", body).split(",") if m.strip()])
+                for kind, name, body in found]
+
+    def fns(source):
+        return re.findall(r"^(?:pub )?fn (\w+)", source, re.M)
+
+    def counts(body, patterns):
+        return tuple(len(re.findall(pattern, body)) for pattern in patterns)
+
+    diffs = 0
+    if types(hand) != types(root):
+        diffs += 1
+        print(f"types differ:\n  hand {types(hand)}\n  root {types(root)}")
+    if fns(hand) != fns(root):
+        diffs += 1
+        print(f"fns differ:\n  hand {fns(hand)}\n  root {fns(root)}")
+    shared = (r"\bwhile\b", r"\bif\b", r"\bmatch\b")
+    for name in fns(hand):
+        if name not in fns(root):
+            continue
+        h = counts(function_body(hand, name), (*shared, r"==|!=", r"\.push\(", r"\.insert\("))
+        r = counts(function_body(root, name), (*shared, r"==|!=|\bstring_eq\(", r"\bvec_push::", r"\bset_insert::"))
+        if h != r:
+            diffs += 1
+            print(f"  {name}: loops/ifs/matches/eq/pushes/inserts hand {h}, root {r}")
+    print(f"structure diff vs hand: {diffs} ({len(fns(hand))} fns, {len(types(hand))} types)")
+    return diffs == 0
+
+
+def memory(exe, label, lane):
+    """allocations and peak heap bytes of ten calls of one cell, and the max RSS (KB) of that process"""
+    process = subprocess.Popen([str(exe), "mem", label, lane], stdout=subprocess.PIPE, text=True)
+    allocs, peak = process.stdout.read().split()
+    _, status, usage = os.wait4(process.pid, 0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    if process.returncode:
+        raise RuntimeError(f"mem {label} {lane}: exit {process.returncode}")
+    rss = usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+    return f"allocs {allocs} peak {peak} B rss {rss} KB"
+
+
+def perf(exe, rounds):
+    print(run([exe, "perf", rounds]), end="")
+    for label in ("text_ok L", "targets M", "scripts tiny", "search tiny"):
+        for lane in ("hand", "pruv"):
+            print(f"{label:16} {lane}: {memory(exe, label, lane)}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lair-copy", type=Path, help=f"tree containing the four pinned sources at {COMMIT}")
-    parser.add_argument("--only", choices=("cases", "mutants", "perf"))
+    parser.add_argument("--lair-copy", type=Path, help=f"tree containing the pinned sources at {LAIR_COMMIT}")
+    parser.add_argument("--only", choices=("cases", "mutants", "perf", "structure"))
     parser.add_argument("--hand-only", action="store_true", help="use rustc and Node only")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--random", type=int, default=250)
     parser.add_argument("--rounds", type=int, default=3)
     args = parser.parse_args()
+    if args.only == "structure":
+        return int(not structure())
     if args.random < 0 or args.rounds < 1:
         parser.error("--random must be nonnegative and --rounds positive")
     if args.hand_only and args.only != "cases":
@@ -266,7 +446,7 @@ def main():
         module.loader.exec_module(common)
         compiler, compiler_run = common.configure(work)
         flags = ["--manifest", str(HERE / "pruv.json")]
-        failed = False
+        failed = args.only is None and not structure()
         rust_clean = False
         for backend in ("rust",) if args.only == "mutants" else ("rust", "llvm"):
             directory = work / backend
@@ -281,7 +461,7 @@ def main():
                         rust_clean = clean
                 if args.only in (None, "perf"):
                     print(label, flush=True)
-                    print(run([exe, "perf", args.rounds]), end="")
+                    perf(exe, args.rounds)
             except RuntimeError as error:
                 print(f"{label}: {error}", file=sys.stderr)
                 failed = True

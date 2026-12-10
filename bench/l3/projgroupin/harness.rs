@@ -1,8 +1,32 @@
+// Harness for projgroupin: `hand <wire>` / `pruv <wire>` print one result per case, `perf <rounds>` times both lanes,
+// `mem <cell> <lane>` prints allocations and peak heap of one cell. Numeric codes exist only here (the judge's protocol).
 #[path = "hand/projgroupin.rs"]
 mod hand;
 #[cfg(not(hand_only))]
 #[path = "@SOL@"]
 mod pruv;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct Counting;
+static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
+}
+#[global_allocator]
+static A: Counting = Counting;
 
 struct Wire<'a>(std::str::SplitWhitespace<'a>);
 
@@ -17,95 +41,157 @@ impl Wire<'_> {
         };
         (tag, String::from_utf8(bytes).unwrap())
     }
-    fn array(&mut self) -> (bool, Vec<(i64, String)>) {
+    fn array(&mut self) -> (i64, Vec<(i64, String)>) {
         let shape = self.int();
         let count = self.int();
-        (shape >= 0, (0..count).map(|_| self.field()).collect())
+        (shape, (0..count).map(|_| self.field()).collect())
     }
 }
 
 macro_rules! lane {
     ($lane:ident, $port:ident) => {
-        mod $lane {
+        pub mod $lane {
             use super::{Wire, $port as port};
 
-            fn id((tag, value): (i64, String)) -> bool {
-                tag == 2 && port::id_ok(&value)
+            fn given((tag, value): (i64, String)) -> Option<String> {
+                if tag == 2 { Some(value) } else { None }
             }
-            pub fn name(raw: &str) -> (i64, i64, i64) {
+            fn text((tag, value): (i64, String)) -> port::TextField {
+                match tag {
+                    0 => port::TextField::Absent,
+                    2 => port::TextField::Text(value),
+                    _ => port::TextField::Wrong,
+                }
+            }
+            // A list with a non-string item is Wrong: the items are only strings.
+            fn list((shape, items): (i64, Vec<(i64, String)>)) -> (port::ListShape, Vec<String>) {
+                if shape == 0 { return (port::ListShape::Absent, Vec::new()); }
+                if shape < 0 || items.iter().any(|(tag, _)| *tag != 2) { return (port::ListShape::Wrong, Vec::new()); }
+                (port::ListShape::Items, items.into_iter().map(|(_, value)| value).collect())
+            }
+            pub fn name(raw: &str) -> (bool, usize, usize) {
                 let lo = port::trim_lo(raw);
                 let hi = port::trim_hi(raw, lo);
-                let trimmed = &raw[usize::try_from(lo).unwrap()..usize::try_from(hi).unwrap()];
-                (port::name_code(raw, trimmed), lo, hi)
+                (port::name_ok(raw, &raw[lo..hi]), lo, hi)
             }
-            fn rule(w: &mut Wire, object: bool) -> (bool, Vec<i64>, i64, Vec<String>) {
-                let (states_shape, states) = w.array();
-                let (activity_tag, activity) = w.field();
-                let (ids_shape, group_ids) = w.array();
-                let states: Vec<_> = states.into_iter().map(|(tag, value)| {
-                    if tag == 2 { port::state_code(&value) } else { 0 }
-                }).collect();
-                let activity = port::activity_code(&activity);
-                let ids_ok = group_ids.iter().all(|(tag, value)| {
-                    *tag == 2 && port::group_id_code(value) >= 0
-                });
-                let ok = port::rule_verdict(object,
-                    states_shape && states.iter().all(|&code| code != 0),
-                    activity_tag == 0 || (activity_tag == 2 && activity != 0),
-                    ids_shape && ids_ok);
-                (ok, states, activity, group_ids.into_iter().map(|(_, value)| value).collect())
+            fn code(verdict: port::GroupVerdict) -> i64 {
+                match verdict {
+                    port::GroupVerdict::Reject => 0,
+                    port::GroupVerdict::Accept => 1,
+                    port::GroupVerdict::NameError => 2,
+                    port::GroupVerdict::GroupChangeError => 3,
+                    port::GroupVerdict::FilterChangeError => 4,
+                }
+            }
+            fn state_code(state: port::FilterState) -> i64 {
+                match state {
+                    port::FilterState::Attention => 1,
+                    port::FilterState::Running => 2,
+                    port::FilterState::Unread => 3,
+                    port::FilterState::Failed => 4,
+                }
+            }
+            fn activity_code(activity: &port::TextField) -> i64 {
+                let port::TextField::Text(value) = activity else { return 0; };
+                match port::activity_of(value) {
+                    None => 0,
+                    Some(port::Activity::Today) => 1,
+                    Some(port::Activity::Week) => 2,
+                    Some(port::Activity::Month) => 3,
+                }
             }
             pub fn eval(w: &mut Wire) -> Vec<i64> {
                 let kind = w.int();
                 let (name_tag, raw) = w.field();
-                let (name_code, lo, hi) = if name_tag == 2 { name(&raw) } else { (0, 0, 0) };
-                if kind == 8 { return vec![name_code, lo, hi, i64::from(port::has_control(&raw))]; }
+                let (mut name_fine, mut lo, mut hi) = (false, 0, 0);
+                if name_tag == 2 { (name_fine, lo, hi) = name(&raw); }
+                if kind == 8 {
+                    let named = if name_tag == 2 { if name_fine { 1 } else { 2 } } else { 0 };
+                    return vec![named, lo as i64, hi as i64, i64::from(port::has_control(&raw))];
+                }
+                let name = match name_tag {
+                    0 => port::NameField::Absent,
+                    2 => port::NameField::Read(name_fine),
+                    _ => port::NameField::Wrong,
+                };
 
                 let project = w.field();
                 let project_present = project.0 != 0;
-                let project_ok = id(project);
                 let group = w.field();
-                let group_null = group.0 == 1;
-                let group_ok = id(group);
-                let group_code = if group_null { 1 } else if group_ok { 2 } else { 0 };
                 let group_key = w.int() == 1;
-                let filter_ok = id(w.field());
+                let filter_id = given(w.field());
                 let move_code = w.int();
+                let mv = match move_code {
+                    0 => port::MoveField::Absent,
+                    -1 => port::MoveField::Up,
+                    1 => port::MoveField::Down,
+                    _ => port::MoveField::Wrong,
+                };
                 let rule_present = w.int() == 1;
                 let object = w.int() == 1;
-                let (rule_ok, states, activity, ids) = rule(w, object);
+                let rule_field = if !rule_present { port::RuleField::Absent }
+                    else if object { port::RuleField::Object }
+                    else { port::RuleField::Wrong };
+                let (states, state_items) = list(w.array());
+                let activity = text(w.field());
+                let (ids, id_items) = list(w.array());
+                let rule = if rule_present {
+                    Some(port::rule_ok(rule_field, states, &state_items, &activity, ids, &id_items))
+                } else { None };
+
+                let group_id = given(group.clone());
+                let group_null = group.0 == 1;
                 let code = match kind {
-                    1 => port::create_group_verdict(name_code, !project_present || project_ok),
-                    2 => port::update_group_verdict(group_ok, name_tag != 0, name_code, move_code),
-                    3 => port::delete_group_verdict(group_ok),
-                    4 => port::set_group_verdict(project_ok, group_key, group_code),
-                    5 => port::create_filter_verdict(name_code, rule_ok),
-                    6 => port::update_filter_verdict(filter_ok, name_tag != 0, name_code, rule_present, rule_ok),
-                    7 => port::delete_filter_verdict(filter_ok),
+                    1 => code(port::create_group(name, &text(project))),
+                    2 => code(port::update_group(&group_id, name, mv)),
+                    3 => i64::from(port::delete_group(&group_id)),
+                    4 => {
+                        let field = match group {
+                            _ if !group_key => port::GroupField::Absent,
+                            (0, _) => port::GroupField::Absent,
+                            (1, _) => port::GroupField::Null,
+                            (2, value) => port::GroupField::Id(value),
+                            _ => port::GroupField::Wrong,
+                        };
+                        i64::from(port::set_group(&given(project), &field))
+                    }
+                    5 => code(port::create_filter(name, rule)),
+                    6 => code(port::update_filter(&filter_id, name, rule)),
+                    7 => i64::from(port::delete_filter(&filter_id)),
                     _ => 0,
                 };
                 let mut out = vec![code];
                 if code != 1 { return out; }
-                if matches!(kind, 1 | 2 | 5 | 6) && name_tag == 2 { out.extend([lo, hi]); }
+                if matches!(kind, 1 | 2 | 5 | 6) && name_tag == 2 { out.extend([lo as i64, hi as i64]); }
                 match kind {
                     1 => out.push(i64::from(project_present)),
                     2 => out.push(move_code),
-                    4 => out.push(group_code),
+                    4 => out.push(if group_null { 1 } else { 2 }),
                     5 | 6 if rule_present => {
-                        let codes = port::dedupe_states(&states);
-                        let indices = port::dedupe_ids(&ids);
-                        out.push(if codes.len() == 0 { -1 } else { codes.len().try_into().unwrap() });
-                        out.extend_from_slice(codes.as_slice());
-                        out.push(activity);
-                        out.push(if indices.len() == 0 { -1 } else { indices.len().try_into().unwrap() });
-                        out.extend_from_slice(indices.as_slice());
+                        let kept = port::read_states(&state_items);
+                        let indices = port::dedupe_ids(&id_items);
+                        out.push(if kept.is_empty() { -1 } else { kept.len() as i64 });
+                        out.extend(kept.iter().map(|&state| state_code(state)));
+                        out.push(activity_code(&activity));
+                        out.push(if indices.is_empty() { -1 } else { indices.len() as i64 });
+                        out.extend(indices.iter().map(|&i| i as i64));
                     }
                     _ => {}
                 }
                 out
             }
-            pub fn ids(ids: &Vec<String>) { std::hint::black_box(port::dedupe_ids(ids)); }
-            pub fn tiny(key: bool) -> i64 { port::set_group_verdict(true, key, 1) }
+            pub fn ids(ids: &Vec<String>) -> usize {
+                let kept = port::dedupe_ids(ids);
+                kept.len() * 1_000_000 + kept.last().copied().unwrap_or(0)
+            }
+            pub fn states(raw: &Vec<String>) -> usize {
+                let kept = port::read_states(raw);
+                kept.iter().fold(kept.len(), |sum, &state| sum * 8 + state_code(state) as usize)
+            }
+            pub fn tiny(project: &Option<String>, null: bool) -> usize {
+                let group = if null { port::GroupField::Null } else { port::GroupField::Absent };
+                usize::from(port::set_group(project, std::hint::black_box(&group)))
+            }
         }
     };
 }
@@ -115,32 +201,71 @@ lane!(baseline, hand);
 lane!(compiled, pruv);
 
 #[cfg(not(hand_only))]
+const CELLS: [(&str, usize); 5] =
+    [("name_ok L", 500), ("dedupe_ids M", 2000), ("dedupe_ids L", 80), ("set_group tiny", 1000000), ("read_states M", 5000)];
+
+/// One cell as a closure over prebuilt inputs; the sum keeps both lanes' results comparable.
+#[cfg(not(hand_only))]
+fn cell(label: &str, lane: &str) -> Box<dyn FnMut(usize) -> usize> {
+    use std::hint::black_box;
+    let hand = lane == "hand";
+    match label {
+        "name_ok L" => {
+            let long = "前".repeat(32768);
+            Box::new(move |_| {
+                let (ok, lo, hi) = if hand { baseline::name(black_box(&long)) } else { compiled::name(black_box(&long)) };
+                usize::from(ok) + lo + hi
+            })
+        }
+        "dedupe_ids M" | "dedupe_ids L" => {
+            let size = if label == "dedupe_ids M" { 256 } else { 8192 };
+            let ids: Vec<_> = (0..size).map(|i| format!("00000000-0000-0000-0000-{:012x}", i % (size / 2))).collect();
+            Box::new(move |_| if hand { baseline::ids(black_box(&ids)) } else { compiled::ids(black_box(&ids)) })
+        }
+        "set_group tiny" => {
+            let project = Some("00000000-0000-0000-0000-000000000001".to_string());
+            Box::new(move |i| {
+                if hand { baseline::tiny(black_box(&project), black_box(i % 2 == 0)) }
+                else { compiled::tiny(black_box(&project), black_box(i % 2 == 0)) }
+            })
+        }
+        _ => {
+            let raw: Vec<_> = (0..256).map(|i| ["unread", "running", "failed", "attention"][i % 4].to_string()).collect();
+            Box::new(move |_| if hand { baseline::states(black_box(&raw)) } else { compiled::states(black_box(&raw)) })
+        }
+    }
+}
+
+#[cfg(not(hand_only))]
 fn perf(rounds: usize) {
     use std::{hint::black_box, time::Instant};
-    fn measure<T>(mut run: impl FnMut(usize) -> T, n: usize, rounds: usize) -> f64 {
-        (0..rounds).map(|_| {
-            let start = Instant::now();
-            for i in 0..n { black_box(run(i)); }
-            start.elapsed().as_secs_f64()
-        }).fold(f64::INFINITY, f64::min)
+    for (label, repeats) in CELLS {
+        let mut hand = cell(label, "hand");
+        let mut pruv = cell(label, "pruv");
+        let (mut best_hand, mut best_pruv) = (f64::INFINITY, f64::INFINITY);
+        // hand and Pruv alternate, one round each.
+        for _ in 0..rounds {
+            let mut sums = [0usize; 2];
+            for (k, run) in [&mut hand, &mut pruv].into_iter().enumerate() {
+                let start = Instant::now();
+                for i in 0..repeats { sums[k] = sums[k].wrapping_add(black_box(run(i))); }
+                let took = start.elapsed().as_secs_f64() / repeats as f64 * 1e9;
+                let best = if k == 0 { &mut best_hand } else { &mut best_pruv };
+                *best = best.min(took);
+            }
+            assert_eq!(sums[0], sums[1], "{label}: lanes disagree");
+        }
+        println!("{label:16} hand {best_hand:12.1} ns  pruv {best_pruv:12.1} ns  {:.2}x Pruv/hand", best_pruv / best_hand);
     }
-    fn report<T>(label: &str, n: usize, rounds: usize,
-                 hand: impl FnMut(usize) -> T, pruv: impl FnMut(usize) -> T) {
-        let hand = measure(hand, n, rounds);
-        let pruv = measure(pruv, n, rounds);
-        println!("{label:20} {:.2}x Pruv/hand", pruv / hand);
-    }
+}
 
-    let long = "前".repeat(32768);
-    report("name_code L", 500, rounds,
-        |_| baseline::name(black_box(&long)), |_| compiled::name(black_box(&long)));
-    for (label, size, repeats) in [("dedupe_ids M", 256, 2000), ("dedupe_ids L", 8192, 80)] {
-        let ids: Vec<_> = (0..size).map(|i| format!("00000000-0000-0000-0000-{:012x}", i % (size / 2))).collect();
-        report(label, repeats, rounds,
-            |_| baseline::ids(black_box(&ids)), |_| compiled::ids(black_box(&ids)));
-    }
-    report("set_group tiny", 1000000, rounds,
-        |i| baseline::tiny(black_box(i % 2 == 0)), |i| compiled::tiny(black_box(i % 2 == 0)));
+#[cfg(not(hand_only))]
+fn mem(label: &str, lane: &str) {
+    let mut run = cell(label, lane);
+    let (allocs, live) = (ALLOCS.load(Ordering::Relaxed), LIVE.load(Ordering::Relaxed));
+    PEAK.store(live, Ordering::Relaxed);
+    for i in 0..10 { std::hint::black_box(run(i)); }
+    println!("{} {}", ALLOCS.load(Ordering::Relaxed) - allocs, PEAK.load(Ordering::Relaxed) - live);
 }
 
 fn main() {
@@ -148,6 +273,11 @@ fn main() {
     #[cfg(not(hand_only))]
     if args[1] == "perf" {
         perf(args[2].parse().unwrap());
+        return;
+    }
+    #[cfg(not(hand_only))]
+    if args[1] == "mem" {
+        mem(&args[2], &args[3]);
         return;
     }
     let input = std::fs::read_to_string(&args[2]).unwrap();
