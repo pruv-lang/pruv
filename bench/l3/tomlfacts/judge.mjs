@@ -6,21 +6,24 @@ import vm from 'node:vm';
 
 const [copy, casesFile] = process.argv.slice(2);
 const FILE = 'src/backend/migrate/work-checkup-extras.ts';
-const excerpt = fs.readFileSync(new URL('./lair-lines.ts', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const pinned = fs.readFileSync(path.join(copy, FILE), 'utf8').replaceAll('\r\n', '\n').split('\n');
-// Every section of lair-lines.ts must be the pinned file's lines, byte for byte.
-const parts = excerpt.split(/^\/\/ @source (\S+) (\d+)-(\d+)\n/m);
-assert.equal(parts[0], '');
-assert.ok(parts.length > 1 && (parts.length - 1) % 4 === 0);
-for (let i = 1; i < parts.length; i += 4) {
-    assert.equal(parts[i], FILE);
-    assert.equal(parts[i + 3], pinned.slice(Number(parts[i + 1]) - 1, Number(parts[i + 2])).join('\n') + '\n', `lines ${parts[i + 1]}-${parts[i + 2]}`);
-}
+// The judged line ranges of the pinned file, each with the declaration its first line must hold.
+const RANGES = [
+    [20, 21, 'const COUNT_LIMIT'], [35, 43, 'interface CodexExtFacts'], [45, 84, 'type TomlMulti'],
+    [86, 107, 'interface TomlHookGroup'], [109, 167, ''], [193, 199, 'interface Scan'],
+    [283, 287, 'function packNames'], [304, 307, 'function packHooks'], [311, 317, 'function verdictOf'],
+];
+const excerpt = RANGES.map(([from, to, head]) => {
+    assert.ok(pinned[from - 1].includes(head), `line ${from} is not ${head}`);
+    assert.ok(to <= pinned.length);
+    return pinned.slice(from - 1, to).join('\n') + '\n';
+}).join('\n');
+assert.ok(pinned[109].includes('function codexExtFacts'));
 
 const names = '({ codexExtFacts, packNames, packHooks, verdictOf })';
 function load(source, extra = {}) {
     const sandbox = vm.createContext(extra);
-    vm.runInContext(stripTypeScriptTypes(source.replace(/^\/\/ @source .*\n/gm, '').replaceAll('export function', 'function')), sandbox);
+    vm.runInContext(stripTypeScriptTypes(source.replaceAll('export interface', 'interface').replaceAll('export function', 'function')), sandbox);
     return vm.runInContext(names, sandbox);
 }
 // exact: the Lair lines as they are. spec: the same lines with `\s` as the ASCII set and sort() by UTF-8 bytes
@@ -31,26 +34,20 @@ const spec = load(excerpt.replaceAll('\\s', '[ \\t-\\r]').replaceAll('.sort()', 
     { byteOrder: (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) });
 
 const hex = text => Buffer.from(text).toString('hex');
-const scan = scanned => scanned === undefined ? '-' : `${scanned.count}:${scanned.more ? 1 : 0}:${scanned.names.length ? scanned.names.map(hex).join(',') : '-'}`;
-const VERDICTS = { used: 0, only: 1, off: 2, unknown: 3, unread: 4 };
+const list = names => names.length ? names.join(',') : '-';
+const pack = packed => packed === undefined ? '-' : `${packed.count}:${packed.more ? 1 : 0}:${list(packed.names.map(hex))}`;
+const bit = flag => flag ? 1 : 0;
 
 function run(pieces, [entry, ...args]) {
     switch (entry) {
-        case 'toml_facts': {
+        case 'codex_ext_facts': {
             const f = pieces.codexExtFacts(args[0]);
-            return String((f.skillsConfig ? 1 : 0) + (f.agentsOff ? 2 : 0) + (f.hooksOff ? 4 : 0) + 8 * f.hooks.count);
+            return `${bit(f.skillsConfig)}${bit(f.agentsOff)}${bit(f.hooksOff)} ${f.hooks.count} ${list([...f.hooks.events])}`;
         }
-        case 'toml_hooks_events': {
-            const events = pieces.codexExtFacts(args[0]).hooks.events;
-            return events.length ? events.join(',') : '-';
-        }
-        case 'pack_names': return scan(pieces.packNames(args[0]));
-        case 'pack_hooks': return scan(pieces.packHooks({ count: args[0], events: args[1] }));
-        case 'pack_verdict': {
-            const engines = [];
-            ['reads', 'off', 'unknown', 'unread'].forEach((state, k) => { for (let i = 0; i < args[k]; i++) engines.push({ state }); });
-            return String(VERDICTS[pieces.verdictOf(engines)]);
-        }
+        case 'codex_ext_count': return String(pieces.codexExtFacts(args[0]).hooks.count);
+        case 'pack_names': return pack(pieces.packNames(args[0]));
+        case 'pack_hooks': return pack(pieces.packHooks({ count: args[0], events: args[1] }));
+        case 'verdict_of': return pieces.verdictOf(args[0].map(state => ({ state })));
         default: assert.fail('Unknown entry ' + entry);
     }
 }

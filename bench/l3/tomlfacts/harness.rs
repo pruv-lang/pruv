@@ -4,6 +4,28 @@ mod hand;
 #[path = "@SOL@"]
 mod sol;
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+struct Counting;
+static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
+}
+#[global_allocator]
+static A: Counting = Counting;
+
 struct Input<'a>(std::str::SplitWhitespace<'a>);
 
 impl Input<'_> {
@@ -34,27 +56,67 @@ fn plain(names: &[String]) -> String {
     names.join(",")
 }
 
-fn packed(count: i64, more: bool, names: &[String]) -> String {
-    if count == 0 { return "-".into(); }
-    let hexed: Vec<String> = names.iter().map(|n| n.bytes().map(|b| format!("{b:02x}")).collect()).collect();
-    format!("{}:{}:{}", count, i64::from(more), if hexed.is_empty() { "-".to_string() } else { hexed.join(",") })
+fn hexed(names: &[String]) -> String {
+    if names.is_empty() { return "-".into(); }
+    let words: Vec<String> = names.iter().map(|n| n.bytes().map(|b| format!("{b:02x}")).collect()).collect();
+    words.join(",")
+}
+
+macro_rules! packed {
+    ($pack:expr) => {
+        match $pack {
+            None => "-".to_string(),
+            Some(p) => format!("{}:{}:{}", p.count, u8::from(p.more), hexed(&p.names)),
+        }
+    };
+}
+
+macro_rules! states {
+    ($module:ident, $words:expr) => {
+        $words.iter().map(|w| match w.as_str() {
+            "reads" => $module::ExtState::Reads,
+            "off" => $module::ExtState::Off,
+            "unknown" => $module::ExtState::Unknown,
+            "unread" => $module::ExtState::Unread,
+            other => panic!("unknown state {other}"),
+        }).collect::<Vec<$module::ExtState>>()
+    };
+}
+
+macro_rules! verdict_name {
+    ($module:ident, $verdict:expr) => {
+        match $verdict {
+            $module::Verdict::Used => "used",
+            $module::Verdict::Only => "only",
+            $module::Verdict::Off => "off",
+            $module::Verdict::Unknown => "unknown",
+            $module::Verdict::Unread => "unread",
+        }
+    };
 }
 
 macro_rules! run_case {
     ($module:ident, $line:expr) => {{
         let mut input = Input($line.split_whitespace());
         let result = match input.0.next().unwrap() {
-            "toml_facts" => $module::toml_facts(&input.text()).to_string(),
-            "toml_hooks_events" => plain(&$module::toml_hooks_events(&input.text())),
+            "codex_ext_facts" => {
+                let f = $module::codex_ext_facts(&input.text());
+                format!("{}{}{} {} {}", u8::from(f.skills_config), u8::from(f.agents_off), u8::from(f.hooks_off),
+                        f.hooks.count, plain(&f.hooks.events))
+            }
+            "codex_ext_count" => $module::codex_ext_count(&input.text()).to_string(),
             "pack_names" => {
                 let found = input.texts();
-                packed($module::pack_names_count(&found), $module::pack_names_more(&found), &$module::pack_names_list(&found))
+                packed!($module::pack_names(&found))
             }
             "pack_hooks" => {
                 let (count, events) = (input.number(), input.texts());
-                packed($module::pack_hooks_count(count), $module::pack_hooks_more(count), &$module::pack_hooks_names(&events))
+                packed!($module::pack_hooks(count, &events))
             }
-            "pack_verdict" => $module::pack_verdict(input.number(), input.number(), input.number(), input.number()).to_string(),
+            "verdict_of" => {
+                let states = states!($module, input.texts());
+                verdict_name!($module, $module::verdict_of(&states)).to_string()
+            }
             entry => panic!("unknown entry {entry}"),
         };
         assert!(input.0.next().is_none());
@@ -92,7 +154,16 @@ fn measure_cell(name: &str, rounds: usize, calls: usize, hand: impl Fn() -> i64,
     };
     let hand_ns = median(hand_times);
     let pruv_ns = median(pruv_times);
-    println!("{name}: hand {hand_ns:.2} ns/call, Pruv {pruv_ns:.2} ns/call, {:.3}x", pruv_ns / hand_ns);
+    // memory of one pass: allocation count and peak heap above the starting level
+    let memory = |run: &dyn Fn() -> i64| {
+        let (allocs, live) = (ALLOCS.load(Ordering::Relaxed), LIVE.load(Ordering::Relaxed));
+        PEAK.store(live, Ordering::Relaxed);
+        std::hint::black_box(run());
+        (ALLOCS.load(Ordering::Relaxed) - allocs, PEAK.load(Ordering::Relaxed) - live)
+    };
+    let (hand_mem, pruv_mem) = (memory(&hand), memory(&pruv));
+    println!("{name}: hand {hand_ns:.2} ns/call, Pruv {pruv_ns:.2} ns/call, {:.3}x; allocs/pass {} vs {}, peak heap {} vs {} B",
+             pruv_ns / hand_ns, hand_mem.0, pruv_mem.0, hand_mem.1, pruv_mem.1);
 }
 
 #[cfg(pruv)]
@@ -100,7 +171,7 @@ fn perf(rounds: usize) {
     use std::hint::black_box;
     let mut state: u64 = 0x9E3779B97F4A7C15;
     let mut next = move || { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state };
-    // toml_hooks_count L: a 4,000-block config (about 0.5 MB): handler tables, inline groups, strings, comments.
+    // L: a 4,000-block config (about 0.5 MB): handler tables, inline groups, strings, comments.
     let events = ["PreToolUse", "PostToolUse", "Stop", "SessionStart", "Notification", "UserPromptSubmit"];
     let mut big = String::from("model = \"gpt-5\"\n[features]\nhooks = true\n[skills]\nconfig = []\n");
     for k in 0..4000 {
@@ -111,7 +182,7 @@ fn perf(rounds: usize) {
             _ => big.push_str(&format!("[other{k}]\nnote = \"\"\"\nmulti [[hooks.Fake]]\n\"\"\"\nvalue = {k}\n")),
         }
     }
-    // toml_hooks_events M: 64 configs of about 40 lines with 12 distinct events each.
+    // M: 64 configs of about 40 lines with 12 distinct events each.
     let configs: Vec<String> = (0..64).map(|c| {
         let mut text = String::new();
         for k in 0..10 {
@@ -120,23 +191,42 @@ fn perf(rounds: usize) {
         }
         text
     }).collect();
-    let states: Vec<[i64; 4]> = (0..100_000).map(|_| [(next() % 3) as i64, (next() % 3) as i64, (next() % 3) as i64, (next() % 3) as i64]).collect();
+    let picks: Vec<[u64; 4]> = (0..100_000).map(|_| [next() % 3, next() % 3, next() % 3, next() % 3]).collect();
+    let words: Vec<Vec<String>> = picks.iter().map(|p| {
+        let mut list = Vec::new();
+        for (k, name) in ["reads", "off", "unknown", "unread"].iter().enumerate() {
+            for _ in 0..p[k] { list.push(name.to_string()); }
+        }
+        list
+    }).collect();
+    let hand_states: Vec<Vec<hand::ExtState>> = words.iter().map(|w| states!(hand, w)).collect();
+    let sol_states: Vec<Vec<sol::ExtState>> = words.iter().map(|w| states!(sol, w)).collect();
+    macro_rules! full {
+        ($m:ident) => {{
+            let f = $m::codex_ext_facts(black_box(&big));
+            f.hooks.count as i64 + f.hooks.events.len() as i64
+        }};
+    }
     macro_rules! counts {
-        ($m:ident) => { $m::toml_hooks_count(black_box(&big)) };
+        ($m:ident) => { $m::codex_ext_count(black_box(&big)) as i64 };
     }
     macro_rules! eventsets {
         ($m:ident) => {
-            black_box(&configs).iter().map(|text| { let e = $m::toml_hooks_events(text); e.len() as i64 + e[0].len() as i64 }).sum()
+            black_box(&configs).iter().map(|text| {
+                let f = $m::codex_ext_facts(text);
+                f.hooks.events.len() as i64 + f.hooks.events[0].len() as i64
+            }).sum()
         };
     }
     macro_rules! verdicts {
-        ($m:ident) => {
-            black_box(&states).iter().map(|s| $m::pack_verdict(s[0], s[1], s[2], s[3])).sum()
+        ($m:ident, $lists:expr) => {
+            black_box(&$lists).iter().map(|s| verdict_name!($m, $m::verdict_of(s)).len() as i64).sum()
         };
     }
-    measure_cell("toml_hooks_count L", rounds, 1, || counts!(hand), || counts!(sol));
-    measure_cell("toml_hooks_events M", rounds, configs.len(), || eventsets!(hand), || eventsets!(sol));
-    measure_cell("pack_verdict tiny", rounds, states.len(), || verdicts!(hand), || verdicts!(sol));
+    measure_cell("codex_ext_facts L", rounds, 1, || full!(hand), || full!(sol));
+    measure_cell("codex_ext_count L", rounds, 1, || counts!(hand), || counts!(sol));
+    measure_cell("codex_ext_facts M", rounds, configs.len(), || eventsets!(hand), || eventsets!(sol));
+    measure_cell("verdict_of tiny", rounds, hand_states.len(), || verdicts!(hand, hand_states), || verdicts!(sol, sol_states));
 }
 
 fn main() {

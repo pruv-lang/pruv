@@ -1,10 +1,32 @@
-// Hand Rust for LMAP-PQ: the pure half of Lair 330f069f src/backend/migrate/work-checkup-extras.ts (tomlScan 51-84,
-// closeHookGroup 90-93, feedInlineHooks 96-107, codexExtFacts 110-167, packNames 283-287, packHooks 304-307, verdictOf 311-317).
-// The host reads the files and builds the facts objects. Text walks bytes as `u8` with `usize` positions (LMAPHE-S1, never
-// widened). The scan keeps one reusable `bare` String (strings and comments dropped, `""` placeholders) and carries the
-// multi-line string state as a code (0 none, 1 `'''`, 2 `"""`). Table codes: 0 top level, 1 skills.config, 2 hooks handler,
-// 3 hooks group, 4 features, 5 skills, 6 agents(.x), 7 other. Facts code = flags + 8 * hooks count; flags: 1 skillsConfig,
-// 2 agentsOff, 4 hooksOff.
+// Hand Rust for LMAP-XR: the pure half of Lair dc75b4738 src/backend/migrate/work-checkup-extras.ts (tomlScan 51-84,
+// closeHookGroup 90-93, feedInlineHooks 96-107, codexExtFacts 110-167, packNames 283-287, packHooks 304-307,
+// verdictOf 311-317). The host reads the files and builds the objects. Text walks bytes as `u8` with `usize` positions
+// (LMAPHE-S1). The scan keeps one reusable `bare` String (strings and comments dropped, `""` placeholders).
+
+// the multi-line string open at a line edge: none, `'''` or `"""`
+#[derive(Clone, Copy, PartialEq)]
+pub enum Multi { Closed, Single, Double }
+
+// the table the current line belongs to
+#[derive(Clone, Copy, PartialEq)]
+pub enum Table { Root, SkillsConfig, HookNested, HookHandler, Features, Skills, Agents, Other }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum ExtState { Reads, Off, Unknown, Unread }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Verdict { Used, Only, Off, Unknown, Unread }
+
+pub struct Feed { pub depth: i64, pub brace: i64, pub count: usize }
+
+pub struct Hooks { pub count: usize, pub events: Vec<String> }
+
+pub struct ExtFacts { pub skills_config: bool, pub agents_off: bool, pub hooks_off: bool, pub hooks: Hooks }
+
+pub struct Pack { pub count: usize, pub more: bool, pub names: Vec<String> }
+
+const COUNT_LIMIT: usize = 200;
+const NAMES_LIMIT: usize = 8;
 
 fn is_ws(c: u8) -> bool { c == 32 || (9 <= c && c <= 13) }
 
@@ -68,34 +90,35 @@ fn key_false(s: &str, at: usize, key: &str) -> bool {
     q <= b.len() && ws_skip(s, q) == b.len()
 }
 
-// the table code of the head text [a, e) (already trimmed)
+// the head text [a, e) is exactly `lit`
 fn same(s: &str, a: usize, e: usize, lit: &str) -> bool {
     word(s, a, lit) == e
 }
 
-fn head_code(s: &str, a: usize, e: usize) -> i64 {
+// the table of the head text [a, e) (already trimmed)
+fn head_code(s: &str, a: usize, e: usize) -> Table {
     let b = s.as_bytes();
-    if e == a { return 0; }
+    if e == a { return Table::Root; }
     let n = e - a;
-    if same(s, a, e, "features") { return 4; }
-    if same(s, a, e, "skills") { return 5; }
+    if same(s, a, e, "features") { return Table::Features; }
+    if same(s, a, e, "skills") { return Table::Skills; }
     if n >= 6 && word(s, a, "agents") <= b.len() {
-        if n == 6 { return 6; }
-        if n >= 8 && b[a + 6] == b'.' && dot_text(s, a + 7, e) { return 6; }
+        if n == 6 { return Table::Agents; }
+        if n >= 8 && b[a + 6] == b'.' && dot_text(s, a + 7, e) { return Table::Agents; }
     }
-    7
+    Table::Other
 }
 
-// the head `[ name ]` filling the line: its table code, 7 when the line is not a plain head
-fn head_table(s: &str, at: usize) -> i64 {
+// the head `[ name ]` filling the line: its table, `Other` when the line is not a plain head
+fn head_table(s: &str, at: usize) -> Table {
     let b = s.as_bytes();
     let q = at + 1;
     let mut k = q;
     while k < b.len() && b[k] != b'[' && b[k] != b']' {
         k += 1;
     }
-    if k >= b.len() || b[k] == b'[' { return 7; }
-    if ws_skip(s, k + 1) != b.len() { return 7; }
+    if k >= b.len() || b[k] == b'[' { return Table::Other; }
+    if ws_skip(s, k + 1) != b.len() { return Table::Other; }
     let a = ws_skip(s, q);
     let mut e = k;
     while e > a && is_ws(b[e - 1]) {
@@ -115,19 +138,19 @@ fn letters(s: &str, at: usize) -> usize {
 }
 
 // tomlScan: one line [ls, le) of the text into `bare` (cleared first); the multi-line state out
-fn scan_line(text: &str, ls: usize, le: usize, open: i64, bare: &mut String) -> i64 {
+fn scan_line(text: &str, ls: usize, le: usize, open: Multi, bare: &mut String) -> Multi {
     let t = text.as_bytes();
-    bare.truncate(0);
+    bare.clear();
     let mut mode = open;
     let mut run = ls;
     let mut i = ls;
     while i < le {
         let c = t[i];
-        if mode == 1 {
-            if i + 3 <= le && c == b'\'' && t[i + 1] == b'\'' && t[i + 2] == b'\'' { mode = 0; i += 3; run = i; } else { i += 1; }
-        } else if mode == 2 {
+        if mode == Multi::Single {
+            if i + 3 <= le && c == b'\'' && t[i + 1] == b'\'' && t[i + 2] == b'\'' { mode = Multi::Closed; i += 3; run = i; } else { i += 1; }
+        } else if mode == Multi::Double {
             if c == b'\\' { i += 2; }
-            else if i + 3 <= le && c == b'"' && t[i + 1] == b'"' && t[i + 2] == b'"' { mode = 0; i += 3; run = i; }
+            else if i + 3 <= le && c == b'"' && t[i + 1] == b'"' && t[i + 2] == b'"' { mode = Multi::Closed; i += 3; run = i; }
             else { i += 1; }
         } else if c == b'#' {
             bare.push_str(&text[run..i]);
@@ -135,12 +158,12 @@ fn scan_line(text: &str, ls: usize, le: usize, open: i64, bare: &mut String) -> 
         } else if i + 3 <= le && c == b'\'' && t[i + 1] == b'\'' && t[i + 2] == b'\'' {
             bare.push_str(&text[run..i]);
             bare.push_str("\"\"");
-            mode = 1;
+            mode = Multi::Single;
             i += 3;
         } else if i + 3 <= le && c == b'"' && t[i + 1] == b'"' && t[i + 2] == b'"' {
             bare.push_str(&text[run..i]);
             bare.push_str("\"\"");
-            mode = 2;
+            mode = Multi::Double;
             i += 3;
         } else if c == b'"' {
             bare.push_str(&text[run..i]);
@@ -164,20 +187,21 @@ fn scan_line(text: &str, ls: usize, le: usize, open: i64, bare: &mut String) -> 
             i += 1;
         }
     }
-    if mode == 0 && run < le {
+    if mode == Multi::Closed && run < le {
         bare.push_str(&text[run..le]);
     }
     mode
 }
 
-// closeHookGroup: what closing the open group adds to the total (the handler tables plus inline elements, 0 groups add 1)
-fn close_group(group: bool, nested: i64, inline_count: i64) -> i64 {
+// closeHookGroup: what closing the open group adds to the total (handler tables plus inline elements, an empty group 1)
+fn close_group(group: bool, nested: usize, inline_count: usize) -> usize {
     if !group { return 0; }
     if nested + inline_count != 0 { nested + inline_count } else { 1 }
 }
 
-// feedInlineHooks: the bracket and brace depth after the text [from, len) of `bare`, and the element count
-fn feed_inline(s: &str, from: usize, depth: i64, brace: i64, count: i64) -> (i64, i64, i64) {
+// feedInlineHooks: the bracket and brace depth after the text [from, len) of `bare`, and the element count.
+// The depths go negative on a stray `]` / `}`, as in Lair.
+fn feed_inline(s: &str, from: usize, depth: i64, brace: i64, count: usize) -> Feed {
     let b = s.as_bytes();
     let mut depth = depth;
     let mut brace = brace;
@@ -191,43 +215,39 @@ fn feed_inline(s: &str, from: usize, depth: i64, brace: i64, count: i64) -> (i64
         else if c == b'}' { brace -= 1; }
         k += 1;
     }
-    (depth, brace, count)
+    Feed { depth, brace, count }
 }
 
-// the event name [from, to) of `s` joins the byte-sorted set `names` / `order` (order holds indexes into names), once
-fn add_event(s: &str, from: usize, to: usize, names: &mut Vec<String>, order: &mut Vec<i64>) {
+// the event name [from, to) of `s` joins the byte-sorted set `names`, once
+fn add_event(s: &str, from: usize, to: usize, names: &mut Vec<String>) {
     let ev = &s[from..to];
     let mut lo = 0;
-    let mut hi = order.len();
+    let mut hi = names.len();
     while lo < hi {
         let mid = (lo + hi) / 2;
-        let c = ev.cmp(names[order[mid] as usize].as_str());
+        let c = ev.cmp(names[mid].as_str());
         if c == std::cmp::Ordering::Equal { return; }
         if c == std::cmp::Ordering::Less { hi = mid; } else { lo = mid + 1; }
     }
-    names.push(ev.to_string());
-    order.push(names.len() as i64 - 1);
-    let mut at = order.len() - 1;
-    while at > lo {
-        order.swap(at, at - 1);
-        at -= 1;
-    }
+    names.insert(lo, ev.to_string());
 }
 
-// codexExtFacts: the facts code; with `collect` the event names land sorted by bytes in `names` / `order`
-fn facts(text: &str, collect: bool, names: &mut Vec<String>, order: &mut Vec<i64>) -> i64 {
+// codexExtFacts: the three facts and the hook count; with `collect` the event names land sorted by bytes in `names`
+fn facts(text: &str, collect: bool, names: &mut Vec<String>) -> ExtFacts {
     let t = text.as_bytes();
     let n = t.len();
-    let mut flags: i64 = 0;
-    let mut total: i64 = 0;
+    let mut skills_config = false;
+    let mut agents_off = false;
+    let mut hooks_off = false;
+    let mut total: usize = 0;
     let mut group = false;
-    let mut nested: i64 = 0;
-    let mut inline_count: i64 = 0;
+    let mut nested: usize = 0;
+    let mut inline_count: usize = 0;
     let mut inline_on = false;
     let mut depth: i64 = 0;
     let mut brace: i64 = 0;
-    let mut table: i64 = 0;
-    let mut multi: i64 = 0;
+    let mut table = Table::Root;
+    let mut multi = Multi::Closed;
     let mut bare = String::new();
     let mut ls = 0;
     while ls < n {
@@ -243,13 +263,13 @@ fn facts(text: &str, collect: bool, names: &mut Vec<String>, order: &mut Vec<i64
         let m = bare.len();
         if inline_on {
             let f = feed_inline(&bare, 0, depth, brace, inline_count);
-            depth = f.0;
-            brace = f.1;
-            inline_count = f.2;
+            depth = f.depth;
+            brace = f.brace;
+            inline_count = f.count;
             if depth <= 0 { inline_on = false; }
             continue;
         }
-        if opened != 0 { continue; }
+        if opened != Multi::Closed { continue; }
         let b = bare.as_bytes();
         let p = ws_skip(&bare, 0);
         if p < m && b[p] == b'[' {
@@ -260,8 +280,8 @@ fn facts(text: &str, collect: bool, names: &mut Vec<String>, order: &mut Vec<i64
                     group = false;
                     nested = 0;
                     inline_count = 0;
-                    flags |= 1;
-                    table = 1;
+                    skills_config = true;
+                    table = Table::SkillsConfig;
                     continue;
                 }
                 let r = word(&bare, ws_skip(&bare, p + 2), "hooks.");
@@ -271,17 +291,17 @@ fn facts(text: &str, collect: bool, names: &mut Vec<String>, order: &mut Vec<i64
                         let w = word(&bare, e, ".hooks");
                         let nest = w <= m && close_pair(&bare, w) <= m;
                         if nest || close_pair(&bare, e) <= m {
-                            if collect { add_event(&bare, r, e, names, order); }
+                            if collect { add_event(&bare, r, e, names); }
                             if nest {
                                 if !group { group = true; nested = 0; inline_count = 0; }
                                 nested += 1;
-                                table = 2;
+                                table = Table::HookNested;
                             } else {
                                 total += close_group(group, nested, inline_count);
                                 group = true;
                                 nested = 0;
                                 inline_count = 0;
-                                table = 3;
+                                table = Table::HookHandler;
                             }
                             continue;
                         }
@@ -295,28 +315,28 @@ fn facts(text: &str, collect: bool, names: &mut Vec<String>, order: &mut Vec<i64
             table = head_table(&bare, p);
             continue;
         }
-        if table == 3 {
+        if table == Table::HookHandler {
             let r = key_eq(&bare, p, "hooks");
             if r <= m && dot_text(&bare, r, m) {
                 inline_on = true;
                 let f = feed_inline(&bare, r, 0, 0, inline_count);
-                depth = f.0;
-                brace = f.1;
-                inline_count = f.2;
+                depth = f.depth;
+                brace = f.brace;
+                inline_count = f.count;
                 if depth <= 0 { inline_on = false; }
             }
         }
-        if table == 4 && key_false(&bare, p, "hooks") { flags |= 4; }
-        if table == 0 {
-            if key_false(&bare, p, "features.hooks") { flags |= 4; }
-            if key_eq(&bare, p, "skills.config") <= m { flags |= 1; }
-            if key_false(&bare, p, "agents.enabled") { flags |= 2; }
+        if table == Table::Features && key_false(&bare, p, "hooks") { hooks_off = true; }
+        if table == Table::Root {
+            if key_false(&bare, p, "features.hooks") { hooks_off = true; }
+            if key_eq(&bare, p, "skills.config") <= m { skills_config = true; }
+            if key_false(&bare, p, "agents.enabled") { agents_off = true; }
         }
-        if table == 5 && key_eq(&bare, p, "config") <= m { flags |= 1; }
-        if table == 6 && key_false(&bare, p, "enabled") { flags |= 2; }
+        if table == Table::Skills && key_eq(&bare, p, "config") <= m { skills_config = true; }
+        if table == Table::Agents && key_false(&bare, p, "enabled") { agents_off = true; }
     }
     total += close_group(group, nested, inline_count);
-    flags + total * 8
+    ExtFacts { skills_config, agents_off, hooks_off, hooks: Hooks { count: total, events: Vec::new() } }
 }
 
 // an owned copy of a borrowed text
@@ -324,94 +344,84 @@ fn own(s: &str) -> String {
     s.to_string()
 }
 
-pub fn toml_facts(text: &str) -> i64 {
+pub fn codex_ext_facts(text: &str) -> ExtFacts {
     let mut names: Vec<String> = Vec::new();
-    let mut order: Vec<i64> = Vec::new();
-    facts(text, false, &mut names, &mut order)
+    let f = facts(text, true, &mut names);
+    ExtFacts { skills_config: f.skills_config, agents_off: f.agents_off, hooks_off: f.hooks_off,
+               hooks: Hooks { count: f.hooks.count, events: names } }
 }
 
-pub fn toml_hooks_count(text: &str) -> i64 {
-    toml_facts(text) / 8
-}
-
-pub fn toml_hooks_events(text: &str) -> Vec<String> {
+// the hook count alone: no event name is collected
+pub fn codex_ext_count(text: &str) -> usize {
     let mut names: Vec<String> = Vec::new();
-    let mut order: Vec<i64> = Vec::new();
-    facts(text, true, &mut names, &mut order);
-    let mut out: Vec<String> = Vec::with_capacity(order.len());
-    let mut k = 0;
-    while k < order.len() {
-        out.push(own(&names[order[k] as usize]));
-        k += 1;
-    }
-    out
+    let f = facts(text, false, &mut names);
+    f.hooks.count
 }
 
-// packNames / packHooks: counts and flags; names are the first eight of the sorted list (UTF-8 byte order, KD-3)
-pub fn pack_names_count(found: &[String]) -> i64 {
-    if found.is_empty() { 0 } else if found.len() > 200 { 200 } else { found.len() as i64 }
-}
-
-pub fn pack_names_more(found: &[String]) -> bool {
-    found.len() > 200
-}
-
-// the first eight of `found` in byte order; `dedup` drops repeats (packHooks)
+// the first eight of `found` in byte order (KD-3); `dedup` drops repeats (packHooks)
 fn first_eight(found: &[String], dedup: bool) -> Vec<String> {
-    let mut win: Vec<i64> = Vec::new();
+    let mut win: Vec<usize> = Vec::new();
     let mut i = 0;
     while i < found.len() {
         let mut at = win.len();
         let mut dup = false;
         while at > 0 && !dup {
-            let c = found[win[at - 1] as usize].as_str().cmp(found[i].as_str());
+            let c = found[win[at - 1]].as_str().cmp(found[i].as_str());
             if c == std::cmp::Ordering::Greater { at -= 1; }
             else {
                 if dedup && c == std::cmp::Ordering::Equal { dup = true; }
                 break;
             }
         }
-        if !dup && at < 8 {
-            if win.len() < 8 { win.push(i as i64); } else { win[7] = i as i64; }
-            let mut k = win.len() - 1;
-            while k > at {
-                win.swap(k, k - 1);
-                k -= 1;
-            }
+        if !dup && at < NAMES_LIMIT {
+            if win.len() == NAMES_LIMIT { win.truncate(NAMES_LIMIT - 1); }
+            win.insert(at, i);
         }
         i += 1;
     }
     let mut out: Vec<String> = Vec::with_capacity(win.len());
     let mut k = 0;
     while k < win.len() {
-        out.push(own(&found[win[k] as usize]));
+        out.push(own(&found[win[k]]));
         k += 1;
     }
     out
 }
 
-pub fn pack_names_list(found: &[String]) -> Vec<String> {
-    first_eight(found, false)
+// packNames: `None` for no names
+pub fn pack_names(found: &[String]) -> Option<Pack> {
+    if found.is_empty() { return None; }
+    let n = found.len();
+    let count = if n > COUNT_LIMIT { COUNT_LIMIT } else { n };
+    Some(Pack { count, more: n > COUNT_LIMIT, names: first_eight(found, false) })
 }
 
-pub fn pack_hooks_count(count: i64) -> i64 {
-    if count <= 0 { 0 } else if count > 200 { 200 } else { count }
+// packHooks: `None` for a count of zero or less (the count is a JS number in Lair)
+pub fn pack_hooks(count: i64, events: &[String]) -> Option<Pack> {
+    if count <= 0 { return None; }
+    let shown = if count > COUNT_LIMIT as i64 { COUNT_LIMIT } else { count as usize };
+    Some(Pack { count: shown, more: count > COUNT_LIMIT as i64, names: first_eight(events, true) })
 }
 
-pub fn pack_hooks_more(count: i64) -> bool {
-    count > 200
-}
-
-pub fn pack_hooks_names(events: &[String]) -> Vec<String> {
-    first_eight(events, true)
-}
-
-// verdictOf over the counts of engine states: 0 used, 1 only, 2 off, 3 unknown, 4 unread
-pub fn pack_verdict(reads: i64, off: i64, unknown: i64, unread: i64) -> i64 {
-    if reads > 0 {
-        return if reads == reads + off + unknown + unread { 0 } else { 1 };
+// verdictOf over the states of the engines
+pub fn verdict_of(states: &[ExtState]) -> Verdict {
+    let mut reads: usize = 0;
+    let mut off = false;
+    let mut unknown = false;
+    let mut i = 0;
+    while i < states.len() {
+        match states[i] {
+            ExtState::Reads => { reads += 1; }
+            ExtState::Off => { off = true; }
+            ExtState::Unknown => { unknown = true; }
+            ExtState::Unread => {}
+        }
+        i += 1;
     }
-    if off > 0 { return 2; }
-    if unknown > 0 { return 3; }
-    4
+    if reads > 0 {
+        return if reads == states.len() { Verdict::Used } else { Verdict::Only };
+    }
+    if off { return Verdict::Off; }
+    if unknown { return Verdict::Unknown; }
+    Verdict::Unread
 }

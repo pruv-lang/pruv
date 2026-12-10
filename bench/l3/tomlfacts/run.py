@@ -1,4 +1,4 @@
-"""Compare the work-undo ports with pinned Lair decisions."""
+"""Compare the Codex config.toml facts ports with pinned Lair decisions."""
 import argparse
 import json
 import os
@@ -9,11 +9,17 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cases import MUTANTS, generate, words
+from cases import MUTANTS, fixed_cases, generate, words
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 ROOT = HERE / 'root.pruv'
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
+
+LAIR_COMMIT = 'dc75b4738'
+LAIR_FILE = 'src/backend/migrate/work-checkup-extras.ts'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/Lair'))
 
 
 def execute(*cmd):
@@ -53,11 +59,7 @@ def build(out, rustc, compiler=None, backend='rust', mutant=None, flags=()):
             return None, compiled.stdout + compiled.stderr
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
-            for source, opts in [(output, ['-Wno-override-module']),
-                                 (REPO / 'pruvc/runtime.c', ['-std=c11', '-DPRUV_RUST_ALLOCATOR'])]:
-                obj = out / (source.stem + '.o')
-                checked(clang, '-O2', *opts, '-c', source, '-o', obj)
-                link.extend(['-C', 'link-arg=' + str(obj)])
+            link = llvm_lto.bench_link_args(clang, output, REPO / 'pruvc/runtime.c', rustc=str(rustc))
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@HAND@', str(HERE / 'hand/tomlfacts.rs'))
                        .replace('@SOL@', str(binding)))
@@ -82,7 +84,7 @@ def differences(runner, expected, cases, pruv=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--lair-copy', type=Path, default=HERE / '_lair')
+    parser.add_argument('--lair-copy', type=Path, help='a dir that already holds LAIR_FILE at LAIR_COMMIT')
     parser.add_argument('--only', choices=('cases', 'mutants', 'perf'))
     parser.add_argument('--backend', choices=('rust', 'llvm', 'both'), default='both')
     parser.add_argument('--hand-only', action='store_true')
@@ -93,11 +95,22 @@ def main():
     args = parser.parse_args()
     if args.random < 0 or args.rounds < 1 or (args.hand_only and args.only not in (None, 'cases')):
         parser.error('Use nonnegative random count, positive rounds, and hand-only for cases')
-    args.lair_copy = args.lair_copy.resolve()
     with tempfile.TemporaryDirectory(prefix='work-', dir=HERE) as directory:
         global WORK
         WORK = Path(directory)
         return run(args)
+
+
+def lair_copy(args):
+    if args.lair_copy:
+        return args.lair_copy.resolve()
+    dst = WORK / 'lair'
+    source = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{LAIR_FILE}'], capture_output=True)
+    if source.returncode:
+        raise RuntimeError(source.stderr.decode())
+    (dst / LAIR_FILE).parent.mkdir(parents=True, exist_ok=True)
+    (dst / LAIR_FILE).write_bytes(source.stdout)
+    return dst
 
 
 def run(args):
@@ -107,13 +120,13 @@ def run(args):
         cases = generate(args.seed, args.random)
         (WORK / 'cases.json').write_text(json.dumps(cases))
         (WORK / 'cases.txt').write_text(''.join(words(case) + '\n' for case in cases))
-        oracle = execute('node', HERE / 'judge.mjs', args.lair_copy.resolve(), WORK / 'cases.json')
+        oracle = execute('node', HERE / 'judge.mjs', lair_copy(args), WORK / 'cases.json')
         if oracle.returncode:
             raise RuntimeError(oracle.stderr)
         expected = oracle.stdout.splitlines()
         if len(expected) != len(cases):
             raise RuntimeError(f'Judge returned {len(expected)} rows for {len(cases)} cases')
-        print(f'Node judge: {len(cases)} results across {len({case[0] for case in cases})} entries', flush=True)
+        print(f'Node judge: {len(cases)} results across {len({case[0] for case in cases})} entries ({len(fixed_cases())} fixed)', flush=True)
         print(oracle.stderr, end='', flush=True)
         runner, _ = build(WORK / 'hand', rustc)
         bad = differences(runner, expected, cases)

@@ -1,5 +1,5 @@
-// LMAP-AI hand Rust (written first): Lair 657ef63e import checks. parseCsv and mapPasswordRows
-// (src/desktop/browser/import/csv.ts, whole file), zipUncompressedTotal (src/documents/zip.ts), looksBinary
+// LMAP-AI / LMAP-XS hand Rust (written first): Lair dc75b4738 import checks. parseCsv and mapPasswordRows
+// (src/desktop/browser/import/csv.ts), zipUncompressedTotal (src/documents/zip.ts), looksBinary
 // (src/documents/decode.ts), safeDownloadName (src/desktop/browser/format.ts), completionBlockedName
 // (src/shared/code-completion.ts). Text is UTF-8 (`&str`); every delimiter the TS tests is ASCII, so byte offsets give
 // the same cells as the TS UTF-16 offsets. White space (`\s`, `trim()`) is ASCII 9..13 and 32 (KD-1) and case folding is
@@ -7,57 +7,62 @@
 #![allow(dead_code)]
 
 // ---------------------------------------------------------------- zipUncompressedTotal
-// `number | null | Infinity`: the total (at most 65534 * (2^32 - 2), fits i64), ZIP_DAMAGED for null, ZIP_UNKNOWN for
-// Infinity.
-pub const ZIP_DAMAGED: i64 = -1;
-pub const ZIP_UNKNOWN: i64 = -2;
-
-fn u16le(buf: &[u8], at: usize) -> i64 {
-    buf[at] as i64 | (buf[at + 1] as i64) << 8
+// `number | null | Infinity`: the total (at most 65534 * (2^32 - 2)), `Damaged` for null, `Unknown` for Infinity.
+pub enum ZipTotal {
+    Damaged,
+    Unknown,
+    Bytes(u64),
 }
 
-fn u32le(buf: &[u8], at: usize) -> i64 {
-    buf[at] as i64 | (buf[at + 1] as i64) << 8 | (buf[at + 2] as i64) << 16 | (buf[at + 3] as i64) << 24
+fn u16le(buf: &[u8], at: usize) -> u32 {
+    u16::from_le_bytes(buf[at..at + 2].try_into().unwrap()) as u32
 }
 
-pub fn zip_uncompressed_total(buf: &[u8]) -> i64 {
-    let n = buf.len() as i64;
-    let mut min = n - 65535 - 22;
-    if min < 0 {
-        min = 0;
+fn u32le(buf: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(buf[at..at + 4].try_into().unwrap())
+}
+
+pub fn zip_uncompressed_total(buf: &[u8]) -> ZipTotal {
+    let n = buf.len();
+    if n < 22 {
+        return ZipTotal::Damaged;
     }
-    let mut eocd: i64 = -1;
-    let mut i = n - 22;
-    while i >= min {
-        if u32le(buf, i as usize) == 0x06054b50 {
-            eocd = i;
+    let mut min: usize = 0;
+    if n > 65557 {
+        min = n - 65557;
+    }
+    let mut eocd: Option<usize> = None;
+    let mut i = n - 21;
+    while i > min {
+        i -= 1;
+        if u32le(buf, i) == 0x06054b50 {
+            eocd = Some(i);
             break;
         }
-        i -= 1;
     }
-    if eocd < 0 {
-        return ZIP_DAMAGED;
-    }
-    let count = u16le(buf, (eocd + 10) as usize);
-    let mut at = u32le(buf, (eocd + 16) as usize);
+    let Some(end) = eocd else {
+        return ZipTotal::Damaged;
+    };
+    let count = u16le(buf, end + 10) as usize;
+    let mut at = u32le(buf, end + 16) as usize;
     if count == 0xffff || at == 0xffffffff {
-        return ZIP_UNKNOWN;
+        return ZipTotal::Unknown;
     }
-    let mut total: i64 = 0;
-    let mut k = 0;
+    let mut total: u64 = 0;
+    let mut k: usize = 0;
     while k < count {
-        if at + 46 > n || u32le(buf, at as usize) != 0x02014b50 {
-            return ZIP_DAMAGED;
+        if at + 46 > n || u32le(buf, at) != 0x02014b50 {
+            return ZipTotal::Damaged;
         }
-        let size = u32le(buf, (at + 24) as usize);
+        let size = u32le(buf, at + 24);
         if size == 0xffffffff {
-            return ZIP_UNKNOWN;
+            return ZipTotal::Unknown;
         }
-        total += size;
-        at += 46 + u16le(buf, (at + 28) as usize) + u16le(buf, (at + 30) as usize) + u16le(buf, (at + 32) as usize);
+        total += size as u64;
+        at += 46 + u16le(buf, at + 28) as usize + u16le(buf, at + 30) as usize + u16le(buf, at + 32) as usize;
         k += 1;
     }
-    total
+    ZipTotal::Bytes(total)
 }
 
 // ---------------------------------------------------------------- looksBinary
@@ -189,39 +194,36 @@ pub fn completion_blocked_name(path: &str) -> bool {
 }
 
 // ---------------------------------------------------------------- parseCsv
-// `string[][]` as flat cells and the end (exclusive cell index) of each row (LMAPAI-G1: no nested Vec result).
-pub struct Csv {
+// One row of `string[][]` (hand Rust would write `Vec<Vec<String>>`; Pruv refuses a nested Vec, LMAPAI-G1).
+pub struct Row {
     pub cells: Vec<String>,
-    pub ends: Vec<i64>,
 }
 
-// The TS `endRow` closure state: rows so far, the field being built and where the current row starts in `cells`.
+// The TS `endRow` closure state: rows so far, the current row and the field being built.
 pub struct Rows {
-    pub cells: Vec<String>,
-    pub ends: Vec<i64>,
+    pub rows: Vec<Row>,
+    pub row: Vec<String>,
     pub field: String,
-    pub start: i64,
 }
 
 // endRow: push the field; a row that is just one empty field is dropped.
 fn end_row(st: &mut Rows) {
-    if st.cells.len() as i64 == st.start && st.field.is_empty() {
+    if st.row.is_empty() && st.field.is_empty() {
         return;
     }
-    st.cells.push(std::mem::take(&mut st.field));
-    st.ends.push(st.cells.len() as i64);
-    st.start = st.cells.len() as i64;
+    st.row.push(std::mem::take(&mut st.field));
+    st.rows.push(Row { cells: std::mem::take(&mut st.row) });
 }
 
 // Field text is appended in runs `text[lo..i]` (each run ends at an ASCII byte, so a char boundary).
-pub fn parse_csv(text: &str) -> Csv {
+pub fn parse_csv(text: &str) -> Vec<Row> {
     let b = text.as_bytes();
     let n = b.len();
     let mut i: usize = 0;
     if n >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf {
         i = 3;
     }
-    let mut st = Rows { cells: Vec::new(), ends: Vec::new(), field: String::new(), start: 0 };
+    let mut st = Rows { rows: Vec::new(), row: Vec::new(), field: String::new() };
     let mut quoted = false;
     let mut lo = i;
     while i < n {
@@ -242,7 +244,7 @@ pub fn parse_csv(text: &str) -> Csv {
             lo = i + 1;
         } else if c == b',' {
             st.field.push_str(&text[lo..i]);
-            st.cells.push(std::mem::take(&mut st.field));
+            st.row.push(std::mem::take(&mut st.field));
             lo = i + 1;
         } else if c == b'\r' {
             st.field.push_str(&text[lo..i]);
@@ -259,22 +261,19 @@ pub fn parse_csv(text: &str) -> Csv {
         i += 1;
     }
     st.field.push_str(&text[lo..n]);
-    if !st.field.is_empty() || st.cells.len() as i64 > st.start {
+    if !st.field.is_empty() || !st.row.is_empty() {
         end_row(&mut st);
     }
-    Csv { cells: st.cells, ends: st.ends }
+    st.rows
 }
 
 // ---------------------------------------------------------------- mapPasswordRows
-// `{ items: ImportLogin[] } | null`: `found` false is null; one vector per ImportLogin field, `has_otp[k]` false when
-// item k has no `otpauth` (then `otpauth[k]` is empty).
-pub struct Logins {
-    pub found: bool,
-    pub url: Vec<String>,
-    pub username: Vec<String>,
-    pub password: Vec<String>,
-    pub otpauth: Vec<String>,
-    pub has_otp: Vec<bool>,
+// `ImportLogin`; `otpauth` is None where the TS leaves the key absent.
+pub struct Login {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+    pub otpauth: Option<String>,
 }
 
 // `h.trim().toLowerCase() === name` for an ASCII lower-case name
@@ -302,20 +301,20 @@ fn same_name(h: &str, name: &str) -> bool {
     true
 }
 
-// `header.findIndex(h => names.includes(h))` over the first `width` cells
-fn find<const N: usize>(cells: &[String], width: i64, names: [&str; N]) -> i64 {
-    let mut k: i64 = 0;
-    while k < width {
-        let mut j = 0;
+// `header.findIndex(h => names.includes(h))`
+fn find<const N: usize>(header: &Row, names: [&str; N]) -> Option<usize> {
+    let mut k: usize = 0;
+    while k < header.cells.len() {
+        let mut j: usize = 0;
         while j < N {
-            if same_name(&cells[k as usize], names[j]) {
-                return k;
+            if same_name(&header.cells[k], names[j]) {
+                return Some(k);
             }
             j += 1;
         }
         k += 1;
     }
-    -1
+    None
 }
 
 // `s` (or `s.trim()`) as a new String
@@ -336,52 +335,53 @@ fn owned(s: &str, trim: bool) -> String {
     out
 }
 
-// `r[col] ?? ''` (trimmed or not) for the row `cells[start..end]`
-fn cell(cells: &[String], start: i64, end: i64, col: i64, trim: bool) -> String {
-    if start + col < end {
-        return owned(&cells[(start + col) as usize], trim);
+// `r[col] ?? ''` (trimmed or not)
+fn cell(row: &Row, col: usize, trim: bool) -> String {
+    if col < row.cells.len() {
+        return owned(&row.cells[col], trim);
     }
     String::new()
 }
 
-pub fn map_password_rows(cells: &[String], ends: &[i64]) -> Logins {
+pub fn map_password_rows(rows: &Vec<Row>) -> Option<Vec<Login>> {
     let url_names: [&str; 5] = ["url", "website", "login_uri", "hostname", "web site"];
     let user_names: [&str; 4] = ["username", "user name", "login", "login_username"];
     let password_names: [&str; 2] = ["password", "login_password"];
     let otp_names: [&str; 2] = ["otpauth", "otpauth url"];
-    let mut out = Logins {
-        found: false, url: Vec::new(), username: Vec::new(), password: Vec::new(), otpauth: Vec::new(), has_otp: Vec::new(),
+    if rows.is_empty() {
+        return None;
+    }
+    let header = &rows[0];
+    let Some(url) = find(header, url_names) else {
+        return None;
     };
-    if ends.is_empty() {
-        return out;
-    }
-    let width = ends[0];
-    let url = find(cells, width, url_names);
-    let password = find(cells, width, password_names);
-    if url < 0 || password < 0 {
-        return out;
-    }
-    let user = find(cells, width, user_names);
-    let otp = find(cells, width, otp_names);
-    out.found = true;
-    let mut i = 1;
-    while i < ends.len() {
-        let start = ends[i - 1];
-        let end = ends[i];
-        out.url.push(cell(cells, start, end, url, true));
-        if user >= 0 {
-            out.username.push(cell(cells, start, end, user, false));
-        } else {
-            out.username.push(String::new());
+    let Some(password) = find(header, password_names) else {
+        return None;
+    };
+    let user = find(header, user_names);
+    let otp = find(header, otp_names);
+    let mut items: Vec<Login> = Vec::new();
+    let mut i: usize = 1;
+    while i < rows.len() {
+        let row = &rows[i];
+        let mut name = String::new();
+        if let Some(col) = user {
+            name = cell(row, col, false);
         }
-        out.password.push(cell(cells, start, end, password, false));
-        let mut code = String::new();
-        if otp >= 0 {
-            code = cell(cells, start, end, otp, true);
+        let mut otpauth: Option<String> = None;
+        if let Some(col) = otp {
+            let code = cell(row, col, true);
+            if !code.is_empty() {
+                otpauth = Some(code);
+            }
         }
-        out.has_otp.push(!code.is_empty());
-        out.otpauth.push(code);
+        items.push(Login {
+            url: cell(row, url, true),
+            username: name,
+            password: cell(row, password, false),
+            otpauth,
+        });
         i += 1;
     }
-    out
+    Some(items)
 }

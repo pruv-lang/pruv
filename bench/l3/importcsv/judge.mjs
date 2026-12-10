@@ -1,5 +1,5 @@
 // LMAP-AI output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds lair.ts (the exact source lines of the six Lair pieces at 657ef63e, asserted line by line,
+// run.py's lair copy holds lair.ts (line ranges of the six Lair pieces sliced from the files at dc75b4738,
 // csv.ts first with its `import type` of protocol.ts, which holds the ImportLogin line) and spec.ts, which is lair.ts with
 // the port's rules (README KD rows: KD-1 ASCII `\s` / trim, KD-2 ASCII lower-casing, KD-3 no lone high surrogate at the
 // 200-unit cut). Node strips the types and runs the lines as written.

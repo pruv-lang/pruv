@@ -1,18 +1,18 @@
-"""LMAP-AI runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (parse_csv / map_password_rows take or return Vec<String>: R-6f-9 and LG-27 are
-rs/rust only, so the two entries wait on rs/llvm, asserted as the exact codegen/unsupported_type error, and the core above
-the ENTRIES line -- zipUncompressedTotal, looksBinary, safeDownloadName, completionBlockedName -- is compiled and run
-there); the header-name tables of root.pruv and the hand checked against the TS literals; mutants of root.pruv; a small
-perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-AI / LMAP-XS runner: fixed and random cases judged by Node on the Lair source at dc75b4738, hand Rust and Pruv
+compared on rs/rust and rs/llvm; the header-name tables of root.pruv and the hand checked against the TS literals;
+mutants of root.pruv; a perf smoke (M/L) of time, allocations and peak heap against hand.
+usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--pruvc PATH]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, struct, subprocess
+import argparse, importlib.util, json, os, random, re, shutil, struct, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '657ef63e'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/Lair'))
+LAIR_COMMIT = 'dc75b4738'
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -23,16 +23,14 @@ ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--sizes', default='2000,20000', help='perf n for the M and L cells')
 ap.add_argument('--lair-copy', help='a folder holding the six src/ files at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--pruvc', type=Path, default=os.environ.get('PRUVC_RS', REPO / 'pruvc-rs/target/release/pruvc'))
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/importcsv.rs'
-MARK = '// ---------------------------------------------------------------- ENTRIES'
-# rs/llvm: an entry with Vec<String> in its signature has no C ABI (R-6f-9 / LG-27 are rs/rust only).
-LLVM_WAIT = ('unsupported_type', 'host entry crate::parse_csv has owned collections in its signature, which have no C ABI')
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT.
+# The judged source lines as (file, first line, last line) of the file at LAIR_COMMIT. No Lair text is kept here.
 CSV = 'src/desktop/browser/import/csv.ts'
 PROTOCOL = 'src/desktop/browser/import/protocol.ts'
 ZIP = 'src/documents/zip.ts'
@@ -40,106 +38,16 @@ DECODE = 'src/documents/decode.ts'
 FORMAT = 'src/desktop/browser/format.ts'
 COMPLETION = 'src/shared/code-completion.ts'
 PIECES = [
-    (PROTOCOL, r'''export interface ImportLogin { url: string; username: string; password: string; otpauth?: string }'''),
-    (CSV, r'''// 비밀번호 CSV 해석(RFC 4180 직접 구현, docs/notes/browser-import-2026-10-30.md 1.4). 값은 로그에 넣지 않는다.
-import type { ImportLogin } from './protocol';
-
-/** 따옴표 안 줄바꿈·"" 이스케이프를 지원하고 빈 줄은 건너뛴다 */
-export function parseCsv(text: string): string[][] {
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let quoted = false;
-  const endRow = (): void => {
-    row.push(field);
-    field = '';
-    if (!(row.length === 1 && row[0] === '')) rows.push(row);
-    row = [];
-  };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else quoted = false;
-      } else field += c;
-    } else if (c === '"' && field === '') quoted = true;
-    else if (c === ',') { row.push(field); field = ''; }
-    else if (c === '\r') { if (text[i + 1] === '\n') i++; endRow(); }
-    else if (c === '\n') endRow();
-    else field += c;
-  }
-  if (field !== '' || row.length) endRow();
-  return rows;
-}
-
-const URL_NAMES = ['url', 'website', 'login_uri', 'hostname', 'web site'];
-const USER_NAMES = ['username', 'user name', 'login', 'login_username'];
-const PASSWORD_NAMES = ['password', 'login_password'];
-const OTP_NAMES = ['otpauth', 'otpauth url'];
-
-/** 헤더로 열을 맞춘다. 주소·비밀번호 열이 없으면 null. 빈 비밀번호 행도 그대로 돌려준다 */
-export function mapPasswordRows(rows: string[][]): { items: ImportLogin[] } | null {
-  if (rows.length === 0) return null;
-  const header = rows[0].map(h => h.trim().toLowerCase());
-  const find = (names: string[]): number => header.findIndex(h => names.includes(h));
-  const url = find(URL_NAMES);
-  const password = find(PASSWORD_NAMES);
-  if (url < 0 || password < 0) return null;
-  const user = find(USER_NAMES);
-  const otp = find(OTP_NAMES);
-  const items: ImportLogin[] = [];
-  for (let i = 1; i < rows.length; i++) {
-    const r = rows[i];
-    const item: ImportLogin = { url: (r[url] ?? '').trim(), username: user >= 0 ? r[user] ?? '' : '', password: r[password] ?? '' };
-    const code = otp >= 0 ? (r[otp] ?? '').trim() : '';
-    if (code) item.otpauth = code;
-    items.push(item);
-  }
-  return { items };
-}'''),
-    (ZIP, r'''/** zip 중앙 디렉터리에 적힌 압축 풀린 크기의 합. zip 이 아니거나 중앙 디렉터리를 읽을 수 없으면 null(손상), 크기를 알 수 없는 zip64 모양이면 Infinity(한도 초과로 본다). 압축을 풀기 전에 부른다. */
-export function zipUncompressedTotal(buf: Buffer): number | null {
-  const min = Math.max(0, buf.length - 0xffff - 22);
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= min; i -= 1) {
-    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  }
-  if (eocd < 0) return null;
-  const count = buf.readUInt16LE(eocd + 10);
-  let at = buf.readUInt32LE(eocd + 16);
-  if (count === 0xffff || at === 0xffffffff) return Infinity;
-  let total = 0;
-  for (let i = 0; i < count; i += 1) {
-    if (at + 46 > buf.length || buf.readUInt32LE(at) !== 0x02014b50) return null;
-    const size = buf.readUInt32LE(at + 24);
-    if (size === 0xffffffff) return Infinity;
-    total += size;
-    at += 46 + buf.readUInt16LE(at + 28) + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
-  }
-  return total;
-}'''),
-    (DECODE, r'''/** 글 파일이 아닐 만한 바이트(앞 8 KiB 에 NUL) */
-export const looksBinary = (buf: Uint8Array): boolean => buf.subarray(0, 8192).includes(0);'''),
-    (FORMAT, r'''/** 받은 이름을 한 파일 이름으로: 경로 구분자·제어 문자를 빼고 앞뒤 점·공백을 다듬는다. 비면 download. */
-export const safeDownloadName = (name: string): string => {
-  const cleaned = name.replace(/[\\/]/g, '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 200).replace(/[.\s]+$/g, '');
-  return cleaned || 'download';
-};'''),
-    (COMPLETION, r'''/**
- * 보내지 않는 파일(Zed 기본 disabled_globs: .env*, *.pem, *.key, *.cert, *.crt, .dev.vars, secrets.yml).
- * 경로의 마지막 이름으로만 본다. 대소문자는 가리지 않는다.
- */
-export function completionBlockedName(path: string): boolean {
-  const name = (path.split(/[\\/]/).pop() ?? '').toLowerCase();
-  if (!name) return true;
-  if (name.startsWith('.env')) return true;
-  if (name === '.dev.vars' || name === 'secrets.yml') return true;
-  return /\.(pem|key|cert|crt)$/.test(name);
-}'''),
+    (PROTOCOL, 6, 6),       # ImportLogin
+    (CSV, 2, 2),            # import type
+    (CSV, 4, 31),           # parseCsv
+    (CSV, 33, 36),          # the four header-name arrays
+    (CSV, 38, 57),          # mapPasswordRows
+    (ZIP, 2, 21),           # zipUncompressedTotal
+    (DECODE, 14, 14),       # looksBinary
+    (FORMAT, 2, 7),         # stripDownloadName, safeDownloadName
+    (COMPLETION, 13, 19),   # completionBlockedName
 ]
-# spec.ts: the port's rules (README KD rows). KD-1: ASCII `\s` and trim; KD-2: ASCII lower-casing; KD-3: the 200-unit
-# cut never leaves a lone high surrogate (the port counts UTF-16 units and stops before a char that does not fit).
 ASCII_TRIM = r".replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '')"
 ASCII_LOWER = '.replace(/[A-Z]+/g, u => u.toLowerCase())'
 SPEC_EDITS = [
@@ -147,9 +55,9 @@ SPEC_EDITS = [
     ("url: (r[url] ?? '').trim()", "url: (r[url] ?? '')" + ASCII_TRIM),
     ("(r[otp] ?? '').trim()", "(r[otp] ?? '')" + ASCII_TRIM),
     ("(path.split(/[\\\\/]/).pop() ?? '').toLowerCase()", "(path.split(/[\\\\/]/).pop() ?? '')" + ASCII_LOWER),
-    (".replace(/^[.\\s]+|[.\\s]+$/g, '').slice(0, 200).replace(/[.\\s]+$/g, '')",
-     ".replace(/^[.\\t\\n\\v\\f\\r ]+|[.\\t\\n\\v\\f\\r ]+$/g, '').slice(0, 200).replace(/[\\uD800-\\uDBFF]$/, '')"
-     ".replace(/[.\\t\\n\\v\\f\\r ]+$/g, '')"),
+    (".replace(/^[.\\s]+|[.\\s]+$/g, '')", ".replace(/^[.\\t\\n\\v\\f\\r ]+|[.\\t\\n\\v\\f\\r ]+$/g, '')"),
+    (".slice(0, 200).replace(/[.\\s]+$/g, '')",
+     ".slice(0, 200).replace(/[\\uD800-\\uDBFF]$/, '').replace(/[.\\t\\n\\v\\f\\r ]+$/g, '')"),
 ]
 
 
@@ -160,23 +68,26 @@ def source_text(path):
                           check=True).stdout
 
 
+def piece_texts():
+    files = {}
+    out = []
+    for path, first, last in PIECES:
+        if path not in files:
+            files[path] = source_text(path).split('\n')
+        out.append('\n'.join(files[path][first - 1:last]))
+    return out
+
+
 def lair_copy():
     """protocol.ts (the ImportLogin line), lair.ts (the other judged lines as of LAIR_COMMIT), spec.ts (lair.ts + SPEC_EDITS)"""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
-        if path not in texts:
-            texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    (dst / 'protocol.ts').write_text(PIECES[0][1] + '\n')
-    s = '\n\n'.join(w for _, w in PIECES[1:]) + '\n'
+    texts = piece_texts()
+    print(f'source: {sum(t.count(chr(10)) + 1 for t in texts)} lines in {len(PIECES)} ranges of {LAIR_COMMIT}')
+    (dst / 'protocol.ts').write_text(texts[0] + '\n')
+    s = '\n\n'.join(texts[1:]) + '\n'
     (dst / 'lair.ts').write_text(s)
     for old, new in SPEC_EDITS:
         assert s.count(old) == 1, old
@@ -187,7 +98,8 @@ def lair_copy():
 
 # ---------------------------------------------------------------- tables (LMAP-N form: the TS literals against the ports)
 def check_tables():
-    ts = dict(re.findall(r"const (\w+)_NAMES = \[([^\]]*)\];", PIECES[1][1]))
+    ts = dict(re.findall(r"const (\w+)_NAMES = \[([^\]]*)\];", '\n'.join(piece_texts())))
+    assert len(ts) == 4, ts
     want = {k.lower(): re.findall(r"'([^']*)'", v) for k, v in ts.items()}
     ok = True
     for name, src in (('root.pruv', ROOT.read_text()), ('hand', HAND.read_text())):
@@ -340,9 +252,53 @@ def rand_path(r):
     return ''.join(s + r.choice(['/', '\\']) for s in segs[:-1]) + segs[-1]
 
 
+# LMAPWXWY-T1: control characters and the characters JSON / JS treat specially, alone / leading / trailing / inside
+# every text input; empty and None shapes. A lone surrogate cannot be written in UTF-8, so it stays host-side.
+SPECIAL = [chr(k) for k in range(32)] + ['\x7f', '"', '\\', '/', '\u2028', '\u2029', '\ufeff', '\u00a0', '\u3000']
+
+
+def places(ch, word):
+    return [ch, ch + word, word + ch, word[:1] + ch + word[1:]]
+
+
+def fixed_cases():
+    cases = []
+    for ch in SPECIAL:
+        for v in places(ch, 'ab'):
+            cases.append({'p': 'C', 't': hx(f'x,{v},y\n')})
+            quoted = v.replace('"', '""')
+            cases.append({'p': 'C', 't': hx(f'x,"{quoted}",y\n')})
+            cases.append({'p': 'P', 'rows': [['url', 'password', 'otpauth', 'username'], [v, v, v, v]]})
+            cases.append({'p': 'S', 't': hx(v)})
+        for v in places(ch, 'url'):
+            cases.append({'p': 'P', 'rows': [[v, 'password'], ['a', 'b']]})
+        for v in places(ch, '.env') + places(ch, 'a.pem'):
+            cases.append({'p': 'K', 't': hx(v)})
+    cases += [{'p': 'C', 't': hx(t)} for t in ['', '\r\n', '\r\n\r\n', 'url,password\n', '\ufeffurl,password', 'a\ufeffb']]
+    cases += [{'p': 'P', 'rows': rows} for rows in [
+        [], [['url', 'password']], [['password']], [['url']], [['username', 'otpauth']],
+        [['url', 'password', 'username', 'otpauth'], [], [], []],
+        [['url', 'password', 'username', 'otpauth'], ['u'], ['u']],
+        [['url', 'password', 'otpauth'], ['a', 'b', '   ']], [['url', 'password', 'otpauth'], ['', '', '']]]]
+    edge = mkzip(sizes=(5,))
+    cases += [{'p': 'Z', 't': b.hex()} for b in [
+        b'', b'\x00' * 21, b'\x00' * 22, mkzip()[-22:], mkzip()[-21:], edge + b'\x00' * 65535, edge + b'\x00' * 65536,
+        mkzip(sizes=(0xffffffff,)), mkzip(sizes=(5,), count=0xffff), mkzip(sizes=(5,), at=0xffffffff),
+        mkzip(sizes=(0xfffffffe, 0xfffffffe))]]
+    cases += [{'p': 'B', 't': ''}]
+    cases += [{'p': 'S', 't': hx(t)} for t in ['', '.', '..', 'x' * 199 + '\U0001f600', '.' * 201]]
+    cases += [{'p': 'K', 't': hx(t)} for t in ['', '.', '..']]
+    for cs in cases:
+        if cs['p'] == 'P':
+            cs['rows'] = [[hx(x) for x in row] for row in cs['rows']]
+    return cases
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    cases = [{'p': 'C', 't': hx(t)} for t in CSV_PINS]
+    cases = fixed_cases()
+    print(f'fixed cases (LMAPWXWY-T1): {len(cases)}')
+    cases += [{'p': 'C', 't': hx(t)} for t in CSV_PINS]
     cases += [{'p': 'P', 'rows': [[hx(x) for x in row] for row in rows]} for rows in P_PINS]
     cases += [{'p': 'Z', 't': b.hex()} for b in zip_pins()]
     for b in [b'', b'\x00', b'\x01', b'\x01' * 8191 + b'\x00', b'\x01' * 8192 + b'\x00', b'\x00' * 9000,
@@ -386,59 +342,36 @@ def manifest(root):
 
 OUTIMPL = ('impl Out for sol::pruv_owned::PruvText { fn bytes(self) -> Vec<u8> { self.as_slice().to_vec() } '
            'fn n(&self) -> usize { self.as_slice().len() } }')
-TXT_STUB = '''pub struct Csv { pub cells: Vec<String>, pub ends: Vec<i64> }
-pub struct Logins { pub found: bool, pub url: Vec<String>, pub username: Vec<String>, pub password: Vec<String>,
-    pub otpauth: Vec<String>, pub has_otp: Vec<bool> }
-pub fn parse_csv(_t: &str) -> Csv { Csv { cells: vec![], ends: vec![] } }
-pub fn map_password_rows(_c: &Vec<String>, _e: &[i64]) -> Logins {
-    Logins { found: false, url: vec![], username: vec![], password: vec![], otpauth: vec![], has_otp: vec![] }
-}
-'''
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, txt_waits)."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    if backend == 'llvm' and full['rc']:
-        errs = full['errors']
-        e0 = json.dumps(errs[0], ensure_ascii=False) if errs else ''
-        if not errs or errs[0].get('code') != LLVM_WAIT[0] or errs[0].get('message') != LLVM_WAIT[1]:
-            return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
-        print(f'rs/llvm: entries wait as expected: {e0}')
-        waits = True
-        src = root.read_text()
-        assert src.count(MARK) == 1
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(src[:src.index(MARK)])
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
-    if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], False
-    extra = []
-    if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'importcsv', str(out))
-        if err:
-            raise RuntimeError(err)
-    txt = out / "txt.rs"
-    if waits:
-        txt.write_text(TXT_STUB)
-    else:
-        txt.write_text('pub use super::sol::*;\n')
+    binding = out / 'binding.rs'
+    output, opts = binding, []
+    if backend == 'llvm':
+        output = out / 'importcsv.ll'
+        opts = ['--rust-bindings', binding]
+    p = subprocess.run([str(x) for x in (args.pruvc.resolve(), root, '--manifest', manifest(root), '--backend', backend,
+                                         '-o', output, *opts)], capture_output=True, text=True)
+    if p.returncode:
+        return None, (p.stdout + p.stderr)[:2000]
+    rustc = shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc')
+    link = []
+    if backend == 'llvm':
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        link = llvm_lto.bench_link_args(clang, output, REPO / 'pruvc/runtime.c', rustc=rustc)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HAND)).replace('@TXTWAIT@', 'true' if waits else 'false')
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', str(binding)).replace('@HAND@', str(HAND))
+                       .replace('@OUTIMPL@', OUTIMPL if backend == 'llvm' else ''))
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([str(x) for x in (rustc, '-O', '--edition', '2021', harness, '-o', exe, *link)],
+                       capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None
 
 
 def judged_cases():
@@ -460,7 +393,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
@@ -468,31 +401,28 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and res[lane] == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
-    for _, backend in c.PAIRS:
-        exe, err, _ = build(backend, f'rs_{backend}')
+    for backend in ('rust', 'llvm'):
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kinds = {}, {}
         for lane, cs, _, _ in diffs:
             by[f"{lane}:{cs['p']}"] = by.get(f"{lane}:{cs['p']}", 0) + 1
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
         print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD judged by spec: '
-              f'{len(kd)} {kinds}; Pruv cells waiting (Vec<String> entries, no C ABI): {waits}')
+              f'{len(kd)} {kinds}')
         for d in diffs[:10]:
             print('  DIFF', str(d)[:400])
         failed |= bool(diffs)
@@ -502,14 +432,15 @@ def run_cases(cases, expect):
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
     ('eocd_sig', 'if u32le(buf, i) == 101010256 {', 'if u32le(buf, i) == 101010257 {'),
-    ('eocd_start', 'let mut i: i64 = n - 22;', 'let mut i: i64 = n - 23;'),
-    ('eocd_window', 'let mut min: i64 = n - 65535 - 22;', 'let mut min: i64 = n - 65534 - 22;'),
+    ('eocd_start', 'let mut i: usize = n - 21;', 'let mut i: usize = n - 22;'),
+    ('eocd_window', 'min = n - 65557;', 'min = n - 65556;'),
     ('count_ffff', 'if count == 65535 || at == 4294967295 {', 'if count == 65534 || at == 4294967295 {'),
     ('at_ffffffff', 'if count == 65535 || at == 4294967295 {', 'if count == 65535 || at == 4294967294 {'),
     ('cd_46', 'if at + 46 > n || u32le(buf, at) != 33639248 {', 'if at + 47 > n || u32le(buf, at) != 33639248 {'),
     ('cd_sig', 'if at + 46 > n || u32le(buf, at) != 33639248 {', 'if at + 46 > n || u32le(buf, at) != 33639249 {'),
     ('size_inf', 'if size == 4294967295 {', 'if size == 4294967294 {'),
-    ('step_comment', '+ u16le(buf, at + 30) + u16le(buf, at + 32);', '+ u16le(buf, at + 30) + u16le(buf, at + 30);'),
+    ('zip_swap', '    if size == 4294967295 {\n      return ZipTotal::Unknown;', '    if size == 4294967295 {\n      return ZipTotal::Damaged;'),
+    ('step_comment', '+ usize(u16le(buf, at + 30)) + usize(u16le(buf, at + 32));', '+ usize(u16le(buf, at + 30)) + usize(u16le(buf, at + 30));'),
     ('binary_8192', 'if end > 8192 {\n    end = 8192;', 'if end > 8191 {\n    end = 8191;'),
     ('space_cr', 'return b == 32 || (b >= 9 && b <= 13);', 'return b == 32 || (b >= 9 && b <= 12);'),
     ('lower_z', 'if b >= 65 && b <= 90 {\n    return b + 32;', 'if b >= 65 && b < 90 {\n    return b + 32;'),
@@ -518,15 +449,17 @@ MUTANTS = [
     ('dropped_slash', 'return b == 92 || b == 47 || b < 32 || b == 127;', 'return b == 92 || b == 46 || b < 32 || b == 127;'),
     ('dot_space', 'return b == 46 || is_space(b);', 'return b == 44 || is_space(b);'),
     ('astral_w2', 'if c >= 240 {\n      w = 2;', 'if c >= 240 {\n      w = 1;'),
-    ('cut_200', 'if units + w > 200 {', 'if units + w > 199 {'),
+    ('cut_199', 'if units + w > 200 {', 'if units + w > 199 {'),
+    ('cut_201', 'if units + w > 200 {', 'if units + w > 201 {'),
     ('download', 'out = string_push_str(move out, "download");', 'out = string_push_str(move out, "downlad");'),
-    ('last_sep', 'path[from - 1] != 47 && path[from - 1] != 92', 'path[from - 1] != 47 && path[from - 1] != 91'),
+    ('last_sep', 'while from > 0 && path[from - 1] != 47 && path[from - 1] != 92', 'while from > 0 && path[from - 1] != 47 && path[from - 1] != 91'),
     ('env_prefix', 'if len(name) >= 4 && same_at(name, 0, ".env") {', 'if len(name) >= 5 && same_at(name, 0, ".env") {'),
     ('dev_vars', '(len(name) == 9 && same_at(name, 0, ".dev.vars"))', '(len(name) >= 9 && same_at(name, 0, ".dev.vars"))'),
     ('secrets', '(len(name) == 11 && same_at(name, 0, "secrets.yml"))', '(len(name) >= 11 && same_at(name, 0, "secrets.yml"))'),
     ('ext_crt', '|| ends_with(name, ".crt")', '|| ends_with(name, ".cr")'),
     ('ext_cert', '|| ends_with(name, ".cert")', '|| ends_with(name, "cert")'),
-    ('empty_row', 'if len(st.cells) == st.start && len(st.field) == 0 {', 'if len(st.cells) == st.start {'),
+    ('empty_row', 'if len(st.row) == 0 && len(st.field) == 0 {', 'if len(st.row) == 1 && len(st.field) == 0 {'),
+    ('empty_row_kept', '  if len(st.row) == 0 && len(st.field) == 0 {\n    return;\n  }\n', ''),
     ('quote_esc', 'if i + 1 < n && text[i + 1] == 34 {', 'if i + 1 < n && text[i + 1] == 39 {'),
     # `lo == i && len(st.field) == 0` -> `lo == i` is equivalent (a closing quote is never followed by `"`, so lo == i
     # with a field already holds only right after `,` / CR / LF, which empty it); the run part is mutated instead.
@@ -536,14 +469,16 @@ MUTANTS = [
     # endRow drops), so `== 10` -> `== 13` is equivalent; skipping some other byte is mutated instead.
     ('crlf', 'if i + 1 < n && text[i + 1] == 10 {', 'if i + 1 < n && text[i + 1] == 98 {'),
     ('cr', '} else if c == 13 {', '} else if c == 12 {'),
-    ('tail_row', 'if len(st.field) != 0 || len(st.cells) > st.start {', 'if len(st.field) != 0 {'),
+    ('tail_row', 'if len(st.field) != 0 || len(st.row) != 0 {', 'if len(st.field) != 0 {'),
     ('url_name', '"login_uri", "hostname"', '"login_url", "hostname"'),
-    ('pw_null', 'if url < 0 || password < 0 {', 'if url < 0 && password < 0 {'),
-    ('url_trim', 'cell(cells, start, end, url, true)', 'cell(cells, start, end, url, false)'),
-    ('user_trim', 'cell(cells, start, end, user, false)', 'cell(cells, start, end, user, true)'),
-    ('pw_trim', 'cell(cells, start, end, password, false)', 'cell(cells, start, end, password, true)'),
-    ('otp_trim', 'code = cell(cells, start, end, otp, true);', 'code = cell(cells, start, end, otp, false);'),
-    ('otp_empty', 'len(code) != 0', 'len(code) > 1'),
+    ('header_trim', '  while lo < hi && is_space(h[lo])\n', '  while lo < hi && h[lo] == 0\n'),
+    ('pw_null', '  let Some(password) = find(header, password_names) else {\n    return None;\n  };', '  let Some(password) = find(header, password_names) else {\n    return Some(vec_new::<Login>());\n  };'),
+    ('url_trim', 'url: cell(row, url, true),', 'url: cell(row, url, false),'),
+    ('user_trim', 'name = cell(row, col, false);', 'name = cell(row, col, true);'),
+    ('pw_trim', 'password: cell(row, password, false),', 'password: cell(row, password, true),'),
+    ('otp_trim', 'let code: String = cell(row, col, true);', 'let code: String = cell(row, col, false);'),
+    ('otp_empty_kept', 'if len(code) != 0 {', 'if len(code) >= 0 {'),
+    ('otp_short', 'if len(code) != 0 {', 'if len(code) > 1 {'),
 ]
 
 
@@ -557,9 +492,10 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
-            code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
+            found = re.search(r'"code": "(\w+)"', err)
+            code = found.group(1) if found else err[:60]
             status = f'rejected ({code})'
         else:
             res, rerr = compare(exe, cases, expect, lanes=('pruv',))
@@ -572,28 +508,26 @@ def run_mutants(cases, expect):
 
 # ---------------------------------------------------------------- perf
 def run_perf():
-    for _, backend in c.PAIRS:
-        exe, err, waits = build(backend, f'rs_{backend}')
+    for backend in ('rust', 'llvm'):
+        exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
+            print(f'rs/{backend}: compile/verify failed: {err}'); return True
         rows = {}
         for n in args.sizes.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
             if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
+                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); return True
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('; csv / logins Pruv lanes wait (Vec<String> entries, no C ABI)' if waits else ''))
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocations and peak heap of one pass)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
-            elif (lane[:-5] + '_pruv', n) not in rows:
-                print(f"  {lane[:-5]:<8} n={n:<8} hand {j['median_ns']:>12}  (pruv waits)")
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs']}/{h['allocs']} "
+                      f"peak {j['peak']}/{h['peak']}{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+    return False
 
 
 def check_structure():
@@ -605,14 +539,14 @@ def check_structure():
     return pv != hd
 
 
-failed = check_tables()
-failed |= check_structure()
+failed = check_structure()
 if args.only in (None, 'cases', 'mutants'):
+    failed |= check_tables()
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
         failed |= run_cases(cases, expect)
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)

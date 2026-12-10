@@ -1,24 +1,31 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AI harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The runner fills @SOL@ and @HAND@. The txt module re-exports the CSV entries when the backend supports them.
+// The runner fills @SOL@ and @HAND@. Conversions between the hand and the Pruv types happen only here.
 // Encodings (judge.mjs writes the same): text and bytes are hex, `-` is empty; a row is its cells as `.hex` each (`-`
 // for a row with no cells); rows are `;`-joined after `R`; a mapPasswordRows result is `null` or `I` + items `;`-joined,
 // an item `.url.username.password` + `.otpauth` or `!` when it has none.
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const TXT_WAIT: bool = @TXTWAIT@;
-
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -36,42 +43,46 @@ fn unhex(h: &str) -> String { String::from_utf8(unhex_bytes(h)).unwrap() }
 fn hxb(s: &[u8]) -> String { s.iter().map(|b| format!("{b:02x}")).collect() }
 fn hx(s: &str) -> String { hxb(s.as_bytes()) }
 
-fn rows(cells: &[impl std::ops::Deref<Target = str>], ends: &[i64]) -> String {
+fn rows<'a>(rows: impl Iterator<Item = &'a Vec<String>>) -> String {
     let mut out = String::from("R");
-    let mut start = 0usize;
-    for (k, &e) in ends.iter().enumerate() {
+    for (k, row) in rows.enumerate() {
         if k > 0 { out.push(';'); }
-        for c in &cells[start..e as usize] { out.push('.'); out.push_str(&hx(c)); }
-        start = e as usize;
+        for c in row { out.push('.'); out.push_str(&hx(c)); }
     }
     out
 }
 
-// `-` or `.hex.hex..` per row -> flat cells + row ends
-fn parse_rows(ws: &[&str]) -> (Vec<String>, Vec<i64>) {
-    let (mut cells, mut ends) = (vec![], vec![]);
-    for w in ws {
-        if *w != "-" {
-            for c in w[1..].split('.') { cells.push(unhex(if c.is_empty() { "-" } else { c })); }
+// `-` or `.hex.hex..` per row
+fn parse_rows(ws: &[&str]) -> Vec<Vec<String>> {
+    ws.iter().map(|w| if *w == "-" { vec![] } else {
+        w[1..].split('.').map(|c| unhex(if c.is_empty() { "-" } else { c })).collect()
+    }).collect()
+}
+
+fn login(url: &str, user: &str, pw: &str, otp: &Option<String>) -> String {
+    let mut out = format!(".{}.{}.{}", hx(url), hx(user), hx(pw));
+    match otp { Some(o) => { out.push('.'); out.push_str(&hx(o)); } None => out.push('!') }
+    out
+}
+
+macro_rules! logins {
+    ($v:expr) => {
+        match $v {
+            None => "null".to_string(),
+            Some(items) => format!("I{}", items.iter()
+                .map(|l| login(&l.url, &l.username, &l.password, &l.otpauth)).collect::<Vec<_>>().join(";")),
         }
-        ends.push(cells.len() as i64);
-    }
-    (cells, ends)
+    };
 }
 
-fn logins<T: std::ops::Deref<Target = str>>(found: bool, url: &[T], user: &[T], pw: &[T], otp: &[T], has: &[bool]) -> String {
-    if !found { return "null".into(); }
-    let mut out = String::from("I");
-    for k in 0..url.len() {
-        if k > 0 { out.push(';'); }
-        out.push_str(&format!(".{}.{}.{}", hx(&url[k]), hx(&user[k]), hx(&pw[k])));
-        if has[k] { out.push('.'); out.push_str(&hx(&otp[k])); } else { out.push('!'); }
-    }
-    out
-}
-
-fn zip(v: i64) -> String {
-    match v { -1 => "null".into(), -2 => "inf".into(), _ => v.to_string() }
+macro_rules! zip {
+    ($m:ident, $v:expr) => {
+        match $v {
+            $m::ZipTotal::Damaged => "null".to_string(),
+            $m::ZipTotal::Unknown => "inf".to_string(),
+            $m::ZipTotal::Bytes(n) => n.to_string(),
+        }
+    };
 }
 
 // C hex        parseCsv(text)
@@ -85,20 +96,16 @@ fn case(line: &str) -> String {
     let (h, p) = match w[0] {
         "C" => {
             let t = unhex(w[1]);
-            let a = hand::parse_csv(&t);
-            (rows(&a.cells, &a.ends), if TXT_WAIT { "wait".into() } else { let b = txt::parse_csv(&t); rows(b.cells.as_slice(), b.ends.as_slice()) })
+            (rows(hand::parse_csv(&t).iter().map(|r| &r.cells)), rows(sol::parse_csv(&t).iter().map(|r| &r.cells)))
         }
         "P" => {
-            let (cells, ends) = parse_rows(&w[2..]);
-            assert_eq!(ends.len(), w[1].parse::<usize>().unwrap());
-            let a = hand::map_password_rows(&cells, &ends);
-            let h = logins(a.found, &a.url, &a.username, &a.password, &a.otpauth, &a.has_otp);
-            (h, if TXT_WAIT { "wait".into() } else {
-                let b = txt::map_password_rows(&cells, &ends);
-                logins(b.found, b.url.as_slice(), b.username.as_slice(), b.password.as_slice(), b.otpauth.as_slice(), b.has_otp.as_slice())
-            })
+            let table = parse_rows(&w[2..]);
+            assert_eq!(table.len(), w[1].parse::<usize>().unwrap());
+            let a: Vec<hand::Row> = table.iter().map(|r| hand::Row { cells: r.clone() }).collect();
+            let b: Vec<sol::Row> = table.into_iter().map(|cells| sol::Row { cells }).collect();
+            (logins!(hand::map_password_rows(&a)), logins!(sol::map_password_rows(&b)))
         }
-        "Z" => { let b = unhex_bytes(w[1]); (zip(hand::zip_uncompressed_total(&b)), zip(sol::zip_uncompressed_total(&b))) }
+        "Z" => { let b = unhex_bytes(w[1]); (zip!(hand, hand::zip_uncompressed_total(&b)), zip!(sol, sol::zip_uncompressed_total(&b))) }
         "B" => { let b = unhex_bytes(w[1]); (hand::looks_binary(&b).to_string(), sol::looks_binary(&b).to_string()) }
         "S" => { let t = unhex(w[1]); (hx(&hand::safe_download_name(&t)), hxb(&Out::bytes(sol::safe_download_name(&t)))) }
         "K" => { let t = unhex(w[1]); (hand::completion_blocked_name(&t).to_string(), sol::completion_blocked_name(&t).to_string()) }
@@ -114,7 +121,7 @@ const WORD: [&str; 10] = ["https://example.com/login", "alice", "p@ss,word", "ot
     "say \"hi\"", "line\nbreak", "  padded  ", "", "bob@example.org"];
 
 // one exported CSV of n rows (header + quoted / plain fields), its parsed rows, n download names and n paths
-struct Inputs { csv: String, cells: Vec<String>, ends: Vec<i64>, names: Vec<String>, paths: Vec<String>, zip: Vec<u8> }
+struct Inputs { csv: String, hand_rows: Vec<hand::Row>, pruv_rows: Vec<sol::Row>, names: Vec<String>, paths: Vec<String>, zip: Vec<u8> }
 
 fn quote(f: &str) -> String {
     if f.contains([',', '"', '\n']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.to_string() }
@@ -129,7 +136,8 @@ fn inputs(n: usize) -> Inputs {
         csv.push_str(&row.join(","));
         csv.push_str(if xs(&mut s) % 2 == 0 { "\r\n" } else { "\n" });
     }
-    let parsed = hand::parse_csv(&csv);
+    let hand_rows = hand::parse_csv(&csv);
+    let pruv_rows: Vec<sol::Row> = hand_rows.iter().map(|r| sol::Row { cells: r.cells.clone() }).collect();
     let mut names = vec![];
     let mut paths = vec![];
     for i in 0..n {
@@ -159,41 +167,57 @@ fn inputs(n: usize) -> Inputs {
     eocd[10..12].copy_from_slice(&((n.min(65534)) as u16).to_le_bytes());
     eocd[16..20].copy_from_slice(&cd.to_le_bytes());
     zip.extend_from_slice(&eocd);
-    Inputs { csv, cells: parsed.cells, ends: parsed.ends, names, paths, zip }
+    Inputs { csv, hand_rows, pruv_rows, names, paths, zip }
 }
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
+macro_rules! total {
+    ($m:ident, $v:expr) => {
+        match $v { $m::ZipTotal::Bytes(n) => n, _ => 0 }
+    };
+}
+
 fn perf(rounds: usize, n: usize) {
     let it = inputs(n);
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("csv_hand", Box::new(|| hand::parse_csv(black_box(&it.csv)).cells.len() as u64)),
-        ("logins_hand", Box::new(|| hand::map_password_rows(black_box(&it.cells), &it.ends).url.len() as u64)),
+    // each lane returns a checksum that must agree between hand and Pruv
+    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
+        ("csv_hand", Box::new(|| hand::parse_csv(black_box(&it.csv)).iter().map(|r| r.cells.len() as u64).sum())),
+        ("csv_pruv", Box::new(|| sol::parse_csv(black_box(&it.csv)).iter().map(|r| r.cells.len() as u64).sum())),
+        ("logins_hand", Box::new(|| hand::map_password_rows(black_box(&it.hand_rows))
+            .map_or(0, |v| v.iter().map(|l| (l.url.len() + l.password.len()) as u64).sum()))),
+        ("logins_pruv", Box::new(|| sol::map_password_rows(black_box(&it.pruv_rows))
+            .map_or(0, |v| v.iter().map(|l| (l.url.len() + l.password.len()) as u64).sum()))),
         ("names_hand", Box::new(|| (0..n).map(|i| hand::safe_download_name(black_box(&it.names[i])).len() as u64).sum())),
-        ("blocked_hand", Box::new(|| (0..n).map(|i| hand::completion_blocked_name(black_box(&it.paths[i])) as u64).sum())),
-        ("zip_hand", Box::new(|| hand::zip_uncompressed_total(black_box(&it.zip)) as u64)),
         ("names_pruv", Box::new(|| (0..n).map(|i| Out::n(&sol::safe_download_name(black_box(&it.names[i]))) as u64).sum())),
+        ("blocked_hand", Box::new(|| (0..n).map(|i| hand::completion_blocked_name(black_box(&it.paths[i])) as u64).sum())),
         ("blocked_pruv", Box::new(|| (0..n).map(|i| sol::completion_blocked_name(black_box(&it.paths[i])) as u64).sum())),
-        ("zip_pruv", Box::new(|| sol::zip_uncompressed_total(black_box(&it.zip)) as u64)),
+        ("zip_hand", Box::new(|| total!(hand, hand::zip_uncompressed_total(black_box(&it.zip))))),
+        ("zip_pruv", Box::new(|| total!(sol, sol::zip_uncompressed_total(black_box(&it.zip))))),
     ];
-    if !TXT_WAIT {
-        lanes.push(("csv_pruv", Box::new(|| txt::parse_csv(black_box(&it.csv)).cells.len() as u64)));
-        lanes.push(("logins_pruv", Box::new(|| txt::map_password_rows(black_box(&it.cells), &it.ends).url.len() as u64)));
-    }
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+    // hand and Pruv alternate within every round
+    for pair in lanes.chunks(2) {
+        let mut times = [Vec::new(), Vec::new()];
+        let mut sums = [0, 0];
+        black_box((pair[0].1)());
+        black_box((pair[1].1)());
+        for round in 0..rounds {
+            for step in 0..2 {
+                let k = (round + step) % 2;
+                let t = Instant::now();
+                sums[k] = black_box((pair[k].1)());
+                times[k].push(t.elapsed().as_nanos());
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
+        for (k, (name, f)) in pair.iter().enumerate() {
+            // memory of one pass: allocation count and peak heap above the starting level
+            let (a0, live) = (ALLOCS.load(Ordering::Relaxed), LIVE.load(Ordering::Relaxed));
+            PEAK.store(live, Ordering::Relaxed);
+            black_box(f());
+            let (allocs, peak) = (ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - live);
+            let m = median(times[k].clone());
+            println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"allocs\":{allocs},\"peak\":{peak},\"check\":{}}}", sums[k]);
+        }
     }
 }
 
