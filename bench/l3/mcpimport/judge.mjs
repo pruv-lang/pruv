@@ -1,15 +1,15 @@
-// LMAP-BL output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
-// run.py's lair copy holds provider-accounts.ts (the exact lines of src/backend/provider-accounts.ts at a82308fe that
-// redactProviderKeys needs: REDACTED, everKeys .. addRedacted, redactProviderKeys .. failureTable, plus a glue tail:
+// LMAP-BL / LMAP-ZV output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
+// run.py's lair copy holds provider-accounts.ts (the exact lines of src/backend/provider-accounts.ts at dc75b4738 that
+// redactProviderKeys needs: lines 27, 171-186, 248-340, plus a glue tail:
 // `tablesOf` = a fresh failureTable, a `setKeys` that fills the module sets), lair.ts (the exact lines of
-// src/backend/mcp-import-sources.ts at a82308fe: parseJsonc, removeTrailingCommas, samePathText, McpVariableKind,
-// findVariables, SECRET_FLAG, commandKinds, secretLooking, each asserted line by line, plus an import of
+// src/backend/mcp-import-sources.ts at dc75b4738: parseJsonc, removeTrailingCommas, samePathText, McpVariableKind,
+// findVariables, SECRET_FLAG, commandKinds, secretLooking, each range asserted by line number and sha256, plus an import of
 // redactProviderKeys and an export line) and spec.ts = lair.ts with the port's rule (README KD-1 / KD-2). Node strips
 // the types and runs the lines as written; node:fs, node:path, node:os and the rest of the file are never loaded.
 // parseJsonc's text step: JSON.parse is swapped for a recorder while the case runs, so the judged value is exactly the
 // string Lair hands to JSON.parse (removeTrailingCommas of the stripped text), or a throw (an unclosed block comment).
-// Encodings (harness.rs prints the same): a text is the hex of its UTF-8 bytes; an int list is `I` + `,`-joined
-// decimals; a bool is 0 / 1. Kinds: input 0, file-ref 1, variable 2, command-variable 3.
+// Encodings (harness.rs prints the same): a text is the hex of its UTF-8 bytes; a kind list is `K` + the Lair kind
+// names joined by `,`; a bool is 0 / 1.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -24,8 +24,7 @@ const spec = await load('spec.ts');
 const unhex = h => (h === '-' ? '' : Buffer.from(h, 'hex').toString('utf8'));
 const hx = s => Buffer.from(s, 'utf8').toString('hex');
 const list = l => (l === '-' ? [] : l.split(',').map(k => unhex(k.slice(1))));
-const CODE = { input: 0, 'file-ref': 1, variable: 2, 'command-variable': 3 };
-const I = v => 'I' + v.map(k => CODE[k]).join(',');
+const K = v => 'K' + v.join(',');
 const PLATFORM = ['linux', 'darwin', 'win32'];
 const realParse = JSON.parse;
 
@@ -47,8 +46,8 @@ function one(m, c) {
     }
     case 'C': return hx(m.removeTrailingCommas(unhex(w[1])));
     case 'P': return m.samePathText(unhex(w[2]), unhex(w[3]), PLATFORM[Number(w[1])]) ? '1' : '0';
-    case 'V': return I(m.findVariables(unhex(w[1])));
-    case 'K': return I(m.commandKinds(unhex(w[1])));
+    case 'V': return K(m.findVariables(unhex(w[1])));
+    case 'K': return K(m.commandKinds(unhex(w[1])));
     case 'F': return m.SECRET_FLAG.test(unhex(w[1])) ? '1' : '0';
     case 'S': { // secretLooking(args) with everKeys = keys, everKeysEscaped = escaped
       pa.setKeys(list(w[1]), list(w[2]));

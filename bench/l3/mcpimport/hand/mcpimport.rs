@@ -1,142 +1,136 @@
-// LMAP-BL hand Rust: Lair a82308fe src/backend/mcp-import-sources.ts, the pure text checks of the MCP import scan,
-// written first. Text is UTF-8 walked as bytes (the TS walks UTF-16 units but only tests ASCII bytes: README "Bytes
-// and units"). `\s` and `toLowerCase()` are ASCII (KD-1 / KD-2). Codes: platform darwin 1 / win32 2 / other 0;
-// variable kinds input 0 / file-ref 1 / variable 2 / command-variable 3. The callee `redactProviderKeys` and its
-// private fns are copied unchanged from bench/l3/keyredact/hand/keyredact.rs (LMAP-AY); keys / escaped are its module
-// sets. The fns are in the same order as root.pruv (run.py checks the names).
+// LMAP-BL / LMAP-ZV hand Rust: Lair dc75b4738 src/backend/mcp-import-sources.ts, the pure text checks of the MCP
+// import scan, written first. Text is UTF-8 walked as bytes (the TS walks UTF-16 units but only tests ASCII bytes:
+// README "Bytes and units"). `\s` and `toLowerCase()` are ASCII (KD-1 / KD-2). The callee `redactProviderKeys` and its
+// private fns are copied unchanged from bench/l3/keyredact as of LMAP-ZP (local main b8380fd0); keys / escaped are its
+// module sets. The fns and types are in the same order as root.pruv (run.py checks names, params and results).
 #![allow(dead_code)]
 
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
 
-// ---------------------------------------------------------------- copied from bench/l3/keyredact (LMAP-AY), unchanged
+// ---------------------------------------------------------------- copied from bench/l3/keyredact (LMAP-ZP), unchanged
+// one [start, end) byte run to mask
+pub struct Run {
+    pub start: usize,
+    pub end: usize,
+}
+
 // REDACTED (l27)
 pub fn redacted() -> &'static str {
-    return "<redacted>";
+    "<redacted>"
 }
 
 // out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
 fn push_span(mut out: String, t: &str, a: usize, b: usize) -> String {
-    if a <= b && b <= t.len() && t.is_char_boundary(a) && t.is_char_boundary(b) && (out.len() + (b - a)) as i64 <= MAX_TEXT {
+    if a <= b && b <= t.len() && t.is_char_boundary(a) && t.is_char_boundary(b) && out.len() + (b - a) <= MAX_TEXT {
         out.push_str(&t[a..b]);
     }
-    return out;
+    out
 }
 
 // text.indexOf(form, from) over bytes (form not empty)
-fn index_of(text: &[u8], form: &[u8], from: usize) -> i64 {
-    let first = form[0];
-    let mut i: usize = from;
+fn index_of(text: &[u8], form: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
     while i + form.len() <= text.len() {
-        if text[i] == first {
+        if text[i] == form[0] {
             let mut k: usize = 1;
             while k < form.len() && text[i + k] == form[k] {
-                k = k + 1;
+                k += 1;
             }
             if k == form.len() {
-                return i as i64;
+                return Some(i);
             }
         }
-        i = i + 1;
+        i += 1;
     }
-    return -1;
+    None
 }
 
-// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
-pub fn failure_table(pattern: &str) -> Vec<i64> {
+// failureTable over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: &str) -> Vec<usize> {
     let p = pattern.as_bytes();
-    let mut fail: Vec<i64> = Vec::new();
-    fail.reserve(p.len());
-    if p.len() > 0 {
+    let mut fail: Vec<usize> = Vec::with_capacity(p.len());
+    if !p.is_empty() {
         fail.push(0);
     }
     let mut k: usize = 0;
     let mut i: usize = 1;
     while i < p.len() {
         while k > 0 && p[i] != p[k] {
-            k = fail[k - 1] as usize;
+            k = fail[k - 1];
         }
         if p[i] == p[k] {
-            k = k + 1;
+            k += 1;
         }
-        fail.push(k as i64);
-        i = i + 1;
+        fail.push(k);
+        i += 1;
     }
-    return fail;
+    fail
 }
 
-// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
-fn occurrence_runs(text: &str, form: &str) -> Vec<i64> {
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: &str, form: &str) -> Vec<Run> {
     let t = text.as_bytes();
     let f = form.as_bytes();
-    let mut runs: Vec<i64> = Vec::new();
-    let first = index_of(t, f, 0);
-    if first < 0 {
-        return runs;
-    }
-    let mut i: usize = first as usize;
+    let mut runs: Vec<Run> = Vec::new();
+    let Some(first) = index_of(t, f, 0) else { return runs };
+    let mut i = first;
     let fail = failure_table(form);
     let mut q: usize = 0;
     let mut open = false;
-    let mut begin: i64 = 0;
-    let mut end: i64 = 0;
+    let mut begin: usize = 0;
+    let mut end: usize = 0;
     while i < t.len() {
         if q == 0 {
-            let next = index_of(t, f, i);
-            if next < 0 {
-                break;
-            }
-            i = next as usize;
+            let Some(next) = index_of(t, f, i) else { break };
+            i = next;
         }
-        let c = t[i];
-        while q > 0 && f[q] != c {
-            q = fail[q - 1] as usize;
+        while q > 0 && f[q] != t[i] {
+            q = fail[q - 1];
         }
-        if f[q] == c {
-            q = q + 1;
+        if f[q] == t[i] {
+            q += 1;
         }
-        i = i + 1;
+        i += 1;
         if q == f.len() {
-            let start = (i - f.len()) as i64;
+            let start = i - f.len();
             if open && end >= start {
-                end = i as i64;
+                end = i;
             } else {
                 if open {
-                    runs.push(begin);
-                    runs.push(end);
+                    runs.push(Run { start: begin, end });
                 }
                 open = true;
                 begin = start;
-                end = i as i64;
+                end = i;
             }
-            q = fail[q - 1] as usize;
+            q = fail[q - 1];
         }
     }
     if open {
-        runs.push(begin);
-        runs.push(end);
+        runs.push(Run { start: begin, end });
     }
-    return runs;
+    runs
 }
 
-// mergeRunLists (l277); a and b are even-length start-sorted run lists
-pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+pub fn merge_run_lists(a: &[Run], b: &[Run]) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
     let mut x: usize = 0;
     let mut y: usize = 0;
     let mut open = false;
-    let mut lo: i64 = 0;
-    let mut hi: i64 = 0;
+    let mut lo: usize = 0;
+    let mut hi: usize = 0;
     while x < a.len() || y < b.len() {
-        let start: i64;
-        let end: i64;
-        if y >= b.len() || (x < a.len() && a[x] <= b[y]) {
-            start = a[x];
-            end = a[x + 1];
-            x = x + 2;
+        let start: usize;
+        let end: usize;
+        if y >= b.len() || (x < a.len() && a[x].start <= b[y].start) {
+            start = a[x].start;
+            end = a[x].end;
+            x += 1;
         } else {
-            start = b[y];
-            end = b[y + 1];
-            y = y + 2;
+            start = b[y].start;
+            end = b[y].end;
+            y += 1;
         }
         if open && start <= hi {
             if end > hi {
@@ -144,8 +138,7 @@ pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
             }
         } else {
             if open {
-                out.push(lo);
-                out.push(hi);
+                out.push(Run { start: lo, end: hi });
             }
             open = true;
             lo = start;
@@ -153,75 +146,63 @@ pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
         }
     }
     if open {
-        out.push(lo);
-        out.push(hi);
+        out.push(Run { start: lo, end: hi });
     }
-    return out;
+    out
 }
 
-// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
-fn form_runs(text: &str, form: &str, mut runs: Vec<i64>) -> Vec<i64> {
-    if form.len() > 0 && form.len() as i64 <= MAX_TEXT {
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: &str, form: &str, mut runs: Vec<Run>) -> Vec<Run> {
+    if !form.is_empty() && form.len() <= MAX_TEXT {
         let next = occurrence_runs(text, form);
-        if next.len() > 0 {
-            if runs.len() > 0 && runs.len() as i64 <= MAX_TEXT && next.len() as i64 <= MAX_TEXT {
+        if !next.is_empty() {
+            if !runs.is_empty() && runs.len() <= MAX_TEXT && next.len() <= MAX_TEXT {
                 runs = merge_run_lists(&runs, &next);
             } else {
                 runs = next;
             }
         }
     }
-    return runs;
+    runs
 }
 
-// the loop of redactFoundValues (l297): the runs of every form merged into runs
-fn runs_of(text: &str, forms: &[String], mut runs: Vec<i64>) -> Vec<i64> {
-    let mut k: usize = 0;
-    while k < forms.len() {
-        runs = form_runs(text, &forms[k], runs);
-        k = k + 1;
+fn runs_of(text: &str, forms: &[String], mut runs: Vec<Run>) -> Vec<Run> {
+    for form in forms {
+        runs = form_runs(text, form, runs);
     }
-    return runs;
+    runs
 }
 
-// replaceRuns (l310)
-fn replace_runs(text: &str, runs: &[i64], mark: &str) -> String {
+// replaceRuns
+fn replace_runs(text: &str, runs: &[Run], mark: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last: usize = 0;
-    let mut k: usize = 0;
-    while k + 1 < runs.len() {
-        out = push_span(out, text, last, runs[k] as usize);
-        if (out.len() + mark.len()) as i64 <= MAX_TEXT {
+    for r in runs {
+        out = push_span(out, text, last, r.start);
+        if out.len() + mark.len() <= MAX_TEXT {
             out.push_str(mark);
         }
-        last = runs[k + 1] as usize;
-        k = k + 2;
+        last = r.end;
     }
-    return push_span(out, text, last, text.len());
+    push_span(out, text, last, text.len())
 }
 
-// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
 pub fn redact_provider_keys(text: &str, keys: &[String], escaped: &[String]) -> String {
-    if keys.len() == 0 || text.len() == 0 {
+    if keys.is_empty() || text.is_empty() {
         return text.to_string();
     }
     let runs = runs_of(text, keys, Vec::new());
     let all = runs_of(text, escaped, runs);
-    if all.len() == 0 {
+    if all.is_empty() {
         return text.to_string();
     }
     let mark: &str = redacted();
-    return replace_runs(text, &all, mark);
+    replace_runs(text, &all, mark)
 }
+
 
 // ---------------------------------------------------------------- JSONC (l118 text step, l144)
-// parseJsonc's text step: ok = false where Lair throws (an unclosed block comment), text = the text JSON.parse gets
-// before removeTrailingCommas ('' when not ok)
-pub struct Stripped {
-    pub ok: bool,
-    pub text: String,
-}
-
 // /\s/ as ASCII white space (KD-1)
 fn is_ws(b: u8) -> bool {
     return b == 32 || (b >= 9 && b <= 13);
@@ -249,20 +230,21 @@ fn line_end(t: &[u8], i: usize) -> usize {
     return end;
 }
 
-// source.indexOf('*/', from), -1 when absent
-fn block_end(t: &[u8], from: usize) -> i64 {
+// source.indexOf('*/', from)
+fn block_end(t: &[u8], from: usize) -> Option<usize> {
     let mut i: usize = from;
     while i + 1 < t.len() {
         if t[i] == b'*' && t[i + 1] == b'/' {
-            return i as i64;
+            return Some(i);
         }
         i = i + 1;
     }
-    return -1;
+    return None;
 }
 
-// parseJsonc (l118) up to JSON.parse: kept text is copied as spans (a span ends only at an ASCII byte)
-fn jsonc_strip(text: &str) -> Stripped {
+// parseJsonc (l119) up to JSON.parse: the text JSON.parse gets before removeTrailingCommas, None where Lair throws
+// (an unclosed block comment). Kept text is copied as spans (a span ends only at an ASCII byte)
+pub fn jsonc_text(text: &str) -> Option<String> {
     let t = text.as_bytes();
     let mut index: usize = 0;
     if t.len() >= 3 && t[0] == 0xef && t[1] == 0xbb && t[2] == 0xbf {
@@ -279,35 +261,26 @@ fn jsonc_strip(text: &str) -> Stripped {
             index = line_end(t, index + 2);
             from = index;
         } else if c == b'/' && index + 1 < t.len() && t[index + 1] == b'*' {
-            let end = block_end(t, index + 2);
-            if end < 0 {
-                return Stripped { ok: false, text: String::new() };
+            match block_end(t, index + 2) {
+                None => return None,
+                Some(end) => {
+                    out = push_span(out, text, from, index);
+                    if out.len() + 1 <= MAX_TEXT {
+                        out.push_str(" ");
+                    }
+                    index = end + 2;
+                    from = index;
+                }
             }
-            out = push_span(out, text, from, index);
-            if (out.len() + 1) as i64 <= MAX_TEXT {
-                out.push_str(" ");
-            }
-            index = end as usize + 2;
-            from = index;
         } else {
             index = index + 1;
         }
     }
     out = push_span(out, text, from, t.len());
-    return Stripped { ok: true, text: out };
+    return Some(out);
 }
 
-pub fn jsonc_ok(text: &str) -> bool {
-    let s = jsonc_strip(text);
-    return s.ok;
-}
-
-pub fn jsonc_text(text: &str) -> String {
-    let s = jsonc_strip(text);
-    return s.text;
-}
-
-// removeTrailingCommas (l144): a dropped comma ends a span
+// removeTrailingCommas (l145): a dropped comma ends a span
 pub fn remove_trailing_commas(text: &str) -> String {
     let t = text.as_bytes();
     let mut out = String::with_capacity(t.len());
@@ -335,7 +308,7 @@ pub fn remove_trailing_commas(text: &str) -> String {
     return out;
 }
 
-// ---------------------------------------------------------------- samePathText (l230)
+// ---------------------------------------------------------------- samePathText (l231)
 // ASCII A..Z -> a..z (KD-2)
 fn lower(c: u8) -> u8 {
     if c >= 65 && c <= 90 {
@@ -344,14 +317,21 @@ fn lower(c: u8) -> u8 {
     return c;
 }
 
-// platform: darwin 1, win32 2, any other 0
-pub fn same_path_text(a: &str, b: &str, platform: i64) -> bool {
+// NodeJS.Platform as samePathText reads it
+#[derive(Clone, Copy, PartialEq)]
+pub enum Platform {
+    Darwin,
+    Win32,
+    Other,
+}
+
+pub fn same_path_text(a: &str, b: &str, platform: Platform) -> bool {
     let x = a.as_bytes();
     let y = b.as_bytes();
     if x.len() != y.len() {
         return false;
     }
-    let fold = platform == 1 || platform == 2;
+    let fold = platform == Platform::Darwin || platform == Platform::Win32;
     let mut k: usize = 0;
     while k < x.len() {
         if fold {
@@ -366,7 +346,23 @@ pub fn same_path_text(a: &str, b: &str, platform: i64) -> bool {
     return true;
 }
 
-// ---------------------------------------------------------------- findVariables (l294)
+// ---------------------------------------------------------------- findVariables (l295)
+// McpVariableKind (l292)
+#[derive(Clone, Copy, PartialEq)]
+pub enum VarKind {
+    Input,
+    FileRef,
+    Variable,
+}
+
+// the McpImportReconnect members commandKinds can return
+#[derive(Clone, Copy, PartialEq)]
+pub enum ReconnectKind {
+    Input,
+    FileRef,
+    CommandVariable,
+}
+
 // [A-Za-z_]
 fn is_name_start(c: u8) -> bool {
     return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
@@ -406,15 +402,15 @@ fn close_from(t: &[u8], from: usize) -> usize {
     return i;
 }
 
-// a `${...}` body starting at a: input 0, file-ref 1, variable 2
-fn body_kind(t: &[u8], a: usize) -> i64 {
+// the kind of a `${...}` body starting at a
+fn body_kind(t: &[u8], a: usize) -> VarKind {
     if starts_at(t, a, b"input:") {
-        return 0;
+        return VarKind::Input;
     }
     if starts_at(t, a, b"file:") {
-        return 1;
+        return VarKind::FileRef;
     }
-    return 2;
+    return VarKind::Variable;
 }
 
 // /(?:^|[\s/:=])\$[A-Za-z_][A-Za-z0-9_]*/.test(text)
@@ -452,21 +448,21 @@ fn percent_name(t: &[u8]) -> bool {
     return false;
 }
 
-// findVariables (l294): kinds input 0, file-ref 1, variable 2 in match order. `close` is the first `}` at or after
+// findVariables (l295): the kinds in match order. `close` is the first `}` at or after
 // the last search start (each match start p has no `}` in its literal head, so it is the first `}` after p too)
-pub fn find_variables(text: &str) -> Vec<i64> {
+pub fn find_variables(text: &str) -> Vec<VarKind> {
     let t = text.as_bytes();
-    let mut found: Vec<i64> = Vec::new();
+    let mut found: Vec<VarKind> = Vec::new();
     let mut close: usize = close_from(t, 0);
     let mut p: usize = 0;
     while p + 1 < t.len() {
-        let mut kind: i64 = -1;
+        let mut kind: Option<VarKind> = None;
         if t[p] == b'$' && t[p + 1] == b'{' {
             if close < p {
                 close = close_from(t, p);
             }
             if close < t.len() {
-                kind = body_kind(t, p + 2);
+                kind = Some(body_kind(t, p + 2));
             }
         } else if t[p] == b'{' && (starts_at(t, p + 1, b"env:") || starts_at(t, p + 1, b"file:")) {
             if close < p {
@@ -474,26 +470,29 @@ pub fn find_variables(text: &str) -> Vec<i64> {
             }
             if close < t.len() {
                 if t[p + 1] == b'f' {
-                    kind = 1;
+                    kind = Some(VarKind::FileRef);
                 } else {
-                    kind = 2;
+                    kind = Some(VarKind::Variable);
                 }
             }
         }
-        if kind >= 0 {
-            found.push(kind);
-            p = close + 1;
-        } else {
-            p = p + 1;
+        match kind {
+            Some(k) => {
+                found.push(k);
+                p = close + 1;
+            }
+            None => {
+                p = p + 1;
+            }
         }
     }
     if dollar_name(t) || percent_name(t) {
-        found.push(2);
+        found.push(VarKind::Variable);
     }
     return found;
 }
 
-// ---------------------------------------------------------------- SECRET_FLAG (l324), commandKinds (l358)
+// ---------------------------------------------------------------- SECRET_FLAG (l326), commandKinds (l360)
 // t[i..] starts with lit, ASCII case-insensitive (lit is lowercase)
 fn fold_at(t: &[u8], i: usize, lit: &[u8]) -> bool {
     if i + lit.len() > t.len() {
@@ -535,60 +534,79 @@ pub fn secret_flag(flag: &str) -> bool {
     return false;
 }
 
-// commandKinds (l358): findVariables(value).map(...), variable 2 becomes command-variable 3
-pub fn command_kinds(value: &str) -> Vec<i64> {
+// commandKinds (l360): findVariables(value).map(...), variable becomes command-variable
+pub fn command_kinds(value: &str) -> Vec<ReconnectKind> {
     let kinds = find_variables(value);
-    let mut out: Vec<i64> = Vec::with_capacity(kinds.len());
+    let mut out: Vec<ReconnectKind> = Vec::with_capacity(kinds.len());
     let mut k: usize = 0;
     while k < kinds.len() {
-        if kinds[k] == 2 {
-            out.push(3);
-        } else {
-            out.push(kinds[k]);
+        match kinds[k] {
+            VarKind::Input => {
+                out.push(ReconnectKind::Input);
+            }
+            VarKind::FileRef => {
+                out.push(ReconnectKind::FileRef);
+            }
+            VarKind::Variable => {
+                out.push(ReconnectKind::CommandVariable);
+            }
         }
         k = k + 1;
     }
     return out;
 }
 
-// ---------------------------------------------------------------- secretLooking (l454)
+// ---------------------------------------------------------------- secretLooking (l456)
 // one step of the loop; has_next = index + 1 < args.length. An arg over MAX_TEXT is never redacted (LG-14: the
 // bound cannot be required on a Vec<String> element)
 fn arg_secret(arg: &str, has_next: bool, keys: &[String], escaped: &[String]) -> bool {
-    if arg.len() as i64 <= MAX_TEXT {
+    if arg.len() <= MAX_TEXT {
         let red = redact_provider_keys(arg, keys, escaped);
         if red != arg {
             return true;
         }
     }
     let t = arg.as_bytes();
-    let mut eq: i64 = -1;
+    let mut eq: Option<usize> = None;
     let mut k: usize = 0;
     while k < t.len() {
         if t[k] == b'=' {
-            eq = k as i64;
+            eq = Some(k);
             break;
         }
         k = k + 1;
     }
-    let flagged: bool;
-    if eq > 0 {
-        flagged = secret_flag(&arg[..eq as usize]);
-    } else {
-        flagged = secret_flag(arg);
+    let mut flagged: bool = false;
+    match eq {
+        Some(e) => {
+            if e > 0 {
+                flagged = secret_flag(&arg[..e]);
+            } else {
+                flagged = secret_flag(arg);
+            }
+        }
+        None => {
+            flagged = secret_flag(arg);
+        }
     }
     if flagged {
-        if eq > 0 && t.len() as i64 > eq + 1 {
-            return true;
-        }
-        if eq < 0 && has_next {
-            return true;
+        match eq {
+            Some(e) => {
+                if e > 0 && t.len() > e + 1 {
+                    return true;
+                }
+            }
+            None => {
+                if has_next {
+                    return true;
+                }
+            }
         }
     }
     return false;
 }
 
-// secretLooking (l454): keys / escaped = the redactProviderKeys module sets everKeys / everKeysEscaped
+// secretLooking (l456): keys / escaped = the redactProviderKeys module sets everKeys / everKeysEscaped
 pub fn secret_looking(args: &[String], keys: &[String], escaped: &[String]) -> bool {
     let mut index: usize = 0;
     while index < args.len() {

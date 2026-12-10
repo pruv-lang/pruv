@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-BL harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both lanes.
-// The compiled Pruv module and hand Rust are the SOL / HAND path slots. The OUTIMPL slot adds the rs/llvm text result type
-// (PruvText). Encodings as judge.mjs: text hex (`-` empty), int list `I` + decimals, bool
-// 0 / 1. In case lines a text list is `-` or `k<hex>` items joined by `,`.
+// LMAP-BL / LMAP-ZV harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both
+// lanes. The compiled Pruv module and hand Rust are the SOL / HAND path slots. One harness serves rs/rust and rs/llvm.
+// Encodings as judge.mjs: text hex (`-` empty), kind list `K` + the Lair kind names joined by `,`, bool 0 / 1, the
+// JSONC step `1|<hex>` or `0|` (None). In case lines a text list is `-` or `k<hex>` items joined by `,`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -10,20 +10,24 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-struct Counting;
+struct Meter;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+unsafe impl GlobalAlloc for Meter {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = System.alloc(l);
+        if !p.is_null() {
+            ALLOCS.fetch_add(1, Ordering::Relaxed);
+            let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+            PEAK.fetch_max(live, Ordering::Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
 }
 #[global_allocator]
-static A: Counting = Counting;
-
-trait Text { fn text(&self) -> &[u8]; }
-impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
-trait Ints { fn ints(&self) -> &[i64]; }
-impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self } }
-@OUTIMPL@
+static A: Meter = Meter;
 
 fn unhex(h: &str) -> String {
     if h == "-" { return String::new(); }
@@ -31,14 +35,31 @@ fn unhex(h: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn hx(s: &[u8]) -> String { s.iter().map(|b| format!("{b:02x}")).collect() }
-fn st(b: &[u8]) -> &str { std::str::from_utf8(b).unwrap() }
-// perf: a Pruv String is UTF-8 by construction; the hand lane passes its String on unchecked too
-fn st_perf(b: &[u8]) -> &str { unsafe { std::str::from_utf8_unchecked(b) } }
 fn names(h: &str) -> Vec<String> {
     if h == "-" { return Vec::new(); }
     h.split(',').map(|k| unhex(if k.len() == 1 { "-" } else { &k[1..] })).collect()
 }
-fn i_of(v: &[i64]) -> String { "I".to_string() + &v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
+fn k_of(v: Vec<&str>) -> String { "K".to_string() + &v.join(",") }
+macro_rules! kinds {
+    ($var:ident, $rec:ident, $m:ident) => {
+        fn $var(v: &[$m::VarKind]) -> String {
+            k_of(v.iter().map(|k| match k {
+                $m::VarKind::Input => "input",
+                $m::VarKind::FileRef => "file-ref",
+                $m::VarKind::Variable => "variable",
+            }).collect())
+        }
+        fn $rec(v: &[$m::ReconnectKind]) -> String {
+            k_of(v.iter().map(|k| match k {
+                $m::ReconnectKind::Input => "input",
+                $m::ReconnectKind::FileRef => "file-ref",
+                $m::ReconnectKind::CommandVariable => "command-variable",
+            }).collect())
+        }
+    };
+}
+kinds!(hand_vars, hand_recs, hand);
+kinds!(sol_vars, sol_recs, sol);
 fn b(x: bool) -> String { (x as u8).to_string() }
 
 // J text | C text | P platform a b | V text | K text | F flag | S keys escaped args
@@ -47,22 +68,28 @@ fn case(line: &str) -> String {
     let (h, p) = match w[0] {
         "J" => {
             let t = unhex(w[1]);
-            let hj = if hand::jsonc_ok(&t) { format!("1|{}", hx(hand::remove_trailing_commas(&hand::jsonc_text(&t)).as_bytes())) } else { "0|".to_string() };
-            let pj = if sol::jsonc_ok(&t) {
-                let s = sol::jsonc_text(&t);
-                format!("1|{}", hx(sol::remove_trailing_commas(st(s.text())).text()))
-            } else {
-                "0|".to_string()
+            let hj = match hand::jsonc_text(&t) {
+                Some(s) => format!("1|{}", hx(hand::remove_trailing_commas(&s).as_bytes())),
+                None => "0|".to_string(),
+            };
+            let pj = match sol::jsonc_text(&t) {
+                Some(s) => format!("1|{}", hx(sol::remove_trailing_commas(&s).as_str().as_bytes())),
+                None => "0|".to_string(),
             };
             (hj, pj)
         }
-        "C" => { let t = unhex(w[1]); (hx(hand::remove_trailing_commas(&t).as_bytes()), hx(sol::remove_trailing_commas(&t).text())) }
+        "C" => { let t = unhex(w[1]); (hx(hand::remove_trailing_commas(&t).as_bytes()), hx(sol::remove_trailing_commas(&t).as_str().as_bytes())) }
         "P" => {
-            let (k, x, y) = (w[1].parse::<i64>().unwrap(), unhex(w[2]), unhex(w[3]));
-            (b(hand::same_path_text(&x, &y, k)), b(sol::same_path_text(&x, &y, k)))
+            let (x, y) = (unhex(w[2]), unhex(w[3]));
+            let (hp, sp) = match w[1] {
+                "1" => (hand::Platform::Darwin, sol::Platform::Darwin),
+                "2" => (hand::Platform::Win32, sol::Platform::Win32),
+                _ => (hand::Platform::Other, sol::Platform::Other),
+            };
+            (b(hand::same_path_text(&x, &y, hp)), b(sol::same_path_text(&x, &y, sp)))
         }
-        "V" => { let t = unhex(w[1]); (i_of(&hand::find_variables(&t)), i_of(sol::find_variables(&t).ints())) }
-        "K" => { let t = unhex(w[1]); (i_of(&hand::command_kinds(&t)), i_of(sol::command_kinds(&t).ints())) }
+        "V" => { let t = unhex(w[1]); (hand_vars(&hand::find_variables(&t)), sol_vars(&sol::find_variables(&t))) }
+        "K" => { let t = unhex(w[1]); (hand_recs(&hand::command_kinds(&t)), sol_recs(&sol::command_kinds(&t))) }
         "F" => { let t = unhex(w[1]); (b(hand::secret_flag(&t)), b(sol::secret_flag(&t))) }
         "S" => {
             let (k, e, a) = (names(w[1]), names(w[2]), names(w[3]));
@@ -137,10 +164,10 @@ fn perf(rounds: usize, size: &str) {
     // M cells are repeated inside a round so a round is long enough to time
     let reps = if large { 1 } else { 256 };
     let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("jsonc_hand", Box::new(|| (0..reps).map(|_| hand::remove_trailing_commas(&hand::jsonc_text(black_box(&jsonc))).len() as u64).sum())),
-        ("jsonc_pruv", Box::new(|| (0..reps).map(|_| { let s = sol::jsonc_text(black_box(&jsonc)); sol::remove_trailing_commas(st_perf(s.text())).text().len() as u64 }).sum())),
+        ("jsonc_hand", Box::new(|| (0..reps).map(|_| hand::remove_trailing_commas(&hand::jsonc_text(black_box(&jsonc)).unwrap()).len() as u64).sum())),
+        ("jsonc_pruv", Box::new(|| (0..reps).map(|_| { let s = sol::jsonc_text(black_box(&jsonc)).unwrap(); sol::remove_trailing_commas(&s).as_str().len() as u64 }).sum())),
         ("vars_hand", Box::new(|| (0..reps * 16).map(|_| hand::find_variables(black_box(&value)).len() as u64).sum())),
-        ("vars_pruv", Box::new(|| (0..reps * 16).map(|_| sol::find_variables(black_box(&value)).ints().len() as u64).sum())),
+        ("vars_pruv", Box::new(|| (0..reps * 16).map(|_| sol::find_variables(black_box(&value)).len() as u64).sum())),
         ("secret_hand", Box::new(|| (0..reps).map(|_| hand::secret_looking(black_box(&args), &keys, &escaped) as u64).sum())),
         ("secret_pruv", Box::new(|| (0..reps).map(|_| sol::secret_looking(black_box(&args), &keys, &escaped) as u64).sum())),
     ];
@@ -149,20 +176,24 @@ fn perf(rounds: usize, size: &str) {
         let mut times = [Vec::new(), Vec::new()];
         let mut allocs = [0u64, 0u64];
         let mut sums = [0u64, 0u64];
+        let mut peaks = [0u64, 0u64];
         for j in 0..2 { black_box((pair[j].1)()); }
         for r in 0..rounds {
             for o in 0..2 {
                 let j = (r + o) % 2;
                 let a0 = ALLOCS.load(Ordering::Relaxed);
+                let live0 = LIVE.load(Ordering::Relaxed);
+                PEAK.store(live0, Ordering::Relaxed);
                 let t = Instant::now();
                 sums[j] = black_box((pair[j].1)());
                 times[j].push(t.elapsed().as_nanos());
                 allocs[j] += ALLOCS.load(Ordering::Relaxed) - a0;
+                peaks[j] = peaks[j].max(PEAK.load(Ordering::Relaxed) - live0);
             }
         }
         for j in 0..2 {
             let (name, m, al, sum) = (pair[j].0, median(times[j].clone()), allocs[j] / rounds as u64, sums[j]);
-            println!("{{\"lane\":\"{name}\",\"n\":\"{size}\",\"median_ns\":{m},\"allocs_per_round\":{al},\"check\":{sum}}}");
+            println!("{{\"lane\":\"{name}\",\"n\":\"{size}\",\"median_ns\":{m},\"allocs_per_round\":{al},\"peak_bytes\":{},\"check\":{sum}}}", peaks[j]);
         }
     }
 }
