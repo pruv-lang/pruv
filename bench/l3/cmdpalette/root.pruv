@@ -1,10 +1,12 @@
+// Command palette decisions of Lair dc75b4738, src/renderer/palette.ts. Same shape as hand/cmdpalette.rs.
 pub enum Section { Now, Frequent, Recent, Start, Browse, Back, Command, Set, Legacy, Session }
 pub enum Group { Go, Chat, Pane, View, Project, Settings, Help }
 pub enum PState { Top, InGroup, Legacy }
-pub enum Sel { Nothing, At(i: i64) }
+pub enum Sel { Nothing, At(i: usize) }
 
-pub struct RawRecent { is_str: bool, s: String }
-pub struct RawCount { id: String, is_int: bool, n: i64 }
+pub struct RawRecent { text: Option<String> }
+pub enum CountVal { Int(n: i64), Other }
+pub struct RawCount { id: String, value: CountVal }
 pub struct Count { id: String, n: i64 }
 pub struct Sess { id: String, updated_ms: i64, score: Option<i64> }
 pub struct SetRow { id: String, current: bool, number: usize, score: Option<i64> }
@@ -47,19 +49,23 @@ fn contains(ids: Vec<String>, id: str) -> bool
 
 pub fn read_recent(raw: Vec<RawRecent>, known: Vec<String>) -> Vec<String> ! alloc
   ensures len(result) <= 50 && len(result) <= len(raw)
-  ensures len(raw) > 0 && raw[0].is_str && len(known) > 0 && string_eq(raw[0].s, known[0])
+  ensures len(raw) > 0 && is_some(raw[0].text) && len(known) > 0 && string_eq(some_val(raw[0].text), known[0])
     ==> len(result) > 0
 {
   let mut out: Vec<String> = vec_new::<String>();
   let mut i: usize = 0;
   while i < len(raw) && len(out) < 50
     invariant i <= len(raw) && len(out) <= i && len(out) <= 50
-    invariant i > 0 && raw[0].is_str && len(known) > 0 && string_eq(raw[0].s, known[0])
+    invariant i > 0 && is_some(raw[0].text) && len(known) > 0 && string_eq(some_val(raw[0].text), known[0])
       ==> len(out) > 0
     decreases len(raw) - i
   {
-    if vec_get::<RawRecent>(raw, i).is_str && contains(known, vec_get::<RawRecent>(raw, i).s) {
-      out = vec_push::<String>(move out, copy_text(vec_get::<RawRecent>(raw, i).s));
+    let row: ref RawRecent = vec_get::<RawRecent>(raw, i);
+    match row.text {
+      Some(text) => {
+        if contains(known, text) { out = vec_push::<String>(move out, copy_text(text)); }
+      },
+      None => {}
     }
     i = i + 1;
   }
@@ -68,19 +74,25 @@ pub fn read_recent(raw: Vec<RawRecent>, known: Vec<String>) -> Vec<String> ! all
 
 pub fn read_counts(raw: Vec<RawCount>, known: Vec<String>) -> Vec<Count> ! alloc
   ensures len(result) <= len(raw)
-  ensures len(raw) > 0 && raw[0].is_int && raw[0].n > 0 && len(known) > 0 && string_eq(raw[0].id, known[0])
+  ensures len(raw) > 0 && is_variant(raw[0].value, CountVal::Int) && variant_field(raw[0].value, CountVal::Int, n) > 0 && len(known) > 0 && string_eq(raw[0].id, known[0])
     ==> len(result) > 0
 {
   let mut out: Vec<Count> = vec_new::<Count>();
   let mut i: usize = 0;
   while i < len(raw)
     invariant i <= len(raw) && len(out) <= i
-    invariant i > 0 && raw[0].is_int && raw[0].n > 0 && len(known) > 0 && string_eq(raw[0].id, known[0])
+    invariant i > 0 && is_variant(raw[0].value, CountVal::Int) && variant_field(raw[0].value, CountVal::Int, n) > 0 && len(known) > 0 && string_eq(raw[0].id, known[0])
       ==> len(out) > 0
     decreases len(raw) - i
   {
-    if vec_get::<RawCount>(raw, i).is_int && vec_get::<RawCount>(raw, i).n > 0 && contains(known, vec_get::<RawCount>(raw, i).id) {
-      out = vec_push::<Count>(move out, Count { id: copy_text(vec_get::<RawCount>(raw, i).id), n: vec_get::<RawCount>(raw, i).n });
+    let row: ref RawCount = vec_get::<RawCount>(raw, i);
+    match row.value {
+      CountVal::Int(n) => {
+        if n > 0 && contains(known, row.id) {
+          out = vec_push::<Count>(move out, Count { id: copy_text(row.id), n: n });
+        }
+      },
+      CountVal::Other => {}
     }
     i = i + 1;
   }
@@ -161,20 +173,25 @@ fn by_session(a: SessKey, b: SessKey) -> i64 {
   return 0;
 }
 
-pub fn session_picks(rows: Vec<Sess>, has_current: bool, current: str) -> Vec<String> ! alloc
+pub fn session_picks(rows: Vec<Sess>, current: Option<String>) -> Vec<String> ! alloc
   ensures len(result) <= 8 && len(result) <= len(rows)
-  ensures len(rows) > 0 && (!has_current || !string_eq(rows[0].id, current))
+  ensures len(rows) > 0 && (!is_some(current) || !string_eq(rows[0].id, some_val(current)))
     && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(result) > 0
 {
   let mut kept: Vec<SessKey> = vec_new::<SessKey>();
   let mut i: usize = 0;
   while i < len(rows)
     invariant i <= len(rows) && len(kept) <= i
-    invariant i > 0 && (!has_current || !string_eq(rows[0].id, current))
+    invariant i > 0 && (!is_some(current) || !string_eq(rows[0].id, some_val(current)))
       && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(kept) > 0
     decreases len(rows) - i
   {
-    if !has_current || !string_eq(vec_get::<Sess>(rows, i).id, current) {
+    let mut is_current: bool = false;
+    match current {
+      Some(id) => { is_current = string_eq(vec_get::<Sess>(rows, i).id, id); },
+      None => {}
+    }
+    if !is_current {
       match vec_get::<Sess>(rows, i).score {
         Some(score) => {
           if score >= 0 {
@@ -191,7 +208,7 @@ pub fn session_picks(rows: Vec<Sess>, has_current: bool, current: str) -> Vec<St
   let mut k: usize = 0;
   while k < len(kept) && k < 8
     invariant k <= len(kept) && len(kept) <= len(rows) && k <= 8 && len(out) == k
-    invariant len(rows) > 0 && (!has_current || !string_eq(rows[0].id, current))
+    invariant len(rows) > 0 && (!is_some(current) || !string_eq(rows[0].id, some_val(current)))
       && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(kept) > 0
     decreases len(kept) - k
   {
@@ -639,7 +656,7 @@ pub fn first_select(back: Vec<bool>, query: bool, state: PState) -> Sel
     decreases len(back) - i
   {
     if !vec_get::<bool>(back, i) {
-      if query || state != PState::Top { return Sel::At(i64(i)); }
+      if query || state != PState::Top { return Sel::At(i); }
       return Sel::At(0);
     }
     i = i + 1;
@@ -648,15 +665,15 @@ pub fn first_select(back: Vec<bool>, query: bool, state: PState) -> Sel
   return Sel::Nothing;
 }
 
-pub fn key_move(active: Option<i64>, length: usize, down: bool) -> Sel
+pub fn key_move(active: Option<usize>, length: usize, down: bool) -> Sel
   requires length <= 10000
-  requires is_some(active) ==> 0 <= some_val(active) && some_val(active) < i64(length)
+  requires is_some(active) ==> some_val(active) < length
   ensures (result == Sel::Nothing) == (length == 0)
   ensures length > 0 && !is_some(active) ==> result == Sel::At(0)
-  ensures length > 0 && is_some(active) && down && some_val(active) + 1 < i64(length)
+  ensures length > 0 && is_some(active) && down && some_val(active) < length - 1
     ==> result == Sel::At(some_val(active) + 1)
-  ensures length > 0 && is_some(active) && down && some_val(active) + 1 == i64(length)
-    ==> result == Sel::At(i64(length) - 1)
+  ensures length > 0 && is_some(active) && down && some_val(active) == length - 1
+    ==> result == Sel::At(length - 1)
   ensures length > 0 && is_some(active) && !down && some_val(active) > 0
     ==> result == Sel::At(some_val(active) - 1)
   ensures length > 0 && is_some(active) && !down && some_val(active) == 0
@@ -664,13 +681,12 @@ pub fn key_move(active: Option<i64>, length: usize, down: bool) -> Sel
 {
   if length == 0 { return Sel::Nothing; }
   match active {
-    Some(i) => {
-      let at: usize = usize(i);
+    Some(at) => {
       if down {
-        if at + 1 < length { return Sel::At(i64(at + 1)); }
-        return Sel::At(i64(length - 1));
+        if at < length - 1 { return Sel::At(at + 1); }
+        return Sel::At(length - 1);
       }
-      if at > 0 { return Sel::At(i64(at - 1)); }
+      if at > 0 { return Sel::At(at - 1); }
     },
     None => {}
   }

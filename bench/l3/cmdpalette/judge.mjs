@@ -1,30 +1,18 @@
-// Usage: node judge.mjs <lair-copy> <cases.json> [--print-cuts]
-import assert from 'node:assert/strict';
+// Usage: node judge.mjs <lair-copy|-> <cases.json> <ranges.json>  (run.py checks the ranges by number and sha256)
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 
-const [copy, casesFile, flag] = process.argv.slice(2);
-const path = "src/renderer/palette.ts";
-const source = (copy === "-"
-  ? execFileSync("git", ["-C", "/Users/spica4345/Projects/lair", "show", "6fc47362c:" + path], { encoding: "utf8" })
-  : readFileSync(join(copy, path), "utf8")).split("\n");
-const cut = (first, last) => source.slice(first - 1, last).join('\n');
-const definitions = [cut(66, 76), cut(79, 99), cut(133, 156), cut(212, 218), cut(242, 248)];
-const render = cut(250, 295);
-const browse = cut(287, 292);
-const first = cut(319, 324);
-const keys = cut(378, 379);
-const cuts = [...definitions, render, browse, first, keys];
-for (const piece of cuts) {
-  const lines = piece.split('\n');
-  assert(source.some((_, i) => lines.every((line, j) => line === source[i + j])));
-}
-if (flag === '--print-cuts') {
-  process.stdout.write(JSON.stringify(cuts));
-  process.exit(0);
-}
+const [copy, casesFile, rangesFile] = process.argv.slice(2);
+const { repo, commit, ranges } = JSON.parse(readFileSync(rangesFile, 'utf8'));
+const path = ranges[0].path;
+const source = (copy === '-'
+  ? execFileSync('git', ['-C', repo, 'show', commit + ':' + path], { encoding: 'utf8' })
+  : readFileSync(join(copy, path), 'utf8')).split('\n');
+const cuts = ranges.map(({ first, last }) => source.slice(first - 1, last).join('\n'));
+const definitions = cuts.slice(0, 5);
+const [render, browse, first, keys] = cuts.slice(5);
 
 const prelude = `
 const composerText = (key, args) => args?.title ?? key;

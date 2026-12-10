@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Compare command palette decisions with pinned Lair and measure Linux smoke cells."""
+"""Compare command palette decisions with the pinned Lair source and run the smoke cells."""
 import argparse
+import hashlib
 import importlib.util
 import itertools
 import json
@@ -16,9 +17,21 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 WORK = HERE / "work"
-LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "6fc47362c"
-SOURCES = ("src/renderer/palette.ts",)
+LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
+LAIR_COMMIT = 'dc75b4738'
+SOURCE = "src/renderer/palette.ts"
+# The judged lines: (path, first line, last line, sha256 of the lines joined by '\n'). judge.mjs takes them in this order.
+RANGES = [
+    (SOURCE, 67, 77, "ced36690e1605b8ad5263ae0b7913b231bbd2c42c9923cb060f5fc822439461a"),
+    (SOURCE, 80, 100, "10fd155c737449e9704269dde6f761fb15654dcc80355ed6a3d0178281cae44b"),
+    (SOURCE, 134, 157, "13bffd3bc38a2248cd4779b538ed491ba9a75c754cccce0a6694230efdc88151"),
+    (SOURCE, 213, 219, "161f2ddf51cd51ce81e7beb1c2d3865c72531dcc7fc7c31120034e44614ca32a"),
+    (SOURCE, 243, 249, "0dba07033e7df9393b0da4ce40ef62312c17b77855fc4ead9b54db63c5b47c42"),
+    (SOURCE, 251, 296, "975b20e7cbf1ac2a337dbe9c2b88be60b0a5e03292f7bf4c570a5eaed7af8533"),
+    (SOURCE, 288, 293, "678541135a8e1be75a70ce7abf065b827a7affe962863a5a30780d5797aeb33c"),
+    (SOURCE, 320, 325, "4c23edd0414a9afd91d4fe35a1369c23fce184c7675360da9bf33e5f4dc12f33"),
+    (SOURCE, 379, 380, "ca2c4b7ebcd9063b8ff2634f32efce40b66067d0e8fc9b460d8160487ee9a3a1"),
+]
 GROUPS = ("go", "chat", "pane", "view", "project", "settings", "help")
 STATES = ("Top", "InGroup", "Legacy")
 BITS = (False, True)
@@ -123,6 +136,61 @@ def boundaries():
             yield case("keys", length=length, active=active, down=down)
 
 
+def fixed_cases():
+    """Inputs the random generators rarely make: control characters in every text field, empty and one-element lists,
+    and the boundaries of counts, key moves, the current session and the first selection."""
+    ids = [*(f"a{chr(c)}b" for c in range(32)), ""]
+    for text in ids:
+        yield case("recent", known=[text], raw=[text])
+        yield case("counts", known=[text], rawCounts={text: 2})
+        yield case("remember", known=[text, "z"], recent=[text, "z"], id=text)
+        yield case("bump", known=[text], counts=[(text, 1)], id=text)
+        for current in (None, text):
+            yield case("sessions", sessions=[(text, 1, 0), ("z", 1, 0)], current=current)
+        yield case("sets", sets=[(text, False, 1, 1)])
+        yield case("matching", cmds=[(text, "go", True, 1, 0)])
+        yield case("legacy", legacy=[(text, 1)], query=True)
+        yield top_case(visible=[text], recent=[text], counts=[(text, 2)])
+        for query in BITS:
+            yield render_case(query=query, recent=[text], cmds=[(text, "go", True, 1, 0)], sets=[(text, False, 1, 1)],
+                              legacy=[(text, 1)], sessions=[(text, 1, 0)], legacyScore=0)
+    yield case("recent", known=[], raw=[])
+    yield case("recent", known=["a"], raw=["a"])
+    yield case("counts", known=[], rawCounts={})
+    for value in (0, -1, 1, 1.5, "1", None):
+        yield case("counts", known=["a"], rawCounts={"a": value})
+    yield case("remember", known=[], recent=[], id="a")
+    yield case("remember", known=["a"], recent=["a"], id="a")
+    yield case("bump", known=[], counts=[], id="a")
+    yield case("bump", known=["a"], counts=[("a", 1)], id="a")
+    three = [("s0", 1, 3000), ("s1", 1, 2000), ("s2", 1, 1000)]
+    for rows in ([], three[:1], three):
+        for current in (None, "s0", "s2"):
+            yield case("sessions", sessions=rows, current=current)
+    for rows in ([], [("a", False, 1, 1)]):
+        yield case("sets", sets=rows)
+    for rows in ([], [("a", "go", True, 1, 1)]):
+        yield case("matching", cmds=rows)
+    for query in BITS:
+        yield case("legacy", legacy=[], query=query)
+        yield case("legacy", legacy=[("a", None)], query=query)
+    yield top_case(visible=[])
+    yield top_case(visible=["a"])
+    yield case("browse", groups=[])
+    yield case("browse", groups=[("go", 0, 0)])
+    yield case("browse", groups=[("chat", 1, 0)])
+    for state, query in itertools.product(STATES, BITS):
+        yield render_case(state=state, query=query)
+        for back in ([False] * 4, [True] * 4):
+            yield case("first", state=state, query=query, back=back)
+            yield case("notice", state=state, query=query, back=back)
+    for down in BITS:
+        yield case("keys", length=0, active=None, down=down)
+        for length in (1, 5):
+            for active in (None, 0, length - 1):
+                yield case("keys", length=length, active=active, down=down)
+
+
 def random_cases(seed, count):
     rng = random.Random(seed)
     pick = rng.choice
@@ -184,26 +252,67 @@ def random_cases(seed, count):
 
 
 def structure():
-    pattern = r"^(pub )?fn (\w+)"
-    pruv = re.findall(pattern, (HERE / "root.pruv").read_text(), re.M)
-    hand = re.findall(pattern, (HERE / "hand/cmdpalette.rs").read_text(), re.M)
-    print(f"structure: {len(pruv)} functions, {sum(bool(pub) for pub, _ in pruv)} pub, diff = {int(pruv != hand)}")
-    if pruv != hand:
-        print(f"pruv {pruv}\nhand {hand}")
-    return pruv != hand
+    """root.pruv against the hand: the same types (member names and types) and fns in file order, and per fn the same
+    count of loops, pushes and fresh strings."""
+    hand = re.sub(r"//[^\n]*", "", (HERE / "hand/cmdpalette.rs").read_text())
+    root = re.sub(r"//[^\n]*", "", (HERE / "root.pruv").read_text())
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r"^(?:pub )?(struct|enum) (\w+) \{(.*?)\}", src, re.M | re.S):
+            body = re.sub(r"\(\w+: ", "(", body)
+            out.append((kind, name, tuple(" ".join(m.replace("pub ", "").split()) for m in body.split(",") if m.strip())))
+        return out
+
+    def fns(src):
+        return re.findall(r"^(?:pub )?fn (\w+)", src, re.M)
+
+    def form(src, name, patterns):
+        body = re.search(rf"^(?:pub )?fn {name}\b.*?^}}", src, re.M | re.S).group(0)
+        return tuple(len(re.findall(p, body, re.M)) for p in patterns)
+
+    diffs = 0
+    ht, rt, hf, rf = types(hand), types(root), fns(hand), fns(root)
+    if ht != rt:
+        diffs += 1
+        print(f"types differ:\n hand {ht}\n root {rt}")
+    if hf != rf:
+        diffs += 1
+        print(f"fns differ:\n hand {hf}\n root {rf}")
+    for name in (n for n in hf if n in rf):
+        h = form(hand, name, (r"^\s*(?:while|for) ", r"\.push\(", r"\.to_owned\(\)|String::new\(\)"))
+        r = form(root, name, (r"^\s*while ", r"vec_push::", r"string_from\(|string_new\(\)"))
+        if h != r:
+            diffs += 1
+            print(f"  {name}: hand loops/pushes/strings {h}, root {r}")
+    print(f"structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types); language-forced: sort comparators "
+          "return i64 (SPEC R-6z2-5), hand returns Ordering")
+    return bool(diffs)
 
 
 def source_text(copy, source):
     if copy:
         return (copy / source).read_text(encoding="utf-8")
-    return subprocess.run(["git", "-C", LAIR, "show", f"{COMMIT}:{source}"],
+    return subprocess.run(["git", "-C", LAIR, "show", f"{LAIR_COMMIT}:{source}"],
                           check=True, capture_output=True, encoding="utf-8").stdout
+
+
+def check_ranges(copy):
+    lines = source_text(copy, SOURCE).split("\n")
+    for _, first, last, digest in RANGES:
+        found = hashlib.sha256("\n".join(lines[first - 1:last]).encode()).hexdigest()
+        if found != digest:
+            raise RuntimeError(f"{SOURCE} {first}-{last} is not the text of {LAIR_COMMIT}")
+    WORK.mkdir(exist_ok=True)
+    ranges = [dict(path=p, first=a, last=b) for p, a, b, _ in RANGES]
+    (WORK / "ranges.json").write_text(json.dumps(dict(repo=str(LAIR), commit=LAIR_COMMIT, ranges=ranges)))
+    print(f"source: {len(RANGES)} ranges of {SOURCE} match {LAIR_COMMIT} (number, sha256)")
 
 
 def judge(copy, cases, name):
     payload = WORK / f"{name}.json"
     payload.write_text(json.dumps(cases), encoding="utf-8")
-    result = subprocess.run(["node", HERE / "judge.mjs", copy or "-", payload],
+    result = subprocess.run(["node", HERE / "judge.mjs", copy or "-", payload, WORK / "ranges.json"],
                             check=True, capture_output=True, text=True)
     rows = [row.split("\t") for row in result.stdout.splitlines()]
     if len(rows) != len(cases) or any(len(row) != 3 for row in rows):
@@ -215,17 +324,6 @@ def judge(copy, cases, name):
     packets = WORK / f"{name}.txt"
     packets.write_text("".join(packet + "\n" for _, _, packet in rows), encoding="ascii")
     return packets, [spec for spec, _, _ in rows]
-
-
-def check_cuts(copy):
-    result = subprocess.run(["node", HERE / "judge.mjs", copy or "-", "-", "--print-cuts"],
-                            check=True, capture_output=True, text=True)
-    cuts = json.loads(result.stdout)
-    sources = [source_text(copy, path).split("\n") for path in SOURCES]
-    for piece in cuts:
-        lines = piece.split("\n")
-        assert any(source[i:i + len(lines)] == lines for source in sources for i in range(len(source))), lines[0]
-    print(f"LMAP-O: {len(cuts)} cuts of consecutive lines at {COMMIT}")
 
 
 def build(g, backend, root, tag):
@@ -266,11 +364,11 @@ def compare(binary, packets, expected, lanes=(0, 1)):
 
 MUTANTS = (
     ("recent_cap_49", "i < len(raw) && len(out) < 50", "i < len(raw) && len(out) < 49"),
-    ("recent_accept_unknown", "vec_get::<RawRecent>(raw, i).is_str && contains(known, vec_get::<RawRecent>(raw, i).s)", "vec_get::<RawRecent>(raw, i).is_str"),
-    ("counts_accept_zero", "vec_get::<RawCount>(raw, i).n > 0 && contains", "vec_get::<RawCount>(raw, i).n >= 0 && contains"),
+    ("recent_accept_unknown", "if contains(known, text) { out", "if true { out"),
+    ("counts_accept_zero", "if n > 0 && contains(known, row.id) {", "if n >= 0 && contains(known, row.id) {"),
     ("remember_keep_duplicates", "if !string_eq(vec_get::<String>(recent, i), id) {", "if true {"),
     ("bump_add_two", "if n < 9223372036854775807 { next = n + 1; }", "if n < 9223372036854775806 { next = n + 2; }"),
-    ("sessions_include_current", "if !has_current || !string_eq(vec_get::<Sess>(rows, i).id, current) {", "if true {"),
+    ("sessions_include_current", "if !is_current {", "if true {"),
     ("sessions_date_order", "if b.updated_ms > a.updated_ms { return 1; }\n  if b.updated_ms < a.updated_ms { return -1; }",
      "if b.updated_ms > a.updated_ms { return -1; }\n  if b.updated_ms < a.updated_ms { return 1; }"),
     ("sessions_cap_seven", "while k < len(kept) && k < 8", "while k < len(kept) && k < 7"),
@@ -290,9 +388,10 @@ MUTANTS = (
     ("render_hidden_in_group", "input.query || !hidden_in_browse(cmd.id)", "true"),
     ("render_no_go_launcher", "if input.group == Group::Go { out = append_rows(move out, input.legacy, Section::Legacy); }",
      "if false { out = append_rows(move out, input.legacy, Section::Legacy); }"),
-    ("first_select_back", "return Sel::At(i64(i));", "return Sel::At(0);"),
-    ("keys_down_stuck", "if at + 1 < length { return Sel::At(i64(at + 1)); }",
-     "if at + 1 < length { return Sel::At(i64(at)); }"),
+    ("first_select_back", "return Sel::At(i);", "return Sel::At(0);"),
+    ("keys_down_stuck", "if at < length - 1 { return Sel::At(at + 1); }",
+     "if at < length - 1 { return Sel::At(at); }"),
+    ("keys_down_wraps", "return Sel::At(length - 1);", "return Sel::At(0);"),
 )
 
 
@@ -386,7 +485,7 @@ def perf(g, copy, rounds, calls):
         for backend, binary in binaries.items():
             lane = f"rs/{backend}"
             row = measure(binary, rounds, calls, cell, "pruv")
-            keys = ("median_ns", "allocs_per_round", "max_rss_kib")
+            keys = ("median_ns", "allocs_per_round", "peak_heap", "max_rss_kib")
             ratios = {key: row[key] / hand[key] if hand[key] else (None if row[key] else 1.0)
                       for key in keys}
             match = row["check"] == hand["check"]
@@ -423,11 +522,11 @@ def main():
     spec.loader.exec_module(common)
     g, _ = common.configure(WORK)
     copy = args.lair_copy.resolve() if args.lair_copy else None
-    check_cuts(copy)
+    check_ranges(copy)
     if args.only in (None, "cases", "mutants"):
-        fixtures = list(boundaries())
-        print(f"fixtures: {len(fixtures)} boundary, {args.random} random (seed {args.seed})")
-        cases = fixtures + list(random_cases(args.seed, args.random))
+        fixtures, fixed = list(boundaries()), list(fixed_cases())
+        print(f"cases: {len(fixtures)} boundary, {len(fixed)} fixed, {args.random} random (seed {args.seed})")
+        cases = fixtures + fixed + list(random_cases(args.seed, args.random))
         packets, expected = judge(copy, cases, "cases")
         if args.only in (None, "cases"):
             for _, backend in common.PAIRS:
