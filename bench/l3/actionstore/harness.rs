@@ -6,25 +6,33 @@ mod sol;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
+struct Meter;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 
-unsafe impl GlobalAlloc for Counting {
+unsafe impl GlobalAlloc for Meter {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
-        System.alloc(layout)
+        let ptr = System.alloc(layout);
+        if !ptr.is_null() {
+            ALLOCS.fetch_add(1, Relaxed);
+            let live = LIVE.fetch_add(layout.size(), Relaxed) + layout.size();
+            PEAK.fetch_max(live, Relaxed);
+        }
+        ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
         System.dealloc(ptr, layout)
     }
 }
 
 #[global_allocator]
-static ALLOCATOR: Counting = Counting;
+static ALLOCATOR: Meter = Meter;
 
 fn words(token: &str) -> impl Iterator<Item = &str> {
     token.split(',').filter(move |_| token != "-")
@@ -41,137 +49,105 @@ fn unhex(token: &str) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-fn state_code(state: &str) -> i64 {
-    match state {
-        "pending" => 1,
-        "waiting" => 2,
-        "closed" => 3,
-        _ => 0,
-    }
-}
-
-struct Verdicts {
-    claim: fn(bool, i64) -> i64,
-    insert: fn(bool) -> bool,
-    close: fn(i64) -> bool,
-    close_trim: fn(i64) -> bool,
-    update_trim: fn(i64) -> bool,
-    plan: fn(bool, bool, i64) -> i64,
-    used: fn(bool, i64) -> i64,
-    answer: fn(bool, i64) -> i64,
-}
-
-macro_rules! verdicts {
-    ($lane:ident) => {
-        Verdicts {
-            claim: $lane::claim_state,
-            insert: $lane::insert_event_allowed,
-            close: $lane::close_events_guard,
-            close_trim: $lane::close_trim_needed,
-            update_trim: $lane::update_trim_needed,
-            plan: $lane::ai_accept_plan,
-            used: $lane::ai_used_count,
-            answer: $lane::answer_verdict,
+// One body for both lanes: each lane has its own enums, so the text printed here is lane-neutral.
+macro_rules! lane_case {
+    ($name:ident, $lane:ident) => {
+        fn $name(line: &str) -> String {
+            let w: Vec<_> = line.split_whitespace().collect();
+            match w[0] {
+                "C" => {
+                    let fresh = w[1] == "0";
+                    let saved = if fresh { String::new() } else { unhex(w[2]) };
+                    let state = match $lane::claim_state(fresh, &saved) {
+                        $lane::ClaimState::Pending => "pending",
+                        $lane::ClaimState::Done => "done",
+                        $lane::ClaimState::Failed => "failed",
+                        $lane::ClaimState::Unknown => "unknown",
+                    };
+                    format!("{}|{state}", u8::from(fresh))
+                }
+                "I" => {
+                    let own: Vec<_> = words(w[1]).map(|token| {
+                        if token == "~" { None } else { Some(unhex(token)) }
+                    }).collect();
+                    let open = own.iter().any(|s| {
+                        let state = match s {
+                            Some(text) => $lane::event_state(text),
+                            None => $lane::EventState::Other,
+                        };
+                        matches!(state, $lane::EventState::Pending | $lane::EventState::Waiting)
+                    });
+                    let insert = $lane::insert_event_allowed(open);
+                    format!("{}|{}", u8::from(insert), own.len() + usize::from(insert))
+                }
+                "U" => u8::from($lane::update_trim_needed($lane::event_state(w[1]))).to_string(),
+                "K" => {
+                    let closing: Vec<_> = words(w[1]).collect();
+                    let mut existing: Vec<_> = words(w[2]).collect();
+                    let mut closed = 0;
+                    let mut trim = false;
+                    if $lane::close_events_guard(closing.len()) {
+                        for state in &mut existing {
+                            if closing.contains(state) {
+                                *state = "closed";
+                                closed += 1;
+                            }
+                        }
+                        trim = $lane::close_trim_needed(closed);
+                    }
+                    existing.sort_unstable();
+                    format!("{closed}|{}|{}", u8::from(trim), existing.join(","))
+                }
+                "A" | "V" => {
+                    let accept = w[0] == "A";
+                    let rows_index = if accept { 2 } else { 1 };
+                    let day = match w[rows_index + 1] {
+                        "-" => "",
+                        day => day,
+                    };
+                    let mut rows: BTreeMap<&str, u64> = words(w[rows_index])
+                        .map(|row| {
+                            let (key, count) = row.split_once(':').unwrap();
+                            (key, count.parse().unwrap())
+                        })
+                        .collect();
+                    let count = rows.get(day).copied();
+                    if !accept {
+                        return $lane::ai_used_count(count).to_string();
+                    }
+                    let plan = $lane::ai_accept_plan(w[1] == "0", count);
+                    if let Some(next) = plan {
+                        rows.retain(|key, _| *key >= day);
+                        rows.insert(day, next);
+                    }
+                    let saved: Vec<_> = rows.iter().map(|(key, count)| format!("{key}:{count}")).collect();
+                    format!("{}|{}", u8::from(plan.is_some()), saved.join(","))
+                }
+                "X" => {
+                    let original = if w[1] == "0" { "-" } else { w[2] };
+                    let event = (w[1] == "1").then(|| $lane::event_state(w[2]));
+                    if $lane::answer_verdict(event) {
+                        "resumed|pending".into()
+                    } else {
+                        format!("none|{original}")
+                    }
+                }
+                _ => panic!("bad case {line}"),
+            }
         }
     };
 }
 
-fn case(v: &Verdicts, line: &str) -> String {
-    let w: Vec<_> = line.split_whitespace().collect();
-    match w[0] {
-        "C" => {
-            let fresh = w[1] == "0";
-            let saved = if fresh {
-                0
-            } else {
-                match unhex(w[2]).as_str() {
-                    "done" => 1,
-                    "failed" => 2,
-                    "unknown" => 3,
-                    _ => 0,
-                }
-            };
-            let state = match (v.claim)(fresh, saved) {
-                0 => "pending",
-                1 => "done",
-                2 => "failed",
-                3 => "unknown",
-                code => return format!("invalid claim code {code}"),
-            };
-            format!("{}|{state}", u8::from(fresh))
-        }
-        "I" => {
-            let own: Vec<_> = words(w[1]).map(|token| {
-                if token == "~" { None } else { Some(unhex(token)) }
-            }).collect();
-            let open = own.iter().any(|s| matches!(s.as_deref(), Some("pending" | "waiting")));
-            let insert = (v.insert)(open);
-            format!("{}|{}", u8::from(insert), own.len() + usize::from(insert))
-        }
-        "U" => u8::from((v.update_trim)(state_code(w[1]))).to_string(),
-        "K" => {
-            let closing: Vec<_> = words(w[1]).collect();
-            let mut existing: Vec<_> = words(w[2]).collect();
-            let mut closed = 0;
-            let mut trim = false;
-            if (v.close)(closing.len() as i64) {
-                for state in &mut existing {
-                    if closing.contains(state) {
-                        *state = "closed";
-                        closed += 1;
-                    }
-                }
-                trim = (v.close_trim)(closed);
-            }
-            existing.sort_unstable();
-            format!("{closed}|{}|{}", u8::from(trim), existing.join(","))
-        }
-        "A" | "V" => {
-            let accept = w[0] == "A";
-            let rows_index = if accept { 2 } else { 1 };
-            let day = match w[rows_index + 1] {
-                "-" => "",
-                day => day,
-            };
-            let mut rows: BTreeMap<&str, i64> = words(w[rows_index])
-                .map(|row| {
-                    let (key, count) = row.split_once(':').unwrap();
-                    (key, count.parse().unwrap())
-                })
-                .collect();
-            let count = rows.get(day).copied();
-            if !accept {
-                return (v.used)(count.is_some(), count.unwrap_or(0)).to_string();
-            }
-            let plan = (v.plan)(w[1] == "0", count.is_some(), count.unwrap_or(0));
-            let write = plan != -1;
-            if write {
-                rows.retain(|key, _| *key >= day);
-                rows.insert(day, plan);
-            }
-            let saved: Vec<_> = rows.iter().map(|(key, count)| format!("{key}:{count}")).collect();
-            format!("{}|{}", u8::from(write), saved.join(","))
-        }
-        "X" => {
-            let has_event = w[1] == "1";
-            let original = if w[1] == "0" { "-" } else { w[2] };
-            let code = if has_event { state_code(w[2]) } else { 0 };
-            match (v.answer)(has_event, code) {
-                0 => format!("none|{original}"),
-                1 => "resumed|pending".into(),
-                code => format!("invalid answer code {code}"),
-            }
-        }
-        _ => panic!("bad case {line}"),
-    }
-}
+lane_case!(hand_case, hand);
+lane_case!(pruv_case, sol);
 
 struct Sample {
     flags: u64,
-    code: i64,
-    count: i64,
-    states: i64,
-    closed: i64,
+    saved: &'static str,
+    state: &'static str,
+    count: u64,
+    states: usize,
+    closed: usize,
 }
 
 fn samples() -> Vec<Sample> {
@@ -181,12 +157,14 @@ fn samples() -> Vec<Sample> {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
+            let code = ((seed >> 4) % 4) as usize;
             Sample {
                 flags: seed,
-                code: ((seed >> 4) % 4) as i64,
-                count: ((seed >> 8) % 1_000_000_000_000) as i64,
-                states: ((seed >> 12) % 5) as i64,
-                closed: ((seed >> 16) % 5) as i64,
+                saved: ["pending", "done", "failed", "unknown"][code],
+                state: ["other", "pending", "waiting", "closed"][code],
+                count: (seed >> 8) % 1_000_000_000_000,
+                states: ((seed >> 12) % 5) as usize,
+                closed: ((seed >> 16) % 5) as usize,
             }
         })
         .collect()
@@ -194,27 +172,36 @@ fn samples() -> Vec<Sample> {
 
 macro_rules! fold_lane {
     ($lane:ident, $samples:expr, $cell:expr) => {{
+        let claim = |fresh: bool, saved: &str| match $lane::claim_state(fresh, saved) {
+            $lane::ClaimState::Pending => 0u64,
+            $lane::ClaimState::Done => 1,
+            $lane::ClaimState::Failed => 2,
+            $lane::ClaimState::Unknown => 3,
+        };
+        let plan = |fresh: bool, count: Option<u64>| match $lane::ai_accept_plan(fresh, count) {
+            Some(next) => next,
+            None => u64::MAX,
+        };
         let verdict = |s: &Sample| {
             let s = black_box(s);
             let fresh = s.flags & 1 != 0;
-            let present = s.flags & 2 != 0;
+            let count = (s.flags & 2 != 0).then_some(s.count);
             match $cell {
-                "claim" => $lane::claim_state(fresh, s.code) as u64,
-                "plan" => $lane::ai_accept_plan(fresh, present, s.count) as u64,
+                "claim" => claim(fresh, s.saved),
+                "plan" => plan(fresh, count),
                 "M" => {
+                    let event = (s.flags & 8 != 0).then(|| $lane::event_state(s.state));
                     let outputs = [
-                        $lane::claim_state(fresh, s.code),
-                        i64::from($lane::insert_event_allowed(s.flags & 4 != 0)),
-                        i64::from($lane::close_events_guard(s.states)),
-                        i64::from($lane::close_trim_needed(s.closed)),
-                        i64::from($lane::update_trim_needed(s.code)),
-                        $lane::ai_accept_plan(fresh, present, s.count),
-                        $lane::ai_used_count(present, s.count),
-                        $lane::answer_verdict(s.flags & 8 != 0, s.code),
+                        claim(fresh, s.saved),
+                        u64::from($lane::insert_event_allowed(s.flags & 4 != 0)),
+                        u64::from($lane::close_events_guard(s.states)),
+                        u64::from($lane::close_trim_needed(s.closed)),
+                        u64::from($lane::update_trim_needed($lane::event_state(s.state))),
+                        plan(fresh, count),
+                        $lane::ai_used_count(count),
+                        u64::from($lane::answer_verdict(event)),
                     ];
-                    outputs.into_iter().fold(0u64, |sum, value| {
-                        sum.wrapping_mul(31).wrapping_add(value as u64)
-                    })
+                    outputs.into_iter().fold(0u64, |sum, value| sum.wrapping_mul(31).wrapping_add(value))
                 }
                 _ => panic!("unknown cell"),
             }
@@ -231,16 +218,20 @@ fn perf(rounds: usize, cell: &str) {
     let lanes: [&dyn Fn() -> u64; 2] = [&hand, &pruv];
     let mut times = [Vec::with_capacity(rounds), Vec::with_capacity(rounds)];
     let mut allocs = [0; 2];
+    let mut peaks = [0; 2];
     let checks = [black_box(hand()), black_box(pruv())];
     assert_eq!(checks[0], checks[1], "checksum mismatch for {cell}");
     for round in 0..rounds {
         for offset in 0..2 {
             let lane = (round + offset) % 2;
-            let before = ALLOCS.load(Ordering::Relaxed);
+            let baseline = LIVE.load(Relaxed);
+            PEAK.store(baseline, Relaxed);
+            let before = ALLOCS.load(Relaxed);
             let start = Instant::now();
             let check = black_box(lanes[lane]());
             let elapsed = start.elapsed().as_nanos();
-            allocs[lane] += ALLOCS.load(Ordering::Relaxed) - before;
+            allocs[lane] += ALLOCS.load(Relaxed) - before;
+            peaks[lane] = peaks[lane].max(PEAK.load(Relaxed) - baseline);
             assert_eq!(check, checks[lane]);
             times[lane].push(elapsed);
         }
@@ -250,7 +241,8 @@ fn perf(rounds: usize, cell: &str) {
         let median = times[lane][rounds / 2];
         let allocations = allocs[lane] as f64 / rounds as f64;
         let check = checks[lane];
-        println!(r#"{{"lane":"{name}","n":"{cell}","median_ns":{median},"allocs_per_round":{allocations},"check":{check}}}"#);
+        let peak = peaks[lane];
+        println!(r#"{{"lane":"{name}","n":"{cell}","median_ns":{median},"allocs_per_round":{allocations},"peak_bytes":{peak},"check":{check}}}"#);
     }
 }
 
@@ -258,10 +250,8 @@ fn main() {
     let args: Vec<_> = std::env::args().collect();
     match args[1].as_str() {
         "cases" => {
-            let hand = verdicts!(hand);
-            let pruv = verdicts!(sol);
             for line in std::fs::read_to_string(&args[2]).unwrap().lines() {
-                println!("{}\t{}", case(&hand, line), case(&pruv, line));
+                println!("{}\t{}", hand_case(line), pruv_case(line));
             }
         }
         "perf" => perf(args[2].parse().unwrap(), &args[3]),

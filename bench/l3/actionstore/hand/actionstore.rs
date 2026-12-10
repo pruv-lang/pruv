@@ -1,49 +1,73 @@
-pub fn claim_state(fresh: bool, saved_code: i64) -> i64 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimState {
+    Pending,
+    Done,
+    Failed,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventState {
+    Pending,
+    Waiting,
+    Closed,
+    Other,
+}
+
+pub fn claim_state(fresh: bool, saved: &str) -> ClaimState {
     if fresh {
-        return 0;
+        return ClaimState::Pending;
     }
-    if saved_code == 1 || saved_code == 2 || saved_code == 3 {
-        return saved_code;
+    match saved {
+        "done" => ClaimState::Done,
+        "failed" => ClaimState::Failed,
+        "unknown" => ClaimState::Unknown,
+        _ => ClaimState::Pending,
     }
-    0
+}
+
+pub fn event_state(s: &str) -> EventState {
+    match s {
+        "pending" => EventState::Pending,
+        "waiting" => EventState::Waiting,
+        "closed" => EventState::Closed,
+        _ => EventState::Other,
+    }
 }
 
 pub fn insert_event_allowed(open_exists: bool) -> bool {
     !open_exists
 }
 
-pub fn close_events_guard(n_states: i64) -> bool {
+pub fn close_events_guard(n_states: usize) -> bool {
     n_states > 0
 }
 
-pub fn close_trim_needed(closed: i64) -> bool {
+pub fn close_trim_needed(closed: usize) -> bool {
     closed > 0
 }
 
-pub fn update_trim_needed(state_code: i64) -> bool {
-    state_code == 3
+pub fn update_trim_needed(state: EventState) -> bool {
+    matches!(state, EventState::Closed)
 }
 
-pub fn ai_accept_plan(fresh: bool, count_present: bool, count: i64) -> i64 {
+pub fn ai_accept_plan(fresh: bool, count: Option<u64>) -> Option<u64> {
     if !fresh {
-        return -1;
+        return None;
     }
-    if count_present {
-        return count + 1;
+    match count {
+        Some(n) => Some(n + 1),
+        None => Some(1),
     }
-    1
 }
 
-pub fn ai_used_count(count_present: bool, count: i64) -> i64 {
-    if count_present {
-        return count;
+pub fn ai_used_count(count: Option<u64>) -> u64 {
+    match count {
+        Some(n) => n,
+        None => 0,
     }
-    0
 }
 
-pub fn answer_verdict(has_event: bool, state_code: i64) -> i64 {
-    if has_event && state_code == 2 {
-        return 1;
-    }
-    0
+pub fn answer_verdict(event: Option<EventState>) -> bool {
+    matches!(event, Some(EventState::Waiting))
 }

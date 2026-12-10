@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 from itertools import product
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -19,12 +20,16 @@ WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/actionstore.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = 'ea9c703a'
+LAIR = Path(os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair'))
+COMMIT = 'dc75b4738'
 SOURCE = 'src/backend/automation/action-store.ts'
-RANGES = [(1, 129, '7a59cb8be567b644', '// 작업 스크립트 저장(docs/notes/automation-1c-action-2026-12-04.md D1·D3·D4·D6, 논쟁 2·3·6). 표는 store-automation.ts 의 AUTOMATION_SCHEMA(형식 65)에 있다.')]
-SHA256 = '7a59cb8be567b6442a569afa99cb03dfb2ad938e04ae4cbe4dc34f6ece739c99'
-ORIGINAL_IMPORT = b"import { insertTaskEvent, trimTaskEvents } from '../store-automation';\n"
+LINES = 129
+# (first, last, sha256 prefix of the raw lines, newline kept): the header, the replaced import, the judged bodies.
+RANGES = [(1, 1, '52df0a83cd765abf'), (5, 5, '51f9a639a6cedd12'), (31, 32, '4844bba28856b894'),
+          (35, 38, '9d12f0a5215daf88'), (57, 62, 'c1009d4e04834918'), (64, 69, '2b2e193eda97e33f'),
+          (76, 87, '94b463ef85cf0416'), (91, 94, '97d6cf562afe9a55'), (102, 110, '8c3132a8e42e4391'),
+          (118, 127, '082fb3342e2f3f50')]
+SHA256 = '074ff47e81670d7e957184c907c8cd13dfdac6c0e200b71411cbe3994c9b0eac'
 NEW_IMPORT = b"import { insertTaskEvent, trimTaskEvents } from './store-stub.ts';\n"
 STUB = """import type { DatabaseSync } from 'node:sqlite';
 type Event = { id: string; scheduleId: string };
@@ -42,10 +47,9 @@ def lair_copy(source_dir):
             else subprocess.check_output(['git', '-C', str(LAIR), 'show', f'{COMMIT}:{SOURCE}']))
     assert hashlib.sha256(data).hexdigest() == SHA256, (SOURCE, COMMIT)
     lines = data.splitlines(keepends=True)
-    for first, last, digest, first_line in RANGES:
-        assert len(lines) == last and lines[first - 1] == first_line.encode() + b'\n'
-        assert hashlib.sha256(b''.join(lines[first - 1:last])).hexdigest()[:len(digest)] == digest
-    assert lines[4] == ORIGINAL_IMPORT
+    assert len(lines) == LINES
+    for first, last, digest in RANGES:
+        assert hashlib.sha256(b''.join(lines[first - 1:last])).hexdigest()[:len(digest)] == digest, (first, last)
     original = lines.copy()
     lines[4] = NEW_IMPORT
     dst = WORK / 'lair/automation'
@@ -84,6 +88,24 @@ def ai_cases(rows, day):
     today = day or '-'
     token = row_token(rows)
     return [('V', [token, today]), ('A', ['0', token, today]), ('A', ['1', token, today])]
+
+
+ODD_CHARS = [chr(c) for c in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def fixed_cases():
+    """Every state text with an odd character appended and prepended, and the empty lists."""
+    cases = []
+    for ch in ODD_CHARS:
+        for text in ('done', 'failed', 'unknown', 'pending'):
+            cases.extend(('C', ['1', state.encode().hex()]) for state in (text + ch, ch + text))
+        for text in ('pending', 'waiting', 'closed'):
+            cases.extend(('I', [hex_state(state), '0']) for state in (text + ch, ch + text))
+    cases.extend(('K', ['-', states]) for states in ('-', 'pending', 'waiting', 'pending,waiting,closed,other,nostate'))
+    cases.extend(('K', [joined(closing), '-']) for closing in CLOSE_LISTS)
+    for day in DAYS:
+        cases.extend(ai_cases([], day))
+    return cases
 
 
 def gen_cases(seed, n_random):
@@ -135,7 +157,9 @@ def gen_cases(seed, n_random):
 
 
 def judged_cases(args):
-    cases = gen_cases(args.seed, args.random)
+    fixed = fixed_cases()
+    cases = gen_cases(args.seed, args.random) + fixed
+    print(f'{len(cases)} cases, {len(fixed)} of them fixed', flush=True)
     inputs = WORK / 'cases.json'
     inputs.write_text(json.dumps(cases), encoding='utf-8')
     lair = lair_copy(args.lair_copy)
@@ -195,23 +219,23 @@ def compare(exe, cases, expected, mutant=False):
 
 
 MUTANTS = [
-    ('fresh_claim_unknown', 'if fresh {\n    return 0;', 'if fresh {\n    return 3;'),
-    ('lost_done', 'if saved_code == 1 || saved_code == 2 || saved_code == 3 {',
-     'if saved_code == 2 || saved_code == 3 {'),
-    ('lost_failed', 'if saved_code == 1 || saved_code == 2 || saved_code == 3 {',
-     'if saved_code == 1 || saved_code == 3 {'),
-    ('lost_unknown', 'if saved_code == 1 || saved_code == 2 || saved_code == 3 {',
-     'if saved_code == 1 || saved_code == 2 {'),
+    ('fresh_claim_unknown', 'if fresh {\n    return ClaimState::Pending;', 'if fresh {\n    return ClaimState::Unknown;'),
+    ('lost_done', '  if string_eq(saved, "done") {\n    return ClaimState::Done;\n  }\n', ''),
+    ('lost_failed', '  if string_eq(saved, "failed") {\n    return ClaimState::Failed;\n  }\n', ''),
+    ('lost_unknown', '  if string_eq(saved, "unknown") {\n    return ClaimState::Unknown;\n  }\n', ''),
+    ('claim_unknown_pending', 'return ClaimState::Unknown;\n  }\n  return ClaimState::Pending;',
+     'return ClaimState::Pending;\n  }\n  return ClaimState::Pending;'),
+    ('waiting_reads_pending', 'return EventState::Waiting;', 'return EventState::Pending;'),
     ('open_allows_insert', 'return !open_exists;', 'return open_exists;'),
     ('close_skips_single_state', 'return n_states > 0;', 'return n_states > 1;'),
     ('trim_skips_single_close', 'return closed > 0;', 'return closed > 1;'),
-    ('trim_on_waiting_update', 'return state_code == 3;', 'return state_code == 2;'),
-    ('accept_duplicate', 'if !fresh {\n    return -1;', 'if !fresh {\n    return 1;'),
-    ('accept_no_increment', 'return count + 1;', 'return count;'),
-    ('first_accept_zero', 'return count + 1;\n  }\n  return 1;', 'return count + 1;\n  }\n  return 0;'),
-    ('unused_day_one', 'return count;\n  }\n  return 0;', 'return count;\n  }\n  return 1;'),
-    ('used_count_zeroed', 'return count;\n  }\n  return 0;', 'return 0;\n  }\n  return 0;'),
-    ('answer_pending', 'if has_event && state_code == 2 {', 'if has_event && state_code == 1 {'),
+    ('trim_on_waiting_update', 'EventState::Closed => { return true; }', 'EventState::Waiting => { return true; }'),
+    ('accept_duplicate', 'if !fresh {\n    return None;', 'if !fresh {\n    return Some(1);'),
+    ('accept_no_increment', 'return Some(n + 1);', 'return Some(n);'),
+    ('first_accept_zero', 'None => { return Some(1); }', 'None => { return Some(0); }'),
+    ('unused_day_one', 'Some(n) => { return n; }\n    None => { return 0; }', 'Some(n) => { return n; }\n    None => { return 1; }'),
+    ('used_count_zeroed', 'Some(n) => { return n; }', 'Some(n) => { return 0; }'),
+    ('answer_pending', 'EventState::Waiting => { return true; }', 'EventState::Pending => { return true; }'),
 ]
 VERIFY_CODES = {'ensures', 'assert', 'requires', 'invariant_entry', 'invariant_preserved',
                 'decreases', 'call_requires', 'overflow'}
@@ -242,13 +266,25 @@ def run_mutants(g, args, cases, expected):
     return failed
 
 
+def declarations(source):
+    """(types, functions) of a file: names, variants, parameter names and result types, in order."""
+    types = [(name, re.findall(r'\w+', body))
+             for name, body in re.findall(r'^pub enum (\w+)\s*\{([^}]*)\}', source, re.M)]
+    functions = []
+    for name, params, result in re.findall(r'^(?:pub )?fn (\w+)\(([^)]*)\)\s*->\s*(Option<\w+>|\w+)', source, re.M):
+        params = [tuple(x.strip() for x in p.split(':')) for p in params.split(',') if p.strip()]
+        functions.append((name, [(n, t.replace('&', '')) for n, t in params], result))
+    return types, functions
+
+
 def check_structure():
-    pattern = re.compile(r'^pub fn (\w+)', re.M)
-    names = pattern.findall(ROOT.read_text())
-    expected = ['claim_state', 'insert_event_allowed', 'close_events_guard', 'close_trim_needed',
-                'update_trim_needed', 'ai_accept_plan', 'ai_used_count', 'answer_verdict']
-    assert names == pattern.findall(HAND.read_text()) == expected, names
     source = ROOT.read_text()
+    pruv = declarations(source)
+    hand = declarations(HAND.read_text())
+    assert pruv == hand, (pruv, hand)
+    assert len(pruv[0]) == 2 and len(pruv[1]) == 9, (len(pruv[0]), len(pruv[1]))
+    assert len(re.findall(r'^(?:pub )?fn ', source, re.M)) == len(pruv[1])
+    print(f'structure: {len(pruv[1])} fns, {len(pruv[0])} types, 0 differences', flush=True)
     for name, old, _ in MUTANTS:
         assert source.count(old) == 1, name
 
@@ -260,7 +296,7 @@ def main():
     parser.add_argument('--random', type=int, default=6000)
     parser.add_argument('--rounds', type=int, default=11)
     parser.add_argument('--cells', default='claim,plan,M')
-    parser.add_argument('--lair-copy', type=Path, default=None if LAIR.exists() else HERE / 'lair-copy')
+    parser.add_argument('--lair-copy', type=Path, default=None)
     parser.add_argument('--no-verify', action='store_true')
     parser.add_argument('--mutants', default=':', metavar='A:B')
     args = parser.parse_args()

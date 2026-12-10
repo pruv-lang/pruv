@@ -1,15 +1,35 @@
-pub fn claim_state(fresh: bool, saved_code: i64) -> i64
-  requires 0 <= saved_code && saved_code <= 3
-  ensures fresh ==> result == 0
-  ensures !fresh ==> result == saved_code
+pub enum ClaimState { Pending, Done, Failed, Unknown }
+pub enum EventState { Pending, Waiting, Closed, Other }
+
+pub fn claim_state(fresh: bool, saved: str) -> ClaimState
+  ensures fresh ==> result == ClaimState::Pending
 {
   if fresh {
-    return 0;
+    return ClaimState::Pending;
   }
-  if saved_code == 1 || saved_code == 2 || saved_code == 3 {
-    return saved_code;
+  if string_eq(saved, "done") {
+    return ClaimState::Done;
   }
-  return 0;
+  if string_eq(saved, "failed") {
+    return ClaimState::Failed;
+  }
+  if string_eq(saved, "unknown") {
+    return ClaimState::Unknown;
+  }
+  return ClaimState::Pending;
+}
+
+pub fn event_state(s: str) -> EventState {
+  if string_eq(s, "pending") {
+    return EventState::Pending;
+  }
+  if string_eq(s, "waiting") {
+    return EventState::Waiting;
+  }
+  if string_eq(s, "closed") {
+    return EventState::Closed;
+  }
+  return EventState::Other;
 }
 
 pub fn insert_event_allowed(open_exists: bool) -> bool
@@ -18,58 +38,63 @@ pub fn insert_event_allowed(open_exists: bool) -> bool
   return !open_exists;
 }
 
-pub fn close_events_guard(n_states: i64) -> bool
-  requires n_states >= 0
+pub fn close_events_guard(n_states: usize) -> bool
   ensures result == (n_states > 0)
 {
   return n_states > 0;
 }
 
-pub fn close_trim_needed(closed: i64) -> bool
-  requires closed >= 0
+pub fn close_trim_needed(closed: usize) -> bool
   ensures result == (closed > 0)
 {
   return closed > 0;
 }
 
-pub fn update_trim_needed(state_code: i64) -> bool
-  ensures result == (state_code == 3)
+pub fn update_trim_needed(state: EventState) -> bool
+  ensures result == (state == EventState::Closed)
 {
-  return state_code == 3;
+  match state {
+    EventState::Closed => { return true; }
+    _ => { return false; }
+  }
 }
 
-pub fn ai_accept_plan(fresh: bool, count_present: bool, count: i64) -> i64
-  requires 0 <= count && count < 1000000000000
-  ensures !fresh ==> result == -1
-  ensures (fresh && count_present) ==> result == count + 1
-  ensures (fresh && !count_present) ==> result == 1
+pub fn ai_accept_plan(fresh: bool, count: Option<u64>) -> Option<u64>
+  requires is_some(count) ==> some_val(count) < 1000000000000
+  ensures !fresh ==> !is_some(result)
+  ensures (fresh && is_some(count)) ==> is_some(result) && some_val(result) == some_val(count) + 1
+  ensures (fresh && !is_some(count)) ==> is_some(result) && some_val(result) == 1
 {
   if !fresh {
-    return -1;
+    return None;
   }
-  if count_present {
-    return count + 1;
+  match count {
+    Some(n) => { return Some(n + 1); }
+    None => { return Some(1); }
   }
-  return 1;
 }
 
-pub fn ai_used_count(count_present: bool, count: i64) -> i64
-  requires 0 <= count && count < 1000000000000
-  ensures count_present ==> result == count
-  ensures !count_present ==> result == 0
+pub fn ai_used_count(count: Option<u64>) -> u64
+  requires is_some(count) ==> some_val(count) < 1000000000000
+  ensures is_some(count) ==> result == some_val(count)
+  ensures !is_some(count) ==> result == 0
 {
-  if count_present {
-    return count;
+  match count {
+    Some(n) => { return n; }
+    None => { return 0; }
   }
-  return 0;
 }
 
-pub fn answer_verdict(has_event: bool, state_code: i64) -> i64
-  ensures (has_event && state_code == 2) ==> result == 1
-  ensures !(has_event && state_code == 2) ==> result == 0
+pub fn answer_verdict(event: Option<EventState>) -> bool
+  ensures result == (is_some(event) && some_val(event) == EventState::Waiting)
 {
-  if has_event && state_code == 2 {
-    return 1;
+  match event {
+    Some(s) => {
+      match s {
+        EventState::Waiting => { return true; }
+        _ => { return false; }
+      }
+    }
+    None => { return false; }
   }
-  return 0;
 }
