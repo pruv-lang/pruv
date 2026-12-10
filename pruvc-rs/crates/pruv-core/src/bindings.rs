@@ -1290,9 +1290,8 @@ fn conv_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str,
         return format!("match {x} {{ ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some({inner}), ::std::option::Option::None => pe::PruvOption::None }}");
     }
     if ty == "string" { return format!("view_str({x})"); }
-    if ty == "vec<string>" {
-        return format!("{{ pruv_ck({x}.len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect(); keep(k, a) }}");
-    }
+    // GAPFIX-27: the host String buffer itself (no per-call array) under the { cap, ptr, len } order
+    if ty == "vec<string>" { return format!("view_strs(&mut *k, {x})"); }
     if let Some(elem) = mirror_vec_elem(tt, ty) {
         let inner = conv_view(tt, shared, elem, "e");
         return format!("{{ pruv_ck({x}.len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new({inner})).collect(); keep(k, a) }}");
@@ -1308,7 +1307,8 @@ fn conv_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str,
 /// GAPFIX-23: whether the view text `v` (a `conv_view` / `conv_view_touch` result) builds an array kept in `k`, directly or
 /// through the `view_<T>` of a record / enum it calls (`conv_module`).
 fn view_keeps(tt: &TypeTable, shared: &std::collections::HashSet<&str>, v: &str, seen: &mut std::collections::HashSet<String>) -> bool {
-    if v.contains("keep(k") { return true; }
+    // GAPFIX-27: `view_strs` keeps an array only off the { cap, ptr, len } String order, but needs a `k` either way
+    if v.contains("keep(k") || v.contains("view_strs(") { return true; }
     for (at, _) in v.match_indices("view_") {
         let name: String = v[at + 5..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
         if name.is_empty() || !seen.insert(name.clone()) { continue; }
@@ -1459,6 +1459,37 @@ const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedR
         pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
+    }
+    /// GAPFIX-27: a view of a read `Vec<String>` inside a viewed value with no per-call array. Under Rust's
+    /// { cap, ptr, len } String order (probed once per process against a String whose three words differ) the host
+    /// buffer read from 8 bytes in is a run of Pruv { ptr, len, _ } descriptors; the LLVM body reads a `vec<string>`
+    /// element's ptr and len words only (LMAPAU-P1), never the third (the next String's cap, past the buffer for the
+    /// last). Every length is checked against 2^40 (one OR, then the exact check names the first). Any other order
+    /// keeps the collected views.
+    pub fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
+        use ::std::sync::atomic::{AtomicU8, Ordering};
+        static ORDER: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 { cap, ptr, len }, 2 other
+        pruv_ck(s.len());
+        let mut order = ORDER.load(Ordering::Relaxed);
+        if order == 0 {
+            let mut p = ::std::string::String::with_capacity(3);
+            p.push('a');
+            order = 2;
+            if ::std::mem::size_of::<::std::string::String>() == 24 && ::std::mem::align_of::<::std::string::String>() == 8 && p.capacity() != p.len() {
+                let w: [usize; 3] = unsafe { ::std::mem::transmute_copy(&p) };
+                if w == [p.capacity(), p.as_ptr() as usize, p.len()] { order = 1; }
+            }
+            ORDER.store(order, Ordering::Relaxed);
+        }
+        if order != 1 {
+            let a: ::std::vec::Vec<::std::mem::ManuallyDrop<PruvText>> = s.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect();
+            return keep(k, a);
+        }
+        let mut m = 0usize;
+        for x in s { m |= x.len(); }
+        if (m as u64) > (1u64 << 40) { for x in s { pruv_ck(x.len()) } }
+        let data = if s.is_empty() { ::std::ptr::null_mut() } else { unsafe { (s.as_ptr() as *mut u8).add(8) } };
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data, len: s.len() as i64, cap: s.len() as i64 }) }
     }
     /// GAPFIX-21: an empty buffer for a part the entry never reads.
     pub fn blank_owned<T>() -> PruvOwned<T> {

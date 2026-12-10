@@ -1,0 +1,101 @@
+// GAPFIX-27: nested host views on rs/llvm. A read `Vec<Row>` entry parameter whose `ensures` and loop invariants index
+// the vector is still a host view (ghost code is erased), and a `Vec<String>` field of a viewed element is the host
+// String buffer itself (no per-call array): String / Vec<String> / enum (with a String payload) / Option<String>
+// fields, empty vectors and multi-byte text. Same results on both back ends; the harness counts Rust allocations
+// around read-only calls (0 after the first call).
+pub enum Kind { Read, Search, Other(text: String) }
+pub struct Row { id: String, speeds: Vec<String>, kind: Kind, note: Option<String> }
+
+// the position of `speed` in the speeds of the first row named `id`
+pub fn find_speed(rows: Vec<Row>, id: str, speed: str) -> Option<usize>
+  ensures len(rows) == 0 ==> !is_some(result)
+{
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows)
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i64(i));
+    if string_eq(row.id, id) {
+      let mut k: usize = 0;
+      while k < len(row.speeds)
+        invariant k <= len(row.speeds)
+        decreases len(row.speeds) - k
+      {
+        let t: ref str = vec_get::<String>(row.speeds, i64(k));
+        if string_eq(t, speed) {
+          return Some(k);
+        }
+        k = k + 1;
+      }
+      return None;
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+fn same_kind(a: Kind, b: Kind) -> bool {
+  match a {
+    Kind::Read => { match b { Kind::Read => { return true; } _ => { return false; } } }
+    Kind::Search => { match b { Kind::Search => { return true; } _ => { return false; } } }
+    Kind::Other(x) => { match b { Kind::Other(y) => { return string_eq(x, y); } _ => { return false; } } }
+  }
+}
+
+// 1 when every row has the first row's kind (an ensures and an invariant read elements: ghost only)
+pub fn all_same(rows: Vec<Row>) -> bool
+  ensures len(rows) == 0 ==> !result
+  ensures result ==> len(rows) > 0 && len(rows[0].speeds) >= 0
+{
+  if len(rows) == 0 { return false; }
+  let first: ref Row = vec_get::<Row>(rows, 0);
+  let mut i: usize = 1;
+  while i < len(rows)
+    invariant 1 <= i && i <= len(rows)
+    invariant forall j in 0..i64(i): len(rows[j].id) >= 0
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i64(i));
+    if !same_kind(first.kind, row.kind) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// the byte total of every speed, Other payload and note (multi-byte text counts bytes)
+pub fn text_bytes(rows: Vec<Row>) -> usize
+  requires len(rows) < 1000
+{
+  let mut i: usize = 0;
+  let mut n: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && n <= i * 100000
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i64(i));
+    let mut m: usize = 0;
+    if len(row.speeds) < 100 {
+      let mut k: usize = 0;
+      while k < len(row.speeds)
+        invariant k <= len(row.speeds) && m <= k * 500
+        decreases len(row.speeds) - k
+      {
+        let t: ref str = vec_get::<String>(row.speeds, i64(k));
+        if len(t) < 500 { m = m + len(t); }
+        k = k + 1;
+      }
+    }
+    match row.kind {
+      Kind::Other(x) => { if len(x) < 500 { m = m + len(x); } }
+      _ => {}
+    }
+    match row.note {
+      Some(t) => { if len(t) < 500 { m = m + len(t); } }
+      None => {}
+    }
+    if m <= 100000 { n = n + m; }
+    i = i + 1;
+  }
+  return n;
+}
