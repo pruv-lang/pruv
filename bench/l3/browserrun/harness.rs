@@ -9,19 +9,30 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 struct Counting;
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
+
+fn grow(size: usize) {
+    let now = LIVE.fetch_add(size, Relaxed) + size;
+    PEAK.fetch_max(now, Relaxed);
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        grow(layout.size());
         System.alloc(layout)
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        grow(size);
         System.realloc(ptr, layout, size)
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
         System.dealloc(ptr, layout)
     }
 }
@@ -35,19 +46,6 @@ fn hex(bytes: &[u8]) -> String {
     let mut out = String::new();
     for byte in bytes { write!(out, "{byte:02x}").unwrap(); }
     out
-}
-
-trait TextResult {
-    fn bytes(&self) -> &[u8];
-}
-
-impl TextResult for String {
-    fn bytes(&self) -> &[u8] { self.as_bytes() }
-}
-
-#[cfg(pruv_llvm)]
-impl TextResult for solution::pruv_owned::PruvText {
-    fn bytes(&self) -> &[u8] { self.as_slice() }
 }
 
 fn text(input: &mut SplitWhitespace<'_>) -> String {
@@ -73,13 +71,15 @@ fn strings(input: &mut SplitWhitespace<'_>, count: usize) -> Vec<String> {
 fn timed<T>(repeats: usize, mut call: impl FnMut() -> T) -> T {
     let start = Instant::now();
     let allocs = ALLOCS.load(Relaxed);
+    let live = LIVE.load(Relaxed);
+    PEAK.store(live, Relaxed);
     for _ in 1..repeats {
         black_box(call());
     }
     let value = black_box(call());
     let allocations = ALLOCS.load(Relaxed) - allocs;
-    eprintln!("{} {}", start.elapsed().as_secs_f64() * 1e9 / repeats as f64,
-              allocations as f64 / repeats as f64);
+    eprintln!("{} {} {}", start.elapsed().as_secs_f64() * 1e9 / repeats as f64,
+              allocations as f64 / repeats as f64, PEAK.load(Relaxed) - live);
     value
 }
 
@@ -103,7 +103,8 @@ struct Step {
     own_tab: Tab,
     bad: bool,
     body: String,
-    outcome: i64,
+    outcome: u8,
+    access: u8,
     reply_tab: Tab,
     error: bool,
     images: bool,
@@ -116,7 +117,7 @@ impl Step {
         Self {
             shape: number(input), tool: short_name(&text(input)),
             args: number(input), own_tab: Tab::read(input), bad: flag(input),
-            body: text(input), outcome: number(input), reply_tab: Tab::read(input),
+            body: text(input), outcome: number(input), access: number(input), reply_tab: Tab::read(input),
             error: flag(input), images: flag(input), echo_tab: flag(input),
             events: {
                 let count = number(input);
@@ -162,16 +163,47 @@ fn refuse(text: String) -> String {
     row(true, text.as_bytes(), false)
 }
 
+// The judge's outcome and access indexes (0 = none) as each lane's enums.
+macro_rules! conv {
+    ($name:ident, $m:ident) => {
+        mod $name {
+            use super::$m::{ArgKind, Outcome, PageAccess};
+            pub fn outcome(n: u8) -> Option<Outcome> {
+                Some(match n {
+                    0 => return None,
+                    1 => Outcome::Done, 2 => Outcome::Navigated, 3 => Outcome::Blocked, 4 => Outcome::Stale,
+                    5 => Outcome::Timeout, 6 => Outcome::Dialog, 7 => Outcome::NeedsOrigin, 8 => Outcome::Refused,
+                    9 => Outcome::User, 10 => Outcome::Cancelled, 11 => Outcome::NeedsApproval,
+                    _ => panic!("bad outcome"),
+                })
+            }
+            pub fn access(n: u8) -> Option<PageAccess> {
+                Some(match n {
+                    0 => return None,
+                    1 => PageAccess::Blocked, 2 => PageAccess::Challenge, 3 => PageAccess::Login,
+                    4 => PageAccess::RateLimited, 5 => PageAccess::Unknown,
+                    _ => panic!("bad access"),
+                })
+            }
+            pub fn kind(n: u8) -> ArgKind {
+                match n { 0 => ArgKind::Absent, 1 => ArgKind::Text, _ => ArgKind::NotString }
+            }
+        }
+    };
+}
+conv!(conv_hand, hand);
+conv!(conv_pruv, solution);
+
 macro_rules! replay {
-    ($lane:ident, $input:ident) => {{
+    ($lane:ident, $cv:ident, $input:ident) => {{
         let array = flag(&mut $input);
         let count = number(&mut $input);
         let batch = Tab::read(&mut $input);
         let cancel: i64 = number(&mut $input);
         let batch_defined = batch.defined();
         let batch_tab = batch_defined.then_some(&batch);
-        if $lane::list_code(array, count) != 0 { return refuse("E:steps:12".into()); }
-        if $lane::batch_tab_code(batch_defined, batch.kind == 1, &batch.value) != 0 {
+        if !$lane::list_ok(array, count) { return refuse("E:steps:12".into()); }
+        if $lane::batch_tab_error($cv::kind(batch.kind), &batch.value).is_some() {
             return refuse("E:tabid".into());
         }
         let steps: Vec<_> = (0..count).map(|_| Step::read(&mut $input)).collect();
@@ -182,32 +214,31 @@ macro_rules! replay {
             let shape_ok = step.shape == 1;
             let known = step.known_run_free();
             let args_ok = step.args <= 1;
-            let code = $lane::step_code(shape_ok, tool, known, args_ok, true);
-            match code {
-                0 => {}
-                3 => return refuse(format!("E:shape:{n}")),
-                4 => return refuse(format!("E:blocked:{n}:{tool}")),
-                5 => return refuse(format!("E:unknown:{n}:{tool}")),
-                6 => return refuse(format!("E:argsshape:{n}")),
-                _ => panic!("unexpected validation code {code}"),
+            match $lane::step_error(shape_ok, tool, known, args_ok, true) {
+                None => {}
+                Some($lane::StepError::Shape) => return refuse(format!("E:shape:{n}")),
+                Some($lane::StepError::Blocked) => return refuse(format!("E:blocked:{n}:{tool}")),
+                Some($lane::StepError::Unknown) => return refuse(format!("E:unknown:{n}:{tool}")),
+                Some($lane::StepError::ArgsShape) => return refuse(format!("E:argsshape:{n}")),
+                Some($lane::StepError::Args) => panic!("argument error before parsing"),
             }
             let probe = match $lane::probe_tab(step.takes_tab(), step.tab().is_some(), batch_defined, index) {
-                0 => step.tab(),
-                1 => batch_tab,
-                2 => Some(&pending),
-                code => panic!("unexpected probe code {code}"),
+                None => step.tab(),
+                Some($lane::ProbeTab::Batch) => batch_tab,
+                Some($lane::ProbeTab::Pending) => Some(&pending),
             };
             let error = step.parse_error(probe);
-            if $lane::step_code(shape_ok, tool, known, args_ok, error.is_none()) == 7 {
+            if matches!($lane::step_error(shape_ok, tool, known, args_ok, error.is_none()), Some($lane::StepError::Args)) {
                 return refuse(format!("E:args:{n}:{tool}:{}", error.unwrap()));
             }
         }
 
-        let tools: Vec<_> = steps.iter().map(|step| step.tool.clone()).collect();
-        let mut texts = Vec::new();
-        let mut counts = Vec::new();
-        let mut events = Vec::new();
+        let mut lines: Vec<$lane::StepLine> = steps.iter()
+            .map(|step| $lane::StepLine { tool: step.tool.clone(), text: String::new(), events: Vec::new() })
+            .collect();
+        let mut ran = 0;
         let mut previous: Option<&Tab> = None;
+        let mut access_stop: Option<usize> = None;
         let (mut halted, mut cancelled, mut last_error, mut images) = (false, false, false, false);
         for (index, step) in steps.iter().enumerate() {
             if index as i64 == cancel {
@@ -217,86 +248,107 @@ macro_rules! replay {
             let mut tab = step.tab();
             if step.takes_tab() {
                 match $lane::run_tab(tab.is_some(), previous.is_some(), batch_defined) {
-                    0 | 3 => {}
-                    1 => tab = previous,
-                    2 => tab = batch_tab,
-                    code => panic!("unexpected run tab code {code}"),
+                    None | Some($lane::TabSource::Own) => {}
+                    Some($lane::TabSource::Previous) => tab = previous,
+                    Some($lane::TabSource::Batch) => tab = batch_tab,
                 }
             }
-            let outcome;
+            let (mut outcome, mut access) = (0, 0);
             if let Some(error) = step.parse_error(tab) {
-                texts.push(error.into());
-                counts.push(0);
+                lines[index].text = error.into();
                 previous = None;
                 last_error = true;
                 images = false;
-                outcome = 0;
             } else {
                 let mut body = step.body.clone();
                 if step.echo_tab {
                     write!(body, " [{}]", tab.map_or("-", |tab| tab.value.as_str())).unwrap();
                 }
-                texts.push(body);
+                lines[index].text = body;
                 outcome = step.outcome;
                 previous = (outcome != 0 && step.reply_tab.defined()).then_some(&step.reply_tab);
                 last_error = step.error;
                 images = step.images;
-                let step_events = if outcome != 0 { &step.events[..] } else { &[] };
-                counts.push(step_events.len() as i64);
-                events.extend_from_slice(step_events);
+                if outcome != 0 {
+                    access = step.access;
+                    lines[index].events = step.events.clone();
+                }
             }
-            if !$lane::outcome_continues(outcome != 0, outcome) {
-                halted = true;
-                break;
+            ran = index + 1;
+            match $lane::step_verdict($cv::outcome(outcome), $cv::access(access), index + 1 == count) {
+                $lane::StepVerdict::Next => {}
+                $lane::StepVerdict::Halt => {
+                    halted = true;
+                    break;
+                }
+                $lane::StepVerdict::AccessStop => {
+                    halted = true;
+                    access_stop = Some(ran);
+                    break;
+                }
             }
         }
-        let ran = texts.len();
         let left = count - ran;
-        let head = match $lane::head_code(cancelled, halted) {
-            0 => format!("browser_run: ran all {count} steps."),
-            1 => {
+        let head = match $lane::head_of(cancelled, halted) {
+            $lane::Head::Done => format!("browser_run: ran all {count} steps."),
+            $lane::Head::Stopped => {
                 let remaining = if left > 0 {
                     format!("; the remaining {left} steps were not run")
                 } else { String::new() };
-                format!("browser_run: stopped at step {ran}{remaining}. The stopped step was not retried; check the result before continuing.")
+                let verdict = access_stop.map_or(String::new(), |n| format!("\nStep {n} reported a site-access verdict, so the later steps were stopped. No clicks or typing continue on a blocked or check screen."));
+                format!("browser_run: stopped at step {ran}{remaining}. The stopped step was not retried; check the result before continuing.{verdict}")
             }
-            2 => format!("browser_run: the call was cancelled, so it stopped after step {ran}. The remaining {left} steps were not run."),
-            code => panic!("unexpected head code {code}"),
+            $lane::Head::Cancelled => format!("browser_run: the call was cancelled, so it stopped after step {ran}. The remaining {left} steps were not run."),
         };
         let header = if ran == 0 { String::new() }
-            else { format!("[Full result of step {ran} {}]", tools[ran - 1]) };
-        let result = $lane::run_text(&head, &tools, &texts, &counts, &events, "not run", &header);
-        row($lane::result_failed(ran, cancelled, halted, last_error), result.bytes(), images)
+            else { format!("[Full result of step {ran} {}]", lines[ran - 1].tool) };
+        let result = $lane::run_text(&head, &lines, ran, "not run", &header);
+        row($lane::result_failed(ran, cancelled, halted, last_error), result.as_str().as_bytes(), images)
     }};
 }
 
 macro_rules! dispatch {
-    ($lane:ident, $input:ident, $repeats:ident) => {{
+    ($lane:ident, $cv:ident, $input:ident, $repeats:ident) => {{
         match $input.next().unwrap() {
-            "case" => replay!($lane, $input),
+            "case" => replay!($lane, $cv, $input),
             "first" => {
                 let body = text(&mut $input);
-                hex(timed($repeats, || $lane::first_line(black_box(&body))).bytes())
+                hex(timed($repeats, || $lane::first_line(black_box(&body))).as_str().as_bytes())
             }
             "step" => {
                 let tool = text(&mut $input);
-                timed($repeats, || $lane::step_code(black_box(true), black_box(&tool),
-                    black_box(true), black_box(true), black_box(true))).to_string()
+                format!("{}", timed($repeats, || $lane::step_error(black_box(true), black_box(&tool),
+                    black_box(true), black_box(true), black_box(true))).is_some())
+            }
+            "verdict" => {
+                let sets: Vec<_> = (0..64u8).map(|i| ($cv::outcome(i % 3), $cv::access(i / 3 % 6), i % 7 == 0)).collect();
+                let mut at = 0;
+                let mut seen = 0u64;
+                timed($repeats, || {
+                    let (outcome, access, last) = black_box(sets[at % 64]);
+                    at += 1;
+                    seen = seen * 3 % 1000003 + match $lane::step_verdict(outcome, access, last) {
+                        $lane::StepVerdict::Next => 1,
+                        $lane::StepVerdict::Halt => 2,
+                        $lane::StepVerdict::AccessStop => 3,
+                    };
+                });
+                seen.to_string()
             }
             "render" => {
                 let head = text(&mut $input);
                 let not_run = text(&mut $input);
                 let header = text(&mut $input);
-                let tool_count = number(&mut $input);
-                let tools = strings(&mut $input, tool_count);
-                let ran = number(&mut $input);
-                let texts = strings(&mut $input, ran);
-                let counts: Vec<i64> = (0..ran).map(|_| number(&mut $input)).collect();
-                let event_count = number(&mut $input);
-                let events = strings(&mut $input, event_count);
-                hex(timed($repeats, || $lane::run_text(black_box(&head), black_box(&tools),
-                    black_box(&texts), black_box(&counts), black_box(&events),
-                    black_box(&not_run), black_box(&header))).bytes())
+                let step_count: usize = number(&mut $input);
+                let lines: Vec<$lane::StepLine> = (0..step_count).map(|_| {
+                    let tool = text(&mut $input);
+                    let body = text(&mut $input);
+                    let events = number(&mut $input);
+                    $lane::StepLine { tool, text: body, events: strings(&mut $input, events) }
+                }).collect();
+                let ran: usize = number(&mut $input);
+                hex(timed($repeats, || $lane::run_text(black_box(&head), black_box(&lines), black_box(ran),
+                    black_box(&not_run), black_box(&header))).as_str().as_bytes())
             }
             op => panic!("unknown operation {op}"),
         }
@@ -306,8 +358,8 @@ macro_rules! dispatch {
 fn execute(line: &str, lane: &str, repeats: usize) -> String {
     let mut input = line.split_whitespace();
     match lane {
-        "hand" => dispatch!(hand, input, repeats),
-        "pruv" => dispatch!(solution, input, repeats),
+        "hand" => dispatch!(hand, conv_hand, input, repeats),
+        "pruv" => dispatch!(solution, conv_pruv, input, repeats),
         _ => panic!("unknown lane {lane}"),
     }
 }
