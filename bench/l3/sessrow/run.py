@@ -1,17 +1,19 @@
-"""LMAP-DR runner: generated session rows (boundaries + random) judged by Node on the exact Lair 74dc1179 lines of
-sessionSummary, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf smoke (M/L).
+"""LMAP-XP runner: generated session rows (boundaries + fixed + random) judged by Node on the exact Lair dc75b4738 lines
+of sessionSummary, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf smoke (M/L).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '74dc1179'
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
-LANES = c.PAIRS   # rs/rust and rs/llvm (the RowCounts result is ints/bools only, so rs/llvm takes it: no LGRECOUT-L1 cut)
+sys.path.insert(0, str(HERE.parents[2] / 'tests'))
+import llvm_lto
+LANES = c.PAIRS   # rs/rust and rs/llvm
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -30,7 +32,7 @@ ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/sess
 # are joined into the judge's lair.ts (only types erased by Node; the import lines 2-4 are left out, hasOpenQuestion
 # comes from its own excerpt). Kept here so a changed source is caught with --lair-copy.
 EXCERPTS = [
-    ('src/backend/sub-sessions.ts', 67, r'''/**
+    ('src/backend/sub-sessions.ts', 71, r'''/**
  * 마지막 요청에 Codex 비동기 질문이 있는가. 있으면 사람이 답할 일로 보고 보고하지 않는다(질문마다 답이 왔는지는 백엔드가 알 수 없어 보수적으로).
  * 사람이 답하면 새 요청이 생겨 마지막 요청이 바뀌므로 그 요청이 끝날 때 보고된다(docs/notes/codex-async-question-2026-10-14.md).
  */
@@ -56,10 +58,12 @@ export interface SummaryParts {
   parentLive: boolean;
   /** this.subSessionDeps.isRunning(session.id): 도는 요청이 있다(openQuestion 판정에 씀) */
   running: boolean;
+  /** 이 대화에 적용될 자동 압축 기준(부모·프로젝트·전역을 거친 값, null=끔). 하위 대화가 부모 값을 상속해 보여 줄 때 쓴다. */
+  effectiveAutoCompact: number | null;
 }
 
 /** 대화 목록 한 줄. 전체 상태와 원격 문 목록 읽기가 같이 쓴다. */
-export function sessionSummary(session: Session, attention: AttentionItem[], parts: SummaryParts): SessionSummary {
+export function sessionSummary(session: Session, attention: AttentionItem[], canDeleteWithSchedule: (session: Session) => boolean, parts: SummaryParts): SessionSummary {
   const { commentCount, syncForeign } = parts;
   const queue = session.queue ?? [];
   // 폴더 대기는 앱이 깨워 시작하므로 멈춘 대기가 아니라 자동 실행 대기로 센다(docs/notes/worktree-2026-10-02.md D1).
@@ -100,10 +104,12 @@ export function sessionSummary(session: Session, attention: AttentionItem[], par
     ...(attention.some(item => item.kind === 'question') ? { asking: true } : {}),
     ...(session.branch ? { branch: session.branch } : {}),
     ...(session.parent && parts.parentLive ? { parentId: session.parent.sessionId } : {}),
+    ...(session.autoCompactTokens !== undefined ? { autoCompactTokens: session.autoCompactTokens } : {}),
+    effectiveAutoCompactTokens: parts.effectiveAutoCompact as SessionSummary['effectiveAutoCompactTokens'],
     ...(hasOpenQuestion(session.turns.at(-1)) && !parts.running ? { openQuestion: true as const } : {}),
     ...(syncForeign !== undefined ? { syncForeign } : {}), ...(session.sync?.conflictOf ? { syncConflict: true as const } : {}),
     ...(session.sync?.conflictTitleI18n ? { conflictTitleI18n: session.sync.conflictTitleI18n } : {}),
-    ...(session.scheduled ? { scheduled: { scheduleId: session.scheduled.scheduleId, name: session.scheduled.name } } : {}),
+    ...(session.scheduled ? { scheduled: { scheduleId: session.scheduled.scheduleId, name: session.scheduled.name, ...(canDeleteWithSchedule(session) ? { onlyScheduled: true as const } : {}) } } : {}),
     ...(session.approvalOverride ? { approvalOverride: session.approvalOverride } : {}),
     ...(session.runAs ? { runAs: { personId: session.runAs.personId, name: session.runAs.name } } : {}),
     ...(commentCount ? { commentCount } : {}),
@@ -186,6 +192,44 @@ def r_row(r):
                folder=folder, project=project, parent=r.random() < 0.5, live=r.random() < 0.5, running=r.random() < 0.3)
 
 
+CONTROL = [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029']
+
+
+def fixed_cases():
+    """LMAPWXWY-T1: inputs the random generator rarely makes. A lone surrogate is not UTF-8: host-side, not made here."""
+    cases = []
+    run_c = lambda at, kind=0: {'status': 0, 'kind': kind, 'at': at}
+    run_d = lambda at, mode=2: {'status': 0, 'mode': mode, 'at': at}
+    for ch in CONTROL:
+        cases += [row(turns=[{'status': 0, 'at': ch, 'q': None}], comps=[run_c(ISO[0])]),
+                  row(turns=[{'status': 0, 'at': ISO[0] + ch, 'q': None}], delegs=[run_d(ISO[0])]),
+                  row(comps=[run_c(ISO[0] + ch)], delegs=[run_d(ch)]),
+                  row(folder={'made': True, 'path': '/p' + ch}, project='/p' + ch),
+                  row(folder={'made': True, 'path': '/p' + ch}, project='/p'),
+                  row(folder={'made': True, 'path': ch}, project=ch)]
+    # every list empty, with each last status and with no turn
+    empty = {'queue': [], 'comps': [], 'delegs': [], 'attn': []}
+    cases += [row(**empty)]
+    cases += [row(turns=[{'status': s, 'at': ISO[0], 'q': None}], **empty) for s in range(7)]
+    # flag-only rows: every bool true with empty lists, every bool false
+    on = {'folder': {'made': True, 'path': '/p'}, 'parent': True, 'live': True}
+    cases += [row(turns=[{'status': 0, 'at': '', 'q': 1}], running=True, **on, **empty),
+              row(turns=[{'status': 0, 'at': '', 'q': 1}], running=False, **on, **empty),
+              row(folder={'made': False, 'path': None}, turns=[{'status': 3, 'at': '', 'q': 0}], **empty)]
+    # equal stamps across last turn / compaction / delegation: the first wins
+    t = {'status': 0, 'at': ISO[0], 'q': None}
+    cases += [row(turns=[t], comps=[run_c(ISO[0])], delegs=[run_d(ISO[0])]),
+              row(turns=[t], delegs=[run_d(ISO[0])]),
+              row(comps=[run_c(ISO[0]), run_c(ISO[0])]),
+              row(delegs=[run_d(ISO[0]), run_d(ISO[0])]),
+              row(comps=[run_c(ISO[0])], delegs=[run_d(ISO[0])])]
+    # a stopping last turn with an earlier / later running delegation
+    cases += [row(turns=[{'status': 2, 'at': ISO[1], 'q': None}], delegs=[run_d(ISO[3], 0)]),
+              row(turns=[{'status': 2, 'at': ISO[3], 'q': None}], delegs=[run_d(ISO[1], 0)]),
+              row(turns=[{'status': 2, 'at': ISO[1], 'q': None}])]
+    return cases
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = [row()]
@@ -214,6 +258,9 @@ def gen_cases():
                 cases.append(row(folder={'made': made, 'path': path}, project=project))
     cases += [row(parent=p, live=l) for p in (False, True) for l in (False, True)]
     cases += [row(turns=[{'status': 3, 'at': ISO[0], 'q': q}], running=run_) for q in (None, 0, 1) for run_ in (False, True)]
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} boundary + {len(fixed)} fixed + {args.random} random')
+    cases += fixed
     cases += [r_row(r) for _ in range(args.random)]
     return cases
 
@@ -263,9 +310,7 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'sessrow', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(os.environ.get('CLANG') or os.environ.get('PRUV_CLANG') or 'clang', sol['ll'], HERE.parents[2] / 'pruvc/runtime.c', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
@@ -332,21 +377,26 @@ def run_cases(cases, expect, kd1):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('held_flag', 'if queue_held[k] == 1 {', 'if queue_held[k] == 0 {'),
-    ('summary_any', '      if comp_kind[c] == kind_summary() {\n        summarizing = true;',
-     '      if comp_kind[c] >= 0 {\n        summarizing = true;'),
-    ('command_mode', 'if deleg_mode[d] == mode_command() {', 'if deleg_mode[d] != mode_command() {'),
-    ('stopping_turn', 'if last_status == turn_running() || last_status == turn_stopping() {',
-     'if last_status == turn_running() {'),
+    ('held_flag', '    if queue_held[k] {\n', '    if !queue_held[k] {\n'),
+    ('held_as_queued', 'queued: len(queue_held) - held, held: held', 'queued: len(queue_held), held: held'),
+    ('summary_not_running', '      if vec_get::<Comp>(comps, c).summary {\n        summarizing = true;\n      }\n    }\n',
+     '    }\n    if vec_get::<Comp>(comps, c).summary {\n      summarizing = true;\n    }\n'),
+    ('command_every_mode', '      if vec_get::<Deleg>(delegs, d).mode == DelegMode::Command {',
+     '      if vec_get::<Deleg>(delegs, d).mode == vec_get::<Deleg>(delegs, d).mode {'),
+    ('stopping_dropped', '      if status == TurnStatus::Running || status == TurnStatus::Stopping {',
+     '      if status == TurnStatus::Running {'),
+    ('tie_to_later', 'return str_cmp(a, b) < 0;', 'return str_cmp(a, b) <= 0;'),
     ('turn_order_swapped', 'return stamp_before(at, last_created_at);', 'return stamp_before(last_created_at, at);'),
-    ('deleg_vs_comp', 'return stamp_before(at, vec_get::<String>(comp_created_at, best - 1));', 'return true;'),
-    ('prefix_order', '  return len(a) < len(b);\n}', '  return len(a) <= len(b);\n}'),
-    ('conflict_any', '(kind == attn_sync() && attention_conflict[k] == 1)', '(kind == attn_sync())'),
-    ('empty_folder', 'if chat_folder_made && len(chat_folder_path) > 0 && string_eq', 'if chat_folder_made && string_eq'),
-    ('open_running', 'if has_open_question(has_turn, async_questions) && !running {',
-     'if has_open_question(has_turn, async_questions) {'),
+    ('deleg_vs_comp', 'return stamp_before(at, vec_get::<Comp>(comps, b.index).created_at);', 'return true;'),
+    ('folder_path_differs', '&& string_eq(chat_folder_path, project_path),', '&& !string_eq(chat_folder_path, project_path),'),
+    ('empty_folder', 'chat_folder_made && len(chat_folder_path) > 0 && string_eq', 'chat_folder_made && string_eq'),
+    ('unread_no_unknown', '|| item.kind == AttnKind::Unknown\n', '\n'),
+    ('conflict_ignored', '|| (item.kind == AttnKind::Sync && item.conflict) {', '|| item.kind == AttnKind::Sync {'),
+    ('early_stop_drops_asking', 'return Marks { unread: true, asking: true };', 'return Marks { unread: true, asking: false };'),
+    ('open_running', 'open_question: has_open_question(has_turn, async_questions) && !running,',
+     'open_question: has_open_question(has_turn, async_questions),'),
+    ('parent_dead', 'parent: has_parent && parent_live,', 'parent: has_parent,'),
 ]
-
 
 def run_mutants(cases, expect):
     mdir = WORK / 'mutants'
@@ -385,12 +435,13 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf smoke, loaded (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf smoke (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<6} {n:<3} calls {j['calls']:<8} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak heap {j['peak_heap']}/{h['peak_heap']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 

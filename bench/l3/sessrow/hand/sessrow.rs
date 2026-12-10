@@ -1,222 +1,192 @@
-// LMAP-DR hand Rust: Lair 74dc1179 src/backend/session-summary.ts `sessionSummary` (l27-79), the decision half (counts,
+// LMAP-XP hand Rust: Lair dc75b4738 src/backend/session-summary.ts `sessionSummary` (l29-83), the decision half (counts,
 // workingSince, the five optional flags). The host assembles the record (SummaryParts, WireText) and copies the winning
-// stamp; string-union fields are i64 codes (the fns below). root.pruv has the same fns in the same order.
-// `has_open_question` is copied unchanged from bench/l3/subidle/hand/subidle.rs (LMAP-CZ).
+// stamp. root.pruv has the same types and the same fns in the same order.
 
-// ---------------------------------------------------------------- codes (fixed tables as fns)
-// TurnStatus ['running', 'waiting-approval', 'stopping', 'completed', 'failed', 'interrupted', 'unknown'] (subidle
-// table) and 'idle' 7 (no turn)
-fn turn_running() -> i64 {
-    0
+// ---------------------------------------------------------------- types
+// TurnStatus; the TS 'idle' (no turn) is `None`. A stored string outside the union is `Unknown` (host)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompStatus { Running, Completed, Failed, Interrupted, Unknown }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelegStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
+
+// only `Command` is judged; a stored mode outside the union is any other variant (host)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelegMode { Research, Generate, Command, Write, Check }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttnKind { Approval, Question, Failed, Unknown, Held, Result, Delegation, Plan, Checks, Schedule, Sync, Budget, BrowserWait }
+
+#[derive(Clone, Debug)]
+pub struct Comp {
+    pub status: CompStatus,
+    pub summary: bool,
+    pub created_at: String,
 }
 
-fn turn_stopping() -> i64 {
-    2
+#[derive(Clone, Debug)]
+pub struct Deleg {
+    pub status: DelegStatus,
+    pub mode: DelegMode,
+    pub created_at: String,
 }
 
-pub fn turn_idle() -> i64 {
-    7
+// conflict: `sync === 'conflict'`
+#[derive(Clone, Copy, Debug)]
+pub struct Attn {
+    pub kind: AttnKind,
+    pub conflict: bool,
 }
 
-// Compaction status ['running', 'completed', 'failed', 'interrupted', 'unknown']: 'running'
-fn compaction_running() -> i64 {
-    0
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowCounts {
+    pub queued: usize,
+    pub held: usize,
+    pub compacting: bool,
+    pub summarizing: bool,
+    pub delegating: usize,
+    pub delegating_commands: usize,
 }
 
-// Compaction kind: absent 0, 'summary' 1
-fn kind_summary() -> i64 {
-    1
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marks {
+    pub unread: bool,
+    pub asking: bool,
 }
 
-// DelegationStatus (subidle table): 'running'
-fn delegation_running() -> i64 {
-    0
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowFlags {
+    pub unread: bool,
+    pub asking: bool,
+    pub chat_folder: bool,
+    pub parent: bool,
+    pub open_question: bool,
 }
 
-// DelegationMode ['research', 'generate', 'command', 'write', 'check']: 'command'
-fn mode_command() -> i64 {
-    2
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum From { LastTurn, Compaction, Delegation }
+
+// index into the list `from` names (0 for LastTurn). One enum with payloads would be the natural shape; rs/llvm refuses
+// a usize payload in a direct `Option<E>` result (LMAPPLAN132-G1), so both sides use this struct
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Since {
+    pub from: From,
+    pub index: usize,
 }
 
-// AttentionItem kind (src/shared/attention.ts l12 order)
-fn attn_question() -> i64 {
-    1
-}
-
-fn attn_failed() -> i64 {
-    2
-}
-
-fn attn_unknown() -> i64 {
-    3
-}
-
-fn attn_result() -> i64 {
-    5
-}
-
-fn attn_sync() -> i64 {
-    10
-}
-
-// row_flags bits
-pub fn bit_unread() -> i64 {
-    1
-}
-
-pub fn bit_asking() -> i64 {
-    2
-}
-
-pub fn bit_chat_folder() -> i64 {
-    4
-}
-
-pub fn bit_parent() -> i64 {
-    8
-}
-
-pub fn bit_open_question() -> i64 {
-    16
-}
-
-// ---------------------------------------------------------------- hasOpenQuestion (copied from bench/l3/subidle)
-pub fn has_open_question(has_turn: bool, async_questions: i64) -> bool {
+// ---------------------------------------------------------------- hasOpenQuestion
+// (turn?.asyncQuestions?.length ?? 0) > 0; async_questions is the array length (0 when absent)
+pub fn has_open_question(has_turn: bool, async_questions: usize) -> bool {
     has_turn && async_questions > 0
 }
 
 // ---------------------------------------------------------------- counts
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RowCounts {
-    pub queued: i64,
-    pub held: i64,
-    pub compacting: bool,
-    pub summarizing: bool,
-    pub delegating: i64,
-    pub delegating_commands: i64,
-}
-
-pub fn row_counts(queue_held: &[i64], comp_status: &[i64], comp_kind: &[i64], deleg_status: &[i64],
-                  deleg_mode: &[i64]) -> RowCounts {
+// queue_held[j]: `state === 'held'`. Absent arrays are empty.
+pub fn row_counts(queue_held: &[bool], comps: &[Comp], delegs: &[Deleg]) -> RowCounts {
     let mut held = 0;
     for &h in queue_held {
-        if h == 1 {
+        if h {
             held += 1;
         }
     }
     let mut compacting = false;
     let mut summarizing = false;
-    for c in 0..comp_status.len() {
-        if comp_status[c] == compaction_running() {
+    for item in comps {
+        if item.status == CompStatus::Running {
             compacting = true;
-            if comp_kind[c] == kind_summary() {
+            if item.summary {
                 summarizing = true;
             }
         }
     }
     let mut delegating = 0;
     let mut commands = 0;
-    for d in 0..deleg_status.len() {
-        if deleg_status[d] == delegation_running() {
+    for item in delegs {
+        if item.status == DelegStatus::Running {
             delegating += 1;
-            if deleg_mode[d] == mode_command() {
+            if item.mode == DelegMode::Command {
                 commands += 1;
             }
         }
     }
-    RowCounts { queued: queue_held.len() as i64 - held, held, compacting, summarizing, delegating,
+    RowCounts { queued: queue_held.len() - held, held, compacting, summarizing, delegating,
                 delegating_commands: commands }
 }
 
 // ---------------------------------------------------------------- workingSince
-// JS `a < b` on ISO stamps as UTF-8 byte order (KD-1); a byte loop, the same as root.pruv (no text ordering op there)
+// JS `a < b` on ISO stamps as UTF-8 byte order (KD-1)
 fn stamp_before(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let n = a.len().min(b.len());
-    for k in 0..n {
-        if a[k] != b[k] {
-            return a[k] < b[k];
-        }
-    }
-    a.len() < b.len()
+    a < b
 }
 
-fn before_best(at: &str, best: i64, last_created_at: &str, comp_created_at: &[String], deleg_created_at: &[String])
-               -> bool {
-    if best == -1 {
-        return true;
+// `at < current` against the stamp `best` names (none: true)
+fn before_best(at: &str, best: Option<Since>, last_created_at: &str, comps: &[Comp], delegs: &[Deleg]) -> bool {
+    match best {
+        None => true,
+        Some(b) => match b.from {
+            From::LastTurn => stamp_before(at, last_created_at),
+            From::Compaction => stamp_before(at, &comps[b.index].created_at),
+            From::Delegation => stamp_before(at, &delegs[b.index].created_at),
+        },
     }
-    if best == 0 {
-        return stamp_before(at, last_created_at);
-    }
-    let nc = comp_created_at.len() as i64;
-    if best <= nc {
-        return stamp_before(at, &comp_created_at[(best - 1) as usize]);
-    }
-    stamp_before(at, &deleg_created_at[(best - 1 - nc) as usize])
 }
 
-// -1 none, 0 the last turn, 1 + j compaction j, 1 + len(comp) + j delegation j
-pub fn working_since(last_status: i64, last_created_at: &str, comp_status: &[i64], comp_created_at: &[String],
-                     deleg_status: &[i64], deleg_created_at: &[String]) -> i64 {
-    let mut best = -1;
-    if last_status == turn_running() || last_status == turn_stopping() {
-        best = 0;
-    }
-    for c in 0..comp_status.len() {
-        if comp_status[c] == compaction_running()
-            && before_best(&comp_created_at[c], best, last_created_at, comp_created_at, deleg_created_at) {
-            best = 1 + c as i64;
+// The earliest start among the running / stopping last turn, running compactions and running delegations (first wins a
+// tie). The host copies that stamp.
+pub fn working_since(last: Option<TurnStatus>, last_created_at: &str, comps: &[Comp], delegs: &[Deleg]) -> Option<Since> {
+    let mut best = None;
+    if let Some(status) = last {
+        if status == TurnStatus::Running || status == TurnStatus::Stopping {
+            best = Some(Since { from: From::LastTurn, index: 0 });
         }
     }
-    let nc = comp_status.len() as i64;
-    for d in 0..deleg_status.len() {
-        if deleg_status[d] == delegation_running()
-            && before_best(&deleg_created_at[d], best, last_created_at, comp_created_at, deleg_created_at) {
-            best = 1 + nc + d as i64;
+    for (c, item) in comps.iter().enumerate() {
+        if item.status == CompStatus::Running && before_best(&item.created_at, best, last_created_at, comps, delegs) {
+            best = Some(Since { from: From::Compaction, index: c });
+        }
+    }
+    for (d, item) in delegs.iter().enumerate() {
+        if item.status == DelegStatus::Running && before_best(&item.created_at, best, last_created_at, comps, delegs) {
+            best = Some(Since { from: From::Delegation, index: d });
         }
     }
     best
 }
 
 // ---------------------------------------------------------------- flags
-fn attention_bits(attention_kind: &[i64], attention_conflict: &[i64]) -> i64 {
+// unread: a result / failed / unknown item or a sync conflict; asking: a question item. One walk, it stops once both
+// are found.
+fn attention_marks(attn: &[Attn]) -> Marks {
     let mut unread = false;
     let mut asking = false;
-    for k in 0..attention_kind.len() {
-        let kind = attention_kind[k];
-        if kind == attn_result() || kind == attn_failed() || kind == attn_unknown()
-            || (kind == attn_sync() && attention_conflict[k] == 1) {
+    for item in attn {
+        if item.kind == AttnKind::Result || item.kind == AttnKind::Failed || item.kind == AttnKind::Unknown
+            || (item.kind == AttnKind::Sync && item.conflict) {
             unread = true;
-        } else if kind == attn_question() {
+        } else if item.kind == AttnKind::Question {
             asking = true;
         }
         if unread && asking {
-            return 3;
+            return Marks { unread: true, asking: true };
         }
     }
-    let mut bits = 0;
-    if unread {
-        bits += bit_unread();
-    }
-    if asking {
-        bits += bit_asking();
-    }
-    bits
+    Marks { unread, asking }
 }
 
-pub fn row_flags(attention_kind: &[i64], attention_conflict: &[i64], chat_folder_made: bool, chat_folder_path: &str,
-                 project_path: &str, has_parent: bool, parent_live: bool, has_turn: bool, async_questions: i64,
-                 running: bool) -> i64 {
-    let mut bits = attention_bits(attention_kind, attention_conflict);
-    if chat_folder_made && !chat_folder_path.is_empty() && chat_folder_path == project_path {
-        bits += bit_chat_folder();
+// The record's optional flags: unread, asking, chatFolderPath (`chatFolder?.made && path && path === projectPath`;
+// chat_folder_path '' when absent), parentId (`parent && parts.parentLive`), openQuestion
+// (`hasOpenQuestion(turns.at(-1)) && !parts.running`).
+pub fn row_flags(attn: &[Attn], chat_folder_made: bool, chat_folder_path: &str, project_path: &str, has_parent: bool,
+                 parent_live: bool, has_turn: bool, async_questions: usize, running: bool) -> RowFlags {
+    let marks = attention_marks(attn);
+    RowFlags {
+        unread: marks.unread,
+        asking: marks.asking,
+        chat_folder: chat_folder_made && !chat_folder_path.is_empty() && chat_folder_path == project_path,
+        parent: has_parent && parent_live,
+        open_question: has_open_question(has_turn, async_questions) && !running,
     }
-    if has_parent && parent_live {
-        bits += bit_parent();
-    }
-    if has_open_question(has_turn, async_questions) && !running {
-        bits += bit_open_question();
-    }
-    bits
 }

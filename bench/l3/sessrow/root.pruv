@@ -1,191 +1,106 @@
-// LMAP-DR: Lair 74dc1179 src/backend/session-summary.ts `sessionSummary` (l27-79), the decision half: the queue /
+// LMAP-XP: Lair dc75b4738 src/backend/session-summary.ts `sessionSummary` (l29-83), the decision half: the queue /
 // compaction / delegation counts, `workingSince`, and the unread / asking / chatFolderPath / parentId / openQuestion
-// conditions. Ported from hand/sessrow.rs with the same fns in the same order. The host assembles the record (id, title,
-// SummaryParts, WireText) and copies the winning `workingSince` stamp. String-union fields are i64 codes (the fns below,
-// README.md tables); text is UTF-8. `has_open_question` is copied unchanged from bench/l3/subidle (LMAP-CZ).
+// conditions. Ported from hand/sessrow.rs with the same types and the same fns in the same order. The host assembles
+// the record (id, title, SummaryParts, WireText) and copies the winning `workingSince` stamp. Text is UTF-8.
 
-// ---------------------------------------------------------------- codes (fixed tables as fns)
-// TurnStatus ['running', 'waiting-approval', 'stopping', 'completed', 'failed', 'interrupted', 'unknown'] (subidle
-// table) and 'idle' 7 (no turn, `turns.at(-1)?.status ?? 'idle'`)
-fn turn_running() -> i64
-  ensures result == 0
-{
-  return 0;
-}
+// ---------------------------------------------------------------- types
+// TurnStatus; the TS 'idle' (no turn) is `None`. A stored string outside the union is `Unknown` (host)
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
 
-fn turn_stopping() -> i64
-  ensures result == 2
-{
-  return 2;
-}
+pub enum CompStatus { Running, Completed, Failed, Interrupted, Unknown }
 
-pub fn turn_idle() -> i64
-  ensures result == 7
-{
-  return 7;
-}
+pub enum DelegStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
 
-// Compaction status ['running', 'completed', 'failed', 'interrupted', 'unknown']: 'running'
-fn compaction_running() -> i64
-  ensures result == 0
-{
-  return 0;
-}
+// only `Command` is judged; a stored mode outside the union is any other variant (host)
+pub enum DelegMode { Research, Generate, Command, Write, Check }
 
-// Compaction kind: absent (compaction) 0, 'summary' 1
-fn kind_summary() -> i64
-  ensures result == 1
-{
-  return 1;
-}
+pub enum AttnKind { Approval, Question, Failed, Unknown, Held, Result, Delegation, Plan, Checks, Schedule, Sync, Budget, BrowserWait }
 
-// DelegationStatus (subidle table): 'running'
-fn delegation_running() -> i64
-  ensures result == 0
-{
-  return 0;
-}
+pub struct Comp { status: CompStatus, summary: bool, created_at: String }
 
-// DelegationMode ['research', 'generate', 'command', 'write', 'check']: 'command'
-fn mode_command() -> i64
-  ensures result == 2
-{
-  return 2;
-}
+pub struct Deleg { status: DelegStatus, mode: DelegMode, created_at: String }
 
-// AttentionItem kind ['approval', 'question', 'failed', 'unknown', 'held', 'result', 'delegation', 'plan', 'checks',
-// 'schedule', 'sync', 'budget', 'browser-wait']
-fn attn_question() -> i64
-  ensures result == 1
-{
-  return 1;
-}
+// conflict: `sync === 'conflict'`
+pub struct Attn { kind: AttnKind, conflict: bool }
 
-fn attn_failed() -> i64
-  ensures result == 2
-{
-  return 2;
-}
+pub struct RowCounts { queued: usize, held: usize, compacting: bool, summarizing: bool, delegating: usize, delegating_commands: usize }
 
-fn attn_unknown() -> i64
-  ensures result == 3
-{
-  return 3;
-}
+pub struct Marks { unread: bool, asking: bool }
 
-fn attn_result() -> i64
-  ensures result == 5
-{
-  return 5;
-}
+pub struct RowFlags { unread: bool, asking: bool, chat_folder: bool, parent: bool, open_question: bool }
 
-fn attn_sync() -> i64
-  ensures result == 10
-{
-  return 10;
-}
+pub enum From { LastTurn, Compaction, Delegation }
 
-// row_flags bits
-pub fn bit_unread() -> i64
-  ensures result == 1
-{
-  return 1;
-}
+// index into the list `from` names (0 for LastTurn). One enum with payloads would be the natural shape; rs/llvm refuses
+// a usize payload in a direct `Option<E>` result (LMAPPLAN132-G1), so both sides use this struct
+pub struct Since { from: From, index: usize }
 
-pub fn bit_asking() -> i64
-  ensures result == 2
-{
-  return 2;
-}
-
-pub fn bit_chat_folder() -> i64
-  ensures result == 4
-{
-  return 4;
-}
-
-pub fn bit_parent() -> i64
-  ensures result == 8
-{
-  return 8;
-}
-
-pub fn bit_open_question() -> i64
-  ensures result == 16
-{
-  return 16;
-}
-
-// ---------------------------------------------------------------- hasOpenQuestion (copied from bench/l3/subidle)
+// ---------------------------------------------------------------- hasOpenQuestion
 // (turn?.asyncQuestions?.length ?? 0) > 0; async_questions is the array length (0 when absent)
-pub fn has_open_question(has_turn: bool, async_questions: i64) -> bool
-  requires async_questions >= 0
+pub fn has_open_question(has_turn: bool, async_questions: usize) -> bool
   ensures result == (has_turn && async_questions > 0)
 {
   return has_turn && async_questions > 0;
 }
 
 // ---------------------------------------------------------------- counts
-pub struct RowCounts { queued: i64, held: i64, compacting: bool, summarizing: bool, delegating: i64, delegating_commands: i64 }
-
-// queued / held (queue_held: 1 for state 'held'), compacting / summarizing (running compactions, of kind summary),
-// delegating / delegatingCommands (running delegations, of mode command). Absent arrays are [].
-pub fn row_counts(queue_held: [i64], comp_status: [i64], comp_kind: [i64], deleg_status: [i64], deleg_mode: [i64]) -> RowCounts
-  requires len(comp_kind) == len(comp_status) && len(deleg_mode) == len(deleg_status)
-  ensures 0 <= result.held && result.held <= len(queue_held) && result.queued == len(queue_held) - result.held
-  ensures (result.held == 0) == (forall j in 0..len(queue_held): queue_held[j] != 1)
-  ensures (result.held == len(queue_held)) == (forall j in 0..len(queue_held): queue_held[j] == 1)
-  ensures result.compacting == (exists j in 0..len(comp_status): comp_status[j] == 0)
-  ensures result.summarizing == (exists j in 0..len(comp_status): comp_status[j] == 0 && comp_kind[j] == 1)
-  ensures 0 <= result.delegating && result.delegating <= len(deleg_status)
-  ensures (result.delegating == 0) == (forall j in 0..len(deleg_status): deleg_status[j] != 0)
-  ensures (result.delegating == len(deleg_status)) == (forall j in 0..len(deleg_status): deleg_status[j] == 0)
-  ensures 0 <= result.delegating_commands && result.delegating_commands <= result.delegating
-  ensures (result.delegating_commands == 0) == (forall j in 0..len(deleg_status): !(deleg_status[j] == 0 && deleg_mode[j] == 2))
+// queue_held[j]: `state === 'held'`. Absent arrays are empty.
+pub fn row_counts(queue_held: [bool], comps: Vec<Comp>, delegs: Vec<Deleg>) -> RowCounts
+  ensures result.queued + result.held == len(queue_held)
+  ensures (result.held == 0) == (forall j in 0..i64(len(queue_held)): !queue_held[j])
+  ensures (result.held == len(queue_held)) == (forall j in 0..i64(len(queue_held)): queue_held[j])
+  ensures result.compacting == (exists j in 0..i64(len(comps)): comps[j].status == CompStatus::Running)
+  ensures result.summarizing == (exists j in 0..i64(len(comps)): comps[j].status == CompStatus::Running && comps[j].summary)
+  ensures result.summarizing ==> result.compacting
+  ensures result.delegating <= len(delegs)
+  ensures (result.delegating == 0) == (forall j in 0..i64(len(delegs)): delegs[j].status != DelegStatus::Running)
+  ensures (result.delegating == len(delegs)) == (forall j in 0..i64(len(delegs)): delegs[j].status == DelegStatus::Running)
+  ensures result.delegating_commands <= result.delegating
+  ensures (result.delegating_commands == 0) == (forall j in 0..i64(len(delegs)): !(delegs[j].status == DelegStatus::Running && delegs[j].mode == DelegMode::Command))
 {
-  let mut held: i64 = 0;
-  let mut k: i64 = 0;
+  let mut held: usize = 0;
+  let mut k: usize = 0;
   while k < len(queue_held)
-    invariant 0 <= k && k <= len(queue_held) && 0 <= held && held <= k
-    invariant (held == 0) == (forall j in 0..k: queue_held[j] != 1)
-    invariant (held == k) == (forall j in 0..k: queue_held[j] == 1)
+    invariant k <= len(queue_held) && held <= k
+    invariant (held == 0) == (forall j in 0..i64(k): !queue_held[j])
+    invariant (held == k) == (forall j in 0..i64(k): queue_held[j])
     decreases len(queue_held) - k
   {
-    if queue_held[k] == 1 {
+    if queue_held[k] {
       held = held + 1;
     }
     k = k + 1;
   }
   let mut compacting: bool = false;
   let mut summarizing: bool = false;
-  let mut c: i64 = 0;
-  while c < len(comp_status)
-    invariant 0 <= c && c <= len(comp_status)
-    invariant compacting == (exists j in 0..c: comp_status[j] == 0)
-    invariant summarizing == (exists j in 0..c: comp_status[j] == 0 && comp_kind[j] == 1)
-    decreases len(comp_status) - c
+  let mut c: usize = 0;
+  while c < len(comps)
+    invariant c <= len(comps) && (summarizing ==> compacting)
+    invariant compacting == (exists j in 0..i64(c): comps[j].status == CompStatus::Running)
+    invariant summarizing == (exists j in 0..i64(c): comps[j].status == CompStatus::Running && comps[j].summary)
+    decreases len(comps) - c
   {
-    if comp_status[c] == compaction_running() {
+    if vec_get::<Comp>(comps, c).status == CompStatus::Running {
       compacting = true;
-      if comp_kind[c] == kind_summary() {
+      if vec_get::<Comp>(comps, c).summary {
         summarizing = true;
       }
     }
     c = c + 1;
   }
-  let mut delegating: i64 = 0;
-  let mut commands: i64 = 0;
-  let mut d: i64 = 0;
-  while d < len(deleg_status)
-    invariant 0 <= d && d <= len(deleg_status) && 0 <= commands && commands <= delegating && delegating <= d
-    invariant (delegating == 0) == (forall j in 0..d: deleg_status[j] != 0)
-    invariant (delegating == d) == (forall j in 0..d: deleg_status[j] == 0)
-    invariant (commands == 0) == (forall j in 0..d: !(deleg_status[j] == 0 && deleg_mode[j] == 2))
-    decreases len(deleg_status) - d
+  let mut delegating: usize = 0;
+  let mut commands: usize = 0;
+  let mut d: usize = 0;
+  while d < len(delegs)
+    invariant d <= len(delegs) && commands <= delegating && delegating <= d
+    invariant (delegating == 0) == (forall j in 0..i64(d): delegs[j].status != DelegStatus::Running)
+    invariant (delegating == d) == (forall j in 0..i64(d): delegs[j].status == DelegStatus::Running)
+    invariant (commands == 0) == (forall j in 0..i64(d): !(delegs[j].status == DelegStatus::Running && delegs[j].mode == DelegMode::Command))
+    decreases len(delegs) - d
   {
-    if deleg_status[d] == delegation_running() {
+    if vec_get::<Deleg>(delegs, d).status == DelegStatus::Running {
       delegating = delegating + 1;
-      if deleg_mode[d] == mode_command() {
+      if vec_get::<Deleg>(delegs, d).mode == DelegMode::Command {
         commands = commands + 1;
       }
     }
@@ -196,9 +111,7 @@ pub fn row_counts(queue_held: [i64], comp_status: [i64], comp_kind: [i64], deleg
 }
 
 // ---------------------------------------------------------------- workingSince
-// JS `a < b` on two ISO stamps, as UTF-8 byte order (code-point order; differs from UTF-16 order only for a
-// supplementary character against U+E000..U+FFFF, KD-1). Pruv has no text ordering op (LMAPDR-G1): a byte loop, the same
-// in the hand.
+// JS `a < b` on ISO stamps as UTF-8 byte order (KD-1)
 fn stamp_before(a: str, b: str) -> bool
   ensures len(b) == 0 ==> !result
   ensures (len(a) == 0 && len(b) > 0) ==> result
@@ -208,73 +121,71 @@ fn stamp_before(a: str, b: str) -> bool
   return str_cmp(a, b) < 0;
 }
 
-// `at < current` against the stamp `best` names (-1 none: true; 0 the last turn; 1 + j compaction j; 1 + len(comp) + j
-// delegation j)
-fn before_best(at: str, best: i64, last_created_at: str, comp_created_at: Vec<String>, deleg_created_at: Vec<String>) -> bool
-  requires -1 <= best && best < 1 + len(comp_created_at) + len(deleg_created_at)
-  ensures best == -1 ==> result
+// `at < current` against the stamp `best` names (none: true)
+fn before_best(at: str, best: Option<Since>, last_created_at: str, comps: Vec<Comp>, delegs: Vec<Deleg>) -> bool
+  requires (is_some(best) && some_val(best).from == From::Compaction) ==> some_val(best).index < len(comps)
+  requires (is_some(best) && some_val(best).from == From::Delegation) ==> some_val(best).index < len(delegs)
+  ensures !is_some(best) ==> result
 {
-  if best == -1 {
-    return true;
+  match best {
+    None => { return true; }
+    Some(b) => {
+      match b.from {
+        From::LastTurn => { return stamp_before(at, last_created_at); }
+        From::Compaction => { return stamp_before(at, vec_get::<Comp>(comps, b.index).created_at); }
+        From::Delegation => { return stamp_before(at, vec_get::<Deleg>(delegs, b.index).created_at); }
+      }
+    }
   }
-  if best == 0 {
-    return stamp_before(at, last_created_at);
-  }
-  if best <= len(comp_created_at) {
-    return stamp_before(at, vec_get::<String>(comp_created_at, best - 1));
-  }
-  return stamp_before(at, vec_get::<String>(deleg_created_at, best - 1 - len(comp_created_at)));
 }
 
-// The earliest start among the running / stopping last turn, running compactions and running delegations (first wins
-// a tie): -1 none, 0 the last turn, 1 + j compaction j, 1 + len(comp) + j delegation j. The host copies that stamp.
-pub fn working_since(last_status: i64, last_created_at: str, comp_status: [i64], comp_created_at: Vec<String>,
-                     deleg_status: [i64], deleg_created_at: Vec<String>) -> i64
-  requires len(comp_created_at) == len(comp_status) && len(deleg_created_at) == len(deleg_status)
-  ensures -1 <= result && result < 1 + len(comp_status) + len(deleg_status)
-  ensures (result == -1) == (!(last_status == 0 || last_status == 2)
-    && (forall j in 0..len(comp_status): comp_status[j] != 0) && (forall j in 0..len(deleg_status): deleg_status[j] != 0))
-  ensures result == 0 ==> (last_status == 0 || last_status == 2)
-  ensures (1 <= result && result <= len(comp_status)) ==> comp_status[result - 1] == 0
-  ensures result > len(comp_status) ==> deleg_status[result - 1 - len(comp_status)] == 0
-  ensures ((last_status == 0 || last_status == 2) && len(comp_status) == 0 && len(deleg_status) == 0) ==> result == 0
+// The earliest start among the running / stopping last turn, running compactions and running delegations (first wins a
+// tie). The host copies that stamp.
+pub fn working_since(last: Option<TurnStatus>, last_created_at: str, comps: Vec<Comp>, delegs: Vec<Deleg>) -> Option<Since>
+  ensures !is_some(result) == (!(last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping))
+    && (forall j in 0..i64(len(comps)): comps[j].status != CompStatus::Running)
+    && (forall j in 0..i64(len(delegs)): delegs[j].status != DelegStatus::Running))
+  ensures (is_some(result) && some_val(result).from == From::LastTurn) ==> (some_val(result).index == 0 && (last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping)))
+  ensures (is_some(result) && some_val(result).from == From::Compaction) ==> (some_val(result).index < len(comps) && comps[some_val(result).index].status == CompStatus::Running)
+  ensures (is_some(result) && some_val(result).from == From::Delegation) ==> (some_val(result).index < len(delegs) && delegs[some_val(result).index].status == DelegStatus::Running)
 {
-  let mut best: i64 = -1;
-  if last_status == turn_running() || last_status == turn_stopping() {
-    best = 0;
-  }
-  let mut c: i64 = 0;
-  while c < len(comp_status)
-    invariant 0 <= c && c <= len(comp_status)
-    invariant -1 <= best && best <= c
-    invariant (best == -1) == (!(last_status == 0 || last_status == 2) && (forall j in 0..c: comp_status[j] != 0))
-    invariant best == 0 ==> (last_status == 0 || last_status == 2)
-    invariant best >= 1 ==> comp_status[best - 1] == 0
-    decreases len(comp_status) - c
-  {
-    if comp_status[c] == compaction_running() {
-      if before_best(vec_get::<String>(comp_created_at, c), best, last_created_at, comp_created_at, deleg_created_at) {
-        best = 1 + c;
+  let mut best: Option<Since> = None;
+  match last {
+    Some(status) => {
+      if status == TurnStatus::Running || status == TurnStatus::Stopping {
+        best = Some(Since { from: From::LastTurn, index: 0 });
       }
+    }
+    None => {}
+  }
+  let mut c: usize = 0;
+  while c < len(comps)
+    invariant c <= len(comps)
+    invariant !is_some(best) == (!(last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping))
+      && (forall j in 0..i64(c): comps[j].status != CompStatus::Running))
+    invariant (is_some(best) && some_val(best).from == From::LastTurn) ==> (some_val(best).index == 0 && (last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping)))
+    invariant (is_some(best) && some_val(best).from == From::Compaction) ==> (some_val(best).index < c && comps[some_val(best).index].status == CompStatus::Running)
+    invariant (is_some(best) && some_val(best).from == From::Delegation) ==> false
+    decreases len(comps) - c
+  {
+    if vec_get::<Comp>(comps, c).status == CompStatus::Running && before_best(vec_get::<Comp>(comps, c).created_at, best, last_created_at, comps, delegs) {
+      best = Some(Since { from: From::Compaction, index: c });
     }
     c = c + 1;
   }
-  let nc: i64 = len(comp_status);
-  let mut d: i64 = 0;
-  while d < len(deleg_status)
-    invariant 0 <= d && d <= len(deleg_status)
-    invariant -1 <= best && best <= nc + d
-    invariant (best == -1) == (!(last_status == 0 || last_status == 2)
-      && (forall j in 0..nc: comp_status[j] != 0) && (forall j in 0..d: deleg_status[j] != 0))
-    invariant best == 0 ==> (last_status == 0 || last_status == 2)
-    invariant (1 <= best && best <= nc) ==> comp_status[best - 1] == 0
-    invariant best > nc ==> deleg_status[best - 1 - nc] == 0
-    decreases len(deleg_status) - d
+  let mut d: usize = 0;
+  while d < len(delegs)
+    invariant d <= len(delegs)
+    invariant !is_some(best) == (!(last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping))
+      && (forall j in 0..i64(len(comps)): comps[j].status != CompStatus::Running)
+      && (forall j in 0..i64(d): delegs[j].status != DelegStatus::Running))
+    invariant (is_some(best) && some_val(best).from == From::LastTurn) ==> (some_val(best).index == 0 && (last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping)))
+    invariant (is_some(best) && some_val(best).from == From::Compaction) ==> (some_val(best).index < len(comps) && comps[some_val(best).index].status == CompStatus::Running)
+    invariant (is_some(best) && some_val(best).from == From::Delegation) ==> (some_val(best).index < d && delegs[some_val(best).index].status == DelegStatus::Running)
+    decreases len(delegs) - d
   {
-    if deleg_status[d] == delegation_running() {
-      if before_best(vec_get::<String>(deleg_created_at, d), best, last_created_at, comp_created_at, deleg_created_at) {
-        best = 1 + nc + d;
-      }
+    if vec_get::<Deleg>(delegs, d).status == DelegStatus::Running && before_best(vec_get::<Deleg>(delegs, d).created_at, best, last_created_at, comps, delegs) {
+      best = Some(Since { from: From::Delegation, index: d });
     }
     d = d + 1;
   }
@@ -282,72 +193,57 @@ pub fn working_since(last_status: i64, last_created_at: str, comp_status: [i64],
 }
 
 // ---------------------------------------------------------------- flags
-// unread: attention has a result / failed / unknown item or a sync conflict; asking: a question item. One walk, it
-// stops once both are found. attention_conflict: 1 when `sync === 'conflict'`.
-fn attention_bits(attention_kind: [i64], attention_conflict: [i64]) -> i64
-  requires len(attention_conflict) == len(attention_kind)
-  ensures ((result / 1) % 2 == 1) == (exists j in 0..len(attention_kind): attention_kind[j] == 5 || attention_kind[j] == 2
-    || attention_kind[j] == 3 || (attention_kind[j] == 10 && attention_conflict[j] == 1))
-  ensures ((result / 2) % 2 == 1) == (exists j in 0..len(attention_kind): attention_kind[j] == 1)
-  ensures 0 <= result && result <= 3
+// unread: a result / failed / unknown item or a sync conflict; asking: a question item. One walk, it stops once both
+// are found.
+fn attention_marks(attn: Vec<Attn>) -> Marks
+  ensures result.unread == (exists j in 0..i64(len(attn)): attn[j].kind == AttnKind::Result || attn[j].kind == AttnKind::Failed
+    || attn[j].kind == AttnKind::Unknown || (attn[j].kind == AttnKind::Sync && attn[j].conflict))
+  ensures result.asking == (exists j in 0..i64(len(attn)): attn[j].kind == AttnKind::Question)
 {
   let mut unread: bool = false;
   let mut asking: bool = false;
-  let mut k: i64 = 0;
-  while k < len(attention_kind)
-    invariant 0 <= k && k <= len(attention_kind)
-    invariant unread == (exists j in 0..k: attention_kind[j] == 5 || attention_kind[j] == 2
-      || attention_kind[j] == 3 || (attention_kind[j] == 10 && attention_conflict[j] == 1))
-    invariant asking == (exists j in 0..k: attention_kind[j] == 1)
-    decreases len(attention_kind) - k
+  let mut k: usize = 0;
+  while k < len(attn)
+    invariant k <= len(attn)
+    invariant unread == (exists j in 0..i64(k): attn[j].kind == AttnKind::Result || attn[j].kind == AttnKind::Failed
+      || attn[j].kind == AttnKind::Unknown || (attn[j].kind == AttnKind::Sync && attn[j].conflict))
+    invariant asking == (exists j in 0..i64(k): attn[j].kind == AttnKind::Question)
+    decreases len(attn) - k
   {
-    let kind: i64 = attention_kind[k];
-    if kind == attn_result() || kind == attn_failed() || kind == attn_unknown()
-      || (kind == attn_sync() && attention_conflict[k] == 1) {
+    let item: Attn = vec_get::<Attn>(attn, k);
+    if item.kind == AttnKind::Result || item.kind == AttnKind::Failed || item.kind == AttnKind::Unknown
+      || (item.kind == AttnKind::Sync && item.conflict) {
       unread = true;
-    } else if kind == attn_question() {
+    } else if item.kind == AttnKind::Question {
       asking = true;
     }
     if unread && asking {
-      return 3;
+      return Marks { unread: true, asking: true };
     }
     k = k + 1;
   }
-  let mut bits: i64 = 0;
-  if unread {
-    bits = bits + bit_unread();
-  }
-  if asking {
-    bits = bits + bit_asking();
-  }
-  return bits;
+  return Marks { unread: unread, asking: asking };
 }
 
-// The record's optional flags as bits: unread 1, asking 2, chatFolderPath 4 (`chatFolder?.made && path &&
-// path === projectPath`; chat_folder_path '' when absent), parentId 8 (`parent && parts.parentLive`), openQuestion 16
+// The record's optional flags: unread, asking, chatFolderPath (`chatFolder?.made && path && path === projectPath`;
+// chat_folder_path '' when absent), parentId (`parent && parts.parentLive`), openQuestion
 // (`hasOpenQuestion(turns.at(-1)) && !parts.running`).
-pub fn row_flags(attention_kind: [i64], attention_conflict: [i64], chat_folder_made: bool, chat_folder_path: str,
-                 project_path: str, has_parent: bool, parent_live: bool, has_turn: bool, async_questions: i64,
-                 running: bool) -> i64
-  requires len(attention_conflict) == len(attention_kind) && async_questions >= 0
-  ensures 0 <= result && result <= 31
-  ensures ((result / 1) % 2 == 1) == (exists j in 0..len(attention_kind): attention_kind[j] == 5 || attention_kind[j] == 2
-    || attention_kind[j] == 3 || (attention_kind[j] == 10 && attention_conflict[j] == 1))
-  ensures ((result / 2) % 2 == 1) == (exists j in 0..len(attention_kind): attention_kind[j] == 1)
-  ensures ((result / 4) % 2 == 1) == (chat_folder_made && len(chat_folder_path) > 0
-    && len(chat_folder_path) == len(project_path) && (forall j in 0..len(project_path): chat_folder_path[j] == project_path[j]))
-  ensures ((result / 8) % 2 == 1) == (has_parent && parent_live)
-  ensures ((result / 16) % 2 == 1) == (has_turn && async_questions > 0 && !running)
+pub fn row_flags(attn: Vec<Attn>, chat_folder_made: bool, chat_folder_path: str, project_path: str, has_parent: bool,
+                 parent_live: bool, has_turn: bool, async_questions: usize, running: bool) -> RowFlags
+  ensures result.unread == (exists j in 0..i64(len(attn)): attn[j].kind == AttnKind::Result || attn[j].kind == AttnKind::Failed
+    || attn[j].kind == AttnKind::Unknown || (attn[j].kind == AttnKind::Sync && attn[j].conflict))
+  ensures result.asking == (exists j in 0..i64(len(attn)): attn[j].kind == AttnKind::Question)
+  ensures result.chat_folder == (chat_folder_made && len(chat_folder_path) > 0
+    && len(chat_folder_path) == len(project_path) && (forall j in 0..i64(len(project_path)): chat_folder_path[j] == project_path[j]))
+  ensures result.parent == (has_parent && parent_live)
+  ensures result.open_question == (has_turn && async_questions > 0 && !running)
 {
-  let mut bits: i64 = attention_bits(attention_kind, attention_conflict);
-  if chat_folder_made && len(chat_folder_path) > 0 && string_eq(chat_folder_path, project_path) {
-    bits = bits + bit_chat_folder();
-  }
-  if has_parent && parent_live {
-    bits = bits + bit_parent();
-  }
-  if has_open_question(has_turn, async_questions) && !running {
-    bits = bits + bit_open_question();
-  }
-  return bits;
+  let marks: Marks = attention_marks(attn);
+  return RowFlags {
+    unread: marks.unread,
+    asking: marks.asking,
+    chat_folder: chat_folder_made && len(chat_folder_path) > 0 && string_eq(chat_folder_path, project_path),
+    parent: has_parent && parent_live,
+    open_question: has_open_question(has_turn, async_questions) && !running,
+  };
 }
