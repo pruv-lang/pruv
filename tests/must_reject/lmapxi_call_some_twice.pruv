@@ -1,0 +1,11 @@
+// LG7-3 (LMAPXI-G1, R-6e-31g): the Some binder of a user call's owned Option<Row> may be moved once
+pub struct Row { id: i64, name: String }
+fn find(n: i64) -> Option<Row> ! alloc { if n > 0 { return Some(Row { id: n, name: string_from("r") }); } return None; }
+pub fn collect(n: i64) -> Vec<Row> ! alloc {
+  let mut out: Vec<Row> = vec_new::<Row>();
+  match find(n) {
+    Some(row) => { out = vec_push::<Row>(move out, move row); out = vec_push::<Row>(move out, move row); }
+    None => {}
+  }
+  return move out;
+}

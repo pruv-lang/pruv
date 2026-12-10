@@ -1519,6 +1519,8 @@ must_reject|must_reject/lgaps9_views_subview_len.pruv	2 cases: exit 2	llvm=0b377
 must_reject|must_reject/lgaps9_views_subview_sum.pruv	2 cases: exit 2	llvm=27d244e74916	rust=27d244e74916
 must_reject|must_reject/lmapplan132_option_enum_u32_payload.pruv	2 cases: exit 2	llvm=85b5e4c5e9ff	rust=85b5e4c5e9ff
 must_reject|must_reject/lmapplan132_option_enum_usize_cast.pruv	2 cases: exit 2	llvm=65fdcd8af1c2	rust=65fdcd8af1c2
+must_reject|must_reject/lmapxi_call_some_push_bare.pruv	2 cases: exit 2	llvm=82dff5982d75	rust=82dff5982d75
+must_reject|must_reject/lmapxi_call_some_twice.pruv	2 cases: exit 2	llvm=c22450517beb	rust=c22450517beb
 must_reject|must_reject/m12_09_cast.pruv	2 cases: exit 2	llvm=c80d67984b36	rust=c80d67984b36
 must_reject|must_reject/m12_09_mixed.pruv	2 cases: exit 2	llvm=4042bcefb1f2	rust=4042bcefb1f2
 must_reject|must_reject/m12_09_u8_payload.pruv	2 cases: exit 2	llvm=3c569f7e87a3	rust=3c569f7e87a3
@@ -3853,6 +3855,8 @@ runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=102276eb6b98	rust=e951
 runtime|runtime/lmapplan132_rt_option_enum_usize [--no-verify]	2 cases: exit 2	llvm=ab274653f114	rust=870744b5523d
 runtime|runtime/lmapplan132_rt_option_enum_usize [default]	2 cases: exit 2	llvm=ab274653f114	rust=febc6a9f64cf
 runtime|runtime/lmapplan132_rt_since_repro [--no-verify]	2 cases: exit 2	llvm=6229478f8497	rust=435203003ffe
+runtime|runtime/lmapxi_rt_call_some_push [--no-verify]	2 cases: exit 2	llvm=43b6d654031e	rust=5105b90ec39d
+runtime|runtime/lmapxi_rt_call_some_push [default]	2 cases: exit 2	llvm=6e369459b314	rust=c654c5580fbb
 runtime|runtime/m12_09_u64_enum [--no-verify]	2 cases: exit 2	llvm=0dbf4190580a	rust=a0da61ca22d2
 runtime|runtime/m12_09_u64_enum [default]	2 cases: exit 2	llvm=18a9fba16afd	rust=a9c191a577e5
 runtime|runtime/mixed_vec_params [--no-verify]	2 cases: exit 2	llvm=1b7857b67f17	rust=8e7fd23cb92b
@@ -4373,8 +4377,8 @@ runtime|runtime/s5_undefined [--no-verify --trust-callers]	2 cases: exit 2	llvm=
 runtime|runtime/s5_undefined [--no-verify]	2 cases: exit 2	llvm=70e00e0d6844	rust=bcfa6dcef997
 runtime|runtime/sdl10_llvm_owned_if_let [--no-verify]	2 cases: exit 2	llvm=857353396d52	rust=8c57ba76dcab
 runtime|runtime/sdl10_llvm_owned_if_let [default]	2 cases: exit 2	llvm=857353396d52	rust=6093a8b479e5
-runtime|runtime/sdl11_opt_partial_moves [--no-verify]	2 cases: exit 2	llvm=a2aeaf1ecc62	rust=5674db845487
-runtime|runtime/sdl11_opt_partial_moves [default]	2 cases: exit 2	llvm=2c4bb776861e	rust=cfe129bdc748
+runtime|runtime/sdl11_opt_partial_moves [--no-verify]	2 cases: exit 2	llvm=8857ed22c623	rust=5674db845487
+runtime|runtime/sdl11_opt_partial_moves [default]	2 cases: exit 2	llvm=f28b0b211175	rust=cfe129bdc748
 runtime|runtime/sdl11_reveal_block_tail [default]	2 cases: exit 2	llvm=5e7aa4c56ad2	rust=27a0da59ad37
 runtime|runtime/sdl11_reveal_let_else [default]	2 cases: exit 2	llvm=44e0d6a210e2	rust=86f2d9a12819
 runtime|runtime/sdl12_opt_borrowed_payload [--no-verify]	2 cases: exit 2	llvm=ea110b38c03e	rust=a9d7065c4bd3

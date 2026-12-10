@@ -2893,6 +2893,9 @@ pub struct FnGen<'a> {
     utf8_ok: usize,
     /// LG35: locals borrowed as the scrutinee of an enclosing match arm (codegen's pinned)
     pinned: HashSet<String>,
+    /// LG7-3 (LMAPXI-G1 audit F1): payload slots of enclosing `Some(b)` binders that own their storage (the payload of
+    /// an owned `Option<P>` local, a match temporary or an owned field path), so `match b.f` may move `b.f`'s payload
+    payload_slots: HashSet<String>,
     /// R-6g9-3: the R-6g8-3 static text locals (codegen::static_str_locals): each binds the read-only global
     static_strs: HashSet<String>,
     cost: bool,
@@ -2977,6 +2980,7 @@ impl<'a> FnGen<'a> {
             facts: verified,
             utf8_ok: 0,
             pinned: HashSet::new(),
+            payload_slots: HashSet::new(),
             static_strs,
             cost: !verified && f.cost.is_some(),
             cost_bound: String::new(),
@@ -5375,6 +5379,7 @@ impl<'a> FnGen<'a> {
                         // arm names again is the payload storage of that local, so `move q` takes the value and zeroes
                         // the payload (the local's drop then frees nothing twice)
                         let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        self.payload_slots.insert(gp.clone());
                         bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
                     } else if let Some(slot) = self.gmatch_reassigned(st_, &ty, &arm.body)? {
                         // SD-LANG-17 end audit (B): the arm reassigns the owned `Option<P>` scrutinee, whose
@@ -5394,6 +5399,7 @@ impl<'a> FnGen<'a> {
                         // drop of `o` frees nothing twice (before, q was a bare SSA aggregate and a move loaded it
                         // as if it were a pointer)
                         let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        self.payload_slots.insert(gp.clone());
                         bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
                     } else {
                     let v = self.get(sv, &ty, 1, &x, false)?;
@@ -5405,7 +5411,13 @@ impl<'a> FnGen<'a> {
                     bind.push((b0.clone(), Bind::Ssa(v)));
                 }
             }
-            if self.run_block_with_owner(&arm.body, bind, false, owner)? {
+            let slots: Vec<String> = bind.iter().filter_map(|(_, b)| match b { Bind::Slot(v) => Some(v.a.clone()), _ => None }).collect();
+            let reached = self.run_block_with_owner(&arm.body, bind, false, owner)?;
+            // a binder owns its payload slot only inside its own arm
+            for a in &slots {
+                self.payload_slots.remove(a);
+            }
+            if reached {
                 self.br(&end)?;
                 reach = true;
             }
@@ -5430,7 +5442,8 @@ impl<'a> FnGen<'a> {
             return Ok(None);
         }
         let Bind::Slot(rs) = self.lookup(&rv.name)? else { return Ok(None) };
-        if rs.k != Kind::Agg || !self.owned_slot(&rs) {
+        // LG7-3 (audit F1): the root may be an owning `Some(b)` binder (its payload slot), not only an owned local
+        if rs.k != Kind::Agg || !(self.owned_slot(&rs) || self.payload_slots.contains(&rs.a)) {
             return Ok(None);
         }
         let mut named = HashSet::new();

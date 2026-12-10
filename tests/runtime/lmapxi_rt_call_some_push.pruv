@@ -1,0 +1,103 @@
+// LG7-3 (LMAPXI-G1, R-6e-31g): a user call returning an owned Option<Row> used directly as a `match` / `if let`
+// scrutinee is evaluated once; the Some binder owns the record and `move row` hands it to vec_push without a copy
+// (Rust `if let Some(row) = find(n) { out.push(row); }`). Both tags, an early return inside the arm (the unmoved
+// binder is dropped once) and an arm that only reads the binder (dropped once at the end of the arm). Audit F1: the
+// binder of `match b.inner` inside the arm (and inside the arm of an owned local's match) moves the inner payload out of
+// its storage, so LLVM zeroes it there and the outer drop frees nothing twice.
+pub struct Row { id: i64, name: String }
+
+fn find(n: i64) -> Option<Row> ! alloc {
+  if n <= 0 { return None; }
+  if n % 2 == 0 { return Some(Row { id: n, name: string_from("even") }); }
+  return Some(Row { id: n, name: string_from("odd") });
+}
+
+// both tags in a loop, direct push of the moved binder
+fn collect(n: i64) -> Vec<Row> ! alloc requires 0 <= n && n <= 100 ensures len(result) <= n {
+  let mut out: Vec<Row> = vec_new::<Row>();
+  for i in 0..n invariant len(out) <= i {
+    match find(i) {
+      Some(row) => { out = vec_push::<Row>(move out, move row); }
+      None => {}
+    }
+  }
+  return move out;
+}
+
+// `if let` form; an early return inside the arm leaves the binder unmoved
+fn upto(n: i64, stop: i64) -> Vec<Row> ! alloc requires 0 <= n && n <= 100 ensures len(result) <= n {
+  let mut out: Vec<Row> = vec_new::<Row>();
+  for i in 0..n invariant len(out) <= i {
+    if let Some(row) = find(i) {
+      if row.id == stop { return move out; }
+      out = vec_push::<Row>(move out, move row);
+    }
+  }
+  return move out;
+}
+
+// an arm that only reads the binder
+fn weigh(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures 0 - 1 <= result && result <= 1000 {
+  match find(n) {
+    Some(row) => { if row.id < 0 || row.id > 90 || len(row.name) > 9 { return 0; } return row.id * 10 + len(row.name); }
+    None => { return 0 - 1; }
+  }
+}
+
+fn sum(v: Vec<Row>) -> i64 requires len(v) <= 100 ensures 0 - 1 <= result && result <= 100000000 {
+  let mut s: i64 = 0;
+  for i in 0..len(v) invariant s >= 0 && s <= i * 1000000 {
+    let r: ref Row = vec_get::<Row>(v, i);
+    if r.id < 0 || r.id > 1000 || len(r.name) > 9 { return 0 - 1; }
+    s = s + r.id * 100 + len(r.name);
+  }
+  return s;
+}
+
+struct BoxRow { inner: Option<Row>, k: i64 }
+
+fn boxed(n: i64) -> Option<BoxRow> ! alloc {
+  if n <= 0 { return None; }
+  return Some(BoxRow { inner: find(n), k: n });
+}
+
+fn nested(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures 0 <= result && result <= 1 {
+  let mut out: Vec<Row> = vec_new::<Row>();
+  match boxed(n) {
+    Some(b) => { match b.inner { Some(row) => { out = vec_push::<Row>(move out, move row); } None => {} } }
+    None => {}
+  }
+  if len(out) > 1 { return 0; }
+  return len(out);
+}
+
+fn nested_local(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures 0 <= result && result <= 1 {
+  let mut out: Vec<Row> = vec_new::<Row>();
+  let o: Option<BoxRow> = boxed(n);
+  match o {
+    Some(b) => { match b.inner { Some(row) => { out = vec_push::<Row>(move out, move row); } None => {} } }
+    None => {}
+  }
+  if len(out) > 1 { return 0; }
+  return len(out);
+}
+
+// the inner binder only read, or left by an early return inside the inner arm: dropped once with the outer temporary
+fn nested_keep(n: i64, stop: i64) -> i64 ! alloc requires 0 <= n && n <= 100 ensures 0 <= result && result <= 100 {
+  match boxed(n) {
+    Some(b) => { match b.inner { Some(row) => { if row.id == stop { return 1; } if len(row.name) > 9 { return 0; } return len(row.name); } None => {} } }
+    None => {}
+  }
+  return 0;
+}
+
+pub fn run(n: i64) -> i64 ! alloc requires 0 <= n && n <= 20 {
+  let a: Vec<Row> = collect(n);
+  let b: Vec<Row> = upto(n, 3);
+  let w: i64 = weigh(n) + weigh(0);
+  let sa: i64 = sum(a);
+  let sb: i64 = sum(b);
+  if sa < 0 || sa > 99999 || sb < 0 || sb > 999999 { return 0; }
+  let k: i64 = nested(n) + 2 * nested_local(n) + 4 * nested_keep(n, n) + 8 * nested_keep(n, 0 - 1);
+  return k * 100000000000000 + sa * 1000000000 + sb * 1000 + w;
+}

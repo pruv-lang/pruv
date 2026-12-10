@@ -1546,9 +1546,12 @@ impl<'a> Ownership<'a> {
             }
             Stmt::Match(m) => {
                 let scrutinee_ty = crate::llvmgen::expr_ty(&m.scrutinee).as_deref().map(GType::from_key);
-                // R-6e-31g: an Option over a tracked owned record moves its payload into the arm binder
+                // R-6e-31g: an Option over a tracked owned record moves its payload into the arm binder;
+                // LG7-3 (LMAPXI-G1): so does the owned result of a user call (`match find(n)`, Rust
+                // `if let Some(row) = find(n)`); a builtin accessor result stays a borrow
                 let owned_payload = self.owned_option_payload(scrutinee_ty.as_ref())
-                    .filter(|_| self.tracked_root(&m.scrutinee, &st));
+                    .filter(|_| self.tracked_root(&m.scrutinee, &st)
+                        || matches!(&m.scrutinee, Expr::Call(c) if self.funcs.contains_key(&c.name)));
                 // R-6e-31h (SD-LANG-12): a borrowed read of a String / array payload views it and moves nothing
                 let owned_result = !m.borrow && (scrutinee_ty.as_ref().is_some_and(GType::owns_string) || owned_payload.is_some());
                 if owned_payload.is_some() {
