@@ -1,7 +1,8 @@
-"""Run the pinned Lair oracle, Pruv mutants and local timing samples."""
+"""Run the Lair oracle at LAIR_COMMIT, the Pruv mutants and local timing samples."""
 import argparse
 from collections import Counter
 import difflib
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -15,14 +16,33 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/codexact.rs"
-LAIR = Path("/Users/spica4345/Projects/lair")
-PIN = "50cca85c"
+LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
+LAIR_COMMIT = "dc75b4738"
 SOURCE = "src/backend/codex-activity.ts"
-CELLS = ("agent_next", "title_cut_range", "web_kind")
+SHARED = "src/shared/session-run.ts"
+# (path, first line, last line, sha256 of those lines joined by "\n"): the whole judged module, its host-return line
+# (the judge adds an inspection call before it) and ACTIVITY_READ_PATHS_MAX.
+RANGES = [
+    (SOURCE, 1, 635, "9166763b39c5ebe270f7c79425c7bdb69a4b7f4c59b1e3923cc9938d41c4f22a"),
+    (SOURCE, 634, 634, "e2b4dd2261f598e90be34ed57cdafd5870f80f44d2f885c57edd8dd4c502a197"),
+    (SHARED, 131, 131, "2867f6c689a8c82d02e4bb660ba85cd3f3d5b43ff9a2e4717c1df285189d406a"),
+]
+CELLS = ("agent_next", "title_cut_range", "web_kind", "read_paths", "command_action")
 MUTANTS = (
-    ("closed-sets-completion", "flags = 16;\n            }", "flags = 0;\n            }"),
-    ("last-query-source", "if len(first) > 0 { return 3; }", "if len(first) > 0 { return 0; }"),
+    ("closed-sets-completion", "state = ActivityState::Closed;\n                    completed_at = true;",
+     "state = ActivityState::Closed;\n                    completed_at = false;"),
+    ("last-query-source", "if len(first) > 0 { return Some(QuerySource::FirstQuery); }", "if len(first) > 0 { return None; }"),
     ("bold-line-terminator", "if s[i] == 13 { return false; }", "if s[i] == 10 { return false; }"),
+    ("read-paths-max-21", "{ return 20; }", "{ return 21; }"),
+    ("search-keeps-read-paths", "if action != CommandAction::Read { return move out; }",
+     "if action == CommandAction::List { return move out; }"),
+    ("duplicate-paths-kept", "if string_eq(other, path) { return true; }", "if string_eq(other, path) { return false; }"),
+    ("empty-path-kept", "if len(path) > 0 && !path_seen", "if !path_seen"),
+    ("other-kinds-equal", "return string_eq(x, y);", "return true;"),
+    ("completed-resets", "drop_error = next == ActivityState::Completed;",
+     "drop_error = next == ActivityState::Completed;\n                reset = next == ActivityState::Completed;"),
+    ("declined-dropped", 'if string_eq(status, "declined") { return Some(ActivityState::Declined); }',
+     'if string_eq(status, "declined") { return None; }'),
 )
 
 
@@ -34,31 +54,86 @@ def checked(args):
 
 
 def normalize_hand(text):
-    text = re.sub(r"    pub (\w+:)", r"    \1", text)
-    text = text.replace("&Vec<String>", "Vec<String>").replace("&str", "str")
-    text = re.sub(r"&\[(i64|bool)\]", r"[\1]", text)
-    text = re.sub(r"&(\w+)\[([\w.]+) as usize\.\.([\w.]+) as usize\]", r"subview(\1, \2, \3)", text)
+    """Hand Rust spelled as Pruv spells it; anything left over is a structure difference."""
+    text = re.sub(r"(?m)^\s*(?://|#!?\[)[^\n]*\n", "", text)
+    text = re.sub(r"(?m)^(    )pub (\w+:)", r"\1\2", text)
+    text = re.sub(r"let (\w+): &str = &(\w+)\[(\w+)\];", r"let \1: ref str = vec_get::<String>(\2, i64(\3));", text)
+    text = re.sub(r"let (\w+): &(\w+Part) = &(\w+)\[0\];", r"let \1: ref \2 = vec_get::<\2>(\3, 0);", text)
+    text = re.sub(r"let (\w+): &(\w+Part) = &(\w+)\[(\w+)\];", r"let \1: ref \2 = vec_get::<\2>(\3, i64(\4));", text)
+    text = re.sub(r"let (\w+): &str = &(\w+)\.(\w+);", r"let \1: ref str = \2.\3;", text)
+    text = text.replace("let j: usize = kept[k];", "let j: usize = vec_get::<usize>(kept, i64(k));")
+    text = re.sub(r"(\w+): &(CommandPart)\b", r"\1: ref \2", text)
+    text = re.sub(r"&Vec<(\w+)>", r"Vec<\1>", text)
+    text = text.replace("&str", "str").replace("match &", "match ")
+    text = text.replace("return x == y;", "return string_eq(x, y);").replace("other == path", "string_eq(other, path)")
+    text = text.replace("path_seen(parts, &out, path)", "path_seen(parts, out, path)")
+    text = re.sub(r"&(\w+)\[([\w.]+)\.\.([\w.]+)\]", r"subview(\1, i64(\2), i64(\3))", text)
     text = text.replace(".as_bytes()", "")
-    text = re.sub(r"\[\(([^)]+)\) as usize\](?: as i64)?", r"[\1]", text)
-    text = re.sub(r"\[([\w.]+) as usize\](?: as i64)?", r"[\1]", text)
-    text = re.sub(r"(\w+)\.len\(\) as i64", r"len(\1)", text)
-    text = re.sub(r"(\w+)\.is_char_boundary\(([\w.]+) as usize\)", r"is_char_boundary(\1, \2)", text)
-    text = re.sub(r"let (\w+): str = &(\w+)\[i\];", r"let \1: ref str = vec_get::<String>(\2, i);", text)
+    text = re.sub(r"(\w+)\.len\(\)", r"len(\1)", text)
+    text = re.sub(r"(\w+)\.is_char_boundary\(([\w.]+)\)", r"is_char_boundary(\1, i64(\2))", text)
     text = re.sub(r'(\w+) == ("[^"]*")', r"string_eq(\1, \2)", text)
-    text = text.replace("Span { start, end, cut }", "Span { start: start, end: end, cut: cut }")
-    text = text.replace("String::new()", "string_new()").replace("return out;", "return move out;")
-    text = re.sub(r"out.push_str\(([^;]+)\);", r"out = string_push_str(move out, \1);", text)
+    text = re.sub(r"(Span|AgentStep) \{ (\w+(?:, \w+)+) \}",
+                  lambda m: m[1] + " { " + ", ".join(f"{n}: {n}" for n in m[2].split(", ")) + " }", text)
+    text = text.replace("String::new()", "string_new()").replace("Vec::new()", "vec_new::<usize>()")
+    text = text.replace("return out;", "return move out;")
+    text = re.sub(r"out\.push_str\(([^;]+)\);", r"out = string_push_str(move out, \1);", text)
+    text = re.sub(r"out\.push\(([^;]+?)\);", r"out = vec_push::<usize>(move out, \1);", text)
     return text.replace("trimmed(&out)", "trimmed(out)")
 
 
 def check_structure():
-    actual = re.sub(r"^\s*(?:requires|ensures|invariant|decreases) [^\n]*\n", "", ROOT.read_text(), flags=re.M)
-    actual = actual.replace(" ! alloc", "")
-    expected = normalize_hand(HAND.read_text())
+    """Whole text (every fn and type, in order) after the spelling rules, then per fn the loop / allocation counts."""
+    root = re.sub(r"(?m)^\s*//[^\n]*\n", "", ROOT.read_text())
+    hand = re.sub(r"(?m)^\s*//[^\n]*\n", "", HAND.read_text())
+    actual = re.sub(r"(?m)^\s*(?:requires|ensures|invariant|decreases) [^\n]*\n", "", root).replace(" ! alloc", "")
+    # a loop head and its brace are on separate lines in Pruv only because the invariants sit between them
+    expected = normalize_hand(hand)
     if actual.split() != expected.split():
-        diff = difflib.unified_diff(expected.split(), actual.split(), fromfile="hand", tofile="Pruv")
-        raise RuntimeError("Structure mismatch\n" + "\n".join(diff))
-    print("structure: 0 differences", flush=True)
+        diff = difflib.unified_diff(expected.split(), actual.split(), fromfile="hand", tofile="Pruv", lineterm="")
+        raise RuntimeError("Structure mismatch\n" + "\n".join(list(diff)[:80]))
+
+    names = r"(?m)^(?:pub )?fn (\w+)"
+    types = r"(?m)^(?:pub )?(struct|enum) (\w+)"
+    fns, kinds = re.findall(names, hand), re.findall(types, hand)
+    if fns != re.findall(names, root) or kinds != re.findall(types, root):
+        raise RuntimeError("Structure mismatch: fn or type list")
+
+    def counts(source, name, allocations):
+        start = re.search(rf"(?m)^(?:pub )?fn {name}\b", source).start()
+        following = re.search(r"(?m)^(?:pub )?(?:fn|struct|enum) ", source[start + 4:])
+        body = source[start:start + 4 + following.start() if following else len(source)]
+        return len(re.findall(r"(?m)^\s*while ", body)), len(re.findall(allocations, body))
+
+    for name in fns:
+        left = counts(hand, name, r"String::new\(|Vec::new\(|\.push\(|\.push_str\(")
+        right = counts(root, name, r"string_new\(|vec_new::|vec_push::|string_push_str\(")
+        if left != right:
+            raise RuntimeError(f"Structure mismatch in {name}: hand loops/allocs {left}, Pruv {right}")
+    print(f"structure: 0 differences ({len(fns)} fns, {len(kinds)} types)", flush=True)
+
+
+def lair_sources(work, lair_copy):
+    """The judged files, every range checked by line number and sha256."""
+    texts = {}
+    for path in (SOURCE, SHARED):
+        if lair_copy:
+            texts[path] = (lair_copy / path).read_bytes()
+        else:
+            texts[path] = subprocess.run(["git", "-C", LAIR, "show", f"{LAIR_COMMIT}:{path}"],
+                                         capture_output=True, check=True, timeout=30).stdout
+        texts[path] = texts[path].decode().replace("\r\n", "\n")
+    cuts = []
+    for path, first, last, digest in RANGES:
+        cut = "\n".join(texts[path].split("\n")[first - 1:last])
+        if hashlib.sha256(cut.encode()).hexdigest() != digest:
+            raise RuntimeError(f"pinned Lair source mismatch: {path}:{first}-{last}")
+        cuts.append(cut)
+    source = work / "codex-activity.ts"
+    source.write_bytes(texts[SOURCE].encode())
+    limit = work / "read-paths-max.ts"
+    limit.write_bytes((cuts[2] + "\n").encode())
+    print(f"source: {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)", flush=True)
+    return source, limit, RANGES[1][1]
 
 
 def load_tools(work):
@@ -109,6 +184,18 @@ def compare(runner, wire, fixtures, mutant=False):
     return differences
 
 
+def memory(runner, cell, lane_name):
+    """allocations and peak heap of one pass, and the max RSS (KB) of that process"""
+    process = subprocess.Popen([str(runner), "mem", cell, lane_name], stdout=subprocess.PIPE, text=True)
+    output = process.stdout.read()
+    _, status, usage = os.wait4(process.pid, 0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    if process.returncode:
+        raise RuntimeError(f"mem {cell} {lane_name} failed")
+    allocs, peak = map(int, output.split())
+    return allocs, peak, usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+
+
 def test_mutants(toolchain, work, backend, wire, fixtures):
     failed = False
     original = ROOT.read_text()
@@ -153,18 +240,11 @@ def main():
         fixtures = []
         wire = work / "cases.txt"
         if args.only != "perf":
-            if args.lair_copy:
-                source = args.lair_copy / SOURCE
-            else:
-                source = work / SOURCE
-                source.parent.mkdir(parents=True)
-                result = subprocess.run(["git", "-C", LAIR, "show", f"{PIN}:{SOURCE}"],
-                                        capture_output=True, check=True, timeout=30)
-                source.write_bytes(result.stdout)
-            checked(["node", HERE / "judge.mjs", source, wire, args.seed, args.random])
+            source, limit, hook = lair_sources(work, args.lair_copy)
+            output = checked(["node", HERE / "judge.mjs", source, limit, hook, wire, args.seed, args.random])
             fixtures = [line.split("\t") for line in wire.read_text().splitlines()]
             kd = Counter(row[2] for row in fixtures if row[2] != "-")
-            print(f"Node judge {PIN}: {len(fixtures)} cases, seed {args.seed}, {dict(kd)}", flush=True)
+            print(f"Node judge {LAIR_COMMIT}: {len(fixtures)} cases ({output.strip()}), seed {args.seed}, {dict(kd)}", flush=True)
 
         failed = False
         for backend in ("rust", "llvm"):
@@ -184,7 +264,9 @@ def main():
                 if args.only in (None, "perf"):
                     for cell in cells:
                         hand, pruv = map(int, checked([runner, "perf", args.rounds, cell]).split())
-                        print(f"rs/{backend} {cell} smoke, loaded: {pruv / hand:.3f}x ({hand} ns hand, {pruv} ns Pruv)", flush=True)
+                        (ha, hp, hr), (pa, pp, pr) = memory(runner, cell, "hand"), memory(runner, cell, "pruv")
+                        print(f"rs/{backend} {cell} smoke: {pruv / hand:.3f}x ({hand} ns hand, {pruv} ns Pruv); "
+                              f"allocs {pa}/{ha}, peak heap {pp}/{hp}, max RSS KB {pr}/{hr} (Pruv/hand)", flush=True)
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
                 print(f"rs/{backend}: {error}", file=sys.stderr, flush=True)
                 failed = True

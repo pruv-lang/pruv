@@ -1,71 +1,129 @@
+pub enum ActivityState { Starting, Running, Completed, Failed, Interrupted, Closed, Unconfirmed, Declined }
+pub enum PlanMark { Blank, Completed, InProgress }
+pub enum CommandAction { Read, Search, List }
+pub enum WebKind { Search, Open, Find }
+pub enum WebStatus { Failed, Ok, Empty, Unknown }
+pub enum QuerySource { Action, Value, FirstQuery }
+pub enum TruncatedPatch { Keep, Set, Delete }
+pub enum MessageSource { Text, Draft }
+pub enum ReasoningSource { Final, Collected }
+pub enum ShownSource { Fallback, Joined }
+pub enum OutputSource { Aggregated, Collected }
+pub enum BodyStatus { Running, Completed }
+pub enum PartKind { Read, Search, ListFiles, Other, Absent }
+
 pub struct Span {
-    start: i64,
-    end: i64,
+    start: usize,
+    end: usize,
     cut: bool,
 }
 
-fn span(start: i64, end: i64, cut: bool) -> Span
+pub struct AgentStep {
+    state: ActivityState,
+    reset: bool,
+    completed_at: bool,
+    drop_error: bool,
+    ended: bool,
+}
+
+pub struct WebResultShape {
+    title: bool,
+    snippet: bool,
+}
+
+pub struct CommandPart {
+    kind: PartKind,
+    other: String,
+    command: Option<String>,
+    path: Option<String>,
+}
+
+pub struct ContentPart {
+    text: Option<String>,
+    kind: Option<String>,
+}
+
+fn span(start: usize, end: usize, cut: bool) -> Span
     ensures result.start == start && result.end == end && result.cut == cut
 {
     return Span { start: start, end: end, cut: cut };
 }
 
-pub fn title_limit() -> i64
+pub fn title_limit() -> usize
     ensures result == 300
 { return 300; }
 
-pub fn native_limit() -> i64
+pub fn native_limit() -> usize
     ensures result == 10
 { return 10; }
 
-pub fn native_task_limit() -> i64
+pub fn native_task_limit() -> usize
     ensures result == 20000
 { return 20000; }
 
-pub fn native_result_limit() -> i64
+pub fn native_result_limit() -> usize
     ensures result == 200000
 { return 200000; }
 
-pub fn native_error_limit() -> i64
+pub fn native_error_limit() -> usize
     ensures result == 500
 { return 500; }
 
-pub fn detail_limit() -> i64
+pub fn detail_limit() -> usize
     ensures result == 2000
 { return 2000; }
 
-pub fn live_interval() -> i64
+pub fn live_interval() -> usize
     ensures result == 200
 { return 200; }
 
-pub fn native_terminal(state: i64) -> bool
-    ensures result == (3 <= state && state <= 6)
+pub fn read_paths_max() -> usize
+    ensures result == 20
+{ return 20; }
+
+fn ended_state(state: ActivityState) -> bool
+    ensures result == (state == ActivityState::Completed || state == ActivityState::Failed || state == ActivityState::Interrupted)
 {
-    return 3 <= state && state <= 6;
+    return state == ActivityState::Completed || state == ActivityState::Failed || state == ActivityState::Interrupted;
 }
 
-fn units_at(s: str, i: i64) -> i64
-    requires 0 <= i && i < len(s)
-    ensures 0 <= result && result <= 2
+fn terminal_state(state: ActivityState) -> bool
+    ensures result == (state == ActivityState::Completed || state == ActivityState::Failed || state == ActivityState::Interrupted || state == ActivityState::Closed)
+{
+    return ended_state(state) || state == ActivityState::Closed;
+}
+
+pub fn native_terminal(state: Option<ActivityState>) -> bool
+    ensures result == (is_some(state) && (some_val(state) == ActivityState::Completed || some_val(state) == ActivityState::Failed || some_val(state) == ActivityState::Interrupted || some_val(state) == ActivityState::Closed))
+{
+    match state {
+        Some(value) => { return terminal_state(value); }
+        None => { return false; }
+    }
+}
+
+fn units_at(s: str, i: usize) -> usize
+    requires i < len(s)
+    ensures result <= 2
     ensures (s[i] < 128 || (192 <= s[i] && s[i] < 240)) ==> result == 1
     ensures s[i] >= 240 ==> result == 2
     ensures (128 <= s[i] && s[i] < 192) ==> result == 0
 {
-    let byte: i64 = s[i];
+    let byte: u8 = s[i];
     if byte < 128 || (byte >= 192 && byte < 240) { return 1; }
     if byte >= 240 { return 2; }
     return 0;
 }
 
-fn units(s: str) -> i64
+fn units(s: str) -> usize
     ensures result == count(k in 0..len(s): s[k] < 128 || s[k] >= 192) + count(k in 0..len(s): s[k] >= 240)
 {
-    let mut i: i64 = 0;
-    let mut count: i64 = 0;
+    let mut i: usize = 0;
+    let mut count: usize = 0;
     while i < len(s)
-        invariant 0 <= i && i <= len(s)
-        invariant 0 <= count && count <= 2 * i
-        invariant count == count(k in 0..i: s[k] < 128 || s[k] >= 192) + count(k in 0..i: s[k] >= 240)
+        invariant i <= len(s)
+        invariant count <= 2 * i
+        invariant count == count(k in 0..i64(i): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(i): s[k] >= 240)
         decreases len(s) - i
     {
         count = count + units_at(s, i);
@@ -74,22 +132,21 @@ fn units(s: str) -> i64
     return count;
 }
 
-fn prefix(s: str, limit: i64) -> i64
-    requires limit >= 0
-    ensures 0 <= result && result <= len(s)
-    ensures is_char_boundary(s, result)
-    ensures count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240) <= limit
-    ensures result < len(s) ==> count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240) + 1 + count(k in result..result + 1: s[k] >= 240) > limit
+fn prefix(s: str, limit: usize) -> usize
+    ensures result <= len(s)
+    ensures is_char_boundary(s, i64(result))
+    ensures count(k in 0..i64(result): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(result): s[k] >= 240) <= limit
+    ensures result < len(s) ==> count(k in 0..i64(result): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(result): s[k] >= 240) + 1 + count(k in i64(result)..i64(result) + 1: s[k] >= 240) > limit
 {
-    let mut i: i64 = 0;
-    let mut count: i64 = 0;
+    let mut i: usize = 0;
+    let mut count: usize = 0;
     while i < len(s)
-        invariant 0 <= i && i <= len(s)
-        invariant 0 <= count && count <= 2 * i && count <= limit
-        invariant count == count(k in 0..i: s[k] < 128 || s[k] >= 192) + count(k in 0..i: s[k] >= 240)
+        invariant i <= len(s)
+        invariant count <= 2 * i && count <= limit
+        invariant count == count(k in 0..i64(i): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(i): s[k] >= 240)
         decreases len(s) - i
     {
-        let size: i64 = units_at(s, i);
+        let size: usize = units_at(s, i);
         if count + size > limit { return i; }
         count = count + size;
         i = i + 1;
@@ -97,34 +154,34 @@ fn prefix(s: str, limit: i64) -> i64
     return len(s);
 }
 
-pub fn head_len(s: str) -> i64
-    ensures 0 <= result && result <= len(s)
-    ensures is_char_boundary(s, result)
-    ensures count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240) <= 2000
-    ensures result < len(s) ==> count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240) + 1 + count(k in result..result + 1: s[k] >= 240) > 2000
+pub fn head_len(s: str) -> usize
+    ensures result <= len(s)
+    ensures is_char_boundary(s, i64(result))
+    ensures count(k in 0..i64(result): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(result): s[k] >= 240) <= 2000
+    ensures result < len(s) ==> count(k in 0..i64(result): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(result): s[k] >= 240) + 1 + count(k in i64(result)..i64(result) + 1: s[k] >= 240) > 2000
 {
     return prefix(s, detail_limit());
 }
 
-pub fn tail_start(s: str) -> i64
-    ensures 0 <= result && result <= len(s)
-    ensures is_char_boundary(s, result)
-    ensures count(k in result..len(s): s[k] < 128 || s[k] >= 192) + count(k in result..len(s): s[k] >= 240) <= 2000
-    ensures result > 0 ==> count(k in result..len(s): s[k] < 128 || s[k] >= 192) + count(k in result..len(s): s[k] >= 240) >= 1999
+pub fn tail_start(s: str) -> usize
+    ensures result <= len(s)
+    ensures is_char_boundary(s, i64(result))
+    ensures count(k in i64(result)..len(s): s[k] < 128 || s[k] >= 192) + count(k in i64(result)..len(s): s[k] >= 240) <= 2000
+    ensures result > 0 ==> count(k in i64(result)..len(s): s[k] < 128 || s[k] >= 192) + count(k in i64(result)..len(s): s[k] >= 240) >= 1999
 {
-    let mut i: i64 = len(s);
-    let mut boundary: i64 = i;
-    let mut count: i64 = 0;
+    let mut i: usize = len(s);
+    let mut boundary: usize = i;
+    let mut count: usize = 0;
     while i > 0
-        invariant 0 <= i && i <= len(s)
+        invariant i <= len(s)
         invariant i <= boundary && boundary <= len(s)
-        invariant is_char_boundary(s, boundary)
-        invariant count == count(k in boundary..len(s): s[k] < 128 || s[k] >= 192) + count(k in boundary..len(s): s[k] >= 240)
-        invariant 0 <= count && count <= 2000
-        invariant count == count(k in i..len(s): s[k] < 128 || s[k] >= 192) + count(k in i..len(s): s[k] >= 240)
+        invariant is_char_boundary(s, i64(boundary))
+        invariant count == count(k in i64(boundary)..len(s): s[k] < 128 || s[k] >= 192) + count(k in i64(boundary)..len(s): s[k] >= 240)
+        invariant count <= 2000
+        invariant count == count(k in i64(i)..len(s): s[k] < 128 || s[k] >= 192) + count(k in i64(i)..len(s): s[k] >= 240)
         decreases i
     {
-        let size: i64 = units_at(s, i - 1);
+        let size: usize = units_at(s, i - 1);
         if count + size > detail_limit() { return boundary; }
         if size > 0 { boundary = i - 1; }
         count = count + size;
@@ -133,23 +190,23 @@ pub fn tail_start(s: str) -> i64
     return 0;
 }
 
-pub fn web_cut(s: str) -> i64
-    ensures 0 <= result && result <= len(s)
-    ensures is_char_boundary(s, result)
-    ensures count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240) <= 300
-    ensures result < len(s) ==> count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240) + 1 + count(k in result..result + 1: s[k] >= 240) > 300
+pub fn web_cut(s: str) -> usize
+    ensures result <= len(s)
+    ensures is_char_boundary(s, i64(result))
+    ensures count(k in 0..i64(result): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(result): s[k] >= 240) <= 300
+    ensures result < len(s) ==> count(k in 0..i64(result): s[k] < 128 || s[k] >= 192) + count(k in 0..i64(result): s[k] >= 240) + 1 + count(k in i64(result)..i64(result) + 1: s[k] >= 240) > 300
 {
     return prefix(s, title_limit());
 }
 
 // ECMAScript whitespace from bench/l3/pkgs/text/text.pruv.
-fn ws_at(head: str, p: i64) -> i64
-    requires 0 <= p && p <= len(head)
+fn ws_at(head: str, p: usize) -> usize
+    requires p <= len(head)
     ensures p < len(head) && 32 < head[p] && head[p] < 128 ==> result == 0
-    ensures 0 <= result && result <= 3 && result <= len(head) - p
+    ensures result <= 3 && result <= len(head) - p
 {
     if p >= len(head) { return 0; }
-    let b: i64 = head[p];
+    let b: u8 = head[p];
     if (9 <= b && b <= 13) || b == 32 { return 1; }
     if b == 194 {
         if p + 1 < len(head) && head[p + 1] == 160 { return 2; }
@@ -157,10 +214,10 @@ fn ws_at(head: str, p: i64) -> i64
     }
     if b != 225 && b != 226 && b != 227 && b != 239 { return 0; }
     if len(head) - p < 3 { return 0; }
-    let c: i64 = head[p + 1];
+    let c: u8 = head[p + 1];
     if b == 225 && c == 154 && head[p + 2] == 128 { return 3; }
     if b == 226 {
-        let d: i64 = head[p + 2];
+        let d: u8 = head[p + 2];
         if c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 3; }
         if c == 129 && d == 159 { return 3; }
     }
@@ -169,30 +226,30 @@ fn ws_at(head: str, p: i64) -> i64
     return 0;
 }
 
-fn trim(s: str, start: i64, end: i64) -> Span
-    requires 0 <= start && start <= end && end <= len(s)
+fn trim(s: str, start: usize, end: usize) -> Span
+    requires start <= end && end <= len(s)
     ensures start <= result.start && result.start <= result.end && result.end <= end
     ensures end == start + 1 && 32 < s[start] && s[start] < 128 ==> result.start == start && result.end == end
     ensures start == end ==> result.start == start && result.end == end
 {
-    let mut first: i64 = start;
+    let mut first: usize = start;
     while first < end
         invariant start <= first && first <= end
         invariant end == start + 1 && 32 < s[start] && s[start] < 128 ==> first == start
         decreases end - first
     {
-        let width: i64 = ws_at(s, first);
+        let width: usize = ws_at(s, first);
         if width == 0 || width > end - first { break; }
         first = first + width;
     }
-    let mut last: i64 = first;
-    let mut i: i64 = first;
+    let mut last: usize = first;
+    let mut i: usize = first;
     while i < end
         invariant start <= first && first <= last && last <= i && i <= end
         invariant end == start + 1 && 32 < s[start] && s[start] < 128 ==> last == i
         decreases end - i
     {
-        let width: i64 = ws_at(s, i);
+        let width: usize = ws_at(s, i);
         if width == 0 || width > end - i {
             i = i + 1;
             last = i;
@@ -203,16 +260,16 @@ fn trim(s: str, start: i64, end: i64) -> Span
     return span(first, last, false);
 }
 
-fn line_end(s: str, start: i64) -> i64
-    requires 0 <= start && start <= len(s)
+fn line_end(s: str, start: usize) -> usize
+    requires start <= len(s)
     ensures start <= result && result <= len(s)
     ensures result < len(s) ==> s[result] == 10
-    ensures forall k in start..result: s[k] != 10
+    ensures forall k in i64(start)..i64(result): s[k] != 10
 {
-    let mut end: i64 = start;
+    let mut end: usize = start;
     while end < len(s) && s[end] != 10
         invariant start <= end && end <= len(s)
-        invariant forall k in start..end: s[k] != 10
+        invariant forall k in i64(start)..i64(end): s[k] != 10
         decreases len(s) - end
     {
         end = end + 1;
@@ -220,21 +277,21 @@ fn line_end(s: str, start: i64) -> i64
     return end;
 }
 
-fn first_line(s: str, start: i64) -> Span
-    requires 0 <= start && start <= len(s)
+fn first_line(s: str, start: usize) -> Span
+    requires start <= len(s)
     ensures start <= result.start && result.start <= result.end && result.end <= len(s)
     ensures start == 0 && len(s) == 1 && 32 < s[0] && s[0] < 128 ==> result.start == 0 && result.end == 1
     ensures start == len(s) ==> result.start == start && result.end == start
     ensures start < len(s) && 32 < s[start] && s[start] < 128 && (start + 1 == len(s) || s[start + 1] == 10) ==> result.start == start && result.end == start + 1
 {
-    let mut i: i64 = start;
+    let mut i: usize = start;
     while i < len(s)
         invariant start <= i && i <= len(s)
         invariant start == 0 && len(s) == 1 && 32 < s[0] && s[0] < 128 ==> i == 0
         invariant start < len(s) && 32 < s[start] && s[start] < 128 && (start + 1 == len(s) || s[start + 1] == 10) ==> i == start
         decreases len(s) - i
     {
-        let end: i64 = line_end(s, i);
+        let end: usize = line_end(s, i);
         let line: Span = trim(s, i, end);
         if line.start < line.end { return line; }
         if end == len(s) { return span(end, end, false); }
@@ -243,8 +300,8 @@ fn first_line(s: str, start: i64) -> Span
     return span(i, i, false);
 }
 
-fn bold(s: str, start: i64, end: i64) -> bool
-    requires 0 <= start && start <= end && end <= len(s)
+fn bold(s: str, start: usize, end: usize) -> bool
+    requires start <= end && end <= len(s)
     ensures end - start < 5 ==> !result
     ensures end - start == 5 && s[start] == 42 && s[start + 1] == 42 && s[start + 2] == 97 && s[start + 3] == 42 && s[start + 4] == 42 ==> result
 {
@@ -253,7 +310,7 @@ fn bold(s: str, start: i64, end: i64) -> bool
         || s[end - 2] != 42 || s[end - 1] != 42 {
         return false;
     }
-    let mut i: i64 = start + 2;
+    let mut i: usize = start + 2;
     while i < end - 2
         invariant start + 2 <= i && i <= end - 2
         decreases end - i
@@ -269,25 +326,25 @@ fn bold(s: str, start: i64, end: i64) -> bool
 }
 
 pub fn title_cut_range(s: str) -> Span
-    ensures 0 <= result.start && result.start <= result.end && result.end <= len(s)
+    ensures result.start <= result.end && result.end <= len(s)
     ensures len(s) == 1 && 32 < s[0] && s[0] < 128 && s[0] != 35 ==> result.start == 0 && result.end == 1 && !result.cut
     ensures len(s) == 0 ==> result.start == 0 && result.end == 0 && !result.cut
 {
     let line: Span = first_line(s, 0);
-    let mut start: i64 = line.start;
-    let mut end: i64 = line.end;
+    let mut start: usize = line.start;
+    let mut end: usize = line.end;
     if start < end && s[start] == 35 {
         while start < end && s[start] == 35
-            invariant 0 <= start && start <= end && end <= len(s)
+            invariant start <= end && end <= len(s)
             decreases end - start
         {
             start = start + 1;
         }
         while start < end
-            invariant 0 <= start && start <= end && end <= len(s)
+            invariant start <= end && end <= len(s)
             decreases end - start
         {
-            let width: i64 = ws_at(s, start);
+            let width: usize = ws_at(s, start);
             if width == 0 || width > end - start { break; }
             start = start + width;
         }
@@ -296,10 +353,10 @@ pub fn title_cut_range(s: str) -> Span
         start = start + 2;
         end = end - 2;
     }
-    if !is_char_boundary(s, start) || !is_char_boundary(s, end) {
+    if !is_char_boundary(s, i64(start)) || !is_char_boundary(s, i64(end)) {
         return span(0, 0, false);
     }
-    let count: i64 = prefix(subview(s, start, end), title_limit());
+    let count: usize = prefix(subview(s, i64(start), i64(end)), title_limit());
     return span(start, start + count, count < end - start);
 }
 
@@ -310,19 +367,19 @@ pub fn title(s: str) -> String ! alloc
 {
     let range: Span = title_cut_range(s);
     let mut out: String = string_new();
-    if is_char_boundary(s, range.start) && is_char_boundary(s, range.end) {
-        out = string_push_str(move out, subview(s, range.start, range.end));
+    if is_char_boundary(s, i64(range.start)) && is_char_boundary(s, i64(range.end)) {
+        out = string_push_str(move out, subview(s, i64(range.start), i64(range.end)));
     }
     if range.cut { out = string_push_str(move out, "…"); }
     return move out;
 }
 
-fn multiple_lines(s: str, end: i64) -> bool
-    requires 0 <= end && end <= len(s)
+fn multiple_lines(s: str, end: usize) -> bool
+    requires end <= len(s)
     ensures end == len(s) ==> !result
     ensures end == 1 && len(s) == 3 && 32 < s[0] && s[0] < 128 && s[1] == 10 && 32 < s[2] && s[2] < 128 ==> result
 {
-    let next: i64 = line_end(s, end);
+    let next: usize = line_end(s, end);
     if next == len(s) { return false; }
     let second: Span = first_line(s, next + 1);
     return second.start < second.end;
@@ -342,130 +399,207 @@ pub fn text_entry_needs_detail(s: str) -> bool
         && s[range.end - 1] == 166);
 }
 
-pub fn status_code(status: str, done: bool) -> i64
-    ensures string_eq(status, "inProgress") ==> result == 2
-    ensures string_eq(status, "completed") ==> result == 3
-    ensures string_eq(status, "failed") ==> result == 4
-    ensures string_eq(status, "interrupted") ==> result == 4
-    ensures string_eq(status, "declined") ==> result == 8
-    ensures !(string_eq(status, "inProgress") || string_eq(status, "completed") || string_eq(status, "failed") || string_eq(status, "interrupted") || string_eq(status, "declined")) && (done) ==> result == 3
-    ensures !(string_eq(status, "inProgress") || string_eq(status, "completed") || string_eq(status, "failed") || string_eq(status, "interrupted") || string_eq(status, "declined")) && (!done) ==> result == 2
+pub fn status(status: str, done: bool) -> Option<ActivityState>
+    ensures string_eq(status, "inProgress") ==> result == Some(ActivityState::Running)
+    ensures string_eq(status, "completed") ==> result == Some(ActivityState::Completed)
+    ensures string_eq(status, "failed") ==> result == Some(ActivityState::Failed)
+    ensures string_eq(status, "interrupted") ==> result == Some(ActivityState::Failed)
+    ensures string_eq(status, "declined") ==> result == Some(ActivityState::Declined)
+    ensures !(string_eq(status, "inProgress") || string_eq(status, "completed") || string_eq(status, "failed") || string_eq(status, "interrupted") || string_eq(status, "declined")) && done ==> result == Some(ActivityState::Completed)
+    ensures !(string_eq(status, "inProgress") || string_eq(status, "completed") || string_eq(status, "failed") || string_eq(status, "interrupted") || string_eq(status, "declined")) && !done ==> result == Some(ActivityState::Running)
 {
-    if string_eq(status, "inProgress") { return 2; }
-    if string_eq(status, "completed") { return 3; }
-    if string_eq(status, "failed") || string_eq(status, "interrupted") { return 4; }
-    if string_eq(status, "declined") { return 8; }
-    if done { return 3; }
-    return 2;
+    if string_eq(status, "inProgress") { return Some(ActivityState::Running); }
+    if string_eq(status, "completed") { return Some(ActivityState::Completed); }
+    if string_eq(status, "failed") || string_eq(status, "interrupted") { return Some(ActivityState::Failed); }
+    if string_eq(status, "declined") { return Some(ActivityState::Declined); }
+    if done { return Some(ActivityState::Completed); }
+    return Some(ActivityState::Running);
 }
 
-pub fn plan_mark_code(status: str) -> i64
-    ensures string_eq(status, "completed") ==> result == 1
-    ensures string_eq(status, "inProgress") ==> result == 2
-    ensures !(string_eq(status, "completed") || string_eq(status, "inProgress")) && (true) ==> result == 0
+pub fn plan_mark(status: str) -> PlanMark
+    ensures string_eq(status, "completed") ==> result == PlanMark::Completed
+    ensures string_eq(status, "inProgress") ==> result == PlanMark::InProgress
+    ensures !(string_eq(status, "completed") || string_eq(status, "inProgress")) ==> result == PlanMark::Blank
 {
-    if string_eq(status, "completed") { return 1; }
-    if string_eq(status, "inProgress") { return 2; }
-    return 0;
+    if string_eq(status, "completed") { return PlanMark::Completed; }
+    if string_eq(status, "inProgress") { return PlanMark::InProgress; }
+    return PlanMark::Blank;
 }
 
-pub fn command_action(kinds: [i64]) -> i64
-    ensures len(kinds) == 0 ==> result == 0
-    ensures len(kinds) > 0 && 1 <= kinds[0] && kinds[0] <= 3 && (forall j in 0..len(kinds): kinds[j] == kinds[0]) ==> result == kinds[0]
-    ensures result != 0 ==> len(kinds) > 0 && result == kinds[0] && 1 <= result && result <= 3 && (forall j in 0..len(kinds): kinds[j] == result)
+fn same_kind(a: ref CommandPart, b: ref CommandPart) -> bool
+    ensures a.kind != b.kind ==> !result
+    ensures a.kind == b.kind && a.kind != PartKind::Other ==> result
+    ensures a.kind == PartKind::Other && b.kind == PartKind::Other ==> result == string_eq(a.other, b.other)
 {
-    if len(kinds) == 0 { return 0; }
-    let kind: i64 = kinds[0];
-    if kind < 1 || kind > 3 { return 0; }
-    let mut i: i64 = 1;
-    while i < len(kinds)
-        invariant 1 <= i && i <= len(kinds)
-        invariant forall j in 0..i: kinds[j] == kind
-        decreases len(kinds) - i
+    if a.kind != b.kind { return false; }
+    if a.kind == PartKind::Other {
+        let x: ref str = a.other;
+        let y: ref str = b.other;
+        return string_eq(x, y);
+    }
+    return true;
+}
+
+pub fn command_action(parts: Vec<CommandPart>) -> Option<CommandAction>
+    ensures len(parts) == 0 ==> !is_some(result)
+    ensures len(parts) > 0 && (forall j in 0..len(parts): parts[j].kind == PartKind::Read) ==> result == Some(CommandAction::Read)
+    ensures result == Some(CommandAction::Read) ==> len(parts) > 0 && (forall j in 0..len(parts): parts[j].kind == PartKind::Read)
+    ensures len(parts) > 0 && (forall j in 0..len(parts): parts[j].kind == PartKind::Search) ==> result == Some(CommandAction::Search)
+    ensures result == Some(CommandAction::Search) ==> len(parts) > 0 && (forall j in 0..len(parts): parts[j].kind == PartKind::Search)
+    ensures len(parts) > 0 && (forall j in 0..len(parts): parts[j].kind == PartKind::ListFiles) ==> result == Some(CommandAction::List)
+    ensures result == Some(CommandAction::List) ==> len(parts) > 0 && (forall j in 0..len(parts): parts[j].kind == PartKind::ListFiles)
+{
+    if len(parts) == 0 { return None; }
+    let first: ref CommandPart = vec_get::<CommandPart>(parts, 0);
+    let mut i: usize = 1;
+    while i < len(parts)
+        invariant 1 <= i && i <= len(parts)
+        invariant first.kind == parts[0].kind
+        invariant forall j in 0..i64(i): parts[j].kind == first.kind
+        decreases len(parts) - i
     {
-        if kinds[i] != kind { return 0; }
+        let part: ref CommandPart = vec_get::<CommandPart>(parts, i64(i));
+        if !same_kind(first, part) { return None; }
         i = i + 1;
     }
-    return kind;
+    match first.kind {
+        PartKind::Read => { return Some(CommandAction::Read); }
+        PartKind::Search => { return Some(CommandAction::Search); }
+        PartKind::ListFiles => { return Some(CommandAction::List); }
+        PartKind::Other => { return None; }
+        PartKind::Absent => { return None; }
+    }
 }
 
-pub fn web_kind(kind: str, has_query: bool) -> i64
-    ensures string_eq(kind, "openPage") ==> result == 2
-    ensures string_eq(kind, "open_page") ==> result == 2
-    ensures string_eq(kind, "findInPage") ==> result == 3
-    ensures string_eq(kind, "find_in_page") ==> result == 3
-    ensures string_eq(kind, "search") ==> result == 1
-    ensures !(string_eq(kind, "openPage") || string_eq(kind, "open_page") || string_eq(kind, "findInPage") || string_eq(kind, "find_in_page") || string_eq(kind, "search")) && (len(kind) == 0 && has_query) ==> result == 1
-    ensures !(string_eq(kind, "openPage") || string_eq(kind, "open_page") || string_eq(kind, "findInPage") || string_eq(kind, "find_in_page") || string_eq(kind, "search")) && ((len(kind) > 0 || !has_query)) ==> result == 0
+fn path_seen(parts: Vec<CommandPart>, kept: Vec<usize>, path: str) -> bool
+    ensures len(kept) == 0 ==> !result
 {
-    if string_eq(kind, "openPage") || string_eq(kind, "open_page") { return 2; }
-    if string_eq(kind, "findInPage") || string_eq(kind, "find_in_page") { return 3; }
-    if string_eq(kind, "search") || (len(kind) == 0 && has_query) { return 1; }
-    return 0;
+    let mut k: usize = 0;
+    while k < len(kept)
+        invariant k <= len(kept)
+        decreases len(kept) - k
+    {
+        let j: usize = vec_get::<usize>(kept, i64(k));
+        if j < len(parts) {
+            let earlier: ref CommandPart = vec_get::<CommandPart>(parts, i64(j));
+            match earlier.path {
+                Some(other) => { if string_eq(other, path) { return true; } }
+                None => {}
+            }
+        }
+        k = k + 1;
+    }
+    return false;
 }
 
-pub fn web_has_event(kind: i64, url: str) -> bool
-    ensures result == (kind == 1 || ((kind == 2 || kind == 3) && len(url) > 0))
+pub fn read_paths(parts: Vec<CommandPart>) -> Vec<usize> ! alloc
+    ensures len(result) <= 20
+    ensures len(parts) == 0 ==> len(result) == 0
 {
-    return kind == 1 || ((kind == 2 || kind == 3) && len(url) > 0);
+    let mut out: Vec<usize> = vec_new::<usize>();
+    match command_action(parts) {
+        Some(action) => { if action != CommandAction::Read { return move out; } }
+        None => { return move out; }
+    }
+    let mut i: usize = 0;
+    while i < len(parts) && len(out) < read_paths_max()
+        invariant i <= len(parts)
+        invariant len(out) <= 20
+        decreases len(parts) - i
+    {
+        let part: ref CommandPart = vec_get::<CommandPart>(parts, i64(i));
+        match part.path {
+            Some(path) => {
+                if len(path) > 0 && !path_seen(parts, out, path) { out = vec_push::<usize>(move out, i); }
+            }
+            None => {}
+        }
+        i = i + 1;
+    }
+    return move out;
 }
 
-pub fn web_status(failed: bool, n_results: i64, kind: i64) -> i64
-    ensures failed ==> result == 1
-    ensures !failed && n_results > 0 ==> result == 2
-    ensures !failed && n_results <= 0 && kind == 1 ==> result == 3
-    ensures !failed && n_results <= 0 && kind != 1 ==> result == 4
+pub fn web_kind(kind: str, has_query: bool) -> Option<WebKind>
+    ensures string_eq(kind, "openPage") ==> result == Some(WebKind::Open)
+    ensures string_eq(kind, "open_page") ==> result == Some(WebKind::Open)
+    ensures string_eq(kind, "findInPage") ==> result == Some(WebKind::Find)
+    ensures string_eq(kind, "find_in_page") ==> result == Some(WebKind::Find)
+    ensures string_eq(kind, "search") ==> result == Some(WebKind::Search)
+    ensures !(string_eq(kind, "openPage") || string_eq(kind, "open_page") || string_eq(kind, "findInPage") || string_eq(kind, "find_in_page") || string_eq(kind, "search")) && len(kind) == 0 && has_query ==> result == Some(WebKind::Search)
+    ensures !(string_eq(kind, "openPage") || string_eq(kind, "open_page") || string_eq(kind, "findInPage") || string_eq(kind, "find_in_page") || string_eq(kind, "search")) && (len(kind) > 0 || !has_query) ==> !is_some(result)
 {
-    if failed { return 1; }
-    if n_results > 0 { return 2; }
-    if kind == 1 { return 3; }
-    return 4;
+    if string_eq(kind, "openPage") || string_eq(kind, "open_page") { return Some(WebKind::Open); }
+    if string_eq(kind, "findInPage") || string_eq(kind, "find_in_page") { return Some(WebKind::Find); }
+    if string_eq(kind, "search") || (len(kind) == 0 && has_query) { return Some(WebKind::Search); }
+    return None;
 }
 
-pub fn web_query_source(action: str, value: str, first: str) -> i64
-    ensures len(action) > 0 ==> result == 1
-    ensures len(action) == 0 && len(value) > 0 ==> result == 2
-    ensures len(action) == 0 && len(value) == 0 && len(first) > 0 ==> result == 3
-    ensures len(action) == 0 && len(value) == 0 && len(first) == 0 ==> result == 0
+pub fn web_has_event(kind: Option<WebKind>, url: str) -> bool
+    ensures result == (is_some(kind) && (some_val(kind) == WebKind::Search || len(url) > 0))
 {
-    if len(action) > 0 { return 1; }
-    if len(value) > 0 { return 2; }
-    if len(first) > 0 { return 3; }
-    return 0;
+    match kind {
+        Some(value) => { return value == WebKind::Search || len(url) > 0; }
+        None => { return false; }
+    }
 }
 
-pub fn web_has_pattern(kind: i64, pattern: str) -> bool
-    ensures result == (kind == 3 && len(pattern) > 0)
+pub fn web_status(failed: bool, n_results: usize, kind: Option<WebKind>) -> WebStatus
+    ensures failed ==> result == WebStatus::Failed
+    ensures !failed && n_results > 0 ==> result == WebStatus::Ok
+    ensures !failed && n_results == 0 && kind == Some(WebKind::Search) ==> result == WebStatus::Empty
+    ensures !failed && n_results == 0 && kind != Some(WebKind::Search) ==> result == WebStatus::Unknown
 {
-    return kind == 3 && len(pattern) > 0;
+    if failed { return WebStatus::Failed; }
+    if n_results > 0 { return WebStatus::Ok; }
+    match kind {
+        Some(value) => { if value == WebKind::Search { return WebStatus::Empty; } }
+        None => {}
+    }
+    return WebStatus::Unknown;
 }
 
-pub fn web_result_mask(url: str, title: str, snippet: str) -> i64
-    ensures len(url) == 0 ==> result == 0
-    ensures len(url) > 0 && len(title) == 0 && len(snippet) == 0 ==> result == 1
-    ensures len(url) > 0 && len(title) > 0 && len(snippet) == 0 ==> result == 3
-    ensures len(url) > 0 && len(title) == 0 && len(snippet) > 0 ==> result == 5
-    ensures len(url) > 0 && len(title) > 0 && len(snippet) > 0 ==> result == 7
+pub fn web_query_source(action: str, value: str, first: str) -> Option<QuerySource>
+    ensures len(action) > 0 ==> result == Some(QuerySource::Action)
+    ensures len(action) == 0 && len(value) > 0 ==> result == Some(QuerySource::Value)
+    ensures len(action) == 0 && len(value) == 0 && len(first) > 0 ==> result == Some(QuerySource::FirstQuery)
+    ensures len(action) == 0 && len(value) == 0 && len(first) == 0 ==> !is_some(result)
 {
-    if len(url) == 0 { return 0; }
-    let mut mask: i64 = 1;
-    if len(title) > 0 { mask = mask + 2; }
-    if len(snippet) > 0 { mask = mask + 4; }
-    return mask;
+    if len(action) > 0 { return Some(QuerySource::Action); }
+    if len(value) > 0 { return Some(QuerySource::Value); }
+    if len(first) > 0 { return Some(QuerySource::FirstQuery); }
+    return None;
 }
 
-pub fn web_result_count(urls: Vec<String>) -> i64
+pub fn web_has_pattern(kind: Option<WebKind>, pattern: str) -> bool
+    ensures result == (is_some(kind) && some_val(kind) == WebKind::Find && len(pattern) > 0)
+{
+    match kind {
+        Some(value) => { return value == WebKind::Find && len(pattern) > 0; }
+        None => { return false; }
+    }
+}
+
+pub fn web_result_shape(url: str, title: str, snippet: str) -> Option<WebResultShape>
+    ensures len(url) == 0 ==> !is_some(result)
+    ensures len(url) > 0 ==> is_some(result)
+    ensures is_some(result) ==> some_val(result).title == (len(title) > 0) && some_val(result).snippet == (len(snippet) > 0)
+{
+    if len(url) == 0 { return None; }
+    return Some(WebResultShape { title: len(title) > 0, snippet: len(snippet) > 0 });
+}
+
+pub fn web_result_count(urls: Vec<String>) -> usize
     ensures result == count(j in 0..len(urls): len(urls[j]) > 0)
 {
-    let mut i: i64 = 0;
-    let mut count: i64 = 0;
+    let mut i: usize = 0;
+    let mut count: usize = 0;
     while i < len(urls)
-        invariant 0 <= i && i <= len(urls)
-        invariant 0 <= count && count <= i
-        invariant count == count(j in 0..i: len(urls[j]) > 0)
+        invariant i <= len(urls)
+        invariant count <= i
+        invariant count == count(j in 0..i64(i): len(urls[j]) > 0)
         decreases len(urls) - i
     {
-        let url: ref str = vec_get::<String>(urls, i);
+        let url: ref str = vec_get::<String>(urls, i64(i));
         if len(url) > 0 { count = count + 1; }
         i = i + 1;
     }
@@ -478,77 +612,89 @@ pub fn item_accept(id: str) -> bool
     return len(id) > 0 && units(id) <= 200;
 }
 
-pub fn agent_accept(closed: bool, id: str, has_current: bool, count: i64) -> bool
+pub fn agent_accept(closed: bool, id: str, has_current: bool, count: usize) -> bool
     ensures result == (!closed && len(id) > 0 && count(k in 0..len(id): id[k] < 128 || id[k] >= 192) + count(k in 0..len(id): id[k] >= 240) <= 200 && (has_current || count < 10))
 {
     return !closed && item_accept(id) && (has_current || count < native_limit());
 }
 
-pub fn agent_next(has_current: bool, count: i64, base_state: i64, patch_state: i64, force: bool) -> i64
-    requires 0 <= patch_state && patch_state <= 7
-    requires !has_current || (1 <= base_state && base_state <= 7)
-    ensures !has_current && count >= 10 ==> result == -1
-    ensures !has_current && count < 10 && (patch_state == 0 || patch_state == 1) ==> result == 1
-    ensures !has_current && count < 10 && patch_state == 2 ==> result == 2
-    ensures !has_current && count < 10 && patch_state == 3 ==> result == 115
-    ensures !has_current && count < 10 && patch_state == 4 ==> result == 84
-    ensures !has_current && count < 10 && patch_state == 5 ==> result == 85
-    ensures !has_current && count < 10 && patch_state == 6 ==> result == 22
-    ensures !has_current && count < 10 && patch_state == 7 ==> result == 7
-    ensures has_current && patch_state == 0 ==> result == base_state
-    ensures has_current && patch_state == 1 && !force ==> result == base_state
-    ensures has_current && patch_state == 2 && !force && base_state >= 3 ==> result == base_state
-    ensures has_current && (patch_state == 1 || patch_state == 2) && force && base_state >= 3 ==> result == patch_state + 8
-    ensures has_current && (patch_state == 1 || patch_state == 2) && force && base_state < 3 ==> result == patch_state
-    ensures has_current && patch_state == 2 && !force && base_state < 3 ==> result == 2
-    ensures has_current && patch_state == 3 && base_state == 3 ==> result == 51
-    ensures has_current && patch_state == 3 && base_state != 3 ==> result == 115
-    ensures has_current && patch_state == 4 && base_state == 4 ==> result == 20
-    ensures has_current && patch_state == 4 && base_state != 4 ==> result == 84
-    ensures has_current && patch_state == 5 && base_state == 5 ==> result == 21
-    ensures has_current && patch_state == 5 && base_state != 5 ==> result == 85
-    ensures has_current && patch_state == 6 && 3 <= base_state && base_state <= 5 ==> result == base_state
-    ensures has_current && patch_state == 6 && (base_state < 3 || base_state > 5) ==> result == 22
-    ensures has_current && patch_state == 7 && 3 <= base_state && base_state <= 6 ==> result == base_state
-    ensures has_current && patch_state == 7 && (base_state < 3 || base_state > 6) ==> result == 7
+pub fn agent_next(current: Option<ActivityState>, count: usize, patch: Option<ActivityState>, force: bool) -> Option<AgentStep>
+    requires current != Some(ActivityState::Declined)
+    requires patch != Some(ActivityState::Declined)
+    ensures !is_some(current) && count >= 10 ==> !is_some(result)
+    ensures !is_some(current) && count < 10 && (!is_some(patch) || patch == Some(ActivityState::Starting)) ==> is_some(result) && some_val(result).state == ActivityState::Starting && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures !is_some(current) && count < 10 && patch == Some(ActivityState::Running) ==> is_some(result) && some_val(result).state == ActivityState::Running && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures !is_some(current) && count < 10 && patch == Some(ActivityState::Completed) ==> is_some(result) && some_val(result).state == ActivityState::Completed && !some_val(result).reset && some_val(result).completed_at && some_val(result).drop_error && some_val(result).ended
+    ensures !is_some(current) && count < 10 && patch == Some(ActivityState::Failed) ==> is_some(result) && some_val(result).state == ActivityState::Failed && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && some_val(result).ended
+    ensures !is_some(current) && count < 10 && patch == Some(ActivityState::Interrupted) ==> is_some(result) && some_val(result).state == ActivityState::Interrupted && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && some_val(result).ended
+    ensures !is_some(current) && count < 10 && patch == Some(ActivityState::Closed) ==> is_some(result) && some_val(result).state == ActivityState::Closed && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures !is_some(current) && count < 10 && patch == Some(ActivityState::Unconfirmed) ==> is_some(result) && some_val(result).state == ActivityState::Unconfirmed && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && !is_some(patch) ==> is_some(result) && some_val(result).state == some_val(current) && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Starting) && !force ==> is_some(result) && some_val(result).state == some_val(current) && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Running) && !force && !(some_val(current) == ActivityState::Starting || some_val(current) == ActivityState::Running) ==> is_some(result) && some_val(result).state == some_val(current) && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Starting) && force && !(some_val(current) == ActivityState::Starting || some_val(current) == ActivityState::Running) ==> is_some(result) && some_val(result).state == ActivityState::Starting && some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Running) && force && !(some_val(current) == ActivityState::Starting || some_val(current) == ActivityState::Running) ==> is_some(result) && some_val(result).state == ActivityState::Running && some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Starting) && force && (some_val(current) == ActivityState::Starting || some_val(current) == ActivityState::Running) ==> is_some(result) && some_val(result).state == ActivityState::Starting && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Running) && force && (some_val(current) == ActivityState::Starting || some_val(current) == ActivityState::Running) ==> is_some(result) && some_val(result).state == ActivityState::Running && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Running) && !force && (some_val(current) == ActivityState::Starting || some_val(current) == ActivityState::Running) ==> is_some(result) && some_val(result).state == ActivityState::Running && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Completed) && some_val(current) == ActivityState::Completed ==> is_some(result) && some_val(result).state == ActivityState::Completed && !some_val(result).reset && some_val(result).completed_at && some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Completed) && some_val(current) != ActivityState::Completed ==> is_some(result) && some_val(result).state == ActivityState::Completed && !some_val(result).reset && some_val(result).completed_at && some_val(result).drop_error && some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Failed) && some_val(current) == ActivityState::Failed ==> is_some(result) && some_val(result).state == ActivityState::Failed && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Failed) && some_val(current) != ActivityState::Failed ==> is_some(result) && some_val(result).state == ActivityState::Failed && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Interrupted) && some_val(current) == ActivityState::Interrupted ==> is_some(result) && some_val(result).state == ActivityState::Interrupted && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Interrupted) && some_val(current) != ActivityState::Interrupted ==> is_some(result) && some_val(result).state == ActivityState::Interrupted && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Closed) && (some_val(current) == ActivityState::Completed || some_val(current) == ActivityState::Failed || some_val(current) == ActivityState::Interrupted) ==> is_some(result) && some_val(result).state == some_val(current) && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Closed) && !(some_val(current) == ActivityState::Completed || some_val(current) == ActivityState::Failed || some_val(current) == ActivityState::Interrupted) ==> is_some(result) && some_val(result).state == ActivityState::Closed && !some_val(result).reset && some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Unconfirmed) && (some_val(current) == ActivityState::Completed || some_val(current) == ActivityState::Failed || some_val(current) == ActivityState::Interrupted || some_val(current) == ActivityState::Closed) ==> is_some(result) && some_val(result).state == some_val(current) && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
+    ensures is_some(current) && patch == Some(ActivityState::Unconfirmed) && !(some_val(current) == ActivityState::Completed || some_val(current) == ActivityState::Failed || some_val(current) == ActivityState::Interrupted || some_val(current) == ActivityState::Closed) ==> is_some(result) && some_val(result).state == ActivityState::Unconfirmed && !some_val(result).reset && !some_val(result).completed_at && !some_val(result).drop_error && !some_val(result).ended
 {
-    if !has_current && count >= native_limit() { return -1; }
-    let mut base: i64 = 1;
-    if has_current { base = base_state; }
-    let mut state: i64 = base;
-    let mut flags: i64 = 0;
-    let was_ended: bool = 3 <= base && base <= 5;
-    if patch_state != 0 {
-        if force && (patch_state == 1 || patch_state == 2) {
-            if was_ended || base == 6 || base == 7 { flags = 8; }
-            state = patch_state;
-        } else if patch_state == 6 {
-            if !was_ended {
-                state = 6;
-                flags = 16;
-            }
-        } else if native_terminal(patch_state) {
-            state = patch_state;
-            flags = 16;
-            if state == 3 { flags = 48; }
-        } else if !native_terminal(base) && base != 7 && !(patch_state == 1 && base == 2) {
-            state = patch_state;
+    let mut base: ActivityState = ActivityState::Starting;
+    let mut fresh: bool = false;
+    match current {
+        Some(value) => { base = value; }
+        None => {
+            if count >= native_limit() { return None; }
+            fresh = true;
         }
     }
-    if (!has_current || state != base) && 3 <= state && state <= 5 {
-        flags = flags + 64;
+    let mut state: ActivityState = base;
+    let mut reset: bool = false;
+    let mut completed_at: bool = false;
+    let mut drop_error: bool = false;
+    let was_ended: bool = ended_state(base);
+    match patch {
+        Some(next) => {
+            if force && (next == ActivityState::Starting || next == ActivityState::Running) {
+                reset = was_ended || base == ActivityState::Closed || base == ActivityState::Unconfirmed;
+                state = next;
+            } else if next == ActivityState::Closed {
+                if !was_ended {
+                    state = ActivityState::Closed;
+                    completed_at = true;
+                }
+            } else if terminal_state(next) {
+                state = next;
+                completed_at = true;
+                drop_error = next == ActivityState::Completed;
+            } else if !terminal_state(base) && base != ActivityState::Unconfirmed
+                && !(next == ActivityState::Starting && base == ActivityState::Running) {
+                state = next;
+            }
+        }
+        None => {}
     }
-    return state + flags;
+    let ended: bool = (fresh || state != base) && ended_state(state);
+    return Some(AgentStep { state: state, reset: reset, completed_at: completed_at, drop_error: drop_error, ended: ended });
 }
 
-pub fn result_truncated_patch(present: bool, value: bool) -> i64
-    ensures !present ==> result == 0
-    ensures present && value ==> result == 1
-    ensures present && !value ==> result == 2
+pub fn result_truncated_patch(present: bool, value: bool) -> TruncatedPatch
+    ensures !present ==> result == TruncatedPatch::Keep
+    ensures present && value ==> result == TruncatedPatch::Set
+    ensures present && !value ==> result == TruncatedPatch::Delete
 {
-    if !present { return 0; }
-    if value { return 1; }
-    return 2;
+    if !present { return TruncatedPatch::Keep; }
+    if value { return TruncatedPatch::Set; }
+    return TruncatedPatch::Delete;
 }
 
 pub fn commentary_phase(phase: str) -> bool
@@ -557,19 +703,18 @@ pub fn commentary_phase(phase: str) -> bool
     return string_eq(phase, "commentary");
 }
 
-pub fn message_source(done: bool, text: str, draft: str) -> i64
-    ensures result == 1 || result == 2
-    ensures (result == 2) == (!done && count(k in 0..len(draft): draft[k] < 128 || draft[k] >= 192) + count(k in 0..len(draft): draft[k] >= 240) > count(k in 0..len(text): text[k] < 128 || text[k] >= 192) + count(k in 0..len(text): text[k] >= 240))
+pub fn message_source(done: bool, text: str, draft: str) -> MessageSource
+    ensures (result == MessageSource::Draft) == (!done && count(k in 0..len(draft): draft[k] < 128 || draft[k] >= 192) + count(k in 0..len(draft): draft[k] >= 240) > count(k in 0..len(text): text[k] < 128 || text[k] >= 192) + count(k in 0..len(text): text[k] >= 240))
 {
-    if !done && units(draft) > units(text) { return 2; }
-    return 1;
+    if !done && units(draft) > units(text) { return MessageSource::Draft; }
+    return MessageSource::Text;
 }
 
 pub fn message_body(text: str, draft: str, done: bool) -> String ! alloc
     ensures len(text) == 0 && len(draft) == 0 ==> len(result) == 0
     ensures done && len(text) == 1 && 32 < text[0] && text[0] < 128 ==> len(result) == 1
 {
-    if message_source(done, text, draft) == 2 { return trimmed(draft); }
+    if message_source(done, text, draft) == MessageSource::Draft { return trimmed(draft); }
     return trimmed(text);
 }
 
@@ -579,30 +724,29 @@ fn trimmed(s: str) -> String ! alloc
 {
     let range: Span = trim(s, 0, len(s));
     let mut out: String = string_new();
-    if is_char_boundary(s, range.start) && is_char_boundary(s, range.end) {
-        out = string_push_str(move out, subview(s, range.start, range.end));
+    if is_char_boundary(s, i64(range.start)) && is_char_boundary(s, i64(range.end)) {
+        out = string_push_str(move out, subview(s, i64(range.start), i64(range.end)));
     }
     return move out;
 }
 
-pub fn draft_replace(done: bool, body: str, draft: str, count: i64) -> bool
+pub fn draft_replace(done: bool, body: str, draft: str, count: usize) -> bool
     ensures !done && count < 10000 && len(draft) == 0 && len(body) == 1 && body[0] < 128 ==> result
     ensures done || len(body) == 0 || count >= 10000 ==> !result
 {
     if done || len(body) == 0 || count >= 10000 { return false; }
     let range: Span = trim(draft, 0, len(draft));
-    if !is_char_boundary(draft, range.start) || !is_char_boundary(draft, range.end) {
+    if !is_char_boundary(draft, i64(range.start)) || !is_char_boundary(draft, i64(range.end)) {
         return false;
     }
-    return units(body) > units(subview(draft, range.start, range.end));
+    return units(body) > units(subview(draft, i64(range.start), i64(range.end)));
 }
 
-pub fn reasoning_source(done: bool, final_count: i64) -> i64
-    ensures result == 1 || result == 2
-    ensures (result == 1) == (done && final_count > 0)
+pub fn reasoning_source(done: bool, final_count: usize) -> ReasoningSource
+    ensures (result == ReasoningSource::Final) == (done && final_count > 0)
 {
-    if done && final_count > 0 { return 1; }
-    return 2;
+    if done && final_count > 0 { return ReasoningSource::Final; }
+    return ReasoningSource::Collected;
 }
 
 pub fn reasoning_body(parts: Vec<String>) -> String ! alloc
@@ -613,16 +757,16 @@ pub fn reasoning_body(parts: Vec<String>) -> String ! alloc
 {
     let mut first: bool = true;
     let mut out: String = string_new();
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(parts)
-        invariant 0 <= i && i <= len(parts)
+        invariant i <= len(parts)
         invariant len(out) <= 1000002 * i
         invariant i == 0 ==> len(out) == 0
         invariant i == 0 ==> first
         invariant i == 1 && string_eq(parts[0], "x") ==> len(out) == 1 && out[0] == 120
         decreases len(parts) - i
     {
-        let part: ref str = vec_get::<String>(parts, i);
+        let part: ref str = vec_get::<String>(parts, i64(i));
         if len(part) > 0 {
             if !first { out = string_push_str(move out, "\n\n"); }
             out = string_push_str(move out, part);
@@ -633,62 +777,71 @@ pub fn reasoning_body(parts: Vec<String>) -> String ! alloc
     return trimmed(out);
 }
 
-pub fn item_body_status(done: bool) -> i64
-    ensures done ==> result == 3
-    ensures !done ==> result == 2
+pub fn item_body_status(done: bool) -> BodyStatus
+    ensures done ==> result == BodyStatus::Completed
+    ensures !done ==> result == BodyStatus::Running
 {
-    if done { return 3; }
-    return 2;
+    if done { return BodyStatus::Completed; }
+    return BodyStatus::Running;
 }
 
-pub fn command_shown_source(has_commands: [bool]) -> i64
-    ensures result == 0 || result == 1
-    ensures (result == 1) == (len(has_commands) > 0 && (forall j in 0..len(has_commands): has_commands[j]))
+pub fn command_shown_source(parts: Vec<CommandPart>) -> ShownSource
+    ensures (result == ShownSource::Joined) == (len(parts) > 0 && (forall j in 0..len(parts): is_some(parts[j].command)))
 {
-    if len(has_commands) == 0 { return 0; }
-    let mut i: i64 = 0;
-    while i < len(has_commands)
-        invariant 0 <= i && i <= len(has_commands)
-        invariant forall j in 0..i: has_commands[j]
-        decreases len(has_commands) - i
+    if len(parts) == 0 { return ShownSource::Fallback; }
+    let mut i: usize = 0;
+    while i < len(parts)
+        invariant i <= len(parts)
+        invariant forall j in 0..i64(i): is_some(parts[j].command)
+        decreases len(parts) - i
     {
-        if !has_commands[i] { return 0; }
+        let part: ref CommandPart = vec_get::<CommandPart>(parts, i64(i));
+        match part.command {
+            Some(_command) => {}
+            None => { return ShownSource::Fallback; }
+        }
         i = i + 1;
     }
-    return 1;
+    return ShownSource::Joined;
 }
 
-pub fn command_join(commands: Vec<String>) -> String ! alloc
-    requires len(commands) <= 1000000
-    requires forall j in 0..len(commands): len(commands[j]) <= 1000000
-    ensures len(commands) == 1 ==> len(result) == len(commands[0])
-    ensures len(commands) == 0 ==> len(result) == 0
+pub fn command_join(parts: Vec<CommandPart>) -> String ! alloc
+    ensures len(parts) == 1 && is_some(parts[0].command) && len(some_val(parts[0].command)) <= 274877906944 ==> len(result) == len(some_val(parts[0].command))
+    ensures len(parts) == 0 ==> len(result) == 0
 {
     let mut out: String = string_new();
-    let mut i: i64 = 0;
-    while i < len(commands)
-        invariant 0 <= i && i <= len(commands)
-        invariant len(out) <= 1000004 * i
+    let mut i: usize = 0;
+    while i < len(parts)
+        invariant i <= len(parts)
+        invariant len(out) <= 549755813892
         invariant i == 0 ==> len(out) == 0
-        invariant i == 1 ==> len(out) == len(commands[0])
-        decreases len(commands) - i
+        invariant i == 1 && is_some(parts[0].command) && len(some_val(parts[0].command)) <= 274877906944 ==> len(out) == len(some_val(parts[0].command))
+        decreases len(parts) - i
     {
-        if i > 0 { out = string_push_str(move out, " && "); }
-        let command: ref str = vec_get::<String>(commands, i);
-        out = string_push_str(move out, command);
+        let part: ref CommandPart = vec_get::<CommandPart>(parts, i64(i));
+        match part.command {
+            Some(command) => {
+                // 2^38 each: far past any real text; keeps the joined String inside the proof domain.
+                if len(out) <= 274877906944 && len(command) <= 274877906944 {
+                    if i > 0 { out = string_push_str(move out, " && "); }
+                    out = string_push_str(move out, command);
+                }
+            }
+            None => {}
+        }
         i = i + 1;
     }
     return move out;
 }
 
-pub fn command_output_source(done: bool, has_aggregated: bool, has_collected: bool) -> i64
-    ensures done && has_aggregated ==> result == 1
-    ensures !(done && has_aggregated) && has_collected ==> result == 2
-    ensures !(done && has_aggregated) && !has_collected ==> result == 0
+pub fn command_output_source(done: bool, has_aggregated: bool, has_collected: bool) -> Option<OutputSource>
+    ensures done && has_aggregated ==> result == Some(OutputSource::Aggregated)
+    ensures !(done && has_aggregated) && has_collected ==> result == Some(OutputSource::Collected)
+    ensures !(done && has_aggregated) && !has_collected ==> !is_some(result)
 {
-    if done && has_aggregated { return 1; }
-    if has_collected { return 2; }
-    return 0;
+    if done && has_aggregated { return Some(OutputSource::Aggregated); }
+    if has_collected { return Some(OutputSource::Collected); }
+    return None;
 }
 
 pub fn command_cut(shown: str) -> bool
@@ -698,53 +851,62 @@ pub fn command_cut(shown: str) -> bool
 {
     let line: Span = first_line(shown, 0);
     if multiple_lines(shown, line.end) { return true; }
-    if !is_char_boundary(shown, line.start) || !is_char_boundary(shown, line.end) {
+    if !is_char_boundary(shown, i64(line.start)) || !is_char_boundary(shown, i64(line.end)) {
         return false;
     }
-    return units(subview(shown, line.start, line.end)) > title_limit();
+    return units(subview(shown, i64(line.start), i64(line.end))) > title_limit();
 }
 
-pub fn command_search_precondition(kinds: [i64]) -> bool
-    ensures result == (len(kinds) == 1 && kinds[0] == 2)
+pub fn command_search_precondition(parts: Vec<CommandPart>) -> bool
+    ensures result == (len(parts) == 1 && parts[0].kind == PartKind::Search)
 {
-    return len(kinds) == 1 && kinds[0] == 2;
+    if len(parts) != 1 { return false; }
+    let only: ref CommandPart = vec_get::<CommandPart>(parts, 0);
+    return only.kind == PartKind::Search;
 }
 
-pub fn content_text(has_text: [bool], texts: Vec<String>, has_type: [bool], types: Vec<String>) -> String ! alloc
-    requires len(has_text) == len(texts) && len(has_type) == len(texts) && len(types) == len(texts)
-    requires len(texts) <= 1000000
-    requires forall j in 0..len(texts): len(texts[j]) <= 1000000
-    requires forall j in 0..len(types): len(types[j]) <= 1000000
-    ensures len(texts) == 1 && has_text[0] ==> len(result) == len(texts[0])
-    ensures len(texts) == 1 && !has_text[0] && has_type[0] ==> len(result) == len(types[0]) + 2
-    ensures len(texts) == 1 && !has_text[0] && !has_type[0] ==> len(result) == 0
-    ensures len(texts) == 0 ==> len(result) == 0
+pub fn content_text(parts: Vec<ContentPart>) -> String ! alloc
+    ensures len(parts) == 1 && is_some(parts[0].text) && len(some_val(parts[0].text)) <= 274877906944 ==> len(result) == len(some_val(parts[0].text))
+    ensures len(parts) == 1 && !is_some(parts[0].text) && is_some(parts[0].kind) && len(some_val(parts[0].kind)) <= 274877906944 ==> len(result) == len(some_val(parts[0].kind)) + 2
+    ensures len(parts) == 1 && !is_some(parts[0].text) && !is_some(parts[0].kind) ==> len(result) == 0
+    ensures len(parts) == 0 ==> len(result) == 0
 {
     let mut out: String = string_new();
     let mut first: bool = true;
-    let mut i: i64 = 0;
-    while i < len(texts)
-        invariant 0 <= i && i <= len(texts)
-        invariant len(out) <= 1000003 * i
+    let mut i: usize = 0;
+    while i < len(parts)
+        invariant i <= len(parts)
+        invariant len(out) <= 549755813892
         invariant i == 0 ==> len(out) == 0
         invariant i == 0 ==> first
-        invariant i == 1 && has_text[0] ==> len(out) == len(texts[0])
-        invariant i == 1 && !has_text[0] && has_type[0] ==> len(out) == len(types[0]) + 2
-        invariant i == 1 && !has_text[0] && !has_type[0] ==> len(out) == 0
-        decreases len(texts) - i
+        invariant i == 1 && is_some(parts[0].text) && len(some_val(parts[0].text)) <= 274877906944 ==> len(out) == len(some_val(parts[0].text))
+        invariant i == 1 && !is_some(parts[0].text) && is_some(parts[0].kind) && len(some_val(parts[0].kind)) <= 274877906944 ==> len(out) == len(some_val(parts[0].kind)) + 2
+        invariant i == 1 && !is_some(parts[0].text) && !is_some(parts[0].kind) ==> len(out) == 0
+        decreases len(parts) - i
     {
-        let text: ref str = vec_get::<String>(texts, i);
-        let kind: ref str = vec_get::<String>(types, i);
-        if has_text[i] && len(text) > 0 {
-            if !first { out = string_push_str(move out, "\n"); }
-            out = string_push_str(move out, text);
-            first = false;
-        } else if !has_text[i] && has_type[i] {
-            if !first { out = string_push_str(move out, "\n"); }
-            out = string_push_str(move out, "[");
-            out = string_push_str(move out, kind);
-            out = string_push_str(move out, "]");
-            first = false;
+        let part: ref ContentPart = vec_get::<ContentPart>(parts, i64(i));
+        match part.text {
+            Some(text) => {
+                if len(text) > 0 && len(out) <= 274877906944 && len(text) <= 274877906944 {
+                    if !first { out = string_push_str(move out, "\n"); }
+                    out = string_push_str(move out, text);
+                    first = false;
+                }
+            }
+            None => {
+                match part.kind {
+                    Some(kind) => {
+                        if len(out) <= 274877906944 && len(kind) <= 274877906944 {
+                            if !first { out = string_push_str(move out, "\n"); }
+                            out = string_push_str(move out, "[");
+                            out = string_push_str(move out, kind);
+                            out = string_push_str(move out, "]");
+                            first = false;
+                        }
+                    }
+                    None => {}
+                }
+            }
         }
         i = i + 1;
     }

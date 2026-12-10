@@ -2,20 +2,24 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
-const [sourcePath, wire, seed, random] = process.argv.slice(2);
+// Judges src/backend/codex-activity.ts (createCodexActivity and its module tables) with the constant
+// ACTIVITY_READ_PATHS_MAX cut from src/shared/session-run.ts. run.py cuts both by line number and sha256 and gives
+// the number of the host-return line: no Lair text is kept here.
+const [sourcePath, maxPath, hookLine, wire, seed, random] = process.argv.slice(2);
 const source = readFileSync(sourcePath, 'utf8').replaceAll('\r\n', '\n');
-const digest = 'ba14ec6442936916892af10795b502507361ba3ed795a7c335bb40e0da4c7a74';
+const digest = 'eade6d80247bcc540d1365a7146daaf9df7fb9274f8d6d102e3ca8b6a934cfd2';
 if (createHash('sha256').update(source).digest('hex') !== digest) throw Error('Pinned Lair source mismatch');
-const hook = '  return { item, child, childThread, childTurn, childMessage, childRerouted, childRead, childLastTurn, commandOutput, messageDelta, reasoningSummary, plan, retry, rerouted, close };';
-if (!source.includes(hook)) throw Error('Missing activity host return');
+const maxLine = readFileSync(maxPath, 'utf8').replace(/^export /, '');
+const hook = source.split('\n')[Number(hookLine) - 1];
 // Add inspection access alongside the original host return. The functions are the pinned source.
 const ts = source.replace(/^import .*;\n/gm, '').replace(/^export /gm, '')
   .replace(hook, '  inspect({agent, agents, notified, drafts, outputs, summaries});\n' + hook);
 let host;
 let shownCommand;
-const L = new Function('inspect', 'recordCommand', 'const ACTIVITY_LIMIT = 100000;\n' + stripTypeScriptTypes(ts) + '\n' +
+// ACTIVITY_LIMIT is a deliberate test stub, not Lair's value: the judge must never hit the engine's emission cap.
+const L = new Function('inspect', 'recordCommand', 'const ACTIVITY_LIMIT = 100000;\n' + stripTypeScriptTypes(maxLine + '\n' + ts) + '\n' +
   'return {titleOf, headOf, tailOf, textEntry, contentText, STATUS, COMMAND_ACTION, PLAN_MARK, webEventOf, createCodexActivity, NATIVE_TERMINAL, ' +
-  'limits: [TITLE_LIMIT,NATIVE_LIMIT,NATIVE_TASK_LIMIT,NATIVE_RESULT_LIMIT,NATIVE_ERROR_LIMIT,DETAIL_LIMIT,LIVE_INTERVAL]};' +
+  'limits: [TITLE_LIMIT,NATIVE_LIMIT,NATIVE_TASK_LIMIT,NATIVE_RESULT_LIMIT,NATIVE_ERROR_LIMIT,DETAIL_LIMIT,LIVE_INTERVAL,ACTIVITY_READ_PATHS_MAX]};' +
   '\nfunction wire() {} function shellDelegationMark(shown) {recordCommand(shown);} function isPlainSearchCommand() {return true;}' +
   '\nfunction setTimeout() {return 1;} function clearTimeout() {}'
   )(value => { host = value; }, value => { shownCommand = value; });
@@ -31,8 +35,9 @@ const repair = s => s.replace(/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/g, '');
 const str = s => typeof s === 'string' ? s : '';
 const state = ['', 'starting', 'running', 'completed', 'failed', 'interrupted', 'closed', 'unconfirmed', 'declined'];
 const actionCode = x => ['','read','search','list'].indexOf(x ?? '');
-const actionInput = x => ['', 'read', 'search', 'listFiles'].indexOf(x) > 0
-  ? ['', 'read', 'search', 'listFiles'].indexOf(x) : 0;
+const option = x => [typeof x === 'string', str(x)];
+// The host passes UTF-8, so two paths that differ only in lone surrogates are the same bytes (KD-3).
+const bytes = x => Buffer.from(x).toString('hex');
 function row(tag, input, output, kd = '-') {
   const encode = x => typeof x === 'string' ? hex(x) : Number(x);
   rows.push([tag + ' ' + input.map(encode).join(' '), output.map(encode).join(' '), kd].join('\t'));
@@ -49,11 +54,10 @@ function scans(s) {
     t.detail && t.detail !== repair(t.detail) ? 'KD-1' : '-');
 }
 function content(entries) {
-  row('content', [entries.length, ...entries.flatMap(e =>
-    [typeof e.text === 'string', str(e.text), typeof e.type === 'string', str(e.type)])],
+  row('content', [entries.length, ...entries.flatMap(e => [...option(e.text), ...option(e.type)])],
   [L.contentText(entries)]);
 }
-for (const key of ['', 'inProgress', 'completed', 'failed', 'declined', 'interrupted', 'pending', 'toString', '__proto__', 'constructor']) {
+function table(key) {
   for (const done of [false, true]) {
     const inherited = !Object.hasOwn(L.STATUS,key) && Object.hasOwn(Object.prototype,key);
     const [actual] = item('commandExecution', {status: key}, done, 'item', '', 0, undefined, []);
@@ -62,6 +66,7 @@ for (const key of ['', 'inProgress', 'completed', 'failed', 'declined', 'interru
     row('tables', [key, done], [state.indexOf(status), ['[ ]','[x]','[>]'].indexOf(mark)], inherited ? 'KD-2' : '-');
   }
 }
+for (const key of ['', 'inProgress', 'completed', 'failed', 'declined', 'interrupted', 'pending', 'toString', '__proto__', 'constructor']) table(key);
 
 function agent(has, count, base, patch, force, truncated, id = 'child', closed = false) {
   const a = init();
@@ -168,12 +173,17 @@ function command(done, actions, command, aggregatedOutput, collected) {
     done, 'item', '', 0, collected === undefined ? undefined : 'collected', []);
   const inherited = actions.length > 0 && actions.every(a => a.type === actions[0].type)
     && !Object.hasOwn(L.COMMAND_ACTION, actions[0].type) && Object.hasOwn(Object.prototype, actions[0].type);
+  const listed = emitted.readPaths ?? [];
+  const kept = listed.filter((path, i) => listed.findIndex(other => bytes(other) === bytes(path)) === i);
+  const indices = kept.map(path => actions.findIndex(a => typeof a.path === 'string' && bytes(a.path) === bytes(path)));
+  const kd = inherited ? 'KD-2' : kept.length !== listed.length ? 'KD-3'
+    : emitted.detail && emitted.detail !== repair(emitted.detail) ? 'KD-1' : '-';
   row('command', [done, str(command), aggregatedOutput !== undefined, str(aggregatedOutput),
     collected !== undefined, str(collected), actions.length,
-    ...actions.flatMap(a => [actionInput(a.type), typeof a.command === 'string', str(a.command)])],
+    ...actions.flatMap(a => [...option(a.type), ...option(a.command), ...option(a.path)])],
   [shown.title === 'fallback' ? 0 : 1, actualShown, emitted.title, emitted.titleCut, inherited ? 0 : actionCode(emitted.action),
     !!emitted.searchExempt, out.detail === 'aggregated' ? 1 : out.detail === 'collected' ? 2 : 0,
-    repair(emitted.detail ?? '')], inherited ? 'KD-2' : emitted.detail && emitted.detail !== repair(emitted.detail) ? 'KD-1' : '-');
+    repair(emitted.detail ?? ''), indices.length, ...indices], kd);
 }
 for (const s of ['', ' \r\n \uFEFF', '#', '# \u00a0**中**', '##\r**x**', '***x***', '****',
   '**x\ry**', '**x\u2028y**', '**x\u2029y**', '  …  ', '**…**', '\u0085x', 'hello\n \nworld',
@@ -194,18 +204,67 @@ for (const done of [false, true]) {
       for (const count of [0, 9999, 10000]) message(id, phase, text, draft, done, count);
   for (const parts of [[], [null], [''], [' ', '', 'x', '\t', 'y', ' ']]) reasoning(done, parts, ['old','body']);
   for (const kind of ['read', 'search', 'listFiles', 'other', 'toString']) {
-    for (const actions of [[], [{type:kind}], [{type:kind,command:''}],
-      [{type:kind,command:'x'}, {type:kind,command:'y'}],
-      [{type:kind,command:'x'}, {type:'search',command:'y'}]]) {
+    for (const actions of [[], [{type:kind}], [{type:kind,command:'',path:''}],
+      [{type:kind,command:'x',path:'a'}, {type:kind,command:'y',path:'b'}],
+      [{type:kind,command:'x',path:'a'}, {type:'search',command:'y',path:'b'}]]) {
       for (const aggregated of [undefined, '', 'aggregated'])
         command(done, actions, '# ' + 'a'.repeat(299), aggregated, 'collected');
     }
   }
 }
+
+// Fixed cases (GAPS LMAPWXWY-T1): inputs the random generator rarely or never makes.
+const before = rows.length;
+const read = path => ({type: 'read', command: 'cat', path});
+const run = actions => command(true, actions, 'fallback', 'out', undefined);
+for (let code = 0; code < 32; code++) {
+  const c = String.fromCharCode(code);
+  scans(c);
+  scans('a' + c + 'b');
+  command(false, [{type: 'read', command: 'x' + c + 'y', path: 'p' + c}, read(c), read('p' + c)], 'c' + c, undefined, c);
+  command(true, [], 'c' + c + 'd', c, undefined);
+  web('search', 'q' + c, '', '', 'u' + c, 'p' + c, false, [{url: c, title: c, snippet: c}]);
+  web('findInPage', '', '', '', 'u' + c, c, false, []);
+  web(c, '', 'v' + c, c, c, c, true, []);
+  message('item', 'commentary' + c, 't' + c, 'd' + c, false, 1);
+  message('item', 'commentary', c + 't' + c, c + 'dd' + c, false, 1);
+  table('completed' + c);
+  table(c);
+}
+const distinct = n => Array.from({length: n}, (_, i) => read('f' + i));
+run([]);
+run([{}]);
+run([{}, {type: ''}, {type: 7}]);
+content([{}]);
+content([{text: ''}]);
+content([{type: ''}]);
+for (const n of [1, 19, 20, 21, 25]) run(distinct(n));
+run([...distinct(20), read('f0')]);
+run([read('f0'), ...distinct(19).slice(1), read('f18'), read('f0'), read('f19'), read('f20')]);
+run([read('a'), read('b'), {type: 'search', command: 'rg', path: 'c'}]);
+run([{type: 'toString', path: 'a'}, {type: 'toString', path: 'b'}]);
+run([{type: 'other', path: 'a'}, {type: 'another', path: 'b'}]);
+run([read(''), read(''), read(undefined), read(5)]);
+run([read('a\u2028b'), read('a\u0085b'), read('a\u2028b'), read('\u2028')]);
+run([read('\uD800'), read('\uD801')]);   // KD-3
+console.log('fixed ' + (rows.length - before));
+
 let rng = Number(seed) >>> 0;
 const pick = n => (rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0) % n;
 const alphabet = [...' a#*\r\né漢😀…', '\u2028', '\u2029', '\u00a0', '\uFEFF'];
 const randomText = () => Array.from({length: pick(25)}, () => alphabet[pick(alphabet.length)]).join('');
+const kinds = ['read', 'search', 'listFiles', 'other', 'unknown', '', undefined, 3];
+function randomActions() {
+  const count = pick(4) ? pick(6) : 18 + pick(10);
+  const same = pick(4) === 0 ? undefined : pick(3) ? 'read' : kinds[pick(kinds.length)];
+  const mixed = pick(4) === 0;
+  const paths = [];
+  return Array.from({length: count}, (_, i) => {
+    const path = [undefined, 9, '', 'src/' + pick(9), paths[pick(paths.length || 1)], '길/' + randomText(), 'f' + i, 'g' + i][pick(8)];
+    if (typeof path === 'string') paths.push(path);
+    return {type: mixed ? kinds[pick(kinds.length)] : same, command: pick(5) ? randomText() : undefined, path};
+  });
+}
 for (let i = 0; i < Number(random); i++) {
   const a = randomText(), b = randomText(), c = randomText(), done = pick(2) === 0;
   scans(a.repeat(1 + pick(25)) + b);
@@ -213,6 +272,7 @@ for (let i = 0; i < Number(random); i++) {
   reasoning(done, [a, null, b], [c, b]);
   content([{text:a}, {text:pick(2) ? b : 0, type:c}, {type:a}]);
   command(done, [{type:'search',command:a}, {type:'read',command:b}], c, undefined, a);
+  command(done, randomActions(), c, undefined, a);
   web(types[pick(types.length)], a, b, c, 'url', b, done, [{url:'u',title:a,snippet:b}]);
 }
 writeFileSync(wire, rows.join('\n') + '\n');
