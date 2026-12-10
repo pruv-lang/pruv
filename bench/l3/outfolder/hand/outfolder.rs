@@ -1,28 +1,29 @@
-// LMAP-EL hand Rust: the decision half of src/backend/output-folder.ts at Lair 590e20c4 (the Pruv twin is root.pruv).
+// LMAP-EL hand Rust: the decision half of src/backend/output-folder.ts at Lair dc75b4738 (the Pruv twin is root.pruv).
 // The host does realpath / lstat / pathState / mkdir, keeps the PROBLEM / missingProblem texts and calls these
-// between its fs steps; each staged fn returns one verdict code and the host stops on a non-GO code.
-// Strings are UTF-8 &str read as bytes. An absent text ('' / undefined, which the TS treats alike with `x ?` or
-// `x &&`) is ''.
+// between its fs steps; each staged fn returns a Verdict and the host stops on anything but Go.
+// An optional text of the TS is an Option; '' acts as absent too, as `x ?` / `x &&` do there (KD-5).
 use super::form;
 
-// Verdict codes: GO (go on to the next stage), SKIP ({ skip: true }), PROBLEM ({ problem: PROBLEM }), MISSING
-// ({ problem: missingProblem(outputRoot) }), PATH ({ path }), ASK (call isChatFolderRoot and then STAGE_CHAT_ROOT).
-pub const GO: i64 = 0;
-pub const SKIP: i64 = 1;
-pub const PROBLEM: i64 = 2;
-pub const MISSING: i64 = 3;
-pub const PATH: i64 = 4;
-pub const ASK: i64 = 5;
-// prepare_verdict stages; any other stage (a thrown error) is PROBLEM.
-pub const STAGE_CHAT_ROOT: i64 = 0;
-pub const STAGE_BASE: i64 = 1;
-pub const STAGE_PARENT: i64 = 2;
-pub const STAGE_FOLDER: i64 = 3;
+// ENGINE_IDS, in its order (as bench/l3/threadslot)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+// REQUEST_MODES, in its order
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RequestMode { Research, Plan, Execute }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RootScope { Output, Worktree }
+// Go: go on to the next stage. Skip: { skip: true }. Problem: { problem: PROBLEM }. Missing: { problem:
+// missingProblem(outputRoot) }. Path: { path }. Ask: call isChatFolderRoot, then Stage::ChatRoot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Verdict { Go, Skip, Problem, Missing, Path, Ask }
+// The staged steps of prepareOutputFolder; Caught is its catch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Stage { ChatRoot, Base, Parent, Folder, Caught }
 // Paths longer than this are outside every scope (withinPath cap; the copied join gives no length fact in Pruv).
 const MAX_KEY: usize = 4000000;
 
-// ------------------------------------------------------------------ copied from bench/l3/paths/hand/paths.rs (unchanged)
-// lines 10-21 and 54-138: node:path posix join and resolve of an absolute path.
+// ------------------------------------------------------------------ copied from bench/l3/paths/hand/paths.rs at main
+// f07ff331 (unchanged), lines 10-22 and 55-140: node:path posix join and resolve of an absolute path.
 /// Path separator of one OS: '/' everywhere, '\' too on Windows.
 pub fn is_sep(windows: bool, b: u8) -> bool {
     b == b'/' || (windows && b == b'\\')
@@ -41,36 +42,43 @@ fn is_dotdot(p: &[u8], a: usize, b: usize) -> bool {
     b - a == 2 && p[a] == b'.' && p[a + 1] == b'.'
 }
 
-/// normalizeString: the kept segments of `p` as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
-/// segment unless there is none or it is '..' itself, and then stays only when `above_root`.
-fn norm_spans(p: &[u8], above_root: bool, lo: &mut Vec<usize>, hi: &mut Vec<usize>) {
+/// A kept path segment `[lo, hi)`.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub lo: usize,
+    pub hi: usize,
+}
+
+/// normalizeString: the kept segments of `p`. '.' and empty segments drop; '..' pops the last kept segment unless
+/// there is none or it is '..' itself, and then stays only when `above_root`.
+fn norm_spans(p: &[u8], above_root: bool) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
     let mut i = 0;
     while i <= p.len() {
         let e = seg_end(p, false, i);
         if is_dotdot(p, i, e) {
-            let k = lo.len();
-            if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
-                lo.truncate(k - 1);
-                hi.truncate(k - 1);
+            let k = spans.len();
+            if k > 0 && !is_dotdot(p, spans[k - 1].lo, spans[k - 1].hi) {
+                spans.truncate(k - 1);
             } else if above_root {
-                lo.push(i);
-                hi.push(e);
+                spans.push(Span { lo: i, hi: e });
             }
         } else if e > i && !(e - i == 1 && p[i] == b'.') {
-            lo.push(i);
-            hi.push(e);
+            spans.push(Span { lo: i, hi: e });
         }
         i = e + 1;
     }
+    spans
 }
 
-fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
+/// The spans joined by '/', appended to out.
+fn push_spans(mut out: String, p: &str, spans: &[Span]) -> String {
     let mut k = 0;
-    while k < lo.len() {
+    while k < spans.len() {
         if k > 0 {
             out.push('/');
         }
-        out.push_str(&p[lo[k]..hi[k]]);
+        out.push_str(&p[spans[k].lo..spans[k].hi]);
         k += 1;
     }
     out
@@ -78,11 +86,9 @@ fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
 
 /// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
 pub fn resolve_abs(p: &str) -> String {
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(p.as_bytes(), false, &mut lo, &mut hi);
+    let spans = norm_spans(p.as_bytes(), false);
     let out = String::from("/");
-    push_spans(out, p, &lo, &hi)
+    push_spans(out, p, &spans)
 }
 
 /// posix.normalize.
@@ -93,17 +99,15 @@ pub fn normalize(p: &str) -> String {
     }
     let abs = b[0] == b'/';
     let trailing = b[b.len() - 1] == b'/';
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(b, !abs, &mut lo, &mut hi);
-    if lo.is_empty() {
+    let spans = norm_spans(b, !abs);
+    if spans.is_empty() {
         if abs {
             return String::from("/");
         }
         return String::from(if trailing { "./" } else { "." });
     }
     let out = if abs { String::from("/") } else { String::new() };
-    let mut out = push_spans(out, p, &lo, &hi);
+    let mut out = push_spans(out, p, &spans);
     if trailing {
         out.push('/');
     }
@@ -122,15 +126,12 @@ pub fn join(to: &str, part: &str) -> String {
 }
 
 // ------------------------------------------------------------------ constants (fixed tables as fns)
-/// FOLDER_ENGINES (project-folders.ts:115) by code: 1 claude, 2 codex, 3 agy, 4 qwen, 5 opencode, 6 grok, 7 kiro;
-/// the host maps any other engine string to 0.
-pub fn folder_engine(code: i64) -> bool {
-    code >= 1 && code <= 7
-}
-
-/// REQUEST_MODES (shared/contracts.ts:132) code of 'execute': 0 research, 1 plan, 2 execute.
-pub fn mode_execute() -> i64 {
-    2
+/// FOLDER_ENGINES (project-folders.ts:115); the host passes None for an engine string it does not know.
+pub fn folder_engine(engine: Option<Engine>) -> bool {
+    match engine {
+        None => false,
+        Some(e) => e != Engine::Gemini && e != Engine::Copilot && e != Engine::Cursor,
+    }
 }
 
 // ------------------------------------------------------------------ path pieces
@@ -210,34 +211,39 @@ fn overlaps(left: &str, right: &str) -> bool {
 }
 
 // ------------------------------------------------------------------ saveRootScope (16)
-/// 0 none, 1 `join(outputRoot, 'Lair Outputs')`, 2 `join(worktreeRoot, '.lair-worktrees')` (worktrees.ts:24): the
-/// first set scope that holds `path`.
-pub fn save_root_scope(output_root: &str, worktree_root: &str, path: &str) -> i64 {
-    if !output_root.is_empty() && within_path(&join(output_root, "Lair Outputs"), path) {
-        return 1;
+/// The first set scope that holds `path`: `join(outputRoot, 'Lair Outputs')`, then `join(worktreeRoot,
+/// '.lair-worktrees')`.
+pub fn save_root_scope(output_root: Option<&str>, worktree_root: Option<&str>, path: &str) -> Option<RootScope> {
+    if let Some(root) = output_root {
+        if !root.is_empty() && within_path(&join(root, "Lair Outputs"), path) {
+            return Some(RootScope::Output);
+        }
     }
-    if !worktree_root.is_empty() && within_path(&join(worktree_root, ".lair-worktrees"), path) {
-        return 2;
+    if let Some(tree) = worktree_root {
+        if !tree.is_empty() && within_path(&join(tree, ".lair-worktrees"), path) {
+            return Some(RootScope::Worktree);
+        }
     }
-    0
+    None
 }
 
-/// The scope path of a save_root_scope code ('' for 0).
-pub fn scope_path(code: i64, output_root: &str, worktree_root: &str) -> String {
-    if code == 1 {
-        return join(output_root, "Lair Outputs");
+/// The path of a scope under its own root.
+pub fn scope_path(scope: RootScope, root: &str) -> String {
+    match scope {
+        RootScope::Output => join(root, "Lair Outputs"),
+        RootScope::Worktree => join(root, ".lair-worktrees"),
     }
-    if code == 2 {
-        return join(worktree_root, ".lair-worktrees");
-    }
-    String::new()
 }
 
 // ------------------------------------------------------------------ prepareOutputFolder (91), staged
-/// applies (76). `workspace` '' = null / undefined / ''.
-pub fn applies(off: bool, workspace: &str, mode: i64, engine: i64, temporary: bool, terminal: bool, assistant: bool,
-               participant: bool) -> bool {
-    !off && !workspace.is_empty() && mode == mode_execute() && folder_engine(engine) && !temporary && !terminal
+/// applies (76).
+pub fn applies(off: bool, workspace: Option<&str>, mode: RequestMode, engine: Option<Engine>, temporary: bool,
+               terminal: bool, assistant: bool, participant: bool) -> bool {
+    let has_workspace = match workspace {
+        Some(path) => !path.is_empty(),
+        None => false,
+    };
+    !off && has_workspace && mode == RequestMode::Execute && folder_engine(engine) && !temporary && !terminal
         && !assistant && !participant
 }
 
@@ -246,88 +252,100 @@ fn in_chat_folders(real_root: &str, real_project: &str) -> bool {
     within_path(&join(real_root, "Lair Chats"), real_project) || within_path(&join(real_root, "Lair 대화"), real_project)
 }
 
-/// Lines 97-99 after the two realpaths: SKIP in chat folders; when the project is the root, ASK the host
-/// (`chat_root` not 0 / 1) or SKIP / GO by its answer (1 / 0); else GO.
-pub fn root_verdict(real_root: &str, real_project: &str, chat_root: i64) -> i64 {
+/// Lines 97-99 after the two realpaths: Skip in chat folders; when the project is the root, Ask the host
+/// (`chat_root` None) or Skip / Go by its answer; else Go.
+pub fn root_verdict(real_root: &str, real_project: &str, chat_root: Option<bool>) -> Verdict {
     if in_chat_folders(real_root, real_project) {
-        return SKIP;
+        return Verdict::Skip;
     }
     if form::same_path(real_project, real_root, form::PathPlatform::Other) || real_project == real_root {
-        if chat_root == 1 {
-            return SKIP;
-        }
-        if chat_root == 0 {
-            return GO;
-        }
-        return ASK;
+        return match chat_root {
+            Some(true) => Verdict::Skip,
+            Some(false) => Verdict::Go,
+            None => Verdict::Ask,
+        };
     }
-    GO
+    Verdict::Go
 }
 
 /// Line 104: keep the previous folder when it is set, has the expected basename and the host found it sound. The
 /// host may call with `sound` true first and run its fs check only on a true answer (the TS runs it last).
-pub fn keep_previous(previous: &str, expected: &str, sound: bool) -> bool {
-    !previous.is_empty() && same_base(previous, expected) && sound
+pub fn keep_previous(previous: Option<&str>, expected: &str, sound: bool) -> bool {
+    match previous {
+        Some(folder) => !folder.is_empty() && same_base(folder, expected) && sound,
+        None => false,
+    }
 }
 
-/// One flag stage. STAGE_CHAT_ROOT: the isChatFolderRoot answer (SKIP / GO). STAGE_BASE (106): without a kept
-/// folder a base that is not sound is MISSING when outputRoot is set, else PROBLEM. STAGE_PARENT (117) / STAGE_FOLDER
-/// (119): the made folder is sound -> GO / PATH, else PROBLEM. Any other stage (the catch, 121) is PROBLEM.
-pub fn prepare_verdict(stage: i64, keep: bool, flag: bool, output_root: &str) -> i64 {
-    if stage == STAGE_CHAT_ROOT {
-        return if flag { SKIP } else { GO };
-    }
-    if stage == STAGE_BASE {
-        if !keep && !flag {
-            return if output_root.is_empty() { PROBLEM } else { MISSING };
+/// One flag stage. ChatRoot: the isChatFolderRoot answer (Skip / Go). Base (106): without a kept folder a base that
+/// is not sound is Missing when outputRoot is set, else Problem. Parent (117) / Folder (119): the made folder is
+/// sound -> Go / Path, else Problem. Caught (121) is Problem.
+pub fn prepare_verdict(stage: Stage, keep: bool, flag: bool, output_root: Option<&str>) -> Verdict {
+    match stage {
+        Stage::ChatRoot => {
+            if flag { Verdict::Skip } else { Verdict::Go }
         }
-        return GO;
+        Stage::Base => {
+            if !keep && !flag {
+                if let Some(root) = output_root {
+                    if !root.is_empty() {
+                        return Verdict::Missing;
+                    }
+                }
+                return Verdict::Problem;
+            }
+            Verdict::Go
+        }
+        Stage::Parent => {
+            if flag { Verdict::Go } else { Verdict::Problem }
+        }
+        Stage::Folder => {
+            if flag { Verdict::Path } else { Verdict::Problem }
+        }
+        Stage::Caught => Verdict::Problem,
     }
-    if stage == STAGE_PARENT {
-        return if flag { GO } else { PROBLEM };
-    }
-    if stage == STAGE_FOLDER {
-        return if flag { PATH } else { PROBLEM };
-    }
-    PROBLEM
 }
 
-/// Lines 108-113 on the real paths: PROBLEM when the expected folder overlaps the data folder; SKIP when it overlaps
-/// the project, the origin ('' = none) or an extra folder, in that order; then PATH for a kept folder, else GO.
-pub fn overlap_verdict(expected_real: &str, real_data: &str, real_project: &str, real_origin: &str,
-                       real_extras: &Vec<String>, keep: bool) -> i64 {
+/// Lines 108-113 on the real paths: Problem when the expected folder overlaps the data folder; Skip when it overlaps
+/// the project, the origin or an extra folder, in that order; then Path for a kept folder, else Go.
+pub fn overlap_verdict(expected_real: &str, real_data: &str, real_project: &str, real_origin: Option<&str>,
+                       real_extras: &[String], keep: bool) -> Verdict {
     if overlaps(expected_real, real_data) {
-        return PROBLEM;
+        return Verdict::Problem;
     }
     if overlaps(expected_real, real_project) {
-        return SKIP;
+        return Verdict::Skip;
     }
-    if !real_origin.is_empty() && overlaps(expected_real, real_origin) {
-        return SKIP;
+    if let Some(origin) = real_origin {
+        if !origin.is_empty() && overlaps(expected_real, origin) {
+            return Verdict::Skip;
+        }
     }
     let mut k = 0;
     while k < real_extras.len() {
         if overlaps(expected_real, &real_extras[k]) {
-            return SKIP;
+            return Verdict::Skip;
         }
         k += 1;
     }
-    if keep { PATH } else { GO }
+    if keep { Verdict::Path } else { Verdict::Go }
 }
 
 // ------------------------------------------------------------------ runFoldersOf (135)
-/// `list.length ? list : undefined` for a defined execution (LG-11 flag entry).
-pub fn run_folders_some(folders: &Vec<String>, output: &str) -> bool {
-    !folders.is_empty() || !output.is_empty()
-}
-
 /// A Vec<String> entry as a new String.
 fn copy_text(s: &str) -> String {
     String::from(s)
 }
 
-/// The folders, then the output folder when set.
-pub fn run_folders(folders: &Vec<String>, output: &str) -> Vec<String> {
+/// The folders, then the output folder when set; None when both are empty (`list.length ? list : undefined`).
+pub fn run_folders(folders: &[String], output: Option<&str>) -> Option<Vec<String>> {
+    let has_output = match output {
+        Some(folder) => !folder.is_empty(),
+        None => false,
+    };
+    if folders.is_empty() && !has_output {
+        return None;
+    }
     let mut out: Vec<String> = Vec::new();
     out.reserve(folders.len() + 1);
     let mut k = 0;
@@ -335,31 +353,38 @@ pub fn run_folders(folders: &Vec<String>, output: &str) -> Vec<String> {
         out.push(copy_text(&folders[k]));
         k += 1;
     }
-    if !output.is_empty() {
-        out.push(String::from(output));
+    if let Some(folder) = output {
+        if !folder.is_empty() {
+            out.push(String::from(folder));
+        }
     }
-    out
+    Some(out)
 }
 
 // ------------------------------------------------------------------ delegationBase (145), previousOutputFolder (153)
 /// The previous folder is the base when it is this session's own (basename of `outputFolderPath('', id, createdAt)`)
 /// and holds the target; else the host uses the project path.
-pub fn delegation_base_own(previous: &str, session_id: &str, created_at: &str, target: &str) -> bool {
-    if previous.is_empty() {
-        return false;
+pub fn delegation_base_own(previous: Option<&str>, session_id: &str, created_at: &str, target: &str) -> bool {
+    match previous {
+        Some(folder) => {
+            if folder.is_empty() {
+                return false;
+            }
+            let own = output_folder_path("", session_id, created_at);
+            same_base(folder, &own) && within_path(folder, target)
+        }
+        None => false,
     }
-    let own = output_folder_path("", session_id, created_at);
-    same_base(previous, &own) && within_path(previous, target)
 }
 
-/// The index of the last turn whose outputFolder is set ('' = none), or -1.
-pub fn previous_output_index(folders: &Vec<String>) -> i64 {
+/// The index of the last turn whose outputFolder is set ('' = none).
+pub fn previous_output_index(folders: &[String]) -> Option<usize> {
     let mut k = folders.len();
     while k > 0 {
         if !folders[k - 1].is_empty() {
-            return (k - 1) as i64;
+            return Some(k - 1);
         }
         k -= 1;
     }
-    -1
+    None
 }

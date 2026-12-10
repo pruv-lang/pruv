@@ -1,25 +1,31 @@
-"""LMAP-EL runner: generated cases (boundaries + random) judged by Node on src/backend/output-folder.ts at 590e20c4 (with
-the path-compare.ts lines it calls), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a perf
-smoke (smoke, loaded) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
-       run.py --hand-only   (dev: judge the hand alone, @SOL@ = hand)"""
+"""LMAP-EL runner: generated cases (boundaries, fixed and random) judged by Node on the pinned Lair lines, hand Rust and
+Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a perf smoke (time and memory) against hand.
+Judged Lair files: src/backend/output-folder.ts (saveRootScope, outputFolderPath, OutputFolderInput, OutputFolderResult,
+prepareOutputFolder, prepareSessionOutputFolder, runFoldersOf, delegationBase, previousOutputFolder),
+src/backend/path-compare.ts (PathComparison, PathPlatform, comparePaths, samePath, windowsForm, insideKey, withinKey,
+withinPath), src/backend/chat-folder.ts (CHAT_FOLDER_PARENT, LEGACY_CHAT_FOLDER_PARENT),
+src/backend/project-folders.ts (FOLDER_ENGINES), src/backend/worktrees.ts (WORKTREE_FOLDER),
+src/shared/contracts.ts (REQUEST_MODES).
+usage: run.py [--only structure|cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
+       run.py --hand-only   (dev: judge the hand alone, @SOL@ = hand)
+The Lair repo is $LAIR_REPO (default ~/Projects/lair)."""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '590e20c4'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['structure', 'cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=5)
-ap.add_argument('--lair-copy', help='a folder holding src/backend/{output-folder,path-compare}.ts at LAIR_COMMIT')
+ap.add_argument('--lair-copy', help='a folder holding the judged Lair files at LAIR_COMMIT')
 ap.add_argument('--hand-only', action='store_true', help='dev: run the cases with the hand on both lanes')
 args = ap.parse_args()
 
@@ -27,153 +33,28 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand'
 
-# The exact source lines judged, each asserted once against the file at LAIR_COMMIT (path, first line, text):
-# path-compare.ts comparePaths / samePath (33-48) and comparableForm .. withinPath (76-108); output-folder.ts
-# OUTPUT_FOLDER_PARENT .. outputFolderPath (12-25), overlaps (65-66), inChatFolders / applies (70-79),
-# prepareOutputFolder (86-124), runFoldersOf .. previousOutputFolder (134-159). Not loaded: imports, the input /
-# result types, PROBLEM / missingProblem (wire texts), real / sound (fs), prepareSessionOutputFolder; PRELUDE stands in.
-PIECES = [
-    ('src/backend/path-compare.ts', 33, r'''export function comparePaths(actual: string, given: string, platform: PathPlatform = process.platform): PathComparison {
-  let left: string, right: string;
-  if (platform === 'win32') {
-    const a = windowsForm(actual), b = windowsForm(given);
-    if (a === null || b === null) return 'different';
-    left = a; right = b;
-  } else if (platform === 'darwin') {
-    left = actual.normalize('NFC'); right = given.normalize('NFC');
-  } else { left = actual; right = given; }
-  if (left === right) return 'same';
-  return left.toLowerCase() === right.toLowerCase() ? 'case' : 'different';
-}
-
-export function samePath(actual: string, given: string, platform: PathPlatform = process.platform): boolean {
-  return comparePaths(actual, given, platform) === 'same';
-}'''),
-    ('src/backend/path-compare.ts', 76, r'''/** 범위 판정용 비교 표기(windowsForm·NFC). 같게 볼 수 없는 윈도우 경로는 null. 여는 경로에는 쓰지 않는다. */
-function comparableForm(path: string, platform: PathPlatform): string | null {
-  if (platform === 'win32') return windowsForm(path);
-  return platform === 'darwin' ? path.normalize('NFC') : path;
-}
-
-/**
- * 안쪽 판정용 열쇠: 플랫폼 api 의 resolve(comparableForm(path)), win32 는 소문자까지. 같게 볼 수 없는 경로는 null.
- * 경로마다 한 번만 만들어 withinKey 에 여러 번 쓴다(docs/notes/perf-candidates-2026-11-09.md C).
- */
-export function insideKey(path: string, platform: PathPlatform = process.platform): string | null {
-  const form = comparableForm(path, platform);
-  if (form === null) return null;
-  return platform === 'win32' ? win32.resolve(form).toLowerCase() : posix.resolve(form);
-}
-
-/**
- * 열쇠 둘로 pathKey 가 rootKey 안(allowSame 이면 같은 것도)인지 본다. 옛 path.relative 판정과 같은 뜻이다:
- * relative 도 두 경로를 resolve(win32 는 소문자)한 같은 값에서 시작하고, 다른 드라이브·공유면 relative 가 절대 경로를 돌려줘 밖이며
- * 열쇠로는 앞부분이 달라 밖이다. 안쪽이면 relative 는 `..` 로 시작하지 않는 조각인데 이는 앞부분이 rootKey+구분자인 것과 같다.
- * 뿌리가 `/` 나 `C:\` 처럼 구분자로 끝나면 구분자를 또 붙이지 않고 rootKey 자체를 앞부분으로 쓴다.
- */
-export function withinKey(rootKey: string, pathKey: string, allowSame: boolean, platform: PathPlatform = process.platform): boolean {
-  if (rootKey === pathKey) return allowSame;
-  const separator = platform === 'win32' ? '\\' : '/';
-  return pathKey.startsWith(rootKey.endsWith(separator) ? rootKey : rootKey + separator);
-}
-
-/** path 가 root 안(allowSame 이면 root 자신도)인가. 표기 차이만 같게 보고 `..` 나 다른 드라이브·공유는 밖으로 본다. */
-export function withinPath(root: string, path: string, allowSame = true, platform: PathPlatform = process.platform): boolean {
-  const a = insideKey(root, platform), b = insideKey(path, platform);
-  return a !== null && b !== null && withinKey(a, b, allowSame, platform);
-}'''),
-    ('src/backend/output-folder.ts', 12, r'''/** 결과 폴더를 모아 두는 앱 작업 루트 바로 아래 폴더 이름 */
-const OUTPUT_FOLDER_PARENT = 'Lair Outputs';
-
-/** 설정으로 정한 결과 폴더·새 작업트리 위치 안에서 앱이 만든 폴더 자리(B-958). 앱 작업 루트 밖이어도 그 자리 안 경로는 그 대화의 작업 폴더로 허용한다(사람이 고른 위치만, 위치 전체가 아니라 앱 관리 폴더만). */
-export function saveRootScope(settings: { outputRoot?: string; worktreeRoot?: string }, path: string): { path: string } | undefined {
-  const scopes = [settings.outputRoot && join(settings.outputRoot, OUTPUT_FOLDER_PARENT), settings.worktreeRoot && join(settings.worktreeRoot, WORKTREE_FOLDER)];
-  const scope = scopes.find((item): item is string => Boolean(item) && withinPath(item as string, path, true));
-  return scope ? { path: scope } : undefined;
-}
-
-/** `<앱 작업 루트>/Lair Outputs/<createdAt 앞 10자> <대화 번호 앞 8자>`. 제목을 넣지 않아 제목이 바뀌어도 같고, 대화 기록에 저장하지 않고 번호에서 다시 계산한다. */
-export function outputFolderPath(root: string, sessionId: string, createdAt: string): string {
-  return join(root, OUTPUT_FOLDER_PARENT, `${createdAt.slice(0, 10)} ${sessionId.slice(0, 8)}`);
-}'''),
-    ('src/backend/output-folder.ts', 65, r'''// 비교는 실제 경로끼리 한다. 대소문자 무시 볼륨은 realpath 가 정본 표기를 주고, Windows 표기 차이는 withinPath 가 처리한다.
-const overlaps = (left: string, right: string) => withinPath(left, right, true) || withinPath(right, left, true);'''),
-    ('src/backend/output-folder.ts', 70, r'''/** 실제 경로가 앱 작업 루트의 자동 대화 폴더 부모(Lair Chats·Lair 대화) 안인가. 갈래·복사한 대화도 경로로 잡는다. */
-function inChatFolders(realRoot: string, realProject: string): boolean {
-  return [CHAT_FOLDER_PARENT, LEGACY_CHAT_FOLDER_PARENT].some(parent => withinPath(join(realRoot, parent), realProject, true));
-}
-
-/** 적용 조건(설계 '적용 조건' 절). 입출력 없이 값만 본다. 자동 대화 폴더 안인지는 경로 확인이 필요해 따로 본다. */
-function applies(input: OutputFolderInput): boolean {
-  return !input.off && Boolean(input.workspacePath) && input.mode === 'execute' && FOLDER_ENGINES.includes(input.engine)
-    && !input.temporary && !input.terminal && !input.settingsAssistant && !input.participantRun;
-}'''),
-    ('src/backend/output-folder.ts', 86, r'''/**
- * 적용되면 결과 폴더를 준비하고 실제 경로를 돌려준다. 순서는 검사 먼저, 생성 나중이다.
- * 1) 앱 작업 루트가 있고 실제 경로·링크가 정상이다(없어진 루트는 만들지 않는다) 2) 예상 경로가 데이터 폴더와 양방향으로 포함 관계가 아니다(겹치면 problem). 작업 폴더·원본·추가 폴더와 겹치면 skip: 결과물은 작업 폴더에, 안내 없음
- * 3) Lair Outputs 와 대화 폴더 두 단계만 만들고(recursive 아님, 이미 있으면 통과) 만든 경로를 다시 검사한다. 그 밖에 실패하면 problem 이다.
- */
-export async function prepareOutputFolder(input: OutputFolderInput): Promise<OutputFolderResult> {
-  if (!applies(input)) return { skip: true };
-  const root = input.workspacePath!;
-  try {
-    const realRoot = await real(root);
-    const realProject = await real(input.projectPath);
-    if (inChatFolders(realRoot, realProject)) return { skip: true };
-    // 작업 폴더가 앱 작업 루트 자체일 때만 묻는다(그 밖에는 어떤 파일 조회도 하지 않는다).
-    if ((samePath(realProject, realRoot) || realProject === realRoot) && input.isChatFolderRoot()) return { skip: true };
-    // 지정한 결과 폴더 위치가 없거나 링크면(외장 디스크 분리 등) 같은 경로를 새로 만들지 않고 기본 위치로 돌아가지도 않는다. 이 요청은 결과 폴더 없이 돈다.
-    const base = input.outputRoot ?? root;
-    const expected = outputFolderPath(base, input.sessionId, input.createdAt);
-    const previous = input.previous?.();
-    const keep = previous && basename(previous) === basename(expected) && await sound(previous, '') ? previous : undefined;
-    // 이전 결과 폴더가 아직 정상이면 지정 위치가 분리돼 있어도 그 폴더를 계속 쓴다. 쓸 폴더가 없을 때만 위치를 검사한다.
-    if (!keep && !await sound(base, '')) return { problem: input.outputRoot ? missingProblem(input.outputRoot) : PROBLEM };
-    const expectedReal = keep ? await real(keep) : outputFolderPath(await real(base), input.sessionId, input.createdAt);
-    if (overlaps(expectedReal, await real(input.dataDirectory))) return { problem: PROBLEM };
-    for (const other of [input.projectPath, ...(input.projectOrigin ? [input.projectOrigin] : []), ...input.extraFolders]) {
-      if (overlaps(expectedReal, await real(other))) return { skip: true };
-    }
-    // 부모를 만들거나 발견한 직후 검사하고, 통과한 뒤에만 대화 폴더를 만든다(부모가 소스로 가는 링크여도 소스 안에 만들지 않는다).
-    if (keep) return { path: keep };
-    const parent = join(base, OUTPUT_FOLDER_PARENT);
-    const exists = (error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; };
-    await mkdir(parent).catch(exists);
-    if (!await sound(parent, base)) return { problem: PROBLEM };
-    await mkdir(expected).catch(exists);
-    if (!await sound(expected, base)) return { problem: PROBLEM };
-    return { path: expected };
-  } catch {
-    return { problem: PROBLEM };
-  }
-}'''),
-    ('src/backend/output-folder.ts', 134, r'''/** 엔진 입력·메인 자동 승인이 쓰는 쓰기 뿌리: 프로젝트 추가 폴더 뒤에 결과 폴더를 합친다. 저장된 folders 배열은 바꾸지 않는다. 둘 다 없으면 undefined. */
-export function runFoldersOf(execution: { folders?: string[]; outputFolder?: string } | undefined): string[] | undefined {
-  if (!execution) return undefined;
-  const list = [...(execution.folders ?? []), ...(execution.outputFolder ? [execution.outputFolder] : [])];
-  return list.length ? list : undefined;
-}
-
-/**
- * 위임 folder 의 기준 폴더(B-1041). 대상이 이 대화 자신의 결과 폴더(와 그 아래)이면 그 결과 폴더, 아니면 작업 폴더다.
- * 다른 대화의 결과 폴더는 이 대화 턴에 없으므로 기준이 되지 않고, 링크 조각·정본 경로 검사는 기준 폴더로 부르는 delegationFolder 가 한다.
- */
-export function delegationBase(session: { id: string; createdAt: string; projectPath: string; turns: ReadonlyArray<{ execution?: { outputFolder?: string } }> }, target: string): string {
-  const output = previousOutputFolder(session).previous;
-  // 갈래 대화는 복사한 턴에 원본의 결과 폴더가 남으므로, 이 대화 자신의 이름(날짜·번호)인 폴더만 인정한다.
-  const own = output && basename(output) === basename(outputFolderPath('', session.id, session.createdAt));
-  return output && own && withinPath(output, target, true) ? output : session.projectPath;
-}
-
-/** 이 대화의 가장 최근 결과 폴더(턴에 저장된 값). 설정으로 위치를 바꿔도 같은 대화의 결과가 갈라지지 않게 prepareOutputFolder 의 previous 로 넘긴다. 없으면 빈 객체. */
-export function previousOutputFolder(session: { turns: ReadonlyArray<{ execution?: { outputFolder?: string } }> }): { previous?: string } {
-  for (let index = session.turns.length - 1; index >= 0; index--) {
-    const folder = session.turns[index].execution?.outputFolder;
-    if (folder) return { previous: folder };
-  }
-  return {};
-}'''),
+# The Lair lines judged: (path, first, last, sha256 of those lines at LAIR_COMMIT). In order: the five constants
+# output-folder.ts imports; path-compare.ts comparePaths / samePath and comparableForm .. withinPath; output-folder.ts
+# OUTPUT_FOLDER_PARENT .. outputFolderPath, overlaps, inChatFolders / applies, prepareOutputFolder, runFoldersOf ..
+# previousOutputFolder. Not loaded: imports, the input / result types, PROBLEM / missingProblem (wire texts),
+# real / sound (fs), prepareSessionOutputFolder; PRELUDE stands in.
+RANGES = [
+    ('src/backend/chat-folder.ts', 13, 13, '6c9f479be15bef69c46c74143154885e0ffb31b1fe1c8808285a21b7273f214b'),
+    ('src/backend/chat-folder.ts', 15, 15, '5c4a61c683218c475ddaed8cb637eb905e38e823a994a08601a9de5d89899b89'),
+    ('src/backend/project-folders.ts', 115, 115, 'd5687ba531190a27189df17492518fbab5fb4d077ff76fbdcdb35eb6cd922d52'),
+    ('src/backend/worktrees.ts', 24, 24, 'c191e9fb3eec4641e086358d5f5946825ff6af11a250f9e63c218e8a2020e70c'),
+    ('src/shared/contracts.ts', 135, 135, 'b09cfc061a043a3d0ae619eb4361f94ea74dcf3d0c861ff105a74f3eb9a54592'),
+    ('src/backend/path-compare.ts', 33, 48, '311296ae0ba2fdddbe8d17ba59a32435236860bcc4c0e6ba7ac9c249a0936a4e'),
+    ('src/backend/path-compare.ts', 76, 108, 'd0c0c2afc62f0b7f38fed5316f41bc4b45af6aed07689f2ae78247bc23237a19'),
+    ('src/backend/output-folder.ts', 12, 25, 'db65f04e00583ad9369c1402e4c1b5839f826daf54e9ce6adb73585009c96a00'),
+    ('src/backend/output-folder.ts', 65, 66, 'e14b955f6064df58e0d571a3bf65d905d33f50aab2160385382906224f1c7fc3'),
+    ('src/backend/output-folder.ts', 70, 79, '69b8b43a95804213ff1206f35922c2bcd93b447081bfe0fd0d317cfbd41f92a2'),
+    ('src/backend/output-folder.ts', 86, 124, 'a5383566e076d0ff6f59869775e2d1ceb10f98227dad946d4cf45e05df73dad0'),
+    ('src/backend/output-folder.ts', 134, 159, 'aeac4ae5218243f4b95581ba17b8f1abf1e30395c6e4553c9d4f17ab13552785'),
 ]
+# Single lines the port's rules edit: (path, line, sha256 of the line).
+CUT_LINE = ('src/backend/output-folder.ts', 24, '11f6bd74d3a36093d0792183e9f1ce0d4eab77b1cfa579ed85a215847cd57f13')
+KEY_LINE = ('src/backend/path-compare.ts', 106, '8cca32fdb95e33f12074c1f21d262420db08da5c3bce93637ab144a327a7cfb7')
 
 # Host stand-ins for the lines not loaded. windowsForm is not reached (the judge runs darwin and linux only).
 # real / sound / mkdir read a per-case fs world (setWorld): real(p) is the mapped path or p, sound(p) is set
@@ -185,10 +66,6 @@ const basename = (p: string) => posix.basename(p);
 const join = (...parts: string[]) => posix.join(...parts);
 const resolve = (...parts: string[]) => posix.resolve(...parts);
 const windowsForm = (path: string): string | null => path;
-const CHAT_FOLDER_PARENT = 'Lair Chats';
-const LEGACY_CHAT_FOLDER_PARENT = 'Lair 대화';
-const FOLDER_ENGINES: readonly string[] = ['claude', 'codex', 'agy', 'qwen', 'opencode', 'grok', 'kiro'];
-const WORKTREE_FOLDER = '.lair-worktrees';
 const PROBLEM = { text: 'P' };
 const missingProblem = (path: string) => ({ text: 'M' + path });
 let REAL = new Map<string, string>();
@@ -200,16 +77,6 @@ async function sound(path: string, below: string): Promise<boolean> { return SOU
 const mkdir = async (path: string) => { const e: any = new Error(path); e.code = MKFAIL.has(path) ? 'EACCES' : 'EEXIST'; throw e; };
 const cut16 = (s: string, n: number) => { const t = s.slice(0, n); const c = t.charCodeAt(t.length - 1); return c >= 0xd800 && c <= 0xdbff ? t.slice(0, -1) : t; };'''
 
-# spec.ts = lair.ts with the port's rules (README KD rows): KD-1 a cut never splits a surrogate pair; KD-2 a relative
-# path is outside (no cwd); KD-3 no NFC (darwin -> linux compare, LG-19).
-SPEC_EDITS = [
-    ('KD-1', '`${createdAt.slice(0, 10)} ${sessionId.slice(0, 8)}`', '`${cut16(createdAt, 10)} ${cut16(sessionId, 8)}`'),
-    ('KD-2', '  const a = insideKey(root, platform), b = insideKey(path, platform);',
-     "  if (!root.startsWith('/') || !path.startsWith('/')) return false;\n  const a = insideKey(root, platform), b = insideKey(path, platform);"),
-    ('KD-3', "let PLATFORM = 'darwin';", "let PLATFORM = 'linux';"),
-]
-
-
 def source_text(path):
     if args.lair_copy:
         return (Path(args.lair_copy) / path).read_text()
@@ -217,22 +84,33 @@ def source_text(path):
                           check=True).stdout
 
 
+def lines_of(path, first, last, digest):
+    text = '\n'.join(source_text(path).split('\n')[first - 1:last])
+    if hashlib.sha256(text.encode()).hexdigest() != digest:
+        raise RuntimeError(f'{path} {first}-{last} is not the text of {LAIR_COMMIT}')
+    return text
+
+
 def lair_copy():
-    """lair.ts (prelude + the judged lines as of LAIR_COMMIT), spec.ts (lair.ts + SPEC_EDITS)"""
+    """lair.ts (prelude + the judged lines as of LAIR_COMMIT), spec.ts = lair.ts with the port's rules (README KD rows):
+    KD-1 a cut never splits a surrogate pair; KD-2 a relative path is outside (no cwd); KD-3 no NFC (darwin -> linux
+    compare, LG-19)."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    for path, first, w in PIECES:
-        lines = source_text(path).split('\n')
-        n = w.count('\n') + 1
-        hits = [i for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w]
-        assert hits == [first - 1], (path, first, w[:60], hits)
-        print(f'source: {path} {first}-{first + n - 1} ({n} lines) match {LAIR_COMMIT} once')
-    s = PRELUDE + '\n\n' + '\n\n'.join(w for _, _, w in PIECES) + '\nexport { applies };\n'
+    s = PRELUDE + '\n\n' + '\n\n'.join(lines_of(*row) for row in RANGES) + '\nexport { applies };\n'
+    print(f'source: {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
     (dst / 'lair.ts').write_text(s)
-    for _, old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
+    cut = lines_of(CUT_LINE[0], CUT_LINE[1], CUT_LINE[1], CUT_LINE[2])
+    cut_new, count = re.subn(r'(\w+)\.slice\(0, (\d+)\)', r'cut16(\1, \2)', cut)
+    assert count == 2, count
+    key = lines_of(KEY_LINE[0], KEY_LINE[1], KEY_LINE[1], KEY_LINE[2])
+    edits = [(cut, cut_new),
+             (key, "  if (!root.startsWith('/') || !path.startsWith('/')) return false;\n" + key),
+             ("let PLATFORM = 'darwin';", "let PLATFORM = 'linux';")]
+    for old, new in edits:
+        assert s.count(old) == 1, old[:40]
         s = s.replace(old, new)
     (dst / 'spec.ts').write_text(s)
     return dst
@@ -271,6 +149,99 @@ def r_path(r, abs_=True):
 def out_name(created, sid):
     # outputFolderPath for clean inputs (no '/' or dots and no cut surrogate): only used to aim the fs world
     return f'Lair Outputs/{created[:10]} {sid[:8]}'
+
+
+def fixed_cases():
+    """Inputs the random generators rarely make; counted apart."""
+    cases = []
+    at = '2026-12-05T01:02:03.000Z'
+
+    def out(root, sid, stamp):
+        cases.append(dict(p='O', root=hx(root), sid=hx(sid), at=hx(stamp)))
+
+    def inside(a, b):
+        cases.append(dict(p='I', a=hx(a), b=hx(b)))
+
+    def scope(o, t, path):
+        cases.append(dict(p='S', o=hx(o), t=hx(t), path=hx(path)))
+
+    def folders(has, items, output):
+        cases.append(dict(p='R', has=has, folders=hex_list(items), out=hx(output)))
+
+    def last(turns):
+        cases.append(dict(p='V', turns=hex_list(turns)))
+
+    def deleg(turns, sid, stamp, target):
+        cases.append(dict(p='D', turns=hex_list(turns), sid=hx(sid), at=hx(stamp), proj=hx('/w/proj'), target=hx(target)))
+
+    for n in range(32):
+        ch = chr(n)
+        out('/w' + ch, 'ab' + ch + 'cdefghij', ch + at)
+        out(ch, ch, ch)
+        inside('/w' + ch, '/w' + ch + '/x')
+        inside('/w', '/w' + ch)
+        scope('/o' + ch, '', '/o' + ch + '/Lair Outputs/x')
+        scope(ch, ch, '/' + ch)
+        folders(1, [ch], ch)
+        last([ch, ''])
+        own = '/o/' + out_name(at, 'ab' + ch + 'cdefgh')
+        deleg([own], 'ab' + ch + 'cdefgh', at, own + '/' + ch)
+    for root in ['', '/', '//', '///']:
+        out(root, 'abcdefgh', at)
+        scope(root, root, '/Lair Outputs/x')
+        scope(root, root, '/.lair-worktrees')
+        for other in ['', '/', '//', '/a']:
+            inside(root, other)
+            inside(other, root)
+    for items in [[], ['/a'], [''], ['', '', '']]:
+        for output in ['', '/o']:
+            folders(1, items, output)
+            folders(0, items, output)
+        last(items)
+        deleg(items, 'abcdefgh', at, '/a')
+    for engine in range(-1, 13):
+        for mode in range(4):
+            cases.append(dict(p='A', off=0, ws=hx('/w'), mode=mode, engine=engine, temp=0, term=0, assist=0, part=0))
+    # a 4-byte character before, at and after each cut
+    for k in (6, 7, 8):
+        out('/w', 'x' * k + E + 'tail', at)
+    for k in (8, 9, 10):
+        out('/w', 'abcdefgh', 'x' * k + E + 'tail')
+    # prepareOutputFolder: every verdict of every staged fn and every stage
+    exp = '/w/Lair Outputs/2026-12-05 abcdefgh'
+    parent = '/w/Lair Outputs'
+
+    def prepare(project='/proj', data='/data', origin='', extras=(), turns=(), chat=0, sound=('/w', parent, exp),
+                mkfail=(), has_or=0, oroot='', engine=1, mode=2, ws='/w'):
+        cases.append(dict(p='P', off=0, mode=mode, engine=engine, ws=hx(ws), hor=has_or, oroot=hx(oroot), data=hx(data),
+                          proj=hx(project), origin=hx(origin), extras=hex_list(list(extras)), sid=hx('abcdefgh'),
+                          at=hx(at), turns=hex_list(list(turns)), chat=chat, rk='-', rv='-',
+                          sound=hex_list(list(sound)), mkfail=hex_list(list(mkfail))))
+
+    prepare()
+    prepare(ws='')
+    for engine in range(13):
+        prepare(engine=engine)
+    for mode in range(4):
+        prepare(mode=mode)
+    prepare(project='/w/Lair Chats/c')
+    prepare(project='/w', chat=1)
+    prepare(project='/w', chat=0)
+    prepare(sound=())
+    prepare(has_or=1, oroot='/ext', sound=())
+    prepare(has_or=1, oroot='', sound=())
+    prepare(turns=[exp], sound=(exp,))
+    prepare(turns=[exp], sound=(), has_or=1, oroot='/ext')
+    prepare(data=exp + '/d')
+    prepare(project=exp)
+    prepare(origin=exp)
+    prepare(extras=['/e1', exp + '/e'])
+    prepare(extras=[''])
+    prepare(sound=('/w',))
+    prepare(sound=('/w', parent))
+    prepare(mkfail=(parent,))
+    prepare(mkfail=(exp,))
+    return cases
 
 
 def gen_cases():
@@ -328,7 +299,9 @@ def gen_cases():
     # prepareOutputFolder with an fs world
     for _ in range(args.random):
         cases.append(p_case(r))
-    return cases
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} boundary and random (seed {args.seed}), {len(fixed)} fixed')
+    return cases + fixed
 
 
 def p_case(r):
@@ -482,13 +455,15 @@ def run_cases(cases, expect):
 # ---------------------------------------------------------------- mutants
 # (name, old, new): each old text is in root.pruv once.
 MUTANTS = [
-    ('engine_range', '  return code >= 1 && code <= 7;', '  return code >= 1 && code <= 6;'),
-    ('utf16_pair_one_unit', '    let mut n: i64 = 2;', '    let mut n: i64 = 1;'),
+    ('engine_gemini_in', 'return e != Engine::Gemini && ', 'return '),
+    ('engine_kiro_out', 'e != Engine::Cursor; }', 'e != Engine::Cursor && e != Engine::Kiro; }'),
+    ('utf16_pair_one_unit', '    let mut n: usize = 2;', '    let mut n: usize = 1;'),
     ('base_end_no_trim', '  while e > 1 && p[e - 1] == 47', '  while false && p[e - 1] == 47'),
     ('chat_parent_text', 'join(real_root, "Lair Chats")', 'join(real_root, "Lair Chat")'),
-    ('base_missing_as_problem', '      if len(output_root) == 0 {\n        return PROBLEM;', '      if len(output_root) == 0 {\n        return MISSING;'),
-    ('origin_check_off', 'if len(real_origin) > 0 && overlaps(expected_real, real_origin)', 'if false && overlaps(expected_real, real_origin)'),
+    ('base_missing_as_problem', 'return Verdict::Missing;\n', 'return Verdict::Problem;\n'),
+    ('origin_check_off', 'if len(origin) > 0 && overlaps(expected_real, origin)', 'if false && overlaps(expected_real, origin)'),
     ('prev_index_first', 'if len(vec_get::<String>(folders, k - 1)) > 0 {', 'if len(vec_get::<String>(folders, k - 1)) > 0 && k == 1 {'),
+    ('caught_goes', 'Stage::Caught => { return Verdict::Problem; }', 'Stage::Caught => { return Verdict::Go; }'),
 ]
 
 
@@ -516,38 +491,97 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def measure(exe, cell, lane):
+    """one process per lane, so its max RSS is its own"""
+    output = WORK / 'perf-result.json'
+    with output.open('w') as stream:
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.dup2(stream.fileno(), 1)
+                os.execv(exe, [str(exe), 'perf', str(args.rounds), cell, lane])
+            finally:
+                os._exit(127)
+        _, status, usage = os.wait4(pid, 0)
+    if os.waitstatus_to_exitcode(status):
+        raise RuntimeError(f'smoke child failed: {cell}/{lane}, status {status}')
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return dict(json.loads(output.read_text()), max_rss_kib=rss)
+
+
 def run_perf():
+    machine = 'PC Linux' if sys.platform.startswith('linux') else 'local macOS (off-gate)'
+    print(f'smoke, {machine}, {args.rounds} rounds, ratio = Pruv / hand')
+    failed = False
+    rows, over = {}, []
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+            print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         for cell in ['ofp', 'verdict', 'prev_m', 'prev_l', 'deleg']:
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=3600)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<22} {n:<12} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+            hand, pruv = measure(exe, cell, 'hand'), measure(exe, cell, 'pruv')
+            keys = ('median_ns', 'allocs_per_round', 'peak_heap', 'max_rss_kib')
+            ratios = {k: round(pruv[k] / hand[k], 3) if hand[k] else (None if pruv[k] else 1.0) for k in keys}
+            exceeded = [k for k, x in ratios.items() if x is None or x > 1.0]
+            if exceeded:
+                over.append((cell, f'rs/{backend}', exceeded))
+            failed |= hand['check'] != pruv['check']
+            rows[f'rs/{backend} {cell}'] = dict(hand=hand, pruv=pruv, ratios=ratios)
+            print(f'rs/{backend} {cell} hand {json.dumps(hand)}\n    pruv {json.dumps(pruv)}\n    ratios {json.dumps(ratios)}'
+                  f"{'' if hand['check'] == pruv['check'] else '  CHECK MISMATCH'}", flush=True)
+    print('over 1.0x:', over)
+    (WORK / 'perf.json').write_text(json.dumps(dict(cells=rows, over=over), indent=2))
+    return failed
+
+
+# Language-forced differences in the two copied files (as in bench/l3/partview and bench/l3/paths).
+STD_EQUIV = ('fold_eq', 'eq_ignore_ascii_case')  # form.pruv only: std's str::eq_ignore_ascii_case
+FORCED = {('form.pruv', 'windows_form'): 'to_ascii_uppercase is two pushes in two branches',
+          ('root.pruv', 'normalize'): 'a text chosen by value is two returns'}
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall((HAND / 'outfolder.rs').read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same types (member names and types) and fns in file order, and per fn the same
+    count of loops, pushes and fresh strings."""
+    diffs, nf, nt = 0, 0, 0
+    for pruv, hand in (('root.pruv', 'outfolder.rs'), ('form.pruv', 'form.rs')):
+        h = re.sub(r'//[^\n]*', '', (HAND / hand).read_text())
+        p = re.sub(r'//[^\n]*', '', (HERE / pruv).read_text())
+
+        def types(src):
+            out = []
+            for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+                out.append((kind, name, tuple(' '.join(m.replace('pub ', '').split()) for m in body.split(',') if m.strip())))
+            return out
+
+        def fns(src):
+            return [n for n in re.findall(r'^(?:pub )?fn (\w+)', src, re.M) if n not in STD_EQUIV]
+
+        def shape(src, name, patterns):
+            body = re.search(rf'^(?:pub )?fn {name}\b.*?^}}', src, re.M | re.S).group(0)
+            return tuple(len(re.findall(x, body, re.M)) for x in patterns)
+
+        ht, pt, hf, pf = types(h), types(p), fns(h), fns(p)
+        nf, nt = nf + len(hf), nt + len(ht)
+        if ht != pt:
+            diffs += 1
+            print(f'{pruv}: types differ:\n hand {ht}\n pruv {pt}')
+        if hf != pf:
+            diffs += 1
+            print(f'{pruv}: fns differ:\n hand {hf}\n pruv {pf}')
+        for name in (n for n in hf if n in pf):
+            a = shape(h, name, (r'^\s*(?:while|for) ', r'\.push(?:_str)?\(', r'String::from\(|String::new\(\)|\.to_owned\(\)|\.to_string\(\)'))
+            b = shape(p, name, (r'^\s*while ', r'vec_push::|string_push\w*\(', r'string_from\(|string_new\(\)'))
+            if a != b and (pruv, name) not in FORCED:
+                diffs += 1
+                print(f'  {pruv} {name}: hand loops/pushes/strings {a}, pruv {b}')
+    forced = '; '.join(f'{f} {n}: {why}' for (f, n), why in FORCED.items())
+    print(f'structure diff vs hand: {diffs} ({nf} fns, {nt} types); language-forced: {forced}; std equivalents in '
+          f'form.pruv only: {", ".join(STD_EQUIV)}')
+    return bool(diffs)
 
 
-failed = False if args.hand_only else check_structure()
+failed = False if args.hand_only or args.only not in (None, 'structure', 'cases') else check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
@@ -555,5 +589,5 @@ if args.only in (None, 'cases', 'mutants'):
     if args.only in (None, 'mutants') and not args.hand_only:
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)

@@ -1,8 +1,8 @@
 // LMAP-EL output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
 // run.py's lair copy holds lair.ts and spec.ts. lair.ts is a host prelude (posix join/basename/resolve, a settable
 // process.platform, the constants output-folder.ts imports, and a per-case fs world for real / sound / mkdir) and then the
-// exact source lines of src/backend/output-folder.ts and path-compare.ts at 590e20c4 (asserted line by line), with one
-// export line. spec.ts is lair.ts with the port's rules (README KD rows). Node strips the types and runs the lines as
+// source lines of output-folder.ts, path-compare.ts and the constants they import at the pinned commit (asserted by
+// number and sha256, run.py RANGES), with one export line. spec.ts is lair.ts with the port's rules (README KD rows). Node strips the types and runs the lines as
 // written. Output forms: harness.rs `case!`.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -13,8 +13,9 @@ const load = f => import(pathToFileURL(join(lair, f)).href);
 const ts = await load('lair.ts');
 const spec = await load('spec.ts');
 
-const ENGINES = ['other', 'claude', 'codex', 'agy', 'qwen', 'opencode', 'grok', 'kiro'];
-const MODES = ['research', 'plan', 'execute'];
+const ENGINES = ['other', 'claude', 'codex', 'agy', 'qwen', 'opencode', 'grok', 'kiro', 'unknown-8', 'gemini', 'copilot',
+  'cursor'];
+const MODES = ts.REQUEST_MODES;
 const unhex = h => h === '-' ? '' : Buffer.from(h, 'hex').toString('utf8');
 const hexList = h => h === '-' ? [] : h.split(',').map(k => unhex(k.length === 1 ? '-' : k.slice(1)));
 // hex up to 64 UTF-8 bytes, else `#<bytes>:<FNV-1a 32 hex>` (harness.rs dig).
