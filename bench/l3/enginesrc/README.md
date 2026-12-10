@@ -1,58 +1,62 @@
-# bench/l3/enginesrc (LMAP-BH)
+# bench/l3/enginesrc (LMAP-BH, re-ported in Rust shape by LMAP-ADJ)
 
 Engine source helpers: how Lair compares host paths (`norm` / `inside` / `contains` / `same` / `unsetOr`), finds the
 npm package root and the Homebrew Caskroom cask an engine binary resolves into (`npmRoot`, `brewCask`), quotes a path for
 a shell line (`quoteForCommand`) and reads the `[cli]` part of a Grok `config.toml` (`parseGrokCli`). This piece ports
-the pure parts of Lair `src/backend/engine-source.ts` at commit **7afd7290**, hand Rust first, then Pruv in the same
+the pure parts of Lair `src/backend/engine-source.ts` at commit **dc75b4738**, hand Rust first, then Pruv in the same
 structure.
 
 | file | what |
 |---|---|
 | `hand/enginesrc.rs` | the hand Rust (the shape reference) |
-| `root.pruv`, `pruv.json` | the Pruv port, the same 43 fns in the same order |
+| `root.pruv`, `pruv.json` | the Pruv port, the same 31 fns and 5 types in the same order |
 | `judge.mjs` | Node judge: runs the Lair lines and the KD copies (`lair.ts`, `kd3.ts`, `kd1.ts`, `spec.ts`) |
 | `harness.rs` | per-case runner and perf lanes, hand vs Pruv (`@SOL@`, `@HAND@`, `@BY@` slots) |
-| `run.py` | structure check, source pieces, cases (rs/rust + rs/llvm), mutants, perf |
+| `run.py` | structure check, source ranges, cases (rs/rust + rs/llvm), mutants, perf |
 
-## Pieces (Lair 7afd7290, `src/backend/engine-source.ts`)
+## Pieces (Lair dc75b4738, `src/backend/engine-source.ts`)
 
-93 lines in 10 pieces, asserted once each by run.py (and copied into the judge's `lair.ts` line by line):
+93 lines in 10 ranges, cut by number by run.py (full sha256 of each range asserted in `RANGES`) into the judge's
+`lair.ts`. No Lair text is stored in this folder.
 
-| lines | TS | Pruv entry | result |
-|---|---|---|---|
-| 65-76 | `NPM_PACKAGES` | `npm_scope` / `npm_name` (private, engine code 0..9, `""` when absent) | str |
-| 84-88 | `norm(path, win)` | `norm(path, win)` | String |
-| 90-92 | `inside(path, folder, win)` | `inside(...)` | bool |
-| 94-96 | `contains(path, piece, win)` | `contains(...)` | bool |
-| 98-100 | `same(a, b, win)` | `same(...)` | bool |
-| 102-106 | `unsetOr(value, fallback, win)` | `unset_or(value, fallback, win)` | bool |
-| 117-134 | `npmRoot(real, engine, win)` | `npm_root_has` / `npm_root_root` / `npm_root_modules` | bool / String / String |
-| 136-145 | `brewCask(real, engine, win)` | `brew_cask_has` / `brew_cask_prefix` / `brew_cask_cask` | bool / String / String |
-| 147-151 | `quoteForCommand(text, win)` | `quote_for_command(text, win)` | String |
-| 180-208 | `parseGrokCli(text)` | `parse_grok_cli_has_installer` / `_installer` / `_has_channel` / `_channel` / `_ambiguous` | bool / String |
+| lines | sha256 (first 16) | TS | Pruv entry | result |
+|---|---|---|---|---|
+| 65-76 | `c62d535b13d74185` | `NPM_PACKAGES` | `npm_scope` / `npm_name` (private, `EngineId`) | str |
+| 84-88 | `20fc8531b0de1838` | `norm` | `norm(path, win)` | String |
+| 90-92 | `d215702f6259ae81` | `inside` | `inside(path, folder, win)` | bool |
+| 94-96 | `384fd09fd5bdc464` | `contains` | `contains(path, piece, win)` | bool |
+| 98-100 | `3cf596f8540b1648` | `same` | `same(a, b, win)` | bool |
+| 102-106 | `561ed59a1642275e` | `unsetOr` | `unset_or(Option<String>, fallback, win)` | bool |
+| 117-134 | `b9e23f4205c18355` | `npmRoot` | `npm_root(real, EngineId, win)` | `Option<NpmRoot>` |
+| 136-145 | `4c1852bece5f1626` | `brewCask` | `brew_cask(real, EngineId, win)` | `Option<BrewCask>` |
+| 147-151 | `47b5c17c0688fce4` | `quoteForCommand` | `quote_for_command(text, win)` | String |
+| 180-208 | `835a647b02bcd700` | `parseGrokCli` | `parse_grok_cli(text)` | `GrokCli { installer, channel, ambiguous }` |
 
-- Engine ids are i64 codes: 0 claude, 1 codex, 2 grok, 3 opencode, 4 agy, 5 qwen, 6 kiro, 7 gemini, 8 copilot, 9 cursor.
-- `unsetOr` takes `value?: string`; `undefined`, `''` and a blank text all give `true` through `?.trim()` and `!text`,
-  so the entry takes a plain `str` (LMAPAS-G1: no `Option<String>` entry param; the judge's `U` cases with `a = u` run
-  the TS with `undefined` and the port with `''`).
-- `npmRoot` / `brewCask` / `parseGrokCli` return records with `String` fields: one entry per field (LMAPAH-G1); absent
-  `undefined` is `has = false` with empty texts, and an absent `ambiguous` is `false`.
-- `NPM_PACKAGES` is a table of constants: given as fns (LMAPAL-G2, `pub const` is not exported).
+- `EngineId` is a fieldless enum in `NPM_PACKAGES` order; only the harness maps the judge's numbers to it.
+- `NPM_PACKAGES` and the cask names are fns with a `match` (no `[str]` / `Option<str>` tables: LMAPCB-G1 / LMAPAAE-G1).
+- Absent `installer` / `channel` are `None`; an absent `ambiguous` is `false`.
 - Not ported (host IO or out of scope): `pathWith` (string-keyed env map, LG-16), the `guide` / `officialCommand` text,
   the Grok record readers, `classify` / `resolve` and every fs / which / spawn call.
 
-Every entry requires `len(text) < 2^30` (MAX_TEXT; `contains` takes `len(piece) < 2^30 - 2`). Contracts pin the
-boundaries: `norm` never grows the text, `quote_for_command` keeps a plain text as is and otherwise opens with the quote
-of the platform (`"` win, `'` else), `npm_root` / `brew_cask` give empty fields when absent and slices of the input when
-present (`modules` at least 5 bytes shorter than `root`), the npm table and cask names are pinned per engine code, and
-the byte helpers (`lower`, `key`, `trim_*`, `index_of`, `word_at`, `plain_byte`, ...) are pinned exactly.
+Every text entry requires `len(text) < 2^30` (MAX_TEXT). Contracts pin the boundaries: `norm` never grows the text,
+`quote_for_command` keeps a plain text as is and otherwise opens with the quote of the platform, `npm_root` /
+`brew_cask` give slices of the input when present (`modules` at least 5 bytes shorter than `root`), `unset_or(None)` is
+true, and the byte helpers (`lower`, `key`, `trim_*`, `index_of`, `word_at`, `plain_byte`, ...) are pinned exactly.
+Per-engine contracts use `is_variant(engine, EngineId::X)`: which engines have an npm scope / name, the cask count of
+each, and that `npm_root` / `brew_cask` give `None` for an engine without a package / cask.
+
+Spellings that differ from the hand because of the language (structure check: 0 differences over fns, types and loop
+counts): `take rec` where the hand has `mut rec`; `str` where the hand reads `&[u8]`; body guards the hand does not need
+(`is_char_boundary` before `subview` in `unset_or` / `npm_root` / `brew_cask` / `cli_line`, `at < len(real)` in
+`brew_cask`, `e > hi` in `cli_line`, `end < start || end > n` in `parse_grok_cli`); `is_set` is a fn in both because a
+`match` on a record's `Option<String>` field would move it.
 
 ## Run
 
 ```
 python3 run.py                     # structure, cases (rs/rust + rs/llvm), mutants, perf
 python3 run.py --only cases        # also: mutants | perf; --seed N --random N --rounds N --cells ...
-python3 run.py --lair-copy DIR     # lanes without the Lair repo: DIR/src/backend/engine-source.ts at 7afd7290
+python3 run.py --lair-copy DIR     # lanes without the Lair repo: DIR/src/backend/engine-source.ts at dc75b4738
 # PC Linux lane (the copy must sit inside the tree, untracked):
 bash /Users/spica4345/Projects/pruv/work/gate/linuxrun.sh -C <worktree> -- \
   'python3 bench/l3/enginesrc/run.py --only perf --lair-copy <copy inside the tree>'
@@ -61,7 +65,8 @@ bash /Users/spica4345/Projects/pruv/work/gate/linuxrun.sh -C <worktree> -- \
 Cases (seed 1, `--random 4000`): pinned boundaries (paths with `/` runs, `\`, drive letters, upper case, `İ` / `K` /
 NBSP / U+2028; npm and Caskroom paths for every engine; quote texts with `'` / `"` / `\`; Grok configs with headers,
 quoted keys, comments, `cli.channel`, `cli = {`, `\r`, unreadable values) plus random texts, each on Linux and Windows:
-33624 cases (R 25301, C 2186, B 1233, G 1222, I 1178, S 1173, U 549, Q 432, N 350).
+33624 generated cases, plus 165 fixed ones (`fixed_cases` in run.py: empty and root paths, path equal to the folder,
+`undefined` / empty / blank values, every engine, no / two `node_modules`, small Grok configs and one of exactly 1 MiB).
 
 ## Known differences (judged by the spec column)
 
@@ -77,56 +82,33 @@ differ is judged by the row between them. The port follows `spec.ts`.
 The judge's tests of `parseGrokCli` assert the exact Lair results for `a b  # c`, `"x" # y`, `'x'trail` and `channel =`
 inside `[cli]` (ambiguous where the value does not read).
 
-## Results (2026-12-04)
+## Results (LMAP-ADJ, 2026-12-11)
 
-- Structure: 43 fns in root.pruv and hand, same names in the same order (diff 0).
-- Source: 93 lines in 10 pieces match 7afd7290 once each.
-- Cases: 33624 on rs/rust and rs/llvm (Mac): **0 unexplained differences**; TS != spec cells all judged by KD rows
-  (counts above, the same on both backends).
-- Mutants (rs/rust): **44/44** — 22 detected by cases, 22 rejected by the verifier (ensures, invariants, index bounds,
-  UTF-8 boundary, decreases). `from = at + len(needle)` in `npm_root` is an equivalent mutant (the needle starts with
-  `/node_modules/` and has it nowhere else, so matches cannot overlap); it was replaced by `from = at` (no progress,
-  rejected by `decreases`).
-- Fixed in both hand and Pruv while porting: `contains` pushed each lowered byte of the piece as a char, which re-encodes
-  a non-ASCII byte; the needle is now built by the same run copier as `norm` (`push_slash_lower(.., slash = false)`).
-- Perf (PC Linux lane): 26 of 28 cells at or under hand; two new rows, LMAPBH-P1 / P2, below.
-
-Perf (PC Linux lane, 2026-12-04; median ns per call, ratio = Pruv / hand; allocations equal in every cell). First run
-9 rounds for all cells; the paths L and npm cells were rerun with 31 rounds and gave the same ratios (second number).
-Inputs: `paths` = n Unix / Windows paths (folders, trailing `\` / `/`, `engine-source.ts`) for norm / inside (against a
-project folder) / contains (`node_modules`) / same; `npm` / `brew` = one path of n bytes (deep folders with Hangul and
-spaces, the package or the cask near the end), codex, Linux and Windows alternating; `grok` = a config of n bytes with the
-`[cli]` table at the end.
+- Structure: 31 fns and 5 types, 0 differences.
+- Source: 93 lines in 10 ranges at dc75b4738; `lair.ts`, `kd3.ts`, `kd1.ts`, `spec.ts` are byte-equal to the ones the
+  7afd7290 pin made.
+- Cases: 33789 (33624 generated + 165 fixed) on rs/rust and rs/llvm (Mac): **0 unexplained differences**; TS != spec
+  cells all judged by the KD rows (counts above include the fixed cases).
+- Mutants (rs/rust, Mac): **47/47** — 29 detected by cases, 18 rejected by the verifier. New in LMAP-ADJ: `scope_swap`, `chan_twice`.
+- Perf smoke (PC Linux WSL, 41 rounds; ratio = Pruv / hand): every time cell under 1.0x on both back ends; allocations
+  and peak heap equal in every cell; max RSS within 8 KB of hand (rows LMAPADJ-P1 in the main tree's GAPS list).
+  LMAPBH-P1 (rs/llvm `npmRoot`) and LMAPBH-P2 (rs/rust `contains`) no longer show.
 
 | lane | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
 |---|---|---|---|---|
-| norm (10 / 10,000 paths) | 0.774 | 0.741 / 0.771 | 0.954 | 0.991 / 0.984 |
-| inside | 0.750 | 0.757 / 0.762 | 1.004 | 0.958 / 0.971 |
-| contains | 1.137 | 1.141 / 1.145 | 0.874 | 0.817 / 0.863 |
-| same | 0.846 | 0.800 / 0.791 | 0.879 | 0.841 / 0.859 |
-| npmRoot (200 B / 64 KB) | 0.932 / 0.937 | 0.989 / 0.950 | 1.130 / 1.178 | 1.277 / 1.276 |
-| brewCask (200 B / 64 KB) | 0.939 | 0.907 | 0.916 | 0.857 |
-| parseGrokCli (4 KB / 1 MB) | 0.830 | 0.830 | 0.810 | 0.893 |
-
-Two cells are over hand, not fixed here (the source matches hand line for line; both are compiler-side):
-- **LMAPBH-P1 (new)**: rs/llvm `npmRoot` 1.13-1.28 (rs/rust 0.93-0.99 on the same source). The time is the byte search
-  `find` (`key(t[at + q], slash, fold) == needle[q]`, `slash` / `fold` runtime bools) over the whole path; the rs/llvm
-  code of that loop is slower than rustc's. `brewCask` uses the same `find` and is 0.86-0.92; why the npm
-  needle measures slower is not known yet. Off the perf gate until looked at.
-- **LMAPBH-P2 (new)**: rs/rust `contains` 1.14 (rs/llvm 0.82-0.87). The generated body is the hand one with i64 bytes
-  (`key` / `lower` on i64, `#[inline]` `find`); the other users of `find` are under 1.0. Not investigated further.
+| norm (10 / 10,000 paths) | 0.765 | 0.778 | 0.876 | 0.881 |
+| inside | 0.777 | 0.790 | 0.886 | 0.874 |
+| contains | 0.815 | 0.822 | 0.835 | 0.836 |
+| same | 0.755 | 0.773 | 0.839 | 0.823 |
+| npmRoot (200 B / 64 KB) | 0.869 | 0.741 | 0.711 | 0.719 |
+| brewCask (200 B / 64 KB) | 0.911 | 0.897 | 0.680 | 0.596 |
+| parseGrokCli (4 KB / 1 MB) | 0.797 | 0.788 | 0.932 | 0.909 |
 
 ## Gaps
 
-- **LMAPBH-G1 (closed, re-ported REPORT-2)**: `return ""` from a `-> str` fn no longer needs `! alloc` (LG-STRORD), so
-  `NPM_PACKAGES` is one `npm_scope` / `npm_name` pair returning `""` when absent, as in the TS table; the bool split
-  (`npm_package` / `npm_scoped`) is gone from Pruv and hand Rust.
-- LMAPAH-G1: record results with `String` fields as one entry per field (`npm_root_*`, `brew_cask_*`,
-  `parse_grok_cli_*`); each entry recomputes the record.
-- LMAPAL-G2: `NPM_PACKAGES` and the cask names as fns.
-- LMAPAS-G1: `unsetOr`'s `value?: string` as a plain `str` (undefined, `''` and blank are the same in the TS).
-- LMAPBH-P1 / LMAPBH-P2 (new, perf): see Results.
-- LG-11: not hit (no `Option<Vec<String>>`); LMAPAU-P1: not hit (no `Vec<String>` param).
-- Contract-side rules met while porting (no row; noted for the next port): `str` indexing only in contracts
-  (`string_byte` in code); a private fn cannot appear in a pub fn's contract (`public_interface`); a value `if` is not
-  allowed in contracts (use `==>`).
+- LMAPAH-G1 / LMAPK-N1 lifted (PLAN-207): the record results are returned as `Option<NpmRoot>`, `Option<BrewCask>` and
+  `GrokCli`; the 13 per-field entries are gone.
+- LMAPCB-G1 / LMAPAAE-G1: `NPM_PACKAGES` and the cask names as fns.
+- LMAPAAS-L1: `is_some` is contract-only, so the code uses `match`.
+- LG-11: not hit; LMAPAU-P1: not hit (no `Vec<String>` param).
+- Contract-side rules met: indexing a `str` gives i64 in a contract and u8 in code (`u8(t[q])` / `i64(b)` in contracts).

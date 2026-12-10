@@ -1,8 +1,9 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-BH harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods; every entry takes `&str` / `i64` / `bool` and
-// gives `bool` / a String: a std String on rs/rust, a PruvText on rs/llvm, both read as bytes through `By`
-// (@BY@ adds the rs/llvm impl).
+// LMAP-BH harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes;
+// `mem <cell> <lane>` runs one round of one lane and prints its allocations and peak heap bytes.
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods; both take the same Rust shapes (`EngineId`,
+// `Option<String>`) and give records (`Option<NpmRoot>`, `Option<BrewCask>`, `GrokCli`). A Pruv String is a std String
+// on rs/rust, a PruvText on rs/llvm, both read as bytes through `By` (@BY@ adds the rs/llvm impl).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,9 +13,19 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -50,9 +61,21 @@ fn text_of(t: &str) -> String {
 
 fn b(x: bool) -> &'static str { if x { "1" } else { "0" } }
 
-// a `has` + text pair: the text when present, `_` when absent and empty, `X<hex>` when absent but a text came back
-fn opt<T: By + ?Sized>(has: bool, s: &T) -> String {
-    if has { hex(s) } else if s.by().is_empty() { "_".to_string() } else { format!("X{}", hex(s)) }
+// an absent field prints `_`
+fn opt<T: By>(s: &Option<T>) -> String {
+    match s { Some(t) => hex(t), None => "_".to_string() }
+}
+
+// the judge's engine number -> the enum (NPM_PACKAGES order); only the harness knows the numbers
+macro_rules! engine {
+    ($m:ident, $k:expr) => {
+        match $k {
+            0 => $m::EngineId::Claude, 1 => $m::EngineId::Codex, 2 => $m::EngineId::Grok, 3 => $m::EngineId::Opencode,
+            4 => $m::EngineId::Agy, 5 => $m::EngineId::Qwen, 6 => $m::EngineId::Kiro, 7 => $m::EngineId::Gemini,
+            8 => $m::EngineId::Copilot, 9 => $m::EngineId::Cursor,
+            e => panic!("bad engine {e}"),
+        }
+    };
 }
 
 // One case on one lane: `$m` the module. Output forms as judge.mjs.
@@ -70,25 +93,26 @@ macro_rules! case {
                     "I" => $m::inside(a, &bb, w),
                     "C" => $m::contains(a, &bb, w),
                     "S" => $m::same(a, &bb, w),
-                    _ => $m::unset_or(a, &bb, w),
+                    _ => {
+                        let value = if t[1] == "u" { None } else { Some(a.to_string()) };
+                        $m::unset_or(&value, &bb, w)
+                    }
                 };
                 b(r).to_string()
             }
-            "R" | "B" => {
-                let e: i64 = t[2].parse().unwrap();
-                let w = t[3] == "1";
-                let (has, x, y) = if t[0] == "R" {
-                    ($m::npm_root_has(a, e, w), $m::npm_root_root(a, e, w), $m::npm_root_modules(a, e, w))
-                } else {
-                    ($m::brew_cask_has(a, e, w), $m::brew_cask_prefix(a, e, w), $m::brew_cask_cask(a, e, w))
-                };
-                if has { format!("S{},{}", hex(&x), hex(&y)) } else { format!("N{},{}", hex(&x), hex(&y)) }
-            }
+            "R" => match $m::npm_root(a, engine!($m, t[2].parse::<u32>().unwrap()), t[3] == "1") {
+                Some(r) => format!("S{},{}", hex(&r.root), hex(&r.modules)),
+                None => "N-,-".to_string(),
+            },
+            "B" => match $m::brew_cask(a, engine!($m, t[2].parse::<u32>().unwrap()), t[3] == "1") {
+                Some(r) => format!("S{},{}", hex(&r.prefix), hex(&r.cask)),
+                None => "N-,-".to_string(),
+            },
             "Q" => hex(&$m::quote_for_command(a, t[2] == "1")),
-            "G" => format!("{}|{}|{}",
-                opt($m::parse_grok_cli_has_installer(a), &$m::parse_grok_cli_installer(a)),
-                opt($m::parse_grok_cli_has_channel(a), &$m::parse_grok_cli_channel(a)),
-                b($m::parse_grok_cli_ambiguous(a))),
+            "G" => {
+                let r = $m::parse_grok_cli(a);
+                format!("{}|{}|{}", opt(&r.installer), opt(&r.channel), b(r.ambiguous))
+            }
             p => panic!("bad case {p}"),
         }
     }};
@@ -166,22 +190,25 @@ macro_rules! lanes {
                     let mut sum = 0u64;
                     for k in 0..reps {
                         let w = k % 2 == 1;
-                        sum += if npm { $m::npm_root_root(black_box(p), 1, w).by().len() as u64 }
-                               else { $m::brew_cask_prefix(black_box(p), 1, w).by().len() as u64 };
+                        sum += if npm {
+                            match $m::npm_root(black_box(p), $m::EngineId::Codex, w) { Some(r) => r.root.by().len() as u64, None => 0 }
+                        } else {
+                            match $m::brew_cask(black_box(p), $m::EngineId::Codex, w) { Some(r) => r.prefix.by().len() as u64, None => 0 }
+                        };
                     }
                     sum
                 })));
             }
-            // parseGrokCli on a config of n bytes (the five field entries)
+            // parseGrokCli on a config of n bytes
             "grok" => {
                 let t: &'static String = Box::leak(Box::new(grok_config(n)));
                 let reps = (8_000_000 / n).max(1);
                 v.push((format!("grok_{}", $tag), reps, Box::new(move || {
                     let mut sum = 0u64;
                     for _ in 0..reps {
-                        let t = black_box(t.as_str());
-                        sum += $m::parse_grok_cli_installer(t).by().len() as u64 + $m::parse_grok_cli_channel(t).by().len() as u64
-                            + $m::parse_grok_cli_ambiguous(t) as u64;
+                        let r = $m::parse_grok_cli(black_box(t.as_str()));
+                        sum += r.installer.as_ref().map_or(0, |s| s.by().len() as u64)
+                            + r.channel.as_ref().map_or(0, |s| s.by().len() as u64) + r.ambiguous as u64;
                     }
                     sum
                 })));
@@ -192,11 +219,20 @@ macro_rules! lanes {
     }};
 }
 
-fn perf(rounds: usize, cell: &str) {
+fn perf(rounds: usize, cell: &str, only: Option<&str>) {
     let cell: &'static str = Box::leak(cell.to_string().into_boxed_str());
     let mut all = lanes!(hand, cell, "hand");
     all.extend(lanes!(sol, cell, "pruv"));
     for (name, calls, f) in all.iter() {
+        if let Some(lane) = only {
+            // `mem`: one round of one lane (inputs are built before, so they are not counted)
+            if name != lane { continue; }
+            let (a0, live) = (ALLOCS.load(Ordering::Relaxed), LIVE.load(Ordering::Relaxed));
+            PEAK.store(live, Ordering::Relaxed);
+            black_box(f());
+            println!("{{\"allocs\":{},\"peak_bytes\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - live);
+            continue;
+        }
         black_box(f());
         let mut times = Vec::new();
         let a0 = ALLOCS.load(Ordering::Relaxed);
@@ -222,7 +258,8 @@ fn main() {
                 println!("{}\t{}", case!(hand, line), case!(sol, line));
             }
         }
-        "perf" => perf(args[2].parse().unwrap(), &args[3]),
+        "perf" => perf(args[2].parse().unwrap(), &args[3], None),
+        "mem" => perf(0, &args[2], Some(&args[3])),
         _ => panic!("usage: cases <file> | perf <rounds> <cell>"),
     }
 }

@@ -1,4 +1,4 @@
-"""LMAP-BR runner: generated cases (boundaries + random) judged by Node on the Lair source at 62c32494
+"""LMAP-BR runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738
 (src/backend/system-resources/disks.ts: the skip tables, the two unescapes and the parse parts of discoverLinux /
 discoverMac / discoverWindows), hand Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of
 root.pruv; a structure check; perf cells (M/L) against hand.
@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '62c32494'
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -34,15 +34,16 @@ ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/moun
 
 # ---------------------------------------------------------------- the lair copy
 DISKS = 'src/backend/system-resources/disks.ts'
-# (first line, last line, sha256 prefix of the lines + '\n', the first line's text)
+# The judged lines of DISKS at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n', no trailing
+# newline). Each range is asserted by number and hash, so a different file cannot pass.
 RANGES = [
-    (14, 14, 'f3aee09caac092c6', 'interface DiskEntry { name: string; path: string; dev?: number }'),
-    (19, 38, '349117756424da01', '/** 맥: df 로 마운트를 모으고'),
-    (40, 44, 'e92412fb99f166e4', "/** 맥 내장 디스크 이름."),
-    (46, 57, '56bfc893eef6ccd5', '/** 윈도우: 고정(3)·이동식(2) 드라이브만.'),
-    (59, 64, '67a8b42dc38f3788', '// /run 은 시스템 쪽이지만'),
-    (66, 86, '2c800a7e5e57df44', '/** 리눅스: /proc/self/mounts 에서'),
-    (88, 89, '5439e40e923aef8e', '/** by-label 의 파일 이름은'),
+    (14, 14, 'afa211d7c18306781d1d586cb402f97fcd0f9bbf37af0f3706aab51bc8a4b475'),  # DiskEntry
+    (19, 38, '09208ff639106882974bdc4b1a8ba11f80fff7e1f2229fbccf95b079d8bd6829'),  # discoverMac
+    (40, 44, 'fa37bdd326f649599ec9ee0b6aa3cf925b3c12e405b0f6a8f4bb4bf871811b2f'),  # macSystemName
+    (46, 57, 'fcfe2136897cf17fa21471bcfe54dade90dde0eb618aa253cf24895e97a51223'),  # discoverWindows
+    (59, 64, '64cf65c365047e47b1b230a3f64ef1c4e7e69a2fa2f19d176aa985ee25799ff1'),  # skip tables, unescapeMount
+    (66, 86, 'a5421cf119a5891891d01d08bafeaa9aa69a7781bb353eb33115a3b72f59ee13'),  # discoverLinux
+    (88, 89, '03b1cd50b7ea9ccbce1aa6c299b7b7b64d838f84774c3c79eec335bfe53b51a8'),  # unescapeLabel
 ]
 # stand-ins for the imports (lines 4-8): the real basename, the commands and files fed by setters
 GLUE = '''import { basename } from 'node:path';
@@ -78,10 +79,9 @@ EXPORTS = ('export { LINUX_SKIP_MOUNT, LINUX_SKIP_FS, unescapeMount, unescapeLab
            'discoverWindows, setLinux, setMac, setWindows };')
 # spec1.ts: KD-1, `trim()` is ASCII 9..13 and 32 (the Windows line, the Protocol / Volume Name values)
 TRIM = "replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')"
-# spec.ts: + KD-2, `\s` / `\S` of the df line regex are ASCII
-DF_RE = '/^(\\/dev\\/disk\\S+)\\s+\\d+\\s+\\d+\\s+\\d+\\s+\\d+%\\s+(.+)$/'
+# spec.ts: + KD-2, `\s` / `\S` of the df line regex are ASCII (edited inside the regex literal of the loaded text)
+DF_LITERAL = r'/\^\(\\/dev\\/disk[^\n]*?\$/'
 WS, NWS = '[\\t\\n\\v\\f\\r ]', '[^\\t\\n\\v\\f\\r ]'
-DF_ASCII = DF_RE.replace('\\S', NWS).replace('\\s', WS)
 # fix.ts: + KD-3 / KD-4, what the TS meant: a run of `\ooo` (each <= 0o377) or of `\xhh` is the UTF-8 bytes of the
 # name; switchable per unescape for the judge's X tagging
 FIX = '''const utf8 = (codes: number[]): string => new TextDecoder().decode(new Uint8Array(codes));
@@ -109,26 +109,27 @@ def lair_copy():
     dst.mkdir()
     lines = source_text(DISKS).split('\n')
     parts = []
-    for a, b, h, first in RANGES:
+    for a, b, h in RANGES:
         w = '\n'.join(lines[a - 1:b])
-        assert lines[a - 1].startswith(first), (a, lines[a - 1][:60])
-        assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (a, b)
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (a, b)
         parts.append(w)
     s = GLUE + '\n' + '\n\n'.join(parts) + '\n\n' + EXPORTS + '\n'
     (dst / 'lair.ts').write_text(s)
     assert s.count('.trim()') == 4
     spec1 = s.replace('.trim()', '.' + TRIM)
-    assert spec1.count(DF_RE) == 1
-    spec_ = spec1.replace(DF_RE, DF_ASCII)
+    found = list(re.finditer(DF_LITERAL, spec1))
+    assert len(found) == 1, len(found)
+    literal = found[0].group(0)
+    assert literal.count('\\S') == 1 and literal.count('\\s') == 5, literal
+    spec_ = spec1[:found[0].start()] + literal.replace('\\S', NWS).replace('\\s', WS) + spec1[found[0].end():]
     (dst / 'spec1.ts').write_text(spec1)
     (dst / 'spec.ts').write_text(spec_)
     fix = spec_
     for name in ('unescapeMount', 'unescapeLabel'):
-        old = f'const {name} = (value: string)'
-        assert fix.count(old) == 1, name
-        fix = fix.replace(old, f'const {name}Ts = (value: string)')
+        fix, n = re.subn(rf'^const {name} = ', f'const {name}Ts = ', fix, flags=re.M)
+        assert n == 1, name
     (dst / 'fix.ts').write_text(fix + FIX)
-    print(f'source: {LAIR_COMMIT} {DISKS} {sum(b - a + 1 for a, b, _, _ in RANGES)} lines in {len(RANGES)} ranges')
+    print(f'source: {LAIR_COMMIT} {DISKS} {sum(b - a + 1 for a, b, _ in RANGES)} lines in {len(RANGES)} ranges')
     return dst
 
 
@@ -349,6 +350,27 @@ def gen_cases():
     return cases
 
 
+def fixed_cases():
+    """the boundaries the random generator rarely makes (counted apart from the generated cases)"""
+    u = lambda v: {'p': 'U', 'v': hx(v)}
+    b = lambda v: {'p': 'B', 'v': hx(v)}
+    w = lambda v: {'p': 'W', 'out': hx(v)}
+    line = '/dev/sda1 /mnt/a\\040b\\011c\\134d\\09e ext4 rw 0 0'
+    cases = [u(''), b(''), x_case(''), x_case('   \n'), x_case(line), u('\\040\\011\\134\\09x\\0'),
+             b('a\\x20b'), b('a\\x2gb'), b('a\\x'), b('\\x'),
+             x_case('/dev/sda1 /a ext4\n'), x_case('/dev/sda1 /a ext4\n', ['ONE'], ['sda1']),
+             x_case('/dev/sda1 /a ext4\n', ['ONE'], ['sdz9']),
+             x_case('/dev/sda1 /a tmpfs\n/dev/sdb1 /snap/x ext4\n/dev/sdc1 /c ext4\n'),
+             m_case('', [], [], None), m_case('   ', [], [], ''),
+             m_case('/dev/disk4s1 100 50 50 50% /Volumes/My Own Disk', ['/Volumes/My Own Disk'], [''], None),
+             m_case('/dev/disk4s1 100 50 50 50% /Volumes/My Own Disk', ['/Volumes/My Own Disk'],
+                    ['Device Node: /dev/disk4s1'], None),
+             m_case('/dev/disk4s1 100 50 50 %  /Volumes/x', [], [], None),
+             m_case('/dev/disk4s1 100 50 50 50% /System/Volumes/Data', ['/System/Volumes/Data'], [''], ''),
+             w(''), w('C:;One'), w('C:;'), w('C:;\r\n'), w('\n')]
+    return cases
+
+
 def harness_line(cs, host):
     p = cs['p']
     if p in 'SFUB':
@@ -400,7 +422,9 @@ def build(backend, tag, root=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    generated = gen_cases()
+    cases = generated + fixed_cases()
+    print(f'cases: {len(generated)} generated + {len(cases) - len(generated)} fixed')
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -410,6 +434,10 @@ def judged_cases():
     assert len(rows) == len(cases), (len(rows), len(cases))
     (WORK / 'cases.txt').write_text('\n'.join(harness_line(cs, row[3]) for cs, row in zip(cases, rows)) + '\n')
     kd, by_p = {}, {}
+    gkd = {}
+    for row in rows[:len(generated)]:
+        gkd[row[2]] = gkd.get(row[2], 0) + 1
+    print(f'generated kd column {gkd}')
     for cs, row in zip(cases, rows):
         kd[row[2]] = kd.get(row[2], 0) + 1
         by_p[cs['p']] = by_p.get(cs['p'], 0) + 1
@@ -474,14 +502,15 @@ MUTANTS = [
     ('octal_eight', 'return c >= 48 && c <= 55;', 'return c >= 48 && c <= 56;'),
     ('hex_lower_only', '(value[i + 1] == 120 || value[i + 1] == 88)', 'value[i + 1] == 120'),
     ('seen_off', 'if !skip_mount(mount) && !found {', 'if !skip_mount(mount) {'),
-    ('label_zero', 'if j >= 0 {', 'if j > 0 {'),
-    ('label_first_wins', 'let mut i: i64 = len(targets);\n  while i > 0', 'let mut i: i64 = len(targets);\n  while i > len(targets) - 1'),
-    ('no_basename', 'let (lo, hi): (i64, i64) = base_span(text, a, s1);', 'let (lo, hi): (i64, i64) = (a, s1);'),
-    ('loop_kept', '(d >= 9 && eq_range(text, a, "/dev/loop", 0, 9)) || ', ''),
+    ('label_zero', 'if string_eq(vec_get::<String>(targets, i64(i) - 1), key) {',
+     'if i > 1 && string_eq(vec_get::<String>(targets, i64(i) - 1), key) {'),
+    ('label_last_only', 'while i > 0\n    invariant i <= len(targets)', 'while i > 0 && i == len(targets)\n    invariant i <= len(targets)'),
+    ('no_basename', 'let base: Span = base_span(text, a, s1);', 'let base: Span = Span { start: a, end: s1 };'),
+    ('loop_kept', '(d >= 9 && eq_range(text, i64(a), "/dev/loop", 0, 9)) || ', ''),
     ('percent', 'line[k] != 37', 'line[k] != 38'),
     ('no_backtrack', 'if w - k < 2 {', 'if w - k < 1 {'),
-    ('protocol_empty_kept', '&& lo == hi {', '&& lo > hi {'),
-    ('disk_image_kept', 'fold_at(info, i, hi, "disk image") || ', ''),
+    ('protocol_empty_kept', '&& v.start == v.end {', '&& v.start > v.end {'),
+    ('disk_image_kept', 'fold_at(info, i, v.end, "disk image") || ', ''),
     ('fold_no_a', 'if c >= 65 && c <= 90 {', 'if c >= 66 && c <= 90 {'),
     ('key_no_tab', 'while k < e && (info[k] == 32 || info[k] == 9)', 'while k < e && info[k] == 32'),
     ('mac_hd', 'string_from("Macintosh HD")', 'string_from("Macintosh HX")'),
@@ -489,6 +518,8 @@ MUTANTS = [
     ('paren', 'name = string_push_str(move name, " (");', 'name = string_push_str(move name, "(");'),
     ('backslash', 'path = string_push_char(move path, 92);', 'path = string_push_char(move path, 47);'),
     ('drive_upper_only', ' || (output[lo] >= 97 && output[lo] <= 122)', ''),
+    ('hex_g', 'if c >= 97 && c <= 102 {', 'if c >= 97 && c <= 103 {'),
+    ('df_empty', 'if k == 9 {\n    return None;', 'if k == 9 {\n    return Some(string_new());'),
 ]
 
 
@@ -520,6 +551,17 @@ def run_mutants(cases, rows):
 
 
 # ---------------------------------------------------------------- perf
+def memory(exe, cell, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -533,23 +575,57 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, Mac only (median ns per round over {args.rounds} alternating rounds; ratio = '
-              f'Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns per round over {args.rounds} alternating rounds; ratio = '
+              f'Pruv / hand; Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, lane[:-5] + '_hand')
                 print(f"  {lane[:-5]:<6} {n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"peak {mp['peak_bytes']}/{mh['peak_bytes']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {[(a, b) for a, b in zip(pv, hd) if a != b][:5]}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops and vector pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        hb, rb = body(hand, name), body(root, name)
+        h = (len(re.findall(r'\bwhile |\bloop \{', hb)), len(re.findall(r'\b(?:out|seen)\.push\((?!char)', hb)))
+        r = (len(re.findall(r'\bwhile ', rb)), len(re.findall(r'\bvec_push::', rb)))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

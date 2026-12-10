@@ -1,23 +1,36 @@
-// LMAP-BH: Lair 7afd7290 src/backend/engine-source.ts path helpers (norm, inside, contains, same, unsetOr), the npm /
+// LMAP-BH: Lair dc75b4738 src/backend/engine-source.ts path helpers (norm, inside, contains, same, unsetOr), the npm /
 // Homebrew install roots (npmRoot over NPM_PACKAGES, brewCask), quoteForCommand and parseGrokCli, ported from
 // hand/enginesrc.rs with the same structure. Text is UTF-8 (`str`); every cut the TS makes is at an ASCII byte, so
 // UTF-16 offsets and byte offsets name the same places. `toLowerCase()` / `trim()` / `\s` are ASCII here (KD-2 /
 // KD-1); npmRoot / brewCask slice the original at the offset found in the folded text (KD-3: the TS shifts after
-// `İ`). Struct results are one entry per field (LMAPAH-G1). README.md has the table and the known differences.
+// `İ`). README.md has the table and the known differences.
 
 // Texts shorter than this (string room).
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
+
+// ---------------------------------------------------------------- types
+// the engines in NPM_PACKAGES order
+pub enum EngineId { Claude, Codex, Grok, Opencode, Agy, Qwen, Kiro, Gemini, Copilot, Cursor }
+
+pub struct NpmRoot { root: String, modules: String }
+
+pub struct BrewCask { prefix: String, cask: String }
+
+// the value of a key line, as a range of the text
+struct Span { lo: usize, hi: usize }
+
+pub struct GrokCli { installer: Option<String>, channel: Option<String>, ambiguous: bool }
 
 // ---------------------------------------------------------------- byte helpers
 // the ASCII part of the JS `trim()` / `\s` set (KD-1)
-fn is_space(b: i64) -> bool
+fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
 // ASCII `toLowerCase()` (KD-2)
-fn lower(b: i64) -> i64
+fn lower(b: u8) -> u8
   ensures (b >= 65 && b <= 90) ==> result == b + 32
   ensures !(b >= 65 && b <= 90) ==> result == b
 {
@@ -28,10 +41,10 @@ fn lower(b: i64) -> i64
 }
 
 // the byte as `lower` sees it: `\` read as `/` (slash) and A-Z folded (fold)
-fn key(b: i64, slash: bool, fold: bool) -> i64
+fn key(b: u8, slash: bool, fold: bool) -> u8
   ensures (slash && b == 92) ==> result == 47
   ensures (!slash && !fold) ==> result == b
-  ensures (0 <= b && b < 128) ==> (0 <= result && result < 128)
+  ensures b < 128 ==> result < 128
   ensures b >= 128 ==> result == b
 {
   if slash && b == 92 {
@@ -44,100 +57,103 @@ fn key(b: i64, slash: bool, fold: bool) -> i64
 }
 
 // `\w` (ASCII in JS without the `u` flag) or `-`
-fn is_word(b: i64) -> bool
+fn is_word(b: u8) -> bool
   ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45)
 {
   return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 45;
 }
 
-fn trim_start(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn trim_start(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t)
   ensures lo <= result && result <= hi
-  ensures result == hi || !is_space(t[result])
-  ensures forall q in lo..result: is_space(t[q])
-  ensures is_char_boundary(t, lo) ==> is_char_boundary(t, result)
+  ensures result == hi || !is_space(u8(t[result]))
+  ensures forall q in i64(lo)..i64(result): is_space(u8(t[q]))
+  ensures is_char_boundary(t, i64(lo)) ==> is_char_boundary(t, i64(result))
 {
-  let mut k: i64 = lo;
+  let mut k: usize = lo;
   while k < hi && is_space(t[k])
     invariant lo <= k && k <= hi
-    invariant forall q in lo..k: is_space(t[q])
-    invariant is_char_boundary(t, lo) ==> is_char_boundary(t, k)
-    decreases hi - k
+    invariant forall q in i64(lo)..i64(k): is_space(u8(t[q]))
+    invariant is_char_boundary(t, i64(lo)) ==> is_char_boundary(t, i64(k))
+    decreases i64(hi) - i64(k)
   {
     k = k + 1;
   }
   return k;
 }
 
-fn trim_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn trim_end(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t)
   ensures lo <= result && result <= hi
-  ensures result == lo || !is_space(t[result - 1])
-  ensures forall q in result..hi: is_space(t[q])
-  ensures is_char_boundary(t, hi) ==> is_char_boundary(t, result)
+  ensures result == lo || !is_space(u8(t[result - 1]))
+  ensures forall q in i64(result)..i64(hi): is_space(u8(t[q]))
+  ensures is_char_boundary(t, i64(hi)) ==> is_char_boundary(t, i64(result))
 {
-  let mut k: i64 = hi;
+  let mut k: usize = hi;
   while k > lo && is_space(t[k - 1])
     invariant lo <= k && k <= hi
-    invariant forall q in k..hi: is_space(t[q])
-    invariant is_char_boundary(t, hi) ==> is_char_boundary(t, k)
-    decreases k - lo
+    invariant forall q in i64(k)..i64(hi): is_space(u8(t[q]))
+    invariant is_char_boundary(t, i64(hi)) ==> is_char_boundary(t, i64(k))
+    decreases i64(k) - i64(lo)
   {
     k = k - 1;
   }
   return k;
 }
 
-// `lower.indexOf(needle, from)` over t where `lower` is t seen through `key`; -1 when absent
-fn find(t: str, needle: str, from: i64, slash: bool, fold: bool) -> i64
-  requires 0 <= from && from <= len(t)
-  ensures result == -1 || (from <= result && result + len(needle) <= len(t))
+// `lower.indexOf(needle, from)` over t where `lower` is t seen through `key`
+fn find(t: str, needle: str, from: usize, slash: bool, fold: bool) -> Option<usize>
+  requires from <= len(t) && len(t) <= MAX_TEXT
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) + len(needle) <= len(t)
 {
-  let n: i64 = len(t);
-  let m: i64 = len(needle);
-  let mut at: i64 = from;
+  let n: usize = len(t);
+  let m: usize = len(needle);
+  if m > n {
+    return None;
+  }
+  let mut at: usize = from;
   while at + m <= n
-    invariant from <= at && at <= n + 1
-    decreases n + 1 - at
+    invariant from <= at && at <= n && n == len(t) && m == len(needle) && m <= n && n <= MAX_TEXT
+    decreases i64(n) - i64(at)
   {
-    let mut q: i64 = 0;
+    let mut q: usize = 0;
     while q < m && key(t[at + q], slash, fold) == needle[q]
-      invariant 0 <= q && q <= m
-      decreases m - q
+      invariant q <= m && at + m <= n
+      decreases i64(m) - i64(q)
     {
       q = q + 1;
     }
     if q == m {
-      return at;
+      return Some(at);
     }
     at = at + 1;
   }
-  return -1;
+  return None;
 }
 
 // t[a..b] onto out with A-Z folded and, when `slash`, `\` -> `/` (the win half of `norm`; the needle of `contains`)
-fn push_slash_lower(take out: String, t: str, a: i64, b: i64, slash: bool) -> String ! alloc
-  requires 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b)
-  requires len(out) + (b - a) < MAX_TEXT
-  ensures len(result) == len(out) + (b - a)
+fn push_slash_lower(take out: String, t: str, a: usize, b: usize, slash: bool) -> String ! alloc
+  requires a <= b && b <= len(t) && is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b))
+  requires len(t) <= MAX_TEXT && len(out) <= MAX_TEXT
+  ensures len(result) == len(out) + (i64(b) - i64(a))
 {
   let mut o: String = move out;
   let base: i64 = len(o);
-  let mut i: i64 = a;
+  let mut i: usize = a;
   while i < b
-    invariant a <= i && i <= b && is_char_boundary(t, i) && len(o) == base + (i - a)
-    decreases b - i
+    invariant a <= i && i <= b && is_char_boundary(t, i64(i)) && len(o) == base + (i64(i) - i64(a))
+    decreases i64(b) - i64(i)
   {
-    let mut j: i64 = i;
+    let mut j: usize = i;
     while j < b && !(slash && t[j] == 92) && !(t[j] >= 65 && t[j] <= 90)
-      invariant i <= j && j <= b && is_char_boundary(t, i)
-      decreases b - j
+      invariant i <= j && j <= b && is_char_boundary(t, i64(i))
+      decreases i64(b) - i64(j)
     {
       j = j + 1;
     }
-    o = string_push_str(move o, subview(t, i, j));
+    o = string_push_str(move o, subview(t, i64(i), i64(j)));
     if j < b {
-      o = string_push_char(move o, key(t[j], slash, true));
+      o = string_push_char(move o, i64(key(t[j], slash, true)));
       j = j + 1;
     }
     i = j;
@@ -153,7 +169,8 @@ pub fn norm(path: str, win: bool) -> String ! alloc
 {
   let mut text: String = string_new();
   if win {
-    text = push_slash_lower(string_with_capacity(len(path)), path, 0, len(path), true);
+    let n: usize = len(path);
+    text = push_slash_lower(string_with_capacity(i64(n)), path, 0, n, true);
   } else {
     text = string_from(path);
   }
@@ -196,15 +213,19 @@ pub fn contains(path: str, piece: str, win: bool) -> bool ! alloc
 {
   let mut hay: String = norm(path, win);
   hay = string_push_char(move hay, 47);
-  let mut needle: String = string_with_capacity(len(piece) + 2);
+  let m: usize = len(piece);
+  let mut needle: String = string_with_capacity(i64(m) + 2);
   if len(piece) == 0 || piece[0] != 47 {
     needle = string_push_char(move needle, 47);
   }
-  needle = push_slash_lower(move needle, piece, 0, len(piece), false);
+  needle = push_slash_lower(move needle, piece, 0, m, false);
   if len(needle) == 0 || string_byte(needle, len(needle) - 1) != 47 {
     needle = string_push_char(move needle, 47);
   }
-  return find(hay, needle, 0, false, true) >= 0;
+  match find(hay, needle, 0, false, true) {
+    Some(_) => { return true; }
+    None => { return false; }
+  }
 }
 
 // same (98)
@@ -214,76 +235,74 @@ pub fn same(a: str, b: str, win: bool) -> bool ! alloc
   return string_eq(norm(a, win), norm(b, win));
 }
 
-// unsetOr (103): value `undefined` and '' are the same after `?.trim()` and `!text`, so a plain str
-pub fn unset_or(value: str, fallback: str, win: bool) -> bool ! alloc
-  requires len(value) < MAX_TEXT && len(fallback) < MAX_TEXT
-  ensures (forall q in 0..len(value): value[q] == 32 || (value[q] >= 9 && value[q] <= 13)) ==> result
+// unsetOr (103): `None` is `undefined`
+pub fn unset_or(value: Option<String>, fallback: str, win: bool) -> bool ! alloc
+  requires len(fallback) < MAX_TEXT
+  requires is_some(value) ==> len(some_val(value)) < MAX_TEXT
+  ensures !is_some(value) ==> result
 {
-  let lo: i64 = trim_start(value, 0, len(value));
-  let hi: i64 = trim_end(value, lo, len(value));
-  return hi == lo || same(subview(value, lo, hi), fallback, win);
+  match value {
+    Some(text) => {
+      let v: ref str = subview(text, 0, len(text));
+      let n: usize = len(v);
+      let lo: usize = trim_start(v, 0, n);
+      let hi: usize = trim_end(v, lo, n);
+      if hi == lo {
+        return true;
+      }
+      if is_char_boundary(v, i64(lo)) && is_char_boundary(v, i64(hi)) {
+        return same(subview(v, i64(lo), i64(hi)), fallback, win);
+      }
+      return false;
+    }
+    None => { return true; }
+  }
 }
 
 // ---------------------------------------------------------------- npm (NPM_PACKAGES 65, npmRoot 118)
-// engine codes in NPM_PACKAGES order: 0 claude, 1 codex, 2 grok, 3 opencode, 4 agy, 5 qwen, 6 kiro, 7 gemini,
-// 8 copilot, 9 cursor (any other code has no package)
-// NPM_PACKAGES[engine].scope ("" for opencode and the codes with no package)
-fn npm_scope(engine: i64) -> str
-  ensures (len(result) == 0) == !(engine == 0 || engine == 1 || engine == 2 || engine == 5 || engine == 7 || engine == 8)
+// NPM_PACKAGES[engine].scope ("" for opencode and the engines with no package)
+fn npm_scope(engine: EngineId) -> str
+  ensures (len(result) == 0) == !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Grok) || is_variant(engine, EngineId::Qwen) || is_variant(engine, EngineId::Gemini) || is_variant(engine, EngineId::Copilot))
   ensures len(result) <= 13
 {
-  if engine == 0 {
-    return "@anthropic-ai";
-  } else if engine == 1 {
-    return "@openai";
-  } else if engine == 2 {
-    return "@xai-official";
-  } else if engine == 5 {
-    return "@qwen-code";
-  } else if engine == 7 {
-    return "@google";
-  } else if engine == 8 {
-    return "@github";
+  match engine {
+    EngineId::Claude => { return "@anthropic-ai"; }
+    EngineId::Codex => { return "@openai"; }
+    EngineId::Grok => { return "@xai-official"; }
+    EngineId::Qwen => { return "@qwen-code"; }
+    EngineId::Gemini => { return "@google"; }
+    EngineId::Copilot => { return "@github"; }
+    _ => { return ""; }
   }
-  return "";
 }
 
-// NPM_PACKAGES[engine].name ("" for a code with no package)
-fn npm_name(engine: i64) -> str
-  ensures (len(result) == 0) == !(engine == 0 || engine == 1 || engine == 2 || engine == 3 || engine == 5 || engine == 7 || engine == 8)
+// NPM_PACKAGES[engine].name ("" for an engine with no package)
+fn npm_name(engine: EngineId) -> str
+  ensures (len(result) == 0) == !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Grok) || is_variant(engine, EngineId::Opencode) || is_variant(engine, EngineId::Qwen) || is_variant(engine, EngineId::Gemini) || is_variant(engine, EngineId::Copilot))
   ensures len(result) == 0 || (4 <= len(result) && len(result) <= 11)
 {
-  if engine == 0 {
-    return "claude-code";
-  } else if engine == 1 {
-    return "codex";
-  } else if engine == 2 {
-    return "grok";
-  } else if engine == 3 {
-    return "opencode-ai";
-  } else if engine == 5 {
-    return "qwen-code";
-  } else if engine == 7 {
-    return "gemini-cli";
-  } else if engine == 8 {
-    return "copilot";
+  match engine {
+    EngineId::Claude => { return "claude-code"; }
+    EngineId::Codex => { return "codex"; }
+    EngineId::Grok => { return "grok"; }
+    EngineId::Opencode => { return "opencode-ai"; }
+    EngineId::Qwen => { return "qwen-code"; }
+    EngineId::Gemini => { return "gemini-cli"; }
+    EngineId::Copilot => { return "copilot"; }
+    _ => { return ""; }
   }
-  return "";
 }
 
-pub struct NpmRoot { has: bool, root: String, modules: String }
-
 // the outermost `/node_modules/<scope>/<name>` that ends the text or a part; root and modules sliced from `real`
-fn npm_root(real: str, engine: i64, win: bool) -> NpmRoot ! alloc
+pub fn npm_root(real: str, engine: EngineId, win: bool) -> Option<NpmRoot> ! alloc
   requires len(real) < MAX_TEXT
-  ensures result.has ==> (len(result.modules) + 5 <= len(result.root) && len(result.root) <= len(real))
-  ensures !result.has ==> (len(result.root) == 0 && len(result.modules) == 0)
-  ensures (engine == 4 || engine == 6 || engine == 9) ==> !result.has
-  ensures len(real) < 18 ==> !result.has
+  ensures is_some(result) ==> (len(some_val(result).modules) + 5 <= len(some_val(result).root) && len(some_val(result).root) <= len(real))
+  ensures len(real) < 18 ==> !is_some(result)
+  ensures (is_variant(engine, EngineId::Agy) || is_variant(engine, EngineId::Kiro) || is_variant(engine, EngineId::Cursor)) ==> !is_some(result)
 {
   let name: str = npm_name(engine);
   if len(name) == 0 {
-    return NpmRoot { has: false, root: string_new(), modules: string_new() };
+    return None;
   }
   let scope: str = npm_scope(engine);
   let mut needle: String = string_with_capacity(30 + len(name));
@@ -293,137 +312,92 @@ fn npm_root(real: str, engine: i64, win: bool) -> NpmRoot ! alloc
     needle = string_push_char(move needle, 47);
   }
   needle = string_push_str(move needle, name);
-  let mut from: i64 = 0;
-  while from <= len(real)
-    invariant 0 <= from && len(needle) >= 18
-    decreases len(real) + 1 - from
+  let n: usize = len(real);
+  let mut from: usize = 0;
+  while from <= n
+    invariant n == len(real) && n < MAX_TEXT && from <= n + 1 && len(needle) >= 18 && len(needle) <= 40
+    decreases i64(n) + 1 - i64(from)
   {
-    let at: i64 = find(real, needle, from, win, win);
-    if at < 0 {
-      return NpmRoot { has: false, root: string_new(), modules: string_new() };
-    }
-    let end: i64 = at + len(needle);
-    if end == len(real) || key(real[end], win, win) == 47 {
-      if is_char_boundary(real, end) && is_char_boundary(real, at + 13) {
-        return NpmRoot { has: true, root: string_from(subview(real, 0, end)), modules: string_from(subview(real, 0, at + 13)) };
+    match find(real, needle, from, win, win) {
+      Some(at) => {
+        let end: usize = at + len(needle);
+        if end == n || key(real[end], win, win) == 47 {
+          if is_char_boundary(real, i64(end)) && is_char_boundary(real, i64(at) + 13) {
+            return Some(NpmRoot { root: string_from(subview(real, 0, i64(end))), modules: string_from(subview(real, 0, i64(at) + 13)) });
+          }
+        }
+        from = at + 1;
       }
+      None => { return None; }
     }
-    from = at + 1;
   }
-  return NpmRoot { has: false, root: string_new(), modules: string_new() };
-}
-
-// npmRoot as one entry per field (LMAPAH-G1)
-pub fn npm_root_has(real: str, engine: i64, win: bool) -> bool ! alloc
-  requires len(real) < MAX_TEXT
-  ensures (engine == 4 || engine == 6 || engine == 9) ==> !result
-  ensures len(real) < 18 ==> !result
-{
-  let r: NpmRoot = npm_root(real, engine, win);
-  return r.has;
-}
-
-pub fn npm_root_root(real: str, engine: i64, win: bool) -> String ! alloc
-  requires len(real) < MAX_TEXT
-  ensures len(result) <= len(real) && (len(result) == 0 || len(result) >= 5)
-{
-  let r: NpmRoot = npm_root(real, engine, win);
-  return move r.root;
-}
-
-pub fn npm_root_modules(real: str, engine: i64, win: bool) -> String ! alloc
-  requires len(real) < MAX_TEXT
-  ensures len(result) + 5 <= len(real) || len(result) == 0
-{
-  let r: NpmRoot = npm_root(real, engine, win);
-  return move r.modules;
+  return None;
 }
 
 // ---------------------------------------------------------------- brewCask (136)
 // the casks tried per engine: claude `claude-code`, `claude-code@latest`; codex `codex`; agy `antigravity-cli`
-fn cask_count(engine: i64) -> i64
-  ensures 0 <= result && result <= 2
-  ensures engine == 0 ==> result == 2
-  ensures (engine == 1 || engine == 4) ==> result == 1
-  ensures !(engine == 0 || engine == 1 || engine == 4) ==> result == 0
+fn cask_count(engine: EngineId) -> usize
+  ensures result <= 2
+  ensures is_variant(engine, EngineId::Claude) ==> result == 2
+  ensures (is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Agy)) ==> result == 1
+  ensures !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Agy)) ==> result == 0
 {
-  if engine == 0 {
-    return 2;
-  } else if engine == 1 || engine == 4 {
-    return 1;
+  match engine {
+    EngineId::Claude => { return 2; }
+    EngineId::Codex => { return 1; }
+    EngineId::Agy => { return 1; }
+    _ => { return 0; }
   }
-  return 0;
 }
 
-fn cask_name(engine: i64, k: i64) -> str
+fn cask_name(engine: EngineId, k: usize) -> str
   ensures 5 <= len(result) && len(result) <= 18
 {
-  if engine == 0 {
-    if k == 0 {
-      return "claude-code";
+  match engine {
+    EngineId::Claude => {
+      if k == 0 {
+        return "claude-code";
+      }
+      return "claude-code@latest";
     }
-    return "claude-code@latest";
+    EngineId::Codex => { return "codex"; }
+    _ => { return "antigravity-cli"; }
   }
-  if engine == 1 {
-    return "codex";
-  }
-  return "antigravity-cli";
 }
 
-pub struct BrewCask { has: bool, prefix: String, cask: String }
-
-fn brew_cask(real: str, engine: i64, win: bool) -> BrewCask ! alloc
+pub fn brew_cask(real: str, engine: EngineId, win: bool) -> Option<BrewCask> ! alloc
   requires len(real) < MAX_TEXT
-  ensures result.has ==> (len(result.prefix) >= 1 && len(result.prefix) < len(real) && len(result.cask) >= 5)
-  ensures !result.has ==> (len(result.prefix) == 0 && len(result.cask) == 0)
-  ensures !(engine == 0 || engine == 1 || engine == 4) ==> !result.has
+  ensures is_some(result) ==> (len(some_val(result).prefix) >= 1 && len(some_val(result).prefix) < len(real) && len(some_val(result).cask) >= 5)
+  ensures !(is_variant(engine, EngineId::Claude) || is_variant(engine, EngineId::Codex) || is_variant(engine, EngineId::Agy)) ==> !is_some(result)
 {
   let text: String = norm(real, win);
-  let mut k: i64 = 0;
-  while k < cask_count(engine)
-    invariant 0 <= k && k <= 2
-    decreases 2 - k
+  let count: usize = cask_count(engine);
+  let mut k: usize = 0;
+  while k < count
+    invariant k <= count && count <= 2 && len(text) <= len(real)
+    decreases i64(count) - i64(k)
   {
     let cask: str = cask_name(engine, k);
     let mut marker: String = string_with_capacity(len(cask) + 11);
     marker = string_push_str(move marker, "/caskroom/");
     marker = string_push_str(move marker, cask);
     marker = string_push_char(move marker, 47);
-    let at: i64 = find(text, marker, 0, false, true);
-    if at > 0 && at < len(real) && is_char_boundary(real, at) {
-      return BrewCask { has: true, prefix: string_from(subview(real, 0, at)), cask: string_from(cask) };
+    match find(text, marker, 0, false, true) {
+      Some(at) => {
+        if at > 0 && at < len(real) && is_char_boundary(real, i64(at)) {
+          return Some(BrewCask { prefix: string_from(subview(real, 0, i64(at))), cask: string_from(cask) });
+        }
+      }
+      None => {}
     }
     k = k + 1;
   }
-  return BrewCask { has: false, prefix: string_new(), cask: string_new() };
-}
-
-pub fn brew_cask_has(real: str, engine: i64, win: bool) -> bool ! alloc
-  requires len(real) < MAX_TEXT
-  ensures !(engine == 0 || engine == 1 || engine == 4) ==> !result
-{
-  let r: BrewCask = brew_cask(real, engine, win);
-  return r.has;
-}
-
-pub fn brew_cask_prefix(real: str, engine: i64, win: bool) -> String ! alloc
-  requires len(real) < MAX_TEXT
-  ensures len(result) < len(real) || len(result) == 0
-{
-  let r: BrewCask = brew_cask(real, engine, win);
-  return move r.prefix;
-}
-
-pub fn brew_cask_cask(real: str, engine: i64, win: bool) -> String ! alloc
-  requires len(real) < MAX_TEXT
-{
-  let r: BrewCask = brew_cask(real, engine, win);
-  return move r.cask;
+  return None;
 }
 
 // ---------------------------------------------------------------- quoteForCommand (148)
 // [A-Za-z0-9_@%+=:,./-], and `\` on win
-fn plain_byte(b: i64, win: bool) -> bool
+fn plain_byte(b: u8, win: bool) -> bool
   ensures result == ((b >= 48 && b <= 58) || (b >= 64 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 37
     || b == 43 || b == 61 || b == 44 || b == 46 || b == 47 || b == 45 || (win && b == 92))
 {
@@ -437,38 +411,39 @@ pub fn quote_for_command(text: str, win: bool) -> String ! alloc
   ensures len(text) == 0 ==> len(result) == 2
   ensures len(result) == len(text) || (len(result) >= len(text) + 2 && (win ==> result[0] == 34) && (!win ==> result[0] == 39))
 {
-  let mut k: i64 = 0;
-  while k < len(text) && plain_byte(text[k], win)
-    invariant 0 <= k && k <= len(text)
-    invariant forall q in 0..k: plain_byte(text[q], win)
-    decreases len(text) - k
+  let n: usize = len(text);
+  let mut k: usize = 0;
+  while k < n && plain_byte(text[k], win)
+    invariant k <= n && n == len(text)
+    invariant forall q in 0..i64(k): plain_byte(u8(text[q]), win)
+    decreases i64(n) - i64(k)
   {
     k = k + 1;
   }
-  if k == len(text) && k > 0 {
+  if k == n && k > 0 {
     return string_from(text);
   }
-  let mut q: i64 = 39;
+  let mut q: u8 = 39;
   if win {
     q = 34;
   }
-  let mut out: String = string_with_capacity(len(text) + 2);
-  out = string_push_char(move out, q);
-  let mut i: i64 = 0;
-  while i < len(text)
-    invariant 0 <= i && i <= len(text) && is_char_boundary(text, i) && len(out) >= i + 1 && out[0] == q
-    invariant len(out) <= 1 + 4 * i && (i == 0 ==> len(out) == 1)
-    decreases len(text) - i
+  let mut out: String = string_with_capacity(i64(n) + 2);
+  out = string_push_char(move out, i64(q));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(text) && n < MAX_TEXT && is_char_boundary(text, i64(i)) && len(out) >= i64(i) + 1 && out[0] == i64(q)
+    invariant len(out) <= 1 + 4 * i64(i) && (i == 0 ==> len(out) == 1)
+    decreases i64(n) - i64(i)
   {
-    let mut j: i64 = i;
-    while j < len(text) && text[j] != q
-      invariant i <= j && j <= len(text) && is_char_boundary(text, i)
-      decreases len(text) - j
+    let mut j: usize = i;
+    while j < n && text[j] != q
+      invariant i <= j && j <= n && n == len(text) && is_char_boundary(text, i64(i))
+      decreases i64(n) - i64(j)
     {
       j = j + 1;
     }
-    out = string_push_str(move out, subview(text, i, j));
-    if j < len(text) {
+    out = string_push_str(move out, subview(text, i64(i), i64(j)));
+    if j < n {
       if win {
         out = string_push_char(move out, 92);
         out = string_push_char(move out, 34);
@@ -482,21 +457,21 @@ pub fn quote_for_command(text: str, win: bool) -> String ! alloc
     }
     i = j;
   }
-  out = string_push_char(move out, q);
+  out = string_push_char(move out, i64(q));
   return move out;
 }
 
 // ---------------------------------------------------------------- parseGrokCli (184)
 // `.` stops at \r, U+2028 and U+2029 (and \n, which a line has none of): true when t[a..b] has none
-fn no_term(t: str, a: i64, b: i64) -> bool
-  requires 0 <= a && a <= b && b <= len(t)
-  ensures result ==> (forall q in a..b: t[q] != 13)
+fn no_term(t: str, a: usize, b: usize) -> bool
+  requires a <= b && b <= len(t) && len(t) <= MAX_TEXT
+  ensures result ==> (forall q in i64(a)..i64(b): t[q] != 13)
 {
-  let mut k: i64 = a;
+  let mut k: usize = a;
   while k < b
-    invariant a <= k && k <= b
-    invariant forall q in a..k: t[q] != 13
-    decreases b - k
+    invariant a <= k && k <= b && b <= len(t) && len(t) <= MAX_TEXT
+    invariant forall q in i64(a)..i64(k): t[q] != 13
+    decreases i64(b) - i64(k)
   {
     if t[k] == 13 || (t[k] == 226 && k + 2 < b && t[k + 1] == 128 && (t[k + 2] == 168 || t[k + 2] == 169)) {
       return false;
@@ -506,258 +481,267 @@ fn no_term(t: str, a: i64, b: i64) -> bool
   return true;
 }
 
-// the word at t[lo..hi] start bare or in `"` / `'` quotes: the end past it, or -1
-fn word_at(t: str, lo: i64, hi: i64, w: str) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(w) >= 1
-  ensures result == -1 || (lo + len(w) <= result && result <= hi && result <= lo + len(w) + 2)
-  ensures (result >= 0 && t[lo] != 34 && t[lo] != 39) ==> result == lo + len(w)
+// the word at t[lo..hi] start bare or in `"` / `'` quotes: the end past it
+fn word_at(t: str, lo: usize, hi: usize, w: str) -> Option<usize>
+  requires lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT && len(w) >= 1 && len(w) <= 16
+  ensures is_some(result) ==> (lo + len(w) <= some_val(result) && some_val(result) <= hi && some_val(result) <= lo + len(w) + 2)
+  ensures (is_some(result) && t[lo] != 34 && t[lo] != 39) ==> some_val(result) == lo + len(w)
 {
-  let m: i64 = len(w);
-  let mut s: i64 = lo;
-  let mut q: i64 = 0;
+  let m: usize = len(w);
+  let mut s: usize = lo;
+  let mut q: u8 = 0;
   if lo < hi && (t[lo] == 34 || t[lo] == 39) {
     q = t[lo];
     s = lo + 1;
   }
   if s + m > hi {
-    return -1;
+    return None;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < m && t[s + k] == w[k]
-    invariant 0 <= k && k <= m
-    decreases m - k
+    invariant k <= m && m == len(w) && s + m <= hi && hi <= len(t)
+    decreases i64(m) - i64(k)
   {
     k = k + 1;
   }
   if k < m {
-    return -1;
+    return None;
   }
   if q == 0 {
-    return s + m;
+    return Some(s + m);
   }
   if s + m < hi && t[s + m] == q {
-    return s + m + 1;
+    return Some(s + m + 1);
   }
-  return -1;
+  return None;
 }
 
-// the first byte b in t[a..hi], or hi
-fn index_of(t: str, b: i64, a: i64, hi: i64) -> i64
-  requires 0 <= a && a <= hi && hi <= len(t)
-  ensures a <= result && result <= hi
-  ensures result == hi || t[result] == b
-  ensures forall q in a..result: t[q] != b
+// the first byte b in t[a..hi]
+fn index_of(t: str, b: u8, a: usize, hi: usize) -> Option<usize>
+  requires a <= hi && hi <= len(t)
+  ensures is_some(result) ==> (a <= some_val(result) && some_val(result) < hi && t[some_val(result)] == i64(b))
+  ensures is_some(result) ==> (forall q in i64(a)..i64(some_val(result)): t[q] != i64(b))
+  ensures !is_some(result) ==> (forall q in i64(a)..i64(hi): t[q] != i64(b))
 {
-  let mut k: i64 = a;
+  let mut k: usize = a;
   while k < hi && t[k] != b
     invariant a <= k && k <= hi
-    invariant forall q in a..k: t[q] != b
-    decreases hi - k
+    invariant forall q in i64(a)..i64(k): t[q] != i64(b)
+    decreases i64(hi) - i64(k)
   {
     k = k + 1;
   }
-  return k;
+  if k < hi {
+    return Some(k);
+  }
+  return None;
 }
 
-// /^\[([^\]]+)\]\s*(?:#.*)?$/ on t[lo..hi]: the index of the closing `]`, or -1
-fn header_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result == -1 || (lo + 2 <= result && result < hi && t[result] == 93 && t[lo] == 91)
-  ensures (lo < hi && t[lo] != 91) ==> result == -1
-  ensures result >= 0 ==> (forall q in lo + 1..result: t[q] != 93)
+// /^\[([^\]]+)\]\s*(?:#.*)?$/ on t[lo..hi]: the index of the closing `]`
+fn header_end(t: str, lo: usize, hi: usize) -> Option<usize>
+  requires lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures is_some(result) ==> (lo + 2 <= some_val(result) && some_val(result) < hi && t[some_val(result)] == 93 && t[lo] == 91)
+  ensures (lo < hi && t[lo] != 91) ==> !is_some(result)
+  ensures is_some(result) ==> (forall q in i64(lo) + 1..i64(some_val(result)): t[q] != 93)
 {
   if hi - lo < 3 || t[lo] != 91 {
-    return -1;
+    return None;
   }
-  let j: i64 = index_of(t, 93, lo + 1, hi);
-  if j == lo + 1 || j == hi {
-    return -1;
+  match index_of(t, 93, lo + 1, hi) {
+    Some(j) => {
+      if j == lo + 1 {
+        return None;
+      }
+      let k: usize = trim_start(t, j + 1, hi);
+      if k < hi && (t[k] != 35 || !no_term(t, k, hi)) {
+        return None;
+      }
+      return Some(j);
+    }
+    None => { return None; }
   }
-  let k: i64 = trim_start(t, j + 1, hi);
-  if k < hi && (t[k] != 35 || !no_term(t, k, hi)) {
-    return -1;
-  }
-  return j;
 }
 
 // the value of a key line: /^(?:"([^"]*)"|'([^']*)'|([^#\s][^#]*?))\s*(?:#.*)?$/ on t[v..hi] (no line end in it)
-pub struct Value { ok: bool, lo: i64, hi: i64 }
-
-fn quoted_value(t: str, v: i64, hi: i64) -> Value
-  requires 0 <= v && v < hi && hi <= len(t)
-  ensures result.ok ==> (result.lo == v + 1 && result.lo <= result.hi && result.hi < hi && t[result.hi] == t[v])
-  ensures result.ok ==> (forall q in result.lo..result.hi: t[q] != t[v])
+fn quoted_value(t: str, v: usize, hi: usize) -> Option<Span>
+  requires v < hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures is_some(result) ==> (some_val(result).lo == v + 1 && some_val(result).lo <= some_val(result).hi && some_val(result).hi < hi && t[some_val(result).hi] == t[v])
+  ensures is_some(result) ==> (forall q in i64(some_val(result).lo)..i64(some_val(result).hi): t[q] != t[v])
 {
-  let q: i64 = index_of(t, t[v], v + 1, hi);
-  if q < hi {
-    let k: i64 = trim_start(t, q + 1, hi);
-    if k == hi || t[k] == 35 {
-      return Value { ok: true, lo: v + 1, hi: q };
+  match index_of(t, t[v], v + 1, hi) {
+    Some(q) => {
+      let k: usize = trim_start(t, q + 1, hi);
+      if k == hi || t[k] == 35 {
+        return Some(Span { lo: v + 1, hi: q });
+      }
+      return None;
     }
+    None => { return None; }
   }
-  return Value { ok: false, lo: v, hi: v };
 }
 
-fn value_of(t: str, v: i64, hi: i64) -> Value
-  requires 0 <= v && v <= hi && hi <= len(t)
-  ensures result.ok ==> (v <= result.lo && result.lo <= result.hi && result.hi <= hi)
-  ensures (v < hi && t[v] != 35 && !is_space(t[v])) ==> result.ok
-  ensures v == hi ==> !result.ok
-  ensures (v < hi && t[v] == 35) ==> !result.ok
-  ensures (result.ok && t[v] != 34 && t[v] != 39) ==> (result.lo == v && result.hi > v && (forall q in v..result.hi: t[q] != 35))
+fn value_of(t: str, v: usize, hi: usize) -> Option<Span>
+  requires v <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+  ensures is_some(result) ==> (v <= some_val(result).lo && some_val(result).lo <= some_val(result).hi && some_val(result).hi <= hi)
+  ensures (v < hi && t[v] != 35 && !is_space(u8(t[v]))) ==> is_some(result)
+  ensures v == hi ==> !is_some(result)
+  ensures (v < hi && t[v] == 35) ==> !is_some(result)
+  ensures (is_some(result) && t[v] != 34 && t[v] != 39) ==> (some_val(result).lo == v && some_val(result).hi > v)
 {
   if v < hi && (t[v] == 34 || t[v] == 39) {
-    let quoted: Value = quoted_value(t, v, hi);
-    if quoted.ok {
-      return quoted;
+    match quoted_value(t, v, hi) {
+      Some(quoted) => { return Some(quoted); }
+      None => {}
     }
   }
   if v < hi && t[v] != 35 && !is_space(t[v]) {
-    let end: i64 = trim_end(t, v, index_of(t, 35, v, hi));
-    return Value { ok: true, lo: v, hi: end };
+    let mut stop: usize = hi;
+    match index_of(t, 35, v, hi) {
+      Some(h) => { stop = h; }
+      None => {}
+    }
+    let end: usize = trim_end(t, v, stop);
+    return Some(Span { lo: v, hi: end });
   }
-  return Value { ok: false, lo: v, hi: v };
+  return None;
 }
 
-pub struct GrokCli { has_installer: bool, installer: String, has_channel: bool, channel: String, ambiguous: bool }
-
 // one trimmed line t[lo..hi] outside `[cli]`: `cli.channel` (not followed by `\w` / `-`) or `cli = {` is ambiguous
-fn outside_ambiguous(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn outside_ambiguous(t: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
 {
-  let c: i64 = word_at(t, lo, hi, "cli");
-  if c < 0 {
-    return false;
+  match word_at(t, lo, hi, "cli") {
+    Some(c) => {
+      let k: usize = trim_start(t, c, hi);
+      if k < hi && t[k] == 46 {
+        let w: usize = trim_start(t, k + 1, hi);
+        match word_at(t, w, hi, "channel") {
+          Some(e) => { return e == hi || !is_word(t[e]); }
+          None => { return false; }
+        }
+      }
+      if k < hi && t[k] == 61 {
+        let w: usize = trim_start(t, k + 1, hi);
+        return w < hi && t[w] == 123;
+      }
+      return false;
+    }
+    None => { return false; }
   }
-  let k: i64 = trim_start(t, c, hi);
-  if k < hi && t[k] == 46 {
-    let w: i64 = trim_start(t, k + 1, hi);
-    let e: i64 = word_at(t, w, hi, "channel");
-    return e >= 0 && (e == hi || !is_word(t[e]));
+}
+
+// `o !== undefined` read through a read param (a `match` on the field itself moves it)
+fn is_set(o: Option<String>) -> bool
+  ensures result == is_some(o)
+{
+  match o {
+    Some(_) => { return true; }
+    None => { return false; }
   }
-  if k < hi && t[k] == 61 {
-    let w: i64 = trim_start(t, k + 1, hi);
-    return w < hi && t[w] == 123;
-  }
-  return false;
 }
 
 // one trimmed line t[lo..hi] inside `[cli]`: an `installer` / `channel` key sets the field once; a channel line whose
 // value does not read is ambiguous
-fn cli_line(t: str, lo: i64, hi: i64, take rec: GrokCli) -> GrokCli ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
+fn cli_line(t: str, lo: usize, hi: usize, take rec: GrokCli) -> GrokCli ! alloc
+  requires lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
   ensures rec.ambiguous ==> result.ambiguous
-  ensures rec.has_installer ==> (result.has_installer && len(result.installer) == len(rec.installer))
-  ensures rec.has_channel ==> (result.has_channel && len(result.channel) == len(rec.channel))
+  ensures is_some(rec.installer) ==> is_some(result.installer)
+  ensures is_some(rec.channel) ==> is_some(result.channel)
 {
   let mut r: GrokCli = move rec;
-  let mut e: i64 = word_at(t, lo, hi, "installer");
-  let channel: bool = e < 0;
-  if channel {
-    e = word_at(t, lo, hi, "channel");
-    if e < 0 {
-      return move r;
+  let mut e: usize = 0;
+  let mut channel: bool = false;
+  match word_at(t, lo, hi, "installer") {
+    Some(end) => { e = end; }
+    None => {
+      match word_at(t, lo, hi, "channel") {
+        Some(end) => {
+          e = end;
+          channel = true;
+        }
+        None => { return move r; }
+      }
     }
   }
-  let k: i64 = trim_start(t, e, hi);
+  if e > hi {
+    return move r;
+  }
+  let k: usize = trim_start(t, e, hi);
   if k == hi || t[k] != 61 {
     return move r;
   }
-  let v: i64 = trim_start(t, k + 1, hi);
+  let v: usize = trim_start(t, k + 1, hi);
   if !no_term(t, v, hi) {
     return move r;
   }
-  let value: Value = value_of(t, v, hi);
-  if !value.ok {
-    if channel {
-      r.ambiguous = true;
+  match value_of(t, v, hi) {
+    Some(value) => {
+      if is_char_boundary(t, i64(value.lo)) && is_char_boundary(t, i64(value.hi)) {
+        if channel {
+          if !is_set(r.channel) {
+            r.channel = Some(string_from(subview(t, i64(value.lo), i64(value.hi))));
+          }
+        } else if !is_set(r.installer) {
+          r.installer = Some(string_from(subview(t, i64(value.lo), i64(value.hi))));
+        }
+      }
     }
-    return move r;
-  }
-  if channel {
-    if !r.has_channel && is_char_boundary(t, value.lo) && is_char_boundary(t, value.hi) {
-      r.has_channel = true;
-      r.channel = string_from(subview(t, value.lo, value.hi));
+    None => {
+      if channel {
+        r.ambiguous = true;
+      }
     }
-  } else if !r.has_installer && is_char_boundary(t, value.lo) && is_char_boundary(t, value.hi) {
-    r.has_installer = true;
-    r.installer = string_from(subview(t, value.lo, value.hi));
   }
   return move r;
 }
 
-fn parse_grok_cli(text: str) -> GrokCli ! alloc
+pub fn parse_grok_cli(text: str) -> GrokCli ! alloc
   requires len(text) < MAX_TEXT
 {
-  let n: i64 = len(text);
-  let mut rec: GrokCli = GrokCli { has_installer: false, installer: string_new(), has_channel: false,
-    channel: string_new(), ambiguous: false };
+  let n: usize = len(text);
+  let mut rec: GrokCli = GrokCli { installer: None, channel: None, ambiguous: false };
   let mut in_cli: bool = false;
-  let mut start: i64 = 0;
+  let mut start: usize = 0;
   while start <= n
-    invariant 0 <= start && start <= n + 1 && (start <= n ==> is_char_boundary(text, start))
-    decreases n + 1 - start
+    invariant n == len(text) && n < MAX_TEXT && start <= n + 1
+    decreases i64(n) + 1 - i64(start)
   {
-    let end: i64 = index_of(text, 10, start, n);
-    let lo: i64 = trim_start(text, start, end);
-    let hi: i64 = trim_end(text, lo, end);
-    let j: i64 = header_end(text, lo, hi);
-    if j >= 0 {
-      let nlo: i64 = trim_start(text, lo + 1, j);
-      let nhi: i64 = trim_end(text, nlo, j);
-      let c: i64 = word_at(text, nlo, nhi, "cli");
-      in_cli = c == nhi;
-      if c >= 0 {
-        let k: i64 = trim_start(text, c, nhi);
-        if k < nhi && text[k] == 46 {
-          rec.ambiguous = true;
+    let mut end: usize = n;
+    match index_of(text, 10, start, n) {
+      Some(at) => { end = at; }
+      None => {}
+    }
+    if end < start || end > n {
+      return move rec;
+    }
+    let lo: usize = trim_start(text, start, end);
+    let hi: usize = trim_end(text, lo, end);
+    match header_end(text, lo, hi) {
+      Some(j) => {
+        let nlo: usize = trim_start(text, lo + 1, j);
+        let nhi: usize = trim_end(text, nlo, j);
+        match word_at(text, nlo, nhi, "cli") {
+          Some(c) => {
+            in_cli = c == nhi;
+            let k: usize = trim_start(text, c, nhi);
+            if k < nhi && text[k] == 46 {
+              rec.ambiguous = true;
+            }
+          }
+          None => { in_cli = false; }
         }
       }
-    } else if !in_cli {
-      if outside_ambiguous(text, lo, hi) {
-        rec.ambiguous = true;
+      None => {
+        if !in_cli {
+          if outside_ambiguous(text, lo, hi) {
+            rec.ambiguous = true;
+          }
+        } else {
+          rec = cli_line(text, lo, hi, move rec);
+        }
       }
-    } else {
-      rec = cli_line(text, lo, hi, move rec);
     }
     start = end + 1;
   }
   return move rec;
-}
-
-// parseGrokCli as one entry per field (LMAPAH-G1): `installer` / `channel` present (`has_*`) and their text,
-// `ambiguous` (absent = false)
-pub fn parse_grok_cli_has_installer(text: str) -> bool ! alloc
-  requires len(text) < MAX_TEXT
-{
-  let r: GrokCli = parse_grok_cli(text);
-  return r.has_installer;
-}
-
-pub fn parse_grok_cli_installer(text: str) -> String ! alloc
-  requires len(text) < MAX_TEXT
-{
-  let r: GrokCli = parse_grok_cli(text);
-  return move r.installer;
-}
-
-pub fn parse_grok_cli_has_channel(text: str) -> bool ! alloc
-  requires len(text) < MAX_TEXT
-{
-  let r: GrokCli = parse_grok_cli(text);
-  return r.has_channel;
-}
-
-pub fn parse_grok_cli_channel(text: str) -> String ! alloc
-  requires len(text) < MAX_TEXT
-{
-  let r: GrokCli = parse_grok_cli(text);
-  return move r.channel;
-}
-
-pub fn parse_grok_cli_ambiguous(text: str) -> bool ! alloc
-  requires len(text) < MAX_TEXT
-{
-  let r: GrokCli = parse_grok_cli(text);
-  return r.ambiguous;
 }

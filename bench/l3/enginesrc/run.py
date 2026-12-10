@@ -1,15 +1,15 @@
-"""LMAP-BH runner: generated cases (boundaries + random) judged by Node on the Lair source at 7afd7290, hand Rust and
+"""LMAP-BH runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738, hand Rust and
 Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells ...] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '7afd7290'
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -28,107 +28,11 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/enginesrc.rs'
 
-# The exact source lines judged, in order, each asserted once against src/backend/engine-source.ts at LAIR_COMMIT:
-# NPM_PACKAGES 65-76, norm 84-88, inside 90-92, contains 94-96, same 98-100, unsetOr 102-106, npmRoot 117-134,
-# brewCask 136-145, quoteForCommand 147-151, parseGrokCli 180-208. Not ported: fileExists / readTextFile / regular
-# size / folder listing (host IO), pathWith (LG-16), guide, officialCommand, the Grok record readers and
-# classify / resolve (README). Only parseGrokCli is exported, so lair.ts appends one export line (EXPORTS).
+# The judged lines are cut from src/backend/engine-source.ts at LAIR_COMMIT by number (RANGES, each asserted by its
+# full sha256); the file holds no Lair text. Not ported: the host IO reads, pathWith (LG-16), guide, officialCommand,
+# the Grok record readers and classify / resolve (README). Only parseGrokCli is exported by Lair, so lair.ts appends
+# one export line (EXPORTS).
 SRC = 'src/backend/engine-source.ts'
-PIECES = [
-    r'''const NPM_PACKAGES: Record<EngineId, { scope: string; name: string }> = {
-  claude: { scope: '@anthropic-ai', name: 'claude-code' },
-  codex: { scope: '@openai', name: 'codex' },
-  grok: { scope: '@xai-official', name: 'grok' },
-  opencode: { scope: '', name: 'opencode-ai' },
-  agy: { scope: '', name: '' },
-  qwen: { scope: '@qwen-code', name: 'qwen-code' },
-  kiro: { scope: '', name: '' },
-  gemini: { scope: '@google', name: 'gemini-cli' },
-  copilot: { scope: '@github', name: 'copilot' },
-  cursor: { scope: '', name: '' },
-};''',
-    r'''/** 비교용 경로. Windows 는 역슬래시를 바꾸고 대소문자를 무시한다. */
-function norm(path: string, win: boolean): string {
-  const text = win ? path.replace(/\\/g, '/').toLowerCase() : path;
-  return text.length > 1 ? text.replace(/\/+$/, '') : text;
-}''',
-    r'''function inside(path: string, folder: string, win: boolean): boolean {
-  return norm(path, win).startsWith(`${norm(folder, win)}/`);
-}''',
-    r'''function contains(path: string, piece: string, win: boolean): boolean {
-  return `${norm(path, win)}/`.toLowerCase().includes(piece.toLowerCase().replace(/^\/?/, '/').replace(/\/?$/, '/'));
-}''',
-    r'''function same(a: string, b: string, win: boolean): boolean {
-  return norm(a, win) === norm(b, win);
-}''',
-    r'''/** 환경 변수가 없거나 기본값과 같을 때만 참. */
-function unsetOr(value: string | undefined, fallback: string, win: boolean): boolean {
-  const text = value?.trim();
-  return !text || same(text, fallback, win);
-}''',
-    r'''/** 실제 경로에서 `node_modules/<scope>/<name>` 패키지 루트와 그 위 node_modules 가 든 폴더를 찾는다(가장 바깥 것). */
-function npmRoot(real: string, engine: EngineId, win: boolean): { root: string; modules: string } | undefined {
-  const { scope, name } = NPM_PACKAGES[engine];
-  const text = win ? real.replace(/\\/g, '/') : real;
-  const lower = win ? text.toLowerCase() : text;
-  if (!name) return undefined;
-  const needle = `/node_modules/${scope ? `${scope}/` : ''}${name}`;
-  let from = 0;
-  for (;;) {
-    const at = lower.indexOf(needle, from);
-    if (at < 0) return undefined;
-    const end = at + needle.length;
-    if (end === lower.length || lower[end] === '/') {
-      return { root: real.slice(0, end), modules: real.slice(0, at + '/node_modules'.length) };
-    }
-    from = at + 1;
-  }
-}''',
-    r'''function brewCask(real: string, engine: EngineId, win: boolean): { prefix: string; cask: string } | undefined {
-  const names = engine === 'claude' ? ['claude-code', 'claude-code@latest'] : engine === 'codex' ? ['codex'] : engine === 'agy' ? ['antigravity-cli'] : [];
-  const text = norm(real, win);
-  for (const cask of names) {
-    const marker = `/caskroom/${cask}/`;
-    const at = text.toLowerCase().indexOf(marker);
-    if (at > 0) return { prefix: real.slice(0, at), cask };
-  }
-  return undefined;
-}''',
-    r'''/** 복사·표시용 명령에 넣는 경로 인용. 맥·리눅스는 작은따옴표, Windows 는 큰따옴표. 실행용 args 는 인용하지 않는다(셸 없이 넘김). */
-function quoteForCommand(text: string, win: boolean): string {
-  if ((win ? /^[A-Za-z0-9_@%+=:,./\\-]+$/ : /^[A-Za-z0-9_@%+=:,./-]+$/).test(text)) return text;
-  return win ? `"${text.replace(/"/g, '\\"')}"` : `'${text.replace(/'/g, "'\\''")}'`;
-}''',
-    r'''/**
- * config.toml 본문의 `[cli]` 절에서 `installer`·`channel` 한 줄씩만 읽는다(처음 나온 줄). 키·절 이름은 따옴표 여부와 상관없다.
- * 읽지 못한 채널 선언(값을 못 읽은 channel 줄, `cli.channel`·`cli = {`·`[cli.` 형태)이 있으면 ambiguous: true(12-10).
- */
-export function parseGrokCli(text: string): { installer?: string; channel?: string; ambiguous?: boolean } {
-  const record: { installer?: string; channel?: string; ambiguous?: boolean } = {};
-  let section = '';
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    const header = /^\[([^\]]+)\]\s*(?:#.*)?$/.exec(line);
-    if (header) {
-      const name = header[1].trim();
-      section = /^(?:"cli"|'cli'|cli)$/.test(name) ? 'cli' : name;
-      if (/^(?:"cli"|'cli'|cli)\s*\./.test(name)) record.ambiguous = true;
-      continue;
-    }
-    if (section !== 'cli') {
-      if (/^(?:"cli"|'cli'|cli)\s*\.\s*(?:"channel"|'channel'|channel)(?![\w-])/.test(line) || /^(?:"cli"|'cli'|cli)\s*=\s*\{/.test(line)) record.ambiguous = true;
-      continue;
-    }
-    const key = /^(?:"(installer|channel)"|'(installer|channel)'|(installer|channel))\s*=\s*(.*)$/.exec(line);
-    if (!key) continue;
-    const name = (key[1] ?? key[2] ?? key[3]) as 'installer' | 'channel';
-    const value = /^(?:"([^"]*)"|'([^']*)'|([^#\s][^#]*?))\s*(?:#.*)?$/.exec(key[4]);
-    if (!value) { if (name === 'channel') record.ambiguous = true; continue; }
-    if (record[name] === undefined) record[name] = value[1] ?? value[2] ?? value[3];
-  }
-  return record;
-}''',
-]
 EXPORTS = 'export { norm, inside, contains, same, unsetOr, npmRoot, brewCask, quoteForCommand };'
 # kd3.ts: README KD-3, `toLowerCase()` that leaves `İ` (U+0130, which JS lowers to two units `i̇`) as it is, so the
 # npmRoot / brewCask offsets found in the lowered text name the same place in `real`. kd1.ts: kd3.ts and KD-1, `trim()`
@@ -139,6 +43,20 @@ WS = r'[\t\n\v\f\r ]'
 KD3_EDITS = [(LOWER, KD3_LOWER, 5)]
 KD1_EDITS = [('.trim()', rf".replace(/^{WS}+|{WS}+$/g, '')", 3), (r'[^#\s]', r'[^#\t\n\v\f\r ]', 1), (r'\s', WS, 9)]
 KD2_EDITS = [('p => p.toLowerCase()', 'p => p.replace(/[A-Z]+/g, c => c.toLowerCase())', 5)]
+
+# (first line, last line, sha256 of those lines joined by '\n', no trailing newline)
+RANGES = [
+    (65, 76, 'c62d535b13d74185886da4f1d9e8fcee004ff5c0a2522a93d4a9a97ae8f90b89'),    # NPM_PACKAGES
+    (84, 88, '20fc8531b0de1838fcb21d25167adecfcdbdeeeaddb0876f314d5c64454de92f'),    # norm
+    (90, 92, 'd215702f6259ae81d3ae5b2d9e0186ae59caa2a12665d42d6c34719ca1b020b0'),    # inside
+    (94, 96, '384fd09fd5bdc464ac86dac90bb1515c018e8c210164a8d5e2098905e8cedcb2'),    # contains
+    (98, 100, '3cf596f8540b16488732bcd94b672f63afadaba2e61adee6bd4db442837895a8'),   # same
+    (102, 106, '561ed59a1642275ecb6472653c987cd1922ccf075a7fdc295087f367bf03e734'),  # unsetOr
+    (117, 134, 'b9e23f4205c183554fc6e286d84c86e1a227194030984a31b75c68a12a67fa42'),  # npmRoot
+    (136, 145, '4c1852bece5f1626991d4f96e77d2fb983a454d6ebf1011c87ccb56852e0cc9c'),  # brewCask
+    (147, 151, '47b5c17c0688fce49cc69fbd45b8532bf933d91b6c459afd779700d9594116a7'),  # quoteForCommand
+    (180, 208, '835a647b02bcd7000cc889ee2a3b07981fea78b99096b1b766cb879e4b9d1f99'),  # parseGrokCli
+]
 
 
 def source_text(path):
@@ -155,12 +73,14 @@ def lair_copy():
         shutil.rmtree(dst)
     dst.mkdir()
     lines = source_text(SRC).split('\n')
-    for w in PIECES:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    s = '\n\n'.join(PIECES) + '\n\n' + EXPORTS + '\n'
+    pieces = []
+    for first, last, want in RANGES:
+        piece = '\n'.join(lines[first - 1:last])
+        got = hashlib.sha256(piece.encode()).hexdigest()
+        assert got == want, (SRC, first, last, got)
+        pieces.append(piece)
+    print(f'source: {LAIR_COMMIT} {SRC} {sum(l - f + 1 for f, l, _ in RANGES)} lines in {len(RANGES)} ranges')
+    s = '\n\n'.join(pieces) + '\n\n' + EXPORTS + '\n'
     (dst / 'lair.ts').write_text(s)
     for name, edits in (('kd3.ts', KD3_EDITS), ('kd1.ts', KD1_EDITS), ('spec.ts', KD2_EDITS)):
         for old, new, k in edits:
@@ -285,6 +205,34 @@ def pins():
     return out
 
 
+def fixed_cases():
+    """boundaries the generators rarely make, counted apart from the generated cases"""
+    out = []
+    for w in (0, 1):
+        for a in ('', '/', 'C:\\'):
+            out.append(case('N', a, win=w))
+            out.append(case('Q', a, win=w))
+        for a, b in (('/a/b', '/a/b'), ('/a/b/c', '/a/b/'), ('C:\\a\\b\\c', 'C:\\a\\b\\'), ('/A/B/C', '/a/b')):
+            out.append(case('I', a, b, win=w))
+            out.append(case('S', a, b, win=w))
+        for v in ('u', '', ' \t\r\n'):
+            out.append(case('U', v, '/a', win=w))
+        for e in range(10):
+            out.append(case('R', '/x/node_modules/@openai/codex/bin', e=e, win=w))
+            out.append(case('R', '/x/node_modules/opencode-ai/bin', e=e, win=w))
+            for cask in ('claude-code', 'claude-code@latest', 'codex', 'antigravity-cli'):
+                out.append(case('B', f'/opt/homebrew/Caskroom/{cask}/1/x', e=e, win=w))
+        out.append(case('R', '/usr/lib/codex/bin', e=1, win=w))
+        out.append(case('R', '/a/node_modules/@openai/codex/node_modules/@openai/codex', e=1, win=w))
+    for t in ('', '[cli]\ninstaller = "npm"\n', '[cli]\nchannel = "beta"\n', '[cli]\ninstaller = "npm"\nchannel = "beta"\n',
+              '[cli]\nchannel = a\nchannel = b\n', '[cli]\nchannel = "beta\n'):
+        out.append(case('G', t))
+    # a config of exactly 1,048,576 bytes: one long comment line, then the keys
+    tail = '\n[cli]\nchannel = z\n'
+    out.append({'p': 'G', 'a': recipe([('#', 1), ('a', 1048576 - 1 - len(tail)), (tail, 1)])})
+    return out
+
+
 def r_mix(r, pool, k):
     return ''.join(r.choice(pool) for _ in range(r.randint(0, k)))
 
@@ -365,7 +313,9 @@ def build(backend, tag, root=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    generated, fixed = gen_cases(), fixed_cases()
+    print(f'cases: {len(generated)} generated + {len(fixed)} fixed')
+    cases = generated + fixed
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -433,50 +383,51 @@ MUTANTS = [
     ('word_dash', 'b == 95 || b == 45;\n}', 'b == 95;\n}'),
     ('trim_start', 'while k < hi && is_space(t[k])\n', 'while k < hi && t[k] == 32\n'),
     ('trim_end', 'while k > lo && is_space(t[k - 1])', 'while k > lo && t[k - 1] == 32'),
-    ('find_from', '  let mut at: i64 = from;', '  let mut at: i64 = 0;'),
+    ('find_from', '  let mut at: usize = from;', '  let mut at: usize = 0;'),
     ('norm_len', '  if len(text) > 1 {', '  if len(text) > 0 {'),
     ('norm_run', 'while e > 0 && string_byte(text, e - 1) == 47', 'while e > 1 && string_byte(text, e - 1) == 47'),
     ('inside_slash', 'string_byte(p, len(f)) != 47', 'string_byte(p, len(f)) == 92'),
     ('contains_lead', 'if len(piece) == 0 || piece[0] != 47 {', 'if piece[0] != 47 {'),
     ('contains_trail', 'string_byte(needle, len(needle) - 1) != 47 {', 'string_byte(needle, len(needle) - 1) == 0 {'),
-    ('contains_fold', 'return find(hay, needle, 0, false, true) >= 0;', 'return find(hay, needle, 0, false, win) >= 0;'),
-    ('unset_blank', 'return hi == lo || same(', 'return same('),
+    ('contains_fold', 'match find(hay, needle, 0, false, true) {', 'match find(hay, needle, 0, false, win) {'),
+    ('unset_blank', '      if hi == lo {\n        return true;\n      }\n', ''),
     ('npm_scope', 'return "@xai-official";', 'return "@xai";'),
     ('npm_scope_empty', 'if len(scope) > 0 {', 'if len(scope) >= 0 {'),
     ('npm_slash', 'needle = string_push_char(move needle, 47);\n  }\n  needle = string_push_str(move needle, name);',
      'needle = string_push_char(move needle, 92);\n  }\n  needle = string_push_str(move needle, name);'),
-    ('npm_end', 'if end == len(real) || key(real[end], win, win) == 47 {', 'if end == len(real) {'),
+    ('npm_end', 'if end == n || key(real[end], win, win) == 47 {', 'if end == n {'),
     # `at + len(needle)` would be an equivalent mutant: the needle starts with `/node_modules/` and has it nowhere else,
     # so two matches cannot overlap; staying on `at` must be refused (no progress)
     ('npm_next', '    from = at + 1;', '    from = at;'),
-    ('npm_modules', 'subview(real, 0, at + 13)', 'subview(real, 0, at + 14)'),
+    ('npm_modules', 'subview(real, 0, i64(at) + 13)) });', 'subview(real, 0, i64(at) + 14)) });'),
     ('cask_latest', '    return "claude-code@latest";', '    return "claude-code";'),
-    ('cask_count', '  } else if engine == 1 || engine == 4 {\n    return 1;', '  } else if engine == 1 {\n    return 1;'),
+    ('cask_count', '    EngineId::Agy => { return 1; }\n', ''),
     ('cask_at', 'if at > 0 && at < len(real)', 'if at >= 0 && at < len(real)'),
     ('cask_trail', 'marker = string_push_char(move marker, 47);', 'marker = string_push_char(move marker, 46);'),
     ('plain_colon', '(b >= 48 && b <= 58) || (b >= 64 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 37 || b == 43\n',
      '(b >= 48 && b <= 57) || (b >= 64 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 37 || b == 43\n'),
     ('plain_back', '|| b == 45 || (win && b == 92);\n}', '|| b == 45;\n}'),
-    ('quote_empty', 'if k == len(text) && k > 0 {', 'if k == len(text) {'),
-    ('quote_esc', '        out = string_push_char(move out, 92);\n        out = string_push_char(move out, 34);',
-     '        out = string_push_char(move out, 34);'),
+    ('quote_empty', 'if k == n && k > 0 {', 'if k == n {'),
+    ('quote_esc', '        out = string_push_char(move out, 92);\n        out = string_push_char(move out, 34);', '        out = string_push_char(move out, 34);'),
     ('no_term_cr', 'if t[k] == 13 || (t[k] == 226', 'if t[k] == 0 || (t[k] == 226'),
     ('no_term_ls', '(t[k + 2] == 168 || t[k + 2] == 169)', '(t[k + 2] == 169)'),
     ('word_quote', '  if s + m < hi && t[s + m] == q {', '  if s + m < hi {'),
-    ('header_empty', '  if j == lo + 1 || j == hi {', '  if j == hi {'),
+    ('header_empty', '      if j == lo + 1 {\n        return None;\n      }\n', ''),
     ('header_hash', 'if k < hi && (t[k] != 35 || !no_term(t, k, hi)) {', 'if k < hi && t[k] != 35 {'),
-    ('quoted_hash', '    if k == hi || t[k] == 35 {\n      return Value { ok: true', '    if k == hi {\n      return Value { ok: true'),
+    ('quoted_hash', '      if k == hi || t[k] == 35 {\n        return Some(Span', '      if k == hi {\n        return Some(Span'),
     ('value_first', 'if v < hi && t[v] != 35 && !is_space(t[v]) {', 'if v < hi && !is_space(t[v]) {'),
-    ('value_trim', 'let end: i64 = trim_end(t, v, index_of(t, 35, v, hi));', 'let end: i64 = index_of(t, 35, v, hi);'),
-    ('outside_word', 'return e >= 0 && (e == hi || !is_word(t[e]));', 'return e >= 0;'),
+    ('value_trim', 'let end: usize = trim_end(t, v, stop);', 'let end: usize = stop;'),
+    ('outside_word', 'Some(e) => { return e == hi || !is_word(t[e]); }', 'Some(e) => { return true; }'),
     ('outside_brace', 'return w < hi && t[w] == 123;', 'return w < hi;'),
-    ('cli_amb', '    if channel {\n      r.ambiguous = true;\n    }', '    if !channel {\n      r.ambiguous = true;\n    }'),
-    ('cli_first', 'if !r.has_channel && is_char_boundary', 'if is_char_boundary'),
+    ('cli_amb', '      if channel {\n        r.ambiguous = true;\n      }', '      if !channel {\n        r.ambiguous = true;\n      }'),
+    ('cli_first', '        } else if !is_set(r.installer) {', '        } else if true {'),
     ('cli_eq', '  if k == hi || t[k] != 61 {\n    return move r;', '  if k == hi {\n    return move r;'),
     ('cli_term', '  if !no_term(t, v, hi) {\n    return move r;', '  if false {\n    return move r;'),
-    ('header_dot', '        if k < nhi && text[k] == 46 {', '        if k < nhi {'),
-    ('header_cli', '      in_cli = c == nhi;', '      in_cli = c >= 0;'),
+    ('header_dot', '            if k < nhi && text[k] == 46 {', '            if k < nhi {'),
+    ('header_cli', '            in_cli = c == nhi;', '            in_cli = true;'),
     ('split_next', '    start = end + 1;', '    start = end + 2;'),
+    ('scope_swap', 'EngineId::Qwen => { return "@qwen-code"; }', 'EngineId::Qwen => { return "@google"; }'),
+    ('chan_twice', '          if !is_set(r.channel) {', '          if true {'),
 ]
 
 
@@ -504,12 +455,24 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def memory(exe, cell, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
+        mems = {}
         for cell in args.cells.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=1800)
             if p.returncode:
@@ -517,22 +480,58 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+                mems[(j['lane'], j['n'])] = memory(exe, cell, j['lane'])
+        print(f'\nrs/{backend} perf (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round; smoke: allocations / peak heap bytes / max RSS KB of one call round)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<9} {n:<16} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
+                pm, hm = mems[(lane, n)], mems[(h['lane'], n)]
+                print(f"            mem allocs {pm['allocs']}/{hm['allocs']} peak {pm['peak_bytes']}/{hm['peak_bytes']} "
+                      f"rss {pm['rss_kb']}/{hm['rss_kb']}", flush=True)
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        hb, rb = body(hand, name), body(root, name)
+        h = len(re.findall(r'\bwhile |\bloop \{', hb))
+        r = len(re.findall(r'\bwhile ', rb))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()
