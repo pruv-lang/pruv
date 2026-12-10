@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-AV harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes> <chunk> <entries>` times
-// both lanes. The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv `String` result is a std String on rs/rust
-// and a PruvText on rs/llvm, read through the `Bytes` trait (run.py fills @OUTIMPL@ with the llvm impl). Vec<String>
-// params are `&Vec<String>` and Vec<String> / Option<String> results std types on both backends.
+// LMAP-AV / AAJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes> <chunk> <entries>
+// [lane]` times both lanes (or only the named one, for a max RSS reading). The compiled Pruv module is @SOL@, the hand
+// Rust @HAND@. A Pruv `String` result is a std String on rs/rust and a PruvText on rs/llvm; both are read with
+// `.as_str()`. Enums become numbers only here.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,17 +12,22 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
-
-trait Bytes { fn bytes(&self) -> &[u8]; }
-impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
-@OUTIMPL@
-fn text<T: Bytes>(t: T) -> String { String::from_utf8(t.bytes().to_vec()).unwrap() }
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }
@@ -51,9 +56,11 @@ fn dig(b: &[u8]) -> String {
     format!("#{}:{:08x}", b.len(), h)
 }
 
-fn hex_list(h: &str) -> Vec<String> {
+// `-` or `<hex action>:<hex display>` items joined by `,` (an empty text is an empty hex).
+fn pairs(h: &str) -> Vec<(String, String)> {
     if h == "-" { return Vec::new(); }
-    h.split(',').map(|k| unhex(if k.len() == 1 { "-" } else { &k[1..] })).collect()
+    let one = |t: &str| unhex(if t.is_empty() { "-" } else { t });
+    h.split(',').map(|k| { let (a, d) = k.split_once(':').unwrap(); (one(a), one(d)) }).collect()
 }
 
 // One case on one lane. Forms (judge.mjs prints the same):
@@ -62,10 +69,11 @@ fn hex_list(h: &str) -> Vec<String> {
 //                       for end(), all joined by `;`
 // K <hex>               agyActivityKind: the kind's index in WORKER_ACTIVITY_KINDS
 // D <lang> <hex> <hex>  deniedName({ action, displayName }): hex
-// N <lang> <acts> <names>  deniedNote: hex (a list is `-` or `k<hex>` items joined by `,`)
+// N <lang> <denied>     deniedNote: hex (the list as `pairs` reads it)
 macro_rules! case {
     ($m:ident, $line:expr) => {{
         let w: Vec<&str> = $line.split(' ').collect();
+        let lang = |t: &str| match t { "0" => $m::UiLanguage::Ko, "1" => $m::UiLanguage::En, _ => panic!("bad lang") };
         match w[0] {
             "C" => format!("{}", $m::max_line()),
             "S" => {
@@ -74,21 +82,28 @@ macro_rules! case {
                 let mut overflow = false;
                 for c in &w[1..] {
                     let chunk = text_of(c);
-                    let lines = $m::push_lines(&buffer, &chunk, overflow);
-                    let rest = text($m::push_rest(&buffer, &chunk, overflow));
-                    overflow = $m::push_overflow(&buffer, &chunk, overflow);
-                    buffer = rest;
-                    out.push(format!("L{}|{}|{}", lines.iter().map(|l| dig(l.as_bytes())).collect::<Vec<_>>().join(","),
+                    let p = $m::push(&buffer, &chunk, overflow);
+                    overflow = p.overflow;
+                    buffer = p.rest.as_str().to_string();
+                    out.push(format!("L{}|{}|{}", p.lines.iter().map(|l| dig(l.as_bytes())).collect::<Vec<_>>().join(","),
                         dig(buffer.as_bytes()), overflow as u8));
                 }
                 out.push(match $m::end_line(&buffer, overflow) { None => "N".into(), Some(l) => format!("E{}", dig(l.as_bytes())) });
                 out.join(";")
             }
-            "K" => format!("{}", $m::agy_activity_kind(&unhex(w[1]))),
-            "D" => hx(text($m::denied_name(&unhex(w[2]), &unhex(w[3]), w[1].parse().unwrap())).as_bytes()),
+            "K" => String::from(match $m::agy_activity_kind(&unhex(w[1])) {
+                $m::ActivityKind::Read => "0",
+                $m::ActivityKind::Search => "1",
+                $m::ActivityKind::List => "2",
+                $m::ActivityKind::Command => "3",
+                $m::ActivityKind::Web => "4",
+                $m::ActivityKind::Edit => "5",
+                $m::ActivityKind::Other => "6",
+            }),
+            "D" => hx($m::denied_name(&unhex(w[2]), &unhex(w[3]), lang(w[1])).as_str().as_bytes()),
             "N" => {
-                let (acts, names) = (hex_list(w[2]), hex_list(w[3]));
-                hx(text($m::denied_note(&acts, &names, w[1].parse().unwrap())).as_bytes())
+                let list: Vec<$m::Denied> = pairs(w[2]).into_iter().map(|(action, display)| $m::Denied { action, display }).collect();
+                hx($m::denied_note(&list, lang(w[1])).as_str().as_bytes())
             }
             p => panic!("bad case {p}"),
         }
@@ -134,28 +149,30 @@ fn denied(n: usize) -> (Vec<String>, Vec<String>) {
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 macro_rules! lanes {
-    ($m:ident, $chunks:expr, $acts:expr, $names:expr, $tag:literal) => {{
+    ($m:ident, $chunks:expr, $items:expr, $tag:literal) => {{
         let chunks: &'static Vec<String> = $chunks;
-        let (acts, names): (&'static Vec<String>, &'static Vec<String>) = ($acts, $names);
+        let list: &'static Vec<$m::Denied> = Box::leak(Box::new(
+            $items.iter().map(|(a, d)| $m::Denied { action: a.clone(), display: d.clone() }).collect()));
         let v: Vec<(String, Box<dyn Fn() -> u64>)> = vec![
             (format!("push_{}", $tag), Box::new(move || {
                 let (mut sum, mut buffer) = (0u64, String::new());
                 for c in chunks.iter() {
-                    let lines = $m::push_lines(black_box(&buffer), c, false);
-                    sum += lines.len() as u64 + lines.iter().map(|l| l.len() as u64).sum::<u64>();
-                    buffer = text($m::push_rest(&buffer, c, false));
+                    let p = $m::push(black_box(&buffer), c, false);
+                    sum += p.lines.len() as u64 + p.lines.iter().map(|l| l.len() as u64).sum::<u64>();
+                    buffer = p.rest.as_str().to_string();
                 }
                 sum + buffer.len() as u64
             })),
             (format!("note_{}", $tag), Box::new(move || {
-                text($m::denied_note(black_box(acts), names, 1)).len() as u64 + text($m::denied_note(acts, names, 0)).len() as u64
+                $m::denied_note(black_box(list), $m::UiLanguage::En).as_str().len() as u64
+                    + $m::denied_note(black_box(list), $m::UiLanguage::Ko).as_str().len() as u64
             })),
         ];
         v
     }};
 }
 
-fn perf(rounds: usize, bytes: usize, chunk: usize, entries: usize) {
+fn perf(rounds: usize, bytes: usize, chunk: usize, entries: usize, only: Option<&str>) {
     let all_text = stream(bytes);
     let mut chunks = Vec::new();
     let mut at = 0;
@@ -167,13 +184,16 @@ fn perf(rounds: usize, bytes: usize, chunk: usize, entries: usize) {
     }
     let chunks: &'static Vec<String> = Box::leak(Box::new(chunks));
     let (a, d) = denied(entries);
-    let (acts, names): (&'static Vec<String>, &'static Vec<String>) = (Box::leak(Box::new(a)), Box::leak(Box::new(d)));
-    let mut all = lanes!(hand, chunks, acts, names, "hand");
-    all.extend(lanes!(sol, chunks, acts, names, "pruv"));
+    let items: Vec<(String, String)> = a.into_iter().zip(d).collect();
+    let mut all = lanes!(hand, chunks, items, "hand");
+    all.extend(lanes!(sol, chunks, items, "pruv"));
     for (name, f) in all.iter() {
+        if only.is_some_and(|o| o != name) { continue; }
         black_box(f());
-        let mut times = Vec::new();
+        let mut times = Vec::with_capacity(rounds);
         let a0 = ALLOCS.load(Ordering::Relaxed);
+        let base = LIVE.load(Ordering::Relaxed);
+        PEAK.store(base, Ordering::Relaxed);
         let mut sum = 0;
         for _ in 0..rounds {
             let t = Instant::now();
@@ -181,8 +201,9 @@ fn perf(rounds: usize, bytes: usize, chunk: usize, entries: usize) {
             times.push(t.elapsed().as_nanos());
         }
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+        let peak = PEAK.load(Ordering::Relaxed) - base;
         let n = if name.starts_with("push") { format!("{bytes}b/{chunk}b") } else { format!("{entries}e") };
-        println!("{{\"lane\":\"{name}\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{allocs},\"check\":{sum}}}", median(times));
+        println!("{{\"lane\":\"{name}\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{allocs},\"peak\":{peak},\"check\":{sum}}}", median(times));
     }
 }
 
@@ -193,7 +214,8 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}\t{}", case!(hand, line), case!(sol, line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), args[4].parse().unwrap(), args[5].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <bytes> <chunk> <entries>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), args[4].parse().unwrap(), args[5].parse().unwrap(),
+            args.get(6).map(String::as_str)),
+        _ => panic!("usage: cases <file> | perf <rounds> <bytes> <chunk> <entries> [lane]"),
     }
 }

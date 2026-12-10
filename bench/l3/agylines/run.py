@@ -1,124 +1,73 @@
-"""LMAP-AV runner: generated cases (boundaries + random) judged by Node on the Lair source at b90b6c53, hand Rust and
-Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--no-big]"""
+"""LMAP-AV / AAJ runner: generated cases (boundaries + random + fixed) judged by Node on the Lair source at the pin, hand
+Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; structure against the
+hand; perf cells (M/L) against hand.
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--no-big]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'b90b6c53'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--cells', default='1048576:4096:50,67108864:65536:10000',
                 help='perf cells <stream bytes>:<chunk bytes>:<denied entries> (M, L)')
 ap.add_argument('--no-big', action='store_true', help='leave out the 16 MiB MAX_LINE boundary cases (mutant runs keep them)')
-ap.add_argument('--lair-copy', help='a folder holding the two src/ files at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help='a folder holding the three src/ files at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/agylines.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# agy-stream.ts 15-16 (MAX_LINE), 35-40 (AGY_TOOL_KIND, agyActivityKind), 126-147 (createAgyParser), 149-164
-# (deniedName, deniedNote); wire-extra.ts 47-52 (ko) and 182-187 (en), the wireExtra.agy denied texts.
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Each range is
+# cut by number and checked by hash, so no Lair text is kept here and a different file cannot pass.
 STREAM = 'src/backend/agy-stream.ts'
 EXTRA = 'src/shared/i18n/wire-extra.ts'
-MAXLINE = (STREAM, r'''/** 줄 크기 한도(claude-cli.ts·grok 쪽과 같다). 줄바꿈 없이 이보다 길어지면 실패로 끝낸다. */
-const MAX_LINE = 16 * 1024 * 1024;''')
-KIND = (STREAM, r'''/**
- * agy 도구 이름 → 작업자 활동 종류 표(묶음 2 E12). 근거: 문서에 적힌 이름만 넣었다(docs/notes/agy-engine-2026-10-05.md 115행: 출력 표본의 view_file,
- * 136행: agy 1.2.7 부터 기본 도구에서 빠진 list_dir). 나머지 이름(명령·쓰기·웹 도구)은 실측하지 못해 표에 없고 other 로 간다.
- */
-const AGY_TOOL_KIND: Record<string, WorkerActivityKind> = { view_file: 'read', list_dir: 'list' };
-export function agyActivityKind(name: string): WorkerActivityKind { return AGY_TOOL_KIND[name] ?? 'other'; }''')
-PARSER = (STREAM, r'''/** 줄 단위 해석기. 조각을 넣으면 완성된 줄마다 onEvent 를 부른다. 줄이 한도를 넘으면 overflow 가 참이 된다. */
-export function createAgyParser(onEvent: (event: AgyEvent) => void): { push(chunk: string): void; end(): void; readonly overflow: boolean } {
-  let buffer = '';
-  let overflow = false;
-  const handle = (raw: string) => {
-    const line = raw.trim();
-    if (!line) return;
-    const event = parseAgyLine(line);
-    if (event) onEvent(event);
-  };
-  return {
-    push(chunk) {
-      if (overflow) return;
-      buffer += chunk;
-      let index: number;
-      while ((index = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0, index); buffer = buffer.slice(index + 1); handle(line); }
-      if (buffer.length > MAX_LINE) { overflow = true; buffer = ''; }
-    },
-    end() { if (!overflow) handle(buffer); buffer = ''; },
-    get overflow() { return overflow; },
-  };
-}''')
-DENIED = (STREAM, r'''/** 거절된 동작 이름을 사람 말로. 모르는 동작은 agy 가 알린 이름을 그대로 쓴다. */
-function deniedName(item: AgyDenied, language: UiLanguage): string {
-  const key = `${item.action} ${item.displayName}`.toLowerCase();
-  if (/write|edit|create|replace/.test(key)) return wireLocal(wire('wireExtra.agy.denied.write'), '파일 쓰기', language);
-  if (/command|shell|bash|terminal/.test(key)) return wireLocal(wire('wireExtra.agy.denied.command'), '명령 실행', language);
-  if (/read_url|fetch|browse/.test(key)) return wireLocal(wire('wireExtra.agy.denied.url'), '주소 읽기', language);
-  if (/read|view|list|grep|search/.test(key)) return wireLocal(wire('wireExtra.agy.denied.read'), '파일 읽기', language);
-  if (/mcp/.test(key)) return wireLocal(wire('wireExtra.agy.denied.mcp'), 'MCP 도구', language);
-  return (item.displayName || item.action).slice(0, 60);
-}
-
-/** 답 끝에 붙일 거절 목록 줄. 없으면 빈 글(R6: denied_actions 를 성공으로 단정하지 않는다). 답 끝에 굳는 글이라 언어는 부르는 쪽이 그 실행의 답 언어(instructionLanguage)로 넘긴다. */
-export function deniedNote(denied: AgyDenied[], language: UiLanguage): string {
-  const names = [...new Set(denied.map(item => deniedName(item, language)).filter(Boolean))];
-  return names.length ? wireLocal(wire('wireExtra.agy.deniedNote', { names: names.join(', ') }), `agy 가 허용받지 못한 동작: ${names.join(', ')}`, language) : '';
-}''')
-KO = (EXTRA, r'''  'wireExtra.agy.denied.write': '파일 쓰기',
-  'wireExtra.agy.denied.command': '명령 실행',
-  'wireExtra.agy.denied.url': '주소 읽기',
-  'wireExtra.agy.denied.read': '파일 읽기',
-  'wireExtra.agy.denied.mcp': 'MCP 도구',
-  'wireExtra.agy.deniedNote': 'agy 가 허용받지 못한 동작: {names}',''')
-EN = (EXTRA, r'''  'wireExtra.agy.denied.write': 'file write',
-  'wireExtra.agy.denied.command': 'command run',
-  'wireExtra.agy.denied.url': 'URL read',
-  'wireExtra.agy.denied.read': 'file read',
-  'wireExtra.agy.denied.mcp': 'MCP tool',
-  'wireExtra.agy.deniedNote': 'Actions agy was not allowed to take: {names}',''')
-PIECES = [MAXLINE, KIND, PARSER, DENIED, KO, EN]
-
-# The stub prelude: parseAgyLine hands the trimmed line back (its parsing is not ported); wire / wireLocal render the
-# copied tables as src/shared/i18n/wire.ts 31-34 and 163-186 do (en table for 'en', else ko; `{name}` from the args).
-PRELUDE = r'''const parseAgyLine = (line: string) => ({ kind: 'line', line });
-function wire(key: string, params?: Record<string, string>) { return params && Object.keys(params).length ? { key, args: { ...params } } : { key }; }
-function wireLocal(value: { key: string; args?: Record<string, string> }, fallback: string, language: string): string {
-  const table = language === 'en' ? EN : KO;
-  const template = Object.prototype.hasOwnProperty.call(table, value.key) ? table[value.key] : KO[value.key];
-  if (typeof template !== 'string') return fallback;
-  const params = value.args ?? {};
-  let complete = true;
-  const text = template.replace(/\{([^{}]+)\}/g, (_whole, name) => {
-    if (!Object.prototype.hasOwnProperty.call(params, name)) { complete = false; return ''; }
-    return String(params[name]);
-  });
-  return complete ? text : fallback;
-}'''
-EXPORTS = 'export { MAX_LINE, deniedName };'
-# The probe (lair.ts and spec.ts): the judge reads the buffer a push leaves next to `overflow`.
-PROBE = ('    get overflow() { return overflow; },', '    get buffer() { return buffer; },\n    get overflow() { return overflow; },')
-# spec.ts: the port's rules (README KD-1..KD-4).
-SPEC_EDITS = [
-    ('KD-1', '    const line = raw.trim();', "    const line = raw.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');"),
-    ('KD-2', '`${item.action} ${item.displayName}`.toLowerCase();', '`${item.action} ${item.displayName}`.replace(/[A-Z]+/g, w => w.toLowerCase());'),
-    ('KD-3', "return AGY_TOOL_KIND[name] ?? 'other';", "return Object.hasOwn(AGY_TOOL_KIND, name) ? AGY_TOOL_KIND[name] : 'other';"),
-    ('KD-4', 'return (item.displayName || item.action).slice(0, 60);',
-     'return (s => { let e = Math.min(60, s.length); if (e < s.length && /[\\uD800-\\uDBFF]/.test(s[e - 1])) e--; return s.slice(0, e); })(item.displayName || item.action);'),
+WIRE = 'src/shared/i18n/wire.ts'
+RANGES = [
+    (STREAM, 15, 16, 'b36c8da291ef35e163a6e09df9837bb7c832057e4a198889612db891d04ee8db'),    # MAX_LINE
+    (STREAM, 36, 41, 'de62c0a5614551e27bb619d87f11b56bb0505bf1dcc8fba7922c449fde621ee8'),    # tool kinds
+    (STREAM, 127, 148, '436f327c30e9a40ae79c3d8b2fb7681b49c861f786208072896031348b2e136c'),  # the parser
+    (STREAM, 150, 165, '2ff0cfaaaff6e3d5de4bb1c9b34547931f03fee3d907b1bf5a413613695e1184'),  # deniedName, deniedNote
+    (EXTRA, 47, 52, '6f1d02f3e561331e15abece66a9e567b1c67e28b2e295148beff35bbe370e0e7'),     # ko denied texts
+    (EXTRA, 186, 191, '1e628f2e54927314d44254d42cf07f90029e6d9f1ae679e9d7e791226d883f15'),   # en denied texts
+    (WIRE, 31, 34, 'b778e37ef6328f83a9340969b3817f7077a81c3b626db286fa2b2fa731c9dc1a'),      # wire
+    (WIRE, 161, 173, '5fb9a6fddd7d1110d76bfc7ef57903b823d74e0f73938d65e9b7bbc43ec8033a'),    # render
+    (WIRE, 182, 184, '51a497638b24ccc67aefad1b7210e12671432528e91da9a8899fb9ae58b3da21'),    # wireLocal
 ]
+# Stub fixtures of this folder (not Lair text): parseAgyLine hands the trimmed line back (its parsing is not ported);
+# the rest is what the cut wire.ts functions look up.
+STUBS = [
+    "const parseAgyLine = (line: string) => ({ kind: 'line', line });",
+    "const isWireText = (v: any): v is { key: string } => typeof v?.key === 'string';",
+    "const argsOf = (v: any): Record<string, unknown> => v.args ?? {};",
+    "const uiLanguage = () => 'ko';",
+    "const t = { has: (key: string) => key in ko || key in en };",
+]
+EXPORTS = 'export { MAX_LINE, deniedName };'
+# The probe (lair.ts and spec.ts), put before STREAM line PROBE_AT: the judge reads the buffer a push leaves.
+PROBE_AT, PROBE = 146, '    get buffer() { return buffer; },'
+# spec.ts: the port's rules (README KD-1..KD-4), each replacing one STREAM line by number.
+SPEC_EDITS = {
+    132: "    const line = raw.replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '');",                       # KD-1
+    152: "  const key = `${item.action} ${item.displayName}`.replace(/[A-Z]+/g, w => w.toLowerCase());",        # KD-2
+    41: "export function agyActivityKind(name: string): WorkerActivityKind "
+        "{ return Object.hasOwn(AGY_TOOL_KIND, name) ? AGY_TOOL_KIND[name] : 'other'; }",                      # KD-3
+    158: "  return (s => { let e = Math.min(60, s.length); if (e < s.length && /[\\uD800-\\uDBFF]/.test(s[e - 1])) e--; "
+         "return s.slice(0, e); })(item.displayName || item.action);",                                          # KD-4
+}
 
 
 def source_text(path):
@@ -129,29 +78,37 @@ def source_text(path):
 
 
 def lair_copy():
-    """lair.ts (prelude + the judged lines as of LAIR_COMMIT + probe + EXPORTS), spec.ts (lair.ts + SPEC_EDITS)"""
+    """lair.ts (stubs + the cut ranges + probe + EXPORTS) and spec.ts (lair.ts with SPEC_EDITS)"""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
-        if path not in texts:
-            texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    s = '\n\n'.join([f'const KO: Record<string, string> = {{\n{KO[1]}\n}};', f'const EN: Record<string, string> = {{\n{EN[1]}\n}};',
-                     PRELUDE, MAXLINE[1], KIND[1], PARSER[1], DENIED[1], EXPORTS]) + '\n'
-    assert s.count(PROBE[0]) == 1
-    s = s.replace(*PROBE)
-    (dst / 'lair.ts').write_text(s)
-    for _, old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
-    (dst / 'spec.ts').write_text(s)
+    texts = {path: source_text(path).split('\n') for path in (STREAM, EXTRA, WIRE)}
+    cuts = []
+    for path, a, b, h in RANGES:
+        lines = texts[path][a - 1:b]
+        assert hashlib.sha256('\n'.join(lines).encode()).hexdigest() == h, (path, a, b)
+        cuts.append(lines)
+    print(f'source: {sum(len(x) for x in cuts)} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    pinned = {line for lines in texts.values() for line in lines}
+    for line in [*STUBS, PROBE, *SPEC_EDITS.values()]:
+        assert line not in pinned, line
+    stream, ko, en, wire = cuts[:4], cuts[4], cuts[5], cuts[6:]
+
+    def assemble(edits):
+        body = []
+        for (_, a, b, _), lines in zip(RANGES[:4], stream):
+            for n, line in zip(range(a, b + 1), lines):
+                if n == PROBE_AT:
+                    body.append(PROBE)
+                body.append(edits.get(n, line))
+        parts = ['const ko: Record<string, string> = {', *ko, '};', 'const en: Record<string, string> = {', *en, '};',
+                 *STUBS, *(line for lines in wire for line in lines), *body, EXPORTS]
+        return '\n'.join(parts) + '\n'
+    covered = {n for _, a, b, _ in RANGES[:4] for n in range(a, b + 1)}
+    assert {PROBE_AT, *SPEC_EDITS} <= covered
+    (dst / 'lair.ts').write_text(assemble({}))
+    (dst / 'spec.ts').write_text(assemble(SPEC_EDITS))
     return dst
 
 
@@ -164,10 +121,6 @@ def recipe(chunks):
     """a text as (piece, count) runs -> `<hex>*<count>` joined by `+` (harness.rs text_of), `-` if empty"""
     chunks = [(p, k) for p, k in chunks if p and k]
     return '+'.join(f'{hx(p)}*{k}' for p, k in chunks) or '-'
-
-
-def hex_list(items):
-    return ','.join('k' + hx(x) for x in items) if items else '-'
 
 
 M = 16 * 1024 * 1024
@@ -246,7 +199,7 @@ def r_name(r):
 
 
 def n_case(lang, items):
-    return {'p': 'N', 'lang': lang, 'acts': hex_list([a for a, _ in items]), 'names': hex_list([d for _, d in items])}
+    return {'p': 'N', 'lang': lang, 'denied': ','.join(f'{hx(a)}:{hx(d)}' for a, d in items) if items else '-'}
 
 
 N_PINS = [
@@ -256,6 +209,40 @@ N_PINS = [
     [('x', 'a' * 61), ('y', 'a' * 60)], [('x', 'a' * 59 + E), ('y', 'a' * 59)], [('mcp', ''), ('MCP', ''), ('', 'mcp')],
     [(w, '') for w in WORDS], [('', w) for w in reversed(WORDS)], [('u', f'T{k % 7}') for k in range(60)],
 ]
+
+
+def fixed_cases():
+    """inputs the random generator rarely makes (GAPS LMAPWXWY-T1)"""
+    out = []
+
+    def d_both(a, d):
+        out.extend({'p': 'D', 'lang': lang, 'action': hx(a) or '-', 'display': hx(d) or '-'} for lang in (0, 1))
+
+    def n_both(items):
+        out.extend(n_case(lang, items) for lang in (0, 1))
+    for cp in range(32):          # U+0000-U+001F in the chunk, the buffer, the tool name, the action and the display
+        x = chr(cp)
+        out.append(s_case([f'{x}a{x}b{x}\n{x}']))
+        out.append(s_case([f'p{x}', f'{x}q\n', x]))
+        out.append({'p': 'K', 'name': hx(x + 'list_dir')})
+        out.append({'p': 'K', 'name': hx('view_fil' + x)})
+        d_both(x + 'read', '')
+        d_both('', x + 'zz' + x)
+        n_both([(x, ''), ('', x + 'q'), ('mc' + x + 'p', x)])
+    out += [s_case([]), s_case(['']), s_case(['', '']), s_case(['', 'a']), s_case(['a', ''])]
+    n_both([])
+    d_both('', '')
+    for word in ('write', 'shell', 'fetch', 'grep', 'mcp', 'zzz'):     # every DeniedKind and none
+        d_both(word, '')
+        n_both([(word, '')])
+    out += [{'p': 'K', 'name': hx(n)} for n in ('list_dix', 'view_filf', 'LIST_DIR', 'constructor', '__proto__',
+                                                'view_file', 'list_dir')]
+    for display in ('a' * 59 + E, 'a' * 59 + E + 'b', '가' * 59 + E):  # a surrogate pair across the 60-unit cut
+        d_both('zz', display)
+        n_both([('zz', display)])
+    # one label from different sources
+    n_both([('write', ''), ('zz', 'file write'), ('zz', '파일 쓰기'), ('edit', ''), ('zz', 'MCP tool'), ('mcp', '')])
+    return out
 
 
 def gen_cases(big):
@@ -281,7 +268,9 @@ def gen_cases(big):
             if items and r.random() < 0.5:
                 items += [r.choice(items) for _ in range(r.randint(1, 5))]
             cases.append(n_case(r.randint(0, 1), items))
-    return cases
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} generated + {len(fixed)} fixed')
+    return cases + fixed
 
 
 def harness_line(cs):
@@ -294,7 +283,7 @@ def harness_line(cs):
         return f"K {cs['name']}"
     if p == 'D':
         return f"D {cs['lang']} {cs['action']} {cs['display']}"
-    return f"N {cs['lang']} {cs['acts']} {cs['names']}"
+    return f"N {cs['lang']} {cs['denied']}"
 
 
 def manifest(root):
@@ -307,9 +296,6 @@ def manifest(root):
     return m
 
 
-OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
-
-
 def build(backend, tag, root=None):
     """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
@@ -320,12 +306,10 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'agylines', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang', sol['ll'],
+                                         REPO / 'pruvc/runtime.c', rustc=g.RUSTC)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -408,10 +392,10 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('max_line', 'return 16 * 1024 * 1024;', 'return 16 * 1024 * 1024 - 1;'),
+    ('max_line', 'return 16777216;', 'return 16777215;'),
     ('space_set', 'return b == 32 || (b >= 9 && b <= 13);', 'return b == 32 || (b >= 9 && b <= 12);'),
     ('trim_end', 'while i > lo && is_space(s[i - 1])', 'while i > lo && s[i - 1] == 32'),
-    ('push_empty', '  if hi > lo && is_char_boundary(raw, lo)', '  if hi >= lo && is_char_boundary(raw, lo)'),
+    ('push_empty', '  if hi > lo && is_char_boundary(raw, i64(lo))', '  if hi >= lo && is_char_boundary(raw, i64(lo))'),
     ('utf16_astral', 'if c >= 240 {\n      units = units + 2;', 'if c >= 240 {\n      units = units + 1;'),
     ('utf16_cont', '} else if c < 128 || c >= 192 {\n      units = units + 1;', '} else {\n      units = units + 1;'),
     ('overflow_keep', '    return AgyPush { lines: vec_new::<String>(), rest: string_from(buffer), overflow: true };',
@@ -425,25 +409,32 @@ MUTANTS = [
     ('overflow_rest', '    return AgyPush { lines: move lines, rest: string_new(), overflow: true };',
      '    return AgyPush { lines: move lines, rest: move rest, overflow: true };'),
     ('end_overflow', '  if overflow {\n    return None;', '  if !overflow && overflow {\n    return None;'),
-    ('kind_list', '  if string_eq(name, "list_dir") {\n    return Some(2);', '  if string_eq(name, "list_dir") {\n    return Some(1);'),
-    ('kind_other', '    None => {\n      return 6;', '    None => {\n      return 5;'),
+    ('kind_list', '    return Some(ActivityKind::List);', '    return Some(ActivityKind::Search);'),
+    ('kind_other', '      return ActivityKind::Other;', '      return ActivityKind::Edit;'),
     ('lower', 'if b >= 65 && b <= 90 {\n    return b + 32;', 'if b >= 65 && b < 90 {\n    return b + 32;'),
     ('has_last', 'while i + len(w) <= len(s)', 'while i + len(w) < len(s)'),
     ('key_display', 'return has_word(action, w) || has_word(display, w);', 'return has_word(action, w);'),
     ('chain_url', 'if key_has(action, display, "read_url") || key_has(action, display, "fetch")',
      'if key_has(action, display, "read_ur") || key_has(action, display, "fetch")'),
-    ('chain_order', '     || key_has(action, display, "replace") {\n    return 0;', '     || key_has(action, display, "replace") {\n    return 1;'),
-    ('label_en', '  if lang == 1 {\n    if kind == 0 {', '  if lang == 0 {\n    if kind == 0 {'),
-    ('label_mcp', 'return string_from("MCP tool");', 'return string_from("MCP tools");'),
-    ('cut_pair', '    let mut u: i64 = 2;', '    let mut u: i64 = 1;'),
+    ('chain_order', '     || key_has(action, display, "replace") {\n    return Some(DeniedKind::Write);',
+     '     || key_has(action, display, "replace") {\n    return Some(DeniedKind::Command);'),
+    ('chain_mcp_none', '    return Some(DeniedKind::Mcp);', '    return None;'),
+    ('label_lang_swap', '  match lang {\n    UiLanguage::En => {\n      match kind {',
+     '  let other: UiLanguage = match lang { UiLanguage::En => UiLanguage::Ko, UiLanguage::Ko => UiLanguage::En };\n'
+     '  match other {\n    UiLanguage::En => {\n      match kind {'),
+    ('label_mcp', 'return "MCP tool";', 'return "MCP tools";'),
+    ('cut_pair', '    let mut u: usize = 2;', '    let mut u: usize = 1;'),
     ('cut_width', '      w = 3;', '      w = 2;'),
     ('cut_60', 'return cut_units(display, 60);', 'return cut_units(display, 61);'),
     ('name_display', '  if len(display) > 0 {\n    return cut_units(display, 60);', '  if len(action) > 0 {\n    return cut_units(display, 60);'),
     ('dedupe', 'if len(n) > 0 && !listed(seen, n) {', 'if len(n) > 0 {'),
     ('drop_empty', 'if len(n) > 0 && !listed(seen, n) {', 'if !listed(seen, n) {'),
+    ('note_action', '    let name: String = denied_name(a, b, lang);', '    let name: String = denied_name(b, b, lang);'),
     ('sep', 'string_push_str(move out, ", ");', 'string_push_str(move out, ",");'),
     ('note_first', '      if len(seen) > 0 {', '      if k > 0 {'),
     ('note_ko', 'out = string_push_str(move out, "agy 가 허용받지 못한 동작: ");', 'out = string_push_str(move out, "agy 가 허용받지 못한 동작:");'),
+    ('push_overflow_flag', '    return AgyPush { lines: move lines, rest: string_new(), overflow: true };',
+     '    return AgyPush { lines: move lines, rest: string_new(), overflow: false };'),
 ]
 
 
@@ -470,38 +461,81 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def max_rss_kb(exe, cell, lane):
+    """the max RSS (KB) of a process that runs one lane"""
+    nbytes, chunk, entries = cell
+    p = subprocess.Popen([str(exe), 'perf', '3', nbytes, chunk, entries, lane], stdout=subprocess.PIPE, text=True)
+    p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    return usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs '
+              f'per round, peak heap bytes, max RSS KB)')
         for cell in args.cells.split(','):
             nbytes, chunk, entries = cell.split(':')
             p = subprocess.run([str(exe), 'perf', str(args.rounds), nbytes, chunk, entries], capture_output=True, text=True,
                                timeout=3600)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<5} {n:<18} pruv {j['median_ns']:>13} hand {h['median_ns']:>13} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+            rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+            for name in ('push', 'note'):
+                j, h = rows[name + '_pruv'], rows[name + '_hand']
+                rp = max_rss_kb(exe, (nbytes, chunk, entries), name + '_pruv')
+                rh = max_rss_kb(exe, (nbytes, chunk, entries), name + '_hand')
+                print(f"  {name:<5} {j['n']:<18} pruv {j['median_ns']:>13} hand {h['median_ns']:>13} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {j['peak']}/{h['peak']} rss {rp}/{rh}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
+# ---------------------------------------------------------------- structure
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and vector pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\b(?:while|for) ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\b(?:while|for) ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

@@ -1,34 +1,19 @@
 import fs from 'node:fs';
+// Judge: runs the Lair lines that run.py cut (by line number and sha256) into the file given as the first argument.
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 
-const [dir, seedText = '1', randomText = '500'] = process.argv.slice(2);
-const pinned = fs.readFileSync(path.join(dir, 'src/backend/claude-worker.ts'), 'utf8').split(/\r?\n/);
-const exact = [
-  [19, "type RecordValue = Record<string, unknown>;"],
-  [25, "function object(value: unknown): RecordValue | undefined {\n  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : undefined;\n}\nfunction count(value: unknown): number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0; }\nfunction text(value: unknown): string | undefined { return typeof value === 'string' ? value : undefined; }\n/** 파일 경로의 마지막 두 마디 */\nfunction tail(path: string): string { return path.split(/[\\\\/]/).filter(Boolean).slice(-2).join('/'); }\n/** 도구 호출 하나의 짧은 제목(진행 표시용): 도구 이름 + 짧은 대상. */\nfunction activityTitle(tool: string, input: RecordValue): string {\n  let target = '';\n  if (tool === 'Read' || tool === 'Edit' || tool === 'Write') target = tail(text(input.file_path) ?? '');\n  else if (tool === 'Grep' || tool === 'Glob') target = (text(input.pattern) ?? '').slice(0, 60);\n  else if (tool === 'Bash' || tool === 'PowerShell') target = (text(input.command) ?? '').split('\\n')[0].slice(0, 120);\n  return target ? `${tool} ${target}` : tool;\n}\n/** 도구 이름 → 활동 종류 대응표(한 곳). 표에 없는 도구는 'other'. */\nconst ACTIVITY_KIND: Record<string, WorkerActivityKind> = { Read: 'read', Grep: 'search', Glob: 'list', Bash: 'command', PowerShell: 'command', WebSearch: 'web', WebFetch: 'web',\n  Edit: 'edit', Write: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit' };"],
-  [44, "function relativeTo(directory: string, path: string): string {\n  const rel = relative(directory, path);\n  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : path;\n}"],
-  [49, "function activityTarget(directory: string, input: RecordValue): string | undefined {\n  const file = text(input.file_path) ?? text(input.notebook_path);\n  const pattern = text(input.pattern);\n  const where = text(input.path);\n  const target = file ? relativeTo(directory, file) : pattern ? `${pattern}${where ? ` ${relativeTo(directory, where)}` : ''}` : text(input.command) ?? text(input.url) ?? text(input.query);\n  return target ? target.slice(0, DELEGATION_ACTIVITY_TARGET_MAX) : undefined;\n}\n/** tool_result 의 content 글(문자열이거나 text 조각 배열). 글이 아니면 undefined. */\nfunction resultText(content: unknown): string | undefined {\n  if (typeof content === 'string') return content;\n  if (!Array.isArray(content)) return undefined;\n  const parts = content.map(object).filter((part): part is RecordValue => part?.type === 'text' && typeof part.text === 'string');\n  return parts.length ? parts.map(part => part.text as string).join('\\n') : undefined;\n}\n/** 쓰기 작업자가 쓸 수 있는 파일 편집 도구와 확인된 입력 칸(대상 경로 칸 + 내용 칸). 모르는 칸이 오면 거절한다. */\nconst EDIT_TOOLS: Record<string, { paths: string[]; other: string[] }> = {\n  Edit: { paths: ['file_path'], other: ['old_string', 'new_string', 'replace_all'] },\n  Write: { paths: ['file_path'], other: ['content'] },\n  MultiEdit: { paths: ['file_path'], other: ['edits'] },\n  NotebookEdit: { paths: ['notebook_path'], other: ['new_source', 'cell_id', 'cell_type', 'edit_mode', 'cell_number'] },\n};\n/** 편집 도구 입력에서 대상 경로를 모두 뽑는다. 모르는 칸이 있거나 경로가 없으면 undefined. */\nfunction editPaths(tool: string, input: RecordValue): string[] | undefined {\n  const spec = EDIT_TOOLS[tool];\n  if (!spec) return undefined;\n  if (Object.keys(input).some(key => !spec.paths.includes(key) && !spec.other.includes(key))) return undefined;\n  const paths = spec.paths.map(key => input[key]);\n  return paths.every((path): path is string => typeof path === 'string' && path.length > 0) ? paths : undefined;\n}"],
-  [81, "const SANDBOX_CACHE_MAX = 8;\nconst sandboxSupport = new Map<string, boolean>();"],
-  [92, "function sandboxAvailable(pathEnv: string | undefined): boolean {\n  if (process.platform === 'darwin') return true;\n  if (process.platform !== 'linux') return false;\n  const key = pathEnv ?? '';\n  const known = sandboxSupport.get(key);\n  if (known !== undefined) return known;\n  const folders = key.split(delimiter).filter(Boolean);\n  const found = (name: string) => folders.some(folder => executable(join(folder, name)));\n  const verdict = found('bwrap') && found('socat');\n  if (sandboxSupport.size >= SANDBOX_CACHE_MAX) sandboxSupport.clear();\n  sandboxSupport.set(key, verdict);\n  return verdict;\n}"],
-  [128, "function sameOrAncestor(tmp: string, root: string): boolean {\n  const rel = relative(tmp, root);\n  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));\n}"],
-  [143, "function workerBoundary(mode: WorkerMode, options: { shell: boolean; sandboxed: boolean; channel: boolean; web: boolean; scoped: boolean }): Boundary {\n  if (mode === 'check') return { read: { files: ['engine-rule'], shell: ['none'] }, write: { files: ['engine-rule'], shell: ['app'] }, shell: ['app'], network: { shell: ['app'], web: ['engine-rule'] } };\n  if (mode === 'write') return { read: { files: ['engine-rule'], shell: ['engine-rule'] }, write: { files: ['app'], shell: ['engine-rule'] }, shell: ['engine-rule'], network: { shell: ['engine-rule'], web: ['engine-rule'] } };\n  if (mode === 'generate') return { read: { files: ['engine-rule'], shell: ['engine-rule'] }, write: { files: ['engine-rule'], shell: ['engine-rule'] }, shell: ['engine-rule'], network: { shell: ['engine-rule'], web: ['engine-rule'] } };\n  const shellMeans = options.shell && options.sandboxed ? 'os' as const : 'engine-rule' as const;\n  return {\n    read: { files: ['engine-rule'], shell: [options.shell ? 'none' : 'engine-rule'] },\n    write: { files: ['engine-rule'], shell: [shellMeans] },\n    shell: options.shell && options.channel ? [shellMeans, 'app'] : [shellMeans],\n    network: { shell: [shellMeans], web: [!options.web ? 'engine-rule' : options.scoped ? 'app' : 'none'] },\n  };\n}"],
-  [160, "export function workerPrompt(input: WorkerInput): string {\n  const T = engineText(ENGINE_TEXT.worker, input.instructionLanguage);\n  if (input.mode === 'check') return T.prompt(T.checkHow, input.task, input.answerLanguageLine ? `${input.answerLanguageLine}\\n\\n` : '');\n  if (input.mode === 'write') {\n    const W = engineText(MORE_ENGINE_TEXT.claudeWriteWorker, input.instructionLanguage);\n    return W.prompt(W.how, input.answerLanguageLine ? `${input.answerLanguageLine}\\n\\n` : '', input.task);\n  }\n  const how = input.mode === 'research' ? T.researchHow : T.generateHow;\n  return T.prompt(how, input.task, input.answerLanguageLine ? `${input.answerLanguageLine}\\n\\n` : '');\n}"],
-];
-for (const [start, source] of exact) {
-  source.split('\n').forEach((line, i) => assert.equal(pinned[start + i - 1], line, `Lair line ${start + i}`));
-}
-const source = exact.map(([start, expected]) =>
-  pinned.slice(start - 1, start - 1 + expected.split('\n').length).join('\n')).join('\n');
-const compiled = stripTypeScriptTypes(source.replace('export function workerPrompt', 'function workerPrompt'));
+const [cut, seedText = '1', randomText = '500'] = process.argv.slice(2);
+const compiled = stripTypeScriptTypes(fs.readFileSync(cut, 'utf8').replace('export function workerPrompt', 'function workerPrompt'));
 
 const template = {
   check: ['확인', 'Check'], research: ['조사', 'Research'],
   generate: ['생성', 'Generate'], write: ['쓰기', 'Write'],
 };
+let pieces;
 function fragments(mode, language) {
-  return ['[' + template[mode][Number(language === 'en')] + ']\n', '\n<next>\n', '\n<end>'];
+  return pieces ?? ['[' + template[mode][Number(language === 'en')] + ']\n', '\n<next>\n', '\n<end>'];
 }
 function promptFixture(language) {
   const render = (mode, first, second) => {
@@ -196,6 +181,55 @@ for (let mode = 0; mode < modes.length; mode++) {
   for (let bits = 0; bits < 32; bits++) boundary(mode, Array.from({length: 5}, (_, i) => Boolean(bits & (1 << i))));
   for (const lang of ['ko', 'en']) for (const answer of ['', '[App] ko']) prompt(mode, lang, answer, '🎯\n작업');
 }
+
+// Fixed cases for inputs the generator rarely or never makes.
+const baseCount = cases.length;
+for (let code = 0; code < 32; code++) {
+  const s = 'a' + String.fromCharCode(code) + 'b';
+  add('activity_kind', ['Read' + String.fromCharCode(code)], 0);
+  title(s, {});
+  title('Read', {file_path: '/' + s + '/' + s});
+  title('Grep', {pattern: s});
+  title('Bash', {command: s});
+  target('/' + s, {file_path: '/' + s + '/' + s});
+  target('/a', {pattern: s, path: '/a/' + s});
+  target('/a', {command: s});
+  paths('/' + s, '/' + s + '/' + s);
+  result(s);
+  result([{type: 'text', text: s}, {type: 'text', text: s}]);
+  edit('Edit' + String.fromCharCode(code), {file_path: '/a'});
+  edit('Edit', {file_path: s});
+  edit('Edit', {file_path: '/a', [s]: 1});
+  for (const win of [false, true]) dirs(s + ':' + s + ';' + s, win);
+  for (const mode of [1, 2]) {
+    pieces = [s, s, s];
+    prompt(mode, 'en', s, s);
+    pieces = undefined;
+  }
+}
+result([]);
+result([{type: 'text', text: ''}]);
+edit('Edit', {});
+for (const win of [false, true]) for (const env of ['', '::', ':a:', 'a::b', ';;', ';a;', 'a;;b']) dirs(env, win);
+for (const text of ['x'.repeat(60), 'x'.repeat(61), 'x'.repeat(58) + '😀', 'x'.repeat(59) + '😀']) title('Grep', {pattern: text});
+for (const text of ['x'.repeat(120), 'x'.repeat(121), 'x'.repeat(118) + '😀', 'x'.repeat(119) + '😀']) {
+  title('Bash', {command: text});
+  title('Bash', {command: text + '\nz'});
+}
+for (const text of ['x'.repeat(500), 'x'.repeat(501), 'x'.repeat(498) + '😀', 'x'.repeat(499) + '😀']) {
+  target('/a', {command: text});
+  target('/a', {file_path: text});
+  target('/a', {pattern: text});
+}
+for (const [dir, file] of [['/a/b', '/a/b'], ['/a/b', '/a/bc'], ['/a/b', '/a/bc/d'], ['/a', '/a/..f'],
+  ['/a', '/a/..f/g'], ['/a', '/a/...'], ['/', '/..f']]) {
+  paths(dir, file);
+  target(dir, {file_path: file});
+}
+for (const value of [-1, 0, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1]) {
+  add('safe_count', [true, value], oracle.count(value));
+}
+for (const c of cases.slice(baseCount)) c.fixed = true;
 
 let state = Number(seedText) >>> 0;
 function next() {

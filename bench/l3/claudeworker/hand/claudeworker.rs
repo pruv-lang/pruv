@@ -36,7 +36,12 @@ fn run_start(s: &str, mut i: usize, separator: bool) -> usize {
     i
 }
 
-fn clip(s: &str, cap: usize, line: bool) -> (usize, usize) {
+struct Clip {
+    end: usize,
+    units: usize,
+}
+
+fn clip(s: &str, cap: usize, line: bool) -> Clip {
     let mut i = 0;
     let mut units = 0;
     while i < s.len() {
@@ -50,7 +55,7 @@ fn clip(s: &str, cap: usize, line: bool) -> (usize, usize) {
         }
         i += 1;
     }
-    (i, units)
+    Clip { end: i, units }
 }
 
 pub fn tool_title(tool: &str, target: &str) -> String {
@@ -71,9 +76,9 @@ pub fn tool_title(tool: &str, target: &str) -> String {
     } else {
         let mut end = 0;
         if matches!(tool, "Grep" | "Glob") {
-            end = clip(target, 60, false).0;
+            end = clip(target, 60, false).end;
         } else if matches!(tool, "Bash" | "PowerShell") {
-            end = clip(target, 120, true).0;
+            end = clip(target, 120, true).end;
         }
         if end > 0 {
             out.push(' ');
@@ -109,23 +114,25 @@ pub fn relative_to(dir: &str, path: &str) -> Option<usize> {
 pub fn activity_target(dir: &str, file: &str, pattern: &str, location: &str, fallback: &str) -> Option<String> {
     if !file.is_empty() {
         let path = &file[relative_to(dir, file).unwrap_or(0)..];
-        return Some(path[..clip(path, 500, false).0].into());
+        return Some(path[..clip(path, 500, false).end].into());
     }
     if pattern.is_empty() {
-        return (!fallback.is_empty()).then(|| fallback[..clip(fallback, 500, false).0].into());
+        return (!fallback.is_empty()).then(|| fallback[..clip(fallback, 500, false).end].into());
     }
-    let (end, units) = clip(pattern, 500, false);
-    let mut out = String::from(&pattern[..end]);
-    if end == pattern.len() && units < 500 && !location.is_empty() {
+    let cut = clip(pattern, 500, false);
+    let mut out = String::from(&pattern[..cut.end]);
+    if cut.end == pattern.len() && cut.units < 500 && !location.is_empty() {
         let path = &location[relative_to(dir, location).unwrap_or(0)..];
         out.push(' ');
-        out.push_str(&path[..clip(path, 499 - units, false).0]);
+        out.push_str(&path[..clip(path, 499 - cut.units, false).end]);
     }
     Some(out)
 }
 
 #[inline(always)]
-fn push_part(out: &mut String, w: &str) { out.push_str(w); }
+fn push_part(out: &mut String, w: &str) {
+    out.push_str(w);
+}
 
 pub fn result_text_join(direct: bool, value: &str, parts: &[String]) -> Option<String> {
     if direct { return Some(value.into()); }
@@ -148,14 +155,22 @@ enum EditTool {
     NotebookEdit,
 }
 
-impl EditTool {
-    fn allows_key(self, key: &str) -> bool {
-        match self {
-            Self::Edit => matches!(key, "file_path" | "old_string" | "new_string" | "replace_all"),
-            Self::Write => matches!(key, "file_path" | "content"),
-            Self::MultiEdit => matches!(key, "file_path" | "edits"),
-            Self::NotebookEdit => matches!(key, "notebook_path" | "new_source" | "cell_id" | "cell_type" | "edit_mode" | "cell_number"),
-        }
+fn edit_tool(tool: &str) -> Option<EditTool> {
+    match tool {
+        "Edit" => Some(EditTool::Edit),
+        "Write" => Some(EditTool::Write),
+        "MultiEdit" => Some(EditTool::MultiEdit),
+        "NotebookEdit" => Some(EditTool::NotebookEdit),
+        _ => None,
+    }
+}
+
+fn edit_key(tool: EditTool, key: &str) -> bool {
+    match tool {
+        EditTool::Edit => matches!(key, "file_path" | "old_string" | "new_string" | "replace_all"),
+        EditTool::Write => matches!(key, "file_path" | "content"),
+        EditTool::MultiEdit => matches!(key, "file_path" | "edits"),
+        EditTool::NotebookEdit => matches!(key, "notebook_path" | "new_source" | "cell_id" | "cell_type" | "edit_mode" | "cell_number"),
     }
 }
 
@@ -168,15 +183,13 @@ pub enum EditPathStatus {
 }
 
 pub fn edit_paths_ok(tool: &str, keys: &[String], path: &str) -> EditPathStatus {
-    let tool = match tool {
-        "Edit" => EditTool::Edit,
-        "Write" => EditTool::Write,
-        "MultiEdit" => EditTool::MultiEdit,
-        "NotebookEdit" => EditTool::NotebookEdit,
-        _ => return EditPathStatus::UnknownTool,
+    let Some(edit) = edit_tool(tool) else {
+        return EditPathStatus::UnknownTool;
     };
-    if keys.iter().any(|key| !tool.allows_key(key)) {
-        return EditPathStatus::UnknownKey;
+    for key in keys {
+        if !edit_key(edit, key) {
+            return EditPathStatus::UnknownKey;
+        }
     }
     if path.is_empty() {
         EditPathStatus::InvalidPath
