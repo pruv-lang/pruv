@@ -1,95 +1,46 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const paths = [
-  "src/backend/automation/action-requests.ts",
-  "src/shared/task-actions.ts",
-  "src/shared/schedules.ts"
-];
-const pinned = [
-  [2, String.raw`export const PRECHECK_COMMAND_MAX = 2000;`],
-  [1, String.raw`export const TASK_ACTION_DEFAULTS = { idleSeconds: 120, retryMax: 3, retryDelaySeconds: 5, aiDailyMax: 10 } as const;`],
-  [1, String.raw`export const TASK_ACTION_RANGES = {
-  idleSeconds: { min: 10, max: 3600 },
-  retryMax: { min: 0, max: 10 },
-  /** 다음 재시도는 앞 간격의 3배, max 를 넘지 않는다. */
-  retryDelaySeconds: { min: 1, max: 3600 },
-  aiDailyMax: { min: 0, max: 1000 },
-} as const;`],
-  [1, String.raw`export const TASK_CHAIN_RANGES = {
-  maxDepth: { min: 0, max: 20 },
-  maxPerRoot: { min: 1, max: 1000 },
-  maxPerHour: { min: 1, max: 10_000 },
-} as const;`],
-  [1, String.raw`export const TASK_EVENT_LIMITS = {
-  webhookBodyMax: 256 * 1024,
-  eventKeyMax: 200,
-  needsMax: 20,
-  needNameMax: 64,
-  needLabelMax: 200,
-  valueMax: 4000,
-  eventsMax: 50,
-} as const;`],
-  [0, String.raw`const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;`],
-  [0, String.raw`function within(value: unknown, range: { min: number; max: number }): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= range.min && value <= range.max;
-}`],
-  [0, String.raw`export function checkSettings(raw: TaskActionSettings): TaskActionSettings {
-  const command = typeof raw.command === 'string' ? raw.command.trim() : '';
-  if (command.length < 1 || command.length > PRECHECK_COMMAND_MAX) throw new WireError(wire('wireWork.schedule.localCommandLength', { max: PRECHECK_COMMAND_MAX }));
-  if (CONTROL.test(command.replace(/\t/g, ' '))) throw new WireError(wire('wireWork.schedule.localCommandOneLine'));
-  const r = TASK_ACTION_RANGES;
-  if (!within(raw.idleSeconds, r.idleSeconds) || !within(raw.retryMax, r.retryMax) || !within(raw.retryDelaySeconds, r.retryDelaySeconds) || !within(raw.aiDailyMax, r.aiDailyMax)) {
-    throw new WireError(wire('wireWork.schedule.actionInvalid'));
-  }
-  const deliver = raw.deliver;
-  if (deliver !== undefined) {
-    const sessionId = typeof deliver?.sessionId === 'string' ? deliver.sessionId.trim() : '';
-    if (!sessionId || sessionId.length > 200 || CONTROL.test(sessionId)) throw new WireError(wire('wireWork.schedule.actionInvalid'));
-    if (deliver.prefix !== undefined && (typeof deliver.prefix !== 'string' || deliver.prefix.length > TASK_EVENT_LIMITS.valueMax)) throw new WireError(wire('wireWork.schedule.actionInvalid'));
-  }
-  const chain = raw.chain;
-  const c = TASK_CHAIN_RANGES;
-  if (chain !== undefined && (!within(chain?.maxDepth, c.maxDepth) || !within(chain.maxPerRoot, c.maxPerRoot) || !within(chain.maxPerHour, c.maxPerHour))) {
-    throw new WireError(wire('wireWork.schedule.actionInvalid'));
-  }
-  return { command, idleSeconds: raw.idleSeconds, retryMax: raw.retryMax, retryDelaySeconds: raw.retryDelaySeconds, aiDailyMax: raw.aiDailyMax,
-    ...(deliver ? { deliver: { sessionId: deliver.sessionId.trim(), ...(deliver.prefix ? { prefix: deliver.prefix } : {}) } } : {}),
-    ...(chain ? { chain: { maxDepth: chain.maxDepth, maxPerRoot: chain.maxPerRoot, maxPerHour: chain.maxPerHour } } : {}) };
-}`],
-  [0, String.raw`function mergeSettings(stored: TaskActionSettings | undefined, patch: TaskActionSettingsPatch): TaskActionSettings {
-  const merged: Record<string, unknown> = { command: '', ...TASK_ACTION_DEFAULTS, ...stored, ...patch };
-  if (merged.deliver === null) delete merged.deliver;
-  if (merged.chain === null) delete merged.chain;
-  return checkSettings(merged as unknown as TaskActionSettings);
-}`],
+// Each judged range is pinned by line numbers, line count and sha256 prefix; no Lair text is stored here.
+const ranges = [
+  ['src/backend/automation/action-requests.ts', 11, 17, 7, '0cbc15f195462b68'],
+  ['src/backend/automation/action-requests.ts', 23, 51, 29, '16bd57a88ed37d5f'],
+  ['src/shared/task-actions.ts', 7, 14, 8, 'c0cb41e806af2eb1'],
+  ['src/shared/task-actions.ts', 18, 22, 5, '889a543cfe15e826'],
+  ['src/shared/task-actions.ts', 28, 37, 10, 'addf497fb8c0a932'],
+  ['src/shared/schedules.ts', 11, 11, 1, 'ad0ce4efc20c3787'],
 ];
 
 function loadLair(folder) {
-  const sources = paths.map(path => readFileSync(join(folder, path), 'utf8').split(/\r?\n/));
-  const pieces = pinned.map(([index, exact]) => {
-    const lines = exact.split('\n');
-    const source = sources[index];
-    const starts = source.flatMap((line, i) => line === lines[0] ? [i] : []);
-    assert.equal(starts.length, 1, paths[index] + ': ' + lines[0]);
-    const copy = source.slice(starts[0], starts[0] + lines.length);
-    lines.forEach((line, i) => assert.equal(copy[i], line, paths[index] + ':' + (starts[0] + i + 1)));
-    return copy.join('\n');
+  const pieces = ranges.map(([path, first, last, count, digest]) => {
+    const lines = readFileSync(join(folder, path), 'utf8').split('\n').slice(first - 1, last);
+    assert.equal(lines.length, count, `${path}:${first}`);
+    assert.equal(createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16), digest, `${path}:${first}-${last}`);
+    return lines.join('\n');
   });
   // Erase the types after checking the unmodified TypeScript.
-  const body = pieces.join('\n')
-    .replaceAll('export ', '').replaceAll(' as const', '')
-    .replace('(value: unknown, range: { min: number; max: number }): value is number', '(value, range)')
-    .replace('(raw: TaskActionSettings): TaskActionSettings', '(raw)')
-    .replace('(stored: TaskActionSettings | undefined, patch: TaskActionSettingsPatch): TaskActionSettings', '(stored, patch)')
-    .replace(': Record<string, unknown>', '').replace(' as unknown as TaskActionSettings', '');
-  const exports = 'return { within, checkSettings, mergeSettings, PRECHECK_COMMAND_MAX, TASK_ACTION_DEFAULTS, TASK_ACTION_RANGES, TASK_CHAIN_RANGES, TASK_EVENT_LIMITS };';
+  let body = pieces.join('\n').replaceAll('export ', '').replaceAll(' as const', '');
+  for (const [typed, plain] of [
+    ['(field: string, value: unknown, range: { min: number; max: number }): void', '(field, value, range)'],
+    ['(raw: TaskActionSettings): TaskActionSettings', '(raw)'],
+    ['(stored: TaskActionSettings | undefined, patch: TaskActionSettingsPatch): TaskActionSettings', '(stored, patch)'],
+    [': Record<string, unknown>', ''],
+    [' as unknown as TaskActionSettings', ''],
+  ]) {
+    assert.equal(body.split(typed).length, 2, typed);
+    body = body.replace(typed, plain);
+  }
+  const exports = 'return { checkRange, checkSettings, mergeSettings, PRECHECK_COMMAND_MAX, TASK_ACTION_DEFAULTS, TASK_ACTION_RANGES, TASK_CHAIN_RANGES, TASK_EVENT_LIMITS };';
   assert.equal(body.split('.trim()').length - 1, 3);
   const ascii = body.replace(/([\w.]+)\.trim\(\)/g, 'asciiTrim($1)');
   assert.equal(ascii.includes('.trim()'), false);
+  class WireError extends Error {
+    constructor(wired) { super(wired.key); this.wired = wired; }
+  }
   const instantiate = code => new Function('wire', 'WireError', 'asciiTrim', code + '\n' + exports)(
-    key => key, class WireError extends Error {}, s => s.replace(/^[\x09-\x0d ]+|[\x09-\x0d ]+$/g, '')
+    (key, params) => ({ key, ...params }), WireError, s => s.replace(/^[\x09-\x0d ]+|[\x09-\x0d ]+$/g, '')
   );
   return [instantiate(ascii), instantiate(body)];
 }
@@ -114,26 +65,34 @@ const base = { command: 'run', ...defaults };
 const numberKeys = Object.keys(defaults);
 const chainKeys = Object.keys(spec.TASK_CHAIN_RANGES);
 const checked = (lair, raw) => lair.checkSettings({ ...base, ...raw });
-const wireCodes = new Map([
-  ['wireWork.schedule.localCommandLength', 1],
-  ['wireWork.schedule.localCommandOneLine', 2],
-  ['wireWork.schedule.actionInvalid', 3],
-]);
+// A thrown wire object becomes the port's Check, with the field name and limits the host would format.
+function verdict(error) {
+  const w = error.wired;
+  if (w === undefined) throw error;
+  switch (w.key) {
+    case 'wireWork.schedule.localCommandLength': return `command_length:${w.max}`;
+    case 'wireWork.schedule.localCommandOneLine': return 'command_one_line';
+    case 'wireWork.schedule.actionRange': return `range:${w.field}:${w.min}:${w.max}`;
+    case 'wireWork.schedule.actionDeliverSession': return `deliver_session:${w.max}`;
+    case 'wireWork.schedule.actionDeliverPrefix': return `deliver_prefix:${w.max}`;
+    default: throw error;
+  }
+}
 function outcome(fn) {
   try {
-    return { code: 0, value: fn() };
+    return { check: 'ok', value: fn() };
   } catch (error) {
-    if (!wireCodes.has(error.message)) throw error;
-    return { code: wireCodes.get(error.message) };
+    return { check: verdict(error) };
   }
 }
 const string = value => typeof value === 'string' ? value : '';
 const hex = value => Buffer.from(string(value), 'utf8').toString('hex') || '_';
-const num = (raw, placeholder = 0) => Number.isSafeInteger(raw) ? [1, raw] : [0, placeholder];
-const numbers = raw => numberKeys.flatMap(key => num(raw[key], defaults[key]));
-const deliver = d => [+(d !== undefined), hex(d?.sessionId), +(d?.prefix !== undefined), +(typeof d?.prefix === 'string'), hex(d?.prefix)];
-const chain = c => [+(c !== undefined), ...chainKeys.flatMap(key => num(c?.[key], spec.TASK_CHAIN_RANGES[key].min))];
-const code = raw => lair => outcome(() => checked(lair, raw)).code;
+const int = raw => Number.isSafeInteger(raw) ? String(raw) : '-';
+const numbers = raw => numberKeys.map(key => int(raw[key]));
+const deliver = d => [d === undefined ? 0 : d?.prefix === undefined ? 1 : typeof d.prefix !== 'string' ? 2 : 3,
+  hex(d?.sessionId), hex(d?.prefix)];
+const chain = c => c === undefined ? '-' : chainKeys.map(key => int(c?.[key])).join(',');
+const code = raw => lair => outcome(() => checked(lair, raw)).check;
 
 function command(value, label = 'command') {
   add('C', [hex(value)], code({ command: value }), label);
@@ -145,22 +104,22 @@ function numeric(patch) {
   add('N', numbers({ ...base, ...patch }), code(patch));
 }
 function chained(value) {
-  add('H', chain(value), code({ chain: value }));
+  add('H', [chain(value)], code({ chain: value }));
 }
 function combined(patch, label = 'check_all') {
   const raw = { ...base, ...patch };
-  add('A', [hex(raw.command), ...numbers(raw), ...deliver(raw.deliver), ...chain(raw.chain)], code(raw), label);
+  add('A', [hex(raw.command), ...numbers(raw), ...deliver(raw.deliver), chain(raw.chain)], code(raw), label);
 }
 function trim(value) {
   add('T', [hex(value)], lair => {
     const result = outcome(() => checked(lair, { command: value }));
-    if (result.code === 1) {
+    if (result.check.startsWith('command_length')) {
       // These trim fixtures fit the cap. A sentinel makes an all-space input rebuildable.
       assert.equal(checked(lair, { command: value + '!' }).command, '!');
       const end = Buffer.byteLength(value);
       return [end, end];
     }
-    assert.equal(result.code, 0);
+    assert.equal(result.check, 'ok');
     const rebuilt = result.value.command;
     const start = Buffer.byteLength(value.slice(0, value.indexOf(rebuilt)));
     return [start, start + Buffer.byteLength(rebuilt)];
@@ -178,38 +137,39 @@ function merge(key, saved, patch, present) {
   if (!hasSaved && key !== 'command') patchObject.command = 'run';
   add('M', [present ? (optional && patch === null ? 2 : 1) : 0, +hasSaved], lair => {
     const result = outcome(() => lair.mergeSettings(stored, patchObject));
-    if (result.code !== 0) {
+    if (result.check !== 'ok') {
       // The command default is invalid, as are undefined/null patches on required fields.
-      assert.equal(key === 'command' ? 1 : 3, result.code);
+      assert.ok(result.check.startsWith(key === 'command' ? 'command_length:' : `range:${key}:`), result.check);
       const fallback = outcome(() => lair.mergeSettings(stored, key === 'command' ? {} : { command: 'run' }));
-      if (fallback.code === 0 || present) {
+      if (fallback.check === 'ok' || present) {
         assert.ok(present && (patch === undefined || patch === null));
-        return 2;
+        return 'patch';
       }
       assert.equal(key, 'command');
-      return 0;
+      return 'default';
     }
     const value = result.value[key];
     if (optional && value === undefined) {
       if (!present) assert.equal(hasSaved, false);
-      return !present ? 0 : patch === null ? 3 : 2;
+      return !present ? 'default' : patch === null ? 'removed' : 'patch';
     }
-    if (present && patch != null && JSON.stringify(value) === JSON.stringify(patch)) return 2;
-    if (hasSaved && JSON.stringify(value) === JSON.stringify(saved)) return 1;
+    if (present && patch != null && JSON.stringify(value) === JSON.stringify(patch)) return 'patch';
+    if (hasSaved && JSON.stringify(value) === JSON.stringify(saved)) return 'stored';
     assert.equal(value, lair.TASK_ACTION_DEFAULTS[key]);
-    return 0;
+    return 'default';
   }, 'merge ' + key);
 }
 
 const constantValues = lair => [
   lair.PRECHECK_COMMAND_MAX,
-  Number(pinned[7][1].match(/sessionId.length > (\d+)/)[1]),
+  lair.TASK_EVENT_LIMITS.deliverSessionMax,
   lair.TASK_EVENT_LIMITS.valueMax,
   ...Object.values(lair.TASK_ACTION_DEFAULTS),
   ...Object.values(lair.TASK_ACTION_RANGES).flatMap(r => [r.min, r.max]),
   ...Object.values(lair.TASK_CHAIN_RANGES).flatMap(r => [r.min, r.max]),
 ];
 constantValues(spec).forEach((_, i) => add('K', [i], lair => constantValues(lair)[i]));
+const within = (value, range) => lair => +(outcome(() => lair.checkRange('f', value, range)).check === 'ok');
 const invalidNumbers = [0.5, NaN, Infinity, -Infinity, 2 ** 53, -(2 ** 53), '10', null, undefined, true, {}];
 const rangeValues = ({ min, max }) => [min - 1, min, min + 1, max - 1, max, max + 1, ...invalidNumbers];
 for (const key of [...numberKeys, ...chainKeys]) {
@@ -217,14 +177,14 @@ for (const key of [...numberKeys, ...chainKeys]) {
   const ranges = isChain ? spec.TASK_CHAIN_RANGES : spec.TASK_ACTION_RANGES;
   const range = ranges[key];
   for (const value of rangeValues(range)) {
-    add('W', [...num(value, range.min), range.min, range.max], lair => +lair.within(value, range));
+    add('W', [int(value), range.min, range.max], within(value, range));
     if (isChain) chained({ maxDepth: 4, maxPerRoot: 10, maxPerHour: 30, [key]: value });
     else numeric({ [key]: value });
   }
 }
 for (const value of [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 0, 0.5]) {
   for (const range of [{ min: Number.MIN_SAFE_INTEGER, max: Number.MAX_SAFE_INTEGER }, { min: 1, max: 0 }]) {
-    add('W', [...num(value), range.min, range.max], lair => +lair.within(value, range));
+    add('W', [int(value), range.min, range.max], within(value, range));
   }
 }
 function atUnits(char, units) {
@@ -282,6 +242,50 @@ for (const [key, saved, patch] of layers) {
   }
 }
 
+const beforeFixed = cases.length;
+const goodChain = { maxDepth: 4, maxPerRoot: 10, maxPerHour: 30 };
+const bad = ({ min, max }) => [min - 1, max + 1, min + 0.5, NaN, null, '10'];
+// One field out of range with the others valid, then two at once (the first in Lair order wins).
+for (const key of numberKeys) {
+  for (const value of bad(spec.TASK_ACTION_RANGES[key])) combined({ [key]: value, chain: goodChain });
+}
+for (const key of chainKeys) {
+  for (const value of bad(spec.TASK_CHAIN_RANGES[key])) combined({ chain: { ...goodChain, [key]: value } });
+}
+for (const [i, a1] of numberKeys.entries()) {
+  for (const a2 of numberKeys.slice(i + 1)) { numeric({ [a1]: -1, [a2]: -1 }); combined({ [a1]: -1, [a2]: -1 }); }
+  combined({ [a1]: -1, deliver: { sessionId: '' }, chain: null });
+}
+for (const [i, c1] of chainKeys.entries()) {
+  for (const c2 of chainKeys.slice(i + 1)) chained({ ...goodChain, [c1]: -1, [c2]: -1 });
+}
+for (const sessionId of ['', 'x'.repeat(200), 'x'.repeat(201), 'a\u0001b', null, 42]) {
+  delivery({ sessionId });
+  combined({ deliver: { sessionId } });
+  combined({ deliver: { sessionId }, chain: null });
+}
+for (const value of [undefined, 1, null, {}, 'p'.repeat(4000), 'p'.repeat(4001), 'p'.repeat(200), 'p'.repeat(201)]) {
+  delivery({ sessionId: 'id', prefix: value });
+  combined({ deliver: { sessionId: 'id', prefix: value }, chain: null });
+}
+chained(null);
+combined({ chain: null });
+combined({ deliver: null, chain: goodChain });
+const odd = [...Array.from({ length: 32 }, (_, i) => i), ...Array.from({ length: 33 }, (_, i) => 127 + i),
+  0x2028, 0x2029, 0x22, 0x5c, 0xfeff].map(i => String.fromCharCode(i));
+for (const ch of odd) {
+  for (const text of [ch, 'a' + ch + 'b', ch + 'ab', 'ab' + ch]) {
+    command(text, 'command ' + JSON.stringify(text));
+    delivery({ sessionId: text }, 'session ' + JSON.stringify(text));
+  }
+  delivery({ sessionId: 'id', prefix: ch });
+}
+for (const text of ['', '\t', '\t\t\t', 'x'.repeat(1998) + '😀', 'x'.repeat(1999) + '😀', ' ' + 'x'.repeat(1998) + '😀 ']) {
+  command(text);
+  combined({ command: text });
+}
+const fixed = cases.length - beforeFixed;
+
 let state = Number(BigInt.asUintN(32, BigInt(seed)));
 function next() {
   state = (Math.imul(1664525, state) + 1013904223) >>> 0;
@@ -312,4 +316,4 @@ for (let i = 0; i < Number(random); i++) {
     }
   }
 }
-console.log(JSON.stringify({ cases, kd1, kd1Examples }));
+console.log(JSON.stringify({ cases, fixed, kd1, kd1Examples }));

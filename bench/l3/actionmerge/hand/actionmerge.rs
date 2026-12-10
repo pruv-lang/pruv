@@ -1,12 +1,31 @@
-pub fn command_max() -> i64 {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Field { Idle, RetryMax, RetryDelay, AiDaily, MaxDepth, MaxPerRoot, MaxPerHour }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Check { Ok, CommandLength, CommandOneLine, Range(Field), DeliverSession, DeliverPrefix }
+#[derive(Clone, Copy)]
+pub struct Numbers { pub idle: Option<i64>, pub retry: Option<i64>, pub delay: Option<i64>, pub daily: Option<i64> }
+#[derive(Clone, Copy)]
+pub struct Chain { pub depth: Option<i64>, pub root: Option<i64>, pub hour: Option<i64> }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Prefix { Absent, NotText, Text }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Deliver { Absent, Given(Prefix) }
+#[derive(Clone, Copy)]
+pub struct Span { pub start: usize, pub end: usize }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Patch { Absent, Value, Null }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pick { Default, Stored, Patch, Removed }
+
+pub fn command_max() -> usize {
     2000
 }
 
-pub fn session_max() -> i64 {
+pub fn session_max() -> usize {
     200
 }
 
-pub fn value_max() -> i64 {
+pub fn value_max() -> usize {
     4000
 }
 
@@ -26,64 +45,35 @@ pub fn default_ai_daily() -> i64 {
     10
 }
 
-pub fn idle_min() -> i64 {
-    10
+pub fn field_min(field: Field) -> i64 {
+    match field {
+        Field::Idle => 10,
+        Field::RetryMax => 0,
+        Field::RetryDelay => 1,
+        Field::AiDaily => 0,
+        Field::MaxDepth => 0,
+        Field::MaxPerRoot => 1,
+        Field::MaxPerHour => 1,
+    }
 }
 
-pub fn idle_max() -> i64 {
-    3600
+pub fn field_max(field: Field) -> i64 {
+    match field {
+        Field::Idle => 3600,
+        Field::RetryMax => 10,
+        Field::RetryDelay => 3600,
+        Field::AiDaily => 1000,
+        Field::MaxDepth => 20,
+        Field::MaxPerRoot => 1000,
+        Field::MaxPerHour => 10000,
+    }
 }
 
-pub fn retry_max_min() -> i64 {
-    0
-}
-
-pub fn retry_max_max() -> i64 {
-    10
-}
-
-pub fn retry_delay_min() -> i64 {
-    1
-}
-
-pub fn retry_delay_max() -> i64 {
-    3600
-}
-
-pub fn ai_daily_min() -> i64 {
-    0
-}
-
-pub fn ai_daily_max() -> i64 {
-    1000
-}
-
-pub fn max_depth_min() -> i64 {
-    0
-}
-
-pub fn max_depth_max() -> i64 {
-    20
-}
-
-pub fn max_per_root_min() -> i64 {
-    1
-}
-
-pub fn max_per_root_max() -> i64 {
-    1000
-}
-
-pub fn max_per_hour_min() -> i64 {
-    1
-}
-
-pub fn max_per_hour_max() -> i64 {
-    10000
-}
-
-pub fn within(is_int: bool, value: i64, min: i64, max: i64) -> bool {
-    is_int && min <= value && value <= max
+pub fn within(value: Option<i64>, min: i64, max: i64) -> bool {
+    match value {
+        Some(v) => min <= v && v <= max,
+        None => false,
+    }
 }
 
 fn is_space(byte: u8) -> bool {
@@ -106,16 +96,13 @@ fn trim_end(s: &str, start: usize) -> usize {
     end
 }
 
-pub fn trim_range(s: &str) -> Vec<i64> {
+pub fn trim_span(s: &str) -> Span {
     let start = trim_start(s);
     let end = trim_end(s, start);
-    let mut out = Vec::new();
-    out.push(start as i64);
-    out.push(end as i64);
-    out
+    Span { start, end }
 }
 
-fn width(byte: u8) -> i64 {
+fn width(byte: u8) -> usize {
     if byte >= 128 && byte <= 191 {
         return 0;
     }
@@ -125,7 +112,7 @@ fn width(byte: u8) -> i64 {
     1
 }
 
-fn units(s: &str, start: usize, end: usize) -> i64 {
+fn units(s: &str, start: usize, end: usize) -> usize {
     let mut count = 0;
     let mut i = start;
     while i < end {
@@ -155,89 +142,107 @@ fn has_control(s: &str, start: usize, end: usize, allow_tab: bool) -> bool {
     false
 }
 
-pub fn command_code(command: &str) -> i64 {
+pub fn command_check(command: &str) -> Check {
     let start = trim_start(command);
     let end = trim_end(command, start);
     let count = units(command, start, end);
     if count < 1 || count > command_max() {
-        return 1;
+        return Check::CommandLength;
     }
     if has_control(command, start, end, true) {
-        return 2;
+        return Check::CommandOneLine;
     }
-    0
+    Check::Ok
 }
 
-pub fn deliver_code(has: bool, session_id: &str, has_prefix: bool, prefix_is_string: bool, prefix: &str) -> i64 {
-    if !has {
-        return 0;
+pub fn deliver_check(deliver: Deliver, session: &str, prefix: &str) -> Check {
+    match deliver {
+        Deliver::Absent => Check::Ok,
+        Deliver::Given(kind) => {
+            let start = trim_start(session);
+            let end = trim_end(session, start);
+            if start == end || units(session, start, end) > session_max()
+                || has_control(session, start, end, false)
+            {
+                return Check::DeliverSession;
+            }
+            match kind {
+                Prefix::Absent => Check::Ok,
+                Prefix::NotText => Check::DeliverPrefix,
+                Prefix::Text => {
+                    if units(prefix, 0, prefix.len()) > value_max() {
+                        return Check::DeliverPrefix;
+                    }
+                    Check::Ok
+                }
+            }
+        }
     }
-    let start = trim_start(session_id);
-    let end = trim_end(session_id, start);
-    if start == end || units(session_id, start, end) > session_max()
-        || has_control(session_id, start, end, false)
-    {
-        return 3;
-    }
-    if has_prefix && (!prefix_is_string || units(prefix, 0, prefix.len()) > value_max()) {
-        return 3;
-    }
-    0
 }
 
-pub fn numbers_code(idle_int: bool, idle: i64, retry_int: bool, retry: i64,
-    delay_int: bool, delay: i64, ai_int: bool, ai: i64) -> i64 {
-    if !(within(idle_int, idle, idle_min(), idle_max())
-        && within(retry_int, retry, retry_max_min(), retry_max_max())
-        && within(delay_int, delay, retry_delay_min(), retry_delay_max())
-        && within(ai_int, ai, ai_daily_min(), ai_daily_max())) {
-        return 3;
+pub fn numbers_check(n: Numbers) -> Check {
+    if !within(n.idle, field_min(Field::Idle), field_max(Field::Idle)) {
+        return Check::Range(Field::Idle);
     }
-    0
+    if !within(n.retry, field_min(Field::RetryMax), field_max(Field::RetryMax)) {
+        return Check::Range(Field::RetryMax);
+    }
+    if !within(n.delay, field_min(Field::RetryDelay), field_max(Field::RetryDelay)) {
+        return Check::Range(Field::RetryDelay);
+    }
+    if !within(n.daily, field_min(Field::AiDaily), field_max(Field::AiDaily)) {
+        return Check::Range(Field::AiDaily);
+    }
+    Check::Ok
 }
 
-pub fn chain_code(has_chain: bool, depth_int: bool, depth: i64,
-    root_int: bool, root: i64, hour_int: bool, hour: i64) -> i64 {
-    if has_chain && !(within(depth_int, depth, max_depth_min(), max_depth_max())
-        && within(root_int, root, max_per_root_min(), max_per_root_max())
-        && within(hour_int, hour, max_per_hour_min(), max_per_hour_max())) {
-        return 3;
+pub fn chain_check(chain: Option<Chain>) -> Check {
+    match chain {
+        None => Check::Ok,
+        Some(c) => {
+            if !within(c.depth, field_min(Field::MaxDepth), field_max(Field::MaxDepth)) {
+                return Check::Range(Field::MaxDepth);
+            }
+            if !within(c.root, field_min(Field::MaxPerRoot), field_max(Field::MaxPerRoot)) {
+                return Check::Range(Field::MaxPerRoot);
+            }
+            if !within(c.hour, field_min(Field::MaxPerHour), field_max(Field::MaxPerHour)) {
+                return Check::Range(Field::MaxPerHour);
+            }
+            Check::Ok
+        }
     }
-    0
 }
 
-pub fn check_all(command: &str, idle_int: bool, idle: i64, retry_int: bool, retry: i64,
-    delay_int: bool, delay: i64, ai_int: bool, ai: i64,
-    has: bool, session_id: &str, has_prefix: bool, prefix_is_string: bool, prefix: &str, has_chain: bool, depth_int: bool, depth: i64,
-    root_int: bool, root: i64, hour_int: bool, hour: i64) -> i64 {
-    let command_result = command_code(command);
-    if command_result != 0 {
+pub fn check_all(command: &str, n: Numbers, deliver: Deliver, session: &str, prefix: &str, chain: Option<Chain>) -> Check {
+    let command_result = command_check(command);
+    if command_result != Check::Ok {
         return command_result;
     }
-    let numbers_result = numbers_code(idle_int, idle, retry_int, retry, delay_int, delay, ai_int, ai);
-    if numbers_result != 0 {
+    let numbers_result = numbers_check(n);
+    if numbers_result != Check::Ok {
         return numbers_result;
     }
-    let deliver_result = deliver_code(has, session_id, has_prefix, prefix_is_string, prefix);
-    if deliver_result != 0 {
+    let deliver_result = deliver_check(deliver, session, prefix);
+    if deliver_result != Check::Ok {
         return deliver_result;
     }
-    chain_code(has_chain, depth_int, depth, root_int, root, hour_int, hour)
+    chain_check(chain)
 }
 
 pub fn keep_prefix(has_prefix: bool, prefix: &str) -> bool {
     has_prefix && prefix.len() > 0
 }
 
-pub fn merge_pick(patch_state: i64, has_stored: bool) -> i64 {
-    if patch_state == 2 {
-        return 3;
+pub fn merge_pick(patch: Patch, has_stored: bool) -> Pick {
+    match patch {
+        Patch::Null => Pick::Removed,
+        Patch::Value => Pick::Patch,
+        Patch::Absent => {
+            if has_stored {
+                return Pick::Stored;
+            }
+            Pick::Default
+        }
     }
-    if patch_state == 1 {
-        return 2;
-    }
-    if has_stored {
-        return 1;
-    }
-    0
 }

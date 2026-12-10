@@ -14,19 +14,52 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = '2572645e'
+COMMIT = 'dc75b4738'
 SOURCES = ('src/backend/automation/action-requests.ts', 'src/shared/task-actions.ts',
            'src/shared/schedules.ts')
 BACKENDS = ('rust', 'llvm')
 MUTANTS = (
     ('command_limit', 'if count < 1 || count > command_max()', 'if count < 1 || count >= command_max()'),
-    ('c1_end', 's[i + 1] <= 159)\n        ||', 's[i + 1] < 159)\n        ||'),
-    ('session_tab', '|| has_control(session_id, start, end, false)',
-     '|| has_control(session_id, start, end, true)'),
-    ('idle_min', 'if !(within(idle_int, idle, idle_min(), idle_max())',
-     'if !(within(idle_int, idle, idle_min() + 1, idle_max())'),
-    ('stored_before_patch', 'if patch_state == 1 {', 'if patch_state == 1 && !has_stored {'),
+    ('c1_end', 'u8(s[i + 1]) <= 159)\n        ||', 'u8(s[i + 1]) < 159)\n        ||'),
+    ('session_tab', '|| has_control(session, start, end, false)',
+     '|| has_control(session, start, end, true)'),
+    ('idle_min', 'if !within(n.idle, field_min(Field::Idle), field_max(Field::Idle)) {',
+     'if !within(n.idle, field_min(Field::Idle) + 1, field_max(Field::Idle)) {'),
+    ('stored_before_patch', 'Patch::Value => { return Pick::Patch; }',
+     'Patch::Value => { if has_stored { return Pick::Stored; } return Pick::Patch; }'),
+    ('retry_before_idle', """    if !within(n.idle, field_min(Field::Idle), field_max(Field::Idle)) {
+        return Check::Range(Field::Idle);
+    }
+    if !within(n.retry, field_min(Field::RetryMax), field_max(Field::RetryMax)) {
+        return Check::Range(Field::RetryMax);
+    }
+""", """    if !within(n.retry, field_min(Field::RetryMax), field_max(Field::RetryMax)) {
+        return Check::Range(Field::RetryMax);
+    }
+    if !within(n.idle, field_min(Field::Idle), field_max(Field::Idle)) {
+        return Check::Range(Field::Idle);
+    }
+"""),
+    ('chain_before_deliver', """    let deliver_result: Check = deliver_check(deliver, session, prefix);
+""", """    let chain_first: Check = chain_check(chain);
+    if chain_first != Check::Ok {
+        return chain_first;
+    }
+    let deliver_result: Check = deliver_check(deliver, session, prefix);
+"""),
+    ('session_limit_199', 'units(session, start, end) > session_max()', 'units(session, start, end) > session_max() - 1'),
+    ('prefix_uses_session_max', 'if units(prefix, 0, usize(len(prefix))) > value_max() {',
+     'if units(prefix, 0, usize(len(prefix))) > session_max() {'),
+    ('null_chain_absent', """        Some(c) => {
+""", """        Some(c) => {
+            if c.depth == None && c.root == None && c.hour == None {
+                return Check::Ok;
+            }
+"""),
 )
 
 
@@ -84,10 +117,8 @@ def build(tools, source, target, backend):
     write_harness(harness, result['rs'])
     args = []
     if backend == 'llvm':
-        objects, error = tools.build_llvm_objects(result['ll'], 'actionmerge', str(target))
-        if error:
-            raise RuntimeError(error)
-        args = ['--cfg', 'llvm_backend', *objects]
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        args = llvm_lto.bench_link_args(clang, result['ll'], REPO / 'pruvc' / 'runtime.c', rustc=tools.RUSTC)
     runner = target / 'runner'
     subprocess.run([tools.RUSTC, '-O', '--edition', '2021', harness, '-o', runner, *args],
                    check=True, timeout=120)
@@ -163,12 +194,17 @@ def perf(runner, backend, rounds):
     for row in runner_output(runner, 'perf', str(rounds)).splitlines():
         lane, cell, ns = row.split()
         samples[lane, cell].append(int(ns))
-    for cell, count in (('command_L', 100_000), ('check_all_M', 100_000), ('merge_pick', 1_000_000)):
+    for cell, count in (('command_L', 100_000), ('check_all_M', 100_000), ('merge_pick', 1_000_000),
+                        ('numbers_M', 1_000_000)):
         hand, pruv = (samples[lane, cell] for lane in ('hand', 'pruv'))
         if len(hand) != rounds or len(pruv) != rounds:
             raise RuntimeError(f'incomplete perf samples for {cell}')
         h, p = statistics.median(hand), statistics.median(pruv)
         print(f'rs/{backend} {cell}: smoke n={count}, hand={h:g} ns, Pruv={p:g} ns, {p/h:.3f}x')
+        memory = {lane: runner_output(runner, 'mem', lane, cell).split() for lane in ('hand', 'pruv')}
+        print(f'rs/{backend} {cell}: ' + ', '.join(
+            f'{name} hand={memory["hand"][i]} Pruv={memory["pruv"][i]}'
+            for i, name in enumerate(('allocs', 'peak_heap_bytes', 'max_rss_bytes'))))
 
 
 def main():
@@ -191,7 +227,7 @@ def main():
         if args.only != 'perf':
             report = fixtures(work, args)
             cases = report['cases']
-            print(f"Lair {COMMIT}: {len(cases)} fixtures (seed {args.seed}), "
+            print(f"Lair {COMMIT}: {len(cases)} fixtures ({report['fixed']} fixed odd-input cases, seed {args.seed}), "
                   f"{report['kd1']} KD-1 differences between spec and original", flush=True)
             for example in report['kd1Examples']:
                 print(f"  {example['label']}: spec={example['expected']}, original={example['original']}")
