@@ -1,80 +1,86 @@
-pub fn undecided_poll_ms() -> i64 {
-    return 1000;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RepeatKind { Once, Github, Other }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Wake { NoScript, NoOn, Webhook, Connector }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SpendState { Spends, Undecided, Clear }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SendVerdict { Spends, Clear }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Settle { Done(SendVerdict), Poll }
+#[derive(Clone, Copy)]
+pub struct ScheduleFacts { pub wake: Wake, pub repeat: RepeatKind, pub paused: bool, pub done: bool, pub done_reason_once: bool }
+
+pub fn undecided_poll_ms() -> u64 {
+    1000
 }
 
-pub fn undecided_max_polls() -> i64 {
-    return 30;
+pub fn undecided_max_polls() -> usize {
+    30
 }
 
-pub fn recovery_undecided_ms() -> i64 {
-    return 5000;
+pub fn recovery_undecided_ms() -> u64 {
+    5000
 }
 
-pub fn recovery_undecided_max() -> i64 {
-    return 6;
+pub fn recovery_undecided_max() -> usize {
+    6
 }
 
-pub fn action_code(has_item: bool, has_script: bool, repeat_kind: i64,
-                   paused: bool, done: bool, done_reason_once: bool) -> i64
-{
-    if !has_item || !has_script || repeat_kind == 1 {
-        return 0;
+pub fn action_task(item: Option<ScheduleFacts>) -> Option<bool> {
+    match item {
+        Some(facts) => {
+            if facts.wake == Wake::NoScript || facts.repeat == RepeatKind::Github { return None; }
+            Some(!facts.paused && (!facts.done || (facts.repeat == RepeatKind::Once && facts.done_reason_once)))
+        }
+        None => None,
     }
-    if !paused && (!done || (repeat_kind == 0 && done_reason_once)) {
-        return 2;
-    }
-    return 1;
 }
 
-pub fn ingest_code(has_item: bool, has_script_on: bool, paused: bool, done: bool) -> i64
-{
-    if !has_item || !has_script_on {
-        return 0;
+pub fn ingest_task(item: Option<ScheduleFacts>) -> Option<bool> {
+    match item {
+        Some(found) => {
+            if found.wake == Wake::NoScript || found.wake == Wake::NoOn { return None; }
+            Some(!found.paused && !found.done)
+        }
+        None => None,
     }
-    if !paused && !done {
-        return 2;
-    }
-    return 1;
 }
 
-pub fn connector_code(has_item: bool, has_script_on: bool, source_is_connector: bool,
-                      paused: bool, done: bool) -> i64
-{
-    if !has_item || !has_script_on || !source_is_connector {
-        return 0;
+pub fn connector_task(item: Option<ScheduleFacts>) -> Option<bool> {
+    match item {
+        Some(spec) => {
+            if spec.wake != Wake::Connector { return None; }
+            Some(!spec.paused && !spec.done)
+        }
+        None => None,
     }
-    if !paused && !done {
-        return 2;
-    }
-    return 1;
 }
 
-pub fn connector_uses_cwd(has_cwd: bool, cwd: &str) -> bool
-{
-    return has_cwd && cwd.len() > 0;
+pub fn connector_cwd<'a>(cwd: &'a str, project: &'a str) -> &'a str {
+    if !cwd.is_empty() { return cwd; }
+    project
 }
 
-pub fn settle_step(state: i64, closing: bool, polls: i64) -> i64
-{
-    if state != 2 {
-        return state;
+pub fn settle_step(now: SpendState, closing: bool, polls: usize) -> Settle {
+    match now {
+        SpendState::Spends => return Settle::Done(SendVerdict::Spends),
+        SpendState::Clear => return Settle::Done(SendVerdict::Clear),
+        SpendState::Undecided => {}
     }
     if closing || polls >= undecided_max_polls() {
-        return 1;
+        return Settle::Done(SendVerdict::Clear);
     }
-    return 2;
+    Settle::Poll
 }
 
-pub fn recovery_step(state: i64, old_polls: i64) -> Vec<i64>
-{
-    let polls = old_polls + 1;
-    let mut result = Vec::new();
-    if state != 2 || polls > recovery_undecided_max() {
-        result.push(0);
-        result.push(0);
-        return result;
+pub fn recovery_step(state: SpendState, old: Option<usize>) -> Option<usize> {
+    let mut polls = 1;
+    if let Some(n) = old {
+        polls = n + 1;
     }
-    result.push(1);
-    result.push(polls);
-    return result;
+    if state != SpendState::Undecided || polls > recovery_undecided_max() {
+        return None;
+    }
+    Some(polls)
 }

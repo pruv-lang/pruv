@@ -1,26 +1,48 @@
 # winfit
 
-This benchmark ports the pure work-window geometry from Lair commit `8bd72631`,
-`src/desktop/work-window-state.ts`. The Node judge checks the copied source lines
-verbatim before stripping their TypeScript annotations and executing them.
+This benchmark ports the pure work-window parsing and geometry from Lair commit
+`dc75b4738`, `src/desktop/work-window-state.ts` (LMAP-ZN). The Node judge checks
+each source range by line number and sha256, then strips the TypeScript
+annotations from those lines and executes them.
 
 | Source lines | Port |
 | --- | --- |
-| 23, 26 | Window cap of 12 and visible dimensions of 200 × 120 |
-| 42, 44–52 | Integer coordinate range and window/slot validation |
-| 54–57 | Rectangle overlap and area |
-| 63–84 | First maximum-overlap area, then clamping or primary-area centring |
-| 107 | Load-time map/filter/slice as an ordered plan of original indices |
+| 25, 27, 30 | Window cap of 12, saved-id cap of 32, visible dimensions of 200 × 120 |
+| 48, 50–56, 60 | `window_ok`, `parse_window`: coordinate range, window and slot validation |
+| 57–59 | `utf16_units`, `id_ok`, `saved_ids`: the recent-target list |
+| 63–66 | `overlap`, `overlap_area` |
+| 72–93 | `fit_bounds`: first maximum-overlap area, then clamping or primary-area centring |
+| 116 | `window_plan`: load-time map/filter/slice as ordered original indices |
 
-The host owns Electron and screen access, JSON and file I/O, target IDs, maximized
-state, the host-known filter, and restore ordering. The judge prepares flags and
-rounded pixels, and the plan uses one output vector. Invalid work areas outside
-the integer domain return an empty vector. This guard is part of the port's
-interface. Parallel columns have equal lengths.
+`saved_ids` keeps string ids of 1 to 128 UTF-16 units and takes the last 32. A
+`saved` list is returned as is. A legacy `opened` list then drops the window's own
+target and appends it, so it can hold 33 ids. With neither list the result is the
+target alone.
+
+The host owns Electron and screen access, JSON and file I/O, the host-known filter
+and restore ordering. It decodes the JSON type facts into `RawWindow` (two bools,
+rounded pixels, `maximized`, an optional integer slot) and an `IdSource`, and drops
+non-string ids. A work area outside the integer domain returns `None`.
 
 The source can centre a window that extends beyond the primary work area. In
 that branch it uses the best-overlap area's dimensions to size the window and
 the primary work area to position it. Both lanes preserve that source bug.
+
+## Structure (hand Rust vs Pruv)
+
+| Item | hand/winfit.rs | root.pruv |
+| --- | --- | --- |
+| Types | `IdSource`, `Slot`, `Rect`, `RawWindow`, `Placement`, `Common` | the same six |
+| Constants | `max_windows` / `max_saved` / `max_id_units` (`usize`), pixel limits (`i64`) | same |
+| `window_ok`, `parse_window` | `RawWindow` -> `bool` / `Option<Placement>` | same |
+| `window_plan` | `&[RawWindow]` -> `Vec<usize>`, backward count then forward push | `Vec<RawWindow>` (read only), same two loops |
+| `utf16_units`, `id_ok` | byte walk over UTF-8 lead bytes | same |
+| `saved_ids` | `&[String]` -> `Vec<String>`, backward count then forward clone | `Vec<String>` (read only), same loops; `own` is the clone |
+| `min`, `max`, `round_half`, `clamp` | `i64` | same |
+| `overlap`, `overlap_area`, `valid_rect` | `Rect` by value | same |
+| `fit_bounds` | `(Rect, &[Rect])` -> `Option<Rect>` | `(Rect, Vec<Rect>)` (read only) |
+
+Structure differences: 0.
 
 ## Running
 
@@ -33,8 +55,8 @@ python3 bench/l3/winfit/run.py --only mutants
 python3 bench/l3/winfit/run.py --only perf
 ```
 
-Without `--lair-copy DIR`, the runner reads the pinned source with `git show` under
-`LAIR_REPO` (default `~/Projects/lair`). The runner builds the Rust compiler
+The runner reads the pinned source with `git show` under `LAIR_REPO` (default
+`~/Projects/lair`), or from `--lair-copy DIR` (layout `DIR/src/...`). The runner builds the Rust compiler
 offline. Set `PRUVC_RS` to the path of an existing compiler or `CLANG` to select
 Clang. Use `--seed` and `--random` to vary the generated fixtures.
 A fresh compiler build by `run.py` can hit its 600-second limit; set `PRUVC_RS`
@@ -42,43 +64,51 @@ to an already built compiler to avoid this.
 
 ## Known differences
 
-| ID | Raw values rejected by TypeScript and accepted after host rounding |
+| ID | Difference |
 | --- | --- |
-| KD-1 | Width or height in `[99.5, 100)` |
-| KD-2 | A coordinate or dimension with `100000 < abs(value) <= 100000.5` when it rounds inside the range |
+| KD-1 | Width or height in `[99.5, 100)` is rejected by TypeScript and accepted after host rounding |
+| KD-2 | A coordinate or dimension with `100000 < abs(value) <= 100000.5` is rejected by TypeScript and accepted when it rounds inside the range |
+| KD-3 | An id with a lone surrogate cannot be a Rust `String`; the host keeps it out of the list the ports see |
 
-The judge evaluates each KD using the reference on rounded inputs and applies
-the same rule to the load-time list. Fit cases use integer work areas.
+The judge evaluates each KD with the reference on the input the ports receive.
+Fit cases use integer work areas.
 
 ## Proof and back ends
 
-All cells are active on rs/rust and rs/llvm. The fit contract checks the empty
-and invalid cases and checks dimensions and placement against a work-area
-witness for valid inputs. Proving that this witness is the first maximum-overlap
-area produced `verify_unknown` for invariant preservation and the
-postcondition. The Node judge checks that selection, including ties. The plan
-contract proves the cap, accepted indices, strict ordering, and the empty-result
-condition. The suffix-coverage invariant also produced `verify_unknown`
-under the runner. The judge checks the complete selection and order.
+All cells are active on rs/rust and rs/llvm. `window_ok` and `parse_window` state
+acceptance and the copied fields. The plan contract proves the cap, that every
+index is an accepted window, strict ordering, and that an empty result means no
+window is accepted. It does not prove the other direction (every accepted window
+among the last 12 accepted ones is listed): that invariant gave `verify_unknown`
+before the re-port too, and the judge checks the complete list. `saved_ids` proves
+its length bounds per source; content and order are checked by the judge. The fit
+contract states when the result is `None` and checks dimensions and placement
+against a work-area witness; that the witness is the first maximum-overlap area is
+checked by the judge. The old `len(result) == 0 || len(result) == 4` ensures has no
+counterpart with `Option<Rect>`.
 
 | Back end | Fixtures per lane | Unexplained differences | Mutants killed |
 | --- | ---: | ---: | ---: |
-| rs/rust | 600 | 0 | 5/5 |
-| rs/llvm | 600 | 0 | 5/5 |
+| rs/rust | 1305 | 0 | 11/11 |
+| rs/llvm | 1305 | 0 | 11/11 |
 
-The smoke cells alternate hand/Pruv lane order each round and report medians.
-They have no acceptance threshold. Values are Pruv/hand time ratios (smoke, PC
-Linux, loaded; owed to REMEAS-n).
+Perf smoke (PC Linux, tree d6026917 + LMAP-ZN, 9 alternating rounds, 2026-12-10).
+Time is Pruv/hand; memory is allocations per call and peak heap bytes, hand / Pruv.
+Cells over 1.0x have rows LMAPZN-P1..P4 in the gap list.
 
-| Cell | rs/rust | rs/llvm |
-| --- | --- | --- |
-| fit_bounds M (4 areas) | 0.729 | 0.958 |
-| parse_window_plan M (20 windows) | 0.913 | 0.979 |
+| Cell | rs/rust time | rs/rust memory | rs/llvm time | rs/llvm memory |
+| --- | ---: | --- | ---: | --- |
+| fit_bounds M (4 areas) | 0.997 | 0 / 0 allocs | 2.935 | 0 / 1 allocs, 0 / 128 B |
+| window_plan M (20 windows) | 1.010 | 3 / 3 allocs, 192 / 192 B | 2.421 | 3 / 4 allocs, 192 / 1472 B |
+| saved_ids M (40 ids) | 0.949 | 36 / 36 allocs, 2013 / 2013 B | 1.061 | 36 / 36 allocs, 2013 / 2013 B |
 
-## Perf (PC Linux, REMEAS-7, K=5)
+The rs/llvm cost of the first two cells is the generated binding copying the record
+Vec into a new view Vec on every call.
+
+## Perf history: old pin 8bd72631 and old i64 shapes (PC Linux, REMEAS-7, K=5)
 
 Measured 2026-12-06 on main 24a2956d, perf mode of run.py with the harness's default round count; WSL 1-min load 1.4-1.5 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+median (min-max) of the per-run ratios.
 
 | back end | cell | ratio | verdict |
 |---|---|---|---|

@@ -4,12 +4,28 @@ import { pathToFileURL } from 'node:url';
 
 const [lair, casesPath] = process.argv.slice(2);
 const oracle = await import(pathToFileURL(join(lair, 'lair.ts')).href);
-const states = ['spends', 'clear', 'undecided'];
-const repeats = ['once', 'github', 'other'];
-const verdict = record => record === undefined ? 0 : record.enabled ? 2 : 1;
+const connector = { source: 'connector', command: 'fixture' };
+const verdict = record => record === undefined ? 'none' : String(record.enabled);
 const flag = word => word === '1';
 const projectPath = '/project';
-const connector = { source: 'connector', command: 'fixture' };
+const scripts = {
+  noscript: undefined,
+  noon: { url: 'fixture' },
+  webhook: { url: 'fixture', on: { source: 'webhook' } },
+  connector: { url: 'fixture', on: connector },
+};
+const text = word => Buffer.from(word === '-' ? '' : word, 'hex').toString('utf8');
+const hex = value => Buffer.from(value, 'utf8').toString('hex') || '-';
+
+// `-` is an absent item, else `wake repeat paused done doneReasonOnce`.
+function schedule([wake, repeat, paused, done, once]) {
+  if (wake === '-') return undefined;
+  if (!(wake in scripts)) throw new Error('unknown wake ' + wake);
+  return {
+    projectPath, script: scripts[wake], repeat: { kind: repeat },
+    paused: flag(paused), done: flag(done), doneReason: flag(once) ? 'once' : 'other',
+  };
+}
 
 async function settle(state, closing, polls) {
   // Beyond the cap the host cannot reach another iteration. The cap
@@ -28,7 +44,7 @@ async function settle(state, closing, polls) {
       () => waits < target ? 'undecided' : waits === target ? state : 'clear',
       () => waits === target && closing,
     );
-    return waits > target ? 2 : states.indexOf(result);
+    return waits > target ? 'poll' : 'done ' + result;
   } finally {
     globalThis.setTimeout = setTimeout;
   }
@@ -36,7 +52,6 @@ async function settle(state, closing, polls) {
 
 async function one(line) {
   const [tag, ...words] = line.split(' ');
-  const [hasItem, hasScript, third, fourth, fifth, sixth] = words.map(flag);
   switch (tag) {
     case 'T':
       return [
@@ -44,38 +59,26 @@ async function one(line) {
         oracle.RECOVERY_UNDECIDED_MS, oracle.RECOVERY_UNDECIDED_MAX,
       ].join(',');
     case 'A':
-      return verdict(oracle.actionTask(hasItem ? {
-        projectPath, repeat: { kind: repeats[Number(words[2])] },
-        script: hasScript ? { url: 'fixture' } : undefined,
-        paused: fourth, done: fifth, doneReason: sixth ? 'once' : 'other',
-      } : undefined));
+      return verdict(oracle.actionTask(schedule(words)));
     case 'I':
-      return verdict(oracle.ingestTask(hasItem ? {
-        script: { on: hasScript ? connector : undefined }, paused: third, done: fourth,
-      } : undefined));
+      return verdict(oracle.ingestTask(schedule(words)));
     case 'C':
-      return verdict(oracle.connectorSpec(hasItem ? {
-        projectPath, paused: fourth, done: fifth,
-        script: { on: hasScript ? { ...connector, source: third ? 'connector' : 'webhook' } : undefined },
-      } : undefined));
+      return verdict(oracle.connectorSpec(schedule(words)));
     case 'D': {
-      const cwd = Buffer.from(words[1] === '-' ? '' : words[1], 'hex').toString('utf8');
-      if (cwd === projectPath) throw new Error('cwd must differ from the project path');
-      const on = hasItem ? { ...connector, cwd } : connector;
-      const record = oracle.connectorSpec({ projectPath, script: { on } });
-      if (record.cwd === projectPath) return 0;
-      if (hasItem && record.cwd === cwd) return 1;
-      throw new Error('unexpected connector cwd');
+      // `absent` is a connector without a cwd; the ports receive it as "".
+      const on = words[0] === 'absent' ? connector : { ...connector, cwd: text(words[0]) };
+      return hex(oracle.connectorSpec({ projectPath, script: { on } }).cwd);
     }
     case 'S':
-      return settle(states[Number(words[0])], hasScript, BigInt(words[2]));
+      return settle(words[0], flag(words[1]), BigInt(words[2]));
     case 'R': {
       const id = 'fixture';
-      const old = Number(words[1]);
       oracle.recoveryPolls.clear();
-      if (old !== 0) oracle.recoveryPolls.set(id, old);
-      const wait = oracle.recoveryShouldWait(id, states[Number(words[0])]);
-      return [Number(wait), oracle.recoveryPolls.get(id) ?? 0].join(',');
+      if (words[1] !== '-') oracle.recoveryPolls.set(id, Number(words[1]));
+      const wait = oracle.recoveryShouldWait(id, words[0]);
+      const stored = oracle.recoveryPolls.get(id);
+      if (wait !== (stored !== undefined)) throw new Error('answer and stored count disagree');
+      return wait ? 'some ' + stored : 'none';
     }
     default:
       throw new Error('unknown case ' + line);

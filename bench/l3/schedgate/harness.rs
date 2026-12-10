@@ -13,24 +13,34 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+
+fn grew(size: usize) {
+    ALLOCS.fetch_add(1, Ordering::Relaxed);
+    let live = LIVE.fetch_add(size as u64, Ordering::Relaxed) + size as u64;
+    PEAK.fetch_max(live, Ordering::Relaxed);
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        grew(layout.size());
         System.alloc(layout)
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        grew(layout.size());
         System.alloc_zeroed(layout)
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         System.dealloc(ptr, layout);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        grew(size);
+        LIVE.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         System.realloc(ptr, layout, size)
     }
 }
@@ -45,7 +55,7 @@ impl<'a> Words<'a> {
         self.0.next().expect("missing case token")
     }
 
-    fn number(&mut self) -> i64 {
+    fn number(&mut self) -> usize {
         self.word().parse().unwrap()
     }
 
@@ -55,7 +65,7 @@ impl<'a> Words<'a> {
 }
 
 fn decode(word: &str) -> String {
-    let hex = if word == "-" { "" } else { word };
+    let hex = if word == "-" || word == "absent" { "" } else { word };
     assert_eq!(hex.len() % 2, 0);
     String::from_utf8(
         (0..hex.len())
@@ -66,49 +76,141 @@ fn decode(word: &str) -> String {
     .unwrap()
 }
 
-fn numbers(values: &[i64]) -> String {
-    values.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+fn hex(text: &str) -> String {
+    if text.is_empty() {
+        return "-".into();
+    }
+    text.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
-macro_rules! case {
-    ($lane:ident, $line:expr) => {{
-        let mut w = Words($line.split_ascii_whitespace());
-        let output = match w.word() {
-            "T" => numbers(&[
-                $lane::undecided_poll_ms(),
-                $lane::undecided_max_polls(),
-                $lane::recovery_undecided_ms(),
-                $lane::recovery_undecided_max(),
-            ]),
-            "A" => $lane::action_code(
-                w.flag(), w.flag(), w.number(), w.flag(), w.flag(), w.flag(),
-            ).to_string(),
-            "I" => $lane::ingest_code(w.flag(), w.flag(), w.flag(), w.flag()).to_string(),
-            "C" => $lane::connector_code(
-                w.flag(), w.flag(), w.flag(), w.flag(), w.flag(),
-            ).to_string(),
-            "D" => {
-                let has_cwd = w.flag();
-                let cwd = decode(w.word());
-                u8::from($lane::connector_uses_cwd(has_cwd, &cwd)).to_string()
+fn task(result: Option<bool>) -> String {
+    result.map_or("none".into(), |enabled| enabled.to_string())
+}
+
+// Each lane has its own types; case words and perf indices become them only here.
+macro_rules! lane {
+    ($module:ident, $lane:ident) => {
+        mod $module {
+            use super::*;
+            use super::$lane as m;
+
+            fn wake(word: &str) -> m::Wake {
+                match word {
+                    "noscript" => m::Wake::NoScript,
+                    "noon" => m::Wake::NoOn,
+                    "webhook" => m::Wake::Webhook,
+                    "connector" => m::Wake::Connector,
+                    _ => panic!("unknown wake {word}"),
+                }
             }
-            "S" => $lane::settle_step(w.number(), w.flag(), w.number()).to_string(),
-            "R" => numbers($lane::recovery_step(w.number(), w.number()).as_slice()),
-            tag => panic!("unknown case {tag}"),
-        };
-        assert!(w.0.next().is_none(), "extra case tokens");
-        output
-    }};
+
+            fn repeat(word: &str) -> m::RepeatKind {
+                match word {
+                    "once" => m::RepeatKind::Once,
+                    "github" => m::RepeatKind::Github,
+                    "other" => m::RepeatKind::Other,
+                    _ => panic!("unknown repeat {word}"),
+                }
+            }
+
+            fn state(word: &str) -> m::SpendState {
+                match word {
+                    "spends" => m::SpendState::Spends,
+                    "clear" => m::SpendState::Clear,
+                    "undecided" => m::SpendState::Undecided,
+                    _ => panic!("unknown state {word}"),
+                }
+            }
+
+            fn facts(w: &mut Words) -> Option<m::ScheduleFacts> {
+                let first = w.word();
+                if first == "-" {
+                    return None;
+                }
+                Some(m::ScheduleFacts {
+                    wake: wake(first), repeat: repeat(w.word()),
+                    paused: w.flag(), done: w.flag(), done_reason_once: w.flag(),
+                })
+            }
+
+            fn verdict(settle: m::Settle) -> u8 {
+                match settle {
+                    m::Settle::Done(m::SendVerdict::Spends) => 0,
+                    m::Settle::Done(m::SendVerdict::Clear) => 1,
+                    m::Settle::Poll => 2,
+                }
+            }
+
+            pub fn case(line: &str) -> String {
+                let mut w = Words(line.split_ascii_whitespace());
+                let output = match w.word() {
+                    "T" => format!("{},{},{},{}", m::undecided_poll_ms(), m::undecided_max_polls(),
+                                   m::recovery_undecided_ms(), m::recovery_undecided_max()),
+                    "A" => task(m::action_task(facts(&mut w))),
+                    "I" => task(m::ingest_task(facts(&mut w))),
+                    "C" => task(m::connector_task(facts(&mut w))),
+                    "D" => {
+                        let cwd = decode(w.word());
+                        hex(m::connector_cwd(&cwd, "/project"))
+                    }
+                    "S" => {
+                        let now = state(w.word());
+                        let closing = w.flag();
+                        ["done spends", "done clear", "poll"][verdict(m::settle_step(now, closing, w.number())) as usize].into()
+                    }
+                    "R" => {
+                        let now = state(w.word());
+                        let old = match w.word() { "-" => None, n => Some(n.parse().unwrap()) };
+                        m::recovery_step(now, old).map_or("none".into(), |n: usize| format!("some {n}"))
+                    }
+                    tag => panic!("unknown case {tag}"),
+                };
+                assert!(w.0.next().is_none(), "extra case tokens");
+                output
+            }
+
+            // Perf inputs are unpacked from the call index; the port calls take the typed values.
+            pub fn action(i: usize) -> Option<bool> {
+                let bits = i / 3;
+                let wake = [m::Wake::NoScript, m::Wake::NoOn, m::Wake::Webhook, m::Wake::Connector][bits & 3];
+                let item = (bits & 32 == 0).then(|| m::ScheduleFacts {
+                    wake,
+                    repeat: [m::RepeatKind::Once, m::RepeatKind::Github, m::RepeatKind::Other][i % 3],
+                    paused: bits & 4 != 0, done: bits & 8 != 0, done_reason_once: bits & 16 != 0,
+                });
+                m::action_task(black_box(item))
+            }
+
+            pub fn recovery(i: usize) -> Option<usize> {
+                let now = [m::SpendState::Spends, m::SpendState::Clear, m::SpendState::Undecided][i % 3];
+                let old = (i / 3) % 7;
+                let (now, old) = black_box((now, (old != 0).then_some(old)));
+                m::recovery_step(now, old)
+            }
+
+            pub fn settle(i: usize) -> u8 {
+                let now = [m::SpendState::Spends, m::SpendState::Clear, m::SpendState::Undecided][i % 3];
+                let (now, closing, polls) = black_box((now, i & 8 != 0, (i / 3) % 33));
+                verdict(m::settle_step(now, closing, polls))
+            }
+        }
+    };
 }
 
-fn measure<T>(output: &mut [T], call: &impl Fn(usize) -> T) -> (u128, u64) {
+lane!(hand_lane, hand);
+#[cfg(not(hand_only))]
+lane!(sol_lane, sol);
+
+fn measure<T>(output: &mut [T], call: &impl Fn(usize) -> T) -> (u128, u64, u64) {
     let before = ALLOCS.load(Ordering::Relaxed);
+    let live = LIVE.load(Ordering::Relaxed);
+    PEAK.store(live, Ordering::Relaxed);
     let start = Instant::now();
     for (i, result) in output.iter_mut().enumerate() {
         *result = black_box(call(i));
     }
     let elapsed = start.elapsed().as_nanos();
-    (elapsed, ALLOCS.load(Ordering::Relaxed) - before)
+    (elapsed, ALLOCS.load(Ordering::Relaxed) - before, PEAK.load(Ordering::Relaxed) - live)
 }
 
 fn perf<T: Copy + Default + Eq + std::fmt::Debug>(
@@ -137,41 +239,17 @@ fn perf<T: Copy + Default + Eq + std::fmt::Debug>(
         let hi = samples.iter().map(|sample| sample.1).max().unwrap();
         let low_ns = samples[(rounds - 1) / 2].0;
         let high_ns = samples[rounds / 2].0;
-        println!("{name} {lane} {} {lo} {hi}", (low_ns + high_ns) / 2);
+        let peak = samples.iter().map(|sample| sample.2).max().unwrap();
+        println!("{name} {lane} {} {lo} {hi} {peak}", (low_ns + high_ns) / 2);
     }
-}
-
-fn action_inputs(i: usize) -> (bool, bool, i64, bool, bool, bool) {
-    let bits = i / 3;
-    black_box((
-        bits & 1 != 0, bits & 2 != 0, (i % 3) as i64,
-        bits & 4 != 0, bits & 8 != 0, bits & 16 != 0,
-    ))
-}
-
-fn recovery_inputs(i: usize) -> (i64, i64) {
-    black_box(((i % 3) as i64, ((i / 3) % 7) as i64))
 }
 
 #[cfg(not(hand_only))]
 fn run_perf(rounds: usize, cell: &str) {
     assert_eq!(cell, "M");
-    perf("action_code", rounds, |i| {
-        let (item, script, kind, paused, done, once) = action_inputs(i);
-        hand::action_code(item, script, kind, paused, done, once)
-    }, |i| {
-        let (item, script, kind, paused, done, once) = action_inputs(i);
-        sol::action_code(item, script, kind, paused, done, once)
-    });
-    perf("recovery_step", rounds, |i| {
-        let (state, old_polls) = recovery_inputs(i);
-        let output = black_box(hand::recovery_step(state, old_polls));
-        <[i64; 2]>::try_from(output.as_slice()).unwrap()
-    }, |i| {
-        let (state, old_polls) = recovery_inputs(i);
-        let output = black_box(sol::recovery_step(state, old_polls));
-        <[i64; 2]>::try_from(output.as_slice()).unwrap()
-    });
+    perf("action_task", rounds, hand_lane::action, sol_lane::action);
+    perf("recovery_step", rounds, hand_lane::recovery, sol_lane::recovery);
+    perf("settle_step", rounds, hand_lane::settle, sol_lane::settle);
 }
 
 fn main() {
@@ -181,9 +259,9 @@ fn main() {
             let input = std::fs::read_to_string(&args[2]).unwrap();
             for line in input.lines() {
                 #[cfg(hand_only)]
-                println!("{}", case!(hand, line));
+                println!("{}", hand_lane::case(line));
                 #[cfg(not(hand_only))]
-                println!("{}\t{}", case!(hand, line), case!(sol, line));
+                println!("{}\t{}", hand_lane::case(line), sol_lane::case(line));
             }
         }
         #[cfg(not(hand_only))]
