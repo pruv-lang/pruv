@@ -1375,6 +1375,45 @@ fn conv_blank(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str
     }
 }
 
+/// GAPFIX-31: the shim view of host-view element `e` (record `elem`) whose nested record vectors `nested`
+/// (llvmgen::host_view_nested) are the hand buffers themselves (`pruv__view_host`, host layout: the body reads them only
+/// through `len` and the nested shims). Other fields keep their (touch-pruned) views.
+fn hv_nested_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, elem: &str, nested: &[crate::llvmgen::HvNested],
+                  touch: Option<&crate::elem_touch::Touch>) -> String {
+    let Some(TypeDecl::Struct(s)) = tt.decl(elem) else { return conv_view(tt, shared, elem, "e") };
+    let fields: Vec<_> = s.fields.iter().map(|fd| {
+        let fx = format!("(&e.{})", fd.name);
+        let here: Vec<&crate::llvmgen::HvNested> = nested.iter().filter(|n| n.field == fd.name).collect();
+        let v = if here.iter().any(|n| n.variant.is_none()) {
+            format!("pruv__view_host({fx})")
+        } else if !here.is_empty() && crate::llvmgen::host_option_payload(&fd.ty).is_some() {
+            format!("match &e.{} {{ ::std::option::Option::Some(v0) => pe::PruvOption::Some(pruv__view_host(v0)), ::std::option::Option::None => pe::PruvOption::None }}", fd.name)
+        } else if let (false, Some(en)) = (here.is_empty(), crate::llvmgen::host_field_enum(tt, &fd.ty)) {
+            let name = &en.name;
+            let arms: Vec<_> = en.variants.iter().map(|var| {
+                if var.fields.is_empty() { return format!("{name}::{0} => pe::{name}::{0}", var.name); }
+                let ns: Vec<_> = (0..var.fields.len()).map(|i| format!("v{i}")).collect();
+                let vs: Vec<_> = var.fields.iter().enumerate().map(|(i, vf)| {
+                    if here.iter().any(|n| n.variant.as_deref() == Some(var.name.as_str()) && n.at == i) { format!("pruv__view_host(v{i})") }
+                    else { conv_view(tt, shared, &vf.ty, &ns[i]) }
+                }).collect();
+                format!("{name}::{}({}) => pe::{name}::{}({})", var.name, ns.join(", "), var.name, vs.join(", "))
+            }).collect();
+            format!("match &e.{} {{ {} }}", fd.name, arms.join(", "))
+        } else {
+            match touch {
+                Some(t) if !t.is_all() => match t.field(&fd.name) {
+                    Some(ft) => conv_view_touch(tt, shared, &fd.ty, &fx, ft),
+                    None => conv_blank(tt, shared, &fd.ty, &fx),
+                },
+                _ => conv_view(tt, shared, &fd.ty, &fx),
+            }
+        };
+        format!("{}: {v}", fd.name)
+    }).collect();
+    format!("pe::{elem} {{ {} }}", fields.join(", "))
+}
+
 /// GAPFIX-14c5 A1-core: move the hand value `x` into its `pruv_elements` mirror; every buffer moves (the
 /// `pruv__strings_take` rule: Rust allocator, cap 0 -> null).
 fn conv_move(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str, x: &str) -> String {
@@ -1757,6 +1796,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     };
     // GAPFIX-23: read record-vector entry parameters passed as host views (llvmgen::host_view_params)
     let host_views = crate::llvmgen::host_view_params(prog, &tt, verified);
+    // GAPFIX-31: their nested record vectors that cross as host buffers (llvmgen::host_view_nested)
+    let host_nested = crate::llvmgen::host_view_nested(prog, &tt, &host_views);
     let mut hv_shims: Vec<String> = Vec::new();
     if !prog.types.is_empty() {
         let vector_elements = prog.types.iter().flat_map(TypeDecl::all_fields)
@@ -2180,6 +2221,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut uses_keep = false;
         let mut hv_keep = false;
         let mut hv_slots: Vec<String> = Vec::new();
+        let mut hv_nested_slots: Vec<String> = Vec::new();
         for p in &f.params {
             if crate::llvmgen::host_inout_string(p) {
                 // LG7-9 (R-6g-14a): the `__typed` entry takes the String unchecked, so its 2^40 length bound is checked
@@ -2308,7 +2350,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 // closure first and view them unchecked; later direct fields keep checked views and nested builders
                 // check their inner buffers (`too_long` exits the process, so no view is dropped on an unwind path).
                 // LTO inlines the whole shim into the reading loop (the mirror slot's unread fields become dead stores)
+                let nested = host_nested.get(&(f.name.clone(), p.name.clone()));
                 let v = match touch.get(&(f.name.clone(), p.name.clone())) {
+                    // GAPFIX-31: a nested record vector crosses as the hand buffer (hv_nested_view); the body views
+                    // its elements one by one through the nested shims below
+                    _ if nested.is_some() => hv_nested_view(&tt, &shared_records, elem, nested.unwrap(), touch.get(&(f.name.clone(), p.name.clone()))),
                     Some(t) => conv_view_touch(&tt, &shared_records, elem, "e", t),
                     None => match tt.decl(elem) {
                         Some(TypeDecl::Struct(s)) if crate::llvmgen::host_record_any(&tt, elem).is_some() && !shared_records.contains(elem) => {
@@ -2343,6 +2389,30 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{elem} = &*(base as *const {elem}).add(i as usize);\n    {ck}{k}\n    (out as *mut pruv_elements::{elem}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
                     conv_expr_path(&v)));
                 hv_slots.push(shim);
+                if nested.is_some() && !hv_shims.iter().any(|x| x.contains("fn pruv__view_host")) {
+                    // GAPFIX-31: a nested record vector of a host-view element as the hand buffer itself (`{data, len,
+                    // len}` in the host element layout); the LLVM body reads only its length and views element i
+                    // through a nested shim
+                    hv_shims.push("#[allow(dead_code, clippy::all)]\n#[inline(always)]\nunsafe fn pruv__view_host<T, U>(s: &[U]) -> pruv_owned::PruvOwned<T> {\n    pruv_conv::pruv_ck(s.len());\n    let raw = pruv_owned::PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };\n    unsafe { pruv_owned::PruvOwned::from_pruv(raw) }\n}".to_string());
+                }
+                for (j, n) in nested.into_iter().flatten().enumerate() {
+                    let sym = crate::llvmgen::host_view_nested_shim(&sp, &f.name, &p.name, j);
+                    let shim = format!("{sym}__t");
+                    let e2 = n.elem.as_str();
+                    let v = match tt.decl(e2) {
+                        Some(TypeDecl::Struct(s)) if crate::llvmgen::host_record_any(&tt, e2).is_some() && !shared_records.contains(e2) => {
+                            let fields: Vec<_> = s.fields.iter().map(|x| format!("{}: {}", x.name, conv_view(&tt, &shared_records, &x.ty, &format!("(&e.{})", x.name)))).collect();
+                            format!("pe::{e2} {{ {} }}", fields.join(", "))
+                        }
+                        _ => conv_view(&tt, &shared_records, e2, "e"),
+                    };
+                    let keeps = view_keeps(&tt, &shared_records, &v, &mut Default::default());
+                    hv_keep |= keeps;
+                    let k = if keeps { "let k = &mut *(k as *mut pruv_conv::Keep);" } else { "let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;" };
+                    hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{e2} = &*(base as *const {e2}).add(i as usize);\n    {k}\n    (out as *mut pruv_elements::{e2}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
+                        conv_expr_path(&v)));
+                    hv_nested_slots.push(shim);
+                }
             } else if let Some(elem) = mirror_vec_elem(&tt, &p.ty).filter(|_| crate::llvmgen::host_descriptor(&tt, &p.ty)) {
                 // GAPFIX-14c5 A1-core: read `&Vec<R>` -> an array of element views; take `Vec<R>` -> elements move
                 if p.take {
@@ -2661,6 +2731,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 body.push("if pruv__out.tag != 0 { Ok(pruv__out.value) } else { Err(pruv__out.value) }".to_string());
             }
         }
+        // GAPFIX-31: the nested shims follow the parameters' own (llvmgen weak forwarders use the same order)
+        hv_slots.extend(hv_nested_slots);
         if !hv_slots.is_empty() {
             hv_shims.push(format!("#[allow(non_upper_case_globals)]\nstatic {}: [unsafe extern \"C\" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); {}] = [{}];",
                 hv_table_name(&f.name), hv_slots.len(), hv_slots.join(", ")));

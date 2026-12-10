@@ -1,0 +1,111 @@
+// GAPFIX-31: nested record vectors of a host-view element on rs/llvm. A `Vec<Thread>` inside a read `Vec<Row>` entry
+// parameter (an enum payload, an `Option<Vec<Thread>>` field, a plain `Vec<Thread>` field) crosses as the host buffer
+// itself (no per-call array): the body reads it only through `len` and `vec_get`, each `vec_get` viewing one element
+// through a nested shim. Also through a callee the root reaches whole (host-view clone), and an entry that passes the
+// nested list whole to a callee (keeps the mirror array path). Same results on both back ends; the harness counts Rust
+// allocations around read-only calls of the nested-buffer entries (0 after the first call).
+pub struct Thread { source: String, n: i64 }
+pub enum Threads { Absent, Listed(threads: Vec<Thread>), Other(text: String) }
+pub struct Row { id: String, threads: Threads, opt: Option<Vec<Thread>>, plain: Vec<Thread> }
+
+fn add(c: i64, d: i64) -> i64 {
+  if c < 0 || c > 1000000 || d < 0 || d > 1000000 { return c; }
+  return c + d;
+}
+
+// sum of len(source) + n over the listed threads of every row (n clamped to 0..1000)
+pub fn listed_total(rows: Vec<Row>) -> i64 {
+  let mut c: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows)
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i64(i));
+    match row.threads {
+      Threads::Absent => {}
+      Threads::Other(text) => { c = add(c, i64(len(text)) * 0 + 1000); }
+      Threads::Listed(ts) => {
+        let mut j: usize = 0;
+        while j < len(ts)
+          invariant j <= len(ts)
+          decreases len(ts) - j
+        {
+          let t: ref Thread = vec_get::<Thread>(ts, i64(j));
+          let n: i64 = if t.n >= 0 && t.n < 1000 { t.n } else { 0 };
+          c = add(c, add(i64(len(t.source)), n));
+          j = j + 1;
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return c;
+}
+
+// the same over `opt` (None counts 7) and `plain` (the field read directly)
+pub fn opt_plain(rows: Vec<Row>) -> i64 {
+  let mut c: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows)
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i64(i));
+    if len(row.id) > 0 { c = add(c, 1); }
+    match row.opt {
+      None => { c = add(c, 7); }
+      Some(ts) => {
+        let mut j: usize = 0;
+        while j < len(ts)
+          invariant j <= len(ts)
+          decreases len(ts) - j
+        {
+          let t: ref Thread = vec_get::<Thread>(ts, i64(j));
+          c = add(c, i64(len(t.source)) * 10);
+          j = j + 1;
+        }
+      }
+    }
+    let mut k: usize = 0;
+    while k < len(row.plain)
+      invariant k <= len(row.plain)
+      decreases len(row.plain) - k
+    {
+      let p: ref Thread = vec_get::<Thread>(row.plain, i64(k));
+      let n: i64 = if p.n >= 0 && p.n < 1000 { p.n } else { 0 };
+      c = add(c, n * 100);
+      k = k + 1;
+    }
+    i = i + 1;
+  }
+  return c;
+}
+
+// the root passed whole to a callee: the callee's host-view clone reads the nested buffers
+pub fn via_callee(rows: Vec<Row>) -> i64 {
+  return add(listed_total(rows), 5);
+}
+
+fn thread_count(ts: Vec<Thread>) -> i64 {
+  if len(ts) > 1000 { return 0; }
+  return i64(len(ts));
+}
+
+// the nested list passed whole to a callee: not a nested host buffer (the mirror array path)
+pub fn passed_whole(rows: Vec<Row>) -> i64 {
+  let mut c: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows)
+    decreases len(rows) - i
+  {
+    let row: ref Row = vec_get::<Row>(rows, i64(i));
+    match row.threads {
+      Threads::Listed(ts) => { c = add(c, thread_count(ts)); }
+      _ => {}
+    }
+    i = i + 1;
+  }
+  return c;
+}

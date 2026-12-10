@@ -2926,7 +2926,7 @@ runtime|runtime/g15_rt_vec_nested_shapes [default]	2 cases: exit 2	llvm=91b18476
 runtime|runtime/g16_rt_deep_entry_result [--no-verify]	2 cases: exit 2	llvm=2588bf5cd0d4	rust=983e78caefec
 runtime|runtime/g16_rt_deep_entry_result [default]	2 cases: exit 2	llvm=16e9d13e481d	rust=53c288a45694
 runtime|runtime/g16_rt_f64_elements [--no-verify]	2 cases: exit 2	llvm=ccc5665c290b	rust=bdb9db1e3ee6
-runtime|runtime/g16_rt_f64_elements [default]	2 cases: exit 2	llvm=eed93e3bf849	rust=ef1cbf918abe
+runtime|runtime/g16_rt_f64_elements [default]	2 cases: exit 2	llvm=b13db8d9085c	rust=ef1cbf918abe
 runtime|runtime/g16_rt_f64_records [--no-verify]	2 cases: exit 2	llvm=f5a05b5267cb	rust=9227d1b8c000
 runtime|runtime/g16_rt_f64_records [default]	2 cases: exit 2	llvm=ff7ef27e2b36	rust=0ee670bb950a
 runtime|runtime/g16_rt_map_peer [--no-verify]	2 cases: exit 2	llvm=4ec1af6e8abf	rust=7b9a361c55a5
@@ -3556,7 +3556,8 @@ runtime|runtime/gapfix2_entry_view_bad [default]	2 cases: exit 2	llvm=625af870e4
 runtime|runtime/gapfix2_entry_views [--no-verify]	2 cases: exit 2	llvm=d0c1492c26f5	rust=6f91ba156d66
 runtime|runtime/gapfix2_entry_views [default]	2 cases: exit 2	llvm=c0e2d00c45fe	rust=664d14975475
 runtime|runtime/gapfix30_rt_entry_shapes [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=643419b6fff3	rust=7385cdb96fe7
-runtime|runtime/gapfix30_rt_entry_shapes [default]	2 cases: exit 2	llvm=55a6754d413f	rust=ef764abef77c
+runtime|runtime/gapfix30_rt_entry_shapes [default]	2 cases: exit 2	llvm=0b57e55b9c71	rust=ef764abef77c
+runtime|runtime/gapfix31_rt_nested_hostview [default]	2 cases: exit 2	llvm=cec7da0f7706	rust=66352dfc9d22
 runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=252136e8f803	rust=f06612aaf8a9
 runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=879969d973d9	rust=7684d746a057
 runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=c19961defb5b	rust=1e161508ef5d
@@ -4308,7 +4309,7 @@ runtime|runtime/r6p19_p12i_two_views [default]	2 cases: exit 2	llvm=b2c7144146cc
 runtime|runtime/r6p19_view [--foreign-checks all]	2 cases: exit 2	llvm=c50521e002ff	rust=c50521e002ff
 runtime|runtime/r6p19_view [default]	2 cases: exit 2	llvm=c50521e002ff	rust=c50521e002ff
 runtime|runtime/r6p_21_entry_record [--no-verify]	2 cases: exit 2	llvm=67460306a1a4	rust=f37a32575d25
-runtime|runtime/r6p_21_entry_record [default]	2 cases: exit 2	llvm=61594ea822e3	rust=164ca0012b4f
+runtime|runtime/r6p_21_entry_record [default]	2 cases: exit 2	llvm=b115258e0106	rust=164ca0012b4f
 runtime|runtime/r6p_21_entry_vec_string [--no-verify]	2 cases: exit 2	llvm=0ecf4f59fd10	rust=a8faa4b1d093
 runtime|runtime/r6p_21_entry_vec_string [default]	2 cases: exit 2	llvm=fc02c5f66636	rust=e3de5faebf50
 runtime|runtime/r6p_21_entry_vec_string_host [--no-verify]	2 cases: exit 2	llvm=0ecf4f59fd10	rust=a8faa4b1d093

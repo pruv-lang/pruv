@@ -2596,6 +2596,8 @@ pub struct Mod {
     /// GAPFIX-23 (design H): (entry, parameter) pairs of read host `Vec<record>` parameters passed as host views
     /// (host_view_params); only the `__hostview` clone of the entry body reads them through the binding's shim
     pub(crate) host_views: HashSet<(String, String)>,
+    /// GAPFIX-31: the nested vectors of each host-view root that cross as host buffers (host_view_nested)
+    pub(crate) host_nested: HashMap<(String, String), Vec<HvNested>>,
     /// GAPFIX-23: host-view clones called so far: clone symbol -> (function, parameter -> root)
     hv_clones: std::collections::BTreeMap<String, (String, HashMap<String, (String, String)>)>,
 }
@@ -2673,6 +2675,7 @@ impl Mod {
             eq_elems: HashSet::new(),
             lazy_roots: HashSet::new(),
             host_views: HashSet::new(),
+            host_nested: HashMap::new(),
             hv_clones: Default::default(),
         }
     }
@@ -3038,6 +3041,10 @@ pub struct FnGen<'a> {
     /// GAPFIX-26: the check mask each host-view `vec_get` site passes to its shim (hv_site_masks); a site not listed
     /// passes all ones (every viewed direct field checked)
     hv_mask: HashMap<*const Call, u64>,
+    /// GAPFIX-31: in a host-view clone, the arm binders / element field reads that are nested host buffers -> the
+    /// nested shim their `vec_get` calls (host_view_nested)
+    hv_nested: HashMap<String, String>,
+    hv_nested_f: HashMap<(String, String), String>,
     /// GAPFIX-14c3 audit: `!range` facts allowed (the build is verified). `entry_of` generates with `verified` true
     /// (its contract code reads the proof-free facts it checks itself) but its `!range` follows the build.
     facts: bool,
@@ -3133,6 +3140,8 @@ impl<'a> FnGen<'a> {
             verified,
             hv: HashMap::new(),
             hv_mask: HashMap::new(),
+            hv_nested: HashMap::new(),
+            hv_nested_f: HashMap::new(),
             facts: verified,
             utf8_ok: 0,
             pinned: HashSet::new(),
@@ -10776,6 +10785,22 @@ impl<'a> FnGen<'a> {
                     Expr::Var(x) => self.hv.get(&x.name).cloned(),
                     _ => None,
                 };
+                // GAPFIX-31: a nested host buffer (an arm binder or element field read, host_view_nested): its own
+                // shim views element i; nested buffers are always checked (all-ones mask)
+                let nested = match arg(&e.args, 0)? {
+                    Expr::Var(x) => self.hv_nested.get(&x.name).cloned(),
+                    Expr::FieldAccess(fa) => match fa.base.as_ref() {
+                        Expr::Var(x) => self.hv_nested_f.get(&(x.name.clone(), fa.field.clone())).cloned(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(shim) = nested {
+                    let out = self.new_out(elem);
+                    self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t, i64 -1)", vec.data, i.a))?;
+                    let value = self.op(format!("load {lt}, ptr {out}"))?;
+                    return Ok(V::agg_p(value, elem, out));
+                }
                 if let Some((rf, rp)) = hv {
                     let out = self.new_out(elem);
                     // GAPFIX-24 (GAPFIX23-A): a direct call of the shim symbol (the binding's strong shim, else this
@@ -10824,6 +10849,17 @@ impl<'a> FnGen<'a> {
                 Ok(V::agg_p(value, elem, p))
             }
             _ => Err(IDX_ERR.to_string()),
+        }
+    }
+
+    /// GAPFIX-31: fill hv_nested / hv_nested_f from this body's host-view parameters (`hv`) and their roots' nested
+    /// host buffers (host_view_nested checked every function of the root's closure).
+    fn hv_nested_init(&mut self) {
+        for (q, (rf, rp)) in self.hv.clone() {
+            let Some(paths) = self.m.host_nested.get(&(rf.clone(), rp.clone())) else { continue };
+            let Some((binders, fields)) = hv_nested_names(self.f, &q, paths) else { continue };
+            for (b, k) in binders { self.hv_nested.insert(b, host_view_nested_shim(&self.m.sym_pre, &rf, &rp, k)); }
+            for (x, k) in fields { self.hv_nested_f.insert(x, host_view_nested_shim(&self.m.sym_pre, &rf, &rp, k)); }
         }
     }
 
@@ -16261,6 +16297,169 @@ fn walk_exec_stmts(stmts: &[Stmt], f: &mut dyn FnMut(crate::foreign_shim::Node<'
     }
 }
 
+/// GAPFIX-31: a `Vec<R2>` (R2 a host element record) inside a host-view element R that the binding's shim passes as the
+/// hand buffer itself (`{data, len, len}`, host layout) instead of a per-call mirror array: field `field` of R when
+/// `variant` is None, else payload `at` of variant `variant` of the enum in that field. The body reads it only through
+/// `len` and `vec_get`, each `vec_get` filling a mirror view of one element through the nested shim (host_view_nested_shim).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HvNested { pub field: String, pub variant: Option<String>, pub at: usize, pub elem: String }
+
+/// GAPFIX-31: the nested vectors of each host-view root (host_view_params) that cross as host buffers. A candidate (see
+/// HvNested) qualifies when, in every function the root reaches whole (the host_view_params closure), each `vec_get` of
+/// the root is the value of a `let` whose name is used only through field reads, the candidate field only as a `match`
+/// scrutinee (or `is_variant` operand) whose arm binder for the payload is used only as `len(t)` / `vec_get(t, i)`
+/// (form with a variant), or only as `len(x.f)` / `vec_get(x.f, i)` (plain field). Names must be declared once.
+pub(crate) fn host_view_nested(prog: &Program, tt: &TypeTable, roots: &HashSet<(String, String)>) -> HashMap<(String, String), Vec<HvNested>> {
+    let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    let mut out = HashMap::new();
+    for (rf, rp) in roots {
+        let Some(f) = fns.get(rf.as_str()) else { continue };
+        let Some(p) = f.params.iter().find(|p| &p.name == rp) else { continue };
+        let Some(elem) = native_vec_elem(&p.ty) else { continue };
+        let Some(TypeDecl::Struct(s)) = tt.decl(elem) else { continue };
+        let mut cands = Vec::new();
+        for fd in &s.fields {
+            if host_vec_struct_any(tt, &fd.ty).is_some() {
+                cands.push(HvNested { field: fd.name.clone(), variant: None, at: 0, elem: native_vec_elem(&fd.ty).unwrap_or_default().to_string() });
+            } else if let Some(pl) = host_option_payload(&fd.ty).filter(|pl| host_vec_struct_any(tt, pl).is_some()) {
+                cands.push(HvNested { field: fd.name.clone(), variant: Some("Some".into()), at: 0, elem: native_vec_elem(pl).unwrap_or_default().to_string() });
+            } else if let Some(e) = host_field_enum(tt, &fd.ty) {
+                for v in &e.variants {
+                    for (at, vf) in v.fields.iter().enumerate() {
+                        if host_vec_struct_any(tt, &vf.ty).is_some() {
+                            cands.push(HvNested { field: fd.name.clone(), variant: Some(v.name.clone()), at, elem: native_vec_elem(&vf.ty).unwrap_or_default().to_string() });
+                        }
+                    }
+                }
+            }
+        }
+        if cands.is_empty() { continue; }
+        // the closure of (function, parameter) pairs the root reaches whole (host_view_params checked each edge)
+        let mut closure: Vec<(String, String)> = vec![(rf.clone(), rp.clone())];
+        let mut i = 0;
+        while i < closure.len() {
+            let (g, q) = closure[i].clone();
+            i += 1;
+            let Some(gf) = fns.get(g.as_str()) else { continue };
+            let mut edges = Vec::new();
+            walk_exec_stmts(&gf.body, &mut |n| if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = n {
+                if let Some(h) = fns.get(c.name.as_str()) {
+                    for (k, a) in c.args.iter().enumerate() {
+                        if matches!(a, Expr::Var(v) if v.name == q) {
+                            if let Some(hp) = h.params.get(k) { edges.push((h.name.clone(), hp.name.clone())); }
+                        }
+                    }
+                }
+            });
+            for e in edges { if !closure.contains(&e) { closure.push(e); } }
+        }
+        let keep: Vec<HvNested> = cands.into_iter().filter(|c| closure.iter().all(|(g, q)| fns.get(g.as_str())
+            .is_some_and(|gf| hv_nested_names(gf, q, std::slice::from_ref(c)).is_some()))).collect();
+        if !keep.is_empty() { out.insert((rf.clone(), rp.clone()), keep); }
+    }
+    out
+}
+
+/// GAPFIX-31: the statement-level `match`es of the code that runs (walk_exec_stmts order).
+fn exec_matches<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a crate::ast::Match>) {
+    for s in stmts {
+        match s {
+            Stmt::If(i) => { exec_matches(&i.then, out); exec_matches(&i.els, out); }
+            Stmt::While(w) => exec_matches(&w.body, out),
+            Stmt::ForMap(w) => exec_matches(&w.body, out),
+            Stmt::Match(m) => { out.push(m); for arm in &m.arms { exec_matches(&arm.body, out); } }
+            _ => {}
+        }
+    }
+}
+
+/// GAPFIX-31: for host-view parameter `q` of `f` and the nested vectors `paths` (host_view_nested), the arm binders
+/// (name -> path index) and element field reads ((element name, field) -> path index) the body reads through the nested
+/// shims, or None when some use does not qualify (see host_view_nested).
+#[allow(clippy::type_complexity)]
+pub(crate) fn hv_nested_names(f: &Function, q: &str, paths: &[HvNested]) -> Option<(HashMap<String, usize>, HashMap<(String, String), usize>)> {
+    use crate::foreign_shim::Node;
+    let is_q = |e: &Expr| matches!(e, Expr::Var(v) if v.name == q);
+    // element names: every `vec_get(q, i)` is a `let` value
+    let (mut gets, mut elems) = (0usize, Vec::<String>::new());
+    let mut decls: HashMap<String, usize> = HashMap::new();
+    for p in &f.params { *decls.entry(p.name.clone()).or_default() += 1; }
+    let mut matches = Vec::new();
+    exec_matches(&f.body, &mut matches);
+    for m in &matches {
+        for arm in &m.arms {
+            for b in &arm.binders { *decls.entry(b.clone()).or_default() += 1; }
+        }
+    }
+    walk_exec_stmts(&f.body, &mut |n| match n {
+        Node::Let(l) => {
+            *decls.entry(l.name.clone()).or_default() += 1;
+            // a `ref` binding only: a copied element would clone the mirror (and its host-layout nested buffer)
+            if (l.borrowed || l.ty.starts_with("@ref<")) && !l.mutable && matches!(&l.value, Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && is_q(&c.args[0])) { elems.push(l.name.clone()); }
+        }
+        Node::Expr(Expr::Call(c)) if c.name == "vec_get" && c.args.first().is_some_and(is_q) => gets += 1,
+        _ => {}
+    });
+    if gets != elems.len() || elems.iter().any(|x| decls.get(x) != Some(&1)) { return None; }
+    if elems.is_empty() { return Some(Default::default()); }
+    let field_of = |e: &Expr| -> Option<(String, String)> { match e {
+        Expr::FieldAccess(fa) => match fa.base.as_ref() { Expr::Var(v) if elems.contains(&v.name) => Some((v.name.clone(), fa.field.clone())), _ => None },
+        _ => None,
+    } };
+    let path_of = |field: &str| paths.iter().position(|p| p.field == field);
+    // arm binders of the variant paths, and the allowed sites (by address) of a path field
+    let mut binders: HashMap<String, usize> = HashMap::new();
+    let mut ok_sites: HashSet<*const Expr> = HashSet::new();
+    for m in &matches {
+        let Some((_, field)) = field_of(&m.scrutinee) else { continue };
+        let Some(k) = path_of(&field) else { continue };
+        let Some(variant) = &paths[k].variant else { continue };
+        ok_sites.insert(&m.scrutinee as *const Expr);
+        for arm in &m.arms {
+            if &arm.ctor != variant { continue; }
+            if arm.pats.iter().any(|p| p.is_some()) { return None; }
+            if let Some(b) = arm.binders.get(paths[k].at).filter(|b| !b.is_empty() && b.as_str() != "_") {
+                if decls.get(b) != Some(&1) { return None; }
+                binders.insert(b.clone(), k);
+            }
+        }
+    }
+    let mut fields: HashMap<(String, String), usize> = HashMap::new();
+    let (mut bad, mut elem_vars, mut elem_fields, mut binder_vars, mut binder_ok) = (false, 0usize, 0usize, 0usize, 0usize);
+    walk_exec_stmts(&f.body, &mut |n| {
+        let Node::Expr(e) = n else { return };
+        match e {
+            Expr::Var(v) if elems.contains(&v.name) => elem_vars += 1,
+            Expr::Var(v) if binders.contains_key(&v.name) => binder_vars += 1,
+            Expr::Move(v) if elems.contains(&v.name) || binders.contains_key(&v.name) => bad = true,
+            Expr::IsVariant(iv) => if field_of(&iv.value).is_some() { ok_sites.insert(iv.value.as_ref() as *const Expr); },
+            Expr::Call(c) if matches!(c.name.as_str(), "len" | "vec_get") && c.args.len() == if c.name == "len" { 1 } else { 2 } => {
+                match &c.args[0] {
+                    Expr::Var(v) if binders.contains_key(&v.name) => binder_ok += 1,
+                    a => if let Some((x, field)) = field_of(a) {
+                        if let Some(k) = path_of(&field).filter(|k| paths[*k].variant.is_none()) {
+                            ok_sites.insert(a as *const Expr);
+                            fields.insert((x, field), k);
+                        }
+                    },
+                }
+            }
+            _ => {}
+        }
+        if let Some((_, field)) = field_of(e) {
+            elem_fields += 1;
+            if path_of(&field).is_some() && !ok_sites.contains(&(e as *const Expr)) { bad = true; }
+        }
+    });
+    // every element mention is a field read, every binder mention a `len` / `vec_get` operand
+    (!bad && elem_vars == elem_fields && binder_vars == binder_ok).then_some((binders, fields))
+}
+
+/// GAPFIX-31: the shim symbol of nested vector `k` (host_view_nested order) of host-view root (`f`, `p`).
+pub(crate) fn host_view_nested_shim(sym_pre: &str, f: &str, p: &str, k: usize) -> String {
+    format!("{}_n{k}", host_view_shim(sym_pre, f, p))
+}
+
 /// GAPFIX-23: the `define` block of `def` (`@name(`) in `text`, as (start, end) byte offsets.
 fn def_span(text: &str, def: &str) -> R<(usize, usize)> {
     let at = text.match_indices(def).map(|(i, _)| i).find(|&i| text[..i].rsplit('\n').next().is_some_and(|l| l.starts_with("define ")))
@@ -16640,6 +16839,7 @@ fn gen_llvm_body(
         }
     }
     m.host_views = host_view_params(prog, &tt, verified);
+    m.host_nested = host_view_nested(prog, &tt, &m.host_views);
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector
     if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && (host_vec_string(f, p) || mixed_vec_string(&tt, f, p)))) {
@@ -16759,16 +16959,24 @@ fn gen_llvm_body(
                     let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
                     g.hv = views.iter().map(|q| (q.to_string(), (f.name.clone(), q.to_string()))).collect();
                     g.hv_mask = hv_site_masks(f, &g.hv, &tt, &funcs);
+                    g.hv_nested_init();
                     g.body()?;
                     let params = ir_params(f, &tt, &g.m.resize_params);
                     let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
                     chunks.push(g.render(&format!("define internal {} @{}__hv__pruv_body({}, ptr %hv.t, ptr %hv.k)", ir_ret(&tt, f), mangle(&f.name), sig)));
-                    for (j, q) in views.iter().enumerate() {
+                    // GAPFIX-31: the nested shims (host_view_nested) take the slots after the parameters' own, per
+                    // parameter in order (bindings builds the table the same way)
+                    let mut slots: Vec<String> = views.iter().map(|q| host_view_shim(&m.sym_pre, &f.name, q)).collect();
+                    for q in &views {
+                        let n = m.host_nested.get(&(f.name.clone(), q.to_string())).map_or(0, |v| v.len());
+                        slots.extend((0..n).map(|k| host_view_nested_shim(&m.sym_pre, &f.name, q, k)));
+                    }
+                    for (j, sym) in slots.iter().enumerate() {
                         // GAPFIX-24 (GAPFIX23-A): weak forwarder through slot `j` of the binding's shim table: a C-only
                         // link resolves the symbol, and a link that leaves the binding's strong `#[no_mangle]` shim out
                         // (an unextracted archive member) still reaches the shim. The strong one prevails when linked
                         // and, being a direct call, inlines under (Thin)LTO.
-                        chunks.push(format!("define weak void @{}(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {{\n  %p = getelementptr inbounds ptr, ptr %t, i64 {j}\n  %f = load ptr, ptr %p, align 8, !invariant.load !{{}}\n  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)\n  ret void\n}}", host_view_shim(&m.sym_pre, &f.name, q)));
+                        chunks.push(format!("define weak void @{sym}(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {{\n  %p = getelementptr inbounds ptr, ptr %t, i64 {j}\n  %f = load ptr, ptr %p, align 8, !invariant.load !{{}}\n  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)\n  ret void\n}}"));
                     }
                     let (body, hv_body) = (format!("@{}__pruv_body(", mangle(&f.name)), format!("@{}__hv__pruv_body(", mangle(&f.name)));
                     let mut callee = body.clone();
@@ -16825,6 +17033,7 @@ fn gen_llvm_body(
         let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
         g.hv_mask = hv_site_masks(f, &map, &tt, &funcs);
         g.hv = map;
+        g.hv_nested_init();
         g.body()?;
         let params = ir_params(f, &tt, &g.m.resize_params);
         let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
