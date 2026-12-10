@@ -1,46 +1,45 @@
-// LMAP-S: browser languages and hints of Lair 657ef63e (desktop/browser/accept-language.ts chromeAcceptLanguages;
-// desktop/browser/client-hints.ts parseAcceptCh with HIGH_ENTROPY_HINT_NAMES; shared/web-sources.ts hostWithin),
-// ported from hand/langhint.rs with the same structure. Regexes, the `add` closure and `.includes` / `.some` are loops.
-// ASCII trim and ASCII case mapping (KD-1). README.md has the structure table.
-// Everything above the VEC ENTRIES line builds on rs/llvm; run.py cuts the file there for rs/llvm (the two
-// Vec<String> entries wait on L-LG13).
+// LMAP-S / LMAP-ADC: browser languages and hints of Lair dc75b4738 (desktop/browser/accept-language.ts
+// chromeAcceptLanguages; desktop/browser/client-hints.ts parseAcceptCh with HIGH_ENTROPY_HINT_NAMES;
+// shared/web-sources.ts hostWithin), ported from hand/langhint.rs fn by fn: u8 bytes, usize positions and counts.
+// Regexes, the `add` closure and `.includes` / `.some` are loops. ASCII trim and ASCII case mapping (KD-1).
+// README.md has the structure table.
 
 // ---------------------------------------------------------------- byte classes
 // ASCII trim set (KD-1: JS adds the Unicode spaces)
-fn is_space(b: i64) -> bool
+fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
-fn is_upper(b: i64) -> bool
+fn is_upper(b: u8) -> bool
   ensures result == (b >= 65 && b <= 90)
 {
   return b >= 65 && b <= 90;
 }
 
-fn is_alpha(b: i64) -> bool
+fn is_alpha(b: u8) -> bool
   ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122))
 {
   return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
 }
 
-fn is_digit(b: i64) -> bool
+fn is_digit(b: u8) -> bool
   ensures result == (b >= 48 && b <= 57)
 {
   return b >= 48 && b <= 57;
 }
 
 // '-' or '_' (`replace(/_/g, '-').split('-')`)
-fn is_sep(b: i64) -> bool
+fn is_sep(b: u8) -> bool
   ensures result == (b == 45 || b == 95)
 {
   return b == 45 || b == 95;
 }
 
 // ASCII toLowerCase of one byte (KD-1)
-fn lower(b: i64) -> i64
-  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+fn lower(b: u8) -> u8
+  ensures (b >= 65 && b <= 90 && i64(result) == i64(b) + 32) || (!(b >= 65 && b <= 90) && result == b)
 {
   if is_upper(b) {
     return b + 32;
@@ -49,8 +48,8 @@ fn lower(b: i64) -> i64
 }
 
 // ASCII toUpperCase of one byte
-fn upper(b: i64) -> i64
-  ensures (b >= 97 && b <= 122 && result == b - 32) || (!(b >= 97 && b <= 122) && result == b)
+fn upper(b: u8) -> u8
+  ensures (b >= 97 && b <= 122 && i64(result) == i64(b) - 32) || (!(b >= 97 && b <= 122) && result == b)
 {
   if b >= 97 && b <= 122 {
     return b - 32;
@@ -59,23 +58,23 @@ fn upper(b: i64) -> i64
 }
 
 // lower(a) == b
-fn lower_is(a: i64, b: i64) -> bool
-  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+fn lower_is(a: u8, b: u8) -> bool
+  ensures result == ((a >= 65 && a <= 90 && i64(b) == i64(a) + 32) || (!(a >= 65 && a <= 90) && b == a))
 {
-  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+  return (is_upper(a) && i64(b) == i64(a) + 32) || (!is_upper(a) && b == a);
 }
 
 // ---------------------------------------------------------------- hostWithin
 // lower(h[i + k]) == s[j + k] for k < n
-fn eq_lower(h: str, i: i64, s: str, j: i64, n: i64) -> bool
-  requires 0 <= n && 0 <= i && i + n <= len(h) && 0 <= j && j + n <= len(s)
-  ensures result == (forall q in 0..n: lower_is(h[i + q], s[j + q]))
+fn eq_lower(h: str, i: usize, s: str, j: usize, n: usize) -> bool
+  requires i + n <= len(h) && j + n <= len(s)
+  ensures result == (forall q in 0..i64(n): lower_is(u8(h[i64(i) + q]), u8(s[i64(j) + q])))
 {
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n
-    invariant 0 <= k && k <= n
-    invariant forall q in 0..k: lower_is(h[i + q], s[j + q])
-    decreases n - k
+    invariant k <= n
+    invariant forall q in 0..i64(k): lower_is(u8(h[i64(i) + q]), u8(s[i64(j) + q]))
+    decreases i64(n) - i64(k)
   {
     if !lower_is(h[i + k], s[j + k]) {
       return false;
@@ -87,140 +86,26 @@ fn eq_lower(h: str, i: i64, s: str, j: i64, n: i64) -> bool
 
 // h === site || h.endsWith(`.${site}`) with h = host.toLowerCase()
 fn site_hit(host: str, site: str) -> bool
-  ensures result == ((len(host) == len(site) && (forall q in 0..len(site): lower_is(host[q], site[q])))
-    || (len(host) > len(site) && host[len(host) - len(site) - 1] == 46
-        && (forall q in 0..len(site): lower_is(host[len(host) - len(site) + q], site[q]))))
+  ensures result == ((len(host) == len(site) && (forall q in 0..i64(len(site)): lower_is(u8(host[q]), u8(site[q]))))
+    || (len(host) > len(site) && host[i64(len(host)) - i64(len(site)) - 1] == 46
+        && (forall q in 0..i64(len(site)): lower_is(u8(host[i64(len(host)) - i64(len(site)) + q]), u8(site[q])))))
 {
-  let n: i64 = len(host);
-  let m: i64 = len(site);
+  let n: usize = len(host);
+  let m: usize = len(site);
   if n == m && eq_lower(host, 0, site, 0, m) {
     return true;
   }
   return n > m && host[n - m - 1] == 46 && eq_lower(host, n - m, site, 0, m);
 }
 
-// ---------------------------------------------------------------- parseAcceptCh
-// value.split(','), each part trimmed, one leading and one trailing `"` dropped, lowered, kept when it is one of
-// HIGH_ENTROPY_HINT_NAMES and not already in names. No per-name pin: the elements of a local str array and of a
-// Vec<String> are not readable in a contract (LG-2 / LG-14); run.py's table check and the judge hold the names.
-fn parse_accept_ch(value: str) -> Vec<String> ! alloc
-  requires len(value) <= 1048576
-  ensures len(result) <= 7 * len(value) + 7
-{
-  let names: [str; 7] = [
-    "sec-ch-ua-arch",
-    "sec-ch-ua-bitness",
-    "sec-ch-ua-full-version",
-    "sec-ch-ua-full-version-list",
-    "sec-ch-ua-model",
-    "sec-ch-ua-platform-version",
-    "sec-ch-ua-wow64"
-  ];
-  let n: i64 = len(value);
-  let mut out: Vec<String> = vec_new::<String>();
-  let mut start: i64 = 0;
-  while start <= n
-    invariant 0 <= start && start <= n + 1
-    invariant len(out) <= 7 * start
-    decreases n + 1 - start
-  {
-    let mut end: i64 = start;
-    while end < n && value[end] != 44
-      invariant start <= end && end <= n
-      decreases n - end
-    {
-      end = end + 1;
-    }
-    let mut lo: i64 = start;
-    let mut hi: i64 = end;
-    start = end + 1;
-    while lo < hi && is_space(value[lo])
-      invariant 0 <= lo && lo <= hi && hi <= n
-      decreases hi - lo
-    {
-      lo = lo + 1;
-    }
-    while hi > lo && is_space(value[hi - 1])
-      invariant 0 <= lo && lo <= hi && hi <= n
-      decreases hi - lo
-    {
-      hi = hi - 1;
-    }
-    if lo < hi && value[lo] == 34 {
-      lo = lo + 1;
-    }
-    if hi > lo && value[hi - 1] == 34 {
-      hi = hi - 1;
-    }
-    let mut i: i64 = 0;
-    while i < len(names)
-      invariant 0 <= i && i <= len(names) && len(names) == 7
-      invariant len(out) + 7 - i <= 7 * start
-      decreases len(names) - i
-    {
-      if len(names[i]) == hi - lo && eq_lower(value, lo, names[i], 0, hi - lo) {
-        let mut seen: bool = false;
-        let mut j: i64 = 0;
-        while j < len(out)
-          invariant 0 <= j && j <= len(out)
-          decreases len(out) - j
-        {
-          if string_eq(vec_get::<String>(out, j), names[i]) {
-            seen = true;
-          }
-          j = j + 1;
-        }
-        if !seen {
-          out = vec_push::<String>(move out, string_from(names[i]));
-        }
-      }
-      i = i + 1;
-    }
-  }
-  return move out;
-}
-
-// driver: the names joined, each followed by `;` (the ends). LG-27 (was the LG-11 scope note): a bare Vec<String>
-// result is not an entry result.
-pub fn parse_accept_ch_test(value: str) -> String ! alloc
-  requires len(value) <= 1048576
-{
-  let names: Vec<String> = parse_accept_ch(value);
-  let mut s: String = string_with_capacity(len(names) * 28);
-  let mut k: i64 = 0;
-  while k < len(names)
-    invariant 0 <= k && k <= len(names) && len(s) <= 1099511627776
-    decreases len(names) - k
-  {
-    // the 2^40 text bound (GAPS "LMAPC note"; the element lengths are not in a contract, LG-14); hand has the same line
-    if len(s) + len(vec_get::<String>(names, k)) + 1 > 1099511627776 {
-      return move s;
-    }
-    s = push_text(move s, vec_get::<String>(names, k));
-    s = string_push_str(move s, ";");
-    k = k + 1;
-  }
-  return move s;
-}
-
-fn push_text(take s: String, x: str) -> String ! alloc
-  requires len(s) + len(x) <= 1099511627776
-  ensures len(result) == len(s) + len(x)
-{
-  return string_push_str(move s, x);
-}
-
-// ======================================================================== VEC ENTRIES
-// The two Vec<String> entries below are cut off for rs/llvm (R-6f-9: codegen/unsupported_type, L-LG13 wait).
-
 pub fn host_within(host: str, sites: Vec<String>) -> bool
   requires len(sites) <= 1048576
   ensures !result || len(sites) > 0
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(sites)
-    invariant 0 <= i && i <= len(sites)
-    decreases len(sites) - i
+    invariant i <= len(sites)
+    decreases i64(len(sites)) - i64(i)
   {
     if site_hit(host, vec_get::<String>(sites, i)) {
       return true;
@@ -233,49 +118,49 @@ pub fn host_within(host: str, sites: Vec<String>) -> bool
 // ---------------------------------------------------------------- chromeAcceptLanguages
 struct Tag {
   text: String,
-  lang: i64,
-  parts: i64,
+  lang: usize,
+  parts: usize,
 }
 
 // s + t[lo..hi] with ASCII upper case lowered (non-ASCII runs copied as they are)
-fn push_lower(take s: String, t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(s) + (hi - lo) <= 549755813888
-  requires lo == 0 || t[lo - 1] < 128
-  requires hi == len(t) || t[hi] < 128
-  ensures len(result) == len(s) + (hi - lo)
-  ensures forall q in 0..len(s): result[q] == s[q]
+fn push_lower(take s: String, t: str, lo: usize, hi: usize) -> String ! alloc
+  requires lo <= hi && hi <= len(t) && len(s) <= 549755813888 && i64(len(s)) + (i64(hi) - i64(lo)) <= 549755813888
+  requires lo == 0 || t[i64(lo) - 1] < 128
+  requires hi == len(t) || t[i64(hi)] < 128
+  ensures i64(len(result)) == i64(len(s)) + (i64(hi) - i64(lo))
+  ensures forall q in 0..i64(len(s)): result[q] == s[q]
 {
   let mut out: String = move s;
-  let mut j: i64 = lo;
+  let mut j: usize = lo;
   while j < hi
     invariant lo <= j && j <= hi
-    invariant j == lo || t[j - 1] < 128 || j == hi || t[j] < 128
-    invariant len(out) == len(s) + (j - lo)
-    invariant forall q in 0..len(s): out[q] == s[q]
-    decreases hi - j
+    invariant j == lo || t[i64(j) - 1] < 128 || j == hi || t[i64(j)] < 128
+    invariant i64(len(out)) == i64(len(s)) + (i64(j) - i64(lo))
+    invariant forall q in 0..i64(len(s)): out[q] == s[q]
+    decreases i64(hi) - i64(j)
   {
     if is_upper(t[j]) {
-      out = string_push_char(move out, lower(t[j]));
+      out = string_push_char(move out, i64(lower(t[j])));
       j = j + 1;
     } else {
-      let r: i64 = j;
+      let r: usize = j;
       while j < hi && !is_upper(t[j])
-        invariant r <= j && j <= hi && (r == lo || t[r - 1] < 128 || t[r] < 128)
-        decreases hi - j
+        invariant r <= j && j <= hi && (r == lo || t[i64(r) - 1] < 128 || t[i64(r)] < 128)
+        decreases i64(hi) - i64(j)
       {
         j = j + 1;
       }
-      out = string_push_str(move out, subview(t, r, j));
+      out = string_push_str(move out, subview(t, i64(r), i64(j)));
     }
   }
   return move out;
 }
 
 // /^([a-z]{2}|\d{3})$/i on t[lo..hi]
-fn upper_subtag(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result == ((hi - lo == 2 && is_alpha(t[lo]) && is_alpha(t[lo + 1]))
-    || (hi - lo == 3 && is_digit(t[lo]) && is_digit(t[lo + 1]) && is_digit(t[lo + 2])))
+fn upper_subtag(t: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(t)
+  ensures result == ((hi - lo == 2 && is_alpha(u8(t[i64(lo)])) && is_alpha(u8(t[i64(lo) + 1])))
+    || (hi - lo == 3 && is_digit(u8(t[i64(lo)])) && is_digit(u8(t[i64(lo) + 1])) && is_digit(u8(t[i64(lo) + 2]))))
 {
   return (hi - lo == 2 && is_alpha(t[lo]) && is_alpha(t[lo + 1]))
     || (hi - lo == 3 && is_digit(t[lo]) && is_digit(t[lo + 1]) && is_digit(t[lo + 2]));
@@ -283,58 +168,58 @@ fn upper_subtag(t: str, lo: i64, hi: i64) -> bool
 
 // raw.trim().replace(/_/g, '-').split('-').filter(Boolean), the first part lowered, the others upper-cased when 2
 // letters or 3 digits, joined with '-'. `lang` = length of the lowered first part, `parts` = count of parts.
-fn lang_tag(raw: str) -> Tag ! alloc
+// None = no part (`parts.length === 0`).
+fn lang_tag(raw: str) -> Option<Tag> ! alloc
   requires len(raw) <= 549755813888
-  ensures result.parts >= 0 && len(result.text) <= len(raw)
-  ensures result.parts != 0 || (len(result.text) == 0 && result.lang == 0)
-  ensures result.parts != 1 || (result.lang == len(result.text) && result.lang >= 1)
-  ensures result.parts < 2 || (1 <= result.lang && result.lang < len(result.text) && result.text[result.lang] == 45)
-  ensures len(raw) != 0 || result.parts == 0
-  ensures !(len(raw) == 1 && is_alpha(raw[0])) || (result.parts == 1 && len(result.text) == 1)
-  ensures !(len(raw) == 1 && (is_sep(raw[0]) || is_space(raw[0]))) || result.parts == 0
+  ensures is_some(result) ==> some_val(result).parts >= 1 && len(some_val(result).text) <= len(raw)
+  ensures is_some(result) && some_val(result).parts == 1 ==> some_val(result).lang == len(some_val(result).text) && some_val(result).lang >= 1
+  ensures is_some(result) && some_val(result).parts >= 2 ==> 1 <= some_val(result).lang && some_val(result).lang < len(some_val(result).text) && some_val(result).text[i64(some_val(result).lang)] == 45
+  ensures len(raw) == 0 ==> !is_some(result)
+  ensures len(raw) == 1 && is_alpha(u8(raw[0])) ==> is_some(result) && some_val(result).parts == 1 && len(some_val(result).text) == 1
+  ensures len(raw) == 1 && (is_sep(u8(raw[0])) || is_space(u8(raw[0]))) ==> !is_some(result)
 {
-  let mut lo: i64 = 0;
-  let mut hi: i64 = len(raw);
+  let mut lo: usize = 0;
+  let mut hi: usize = len(raw);
   while lo < hi && is_space(raw[lo])
-    invariant 0 <= lo && lo <= hi && hi == len(raw)
-    invariant lo == 0 || is_space(raw[lo - 1])
-    decreases hi - lo
+    invariant lo <= hi && hi == len(raw)
+    invariant lo == 0 || is_space(u8(raw[i64(lo) - 1]))
+    decreases i64(hi) - i64(lo)
   {
     lo = lo + 1;
   }
   while hi > lo && is_space(raw[hi - 1])
-    invariant 0 <= lo && lo <= hi && hi <= len(raw)
-    invariant hi == len(raw) || is_space(raw[hi])
-    invariant lo == 0 || is_space(raw[lo - 1])
-    decreases hi - lo
+    invariant lo <= hi && hi <= len(raw)
+    invariant hi == len(raw) || is_space(u8(raw[i64(hi)]))
+    invariant lo == 0 || is_space(u8(raw[i64(lo) - 1]))
+    decreases i64(hi) - i64(lo)
   {
     hi = hi - 1;
   }
-  let mut text: String = string_with_capacity(hi - lo);
-  let mut lang: i64 = 0;
-  let mut parts: i64 = 0;
-  let mut k: i64 = lo;
+  let mut text: String = string_with_capacity(i64(hi) - i64(lo));
+  let mut lang: usize = 0;
+  let mut parts: usize = 0;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k && k <= hi && parts >= 0 && parts <= k - lo && len(text) <= k - lo
-    invariant parts != 0 || (forall q in lo..k: is_sep(raw[q]))
-    invariant parts == 0 || (exists q in lo..k: !is_sep(raw[q]))
-    invariant lo == 0 || is_space(raw[lo - 1])
-    invariant hi == len(raw) || is_space(raw[hi])
-    invariant k == lo || is_sep(raw[k - 1]) || k == hi || is_sep(raw[k])
-    invariant parts == 0 || len(text) + 1 <= k - lo || k == hi || is_sep(raw[k])
+    invariant lo <= k && k <= hi && hi <= len(raw) && i64(parts) <= i64(k) - i64(lo) && i64(len(text)) <= i64(k) - i64(lo)
+    invariant parts != 0 || (forall q in i64(lo)..i64(k): is_sep(u8(raw[q])))
+    invariant parts == 0 || (exists q in i64(lo)..i64(k): !is_sep(u8(raw[q])))
+    invariant lo == 0 || is_space(u8(raw[i64(lo) - 1]))
+    invariant hi == len(raw) || is_space(u8(raw[i64(hi)]))
+    invariant k == lo || is_sep(u8(raw[i64(k) - 1])) || k == hi || is_sep(u8(raw[i64(k)]))
+    invariant parts == 0 || i64(len(text)) + 1 <= i64(k) - i64(lo) || k == hi || is_sep(u8(raw[i64(k)]))
     invariant parts != 0 || (len(text) == 0 && lang == 0)
     invariant parts != 1 || (lang == len(text) && lang >= 1)
-    invariant parts < 2 || (1 <= lang && lang < len(text) && text[lang] == 45)
-    decreases hi - k
+    invariant parts < 2 || (1 <= lang && lang < len(text) && text[i64(lang)] == 45)
+    decreases i64(hi) - i64(k)
   {
     if is_sep(raw[k]) {
       k = k + 1;
       continue;
     }
-    let start: i64 = k;
+    let start: usize = k;
     while k < hi && !is_sep(raw[k])
       invariant start <= k && k <= hi
-      decreases hi - k
+      decreases i64(hi) - i64(k)
     {
       k = k + 1;
     }
@@ -344,35 +229,38 @@ fn lang_tag(raw: str) -> Tag ! alloc
     } else {
       text = string_push_char(move text, 45);
       if upper_subtag(raw, start, k) {
-        let mut q: i64 = start;
+        let mut q: usize = start;
         while q < k
-          invariant start <= q && q <= k && len(text) <= q - lo
-          invariant 1 <= lang && lang < len(text) && text[lang] == 45
-          decreases k - q
+          invariant start <= q && q <= k && i64(len(text)) <= i64(q) - i64(lo)
+          invariant 1 <= lang && lang < len(text) && text[i64(lang)] == 45
+          decreases i64(k) - i64(q)
         {
-          text = string_push_char(move text, upper(raw[q]));
+          text = string_push_char(move text, i64(upper(raw[q])));
           q = q + 1;
         }
       } else {
-        text = string_push_str(move text, subview(raw, start, k));
+        text = string_push_str(move text, subview(raw, i64(start), i64(k)));
       }
     }
     parts = parts + 1;
   }
-  return Tag { text: move text, lang: lang, parts: parts };
+  if parts == 0 {
+    return None;
+  }
+  return Some(Tag { text: move text, lang: lang, parts: parts });
 }
 
 // the `add` closure: push when not already in tags
 fn add(take tags: Vec<String>, take tag: String) -> Vec<String> ! alloc
   requires len(tags) <= 1099511627775
-  ensures len(result) == len(tags) || len(result) == len(tags) + 1
-  ensures len(tags) != 0 || len(result) == 1
+  ensures len(result) == len(tags) || i64(len(result)) == i64(len(tags)) + 1
+  ensures len(tags) == 0 ==> len(result) == 1
 {
   let mut out: Vec<String> = move tags;
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(out)
-    invariant 0 <= i && i <= len(out) && len(out) == len(tags)
-    decreases len(out) - i
+    invariant i <= len(out) && len(out) == len(tags)
+    decreases i64(len(out)) - i64(i)
   {
     if string_eq(vec_get::<String>(out, i), tag) {
       return move out;
@@ -384,19 +272,19 @@ fn add(take tags: Vec<String>, take tag: String) -> Vec<String> ! alloc
 }
 
 // String::from(&t[..n]): the lowered first part of a tag
-fn base_of(t: str, n: i64) -> String ! alloc
-  requires 0 <= n && n <= len(t) && (n == len(t) || t[n] < 128)
-  ensures len(result) == n && (forall q in 0..n: result[q] == t[q])
+fn base_of(t: str, n: usize) -> String ! alloc
+  requires n <= len(t) && (n == len(t) || t[i64(n)] < 128)
+  ensures len(result) == n && (forall q in 0..i64(n): result[q] == t[q])
 {
-  return string_from(subview(t, 0, n));
+  return string_from(subview(t, 0, i64(n)));
 }
 
 // pendingBase !== lang where lang = t[0..n]
-fn same_base(pending: str, t: str, n: i64) -> bool
-  requires 0 <= n && n <= len(t)
-  ensures result == (len(pending) == n && (forall q in 0..n: pending[q] == t[q]))
+fn same_base(pending: str, t: str, n: usize) -> bool
+  requires n <= len(t)
+  ensures result == (len(pending) == n && (forall q in 0..i64(n): pending[q] == t[q]))
 {
-  return len(pending) == n && eq_range(pending, 0, t, 0, n);
+  return len(pending) == n && eq_range(pending, 0, t, 0, i64(n));
 }
 
 // t === 'en' || t.startsWith('en-')
@@ -413,40 +301,43 @@ pub fn chrome_accept_languages(preferred: Vec<String>) -> String ! alloc
 {
   let mut tags: Vec<String> = vec_new::<String>();
   let mut pending: String = string_new();
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(preferred)
-    invariant 0 <= i && i <= len(preferred) && len(tags) <= 2 * i
-    decreases len(preferred) - i
+    invariant i <= len(preferred) && i64(len(tags)) <= 2 * i64(i)
+    decreases i64(len(preferred)) - i64(i)
   {
     // the lang_tag length bound (GAPS "LMAPC note"; JS strings stay far below it); hand has the same line
     if len(vec_get::<String>(preferred, i)) > 549755813888 {
       i = i + 1;
       continue;
     }
-    let mut tag: Tag = lang_tag(vec_get::<String>(preferred, i));
+    let found: Option<Tag> = lang_tag(vec_get::<String>(preferred, i));
     i = i + 1;
-    if tag.parts == 0 {
-      continue;
+    match found {
+      Some(some) => {
+        let mut tag: Tag = move some;
+        if len(pending) > 0 && !same_base(pending, tag.text, tag.lang) {
+          tags = add(move tags, move pending);
+        }
+        pending = string_new();
+        if tag.parts == 1 {
+          tags = add(move tags, replace(inout tag.text, string_new()));
+          continue;
+        }
+        pending = base_of(tag.text, tag.lang);
+        tags = add(move tags, replace(inout tag.text, string_new()));
+      }
+      None => {}
     }
-    if len(pending) > 0 && !same_base(pending, tag.text, tag.lang) {
-      tags = add(move tags, move pending);
-    }
-    pending = string_new();
-    if tag.parts == 1 {
-      tags = add(move tags, replace(inout tag.text, string_new()));
-      continue;
-    }
-    pending = base_of(tag.text, tag.lang);
-    tags = add(move tags, replace(inout tag.text, string_new()));
   }
   if len(pending) > 0 {
     tags = add(move tags, move pending);
   }
   let mut en: bool = false;
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(tags)
-    invariant 0 <= k && k <= len(tags)
-    decreases len(tags) - k
+    invariant k <= len(tags)
+    decreases i64(len(tags)) - i64(k)
   {
     if is_en(vec_get::<String>(tags, k)) {
       en = true;
@@ -459,10 +350,10 @@ pub fn chrome_accept_languages(preferred: Vec<String>) -> String ! alloc
     tags = add(move tags, string_from("en"));
   }
   let mut out: String = string_new();
-  let mut j: i64 = 0;
+  let mut j: usize = 0;
   while j < len(tags)
-    invariant 0 <= j && j <= len(tags) && len(out) <= 1099511627776
-    decreases len(tags) - j
+    invariant j <= len(tags) && len(out) <= 1099511627776
+    decreases i64(len(tags)) - i64(j)
   {
     // the 2^40 text bound (GAPS "LMAPC note"; LG-14); hand has the same line
     if len(out) + len(vec_get::<String>(tags, j)) + 1 > 1099511627776 {
@@ -475,4 +366,93 @@ pub fn chrome_accept_languages(preferred: Vec<String>) -> String ! alloc
     j = j + 1;
   }
   return move out;
+}
+
+// ---------------------------------------------------------------- parseAcceptCh
+// value.split(','), each part trimmed, one leading and one trailing `"` dropped, lowered, kept when it is one of
+// HIGH_ENTROPY_HINT_NAMES and not already in names. No per-name pin: the elements of a local str array and of a
+// Vec<String> are not readable in a contract (LG-2 / LG-14); run.py's table check and the judge hold the names.
+pub fn parse_accept_ch(value: str) -> Vec<String> ! alloc
+  requires len(value) <= 1048576
+  ensures len(result) <= 7 * len(value) + 7
+{
+  let names: [str; 7] = [
+    "sec-ch-ua-arch",
+    "sec-ch-ua-bitness",
+    "sec-ch-ua-full-version",
+    "sec-ch-ua-full-version-list",
+    "sec-ch-ua-model",
+    "sec-ch-ua-platform-version",
+    "sec-ch-ua-wow64"
+  ];
+  let n: usize = len(value);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1 && n == len(value) && n <= 1048576
+    invariant len(out) <= 7 * start
+    decreases i64(n) + 1 - i64(start)
+  {
+    let mut end: usize = start;
+    while end < n && value[end] != 44
+      invariant start <= end && end <= n
+      decreases i64(n) - i64(end)
+    {
+      end = end + 1;
+    }
+    let mut lo: usize = start;
+    let mut hi: usize = end;
+    start = end + 1;
+    while lo < hi && is_space(value[lo])
+      invariant lo <= hi && hi <= n
+      decreases i64(hi) - i64(lo)
+    {
+      lo = lo + 1;
+    }
+    while hi > lo && is_space(value[hi - 1])
+      invariant lo <= hi && hi <= n
+      decreases i64(hi) - i64(lo)
+    {
+      hi = hi - 1;
+    }
+    if lo < hi && value[lo] == 34 {
+      lo = lo + 1;
+    }
+    if hi > lo && value[hi - 1] == 34 {
+      hi = hi - 1;
+    }
+    let mut i: usize = 0;
+    while i < 7
+      invariant i <= 7 && len(names) == 7
+      invariant i64(len(out)) + 7 - i64(i) <= 7 * i64(start)
+      decreases 7 - i64(i)
+    {
+      if len(names[i]) == hi - lo && eq_lower(value, lo, names[i], 0, hi - lo) {
+        let mut seen: bool = false;
+        let mut j: usize = 0;
+        while j < len(out)
+          invariant j <= len(out)
+          decreases i64(len(out)) - i64(j)
+        {
+          if string_eq(vec_get::<String>(out, j), names[i]) {
+            seen = true;
+          }
+          j = j + 1;
+        }
+        if !seen {
+          out = vec_push::<String>(move out, string_from(names[i]));
+        }
+      }
+      i = i + 1;
+    }
+  }
+  return move out;
+}
+
+// s + x (Pruv's contract wrapper around string_push_str)
+fn push_text(take s: String, x: str) -> String ! alloc
+  requires len(s) + len(x) <= 1099511627776
+  ensures len(result) == len(s) + len(x)
+{
+  return string_push_str(move s, x);
 }

@@ -1,22 +1,22 @@
-// LMAP-AW: Lair b90b6c53 src/shared/engine-import.ts (LAST_PLAN_LIMITS), src/backend/engine-import/plan.ts (fit,
-// codexPlan; ClaudePlanTracker, opencodePlan, qwenPlan, plain and statusOf are not ported) and
-// src/desktop/browser/tab-tidy.ts (LAST_TAB_LIMIT, planTidy, countByProject; createLastTabs and createTurnTidy are not
-// ported), ported from hand/plantidy.rs with the same structure. Constants are fns (LMAPAL-G2). Text is UTF-8 (`str`);
-// JS `.length` / `slice` count UTF-16 units and are counted by hand. `trim()` and `\s` are ASCII here (KD-1); a cut
-// never splits a surrogate pair (KD-2). `at` only passes through `fit`, so the host keeps it. README.md has the
-// structure table and the known differences.
+// LMAP-AW / LMAP-ADD: Lair dc75b4738 src/shared/engine-import.ts (LAST_PLAN_LIMITS, LastPlanItem, LastPlan),
+// src/backend/engine-import/plan.ts (PlanStatus, fit, codexPlan; ClaudePlanTracker, opencodePlan, qwenPlan, plain and
+// statusOf are not ported) and src/desktop/browser/tab-tidy.ts (LAST_TAB_LIMIT, planTidy, countByProject;
+// createLastTabs and createTurnTidy are not ported), ported from hand/plantidy.rs fn by fn. Constants are fns
+// (LMAPAL-G2). Text is UTF-8 (`str`); JS `.length` / `slice` count UTF-16 units and are counted by hand. `trim()` and
+// `\s` are ASCII here (KD-1); a cut never splits a surrogate pair (KD-2). `at` only passes through `fit`, so the host
+// keeps it. README.md has the structure table and the known differences.
 
 // Lists and texts shorter than this (vec_push room).
-pub const LIST_LIMIT: i64 = 1073741824;
+pub const LIST_LIMIT: usize = 1073741824;
 
 // ---------------------------------------------------------------- LAST_PLAN_LIMITS (shared/engine-import.ts)
-pub fn last_plan_items() -> i64
+pub fn last_plan_items() -> usize
   ensures result == 30
 {
   return 30;
 }
 
-pub fn last_plan_text() -> i64
+pub fn last_plan_text() -> usize
   ensures result == 200
 {
   return 200;
@@ -24,47 +24,47 @@ pub fn last_plan_text() -> i64
 
 // ---------------------------------------------------------------- text helpers
 // the ASCII part of the JS `trim()` / `\s` set (KD-1)
-fn is_space(b: i64) -> bool
+fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
-fn is_digit(b: i64) -> bool
+fn is_digit(b: u8) -> bool
   ensures result == (b >= 48 && b <= 57)
 {
   return b >= 48 && b <= 57;
 }
 
 // t[lo..hi].trim() start and end
-fn trim_start(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  ensures lo <= result && result <= hi && is_char_boundary(t, result)
-  ensures result == hi || !is_space(t[result])
-  ensures forall q in lo..result: is_space(t[q])
+fn trim_start(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t) && is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi))
+  ensures lo <= result && result <= hi && is_char_boundary(t, i64(result))
+  ensures result == hi || !is_space(u8(t[i64(result)]))
+  ensures forall q in i64(lo)..i64(result): is_space(u8(t[q]))
 {
-  let mut k: i64 = lo;
+  let mut k: usize = lo;
   while k < hi && is_space(t[k])
-    invariant lo <= k && k <= hi && is_char_boundary(t, k)
-    invariant forall q in lo..k: is_space(t[q])
-    decreases hi - k
+    invariant lo <= k && k <= hi && hi <= len(t) && is_char_boundary(t, i64(k))
+    invariant forall q in i64(lo)..i64(k): is_space(u8(t[q]))
+    decreases i64(hi) - i64(k)
   {
     k = k + 1;
   }
   return k;
 }
 
-fn trim_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  ensures lo <= result && result <= hi && is_char_boundary(t, result)
-  ensures result == lo || !is_space(t[result - 1])
-  ensures forall q in result..hi: is_space(t[q])
+fn trim_end(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t) && is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi))
+  ensures lo <= result && result <= hi && is_char_boundary(t, i64(result))
+  ensures result == lo || !is_space(u8(t[i64(result) - 1]))
+  ensures forall q in i64(result)..i64(hi): is_space(u8(t[q]))
 {
-  let mut k: i64 = hi;
+  let mut k: usize = hi;
   while k > lo && is_space(t[k - 1])
-    invariant lo <= k && k <= hi && is_char_boundary(t, k)
-    invariant forall q in k..hi: is_space(t[q])
-    decreases k - lo
+    invariant lo <= k && k <= hi && hi <= len(t) && is_char_boundary(t, i64(k))
+    invariant forall q in i64(k)..i64(hi): is_space(u8(t[q]))
+    decreases i64(k) - i64(lo)
   {
     k = k - 1;
   }
@@ -73,25 +73,25 @@ fn trim_end(t: str, lo: i64, hi: i64) -> i64
 
 // `text.length > limit ? text.slice(0, limit) : text` over t[lo..hi]: the byte end of the first `limit` UTF-16 units
 // (one per char below U+10000, two for a 4-byte char). A pair that would be cut is left out whole (KD-2).
-fn utf16_cut(t: str, lo: i64, hi: i64, limit: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  requires 0 <= limit && limit <= LIST_LIMIT
-  ensures lo <= result && result <= hi && is_char_boundary(t, result)
-  ensures (lo < hi && t[lo] < 128 && limit >= 1) ==> result > lo
-  ensures (forall q in lo..hi: t[q] < 128) ==> (result - lo == hi - lo || result - lo == limit)
-  ensures (forall q in lo..hi: t[q] < 128) ==> (hi - lo <= limit ==> result == hi)
-  ensures (forall q in lo..hi: t[q] < 128) ==> (hi - lo > limit ==> result - lo == limit)
+fn utf16_cut(t: str, lo: usize, hi: usize, limit: usize) -> usize
+  requires lo <= hi && hi <= len(t) && is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi))
+  requires limit <= LIST_LIMIT
+  ensures lo <= result && result <= hi && is_char_boundary(t, i64(result))
+  ensures (lo < hi && t[i64(lo)] < 128 && limit >= 1) ==> result > lo
+  ensures (forall q in i64(lo)..i64(hi): t[q] < 128) ==> (i64(result) - i64(lo) == i64(hi) - i64(lo) || i64(result) - i64(lo) == i64(limit))
+  ensures (forall q in i64(lo)..i64(hi): t[q] < 128) ==> (i64(hi) - i64(lo) <= i64(limit) ==> result == hi)
+  ensures (forall q in i64(lo)..i64(hi): t[q] < 128) ==> (i64(hi) - i64(lo) > i64(limit) ==> i64(result) - i64(lo) == i64(limit))
 {
-  let mut units: i64 = 0;
-  let mut k: i64 = lo;
+  let mut units: usize = 0;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k && k <= hi && 0 <= units && units <= limit && is_char_boundary(t, lo)
+    invariant lo <= k && k <= hi && hi <= len(t) && units <= limit && limit <= LIST_LIMIT && is_char_boundary(t, i64(lo))
     invariant k == lo ==> units == 0
-    invariant (lo < hi && t[lo] < 128 && limit >= 1) ==> (k == lo || units >= 1)
-    invariant (forall q in lo..k: t[q] < 128) ==> units == k - lo
-    decreases hi - k
+    invariant (lo < hi && t[i64(lo)] < 128 && limit >= 1) ==> (k == lo || units >= 1)
+    invariant (forall q in i64(lo)..i64(k): t[q] < 128) ==> i64(units) == i64(k) - i64(lo)
+    decreases i64(hi) - i64(k)
   {
-    let c: i64 = t[k];
+    let c: u8 = t[k];
     if c >= 240 {
       if units + 2 > limit {
         return k;
@@ -109,70 +109,43 @@ fn utf16_cut(t: str, lo: i64, hi: i64, limit: i64) -> i64
 }
 
 // ---------------------------------------------------------------- fit (plan.ts)
-// const text = entry.text.trim(); `text.length > LIMIT ? text.slice(0, LIMIT) : text`, or '' (skipped). A helper because
-// a `Vec<String>` element is a view only as a direct `str` argument (R-6e-9, README LG-14).
+// the trimmed text cut to the unit limit, or '' (the entry is skipped)
 fn fit_text(t: str) -> String ! alloc
   ensures len(result) <= len(t)
-  ensures (forall q in 0..len(t): t[q] < 128) ==> (len(result) <= 200)
+  ensures (forall q in 0..i64(len(t)): t[q] < 128) ==> (len(result) <= 200)
   ensures (len(t) > 0 && 32 < t[0] && t[0] < 127) ==> len(result) >= 1
 {
-  let lo: i64 = trim_start(t, 0, len(t));
-  let hi: i64 = trim_end(t, lo, len(t));
+  let lo: usize = trim_start(t, 0, len(t));
+  let hi: usize = trim_end(t, lo, len(t));
   if hi > lo {
-    let end: i64 = utf16_cut(t, lo, hi, last_plan_text());
-    return string_from(subview(t, lo, end));
+    let end: usize = utf16_cut(t, lo, hi, last_plan_text());
+    return string_from(subview(t, i64(lo), i64(end)));
   }
   return string_new();
 }
 
-pub struct LastPlan { items: Vec<String>, statuses: Vec<i64>, more: i64 }
+pub enum PlanStatus { Pending, InProgress, Completed }
 
-// entries[k] is { text: texts[k], status } with status code statuses[k] (0 pending, 1 in_progress, 2 completed,
-// -1 none); the codes only pass through, so `statusOf` stays on the host. `None` is `undefined` (no item survived).
-pub fn fit(texts: Vec<String>, statuses: Vec<i64>) -> Option<LastPlan> ! alloc
-  requires len(statuses) == len(texts) && len(texts) < LIST_LIMIT
-{
-  let mut items: Vec<String> = vec_new::<String>();
-  let mut codes: Vec<i64> = vec_new::<i64>();
-  let mut k: i64 = 0;
-  while k < len(texts)
-    invariant 0 <= k && k <= len(texts) && len(items) <= k && len(codes) == len(items)
-    decreases len(texts) - k
-  {
-    let item: String = fit_text(vec_get::<String>(texts, k));
-    if len(item) > 0 {
-      items = vec_push::<String>(move items, move item);
-      codes = vec_push::<i64>(move codes, vec_get::<i64>(statuses, k));
-    }
-    k = k + 1;
-  }
-  if len(items) == 0 {
-    return None;
-  }
-  let more: i64 = len(items) - last_plan_items();
-  if more > 0 {
-    vec_truncate::<String>(inout items, last_plan_items());
-    vec_truncate::<i64>(inout codes, last_plan_items());
-    return Some(LastPlan { items: move items, statuses: move codes, more: more });
-  }
-  return Some(LastPlan { items: move items, statuses: move codes, more: 0 });
-}
+pub struct LastPlanItem { text: String, status: Option<PlanStatus> }
+
+// `more == 0` is the TS plan without `more`
+pub struct LastPlan { items: Vec<LastPlanItem>, more: usize }
 
 // ---------------------------------------------------------------- codexPlan (plan.ts)
-// line.replace(/^(?:[-*]|\d+\.)\s+/, '') over t[lo..hi]: the new start
-fn strip_marker(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
-  ensures lo <= result && result <= hi && is_char_boundary(t, result)
-  ensures result == lo || (result >= lo + 2 && is_space(t[result - 1]))
-  ensures (lo < hi && t[lo] > 57 && t[lo] != 45 && t[lo] != 42) ==> result == lo
+// the leading list marker (`-`, `*` or digits and `.`, then white space) of t[lo..hi]: the new start
+fn strip_marker(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t) && is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi))
+  ensures lo <= result && result <= hi && is_char_boundary(t, i64(result))
+  ensures result == lo || (i64(result) >= i64(lo) + 2 && is_space(u8(t[i64(result) - 1])))
+  ensures (lo < hi && t[i64(lo)] > 57 && t[i64(lo)] != 45 && t[i64(lo)] != 42) ==> result == lo
 {
-  let mut m: i64 = lo;
+  let mut m: usize = lo;
   if m < hi && (t[m] == 45 || t[m] == 42) {
     m = m + 1;
   } else {
     while m < hi && is_digit(t[m])
-      invariant lo <= m && m <= hi && (m > lo ==> (48 <= t[lo] && t[lo] <= 57))
-      decreases hi - m
+      invariant lo <= m && m <= hi && hi <= len(t) && (m > lo ==> (48 <= t[i64(lo)] && t[i64(lo)] <= 57))
+      decreases i64(hi) - i64(m)
     {
       m = m + 1;
     }
@@ -186,77 +159,53 @@ fn strip_marker(t: str, lo: i64, hi: i64) -> i64
   }
   m = m + 1;
   while m < hi && is_space(t[m])
-    invariant lo + 2 <= m && m <= hi && is_space(t[m - 1]) && is_char_boundary(t, m)
-    decreases hi - m
+    invariant i64(lo) + 2 <= i64(m) && m <= hi && hi <= len(t) && is_space(u8(t[i64(m) - 1])) && is_char_boundary(t, i64(m))
+    decreases i64(hi) - i64(m)
   {
     m = m + 1;
   }
   return m;
 }
 
-// text.split(/\r?\n/).map(line => ({ text: line.trim().replace(marker, '').trim() })), then fit
-pub fn codex_plan(text: str) -> Option<LastPlan> ! alloc
-  requires len(text) + 1 < LIST_LIMIT
-{
-  let n: i64 = len(text);
-  let mut entries: Vec<String> = vec_new::<String>();
-  let mut statuses: Vec<i64> = vec_new::<i64>();
-  let mut start: i64 = 0;
-  while start <= n
-    invariant 0 <= start && start <= n + 1 && len(statuses) == len(entries) && len(entries) <= start
-    invariant start <= n ==> is_char_boundary(text, start)
-    decreases n + 1 - start
-  {
-    let mut end: i64 = start;
-    while end < n && text[end] != 10
-      invariant start <= end && end <= n && is_char_boundary(text, start)
-      decreases n - end
-    {
-      end = end + 1;
-    }
-    let mut line_end: i64 = end;
-    if line_end > start && text[line_end - 1] == 13 {
-      line_end = line_end - 1;
-    }
-    let lo: i64 = trim_start(text, start, line_end);
-    let hi: i64 = trim_end(text, lo, line_end);
-    let bare: i64 = strip_marker(text, lo, hi);
-    let lo2: i64 = trim_start(text, bare, hi);
-    let hi2: i64 = trim_end(text, lo2, hi);
-    entries = vec_push::<String>(move entries, string_from(subview(text, lo2, hi2)));
-    statuses = vec_push::<i64>(move statuses, -1);
-    start = end + 1;
-  }
-  return fit(entries, statuses);
-}
-
 // ---------------------------------------------------------------- tab-tidy.ts
-pub fn last_tab_limit() -> i64
+pub fn last_tab_limit() -> usize
   ensures result == 500
 {
   return 500;
 }
 
-// tabs[k] is { id: ids[k], blocked: blocked[k] } (projectKey / humanGen are only copied, the host keeps them and maps
-// the result indices back to its records); lastTabId is `has_last ? last : null` (LMAPAS-G1).
-pub fn plan_tidy(ids: Vec<String>, blocked: Vec<bool>, has_last: bool, last: str) -> Vec<i64> ! alloc
-  requires len(blocked) == len(ids) && len(ids) < LIST_LIMIT
-  ensures len(result) <= len(ids)
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids) && !blocked[result[q]]
-  ensures forall q in 1..len(result): result[q - 1] < result[q]
-  ensures (!has_last && (forall q in 0..len(ids): !blocked[q])) ==> len(result) == len(ids)
+// the TS fields the pick reads (projectKey / humanGen are only copied: the host keeps them and maps the result indices
+// back to its records)
+pub struct TidyInput { id: String, blocked: bool }
+
+pub fn plan_tidy(tabs: Vec<TidyInput>, last_tab_id: Option<String>) -> Vec<usize> ! alloc
+  requires len(tabs) < LIST_LIMIT
+  ensures len(result) <= len(tabs)
+  ensures forall q in 0..i64(len(result)): result[q] < len(tabs) && !tabs[i64(result[q])].blocked
+  ensures forall q in 1..i64(len(result)): result[q - 1] < result[q]
+  ensures (!is_some(last_tab_id) && (forall q in 0..i64(len(tabs)): !tabs[q].blocked)) ==> len(result) == len(tabs)
 {
-  let mut plan: Vec<i64> = vec_new::<i64>();
-  let mut k: i64 = 0;
-  while k < len(ids)
-    invariant 0 <= k && k <= len(ids) && len(plan) <= k
-    invariant forall q in 0..len(plan): 0 <= plan[q] && plan[q] < k && !blocked[plan[q]]
-    invariant forall q in 1..len(plan): plan[q - 1] < plan[q]
-    invariant (!has_last && (forall q in 0..len(ids): !blocked[q])) ==> len(plan) == k
-    decreases len(ids) - k
+  let mut plan: Vec<usize> = vec_new::<usize>();
+  let mut k: usize = 0;
+  while k < len(tabs)
+    invariant k <= len(tabs) && len(tabs) < LIST_LIMIT && i64(len(plan)) <= i64(k)
+    invariant forall q in 0..i64(len(plan)): plan[q] < k && !tabs[i64(plan[q])].blocked
+    invariant forall q in 1..i64(len(plan)): plan[q - 1] < plan[q]
+    invariant (!is_some(last_tab_id) && (forall q in 0..i64(len(tabs)): !tabs[q].blocked)) ==> i64(len(plan)) == i64(k)
+    decreases i64(len(tabs)) - i64(k)
   {
-    if !(vec_get::<bool>(blocked, k) || (has_last && string_eq(vec_get::<String>(ids, k), last))) {
-      plan = vec_push::<i64>(move plan, k);
+    let tab: ref TidyInput = vec_get::<TidyInput>(tabs, k);
+    let mut keep: bool = tab.blocked;
+    match last_tab_id {
+      Some(last) => {
+        if string_eq(tab.id, last) {
+          keep = true;
+        }
+      }
+      None => {}
+    }
+    if !keep {
+      plan = vec_push::<usize>(move plan, k);
     }
     k = k + 1;
   }
@@ -270,41 +219,117 @@ fn copy_text(s: str) -> String ! alloc
   return string_from(s);
 }
 
-pub struct ProjectCount { key: String, count: i64 }
+pub struct ProjectCount { project_key: String, count: usize }
+
+fn find_key(counts: Vec<ProjectCount>, key: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(counts)
+{
+  let mut j: usize = 0;
+  while j < len(counts)
+    invariant j <= len(counts)
+    decreases i64(len(counts)) - i64(j)
+  {
+    if string_eq(vec_get::<ProjectCount>(counts, j).project_key, key) {
+      return Some(j);
+    }
+    j = j + 1;
+  }
+  return None;
+}
 
 // `new Map<string, number>()` in insertion order: a Vec and a linear find
 pub fn count_by_project(closed: Vec<String>) -> Vec<ProjectCount> ! alloc
   requires len(closed) < LIST_LIMIT
   ensures len(result) <= len(closed)
   ensures len(closed) > 0 ==> len(result) >= 1
-  ensures forall q in 0..len(result): 1 <= result[q].count && result[q].count <= len(closed)
+  ensures forall q in 0..i64(len(result)): 1 <= result[q].count && result[q].count <= len(closed)
 {
   let mut counts: Vec<ProjectCount> = vec_new::<ProjectCount>();
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(closed)
-    invariant 0 <= k && k <= len(closed) && len(counts) <= k
+    invariant k <= len(closed) && len(closed) < LIST_LIMIT && i64(len(counts)) <= i64(k)
     invariant k > 0 ==> len(counts) >= 1
-    invariant forall q in 0..len(counts): 1 <= counts[q].count && counts[q].count <= k
-    decreases len(closed) - k
+    invariant forall q in 0..i64(len(counts)): 1 <= counts[q].count && counts[q].count <= k
+    decreases i64(len(closed)) - i64(k)
   {
-    let mut at: i64 = 0;
-    while at < len(counts) && !string_eq(vec_get::<ProjectCount>(counts, at).key, vec_get::<String>(closed, k))
-      invariant 0 <= at && at <= len(counts)
-      decreases len(counts) - at
-    {
-      at = at + 1;
-    }
-    if at < len(counts) {
-      match vec_at_mut::<ProjectCount>(inout counts, at) {
-        Some(c) => {
-          c.count = c.count + 1;
+    match find_key(counts, vec_get::<String>(closed, k)) {
+      Some(j) => {
+        match vec_at_mut::<ProjectCount>(inout counts, i64(j)) {
+          Some(slot) => {
+            slot.count = slot.count + 1;
+          }
+          None => {}
         }
-        None => {}
       }
-    } else {
-      counts = vec_push::<ProjectCount>(move counts, ProjectCount { key: copy_text(vec_get::<String>(closed, k)), count: 1 });
+      None => {
+        counts = vec_push::<ProjectCount>(move counts, ProjectCount { project_key: copy_text(vec_get::<String>(closed, k)), count: 1 });
+      }
     }
     k = k + 1;
   }
   return move counts;
+}
+
+// ==== LMAPPLAN204-G1 (rs/llvm cut)
+// rs/llvm refuses an `Option<R>` entry result whose R holds a Vec of records, so run.py cuts the file here for rs/llvm.
+// `None` is `undefined` (no item survived)
+pub fn fit(entries: Vec<LastPlanItem>) -> Option<LastPlan> ! alloc
+  requires len(entries) < LIST_LIMIT
+{
+  let mut items: Vec<LastPlanItem> = vec_new::<LastPlanItem>();
+  let mut k: usize = 0;
+  while k < len(entries)
+    invariant k <= len(entries) && len(entries) < LIST_LIMIT && i64(len(items)) <= i64(k)
+    decreases i64(len(entries)) - i64(k)
+  {
+    let e: ref LastPlanItem = vec_get::<LastPlanItem>(entries, k);
+    let item: String = fit_text(e.text);
+    if len(item) > 0 {
+      items = vec_push::<LastPlanItem>(move items, LastPlanItem { text: move item, status: e.status });
+    }
+    k = k + 1;
+  }
+  if len(items) == 0 {
+    return None;
+  }
+  if len(items) > last_plan_items() {
+    let more: usize = len(items) - last_plan_items();
+    vec_truncate::<LastPlanItem>(inout items, i64(last_plan_items()));
+    return Some(LastPlan { items: move items, more: more });
+  }
+  return Some(LastPlan { items: move items, more: 0 });
+}
+
+// one entry per line (split at LF, a CR before it dropped), trimmed, its list marker stripped, trimmed again; then fit
+pub fn codex_plan(text: str) -> Option<LastPlan> ! alloc
+  requires len(text) + 1 < LIST_LIMIT
+{
+  let n: usize = len(text);
+  let mut entries: Vec<LastPlanItem> = vec_new::<LastPlanItem>();
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1 && n == len(text) && n + 1 < LIST_LIMIT && i64(len(entries)) <= i64(start)
+    invariant start <= n ==> is_char_boundary(text, i64(start))
+    decreases i64(n) + 1 - i64(start)
+  {
+    let mut end: usize = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n && is_char_boundary(text, i64(start))
+      decreases i64(n) - i64(end)
+    {
+      end = end + 1;
+    }
+    let mut line_end: usize = end;
+    if line_end > start && text[line_end - 1] == 13 {
+      line_end = line_end - 1;
+    }
+    let lo: usize = trim_start(text, start, line_end);
+    let hi: usize = trim_end(text, lo, line_end);
+    let bare: usize = strip_marker(text, lo, hi);
+    let lo2: usize = trim_start(text, bare, hi);
+    let hi2: usize = trim_end(text, lo2, hi);
+    entries = vec_push::<LastPlanItem>(move entries, LastPlanItem { text: string_from(subview(text, i64(lo2), i64(hi2))), status: None });
+    start = end + 1;
+  }
+  return fit(entries);
 }
