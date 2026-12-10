@@ -1,21 +1,38 @@
-"""LMAP-H runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--pruvc PATH]"""
+"""LMAP-H / LMAP-AAD runner: generated cases (boundaries + random + fixed) judged by Node on the Lair sources at
+dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm; a structure check; mutants of root.pruv; a small perf
+cell (M/L) against hand. The Lair repo is $LAIR_REPO (default ~/Projects/lair), or --lair-copy DIR (DIR/src/...).
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--pruvc PATH]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, os, random, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '657ef63e'
-LAIR_FILES = ['src/shared/requests/answer-detail.ts', 'src/shared/i18n/core.ts', 'src/desktop/theme/targets.ts',
-              'src/logic/theme-values.ts', 'src/shared/theme-catalog.ts']
+REPO = HERE.parents[2]
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
+DETAIL = 'src/shared/requests/answer-detail.ts'
+CORE = 'src/shared/i18n/core.ts'
+VALUES = 'src/logic/theme-values.ts'
+CATALOG = 'src/shared/theme-catalog.ts'
+TARGETS = 'src/desktop/theme/targets.ts'
+LAIR_FILES = [DETAIL, CORE, VALUES, CATALOG, TARGETS]
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n').
+RANGES = [
+    (DETAIL, 1, 15, '617a60785c06b0ccc4693f8d3e45ccf0ab9e7345457273b18a4702b1c184c827'),
+    (CORE, 12, 35, 'ba81513706af90757d90ef0bc9887cbb810ecee5e9398daedd4c1042551d844b'),
+    (CORE, 57, 59, 'ced75e159fc9f6d2de9a6b8953283b800d68d7c6af0685c9d11ae5462e74f8bc'),
+    (VALUES, 24, 27, 'c80c1981d43da1e3742700088cddfd3daaf79e2341aab0a6405b5269f89a3010'),
+    (CATALOG, 132, 132, 'df847a0d62c81b8e2b0359be9eeaf89f2dd4c5b7dfe3f386797b4a0f0b7043ba'),
+    (TARGETS, 28, 29, '59c4c346049ff63086b43f0b193debb67eeb291d50cbc81e4e189bcaf6d52139'),
+]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -38,17 +55,29 @@ USPACE = '                 　﻿'
 
 
 # ---------------------------------------------------------------- cases
-def lair_copy():
-    """The five files as of LAIR_COMMIT, read with git show."""
+def source_text(path):
     if args.lair_copy:
-        return Path(args.lair_copy).resolve()
+        return (Path(args.lair_copy) / path).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
+                          check=True).stdout
+
+
+def lair_copy():
+    """The copy the judge runs, with every judged range checked by number and sha256: answer-detail.ts and core.ts
+    whole, and target-ref.ts made of the asserted lines of the three theme files (only `export ` added to `validRef`)."""
     dst = WORK / 'lair'
-    for f in LAIR_FILES:
-        p = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True)
-        if p.returncode:
-            raise RuntimeError(p.stderr)
-        (dst / f).parent.mkdir(parents=True, exist_ok=True)
-        (dst / f).write_text(p.stdout)
+    if dst.exists():
+        shutil.rmtree(dst)
+    parts = {}
+    for path, first, last, digest in RANGES:
+        text = '\n'.join(source_text(path).split('\n')[first - 1:last])
+        assert hashlib.sha256(text.encode()).hexdigest() == digest, (path, first, last)
+        parts[path] = text
+    for path in (DETAIL, CORE):
+        (dst / path).parent.mkdir(parents=True, exist_ok=True)
+        (dst / path).write_text(source_text(path))
+    (dst / 'target-ref.ts').write_text('\n'.join([parts[VALUES], parts[CATALOG], 'export ' + parts[TARGETS]]) + '\n')
+    print(f'source: {sum(b - a + 1 for _, a, b, _ in RANGES)} lines in {len(RANGES)} ranges match {LAIR_COMMIT}')
     return dst
 
 
@@ -133,11 +162,8 @@ def harness_line(cs):
     if p == 'F':
         return f"F {['simple', 'standard', 'full', None].index(cs['v']) if cs['v'] else -1}"
     if p == 'L':
-        joined, ends = '', []
-        for t in cs['list'] or []:
-            joined += t
-            ends.append(len(joined.encode()))
-        return ' '.join(['L', str(SETTING_CODE[cs['setting']]), hexs(joined)] + [str(e) for e in ends])
+        tags = cs['list'] or []
+        return ' '.join(['L', str(SETTING_CODE[cs['setting']]), str(len(tags))] + [hexs(t) for t in tags])
     return f"T {hexs(cs['host'])} {hexs(cs['kind'])} {hexs(cs['id'])}"
 
 
@@ -163,6 +189,45 @@ def spec_judge(cs, why):
     return 'en en-US'
 
 
+def fixed_cases():
+    """Inputs the random generators rarely make (GAPS LMAPWXWY-T1)."""
+    out = []
+
+    def lang(tags):
+        for setting in (None, 'system'):
+            out.append({'p': 'L', 'setting': setting, 'list': tags})
+
+    def target(host='local', kind='set', ident='a'):
+        out.append({'p': 'T', 'host': host, 'kind': kind, 'id': ident})
+
+    for b in range(32):
+        ch = chr(b)
+        for word in ('standard', 'system'):
+            for v in (ch + word, word[:3] + ch + word[3:], word + ch):
+                out.append({'p': 'A' if word == 'standard' else 'S', 'v': v})
+        for t in (ch + 'ko-KR', 'k' + ch + 'o', 'ko' + ch):
+            lang([t])
+        for v in (ch + 'h-ab', 'h-a' + ch + 'b', 'h-ab' + ch):
+            target(host=v)
+        for v in (ch + 'set', 's' + ch + 'et', 'set' + ch):
+            target(kind=v)
+        for v in (ch + 'ab', 'a' + ch + 'b', 'ab' + ch):
+            target(ident=v)
+    lang([])
+    for t in ['ko', 'ko-', 'ko_', 'kor', 'ko-KR\n', '  EN  ', '\0ko', '']:
+        lang([t])
+    for n in (64, 65):
+        target(host='h-' + 'a' * n)
+    for n in (128, 129):
+        target(ident='a' * n)
+    for k in ['set', 'Set', 'session ']:
+        target(kind=k)
+    for v in ['']:
+        out.append({'p': 'A', 'v': v})
+        out.append({'p': 'S', 'v': v})
+    return out
+
+
 def build(backend, src, tag):
     out = WORK / tag
     out.mkdir(exist_ok=True)
@@ -171,7 +236,8 @@ def build(backend, src, tag):
         return None, built['errors'] or built['stderr']
     extra = []
     if built['ll']:
-        extra, err = g.build_llvm_objects(built['ll'], 'shared', str(out))
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra, err = llvm_lto.host_objects(g.RUSTC, clang, built['ll'], REPO / 'pruvc/runtime.c', str(out), 'gen')
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
@@ -186,6 +252,10 @@ def build(backend, src, tag):
 
 def judged_cases():
     cases = gen_cases()
+    fixed = fixed_cases()
+    by = {p: sum(cs['p'] == p for cs in cases) for p in 'AFSLT'}
+    print(f'cases: {len(cases)} generated {by} + {len(fixed)} fixed')
+    cases += fixed
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -243,7 +313,7 @@ def run_cases(cases, expect):
 MUTANTS = [
     ('detail_drop_full', 'let names: [str; 3] = ["simple", "standard", "full"];', 'let names: [str; 3] = ["simple", "standard", "fuller"];'),
     ('detail_default_full', 'None => { return AnswerDetail::Simple; }', 'None => { return AnswerDetail::Full; }'),
-    ('same_prefix', '  if len(a) != len(b) {\n    return false;\n  }\n', '  if len(a) < len(b) {\n    return false;\n  }\n'),
+    ('table_not_eq', 'if string_eq(table[i], value) {', 'if !string_eq(table[i], value) {'),
     ('space_no_vt', 'return c == 32 || (c >= 9 && c <= 13);', 'return c == 32 || (c >= 9 && c <= 10);'),
     ('fold_no_z', 'if c >= 65 && c <= 90 { return c + 32; }', 'if c >= 65 && c <= 89 { return c + 32; }'),
     ('tag_no_underscore', 'tag[a + len(code)] == 45 || tag[a + len(code)] == 95', 'tag[a + len(code)] == 45'),
@@ -256,6 +326,13 @@ MUTANTS = [
     ('ref_no_colon', 'if !id_byte(id[k]) && id[k] != 46 && id[k] != 58 {', 'if !id_byte(id[k]) && id[k] != 46 {'),
     ('ref_129', 'if len(id) < 1 || len(id) > 128 {', 'if len(id) < 1 || len(id) > 129 {'),
     ('kind_any', '    None => { return false; }\n  }\n}', '    None => { return true; }\n  }\n}'),
+    # LMAP-AAD
+    ('index_last_match', '  let mut i: usize = 0;\n  while i < len(table)\n    invariant i <= len(table)\n    invariant forall j in 0..i64(i): !string_eq(table[j], value)\n    decreases len(table) - i\n  {\n    if string_eq(table[i], value) {\n      return Some(i);\n    }\n    i = i + 1;\n  }\n  return None;',
+     '  let mut i: usize = 0;\n  let mut found: Option<usize> = None;\n  while i < len(table)\n    invariant i <= len(table)\n    decreases len(table) - i\n  {\n    if string_eq(table[i], value) {\n      found = Some(i);\n    }\n    i = i + 1;\n  }\n  return found;'),
+    ('tag_any_next_byte', 'return tag[a + len(code)] == 45 || tag[a + len(code)] == 95;', 'return tag[a + len(code)] != 0;'),
+    ('empty_list_ko', '  let codes: [str; 2] = ["ko", "en"];\n', '  let codes: [str; 2] = ["ko", "en"];\n  if len(preferred) == 0 {\n    return UiLanguage::Ko;\n  }\n'),
+    ('space_no_vt_only', 'return c == 32 || (c >= 9 && c <= 13);', 'return c == 32 || (c >= 9 && c <= 10) || (c >= 12 && c <= 13);'),
+    ('host_bound_low', 'if len(host) < 3 || len(host) > 66', 'if len(host) < 3 || len(host) > 65'),
 ]
 
 
@@ -286,7 +363,7 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
@@ -300,15 +377,59 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs and peak heap bytes of one run)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<10} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}")
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs']}/{h['allocs']} "
+                      f"peak {j['peak']}/{h['peak']}{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
-failed = False
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (with their member names) in file order, and per fn
+    the same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'//[^\n]*', '', (HERE / 'hand/shared.rs').read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', (HERE / 'root.pruv').read_text())
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^([ \t]*)(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index(f'\n{m.group(1)}}}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
+failed = check_structure() if args.only in (None, 'structure') else False
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):

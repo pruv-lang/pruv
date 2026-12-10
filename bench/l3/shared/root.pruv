@@ -1,5 +1,5 @@
-// LMAP-H: three small shared decisions from Lair 657ef63e, ported from hand/shared.rs with the same structure
-// (README.md has the structure table and the known differences).
+// LMAP-H / LMAP-AAD: three small shared decisions from Lair dc75b4738, ported from hand/shared.rs with the same
+// structure (README.md has the structure table and the known differences).
 
 pub enum AnswerDetail { Simple, Standard, Full }
 
@@ -11,44 +11,25 @@ pub enum UiLocale { KoKr, EnUs }
 
 pub enum ThemeTargetKind { Set, Session }
 
-// ---------------------------------------------------------------- byte helpers
-fn same(a: str, b: str) -> bool
-  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+// ---------------------------------------------------------------- tables
+// `const N: i64` is language-forced (hand: `const N: usize`; GAPS LMAPPLAN165-G1).
+fn index_in<const N: i64>(table: [str; N], value: str) -> Option<usize>
+  ensures !is_some(result) || some_val(result) < len(table)
+  ensures !is_some(result) || string_eq(table[some_val(result)], value)
+  ensures is_some(result) || (forall i in 0..len(table): !string_eq(table[i], value))
 {
-  if len(a) != len(b) {
-    return false;
-  }
-  let mut k: i64 = 0;
-  while k < len(a)
-    invariant 0 <= k && k <= len(a) && len(a) == len(b)
-    invariant forall q in 0..k: a[q] == b[q]
-    decreases len(a) - k
-  {
-    if a[k] != b[k] {
-      return false;
-    }
-    k = k + 1;
-  }
-  return true;
-}
-
-fn index_in<const N: i64>(table: [str; N], value: str) -> i64
-  ensures -1 <= result && result < len(table)
-  ensures result < 0 || (len(table[result]) == len(value) && (forall k in 0..len(value): table[result][k] == value[k]))
-  ensures result >= 0 || (forall i in 0..len(table): !(len(table[i]) == len(value) && (forall k in 0..len(value): table[i][k] == value[k])))
-{
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(table)
-    invariant 0 <= i && i <= len(table)
-    invariant forall j in 0..i: !(len(table[j]) == len(value) && (forall k in 0..len(value): table[j][k] == value[k]))
+    invariant i <= len(table)
+    invariant forall j in 0..i64(i): !string_eq(table[j], value)
     decreases len(table) - i
   {
-    if same(table[i], value) {
-      return i;
+    if string_eq(table[i], value) {
+      return Some(i);
     }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
 // ---------------------------------------------------------------- shared/requests/answer-detail.ts
@@ -59,15 +40,11 @@ pub fn answer_detail_of(value: str) -> Option<AnswerDetail>
   ensures (is_some(result) && some_val(result) == AnswerDetail::Full) == (len(value) == 4 && value[0] == 102 && value[1] == 117 && value[2] == 108 && value[3] == 108)
 {
   let names: [str; 3] = ["simple", "standard", "full"];
-  let i: i64 = index_in(names, value);
-  if i == 0 {
-    return Some(AnswerDetail::Simple);
-  } else if i == 1 {
-    return Some(AnswerDetail::Standard);
-  } else if i == 2 {
-    return Some(AnswerDetail::Full);
-  } else {
-    return None;
+  match index_in(names, value) {
+    Some(0) => { return Some(AnswerDetail::Simple); }
+    Some(1) => { return Some(AnswerDetail::Standard); }
+    Some(2) => { return Some(AnswerDetail::Full); }
+    _ => { return None; }
   }
 }
 
@@ -89,25 +66,21 @@ pub fn ui_language_setting_of(value: str) -> Option<UiLanguageSetting>
   ensures (is_some(result) && some_val(result) == UiLanguageSetting::En) == (len(value) == 2 && value[0] == 101 && value[1] == 110)
 {
   let names: [str; 3] = ["system", "ko", "en"];
-  let i: i64 = index_in(names, value);
-  if i == 0 {
-    return Some(UiLanguageSetting::System);
-  } else if i == 1 {
-    return Some(UiLanguageSetting::Ko);
-  } else if i == 2 {
-    return Some(UiLanguageSetting::En);
-  } else {
-    return None;
+  match index_in(names, value) {
+    Some(0) => { return Some(UiLanguageSetting::System); }
+    Some(1) => { return Some(UiLanguageSetting::Ko); }
+    Some(2) => { return Some(UiLanguageSetting::En); }
+    _ => { return None; }
   }
 }
 
-fn is_space(c: i64) -> bool
+fn is_space(c: u8) -> bool
   ensures result == (c == 32 || (c >= 9 && c <= 13))
 {
   return c == 32 || (c >= 9 && c <= 13);
 }
 
-fn fold(c: i64) -> i64
+fn fold(c: u8) -> u8
   ensures !(c >= 65 && c <= 90) || result == c + 32
   ensures (c >= 65 && c <= 90) || result == c
 {
@@ -119,14 +92,14 @@ fn fold(c: i64) -> i64
 fn tag_is(tag: str, code: str) -> bool
   ensures !result || len(tag) >= len(code)
 {
-  let mut a: i64 = 0;
+  let mut a: usize = 0;
   while a < len(tag) && is_space(tag[a])
-    invariant 0 <= a && a <= len(tag)
+    invariant a <= len(tag)
     decreases len(tag) - a
   {
     a = a + 1;
   }
-  let mut b: i64 = len(tag);
+  let mut b: usize = len(tag);
   while b > a && is_space(tag[b - 1])
     invariant a <= b && b <= len(tag)
     decreases b
@@ -136,9 +109,9 @@ fn tag_is(tag: str, code: str) -> bool
   if b - a < len(code) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(code)
-    invariant 0 <= k && k <= len(code) && a + len(code) <= b && b <= len(tag)
+    invariant k <= len(code) && a + len(code) <= b && b <= len(tag)
     decreases len(code) - k
   {
     if fold(tag[a + k]) != code[k] {
@@ -152,18 +125,18 @@ fn tag_is(tag: str, code: str) -> bool
   return tag[a + len(code)] == 45 || tag[a + len(code)] == 95;
 }
 
-fn language_from_preferred(preferred: Vec<String>) -> UiLanguage
+pub fn language_from_preferred(preferred: Vec<String>) -> UiLanguage
   ensures len(preferred) > 0 || result == UiLanguage::En
 {
   let codes: [str; 2] = ["ko", "en"];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(preferred)
-    invariant 0 <= i && i <= len(preferred)
+    invariant i <= len(preferred)
     decreases len(preferred) - i
   {
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < len(codes)
-      invariant 0 <= j && j <= len(codes) && 0 <= i && i < len(preferred)
+      invariant j <= len(codes) && i < len(preferred)
       decreases len(codes) - j
     {
       if tag_is(vec_get::<String>(preferred, i), codes[j]) {
@@ -180,7 +153,7 @@ fn language_from_preferred(preferred: Vec<String>) -> UiLanguage
   return UiLanguage::En;
 }
 
-fn resolve_ui_language(setting: Option<UiLanguageSetting>, preferred: Vec<String>) -> UiLanguage
+pub fn resolve_ui_language(setting: Option<UiLanguageSetting>, preferred: Vec<String>) -> UiLanguage
   ensures !(is_some(setting) && some_val(setting) == UiLanguageSetting::Ko) || result == UiLanguage::Ko
   ensures !(is_some(setting) && some_val(setting) == UiLanguageSetting::En) || result == UiLanguage::En
   ensures is_some(setting) || len(preferred) > 0 || result == UiLanguage::En
@@ -202,7 +175,7 @@ pub fn ui_locale(language: UiLanguage) -> UiLocale
 }
 
 // ---------------------------------------------------------------- desktop/theme/targets.ts validRef
-fn id_byte(c: i64) -> bool
+fn id_byte(c: u8) -> bool
   ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45)
 {
   return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45;
@@ -212,16 +185,16 @@ fn id_byte(c: i64) -> bool
 pub fn is_target_host(host: str) -> bool
   ensures result == ((len(host) == 5 && host[0] == 108 && host[1] == 111 && host[2] == 99 && host[3] == 97 && host[4] == 108) || (len(host) >= 3 && len(host) <= 66 && host[0] == 104 && host[1] == 45 && (forall k in 2..len(host): ((host[k] >= 48 && host[k] <= 57) || (host[k] >= 65 && host[k] <= 90) || (host[k] >= 97 && host[k] <= 122) || host[k] == 95 || host[k] == 45))))
 {
-  if same(host, "local") {
+  if string_eq(host, "local") {
     return true;
   }
   if len(host) < 3 || len(host) > 66 || host[0] != 104 || host[1] != 45 {
     return false;
   }
-  let mut k: i64 = 2;
+  let mut k: usize = 2;
   while k < len(host)
     invariant 2 <= k && k <= len(host)
-    invariant forall q in 2..k: ((host[q] >= 48 && host[q] <= 57) || (host[q] >= 65 && host[q] <= 90) || (host[q] >= 97 && host[q] <= 122) || host[q] == 95 || host[q] == 45)
+    invariant forall q in 2..i64(k): ((host[q] >= 48 && host[q] <= 57) || (host[q] >= 65 && host[q] <= 90) || (host[q] >= 97 && host[q] <= 122) || host[q] == 95 || host[q] == 45)
     decreases len(host) - k
   {
     if !id_byte(host[k]) {
@@ -239,10 +212,10 @@ pub fn is_target_ref(id: str) -> bool
   if len(id) < 1 || len(id) > 128 {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(id)
-    invariant 0 <= k && k <= len(id)
-    invariant forall q in 0..k: ((id[q] >= 48 && id[q] <= 57) || (id[q] >= 65 && id[q] <= 90) || (id[q] >= 97 && id[q] <= 122) || id[q] == 95 || id[q] == 45) || id[q] == 46 || id[q] == 58
+    invariant k <= len(id)
+    invariant forall q in 0..i64(k): ((id[q] >= 48 && id[q] <= 57) || (id[q] >= 65 && id[q] <= 90) || (id[q] >= 97 && id[q] <= 122) || id[q] == 95 || id[q] == 45) || id[q] == 46 || id[q] == 58
     decreases len(id) - k
   {
     if !id_byte(id[k]) && id[k] != 46 && id[k] != 58 {
@@ -259,13 +232,10 @@ pub fn target_kind_of(kind: str) -> Option<ThemeTargetKind>
   ensures (is_some(result) && some_val(result) == ThemeTargetKind::Session) == (len(kind) == 7 && kind[0] == 115 && kind[1] == 101 && kind[2] == 115 && kind[3] == 115 && kind[4] == 105 && kind[5] == 111 && kind[6] == 110)
 {
   let names: [str; 2] = ["set", "session"];
-  let i: i64 = index_in(names, kind);
-  if i == 0 {
-    return Some(ThemeTargetKind::Set);
-  } else if i == 1 {
-    return Some(ThemeTargetKind::Session);
-  } else {
-    return None;
+  match index_in(names, kind) {
+    Some(0) => { return Some(ThemeTargetKind::Set); }
+    Some(1) => { return Some(ThemeTargetKind::Session); }
+    _ => { return None; }
   }
 }
 
@@ -279,54 +249,5 @@ pub fn valid_target_ref(host: str, kind: str, id: str) -> bool
   match target_kind_of(kind) {
     Some(_) => { return true; }
     None => { return false; }
-  }
-}
-
-// ---------------------------------------------------------------- test drivers (harness only)
-// The language list is a Vec<String> input (LG-13 open): the host passes one joined str plus end offsets (LMAP-E form).
-fn list_of(joined: str, ends: [i64]) -> Option<Vec<String>> ! alloc
-{
-  let mut list: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout list, len(ends));
-  let mut a: i64 = 0;
-  let mut k: i64 = 0;
-  while k < len(ends)
-    invariant 0 <= k && k <= len(ends)
-    invariant 0 <= a && a <= len(joined)
-    invariant is_char_boundary(joined, a)
-    invariant len(list) == k
-    decreases len(ends) - k
-  {
-    let b: i64 = ends[k];
-    if b < a || b > len(joined) || !is_char_boundary(joined, b) {
-      return None;
-    }
-    list = vec_push::<String>(move list, string_from(subview(joined, a, b)));
-    a = b;
-    k = k + 1;
-  }
-  return Some(move list);
-}
-
-// -1 bad ends; else language code (0 ko, 1 en) of resolve_ui_language. `setting` -1 none, 0 system, 1 ko, 2 en.
-pub fn resolve_test(setting: i64, joined: str, ends: [i64]) -> i64 ! alloc
-  ensures -1 <= result && result <= 1
-{
-  let mut s: Option<UiLanguageSetting> = None;
-  if setting == 0 {
-    s = Some(UiLanguageSetting::System);
-  } else if setting == 1 {
-    s = Some(UiLanguageSetting::Ko);
-  } else if setting == 2 {
-    s = Some(UiLanguageSetting::En);
-  }
-  match list_of(joined, ends) {
-    Some(list) => {
-      match resolve_ui_language(s, list) {
-        UiLanguage::Ko => { return 0; }
-        UiLanguage::En => { return 1; }
-      }
-    }
-    None => { return -1; }
   }
 }

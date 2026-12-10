@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-H harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
+// LMAP-H / LMAP-AAD harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@. Strings come hex-encoded (empty = "-").
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -10,9 +10,19 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -40,10 +50,19 @@ macro_rules! names {
                                      2 => Some(m::AnswerDetail::Full), _ => None };
                 detail(Some(m::answer_detail_or_default(f)))
             }
-            pub fn lang(code: i64) -> String {
-                let l = match code { 0 => m::UiLanguage::Ko, 1 => m::UiLanguage::En, _ => return format!("bad {code}") };
+            /// The harness decodes the case's setting code (-1 undefined, 0 system, 1 ko, 2 en).
+            pub fn lang(code: i64, list: &Vec<String>) -> String {
+                let s = match code { 0 => Some(m::UiLanguageSetting::System), 1 => Some(m::UiLanguageSetting::Ko),
+                                     2 => Some(m::UiLanguageSetting::En), _ => None };
+                let l = m::resolve_ui_language(s, list);
+                let name = match l { m::UiLanguage::Ko => "ko", m::UiLanguage::En => "en" };
+                // `language_from_preferred` alone must agree when no explicit language is set; a disagreement is printed
+                let explicit = matches!(s, Some(m::UiLanguageSetting::Ko) | Some(m::UiLanguageSetting::En));
+                let agrees = explicit || matches!((m::language_from_preferred(list), l),
+                    (m::UiLanguage::Ko, m::UiLanguage::Ko) | (m::UiLanguage::En, m::UiLanguage::En));
+                let note = if agrees { "" } else { " preferred-differs" };
                 let loc = match m::ui_locale(l) { m::UiLocale::KoKr => "ko-KR", m::UiLocale::EnUs => "en-US" };
-                format!("{} {}", if code == 0 { "ko" } else { "en" }, loc)
+                format!("{name} {loc}{note}")
             }
             pub fn target(host: &str, kind: &str, id: &str) -> String {
                 let b = |x: bool| if x { '1' } else { '0' };
@@ -67,12 +86,12 @@ fn case(line: &str) -> String {
         "S" => { let v = unhex(w[1]);
             format!("{}|{}", show::hand::setting(hand::ui_language_setting_of(&v)), show::sol::setting(sol::ui_language_setting_of(&v))) }
         "L" => {
-            // L <setting -1..2> <joined hex> <end>...
+            // L <setting -1..2> <count> <item hex>...
             let setting: i64 = w[1].parse().unwrap();
-            let joined = unhex(w[2]);
-            let ends: Vec<i64> = w[3..].iter().map(|x| x.parse().unwrap()).collect();
-            format!("{}|{}", show::hand::lang(hand::resolve_test(setting, &joined, &ends)),
-                    show::sol::lang(sol::resolve_test(setting, &joined, &ends)))
+            let count: usize = w[2].parse().unwrap();
+            let list: Vec<String> = w[3..].iter().map(|x| unhex(x)).collect();
+            assert_eq!(list.len(), count);
+            format!("{}|{}", show::hand::lang(setting, &list), show::sol::lang(setting, &list))
         }
         "T" => { let (h, k, i) = (unhex(w[1]), unhex(w[2]), unhex(w[3]));
             format!("{}|{}", show::hand::target(&h, &k, &i), show::sol::target(&h, &k, &i)) }
@@ -83,7 +102,7 @@ fn case(line: &str) -> String {
 // Deterministic perf inputs: table hits and near misses, host/id refs at the length edges, language lists.
 fn next(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; *s }
 
-fn perf_inputs(n: usize) -> (Vec<String>, Vec<(String, String, String)>, String, Vec<i64>) {
+fn perf_inputs(n: usize) -> (Vec<String>, Vec<(String, String, String)>, Vec<String>) {
     const WORDS: [&str; 8] = ["simple", "standard", "full", "Full", "simpl", "standards", "", "fully"];
     const HOSTS: [&str; 4] = ["local", "h-abc_DEF-0123456789", "h-", "locals"];
     const KINDS: [&str; 3] = ["set", "session", "sessions"];
@@ -96,42 +115,46 @@ fn perf_inputs(n: usize) -> (Vec<String>, Vec<(String, String, String)>, String,
         (HOSTS[(r % 4) as usize].to_string(), KINDS[((r >> 8) % 3) as usize].to_string(), id)
     }).collect();
     // one list of n tags, mostly misses, so resolve scans far before the first ko/en hit near the end
-    let mut joined = String::new();
-    let mut ends = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = if i + 1 == n { TAGS[4] } else { TAGS[(next(&mut s) % 4) as usize] };
-        joined.push_str(t);
-        ends.push(joined.len() as i64);
-    }
-    (words, refs, joined, ends)
+    const MISSES: [usize; 4] = [0, 1, 3, 6];
+    let tags = (0..n).map(|i| TAGS[if i + 1 == n { 4 } else { MISSES[(next(&mut s) % 4) as usize] }].to_string()).collect();
+    (words, refs, tags)
 }
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 fn perf(rounds: usize, n: usize) {
-    let (words, refs, joined, ends) = perf_inputs(n);
+    let (words, refs, tags) = perf_inputs(n);
     let lanes: [(&str, &dyn Fn() -> u64); 6] = [
         ("detail_hand", &|| words.iter().map(|x| hand::answer_detail_of(black_box(x)).map_or(9, |d| d as u64)).sum()),
         ("detail_pruv", &|| words.iter().map(|x| sol::answer_detail_of(black_box(x)).map_or(9, |d| d as u64)).sum()),
         ("target_hand", &|| refs.iter().map(|(h, k, i)| hand::valid_target_ref(black_box(h), black_box(k), black_box(i)) as u64).sum()),
         ("target_pruv", &|| refs.iter().map(|(h, k, i)| sol::valid_target_ref(black_box(h), black_box(k), black_box(i)) as u64).sum()),
-        ("resolve_hand", &|| hand::resolve_test(black_box(0), black_box(&joined), black_box(&ends)) as u64),
-        ("resolve_pruv", &|| sol::resolve_test(black_box(0), black_box(&joined), black_box(&ends)) as u64),
+        ("resolve_hand", &|| matches!(hand::resolve_ui_language(black_box(None), black_box(&tags)), hand::UiLanguage::Ko) as u64),
+        ("resolve_pruv", &|| matches!(sol::resolve_ui_language(black_box(None), black_box(&tags)), sol::UiLanguage::Ko) as u64),
     ];
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+    // hand and Pruv alternate within each round; allocations and peak heap are those of one more run of the lane
+    for pair in lanes.chunks(2) {
+        let mut times = [Vec::new(), Vec::new()];
+        let mut sums = [0u64; 2];
+        for (_, f) in pair { black_box(f()); }
+        for r in 0..rounds {
+            for step in 0..2 {
+                let k = (r + step) % 2;
+                let t = Instant::now();
+                sums[k] = black_box((pair[k].1)());
+                times[k].push(t.elapsed().as_nanos());
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
+        for k in 0..2 {
+            let (name, f) = pair[k];
+            let a0 = ALLOCS.load(Ordering::Relaxed);
+            let live = LIVE.load(Ordering::Relaxed);
+            PEAK.store(live, Ordering::Relaxed);
+            black_box(f());
+            let (allocs, peak) = (ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - live);
+            let m = median(times[k].clone());
+            println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"allocs\":{allocs},\"peak\":{peak},\"check\":{}}}", sums[k]);
+        }
     }
 }
 
