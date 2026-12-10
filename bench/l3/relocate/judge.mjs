@@ -1,16 +1,17 @@
-// LMAP-ED output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
-// run.py's lair copy holds relocation.ts: lines 9-168 of Lair 38275d93 src/backend/session-relocation.ts (RelocationBusy
-// through commitMove, checked against a pinned sha256), after a preamble standing in for the imports (types as `any`,
-// randomUUID, wire / WireError, policyProject, wireReason, sessionFolderProblem, validateWorkspace, within; the case
-// tables arrive through globalThis.__case), followed by `export { planMove, commitMove, folderLocked }` and an
-// `undoRefused` function whose body is the exact undoOf condition of line 133. spec_relocation.ts is the same text: no
-// KD row edits the spec (README.md "Intent / bug / accident"), so ts and spec must agree on every case.
+// LMAP-ABS output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>` line per case.
+// run.py's lair copy holds relocation.ts: the pinned range of src/backend/session-relocation.ts (checked by line number
+// and sha256), after a preamble standing in for the imports (types as `any`, randomUUID, wire / WireError,
+// policyProject, wireReason, sessionFolderProblem, validateWorkspace, within; the case tables arrive through
+// globalThis.__case), followed by `export { planMove, commitMove, folderLocked }` and an `undoRefused` function whose
+// condition run.py cuts out of the undoOf line. spec_relocation.ts is the same text: no KD row edits the spec
+// (README.md "Intent / bug / accident"), so ts and spec must agree on every case.
 //
-// A case prints `<rel>|<busy>|<code>|<nf>|<pa>|<keep>|<after>|<disp>|<undo>`:
-//   rel   = sessionRelocatable 0/1;  busy = sessionBusyReason 0 none / 1 terminal / 2 delegation / 3 apply / 4 restore;
-//   code  = planMove 0 ok, else the WireError key in TS order (validateWorkspace throw 7, checkedProject throw 12);
+// A case prints `<rel>|<busy>|<plan>|<nf>|<pa>|<keep>|<after>|<disp>|<undo>`:
+//   rel   = sessionRelocatable 0/1;  busy = sessionBusyReason as a Busy name, `-` for none;
+//   plan  = planMove: `Ok`, else the Refusal name of the WireError key (a validateWorkspace throw is TargetInvalid, a
+//           checkedProject throw is Checked);
 //   nf / keep / after = on success, commitMove's saved noFolder (0/1), the index of the first old relocation kept, and
-//           the afterTurnId index (-1 none); `-` on a refusal. saveHead must get the same session the live object ends
+//           the afterTurnId index (`-` none); `-` on a refusal. saveHead must get the same session the live object ends
 //           as (else SAVED), changed() must run once (CHANGED), plan.target must be run.py's target (TARGET), the saved
 //           projectId must be projectAfterMove's (PID);
 //   pa    = projectAfterMove(session, target, request.projectId, projects) hex, `~` for undefined;
@@ -25,12 +26,14 @@ const ts = await load('relocation.ts');
 const spec = await load('spec_relocation.ts');
 
 const KEY = {
-  'wireDoor.relocate.busyTerminal': 1, 'wireDoor.relocate.busyDelegation': 2, 'wireDoor.relocate.busyApply': 3,
-  'wireDoor.relocate.busyRestore': 4, 'wireDoor.relocate.worktree': 5, 'wireWork.request.projectPathRequired': 6,
-  'wireDoor.relocate.same': 8, 'wireDoor.relocate.changed': 9, 'wireDoor.relocate.undoMismatch': 10,
-  'wireDoor.relocate.outside': 11, 'wireDoor.relocate.noProject': 13,
+  'wireDoor.relocate.busyTerminal': 'Busy(Terminal)', 'wireDoor.relocate.busyDelegation': 'Busy(Delegation)',
+  'wireDoor.relocate.busyApply': 'Busy(Apply)', 'wireDoor.relocate.busyRestore': 'Busy(Restore)',
+  'wireDoor.relocate.worktree': 'Worktree', 'wireWork.request.projectPathRequired': 'PathRequired',
+  'wireDoor.relocate.same': 'Same', 'wireDoor.relocate.changed': 'Changed',
+  'wireDoor.relocate.undoMismatch': 'UndoMismatch', 'wireDoor.relocate.outside': 'Outside',
+  'wireDoor.relocate.noProject': 'NoProject',
 };
-const BUSY = { terminal: 1, delegation: 2, apply: 3, restore: 4 };
+const BUSY = { terminal: 'Terminal', delegation: 'Delegation', apply: 'Apply', restore: 'Restore' };
 const hx = s => 'x' + Buffer.from(s, 'utf8').toString('hex');
 
 function session(c) {
@@ -69,22 +72,23 @@ function run(m, c) {
   const out = { saved: [], changes: 0 };
   const d = deps(c, s, out);
   const rel = m.sessionRelocatable(d, s) ? 1 : 0;
-  const busy = BUSY[m.sessionBusyReason(d, s.id)] ?? 0;
+  const why = m.sessionBusyReason(d, s.id);
+  const busy = why === undefined ? '-' : BUSY[why] ?? `BUSY:${why}`;
   const pa0 = m.projectAfterMove(s, c.calc.target, c.request.projectId, d.projects());
   const pa = pa0 === undefined ? '~' : hx(pa0);
   const disp = m.dispatchedTurn(s, c.turnQuery) ? 1 : 0;
   const undo = c.request.undoOf === undefined ? '-' : m.undoRefused(d, s, c.request, c.calc.target, c.calc.noFolder) ? 0 : 1;
-  let code = 0, plan;
+  let code = 'Ok', plan;
   try {
     plan = m.planMove(d, s, c.request);
   } catch (e) {
     if (e instanceof m.WireError) code = KEY[e.key] ?? `KEY:${e.key}`;
-    else if (e?.message === 'invalid workspace') code = 7;
-    else if (e?.checked) code = 12;
+    else if (e?.message === 'invalid workspace') code = 'TargetInvalid';
+    else if (e?.checked) code = 'Checked';
     else throw e;
   }
   let nf = '-', keep = '-', after = '-';
-  if (code === 0) {
+  if (code === 'Ok') {
     if (plan.target !== c.calc.target) return 'TARGET';
     const old = s.relocations ?? [];
     const turns = s.turns;
@@ -99,7 +103,7 @@ function run(m, c) {
     const rs = next.relocations;
     keep = old.length + 1 - rs.length;
     if (rs.at(-1) !== record || rs.slice(0, -1).some((r, i) => r !== old[keep + i])) return 'RELOC';
-    after = record.afterTurnId === undefined ? -1 : turns.length && record.afterTurnId === turns.at(-1).id ? turns.length - 1 : 'AFTER';
+    after = record.afterTurnId === undefined ? '-' : turns.length && record.afterTurnId === turns.at(-1).id ? turns.length - 1 : 'AFTER';
     if ((turns.length === 0) !== (record.afterTurnId === undefined)) return 'AFTER';
   }
   return [rel, busy, code, nf, pa, keep, after, disp, undo].join('|');
