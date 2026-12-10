@@ -267,44 +267,39 @@ lane!(pruv_lane, pruv, {
     pub fn memory_apply(w: &mut Wire) -> String {
         let kind = m::source_kind_of(value(&text(w)));
         let id = text(w); let row = text(w); let app = m::paste_app_of(value(&text(w))); let body = text(w);
+        let source = match kind {
+            Some(m::SourceKind::Row) => m::MemorySource::Row(id, row),
+            Some(m::SourceKind::Paste) => m::MemorySource::Paste(app, body),
+            None => m::MemorySource::Other,
+        };
         let s = shape(w);
-        format!("{:?}", m::memory_apply(kind, &id, &row, app, &body, s, &items(w)))
+        format!("{:?}", m::memory_apply(&source, s, &items(w)))
     }
     pub fn work_run(w: &mut Wire) -> String {
         let id = text(w); let s = shape(w);
-        let mut threads = Vec::new();
         let rows: Vec<m::Row> = (0..count(w)).map(|_| {
             let row_id = text(w);
-            let list = match word(w) {
-                "a" => m::ThreadList::Absent,
-                "o" => m::ThreadList::Other,
-                _ => {
-                    let n = count(w);
-                    for _ in 0..n { threads.push(m::Thread { source: text(w), thread: text(w) }); }
-                    m::ThreadList::Listed(n)
-                }
+            let threads = match word(w) {
+                "a" => m::RowThreads::Absent,
+                "o" => m::RowThreads::Other,
+                _ => m::RowThreads::Listed((0..count(w)).map(|_| m::Thread { source: text(w), thread: text(w) }).collect()),
             };
-            m::Row { row_id, threads: list }
+            m::Row { row_id, threads }
         }).collect();
-        format!("{:?}", m::work_run(&id, s, &rows, &threads))
+        format!("{:?}", m::work_run(&id, s, &rows))
     }
-    pub fn thread_input(len: usize, last: usize) -> (Vec<m::Row>, Vec<m::Thread>) {
+    pub fn thread_input(len: usize, last: usize) -> Vec<m::Row> {
         let mut threads = vec![m::Thread { source: field(&"s".repeat(128)), thread: field(&"t".repeat(256)) }; len];
         threads[len - 1].thread = field(&"t".repeat(last));
-        (vec![m::Row { row_id: field("row"), threads: m::ThreadList::Listed(len) }], threads)
+        vec![m::Row { row_id: field("row"), threads: m::RowThreads::Listed(threads) }]
     }
-    pub fn run_threads(id: &m::TextField, input: &(Vec<m::Row>, Vec<m::Thread>)) -> bool {
-        m::work_run(id, m::ListShape::Array, &input.0, &input.1).is_ok()
-    }
+    pub fn run_threads(id: &m::TextField, rows: &Vec<m::Row>) -> bool { m::work_run(id, m::ListShape::Array, rows).is_ok() }
     pub fn rules_engines() -> Vec<m::CommonEngine> { vec![m::CommonEngine::Claude, m::CommonEngine::Codex] }
     pub fn run_rules(id: &m::TextField, row: &m::TextField, keys: &Vec<String>, engines: &Vec<m::CommonEngine>) -> bool {
         m::rules_apply(id, row, m::ListShape::Array, keys, m::EnginesShape::Listed, engines).is_ok()
     }
-    pub fn row_source(id: &m::TextField, row: &m::TextField) -> (m::TextField, m::TextField) { (id.clone(), row.clone()) }
-    pub fn run_memory(source: &(m::TextField, m::TextField), items: &Vec<m::MemoryItem>) -> bool {
-        let none = m::TextField::Absent;
-        m::memory_apply(Some(m::SourceKind::Row), &source.0, &source.1, None, &none, m::ListShape::Array, items).is_ok()
-    }
+    pub fn row_source(id: &m::TextField, row: &m::TextField) -> m::MemorySource { m::MemorySource::Row(id.clone(), row.clone()) }
+    pub fn run_memory(source: &m::MemorySource, items: &Vec<m::MemoryItem>) -> bool { m::memory_apply(source, m::ListShape::Array, items).is_ok() }
 });
 
 const CELLS: [(&str, usize); 6] = [
