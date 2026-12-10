@@ -1,30 +1,39 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-DV harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell> <n>` times both lanes
+// LMAP-DV / LMAP-ZX harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell> <n>` times both lanes
 // (`safe_text` over an n-byte mixed text with 16 keys, `limits_flags` over n windows).
-// The compiled Pruv module and the hand Rust are the SOL / HAND path slots. String results are `String` on rs/rust and
-// `PruvText` on rs/llvm; run.py fills the OUTIMPL slot with the llvm impl. Case line encodings (run.py writes them):
+// The compiled Pruv module and the hand Rust are the SOL / HAND path slots; one harness serves rs/rust and rs/llvm
+// (`.as_str()` reads both `String` and `PruvText`). Case line encodings (run.py writes them):
 // a text is the hex of its UTF-8 bytes (`-` empty), a text list `_` (none) or hex items joined by `,`, an optional text
 // `0 -` (absent) or `1 <hex>`. Outputs as judge.mjs.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
-}
+// allocation count and peak live heap (bench/l3/relocblock `Meter`)
+struct Meter;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 #[global_allocator]
-static A: Counting = Counting;
-
-trait Text { fn text(&self) -> &[u8]; }
-impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
-impl Text for &str { fn text(&self) -> &[u8] { self.as_bytes() } }
-@OUTIMPL@
+static METER: Meter = Meter;
+unsafe impl GlobalAlloc for Meter {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let ptr = System.alloc(layout);
+        if !ptr.is_null() {
+            ALLOCS.fetch_add(1, Relaxed);
+            let live = LIVE.fetch_add(layout.size(), Relaxed) + layout.size();
+            PEAK.fetch_max(live, Relaxed);
+        }
+        ptr
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        System.dealloc(ptr, layout);
+    }
+}
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }
@@ -42,51 +51,58 @@ impl<'a> Toks<'a> {
     fn texts(&mut self) -> Vec<String> { let t = self.next(); if t == "_" { vec![] } else { t.split(',').map(unhex).collect() } }
 }
 
-// limitsView verdict bits on a lane: each window's stale flag is that lane's window_stale (as limitsView maps it)
+// limitsView on a lane: each window's stale flag is that lane's window_stale (as limitsView maps it)
 macro_rules! limits {
-    ($m:ident, $app:expr, $ids:expr, $at:expr, $hb:expr, $batch:expr, $chk:expr, $fail:expr, $now:expr) => {{
+    ($m:ident, $app:expr, $ids:expr, $at:expr, $batch:expr, $chk:expr, $fail:expr, $now:expr) => {{
         let at: &Vec<String> = $at;
-        let stale: Vec<i64> = at.iter().map(|c| $m::window_stale(c, $now) as i64).collect();
-        $m::limits_flags($app, $ids, &stale, $hb, $batch, $chk, $fail, $now)
+        let stale: Vec<bool> = at.iter().map(|c| $m::window_stale(c, $now)).collect();
+        $m::limits_flags($app, $ids, &stale, $batch, $chk, $fail, $now)
     }};
+}
+
+// the verdicts as the judge's numbers (1 known, 2 stale, 4 checking, 8 failed); the records have the same fields on both lanes
+macro_rules! limit_bits {
+    ($v:expr) => {{ let v = $v; v.known as u64 + 2 * v.stale as u64 + 4 * v.checking as u64 + 8 * v.failed as u64 }};
 }
 
 // C | S keys escaped value max | I keys escaped value | W checked now
 // | L applicable ids checked has_batch batch checking failed now | A own has_allow kind saved id
 // | Q applicable stale checking attempted now
 macro_rules! case {
-    ($m:ident, $line:expr, $hand:expr) => {{
+    ($m:ident, $line:expr) => {{
         let mut t = Toks { t: $line.split(' ').collect(), k: 0 };
         match t.next() {
             "C" => {
-                let ids: Vec<String> = (0..$m::request_only_count()).map(|k| hex($m::request_only_id(k).text())).collect();
+                let ids: Vec<String> = (0..$m::request_only_count()).map(|k| hex($m::request_only_id(k).as_bytes())).collect();
                 format!("{}|{}|{}|{}|{}|{}|{}|{}", $m::limits_stale_ms(), $m::limits_retry_ms(), $m::name_max(),
-                        $m::label_max(), $m::note_max(), hex($m::redacted_mark().text()), hex($m::mail_mark().text()),
+                        $m::label_max(), $m::note_max(), hex($m::redacted_mark().as_bytes()), hex($m::mail_mark().as_bytes()),
                         ids.join(","))
             }
             "S" => {
                 let (k, e, v, max) = (t.texts(), t.texts(), t.text(), t.int());
-                hex($m::safe_text(&v, &k, &e, max).text())
+                let max = if max < 0 { None } else { Some(max as usize) };
+                hex($m::safe_text(&v, &k, &e, max).as_str().as_bytes())
             }
             "I" => {
                 let (k, e, v) = (t.texts(), t.texts(), t.text());
-                hex($m::safe_id(&v, &k, &e).text())
+                hex($m::safe_id(&v, &k, &e).as_str().as_bytes())
             }
             "W" => { let (c, now) = (t.text(), t.int()); ($m::window_stale(&c, now) as i64).to_string() }
             "L" => {
-                let (app, ids, at, hb, batch, chk, fail, now) =
-                    (t.int(), t.texts(), t.texts(), t.int(), t.text(), t.int(), t.int(), t.int());
-                limits!($m, app, &ids, &at, hb, &batch, chk, fail, now).to_string()
+                let (app, ids, at, batch, chk, fail, now) =
+                    (t.int() != 0, t.texts(), t.texts(), t.opt_text(), t.int() != 0, t.int() != 0, t.int());
+                limit_bits!(limits!($m, app, &ids, &at, &batch, chk, fail, now)).to_string()
             }
             "A" => {
-                let (own, allow, kind, saved, id) = (t.int(), t.int(), t.int(), t.texts(), t.text());
-                $m::account_models(own, allow, kind, &saved, &id).to_string()
+                let (own, allow, kind, saved, id) = (t.int() as usize, t.int() != 0, t.int(), t.texts(), t.text());
+                let kind = match kind { 0 => $m::AccountKind::Default, 1 => $m::AccountKind::Extra, _ => $m::AccountKind::Provider };
+                let v = $m::account_models(own, allow, kind, &saved, &id);
+                let source = match v.source { $m::ModelsSource::Engine => 0, $m::ModelsSource::Saved => 4, $m::ModelsSource::Reported => 8 };
+                (v.inherit as u64 + 2 * v.with_speeds as u64 + source).to_string()
             }
             "Q" => {
-                let (app, stale, chk, at, now) = (t.int(), t.int(), t.int(), t.opt_text(), t.int());
-                let r = if $hand { hand::should_refresh_limits(app, stale, chk, at.as_deref(), now) }
-                        else { sol::should_refresh_limits(app, stale, chk, &at, now) };
-                (r as i64).to_string()
+                let (app, stale, chk, at, now) = (t.int() != 0, t.int() != 0, t.int() != 0, t.opt_text(), t.int());
+                ($m::should_refresh_limits(app, stale, chk, &at, now) as i64).to_string()
             }
             p => panic!("bad case {p}"),
         }
@@ -130,13 +146,13 @@ fn perf_text(n: usize, keys: &[String], escaped: &[String]) -> String {
     t
 }
 
-struct Win { ids: Vec<String>, at: Vec<String>, batch: String, now: i64 }
+struct Win { ids: Vec<String>, at: Vec<String>, batch: Option<String>, now: i64 }
 fn perf_windows(n: usize) -> Win {
     let mut s: u64 = 0x2545F4914F6CDD1D;
     let ids = ["five-hour", "weekly", "grok-free", "opus-weekly", "monthly"];
     let stamps = ["2025-12-05T10:00:00.000Z", "2025-12-05T09:00:00Z", "2025-12-05T10:20:00+09:00", "bad",
                   "2025-12-05T09:31:00.500Z"];
-    let mut w = Win { ids: Vec::new(), at: Vec::new(), batch: "2025-12-05T09:45:00.000Z".into(), now: 1_764_928_800_000 };
+    let mut w = Win { ids: Vec::new(), at: Vec::new(), batch: Some("2025-12-05T09:45:00.000Z".into()), now: 1_764_928_800_000 };
     for _ in 0..n {
         w.ids.push(ids[(xs(&mut s) % 5) as usize].to_string());
         w.at.push(stamps[(xs(&mut s) % 5) as usize].to_string());
@@ -148,16 +164,20 @@ fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 fn time<F: Fn() -> u64>(name: &str, n: usize, rounds: usize, f: F) {
     black_box(f());
-    let mut times = Vec::new();
-    let a0 = ALLOCS.load(Ordering::Relaxed);
+    let mut times = Vec::with_capacity(rounds);
+    let a0 = ALLOCS.load(Relaxed);
+    let live = LIVE.load(Relaxed);
+    PEAK.store(live, Relaxed);
     let mut sum = 0;
     for _ in 0..rounds {
         let t = Instant::now();
         sum = black_box(f());
         times.push(t.elapsed().as_nanos());
     }
-    let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-    println!("{{\"lane\":\"{name}\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{allocs},\"check\":{sum}}}", median(times));
+    // `times` was reserved before the base reading, so the peak is the lane's own
+    let peak = PEAK.load(Relaxed) - live;
+    let allocs = (ALLOCS.load(Relaxed) - a0) / rounds;
+    println!("{{\"lane\":\"{name}\",\"n\":\"{n}\",\"median_ns\":{},\"allocs_per_round\":{allocs},\"peak_bytes\":{peak},\"check\":{sum}}}", median(times));
 }
 
 fn perf(rounds: usize, cell: &str, n: usize) {
@@ -167,18 +187,18 @@ fn perf(rounds: usize, cell: &str, n: usize) {
             let text = perf_text(n, &keys, &escaped);
             let cs = |r: &[u8]| r.len() as u64 + r.iter().filter(|&&b| b == b'[').count() as u64;
             // hand, Pruv alternate
-            time("safe_text_hand", n, rounds, || cs(hand::safe_text(black_box(&text), &keys, &escaped, -1).text()));
-            time("safe_text_pruv", n, rounds, || cs(sol::safe_text(black_box(&text), &keys, &escaped, -1).text()));
+            time("safe_text_hand", n, rounds, || cs(hand::safe_text(black_box(&text), &keys, &escaped, None).as_str().as_bytes()));
+            time("safe_text_pruv", n, rounds, || cs(sol::safe_text(black_box(&text), &keys, &escaped, None).as_str().as_bytes()));
         }
         "limits_flags" => {
             let w = perf_windows(n);
             // one call over n windows, per-window staleness included (as limitsView maps windowStale first)
-            time("limits_flags_hand", n, rounds, || limits!(hand, 1, black_box(&w.ids), &w.at, 1, &w.batch, 0, 0, w.now) as u64);
-            time("limits_flags_pruv", n, rounds, || limits!(sol, 1, black_box(&w.ids), &w.at, 1, &w.batch, 0, 0, w.now) as u64);
+            time("limits_flags_hand", n, rounds, || limit_bits!(limits!(hand, true, black_box(&w.ids), &w.at, &w.batch, false, false, w.now)));
+            time("limits_flags_pruv", n, rounds, || limit_bits!(limits!(sol, true, black_box(&w.ids), &w.at, &w.batch, false, false, w.now)));
             // the request-only-only shape: every window `grok-free`, so the batch stamp decides
             let g = Win { ids: vec!["grok-free".to_string(); n], ..perf_windows(n) };
-            time("limits_batch_hand", n, rounds, || limits!(hand, 1, black_box(&g.ids), &g.at, 1, &g.batch, 0, 0, g.now) as u64);
-            time("limits_batch_pruv", n, rounds, || limits!(sol, 1, black_box(&g.ids), &g.at, 1, &g.batch, 0, 0, g.now) as u64);
+            time("limits_batch_hand", n, rounds, || limit_bits!(limits!(hand, true, black_box(&g.ids), &g.at, &g.batch, false, false, g.now)));
+            time("limits_batch_pruv", n, rounds, || limit_bits!(limits!(sol, true, black_box(&g.ids), &g.at, &g.batch, false, false, g.now)));
         }
         _ => panic!("bad cell {cell}"),
     }
@@ -191,9 +211,9 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             let mut out = String::new();
             for line in text.lines() {
-                out.push_str(&case!(hand, line, true));
+                out.push_str(&case!(hand, line));
                 out.push('\t');
-                out.push_str(&case!(sol, line, false));
+                out.push_str(&case!(sol, line));
                 out.push('\n');
             }
             print!("{out}");

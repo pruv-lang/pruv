@@ -1,15 +1,15 @@
-// LMAP-DV output judge. Usage: TZ=UTC node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds, from the Lair source at b64726c5 (each piece asserted once by exact text):
+// LMAP-DV / LMAP-ZX output judge. Usage: TZ=UTC node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
+// run.py's lair copy holds, from the Lair source at dc75b4738 (each range asserted by line number and sha256):
 //   pa.ts   - src/backend/provider-accounts.ts: REDACTED, everKeys .. addRedacted, redactProviderKeys .. failureTable
 //             (the lines bench/l3/keyredact judges), plus keyredact's glue (`tablesOf`, `setKeys`);
-//   lair.ts - src/logic/limit-now.ts line 7 (REQUEST_ONLY_WINDOW_IDS) and src/backend/ai-targets.ts lines 12-15
-//             (LIMITS_STALE_MS, LIMITS_RETRY_MS), 170-245 (constants .. accountView), 286-291 (shouldRefreshLimits), with
-//             an import of redactProviderKeys from pa.ts and an export line;
+//   lair.ts - src/logic/limit-now.ts lines 3-4 (LIMIT_STALE_MS, LIMIT_REFRESH_MS) and 10 (REQUEST_ONLY_WINDOW_IDS),
+//             and src/backend/ai-targets.ts lines 13-16 (LIMITS_STALE_MS, LIMITS_RETRY_MS), 171-246 (constants ..
+//             accountView), 287-292 (shouldRefreshLimits), with an import of redactProviderKeys from pa.ts and an export line;
 //   spec.ts - lair.ts with the port's rules: every `Date.parse` is `isoParse` (README KD-1) and `slice(0, max)` does not
 //             leave half a surrogate pair (README KD-2).
 // Node strips the types and runs the lines as written.
-// Outputs (harness.rs prints the same): C -> constants joined by `|`; S / I -> hex of the result (`-` empty);
-// W -> 1/0; L -> the limitsView verdict bits (1 known, 2 stale, 4 checking, 8 failed); A -> the accountView model bits
+// Outputs (harness.rs prints the same; the bit numbers of L and A are computed in the harness from the record fields):
+// C -> constants joined by `|`; S / I -> hex of the result (`-` empty); W -> 1/0; L -> the limitsView verdict bits (1 known, 2 stale, 4 checking, 8 failed); A -> the accountView model bits
 // (1 the engine list is shown, 2 the shown models carry speeds, 4 modelsSource saved, 8 reported); Q -> 1/0.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

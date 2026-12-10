@@ -1,38 +1,39 @@
-// LMAP-DV hand Rust: Lair b64726c5 src/backend/ai-targets.ts redaction (`safeText`, `safeId`) and limit staleness
+// LMAP-DV / LMAP-ZX hand Rust: Lair dc75b4738 src/backend/ai-targets.ts redaction (`safeText`, `safeId`) and limit staleness
 // (`windowStale`, the verdict half of `limitsView`, the decision half of `accountView`, `shouldRefreshLimits`), written
 // first. Text is UTF-8 `&str`; each `.replace(PATTERN, …)` is one byte walk into one owned String, in TS order. JS `\s`
 // is the exact Unicode set over UTF-8 (`space_at`), `\b` is the ASCII word test, `slice(0, max)` counts UTF-16 units
-// from UTF-8 bytes. `redactProviderKeys` and its private fns are copied unchanged from bench/l3/keyredact/hand
-// (LMAP-AY); `Date.parse` is the isotime `ms_from_iso`, copied below as `mod isotime` from bench/l3/ckptkeep/hand.
-// The top-level fns are in the same order as root.pruv (run.py checks the names).
+// from UTF-8 bytes. The `redactProviderKeys` call tree (`Run` .. `redact_provider_keys`) is copied unchanged from
+// bench/l3/keyredact/hand as of LMAP-ZP (local main 16f942a9); `Date.parse` is the isotime `ms_from_iso`, copied below
+// as `mod isotime` from bench/l3/ckptkeep/hand. The top-level fns and types are in the same order as root.pruv (run.py
+// checks the signatures).
 #![allow(dead_code)]
 
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
 
-// LIMITS_STALE_MS (l13)
+// LIMITS_STALE_MS (l14; limit-now.ts l3)
 pub fn limits_stale_ms() -> i64 {
     return 30 * 60 * 1000;
 }
 
-// LIMITS_RETRY_MS (l15)
+// LIMITS_RETRY_MS (l16; limit-now.ts l4)
 pub fn limits_retry_ms() -> i64 {
     return 5 * 60 * 1000;
 }
 
-// NAME_MAX, LABEL_MAX, NOTE_MAX (l171..173)
-pub fn name_max() -> i64 {
+// NAME_MAX, LABEL_MAX, NOTE_MAX (l172..174)
+pub fn name_max() -> usize {
     return 80;
 }
 
-pub fn label_max() -> i64 {
+pub fn label_max() -> usize {
     return 120;
 }
 
-pub fn note_max() -> i64 {
+pub fn note_max() -> usize {
     return 300;
 }
 
-// REDACTED (l177)
+// REDACTED (l178)
 pub fn redacted_mark() -> &'static str {
     return "[가림]";
 }
@@ -42,147 +43,142 @@ pub fn mail_mark() -> &'static str {
     return "[메일 가림]";
 }
 
-// REQUEST_ONLY_WINDOW_IDS (src/logic/limit-now.ts l7) as a table
-pub fn request_only_count() -> i64 {
+// REQUEST_ONLY_WINDOW_IDS (src/logic/limit-now.ts l10) as a table
+pub fn request_only_count() -> usize {
     return 1;
 }
 
-pub fn request_only_id(k: i64) -> &'static str {
+pub fn request_only_id(k: usize) -> &'static str {
     if k == 0 {
         return "grok-free";
     }
     return "";
 }
 
-// ---------------------------------------------------------------- copied from bench/l3/keyredact/hand (LMAP-AY)
-// REDACTED (provider-accounts.ts l27)
+// ---------------------------------------------------------------- copied from bench/l3/keyredact/hand (LMAP-ZP)
+// one [start, end) byte run to mask
+pub struct Run {
+    pub start: usize,
+    pub end: usize,
+}
+
+// REDACTED (l27)
 pub fn redacted() -> &'static str {
-    return "<redacted>";
+    "<redacted>"
 }
 
 // out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
 fn push_span(mut out: String, t: &str, a: usize, b: usize) -> String {
-    if a <= b && b <= t.len() && t.is_char_boundary(a) && t.is_char_boundary(b) && (out.len() + (b - a)) as i64 <= MAX_TEXT {
+    if a <= b && b <= t.len() && t.is_char_boundary(a) && t.is_char_boundary(b) && out.len() + (b - a) <= MAX_TEXT {
         out.push_str(&t[a..b]);
     }
-    return out;
+    out
 }
 
 // text.indexOf(form, from) over bytes (form not empty)
-fn index_of(text: &[u8], form: &[u8], from: usize) -> i64 {
-    let first = form[0];
-    let mut i: usize = from;
+fn index_of(text: &[u8], form: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
     while i + form.len() <= text.len() {
-        if text[i] == first {
+        if text[i] == form[0] {
             let mut k: usize = 1;
             while k < form.len() && text[i + k] == form[k] {
-                k = k + 1;
+                k += 1;
             }
             if k == form.len() {
-                return i as i64;
+                return Some(i);
             }
         }
-        i = i + 1;
+        i += 1;
     }
-    return -1;
+    None
 }
 
-// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
-pub fn failure_table(pattern: &str) -> Vec<i64> {
+// failureTable over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: &str) -> Vec<usize> {
     let p = pattern.as_bytes();
-    let mut fail: Vec<i64> = Vec::new();
-    fail.reserve(p.len());
-    if p.len() > 0 {
+    let mut fail: Vec<usize> = Vec::with_capacity(p.len());
+    if !p.is_empty() {
         fail.push(0);
     }
     let mut k: usize = 0;
     let mut i: usize = 1;
     while i < p.len() {
         while k > 0 && p[i] != p[k] {
-            k = fail[k - 1] as usize;
+            k = fail[k - 1];
         }
         if p[i] == p[k] {
-            k = k + 1;
+            k += 1;
         }
-        fail.push(k as i64);
-        i = i + 1;
+        fail.push(k);
+        i += 1;
     }
-    return fail;
+    fail
 }
 
-// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
-fn occurrence_runs(text: &str, form: &str) -> Vec<i64> {
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: &str, form: &str) -> Vec<Run> {
     let t = text.as_bytes();
     let f = form.as_bytes();
-    let mut runs: Vec<i64> = Vec::new();
-    let first = index_of(t, f, 0);
-    if first < 0 {
-        return runs;
-    }
-    let mut i: usize = first as usize;
+    let mut runs: Vec<Run> = Vec::new();
+    let Some(first) = index_of(t, f, 0) else { return runs };
+    let mut i = first;
     let fail = failure_table(form);
     let mut q: usize = 0;
     let mut open = false;
-    let mut begin: i64 = 0;
-    let mut end: i64 = 0;
+    let mut begin: usize = 0;
+    let mut end: usize = 0;
     while i < t.len() {
         if q == 0 {
-            let next = index_of(t, f, i);
-            if next < 0 {
-                break;
-            }
-            i = next as usize;
+            let Some(next) = index_of(t, f, i) else { break };
+            i = next;
         }
-        let c = t[i];
-        while q > 0 && f[q] != c {
-            q = fail[q - 1] as usize;
+        while q > 0 && f[q] != t[i] {
+            q = fail[q - 1];
         }
-        if f[q] == c {
-            q = q + 1;
+        if f[q] == t[i] {
+            q += 1;
         }
-        i = i + 1;
+        i += 1;
         if q == f.len() {
-            let start = (i - f.len()) as i64;
+            let start = i - f.len();
             if open && end >= start {
-                end = i as i64;
+                end = i;
             } else {
                 if open {
-                    runs.push(begin);
-                    runs.push(end);
+                    runs.push(Run { start: begin, end });
                 }
                 open = true;
                 begin = start;
-                end = i as i64;
+                end = i;
             }
-            q = fail[q - 1] as usize;
+            q = fail[q - 1];
         }
     }
     if open {
-        runs.push(begin);
-        runs.push(end);
+        runs.push(Run { start: begin, end });
     }
-    return runs;
+    runs
 }
 
-// mergeRunLists (l277); a and b are even-length start-sorted run lists
-pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+pub fn merge_run_lists(a: &[Run], b: &[Run]) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
     let mut x: usize = 0;
     let mut y: usize = 0;
     let mut open = false;
-    let mut lo: i64 = 0;
-    let mut hi: i64 = 0;
+    let mut lo: usize = 0;
+    let mut hi: usize = 0;
     while x < a.len() || y < b.len() {
-        let start: i64;
-        let end: i64;
-        if y >= b.len() || (x < a.len() && a[x] <= b[y]) {
-            start = a[x];
-            end = a[x + 1];
-            x = x + 2;
+        let start: usize;
+        let end: usize;
+        if y >= b.len() || (x < a.len() && a[x].start <= b[y].start) {
+            start = a[x].start;
+            end = a[x].end;
+            x += 1;
         } else {
-            start = b[y];
-            end = b[y + 1];
-            y = y + 2;
+            start = b[y].start;
+            end = b[y].end;
+            y += 1;
         }
         if open && start <= hi {
             if end > hi {
@@ -190,8 +186,7 @@ pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
             }
         } else {
             if open {
-                out.push(lo);
-                out.push(hi);
+                out.push(Run { start: lo, end: hi });
             }
             open = true;
             lo = start;
@@ -199,65 +194,59 @@ pub fn merge_run_lists(a: &[i64], b: &[i64]) -> Vec<i64> {
         }
     }
     if open {
-        out.push(lo);
-        out.push(hi);
+        out.push(Run { start: lo, end: hi });
     }
-    return out;
+    out
 }
 
-// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
-fn form_runs(text: &str, form: &str, mut runs: Vec<i64>) -> Vec<i64> {
-    if form.len() > 0 && form.len() as i64 <= MAX_TEXT {
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: &str, form: &str, mut runs: Vec<Run>) -> Vec<Run> {
+    if !form.is_empty() && form.len() <= MAX_TEXT {
         let next = occurrence_runs(text, form);
-        if next.len() > 0 {
-            if runs.len() > 0 && runs.len() as i64 <= MAX_TEXT && next.len() as i64 <= MAX_TEXT {
+        if !next.is_empty() {
+            if !runs.is_empty() && runs.len() <= MAX_TEXT && next.len() <= MAX_TEXT {
                 runs = merge_run_lists(&runs, &next);
             } else {
                 runs = next;
             }
         }
     }
-    return runs;
+    runs
 }
 
-// the loop of redactFoundValues (l297): the runs of every form merged into runs
-fn runs_of(text: &str, forms: &[String], mut runs: Vec<i64>) -> Vec<i64> {
-    let mut k: usize = 0;
-    while k < forms.len() {
-        runs = form_runs(text, &forms[k], runs);
-        k = k + 1;
+fn runs_of(text: &str, forms: &[String], mut runs: Vec<Run>) -> Vec<Run> {
+    for form in forms {
+        runs = form_runs(text, form, runs);
     }
-    return runs;
+    runs
 }
 
-// replaceRuns (l310)
-fn replace_runs(text: &str, runs: &[i64], mark: &str) -> String {
+// replaceRuns
+fn replace_runs(text: &str, runs: &[Run], mark: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last: usize = 0;
-    let mut k: usize = 0;
-    while k + 1 < runs.len() {
-        out = push_span(out, text, last, runs[k] as usize);
-        if (out.len() + mark.len()) as i64 <= MAX_TEXT {
+    for r in runs {
+        out = push_span(out, text, last, r.start);
+        if out.len() + mark.len() <= MAX_TEXT {
             out.push_str(mark);
         }
-        last = runs[k + 1] as usize;
-        k = k + 2;
+        last = r.end;
     }
-    return push_span(out, text, last, text.len());
+    push_span(out, text, last, text.len())
 }
 
-// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
 pub fn redact_provider_keys(text: &str, keys: &[String], escaped: &[String]) -> String {
-    if keys.len() == 0 || text.len() == 0 {
+    if keys.is_empty() || text.is_empty() {
         return text.to_string();
     }
     let runs = runs_of(text, keys, Vec::new());
     let all = runs_of(text, escaped, runs);
-    if all.len() == 0 {
+    if all.is_empty() {
         return text.to_string();
     }
     let mark: &str = redacted();
-    return replace_runs(text, &all, mark);
+    replace_runs(text, &all, mark)
 }
 
 // ---------------------------------------------------------------- the four patterns
@@ -329,7 +318,7 @@ fn part_end(t: &[u8], i: usize) -> usize {
 // `[^\s@]+\.[^\s@]+` fills lo..hi: a `.` with a char before and after it inside the run
 fn has_dot(t: &[u8], lo: usize, hi: usize) -> bool {
     let mut d = lo + 1;
-    while d < hi - 1 {
+    while d + 1 < hi {
         if t[d] == 46 {
             return true;
         }
@@ -358,7 +347,7 @@ fn mail_pass(text: &str) -> String {
                 let b = part_end(t, a + 1);
                 if has_dot(t, a + 1, b) {
                     out = push_span(out, text, from, i);
-                    if (out.len() + mail_mark().len()) as i64 <= MAX_TEXT {
+                    if out.len() + mail_mark().len() <= MAX_TEXT {
                         out.push_str(mail_mark());
                     }
                     from = b;
@@ -380,8 +369,8 @@ fn path_char(t: &[u8], k: usize) -> bool {
     return b != 39 && b != 34 && b != 96 && space_at(t, k) == 0;
 }
 
-// PATH_PATTERN at i: the match end, or -1
-fn path_end(t: &[u8], i: usize) -> i64 {
+// PATH_PATTERN at i: the match end
+fn path_end(t: &[u8], i: usize) -> Option<usize> {
     let n = t.len();
     let mut k: usize;
     if has_at(t, i, "/Users/") {
@@ -394,12 +383,12 @@ fn path_end(t: &[u8], i: usize) -> i64 {
         && t[i + 1] == 58 && t[i + 2] == 92 {
         k = i + 3;
     } else {
-        return -1;
+        return None;
     }
     while k < n && path_char(t, k) {
         k = k + 1;
     }
-    return k as i64;
+    return Some(k);
 }
 
 // .replace(PATH_PATTERN, '[가림]')
@@ -410,27 +399,27 @@ fn path_pass(text: &str) -> String {
     let mut from: usize = 0;
     let mut i: usize = 0;
     while i < n {
-        let e = path_end(t, i);
-        if e >= 0 {
-            out = push_span(out, text, from, i);
-            if (out.len() + redacted_mark().len()) as i64 <= MAX_TEXT {
-                out.push_str(redacted_mark());
+        match path_end(t, i) {
+            Some(e) => {
+                out = push_span(out, text, from, i);
+                if out.len() + redacted_mark().len() <= MAX_TEXT {
+                    out.push_str(redacted_mark());
+                }
+                from = e;
+                i = e;
             }
-            from = e as usize;
-            i = e as usize;
-        } else {
-            i = i + 1;
+            None => i = i + 1,
         }
     }
     return push_span(out, text, from, n);
 }
 
 // the TOKEN_PREFIX_PATTERN prefixes, `sk[-_]` as two rows
-fn token_prefix_count() -> i64 {
+fn token_prefix_count() -> usize {
     return 9;
 }
 
-fn token_prefix(k: i64) -> &'static str {
+fn token_prefix(k: usize) -> &'static str {
     if k == 0 {
         return "sk-";
     } else if k == 1 {
@@ -451,13 +440,13 @@ fn token_prefix(k: i64) -> &'static str {
     return "Bearer ";
 }
 
-// TOKEN_PREFIX_PATTERN at i: the match end, or -1 (at most one prefix fits at i: they differ by their first 3 bytes)
-fn token_end(t: &[u8], i: usize) -> i64 {
+// TOKEN_PREFIX_PATTERN at i: the match end (at most one prefix fits at i: they differ by their first 3 bytes)
+fn token_end(t: &[u8], i: usize) -> Option<usize> {
     let n = t.len();
     if !word_start(t, i) {
-        return -1;
+        return None;
     }
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < token_prefix_count() {
         let p = token_prefix(k);
         if has_at(t, i, p) {
@@ -467,13 +456,13 @@ fn token_end(t: &[u8], i: usize) -> i64 {
                 e = e + 1;
             }
             if e - s >= 16 {
-                return e as i64;
+                return Some(e);
             }
-            return -1;
+            return None;
         }
         k = k + 1;
     }
-    return -1;
+    return None;
 }
 
 // .replace(TOKEN_PREFIX_PATTERN, '[가림]')
@@ -484,16 +473,16 @@ fn token_pass(text: &str) -> String {
     let mut from: usize = 0;
     let mut i: usize = 0;
     while i < n {
-        let e = token_end(t, i);
-        if e >= 0 {
-            out = push_span(out, text, from, i);
-            if (out.len() + redacted_mark().len()) as i64 <= MAX_TEXT {
-                out.push_str(redacted_mark());
+        match token_end(t, i) {
+            Some(e) => {
+                out = push_span(out, text, from, i);
+                if out.len() + redacted_mark().len() <= MAX_TEXT {
+                    out.push_str(redacted_mark());
+                }
+                from = e;
+                i = e;
             }
-            from = e as usize;
-            i = e as usize;
-        } else {
-            i = i + 1;
+            None => i = i + 1,
         }
     }
     return push_span(out, text, from, n);
@@ -514,7 +503,7 @@ fn blob_pass(text: &str) -> String {
             }
             if e - i >= 33 {
                 out = push_span(out, text, from, i);
-                if (out.len() + redacted_mark().len()) as i64 <= MAX_TEXT {
+                if out.len() + redacted_mark().len() <= MAX_TEXT {
                     out.push_str(redacted_mark());
                 }
                 from = e;
@@ -529,12 +518,12 @@ fn blob_pass(text: &str) -> String {
 
 // slice(0, max) over UTF-16 units: the byte end of the longest prefix of at most max units; a cut inside a 4-byte char
 // (a surrogate pair) ends before the char (KD-2)
-fn cut_at(t: &[u8], max: i64) -> usize {
-    let mut units: i64 = 0;
+fn cut_at(t: &[u8], max: usize) -> usize {
+    let mut units: usize = 0;
     let mut i: usize = 0;
     while i < t.len() {
         let b = t[i];
-        let w: i64 = if b >= 240 { 2 } else if b < 128 || b >= 192 { 1 } else { 0 };
+        let w: usize = if b >= 240 { 2 } else if b < 128 || b >= 192 { 1 } else { 0 };
         if w > max - units {
             return i;
         }
@@ -544,22 +533,24 @@ fn cut_at(t: &[u8], max: i64) -> usize {
     return i;
 }
 
-// safeText (l185); max < 0 is `max === undefined`
-pub fn safe_text(value: &str, keys: &[String], escaped: &[String], max: i64) -> String {
+// safeText (l186); max None is `max === undefined`
+pub fn safe_text(value: &str, keys: &[String], escaped: &[String], max: Option<usize>) -> String {
     let a = redact_provider_keys(value, keys, escaped);
     let b = mail_pass(&a);
     let c = path_pass(&b);
     let d = token_pass(&c);
     let mut e = blob_pass(&d);
-    if max < 0 {
-        return e;
+    match max {
+        None => return e,
+        Some(units) => {
+            let m = cut_at(e.as_bytes(), units);
+            e.truncate(m);
+            return e;
+        }
     }
-    let m = cut_at(e.as_bytes(), max);
-    e.truncate(m);
-    return e;
 }
 
-// safeId (l192)
+// safeId (l193)
 pub fn safe_id(value: &str, keys: &[String], escaped: &[String]) -> String {
     let a = redact_provider_keys(value, keys, escaped);
     let b = mail_pass(&a);
@@ -568,7 +559,7 @@ pub fn safe_id(value: &str, keys: &[String], escaped: &[String]) -> String {
 }
 
 // ---------------------------------------------------------------- limits
-// windowStale (l209)
+// windowStale (l210)
 pub fn window_stale(checked_at: &str, now: i64) -> bool {
     match isotime::ms_from_iso(checked_at) {
         None => return true,
@@ -578,7 +569,7 @@ pub fn window_stale(checked_at: &str, now: i64) -> bool {
 
 // REQUEST_ONLY_WINDOW_IDS.includes(id)
 fn is_request_only(id: &str) -> bool {
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < request_only_count() {
         if id == request_only_id(k) {
             return true;
@@ -588,64 +579,81 @@ fn is_request_only(id: &str) -> bool {
     return false;
 }
 
-// limitsView (l215), the verdicts: bit 0 known, 1 stale, 2 checking, 3 failed. window_stale[k] is windowStale of
-// window k; has_batch is `limits?.checkedAt` present ("" reads as absent)
-pub fn limits_flags(applicable: i64, window_ids: &[String], stale_of: &[i64], has_batch: i64, batch_checked_at: &str,
-                    checking: i64, failed: i64, now: i64) -> i64 {
+// limitsView (l216), the verdicts
+pub struct LimitsFlags {
+    pub known: bool,
+    pub stale: bool,
+    pub checking: bool,
+    pub failed: bool,
+}
+
+// stale_of[k] is windowStale of window k; batch_checked_at is `limits?.checkedAt` ("" reads as absent)
+pub fn limits_flags(applicable: bool, window_ids: &[String], stale_of: &[bool], batch_checked_at: &Option<String>,
+                    checking: bool, failed: bool, now: i64) -> LimitsFlags {
     let n = window_ids.len();
-    let mut polled: i64 = 0;
+    let mut polled: usize = 0;
     let mut any = false;
     let mut k: usize = 0;
     while k < n {
         if !is_request_only(&window_ids[k]) {
             polled = polled + 1;
-            if stale_of[k] != 0 {
+            if stale_of[k] {
                 any = true;
             }
         }
         k = k + 1;
     }
     let mut stale = false;
-    if applicable != 0 {
+    if applicable {
         if polled > 0 {
             stale = any;
-        } else if has_batch == 0 || batch_checked_at.len() == 0 {
-            stale = true;
         } else {
-            stale = window_stale(batch_checked_at, now);
+            match batch_checked_at {
+                None => stale = true,
+                Some(at) => {
+                    if at.len() == 0 {
+                        stale = true;
+                    } else {
+                        stale = window_stale(at, now);
+                    }
+                }
+            }
         }
     }
-    let mut bits: i64 = 0;
-    if n > 0 {
-        bits = bits + 1;
-    }
-    if stale {
-        bits = bits + 2;
-    }
-    if checking != 0 {
-        bits = bits + 4;
-    }
-    if failed != 0 {
-        bits = bits + 8;
-    }
-    return bits;
+    return LimitsFlags { known: n > 0, stale: stale, checking: checking, failed: failed };
 }
 
-// accountView (l232), the model decisions: bit 0 the engine list is inherited, bit 1 the models shown carry speeds
-// (withSpeeds, read only when some model is shown), bits 2..3 modelsSource (0 engine, 1 saved, 2 reported).
-// own_models is `account.models?.length ?? 0`, kind 0 default / 1 extra / 2 provider (the engine list is
-// never empty here), saved_ids is `savedAccounts` (absent = empty)
-pub fn account_models(own_models: i64, has_allow: i64, kind: i64, saved_ids: &[String], account_id: &str) -> i64 {
+// the account kind (l26)
+#[derive(PartialEq)]
+pub enum AccountKind {
+    Default,
+    Extra,
+    Provider,
+}
+
+// modelsSource (l55)
+pub enum ModelsSource {
+    Engine,
+    Saved,
+    Reported,
+}
+
+pub struct ModelsView {
+    pub inherit: bool,
+    pub with_speeds: bool,
+    pub source: ModelsSource,
+}
+
+// accountView (l233), the model decisions: inherit = the engine list is shown, with_speeds = the shown models carry
+// speeds (read only when some model is shown). own_models is `account.models?.length ?? 0` (the engine list is never
+// empty here), saved_ids is `savedAccounts` (absent = empty)
+pub fn account_models(own_models: usize, has_allow: bool, kind: AccountKind, saved_ids: &[String],
+                      account_id: &str) -> ModelsView {
     let own = own_models > 0;
-    let inherit = !own && has_allow != 0;
+    let inherit = !own && has_allow;
     let shown = own || inherit;
-    let mut bits: i64 = 0;
-    if inherit {
-        bits = bits + 1;
-    }
-    if shown && (own || kind == 0) {
-        bits = bits + 2;
-    }
+    let with_speeds = shown && (own || kind == AccountKind::Default);
+    let mut source = ModelsSource::Engine;
     if own {
         let mut saved = false;
         let mut k: usize = 0;
@@ -656,17 +664,17 @@ pub fn account_models(own_models: i64, has_allow: i64, kind: i64, saved_ids: &[S
             k = k + 1;
         }
         if saved {
-            bits = bits + 4;
+            source = ModelsSource::Saved;
         } else {
-            bits = bits + 8;
+            source = ModelsSource::Reported;
         }
     }
-    return bits;
+    return ModelsView { inherit: inherit, with_speeds: with_speeds, source: source };
 }
 
-// shouldRefreshLimits (l286); attempted_at "" reads as absent
-pub fn should_refresh_limits(applicable: i64, stale: i64, checking: i64, attempted_at: Option<&str>, now: i64) -> bool {
-    if applicable == 0 || stale == 0 || checking != 0 {
+// shouldRefreshLimits (l287); attempted_at "" reads as absent
+pub fn should_refresh_limits(applicable: bool, stale: bool, checking: bool, attempted_at: &Option<String>, now: i64) -> bool {
+    if !applicable || !stale || checking {
         return false;
     }
     match attempted_at {

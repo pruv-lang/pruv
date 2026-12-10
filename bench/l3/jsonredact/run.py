@@ -1,4 +1,4 @@
-"""LMAP-VX differential cases, mutation checks, and performance smoke (Lair src/backend/app-actions.ts redactValue /
+"""LMAP-VX / LMAP-ZY structure check, differential cases, mutation checks, and performance smoke (Lair src/backend/app-actions.ts redactValue /
 maskSecrets / SECRET_KEY over src/backend/provider-accounts.ts redactProviderKeys)."""
 import argparse
 import hashlib
@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = '9a9c5b848'
+COMMIT = 'dc75b4738'
 LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
 ACCOUNTS = 'src/backend/provider-accounts.ts'
 BACKEND = 'src/backend/app-actions.ts'
@@ -184,7 +184,38 @@ def generate(seed, count):
             value = chain(levels - 1, {'aaaa': 1} if not array else ['aaaa'], array)
             mask(value)
             redact(value, ['aaaa'], True)
+    base = len(cases)
+    # LMAPWXWY-T1: every C0 character, quote, backslash, line separators and U+FEFF in values, keys (plain and secret
+    # named), a registered key's own text and next to a registered key; empty text and empty key lists. A lone
+    # surrogate is outside the domain (KD-4), so it stays host-side. All arguments are explicit: the random stream of
+    # the cases below is unchanged.
+    for c in [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']:
+        value = {'v' + c: c, c + 'token' + c: 'p', c: c + 'sk-SECRET-0001' + c, 'n': ['x' + c + 'y', {c: c}]}
+        own = 'ab' + c + 'cd'
+        for rk in (True, False):
+            redact(value, ['sk-SECRET-0001'], rk)
+            redact(value, [], rk)
+            redact({own: own + ' sk-SECRET-0001' + c + 'sk-SECRET-0001', 'a': [own, c + own + c]}, [own, 'sk-SECRET-0001'], rk)
+        redact(c, [c], True)
+        redact(c, [], False)
+        mask(value)
+        mask({'auth' + c: 1, c + 'key': c, 'tab' + c + 'key': c, 'id': c})
+    for root in ['', {'': ''}, [''], {'token': ''}]:
+        mask(root)
+        for rk in (True, False):
+            redact(root, [], rk)
+            redact(root, [''], rk)
+    for leaf in ({}, []):
+        for array in (False, True):
+            for levels in (63, 64, 65):
+                redact(chain(levels, leaf, array), [], True)
+            for levels in (5, 6, 7):
+                mask(chain(levels, leaf, array))
+        for n in (49, 50, 51):
+            mask([leaf] * n)
+            mask({'a': [leaf] * n})
     fixed = len(cases)
+    print(f'fixed cases: {base} earlier grids + {fixed - base} control / empty cases', flush=True)
     for _ in range(count):
         value = rvalue(rng.randrange(0, 7))
         if rng.random() < 0.6:
@@ -248,6 +279,79 @@ def build(work, name, g2, piece, backend=None, root_path=None):
     return runner, None
 
 
+# Rows where root.pruv cannot take the hand's shape, each with its GAPS id. (pruv signature or None, hand or None).
+LIB_ROWS = {
+    'Node': 'LMAPPLAN162-G1 hand only: tape node (stand-in for pkgs/json)',
+    'Reader': 'LMAPPLAN162-G1 hand only: tape reader state (stand-in for pkgs/json)',
+    'read_tape': 'LMAPPLAN162-G1 hand only: tape reader (Pruv calls pkgs/parse::parse_json)',
+    'body': 'LMAPPLAN162-G1 hand only: slices Node::raw (Pruv: subview of the tape span)',
+    'quoted_ok': 'LMAPVX-G1 Pruv only: run-time char boundary check of a tape span',
+    'token_ok': 'LMAPVX-G1 Pruv only: run-time char boundary check of a tape span',
+    'members_end': 'LMAPPLAN162-G1 Pruv only: object walk over i64 tape ids (hand: Node::next)',
+    'member_next': 'LMAPPLAN162-G1 Pruv only: object walk over i64 tape ids (hand: Node::next)',
+    'elements_end': 'LMAPPLAN162-G1 Pruv only: array walk over i64 tape ids (hand: Node::next)',
+    'element_next': 'LMAPPLAN162-G1 Pruv only: array walk over i64 tape ids (hand: Node::next)',
+    'kind_of': 'LMAPPLAN162-G1 Pruv only: i64 tape code to the hand Kind',
+}
+# Same fn, params differ only by the tape handle (and `&mut String` out against `take out` -> String).
+LIB_PARAMS = {
+    'push_escaped': 'LMAPPLAN162-G1 builder passed as take / return (hand: &mut String)',
+    'push_quoted': 'LMAPPLAN162-G1 builder passed as take / return (hand: &mut String)',
+    'push_redacted': 'LMAPPLAN162-G1 builder passed as take / return (hand: &mut String)',
+    'redact_node': 'LMAPPLAN162-G1 (text, doc, id: i64) for (tape, at: usize); builder take / return',
+    'mask_node': 'LMAPPLAN162-G1 (text, doc, id: i64) for (tape, at: usize); builder take / return',
+}
+
+
+def signatures(path):
+    """Every top-level struct / enum / fn in file order as (name, spelling); &str, &[u8] and [u8] are str; &[T] and &Vec<T> are
+    Vec<T>. `pred fn` (proof only) and methods are indented or prefixed, so they are not listed."""
+    text = re.sub(r'//[^\n]*', '', path.read_text(encoding='utf-8'))
+    pat = re.compile(r'^(?:pub )?(?:(struct|enum) (\w+)(?:<[^>]*>)? \{(.*?)\}|fn (\w+)(?:<[^>]*>)?\((.*?)\)(?:\s*->\s*([^\n{!]+))?)', re.M | re.S)
+
+    def ty(t):
+        t = t.strip().replace("&'static str", 'str').replace('&[u8]', 'str').replace('&str', 'str')
+        t = 'str' if t == '[u8]' else t
+        t = re.sub(r'^&(Option|Vec)<', r'\1<', t)
+        return re.sub(r'^&?\[(\w+)\]$', r'Vec<\1>', t)
+    out = []
+    for m in pat.finditer(text):
+        kind, name, body, fn, params, ret = m.groups()
+        if kind:
+            items = [re.sub(r'^pub ', '', x.strip()) for x in body.split(',') if x.strip()]
+            out.append((name, f'{kind} {name} {{{", ".join(items)}}}'))
+            continue
+        ps = []
+        for q in filter(None, (x.strip() for x in params.split(','))):
+            n, t = q.split(':', 1)
+            n = re.sub(r'0$', '', re.sub(r'^(take|mut) ', '', n.strip()))
+            ps.append(f'{n}: {ty(t)}')
+        out.append((fn, f'fn {fn}({", ".join(ps)}) -> {ty(ret or "()")}'))
+    return out
+
+
+def check_structure():
+    pv = signatures(HERE / 'root.pruv')
+    hd = signatures(HERE / 'hand/jsonredact.rs')
+    a = [row for row in pv if row[0] not in LIB_ROWS]
+    b = [row for row in hd if row[0] not in LIB_ROWS]
+    diff = []
+    if [n for n, _ in a] != [n for n, _ in b]:
+        diff.append(('order or names', [n for n, _ in a], [n for n, _ in b]))
+    else:
+        diff = [(x, y) for (n, x), (_, y) in zip(a, b) if x != y and n not in LIB_PARAMS]
+    used = {n for n, _ in pv + hd if n in LIB_ROWS}
+    used |= {n for (n, x), (_, y) in zip(a, b) if x != y and n in LIB_PARAMS}
+    print(f'structure: {len(pv)} items in root.pruv, {len(hd)} in hand, {len(a)} shared; '
+          f'{len(used)} lib-boundary rows, {len(diff)} unexplained differences', flush=True)
+    for name, why in [*LIB_ROWS.items(), *LIB_PARAMS.items()]:
+        if name in used:
+            print(f'  lib boundary {name}: {why}')
+    for row in diff[:8]:
+        print(f'  DIFFER {row}')
+    return bool(diff) or len(used) != len(LIB_ROWS) + len(LIB_PARAMS)
+
+
 def compare(exes, name, judged):
     cases, expected, wire = judged
     answers = [None] * len(cases)
@@ -267,22 +371,25 @@ MUTANTS = [
     ('redact_depth', 'root', 'if depth > 64 {', 'if depth > 63 {'),
     ('mask_depth', 'root', 'if depth > 6 {', 'if depth > 5 {'),
     ('mask_items', 'root', 'while j < stop && items < 50', 'while j < stop && items < 49'),
-    ('redact_keys_off', 'root', '      if redact_keys {\n', '      if !redact_keys {\n'),
-    ('array_comma', 'root', '      if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }\n      let next: i64 = element_next(doc, id, j, stop);\n      out = redact_node(',
-     '      let next: i64 = element_next(doc, id, j, stop);\n      out = redact_node('),
-    ('string_kind', 'root', '  if kind == 4 {', '  if kind == 3 {'),
+    ('redact_keys_off', 'root', '        if redact_keys {\n', '        if !redact_keys {\n'),
+    ('array_comma', 'root', '        if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }\n        let next: i64 = element_next(doc, id, j, stop);\n        out = redact_node(',
+     '        let next: i64 = element_next(doc, id, j, stop);\n        out = redact_node('),
+    ('string_kind', 'root', '    Kind::Text => {', '    Kind::Number => {'),
     ('decode_skip', 'root', '  if has_escape(body) {\n    let dec: String = decode(body);\n    let red',
      '  if false && has_escape(body) {\n    let dec: String = decode(body);\n    let red'),
     ('secret_raw', 'root', '  if has_escape(body) {\n    let dec: String = decode(body);\n    return secret_key(dec);',
      '  if false && has_escape(body) {\n    let dec: String = decode(body);\n    return secret_key(dec);'),
     ('decode_tab', 'root', 'else if e == 116 { c = 9; }', 'else if e == 116 { c = 116; }'),
-    ('decode_u', 'root', 'k = k + 6;\n      let mut cp', 'k = k + 5;\n      let mut cp'),
+    ('decode_u', 'root', '      k = k + 6;\n      if cp >= 55296', '      k = k + 5;\n      if cp >= 55296'),
     ('secret_mark', 'root', '"\\"***\\""); }', '"\\"**\\""); }'),
     ('look_behind', 'root', '(fold_at(b, at - 3, "tab") || fold_at(b, at - 3, "set"))', 'fold_at(b, at - 3, "tab")'),
     ('word_auth', 'root', '|| fold_at(b, at, "auth")', '|| fold_at(b, at, "autH")'),
     ('escape_quote', 'root', 'if c < 32 || c == 34 || c == 92 {', 'if c < 32 || c == 92 {'),
-    ('escaped_forms', 'root', 'let all: Vec<i64> = runs_of(text, escaped, move runs);', 'let all: Vec<i64> = move runs;'),
+    ('escaped_forms', 'root', 'let all: Vec<Run> = runs_of(text, escaped, move runs);', 'let all: Vec<Run> = move runs;'),
     ('merge_touch', 'root', 'if open && start <= hi {', 'if open && start < hi {'),
+    ('kind_key_text', 'root', 'if code == 7 { return Kind::Key; }', 'if code == 7 { return Kind::Text; }'),
+    ('hex_bad_digit', 'root', 'None => { return None; }\n      Some(d) => { v = v * 16 + d; }',
+     'None => { return Some(0); }\n      Some(d) => { v = v * 16 + d; }'),
 ]
 
 
@@ -397,7 +504,7 @@ def main():
         os.environ['TMPDIR'] = directory
         judged = judge(work, args) if run_cases or run_mutants else None
         executables = {}
-        failed = False
+        failed = check_structure()
         if run_cases or run_perf:
             g2 = load_module('g2', REPO / 'bench/g2/run.py')
             executables['hand'] = {piece: build(work, 'hand', g2, piece)[0] for piece in PIECES}
