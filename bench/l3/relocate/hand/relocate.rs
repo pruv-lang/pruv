@@ -1,52 +1,76 @@
-// LMAP-ED hand Rust: Lair 38275d93 src/backend/session-relocation.ts, the decision half: sessionRelocatable,
-// projectAfterMove, dispatchedTurn, folderLocked, sessionBusyReason, the refusal order of planMove (busyError and the
-// other WireError throws as codes) and the record half of commitMove. The host keeps the fs checks (validateWorkspace,
-// checkedProject, within, policyProject, noFolder), the records, the wire texts, the ids / times and the save.
+// LMAP-ABS hand Rust: Lair dc75b4738 src/backend/session-relocation.ts 9-168, the decision half: sessionRelocatable,
+// projectAfterMove, dispatchedTurn, folderLocked, sessionBusyReason, the refusal order of planMove and the record half
+// of commitMove. The host keeps the fs checks (validateWorkspace, checkedProject, within, policyProject, noFolder), the
+// records, the wire texts, the ids / times and the save.
 
-// planMove refusal codes, in the TS order (0 = the plan goes ahead). 1..4 are the sessionBusyReason codes.
-pub fn busy_terminal() -> i64 { 1 }
-pub fn busy_delegation() -> i64 { 2 }
-pub fn busy_apply() -> i64 { 3 }
-pub fn busy_restore() -> i64 { 4 }
-pub fn refuse_worktree() -> i64 { 5 }
-pub fn refuse_path_required() -> i64 { 6 }
-pub fn refuse_target_invalid() -> i64 { 7 }
-pub fn refuse_same() -> i64 { 8 }
-pub fn refuse_changed() -> i64 { 9 }
-pub fn refuse_undo_mismatch() -> i64 { 10 }
-pub fn refuse_outside() -> i64 { 11 }
-pub fn refuse_checked() -> i64 { 12 }
-pub fn refuse_no_project() -> i64 { 13 }
+// sessionBusyReason, in the order it checks
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Busy { Terminal, Delegation, Apply, Restore }
 
-// projectAfterMove result codes: the request's projectId / none (undefined) / the found project / the current one
-pub fn after_arg() -> i64 { 0 }
-pub fn after_none() -> i64 { 1 }
-pub fn after_found() -> i64 { 2 }
-pub fn after_current() -> i64 { 3 }
+// session.terminal.state: 'ended' or any other state (no terminal or no state is None)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TermState { Ended, Live }
+
+// checkedProject(path): returned / threw a folder problem / threw something else
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FolderCheck { Ok, FolderProblem, Other }
+
+// request.projectPath: absent / a neutral folder / validateWorkspace threw / validateWorkspace returned
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PathArg { Absent, NoFolder, Invalid, Valid }
+
+// request.projectId: undefined / null / the id of a registered project / an id no project has
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProjectArg { Absent, Null, Known, Unknown }
+
+// projectAfterMove: the request's projectId / undefined / the found project / the current one
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProjectAfter { Request, Clear, Found, Current }
+
+// the last relocation record of the session
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Last { Missing, Move(String, String, String, bool) }
+
+// planMove refusals, in the order it checks
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal { Busy(Busy), Worktree, PathRequired, TargetInvalid, Same, Changed, UndoMismatch, Outside, Checked, NoProject }
+
+// what sessionBusyReason reads of the session, its delegations and the main apply
+#[derive(Clone, Copy, Default)]
+pub struct SessionState { pub present: bool, pub term: Option<TermState>, pub any_running: bool, pub has_run: bool, pub main_applying: bool, pub any_lock: bool, pub any_scheduled: bool }
+
+// one file-restore write hold: its kind and the host's two `within` answers against the session folder
+#[derive(Clone, Copy)]
+pub struct Hold { pub admin: bool, pub key_holds_path: bool, pub path_holds_key: bool }
+
+#[derive(Clone)]
+pub struct Turn { pub id: String, pub pending: bool }
 
 // relocations kept by commitMove
-fn relocation_limit() -> i64 { 20 }
+fn relocation_limit() -> usize {
+    20
+}
 
-// folderLocked: checkedProject(projectPath) threw a folder problem (folder_code 1); a no-folder session is never locked
-fn folder_locked(no_folder: bool, folder_code: i64) -> bool {
-    !no_folder && folder_code == 1
+// folderLocked: a no-folder session is never locked
+fn folder_locked(no_folder: bool, folder: FolderCheck) -> bool {
+    !no_folder && folder == FolderCheck::FolderProblem
 }
 
 // sessionRelocatable: the composer button condition
-pub fn relocatable(has_workspace: bool, restart_required: bool, active: bool, preparing: bool, no_folder: bool,
-                   folder_code: i64) -> bool {
+pub fn relocatable(has_workspace: bool, restart_required: bool, active: bool, preparing: bool, no_folder: bool, folder: FolderCheck) -> bool {
     if !has_workspace || restart_required || active || preparing {
         return false;
     }
-    folder_locked(no_folder, folder_code)
+    folder_locked(no_folder, folder)
 }
 
-// an admin write hold over the session folder (either path within the other); hold_within bit 1 = within(key, pp),
-// bit 2 = within(pp, key)
-fn hold_hit(hold_admin: &[i64], hold_within: &[i64]) -> bool {
+// an admin write hold over the session folder (either path within the other)
+fn hold_hit(holds: &[Hold]) -> bool {
+    let n = holds.len();
     let mut k = 0;
-    while k < hold_admin.len() {
-        if hold_admin[k] == 1 && hold_within[k] != 0 {
+    while k < n {
+        let h = &holds[k];
+        if h.admin && (h.key_holds_path || h.path_holds_key) {
             return true;
         }
         k += 1;
@@ -54,105 +78,136 @@ fn hold_hit(hold_admin: &[i64], hold_within: &[i64]) -> bool {
     false
 }
 
-// sessionBusyReason: 0 none, else terminal -> delegation -> apply -> restore. term_state: 0 undefined, 1 'ended', 2 other
-pub fn busy_reason(present: bool, term_state: i64, any_running: bool, has_run: bool, main_applying: bool, any_lock: bool,
-                   any_scheduled: bool, hold_admin: &[i64], hold_within: &[i64]) -> i64 {
-    if !present {
-        return 0;
+// sessionBusyReason: terminal -> delegation -> apply -> restore
+pub fn busy_reason(s: SessionState, holds: &[Hold]) -> Option<Busy> {
+    if !s.present {
+        return None;
     }
-    if term_state == 2 {
-        return busy_terminal();
+    if s.term == Some(TermState::Live) {
+        return Some(Busy::Terminal);
     }
-    if any_running || has_run {
-        return busy_delegation();
+    if s.any_running || s.has_run {
+        return Some(Busy::Delegation);
     }
-    if main_applying || any_lock || any_scheduled {
-        return busy_apply();
+    if s.main_applying || s.any_lock || s.any_scheduled {
+        return Some(Busy::Apply);
     }
-    if hold_hit(hold_admin, hold_within) {
-        return busy_restore();
+    if hold_hit(holds) {
+        return Some(Busy::Restore);
     }
-    0
+    None
 }
 
 // the plan's noFolder: the request asks for it, or its projectPath is a neutral folder
-pub fn plan_no_folder(req_no_folder: bool, has_path: bool, path_is_no_folder: bool) -> bool {
-    req_no_folder || (has_path && path_is_no_folder)
+pub fn plan_no_folder(req_no_folder: bool, path: PathArg) -> bool {
+    req_no_folder || path == PathArg::NoFolder
 }
 
 // the undoOf check passes: the last relocation has this id, the session is still at its `to`, and the target is its
 // `from` (or both are neutral folders: the old shared no-folder path)
-pub fn undo_matches(has_last: bool, last_id: &str, undo_of: &str, project_path: &str, last_to: &str, target: &str,
-                    last_from: &str, no_folder: bool, last_from_no_folder: bool) -> bool {
-    has_last && last_id == undo_of && project_path == last_to
-        && (target == last_from || (no_folder && last_from_no_folder))
+pub fn undo_matches(last: &Last, undo_of: &str, project_path: &str, target: &str, no_folder: bool) -> bool {
+    match last {
+        Last::Missing => {
+            false
+        }
+        Last::Move(id, to, from, from_no_folder) => {
+            id == undo_of && project_path == to && (target == from || (no_folder && *from_no_folder))
+        }
+    }
 }
 
-// planMove: 0 ok, else the first refusal code
-pub fn plan_code(present: bool, term_state: i64, any_running: bool, has_run: bool, main_applying: bool, any_lock: bool,
-                 any_scheduled: bool, hold_admin: &[i64], hold_within: &[i64], has_worktree: bool, sess_no_folder: bool,
-                 folder_code: i64, req_no_folder: bool, has_path: bool, path_is_no_folder: bool, target_ok: bool,
-                 target: &str, project_path: &str, has_expect: bool, expect_from: &str, has_undo: bool, undo_of: &str,
-                 has_last: bool, last_id: &str, last_to: &str, last_from: &str, last_from_no_folder: bool,
-                 root_within: bool, policy_found: bool, checked_code: i64, arg_kind: i64, arg_known: bool) -> i64 {
-    let busy = busy_reason(present, term_state, any_running, has_run, main_applying, any_lock, any_scheduled,
-                           hold_admin, hold_within);
-    if busy != 0 {
-        return busy;
+// planMove: Ok, else the first refusal
+pub fn plan_move(s: SessionState, holds: &[Hold], has_worktree: bool, sess_no_folder: bool, folder: FolderCheck, req_no_folder: bool, path: PathArg, target: &str, project_path: &str, expect_from: &Option<String>, undo_of: &Option<String>, last: &Last, root_within: bool, policy_found: bool, checked: FolderCheck, project: ProjectArg) -> Result<(), Refusal> {
+    match busy_reason(s, holds) {
+        Some(reason) => {
+            return Err(Refusal::Busy(reason));
+        }
+        None => {}
     }
-    if has_worktree && !folder_locked(sess_no_folder, folder_code) {
-        return refuse_worktree();
+    if has_worktree && !folder_locked(sess_no_folder, folder) {
+        return Err(Refusal::Worktree);
     }
-    let no_folder = plan_no_folder(req_no_folder, has_path, path_is_no_folder);
-    if !no_folder && !has_path {
-        return refuse_path_required();
+    let no_folder = plan_no_folder(req_no_folder, path);
+    if !no_folder && path == PathArg::Absent {
+        return Err(Refusal::PathRequired);
     }
-    if !no_folder && !target_ok {
-        return refuse_target_invalid();
+    if !no_folder && path == PathArg::Invalid {
+        return Err(Refusal::TargetInvalid);
     }
     if target == project_path {
-        return refuse_same();
+        return Err(Refusal::Same);
     }
-    if has_expect && expect_from != project_path {
-        return refuse_changed();
+    match expect_from {
+        Some(expected) => {
+            if expected != project_path {
+                return Err(Refusal::Changed);
+            }
+        }
+        None => {}
     }
-    if has_undo && !undo_matches(has_last, last_id, undo_of, project_path, last_to, target, last_from, no_folder,
-                                 last_from_no_folder) {
-        return refuse_undo_mismatch();
+    match undo_of {
+        Some(undo) => {
+            if !undo_matches(last, undo, project_path, target, no_folder) {
+                return Err(Refusal::UndoMismatch);
+            }
+        }
+        None => {}
     }
     if !no_folder && !root_within && !policy_found {
-        return refuse_outside();
+        return Err(Refusal::Outside);
     }
-    if !no_folder && checked_code != 0 {
-        return refuse_checked();
+    if !no_folder && checked != FolderCheck::Ok {
+        return Err(Refusal::Checked);
     }
-    if arg_kind == 2 && !arg_known {
-        return refuse_no_project();
+    if project == ProjectArg::Unknown {
+        return Err(Refusal::NoProject);
     }
-    0
+    Ok(())
 }
 
-// projectAfterMove: has_arg = projectId !== undefined; found = policyProject(target) found a project
-pub fn project_after(has_arg: bool, arg_is_null: bool, found: bool, found_id: &str, current_present: bool,
-                     current: &str) -> i64 {
-    if has_arg {
-        return if arg_is_null { after_none() } else { after_arg() };
+// projectAfterMove: found = the id of the project policyProject(target) found; current = session.projectId
+pub fn project_after(project: ProjectArg, found: &Option<String>, current: &Option<String>) -> ProjectAfter {
+    if project == ProjectArg::Null {
+        return ProjectAfter::Clear;
     }
-    if found && !(current_present && found_id == current) {
-        return after_found();
+    if project != ProjectArg::Absent {
+        return ProjectAfter::Request;
     }
-    if current_present { after_current() } else { after_none() }
+    match found {
+        Some(id) => {
+            match current {
+                Some(now) => {
+                    if id == now {
+                        return ProjectAfter::Current;
+                    }
+                }
+                None => {}
+            }
+            return ProjectAfter::Found;
+        }
+        None => {}
+    }
+    match current {
+        Some(_now) => {
+            ProjectAfter::Current
+        }
+        None => {
+            ProjectAfter::Clear
+        }
+    }
 }
 
-// dispatchedTurn: the first turn with this id was sent (dispatch is not 'pending'); an empty id is no turn
-pub fn dispatched(turn_ids: &[String], pending: &[i64], id: &str) -> bool {
+// dispatchedTurn: the first turn with this id was sent (not still pending); an empty id is no turn
+pub fn dispatched(turns: &[Turn], id: &str) -> bool {
     if id.is_empty() {
         return false;
     }
+    let n = turns.len();
     let mut k = 0;
-    while k < turn_ids.len() {
-        if turn_ids[k] == id {
-            return pending[k] != 1;
+    while k < n {
+        let t = &turns[k];
+        if t.id == id {
+            return !t.pending;
         }
         k += 1;
     }
@@ -160,12 +215,18 @@ pub fn dispatched(turn_ids: &[String], pending: &[i64], id: &str) -> bool {
 }
 
 // commitMove `[...relocations, record].slice(-20)`: the start index into the n old records + the new one
-pub fn relocations_keep(n: i64) -> i64 {
+pub fn relocations_keep(n: usize) -> usize {
     let total = n + 1;
-    if total > relocation_limit() { total - relocation_limit() } else { 0 }
+    if total > relocation_limit() {
+        return total - relocation_limit();
+    }
+    0
 }
 
-// commitMove `afterTurnId`: the last turn's index, -1 when there is no turn
-pub fn after_turn(n_turns: i64) -> i64 {
-    n_turns - 1
+// commitMove `afterTurnId`: the last turn's index
+pub fn after_turn(n_turns: usize) -> Option<usize> {
+    if n_turns == 0 {
+        return None;
+    }
+    Some(n_turns - 1)
 }

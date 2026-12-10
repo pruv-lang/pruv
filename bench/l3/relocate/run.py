@@ -1,37 +1,41 @@
-"""LMAP-ED runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 38275d93, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; smoke perf cells (plan_code M/L, dispatched L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-ABS runner: generated cases (fixed + random) judged by Node on the Lair source lines at LAIR_COMMIT, hand Rust
+and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against the hand; smoke perf cells
+(plan_move M/L, dispatched L, busy_reason tiny) against hand.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--no-verify]
+Env: LAIR_REPO (the Lair checkout, default ~/Projects/lair)."""
+# Judged: Lair src/backend/session-relocation.ts at LAIR_COMMIT, lines 9-168. Names in that file: RelocationBusy,
+# RelocationRequest, RelocationCaller, AiRelocationResult, ScheduledRelocationResult, SessionRelocationDeps,
+# sessionRelocatable, projectAfterMove, dispatchedTurn, sessionBusyReason, relocateSessionTo, applyScheduledRelocation.
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, platform, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '38275d93'
+LAIR_COMMIT = 'dc75b4738'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
 FILE = 'src/backend/session-relocation.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--lair-copy', help=f'a folder holding {FILE} at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--no-verify', action='store_true', help='pass --no-verify to pruvc')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
+ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/relocate.rs'
 
-# The judged source: lines 9-168 (RelocationBusy .. commitMove), exact text pinned by sha256; the import lines 2-7 are
-# replaced by PREAMBLE. UNDO is the exact undoOf condition of line 133 (asserted once), judged on its own as undoRefused.
-SPAN = (9, 168)
-SPAN_SHA = '0991a50ce95816d52c93debfbbc274f8bbb96448566981a135f8c4f670784fe9'
-FIRST = "export type RelocationBusy = 'terminal' | 'delegation' | 'apply' | 'restore';"
-UNDO = ("!last || last.id !== request.undoOf || session.projectPath !== last.to || (target !== last.from && "
-        "!(noFolder && deps.noFolder.is(last.from)))")
+# The judged source: (file, first line, last line, sha256 of the lines joined by '\n'). The import lines above the range
+# are replaced by PREAMBLE (host stand-ins). The undoOf condition is cut out of line UNDO_LINE by number and judged on
+# its own as undoRefused.
+RANGES = [(FILE, 9, 168, '724336eff3586b2fd3f72ad2f951c7093bef31d3ad209236fe34a921abf09782')]
+UNDO_LINE = 133
 PREAMBLE = '''type Project = any; type Relocation = any; type Session = any; type Snapshot = any; type WireText = any;
 const C = () => (globalThis as any).__case;
 const randomUUID = () => `rid-${Math.random()}`;
@@ -48,11 +52,14 @@ const validateWorkspace = (p: string, _a?: unknown, _b?: string) => {
 };
 const within = (a: string, b: string) => b === a || b.startsWith(a + '/');
 '''
-TAIL = ('\nexport { planMove, commitMove, folderLocked, WireError };\n'
-        'export function undoRefused(deps: any, session: any, request: any, target: string, noFolder: boolean) {\n'
-        '  const last = session.relocations?.at(-1);\n'
-        f'  return {UNDO};\n'
-        '}\n')
+def tail(condition):
+    return ('\nexport { planMove, commitMove, folderLocked, WireError };\n'
+            'export function undoRefused(deps: any, session: any, request: any, target: string, noFolder: boolean) {\n'
+            '  const last = session.relocations?.at(-1);\n'
+            f'  return {condition};\n'
+            '}\n')
+
+
 SPEC_EDITS = []   # README.md "Intent / bug / accident": every KD row keeps the TS behaviour
 
 
@@ -72,15 +79,19 @@ def lair_copy():
         text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{FILE}'], capture_output=True, text=True,
                               check=True).stdout
     lines = text.split('\n')
-    block = '\n'.join(lines[SPAN[0] - 1:SPAN[1]]) + '\n'
-    assert hashlib.sha256(block.encode()).hexdigest() == SPAN_SHA, 'judged lines changed'
-    assert block.split('\n')[1] == FIRST and block.count(UNDO) == 1
-    (dst / 'relocation.ts').write_text(PREAMBLE + block + TAIL)
+    (_, first, end, sha), = RANGES
+    block = '\n'.join(lines[first - 1:end])
+    assert hashlib.sha256(block.encode()).hexdigest() == sha, 'judged lines changed'
+    print(f'source: {end - first + 1} lines in {len(RANGES)} range of {FILE} match {LAIR_COMMIT} (number, hash)')
+    block += '\n'
+    line = lines[UNDO_LINE - 1]
+    condition = line[line.index('if (') + 4:line.rindex(') {')]
+    (dst / 'relocation.ts').write_text(PREAMBLE + block + tail(condition))
     s = block
     for old, new in SPEC_EDITS:
         assert s.count(old) == 1, old
         s = s.replace(old, new)
-    (dst / 'spec_relocation.ts').write_text(PREAMBLE + s + TAIL)
+    (dst / 'spec_relocation.ts').write_text(PREAMBLE + s + tail(condition))
     return dst
 
 
@@ -239,6 +250,14 @@ def gen_cases():
         v(workspace='', restart=False), v(restart=True), v(active=True), v(preparing=True),
         v(checked={'/w/a': 1}), v(checked={'/w/a': 2}), v(checked={'/w/a': 1}, session__noFolder=True),
     ]
+    old = len(cases) - args.random
+    cases += [
+        v(session__relocations=[]), v(session__relocations=rel(18)), v(session__terminal={'state': 'starting'}),
+        v(request__undoOf='', session__relocations=rel(1)), v(request__undoOf='', session__relocations=rel(1, last_id='')),
+        v(holds=[{'kind': 'admin', 'key': '/w/a'}]), v(request__undoOf='u', session__relocations=[]),
+        v(turns=[], turnQuery='t1'),
+    ]
+    print(f'fixed cases: {len(cases) - args.random} ({old} kept, {len(cases) - args.random - old} new), random: {args.random}')
     return cases
 
 
@@ -255,6 +274,10 @@ def b(x):
     return '1' if x else '0'
 
 
+def opt(s):
+    return '~' if s is None else hx(s)
+
+
 def harness_line(cs):
     s, req, calc = cs['session'], cs['request'], cs['calc']
     pp = s['projectPath']
@@ -266,26 +289,27 @@ def harness_line(cs):
     last = rel[-1] if rel else {'id': '', 'to': '', 'from': ''}
     pid = req.get('projectId', KeyError)
     target = calc['target']
-    has_path = 'projectPath' in req
     nf_paths = cs['noFolderPaths']
+    if 'projectPath' not in req:
+        path = 0
+    elif req['projectPath'] in nf_paths:
+        path = 1
+    else:
+        path = 3 if isinstance(cs['validate'].get(req['projectPath']), str) else 2
+    project = 0 if pid is KeyError else 1 if pid is None else 2 if pid in cs['projects'] else 3
     toks = [
         b(cs['workspace']), b(cs['restart']), b(cs['active']), b(cs['preparing']), b(s.get('noFolder')),
         str(cs['checked'].get(pp, 0)),
         b(cs['present']), str(term_state), b(any(d['status'] == 'running' for d in ds)), b(s['id'] in cs['runs']),
         b(cs['mainApplying']), b(any(d['id'] in cs['writeLocks'] for d in ds)),
         b(any(d.get('mainApply', {}).get('state') == 'scheduled' for d in ds)),
-        lst([b(h['kind'] == 'admin') for h in holds]),
-        lst([str(int(within(h['key'], pp)) | 2 * int(within(pp, h['key']))) for h in holds]),
-        b(s.get('worktreeId')), b(req.get('noFolder') is True), b(has_path), b(has_path and req['projectPath'] in nf_paths),
-        b(calc['noFolder'] or (has_path and isinstance(cs['validate'].get(req['projectPath']), str))),
-        hx(target), hx(pp), b('expectFrom' in req), hx(req.get('expectFrom', '')), b('undoOf' in req),
-        hx(req.get('undoOf', '')), b(rel), hx(last['id']), hx(last['to']), hx(last['from']), b(last['from'] in nf_paths),
-        b(within(cs['workspace'], target)), b(target in cs['policy']), str(cs['checked'].get(target, 0)),
-        str(0 if pid is KeyError else 1 if pid is None else 2), b(isinstance(pid, str) and pid in cs['projects']),
-        b(pid is not KeyError), b(pid is None), hx(pid if isinstance(pid, str) else ''), b(target in cs['policy']),
-        hx(cs['policy'].get(target, '')), b('projectId' in s), hx(s.get('projectId', '')),
-        str(len(rel)), str(len(cs['turns'])), lst([hx(t['id']) for t in cs['turns']]),
-        lst([b(t.get('dispatch') == 'pending') for t in cs['turns']]), hx(cs.get('turnQuery', '')),
+        lst([b(h['kind'] == 'admin') + b(within(h['key'], pp)) + b(within(pp, h['key'])) for h in holds]),
+        b(s.get('worktreeId')), b(req.get('noFolder') is True), str(path), hx(target), hx(pp), opt(req.get('expectFrom')),
+        opt(req.get('undoOf')), b(rel), hx(last['id']), hx(last['to']), hx(last['from']), b(last['from'] in nf_paths),
+        b(within(cs['workspace'], target)), b(target in cs['policy']), str(cs['checked'].get(target, 0)), str(project),
+        hx(pid if isinstance(pid, str) else ''), opt(cs['policy'].get(target)), opt(s.get('projectId')),
+        str(len(rel)), str(len(cs['turns'])),
+        lst([hx(t['id']) + ':' + b(t.get('dispatch') == 'pending') for t in cs['turns']]), hx(cs.get('turnQuery', '')),
     ]
     return ' '.join(['C'] + toks)
 
@@ -303,7 +327,8 @@ def build(backend, tag, root=None):
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
+    flags = ['--manifest', str(manifest(root))] + (['--no-verify'] if args.no_verify else [])
+    sol = g.compile_pruv('rs', str(root), str(out), backend, flags)
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
     extra = []
@@ -313,7 +338,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/relocate.rs')))
+                       .replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -330,14 +355,14 @@ def judged_cases():
         raise RuntimeError(p.stderr[-2000:])
     expect = p.stdout.split('\n')[:-1]
     assert len(expect) == len(cases), (len(expect), len(cases))
-    bad = [e for e in expect if not e.split('\t')[0][0].isdigit()]
+    bad = [e for e in expect if not e[:2] in ('0|', '1|')]
     assert not bad, f'judge self-check failed: {bad[:3]}'
     (WORK / 'cases.txt').write_text('\n'.join(harness_line(cs) for cs in cases) + '\n')
-    codes = {}
+    plans = {}
     for e in expect:
         k = e.split('\t')[0].split('|')[2]
-        codes[k] = codes.get(k, 0) + 1
-    print(f'judged: {len(cases)} cases, plan codes {dict(sorted(codes.items(), key=lambda kv: int(kv[0])))}')
+        plans[k] = plans.get(k, 0) + 1
+    print(f'judged: {len(cases)} cases, plan answers {dict(sorted(plans.items()))}')
     return cases, expect
 
 
@@ -379,23 +404,33 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (string edits of root.pruv)
 MUTANTS = [
-    ('run_ignored', '  if any_running || has_run {', '  if any_running {'),
-    ('hold_any_kind', '    if hold_admin[k] == 1 && hold_within[k] != 0 {', '    if hold_within[k] != 0 {'),
-    ('apply_no_lock', '  if main_applying || any_lock || any_scheduled {', '  if main_applying || any_scheduled {'),
-    ('same_vs_expect', '  if string_eq(target, project_path) {', '  if string_eq(target, expect_from) {'),
-    ('expect_unset', '  if has_expect && !string_eq(expect_from, project_path) {',
-     '  if !string_eq(expect_from, project_path) {'),
-    ('undo_no_alias', ' || (no_folder && last_from_no_folder));', ');'),
+    ('run_ignored', '  if s.any_running || s.has_run {', '  if s.any_running {'),
+    ('hold_any_kind', '    if h.admin && (h.key_holds_path || h.path_holds_key) {', '    if h.key_holds_path || h.path_holds_key {'),
+    ('apply_no_lock', '  if s.main_applying || s.any_lock || s.any_scheduled {', '  if s.main_applying || s.any_scheduled {'),
+    # without expectFrom the old code compared with the empty text
+    ('same_vs_expect', '  if string_eq(target, project_path) {\n    return Err(Refusal::Same);\n  }\n',
+     '  match expect_from {\n    Some(other) => {\n      if string_eq(target, other) {\n        return Err(Refusal::Same);\n      }\n'
+     '    }\n    None => {\n      if len(target) == 0 {\n        return Err(Refusal::Same);\n      }\n    }\n  }\n'),
+    ('expect_unset', '        return Err(Refusal::Changed);\n      }\n    }\n    None => {}\n',
+     '        return Err(Refusal::Changed);\n      }\n    }\n    None => {\n      if len(project_path) != 0 {\n'
+     '        return Err(Refusal::Changed);\n      }\n    }\n'),
+    ('undo_no_alias', ' || (no_folder && from_no_folder));', ');'),
     ('outside_no_policy', '  if !no_folder && !root_within && !policy_found {', '  if !no_folder && !root_within {'),
-    ('checked_no_folder', '  if !no_folder && checked_code != 0 {', '  if checked_code != 0 {'),
-    # `if found {` alone is an equivalent mutant: when found_id == current the found and current codes give one string
-    ('after_found_ignored', '  if found && !(current_present && string_eq(found_id, current)) {',
-     '  if !(current_present && string_eq(found_id, current)) {'),
-    ('after_null_arg', '    if arg_is_null {\n      return after_none();', '    if arg_is_null {\n      return after_arg();'),
-    ('disp_any', '      return pending[k] != 1;', '      return true;'),
-    ('keep_off_by_one', '  if total > relocation_limit() {\n    return total - relocation_limit();',
-     '  if total > relocation_limit() {\n    return total - relocation_limit() + 1;'),
-    ('worktree_locked_ignored', '  if has_worktree && !folder_locked(sess_no_folder, folder_code) {', '  if has_worktree {'),
+    ('checked_no_folder', '  if !no_folder && checked != FolderCheck::Ok {', '  if checked != FolderCheck::Ok {'),
+    # a missing found project answered as a found one
+    ('after_found_ignored', '      return ProjectAfter::Found;\n    }\n    None => {}\n',
+     '      return ProjectAfter::Found;\n    }\n    None => {\n      return ProjectAfter::Found;\n    }\n'),
+    ('after_null_arg', '    return ProjectAfter::Clear;\n  }\n  if project != ProjectArg::Absent {',
+     '    return ProjectAfter::Request;\n  }\n  if project != ProjectArg::Absent {'),
+    ('disp_any', '      return !t.pending;', '      return true;'),
+    ('keep_off_by_one', '    return total - relocation_limit();', '    return total - relocation_limit() + 1;'),
+    ('worktree_locked_ignored', '  if has_worktree && !folder_locked(sess_no_folder, folder) {', '  if has_worktree {'),
+    ('hold_one_way', '    if h.admin && (h.key_holds_path || h.path_holds_key) {', '    if h.admin && h.key_holds_path {'),
+    ('busy_order_swap',
+     '  if s.any_running || s.has_run {\n    return Some(Busy::Delegation);\n  }\n  if s.main_applying || s.any_lock || s.any_scheduled {\n    return Some(Busy::Apply);\n  }\n',
+     '  if s.main_applying || s.any_lock || s.any_scheduled {\n    return Some(Busy::Apply);\n  }\n  if s.any_running || s.has_run {\n    return Some(Busy::Delegation);\n  }\n'),
+    ('term_ended_live', '  if s.term == Some(TermState::Live) {',
+     '  if s.term == Some(TermState::Live) || s.term == Some(TermState::Ended) {'),
 ]
 
 
@@ -419,32 +454,97 @@ def run_mutants(cases, expect):
         results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
+    n = lambda p: sum(r['status'].startswith(p) for r in results)
+    print(f"mutants: {len(results)}, rejected by the compiler {n('rejected')}, detected by cases {n('detected')}, survived {n('SURVIVED')}")
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
-CELLS = [('plan', 1000, 'M'), ('plan', 100000, 'L'), ('disp', 10000, 'L')]
+# ---------------------------------------------------------------- structure (root.pruv against the hand)
+def types_of(source):
+    out = []
+    for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', source, re.M | re.S):
+        members = [m.strip().removeprefix('pub ') for m in body.split(',') if m.strip()]
+        if kind == 'enum':
+            members = [re.sub(r'\b\w+: ', '', m) for m in members]
+        out.append((kind, name, tuple(members)))
+    return out
+
+
+def fns_of(source, pruv):
+    """(name, params, result, body form) per fn; contracts are Pruv-only lines; `&x` and `&[T]` read as the Pruv form."""
+    if pruv:
+        source = re.sub(r'^ +(?:ensures|requires|invariant|decreases) .*\n', '', source, flags=re.M)
+    out = []
+    for name, params, result, body in re.findall(
+            r'^(?:pub )?fn (\w+)\((.*?)\) -> ([^\n{]+?)\s*\{(.*?)^\}$', source, re.M | re.S):
+        params = re.sub(r'&\[(\w+)\]', r'Vec<\1>', params).replace('&', '')
+        form = [len(re.findall(p, body)) for p in (r'\bwhile\b', r'\bif\b', r'\bmatch\b', r'=>', r'&&', r'\|\|',
+                                                  r'==|!=|string_eq\(|\.is_empty\(\)')]
+        out.append((name, params, result.strip(), tuple(form)))
+    return out
+
+
+def check_structure():
+    """The same types (fields, variants and payload types) and fns (signatures) in file order, and per fn the same count
+    of loops, ifs, matches, arms, &&, || and comparisons."""
+    hand = re.sub(r'(?m)^[ \t]*//.*\n', '', HAND.read_text())
+    root = re.sub(r'(?m)^[ \t]*//.*\n', '', ROOT.read_text())
+    differences, counts = 0, []
+    for label, h, p in (('types', types_of(hand), types_of(root)), ('fns', fns_of(hand, False), fns_of(root, True))):
+        counts.append(len(h))
+        for k in range(max(len(h), len(p))):
+            a = h[k] if k < len(h) else None
+            x = p[k] if k < len(p) else None
+            if a != x:
+                differences += 1
+                print(f'{label} differ: hand {a}\n  root {x}')
+    for label, text, got in (('types', hand, counts[0]), ('fns', hand, counts[1])):
+        pat = r'^(?:pub )?(?:struct|enum) ' if label == 'types' else r'^(?:pub )?fn '
+        declared = len(re.findall(pat, text, re.M))
+        if got != declared:
+            differences += 1
+            print(f'{label}: parser read {got} of {declared}')
+    print(f'structure diff vs hand: {differences} ({counts[0]} types, {counts[1]} fns)', flush=True)
+    return bool(differences)
+
+
+# ---------------------------------------------------------------- perf (smoke)
+CELLS = [('plan_move', 1000, 'M'), ('plan_move', 100000, 'L'), ('dispatched', 10000, 'L'), ('busy_reason', 1000000, 'tiny')]
+
+
+def max_rss(exe, cell, n, lane):
+    """Max RSS of one process running one lane once (ru_maxrss: KiB on Linux, bytes on macOS)."""
+    p = subprocess.Popen([str(exe), 'rss', cell, str(n), lane])
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    return usage.ru_maxrss * (1 if platform.system() == 'Darwin' else 1024)
 
 
 def run_perf():
+    print(f'machine: {platform.system()} {platform.node()}, load {os.getloadavg()[0]:.2f}')
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand)')
         for cell, n, size in CELLS:
             p = subprocess.run([str(exe), 'perf', str(args.rounds), cell, str(n)], capture_output=True, text=True,
                                timeout=1800)
             if p.returncode:
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
             rows = {json.loads(x)['lane']: json.loads(x) for x in p.stdout.splitlines()}
-            h, s = rows[f'{cell}_hand'], rows[f'{cell}_pruv']
-            print(f"  {cell:<5} {size} n={n:<7} pruv {s['median_ns']:>12} hand {h['median_ns']:>12} "
-                  f"ratio {s['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {s['allocs_per_round']}/{h['allocs_per_round']}"
+            h, s = rows['hand'], rows['pruv']
+            hr, sr = max_rss(exe, cell, n, 'hand'), max_rss(exe, cell, n, 'pruv')
+            print(f"  {cell:<11} {size:<4} n={n:<7} ns {s['median_ns']}/{h['median_ns']} = "
+                  f"{s['median_ns'] / max(h['median_ns'], 1):.3f}x  allocs {s['allocs_per_round']}/{h['allocs_per_round']}  "
+                  f"peak heap {s['peak_bytes']}/{h['peak_bytes']}  max RSS {sr}/{hr} = {sr / hr:.3f}x"
                   f"{'' if s['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
 failed = False
+if args.only in (None, 'structure'):
+    failed |= check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
