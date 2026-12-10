@@ -1,6 +1,6 @@
 // LMAP-D output judge. Usage: node judge.mjs <lair copy dir> <cases.json> <lists.json> -> one expected line per case.
 // capabilities.ts, keys.ts and asset-keys.ts run as written: import lines are cut, the shared constants they import
-// are cut from their own files at 657ef63e and put in front, and Node strips the types. The retry decision
+// are cut from their own files at dc75b4738 and put in front, and Node strips the types. The retry decision
 // (tunnels.ts:358 and :362) and the executable table rule (verify.ts:81) sit inside Electron/IO code, so the exact
 // expression text is cut out of the file and evaluated. The TS lists (ids, keys, codes) go to <lists.json>.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,8 @@ const shared = [
   cutConst('src/shared/engine-text.ts', 'ANSWER_LANGUAGE_SETTINGS'),
   cutConst('src/shared/requests/answer-detail.ts', 'ANSWER_DETAILS'),
   cutConst('src/shared/requests/view-options.ts', 'EMPTY_PANE_OPENS'),
+  cutConst('src/shared/schedule-lists.ts', 'BUDGET_UNIT_MIN'),
+  cutConst('src/shared/schedule-lists.ts', 'BUDGET_UNIT_MAX'),
   cutConst('src/shared/request-budget.ts', 'BUDGET_UNIT_RANGE'),
   cutConst('src/shared/sub-session-types.ts', 'SUB_SESSION_LIMITS'),
   cutConst('src/shared/context-limits.ts', 'AUTO_COMPACT_TOKENS'),

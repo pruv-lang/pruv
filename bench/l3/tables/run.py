@@ -1,18 +1,21 @@
-"""LMAP-D runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
+"""LMAP-D runner: generated cases (boundaries + random) judged by Node on the Lair sources at dc75b4738, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, math, random, subprocess
+import argparse, importlib.util, json, math, os, random, re, shutil, statistics, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '657ef63e'
+LAIR = Path(os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair'))
+sys.path.insert(0, str(HERE.parents[2] / 'tests'))
+import llvm_lto  # noqa: E402
+LAIR_COMMIT = 'dc75b4738'
 LAIR_FILES = ['src/backend/delegation/capabilities.ts', 'src/backend/settings-compare/keys.ts',
               'src/desktop/update/asset-keys.ts', 'src/desktop/update/verify.ts', 'src/desktop/remote-routes/tunnels.ts',
               'src/shared/contracts.ts', 'src/shared/engine-text.ts', 'src/shared/requests/answer-detail.ts',
-              'src/shared/requests/view-options.ts', 'src/shared/request-budget.ts', 'src/shared/sub-session-types.ts',
+              'src/shared/requests/view-options.ts', 'src/shared/request-budget.ts', 'src/shared/schedule-lists.ts',
+              'src/shared/sub-session-types.ts',
               'src/shared/context-limits.ts', 'src/remote/ssh-route.ts', 'src/remote/shared.ts']
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -22,6 +25,7 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
+ap.add_argument('--repeats', type=int, default=5, help='alternating hand / Pruv processes per perf size')
 ap.add_argument('--sizes', default='10000,1000000', help='perf n for the M and L cells')
 ap.add_argument('--lair-copy', help='a dir that already holds LAIR_FILES at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
@@ -34,7 +38,7 @@ I64 = 2 ** 63
 # The port's tables, checked against the TS lists the judge reads (lists.json).
 ENGINES = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor']
 SETTING_KEYS = ['osNotifications', 'answerLanguage', 'answerDetail', 'changeMarks', 'emptyPaneOpen', 'subSessionRunning',
-                'autoCompactTokens', 'autoRestart', 'outputFolderOff', 'requestBudget', 'recovery.autoResume',
+                'autoCompactTokens', 'outputFolderOff', 'requestBudget', 'recovery.autoResume',
                 'recovery.onLimit', 'recovery.overloadFallback', 'releaseNotes.showAfterUpdate', 'commonMemoryAutoSave',
                 'appActionsEnabled', 'newChat.engine', 'newChat.models', 'newChat.efforts']
 ASSETS = ['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64', 'linux-x64-deb', 'linux-arm64-deb']
@@ -52,7 +56,7 @@ MAPS = ('newChat.models', 'newChat.efforts')
 BUDGET = ['timeMinutes', 'delegations', 'commands', 'reviews', 'checks']
 
 # Known differences (README.md): none of the generated cases needs the spec judge. Negative retry counts (TS reads
-# BACKOFF_MS[-1] -> undefined -> 30000) are outside `requires retries >= 0` and are not generated (KD-1).
+# BACKOFF_MS[-1] -> undefined -> 30000) have no value of the port's `u64` count and are not generated (KD-1).
 KNOWN = {}
 
 
@@ -151,7 +155,7 @@ TEXTS = ['screen', 'written', 'ko', 'en', 'ja', 'zh', 'simple', 'standard', 'ful
                                         'fallbac', '한국어', 'ｋｏ']
 NEAR_KEYS = ['', 'toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf', 'recovery', 'recovery.', 'newChat',
              'replySummary.models', 'OsNotifications', 'answerlanguage', 'recovery.autoresume', 'newChat.engine ',
-             'newChat.model', 'requestBudgets']
+             'newChat.model', 'requestBudgets', 'autoRestart']
 
 
 def gen_cases():
@@ -190,7 +194,7 @@ def gen_cases():
             continue
         k = r.random()
         v = r.choice(SCALARS) if k < 0.3 else {'t': 'str', 'v': r.choice(TEXTS)} if k < 0.5 else \
-            num(r.randint(-3, 12)) if k < 0.6 else num(r.choice([150000, 250000]) + r.randint(-2, 2)) if k < 0.7 else \
+            num(r.randint(-3, 12)) if k < 0.6 else num(r.choice([150000, 200000, 250000]) + r.randint(-2, 2)) if k < 0.7 else \
             budget(r, (r.choice(BUDGET), r.choice([num(r.randint(-5, 2000)), num(r.uniform(0, 1500)), None])))
         cases.append({'p': 'S', 'name': name, 'v': v})
     for a in ASSETS + ['', 'darwin-x64', 'win32-arm64', 'linux-x64-rpm', 'Linux-x64', 'linux-x64 ', 'linux-x64-deb\n',
@@ -206,6 +210,24 @@ def gen_cases():
             for permanent in (None, False, True):
                 for retries in [0, 1, 2, 3, 4, 5, 6, 100, 2 ** 31, 2 ** 53 - 2]:
                     cases.append({'p': 'T', 'code': code, 'terminal': terminal, 'permanent': permanent, 'retries': retries})
+    return cases + fixed_cases()
+
+
+# GAPS LMAPWXWY-T1: control characters and odd names the random generator does not make.
+ODD = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+EXECUTABLES = ['Lair Preview', 'Lair', 'LairPreview.exe', 'Lair.exe', 'lair-preview', 'lair']
+
+
+def fixed_cases():
+    def variants(names):
+        return [''] + [text for name in names for odd in ODD for text in (odd + name, name + odd)]
+    cases = [{'p': 'E', 'name': name} for name in variants(ENGINES)]
+    cases += [{'p': 'S', 'name': name, 'v': {'t': 'bool', 'v': True}} for name in variants(SETTING_KEYS) + ['autoRestart']]
+    cases += [{'p': 'A', 'name': name} for name in variants(ASSETS)]
+    cases += [{'p': 'X', 'platform': platform, 'name': name} for platform in PLATFORMS for name in variants(EXECUTABLES)]
+    cases.append({'p': 'S', 'name': 'requestBudget', 'v': {'t': 'obj', 'v': {}}})
+    for case in cases:
+        case['fixed'] = True
     return cases
 
 
@@ -233,14 +255,13 @@ def build(backend, src, tag):
         return None, built['errors'] or built['stderr']
     extra = []
     if built['ll']:
-        extra, err = g.build_llvm_objects(built['ll'], 'tables', str(out))
-        if err:
-            raise RuntimeError(err)
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra = llvm_lto.bench_link_args(clang, built['ll'], HERE.parents[2] / 'pruvc/runtime.c', 'gen', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs'])
                        .replace('@HAND@', str(HERE / 'hand' / 'tables.rs')))
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *(['--cfg', 'llvm'] if built['ll'] else []), *extra],
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra],
                        capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
@@ -256,11 +277,12 @@ def judged_cases():
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
     lists = json.loads((WORK / 'lists.json').read_text())
-    groups = ['notifications'] + ['chat'] * 4 + ['run'] * 5 + ['recovery'] * 3 + ['app'] * 3 + ['newChat'] * 3
+    groups = ['notifications'] + ['chat'] * 4 + ['run'] * 4 + ['recovery'] * 3 + ['app'] * 3 + ['newChat'] * 3
     for name, mine in [('engines', ENGINES), ('settingKeys', SETTING_KEYS), ('groups', groups), ('assets', ASSETS),
                        ('tunnelCodes', CODES), ('backoff', [2000, 4000, 8000, 16000, 30000])]:
         if lists[name] != mine:
             raise RuntimeError(f'table {name} differs from the TS list: {lists[name]}')
+    print(f"fixed cases: {sum(1 for cs in cases if cs.get('fixed'))} of {len(cases)}")
     print('tables: engines, setting keys and groups, asset keys, tunnel codes and BACKOFF_MS match the TS lists')
     expect = p.stdout.splitlines()
     assert len(expect) == len(cases), (len(expect), len(cases))
@@ -319,6 +341,8 @@ MUTANTS = [
     ('engine_list_swap', '"gemini", "copilot", "cursor"];\n  let mut i', '"gemini", "cursor", "copilot"];\n  let mut i'),
     ('group_budget_app', '      | SettingKey::RequestBudget => { return Group::Run; }', '      | SettingKey::RequestBudget => { return Group::App; }'),
     ('running_max_lt', 'n >= RUNNING_MIN && n <= RUNNING_MAX', 'n >= RUNNING_MIN && n < RUNNING_MAX'),
+    ('compact_drop_200000', ' || n == 200000 ||', ' ||'),
+    ('autorestart_name_kept', '"autoCompactTokens", "outputFolderOff"', '"autoCompactTokens", "autoRestart"'),
     ('compact_drop_null', '        Value::Null => { return Parsed::Null; }\n        Value::Int(n) if n == 150000',
      '        Value::Int(n) if n == 150000'),
     ('detail_list_short', 'choice(["simple", "standard", "full"]', 'choice(["simple", "standard", "ful"]'),
@@ -328,7 +352,7 @@ MUTANTS = [
     ('deb_desktop', 'AssetKey::LinuxX64Deb | AssetKey::LinuxArm64Deb => { return false; }',
      'AssetKey::LinuxX64Deb | AssetKey::LinuxArm64Deb => { return true; }'),
     ('exe_old_name_only', 'return same_text(name, win32[0]) || same_text(name, win32[1]);', 'return same_text(name, win32[0]);'),
-    ('backoff_cap_3', 'if retries < 4 { return table[retries]; }', 'if retries < 3 { return table[retries]; }'),
+    ('backoff_cap_3', '3 => { return 16000; }', '3 => { return 30000; }'),
     ('retry_refused_stops', 'TunnelCode::Auth | TunnelCode::Hostkey | TunnelCode::Negotiate =>',
      'TunnelCode::Auth | TunnelCode::Hostkey | TunnelCode::Negotiate | TunnelCode::Refused =>'),
     ('retry_ignores_permanent', '_ if terminal || permanent =>', '_ if terminal =>'),
@@ -363,26 +387,43 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def measure(exe, n, side):
+    """One side in its own process: its cell rows and its max RSS in bytes."""
+    command = [str(exe), 'perf', str(args.rounds), n, side]
+    linux = sys.platform.startswith('linux')
+    if linux:
+        command = ['/usr/bin/time', '-v', *command]
+    else:
+        child = ('import resource,subprocess,sys; c=subprocess.run(sys.argv[1:]); '
+                 'print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, file=sys.stderr); sys.exit(c.returncode)')
+        command = [sys.executable, '-c', child, *command]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=True)
+    pattern = r'Maximum resident set size \(kbytes\):\s+(\d+)' if linux else r'(?m)^(\d+)$'
+    rss = int(re.search(pattern, done.stderr)[1]) * (1024 if linux else 1)
+    return {row['lane'].rsplit('_', 1)[0]: row for row in map(json.loads, done.stdout.splitlines())}, rss
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'\nrs/{backend} perf smoke ({args.repeats} alternating processes x {args.rounds} rounds; ratio = Pruv / hand)')
         for n in args.sizes.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                same = 'same' if h['check'] == j['check'] else 'CHECK DIFFERS'
-                print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} {same}")
+            runs = {'hand': [], 'pruv': []}
+            for k in range(args.repeats):
+                for side in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                    runs[side].append(measure(exe, n, side))
+            for cell in runs['hand'][0][0]:
+                hand, pruv = (statistics.median(rows[cell]['median_ns'] for rows, _ in runs[side]) for side in ('hand', 'pruv'))
+                ratios = [p[0][cell]['median_ns'] / h[0][cell]['median_ns'] for h, p in zip(runs['hand'], runs['pruv'])]
+                h, p = runs['hand'][0][0][cell], runs['pruv'][0][0][cell]
+                same = 'same' if h['check'] == p['check'] else 'CHECK DIFFERS'
+                print(f"  smoke {cell:<7} n={n:<8} pruv {pruv:>12.0f} hand {hand:>12.0f} ratio {pruv / hand:6.3f} "
+                      f"(per run {min(ratios):.3f}-{max(ratios):.3f}) allocs {p['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {p['peak_heap']}/{h['peak_heap']} {same}")
+            rss = [max(r for _, r in runs[side]) for side in ('pruv', 'hand')]
+            print(f'  smoke max RSS n={n} pruv {rss[0]} hand {rss[1]} ratio {rss[0] / rss[1]:.3f}')
 
 
 failed = False
