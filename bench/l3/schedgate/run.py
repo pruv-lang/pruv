@@ -1,4 +1,4 @@
-"""Compare schedule gates with the TypeScript in Lair 7ef7449c."""
+"""Compare schedule gates with the TypeScript in Lair dc75b4738."""
 
 import argparse
 import hashlib
@@ -18,13 +18,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/schedgate.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = '7ef7449c'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+COMMIT = 'dc75b4738'
 
 # File, line count, inclusive source ranges and SHA-256 prefixes.
 SOURCES = [
     ('src/backend/schedule-limit-gate.ts', 31, [(1, 31, '064089b28948b2c5')]),
-    ('src/backend/automation/action-setup.ts', 201, [
+    ('src/backend/automation/action-setup.ts', 203, [
         (26, 29, '48673feb763b0536'),
         (32, 36, 'ba2516e300059fd6'),
         (39, 43, '662c703bf415aeb1'),
@@ -34,15 +34,25 @@ SOURCES = [
 MUTANTS = [
     ('poll_interval', 'return 1000;', 'return 1001;'),
     ('recovery_interval', 'return 5000;', 'return 4999;'),
-    ('allow_github', ' || repeat_kind == 1 {', ' {'),
-    ('ignore_done_reason', '(repeat_kind == 0 && done_reason_once)) {', 'repeat_kind == 0) {'),
-    ('ingest_disabled', 'if !has_item || !has_script_on {\n        return 0;',
-     'if !has_item || !has_script_on {\n        return 1;'),
-    ('allow_other_source', ' || !source_is_connector {', ' {'),
-    ('ignore_cwd_presence', 'return has_cwd && len(cwd) > 0;', 'return len(cwd) > 0;'),
+    ('allow_github', ' || facts.repeat == RepeatKind::Github {', ' {'),
+    ('ignore_done_reason',
+     'return Some(!facts.paused && (!facts.done || (facts.repeat == RepeatKind::Once && facts.done_reason_once)));',
+     'return Some(!facts.paused && (!facts.done || facts.repeat == RepeatKind::Once));'),
+    ('done_reason_for_other',
+     'return Some(!facts.paused && (!facts.done || (facts.repeat == RepeatKind::Once && facts.done_reason_once)));',
+     'return Some(!facts.paused && (!facts.done || facts.done_reason_once));'),
+    ('ingest_disabled', 'if found.wake == Wake::NoScript || found.wake == Wake::NoOn { return None; }',
+     'if found.wake == Wake::NoScript || found.wake == Wake::NoOn { return Some(false); }'),
+    ('ingest_accepts_no_on', 'if found.wake == Wake::NoScript || found.wake == Wake::NoOn {',
+     'if found.wake == Wake::NoScript {'),
+    ('allow_other_source', 'if spec.wake != Wake::Connector {', 'if spec.wake == Wake::NoScript {'),
+    ('connector_accepts_webhook', 'if spec.wake != Wake::Connector {',
+     'if spec.wake != Wake::Connector && spec.wake != Wake::Webhook {'),
+    ('ignore_empty_cwd', 'if len(cwd) > 0 { return cwd; }', 'if len(cwd) >= 0 { return cwd; }'),
     ('late_settle', 'polls >= undecided_max_polls()', 'polls > undecided_max_polls()'),
+    ('poll_when_closing', 'closing || polls >= undecided_max_polls()', 'polls >= undecided_max_polls()'),
     ('early_recovery_forget', 'polls > recovery_undecided_max()', 'polls >= recovery_undecided_max()'),
-    ('wrong_recovery_count', 'vec_push::<i64>(move result, polls)', 'vec_push::<i64>(move result, old_polls)'),
+    ('wrong_recovery_count', 'return Some(polls);', 'return Some(polls - 1);'),
 ]
 
 
@@ -80,34 +90,53 @@ def cwd_token(value):
     return value.encode('utf-8').hex() or '-'
 
 
+WAKES = ('noscript', 'noon', 'webhook', 'connector')
+REPEATS = ('once', 'github', 'other')
+STATES = ('spends', 'clear', 'undecided')
+PROJECT = '/project'
+
+
+def fixed_cases():
+    # LMAPWXWY-T1: control and quoting characters in the connector cwd, alone, appended and prepended.
+    marks = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+    for mark in marks:
+        for cwd in (mark, '/connector' + mark, mark + '/connector'):
+            yield 'D ' + cwd_token(cwd)
+    yield 'D ' + cwd_token('')
+    yield 'D absent'
+
+
 def gen_cases(seed, count):
-    flags = range(2)
-    codes = range(3)
+    flags = (0, 1)
+    facts = [('-',), *product(WAKES, REPEATS, flags, flags, flags)]
     fields = {
-        'A': (flags, flags, codes, flags, flags, flags),
-        'I': (flags,) * 4,
-        'C': (flags,) * 5,
-        'D': (flags, tuple(map(cwd_token, ['', '/connector', '한글/é/😀']))),
-        'S': (codes, flags, (0, 1, 28, 29, 30, 31, 32, 2**63 - 1)),
-        'R': (codes, range(7)),
+        'A': (facts,),
+        'I': (facts,),
+        'C': (facts,),
+        'D': (['absent', *map(cwd_token, ['', '/connector', PROJECT, '한글/é/😀'])],),
+        'S': (STATES, flags, (0, 1, 28, 29, 30, 31, 32, 2**63 - 1, 2**64 - 1)),
+        'R': (STATES, ('-', 1, 2, 3, 4, 5, 6)),
     }
 
     def line(tag, values):
-        return ' '.join([tag, *map(str, values)])
+        words = []
+        for value in values:
+            words.extend(value if isinstance(value, tuple) else (value,))
+        return ' '.join([tag, *map(str, words)])
 
     yield 'T'
     for tag, choices in fields.items():
         for values in product(*choices):
             yield line(tag, values)
+    yield from fixed_cases()
 
     rng = random.Random(seed)
     for _ in range(count):
         tag = rng.choice(tuple(fields))
         if tag == 'D':
-            cwd = ''.join(rng.choices('abc /한é😀\n\0', k=rng.randrange(20)))
-            values = (rng.randrange(2), cwd_token(cwd))
+            values = (cwd_token(''.join(rng.choices('abc /한é😀\n\0', k=rng.randrange(20)))),)
         elif tag == 'S':
-            values = (rng.randrange(3), rng.randrange(2), rng.randrange(65))
+            values = (rng.choice(STATES), rng.randrange(2), rng.randrange(65))
         else:
             values = [rng.choice(options) for options in fields[tag]]
         yield line(tag, values)
@@ -121,7 +150,7 @@ def judge(args, work):
     expected = run(['node', HERE / 'judge.mjs', dst, path]).splitlines()
     if len(expected) != len(cases):
         raise RuntimeError(f'Node produced {len(expected)} results for {len(cases)} cases')
-    print(f'Node: {len(cases)} cases', flush=True)
+    print(f'Node: {len(cases)} cases, fixed {len(list(fixed_cases()))}', flush=True)
     return path, cases, expected
 
 
@@ -213,14 +242,15 @@ def run_mutants(compiler, work, fixture):
 def run_perf(exe, backend, rounds, cell):
     rows = {}
     for line in run([exe, 'perf', str(rounds), cell], timeout=1800).splitlines():
-        name, lane, ns, lo, hi = line.split()
-        rows.setdefault(name, {})[lane] = (int(ns), f'{lo}..{hi}')
-    for name in ('action_code', 'recovery_step'):
-        hand, hand_alloc = rows[name]['hand']
-        pruv, pruv_alloc = rows[name]['pruv']
+        name, lane, ns, lo, hi, peak = line.split()
+        rows.setdefault(name, {})[lane] = (int(ns), f'{lo}..{hi}', int(peak))
+    for name in ('action_task', 'recovery_step', 'settle_step'):
+        hand, hand_alloc, hand_peak = rows[name]['hand']
+        pruv, pruv_alloc, pruv_peak = rows[name]['pruv']
         print(f'rs/{backend} {name} {cell}: median ns hand={hand} pruv={pruv} '
               f'ratio={pruv / max(hand, 1):.3f} allocations/round '
-              f'hand={hand_alloc} pruv={pruv_alloc}', flush=True)
+              f'hand={hand_alloc} pruv={pruv_alloc} peak heap bytes '
+              f'hand={hand_peak} pruv={pruv_peak}', flush=True)
 
 
 def check_structure():

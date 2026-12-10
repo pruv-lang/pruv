@@ -1,111 +1,110 @@
-pub fn undecided_poll_ms() -> i64
+pub enum RepeatKind { Once, Github, Other }
+pub enum Wake { NoScript, NoOn, Webhook, Connector }
+pub enum SpendState { Spends, Undecided, Clear }
+pub enum SendVerdict { Spends, Clear }
+pub enum Settle { Done(verdict: SendVerdict), Poll }
+pub struct ScheduleFacts { wake: Wake, repeat: RepeatKind, paused: bool, done: bool, done_reason_once: bool }
+
+pub fn undecided_poll_ms() -> u64
   ensures result == 1000
 {
     return 1000;
 }
 
-pub fn undecided_max_polls() -> i64
+pub fn undecided_max_polls() -> usize
   ensures result == 30
 {
     return 30;
 }
 
-pub fn recovery_undecided_ms() -> i64
+pub fn recovery_undecided_ms() -> u64
   ensures result == 5000
 {
     return 5000;
 }
 
-pub fn recovery_undecided_max() -> i64
+pub fn recovery_undecided_max() -> usize
   ensures result == 6
 {
     return 6;
 }
 
-pub fn action_code(has_item: bool, has_script: bool, repeat_kind: i64,
-                   paused: bool, done: bool, done_reason_once: bool) -> i64
-  requires 0 <= repeat_kind && repeat_kind <= 2
-  ensures 0 <= result && result <= 2
-  ensures (result == 0) == !(has_item && has_script && repeat_kind != 1)
-  ensures (result == 2) == (has_item && has_script && repeat_kind != 1 && !paused && (!done || (repeat_kind == 0 && done_reason_once)))
+pub fn action_task(item: Option<ScheduleFacts>) -> Option<bool>
+  ensures is_some(result) == (is_some(item) && some_val(item).wake != Wake::NoScript && some_val(item).repeat != RepeatKind::Github)
+  ensures is_some(result) ==> some_val(result) == (!some_val(item).paused && (!some_val(item).done || (some_val(item).repeat == RepeatKind::Once && some_val(item).done_reason_once)))
 {
-    if !has_item || !has_script || repeat_kind == 1 {
-        return 0;
+    match item {
+        Some(facts) => {
+            if facts.wake == Wake::NoScript || facts.repeat == RepeatKind::Github { return None; }
+            return Some(!facts.paused && (!facts.done || (facts.repeat == RepeatKind::Once && facts.done_reason_once)));
+        }
+        None => { return None; }
     }
-    if !paused && (!done || (repeat_kind == 0 && done_reason_once)) {
-        return 2;
-    }
-    return 1;
 }
 
-pub fn ingest_code(has_item: bool, has_script_on: bool, paused: bool, done: bool) -> i64
-  ensures 0 <= result && result <= 2
-  ensures (result == 0) == !(has_item && has_script_on)
-  ensures (result == 2) == (has_item && has_script_on && !paused && !done)
+pub fn ingest_task(item: Option<ScheduleFacts>) -> Option<bool>
+  ensures is_some(result) == (is_some(item) && some_val(item).wake != Wake::NoScript && some_val(item).wake != Wake::NoOn)
+  ensures is_some(result) ==> some_val(result) == (!some_val(item).paused && !some_val(item).done)
 {
-    if !has_item || !has_script_on {
-        return 0;
+    match item {
+        Some(found) => {
+            if found.wake == Wake::NoScript || found.wake == Wake::NoOn { return None; }
+            return Some(!found.paused && !found.done);
+        }
+        None => { return None; }
     }
-    if !paused && !done {
-        return 2;
-    }
-    return 1;
 }
 
-pub fn connector_code(has_item: bool, has_script_on: bool, source_is_connector: bool,
-                      paused: bool, done: bool) -> i64
-  ensures 0 <= result && result <= 2
-  ensures (result == 0) == !(has_item && has_script_on && source_is_connector)
-  ensures (result == 2) == (has_item && has_script_on && source_is_connector && !paused && !done)
+pub fn connector_task(item: Option<ScheduleFacts>) -> Option<bool>
+  ensures is_some(result) == (is_some(item) && some_val(item).wake == Wake::Connector)
+  ensures is_some(result) ==> some_val(result) == (!some_val(item).paused && !some_val(item).done)
 {
-    if !has_item || !has_script_on || !source_is_connector {
-        return 0;
+    match item {
+        Some(spec) => {
+            if spec.wake != Wake::Connector { return None; }
+            return Some(!spec.paused && !spec.done);
+        }
+        None => { return None; }
     }
-    if !paused && !done {
-        return 2;
-    }
-    return 1;
 }
 
-pub fn connector_uses_cwd(has_cwd: bool, cwd: str) -> bool
-  ensures result == (has_cwd && len(cwd) > 0)
+pub fn connector_cwd(cwd: str, project: str) -> ref str from(cwd, project)
+  ensures len(cwd) > 0 ==> len(result) == len(cwd)
+  ensures len(cwd) == 0 ==> len(result) == len(project)
 {
-    return has_cwd && len(cwd) > 0;
+    if len(cwd) > 0 { return cwd; }
+    return project;
 }
 
-pub fn settle_step(state: i64, closing: bool, polls: i64) -> i64
-  requires 0 <= state && state <= 2
-  requires 0 <= polls
-  ensures 0 <= result && result <= 2
-  ensures (result == 0) == (state == 0)
-  ensures (result == 2) == (state == 2 && !closing && polls < 30)
+pub fn settle_step(now: SpendState, closing: bool, polls: usize) -> Settle
+  ensures (result == Settle::Done(SendVerdict::Spends)) == (now == SpendState::Spends)
+  ensures (result == Settle::Poll) == (now == SpendState::Undecided && !closing && polls < 30)
 {
-    if state != 2 {
-        return state;
+    match now {
+        SpendState::Spends => { return Settle::Done(SendVerdict::Spends); }
+        SpendState::Clear => { return Settle::Done(SendVerdict::Clear); }
+        SpendState::Undecided => {}
     }
     if closing || polls >= undecided_max_polls() {
-        return 1;
+        return Settle::Done(SendVerdict::Clear);
     }
-    return 2;
+    return Settle::Poll;
 }
 
-pub fn recovery_step(state: i64, old_polls: i64) -> Vec<i64> ! alloc
-  requires 0 <= state && state <= 2
-  requires 0 <= old_polls && old_polls <= 6
-  ensures len(result) == 2
-  ensures 0 <= result[0] && result[0] <= 1
-  ensures (result[0] == 1) == (state == 2 && old_polls < 6)
-  ensures result[0] == 0 ==> result[1] == 0
-  ensures result[0] == 1 ==> (result[1] == old_polls + 1 && 1 <= result[1] && result[1] <= 6)
+pub fn recovery_step(state: SpendState, old: Option<usize>) -> Option<usize>
+  requires !is_some(old) || some_val(old) <= 6
+  ensures is_some(result) == (state == SpendState::Undecided && (!is_some(old) || some_val(old) < 6))
+  ensures is_some(result) ==> 1 <= some_val(result) && some_val(result) <= 6
+  ensures is_some(result) && is_some(old) ==> some_val(result) == some_val(old) + 1
+  ensures is_some(result) && !is_some(old) ==> some_val(result) == 1
 {
-    let polls: i64 = old_polls + 1;
-    let mut result: Vec<i64> = vec_new::<i64>();
-    if state != 2 || polls > recovery_undecided_max() {
-        result = vec_push::<i64>(move result, 0);
-        result = vec_push::<i64>(move result, 0);
-        return move result;
+    let mut polls: usize = 1;
+    match old {
+        Some(n) => { polls = n + 1; }
+        None => {}
     }
-    result = vec_push::<i64>(move result, 1);
-    result = vec_push::<i64>(move result, polls);
-    return move result;
+    if state != SpendState::Undecided || polls > recovery_undecided_max() {
+        return None;
+    }
+    return Some(polls);
 }
