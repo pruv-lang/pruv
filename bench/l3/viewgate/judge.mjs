@@ -1,89 +1,11 @@
+// Runs the judged Lair functions (the ranges run.py cut by number and hash) with injected state, and prints one row
+// per call with Lair's answer. No Electron modules are loaded.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { stripTypeScriptTypes } from 'node:module';
 
-const [copy, seed = '1', random = '600'] = process.argv.slice(2);
-const pinned = {
-  "src/renderer/view-only.ts": [
-    [
-      13,
-      "export function guestMayChange(state: GuestGate | null | undefined): boolean {\n  return state?.permission === 'full' && state.phase === 'connected';\n}"
-    ],
-    [
-      21,
-      "export function guestBlockReason(state: GuestGate | null | undefined, input = false): string {\n  if (guestMayChange(state)) return '';\n  if (state?.phase === 'revoked') return attentionText(input ? 'attention.guest.revoked' : 'attention.guest.revokedAction');\n  if (!state || !state.permission) return attentionText(input ? 'attention.guest.checking' : 'attention.guest.checkingAction');\n  if (state.phase !== 'connected') return attentionText(input ? 'attention.guest.disconnected' : 'attention.guest.disconnectedAction');\n  return attentionText(input ? 'attention.guest.viewOnly' : 'attention.guest.viewOnlyAction');\n}"
-    ],
-    [
-      38,
-      "export function guestConnected(): boolean { return !remoteWindow() || connection?.phase === 'connected'; }"
-    ],
-    [
-      44,
-      "export function guestLinked(): boolean { return guestConnected() && (!remoteWindow() || Boolean(connection?.permission)); }"
-    ],
-    [
-      47,
-      "export function inputOpen(): boolean {\n  return !remoteWindow() || guestMayChange(connection);\n}"
-    ],
-    [
-      52,
-      "export function inputBlockReason(input = false): string {\n  return remoteWindow() ? guestBlockReason(connection, input) : '';\n}"
-    ],
-    [
-      81,
-      "export function participantMode(): boolean { return Boolean(connection?.participant) || snapshotParticipant; }"
-    ],
-    [
-      87,
-      "export function participantRole(projectId: string | null | undefined): 'editor' | 'viewer' | null {\n  if (!projectId) return null;\n  return connection?.participant?.access.find(entry => entry.projectId === projectId)?.role ?? null;\n}"
-    ],
-    [
-      93,
-      "export function projectEditable(projectId: string | null | undefined): boolean {\n  if (!participantMode()) return inputOpen();\n  return connection?.phase === 'connected' && participantRole(projectId) === 'editor';\n}"
-    ],
-    [
-      148,
-      "export function folderEditable(folder: string, projects: ReadonlyArray<{ id: string; path: string }>): boolean {\n  if (!participantMode()) return true;\n  return projectEditable(projects.find(project => project.path === folder)?.id);\n}"
-    ]
-  ],
-  "src/renderer/host-features.ts": [
-    [
-      41,
-      "export function hostFeaturesKnown(): boolean {\n  if (window.lair.remote.mode === 'local') return true;\n  wire();\n  if (!asked) refresh();\n  return known !== null;\n}"
-    ],
-    [
-      49,
-      "export function hostSupports(name: string): boolean {\n  if (window.lair.remote.mode === 'local') return true;\n  wire();\n  if (!asked) refresh();\n  return Boolean(known?.includes(name));\n}"
-    ],
-    [
-      57,
-      "export function orgSettingsAllowed(): boolean {\n  return window.lair.appInfo.version !== 'web' && !participantMode() && hostSupports(GUEST_FEATURE_HOST_ADMIN);\n}"
-    ]
-  ],
-  "src/remote/shared.ts": [
-    [
-      255,
-      "export const GUEST_FEATURE_HOST_ADMIN = 'host-admin';"
-    ]
-  ]
-};
-const verified = Object.entries(pinned).flatMap(([file, blocks]) => {
-  const lines = readFileSync(join(copy, file), 'utf8').split(/\r?\n/);
-  return blocks.map(([start, text]) => text.split('\n').map((line, i) => {
-    assert.equal(lines[start + i - 1], line, `${file}:${start + i}`);
-    return lines[start + i - 1];
-  }).join('\n'));
-});
-
-// Strip TypeScript signatures after verifying the source. Inject only the state
-// and effects these functions reference. No Electron modules are loaded.
-const js = verified.join('\n')
-  .replace(/\bexport /g, '')
-  .replace(/state: GuestGate \| null \| undefined/g, 'state')
-  .replace(/projectId: string \| null \| undefined/g, 'projectId')
-  .replace('folder: string, projects: ReadonlyArray<{ id: string; path: string }>', 'folder, projects')
-  .replace('name: string', 'name')
-  .replace(/\): (?:boolean|string|'editor' \| 'viewer' \| null) \{/g, ') {');
+const [cut, seed = '1', random = '600'] = process.argv.slice(2);
+const js = stripTypeScriptTypes(readFileSync(cut, 'utf8').replace(/^export /gm, ''));
 const oracle = new Function('window', 'connection', 'snapshotParticipant', 'known', `
   const remoteWindow = () => window.lair.remote.mode === 'remote';
   const attentionText = key => key;
@@ -95,21 +17,28 @@ const oracle = new Function('window', 'connection', 'snapshotParticipant', 'know
     inputBlockReason, participantMode, participantRole, projectEditable,
     folderEditable, hostFeaturesKnown, hostSupports, orgSettingsAllowed };
 `);
-const reasons = ['', ...[
-  'revoked', 'checking', 'disconnected', 'viewOnly',
-].flatMap(key => [`attention.guest.${key}`, `attention.guest.${key}Action`])];
+const blocks = ['revoked', 'checking', 'disconnected', 'viewOnly'];
 const phases = ['connecting', 'connected', 'reconnecting', 'revoked', 'version-mismatch', 'failed'];
 const cases = [];
 const text = value => Buffer.from(value).toString('hex') || '-';
-function add(op, expected, ...args) {
-  const encode = value => Array.isArray(value) ? [value.length, ...value.flatMap(encode)]
-    : typeof value === 'string' ? [text(value)] : [+value];
-  cases.push({ input: [op, ...args.flatMap(encode)].join(' '), expected: String(+expected) });
+function add(op, expected, ...words) {
+  const encode = value => typeof value === 'string' ? text(value) : String(+value);
+  cases.push({ input: [op, ...words.map(encode)].join(' '), expected: String(+expected) });
+}
+
+// The port returns the reason only; which of the two text keys of a reason Lair picks follows `input` (host text).
+function reason(key, input) {
+  if (key === '') return 0;
+  const match = /^attention\.guest\.([A-Za-z]+?)(Action)?$/.exec(key);
+  assert(match && Boolean(match[2]) === !input, key);
+  const code = blocks.indexOf(match[1]);
+  assert(code >= 0, key);
+  return code + 1;
 }
 
 function check({ remote, has, perm, phase, participant, snapshot, web, known, id, ids, roles,
                  folder, paths, pids, name, blankPermission = false }) {
-  const permission = [blankPermission ? '' : null, 'full', 'read-only'][perm];
+  const permission = [blankPermission ? '' : null, 'full', 'view-only'][perm];
   const connection = has ? { permission, phase: phases[phase] } : null;
   if (participant) {
     assert(has);
@@ -124,28 +53,26 @@ function check({ remote, has, perm, phase, participant, snapshot, web, known, id
   const window = { lair: { remote: { mode: local ? 'local' : 'remote' },
     appInfo: { version: web ? 'web' : 'desktop' } } };
   const lair = oracle(window, connection, snapshot, known);
-  const gate = [remote, has, perm, phase];
-  const scoped = [...gate, participant, snapshot];
-  const reason = value => {
-    const code = reasons.indexOf(value);
-    assert(code >= 0, value);
-    return code;
-  };
-  add('guest_may_change', lair.guestMayChange(connection), has, perm, phase);
-  add('guest_connected', lair.guestConnected(), remote, has, phase);
-  add('guest_linked', lair.guestLinked(), ...gate);
-  add('input_open', lair.inputOpen(), ...gate);
+  const state = [has, perm, phase];
+  const access = [ids.length, ...ids.flatMap((value, i) => [value, roles[i]])];
+  const listed = [paths.length, ...paths.flatMap((value, i) => [value, pids[i]])];
+  const features = [known !== null, (known ?? []).length, ...(known ?? [])];
+  add('guest_may_change', lair.guestMayChange(connection), ...state);
+  add('guest_connected', lair.guestConnected(), remote, ...state);
+  add('guest_linked', lair.guestLinked(), remote, ...state);
+  add('input_open', lair.inputOpen(), remote, ...state);
   for (const input of [false, true]) {
-    add('block_reason', reason(lair.guestBlockReason(connection, input)), has, perm, phase, input);
-    add('input_block_reason', reason(lair.inputBlockReason(input)), ...gate, input);
+    add('block_reason', reason(lair.guestBlockReason(connection, input), input), ...state);
+    add('input_block_reason', reason(lair.inputBlockReason(input), input), remote, ...state);
   }
   add('participant_mode', lair.participantMode(), participant, snapshot);
-  add('participant_role', [null, 'editor', 'viewer'].indexOf(lair.participantRole(id)), id, ids, roles);
-  add('project_editable', lair.projectEditable(id), ...scoped, id, ids, roles);
-  add('folder_editable', lair.folderEditable(folder, projects), ...scoped, folder, paths, pids, ids, roles);
-  add('host_features_known', lair.hostFeaturesKnown(), local, known !== null);
-  add('host_supports', lair.hostSupports(name), local, name, known ?? []);
-  add('org_settings_allowed', lair.orgSettingsAllowed(), web, local, participant, snapshot, known ?? []);
+  add('participant_role', [null, 'editor', 'viewer'].indexOf(lair.participantRole(id)), id, ...access);
+  add('project_editable', lair.projectEditable(id), remote, ...state, participant, snapshot, id, ...access);
+  add('folder_editable', lair.folderEditable(folder, projects), remote, ...state, participant, snapshot, folder,
+    ...listed, ...access);
+  add('host_features_known', lair.hostFeaturesKnown(), local, ...features);
+  add('host_supports', lair.hostSupports(name), local, name, ...features);
+  add('org_settings_allowed', lair.orgSettingsAllowed(), web, local, participant, snapshot, ...features);
 }
 
 const flags = [false, true];
@@ -167,13 +94,13 @@ for (const snapshot of flags) for (const web of flags) for (const sample of samp
     ids: participant ? sample.ids : [], roles: participant ? sample.roles : [] });
 }
 
-let state = Number(seed) >>> 0;
+let seeded = Number(seed) >>> 0;
 function pick(n) {
-  state = (Math.imul(1664525, state) + 1013904223) >>> 0;
-  return Math.floor(state / 2 ** 32 * n);
+  seeded = (Math.imul(1664525, seeded) + 1013904223) >>> 0;
+  return Math.floor(seeded / 2 ** 32 * n);
 }
 const flag = () => Boolean(pick(2));
-const words = ['', 'a', 'A', '한🚀', 'e\u0301', 'é', 'x\0y', 'a b\n', 'host-admin', '/path'];
+const words = ['', 'a', 'A', '한🚀', 'é', 'é', 'x\0y', 'a b\n', 'host-admin', '/path'];
 const word = () => words[pick(words.length)];
 const list = () => Array.from({ length: pick(17) }, word);
 for (let i = 0; i < Number(random); i++) {
@@ -186,4 +113,24 @@ for (let i = 0; i < Number(random); i++) {
     roles: ids.map(() => 1 + pick(2)), folder: word(), paths, pids: paths.map(word),
     name: word(), blankPermission: flag() });
 }
-console.log(JSON.stringify(cases));
+
+// Fixed boundaries the generators rarely isolate.
+const before = cases.length;
+const base = { remote: true, has: true, perm: 1, phase: 1, participant: false, snapshot: false, web: false,
+  known: null, id: 'a', ids: [], roles: [], folder: '/x', paths: [], pids: [], name: 'host-admin' };
+for (const remote of flags) check({ ...base, remote, has: false });
+for (const phase of phases.keys()) for (const perm of [0, 1, 2]) check({ ...base, phase, perm });
+const member = { ...base, perm: 2, participant: true, paths: ['/x'], pids: ['a'] };
+check(member);
+check({ ...member, ids: ['a'], roles: [1] });
+check({ ...member, ids: ['a'], roles: [2] });
+check({ ...member, ids: ['a', 'a'], roles: [2, 1] });
+check({ ...member, ids: ['a', 'a'], roles: [1, 2] });
+check({ ...member, id: '', ids: [''], roles: [1], pids: [''] });
+check({ ...member, ids: ['a'], roles: [1], folder: '/missing' });
+check({ ...member, ids: ['a', 'b'], roles: [2, 1], paths: ['/x', '/x'], pids: ['a', 'b'] });
+check({ ...member, ids: ['a', 'b'], roles: [1, 2], paths: ['/x', '/x'], pids: ['a', 'b'] });
+for (const known of [null, [], ['host-admin']]) for (const remote of flags) check({ ...base, remote, known });
+check({ ...base, remote: false, web: true });
+check({ ...base, remote: false, web: false });
+console.log(JSON.stringify({ fixed: cases.length - before, cases }));
