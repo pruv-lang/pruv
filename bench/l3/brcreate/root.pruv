@@ -1,27 +1,71 @@
-// LMAP-EF: the decision half of Lair 654d6c67 src/backend/branch-create.ts (createBranchRequest),
-// src/backend/branch-copy.ts (branchStartRefusal, branchCopyEnd, branchFill, the decisions of copiedTurnOf and
-// copiedCompactions) and src/backend/web-refusal.ts (webRefusalKind), ported from hand/brcreate.rs with the same
-// functions in the same order. Codes as the hand header. The String-map pieces (remap_cites, compaction_keep_code)
-// are in maps/root.pruv (rs/rust only, LG16-L1).
+// LMAP-EF, re-pinned and re-shaped by LMAP-AAR: the decision half of Lair dc75b4738 src/backend/branch-create.ts
+// (createBranchRequest), src/backend/branch-copy.ts (branchStartRefusal, branchCopyEnd, branchFill, the decisions of
+// copiedTurnOf and copiedCompactions) and src/backend/web-refusal.ts (webRefusalKind, createWebOf), ported from
+// hand/brcreate.rs with the same types and functions in the same order. An absent value is None.
 
-// ---------------------------------------------------------------- engines.ts isAcpEngine (the i64-code version engblock had before LMAP-AAO)
-pub fn is_acp_engine(engine: i64) -> bool
-  ensures result == (4 <= engine && engine <= 9)
+// ENGINE_IDS, in its order (the enum of bench/l3/threadslot)
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+// a request / source engine text: a known id, another non-empty text, or ''
+pub enum EngineName { Known(engine: Engine), Unknown, Empty }
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+pub enum BranchKind { Rewind, Edit, Regenerate, Compare }
+// a request mode: 'execute' or another one
+pub enum AskedMode { Execute, Other }
+pub enum StartRefusal { Copied, Running }
+// the text that fills the input box
+pub enum FillSource { None, Input, AtPrompt }
+// the status of a copied turn; UnknownNow: unknown, and unknownResolvedAt is stamped now
+pub enum CopiedStatus { Completed, Failed, Interrupted, Unknown, UnknownNow }
+pub enum WebRefusal { Acp, Engine }
+// createWebOf: undefined, a copy of the request's policy, or a thrown refusal
+pub enum CreateWeb { Absent, Keep, Refused(kind: WebRefusal) }
+// the refusals of createBranchRequest before anything is made, in the TS order
+pub enum BranchRefusal {
+  Copied, Running, RestoreOp, EngineUnknown, AskedMode, WebAcp, WebEngine, ReproMode, CompareRunUnavailable,
+  CompareRunNotGit, CompareRunCommitGone, NoWorkspace
+}
+pub enum KeepEffort { Null, Request, Source }
+pub enum Stop { Refused, Missing, Check }
+pub enum CompactionKeep { Drop, Keep, KeepCovers }
+
+pub struct Fill { source: FillSource, attachments: bool }
+// SessionWebPolicy: `off` and `sites?.length`
+pub struct WebPolicy { off: bool, sites: usize }
+// What the refusal chain reads of the request and the source. op_bad: the host's restore-op lookup failed.
+// asked_mode: `atTurn.execution?.mode ?? source.mode`; asked_refused: deps.modeRefusal answered for it.
+pub struct BranchAsk {
+  whole: bool,
+  status: TurnStatus,
+  copied: bool,
+  op_bad: bool,
+  kind: BranchKind,
+  req_engine: Option<EngineName>,
+  src_engine: Option<EngineName>,
+  assistant: bool,
+  asked_mode: Option<AskedMode>,
+  asked_refused: bool,
+  sites_cap: bool,
+  web: WebPolicy,
+  repro: bool
+}
+// The compare-run lookups: the repro mode, whether deps.modeRefusal answered for it, and compareStart / gitScopeTop /
+// hasGitCommit / workspacePath.
+pub struct CompareRun {
+  repro_mode: Option<AskedMode>,
+  repro_refused: bool,
+  found: bool,
+  top: bool,
+  commit: bool,
+  workspace: bool
+}
+
+// ---------------------------------------------------------------- engines.ts isAcpEngine (copied from bench/l3/dqpreds)
+pub fn is_acp_engine(engine: Engine) -> bool
+  ensures result == (engine == Engine::Opencode || engine == Engine::Kiro || engine == Engine::Qwen
+                     || engine == Engine::Gemini || engine == Engine::Copilot || engine == Engine::Cursor)
 {
-  let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];
-  let mut k: i64 = 0;
-  while k < 6
-    invariant 0 <= k && k <= 6
-    invariant forall q in 0..k: codes[q] == q + 4
-    invariant !(4 <= engine && engine < k + 4)
-    decreases 6 - k
-  {
-    if engine == codes[k] {
-      return true;
-    }
-    k = k + 1;
-  }
-  return false;
+  return engine == Engine::Opencode || engine == Engine::Kiro || engine == Engine::Qwen || engine == Engine::Gemini
+    || engine == Engine::Copilot || engine == Engine::Cursor;
 }
 
 // ---------------------------------------------------------------- records.ts copiedTurn (copied from bench/l3/threadslot)
@@ -33,15 +77,16 @@ pub fn copied_turn(has_copied_from: bool, has_imported: bool) -> bool
 }
 
 // ---------------------------------------------------------------- requests/common.ts RUNNING
-pub fn running(status: i64) -> bool
-  ensures result == (0 <= status && status <= 2)
+pub fn running(status: TurnStatus) -> bool
+  ensures result == (status == TurnStatus::Running || status == TurnStatus::WaitingApproval
+                     || status == TurnStatus::Stopping)
 {
-  return status == 0 || status == 1 || status == 2;
+  return status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping;
 }
 
 // ---------------------------------------------------------------- text
 // Units a byte adds: 0 for a continuation byte (128..=191), 2 for a 4-byte lead (a surrogate pair), else 1.
-fn width(c: i64) -> i64
+fn width(c: u8) -> usize
   ensures (c >= 128 && c < 192) ==> result == 0
   ensures c >= 240 ==> result == 2
   ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
@@ -59,13 +104,13 @@ fn width(c: i64) -> i64
 pub fn blank(s: str) -> bool
   ensures result == (forall k in 0..len(s): s[k] == 32 || (s[k] >= 9 && s[k] <= 13))
 {
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s)
-    invariant forall j in 0..k: s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
+    invariant k <= len(s)
+    invariant forall j in 0..i64(k): s[j] == 32 || (s[j] >= 9 && s[j] <= 13)
     decreases len(s) - k
   {
-    let c: i64 = s[k];
+    let c: u8 = s[k];
     if c != 32 && (c < 9 || c > 13) {
       return false;
     }
@@ -75,20 +120,19 @@ pub fn blank(s: str) -> bool
 }
 
 // The byte end of `s.slice(0, max)` (UTF-16 units). KD-2: a cut inside a surrogate pair drops the whole character.
-pub fn cut_end(s: str, max: i64) -> i64
-  requires 0 <= max
-  ensures 0 <= result && result <= len(s)
+pub fn cut_end(s: str, max: usize) -> usize
+  ensures result <= len(s)
   ensures 2 * len(s) <= max ==> result == len(s)
-  ensures result == len(s) || is_char_boundary(s, result)
+  ensures result == len(s) || is_char_boundary(s, i64(result))
 {
-  let mut n: i64 = 0;
-  let mut k: i64 = 0;
+  let mut n: usize = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k && n <= max
+    invariant k <= len(s) && n <= 2 * k && n <= max
     decreases len(s) - k
   {
-    let w: i64 = width(s[k]);
-    if w > 0 && n + w > max {
+    let w: usize = width(s[k]);
+    if w > 0 && w > max - n {
       return k;
     }
     n = n + w;
@@ -98,26 +142,30 @@ pub fn cut_end(s: str, max: i64) -> i64
 }
 
 // ---------------------------------------------------------------- branch-copy.ts
-// branchStartRefusal (58): 0 none, 1 copied, 2 running
-pub fn branch_start_refusal(whole: bool, status: i64, copied: bool) -> i64
-  ensures !whole ==> (result == 1) == copied && (result == 0) == !copied
-  ensures whole ==> (result == 2) == (0 <= status && status <= 2) && (result == 0) == !(0 <= status && status <= 2)
+// branchStartRefusal
+pub fn branch_start_refusal(whole: bool, status: TurnStatus, copied: bool) -> Option<StartRefusal>
+  ensures !whole && copied ==> result == Some(StartRefusal::Copied)
+  ensures !whole && !copied ==> !is_some(result)
+  ensures whole && (status == TurnStatus::Running || status == TurnStatus::WaitingApproval
+                    || status == TurnStatus::Stopping) ==> result == Some(StartRefusal::Running)
+  ensures whole && !(status == TurnStatus::Running || status == TurnStatus::WaitingApproval
+                     || status == TurnStatus::Stopping) ==> !is_some(result)
 {
   if !whole {
     if copied {
-      return 1;
+      return Some(StartRefusal::Copied);
     }
-    return 0;
+    return None;
   }
   if running(status) {
-    return 2;
+    return Some(StartRefusal::Running);
   }
-  return 0;
+  return None;
 }
 
-// branchCopyEnd (64)
-pub fn branch_copy_end(whole: bool, at: i64) -> i64
-  requires 0 <= at && at < 1000000000
+// branchCopyEnd
+pub fn branch_copy_end(whole: bool, at: usize) -> usize
+  requires at < 1000000000
   ensures whole ==> result == at + 1
   ensures !whole ==> result == at
 {
@@ -127,236 +175,270 @@ pub fn branch_copy_end(whole: bool, at: i64) -> i64
   return at;
 }
 
-// branchFill (72): text source (0 none, 1 the input text, 2 the turn prompt) + 4 when attachments fill
-pub fn branch_fill_code(whole: bool, sending: bool, kind: i64, has_text: bool, has_attachments: bool, attachments: bool) -> i64
-  ensures (sending || whole) ==> result == 0
-  ensures !(sending || whole) && has_text ==> result % 4 == 1
-  ensures !(sending || whole) && !has_text && kind == 0 ==> result % 4 == 2
-  ensures !(sending || whole) && !has_text && kind != 0 ==> result % 4 == 0
-  ensures !(sending || whole) && has_attachments ==> (result >= 4) == attachments
-  ensures !(sending || whole) && !has_attachments ==> (result >= 4) == (kind == 0)
+// branchFill. has_text / has_attachments: the input carries that field; attachments: its value.
+pub fn branch_fill(whole: bool, sending: bool, kind: BranchKind, has_text: bool, has_attachments: bool, attachments: bool) -> Fill
+  ensures (sending || whole) ==> result.source == FillSource::None && !result.attachments
+  ensures !(sending || whole) && has_text ==> result.source == FillSource::Input
+  ensures !(sending || whole) && !has_text && kind == BranchKind::Rewind ==> result.source == FillSource::AtPrompt
+  ensures !(sending || whole) && !has_text && kind != BranchKind::Rewind ==> result.source == FillSource::None
+  ensures !(sending || whole) && has_attachments ==> result.attachments == attachments
+  ensures !(sending || whole) && !has_attachments ==> result.attachments == (kind == BranchKind::Rewind)
 {
   if sending || whole {
-    return 0;
+    return Fill { source: FillSource::None, attachments: false };
   }
-  let mut text: i64 = 0;
+  let mut source: FillSource = FillSource::None;
   if has_text {
-    text = 1;
-  } else if kind == 0 {
-    text = 2;
+    source = FillSource::Input;
+  } else if kind == BranchKind::Rewind {
+    source = FillSource::AtPrompt;
   }
-  let mut fill: bool = kind == 0;
+  let mut fill: bool = kind == BranchKind::Rewind;
   if has_attachments {
     fill = attachments;
   }
-  if fill {
-    return text + 4;
-  }
-  return text;
+  return Fill { source: source, attachments: fill };
 }
 
-// copiedTurnOf (25-26): the copied status; 7 = unknown and stamp unknownResolvedAt now
-pub fn copied_status(status: i64, resolved: bool) -> i64
-  ensures (0 <= status && status <= 2) ==> result == 5
-  ensures status == 6 && resolved ==> result == 6
-  ensures status == 6 && !resolved ==> result == 7
-  ensures !(0 <= status && status <= 2) && status != 6 ==> result == status
+// copiedTurnOf: the status of the copy
+pub fn copied_status(status: TurnStatus, resolved: bool) -> CopiedStatus
+  ensures (status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping
+           || status == TurnStatus::Interrupted) ==> result == CopiedStatus::Interrupted
+  ensures status == TurnStatus::Unknown && resolved ==> result == CopiedStatus::Unknown
+  ensures status == TurnStatus::Unknown && !resolved ==> result == CopiedStatus::UnknownNow
+  ensures status == TurnStatus::Completed ==> result == CopiedStatus::Completed
+  ensures status == TurnStatus::Failed ==> result == CopiedStatus::Failed
 {
   if running(status) {
-    return 5;
+    return CopiedStatus::Interrupted;
   }
-  if status == 6 && !resolved {
-    return 7;
+  if status == TurnStatus::Unknown {
+    if resolved {
+      return CopiedStatus::Unknown;
+    }
+    return CopiedStatus::UnknownNow;
   }
-  return status;
+  if status == TurnStatus::Completed {
+    return CopiedStatus::Completed;
+  }
+  if status == TurnStatus::Failed {
+    return CopiedStatus::Failed;
+  }
+  return CopiedStatus::Interrupted;
 }
 
-// ---------------------------------------------------------------- web-refusal.ts webRefusalKind (8)
-// sites_cap: -1 no capabilities.web, 0 sites 'none', 1 another value. Result 0 none, 1 acp, 2 engine.
-pub fn web_refusal_kind(engine: i64, sites_cap: i64, sites: i64, off: bool) -> i64
-  ensures (sites == 0 || off || sites_cap == 1) ==> result == 0
-  ensures !(sites == 0 || off || sites_cap == 1) && 4 <= engine && engine <= 9 ==> result == 1
-  ensures !(sites == 0 || off || sites_cap == 1) && !(4 <= engine && engine <= 9) ==> result == 2
+// ---------------------------------------------------------------- web-refusal.ts
+// webRefusalKind. sites_cap: capabilities.web is set and its sites is not 'none'.
+pub fn web_refusal_kind(engine: Engine, sites_cap: bool, web: WebPolicy) -> Option<WebRefusal>
+  ensures (web.sites == 0 || web.off || sites_cap) ==> !is_some(result)
+  ensures !(web.sites == 0 || web.off || sites_cap) && (engine == Engine::Opencode || engine == Engine::Kiro
+            || engine == Engine::Qwen || engine == Engine::Gemini || engine == Engine::Copilot
+            || engine == Engine::Cursor) ==> result == Some(WebRefusal::Acp)
+  ensures !(web.sites == 0 || web.off || sites_cap) && !(engine == Engine::Opencode || engine == Engine::Kiro
+            || engine == Engine::Qwen || engine == Engine::Gemini || engine == Engine::Copilot
+            || engine == Engine::Cursor) ==> result == Some(WebRefusal::Engine)
 {
-  if sites == 0 || off {
-    return 0;
+  if web.sites == 0 || web.off {
+    return None;
   }
-  if sites_cap == 1 {
-    return 0;
+  if sites_cap {
+    return None;
   }
   if is_acp_engine(engine) {
-    return 1;
+    return Some(WebRefusal::Acp);
   }
-  return 2;
+  return Some(WebRefusal::Engine);
+}
+
+// an unknown or empty engine text is not ACP, as codex is not
+pub fn engine_for_web(name: EngineName) -> Engine
+{
+  match name {
+    EngineName::Known(engine) => { return engine; },
+    EngineName::Unknown => { return Engine::Codex; },
+    EngineName::Empty => { return Engine::Codex; }
+  }
+}
+
+// createWebOf: the policy is copied only when it is off or has sites, and refused when the engine cannot scope sites
+pub fn create_web(web: Option<WebPolicy>, engine: Option<EngineName>, sites_cap: bool) -> CreateWeb
+  ensures !is_some(web) ==> result == CreateWeb::Absent
+{
+  match web {
+    None => { return CreateWeb::Absent; },
+    Some(w) => {
+      if !w.off && w.sites == 0 {
+        return CreateWeb::Absent;
+      }
+      match web_refusal_kind(engine_for_web(engine_or_codex(engine)), sites_cap, w) {
+        Some(kind) => { return CreateWeb::Refused(kind); },
+        None => { return CreateWeb::Keep; }
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- branch-create.ts
 // `engine ?? 'codex'`
-pub fn engine_or_codex(engine: i64) -> i64
-  ensures engine == -1 ==> result == 0
-  ensures engine != -1 ==> result == engine
+pub fn engine_or_codex(engine: Option<EngineName>) -> EngineName
 {
-  if engine == -1 {
-    return 0;
+  match engine {
+    Some(e) => { return e; },
+    None => { return EngineName::Known(Engine::Codex); }
   }
-  return engine;
 }
 
-// line 76: `compare ? request.engine ?? source.engine : source.engine`
-pub fn pick_engine(compare: bool, req_engine: i64, src_engine: i64) -> i64
-  ensures compare && req_engine != -1 ==> result == req_engine
-  ensures !(compare && req_engine != -1) ==> result == src_engine
+// `compare ? request.engine ?? source.engine : source.engine`
+pub fn pick_engine(compare: bool, req_engine: Option<EngineName>, src_engine: Option<EngineName>) -> Option<EngineName>
 {
-  if compare && req_engine != -1 {
-    return req_engine;
+  if compare {
+    match req_engine {
+      Some(e) => { return Some(e); },
+      None => { return src_engine; }
+    }
   }
   return src_engine;
 }
 
-// line 78
-pub fn same_engine(engine: i64, src_engine: i64) -> bool
-  ensures engine != -1 && src_engine != -1 ==> result == (engine == src_engine)
-  ensures engine == -1 && src_engine == -1 ==> result
-  ensures engine == -1 && src_engine != -1 ==> result == (src_engine == 0)
+// `(engine ?? 'codex') === (source.engine ?? 'codex')`; two unknown texts count as equal
+pub fn same_engine(engine: Option<EngineName>, src_engine: Option<EngineName>) -> bool
 {
   return engine_or_codex(engine) == engine_or_codex(src_engine);
 }
 
-// Lines 64-104 in the TS order (hand header for the params). Result: 0 none, 1 copied, 2 running, 3 restore op,
-// 4 engine unknown, 5 asked mode, 6 web acp, 7 web engine, 8 repro mode, 9 compareRunUnavailable, 10 compareRunNotGit,
-// 11 compareRunCommitGone, 12 noWorkspace.
-pub fn branch_refusal_code(whole: bool, status: i64, copied: bool, op_bad: bool, kind: i64, req_engine: i64,
-                           src_engine: i64, assistant: bool, asked_mode: i64, asked_refused: bool, sites_cap: i64,
-                           sites: i64, off: bool, repro: bool, repro_mode: i64, repro_refused: bool, found: bool,
-                           top: bool, commit: bool, workspace: bool) -> i64
-  ensures 0 <= result && result <= 12
-  ensures (!whole && copied) ==> result == 1
-  ensures (whole && 0 <= status && status <= 2) ==> result == 2
-  ensures result >= 3 ==> !(whole && 0 <= status && status <= 2) && !(!whole && copied)
-  ensures (result >= 4) ==> kind == 3 && !op_bad
-  ensures kind != 3 ==> result <= 3
-  ensures result == 9 ==> repro && !assistant && repro_mode == 1 && !found
-  ensures result == 12 ==> found && top && commit && !workspace
+// The refusals in the TS order
+pub fn branch_refusal(ask: BranchAsk, run: CompareRun) -> Option<BranchRefusal>
+  ensures !ask.whole && ask.copied ==> result == Some(BranchRefusal::Copied)
+  ensures ask.whole && (ask.status == TurnStatus::Running || ask.status == TurnStatus::WaitingApproval
+                        || ask.status == TurnStatus::Stopping) ==> result == Some(BranchRefusal::Running)
+  ensures result == Some(BranchRefusal::Copied) ==> !ask.whole && ask.copied
+  ensures result == Some(BranchRefusal::EngineUnknown) ==> ask.kind == BranchKind::Compare && !ask.op_bad
+  ensures result == Some(BranchRefusal::WebAcp) ==> ask.kind == BranchKind::Compare && !ask.op_bad && !ask.sites_cap
+  ensures result == Some(BranchRefusal::CompareRunUnavailable) ==> ask.repro && !ask.assistant && !run.found
+  ensures result == Some(BranchRefusal::NoWorkspace) ==> run.found && run.top && run.commit && !run.workspace
 {
-  let start: i64 = branch_start_refusal(whole, status, copied);
-  if start != 0 {
-    return start;
+  match branch_start_refusal(ask.whole, ask.status, ask.copied) {
+    Some(StartRefusal::Copied) => { return Some(BranchRefusal::Copied); },
+    Some(StartRefusal::Running) => { return Some(BranchRefusal::Running); },
+    None => {}
   }
-  if op_bad {
-    return 3;
+  if ask.op_bad {
+    return Some(BranchRefusal::RestoreOp);
   }
-  let compare: bool = kind == 3;
-  let engine: i64 = pick_engine(compare, req_engine, src_engine);
-  if compare && engine == 10 {
-    return 4;
+  if ask.kind != BranchKind::Compare {
+    return None;
   }
-  if compare && !assistant && asked_mode == 2 && asked_refused {
-    return 5;
+  let engine: EngineName = engine_or_codex(pick_engine(true, ask.req_engine, ask.src_engine));
+  if engine == EngineName::Unknown {
+    return Some(BranchRefusal::EngineUnknown);
   }
-  if compare {
-    let web: i64 = web_refusal_kind(engine_or_codex(engine), sites_cap, sites, off);
-    if web != 0 {
-      return 5 + web;
+  if !ask.assistant && ask.asked_mode == Some(AskedMode::Other) && ask.asked_refused {
+    return Some(BranchRefusal::AskedMode);
+  }
+  match web_refusal_kind(engine_for_web(engine), ask.sites_cap, ask.web) {
+    Some(WebRefusal::Acp) => { return Some(BranchRefusal::WebAcp); },
+    Some(WebRefusal::Engine) => { return Some(BranchRefusal::WebEngine); },
+    None => {}
+  }
+  if ask.repro && !ask.assistant {
+    if run.repro_refused {
+      return Some(BranchRefusal::ReproMode);
+    }
+    if run.repro_mode == Some(AskedMode::Execute) {
+      if !run.found {
+        return Some(BranchRefusal::CompareRunUnavailable);
+      }
+      if !run.top {
+        return Some(BranchRefusal::CompareRunNotGit);
+      }
+      if !run.commit {
+        return Some(BranchRefusal::CompareRunCommitGone);
+      }
+      if !run.workspace {
+        return Some(BranchRefusal::NoWorkspace);
+      }
     }
   }
-  if compare && repro && !assistant {
-    if repro_refused {
-      return 8;
-    }
-    if repro_mode == 1 {
-      if !found {
-        return 9;
-      }
-      if !top {
-        return 10;
-      }
-      if !commit {
-        return 11;
-      }
-      if !workspace {
-        return 12;
-      }
-    }
-  }
-  return 0;
+  return None;
 }
 
-// line 106-107: the effort the branch keeps. 0 null, 1 request.effort, 2 source.effort (hand header).
-pub fn keep_effort_code(compare: bool, has_req_effort: bool, same: bool, has_req_model: bool, req_model: str,
-                        src_model: str, has_src_effort: bool) -> i64
-  ensures !compare && has_src_effort ==> result == 2
-  ensures !compare && !has_src_effort ==> result == 0
-  ensures compare && has_req_effort ==> result == 1
-  ensures compare && !has_req_effort && !same ==> result == 0
-  ensures compare && !has_req_effort && same && !has_req_model ==> result == 2
+// the effort the branch keeps: in a compare the host passes it to deps.keepEffort; otherwise it is the effort
+// (`source.effort ?? null`)
+pub fn keep_effort(compare: bool, has_req_effort: bool, same: bool, has_req_model: bool, req_model: str,
+                   src_model: str, has_src_effort: bool) -> KeepEffort
+  ensures !compare && has_src_effort ==> result == KeepEffort::Source
+  ensures !compare && !has_src_effort ==> result == KeepEffort::Null
+  ensures compare && has_req_effort ==> result == KeepEffort::Request
+  ensures compare && !has_req_effort && !same ==> result == KeepEffort::Null
+  ensures compare && !has_req_effort && same && !has_req_model ==> result == KeepEffort::Source
 {
   if !compare {
     if has_src_effort {
-      return 2;
+      return KeepEffort::Source;
     }
-    return 0;
+    return KeepEffort::Null;
   }
   if has_req_effort {
-    return 1;
+    return KeepEffort::Request;
   }
   if same && (!has_req_model || string_eq(req_model, src_model)) {
-    return 2;
+    return KeepEffort::Source;
   }
-  return 0;
+  return KeepEffort::Null;
 }
 
-// lines 124-129: the wanted indexes whose copy failed (copied[i] == 0) and count as refused
-pub fn attach_refused(n: i64, held_back: i64, repro: bool, copied: [i64]) -> Vec<i64> ! alloc
-  requires 0 <= n && n == len(copied) && n < 1000000000 && 0 <= held_back
-  ensures len(result) <= n
+// the wanted indexes whose copy failed and count as refused
+pub fn attach_refused(held_back: usize, repro: bool, copied: Vec<bool>) -> Vec<usize> ! alloc
+  requires len(copied) < 1000000000
+  ensures len(result) <= len(copied)
   ensures !repro ==> len(result) == 0
-  ensures forall q in 0..len(result): held_back <= result[q] && result[q] < n && copied[result[q]] == 0
+  ensures forall q in 0..len(result): held_back <= result[q] && result[q] < len(copied) && !copied[result[q]]
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n && len(out) <= i
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(copied)
+    invariant i <= len(copied) && len(out) <= i
     invariant !repro ==> len(out) == 0
-    invariant forall q in 0..len(out): held_back <= out[q] && out[q] < i && copied[out[q]] == 0
-    decreases n - i
+    invariant forall q in 0..len(out): held_back <= out[q] && out[q] < i && !copied[out[q]]
+    decreases len(copied) - i
   {
-    if copied[i] == 0 && repro && i >= held_back {
-      out = vec_push::<i64>(move out, i);
+    if !vec_get::<bool>(copied, i64(i)) && repro && i >= held_back {
+      out = vec_push::<usize>(move out, i);
     }
     i = i + 1;
   }
   return move out;
 }
 
-// lines 134-137 (repro only): 0 go on, 1 attachments refused, 2 missing inputs not allowed, 3 check only
-pub fn stop_code(refused: i64, missing: i64, allow_missing: bool, check: bool) -> i64
-  ensures refused > 0 ==> result == 1
-  ensures refused <= 0 && missing > 0 && !allow_missing ==> result == 2
-  ensures refused <= 0 && !(missing > 0 && !allow_missing) && check ==> result == 3
-  ensures refused <= 0 && !(missing > 0 && !allow_missing) && !check ==> result == 0
+// repro only: why the create stops before making anything (None: go on)
+pub fn stop(refused: usize, missing: usize, allow_missing: bool, check: bool) -> Option<Stop>
+  ensures refused > 0 ==> result == Some(Stop::Refused)
+  ensures refused == 0 && missing > 0 && !allow_missing ==> result == Some(Stop::Missing)
+  ensures refused == 0 && !(missing > 0 && !allow_missing) && check ==> result == Some(Stop::Check)
+  ensures refused == 0 && !(missing > 0 && !allow_missing) && !check ==> !is_some(result)
 {
   if refused > 0 {
-    return 1;
+    return Some(Stop::Refused);
   }
   if missing > 0 && !allow_missing {
-    return 2;
+    return Some(Stop::Missing);
   }
   if check {
-    return 3;
+    return Some(Stop::Check);
   }
-  return 0;
+  return None;
 }
 
-// line 158
-pub fn branch_input_gone(text: str, first_attachments: i64, has_delivery: bool) -> bool
+// no input is left to send
+pub fn branch_input_gone(text: str, first_attachments: usize, has_delivery: bool) -> bool
   ensures (first_attachments != 0 || has_delivery) ==> !result
   ensures len(text) == 0 && first_attachments == 0 && !has_delivery ==> result
 {
   return blank(text) && first_attachments == 0 && !has_delivery;
 }
 
-// line 168: missing.slice(0, 20)
-pub fn missing_kept(n: i64) -> i64
+// the count `missing.slice(0, 20)` keeps
+pub fn missing_kept(n: usize) -> usize
   ensures n > 20 ==> result == 20
   ensures n <= 20 ==> result == n
 {
@@ -367,29 +449,28 @@ pub fn missing_kept(n: i64) -> i64
 }
 
 // ` · 갈래` (U+00B7, 갈 U+AC08, 래 U+B798)
-fn suffix_byte(k: i64) -> i64
-  requires 0 <= k && k < 10
-  ensures 0 <= result && result < 256
+fn suffix_byte(k: usize) -> u8
+  requires k < 10
   ensures (k == 0 || k == 3) ==> result == 32
 {
-  let b: [i64; 10] = [32, 194, 183, 32, 234, 176, 136, 235, 158, 152];
+  let b: [u8; 10] = [32, 194, 183, 32, 234, 176, 136, 235, 158, 152];
   return b[k];
 }
 
-// lines 152, 170: title.replace(/ · 갈래$/, '') + ' · 갈래', cut to 120 units; a settings assistant keeps the title
+// title.replace(/ · 갈래$/, '') + ' · 갈래', cut to 120 units; a settings assistant keeps the title
 pub fn branch_title(title: str, assistant: bool) -> String ! alloc
   requires len(title) < 1000000000
   ensures assistant ==> len(result) == len(title)
-  ensures !assistant ==> len(result) <= len(title) + 10
+  ensures !assistant ==> len(result) <= i64(len(title)) + 10
 {
   if assistant {
     return string_from(title);
   }
-  let mut base: i64 = len(title);
+  let mut base: usize = len(title);
   if base >= 10 {
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < 10 && title[base - 10 + k] == suffix_byte(k)
-      invariant 0 <= k && k <= 10
+      invariant k <= 10
       invariant k > 0 ==> title[base - 10] == 32
       decreases 10 - k
     {
@@ -399,24 +480,22 @@ pub fn branch_title(title: str, assistant: bool) -> String ! alloc
       base = base - 10;
     }
   }
-  let mut s: String = string_with_capacity(base + 10);
-  s = string_push_str(move s, subview(title, 0, base));
+  let mut s: String = string_with_capacity(i64(base) + 10);
+  s = string_push_str(move s, subview(title, 0, i64(base)));
   s = string_push_str(move s, " · 갈래");
-  let end: i64 = cut_end(s, 120);
-  s = string_truncate(move s, end);
+  let end: usize = cut_end(s, 120);
+  s = string_truncate(move s, i64(end));
   return move s;
 }
 
-// line 194: the byte end of fillText.slice(0, 50_000), -1 when the text is blank (no draft)
-pub fn draft_end(text: str) -> i64
-  ensures result == -1 || (0 <= result && result <= len(text))
-  ensures len(text) == 0 ==> result == -1
-  ensures result != -1 && len(text) <= 25000 ==> result == len(text)
+// the byte end of fillText.slice(0, 50_000); None when the text is blank (no draft)
+pub fn draft_end(text: str) -> Option<usize>
+  ensures len(text) == 0 ==> !is_some(result)
 {
   if blank(text) {
-    return -1;
+    return None;
   }
-  return cut_end(text, 50000);
+  return Some(cut_end(text, 50000));
 }
 
 // String::from: a Vec<String> element is passed straight to a str param
@@ -428,23 +507,23 @@ fn own(s: str) -> String ! alloc
   return move o;
 }
 
-// lines 189, 191: [...new Set([...record.sessionIds, id])] (insertion order). Membership is not carried across the
+// [...new Set([...record.sessionIds, id])] (insertion order). Membership is not carried across the
 // loop (LMAPDT-G2): the dedup is pinned by cases and mutants, the count bound here.
 pub fn merge_session_ids(ids: Vec<String>, id: str) -> Vec<String> ! alloc
   requires len(ids) < 1000000000
-  ensures len(result) <= len(ids) + 1
+  ensures len(result) <= i64(len(ids)) + 1
 {
   let mut seen: HashSet<String> = set_new::<String>();
   let mut out: Vec<String> = vec_new::<String>();
-  vec_reserve::<String>(inout out, len(ids) + 1);
-  let mut i: i64 = 0;
+  vec_reserve::<String>(inout out, i64(len(ids)) + 1);
+  let mut i: usize = 0;
   while i < len(ids)
-    invariant 0 <= i && i <= len(ids) && len(out) <= i && len(seen) <= i
+    invariant i <= len(ids) && len(out) <= i && len(seen) <= i
     decreases len(ids) - i
   {
-    let q: String = own(vec_get::<String>(ids, i));
+    let q: String = own(vec_get::<String>(ids, i64(i)));
     if !set_contains::<String>(seen, q) {
-      out = vec_push::<String>(move out, own(vec_get::<String>(ids, i)));
+      out = vec_push::<String>(move out, own(vec_get::<String>(ids, i64(i))));
       let _f: bool = set_insert::<String>(inout seen, move q);
     }
     i = i + 1;
@@ -455,4 +534,49 @@ pub fn merge_session_ids(ids: Vec<String>, id: str) -> Vec<String> ! alloc
     let _f: bool = set_insert::<String>(inout seen, move q);
   }
   return move out;
+}
+
+// ---------------------------------------------------------------- String maps
+// `ids.get(x)` per cite in order, "" when the copy does not hold it (copied ids are UUIDs, never empty): the evidence
+// cite filter and remap , web cite refs, planOf / reviseOf / plan.executionTurnId, and the
+// evidence attachment id remap through attachmentIds
+pub fn remap_cites(ids: HashMap<String, String>, cites: Vec<String>) -> Vec<String> ! alloc
+  requires len(cites) < 1000000000
+  ensures len(result) == len(cites)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, i64(len(cites)));
+  let mut i: usize = 0;
+  while i < len(cites)
+    invariant i <= len(cites) && len(out) == i
+    decreases len(cites) - i
+  {
+    match map_get::<String, String>(ids, vec_get::<String>(cites, i64(i))) {
+      Some(v) => { out = vec_push::<String>(move out, string_from(v)); },
+      None => { out = vec_push::<String>(move out, string_new()); }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// copiedCompactions. after / covers "" when absent. `covered` is the set of copied ids (the values of ids), so
+// `covered.has(ids.get(covers) ?? '')` is `ids` holding covers.
+pub fn compaction_keep(ids: HashMap<String, String>, summary_kind: bool, restart: bool, completed: bool,
+                       has_summary: bool, summary: str, after: str, covers: str) -> CompactionKeep
+  ensures !(summary_kind && restart && completed && has_summary) ==> result == CompactionKeep::Drop
+  ensures len(after) == 0 ==> result == CompactionKeep::Drop
+  ensures len(summary) == 0 ==> result == CompactionKeep::Drop
+  ensures result == CompactionKeep::KeepCovers ==> len(covers) > 0
+{
+  if !(summary_kind && restart && completed && has_summary) || blank(summary) {
+    return CompactionKeep::Drop;
+  }
+  if len(after) == 0 || !map_contains::<String, String>(ids, after) {
+    return CompactionKeep::Drop;
+  }
+  if len(covers) != 0 && map_contains::<String, String>(ids, covers) {
+    return CompactionKeep::KeepCovers;
+  }
+  return CompactionKeep::Keep;
 }

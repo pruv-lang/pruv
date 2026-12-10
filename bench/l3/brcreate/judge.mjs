@@ -1,14 +1,13 @@
-// LMAP-EF output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds branch.ts: the exact Lair 654d6c67 lines of src/backend/web-refusal.ts (webRefusalKind,
-// webRefusalError), src/backend/branch-copy.ts (copiedTurnOf .. copiedCompactions) and src/backend/branch-create.ts
-// (createBranchRequest), each asserted once, after a preamble giving the imported values (RUNNING, ENGINE_IDS,
-// ACP_ENGINE_IDS, BRANCH_MISSING_PREFIX, isAcpEngine and copiedTurn as their Lair lines) and stubs for the plumbing
-// (randomUUID counter, wire / WireError, git lookups, noWorkspaceError). spec.ts is branch.ts with KD-1 / KD-2 edited in.
+// LMAP-EF output judge (re-pinned by LMAP-AAR). Usage: node judge.mjs <lair copy dir> <cases.json> -> one
+// `<ts>\t<spec>` line per case. run.py's lair copy holds branch.ts: the exact Lair lines at run.py's LAIR_COMMIT (its
+// docstring names every file and judged name), each asserted once, after a preamble of stubs for the plumbing
+// (randomUUID counter, wire / WireError, git lookups). spec.ts is branch.ts with KD-1 / KD-2 edited in.
 //
-//   P case: one small fn called directly (start / end / fill / web)
+//   P case: one small fn called directly (start / end / fill / web / cweb)
 //   C case: copiedTurnOf on one turn with an ids map and a filled attachmentIds map
 //   K case: copiedCompactions over a list with an ids map (covered = its values)
 //   B case: createBranchRequest with fake deps -> R:<refusal> | CHECK | OK <fields> (README.md "Cases")
+// Control characters in an output line print as <hex> (harness.rs `esc`).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -35,6 +34,14 @@ function small(m, c) {
     return `${r.text ?? '-'},${r.attachments ? 1 : 0}`;
   }
   if (c.f === 'web') return String({ undefined: 0, acp: 1, engine: 2 }[m.webRefusalKind(eng(c.engine) ?? 'codex', caps(c.cap), webOf(c.web))]);
+  if (c.f === 'cweb') {
+    const web = webOf(c.web);
+    const request = { ...(web ? { web } : {}), ...(eng(c.engine) !== undefined ? { engine: eng(c.engine) } : {}) };
+    try { return m.createWebOf(request, () => caps(c.cap)) === undefined ? '-' : 'K'; } catch (e) {
+      if (e instanceof globalThis.__lmapef.WireError) return e.i18n.key.endsWith('.acp') ? 'R:acp' : 'R:engine';
+      throw e;
+    }
+  }
   throw new Error('small ' + c.f);
 }
 
@@ -93,7 +100,7 @@ async function branch(m, c) {
   H.top = c.top; H.commit = c.commit;
   const deps = {
     sessions: () => sessions, closing: () => false, workspacePath: () => (c.ws ? '/ws' : null), hasProject: () => false,
-    snapshot: id => (id === 'S' ? 'CHECK' : id), languageOf: () => 'ko', assistantMode: () => 'research',
+    snapshot: id => (id === 'S' ? 'CHECK' : id), textLanguageOf: () => 'ko', assistantMode: () => 'research',
     modeRefusal: (_e, mode) => (refuse.has(mode) ? new H.WireError(H.wire('mode:' + mode), 'mode') : undefined),
     engineCapabilities: () => caps(c.cap),
     keepEffort: (_e, _m, effort) => { seen.keep = effort === null ? 'N' : effort === undefined ? 'U' : effort; return effort ?? null; },
@@ -131,6 +138,7 @@ async function branch(m, c) {
     + ` w=${seen.sessionIds ?? '-'} d=${seen.draft ?? '-'} f=${seen.first ?? '-'} n=${s.turns.length}`;
 }
 
+const esc = s => s.replace(/[\x00-\x1f]/g, ch => `<${ch.charCodeAt(0).toString(16).padStart(2, '0')}>`);
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
 const out = [];
 for (const c of cases) {
@@ -138,6 +146,6 @@ for (const c of cases) {
   for (const m of mods) {
     row.push(c.p === 'P' ? small(m, c) : c.p === 'C' ? copied(m, c) : c.p === 'K' ? compactions(m, c) : await branch(m, c));
   }
-  out.push(row.join('\t'));
+  out.push(row.map(esc).join('\t'));
 }
 process.stdout.write(out.join('\n') + '\n');
