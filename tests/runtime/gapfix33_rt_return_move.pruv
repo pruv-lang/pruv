@@ -1,0 +1,102 @@
+// GAPFIX-33: a field moved out of an owned match binder (or local) right before `return` needs no reassignment
+// (LMAPPLAN202-G1: hand Rust `Some(h) => Some(h.name)`), and a `Vec<T>` payload binder of an owned local enum moves
+// out whole (LMAPPLAN200-G1: `E::Some(k) => k`).
+pub enum Kind { A, B }
+struct Hit { name: String, tag: String, at: i64 }
+struct Doc { tape: [i64], n: i64 }
+enum Parse { Parsed(d: Doc), Failed(code: i64) }
+enum DI { None, Some(v: Vec<i64>) }
+enum DK { None, Some(v: Vec<Kind>) }
+
+fn find(k: i64) -> Option<Hit> ! alloc
+{
+  if k < 0 { return None; }
+  return Some(Hit { name: string_from("nm"), tag: string_from("tg"), at: k });
+}
+
+fn mark(k: i64) -> Option<String> ! alloc
+{
+  match find(k) {
+    Some(h) => { return Some(move h.name); }
+    None => { return None; }
+  }
+}
+
+fn mark_local(k: i64) -> Option<String> ! alloc
+{
+  let o: Option<Hit> = find(k);
+  match o {
+    Some(h) => { return Some(move h.tag); }
+    None => { return None; }
+  }
+}
+
+fn local_field(k: i64) -> Option<String> ! alloc
+{
+  let h: Hit = Hit { name: string_from("abc"), tag: string_from("x"), at: k };
+  return Some(move h.name);
+}
+
+fn parse(k: i64) -> Parse ! alloc {
+  if k > 0 {
+    let mut t: [i64] = alloc(3, 7);
+    return Parse::Parsed(Doc { tape: move t, n: 3 });
+  }
+  return Parse::Failed(k);
+}
+
+fn root(k: i64) -> [i64] ! alloc {
+  let parsed: Parse = parse(k);
+  match parsed {
+    Parse::Parsed(doc) => { return move doc.tape; }
+    Parse::Failed(e) => { return alloc(1, 0); }
+  }
+}
+
+fn mk_i(n: i64) -> DI ! alloc
+{
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, n);
+  return DI::Some(move v);
+}
+
+fn mk_k(n: i64) -> DK ! alloc
+{
+  let mut v: Vec<Kind> = vec_new::<Kind>();
+  if n > 0 { v = vec_push::<Kind>(move v, Kind::A); }
+  return DK::Some(move v);
+}
+
+fn take_i(n: i64) -> Vec<i64> ! alloc
+{
+  let d: DI = mk_i(n);
+  match d {
+    DI::None => { return vec_new::<i64>(); }
+    DI::Some(k) => { return move k; }
+  }
+}
+
+fn take_k(n: i64) -> Vec<Kind> ! alloc
+{
+  let d: DK = mk_k(n);
+  match d {
+    DK::None => { return vec_new::<Kind>(); }
+    DK::Some(k) => { return move k; }
+  }
+}
+
+pub fn run() -> () ! io, alloc
+{
+  match mark(5) { Some(s) => { print(len(s)); } None => { print(0); } }
+  match mark(-1) { Some(s) => { print(len(s)); } None => { print(-1); } }
+  match mark_local(2) { Some(s) => { print(len(s)); } None => { print(0); } }
+  match local_field(1) { Some(s) => { print(len(s)); } None => { print(0); } }
+  let a: [i64] = root(2);
+  let b: [i64] = root(-4);
+  print(len(a));
+  print(len(b));
+  let vi: Vec<i64> = take_i(7);
+  let vk: Vec<Kind> = take_k(1);
+  print(len(vi));
+  print(len(vk));
+}

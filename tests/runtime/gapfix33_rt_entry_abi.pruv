@@ -1,0 +1,57 @@
+// GAPFIX-33: rs/llvm entry ABI gaps (LMAPPLAN204-G1: an Option<R> result where R holds a Vec of element records or
+// of value enums; LMAPBT-G1: a bare f64 result / param next to a Vec<String> or an [i64] slice param).
+pub enum Status { Pending, Running, Done }
+pub struct Item { text: String }
+pub struct Plan { items: Vec<Item>, more: usize }
+pub struct Marks { names: Vec<String>, statuses: Vec<Status>, more: usize }
+
+pub fn entry_plan(n: usize) -> Option<Plan> ! alloc
+  requires n <= 100
+{
+  if n == 0 { return None; }
+  let mut items: Vec<Item> = vec_new::<Item>();
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(items) == i64(i)
+    decreases n - i
+  {
+    let mut t: String = string_new();
+    t = string_push_str(move t, "it");
+    items = vec_push::<Item>(move items, Item { text: move t });
+    i = i + 1;
+  }
+  return Some(Plan { items: move items, more: n * 2 });
+}
+
+pub fn entry_marks(n: usize) -> Option<Marks> ! alloc
+  requires n <= 100
+{
+  if n == 0 { return None; }
+  let mut names: Vec<String> = vec_new::<String>();
+  let mut statuses: Vec<Status> = vec_new::<Status>();
+  names = vec_push::<String>(move names, string_from("a"));
+  statuses = vec_push::<Status>(move statuses, Status::Pending);
+  if n > 1 { statuses = vec_push::<Status>(move statuses, Status::Done); }
+  return Some(Marks { names: move names, statuses: move statuses, more: n });
+}
+
+pub fn entry_score(tokens: Vec<String>, path: str) -> f64
+  requires len(tokens) <= 1000 && len(path) <= 1048576
+{
+  return f64(len(path)) * 0.5 + f64(len(tokens));
+}
+
+pub fn entry_scale(xs: [i64], k: f64) -> f64
+  requires len(xs) <= 1000 && k >= 0.0 && k <= 1000.0
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(xs)
+    invariant 0 <= i && i <= len(xs) && 0 <= t && t <= i * 1000
+    decreases len(xs) - i
+  {
+    if xs[i] >= 0 && xs[i] <= 1000 { t = t + xs[i]; }
+    i = i + 1;
+  }
+  return f64(t) * k;
+}

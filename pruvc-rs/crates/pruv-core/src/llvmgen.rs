@@ -202,6 +202,13 @@ pub(crate) fn opt_vec_elem_option<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a
 /// host; the binding converts it to `Option<T>`. A flat `Option<R>` keeps its word result ABI.
 pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
     host_option_payload(ty).is_some_and(|t| host_enum(tt, t).is_some() || nested_owning_record(tt, t) && owning_record_option(tt, ty))
+        // GAPFIX-33 (LMAPPLAN204-G1): an owning R with no word result form (a Vec of element records or of value
+        // enums) takes the native layout too; R with a word form keeps it
+        // (only R with such a vector field directly and no `Option<record>` field: GAPFIX-17's audited refusal stays)
+        || owning_record_option(tt, ty) && opt_vec_elem_option(tt, ty).is_none() && !host_owned_result_record(tt, ty)
+            && host_option_payload(ty).and_then(|t| host_record_any(tt, t)).is_some_and(|s|
+                s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some() || host_vec_enum(tt, &f.ty).is_some())
+                && s.fields.iter().all(|f| host_option_payload(&f.ty).is_none_or(|p| tt.decl(p).is_none())))
 }
 
 pub(crate) fn wide_option(ty: &str) -> bool {
@@ -15210,7 +15217,8 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             let tt = table.get_or_insert_with(|| new_tt(prog));
             // the typed entry (float_signature off) takes every f64-holding type on the native layout and plain f64
             // values; any other f64 form (slices, vectors, flat word records) keeps the float adapter's rules below
-            let typed = native_layout_type(tt, None, &f.ret) || f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty));
+            let typed = native_layout_type(tt, None, &f.ret) || f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty))
+                || host && prog.raw_entries.as_deref() != Some("c") && typed_f64_scalars(f, tt);
             let native = |p: Option<&Param>, ty: &str| !holds(&crate::gtype::GType::from_key(ty), &records)
                 || native_layout_type(tt, p, ty) || ty == "f64" && p.map_or(true, |p| p.mode_pos.is_none() && !p.take);
             let supported = if f.foreign.is_some() {
@@ -15484,6 +15492,28 @@ pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
         matches!(ty.as_str(), "f64" | ARRAY_F64 | "vec<f64>") || tt.decl(ty).is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls)))
         // GAPFIX-16: a signature with a native-layout type takes the typed entry, f64 scalars included
         && !native_layout_type(tt, None, &f.ret) && !f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty))
+        && !typed_f64_scalars(f, tt)
+}
+
+/// GAPFIX-33 (LMAPBT-G1): a signature whose only f64 positions are plain `f64` values (the result, read params) and
+/// which the float adapter has no form for (a `Vec<String>`, an `[i64]` slice, ...) takes the typed entry, which
+/// carries a plain f64 as a `double` (GAPFIX-16). Signatures the adapter takes keep its ABI.
+pub(crate) fn typed_f64_scalars(f: &Function, tt: &TypeTable) -> bool {
+    fn any_f64(tt: &TypeTable, g: &crate::gtype::GType) -> bool {
+        g.name == "f64" || g.name == ARRAY_F64 || holds_f64(tt, &g.name, &mut HashSet::new()) || g.args.iter().any(|a| any_f64(tt, a))
+    }
+    let has = |ty: &str| any_f64(tt, &crate::gtype::GType::from_key(ty));
+    let scalar = |k: &str| matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char());
+    let flat = |ty: &str| tt.decl(ty).is_some_and(|d| crate::emit_common::flat_abi_record(d, &tt.decls));
+    let plain = (f.ret == "f64" || !has(&f.ret)) && f.params.iter().all(|p| !has(&p.ty) || p.ty == "f64" && !p.take && p.mode_pos.is_none());
+    let any = f.ret == "f64" || f.params.iter().any(|p| p.ty == "f64");
+    // the float adapter's own forms (f64_llvm_error's adapter branch)
+    let adapter = (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
+        && f.params.iter().all(|p| if p.take { p.ty == "vec<f64>" && p.mode_pos.is_none() } else {
+            flat(&p.ty) || p.mode_pos.is_none() && (scalar(&p.ty) || matches!(p.ty.as_str(), ARRAY_F64 | "str" | "array_u8" | "vec<f64>"))
+        });
+    // raw C entries keep the float adapter (its raw C forms, `[i64]` / `[bool]` slices included)
+    plain && any && !adapter && !tt.raw_c && !sealed_signature(f, tt)
 }
 
 /// GAPFIX-16 (LMAPPLAN103-G1): an entry param / result type on the native record layout (records, payload enums,

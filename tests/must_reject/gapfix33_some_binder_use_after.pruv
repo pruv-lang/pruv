@@ -1,0 +1,18 @@
+// GAPFIX-33: a field moved out of the Some binder of an owned option leaves the binder partly moved: a whole use after it is a use after move
+struct Hit { name: String, at: i64 }
+
+fn find(k: i64) -> Option<Hit> ! alloc
+{
+  return Some(Hit { name: string_from("n"), at: k });
+}
+
+fn pick(k: i64) -> Option<Hit> ! alloc
+{
+  match find(k) {
+    Some(h) => {
+      let n: String = move h.name;
+      return Some(h);
+    }
+    None => { return None; }
+  }
+}

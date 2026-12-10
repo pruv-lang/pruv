@@ -1,0 +1,9 @@
+// GAPFIX-33: the return-value field move consumes its root only when the value names the root nowhere else
+struct Hit { name: String, tag: String }
+struct Two { a: String, b: String }
+
+fn pick(k: i64) -> Two ! alloc
+{
+  let h: Hit = Hit { name: string_from("n"), tag: string_from("t") };
+  return Two { a: move h.name, b: copy(h.name) };
+}

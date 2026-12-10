@@ -1,0 +1,10 @@
+// GAPFIX-33: a Vec<T> binder moves out only of a consuming match on an owned local; a read parameter's payload stays borrowed
+enum DI { None, Some(v: Vec<i64>) }
+
+fn take_i(d: DI) -> Vec<i64> ! alloc
+{
+  match d {
+    DI::None => { return vec_new::<i64>(); }
+    DI::Some(k) => { return move k; }
+  }
+}

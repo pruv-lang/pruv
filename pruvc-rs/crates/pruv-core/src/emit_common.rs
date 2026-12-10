@@ -487,6 +487,7 @@ pub fn condensed_type_order(tt: &TypeTable) -> Vec<usize> {
 /// G9 A2 (Python `make_type_table`): the type table of a program; a G9 program gets the condensed dependency order.
 pub fn make_type_table(prog: &Program) -> TypeTable {
     let mut tt = TypeTable::new(&prog.types);
+    tt.raw_c = prog.raw_entries.as_deref() == Some("c");
     if prog.g9.is_some() {
         tt.order = condensed_type_order(&tt);
     }

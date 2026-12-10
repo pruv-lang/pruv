@@ -1,0 +1,21 @@
+// GAPFIX-33: a moved Vec<T> binder of a consuming match is dead afterwards
+enum DI { None, Some(v: Vec<i64>) }
+
+fn mk(n: i64) -> DI ! alloc
+{
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, n);
+  return DI::Some(move v);
+}
+
+fn take_i(n: i64) -> i64 ! alloc
+{
+  let d: DI = mk(n);
+  match d {
+    DI::None => { return 0; }
+    DI::Some(k) => {
+      let t: Vec<i64> = move k;
+      return len(k) + len(t);
+    }
+  }
+}

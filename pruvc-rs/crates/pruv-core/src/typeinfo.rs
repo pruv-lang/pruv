@@ -865,6 +865,8 @@ pub struct TypeTable {
     pub g9_boxed: HashSet<String>,
     /// LLVM code-form enums with overlapping payloads, keyed by name with the payload word bound.
     pub union_words: HashMap<String, usize>,
+    /// GAPFIX-33: the program's host entries are raw C (`raw_entries = "c"`); set by `make_type_table`.
+    pub raw_c: bool,
 }
 
 impl TypeTable {

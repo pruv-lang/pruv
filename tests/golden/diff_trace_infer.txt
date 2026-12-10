@@ -1072,6 +1072,11 @@ must_reject|tests/must_reject/gapfix25_self_read.pruv	1 case: obl=0 1	--infer=fa
 must_reject|tests/must_reject/gapfix2_entry_inout.pruv	1 case: obl=0 1	--infer=a585983e9ded
 must_reject|tests/must_reject/gapfix2_entry_local.pruv	1 case: obl=0 1	--infer=ca24d97b066e
 must_reject|tests/must_reject/gapfix2_entry_temp.pruv	1 case: obl=0 1	--infer=50e33c52d434
+must_reject|tests/must_reject/gapfix33_return_move_named_twice.pruv	1 case: obl=0 1	--infer=47798f50c3d9
+must_reject|tests/must_reject/gapfix33_return_move_read_param.pruv	1 case: obl=0 1	--infer=0046574ec24d
+must_reject|tests/must_reject/gapfix33_some_binder_use_after.pruv	1 case: obl=0 1	--infer=6448037601cb
+must_reject|tests/must_reject/gapfix33_vec_binder_borrowed.pruv	1 case: obl=0 1	--infer=235e938002a0
+must_reject|tests/must_reject/gapfix33_vec_binder_use_after.pruv	1 case: obl=0 1	--infer=b89f6276f22d
 must_reject|tests/must_reject/gapfix5b2_insert_invariant.pruv	1 case: obl=4 1	--infer=9e12c6ea3f6b
 must_reject|tests/must_reject/gapfix5b2_pop_view.pruv	1 case: obl=0 1	--infer=48e3011da2fc
 must_reject|tests/must_reject/gapfix5b2_reassign_view.pruv	1 case: obl=0 1	--infer=48e3011da2fc
@@ -2842,6 +2847,8 @@ runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	--infer=9fa87e
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	--infer=4e4a4b18ceb2
 runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: obl=582 1	--infer=47067a57a294
 runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=126 1	--infer=6cb109e1305c
+runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: obl=62 1	--infer=51b040dcfdeb
+runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=8 1	--infer=28908bf614b8
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	--infer=026d9b36f24b
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: obl=44 1	--infer=28f42eae92c6
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: obl=5 1	--infer=7bd0f590512c
