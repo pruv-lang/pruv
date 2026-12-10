@@ -214,26 +214,11 @@ fn slot(state: FilterState) -> usize
     }
 }
 
-pub fn states_ok(raw: Vec<String>) -> bool
-    ensures len(raw) == 0 ==> result
-{
-    let mut i: usize = 0;
-    while i < len(raw)
-        invariant i64(i) <= len(raw)
-        decreases len(raw) - i64(i)
-    {
-        match state_of(vec_get::<String>(raw, i64(i))) {
-            None => { return false; }
-            Some(_found) => {}
-        }
-        i = i + 1;
-    }
-    return true;
-}
-
-pub fn read_states(raw: Vec<String>) -> Vec<FilterState> ! alloc
+// None: an item is not a state. Otherwise the first copy of each state, in order.
+pub fn read_states(raw: Vec<String>) -> Option<Vec<FilterState>> ! alloc
     requires len(raw) <= 1000000
-    ensures len(result) <= len(raw)
+    ensures len(raw) == 0 ==> is_some(result)
+    ensures is_some(result) ==> len(some_val(result)) <= len(raw)
 {
     let mut seen: [bool; 4] = [false, false, false, false];
     let mut out: Vec<FilterState> = vec_new::<FilterState>();
@@ -244,7 +229,7 @@ pub fn read_states(raw: Vec<String>) -> Vec<FilterState> ! alloc
         decreases len(raw) - i64(i)
     {
         match state_of(vec_get::<String>(raw, i64(i))) {
-            None => {}
+            None => { return None; }
             Some(state) => {
                 let k: usize = slot(state);
                 if !seen[k] {
@@ -255,7 +240,7 @@ pub fn read_states(raw: Vec<String>) -> Vec<FilterState> ! alloc
         }
         i = i + 1;
     }
-    return move out;
+    return Some(move out);
 }
 
 pub fn dedupe_ids(ids: Vec<String>) -> Vec<usize> ! alloc
@@ -319,7 +304,8 @@ fn activity_ok(activity: TextField) -> bool {
 }
 
 pub fn rule_ok(rule: RuleField, states: ListShape, state_items: Vec<String>, activity: TextField,
-               ids: ListShape, id_items: Vec<String>) -> bool
+               ids: ListShape, id_items: Vec<String>) -> bool ! alloc
+    requires len(state_items) <= 1000000
     ensures rule != RuleField::Object ==> !result
     ensures states == ListShape::Wrong || ids == ListShape::Wrong ==> !result
 {
@@ -328,7 +314,12 @@ pub fn rule_ok(rule: RuleField, states: ListShape, state_items: Vec<String>, act
     match states {
         ListShape::Absent => { states_fine = true; }
         ListShape::Wrong => { states_fine = false; }
-        ListShape::Items => { states_fine = states_ok(state_items); }
+        ListShape::Items => {
+            match read_states(state_items) {
+                None => { states_fine = false; }
+                Some(_kept) => { states_fine = true; }
+            }
+        }
     }
     let mut ids_fine: bool = false;
     match ids {
