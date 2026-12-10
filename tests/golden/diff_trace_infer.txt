@@ -2634,6 +2634,9 @@ runtime|tests/runtime/g24_rt_len_bound_record.pruv	1 case: obl=0 1	--infer=a887f
 runtime|tests/runtime/g24_rt_len_bound_record_opt.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g24_rt_param_named_ck.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g24_rt_vec_record_inout.pruv	1 case: obl=56 1	--infer=37a49b0aa190
+runtime|tests/runtime/g26_rt_hostview_eq_site.pruv	1 case: obl=15 1	--infer=196abe16df5d
+runtime|tests/runtime/g26_rt_hostview_eq_site_nv.pruv	1 case: obl=15 1	--infer=57999fdf2830
+runtime|tests/runtime/g26_rt_hostview_site_len.pruv	1 case: obl=23 1	--infer=b12163afe9a5
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: obl=2 1	--infer=14423065a12a
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: obl=2 1	--infer=df739aa90a35
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: obl=5 1	--infer=28b205ca6ae3

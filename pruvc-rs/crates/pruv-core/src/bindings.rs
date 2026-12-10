@@ -2134,8 +2134,15 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let sym = crate::llvmgen::host_view_shim(&sp, &f.name, &p.name);
                 let shim = format!("{sym}__t");
                 let (v, lens) = hv_hoist_checks(&v);
+                // GAPFIX-26: `m` is the reading site's constant check mask (llvmgen::hv_site_masks): bit j set = the site
+                // needs the 2^40 bound of field j. A direct field whose bit is clear (the site does not read it, or reads it
+                // only as a `string_eq` operand, R-6f-9a) is viewed unchecked; LTO folds the constant mask.
+                let lens: Vec<String> = lens.iter().map(|f| match tt.field_index(elem, f.trim_start_matches("r#"), None).filter(|j| *j < 63) {
+                    Some(j) => format!("if m >> {j} & 1 != 0 {{ e.{f}.len() }} else {{ 0 }}"),
+                    None => format!("e.{f}.len()"),
+                }).collect();
                 let ck = if lens.is_empty() { String::new() } else { format!("pruv_conv::pruv_ck_or([{}]);\n    ", lens.join(", ")) };
-                hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {{\n    let e: &{elem} = &*(base as *const {elem}).add(i as usize);\n    {ck}{k}\n    (out as *mut pruv_elements::{elem}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {{\n    {shim}(base, i, out, k)\n}}",
+                hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{elem} = &*(base as *const {elem}).add(i as usize);\n    {ck}{k}\n    (out as *mut pruv_elements::{elem}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
                     conv_expr_path(&v)));
                 hv_slots.push(shim);
             } else if let Some(elem) = mirror_vec_elem(&tt, &p.ty).filter(|_| crate::llvmgen::host_descriptor(&tt, &p.ty)) {
@@ -2451,7 +2458,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             }
         }
         if !hv_slots.is_empty() {
-            hv_shims.push(format!("#[allow(non_upper_case_globals)]\nstatic {}: [unsafe extern \"C\" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); {}] = [{}];",
+            hv_shims.push(format!("#[allow(non_upper_case_globals)]\nstatic {}: [unsafe extern \"C\" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); {}] = [{}];",
                 hv_table_name(&f.name), hv_slots.len(), hv_slots.join(", ")));
         }
         if f.params.iter().any(|p| host_views.contains(&(f.name.clone(), p.name.clone()))) {
@@ -3512,7 +3519,7 @@ fn len_bound_stop(e: &str) -> String {
 }
 
 /// GAPFIX-24 (GAPFIX23-P1): the host-view shim's direct element buffers (`view_str((&e.f))` / `view_slice((&e.f))`)
-/// become unchecked views; returns the rewritten view and their lengths, which the shim checks first with one
+/// become unchecked views; returns the rewritten view and their field names, whose lengths the shim checks first with one
 /// `pruv_ck_or` (nested buffers keep their own checks). Only text before the first `|e|` closure is rewritten: inside it
 /// `e` is a nested element, not the shim's.
 fn hv_hoist_checks(v: &str) -> (String, Vec<String>) {
@@ -3531,7 +3538,7 @@ fn hv_hoist_checks(v: &str) -> (String, Vec<String>) {
         }
         let name = pat.split('(').next().unwrap_or(pat);
         out.push_str(&format!("{}{name}_u((&e.{field}))", &rest[..at]));
-        lens.push(format!("e.{field}.len()"));
+        lens.push(field.to_string());
         rest = &rest[field_at + n + 2..];
     }
     out.push_str(rest);

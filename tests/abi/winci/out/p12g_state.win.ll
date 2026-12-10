@@ -807,10 +807,10 @@ start:
   ret i64 %t2
 }
 
-define weak void @pruv_hl_7records_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+define weak void @pruv_hl_7records_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
   %p = getelementptr inbounds ptr, ptr %t, i64 0
   %f = load ptr, ptr %p, align 8, !invariant.load !{}
-  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
 define i64 @pruv_abi_records(ptr %a.st, ptr %a.v) {

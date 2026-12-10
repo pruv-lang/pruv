@@ -451,7 +451,7 @@ pub fn made() -> ::std::vec::Vec<Item> {
 }
 #[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
 #[inline(always)]
-unsafe extern "C" fn pruv_hl_6length_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {
+unsafe extern "C" fn pruv_hl_6length_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Item = &*(base as *const Item).add(i as usize);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
     (out as *mut pruv_elements::Item).write({ use pruv_conv::*; use pruv_elements as pe; pe::Item { n: *(&e.n), flag: *(&e.flag), title: view_str(""), bytes: blank_owned() } });
@@ -459,14 +459,14 @@ unsafe extern "C" fn pruv_hl_6length_1v__t(base: *const ::std::ffi::c_void, i: i
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]
 #[inline(always)]
-pub unsafe extern "C" fn pruv_hl_6length_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {
-    pruv_hl_6length_1v__t(base, i, out, k)
+pub unsafe extern "C" fn pruv_hl_6length_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
+    pruv_hl_6length_1v__t(base, i, out, k, m)
 }
 #[allow(non_upper_case_globals)]
-static pruv__hvt_length: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); 1] = [pruv_hl_6length_1v__t];
+static pruv__hvt_length: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 1] = [pruv_hl_6length_1v__t];
 #[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
 #[inline(always)]
-unsafe extern "C" fn pruv_hl_6number_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {
+unsafe extern "C" fn pruv_hl_6number_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Item = &*(base as *const Item).add(i as usize);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
     (out as *mut pruv_elements::Item).write({ use pruv_conv::*; use pruv_elements as pe; pe::Item { n: *(&e.n), flag: *(&e.flag), title: view_str(""), bytes: blank_owned() } });
@@ -474,14 +474,14 @@ unsafe extern "C" fn pruv_hl_6number_1v__t(base: *const ::std::ffi::c_void, i: i
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]
 #[inline(always)]
-pub unsafe extern "C" fn pruv_hl_6number_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {
-    pruv_hl_6number_1v__t(base, i, out, k)
+pub unsafe extern "C" fn pruv_hl_6number_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
+    pruv_hl_6number_1v__t(base, i, out, k, m)
 }
 #[allow(non_upper_case_globals)]
-static pruv__hvt_number: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); 1] = [pruv_hl_6number_1v__t];
+static pruv__hvt_number: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 1] = [pruv_hl_6number_1v__t];
 #[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
 #[inline(always)]
-unsafe extern "C" fn pruv_hl_7flagged_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {
+unsafe extern "C" fn pruv_hl_7flagged_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Item = &*(base as *const Item).add(i as usize);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
     (out as *mut pruv_elements::Item).write({ use pruv_conv::*; use pruv_elements as pe; pe::Item { n: *(&e.n), flag: *(&e.flag), title: view_str(""), bytes: blank_owned() } });
@@ -489,46 +489,46 @@ unsafe extern "C" fn pruv_hl_7flagged_1v__t(base: *const ::std::ffi::c_void, i: 
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]
 #[inline(always)]
-pub unsafe extern "C" fn pruv_hl_7flagged_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {
-    pruv_hl_7flagged_1v__t(base, i, out, k)
+pub unsafe extern "C" fn pruv_hl_7flagged_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
+    pruv_hl_7flagged_1v__t(base, i, out, k, m)
 }
 #[allow(non_upper_case_globals)]
-static pruv__hvt_flagged: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); 1] = [pruv_hl_7flagged_1v__t];
+static pruv__hvt_flagged: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 1] = [pruv_hl_7flagged_1v__t];
 #[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
 #[inline(always)]
-unsafe extern "C" fn pruv_hl_11first_title_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {
+unsafe extern "C" fn pruv_hl_11first_title_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Item = &*(base as *const Item).add(i as usize);
-    pruv_conv::pruv_ck_or([e.title.len()]);
+    pruv_conv::pruv_ck_or([if m >> 2 & 1 != 0 { e.title.len() } else { 0 }]);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
     (out as *mut pruv_elements::Item).write({ use pruv_conv::*; use pruv_elements as pe; pe::Item { n: *(&e.n), flag: *(&e.flag), title: view_str_u((&e.title)), bytes: blank_owned() } });
 }
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]
 #[inline(always)]
-pub unsafe extern "C" fn pruv_hl_11first_title_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {
-    pruv_hl_11first_title_1v__t(base, i, out, k)
+pub unsafe extern "C" fn pruv_hl_11first_title_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
+    pruv_hl_11first_title_1v__t(base, i, out, k, m)
 }
 #[allow(non_upper_case_globals)]
-static pruv__hvt_first_title: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); 1] = [pruv_hl_11first_title_1v__t];
+static pruv__hvt_first_title: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 1] = [pruv_hl_11first_title_1v__t];
 #[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
 #[inline(always)]
-unsafe extern "C" fn pruv_hl_7byte_at_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {
+unsafe extern "C" fn pruv_hl_7byte_at_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Item = &*(base as *const Item).add(i as usize);
-    pruv_conv::pruv_ck_or([e.bytes.len()]);
+    pruv_conv::pruv_ck_or([if m >> 3 & 1 != 0 { e.bytes.len() } else { 0 }]);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
     (out as *mut pruv_elements::Item).write({ use pruv_conv::*; use pruv_elements as pe; pe::Item { n: *(&e.n), flag: *(&e.flag), title: view_str(""), bytes: view_slice_u((&e.bytes)) } });
 }
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]
 #[inline(always)]
-pub unsafe extern "C" fn pruv_hl_7byte_at_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {
-    pruv_hl_7byte_at_1v__t(base, i, out, k)
+pub unsafe extern "C" fn pruv_hl_7byte_at_1v(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
+    pruv_hl_7byte_at_1v__t(base, i, out, k, m)
 }
 #[allow(non_upper_case_globals)]
-static pruv__hvt_byte_at: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); 1] = [pruv_hl_7byte_at_1v__t];
+static pruv__hvt_byte_at: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 1] = [pruv_hl_7byte_at_1v__t];
 #[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
 #[inline(always)]
-unsafe extern "C" fn pruv_hl_7checked_5other__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {
+unsafe extern "C" fn pruv_hl_7checked_5other__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Item = &*(base as *const Item).add(i as usize);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
     (out as *mut pruv_elements::Item).write({ use pruv_conv::*; use pruv_elements as pe; pe::Item { n: *(&e.n), flag: *(&e.flag), title: view_str(""), bytes: blank_owned() } });
@@ -536,8 +536,8 @@ unsafe extern "C" fn pruv_hl_7checked_5other__t(base: *const ::std::ffi::c_void,
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]
 #[inline(always)]
-pub unsafe extern "C" fn pruv_hl_7checked_5other(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {
-    pruv_hl_7checked_5other__t(base, i, out, k)
+pub unsafe extern "C" fn pruv_hl_7checked_5other(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {
+    pruv_hl_7checked_5other__t(base, i, out, k, m)
 }
 #[allow(non_upper_case_globals)]
-static pruv__hvt_checked: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); 1] = [pruv_hl_7checked_5other__t];
+static pruv__hvt_checked: [unsafe extern "C" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void, u64); 1] = [pruv_hl_7checked_5other__t];

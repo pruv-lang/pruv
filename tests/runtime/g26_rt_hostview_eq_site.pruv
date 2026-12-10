@@ -1,0 +1,15 @@
+// GAPFIX-26 (GAPFIX24-P1): a host-view `vec_get` site that reads a String field only as a `string_eq` operand does not
+// check its 2^40 bound (R-6f-9a: equality does not depend on it; rs/llvm passes that site a check mask without the
+// field, rs/rust's EqOnly skips its entry walk); a site that reads the length still checks it (g26_rt_hostview_site_len).
+// A nested `Vec<S>` the body never reads is neither viewed nor walked.
+pub struct S { name: String }
+pub struct Q { id: String, tag: String, subs: Vec<S> }
+pub fn find_id_len(q: Vec<Q>, want: str) -> i64 {
+  for i in 0..len(q) {
+    if string_eq(vec_get::<Q>(q, i).tag, want) {
+      if len(vec_get::<Q>(q, i).id) > 1 { return 2; }
+      return 1;
+    }
+  }
+  return 0;
+}
