@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""LMAP-UP runner: generated cases (boundaries + random) judged by Node on the exact Lair lines of src/host/request-gate.ts at
-b5bfc4fc3 (LMAP-O form, see assemble.py), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the fn
+"""LMAP-UP / LMAP-YR runner: generated cases (boundaries + random) judged by Node on the exact Lair lines of src/host/request-gate.ts at
+dc75b4738 (LMAP-O form, see assemble.py), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the fn
 structure against hand; smoke perf cells (time, allocations, peak heap) against hand.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import argparse, json, os, random, re, shutil, statistics, subprocess, sys
@@ -16,7 +16,7 @@ from llvm_lto import bench_link_args
 import assemble
 
 LAIR = os.environ.get('LAIR_REPO', '/Users/spica4345/Projects/lair')
-COMMIT = 'b5bfc4fc3'
+COMMIT = 'dc75b4738'
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
@@ -52,7 +52,9 @@ def tables(lair):
     p = subprocess.run(['node', '--no-warnings', str(HERE / 'judge.mjs'), str(lair), '--tables'], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
-    return json.loads(p.stdout)
+    t = json.loads(p.stdout)
+    assert len(t['viewKinds']) == 70 and len(t['policyKinds']) == 309 and 'recovery-read' in t['viewKinds'], (len(t['viewKinds']), len(t['policyKinds']))
+    return t
 
 
 # ---------------------------------------------------------------- cases
@@ -60,7 +62,8 @@ EXTRA_CH = ['', 'lair:', 'lair:unknown', 'remote:unknown', 'toString', 'construc
             'lair:REQUEST', 'internal:unknown', 'lair:remote-enable ', '가나다']
 WORDS = ['status', 'set', 'list', 'counts', 'open', 'pull', 'presence', 'close', 'push', 'save', 'read-github', 'skills-list', 'replace', 'scripts', 'exists',
          'check-ignored', 'preview', 'apply', 'create', 'trash', 'read', 'get', 'search', 'tree', 'locate', 'find', 'quick', 'update', 'check', 'refresh', '', 'x', 'List', 'LIST',
-         'listing', 'readme', 'getx', 'xget', ' list', 'list ', '가나다', 'status ', 'Status', 'sets', 'quickly', 'opened', 'tree-x', 'finder', 'statuses', 'previews']
+         'listing', 'readme', 'getx', 'xget', ' list', 'list ', '가나다', 'status ', 'Status', 'sets', 'quickly', 'opened', 'tree-x', 'finder', 'statuses', 'previews',
+         'recovery-read', 'recovery-read ', 'Recovery-read', 'recovery-rea']
 
 
 def gen_requests(r, t, extra=()):
@@ -229,6 +232,56 @@ def gen_path_cases(r, t, out):
         out.append({'k': 'T', 'title': ''.join(r.choice(['a', '가', '😀', ' ', '\u00a0', 'é', '\n', 'xy']) for _ in range(r.randint(0, 12))), 'max': r.randint(0, 20)})
 
 
+def gen_admin_cases(t, out):
+    for a in t['hostAdmin'] + WORDS + ['', 'toString', '__proto__', 'constructor', 'hasOwnProperty']:
+        for v in dict.fromkeys((a, a + 'x', a + ' ', ' ' + a, a[:-1], a.upper(), a.capitalize())):
+            out.append({'k': 'A', 's': v})
+
+
+# LMAPWXWY-T1: inputs the random generators rarely make. Lone surrogates are host-side (the harness text is UTF-8).
+ODD = [chr(c) for c in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def gen_fixed_cases(t, out):
+    def odd(s):
+        return [s + c for c in ODD] + [c + s for c in ODD]
+    base_path = '/a/b'
+    projs = [{'id': 'p1', 'path': base_path, 'real': base_path}]
+    for k in ['', 'list', 'recovery-read', 'mark-seen', 'set'] + ODD:
+        for v in [k] + (odd(k) if k not in ODD else []):
+            out.append({'k': 'K', 's': v})
+            out.append({'k': 'R', 'kind': v, 'mode': None})
+            out.append({'k': 'L', 'channel': 'lair:request', 'req': {'kind': v}})
+            out.append({'k': 'V', 'remote': True, 'part': False, 'full': False, 'phone': False, 'web': False, 'channel': 'lair:request', 'req': {'kind': v}})
+    for ch in ['', 'lair:request', 'lair:notes-list', 'lair:remote-enable', 'remote:host-admin']:
+        for v in [ch] + odd(ch):
+            out.append({'k': 'I', 'channel': v})
+            out.append({'k': 'L', 'channel': v, 'req': {'kind': 'list'}})
+            out.append({'k': 'V', 'remote': True, 'part': False, 'full': True, 'phone': False, 'web': False, 'channel': v, 'req': None})
+    for a in [''] + t['hostAdmin']:
+        for v in [a] + odd(a):
+            out.append({'k': 'A', 's': v})
+            out.append({'k': 'L', 'channel': 'remote:host-admin', 'req': {'kind': v}})
+    for key in ['', 'path', 'files', 'to', 'text']:
+        for v in [key] + odd(key):
+            out.append({'k': 'Y', 's': v})
+            out.append({'k': 'H', 'text': base_path + '/x', 'key': v, 'projs': projs})
+    for v in [''] + odd(base_path):
+        ps = [{'id': 'p1', 'path': v, 'real': v}]
+        out.append({'k': 'U', 'id': 'p1', 'path': v})
+        out.append({'k': 'Z', 'projs': ps})
+        out.append({'k': 'H', 'text': v + '/x ' + base_path, 'key': 'message', 'projs': ps})
+        out.append({'k': 'E', 'text': '/shared/p1/b/x', 'key': 'path', 'projs': ps})
+        out.append({'k': 'P', 's': v})
+        out.append({'k': 'T', 'title': v, 'max': 4})
+    for c in ODD:
+        out.append({'k': 'P', 's': c})
+        out.append({'k': 'T', 'title': c + 'ab' + c, 'max': 10})
+    out.append({'k': 'Z', 'projs': []})
+    out.append({'k': 'H', 'text': base_path, 'key': '', 'projs': []})
+    out.append({'k': 'E', 'text': '/shared/p1/b', 'key': '', 'projs': []})
+
+
 def gen_cases(lair):
     r = random.Random(args.seed)
     t = tables(lair)
@@ -236,6 +289,10 @@ def gen_cases(lair):
     gen_group_cases(r, t, out)
     gen_key_cases(r, t, out)
     gen_path_cases(r, t, out)
+    gen_admin_cases(t, out)
+    before = len(out)
+    gen_fixed_cases(t, out)
+    print(f'cases: {len(out) - before} fixed (LMAPWXWY-T1) after {before} generated')
     return out
 
 
@@ -385,6 +442,9 @@ MUTANTS = [
     ('read_action_replace_ignores_preview', [('if same(kind, "replace") && preview {', 'if same(kind, "replace") {', 1)]),
     ('view_table_key_dropped', [('"lair:notes-list", "lair:note-read", ', '"lair:notes-lisx", "lair:note-read", ', 1)]),
     ('run_kind_dropped', [('|| same(kind, "participant-key")', '', 1)]),
+    ('view_table_recovery_read_dropped', [('"recovery-read", ', '"recovery-reaX", ', 1)]),
+    ('admin_cli_status_change', [('true, false, true,\n    true, false', 'true, true, true,\n    true, false', 1)]),
+    ('admin_non_key_some', [('    i = i + 1;\n  }\n  return None;\n}\n\n// ---------------------------------------------------------------- readAction', '    i = i + 1;\n  }\n  return Some(Access::View);\n}\n\n// ---------------------------------------------------------------- readAction', 1)]),
 ]
 
 

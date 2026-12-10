@@ -58,7 +58,8 @@ fn unhex(w: &str) -> String {
 fn opt(w: &str) -> Option<String> { if w == "-" { None } else { Some(unhex(w)) } }
 fn hex(s: &str) -> String { format!("x{}", s.bytes().map(|b| format!("{b:02x}")).collect::<String>()) }
 fn tf(b: bool) -> String { (if b { "T" } else { "F" }).into() }
-fn letter(g: u8) -> String { ["V", "C", "R", "P"][g as usize].into() }
+fn group_name(g: u8) -> String { ["view", "change", "read-mark", "pc-look"][g as usize].into() }
+fn verdict_name(v: u8) -> String { ["pass", "participant", "unknown-action", "view-only", "pc-only"][v as usize].into() }
 
 #[derive(Clone)]
 struct NArgs { kind: Option<String>, action: Option<String>, mode: Option<String>, raised: bool, changes_raised: bool, psleep: bool, bview: bool }
@@ -66,8 +67,9 @@ struct NArgs { kind: Option<String>, action: Option<String>, mode: Option<String
 struct NProj { id: String, path: String, real: String }
 
 trait Lane {
-    fn kind(k: &str) -> u8; // 0 view, 1 change, 2 read-mark, 3 pc-look
+    fn kind(k: &str) -> u8; // index into group_name
     fn read(k: &str, preview: bool) -> u8;
+    fn admin(a: &str) -> &'static str;
     fn chan(c: &str, a: &NArgs) -> Option<u8>;
     fn registered(c: &str) -> bool;
     fn verdict(remote: bool, part: bool, full: bool, phone: bool, web: bool, c: &str, a: &NArgs) -> u8;
@@ -97,6 +99,7 @@ macro_rules! std_lane {
         impl Lane for $lane {
             fn kind(k: &str) -> u8 { g8!($m, $m::classify_app_request_kind(k)) }
             fn read(k: &str, p: bool) -> u8 { g8!($m, $m::read_action(k, p)) }
+            fn admin(a: &str) -> &'static str { match $m::host_admin_level(a) { Some($m::Access::View) => "view", Some($m::Access::Change) => "change", None => "-" } }
             fn chan(c: &str, a: &NArgs) -> Option<u8> { $m::channel_group(c, &Self::args(a)).map(|g| g8!($m, g)) }
             fn registered(c: &str) -> bool { $m::is_registered(c) }
             fn verdict(remote: bool, part: bool, full: bool, phone: bool, web: bool, c: &str, a: &NArgs) -> u8 {
@@ -159,15 +162,16 @@ impl<'a> Tok<'a> {
 fn case<L: Lane>(line: &str) -> String {
     let mut t = Tok::new(line);
     match line.as_bytes()[0] {
-        b'K' => { let k = t.text(); letter(L::kind(&k)) }
-        b'R' => { let k = t.text(); let p = t.flag(); letter(L::read(&k, p)) }
-        b'L' => { let c = t.text(); let a = t.args(); L::chan(&c, &a).map_or("-".to_string(), letter) }
+        b'K' => { let k = t.text(); group_name(L::kind(&k)) }
+        b'A' => { let a = t.text(); L::admin(&a).to_string() }
+        b'R' => { let k = t.text(); let p = t.flag(); group_name(L::read(&k, p)) }
+        b'L' => { let c = t.text(); let a = t.args(); L::chan(&c, &a).map_or("-".to_string(), group_name) }
         b'I' => { let c = t.text(); tf(L::registered(&c)) }
         b'V' => {
             let (remote, part, full, phone, web) = (t.flag(), t.flag(), t.flag(), t.flag(), t.flag());
             let c = t.text();
             let a = t.args();
-            L::verdict(remote, part, full, phone, web, &c, &a).to_string()
+            verdict_name(L::verdict(remote, part, full, phone, web, &c, &a))
         }
         b'O' => { let (f, p) = (t.flag(), t.flag()); tf(L::outside(f, p)) }
         b'S' => { let n: usize = t.num(); let x = t.text(); tf(L::pset(n, &x)) }

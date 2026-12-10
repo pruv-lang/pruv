@@ -1,38 +1,36 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 
-const [copy, pinPath, casesPath] = process.argv.slice(2);
-const pin = JSON.parse(readFileSync(pinPath, 'utf8'));
-for (const [path, ranges] of Object.entries(pin)) {
-  const actual = readFileSync(copy + '/' + path, 'utf8').split(/\r?\n/);
-  for (const [range, expected] of Object.entries(ranges)) {
-    const [start, end] = range.split(':').map(Number);
-    if (expected.length !== end - start + 1) throw new Error('Invalid pin ' + range);
-    expected.forEach((line, index) => {
-      if (actual[start + index - 1] !== line) {
-        throw new Error('Lair pin mismatch at ' + path + ':' + (start + index));
-      }
-    });
-  }
+const [copy, casesPath] = process.argv.slice(2);
+// line ranges of the pinned files; each is checked by the sha256 prefix of its lines (joined, with a final newline)
+function pinned(path, first, last, digest) {
+  const lines = readFileSync(copy + '/' + path, 'utf8').split(/\r?\n/).slice(first - 1, last);
+  const text = lines.join('\n') + '\n';
+  const got = createHash('sha256').update(text).digest('hex');
+  if (!got.startsWith(digest)) throw new Error('Lair pin mismatch at ' + path + ':' + first + '-' + last + ' ' + got.slice(0, 8));
+  return lines.join('\n');
 }
+const policy = pinned('src/shared/request-policy.ts', 24, 354, '421acfcf');
+const waits = pinned('src/web/ws-client.ts', 56, 61, 'e13220fa');
+const stall = pinned('src/web/ws-client.ts', 63, 63, '4180f8e6');
+const decisions = pinned('src/web/ws-client.ts', 330, 360, 'd1762792');
 
-const policy = pin['src/shared/request-policy.ts']['24:355'].join('\n');
-const ws = pin['src/web/ws-client.ts'];
 const make = runInNewContext(stripTypeScriptTypes(
   '(function () {\n' +
   'let raised, classified;\n' +
   'const requestRaisedToChange = () => raised;\n' +
   'const requestIsMutation = () => classified;\n' +
   policy.replace(/^export /m, '') + '\n' +
-  ws['56:61'].join('\n') + '\n' +
-  ws['63:63'].join('\n') + '\n' +
-  ws['330:360'].join('\n').replace(/^export /m, '') + '\n' +
+  waits + '\n' +
+  stall + '\n' +
+  decisions.replace(/^export /m, '') + '\n' +
   'return function (item) {\n' +
   '  const {op, channel, kind, long} = item;\n' +
   '  const args = kind === null ? [] : [{kind}];\n' +
   '  raised = item.raised;\n' +
-  '  classified = item.classified === "Unknown" ? null : item.classified === "Yes";\n' +
+  '  classified = item.classified === "none" ? null : item.classified === "true";\n' +
   '  if (op === "U") return UNKNOWN_MS;\n' +
   '  if (op === "P") return PART_STALL_MS;\n' +
   '  if (op === "W") return firstWaitMs(channel, args, long);\n' +

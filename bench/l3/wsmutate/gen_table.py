@@ -31,9 +31,14 @@ def policies(source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--lair-copy", type=Path, default=HERE / "_lair")
+    parser.add_argument("--lair-copy", type=Path, help="default: git show at the pin of run.py")
     args = parser.parse_args()
-    rows = policies((args.lair_copy / POLICY).read_text())
+    if args.lair_copy:
+        source = (args.lair_copy / POLICY).read_text()
+    else:
+        from run import pinned_source
+        source = pinned_source(POLICY.as_posix())
+    rows = policies(source)
     for filename in ("root.pruv", "hand/wsmutate.rs"):
         path = HERE / filename
         head, rest = path.read_text().split(BEGIN)

@@ -1,4 +1,4 @@
-// LMAP-UP hand Rust (written first): Lair b5bfc4fc3 src/host/request-gate.ts, the pure decisions: read-action grade,
+// LMAP-UP / LMAP-YR hand Rust (written first): Lair dc75b4738 src/host/request-gate.ts, the pure decisions: read-action grade,
 // remote channel grade table (REMOTE_CHANNEL_GROUPS with the spread tables resolved, later row wins), registered-channel
 // check, AI app-action verdict, participant tables, path key / virtual root / hide / reveal per string, project-root
 // check, AI sender title clip. root.pruv has the same fns in the same order. Bytes are walked as u8 with usize positions
@@ -10,28 +10,28 @@ fn same(a: &str, b: &str) -> bool {
 
 // ---------------------------------------------------------------- copied callees
 // bench/l3/reach hand/reach.rs `Group`, `view_kind`, `read_mark_kind`, `classify_app_request_kind`: logic unchanged; the
-// `view_kind` table is synced to the pin (69 names, reach has the 59 of cabeafa5; NOTES "reach table drift").
+// `view_kind` table holds the 70 names of the pin, the same 70 reach (LMAP-YM) holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Group { View, Change, ReadMark, PcLook }
 
 fn view_kind(kind: &str) -> bool {
-    let names: [&str; 69] = [
+    let names: [&str; 70] = [
         "transfer-inspect", "snapshot", "check-engine", "check-limits", "local-model-scan", "system-resources",
         "worktree-status", "worktree-list", "folder-status", "worktree-prep-view", "branch-view",
         "worktree-merge-view", "copy-view", "inspect-folder-scope", "inspect-imported-folders",
-        "list-chat-folder-projects", "request-receipt", "list-prepared", "list-prepared-all",
-        "command-allows-list", "browser-capture", "session-images", "source-view", "session-children",
-        "local-handoff-draft", "reply-summary-list", "reply-summary-get", "reply-summary-settings",
-        "pane-sets-read", "role-policy-read", "new-chat-default-read", "engine-auto-update-state",
-        "auto-compact-read", "schedule-list", "list-effects", "schedule-local-log", "task-state-get",
-        "task-state-detail-get", "task-dry-run-get", "task-shot-get", "skills-list", "lair-custom-skills-list",
-        "skills-off-list", "delegation-view", "delegation-steer-text", "cli-overview", "engine-import-sources",
-        "engine-import-list", "migrate-scan-start", "migrate-scan-read", "migrate-scan-continue",
-        "migrate-scan-cancel", "migrate-scan-main", "migrate-work-threads", "migrate-work-checkup",
-        "migrate-work-rule", "migrate-mcp-scan", "migrate-rules-scan", "migrate-rules-preview",
-        "migrate-memory-scan", "migrate-memory-paste", "migrate-archive-sources",
-        "migrate-archive-conversations", "migrate-archive-read", "migrate-run-read", "migrate-history",
-        "migrate-undo-preview", "import-summary-preview", "import-card-folder",
+        "list-chat-folder-projects", "request-receipt", "list-prepared", "list-prepared-all", "command-allows-list",
+        "browser-capture", "session-images", "source-view", "session-children", "local-handoff-draft",
+        "reply-summary-list", "reply-summary-get", "reply-summary-settings", "pane-sets-read", "role-policy-read",
+        "new-chat-default-read", "engine-auto-update-state", "auto-compact-read", "recovery-read", "schedule-list",
+        "list-effects", "schedule-local-log", "task-state-get", "task-state-detail-get", "task-dry-run-get",
+        "task-shot-get", "skills-list", "lair-custom-skills-list", "skills-off-list", "delegation-view",
+        "delegation-steer-text", "cli-overview", "engine-import-sources", "engine-import-list",
+        "migrate-scan-start", "migrate-scan-read", "migrate-scan-continue", "migrate-scan-cancel",
+        "migrate-scan-main", "migrate-work-threads", "migrate-work-checkup", "migrate-work-rule",
+        "migrate-mcp-scan", "migrate-rules-scan", "migrate-rules-preview", "migrate-memory-scan",
+        "migrate-memory-paste", "migrate-archive-sources", "migrate-archive-conversations", "migrate-archive-read",
+        "migrate-run-read", "migrate-history", "migrate-undo-preview", "import-summary-preview",
+        "import-card-folder",
     ];
     let mut i = 0;
     while i < names.len() {
@@ -65,23 +65,32 @@ pub fn classify_app_request_kind(kind: &str) -> Group {
     Group::Change
 }
 
-// bench/l3/gatetables hand/gatetables.rs `host_admin_level`, unchanged.
-pub fn host_admin_level(action: &str) -> i64 {
+// HOST_ADMIN_ACTIONS: None when not an own key, else 'view' / 'change' (bench/l3/gatetables `host_admin_level`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Access { View, Change }
+
+pub fn host_admin_level(action: &str) -> Option<Access> {
     let keys: [&str; 22] = [
         "status", "audit-list", "org-policy", "oidc-set", "oidc-remove", "oidc-test", "audit-export", "host-options",
         "revoke-all", "pairing-code", "tailscale-serve-state", "tailscale-serve", "cli-status", "cli-install",
         "cli-uninstall", "people-list", "invite-create", "invite-revoke", "person-set-role", "person-set-run",
         "person-remove-project", "person-remove",
     ];
-    let levels: [i64; 22] = [1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2];
+    let change: [bool; 22] = [
+        false, false, true, true, true, true, true, true, true, true, false, true, false, true, true, false, true, true,
+        true, true, true, true,
+    ];
     let mut i = 0;
     while i < keys.len() {
         if action == keys[i] {
-            return levels[i];
+            if change[i] {
+                return Some(Access::Change);
+            }
+            return Some(Access::View);
         }
         i += 1;
     }
-    0
+    None
 }
 
 fn starts(kind: &str, lit: &str) -> bool {
@@ -291,9 +300,13 @@ fn mode_preview(a: &Args) -> bool {
 }
 
 fn admin_view(a: &Args) -> bool {
-    match &a.kind {
-        Some(k) => host_admin_level(k) == 1,
-        None => host_admin_level("") == 1,
+    let level = match &a.kind {
+        Some(k) => host_admin_level(k),
+        None => host_admin_level(""),
+    };
+    match level {
+        Some(l) => l == Access::View,
+        None => false,
     }
 }
 
