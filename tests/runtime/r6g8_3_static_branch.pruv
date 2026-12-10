@@ -1,0 +1,52 @@
+// LG7-12 (R-6g8-3): a static text local may be initialised by a value `if` / `match` whose every result arm is a
+// literal or a static text call; it is the chosen arm's read-only global, so no fn here declares `alloc`
+pub enum Status { Ok, Warn, Fail }
+fn kind_name(k: i64) -> str {
+  if k > 0 { return "positive"; }
+  return "";
+}
+fn nonempty(s: str) -> bool { return len(s) > 0; }
+pub fn tag_len(c: bool) -> usize {
+  let tag: str = if c { "a" } else { "bb" };
+  return len(tag);
+}
+pub fn empty_len(c: bool) -> usize {
+  let tag: str = if c { "" } else { "ccc" };
+  return len(tag);
+}
+pub fn multi_len(c: bool) -> usize {
+  let tag: str = if c { "été" } else { "x" };
+  return len(tag);
+}
+pub fn call_len(c: bool, k: i64) -> usize {
+  let tag: str = if c { kind_name(k) } else { "dd" };
+  return len(tag);
+}
+pub fn nested_len(a: bool, b: bool) -> usize {
+  let tag: str = if a { if b { "1" } else { "22" } } else { "333" };
+  return len(tag);
+}
+pub fn status_len(s: Status) -> usize {
+  let word: str = match s { Status::Ok => "fine", Status::Warn => "", Status::Fail => kind_name(1), };
+  if !nonempty(word) { return 100; }
+  return len(word);
+}
+pub fn chain_len(a: bool, b: bool) -> usize {
+  let tag: str = if a { "1" } else if b { "22" } else { match Status::Ok { Status::Ok => "4444", Status::Warn => "", Status::Fail => "x", } };
+  return len(tag);
+}
+// a value match on a borrowed `Option<String>` (a view match) keeps static arms; a pattern binder named like the
+// local hides it in its guard
+pub fn view_len(o: Option<String>) -> usize {
+  let t: str = match o { Some(a) => kind_name(1), None => "b", };
+  return len(t);
+}
+pub fn shadow_len(o: Option<i64>) -> usize {
+  let t: str = match o { Some(t) if t > 0 => "a", _ => "bcd", };
+  return len(t);
+}
+fn has_items(s: [i64]) -> bool { return len(s) > 0; }
+pub fn rest_len(s: [i64]) -> usize {
+  let t: str = match s { [_, t @ ..] => if has_items(t) { "a" } else { "bb" }, [] => "", };
+  return len(t);
+}

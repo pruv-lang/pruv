@@ -1,0 +1,10 @@
+// LG7-12 (R-6g8-3): a value `if` local that is returned keeps the owned rules: its literal arms are owned Strings, so
+// the fn needs `alloc` (only a borrow-only local is static text)
+fn tag(c: bool) -> str {
+  let t: str = if c { "a" } else { "bb" };
+  return t;
+}
+pub fn tag_len(c: bool) -> usize {
+  let t: str = if c { "a" } else { "bb" };
+  return len(t);
+}

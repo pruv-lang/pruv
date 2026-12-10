@@ -1,0 +1,15 @@
+{
+  "gen_contains": [
+    "let tag: &'static str = if c { \"a\" } else { \"bb\" };",
+    "let word: &'static str = match m { Mode::Plain => { if c { \"\" } else { \"plain\" } }, Mode::Bold => { pruv_m_f_1_"
+  ],
+  "gen_absent": ["String::from"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "flags_matrix": [[], ["--no-verify"]],
+    "stdout_lines": ["1 2 0 5 4 3"],
+    "alloc_balance": true,
+    "ll_absent": ["call ptr @pruv_copy_v2", "call void @pruv_free_v2_nn"]
+  }
+}

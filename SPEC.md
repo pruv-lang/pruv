@@ -3823,6 +3823,17 @@ borrowed value is live.
   other way stays an owned `String`. Since R-6g9-3 such a local needs no `alloc` effect. Several bindings may
   share a name when they are in disjoint blocks and each is an immutable static text local initialized by a literal
   or a static text function call. A read after the branches is `type/unknown_name`.
+  LG7-12 (LMAPXQ-G1, LMAPWZ-G2): the initialiser is judged recursively: a string literal (including `""`), an
+  R-6g9-19 static text call, or a value `if` / exhaustive value `match` whose every result arm is one of these (guarded,
+  `_`, slice and tuple arms included). Only the result arms are judged; conditions, scrutinees, guards and call arguments keep their
+  own type and effect rules (a literal there still allocates). The selection needs no `alloc`: Rust binds
+  `let tag: &'static str = if c { "a" } else { "bb" };` (or the `match`, an `else if` chain as hand Rust writes it),
+  LLVM joins the chosen arm's read-only global `{ ptr, len }` with no copy and nothing freed. The verifier sees the
+  chosen arm's bytes and length. Such a local that is returned, stored or moved keeps the owned rules (each literal arm
+  is a `String` and needs `! alloc`), and `let mut word: ref str` assigned in arms stays `type/borrow_signature`
+  (write `let word: str = match status { .. };`). Tests: [runtime](tests/runtime/r6g8_3_static_branch.pruv),
+  [codegen](tests/spec/r6g8_3_static_branch_codegen.pruv); rejects [owned](tests/must_reject/r6g8_3_owned_branch_effect.pruv),
+  [`let mut` view](tests/must_reject/r6g8_3_mut_ref_branch.pruv).
   Tests: [branch bindings](tests/spec/r6g8_3_branch_let.pruv),
   [out of scope](tests/must_reject/r6g8_3_branch_let_scope.pruv), [static](tests/spec/r6g8_3_static_str.pruv), [user call](tests/spec/r6g8_3_static_user.pruv),
   [no alloc](tests/spec/r6g8_3_static_effect.pruv), [owned](tests/spec/r6g9_3_owned_still_allocs.pruv).
@@ -4319,7 +4330,7 @@ borrowed value is live.
   string literal (GAPFIX-18, LMAPVZ-G2; [runtime](tests/runtime/g18_rt_ref_str_literal.pruv)), as an internal fn; a
   root `pub` host entry keeps the R-6f-7 `from` rule, so its literal form is spelled `-> str`. Any other `-> ref str`
   without a `from` list stays `type/borrow_signature`, and the owned form of a `-> ref str` static text fn is `-> str ! alloc`. A call of a static
-  text fn may only be the whole value of an immutable `let x: str = name(..);` that R-6g9-3 makes a static text local
+  text fn may only be the whole value, or (LG7-12) a result arm of the value `if` / `match`, of an immutable `let x: str = name(..);` that R-6g9-3 makes a static text local
   (x is read only by borrowing: `len`, an index, a `str` parameter); Rust binds `let x: &'static str`. Any other use
   is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
   today. GAPFIX-2: in explicit mode a `pub` static text fn is a host entry that returns the literal's `&'static str` (Rust and

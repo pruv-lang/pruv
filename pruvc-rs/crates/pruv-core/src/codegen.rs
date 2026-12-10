@@ -1053,12 +1053,22 @@ pub(crate) fn static_str_call(e: &Expr, fmap: &HashMap<String, &Function>) -> Op
 
 pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
     use static_str_call as ex;
+    /// LG7-12: the value of a static text local: a static call may be a result arm of a value `if` / `match`; its
+    /// arguments, conditions, scrutinees and guards keep the rule
+    fn arm(e: &Expr, fmap: &HashMap<String, &Function>) -> Option<(i64, i64, String)> {
+        match e {
+            Expr::Call(c) if crate::ast::ValueIf::matches(c) || crate::ast::ValueMatch::matches(c) =>
+                ex(&c.args[0], fmap).or_else(|| c.args[1..].iter().find_map(|a| arm(a, fmap))),
+            Expr::Call(c) if c.name == crate::ast::ARM_GUARD && c.args.len() == 2 =>
+                ex(&c.args[0], fmap).or_else(|| arm(&c.args[1], fmap)),
+            Expr::Call(c) if fmap.get(&c.name).is_some_and(|g| static_str_fn(g)) => c.args.iter().find_map(|a| ex(a, fmap)),
+            v => ex(v, fmap),
+        }
+    }
     fn block(stmts: &[Stmt], fmap: &HashMap<String, &Function>, statics: &HashSet<String>) -> Option<(i64, i64, String)> {
         stmts.iter().find_map(|st| match st {
-            Stmt::Let(x) => match &x.value {
-                Expr::Call(c) if statics.contains(&x.name) => c.args.iter().find_map(|a| ex(a, fmap)),
-                v => ex(v, fmap),
-            },
+            Stmt::Let(x) if statics.contains(&x.name) => arm(&x.value, fmap),
+            Stmt::Let(x) => ex(&x.value, fmap),
             Stmt::Assign(x) => ex(&x.value, fmap),
             Stmt::IndexAssign(x) => ex(&x.index, fmap).or_else(|| ex(&x.value, fmap)),
             Stmt::If(x) => ex(&x.cond, fmap).or_else(|| block(&x.then, fmap, statics)).or_else(|| block(&x.els, fmap, statics)),
@@ -1080,6 +1090,28 @@ pub(crate) fn static_str_misuse(f: &Function, fmap: &HashMap<String, &Function>,
     }
     f.requires.iter().chain(&f.ensures).chain(&f.decreases).chain(&f.cost).find_map(|e| ex(e, fmap))
         .or_else(|| block(&f.body, fmap, statics))
+}
+
+/// R-6g8-3 (LG7-12): a static text initialiser: a string literal, a static text call (or, with `lit`, a STR-LIT-1
+/// twin call), or a value `if` / value `match` whose every result arm is one. Conditions, scrutinees and guards are
+/// not judged here (they keep their own rules).
+pub(crate) fn static_init(e: &Expr, fmap: &HashMap<String, &Function>, lit: &HashSet<String>) -> bool {
+    match e {
+        Expr::StrLit(_) => true,
+        Expr::Call(c) if crate::ast::ValueIf::matches(c) => c.args[1..].iter().all(|a| static_init(a, fmap, lit)),
+        // a view match (R-6e-31h, a borrowed `Option<String>` scrutinee) only views its scrutinee; its arms are judged
+        Expr::Call(c) if crate::ast::ValueMatch::matches(c) => c.args.len() > 1
+            && c.args[1..].iter().all(|a| static_init(a, fmap, lit)),
+        // P9a-7: a guarded arm value before the checker lowers it
+        Expr::Call(c) if c.name == crate::ast::ARM_GUARD && c.args.len() == 2 => static_init(&c.args[1], fmap, lit),
+        Expr::Call(c) => lit.contains(&c.name) || fmap.get(&c.name).is_some_and(|g| static_str_fn(g)),
+        _ => false,
+    }
+}
+
+/// R-6g8-3 (LG7-12): a static text initialiser that selects (a value `if` / `match`), not a bare literal or call
+pub(crate) fn static_select(e: &Expr) -> bool {
+    matches!(e, Expr::Call(c) if crate::ast::ValueIf::matches(c) || crate::ast::ValueMatch::matches(c))
 }
 
 pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>) -> HashSet<String> {
@@ -1124,6 +1156,24 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
                     }
                     self.hidden.pop();
                 }
+                Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
+                    // LG7-12: the pattern binders of a value match arm hide outer locals of the same name in its guard
+                    // and value
+                    self.visit(&c.args[0], false);
+                    for (a, v) in crate::ast::ValueMatch::arms(c).iter().zip(&c.args[1..]) {
+                        let mut names = HashSet::new();
+                        a.binders.iter().for_each(|b| crate::check::pat_slot_names(b, &mut names));
+                        a.pats.iter().flatten().for_each(|p| crate::check::pat_tuple_names(p, &mut names));
+                        // a slice arm's rest binder (`[_, t @ ..]`) is spelled in its ctor
+                        if let Some(Some(r)) = crate::check::slice_arm_shape(&a.ctor) {
+                            if !r.is_empty() { names.insert(r.to_string()); }
+                        }
+                        let depth = self.hidden.len();
+                        self.hidden.extend(names);
+                        self.visit(v, false);
+                        self.hidden.truncate(depth);
+                    }
+                }
                 Expr::Index(x) => {
                     self.visit(&x.array, true);
                     self.visit(&x.index, false);
@@ -1159,9 +1209,7 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
                 match st {
                     Stmt::Let(x) => {
                         self.binders.push(x.name.clone());
-                        let static_call = matches!(&x.value, Expr::Call(c) if self.lit.contains(&c.name)
-                            || self.fmap.get(&c.name).is_some_and(|g| static_str_fn(g)));
-                        if !x.mutable && x.ty == "str" && (matches!(x.value, Expr::StrLit(_)) || static_call) && x.refine.is_none() {
+                        if !x.mutable && x.ty == "str" && static_init(&x.value, self.fmap, self.lit) && x.refine.is_none() {
                             self.lets.push(x.name.clone());
                         } else if self.mut_lits && x.mutable && x.ty == "str" && x.refine.is_none()
                             && matches!(&x.value, Expr::StrLit(l) if !l.empty)
@@ -1693,6 +1741,10 @@ struct Gen<'a> {
     value_view: bool,
     /// LG7-4 (R-6g9-24): the arm values of the value `match` being printed are views (`Some(d) => d, None => &a.title`)
     view_yield: bool,
+    /// R-6g8-3 (LG7-12): the expression being printed is a result arm of a static text local's value `if` / `match`
+    /// (a literal prints as its `&'static str`); `static_yield` carries it to the arm values of a statement-form match
+    static_arm: bool,
+    static_yield: bool,
     /// the value `match` being printed is the whole value of a `return` (P9a-6 remaining; its dead local may move)
     value_sole: bool,
     budget: u64,
@@ -1916,6 +1968,8 @@ impl<'a> Gen<'a> {
             view_wrappers: false,
             value_view: false,
             view_yield: false,
+            static_arm: false,
+            static_yield: false,
             value_sole: false,
             prog,
             explicit,
@@ -5377,6 +5431,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     self.emit(ind, &format!("let {m}{}: &'static str = {};", x.name, lit_str(&v.value)));
                 } else if let Some(v) = self.lit_call(&x.value)? {
                     self.emit(ind, &format!("let {}: &'static str = {};", x.name, v)); // STR-LIT-1
+                } else if static_select(&x.value) {
+                    // LG7-12: a value `if` / `match` choosing static text, hand `let x: &'static str = if c { "a" } else { "b" };`
+                    let v = self.static_arm_e(&x.value)?;
+                    let v = v.strip_prefix('(').and_then(|v| v.strip_suffix(')')).map_or(v.clone(), str::to_string);
+                    self.emit(ind, &format!("let {}: &'static str = {};", x.name, v));
                 } else {
                     // R-6g9-19: the call of a static text fn
                     let v = self.e(&x.value)?;
@@ -5795,7 +5854,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Stmt::ExprStmt(ExprStmt { expr: Expr::Call(c), .. }) if crate::ast::ValueMatch::is_yield(c) => {
                 // P9a-6 remaining: the arm value of a value `match` printed through the statement form (tail expression)
                 let view = std::mem::take(&mut self.view_yield);
-                let t = if view { self.borrowed_value(&c.args[0]) } else { self.e(&c.args[0]) };
+                let st = std::mem::take(&mut self.static_yield); // LG7-12
+                let t = if view { self.borrowed_value(&c.args[0]) } else if st { self.static_arm_e(&c.args[0]) } else { self.e(&c.args[0]) };
+                self.static_yield = st;
                 self.view_yield = view;
                 let t = t?;
                 self.emit(ind, &t);
@@ -6199,6 +6260,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
     }
 
     /// R-6g9-19 (STR-LIT-1): a call of a lit_text_fn in a borrow position is its `&'static str` twin
+    /// R-6g8-3 (LG7-12): a result arm of a static text local's value: a literal, a static text call, a STR-LIT-1 twin
+    /// call, or a nested value `if` / `match` whose arms are printed the same way
+    fn static_arm_e(&mut self, e: &Expr) -> R<String> {
+        if let Some(s) = self.lit_call(e)? {
+            return Ok(s);
+        }
+        self.static_arm = matches!(e, Expr::StrLit(_)) || static_select(e);
+        let r = self.e(e);
+        self.static_arm = false;
+        r
+    }
+
     fn lit_call(&mut self, e: &Expr) -> R<Option<String>> {
         match e {
             Expr::Call(c) if self.lit_fns.contains(&c.name) => {
@@ -7119,9 +7192,30 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Expr::Move(x) => Ok(format!("::std::mem::take(&mut {}.{})", x.name, x.fields.join("."))),
             // G5 A0: never reaches the generator (the driver's A0 guard stops the program earlier)
             Expr::InoutArg(_) => Err("G5 inout argument reached the Rust generator".to_string()),
+            Expr::Call(c) if crate::ast::ValueIf::matches(c) && self.static_arm => {
+                // LG7-12 (R-6g8-3): only the result arms of a static text local's value are static
+                self.static_arm = false;
+                let yields = std::mem::take(&mut self.static_yield);
+                let cond = self.e(&c.args[0]);
+                self.static_yield = yields;
+                let then = self.static_arm_e(&c.args[1])?;
+                let els = self.static_arm_e(&c.args[2])?;
+                // a nested arm `if` or `match` prints without parentheses, an `else if` chain as hand Rust writes it
+                let bare = |v: &str| v.strip_prefix('(').and_then(|v| v.strip_suffix(')')).map(str::to_string);
+                let then = if static_select(&c.args[1]) { bare(&then).unwrap_or(then) } else { then };
+                let els = match bare(&els) {
+                    Some(v) if matches!(&c.args[2], Expr::Call(x) if crate::ast::ValueIf::matches(x)) => v,
+                    Some(v) if static_select(&c.args[2]) => format!("{{ {v} }}"),
+                    _ => format!("{{ {els} }}"),
+                };
+                Ok(format!("(if {} {{ {} }} else {})", cond?, then, els))
+            }
             Expr::Call(c) if crate::ast::ValueIf::matches(c) => Ok(format!("(if {} {{ {} }} else {{ {} }})",
                 self.e(&c.args[0])?, self.e(&c.args[1])?, self.e(&c.args[2])?)),
             Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
+                // LG7-12 (R-6g8-3): the arms of a static text local's value match are static, its scrutinee is not
+                let st = std::mem::take(&mut self.static_arm);
+                let yields = std::mem::replace(&mut self.static_yield, st);
                 // P9a-5: Rust's own value `match`; only the chosen arm runs. The `return` flag belongs to this match
                 // only (a nested match in its scrutinee or arms is not the whole value)
                 let sole_flag = std::mem::take(&mut self.value_sole);
@@ -7137,13 +7231,19 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let view = std::mem::replace(&mut self.value_view, !sole);
                     let r = self.stmt(&Stmt::Match(crate::ast::ValueMatch::as_match(c)), 0);
                     self.value_view = view;
+                    self.static_yield = yields;
                     let body = std::mem::replace(&mut self.out, saved);
                     r?;
                     return Ok(format!("({})", body.iter().map(|l| l.trim_start()).collect::<Vec<_>>().join(" ")));
                 }
+                self.static_yield = yields;
                 let mut out = format!("(match {} {{", self.e(&c.args[0])?);
                 for (a, v) in crate::ast::ValueMatch::arms(c).iter().zip(c.args[1..].iter()) {
-                    out.push_str(&format!(" {} => {{ {} }},", value_arm_pattern(a), self.e(v)?));
+                    let v = if st && static_select(v) {
+                        let t = self.static_arm_e(v)?;
+                        t.strip_prefix('(').and_then(|v| v.strip_suffix(')')).map_or(t.clone(), str::to_string)
+                    } else if st { self.static_arm_e(v)? } else { self.e(v)? };
+                    out.push_str(&format!(" {} => {{ {} }},", value_arm_pattern(a), v));
                 }
                 out.push_str(" })");
                 Ok(out)
@@ -7165,6 +7265,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 Ok(if x.value.starts_with('-') { format!("({}{ty})", x.value) } else { format!("{}{}", x.value, ty) })
             }
             Expr::BoolLit(x) => Ok((if x.value { "true" } else { "false" }).to_string()),
+            Expr::StrLit(x) if std::mem::take(&mut self.static_arm) => Ok(lit_str(&x.value)), // LG7-12
             Expr::StrLit(x) => Ok(format!("::std::string::String::from({})", lit_str(&x.value))), // G2 B2
             Expr::Var(x) if self.map_views.contains(&x.name)
                 || (self.inouts.contains(&x.name) && x.ty.as_deref().is_some_and(|t|

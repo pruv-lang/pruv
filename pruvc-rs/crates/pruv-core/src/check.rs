@@ -496,6 +496,11 @@ struct Checker {
     empty_views: HashSet<(i64, i64)>,
     /// R-6g9-3: the string literal checked next is a static text local's value
     static_lit: bool,
+    /// R-6g8-3 (LG7-12): the value `if` / `match` checked next is a static text local's value: its result arms (only)
+    /// are static text, so a literal arm charges no alloc
+    static_arms: bool,
+    /// LG7-12: per value `match` frame (as `value_arms`), whether its arms are static text
+    static_arm_frames: Vec<bool>,
     /// R-6g9-19: the function being checked is a static text fn (codegen::static_str_fn)
     static_fn: bool,
     /// SD-LANG-2 R-6t-4d: (callee, parameter index, line, col) of each fixed `[T; N]` place lent to an inout `[T]`
@@ -1929,6 +1934,8 @@ impl Checker {
             static_lets: HashSet::new(),
             empty_views: HashSet::new(),
             static_lit: false,
+            static_arms: false,
+            static_arm_frames: Vec::new(),
             static_fn: false,
             fixed_inout_lends: Vec::new(),
             map_roots: Vec::new(),
@@ -5832,9 +5839,12 @@ impl Checker {
                 } else {
                     // R-6g9-3: a static text local is the literal's read-only global
                     self.static_lit = matches!(s.value, Expr::StrLit(_)) && self.static_lets.contains(&s.name);
+                    // LG7-12: so is each result arm of a static text local's value `if` / `match`
+                    self.static_arms = crate::codegen::static_select(&s.value) && self.static_lets.contains(&s.name);
                     Self::narrow_elem_read(&mut s.value, &sty, scope);
                     let r = self.expect(&mut s.value, &sty, scope, false, None).map(|_| ());
                     self.static_lit = false;
+                    self.static_arms = false;
                     r
                 };
                 self.field_move = None;
@@ -8923,6 +8933,7 @@ impl Checker {
         let Expr::Call(call) = e else { unreachable!("value if") };
         let (line, col) = (call.line, call.col);
         self.static_lit = false;
+        let st = std::mem::take(&mut self.static_arms);
         let [cond, then, els] = call.args.as_mut_slice() else { unreachable!("value if arity") };
         self.expect(cond, &boolt(), scope, c, None)?;
         let t = match want {
@@ -8931,9 +8942,14 @@ impl Checker {
             None => self.expr(then, scope, c)?,
         };
         for arm in [&mut *then, &mut *els] {
-            self.static_lit = false;
+            // LG7-12 (R-6g8-3): a result arm of a static text local's value is static text too
+            self.static_lit = st && matches!(arm, Expr::StrLit(_));
+            self.static_arms = st && crate::codegen::static_select(arm);
             self.want_alloc(arm, &t); // `alloc` takes the arm type, as in a `let`
-            self.expect(arm, &t, scope, c, None)?;
+            let r = self.expect(arm, &t, scope, c, None);
+            self.static_lit = false;
+            self.static_arms = false;
+            r?;
         }
         // R-6w-3 (GAPFIX-14b S2): in a contract a value `if` is a z3 `ite` of an integer, bool or f64 value (the
         // types both run-time `requires` back ends join)
@@ -8963,6 +8979,7 @@ impl Checker {
     /// being the marker `@arm_value(e)`. With `want` every arm is checked against it, otherwise the first arm that is
     /// not a bare literal fixes the type and the bare literal arms are checked against it afterwards.
     fn value_match(&mut self, e: &mut Expr, want: Option<&GType>, scope: &Scope, c: bool) -> Res<GType> {
+        let stat = std::mem::take(&mut self.static_arms); // LG7-12: only the result arms keep it
         let Expr::Call(call) = e else { unreachable!("value match") };
         let (line, col) = (call.line, call.col);
         if c {
@@ -8992,7 +9009,7 @@ impl Checker {
         }
         if varms.iter().any(|a| slice_arm_shape(&a.ctor).is_some() || a.ctor == "()") {
             // P9a-6c: slice arms and a top-level tuple arm read the scrutinee place in the arm value
-            return self.value_place_match(e, want, scope, c);
+            return self.value_place_match(e, want, scope, c, stat);
         }
         let tuples: Vec<Vec<(String, TuplePat)>> = varms.iter().map(|a| a.binders.iter().zip(a.pats.iter())
             .filter_map(|(b, p)| p.clone().map(|p| (b.clone(), p))).collect()).collect();
@@ -9063,10 +9080,10 @@ impl Checker {
                     ty: None, targs: Some(vec![t.clone()]), inst: None });
                 let arm = |c: &str, bs: Vec<String>| crate::ast::ValueArm { enum_name: None, ctor: c.to_string(), binders: bs, pats: Vec::new() };
                 *e = crate::ast::ValueMatch::expr(line, col, some, vec![(arm("Some", vec![k]), chain), (arm("None", Vec::new()), none)]);
-                return self.value_relowered(e, want, scope, c);
+                return self.value_relowered(e, want, scope, c, stat);
             }
             *e = pat_value(&node, &call.args[0], &vals, &tuples, &vguards, line, col)?;
-            return self.value_relowered(e, want, scope, c);
+            return self.value_relowered(e, want, scope, c, stat);
         }
         self.static_lit = false;
         let mut m = crate::ast::ValueMatch::as_match(call);
@@ -9074,9 +9091,11 @@ impl Checker {
         // ownership pass consumes a `Result<_, String>` as the statement form does; other payloads are borrowed)
         let st = self.match_scrutinee(&mut m.scrutinee, scope)?;
         self.value_arms.push((want.cloned(), Vec::new(), 0));
+        self.static_arm_frames.push(stat);
         let mut sc = scope.clone();
         let r = self.match_arms(&mut m, &mut sc, st);
         let (t, mut deferred, _) = self.value_arms.pop().expect("value arm frame");
+        self.static_arm_frames.pop();
         r?;
         let Expr::Call(call) = e else { unreachable!("value match") };
         if m.borrow {
@@ -9120,16 +9139,19 @@ impl Checker {
 
     /// P9a-6: the value a lowered value `match` became (a value `match`, a value `if` or an arm value), checked
     /// as written there.
-    fn value_relowered(&mut self, e: &mut Expr, want: Option<&GType>, scope: &Scope, c: bool) -> Res<GType> {
+    fn value_relowered(&mut self, e: &mut Expr, want: Option<&GType>, scope: &Scope, c: bool, st: bool) -> Res<GType> {
+        self.static_arms = st && crate::codegen::static_select(e);
         match e {
             Expr::Call(x) if crate::ast::ValueMatch::matches(x) => self.value_match(e, want, scope, c),
             Expr::Call(x) if ValueIf::matches(x) => self.value_if(e, want, scope, c),
             _ => match want {
                 Some(w) => {
                     let w = w.clone();
-                    self.static_lit = false;
+                    self.static_lit = st && matches!(e, Expr::StrLit(_));
                     self.want_alloc(e, &w);
-                    self.expect(e, &w, scope, c, None)?;
+                    let r = self.expect(e, &w, scope, c, None);
+                    self.static_lit = false;
+                    r?;
                     Ok(w)
                 }
                 None => self.expr(e, scope, c),
@@ -9155,7 +9177,7 @@ impl Checker {
     /// P9a-6c: a value `match` of slice arms (R-6u-4) or of one top-level tuple arm (R-6u-1) over a place. A slice
     /// match is the value `if` chain on `len(s)` of the statement form, each arm value reading its binders as
     /// `s[i]` and its rest as `subview(s, k, len(s))`; a tuple arm reads its binders as component paths `t.0.1`.
-    fn value_place_match(&mut self, e: &mut Expr, want: Option<&GType>, scope: &Scope, c: bool) -> Res<GType> {
+    fn value_place_match(&mut self, e: &mut Expr, want: Option<&GType>, scope: &Scope, c: bool, st: bool) -> Res<GType> {
         let Expr::Call(call) = e else { unreachable!("value match") };
         let (line, col) = (call.line, call.col);
         let varms = crate::ast::ValueMatch::arms(call);
@@ -9194,7 +9216,7 @@ impl Checker {
             let mut v = vals[0].clone();
             reads.iter().for_each(|(n, r)| subst_var(&mut v, n, r));
             *e = v;
-            return self.value_relowered(e, want, scope, c);
+            return self.value_relowered(e, want, scope, c, st);
         }
         let fixed = t.fixed_parts().map(|(el, n)| (el.clone(), n));
         // the coverage rules are those of the statement form: check them on the equivalent statement match
@@ -9235,7 +9257,7 @@ impl Checker {
         };
         if fixed.is_some() || varms.len() == 1 {
             *e = arm_value(&varms[0], &vals[0])?;
-            return self.value_relowered(e, want, scope, c);
+            return self.value_relowered(e, want, scope, c, st);
         }
         let last = varms.len() - 1;
         let mut out = arm_value(&varms[last], &vals[last])?;
@@ -9246,7 +9268,7 @@ impl Checker {
             out = ValueIf::expr(line, col, cond, arm_value(a, v)?, out);
         }
         *e = out;
-        self.value_relowered(e, want, scope, c)
+        self.value_relowered(e, want, scope, c, st)
     }
 
     /// P9a-5: one arm value of the innermost value `match`, in the arm's scope.
@@ -9256,14 +9278,21 @@ impl Checker {
         frame.2 += 1;
         let want = frame.0.clone();
         self.static_lit = false;
+        let st = self.static_arm_frames.last() == Some(&true);
         match want {
             // LG7-4 (R-6g9-24): a nested value match in a view arm must be a view match too
             Some(t) if self.view_arms == Some(self.value_arms.len())
                 && matches!(e, Expr::Call(c) if crate::ast::ValueMatch::matches(c)) => self.view_match(e, &t, scope)?,
             Some(t) if self.view_arms == Some(self.value_arms.len()) => self.string_place_view_value(e, &t, scope, false)?,
             Some(t) => {
+                // LG7-12 (R-6g8-3): a result arm of a static text local's value match is static text too
+                self.static_lit = st && matches!(e, Expr::StrLit(_));
+                self.static_arms = st && crate::codegen::static_select(e);
                 self.want_alloc(e, &t);
-                self.expect(e, &t, scope, false, None)?;
+                let r = self.expect(e, &t, scope, false, None);
+                self.static_lit = false;
+                self.static_arms = false;
+                r?;
             }
             None if bare_lit(e) => {
                 self.value_arms.last_mut().expect("value arm frame").1.push(k);
@@ -12898,7 +12927,7 @@ pub(crate) fn pat_slot_names(slot: &str, out: &mut HashSet<String>) {
     go(&crate::ast::SubPat::decode(slot), out);
 }
 
-fn pat_tuple_names(p: &TuplePat, out: &mut HashSet<String>) {
+pub(crate) fn pat_tuple_names(p: &TuplePat, out: &mut HashSet<String>) {
     match p {
         TuplePat::Bind(_, _, n, _) => { out.insert(n.clone()); }
         TuplePat::Tuple(_, _, ps) => ps.iter().for_each(|q| pat_tuple_names(q, out)),

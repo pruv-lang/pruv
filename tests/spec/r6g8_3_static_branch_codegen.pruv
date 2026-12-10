@@ -1,0 +1,15 @@
+// spec: R-6g8-3 R-6g9-3 accept
+// LG7-12: a value `if` / `match` choosing static text binds `&'static str` in Rust and the chosen read-only global in
+// LLVM: no `alloc`, no copy, nothing freed
+pub enum Mode { Plain, Bold, Off }
+fn mode_tag(m: Mode) -> str {
+  match m { Mode::Plain => { return "p"; }, Mode::Bold => { return "bold"; }, Mode::Off => { return ""; }, }
+}
+pub fn tag_len(c: bool) -> usize {
+  let tag: str = if c { "a" } else { "bb" };
+  return len(tag);
+}
+pub fn word_len(m: Mode, c: bool) -> usize {
+  let word: str = match m { Mode::Plain => if c { "" } else { "plain" }, Mode::Bold => mode_tag(m), Mode::Off => "off", };
+  return len(word);
+}
