@@ -1,10 +1,10 @@
 // LMAP-TT output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<row>\t<aux>` line per case.
-// run.py's lair copy holds Lair 813f560de src/backend/path-compare.ts and project-relocate/map.ts as written (`.ts` added
+// run.py's lair copy holds Lair dc75b4738 src/backend/path-compare.ts and project-relocate/map.ts as written (`.ts` added
 // to relative imports), plus scope_ts.ts / spec_scope.ts: the exact source blocks of project-relocate/scope.ts
 // (validateRelocateTarget, countWithin, worktreeInside, liveWorktree, relocateScope, checkRelocateInside) after a preamble
 // standing in for the imports (WireError / wire, projectFolder, canonicalPath, validateProjectFolders, directoryExists).
 // spec_scope.ts is the same block with the spec withinPath of README.md KD-1 (both sides absolute). The judge runs as
-// linux with cwd '/'. Texts are `x` + UTF-8 hex, lists comma-joined or `_`.
+// linux with cwd '/'. Texts (ids and aux too) are `x` + UTF-8 hex, lists comma-joined or `_`.
 //   V  validateRelocateTarget -> L / S / O / N (the WireError key) or `-`; aux = the host's resolve(path)
 //   C  countWithin            -> the count
 //   S  relocateScope          -> <ids>|<rewritten>|<delegations>|<inside worktree ids>|<git root worktree ids>
@@ -48,9 +48,9 @@ function runCase(m, c) {
     const deps = { sessions, sessionFolders: none, worktrees: () => worktrees, schedules: none, sources: none, browserKeys: none,
       checkpointKeys: none, ruleTargetKeys: none, githubPrFolders: none };
     const r = m.relocateScope(deps, { id: c.projectId, path: c.from, folders: [] }, c.to);
-    const wid = list => lst(list.map(w => w.id));
+    const wid = list => lst(list.map(w => hx(w.id)));
     const gitIds = r.gitRoots.map(root => worktrees.find(w => w.kind === 'worktree' && w.stage !== 'removed' && w.sourceRoot === root).id);
-    return [[lst(r.sessionIds), r.counts.sessions, r.counts.delegations, wid(r.worktrees), lst(gitIds)].join('|'), ''];
+    return [[lst(r.sessionIds.map(hx)), r.counts.sessions, r.counts.delegations, wid(r.worktrees), lst(gitIds.map(hx))].join('|'), ''];
   }
   if (c.k === 'I') {
     const sessions = new Map(c.sessions.map(s => [s.id, { id: s.id, projectPath: s.projectPath }]));
@@ -69,6 +69,6 @@ const out = [];
 for (const c of cases) {
   const [a, aux] = runCase(ts, c);
   const [b] = runCase(spec, c);
-  out.push([a, b, a === b ? '' : (c.rel ? 'KD-1' : 'UNEXPLAINED'), aux].join('\t'));
+  out.push([a, b, a === b ? '' : (c.rel ? 'KD-1' : 'UNEXPLAINED'), hx(aux)].join('\t'));
 }
 process.stdout.write(out.join('\n') + '\n');

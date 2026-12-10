@@ -1,8 +1,8 @@
-// LMAP-TT hand Rust: the decision half of Lair 813f560de src/backend/project-relocate/scope.ts, front part
+// LMAP-TT / LMAP-ZQ hand Rust: the decision half of Lair dc75b4738 src/backend/project-relocate/scope.ts, front part
 // (validateRelocateTarget verdict order, countWithin, worktreeInside, relocateScope, the pick part of
 // checkRelocateInside). The host keeps every filesystem call (projectFolder / resolve / canonicalPath / statSync), the
 // WireError texts, the `deps` closures and validateProjectFolders, and passes materialised lists (README.md "Entries").
-// within_path / map_path are bench/l3/relocrows' functions, copied unchanged with the helpers they call. Bytes are
+// The block from the separator rule to within_path is bench/l3/relocrows' Rust-shape map_path, copied as is. Bytes are
 // walked as u8 with usize positions, never widened to i64 (LMAPHE-S1).
 #![allow(dead_code)]
 use std::collections::HashSet;
@@ -26,36 +26,43 @@ fn is_dotdot(p: &[u8], a: usize, b: usize) -> bool {
     b - a == 2 && p[a] == b'.' && p[a + 1] == b'.'
 }
 
-/// normalizeString: the kept segments of `p` as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
-/// segment unless there is none or it is '..' itself, and then stays only when `above_root`.
-fn norm_spans(p: &[u8], above_root: bool, lo: &mut Vec<usize>, hi: &mut Vec<usize>) {
+/// A kept path segment `[lo, hi)`.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub lo: usize,
+    pub hi: usize,
+}
+
+/// normalizeString: the kept segments of `p`. '.' and empty segments drop; '..' pops the last kept segment unless
+/// there is none or it is '..' itself, and then stays only when `above_root`.
+fn norm_spans(p: &[u8], above_root: bool) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
     let mut i = 0;
     while i <= p.len() {
         let e = seg_end(p, false, i);
         if is_dotdot(p, i, e) {
-            let k = lo.len();
-            if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
-                lo.truncate(k - 1);
-                hi.truncate(k - 1);
+            let k = spans.len();
+            if k > 0 && !is_dotdot(p, spans[k - 1].lo, spans[k - 1].hi) {
+                spans.truncate(k - 1);
             } else if above_root {
-                lo.push(i);
-                hi.push(e);
+                spans.push(Span { lo: i, hi: e });
             }
         } else if e > i && !(e - i == 1 && p[i] == b'.') {
-            lo.push(i);
-            hi.push(e);
+            spans.push(Span { lo: i, hi: e });
         }
         i = e + 1;
     }
+    spans
 }
 
-fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
+/// The spans joined by '/', appended to out.
+fn push_spans(mut out: String, p: &str, spans: &[Span]) -> String {
     let mut k = 0;
-    while k < lo.len() {
+    while k < spans.len() {
         if k > 0 {
             out.push('/');
         }
-        out.push_str(&p[lo[k]..hi[k]]);
+        out.push_str(&p[spans[k].lo..spans[k].hi]);
         k += 1;
     }
     out
@@ -63,11 +70,9 @@ fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
 
 /// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
 pub fn resolve_abs(p: &str) -> String {
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(p.as_bytes(), false, &mut lo, &mut hi);
+    let spans = norm_spans(p.as_bytes(), false);
     let out = String::from("/");
-    push_spans(out, p, &lo, &hi)
+    push_spans(out, p, &spans)
 }
 
 /// posix.normalize.
@@ -78,17 +83,15 @@ pub fn normalize(p: &str) -> String {
     }
     let abs = b[0] == b'/';
     let trailing = b[b.len() - 1] == b'/';
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(b, !abs, &mut lo, &mut hi);
-    if lo.is_empty() {
+    let spans = norm_spans(b, !abs);
+    if spans.is_empty() {
         if abs {
             return String::from("/");
         }
         return String::from(if trailing { "./" } else { "." });
     }
     let out = if abs { String::from("/") } else { String::new() };
-    let mut out = push_spans(out, p, &lo, &hi);
+    let mut out = push_spans(out, p, &spans);
     if trailing {
         out.push('/');
     }
@@ -212,11 +215,17 @@ pub struct Wt {
 }
 pub struct ScopeOut { pub session_ids: Vec<usize>, pub rewritten: usize, pub delegations: usize, pub inside: Vec<usize>, pub git_roots: Vec<usize> }
 
+fn opt_within(from: &str, root: &Option<String>) -> bool {
+    match root {
+        Some(r) => within(from, r),
+        None => false,
+    }
+}
+
 /// A worktree record with sourceRoot / prepRoot / dir / managedDir inside `from`.
 fn worktree_inside(from: &str, record: &Wt) -> bool {
     within(from, &record.source_root) || within(from, &record.dir)
-        || record.prep_root.as_deref().is_some_and(|root| within(from, root))
-        || record.managed_dir.as_deref().is_some_and(|dir| within(from, dir))
+        || opt_within(from, &record.prep_root) || opt_within(from, &record.managed_dir)
 }
 
 /// A session id with its row index: the comparator of a sort cannot capture the session list (GAPFIX5-C1), so the
@@ -225,6 +234,10 @@ struct IdKey { id: String, index: usize }
 
 fn by_id(a: &IdKey, b: &IdKey) -> std::cmp::Ordering {
     a.id.as_bytes().cmp(b.id.as_bytes())
+}
+
+fn copy_text(s: &str) -> String {
+    s.to_string()
 }
 
 /// relocateScope without the eleven other counts: affected sessions (indices sorted by id), rewritten, write
@@ -247,7 +260,7 @@ pub fn relocate_scope(project_id: &str, from: &str, to: &str, sessions: &[Sess],
         let moved = within(from, &session.project_path);
         let affected = session.project_id == project_id || moved || within(to, &session.project_path) || source_inside;
         if affected {
-            keys.push(IdKey { id: session.id.clone(), index: i });
+            keys.push(IdKey { id: copy_text(&session.id), index: i });
             if moved {
                 rewritten += 1;
             }
@@ -295,7 +308,7 @@ pub fn inside_paths(from: &str, to: &str, paths: &[String]) -> Vec<String> {
         if seen.contains(&mapped) {
             continue;
         }
-        seen.insert(mapped.clone());
+        seen.insert(copy_text(&mapped));
         out.push(mapped);
     }
     out
@@ -305,7 +318,7 @@ pub fn inside_paths(from: &str, to: &str, paths: &[String]) -> Vec<String> {
 pub fn mapped_folders(from: &str, to: &str, stored: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(stored.len());
     for path in stored {
-        out.push(if path.len() <= MAX_TEXT { map_path(from, to, path) } else { path.clone() });
+        out.push(if path.len() <= MAX_TEXT { map_path(from, to, path) } else { copy_text(path) });
     }
     out
 }
