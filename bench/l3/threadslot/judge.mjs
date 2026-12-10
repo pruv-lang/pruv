@@ -1,8 +1,9 @@
 // LMAP-DF output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
-// run.py's lair copy holds lair.ts: the exact source lines at 0db0d8f2 (src/shared/contracts.ts 472, 475, 478, 480, 482;
-// src/logic/engines.ts 4-6; src/shared/engine-text.ts 54-58 and 1229-1230; src/logic/records.ts 4, 7-9, 15-17;
-// src/backend/engine-names.ts 10-40), each asserted once, plus three glue lines run.py names (MODE_NAMES_* stubs, the
-// ENGINE_TEXT.names wrapper, and wire / wireKo stubs that keep the key and the params). Node strips the types.
+// run.py's lair copy holds lair.ts, cut by line number + sha256 from Lair dc75b4738: src/shared/contracts.ts 466, 469,
+// 472, 474, 476; src/logic/engines.ts 4-6; src/shared/engine-text.ts 54-58 and 1368-1369; src/logic/records.ts 4, 7-9,
+// 15-17; src/backend/engine-names.ts 10-40; plus the glue run.py names (MODE_NAMES_* stubs, the ENGINE_TEXT.names
+// wrapper, and wire / wireKo stubs that keep the key and the params). Node strips the types.
+// Case files name engines, languages, modes and kinds by position (kind -1 = undefined).
 // Encodings (harness.rs prints the same; texts hex UTF-8):
 //   C -> ENGINE_IDS | RETIRED_ENGINE_IDS | ENGINE_LABELS in ENGINE_IDS order | the 14 MODE_BLOCK_KEYS (research then plan,
 //        tool then the kinds)   (each `,`-joined)

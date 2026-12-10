@@ -1,55 +1,91 @@
-// LMAP-DF hand Rust (written first): Lair 0db0d8f2 src/logic/records.ts (copiedTurn, threadSlot, summarizesThread) and
-// src/backend/engine-names.ts (MODE_BLOCK_KEYS, the key choice half of modeBlockTitle, originLabel), with the
-// src/shared/contracts.ts tables (ENGINE_IDS, RETIRED_ENGINE_IDS, RETIRED_ENGINE_LABELS, ENGINE_LABELS, LAIR_ORIGIN) as
-// fns (LMAPAL-G2) and src/logic/engines.ts isRetiredEngine copied unchanged from bench/l3/mcpusable (LMAP-CB).
-// Codes: engine = the ENGINE_IDS position (codex 0 .. cursor 9); language 0 = 'ko', 1 = 'en'; mode 0 = research,
-// 1 = plan; kind -1 = undefined, else the ModeBlockKind position (checkDelegation 0, writeDelegation 1,
-// commandDelegation 2, fileChange 3, commandRun 4, mcpTool 5); a mode block key = mode * 7 + slot (tool 0, kind + 1).
+// LMAP-DF hand Rust (written first), re-pinned and re-shaped by LMAP-AAF: Lair dc75b4738 src/logic/records.ts
+// (copiedTurn, threadSlot, summarizesThread) and src/backend/engine-names.ts (MODE_BLOCK_KEYS, the key choice half of
+// modeBlockTitle, originLabel), with the src/shared/contracts.ts tables as fns and src/logic/engines.ts isRetiredEngine.
+// An absent `kind` / `account` / `tool` is None.
 #![allow(dead_code)]
 
-const RETIRED: usize = 0;
-
-// ---------------------------------------------------------------- contracts.ts tables (engine_id .. retired_index
-// copied unchanged from bench/l3/mcpusable/hand/mcpusable.rs)
-// ENGINE_IDS[k]
-pub fn engine_id(k: i64) -> String {
-    let names: [&str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-    String::from(names[k as usize])
+// ENGINE_IDS, in its order
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum Language { Ko, En }
+pub enum Mode { Research, Plan }
+pub enum BlockKind { CheckDelegation, WriteDelegation, CommandDelegation, FileChange, CommandRun, McpTool }
+// MODE_BLOCK_KEYS: per mode the tool key and the six kind keys
+pub enum ModeBlockKey {
+    ResearchTool, ResearchCheckDelegation, ResearchWriteDelegation, ResearchCommandDelegation, ResearchFileChange,
+    ResearchCommandRun, ResearchMcpTool,
+    PlanTool, PlanCheckDelegation, PlanWriteDelegation, PlanCommandDelegation, PlanFileChange, PlanCommandRun,
+    PlanMcpTool,
 }
 
-// ENGINE_IDS.length
-pub fn engine_count() -> i64 {
-    10
-}
-
-// RETIRED_ENGINE_IDS.length (the list is empty today; the walk in retired_index stays)
-pub fn retired_engine_count() -> i64 {
-    0
+// ---------------------------------------------------------------- contracts.ts tables
+fn engine_id(e: Engine) -> &'static str {
+    match e {
+        Engine::Codex => "codex",
+        Engine::Claude => "claude",
+        Engine::Agy => "agy",
+        Engine::Grok => "grok",
+        Engine::Opencode => "opencode",
+        Engine::Kiro => "kiro",
+        Engine::Qwen => "qwen",
+        Engine::Gemini => "gemini",
+        Engine::Copilot => "copilot",
+        Engine::Cursor => "cursor",
+    }
 }
 
 // ---------------------------------------------------------------- engines.ts isRetiredEngine
-// the RETIRED_ENGINE_IDS position of value, -1 when not retired (isRetiredEngine is `retired_index(..) >= 0`)
-pub fn retired_index(is_string: bool, value: &str) -> i64 {
-    // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
-    let names: [&str; 1] = ["none"];
-    if !is_string {
-        return -1;
-    }
-    let mut k = 0;
-    while k < RETIRED {
+// the RETIRED_ENGINE_IDS position of value (the list is empty today; the walk stays)
+fn retired_position(value: &str) -> Option<usize> {
+    let names: [&str; 0] = [""; 0];
+    let mut k: usize = 0;
+    while k < names.len() {
         if value == names[k] {
-            return k as i64;
+            return Some(k);
         }
         k += 1;
     }
-    -1
+    None
 }
 
-// ENGINE_LABELS[ENGINE_IDS[k]]
-pub fn engine_label(k: i64) -> String {
-    let labels: [&str; 10] = ["Codex", "Claude", "Antigravity", "Grok", "OpenCode", "Kiro", "Qwen Code", "Gemini CLI",
-                              "GitHub Copilot", "Cursor"];
-    String::from(labels[k as usize])
+// isRetiredEngine(id); None = `id` is not a string
+pub fn retired_index(id: &Option<String>) -> Option<usize> {
+    match id {
+        Some(value) => retired_position(value),
+        None => None,
+    }
+}
+
+// ENGINE_LABELS[e]
+fn engine_label(e: Engine) -> &'static str {
+    match e {
+        Engine::Codex => "Codex",
+        Engine::Claude => "Claude",
+        Engine::Agy => "Antigravity",
+        Engine::Grok => "Grok",
+        Engine::Opencode => "OpenCode",
+        Engine::Kiro => "Kiro",
+        Engine::Qwen => "Qwen Code",
+        Engine::Gemini => "Gemini CLI",
+        Engine::Copilot => "GitHub Copilot",
+        Engine::Cursor => "Cursor",
+    }
+}
+
+// the ENGINE_IDS member that `id` spells
+fn engine_of(id: &str) -> Option<Engine> {
+    match id {
+        "codex" => Some(Engine::Codex),
+        "claude" => Some(Engine::Claude),
+        "agy" => Some(Engine::Agy),
+        "grok" => Some(Engine::Grok),
+        "opencode" => Some(Engine::Opencode),
+        "kiro" => Some(Engine::Kiro),
+        "qwen" => Some(Engine::Qwen),
+        "gemini" => Some(Engine::Gemini),
+        "copilot" => Some(Engine::Copilot),
+        "cursor" => Some(Engine::Cursor),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------- records.ts
@@ -59,8 +95,8 @@ pub fn copied_turn(has_copied_from: bool, has_imported: bool) -> bool {
 }
 
 // `account ? `${engine}:${account}` : engine` (an empty account is falsy and adds no suffix)
-pub fn thread_slot(engine: i64, account: &Option<String>) -> String {
-    let mut s = engine_id(engine);
+pub fn thread_slot(engine: Engine, account: &Option<String>) -> String {
+    let mut s = String::from(engine_id(engine));
     if let Some(a) = account {
         if !a.is_empty() {
             s.push(':');
@@ -71,80 +107,88 @@ pub fn thread_slot(engine: i64, account: &Option<String>) -> String {
 }
 
 // engine === 'claude'
-pub fn summarizes_thread(engine: i64) -> bool {
-    engine == 1
+pub fn summarizes_thread(engine: Engine) -> bool {
+    matches!(engine, Engine::Claude)
 }
 
 // ---------------------------------------------------------------- engine-names.ts
-// MODE_BLOCK_KEYS[mode][slot] as one code-indexed table: key = mode * 7 + slot (tool 0, kind + 1)
-pub fn mode_block_key_name(key: i64) -> String {
-    let keys: [&str; 14] = [
-        "wireWork.activity.modeBlocked.research",
-        "wireWork.activity.modeBlocked.research.checkDelegation",
-        "wireWork.activity.modeBlocked.research.writeDelegation",
-        "wireWork.activity.modeBlocked.research.commandDelegation",
-        "wireWork.activity.modeBlocked.research.fileChange",
-        "wireWork.activity.modeBlocked.research.commandRun",
-        "wireWork.activity.modeBlocked.research.mcpTool",
-        "wireWork.activity.modeBlocked.plan",
-        "wireWork.activity.modeBlocked.plan.checkDelegation",
-        "wireWork.activity.modeBlocked.plan.writeDelegation",
-        "wireWork.activity.modeBlocked.plan.commandDelegation",
-        "wireWork.activity.modeBlocked.plan.fileChange",
-        "wireWork.activity.modeBlocked.plan.commandRun",
-        "wireWork.activity.modeBlocked.plan.mcpTool",
-    ];
-    String::from(keys[key as usize])
+// the MODE_BLOCK_KEYS text of a key
+pub fn mode_block_key_name(key: ModeBlockKey) -> &'static str {
+    match key {
+        ModeBlockKey::ResearchTool => "wireWork.activity.modeBlocked.research",
+        ModeBlockKey::ResearchCheckDelegation => "wireWork.activity.modeBlocked.research.checkDelegation",
+        ModeBlockKey::ResearchWriteDelegation => "wireWork.activity.modeBlocked.research.writeDelegation",
+        ModeBlockKey::ResearchCommandDelegation => "wireWork.activity.modeBlocked.research.commandDelegation",
+        ModeBlockKey::ResearchFileChange => "wireWork.activity.modeBlocked.research.fileChange",
+        ModeBlockKey::ResearchCommandRun => "wireWork.activity.modeBlocked.research.commandRun",
+        ModeBlockKey::ResearchMcpTool => "wireWork.activity.modeBlocked.research.mcpTool",
+        ModeBlockKey::PlanTool => "wireWork.activity.modeBlocked.plan",
+        ModeBlockKey::PlanCheckDelegation => "wireWork.activity.modeBlocked.plan.checkDelegation",
+        ModeBlockKey::PlanWriteDelegation => "wireWork.activity.modeBlocked.plan.writeDelegation",
+        ModeBlockKey::PlanCommandDelegation => "wireWork.activity.modeBlocked.plan.commandDelegation",
+        ModeBlockKey::PlanFileChange => "wireWork.activity.modeBlocked.plan.fileChange",
+        ModeBlockKey::PlanCommandRun => "wireWork.activity.modeBlocked.plan.commandRun",
+        ModeBlockKey::PlanMcpTool => "wireWork.activity.modeBlocked.plan.mcpTool",
+    }
 }
 
 // the key choice of modeBlockTitle: a non-empty tool -> the tool key (the host fills { tool: redact(tool) }); else a
 // present kind -> that kind's key; else the tool key (the host fills { tool: '' }). README: how the host reads it.
-pub fn mode_block_key(mode: i64, tool: &Option<String>, kind: i64) -> i64 {
-    let base = mode * 7;
+pub fn mode_block_key(mode: Mode, tool: &Option<String>, kind: Option<BlockKind>) -> ModeBlockKey {
+    let mut picked = kind;
     if let Some(t) = tool {
         if !t.is_empty() {
-            return base;
+            picked = None;
         }
     }
-    if kind >= 0 {
-        return base + 1 + kind;
+    match mode {
+        Mode::Research => match picked {
+            None => ModeBlockKey::ResearchTool,
+            Some(BlockKind::CheckDelegation) => ModeBlockKey::ResearchCheckDelegation,
+            Some(BlockKind::WriteDelegation) => ModeBlockKey::ResearchWriteDelegation,
+            Some(BlockKind::CommandDelegation) => ModeBlockKey::ResearchCommandDelegation,
+            Some(BlockKind::FileChange) => ModeBlockKey::ResearchFileChange,
+            Some(BlockKind::CommandRun) => ModeBlockKey::ResearchCommandRun,
+            Some(BlockKind::McpTool) => ModeBlockKey::ResearchMcpTool,
+        },
+        Mode::Plan => match picked {
+            None => ModeBlockKey::PlanTool,
+            Some(BlockKind::CheckDelegation) => ModeBlockKey::PlanCheckDelegation,
+            Some(BlockKind::WriteDelegation) => ModeBlockKey::PlanWriteDelegation,
+            Some(BlockKind::CommandDelegation) => ModeBlockKey::PlanCommandDelegation,
+            Some(BlockKind::FileChange) => ModeBlockKey::PlanFileChange,
+            Some(BlockKind::CommandRun) => ModeBlockKey::PlanCommandRun,
+            Some(BlockKind::McpTool) => ModeBlockKey::PlanMcpTool,
+        },
     }
-    base
 }
 
-// N.retired(name) of src/shared/engine-text.ts 1229-1230 per language
-pub fn retired_label(name: &str, language: i64) -> String {
+// N.retired(name) of src/shared/engine-text.ts 1368-1369 per language
+pub fn retired_label(name: &str, language: Language) -> String {
     let mut s = String::from(name);
-    if language == 0 {
-        s.push_str("(지원 끝)");
-    } else {
-        s.push_str(" (retired)");
+    match language {
+        Language::Ko => s.push_str("(지원 끝)"),
+        Language::En => s.push_str(" (retired)"),
     }
     s
 }
 
 // an ENGINE_IDS member -> its ENGINE_LABELS text; a retired id -> N.retired(its label); LAIR_ORIGIN -> N.lairOrigin;
 // anything else unchanged
-pub fn origin_label(id: &str, language: i64) -> String {
-    let names: [&str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-    let mut k = 0;
-    while k < 10 {
-        if id == names[k] {
-            return engine_label(k as i64);
-        }
-        k += 1;
+pub fn origin_label(id: &str, language: Language) -> String {
+    if let Some(e) = engine_of(id) {
+        return String::from(engine_label(e));
     }
-    let r = retired_index(true, id);
-    if r >= 0 {
-        // RETIRED_ENGINE_LABELS in RETIRED_ENGINE_IDS order (the placeholder 'none' -> '')
-        let retired_labels: [&str; 1] = [""];
-        return retired_label(retired_labels[r as usize], language);
+    if let Some(r) = retired_position(id) {
+        // RETIRED_ENGINE_LABELS in RETIRED_ENGINE_IDS order (empty today)
+        let retired_labels: [&str; 0] = [""; 0];
+        return retired_label(retired_labels[r], language);
     }
     if id == "lair" {
-        if language == 0 {
-            return String::from("운영 Lair");
+        match language {
+            Language::Ko => return String::from("운영 Lair"),
+            Language::En => return String::from("Lair (production)"),
         }
-        return String::from("Lair (production)");
     }
     String::from(id)
 }
