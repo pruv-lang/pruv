@@ -20,7 +20,7 @@ A port of the whole of Lair `src/logic/schedule-details.ts` (26 lines, Lair comm
 | `is_failure_word(&str)` over `fail` / `timeout` / `unobservable` | a `match` on `Fail` / `Timeout`; `unobservable` no longer counts |
 | `schedule_failure_unseen_pair(.., has_result, result_text, ..)` | removed (it worked around LG-OPT-STR, now closed) |
 
-`RunResult` is `Okay, Empty, Fail, Timeout, Other`. The first variant is not called `Ok` because that is a parse error in Pruv (LMAPPLAN131-G1).
+`RunResult` is `Ok, Empty, Fail, Timeout, Other`.
 
 What the host does:
 - Maps `localState?.lastResult` to `RunResult`; any string outside `SCHEDULE_AUTO_RESULTS` (such as a stored `unobservable`) is `Other`.

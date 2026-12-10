@@ -49,7 +49,7 @@ macro_rules! host {
         // the host mapping of `localState.lastResult`
         fn $result(text: &str) -> $lane::RunResult {
             match text {
-                "ok" => $lane::RunResult::Okay,
+                "ok" => $lane::RunResult::Ok,
                 "empty" => $lane::RunResult::Empty,
                 "fail" => $lane::RunResult::Fail,
                 "timeout" => $lane::RunResult::Timeout,

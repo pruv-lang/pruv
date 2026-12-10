@@ -8,10 +8,10 @@ pub enum RunEvent {
     Latest,
 }
 
-// SCHEDULE_AUTO_RESULTS, plus `Other` for any stored string outside it (`Ok` is spelled `Okay` as in root.pruv)
+// SCHEDULE_AUTO_RESULTS, plus `Other` for any stored string outside it
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunResult {
-    Okay,
+    Ok,
     Empty,
     Fail,
     Timeout,
