@@ -1,8 +1,7 @@
-// LMAP-DT output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<lair>\t<spec>` line per case.
-// run.py's lair copy holds lair.ts: glue lines (a `wire` / `WireError` stub: the i18n key builder and the error type
-// are host side, not ported) and the exact Lair 74dc1179 lines of RUNNING (requests/common.ts l13) and deleteBlocker /
-// keptFilesOf (session-delete-block.ts l6-36), each asserted line by line against the source. Only types are erased
-// (Node type stripping).
+// LMAP-DT / LMAP-ABM output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case.
+// run.py's lair copy holds lair.ts: glue (host-side `wire` / `WireError` stubs) and the exact Lair dc75b4738 ranges of
+// src/backend/requests/common.ts and src/backend/session-delete-block.ts, each asserted by line number and sha256
+// (run.py RANGES). Only types are erased (Node type stripping).
 // Encodings (harness.rs prints the same): `D` -> the block code (README table, 0 none); `F` -> the kept files' indices
 // in the flat host layout (turns' lists, queue items' lists, pendingAttachments, excludedScenes), `-` none.
 // The spec column is the same for `D`; for `F` it folds ids with ASCII A-Z only (KD-1), the port's rule.

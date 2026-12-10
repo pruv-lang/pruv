@@ -1,9 +1,8 @@
-// LMAP-DN output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>` line per case on stdout.
+// LMAP-DN / LMAP-ABL output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>` line per case.
 // run.py's lair copy holds lair.ts: one glue line (a `wire` stub: the i18n key builder is host text, not ported) and the
-// exact Lair 2b94c19e lines of RUNNING (requests/common.ts l13), ATTACHMENTS_PER_REQUEST (shared/session-run.ts l7),
-// SESSION_RUN_BLOCK_CODES (shared/session-run.ts l15), livePending / waitingKind (pending-approval.ts l6-21) and
-// ENDING_TEXT / ENDING_WIRE / sessionRunOf (backend/session-run.ts l9, l12, l15-20), each asserted line by line against
-// the source. Only types are erased (Node type stripping).
+// exact Lair dc75b4738 ranges of src/backend/requests/common.ts, src/shared/session-run.ts,
+// src/backend/pending-approval.ts and src/backend/session-run.ts, each asserted by line number and sha256 (run.py
+// RANGES). Only types are erased (Node type stripping).
 // Encodings (harness.rs prints the same): `R` -> 1 / 0; `P` -> the pending approval's index in last.approvals (-1 none);
 // `K` -> 0 undefined, 1 'approval', 2 'question'; `S` -> `<block code or -1>|<attachSlots>`; `C` -> `16|8`.
 // Codes are README.md's tables.

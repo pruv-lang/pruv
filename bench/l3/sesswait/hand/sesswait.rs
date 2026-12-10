@@ -1,135 +1,121 @@
-// LMAP-DN hand Rust: Lair 2b94c19e src/backend/pending-approval.ts (livePending, waitingKind) with RUNNING
+// LMAP-DN / LMAP-ABL hand Rust: Lair dc75b4738 src/backend/pending-approval.ts (livePending, waitingKind) with RUNNING
 // (src/backend/requests/common.ts l13), and src/backend/session-run.ts (sessionRunOf) with ATTACHMENTS_PER_REQUEST and
-// SESSION_RUN_BLOCK_CODES (src/shared/session-run.ts l7, l15). The host passes the last turn's status (-1 no turn) and
-// its approvals as parallel status / kind code slices; texts and wire keys stay on the host. root.pruv has the same fns
-// in the same order.
+// SESSION_RUN_BLOCK_CODES (src/shared/session-run.ts l7, l15). The host passes the last turn's status (None: no turn)
+// and its approvals; texts and wire keys stay on the host. root.pruv has the same types and fns in the same order.
 
-// ---------------------------------------------------------------- codes (fixed tables as fns)
-// TurnStatus codes of bench/l3/subidle (LMAP-CZ): running 0, waiting-approval 1, stopping 2, completed 3, failed 4,
-// interrupted 5, unknown 6. RUNNING = {'running', 'waiting-approval', 'stopping'}.
-fn turn_running() -> i64 {
-    0
-}
+// ---------------------------------------------------------------- types
+/// Turn status (the order of bench/l3/subidle).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
 
-fn turn_waiting_approval() -> i64 {
-    1
-}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ApprovalStatus { Pending, Accepted, Declined, Expired }
 
-fn turn_stopping() -> i64 {
-    2
-}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ApprovalKind { Command, FileChange, Question, Elicitation, BrowserOrigin, BrowserHandoff, BrowserAction, McpTool, AppAction }
 
-// Approval status ['pending', 'accepted', 'declined', 'expired']: 'pending'
-fn approval_pending() -> i64 {
-    0
-}
+#[derive(Clone, Copy, Debug)]
+pub struct Approval { pub status: ApprovalStatus, pub kind: ApprovalKind }
 
-// Approval kind ['command', 'file-change', 'question', 'elicitation', 'browser-origin', 'browser-handoff',
-// 'browser-action', 'mcp-tool', 'app-action']: 'question' and 'elicitation'
-fn kind_question() -> i64 {
-    2
-}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TerminalState { Working, Waiting, Asking, Ended }
 
-fn kind_elicitation() -> i64 {
-    3
-}
+/// An engine terminal; `state` is None when the field is absent.
+#[derive(Clone, Copy, Debug)]
+pub struct Terminal { pub state: Option<TerminalState> }
 
-// waitingKind result: undefined 0, 'approval' 1, 'question' 2
-fn wait_none() -> i64 {
-    0
-}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WaitingKind { Approval, Question }
 
-fn wait_approval() -> i64 {
-    1
-}
+/// The order of SESSION_RUN_BLOCK_CODES.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RunBlock { Foreign, RestartRequired, Folder, EngineRetired, EngineUnknown, ResultUnknown, Ending, Storage }
 
-fn wait_question() -> i64 {
-    2
-}
-
-// ATTACHMENTS_PER_REQUEST (src/shared/session-run.ts l7)
-pub fn attachments_per_request() -> i64 {
+// ---------------------------------------------------------------- ATTACHMENTS_PER_REQUEST
+pub fn attachments_per_request() -> usize {
     16
 }
 
-// SESSION_RUN_BLOCK_CODES (src/shared/session-run.ts l15): foreign 0, restart-required 1, folder 2, engine-retired 3,
-// engine-unknown 4, result-unknown 5, ending 6, storage 7; no block -1
-pub fn block_code_count() -> i64 {
-    8
-}
-
-fn block_ending() -> i64 {
-    6
-}
-
-fn block_storage() -> i64 {
-    7
-}
-
-fn block_none() -> i64 {
-    -1
-}
-
 // ---------------------------------------------------------------- RUNNING.has(status)
-pub fn is_running(status: i64) -> bool {
-    status == turn_running() || status == turn_waiting_approval() || status == turn_stopping()
+pub fn is_running(status: TurnStatus) -> bool {
+    status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping
 }
 
 // ---------------------------------------------------------------- livePending
-// last && RUNNING.has(last.status) ? last.approvals?.find(item => item.status === 'pending') : undefined
-// The index of that approval (-1 none); last_status -1 is "no turn".
-pub fn live_pending(last_status: i64, approval_status: &[i64]) -> i64 {
-    if last_status < 0 || !is_running(last_status) {
-        return -1;
-    }
-    let mut k = 0;
-    while k < approval_status.len() {
-        if approval_status[k] == approval_pending() {
-            return k as i64;
+// The index of the first pending approval of a running last turn.
+pub fn live_pending(last: Option<TurnStatus>, approvals: &[Approval]) -> Option<usize> {
+    match last {
+        None => {
+            return None;
         }
-        k += 1;
+        Some(s) => {
+            if !is_running(s) {
+                return None;
+            }
+        }
     }
-    -1
+    let n = approvals.len();
+    let mut i = 0;
+    while i < n {
+        if approvals[i].status == ApprovalStatus::Pending {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 // ---------------------------------------------------------------- waitingKind
-pub fn waiting_kind(has_terminal: i64, terminal_asking: i64, last_status: i64, approval_status: &[i64],
-                    approval_kind: &[i64]) -> i64 {
-    if has_terminal != 0 {
-        if terminal_asking != 0 {
-            return wait_approval();
+pub fn waiting_kind(terminal: Option<Terminal>, last: Option<TurnStatus>, approvals: &[Approval]) -> Option<WaitingKind> {
+    match terminal {
+        Some(t) => {
+            match t.state {
+                Some(s) => {
+                    if s == TerminalState::Asking {
+                        return Some(WaitingKind::Approval);
+                    }
+                }
+                None => {}
+            }
+            return None;
         }
-        return wait_none();
+        None => {}
     }
-    let i = live_pending(last_status, approval_status);
-    if i < 0 {
-        return wait_none();
+    match live_pending(last, approvals) {
+        None => {
+            return None;
+        }
+        Some(i) => {
+            let kind = approvals[i].kind;
+            if kind == ApprovalKind::Elicitation || kind == ApprovalKind::Question {
+                return Some(WaitingKind::Question);
+            }
+            return Some(WaitingKind::Approval);
+        }
     }
-    let kind = approval_kind[i as usize];
-    if kind == kind_elicitation() || kind == kind_question() {
-        return wait_question();
-    }
-    wait_approval()
 }
 
 // ---------------------------------------------------------------- sessionRunOf
-// input.locked ?? (input.ending ? ending : undefined) ?? (input.storageError ? storage : undefined), as a code
-pub fn run_block(locked_code: i64, ending: i64, storage_error_empty: i64) -> i64 {
-    if locked_code >= 0 {
-        return locked_code;
+// input.locked ?? (input.ending ? ending : undefined) ?? (input.storageError ? storage : undefined)
+pub fn run_block(locked: Option<RunBlock>, ending: bool, storage_error_empty: bool) -> Option<RunBlock> {
+    match locked {
+        Some(b) => {
+            return Some(b);
+        }
+        None => {}
     }
-    if ending != 0 {
-        return block_ending();
+    if ending {
+        return Some(RunBlock::Ending);
     }
-    if storage_error_empty == 0 {
-        return block_storage();
+    if !storage_error_empty {
+        return Some(RunBlock::Storage);
     }
-    block_none()
+    None
 }
 
 // Math.max(0, ATTACHMENTS_PER_REQUEST - input.pending)
 pub fn attach_slots(pending: i64) -> i64 {
-    let left = attachments_per_request() - pending;
+    let left = attachments_per_request() as i64 - pending;
     if left < 0 {
         return 0;
     }

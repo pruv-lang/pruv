@@ -1,156 +1,129 @@
-// LMAP-DT hand Rust: Lair 74dc1179 src/backend/session-delete-block.ts (deleteBlocker l6, keptFilesOf l24) with RUNNING
-// (src/backend/requests/common.ts l13). The host passes its flags, the session's compactions / turns / delegations as
-// parallel code slices and the four attachment lists laid out in order as ids + copy flags; texts, wire keys and the
-// WireError stay on the host. root.pruv has the same fns in the same order. README.md has the code tables.
+// LMAP-DT / LMAP-ABM hand Rust: Lair dc75b4738 src/backend/session-delete-block.ts (deleteBlocker l6, keptFilesOf l41)
+// with RUNNING (src/backend/requests/common.ts l13). The host passes its flags, the session's compactions / turns /
+// delegations and the four attachment lists laid out in order as one list; texts, wire keys and the WireError stay on
+// the host. root.pruv has the same types and fns in the same order.
 use std::collections::HashSet;
 
-// ---------------------------------------------------------------- codes (fixed tables as fns)
-// TurnStatus codes of bench/l3/subidle (LMAP-CZ): running 0, waiting-approval 1, stopping 2, completed 3, failed 4,
-// interrupted 5, unknown 6. RUNNING = {'running', 'waiting-approval', 'stopping'}. Copied unchanged from LMAP-DN
-// bench/l3/sesswait.
-fn turn_running() -> i64 {
-    0
-}
+// ---------------------------------------------------------------- types
+/// Turn status (the order of bench/l3/subidle). Copied from bench/l3/sesswait (LMAP-ABL).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
 
-fn turn_waiting_approval() -> i64 {
-    1
-}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompStatus { Running, Completed, Failed, Interrupted, Unknown }
 
-fn turn_stopping() -> i64 {
-    2
-}
+/// `kind?: 'summary'`
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompKind { Summary }
 
-// Compaction status ['running', 'completed', 'failed', 'interrupted', 'unknown'] and delegation status ['running',
-// 'completed', 'failed', 'timeout', 'stopped', 'interrupted', 'unknown']: 'running' is 0 in both
-fn compaction_running() -> i64 {
-    0
-}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DelegStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
 
-fn delegation_running() -> i64 {
-    0
-}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode { Reference, Copy }
 
-// Compaction kind: absent 0, 'summary' 1
-fn kind_summary() -> i64 {
-    1
-}
+/// Why a session cannot be deleted now, in deleteBlocker's order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeleteBlock { Backup, Importing, Preparing, RestartSummary, HandoffSummary, Compacting, Running, Delegation, PendingResult }
 
-// Block codes (deleteBlocker's order): none 0, backup 1, importing 2, preparing 3, restartSummary 4,
-// handoffSummary 5, compacting 6, running 7, delegation 8, pendingResult 9
-fn block_none() -> i64 {
-    0
-}
+/// The host's flags; `delegation_running` and `pending_result` are the answers of its two callbacks.
+#[derive(Clone, Copy, Debug)]
+pub struct DeleteState { pub backing_up: bool, pub importing: bool, pub preparing: bool, pub active: bool, pub delegation_running: bool, pub pending_result: bool }
 
-fn block_backup() -> i64 {
-    1
-}
+#[derive(Clone, Copy, Debug)]
+pub struct Compaction { pub status: CompStatus, pub restart: bool, pub kind: Option<CompKind> }
 
-fn block_importing() -> i64 {
-    2
-}
+#[derive(Clone, Copy, Debug)]
+pub struct Turn { pub status: TurnStatus }
 
-fn block_preparing() -> i64 {
-    3
-}
+#[derive(Clone, Copy, Debug)]
+pub struct Delegation { pub status: DelegStatus }
 
-fn block_restart_summary() -> i64 {
-    4
-}
+#[derive(Clone, Debug)]
+pub struct Attachment { pub id: String, pub mode: Mode }
 
-fn block_handoff_summary() -> i64 {
-    5
-}
-
-fn block_compacting() -> i64 {
-    6
-}
-
-fn block_running() -> i64 {
-    7
-}
-
-fn block_delegation() -> i64 {
-    8
-}
-
-fn block_pending_result() -> i64 {
-    9
-}
-
-// ---------------------------------------------------------------- RUNNING.has(status) (LMAP-DN, unchanged)
-pub fn is_running(status: i64) -> bool {
-    status == turn_running() || status == turn_waiting_approval() || status == turn_stopping()
+// ---------------------------------------------------------------- RUNNING.has(status) (bench/l3/sesswait, unchanged)
+pub fn is_running(status: TurnStatus) -> bool {
+    status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping
 }
 
 // ---------------------------------------------------------------- deleteBlocker
-// session.compactions?.find(item => item.status === 'running'): its index, -1 none
-fn first_running_compaction(comp_status: &[i64]) -> i64 {
-    let mut k = 0;
-    while k < comp_status.len() {
-        if comp_status[k] == compaction_running() {
-            return k as i64;
+// session.compactions?.find(item => item.status === 'running'): its index
+fn first_running_compaction(compactions: &[Compaction]) -> Option<usize> {
+    let n = compactions.len();
+    let mut i = 0;
+    while i < n {
+        if compactions[i].status == CompStatus::Running {
+            return Some(i);
         }
-        k += 1;
+        i += 1;
     }
-    -1
+    None
 }
 
 // session.turns.some(turn => RUNNING.has(turn.status))
-fn any_turn_running(turn_status: &[i64]) -> bool {
-    let mut k = 0;
-    while k < turn_status.len() {
-        if is_running(turn_status[k]) {
+fn any_turn_running(turns: &[Turn]) -> bool {
+    let n = turns.len();
+    let mut i = 0;
+    while i < n {
+        if is_running(turns[i].status) {
             return true;
         }
-        k += 1;
+        i += 1;
     }
     false
 }
 
 // (session.delegations ?? []).some(item => item.status === 'running')
-fn any_delegation_running(deleg_status: &[i64]) -> bool {
-    let mut k = 0;
-    while k < deleg_status.len() {
-        if deleg_status[k] == delegation_running() {
+fn any_delegation_running(delegations: &[Delegation]) -> bool {
+    let n = delegations.len();
+    let mut i = 0;
+    while i < n {
+        if delegations[i].status == DelegStatus::Running {
             return true;
         }
-        k += 1;
+        i += 1;
     }
     false
 }
 
-pub fn delete_block(backing_up: i64, importing: i64, preparing: i64, comp_status: &[i64], comp_restart: &[i64],
-                    comp_kind: &[i64], active: i64, turn_status: &[i64], deleg_status: &[i64], deleg_running_host: i64,
-                    pending_result: i64) -> i64 {
-    if backing_up != 0 {
-        return block_backup();
+pub fn delete_block(state: DeleteState, compactions: &[Compaction], turns: &[Turn], delegations: &[Delegation]) -> Option<DeleteBlock> {
+    if state.backing_up {
+        return Some(DeleteBlock::Backup);
     }
-    if importing != 0 {
-        return block_importing();
+    if state.importing {
+        return Some(DeleteBlock::Importing);
     }
-    if preparing != 0 {
-        return block_preparing();
+    if state.preparing {
+        return Some(DeleteBlock::Preparing);
     }
-    let r = first_running_compaction(comp_status);
-    if r >= 0 {
-        if comp_restart[r as usize] != 0 {
-            return block_restart_summary();
+    match first_running_compaction(compactions) {
+        Some(r) => {
+            if compactions[r].restart {
+                return Some(DeleteBlock::RestartSummary);
+            }
+            match compactions[r].kind {
+                Some(k) => {
+                    if k == CompKind::Summary {
+                        return Some(DeleteBlock::HandoffSummary);
+                    }
+                }
+                None => {}
+            }
+            return Some(DeleteBlock::Compacting);
         }
-        if comp_kind[r as usize] == kind_summary() {
-            return block_handoff_summary();
-        }
-        return block_compacting();
+        None => {}
     }
-    if active != 0 || any_turn_running(turn_status) {
-        return block_running();
+    if state.active || any_turn_running(turns) {
+        return Some(DeleteBlock::Running);
     }
-    if any_delegation_running(deleg_status) || deleg_running_host != 0 {
-        return block_delegation();
+    if any_delegation_running(delegations) || state.delegation_running {
+        return Some(DeleteBlock::Delegation);
     }
-    if pending_result != 0 {
-        return block_pending_result();
+    if state.pending_result {
+        return Some(DeleteBlock::PendingResult);
     }
-    block_none()
+    None
 }
 
 // ---------------------------------------------------------------- keptFilesOf
@@ -177,17 +150,19 @@ fn lower_into(mut buf: String, id: &str) -> String {
 // The copy-mode attachments of turns, queue items, pendingAttachments and excludedScenes (the host lays the four lists
 // out in that order), first seen per lower-case id: the indices of the kept files in first-seen order. A new key moves
 // the buffer into the set and starts a fresh one.
-pub fn kept_files(ids: &[String], copy: &[i64]) -> Vec<i64> {
+pub fn kept_files(files: &[Attachment]) -> Vec<usize> {
     let mut seen: HashSet<String> = HashSet::new();
-    let mut out: Vec<i64> = Vec::new();
+    let mut out: Vec<usize> = Vec::new();
     let mut buf = String::new();
+    let n = files.len();
     let mut i = 0;
-    while i < ids.len() {
-        if copy[i] != 0 {
-            buf = lower_into(buf, &ids[i]);
+    while i < n {
+        let f = &files[i];
+        if f.mode == Mode::Copy {
+            buf = lower_into(buf, &f.id);
             if !seen.contains(buf.as_str()) {
                 seen.insert(buf);
-                out.push(i as i64);
+                out.push(i);
                 buf = String::new();
             }
         }

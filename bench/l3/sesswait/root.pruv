@@ -1,190 +1,149 @@
-// LMAP-DN: Lair 2b94c19e src/backend/pending-approval.ts (livePending l9, waitingKind l16) with RUNNING
-// (src/backend/requests/common.ts l13), and src/backend/session-run.ts (sessionRunOf l15) with ATTACHMENTS_PER_REQUEST
-// and SESSION_RUN_BLOCK_CODES (src/shared/session-run.ts l7, l15); ported from hand/sesswait.rs with the same fns in
-// the same order. The host passes the last turn's status (-1 no turn) and its approvals as parallel status / kind code
-// views; texts and wire keys stay on the host. README.md has the code tables.
+// LMAP-DN / LMAP-ABL: Lair dc75b4738 src/backend/pending-approval.ts (livePending, waitingKind) with RUNNING
+// (src/backend/requests/common.ts l13), and src/backend/session-run.ts (sessionRunOf) with ATTACHMENTS_PER_REQUEST and
+// SESSION_RUN_BLOCK_CODES (src/shared/session-run.ts l7, l15); the same types and fns in the same order as
+// hand/sesswait.rs. The host passes the last turn's status (None: no turn) and its approvals; texts and wire keys stay
+// on the host.
 
-// ---------------------------------------------------------------- codes (fixed tables as fns)
-// TurnStatus codes of bench/l3/subidle (LMAP-CZ): running 0, waiting-approval 1, stopping 2, completed 3, failed 4,
-// interrupted 5, unknown 6. RUNNING = {'running', 'waiting-approval', 'stopping'}.
-fn turn_running() -> i64
-  ensures result == 0
-{
-  return 0;
-}
+// ---------------------------------------------------------------- types
+// Turn status (the order of bench/l3/subidle).
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
 
-fn turn_waiting_approval() -> i64
-  ensures result == 1
-{
-  return 1;
-}
+pub enum ApprovalStatus { Pending, Accepted, Declined, Expired }
 
-fn turn_stopping() -> i64
-  ensures result == 2
-{
-  return 2;
-}
+pub enum ApprovalKind { Command, FileChange, Question, Elicitation, BrowserOrigin, BrowserHandoff, BrowserAction, McpTool, AppAction }
 
-// Approval status ['pending', 'accepted', 'declined', 'expired']: 'pending'
-fn approval_pending() -> i64
-  ensures result == 0
-{
-  return 0;
-}
+pub struct Approval { status: ApprovalStatus, kind: ApprovalKind }
 
-// Approval kind ['command', 'file-change', 'question', 'elicitation', 'browser-origin', 'browser-handoff',
-// 'browser-action', 'mcp-tool', 'app-action']: 'question' and 'elicitation'
-fn kind_question() -> i64
-  ensures result == 2
-{
-  return 2;
-}
+pub enum TerminalState { Working, Waiting, Asking, Ended }
 
-fn kind_elicitation() -> i64
-  ensures result == 3
-{
-  return 3;
-}
+// An engine terminal; `state` is None when the field is absent.
+pub struct Terminal { state: Option<TerminalState> }
 
-// waitingKind result: undefined 0, 'approval' 1, 'question' 2
-fn wait_none() -> i64
-  ensures result == 0
-{
-  return 0;
-}
+pub enum WaitingKind { Approval, Question }
 
-fn wait_approval() -> i64
-  ensures result == 1
-{
-  return 1;
-}
+// The order of SESSION_RUN_BLOCK_CODES.
+pub enum RunBlock { Foreign, RestartRequired, Folder, EngineRetired, EngineUnknown, ResultUnknown, Ending, Storage }
 
-fn wait_question() -> i64
-  ensures result == 2
-{
-  return 2;
-}
-
-// ATTACHMENTS_PER_REQUEST (src/shared/session-run.ts l7)
-pub fn attachments_per_request() -> i64
+// ---------------------------------------------------------------- ATTACHMENTS_PER_REQUEST
+pub fn attachments_per_request() -> usize
   ensures result == 16
 {
   return 16;
 }
 
-// SESSION_RUN_BLOCK_CODES (src/shared/session-run.ts l15): foreign 0, restart-required 1, folder 2, engine-retired 3,
-// engine-unknown 4, result-unknown 5, ending 6, storage 7; no block -1
-pub fn block_code_count() -> i64
-  ensures result == 8
-{
-  return 8;
-}
-
-fn block_ending() -> i64
-  ensures result == 6
-{
-  return 6;
-}
-
-fn block_storage() -> i64
-  ensures result == 7
-{
-  return 7;
-}
-
-fn block_none() -> i64
-  ensures result == -1
-{
-  return -1;
-}
-
 // ---------------------------------------------------------------- RUNNING.has(status)
-pub fn is_running(status: i64) -> bool
-  ensures result == (status == 0 || status == 1 || status == 2)
+pub fn is_running(status: TurnStatus) -> bool
+  ensures result == (status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping)
 {
-  return status == turn_running() || status == turn_waiting_approval() || status == turn_stopping();
+  return status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping;
 }
 
 // ---------------------------------------------------------------- livePending
-// last && RUNNING.has(last.status) ? last.approvals?.find(item => item.status === 'pending') : undefined
-// The index of that approval (-1 none); last_status -1 is "no turn".
-pub fn live_pending(last_status: i64, approval_status: [i64]) -> i64
-  ensures -1 <= result && result < len(approval_status)
-  ensures !(last_status == 0 || last_status == 1 || last_status == 2) ==> result == -1
-  ensures result >= 0 ==> (approval_status[result] == 0 && (forall j in 0..result: approval_status[j] != 0))
-  ensures (last_status == 0 || last_status == 1 || last_status == 2) ==>
-    ((result == -1) == (forall j in 0..len(approval_status): approval_status[j] != 0))
+// The index of the first pending approval of a running last turn.
+pub fn live_pending(last: Option<TurnStatus>, approvals: Vec<Approval>) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(approvals)
+  ensures is_some(result) ==> approvals[some_val(result)].status == ApprovalStatus::Pending
+  ensures is_some(result) ==> (forall j in 0..i64(some_val(result)): approvals[j].status != ApprovalStatus::Pending)
+  ensures !is_some(last) ==> !is_some(result)
+  ensures (is_some(last) && !(some_val(last) == TurnStatus::Running || some_val(last) == TurnStatus::WaitingApproval
+    || some_val(last) == TurnStatus::Stopping)) ==> !is_some(result)
+  ensures (is_some(last) && (some_val(last) == TurnStatus::Running || some_val(last) == TurnStatus::WaitingApproval
+    || some_val(last) == TurnStatus::Stopping)) ==>
+    ((!is_some(result)) == (forall j in 0..len(approvals): approvals[j].status != ApprovalStatus::Pending))
 {
-  if last_status < 0 || !is_running(last_status) {
-    return -1;
-  }
-  let mut k: i64 = 0;
-  while k < len(approval_status)
-    invariant 0 <= k && k <= len(approval_status)
-    invariant forall j in 0..k: approval_status[j] != 0
-    decreases len(approval_status) - k
-  {
-    if approval_status[k] == approval_pending() {
-      return k;
+  match last {
+    None => {
+      return None;
     }
-    k = k + 1;
+    Some(s) => {
+      if !is_running(s) {
+        return None;
+      }
+    }
   }
-  return -1;
+  let n: usize = len(approvals);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(approvals)
+    invariant forall j in 0..i64(i): approvals[j].status != ApprovalStatus::Pending
+    decreases n - i
+  {
+    if vec_get::<Approval>(approvals, i).status == ApprovalStatus::Pending {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
 }
 
 // ---------------------------------------------------------------- waitingKind
 // session.terminal ? (state === 'asking' ? 'approval' : undefined) : the live pending approval's kind
 // ('elicitation' / 'question' -> 'question', any other -> 'approval'), undefined when none
-pub fn waiting_kind(has_terminal: i64, terminal_asking: i64, last_status: i64, approval_status: [i64],
-                    approval_kind: [i64]) -> i64
-  requires len(approval_status) == len(approval_kind)
-  ensures 0 <= result && result <= 2
-  ensures (has_terminal != 0 && terminal_asking != 0) ==> result == 1
-  ensures (has_terminal != 0 && terminal_asking == 0) ==> result == 0
-  ensures (has_terminal == 0 && !(last_status == 0 || last_status == 1 || last_status == 2)) ==> result == 0
-  ensures (has_terminal == 0 && (last_status == 0 || last_status == 1 || last_status == 2)) ==>
-    ((result == 0) == (forall j in 0..len(approval_status): approval_status[j] != 0))
-  ensures (has_terminal == 0 && (last_status == 0 || last_status == 1 || last_status == 2)
-    && len(approval_status) > 0 && approval_status[0] == 0) ==>
-    (result == 2) == (approval_kind[0] == 2 || approval_kind[0] == 3)
+pub fn waiting_kind(terminal: Option<Terminal>, last: Option<TurnStatus>, approvals: Vec<Approval>) -> Option<WaitingKind>
+  ensures (is_some(terminal) && some_val(terminal).state == Some(TerminalState::Asking)) ==>
+    result == Some(WaitingKind::Approval)
+  ensures (is_some(terminal) && some_val(terminal).state != Some(TerminalState::Asking)) ==> !is_some(result)
+  ensures (!is_some(terminal) && !is_some(last)) ==> !is_some(result)
+  ensures (!is_some(terminal) && is_some(last) && !(some_val(last) == TurnStatus::Running
+    || some_val(last) == TurnStatus::WaitingApproval || some_val(last) == TurnStatus::Stopping)) ==> !is_some(result)
+  ensures (!is_some(terminal) && is_some(last) && (some_val(last) == TurnStatus::Running
+    || some_val(last) == TurnStatus::WaitingApproval || some_val(last) == TurnStatus::Stopping)) ==>
+    ((!is_some(result)) == (forall j in 0..len(approvals): approvals[j].status != ApprovalStatus::Pending))
+  ensures (!is_some(terminal) && is_some(last) && (some_val(last) == TurnStatus::Running
+    || some_val(last) == TurnStatus::WaitingApproval || some_val(last) == TurnStatus::Stopping)
+    && len(approvals) > 0 && approvals[0].status == ApprovalStatus::Pending) ==>
+    (result == Some(WaitingKind::Question)) == (approvals[0].kind == ApprovalKind::Question
+    || approvals[0].kind == ApprovalKind::Elicitation)
 {
-  if has_terminal != 0 {
-    if terminal_asking != 0 {
-      return wait_approval();
+  match terminal {
+    Some(t) => {
+      match t.state {
+        Some(s) => {
+          if s == TerminalState::Asking {
+            return Some(WaitingKind::Approval);
+          }
+        }
+        None => {}
+      }
+      return None;
     }
-    return wait_none();
+    None => {}
   }
-  let i: i64 = live_pending(last_status, approval_status);
-  if i < 0 {
-    return wait_none();
+  match live_pending(last, approvals) {
+    None => {
+      return None;
+    }
+    Some(i) => {
+      let kind: ApprovalKind = vec_get::<Approval>(approvals, i).kind;
+      if kind == ApprovalKind::Elicitation || kind == ApprovalKind::Question {
+        return Some(WaitingKind::Question);
+      }
+      return Some(WaitingKind::Approval);
+    }
   }
-  let kind: i64 = approval_kind[i];
-  if kind == kind_elicitation() || kind == kind_question() {
-    return wait_question();
-  }
-  return wait_approval();
 }
 
 // ---------------------------------------------------------------- sessionRunOf
-// input.locked ?? (input.ending ? ending : undefined) ?? (input.storageError ? storage : undefined), as a code;
-// locked_code is the locked block's code (-1 absent), storage_error_empty is 1 when storageError is ''.
-pub fn run_block(locked_code: i64, ending: i64, storage_error_empty: i64) -> i64
-  requires -1 <= locked_code && locked_code < 8
-  ensures locked_code >= 0 ==> result == locked_code
-  ensures (locked_code < 0 && ending != 0) ==> result == 6
-  ensures (locked_code < 0 && ending == 0 && storage_error_empty == 0) ==> result == 7
-  ensures (locked_code < 0 && ending == 0 && storage_error_empty != 0) ==> result == -1
+// input.locked ?? (input.ending ? ending : undefined) ?? (input.storageError ? storage : undefined)
+pub fn run_block(locked: Option<RunBlock>, ending: bool, storage_error_empty: bool) -> Option<RunBlock>
+  ensures is_some(locked) ==> result == locked
+  ensures (!is_some(locked) && ending) ==> result == Some(RunBlock::Ending)
+  ensures (!is_some(locked) && !ending && !storage_error_empty) ==> result == Some(RunBlock::Storage)
+  ensures (!is_some(locked) && !ending && storage_error_empty) ==> !is_some(result)
 {
-  if locked_code >= 0 {
-    return locked_code;
+  match locked {
+    Some(b) => {
+      return Some(b);
+    }
+    None => {}
   }
-  if ending != 0 {
-    return block_ending();
+  if ending {
+    return Some(RunBlock::Ending);
   }
-  if storage_error_empty == 0 {
-    return block_storage();
+  if !storage_error_empty {
+    return Some(RunBlock::Storage);
   }
-  return block_none();
+  return None;
 }
 
 // Math.max(0, ATTACHMENTS_PER_REQUEST - input.pending); pending is an integer with 16 - pending a JS safe integer
@@ -194,7 +153,7 @@ pub fn attach_slots(pending: i64) -> i64
   ensures pending <= 16 ==> result == 16 - pending
   ensures pending > 16 ==> result == 0
 {
-  let left: i64 = attachments_per_request() - pending;
+  let left: i64 = i64(attachments_per_request()) - pending;
   if left < 0 {
     return 0;
   }
