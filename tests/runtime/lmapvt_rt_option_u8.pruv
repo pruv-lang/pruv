@@ -1,9 +1,10 @@
 // LG7-10 R-6p-5e: `Option<u8>` (hand Rust themeread `channel -> Option<u8>`) as a result, local, read parameter,
 // struct field, tuple and enum payload; under Some the payload is 0..=255 (used in a proof below).
-struct Rgb { r: Option<u8>, g: Option<u8> }
-enum Chan { Got(x: Option<u8>), Missing }
+// LG7-11: `channel`, `unit`, `same`, `swap` and `pick_unit` are host entries (rs/llvm `PruvOption<u8>`: tag byte, payload byte).
+pub struct Rgb { r: Option<u8>, g: Option<u8> }
+pub enum Chan { Got(x: Option<u8>), Missing }
 
-fn channel(x: i64) -> Option<u8>
+pub fn channel(x: i64) -> Option<u8>
   ensures is_some(result) == (0 <= x && x <= 255)
   ensures is_some(result) ==> i64(some_val(result)) == x
 {
@@ -24,16 +25,27 @@ fn add(a: Option<u8>, b: Option<u8>) -> i64 ensures -1 <= result && result <= 51
   }
 }
 
-fn unit(o: Option<u8>) -> i64
+pub fn unit(o: Option<u8>) -> i64
   ensures -1 <= result && result <= 255
   ensures is_some(o) ==> result == i64(some_val(o))
 {
   match o { Some(v) => { return i64(v); } None => { return -1; } }
 }
 
+pub fn same(o: Option<u8>) -> Option<u8> ensures result == o { return o; }
+
 fn pick(c: Chan) -> Option<u8> {
   match c { Chan::Got(x) => { return x; } Chan::Missing => { return None::<u8>; } }
 }
+
+// a value-enum field keeps the record on the R-6p-9 word serialization (GAPFIX-17)
+pub enum Kind { A(v: i64), B }
+pub struct Tagged { k: Kind, o: Option<u8> }
+pub fn tagged_unit(t: Tagged) -> i64 { return unit(t.o); }
+
+pub fn swap(c: Rgb) -> Rgb { return Rgb { r: c.g, g: c.r }; }
+
+pub fn pick_unit(c: Chan) -> i64 { return unit(pick(c)); }
 
 pub fn run(x: i64) -> i64 {
   let o: Option<u8> = channel(x);

@@ -3892,8 +3892,9 @@ runtime|runtime/lmapvb_rt_some_field_key [--no-verify]	2 cases: exit 2	llvm=ab29
 runtime|runtime/lmapvb_rt_some_field_key [default]	2 cases: exit 2	llvm=0a21adf7c611	rust=4998517e35fe
 runtime|runtime/lmapvn_rt_some_vec_keys [--no-verify]	2 cases: exit 2	llvm=c819859da503	rust=e92e92800035
 runtime|runtime/lmapvn_rt_some_vec_keys [default]	2 cases: exit 2	llvm=77725f6a0e61	rust=69a3449be39e
-runtime|runtime/lmapvt_rt_option_u8 [--no-verify]	2 cases: exit 2	llvm=d35877a31bfb	rust=f846d6e09df2
-runtime|runtime/lmapvt_rt_option_u8 [default]	2 cases: exit 2	llvm=00a3fb7ea7f3	rust=f9aa29590f60
+runtime|runtime/lmapvt_rt_option_u8 [--no-verify]	2 cases: exit 2	llvm=9b749f9796a0	rust=8b1cb5517957
+runtime|runtime/lmapvt_rt_option_u8 [default]	2 cases: exit 2	llvm=5601af5c9502	rust=8e7bc5a6fdf6
+runtime|runtime/lmapvt_rt_option_u8_tag	2 cases: exit 2	llvm=3e3d6428f0df	rust=fab0b29e332d
 runtime|runtime/lmapxh_rt_nested_record_text [--no-verify]	2 cases: exit 2	llvm=d59f52a14793	rust=e9eec23cc55b
 runtime|runtime/lmapxh_rt_nested_record_text [default]	2 cases: exit 2	llvm=b761c03bae11	rust=cf4c3bc45c2b
 runtime|runtime/lmapxh_rt_record_text_view [--no-verify]	2 cases: exit 2	llvm=81c06745eec6	rust=327f8ba2f6fd

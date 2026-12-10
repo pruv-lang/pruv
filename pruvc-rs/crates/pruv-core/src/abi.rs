@@ -824,7 +824,7 @@ impl<'a> RecordScan<'a> {
         if let Some(record) = host_record_any(self.tt, ty) {
             self.fields(&lty(ty), ptr, &record.fields, 0, check, region);
         } else if let Some(elem) = host_option_payload(ty) {
-            if crate::intwidth::is_wide_arg(elem) {
+            if crate::intwidth::is_wide_arg(elem) || elem == "u8" {
                 if matches!(check, RecordCheck::Tags | RecordCheck::Argument) { self.tag(ptr, 2, check, true); }
                 return;
             }

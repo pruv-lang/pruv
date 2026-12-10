@@ -1,1 +1,1 @@
-{"backend": "llvm", "stage": "codegen", "code": "unsupported_type", "line": 3}
+{"backend": "llvm", "gen_regex": ["define void @pruv_abi_channel\\(i64 %a\\.x, ptr %out\\)", "store \\{ i1, i8 \\} %result\\.value, ptr %out"]}

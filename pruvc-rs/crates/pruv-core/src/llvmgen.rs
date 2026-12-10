@@ -194,7 +194,8 @@ pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
 
 pub(crate) fn wide_option(ty: &str) -> bool {
     // GAPFIX-16 (LMAPPLAN103-G1): `Option<f64>` takes the same native tag + slot form (`PruvOption<f64>`)
-    host_option_payload(ty).is_some_and(|t| crate::intwidth::is_wide_arg(t) || t == "f64")
+    // LG7-11 R-6p-5g: `Option<u8>` too (`PruvOption<u8>`: tag byte at 0, payload byte at 1, size 2, align 1)
+    host_option_payload(ty).is_some_and(|t| crate::intwidth::is_wide_arg(t) || t == "f64" || t == "u8")
 }
 
 // Shared by declaration legality, vector elements and inout state. Entry-only field forms
@@ -243,7 +244,7 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
     let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty) || f.ty == "f64" && f64_ok
         || host_vec_enum(tt, &f.ty).is_some() || record_vector_field(tt, &f.ty, path, forms)
         || host_option_payload(&f.ty).is_some_and(|t|
-            matches!(t, "i64" | "bool" | "string") || t == "f64" && f64_ok || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path, forms).is_some()
+            matches!(t, "i64" | "bool" | "string") || t == "f64" && f64_ok || crate::intwidth::is_wide_arg(t) || t == "u8" || record_on_path(tt, t, path, forms).is_some()
                 || enum_options && enum_on_path(tt, t, path).is_some())
         || direct(f, path)
         || enum_on_path(tt, &f.ty, path).is_some()
@@ -15924,14 +15925,6 @@ pub fn gen_llvm_with_specializations(
                     crate::emit_common::has_int_sig(&rest, table, true)
                 }
         } {
-            // LG7-10 R-6p-5e: an `Option<u8>` in a host entry signature has no rs/llvm host layout yet (LG7-11)
-            if std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| t.contains("option<u8>")) {
-                return Err(GenError::Diag(crate::diagnostic::PruvError::new(
-                    "codegen", f.line, f.col, "unsupported_type",
-                    "an Option<u8> host entry parameter or result has no rs/llvm host layout yet (LG7-11)",
-                    "use the Rust backend, or keep Option<u8> inside internal functions",
-                )));
-            }
             return Err(GenError::Diag(crate::diagnostic::PruvError::new(
                 "codegen", f.line, f.col, "small_int_unsupported",
                 crate::emit_common::SMALL_INT_HOST_MESSAGE, "use the Rust backend",

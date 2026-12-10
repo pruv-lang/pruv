@@ -1,0 +1,4 @@
+// LG7-11 R-6p-5g: the raw rs/llvm entry checks the `Option<u8>` tag byte is 0 or 1 before reading the payload
+pub fn unit(o: Option<u8>) -> i64 {
+  match o { Some(v) => { return i64(v); } None => { return -1; } }
+}
