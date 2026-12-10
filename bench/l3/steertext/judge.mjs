@@ -2,85 +2,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { join as joinPath } from 'node:path';
 
-const [lair, seed, count, runner, lane] = process.argv.slice(2);
-
-// Exact ec8f9b03 source lines of src/remote/phone-delegation.ts (escapes keep the Korean text).
-const excerpts = [
-  ["src/remote/phone-delegation.ts", 54, [
-    "export const DELEGATION_STEER_PAGE_CHARS = 32 * 1024;",
-  ]],
-  ["src/remote/phone-delegation.ts", 56, [
-    "const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;",
-    "const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;",
-  ]],
-  ["src/remote/phone-delegation.ts", 64, [
-    "export async function delegationSteerText(args: { sessionId: string; turnId: string; steerId: string; offset?: number }, host: Pick<DelegationApplyHost, 'view'>): Promise<Json> {",
-    "  const result = await host.view({ kind: 'delegation-steer-text', sessionId: args.sessionId, turnId: args.turnId, steerId: args.steerId }) as DelegationSteerText;",
-    "  const full = result.text;",
-    "  let start = Math.min(args.offset ?? 0, full.length);",
-    "  if (start > 0 && start < full.length && isLowSurrogate(full.charCodeAt(start)) && isHighSurrogate(full.charCodeAt(start - 1))) start -= 1;",
-    "  let end = Math.min(start + DELEGATION_STEER_PAGE_CHARS, full.length);",
-    "  if (end < full.length && isHighSurrogate(full.charCodeAt(end - 1)) && isLowSurrogate(full.charCodeAt(end))) end -= 1;",
-    "  const out: Json = { text: full.slice(start, end), blocks: result.blocks, offset: start };",
-    "  if (end < full.length) out.nextOffset = end;",
-    "  if (result.missing) out.missing = true;",
-    "  if (result.estimated) out.estimated = true;",
-    "  return out;",
-    "}",
-  ]],
-  ["src/remote/phone-delegation.ts", 105, [
-    "export async function delegationDirect(args: DelegationDirectArgs, host: DelegationDirectHost): Promise<Json> {",
-    "  const snapshot = await host.change('delegate-direct', { sessionId: args.sessionId, clientRequestId: args.clientRequestId, task: args.task,",
-    "    ...(args.target !== undefined ? { target: args.target } : {}), ...(args.role !== undefined ? { role: args.role } : {}), ...(args.mode !== undefined ? { mode: args.mode } : {}),",
-    "    ...(args.folder !== undefined ? { folder: args.folder } : {}), ...(args.timeoutMinutes !== undefined ? { timeoutMinutes: args.timeoutMinutes } : {}),",
-    "    ...(args.continue !== undefined ? { continue: args.continue } : {}) }) as Snapshot;",
-    "  const session = snapshot?.session;",
-    "  const found = session && session.id === args.sessionId ? (session.delegations ?? []).find(item => item.direct?.clientRequestId === args.clientRequestId) : undefined;",
-    "  if (!found) throw host.lost();",
-    "  return { sessionId: args.sessionId, clientRequestId: args.clientRequestId, delegationId: found.id, delegation: delegationOf(found, host.contract) };",
-    "}",
-  ]],
-  ["src/remote/phone-delegation.ts", 117, [
-    "const retryTails = new Map<string, Promise<unknown>>();",
-  ]],
-  ["src/remote/phone-delegation.ts", 125, [
-    "export async function delegationRetry(args: { sessionId: string; delegationId: string }, host: DelegationDirectHost): Promise<Json> {",
-    "  const key = JSON.stringify([args.sessionId, args.delegationId]);",
-    "  const run = async (): Promise<Json> => {",
-    "    const before = new Set(await host.delegationIds(args.sessionId));",
-    "    const snapshot = await host.change('delegation-retry', { sessionId: args.sessionId, delegationId: args.delegationId }) as Snapshot;",
-    "    const session = snapshot?.session;",
-    "    const list = session && session.id === args.sessionId ? session.delegations ?? [] : [];",
-    "    const source = list.find(item => item.id === args.delegationId);",
-    "    if (!source) throw host.lost();",
-    "    if (source.pendingApproval) throw host.waiting();",
-    "    const origin = source.retryOf ?? source.id;",
-    "    const fresh = list.filter(item => !before.has(item.id) && (item.retryOf ?? item.id) === origin);",
-    "    if (fresh.length !== 1) throw host.lost();",
-    "    const created = fresh[0];",
-    "    return { sessionId: args.sessionId, sourceDelegationId: args.delegationId, delegationId: created.id, delegation: delegationOf(created, host.contract) };",
-    "  };",
-    "  const previous = retryTails.get(key);",
-    "  const turn = (previous ?? Promise.resolve()).catch(() => undefined).then(run);",
-    "  retryTails.set(key, turn);",
-    "  try { return await turn; }",
-    "  finally { if (retryTails.get(key) === turn) retryTails.delete(key); }",
-    "}",
-  ]],
-];
-
-const sourceLines = readFileSync(joinPath(lair, 'src/remote/phone-delegation.ts'), 'utf8').split(/\r?\n/);
-const pieces = new Map(excerpts.map(([file, first, lines]) => {
-  lines.forEach((line, i) => assert.equal(sourceLines[first - 1 + i], line, file + ':' + (first + i)));
-  return [first, lines.join('\n')];
-}));
+// `cut` is the judged text of src/remote/phone-delegation.ts, cut by line number and hash-checked by run.py.
+const [cut, seed, count, runner, lane] = process.argv.slice(2);
 const strip = text => stripTypeScriptTypes(text, { mode: 'strip' });
 
 // Host facts are fakes: delegationOf keeps the record (the judge maps it back to its index), lost / waiting are tagged errors.
-const order = [54, 56, 64, 105, 117, 125];
-const code = order.map(first => pieces.get(first)).join('\n').replace(/^export /gm, '');
+const code = readFileSync(cut, 'utf8').replace(/^export /gm, '');
 const L = new Function('delegationOf',
   strip(code) + '\nreturn { DELEGATION_STEER_PAGE_CHARS, delegationSteerText, delegationDirect, delegationRetry };')((item) => ({ item }));
 assert.equal(L.DELEGATION_STEER_PAGE_CHARS, 32768);
@@ -203,8 +131,9 @@ async function retryCase(label, list, beforeIds, delegationId, sessionId = 's', 
   const source = view.find(item => item.id === delegationId);
   const origin = source ? source.retryOf ?? source.id : undefined;
   const before = new Set(beforeIds);
-  add(label, row('R', flag(source), flag(source?.pendingApproval), csv(view.map(item => flag(before.has(item.id)))),
-    csv(view.map(item => flag(source && (item.retryOf ?? item.id) === origin)))), expected, Number);
+  // Source: 0 missing, 1 pending, 2 ready; one `<was_before><same_lineage>` word per record
+  add(label, row('R', !source ? 0 : source.pendingApproval ? 1 : 2,
+    csv(view.map(item => `${flag(before.has(item.id))}${flag(source && (item.retryOf ?? item.id) === origin)}`))), expected, Number);
 }
 const rec = (id, retryOf, pending) => ({ id, ...(retryOf ? { retryOf } : {}), ...(pending ? { pendingApproval: { id: 'p' } } : {}) });
 await retryCase('retry missing source', [rec('b')], ['b'], 'a');
@@ -226,8 +155,29 @@ for (let i = 0; i < Number(count); i++) {
   await retryCase('random retry/' + i, list, beforeIds, next() % 8 ? pick(list.length ? list : [rec('a')]).id : 'none', 's', next() % 9 ? 's' : 'z');
 }
 
+// fixed cases (LMAPWXWY-T1): boundaries the random generators rarely make; no generator state is used
+const randomAndEdge = cases.length;
+{
+  const full = 'a'.repeat(32768);
+  const pair = '\u{1f600}';
+  for (const [name, text, offset] of [
+    ['empty@0', '', 0], ['empty@1', '', 1], ['at-end', 'abc', 3], ['far-past-end', 'abc', 2 ** 31],
+    ['low-unit', 'a' + pair + 'b', 2], ['page-exact', full, 0], ['page-exact-plus', full + 'b', 0],
+    ['straddle-32768', 'a'.repeat(32767) + pair + 'b', 0]]) await pageCase('fixed/' + name, text, offset);
+  const hit = id => ({ id, direct: { clientRequestId: 'r' } });
+  const miss = id => ({ id, direct: { clientRequestId: 'q' } });
+  for (const [name, list] of [['none', []], ['one', [hit('a')]], ['first', [hit('a'), miss('b'), miss('c')]],
+    ['last', [miss('a'), miss('b'), hit('c')]], ['two', [miss('a'), hit('b'), hit('c')]]]) await directCase('fixed/direct-' + name, list, 's', 's', 'r');
+  for (const [name, list, before] of [['no-records', [], []], ['missing', [rec('b')], ['b']],
+    ['pending', [rec('a', null, true)], ['a']], ['zero-fresh', [rec('a')], ['a']],
+    ['one-fresh-last', [rec('a'), rec('b', 'a'), rec('n', 'a')], ['a', 'b']],
+    ['one-fresh-first', [rec('n', 'a'), rec('a')], ['a']], ['two-fresh', [rec('a'), rec('n', 'a'), rec('m', 'a')], ['a']],
+    ['other-lineage', [rec('a'), rec('n', 'z')], ['a']]]) await retryCase('fixed/retry-' + name, list, before, 'a');
+}
+const fixed = cases.length - randomAndEdge;
+
 if (!runner) {
-  console.log(cases.length + ' fixtures generated from pinned Lair excerpts');
+  console.log(cases.length + ' fixtures generated from the pinned Lair lines (' + fixed + ' fixed)');
 } else {
   assert.ok(lane === 'hand' || lane === 'pruv');
   const run = spawnSync(runner, ['cases'], { input: cases.map(c => c.input).join('\n') + '\n', encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
