@@ -1,17 +1,18 @@
-"""LMAP-DG runner: generated cases (the count, the group order, every table row, both run lists, both menu modes, every
-id and unknown ids for the lookup) judged by Node on the Lair source at 125f84be (src/shared/commands.ts, line 5 stubbed),
-hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; perf cells M / L against
-hand (command_index 10,000 / 1,000,000 calls, menu_command_ids 10,000 / 1,000,000 calls over both modes).
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
+"""LMAP-DG / LMAP-YU runner: generated cases (the count, the group order, every table row, both run lists, both menu
+modes, every id and unknown ids for the lookup, fixed control-character cases) judged by Node on the Lair source at
+dc75b4738 (src/shared/commands.ts, line 5 stubbed), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
+root.pruv; a structure check; perf cells (index and menu M / L, ai M) against hand: time, allocations, peak heap,
+max RSS. LAIR_REPO names the Lair checkout.
+usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells a,b] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, statistics, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '125f84be'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -20,7 +21,8 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
-ap.add_argument('--cells', default='M,L', help='perf cells: M (10,000 calls) and L (1,000,000 calls)')
+ap.add_argument('--cells', default='index-M,index-L,menu-M,menu-L,ai-M',
+                help='perf cells: M is 10,000 calls a round, L 1,000,000')
 ap.add_argument('--lair-copy', help='a folder holding src/shared/commands.ts at LAIR_COMMIT, same relative path '
                 '(lanes without the Lair repo)')
 ap.add_argument('--mutants', help='a slice a:b of MUTANTS')
@@ -33,7 +35,7 @@ ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/cmdt
 
 # ---------------------------------------------------------------- the lair copy
 CMD = 'src/shared/commands.ts'
-WHOLE = (CMD, 348, '763f0459a4685221')            # line count and sha256 prefix of the text
+WHOLE = (CMD, 349, '833f9eb2861d9855')            # line count and sha256 prefix of the text
 STUB_LINE = (5, "import { CAPTURE_DEFAULT_KEYS } from './keybindings';",
              "const CAPTURE_DEFAULT_KEYS = { capture: 'capture-key', record: 'record-key' };")
 
@@ -91,7 +93,10 @@ INHERITED = ['toString', '__proto__', 'constructor', 'hasOwnProperty', 'valueOf'
              'propertyIsEnumerable', 'toLocaleString', '__defineGetter__', '__lookupGetter__', '__defineSetter__',
              '__lookupSetter__', 'length', 'prototype', 'name']
 ODD = ['', ' ', '-', 'role:undo', 'role:minimize', 'desktop.menu.workspaces', 'go', 'view', 'screen', 'main', 'window',
-       'data', 'closed', 'workspace-', 'workspace-0', 'workspace-10', 'settings\n', '😀', 'é', '한글', 'quit\0']
+       'data', 'closed', 'workspace-', 'workspace-0', 'workspace-10', 'settings\n', '😀', 'é', '한글', 'quit\0',
+       'tool-ask-auto', 'tool-ask-ask', 'pane-set-0', 'pane-set-10', 'desktop.menu.paneSets']
+# fixed cases: every control character and a few odd ones, alone and at either end of every id
+FIXED = [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
 
 
 def gen_cases():
@@ -100,8 +105,8 @@ def gen_cases():
     names = ids + INHERITED + ODD
     for s in ids:
         names += near(s, r)
-    cases = [{'p': 'N'}, {'p': 'G'}, {'p': 'A', 'runs': 0}, {'p': 'A', 'runs': 1}, {'p': 'M', 'mode': 0},
-             {'p': 'M', 'mode': 1}]
+    cases = [{'p': 'N'}, {'p': 'G'}, {'p': 'A', 'runs': 'Screen'}, {'p': 'A', 'runs': 'Main'},
+             {'p': 'M', 'mode': 'Local'}, {'p': 'M', 'mode': 'Remote'}]
     cases += [{'p': 'T', 'i': i} for i in range(len(ids))]
     cases += [{'p': 'I', 'name': hx(n)} for n in names]
     alpha = 'abcdefghijklmnopqrstuvwxyz-._ ' + 'AZ09é😀'
@@ -117,6 +122,9 @@ def gen_cases():
         else:
             n = ''.join(r.choice(alpha) for _ in range(r.randint(0, 30)))
         cases.append({'p': 'I', 'name': hx(n)})
+    fixed = [''] + FIXED + [t for s in ids for ch in FIXED for t in (s + ch, ch + s)]
+    cases += [{'p': 'I', 'name': hx(n)} for n in fixed]
+    print(f'fixed cases: {len(fixed)}')
     return cases
 
 
@@ -174,7 +182,7 @@ def judged_cases():
     found = 0
     for cs, row in zip(cases, rows):
         by_p[cs['p']] = by_p.get(cs['p'], 0) + 1
-        found += cs['p'] == 'I' and row != '-1'
+        found += cs['p'] == 'I' and row != 'None'
     print(f'judge: {len(cases)} cases {by_p}; lookups found {found}, unknown {by_p["I"] - found}; {p.stderr.strip()}')
     return cases, rows
 
@@ -215,26 +223,73 @@ def run_cases(cases, rows):
 
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
-# (name, old, new): old must occur exactly once in root.pruv
+# (name, fn, edit): the edit changes the text of that one fn of root.pruv
+def swap(old, new):
+    def edit(block):
+        assert block.count(old) == 1, (old, block.count(old))
+        return block.replace(old, new)
+    return edit
+
+
+def resub(pattern, new):
+    def edit(block):
+        out, n = re.subn(pattern, new, block)
+        assert n == 1, (pattern, n)
+        return out
+    return edit
+
+
+def flip(k):
+    """element k of the fn's [bool; N] table"""
+    def edit(block):
+        head, rest = block.split('= [\n', 1)
+        body, tail = rest.split('\n  ];', 1)
+        words = list(re.finditer(r'\b(true|false)\b', body))
+        w = words[k]
+        body = body[:w.start()] + ('false' if w.group() == 'true' else 'true') + body[w.end():]
+        return head + '= [\n' + body + '\n  ];' + tail
+    return edit
+
+
+def old_row(block):
+    """tool-ask-auto kept as a row: it sits before notify-os-on again and later ids move up"""
+    block = resub(r'"notify-os-on",', '"tool-ask-auto", "notify-os-on",')(block)
+    last = re.findall(r'"[^"]*"', block.split('= [', 1)[1].split('];', 1)[0])[-1]
+    head, tail = block.split('];', 1)
+    k = head.rindex(last)
+    return head[:k] + head[k + len(last):].lstrip(',') + '];' + tail
+
+
 MUTANTS = [
-    ('count_181', 'ensures result == 182\n{\n  return 182;', 'ensures result == 181\n{\n  return 181;'),
-    ('group_name', '"project", "settings", "help"];', '"project", "setting", "help"];'),
-    ('id_entry', '];\n  return string_from(ids[i]);', '];\n  return string_from(ids[181 - i]);'),
-    ('index_skip_last', '  while i < len(ids)\n', '  while i < len(ids) - 1\n'),
-    ('index_next', '    if string_eq(id, ids[i]) {\n      return i;', '    if string_eq(id, ids[i]) {\n      return i / 2;'),
-    ('group_first', 'let group: [i64; 182] = [\n    0,', 'let group: [i64; 182] = [\n    1,'),
-    ('runs_29', 'ensures i < 27 ==> result == 0\n{\n  let runs: [i64; 182] = [\n    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0,'
-     '', 'ensures i < 27 ==> result == 0\n{\n  let runs: [i64; 182] = [\n    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1,'),
-    ('web_first', 'let web: [bool; 182] = [\n    true,', 'let web: [bool; 182] = [\n    false,'),
-    ('ai_first', 'let ai: [i64; 182] = [\n    4,', 'let ai: [i64; 182] = [\n    0,'),
-    ('hidden_first', 'let hidden: [bool; 182] = [\n    false,', 'let hidden: [bool; 182] = [\n    true,'),
-    ('run_by_none', '  while i < len(runs)\n', '  while i < 0\n'),
-    ('dedup_off', '    if vec_get::<i64>(found, q) == c {', '    if vec_get::<i64>(found, q) == c + 1000 {'),
-    ('walk_skip_low', '    if c >= 0 {', '    if c >= 5 {'),
-    ('menu_mode', '  if mode == 0 {', '  if mode == 1 {'),
-    ('menu_order', '  found = walk(file, move found);\n  found = walk(edit, move found);',
-     '  found = walk(edit, move found);\n  found = walk(file, move found);'),
+    ('count_179', 'command_count', swap('ensures result == 180\n{\n  return 180;', 'ensures result == 179\n{\n  return 179;')),
+    ('group_name', 'group_name', swap('"settings"', '"setting"')),
+    ('id_entry', 'command_id', swap('ids[i]', 'ids[179 - i]')),
+    ('index_skip_last', 'command_index', swap('while i < 180', 'while i < 179')),
+    ('index_next', 'command_index', swap('Some(i)', 'Some(i / 2)')),
+    ('group_first', 'command_group', swap('if i < 31', 'if i < 30')),
+    ('runs_29', 'command_runs', flip(29)),
+    ('web_first', 'command_web', flip(0)),
+    ('ai_first', 'command_ai', swap('return Ai::View;', 'return Ai::Closed;')),
+    ('hidden_first', 'command_guest_hidden', swap('return i == 28;', 'return i == 0;')),
+    ('run_by_none', 'commands_run_by', swap('while i < 180', 'while i < 0')),
+    ('dedup_off', 'add_new', swap('== c {', '== c + 1000 {')),
+    ('walk_skip_low', 'walk', swap('if c >= 0 {', 'if c >= 5 {')),
+    ('menu_mode', 'menu_command_ids', swap('mode == Mode::Local', 'mode == Mode::Remote')),
+    ('menu_order', 'menu_command_ids', swap('found = walk(file, move found);\n  found = walk(edit, move found);',
+                                            'found = walk(edit, move found);\n  found = walk(file, move found);')),
+    ('old_row_tool_ask', 'command_index', old_row),
+    ('old_ask_ai_closed', 'command_ai', resub(r'\b47 \| ', '')),
+    ('old_pane_set_owner', 'command_key_owner_renderer', flip(82)),
+    ('old_pane_set_web', 'command_web', flip(82)),
+    ('no_pane_set_sub', 'menu_command_ids', resub(r',\s*'.join(str(k) for k in range(82, 91)), ', '.join(['-1'] * 9))),
 ]
+
+
+def mutate(src, fn, edit):
+    m = re.search(r'^(?:pub )?fn %s\(.*?^}\n' % fn, src, re.M | re.S)
+    block = edit(m.group())
+    assert block != m.group(), fn
+    return src[:m.start()] + block + src[m.end():]
 
 
 def run_mutants(cases, rows):
@@ -246,11 +301,10 @@ def run_mutants(cases, rows):
     if args.mutants:
         a, b = args.mutants.split(':')
         sel = MUTANTS[int(a or 0):int(b) if b else None]
-    for name, old, new in sel:
-        assert src.count(old) == 1, (name, src.count(old))
+    for name, fn, edit in sel:
         d = mdir / name
         d.mkdir(exist_ok=True)
-        (d / 'root.pruv').write_text(src.replace(old, new))
+        (d / 'root.pruv').write_text(mutate(src, fn, edit))
         exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else str(err)[:60]
@@ -265,27 +319,35 @@ def run_mutants(cases, rows):
 
 
 # ---------------------------------------------------------------- perf
+RSS_WRAPPER = ('import resource,subprocess,sys; c=subprocess.run(sys.argv[1:]); '
+               'print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, file=sys.stderr); sys.exit(c.returncode)')
+
+
 def run_perf():
+    scale = 1 if sys.platform == 'darwin' else 1024
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'rs/{backend} perf (smoke; {args.rounds} alternating process pairs; time = ns per round; ratio = Pruv / hand)')
         for cell in args.cells.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=3600)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (smoke, loaded; median ns per round over {args.rounds} rounds; ratio = Pruv / hand; '
-              f'allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<6} {n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+            name, size = cell.split('-')
+            got = {'hand': [], 'pruv': []}
+            for r in range(args.rounds):
+                for lane in ('hand', 'pruv') if r % 2 == 0 else ('pruv', 'hand'):
+                    p = subprocess.run([sys.executable, '-c', RSS_WRAPPER, str(exe), 'perf', lane, name, size],
+                                       capture_output=True, text=True, timeout=3600, check=True)
+                    ns, allocs, peak, check = map(int, p.stdout.split())
+                    got[lane].append((ns, allocs, peak, int(p.stderr.split()[-1]) * scale, check))
+            h, s = got['hand'], got['pruv']
+            ratios = [b[0] / max(a[0], 1) for a, b in zip(h, s)]
+            ns = [statistics.median(x[0] for x in v) for v in (h, s)]
+            rss = [statistics.median(x[3] for x in v) for v in (h, s)]
+            same = {x[4] for x in h} == {x[4] for x in s}
+            print(f'  {cell:<8} hand {ns[0]:.0f} pruv {ns[1]:.0f} ratio {statistics.median(ratios):.3f} '
+                  f'({min(ratios):.3f}-{max(ratios):.3f}); allocs {h[0][1]}/{s[0][1]} peak {h[0][2]}/{s[0][2]}; '
+                  f'max RSS ratio {rss[1] / rss[0]:.3f} ({rss[0]:.0f}/{rss[1]:.0f}){"" if same else "  CHECK MISMATCH"}',
+                  flush=True)
 
 
 def check_structure():
