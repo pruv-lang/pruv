@@ -1,4 +1,4 @@
-# bench/l3/shelldeleg (LMAP-AJ / LMAP-ACY)
+# bench/l3/shelldeleg (LMAP-AJ / LMAP-ACY / LMAP-ACZ)
 
 Shell delegation check: Lair looks at a shell command an AI is about to run and tells whether it starts a registered
 delegation script or an engine CLI model run (`claude -p`, `codex exec`, `grok -p`, ...), through wrappers (`env`,
@@ -11,7 +11,7 @@ first, then Pruv in the same structure.
 | file | what |
 |---|---|
 | `hand/shelldeleg.rs` | the hand Rust (the shape reference) |
-| `root.pruv`, `pruv.json` | the Pruv port, the same 92 fns in the same order |
+| `root.pruv`, `pruv.json` | the Pruv port, the same 89 fns and 8 types in the same order |
 | `judge.mjs` | Node judge: runs the Lair lines (`shelldeleg.ts`) and the spec copy (`spec.ts`, KD-1/KD-2 below) |
 | `harness.rs` | per-case runner and perf lanes, hand vs Pruv |
 | `run.py` | cases, mutants, structure check, perf |
@@ -27,11 +27,23 @@ not a slice).
 | `shellScriptKey(name)` | `shell_script_key(name)` | String |
 | `configureShellScripts(names)` | `configure_shell_scripts(names)` | the keys (lowercase, extension cut, first one of a key wins) |
 | `shellScripts()` | `shell_scripts(names)` | the kept names (trimmed, as written) |
-| `shellDelegationTarget(src, platform)` | `shell_delegation_target_name(src, windows, keys)` / `shell_delegation_target_kind(...)` | `Option<String>` / i64 (0 none, 1 script, 2 engine) |
+| `shellDelegationTarget(src, platform)` | `shell_delegation_target(src, windows, keys)` | `Option<Hit>` (`Hit { name, kind: HitKind }`, `ShellDelegationHit`) |
 | `shellDelegationMark(src, platform)` | `shell_delegation_mark(src, windows, keys)` | `Option<String>` |
 
-`shellDelegationTarget` returns `{name, kind}`; a struct with an owned String field is refused as an entry result
-(LMAPAH-G1), so it is one entry per field. Entries require `len(source) <= 2^30` (MAX_TEXT).
+Entries require `len(source) <= 2^30` (MAX_TEXT). `windows` is the TS `platform === 'win32'`. The key list binds as
+`&Vec<String>` on rs/rust and `&[String]` on rs/llvm (K14G2-S1). Kinds, engines and wrappers are enums
+(`HitKind`, `Engine`, `Wrapper`), "no result" is `Option`, positions and counts are `usize`, bytes `u8`; the judge's
+kind numbers exist only in `harness.rs`.
+
+Where Pruv is spelled differently from the hand because the language asks for it:
+
+- **LMAPPLAN202-G1**: `shell_delegation_mark` cannot move `name` out of a match binder (`Some(move h.name)` is
+  refused), so it moves the binder into a local, moves the field out and restores it with an empty String; the hand
+  writes `.map(|h| h.name)`.
+- LMAPPLAN176-G1: `Engine` is passed by value (the hand does the same).
+- No `if let` / let-else: `match` statements.
+- A `str` indexed by a literal gives `i64`, so such a byte is read through a `usize` variable.
+- `Vec<String>` elements: see "Gaps and guards" (LMAPE-G6).
 
 ## Run
 
@@ -53,29 +65,31 @@ unclosed `$(` / backtick / quote, quoted and unquoted heredocs with a substituti
 `env -S`, Windows `&` / `cmd /c` / `pwsh -Command` / backtick escape; with an empty, a one-element and a blanks-only
 key list.
 
-## Results (LMAP-ACY, 2026-12-11, PC Linux)
+## Results (LMAP-ACZ, 2026-12-11, PC Linux)
 
-- Structure: 92 fns in root.pruv and hand, same names in the same order (diff 0).
+- Structure: 89 fns and 8 types in root.pruv and hand, same names and members in the same order (diff 0).
 - Cases: 13623 (seed 1, 346 of them fixed) on rs/rust and on rs/llvm: **0 unexplained differences**. 77 cases where
   Lair and the spec differ are judged by the spec (T, M: Unicode white space; K, C, D: non-ASCII case and NBSP trim).
-- Mutants (rs/rust): 16/16 — 15 detected by cases, 1 rejected by the verifier (`lower_off`, ensures). `-S` in the env
-  value-option list is dead in the TS too (env -S is taken before the option skip), so its mutant is equivalent and was
-  replaced by `env_u`.
-- Perf smoke (9 alternating rounds, median, Pruv / hand; M = 2000 texts, L = 20000; each text is 1..6 of 16 commands
-  joined by `; && | \n`, keys `my-delegate.sh`, `run.cmd`; inputs built outside the timed loop). Max RSS is 1.000x
-  in every cell.
+- Mutants (rs/rust): 19/19 — 17 detected by cases, 2 rejected by the verifier (`lower_off`: ensures, `nest-end`:
+  range obligation). `-S` in the env value-option list is dead in the TS too (env -S is taken before the option skip),
+  so its mutant is equivalent and was replaced by `env_u`.
 
-| lane | rs/rust M time / peak heap | rs/rust L | rs/llvm M | rs/llvm L |
+## Perf
+
+Smoke only (9 alternating rounds, median, Pruv / hand; M = 2000 texts, L = 20000; each text is 1..6 of 16 commands
+joined by `; && | \n`, keys `my-delegate.sh`, `run.cmd`; inputs built outside the timed loop). Max RSS is 1.000x in
+every cell.
+
+| lane (time / peak heap) | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
 |---|---|---|---|---|
-| key | 0.920 / 1.000 | 0.865 / 1.000 | 0.892 / 1.000 | 0.930 / 1.000 |
-| target (Linux) | 1.034 / 1.003 | 1.067 / 1.005 | 1.150 / 5.838 | 1.052 / 6.644 |
-| target (Windows) | 1.061 / 1.003 | 1.091 / 1.002 | 1.155 / 5.903 | 1.075 / 4.996 |
-| mark | 1.048 / 1.002 | 1.063 / 1.004 | 1.033 / 5.471 | 1.035 / 6.046 |
+| key | 0.960 / 1.000 | 0.965 / 1.000 | 0.903 / 1.000 | 0.878 / 1.000 |
+| target (Linux) | 1.079 / 1.003 | 1.089 / 1.005 | 1.124 / 5.726 | 1.101 / 6.527 |
+| target (Windows) | 1.093 / 1.003 | 1.127 / 1.002 | 1.270 / 5.777 | 1.231 / 4.996 |
+| mark | 1.086 / 1.002 | 1.069 / 1.004 | 1.159 / 5.366 | 1.100 / 5.952 |
 
 Allocations: key equal; rs/rust target / mark +0.4..0.5% in Pruv; rs/llvm -1.4%..+0.01%. The rs/llvm peak heap is
 the runtime's per-thread cache of freed blocks (`pruv_fc` in `pruvc/runtime.c`, bounded at 64 KB), which the counting
-allocator still sees as live; the largest single input peaks within 4 B of the hand. Cells over 1.0x: GAPS
-LMAPACY-P1..P12.
+allocator still sees as live. Cells over 1.0x: GAPS LMAPACZ-P1..P12.
 
 ## Rules
 
@@ -104,4 +118,5 @@ Bug: none found.
 - The verifier carries no facts about `Vec<String>` element lengths, so pushes are guarded by `len + piece <= 2^40` and
   copied runs by `is_char_boundary` — always true at run time (LMAPE-G6 style). A str element of `Vec<String>` is only a
   direct argument, so `tail(vec_get(..), 0)` copies it where the TS slices.
+  Spans stored in a Vec (`Lexed.nest`) are checked again before the cut (`start <= end <= len`).
 - No `vec_reserve` (LG-29); Strings use `string_with_capacity` where the hand does.

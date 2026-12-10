@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-AJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times the hand and Pruv
+// LMAP-AJ / LMAP-ACZ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times the hand and Pruv
 // lanes in alternation; `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the
 // max RSS of that process). The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the
 // empty text); a key list is `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@:
@@ -46,15 +46,23 @@ fn words(v: &[String]) -> String {
     out
 }
 fn opt(o: Option<&[u8]>) -> String { match o { None => "N".into(), Some(b) => "S".to_string() + &hx(b) } }
-fn hit(kind: i64, name: Option<&[u8]>) -> String {
-    match name { None => format!("N{kind}"), Some(b) => format!("H{kind}{}", hx(b)) }
+// the judge's row: `N0` none, `H1<hex>` a script, `H2<hex>` an engine
+macro_rules! hit_row {
+    ($m:ident, $o:expr) => {
+        match $o {
+            None => "N0".to_string(),
+            Some(h) => format!("H{}{}", match h.kind { $m::HitKind::Script => 1, $m::HitKind::Engine => 2 }, hx(h.name.as_bytes())),
+        }
+    };
+}
+macro_rules! hit_sum {
+    ($m:ident, $o:expr) => { $o.map_or(0u64, |h| match h.kind { $m::HitKind::Script => 1, $m::HitKind::Engine => 2 }) };
 }
 
 fn target(t: &str, w: bool, keys: &Vec<String>) -> (String, String) {
     let hk = hand::configure_shell_scripts(keys);
     let pk = sol::configure_shell_scripts(keys);
-    (hit(hand::shell_delegation_target_kind(t, w, &hk), hand::shell_delegation_target_name(t, w, &hk).as_deref().map(str::as_bytes)),
-     hit(sol::shell_delegation_target_kind(t, w, &pk), sol::shell_delegation_target_name(t, w, &pk).as_deref().map(str::as_bytes)))
+    (hit_row!(hand, hand::shell_delegation_target(t, w, &hk)), hit_row!(sol, sol::shell_delegation_target(t, w, &pk)))
 }
 fn mark(t: &str, w: bool, keys: &Vec<String>) -> (String, String) {
     let hk = hand::configure_shell_scripts(keys);
@@ -163,10 +171,10 @@ fn mem(n: usize, lane: &str) {
 }
 
 fn tm_lanes<'a>(lanes: &mut Vec<Lane<'a>>, it: &'a [String], hk: &'a Vec<String>, pk: &'a Vec<String>, n: usize) {
-    lanes.push(("target_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_target_kind(black_box(&it[i]), false, hk) as u64).sum())));
-    lanes.push(("target_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_target_kind(black_box(&it[i]), false, pk) as u64).sum())));
-    lanes.push(("targetw_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_target_kind(black_box(&it[i]), true, hk) as u64).sum())));
-    lanes.push(("targetw_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_target_kind(black_box(&it[i]), true, pk) as u64).sum())));
+    lanes.push(("target_hand", Box::new(move || (0..n).map(|i| hit_sum!(hand, hand::shell_delegation_target(black_box(&it[i]), false, hk))).sum())));
+    lanes.push(("target_pruv", Box::new(move || (0..n).map(|i| hit_sum!(sol, sol::shell_delegation_target(black_box(&it[i]), false, pk))).sum())));
+    lanes.push(("targetw_hand", Box::new(move || (0..n).map(|i| hit_sum!(hand, hand::shell_delegation_target(black_box(&it[i]), true, hk))).sum())));
+    lanes.push(("targetw_pruv", Box::new(move || (0..n).map(|i| hit_sum!(sol, sol::shell_delegation_target(black_box(&it[i]), true, pk))).sum())));
     lanes.push(("mark_hand", Box::new(move || (0..n).map(|i| hand::shell_delegation_mark(black_box(&it[i]), false, hk).map_or(0, |s| s.len() as u64)).sum())));
     lanes.push(("mark_pruv", Box::new(move || (0..n).map(|i| sol::shell_delegation_mark(black_box(&it[i]), false, pk).map_or(0, |s| s.len() as u64)).sum())));
 }

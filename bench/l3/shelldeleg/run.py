@@ -331,7 +331,7 @@ MUTANTS = [
     ('help_V', ' || string_eq(w, "-V");', ';'),
     ('engine_qwen', 'string_eq(key, "qwen")', 'string_eq(key, "qwem")'),
     ('env_tab', '} else if b == 116 {', '} else if b == 117 {'),
-    ('depth_cap', '  if depth > 3 {\n    return no_hit();', '  if depth > 2 {\n    return no_hit();'),
+    ('depth_cap', '  if depth > 3 {\n    return None;', '  if depth > 2 {\n    return None;'),
     ('eval_name', 'if string_eq(name, "eval") {', 'if string_eq(name, "evil") {'),
     ('codex_e', ' || string_eq(vec_get::<String>(words, sub), "e");', ';'),
     ('fn_count', 'return count == 1 || (count == 2', 'return count == 0 || (count == 2'),
@@ -340,6 +340,10 @@ MUTANTS = [
     # `-S` in the env value list is dead in the source too (env -S is taken before the option skip), so its mutant is
     # equivalent; `-u` is the live one.
     ('env_u', 'let env: [str; 3] = ["-u", "-C", "-S"];', 'let env: [str; 3] = ["-x", "-C", "-S"];'),
+    ('kind-swap', 'Hit { name: last_name(w, windows), kind: HitKind::Script }',
+     'Hit { name: last_name(w, windows), kind: HitKind::Engine }'),
+    ('nest-end', 'Span { start: s, end: e });', 'Span { start: s, end: e - 1 });'),
+    ('here-quoted', 'return Some(Here { end: end, quoted: true,', 'return Some(Here { end: end, quoted: false,'),
 ]
 
 
@@ -405,12 +409,27 @@ def run_perf():
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order."""
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+)(?:<[^>]*>)? \{(.*?)\}', src, re.M | re.S):
+            members = [re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip()]
+            out.append((kind, name, tuple(members)))
+        return out
+
+    hand, root = (re.sub(r'(?m)//[^\n"]*$', '', p.read_text()) for p in (HAND, ROOT))
+    diffs = 0
+    for what, f in (('fns', fns), ('types', types)):
+        if f(hand) != f(root):
+            diffs += 1
+            print(f'{what} differ: hand {f(hand)}\n  root {f(root)}')
+    print(f'structure diff vs hand: {diffs} ({len(fns(root))} fns, {len(types(root))} types in root.pruv; '
+          f'{len(fns(hand))} fns, {len(types(hand))} types in hand)')
+    return bool(diffs)
 
 
 failed = check_structure()
