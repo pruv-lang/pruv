@@ -1,80 +1,85 @@
-# LMAP-CL: guest event route
+# LMAP-CL / LMAP-XY: guest event route
 
-Port of Lair `src/desktop/guest-events.ts` (commit `cabeafa5`, the whole file, 37 lines):
+Port of Lair `src/desktop/guest-events.ts` (commit `dc75b4738`, the whole file, 41 lines):
 
-| Lair source | Port (`root.pruv`, same fns in the same order in `hand/guestroute.rs`) |
+| Lair source | Port (`root.pruv`, same items in the same order in `hand/guestroute.rs`) |
 |---|---|
-| `FORWARD_TO_WINDOW` (l4, 9 names) | `forward_to_window_count()`, `forward_to_window_at(i)` |
-| `REMOTE_LIBRARY_EVENTS` (l6, 3 names) | `remote_library_event_count()`, `remote_library_event_at(i)` |
-| `createGuestEventHandler` (l20), the routing decision | `guest_event_route(channel) -> i64`, `guest_event_permission_first(channel) -> bool` |
+| the handler's branches (l25-39) | `enum Route`, one variant per dep call, in handler order |
+| `FORWARD_TO_WINDOW` (l5, 9 names) | `forward_to_window_count() -> usize`, `forward_to_window_at(i)` |
+| `REMOTE_LIBRARY_EVENTS` (l7) = `REMOTE_LIBRARY_EVENT_CHANNELS` (`src/shared/ipc-channels.ts:397`, 4 names) | `remote_library_event_count() -> usize`, `remote_library_event_at(i)` |
+| `createGuestEventHandler` (l23), the routing decision | `guest_event_route(channel) -> Option<Route>`, `guest_event_permission_first(channel) -> bool` |
 
-Route codes: 0 drop, 1 attention, 2 attention count, 3 speech status, 4 app command, 5 remote event (`remote:hello`,
-`remote:permission`, `remote:devices-changed`, `remote:restarting`), 6 remote library event, 7 forward to window.
-`guest_event_permission_first` is true only for `remote:permission` (the host calls `permissionChanged()` before handing
-the remote event on).
+`None` means no dep is called. `RemoteEvent` is `remote:hello`, `remote:permission`, `remote:devices-changed` and
+`remote:restarting`; `ThemeChanged` is `remote:theme-changed`. `guest_event_permission_first` is true only for
+`remote:permission` (the host calls `permissionChanged()` before handing the remote event on).
 
-Only the decision is ported. The closure over host callbacks stays on the host: the host calls the deps from the route
-code, and the `args[0]` cast (`AttentionEvent`, app command call) and `Number(args[0]) || 0` stay there (no f64 in the
-port). Caller for context: `src/desktop/remote-connect.ts:401` (every event a connected host sends).
+Only the decision is ported. The closure over host callbacks stays on the host: the host calls the deps from the route,
+and the `args[0]` cast (`AttentionEvent`, app command call) and `Number(args[0]) || 0` stay there (no f64 in the port).
+Caller for context: `src/desktop/remote-connect.ts:415` (every event a connected host sends).
 
-Each constant name set is one fixed `[str; N]` table whose entries are compared directly against the channel
-(STRCOPY-F1), the same in hand and Pruv: no `HashSet` (LMAPBB-G1), no per-element text fn. Constants are fns
-(`pub const` is not exported, LMAPAL-G2).
+## Shape
 
-Contracts: both counts, the `_at` index bounds and result lengths, the route range 0..7, the channel length of each
-single-name code (1 = 14, 2 = 22, 3 = 20, 4 = 16 bytes), `len < 10 => 0`, and permission-first `=> len == 17`. Which name
-gives which code is not stated (`string_eq` is not usable in contracts, LMAPBZ-C1); the judge covers it. Four of the
-fourteen mutants are refused by these contracts.
+| item | hand | Pruv | difference |
+|---|---|---|---|
+| route | `enum Route` (8 variants), `Option<Route>` | same | 0 |
+| single-name branches | `channel == ".."` in handler order | `string_eq`, same order | 0 |
+| name sets | one `[&str; N]` local, one `while` with a `usize` index | same | 0 |
+| counts | `-> usize` | same | 0 |
+| `_at(i: usize)` | `-> String` (`String::from(table[i])`) | `-> String ! alloc requires i < N` | 0 |
+
+Constants are fns (`pub const` is not exported, LMAPAL-G2). No `HashSet` (LMAPBB-G1), no per-element text fn
+(STRCOPY-F1). One workaround is in both hand and Pruv: a `str` result taken from a table element (Rust
+`-> &'static str`) is refused (GAPS LMAPPLAN136-G2), so the `_at` fns return an owned `String`. On rs/llvm that result
+type is `PruvText` (K14G2-S1; the harness calls `.as_str().to_string()`).
+
+Contracts: both counts, the `_at` index bounds and result lengths, the name length of each lookup set, the channel
+length of each single-name route (`result == Some(Route::Attention) ==> len(channel) == 14`, and so on for the other
+four), `len(channel) < 10 ==> result == None`, and permission-first `=> len == 17`. Which name gives which route is not
+stated (`string_eq` is not usable in contracts, LMAPBZ-C1); the judge covers it.
 
 Known differences: none. The TS compares whole strings, the port compares UTF-8 bytes; the case texts are valid Unicode.
 
 ## Judge (LMAP-O form)
 
-`run.py` builds `work/lair/lair.ts` from the Lair checkout (or `--lair-copy DIR`): the whole file asserted line by line
-(sha256 prefix of each line) and as a whole, plus one appended line exporting the two sets. Its only import is
-`import type`, which type stripping drops. `judge.mjs` drives the Lair closure and a rebuilt host (the deps calls of
-l22-35 driven by the hand and the Pruv route code) with fake deps that log their calls, on the same channel and
-argument list, and `run.py` compares the logs; the permission flag is compared with whether the Lair closure called
-`permissionChanged`. The tables from the count / at fns are compared with `[...FORWARD_TO_WINDOW]` /
-`[...REMOTE_LIBRARY_EVENTS]` in order.
+`run.py` builds `work/lair/` from the Lair checkout (`$LAIR_REPO`, or `--lair-copy DIR`):
 
-Cases: every routed name and 25 other channels (prefix-only `remote:` / `lair:`, empty, cross-prefix names, NUL,
-non-ASCII) with all 14 argument lists, 6 near misses per routed name (byte changed / dropped / added, case, space,
-prefix, suffix), and `--random` (default 4000) random names: 4750 cases.
+- `src/desktop/guest-events.ts`: the whole file asserted line by line (sha256 prefix of each line) and as a whole. One
+  rewrite: line 3's import specifier `'../shared/ipc-channels'` gets the `.ts` extension Node ESM needs (the line is
+  asserted before the rewrite). One appended line exports the two sets.
+- `src/shared/ipc-channels.ts`: line 397 only, asserted by line number and sha256 prefix (the whole file imports
+  modules the judge does not need).
+
+`judge.mjs` drives the Lair closure and a rebuilt host (the deps calls of l25-39 driven by the hand and the Pruv route)
+with fake deps that log their calls, on the same channel and argument list, and `run.py` compares the logs; the
+permission flag is compared with whether the Lair closure called `permissionChanged`. The tables from the count / at fns
+are compared with `[...FORWARD_TO_WINDOW]` / `[...REMOTE_LIBRARY_EVENTS]` in order.
+
+Cases: every routed name (22) and 30 other channels (prefix-only `remote:` / `lair:`, empty, cross-prefix names, NUL,
+non-ASCII) with all 14 argument lists, 6 near misses per routed name, and `--random` (default 4000) random names.
+Fixed cases: every routed name with each of U+0000-U+001F, `"`, `\`, U+2028, U+2029 and U+FEFF appended and
+prepended, those characters alone and the empty channel (a lone surrogate cannot be a Rust `str`: host side).
+
+Mutants: an order change between branches is not one of them, because the branch name sets are disjoint and every
+order gives the same output.
 
 ## Run
 
 ```
 python3 bench/l3/guestroute/run.py                 # structure, cases (rs/rust + rs/llvm), mutants, perf smoke
 python3 bench/l3/guestroute/run.py --only cases    # or mutants / perf
-python3 bench/l3/guestroute/run.py --lair-copy DIR # DIR holds src/desktop/guest-events.ts at cabeafa5
+python3 bench/l3/guestroute/run.py --lair-copy DIR # DIR holds src/desktop/guest-events.ts and
+                                                   # src/shared/ipc-channels.ts at dc75b4738
 ```
 
 Node 22.6+ (type stripping) runs the judge.
 
-## Results (2026-12-04)
+## Perf smoke (PC Linux, compiler of main 83fa3ba)
 
-Mac and PC Linux lane (linuxrun.sh, pruvc-rs built from this tree): 4750 cases on rs/rust and rs/llvm, 0 unexplained
-differences, tables same; 14 mutants: 10 detected, 4 refused by contracts (ensures), 0 survived.
-
-Perf is a smoke run only, counted in REMEAS-2. `guest_event_route` over M = 100 channels (2000 passes a round) and
-L = 100,000 channels, hand and Pruv in alternating rounds, 7 rounds, PC Linux lane, 0 allocations in both lanes:
+`run.py --only perf --rounds 15`, 3 runs; ratio = Pruv / hand, median (min-max) of the per-run ratios.
+`guest_event_route` over M = 100 channels (2000 passes a round) and L = 100,000 channels. No lane allocates in a timed
+round and peak heap is equal in every cell.
 
 | back end | M | L |
 |---|---|---|
-| rs/rust | 0.660 | 0.939 |
-| rs/llvm | 1.129 | 1.016 |
-
-No cell is at 1.5x or more, so no cause was chased: smoke only, counted in REMEAS-2.
-
-## Perf (PC Linux, REMEAS-2, K=5)
-
-Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
-
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | route cell=L | 0.984 (0.964-1.052) | noise band (under median) |
-| rs/rust | route cell=M | 0.676 (0.665-0.681) | at or under hand |
-| rs/llvm | route cell=L | 0.991 (0.988-1.014) | noise band (under median) |
-| rs/llvm | route cell=M | 0.669 (0.665-0.679) | at or under hand |
+| rs/rust | 0.714 (0.706-0.719) | 0.956 (0.950-0.959) |
+| rs/llvm | 0.738 (0.727-0.745) | 1.028 (1.024-1.035) |
