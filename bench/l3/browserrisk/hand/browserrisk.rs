@@ -1,21 +1,51 @@
-// LMAP-AK hand Rust (written first): Lair 657ef63e src/desktop/browser/action-risk.ts classifyWords (WORDS), judgeFacts,
+// LMAP-ADM hand Rust (written first): Lair dc75b4738 src/desktop/browser/action-risk.ts classifyWords (WORDS), judgeFacts,
 // judgeUpload, judgePress, judgeDialog, grantsCover, summarizeText, rectRatio (unit), dialogSignature and the private
-// ordered / SAFE_ORDER, with the fixed tables BROWSER_ACTION_RISKS, BROWSER_ALWAYS_ASK_RISKS and
-// BROWSER_RISK_MODE_DEFAULTS of src/shared/browser-origins.ts and src/shared/schedule-lists.ts.
-// A risk kind is an i64 code in BROWSER_ACTION_RISKS order (= SAFE_ORDER): payment 0, delete 1, send 2, account 3,
-// submit 4, unknown 5, credential 6, upload 7. A Set of kinds is a [bool; 8] by code. A mode is ask 0, site 1, allow 2.
+// ordered / SAFE_ORDER, with the fixed tables BROWSER_ACTION_RISKS of src/shared/schedule-lists.ts and
+// BROWSER_RISK_MODE_DEFAULTS of src/shared/browser-origins.ts.
+// A risk kind is `Risk` in BROWSER_ACTION_RISKS order (= SAFE_ORDER); a Set of kinds is a [bool; 8] by `slot`.
 // The WORDS regexes are byte loops: the ko / ja / zh words are byte substrings, the English words are ASCII
 // case-free (the regexes have /i without u) between ASCII word boundaries (\b without u).
 // trim() and \s are ASCII (KD-1); a UTF-16 cut never splits a surrogate pair (KD-2). See README.md.
 
-pub const PAYMENT: i64 = 0;
-pub const SUBMIT: i64 = 4;
-pub const UNKNOWN: i64 = 5;
-pub const UPLOAD: i64 = 7;
-pub const KINDS: i64 = 8;
-pub const ASK: i64 = 0;
-pub const SITE: i64 = 1;
-pub const ALLOW: i64 = 2;
+#[derive(Clone, Copy, PartialEq)]
+pub enum Risk { Payment, Delete, Send, Account, Submit, Unknown, Credential, Upload }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode { Ask, Site, Allow }
+#[derive(Clone, Copy, PartialEq)]
+pub enum PressKey { Enter, Space }
+
+/// Partial<Record<BrowserActionRisk, BrowserRiskMode>>
+#[derive(Clone, Copy)]
+pub struct RiskModes {
+    pub payment: Option<Mode>, pub delete: Option<Mode>, pub send: Option<Mode>, pub account: Option<Mode>,
+    pub submit: Option<Mode>, pub unknown: Option<Mode>, pub credential: Option<Mode>, pub upload: Option<Mode>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+#[derive(Clone, Copy)]
+pub struct View { pub w: f64, pub h: f64 }
+pub struct Ratio { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+/// The RiskFacts fields the judges read (type, secret, dest, destKey and frameUrl are not read by them).
+pub struct RiskFacts {
+    pub empty: bool,
+    pub tag: String,
+    pub role: String,
+    pub name: String,
+    pub in_form: bool,
+    pub is_submit: bool,
+    pub is_button: bool,
+    pub textual: bool,
+    pub method: String,
+    pub form_origin: String,
+    pub in_dialog: bool,
+    pub context: String,
+    pub is_search: bool,
+    pub frame_origin: String,
+    pub rect: Option<Rect>,
+    pub view: Option<View>,
+}
 
 // ---------------------------------------------------------------- byte classes
 pub fn is_space(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
@@ -27,12 +57,12 @@ fn lower(b: u8) -> u8 { if b >= 65 && b <= 90 { b + 32 } else { b } }
 fn has(t: &str, w: &str) -> bool {
     let t = t.as_bytes();
     let w = w.as_bytes();
-    let n = t.len() as i64;
-    let m = w.len() as i64;
-    let mut i: i64 = 0;
-    while i + m <= n {
-        let mut k: i64 = 0;
-        while k < m && t[(i + k) as usize] == w[k as usize] {
+    let n = t.len();
+    let m = w.len();
+    let mut i = 0;
+    while i < n && n - i >= m {
+        let mut k = 0;
+        while k < m && t[i + k] == w[k] {
             k += 1;
         }
         if k == m {
@@ -47,16 +77,16 @@ fn has(t: &str, w: &str) -> bool {
 fn word(t: &str, w: &str) -> bool {
     let t = t.as_bytes();
     let w = w.as_bytes();
-    let n = t.len() as i64;
-    let m = w.len() as i64;
-    let mut i: i64 = 0;
-    while i + m <= n {
-        if i == 0 || !is_word(t[(i - 1) as usize]) {
-            let mut k: i64 = 0;
-            while k < m && lower(t[(i + k) as usize]) == w[k as usize] {
+    let n = t.len();
+    let m = w.len();
+    let mut i = 0;
+    while i < n && n - i >= m {
+        if i == 0 || !is_word(t[i - 1]) {
+            let mut k = 0;
+            while k < m && lower(t[i + k]) == w[k] {
                 k += 1;
             }
-            if k == m && (i + m == n || !is_word(t[(i + m) as usize])) {
+            if k == m && (n - i == m || !is_word(t[i + m])) {
                 return true;
             }
         }
@@ -112,190 +142,203 @@ fn account_words(t: &str) -> bool {
         || has(t, "电子邮件") || has(t, "权限") || has(t, "權限") || has(t, "所有权") || has(t, "所有權")
 }
 
-// pattern.test(text) for WORDS[kind]
-fn words_match(kind: i64, t: &str) -> bool {
-    if kind == 0 {
-        payment_words(t)
-    } else if kind == 1 {
-        delete_words(t)
-    } else if kind == 2 {
-        send_words(t)
-    } else {
-        account_words(t)
+// pattern.test(text) for WORDS[kind]; only the first four kinds have words
+fn words_match(kind: Risk, t: &str) -> bool {
+    match kind {
+        Risk::Payment => payment_words(t),
+        Risk::Delete => delete_words(t),
+        Risk::Send => send_words(t),
+        Risk::Account => account_words(t),
+        _ => false,
     }
 }
 
+// the place of a kind in BROWSER_ACTION_RISKS
+fn slot(kind: Risk) -> usize {
+    match kind {
+        Risk::Payment => 0,
+        Risk::Delete => 1,
+        Risk::Send => 2,
+        Risk::Account => 3,
+        Risk::Submit => 4,
+        Risk::Unknown => 5,
+        Risk::Credential => 6,
+        Risk::Upload => 7,
+    }
+}
+
+fn risk_at(k: usize) -> Risk {
+    if k == 0 {
+        return Risk::Payment;
+    }
+    if k == 1 {
+        return Risk::Delete;
+    }
+    if k == 2 {
+        return Risk::Send;
+    }
+    if k == 3 {
+        return Risk::Account;
+    }
+    if k == 4 {
+        return Risk::Submit;
+    }
+    if k == 5 {
+        return Risk::Unknown;
+    }
+    if k == 6 {
+        return Risk::Credential;
+    }
+    Risk::Upload
+}
+
 /// classifyWords: the kinds whose words occur in text, in table order.
-pub fn classify_words(text: &str) -> Vec<i64> {
-    let mut found: Vec<i64> = Vec::new();
+pub fn classify_words(text: &str) -> Vec<Risk> {
+    let mut found: Vec<Risk> = Vec::new();
     if text.is_empty() {
         return found;
     }
-    let mut kind: i64 = 0;
-    while kind < 4 {
+    let mut k = 0;
+    while k < 4 {
+        let kind = risk_at(k);
         if words_match(kind, text) {
             found.push(kind);
         }
-        kind += 1;
+        k += 1;
     }
     found
 }
 
 // found.add(kind) for every kind of classifyWords(text)
-fn add_words(found: &mut [bool; 8], text: &str) -> i64 {
+fn add_words(found: &mut [bool; 8], text: &str) {
     let kinds = classify_words(text);
-    let mut i: i64 = 0;
-    while i < kinds.len() as i64 {
-        found[kinds[i as usize] as usize] = true;
+    let mut i = 0;
+    while i < kinds.len() {
+        found[slot(kinds[i])] = true;
         i += 1;
     }
-    kinds.len() as i64
 }
 
-// ordered: SAFE_ORDER.filter(kind => found.has(kind)); SAFE_ORDER is the code order.
-fn ordered(found: &[bool; 8]) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
-    let mut kind: i64 = 0;
-    while kind < KINDS {
-        if found[kind as usize] {
-            out.push(kind);
+// ordered: SAFE_ORDER.filter(kind => found.has(kind))
+fn ordered(found: &[bool; 8]) -> Vec<Risk> {
+    let mut out: Vec<Risk> = Vec::new();
+    let mut k = 0;
+    while k < 8 {
+        if found[k] {
+            out.push(risk_at(k));
         }
-        kind += 1;
+        k += 1;
     }
     out
 }
 
-fn one(kind: i64) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
+fn one(kind: Risk) -> Vec<Risk> {
+    let mut out: Vec<Risk> = Vec::new();
     out.push(kind);
     out
 }
 
-// ---------------------------------------------------------------- RiskFacts
-/// The RiskFacts fields the judges read (type, secret, dest, destKey and frameUrl are not read by them).
-pub struct Facts<'a> {
-    pub empty: bool,
-    pub tag: &'a str,
-    pub role: &'a str,
-    pub name: &'a str,
-    pub in_form: bool,
-    pub is_submit: bool,
-    pub is_button: bool,
-    pub textual: bool,
-    pub method: &'a str,
-    pub form_origin: &'a str,
-    pub in_dialog: bool,
-    pub context: &'a str,
-    pub is_search: bool,
-    pub frame_origin: &'a str,
-}
-
-fn judge_facts_of(f: &Facts, implicit: bool) -> Vec<i64> {
+// ---------------------------------------------------------------- the judges
+fn judge_facts_of(f: &RiskFacts, implicit: bool) -> Vec<Risk> {
     if f.empty {
         return Vec::new();
     }
     let submits = f.is_submit || (implicit && f.in_form);
     let mut found: [bool; 8] = [false; 8];
-    let _named = add_words(&mut found, f.name);
+    add_words(&mut found, &f.name);
     if submits || f.in_form || f.in_dialog {
-        let _near = add_words(&mut found, f.context);
+        add_words(&mut found, &f.context);
     }
     let mut any = false;
-    let mut kind: i64 = 0;
-    while kind < KINDS {
-        any = any || found[kind as usize];
-        kind += 1;
+    let mut k = 0;
+    while k < 8 {
+        any = any || found[k];
+        k += 1;
     }
     if any {
         return ordered(&found);
     }
     if submits {
         if f.method == "post" {
-            return one(SUBMIT);
+            return one(Risk::Submit);
         }
         if !f.form_origin.is_empty() && f.form_origin != f.frame_origin && !f.is_search {
-            return one(SUBMIT);
+            return one(Risk::Submit);
         }
     }
     if f.name.is_empty() && (submits || (f.is_button && (f.in_form || f.in_dialog))) {
-        return one(UNKNOWN);
+        return one(Risk::Unknown);
     }
     Vec::new()
 }
 
-/// judgeFacts(has ? facts : null, { implicit })
-#[allow(clippy::too_many_arguments)]
-pub fn judge_facts(has: bool, empty: bool, tag: &str, role: &str, name: &str, in_form: bool, is_submit: bool,
-                   is_button: bool, textual: bool, method: &str, form_origin: &str, in_dialog: bool, context: &str,
-                   is_search: bool, frame_origin: &str, implicit: bool) -> Vec<i64> {
-    if !has {
-        return one(UNKNOWN);
+/// judgeFacts(facts | null, { implicit })
+pub fn judge_facts(facts: &Option<RiskFacts>, implicit: bool) -> Vec<Risk> {
+    match facts {
+        Some(f) => judge_facts_of(f, implicit),
+        None => one(Risk::Unknown),
     }
-    let f = Facts { empty, tag, role, name, in_form, is_submit, is_button, textual, method, form_origin, in_dialog,
-                    context, is_search, frame_origin };
-    judge_facts_of(&f, implicit)
 }
 
-/// judgeUpload(has ? facts : null, button)
-#[allow(clippy::too_many_arguments)]
-pub fn judge_upload(has: bool, empty: bool, tag: &str, role: &str, name: &str, in_form: bool, is_submit: bool,
-                    is_button: bool, textual: bool, method: &str, form_origin: &str, in_dialog: bool, context: &str,
-                    is_search: bool, frame_origin: &str, button: bool) -> Vec<i64> {
+/// judgeUpload(facts | null, button)
+pub fn judge_upload(facts: &Option<RiskFacts>, button: bool) -> Vec<Risk> {
     let mut found: [bool; 8] = [false; 8];
-    found[UPLOAD as usize] = true;
-    if !has {
-        found[UNKNOWN as usize] = true;
-    } else if button {
-        let f = Facts { empty, tag, role, name, in_form, is_submit, is_button, textual, method, form_origin, in_dialog,
-                        context, is_search, frame_origin };
-        let kinds = judge_facts_of(&f, false);
-        let mut i: i64 = 0;
-        while i < kinds.len() as i64 {
-            found[kinds[i as usize] as usize] = true;
-            i += 1;
+    found[slot(Risk::Upload)] = true;
+    match facts {
+        Some(f) => {
+            if button {
+                let kinds = judge_facts_of(f, false);
+                let mut i = 0;
+                while i < kinds.len() {
+                    found[slot(kinds[i])] = true;
+                    i += 1;
+                }
+            }
+        }
+        None => {
+            found[slot(Risk::Unknown)] = true;
         }
     }
     ordered(&found)
 }
 
-/// judgePress(has ? facts : null, kind): kind 0 is 'enter', 1 is 'space'.
-#[allow(clippy::too_many_arguments)]
-pub fn judge_press(has: bool, empty: bool, tag: &str, role: &str, name: &str, in_form: bool, is_submit: bool,
-                   is_button: bool, textual: bool, method: &str, form_origin: &str, in_dialog: bool, context: &str,
-                   is_search: bool, frame_origin: &str, kind: i64) -> Vec<i64> {
-    if !has {
-        return one(UNKNOWN);
+/// judgePress(facts | null, kind)
+pub fn judge_press(facts: &Option<RiskFacts>, kind: PressKey) -> Vec<Risk> {
+    match facts {
+        Some(f) => {
+            if f.empty {
+                return Vec::new();
+            }
+            if f.is_button {
+                return judge_facts_of(f, false);
+            }
+            if kind == PressKey::Enter && f.in_form && f.textual {
+                return judge_facts_of(f, true);
+            }
+            if kind == PressKey::Enter && (f.tag == "a" || f.role == "link") {
+                return judge_facts_of(f, false);
+            }
+            Vec::new()
+        }
+        None => one(Risk::Unknown),
     }
-    if empty {
-        return Vec::new();
-    }
-    let f = Facts { empty, tag, role, name, in_form, is_submit, is_button, textual, method, form_origin, in_dialog,
-                    context, is_search, frame_origin };
-    if is_button {
-        return judge_facts_of(&f, false);
-    }
-    if kind == 0 && in_form && textual {
-        return judge_facts_of(&f, true);
-    }
-    if kind == 0 && (tag == "a" || role == "link") {
-        return judge_facts_of(&f, false);
-    }
-    Vec::new()
 }
 
 // ---------------------------------------------------------------- dialogs
 // message.trim() (ASCII, KD-1) as the byte range [lo, hi)
-fn trim_lo(t: &[u8]) -> i64 {
-    let mut lo: i64 = 0;
-    while lo < t.len() as i64 && is_space(t[lo as usize]) {
+fn trim_lo(t: &str) -> usize {
+    let t = t.as_bytes();
+    let mut lo = 0;
+    while lo < t.len() && is_space(t[lo]) {
         lo += 1;
     }
     lo
 }
 
-fn trim_hi(t: &[u8], lo: i64) -> i64 {
-    let mut hi: i64 = t.len() as i64;
-    while hi > lo && is_space(t[(hi - 1) as usize]) {
+fn trim_hi(t: &str, lo: usize) -> usize {
+    let t = t.as_bytes();
+    let mut hi = t.len();
+    while hi > lo && is_space(t[hi - 1]) {
         hi -= 1;
     }
     hi
@@ -306,38 +349,38 @@ pub fn is_alert(ty: &str) -> bool {
     ty == "alert"
 }
 
-// judgeDialog: alert is safe, an empty (trimmed) message is unknown, else the message words.
-pub fn judge_dialog(ty: &str, message: &str) -> Vec<i64> {
+/// judgeDialog: alert is safe, an empty (trimmed) message is unknown, else the message words.
+pub fn judge_dialog(ty: &str, message: &str) -> Vec<Risk> {
     if is_alert(ty) {
         return Vec::new();
     }
-    let b = message.as_bytes();
-    let lo = trim_lo(b);
-    let hi = trim_hi(b, lo);
+    let lo = trim_lo(message);
+    let hi = trim_hi(message, lo);
     if lo == hi {
-        return one(UNKNOWN);
+        return one(Risk::Unknown);
     }
     let mut found: [bool; 8] = [false; 8];
-    let _said = add_words(&mut found, &message[lo as usize..hi as usize]);
+    add_words(&mut found, &message[lo..hi]);
     ordered(&found)
 }
 
 // UTF-16 units of the char whose UTF-8 lead byte is b: 2 for a 4-byte char, else 1 (b is a lead byte).
-fn units(b: u8) -> i64 { if b >= 240 { 2 } else { 1 } }
+fn units(b: u8) -> usize { if b >= 240 { 2 } else { 1 } }
 
 // The end byte of the longest prefix of t[lo..hi) with at most max UTF-16 units that does not split a char (KD-2).
-fn cut_units(t: &[u8], lo: i64, hi: i64, max: i64) -> i64 {
-    let mut at: i64 = lo;
-    let mut used: i64 = 0;
+fn cut_units(t: &str, lo: usize, hi: usize, max: usize) -> usize {
+    let t = t.as_bytes();
+    let mut at = lo;
+    let mut used = 0;
     while at < hi {
-        let u = units(t[at as usize]);
+        let u = units(t[at]);
         if used + u > max {
             return at;
         }
         used += u;
         let next = at + 1;
         at = next;
-        while at < hi && t[at as usize] >= 128 && t[at as usize] < 192 {
+        while at < hi && t[at] >= 128 && t[at] < 192 {
             at += 1;
         }
     }
@@ -346,41 +389,55 @@ fn cut_units(t: &[u8], lo: i64, hi: i64, max: i64) -> i64 {
 
 /// dialogSignature: `dialog|${type}|${message.trim().slice(0, 200)}`
 pub fn dialog_signature(ty: &str, message: &str) -> String {
-    let b = message.as_bytes();
-    let lo = trim_lo(b);
-    let hi = trim_hi(b, lo);
-    let end = cut_units(b, lo, hi, 200);
+    let lo = trim_lo(message);
+    let hi = trim_hi(message, lo);
+    let end = cut_units(message, lo, hi, 200);
     let mut out = String::new();
     out.push_str("dialog|");
     out.push_str(ty);
     out.push_str("|");
-    out.push_str(&message[lo as usize..end as usize]);
+    out.push_str(&message[lo..end]);
     out
 }
 
 // ---------------------------------------------------------------- grantsCover
-fn default_mode(kind: i64) -> i64 {
-    if kind == 1 || kind == 2 || kind == 4 || kind == 7 { SITE } else { ASK }
+// BROWSER_RISK_MODE_DEFAULTS
+fn default_mode(kind: Risk) -> Mode {
+    match kind {
+        Risk::Payment => Mode::Allow,
+        Risk::Delete => Mode::Site,
+        Risk::Send => Mode::Site,
+        Risk::Submit => Mode::Site,
+        Risk::Upload => Mode::Site,
+        _ => Mode::Ask,
+    }
 }
 
-// grant === `${origin}|${BROWSER_ACTION_RISKS[kind]}`
-fn grant_of(g: &str, origin: &str, kind: i64) -> bool {
-    if kind == 0 {
-        grant_is(g, origin, "payment")
-    } else if kind == 1 {
-        grant_is(g, origin, "delete")
-    } else if kind == 2 {
-        grant_is(g, origin, "send")
-    } else if kind == 3 {
-        grant_is(g, origin, "account")
-    } else if kind == 4 {
-        grant_is(g, origin, "submit")
-    } else if kind == 5 {
-        grant_is(g, origin, "unknown")
-    } else if kind == 6 {
-        grant_is(g, origin, "credential")
-    } else {
-        grant_is(g, origin, "upload")
+// modes[kind]
+fn mode_in(modes: RiskModes, kind: Risk) -> Option<Mode> {
+    match kind {
+        Risk::Payment => modes.payment,
+        Risk::Delete => modes.delete,
+        Risk::Send => modes.send,
+        Risk::Account => modes.account,
+        Risk::Submit => modes.submit,
+        Risk::Unknown => modes.unknown,
+        Risk::Credential => modes.credential,
+        Risk::Upload => modes.upload,
+    }
+}
+
+// grant === `${origin}|${kind}`
+fn grant_of(g: &str, origin: &str, kind: Risk) -> bool {
+    match kind {
+        Risk::Payment => grant_is(g, origin, "payment"),
+        Risk::Delete => grant_is(g, origin, "delete"),
+        Risk::Send => grant_is(g, origin, "send"),
+        Risk::Account => grant_is(g, origin, "account"),
+        Risk::Submit => grant_is(g, origin, "submit"),
+        Risk::Unknown => grant_is(g, origin, "unknown"),
+        Risk::Credential => grant_is(g, origin, "credential"),
+        Risk::Upload => grant_is(g, origin, "upload"),
     }
 }
 
@@ -389,20 +446,24 @@ fn grant_is(g: &str, origin: &str, name: &str) -> bool {
     let g = g.as_bytes();
     let o = origin.as_bytes();
     let w = name.as_bytes();
-    let n = o.len() as i64;
-    if g.len() as i64 != n + 1 + w.len() as i64 || g[n as usize] != 124 {
+    let n = o.len();
+    let m = w.len();
+    if g.len() != n + 1 + m {
         return false;
     }
-    let mut k: i64 = 0;
+    if g[n] != 124 {
+        return false;
+    }
+    let mut k = 0;
     while k < n {
-        if g[k as usize] != o[k as usize] {
+        if g[k] != o[k] {
             return false;
         }
         k += 1;
     }
-    let mut j: i64 = 0;
-    while j < w.len() as i64 {
-        if g[(n + 1 + j) as usize] != w[j as usize] {
+    let mut j = 0;
+    while j < m {
+        if g[n + 1 + j] != w[j] {
             return false;
         }
         j += 1;
@@ -411,38 +472,48 @@ fn grant_is(g: &str, origin: &str, name: &str) -> bool {
 }
 
 // one kind of risks.every(...)
-fn kind_covered(origin: &str, kind: i64, has_grants: bool, grants: &Vec<String>, modes: &Vec<i64>) -> bool {
-    if kind == PAYMENT {
-        return false;
+fn kind_covered(origin: &str, kind: Risk, grants: &Option<Vec<String>>, modes: Option<RiskModes>) -> bool {
+    let mut mode = default_mode(kind);
+    match modes {
+        Some(m) => {
+            match mode_in(m, kind) {
+                Some(x) => {
+                    mode = x;
+                }
+                None => {}
+            }
+        }
+        None => {}
     }
-    let mut mode = modes[kind as usize];
-    if mode < 0 {
-        mode = default_mode(kind);
-    }
-    if mode == ALLOW {
+    if mode == Mode::Allow {
         return true;
     }
-    if mode != SITE || !has_grants {
+    if mode != Mode::Site {
         return false;
     }
-    let mut i: i64 = 0;
-    while i < grants.len() as i64 {
-        if grant_of(&grants[i as usize], origin, kind) {
-            return true;
+    match grants {
+        Some(gs) => {
+            let mut i = 0;
+            while i < gs.len() {
+                if grant_of(&gs[i], origin, kind) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
         }
-        i += 1;
+        None => false,
     }
-    false
 }
 
-/// grantsCover(origin, risks, has_grants ? grants : undefined, modes): modes[kind] is -1 when the kind has no mode.
-pub fn grants_cover(origin: &str, risks: &Vec<i64>, has_grants: bool, grants: &Vec<String>, modes: &Vec<i64>) -> bool {
+/// grantsCover(origin, risks, grants | undefined, modes | undefined)
+pub fn grants_cover(origin: &str, risks: &Vec<Risk>, grants: &Option<Vec<String>>, modes: Option<RiskModes>) -> bool {
     if risks.is_empty() {
         return false;
     }
-    let mut i: i64 = 0;
-    while i < risks.len() as i64 {
-        if !kind_covered(origin, risks[i as usize], has_grants, grants, modes) {
+    let mut i = 0;
+    while i < risks.len() {
+        if !kind_covered(origin, risks[i], grants, modes) {
             return false;
         }
         i += 1;
@@ -450,12 +521,14 @@ pub fn grants_cover(origin: &str, risks: &Vec<i64>, has_grants: bool, grants: &V
     true
 }
 
+// ---------------------------------------------------------------- summarizeText
 // UTF-16 units of t[a..b) (a char boundary range)
-fn utf16_len(t: &[u8], a: i64, b: i64) -> i64 {
-    let mut k: i64 = a;
-    let mut u: i64 = 0;
+fn utf16_len(t: &str, a: usize, b: usize) -> usize {
+    let t = t.as_bytes();
+    let mut k = a;
+    let mut u = 0;
     while k < b {
-        let c = t[k as usize];
+        let c = t[k];
         if c < 128 || c >= 192 {
             u += units(c);
         }
@@ -464,7 +537,6 @@ fn utf16_len(t: &[u8], a: i64, b: i64) -> i64 {
     u
 }
 
-// ---------------------------------------------------------------- summarizeText
 /// summarizeText: none for a secret field, else white space runs as one space, trimmed, the first 120 UTF-16 units
 /// (ASCII white space, KD-1; never half a surrogate pair, KD-2); an empty summary is none.
 pub fn summarize_text(text: &str, secret: bool) -> Option<String> {
@@ -472,30 +544,30 @@ pub fn summarize_text(text: &str, secret: bool) -> Option<String> {
         return None;
     }
     let t = text.as_bytes();
-    let n = t.len() as i64;
+    let n = t.len();
     let mut out = String::new();
-    let mut used: i64 = 0;
-    let mut a: i64 = trim_lo(t);
+    let mut used = 0;
+    let mut a = trim_lo(text);
     while a < n {
-        let mut b: i64 = a;
-        while b < n && !is_space(t[b as usize]) {
+        let mut b = a;
+        while b < n && !is_space(t[b]) {
             b += 1;
         }
         if used > 0 {
-            if used + 1 > 120 {
+            if used >= 120 {
                 break;
             }
             out.push(' ');
             used += 1;
         }
-        let end = cut_units(t, a, b, 120 - used);
-        out.push_str(&text[a as usize..end as usize]);
+        let end = cut_units(text, a, b, 120 - used);
+        out.push_str(&text[a..end]);
         if end < b {
             break;
         }
-        used += utf16_len(t, a, b);
+        used += utf16_len(text, a, b);
         a = b;
-        while a < n && is_space(t[a as usize]) {
+        while a < n && is_space(t[a]) {
             a += 1;
         }
     }
@@ -505,55 +577,39 @@ pub fn summarize_text(text: &str, secret: bool) -> Option<String> {
     Some(out)
 }
 
-
 // ---------------------------------------------------------------- rectRatio
-pub struct Ratio { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
-
 // unit: Math.min(1, Math.max(0, value)) for a value that is not NaN (+0 for -0, as Math.max(0, -0)).
 fn unit(v: f64) -> f64 {
     if v > 0.0 {
-        if v < 1.0 { v } else { 1.0 }
-    } else {
-        0.0
+        if v < 1.0 {
+            return v;
+        }
+        return 1.0;
     }
+    0.0
 }
 
-#[allow(clippy::too_many_arguments)]
-fn rect_ratio(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> Option<Ratio> {
-    if !has_rect || !has_view || vw <= 0.0 || vh <= 0.0 || rw <= 0.0 || rh <= 0.0 {
-        return None;
+/// rectRatio(facts)
+pub fn rect_ratio(facts: &RiskFacts) -> Option<Ratio> {
+    match facts.rect {
+        Some(r) => {
+            match facts.view {
+                Some(v) => {
+                    if v.w <= 0.0 || v.h <= 0.0 || r.w <= 0.0 || r.h <= 0.0 {
+                        return None;
+                    }
+                    let left = unit(r.x / v.w);
+                    let top = unit(r.y / v.h);
+                    let width = unit((r.x + r.w) / v.w) - left;
+                    let height = unit((r.y + r.h) / v.h) - top;
+                    if width > 0.0 && height > 0.0 {
+                        return Some(Ratio { x: left, y: top, width, height });
+                    }
+                    None
+                }
+                None => None,
+            }
+        }
+        None => None,
     }
-    let left = unit(rx / vw);
-    let top = unit(ry / vh);
-    let width = unit((rx + rw) / vw) - left;
-    let height = unit((ry + rh) / vh) - top;
-    if width > 0.0 && height > 0.0 {
-        return Some(Ratio { x: left, y: top, width, height });
-    }
-    None
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn rect_ratio_flag(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> bool {
-    rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh).is_some()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn rect_ratio_x(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64 {
-    match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) { Some(r) => r.x, None => 0.0 }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn rect_ratio_y(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64 {
-    match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) { Some(r) => r.y, None => 0.0 }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn rect_ratio_width(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64 {
-    match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) { Some(r) => r.width, None => 0.0 }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn rect_ratio_height(has_rect: bool, rx: f64, ry: f64, rw: f64, rh: f64, has_view: bool, vw: f64, vh: f64) -> f64 {
-    match rect_ratio(has_rect, rx, ry, rw, rh, has_view, vw, vh) { Some(r) => r.height, None => 0.0 }
 }
