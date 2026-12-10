@@ -1,6 +1,48 @@
-// LMAP-HP. Host kinds and first-error codes are documented in README.md.
+// LMAP-HP / LMAP-ZD. Host records and the first-error enums are documented in README.md.
+
+pub enum Kind { Missing, Str, Bool, Int, Array, Object, Other }
+
+pub struct Text { kind: Kind, text: String }
+
+pub struct Num { kind: Kind, value: i64 }
+
+pub struct CodeInput { source: String, text: Text, tab_id: Text, item_id: Text, username: Text, origin: Text }
+
+pub struct ProfileFill { section: Num, on: Kind }
+
+pub struct ProfileInput { values: Kind, value_kinds: Vec<Kind>, values_text: Vec<String>, label: Text, id: Text, rev: Kind }
+
+pub struct ImportInput { kind: String, browser_id: Text, profile_id: Text, token: Text, passwords: Kind, cookies: Kind, conflict: String, primary: Text }
+
+pub struct HistoryQuery { object: Kind, viewer: Text, query: Text, who: Text, offset: Num, limit: Num, id: Text }
+
+pub struct HistoryTarget { object: Kind, ids: Kind, range: String, who: String }
+
+pub struct BookmarkAction { object: Kind, action: String, id: Text, title: Text, url: Text }
+
+pub enum StringsError { Shape, Item }
+
+pub enum CodeInputError { Source, Text, TabId, ItemId, Username, Origin }
+
+pub enum ProfileFillError { Section, On }
+
+pub enum ProfileInputError { Values, Value, Label, Id, Rev }
+
+pub enum ImportInputError { SourceKind, BrowserId, ProfileId, Token, Passwords, Cookies, Conflict, PrimaryPassword }
+
+pub enum HistoryQueryError { Object, Viewer, Query, Who, Offset, Limit, Id }
+
+pub enum HistoryTargetError { Object, Ids, IdItem, Range, Who }
+
+pub enum BookmarkActionError { Object, Action, Url, Title, Id }
 
 fn fill_fields() -> i64
+  ensures result == 30
+{
+  return 30;
+}
+
+fn fill_count() -> usize
   ensures result == 30
 {
   return 30;
@@ -12,31 +54,31 @@ fn page_limit() -> i64
   return 100;
 }
 
-fn row_limit() -> i64
+fn row_limit() -> usize
   ensures result == 10000
 {
   return 10000;
 }
 
-fn bookmark_url_limit() -> i64
+fn bookmark_url_limit() -> usize
   ensures result == 8192
 {
   return 8192;
 }
 
-fn bookmark_title_limit() -> i64
+fn bookmark_title_limit() -> usize
   ensures result == 300
 {
   return 300;
 }
 
-fn strings_limit() -> i64
+fn strings_limit() -> usize
   ensures result == 500
 {
   return 500;
 }
 
-fn profile_keys_limit() -> i64
+fn profile_keys_limit() -> usize
   ensures result == 32
 {
   return 32;
@@ -181,13 +223,67 @@ fn range_ok(s: str) -> bool
   return string_eq(s, range_hour_choice) || string_eq(s, range_day_choice) || string_eq(s, range_week_choice) || string_eq(s, range_month_choice) || string_eq(s, who_all_choice);
 }
 
-fn is_hex(b: i64) -> bool
+fn is_missing(k: Kind) -> bool
+  ensures result == (k == Kind::Missing)
+{
+  match k {
+    Kind::Missing => { return true; }
+    _ => { return false; }
+  }
+}
+
+fn is_str(k: Kind) -> bool
+  ensures result == (k == Kind::Str)
+{
+  match k {
+    Kind::Str => { return true; }
+    _ => { return false; }
+  }
+}
+
+fn is_bool(k: Kind) -> bool
+  ensures result == (k == Kind::Bool)
+{
+  match k {
+    Kind::Bool => { return true; }
+    _ => { return false; }
+  }
+}
+
+fn is_int(k: Kind) -> bool
+  ensures result == (k == Kind::Int)
+{
+  match k {
+    Kind::Int => { return true; }
+    _ => { return false; }
+  }
+}
+
+fn is_array(k: Kind) -> bool
+  ensures result == (k == Kind::Array)
+{
+  match k {
+    Kind::Array => { return true; }
+    _ => { return false; }
+  }
+}
+
+fn is_object(k: Kind) -> bool
+  ensures result == (k == Kind::Object)
+{
+  match k {
+    Kind::Object => { return true; }
+    _ => { return false; }
+  }
+}
+
+fn is_hex(b: u8) -> bool
   ensures result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102))
 {
   return (48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102);
 }
 
-pub fn uuid_byte(b: i64, i: i64) -> bool
+pub fn uuid_byte(b: u8, i: usize) -> bool
   ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> (result == (b == 45))
   ensures !(i == 8 || i == 13 || i == 18 || i == 23) ==> (result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)))
 {
@@ -197,15 +293,15 @@ pub fn uuid_byte(b: i64, i: i64) -> bool
 
 pub fn session_id_ok(s: str) -> bool
   ensures len(s) != 36 ==> !result
-  ensures len(s) == 36 ==> (result == (forall j in 0..len(s): uuid_byte(s[j], j)))
+  ensures len(s) == 36 ==> (result == (forall j in 0..len(s): (((j == 8 || j == 13 || j == 18 || j == 23) && s[j] == 45) || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= s[j] && s[j] <= 57) || (65 <= s[j] && s[j] <= 70) || (97 <= s[j] && s[j] <= 102))))))
 {
   if len(s) != 36 {
     return false;
   }
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(s)
-    invariant 0 <= i && i <= len(s) && len(s) == 36
-    invariant forall j in 0..i: uuid_byte(s[j], j)
+    invariant i <= len(s) && len(s) == 36
+    invariant forall j in 0..i64(i): (((j == 8 || j == 13 || j == 18 || j == 23) && s[j] == 45) || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= s[j] && s[j] <= 57) || (65 <= s[j] && s[j] <= 70) || (97 <= s[j] && s[j] <= 102))))
     decreases len(s) - i
   {
     if !uuid_byte(s[i], i) {
@@ -216,11 +312,11 @@ pub fn session_id_ok(s: str) -> bool
   return true;
 }
 
-fn unit_width(b: i64) -> i64
+fn unit_width(b: u8) -> usize
   ensures (b >= 128 && b < 192) ==> result == 0
   ensures b >= 240 ==> result == 2
   ensures (b < 128 || (b >= 192 && b < 240)) ==> result == 1
-  ensures 0 <= result && result <= 2
+  ensures result <= 2
 {
   if b < 128 || b >= 192 {
     if b >= 240 {
@@ -231,18 +327,18 @@ fn unit_width(b: i64) -> i64
   return 0;
 }
 
-fn within(s: str, limit: i64) -> bool
+fn within(s: str, limit: usize) -> bool
   ensures len(s) <= limit ==> result
   ensures (forall j in 0..len(s): s[j] < 128) ==> (result == (len(s) <= limit))
 {
   if len(s) <= limit {
     return true;
   }
-  let mut units: i64 = 0;
-  let mut i: i64 = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
   while i < len(s)
-    invariant 0 <= i && i <= len(s) && 0 <= units && units <= 2 * i
-    invariant (forall j in 0..i: s[j] < 128) ==> units == i
+    invariant i <= len(s) && units <= 2 * i
+    invariant (forall j in 0..i64(i): s[j] < 128) ==> units == i
     decreases len(s) - i
   {
     units = units + unit_width(s[i]);
@@ -251,17 +347,26 @@ fn within(s: str, limit: i64) -> bool
   return units <= limit;
 }
 
-fn bounded(tag: i64, s: str, limit: i64, empty: bool) -> bool
-  ensures (tag != 1 || (!empty && len(s) == 0)) ==> !result
-  ensures (tag == 1 && (empty || len(s) > 0) && len(s) <= limit) ==> result
+fn bounded(t: ref Text, limit: usize, empty: bool) -> bool
+  ensures (t.kind != Kind::Str || (!empty && len(t.text) == 0)) ==> !result
+  ensures (t.kind == Kind::Str && (empty || len(t.text) > 0) && len(t.text) <= limit) ==> result
 {
-  return tag == 1 && (empty || len(s) > 0) && within(s, limit);
+  return is_str(t.kind) && (empty || len(t.text) > 0) && within(t.text, limit);
 }
 
-fn fill_item(item: i64, limit: i64) -> bool
-  ensures result == (0 <= item && item < limit)
+fn absent_or(t: ref Text, limit: usize, empty: bool) -> bool
+  ensures t.kind == Kind::Missing ==> result
+  ensures (t.kind != Kind::Missing && t.kind != Kind::Str) ==> !result
+  ensures (t.kind == Kind::Str && (empty || len(t.text) > 0) && len(t.text) <= limit) ==> result
+  ensures (t.kind == Kind::Str && !empty && len(t.text) == 0) ==> !result
 {
-  return 0 <= item && item < limit;
+  return is_missing(t.kind) || bounded(t, limit, empty);
+}
+
+fn fill_item(item: ref Num, limit: i64) -> bool
+  ensures result == (item.kind == Kind::Int && 0 <= item.value && item.value < limit)
+{
+  return is_int(item.kind) && 0 <= item.value && item.value < limit;
 }
 
 fn nonempty_id(s: str) -> bool
@@ -271,180 +376,182 @@ fn nonempty_id(s: str) -> bool
   return len(s) > 0 && within(s, 200);
 }
 
-pub fn strings_code(array_tag: i64, tags: [i64]) -> i64
-  ensures (array_tag != 4 || len(tags) > 500) ==> result == 1
-  ensures (array_tag == 4 && len(tags) <= 500) ==> ((result == 0) == (forall j in 0..len(tags): tags[j] == 1))
+pub fn strings_code(array: Kind, items: Vec<Kind>) -> Option<StringsError>
+  ensures (array != Kind::Array || len(items) > 500) ==> (is_some(result) && some_val(result) == StringsError::Shape)
+  ensures (array == Kind::Array && len(items) <= 500) ==> ((!is_some(result)) == (forall j in 0..len(items): items[j] == Kind::Str))
 {
-  if array_tag != 4 || len(tags) > strings_limit() {
-    return 1;
+  if !is_array(array) || len(items) > strings_limit() {
+    return Some(StringsError::Shape);
   }
-  let mut i: i64 = 0;
-  while i < len(tags)
-    invariant 0 <= i && i <= len(tags)
-    invariant forall j in 0..i: tags[j] == 1
-    decreases len(tags) - i
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items)
+    invariant forall j in 0..i64(i): items[j] == Kind::Str
+    decreases len(items) - i
   {
-    if tags[i] != 1 {
-      return 2;
+    if !is_str(vec_get::<Kind>(items, i)) {
+      return Some(StringsError::Item);
     }
     i = i + 1;
   }
-  return 0;
+  return None;
 }
 
-pub fn code_input_code(source: str, text_tag: i64, text: str, tab_id_tag: i64, tab_id: str, item_id_tag: i64, item_id: str, username_tag: i64, username: str, origin_tag: i64, origin: str) -> i64
-  ensures (result == 1) == !(string_eq(source, "text") || string_eq(source, "tab") || string_eq(source, "file"))
-  ensures ((string_eq(source, "text") || string_eq(source, "tab") || string_eq(source, "file")) && text_tag == 0 && tab_id_tag == 0 && item_id_tag == 0 && username_tag == 0 && origin_tag == 0) ==> result == 0
-  ensures 0 <= result && result <= 6
-  ensures (result != 1 && text_tag != 0 && text_tag != 1) ==> result == 2
-  ensures (result != 1 && text_tag == 1 && len(text) <= 4096) ==> result != 2
+pub fn code_input_code(input: ref CodeInput) -> Option<CodeInputError>
+  ensures (is_some(result) && some_val(result) == CodeInputError::Source) == !(string_eq(input.source, "text") || string_eq(input.source, "tab") || string_eq(input.source, "file"))
+  ensures ((string_eq(input.source, "text") || string_eq(input.source, "tab") || string_eq(input.source, "file")) && input.text.kind == Kind::Missing && input.tab_id.kind == Kind::Missing && input.item_id.kind == Kind::Missing && input.username.kind == Kind::Missing && input.origin.kind == Kind::Missing) ==> !is_some(result)
+  ensures ((string_eq(input.source, "text") || string_eq(input.source, "tab") || string_eq(input.source, "file")) && input.text.kind != Kind::Missing && input.text.kind != Kind::Str) ==> (is_some(result) && some_val(result) == CodeInputError::Text)
+  ensures (input.text.kind == Kind::Str && len(input.text.text) <= 4096 && is_some(result)) ==> some_val(result) != CodeInputError::Text
 {
-  if !code_source_ok(source) {
-    return 1;
+  if !code_source_ok(input.source) {
+    return Some(CodeInputError::Source);
   }
-  if text_tag != 0 && !bounded(text_tag, text, 4096, true) {
-    return 2;
+  if !absent_or(input.text, 4096, true) {
+    return Some(CodeInputError::Text);
   }
-  if tab_id_tag != 0 && !bounded(tab_id_tag, tab_id, 200, true) {
-    return 3;
+  if !absent_or(input.tab_id, 200, true) {
+    return Some(CodeInputError::TabId);
   }
-  if item_id_tag != 0 && !bounded(item_id_tag, item_id, 200, true) {
-    return 4;
+  if !absent_or(input.item_id, 200, true) {
+    return Some(CodeInputError::ItemId);
   }
-  if username_tag != 0 && !bounded(username_tag, username, 256, true) {
-    return 5;
+  if !absent_or(input.username, 256, true) {
+    return Some(CodeInputError::Username);
   }
-  if origin_tag != 0 && !bounded(origin_tag, origin, 2048, true) {
-    return 6;
+  if !absent_or(input.origin, 2048, true) {
+    return Some(CodeInputError::Origin);
   }
-  return 0;
+  return None;
 }
 
-pub fn profile_fill_code(section_tag: i64, section: i64, on_tag: i64, on: [i64]) -> i64
-  ensures (section_tag != 3 || section < 0 || section > 30) ==> result == 1
-  ensures (section_tag == 3 && 0 <= section && section <= 30) ==> ((result == 0) == (on_tag == 4 && len(on) <= 30 && (forall j in 0..len(on): 0 <= on[j] && on[j] < 30)))
+pub fn profile_fill_code(fill: ref ProfileFill, items: Vec<Num>) -> Option<ProfileFillError>
+  ensures (fill.section.kind != Kind::Int || fill.section.value < 0 || fill.section.value > 30) ==> (is_some(result) && some_val(result) == ProfileFillError::Section)
+  ensures (fill.section.kind == Kind::Int && 0 <= fill.section.value && fill.section.value <= 30) ==> ((!is_some(result)) == (fill.on == Kind::Array && len(items) <= 30 && (forall j in 0..len(items): items[j].kind == Kind::Int && 0 <= items[j].value && items[j].value < 30)))
 {
-  if section_tag != 3 || section < 0 || section > fill_fields() {
-    return 1;
+  if !is_int(fill.section.kind) || fill.section.value < 0 || fill.section.value > fill_fields() {
+    return Some(ProfileFillError::Section);
   }
-  if on_tag != 4 || len(on) > fill_fields() {
-    return 2;
+  if !is_array(fill.on) || len(items) > fill_count() {
+    return Some(ProfileFillError::On);
   }
-  let mut i: i64 = 0;
-  while i < len(on)
-    invariant 0 <= i && i <= len(on)
-    invariant forall j in 0..i: 0 <= on[j] && on[j] < 30
-    decreases len(on) - i
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items)
+    invariant forall j in 0..i64(i): items[j].kind == Kind::Int && 0 <= items[j].value && items[j].value < 30
+    decreases len(items) - i
   {
-    if !fill_item(on[i], fill_fields()) {
-      return 2;
+    if !fill_item(vec_get::<Num>(items, i), fill_fields()) {
+      return Some(ProfileFillError::On);
     }
     i = i + 1;
   }
-  return 0;
+  return None;
 }
 
-pub fn profile_input_code(values_tag: i64, tags: [i64], values: Vec<String>, label_tag: i64, label: str, id_tag: i64, id: str, rev_tag: i64) -> i64
-  ensures (values_tag == 5 && len(values) == 0 && len(tags) == 0 && label_tag == 1 && len(label) <= 400 && id_tag == 0 && (rev_tag == 0 || rev_tag == 3)) ==> result == 0
-  ensures (values_tag != 5 || len(values) > 32) ==> result == 1
-  ensures (values_tag == 5 && len(values) <= 32 && len(values) != len(tags)) ==> result == 2
-  ensures (result >= 3 && label_tag != 1) ==> result == 3
-  ensures (result == 0 || result == 5) ==> ((result == 5) == (rev_tag != 0 && rev_tag != 3))
+pub fn profile_input_code(input: ref ProfileInput) -> Option<ProfileInputError>
+  ensures (input.values == Kind::Object && len(input.values_text) == 0 && len(input.value_kinds) == 0 && input.label.kind == Kind::Str && len(input.label.text) <= 400 && input.id.kind == Kind::Missing && (input.rev == Kind::Missing || input.rev == Kind::Int)) ==> !is_some(result)
+  ensures (input.values != Kind::Object || len(input.values_text) > 32) ==> (is_some(result) && some_val(result) == ProfileInputError::Values)
+  ensures (input.values == Kind::Object && len(input.values_text) <= 32 && len(input.values_text) != len(input.value_kinds)) ==> (is_some(result) && some_val(result) == ProfileInputError::Value)
+  ensures (is_some(result) && (some_val(result) == ProfileInputError::Id || some_val(result) == ProfileInputError::Rev)) ==> input.label.kind == Kind::Str
+  ensures !is_some(result) ==> (input.rev == Kind::Missing || input.rev == Kind::Int)
+  ensures (is_some(result) && some_val(result) == ProfileInputError::Rev) ==> (input.rev != Kind::Missing && input.rev != Kind::Int)
 {
-  if values_tag != 5 || len(values) > profile_keys_limit() {
-    return 1;
+  if !is_object(input.values) || len(input.values_text) > profile_keys_limit() {
+    return Some(ProfileInputError::Values);
   }
-  if len(tags) != len(values) {
-    return 2;
+  if len(input.value_kinds) != len(input.values_text) {
+    return Some(ProfileInputError::Value);
   }
-  let mut i: i64 = 0;
-  while i < len(values)
-    invariant 0 <= i && i <= len(values) && len(tags) == len(values)
-    decreases len(values) - i
+  let mut i: usize = 0;
+  while i < len(input.values_text)
+    invariant i <= len(input.values_text) && len(input.value_kinds) == len(input.values_text)
+    decreases len(input.values_text) - i
   {
-    if !bounded(tags[i], vec_get::<String>(values, i), 1000, true) {
-      return 2;
+    if !is_str(vec_get::<Kind>(input.value_kinds, i)) || !within(vec_get::<String>(input.values_text, i), 1000) {
+      return Some(ProfileInputError::Value);
     }
     i = i + 1;
   }
-  if !bounded(label_tag, label, 400, true) {
-    return 3;
+  if !bounded(input.label, 400, true) {
+    return Some(ProfileInputError::Label);
   }
-  if id_tag != 0 && !bounded(id_tag, id, 200, true) {
-    return 4;
+  if !absent_or(input.id, 200, true) {
+    return Some(ProfileInputError::Id);
   }
-  if rev_tag != 0 && rev_tag != 3 {
-    return 5;
+  if !is_missing(input.rev) && !is_int(input.rev) {
+    return Some(ProfileInputError::Rev);
   }
-  return 0;
+  return None;
 }
 
-pub fn import_input_code(kind: str, browser_id_tag: i64, browser_id: str, profile_id_tag: i64, profile_id: str, token_tag: i64, token: str, passwords: i64, cookies: i64, conflict: str, primary_tag: i64, primary: str) -> i64
-  ensures (result == 1) == !(string_eq(kind, "browser") || string_eq(kind, "file"))
-  ensures (string_eq(kind, "file") && token_tag == 1 && len(token) <= 200 && passwords == 2 && cookies == 2 && (string_eq(conflict, "skip") || string_eq(conflict, "overwrite")) && primary_tag == 0) ==> result == 0
-  ensures 0 <= result && result <= 8
-  ensures (result == 0 || result >= 5) ==> ((result == 5) == (passwords != 2))
-  ensures (result == 0 || result >= 6) ==> ((result == 6) == (cookies != 2))
+pub fn import_input_code(input: ref ImportInput) -> Option<ImportInputError>
+  ensures (is_some(result) && some_val(result) == ImportInputError::SourceKind) == !(string_eq(input.kind, "browser") || string_eq(input.kind, "file"))
+  ensures (string_eq(input.kind, "file") && input.token.kind == Kind::Str && len(input.token.text) <= 200 && input.passwords == Kind::Bool && input.cookies == Kind::Bool && (string_eq(input.conflict, "skip") || string_eq(input.conflict, "overwrite")) && input.primary.kind == Kind::Missing) ==> !is_some(result)
+  ensures !is_some(result) ==> (input.passwords == Kind::Bool && input.cookies == Kind::Bool)
+  ensures (is_some(result) && some_val(result) == ImportInputError::Passwords) ==> input.passwords != Kind::Bool
+  ensures (is_some(result) && some_val(result) == ImportInputError::Cookies) ==> (input.passwords == Kind::Bool && input.cookies != Kind::Bool)
+  ensures (is_some(result) && (some_val(result) == ImportInputError::Conflict || some_val(result) == ImportInputError::PrimaryPassword)) ==> (input.passwords == Kind::Bool && input.cookies == Kind::Bool)
 {
   let import_browser_choice: str = import_browser();
   let import_file_choice: str = import_file();
-  if string_eq(kind, import_browser_choice) {
-    if !bounded(browser_id_tag, browser_id, 2000, true) {
-      return 2;
+  if string_eq(input.kind, import_browser_choice) {
+    if !bounded(input.browser_id, 2000, true) {
+      return Some(ImportInputError::BrowserId);
     }
-    if !bounded(profile_id_tag, profile_id, 2000, true) {
-      return 3;
+    if !bounded(input.profile_id, 2000, true) {
+      return Some(ImportInputError::ProfileId);
     }
   } else {
-    if !string_eq(kind, import_file_choice) {
-      return 1;
+    if !string_eq(input.kind, import_file_choice) {
+      return Some(ImportInputError::SourceKind);
     }
-    if !bounded(token_tag, token, 200, true) {
-      return 4;
+    if !bounded(input.token, 200, true) {
+      return Some(ImportInputError::Token);
     }
   }
-  if passwords != 2 {
-    return 5;
+  if !is_bool(input.passwords) {
+    return Some(ImportInputError::Passwords);
   }
-  if cookies != 2 {
-    return 6;
+  if !is_bool(input.cookies) {
+    return Some(ImportInputError::Cookies);
   }
-  if !conflict_ok(conflict) {
-    return 7;
+  if !conflict_ok(input.conflict) {
+    return Some(ImportInputError::Conflict);
   }
-  if primary_tag != 0 && !bounded(primary_tag, primary, 1024, true) {
-    return 8;
+  if !absent_or(input.primary, 1024, true) {
+    return Some(ImportInputError::PrimaryPassword);
   }
-  return 0;
+  return None;
 }
 
-pub fn history_query_code(object_tag: i64, viewer_tag: i64, viewer: str, query_tag: i64, query: str, who_tag: i64, who: str, offset_tag: i64, offset: i64, limit_tag: i64, limit: i64, id_tag: i64, id: str) -> i64
-  ensures (object_tag == 5 && viewer_tag == 0 && query_tag == 0 && who_tag == 0 && offset_tag == 0 && limit_tag == 0 && id_tag == 0) ==> result == 0
-  ensures (result == 1) == (object_tag != 5)
-  ensures (result == 0 || result >= 6) ==> ((result == 6) == (limit_tag != 0 && (limit_tag != 3 || limit < 0 || limit > 100)))
+pub fn history_query_code(q: ref HistoryQuery) -> Option<HistoryQueryError>
+  ensures (q.object == Kind::Object && q.viewer.kind == Kind::Missing && q.query.kind == Kind::Missing && q.who.kind == Kind::Missing && q.offset.kind == Kind::Missing && q.limit.kind == Kind::Missing && q.id.kind == Kind::Missing) ==> !is_some(result)
+  ensures (is_some(result) && some_val(result) == HistoryQueryError::Object) == (q.object != Kind::Object)
+  ensures (is_some(result) && some_val(result) == HistoryQueryError::Limit) ==> (q.limit.kind != Kind::Missing && (q.limit.kind != Kind::Int || q.limit.value < 0 || q.limit.value > 100))
+  ensures (!is_some(result) || some_val(result) == HistoryQueryError::Id) ==> (q.limit.kind == Kind::Missing || (q.limit.kind == Kind::Int && 0 <= q.limit.value && q.limit.value <= 100))
 {
-  if object_tag != 5 {
-    return 1;
+  if !is_object(q.object) {
+    return Some(HistoryQueryError::Object);
   }
-  if viewer_tag != 0 && (viewer_tag != 1 || !session_id_ok(viewer)) {
-    return 2;
+  if !is_missing(q.viewer.kind) && (!is_str(q.viewer.kind) || !session_id_ok(q.viewer.text)) {
+    return Some(HistoryQueryError::Viewer);
   }
-  if query_tag != 0 && !bounded(query_tag, query, 4096, true) {
-    return 3;
+  if !absent_or(q.query, 4096, true) {
+    return Some(HistoryQueryError::Query);
   }
-  if who_tag != 0 && !who_ok(who) {
-    return 4;
+  if !is_missing(q.who.kind) && !who_ok(q.who.text) {
+    return Some(HistoryQueryError::Who);
   }
-  if offset_tag != 0 && (offset_tag != 3 || offset < 0) {
-    return 5;
+  if !is_missing(q.offset.kind) && (!is_int(q.offset.kind) || q.offset.value < 0) {
+    return Some(HistoryQueryError::Offset);
   }
-  if limit_tag != 0 && (limit_tag != 3 || limit < 0 || limit > page_limit()) {
-    return 6;
+  if !is_missing(q.limit.kind) && (!is_int(q.limit.kind) || q.limit.value < 0 || q.limit.value > page_limit()) {
+    return Some(HistoryQueryError::Limit);
   }
-  if id_tag != 0 && !bounded(id_tag, id, 200, true) {
-    return 7;
+  if !absent_or(q.id, 200, true) {
+    return Some(HistoryQueryError::Id);
   }
-  return 0;
+  return None;
 }
 
 pub fn history_ids_ok(ids: Vec<String>) -> bool
@@ -457,10 +564,10 @@ pub fn history_ids_ok(ids: Vec<String>) -> bool
   if len(ids) > row_limit() {
     return false;
   }
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(ids)
-    invariant 0 <= i && i <= len(ids)
-    invariant forall j in 0..i: len(ids[j]) > 0
+    invariant i <= len(ids)
+    invariant forall j in 0..i64(i): len(ids[j]) > 0
     decreases len(ids) - i
   {
     if !nonempty_id(vec_get::<String>(ids, i)) {
@@ -471,67 +578,67 @@ pub fn history_ids_ok(ids: Vec<String>) -> bool
   return true;
 }
 
-pub fn history_target_code(object_tag: i64, ids_tag: i64, ids: Vec<String>, range: str, who: str) -> i64
-  ensures (result == 1) == (object_tag != 5)
-  ensures (object_tag == 5 && ids_tag != 0) ==> ((result == 2) == (ids_tag != 4 || len(ids) > 10000))
-  ensures (object_tag == 5 && ids_tag == 4 && len(ids) == 0) ==> result == 0
+pub fn history_target_code(target: ref HistoryTarget, ids: Vec<String>) -> Option<HistoryTargetError>
+  ensures (is_some(result) && some_val(result) == HistoryTargetError::Object) == (target.object != Kind::Object)
+  ensures (target.object == Kind::Object && target.ids != Kind::Missing) ==> ((is_some(result) && some_val(result) == HistoryTargetError::Ids) == (target.ids != Kind::Array || len(ids) > 10000))
+  ensures (target.object == Kind::Object && target.ids == Kind::Array && len(ids) == 0) ==> !is_some(result)
 {
-  if object_tag != 5 {
-    return 1;
+  if !is_object(target.object) {
+    return Some(HistoryTargetError::Object);
   }
-  if ids_tag != 0 {
-    if ids_tag != 4 || len(ids) > row_limit() {
-      return 2;
+  if !is_missing(target.ids) {
+    if !is_array(target.ids) || len(ids) > row_limit() {
+      return Some(HistoryTargetError::Ids);
     }
     if !history_ids_ok(ids) {
-      return 3;
+      return Some(HistoryTargetError::IdItem);
     }
-    return 0;
+    return None;
   }
-  if !range_ok(range) {
-    return 4;
+  if !range_ok(target.range) {
+    return Some(HistoryTargetError::Range);
   }
-  if !who_ok(who) {
-    return 5;
+  if !who_ok(target.who) {
+    return Some(HistoryTargetError::Who);
   }
-  return 0;
+  return None;
 }
 
-pub fn bookmark_action_code(object_tag: i64, action: str, id_tag: i64, id: str, title_tag: i64, title: str, url_tag: i64, url: str) -> i64
-  ensures (object_tag == 5 && string_eq(action, "add") && url_tag == 1 && 0 < len(url) && len(url) <= 8192 && title_tag == 1 && len(title) <= 300) ==> result == 0
-  ensures (object_tag == 5 && string_eq(action, "add") && len(url) == 0) ==> result == 3
-  ensures (result == 1) == (object_tag != 5)
-  ensures (id_tag == 1 && 0 < len(id) && len(id) <= 200) ==> result != 5
-  ensures (result == 3 || result == 4 || result == 5) ==> (object_tag == 5)
+pub fn bookmark_action_code(b: ref BookmarkAction) -> Option<BookmarkActionError>
+  ensures (b.object == Kind::Object && string_eq(b.action, "add") && b.url.kind == Kind::Str && 0 < len(b.url.text) && len(b.url.text) <= 8192 && b.title.kind == Kind::Str && len(b.title.text) <= 300) ==> !is_some(result)
+  ensures (b.object == Kind::Object && string_eq(b.action, "add") && len(b.url.text) == 0) ==> (is_some(result) && some_val(result) == BookmarkActionError::Url)
+  ensures (is_some(result) && some_val(result) == BookmarkActionError::Object) == (b.object != Kind::Object)
+  ensures (b.id.kind == Kind::Str && 0 < len(b.id.text) && len(b.id.text) <= 200 && is_some(result)) ==> some_val(result) != BookmarkActionError::Id
+  ensures (is_some(result) && (some_val(result) == BookmarkActionError::Url || some_val(result) == BookmarkActionError::Title || some_val(result) == BookmarkActionError::Id)) ==> b.object == Kind::Object
 {
   let action_add_choice: str = action_add();
   let action_update_choice: str = action_update();
   let action_remove_choice: str = action_remove();
-  if object_tag != 5 {
-    return 1;
+  if !is_object(b.object) {
+    return Some(BookmarkActionError::Object);
   }
-  if string_eq(action, action_add_choice) {
-    if !bounded(url_tag, url, bookmark_url_limit(), false) {
-      return 3;
+  if string_eq(b.action, action_add_choice) {
+    if !bounded(b.url, bookmark_url_limit(), false) {
+      return Some(BookmarkActionError::Url);
     }
-    if !bounded(title_tag, title, bookmark_title_limit(), true) {
-      return 4;
+    if !bounded(b.title, bookmark_title_limit(), true) {
+      return Some(BookmarkActionError::Title);
     }
-    return 0;
+    return None;
   }
-  if !string_eq(action, action_update_choice) && !string_eq(action, action_remove_choice) {
-    return 2;
+  if !string_eq(b.action, action_update_choice) && !string_eq(b.action, action_remove_choice) {
+    return Some(BookmarkActionError::Action);
   }
-  if !bounded(id_tag, id, 200, false) {
-    return 5;
+  if !bounded(b.id, 200, false) {
+    return Some(BookmarkActionError::Id);
   }
-  if string_eq(action, action_update_choice) {
-    if title_tag != 0 && !bounded(title_tag, title, bookmark_title_limit(), true) {
-      return 4;
+  if string_eq(b.action, action_update_choice) {
+    if !absent_or(b.title, bookmark_title_limit(), true) {
+      return Some(BookmarkActionError::Title);
     }
-    if url_tag != 0 && !bounded(url_tag, url, bookmark_url_limit(), false) {
-      return 3;
+    if !absent_or(b.url, bookmark_url_limit(), false) {
+      return Some(BookmarkActionError::Url);
     }
   }
-  return 0;
+  return None;
 }

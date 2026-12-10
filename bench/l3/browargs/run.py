@@ -1,12 +1,15 @@
-"""Check LMAP-HP against pinned Lair source, or run an explicit performance smoke."""
+"""Check LMAP-HP / LMAP-ZD against Lair dc75b4738, or run an explicit performance smoke."""
 import argparse
 import importlib.util
 import json
+import os
 import random
 import re
+import statistics
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -14,8 +17,15 @@ WORK = HERE / "work"
 ROOT = HERE / "root.pruv"
 MANIFEST = HERE / "pruv.json"
 HAND = HERE / "hand/browargs.rs"
-LAIR = Path("/Users/spica4345/Projects/lair")
-PIN = "9f9b2ef1"
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
+PIN = "dc75b4738"
+SOURCES = (
+    "src/desktop/browser-app-actions.ts",
+    "src/desktop/browser/remote-library.ts",
+    "src/shared/browser-origins.ts",
+    "src/shared/preview-tab.ts",
+    "src/desktop/browser/bookmarks.ts",
+)
 UUID = "01234567-abCD-9876-ABcd-0123456789ef"
 
 # Each object fixture supplies a valid baseline, then changes one or more fields.
@@ -99,6 +109,7 @@ def fixtures(seed, random_count):
     rows += [["ids", [None], None, 0]]
     for i in range(len(UUID)):
         rows += [["uuid", UUID[:i] + c + UUID[i + 1:]] for c in "fFg-"]
+    rows += fixed_fixtures()
     for _ in range(random_count):
         choice = rng.randrange(5)
         if choice == 0:
@@ -134,6 +145,44 @@ def fixtures(seed, random_count):
     return rows
 
 
+# Characters random generators rarely make: every C0 control, quote, backslash, line separators, BOM, lone surrogate.
+RARE = [*map(chr, range(32)), '"', "\\", "\u2028", "\u2029", "\ufeff", "\ud800"]
+
+# (operation, accepted baseline, text field, accepted names of that field)
+TEXT_FIELDS = [
+    (0, "source", ["text", "tab", "file"]), (0, "text", []), (0, "tabId", []), (0, "itemId", []),
+    (0, "username", []), (0, "origin", []), (1, "label", []), (1, "id", []), (1, "values.k", []),
+    (2, "source.kind", ["browser", "file"]), (2, "source.browserId", []), (2, "source.profileId", []),
+    (2, "conflict", ["skip", "overwrite"]), (2, "primaryPassword", []), (3, "source.token", []),
+    (4, "viewer", [UUID]), (4, "query", []), (4, "who", ["all", "user", "agent"]), (4, "id", []),
+    (5, "range", ["hour", "day", "week", "month", "all"]), (5, "who", ["all", "user", "agent"]),
+    (6, "action", ["add"]), (6, "url", []), (6, "title", []),
+    (7, "action", ["update"]), (7, "id", []), (7, "title", []), (7, "url", []),
+    (8, "action", ["remove"]), (8, "id", []),
+]
+
+
+def fixed_fixtures():
+    rows = []
+    for index, field, names in TEXT_FIELDS:
+        op, baseline, _ = OBJECTS[index]
+        values = ["", *RARE]
+        for word in names or ["x"]:
+            for char in RARE:
+                values += [word + char, char + word]
+        rows += [[op, change(baseline, field, value)] for value in dict.fromkeys(values)]
+    for value in dict.fromkeys(["", *RARE, *("x" + c for c in RARE), *(c + "x" for c in RARE)]):
+        rows += [["ids", [value]], ["strings", [value]], ["historyTargetOf", {"ids": [value]}], ["uuid", value]]
+    rows += [["uuid", UUID[:i] + "\x00" + UUID[i + 1:]] for i in (8, 13, 18, 23)]
+    rows += [["uuid", UUID + c] for c in RARE] + [["uuid", c + UUID] for c in RARE]
+    rows += [["ids", []], ["strings", []], ["historyTargetOf", {"ids": []}], ["fill", 0, []],
+             ["profileInput", {"values": {}, "label": ""}]]
+    rows += [["strings", ["x"] * n] for n in (500, 501)]
+    rows += [["ids", ["x"] * n] for n in (10_000, 10_001)]
+    rows += [["historyTargetOf", {"ids": ["x"] * n}] for n in (10_000, 10_001)]
+    return rows
+
+
 def command(argv, data=None):
     proc = subprocess.run([str(v) for v in argv], input=data, capture_output=True, text=True, timeout=600)
     if proc.returncode:
@@ -145,7 +194,7 @@ def judge(args):
     lair = args.lair_copy
     if lair is None:
         lair = WORK / "lair"
-        for file in {row["path"] for row in json.loads((HERE / "oracle.json").read_text())}:
+        for file in SOURCES:
             dest = lair / file
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(command(["git", "-C", LAIR, "show", f"{PIN}:{file}"]))
@@ -156,7 +205,8 @@ def judge(args):
     if len(judged) != len(rows):
         raise RuntimeError("judge output count differs from input count")
     expected, wire = zip(*(line.split("\t", 1) for line in judged))
-    print(f"Lair {PIN}: {len(rows)} cases; pinned source lines matched", flush=True)
+    fixed = len(fixed_fixtures())
+    print(f"Lair {PIN}: {len(rows)} cases ({fixed} fixed text cases); pinned source ranges matched", flush=True)
     return expected, "\n".join(wire) + "\n"
 
 
@@ -204,6 +254,26 @@ MUTANTS = [
     ("wrong_history_choice", 'return "week";', 'return "weeks";'),
     ("count_bytes_as_units", "units = units + unit_width(s[i]);", "units = units + 1;"),
     ("missing_empty_id_check", "return len(s) > 0 && within(s, 200);", "return within(s, 200);"),
+    ("missing_label_accepted", "if !bounded(input.label, 400, true) {", "if !absent_or(input.label, 400, true) {"),
+    ("int_accepted_as_string", "return is_str(t.kind) && (empty", "return (is_str(t.kind) || is_int(t.kind)) && (empty"),
+    ("limit_reports_offset", "return Some(HistoryQueryError::Limit);", "return Some(HistoryQueryError::Offset);"),
+    ("update_url_before_title",
+     """    if !absent_or(b.title, bookmark_title_limit(), true) {
+      return Some(BookmarkActionError::Title);
+    }
+    if !absent_or(b.url, bookmark_url_limit(), false) {
+      return Some(BookmarkActionError::Url);
+    }
+""",
+     """    if !absent_or(b.url, bookmark_url_limit(), false) {
+      return Some(BookmarkActionError::Url);
+    }
+    if !absent_or(b.title, bookmark_title_limit(), true) {
+      return Some(BookmarkActionError::Title);
+    }
+"""),
+    ("other_item_accepted", "if !is_str(vec_get::<Kind>(items, i)) {",
+     "if !is_str(vec_get::<Kind>(items, i)) && vec_get::<Kind>(items, i) != Kind::Other {"),
 ]
 
 
@@ -230,6 +300,37 @@ def mutants(expected, wire):
         print(f"{name}: {'killed by ' + str(len(diffs)) + ' cases' if diffs else 'SURVIVED'}")
         ok &= bool(diffs)
     return ok
+
+
+CELLS = ("history_ids_ok", "session_id_ok", "code_input_code", "history_query_code")
+
+
+def sample(exe, lane, cell):
+    # wait4 reports the peak for this process only. Darwin uses bytes, Linux KiB.
+    with tempfile.TemporaryFile(dir=WORK, mode="w+") as output:
+        with subprocess.Popen([exe, lane, cell], stdout=output) as process:
+            _, status, usage = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
+            if process.returncode:
+                raise RuntimeError(f"{lane} {cell} exited {process.returncode}")
+        output.seek(0)
+        ns, allocs, peak = map(int, output.read().split())
+    return ns / 1e6, usage.ru_maxrss / (1024 if sys.platform == "darwin" else 1), allocs, peak
+
+
+def smoke(backend, exe, rounds):
+    print(f"rs/{backend} smoke, load {os.getloadavg()[0]:.2f}: cell hand_ms pruv_ms ratio(min-max) "
+          "hand_rss_kib pruv_rss_kib rss_ratio hand_allocs pruv_allocs hand_peak pruv_peak")
+    for cell in CELLS:
+        got = {"hand": [], "pruv": []}
+        for index in range(rounds):
+            for lane in ("hand", "pruv") if index % 2 == 0 else ("pruv", "hand"):
+                got[lane].append(sample(exe, lane, cell))
+        h, p = (statistics.median(row[0] for row in got[lane]) for lane in ("hand", "pruv"))
+        each = [b[0] / a[0] for a, b in zip(got["hand"], got["pruv"])]
+        hr, pr = (statistics.median(row[1] for row in got[lane]) for lane in ("hand", "pruv"))
+        print(f"{cell} {h:.3f} {p:.3f} {p / h:.3f}({min(each):.3f}-{max(each):.3f}) {hr:.0f} {pr:.0f} {pr / hr:.3f} "
+              f"{got['hand'][0][2]} {got['pruv'][0][2]} {got['hand'][0][3]} {got['pruv'][0][3]}", flush=True)
 
 
 def main():
@@ -265,7 +366,7 @@ def main():
     if args.only == "perf":
         for backend in ("rust", "llvm"):
             exe = verification(ROOT, backend, WORK / f"rs_{backend}")
-            print(f"rs/{backend} smoke, loaded\n{command([exe, 'perf', args.rounds])}", end="")
+            smoke(backend, exe, args.rounds)
     return int(not ok)
 
 

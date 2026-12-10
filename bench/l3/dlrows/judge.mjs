@@ -1,218 +1,32 @@
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {stripTypeScriptTypes} from "node:module";
 import {join} from "node:path";
 
-// Lair 8bd72631. Surrounding closing braces keep the excerpts executable.
+// Lair dc75b4738. Each judged range is pinned by line numbers and sha256; the text is read from the pinned file.
 const paths = {
   downloads: "src/desktop/browser/downloads.ts",
   library: "src/renderer/browser-library.ts",
   shared: "src/shared/preview-tab.ts",
 };
-const excerpts = [
-  ["downloads", 14, `
-const VERSION = 1;
-const SAVE_MS = 250;
-const SCOPE_LIMIT = 100;
-const TOTAL_LIMIT = 2000;
-/** 이보다 긴 주소는 자르면 다른 페이지가 되므로 아예 두지 않는다 */
-const URL_LIMIT = 8192;
-`],
-  ["downloads", 55, `
-const isState = (value: unknown): value is PreviewDownloadState => typeof value === 'string' && (PREVIEW_DOWNLOAD_STATES as readonly string[]).includes(value);
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-`],
-  ["downloads", 67, `
-function readEntry(value: unknown): PreviewDownloadEntry | null {
-  const row = value as Partial<PreviewDownloadEntry> | null;
-  if (!row || typeof row.id !== 'string' || typeof row.name !== 'string' || !isState(row.state) || !isCount(row.received) || !isCount(row.startedAt)) return null;
-  const unfinished = row.state === 'progress' || row.state === 'paused' || row.state === 'interrupted';
-  const entry: PreviewDownloadEntry = {
-    id: row.id, name: row.name, origin: typeof row.origin === 'string' ? row.origin : '',
-    state: unfinished ? 'interrupted' : row.state, live: false, canResume: false, received: row.received, startedAt: row.startedAt,
-  };
-  if (typeof row.url === 'string' && row.url.length <= URL_LIMIT) entry.url = row.url;
-  if (typeof row.path === 'string') entry.path = row.path;
-  if (isCount(row.total)) entry.total = row.total;
-  if (isCount(row.endedAt)) entry.endedAt = row.endedAt;
-  if (typeof row.sessionId === 'string') entry.sessionId = row.sessionId;
-  if (typeof row.tabId === 'string') entry.tabId = row.tabId;
-  return entry;
-}
-`],
-  ["downloads", 160, `
-  function enforceLimits(scope: string): void {
-    const record = scopes.get(scope);
-    if (record && record.entries.length > SCOPE_LIMIT) {
-      const excess = record.entries.length - SCOPE_LIMIT;
-      const victims = record.entries.filter(entry => !entry.live).slice(0, excess);
-      drop(scope, new Set(victims.map(entry => entry.id)));
-    }
-    let total = 0;
-    for (const each of scopes.values()) total += each.entries.length;
-    if (total <= TOTAL_LIMIT) return;
-    const candidates: Array<{ scope: string; entry: PreviewDownloadEntry }> = [];
-    for (const [key, each] of scopes) for (const entry of each.entries) if (!entry.live) candidates.push({ scope: key, entry });
-    candidates.sort((a, b) => a.entry.startedAt - b.entry.startedAt);
-    const byScope = new Map<string, Set<string>>();
-    for (const candidate of candidates.slice(0, total - TOTAL_LIMIT)) {
-      const ids = byScope.get(candidate.scope) ?? new Set<string>();
-      byScope.set(candidate.scope, ids);
-      ids.add(candidate.entry.id);
-    }
-    for (const [key, ids] of byScope) drop(key, ids);
-  }
-`],
-  ["downloads", 182, `
-  const totalOf = (item: DownloadItem): number | undefined => item.getTotalBytes() > 0 ? item.getTotalBytes() : undefined;
-`],
-  ["downloads", 185, `
-  function refresh(record: LiveRecord): void {
-    const { entry, item } = record;
-    const state: PreviewDownloadState = item.getState() === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progress';
-    const canResume = item.canResume();
-    const changed = entry.state !== state || entry.canResume !== canResume;
-    const received = item.getReceivedBytes();
-    const moved = entry.received !== received;
-    entry.state = state;
-    entry.canResume = canResume;
-    entry.received = received;
-    const total = totalOf(item);
-    if (total === undefined) delete entry.total; else entry.total = total;
-    const at = now();
-    if (changed) {
-      scheduleSave();
-      record.lastSentAt = at;
-      notifyEntry(record.scope, entry);
-      record.onState?.({ ...entry });
-    } else if (moved && at - record.lastSentAt >= deps.progressMs) {
-      record.lastSentAt = at;
-      notifyEntry(record.scope, entry);
-    }
-  }
-`],
-  ["downloads", 217, `
-  function finish(record: LiveRecord, state: string): void {
-    const { entry, item } = record;
-    detach(record);
-    live.delete(entry.id);
-    entry.state = state === 'completed' ? 'done' : state === 'cancelled' ? 'cancelled' : 'failed';
-    entry.live = false;
-    entry.canResume = false;
-    entry.endedAt = now();
-    // 취소·실패 뒤 item 은 받은 양을 0 으로 돌려줄 수 있어 그때까지 받은 양을 남긴다(실제 확인 6d56bf72 관찰)
-    entry.received = state === 'completed' ? item.getReceivedBytes() : Math.max(entry.received, item.getReceivedBytes());
-    const total = totalOf(item);
-    if (total === undefined) delete entry.total; else entry.total = total;
-    scheduleSave();
-    notifyEntry(record.scope, entry);
-    record.onState?.({ ...entry });
-    enforceLimits(record.scope);
-  }
-`],
-  ["downloads", 279, `
-    async control(scope, id, action) {
-      if (disposed) return { ok: false, reason: 'gone' };
-      load();
-      if (action === 'clear-finished') {
-        const ids = new Set((scopes.get(scope)?.entries ?? []).filter(entry => !entry.live).map(entry => entry.id));
-        drop(scope, ids);
-        return { ok: true };
-      }
-      const entry = find(scope, id);
-      if (!entry) return { ok: false, reason: 'gone' };
-      const record = live.get(entry.id);
-      if (action === 'remove') {
-        if (entry.live) return { ok: false, reason: 'busy' };
-        drop(scope, new Set([entry.id]));
-        return { ok: true };
-      }
-      if (action === 'show') {
-        if (entry.state !== 'done' || !entry.path) return { ok: false, reason: 'not-allowed' };
-        try { await access(entry.path); } catch { return { ok: false, reason: 'missing' }; }
-        if (disposed) return { ok: false, reason: 'gone' };
-        deps.showItem(entry.path);
-        return { ok: true };
-      }
-      if (!record || !entry.live) return { ok: false, reason: 'not-allowed' };
-      try {
-        if (action === 'pause') {
-          if (entry.state !== 'progress') return { ok: false, reason: 'not-allowed' };
-          record.item.pause();
-        } else if (action === 'resume') {
-          if ((entry.state !== 'paused' && entry.state !== 'interrupted') || !record.item.canResume()) return { ok: false, reason: 'not-allowed' };
-          record.item.resume();
-        } else {
-          // 취소는 done 사건이 끝 상태를 남긴다
-          record.item.cancel();
-          return { ok: true };
-        }
-      } catch (error) {
-        deps.log(\`내려받기 동작을 하지 못했어 · \${action} · \${(error as Error)?.message ?? error}\`);
-        return { ok: false, reason: 'not-allowed' };
-      }
-      refresh(record);
-      return { ok: true };
-    },
-`],
-  ["library", 84, `
-export function downloadActionAllowed(entry: PreviewDownloadEntry, action: PreviewDownloadAction): boolean {
-  switch (action) {
-    case 'pause': return entry.live && entry.state === 'progress';
-    case 'resume': return entry.live && (entry.state === 'paused' || entry.state === 'interrupted') && entry.canResume;
-    case 'cancel': return entry.live;
-    case 'show': return entry.state === 'done' && !entry.missing;
-    case 'remove': return !entry.live;
-    case 'clear-finished': return true;
-  }
-}
-`],
-  ["library", 254, `
-const ROW_ACTIONS = PREVIEW_DOWNLOAD_ACTIONS.filter((action): action is RowAction => action !== 'clear-finished');
-`],
-  ["library", 259, `
-function rowButtons(entry: PreviewDownloadEntry): RowButton[] {
-  const list: RowButton[] = [];
-  for (const action of ROW_ACTIONS) {
-    if (!downloadActionAllowed(entry, action)) continue;
-    if (action === 'show' && webLibrary()) {
-      if (webReceive()) list.push('receive');
-      continue;
-    }
-    list.push(action);
-  }
-  return list;
-}
-`],
-  ["library", 336, `
-const finished = (state: PreviewDownloadState): boolean => state === 'done' || state === 'failed' || state === 'cancelled';
-`],
-  ["library", 338, `
-function bytesText(bytes: number): string {
-  if (bytes < 1024) return t('browser.panel.bytes', { n: bytes });
-  if (bytes < 1024 * 1024) return \`\${Math.round(bytes / 1024)}KB\`;
-  const mb = bytes / (1024 * 1024);
-  return \`\${mb < 10 ? mb.toFixed(1) : Math.round(mb)}MB\`;
-}
-`],
-  ["library", 345, `
-function stateText(entry: PreviewDownloadEntry): string {
-  switch (entry.state) {
-    case 'progress': return entry.total ? t('browser.library.state.progress', { n: Math.min(100, Math.floor((entry.received / entry.total) * 100)) }) : t('browser.library.state.progressNoTotal');
-    case 'paused': return t('browser.library.state.paused');
-    case 'interrupted': return entry.live && entry.canResume ? t('browser.library.state.interruptedResume') : t('browser.library.state.interruptedNoResume');
-    case 'done': return entry.missing ? t('browser.library.state.missing') : t('browser.library.state.done');
-    case 'failed': return t('browser.library.state.failed');
-    case 'cancelled': return t('browser.library.state.cancelled');
-  }
-}
-`],
-  ["shared", 245, `
-export const PREVIEW_DOWNLOAD_STATES = ['progress', 'paused', 'interrupted', 'done', 'failed', 'cancelled'] as const;
-`],
-  ["shared", 256, `
-export const PREVIEW_DOWNLOAD_ACTIONS = ['pause', 'resume', 'cancel', 'show', 'remove', 'clear-finished'] as const;
-`],
+const RANGES = [
+  ["downloads", 14, 19, "8906fb73b8c5e8aa15b18a863daba96ba055a4a9b361006624daf9aad712404a"],
+  ["downloads", 55, 56, "76218ca72c428533c56e55f3d98a10ea33b9fdb3b1247c840d06db64ec6e7683"],
+  ["downloads", 67, 82, "174564ed9e882b0b1ac92309134f937f6dc56ffb405f9c5ebd1c2fb5ace7e934"],
+  ["downloads", 160, 180, "4adec24bbe3f706f72c97b97a10360920b7fc9ca19952a758e877d53857fb390"],
+  ["downloads", 182, 182, "1e0081d4ce07d52b49e2546b1f111101b2193fc31caeb0f1375a18660d978eca"],
+  ["downloads", 185, 207, "f4ee289da1e1f3f046606b763a17dacb4e4994d89d863fc7e6ab5d0cdc1c86b1"],
+  ["downloads", 217, 233, "9042c7941d5921509856de1eac33d0f36c179024b7c6b0913edada18bfb90c92"],
+  ["downloads", 279, 321, "25428b1b1e9d88c349d7738f7402454c407b10adb464b76e3d81886df8fd4e91"],
+  ["library", 84, 93, "b045aaafef8d0eb97bb3da11e2171a0f49766d054ceb31f5f5fec55a5284320c"],
+  ["library", 254, 254, "044e506348f0193a96045ea96907017d77572c7f10a0b60df14302b72853cced"],
+  ["library", 259, 270, "8ec42ed8e78c121d41c312bfd225f7897cc050e9269e50ac88d81695e25edefc"],
+  ["library", 336, 336, "2af49d6f0f172dcda0e71c317dc20c3f65fb12fb185a8c6dc285bfb77f28c5a5"],
+  ["library", 338, 343, "e00da13ecbc412f5879083f03f35da50e046e960b216533b570ba8d329836355"],
+  ["library", 345, 354, "87261bdb27e146b049fef89a9ef4c8857b7f9f0d357134abde4bb8485a4cd218"],
+  ["shared", 268, 268, "8206b0f4a4bc753158ffc1c976001a1a657191d1c3feddb615b0dbed361848f4"],
+  ["shared", 279, 279, "de87b191b2e6e96b0196ae468eae676cf6824b471e0ce7fd8211e3f47de33f2e"],
 ];
 
 const [copy, seed = "1", count = "100"] = process.argv.slice(2);
@@ -221,15 +35,12 @@ assert(Number.isSafeInteger(Number(seed)), "seed must be an integer");
 assert(Number.isSafeInteger(Number(count)) && Number(count) >= 0, "count must be nonnegative");
 
 const files = new Map(Object.entries(paths).map(([name, path]) =>
-  [name, readFileSync(join(copy, path), "utf8").split(/\r?\n/)]));
+  [name, readFileSync(join(copy, path), "utf8").split("\n")]));
 const pinned = new Map();
-for (const [file, start, literal] of excerpts) {
-  const expected = literal.slice(1, -1).split("\n");
-  const actual = files.get(file).slice(start - 1, start - 1 + expected.length);
-  for (let i = 0; i < expected.length; i++) {
-    assert.equal(actual[i], expected[i], paths[file] + ":" + (start + i));
-  }
-  pinned.set(file + ":" + start, actual.join("\n"));
+for (const [file, first, last, digest] of RANGES) {
+  const text = files.get(file).slice(first - 1, last).join("\n");
+  assert.equal(createHash("sha256").update(text).digest("hex"), digest, paths[file] + ":" + first + "-" + last);
+  pinned.set(file + ":" + first, text);
 }
 const downloads = line => pinned.get("downloads:" + line);
 const library = line => pinned.get("library:" + line);
@@ -242,7 +53,7 @@ function compile(source, args = []) {
 }
 
 const core = compile([
-  shared(245), shared(256), downloads(14), downloads(55), downloads(67), downloads(182),
+  shared(268), shared(279), downloads(14), downloads(55), downloads(67), downloads(182),
   "return { PREVIEW_DOWNLOAD_STATES, PREVIEW_DOWNLOAD_ACTIONS, VERSION, SAVE_MS, SCOPE_LIMIT,",
   "TOTAL_LIMIT, URL_LIMIT, isState, isCount, readEntry, totalOf };",
 ].join("\n"))();
@@ -274,10 +85,11 @@ const controlOracle = compile([
 const cases = [];
 const encode = value => typeof value === "boolean" ? Number(value) :
   typeof value === "number" && !Number.isFinite(value) ? String(value) : value;
+const encodeInput = value => Object.is(value, -0) ? "-0" : encode(value);
 function add(op, input, expected, kd = null, spec = expected) {
   cases.push({
     op,
-    input: [op, ...input.map(encode)].join("\t"),
+    input: [op, ...input.map(encodeInput)].join("\t"),
     expected: expected.map(encode),
     kd,
     spec: spec.map(encode),
@@ -296,16 +108,17 @@ const unknown = "unknown";
 const asState = code => states[code] ?? unknown;
 const asAction = code => actions[code] ?? unknown;
 const bit = (mask, index) => !!(mask & (1 << index));
+const inTable = (table, code) => code >= 0 && code < table.length;
+let hostSide = 0;
 
 add("constants", [], [core.VERSION, core.SAVE_MS, core.SCOPE_LIMIT, core.TOTAL_LIMIT, core.URL_LIMIT]);
 for (const code of [-1, 0, 1, 2, 3, 4, 5, 6, 100]) {
   add("is_state", [code], [core.isState(asState(code))]);
 }
 function countCase(value) {
-  const type = typeof value === "number" ? (Number.isFinite(value) ? 1 : 2) : 0;
-  // The integer projection carries the sign of a finite value.
-  const sign = type === 1 ? Math.sign(value) : 0;
-  add("is_count", [type, sign], [core.isCount(value)]);
+  // NumberKind: 0 not a number, 1 non-finite, 2 negative, 3 count.
+  const kind = typeof value !== "number" ? 0 : !Number.isFinite(value) ? 1 : value < 0 ? 2 : 3;
+  add("is_count", [kind], [core.isCount(value)]);
 }
 const counts = [undefined, null, "0", {}, NaN, Infinity, -Infinity, -1, -.25, -0, 0, .25, 1, Number.MAX_SAFE_INTEGER];
 for (const value of counts) countCase(value);
@@ -465,6 +278,10 @@ async function controlCase(action, state, mask) {
     {showItem: () => {}, log: () => {}}, () => {});
   const reasons = {gone: 1, busy: 2, missing: 3, "not-allowed": 4};
   assert(result.ok || Object.hasOwn(reasons, result.reason));
+  if (!inTable(states, state) || !inTable(actions, action)) {
+    hostSide++;
+    return;
+  }
   add("control_code", [action, disposed, found, entryLive, recordPresent, state, hasPath,
     fileOk, disposedAfter, canResume, itemOk], [result.ok ? 0 : reasons[result.reason]]);
 }
@@ -477,7 +294,15 @@ function rendererCase(state, mask, action) {
   const [live, canResume, missing, web, receive, hasTotal] = Array.from({length: 6}, (_, i) => bit(mask, i));
   const entry = {state: asState(state), live, canResume, missing, total: hasTotal ? 10 : 0, received: 4};
   const allowed = desktop.downloadActionAllowed(entry, asAction(action));
-  add("download_action_allowed", [state, action, live, canResume, missing], [!!allowed]);
+  if (!inTable(states, state)) {
+    hostSide += 4;
+    return;
+  }
+  if (inTable(actions, action)) {
+    add("download_action_allowed", [state, action, live, canResume, missing], [!!allowed]);
+  } else {
+    hostSide++;
+  }
   const buttons = render(web, receive).rowButtons(entry);
   const buttonMask = buttons.reduce((mask, button) =>
     mask | 1 << (button === "receive" ? 6 : actions.indexOf(button)), 0);
@@ -553,5 +378,44 @@ for (let i = 0; i < Number(count); i++) {
   bytesCase(pick([rand(1024), rand(mib), mib + rand(9 * mib), rand(Number.MAX_SAFE_INTEGER)]));
   percentCase(rand(2 ** 24), 1 + rand(2 ** 24));
 }
+
+const randomEnd = cases.length;
+
+// Fixed cases (LMAPWXWY-T1): inputs the random generator rarely makes.
+const specials = [...Array.from({length: 32}, (_, i) => String.fromCharCode(i)),
+  '"', "\\", "\u2028", "\u2029", "\uFEFF", "\uD800"];
+readCase({...baseRow, url: ""});
+for (const c of specials) {
+  readCase({...baseRow, url: "https://example.test/" + c});
+  readCase({...baseRow, url: c + "https://example.test/"});
+  readCase({...baseRow, url: c});
+}
+for (const units of [core.URL_LIMIT, core.URL_LIMIT + 1]) {
+  readCase({...baseRow, url: "a".repeat(units - 2) + "😀"});
+  readCase({...baseRow, url: "😀" + "a".repeat(units - 2)});
+}
+// A state name with a control character is no state (None).
+for (const name of states) {
+  for (const c of specials.slice(0, 32)) {
+    for (const state of [name + c, c + name]) {
+      assert(!core.isState(state));
+      add("is_state", [states.indexOf(state)], [false]);
+      readCase({...baseRow, state});
+    }
+  }
+}
+limitsCase([], 0);
+limitsCase([], 0, 0, 0);
+for (const [perScope, totalMax] of [[0, 0], [0, 100], [100, 0], [4, 100], [5, 100], [6, 100], [100, 5]]) {
+  limitsCase(makeRows(5, 1, () => false, i => i), 0, perScope, totalMax);
+  limitsCase(makeRows(5, 1, () => true, i => i), 0, perScope, totalMax);
+  limitsCase(makeRows(12, 3, i => i % 3 === 0, i => 12 - i), 1, perScope, totalMax);
+}
+for (const bytes of [0, 1023, 1024, Number.MAX_SAFE_INTEGER, -1]) bytesCase(bytes);
+bytesCase(-0);
+for (const [received, total] of [
+  [NaN, 1], [Infinity, 1], [-Infinity, 1], [-0, 1], [0, Infinity], [1, -Infinity], [Infinity, Infinity], [1, -1],
+]) percentCase(received, total);
+process.stderr.write(`fixed ${cases.length - randomEnd}, total ${cases.length}, host-side ${hostSide}\n`);
 
 process.stdout.write(JSON.stringify(cases));

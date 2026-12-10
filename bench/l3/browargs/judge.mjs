@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 
 const [lair, input] = process.argv.slice(2);
-const cuts = JSON.parse(readFileSync(new URL('./oracle.json', import.meta.url)));
-const source = cuts.map(({ path, first, lines }) => {
-  const actual = readFileSync(join(lair, path), 'utf8').split('\n');
-  lines.forEach((line, i) => assert.equal(actual[first + i - 1], line, `${path}:${first + i}`));
-  return lines.join('\n').replace(/^export /gm, '');
+// path, first line, last line, sha256 of those lines joined with '\n'
+const RANGES = [
+  ['src/desktop/browser-app-actions.ts', 16, 87, '558a4adbddf2b2974ec3190b83c33d92d1fefd1020460aabe7cb1c1a50d85f83'],
+  ['src/desktop/browser/remote-library.ts', 28, 28, 'e367517f2d706397fd673226e95ada33073c8caa2f5c03b98e8fb7dc5c4858a3'],
+  ['src/desktop/browser/remote-library.ts', 35, 95, '9278264b7df21aad711947158319368b345f06dd2a3d08764b53e5f815e221a7'],
+  ['src/shared/browser-origins.ts', 45, 45, '77aa1ee5cd7a97cc6443b9739ca42e03104e5aae8291df7bf0f9175134b2e405'],
+  ['src/shared/preview-tab.ts', 289, 289, 'a9ee08c1b0932ec06aa2d2fd1d088a8fa3bc941928adace9e0293190654f3c2c'],
+  ['src/shared/preview-tab.ts', 292, 292, 'b1b7c920c7fc3f70348d5544e5cfeda4631b6ab28c297832ef80bb913f63988c'],
+  ['src/shared/preview-tab.ts', 300, 301, 'c4cf5ef747ad0a0a585f3eff24a6d319a82c90f42fb52d5fa9ca6abae2661a56'],
+  ['src/desktop/browser/bookmarks.ts', 14, 15, 'b492f6f0afd3fc15867a06957b390c5edd3eb67a29c21d267891c196e1a6696e'],
+];
+const source = RANGES.map(([path, first, last, digest]) => {
+  const text = readFileSync(join(lair, path), 'utf8').split('\n').slice(first - 1, last).join('\n');
+  assert.equal(createHash('sha256').update(text).digest('hex'), digest, `${path}:${first}-${last}`);
+  return text.replace(/^export /gm, '');
 });
 const [app, uuid, remoteFns, ...constants] = source;
 const invalid = () => new Error('invalid');
@@ -114,7 +125,7 @@ const tagged = value => [tag(value), str(value)];
 const number = value => [tag(value), int(value)];
 // A hole counts toward length but is skipped by the original every/map callback.
 const seq = (values, pack, hole) => [
-  values.length, ...Array.from({ length: values.length }, (_, i) => i in values ? pack(values[i]) : hole),
+  values.length, ...Array.from({ length: values.length }, (_, i) => i in values ? pack(values[i]) : hole).flat(),
 ];
 const array = value => Array.isArray(value) ? value : [];
 
@@ -123,10 +134,10 @@ function wire(op, target, on) {
   const fields = (...names) => names.flatMap(name => tagged(v[name]));
   switch (op) {
     case 'uuid': return [str(target)];
-    case 'ids': return seq(array(target), str, "78");
+    case 'ids': return seq(array(target), str, '78');
     case 'strings': return [tag(target), ...seq(array(target), tag, 1)];
     case 'codeInput': return [str(v.source), ...fields('text', 'tabId', 'itemId', 'username', 'origin')];
-    case 'fill': return [...number(target), tag(on), ...seq(array(on), intOrInvalid, 0)];
+    case 'fill': return [...number(target), tag(on), ...seq(array(on), number, [3, '0'])];
     case 'profileInput': {
       const values = tag(v.values) === 5 ? Object.values(v.values) : [];
       return [tag(v.values), ...seq(values, tag), ...seq(values, str), ...fields('label', 'id'), tag(v.rev)];
@@ -138,12 +149,29 @@ function wire(op, target, on) {
     }
     case 'historyQueryOf':
       return [tag(target), ...fields('viewer', 'query', 'who'), ...number(v.offset), ...number(v.limit), ...fields('id')];
-    case 'historyTargetOf': return [tag(target), tag(v.ids), ...seq(array(v.ids), str, "78"), str(v.range), str(v.who)];
+    case 'historyTargetOf': return [tag(target), tag(v.ids), str(v.range), str(v.who), ...seq(array(v.ids), str, '78')];
     case 'bookmarkActionOf': return [tag(target), str(v.action), ...fields('id', 'title', 'url')];
     default: throw new Error(op);
   }
 }
-const intOrInvalid = v => Number.isInteger(v) ? int(v) : '-1';
+// The instrumented cuts report the first failing field by number; these are the error variants in that order.
+const ERRORS = {
+  strings: ['Shape', 'Item'],
+  codeInput: ['Source', 'Text', 'TabId', 'ItemId', 'Username', 'Origin'],
+  fill: ['Section', 'On'],
+  profileInput: ['Values', 'Value', 'Label', 'Id', 'Rev'],
+  importInput: ['SourceKind', 'BrowserId', 'ProfileId', 'Token', 'Passwords', 'Cookies', 'Conflict', 'PrimaryPassword'],
+  historyQueryOf: ['Object', 'Viewer', 'Query', 'Who', 'Offset', 'Limit', 'Id'],
+  historyTargetOf: ['Object', 'Ids', 'IdItem', 'Range', 'Who'],
+  bookmarkActionOf: ['Object', 'Action', 'Url', 'Title', 'Id'],
+};
+function name(op, code) {
+  if (op === 'uuid' || op === 'ids') return String(code);
+  if (code === 0) return 'ok';
+  const found = ERRORS[op][code - 1];
+  assert.ok(found, `${op} code ${code}`);
+  return found;
+}
 for (const [op, target, on, hole] of JSON.parse(readFileSync(input))) {
   if (hole !== undefined) {
     const values = op === "fill" ? on : op === "historyTargetOf" ? target.ids : target;
@@ -156,5 +184,5 @@ for (const [op, target, on, hole] of JSON.parse(readFileSync(input))) {
   const exact = verdict(original, op, target, on);
   if (op === 'uuid' || op === 'ids') assert.equal(got, exact, op);
   else assert.equal(got === 0, exact === 0, op);
-  console.log([got, op, ...wire(op, target, on)].join('\t'));
+  console.log([name(op, got), op, ...wire(op, target, on)].join('\t'));
 }

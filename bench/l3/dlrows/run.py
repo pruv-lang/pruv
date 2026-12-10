@@ -5,34 +5,54 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
-import os as _os, sys as _sys
-_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tests'))
 import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-PIN = "8bd72631"
+PIN = "dc75b4738"
 SOURCES = (
     "src/desktop/browser/downloads.ts",
     "src/renderer/browser-library.ts",
     "src/shared/preview-tab.ts",
 )
 MUTANTS = {
-    "forget_receiving": ("if action == 3 && web == 1 { return field(receive, 64); }",
-                         "if action == 3 && web == 1 { return 0; }"),
-    "allow_live_remove": ("if entry_live == 1 { return 2; }",
-                          "if entry_live == 1 { return 0; }"),
-    "lose_received_on_failure": ("if event == 0 || item >= previous { return item; }",
-                                 "if event == 0 || item < previous { return item; }"),
-    "reverse_start_time_ties": ("return started[a] <= started[b];",
-                                "return started[a] < started[b];"),
-    "round_decimal_mb_early": ("} else if bytes < 10 * MB {",
-                               "} else if bytes < 9 * MB {"),
+    "forget_receiving": ("receive: show && f.web && f.receive", "receive: false"),
+    "receive_without_web": ("receive: show && f.web && f.receive", "receive: show && f.receive"),
+    "allow_live_remove": ("if f.entry_live { return ControlVerdict::Busy; }",
+                          "if f.entry_live { return ControlVerdict::Done; }"),
+    "busy_for_non_remove": ("if !f.record_present || !f.entry_live { return ControlVerdict::Refused; }",
+                            "if !f.record_present || !f.entry_live { return ControlVerdict::Busy; }"),
+    "paused_stored_as_itself": (
+        "  if state == DownloadState::Progress || state == DownloadState::Paused || state == DownloadState::Interrupted {\n    return",
+        "  if state == DownloadState::Progress || state == DownloadState::Interrupted {\n    return"),
+    "lose_received_on_failure": ("if event == FinishEvent::Completed || item >= previous { return item; }",
+                                 "if event == FinishEvent::Completed || item < previous { return item; }"),
+    "reverse_start_time_ties": (".started <= vec_get::<DlRow>(rows, b).started;",
+                                ".started < vec_get::<DlRow>(rows, b).started;"),
+    "per_scope_off_by_one": ("let mut excess: usize = end - target_head - per_scope;",
+                             "let mut excess: usize = end - target_head - per_scope - 1;"),
+    "round_decimal_mb_early": ("} else if bytes < 10 * MB {", "} else if bytes < 9 * MB {"),
+    "bytes_none_as_zero": ('None => { return string_from("invalid"); }', 'None => { return string_from("0"); }'),
 }
+
+
+def shape(path):
+    source = path.read_text(encoding="utf-8")
+    starts = list(re.finditer(r"^(pub )?fn (\w+)\(", source, re.M))
+    functions = []
+    for i, entry in enumerate(starts):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(source)
+        body = source[source.index("{", entry.end()):end]
+        control = re.findall(r"(?:^\s*|[{;]\s+)(if\b|while\b|match\b|}\s*else\b)", body, re.M)
+        functions.append((bool(entry[1]), entry[2], [part.split()[0] for part in control]))
+    return functions
 
 
 def tool(name):
@@ -86,16 +106,13 @@ def build(compiler, backend, source, out, env):
             return None, result.stdout + result.stderr
         if llvm:
             clang = env.get("CLANG") or tool("clang")
-            generated = out / "generated.o"
-            runtime = out.parent / "runtime.o"
             link = llvm_lto.bench_link_args(clang, artifact, REPO / "pruvc/runtime.c")
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text(encoding="utf-8")
                     .replace("@HAND@", str(hand)).replace("@SOL@", str(binding)),
                     encoding="utf-8")
     executable = out / "runner"
-    cfg = ["--cfg", "llvm_backend"] if backend == "llvm" else []
-    run([tool("rustc"), "--edition=2021", "-O", main, "-o", executable, *cfg, *link], env)
+    run([tool("rustc"), "--edition=2021", "-O", main, "-o", executable, *link], env)
     return executable, ""
 
 
@@ -138,10 +155,10 @@ def proof_rejection(error):
 
 def smoke_inputs(cases):
     cells = (
-        ("enforce_limits", "L", 300, lambda fields: fields[4] == "2100"),
-        ("row_buttons", "M", 20_000, lambda fields: fields[1] == "3"),
-        ("bytes_text", "M", 20_000, lambda fields: fields[1] == "10433332"),
-        ("read_entry", "M", 20_000, lambda fields: fields[7] == "1" and
+        ("enforce_limits", "L", 2_000, lambda fields: fields[4] == "2100"),
+        ("row_buttons", "M", 20_000_000, lambda fields: fields[1] == "3"),
+        ("bytes_text", "M", 1_000_000, lambda fields: fields[1] == "10433332"),
+        ("read_entry", "M", 2_000_000, lambda fields: fields[7] == "1" and
          0 < len(fields[8]) < 256 and fields[8] != "-"),
     )
     for op, size, repetitions, pick in cells:
@@ -153,38 +170,66 @@ def smoke_inputs(cases):
             raise RuntimeError(f"judge did not include the {op} {size} smoke input")
 
 
-def smoke(executable, backend, cases, env):
+def sample(executable, lane, repetitions, payload, work):
+    # wait4 reports the peak RSS of this process only. Darwin uses bytes, Linux KiB.
+    case = work / "smoke.txt"
+    case.write_text(payload + "\n", encoding="utf-8")
+    log = work / "smoke.err"
+    with case.open() as stdin, log.open("w") as stderr:
+        process = subprocess.Popen([str(executable), lane, str(repetitions)], stdin=stdin,
+                                   stdout=subprocess.DEVNULL, stderr=stderr)
+        _, status, usage = os.wait4(process.pid, 0)
+        process.returncode = os.waitstatus_to_exitcode(status)
+    if process.returncode:
+        raise RuntimeError(f"{lane} smoke exited {process.returncode}\n{log.read_text()}")
+    ns, allocs, peak = log.read_text().split()
+    return float(ns), usage.ru_maxrss / (1024 if sys.platform == "darwin" else 1), int(allocs), int(peak)
+
+
+def smoke(executable, backend, cases, rounds, work):
+    print(f"rs/{backend} smoke, load {os.getloadavg()[0]:.2f}: cell hand_ns pruv_ns ratio(min-max) "
+          "hand_rss_kib pruv_rss_kib rss_ratio hand_allocs pruv_allocs hand_peak pruv_peak", flush=True)
     for op, size, repetitions, payload in smoke_inputs(cases):
-        samples = {"hand": [], "pruv": []}
-        for round_index in range(4):
-            lanes = ("hand", "pruv") if round_index % 2 == 0 else ("pruv", "hand")
-            for lane in lanes:
-                result = run([executable, lane, repetitions], env, payload + "\n")
-                samples[lane].append(float(result.stderr))
-        hand = statistics.median(samples["hand"])
-        pruv = statistics.median(samples["pruv"])
-        print(f"rs/{backend} {op} {size} [smoke only, owed to REMEAS-n]: hand {hand:.1f} ns, "
-              f"Pruv {pruv:.1f} ns, ratio {pruv / hand:.3f}", flush=True)
+        got = {"hand": [], "pruv": []}
+        for index in range(rounds):
+            for lane in ("hand", "pruv") if index % 2 == 0 else ("pruv", "hand"):
+                got[lane].append(sample(executable, lane, repetitions, payload, work))
+        h, p = (statistics.median(row[0] for row in got[lane]) for lane in ("hand", "pruv"))
+        each = [b[0] / a[0] for a, b in zip(got["hand"], got["pruv"])]
+        hr, pr = (statistics.median(row[1] for row in got[lane]) for lane in ("hand", "pruv"))
+        print(f"{op}_{size} {h:.2f} {p:.2f} {p / h:.3f}({min(each):.3f}-{max(each):.3f}) "
+              f"{hr:.0f} {pr:.0f} {pr / hr:.3f} {got['hand'][0][2]} {got['pruv'][0][2]} "
+              f"{got['hand'][0][3]} {got['pruv'][0][3]}", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("cases", "mutants", "perf"), default="cases")
+    parser.add_argument("--only", choices=("cases", "mutants", "perf", "structure"), default="cases")
     parser.add_argument("--lair-copy", type=Path)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--random", type=int, default=100)
     parser.add_argument("--backend", choices=("rust", "llvm", "hand"))
+    parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
     if args.random < 0:
         parser.error("--random must be nonnegative")
     if args.backend == "hand" and args.only != "cases":
         parser.error("--backend hand is for case checks")
+    hand_shape, pruv_shape = shape(HERE / "hand/dlrows.rs"), shape(HERE / "root.pruv")
+    differ = [name for name in sorted({row[1] for row in hand_shape + pruv_shape})
+              if [r for r in hand_shape if r[1] == name] != [r for r in pruv_shape if r[1] == name]]
+    differ += ["function order"] if [r[1] for r in hand_shape] != [r[1] for r in pruv_shape] else []
+    print(f"Structure: {len(pruv_shape)} functions; diff vs hand = {len(differ)} {differ}", flush=True)
+    if args.only == "structure" or differ:
+        return int(bool(differ))
     with tempfile.TemporaryDirectory(prefix=".dlrows-", dir=HERE) as temporary:
         work = Path(temporary)
         env = dict(os.environ, TMPDIR=str(work), TMP=str(work), TEMP=str(work))
         copy = args.lair_copy.resolve() if args.lair_copy else pin_sources(work, env)
-        cases = json.loads(run(["node", HERE / "judge.mjs", copy, args.seed, args.random],
-                               env).stdout)
+        judged = run(["node", HERE / "judge.mjs", copy, args.seed, args.random], env)
+        cases = json.loads(judged.stdout)
+        print("".join(line + "\n" for line in judged.stderr.splitlines() if line.startswith("fixed ")),
+              end="", flush=True)
         compiler = env.get("PRUVC_RS")
         if not compiler and args.backend != "hand":
             target = work / "target"
@@ -200,7 +245,7 @@ def main():
                 failed = True
                 continue
             if args.only == "perf":
-                smoke(executable, backend, cases, env)
+                smoke(executable, backend, cases, args.rounds, work)
                 continue
             differences = compare(executable, cases, env, hand_only=backend == "hand")
             kd = Counter(case["kd"] for case in cases if case["kd"])
