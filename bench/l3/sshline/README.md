@@ -1,61 +1,65 @@
-# sshline (LMAP-Q): SSH key lines, hosts, package manager and enable command
+# sshline (LMAP-Q, re-ported LMAP-ADG): SSH key lines, hosts, package manager and enable command
 
-Lair source: commit 657ef63e (657ef63e1320da98ee1498670afb17dae220bfff), read only.
+Lair source: commit dc75b4738, read only.
 
 | Piece | Lair file | Pruv / hand |
 |---|---|---|
-| `KEY_PREFIX` table, `isKeyType`, `KEY_TYPES` | src/remote/ssh-route.ts | `key_type_in`, `key_type_of`, `has_key_prefix` |
+| `SshKeyType`, `KEY_PREFIX` table, `isKeyType`, `KEY_TYPES` | src/remote/ssh-route.ts | `enum SshKeyType`, `key_type_in`, `key_type_of`, `has_key_prefix`, `push_key_type` |
 | `HOST_LABEL`, `BASE64` regexes | src/remote/ssh-route.ts | byte loops `host_label`, `base64_ok` |
 | `isTailscaleAddress`, `isIpv4`, `isValidSshHost`, `isValidSshPort` | src/remote/ssh-route.ts | same names (snake case) |
-| `parseSshPublicKey` | src/remote/ssh-route.ts | `parse_ssh_public_key` (private) + driver `parse_test` (`type\|base64\|line`) |
+| `parseSshPublicKey` | src/remote/ssh-route.ts | `parse_ssh_public_key` -> `Option<SshPublicKey>` (`utf16_len`, `key_record`) |
 | `buildKnownHostsLine` | src/remote/ssh-route.ts | `build_known_hosts_line` |
-| `pickPackageManager` | src/desktop/remote-routes/ssh-server.ts | `pick_package_manager` (`includes`, `hint_hit`, `hinted`, `has`) |
-| `INSTALL_COMMANDS`, `buildLinuxEnableCommand` | src/desktop/remote-routes/ssh-server.ts | `push_install`, `enable_text`, `build_linux_enable_command` |
+| `pickPackageManager` | src/desktop/remote-routes/ssh-server.ts | `pick_package_manager(Vec<String>, Vec<PackageManager>)` (`includes`, `hint_hit`, `hinted`, `has`) |
+| `INSTALL_COMMANDS`, `buildLinuxEnableCommand` | src/desktop/remote-routes/ssh-server.ts | `push_install`, `enable_text`, `build_linux_enable_command(Option<PackageManager>, ..)` |
 
 Files: `hand/sshline.rs` (hand Rust, written first), `root.pruv` (Pruv port, same structure), `harness.rs` (case runner
 and perf lanes), `judge.mjs` (Node judge), `run.py` (driver).
 
-Codes: key type 0 `ssh-ed25519`, 1 `ecdsa-sha2-nistp256`, 2 `ssh-rsa` (-1 none); manager 0 `apt-get`, 1 `dnf`,
-2 `zypper`, 3 `pacman` (LMAPK-N2: user enum parameters are refused on `pub` host entries, so the entry takes i64 codes).
+Types: `enum SshKeyType { Ed25519, EcdsaNistp256, Rsa }`, `enum PackageManager { AptGet, Dnf, Zypper, Pacman }`,
+`struct SshPublicKey { key_type, base64, line }`. Positions are `usize`, bytes are `u8`, "not found" is `Option`.
+The harness alone turns case text into these types and back.
 
 ## How to run
 
 ```
-python3 bench/l3/sshline/run.py [--only cases|mutants|perf] [--lair-copy DIR]
+python3 bench/l3/sshline/run.py [--only cases|mutants|structure|perf] [--lair-copy DIR]
 ```
 
-Without `--lair-copy`, run.py reads the two files with `git show 657ef63e:...` from /Users/spica4345/Projects/lair. On a
+Without `--lair-copy`, run.py reads the two files with `git show` at the pin from /Users/spica4345/Projects/lair. On a
 lane without that repo, pass a folder holding `src/remote/ssh-route.ts` and `src/desktop/remote-routes/ssh-server.ts`
-at 657ef63e. run.py copies the exact source lines of each piece (asserted line by line), adds one export line, and
-runs them in Node (type stripping). PC lane:
+at the pin. run.py takes line ranges by number, checks each against its sha256, adds one export line, and runs them in
+Node (type stripping). No Lair text is kept in this folder. PC lane:
 `bash /Users/spica4345/Projects/pruv/work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/sshline/run.py --lair-copy <dir>'`.
 
 ## Structure (hand vs Pruv)
 
-- Same functions, same order of checks, 22 loops on each side, each regex written as a byte loop (no regex crate).
-- `parseSshPublicKey` returns `Option<SshPublicKey>` with owned `base64` and `line` Strings on both sides (LMAPK-N1:
-  `Option` cannot hold a struct with `str` fields). `key_record` takes the base64 as `subview` and copies it once.
-- `push_text(s, x)` lends a String field as `str` to `string_push_str` (R-6d-3b allows a String place only for user
-  `str` params); hand has the same helper.
-- `enable_text` and `key_record` take the sub-range as a `str` param (`subview` is only a direct call argument); hand
-  passes `&s[..]` the same way.
+- `run.py --only structure`: 0 differences over 27 fns and 3 types (names and members, plus per-fn counts of loops,
+  `with_capacity`, `push_str` and number pushes). 21 loops on each side; each regex is a byte loop (no regex crate).
+- Language-forced spellings:
+  - String builders take the String and return it (`take s: String`) where hand mutates a `mut` binding.
+  - The port number is written with `string_push_int` where hand formats it.
+  - `pick_package_manager` makes four explicit `has && hinted` checks in order, on both sides: there are no fixed arrays
+    of enums (LMAPPLAN136-G1).
+  - `push_text(s, x)` lends a String field as `str` to `string_push_str` (R-6d-3b allows a String place only for user
+    `str` params); hand has the same helper.
+  - `enable_text` and `key_record` take the sub-range as a `str` param (`subview` is only a direct call argument).
 - `is_tailscale_address` and `is_ipv4` start with the 7..15 length check (and `100.` for Tailscale) that the regex
   implies, on both sides.
-- Generated extras only: the contract wrapper / `__pruv_body` split of pub fns with `requires`. Structure diff = 0.
+- Generated extras only: the contract wrapper / `__pruv_body` split of pub fns with `requires`.
 
 ## Contracts
 
 - `is_valid_ssh_port`: exactly `1 <= value <= 65535`.
-- `key_type_in`: each code pinned to its exact byte sequence (generated byte equalities, since `eq_range` is not allowed
-  in contracts: LG-2; `str == literal` is not available: LG-6).
+- `key_type_in`: each `SshKeyType` variant is returned exactly for its byte sequence (generated byte equalities, since
+  `eq_range` is not allowed in contracts: LG-2; `str == literal` is not available: LG-6); some implies length <= 19.
 - `is_tailscale_address`: true implies length 7..15 and the `100.` prefix. `is_ipv4`: true implies length 7..15.
   `is_valid_ssh_host`: true implies length 1..253, and a single ASCII letter is true (so it is not always false).
 - `host_label`: true implies 1..63 bytes with alnum ends; a single alnum byte is true, a single other byte false.
 - `base64_ok`: true implies a non-empty ASCII-ended range; a single alnum byte is true.
-- `parse_ssh_public_key`: empty text gives none; some gives code 0..2, base64 length 4..8000, line length 12..8020.
+- `parse_ssh_public_key`: empty text gives none; some gives base64 length 4..8000 and line length 12..8020.
 - `build_known_hosts_line`: some implies a valid port and host length 1..253, and the output is at least
   host + ` ` + the shortest key line (port 22) or `[host]:p ` + line (other ports).
-- `pick_package_manager`: some exactly when `available` is non-empty, and the code is 0..3.
+- `pick_package_manager`: some exactly when `available` is non-empty.
 - `build_linux_enable_command`: empty unit, unit over 72 bytes, or not installed with no manager gives none; one alnum
   byte gives exactly 29 bytes when installed and more than 33 with a manager.
 
@@ -64,10 +68,12 @@ None of these hold for an always-none or always-false function (each has a posit
 ## Boundary decoding (harness)
 
 Case lines: `Q hex` (host / IPv4 / Tailscale / key type of one text), `P port`, `K hex`, `L hexhost port hexkey`,
-`M ids avail` (comma hex ids, comma codes, `-` for empty), `E m installed hex`. Options print `N` or `S<text>`.
+`M ids avail` (comma hex ids, comma manager numbers, `-` for empty), `E m installed hex`. Options print `N` or
+`S<text>`. The numbers in case lines are a harness encoding only; the harness maps them to the enums.
 Ports are integers only (KD-2). Generated cases: every boundary in the pins above (port 0/1/22/65535/65536, IPv4 parts
 255/256, labels 63/64 bytes, host 253/254, base64 8000/8004 and padding 0..3, key text 8191..8194 bytes and 8192/8193
-UTF-16 units over 8192 bytes, CR/LF/NUL, Unicode spaces, unit 64/65 and `.service`), plus 3000 random per kind.
+UTF-16 units over 8192 bytes, CR/LF/NUL, Unicode spaces, unit 64/65 and `.service`), plus 3000 random per kind and 42
+fixed cases (each key type, each manager, hint and fallback picks, empty inputs, port edges).
 
 ## Intent / bug / accident
 
@@ -86,24 +92,27 @@ UTF-16 units over 8192 bytes, CR/LF/NUL, Unicode spaces, unit 64/65 and `.servic
   ts and spec differ are judged by spec (322 at the last run, all agreed with spec).
 - KD-2: `isValidSshPort` takes any number; the port is i64, non-integer ports are not ported (cases use integers).
 
-## Gaps (rs/llvm and language)
+## Gaps
 
-- rs/llvm: all four text entries (`parse_test`, `build_known_hosts_line`, `pick_package_manager`,
-  `build_linux_enable_command`) wait. pruvc refuses with `codegen/unsupported_type` "host entry crate::parse_test has
-  owned collections in its signature, which have no C ABI" (L-LG11 / L-LG13); run.py checks that exact code and entry
-  name, then builds the validator prefix (up to the `TEXT ENTRIES` marker) and prints `wait` for those cells.
-  `build_known_hosts_line` also uses `string_push_int` (LG-25) behind that refusal.
-- LMAPK-N1 (owned String fields), LMAPK-N2 (manager codes), LG-2 / LG-6 (key type table as byte pins / eq_range chain).
+- The earlier rs/llvm wait on the four text entries (L-LG11 / L-LG13, with LG-25 behind it) is gone: all entries build
+  and are judged on both back ends.
+- LG-2 / LG-6 (key type table as byte pins / `eq_range` chain), LMAPPLAN136-G1 (no enum array).
+- Smoke cells above hand are listed in work/lgapplan/GAPS.md.
 
-## Results (2026-12-04, PC Linux lane)
+## Results (2026-12-11, LMAP-ADG)
 
-- Cases: 15567 judged; rs/rust and rs/llvm 0 unexplained differences (rs/llvm text cells: 12315 `wait`).
-- Mutants 19/19 killed: 9 by the verifier (`ensures` x7, `invariant_preserved`, `call_requires`), 10 by judged cases.
-- Perf (median of 9 rounds, ratio Pruv / hand, allocations equal on every lane):
+- Cases (Mac): 15609 judged (42 fixed); rs/rust and rs/llvm 0 unexplained differences; KD-1 322 judged by spec.
+- Mutants (PC Linux): 21/21 killed, 11 by the verifier, 10 by judged cases.
+- Structure: 0 differences (27 fns, 3 types).
+- Perf smoke (PC Linux, median of 9 alternating rounds, time ratio Pruv / hand; M = 10000, L = 200000):
 
-| lane | n=10000 rs/rust | n=200000 rs/rust | rs/llvm |
-|---|---|---|---|
-| hosts | 1.266 | 0.898 | 1.015 / 1.018 |
-| known | 1.029 | 0.856 | wait |
-| pick | 1.073 | 1.063 | wait |
-| enable | 0.964 | 0.945 | wait |
+| lane | M rs/rust | L rs/rust | M rs/llvm | L rs/llvm |
+|---|---|---|---|---|
+| hosts | 0.959 | 1.031 | 0.975 | 1.031 |
+| keys | 0.898 | 0.904 | 0.845 | 0.848 |
+| known | 0.896 | 0.906 | 0.856 | 0.873 |
+| pick | 0.957 | 0.981 | 1.461 | 1.274 |
+| enable | 1.005 | 1.003 | 0.812 | 1.000 |
+
+Allocations and peak heap are equal on every cell except rs/llvm `pick`: one 24-byte allocation per call, because the
+entry glue collects the `Vec<PackageManager>` parameter anew (LMAPAAI-P8). Max RSS is within 0.1% on every cell.

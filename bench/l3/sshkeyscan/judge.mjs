@@ -2,7 +2,7 @@
 // run.py's lair copy holds lair.ts: the exact lines of src/remote/ssh-route.ts (SshKeyType, SSH_FORBIDDEN_REMOTE_PORT,
 // SshPublicKey, BASE64, KEY_PREFIX, KEY_TYPES / isKeyType, parseSshPublicKey), src/desktop/remote-routes/ssh-connect.ts
 // (parseKeyscanOutput l105-113, knownHostsHas l125-129, UUID l145, planOf l151 / l157 / l159) and
-// src/desktop/x11-window-state.ts (l17-22) at e148099a, asserted by number, first line and hash, inside glue fns that
+// src/desktop/x11-window-state.ts (l17-22) at dc75b4738, asserted by number and sha256, inside glue fns that
 // give the lines their free names (`route`, `key`, `text`, `info`, `code`, `stdout`, `process`, `resolve`).
 // spec.ts = lair.ts with KD-1: every `.trim()` and `\s` of those lines in their ASCII forms.
 // Encodings (harness.rs prints the same): a text is the hex of its UTF-8 bytes (`-` when empty); a bool is 0 / 1.

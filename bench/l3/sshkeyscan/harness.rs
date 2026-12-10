@@ -11,9 +11,19 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -30,8 +40,32 @@ fn unhex(h: &str) -> String {
 }
 fn hx(s: &[u8]) -> String { if s.is_empty() { "-".into() } else { s.iter().map(|b| format!("{b:02x}")).collect() } }
 
+// the case text `type|base64|line` is built here from the record; the judge's numbers for enums live only here
+macro_rules! type_name {
+    ($m:ident, $k:expr) => {{
+        match $k {
+            $m::SshKeyType::Ed25519 => "ssh-ed25519",
+            $m::SshKeyType::EcdsaNistp256 => "ecdsa-sha2-nistp256",
+            $m::SshKeyType::Rsa => "ssh-rsa",
+        }
+    }};
+}
 macro_rules! keyscan {
-    ($m:ident, $o:expr) => {{ match $m::keyscan_test($o) { Some(s) => hx(s.text()), None => "N".into() } }};
+    ($m:ident, $o:expr) => {{
+        match $m::parse_keyscan_output($o) {
+            Some(k) => hx(format!("{}|{}|{}", type_name!($m, k.key_type), k.base64.as_str(), k.line.as_str()).as_bytes()),
+            None => "N".into(),
+        }
+    }};
+}
+macro_rules! verdict {
+    ($m:ident, $v:expr) => {{
+        match $v {
+            $m::XpropVerdict::Read => 0u64,
+            $m::XpropVerdict::Mismatch => 1,
+            $m::XpropVerdict::Failed => 2,
+        }
+    }};
 }
 // the host's l126-129 around the pure steps: pattern = known_hosts_pattern(route), then the some() over the read text
 macro_rules! known {
@@ -42,14 +76,14 @@ macro_rules! known {
     }};
 }
 macro_rules! forb {
-    ($m:ident, $port:expr, $has:expr, $ts:expr) => {{
-        format!("{}|{}", $m::forbidden_remote_port($port, $has, $ts) as u8, $m::ssh_forbidden_remote_port())
+    ($m:ident, $port:expr, $ts:expr) => {{
+        format!("{}|{}", $m::forbidden_remote_port($port, $ts) as u8, $m::ssh_forbidden_remote_port())
     }};
 }
-// state 0 read: `0|fullscreen|atoms`; 1 mismatch / 2 failed: `v|-|-`
+// read: `0|fullscreen|atoms`; mismatch / failed: `1|-|-` / `2|-|-`
 macro_rules! xprop {
     ($m:ident, $out:expr, $pid:expr) => {{
-        let v = $m::xprop_verdict($out, $pid);
+        let v = verdict!($m, $m::xprop_verdict($out, $pid));
         if v == 0 {
             let a = $m::xprop_atoms($out);
             format!("0|{}|{}", $m::xprop_fullscreen($out) as u8, hx(a.text()))
@@ -73,7 +107,8 @@ fn case(line: &str) -> String {
         "C" => { let t = unhex(w[1]); ((hand::pair_code_ok(&t) as u8).to_string(), (sol::pair_code_ok(&t) as u8).to_string()) }
         "F" => {
             let (port, has, ts) = (w[1].parse::<i64>().unwrap(), w[2] == "1", w[3].parse::<i64>().unwrap());
-            (forb!(hand, port, has, ts), forb!(sol, port, has, ts))
+            let ts = if has { Some(ts) } else { None };
+            (forb!(hand, port, ts), forb!(sol, port, ts))
         }
         "X" => { let (t, pid) = (unhex(w[1]), w[2].parse::<i64>().unwrap()); (xprop!(hand, &t, pid), xprop!(sol, &t, pid)) }
         _ => panic!("bad case {line}"),
@@ -129,34 +164,47 @@ macro_rules! xprop_sum {
     ($m:ident, $outs:expr) => {{
         $outs.iter().map(|o| {
             let o = black_box(o.as_str());
-            let v = $m::xprop_verdict(o, 41234) as u64;
+            let v = verdict!($m, $m::xprop_verdict(o, 41234));
             v + $m::xprop_fullscreen(o) as u64 + $m::xprop_atoms(o).text().len() as u64
         }).sum::<u64>()
     }};
 }
 
-fn perf(rounds: usize, cell: &str) {
+struct Inputs { scan: String, reps_scan: usize, known: String, reps_known: usize, outs: Vec<String>, reps_x: usize }
+fn inputs(cell: &str) -> Inputs {
     let m = cell == "M";
     let (scan, reps_scan) = if m { (perf_keyscan(2), 4096usize) } else { (perf_keyscan(10000), 4usize) };
     let (known, reps_known) = if m { (perf_known(10), 4096usize) } else { (perf_known(10000), 4usize) };
     let (outs, reps_x) = if m { (perf_xprop(1), 4096usize) } else { (perf_xprop(10000), 1usize) };
+    Inputs { scan, reps_scan, known, reps_known, outs, reps_x }
+}
+
+type Lane<'a> = (&'static str, Box<dyn Fn() -> u64 + 'a>);
+fn lanes(it: &Inputs) -> Vec<Lane<'_>> {
+    let Inputs { scan, reps_scan, known, reps_known, outs, reps_x } = it;
+    let (reps_scan, reps_known, reps_x) = (*reps_scan, *reps_known, *reps_x);
     let pattern = "[100.64.0.9]:2222";
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("keyscan_hand", Box::new(|| (0..reps_scan).map(|_| {
-            hand::keyscan_test(black_box(scan.as_str())).map_or(0, |s| s.text().len() as u64)
+    vec![
+        ("keyscan_hand", Box::new(move || (0..reps_scan).map(|_| {
+            hand::parse_keyscan_output(black_box(scan.as_str())).map_or(0, |k| (k.base64.as_str().len() + k.line.as_str().len()) as u64)
         }).sum())),
-        ("keyscan_pruv", Box::new(|| (0..reps_scan).map(|_| {
-            sol::keyscan_test(black_box(scan.as_str())).map_or(0, |s| s.text().len() as u64)
+        ("keyscan_pruv", Box::new(move || (0..reps_scan).map(|_| {
+            sol::parse_keyscan_output(black_box(scan.as_str())).map_or(0, |k| (k.base64.as_str().len() + k.line.as_str().len()) as u64)
         }).sum())),
-        ("known_hand", Box::new(|| (0..reps_known).map(|_| {
+        ("known_hand", Box::new(move || (0..reps_known).map(|_| {
             hand::known_text_has(black_box(known.as_str()), pattern, "ssh-ed25519", ED) as u64 + 1
         }).sum())),
-        ("known_pruv", Box::new(|| (0..reps_known).map(|_| {
+        ("known_pruv", Box::new(move || (0..reps_known).map(|_| {
             sol::known_text_has(black_box(known.as_str()), pattern, "ssh-ed25519", ED) as u64 + 1
         }).sum())),
-        ("xprop_hand", Box::new(|| (0..reps_x).map(|_| xprop_sum!(hand, outs)).sum())),
-        ("xprop_pruv", Box::new(|| (0..reps_x).map(|_| xprop_sum!(sol, outs)).sum())),
-    ];
+        ("xprop_hand", Box::new(move || (0..reps_x).map(|_| xprop_sum!(hand, outs)).sum())),
+        ("xprop_pruv", Box::new(move || (0..reps_x).map(|_| xprop_sum!(sol, outs)).sum())),
+    ]
+}
+
+fn perf(rounds: usize, cell: &str) {
+    let it = inputs(cell);
+    let lanes = lanes(&it);
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
     for pair in lanes.chunks(2) {
         let mut times = [Vec::new(), Vec::new()];
@@ -180,6 +228,18 @@ fn perf(rounds: usize, cell: &str) {
     }
 }
 
+// allocations and peak heap of one run of one lane (the runner reads max RSS of this process)
+fn mem(cell: &str, lane: &str) {
+    let it = inputs(cell);
+    let lanes = lanes(&it);
+    let run = &lanes.iter().find(|l| l.0 == lane).expect("lane").1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(run());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args[1].as_str() {
@@ -188,6 +248,7 @@ fn main() {
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <M|L>"),
+        "mem" => mem(&args[2], &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <M|L> | mem <M|L> <lane>"),
     }
 }

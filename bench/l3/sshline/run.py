@@ -1,22 +1,22 @@
-"""LMAP-Q runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (the text entries wait on rs/llvm: L-LG11 / L-LG13 / LG-25, asserted as the exact
-codegen/unsupported_type error); mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-Q runner (re-pinned LMAP-ADG): generated cases (boundaries + random + fixed) judged by Node on the Lair sources
+at dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure against hand; a
+smoke perf cell (M/L) with time and memory against hand.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 ROUTE, SERVER = 'src/remote/ssh-route.ts', 'src/desktop/remote-routes/ssh-server.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -26,125 +26,67 @@ args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
-ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-MARK = '// ---------------------------------------------------------------- TEXT ENTRIES'
-# rs/llvm: the first text entry refused, as LGAP-LLVM leaves it (R-6f-8 Option<String> results are Rust only).
-LLVM_WAIT = ('unsupported_type', 'parse_test')
+ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/sshline.rs'
 
-# The exact source lines judged (asserted once each), in order.
-ROUTE_LINES = [
-    "export type SshKeyType = 'ssh-ed25519' | 'ecdsa-sha2-nistp256' | 'ssh-rsa';",
-    "export interface SshPublicKey { type: SshKeyType; base64: string; /** 'type base64' 한 줄(주석 없음) */ line: string }",
-    'const HOST_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;',
-    'const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;',
-    'const KEY_PREFIX: Record<SshKeyType, string> = {\n'
-    "  'ssh-ed25519': 'AAAAC3NzaC1lZDI1NTE5',\n"
-    "  'ecdsa-sha2-nistp256': 'AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY',\n"
-    "  'ssh-rsa': 'AAAAB3NzaC1yc2E',\n"
-    '};',
-    'export function isTailscaleAddress(host: string): boolean {\n'
-    '  const match = /^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$/.exec(host);\n'
-    '  if (!match) return false;\n'
-    '  const [a, b] = [Number(match[1]), Number(match[2])];\n'
-    '  return a === 100 && b >= 64 && b <= 127;\n'
-    '}',
-    'const KEY_TYPES = Object.keys(KEY_PREFIX) as SshKeyType[];',
-    'function isKeyType(value: unknown): value is SshKeyType {\n'
-    "  return typeof value === 'string' && (KEY_TYPES as string[]).includes(value);\n"
-    '}',
-    'function isIpv4(value: string): boolean {\n'
-    "  const parts = value.split('.');\n"
-    '  return parts.length === 4 && parts.every(part => /^\\d{1,3}$/.test(part) && Number(part) <= 255);\n'
-    '}',
-    'export function isValidSshHost(value: unknown): value is string {\n'
-    "  if (typeof value !== 'string' || value.length === 0 || value.length > 253) return false;\n"
-    '  if (/^[\\d.]+$/.test(value)) return isIpv4(value);\n'
-    "  return value.split('.').every(label => HOST_LABEL.test(label));\n"
-    '}',
-    'export function isValidSshPort(value: unknown): value is number {\n'
-    "  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 65535;\n"
-    '}',
-    'export function parseSshPublicKey(text: unknown): SshPublicKey | null {\n'
-    "  if (typeof text !== 'string') return null;\n"
-    '  const trimmed = text.trim();\n'
-    '  if (trimmed.length === 0 || trimmed.length > 8192 || /[\\r\\n\\0]/.test(trimmed)) return null;\n'
-    '  const parts = trimmed.split(/\\s+/);\n'
-    '  const type = parts[0] as SshKeyType;\n'
-    '  const base64 = parts[1];\n'
-    '  if (!isKeyType(type) || !base64 || base64.length > 8000 || !BASE64.test(base64) || base64.length % 4 !== 0) return null;\n'
-    '  if (!base64.startsWith(KEY_PREFIX[type])) return null;\n'
-    '  return { type, base64, line: `${type} ${base64}` };\n'
-    '}',
-    'export function buildKnownHostsLine(host: string, port: number, hostKey: string): string | null {\n'
-    '  const key = parseSshPublicKey(hostKey);\n'
-    '  if (!key || !isValidSshHost(host) || !isValidSshPort(port)) return null;\n'
-    '  return `${port === 22 ? host : `[${host}]:${port}`} ${key.line}`;\n'
-    '}',
+# The judged lines at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n'). Each range is asserted by
+# number and hash, so a different file cannot pass.
+ROUTE_RANGES = [
+    (7, 7, '5db826332e8b4f75d47903d319b45980e3f7925d8dd505037c11f274be3419c5'),
+    (15, 15, 'ffe191d75b216dce20c3a2733da36418a2deb76d97fc04fbba88ca765d7fdc87'),
+    (24, 24, '16acf663f1dd452f306df73cd3cd58dc8d2e4f32f6bcd9b77c3d3526dd9d67ca'),
+    (25, 25, '0035c128270386a3fbbaea271564863a756487e9a9d13eb3c649ee57ca216154'),
+    (27, 31, '309ed7e54b99df90f71300acfd15c26c1a04250b8e38b0c85d866162450a1097'),
+    (40, 45, 'c400c8b998d3e7e3b0a40999cc59e0e32ab6f732fdbc8ecd1d8eef7cac6441e5'),
+    (48, 48, 'e0504d36b7b35b8c6abfe1e1d7a2d734c43081d383f669bbdee21061777a89ec'),
+    (50, 52, 'd2e31f1fa8c6a08a0b697ff0c26326665e48ce91479dc8ba67e3cfcc2dd960ef'),
+    (59, 62, 'a76c5ac9b7b066963401e8cd015f9633c75b50f2e555163200d404cfeef0985f'),
+    (65, 69, 'd1cfdaa42ba359e88dee51e2b6156eac903762cb6db9e4e71c3098476660b854'),
+    (71, 73, '1a6044c0ce404e8ac1e0d8628e794c6458c594839b6093b1d8ac8363cc8be010'),
+    (86, 96, '1377e4346046b699663bbf2989c844ae05bd8ea36e1524ecaf30838abff7cf58'),
+    (246, 250, 'e5d692ea876740bc808db29348a1ebfb8f878cebf8d211a73d7ff62eaee36db8'),
 ]
-SERVER_LINES = [
-    "export type PackageManager = 'apt-get' | 'dnf' | 'zypper' | 'pacman';",
-    'export function pickPackageManager(osIds: string[], available: PackageManager[]): PackageManager | null {\n'
-    '  const hints: Array<[PackageManager, string[]]> = [\n'
-    "    ['apt-get', ['debian', 'ubuntu']],\n"
-    "    ['dnf', ['fedora', 'rhel', 'centos', 'rocky', 'almalinux']],\n"
-    "    ['zypper', ['suse', 'opensuse', 'sles']],\n"
-    "    ['pacman', ['arch', 'manjaro']],\n"
-    '  ];\n'
-    '  for (const [manager, names] of hints) {\n'
-    '    if (available.includes(manager) && osIds.some(id => names.some(name => id.includes(name)))) return manager;\n'
-    '  }\n'
-    '  return available[0] ?? null;\n'
-    '}',
-    'const INSTALL_COMMANDS: Record<PackageManager, string> = {\n'
-    "  'apt-get': 'sudo apt-get install -y openssh-server',\n"
-    "  dnf: 'sudo dnf install -y openssh-server',\n"
-    "  zypper: 'sudo zypper --non-interactive install openssh',\n"
-    "  pacman: 'sudo pacman -S --noconfirm openssh',\n"
-    '};',
-    'export function buildLinuxEnableCommand(manager: PackageManager | null, installed: boolean, unit: string): string | null {\n'
-    "  const name = unit.replace(/\\.service$/, '');\n"
-    "  if (!/^[A-Za-z0-9._@-]{1,64}$/.test(name)) return null;\n"
-    '  const start = `sudo systemctl enable --now ${name}`;\n'
-    '  if (installed) return start;\n'
-    '  return manager ? `${INSTALL_COMMANDS[manager]} && ${start}` : null;\n'
-    '}',
+SERVER_RANGES = [
+    (84, 84, '5700c0f1b95186f3f9a9190c86693c4ab252eb8224d95c28c3ffb384bae9f89c'),
+    (87, 98, '63f9b8c4179b120d4516bb6bb0e12e5cb4c388457402094523a329da9243ad8c'),
+    (198, 203, '150485f62c38b7115294422a1d01695baaeb0e31142bb689594aa782a7c1d83e'),
+    (206, 212, '5cb2720f20dd250d4618cdc95eb67020ea310499c5da3441f10415467afbbe83'),
 ]
-# KD-1 spec copy: the two Unicode whitespace spots in their ASCII forms (each replaced exactly once).
+# KD-1 spec copy: the two Unicode whitespace spots in their ASCII forms, as JS-syntax edits on the loaded text.
 ASCII_WS = '[\\t\\n\\v\\f\\r ]'
-SPEC_EDITS = [('const trimmed = text.trim();', f"const trimmed = text.replace(/^{ASCII_WS}+|{ASCII_WS}+$/g, '');"),
-              ('trimmed.split(/\\s+/)', f'trimmed.split(/{ASCII_WS}+/)')]
+SPEC_EDITS_JS = [(r'\.trim\(\)', f".replace(/^{ASCII_WS}+|{ASCII_WS}+$/g, '')", 1), (r'\\s', ASCII_WS, 1)]
 
 
 # ---------------------------------------------------------------- cases
+def source_text(path):
+    if args.lair_copy:
+        return (Path(args.lair_copy) / path).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
+                          check=True).stdout
+
+
 def lair_copy():
-    """sshroute.ts / sshserver.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy) and one export each;
-    spec.ts: sshroute.ts with SPEC_EDITS."""
+    """sshroute.ts / sshserver.ts: the judged ranges at LAIR_COMMIT (git show, or --lair-copy) and one export line each;
+    spec.ts: sshroute.ts with SPEC_EDITS_JS."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
     texts = {}
-    for f, wanted, name, export in ((ROUTE, ROUTE_LINES, 'sshroute.ts', 'export { KEY_TYPES, isKeyType, isIpv4 };'),
-                                    (SERVER, SERVER_LINES, 'sshserver.ts', '')):
-        if args.lair_copy:
-            text = (Path(args.lair_copy) / f).read_text()
-        else:
-            text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
-                                  check=True).stdout
-        lines = text.split('\n')
+    for f, ranges, name, export in ((ROUTE, ROUTE_RANGES, 'sshroute.ts', 'export { KEY_TYPES, isKeyType, isIpv4 };'),
+                                    (SERVER, SERVER_RANGES, 'sshserver.ts', '')):
+        lines = source_text(f).split('\n')
         out = []
-        for w in wanted:
-            n = w.count('\n') + 1
-            hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-            assert hits == 1, (f, w[:40], hits)
+        for a, b, h in ranges:
+            w = '\n'.join(lines[a - 1:b])
+            assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
             out.append(w)
-        out.append(export)
-        texts[name] = '\n'.join(out) + '\n'
+        print(f'source: {sum(b - a + 1 for a, b, _ in ranges)} lines in {len(ranges)} ranges of {f} match {LAIR_COMMIT}')
+        texts[name] = '\n'.join(out + [export]) + '\n'
         (dst / name).write_text(texts[name])
     s = texts['sshroute.ts']
-    for old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
+    for pat, new, want in SPEC_EDITS_JS:
+        s, hits = re.subn(pat, lambda _: new, s)
+        assert hits == want, (pat, hits)
     (dst / 'spec.ts').write_text(s)
     return dst
 
@@ -310,6 +252,28 @@ def gen_cases():
                 cases.append({'p': 'E', 'manager': m, 'installed': inst, 'unit': hx(u)})
     for _ in range(args.random):
         cases.append({'p': 'E', 'manager': r.choice([None, 0, 1, 2, 3]), 'installed': r.randint(0, 1), 'unit': hx(rand_unit(r))})
+    return cases + fixed_cases()
+
+
+def fixed_cases():
+    """Boundaries the random generators rarely or never make (counted apart)."""
+    cases = []
+    key = lambda code, body: TYPES[code] + ' ' + body
+    full = lambda code: (PREFIX[code] + 'AAAA')[:(len(PREFIX[code]) + 3) // 4 * 4]
+    good = key(0, full(0))
+    texts = ['', '   \t  ', ' \n ', 'ssh-dss AAAAB3NzaC1kc3MAAACB']
+    texts += [key(code, 'A') for code in range(3)]
+    texts += [key(code, full(code)[:len(full(code)) - n] + '=' * n) for code in range(3) for n in range(4)]
+    texts += [good, good + ' me@pc']
+    cases += [{'p': 'K', 'text': hx(t)} for t in texts]
+    cases += [{'p': 'L', 'host': hx('host'), 'port': p, 'key': hx(good)} for p in (22, 23, 0, 65535, 65536, -1)]
+    cases += [{'p': 'L', 'host': hx(''), 'port': 22, 'key': hx(good)}, {'p': 'L', 'host': hx('host'), 'port': 22, 'key': hx('')}]
+    for ids in ([], ['ubuntu'], ['x', 'y', 'arch']):
+        for avail in ([], [3], [0, 1, 2, 3]):
+            cases.append({'p': 'M', 'ids': [hx(x) for x in ids], 'avail': avail})
+    for inst in (0, 1):
+        cases.append({'p': 'E', 'manager': None, 'installed': inst, 'unit': hx('ssh')})
+        cases.append({'p': 'E', 'manager': 1, 'installed': inst, 'unit': hx('')})
     return cases
 
 
@@ -339,47 +303,26 @@ def manifest(root):
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, txt_waits)."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    if backend == 'llvm':
-        errs = full['errors']
-        if full['rc'] == 0 or not errs or errs[0].get('code') != LLVM_WAIT[0] or LLVM_WAIT[1] not in json.dumps(errs[0]):
-            return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
-        waits = True
-        src = root.read_text()
-        assert src.count(MARK) == 1
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(src[:src.index(MARK)])
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
+    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], False
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'sshline', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
-    if waits:
-        txt = out / 'txt_wait.rs'
-        txt.write_text('pub fn parse_test(_t: &str) -> Option<String> { None }\n'
-                       'pub fn build_known_hosts_line(_h: &str, _p: i64, _k: &str) -> Option<String> { None }\n'
-                       'pub fn pick_package_manager(_i: &Vec<String>, _a: &[i64]) -> Option<i64> { None }\n'
-                       'pub fn build_linux_enable_command(_m: Option<i64>, _i: bool, _u: &str) -> Option<String> { None }\n')
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HERE / 'hand/sshline.rs')).replace('@TXTWAIT@', 'true' if waits else 'false'))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
+                       .replace('@HAND@', str(HERE / 'hand/sshline.rs')))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None
 
 
 def judged_cases():
@@ -401,7 +344,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
@@ -409,32 +352,29 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and res[lane] == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, _ = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by = {}
         for _, cs, _, _ in diffs:
             by[cs['p']] = by.get(cs['p'], 0) + 1
         kinds = {}
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD-1 judged by spec: '
-              f'{len(kd)} {kinds}; text cells waiting (L-LG11/L-LG13/LG-25): {waits}')
+        print(f'rs/{backend}: {len(cases)} cases ({len(fixed_cases())} fixed), {len(diffs)} unexplained differences {by}; '
+              f'KD-1 judged by spec: {len(kd)} {kinds}')
         for d in diffs[:10]:
             print('  DIFF', str(d)[:400])
         failed |= bool(diffs)
@@ -453,15 +393,19 @@ MUTANTS = [
     ('b64_8000', '|| e1 - s1 > 8000 ||', '|| e1 - s1 > 8004 ||'),
     ('key_8192', 'if hi == lo || utf16_len(text, lo, hi) > 8192 {', 'if hi == lo || hi - lo > 8192 {'),
     ('key_nul', 'if text[k] == 13 || text[k] == 10 || text[k] == 0 {', 'if text[k] == 13 || text[k] == 10 {'),
-    ('prefix_rsa', 'return code == 2 && hi - lo >= 15 && eq_range(t, lo, "AAAAB3NzaC1yc2E", 0, 15);', 'return code == 2;'),
+    ('prefix_rsa', 'SshKeyType::Rsa => { return hi - lo >= 15 && eq_range(t, i64(lo), "AAAAB3NzaC1yc2E", 0, 15); }',
+     'SshKeyType::Rsa => { return true; }'),
     ('port22', 'if port == 22 {', 'if port == 2222 {'),
-    ('pick_order', '  while manager < 4\n', '  manager = 1;\n  while manager < 4\n'),
-    ('pick_fallback', '  return Some(available[0]);', '  return Some(available[len(available) - 1]);'),
+    ('pick_order', 'if has(available, PackageManager::AptGet) && hinted(os_ids, PackageManager::AptGet) {', 'if false {'),
+    ('pick_fallback', 'return Some(vec_get::<PackageManager>(available, 0));',
+     'return Some(vec_get::<PackageManager>(available, i64(len(available)) - 1));'),
     ('rhel_hint', 'includes(id, "rhel") || ', ''),
-    ('service_strip', 'if len(unit) >= 8 && eq_range(unit, len(unit) - 8, ".service", 0, 8) {', 'if false {'),
+    ('service_strip', 'if len(unit) >= 8 && eq_range(unit, i64(len(unit)) - 8, ".service", 0, 8) {', 'if false {'),
     ('unit_64', '  if end == 0 || end > 64 {', '  if end == 0 || end > 65 {'),
     ('unit_at', '&& c != 64 && c != 45', '&& c != 45'),
     ('enable_and', 's = string_push_str(move s, " && ");', 's = string_push_str(move s, " ; ");'),
+    ('kind_swap', 'o = string_push_str(move o, "ecdsa-sha2-nistp256");', 'o = string_push_str(move o, "ssh-rsa");'),
+    ('pick_empty', '  if len(available) == 0 {\n    return None;', '  if len(available) == 0 {\n    return Some(PackageManager::AptGet);'),
 ]
 
 
@@ -475,7 +419,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -488,10 +432,64 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, string reservations, text pushes and number pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b[^\n]*', src, re.M)
+        if m.group(0).rstrip().endswith('}'):
+            return m.group(0)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'String::with_capacity\(', r'\.push_str\(', r'write!\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'string_with_capacity\(', r'string_push_str\(', r'string_push_int\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes/number pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, waits = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -502,17 +500,22 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('; known/pick/enable: wait (L-LG11/L-LG13/LG-25)' if waits else ''))
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
-failed = False
+if args.only == 'structure':
+    sys.exit(1 if check_structure() else 0)
+failed = check_structure() if args.only is None else False
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):

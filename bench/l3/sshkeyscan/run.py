@@ -1,9 +1,8 @@
-"""LMAP-BV runner: generated cases (boundaries + random) judged by Node on the Lair source at e148099a
-(src/desktop/remote-routes/ssh-connect.ts parseKeyscanOutput, knownHostsHas l125-129, UUID, planOf l151 / l157 / l159;
-src/desktop/x11-window-state.ts l17-22; with src/remote/ssh-route.ts parseSshPublicKey), hand Rust and Pruv compared on
-rs/rust and rs/llvm; mutants of root.pruv; a structure check; perf cells against hand (keyscan M = 2 lines, L = 10,000
-lines; known_text_has M = 10 lines, L = 10,000; xprop verdict + fullscreen + atoms M = 1 output, L = 10,000 outputs).
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
+"""LMAP-BV runner (re-pinned LMAP-ADH): generated cases (boundaries + random + fixed) judged by Node on the Lair sources
+at dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure against hand; a
+smoke perf cell with time and memory against hand (keyscan M = 2 lines, L = 10,000 lines; known_text_has M = 10 lines,
+L = 10,000; xprop verdict + fullscreen + atoms M = 1 output, L = 10,000 outputs).
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import os
 import sys
@@ -13,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = 'e148099a'
+LAIR_COMMIT = 'dc75b4738'
 ROUTE = 'src/remote/ssh-route.ts'
 CONNECT = 'src/desktop/remote-routes/ssh-connect.ts'
 X11 = 'src/desktop/x11-window-state.ts'
@@ -21,7 +20,7 @@ spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'sup
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=11)
@@ -35,23 +34,23 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/sshkeyscan.rs'
 
-# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 prefix of the lines joined by '\n' plus a final
-# '\n', the first line's text). Each range is asserted by number, text and hash, so a different file cannot pass.
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Each range is
+# asserted by number and hash, so a different file cannot pass.
 RANGES = [
-    (ROUTE, 7, 7, '8aaa1038de0a3939', "export type SshKeyType = 'ssh-ed25519' | 'ecdsa-sha2-nistp256' | 'ssh-rsa';"),
-    (ROUTE, 12, 12, 'ba08a0c9e6be96fa', 'export const SSH_FORBIDDEN_REMOTE_PORT = 47881;'),
-    (ROUTE, 15, 15, '5d5fcca193059e77', 'export interface SshPublicKey {'),
-    (ROUTE, 25, 25, 'aac844490b07356c', 'const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;'),
-    (ROUTE, 27, 31, 'c463de4c540b2680', 'const KEY_PREFIX: Record<SshKeyType, string> = {'),
-    (ROUTE, 48, 52, 'f23d73f363763d3f', 'const KEY_TYPES = Object.keys(KEY_PREFIX) as SshKeyType[];'),
-    (ROUTE, 86, 96, '1a070cf90683b2ab', 'export function parseSshPublicKey(text: unknown): SshPublicKey | null {'),
-    (CONNECT, 105, 113, 'd941d81b3ff05885', 'export function parseKeyscanOutput(output: string): SshPublicKey | null {'),
-    (CONNECT, 125, 129, '6316d543c35207f6', '  const pattern = route.port === 22 ? route.host : `[${route.host}]:${route.port}`;'),
-    (CONNECT, 145, 145, '9c0a2e3f0c730ff0', 'const UUID = /^[0-9a-f]{8}-'),
-    (CONNECT, 151, 151, '2fdbacb5eb506424', "    if (!/^lair:\\/\\/pair\\?/i.test(text)) return { code: 'invalid-input' };"),
-    (CONNECT, 157, 157, '256d4aee6468d8c2', '    if (info.externalPort === SSH_FORBIDDEN_REMOTE_PORT || '),
-    (CONNECT, 159, 159, 'd7d173cf06ccf41c', "    if (!/^[0-9A-Z]{10}$/.test(code)) return { code: 'no-code' };"),
-    (X11, 17, 22, 'ae257290f49a1b1c', '      const pid = /_NET_WM_PID\\(CARDINAL\\) = (\\d+)/.exec(stdout)?.[1];'),
+    (ROUTE, 7, 7, '5db826332e8b4f75d47903d319b45980e3f7925d8dd505037c11f274be3419c5'),
+    (ROUTE, 12, 12, '2ebdaf26c5341436bfdcac5f5e0aa6aa01c3fff511c2ef2aa7a7705a842f778b'),
+    (ROUTE, 15, 15, 'ffe191d75b216dce20c3a2733da36418a2deb76d97fc04fbba88ca765d7fdc87'),
+    (ROUTE, 25, 25, '0035c128270386a3fbbaea271564863a756487e9a9d13eb3c649ee57ca216154'),
+    (ROUTE, 27, 31, '309ed7e54b99df90f71300acfd15c26c1a04250b8e38b0c85d866162450a1097'),
+    (ROUTE, 48, 52, 'de7227a0d9196218070eef63fea1d5fcc02f1bce9f629eb35c090a21dd844743'),
+    (ROUTE, 86, 96, '1377e4346046b699663bbf2989c844ae05bd8ea36e1524ecaf30838abff7cf58'),
+    (CONNECT, 105, 113, '7f2903c40a0a3691396a5849b5cb6fb2762b8a0bef5fa7666b33b8c08e5b0459'),
+    (CONNECT, 125, 129, '95303d6f053b44c80c12b2e60f9fe66a467876350bf94a7e16fb5216ecbc1d50'),
+    (CONNECT, 145, 145, '72267ed3ba2b10ef020e2b3a7bef1addbbb10d4aad8cdcf96b281c5f788e8793'),
+    (CONNECT, 151, 151, '9855e951ec13a952bf6f7bc6568880b93d2a1dfb0e5be90769febfa52379697c'),
+    (CONNECT, 157, 157, '452358afbcbe63bd6f40c00c9ad0f2bcb72846e24f91e42d655cfbba11d0cb31'),
+    (CONNECT, 159, 159, 'b56e0ac5cd3c27518299b874abc4d4af1d355b3a7cc2ef75d5eb53c6b9b1370f'),
+    (X11, 17, 22, '68a671ec511fbce5edb007af4ed3254560a5781cbb8e32885e975edb4796568e'),
 ]
 # spec.ts, KD-1: JS trim() and \s take Unicode spaces (and U+FEFF); the port reads ASCII \t\n\v\f\r and space
 ASCII_WS = '[\\t\\n\\v\\f\\r ]'
@@ -90,14 +89,12 @@ def lair_copy():
     dst.mkdir()
     files = {f: source_text(f).split('\n') for f in (ROUTE, CONNECT, X11)}
     parts, count = [], 0
-    for f, a, b, h, first in RANGES:
-        lines = files[f]
-        w = '\n'.join(lines[a - 1:b])
-        assert lines[a - 1].startswith(first), (f, a, lines[a - 1][:60])
-        assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (f, a, b)
+    for f, a, b, h in RANGES:
+        w = '\n'.join(files[f][a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
         parts.append(w)
         count += b - a + 1
-    print(f'source: {count} lines in {len(RANGES)} ranges of 3 files match {LAIR_COMMIT} (number, first line, hash)')
+    print(f'source: {count} lines in {len(RANGES)} ranges of 3 files match {LAIR_COMMIT} (number, hash)')
     s = glue(parts)
     (dst / 'lair.ts').write_text(s)
     assert s.count(TRIM) == 4 and s.count(WS) == 5, (s.count(TRIM), s.count(WS))
@@ -239,7 +236,31 @@ def gen_cases():
         else:
             pid = r.choice([41234, 7, 0])
             cases.append(f'X {hx(t)} {pid}')
-    return cases
+    return cases + fixed_cases()
+
+
+def fixed_cases():
+    """inputs random generators rarely make (LMAPWXWY-T1)"""
+    line = 'h ssh-ed25519 ' + ED
+    k = ['', '#\n# a\n#h ssh-ed25519 ' + ED + '\n', 'h\n', 'h ssh-rsa ' + RSA + '\n' + line + '\n', line,
+         'h ecdsa-sha2-nistp256 ' + EC, 'h ssh-rsa ' + RSA, 'h ssh-dss AAAAB3NzaC1kc3M=']
+    out = [f'K {hx(t)}' for t in k]
+
+    def known(port, text):
+        return f'H {hx("box")} {port} {hx("ssh-ed25519")} {hx(ED)} {hx(text)}'
+
+    out += [known(2222, f'[box]:2222 ssh-ed25519 {ED}\n'), known(2222, f'[other]:2222 ssh-ed25519 {ED}\n'),
+            known(22, f'box ssh-ed25519 {ED}\n'), known(22, f'other ssh-ed25519 {ED}\n'), known(22, '')]
+    out += [known(port, f'[box]:{port} ssh-ed25519 {ED}') for port in (0, 65535, 65536, -1)]
+    state = '_NET_WM_STATE(ATOM) = '
+    head = '_NET_WM_PID(CARDINAL) = 41234\n' + state
+    x = [('', 41234), ('_NET_WM_PID(CARDINAL) = \n' + state + 'a\n', 41234), (head + 'a\n', 41234), (head + 'a\n', 41235),
+         (head + 'a\n', -1), (head + '_NET_WM_STATE_FULLSCREEN, a, b\n', 41234),
+         (head + 'a, b, _NET_WM_STATE_FULLSCREEN\n', 41234), (head + 'a, b\n', 41234), (head + '\n', 41234)]
+    out += [f'X {hx(t)} {pid}' for t, pid in x]
+    for port in (0, 65535, 65536, -1, 47881):
+        out += [f'F {port} 0 0', f'F {port} 1 {port}', f'F {port} 1 {port + 1}']
+    return out
 
 GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 GLUE_RUST = ''
@@ -330,7 +351,7 @@ def run_cases(cases, expect):
             by[f'{lane}:{cs[0]}'] = by.get(f'{lane}:{cs[0]}', 0) + 1
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; KD judged by spec: '
+        print(f'rs/{backend}: {len(cases)} cases ({len(fixed_cases())} fixed) {per}, {len(diffs)} unexplained differences {by}; KD judged by spec: '
               f'{len(kd)} {kinds}')
         for d in diffs[:6]:
             print('  DIFF', d)
@@ -350,12 +371,14 @@ MUTANTS = [
     ('uuid_hex', '(b >= 97 && b <= 102)', '(b >= 97 && b <= 101)'),
     ('code_z', '(b >= 65 && b <= 90)) {', '(b >= 65 && b <= 89)) {'),
     ('port', '  return 47881;', '  return 47882;'),
-    ('pid_digit', 'if v % 10 != t[k - 1] - 48 {', 'if v % 10 != t[k - 1] - 47 {'),
+    ('pid_digit', 'if v % 10 != i64(t[k - 1]) - 48 {', 'if v % 10 != i64(t[k - 1]) - 47 {'),
     ('pid_zero', '  return v == 0;', '  return true;'),
     ('not_found', '"not found."', '"not found"'),
     ('fs_last', '  return same(t, a, hi, "_NET_WM_STATE_FULLSCREEN");', '  return false;'),
     ('fs_comma', 'if t[k] == 44 {', 'if t[k] == 45 {'),
     ('atoms_trim', '  while hi > lo && is_space(t[hi - 1])\n    invariant lo <= hi && hi <= len(t)', '  while hi > lo && t[hi - 1] == 32\n    invariant lo <= hi && hi <= len(t)'),
+    ('verdict_swap', 'digit_end(stdout, d), pid) {\n        return XpropVerdict::Mismatch;', 'digit_end(stdout, d), pid) {\n        return XpropVerdict::Failed;'),
+    ('ts_none_zero', 'Some(other) => { return port == other; }\n    None => { return false; }', 'Some(other) => { return port == other; }\n    None => { return port == 0; }'),
 ]
 
 
@@ -383,7 +406,18 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -397,24 +431,64 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs, peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<9} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<7} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, string reservations, text pushes and number pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b[^\n]*', src, re.M)
+        if m.group(0).rstrip().endswith('}'):
+            return m.group(0)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'String::with_capacity\(', r'\.push_str\(', r'write!\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'string_with_capacity\(', r'string_push_str\(', r'string_push_int\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes/number pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
-failed = check_structure()
+if args.only == 'structure':
+    sys.exit(1 if check_structure() else 0)
+failed = check_structure() if args.only is None else False
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):

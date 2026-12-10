@@ -1,9 +1,9 @@
 // LMAP-Q output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds sshroute.ts (the exact source lines of the key table, HOST_LABEL, BASE64, isTailscaleAddress,
-// isKeyType, isIpv4, isValidSshHost, isValidSshPort, parseSshPublicKey and buildKnownHostsLine of remote/ssh-route.ts),
+// run.py's lair copy (Lair dc75b4738) holds sshroute.ts (the key table, HOST_LABEL, BASE64, isTailscaleAddress,
+// isKeyType, isIpv4, isValidSshHost, isValidSshPort, parseSshPublicKey and buildKnownHostsLine of remote/ssh-route.ts) and
 // sshserver.ts (pickPackageManager, INSTALL_COMMANDS, buildLinuxEnableCommand of desktop/remote-routes/ssh-server.ts),
-// all at 657ef63e and asserted line by line, plus one export line each; and spec.ts, which is sshroute.ts with the two
-// Unicode whitespace spots (`text.trim()`, `split(/\s+/)`) replaced by their ASCII forms (KD-1 in README.md).
+// each taken as line ranges asserted by number and sha256, plus one export line; and spec.ts, which is sshroute.ts with
+// the two Unicode whitespace spots put in their ASCII forms by run.py's regex edits (KD-1 in README.md).
 // Node strips the types and runs the lines as written.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
