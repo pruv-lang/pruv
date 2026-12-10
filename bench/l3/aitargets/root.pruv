@@ -1,51 +1,52 @@
-// LMAP-DV: Lair b64726c5 src/backend/ai-targets.ts redaction (`safeText`, `safeId`) and limit staleness
+// LMAP-DV / LMAP-ZX: Lair dc75b4738 src/backend/ai-targets.ts redaction (`safeText`, `safeId`) and limit staleness
 // (`windowStale`, the verdict half of `limitsView`, the decision half of `accountView`, `shouldRefreshLimits`) in Pruv,
 // ported from hand/aitargets.rs with the same fns in the same order. Text is UTF-8 `str`; each `.replace(PATTERN, …)`
 // is one byte walk into one owned String, in TS order. JS `\s` is the exact Unicode set over UTF-8 (`space_at`), `\b`
 // the ASCII word test, `slice(0, max)` counts UTF-16 units from UTF-8 bytes (a cut inside a surrogate pair is README
-// KD-2). `redactProviderKeys` and its private fns are copied unchanged from bench/l3/keyredact/root.pruv (LMAP-AY).
+// KD-2). The `redactProviderKeys` call tree (`Run` .. `redact_provider_keys`) is copied unchanged from
+// bench/l3/keyredact/root.pruv as of LMAP-ZP (local main 16f942a9).
 // `Date.parse` + `Number.isFinite` is the isotime lib `ms_from_iso` (R-6k-1, README KD-1). Constants are fns
 // (LMAPAL-G2); literal prefixes are compared by byte loops (LMAPCA-G1); window ids are not readable in contracts
 // (LMAPDK-C1), so the request-only test is pinned by the cases, not by ensures.
 mod isotime;
 
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
 const JS_TIME_MAX: i64 = 8640000000000000;
 
-// LIMITS_STALE_MS (l13)
+// LIMITS_STALE_MS (l14; limit-now.ts l3)
 pub fn limits_stale_ms() -> i64
   ensures result == 1800000
 {
   return 30 * 60 * 1000;
 }
 
-// LIMITS_RETRY_MS (l15)
+// LIMITS_RETRY_MS (l16; limit-now.ts l4)
 pub fn limits_retry_ms() -> i64
   ensures result == 300000
 {
   return 5 * 60 * 1000;
 }
 
-// NAME_MAX, LABEL_MAX, NOTE_MAX (l171..173)
-pub fn name_max() -> i64
+// NAME_MAX, LABEL_MAX, NOTE_MAX (l172..174)
+pub fn name_max() -> usize
   ensures result == 80
 {
   return 80;
 }
 
-pub fn label_max() -> i64
+pub fn label_max() -> usize
   ensures result == 120
 {
   return 120;
 }
 
-pub fn note_max() -> i64
+pub fn note_max() -> usize
   ensures result == 300
 {
   return 300;
 }
 
-// REDACTED (l177)
+// REDACTED (l178)
 pub fn redacted_mark() -> str ! alloc
   ensures len(result) == 8
 {
@@ -59,14 +60,14 @@ pub fn mail_mark() -> str ! alloc
   return "[메일 가림]";
 }
 
-// REQUEST_ONLY_WINDOW_IDS (src/logic/limit-now.ts l7) as a table
-pub fn request_only_count() -> i64
+// REQUEST_ONLY_WINDOW_IDS (src/logic/limit-now.ts l10) as a table
+pub fn request_only_count() -> usize
   ensures result == 1
 {
   return 1;
 }
 
-pub fn request_only_id(k: i64) -> str ! alloc
+pub fn request_only_id(k: usize) -> str ! alloc
   ensures k == 0 ==> len(result) == 9
 {
   if k == 0 {
@@ -75,7 +76,13 @@ pub fn request_only_id(k: i64) -> str ! alloc
   return "";
 }
 
-// ---------------------------------------------------------------- copied from bench/l3/keyredact/root.pruv (LMAP-AY)
+// ---------------------------------------------------------------- copied from bench/l3/keyredact/root.pruv (LMAP-ZP)
+// one [start, end) byte run to mask
+pub struct Run {
+  start: usize,
+  end: usize,
+}
+
 // REDACTED (l27)
 pub fn redacted() -> str ! alloc
   ensures len(result) == 10
@@ -84,175 +91,175 @@ pub fn redacted() -> str ! alloc
 }
 
 // out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
-fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+fn push_span(take out: String, t: str, a: usize, b: usize) -> String ! alloc
   requires len(out) <= MAX_TEXT * 8
-  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || (a <= b && len(result) == len(out) + (b - a))
   ensures len(result) == len(out) || len(result) <= MAX_TEXT
 {
   let mut o: String = move out;
-  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
-    o = string_push_str(move o, subview(t, a, b));
+  if a <= b && b <= len(t) && is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, i64(a), i64(b)));
   }
   return move o;
 }
 
 // text.indexOf(form, from) over bytes (form not empty)
-fn index_of(text: str, form: str, from: i64) -> i64
-  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && 0 <= from && from <= len(text)
-  ensures result == -1 || (from <= result && result + len(form) <= len(text))
+fn index_of(text: str, form: str, from: usize) -> Option<usize>
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && from <= len(text)
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) + len(form) <= len(text)
 {
-  let first: i64 = form[0];
-  let mut i: i64 = from;
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut i: usize = from;
   while i + len(form) <= len(text)
     invariant from <= i && i <= len(text)
     decreases len(text) - i
   {
-    if text[i] == first {
-      let mut k: i64 = 1;
-      while k < len(form) && text[i + k] == form[k]
+    if t[i] == f[0] {
+      let mut k: usize = 1;
+      while k < len(form) && t[i + k] == f[k]
         invariant 1 <= k && k <= len(form)
         decreases len(form) - k
       {
         k = k + 1;
       }
       if k == len(form) {
-        return i;
+        return Some(i);
       }
     }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
-// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
-pub fn failure_table(pattern: str) -> Vec<i64> ! alloc
+// failureTable (l331) over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: str) -> Vec<usize> ! alloc
   requires len(pattern) <= MAX_TEXT
   ensures len(result) == len(pattern)
-  ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= j
+  ensures forall j in 0..len(result): result[j] <= j
 {
-  let mut fail: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout fail, len(pattern));
+  let p: ref [u8] = str_bytes(pattern);
+  let mut fail: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout fail, len(pattern));
   if len(pattern) > 0 {
-    fail = vec_push::<i64>(move fail, 0);
+    fail = vec_push::<usize>(move fail, 0);
   }
-  let mut k: i64 = 0;
-  let mut i: i64 = 1;
+  let mut k: usize = 0;
+  let mut i: usize = 1;
   while i < len(pattern)
     invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
     invariant len(pattern) > 0 ==> len(fail) == i
     invariant len(pattern) == 0 ==> len(fail) == 0
-    invariant 0 <= k && k < i
-    invariant forall j in 0..len(fail): 0 <= fail[j] && fail[j] <= j
+    invariant k < i
+    invariant forall j in 0..len(fail): fail[j] <= j
     decreases len(pattern) - i
   {
-    while k > 0 && pattern[i] != pattern[k]
-      invariant 0 <= k && k < i
+    while k > 0 && p[i] != p[k]
+      invariant k < i
       decreases k
     {
-      k = vec_get::<i64>(fail, k - 1);
+      k = vec_get::<usize>(fail, k - 1);
     }
-    if pattern[i] == pattern[k] {
+    if p[i] == p[k] {
       k = k + 1;
     }
-    fail = vec_push::<i64>(move fail, k);
+    fail = vec_push::<usize>(move fail, k);
     i = i + 1;
   }
   return move fail;
 }
 
-// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
-fn occurrence_runs(text: str, form: str) -> Vec<i64> ! alloc
+// occurrenceRuns: every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<Run> ! alloc
   requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
-  ensures len(result) % 2 == 0
 {
-  let mut runs: Vec<i64> = vec_new::<i64>();
-  let first: i64 = index_of(text, form, 0);
-  if first < 0 {
-    return move runs;
+  let t: ref [u8] = str_bytes(text);
+  let f: ref [u8] = str_bytes(form);
+  let mut runs: Vec<Run> = vec_new::<Run>();
+  let mut i: usize = 0;
+  match index_of(text, form, 0) {
+    None => { return move runs; }
+    Some(first) => { i = first; }
   }
-  let mut i: i64 = first;
-  let fail: Vec<i64> = failure_table(form);
-  let mut q: i64 = 0;
+  let fail: Vec<usize> = failure_table(form);
+  let mut q: usize = 0;
   let mut open: bool = false;
-  let mut begin: i64 = 0;
-  let mut end: i64 = 0;
+  let mut begin: usize = 0;
+  let mut end: usize = 0;
   while i < len(text)
-    invariant 0 <= i && i <= len(text) && 0 <= q && q < len(form) && q <= i
-    invariant len(runs) % 2 == 0 && len(fail) == len(form)
-    invariant open ==> 0 <= begin && begin < end && end <= i && len(runs) <= 2 * begin
+    invariant i <= len(text) && q < len(form) && q <= i
+    invariant len(fail) == len(form)
+    invariant forall j in 0..len(fail): fail[j] <= j
+    invariant open ==> begin < end && end <= i && len(runs) <= begin
     invariant !open ==> len(runs) == 0
     decreases len(text) - i
   {
     if q == 0 {
-      let next: i64 = index_of(text, form, i);
-      if next < 0 {
-        break;
+      match index_of(text, form, i) {
+        None => { break; }
+        Some(next) => { i = next; }
       }
-      i = next;
     }
-    let c: i64 = text[i];
-    while q > 0 && form[q] != c
-      invariant 0 <= q && q < len(form) && q <= i
+    while q > 0 && f[q] != t[i]
+      invariant q < len(form) && q <= i
       decreases q
     {
-      q = vec_get::<i64>(fail, q - 1);
+      q = vec_get::<usize>(fail, q - 1);
     }
-    if form[q] == c {
+    if f[q] == t[i] {
       q = q + 1;
     }
     i = i + 1;
     if q == len(form) {
-      let start: i64 = i - len(form);
+      let start: usize = i - len(form);
       if open && end >= start {
         end = i;
       } else {
         if open {
-          runs = vec_push::<i64>(move runs, begin);
-          runs = vec_push::<i64>(move runs, end);
+          runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
         }
         open = true;
         begin = start;
         end = i;
       }
-      q = vec_get::<i64>(fail, q - 1);
+      q = vec_get::<usize>(fail, q - 1);
     }
   }
   if open {
-    runs = vec_push::<i64>(move runs, begin);
-    runs = vec_push::<i64>(move runs, end);
+    runs = vec_push::<Run>(move runs, Run { start: begin, end: end });
   }
   return move runs;
 }
 
-// mergeRunLists (l277); a and b are even-length start-sorted run lists
-pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(a) % 2 == 0 && len(b) % 2 == 0 && len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
-  ensures len(result) % 2 == 0
+// mergeRunLists: two start-sorted run lists, overlapping or touching runs become one
+pub fn merge_run_lists(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
   ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut x: i64 = 0;
-  let mut y: i64 = 0;
+  let mut out: Vec<Run> = vec_new::<Run>();
+  let mut x: usize = 0;
+  let mut y: usize = 0;
   let mut open: bool = false;
-  let mut lo: i64 = 0;
-  let mut hi: i64 = 0;
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
   while x < len(a) || y < len(b)
-    invariant 0 <= x && x <= len(a) && x % 2 == 0 && 0 <= y && y <= len(b) && y % 2 == 0
-    invariant len(out) % 2 == 0 && open == (x + y > 0)
-    invariant open ==> len(out) + 2 <= x + y
-    invariant !open ==> len(out) == 0
-    decreases len(a) + len(b) - x - y
+    invariant x <= len(a) && y <= len(b)
+    invariant open ==> len(out) + 1 <= x + y
+    invariant !open ==> len(out) == 0 && x == 0 && y == 0
+    decreases (len(a) - x) + (len(b) - y)
   {
-    let mut start: i64 = 0;
-    let mut end: i64 = 0;
-    if y >= len(b) || (x < len(a) && vec_get::<i64>(a, x) <= vec_get::<i64>(b, y)) {
-      start = vec_get::<i64>(a, x);
-      end = vec_get::<i64>(a, x + 1);
-      x = x + 2;
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<Run>(a, x).start <= vec_get::<Run>(b, y).start) {
+      let r: ref Run = vec_get::<Run>(a, x);
+      start = r.start;
+      end = r.end;
+      x = x + 1;
     } else {
-      start = vec_get::<i64>(b, y);
-      end = vec_get::<i64>(b, y + 1);
-      y = y + 2;
+      let r: ref Run = vec_get::<Run>(b, y);
+      start = r.start;
+      end = r.end;
+      y = y + 1;
     }
     if open && start <= hi {
       if end > hi {
@@ -260,8 +267,7 @@ pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
       }
     } else {
       if open {
-        out = vec_push::<i64>(move out, lo);
-        out = vec_push::<i64>(move out, hi);
+        out = vec_push::<Run>(move out, Run { start: lo, end: hi });
       }
       open = true;
       lo = start;
@@ -269,20 +275,18 @@ pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
     }
   }
   if open {
-    out = vec_push::<i64>(move out, lo);
-    out = vec_push::<i64>(move out, hi);
+    out = vec_push::<Run>(move out, Run { start: lo, end: hi });
   }
   return move out;
 }
 
-// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
-fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
-  ensures len(result) % 2 == 0
+// one step of the loop of redactFoundValues: a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut runs: Vec<i64> = move runs0;
+  let mut runs: Vec<Run> = move runs0;
   if len(form) > 0 && len(form) <= MAX_TEXT {
-    let next: Vec<i64> = occurrence_runs(text, form);
+    let next: Vec<Run> = occurrence_runs(text, form);
     if len(next) > 0 {
       if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
         runs = merge_run_lists(runs, next);
@@ -294,15 +298,13 @@ fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
   return move runs;
 }
 
-// the loop of redactFoundValues (l297): the runs of every form merged into runs
-fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! alloc
-  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
-  ensures len(result) % 2 == 0
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut runs: Vec<i64> = move runs0;
-  let mut k: i64 = 0;
+  let mut runs: Vec<Run> = move runs0;
+  let mut k: usize = 0;
   while k < len(forms)
-    invariant 0 <= k && k <= len(forms) && len(runs) % 2 == 0
+    invariant k <= len(forms)
     decreases len(forms) - k
   {
     runs = form_runs(text, vec_get::<String>(forms, k), move runs);
@@ -311,35 +313,38 @@ fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! al
   return move runs;
 }
 
-// replaceRuns (l310)
-fn replace_runs(text: str, runs: Vec<i64>, mark: str) -> String ! alloc
+// replaceRuns
+fn replace_runs(text: str, runs: Vec<Run>, mark: str) -> String ! alloc
+  requires len(text) <= MAX_TEXT
 {
-  let mut out: String = string_with_capacity(len(text));
-  let mut last: i64 = 0;
-  let mut k: i64 = 0;
-  while k + 1 < len(runs)
-    invariant 0 <= k && k <= len(runs) && len(out) <= MAX_TEXT
+  let mut out: String = string_with_capacity(i64(len(text)));
+  let mut last: usize = 0;
+  let mut k: usize = 0;
+  while k < len(runs)
+    invariant k <= len(runs) && len(out) <= MAX_TEXT
     decreases len(runs) - k
   {
-    out = push_span(move out, text, last, vec_get::<i64>(runs, k));
-    if len(out) + len(mark) <= MAX_TEXT {
+    let r: ref Run = vec_get::<Run>(runs, k);
+    out = push_span(move out, text, last, r.start);
+    let filled: usize = len(out);
+    if filled + len(mark) <= MAX_TEXT {
       out = string_push_str(move out, mark);
     }
-    last = vec_get::<i64>(runs, k + 1);
-    k = k + 2;
+    last = r.end;
+    k = k + 1;
   }
   return push_span(move out, text, last, len(text));
 }
 
-// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+// redactProviderKeys (l249): keys = everKeys, escaped = everKeysEscaped
 pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
   requires len(text) <= MAX_TEXT
 {
   if len(keys) == 0 || len(text) == 0 {
     return string_from(text);
   }
-  let runs: Vec<i64> = runs_of(text, keys, vec_new::<i64>());
-  let all: Vec<i64> = runs_of(text, escaped, move runs);
+  let runs: Vec<Run> = runs_of(text, keys, vec_new::<Run>());
+  let all: Vec<Run> = runs_of(text, escaped, move runs);
   if len(all) == 0 {
     return string_from(text);
   }
@@ -349,23 +354,24 @@ pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) 
 
 // ---------------------------------------------------------------- the four patterns
 // JS `\s` on UTF-8: the byte length of the white space char that starts at i, or 0 (the textguards `space_at` set)
-fn space_at(t: str, i: i64) -> i64
-  requires 0 <= i && i < len(t)
-  ensures 0 <= result && result <= 3 && i + result <= len(t)
+fn space_at(t: str, i: usize) -> usize
+  requires i < len(t)
+  ensures result <= 3 && i + result <= len(t)
   ensures t[i] == 64 || t[i] == 39 || t[i] == 34 || t[i] == 96 ==> result == 0
   ensures (9 <= t[i] && t[i] <= 13) || t[i] == 32 ==> result == 1
 {
-  let n: i64 = len(t);
-  let c: i64 = t[i];
+  let b: ref [u8] = str_bytes(t);
+  let n: usize = len(t);
+  let c: u8 = b[i];
   if (9 <= c && c <= 13) || c == 32 {
     return 1;
   }
-  if c == 194 && i + 1 < n && t[i + 1] == 160 {
+  if c == 194 && i + 1 < n && b[i + 1] == 160 {
     return 2;
   }
   if i + 2 < n {
-    let d: i64 = t[i + 1];
-    let e: i64 = t[i + 2];
+    let d: u8 = b[i + 1];
+    let e: u8 = b[i + 2];
     if (c == 225 && d == 154 && e == 128)
       || (c == 226 && d == 128 && (e <= 138 || e == 168 || e == 169 || e == 175))
       || (c == 226 && d == 129 && e == 159)
@@ -379,7 +385,7 @@ fn space_at(t: str, i: i64) -> i64
 }
 
 // `\w` (no u / i flag): [A-Za-z0-9_]
-fn is_word(b: i64) -> bool
+fn is_word(b: u8) -> bool
   ensures result ==> b < 128
   ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
 {
@@ -387,7 +393,7 @@ fn is_word(b: i64) -> bool
 }
 
 // [A-Za-z0-9_-]
-fn is_blob(b: i64) -> bool
+fn is_blob(b: u8) -> bool
   ensures result ==> b < 128
   ensures result == (is_word(b) || b == 45)
 {
@@ -395,29 +401,32 @@ fn is_blob(b: i64) -> bool
 }
 
 // `\b` before t[i] when t[i] is a word char: no word char just before
-fn word_start(t: str, i: i64) -> bool
-  requires 0 <= i && i <= len(t)
+fn word_start(t: str, i: usize) -> bool
+  requires i <= len(t)
   ensures i == 0 ==> result
 {
-  return i == 0 || !is_word(t[i - 1]);
+  let b: ref [u8] = str_bytes(t);
+  return i == 0 || !is_word(u8(b[i - 1]));
 }
 
 // t[i..] starts with lit (byte loop, LMAPCA-G1)
-fn has_at(t: str, i: i64, lit: str) -> bool
-  requires 0 <= i && i <= len(t)
+fn has_at(t: str, i: usize, lit: str) -> bool
+  requires i <= len(t)
   ensures result ==> i + len(lit) <= len(t)
-  ensures result ==> (forall q in 0..len(lit): t[i + q] == lit[q])
+  ensures result ==> (forall q in 0..len(lit): t[i64(i) + q] == lit[q])
 {
   if i + len(lit) > len(t) {
     return false;
   }
-  let mut k: i64 = 0;
+  let b: ref [u8] = str_bytes(t);
+  let l: ref [u8] = str_bytes(lit);
+  let mut k: usize = 0;
   while k < len(lit)
-    invariant 0 <= k && k <= len(lit)
-    invariant forall q in 0..k: t[i + q] == lit[q]
+    invariant k <= len(lit) && i + len(lit) <= len(t)
+    invariant forall q in 0..i64(k): t[i64(i) + q] == lit[q]
     decreases len(lit) - k
   {
-    if t[i + k] != lit[k] {
+    if b[i + k] != l[k] {
       return false;
     }
     k = k + 1;
@@ -426,12 +435,13 @@ fn has_at(t: str, i: i64, lit: str) -> bool
 }
 
 // the end of a `[^\s@]+` run from i: the first white space or `@` at or after i
-fn part_end(t: str, i: i64) -> i64
-  requires 0 <= i && i <= len(t)
+fn part_end(t: str, i: usize) -> usize
+  requires i <= len(t)
   ensures i <= result && result <= len(t)
 {
-  let mut k: i64 = i;
-  while k < len(t) && t[k] != 64 && space_at(t, k) == 0
+  let b: ref [u8] = str_bytes(t);
+  let mut k: usize = i;
+  while k < len(t) && b[k] != 64 && space_at(t, k) == 0
     invariant i <= k && k <= len(t)
     decreases len(t) - k
   {
@@ -441,16 +451,17 @@ fn part_end(t: str, i: i64) -> i64
 }
 
 // `[^\s@]+\.[^\s@]+` fills lo..hi: a `.` with a char before and after it inside the run
-fn has_dot(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result ==> (exists q in lo + 1..hi - 1: t[q] == 46)
+fn has_dot(t: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(t)
+  ensures result ==> (exists q in i64(lo) + 1..i64(hi) - 1: t[q] == 46)
 {
-  let mut d: i64 = lo + 1;
-  while d < hi - 1
+  let b: ref [u8] = str_bytes(t);
+  let mut d: usize = lo + 1;
+  while d + 1 < hi
     invariant lo + 1 <= d && (d <= hi || d == lo + 1)
     decreases hi - d
   {
-    if t[d] == 46 {
+    if b[d] == 46 {
       return true;
     }
     d = d + 1;
@@ -463,26 +474,29 @@ fn has_dot(t: str, lo: i64, hi: i64) -> bool
 fn mail_pass(text: str) -> String ! alloc
   ensures len(result) <= MAX_TEXT
 {
-  let n: i64 = len(text);
-  let mut out: String = string_with_capacity(n);
-  let mut from: i64 = 0;
-  let mut i: i64 = 0;
+  let t: ref [u8] = str_bytes(text);
+  let n: usize = len(text);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut from: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= from && from <= i && i <= n && len(out) <= MAX_TEXT
+    invariant from <= i && i <= n && n == len(text) && len(out) <= MAX_TEXT
     decreases n - i
   {
-    let w: i64 = space_at(text, i);
+    let w: usize = space_at(text, i);
     if w > 0 {
       i = i + w;
-    } else if text[i] == 64 {
+    } else if t[i] == 64 {
       i = i + 1;
     } else {
-      let a: i64 = part_end(text, i + 1);
-      if a < n && text[a] == 64 {
-        let b: i64 = part_end(text, a + 1);
+      let a: usize = part_end(text, i + 1);
+      if a < n && t[a] == 64 {
+        let b: usize = part_end(text, a + 1);
         if has_dot(text, a + 1, b) {
           out = push_span(move out, text, from, i);
-          if len(out) + len(mail_mark()) <= MAX_TEXT {
+          let filled: usize = len(out);
+          let mark: str = mail_mark();
+          if filled + len(mark) <= MAX_TEXT {
             out = string_push_str(move out, mail_mark());
           }
           from = b;
@@ -499,76 +513,82 @@ fn mail_pass(text: str) -> String ! alloc
 }
 
 // `[^\s'"`]`: not white space, `'`, `"` or a backtick
-fn path_char(t: str, k: i64) -> bool
-  requires 0 <= k && k < len(t)
+fn path_char(t: str, k: usize) -> bool
+  requires k < len(t)
 {
-  let b: i64 = t[k];
+  let bytes: ref [u8] = str_bytes(t);
+  let b: u8 = bytes[k];
   return b != 39 && b != 34 && b != 96 && space_at(t, k) == 0;
 }
 
-// PATH_PATTERN at i: the match end, or -1
-fn path_end(t: str, i: i64) -> i64
-  requires 0 <= i && i < len(t)
-  ensures result == -1 || (i < result && result <= len(t))
+// PATH_PATTERN at i: the match end
+fn path_end(t: str, i: usize) -> Option<usize>
+  requires i < len(t)
+  ensures is_some(result) ==> i < some_val(result) && some_val(result) <= len(t)
 {
-  let n: i64 = len(t);
-  let mut k: i64 = 0;
+  let b: ref [u8] = str_bytes(t);
+  let n: usize = len(t);
+  let c: u8 = b[i];
+  let mut k: usize = 0;
   if has_at(t, i, "/Users/") {
     k = i + 7;
   } else if has_at(t, i, "/home/") {
     k = i + 6;
   } else if has_at(t, i, "~/") {
     k = i + 2;
-  } else if i + 2 < n && ((t[i] >= 65 && t[i] <= 90) || (t[i] >= 97 && t[i] <= 122)) && word_start(t, i)
-    && t[i + 1] == 58 && t[i + 2] == 92 {
+  } else if i + 2 < n && ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) && word_start(t, i)
+    && b[i + 1] == 58 && b[i + 2] == 92 {
     k = i + 3;
   } else {
-    return -1;
+    return None;
   }
   while k < n && path_char(t, k)
-    invariant i < k && k <= n
+    invariant i < k && k <= n && n == len(t)
     decreases n - k
   {
     k = k + 1;
   }
-  return k;
+  return Some(k);
 }
 
 // .replace(PATH_PATTERN, '[가림]')
 fn path_pass(text: str) -> String ! alloc
   ensures len(result) <= MAX_TEXT
 {
-  let n: i64 = len(text);
-  let mut out: String = string_with_capacity(n);
-  let mut from: i64 = 0;
-  let mut i: i64 = 0;
+  let t: ref [u8] = str_bytes(text);
+  let n: usize = len(text);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut from: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= from && from <= i && i <= n && len(out) <= MAX_TEXT
+    invariant from <= i && i <= n && n == len(text) && len(out) <= MAX_TEXT
     decreases n - i
   {
-    let e: i64 = path_end(text, i);
-    if e >= 0 {
-      out = push_span(move out, text, from, i);
-      if len(out) + len(redacted_mark()) <= MAX_TEXT {
-        out = string_push_str(move out, redacted_mark());
-      }
-      from = e;
-      i = e;
-    } else {
-      i = i + 1;
+    match path_end(text, i) {
+      Some(e) => {
+        out = push_span(move out, text, from, i);
+        let filled: usize = len(out);
+        let mark: str = redacted_mark();
+        if filled + len(mark) <= MAX_TEXT {
+          out = string_push_str(move out, redacted_mark());
+        }
+        from = e;
+        i = e;
+      },
+      None => { i = i + 1; }
     }
   }
   return push_span(move out, text, from, n);
 }
 
 // the TOKEN_PREFIX_PATTERN prefixes, `sk[-_]` as two rows
-fn token_prefix_count() -> i64
+fn token_prefix_count() -> usize
   ensures result == 9
 {
   return 9;
 }
 
-fn token_prefix(k: i64) -> str ! alloc
+fn token_prefix(k: usize) -> str ! alloc
   ensures len(result) >= 3
 {
   if k == 0 {
@@ -591,62 +611,66 @@ fn token_prefix(k: i64) -> str ! alloc
   return "Bearer ";
 }
 
-// TOKEN_PREFIX_PATTERN at i: the match end, or -1 (at most one prefix fits at i: they differ by their first 3 bytes)
-fn token_end(t: str, i: i64) -> i64 ! alloc
-  requires 0 <= i && i < len(t)
-  ensures result == -1 || (i + 19 <= result && result <= len(t))
+// TOKEN_PREFIX_PATTERN at i: the match end (at most one prefix fits at i: they differ by their first 3 bytes)
+fn token_end(t: str, i: usize) -> Option<usize> ! alloc
+  requires i < len(t)
+  ensures is_some(result) ==> i + 19 <= some_val(result) && some_val(result) <= len(t)
 {
-  let n: i64 = len(t);
+  let b: ref [u8] = str_bytes(t);
+  let n: usize = len(t);
   if !word_start(t, i) {
-    return -1;
+    return None;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < token_prefix_count()
-    invariant 0 <= k
+    invariant k <= token_prefix_count()
     decreases token_prefix_count() - k
   {
     let p: str = token_prefix(k);
     if has_at(t, i, p) {
-      let s: i64 = i + len(p);
-      let mut e: i64 = s;
-      while e < n && is_blob(t[e])
-        invariant s <= e && e <= n
+      let s: usize = i + len(p);
+      let mut e: usize = s;
+      while e < n && is_blob(u8(b[e]))
+        invariant s <= e && e <= n && n == len(t)
         decreases n - e
       {
         e = e + 1;
       }
       if e - s >= 16 {
-        return e;
+        return Some(e);
       }
-      return -1;
+      return None;
     }
     k = k + 1;
   }
-  return -1;
+  return None;
 }
 
 // .replace(TOKEN_PREFIX_PATTERN, '[가림]')
 fn token_pass(text: str) -> String ! alloc
   ensures len(result) <= MAX_TEXT
 {
-  let n: i64 = len(text);
-  let mut out: String = string_with_capacity(n);
-  let mut from: i64 = 0;
-  let mut i: i64 = 0;
+  let t: ref [u8] = str_bytes(text);
+  let n: usize = len(text);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut from: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= from && from <= i && i <= n && len(out) <= MAX_TEXT
+    invariant from <= i && i <= n && n == len(text) && len(out) <= MAX_TEXT
     decreases n - i
   {
-    let e: i64 = token_end(text, i);
-    if e >= 0 {
-      out = push_span(move out, text, from, i);
-      if len(out) + len(redacted_mark()) <= MAX_TEXT {
-        out = string_push_str(move out, redacted_mark());
-      }
-      from = e;
-      i = e;
-    } else {
-      i = i + 1;
+    match token_end(text, i) {
+      Some(e) => {
+        out = push_span(move out, text, from, i);
+        let filled: usize = len(out);
+        let mark: str = redacted_mark();
+        if filled + len(mark) <= MAX_TEXT {
+          out = string_push_str(move out, redacted_mark());
+        }
+        from = e;
+        i = e;
+      },
+      None => { i = i + 1; }
     }
   }
   return push_span(move out, text, from, n);
@@ -656,26 +680,29 @@ fn token_pass(text: str) -> String ! alloc
 fn blob_pass(text: str) -> String ! alloc
   ensures len(result) <= MAX_TEXT
 {
-  let n: i64 = len(text);
-  let mut out: String = string_with_capacity(n);
-  let mut from: i64 = 0;
-  let mut i: i64 = 0;
+  let t: ref [u8] = str_bytes(text);
+  let n: usize = len(text);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut from: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= from && from <= i && i <= n && len(out) <= MAX_TEXT
+    invariant from <= i && i <= n && n == len(text) && len(out) <= MAX_TEXT
     decreases n - i
   {
-    if is_blob(text[i]) {
-      let mut e: i64 = i;
-      while e < n && is_blob(text[e])
-        invariant i <= e && e <= n
-        invariant e == i ==> e < n
+    if is_blob(u8(t[i])) {
+      let mut e: usize = i;
+      while e < n && is_blob(u8(t[e]))
+        invariant i <= e && e <= n && n == len(text)
+        invariant e == i ==> e < n && is_blob(u8(t[i]))
         decreases n - e
       {
         e = e + 1;
       }
       if e - i >= 33 {
         out = push_span(move out, text, from, i);
-        if len(out) + len(redacted_mark()) <= MAX_TEXT {
+        let filled: usize = len(out);
+        let mark: str = redacted_mark();
+        if filled + len(mark) <= MAX_TEXT {
           out = string_push_str(move out, redacted_mark());
         }
         from = e;
@@ -690,20 +717,20 @@ fn blob_pass(text: str) -> String ! alloc
 
 // slice(0, max) over UTF-16 units: the byte end of the longest prefix of at most max units; a cut inside a 4-byte char
 // (a surrogate pair) ends before the char (KD-2)
-fn cut_at(t: str, max: i64) -> i64
-  requires 0 <= max
-  ensures 0 <= result && result <= len(t) && is_char_boundary(t, result)
+fn cut_at(t: str, max: usize) -> usize
+  ensures result <= len(t) && is_char_boundary(t, i64(result))
   ensures (forall q in 0..len(t): t[q] < 128) ==> (len(t) <= max ==> result == len(t)) && (len(t) > max ==> result == max)
 {
-  let mut units: i64 = 0;
-  let mut i: i64 = 0;
+  let bytes: ref [u8] = str_bytes(t);
+  let mut units: usize = 0;
+  let mut i: usize = 0;
   while i < len(t)
-    invariant 0 <= i && i <= len(t) && 0 <= units && units <= max
+    invariant i <= len(t) && units <= max && units <= 2 * i
     invariant (forall q in 0..len(t): t[q] < 128) ==> units == i
     decreases len(t) - i
   {
-    let b: i64 = t[i];
-    let mut w: i64 = 0;
+    let b: u8 = bytes[i];
+    let mut w: usize = 0;
     if b >= 240 {
       w = 2;
     } else if b < 128 || b >= 192 {
@@ -718,26 +745,28 @@ fn cut_at(t: str, max: i64) -> i64
   return i;
 }
 
-// safeText (l185); max < 0 is `max === undefined`. escaped is everKeysEscaped (README "Entries")
-pub fn safe_text(value: str, keys: Vec<String>, escaped: Vec<String>, max: i64) -> String ! alloc
+// safeText (l186); max None is `max === undefined`. escaped is everKeysEscaped (README "Entries")
+pub fn safe_text(value: str, keys: Vec<String>, escaped: Vec<String>, max: Option<usize>) -> String ! alloc
   requires len(value) <= MAX_TEXT
   ensures len(result) <= MAX_TEXT
-  ensures max >= 0 ==> is_char_boundary(result, len(result))
+  ensures is_some(max) ==> is_char_boundary(result, i64(len(result)))
 {
   let a: String = redact_provider_keys(value, keys, escaped);
   let b: String = mail_pass(a);
   let c: String = path_pass(b);
   let d: String = token_pass(c);
   let mut e: String = blob_pass(d);
-  if max < 0 {
-    return move e;
+  match max {
+    None => { return move e; },
+    Some(units) => {
+      let m: usize = cut_at(e, units);
+      e = string_truncate(move e, i64(m));
+      return move e;
+    }
   }
-  let m: i64 = cut_at(e, max);
-  e = string_truncate(move e, m);
-  return move e;
 }
 
-// safeId (l192)
+// safeId (l193)
 pub fn safe_id(value: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
   requires len(value) <= MAX_TEXT
   ensures len(result) <= MAX_TEXT
@@ -749,7 +778,7 @@ pub fn safe_id(value: str, keys: Vec<String>, escaped: Vec<String>) -> String ! 
 }
 
 // ---------------------------------------------------------------- limits
-// windowStale (l209): an unparseable stamp is stale
+// windowStale (l210): an unparseable stamp is stale
 pub fn window_stale(checked_at: str, now: i64) -> bool
   requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
 {
@@ -762,9 +791,9 @@ pub fn window_stale(checked_at: str, now: i64) -> bool
 // REQUEST_ONLY_WINDOW_IDS.includes(id)
 fn is_request_only(id: str) -> bool ! alloc
 {
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < request_only_count()
-    invariant 0 <= k
+    invariant k <= request_only_count()
     decreases request_only_count() - k
   {
     if string_eq(id, request_only_id(k)) {
@@ -775,90 +804,95 @@ fn is_request_only(id: str) -> bool ! alloc
   return false;
 }
 
-// limitsView (l215), the verdicts: bit 0 known, 1 stale, 2 checking, 3 failed. stale_of[k] is windowStale of window k;
-// has_batch is `limits?.checkedAt` present ("" reads as absent)
-pub fn limits_flags(applicable: i64, window_ids: Vec<String>, stale_of: [i64], has_batch: i64, batch_checked_at: str,
-                    checking: i64, failed: i64, now: i64) -> i64 ! alloc
+// limitsView (l216), the verdicts
+pub struct LimitsFlags {
+  known: bool,
+  stale: bool,
+  checking: bool,
+  failed: bool,
+}
+
+// stale_of[k] is windowStale of window k; batch_checked_at is `limits?.checkedAt` ("" reads as absent)
+pub fn limits_flags(applicable: bool, window_ids: Vec<String>, stale_of: [bool], batch_checked_at: Option<String>,
+                    checking: bool, failed: bool, now: i64) -> LimitsFlags ! alloc
   requires len(stale_of) == len(window_ids)
   requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
-  ensures 0 <= result && result <= 15
-  ensures len(window_ids) > 0 ==> result % 2 == 1
-  ensures len(window_ids) == 0 ==> result % 2 == 0
-  ensures applicable == 0 ==> (result / 2) % 2 == 0
-  ensures applicable != 0 && len(window_ids) == 0 && (has_batch == 0 || len(batch_checked_at) == 0) ==> (result / 2) % 2 == 1
-  ensures checking != 0 ==> (result / 4) % 2 == 1
-  ensures checking == 0 ==> (result / 4) % 2 == 0
-  ensures failed != 0 ==> result / 8 == 1
-  ensures failed == 0 ==> result / 8 == 0
+  ensures result.known == (len(window_ids) > 0)
+  ensures !applicable ==> !result.stale
+  ensures applicable && len(window_ids) == 0 && !is_some(batch_checked_at) ==> result.stale
+  ensures applicable && len(window_ids) == 0 && is_some(batch_checked_at) && len(some_val(batch_checked_at)) == 0 ==> result.stale
+  ensures result.checking == checking
+  ensures result.failed == failed
 {
-  let n: i64 = len(window_ids);
-  let mut polled: i64 = 0;
+  let n: usize = len(window_ids);
+  let mut polled: usize = 0;
   let mut any: bool = false;
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n
-    invariant 0 <= k && k <= n && 0 <= polled && polled <= k
+    invariant k <= n && n == len(window_ids) && polled <= k
     decreases n - k
   {
     if !is_request_only(vec_get::<String>(window_ids, k)) {
       polled = polled + 1;
-      if stale_of[k] != 0 {
+      if stale_of[k] {
         any = true;
       }
     }
     k = k + 1;
   }
   let mut stale: bool = false;
-  if applicable != 0 {
+  if applicable {
     if polled > 0 {
       stale = any;
-    } else if has_batch == 0 || len(batch_checked_at) == 0 {
-      stale = true;
     } else {
-      stale = window_stale(batch_checked_at, now);
+      match batch_checked_at {
+        None => { stale = true; },
+        Some(at) => {
+          if len(at) == 0 {
+            stale = true;
+          } else {
+            stale = window_stale(at, now);
+          }
+        }
+      }
     }
   }
-  let mut bits: i64 = 0;
-  if n > 0 {
-    bits = bits + 1;
-  }
-  if stale {
-    bits = bits + 2;
-  }
-  if checking != 0 {
-    bits = bits + 4;
-  }
-  if failed != 0 {
-    bits = bits + 8;
-  }
-  return bits;
+  return LimitsFlags { known: n > 0, stale: stale, checking: checking, failed: failed };
 }
 
-// accountView (l232), the model decisions: bit 0 the engine list is inherited, bit 1 the models shown carry speeds
-// (withSpeeds, read only when some model is shown), bits 2..3 modelsSource (0 engine, 1 saved, 2 reported).
-// own_models is `account.models?.length ?? 0`, kind 0 default / 1 extra / 2 provider (the engine list is never empty
-// here), saved_ids is `savedAccounts` (absent = empty)
-pub fn account_models(own_models: i64, has_allow: i64, kind: i64, saved_ids: Vec<String>, account_id: str) -> i64
-  ensures 0 <= result && result <= 10
-  ensures own_models > 0 ==> result % 2 == 0 && (result / 2) % 2 == 1 && (result / 4 == 1 || result / 4 == 2)
-  ensures own_models <= 0 && has_allow != 0 && kind == 0 ==> result == 3
-  ensures own_models <= 0 && has_allow != 0 && kind != 0 ==> result == 1
-  ensures own_models <= 0 && has_allow == 0 ==> result == 0
+// the account kind (l26)
+pub enum AccountKind { Default, Extra, Provider }
+
+// modelsSource (l55)
+pub enum ModelsSource { Engine, Saved, Reported }
+
+pub struct ModelsView {
+  inherit: bool,
+  with_speeds: bool,
+  source: ModelsSource,
+}
+
+// accountView (l233), the model decisions: inherit = the engine list is shown, with_speeds = the shown models carry
+// speeds (read only when some model is shown). own_models is `account.models?.length ?? 0` (the engine list is never
+// empty here), saved_ids is `savedAccounts` (absent = empty)
+pub fn account_models(own_models: usize, has_allow: bool, kind: AccountKind, saved_ids: Vec<String>,
+                      account_id: str) -> ModelsView
+  ensures own_models > 0 ==> !result.inherit && result.with_speeds && !(result.source == ModelsSource::Engine)
+  ensures own_models == 0 ==> result.source == ModelsSource::Engine && result.inherit == has_allow
+  ensures own_models == 0 && has_allow && kind == AccountKind::Default ==> result.with_speeds
+  ensures own_models == 0 && has_allow && !(kind == AccountKind::Default) ==> !result.with_speeds
+  ensures own_models == 0 && !has_allow ==> !result.with_speeds
 {
   let own: bool = own_models > 0;
-  let inherit: bool = !own && has_allow != 0;
+  let inherit: bool = !own && has_allow;
   let shown: bool = own || inherit;
-  let mut bits: i64 = 0;
-  if inherit {
-    bits = bits + 1;
-  }
-  if shown && (own || kind == 0) {
-    bits = bits + 2;
-  }
+  let with_speeds: bool = shown && (own || kind == AccountKind::Default);
+  let mut source: ModelsSource = ModelsSource::Engine;
   if own {
     let mut saved: bool = false;
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < len(saved_ids)
-      invariant 0 <= k && k <= len(saved_ids)
+      invariant k <= len(saved_ids)
       decreases len(saved_ids) - k
     {
       if string_eq(vec_get::<String>(saved_ids, k), account_id) {
@@ -867,21 +901,21 @@ pub fn account_models(own_models: i64, has_allow: i64, kind: i64, saved_ids: Vec
       k = k + 1;
     }
     if saved {
-      bits = bits + 4;
+      source = ModelsSource::Saved;
     } else {
-      bits = bits + 8;
+      source = ModelsSource::Reported;
     }
   }
-  return bits;
+  return ModelsView { inherit: inherit, with_speeds: with_speeds, source: source };
 }
 
-// shouldRefreshLimits (l286); attempted_at "" reads as absent (both give NaN)
-pub fn should_refresh_limits(applicable: i64, stale: i64, checking: i64, attempted_at: Option<String>, now: i64) -> bool
+// shouldRefreshLimits (l287); attempted_at "" reads as absent (both give NaN)
+pub fn should_refresh_limits(applicable: bool, stale: bool, checking: bool, attempted_at: Option<String>, now: i64) -> bool
   requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
-  ensures applicable == 0 || stale == 0 || checking != 0 ==> !result
-  ensures applicable != 0 && stale != 0 && checking == 0 && !is_some(attempted_at) ==> result
+  ensures !applicable || !stale || checking ==> !result
+  ensures applicable && stale && !checking && !is_some(attempted_at) ==> result
 {
-  if applicable == 0 || stale == 0 || checking != 0 {
+  if !applicable || !stale || checking {
     return false;
   }
   match attempted_at {

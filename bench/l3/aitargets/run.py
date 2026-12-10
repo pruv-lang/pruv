@@ -1,6 +1,7 @@
-"""LMAP-DV runner: generated cases (boundaries + random) judged by Node on the Lair source at b64726c5, hand Rust and
-Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; a structure check; a smoke perf
-(safe_text M 64 KB / L 4 MB mixed text with 16 keys, limits_flags M 1,000 / L 100,000 windows) against hand.
+"""LMAP-DV / LMAP-ZX runner: generated cases (boundaries + random) and fixed cases judged by Node on the Lair source at
+dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; a
+structure check; a smoke perf (safe_text M 64 KB / L 4 MB mixed text with 16 keys, limits_flags M 1,000 / L 100,000
+windows) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--windows M,L]
           [--lair-copy DIR]"""
 import sys
@@ -10,8 +11,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LIB = HERE.parent / 'lib'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'b64726c5'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 LANES = c.PAIRS
@@ -31,28 +32,29 @@ g, run = c.configure(WORK)
 ROOT, HAND = HERE / 'root.pruv', HERE / 'hand/aitargets.rs'
 
 # The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 prefix of the lines joined by '\n' plus a final
-# '\n', the first line's text), asserted by number, text and hash. PA is what bench/l3/keyredact judges (same hashes at
-# 5a1b2e62, lines 238..330 there; b64726c5 adds redactedValueCount above, so +2).
+# '\n'), asserted by number and hash, so a different file cannot pass. PA is what bench/l3/keyredact judges.
 PA = 'src/backend/provider-accounts.ts'
 NOW = 'src/logic/limit-now.ts'
 AIT = 'src/backend/ai-targets.ts'
 RANGES = {
     'pa.ts': [
-        (PA, 15, 16, '401869718bf376a6', '/** 공통 가림 등록부에 넣을 수 있는 값 길이(OAuth 토큰·MCP 비밀). */'),
-        (PA, 27, 27, '4bca5ed072db02f7', "export const REDACTED = '<redacted>';"),
-        (PA, 171, 186, 'a47ce6df4592547d', '/** 이 프로세스가 한 번이라도 받은 키(8자 이상). 바뀌거나 지워져도 앱이 끝날 때까지 가린다. 디스크에 쓰지 않는다. */'),
-        (PA, 240, 332, 'bf3c25a568c697c7', '/** 메모리에 든 연결 계정 키(8자 이상)를 글자 그대로 "<redacted>"로 바꾼다. 패턴 가림보다 앞에 건다(논쟁 1). */'),
+        (PA, 15, 16, '401869718bf376a6'),    # MAX_REDACTED_VALUE
+        (PA, 27, 27, '4bca5ed072db02f7'),    # REDACTED
+        (PA, 171, 186, 'a47ce6df4592547d'),  # everKeys .. addRedacted
+        (PA, 248, 340, 'bf3c25a568c697c7'),  # redactProviderKeys .. failureTable
     ],
     'lair.ts': [
-        (NOW, 7, 7, 'd36fe5b631ecf040', "export const REQUEST_ONLY_WINDOW_IDS: readonly string[] = ['grok-free'];"),
-        (AIT, 12, 15, '4d525cb2142f7be6', '/** 마지막 확인이 이 시간보다 오래되면 오래된 값(T2, 화면의 limits-view 와 같은 30분). */'),
-        (AIT, 170, 245, 'cfd4c5c72d66cd7f', '// 감사 1 고침 D1~D6(docs/notes/ai-targets-2026-10-08.md 3절).'),
-        (AIT, 286, 291, '777a119421704704', '/** 뒤에서 한도를 다시 확인할 만한 계정인가(T3): 구독 한도 대상, 오래됨, 확인 중 아님, 마지막 시도가 5분보다 오래됐거나 없음. */'),
+        (NOW, 3, 4, '08d51e8f29d5ec75'),     # LIMIT_STALE_MS, LIMIT_REFRESH_MS
+        (NOW, 10, 10, 'd36fe5b631ecf040'),   # REQUEST_ONLY_WINDOW_IDS
+        (AIT, 13, 16, 'f346a75f46345b08'),   # LIMITS_STALE_MS, LIMITS_RETRY_MS
+        (AIT, 171, 246, 'cfd4c5c72d66cd7f'), # constants .. accountView
+        (AIT, 287, 292, '777a119421704704'), # shouldRefreshLimits
     ],
 }
 # Glue (not judged): keyredact's (tablesOf = a fresh failureTable, the module sets exported and filled by setKeys);
 # lair.ts imports redactProviderKeys from pa.ts (ai-targets.ts line 3 imports it from './provider-accounts') and exports
-# the module-private names the judge calls.
+# the module-private names the judge calls. The two limit-now.ts constants come first, so ai-targets.ts 13-16 resolves
+# them without its import line.
 GLUE = {
     'pa.ts': ('', '''const tablesOf = (form: string) => ({ fail: failureTable(form) });
 export function setKeys(keys: string[], escaped: string[]): void {
@@ -91,10 +93,9 @@ def lair_copy():
     count = 0
     for name, ranges in RANGES.items():
         parts = []
-        for path, a, b, h, first in ranges:
+        for path, a, b, h in ranges:
             lines = source_lines(path)
             w = '\n'.join(lines[a - 1:b])
-            assert lines[a - 1] == first, (path, a, lines[a - 1][:60])
             assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (path, a, b)
             parts.append(w)
             count += b - a + 1
@@ -106,7 +107,7 @@ def lair_copy():
                 assert s.count(old) == k, old
                 s = s.replace(old, new)
             (dst / 'spec.ts').write_text(s + ISO_PARSE + '\n' + CUT_UNITS + '\n')
-    print(f'source: {count} lines in {sum(map(len, RANGES.values()))} ranges of 3 files match {LAIR_COMMIT} (number, first line, hash)')
+    print(f'source: {count} lines in {sum(map(len, RANGES.values()))} ranges of 3 files match {LAIR_COMMIT} (number, hash)')
     return dst
 
 
@@ -324,6 +325,64 @@ def gen_cases():
     return cases
 
 
+# fixed cases (GAPS LMAPWXWY-T1): inputs the random generators rarely or never make. A lone surrogate cannot reach a
+# UTF-8 `&str`, so it stays host-side.
+ODD_CHARS = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def escaped_of(keys):
+    return [e for k, e in ((k, json.dumps(k, ensure_ascii=False)[1:-1]) for k in keys) if e != k]
+
+
+def fixed_cases():
+    cases = []
+    key = 'supersecretvalue1'
+    good = iso(T0)
+
+    def texts_of(t, keys, cuts=()):
+        esc = escaped_of(keys)
+        cases.append(s_case('I', t, keys, esc))
+        for mx in (-1, 0) + tuple(cuts):
+            cases.append(s_case('S', t, keys, esc, mx))
+
+    def limits(windows, batch, app=True):
+        lim = {'windows': [{'id': i, 'usedPercent': 1, 'checkedAt': a} for i, a in windows]}
+        if batch is not None:
+            lim['checkedAt'] = batch
+        cases.append({'p': 'L', 'applicable': app, 'limits': lim, 'now': T0 + 1})
+
+    for c in ODD_CHARS:
+        texts_of(f'x{c}{key}{c}y {key[:8]}{c}{key[8:]}', [key])
+        texts_of(f'pre {c}ab{c}cdefgh{c} post', [f'ab{c}cdefgh'])
+        texts_of(f'ab{c}c@d.ef a@b{c}.cd a@b.c{c}d {c}@x.y', [])
+        texts_of(f'/Users/ab{c}cd C:\\{c}x ~{c}/a /home/{c}', [])
+        texts_of(f'sk-{"a" * 8}{c}{"a" * 8} sk-{"b" * 16}{c}z {c}ghp_{"c" * 16}', [])
+        texts_of(f'{"a" * 20}{c}{"a" * 20} {"d" * 33}{c}{"e" * 32}{c}', [])
+        texts_of(f'abc{c}def', [], cuts=(3, 4, 5))
+        limits([(f'grok-free{c}', good)], None)
+        limits([(f'{c}grok-free', good), ('grok-free', c)], c)
+        limits([], good + c)
+        cases.append({'p': 'W', 'checked': good + c, 'now': T0 + 1})
+        cases.append({'p': 'W', 'checked': c + good, 'now': T0 + 1})
+        cases.append({'p': 'A', 'models': 1, 'allow': True, 'kind': 2, 'saved': [f'acc{c}'], 'id': f'acc{c}'})
+        cases.append({'p': 'A', 'models': 1, 'allow': False, 'kind': 0, 'saved': [f'acc{c}'], 'id': 'acc'})
+        cases.append({'p': 'Q', 'applicable': True, 'stale': True, 'checking': False, 'attempted': good + c, 'now': T0 + 1})
+    # empty text and empty lists, each batch stamp form, every kind
+    for t in ('', key, 'a@b.c'):
+        texts_of(t, [])
+        texts_of(t, [key])
+        cases.append(s_case('S', t, [], [key], -1))
+    for batch in (None, '', good):
+        for app in (False, True):
+            limits([], batch, app)
+            limits([('grok-free', good)], batch, app)
+    for own in (None, 0, 2):
+        for allow in (False, True):
+            for kind in (0, 1, 2):
+                cases.append({'p': 'A', 'models': own, 'allow': allow, 'kind': kind, 'saved': [], 'id': ''})
+    return cases
+
+
 # ---------------------------------------------------------------- harness encoding (harness.rs)
 def hx(s):
     return s.encode('utf-8').hex() or '-'
@@ -362,9 +421,6 @@ def harness_line(cs):
     raise ValueError(p)
 
 
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
-
-
 def build(backend, tag, root=None):
     """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
@@ -379,8 +435,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -390,6 +445,9 @@ def build(backend, tag, root=None):
 
 def judged_cases():
     cases = gen_cases()
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} generated + {len(fixed)} fixed')
+    cases += fixed
     (WORK / 'cases.json').write_text(json.dumps(cases, ensure_ascii=False))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True,
@@ -454,9 +512,11 @@ MUTANTS = [
     ('stale_gt', 'Some(t) => { return now - t > limits_stale_ms(); }', 'Some(t) => { return now - t >= limits_stale_ms(); }'),
     ('retry_gt', 'Some(t) => { return now - t > limits_retry_ms(); }', 'Some(t) => { return now - t >= limits_retry_ms(); }'),
     ('request_only', 'if !is_request_only(vec_get::<String>(window_ids, k)) {', 'if true {'),
-    ('batch_empty', '} else if has_batch == 0 || len(batch_checked_at) == 0 {', '} else if has_batch == 0 {'),
-    ('speeds_kind', 'if shown && (own || kind == 0) {', 'if shown {'),
-    ('refresh_checking', '  if applicable == 0 || stale == 0 || checking != 0 {', '  if applicable == 0 || stale == 0 {'),
+    ('batch_empty', 'if len(at) == 0 {', 'if len(at) == 1 {'),
+    ('speeds_kind', 'shown && (own || kind == AccountKind::Default);', 'shown;'),
+    ('refresh_checking', '  if !applicable || !stale || checking {', '  if !applicable || !stale {'),
+    ('known_polled', 'LimitsFlags { known: n > 0,', 'LimitsFlags { known: polled > 0,'),
+    ('saved_reported', 'source = ModelsSource::Reported;', 'source = ModelsSource::Saved;'),
 ]
 VERIFY_CODES = {'ensures', 'assert', 'requires', 'invariant_entry', 'invariant_preserved', 'decreases', 'call_requires'}
 
@@ -509,17 +569,45 @@ def run_perf():
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<13} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f" peak {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
                 failed |= j['check'] != h['check']
     return failed
 
 
+def signatures(path):
+    """every struct / enum / fn in file order, with fields, variants, params and result in one common spelling
+    (&str and &[u8] are str; &[T] and &Vec<T> are Vec<T>; &Option<T> is Option<T>; [T] is Vec<T>; `take x0` / `mut x`
+    is x). The hand's `mod isotime` fns are indented, so they are not listed."""
+    text = re.sub(r'//[^\n]*', '', path.read_text())
+    out = []
+    pat = re.compile(r'^(?:pub )?(?:(struct|enum) (\w+) \{(.*?)\}|fn (\w+)\((.*?)\)(?:\s*->\s*([^\n{!]+))?)', re.M | re.S)
+
+    def ty(t):
+        t = t.strip().replace("&'static str", 'str').replace('&[u8]', 'str').replace('&str', 'str')
+        t = re.sub(r'^&(Option|Vec)<', r'\1<', t)
+        return re.sub(r'^&?\[(\w+)\]$', r'Vec<\1>', t)
+    for m in pat.finditer(text):
+        kind, name, body, fn, params, ret = m.groups()
+        if kind:
+            items = [re.sub(r'^pub ', '', x.strip()) for x in body.split(',') if x.strip()]
+            out.append(f'{kind} {name} {{{", ".join(items)}}}')
+            continue
+        ps = []
+        for q in filter(None, (x.strip() for x in params.split(','))):
+            n, t = q.split(':', 1)
+            n = re.sub(r'0$', '', re.sub(r'^(take|mut) ', '', n.strip()))
+            ps.append(f'{n}: {ty(t)}')
+        out.append(f'fn {fn}({", ".join(ps)}) -> {ty(ret or "()")}')
+    return out
+
+
 def check_structure():
-    """the top-level fn names of root.pruv and the hand, in file order (the hand's `mod isotime` fns are indented)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
+    pv, hd = signatures(ROOT), signatures(HAND)
+    diff = [(a, b) for a, b in zip(pv, hd) if a != b]
+    fns = sum(x.startswith('fn ') for x in pv)
+    print(f'structure: {len(pv)} items ({fns} fns, {len(pv) - fns} types) in root.pruv, {len(hd)} in hand, '
+          + ('same signatures in the same order' if pv == hd else f'DIFFER {diff[:6]}'))
     return pv != hd
 
 
