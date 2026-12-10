@@ -4618,7 +4618,7 @@ impl<'a> FnGen<'a> {
         let hold = self.g6_out(&lt);
         // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
         self.m.g6_v2 = true;
-        let s = SortCb { f, keyed: e.name == "vec_sort_by_key", elem: elem.to_string(), lt, size: size.clone(), hold, extra };
+        let s = SortCb { f, keyed: e.name == "vec_sort_by_key", elem: elem.to_string(), lt, size: size.clone(), hold, extra, caps: captures.len() };
         let small = self.op(format!("icmp ule i64 {n}, 20"))?;
         let short = self.label("sortshort");
         let long = self.label("sortlong");
@@ -4709,7 +4709,7 @@ impl<'a> FnGen<'a> {
     /// an extended element by address, a scalar or plain aggregate by value).
     fn sort_callback(&mut self, s: &SortCb, slots: &[&str]) -> R<String> {
         let mut args = s.extra.clone();
-        for (p, slot) in s.f.params[s.extra.len()..].iter().zip(slots) {
+        for (p, slot) in s.f.params[s.caps..].iter().zip(slots) {
             if self.is_ext(&p.ty) {
                 args.push(format!("ptr {slot}"));
                 continue;
@@ -13962,6 +13962,8 @@ struct SortCb<'f> {
     hold: String,
     /// GAPFIX-32: the lowered read captures of a comparator closure, after the element arguments
     extra: Vec<String>,
+    /// GAPFIX-32: the number of capture parameters (one capture may lower to several IR arguments in `extra`)
+    caps: usize,
 }
 
 struct NativeVec {

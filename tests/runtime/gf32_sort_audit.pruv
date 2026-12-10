@@ -16,6 +16,17 @@ fn by_table(inout v: Vec<i64>, w: [i64; 3]) -> () {
   v.sort_by_key(|x: i64| -> i64 { if x >= 0 && x < 3 { return w[x]; } return 100; });
 }
 
+fn by_slice(inout v: Vec<i64>, w: [i64]) -> () {
+  v.sort_by_key(|x: i64| -> i64 { if x >= 0 && x < len(w) { return w[x]; } return 100; });
+}
+
+fn by_text(inout v: Vec<i64>, t: str) -> () {
+  v.sort_by(|x: i64, y: i64| -> i64 {
+    if len(t) > 3 { if x < y { return 1; } if x > y { return -1; } return 0; }
+    if x < y { return -1; } if x > y { return 1; } return 0;
+  });
+}
+
 fn by_seen(inout v: Vec<i64>, s: HashSet<ref str>) -> () {
   v.sort_by_key(|x: i64| -> i64 { if set_contains::<ref str>(s, "odd") && x >= 0 && x % 2 == 1 { return 0; } return 1; });
 }
@@ -49,6 +60,16 @@ pub fn run() -> i64 ! alloc {
   by_table(inout u, w);
   if len(u) != 3 { return -1; }
   let r3: i64 = digits(u);
+  let mut q: Vec<i64> = three(0, 1, 2);
+  let ws: [i64; 3] = [8, 3, 6];
+  by_slice(inout q, ws);
+  if len(q) != 3 { return -1; }
+  let r5: i64 = digits(q);
+  let name: String = string_from("long");
+  by_text(inout q, name);
+  if len(q) != 3 { return -1; }
+  let r6: i64 = digits(q);
+  if r5 != 120 || r6 != 210 { return -2; }
   let odd: String = string_from("odd");
   let mut seen: HashSet<ref str> = set_new::<ref str>();
   let f: bool = set_insert::<ref str>(inout seen, odd);

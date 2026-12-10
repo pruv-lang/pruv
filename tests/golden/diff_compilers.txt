@@ -3586,7 +3586,7 @@ runtime|runtime/gapfix5b_owned_vec [default]	2 cases: exit 2	llvm=46454fa4a221	r
 runtime|runtime/gapfix5b_remove_stop [--no-verify]	2 cases: exit 2	llvm=a28e2ba263f6	rust=b81b9ad13cfc
 runtime|runtime/gf32_ref_enum [--no-verify]	2 cases: exit 2	llvm=9396ca99915c	rust=99841c65c943
 runtime|runtime/gf32_ref_enum [default]	2 cases: exit 2	llvm=9fa7a7f63ee5	rust=90e3f3decafa
-runtime|runtime/gf32_sort_audit [default]	2 cases: exit 2	llvm=63bc2fc1d44a	rust=f02f7df2e2e3
+runtime|runtime/gf32_sort_audit [default]	2 cases: exit 2	llvm=2171395e0af9	rust=32d1e0f5bfd2
 runtime|runtime/gf32_sort_capture [--no-verify]	2 cases: exit 2	llvm=b2de8a2fcc19	rust=e7c155f8f0fb
 runtime|runtime/gf32_sort_capture [default]	2 cases: exit 2	llvm=1372ca3db92f	rust=68de015f29ae
 runtime|runtime/gf3b_some_move_field [--no-verify]	2 cases: exit 2	llvm=83855d80b935	rust=65db4da89b38

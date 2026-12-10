@@ -5559,7 +5559,7 @@ mutate|tests/runtime/gapfix5b_insert_stop.pruv	6 cases: error parse/syntax 4, er
 mutate|tests/runtime/gapfix5b_owned_vec.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/generic_synta	0/check=f2cb494b0b92	1/check=d61cee3406d7	2/check=f297e5458adf	3/check=ce578b7cab5e	4/check=394f56136777	5/check=699f4491f45b
 mutate|tests/runtime/gapfix5b_remove_stop.pruv	6 cases: error parse/syntax 4, error parse/generic_syntax 1, error parse/reserve	0/check=602799838e9b	1/check=d4563557822c	2/check=4b619ec3c603	3/check=cb00149a465a	4/check=b816a3e893af	5/check=f2fac180c210
 mutate|tests/runtime/gf32_ref_enum.pruv	6 cases: error parse/syntax 4, ok 2	0/check=5ab03994ee83	1/check=2065109b4134	2/check=0af0f1531c2b	3/check=199f18a64c29	4/check=78d040febc57	5/check=c66753276fe3
-mutate|tests/runtime/gf32_sort_audit.pruv	6 cases: error parse/syntax 5, ok 1	0/check=75daa770e5d5	1/check=7eff46dc72bb	2/check=a0a6a7a98c8d	3/check=2eedf04f2f2e	4/check=83c37f6d6508	5/check=dcedd6b7a319
+mutate|tests/runtime/gf32_sort_audit.pruv	6 cases: error parse/syntax 4, ok 2	0/check=75daa770e5d5	1/check=cffa8d3ec7e9	2/check=73f1fa053b10	3/check=2eedf04f2f2e	4/check=6d926450e593	5/check=28780a304abf
 mutate|tests/runtime/gf32_sort_capture.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error type/unknown_f	0/check=5b32a98bb4eb	1/check=441e9c985c9e	2/check=a22823566159	3/check=a3457770d811	4/check=5d509e89cf74	5/check=1931e0c7d2b1
 mutate|tests/runtime/gf3b_some_move_field.pruv	6 cases: ok 3, error parse/char_literal 1, error parse/syntax 1, error type/unkn	0/check=fd914019f86a	1/check=fd914019f86a	2/check=c8ff460cc223	3/check=87b47b50d435	4/check=32747b8aae8c	5/check=837561b01aba
 mutate|tests/runtime/hc2_rt_sorted_fixed.pruv	6 cases: error parse/syntax 3, ok 2, error type/contract_only 1	0/check=f5282f837dd6	1/check=fd914019f86a	2/check=6d64223dd11d	3/check=5fed37c376a4	4/check=5fed37c376a4	5/check=5cf243099bd8
@@ -6539,7 +6539,7 @@ runtime|tests/runtime/gapfix5b_insert_stop.pruv	1 case: ok 1	check=c8127c0d1a03
 runtime|tests/runtime/gapfix5b_owned_vec.pruv	1 case: ok 1	check=a6c5042a5fab
 runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: ok 1	check=f06ec26f0549
 runtime|tests/runtime/gf32_ref_enum.pruv	1 case: ok 1	check=9ae6b3e56140
-runtime|tests/runtime/gf32_sort_audit.pruv	1 case: ok 1	check=987994d42fb9
+runtime|tests/runtime/gf32_sort_audit.pruv	1 case: ok 1	check=76f0b56ab023
 runtime|tests/runtime/gf32_sort_capture.pruv	1 case: ok 1	check=32d9386a7e04
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: ok 1	check=50d45d790cba
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: ok 1	check=8bb68ca0284b

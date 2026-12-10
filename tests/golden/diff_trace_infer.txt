@@ -2849,7 +2849,7 @@ runtime|tests/runtime/gapfix5b_insert_stop.pruv	1 case: obl=4 1	--infer=75229345
 runtime|tests/runtime/gapfix5b_owned_vec.pruv	1 case: obl=84 1	--infer=25810a1cd0e5
 runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: obl=3 1	--infer=1a3f654516da
 runtime|tests/runtime/gf32_ref_enum.pruv	1 case: obl=21 1	--infer=be8ace0d408e
-runtime|tests/runtime/gf32_sort_audit.pruv	1 case: obl=44 1	--infer=b5e9faf8be64
+runtime|tests/runtime/gf32_sort_audit.pruv	1 case: obl=48 1	--infer=462dac6056ed
 runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=285 1	--infer=0a5741d161ee
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	--infer=bacd811ad599
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	--infer=ec17497485d8
