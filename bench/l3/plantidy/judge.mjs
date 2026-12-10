@@ -1,5 +1,5 @@
 // LMAP-AW output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<kd1>\t<spec>` line per case.
-// run.py's lair copy holds lair.ts (the exact source lines at b90b6c53, asserted line by line: src/shared/
+// run.py's lair copy holds lair.ts (the source ranges at dc75b4738, asserted by line number and sha256: src/shared/
 // engine-import.ts lines 7-14, src/backend/engine-import/plan.ts lines 6 and 16-27 (fit) and 160-164 (codexPlan),
 // src/desktop/browser/tab-tidy.ts lines 10-34, plus one appended line exporting the private `fit` and LAST_TAB_LIMIT),
 // kd1.ts (lair.ts with README KD-1: `trim()` and `\s` of ASCII white space only) and spec.ts (kd1.ts with KD-2: a cut

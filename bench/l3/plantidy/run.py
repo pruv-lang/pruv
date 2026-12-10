@@ -1,15 +1,15 @@
-"""LMAP-AW runner: generated cases (boundaries + random) judged by Node on the Lair source at b90b6c53, hand Rust and
+"""LMAP-AW runner: generated cases (boundaries + random) judged by Node on the Lair source at the pinned commit, hand Rust and
 Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells ...] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = 'b90b6c53'
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -28,83 +28,35 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/plantidy.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# engine-import.ts lines 7-14 (LAST_PLAN_LIMITS and the two plan types), plan.ts line 6 (PlanStatus), lines 16-27 (fit)
-# and 160-164 (codexPlan; the import at line 3 is replaced by the pieces above, plain / statusOf / ClaudePlanTracker /
-# opencodePlan / qwenPlan are not ported) and tab-tidy.ts lines 10-34 (LAST_TAB_LIMIT, the two types, planTidy,
-# countByProject; createLastTabs at 37 and createTurnTidy are not ported). `fit` and LAST_TAB_LIMIT are not exported,
+# The judged lines at LAIR_COMMIT, in the order lair.ts holds them: (file, first line, last line, sha256 of the lines
+# joined by '\n'). Each range is asserted by number and hash, so a different file cannot pass. engine-import.ts: the plan
+# limits and the two plan types; plan.ts: PlanStatus, fit, codexPlan (the import is replaced by the pieces above; plain,
+# statusOf, ClaudePlanTracker, opencodePlan and qwenPlan are not ported); tab-tidy.ts: LAST_TAB_LIMIT, the two types,
+# planTidy, countByProject (createLastTabs and createTurnTidy are not ported). `fit` and LAST_TAB_LIMIT are not exported,
 # so lair.ts appends one export line for them (EXPORTS).
 LIMITS = 'src/shared/engine-import.ts'
 PLAN = 'src/backend/engine-import/plan.ts'
 TIDY = 'src/desktop/browser/tab-tidy.ts'
-PIECES = [
-    (LIMITS, r'''/** 마지막으로 기록된 계획의 상한: 항목 수와 항목당 글자 수 */
-export const LAST_PLAN_LIMITS = { items: 30, text: 200 } as const;
-
-/** 마지막으로 기록된 계획의 항목 하나. 상태를 모르면 칸이 없다. */
-export interface LastPlanItem { text: string; status?: 'pending' | 'in_progress' | 'completed' }
-
-/** 바깥 기록에서 읽은 마지막 계획(docs/notes/tool-migration-2026-11-03.md M4 설계). at 은 마지막으로 반영한 기록 시각, more 는 상한 때문에 뺀 항목 수 */
-export interface LastPlan { at?: string; items: LastPlanItem[]; more?: number }'''),
-    (PLAN, r'''type PlanStatus = NonNullable<LastPlanItem['status']>;'''),
-    (PLAN, r'''/** 항목 목록에 상한을 걸어 LastPlan 으로. 글은 trim, 빈 글 항목은 뺀다. 항목이 없으면 undefined */
-function fit(entries: Array<{ text: string; status?: PlanStatus }>, at: string | undefined): LastPlan | undefined {
-  const items: LastPlanItem[] = [];
-  for (const entry of entries) {
-    const text = entry.text.trim();
-    if (!text) continue;
-    items.push({ text: text.length > LAST_PLAN_LIMITS.text ? text.slice(0, LAST_PLAN_LIMITS.text) : text, ...(entry.status ? { status: entry.status } : {}) });
-  }
-  if (items.length === 0) return undefined;
-  const more = items.length - LAST_PLAN_LIMITS.items;
-  return { ...(at ? { at } : {}), items: more > 0 ? items.slice(0, LAST_PLAN_LIMITS.items) : items, ...(more > 0 ? { more } : {}) };
-}'''),
-    (PLAN, r'''/** Codex 계획 글을 줄 단위 항목으로(상태 없음). 줄 앞뒤 공백과 맨 앞 목록 표지(- * 숫자.)를 뗀다. 항목이 없으면 undefined */
-export function codexPlan(text: string, at: string | undefined): LastPlan | undefined {
-  const entries = text.split(/\r?\n/).map(line => ({ text: line.trim().replace(/^(?:[-*]|\d+\.)\s+/, '').trim() }));
-  return fit(entries, at);
-}'''),
-    (TIDY, r'''/** 시도별 마지막으로 쓴 탭을 기억하는 상한(시도 열쇠 수) */
-const LAST_TAB_LIMIT = 500;
-
-/** 닫을 수 있는지 살필 탭 하나. blocked 는 남길 이유(keep·고정·넘겨받음·보임·내려받기 …)가 하나라도 걸린 것. */
-export interface TidyInput { id: string; projectKey: string; humanGen: number; blocked: boolean }
-
-/** 닫기로 한 후보. 닫기 직전에 humanGen 이 그대로인지 다시 본다. */
-export interface TidyPlan { id: string; projectKey: string; humanGen: number }
-
-/** 후보: 남길 이유가 없고 이 시도가 마지막으로 쓴 탭(결과 탭)이 아닌 것 */
-export function planTidy(tabs: Iterable<TidyInput>, lastTabId: string | null): TidyPlan[] {
-  const plan: TidyPlan[] = [];
-  for (const tab of tabs) {
-    if (tab.blocked || tab.id === lastTabId) continue;
-    plan.push({ id: tab.id, projectKey: tab.projectKey, humanGen: tab.humanGen });
-  }
-  return plan;
-}
-
-/** 닫은 탭을 프로젝트 키마다 센다(알림 사건 하나가 프로젝트 하나). */
-export function countByProject(closed: Iterable<{ projectKey: string }>): Array<{ projectKey: string; count: number }> {
-  const counts = new Map<string, number>();
-  for (const tab of closed) counts.set(tab.projectKey, (counts.get(tab.projectKey) ?? 0) + 1);
-  return [...counts].map(([projectKey, count]) => ({ projectKey, count }));
-}'''),
+RANGES = [
+    (LIMITS, 7, 14, '02f0fb582520c6b84ab6ae13e134b7032a2818090ddcaf5ca2f39c3b85210110'),
+    (PLAN, 6, 6, '9ae41e7f3a814662c388840c7e2dd15e5dbdad688d3f76125fa928a488c66f28'),
+    (PLAN, 16, 27, '6ce209f39b9466d4abe730c0df28c04c880ee2998a5209158f0a62e30820c47a'),
+    (PLAN, 160, 164, '4a1d9ad868ae4ba72d969a9d061695155ccc4a0bf93f13f359789d238bdc8366'),
+    (TIDY, 10, 34, '64c46271ffa6a1412dd1477932befb28a0199575f83e907f687a0f4742c17657'),
 ]
 EXPORTS = 'export { fit, LAST_TAB_LIMIT };'
 # kd1.ts: the port's rule (README KD-1): `trim()` and `\s` of the ASCII white space only (JS also has NBSP, U+2028,
 # BOM, U+3000, ...). spec.ts: kd1.ts and KD-2: a 200-unit cut that would end between the two halves of a pair leaves the
-# whole pair out (JS keeps the lone high half, which UTF-8 cannot hold).
+# whole pair out (JS keeps the lone high half, which UTF-8 cannot hold). JS-syntax regex edits (one pass each), with the
+# hit count asserted: (pattern, replacement for the match, hits).
 WS = r'[\t\n\v\f\r ]'
-def ascii_trim(x):
-    return rf"{x}.replace(/^{WS}+|{WS}+$/g, '')"
 KD1_EDITS = [
-    ('const text = entry.text.trim();', f"const text = {ascii_trim('entry.text')};"),
-    (r"line.trim().replace(/^(?:[-*]|\d+\.)\s+/, '').trim()",
-     ascii_trim(ascii_trim('line') + rf".replace(/^(?:[-*]|\d+\.){WS}+/, '')")),
+    (r'\.trim\(\)', lambda m: rf".replace(/^{WS}+|{WS}+$/g, '')", 3),
+    (r'\\s(?=\+/)', lambda m: WS, 1),
 ]
 KD2_EDITS = [
-    ('text.slice(0, LAST_PLAN_LIMITS.text)',
-     '(s => /[\\ud800-\\udbff]$/.test(s) ? s.slice(0, -1) : s)(text.slice(0, LAST_PLAN_LIMITS.text))'),
+    (r'\w+\.slice\(0, LAST_PLAN_LIMITS\.text\)',
+     lambda m: '(s => /[\\ud800-\\udbff]$/.test(s) ? s.slice(0, -1) : s)(' + m.group(0) + ')', 1),
 ]
 
 
@@ -116,26 +68,26 @@ def source_text(path):
 
 
 def lair_copy():
-    """lair.ts (the judged lines as of LAIR_COMMIT + EXPORTS), kd1.ts (+ KD1_EDITS), spec.ts (+ KD2_EDITS)"""
+    # lair.ts (the judged ranges as of LAIR_COMMIT + EXPORTS), kd1.ts (+ KD1_EDITS), spec.ts (+ KD2_EDITS)
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
+    texts, parts, count = {}, [], 0
+    for path, a, b, h in RANGES:
         if path not in texts:
             texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    s = '\n\n'.join(w for _, w in PIECES) + '\n\n' + EXPORTS + '\n'
+        w = '\n'.join(texts[path][a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (path, a, b)
+        parts.append(w)
+        count += b - a + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    s = '\n\n'.join(parts) + '\n\n' + EXPORTS + '\n'
     (dst / 'lair.ts').write_text(s)
     for name, edits in (('kd1.ts', KD1_EDITS), ('spec.ts', KD2_EDITS)):
-        for old, new in edits:
-            assert s.count(old) == 1, old
-            s = s.replace(old, new)
+        for pat, new, want in edits:
+            s, hits = re.subn(pat, new, s)
+            assert hits == want, (name, pat, hits)
         (dst / name).write_text(s)
     return dst
 
@@ -249,6 +201,20 @@ def r_text(r, alpha, n_max):
 F_ALPHA = ['a', 'Z', ' ', '\t', '\n', '\r', 'é', '가', E, '\U0010ffff', ' ', '　', '﻿', ' ', 'word ', '1. ']
 
 
+# fixed boundary cases, appended after the seeded ones (counted apart; they do not move the random stream)
+def fixed_cases():
+    n_items = lambda n: [[(f'item {k}', 1)] for k in range(n)]
+    two = ['t1', 't2']
+    out = [f_case([], []), f_case([[(' ', 1)], [('\t', 2)], [('', 0)]], [0, 1, 2]),
+           f_case(n_items(30), [-1] * 30), f_case(n_items(31), [2] * 31),
+           f_case([[('a', 200)]], [0]), f_case([[('a', 201)]], [1]), f_case([[('a', 199), (E, 1)]], [2])]
+    out += [x_case([(t, 1)] if t else []) for t in ('', '\r\n', '- ', '1. a')]
+    out += [t_case([], [], 1, 't1'), t_case(two, [1, 1], 0, ''), t_case(two, [0, 0], 0, ''), t_case(two, [0, 0], 1, 'zz'),
+            t_case(two, [0, 0], 1, 't2'), t_case(two, [0, 1], 1, 't2')]
+    out += [{'p': 'P', 'keys': [one(k) for k in ks]} for ks in ([], ['a'], ['a', 'b', 'a', 'a'])]
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = [{'p': 'L'}]
@@ -280,7 +246,7 @@ def gen_cases():
             n = r.choice([0, 1, 2, 3, 5, 10, 40])
             pool = r.sample(KEYS, r.randint(1, len(KEYS)))
             cases.append({'p': 'P', 'keys': [one(r.choice(pool)) for _ in range(n)]})
-    return cases
+    return cases + fixed_cases()
 
 
 def harness_line(cs):
@@ -307,12 +273,24 @@ def manifest(root):
     return m
 
 
-GLUE_RUST = '''impl CountView for Vec<sol::ProjectCount> {
-    fn counts(&self) -> Vec<(String, i64)> { self.iter().map(|p| (p.key.clone(), p.count)).collect() }
-    fn stats(&self) -> (u64, u64) { (self.len() as u64, self.iter().map(|p| p.count as u64).sum()) }
-}
-fn sol_i(v: &[i64]) -> Vec<i64> { v.to_vec() }
-fn sol_b(v: &[bool]) -> Vec<bool> { v.to_vec() }'''
+# LMAPPLAN204-G1: rs/llvm refuses `fit` (an `Option<LastPlan>` entry result holding a Vec of records). They sit last in
+# root.pruv behind CUT; rs/llvm must give exactly REFUSAL on the whole file and builds the part above CUT.
+CUT = '// ==== LMAPPLAN204-G1 (rs/llvm cut)'
+REFUSAL = ('codegen', 'unsupported_type', 'host entry crate::fit has owned collections in its signature, which have no C ABI')
+
+
+def cut_for_llvm(root, out):
+    full = out / 'full'
+    full.mkdir(exist_ok=True)
+    sol = g.compile_pruv('rs', str(root), str(full), 'llvm', ['--manifest', str(manifest(root))])
+    got = [(e.get('stage'), e.get('code'), e.get('message')) for e in sol['errors'] or []]
+    assert sol['rc'] and got == [REFUSAL], ('LMAPPLAN204-G1: the rs/llvm refusal changed', sol['rc'], got, sol['stderr'][-500:])
+    parts = Path(root).read_text().split(CUT)
+    assert len(parts) == 2, 'one cut marker'
+    cut = out / 'cut'
+    cut.mkdir(exist_ok=True)
+    (cut / 'root.pruv').write_text(parts[0])
+    return cut / 'root.pruv'
 
 
 def build(backend, tag, root=None):
@@ -320,6 +298,10 @@ def build(backend, tag, root=None):
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
+    cfg = []
+    if backend == 'llvm':
+        root = cut_for_llvm(root, out)
+        cfg = ['--cfg', 'g1_cut']
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
@@ -329,11 +311,9 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@SOLGLUE@', GLUE_RUST)
-                       .replace('@OUTIMPL@', ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
     return exe, None
@@ -352,13 +332,14 @@ def judged_cases():
     return cases, expect
 
 
-def compare(exe, cases, expect, lanes=('hand', 'pruv')):
+def compare(exe, cases, expect, lanes=('hand', 'pruv'), cut=False):
+    """cut: the Pruv F / X cells must print `wait` (rs/llvm, LMAPPLAN204-G1) and are counted apart"""
     p = subprocess.run([str(exe), 'cases', str(WORK / 'cases.txt')], capture_output=True, text=True, timeout=1200)
     if p.returncode:
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd = [], []
+    diffs, kd, waits = [], [], 0
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, kd1, want = e.split('\t')
@@ -368,9 +349,13 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(f"KD-2:{cs['p']}")
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
+            if cut and lane == 'pruv' and cs['p'] in ('F', 'X') and res[lane] == 'wait':
+                waits += 1
+                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd), None
+    assert not cut or waits == sum(cs['p'] in ('F', 'X') for cs in cases), waits
+    return (diffs, kd, waits), None
 
 
 def run_cases(cases, expect):
@@ -379,10 +364,10 @@ def run_cases(cases, expect):
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
-        res, err = compare(exe, cases, expect)
+        res, err = compare(exe, cases, expect, cut=backend == 'llvm')
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd = res
+        diffs, kd, waits = res
         by, kinds, per = {}, {}, {}
         for lane, cs, _, _ in diffs:
             by[f"{lane}:{cs['p']}"] = by.get(f"{lane}:{cs['p']}", 0) + 1
@@ -390,8 +375,9 @@ def run_cases(cases, expect):
             kinds[k] = kinds.get(k, 0) + 1
         for cs in cases:
             per[cs['p']] = per.get(cs['p'], 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; '
-              f'TS != spec cells judged by the KD rows: {kinds}')
+        print(f'rs/{backend}: {len(cases)} cases ({len(fixed_cases())} fixed) {per}, {len(diffs)} unexplained differences {by}; '
+              f'TS != spec cells judged by the KD rows: {kinds}'
+              + (f'; {waits} Pruv F / X cells wait (LMAPPLAN204-G1, rs/llvm refusal asserted)' if waits else ''))
         for lane, cs, want, got in diffs[:10]:
             print('  DIFF', lane, json.dumps(cs)[:300], '\n    want', want[:200], '\n    got ', got[:200])
         failed |= bool(diffs)
@@ -400,7 +386,7 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('items_30', 'vec_truncate::<String>(inout items, last_plan_items());', 'vec_truncate::<String>(inout items, 29);'),
+    ('items_30', 'vec_truncate::<LastPlanItem>(inout items, i64(last_plan_items()));', 'vec_truncate::<LastPlanItem>(inout items, 29);'),
     ('text_200', 'utf16_cut(t, lo, hi, last_plan_text())', 'utf16_cut(t, lo, hi, 199)'),
     ('tab_500', 'ensures result == 500\n{\n  return 500;', 'ensures result == 500\n{\n  return 501;'),
     ('space_set', 'return b == 32 || (b >= 9 && b <= 13);', 'return b == 32 || (b >= 9 && b <= 12);'),
@@ -411,20 +397,23 @@ MUTANTS = [
     ('cut_lead', '} else if c < 128 || c >= 192 {', '} else if c < 128 || c >= 191 {'),
     ('cut_le', 'if units + 1 > limit {', 'if units + 1 >= limit {'),
     ('fit_skip', 'if len(item) > 0 {', 'if len(item) >= 0 {'),
-    ('fit_code', 'codes = vec_push::<i64>(move codes, vec_get::<i64>(statuses, k));', 'codes = vec_push::<i64>(move codes, -1);'),
-    ('more_gt', 'if more > 0 {\n    vec_truncate', 'if more > 1 {\n    vec_truncate'),
-    ('more_value', 'statuses: move codes, more: more });', 'statuses: move codes, more: more - 1 });'),
+    ('fit_code', 'text: move item, status: e.status });',
+     'text: move item, status: Some(PlanStatus::Pending) });'),
+    ('status_drop', 'text: move item, status: e.status });', 'text: move item, status: None });'),
+    ('more_gt', 'if len(items) > last_plan_items() {', 'if len(items) > last_plan_items() + 1 {'),
+    ('more_value', 'Some(LastPlan { items: move items, more: more });', 'Some(LastPlan { items: move items, more: more - 1 });'),
     ('marker_star', '(t[m] == 45 || t[m] == 42)', '(t[m] == 45 || t[m] == 43)'),
     ('marker_dot', 't[m] != 46 {', 't[m] != 44 {'),
     ('marker_digits', 'if m == lo || m >= hi || t[m] != 46', 'if m >= hi || t[m] != 46'),
     ('marker_space', 'if m >= hi || !is_space(t[m]) {\n    return lo;', 'if m >= hi {\n    return lo;'),
     ('split_lf', 'while end < n && text[end] != 10', 'while end < n && text[end] != 13'),
     ('split_next', 'start = end + 1;', 'start = end + 2;'),
-    ('tidy_last', '(has_last && string_eq(', '(string_eq('),
-    ('tidy_blocked', 'if !(vec_get::<bool>(blocked, k) ||', 'if !(false ||'),
-    ('count_find', 'if at < len(counts) {\n      match', 'if at + 1 < len(counts) {\n      match'),
-    ('count_inc', 'c.count = c.count + 1;', 'c.count = c.count;'),
-    ('count_key', 'ProjectCount { key: copy_text(vec_get::<String>(closed, k))', 'ProjectCount { key: copy_text(vec_get::<String>(closed, 0))'),
+    ('tidy_last', 'if string_eq(tab.id, last) {\n          keep = true;', 'if string_eq(tab.id, last) {\n          keep = tab.blocked;'),
+    ('tidy_none_last', 'if string_eq(tab.id, last) {\n          keep = true;\n        }\n', ''),
+    ('tidy_blocked', 'let mut keep: bool = tab.blocked;', 'let mut keep: bool = false;'),
+    ('count_find', 'while j < len(counts)\n', 'while j + 1 < len(counts)\n'),
+    ('count_inc', 'slot.count = slot.count + 1;', 'slot.count = slot.count;'),
+    ('count_key', 'project_key: copy_text(vec_get::<String>(closed, k))', 'project_key: copy_text(vec_get::<String>(closed, 0))'),
 ]
 
 
@@ -459,6 +448,9 @@ def run_perf():
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         reps = {}
         for cell in args.cells.split(','):
+            if backend == 'llvm' and cell.startswith('codex:'):
+                print(f'rs/llvm: {cell} waits (LMAPPLAN204-G1)')
+                continue
             for k in range(args.k):
                 # hand and Pruv alternate, the first lane flips every repetition (one process per lane so RSS is per lane)
                 for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
@@ -488,12 +480,48 @@ def run_perf():
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, per fn the same count of loops and pushes, and the rs/llvm cut at the same place."""
+    hand_raw, root_raw = HAND.read_text(), ROOT.read_text()
+    hand = re.sub(r'(?m)//[^\n]*$', '', hand_raw)
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', root_raw)
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        return re.search(rf'^(?:pub )?fn {name}\b.*?(?=^(?:pub )?(?:fn|struct|enum) |\Z)', src, re.M | re.S).group(0)
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/pushes {h}, root {r}')
+    below = [fns(x.split(CUT)[-1]) if x.count(CUT) == 1 else None for x in (hand_raw, root_raw)]
+    if below != [['fit', 'codex_plan']] * 2:
+        diffs += 1
+        print(f'fns below the cut: hand {below[0]}, root {below[1]}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()
