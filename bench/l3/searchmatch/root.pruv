@@ -1,297 +1,310 @@
-// LMAP-X: search match rules of Lair 657ef63e (src/logic/search-match.ts), ported from hand/searchmatch.rs with the
-// same structure. Scoring works on UTF-16 code units (`[u16]`, read as i64), a unit past the end is -1 (`charCodeAt`
-// NaN). NFC is a precondition (KD-1), lower-casing is ASCII (KD-2), `\s` is ASCII (KD-3); README.md has the tables.
-// Everything above the ENTRIES line builds on rs/llvm; run.py cuts the file there for rs/llvm, where the three
-// entries wait (Vec<String> in the signature: LG-27 / R-6f-9 have no C ABI half).
+// LMAP-X: search match rules of Lair dc75b4738 (src/logic/search-match.ts), ported from hand/searchmatch.rs with the
+// same structure (Rust shape by LMAP-ADE). Scoring works on UTF-16 code units (`[u16]`), positions are usize, a unit
+// past the end (`charCodeAt` NaN) and the TS -1 results are `None`. NFC is a precondition (KD-1), lower-casing is
+// ASCII (KD-2), `\s` is ASCII (KD-3); README.md has the tables.
 
 const SYLLABLE_FIRST: i64 = 44032;
 const SYLLABLE_LAST: i64 = 55203;
 
 // ---------------------------------------------------------------- tables (l4, l19, l20)
-// CHOSEONG.indexOf(c): the 19 initial jamo, -1 when c is not one
-pub fn cho_index(c: i64) -> i64
-  ensures -1 <= result && result < 19
+// CHOSEONG.indexOf(c): the 19 initial jamo (l4)
+fn cho_index(c: u16) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < 19
 {
-  let t: [i64; 19] = [12593, 12594, 12596, 12599, 12600, 12601, 12609, 12610, 12611, 12613, 12614, 12615,
+  let t: [u16; 19] = [12593, 12594, 12596, 12599, 12600, 12601, 12609, 12610, 12611, 12613, 12614, 12615,
     12616, 12617, 12618, 12619, 12620, 12621, 12622];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < 19
-    invariant 0 <= i && i <= 19
-    decreases 19 - i
+    invariant i <= 19
+    decreases 19 - i64(i)
   {
-    if t[i] == c {
-      return i;
+    if u16(t[i]) == c {
+      return Some(i);
     }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
-// JONGSEONG[j]: ' ' then the 27 final jamo
-fn jong_at(j: i64) -> i64
-  requires 0 <= j && j < 28
+// JONGSEONG[j] (l19): ' ' then the 27 final jamo
+fn jong_at(j: usize) -> u16
+  requires j < 28
 {
-  let t: [i64; 28] = [32, 12593, 12594, 12595, 12596, 12597, 12598, 12599, 12601, 12602, 12603, 12604,
+  let t: [u16; 28] = [32, 12593, 12594, 12595, 12596, 12597, 12598, 12599, 12601, 12602, 12603, 12604,
     12605, 12606, 12607, 12608, 12609, 12610, 12612, 12613, 12614, 12615, 12616, 12618, 12619, 12620,
     12621, 12622];
-  return t[j];
+  return u16(t[j]);
 }
 
-// JONGSEONG.indexOf(c), -1 when c is not one
-fn jong_index(c: i64) -> i64
-  ensures -1 <= result && result < 28
+// JONGSEONG.indexOf(c)
+fn jong_index(c: u16) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < 28
 {
-  let mut j: i64 = 0;
+  let mut j: usize = 0;
   while j < 28
-    invariant 0 <= j && j <= 28
-    decreases 28 - j
+    invariant j <= 28
+    decreases 28 - i64(j)
   {
     if jong_at(j) == c {
-      return j;
+      return Some(j);
     }
     j = j + 1;
   }
-  return -1;
+  return None;
 }
 
-// COMPOUND: the row of compound final c (its two pieces are front / back), -1 when c is not one
-fn compound_row(c: i64) -> i64
-  ensures -1 <= result && result < 11
+// COMPOUND (l20): the row of compound final c (its two pieces are front / back)
+fn compound_row(c: u16) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < 11
 {
-  let key: [i64; 11] = [12595, 12597, 12598, 12602, 12603, 12604, 12605, 12606, 12607, 12608, 12612];
-  let mut r: i64 = 0;
+  let key: [u16; 11] = [12595, 12597, 12598, 12602, 12603, 12604, 12605, 12606, 12607, 12608, 12612];
+  let mut r: usize = 0;
   while r < 11
-    invariant 0 <= r && r <= 11
-    decreases 11 - r
+    invariant r <= 11
+    decreases 11 - i64(r)
   {
-    if key[r] == c {
-      return r;
+    if u16(key[r]) == c {
+      return Some(r);
     }
     r = r + 1;
   }
-  return -1;
+  return None;
 }
 
-fn compound_front(r: i64) -> i64
-  requires 0 <= r && r < 11
+fn compound_front(r: usize) -> u16
+  requires r < 11
 {
-  let t: [i64; 11] = [12593, 12596, 12596, 12601, 12601, 12601, 12601, 12601, 12601, 12601, 12610];
-  return t[r];
+  let t: [u16; 11] = [12593, 12596, 12596, 12601, 12601, 12601, 12601, 12601, 12601, 12601, 12610];
+  return u16(t[r]);
 }
 
-fn compound_back(r: i64) -> i64
-  requires 0 <= r && r < 11
+fn compound_back(r: usize) -> u16
+  requires r < 11
 {
-  let t: [i64; 11] = [12613, 12616, 12622, 12593, 12609, 12610, 12613, 12620, 12621, 12622, 12613];
-  return t[r];
+  let t: [u16; 11] = [12613, 12616, 12622, 12593, 12609, 12610, 12613, 12620, 12621, 12622, 12613];
+  return u16(t[r]);
 }
 
 // ---------------------------------------------------------------- syllable parts (l22..l30)
-pub fn is_syllable(code: i64) -> bool
+pub fn is_syllable(code: u16) -> bool
   ensures result == (code >= 44032 && code <= 55203)
 {
-  return code >= SYLLABLE_FIRST && code <= SYLLABLE_LAST;
+  return i64(code) >= SYLLABLE_FIRST && i64(code) <= SYLLABLE_LAST;
 }
 
-// Math.floor((code - 0xac00) / 588) on a syllable: non-negative, so i64 division is the floor
-pub fn cho_of(code: i64) -> i64
-  ensures -1 <= result && result < 19
-  ensures (code >= 44032 && code <= 55203) || result == -1
+// None for a non-syllable and for the unit past the end
+fn cho_of(code: Option<u16>) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < 19
 {
-  if is_syllable(code) {
-    return (code - SYLLABLE_FIRST) / 588;
+  match code {
+    Some(c) => {
+      if is_syllable(c) {
+        return Some(usize((i64(c) - SYLLABLE_FIRST) / 588));
+      }
+      return None;
+    }
+    None => { return None; }
   }
-  return -1;
 }
 
 // called only on syllables (same / same_last check first)
-fn jong_of(code: i64) -> i64
+fn jong_of(code: u16) -> usize
   requires code >= 44032 && code <= 55203
-  ensures 0 <= result && result < 28
+  ensures result < 28
 {
-  return (code - SYLLABLE_FIRST) % 28;
+  return usize((i64(code) - SYLLABLE_FIRST) % 28);
 }
 
-fn same_head(a: i64, b: i64) -> bool
+fn same_head(a: u16, b: u16) -> bool
   requires a >= 44032 && a <= 55203 && b >= 44032 && b <= 55203
 {
-  return (a - SYLLABLE_FIRST) / 28 == (b - SYLLABLE_FIRST) / 28;
+  return (i64(a) - SYLLABLE_FIRST) / 28 == (i64(b) - SYLLABLE_FIRST) / 28;
 }
 
 // ---------------------------------------------------------------- same / sameLast / plain (l32, l46, l55)
-// the possibly composing last syllable mine against text unit code (next unit next, -1 past the end)
-fn same_last(mine: i64, code: i64, next: i64) -> bool
+// the possibly composing last syllable mine against text unit code (next unit next)
+fn same_last(mine: u16, code: u16, next: Option<u16>) -> bool
   requires mine >= 44032 && mine <= 55203
   ensures !result || (code >= 44032 && code <= 55203)
 {
   if !is_syllable(code) || !same_head(mine, code) {
     return false;
   }
-  let j: i64 = jong_of(mine);
+  let j: usize = jong_of(mine);
   if j == 0 {
     return true;
   }
-  let have: i64 = jong_of(code);
-  let pair: i64 = compound_row(jong_at(have));
-  if pair >= 0 && jong_index(compound_front(pair)) == j {
-    return true;
+  let have: usize = jong_of(code);
+  match compound_row(jong_at(have)) {
+    Some(pair) => {
+      if jong_index(compound_front(pair)) == Some(j) {
+        return true;
+      }
+    }
+    None => {}
   }
-  let split: i64 = compound_row(jong_at(j));
-  let mut rest: i64 = 0;
-  let mut moved: i64 = jong_at(j);
-  if split >= 0 {
-    rest = jong_index(compound_front(split));
-    moved = compound_back(split);
+  let mut rest: Option<usize> = Some(0);
+  let mut moved: u16 = jong_at(j);
+  match compound_row(jong_at(j)) {
+    Some(split) => {
+      rest = jong_index(compound_front(split));
+      moved = compound_back(split);
+    }
+    None => {}
   }
-  return have == rest && cho_of(next) == cho_index(moved);
+  return rest == Some(have) && cho_of(next) == cho_index(moved);
 }
 
-fn same(token: [u16], k: i64, code: i64, next: i64) -> bool
-  requires 0 <= k && k < len(token)
+fn same(token: [u16], k: usize, code: u16, next: Option<u16>) -> bool
+  requires k < len(token)
 {
-  let mine: i64 = token[k];
+  let mine: u16 = u16(token[k]);
   if mine == code {
     return true;
   }
-  let cho: i64 = cho_index(mine);
-  if cho >= 0 {
-    return cho_of(code) == cho;
+  match cho_index(mine) {
+    Some(cho) => {
+      return cho_of(Some(code)) == Some(cho);
+    }
+    None => {}
   }
-  return k == len(token) - 1 && is_syllable(mine) && same_last(mine, code, next);
+  return k + 1 == len(token) && is_syllable(mine) && same_last(mine, code, next);
 }
 
-fn plain(token: [u16], k: i64) -> bool
-  requires 0 <= k && k < len(token)
+fn plain(token: [u16], k: usize) -> bool
+  requires k < len(token)
 {
-  return cho_index(token[k]) < 0 && !(k == len(token) - 1 && is_syllable(token[k]));
+  return cho_index(u16(token[k])) == None && !(k + 1 == len(token) && is_syllable(u16(token[k])));
 }
 
-// text[at], -1 past the end (`charCodeAt` NaN)
-fn unit_at(text: [u16], at: i64) -> i64
-  requires 0 <= at
-  ensures -1 <= result && result <= 65535
+// text[at], None past the end (`charCodeAt` NaN)
+fn unit_at(text: [u16], at: usize) -> Option<u16>
+  ensures is_some(result) == (at < len(text))
 {
   if at < len(text) {
-    return text[at];
+    return Some(u16(text[at]));
   }
-  return -1;
+  return None;
 }
 
 // ---------------------------------------------------------------- charIndex / indexOfToken / tokenScore (l58, l65, l78)
-fn char_index(text: [u16], token: [u16], k: i64, from: i64) -> i64
-  requires 0 <= k && k < len(token) && 0 <= from
-  ensures result == -1 || (from <= result && result < len(text))
+fn char_index(text: [u16], token: [u16], k: usize, from: usize) -> Option<usize>
+  requires k < len(token) && len(text) <= 1048576
+  ensures is_some(result) ==> from <= some_val(result) && some_val(result) < len(text)
 {
-  let n: i64 = len(text);
+  let n: usize = len(text);
   if plain(token, k) {
-    let c: i64 = token[k];
-    let mut at: i64 = from;
+    let c: u16 = u16(token[k]);
+    let mut at: usize = from;
     while at < n
       invariant from <= at
-      decreases n - at
+      decreases i64(n) - i64(at)
     {
-      if text[at] == c {
-        return at;
+      if u16(text[at]) == c {
+        return Some(at);
       }
       at = at + 1;
     }
-    return -1;
+    return None;
   }
-  let mut at: i64 = from;
+  let mut at: usize = from;
   while at < n
     invariant from <= at
-    decreases n - at
+    decreases i64(n) - i64(at)
   {
-    if same(token, k, text[at], unit_at(text, at + 1)) {
-      return at;
+    if same(token, k, u16(text[at]), unit_at(text, at + 1)) {
+      return Some(at);
     }
     at = at + 1;
   }
-  return -1;
+  return None;
 }
 
 // indexOfToken on text[lo..] (pathMatchScore's file name is the tail of the path): the first start relative to lo
-fn index_of_token(text: [u16], lo: i64, token: [u16]) -> i64
-  requires 0 <= lo && lo <= len(text)
-  ensures result == -1 || (0 <= result && lo + result + len(token) <= len(text))
+fn index_of_token(text: [u16], lo: usize, token: [u16]) -> Option<usize>
+  requires lo <= len(text) && len(text) <= 1048576 && len(token) <= 1048576
+  ensures is_some(result) ==> some_val(result) <= len(text) && lo + some_val(result) + len(token) <= len(text)
 {
-  let n: i64 = len(text);
-  let m: i64 = len(token);
+  let n: usize = len(text);
+  let m: usize = len(token);
   let mut simple: bool = true;
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < m && simple
-    invariant 0 <= k && k <= m
-    decreases m - k
+    invariant k <= m
+    decreases i64(m) - i64(k)
   {
     simple = plain(token, k);
     k = k + 1;
   }
   if simple {
-    let mut start: i64 = lo;
+    let mut start: usize = lo;
     while start + m <= n
-      invariant lo <= start && start <= n + 1
-      decreases n - start
+      invariant lo <= start && i64(start) <= i64(n) + 1
+      decreases i64(n) + 1 - i64(start)
     {
-      if eq_range(text, start, token, 0, m) {
-        return start - lo;
+      if eq_range(text, i64(start), token, 0, i64(m)) {
+        return Some(start - lo);
       }
       start = start + 1;
     }
-    return -1;
+    return None;
   }
-  let mut start: i64 = lo;
+  let mut start: usize = lo;
   while start + m <= n
-    invariant lo <= start && start <= n + 1
-    decreases n - start
+    invariant lo <= start && i64(start) <= i64(n) + 1
+    decreases i64(n) + 1 - i64(start)
   {
-    let mut j: i64 = 0;
-    while j < m && same(token, j, text[start + j], unit_at(text, start + j + 1))
-      invariant 0 <= j && j <= m
-      decreases m - j
+    let mut j: usize = 0;
+    while j < m && same(token, j, u16(text[start + j]), unit_at(text, start + j + 1))
+      invariant j <= m
+      decreases i64(m) - i64(j)
     {
       j = j + 1;
     }
     if j == m {
-      return start - lo;
+      return Some(start - lo);
     }
     start = start + 1;
   }
-  return -1;
+  return None;
 }
 
 // 1000 - at on a substring hit (negative past 1000, which matchScore then reads as a miss), else the scattered score
-fn token_score(text: [u16], token: [u16]) -> i64
+fn token_score(text: [u16], token: [u16]) -> Option<i64>
   requires len(text) <= 1048576 && len(token) <= 1048576
-  ensures -1048576 <= result && result <= 1048577 * 1048576
+  ensures is_some(result) ==> -1048576 <= some_val(result) && some_val(result) <= 1048577 * 1048576
 {
-  let at: i64 = index_of_token(text, 0, token);
-  if at != -1 {
-    return 1000 - at;
+  match index_of_token(text, 0, token) {
+    Some(at) => {
+      return Some(1000 - i64(at));
+    }
+    None => {}
   }
-  let mut from: i64 = 0;
+  let mut from: usize = 0;
   let mut total: i64 = 0;
   let mut streak: i64 = 0;
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(token)
-    invariant 0 <= k && k <= len(token) && 0 <= from
-    invariant 0 <= streak && streak <= k
-    invariant 0 <= total && total <= k * 1048577
-    decreases len(token) - k
+    invariant k <= len(token)
+    invariant 0 <= streak && streak <= i64(k)
+    invariant 0 <= total && total <= i64(k) * 1048577
+    decreases i64(len(token)) - i64(k)
   {
-    let index: i64 = char_index(text, token, k, from);
-    if index == -1 {
-      return -1;
+    match char_index(text, token, k, from) {
+      Some(index) => {
+        if index == from {
+          streak = streak + 1;
+        } else {
+          streak = 0;
+        }
+        total = total + 1 + streak;
+        from = index + 1;
+      }
+      None => { return None; }
     }
-    if index == from {
-      streak = streak + 1;
-    } else {
-      streak = 0;
-    }
-    total = total + 1 + streak;
-    from = index + 1;
     k = k + 1;
   }
-  return total;
+  return Some(total);
 }
 
 // UTF-16 units of s, ASCII A-Z lowered when lower (normalized l14 under KD-1 / KD-2).
@@ -308,162 +321,168 @@ fn units(s: str, lower: bool) -> [u16] ! alloc
     if len(out) == len(s) {
       break;
     }
-    let v: i64 = i64(u);
-    if lower && v >= 65 && v <= 90 {
-      arr_push(inout out, v + 32);
+    if lower && u >= 65 && u <= 90 {
+      arr_push(inout out, i64(u) + 32);
     } else {
-      arr_push(inout out, v);
+      arr_push(inout out, i64(u));
     }
   }
   return out;
 }
 
 // ASCII `\s` (KD-3: JS adds the Unicode spaces)
-pub fn is_space(b: i64) -> bool
+pub fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
-// ---------------------------------------------------------------- ENTRIES (rs/llvm: wait, Vec<String> has no C ABI)
+// ---------------------------------------------------------------- entries
 // searchTokens (l9): lower-cased pieces between ASCII whitespace runs
 pub fn search_tokens(query: str) -> Vec<String> ! alloc
   requires len(query) <= 1073741824
   ensures len(result) <= len(query)
 {
-  let n: i64 = len(query);
+  let n: usize = len(query);
   let mut out: Vec<String> = vec_new::<String>();
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n
-    invariant 0 <= k && k <= n && len(out) <= k
-    invariant k == 0 || k == n || query[k - 1] < 128 || query[k] == 32 || (query[k] >= 9 && query[k] <= 13)
-    decreases n - k
+    invariant k <= n && len(out) <= i64(k)
+    invariant k == 0 || k == n || query[i64(k) - 1] < 128 || query[k] == 32 || (query[k] >= 9 && query[k] <= 13)
+    decreases i64(n) - i64(k)
   {
     if is_space(query[k]) {
       k = k + 1;
       continue;
     }
-    let first: i64 = k;
+    let first: usize = k;
     let mut s: String = string_new();
-    let mut lo: i64 = k;
+    let mut lo: usize = k;
     while k < n && !is_space(query[k])
-      invariant first <= lo && lo <= k && k <= n && len(out) <= first && len(s) <= lo
-      invariant lo == 0 || query[lo - 1] < 128
-      invariant first < k || (k < n && !is_space(query[k]))
-      decreases n - k
+      invariant first <= lo && lo <= k && k <= n && len(out) <= i64(first) && len(s) <= i64(lo)
+      invariant lo == 0 || query[i64(lo) - 1] < 128
+      invariant first < k || (k < n && !is_space(u8(query[k])))
+      decreases i64(n) - i64(k)
     {
-      let c: i64 = query[k];
+      let c: u8 = query[k];
       if c >= 65 && c <= 90 {
-        s = string_push_str(move s, subview(query, lo, k));
-        s = string_push_char(move s, c + 32);
+        s = string_push_str(move s, subview(query, i64(lo), i64(k)));
+        s = string_push_char(move s, i64(c) + 32);
         lo = k + 1;
       }
       k = k + 1;
     }
-    s = string_push_str(move s, subview(query, lo, k));
+    s = string_push_str(move s, subview(query, i64(lo), i64(k)));
     out = vec_push::<String>(move out, move s);
   }
   return move out;
 }
 
-// matchScore (l93): 0 for no tokens, -1 when a token misses, else the token scores summed
-// A token longer than the text misses both ways (indexOf, and k distinct rising indices), so it is -1 up front:
+// matchScore (l93): Some(0) for no tokens, None when a token misses, else the token scores summed
+// A token longer than the text misses both ways (indexOf, and k distinct rising indices), so it is None up front:
 // the same result, and it bounds the token by the text for the i64 sums (no per-element contract on Vec<String>, LG-14).
-pub fn match_score(tokens: Vec<String>, text: str) -> i64 ! alloc
+pub fn match_score(tokens: Vec<String>, text: str) -> Option<i64> ! alloc
   requires len(tokens) <= 1000 && len(text) <= 1048576
-  ensures len(tokens) != 0 || result == 0
-  ensures result >= -1
+  ensures len(tokens) != 0 || result == Some(0)
+  ensures is_some(result) ==> some_val(result) >= 0
 {
   if len(tokens) == 0 {
-    return 0;
+    return Some(0);
   }
   let target: [u16] = units(text, true);
   let mut total: i64 = 0;
-  let mut t: i64 = 0;
+  let mut t: usize = 0;
   while t < len(tokens)
-    invariant 0 <= t && t <= len(tokens) && 0 <= total && total <= t * 1099512676352
-    decreases len(tokens) - t
+    invariant t <= len(tokens) && 0 <= total && total <= i64(t) * 1099512676352
+    decreases i64(len(tokens)) - i64(t)
   {
     let token: [u16] = units(vec_get::<String>(tokens, t), false);
     if len(token) > len(target) {
-      return -1;
+      return None;
     }
-    let value: i64 = token_score(target, token);
-    if value < 0 {
-      return -1;
+    match token_score(target, token) {
+      Some(value) => {
+        if value < 0 {
+          return None;
+        }
+        total = total + value;
+      }
+      None => { return None; }
     }
-    total = total + value;
     t = t + 1;
   }
-  return total;
+  return Some(total);
 }
 
 // pathMatchScore (l106): f64 like the TS number, same operation order
-pub fn path_match_score(tokens: Vec<String>, path: str) -> f64 ! alloc
+pub fn path_match_score(tokens: Vec<String>, path: str) -> Option<f64> ! alloc
   requires len(tokens) <= 1000 && len(path) <= 1048576
 {
   if len(tokens) == 0 {
-    return 0.0;
+    return Some(0.0);
   }
   let lower: [u16] = units(path, true);
-  let n: i64 = len(lower);
-  let mut slash: i64 = n - 1;
-  while slash >= 0 && lower[slash] != 47
-    invariant -1 <= slash && slash < n
-    decreases slash + 1
+  let n: usize = len(lower);
+  // the file name starts after the last '/', at 0 when there is none
+  let mut name: usize = n;
+  while name > 0 && u16(lower[name - 1]) != 47
+    invariant name <= n
+    decreases i64(name)
   {
-    slash = slash - 1;
+    name = name - 1;
   }
-  let name: i64 = slash + 1;
   let mut total: f64 = 0.0;
-  let mut t: i64 = 0;
+  let mut t: usize = 0;
   while t < len(tokens)
-    invariant 0 <= t && t <= len(tokens)
-    decreases len(tokens) - t
+    invariant t <= len(tokens)
+    decreases i64(len(tokens)) - i64(t)
   {
     let token: [u16] = units(vec_get::<String>(tokens, t), false);
     if len(token) > n {
-      return -1.0;
+      return None;
     }
-    let idx: i64 = index_of_token(lower, name, token);
-    if idx >= 0 {
-      let mut bonus: i64 = 0;
-      if idx == 0 {
-        bonus = 100;
+    match index_of_token(lower, name, token) {
+      Some(idx) => {
+        let mut bonus: i64 = 0;
+        if idx == 0 {
+          bonus = 100;
+        }
+        total = total + (f64(1000 - i64(idx) * 2) - f64(i64(n)) * 0.01 + f64(bonus));
+        t = t + 1;
+        continue;
       }
-      total = total + (f64(1000 - idx * 2) - f64(n) * 0.01 + f64(bonus));
-      t = t + 1;
-      continue;
+      None => {}
     }
     let mut score: i64 = 0;
-    let mut at: i64 = 0;
+    let mut at: usize = 0;
     let mut run: i64 = 0;
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < len(token)
-      invariant 0 <= k && k <= len(token) && 0 <= at && at <= n
-      invariant 0 <= run && run <= k
-      invariant -10 * k <= score && score <= k * 5242895
-      decreases len(token) - k
+      invariant k <= len(token) && at <= n
+      invariant 0 <= run && run <= i64(k)
+      invariant -10 * i64(k) <= score && score <= i64(k) * 5242895
+      decreases i64(len(token)) - i64(k)
     {
-      let found: i64 = char_index(lower, token, k, at);
-      if found < 0 {
-        return -1.0;
+      match char_index(lower, token, k, at) {
+        Some(found) => {
+          if found == at {
+            run = run + 1;
+          } else {
+            run = 0;
+          }
+          let mut gap: usize = found - at;
+          if gap > 10 {
+            gap = 10;
+          }
+          score = score + 10 + run * 5 - i64(gap);
+          at = found + 1;
+        }
+        None => { return None; }
       }
-      if found == at {
-        run = run + 1;
-      } else {
-        run = 0;
-      }
-      let mut gap: i64 = found - at;
-      if gap > 10 {
-        gap = 10;
-      }
-      score = score + 10 + run * 5 - gap;
-      at = found + 1;
       k = k + 1;
     }
-    total = total + (f64(score) - f64(n) * 0.01);
+    total = total + (f64(score) - f64(i64(n)) * 0.01);
     t = t + 1;
   }
-  return total;
+  return Some(total);
 }

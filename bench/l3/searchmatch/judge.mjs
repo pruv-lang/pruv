@@ -1,7 +1,7 @@
 // LMAP-X output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds match.ts (the exact source lines of src/logic/search-match.ts at 657ef63e, asserted line by
-// line) and spec.ts, which is match.ts with the Unicode rules in their port forms (KD-1 no NFC step, KD-2 ASCII
-// lower-casing, KD-3 ASCII `\s`); README.md has the rows. Node strips the types and runs the lines as written.
+// run.py's lair copy holds match.ts (src/logic/search-match.ts at dc75b4738, whole file, asserted by range number and
+// sha256) and spec.ts, which is match.ts with the Unicode rules in their port forms made by JS-syntax regex edits
+// (KD-1 no NFC step, KD-2 ASCII lower-casing, KD-3 ASCII `\s`); README.md has the rows. Node strips the types.
 // Words are hex UTF-8; a pathMatchScore result is the 16 hex digits of its IEEE-754 bits, so the compare is exact.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

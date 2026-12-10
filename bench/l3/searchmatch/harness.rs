@@ -1,24 +1,40 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-X harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (everything above the ENTRIES line on rs/llvm) and @TXT@ (the three entries, which
-// take or return Vec<String>: the same file on rs/rust, a stub on rs/llvm where they wait, so TXT_WAIT is true).
-// The hand Rust is @HAND@. Words are hex UTF-8, a pathMatchScore result is the hex of its f64 bits.
+// LMAP-X harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n> <what> <lane>` times one
+// lane of one entry. The compiled Pruv module is @SOL@, the hand Rust @HAND@. Words are hex UTF-8, a pathMatchScore
+// result is the hex of its f64 bits; the TS -1 is how a case line writes `None`.
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const TXT_WAIT: bool = @TXTWAIT@;
-
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static CUR: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let c = CUR.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(c, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { CUR.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        if n >= l.size() {
+            let c = CUR.fetch_add((n - l.size()) as u64, Ordering::Relaxed) + (n - l.size()) as u64;
+            PEAK.fetch_max(c, Ordering::Relaxed);
+        } else {
+            CUR.fetch_sub((l.size() - n) as u64, Ordering::Relaxed);
+        }
+        System.realloc(p, l, n)
+    }
 }
+extern "C" { fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32; }
+/// ru_maxrss as the OS reports it (KiB on Linux, bytes on macOS)
+fn max_rss_raw() -> i64 { let mut u = [0i64; 18]; unsafe { getrusage(0, &mut u); } u[4] }
 #[global_allocator]
 static A: Counting = Counting;
 
@@ -37,7 +53,8 @@ fn words(v: Vec<String>) -> String {
     }
     out
 }
-fn bits(x: f64) -> String { format!("{:016x}", x.to_bits()) }
+fn score(x: Option<i64>) -> String { x.unwrap_or(-1).to_string() }
+fn bits(x: Option<f64>) -> String { format!("{:016x}", x.unwrap_or(-1.0).to_bits()) }
 
 // T hex            searchTokens(query)
 // M hex hex*       matchScore(tokens, text): the text, then the tokens
@@ -47,11 +64,9 @@ fn case(line: &str) -> String {
     let t = unhex(w[1]);
     let toks: Vec<String> = w[2..].iter().map(|x| unhex(x)).collect();
     let (h, p) = match w[0] {
-        "T" => (words(hand::search_tokens(&t)), if TXT_WAIT { "wait".into() } else { words(txt::search_tokens(&t)) }),
-        "M" => (hand::match_score(&toks, &t).to_string(),
-                if TXT_WAIT { "wait".into() } else { txt::match_score(&toks, &t).to_string() }),
-        "P" => (bits(hand::path_match_score(&toks, &t)),
-                if TXT_WAIT { "wait".into() } else { bits(txt::path_match_score(&toks, &t)) }),
+        "T" => (words(hand::search_tokens(&t)), words(sol::search_tokens(&t))),
+        "M" => (score(hand::match_score(&toks, &t)), score(sol::match_score(&toks, &t))),
+        "P" => (bits(hand::path_match_score(&toks, &t)), bits(sol::path_match_score(&toks, &t))),
         _ => panic!("bad case {line}"),
     };
     format!("{h}\t{p}")
@@ -105,33 +120,35 @@ fn inputs(n: usize) -> Inputs {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, n: usize) {
+fn perf(rounds: usize, n: usize, what: &str, lane: &str) {
     let it = inputs(n);
-    let mut lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("match_hand", Box::new(|| (0..n).map(|i| hand::match_score(black_box(&it.tokens[i]), &it.paths[i]) as u64).sum())),
-        ("path_hand", Box::new(|| (0..n).map(|i| hand::path_match_score(black_box(&it.tokens[i]), &it.paths[i]).to_bits() >> 40).sum())),
-        ("tokens_hand", Box::new(|| (0..n).map(|i| hand::search_tokens(black_box(&it.query[i])).len() as u64).sum())),
-    ];
-    if !TXT_WAIT {
-        lanes.push(("match_pruv", Box::new(|| (0..n).map(|i| txt::match_score(black_box(&it.tokens[i]), &it.paths[i]) as u64).sum())));
-        lanes.push(("path_pruv", Box::new(|| (0..n).map(|i| txt::path_match_score(black_box(&it.tokens[i]), &it.paths[i]).to_bits() >> 40).sum())));
-        lanes.push(("tokens_pruv", Box::new(|| (0..n).map(|i| txt::search_tokens(black_box(&it.query[i])).len() as u64).sum())));
+    let mt = |f: Option<i64>| f.unwrap_or(-1) as u64;
+    let pt = |f: Option<f64>| f.unwrap_or(-1.0).to_bits() >> 40;
+    let f: Box<dyn Fn() -> u64 + '_> = match (what, lane) {
+        ("match", "hand") => Box::new(|| (0..n).map(|i| mt(hand::match_score(black_box(&it.tokens[i]), &it.paths[i]))).sum()),
+        ("match", "pruv") => Box::new(|| (0..n).map(|i| mt(sol::match_score(black_box(&it.tokens[i]), &it.paths[i]))).sum()),
+        ("path", "hand") => Box::new(|| (0..n).map(|i| pt(hand::path_match_score(black_box(&it.tokens[i]), &it.paths[i]))).sum()),
+        ("path", "pruv") => Box::new(|| (0..n).map(|i| pt(sol::path_match_score(black_box(&it.tokens[i]), &it.paths[i]))).sum()),
+        ("tokens", "hand") => Box::new(|| (0..n).map(|i| hand::search_tokens(black_box(&it.query[i])).len() as u64).sum()),
+        ("tokens", "pruv") => Box::new(|| (0..n).map(|i| sol::search_tokens(black_box(&it.query[i])).len() as u64).sum()),
+        _ => panic!("bad lane {what} {lane}"),
+    };
+    black_box(f());
+    let mut times = Vec::with_capacity(rounds);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    let base = CUR.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let mut sum = 0;
+    for _ in 0..rounds {
+        let t = Instant::now();
+        sum = black_box(f());
+        times.push(t.elapsed().as_nanos());
     }
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
-        }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
-    }
+    let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+    let peak = PEAK.load(Ordering::Relaxed) - base;
+    let m = median(times);
+    println!("{{\"median_ns\":{m},\"allocs_per_round\":{allocs},\"peak_heap_bytes\":{peak},\"max_rss_raw\":{},\"check\":{sum}}}",
+        max_rss_raw());
 }
 
 fn main() {
@@ -141,7 +158,7 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), &args[4], &args[5]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> <what> <lane>"),
     }
 }
