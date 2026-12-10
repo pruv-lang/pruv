@@ -1,7 +1,7 @@
-// LMAP-EO hand Rust: the decision half of Lair 590e20c4 src/backend/store-relocate.ts (mapText .. mapSessionHead,
+// LMAP-EO / LMAP-ZJ hand Rust: the decision half of Lair dc75b4738 src/backend/store-relocate.ts (mapText .. mapSessionHead,
 // needles, narrow, insideKey, the moveKeys rule and the pure checks inside relocateRows). The host keeps SQLite, JSON
-// parse / stringify, the writers and the object copies, and passes field values, has-flags and item mode codes
-// (README.md "Entries"). map_path is bench/l3/paths' hand map_path, copied unchanged with the helpers it calls.
+// parse / stringify, the writers and the object copies, and passes field values (None when absent) and item records
+// (README.md "Entries"). map_path is bench/l3/paths' hand map_path with its helpers, re-shaped here to `Vec<Span>`.
 #![allow(dead_code)]
 
 // ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
@@ -23,36 +23,43 @@ fn is_dotdot(p: &[u8], a: usize, b: usize) -> bool {
     b - a == 2 && p[a] == b'.' && p[a + 1] == b'.'
 }
 
-/// normalizeString: the kept segments of `p` as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
-/// segment unless there is none or it is '..' itself, and then stays only when `above_root`.
-fn norm_spans(p: &[u8], above_root: bool, lo: &mut Vec<usize>, hi: &mut Vec<usize>) {
+/// A kept path segment `[lo, hi)`.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub lo: usize,
+    pub hi: usize,
+}
+
+/// normalizeString: the kept segments of `p`. '.' and empty segments drop; '..' pops the last kept segment unless
+/// there is none or it is '..' itself, and then stays only when `above_root`.
+fn norm_spans(p: &[u8], above_root: bool) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
     let mut i = 0;
     while i <= p.len() {
         let e = seg_end(p, false, i);
         if is_dotdot(p, i, e) {
-            let k = lo.len();
-            if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
-                lo.truncate(k - 1);
-                hi.truncate(k - 1);
+            let k = spans.len();
+            if k > 0 && !is_dotdot(p, spans[k - 1].lo, spans[k - 1].hi) {
+                spans.truncate(k - 1);
             } else if above_root {
-                lo.push(i);
-                hi.push(e);
+                spans.push(Span { lo: i, hi: e });
             }
         } else if e > i && !(e - i == 1 && p[i] == b'.') {
-            lo.push(i);
-            hi.push(e);
+            spans.push(Span { lo: i, hi: e });
         }
         i = e + 1;
     }
+    spans
 }
 
-fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
+/// The spans joined by '/', appended to out.
+fn push_spans(mut out: String, p: &str, spans: &[Span]) -> String {
     let mut k = 0;
-    while k < lo.len() {
+    while k < spans.len() {
         if k > 0 {
             out.push('/');
         }
-        out.push_str(&p[lo[k]..hi[k]]);
+        out.push_str(&p[spans[k].lo..spans[k].hi]);
         k += 1;
     }
     out
@@ -60,11 +67,9 @@ fn push_spans(mut out: String, p: &str, lo: &[usize], hi: &[usize]) -> String {
 
 /// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
 pub fn resolve_abs(p: &str) -> String {
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(p.as_bytes(), false, &mut lo, &mut hi);
+    let spans = norm_spans(p.as_bytes(), false);
     let out = String::from("/");
-    push_spans(out, p, &lo, &hi)
+    push_spans(out, p, &spans)
 }
 
 /// posix.normalize.
@@ -75,17 +80,15 @@ pub fn normalize(p: &str) -> String {
     }
     let abs = b[0] == b'/';
     let trailing = b[b.len() - 1] == b'/';
-    let mut lo = Vec::new();
-    let mut hi = Vec::new();
-    norm_spans(b, !abs, &mut lo, &mut hi);
-    if lo.is_empty() {
+    let spans = norm_spans(b, !abs);
+    if spans.is_empty() {
         if abs {
             return String::from("/");
         }
         return String::from(if trailing { "./" } else { "." });
     }
     let out = if abs { String::from("/") } else { String::new() };
-    let mut out = push_spans(out, p, &lo, &hi);
+    let mut out = push_spans(out, p, &spans);
     if trailing {
         out.push('/');
     }
@@ -154,11 +157,22 @@ fn within_path(from: &str, key: &str) -> bool {
 }
 
 // ------------------------------------------------------------------ store-relocate.ts
-/// Item mode codes from the host: the item is an object with a string path and a mode other than 'copy' / mode 'copy'
-/// / not an object or no string path.
-pub const MODE_OTHER: i64 = 0;
-pub const MODE_COPY: i64 = 1;
-pub const MODE_SKIP: i64 = 2;
+/// One list item as the host sees it: an object with a string path and a mode other than 'copy' / mode 'copy' / not an
+/// object or no string path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ItemMode {
+    Other,
+    Copy,
+    NotPath,
+}
+
+pub struct Item {
+    pub path: String,
+    pub mode: ItemMode,
+}
+
+/// map_path's text bound (bench/l3/paths).
+const MAX_TEXT: usize = 1_000_000;
 
 /// mapText: the new text when the map changes it.
 pub fn map_text(from: &str, to: &str, value: &str) -> Option<String> {
@@ -167,82 +181,114 @@ pub fn map_text(from: &str, to: &str, value: &str) -> Option<String> {
         return None;
     }
     let next = map_path(from, to, value);
-    if next == value { None } else { Some(next) }
+    if next == value {
+        return None;
+    }
+    Some(next)
 }
 
-/// map_path's text bound (bench/l3/paths).
-const MAX_TEXT: usize = 1_000_000;
+/// mapText's boolean: the map changes the text.
+fn text_changes(from: &str, to: &str, value: &str) -> bool {
+    map_text(from, to, value).is_some()
+}
 
-fn item_moves(mode: i64, keep_copies: bool) -> bool {
-    mode == MODE_OTHER || (mode == MODE_COPY && !keep_copies)
+/// mapText on a field that may be absent. A text over 1 MB is left as it is.
+fn field_changes(from: &str, to: &str, value: &Option<String>) -> bool {
+    match value {
+        Some(s) => s.len() <= MAX_TEXT && text_changes(from, to, s),
+        None => false,
+    }
+}
+
+fn item_moves(mode: ItemMode, keep_copies: bool) -> bool {
+    match mode {
+        ItemMode::Other => true,
+        ItemMode::Copy => !keep_copies,
+        ItemMode::NotPath => false,
+    }
+}
+
+/// One text after the map: mapped when it moves, else copied. A path over 1 MB is kept as it is.
+fn item_after(from: &str, to: &str, p: &str, moves: bool) -> String {
+    if moves && p.len() <= MAX_TEXT {
+        return map_path(from, to, p);
+    }
+    String::from(p)
+}
+
+/// One item moves and the map changes it.
+fn item_changed(from: &str, to: &str, p: &str, moves: bool) -> bool {
+    if !moves || p.len() > MAX_TEXT {
+        return false;
+    }
+    text_changes(from, to, p)
 }
 
 /// The list after the map: mapped paths for the items that move, the rest as they were. keep_copies: attachments /
-/// documents / the head lists (mode 'copy' stays); resultFiles / attempts map copies too. A path over 1 MB is kept
-/// (map_path's bound; README GAPS G1).
-pub fn map_items(from: &str, to: &str, paths: &[String], modes: &[i64], keep_copies: bool) -> Vec<String> {
-    let mut out = Vec::with_capacity(paths.len());
-    for (p, &m) in paths.iter().zip(modes) {
-        out.push(if item_moves(m, keep_copies) && p.len() <= MAX_TEXT { map_path(from, to, p) } else { p.clone() });
+/// documents / the head lists (mode 'copy' stays); resultFiles / attempts map copies too.
+pub fn map_items(from: &str, to: &str, items: &[Item], keep_copies: bool) -> Vec<String> {
+    let mut out = Vec::with_capacity(items.len());
+    for it in items {
+        out.push(item_after(from, to, &it.path, item_moves(it.mode, keep_copies)));
     }
     out
 }
 
 /// mapPathItems (keep_copies) / the resultFiles and attempts loops: some item's path changed.
-pub fn items_changed(from: &str, to: &str, paths: &[String], modes: &[i64], keep_copies: bool) -> bool {
+pub fn items_changed(from: &str, to: &str, items: &[Item], keep_copies: bool) -> bool {
     let mut changed = false;
-    for (p, &m) in paths.iter().zip(modes) {
-        if item_moves(m, keep_copies) && p.len() <= MAX_TEXT && map_text(from, to, p).is_some() {
+    for it in items {
+        if item_changed(from, to, &it.path, item_moves(it.mode, keep_copies)) {
             changed = true;
         }
     }
     changed
 }
 
-/// mapTurnPaths as a mask of the changed fields: 1 checkpoint.key, 2 checkpoint.dir, 4 attachments, 8 resultFiles,
-/// 16 restartAsk.documents.
-pub fn map_turn(from: &str, to: &str, key_is_str: bool, key: &str, dir_is_str: bool, dir: &str, att: &[String],
-                att_modes: &[i64], files: &[String], file_modes: &[i64], docs: &[String], doc_modes: &[i64]) -> i64 {
-    let mut mask = 0;
-    if key_is_str && map_text(from, to, key).is_some() {
-        mask |= 1;
-    }
-    if dir_is_str && map_text(from, to, dir).is_some() {
-        mask |= 2;
-    }
-    if items_changed(from, to, att, att_modes, true) {
-        mask |= 4;
-    }
-    if items_changed(from, to, files, file_modes, false) {
-        mask |= 8;
-    }
-    if items_changed(from, to, docs, doc_modes, true) {
-        mask |= 16;
-    }
-    mask
+/// The fields mapTurnPaths changed.
+#[derive(Clone, Copy)]
+pub struct TurnChanges {
+    pub key: bool,
+    pub dir: bool,
+    pub attachments: bool,
+    pub result_files: bool,
+    pub documents: bool,
 }
 
-/// mapDelegationPaths as a mask: 1 write.root, 2 write.attempts[].place.dir.
-pub fn map_delegation(from: &str, to: &str, root_is_str: bool, root: &str, dirs: &[String], dir_modes: &[i64]) -> i64 {
-    let mut mask = 0;
-    if root_is_str && map_text(from, to, root).is_some() {
-        mask |= 1;
+/// mapTurnPaths: checkpoint.key, checkpoint.dir, attachments, resultFiles, restartAsk.documents.
+pub fn map_turn(from: &str, to: &str, key: &Option<String>, dir: &Option<String>, att: &[Item], files: &[Item],
+                docs: &[Item]) -> TurnChanges {
+    TurnChanges {
+        key: field_changes(from, to, key),
+        dir: field_changes(from, to, dir),
+        attachments: items_changed(from, to, att, true),
+        result_files: items_changed(from, to, files, false),
+        documents: items_changed(from, to, docs, true),
     }
-    if items_changed(from, to, dirs, dir_modes, false) {
-        mask |= 2;
-    }
-    mask
 }
 
-/// mapSessionHead's texts: projectPath, then chatFolder.root and chatFolder.path when present.
-pub fn map_session_head(from: &str, to: &str, project_path: &str, has_folder: bool, root: &str, has_path: bool,
-                        path: &str) -> Vec<String> {
+/// The fields mapDelegationPaths changed.
+#[derive(Clone, Copy)]
+pub struct DelegationChanges {
+    pub root: bool,
+    pub dirs: bool,
+}
+
+/// mapDelegationPaths: write.root, write.attempts[].place.dir.
+pub fn map_delegation(from: &str, to: &str, root: &Option<String>, dirs: &[Item]) -> DelegationChanges {
+    DelegationChanges { root: field_changes(from, to, root), dirs: items_changed(from, to, dirs, false) }
+}
+
+/// mapSessionHead's texts: projectPath, then chatFolder.root and chatFolder.path when present (`root` None: no
+/// chatFolder, and `path` is not read).
+pub fn map_session_head(from: &str, to: &str, project_path: &str, root: &Option<String>,
+                        path: &Option<String>) -> Vec<String> {
     let mut out = Vec::with_capacity(3);
-    out.push(map_path(from, to, project_path));
-    if has_folder {
-        out.push(map_path(from, to, root));
-        if has_path {
-            out.push(map_path(from, to, path));
+    out.push(item_after(from, to, project_path, true));
+    if let Some(r) = root {
+        out.push(item_after(from, to, r, true));
+        if let Some(p) = path {
+            out.push(item_after(from, to, p, true));
         }
     }
     out
@@ -264,11 +310,14 @@ fn swap_sep(s: &str, from: u8, to: u8) -> String {
     out
 }
 
-fn hex_digit(d: u8) -> char {
-    (if d < 10 { b'0' + d } else { b'a' + d - 10 }) as char
+fn hex_digit(d: u8) -> u8 {
+    if d < 10 {
+        return b'0' + d;
+    }
+    b'a' - 10 + d
 }
 
-/// JSON.stringify(s).slice(1, -1).
+/// JSON.stringify(s).slice(1, -1): `"` `\` and the controls below 0x20 are escaped, the rest is copied.
 fn json_escaped(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let b = s.as_bytes();
@@ -278,18 +327,22 @@ fn json_escaped(s: &str) -> String {
         if c == b'"' || c == b'\\' || c < 0x20 {
             out.push_str(&s[a..i]);
             out.push('\\');
-            match c {
-                b'"' | b'\\' => out.push(c as char),
-                8 => out.push('b'),
-                9 => out.push('t'),
-                10 => out.push('n'),
-                12 => out.push('f'),
-                13 => out.push('r'),
-                _ => {
-                    out.push_str("u00");
-                    out.push(hex_digit(c / 16));
-                    out.push(hex_digit(c % 16));
-                }
+            if c == b'"' || c == b'\\' {
+                out.push(c as char);
+            } else if c == 8 {
+                out.push('b');
+            } else if c == 9 {
+                out.push('t');
+            } else if c == 10 {
+                out.push('n');
+            } else if c == 12 {
+                out.push('f');
+            } else if c == 13 {
+                out.push('r');
+            } else {
+                out.push_str("u00");
+                out.push(hex_digit(c / 16) as char);
+                out.push(hex_digit(c % 16) as char);
             }
             a = i + 1;
         }
@@ -298,31 +351,72 @@ fn json_escaped(s: &str) -> String {
     out
 }
 
+/// The separator spelling of a needle: as it is, '\' -> '/', '/' -> '\'.
+#[derive(Clone, Copy)]
+pub enum SepForm {
+    Keep,
+    Slash,
+    Backslash,
+}
+
+fn sep_form(base: &str, sep: SepForm) -> String {
+    match sep {
+        SepForm::Keep => String::from(base),
+        SepForm::Slash => swap_sep(base, b'\\', b'/'),
+        SepForm::Backslash => swap_sep(base, b'/', b'\\'),
+    }
+}
+
+fn has_form(forms: &[String], form: &str) -> bool {
+    for f in forms {
+        if f == form {
+            return true;
+        }
+    }
+    false
+}
+
+/// forms with `form` appended unless it is there.
+fn add_form(mut forms: Vec<String>, form: String) -> Vec<String> {
+    if !has_form(&forms, &form) {
+        forms.push(form);
+    }
+    forms
+}
+
+/// from, nfc and nfd in one separator spelling.
+fn add_forms(forms: Vec<String>, from: &str, nfc: &str, nfd: &str, sep: SepForm) -> Vec<String> {
+    let forms = add_form(forms, sep_form(from, sep));
+    let forms = add_form(forms, sep_form(nfc, sep));
+    add_form(forms, sep_form(nfd, sep))
+}
+
+/// One kept form, escaped (a form over 1 MB is passed through; from / nfc / nfd are each at most 1 MB).
+fn escaped_form(f: &str) -> String {
+    if f.len() <= MAX_TEXT {
+        return json_escaped(f);
+    }
+    String::from(f)
+}
+
 /// needles: the escaped forms of from, nfc, nfd, then the same three with '\' -> '/', then with '/' -> '\', first
 /// occurrence kept. nfc / nfd are from.normalize('NFC' / 'NFD') from the host (LG-19); the separator swaps commute
 /// with them.
 pub fn needles(from: &str, nfc: &str, nfd: &str) -> Vec<String> {
-    let mut forms: Vec<String> = Vec::with_capacity(9);
-    for k in 0..3 {
-        for base in [from, nfc, nfd] {
-            let form = match k {
-                0 => String::from(base),
-                1 => swap_sep(base, b'\\', b'/'),
-                _ => swap_sep(base, b'/', b'\\'),
-            };
-            if !forms.contains(&form) {
-                forms.push(form);
-            }
-        }
+    let forms = add_forms(Vec::with_capacity(9), from, nfc, nfd, SepForm::Keep);
+    let forms = add_forms(forms, from, nfc, nfd, SepForm::Slash);
+    let forms = add_forms(forms, from, nfc, nfd, SepForm::Backslash);
+    let mut out = Vec::with_capacity(forms.len());
+    for f in &forms {
+        out.push(escaped_form(f));
     }
-    forms.iter().map(|f| json_escaped(f)).collect()
+    out
 }
 
 const NARROW_TERM: &str = "instr(lower(record), lower(?)) > 0";
 
 /// narrow's sql for n params.
-pub fn narrow_sql(n: i64) -> String {
-    let n = n.max(0) as usize;
+pub fn narrow_sql(n: usize) -> String {
     let mut out = String::with_capacity(n * (NARROW_TERM.len() + 4));
     for k in 0..n {
         if k > 0 {
@@ -347,64 +441,136 @@ pub fn move_key(from: &str, to: &str, key: &str) -> Option<String> {
     map_text(from, to, key)
 }
 
-/// relocateRows' first check: 1 when input.project.id !== input.projectId.
-pub fn project_check(project_id: &str, input_project_id: &str) -> i64 {
-    if project_id != input_project_id { 1 } else { 0 }
+/// relocateRows' first check: input.project.id === input.projectId.
+pub fn project_matches(project_id: &str, input_project_id: &str) -> bool {
+    project_id == input_project_id
 }
 
-/// Source mode codes: 'reference' / 'copy' / any other mode, no mode or not an object.
-pub const SOURCE_REFERENCE: i64 = 0;
+/// A project source's `mode`: 'reference' / 'copy' / any other mode, no mode or not an object.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SourceMode {
+    Reference,
+    Copy,
+    Other,
+}
 
-/// The project_sources rule: the new path of a reference source when the map changes it.
-pub fn source_path(from: &str, to: &str, mode: i64, path_is_str: bool, path: &str) -> Option<String> {
-    if mode != SOURCE_REFERENCE || !path_is_str {
+/// The project_sources rule: the new path of a reference source when the map changes it. `path` None: not a string.
+pub fn source_path(from: &str, to: &str, mode: SourceMode, path: &Option<String>) -> Option<String> {
+    if mode != SourceMode::Reference {
         return None;
     }
-    map_text(from, to, path)
+    match path {
+        Some(s) => {
+            if s.len() > MAX_TEXT {
+                return None;
+            }
+            map_text(from, to, s)
+        }
+        None => None,
+    }
 }
 
-/// Verdicts of the key-moving tables: go / settingsConflict / archiveConflict / unreadable record.
-pub const GO: i64 = 0;
-pub const SETTINGS_CONFLICT: i64 = 1;
-pub const ARCHIVE_CONFLICT: i64 = 2;
-pub const UNREADABLE: i64 = 3;
-
-/// The throw (if any) of one key-moving table over its moving keys in SELECT order (move_key gave Some): next_exists[k]
-/// = the new key's row already there when the loop asks, record_bad[k] = a record of that key does not parse to an
-/// object. table 0 worktree_settings (conflict then record, row by row), 1 checkpoints (every conflict first, then the
-/// records), 2 checkpoint_gaps (conflict only).
-pub fn table_verdict(table: i64, next_exists: &[i64], record_bad: &[i64]) -> i64 {
-    if table == 1 {
-        if next_exists.iter().any(|&e| e != 0) {
-            return ARCHIVE_CONFLICT;
-        }
-        if record_bad.iter().any(|&r| r != 0) {
-            return UNREADABLE;
-        }
-        return GO;
-    }
-    for k in 0..next_exists.len() {
-        if next_exists[k] != 0 {
-            return if table == 0 { SETTINGS_CONFLICT } else { ARCHIVE_CONFLICT };
-        }
-        if table == 0 && k < record_bad.len() && record_bad[k] != 0 {
-            return UNREADABLE;
-        }
-    }
-    GO
+/// The key-moving tables.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Table {
+    WorktreeSettings,
+    Checkpoints,
+    CheckpointGaps,
 }
 
-/// ruleTargets: 0 untouched, 1 set, 2 delete, 3 the JSON.parse error escapes, 4 unreadable app_settings row.
-/// record_state 0 object, 1 parsed to a non-object, 2 JSON.parse threw.
-pub fn rule_targets_code(has_input: bool, has_row: bool, record_state: i64, n_keys: i64) -> i64 {
+/// One moving key: the new key's row is already there when the loop asks / a record of that key does not parse to an
+/// object.
+#[derive(Clone, Copy)]
+pub struct KeyFacts {
+    pub next_exists: bool,
+    pub record_bad: bool,
+}
+
+/// Why a table's loop throws.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TableStop {
+    SettingsConflict,
+    ArchiveConflict,
+    Unreadable,
+}
+
+/// checkpoints: every key's conflict first, then the records.
+fn archive_verdict(keys: &[KeyFacts]) -> Option<TableStop> {
+    for f in keys {
+        if f.next_exists {
+            return Some(TableStop::ArchiveConflict);
+        }
+    }
+    for f in keys {
+        if f.record_bad {
+            return Some(TableStop::Unreadable);
+        }
+    }
+    None
+}
+
+/// worktree_settings: conflict then record, row by row.
+fn settings_verdict(keys: &[KeyFacts]) -> Option<TableStop> {
+    for f in keys {
+        if f.next_exists {
+            return Some(TableStop::SettingsConflict);
+        }
+        if f.record_bad {
+            return Some(TableStop::Unreadable);
+        }
+    }
+    None
+}
+
+/// checkpoint_gaps: conflict only.
+fn gaps_verdict(keys: &[KeyFacts]) -> Option<TableStop> {
+    for f in keys {
+        if f.next_exists {
+            return Some(TableStop::ArchiveConflict);
+        }
+    }
+    None
+}
+
+/// The throw (if any) of one key-moving table over its moving keys in SELECT order (move_key gave Some).
+pub fn table_verdict(table: Table, keys: &[KeyFacts]) -> Option<TableStop> {
+    match table {
+        Table::WorktreeSettings => settings_verdict(keys),
+        Table::Checkpoints => archive_verdict(keys),
+        Table::CheckpointGaps => gaps_verdict(keys),
+    }
+}
+
+/// The app_settings row's JSON.parse: an object / another value / it threw.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RecordState {
+    Object,
+    NotObject,
+    ParseThrew,
+}
+
+/// What ruleTargets does to the app_settings row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RuleTarget {
+    Untouched,
+    Set,
+    Delete,
+    Rethrow,
+    Unreadable,
+}
+
+/// ruleTargets.
+pub fn rule_target(has_input: bool, has_row: bool, record: RecordState, n_keys: usize) -> RuleTarget {
     if !has_input || !has_row {
-        return 0;
+        return RuleTarget::Untouched;
     }
-    if record_state == 2 {
-        return 3;
+    match record {
+        RecordState::ParseThrew => return RuleTarget::Rethrow,
+        RecordState::NotObject => return RuleTarget::Unreadable,
+        RecordState::Object => {}
     }
-    if record_state != 0 {
-        return 4;
+    if n_keys > 0 {
+        return RuleTarget::Set;
     }
-    if n_keys > 0 { 1 } else { 2 }
+    RuleTarget::Delete
 }

@@ -1,4 +1,4 @@
-"""Compare the hand implementation and both Pruv backends with Lair 50cca85c."""
+"""Compare the hand implementation and both Pruv backends with Lair dc75b4738."""
 import argparse
 from collections import Counter
 import difflib
@@ -13,19 +13,26 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-LAIR = Path('/Users/spica4345/Projects/lair')
-COMMIT = '50cca85c'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+COMMIT = 'dc75b4738'
 SOURCE = 'src/backend/claude-activity.ts'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand' / 'claudeact.rs'
 MANIFEST = HERE / 'pruv.json'
+CELLS = {'M': ['title_cut', 'tool_class'], 'L': ['created_text_diff', 'patch_diff']}
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 
 MUTANTS = [
     ('title_cap', 'return 300;', 'return 301;'),
     ('patch_sign', 'return patch_count(lines, 43);', 'return patch_count(lines, 45);'),
-    ('web_code', 'if code_is_error { return 1; }', 'if !code_is_error { return 1; }'),
+    ('web_code', 'if code_is_error { return Some(WebStatus::Failed); }', 'if !code_is_error { return Some(WebStatus::Failed); }'),
     ('todo_mark', 'out, "[>] "', 'out, "[ ] "'),
     ('drop_cap', 'if size < 200 {', 'if size <= 200 {'),
+    ('drop_swapped', 'if dropped_size < 10000 { return PutAction::DropRemember; }\n    return PutAction::DropOnly;',
+     'if dropped_size < 10000 { return PutAction::DropOnly; }\n    return PutAction::DropRemember;'),
+    ('fetch_empty', 'if !has_code { return Some(WebStatus::Unknown); }', 'if !has_code { return Some(WebStatus::Empty); }'),
+    ('ellipsis_raw_line', 'ellipsis: end < hi }', 'ellipsis: end < line }'),
 ]
 
 
@@ -37,43 +44,48 @@ def invoke(argv, timeout=300):
 
 
 def check_structure():
-    """Normalize Rust ownership, borrow and builder syntax and drop proof clauses."""
-    hand = HAND.read_text().split('// BEGIN PORT\n', 1)[1]
-    hand = re.sub(r'(\w+)\.len\(\) as i64', r'len(\1)', hand)
-    hand = re.sub(r'size\(&?(\w+)\)', r'len(\1)', hand)
-    hand = re.sub(r'&(\w+)\[(?:\(([^)]+)\)|(\w+)) as usize\]',
-                  lambda m: f'vec_get::<String>({m[1]}, {m[2] or m[3]})', hand)
-    hand = re.sub(r'(\w+)\[(\w+) as usize\]', r'\1[\2]', hand)
+    """Normalize Rust ownership, borrow and builder syntax and drop proof clauses and type declarations."""
+    hand = HAND.read_text().split('// BEGIN PORT\n', 1)[1] if '// BEGIN PORT\n' in HAND.read_text() else None
+    if hand is None:
+        raise RuntimeError('hand source has no BEGIN PORT marker')
     hand = re.sub(r'byte\((\w+), ([^()]+)\)', r'\1[\2]', hand)
+    hand = re.sub(r'([\w.]+)\.len\(\)', r'len(\1)', hand)
     hand = hand.replace('append(mut out:', 'append(out:')
-    hand = hand.replace('&Vec<String>', 'Vec<String>').replace('&[i64]', '[i64]')
-    hand = re.sub(r'let (\w+): &str', r'let \1: ref str', hand).replace('&str', 'str')
-    hand = re.sub(r'(\w+) == ("[^"\n]*")', r'string_eq(\1, \2)', hand)
+    hand = re.sub(r'(?<!&)&(?!&)', '', hand)
+    hand = re.sub(r'([\w.]+) == ("[^"\n]*")', r'string_eq(\1, \2)', hand)
     hand = hand.replace('url != final_url', '!string_eq(url, final_url)')
-    hand = hand.replace('String::new()', 'string_new()').replace('Vec::new()', 'vec_new::<i64>()').replace('view(', 'subview(')
-    hand = re.sub(r'out\.push_str\(([^;\n]+)\);', r'out = string_push_str(out, \1);', hand)
-    hand = re.sub(r'out\.push\(([^;\n]+)\);', r'out = vec_push::<i64>(out, \1);', hand)
-    hand = hand.replace('fn append(out: String, value: str) -> String { out = string_push_str(out, value); return out; }',
-                        'fn append(out: String, value: str) -> String { return string_push_str(out, value); }')
+    hand = hand.replace('String::new()', 'string_new()').replace('view(', 'subview(')
+    hand = hand.replace('fn append(out: String, value: str) -> String { out.push_str(value); return out; }',
+                        'fn append(out: String, value: str) -> String { return out.push_str(value); }')
     pruv = re.sub(r'^\s*(?:requires|ensures|invariant|decreases|assert)\b.*$', '', ROOT.read_text(), flags=re.M)
     pruv = re.sub(r'^pub pred fn .*?^\}', '', pruv, flags=re.M | re.S)
-    pruv = re.sub(r'\b(?:take|move)\s+| ! alloc', '', pruv)
+    pruv = re.sub(r'^pub (?:struct|enum) .*$', '', pruv, flags=re.M)
+    pruv = re.sub(r'\b(?:take|move|ref)\s+| ! alloc', '', pruv)
+    pruv = pruv.replace('return string_push_str(out, value);', 'return out.push_str(value);')
+    pruv = re.sub(r'(\w+) = string_push_str\(\1, (.*?)\);', r'\1.push_str(\2);', pruv)
+    pruv = re.sub(r'(\w+) = vec_push::<\w+>\(\1, (.*?)\);', r'\1.push(\2);', pruv)
+    pruv = re.sub(r'vec_new::<\w+>\(\)', 'Vec::new()', pruv)
+    pruv = re.sub(r'vec_get::<\w+>\(([\w.]+), (\w+)\)', r'\1[\2]', pruv)
+    # Integer casts only exist on the Pruv side.
+    for _ in range(2):
+        pruv = re.sub(r'\b(?:i64|usize)\(((?:[^()]|\([^()]*\))*)\)', r'\1', pruv)
 
     def tokens(source):
         return re.findall(r'"(?:\\.|[^"\\])*"|\w+|[^\s]', re.sub(r'//[^\n]*', '', source))
 
     a, b = tokens(hand), tokens(pruv)
     if a != b:
-        delta = list(difflib.unified_diff(a, b, 'hand', 'Pruv', n=5))
-        raise RuntimeError('structure mismatch\n' + '\n'.join(delta[:100]))
+        delta = list(difflib.unified_diff(a, b, 'hand', 'Pruv', n=5, lineterm=''))
+        raise RuntimeError('structure mismatch\n' + ' '.join(delta[:150]))
     print('structure: 0 differences in normalized signatures and bodies', flush=True)
 
 
 def case_wire(args, work):
-    source = (args.lair_copy or REPO / 'work/lmaphd/lair') / SOURCE
-    if not source.is_file():
-        if args.lair_copy:
+    if args.lair_copy:
+        source = args.lair_copy / SOURCE
+        if not source.is_file():
             raise RuntimeError(f'missing pinned source: {source}')
+    else:
         source = work / 'claude-activity.ts'
         source.write_text(invoke(['git', '-C', LAIR, 'show', f'{COMMIT}:{SOURCE}']), encoding='utf-8')
     wire = work / 'cases.txt'
@@ -105,10 +117,8 @@ def compile_lane(g, backend, folder, mutant=None):
     exe = folder / 'runner'
     flags = []
     if generated['ll']:
-        objects, error = g.build_llvm_objects(generated['ll'], 'claudeact', str(folder))
-        if error:
-            raise RuntimeError(error)
-        flags = ['--cfg', 'llvm_lane', *objects]
+        flags = ['--cfg', 'llvm_lane',
+                 *llvm_lto.bench_link_args(g.CLANG, generated['ll'], REPO / 'pruvc/runtime.c', rustc=g.RUSTC)]
     invoke([g.RUSTC, '-O', '--edition', '2021', harness, '-o', exe, *flags])
     return exe, None
 
@@ -151,6 +161,33 @@ def run_mutants(g, backend, work, wire, rows):
     return killed == len(MUTANTS)
 
 
+def max_rss_kib(exe, cell, lane):
+    """Max RSS of a process that builds and runs one lane only: its VmHWM on Linux, else wait4 (bytes on Darwin)."""
+    p = subprocess.Popen([str(exe), 'perf', '3', cell, lane], stdout=subprocess.PIPE, text=True)
+    output = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    if p.returncode:
+        raise RuntimeError(f'rss run {cell} {lane} exited {p.returncode}')
+    for line in output.splitlines():
+        if line.startswith('hwm\t'):
+            return int(line.split('\t')[1])
+    return usage.ru_maxrss / (1024 if sys.platform == 'darwin' else 1)
+
+
+def run_perf(args, backend, exe):
+    print(f'rs/{backend} perf smoke, load {os.getloadavg()[0]:.2f}, median of {args.rounds} rounds (Pruv / hand)', flush=True)
+    for size in args.cells.split(','):
+        for cell in CELLS[size]:
+            rows = {x.split('\t')[0]: [int(v) for v in x.split('\t')[1:]]
+                    for x in invoke([exe, 'perf', str(args.rounds), cell]).splitlines() if not x.startswith('hwm\t')}
+            h, s = rows['hand'], rows['pruv']
+            hr, sr = max_rss_kib(exe, cell, 'hand'), max_rss_kib(exe, cell, 'pruv')
+            print(f'rs/{backend} {size} {cell}: time {s[0]}/{h[0]} ns {s[0] / max(1, h[0]):.3f}x, allocs {s[1]}/{h[1]}, '
+                  f'peak heap {s[2]}/{h[2]} B, max RSS {sr:.0f}/{hr:.0f} KiB {sr / hr:.3f}x'
+                  f"{'' if s[3] == h[3] else '  CHECK MISMATCH'}", flush=True)
+
+
 def run(args, work):
     os.environ['TMPDIR'] = str(work)
     check_structure()
@@ -173,11 +210,7 @@ def run(args, work):
             if args.only in (None, 'mutants'):
                 passed &= run_mutants(g, backend, work, wire, rows)
             if args.only in (None, 'perf'):
-                for cell in args.cells.split(','):
-                    for line in invoke([exe, 'perf', str(args.rounds), cell]).splitlines():
-                        entry, hand, pruv = line.split('\t')
-                        print(f'rs/{backend} {cell} {entry} smoke only: hand {hand} ns, Pruv {pruv} ns, '
-                              f'{int(pruv) / max(1, int(hand)):.3f}x', flush=True)
+                run_perf(args, backend, exe)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             passed = False
             print(f'rs/{backend}: {error}', file=sys.stderr, flush=True)

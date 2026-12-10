@@ -1,19 +1,22 @@
-"""LMAP-EO runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 590e20c4, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; smoke perf cells (map_items L, needles L, move_key L,
-narrow_sql M) against hand.
+"""LMAP-EO / LMAP-ZJ runner: generated cases (boundaries + random + fixed) judged by Node on the Lair source lines at
+dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; smoke perf cells (map_items L,
+needles L, move_key L, narrow_sql M, table_verdict L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess, unicodedata
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '590e20c4'
+REPO = HERE.parents[2]
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 FILE = 'src/backend/store-relocate.ts'
 DEPS = ['src/backend/path-compare.ts', 'src/backend/project-relocate/map.ts']
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -27,10 +30,10 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
 
-# The judged source: lines 36-286 (`type Json` .. the end of relocateRows), exact text pinned by sha256; the import lines
+# The judged source: lines 36-285 (`type Json` .. the end of relocateRows), exact text pinned by sha256; the import lines
 # 5-9 are replaced by PREAMBLE (WireError / wire stand-ins and path-compare's withinPath from the copied file).
-SPAN = (36, 286)
-SPAN_SHA = '0697c0bcffc5f812d69ecf1f694734192a3858383773dbd92ddaced4c32c3e2f'
+SPAN = (36, 285)
+SPAN_SHA = 'b8a21d587609196f2e591a4944b288cede743023e1e6b6f9c08802f25b2658b3'
 FIRST = 'type Json = Record<string, unknown>;'
 PREAMBLE = '''type DatabaseSync = any; type Session = any; type SessionFolder = any; type WorktreeRecord = any; type Project = any;
 type PathMap = (path: string) => string;
@@ -189,7 +192,79 @@ def gen_cases():
             if app is not None:
                 cs['app'] = app
             cases.append(cs)
-    return cases
+    fixed = fixed_cases()
+    print(f'fixed cases: {len(fixed)}')
+    return cases + fixed
+
+
+# Inputs the random generator rarely makes (GAPS LMAPWXWY-T1): every control character and the other texts JSON or
+# JavaScript treat specially in every text field, empty texts, empty lists, absent fields, every table / record state.
+SPECIALS = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff', '']
+
+
+def one(path, modes=(0,)):
+    return {'paths': [path] * len(modes), 'modes': list(modes), 'shapes': [0] * len(modes)}
+
+
+def fixed_cases():
+    out = []
+    base = {'from': '/w', 'to': '/n'}
+
+    def add(k, **kw):
+        out.append({'k': k, **base, **kw})
+
+    for s in SPECIALS:
+        inside, before = '/w/a' + s, s + '/w/a'
+        for value in (inside, before, s):
+            add('T', value=value)
+            add('K', key=value)
+        out.append({'k': 'T', 'from': '/w' + s, 'to': '/n' + s, 'value': '/w' + s + '/a'})
+        out.append({'k': 'K', 'from': '/w' + s, 'to': '/n' + s, 'key': '/w' + s + '/a'})
+        for keep in (0, 1):
+            add('I', keep=keep, paths=[inside, before, s, inside], modes=[0, 1, 0, 2], shapes=[0, 0, 0, 0])
+        add('U', cp=True, key=inside, dir=before, att=one(inside), files=one(before), docs=one(s))
+        add('U', cp=True, key=s, dir=inside, att=one(before), files=one(s), docs=one(inside))
+        add('D', write=True, root=inside, dirs=one(before))
+        add('D', write=True, root=s, dirs=one(inside))
+        add('H', pp=inside, folder=True, root=before, path=s, pend=one(inside))
+        add('H', pp=s, folder=True, root=inside, path=before, pend=one(s))
+        out.append({'k': 'N', 'from': '/w' + s, 'to': '/n'})
+        out.append({'k': 'N', 'from': s, 'to': '/n'})
+        add('S', sources=[{'id': 's0', 'record': rec({'mode': 'reference', 'path': inside})},
+                          {'id': 's1', 'record': rec({'mode': 'reference', 'path': s})},
+                          {'id': 's2', 'record': rec({'mode': 'reference' + s, 'path': inside})}])
+        add('P', pid='P1' + s, projectId='P1')
+        add('P', pid=s + 'P1', projectId=s + 'P1')
+        for tb, name in enumerate(['settings', 'checkpoints', 'gaps']):
+            rows = [{'key': inside, 'rec': 'obj'}, {'key': before, 'rec': 'bad'}, {'key': '/w/' + s + 'b', 'rec': 'obj'}]
+            if tb != 1:  # the key is the primary key of worktree_settings and checkpoint_gaps
+                rows = list({row['key']: row for row in rows}.values())
+            add('R', table=tb, **{name: rows})
+    # empty lists and absent fields
+    for keep in (0, 1):
+        add('I', keep=keep, paths=[], modes=[], shapes=[])
+    add('U', cp=False, key=None, dir=None)
+    add('U', cp=True, key=None, dir=None, att=one('', ()), files=one('', ()), docs=one('', ()))
+    for fld in ('att', 'files', 'docs'):
+        add('U', cp=True, key=None, dir=None, **{fld: one('/w/a', (1,))})
+        add('U', cp=True, key=None, dir=None, **{fld: one('/w/a', (2,))})
+    add('D', write=False, root=None)
+    add('D', write=True, root=None, dirs=one('', ()))
+    add('H', pp='/w/a', folder=False, root='/w/r', path='/w/p')
+    add('H', pp='/w/a', folder=True, root='/w/r', path=None, pend=one('', ()))
+    add('S', sources=[])
+    for tb, name in enumerate(['settings', 'checkpoints', 'gaps']):
+        clear = [{'key': f'/w/{x}', 'rec': 'obj'} for x in 'abc']
+        add('R', table=tb, **{name: []})
+        add('R', table=tb, **{name: clear})
+        add('R', table=tb, **{name: clear + [{'key': '/n/a', 'rec': 'obj'}]})
+        add('R', table=tb, **{name: clear + [{'key': '/n/c', 'rec': 'obj'}]})
+        add('R', table=tb, **{name: [clear[0], {'key': '/w/b', 'rec': 'arr'}, clear[2]]})
+        add('R', table=tb, **{name: [clear[0], {'key': '/w/b', 'rec': 'bad'}, clear[2], {'key': '/n/c', 'rec': 'obj'}]})
+    for app in ('obj', 'arr', 'bad'):
+        for rule in (0, 1):
+            add('G', app=app, rule=rule)
+    return out
 
 
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
@@ -285,9 +360,7 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'relocrows', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(g.CLANG, sol['ll'], REPO / 'pruvc/runtime.c', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
                        .replace('@HAND@', str(HERE / 'hand/relocrows.rs'))
@@ -355,27 +428,30 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (string edits of root.pruv)
 MUTANTS = [
-    ('copies_always_kept', '  return mode == mode_other() || (mode == mode_copy() && !keep_copies);',
-     '  return mode == mode_other();'),
-    ('turn_mask_swapped', '  if items_changed(from, to, files, file_modes, false) {\n    mask = mask + 8;',
-     '  if items_changed(from, to, files, file_modes, false) {\n    mask = mask + 16;'),
-    ('turn_files_keep', 'items_changed(from, to, files, file_modes, false)', 'items_changed(from, to, files, file_modes, true)'),
-    ('head_path_ignored', '    if has_path {\n      out = vec_push::<String>(move out, map_path(from, to, path));',
-     '    if has_path {\n      out = vec_push::<String>(move out, map_path(from, to, root));'),
-    ('needles_no_dedup', '      if !has_form(forms, string_to_str(form)) {', '      if true {'),
+    ('copies_always_kept', '    ItemMode::Copy => {\n      return !keep_copies;', '    ItemMode::Copy => {\n      return false;'),
+    ('copy_as_other_when_keep', '      return !keep_copies;', '      return true;'),
+    ('turn_fields_swapped',
+     '    result_files: items_changed(from, to, files, false),\n    documents: items_changed(from, to, docs, true),',
+     '    result_files: items_changed(from, to, docs, true),\n    documents: items_changed(from, to, files, false),'),
+    ('turn_files_keep', 'result_files: items_changed(from, to, files, false)',
+     'result_files: items_changed(from, to, files, true)'),
+    ('head_path_ignored', 'item_after(from, to, p, true));\n        }', 'item_after(from, to, r, true));\n        }'),
+    ('needles_no_dedup', '  if !has_form(out, string_to_str(form)) {', '  if true {'),
     ('escape_no_b', '      } else if c == 8 {', '      } else if c == 7 {'),
-    ('escape_upper_hex', '  return 87 + d;', '  return 55 + d;'),
-    ('sep_no_back', '    return swap_sep(base, 47, 92);', '    return string_from(base);'),
+    ('escape_upper_hex', '  return 87 + d;\n}', '  return 55 + d;\n}'),
+    ('sep_no_back', '      return swap_sep(base, 47, 92);', '      return string_from(base);'),
     ('narrow_sep', '      out = string_push_str(move out, " OR ");', '      out = string_push_str(move out, " or ");'),
     ('within_not_same', '  if string_eq(r, p) {\n    return true;', '  if string_eq(r, p) {\n    return false;'),
-    ('checkpoints_row_by_row', '  if table == 1 {\n    let mut k: i64 = 0;', '  if table == 9 {\n    let mut k: i64 = 0;'),
-    ('settings_no_record', '    if table == 0 && record_bad[k] != 0 {', '    if table == 2 && record_bad[k] != 0 {'),
-    ('rule_keys_flipped', '  if n_keys > 0 {\n    return 1;', '  if n_keys <= 0 {\n    return 1;'),
-    ('rule_parse_unreadable', '  if record_state == 2 {\n    return 3;', '  if record_state == 2 {\n    return 4;'),
-    ('source_any_mode', '  if mode != 0 || !path_is_str {', '  if !path_is_str {'),
+    ('checkpoints_row_by_row', '      return archive_verdict(keys);', '      return settings_verdict(keys);'),
+    ('checkpoints_record_first',
+     'result == Some(TableStop::ArchiveConflict)\n{\n  let n: usize = len(keys);\n',
+     'result == Some(TableStop::ArchiveConflict)\n{\n  let n: usize = len(keys);\n  if n > 0 && vec_get::<KeyFacts>(keys, 0).record_bad {\n    return Some(TableStop::Unreadable);\n  }\n'),
+    ('settings_no_record', '    if f.record_bad {\n      return Some(TableStop::Unreadable);', '    if false {\n      return Some(TableStop::Unreadable);'),
+    ('rule_keys_flipped', '  if n_keys > 0 {\n    return RuleTarget::Set;', '  if n_keys == 0 {\n    return RuleTarget::Set;'),
+    ('rule_parse_unreadable', '    RecordState::ParseThrew => {\n      return RuleTarget::Rethrow;', '    RecordState::ParseThrew => {\n      return RuleTarget::Unreadable;'),
+    ('source_any_mode', '  if mode != SourceMode::Reference {\n    return None;', '  if false {\n    return None;'),
     ('map_text_keeps_same', '  if string_eq(next, value) {\n    return None;', '  if false {\n    return None;'),
-    ('project_inverted', '  if string_eq(project_id, input_project_id) {\n    return 0;',
-     '  if string_eq(project_id, input_project_id) {\n    return 1;'),
+    ('project_inverted', '  return string_eq(project_id, input_project_id);', '  return !string_eq(project_id, input_project_id);'),
 ]
 
 
@@ -402,8 +478,18 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
-CELLS = [('items', 10000, 'L'), ('needles', 100000, 'L'), ('movekey', 100000, 'L'), ('narrow', 1000, 'M')]
+# ---------------------------------------------------------------- perf (smoke)
+CELLS = [('items', 10000, 'L'), ('needles', 100000, 'L'), ('movekey', 100000, 'L'), ('narrow', 1000, 'M'),
+         ('verdict', 100000, 'L')]
+
+
+def max_rss_kib(exe, cell, n, lane):
+    """Max RSS of a process that builds and runs one lane only (wait4; Darwin reports bytes, Linux KiB)."""
+    p = subprocess.Popen([str(exe), 'perf', '3', cell, str(n), lane], stdout=subprocess.DEVNULL)
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    return usage.ru_maxrss / (1024 if sys.platform == 'darwin' else 1)
 
 
 def run_perf():
@@ -411,7 +497,8 @@ def run_perf():
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke, load {os.getloadavg()[0]:.2f} (median ns over {args.rounds} rounds; ratio = '
+              'Pruv / hand; allocs per round, peak heap bytes, max RSS KiB as Pruv/hand)')
         for cell, n, size in CELLS:
             p = subprocess.run([str(exe), 'perf', str(args.rounds), cell, str(n)], capture_output=True, text=True,
                                timeout=1800)
@@ -419,8 +506,10 @@ def run_perf():
                 print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
             rows = {json.loads(x)['lane']: json.loads(x) for x in p.stdout.splitlines()}
             h, s = rows[f'{cell}_hand'], rows[f'{cell}_pruv']
+            hr, sr = max_rss_kib(exe, cell, n, 'hand'), max_rss_kib(exe, cell, n, 'pruv')
             print(f"  {cell:<8} {size} n={n:<7} pruv {s['median_ns']:>12} hand {h['median_ns']:>12} "
-                  f"ratio {s['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {s['allocs_per_round']}/{h['allocs_per_round']}"
+                  f"ratio {s['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {s['allocs_per_round']}/{h['allocs_per_round']} "
+                  f"peak {s['peak_bytes']}/{h['peak_bytes']} rss {sr:.0f}/{hr:.0f} ({sr / hr:.3f})"
                   f"{'' if s['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
