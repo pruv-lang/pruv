@@ -2109,6 +2109,21 @@ fn tree_count(t: Tree) -> i64
   a String-payload enum `E` (also through `Ok::<..>` / `Err::<..>`); an `Option<R>` of a record with a map or nested
   row field; and a `Vec<R>` entry parameter whose record holds a String-payload enum without a host vector layout.
   Test: [runtime](tests/runtime/gapfix29_rt_owned_wrappers.pruv).
+  GAPFIX-30 (2026-12-11, LMAPPLAN177-G1 / 178-G1 / 181-G1 / 185-G1): host entries over the GAPFIX-29 shapes, one
+  generated Rust API for both back ends (the LLVM bindings and the Rust back end emit the same `pub fn` lines). Read
+  entry parameters: (1) `Option<Vec<R>>` of a native element record `R` (String fields included) and `Option<Vec<E>>`
+  of a value enum `E` (Rust `&Option<Vec<R>>`; LLVM passes the native `{ i1, { ptr, len, cap } }` Option by pointer,
+  built as a non-owning view like `Option<R>`; f64 fields of `R` are `double` slots); (2) `Vec<R>` of a record holding an `Option<Vec<R2>>` field (element
+  and entry forms only; a declaration-form record result with a scalar `Option<Vec<i64>>` field stays refused, R-6f-16);
+  (3) a payload enum whose variant holds another payload enum (`Row(id: TextField, ..)`, `Value(e: E)` with
+  `Text(s: String)`), laid out as the nested native enum; the raw entry checks the inner tag, descriptors and UTF-8
+  before the body. Entry results: (4) `Option<Vec<E>>` / `Option<Vec<R>>` take
+  the 32-byte tagged descriptor (`[tag, ptr, len, cap]`) and (5) `Result<Vec<E|R>, F>` with `F` a plain error word
+  takes the 40-byte one (`[ok, ptr, len, cap, err]`); the host adopts the buffer (`Vec::from_raw_parts`) and the LLVM
+  balance counts it as adopted. Proof story: nothing new; the entry boundary only changes the ABI. Still refused
+  (`type/entry_signature`): `Vec<E>` of a payload enum whose variant holds an `Option<usize>` or a String (LMAPAAC-G1,
+  needs a native-enum vector element kind), a result enum with a `Vec<E>` payload, and `Vec<Vec<E>>`.
+  Test: [runtime](tests/runtime/gapfix30_rt_entry_shapes.pruv).
 - R-6e-31h **Borrowed read of an owned String / buffer payload (SD-LANG-12, 2026-12-01).** A statement `match`, `if let`
   or `let else` whose scrutinee is a borrowed place of type `Option<String>` or `Option<[T]>` (an R-6e-29 / R-6e-31
   buffer payload) views the payload and moves nothing. A borrowed place is a read parameter, a field path of a read

@@ -4359,7 +4359,11 @@ impl Checker {
             let string_result = ret.has_string_value() && !ret.has_string_error()
                 // R-6f-23 (GAPFIX-11): an owned `Option<Vec<String|i64|bool|wide>>` result (Rust `-> Option<Vec<T>>`)
                 || crate::llvmgen::host_opt_vec_ret(&f.ret)
-                || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|v| crate::llvmgen::host_vec_struct(&self.tt, v).is_some());
+                || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|v| crate::llvmgen::host_vec_struct(&self.tt, v).is_some()
+                    // GAPFIX-30 (LMAPPLAN177-G1): `Option<Vec<E>>` of a value enum, the same tagged descriptor result
+                    || crate::llvmgen::host_vec_enum(&self.tt, v).is_some())
+                // GAPFIX-30 (LMAPPLAN181-G1): an owned `Result<Vec<R|E>, F>` result (F a plain error word)
+                || crate::llvmgen::result_vec_ok_elem(&self.tt, &f.ret).is_some();
             let mut seen = HashSet::new();
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
             // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).

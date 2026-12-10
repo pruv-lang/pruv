@@ -1,4 +1,0 @@
-// spec: R-6p-16 reject
-pub enum E { Text(s: String), Empty }
-pub enum Outer { Value(e: E), Empty }
-pub fn f(o: Outer) -> i64 { return 0; }

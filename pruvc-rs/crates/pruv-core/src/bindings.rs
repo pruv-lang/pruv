@@ -1642,7 +1642,8 @@ pub fn owned_header(prog: &Program) -> String {
     }
     let record_options: std::collections::BTreeSet<_> = prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
         .filter(|(_, mark)| mark.host_entry).flat_map(|(f, _)| &f.params)
-        .filter(|p| crate::llvmgen::owning_record_option(&tt, &p.ty)).map(|p| g_arg(&p.ty)).collect();
+        .filter(|p| crate::llvmgen::owning_record_option(&tt, &p.ty) && crate::llvmgen::opt_vec_elem_option(&tt, &p.ty).is_none())
+        .map(|p| g_arg(&p.ty)).collect();
     for ty in record_options {
         out.push_str(&format!("typedef struct {{ int64_t tag; pruv_element_{ty} payload; }} pruv_record_option_{ty};\n"));
     }
@@ -1731,7 +1732,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 .filter_map(|t| if wide_option(t) || crate::llvmgen::host_vec_enum(&tt, t).is_some() || crate::llvmgen::host_enum(&tt, t).is_some() { Some(t) }
                     // GAPFIX-17 audit: an `Option<E>` entry parameter roots its payload enum's field types too
                     else { crate::llvmgen::host_option_payload(t).filter(|e| crate::llvmgen::host_enum(&tt, e).is_some()
-                        && crate::llvmgen::owning_record_option(&tt, t)) })))
+                        && crate::llvmgen::owning_record_option(&tt, t))
+                        // GAPFIX-30: an `Option<Vec<R|E>>` entry param roots its Option and element types
+                        .or_else(|| crate::llvmgen::opt_vec_elem_option(&tt, t).map(|_| t))
+                        // GAPFIX-30 audit: a `Result<Vec<R|E>, F>` entry result roots its Ok vector
+                        .or_else(|| crate::llvmgen::result_vec_ok_elem(&tt, t).map(|_| crate::llvmgen::g_arg(t))) })))
         .collect();
     let record_order = abi_type_order(&tt, record_roots.iter().copied());
     let records: std::collections::BTreeSet<_> = record_order.iter().copied()
@@ -2269,7 +2274,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let v = conv_view(&tt, &shared_records, t, "pruv_v");
                 // GAPFIX-19 (audit): bind the argument before the `k` keep alias, which would shadow a parameter `k`
                 pre.push(format!("let pruv__o_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; match &(*pruv__a) {{ ::std::option::Option::Some(pruv_v) => pruv_elements::PruvRecordOption::Some({1}), ::std::option::Option::None => pruv_elements::PruvRecordOption::None }} }});", p.name, conv_expr_path(&v)));
-                args.push(format!("(&*pruv__o_{} as *const pruv_elements::PruvRecordOption<pruv_elements::{}>).cast()", p.name, t));
+                // GAPFIX-30: an `Option<Vec<R|E>>` payload is the kept element-view vector (type inferred)
+                let payload = if crate::llvmgen::opt_vec_elem_option(&tt, &p.ty).is_some() { "_".to_string() } else { format!("pruv_elements::{t}") };
+                args.push(format!("(&*pruv__o_{} as *const pruv_elements::PruvRecordOption<{payload}>).cast()", p.name));
                 uses_keep = true;
             } else if wide_option(&p.ty) {
                 pre.push(format!("let pruv__o_{0}: pruv_elements::PruvOption<{1}> = match {0} {{ ::std::option::Option::Some(v) => pruv_elements::PruvOption::Some(v), ::std::option::Option::None => pruv_elements::PruvOption::None }};", p.name, g_arg(&p.ty)));
@@ -2563,9 +2570,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             body.push(format!("{}pruv_abi_{}({});", sp, typed_abi_name(f), a2.join(", ")));
             let at = if crate::llvmgen::host_string_sum_nested(&f.ret) { 2 } else { 1 };
             let payload = crate::llvmgen::host_option_payload(&f.ret).filter(|_| crate::llvmgen::host_opt_vec_ret(&f.ret));
-            if let Some(elem) = crate::llvmgen::option_record_vec_element(&f.ret) {
+            if let Some(elem) = crate::llvmgen::option_record_vec_element(&f.ret).or_else(|| crate::llvmgen::result_vec_ok_elem(&tt, &f.ret)) {
+                // GAPFIX-30: also the Ok vector of a `Result<Vec<R|E>, F>` (40 bytes: tag, descriptor, error word)
                 let value = adopt_element(&tt, elem, "e");
-                body.push(format!("let pruv__s = |o: &[i64; 4]| pruv__adopt_vec_drop(o[1] as *mut pruv_elements::{elem}, o[2], o[3], |e| {value});"));
+                body.push(format!("let pruv__s = |o: &[i64; {}]| pruv__adopt_vec_drop(o[1] as *mut pruv_elements::{elem}, o[2], o[3], |e| {value});", size / 8));
             } else if payload == Some("vec<string>") {
                 // R-6f-23 (GAPFIX-11): the Vec<String> and its element Strings move to the host (LG-27 adopt)
                 body.push("let pruv__s = |o: &[i64; 4]| pruv__adopt_strings(pruv_owned::PruvOwnedRaw { data: o[1] as *mut u8, len: o[2], cap: o[3] });".into());

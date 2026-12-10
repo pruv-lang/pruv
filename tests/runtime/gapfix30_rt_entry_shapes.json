@@ -1,0 +1,1 @@
+{"sig_equal": true, "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify", "--foreign-checks", "all"]], "exit": 0, "stdout_contains": "gapfix30 ok", "alloc_balance": true, "alloc_adopted": 6}
