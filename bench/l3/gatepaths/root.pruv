@@ -1,4 +1,4 @@
-// LMAP-UP: Lair b5bfc4fc3 src/host/request-gate.ts, the pure decisions, ported from hand/gatepaths.rs with the same shape:
+// LMAP-UP / LMAP-YR: Lair dc75b4738 src/host/request-gate.ts, the pure decisions, ported from hand/gatepaths.rs with the same shape:
 // readAction, the REMOTE_CHANNEL_GROUPS grade table (spread tables resolved, later row wins), isRegisteredRemoteChannel,
 // the AI app-action verdict (assertAppActionChannel + assertRemoteChannelRules), the participant tables, the path key /
 // virtual root / hide / reveal per-string decisions, isProjectRoot and the takeAiSender title clip. The host keeps `walk`,
@@ -11,10 +11,10 @@ fn same(a: str, b: str) -> bool
   if len(a) != len(b) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(a)
-    invariant 0 <= k && k <= len(a) && len(a) == len(b)
-    invariant forall q in 0..k: a[q] == b[q]
+    invariant k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..i64(k): a[q] == b[q]
     decreases len(a) - k
   {
     if a[k] != b[k] {
@@ -27,7 +27,8 @@ fn same(a: str, b: str) -> bool
 
 // ---------------------------------------------------------------- copied callees
 // bench/l3/reach `Group`, `view_kind`, `read_mark_kind`, `classify_app_request_kind` (logic unchanged; the `view_kind` table
-// is synced to the pin: 69 names, reach has the 59 of cabeafa5) and bench/l3/gatetables `host_admin_level`, unchanged.
+// holds the 70 names of the pin, the same 70 reach (LMAP-YM) holds) and bench/l3/gatetables `host_admin_level`, here in
+// `Option<Access>` shape.
 pub enum Group { View, Change, ReadMark, PcLook }
 
 // `VIEW_KINDS.has(kind)`: the `access: 'view'` rows of REQUEST_POLICY, in table order. No per-name pin: the elements of
@@ -35,25 +36,24 @@ pub enum Group { View, Change, ReadMark, PcLook }
 fn view_kind(kind: str) -> bool
   ensures !result || len(kind) > 0
 {
-  let names: [str; 69] = [
+  let names: [str; 70] = [
     "transfer-inspect", "snapshot", "check-engine", "check-limits", "local-model-scan", "system-resources",
-    "worktree-status", "worktree-list", "folder-status", "worktree-prep-view", "branch-view",
-    "worktree-merge-view", "copy-view", "inspect-folder-scope", "inspect-imported-folders",
-    "list-chat-folder-projects", "request-receipt", "list-prepared", "list-prepared-all", "command-allows-list",
-    "browser-capture", "session-images", "source-view", "session-children", "local-handoff-draft",
-    "reply-summary-list", "reply-summary-get", "reply-summary-settings", "pane-sets-read", "role-policy-read",
-    "new-chat-default-read", "engine-auto-update-state", "auto-compact-read", "schedule-list", "list-effects",
-    "schedule-local-log", "task-state-get", "task-state-detail-get", "task-dry-run-get", "task-shot-get",
-    "skills-list", "lair-custom-skills-list", "skills-off-list", "delegation-view", "delegation-steer-text",
-    "cli-overview", "engine-import-sources", "engine-import-list", "migrate-scan-start", "migrate-scan-read",
-    "migrate-scan-continue", "migrate-scan-cancel", "migrate-scan-main", "migrate-work-threads",
-    "migrate-work-checkup", "migrate-work-rule", "migrate-mcp-scan", "migrate-rules-scan",
-    "migrate-rules-preview", "migrate-memory-scan", "migrate-memory-paste", "migrate-archive-sources",
-    "migrate-archive-conversations", "migrate-archive-read", "migrate-run-read", "migrate-history",
-    "migrate-undo-preview", "import-summary-preview", "import-card-folder"];
-  let mut i: i64 = 0;
+    "worktree-status", "worktree-list", "folder-status", "worktree-prep-view", "branch-view", "worktree-merge-view",
+    "copy-view", "inspect-folder-scope", "inspect-imported-folders", "list-chat-folder-projects", "request-receipt",
+    "list-prepared", "list-prepared-all", "command-allows-list", "browser-capture", "session-images", "source-view",
+    "session-children", "local-handoff-draft", "reply-summary-list", "reply-summary-get", "reply-summary-settings",
+    "pane-sets-read", "role-policy-read", "new-chat-default-read", "engine-auto-update-state", "auto-compact-read",
+    "recovery-read", "schedule-list", "list-effects", "schedule-local-log", "task-state-get",
+    "task-state-detail-get", "task-dry-run-get", "task-shot-get", "skills-list", "lair-custom-skills-list",
+    "skills-off-list", "delegation-view", "delegation-steer-text", "cli-overview", "engine-import-sources",
+    "engine-import-list", "migrate-scan-start", "migrate-scan-read", "migrate-scan-continue", "migrate-scan-cancel",
+    "migrate-scan-main", "migrate-work-threads", "migrate-work-checkup", "migrate-work-rule", "migrate-mcp-scan",
+    "migrate-rules-scan", "migrate-rules-preview", "migrate-memory-scan", "migrate-memory-paste",
+    "migrate-archive-sources", "migrate-archive-conversations", "migrate-archive-read", "migrate-run-read",
+    "migrate-history", "migrate-undo-preview", "import-summary-preview", "import-card-folder"];
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if same(kind, names[i]) {
@@ -69,9 +69,9 @@ fn read_mark_kind(kind: str) -> bool
   ensures !result || len(kind) > 0
 {
   let names: [str; 2] = ["mark-seen", "mark-all-seen"];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if same(kind, names[i]) {
@@ -96,10 +96,11 @@ pub fn classify_app_request_kind(kind: str) -> Group
   return Group::Change;
 }
 
-// HOST_ADMIN_ACTIONS (host-admin.ts:3-28) as the callers read it: 0 when not an own key (request-gate.ts:203,
-// remote-channels/host-admin.ts:64 and guest-mode.ts:1212 use hasOwnProperty / Object.hasOwn), 1 'view', 2 'change'.
-pub fn host_admin_level(action: str) -> i64
-  ensures 0 <= result && result <= 2
+// HOST_ADMIN_ACTIONS (host-admin.ts:3-28) as the callers read it: None when not an own key (request-gate.ts:203,
+// remote-channels/host-admin.ts:64 and guest-mode.ts:1212 use hasOwnProperty / Object.hasOwn), else its 'view' / 'change'.
+pub enum Access { View, Change }
+
+pub fn host_admin_level(action: str) -> Option<Access>
 {
   let keys: [str; 22] = [
     "status", "audit-list", "org-policy", "oidc-set", "oidc-remove", "oidc-test", "audit-export", "host-options",
@@ -107,18 +108,22 @@ pub fn host_admin_level(action: str) -> i64
     "cli-uninstall", "people-list", "invite-create", "invite-revoke", "person-set-role", "person-set-run",
     "person-remove-project", "person-remove"
   ];
-  let levels: [i64; 22] = [1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2];
-  let mut i: i64 = 0;
+  let change: [bool; 22] = [false, false, true, true, true, true, true, true, true, true, false, true, false, true,
+    true, false, true, true, true, true, true, true];
+  let mut i: usize = 0;
   while i < len(keys)
-    invariant 0 <= i && i <= len(keys)
+    invariant i <= len(keys)
     decreases len(keys) - i
   {
     if string_eq(action, keys[i]) {
-      return levels[i];
+      if change[i] {
+        return Some(Access::Change);
+      }
+      return Some(Access::View);
     }
     i = i + 1;
   }
-  return 0;
+  return None;
 }
 
 // ---------------------------------------------------------------- readAction
@@ -180,9 +185,9 @@ fn view_channel(c: str) -> bool
     "remote:version-copy", "remote:last-restore", "lair:watch-workspace", "lair:watch-file",
     "lair:terminal-shells", "lair:terminal-list", "lair:terminal-status", "remote:pc-presence",
     "remote:theme-read", "remote:app-command-reply", "lair:terminal-command"];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if same(c, names[i]) {
@@ -214,9 +219,9 @@ fn change_channel(c: str) -> bool
     "remote:pick", "lair:attach-workspace-files", "lair:attach-folder-files", "remote:theme-asset-read",
     "remote:theme-transfer", "remote:theme-request", "remote:theme-package", "lair:terminal-create",
     "lair:terminal-kill"];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if same(c, names[i]) {
@@ -233,9 +238,9 @@ fn pc_look_channel(c: str) -> bool
   let names: [str; 9] = [
     "lair:capture-state", "lair:board-list-windows", "lair:records-import-inspect", "lair:records-result",
     "lair:records-restore-inspect", "lair:build-diagnostics", "remote:logs", "remote:browse", "lair:list-folder"];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if same(c, names[i]) {
@@ -258,9 +263,9 @@ fn app_view_channel(c: str) -> bool
     "lair:remote-ssh-status", "lair:remote-ssh-keys", "lair:remote-cloudflare-status", "lair:remote-status",
     "lair:remote-check", "lair:remote-ssh-public-key", "lair:dictation-model-status", "lair:theme-asset-stage",
     "lair:theme-import-file-inspect"];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if same(c, names[i]) {
@@ -298,9 +303,9 @@ fn app_change_channel(c: str) -> bool
     "lair:remote-host-forget", "lair:remote-ssh-key-create", "lair:remote-open-permission-settings",
     "lair:remote-secure-screen-off", "lair:dictation-model-download", "lair:dictation-model-delete",
     "lair:dictation-model-cancel", "lair:theme-export-file", "lair:theme-import-file"];
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if same(c, names[i]) {
@@ -338,7 +343,8 @@ fn mode_preview(a: Args) -> bool {
 }
 
 fn admin_view(a: Args) -> bool {
-  return match a.kind { Some(k) => host_admin_level(k) == 1, None => host_admin_level("") == 1 };
+  let level: Option<Access> = match a.kind { Some(k) => host_admin_level(k), None => host_admin_level("") };
+  return match level { Some(l) => l == Access::View, None => false };
 }
 
 fn view_or_change(view: bool) -> Group {
@@ -906,12 +912,12 @@ fn space_at(t: str, k: usize) -> usize
   ensures result <= 3 && k + result <= len(t)
 {
   let n: usize = len(t);
-  let c: i64 = i64(t[k]);
+  let c: u8 = t[k];
   if c == 32 || (c >= 9 && c <= 13) { return 1; }
   if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
   if k + 2 < n {
-    let d: i64 = i64(t[k + 1]);
-    let e: i64 = i64(t[k + 2]);
+    let d: u8 = t[k + 1];
+    let e: u8 = t[k + 2];
     if (c == 225 && d == 154 && e == 128)
       || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
       || (c == 226 && d == 129 && e == 159)
@@ -927,12 +933,12 @@ fn space_before(t: str, lo: usize, hi: usize) -> usize
   requires lo < hi && hi <= len(t)
   ensures result <= 3 && lo + result <= hi
 {
-  let c: i64 = i64(t[hi - 1]);
+  let c: u8 = t[hi - 1];
   if c == 32 || (c >= 9 && c <= 13) { return 1; }
   if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
   if hi - lo >= 3 {
-    let a: i64 = i64(t[hi - 3]);
-    let d: i64 = i64(t[hi - 2]);
+    let a: u8 = t[hi - 3];
+    let d: u8 = t[hi - 2];
     if (a == 225 && d == 154 && c == 128)
       || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
       || (a == 226 && d == 129 && c == 159)

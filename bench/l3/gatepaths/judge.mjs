@@ -38,9 +38,9 @@ if (casesPath === '--tables') {
 const hx = s => 'x' + Buffer.from(s, 'utf8').toString('hex');
 const ox = s => (typeof s === 'string' ? hx(s) : '-');
 const fl = b => (b ? '1' : '0');
-const GROUP = { view: 'V', change: 'C', 'read-mark': 'R', 'pc-look': 'P' };
-const letter = x => (x === undefined ? '-' : GROUP[x]);
-const CODE = { 'unknown-action': 2, 'view-only': 3, 'pc-only': 4, participant: 1 };
+const GROUPS = new Set(['view', 'change', 'read-mark', 'pc-look']);
+const group = x => { if (x === undefined) return '-'; if (!GROUPS.has(x)) throw new Error('bad group ' + x); return x; };
+const REFUSALS = new Set(['unknown-action', 'view-only', 'pc-only', 'participant']);
 const project = p => ({ id: p.id, path: p.path, realPath: p.real });
 const projLine = ps => `${ps.length}${ps.map(p => ` ${hx(p.id)},${hx(p.path)},${hx(p.real)}`).join('')}`;
 let kd1 = 0;
@@ -60,17 +60,18 @@ function argsFacts(req) {
 
 function one(c) {
   switch (c.k) {
-    case 'K': return [letter(gate.classifyAppRequestKind(c.s)), `K ${hx(c.s)}`];
-    case 'R': return [letter(gate.readAction({ kind: c.kind, mode: c.mode })), `R ${hx(c.kind)} ${fl(c.mode === 'preview')}`];
-    case 'L': return [letter(gate.channelGroup(c.channel, [c.req])), `L ${hx(c.channel)} ${argsFacts(c.req)}`];
+    case 'K': return [group(gate.classifyAppRequestKind(c.s)), `K ${hx(c.s)}`];
+    case 'A': return [Object.hasOwn(HOST_ADMIN_ACTIONS, c.s) ? HOST_ADMIN_ACTIONS[c.s] : '-', `A ${hx(c.s)}`];
+    case 'R': return [group(gate.readAction({ kind: c.kind, mode: c.mode })), `R ${hx(c.kind)} ${fl(c.mode === 'preview')}`];
+    case 'L': return [group(gate.channelGroup(c.channel, [c.req])), `L ${hx(c.channel)} ${argsFacts(c.req)}`];
     case 'I': return [fl(gate.isRegisteredRemoteChannel(c.channel)) === '1' ? 'T' : 'F', `I ${hx(c.channel)}`];
     case 'V': {
       const origin = c.remote
         ? { kind: 'remote', permission: c.full ? 'full' : 'view-only', participant: c.part ? { generation: 1 } : undefined, deviceKind: c.phone ? 'phone' : 'desktop', ctx: { webTrusted: c.web }, doorInstanceId: 'door' }
         : { kind: 'window' };
-      let verdict = 0;
-      try { g.assertAppActionChannel(origin, c.channel, [c.req]); } catch (e) { if (!(e.code in CODE)) throw e; verdict = CODE[e.code]; }
-      return [String(verdict), `V ${fl(c.remote)} ${fl(c.part)} ${fl(c.full)} ${fl(c.phone)} ${fl(c.web)} ${hx(c.channel)} ${argsFacts(c.req)}`];
+      let verdict = 'pass';
+      try { g.assertAppActionChannel(origin, c.channel, [c.req]); } catch (e) { if (!REFUSALS.has(e.code)) throw e; verdict = e.code; }
+      return [verdict, `V ${fl(c.remote)} ${fl(c.part)} ${fl(c.full)} ${fl(c.phone)} ${fl(c.web)} ${hx(c.channel)} ${argsFacts(c.req)}`];
     }
     case 'O': return [gate.outsideRecordsRefused({ permission: c.full ? 'full' : 'view-only', participant: c.part ? {} : undefined }) ? 'T' : 'F', `O ${fl(c.full)} ${fl(c.part)}`];
     case 'S': return [g[['RUN_KINDS', 'RUN_PROVIDERS', 'SESSION_READS', 'FILE_TARGET_CHANNELS', 'PROJECT_VIEW_ACTIONS', 'PROJECT_EDIT_ACTIONS', 'COLLAB_CHANNELS'][c.n]].has(c.s) ? 'T' : 'F', `S ${c.n} ${hx(c.s)}`];
