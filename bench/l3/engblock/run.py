@@ -1,14 +1,14 @@
-"""LMAP-DU runner: generated cases (boundaries + random) judged by Node on the Lair source at 74dc1179, hand Rust and
+"""LMAP-AAO runner: generated cases (fixed + random) judged by Node on the Lair source at LAIR_COMMIT, hand Rust and
 Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf smoke cells (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, difflib, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '74dc1179'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
@@ -25,63 +25,19 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/engblock.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# contracts.ts 472-473 (ENGINE_IDS, ACP_ENGINE_IDS), engines.ts 7-9 (isAcpEngine), engine-blocked.ts 9-13
-# (terminalLoginCommand) and 23-39 (engineBlockedError), engine-active-count.ts 19-35 (engineRunCount). Types sit in
-# type positions only and are stripped. PRELUDE stubs what engine-blocked.ts imports or defines beside the judged lines
-# (texts and module state, not ported): each stub tags its result so judge.mjs reads the verdict.
-CONTRACTS = 'src/shared/contracts.ts'
-ENGINES = 'src/logic/engines.ts'
-BLOCKED = 'src/backend/engine-blocked.ts'
-COUNT = 'src/backend/engine-active-count.ts'
-PIECES = [
-    (CONTRACTS, "export const ENGINE_IDS: readonly EngineId[] = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (CONTRACTS, "export const ACP_ENGINE_IDS: readonly AcpEngineId[] = ['opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor'];"),
-    (ENGINES, '''export function isAcpEngine(id: string): id is AcpEngineId {
-  return (ACP_ENGINE_IDS as readonly string[]).includes(id);
-}'''),
-    (BLOCKED, '''/** 터미널에서 로그인하는 엔진의 명령. ACP 는 엔진 상태가 알린 명령이 먼저이고 없으면 그 엔진 정의의 명령이다. */
-function terminalLoginCommand(id: EngineId, info: EngineInfo): string {
-  if (isAcpEngine(id)) return info.loginCommand ?? AGENTS[id].loginCommand;
-  return id === 'codex' ? 'codex login' : id === 'claude' ? 'claude' : id;
-}'''),
-    (BLOCKED, '''/** 엔진이 막힌 까닭의 거절 오류. 설치 중이면 installingError, 로그인 필요면 다국어 키를 실은 WireError, 나머지는 지금 문장 그대로. */
-export function engineBlockedError(id: EngineId, info: EngineInfo, appLogin: boolean): Error {
-  if (engineInstallOnlyJob(id)) return installingError(id);
-  const label = ENGINE_LABELS[id];
-  // 지정한 경로가 실패한 때는 설치가 아니라 그 경로와 되돌리기 안내를 보인다.
-  if (info.locate?.explicitUnusable) return detailNotSentError(info);
-  if (info.state === 'missing') {
-    const text = `${withJosa(label, '을/를')} 찾지 못해 보내지 않았어. 설치한 뒤 설정에서 다시 확인해 줘. (${info.detail})`;
-    if (!info.detailI18n) return new Error(text);
-    return new WireError(wire('wireEngine.blocked.missing', { subject: withJosa(label, '을/를'), ...{ name: label }, detail: wireLocal(info.detailI18n, info.detail, 'ko'), ...{ detailEn: wireLocal(info.detailI18n, info.detail, 'en') } }), text);
-  }
-  if (info.state === 'login-required') {
-    if (appLogin) return new WireError(id === 'grok' ? wire('wireEngine.blocked.loginGrok') : wire('wireEngine.blocked.loginInApp', { name: label }));
-    return new WireError(wire('wireEngine.blocked.loginTerminal', { name: label, command: terminalLoginCommand(id, info) }));
-  }
-  return detailNotSentError(info);
-}'''),
-    (COUNT, '''/** 그 엔진으로 도는 요청 수와, 그 엔진을 쓰는 도는 위임 수(작업자를 띄우기 전 준비 중이라 자식 수에 안 잡히는 것 포함)를 더한 값.
- *  위임 엔진은 기록에서 읽는다. 한도 넘김은 기록(조사·생성은 위임의 엔진, 쓰기는 후보마다의 엔진)을 새 대상으로 바꾸므로 지금 엔진을 따라간다. 명령 위임은 엔진이 없다. */
-export function engineRunCount<S extends CountSession>(engine: EngineId, deps: EngineRunCountDeps<S>): number {
-  let count = 0;
-  for (const [sessionId, run] of deps.active) {
-    const session = deps.session(sessionId);
-    const turn = run.turnId ? session?.turns.find(item => item.id === run.turnId) : undefined;
-    if ((turn?.execution?.engine ?? (session ? deps.engineOf(session) : undefined)) === engine) count += 1;
-  }
-  for (const [id, run] of deps.delegations) {
-    const item = deps.session(run.sessionId)?.delegations?.find(entry => entry.id === id);
-    if (!item) continue;
-    const engines = item.write ? item.write.attempts.filter(attempt => attempt.status === 'preparing' || attempt.status === 'running').map(attempt => attempt.engine) : [item.engine];
-    if (engines.includes(engine)) count += 1;
-  }
-  return count;
-}'''),
+# (path, first line, last line, sha256 of those lines joined by "\n"): ENGINE_IDS and ACP_ENGINE_IDS, isAcpEngine,
+# terminalLoginCommand, engineBlockedError, engineRunCount. Types sit in type positions only and are stripped. PRELUDE
+# stubs what engine-blocked.ts imports or defines beside the judged lines: each stub tags its result so judge.mjs reads
+# the verdict.
+RANGES = [
+    ('src/shared/contracts.ts', 466, 467, 'f40720c4ee8a5e46db4c8d3f73ae9085abf37f4514596186250c76ae899df3de'),
+    ('src/logic/engines.ts', 7, 9, '1f75403b21029f319f0901980e76f1fec9efdb606f0a2373c065978a6193494f'),
+    ('src/backend/engine-blocked.ts', 9, 13, '5c066d89199547cbe9f56c9d67df9a6d560c4a030ac4d2ea2712575b9fcaa50a'),
+    ('src/backend/engine-blocked.ts', 23, 39, 'b3bebcc0648bbf6c417373faea2c19b030dfa69d6b907487f9a0c3da16bf835b'),
+    ('src/backend/engine-active-count.ts', 19, 35, 'b3a53b4cea7c05e40686c1191bc02ac751b94302dc66a9e058f30cf4dbb16556'),
 ]
-# AGENTS[id].loginCommand: src/backend/acp/agents.ts 146, 199, 218, 246, 262, 272 at 74dc1179 (host data; harness.rs has
-# the same strings, so the judged part is which source the command comes from).
+# AGENTS[id].loginCommand: src/backend/acp/agents.ts 146, 199, 218, 246, 262, 272 (host data; harness.rs has the same
+# strings, so the judged part is which source the command comes from).
 PRELUDE = '''export const CASE = { inst: null };
 const AGENTS = { opencode: { loginCommand: 'opencode auth login' }, kiro: { loginCommand: 'kiro-cli login' }, qwen: { loginCommand: 'qwen' },
   gemini: { loginCommand: 'gemini' }, copilot: { loginCommand: 'copilot login' }, cursor: { loginCommand: 'cursor-agent login' } };
@@ -98,27 +54,23 @@ EPILOGUE = 'export { terminalLoginCommand };'
 
 def source_text(path):
     if args.lair_copy:
-        return (Path(args.lair_copy) / path).read_text()
-    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
-                          check=True).stdout
+        return (Path(args.lair_copy) / path).read_text().replace('\r\n', '\n')
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, check=True).stdout.decode()
 
 
 def lair_copy():
-    """lair.ts: the stub prelude, then the judged lines as of LAIR_COMMIT (no spec.ts: the port has no known difference)"""
+    """lair.ts: the stub prelude, then the judged ranges as of LAIR_COMMIT, each checked by line number and sha256"""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
-        if path not in texts:
-            texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    (dst / 'lair.ts').write_text(PRELUDE + '\n\n' + '\n\n'.join(w for _, w in PIECES) + '\n\n' + EPILOGUE + '\n')
+    cuts = []
+    for path, first, last, digest in RANGES:
+        cut = '\n'.join(source_text(path).split('\n')[first - 1:last])
+        assert hashlib.sha256(cut.encode()).hexdigest() == digest, f'pinned Lair source mismatch: {path}:{first}-{last}'
+        cuts.append(cut)
+    print(f'source: {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
+    (dst / 'lair.ts').write_text(PRELUDE + '\n\n' + '\n\n'.join(cuts) + '\n\n' + EPILOGUE + '\n')
     return dst
 
 
@@ -199,9 +151,39 @@ def r_pins():
     return out
 
 
+def r_one(e, sessions, active, druns):
+    return {'p': 'R', 'e': e, 'sessions': sessions, 'active': active, 'druns': druns}
+
+
+def extra_fixed():
+    out = []
+    # every C0 control character in a turn id and in a reported login command
+    for k in range(32):
+        tid, text = 't' + chr(k), 'x' + chr(k) + 'y'
+        s = {'turns': [('t', 1), (tid, 4)], 'def': 0, 'delegs': None}
+        for e in (4, 1):
+            out.append(r_one(e, [s], [('s0', tid)], []))
+        out.append({'p': 'L', 'e': 4, 'rep': hx(text)})
+        out.append({'p': 'B', 'e': 9, 'inst': None, 'locate': None, 'state': 'login-required', 'app': False, 'rep': hx(text), 'i18n': False})
+    for e in range(10):
+        empty = {'turns': [], 'def': e, 'delegs': []}
+        # empty runs / turns / delegations / attempts; a run whose turn region is empty; write with no attempts
+        out.append(r_one(e, [empty], [], []))
+        out.append(r_one(e, [empty], [('s0', 't1')], []))
+        out.append(r_one(e, [{'turns': [], 'def': None, 'delegs': [('d1', e, [])]}], [], [('d1', 's0')]))
+        # every attempt status with a matching and a non-matching engine
+        for st in STATUSES:
+            for ae in (e, (e + 1) % 10):
+                out.append(r_one(e, [{'turns': [], 'def': None, 'delegs': [('d1', e, [(st, ae)])]}], [], [('d1', 's0')]))
+        # all ten engines with one run each
+        out.append(r_one(e, [{'turns': [], 'def': k, 'delegs': None} for k in range(10)], [(f's{k}', None) for k in range(10)], []))
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    cases = l_cases() + b_cases() + r_pins()
+    cases = l_cases() + b_cases() + r_pins() + extra_fixed()
+    print(f'fixed cases: {len(cases)} ({len(extra_fixed())} added by LMAP-AAO)')
     for _ in range(args.random):
         engines = r.choice([list(range(10)), [0, 1], [3, 4, 9], [r.randrange(10)]])
         cases.append(r_case(r, engines))
@@ -347,21 +329,20 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('acp_table', 'let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];', 'let codes: [i64; 6] = [4, 5, 6, 7, 8, 8];'),
-    ('reported_first', '    if has_reported != 0 {\n      return 0;', '    if has_reported == 0 {\n      return 0;'),
-    ('codex_claude', '  if engine == CODEX {\n    return 2;', '  if engine == CLAUDE {\n    return 2;'),
-    ('install_first', '  if install_only != 0 {\n    return 0;', '  if install_only != 0 && state != ST_MISSING {\n    return 0;'),
-    ('missing_login', 'if state == ST_MISSING {\n    return 2;', 'if state == ST_MISSING && app_login == 0 {\n    return 2;'),
-    ('grok_verdict', 'if engine == GROK {', 'if engine == CLAUDE {'),
-    ('default_engine', 'let mut e: i64 = run_default_engine[i];', 'let mut e: i64 = -1;'),
-    ('has_turn', 'if run_has_turn[i] != 0 {', 'if run_has_turn[i] == 0 {'),
-    ('turn_eq', 'string_eq(vec_get::<String>(turn_ids, j), vec_get::<String>(run_turn_id, i))',
-     'len(vec_get::<String>(turn_ids, j)) == len(vec_get::<String>(run_turn_id, i))'),
-    ('turn_fallback', 'if turn_engine[j] >= 0 {', 'if turn_engine[j] >= -1 {'),
-    ('first_match', '          break;\n        }\n        j = j + 1;', '        }\n        j = j + 1;'),
-    ('preparing', '(s == AT_PREPARING || s == AT_RUNNING)', '(s == AT_RUNNING)'),
-    ('running', '(s == AT_PREPARING || s == AT_RUNNING)', '(s == AT_PREPARING)'),
-    ('write_found', 'if deleg_found[k] == FOUND_WRITE {', 'if deleg_found[k] == 1 {'),
+    ('acp_arm', 'Engine::Cursor => { return true; }', 'Engine::Cursor => { return false; }'),
+    ('reported_first', 'if has_reported {', 'if !has_reported {'),
+    ('codex_claude', 'if engine == Engine::Codex {\n        return LoginSource::CodexLogin;', 'if engine == Engine::Claude {\n        return LoginSource::CodexLogin;'),
+    ('install_first', 'if install_only {', 'if install_only && state != EngineState::Missing {'),
+    ('missing_login', 'if state == EngineState::Missing {', 'if state == EngineState::Missing && !app_login {'),
+    ('grok_verdict', 'if engine == Engine::Grok {', 'if engine == Engine::Claude {'),
+    ('default_engine', 'let mut e: Option<Engine> = run.default_engine;', 'let mut e: Option<Engine> = None;'),
+    ('has_turn', 'if run.has_turn {', 'if !run.has_turn {'),
+    ('turn_eq', 'if string_eq(other, id) {', 'if len(other) == len(id) {'),
+    ('turn_fallback', 'None => {}\n                    }\n                    break;', 'None => { e = None; }\n                    }\n                    break;'),
+    ('first_match', '                    break;\n', ''),
+    ('preparing', 'attempt.status == AttemptStatus::Preparing || attempt.status == AttemptStatus::Running', 'attempt.status == AttemptStatus::Running'),
+    ('running', 'attempt.status == AttemptStatus::Preparing || attempt.status == AttemptStatus::Running', 'attempt.status == AttemptStatus::Preparing'),
+    ('write_found', 'if item.found == Found::Write {', 'if item.found == Found::Plain {'),
 ]
 
 
@@ -389,36 +370,69 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, which):
+    """allocations and peak heap bytes of one pass, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', n, which], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, f'mem {n} {which} failed'
+    allocs, peak = map(int, out.split())
+    return allocs, peak, usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+
+
 def run_perf():
+    failed = False
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+            print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         for n in args.cells.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
             if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (smoke, loaded; hand and Pruv alternating, median ns per call over {args.rounds} '
-              f'rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<10} n={n:<7} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); failed = True; break
+            h, s = map(int, p.stdout.split())
+            (ha, hp, hr), (pa, pp, pr) = memory(exe, n, 'hand'), memory(exe, n, 'pruv')
+            print(f'rs/{backend} run_count n={n} smoke: {s / h:.3f}x ({h} ns hand, {s} ns Pruv); allocs {pa}/{ha}, '
+                  f'peak heap {pp}/{hp}, max RSS KB {pr}/{hr} (Pruv/hand)', flush=True)
+    return failed
+
+
+def normalize_hand(text):
+    """Hand Rust spelled as Pruv spells it; anything left over is a structure difference."""
+    text = re.sub(r'pub (\w+):', r'\1:', text)
+    text = text.replace('&Vec<', 'Vec<')
+    text = re.sub(r'let (\w+): &(\w+) = &(\w+)\[(\w+)\];', r'let \1: ref \2 = vec_get::<\2>(\3, i64(\4));', text)
+    text = re.sub(r'let (\w+): &str = &(\w+)\.(\w+);', r'let \1: ref str = \2.\3;', text)
+    text = text.replace('other == id', 'string_eq(other, id)')
+    return re.sub(r'(\w+)\.len\(\)', r'len(\1)', text)
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd_ = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd_)} in hand, '
-          + ('same names in the same order' if pv == hd_ else f'DIFFER {pv} != {hd_}'))
-    return pv != hd_
+    """Whole text (every fn and type, in order) after the spelling rules, then per fn the loop / allocation counts."""
+    strip = lambda t: re.sub(r'(?m)^\s*(?://|#!?\[)[^\n]*\n', '', t)
+    root, hand = strip(ROOT.read_text()), strip(HAND.read_text())
+    actual = re.sub(r'(?m)^\s*(?:requires|ensures|invariant|decreases) [^\n]*\n', '', root)
+    expected = normalize_hand(hand)
+    if actual.split() != expected.split():
+        diff = difflib.unified_diff(expected.split(), actual.split(), fromfile='hand', tofile='Pruv', lineterm='')
+        print('structure DIFFERS\n' + '\n'.join(list(diff)[:60]))
+        return True
+    names, types = r'(?m)^(?:pub )?fn (\w+)', r'(?m)^(?:pub )?(struct|enum) (\w+)'
+    fns, kinds = re.findall(names, hand), re.findall(types, hand)
+
+    def counts(source, name, allocations):
+        start = re.search(rf'(?m)^(?:pub )?fn {name}\b', source).start()
+        following = re.search(r'(?m)^(?:pub )?(?:fn|struct|enum) ', source[start + 4:])
+        body = source[start:start + 4 + following.start() if following else len(source)]
+        return len(re.findall(r'(?m)^\s*while ', body)), len(re.findall(allocations, body))
+
+    bad = fns != re.findall(names, root) or kinds != re.findall(types, root)
+    for name in fns:
+        bad |= (counts(hand, name, r'String::new\(|Vec::new\(|\.push\(|\.clone\(')
+                != counts(root, name, r'string_new\(|vec_new::|vec_push::|copy\('))
+    print(f'structure: {"DIFFERS" if bad else "0 differences"} ({len(fns)} fns, {len(kinds)} types)', flush=True)
+    return bad
 
 
 failed = check_structure()
@@ -429,5 +443,5 @@ if args.only in (None, 'cases', 'mutants'):
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)

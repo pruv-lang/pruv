@@ -1,10 +1,9 @@
-// LMAP-DU output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
-// run.py's lair copy holds lair.ts: a stub prelude (the imports engine-blocked.ts names: ENGINE_LABELS, withJosa, wire,
-// WireError, wireLocal, AGENTS, engineInstallOnlyJob, installingError, detailNotSentError, which build texts or read module
-// state and are not ported) then the exact source lines at 74dc1179 (src/shared/contracts.ts 472-473, src/logic/engines.ts
-// 7-9, src/backend/engine-blocked.ts 9-13 and 23-39, src/backend/engine-active-count.ts 19-35), asserted line by line, so
-// no Electron / node import of those files is loaded. Node strips the types and runs the lines as written. No spec.ts:
-// the port has no known difference (README).
+// LMAP-AAO output judge. Usage: node judge.mjs <lair module dir> <cases.json> -> one line per case on stdout.
+// Judged at Lair dc75b4738: src/shared/contracts.ts (ENGINE_IDS, ACP_ENGINE_IDS), src/logic/engines.ts (isAcpEngine),
+// src/backend/engine-blocked.ts (terminalLoginCommand, engineBlockedError), src/backend/engine-active-count.ts
+// (engineRunCount). run.py cuts those line ranges (asserted by number and sha256) into one scratch module behind a stub
+// prelude for what engine-blocked.ts imports (texts and module state, not ported), so no Electron / node import of those
+// files is loaded. Node strips the types and runs the lines as written. No known difference (README).
 // Encodings (harness.rs prints the same):
 //   L -> the login command, hex UTF-8 (`-` empty)
 //   B -> the verdict code (0 installing, 1 detail, 2 missing, 3 login grok, 4 login in-app, 5 login terminal), and for 5
