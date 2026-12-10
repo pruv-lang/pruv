@@ -1,122 +1,143 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-CI harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
-// (cell M = 100 requests x1000, L = 100,000 requests). The compiled Pruv module and hand Rust are the SOL / HAND path
-// slots. Every entry takes bool / i64 / `str` and returns bool, printed 0 / 1. Texts are hex of UTF-8 (`-` empty).
-// Case lines: R <kind is string> <kind> <refresh true> | G <kind is string> <kind> <seen code> |
-// F <kind> <settings assistant> <run as> <execution approval>.
+// LMAP-CI / LMAP-YZ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <entry>_<hand|pruv> <M|L>` times
+// one lane in its own process (M = 100 requests x1000, L = 100,000 requests; median of 21 passes, allocations and peak
+// heap of one pass). The compiled Pruv module and hand Rust are the SOL / HAND path slots; both have their own enums, so
+// each lane maps the case codes. Case lines (packets live only here; texts are `=` + hex of UTF-8, `-` is None):
+// R <kind> <refresh true> | G <kind> <seen code> | F <kind code> <settings assistant> <run as> <mode code>.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        let live = LIVE.fetch_add(l.size(), Relaxed) + l.size();
+        PEAK.fetch_max(live, Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size(), Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
 
-fn unhex(h: &str) -> String {
-    if h == "-" { return String::new(); }
+fn opt_text(w: &str) -> Option<String> {
+    if w == "-" { return None; }
+    let h = &w[1..];
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
-    String::from_utf8(b).unwrap()
+    Some(String::from_utf8(b).unwrap())
 }
-fn b(x: bool) -> u8 { x as u8 }
 fn flag(w: &str) -> bool { w == "1" }
+fn code(w: &str) -> usize { w.parse().unwrap() }
+
+// the enums of one lane, in declaration order
+macro_rules! codes {
+    ($m:ident, $name:ident) => {
+        mod $name {
+            use crate::$m::{ApprovalKind as K, ApprovalMode as M, Seen as S};
+            pub const SEEN: [S; 4] = [S::Other, S::True, S::TrueText, S::One];
+            pub const KINDS: [K; 10] = [K::Command, K::FileChange, K::Question, K::Elicitation, K::BrowserOrigin,
+                K::BrowserHandoff, K::BrowserAction, K::McpTool, K::AppAction, K::Other];
+            pub const MODES: [M; 4] = [M::Ask, M::Workspace, M::Full, M::Other];
+        }
+    };
+}
+codes!(hand, h_codes);
+codes!(sol, s_codes);
 
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     let (h, p) = match w[0] {
         "R" => {
-            let (s, k, r) = (flag(w[1]), unhex(w[2]), flag(w[3]));
-            (hand::request_raised_to_change(s, &k, r), sol::request_raised_to_change(s, &k, r))
+            let (k, r) = (opt_text(w[1]), flag(w[2]));
+            (hand::request_raised_to_change(k.as_deref(), r), sol::request_raised_to_change(&k, r))
         }
         "G" => {
-            let (s, k, c) = (flag(w[1]), unhex(w[2]), w[3].parse::<i64>().unwrap());
-            (hand::changes_raised_to_change(s, &k, c), sol::changes_raised_to_change(s, &k, c))
+            let (k, c) = (opt_text(w[1]), code(w[2]));
+            (hand::changes_raised_to_change(k.as_deref(), h_codes::SEEN[c]), sol::changes_raised_to_change(&k, s_codes::SEEN[c]))
         }
         "F" => {
-            let (k, sa, ra, e) = (unhex(w[1]), flag(w[2]), flag(w[3]), unhex(w[4]));
-            (hand::raise_to_full_allowed(&k, sa, ra, &e), sol::raise_to_full_allowed(&k, sa, ra, &e))
+            let (k, sa, ra, e) = (code(w[1]), flag(w[2]), flag(w[3]), code(w[4]));
+            (hand::raise_to_full_allowed(h_codes::KINDS[k], sa, ra, h_codes::MODES[e]),
+             sol::raise_to_full_allowed(s_codes::KINDS[k], sa, ra, s_codes::MODES[e]))
         }
         _ => panic!("bad case {line}"),
     };
-    format!("{}\t{}", b(h), b(p))
+    format!("{}\t{}", h as u8, p as u8)
 }
 
 // ---------------------------------------------------------------- perf
 fn xs(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; *s }
 
 // request kinds: the matched kinds, near misses (one byte off, short, long, case), other request kinds
-const KINDS: [&str; 16] = ["skills-list", "read-github", "skills-lisT", "read-githuB", "skills-lis", "read-githubs",
+const REQ_KINDS: [&str; 16] = ["skills-list", "read-github", "skills-lisT", "read-githuB", "skills-lis", "read-githubs",
     "Skills-list", "skills_list", "read_github", "status", "send", "sessions-list", "read-github-pr", "", "skills-list ",
     "결과-list"];
-// approval kinds: the two allowed, the other union members and near misses
-const AKINDS: [&str; 12] = ["command", "file-change", "question", "elicitation", "browser-origin", "browser-handoff",
-    "browser-action", "mcp-tool", "app-action", "commanD", "file-changes", "comman"];
-const MODES: [&str; 6] = ["ask", "workspace", "full", "ful", "fulL", "full "];
 
-struct Req { s: bool, k: String, r: bool, c: i64 }
-struct Ap { k: String, sa: bool, ra: bool, e: String }
+struct Req { k: Option<String>, r: bool, c: usize }
+struct Ap { k: usize, sa: bool, ra: bool, e: usize }
 
 fn perf_reqs(count: usize) -> Vec<Req> {
     let mut s: u64 = 0x9E3779B97F4A7C15;
     (0..count).map(|_| {
         let r = xs(&mut s);
-        Req { s: r % 8 != 0, k: KINDS[((r >> 8) % KINDS.len() as u64) as usize].to_string(), r: (r >> 16) % 2 == 0,
-              c: ((r >> 20) % 4) as i64 }
+        let k = REQ_KINDS[((r >> 8) % REQ_KINDS.len() as u64) as usize];
+        Req { k: if r % 8 != 0 { Some(k.to_string()) } else { None }, r: (r >> 16) % 2 == 0, c: ((r >> 20) % 4) as usize }
     }).collect()
 }
 
+// approval kinds: every union member and Other; every mode and Other
 fn perf_aps(count: usize) -> Vec<Ap> {
     let mut s: u64 = 0xD1B54A32D192ED03;
     (0..count).map(|_| {
         let r = xs(&mut s);
-        Ap { k: AKINDS[(r % AKINDS.len() as u64) as usize].to_string(), sa: (r >> 8) % 4 == 0, ra: (r >> 12) % 4 == 0,
-             e: MODES[((r >> 16) % MODES.len() as u64) as usize].to_string() }
+        Ap { k: (r % 10) as usize, sa: (r >> 8) % 4 == 0, ra: (r >> 12) % 4 == 0, e: ((r >> 16) % 4) as usize }
     }).collect()
 }
 
-fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
+// (median ns of 21 passes, allocations of one pass, peak heap above the inputs, checksum)
+fn timed(pass: impl Fn() -> u64) -> (u128, usize, usize, u64) {
+    black_box(pass());
+    let (a0, live) = (ALLOCS.load(Relaxed), LIVE.load(Relaxed));
+    PEAK.store(live, Relaxed);
+    let sum = black_box(pass());
+    let (allocs, peak) = (ALLOCS.load(Relaxed) - a0, PEAK.load(Relaxed) - live);
+    let mut times = [0u128; 21];
+    for t in times.iter_mut() {
+        let start = Instant::now();
+        black_box(pass());
+        *t = start.elapsed().as_nanos();
+    }
+    times.sort();
+    (times[10], allocs, peak, sum)
+}
 
-fn perf(rounds: usize, cell: &str) {
-    let (count, reps) = if cell == "M" { (100usize, 1000usize) } else { (100_000usize, 1usize) };
-    let reqs = perf_reqs(count);
-    let aps = perf_aps(count);
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("refresh_hand", Box::new(|| (0..reps).map(|_| reqs.iter().map(|q| hand::request_raised_to_change(black_box(q.s), black_box(&q.k), black_box(q.r)) as u64).sum::<u64>()).sum())),
-        ("refresh_pruv", Box::new(|| (0..reps).map(|_| reqs.iter().map(|q| sol::request_raised_to_change(black_box(q.s), black_box(&q.k), black_box(q.r)) as u64).sum::<u64>()).sum())),
-        ("seen_hand", Box::new(|| (0..reps).map(|_| reqs.iter().map(|q| hand::changes_raised_to_change(black_box(q.s), black_box(&q.k), black_box(q.c)) as u64).sum::<u64>()).sum())),
-        ("seen_pruv", Box::new(|| (0..reps).map(|_| reqs.iter().map(|q| sol::changes_raised_to_change(black_box(q.s), black_box(&q.k), black_box(q.c)) as u64).sum::<u64>()).sum())),
-        ("full_hand", Box::new(|| (0..reps).map(|_| aps.iter().map(|a| hand::raise_to_full_allowed(black_box(&a.k), black_box(a.sa), black_box(a.ra), black_box(&a.e)) as u64).sum::<u64>()).sum())),
-        ("full_pruv", Box::new(|| (0..reps).map(|_| aps.iter().map(|a| sol::raise_to_full_allowed(black_box(&a.k), black_box(a.sa), black_box(a.ra), black_box(&a.e)) as u64).sum::<u64>()).sum())),
-    ];
-    // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
-    for pair in lanes.chunks(2) {
-        let mut times = [Vec::new(), Vec::new()];
-        let mut allocs = [0u64, 0u64];
-        let mut sums = [0u64, 0u64];
-        for j in 0..2 { black_box((pair[j].1)()); }
-        for r in 0..rounds {
-            for o in 0..2 {
-                let j = (r + o) % 2;
-                let a0 = ALLOCS.load(Ordering::Relaxed);
-                let t = Instant::now();
-                sums[j] = black_box((pair[j].1)());
-                times[j].push(t.elapsed().as_nanos());
-                allocs[j] += ALLOCS.load(Ordering::Relaxed) - a0;
+macro_rules! lane {
+    ($name:ident, $codes:ident, $refresh:expr, $seen:expr, $full:expr) => {
+        fn $name(entry: &str, count: usize, reps: usize) -> (u128, usize, usize, u64) {
+            let reqs = perf_reqs(count);
+            let aps = perf_aps(count);
+            match entry {
+                "refresh" => timed(|| (0..reps).map(|_| reqs.iter().map(|q| $refresh(black_box(&q.k), black_box(q.r)) as u64).sum::<u64>()).sum()),
+                "seen" => timed(|| (0..reps).map(|_| reqs.iter().map(|q| $seen(black_box(&q.k), black_box($codes::SEEN[q.c])) as u64).sum::<u64>()).sum()),
+                "full" => timed(|| (0..reps).map(|_| aps.iter().map(|a| $full(black_box($codes::KINDS[a.k]), black_box(a.sa), black_box(a.ra), black_box($codes::MODES[a.e])) as u64).sum::<u64>()).sum()),
+                _ => panic!("bad entry"),
             }
         }
-        for j in 0..2 {
-            let (name, m, al, sum) = (pair[j].0, median(times[j].clone()), allocs[j] / rounds as u64, sums[j]);
-            println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"allocs_per_round\":{al},\"check\":{sum}}}");
-        }
-    }
+    };
 }
+lane!(on_hand, h_codes, |k: &Option<String>, r| hand::request_raised_to_change(k.as_deref(), r),
+    |k: &Option<String>, s| hand::changes_raised_to_change(k.as_deref(), s), hand::raise_to_full_allowed);
+lane!(on_pruv, s_codes, sol::request_raised_to_change, sol::changes_raised_to_change, sol::raise_to_full_allowed);
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -125,7 +146,12 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <M|L>"),
+        "perf" => {
+            let (entry, who) = args[2].split_once('_').unwrap();
+            let (count, reps) = if args[3] == "M" { (100, 1000) } else { (100_000, 1) };
+            let (ns, allocs, peak, check) = if who == "hand" { on_hand(entry, count, reps) } else { on_pruv(entry, count, reps) };
+            println!("{{\"ns\":{ns},\"allocs\":{allocs},\"peak_heap\":{peak},\"check\":{check}}}");
+        }
+        _ => panic!("usage: cases <file> | perf <entry>_<hand|pruv> <M|L>"),
     }
 }

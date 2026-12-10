@@ -1,44 +1,44 @@
-"""LMAP-CI runner: generated cases (boundaries + random) judged by Node on the Lair source at cabeafa5
+"""LMAP-CI / LMAP-YZ runner: generated cases (boundaries + fixed + random) judged by Node on the Lair source at dc75b4738
 (src/logic/request-raise.ts and src/logic/approval-raise-offer.ts, both whole), hand Rust and Pruv compared on rs/rust and
 rs/llvm; mutants of root.pruv; a structure check; perf cells against hand (each entry M = 100 requests x1000,
-L = 100,000 requests). The judge gets JS values; run.py reads them as the host does (kind is a string, refresh === true,
-the seen code, the session fields' truthiness) and the harness gets those codes. Params bool / i64 / `str`, results bool:
-every case runs on both back ends.
+L = 100,000 requests). The judge gets JS values; run.py reads them as the host does (the kind text or None, refresh ===
+true, Seen, the session fields' truthiness, the union texts as enum codes) and the harness gets those.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
-          [--no-verify] [--mutants a:b]"""
+          [--no-verify] [--mutants a:b] [--compiler PATH]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, math, random, re, shutil, subprocess
+import argparse, hashlib, json, math, os, platform, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'cabeafa5'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 REQ = 'src/logic/request-raise.ts'
 OFFER = 'src/logic/approval-raise-offer.ts'
-spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
-c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+PAIRS = ('rust', 'llvm')
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
-ap.add_argument('--rounds', type=int, default=11)
+ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--cells', default='M,L', help='perf cells')
 ap.add_argument('--lair-copy', help=f'a folder holding {REQ} and {OFFER} at LAIR_COMMIT (lanes without the Lair repo)')
 ap.add_argument('--mutants', help='a slice a:b of MUTANTS')
+ap.add_argument('--compiler', default=os.environ.get('PRUVC_RS') or str(REPO / 'pruvc-rs/target/release/pruvc'))
 ap.add_argument('--no-verify', action='store_true', help='pass --no-verify to pruvc')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
-g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/raiseverdict.rs'
 
-# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 prefix of the lines joined by '\n' plus a final
-# '\n', the first line's text). Each range is asserted by number, text and hash, so a different file cannot pass.
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). No Lair text here.
 RANGES = [
-    (REQ, 1, 14, '7841cea85c11cf88', '// 인자에 따라 보기 줄이 바꾸기로 올라가는 앱 요청 판정 한 곳(B-108). 정책 표(src/shared/request-policy.ts)는 kind 마다 고정 칸만 두고,'),
-    (OFFER, 1, 13, '335174b100c3b5b3', '// 승인 카드의 "이 대화만 전체 허용으로 바꾸기"를 내놓을 수 있는 승인인지의 판정(docs/notes/b270-approval-owner-2026-10-22.md D4). 정의는 여기 한 곳이다.'),
+    (REQ, 1, 14, 'ae7f020c7120d4a2f2e9533500e660b6a9a39651755a2a2a69b3eb2c016b5ff4'),
+    (OFFER, 1, 13, 'b6c8ef2f89eab66bb3ab67d5538b512240424b4929e57793658ccf88ea94269f'),
 ]
 
 
@@ -55,14 +55,12 @@ def lair_copy():
         shutil.rmtree(dst)
     dst.mkdir()
     parts, count = [], 0
-    for f, a, b, h, first in RANGES:
-        lines = source_text(f).split('\n')
-        w = '\n'.join(lines[a - 1:b])
-        assert lines[a - 1] == first, (f, a, lines[a - 1][:60])
-        assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (f, a, b)
+    for f, a, b, h in RANGES:
+        w = '\n'.join(source_text(f).split('\n')[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
         parts.append(w)
         count += b - a + 1
-    print(f'source: {count} lines in {len(RANGES)} ranges ({REQ}, {OFFER}) match {LAIR_COMMIT} (number, first line, hash)')
+    print(f'source: {count} lines in {len(RANGES)} ranges ({REQ}, {OFFER}) match {LAIR_COMMIT} (line numbers, sha256)')
     (dst / 'lair.ts').write_text('\n'.join(parts) + '\n')
     return dst
 
@@ -78,7 +76,8 @@ def num(t):
 
 
 def hx(s):
-    return s.encode('utf-8').hex() or '-'
+    """The kind packet: `-` is None, else `=` + hex of UTF-8. A lone surrogate cannot reach a Rust String (host-side)."""
+    return '-' if s is None else '=' + s.encode('utf-8').hex()
 
 
 def b(x):
@@ -96,10 +95,11 @@ def field(v, name):
 
 def host_kind(v):
     k = field(v, 'kind')
-    return (True, k) if isinstance(k, str) else (False, '')
+    return k if isinstance(k, str) else None
 
 
 def host_seen(s):
+    """The Seen code: 0 Other, 1 True, 2 TrueText, 3 One."""
     if s is True:
         return 1
     if isinstance(s, str) and s == 'true':
@@ -107,6 +107,16 @@ def host_seen(s):
     if isinstance(s, dict) and 'num' in s and float(s['num']) == 1.0:
         return 3
     return 0
+
+
+# the union texts in the order of the enum variants; any other text maps to Other (the code after the last)
+UNION_KINDS = ['command', 'file-change', 'question', 'elicitation', 'browser-origin', 'browser-handoff', 'browser-action',
+               'mcp-tool', 'app-action']
+UNION_MODES = ['ask', 'workspace', 'full']
+
+
+def host_union(text, union):
+    return union.index(text) if text in union else len(union)
 
 
 def truthy(v):
@@ -142,18 +152,46 @@ TRUTH = [True, False, U, '', 'x', 'false', num('0'), num('-0'), num('NaN'), num(
 
 
 def r_case(v):
-    s, k = host_kind(v)
-    return ['R', [v]], f'R {b(s)} {hx(k)} {b(field(v, "refresh") is True)}'
+    return ['R', [v]], f'R {hx(host_kind(v))} {b(field(v, "refresh") is True)}'
 
 
 def g_case(v):
-    s, k = host_kind(v)
-    return ['G', [v]], f'G {b(s)} {hx(k)} {host_seen(field(v, "seen"))}'
+    return ['G', [v]], f'G {hx(host_kind(v))} {host_seen(field(v, "seen"))}'
 
 
 def f_case(kind, session, mode):
     return ['F', [kind, {'obj': session}, mode]], \
-        f'F {hx(kind)} {b(truthy(session.get("settingsAssistant", U)))} {b(truthy(session.get("runAs", U)))} {hx(mode)}'
+        f'F {host_union(kind, UNION_KINDS)} {b(truthy(session.get("settingsAssistant", U)))} ' \
+        f'{b(truthy(session.get("runAs", U)))} {host_union(mode, UNION_MODES)}'
+
+
+# fixed cases (GAPS LMAPWXWY-T1): characters random generators rarely make, around every matched name
+ODD = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']
+
+
+def odd_texts(names):
+    return [''] + [t for n in names for ch in ODD for t in (n + ch, ch + n)]
+
+
+def fixed_cases():
+    out = []
+    for k in odd_texts(['skills-list', 'read-github']):
+        out += [r_case({'obj': {'kind': k, 'refresh': True}}), g_case({'obj': {'kind': k, 'seen': True}})]
+    for o in ({}, {'kind': None}, {'kind': num('0')}, {'kind': False}, {'kind': {'obj': {}}}):
+        o = {**o, 'refresh': True, 'seen': True}
+        out += [r_case({'obj': o}), g_case({'obj': o})]
+    out += [r_case(None), g_case(None)]
+    allow = {'settingsAssistant': False, 'runAs': False}
+    for k in odd_texts(UNION_KINDS):
+        out.append(f_case(k, allow, 'ask'))
+    for m in odd_texts(UNION_MODES):
+        out.append(f_case('command', allow, m))
+    for k in UNION_KINDS:
+        for m in UNION_MODES:
+            for sa in (False, True):
+                for ra in (False, True):
+                    out.append(f_case(k, {'settingsAssistant': sa, 'runAs': ra}, m))
+    return out
 
 
 def gen_cases():
@@ -208,35 +246,47 @@ def gen_cases():
             if r.random() < 0.6:
                 s['runAs'] = r.choice(TRUTH)
             out.append(f_case(ak, s, md))
-    return out
+    fixed = fixed_cases()
+    print(f'cases: {len(out)} boundary + random, {len(fixed)} fixed')
+    return out + fixed
 
 
-def manifest(root):
-    root = Path(root)
-    if root == ROOT:
-        return MANIFEST
-    m = root.parent / 'pruv.json'
-    m.write_text(json.dumps({**json.loads(MANIFEST.read_text()), 'root': root.name}))
-    return m
+def tool(name):
+    return shutil.which(name) or str(Path.home() / '.cargo/bin' / name)
 
 
 def build(backend, tag, root=None):
-    root = root or ROOT
+    """root: optional mutant root.pruv. Returns (exe, diagnostics)."""
     out = WORK / tag
-    out.mkdir(exist_ok=True)
-    flags = ['--manifest', str(manifest(root))] + (['--no-verify'] if args.no_verify else [])
-    sol = g.compile_pruv('rs', str(root), str(out), backend, flags)
-    if sol['rc']:
-        return None, sol['errors'] or sol['stderr']
-    extra = []
-    if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'raiseverdict', str(out))
-        if err:
-            raise RuntimeError(err)
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir()
+    src = out / 'root.pruv'
+    src.write_text((root or ROOT).read_text(encoding='utf-8'), encoding='utf-8')
+    manifest = out / 'pruv.json'
+    shutil.copyfile(MANIFEST, manifest)
+    binding = out / 'solution.rs'
+    llvm = backend == 'llvm'
+    artifact = out / 'gen.ll' if llvm else binding
+    cmd = [args.compiler, str(src), '--manifest', str(manifest), '--backend', backend, '-o', str(artifact),
+           '--proof-cache', str(WORK / 'proof'), '--module-cache', str(WORK / 'modules')]
+    if llvm:
+        cmd += ['--rust-bindings', str(binding)]
+    if args.no_verify:
+        cmd += ['--no-verify']
+    p = subprocess.run(cmd, capture_output=True, encoding='utf-8')
+    if p.returncode:
+        return None, (p.stdout + p.stderr)[-1500:]
+    link = []
+    if llvm:
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        link = llvm_lto.bench_link_args(clang, artifact, REPO / 'pruvc/runtime.c', rustc=tool('rustc'))
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
+    harness.write_text((HERE / 'harness.rs').read_text(encoding='utf-8').replace('@SOL@', str(binding))
+                       .replace('@HAND@', str(HAND)), encoding='utf-8')
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([tool('rustc'), '-O', '--edition', '2021', str(harness), '-o', str(exe), *link],
+                       capture_output=True, encoding='utf-8')
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
     return exe, None
@@ -281,7 +331,7 @@ def run_cases(cases, expect):
     per = {}
     for cs in cases:
         per[cs[0]] = per.get(cs[0], 0) + 1
-    for _, backend in c.PAIRS:
+    for backend in PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
@@ -301,17 +351,23 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('refresh_off', '"skills-list") && refresh_true;', '"skills-list");'),
-    ('refresh_kind', 'string_eq(kind, "skills-list")', 'string_eq(kind, "skills-lisT")'),
-    ('refresh_string', '  return kind_is_string && string_eq(kind, "skills-list")', '  return string_eq(kind, "skills-list")'),
-    ('seen_kind', 'string_eq(kind, "read-github")', 'string_eq(kind, "read-githuB")'),
-    ('seen_true', '(seen == 1 || seen == 2 || seen == 3);', '(seen == 2 || seen == 3);'),
-    ('seen_text', '(seen == 1 || seen == 2 || seen == 3);', '(seen == 1 || seen == 3);'),
-    ('seen_one', '(seen == 1 || seen == 2 || seen == 3);', '(seen == 1 || seen == 2);'),
-    ('seen_any', '(seen == 1 || seen == 2 || seen == 3);', '(seen >= 0);'),
-    ('full_command', '(string_eq(kind, "command") ||', '(string_eq(kind, "comman") ||'),
-    ('full_file', '|| string_eq(kind, "file-change"))', '|| string_eq(kind, "question"))'),
-    ('full_mode', '!string_eq(execution_approval, "full")', '!string_eq(execution_approval, "ask")'),
+    ('refresh_off', 'return refresh_true && string_eq(k, "skills-list");', 'return string_eq(k, "skills-list");'),
+    ('refresh_kind', 'string_eq(k, "skills-list")', 'string_eq(k, "skills-lisT")'),
+    ('refresh_none', '    None => { return false; }\n  }\n}\n\n// value?.kind === \'read-github\'',
+     '    None => { return refresh_true; }\n  }\n}\n\n// value?.kind === \'read-github\''),
+    ('seen_kind', 'string_eq(k, "read-github")', 'string_eq(k, "read-githuB")'),
+    ('seen_true', 'string_eq(k, "read-github") && (seen == Seen::True || ', 'string_eq(k, "read-github") && ('),
+    ('seen_text', '"read-github") && (seen == Seen::True || seen == Seen::TrueText || ', '"read-github") && (seen == Seen::True || '),
+    ('seen_one', ' || seen == Seen::One); }', '); }'),
+    ('seen_any', '"read-github") && (seen == Seen::True ||', '"read-github") && (seen == Seen::Other || seen == Seen::True ||'),
+    ('full_command', '  return (kind == ApprovalKind::Command ||', '  return (kind == ApprovalKind::Question ||'),
+    ('full_file', '|| kind == ApprovalKind::FileChange) && execution_approval != ApprovalMode::Full\n    &&',
+     '|| kind == ApprovalKind::Question) && execution_approval != ApprovalMode::Full\n    &&'),
+    ('full_other', '  return (kind == ApprovalKind::Command ||', '  return (kind == ApprovalKind::Other || kind == ApprovalKind::Command ||'),
+    ('full_mode', 'execution_approval != ApprovalMode::Full\n    && !settings_assistant && !run_as;',
+     'execution_approval != ApprovalMode::Ask\n    && !settings_assistant && !run_as;'),
+    ('full_workspace', 'execution_approval != ApprovalMode::Full\n    && !settings_assistant && !run_as;',
+     'execution_approval != ApprovalMode::Full && execution_approval != ApprovalMode::Workspace\n    && !settings_assistant && !run_as;'),
     ('full_sa', '    && !settings_assistant && !run_as;', '    && !run_as;'),
     ('full_ra', '    && !settings_assistant && !run_as;', '    && !settings_assistant;'),
 ]
@@ -341,33 +397,48 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
+def one_run(exe, lane, cell):
+    """One process: the harness's timed passes plus that process's max RSS (bytes) from /usr/bin/time."""
+    mac = platform.system() == 'Darwin'
+    p = subprocess.run(['/usr/bin/time', '-l' if mac else '-v', str(exe), 'perf', lane, cell], capture_output=True,
+                       text=True, timeout=1800)
+    if p.returncode:
+        raise RuntimeError(p.stderr[-500:])
+    j = json.loads(p.stdout)
+    if mac:
+        j['rss'] = int(re.search(r'(\d+)\s+maximum resident set size', p.stderr).group(1))
+    else:
+        j['rss'] = 1024 * int(re.search(r'Maximum resident set size \(kbytes\): (\d+)', p.stderr).group(1))
+    return j
+
+
 def run_perf():
-    for _, backend in c.PAIRS:
+    med = lambda v: sorted(v)[len(v) // 2]
+    for backend in PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
-        for n in args.cells.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<9} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+        print(f'rs/{backend} perf smoke, load {os.getloadavg()[0]:.1f} ({platform.system()}; median of {args.rounds} alternating '
+              'processes; ratio = Pruv / hand)')
+        for cell in args.cells.split(','):
+            for entry in ('refresh', 'seen', 'full'):
+                runs = {'hand': [], 'pruv': []}
+                for r in range(args.rounds):
+                    for who in (('hand', 'pruv') if r % 2 == 0 else ('pruv', 'hand')):
+                        runs[who].append(one_run(exe, f'{entry}_{who}', cell))
+                h, s = runs['hand'], runs['pruv']
+                ht, st = med([x['ns'] for x in h]), med([x['ns'] for x in s])
+                hr, sr = med([x['rss'] for x in h]), med([x['rss'] for x in s])
+                print(f"  {entry:<7} cell={cell} time {st / max(ht, 1):.3f} ({st}/{ht} ns) allocs {s[0]['allocs']}/{h[0]['allocs']} "
+                      f"peak_heap {s[0]['peak_heap']}/{h[0]['peak_heap']} rss {sr / hr:.3f} ({sr}/{hr})"
+                      f"{'' if s[0]['check'] == h[0]['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
 def check_structure():
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
+    pat = re.compile(r'^(?:pub )?(?:fn|enum|struct) (\w+)', re.M)
     pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
+    print(f'structure: {len(pv)} types + fns in root.pruv, {len(hd)} in hand, '
           + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
     return pv != hd
 
