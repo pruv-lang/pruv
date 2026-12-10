@@ -63,11 +63,6 @@ fn encode(text: &str) -> String {
 
 use port as output_types;
 
-#[cfg(policydiff_llvm)]
-fn port_text(value: port::pruv_owned::PruvText) -> String { value.into_string() }
-#[cfg(not(policydiff_llvm))]
-fn port_text(value: String) -> String { value }
-
 macro_rules! input_enum {
     ($name:ident, $ty:ident, {$($key:literal => $variant:ident),+ $(,)?}) => {
         fn $name(key: &str) -> (hand::$ty, port::$ty) {
@@ -107,12 +102,39 @@ macro_rules! account_output {
 fn identity(value: String) -> String { value }
 account_output!(hand_account, hand, AccountRef, identity, [Default], [Named]);
 account_output!(port_account, output_types, AccountRef, identity, [Default], [Named]);
-account_output!(hand_kind, hand, EmptyAccountKind, identity, [Main, Default, ChatDefault], [Rep, Chat]);
-account_output!(port_kind, output_types, EmptyAccountKind, identity, [Main, Default, ChatDefault], [Rep, Chat]);
+account_output!(hand_kind, hand, EmptyAccountKind, identity, [Auto], [Rep]);
+account_output!(port_kind, output_types, EmptyAccountKind, identity, [Auto], [Rep]);
 
-fn format_ids(ids: impl IntoIterator<Item = impl std::fmt::Debug>) -> String {
-    ids.into_iter().map(|id| format!("{id:?}")).collect::<Vec<_>>().join(",")
+macro_rules! diff_output {
+    ($name:ident, $m:ident) => {
+        fn $name(diff: $m::Diff) -> String {
+            let roles: Vec<&str> = diff.roles.iter().map(|id| match id {
+                $m::RoleId::Research => "Research",
+                $m::RoleId::Design => "Design",
+                $m::RoleId::Implement => "Implement",
+                $m::RoleId::Verify => "Verify",
+                $m::RoleId::Review => "Review",
+                $m::RoleId::Chores => "Chores",
+                $m::RoleId::Debate => "Debate",
+                $m::RoleId::Docs => "Docs",
+                $m::RoleId::Translate => "Translate",
+            }).collect();
+            let rules: Vec<&str> = diff.rules.iter().map(|key| match key {
+                $m::RuleKey::Frequency => "Frequency",
+                $m::RuleKey::ReviewRounds => "ReviewRounds",
+                $m::RuleKey::AllowWrite => "AllowWrite",
+                $m::RuleKey::MainApplies => "MainApplies",
+                $m::RuleKey::AllowedTargets => "AllowedTargets",
+                $m::RuleKey::Notes => "Notes",
+                $m::RuleKey::DelegationAccounts => "DelegationAccounts",
+                $m::RuleKey::StartFallback => "StartFallback",
+            }).collect();
+            format!("{}:{}:{}", diff.count, roles.join(","), rules.join(","))
+        }
+    };
 }
+diff_output!(hand_diff, hand);
+diff_output!(port_diff, output_types);
 
 fn cases() {
     let mut out = io::BufWriter::new(io::stdout().lock());
@@ -121,24 +143,21 @@ fn cases() {
         let mut fields = line.split_whitespace();
         let kind = fields.next().unwrap();
         let (hand, port) = match kind {
-            "inherited_account" | "empty_account_kind" => {
+            "inherited_account" => {
                 let rep = decode(fields.next().unwrap());
                 let (h, p) = layer(fields.next().unwrap());
                 let present = fields.next().unwrap().parse().unwrap();
                 let run_as = fields.next().unwrap().parse().unwrap();
                 let matches = fields.next().unwrap().parse().unwrap();
                 let account = decode(fields.next().unwrap());
-                if kind == "inherited_account" {
-                    (
-                        hand_account(hand::inherited_account(&rep, h, present, run_as, matches, &account)),
-                        port_account(port::inherited_account(&rep, p, present, run_as, matches, &account)),
-                    )
-                } else {
-                    (
-                        hand_kind(hand::empty_account_kind(&rep, h, present, run_as, matches, &account)),
-                        port_kind(port::empty_account_kind(&rep, p, present, run_as, matches, &account)),
-                    )
-                }
+                (
+                    hand_account(hand::inherited_account(&rep, h, present, run_as, matches, &account)),
+                    port_account(port::inherited_account(&rep, p, present, run_as, matches, &account)),
+                )
+            }
+            "empty_account_kind" => {
+                let rep = decode(fields.next().unwrap());
+                (hand_kind(hand::empty_account_kind(&rep)), port_kind(port::empty_account_kind(&rep)))
             }
             "target_text" => {
                 let (h, p) = engine(fields.next().unwrap());
@@ -147,13 +166,13 @@ fn cases() {
                 let speed = decode(fields.next().unwrap());
                 (
                     encode(&hand::target_text(h, &model, &effort, &speed)),
-                    encode(&port_text(port::target_text(p, &model, &effort, &speed))),
+                    encode(port::target_text(p, &model, &effort, &speed).as_str()),
                 )
             }
             "policy_diff" => {
-                let mut take = |size| (0..size).map(|_| decode(fields.next().unwrap())).collect();
-                let diff = hand::policy_diff(take(9), take(9), take(7), take(7));
-                (format!("{}:{}:{}", diff.count, format_ids(diff.roles), format_ids(diff.rules)), "-".to_owned())
+                let mut take = |size| (0..size).map(|_| decode(fields.next().unwrap())).collect::<Vec<String>>();
+                let (a, b, c, d) = (take(9), take(9), take(8), take(8));
+                (hand_diff(hand::policy_diff(&a, &b, &c, &d)), port_diff(port::policy_diff(&a, &b, &c, &d)))
             }
             _ => panic!("unknown case {kind}"),
         };
@@ -186,14 +205,16 @@ fn perf(lane: &str, cell: &str) {
                 }
             });
         }
-        ("hand", "policy_diff") => {
-            let before = "{}".to_owned(); // canonical strings are prepared on the host
-            let after = r#"{"use":"delegate"}"#.to_owned();
+        ("hand", "policy_diff") | ("pruv", "policy_diff") => {
+            // canonical strings are prepared on the host
+            let (before, after) = (vec!["{}".to_owned(); 9], vec![r#"{"use":"delegate"}"#.to_owned(); 9]);
+            let (old, new) = (vec!["{}".to_owned(); 8], vec!["true".to_owned(); 8]);
             measure(|| for _ in 0..100_000 {
-                black_box(hand::policy_diff(
-                    vec![before.clone(); 9], vec![after.clone(); 9],
-                    vec![before.clone(); 7], vec![after.clone(); 7],
-                ));
+                if lane == "hand" {
+                    black_box(hand::policy_diff(black_box(&before), black_box(&after), black_box(&old), black_box(&new)));
+                } else {
+                    black_box(port::policy_diff(black_box(&before), black_box(&after), black_box(&old), black_box(&new)));
+                }
             });
         }
         ("hand", "inherited_account") | ("pruv", "inherited_account") => {
@@ -205,7 +226,7 @@ fn perf(lane: &str, cell: &str) {
                 }
             });
         }
-        _ => panic!("unknown or off-gate cell {lane}/{cell}"),
+        _ => panic!("unknown cell {lane}/{cell}"),
     }
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Lair 5f14b25b policy decisions against a pinned Node oracle."""
+"""Check Lair dc75b4738 policy decisions against a pinned Node oracle."""
 import argparse
 from collections import Counter
 import hashlib
@@ -19,15 +19,13 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / "tests"))
 import llvm_lto
 
-COMMIT = "5f14b25b"
+COMMIT = "dc75b4738"
 LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
-VIEW = "src/renderer/role-policy-view.ts"
 RANGES = {
-    "src/shared/role-policy.ts": [(9, 9), (81, 81)],
-    "src/shared/contracts.ts": [(469, 469), (471, 471)],
-    VIEW: [(77, 93), (196, 200), (257, 261), (263, 268), (270, 273), (275, 282)],
+    "src/shared/role-policy.ts": [(9, 9), (68, 69)],
+    "src/shared/contracts.ts": [(472, 472), (474, 474)],
+    "src/renderer/role-policy-view.ts": [(80, 96), (199, 203), (260, 264), (266, 271), (273, 276), (278, 282)],
 }
-OFF_GATE = {"policy_diff"}
 BACKENDS = ("rust", "llvm")
 MUTANTS = [
     ("ignore_layer", "if layer == Layer::Session && has_session", "if has_session"),
@@ -36,8 +34,12 @@ MUTANTS = [
     ("ignore_engine", "&& !run_as && chat_matches {", "&& !run_as {"),
     ("inherit_rep_default_as_name", 'if string_eq(rep, "default") {', 'if string_eq(rep, "other") {'),
     ("inherit_chat_over_rep", 'if len(rep) != 0 { return AccountRef::Named', 'if len(rep) == 0 { return AccountRef::Named'),
-    ("global_is_default", "return EmptyAccountKind::Main;", "return EmptyAccountKind::Default;"),
-    ("chat_default_is_plain_default", "return EmptyAccountKind::ChatDefault;", "return EmptyAccountKind::Default;"),
+    ("auto_with_rep", "return EmptyAccountKind::Rep(string_from(rep));", "return EmptyAccountKind::Auto;"),
+    ("skip_start_fallback", "while k < 8\n", "while k < 7\n"),
+    ("entry_text_on_rules",
+     "!string_eq(vec_get::<String>(current_rules, i64(k)), vec_get::<String>(saved_rules, i64(k)))",
+     "!string_eq(entry_text(vec_get::<String>(current_rules, i64(k))), entry_text(vec_get::<String>(saved_rules, i64(k))))"),
+    ("count_roles_only", "usize(len(roles) + len(rules))", "usize(len(roles))"),
     ("empty_effort_separator", "if len(effort) != 0 {", "if len(effort) == 0 {"),
     ("drop_speed", "if len(speed) != 0 {", "if false {"),
     ("swap_engine_label", 'return "Codex";', 'return "Claude";'),
@@ -72,8 +74,6 @@ def run(argv, *, data=None, check=True):
 def source_text(path, staged=None):
     if staged is not None:
         return (staged / path).read_bytes().decode("utf-8")
-    if path == VIEW:
-        return (HERE / "ROLEPOLICY_SRC.ts").read_bytes().decode("utf-8")
     return run(["git", "-C", LAIR, "show", f"{COMMIT}:{path}"]).stdout
 
 
@@ -131,8 +131,7 @@ def build(root, backend, out):
                         .replace("@SOL@", str(binding)).replace("@HAND@", str(HERE / "hand/policydiff.rs")),
                         encoding="utf-8")
         exe = out / "runner"
-        config = ["--cfg", "policydiff_llvm"] if llvm else []
-        run([rustc, "--edition=2021", "-O", *config, main, "-o", exe, *link])
+        run([rustc, "--edition=2021", "-O", main, "-o", exe, *link])
     except (OSError, RuntimeError) as error:
         return None, str(error)
     return exe, ""
@@ -146,8 +145,7 @@ def compare(exe, cases):
     differences = Counter()
     for index, ((kind, _, expected), actual) in enumerate(zip(cases, output), 1):
         hand, port = actual.split("|")
-        expected_port = "-" if kind in OFF_GATE else expected
-        for lane, value, wanted in (("hand", hand, expected), ("pruv", port, expected_port)):
+        for lane, value, wanted in (("hand", hand, expected), ("pruv", port, expected)):
             if value != wanted:
                 differences[lane] += 1
                 if sum(differences.values()) <= 4:
@@ -195,13 +193,10 @@ def perf(exe, backend, rounds):
     print("| cell | backend | time ns hand/port | allocs hand/port | peak heap B hand/port | max RSS KiB hand/port |")
     print("|---|---|---|---|---|---|")
     for cell, size in (("target_text", "M"), ("policy_diff", "M"), ("inherited_account", "tiny")):
-        hand_only = cell in OFF_GATE
         samples = {"hand": [], "pruv": []}
         for index in range(rounds):
             lanes = ("hand", "pruv") if index % 2 == 0 else ("pruv", "hand")
             for lane in lanes:
-                if hand_only and lane == "pruv":
-                    continue
                 result = run(["/usr/bin/time", "-v", exe, "perf", lane, cell])
                 rss = int(re.search(r"Maximum resident set size \(kbytes\):\s*(\d+)", result.stderr)[1])
                 samples[lane].append([*map(int, result.stdout.split()), rss])
@@ -211,12 +206,9 @@ def perf(exe, backend, rounds):
             return [*(statistics.median(col) for col in columns[:3]), max(columns[3])]
 
         hand = metrics("hand")
-        if hand_only:
-            cells = [f"{value:g}/off-gate" for value in hand]
-        else:
-            port = metrics("pruv")
-            cells = [f"{h:g}/{p:g} ({p / h:.6f}x)" if h else f"{h:g}/{p:g}"
-                     for h, p in zip(hand, port)]
+        port = metrics("pruv")
+        cells = [f"{h:g}/{p:g} ({p / h:.6f}x)" if h else f"{h:g}/{p:g}"
+                 for h, p in zip(hand, port)]
         print(f"| {cell} {size} | rs/{backend} | " + " | ".join(cells) + " |")
 
 
@@ -249,7 +241,8 @@ def main():
             oracle = oracle_file(out, staged, pins)
             result = run([os.environ.get("NODE", "node"), HERE / "judge.mjs", oracle, args.seed, args.random])
             cases = [json.loads(line) for line in result.stdout.splitlines()]
-            print(f"Node oracle: {len(cases)} cases {dict(Counter(case[0] for case in cases))}", flush=True)
+            fixed = re.search(r"fixed cases: \d+", result.stderr)[0]
+            print(f"Node oracle: {len(cases)} cases ({fixed}) {dict(Counter(case[0] for case in cases))}", flush=True)
         failed = False
         builds = {}
         for backend in BACKENDS:
@@ -261,9 +254,8 @@ def main():
             builds[backend] = exe
             if args.only != "perf":
                 differences = compare(exe, cases)
-                port_count = sum(kind not in OFF_GATE for kind, _, _ in cases)
-                print(f"rs/{backend}: {len(cases)} hand, {port_count} Pruv, "
-                      f"{len(cases) - port_count} hand-only, {sum(differences.values())} differences", flush=True)
+                print(f"rs/{backend}: {len(cases)} hand, {len(cases)} Pruv, {sum(differences.values())} differences",
+                      flush=True)
                 failed |= bool(differences)
         if not failed and args.only in (None, "mutants"):
             failed = check_mutants(root, out, cases)

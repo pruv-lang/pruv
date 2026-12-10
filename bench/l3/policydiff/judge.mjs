@@ -7,6 +7,11 @@ const oracle = await import('data:text/javascript;base64,' + Buffer.from(source)
 const { ROLE_IDS, RULE_KEYS, ENGINE_LABELS, canon } = oracle;
 const hex = value => 'x' + Buffer.from(value).toString('hex');
 const emit = (kind, input, expected) => console.log(JSON.stringify([kind, [kind, ...input].join(' '), expected]));
+function emptyKind(rep) {
+    const kind = oracle.emptyAccountText('codex');
+    const kinds = { 'policy.accountRep': () => 'Rep:' + hex(rep), 'policy.accountAuto': () => 'Auto' };
+    emit('empty_account_kind', [hex(rep ?? '')], kinds[kind]());
+}
 const title = key => key[0].toUpperCase() + key.slice(1);
 const bit = value => value ? 'true' : 'false';
 
@@ -16,17 +21,9 @@ function accounts(rep, layer, present, runAs, engine, account, scope = false) {
     oracle.setContext({ rules: { delegationAccounts: { codex: rep } } }, data, scope);
     const input = [hex(rep ?? ''), layer, bit(present), bit(runAs), bit((engine ?? 'codex') === 'codex'), hex(account ?? '')];
     const inherited = oracle.inheritedAccount('codex');
-    emit('inherited_account', input, inherited === undefined ? 'Default' : 'Named:' + hex(inherited));
-    const kind = oracle.emptyAccountText('codex');
-    const name = oracle.accountName();
-    const kinds = {
-        'policy.accountRep': () => 'Rep:' + hex(rep),
-        'policy.accountMain': () => 'Main',
-        'policy.accountDefault': () => 'Default',
-        'policy.accountChat': () => name === 'policy.accountDefault' && account === undefined
-            ? 'ChatDefault' : 'Chat:' + hex(name === 'policy.accountDefault' ? 'default' : name),
-    };
-    emit('empty_account_kind', input, kinds[kind]());
+    // KD-1: the boundary spells an absent id as the empty string, so Lair's '' chat account reads as the default.
+    emit('inherited_account', input, !inherited ? 'Default' : 'Named:' + hex(inherited));
+    emptyKind(rep);
 }
 
 function target(engine, model, effort, speed) {
@@ -81,6 +78,55 @@ for (const [field, keys] of [['roles', ROLE_IDS], ['rules', RULE_KEYS]]) {
         }
     }
 }
+
+for (const layer of ['global', 'project', 'session']) {
+    for (const present of [false, true]) {
+        for (const runAs of [false, true]) {
+            for (const engine of ['codex', 'claude']) {
+                for (const rep of [undefined, '', 'default', 'name']) accounts(rep, layer, present, runAs, engine, 'chat');
+            }
+        }
+    }
+}
+const flags = [true, false, null, undefined];
+for (const left of flags) {
+    for (const right of flags) diff({ rules: { startFallback: left } }, { rules: { startFallback: right } });
+}
+
+// Fixed cases (LMAPWXWY-T1): odd characters in every text input. Raw lone surrogates stay host-side (the harness
+// reads UTF-8); inside canonical JSON they arrive escaped and are covered here.
+let emitted = 0;
+const log = console.log;
+console.log = line => { emitted++; log(line); };
+const odd = [...Array.from({ length: 32 }, (_, i) => String.fromCharCode(i)), '"', '\\', '\u2028', '\u2029', '\uFEFF'];
+for (const c of odd) {
+    for (const wrap of [text => c + text, text => text + c]) {
+        for (const rep of [wrap(''), wrap('default'), wrap('name')]) accounts(rep, 'session', true, false, 'codex', 'chat');
+        for (const account of [wrap(''), wrap('default'), wrap('chat')]) accounts('', 'session', true, false, 'codex', account);
+        target('codex', wrap('model'), 'high', 'raw');
+        target('codex', 'model', wrap('high'), 'raw');
+        target('codex', 'model', 'high', wrap('raw'));
+    }
+}
+for (const c of [...odd, '\uD800', '\uDC00']) {
+    for (const wrap of [text => c + text, text => text + c]) {
+        for (const text of [wrap(''), wrap('{}'), wrap('undefined')]) {
+            diff({ roles: { research: text }, rules: { notes: text } }, { roles: { research: '' }, rules: { notes: '' } });
+            diff({ roles: { docs: { [text]: 1 } }, rules: { startFallback: text } }, { roles: { docs: {} } });
+        }
+    }
+}
+accounts('', 'session', true, false, 'codex', '');
+target('codex', '', '', '');
+const every = value => ({
+    roles: Object.fromEntries(ROLE_IDS.map(key => [key, { [value]: 1 }])),
+    rules: Object.fromEntries(RULE_KEYS.map(key => [key, value])),
+});
+diff(every('a'), every('a'));
+diff(every('a'), every('b'));
+diff({}, {});
+console.log = log;
+console.error(`fixed cases: ${emitted}`);
 
 let state = Number(seed) >>> 0;
 function pick(n) {
