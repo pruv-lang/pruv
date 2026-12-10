@@ -37,8 +37,7 @@ kind numbers exist only in `harness.rs`.
 
 Where Pruv is spelled differently from the hand because the language asks for it:
 
-- **LMAPPLAN202-G1**: `shell_delegation_mark` cannot move `name` out of a match binder (`Some(move h.name)` is
-  refused), so it moves the binder into a local, moves the field out and restores it with an empty String; the hand
+- `shell_delegation_mark` writes `Some(h) => return Some(move h.name)` (FOLLOW-33, after GAPFIX-33); the hand
   writes `.map(|h| h.name)`.
 - LMAPPLAN176-G1: `Engine` is passed by value (the hand does the same).
 - No `if let` / let-else: `match` statements.
@@ -73,6 +72,11 @@ key list.
 - Mutants (rs/rust): 19/19 — 17 detected by cases, 2 rejected by the verifier (`lower_off`: ensures, `nest-end`:
   range obligation). `-S` in the env value-option list is dead in the TS too (env -S is taken before the option skip),
   so its mutant is equivalent and was replaced by `env_u`.
+
+FOLLOW-33 (2026-12-11, Mac; the match-binder workaround removed): structure diff 0, the same 13623 cases on rs/rust
+and rs/llvm with 0 unexplained differences, mutants 19/19. Perf smoke before and after on the same machine is the same
+within noise (mark M / L: rs/rust 1.059 / 1.050 → 1.053 / 1.053, rs/llvm 1.129 / 1.131 → 1.125 / 1.107); allocations,
+peak heap and max RSS are unchanged.
 
 ## Perf
 
