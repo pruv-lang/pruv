@@ -1,6 +1,6 @@
-// LMAP-EO output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>\t<aux>` line per
-// case. run.py's lair copy holds Lair 590e20c4 src/backend/path-compare.ts and project-relocate/map.ts as written (`.ts`
-// added to relative imports), and relocrows.ts: lines 36-286 of src/backend/store-relocate.ts (`type Json` through
+// LMAP-EO / LMAP-ZJ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>\t<aux>` line per
+// case. run.py's lair copy holds Lair dc75b4738 src/backend/path-compare.ts and project-relocate/map.ts as written (`.ts`
+// added to relative imports), and relocrows.ts: lines 36-285 of src/backend/store-relocate.ts (`type Json` through
 // relocateRows, pinned by sha256) after a preamble standing in for the imports (WireError / wire, withinPath) and
 // followed by an export line for the private pieces (mapText, mapPathItems, needles, narrow, insideKey, moveKeys).
 // spec_relocrows.ts is the same block with the spec withinPath of README.md KD-1 (both sides absolute); the spec map is
@@ -60,7 +60,7 @@ function fakeDb(c, log) {
     settings: (c.settings || []).map(r => ({ source_root: r.key, record: RECORD[r.rec] })),
     checkpoints: (c.checkpoints || []).map((r, k) => ({ seq: k + 1, key: r.key, record: RECORD[r.rec] })),
     gaps: (c.gaps || []).map(r => ({ key: r.key })),
-    browser: { browser_origins: [...(c.keys || [])], browser_action_grants: [], browser_risk_modes: [] },
+    browser: { browser_origins: [...(c.keys || [])], browser_action_grants: [] },
     app: c.app === undefined ? undefined : { record: RECORD[c.app] },
   };
   log.t = t;
