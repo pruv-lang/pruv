@@ -154,9 +154,9 @@ macro_rules! decide {
                 };
                 match $lane::engine_update_all(object, shape, &list) {
                     Err(_) => String::from("null"),
-                    Ok(()) if tag == 0 => String::from("{}"),
-                    Ok(()) => {
-                        let names: Vec<String> = $lane::engines_of(&list).into_iter()
+                    Ok(_) if tag == 0 => String::from("{}"),
+                    Ok(engines) => {
+                        let names: Vec<String> = engines.into_iter()
                             .map(|e| format!("\"{}\"", name!($lane, e))).collect();
                         format!("{{\"engines\":[{}]}}", names.join(","))
                     }
@@ -280,7 +280,7 @@ fn perf(mode: &Mode) {
             |i: usize| {
                 let list = black_box(&lists[i % 2]);
                 match $lane::engine_update_all(black_box(true), $lane::ListShape::Array, list) {
-                    Ok(()) => $lane::engines_of(list).len(),
+                    Ok(engines) => engines.len(),
                     Err(_) => 0,
                 }
             }
@@ -319,7 +319,15 @@ fn perf(mode: &Mode) {
     cell(mode, "system_resources_tiny", resources!(hand), resources!(pruv));
 
     let ten: Vec<String> = ["cursor", "codex", "cursor", "qwen", "codex", "kiro", "agy", "qwen", "grok", "cursor"].map(String::from).to_vec();
-    cell(mode, "engines_of_L", |_| hand::engines_of(black_box(&ten)).len(), |_| pruv::engines_of(black_box(&ten)).len());
+    macro_rules! update_ten {
+        ($lane:ident) => {
+            |_| match $lane::engine_update_all(black_box(true), $lane::ListShape::Array, black_box(&ten)) {
+                Ok(engines) => engines.len(),
+                Err(_) => 0,
+            }
+        };
+    }
+    cell(mode, "engines_of_L", update_ten!(hand), update_ten!(pruv));
 
     let models = ["qwen2.5-coder:32b-instruct-q4_K_M/library[1m]".to_string(), "qwen2.5-coder:32b-instruct-q4_K_M/library[1m]+".to_string()];
     let url = "http://127.0.0.1:11434/".to_string() + &"a".repeat(180);

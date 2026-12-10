@@ -10,10 +10,11 @@ pub enum PasteApp { Chatgpt, Claude, Gemini, Copilot, Perplexity, Other }
 pub enum Scope { Global, Project }
 pub enum Decision { Confirm, Cancel, Discard }
 pub enum SourceKind { Row, Paste }
+pub enum MemorySource { Row(id: TextField, row_id: TextField), Paste(app: Option<PasteApp>, text: TextField), Other }
 pub enum EnginesShape { Absent, Listed, Other }
 pub struct Thread { source: TextField, thread: TextField }
-pub enum ThreadList { Absent, Listed(count: usize), Other }
-pub struct Row { row_id: TextField, threads: ThreadList }
+pub enum RowThreads { Absent, Listed(threads: Vec<Thread>), Other }
+pub struct Row { row_id: TextField, threads: RowThreads }
 pub struct MemoryItem { key: TextField, scope: Option<Scope>, project: TextField, text: TextField, confirm: FlagField }
 pub struct PathItem { value: TextField, absolute: bool }
 pub enum DecideRead { Cancel, Discard, Confirm, ConfirmWithAccount }
@@ -626,31 +627,27 @@ pub fn memory_paste(app: TextField, text: TextField, offset: NumField) -> Result
     return Ok(OffsetKeep { offset: num_present(offset) });
 }
 
-pub fn memory_apply(source: Option<SourceKind>, id: TextField, row_id: TextField, app: Option<PasteApp>, text: TextField, items_shape: ListShape, items: Vec<MemoryItem>) -> Result<SourceKind, MemoryFail>
-    ensures is_ok(result) ==> is_some(source) && is_variant(items_shape, ListShape::Array) && 1 <= len(items) && len(items) <= 60
-    ensures is_ok(result) && is_variant(ok_val(result), SourceKind::Row) ==> !(!is_variant(id, TextField::Text) || len(variant_field(id, TextField::Text, value)) < 1) && !(is_variant(id, TextField::Text) && len(variant_field(id, TextField::Text, value)) > 64 && (forall k in 0..len(variant_field(id, TextField::Text, value)): variant_field(id, TextField::Text, value)[k] < 128)) && !(!is_variant(row_id, TextField::Text) || len(variant_field(row_id, TextField::Text, value)) < 1) && !(is_variant(row_id, TextField::Text) && len(variant_field(row_id, TextField::Text, value)) > 32 && (forall k in 0..len(variant_field(row_id, TextField::Text, value)): variant_field(row_id, TextField::Text, value)[k] < 128))
-    ensures is_ok(result) && is_variant(ok_val(result), SourceKind::Paste) ==> is_some(app) && is_variant(text, TextField::Text) && !(is_variant(text, TextField::Text) && len(variant_field(text, TextField::Text, value)) > 262144 && (forall k in 0..len(variant_field(text, TextField::Text, value)): variant_field(text, TextField::Text, value)[k] < 128))
+pub fn memory_apply(source: MemorySource, items_shape: ListShape, items: Vec<MemoryItem>) -> Result<SourceKind, MemoryFail>
+    ensures is_ok(result) ==> !is_variant(source, MemorySource::Other) && is_variant(items_shape, ListShape::Array) && 1 <= len(items) && len(items) <= 60
+    ensures is_ok(result) && is_variant(ok_val(result), SourceKind::Row) ==> is_variant(source, MemorySource::Row) && !(!is_variant(variant_field(source, MemorySource::Row, id), TextField::Text) || len(variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)) < 1) && !(is_variant(variant_field(source, MemorySource::Row, id), TextField::Text) && len(variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)) > 64 && (forall k in 0..len(variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)): variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)[k] < 128)) && !(!is_variant(variant_field(source, MemorySource::Row, row_id), TextField::Text) || len(variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)) < 1) && !(is_variant(variant_field(source, MemorySource::Row, row_id), TextField::Text) && len(variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)) > 32 && (forall k in 0..len(variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)): variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)[k] < 128))
+    ensures is_ok(result) && is_variant(ok_val(result), SourceKind::Paste) ==> is_variant(source, MemorySource::Paste) && is_some(variant_field(source, MemorySource::Paste, app)) && is_variant(variant_field(source, MemorySource::Paste, text), TextField::Text) && !(is_variant(variant_field(source, MemorySource::Paste, text), TextField::Text) && len(variant_field(variant_field(source, MemorySource::Paste, text), TextField::Text, value)) > 262144 && (forall k in 0..len(variant_field(variant_field(source, MemorySource::Paste, text), TextField::Text, value)): variant_field(variant_field(source, MemorySource::Paste, text), TextField::Text, value)[k] < 128))
     ensures is_ok(result) ==> (forall j in 0..len(items): is_variant(items[j].key, TextField::Text) && is_some(items[j].scope) && !is_variant(items[j].confirm, FlagField::Other))
 {
     let mut kind: SourceKind = SourceKind::Row;
     match source {
-        Some(chosen) => {
-            match chosen {
-                SourceKind::Row => {
-                    if !scan_id_ok(id) { return Err(MemoryFail::Source); }
-                    if !row_id_ok(row_id) { return Err(MemoryFail::Source); }
-                }
-                SourceKind::Paste => {
-                    match app {
-                        None => { return Err(MemoryFail::Source); }
-                        Some(_app) => {}
-                    }
-                    if !memory_text_ok(text) { return Err(MemoryFail::Source); }
-                    kind = SourceKind::Paste;
-                }
-            }
+        MemorySource::Row(id, row_id) => {
+            if !scan_id_ok(id) { return Err(MemoryFail::Source); }
+            if !row_id_ok(row_id) { return Err(MemoryFail::Source); }
         }
-        None => { return Err(MemoryFail::Source); }
+        MemorySource::Paste(app, text) => {
+            match app {
+                None => { return Err(MemoryFail::Source); }
+                Some(_app) => {}
+            }
+            if !memory_text_ok(text) { return Err(MemoryFail::Source); }
+            kind = SourceKind::Paste;
+        }
+        MemorySource::Other => { return Err(MemoryFail::Source); }
     }
     match items_shape {
         ListShape::Array => {}
@@ -662,9 +659,9 @@ pub fn memory_apply(source: Option<SourceKind>, id: TextField, row_id: TextField
     while i < n
         invariant i <= n && n == usize(len(items))
         invariant (forall j in 0..i64(i): is_variant(items[j].key, TextField::Text) && is_some(items[j].scope) && !is_variant(items[j].confirm, FlagField::Other))
-        invariant is_some(source)
-        invariant is_variant(kind, SourceKind::Row) ==> !(!is_variant(id, TextField::Text) || len(variant_field(id, TextField::Text, value)) < 1) && !(is_variant(id, TextField::Text) && len(variant_field(id, TextField::Text, value)) > 64 && (forall k in 0..len(variant_field(id, TextField::Text, value)): variant_field(id, TextField::Text, value)[k] < 128)) && !(!is_variant(row_id, TextField::Text) || len(variant_field(row_id, TextField::Text, value)) < 1) && !(is_variant(row_id, TextField::Text) && len(variant_field(row_id, TextField::Text, value)) > 32 && (forall k in 0..len(variant_field(row_id, TextField::Text, value)): variant_field(row_id, TextField::Text, value)[k] < 128))
-        invariant is_variant(kind, SourceKind::Paste) ==> is_some(app) && is_variant(text, TextField::Text) && !(is_variant(text, TextField::Text) && len(variant_field(text, TextField::Text, value)) > 262144 && (forall k in 0..len(variant_field(text, TextField::Text, value)): variant_field(text, TextField::Text, value)[k] < 128))
+        invariant !is_variant(source, MemorySource::Other)
+        invariant is_variant(kind, SourceKind::Row) ==> is_variant(source, MemorySource::Row) && !(!is_variant(variant_field(source, MemorySource::Row, id), TextField::Text) || len(variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)) < 1) && !(is_variant(variant_field(source, MemorySource::Row, id), TextField::Text) && len(variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)) > 64 && (forall k in 0..len(variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)): variant_field(variant_field(source, MemorySource::Row, id), TextField::Text, value)[k] < 128)) && !(!is_variant(variant_field(source, MemorySource::Row, row_id), TextField::Text) || len(variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)) < 1) && !(is_variant(variant_field(source, MemorySource::Row, row_id), TextField::Text) && len(variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)) > 32 && (forall k in 0..len(variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)): variant_field(variant_field(source, MemorySource::Row, row_id), TextField::Text, value)[k] < 128))
+        invariant is_variant(kind, SourceKind::Paste) ==> is_variant(source, MemorySource::Paste) && is_some(variant_field(source, MemorySource::Paste, app)) && is_variant(variant_field(source, MemorySource::Paste, text), TextField::Text) && !(is_variant(variant_field(source, MemorySource::Paste, text), TextField::Text) && len(variant_field(variant_field(source, MemorySource::Paste, text), TextField::Text, value)) > 262144 && (forall k in 0..len(variant_field(variant_field(source, MemorySource::Paste, text), TextField::Text, value)): variant_field(variant_field(source, MemorySource::Paste, text), TextField::Text, value)[k] < 128))
         decreases n - i
     {
         let item: ref MemoryItem = vec_get::<MemoryItem>(items, i64(i));
@@ -751,9 +748,9 @@ pub fn archive_stop() -> Result<(), ArchiveFail>
     return Ok(());
 }
 
-pub fn work_run(id: TextField, rows_shape: ListShape, rows: Vec<Row>, threads: Vec<Thread>) -> Result<(), RunFail>
+pub fn work_run(id: TextField, rows_shape: ListShape, rows: Vec<Row>) -> Result<(), RunFail>
     ensures is_ok(result) ==> !(!is_variant(id, TextField::Text) || len(variant_field(id, TextField::Text, value)) < 1) && !(is_variant(id, TextField::Text) && len(variant_field(id, TextField::Text, value)) > 64 && (forall k in 0..len(variant_field(id, TextField::Text, value)): variant_field(id, TextField::Text, value)[k] < 128)) && is_variant(rows_shape, ListShape::Array) && 1 <= len(rows) && len(rows) <= 200
-    ensures is_ok(result) ==> (forall j in 0..len(rows): is_variant(rows[j].row_id, TextField::Text) && !is_variant(rows[j].threads, ThreadList::Other))
+    ensures is_ok(result) ==> (forall j in 0..len(rows): is_variant(rows[j].row_id, TextField::Text) && !is_variant(rows[j].threads, RowThreads::Other))
 {
     if !scan_id_ok(id) { return Err(RunFail::Id); }
     match rows_shape {
@@ -763,24 +760,23 @@ pub fn work_run(id: TextField, rows_shape: ListShape, rows: Vec<Row>, threads: V
     let n: usize = usize(len(rows));
     if n < 1 || n > 200 { return Err(RunFail::Rows); }
     let mut i: usize = 0;
-    let mut at: usize = 0;
-    let total: usize = usize(len(threads));
     while i < n
-        invariant i <= n && n == usize(len(rows)) && at <= total && total == usize(len(threads))
-        invariant (forall j in 0..i64(i): is_variant(rows[j].row_id, TextField::Text) && !is_variant(rows[j].threads, ThreadList::Other))
+        invariant i <= n && n == usize(len(rows))
+        invariant (forall j in 0..i64(i): is_variant(rows[j].row_id, TextField::Text) && !is_variant(rows[j].threads, RowThreads::Other))
         decreases n - i
     {
         let row: ref Row = vec_get::<Row>(rows, i64(i));
         if !text_field(row.row_id, 1, 32) { return Err(RunFail::Row); }
         match row.threads {
-            ThreadList::Absent => {}
-            ThreadList::Other => { return Err(RunFail::Row); }
-            ThreadList::Listed(m) => {
-                if m > 100 || m > total - at { return Err(RunFail::Row); }
-                let end: usize = at + m;
-                while at < end
-                    invariant at <= end && end <= total && total == usize(len(threads))
-                    decreases end - at
+            RowThreads::Absent => {}
+            RowThreads::Other => { return Err(RunFail::Row); }
+            RowThreads::Listed(threads) => {
+                let m: usize = usize(len(threads));
+                if m > 100 { return Err(RunFail::Row); }
+                let mut at: usize = 0;
+                while at < m
+                    invariant at <= m && m == usize(len(threads))
+                    decreases m - at
                 {
                     let t: ref Thread = vec_get::<Thread>(threads, i64(at));
                     if !thread_ok(t.source, t.thread) { return Err(RunFail::Row); }

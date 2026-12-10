@@ -47,11 +47,9 @@ fn sol_states(states: &[hand::State]) -> Vec<sol::State> {
     states.iter().map(|&s| state!(sol, s as u8)).collect()
 }
 
-// The one shape difference (LMAPQY-G3): Pruv holds `present` + `states` where the hand holds an Option.
 fn sol_lists(lists: &[hand::List]) -> Vec<sol::List> {
     lists.iter().map(|l| sol::List {
-        retired: l.retired, matches: l.matches, present: l.states.is_some(),
-        states: sol_states(l.states.as_deref().unwrap_or_default()),
+        retired: l.retired, matches: l.matches, states: l.states.as_deref().map(sol_states),
     }).collect()
 }
 
@@ -250,8 +248,7 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
             let lists: Vec<_> = (0..100_000).map(|i| sol::List {
                 retired: i % 3 != 0,
                 matches: false,
-                present: true,
-                states: vec![state!(sol, i % 5); 2],
+                states: Some(vec![state!(sol, i % 5); 2]),
             }).collect();
             measure(rounds, 10, |_| {
                 black_box(sol::droppable_lists(black_box(&lists))).len() as u64

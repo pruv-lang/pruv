@@ -56,9 +56,7 @@ The host turns the raw request into typed fields; each reader returns `Result<ke
 
 | Hand | Pruv | GAPS row |
 |---|---|---|
-| `Row { threads: RowThreads }` with a `Vec<Thread>` payload | `Row { threads: ThreadList }` holding a count; `work_run` takes one flat `Vec<Thread>` and keeps a cursor | LMAPPLAN177-G1 / 178-G1 (entry part) |
-| `memory_apply(&MemorySource, …)` | `Option<SourceKind>` and the source's fields as params | LMAPPLAN185-G1 |
-| `rules_apply(…, &CommonEngines)` | `EnginesShape` and a plain `Vec<CommonEngine>` | LMAPPLAN177-G1 / 178-G1 (entry part) |
+| `rules_apply(…, &CommonEngines)` with a `Vec<CommonEngine>` payload | `EnginesShape` and a plain `Vec<CommonEngine>` | LMAPPLAN177-G1 (entry part left after GAPFIX-30) |
 
 ## Run
 
@@ -72,23 +70,23 @@ python3 bench/l3/migratein/run.py --only perf --rounds 5
 
 Sources come from `git show` in `LAIR_REPO` (default `~/Projects/lair`). On a machine without that repository, run `work/gapfix14c7/prep_lair_copy.py bench/l3/migratein` where the repository is and pass `--lair-copy bench/l3/migratein/gapfix14c7_lair`.
 
-## Results (2026-12-11)
+## Results (2026-12-11, main 2d2d4187 + LMAP-GF30C)
 
 - Cases: 3,213 (3,072 generated with seed 2026 and 141 fixed boundary cases), 0 unexplained differences against Lair on hand and Pruv, rs/rust and rs/llvm; 0 typed results differ between hand and Pruv (Mac).
-- Structure: 0 unlisted differences; 31 types, 79 fns (Mac).
+- Structure: 0 unlisted differences, 3 listed; 31 types, 79 fns (Mac).
 - Mutants: 14/14 killed; the verifier rejects 12, and with `--no-verify` a case kills all 14 (Mac, rs/rust).
 
-Perf smoke, not a counted measurement: PC Linux (WSL, load 0.2), branch `62616aa9` plus this re-port, 5 alternating rounds. Time is median Pruv/hand. Max RSS is 1.000x in every cell. Each cell over 1.0x has its own row (LMAPABR-P1 to P11) in the main tree's GAPS list.
+Perf smoke, not a counted measurement: PC Linux, 5 alternating rounds. Time is median Pruv/hand, previous smoke in brackets. Max RSS is 1.000x in every cell. Rows LMAPGF30C-P21 to P29 in the main tree's GAPS list cover the cells over 1.0x.
 
 | cell | rs/rust | rs/llvm |
 |---|---|---|
-| thread list M (50) | 1.305x | 1.433x |
-| thread list L (100) | 1.388x | 1.500x |
-| rules apply M (30 keys) | 1.349x | 2.525x, 1 alloc of 16 B per call (hand 0) |
-| scan continue tiny | 1.006x | 0.947x |
-| memory apply M (30 items) | 1.085x | 1.091x |
-| archive import L (1,000 paths) | 1.034x | 1.612x |
+| thread list M (50) | 1.249x (1.305x) | 3.195x (1.433x), 1 alloc per call, peak 3,200 B (hand 0) |
+| thread list L (100) | 1.279x (1.388x) | 4.040x (1.500x), 1 alloc per call, peak 6,400 B (hand 0) |
+| rules apply M (30 keys) | 1.314x (1.349x) | 1.946x (2.525x), 1 alloc of 16 B per call (hand 0) |
+| scan continue tiny | 0.968x (1.006x) | 1.075x (0.947x) |
+| memory apply M (30 items) | 0.993x (1.085x) | 1.080x (1.091x) |
+| archive import L (1,000 paths) | 0.991x (1.034x) | 1.530x (1.612x) |
 
-Causes, read from the generated code: on rs/rust the public entry walks every element to check text lengths against 2^40; on rs/llvm each record element is read through a binding loader, and `rules_apply` copies its `Vec<CommonEngine>` into a new Vec on each call.
+The rs/llvm thread list cells got slower when `RowThreads::Listed(Vec<Thread>)` replaced the flat list: each call now allocates once, which hand does not. The likely cause is a new Vec of views for the nested list in the bindings (inferred from the allocation counts, not read from the generated code).
 
 UTF-16 contracts pin ASCII and short-byte boundaries. The comparison cases check non-ASCII limits.
