@@ -1,18 +1,17 @@
-"""LMAP-X runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (searchTokens / matchScore / pathMatchScore take or return Vec<String>: R-6f-9 and
-LG-27 are rs/rust only, so the three entries wait on rs/llvm, asserted as the exact codegen/unsupported_type error, and
-the core above the ENTRIES line is compiled there); the CHOSEONG / JONGSEONG / COMPOUND tables of root.pruv and the hand
-checked against the TS lines; mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-X runner (re-pinned to Lair dc75b4738 by LMAP-ADE): generated cases (fixed + boundaries + random) judged by Node
+on the Lair source, hand Rust and Pruv compared on rs/rust and rs/llvm; the CHOSEONG / JONGSEONG / COMPOUND tables of
+root.pruv and the hand checked against the TS literals; structure check; mutants of root.pruv; a perf smoke (time,
+allocations, peak heap, max RSS) against hand.
+usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--k N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 MATCH = 'src/logic/search-match.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -22,6 +21,7 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
+ap.add_argument('--k', type=int, default=5, help='alternating perf repetitions per cell')
 ap.add_argument('--sizes', default='2000,20000', help='perf n for the M and L cells')
 ap.add_argument('--lair-copy', help=f'a folder holding {MATCH} at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
@@ -29,32 +29,19 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-MARK = '// ---------------------------------------------------------------- ENTRIES'
-# rs/llvm: an entry with Vec<String> in its signature has no C ABI (R-6f-9 / LG-27 are rs/rust only).
-LLVM_WAIT = ('unsupported_type', 'host entry crate::search_tokens has owned collections in its signature, which have no C ABI')
 
-# The exact source lines judged (the whole file, asserted once each, in order).
-MATCH_LINES = [
-    '// 입력창 @ 고르기·명령 팔레트·빠른 열기가 함께 쓰는 찾기 규칙(순수 함수).\n// 띄어쓰기로 나뉜 낱말은 순서와 무관하게 모두 맞아야 하고, 한글 초성·조합 중인 마지막 글자도 맞는다.',
-    "const CHOSEONG = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';\nconst SYLLABLE_FIRST = 0xac00;\nconst SYLLABLE_LAST = 0xd7a3;",
-    '/** 질의를 낱말로 나눈다: NFC → 소문자 → 공백으로 나눠 빈 것을 버린다. 질의당 한 번만 부른다. */\nexport function searchTokens(query: string): string[] {\n  return normalized(query).split(/\\s+/).filter(Boolean);\n}',
-    "/** 비ASCII 글자가 있을 때만 NFC 로 바꾸고 소문자로 만든다. */\nfunction normalized(text: string): string {\n  return (/[^\\x00-\\x7f]/.test(text) ? text.normalize('NFC') : text).toLocaleLowerCase();\n}",
-    "// 받침 순서(0 은 받침 없음)와 겹받침의 두 조각. 입력기는 '패치'를 치는 중에 '팿'처럼 다음 글자의 초성을 받침으로 잠깐 붙여 둔다.\nconst JONGSEONG = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';\nconst COMPOUND: Record<string, string> = { 'ㄳ': 'ㄱㅅ', 'ㄵ': 'ㄴㅈ', 'ㄶ': 'ㄴㅎ', 'ㄺ': 'ㄹㄱ', 'ㄻ': 'ㄹㅁ', 'ㄼ': 'ㄹㅂ', 'ㄽ': 'ㄹㅅ', 'ㄾ': 'ㄹㅌ', 'ㄿ': 'ㄹㅍ', 'ㅀ': 'ㄹㅎ', 'ㅄ': 'ㅂㅅ' };",
-    'const isSyllable = (code: number) => code >= SYLLABLE_FIRST && code <= SYLLABLE_LAST;\nconst choOf = (code: number) => (isSyllable(code) ? Math.floor((code - SYLLABLE_FIRST) / 588) : -1);\nconst jongOf = (code: number) => (code - SYLLABLE_FIRST) % 28;\n/** 받침 앞(초성+중성)이 같은가. */\nconst sameHead = (a: number, b: number) => Math.floor((a - SYLLABLE_FIRST) / 28) === Math.floor((b - SYLLABLE_FIRST) / 28);',
-    '/**\n * 조합 중일 수 있는 마지막 음절 mine 이 글 음절 code(다음 글자 next)와 맞는가.\n * 받침이 없으면 받침 무관, 받침이 있으면 그 받침이 다음 글자 초성으로 넘어간 꼴(팿 → 패치, 닭 → 달기)이나 겹받침의 앞 조각(달 → 닭)도 맞는다.\n */\nfunction sameLast(mine: number, code: number, next: number): boolean {\n  if (!isSyllable(code) || !sameHead(mine, code)) return false;\n  const j = jongOf(mine);\n  if (j === 0) return true;\n  const have = jongOf(code);\n  const pair = COMPOUND[JONGSEONG[have]];\n  if (pair && JONGSEONG.indexOf(pair[0]) === j) return true;\n  const split = COMPOUND[JONGSEONG[j]];\n  const rest = split ? JONGSEONG.indexOf(split[0]) : 0;\n  const moved = split ? split[1] : JONGSEONG[j];\n  return have === rest && choOf(next) === CHOSEONG.indexOf(moved);\n}',
-    '/** 토큰의 k 번째 글자가 글 글자 code(다음 글자 next)와 같은가. 초성은 그 초성의 음절과, 마지막 글자는 sameLast 규칙으로 맞는다. */\nfunction same(token: string, k: number, code: number, next: number): boolean {\n  const mine = token.charCodeAt(k);\n  if (mine === code) return true;\n  const cho = CHOSEONG.indexOf(token[k]);\n  if (cho >= 0) return choOf(code) === cho;\n  return k === token.length - 1 && isSyllable(mine) && sameLast(mine, code, next);\n}',
-    '/** k 번째 글자가 네이티브 indexOf 로 비교해도 되는 평범한 글자인가(초성도, 마지막 한글 음절도 아님). */\nconst plain = (token: string, k: number) => CHOSEONG.indexOf(token[k]) < 0 && !(k === token.length - 1 && isSyllable(token.charCodeAt(k)));',
-    '/** from 이후 글 text 에서 토큰 k 번째 글자가 처음 맞는 자리. 없으면 -1. */\nfunction charIndex(text: string, token: string, k: number, from: number): number {\n  if (plain(token, k)) return text.indexOf(token[k], from);\n  for (let at = from; at < text.length; at += 1) if (same(token, k, text.charCodeAt(at), text.charCodeAt(at + 1))) return at;\n  return -1;\n}',
-    '/** 토큰이 글 안에서 이어 맞는 첫 자리. 없으면 -1. 자모·조합 글자가 없으면 네이티브 indexOf 로 끝낸다. */\nfunction indexOfToken(text: string, token: string): number {\n  let simple = true;\n  for (let k = 0; k < token.length && simple; k += 1) simple = plain(token, k);\n  if (simple) return text.indexOf(token);\n  for (let start = 0; start + token.length <= text.length; start += 1) {\n    let k = 0;\n    while (k < token.length && same(token, k, text.charCodeAt(start + k), text.charCodeAt(start + k + 1))) k += 1;\n    if (k === token.length) return start;\n  }\n  return -1;\n}',
-    '/** 낱말 하나의 점수: 부분 일치면 1000 - 위치, 아니면 순서대로 흩어진 일치(연속이면 가산), 안 맞으면 -1. */\nfunction tokenScore(text: string, token: string): number {\n  const at = indexOfToken(text, token);\n  if (at !== -1) return 1000 - at;\n  let from = 0, total = 0, streak = 0;\n  for (let k = 0; k < token.length; k += 1) {\n    const index = charIndex(text, token, k, from);\n    if (index === -1) return -1;\n    streak = index === from ? streak + 1 : 0;\n    total += 1 + streak;\n    from = index + 1;\n  }\n  return total;\n}',
-    '/** 낱말 점수의 합. 낱말이 하나라도 안 맞으면 -1, 낱말이 없으면 0. 낱말 순서와 무관하다. */\nexport function matchScore(tokens: readonly string[], text: string): number {\n  if (!tokens.length) return 0;\n  const target = normalized(text);\n  let total = 0;\n  for (const token of tokens) {\n    const value = tokenScore(target, token);\n    if (value < 0) return -1;\n    total += value;\n  }\n  return total;\n}',
-    "/** 경로 점수의 합. 파일 이름 안의 일치, 붙은 일치, 짧은 경로를 앞에 둔다. 하나라도 안 맞으면 -1, 낱말이 없으면 0. */\nexport function pathMatchScore(tokens: readonly string[], path: string): number {\n  if (!tokens.length) return 0;\n  const lower = normalized(path);\n  const name = lower.slice(lower.lastIndexOf('/') + 1);\n  let total = 0;\n  for (const token of tokens) {\n    const idx = indexOfToken(name, token);\n    if (idx >= 0) {\n      total += 1000 - idx * 2 - lower.length * 0.01 + (idx === 0 ? 100 : 0);\n      continue;\n    }\n    let score = 0, at = 0, run = 0;\n    for (let k = 0; k < token.length; k += 1) {\n      const found = charIndex(lower, token, k, at);\n      if (found < 0) return -1;\n      run = found === at ? run + 1 : 0;\n      score += 10 + run * 5 - Math.min(found - at, 10);\n      at = found + 1;\n    }\n    total += score - lower.length * 0.01;\n  }\n  return total;\n}\n",
+# The judged lines of MATCH at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n', no final one).
+# The whole file; asserted by number and hash, so a different file cannot pass.
+RANGES = [
+    (1, 128, '61f0e6242c2a4ac5b95bf32c78bf25dbfbc48c49bf64dd13f088cef8daefaa59'),
 ]
-# spec.ts: the port's rules (README KD rows). KD-1 + KD-2: no NFC step and ASCII lower-casing; KD-3: ASCII `\s`.
-SPEC_EDITS = [
-    ("return (/[^\\x00-\\x7f]/.test(text) ? text.normalize('NFC') : text).toLocaleLowerCase();",
-     "return text.replace(/[A-Z]+/g, u => u.toLowerCase());"),
-    ('split(/\\s+/)', 'split(/[\\t\\n\\v\\f\\r ]+/)'),
+# spec.ts: the port's rules (README KD rows) as JS-syntax edits of the loaded text, each with its asserted hit count.
+# KD-1: no NFC step; KD-2: ASCII lower-casing; KD-3: ASCII `\s`.
+ASCII_WS = '[\\t\\n\\v\\f\\r ]'
+SPEC_REGEX = [
+    (r"\.normalize\('NFC'\)", '', 1),
+    (r'\.toLocaleLowerCase\(\)', '.replace(/[A-Z]+/g, u => u.toLowerCase())', 1),
+    (r'\\s', ASCII_WS, 1),
 ]
 
 
@@ -65,29 +52,40 @@ def source_text():
                           check=True).stdout
 
 
+def judged_text():
+    """the judged ranges of MATCH at LAIR_COMMIT, asserted by number and hash"""
+    lines = source_text().split('\n')
+    parts, count = [], 0
+    for a, b, h in RANGES:
+        w = '\n'.join(lines[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (a, b)
+        parts.append(w)
+        count += b - a + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges of {MATCH} match {LAIR_COMMIT} (number, hash)')
+    return '\n'.join(parts) + '\n'
+
+
+LAIR_TEXT = judged_text()
+
+
 def lair_copy():
-    """match.ts: the judged lines as of LAIR_COMMIT (git show, or --lair-copy); spec.ts: match.ts with SPEC_EDITS."""
+    """match.ts: the judged text; spec.ts: the same text with the SPEC_REGEX edits."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    lines = source_text().split('\n')
-    for w in MATCH_LINES:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (w[:50], hits)
-    s = '\n\n'.join(MATCH_LINES) + '\n'
-    (dst / 'match.ts').write_text(s)
-    for old, new in SPEC_EDITS:
-        assert s.count(old) == 1, old
-        s = s.replace(old, new)
+    (dst / 'match.ts').write_text(LAIR_TEXT)
+    s = LAIR_TEXT
+    for pat, new, hits in SPEC_REGEX:
+        s, n = re.subn(pat, lambda _: new, s)
+        assert n == hits, (pat, n)
     (dst / 'spec.ts').write_text(s)
     return dst
 
 
 # ---------------------------------------------------------------- tables (LMAP-N form: the TS literals against the ports)
 def ts_tables():
-    s = '\n\n'.join(MATCH_LINES)
+    s = LAIR_TEXT
     cho = re.search(r"const CHOSEONG = '([^']*)';", s).group(1)
     jong = re.search(r"const JONGSEONG = '([^']*)';", s).group(1)
     comp = re.findall(r"'(.)': '(.)(.)'", re.search(r'const COMPOUND[^{]*\{([^}]*)\}', s).group(1))
@@ -239,6 +237,22 @@ PINS_T = ['', ' ', '   ', 'a', ' a ', 'A b\tC', 'ab  cd', '\t\n\v\f\r', 'ÉCOLE'
           '설정 ㅅㅈ', '패치 팿', 'ABC😀DEF', 'MiXeD/Path.MD']
 
 
+def fixed_cases():
+    """boundaries random generators rarely make (counted separately)"""
+    m = lambda t, *k: {'p': 'M', 't': hx(t), 'k': [hx(x) for x in k]}
+    p = lambda t, *k: {'p': 'P', 't': hx(t), 'k': [hx(x) for x in k]}
+    out = [{'p': 'T', 't': hx(t)} for t in ('', ' \t\n\v\f\r ', '\u00a0\u3000\ufeff\u2028')]
+    out += [m('abc', 'abc'), m('ab', 'abc'), m('b' * 1000 + 'a', 'a'), m('b' * 1001 + 'a', 'a'), m('가', 'ㄱ')]
+    for key, (front, _) in COMP.items():          # the front piece of every COMPOUND row matches the whole final
+        out.append(m(syl(0, 0, JONG.index(key)), syl(0, 0, JONG.index(front))))
+    out += [m('패치', '팿'), m('x패', '팿'), m('x갑', '값'), m('가', '각'), p('abc', 'b'), p('a/b/', 'a'), p('a/b/', ''),
+            p('x/name.md', 'name'), p('', 'a'), p(''), p('', '')]
+    return out
+
+
+FIXED = len(fixed_cases())
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -266,7 +280,7 @@ def gen_cases():
             low = path.lower()
             toks = [derive(r, low if r.random() < 0.7 else path) for _ in range(r.choice([0, 1, 1, 2, 3]))]
             cases.append({'p': 'P', 't': hx(path), 'k': [hx(x) for x in toks]})
-    return cases
+    return cases + fixed_cases()          # after the random ones, so the seeded stream is the same as before
 
 
 def harness_line(cs):
@@ -284,46 +298,26 @@ def manifest(root):
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, txt_waits)."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    if backend == 'llvm':
-        errs = full['errors']
-        if full['rc'] == 0 or not errs or errs[0].get('code') != LLVM_WAIT[0] or LLVM_WAIT[1] not in json.dumps(errs[0], ensure_ascii=False):
-            return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
-        waits = True
-        src = root.read_text()
-        assert src.count(MARK) == 1
-        pre = out / 'pre'
-        pre.mkdir(exist_ok=True)
-        (pre / 'root.pruv').write_text(src[:src.index(MARK)])
-        sol = g.compile_pruv('rs', str(pre / 'root.pruv'), str(pre), backend, ['--manifest', str(manifest(pre / 'root.pruv'))])
-    else:
-        sol = full
+    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], False
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'searchmatch', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
-    if waits:
-        txt = out / 'txt_wait.rs'
-        txt.write_text('pub fn search_tokens(_q: &str) -> Vec<String> { vec![] }\n'
-                       'pub fn match_score(_k: &Vec<String>, _t: &str) -> i64 { 0 }\n'
-                       'pub fn path_match_score(_k: &Vec<String>, _p: &str) -> f64 { 0.0 }\n')
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HERE / 'hand/searchmatch.rs')).replace('@TXTWAIT@', 'true' if waits else 'false'))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
+                       .replace('@HAND@', str(HERE / 'hand/searchmatch.rs')))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None
 
 
 def judged_cases():
@@ -345,7 +339,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
@@ -353,32 +347,29 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and res[lane] == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, _ = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by = {}
         for _, cs, _, _ in diffs:
             by[cs['p']] = by.get(cs['p'], 0) + 1
         kinds = {}
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD judged by spec: '
-              f'{len(kd)} {kinds}; Pruv cells waiting (Vec<String> entries, no C ABI): {waits}')
+        print(f'rs/{backend}: {len(cases)} cases ({FIXED} fixed), {len(diffs)} unexplained differences {by}; '
+              f'KD judged by spec: {len(kd)} {kinds}')
         for d in diffs[:10]:
             print('  DIFF', str(d)[:400])
         failed |= bool(diffs)
@@ -387,32 +378,35 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('cho_588', 'return (code - SYLLABLE_FIRST) / 588;', 'return (code - SYLLABLE_FIRST) / 587;'),
-    ('jong_28', 'return (code - SYLLABLE_FIRST) % 28;', 'return (code - SYLLABLE_FIRST) % 27;'),
-    ('head_28', '== (b - SYLLABLE_FIRST) / 28;', '== (b - SYLLABLE_FIRST) / 29;'),
+    ('cho_588', 'return Some(usize((i64(c) - SYLLABLE_FIRST) / 588));', 'return Some(usize((i64(c) - SYLLABLE_FIRST) / 587));'),
+    ('jong_28', 'return usize((i64(code) - SYLLABLE_FIRST) % 28);', 'return usize((i64(code) - SYLLABLE_FIRST) % 27);'),
+    ('head_28', '== (i64(b) - SYLLABLE_FIRST) / 28;', '== (i64(b) - SYLLABLE_FIRST) / 29;'),
     ('jong_zero', '  if j == 0 {\n    return true;', '  if j == 1 {\n    return true;'),
-    ('pair_front', 'if pair >= 0 && jong_index(compound_front(pair)) == j', 'if pair > 0 && jong_index(compound_front(pair)) == j'),
+    ('pair_front', 'if jong_index(compound_front(pair)) == Some(j) {', 'if pair > 0 && jong_index(compound_front(pair)) == Some(j) {'),
     ('moved_back', 'moved = compound_back(split);', 'moved = compound_front(split);'),
     ('rest_front', 'rest = jong_index(compound_front(split));', 'rest = jong_index(compound_back(split));'),
     ('back_table', '[12613, 12616, 12622, 12593', '[12613, 12616, 12621, 12593'),
     ('cho_table', '12616, 12617, 12618, 12619', '12616, 12618, 12617, 12619'),
-    ('same_last_k', 'return k == len(token) - 1 && is_syllable(mine)', 'return k >= len(token) - 2 && is_syllable(mine)'),
-    ('plain_last', '!(k == len(token) - 1 && is_syllable(token[k]))', '!(k == len(token) - 2 && is_syllable(token[k]))'),
-    ('cho_any', '    return cho_of(code) == cho;', '    return cho_of(code) >= cho;'),
-    ('next_past', '  if at < len(text) {\n    return text[at];', '  if at + 1 < len(text) {\n    return text[at];'),
-    ('hit_1000', 'return 1000 - at;', 'return 1001 - at;'),
-    ('streak_reset', '      streak = 0;', '      streak = 1;'),
-    ('miss_neg', '    if value < 0 {', '    if value < -1 {'),
-    ('no_tokens', '  if len(tokens) == 0 {\n    return 0;\n', '  if len(tokens) == 0 {\n    return 1;\n'),
-    ('path_idx2', 'f64(1000 - idx * 2)', 'f64(1000 - idx * 3)'),
-    ('path_len', 'f64(n) * 0.01 + f64(bonus)', 'f64(n) * 0.02 + f64(bonus)'),
+    ('same_last_k', 'return k + 1 == len(token) && is_syllable(mine)', 'return k + 2 >= len(token) && is_syllable(mine)'),
+    ('plain_last', '!(k + 1 == len(token) && is_syllable(u16(token[k])))', '!(k + 2 == len(token) && is_syllable(u16(token[k])))'),
+    ('cho_any', '      return cho_of(Some(code)) == Some(cho);',
+     '      match cho_of(Some(code)) {\n        Some(x) => { return x >= cho; }\n        None => { return false; }\n      }'),
+    ('next_past', '  if at < len(text) {\n    return Some(u16(text[at]));', '  if at + 1 < len(text) {\n    return Some(u16(text[at]));'),
+    ('hit_1000', 'return Some(1000 - i64(at));', 'return Some(1001 - i64(at));'),
+    ('streak_reset', 'streak = 0;', 'streak = 1;'),
+    ('miss_neg', 'if value < 0 {', 'if value < -1 {'),
+    ('no_tokens', '  if len(tokens) == 0 {\n    return Some(0);\n', '  if len(tokens) == 0 {\n    return Some(1);\n'),
+    ('path_idx2', 'f64(1000 - i64(idx) * 2)', 'f64(1000 - i64(idx) * 3)'),
+    ('path_len', 'f64(i64(n)) * 0.01 + f64(bonus)', 'f64(i64(n)) * 0.02 + f64(bonus)'),
     ('bonus_100', 'bonus = 100;', 'bonus = 10;'),
-    ('path_gap10', 'if gap > 10 {\n        gap = 10;', 'if gap > 10 {\n        gap = 9;'),
-    ('run_5', 'run * 5', 'run * 4'),
-    ('slash', 'lower[slash] != 47', 'lower[slash] != 46'),
-    ('lower_z', 'if lower && v >= 65 && v <= 90 {', 'if lower && v >= 65 && v < 90 {'),
-    ('token_lower', 's = string_push_char(move s, c + 32);', 's = string_push_char(move s, c + 33);'),
+    ('path_gap10', 'gap = 10;', 'gap = 9;'),
+    ('run_5', 'run * 5 -', 'run * 4 -'),
+    ('slash', 'u16(lower[name - 1]) != 47', 'u16(lower[name - 1]) != 46'),
+    ('lower_z', 'if lower && u >= 65 && u <= 90 {', 'if lower && u >= 65 && u < 90 {'),
+    ('token_lower', 's = string_push_char(move s, i64(c) + 32);', 's = string_push_char(move s, i64(c) + 33);'),
     ('space_cr', '  return b == 32 || (b >= 9 && b <= 13);', '  return b == 32 || (b >= 9 && b <= 12);'),
+    ('unit_none_zero', '    return Some(u16(text[at]));\n  }\n  return None;', '    return Some(u16(text[at]));\n  }\n  return Some(0);'),
+    ('neg_hit_kept', '        if value < 0 {\n          return None;\n        }\n', ''),
 ]
 
 
@@ -426,7 +420,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -441,37 +435,76 @@ def run_mutants(cases, expect):
 
 # ---------------------------------------------------------------- perf
 def run_perf():
+    """per cell: K alternating repetitions, one process per lane (so max RSS is per lane); medians"""
+    failed = False
     for _, backend in c.PAIRS:
-        exe, err, waits = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+            print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
+        print(f'\nrs/{backend} perf (median over K={args.k} alternating repetitions of {args.rounds} rounds; '
+              'ratio = Pruv / hand; allocs per round; peak heap bytes; max RSS raw)')
         for n in args.sizes.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('; Pruv lanes wait (Vec<String> entries, no C ABI)' if waits else ''))
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
-            elif waits:
-                print(f"  {lane:<12} n={n:<8} hand {j['median_ns']:>12}")
+            got = {}
+            for k in range(args.k):
+                for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                    for what in ('match', 'path', 'tokens'):
+                        p = subprocess.run([str(exe), 'perf', str(args.rounds), n, what, lane], capture_output=True,
+                                           text=True, timeout=1800)
+                        if p.returncode:
+                            raise RuntimeError(p.stderr[-500:])
+                        got.setdefault((what, lane), []).append(json.loads(p.stdout))
+            for what in ('match', 'path', 'tokens'):
+                h, s = (sorted(got[(what, x)], key=lambda j: j['median_ns'])[args.k // 2] for x in ('hand', 'pruv'))
+                hr, sr = (max(j['max_rss_raw'] for j in got[(what, x)]) for x in ('hand', 'pruv'))
+                same = s['check'] == h['check']
+                failed |= not same
+                print(f"  {what:<7} n={n:<7} pruv {s['median_ns']:>11} hand {h['median_ns']:>11} "
+                      f"ratio {s['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {s['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"heap {s['peak_heap_bytes']}/{h['peak_heap_bytes']} rss {sr}/{hr} ({sr / hr:5.3f})"
+                      f"{'' if same else '  CHECK MISMATCH'}", flush=True)
+    return failed
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall((HERE / 'hand/searchmatch.rs').read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, reservations and pushes."""
+    hand = re.sub(r'(?m)//[^\n]*', '', (HERE / 'hand/searchmatch.rs').read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\b(?:while|for) ', r'with_capacity\(', r'\.push(?:_str)?\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in
+                  (r'\b(?:while|for) ', r'arr_reserve\(|vec_reserve::', r'vec_push::|arr_push\(|string_push_(?:str|char)\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_tables()
@@ -483,5 +516,5 @@ if args.only in (None, 'cases', 'mutants'):
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)
