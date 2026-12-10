@@ -1,14 +1,36 @@
-fn utf16_units(text: str) -> i64
-  ensures 0 <= result && result <= 2 * len(text)
-  ensures (forall k in 0..len(text): text[k] < 128) ==> result == len(text)
+// LMAP-KN / LMAP-XU: the pure parts of the visit history replay from Lair (commit dc75b4738,
+// src/desktop/browser/history.ts), ported from hand/visitreplay.rs with the same structure (README.md has the piece
+// table). The host reads the file, splits it into non-empty lines and parses the JSON; it hands each line over as a
+// `Line`. The redactUrlQuery block at the end is copied unchanged from bench/l3/textguards (LMAP-XT).
+
+pub enum Who { User, Agent }
+
+// Bad: not JSON, or not an object. Meta: the meta line of this scope. Visit `v`, Title `t`, Other: any other object.
+pub enum LineKind { Bad, Meta, Visit, Title, Other }
+
+// `ok` is the host's field type check of a `v` or `t` line.
+pub struct Line { kind: LineKind, ok: bool, id: String, url: String, title: String, at: i64, who: Who }
+
+// Kept(k): a row made by this line; line k supplied its final title.
+pub enum Fate { Kept(at: usize), Damaged, Header, Skipped, Stopped }
+
+// A kept row: the line that made it, the redacted address and the redacted, clipped title.
+pub struct Row { line: usize, url: String, title: String }
+
+pub struct Replay { fates: Vec<Fate>, rows: Vec<Row>, header: bool, file_lines: usize, need_rewrite: bool }
+
+// ---------------------------------------------------------------- clipTitle, rowBytes
+fn utf16_units(text: str) -> usize
+  ensures result <= 2 * usize(len(text))
+  ensures (forall k in 0..len(text): text[k] < 128) ==> result == usize(len(text))
 {
     let bytes: ref [u8] = str_bytes(text);
-    let mut units: i64 = 0;
+    let mut units: usize = 0;
     let mut i: usize = 0;
     while i < usize(len(bytes))
       invariant i <= usize(len(bytes))
-      invariant 0 <= units && units <= 2 * i64(i)
-      invariant (forall k in 0..len(text): text[k] < 128) ==> units == i64(i)
+      invariant units <= 2 * i
+      invariant (forall k in 0..len(text): text[k] < 128) ==> units == i
       decreases usize(len(bytes)) - i
     {
         let byte: u8 = bytes[i];
@@ -21,285 +43,652 @@ fn utf16_units(text: str) -> i64
     return units;
 }
 
-pub fn row_units(url: str, title: str) -> i64
-  ensures 64 <= result && result <= 64 + 2 * (len(url) + len(title))
-  ensures ((forall k in 0..len(url): url[k] < 128) && (forall k in 0..len(title): title[k] < 128)) ==> result == 64 + len(url) + len(title)
+pub fn row_units(url: str, title: str) -> usize
+  ensures 64 <= result && result <= 64 + 2 * (usize(len(url)) + usize(len(title)))
+  ensures ((forall k in 0..len(url): url[k] < 128) && (forall k in 0..len(title): title[k] < 128)) ==> result == 64 + usize(len(url)) + usize(len(title))
 {
     return utf16_units(url) + utf16_units(title) + 64;
 }
 
-pub fn clip_title(title: str) -> i64
-  ensures 0 <= result && result <= len(title)
-  ensures len(title) <= 150 ==> result == len(title)
-  ensures (forall k in 0..len(title): title[k] < 128) ==> (result == len(title) || result == 300)
+// The byte length of the longest prefix of at most 300 UTF-16 units that ends between characters.
+fn title_cut(title: str) -> usize
+  ensures result <= usize(len(title)) && is_char_boundary(title, i64(result))
+  ensures len(title) <= 150 ==> result == usize(len(title))
+  ensures (forall k in 0..len(title): title[k] < 128) ==> (result == usize(len(title)) || result == 300)
   ensures (forall k in 0..len(title): title[k] < 128) && len(title) > 300 ==> result == 300
 {
     let bytes: ref [u8] = str_bytes(title);
-    let mut units: i64 = 0;
+    let mut units: usize = 0;
     let mut i: usize = 0;
     while i < usize(len(bytes))
       invariant i <= usize(len(bytes))
-      invariant 0 <= units && units <= 300 && units <= 2 * i64(i)
-      invariant (forall k in 0..len(title): title[k] < 128) ==> units == i64(i)
+      invariant units <= 300 && units <= 2 * i
+      invariant (forall k in 0..len(title): title[k] < 128) ==> units == i
       decreases usize(len(bytes)) - i
     {
         let byte: u8 = bytes[i];
         if byte < 128 || byte >= 192 {
             units = units + 1;
             if byte >= 240 { units = units + 1; }
-            if units > 300 { return i64(i); }
+            if units > 300 { return i; }
         }
         i = i + 1;
     }
-    return i64(i);
+    return i;
 }
 
-pub fn keep_rows(units: [i64], dropped: [bool]) -> Vec<i64> ! alloc
-  requires len(units) == len(dropped) && len(units) < 1099511627776
-  ensures 1 <= len(result) && len(result) <= len(units) + 1
-  ensures len(result) == 1 + count(k in 0..len(units): !dropped[k])
-  ensures len(units) > 0 && !dropped[0] ==> len(result) >= 2 && result[1] == 0
-  ensures len(units) == 1 ==> (dropped[0] && len(result) == 1) || (!dropped[0] && len(result) == 2)
-  ensures len(units) == 0 ==> result[0] == 0
+pub fn clip_title(title: str) -> String ! alloc
+  requires len(title) <= 17179869184
 {
-    let mut out: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout out, len(units) + 1);
-    out = vec_push::<i64>(move out, 0);
-    let mut total: i64 = 0;
-    let mut i: i64 = 0;
-    while i < len(units)
-      invariant 0 <= i && i <= len(units) && 1 <= len(out) && len(out) <= i + 1
-      invariant len(out) == 1 + count(k in 0..i: !dropped[k])
-      invariant i > 0 && !dropped[0] ==> len(out) >= 2 && out[1] == 0
-      invariant len(units) == 1 && i == 1 ==> (dropped[0] && len(out) == 1) || (!dropped[0] && len(out) == 2)
-      invariant i == 0 ==> total == 0
-      decreases len(units) - i
-    {
-        if !dropped[i] {
-            total = wrapping_add(total, units[i]);
-            out = vec_push::<i64>(move out, i);
-        }
-        i = i + 1;
-    }
-    let _old: i64 = replace(inout out[0], total);
+    let mut out: String = redact_url_query(title);
+    let cut: usize = title_cut(out);
+    out = string_truncate(move out, i64(cut));
     return move out;
 }
 
-pub fn expire_count(ats: [i64], cutoff: i64) -> i64
-  ensures 0 <= result && result <= len(ats)
-  ensures forall j in 0..result: ats[j] < cutoff
-  ensures result < len(ats) ==> ats[result] >= cutoff
+// ---------------------------------------------------------------- dropRows, expire, enforceLimits
+pub struct RowSize { units: usize, dropped: bool }
+
+pub struct Kept { total: usize, rows: Vec<usize> }
+
+pub fn keep_rows(rows: Vec<RowSize>) -> Kept ! alloc
+  requires len(rows) <= 1073741824
+  requires forall k in 0..len(rows): rows[k].units <= 4294967296
+  ensures len(result.rows) <= len(rows)
+  ensures len(rows) > 0 && !rows[0].dropped ==> len(result.rows) >= 1 && result.rows[0] == 0
+  ensures len(rows) == 1 ==> (rows[0].dropped && len(result.rows) == 0) || (!rows[0].dropped && len(result.rows) == 1)
+  ensures len(rows) == 0 ==> result.total == 0
 {
-    let mut i: i64 = 0;
-    while i < len(ats) && ats[i] < cutoff
-      invariant 0 <= i && i <= len(ats)
-      invariant forall j in 0..i: ats[j] < cutoff
-      decreases len(ats) - i
+    let mut out: Vec<usize> = vec_new::<usize>();
+    vec_reserve::<usize>(inout out, len(rows));
+    let mut total: usize = 0;
+    let mut i: usize = 0;
+    while i < usize(len(rows))
+      invariant i <= usize(len(rows)) && usize(len(out)) <= i
+      invariant total <= i * 4294967296
+      invariant i > 0 && !rows[0].dropped ==> len(out) >= 1 && out[0] == 0
+      invariant len(rows) == 1 && i == 1 ==> (rows[0].dropped && len(out) == 0) || (!rows[0].dropped && len(out) == 1)
+      invariant i == 0 ==> total == 0 && len(out) == 0
+      decreases usize(len(rows)) - i
+    {
+        let row: ref RowSize = vec_get::<RowSize>(rows, i64(i));
+        if !row.dropped {
+            total = total + row.units;
+            out = vec_push::<usize>(move out, i);
+        }
+        i = i + 1;
+    }
+    return Kept { total: total, rows: move out };
+}
+
+pub fn expire_count(ats: [i64], cutoff: i64) -> usize
+  ensures result <= usize(len(ats))
+  ensures forall j in 0..i64(result): ats[j] < cutoff
+  ensures result < usize(len(ats)) ==> ats[result] >= cutoff
+{
+    let mut i: usize = 0;
+    while i < usize(len(ats)) && ats[i] < cutoff
+      invariant i <= usize(len(ats))
+      invariant forall j in 0..i64(i): ats[j] < cutoff
+      decreases usize(len(ats)) - i
     {
         i = i + 1;
     }
     return i;
 }
 
-fn max_rows() -> i64 { return 10000; }
-fn target_rows() -> i64 { return 9000; }
-fn max_units() -> i64 { return 8388608; }
-fn target_units() -> i64 { return 7340032; }
+fn max_rows() -> usize ensures result == 10000 { return 10000; }
+fn target_rows() -> usize ensures result == 9000 { return 9000; }
+fn max_units() -> usize ensures result == 8388608 { return 8388608; }
+fn target_units() -> usize ensures result == 7340032 { return 7340032; }
 
-pub fn limit_drop(units: [i64]) -> i64
-  ensures 0 <= result && result <= len(units)
-  ensures len(units) > 10000 ==> len(units) - result <= 9000
-  ensures result > 0 ==> len(units) - result <= 9000
+pub fn limit_drop(units: Vec<usize>) -> usize
+  requires len(units) <= 1073741824
+  requires forall k in 0..len(units): units[k] <= 4294967296
+  ensures result <= usize(len(units))
+  ensures len(units) > 10000 ==> usize(len(units)) - result <= 9000
+  ensures result > 0 ==> usize(len(units)) - result <= 9000
   ensures len(units) == 1 && units[0] <= 8388608 ==> result == 0
   ensures len(units) == 1 && units[0] > 8388608 ==> result == 1
 {
-    let n: i64 = len(units);
+    let n: usize = usize(len(units));
     if n == 0 { return 0; }
-    let mut bytes: i64 = units[0];
-    let mut i: i64 = 1;
+    let mut bytes: usize = vec_get::<usize>(units, 0);
+    let mut i: usize = 1;
     while i < n
       invariant 1 <= i && i <= n
+      invariant bytes <= i * 4294967296
       invariant n == 1 && i == 1 ==> bytes == units[0]
       decreases n - i
     {
-        bytes = wrapping_add(bytes, units[i]);
+        bytes = bytes + vec_get::<usize>(units, i64(i));
         i = i + 1;
     }
     if n <= max_rows() && bytes <= max_units() { return 0; }
-    let mut drop: i64 = 0;
+    let mut drop: usize = 0;
     while drop < n
-      invariant 0 <= drop && drop <= n
+      invariant drop <= n
       invariant n == 1 && drop == 0 ==> bytes > 8388608
       decreases n - drop
     {
         if n - drop <= target_rows() && bytes <= target_units() { return drop; }
-        bytes = wrapping_add(bytes, wrapping_mul(units[drop], -1));
+        if vec_get::<usize>(units, i64(drop)) <= bytes {
+            bytes = bytes - vec_get::<usize>(units, i64(drop));
+        } else {
+            bytes = 0;
+        }
         drop = drop + 1;
     }
     return drop;
 }
 
-pub struct Replay { out: Vec<i64>, header: bool, file_lines: i64, need_rewrite: bool }
+// ---------------------------------------------------------------- parse
+// The longest text redact_url_query takes (16 GiB, past the file limit). LMAPXU-G1: a requires of a `pub fn` cannot
+// state it for the lines, so replay tests it and drops such a line.
+fn text_max() -> i64 ensures result == 17179869184 { return 17179869184; }
 
-pub fn replay(kinds: [i64], ok: [bool], ids: Vec<String>, ats: [i64], cutoff: i64, ends_newline: bool) -> Replay ! alloc
-  requires len(kinds) == len(ok) && len(kinds) == len(ids) && len(kinds) == len(ats)
-  requires len(kinds) < 1073741824
-  ensures len(result.out) == len(kinds)
+pub fn replay(lines: Vec<Line>, cutoff: i64, ends_newline: bool) -> Replay ! alloc
+  requires len(lines) < 1073741824
+  ensures len(result.fates) == len(lines)
   ensures !result.header ==> result.file_lines == 0 && result.need_rewrite
-  ensures len(kinds) > 0 && kinds[0] == 1 ==> result.header && result.out[0] == -2
   ensures !ends_newline ==> result.need_rewrite
+  ensures len(result.rows) <= len(lines)
 {
-    let n: i64 = len(kinds);
-    let mut out: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout out, n);
-    let mut by_id: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let n: usize = usize(len(lines));
+    let mut fates: Vec<Fate> = vec_new::<Fate>();
+    vec_reserve::<Fate>(inout fates, i64(n));
+    let mut rows: Vec<Row> = vec_new::<Row>();
+    let mut by_id: HashMap<ref str, usize> = map_new::<ref str, usize>();
     let mut header: bool = false;
     let mut damaged: bool = !ends_newline;
     let mut stopped: bool = false;
-    let mut file_lines: i64 = 0;
-    let mut kept: i64 = 0;
-    let mut i: i64 = 0;
+    let mut file_lines: usize = 0;
+    let mut i: usize = 0;
     while i < n
-      invariant 0 <= i && i <= n && len(out) == i
-      invariant 0 <= kept && kept <= file_lines && file_lines <= i
-      invariant len(by_id) <= kept
+      invariant i <= n && n == usize(len(lines)) && usize(len(fates)) == i
+      invariant file_lines <= i && usize(len(rows)) <= file_lines
+      invariant usize(len(by_id)) <= usize(len(rows))
       invariant !header ==> file_lines == 0
       invariant stopped ==> !header
       invariant !ends_newline ==> damaged
-      invariant i == 0 ==> !header && !stopped
-      invariant i > 0 && kinds[0] == 1 ==> header && out[0] == -2
-      invariant forall j in 0..n: is_some(map_lookup::<ref str, i64>(by_id, ids[j])) ==>
-        (0 <= some_val(map_lookup::<ref str, i64>(by_id, ids[j])) &&
-         some_val(map_lookup::<ref str, i64>(by_id, ids[j])) < i &&
-         kinds[some_val(map_lookup::<ref str, i64>(by_id, ids[j]))] == 2)
+      invariant forall q in 0..len(rows): rows[q].line < i
+      invariant forall j in 0..len(lines): is_some(map_lookup::<ref str, usize>(by_id, lines[j].id)) ==>
+        some_val(map_lookup::<ref str, usize>(by_id, lines[j].id)) < usize(len(rows))
       decreases n - i
     {
-        let kind: i64 = kinds[i];
-        let mut code: i64 = -2;
+        let line: ref Line = vec_get::<Line>(lines, i64(i));
+        let mut fate: Fate = Fate::Skipped;
         if stopped {
-            code = -3;
-        } else if kind == 0 {
+            fate = Fate::Stopped;
+        } else if line.kind == LineKind::Bad {
             damaged = true;
-            code = -1;
+            fate = Fate::Damaged;
         } else if !header {
-            if kind == 1 {
+            if line.kind == LineKind::Meta {
                 header = true;
+                fate = Fate::Header;
             } else {
                 stopped = true;
-                code = -3;
+                fate = Fate::Stopped;
             }
         } else {
             file_lines = file_lines + 1;
-            let id: ref str = vec_get::<String>(ids, i);
-            if kind == 2 {
-                if !ok[i] || map_contains::<ref str, i64>(by_id, id) || ats[i] < cutoff {
+            if line.kind == LineKind::Visit {
+                if !line.ok || map_contains::<ref str, usize>(by_id, line.id) || line.at < cutoff
+                    || len(line.url) > text_max() || len(line.title) > text_max() {
                     damaged = true;
-                    code = -1;
+                    fate = Fate::Damaged;
                 } else {
-                    by_id = map_insert::<ref str, i64>(move by_id, id, i);
-                    kept = kept + 1;
-                    code = i;
+                    let url: String = redact_url_query(line.url);
+                    let title: String = clip_title(line.title);
+                    if !string_eq(url, line.url) || !string_eq(title, line.title) { damaged = true; }
+                    by_id = map_insert::<ref str, usize>(move by_id, line.id, usize(len(rows)));
+                    rows = vec_push::<Row>(move rows, Row { line: i, url: move url, title: move title });
+                    fate = Fate::Kept(i);
                 }
-            } else if kind == 3 {
-                if ok[i] {
-                    match map_get::<ref str, i64>(by_id, id) {
+            } else if line.kind == LineKind::Title {
+                if line.ok && len(line.title) <= text_max() {
+                    match map_get::<ref str, usize>(by_id, line.id) {
                         Some(row) => {
-                            let _old: i64 = replace(inout out[row], i);
+                            let title: String = clip_title(line.title);
+                            if !string_eq(title, line.title) { damaged = true; }
+                            let old: ref Row = vec_get::<Row>(rows, i64(row));
+                            let at: usize = old.line;
+                            match vec_at_mut::<Row>(inout rows, i64(row)) {
+                                Some(kept) => { kept.title = move title; }
+                                None => {}
+                            }
+                            fates[at] = Fate::Kept(i);
                         }
                         None => {}
                     }
                 }
             } else {
                 damaged = true;
-                code = -1;
+                fate = Fate::Damaged;
             }
         }
-        out = vec_push::<i64>(move out, code);
+        fates = vec_push::<Fate>(move fates, fate);
         i = i + 1;
     }
-    return Replay { out: move out, header: header, file_lines: file_lines,
-                    need_rewrite: !header || damaged || file_lines > kept * 2 };
+    let need_rewrite: bool = !header || damaged || file_lines > usize(len(rows)) * 2;
+    return Replay { fates: move fates, rows: move rows, header: header, file_lines: file_lines, need_rewrite: need_rewrite };
 }
 
-pub fn remove_by_ids(row_ids: Vec<String>, wanted: Vec<String>) -> Vec<i64> ! alloc
-  requires len(wanted) < 1073741824 && len(row_ids) < 1099511627776
-  ensures len(result) <= len(row_ids)
-  ensures len(result) == 0 || (0 <= result[0] && result[0] < len(row_ids))
+// ---------------------------------------------------------------- applyRemove
+pub struct Visit { id: String, who: Who, at: i64 }
+
+pub enum Range { All, Hour, Day, Week, Month }
+
+pub enum Removal { BrokenNone, BrokenDrop, Done, Flush, Rewrite }
+
+pub fn remove_by_ids(rows: Vec<Visit>, wanted: Vec<String>) -> Vec<usize> ! alloc
+  requires len(wanted) < 1073741824 && len(rows) < 1099511627776
+  ensures len(result) <= len(rows)
+  ensures forall j in 0..len(result): result[j] < usize(len(rows))
 {
     let mut set: HashSet<ref str> = set_new::<ref str>();
-    let mut i: i64 = 0;
-    while i < len(wanted)
-      invariant 0 <= i && i <= len(wanted) && len(set) <= i
-      decreases len(wanted) - i
+    let mut i: usize = 0;
+    while i < usize(len(wanted))
+      invariant i <= usize(len(wanted)) && usize(len(set)) <= i
+      decreases usize(len(wanted)) - i
     {
-        let _fresh: bool = set_insert::<ref str>(inout set, vec_get::<String>(wanted, i));
+        let _fresh: bool = set_insert::<ref str>(inout set, vec_get::<String>(wanted, i64(i)));
         i = i + 1;
     }
-    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<usize> = vec_new::<usize>();
     i = 0;
-    while i < len(row_ids)
-      invariant 0 <= i && i <= len(row_ids) && len(out) <= i
-      invariant len(out) == 0 || (0 <= out[0] && out[0] < i)
-      decreases len(row_ids) - i
+    while i < usize(len(rows))
+      invariant i <= usize(len(rows)) && usize(len(out)) <= i
+      invariant forall j in 0..len(out): out[j] < i
+      decreases usize(len(rows)) - i
     {
-        if set_contains::<ref str>(set, vec_get::<String>(row_ids, i)) {
-            out = vec_push::<i64>(move out, i);
+        let row: ref Visit = vec_get::<Visit>(rows, i64(i));
+        if set_contains::<ref str>(set, row.id) {
+            out = vec_push::<usize>(move out, i);
         }
         i = i + 1;
     }
     return move out;
 }
 
-fn range_ms(range: i64) -> i64
-  ensures 3600000 <= result && result <= 2419200000
+// None for `all`: no lower bound.
+fn range_ms(range: Range) -> Option<i64>
+  ensures is_some(result) ==> 3600000 <= some_val(result) && some_val(result) <= 2419200000
 {
-    if range == 0 { return 3600000; }
-    if range == 1 { return 86400000; }
-    if range == 2 { return 604800000; }
-    return 2419200000;
+    match range {
+        Range::All => { return None; }
+        Range::Hour => { return Some(3600000); }
+        Range::Day => { return Some(86400000); }
+        Range::Week => { return Some(604800000); }
+        Range::Month => { return Some(2419200000); }
+    }
 }
 
-pub fn remove_by_range(whos: [i64], ats: [i64], who: i64, range: i64, now: i64) -> Vec<i64> ! alloc
-  requires len(whos) == len(ats) && len(ats) < 1099511627776 && 0 <= now
-  requires 0 <= who && who <= 2 && 0 <= range && range <= 4
-  ensures len(result) <= len(ats)
-  ensures range == 4 && who == 0 ==> len(result) == len(ats)
-  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(ats)
+fn who_matches(wanted: Option<Who>, who: Who) -> bool {
+    match wanted {
+        Some(w) => { return w == who; }
+        None => { return true; }
+    }
+}
+
+// `who` None is the TS 'all'.
+pub fn remove_by_range(rows: Vec<Visit>, who: Option<Who>, range: Range, now: i64) -> Vec<usize> ! alloc
+  requires len(rows) < 1099511627776 && 0 <= now
+  ensures len(result) <= len(rows)
+  ensures forall j in 0..len(result): result[j] < usize(len(rows))
 {
-    let mut from_at: i64 = -9223372036854775807 - 1;
-    if range != 4 { from_at = now - range_ms(range); }
-    let mut out: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0;
-    while i < len(ats)
-      invariant 0 <= i && i <= len(ats) && len(out) <= i
-      invariant range == 4 ==> from_at == -9223372036854775807 - 1
-      invariant range == 4 && who == 0 ==> len(out) == i
-      invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
-      decreases len(ats) - i
+    let span: Option<i64> = range_ms(range);
+    let mut out: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
+    while i < usize(len(rows))
+      invariant i <= usize(len(rows)) && usize(len(out)) <= i
+      invariant is_some(span) ==> 3600000 <= some_val(span) && some_val(span) <= 2419200000
+      invariant forall j in 0..len(out): out[j] < i
+      decreases usize(len(rows)) - i
     {
-        if (who == 0 || whos[i] == who) && ats[i] >= from_at {
-            out = vec_push::<i64>(move out, i);
+        let row: ref Visit = vec_get::<Visit>(rows, i64(i));
+        let mut recent: bool = true;
+        match span {
+            Some(ms) => { recent = row.at >= now - ms; }
+            None => {}
+        }
+        if who_matches(who, row.who) && recent {
+            out = vec_push::<usize>(move out, i);
         }
         i = i + 1;
     }
     return move out;
 }
 
-pub fn remove_outcome(broken: bool, selected: i64, need_rewrite: bool, buffered: bool) -> i64
-  requires selected >= 0
-  ensures (result == 0) == (broken && selected == 0)
-  ensures (result == 1) == (broken && selected > 0)
-  ensures (result == 2) == (!broken && selected == 0 && !need_rewrite && !buffered)
-  ensures (result == 3) == (!broken && selected == 0 && (need_rewrite || buffered))
-  ensures (result == 4) == (!broken && selected > 0)
+pub fn remove_outcome(broken: bool, selected: usize, need_rewrite: bool, buffered: bool) -> Removal
+  ensures (broken && selected == 0) ==> result == Removal::BrokenNone
+  ensures (broken && selected > 0) ==> result == Removal::BrokenDrop
+  ensures (!broken && selected == 0 && !need_rewrite && !buffered) ==> result == Removal::Done
+  ensures (!broken && selected == 0 && (need_rewrite || buffered)) ==> result == Removal::Flush
+  ensures (!broken && selected > 0) ==> result == Removal::Rewrite
 {
     if broken {
-        if selected == 0 { return 0; }
-        return 1;
+        if selected == 0 { return Removal::BrokenNone; }
+        return Removal::BrokenDrop;
     }
     if selected == 0 {
-        if !need_rewrite && !buffered { return 2; }
-        return 3;
+        if !need_rewrite && !buffered { return Removal::Done; }
+        return Removal::Flush;
     }
-    return 4;
+    return Removal::Rewrite;
+}
+
+// ---------------------------------------------------------------- redactUrlQuery (copied from bench/l3/textguards)
+// The same set on UTF-8 bytes: the byte length of the white space character that starts at `i`, or 0.
+fn space_at(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && result <= len(s) - i
+  ensures result == 1 ==> s[i] < 128
+  ensures result >= 2 ==> s[i] >= 192
+  ensures s[i] == 38 || s[i] == 35 || s[i] == 61 || s[i] == 63 ==> result == 0
+{
+  let n: usize = len(s);
+  let c: u8 = u8(s[i]);
+  if (9 <= c && c <= 13) || c == 32 {
+    return 1;
+  }
+  if c == 194 && n - i > 1 && s[i + 1] == 160 {
+    return 2;
+  }
+  if n - i > 2 {
+    let d: u8 = u8(s[i + 1]);
+    let e: u8 = u8(s[i + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && (e <= 138 || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// TextDecoder('utf-8', { fatal: true }) on the bytes after the BOM: the text, or None on invalid UTF-8.
+fn text_of(b: [u8]) -> Option<String> ! alloc
+{
+  if !utf8_valid(b) {
+    return None;
+  }
+  let t: str = str_from_utf8(b);
+  return Some(str_into_string(move t));
+}
+
+fn lower(c: u8) -> u8 {
+  if 65 <= c && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// s[at..at + len(lit)] equals the lower-case ASCII `lit` with ASCII case folding (`/i` without `u`).
+fn ci_at(s: str, at: usize, hi: usize, lit: str) -> bool
+  requires at <= hi && hi <= len(s) && len(lit) <= 32
+{
+  let l: usize = len(lit);
+  if l > hi - at {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < l
+    invariant k <= l
+    decreases l - k
+  {
+    if lower(u8(s[at + k])) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// The first `c` in s[lo..hi].
+fn byte_pos(s: str, lo: usize, hi: usize, c: u8) -> Option<usize>
+  requires lo <= hi && hi <= len(s)
+  ensures is_some(result) ==> lo <= some_val(result) && some_val(result) < hi && s[some_val(result)] == i64(c)
+  ensures (forall q in i64(lo)..i64(hi): s[q] != i64(c)) ==> !is_some(result)
+{
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    if s[k] == c {
+      return Some(k);
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+// `[\w-]` without the `u` flag: ASCII only.
+fn name_byte(c: u8) -> bool {
+  return (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) || c == 95 || c == 45;
+}
+
+// s[lo..hi] is the lower-case ASCII `lit` with ASCII case folding.
+fn ci_word(s: str, lo: usize, hi: usize, lit: str) -> bool
+  requires lo <= hi && hi <= len(s) && len(lit) <= 32
+{
+  return hi - lo == len(lit) && ci_at(s, lo, hi, lit);
+}
+
+// The word alternatives of SECRET_QUERY that may follow a `[\w-]*[_-]` prefix.
+fn secret_word(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  return ci_word(s, lo, hi, "token") || ci_word(s, lo, hi, "key") || ci_word(s, lo, hi, "secret")
+    || ci_word(s, lo, hi, "auth") || ci_word(s, lo, hi, "authorization") || ci_word(s, lo, hi, "session")
+    || ci_word(s, lo, hi, "sessionid") || ci_word(s, lo, hi, "sid") || ci_word(s, lo, hi, "code")
+    || ci_word(s, lo, hi, "sig") || ci_word(s, lo, hi, "signature") || ci_word(s, lo, hi, "credential")
+    || ci_word(s, lo, hi, "otp") || ci_word(s, lo, hi, "jwt") || ci_word(s, lo, hi, "password")
+    || ci_word(s, lo, hi, "passwd") || ci_word(s, lo, hi, "passcode") || ci_word(s, lo, hi, "pwd")
+    || ci_word(s, lo, hi, "pass") || ci_word(s, lo, hi, "apikey");
+}
+
+// The alternatives of SECRET_QUERY that must be the whole name.
+fn secret_compound(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  return ci_word(s, lo, hi, "accesstoken") || ci_word(s, lo, hi, "refreshtoken") || ci_word(s, lo, hi, "idtoken")
+    || ci_word(s, lo, hi, "authcode") || ci_word(s, lo, hi, "authorizationcode")
+    || ci_word(s, lo, hi, "verificationcode") || ci_word(s, lo, hi, "clientsecret");
+}
+
+// SECRET_QUERY.test(name). No word holds `_` or `-`, so the word of the first alternative is the part after the last one.
+fn secret_query_name(name: str) -> bool {
+  let n: usize = len(name);
+  if secret_compound(name, 0, n) {
+    return true;
+  }
+  let mut cut: usize = n;
+  while cut > 0 && name[cut - 1] != 95 && name[cut - 1] != 45
+    invariant cut <= n
+    decreases cut
+  {
+    cut = cut - 1;
+  }
+  if !secret_word(name, cut, n) {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < cut
+    invariant k <= cut && cut <= n
+    decreases cut - k
+  {
+    if !name_byte(u8(name[k])) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn hex_value(c: u8) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) <= 15
+{
+  if 48 <= c && c <= 57 {
+    return Some(usize(c - 48));
+  }
+  if 65 <= c && c <= 70 {
+    return Some(usize(c - 55));
+  }
+  if 97 <= c && c <= 102 {
+    return Some(usize(c - 87));
+  }
+  return None;
+}
+
+// decodeURIComponent(name); None where it throws (a `%` without two hex digits, or bytes that are not UTF-8).
+fn decode_name(name: str) -> Option<String> ! alloc
+  requires len(name) <= 17179869184
+{
+  let n: usize = len(name);
+  let mut buf: [u8] = alloc(i64(n), 0);
+  let mut k: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant k <= i && i <= n && len(buf) == n
+    decreases n - i
+  {
+    if name[i] == 37 {
+      if n - i < 3 {
+        return None;
+      }
+      match hex_value(u8(name[i + 1])) {
+        Some(h) => {
+          match hex_value(u8(name[i + 2])) {
+            Some(l) => { buf[k] = i64(h * 16 + l); }
+            None => { return None; }
+          }
+        }
+        None => { return None; }
+      }
+      i = i + 3;
+    } else {
+      buf[k] = i64(name[i]);
+      i = i + 1;
+    }
+    k = k + 1;
+  }
+  return text_of(subview(buf, 0, i64(k)));
+}
+
+// The test of the replace callback: the name is decoded only when it holds `%`, and stays raw when decoding throws.
+fn masked_name(name: str) -> bool ! alloc
+  requires len(name) <= 17179869184
+{
+  match byte_pos(name, 0, len(name), 37) {
+    Some(p) => {
+      match decode_name(name) {
+        Some(decoded) => { return secret_query_name(decoded); }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return secret_query_name(name);
+}
+
+// s[lo..hi] holds a JS `\s` character.
+fn has_space(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    if space_at(s, k) > 0 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// QUERY_PAIR on the `&` segment url[lo..hi]: where its `=` is, when the value is to be masked.
+fn pair_mask(url: str, lo: usize, hi: usize) -> Option<usize> ! alloc
+  requires lo <= hi && hi <= len(url) && len(url) <= 17179869184
+  requires is_char_boundary(url, i64(lo))
+  ensures is_some(result) ==> lo < some_val(result) && some_val(result) < hi && url[some_val(result)] == 61
+{
+  match byte_pos(url, lo, hi, 61) {
+    Some(eq) => {
+      if eq > lo && !has_space(url, lo, eq) && masked_name(subview(url, lo, eq)) {
+        return Some(eq);
+      }
+      return None;
+    }
+    None => { return None; }
+  }
+}
+
+// redactUrlQuery, appended to `out`. Text between masked values is copied in one piece.
+fn redact_query_into(url: str, inout out: String) -> () ! alloc
+  requires len(url) <= 17179869184 && len(out) == 0
+  ensures (forall q in 0..len(url): url[q] != 63) ==> len(out) == len(url)
+{
+  let n: usize = len(url);
+  let mut query: usize = 0;
+  match byte_pos(url, 0, n, 63) {
+    Some(q) => { query = q; }
+    None => {
+      out = string_push_str(move out, url);
+      return;
+    }
+  }
+  let mut end: usize = n;
+  match byte_pos(url, 0, n, 35) {
+    Some(f) => {
+      if f < query {
+        out = string_push_str(move out, url);
+        return;
+      }
+      end = f;
+    }
+    None => {}
+  }
+  let mut run: usize = 0;
+  let mut lo: usize = query + 1;
+  while lo <= end
+    invariant run <= n && end <= n && lo <= end + 1 && run <= lo && run <= end
+    invariant 1 <= lo && url[query] == 63 && query < n
+    invariant lo <= end ==> is_char_boundary(url, i64(lo))
+    invariant is_char_boundary(url, i64(run))
+    invariant usize(len(out)) <= 4 * run
+    decreases end + 1 - lo
+  {
+    let mut hi: usize = end;
+    match byte_pos(url, lo, end, 38) {
+      Some(a) => { hi = a; }
+      None => {}
+    }
+    match pair_mask(url, lo, hi) {
+      Some(eq) => {
+        out = string_push_str(move out, subview(url, run, eq + 1));
+        out = string_push_str(move out, "***");
+        run = hi;
+      }
+      None => {}
+    }
+    lo = hi + 1;
+  }
+  out = string_push_str(move out, subview(url, run, n));
+}
+
+pub fn redact_url_query(url: str) -> String ! alloc
+  requires len(url) <= 17179869184
+  ensures (forall q in 0..len(url): url[q] != 63) ==> len(result) == len(url)
+{
+  let mut out: String = string_with_capacity(i64(len(url)));
+  redact_query_into(url, inout out);
+  return move out;
 }

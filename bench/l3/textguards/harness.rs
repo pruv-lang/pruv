@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-AN harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
+// LMAP-AN / LMAP-XT harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // @SOL@ is the compiled Pruv module, @HAND@ the hand Rust. Text arrives as `x` + hex of its UTF-8 bytes, the
 // sentenceBefore text as `x` + hex of UTF-16 units (4 hex digits per unit, lone surrogates included). Output is the
 // judge's: string results as hex of their UTF-8 bytes, `null`, `true`/`false`. String results are String on rs/rust
@@ -13,9 +13,16 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let now = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(now, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -37,11 +44,11 @@ fn hex(s: &str) -> String { s.bytes().map(|c| format!("{c:02x}")).collect() }
 fn opt(r: Option<String>) -> String { r.map_or("null".to_string(), |s| hex(&s)) }
 
 // S sentenceBefore   T tomlString   U stripUnsafeText   D decodeConfigText   E encodeConfigText   B base64urlEncode
-// Q sessionTitleProblem   R redactPasswordQuery
+// Q sessionTitleProblem   R redactPasswordQuery   Y redactUrlQuery
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     if w[0] == "S" {
-        let (u, start) = (units(w[1]), w[2].parse::<i64>().unwrap());
+        let (u, start) = (units(w[1]), w[2].parse::<usize>().unwrap());
         return format!("{}|{}", hex(&hand::sentence_before(&u, start)), hex(&sol::sentence_before(&u, start).text()));
     }
     let t = unhex(w[1]);
@@ -54,6 +61,7 @@ fn case(line: &str) -> String {
         "B" => format!("{}|{}", hex(&hand::base64url_encode(t)), hex(&sol::base64url_encode(t).text())),
         "Q" => format!("{}|{}", hand::session_title_problem(t), sol::session_title_problem(t)),
         "R" => format!("{}|{}", hex(&hand::redact_password_query(t)), hex(&sol::redact_password_query(t).text())),
+        "Y" => format!("{}|{}", hex(&hand::redact_url_query(t)), hex(&sol::redact_url_query(t).text())),
         _ => panic!("bad case {line}"),
     }
 }
@@ -65,6 +73,10 @@ const PARTS: [&str; 12] = ["The build failed on the second step. ", "[S1-2] ", "
     "say \"hi\" \\ there\t", "\u{1}\u{7f}\u{85}", "\u{202e}\u{200f}\u{61c}", "?q=1&password=hunter2&next=/x ",
     "&Pass=abc#frag ", "line\r\n", "\u{3000}\u{a0}", "plain ascii words "];
 
+// The redactUrlQuery input: one URL of about n bytes, query pairs with kept, masked and percent-encoded names.
+const PAIRS: [&str; 10] = ["page=2&", "q=hello%20world&", "utm_source=news&", "token=abc123&", "api_key=x9&",
+    "compass=north&", "%74oken=1&", "filter[name]=a=b&", "flag&", "sort=date_desc&"];
+
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 fn perf(rounds: usize, n: usize) {
@@ -74,12 +86,17 @@ fn perf(rounds: usize, n: usize) {
         text.push_str(PARTS[pick(&mut s, PARTS.len())]);
     }
     let units: Vec<u16> = text.encode_utf16().collect();
+    let mut url = String::from("https://example.com/path?");
+    while url.len() < n {
+        url.push_str(PAIRS[pick(&mut s, PAIRS.len())]);
+    }
+    let y = url.as_str();
     let b64 = hand::base64url_encode(&text);
     let t = text.as_str();
-    let (u, b, start) = (&units, b64.as_str(), units.len() as i64);
+    let (u, b, start) = (&units, b64.as_str(), units.len());
     // sessionTitleProblem stops at the first control character, so its lane reads the base64 text (no controls).
     // sentenceBefore reads at most 600 units before `start`, so its lane walks the whole text in 600-unit steps.
-    let lanes: [(&str, &dyn Fn() -> u64); 14] = [
+    let lanes: [(&str, &dyn Fn() -> u64); 16] = [
         ("sentence_hand", &|| (0..start).step_by(600).map(|k| hand::sentence_before(black_box(u), k).len() as u64).sum()),
         ("sentence_pruv", &|| (0..start).step_by(600).map(|k| sol::sentence_before(black_box(u), k).size() as u64).sum()),
         ("toml_hand", &|| hand::toml_string(black_box(t)).len() as u64),
@@ -94,11 +111,15 @@ fn perf(rounds: usize, n: usize) {
         ("title_pruv", &|| sol::session_title_problem(black_box(b)) as u64),
         ("redact_hand", &|| hand::redact_password_query(black_box(t)).len() as u64),
         ("redact_pruv", &|| sol::redact_password_query(black_box(t)).size() as u64),
+        ("redact-url_hand", &|| hand::redact_url_query(black_box(y)).len() as u64),
+        ("redact-url_pruv", &|| sol::redact_url_query(black_box(y)).size() as u64),
     ];
     for (name, f) in lanes.iter() {
         black_box(f());
         let mut times = Vec::new();
         let a0 = ALLOCS.load(Ordering::Relaxed);
+        let base = LIVE.load(Ordering::Relaxed);
+        PEAK.store(base, Ordering::Relaxed);
         let mut sum = 0;
         for _ in 0..rounds {
             let t0 = Instant::now();
@@ -106,8 +127,9 @@ fn perf(rounds: usize, n: usize) {
             times.push(t0.elapsed().as_nanos());
         }
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+        let peak = PEAK.load(Ordering::Relaxed) - base;
         let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_byte_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
+        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_byte_ns\":{:.3},\"allocs_per_round\":{allocs},\"peak_heap\":{peak},\"check\":{sum}}}",
             m as f64 / n as f64);
     }
 }

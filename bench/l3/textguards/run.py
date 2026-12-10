@@ -1,14 +1,17 @@
-"""LMAP-AN runner: generated cases (boundaries + random) judged by Node on the Lair text guards at 657ef63e, hand Rust
+"""LMAP-AN / LMAP-XT runner: generated cases (boundaries + random) judged by Node on the Lair text guards at dc75b4738, hand Rust
 and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, base64, importlib.util, json, random, subprocess
+import argparse, base64, importlib.util, json, os, random, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
 LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 LAIR_FILES = ['src/backend/evidence.ts', 'src/backend/skills-off.ts', 'src/logic/lair-link.ts', 'src/web/util.ts',
               'src/backend/inputs/sessions.ts', 'src/backend/inputs/common.ts', 'src/desktop/browser/net-redact.ts']
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
@@ -205,9 +208,79 @@ def redact_cases(r):
     return [{'p': 'R', 't': x} for x in t] + [{'p': 'R', 't': x} for x in rnd]
 
 
+SECRET_WORDS = ['token', 'key', 'secret', 'auth', 'authorization', 'session', 'sessionid', 'sid', 'code', 'sig',
+                'signature', 'credential', 'otp', 'jwt', 'password', 'passwd', 'passcode', 'pwd', 'pass', 'apikey']
+COMPOUNDS = ['accesstoken', 'refreshtoken', 'idtoken', 'authcode', 'authorizationcode', 'verificationcode',
+             'clientsecret']
+
+
+def url_cases(r):
+    """redactUrlQuery: boundary grid, then random URLs."""
+    t = ['', 'https://h/p', 'token=1', 'a#b?token=1', 'a?token=1#frag', 'a?token=1#f?key=2', '#?token=1', '?#token=1',
+         '?', 'a?', 'a?#', '?&&a=1', '?&&token=1&&', '?token', '?token&key=1', '?=v', '?=token', '?token=', '?token==x',
+         '?token=a=b&c=d', '?token=a?b&key=?', '??token=1', '?a=1?token=2', '?a=1&token=2&b=3&key=4', 'x&token=1',
+         '?to ken=1', '? token=1', '?token =1', '?token= 1', '?a b_token=1&sid=2', 'compass=1', '?compass=1',
+         '?bypass=1', '?my_pass=1', '?my-pass=1', '?_pass=1', '?-pass=1', '?pass_=1', '?tokens=1', '?atoken=1',
+         '?x.token=1', '?x_.token=1', '?x._token=1', '?tok\u212aen=1', '?\u212aey=1', '?\u017fid=1', '?pa\u017fs=1',
+         '?%C5%BFid=1', '?%E2%84%AAey=1', '?to%6Ben=1', '?to%6ben=1', '?%74%6F%6B%65%6E=1', '?%E2%80%A8key=1',
+         '?%E2%80%A8_key=1', '?a%20_key=1', '?a%5Fkey=1', '?a%2Dkey=1', '?a%26key=1', '?a%3Dkey=1', '?a%23key=1',
+         '?%zzkey=1', '?key%zz=1', '?%=1', '?%_key=1', '?key%=1', '?key%2=1', '?%2_key=1', '?%C0%80_key=1',
+         '?%C0%AF=1', '?%ED%A0%80_key=1', '?%E2%82_key=1', '?%E2%82=1', '?%E2_key=1', '?%80_key=1', '?%F4%90%80%80=1',
+         '?%F0%9F%98%80_key=1', '?%C3%A9_key=1', '?%C3é_key=1', '?%00_key=1', '?%25_key=1', '?%2574oken=1',
+         '?token%=1&key=2', 'https://u:p@h/?token=1&q=%zz#x=token', '?한_key=1', '?key_한=1', '?😀-key=1']
+    for w in SECRET_WORDS + COMPOUNDS:
+        for pre in ['', 'a_', 'a-', 'A9_', '_', '-', 'a', '9', 'é_', 'a b_', 'a.b_', 'x_y-']:
+            t.append(f'?{pre}{w}=v1')
+        t += [f'?{w.upper()}=v', f'?{w.title()}=v&x=1', f'?{w}x=v', f'?{w[:-1]}=v', f'?{w}_x=v']
+    names = SECRET_WORDS + COMPOUNDS + ['q', 'page', 'compass', 'my_token', 'x-API-Key', 'to%6Ben', '%74oken',
+             '%zz', '%C0%80', 'é', '', 'a b', 'tok\u3000en', 'TOKEN', '_', '-', '%E2%80%A8key', 'client_secret',
+             'access_token', 'accessToken', 'mytoken']
+    pieces = ['?', '&', '#', '=', '%', '_', '-', ' ', '\u3000', '\ufeff', '\xa0', 'token', 'key', 'pass', 'a', '6B', '2',
+              'E2', '80', 'A8', 'C3', 'A9', '한', '😀', '\u212a', '\u017f', '.']
+    for _ in range(args.random):
+        if r.random() < 0.4:
+            x = rnd_text(r, pieces, 24)
+        else:
+            x = r.choice(['', 'https://h/p', 'h']) + '?' * (r.random() < 0.95)
+            for _ in range(r.randint(1, 5)):
+                x += (r.choice(['', '', 'a_', 'x-', 'my', ' ', '%61_']) + r.choice(names) + r.choice(['=', '=', '=', '', '=='])
+                      + rnd_text(r, ['v', '1', '=', ' ', '한', '?', '%'], 3) + r.choice(['&', '&', '&', '', '#', '&&']))
+        t.append(x)
+    return [{'p': 'Y', 't': x} for x in t]
+
+
+# LMAPWXWY-T1 fixed cases: characters random generators rarely place, alone / leading / trailing / inside.
+ODD = [chr(i) for i in range(32)] + ['\x7f', '\u2028', '\u2029', '\ufeff', '\xa0', '\u3000', '"', '\\']
+
+
+def fixed_cases():
+    out = []
+    for ch in ODD:
+        for x in [ch, ch + 'ab', 'ab' + ch, 'a' + ch + 'b']:
+            for p in 'TUEBDQR':
+                out.append({'p': p, 't': x})
+            out.append({'p': 'S', 'u': u(x), 'start': len(u(x))})
+        for x in [ch, ch + 'token', 'token' + ch, 'a_' + ch + 'key', 'to' + ch + 'ken']:
+            out.append({'p': 'Y', 't': f'h?{x}=v&key=1'})
+        for x in [ch, ch + 'v', 'v' + ch, 'v' + ch + 'w']:
+            out.append({'p': 'Y', 't': f'h?token={x}&q={x}'})
+            out.append({'p': 'R', 't': f'h?pwd={x}&q={x}'})
+        out.append({'p': 'Y', 't': ch})
+    for p in 'TUEBDQRY':
+        out.append({'p': p, 't': ''})
+    out.append({'p': 'S', 'u': [], 'start': 0})
+    # lone surrogates only reach sentenceBefore (the other guards take UTF-8)
+    for s in [0xD800, 0xDBFF, 0xDC00, 0xDFFF]:
+        out.append({'p': 'S', 'u': [s], 'start': 1})
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
-    return (sentence_cases(r) + toml_cases(r) + strip_cases(r) + config_cases(r) + title_cases(r) + redact_cases(r))
+    old = (sentence_cases(r) + toml_cases(r) + strip_cases(r) + config_cases(r) + title_cases(r) + redact_cases(r))
+    new, fixed = url_cases(r), fixed_cases()
+    print(f'cases: {len(old)} for the seven old guards, {len(new)} for Y, {len(fixed)} fixed')
+    return old + new + fixed
 
 
 def harness_line(cs):
@@ -229,9 +302,8 @@ def build(backend, src, tag, flags=None):
         return None, built['errors'] or built['stderr']
     extra = []
     if built['ll']:
-        extra, err = g.build_llvm_objects(built['ll'], 'textguards', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang', built['ll'],
+                                         REPO / 'pruvc' / 'runtime.c', stem='textguards', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs'])
                        .replace('@HAND@', str(HERE / 'hand' / 'textguards.rs'))
@@ -309,18 +381,18 @@ def run_cases(cases, expect):
 # (name, [(old, new, count)]): every occurrence of `old` is replaced; `count` pins how many there are.
 MUTANTS = [
     ('space_no_feff', [(' || u == 12288 || u == 65279;', ' || u == 12288;', 1)]),
-    ('space_bytes_no_nbsp', [('if c == 194 && i + 1 < n && s[i + 1] == 160 {', 'if false {', 1)]),
+    ('space_bytes_no_nbsp', [('if c == 194 && n - i > 1 && s[i + 1] == 160 {', 'if false {', 1)]),
     ('group_digits_7', [('d - (at + 1) > 6', 'd - (at + 1) > 7', 1)]),
     ('sentence_no_newline_cut', [(' || h[lo - 1] == 10)', ')', 1)]),
     ('sentence_keep_301', [('if end - lo > 300 {', 'if end - lo > 301 {', 1)]),
-    ('sentence_window_599', [('let mut a: i64 = start - 600;', 'let mut a: i64 = start - 599;', 1)]),
+    ('sentence_window_599', [('  if start > 600 {\n    a = start - 600;', '  if start > 599 {\n    a = start - 599;', 1)]),
     ('toml_keep_del', [('if c == 92 || c == 34 || c < 32 || c == 127 {', 'if c == 92 || c == 34 || c < 32 {', 1)]),
-    ('toml_hex_upper', [('  return 87 + d;', '  return 55 + d;', 1)]),
+    ('toml_hex_upper', [('  return char(87 + d);', '  return char(55 + d);', 1),
+                        ("ensures '0' <= result && result <= 'f'", "ensures '0' <= result && result <= 'z'", 1)]),
     ('strip_keep_tab_only', [('(c < 32 && c != 9 && c != 10 && c != 13)', '(c < 32 && c != 9 && c != 10)', 1)]),
     ('strip_no_alm', [(' || (c == 216 && s[i + 1] == 156)', '', 1)]),
     ('strip_isolates_to_6a', [('(d == 129 && 166 <= e && e <= 169)', '(d == 129 && 166 <= e && e <= 170)', 1)]),
-    ('b64_no_tail2', [('  } else if n - i == 2 {\n    let x: i64 = (text[i] << 16) | (text[i + 1] << 8);',
-                       '  } else if n - i == 7 {\n    let x: i64 = (text[i] << 16) | (text[i + 1] << 8);', 1)]),
+    ('b64_no_tail2', [('  } else if n - i == 2 {\n    let x: i64 = (i64(text[i]) << 16)', '  } else if n - i == 7 {\n    let x: i64 = (i64(text[i]) << 16)', 1)]),
     ('decode_allow_mod1', [('  if n % 4 == 1 {\n    return None;', '  if n % 4 == 5 {\n    return None;', 1)]),
     ('decode_no_space', [('if c == 43 || c == 32 || c == 45 {', 'if c == 43 || c == 45 {', 1)]),
     ('decode_keep_bom', [('if m >= 3 && buf[0] == 239', 'if m >= 3 && buf[0] == 238', 1)]),
@@ -330,6 +402,18 @@ MUTANTS = [
     ('redact_no_pass_alone', [(' || (q - (i + 1) == 4 && ci_at(url, i + 1, q, "pass"))', '', 1)]),
     ('redact_case', [('  if 65 <= c && c <= 90 {\n    return c + 32;', '  if 65 <= c && c <= 64 {\n    return c + 32;', 1)]),
     ('redact_value_stops_eq', [('!(key && s[k] == 61)', 's[k] != 61', 1)]),
+    ('url_no_fragment_first', [('      if f < query {', '      if f < query && f > n {', 1)]),
+    ('url_writes_decoded', [('        out = string_push_str(move out, subview(url, run, eq + 1));\n        out = string_push_str(move out, "***");',
+                             '        out = string_push_str(move out, subview(url, run, lo));\n        match decode_name(subview(url, lo, eq)) {\n          Some(d) => { if usize(len(d)) <= eq - lo { out = string_push_str(move out, d); } }\n          None => {}\n        }\n        out = string_push_str(move out, "=***");', 1)]),
+    ('url_folds_non_ascii', [
+                             ('  return hi - lo == len(lit) && ci_at(s, lo, hi, lit);', '  if len(lit) == 3 && hi - lo == 4 && s[lo] == 197 && s[lo + 1] == 191 && s[lo + 2] == 105 {\n    return true;\n  }\n  return hi - lo == len(lit) && ci_at(s, lo, hi, lit);', 1)]),
+    ('url_pass_without_separator', [('  let mut cut: usize = n;\n', '  let mut cut: usize = n;\n  if n > 4 && secret_word(name, n - 4, n) {\n    return true;\n  }\n', 1)]),
+    ('url_empty_name_masked', [('if eq > lo && !has_space(url, lo, eq) && masked_name', 'if (eq == lo || eq > lo) && !has_space(url, lo, eq) && (eq == lo || masked_name', 1),
+                               ('masked_name(subview(url, lo, eq)) {', 'masked_name(subview(url, lo, eq))) {', 1),
+                               ('ensures is_some(result) ==> lo < some_val(result)', 'ensures is_some(result) ==> lo <= some_val(result)', 1)]),
+    ('url_space_in_name_ok', [('eq > lo && !has_space(url, lo, eq) &&', 'eq > lo &&', 1),
+                              ('|| c == 95 || c == 45;', '|| c == 95 || c == 45 || c == 32;', 1)]),
+    ('url_no_percent_decode', [('match byte_pos(name, 0, len(name), 37) {', 'match byte_pos(name, 0, 0, 37) {', 1)]),
 ]
 
 
@@ -377,8 +461,9 @@ def run_perf():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 ok = 'same' if j['check'] == h['check'] else 'CHECK DIFFERS'
-                print(f"  {lane[:-5]:<9} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} {ok}")
+                print(f"  {lane[:-5]:<10} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak {j['peak_heap']}/{h['peak_heap']} {ok}")
 
 
 failed = False

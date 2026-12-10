@@ -1,88 +1,84 @@
 # visitreplay
 
-Browser visit history replay, expiry, limits and delete selection (LMAP-KN), ported from Lair `8bd72631`,
-`src/desktop/browser/history.ts`. Compiler base: `6e47e545`.
+Browser visit history replay, expiry, limits and delete selection (LMAP-KN, re-ported in Rust shape by LMAP-XU),
+from Lair `dc75b4738`, `src/desktop/browser/history.ts` and `redactUrlQuery` of `src/desktop/browser/net-redact.ts`.
+Compiler base: main `582c3516`.
 
 | Source lines | Ported shape |
 | --- | --- |
-| 19-24, 28, 93-94 | UTF-16 length and clipping computed by walking UTF-8 bytes. Constants are functions. |
-| 231-232 | Takes drop flags and computes the kept row indices and their unit sum in one pass. |
-| 241-243, 251-261 | Counts how many leading rows to drop from a borrowed slice. |
-| 286-317 | The host parses JSON and checks URLs, then passes kind codes and per-field inputs. A map keyed by borrowed ids stores the record index of each kept visit. |
-| 377-384 | Selects rows to delete by a borrowed id set, or by who / time codes. |
-| 386-402 | Returns the action the host must take as a code. Clock reads, file writes, index rebuild and timers stay in the host. |
+| history.ts 16-29, 94-95 | `row_units` counts UTF-16 units by walking UTF-8 bytes. `clip_title` is `redact_url_query`, then a cut at 300 units. |
+| history.ts 231-238 | `keep_rows(&[RowSize]) -> Kept { total, rows }`. |
+| history.ts 241-250, 252-265 | `expire_count` and `limit_drop` count the leading rows to drop. |
+| history.ts 279-327 | `replay(&[Line], cutoff, ends_newline) -> Replay { fates, rows, header, file_lines, need_rewrite }`. Each kept `Row` holds the redacted url and the redacted, clipped title; a difference from the line's text marks the file damaged, also for `t` records. |
+| history.ts 380-408 | `remove_by_ids`, `remove_by_range(rows, Option<Who>, Range, now)`, `remove_outcome -> Removal`. Index lookup (`has`), file writes and timers stay in the host. |
+| net-redact.ts 5-6, 23-37 | `redact_url_query`, copied from textguards. |
 
-`hand/visitreplay.rs` and `root.pruv` use the same branches, loops, borrows and allocation spots. Bytes are `u8` and
-byte positions are `usize`. Row positions and sums are `i64`; Rust converts a row position to `usize` to read a slice.
-The host passes milliseconds as integers and keeps row unit sums within the range JS represents exactly. The wrapping
-arithmetic used for the sums equals integer addition and subtraction within that range.
+## Host side
 
-In `replay.out`, a non-negative value is the index of the record that supplies the final title of a kept visit. `-1` is
-damaged, `-2` is the header or a consumed title, `-3` is a record not processed because the header did not match.
-Expiry removes only the old leading run. Replay counts every old visit as damaged and does not register its id. Only
-objects parsed after the header count into `file_lines`.
+Reading the file, the empty-text test (`if (text)`), splitting at line feeds and skipping empty lines, `JSON.parse` and
+the object test (`LineKind::Bad`), the meta line's `k` / `v` / `scope` test (`LineKind::Meta`), the field type tests,
+`originIfKeepable` and the finite `at` and `who` tests (`Line.ok`), and `sid`. A lone surrogate cannot be held in a
+Rust `String`, so a text with one is the host's conversion.
+
+## Copied code
+
+The redactUrlQuery block is the text of bench/l3/textguards at commit `96cef898` (LMAP-XT), cut by script and
+unchanged: `hand/textguards.rs` lines 18-40, 349-355, 462-464, 466-480, 530-723 are `hand/visitreplay.rs` lines
+290-536; `root.pruv` lines 13-42, 451-459, 594-599, 601-620, 687-929 are `root.pruv` lines 382-694.
+Functions: space_at, text_of, lower, ci_at, byte_pos, name_byte, ci_word, secret_word, secret_compound,
+secret_query_name, hex_value, decode_name, masked_name, has_space, pair_mask, redact_query_into, redact_url_query.
+
+## Structure
+
+Hand Rust was written first; Pruv follows it function by function.
+
+| Function (both files) | Same loops, branches, types and allocations |
+| --- | --- |
+| utf16_units, row_units, title_cut, clip_title | yes |
+| keep_rows, expire_count, limit_drop | yes |
+| replay | yes (`rows[row].title = title` is written as a `vec_at_mut` match) |
+| remove_by_ids, range_ms, who_matches, remove_by_range, remove_outcome | yes |
+
+Structure differences: 0. Constants are functions in Pruv for the four limits and `text_max`. `text_max` guards the
+length `redact_url_query` requires, in both files, because a `pub fn` requires cannot state it for the lines
+(LMAPXU-G1).
 
 | Known difference | Judging |
 | --- | --- |
-| KD-1 | When a surrogate pair straddles UTF-16 unit 300, JS keeps the first unit. Pruv and Rust return the UTF-8 byte position before that character. Node finds the position by walking whole code points and also checks that the row size of a clipped title is one unit less than in JS. |
+| KD-1 | When a surrogate pair straddles UTF-16 unit 300 of the redacted title, JS keeps the first unit. Rust and Pruv cut before that character. The judge drops the trailing lone surrogate and checks the result against a whole-character walk of the redacted text. |
 
 ## Run
 
-Needs Node 22.13 or later, Rust, clang and a built `pruvc-rs`. Set `PRUVC_RS` and `RUSTC` to use existing binaries.
-`--lair-copy` names a directory holding `src/desktop/browser/history.ts` at the pinned revision. Without it, `run.py`
-reads the pinned revision from a local Lair checkout.
+Needs Node 22.13 or later, Rust, clang and a built `pruvc-rs` (`PRUVC_RS`, `RUSTC`). `run.py` reads the two pinned
+files with `git -C $LAIR_REPO show`; `--lair-copy DIR` names a directory holding them instead. It checks the first line
+of every range the judge cuts. No Lair text is stored in this folder.
 
 ```sh
-python3 bench/l3/visitreplay/run.py --lair-copy /path/to/lair-copy --only mutants
-python3 bench/l3/visitreplay/run.py --lair-copy /path/to/lair-copy --only cases --seed 48271
-python3 bench/l3/visitreplay/run.py --lair-copy /path/to/lair-copy --only perf --rounds 7 --calls 100
+python3 bench/l3/visitreplay/run.py --only cases --seed 48271
+python3 bench/l3/visitreplay/run.py --only mutants
+python3 bench/l3/visitreplay/run.py --only perf --rounds 9
 ```
 
-`judge.mjs` checks the pinned source excerpts line by line. When it runs the original functions, only the replay code
-records at observation points, and the delete action is observed through a stub. `harness.rs` prints the answers of both
-implementations for the same input. `--only mutants` runs the baseline comparison and the mutant checks together. Perf
-cells: replay of 1,000 and 10,000 records, the limit on 10,000 rows, and a medium row size input.
+## Verification
 
-## Verification and open items
+- Mac, seeds 1 and 48271, 5,764 cases each (4,599 base, 1,165 fixed): hand Rust, rs/rust and rs/llvm have 0
+  differences. KD-1 covered 73 and 85 inputs.
+- 10 mutants, both back ends: expire equality, limit condition and cut at 301 are rejected by the verifier; the rewrite
+  threshold, url not redacted, visit title change ignored, `t` record change ignored, clip before redact, range edge
+  and who filter are caught by cases.
+- Not proven: that `limit_drop` leaves a unit sum within the target, that id selection includes every matching row,
+  and the contents of redacted rows. The judge compares full results.
 
-- PC Linux, seeds 1 and 48271, 4,599 cases each: hand Rust, rs/rust and rs/llvm have 0 differences. KD-1 covered 44
-  and 59 inputs.
-- On both back ends the verifier rejects the expiry-equality mutant and the limit-condition mutant. The
-  rewrite-threshold mutant is caught by 2 Node cases.
-- Contracts pin the expired prefix and the first kept position, the kept row count, the row count after the limit, the
-  replay output length and the delete decision codes. Not proven: the minimum unit count of a general non-empty string
-  (only the exact ASCII length is pinned), that the remaining unit sum is within the target for any input, and that id
-  selection includes every matching row (`remove_by_ids` has no ensures that an empty result would fail). The Node
-  judge compares the full results and separately asserts the remaining sum and the minimality of the drop count.
-- Both byte loops walk `u8` with `usize` indexes (LMAPHE-S1).
+## Perf (smoke only, PC Linux, main 582c3516, 9 rounds, medians; not counted numbers)
 
-Perf (smoke only, PC Linux, Pruv / hand Rust medians; not counted numbers):
+| Cell | rs/rust time | rs/llvm time | allocs Pruv/hand (rust, llvm) | peak heap bytes Pruv/hand (rust, llvm) |
+| --- | --- | --- | --- | --- |
+| replay M (1,000) | 0.975x | 1.428x | 2018/2018, 2017/2018 | 202883/202883, 475811/202883 |
+| replay L (10,000) | 0.960x | 1.127x | 20025/20025, 20024/20025 | 2443431/2443431, 4384535/2443431 |
+| limit_drop L | 3.471x | 3.423x | 0/0 | 0/0 |
+| row_units M | 1.003x | 1.003x | 0/0 | 0/0 |
 
-| Cell | rs/rust | rs/llvm |
-| --- | --- | --- |
-| replay M (1,000) | 1.00x | 1.97x (rerun 1.93x) |
-| replay L (10,000) | 1.00x | 1.09x (rerun 1.16x) |
-| limit_drop L | 0.99x | 1.00x |
-| row_units M | 0.99x | 1.00x |
-
-With `MALLOC_TRIM_THRESHOLD_` and `MALLOC_MMAP_THRESHOLD_` set to 4e9, rs/llvm replay M is 0.60x and replay L 1.10x:
-the 2x is glibc trim / mmap churn (LGBK-L1). The rs/llvm replay M cell stays off the gate. Cells over 1.0x are owed to
-REMEAS-n.
-
-RUST_SHAPE_RESET §8 status: LMAP-KN ported and judged on both back ends; perf remeasure pending.
-
-## Perf (PC Linux, REMEAS-10, K=5)
-
-Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.0-1.0 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
-
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | replay M | 1.001 (0.978-1.016) | noise band (over median) |
-| rs/rust | replay L | 1.006 (0.994-1.018) | noise band (over median) |
-| rs/rust | limit_drop L | 1.003 (0.997-1.004) | noise band (over median) |
-| rs/rust | row_units M | 0.999 (0.993-1.012) | noise band (under median) |
-| rs/llvm | replay M | 1.853 (1.824-1.989) | over hand in every run |
-| rs/llvm | replay L | 1.094 (1.081-1.170) | over hand in every run |
-| rs/llvm | limit_drop L | 0.987 (0.986-0.999) | at or under hand |
-| rs/llvm | row_units M | 1.000 (0.998-1.010) | noise band (under median) |
+- limit_drop: the public entry tests `requires forall k: units[k] <= 4294967296` at run time (an i128 loop over the
+  10,000 rows with a budget counter in the generated Rust) before the body (LMAPXU-P1, P2).
+- replay on rs/llvm: the entry builds a view Vec of the lines on every call and the result's vectors are converted back
+  element by element (LMAPXP-P6..P11, GAPFIX20-E1, GAPFIX26-R2; LMAPXU-P5..P8).

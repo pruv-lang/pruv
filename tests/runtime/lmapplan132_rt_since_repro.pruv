@@ -1,0 +1,44 @@
+// LMAPPLAN132-G1 repro shape (--no-verify twin): sessrow working_since returns Option<Since> with usize payloads
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+pub enum CompStatus { Running, Completed, Failed, Interrupted, Unknown }
+pub enum DelegStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
+pub enum DelegMode { Research, Generate, Command, Write, Check }
+pub enum AttnKind { Approval, Question, Failed, Unknown, Held, Result, Delegation, Plan, Checks, Schedule, Sync, Budget, BrowserWait }
+pub struct Comp { status: CompStatus, summary: bool, created_at: String }
+pub struct Deleg { status: DelegStatus, mode: DelegMode, created_at: String }
+pub struct Attn { kind: AttnKind, conflict: bool }
+pub struct RowCounts { queued: usize, held: usize, compacting: bool, summarizing: bool, delegating: usize, delegating_commands: usize }
+pub struct RowFlags { unread: bool, asking: bool, chat_folder: bool, parent: bool, open_question: bool }
+pub enum Since { LastTurn, Compaction(j: usize), Delegation(j: usize) }
+
+pub fn row_counts(queue_held: [bool], comps: Vec<Comp>, delegs: Vec<Deleg>) -> RowCounts {
+  let mut held: usize = 0;
+  let mut i: usize = 0;
+  while i < len(queue_held) decreases len(queue_held) - i { if queue_held[i] { held = held + 1; } i = i + 1; }
+  let mut compacting: bool = false;
+  let mut j: usize = 0;
+  while j < len(comps) decreases len(comps) - j {
+    match vec_get::<Comp>(comps, j).status { CompStatus::Running => { compacting = true; } _ => {} }
+    j = j + 1;
+  }
+  return RowCounts { queued: len(queue_held) - held, held: held, compacting: compacting, summarizing: false, delegating: len(delegs), delegating_commands: 0 };
+}
+
+pub fn working_since(last_status: Option<TurnStatus>, last_created_at: str, comps: Vec<Comp>, delegs: Vec<Deleg>) -> Option<Since> {
+  match last_status { Some(s) => { match s { TurnStatus::Running => { return Some(Since::LastTurn); } _ => {} } } None => {} }
+  if len(comps) > 0 { return Some(Since::Compaction(0)); }
+  if len(delegs) > 0 { return Some(Since::Delegation(0)); }
+  return None;
+}
+
+pub fn row_flags(attn: Vec<Attn>, chat_folder_made: bool, chat_folder_path: str, project_path: str, has_parent: bool,
+                 parent_live: bool, has_turn: bool, async_questions: usize, running: bool) -> RowFlags {
+  let mut asking: bool = false;
+  let mut k: usize = 0;
+  while k < len(attn) decreases len(attn) - k {
+    match vec_get::<Attn>(attn, k).kind { AttnKind::Question => { asking = true; } _ => {} }
+    k = k + 1;
+  }
+  return RowFlags { unread: false, asking: asking, chat_folder: chat_folder_made && len(chat_folder_path) > 0 && !string_eq(chat_folder_path, project_path),
+                    parent: has_parent && parent_live, open_question: has_turn && async_questions > 0 && !running };
+}

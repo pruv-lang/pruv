@@ -13,21 +13,54 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 HAND = HERE / 'hand/visitreplay.rs'
-LAIR = Path('/Users/spica4345/Projects/lair')
-PIN = '8bd72631'
-SOURCE = 'src/desktop/browser/history.ts'
+LAIR = Path(os.environ.get('LAIR_REPO') or '/Users/spica4345/Projects/lair')
+PIN = 'dc75b4738'
+HISTORY = 'src/desktop/browser/history.ts'
+REDACT = 'src/desktop/browser/net-redact.ts'
+# The first line of every range judge.mjs cuts: (file, line number, how the line starts).
+RANGES = [
+    (HISTORY, 16, 'const VERSION = '),
+    (HISTORY, 84, 'function originIfKeepable('),
+    (HISTORY, 94, 'const clipTitle = '),
+    (HISTORY, 231, '  function dropRows('),
+    (HISTORY, 241, '  function expire('),
+    (HISTORY, 252, '  function enforceLimits('),
+    (HISTORY, 279, '  function parse('),
+    (HISTORY, 380, '  function applyRemove('),
+    (REDACT, 5, 'const SECRET_QUERY = '),
+    (REDACT, 23, 'export function redactUrlQuery('),
+]
+# (name, Pruv before, Pruv after, hand before, hand after)
 MUTANTS = [
-    ("expire_equal", "while i < len(ats) && ats[i] < cutoff", "while i < len(ats) && ats[i] <= cutoff",
-     "ats[i as usize] < cutoff { i += 1; }", "ats[i as usize] <= cutoff { i += 1; }"),
+    ("expire_equal", "&& ats[i] < cutoff", "&& ats[i] <= cutoff", "&& ats[i] < cutoff", "&& ats[i] <= cutoff"),
     ("limit_and", "n - drop <= target_rows() && bytes <= target_units()",
      "n - drop <= target_rows() || bytes <= target_units()",
-     "n - drop <= target_rows() && bytes <= target_units()",
-     "n - drop <= target_rows() || bytes <= target_units()"),
-    ("replay_threshold", "file_lines > kept * 2", "file_lines >= kept * 2",
-     "file_lines > kept * 2", "file_lines >= kept * 2"),
+     "n - drop <= TARGET_ROWS && bytes <= TARGET_UNITS", "n - drop <= TARGET_ROWS || bytes <= TARGET_UNITS"),
+    ("replay_threshold", "file_lines > usize(len(rows)) * 2", "file_lines >= usize(len(rows)) * 2",
+     "file_lines > rows.len() * 2", "file_lines >= rows.len() * 2"),
+    ("url_not_redacted", "let url: String = redact_url_query(line.url);", "let url: String = string_push_str(string_new(), line.url);",
+     "let url = redact_url_query(&line.url);", "let url = line.url.clone();"),
+    ("visit_title_change_ignored", "if !string_eq(url, line.url) || !string_eq(title, line.title) {",
+     "if !string_eq(url, line.url) {", "if url != line.url || title != line.title {", "if url != line.url {"),
+    ("title_record_change_ignored", "if !string_eq(title, line.title) { damaged = true; }\n                            let old",
+     "\n                            let old", "if title != line.title {\n                                damaged",
+     "if false {\n                                damaged"),
+    ("clip_before_redact",
+     "let mut out: String = redact_url_query(title);\n    let cut: usize = title_cut(out);\n    out = string_truncate(move out, i64(cut));",
+     "let cut: usize = title_cut(title);\n    let out: String = redact_url_query(subview(title, 0, i64(cut)));",
+     "let mut out = redact_url_query(title);\n    let cut = title_cut(&out);\n    out.truncate(cut);",
+     "let out = redact_url_query(&title[..title_cut(title)]);"),
+    ("cut_at_301", "if units > 300 { return i; }", "if units > 301 { return i; }",
+     "if units > 300 {", "if units > 301 {"),
+    ("range_edge_excluded", "recent = row.at >= now - ms;", "recent = row.at > now - ms;",
+     "Some(ms) => rows[i].at >= now - ms,", "Some(ms) => rows[i].at > now - ms,"),
+    ("agent_matches_any", "Some(w) => { return w == who; }", "Some(w) => { return true; }",
+     "Some(w) => w == who,", "Some(_) => true,"),
 ]
 
 
@@ -46,13 +79,14 @@ def checked(argv, **kwargs):
 def prepare(args, work):
     pinned = args.lair_copy.resolve() if args.lair_copy else work / 'pinned'
     if not args.lair_copy:
-        path = pinned / SOURCE
-        path.parent.mkdir(parents=True)
-        local = REPO / "work/lmapkn/history.ts"
-        if local.is_file():
-            shutil.copyfile(local, path)
-        else:
-            path.write_text(checked(['git', '-C', LAIR, 'show', f'{PIN}:{SOURCE}']), encoding='utf-8')
+        for source in (HISTORY, REDACT):
+            path = pinned / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(checked(['git', '-C', LAIR, 'show', f'{PIN}:{source}']), encoding='utf-8')
+    for source, number, start in RANGES:
+        line = (pinned / source).read_text(encoding='utf-8').split('\n')[number - 1]
+        if not line.startswith(start):
+            raise RuntimeError(f'{source}:{number} does not start with {start!r}: not the pinned file')
     print(checked(['node', HERE / 'judge.mjs', 'prepare', work, pinned, args.seed, args.random]).strip())
     return (work / 'cases.txt').read_text(encoding='utf-8')
 
@@ -100,9 +134,9 @@ def build(g, backend, path, root=ROOT, manifest=MANIFEST):
         return None, result['errors'] or result['stderr']
     extra = []
     if result['ll']:
-        extra, error = g.build_llvm_objects(result['ll'], 'visitreplay', str(path))
-        if error:
-            raise RuntimeError(error)
+        extra = llvm_lto.bench_link_args(os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang',
+                                         result['ll'], REPO / 'pruvc' / 'runtime.c', stem='visitreplay',
+                                         rustc=g.RUSTC)
     return harness(path, g.RUSTC, result['rs'], extra), None
 
 

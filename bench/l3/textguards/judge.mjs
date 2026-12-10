@@ -1,5 +1,5 @@
-// LMAP-AN output judge. Usage: node judge.mjs <lair copy dir> <cases.json> [--print-cuts] -> one expected line per case.
-// The judge runs the exact source lines cut out of the 657ef63e copy (LMAP-O form: run.py checks every cut line against
+// LMAP-AN / LMAP-XT output judge. Usage: node judge.mjs <lair copy dir> <cases.json> [--print-cuts] -> one expected line per case.
+// The judge runs the exact source lines cut out of the dc75b4738 copy (LMAP-O form: run.py checks every cut line against
 // the copy line by line), with the types stripped (node:module stripTypeScriptTypes). The one glue line after the
 // pieces exports the two private functions of lair-link.ts; it is not Lair code.
 // Input: text as a string (`t`), sentenceBefore text as UTF-16 units (`u`, lone surrogates included) and `start`.
@@ -42,6 +42,9 @@ const pieces = [
   block(src.sessions, 'export function sessionTitleProblem\\(', 'sessionTitleProblem'),
   line(src.redact, 'const PASSWORD_QUERY = ', 'PASSWORD_QUERY'),
   line(src.redact, 'export const redactPasswordQuery = ', 'redactPasswordQuery'),
+  line(src.redact, 'const SECRET_QUERY = ', 'SECRET_QUERY'),
+  line(src.redact, 'const QUERY_PAIR = ', 'QUERY_PAIR'),
+  block(src.redact, 'export function redactUrlQuery\\(', 'redactUrlQuery'),
 ];
 if (process.argv[4] === '--print-cuts') {
   process.stdout.write(JSON.stringify(pieces));
@@ -63,6 +66,7 @@ for (const c of JSON.parse(readFileSync(casesPath, 'utf8'))) {
     case 'B': out.push(hex(m.base64urlEncode(c.t))); break;
     case 'Q': out.push(String(m.sessionTitleProblem(c.t))); break;
     case 'R': out.push(hex(m.redactPasswordQuery(c.t))); break;
+    case 'Y': out.push(hex(m.redactUrlQuery(c.t))); break;
     default: throw new Error(`bad case ${c.p}`);
   }
 }
