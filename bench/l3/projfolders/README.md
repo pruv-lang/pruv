@@ -33,9 +33,11 @@ Host, not ported: `realpathSync`, `process.platform`, `sensitiveFolderCheck`, `v
 objects and texts, win32 `basename` (KD-4).
 
 Copied unchanged (cited, private fns included):
-- `form.pruv` / `hand/form.rs` from `bench/l3/outfolder/` (there from `bench/l3/pathcmp/`).
+- `form.pruv` / `hand/form.rs` as `bench/l3/outfolder/` had them at its 590e20c4 pin (there from `bench/l3/pathcmp/`;
+  outfolder now holds partview's Rust-shape pair, LMAP-AAU).
 - `is_sep`, `seg_end`, `is_dotdot`, `norm_spans`, `push_spans`, `resolve_abs`, `base_end`, `base_start`, `within_path`
-  from `bench/l3/outfolder/root.pruv` (lines 26-127, 250-277, 288-302) and `bench/l3/outfolder/hand/outfolder.rs`.
+  from the i64 version of `bench/l3/outfolder/root.pruv` (lines 26-127, 250-277, 288-302) and
+  `bench/l3/outfolder/hand/outfolder.rs` at outfolder's 590e20c4 pin (re-shaped since by LMAP-AAU).
 
 Length caps (both hand and Pruv): `within_path` treats a path over 4,000,000 bytes as outside (`MAX_KEY`, copied);
 `fold_key` keeps such a key as an unfolded copy (KD-5); `missing_text` leaves out names that would take the text past

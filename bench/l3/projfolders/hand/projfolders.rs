@@ -24,7 +24,7 @@ const MAX_KEY: usize = 4000000;
 const MAX_TEXT: usize = 1073741824;
 
 // ------------------------------------------------------------------ copied from bench/l3/outfolder/hand/outfolder.rs
-// (unchanged; there copied from bench/l3/paths/hand/paths.rs lines 10-21 and 54-138): posix resolve of an absolute
+// (the i64 version outfolder had at its 590e20c4 pin, before LMAP-AAU; there copied from bench/l3/paths/hand/paths.rs lines 10-21 and 54-138): posix resolve of an absolute
 // path, `within_path`, and the basename byte ranges `base_end` / `base_start`.
 /// Path separator of one OS: '/' everywhere, '\' too on Windows.
 pub fn is_sep(windows: bool, b: u8) -> bool {

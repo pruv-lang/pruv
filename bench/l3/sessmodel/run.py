@@ -1,7 +1,8 @@
 """LMAP-FC runner (re-pinned and re-shaped by LMAP-AAS): generated cases (boundaries + random + fixed) judged by Node on
 the exact Lair source lines at LAIR_COMMIT, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv;
 the structure check against hand (types and fns); smoke perf cells.
-Judged Lair names, per file: src/shared/contracts.ts ENGINE_IDS, ACP_ENGINE_IDS; src/logic/engines.ts isAcpEngine;
+Judged Lair names, per file: src/shared/contracts.ts ENGINE_IDS, ACP_ENGINE_IDS (and AppRequest, Snapshot,
+the request / result types in the setSession* signatures); src/logic/engines.ts isAcpEngine;
 src/backend/requests/session-model.ts SpeedLists, SessionModelDeps, speedsOf, keepSpeed, explicitSpeed,
 assertTemporaryEngine, setSessionModel, setSessionEffort, setSessionSpeed.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
