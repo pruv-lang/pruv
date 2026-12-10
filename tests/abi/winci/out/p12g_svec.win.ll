@@ -400,10 +400,10 @@ start:
   ret i64 %t2
 }
 
-define weak void @pruv_hl_6length_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+define weak void @pruv_hl_6length_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
   %p = getelementptr inbounds ptr, ptr %t, i64 0
   %f = load ptr, ptr %p, align 8, !invariant.load !{}
-  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
 define i64 @pruv_abi_length(ptr %a.v) {
@@ -493,16 +493,16 @@ start:
   %t2 = extractvalue { ptr, i64, i64 } %t1, 0
   %t3 = extractvalue { ptr, i64, i64 } %t1, 1
   %t4 = extractvalue { ptr, i64, i64 } %t1, 2
-  call void @pruv_hl_6number_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t)
+  call void @pruv_hl_6number_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t, i64 1)
   %t5 = load %pruv_t_Item, ptr %o0
   %t6 = extractvalue %pruv_t_Item %t5, 0
   ret i64 %t6
 }
 
-define weak void @pruv_hl_6number_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+define weak void @pruv_hl_6number_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
   %p = getelementptr inbounds ptr, ptr %t, i64 0
   %f = load ptr, ptr %p, align 8, !invariant.load !{}
-  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
 define internal i64 @number__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.t, ptr %hv.k) alwaysinline {
@@ -619,16 +619,16 @@ start:
   %t2 = extractvalue { ptr, i64, i64 } %t1, 0
   %t3 = extractvalue { ptr, i64, i64 } %t1, 1
   %t4 = extractvalue { ptr, i64, i64 } %t1, 2
-  call void @pruv_hl_7flagged_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t)
+  call void @pruv_hl_7flagged_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t, i64 2)
   %t5 = load %pruv_t_Item, ptr %o0
   %t6 = extractvalue %pruv_t_Item %t5, 1
   ret i1 %t6
 }
 
-define weak void @pruv_hl_7flagged_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+define weak void @pruv_hl_7flagged_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
   %p = getelementptr inbounds ptr, ptr %t, i64 0
   %f = load ptr, ptr %p, align 8, !invariant.load !{}
-  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
 define internal i1 @flagged__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.t, ptr %hv.k) alwaysinline {
@@ -759,7 +759,7 @@ start:
   %t2 = extractvalue { ptr, i64, i64 } %t1, 0
   %t3 = extractvalue { ptr, i64, i64 } %t1, 1
   %t4 = extractvalue { ptr, i64, i64 } %t1, 2
-  call void @pruv_hl_11first_title_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t)
+  call void @pruv_hl_11first_title_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t, i64 0)
   %t5 = load %pruv_t_Item, ptr %o0
   %t6 = getelementptr inbounds %pruv_t_Item, ptr %o0, i32 0, i32 2
   %t7 = load { ptr, i64, i64 }, ptr %t6
@@ -777,10 +777,10 @@ strdone.2:
   ret i1 %t14
 }
 
-define weak void @pruv_hl_11first_title_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+define weak void @pruv_hl_11first_title_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
   %p = getelementptr inbounds ptr, ptr %t, i64 0
   %f = load ptr, ptr %p, align 8, !invariant.load !{}
-  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
 define internal i1 @first_title__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.t, ptr %hv.k) alwaysinline {
@@ -918,7 +918,7 @@ start:
   %t2 = extractvalue { ptr, i64, i64 } %t1, 0
   %t3 = extractvalue { ptr, i64, i64 } %t1, 1
   %t4 = extractvalue { ptr, i64, i64 } %t1, 2
-  call void @pruv_hl_7byte_at_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t)
+  call void @pruv_hl_7byte_at_1v(ptr %t2, i64 %p.i, ptr %o0, ptr %hv.k, ptr %hv.t, i64 8)
   %t5 = load %pruv_t_Item, ptr %o0
   %t6 = extractvalue %pruv_t_Item %t5, 3
   %t7 = extractvalue { ptr, i64, i64 } %t6, 0
@@ -928,10 +928,10 @@ start:
   ret i64 %t10
 }
 
-define weak void @pruv_hl_7byte_at_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+define weak void @pruv_hl_7byte_at_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
   %p = getelementptr inbounds ptr, ptr %t, i64 0
   %f = load ptr, ptr %p, align 8, !invariant.load !{}
-  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
 define internal i64 @byte_at__hv__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i, ptr %hv.t, ptr %hv.k) alwaysinline {
@@ -1133,10 +1133,10 @@ start:
   ret i64 %t2
 }
 
-define weak void @pruv_hl_7checked_5other(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+define weak void @pruv_hl_7checked_5other(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {
   %p = getelementptr inbounds ptr, ptr %t, i64 0
   %f = load ptr, ptr %p, align 8, !invariant.load !{}
-  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)
   ret void
 }
 define internal i64 @checked__hv__pruv_entry(ptr noundef noalias %p.v, ptr noundef nocapture readonly %p.other, ptr %hv.t, ptr %hv.k) alwaysinline {

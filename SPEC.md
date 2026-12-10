@@ -2854,8 +2854,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   payload buffers empty), so unread parts are neither viewed nor checked, as on rs/rust. rs/rust checks the (read) buffers of a
   record or enum passed directly too (`Option<String>` fields included). Failure prints `pruv: invalid representation: <len> ...` and exits 101 at
   once on rs/llvm (no unwinding: a panic would drop borrowed views and free the host's buffers); rs/rust panics as
-  for its other entry checks. The check per element read is the main remaining cost of a host view
-  (bench/l3/stopsum M). Tests: [length, record](tests/runtime/g24_rt_len_bound_record.pruv),
+  for its other entry checks. The check per element read was the main remaining cost of a host view
+  (bench/l3/stopsum M); GAPFIX-26 below narrows it to the fields each read site needs. Tests: [length, record](tests/runtime/g24_rt_len_bound_record.pruv),
   [length, element enum](tests/runtime/g24_rt_len_bound_hostview.pruv),
   [length, element fields](tests/runtime/g24_rt_len_bound_hostview_field.pruv),
   [inout state with a host view](tests/runtime/g24_rt_vec_record_inout.pruv),
@@ -2863,6 +2863,20 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [unread enum](tests/runtime/g24_rt_hostview_enum_unread.pruv),
   [binding as an rlib](tests/runtime/g24_rt_hostview_rlib.pruv) (LLVM; without LTO the module object comes from a
   static archive), [weak forwarders](tests/runtime/g24_rt_hostview_forwarder.pruv) (LLVM, strong shims left out).
+  GAPFIX-26 (2026-12-10), where a host-view element is checked. Each `vec_get` site of a host view passes its shim a
+  constant check mask; the shim checks the direct `String` / `Vec` fields (those of the combined test above) whose bit is
+  set and views the others unchecked; a direct field with no bit (the 64th on) is checked at every site. A site `vec_get(q, i).f` sets only the bit of `f`, or none when that projection is a
+  direct operand of the builtin `string_eq` (R-6f-9a: the result of an equality does not depend on the bound; LLVM
+  compares the two lengths and then the bytes, with no arithmetic on a length); `vec_get(q, i).f.g` counts as a read of
+  `f`; any other site (a whole element, a field from the 64th on, also as an equality operand) checks every viewed direct field, as before. Nested buffers keep their own checks in every site. So the same field may go unchecked at an equality site
+  and be checked, with the same message and exit 101, at a site that reads its length or bytes otherwise; the proofs'
+  bound holds for every value an executed operation other than equality reads (the fresh-string argument of R-6f-9a
+  covers the compared ones). The mask is an argument of the shim, the strong symbol, the table slot and the weak
+  forwarder (`i64` after `%hv.t`), so a link without LTO still checks per site (a run-time test of the mask). rs/rust
+  is unchanged (its entry walk and EqOnly rule above), as are `--no-verify` and the raw C entry. Tests:
+  [equality site](tests/runtime/g26_rt_hostview_eq_site.pruv) (both back ends: a field over 2^40 compared only by
+  `string_eq` and an unread nested string over 2^40 do not stop the call; [its --no-verify run](tests/runtime/g26_rt_hostview_eq_site_nv.pruv) stops),
+  [length site](tests/runtime/g26_rt_hostview_site_len.pruv) (the same field read by `len` at another site stops in every mode).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view

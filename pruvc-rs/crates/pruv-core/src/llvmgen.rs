@@ -2883,6 +2883,9 @@ pub struct FnGen<'a> {
     /// GAPFIX-23: in a host-view clone (`<f>__hv..__pruv_body`), each host-view parameter -> its root entry parameter
     /// (whose binding shim its `vec_get` calls); empty in every other body
     hv: HashMap<String, (String, String)>,
+    /// GAPFIX-26: the check mask each host-view `vec_get` site passes to its shim (hv_site_masks); a site not listed
+    /// passes all ones (every viewed direct field checked)
+    hv_mask: HashMap<*const Call, u64>,
     /// GAPFIX-14c3 audit: `!range` facts allowed (the build is verified). `entry_of` generates with `verified` true
     /// (its contract code reads the proof-free facts it checks itself) but its `!range` follows the build.
     facts: bool,
@@ -2970,6 +2973,7 @@ impl<'a> FnGen<'a> {
             f,
             verified,
             hv: HashMap::new(),
+            hv_mask: HashMap::new(),
             facts: verified,
             utf8_ok: 0,
             pinned: HashSet::new(),
@@ -10573,7 +10577,9 @@ impl<'a> FnGen<'a> {
                     // GAPFIX-24 (GAPFIX23-A): a direct call of the shim symbol (the binding's strong shim, else this
                     // module's weak forwarder through the binding's shim table `%hv.t`)
                     let shim = host_view_shim(&self.m.sym_pre, &rf, &rp);
-                    self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t)", vec.data, i.a))?;
+                    // GAPFIX-26: this site's constant check mask (hv_site_masks)
+                    let mask = self.hv_mask.get(&(e as *const Call)).copied().unwrap_or(u64::MAX) as i64;
+                    self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t, i64 {mask})", vec.data, i.a))?;
                     let value = self.op(format!("load {lt}, ptr {out}"))?;
                     // the site's own storage: only this site rewrites it (its next run), as the mirror slot was
                     return Ok(V::agg_p(value, elem, out));
@@ -16024,6 +16030,41 @@ fn drop_def(text: &str, def: &str) -> R<String> {
     Ok(format!("{}{}", &text[..start], text[end..].strip_prefix('\n').unwrap_or(&text[end..])))
 }
 
+/// GAPFIX-26 (GAPFIX24-P1): the check mask of each host-view `vec_get` site of `f` (`hv`: its host-view parameters).
+/// Bit j asks the shim to check the 2^40 bound of the element's direct buffer field j (bindings hv_hoist_checks; fields
+/// from 63 on and nested buffers are always checked). A site `vec_get(q, i).g` reads only field g: its mask is bit g, or 0
+/// when g has a bit and that projection is a direct operand of the builtin `string_eq` (R-6f-9a: equality does not depend on the bound;
+/// LLVM compares the lengths, then memcmp, with no arithmetic on them). Any other site is not listed (all ones).
+fn hv_site_masks(f: &Function, hv: &HashMap<String, (String, String)>, tt: &TypeTable, funcs: &HashMap<String, &Function>) -> HashMap<*const Call, u64> {
+    use crate::foreign_shim::{walk_stmts, Node};
+    let site = |e: &Expr| -> Option<(*const Call, u64)> {
+        let Expr::FieldAccess(fa) = e else { return None };
+        let Expr::Call(c) = &*fa.base else { return None };
+        if c.name != "vec_get" || funcs.contains_key("vec_get") || !matches!(c.args.first(), Some(Expr::Var(v)) if hv.contains_key(&v.name)) {
+            return None;
+        }
+        let bit = c.ty.as_deref().and_then(|t| tt.field_index(t, &fa.field, None)).filter(|j| *j < 63).map_or(u64::MAX, |j| 1u64 << j);
+        Some((c as *const Call, bit))
+    };
+    let (mut masks, mut eq) = (HashMap::new(), HashSet::new());
+    walk_stmts(&f.body, &mut |n: Node<'_>| {
+        let Node::Expr(e) = n else { return };
+        if let Some((c, bit)) = site(e) {
+            masks.insert(c, bit);
+        }
+        if let Expr::Call(c) = e {
+            if c.name == "string_eq" && !funcs.contains_key("string_eq") {
+                // only a field with its own bit: a site that checks all (field 63 on, unknown) keeps all ones
+                eq.extend(c.args.iter().filter_map(|a| site(a)).filter(|(_, b)| *b != u64::MAX).map(|(c, _)| c));
+            }
+        }
+    });
+    for c in eq {
+        masks.insert(c, 0);
+    }
+    masks
+}
+
 /// GAPFIX-23: a copy of the definition of `def` named `to_def`, with trailing `ptr %hv.t, ptr %hv.k` parameters (the
 /// binding's shim table and the call's view keep, GAPFIX-24), whose calls of `callee` call `to` with both appended.
 fn hv_clone(text: &str, def: &str, to_def: &str, callee: &str, to: &str) -> R<String> {
@@ -16343,6 +16384,7 @@ fn gen_llvm_body(
                     // calls that clone (through an `__pruv_hv_entry` clone of the checked entry when there is one)
                     let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
                     g.hv = views.iter().map(|q| (q.to_string(), (f.name.clone(), q.to_string()))).collect();
+                    g.hv_mask = hv_site_masks(f, &g.hv, &tt, &funcs);
                     g.body()?;
                     let params = ir_params(f, &tt, &g.m.resize_params);
                     let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
@@ -16352,7 +16394,7 @@ fn gen_llvm_body(
                         // link resolves the symbol, and a link that leaves the binding's strong `#[no_mangle]` shim out
                         // (an unextracted archive member) still reaches the shim. The strong one prevails when linked
                         // and, being a direct call, inlines under (Thin)LTO.
-                        chunks.push(format!("define weak void @{}(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {{\n  %p = getelementptr inbounds ptr, ptr %t, i64 {j}\n  %f = load ptr, ptr %p, align 8, !invariant.load !{{}}\n  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)\n  ret void\n}}", host_view_shim(&m.sym_pre, &f.name, q)));
+                        chunks.push(format!("define weak void @{}(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t, i64 %m) {{\n  %p = getelementptr inbounds ptr, ptr %t, i64 {j}\n  %f = load ptr, ptr %p, align 8, !invariant.load !{{}}\n  call void %f(ptr %b, i64 %i, ptr %o, ptr %k, i64 %m)\n  ret void\n}}", host_view_shim(&m.sym_pre, &f.name, q)));
                     }
                     let (body, hv_body) = (format!("@{}__pruv_body(", mangle(&f.name)), format!("@{}__hv__pruv_body(", mangle(&f.name)));
                     let mut callee = body.clone();
@@ -16407,6 +16449,7 @@ fn gen_llvm_body(
         hv_done.insert(name.clone());
         let f = funcs[fname.as_str()];
         let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
+        g.hv_mask = hv_site_masks(f, &map, &tt, &funcs);
         g.hv = map;
         g.body()?;
         let params = ir_params(f, &tt, &g.m.resize_params);

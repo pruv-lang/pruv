@@ -1,0 +1,12 @@
+// GAPFIX-26 (GAPFIX24-P1): the same field read as a `string_eq` operand at one site (unchecked there) and by `len` at
+// another: the `len` site checks the 2^40 bound and stops with the SPEC message, on both back ends and in every mode.
+pub struct Q { id: String, tag: String }
+pub fn tag_len(q: Vec<Q>, want: str) -> i64 requires len(q) > 0 {
+  let mut seen: bool = false;
+  for i in 0..len(q) {
+    if string_eq(vec_get::<Q>(q, i).tag, want) { seen = true; }
+  }
+  if len(vec_get::<Q>(q, 0).tag) > 3 { return 10; }
+  if seen { return 1; }
+  return 0;
+}
