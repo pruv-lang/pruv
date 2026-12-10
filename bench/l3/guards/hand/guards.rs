@@ -1,27 +1,29 @@
-// LMAP-A hand Rust: the pure decision logic of four Lair pieces (Lair commit 657ef63e), written first, as a Rust
-// programmer writes the job. guards.pruv ports this file with the same structure (README.md, structure table).
+// LMAP-A / LMAP-AAC hand Rust: the pure decision logic of four Lair pieces (Lair commit dc75b4738), written first, as a
+// Rust programmer writes the job. root.pruv ports this file with the same structure (README.md, structure table).
 #![allow(dead_code)]
 
 // ---------------------------------------------------------------- host/guest-page-number.ts
 // The JSON layer hands over the value as `Some(n)` when it is a number that is an exact integer in i64 range and
 // `None` otherwise (string, null, 1.5, NaN, 1e300 ...); every such value is outside 1..=MAX, so nothing is lost.
+// The input can be negative (i64); an accepted page number cannot (u64).
 pub const GUEST_PAGE_NUMBER_MAX: i64 = 2_147_483_647;
 
-pub fn guest_page_number_of(value: Option<i64>) -> Option<i64> {
+pub fn guest_page_number_of(value: Option<i64>) -> Option<u64> {
     match value {
-        Some(n) if n >= 1 && n <= GUEST_PAGE_NUMBER_MAX => Some(n),
+        Some(n) if n >= 1 && n <= GUEST_PAGE_NUMBER_MAX => Some(n as u64),
         _ => None,
     }
 }
 
-// ---------------------------------------------------------------- speech/index.ts:72 (whisper audioCtx)
+// ---------------------------------------------------------------- speech/index.ts:94 (whisper audioCtx)
 // 15 s window (audioCtx 750) only on a build with the fast window and for at most 14 s of 16 kHz 16-bit PCM;
-// otherwise 0 (the model's 30 s window). TS compares `byteLength / 2` (a real division) with the sample count,
-// which is `bytes <= 2 * samples` for every integer byte length (an odd 448001 is 224000.5 > 224000).
-pub const FAST_WINDOW_SAMPLES: i64 = 14 * 16_000;
-pub const FAST_AUDIO_CTX: i64 = 750;
+// otherwise 0, which is the value Lair passes to whisper for the model's 30 s window (not a "none" marker). TS compares
+// `byteLength / 2` (a real division) with the sample count, which is `bytes <= 2 * samples` for every integer byte
+// length (an odd 448001 is 224000.5 > 224000).
+pub const FAST_WINDOW_SAMPLES: usize = 14 * 16_000;
+pub const FAST_AUDIO_CTX: u64 = 750;
 
-pub fn audio_ctx(fast_window: bool, pcm_bytes: i64) -> i64 {
+pub fn audio_ctx(fast_window: bool, pcm_bytes: usize) -> u64 {
     if fast_window && pcm_bytes <= 2 * FAST_WINDOW_SAMPLES {
         FAST_AUDIO_CTX
     } else {
@@ -30,29 +32,41 @@ pub fn audio_ctx(fast_window: bool, pcm_bytes: i64) -> i64 {
 }
 
 // ---------------------------------------------------------------- dialog/message-box.ts (answer rule)
-// The DOM key string is decoded at the event boundary (not decision logic): "Escape", "Tab", "Enter", " ".
+// What happened on the page: a key (the DOM key string is decoded at the event boundary: "Escape", "Tab", "Enter",
+// " ", anything else) or a click on a button.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Key {
+pub enum Input {
     Escape,
     Tab,
     Enter,
     Space,
     Other,
+    Click,
 }
 
-// What the page does with a key: `Sent(i)` answer i went to the bridge (default prevented); `Focus(i)` focus button
-// i (default prevented); `Held` default prevented, no answer (already answered); `Pass` the browser handles it.
+// What the page does with it: `Sent(i)` answer i went to the bridge (default prevented); `Focus(i)` focus button i
+// (default prevented); `Held` no answer because one already went out; `Pass` the browser handles it. The answer ids
+// are the caller's numbers and may be negative or past the buttons (i64).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KeyAction {
     Sent(i64),
-    Focus(i64),
+    Focus(usize),
     Held,
     Pass,
 }
 
+// `at` is the focused button (a key) or the clicked button (a click); None when focus is outside the buttons.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Event {
+    pub input: Input,
+    pub shift: bool,
+    pub composing: bool,
+    pub at: Option<usize>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Dialog {
-    count: i64,
+    count: usize,
     default_id: i64,
     cancel_id: i64,
     answered: bool,
@@ -60,17 +74,17 @@ pub struct Dialog {
 
 impl Dialog {
     // onStart: no buttons, no page (the start message is ignored).
-    pub fn start(count: i64, default_id: i64, cancel_id: i64) -> Option<Dialog> {
-        if count <= 0 {
+    pub fn start(count: usize, default_id: i64, cancel_id: i64) -> Option<Dialog> {
+        if count == 0 {
             return None;
         }
         Some(Dialog { count, default_id, cancel_id, answered: false })
     }
 
     // `nodes[defaultId]?.focus()`.
-    pub fn initial_focus(self) -> Option<i64> {
-        if self.default_id >= 0 && self.default_id < self.count {
-            Some(self.default_id)
+    pub fn initial_focus(self) -> Option<usize> {
+        if self.default_id >= 0 && (self.default_id as usize) < self.count {
+            Some(self.default_id as usize)
         } else {
             None
         }
@@ -85,36 +99,83 @@ impl Dialog {
         Some(index)
     }
 
-    // `at` is the focused button index or -1 (focus outside the buttons).
-    pub fn key(&mut self, key: Key, shift: bool, composing: bool, at: i64) -> KeyAction {
-        match key {
-            Key::Escape => {
+    pub fn key(&mut self, input: Input, shift: bool, composing: bool, at: Option<usize>) -> KeyAction {
+        match input {
+            Input::Escape => {
                 let id = self.cancel_id;
                 match self.answer(id) {
                     Some(i) => KeyAction::Sent(i),
                     None => KeyAction::Held,
                 }
             }
-            Key::Tab => {
+            Input::Tab => {
                 let last = self.count - 1;
-                if shift {
-                    if at <= 0 { KeyAction::Focus(last) } else { KeyAction::Focus(at - 1) }
-                } else if at < 0 || at == last {
-                    KeyAction::Focus(0)
-                } else {
-                    KeyAction::Focus(at + 1)
+                match at {
+                    Some(a) => {
+                        if shift {
+                            if a == 0 { KeyAction::Focus(last) } else { KeyAction::Focus(a - 1) }
+                        } else if a >= last {
+                            KeyAction::Focus(0)
+                        } else {
+                            KeyAction::Focus(a + 1)
+                        }
+                    }
+                    None => {
+                        if shift { KeyAction::Focus(last) } else { KeyAction::Focus(0) }
+                    }
                 }
             }
-            Key::Enter | Key::Space if !composing && at < 0 => {
+            Input::Enter | Input::Space if !composing && at.is_none() => {
                 let id = self.default_id;
                 match self.answer(id) {
                     Some(i) => KeyAction::Sent(i),
                     None => KeyAction::Held,
                 }
             }
+            Input::Click => match at {
+                Some(button) => match self.answer(button as i64) {
+                    Some(i) => KeyAction::Sent(i),
+                    None => KeyAction::Held,
+                },
+                None => KeyAction::Pass,
+            },
             _ => KeyAction::Pass,
         }
     }
+}
+
+// The button focused when the page opens.
+pub fn first_focus(count: usize, default_id: i64) -> Option<usize> {
+    let opened = Dialog::start(count, default_id, 0);
+    let Some(d) = opened else { return None };
+    d.initial_focus()
+}
+
+// One action per event. With no buttons there is no page, so the browser keeps every event; an event that names a
+// button the page does not have cannot happen on the page and is passed through.
+pub fn dialog_session(count: usize, default_id: i64, cancel_id: i64, events: &[Event]) -> Vec<KeyAction> {
+    let mut acts: Vec<KeyAction> = Vec::with_capacity(events.len());
+    let opened = Dialog::start(count, default_id, cancel_id);
+    let Some(d0) = opened else {
+        let mut k = 0;
+        while k < events.len() {
+            acts.push(KeyAction::Pass);
+            k += 1;
+        }
+        return acts;
+    };
+    let mut d = d0;
+    let mut j = 0;
+    while j < events.len() {
+        let e = events[j];
+        let act = match e.at {
+            Some(a) if a >= count => KeyAction::Pass,
+            _ => d.key(e.input, e.shift, e.composing, e.at),
+        };
+        acts.push(act);
+        j += 1;
+    }
+    acts
 }
 
 // ---------------------------------------------------------------- documents/kinds.ts
@@ -209,45 +270,4 @@ pub fn kind_of(name: &str) -> DocKind {
         return DocKind::Unsupported;
     }
     DocKind::Unknown
-}
-
-// ---------------------------------------------------------------- test driver (harness only)
-// Same driver as root.pruv `dialog_session_test` (impl functions are not Pruv host entries, R-6x-4).
-pub fn dialog_session_test(
-    count: i64, default_id: i64, cancel_id: i64, code: &[i64], shift: &[i64], comp: &[i64], at: &[i64], out: &mut [i64],
-) -> i64 {
-    let opened = Dialog::start(count, default_id, cancel_id);
-    let Some(d0) = opened else { return -2 };
-    let mut d = d0;
-    let first = match d.initial_focus() {
-        Some(i) => i,
-        None => -1,
-    };
-    let mut j = 0;
-    while j < code.len() {
-        let c = code[j];
-        let a = at[j];
-        if c < 0 || c > 5 || a < -1 || a >= count || count > 1_000_000 {
-            return -3;
-        }
-        let act = if c == 5 {
-            match d.answer(a) {
-                Some(i) => KeyAction::Sent(i),
-                None => KeyAction::Held,
-            }
-        } else {
-            let k = if c == 0 { Key::Escape } else if c == 1 { Key::Tab } else if c == 2 { Key::Enter } else if c == 3 { Key::Space } else { Key::Other };
-            d.key(k, shift[j] != 0, comp[j] != 0, a)
-        };
-        let (tag, val) = match act {
-            KeyAction::Sent(i) => (0, i),
-            KeyAction::Focus(i) => (1, i),
-            KeyAction::Held => (2, 0),
-            KeyAction::Pass => (3, 0),
-        };
-        out[2 * j] = tag;
-        out[2 * j + 1] = val;
-        j += 1;
-    }
-    first
 }

@@ -1,20 +1,24 @@
-"""LMAP-AZ runner: generated cases (boundaries + random) judged by Node on the Lair source at 5a1b2e62, hand Rust and
-Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; a small perf cell (M/L) against
-hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--hand-both]"""
+"""LMAP-AZ / LMAP-AAB runner: generated cases (boundaries + random + fixed) judged by Node on the Lair source at
+dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm (the one entry `redact` runs on both); mutants of
+root.pruv; a structure check against the hand; a small perf cell (M/L) against hand. The Lair repo is $LAIR_REPO
+(default ~/Projects/lair), or --lair-copy DIR.
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--hand-both]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '5a1b2e62'
+REPO = HERE.parents[2]
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -27,48 +31,14 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/diagredact.rs'
 
-# The exact source lines judged, in order; each asserted once against the file at LAIR_COMMIT: the marks (11-14), the
-# `Redactions` type (47) and `redact` with its doc comment (249-280). Nothing else of the file (its imports included)
-# is loaded. The marks are not exported, so lair.ts appends one export line for them (EXPORTS).
+# The source lines judged, in order, asserted by number and sha256 (of the lines joined by '\n') at LAIR_COMMIT: the
+# marks (11-14), the `Redactions` type (47) and `redact` with its doc comment (249-280). Nothing else of the file (its
+# imports included) is loaded. The marks are not exported, so lair.ts appends one export line for them (EXPORTS).
 DIAG = 'src/backend/diagnostics.ts'
-PIECES = [
-    (DIAG, r'''/** 가림 표지. 기록 때 가림과 글을 만들 때 가림이 같은 것을 쓴다. */
-const REDACTED = '<redacted>';
-const EMAIL = '<email>';
-const HOME = '<home>';'''),
-    (DIAG, r'''export interface Redactions { secrets: number; emails: number; paths: number }'''),
-    (DIAG, r'''/**
- * 비밀값 모양·이메일·사용자 폴더 경로를 가린다(6번). 순서는 비밀값 → 이메일 → 경로이고 종류별로 센다.
- * 자동 가림은 완벽하지 않아서 화면과 글 머리에 직접 확인하라고 적는다. 표지는 언어와 상관없이 고정이다.
- */
-export function redact(text: string, home = homedir()): { text: string; redactions: Redactions } {
-  const redactions: Redactions = { secrets: 0, emails: 0, paths: 0 };
-  const secret = (replacement: string) => (...match: string[]) => { redactions.secrets++; return replacement.replace(/\$(\d)/g, (_all, index: string) => match[Number(index)] ?? ''); };
-  let value = text;
-  for (const pattern of [
-    /\b(?:sk|rk|pk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g,
-    /\bxai-[A-Za-z0-9_-]{16,}/g,
-    /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
-    /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-    /\bAKIA[0-9A-Z]{16}\b/g,
-    /\bAIza[0-9A-Za-z_-]{30,}/g,
-    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-    /\b[0-9a-f]{32,}\b/gi,
-  ]) value = value.replace(pattern, secret(REDACTED));
-  value = value.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, secret(`$1 ${REDACTED}`));
-  value = value.replace(/([?&](?:token|access_token|refresh_token|id_token|code|key|api_key|apikey|secret|signature|sig|auth|password)=)[^&\s"'<>#]+/gi, secret(`$1${REDACTED}`));
-  value = value.replace(/\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*)(\s*["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&"']+)/gi,
-    secret(`$1$2${REDACTED}`));
-  value = value.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, () => { redactions.emails++; return EMAIL; });
-  // 홈 폴더는 이름이 이어지지 않는 자리에서만 바꾼다(/Users/ab가 /Users/abc 앞부분을 바꾸지 않게).
-  const homes = [...new Set([home, home.replace(/\\/g, '/')])].filter(item => item.length > 1).sort((a, b) => b.length - a.length);
-  for (const item of homes) {
-    const escaped = item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    value = value.replace(new RegExp(`${escaped}(?![A-Za-z0-9._-])`, 'g'), () => { redactions.paths++; return '~'; });
-  }
-  value = value.replace(/(?:\/Users|\/home|\b[A-Za-z]:\\Users)[\\/][^\\/\s"'`)]+/g, () => { redactions.paths++; return HOME; });
-  return { text: value, redactions };
-}'''),
+RANGES = [
+    (11, 14, 'ea911a75e92f4de0548f344c82473fc3ef8770b9bd4a6544f4fe33f292973494'),
+    (47, 47, 'd478547d4dc5d6980b0d74f881926c7ada2adbd49d32f8dfbc2e25518d9ed159'),
+    (249, 280, 'ce6809bf19ac9a5699564a34338ed7a6404d0ca0ea969a20d84310673488d672'),
 ]
 EXPORTS = 'export { REDACTED, EMAIL, HOME };'
 
@@ -86,16 +56,14 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
-        if path not in texts:
-            texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    (dst / 'lair.ts').write_text('\n\n'.join(w for _, w in PIECES) + '\n\n' + EXPORTS + '\n')
+    lines = source_text(DIAG).split('\n')
+    parts = []
+    for first, last, digest in RANGES:
+        w = '\n'.join(lines[first - 1:last])
+        assert hashlib.sha256(w.encode()).hexdigest() == digest, (DIAG, first, last)
+        parts.append(w)
+    print(f'source: {sum(b - a + 1 for a, b, _ in RANGES)} lines in {len(RANGES)} ranges match {LAIR_COMMIT}')
+    (dst / 'lair.ts').write_text('\n\n'.join(parts) + '\n\n' + EXPORTS + '\n')
     return dst
 
 
@@ -184,6 +152,48 @@ def r_case(r):
     return {'p': 'R', 'home': hx(r.choice(HOMES)) or '-', 'text': recipe(chunks)}
 
 
+COOKIE_NAMES = ['cookie:', 'Cookie:', 'SET-COOKIE:', 'set-cookie:']
+
+
+def fixed_cases():
+    """inputs random generators rarely make: every C0 control in the text and in the home, empty and one-char inputs,
+    and the edges of the cookie rule"""
+    out = []
+
+    def add(text, home='/Users/ann'):
+        out.append({'p': 'R', 'home': hx(home) or '-', 'text': recipe([(text, 1)])})
+
+    for k in range(32):
+        ch = chr(k)
+        add(f'a{ch}b /Users/ann{ch}x cookie:{ch}v{ch}w\ntoken={ch}abc{ch} a@b.cc{ch}')
+        add(f'cookie{ch}: a\n{ch}cookie: b')
+        add(f'/Users/a{ch}n/x /Users/a{ch}n', f'/Users/a{ch}n')
+    add('', '/Users/ann')
+    add('', '')
+    for home in ('', '/', 'a', 'é', '\\'):
+        add('a /Users/bob/x é cookie: v \\ /', home)
+    for name in COOKIE_NAMES:
+        for pre in ('', ' ', 'x', '_', '.', '-', '1', 'é', '漢', '(', ':'):
+            add(f'{pre}{name} a=b; c=d')
+        for end in ('\n', '\r', '\r\n', ''):
+            add(f'{name} a=b{end}next line a=b')
+            add(f'{name}{end}next line')
+        for gap in ('', ' ', '   ', '\t\t', ' \t ', '\u00a0', '\u3000', '\x0b', '\x0c'):
+            add(f'{name}{gap}')
+            add(f'{name}{gap}v=1\nrest')
+            add(f'{name}{gap}\nrest')
+    for value in ('sk-' + A16, 'Bearer ' + A16, 'ann@example.com', '/Users/ann/x', '?token=abc', 'token=abc', HEX32,
+                  'a\u2028b'):
+        add(f'Cookie: {value}\nafter {value}')
+    add('cookie: a cookie: b')
+    add('cookie: a; set-cookie: b\ncookie: c')
+    add('cookie: a\ncookie: b')
+    for text in ('set-cookie', 'set-cooki: a', 'set-set-cookie: a', 'set_cookie: a', 'setcookie: a', 'set-xcookie: a',
+                 'coo\u212aie: a', '\u017fet-cookie: a', 'cookies: a', 'cookie : a', 'my-cookie: a', 'x set-cookie: a'):
+        add(text)
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = [{'p': 'C'}]
@@ -201,7 +211,9 @@ def gen_cases():
     cases += [{'p': 'R', 'home': h, 'text': '-'} for h in ('-', hx('/Users/ann'))]
     for _ in range(args.random):
         cases.append(r_case(r))
-    return cases
+    fixed = fixed_cases()
+    print(f'cases: {len(cases)} generated + {len(fixed)} fixed')
+    return cases + fixed
 
 
 def harness_line(cs):
@@ -236,7 +248,8 @@ def build(backend, tag, root=None):
         if sol['rc']:
             return None, sol['errors'] or sol['stderr']
         if sol['ll']:
-            extra, err = g.build_llvm_objects(sol['ll'], 'diagredact', str(out))
+            clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+            extra, err = llvm_lto.host_objects(g.RUSTC, clang, sol['ll'], REPO / 'pruvc/runtime.c', str(out), 'gen')
             if err:
                 raise RuntimeError(err)
         solpath = sol['rs']
@@ -330,13 +343,28 @@ MUTANTS = [
     ('keyword_no_dash', '(b[k] == 95 || b[k] == 45)', 'b[k] == 95'),
     ('email_first_dot', 'while p > d + 1', 'while p > d'),
     ('email_tld_1', 'if le - (p + 1) >= 2 {', 'if le - (p + 1) >= 1 {'),
-    ('home_lookahead_alnum', 'if e < len(b) && in_class(b[e], 6) {', 'if e < len(b) && in_class(b[e], 1) {'),
+    ('home_lookahead_alnum', 'if e < len(b) && in_class(b[e], Class::Name) {',
+     'if e < len(b) && in_class(b[e], Class::Alnum) {'),
     ('units_astral_one', 'units = units + 2;', 'units = units + 1;'),
     ('no_slash_home', 'if !same_at(slash, 0, home) {', 'if false {'),
     ('users_rest_paren', 'c != 96 && c != 41', 'c != 96'),
-    ('emails_count_paths', 'c.emails = c.emails + count;', 'c.paths = c.paths + count;'),
+    ('emails_count_paths', 'c.emails = c.emails + i64(count);', 'c.paths = c.paths + i64(count);'),
     ('bearer_no_space_mark', '" <redacted>"', '"<redacted>"'),
-    ('no_query_pass', 'value = replace_all(value, 9, home, inout c);\n', ''),
+    ('no_query_pass', 'value = replace_all(value, Rule::Query, home, inout c);\n', ''),
+    ('cookie_no_lookbehind', 'if i > 0 && in_class(b[i - 1], Class::Name) {', 'if false {'),
+    ('cookie_lookbehind_no_dot', 'if i > 0 && in_class(b[i - 1], Class::Name) {',
+     'if i > 0 && in_class(b[i - 1], Class::Name) && b[i - 1] != 46 {'),
+    ('cookie_lookbehind_no_dash', 'if i > 0 && in_class(b[i - 1], Class::Name) {',
+     'if i > 0 && in_class(b[i - 1], Class::Name) && b[i - 1] != 45 {'),
+    ('cookie_set_required', 'if !fold_at(b, word, "cookie:") {', 'if word == i || !fold_at(b, word, "cookie:") {'),
+    ('cookie_exact_case', 'if !fold_at(b, word, "cookie:") {', 'if !fold_at(b, word, "cookie:") || !same_at(b, word, "cookie:") {'),
+    ('cookie_gap_newline', '(b[keep] == 32 || b[keep] == 9)', '(b[keep] == 32 || b[keep] == 9 || b[keep] == 10)'),
+    ('cookie_end_no_cr', 'b[end] != 13 && b[end] != 10', 'b[end] != 10'),
+    ('cookie_after_secrets', '''let mut value: String = replace_all(text, Rule::Cookie, home, inout c);
+  value = replace_all(value, Rule::Sk, home, inout c);''', '''let mut value: String = replace_all(text, Rule::Sk, home, inout c);
+  value = replace_all(value, Rule::Cookie, home, inout c);'''),
+    ('cookie_not_counted', '_ => { c.secrets = c.secrets + i64(count); }',
+     'Rule::Cookie => {}\n    _ => { c.secrets = c.secrets + i64(count); }'),
 ]
 
 
@@ -377,22 +405,60 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns per call over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs and peak heap bytes of one round)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<7} {n:<9} pruv {j['per_call_ns']:>14} hand {h['per_call_ns']:>14} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"heap {j['peak']}/{h['peak']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()) if ROOT.exists() else [], pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their members) in file order,
+    and per fn the same count of loops, string allocations and string pushes"""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            members = [re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip()]
+            out.append((kind, name, tuple(members)))
+        return out
+
+    def body(src, name):
+        i = re.search(rf'^(?:pub )?fn {name}\(', src, re.M).start()
+        return src[i:src.index('\n}\n', i)]
+
+    def shape(src, name, pats):
+        b = body(src, name)
+        return tuple(len(re.findall(p, b)) for p in pats)
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = shape(hand, name, (r'\bwhile ', r'String::with_capacity\(', r'\.push_str\(', r'\.to_string\(\)'))
+        r = shape(root, name, (r'\bwhile ', r'string_with_capacity\(', r'string_push_str\(', r'string_from\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/allocs/pushes/copies {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

@@ -392,7 +392,7 @@ pub fn redact_provider_keys(text: &str, keys: &[String], escaped: &[String]) -> 
     return replace_runs(text, &all, mark);
 }
 
-// ================================================================ copied from bench/l3/diagredact/hand/diagredact.rs
+// ================================================================ copied from bench/l3/diagredact as of Pruv 396c5c76 (LMAP-AZ form, Lair 5a1b2e62); diagredact moved to dc75b4738 in LMAP-AAB
 
 // ---------------------------------------------------------------- diagnostics.ts constants
 pub fn redacted() -> String {

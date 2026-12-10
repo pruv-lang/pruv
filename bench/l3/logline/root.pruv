@@ -508,7 +508,7 @@ pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) 
   return replace_runs(text, all, mark);
 }
 
-// ==== copied from bench/l3/diagredact/root.pruv
+// ==== copied from bench/l3/diagredact as of Pruv 396c5c76 (LMAP-AZ form, Lair 5a1b2e62); diagredact moved to dc75b4738 in LMAP-AAB
 
 // Texts the contracts take: shorter than this (each pass at most quadruples a text, see replace_all).
 pub const TEXT_LIMIT: i64 = 1073741824;

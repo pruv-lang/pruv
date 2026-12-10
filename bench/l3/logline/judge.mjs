@@ -5,7 +5,7 @@
 //                 below, plus one appended export line (EXPECTED_REFUSALS and the two setters)
 //   provider.ts   the provider-accounts.ts ranges bench/l3/keyredact judges + its glue (`setKeys` fills everKeys /
 //                 everKeysEscaped)
-//   diagnostics.ts the diagnostics.ts pieces bench/l3/diagredact judges + a `homedir` stand-in and `setHome`
+//   diagnostics.ts the diagnostics.ts ranges asserted here (LMAP-AZ ranges at a82308fe) + a `homedir` stand-in and `setHome`
 //   spec1.ts      lair.ts with KD-1 (`trim()` is ASCII 9..13 and 32)
 //   spec.ts       spec1.ts with KD-3 (`slice(0, maximum)` does not split a surrogate pair)
 // The kd column: KD1 when lair.ts and spec1.ts differ, KD3 when spec1.ts and spec.ts differ, LS when a spec result holds

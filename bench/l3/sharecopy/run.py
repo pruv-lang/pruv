@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare the ShareCopy ports with the pinned Lair oracle."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -140,7 +141,8 @@ def structure():
     pruv = shapes(HERE / "root.pruv",
                   (r"vec_new::", r"set_new::", r"string_with_capacity\("),
                   (r"vec_push::", r"set_insert::", r"string_push_str\(", r"string_push_char\(", r"string_from\("))
-    # The callee was copied verbatim. Its original port has its own shape check.
+    # The callee was copied verbatim from bench/l3/diagredact as of Pruv 396c5c76 (LMAP-AZ form, Lair 5a1b2e62);
+    # diagredact moved to dc75b4738 in LMAP-AAB. Its original port had its own shape check.
     first = "share_turn_limit"
     hand = hand[next(i for i, item in enumerate(hand) if item[0] == first):]
     pruv = pruv[next(i for i, item in enumerate(pruv) if item[0] == first):]
@@ -148,9 +150,12 @@ def structure():
         if a != b:
             print(f"shape mismatch: {a} != {b}")
     diffs = abs(len(hand) - len(pruv)) + sum(a != b for a, b in zip(hand, pruv))
-    for path, original in (("hand/sharecopy.rs", "hand/diagredact.rs"), ("root.pruv", "root.pruv")):
-        expected = (HERE.parent / "diagredact" / original).read_bytes()
-        if not (HERE / path).read_bytes().startswith(expected):
+    # (byte length, sha256) of the copied prefix of each file
+    for path, size, digest in (
+        ("hand/sharecopy.rs", 19171, "8831eb91747addda09f33e3812d2a710ed2f076dbb75eed13255183f67d9f2f1"),
+        ("root.pruv", 26176, "bc921ee0c004400be2abd97ed4ff5e10ddf458190c39348f46dd76744c2fd2aa"),
+    ):
+        if hashlib.sha256((HERE / path).read_bytes()[:size]).hexdigest() != digest:
             print(f"copied callee differs: {path}")
             diffs += 1
     print(f"structure diff vs hand: {diffs} ({len(hand)} hand functions, {len(pruv)} Pruv functions)", flush=True)
