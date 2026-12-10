@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
 // The wrapper supplies Electron-free host facts. The selected function bodies
-// are the exact pinned lines, checked against the checkout/copy by run.py.
+// are the pinned Lair lines: run.py checks each range by number and hash and
+// writes them to the JSON file read here.
 const [linesPath, casesPath] = process.argv.slice(2);
 const lines = JSON.parse(readFileSync(linesPath, 'utf8'));
 const range = (a, b = a) => lines[a + ':' + b].join('\n');
@@ -25,9 +26,9 @@ const make = new Function('return ' + stripTypeScriptTypes(`(function (input) {
   const agentDls = new Map();
   const running = new Map();
   const retiredLists = new Set();
-  ${range(15, 17)}
-  ${range(90)}
-  ${range(109, 122)}
+  ${range(17, 19)}
+  ${range(94)}
+  ${range(113, 126)}
   function countRefused(list) {
     const entry = { state: 'progress' };
     list.push(entry);
@@ -35,24 +36,24 @@ const make = new Function('return ' + stripTypeScriptTypes(`(function (input) {
     let refused = false;
     const refuse = () => { refused = true; };
     function checkStart() {
-    ${range(151, 154)}
+    ${range(157, 160)}
     }
     checkStart();
     return refused;
   }
   const entry = { received };
   const list = [{ state: 'done', received: total }];
-  ${range(172)}
-  ${range(204, 206)}
-  ${range(208, 209)}
-  ${range(211, 224)}
+  ${range(178)}
+  ${range(210, 212)}
+  ${range(214, 215)}
+  ${range(217, 230)}
   return {agentDls, retiredLists, running, requestBytes, dropRetiredLists,
     retireLists, anyRunning, downloadState, downloadsForAgent, overLimit,
     countRefused,
     limits: [DL_FILE_MAX, DL_REQUEST_MAX, DL_REQUEST_FILES]};
 })`))();
 const STATES = ['progress', 'done', 'failed', 'cancelled', 'limit'];
-const observed = state => ({state: STATES[state], name: 'file', received: 0});
+const observed = state => ({state: STATES[state], name: 'file', shown: 'file', received: 0});
 const bit = Number;
 const positions = xs => '[' + xs.join(',') + ']';
 

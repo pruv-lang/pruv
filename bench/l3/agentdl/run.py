@@ -2,6 +2,7 @@
 """Compare the pinned Lair decisions with hand Rust and the two rs backends."""
 import argparse
 from collections import Counter
+import hashlib
 from itertools import product
 import json
 import os
@@ -19,13 +20,22 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / "tests"))
 import llvm_lto
 
-SOURCE = Path("src/desktop/browser/agent-downloads.ts")
-LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "5f14b25b"
-RANGES = ((15, 17), (90, 90), (109, 122), (151, 154),
-          (172, 172), (204, 206), (208, 209), (211, 224))
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
+LAIR_COMMIT = "dc75b4738"
+SOURCE = "src/desktop/browser/agent-downloads.ts"
+# The judged Lair lines: (file, first line, last line, sha256 of those lines joined by "\n").
+RANGES = [
+    (SOURCE, 17, 19, "a99772dd7ba356b4cdc1228b1090ba0df7bbaf15551922623b7730ef06c28a6b"),  # limits
+    (SOURCE, 94, 94, "357aa6a394b9af3b2dd4563fe963780b01d265027f31763310286ff855247d67"),  # requestBytes
+    (SOURCE, 113, 126, "48010ae7228efe30a52ecfb4a996381a66fca9a132c500be93f7fa3e4ed0b817"),  # drop / retire lists
+    (SOURCE, 157, 160, "626318976aaf993fead0b8b15a8a7fe191adf51fb16b25737b6b13f920768a1b"),  # start checks
+    (SOURCE, 178, 178, "bb41ed70fb4123fbbd5c7f3081cef71127e0b5cf6bd5a291e6832140c58ebcf3"),  # overLimit
+    (SOURCE, 210, 212, "99a2f6ae705e203e042a633bfb041ceba81c2f1aca228aed351fcd441e9ee0b3"),  # anyRunning
+    (SOURCE, 214, 215, "531fca5ce42323f5d1e91bae1d59ea81a005301d8af383fe93b5cb90dd277b3a"),  # downloadState
+    (SOURCE, 217, 230, "d030ba4d55795acc0878ec3cf36912abad92f5591bcd00696692bedeb48dcc5c"),  # downloadsForAgent
+]
 BACKENDS = ("rust", "llvm")
-HAND_ONLY = frozenset("CADR")
+U64_MAX = 18446744073709551615
 MUTANTS = (
     ("file_max", "return 104857600;", "return 104857599;"),
     ("request_max", "return 209715200;", "return 209715201;"),
@@ -45,6 +55,13 @@ MUTANTS = (
     ("done_zero", "State::Done => entry.received,", "State::Done => 0,"),
     ("closed_counts", "_ => 0,", "_ => entry.received,"),
     ("tail_running", "return Tail::StillRunning;", "return Tail::End;"),
+    ("count_failed", "state == State::Progress || state == State::Done {",
+     "state == State::Progress || state == State::Done || state == State::Failed {"),
+    ("count_19", "if counted == request_files() {", "if counted + 1 == request_files() {"),
+    ("running_done", "if vec_get::<State>(states, i) == State::Progress {",
+     "if vec_get::<State>(states, i) == State::Progress || vec_get::<State>(states, i) == State::Done {"),
+    ("drop_keeps_absent", "if list.retired && !(", "if list.retired && list.present && !("),
+    ("retire_ignores_match", "retire_key(list.present, list.matches)", "retire_key(list.present, true)"),
 )
 
 
@@ -56,20 +73,62 @@ def run(command, *, payload=None, check=True):
     return result
 
 
-def check_source(lair_copy):
+def cut_source(scratch, lair_copy):
+    """Check every range of RANGES by number and hash; write them as {"first:last": [lines]} for judge.mjs."""
     if lair_copy is None:
-        source = run(["git", "-C", LAIR, "show", f"{COMMIT}:{SOURCE}"]).stdout
+        source = run(["git", "-C", LAIR, "show", f"{LAIR_COMMIT}:{SOURCE}"]).stdout
     else:
         source = (lair_copy / SOURCE).read_text(encoding="utf-8")
-    pin = json.loads((HERE / "lair-lines.json").read_text(encoding="utf-8"))
-    actual = source.splitlines()
-    assert set(pin) == {f"{a}:{b}" for a, b in RANGES}
-    for first, last in RANGES:
-        pinned = pin[f"{first}:{last}"]
-        assert len(pinned) == last - first + 1
-        for number, line in enumerate(pinned, first):
-            if number > len(actual) or line != actual[number - 1]:
-                raise ValueError(f"Lair source differs from {COMMIT} at {SOURCE}:{number}")
+    actual = source.split("\n")
+    cut = {}
+    for name, first, last, digest in RANGES:
+        lines = actual[first - 1:last]
+        if hashlib.sha256("\n".join(lines).encode()).hexdigest() != digest:
+            raise ValueError(f"{name}:{first}-{last} is not the text of {LAIR_COMMIT}")
+        cut[f"{first}:{last}"] = lines
+    print(f"source: {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)", flush=True)
+    path = scratch / "lines.json"
+    path.write_text(json.dumps(cut), encoding="utf-8")
+    return path
+
+
+def fixed():
+    """Inputs the random generator rarely or never makes."""
+    cases = []
+
+    def add(op, *args):
+        cases.append({"op": op, "args": args})
+
+    states = list(range(5))
+    file_max, request_max = 100 * 1024**2, 200 * 1024**2
+    for op in ("C", "A", "D", "R"):
+        add(op, [])
+    for s in states:
+        add("C", [s])
+        add("A", [s])
+        add("A", [s, 2, 2])
+        add("A", [2, 2, s])
+        for retired, matches in product([False, True], repeat=2):
+            for op in ("D", "R"):
+                add(op, [[retired, matches, [s]]])
+                add(op, [[retired, matches, [s, 2, 2]], [retired, matches, [2, 2, s]]])
+    for n in (19, 20, 21):
+        others = []
+        for i in range(n):
+            others += [i % 2, 2 + i % 3]
+        add("C", others)
+    for retired, matches in product([False, True], repeat=2):
+        for op in ("D", "R"):
+            add(op, [[retired, matches, None]])
+            add(op, [[retired, matches, None], [retired, matches, []]])
+    for op in ("D", "R"):
+        add(op, [[True, True, [1, 2, 3, 4, 0]]])
+    add("B", [[1, U64_MAX - 1, None], [1, 2, None]])
+    add("O", file_max, request_max)
+    for wait in (-1, 0, 1):
+        for running in (False, True):
+            add("W", wait, 100, 100, running)
+    return cases
 
 
 def generate():
@@ -152,14 +211,71 @@ def tokens(case):
 
 
 def oracle(scratch, lair_copy):
-    check_source(lair_copy)
-    cases = generate()
+    lines = cut_source(scratch, lair_copy)
+    extra = fixed()
+    cases = generate() + extra
+    print(f"cases: {len(cases) - len(extra)} generated, {len(extra)} fixed", flush=True)
     data = scratch / "cases.json"
     data.write_text(json.dumps(cases), encoding="utf-8")
-    expected = run(["node", HERE / "judge.mjs", HERE / "lair-lines.json", data]).stdout.splitlines()
+    expected = run(["node", HERE / "judge.mjs", lines, data]).stdout.splitlines()
     if len(expected) != len(cases):
         raise RuntimeError(f"Judge returned {len(expected)} results for {len(cases)} cases")
+    # Spec difference: both ports saturate the byte sum at the u64 maximum, a JS number cannot.
+    saturated = [i for i, case in enumerate(cases)
+                 if case["op"] == "B" and sum(entry[1] for entry in case["args"][0] if entry[0] == 1) > U64_MAX]
+    assert len(saturated) == 1
+    for i in saturated:
+        assert expected[i] != str(U64_MAX)
+        expected[i] = str(U64_MAX)
     return cases, expected, "\n".join(map(tokens, cases)) + "\n"
+
+
+def check_structure():
+    """root.pruv against the hand: the same types (member names) and fns in file order, and per fn the same count of
+    loops and vector creations / pushes. `List.present` is the one root-only member: with `List.states` it stands
+    for the hand's `states: Option<Vec<State>>` (LMAPQY-G3)."""
+    hand = re.sub(r"//[^\n]*", "", (HERE / "hand/agentdl.rs").read_text(encoding="utf-8"))
+    root = re.sub(r"//[^\n]*", "", (HERE / "root.pruv").read_text(encoding="utf-8"))
+
+    def types(src):
+        found = re.findall(r"^(?:pub )?(struct|enum) (\w+) \{(.*?)\}", src, re.M | re.S)
+        return [(kind, name, [m.strip()[4:] if m.strip().startswith("pub ") else m.strip()
+                              for m in body.split(",") if m.strip()])
+                for kind, name, body in found]
+
+    def names(found):
+        return [(kind, name, [m.split(":")[0] for m in members]) for kind, name, members in found]
+
+    def fns(src):
+        marks = list(re.finditer(r"^(?:pub )?(?:fn|struct|enum) (\w+)", src, re.M))
+        ends = [m.start() for m in marks[1:]] + [len(src)]
+        return {m.group(1): src[m.start():end] for m, end in zip(marks, ends) if "fn " in m.group(0)}
+
+    def shape(body, patterns):
+        return len(re.findall(r"\b(?:while|for) ", body)), tuple(len(re.findall(p, body)) for p in patterns)
+
+    ht, rt = names(types(hand)), names(types(root))
+    rt = [(kind, name, [m for m in members if (name, m) != ("List", "present")]) for kind, name, members in rt]
+    hf, rf = fns(hand), fns(root)
+    diffs = 0
+    if ht != rt:
+        diffs += 1
+        print(f"types differ: hand {ht}\n  root {rt}")
+    if list(hf) != list(rf):
+        diffs += 1
+        print(f"fns differ: hand {list(hf)}\n  root {list(rf)}")
+    for name in hf:
+        if name not in rf:
+            continue
+        # Contract quantifiers (`forall k in`) hold no `while` / `for ` word.
+        h = shape(hf[name], (r"Vec::new\(", r"\.push\("))
+        r = shape(rf[name], (r"vec_new::", r"vec_push::"))
+        if h != r:
+            diffs += 1
+            print(f"  {name}: hand loops/vecs {h}, root {r}")
+    print("language-forced difference: List.present + List.states (root) for List.states: Option (hand), LMAPQY-G3")
+    print(f"structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)", flush=True)
+    return bool(diffs)
 
 
 def build(backend, folder, source=None):
@@ -204,15 +320,13 @@ def compare(executable, data, *, mutant=False):
         hand, pruv = line.split("\t")
         if not mutant and hand != want:
             differences.append(("hand", case, want, hand))
-        port_expected = "-" if case["op"] in HAND_ONLY else want
-        if pruv != port_expected:
-            differences.append(("pruv", case, port_expected, pruv))
+        if pruv != want:
+            differences.append(("pruv", case, want, pruv))
     return differences
 
 
 def cases_mode(scratch, data):
     counts = Counter(case["op"] for case in data[0])
-    off = sum(counts[op] for op in HAND_ONLY)
     failed = False
     for backend in BACKENDS:
         executable, error = build(backend, scratch / backend)
@@ -221,8 +335,8 @@ def cases_mode(scratch, data):
             failed = True
             continue
         differences = compare(executable, data)
-        print(f"rs/{backend}: {len(data[0])} hand, {len(data[0]) - off} port, "
-              f"{off} hand-only, {len(differences)} unexplained differences, 0 KD", flush=True)
+        print(f"rs/{backend}: {len(data[0])} hand, {len(data[0])} port, 0 hand-only, "
+              f"{len(differences)} unexplained differences, 1 by spec (u64 saturation)", flush=True)
         print(dict(sorted(counts.items())), flush=True)
         for difference in differences[:8]:
             print(difference, flush=True)
@@ -284,10 +398,6 @@ def perf_mode(scratch, rounds):
             failed = True
             continue
         for cell in ("request_bytes", "droppable_lists", "over_limit", "file_count_refused"):
-            if cell not in ("over_limit", "request_bytes"):
-                hand, _ = smoke_sample(executable, cell, "hand", rounds)
-                print(f"rs/{backend} {cell}: hand={hand} port=unported", flush=True)
-                continue
             # Alternate hand and port samples (K=5) and keep the per-metric median.
             samples = {"hand": [], "pruv": []}
             checks = set()
@@ -306,12 +416,14 @@ def perf_mode(scratch, rounds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["cases", "mutants", "perf"])
+    parser.add_argument("mode", choices=["cases", "mutants", "structure", "perf"])
     parser.add_argument("--lair-copy", type=lambda value: Path(value).resolve())
     parser.add_argument("--rounds", type=int, default=7)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
+    if args.mode == "structure":
+        return check_structure()
     with tempfile.TemporaryDirectory(prefix=".agentdl-", dir=HERE) as temp:
         scratch = Path(temp)
         # Keep compiler/linker scratch and Python imports inside the bench scope.

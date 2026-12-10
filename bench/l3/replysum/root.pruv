@@ -1,57 +1,65 @@
-pub fn reply_min() -> i64
+pub enum Pattern { Haiku, Luna, Mini, FlashLite, Lite, Flash, Small, Terra }
+pub enum Status { Running, WaitingApproval, Stopping, Finished }
+pub enum Language { Same, Japanese, Korean, Chinese }
+pub enum Body { Ok, NoReply, Growing }
+pub enum Selection { Ok, TooShort, TooLong }
+pub enum Reply { Ok, TooShort, NoReply }
+pub struct Turn { status: Status, has_body: bool }
+
+pub fn reply_min() -> usize
     ensures result == 400
 { return 400; }
-pub fn reply_max() -> i64
+pub fn reply_max() -> usize
     ensures result == 40000
 { return 40000; }
-pub fn selection_min() -> i64
+pub fn selection_min() -> usize
     ensures result == 80
 { return 80; }
-pub fn selection_max() -> i64
+pub fn selection_max() -> usize
     ensures result == 20000
 { return 20000; }
-pub fn quote_chars() -> i64
+pub fn quote_chars() -> usize
     ensures result == 80
 { return 80; }
 
-fn lower(b: i64) -> i64
+fn lower(b: u8) -> u8
     ensures (b >= 65 && b <= 90 && result == b + 32) || ((b < 65 || b > 90) && result == b)
 {
     if b >= 65 && b <= 90 { return b + 32; }
     return b;
 }
 
-fn letter(b: i64) -> bool
+fn letter(b: u8) -> bool
     ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122))
 {
-    let folded: i64 = lower(b);
+    let folded: u8 = lower(b);
     return folded >= 97 && folded <= 122;
 }
 
-fn pattern_text(pattern: i64) -> str
+fn pattern_text(p: Pattern) -> str
     ensures 4 <= len(result) && len(result) <= 10
-    ensures pattern == 8 ==> (len(result) == 4 && result[0] == 102)
-    ensures pattern == 2 ==> (len(result) == 4 && result[0] == 109 && result[1] == 105 && result[2] == 110 && result[3] == 105)
+    ensures p == Pattern::Mini ==> (len(result) == 4 && result[0] == 109 && result[1] == 105 && result[2] == 110 && result[3] == 105)
 {
-    if pattern == 0 { return "haiku"; }
-    if pattern == 1 { return "luna"; }
-    if pattern == 2 { return "mini"; }
-    if pattern == 3 { return "flash-lite"; }
-    if pattern == 4 { return "lite"; }
-    if pattern == 5 { return "flash"; }
-    if pattern == 6 { return "small"; }
-    if pattern == 7 { return "terra"; }
-    return "fast";
+    match p {
+        Pattern::Haiku => { return "haiku"; }
+        Pattern::Luna => { return "luna"; }
+        Pattern::Mini => { return "mini"; }
+        Pattern::FlashLite => { return "flash-lite"; }
+        Pattern::Lite => { return "lite"; }
+        Pattern::Flash => { return "flash"; }
+        Pattern::Small => { return "small"; }
+        Pattern::Terra => { return "terra"; }
+    }
 }
 
-fn equal_at(id: str, needle: str, start: i64) -> bool
-    requires 0 <= start && start + len(needle) <= len(id)
-    ensures result == (forall k in 0..len(needle): lower(id[start + k]) == needle[k])
+fn equal_at(id: str, needle: str, start: usize) -> bool
+    requires start <= len(id) && len(needle) <= len(id) - start
+    ensures result == (forall k in 0..len(needle): ((id[i64(start) + k] >= 65 && id[i64(start) + k] <= 90 && id[i64(start) + k] + 32 == needle[k]) || ((id[i64(start) + k] < 65 || id[i64(start) + k] > 90) && id[i64(start) + k] == needle[k])))
 {
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < len(needle)
-        invariant 0 <= j && j <= len(needle)
-        invariant forall k in 0..j: lower(id[start + k]) == needle[k]
+        invariant j <= len(needle)
+        invariant forall k in 0..i64(j): ((id[i64(start) + k] >= 65 && id[i64(start) + k] <= 90 && id[i64(start) + k] + 32 == needle[k]) || ((id[i64(start) + k] < 65 || id[i64(start) + k] > 90) && id[i64(start) + k] == needle[k]))
         decreases len(needle) - j
     {
         if lower(id[start + j]) != needle[j] {
@@ -64,14 +72,14 @@ fn equal_at(id: str, needle: str, start: i64) -> bool
 
 fn scan(id: str, needle: str, word: bool) -> bool
     requires 1 <= len(needle)
-    ensures result == (exists k in 0..len(id): k + len(needle) <= len(id) && (forall q in 0..len(needle): lower(id[k + q]) == needle[q]) && (!word || ((k == 0 || !letter(id[k - 1])) && (k + len(needle) == len(id) || !letter(id[k + len(needle)])))))
+    ensures result == (exists k in 0..len(id): k + len(needle) <= len(id) && (forall q in 0..len(needle): ((id[k + q] >= 65 && id[k + q] <= 90 && id[k + q] + 32 == needle[q]) || ((id[k + q] < 65 || id[k + q] > 90) && id[k + q] == needle[q]))) && (!word || ((k == 0 || ((id[k - 1] < 65 || id[k - 1] > 90) && (id[k - 1] < 97 || id[k - 1] > 122))) && (k + len(needle) == len(id) || ((id[k + len(needle)] < 65 || id[k + len(needle)] > 90) && (id[k + len(needle)] < 97 || id[k + len(needle)] > 122))))))
 {
-    let n: i64 = len(id);
-    let m: i64 = len(needle);
-    let mut i: i64 = 0;
+    let n: usize = len(id);
+    let m: usize = len(needle);
+    let mut i: usize = 0;
     while i + m <= n
-        invariant 0 <= i && i <= n + 1
-        invariant forall k in 0..i: !(k + m <= n && (forall q in 0..len(needle): lower(id[k + q]) == needle[q]) && (!word || ((k == 0 || !letter(id[k - 1])) && (k + m == n || !letter(id[k + m])))))
+        invariant i <= n + 1
+        invariant forall k in 0..i64(i): !(k + len(needle) <= len(id) && (forall q in 0..len(needle): ((id[k + q] >= 65 && id[k + q] <= 90 && id[k + q] + 32 == needle[q]) || ((id[k + q] < 65 || id[k + q] > 90) && id[k + q] == needle[q]))) && (!word || ((k == 0 || ((id[k - 1] < 65 || id[k - 1] > 90) && (id[k - 1] < 97 || id[k - 1] > 122))) && (k + len(needle) == len(id) || ((id[k + len(needle)] < 65 || id[k + len(needle)] > 90) && (id[k + len(needle)] < 97 || id[k + len(needle)] > 122))))))
         decreases n + 1 - i
     {
         if equal_at(id, needle, i)
@@ -84,71 +92,91 @@ fn scan(id: str, needle: str, word: bool) -> bool
     return false;
 }
 
-pub fn matches_pattern(id: str, pattern: i64) -> bool
-    requires 0 <= pattern && pattern < 8
+// The priority order of the light model names: the hand's `LIGHT_PATTERNS` array (LMAPPLAN136-G1: no enum array).
+fn next_pattern(p: Pattern) -> Option<Pattern>
+    ensures p == Pattern::Haiku ==> result == Some(Pattern::Luna)
+    ensures p == Pattern::Luna ==> result == Some(Pattern::Mini)
+{
+    match p {
+        Pattern::Haiku => { return Some(Pattern::Luna); }
+        Pattern::Luna => { return Some(Pattern::Mini); }
+        Pattern::Mini => { return Some(Pattern::FlashLite); }
+        Pattern::FlashLite => { return Some(Pattern::Lite); }
+        Pattern::Lite => { return Some(Pattern::Flash); }
+        Pattern::Flash => { return Some(Pattern::Small); }
+        Pattern::Small => { return Some(Pattern::Terra); }
+        Pattern::Terra => { return None; }
+    }
+}
+
+pub fn matches_pattern(id: str, p: Pattern) -> bool
     ensures len(id) < 4 ==> !result
-    ensures pattern == 2 && len(id) == 4 ==> (result == ((id[0] == 109 || id[0] == 77) && (id[1] == 105 || id[1] == 73) && (id[2] == 110 || id[2] == 78) && (id[3] == 105 || id[3] == 73)))
+    ensures p == Pattern::Mini && len(id) == 4 ==> (result == ((id[0] == 109 || id[0] == 77) && (id[1] == 105 || id[1] == 73) && (id[2] == 110 || id[2] == 78) && (id[3] == 105 || id[3] == 73)))
 {
-    let needle: str = pattern_text(pattern);
-    return scan(id, needle, pattern == 2);
+    let needle: str = pattern_text(p);
+    return scan(id, needle, p == Pattern::Mini);
 }
 
-fn eligible(id: str, pattern: i64) -> bool
-    requires 0 <= pattern && pattern < 8
-    ensures pattern == 2 && string_eq(id, "mini") ==> result
+fn eligible(id: str, p: Pattern) -> bool
+    ensures p == Pattern::Mini && string_eq(id, "mini") ==> result
 {
-    let fast: str = pattern_text(8);
-    return !scan(id, fast, false) && matches_pattern(id, pattern);
+    let fast: str = "fast";
+    return !scan(id, fast, false) && matches_pattern(id, p);
 }
 
-pub fn lightest_model(ids: Vec<String>) -> i64
-    ensures -1 <= result && result < len(ids)
-    ensures len(ids) == 1 && string_eq(ids[0], "mini") ==> result == 0
+pub fn lightest_model(ids: Vec<String>) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < len(ids)
+    ensures len(ids) == 1 && string_eq(ids[0], "mini") ==> result == Some(0)
 {
-    let mut pattern: i64 = 0;
-    while pattern < 8
-        invariant 0 <= pattern && pattern <= 8
-        invariant len(ids) != 1 || !string_eq(ids[0], "mini") || pattern <= 2
-        decreases 8 - pattern
+    let mut next: Option<Pattern> = Some(Pattern::Haiku);
+    let mut rank: usize = 0;
+    while rank < 8
+        invariant rank <= 8
+        invariant rank == 0 ==> next == Some(Pattern::Haiku)
+        invariant rank == 1 ==> next == Some(Pattern::Luna)
+        invariant rank == 2 ==> next == Some(Pattern::Mini)
+        invariant len(ids) != 1 || !string_eq(ids[0], "mini") || rank <= 2
+        decreases 8 - rank
     {
-        let mut i: i64 = 0;
+        let p: Pattern = match next { Some(found) => found, None => Pattern::Terra };
+        let mut i: usize = 0;
         while i < len(ids)
-            invariant 0 <= i && i <= len(ids)
-            invariant len(ids) != 1 || !string_eq(ids[0], "mini") || pattern != 2 || i == 0
+            invariant i <= len(ids)
+            invariant len(ids) != 1 || !string_eq(ids[0], "mini") || p != Pattern::Mini || i == 0
             decreases len(ids) - i
         {
-            if eligible(vec_get::<String>(ids, i), pattern) { return i; }
+            if eligible(vec_get::<String>(ids, i), p) { return Some(i); }
             i = i + 1;
         }
-        pattern = pattern + 1;
+        next = next_pattern(p);
+        rank = rank + 1;
     }
-    return -1;
+    return None;
 }
 
-fn scalar_units(code: i64) -> i64
+fn scalar_units(code: u32) -> usize
     ensures (code >= 65536 && result == 2) || (code < 65536 && result == 1)
 {
     if code >= 65536 { return 2; }
     return 1;
 }
 
-pub fn language_code(text: str, letters: i64) -> i64
-    requires 0 <= letters && letters <= 4000
-    ensures 0 <= result && result <= 3
-    ensures letters == 0 || len(text) <= 1 ==> result == 0
+pub fn language_code(text: str, letters: usize) -> Language
+    requires letters <= 4000
+    ensures letters == 0 || len(text) <= 1 ==> result == Language::Same
 {
-    if letters == 0 { return 0; }
-    let mut units: i64 = 0;
-    let mut kana: i64 = 0;
-    let mut hangul: i64 = 0;
-    let mut cjk: i64 = 0;
+    if letters == 0 { return Language::Same; }
+    let mut units: usize = 0;
+    let mut kana: usize = 0;
+    let mut hangul: usize = 0;
+    let mut cjk: usize = 0;
     for c in text.chars()
-        invariant 0 <= units && units <= 4000
-        invariant 0 <= kana && kana <= units && 0 <= hangul && hangul <= units && 0 <= cjk && cjk <= units
+        invariant units <= 4000
+        invariant kana <= units && hangul <= units && cjk <= units
         invariant len(text) > 1 || (kana == 0 && hangul == 0 && cjk == 0)
     {
-        let code: i64 = i64(c);
-        let width: i64 = scalar_units(code);
+        let code: u32 = u32(c);
+        let width: usize = scalar_units(code);
         if units + width > 4000 { break; }
         units = units + width;
         if code >= 12352 && code <= 12543 { kana = kana + 1; }
@@ -158,32 +186,34 @@ pub fn language_code(text: str, letters: i64) -> i64
     return language_vote(kana, hangul, cjk, letters);
 }
 
-fn language_vote(kana: i64, hangul: i64, cjk: i64, letters: i64) -> i64
-    requires 0 <= kana && kana <= 4000 && 0 <= hangul && hangul <= 4000
-    requires 0 <= cjk && cjk <= 4000 && 0 <= letters && letters <= 4000
-    ensures kana * 20 >= letters ==> result == 1
-    ensures kana * 20 < letters && hangul * 5 >= letters ==> result == 2
-    ensures kana * 20 < letters && hangul * 5 < letters && cjk * 10 >= letters * 3 ==> result == 3
-    ensures kana * 20 < letters && hangul * 5 < letters && cjk * 10 < letters * 3 ==> result == 0
+fn language_vote(kana: usize, hangul: usize, cjk: usize, letters: usize) -> Language
+    requires kana <= 4000 && hangul <= 4000
+    requires cjk <= 4000 && letters <= 4000
+    ensures kana * 20 >= letters ==> result == Language::Japanese
+    ensures kana * 20 < letters && hangul * 5 >= letters ==> result == Language::Korean
+    ensures kana * 20 < letters && hangul * 5 < letters && cjk * 10 >= letters * 3 ==> result == Language::Chinese
+    ensures kana * 20 < letters && hangul * 5 < letters && cjk * 10 < letters * 3 ==> result == Language::Same
 {
-    if kana * 20 >= letters { return 1; }
-    if hangul * 5 >= letters { return 2; }
-    if cjk * 10 >= letters * 3 { return 3; }
-    return 0;
+    if kana * 20 >= letters { return Language::Japanese; }
+    if hangul * 5 >= letters { return Language::Korean; }
+    if cjk * 10 >= letters * 3 { return Language::Chinese; }
+    return Language::Same;
 }
 
-fn language_rule(code: i64) -> str
+fn language_rule(l: Language) -> str
     ensures 31 <= len(result) && len(result) <= 53
-    ensures code == 0 ==> len(result) == 53
+    ensures l == Language::Same ==> len(result) == 53
 {
-    if code == 1 { return "- Write every bullet in Japanese."; }
-    if code == 2 { return "- Write every bullet in Korean."; }
-    if code == 3 { return "- Write every bullet in Chinese."; }
-    return "- Write the bullets in the same language as the text.";
+    match l {
+        Language::Japanese => { return "- Write every bullet in Japanese."; }
+        Language::Korean => { return "- Write every bullet in Korean."; }
+        Language::Chinese => { return "- Write every bullet in Chinese."; }
+        Language::Same => { return "- Write the bullets in the same language as the text."; }
+    }
 }
 
-pub fn summary_prompt(text: str, letters: i64) -> String ! alloc
-    requires 0 <= letters && letters <= 4000
+pub fn summary_prompt(text: str, letters: usize) -> String ! alloc
+    requires letters <= 4000
     requires len(text) <= 1099511626776
     ensures len(text) + 623 <= len(result) && len(result) <= len(text) + 645
     ensures letters == 0 ==> len(result) == len(text) + 645
@@ -201,7 +231,7 @@ pub fn summary_prompt(text: str, letters: i64) -> String ! alloc
     return move out;
 }
 
-fn space(b: i64) -> bool
+fn space(b: u8) -> bool
     ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
     return b == 32 || (b >= 9 && b <= 13);
@@ -211,29 +241,29 @@ fn trim(raw: str) -> ref str from(raw)
     ensures len(result) <= len(raw)
     ensures len(raw) == 1 && !(raw[0] == 32 || (raw[0] >= 9 && raw[0] <= 13)) ==> len(result) == 1 && result[0] == raw[0]
 {
-    let mut lo: i64 = 0;
-    let mut hi: i64 = len(raw);
+    let mut lo: usize = 0;
+    let mut hi: usize = len(raw);
     while lo < hi && space(raw[lo])
-        invariant 0 <= lo && lo <= hi && hi == len(raw)
-        invariant lo == 0 || space(raw[lo - 1])
-        invariant len(raw) != 1 || space(raw[0]) || lo == 0
+        invariant lo <= hi && hi == len(raw)
+        invariant lo == 0 || space(u8(raw[lo - 1]))
+        invariant len(raw) != 1 || space(u8(raw[0])) || lo == 0
         decreases hi - lo
     { lo = lo + 1; }
     while hi > lo && space(raw[hi - 1])
-        invariant 0 <= lo && lo <= hi && hi <= len(raw)
-        invariant lo == 0 || space(raw[lo - 1])
-        invariant hi == len(raw) || space(raw[hi])
-        invariant len(raw) != 1 || space(raw[0]) || (lo == 0 && hi == 1)
+        invariant lo <= hi && hi <= len(raw)
+        invariant lo == 0 || space(u8(raw[lo - 1]))
+        invariant hi == len(raw) || space(u8(raw[hi]))
+        invariant len(raw) != 1 || space(u8(raw[0])) || (lo == 0 && hi == 1)
         decreases hi - lo
     { hi = hi - 1; }
     return subview(raw, lo, hi);
 }
 
-fn fence(text: str, at: i64) -> bool
-    requires 0 <= at && at + 3 <= len(text)
+fn fence(text: str, at: usize) -> bool
+    requires at <= len(text) && 3 <= len(text) - at
     ensures result == ((text[at] == 96 || text[at] == 126) && text[at + 1] == text[at] && text[at + 2] == text[at])
 {
-    let b: i64 = text[at];
+    let b: u8 = text[at];
     return (b == 96 || b == 126) && text[at + 1] == b && text[at + 2] == b;
 }
 
@@ -241,16 +271,16 @@ fn unfence(text: str) -> ref str from(text)
     ensures len(result) <= len(text)
     ensures len(text) < 7 ==> (len(result) == len(text) && (forall k in 0..len(text): result[k] == text[k]))
 {
-    let n: i64 = len(text);
+    let n: usize = len(text);
     if n >= 7 && fence(text, 0) && fence(text, n - 3) {
-        let mut nl: i64 = 3;
+        let mut nl: usize = 3;
         while nl < n - 3 && text[nl] != 10
             invariant 3 <= nl && nl <= n - 3
             decreases n - 3 - nl
         { nl = nl + 1; }
         if nl < n - 3 {
-            let lo: i64 = nl + 1;
-            let mut hi: i64 = n - 3;
+            let lo: usize = nl + 1;
+            let mut hi: usize = n - 3;
             if hi > lo && text[hi - 1] == 10 { hi = hi - 1; }
             return subview(text, lo, hi);
         }
@@ -265,57 +295,71 @@ pub fn clean_reply(raw: str) -> String ! alloc
     return string_from(trim(unfence(trim(raw))));
 }
 
-pub fn growing(status: i64) -> bool
-    ensures result == (status == 0 || status == 1 || status == 2)
+pub fn growing(status: Status) -> bool
+    ensures result == (status != Status::Finished)
 {
-    return status == 0 || status == 1 || status == 2;
+    match status {
+        Status::Running => { return true; }
+        Status::WaitingApproval => { return true; }
+        Status::Stopping => { return true; }
+        Status::Finished => { return false; }
+    }
 }
 
-pub fn latest_finished(statuses: [i64], has_body: [bool]) -> i64
-    ensures len(statuses) != len(has_body) ==> result == -1
-    ensures len(statuses) == len(has_body) ==> (
-      -1 <= result && result < len(statuses) &&
-      (result == -1 || (!growing(statuses[result]) && has_body[result])) &&
-      (forall k in result + 1..len(statuses): growing(statuses[k]) || !has_body[k]))
+pub fn latest_finished(turns: Vec<Turn>) -> Option<usize>
+    ensures is_some(result) ==> some_val(result) < len(turns)
+    ensures is_some(result) ==> turns[some_val(result)].status == Status::Finished && turns[some_val(result)].has_body
+    ensures is_some(result) ==> (forall k in i64(some_val(result)) + 1..len(turns): turns[k].status != Status::Finished || !turns[k].has_body)
+    ensures !is_some(result) ==> (forall k in 0..len(turns): turns[k].status != Status::Finished || !turns[k].has_body)
 {
-    if len(statuses) != len(has_body) { return -1; }
-    let mut i: i64 = len(statuses);
+    let mut i: usize = len(turns);
     while i > 0
-        invariant 0 <= i && i <= len(statuses)
-        invariant forall k in i..len(statuses): growing(statuses[k]) || !has_body[k]
+        invariant i <= len(turns)
+        invariant forall k in i64(i)..len(turns): turns[k].status != Status::Finished || !turns[k].has_body
         decreases i
     {
         i = i - 1;
-        if !growing(statuses[i]) && has_body[i] { return i; }
+        let turn: Turn = vec_get::<Turn>(turns, i);
+        if !growing(turn.status) && turn.has_body { return Some(i); }
     }
-    return -1;
+    return None;
 }
 
-pub fn reply_body_code(found: bool, status: i64) -> i64
-    ensures (!found && result == 1) || (found && growing(status) && result == 2) || (found && !growing(status) && result == 0)
+pub fn reply_body(found: Option<Status>) -> Body
+    ensures !is_some(found) ==> result == Body::NoReply
+    ensures is_some(found) && some_val(found) != Status::Finished ==> result == Body::Growing
+    ensures is_some(found) && some_val(found) == Status::Finished ==> result == Body::Ok
 {
-    if !found { return 1; }
-    if growing(status) { return 2; }
-    return 0;
+    match found {
+        None => { return Body::NoReply; }
+        Some(status) => {
+            if growing(status) { return Body::Growing; }
+            return Body::Ok;
+        }
+    }
 }
 
-pub fn selection_code(units: i64) -> i64
-    ensures (units < selection_min() && result == 1) || (units > selection_max() && result == 2) || (selection_min() <= units && units <= selection_max() && result == 0)
+pub fn selection_check(units: usize) -> Selection
+    ensures units < selection_min() ==> result == Selection::TooShort
+    ensures units > selection_max() ==> result == Selection::TooLong
+    ensures selection_min() <= units && units <= selection_max() ==> result == Selection::Ok
 {
-    if units < selection_min() { return 1; }
-    if units > selection_max() { return 2; }
-    return 0;
+    if units < selection_min() { return Selection::TooShort; }
+    if units > selection_max() { return Selection::TooLong; }
+    return Selection::Ok;
 }
 
-pub fn reply_code(units: i64) -> i64
-    ensures (units == 0 && result == 3) || (units != 0 && units < reply_min() && result == 1) || (units >= reply_min() && result == 0)
+pub fn reply_check(units: usize) -> Reply
+    ensures units == 0 ==> result == Reply::NoReply
+    ensures units != 0 && units < reply_min() ==> result == Reply::TooShort
+    ensures units >= reply_min() ==> result == Reply::Ok
 {
-    if units == 0 { return 3; }
-    if units < reply_min() { return 1; }
-    return 0;
+    if units == 0 { return Reply::NoReply; }
+    if units < reply_min() { return Reply::TooShort; }
+    return Reply::Ok;
 }
 
-fn byte_units(b: i64) -> i64
+fn byte_units(b: u8) -> usize
     ensures (b >= 128 && b < 192 && result == 0) || (b >= 240 && result == 2)
         || ((b < 128 || (b >= 192 && b < 240)) && result == 1)
 {
@@ -324,25 +368,23 @@ fn byte_units(b: i64) -> i64
     return 1;
 }
 
-pub fn cut_units(text: str, max_units: i64) -> String ! alloc
+pub fn cut_units(text: str, max_units: usize) -> String ! alloc
     ensures len(result) <= len(text)
     ensures forall k in 0..len(result): result[k] == text[k]
-    ensures max_units < 0 ==> len(result) == 0
     ensures max_units == 0 && (len(text) == 0 || text[0] < 128 || text[0] >= 192) ==> len(result) == 0
     ensures max_units >= 2 * len(text) ==> len(result) == len(text)
-    ensures 0 <= max_units && max_units <= len(text) && (forall k in 0..len(text): text[k] < 128) ==> len(result) == max_units
+    ensures max_units <= len(text) && (forall k in 0..len(text): text[k] < 128) ==> len(result) == max_units
 {
-    let mut units: i64 = 0;
-    let mut end: i64 = 0;
+    let mut units: usize = 0;
+    let mut end: usize = 0;
     while end < len(text)
-        invariant 0 <= end && end <= len(text)
-        invariant 0 <= units && units <= 2 * end && (units <= max_units || units == 0)
+        invariant end <= len(text)
+        invariant units <= 2 * end && units <= max_units
         invariant (forall k in 0..len(text): text[k] < 128) ==> units == end
-        invariant max_units >= 0 || end == 0
         invariant max_units != 0 || (len(text) > 0 && text[0] >= 128 && text[0] < 192) || end == 0
         decreases len(text) - end
     {
-        let width: i64 = byte_units(text[end]);
+        let width: usize = byte_units(text[end]);
         if units + width > max_units { break; }
         units = units + width;
         end = end + 1;

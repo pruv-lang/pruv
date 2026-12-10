@@ -43,23 +43,37 @@ fn states(tokens: &mut SplitWhitespace<'_>) -> Vec<hand::State> {
     (0..number(tokens)).map(|_| state!(hand, number::<u8>(tokens))).collect()
 }
 
-fn check_line(line: &str) -> (String, Option<String>) {
+fn sol_states(states: &[hand::State]) -> Vec<sol::State> {
+    states.iter().map(|&s| state!(sol, s as u8)).collect()
+}
+
+// The one shape difference (LMAPQY-G3): Pruv holds `present` + `states` where the hand holds an Option.
+fn sol_lists(lists: &[hand::List]) -> Vec<sol::List> {
+    lists.iter().map(|l| sol::List {
+        retired: l.retired, matches: l.matches, present: l.states.is_some(),
+        states: sol_states(l.states.as_deref().unwrap_or_default()),
+    }).collect()
+}
+
+fn positions(selected: Vec<usize>) -> String { format!("{selected:?}").replace(' ', "") }
+
+fn check_line(line: &str) -> (String, String) {
     let mut tokens = line.split_whitespace();
     let op = tokens.next().unwrap();
     macro_rules! both {
         ($name:ident $(, $arg:expr)*) => {{
-            (format!("{:?}", hand::$name($($arg),*)), Some(format!("{:?}", sol::$name($($arg),*))))
+            (format!("{:?}", hand::$name($($arg),*)), format!("{:?}", sol::$name($($arg),*)))
         }};
     }
     macro_rules! flags {
         ($name:ident $(, $arg:expr)*) => {{
-            (bit(hand::$name($($arg),*)).to_string(), Some(bit(sol::$name($($arg),*)).to_string()))
+            (bit(hand::$name($($arg),*)).to_string(), bit(sol::$name($($arg),*)).to_string())
         }};
     }
     let output = match op {
         "L" => (
             format!("{} {} {}", hand::file_max(), hand::request_max(), hand::request_files()),
-            Some(format!("{} {} {}", sol::file_max(), sol::request_max(), sol::request_files())),
+            format!("{} {} {}", sol::file_max(), sol::request_max(), sol::request_files()),
         ),
         "O" => {
             let (a, b) = (number(&mut tokens), number(&mut tokens));
@@ -72,10 +86,17 @@ fn check_line(line: &str) -> (String, Option<String>) {
                 let total = tokens.next().unwrap().parse().ok();
                 hand::Entry { state, received, total }
             }).collect();
-            (hand::request_bytes(&entries).to_string(), Some(sol::request_bytes(&sol_entries(&entries)).to_string()))
+            (hand::request_bytes(&entries).to_string(), sol::request_bytes(&sol_entries(&entries)).to_string())
         }
-        "C" => (bit(hand::file_count_refused(&states(&mut tokens))).to_string(), None),
-        "A" => (bit(hand::any_running(&states(&mut tokens))).to_string(), None),
+        "C" => {
+            let others = states(&mut tokens);
+            (bit(hand::file_count_refused(&others)).to_string(),
+             bit(sol::file_count_refused(&sol_states(&others))).to_string())
+        }
+        "A" => {
+            let list = states(&mut tokens);
+            (bit(hand::any_running(&list)).to_string(), bit(sol::any_running(&sol_states(&list))).to_string())
+        }
         "D" | "R" => {
             let lists: Vec<_> = (0..number(&mut tokens)).map(|_| {
                 let retired = boolean(&mut tokens);
@@ -83,8 +104,11 @@ fn check_line(line: &str) -> (String, Option<String>) {
                 let states = boolean(&mut tokens).then(|| states(&mut tokens));
                 hand::List { retired, matches, states }
             }).collect();
-            let selected = if op == "D" { hand::droppable_lists(&lists) } else { hand::retire_keys(&lists) };
-            (format!("{selected:?}").replace(' ', ""), None)
+            if op == "D" {
+                (positions(hand::droppable_lists(&lists)), positions(sol::droppable_lists(&sol_lists(&lists))))
+            } else {
+                (positions(hand::retire_keys(&lists)), positions(sol::retire_keys(&sol_lists(&lists))))
+            }
         }
         "d" => {
             let (a, b) = (boolean(&mut tokens), boolean(&mut tokens));
@@ -100,7 +124,7 @@ fn check_line(line: &str) -> (String, Option<String>) {
             let path = boolean(&mut tokens);
             (
                 format!("{:?}", hand::download_line(state!(hand, tag), total, path)),
-                Some(format!("{:?}", sol::download_line(state!(sol, tag), total, path))),
+                format!("{:?}", sol::download_line(state!(sol, tag), total, path)),
             )
         }
         "F" => {
@@ -197,16 +221,20 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
             measure(rounds, 4, |_| hand::request_bytes(black_box(&entries)));
         }
         ("request_bytes", "pruv") => {
-            let entries: Vec<_> = (0..1_000_000).map(|i| hand::Entry {
-                state: state!(hand, i % 5), received: i as u64, total: Some(2 * i as u64),
+            let entries: Vec<_> = (0..1_000_000).map(|i| sol::Entry {
+                state: state!(sol, i % 5), received: i as u64, total: Some(2 * i as u64),
             }).collect();
-            let entries = sol_entries(&entries);
             measure(rounds, 4, |_| sol::request_bytes(black_box(&entries)));
         }
         ("file_count_refused", "hand") => {
             let mut entries = vec![hand::State::Failed; 1024];
             for i in (0..1024).step_by(52) { entries[i] = hand::State::Done; }
             measure(rounds, 1000, |_| u64::from(hand::file_count_refused(black_box(&entries))));
+        }
+        ("file_count_refused", "pruv") => {
+            let mut entries = vec![sol::State::Failed; 1024];
+            for i in (0..1024).step_by(52) { entries[i] = sol::State::Done; }
+            measure(rounds, 1000, |_| u64::from(sol::file_count_refused(black_box(&entries))));
         }
         ("droppable_lists", "hand") => {
             let lists: Vec<_> = (0..100_000).map(|i| hand::List {
@@ -216,6 +244,17 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
             }).collect();
             measure(rounds, 10, |_| {
                 black_box(hand::droppable_lists(black_box(&lists))).len() as u64
+            });
+        }
+        ("droppable_lists", "pruv") => {
+            let lists: Vec<_> = (0..100_000).map(|i| sol::List {
+                retired: i % 3 != 0,
+                matches: false,
+                present: true,
+                states: vec![state!(sol, i % 5); 2],
+            }).collect();
+            measure(rounds, 10, |_| {
+                black_box(sol::droppable_lists(black_box(&lists))).len() as u64
             });
         }
         _ => panic!("unknown perf cell/lane {cell}/{lane}"),
@@ -228,7 +267,7 @@ fn main() {
         "cases" => {
             for line in io::stdin().lock().lines() {
                 let (hand, pruv) = check_line(&line.unwrap());
-                println!("{}\t{}", hand, pruv.as_deref().unwrap_or("-"));
+                println!("{}\t{}", hand, pruv);
             }
         }
         "perf" => perf(&args[2], &args[3], args[4].parse().unwrap()),

@@ -1,7 +1,9 @@
 pub enum State { Progress, Done, Failed, Cancelled, Limit }
+pub struct Entry { state: State, received: u64, total: Option<u64> }
+// `present` + `states` is the hand's `states: Option<Vec<State>>` (LMAPQY-G3); an absent list has no states.
+pub struct List { retired: bool, matches: bool, present: bool, states: Vec<State> }
 pub enum Line { Progress, ProgressWithTotal, Done, DoneWithPath, Failed, Cancelled, Limit }
 pub enum Tail { Empty, StillRunning, End }
-pub struct Entry { state: State, received: u64, total: Option<u64> }
 
 pub fn file_max() -> u64
   ensures result == 104857600
@@ -14,6 +16,12 @@ pub fn request_max() -> u64
 pub fn request_files() -> usize
   ensures result == 20
 { return 20; }
+
+pub fn over_limit(received: u64, request_total: u64) -> bool
+  ensures result == (received > 104857600 || request_total > 209715200)
+{
+  return received > file_max() || request_total > request_max();
+}
 
 pub fn request_bytes(entries: Vec<Entry>) -> u64 {
   let n: usize = len(entries);
@@ -36,16 +44,111 @@ pub fn request_bytes(entries: Vec<Entry>) -> u64 {
   return sum;
 }
 
-pub fn over_limit(received: u64, request_total: u64) -> bool
-  ensures result == (received > 104857600 || request_total > 209715200)
+pub fn file_count_refused(others: Vec<State>) -> bool
+  ensures (forall k in 0..len(others): others[k] == State::Progress || others[k] == State::Done) ==> result == (len(others) >= 20)
+  ensures len(others) < 20 ==> !result
 {
-  return received > file_max() || request_total > request_max();
+  let n: usize = len(others);
+  let mut counted: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(others)
+    invariant counted <= i && counted < 20
+    invariant (forall k in 0..len(others): others[k] == State::Progress || others[k] == State::Done) ==> counted == i
+    decreases n - i
+  {
+    let state: State = vec_get::<State>(others, i);
+    if state == State::Progress || state == State::Done {
+      counted = counted + 1;
+      if counted == request_files() { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
 }
 
-pub fn wait_more(wait: i64, now: i64, deadline: i64, any_progress: bool) -> bool
-  ensures result == (wait > 0 && any_progress && now < deadline)
+pub fn any_running(states: Vec<State>) -> bool
+  ensures result == (exists k in 0..len(states): states[k] == State::Progress)
 {
-  return wait > 0 && any_progress && now < deadline;
+  let n: usize = len(states);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(states)
+    invariant forall k in 0..i64(i): states[k] != State::Progress
+    decreases n - i
+  {
+    if vec_get::<State>(states, i) == State::Progress { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn droppable_lists(lists: Vec<List>) -> Vec<usize> ! alloc
+  ensures forall k in 0..len(result): result[k] < len(lists)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let n: usize = len(lists);
+  let mut positions: Vec<usize> = vec_new::<usize>();
+  let mut index: usize = 0;
+  while index < n
+    invariant index <= n && n == len(lists)
+    invariant len(positions) <= index
+    invariant forall k in 0..len(positions): positions[k] < index
+    invariant forall k in 1..len(positions): positions[k - 1] < positions[k]
+    decreases n - index
+  {
+    let list: ref List = vec_get::<List>(lists, index);
+    if list.retired && !(list.present && any_running(list.states)) {
+      positions = vec_push::<usize>(move positions, index);
+    }
+    index = index + 1;
+  }
+  return move positions;
+}
+
+pub fn retire_keys(lists: Vec<List>) -> Vec<usize> ! alloc
+  ensures forall k in 0..len(result): result[k] < len(lists)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let n: usize = len(lists);
+  let mut positions: Vec<usize> = vec_new::<usize>();
+  let mut index: usize = 0;
+  while index < n
+    invariant index <= n && n == len(lists)
+    invariant len(positions) <= index
+    invariant forall k in 0..len(positions): positions[k] < index
+    invariant forall k in 1..len(positions): positions[k - 1] < positions[k]
+    decreases n - index
+  {
+    let list: ref List = vec_get::<List>(lists, index);
+    if retire_key(list.present, list.matches) {
+      positions = vec_push::<usize>(move positions, index);
+    }
+    index = index + 1;
+  }
+  return move positions;
+}
+
+pub fn drop_list(retired: bool, any_progress: bool) -> bool
+  ensures result == (retired && !any_progress)
+{
+  return retired && !any_progress;
+}
+
+pub fn retire_key(present: bool, matches: bool) -> bool
+  ensures result == (present && matches)
+{
+  return present && matches;
+}
+
+pub fn list_tail(empty: bool, any_progress: bool) -> Tail
+  ensures (result == Tail::Empty) == empty
+  ensures (result == Tail::StillRunning) == (!empty && any_progress)
+  ensures (result == Tail::End) == (!empty && !any_progress)
+{
+  if empty { return Tail::Empty; }
+  if any_progress { return Tail::StillRunning; }
+  return Tail::End;
 }
 
 pub fn download_line(state: State, has_total: bool, has_path: bool) -> Line
@@ -70,25 +173,8 @@ pub fn download_line(state: State, has_total: bool, has_path: bool) -> Line
   return Line::Limit;
 }
 
-pub fn retire_key(present: bool, matches: bool) -> bool
-  ensures result == (present && matches)
+pub fn wait_more(wait: i64, now: u64, deadline: u64, any_progress: bool) -> bool
+  ensures result == (wait > 0 && any_progress && now < deadline)
 {
-  return present && matches;
+  return wait > 0 && any_progress && now < deadline;
 }
-
-pub fn drop_list(retired: bool, any_progress: bool) -> bool
-  ensures result == (retired && !any_progress)
-{
-  return retired && !any_progress;
-}
-
-pub fn list_tail(empty: bool, any_progress: bool) -> Tail
-  ensures (result == Tail::Empty) == empty
-  ensures (result == Tail::StillRunning) == (!empty && any_progress)
-  ensures (result == Tail::End) == (!empty && !any_progress)
-{
-  if empty { return Tail::Empty; }
-  if any_progress { return Tail::StillRunning; }
-  return Tail::End;
-}
-
