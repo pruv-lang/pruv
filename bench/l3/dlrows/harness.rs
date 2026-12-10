@@ -5,10 +5,31 @@ mod hand;
 #[path = "@SOL@"]
 mod solution;
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::io::{self, BufRead};
 use std::str::{FromStr, SplitWhitespace};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
+
+struct Counting;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        let live = LIVE.fetch_add(l.size(), Relaxed) + l.size();
+        PEAK.fetch_max(live, Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size(), Relaxed);
+        System.dealloc(p, l)
+    }
+}
+#[global_allocator]
+static A: Counting = Counting;
 
 struct Input<'a>(SplitWhitespace<'a>);
 
@@ -19,6 +40,10 @@ impl Input<'_> {
 
     fn get<T: FromStr>(&mut self) -> T {
         self.word().parse().ok().expect("invalid input field")
+    }
+
+    fn flag(&mut self) -> bool {
+        self.get::<u8>() == 1
     }
 
     fn text(&mut self) -> String {
@@ -34,96 +59,181 @@ impl Input<'_> {
     }
 }
 
+// rounds == 0: one call. Otherwise print "ns-per-call allocations peak-bytes" for the loop to stderr.
 fn exercise<T, R: Copy>(rounds: usize, args: R, mut call: impl FnMut(R) -> T) -> T {
     if rounds == 0 {
         return call(args);
     }
+    let live = LIVE.load(Relaxed);
+    PEAK.store(live, Relaxed);
+    let allocs = ALLOCS.load(Relaxed);
     let start = Instant::now();
     for _ in 1..rounds {
         black_box(call(black_box(args)));
     }
     let result = black_box(call(black_box(args)));
-    eprintln!("{}", start.elapsed().as_secs_f64() * 1e9 / rounds as f64);
+    let ns = start.elapsed().as_secs_f64() * 1e9 / rounds as f64;
+    eprintln!("{ns} {} {}", ALLOCS.load(Relaxed) - allocs, PEAK.load(Relaxed) - live);
     result
 }
 
-#[cfg(llvm_backend)]
-fn solution_text(bytes: solution::pruv_owned::PruvText) -> String {
-    std::str::from_utf8(bytes.as_slice()).unwrap().to_owned()
+fn number(value: f64) -> String {
+    if value.is_infinite() {
+        return String::from(if value > 0.0 { "Infinity" } else { "-Infinity" });
+    }
+    (value + 0.0).to_string()
 }
 
-#[cfg(not(llvm_backend))]
-fn solution_text(value: String) -> String {
-    value
-}
-
+// The case lines carry codes; they become enums and records here and nowhere else.
 macro_rules! lane {
-    ($m:ident, $input:ident, $op:ident, $rounds:ident, $text:expr) => {{
+    ($m:ident, $input:ident, $op:ident, $rounds:ident) => {{
+        use $m::{ControlVerdict as Verdict, DownloadAction as Action, DownloadState as State,
+                 FinishEvent as Event, NumberKind as Number, StateLabel as Label};
+        const STATES: [State; 6] = [State::Progress, State::Paused, State::Interrupted,
+                                    State::Done, State::Failed, State::Cancelled];
+        const ACTIONS: [Action; 6] = [Action::Pause, Action::Resume, Action::Cancel,
+                                      Action::Show, Action::Remove, Action::ClearFinished];
         let input = &mut $input;
+        let state_code = |s: State| STATES.iter().position(|&x| x == s).unwrap();
+        let optional_state = |code: i64| usize::try_from(code).ok().and_then(|i| STATES.get(i).copied());
         match $op {
             "constants" => format!("{} {} {} {} {}", $m::version(), $m::save_ms(),
                                   $m::scope_limit(), $m::total_limit(), $m::url_limit()),
-            "is_state" => i64::from($m::is_state(input.get())).to_string(),
-            "is_count" => i64::from($m::is_count(input.get(), input.get())).to_string(),
+            "is_state" => i64::from($m::is_state(optional_state(input.get()))).to_string(),
+            "is_count" => {
+                let kind = [Number::NotNumber, Number::NonFinite, Number::Negative, Number::Count]
+                    [input.get::<usize>()];
+                i64::from($m::is_count(kind)).to_string()
+            }
             "read_entry" => {
-                let required = (input.get(), input.get(), input.get(), input.get(), input.get());
-                let origin = input.get();
-                let has_url = input.get();
-                let url = input.text();
-                let optional = (input.get(), input.get(), input.get(), input.get(), input.get());
-                exercise($rounds, (required, origin, has_url, url.as_str(), optional),
-                    |((state, id, name, received, started), origin, has_url, url,
-                      (path, total, ended, session, tab))| {
-                        $m::read_entry(state, id, name, received, started, origin, has_url,
-                                       url, path, total, ended, session, tab)
-                    }).to_string()
+                let raw = $m::RawEntry {
+                    state: optional_state(input.get()),
+                    id: input.flag(),
+                    name: input.flag(),
+                    received: input.flag(),
+                    started: input.flag(),
+                    origin: input.flag(),
+                    url_string: input.flag(),
+                    url: input.text(),
+                    path: input.flag(),
+                    total: input.flag(),
+                    ended: input.flag(),
+                    session: input.flag(),
+                    tab: input.flag(),
+                };
+                match exercise($rounds, &raw, |raw| $m::read_entry(raw)) {
+                    None => String::from("-1"),
+                    Some(e) => {
+                        let flags = [e.origin, e.url, e.path, e.total, e.ended, e.session, e.tab];
+                        let mask: usize = (0..7).map(|i| usize::from(flags[i]) << i).sum();
+                        (state_code(e.state) + 8 * mask).to_string()
+                    }
+                }
             }
             "enforce_limits" => {
-                let limits = (input.get(), input.get(), input.get());
+                let (target, per_scope, total_max): (usize, usize, usize) =
+                    (input.get(), input.get(), input.get());
                 let len: usize = input.get();
-                let mut scopes = Vec::with_capacity(len);
-                let mut ids = Vec::with_capacity(len);
-                let mut live = Vec::with_capacity(len);
-                let mut started = Vec::with_capacity(len);
+                let mut rows = Vec::with_capacity(len);
                 for _ in 0..len {
-                    scopes.push(input.get());
-                    ids.push(input.get());
-                    live.push(input.get());
-                    started.push(input.get());
+                    rows.push($m::DlRow {
+                        scope: input.get(),
+                        id: input.get(),
+                        live: input.flag(),
+                        started: input.get(),
+                    });
                 }
-                exercise($rounds, (scopes.as_slice(), ids.as_slice(), live.as_slice(),
-                                   started.as_slice(), limits),
-                    |(scopes, ids, live, started, (target, per_scope, total_max))| {
-                        $m::enforce_limits(scopes, ids, live, started, target, per_scope, total_max)
-                    }).as_slice().iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
+                exercise($rounds, &rows, |rows| $m::enforce_limits(rows, target, per_scope, total_max))
+                    .iter().map(ToString::to_string).collect::<Vec<_>>().join(" ")
             }
-            "total_of" => $m::total_of(input.get()).to_string(),
-            "refresh_state" => $m::refresh_state(input.get(), input.get()).to_string(),
-            "refresh_notice" => $m::refresh_notice(input.get(), input.get(), input.get(),
-                input.get(), input.get(), input.get()).to_string(),
-            "finish_state" => $m::finish_state(input.get()).to_string(),
-            "finish_received" => $m::finish_received(input.get(), input.get(), input.get()).to_string(),
-            "control_code" => $m::control_code(input.get(), input.get(), input.get(),
-                input.get(), input.get(), input.get(), input.get(), input.get(), input.get(),
-                input.get(), input.get()).to_string(),
-            "download_action_allowed" => i64::from($m::download_action_allowed(input.get(),
-                input.get(), input.get(), input.get(), input.get())).to_string(),
+            "total_of" => $m::total_of(input.get()).unwrap_or(-1).to_string(),
+            "refresh_state" => {
+                state_code($m::refresh_state(input.flag(), input.flag())).to_string()
+            }
+            "refresh_notice" => {
+                match $m::refresh_notice(STATES[input.get::<usize>()], STATES[input.get::<usize>()],
+                                         input.flag(), input.flag(), input.flag(), input.flag()) {
+                    None => "0",
+                    Some($m::Notice::Moved) => "1",
+                    Some($m::Notice::Changed) => "2",
+                }.to_string()
+            }
+            "finish_state" | "finish_received" => {
+                let event = match input.get::<i64>() {
+                    0 => Event::Completed,
+                    1 => Event::Cancelled,
+                    _ => Event::Interrupted,
+                };
+                if $op == "finish_state" {
+                    state_code($m::finish_state(event)).to_string()
+                } else {
+                    $m::finish_received(event, input.get(), input.get()).to_string()
+                }
+            }
+            "control_code" => {
+                let facts = $m::ControlFacts {
+                    action: ACTIONS[input.get::<usize>()],
+                    disposed: input.flag(),
+                    found: input.flag(),
+                    entry_live: input.flag(),
+                    record_present: input.flag(),
+                    state: STATES[input.get::<usize>()],
+                    has_path: input.flag(),
+                    file_ok: input.flag(),
+                    disposed_after: input.flag(),
+                    can_resume: input.flag(),
+                    item_ok: input.flag(),
+                };
+                match $m::control_code(&facts) {
+                    Verdict::Done => "0",
+                    Verdict::Gone => "1",
+                    Verdict::Busy => "2",
+                    Verdict::Missing => "3",
+                    Verdict::Refused => "4",
+                }.to_string()
+            }
+            "download_action_allowed" => {
+                let state = STATES[input.get::<usize>()];
+                let action = ACTIONS[input.get::<usize>()];
+                let facts = $m::RowFacts { state, live: input.flag(), can_resume: input.flag(),
+                    missing: input.flag(), web: false, receive: false };
+                i64::from($m::download_action_allowed(&facts, action)).to_string()
+            }
             "row_buttons" => {
-                let args = (input.get(), input.get(), input.get(), input.get(), input.get(), input.get());
-                exercise($rounds, args, |(state, live, resume, missing, web, receive)| {
-                    $m::row_buttons(state, live, resume, missing, web, receive)
-                }).to_string()
+                let facts = $m::RowFacts {
+                    state: STATES[input.get::<usize>()],
+                    live: input.flag(),
+                    can_resume: input.flag(),
+                    missing: input.flag(),
+                    web: input.flag(),
+                    receive: input.flag(),
+                };
+                let b = exercise($rounds, &facts, |facts| $m::row_buttons(facts));
+                (usize::from(b.pause) + 2 * usize::from(b.resume) + 4 * usize::from(b.cancel)
+                    + 8 * usize::from(b.show) + 16 * usize::from(b.remove)
+                    + 64 * usize::from(b.receive)).to_string()
             }
-            "finished" => i64::from($m::finished(input.get())).to_string(),
+            "finished" => i64::from($m::finished(STATES[input.get::<usize>()])).to_string(),
             "bytes_text" => {
-                let bytes = input.word().parse::<i64>().ok()
-                    .filter(|bytes| (0..=9_007_199_254_740_991).contains(bytes))
-                    .unwrap_or(-1);
-                ($text)(exercise($rounds, bytes, $m::bytes_text))
+                // A value that is not an integer has no byte count.
+                let bytes = input.word().parse::<i64>().ok();
+                exercise($rounds, bytes, |bytes| $m::bytes_text(bytes)).as_str().to_string()
             }
-            "state_label" => $m::state_label(input.get(), input.get(), input.get(),
-                input.get(), input.get()).to_string(),
-            "percent" => $m::percent(input.get(), input.get()).to_string(),
+            "state_label" => {
+                match $m::state_label(STATES[input.get::<usize>()], input.flag(), input.flag(),
+                                      input.flag(), input.flag()) {
+                    Label::Progress => "0",
+                    Label::ProgressNoTotal => "1",
+                    Label::Paused => "2",
+                    Label::InterruptedResume => "3",
+                    Label::InterruptedNoResume => "4",
+                    Label::Done => "5",
+                    Label::Missing => "6",
+                    Label::Failed => "7",
+                    Label::Cancelled => "8",
+                }.to_string()
+            }
+            "percent" => number($m::percent(input.get(), input.get())),
             _ => panic!("unknown operation: {}", $op),
         }
     }};
@@ -133,9 +243,9 @@ fn run(line: &str, pruv: bool, rounds: usize) -> String {
     let mut input = Input(line.split_whitespace());
     let op = input.0.next().expect("missing operation");
     let result = if pruv {
-        lane!(solution, input, op, rounds, solution_text)
+        lane!(solution, input, op, rounds)
     } else {
-        lane!(hand, input, op, rounds, std::convert::identity)
+        lane!(hand, input, op, rounds)
     };
     assert!(input.0.next().is_none(), "trailing input for {op}");
     result

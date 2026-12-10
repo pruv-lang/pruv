@@ -1,6 +1,93 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DownloadState { Progress, Paused, Interrupted, Done, Failed, Cancelled }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DownloadAction { Pause, Resume, Cancel, Show, Remove, ClearFinished }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NumberKind { NotNumber, NonFinite, Negative, Count }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FinishEvent { Completed, Cancelled, Interrupted }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Notice { Changed, Moved }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ControlVerdict { Done, Gone, Busy, Missing, Refused }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StateLabel { Progress, ProgressNoTotal, Paused, InterruptedResume, InterruptedNoResume, Done, Missing, Failed, Cancelled }
+
+pub struct RawEntry {
+    pub state: Option<DownloadState>,
+    pub id: bool,
+    pub name: bool,
+    pub received: bool,
+    pub started: bool,
+    pub origin: bool,
+    pub url_string: bool,
+    pub url: String,
+    pub path: bool,
+    pub total: bool,
+    pub ended: bool,
+    pub session: bool,
+    pub tab: bool,
+}
+
+pub struct Entry {
+    pub state: DownloadState,
+    pub origin: bool,
+    pub url: bool,
+    pub path: bool,
+    pub total: bool,
+    pub ended: bool,
+    pub session: bool,
+    pub tab: bool,
+}
+
+pub struct ControlFacts {
+    pub action: DownloadAction,
+    pub disposed: bool,
+    pub found: bool,
+    pub entry_live: bool,
+    pub record_present: bool,
+    pub state: DownloadState,
+    pub has_path: bool,
+    pub file_ok: bool,
+    pub disposed_after: bool,
+    pub can_resume: bool,
+    pub item_ok: bool,
+}
+
+pub struct RowFacts {
+    pub state: DownloadState,
+    pub live: bool,
+    pub can_resume: bool,
+    pub missing: bool,
+    pub web: bool,
+    pub receive: bool,
+}
+
+pub struct RowButtons {
+    pub pause: bool,
+    pub resume: bool,
+    pub cancel: bool,
+    pub show: bool,
+    pub remove: bool,
+    pub receive: bool,
+}
+
+pub struct DlRow {
+    pub scope: usize,
+    pub id: i64,
+    pub live: bool,
+    pub started: i64,
+}
+
 pub fn version() -> i64 {
     1
 }
@@ -9,24 +96,27 @@ pub fn save_ms() -> i64 {
     250
 }
 
-pub fn scope_limit() -> i64 {
+pub fn scope_limit() -> usize {
     100
 }
 
-pub fn total_limit() -> i64 {
+pub fn total_limit() -> usize {
     2000
 }
 
-pub fn url_limit() -> i64 {
+pub fn url_limit() -> usize {
     8192
 }
 
-pub fn is_state(state: i64) -> bool {
-    0 <= state && state <= 5
+pub fn is_state(state: Option<DownloadState>) -> bool {
+    match state {
+        Some(_) => true,
+        None => false,
+    }
 }
 
-pub fn is_count(kind: i64, value: i64) -> bool {
-    kind == 1 && value >= 0
+pub fn is_count(kind: NumberKind) -> bool {
+    kind == NumberKind::Count
 }
 
 fn url_fits(url: &str) -> bool {
@@ -49,350 +139,162 @@ fn url_fits(url: &str) -> bool {
     true
 }
 
-fn stored_state(state: i64) -> i64 {
-    if state < 3 {
-        return 2;
+fn stored_state(state: DownloadState) -> DownloadState {
+    if state == DownloadState::Progress || state == DownloadState::Paused || state == DownloadState::Interrupted {
+        return DownloadState::Interrupted;
     }
     state
 }
 
-fn field(flag: i64, weight: i64) -> i64 {
-    if flag == 1 {
-        return weight;
-    }
-    0
-}
-
-pub fn read_entry(
-    state: i64,
-    id_string: i64,
-    name_string: i64,
-    received_ok: i64,
-    started_ok: i64,
-    origin_string: i64,
-    url_string: i64,
-    url: &str,
-    path_string: i64,
-    total_ok: i64,
-    ended_ok: i64,
-    session_string: i64,
-    tab_string: i64,
-) -> i64 {
-    if !is_state(state) || id_string != 1 || name_string != 1 || received_ok != 1 || started_ok != 1 {
-        return -1;
-    }
-    let mut bits = stored_state(state)
-        + field(origin_string, 8)
-        + field(path_string, 32)
-        + field(total_ok, 64)
-        + field(ended_ok, 128)
-        + field(session_string, 256)
-        + field(tab_string, 512);
-    if url_string == 1 && url_fits(url) {
-        bits += 16;
-    }
-    bits
-}
-
-fn scope_end(scopes: &[i64], head: usize) -> usize {
-    let mut end = head + 1;
-    while end < scopes.len() && scopes[end] == scopes[head] {
-        end += 1;
-    }
-    end
-}
-
-fn scope_start(scopes: &[i64], target: i64) -> usize {
-    let mut head = 0;
-    while head < scopes.len() && scopes[head] != target {
-        head += 1;
-    }
-    head
-}
-
-fn started_no_later(started: &[i64], a: i64, b: i64) -> bool {
-    started[a as usize] <= started[b as usize]
-}
-
-fn stable_order(mut src: Vec<i64>, started: &[i64]) -> Vec<i64> {
-    let n = src.len();
-    let mut width = 1;
-    while width < n {
-        let mut dst = Vec::with_capacity(n);
-        let mut lo = 0;
-        while lo < n {
-            let mid = (lo + width).min(n);
-            let hi = (mid + width).min(n);
-            let mut i = lo;
-            let mut j = mid;
-            while i < mid || j < hi {
-                if j >= hi || (i < mid && started_no_later(started, src[i], src[j])) {
-                    dst.push(src[i]);
-                    i += 1;
-                } else {
-                    dst.push(src[j]);
-                    j += 1;
-                }
+pub fn read_entry(raw: &RawEntry) -> Option<Entry> {
+    match raw.state {
+        None => None,
+        Some(state) => {
+            if !raw.id || !raw.name || !raw.received || !raw.started {
+                return None;
             }
-            lo = hi;
-        }
-        src = dst;
-        width *= 2;
-    }
-    src
-}
-
-// Scopes are contiguous in insertion order. Each ID code identifies one (scope, ID) pair.
-pub fn enforce_limits(
-    scopes: &[i64],
-    ids: &[i64],
-    live: &[i64],
-    started: &[i64],
-    target: i64,
-    per_scope: i64,
-    total_max: i64,
-) -> Vec<i64> {
-    let n = scopes.len();
-    let mut out = Vec::new();
-    // Select rows first, then remove every row with a selected ID in original list order.
-    let mut local = HashSet::new();
-    let target_head = scope_start(scopes, target);
-    if target_head < n {
-        let end = scope_end(scopes, target_head);
-        let mut excess = end as i64 - target_head as i64 - per_scope;
-        if excess > 0 {
-            let mut i = target_head;
-            while i < end && excess > 0 {
-                if live[i] != 1 {
-                    local.insert(ids[i]);
-                    excess -= 1;
-                }
-                i += 1;
-            }
-            i = target_head;
-            while i < end {
-                if local.contains(&ids[i]) {
-                    out.push(i as i64);
-                }
-                i += 1;
-            }
+            let url = raw.url_string && url_fits(&raw.url);
+            Some(Entry {
+                state: stored_state(state),
+                origin: raw.origin,
+                url,
+                path: raw.path,
+                total: raw.total,
+                ended: raw.ended,
+                session: raw.session,
+                tab: raw.tab,
+            })
         }
     }
-    let excess = n as i64 - out.len() as i64 - total_max;
-    if excess <= 0 {
-        return out;
-    }
-
-    let mut heads = Vec::with_capacity(n);
-    let mut candidates = Vec::with_capacity(n);
-    let mut head = 0;
-    while head < n {
-        let end = scope_end(scopes, head);
-        let mut i = head;
-        while i < end {
-            heads.push(head as i64);
-            if live[i] != 1 && !local.contains(&ids[i]) {
-                candidates.push(i as i64);
-            }
-            i += 1;
-        }
-        head = end;
-    }
-    let order = stable_order(candidates, started);
-    let selected = (excess as usize).min(order.len());
-    let mut global = HashSet::new();
-    let mut i = 0;
-    while i < selected {
-        global.insert(ids[order[i] as usize]);
-        i += 1;
-    }
-    // The first selected candidate for each scope determines its notification order.
-    let mut notified = HashSet::new();
-    i = 0;
-    while i < selected {
-        let start = heads[order[i] as usize];
-        if !notified.contains(&start) {
-            notified.insert(start);
-            let mut row = start as usize;
-            let end = scope_end(scopes, row);
-            while row < end {
-                if global.contains(&ids[row]) {
-                    out.push(row as i64);
-                }
-                row += 1;
-            }
-        }
-        i += 1;
-    }
-    out
 }
 
-pub fn total_of(bytes: i64) -> i64 {
+pub fn total_of(bytes: i64) -> Option<i64> {
     if bytes > 0 {
-        return bytes;
+        return Some(bytes);
     }
-    -1
+    None
 }
 
-pub fn refresh_state(interrupted: i64, paused: i64) -> i64 {
-    if interrupted == 1 {
-        return 2;
+pub fn refresh_state(interrupted: bool, paused: bool) -> DownloadState {
+    if interrupted {
+        return DownloadState::Interrupted;
     }
-    if paused == 1 {
-        return 1;
+    if paused {
+        return DownloadState::Paused;
     }
-    0
+    DownloadState::Progress
 }
 
 pub fn refresh_notice(
-    old_state: i64,
-    new_state: i64,
-    old_resume: i64,
-    new_resume: i64,
-    moved: i64,
-    due: i64,
-) -> i64 {
+    old_state: DownloadState,
+    new_state: DownloadState,
+    old_resume: bool,
+    new_resume: bool,
+    moved: bool,
+    due: bool,
+) -> Option<Notice> {
     if old_state != new_state || old_resume != new_resume {
-        return 2;
+        return Some(Notice::Changed);
     }
-    if moved == 1 && due == 1 {
-        return 1;
+    if moved && due {
+        return Some(Notice::Moved);
     }
-    0
+    None
 }
 
-pub fn finish_state(event: i64) -> i64 {
-    if event == 0 {
-        return 3;
+pub fn finish_state(event: FinishEvent) -> DownloadState {
+    if event == FinishEvent::Completed {
+        return DownloadState::Done;
     }
-    if event == 1 {
-        return 5;
+    if event == FinishEvent::Cancelled {
+        return DownloadState::Cancelled;
     }
-    4
+    DownloadState::Failed
 }
 
-pub fn finish_received(event: i64, previous: i64, item: i64) -> i64 {
-    if event == 0 || item >= previous {
+pub fn finish_received(event: FinishEvent, previous: i64, item: i64) -> i64 {
+    if event == FinishEvent::Completed || item >= previous {
         return item;
     }
     previous
 }
 
-pub fn control_code(
-    action: i64,
-    disposed: i64,
-    found: i64,
-    entry_live: i64,
-    record_present: i64,
-    state: i64,
-    has_path: i64,
-    file_ok: i64,
-    disposed_after: i64,
-    can_resume: i64,
-    item_ok: i64,
-) -> i64 {
-    if disposed == 1 {
-        return 1;
+pub fn control_code(f: &ControlFacts) -> ControlVerdict {
+    if f.disposed {
+        return ControlVerdict::Gone;
     }
-    if action == 5 {
-        return 0;
+    if f.action == DownloadAction::ClearFinished {
+        return ControlVerdict::Done;
     }
-    if found != 1 {
-        return 1;
+    if !f.found {
+        return ControlVerdict::Gone;
     }
-    if action == 4 {
-        if entry_live == 1 {
-            return 2;
+    if f.action == DownloadAction::Remove {
+        if f.entry_live {
+            return ControlVerdict::Busy;
         }
-        return 0;
+        return ControlVerdict::Done;
     }
-    if action == 3 {
-        if state != 3 || has_path != 1 {
-            return 4;
+    if f.action == DownloadAction::Show {
+        if f.state != DownloadState::Done || !f.has_path {
+            return ControlVerdict::Refused;
         }
-        if file_ok != 1 {
-            return 3;
+        if !f.file_ok {
+            return ControlVerdict::Missing;
         }
-        if disposed_after == 1 {
-            return 1;
+        if f.disposed_after {
+            return ControlVerdict::Gone;
         }
-        return 0;
+        return ControlVerdict::Done;
     }
-    if record_present != 1 || entry_live != 1 {
-        return 4;
+    if !f.record_present || !f.entry_live {
+        return ControlVerdict::Refused;
     }
-    if action == 0 && state != 0 {
-        return 4;
+    if f.action == DownloadAction::Pause && f.state != DownloadState::Progress {
+        return ControlVerdict::Refused;
     }
-    if action == 1 && ((state != 1 && state != 2) || can_resume != 1) {
-        return 4;
+    if f.action == DownloadAction::Resume && ((f.state != DownloadState::Paused && f.state != DownloadState::Interrupted) || !f.can_resume) {
+        return ControlVerdict::Refused;
     }
-    if item_ok != 1 {
-        return 4;
+    if !f.item_ok {
+        return ControlVerdict::Refused;
     }
-    0
+    ControlVerdict::Done
 }
 
-pub fn download_action_allowed(
-    state: i64,
-    action: i64,
-    live: i64,
-    can_resume: i64,
-    missing: i64,
-) -> bool {
-    if action == 0 {
-        return live == 1 && state == 0;
+pub fn download_action_allowed(f: &RowFacts, a: DownloadAction) -> bool {
+    if a == DownloadAction::Pause {
+        return f.live && f.state == DownloadState::Progress;
     }
-    if action == 1 {
-        return live == 1 && (state == 1 || state == 2) && can_resume == 1;
+    if a == DownloadAction::Resume {
+        return f.live && (f.state == DownloadState::Paused || f.state == DownloadState::Interrupted) && f.can_resume;
     }
-    if action == 2 {
-        return live == 1;
+    if a == DownloadAction::Cancel {
+        return f.live;
     }
-    if action == 3 {
-        return state == 3 && missing != 1;
+    if a == DownloadAction::Show {
+        return f.state == DownloadState::Done && !f.missing;
     }
-    if action == 4 {
-        return live != 1;
+    if a == DownloadAction::Remove {
+        return !f.live;
     }
-    action == 5
+    a == DownloadAction::ClearFinished
 }
 
-fn row_bit(
-    state: i64,
-    action: i64,
-    live: i64,
-    can_resume: i64,
-    missing: i64,
-    web: i64,
-    receive: i64,
-) -> i64 {
-    if !download_action_allowed(state, action, live, can_resume, missing) {
-        return 0;
+pub fn row_buttons(f: &RowFacts) -> RowButtons {
+    let show = download_action_allowed(f, DownloadAction::Show);
+    RowButtons {
+        pause: download_action_allowed(f, DownloadAction::Pause),
+        resume: download_action_allowed(f, DownloadAction::Resume),
+        cancel: download_action_allowed(f, DownloadAction::Cancel),
+        show: show && !f.web,
+        remove: download_action_allowed(f, DownloadAction::Remove),
+        receive: show && f.web && f.receive,
     }
-    if action == 3 && web == 1 {
-        return field(receive, 64);
-    }
-    1 << action
 }
 
-pub fn row_buttons(
-    state: i64,
-    live: i64,
-    can_resume: i64,
-    missing: i64,
-    web: i64,
-    receive: i64,
-) -> i64 {
-    row_bit(state, 0, live, can_resume, missing, web, receive)
-        + row_bit(state, 1, live, can_resume, missing, web, receive)
-        + row_bit(state, 2, live, can_resume, missing, web, receive)
-        + row_bit(state, 3, live, can_resume, missing, web, receive)
-        + row_bit(state, 4, live, can_resume, missing, web, receive)
-}
-
-pub fn finished(state: i64) -> bool {
-    state == 3 || state == 4 || state == 5
+pub fn finished(state: DownloadState) -> bool {
+    state == DownloadState::Done || state == DownloadState::Failed || state == DownloadState::Cancelled
 }
 
 const KB: i64 = 1024;
@@ -403,7 +305,7 @@ fn rounded_units(bytes: i64, unit: i64) -> i64 {
     (bytes + unit / 2) / unit
 }
 
-pub fn bytes_text(bytes: i64) -> String {
+fn sized_text(bytes: i64) -> String {
     if bytes < 0 || bytes > MAX_BYTES {
         return String::from("invalid");
     }
@@ -426,41 +328,39 @@ pub fn bytes_text(bytes: i64) -> String {
     out
 }
 
-pub fn state_label(
-    state: i64,
-    live: i64,
-    can_resume: i64,
-    missing: i64,
-    has_total: i64,
-) -> i64 {
-    if state == 0 {
-        if has_total == 1 {
-            return 0;
+pub fn bytes_text(bytes: Option<i64>) -> String {
+    match bytes {
+        None => String::from("invalid"),
+        Some(value) => sized_text(value),
+    }
+}
+
+pub fn state_label(state: DownloadState, live: bool, can_resume: bool, missing: bool, has_total: bool) -> StateLabel {
+    if state == DownloadState::Progress {
+        if has_total {
+            return StateLabel::Progress;
         }
-        return 1;
+        return StateLabel::ProgressNoTotal;
     }
-    if state == 1 {
-        return 2;
+    if state == DownloadState::Paused {
+        return StateLabel::Paused;
     }
-    if state == 2 {
-        if live == 1 && can_resume == 1 {
-            return 3;
+    if state == DownloadState::Interrupted {
+        if live && can_resume {
+            return StateLabel::InterruptedResume;
         }
-        return 4;
+        return StateLabel::InterruptedNoResume;
     }
-    if state == 3 {
-        if missing == 1 {
-            return 6;
+    if state == DownloadState::Done {
+        if missing {
+            return StateLabel::Missing;
         }
-        return 5;
+        return StateLabel::Done;
     }
-    if state == 4 {
-        return 7;
+    if state == DownloadState::Failed {
+        return StateLabel::Failed;
     }
-    if state == 5 {
-        return 8;
-    }
-    -1
+    StateLabel::Cancelled
 }
 
 pub fn percent(received: f64, total: f64) -> f64 {
@@ -469,4 +369,139 @@ pub fn percent(received: f64, total: f64) -> f64 {
         return 100.0;
     }
     value
+}
+
+// Row eviction.
+fn scope_end(rows: &[DlRow], head: usize) -> usize {
+    let mut end = head + 1;
+    while end < rows.len() && rows[end].scope == rows[head].scope {
+        end += 1;
+    }
+    end
+}
+
+fn scope_start(rows: &[DlRow], target: usize) -> usize {
+    let mut head = 0;
+    while head < rows.len() && rows[head].scope != target {
+        head += 1;
+    }
+    head
+}
+
+fn started_no_later(rows: &[DlRow], a: usize, b: usize) -> bool {
+    rows[a].started <= rows[b].started
+}
+
+fn stable_order(mut src: Vec<usize>, rows: &[DlRow]) -> Vec<usize> {
+    let n = src.len();
+    let mut width = 1;
+    while width < n {
+        let mut dst = Vec::with_capacity(n);
+        let mut lo = 0;
+        while lo < n {
+            let mut mid = n;
+            if lo + width < n {
+                mid = lo + width;
+            }
+            let mut hi = n;
+            if mid + width < n {
+                hi = mid + width;
+            }
+            let mut i = lo;
+            let mut j = mid;
+            while i < mid || j < hi {
+                if j >= hi || (i < mid && started_no_later(rows, src[i], src[j])) {
+                    dst.push(src[i]);
+                    i += 1;
+                } else {
+                    dst.push(src[j]);
+                    j += 1;
+                }
+            }
+            lo = hi;
+        }
+        src = dst;
+        width *= 2;
+    }
+    src
+}
+
+// Scopes are contiguous in insertion order. Each ID index identifies one (scope, ID) pair.
+pub fn enforce_limits(rows: &[DlRow], target: usize, per_scope: usize, total_max: usize) -> Vec<usize> {
+    let n = rows.len();
+    let mut out = Vec::new();
+    // Select rows first, then remove every row with a selected ID in original list order.
+    let mut local = HashSet::new();
+    let target_head = scope_start(rows, target);
+    if target_head < n {
+        let end = scope_end(rows, target_head);
+        if end - target_head > per_scope {
+            let mut excess = end - target_head - per_scope;
+            let mut i = target_head;
+            while i < end && excess > 0 {
+                if !rows[i].live {
+                    local.insert(rows[i].id);
+                    excess -= 1;
+                }
+                i += 1;
+            }
+            i = target_head;
+            while i < end {
+                if local.contains(&rows[i].id) {
+                    out.push(i);
+                }
+                i += 1;
+            }
+        }
+    }
+    if n - out.len() <= total_max {
+        return out;
+    }
+    let excess = n - out.len() - total_max;
+
+    let mut heads = Vec::with_capacity(n);
+    let mut candidates = Vec::with_capacity(n);
+    let mut head = 0;
+    while head < n {
+        let end = scope_end(rows, head);
+        let mut i = head;
+        while i < end {
+            heads.push(head);
+            if !rows[i].live && !local.contains(&rows[i].id) {
+                candidates.push(i);
+            }
+            i += 1;
+        }
+        head = end;
+    }
+    let order = stable_order(candidates, rows);
+    let mut selected = order.len();
+    if excess < selected {
+        selected = excess;
+    }
+    let mut global = HashSet::new();
+    let mut i = 0;
+    while i < selected {
+        global.insert(rows[order[i]].id);
+        i += 1;
+    }
+    // The first selected candidate for each scope determines its notification order.
+    let mut notified = HashSet::new();
+    i = 0;
+    while i < selected {
+        let start = heads[order[i]];
+        if !notified.contains(&(start as i64)) {
+            notified.insert(start as i64);
+            let mut row = start;
+            let end = scope_end(rows, row);
+            while row < end {
+                if global.contains(&rows[row].id) {
+                    out.push(row);
+                }
+                row += 1;
+            }
+        }
+        i += 1;
+    }
+    out
 }
