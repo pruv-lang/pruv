@@ -1,13 +1,12 @@
-// LMAP-CY output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
-// run.py's lair copy holds lair.ts: the exact source lines at a5814a70 (src/shared/contracts.ts 472-473,
-// src/logic/engines.ts 7-9, src/backend/run-record.ts 38-42, src/backend/delivery-queue.ts appActionToolsOn ..
-// clearsOnSteer, childResultOf, undelivered .. inFlightDelivery), asserted line by line, so no Electron / node import of
-// those files is loaded. Node strips the types and runs the lines as written. The only lines that are not Lair's are
-// run.py's STUBS head: the not-ported host callees codexReadOnly / codexAppToolsReach of canReadMoreOn, which answer the
-// case's `reach` (the port takes that answer as `codex_reach`). No spec.ts: the port has no known difference (README).
+// LMAP-YX output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
+// run.py's lair copy holds lair.ts: line ranges cut from the pinned Lair files (run.py RANGES: line numbers + sha256, no
+// Lair text is committed): src/shared/contracts.ts 466-467, src/logic/engines.ts 7-9, src/backend/run-record.ts 45-51,
+// src/backend/codex-app-server.ts 66, src/backend/delivery-queue.ts 60-79, 96-107, 109-118, 120-140, 142-145, 168-189.
+// Node strips the types and runs the lines as written. The only lines that are not Lair's are run.py's STUBS head: the
+// host callee codexAppToolsReach of canReadMoreOn, which answers the case's `reach` (the port takes it as `codex_reach`).
 // Encodings (harness.rs prints the same):
-//   C -> the ACP_ENGINE_IDS engine codes `,`-joined
-//   A -> <appActionToolsOn><canReadMoreOn><isAcpEngine (0 for undefined)>, each 0|1
+//   C -> isAcpEngine for each of ENGINE_IDS, each 0|1
+//   A -> <appActionToolsOn><canReadMoreOn><isAcpEngine (0 for undefined)><codexReadOnly>
 //   P -> <deliveryPending><delegationUndelivered><steerLive>
 //   W -> <quietStart><childQuiet><fromParent><clearsOnSteer>|<undelivered per id>|<inFlightDelivery per id>
 import { readFileSync } from 'node:fs';
@@ -23,8 +22,14 @@ const b = x => x ? '1' : '0';
 const raw = x => x.k === 'u' ? undefined : x.k === 's' ? unhex(x.v) : x.v;
 // optional fields: set only when the case has them (absent stays absent, so `in` / `?.` see what Lair sees)
 const put = (o, key, x) => { if (x.k !== 'u') o[key] = raw(x); return o; };
-const fromOf = f => f === null ? undefined : f.via === 'ai'
-  ? { via: 'ai', sessionId: unhex(f.session), chainId: unhex(f.chain), turnId: 'turn-x' } : { via: f.via };
+const fromOf = f => {
+  if (f === null) return undefined;
+  if (f.via !== 'ai') return { via: f.via };
+  const o = { via: 'ai', turnId: 'turn-x' };
+  if (f.session !== null) o.sessionId = unhex(f.session);
+  if (f.chain !== null) o.chainId = unhex(f.chain);
+  return o;
+};
 
 function session(w) {
   const s = {
@@ -58,6 +63,7 @@ function specOf(w) {
     const item = { id: 'q', text: '', createdAt: '', state: 'pending' };
     if (q.noParent) item.noParentReport = true;
     put(item, 'continuation', q.continuation);
+    put(item, 'parentReport', q.parentReport);
     if (q.delivery !== null) item.delivery = q.delivery.map(unhex);
     return item;
   });
@@ -66,15 +72,16 @@ function specOf(w) {
 
 function one(c) {
   switch (c.p) {
-    case 'C': return m.ACP_ENGINE_IDS.map(id => m.ENGINE_IDS.indexOf(id)).join(',');
+    case 'C': return m.ENGINE_IDS.map(id => b(m.isAcpEngine(id))).join('');
     case 'A': {
       m.setReach(c.reach);
       const sess = {};
       put(sess, 'temporary', c.temporary); put(sess, 'settingsAssistant', c.settingsAssistant); put(sess, 'runAs', c.runAs);
       const engine = raw(c.engine);
-      const run = { mode: 'auto', threadId: undefined };
+      const mode = raw(c.mode);
+      const run = { mode, threadId: undefined };
       return b(m.appActionToolsOn(c.on, sess, engine)) + b(m.canReadMoreOn(c.on, sess, engine, run))
-        + b(engine !== undefined && m.isAcpEngine(engine));
+        + b(engine !== undefined && m.isAcpEngine(engine)) + b(m.codexReadOnly(mode));
     }
     case 'P': {
       const item = { id: 'd', turnId: 't', status: c.status };

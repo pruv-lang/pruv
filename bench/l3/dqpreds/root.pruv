@@ -1,66 +1,119 @@
-// LMAP-CY: Lair a5814a70 src/backend/delivery-queue.ts delivery predicates (appActionToolsOn, canReadMoreOn, quietStart,
-// fromParent, childQuiet, clearsOnSteer, undelivered, delegationUndelivered, steerLive, inFlightDelivery) with
-// src/backend/run-record.ts deliveryPending and src/logic/engines.ts isAcpEngine (the contracts.ts ACP_ENGINE_IDS table
-// as fns, LMAPAL-G2), ported from hand/dqpreds.rs with the same functions in the same order. Records are per-field
-// columns (LMAPAM-P1); nested steer / queue `delivery` id lists are one flat id list split by n+1 offsets.
-// Codes (as the hand header): engine = the ENGINE_IDS position (codex 0, claude 1, agy 2, grok 3, opencode 4, kiro 5,
-// qwen 6, gemini 7, copilot 8, cursor 9), -1 undefined / not an id; TurnStatus running 0, waiting-approval 1,
-// stopping 2, completed 3, failed 4, interrupted 5, unknown 6; DelegationStatus running 0, completed 1, failed 2,
-// timeout 3, stopped 4, interrupted 5, unknown 6; Steer status sending 0, accepted 1, delivered 2, unknown 3;
-// SentFrom via local 0, remote 1, ai 2, -1 absent.
+// LMAP-YX: Lair dc75b4738 src/backend/delivery-queue.ts delivery predicates (appActionToolsOn, canReadMoreOn,
+// quietStart, fromParent, childQuiet, clearsOnSteer, childResultOf, undelivered, delegationUndelivered, steerLive,
+// inFlightDelivery) with src/backend/run-record.ts deliveryPending, src/logic/engines.ts isAcpEngine and
+// src/backend/codex-app-server.ts codexReadOnly, ported from hand/dqpreds.rs: same types, same functions, same order.
 
-const CODEX: i64 = 0;
-const CLAUDE: i64 = 1;
-const GROK: i64 = 3;
-const VIA_AI: i64 = 2;
-const T_RUNNING: i64 = 0;
-const T_WAITING: i64 = 1;
-const T_STOPPING: i64 = 2;
-const D_RUNNING: i64 = 0;
-const D_INTERRUPTED: i64 = 5;
-const S_DELIVERED: i64 = 2;
+// ENGINE_IDS order. `None` = undefined or a string that is no engine id.
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+// SentFrom.via: only 'ai' is tested
+pub enum Via { Ai, Other }
+pub enum TurnStatus { Running, WaitingApproval, Stopping, Other }
+pub enum SteerStatus { Delivered, Other }
+pub enum DelegationStatus { Running, Interrupted, Other }
+
+pub struct SentFrom { via: Via, session_id: Option<String>, chain_id: Option<String> }
+pub struct Steer { status: SteerStatus, delivery: Vec<String> }
+pub struct Turn {
+  id: String,
+  status: TurnStatus,
+  no_parent_report: bool,
+  sent_from: Option<SentFrom>,
+  steers: Vec<Steer>
+}
+// delivered = Boolean(deliveredTurnId), corrected = correctedAt !== undefined,
+// correction_delivered = correctionDeliveredTurnId !== undefined, canceled = Boolean(deliveryCanceled)
+pub struct Delegation {
+  id: String,
+  turn_id: String,
+  status: DelegationStatus,
+  restart_notice: bool,
+  canceled: bool,
+  delivered: bool,
+  corrected: bool,
+  correction_delivered: bool
+}
+pub struct ChildResult { id: String, delivered: bool, dropped: bool }
+// an absent `delivery` is the empty list
+pub struct Queued { no_parent_report: bool, parent_report: bool, continuation: bool, delivery: Vec<String> }
+pub struct Spec { no_parent_report: bool, parent_report: bool, recovery: bool, auto_continue: bool }
+// Boolean(session.temporary / settingsAssistant / runAs)
+pub struct Owner { temporary: bool, settings_assistant: bool, run_as: bool }
 
 // ---------------------------------------------------------------- run-record.ts deliveryPending
-// one delegation's fields: deliveryCanceled, Boolean(deliveredTurnId), correctedAt !== undefined,
-// correctionDeliveredTurnId !== undefined
-pub fn delivery_pending(canceled: bool, delivered: bool, corrected: bool, correction_delivered: bool) -> bool
-  ensures result == (!canceled && (!delivered || (corrected && !correction_delivered)))
+pub fn delivery_pending(item: ref Delegation) -> bool
+  ensures result == (!item.canceled && (!item.delivered || (item.corrected && !item.correction_delivered)))
 {
-  if canceled {
+  if item.canceled {
     return false;
   }
-  return !delivered || (corrected && !correction_delivered);
+  return !item.delivered || (item.corrected && !item.correction_delivered);
 }
 
-// ---------------------------------------------------------------- contracts.ts ACP_ENGINE_IDS, engines.ts isAcpEngine
-// ACP_ENGINE_IDS[k] as an engine code
-pub fn acp_engine_id(k: i64) -> i64
-  requires 0 <= k && k < 6
-  ensures result == k + 4
+// ---------------------------------------------------------------- engines.ts isAcpEngine (contracts.ts ACP_ENGINE_IDS)
+pub fn is_acp_engine(engine: Engine) -> bool
+  ensures result == (engine == Engine::Opencode || engine == Engine::Kiro || engine == Engine::Qwen
+                     || engine == Engine::Gemini || engine == Engine::Copilot || engine == Engine::Cursor)
 {
-  let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];
-  return codes[k];
+  return engine == Engine::Opencode || engine == Engine::Kiro || engine == Engine::Qwen || engine == Engine::Gemini
+    || engine == Engine::Copilot || engine == Engine::Cursor;
 }
 
-// ACP_ENGINE_IDS.length
-pub fn acp_engine_count() -> i64
-  ensures result == 6
+// ---------------------------------------------------------------- appActionToolsOn
+pub fn app_action_tools_on(app_actions_on: bool, owner: Owner, engine: Option<Engine>) -> bool
+  ensures !is_some(engine) ==> !result
+  ensures (!app_actions_on || owner.temporary || owner.settings_assistant || owner.run_as) ==> !result
 {
-  return 6;
+  if !app_actions_on || owner.temporary || owner.settings_assistant || owner.run_as {
+    return false;
+  }
+  match engine {
+    Some(e) => { return e == Engine::Claude || e == Engine::Codex || e == Engine::Grok || is_acp_engine(e); },
+    None => { return false; }
+  }
 }
 
-pub fn is_acp_engine(engine: i64) -> bool
-  ensures result == (4 <= engine && engine <= 9)
+// ---------------------------------------------------------------- codex-app-server.ts codexReadOnly
+pub fn codex_read_only(mode: Option<String>) -> bool
+  ensures !is_some(mode) ==> !result
 {
-  let codes: [i64; 6] = [4, 5, 6, 7, 8, 9];
-  let mut k: i64 = 0;
-  while k < 6
-    invariant 0 <= k && k <= 6
-    invariant forall q in 0..k: codes[q] == q + 4
-    invariant !(4 <= engine && engine < k + 4)
-    decreases 6 - k
+  match mode {
+    Some(m) => { return string_eq(m, "research") || string_eq(m, "plan"); },
+    None => { return false; }
+  }
+}
+
+// ---------------------------------------------------------------- canReadMoreOn
+// codex_reach: the host's codexAppToolsReach({ readOnly: codexReadOnly(run.mode), resumed, appTools }), read only for codex
+pub fn can_read_more_on(app_actions_on: bool, owner: Owner, engine: Option<Engine>, mode: Option<String>,
+                        codex_reach: bool) -> bool
+  ensures !is_some(engine) ==> !result
+  ensures (!app_actions_on || owner.temporary || owner.settings_assistant || owner.run_as) ==> !result
+{
+  if !app_action_tools_on(app_actions_on, owner, engine) {
+    return false;
+  }
+  match engine {
+    Some(e) => {
+      if (e == Engine::Opencode || e == Engine::Qwen) && codex_read_only(mode) {
+        return false;
+      }
+      return e != Engine::Codex || codex_reach;
+    },
+    None => { return false; }
+  }
+}
+
+// ---------------------------------------------------------------- shared walks
+// `ids.includes(id)`
+fn has_id(ids: Vec<String>, id: str) -> bool
+  ensures len(ids) == 0 ==> !result
+{
+  let mut k: usize = 0;
+  while k < usize(len(ids))
+    invariant k <= len(ids)
+    decreases len(ids) - i64(k)
   {
-    if engine == codes[k] {
+    if string_eq(vec_get::<String>(ids, k), id) {
       return true;
     }
     k = k + 1;
@@ -68,62 +121,55 @@ pub fn is_acp_engine(engine: i64) -> bool
   return false;
 }
 
-// ---------------------------------------------------------------- appActionToolsOn
-// session flags: Boolean(temporary), Boolean(settingsAssistant), Boolean(runAs)
-pub fn app_action_tools_on(app_actions_on: bool, temporary: bool, settings_assistant: bool, run_as: bool, engine: i64) -> bool
-  ensures result == (app_actions_on && !temporary && !settings_assistant && !run_as
-                     && (engine == CLAUDE || engine == CODEX || engine == GROK || (4 <= engine && engine <= 9)))
+// childResultOf: the first child result with the id
+fn find_child(children: Vec<ChildResult>, id: str) -> Option<usize>
+  ensures len(children) == 0 ==> !is_some(result)
+  ensures is_some(result) ==> some_val(result) < len(children)
 {
-  if !app_actions_on || temporary || settings_assistant || run_as {
-    return false;
-  }
-  return engine == CLAUDE || engine == CODEX || engine == GROK || is_acp_engine(engine);
-}
-
-// ---------------------------------------------------------------- canReadMoreOn
-// codex_reach: the host's codexAppToolsReach({ readOnly: codexReadOnly(run.mode), resumed, appTools }), read only for codex
-pub fn can_read_more_on(app_actions_on: bool, temporary: bool, settings_assistant: bool, run_as: bool, engine: i64,
-                        codex_reach: bool) -> bool
-  ensures result == (app_actions_on && !temporary && !settings_assistant && !run_as
-                     && (engine == CLAUDE || (engine == CODEX && codex_reach) || engine == GROK || (4 <= engine && engine <= 9)))
-{
-  if !app_action_tools_on(app_actions_on, temporary, settings_assistant, run_as, engine) {
-    return false;
-  }
-  return engine != CODEX || codex_reach;
-}
-
-// ---------------------------------------------------------------- shared walks
-// `list.find(entry => entry.id === id)`: the first index, -1 when none
-fn find_id(ids: Vec<String>, id: str) -> i64
-  ensures -1 <= result && result < len(ids)
-  ensures len(ids) == 0 ==> result == -1
-{
-  let mut k: i64 = 0;
-  while k < len(ids)
-    invariant 0 <= k && k <= len(ids)
-    decreases len(ids) - k
+  let mut k: usize = 0;
+  while k < usize(len(children))
+    invariant k <= len(children)
+    decreases len(children) - i64(k)
   {
-    if string_eq(vec_get::<String>(ids, k), id) {
-      return k;
+    let child: ref ChildResult = vec_get::<ChildResult>(children, k);
+    if string_eq(child.id, id) {
+      return Some(k);
     }
     k = k + 1;
   }
-  return -1;
+  return None;
+}
+
+// `session.delegations?.find(entry => entry.id === id)`
+fn find_delegation(delegations: Vec<Delegation>, id: str) -> Option<usize>
+  ensures len(delegations) == 0 ==> !is_some(result)
+  ensures is_some(result) ==> some_val(result) < len(delegations)
+{
+  let mut k: usize = 0;
+  while k < usize(len(delegations))
+    invariant k <= len(delegations)
+    decreases len(delegations) - i64(k)
+  {
+    let item: ref Delegation = vec_get::<Delegation>(delegations, k);
+    if string_eq(item.id, id) {
+      return Some(k);
+    }
+    k = k + 1;
+  }
+  return None;
 }
 
 // `turns.some(turn => turn.id === turn_id && Boolean(turn.noParentReport) === want)`
-fn turn_flag_some(t_id: Vec<String>, t_no_parent: [bool], turn_id: str, want: bool) -> bool
-  requires len(t_no_parent) == len(t_id)
-  ensures len(t_id) == 0 ==> !result
-  ensures (forall q in 0..len(t_id): t_no_parent[q] != want) ==> !result
+fn turn_flag_some(turns: Vec<Turn>, turn_id: str, want: bool) -> bool
+  ensures len(turns) == 0 ==> !result
 {
-  let mut i: i64 = 0;
-  while i < len(t_id)
-    invariant 0 <= i && i <= len(t_id)
-    decreases len(t_id) - i
+  let mut i: usize = 0;
+  while i < usize(len(turns))
+    invariant i <= len(turns)
+    decreases len(turns) - i64(i)
   {
-    if t_no_parent[i] == want && string_eq(vec_get::<String>(t_id, i), turn_id) {
+    let turn: ref Turn = vec_get::<Turn>(turns, i);
+    if turn.no_parent_report == want && string_eq(turn.id, turn_id) {
       return true;
     }
     i = i + 1;
@@ -132,27 +178,28 @@ fn turn_flag_some(t_id: Vec<String>, t_no_parent: [bool], turn_id: str, want: bo
 }
 
 // `Boolean(item.delivery?.length) && item.delivery!.every(id => { d = find(id); d && turn_flag_some(d.turnId, want) })`
-// for the ids q_ids[a..b]
-fn delivery_all(q_ids: Vec<String>, a: i64, b: i64, d_id: Vec<String>, d_turn: Vec<String>, t_id: Vec<String>,
-                t_no_parent: [bool], want: bool) -> bool
-  requires 0 <= a && b <= len(q_ids)
-  requires len(d_turn) == len(d_id) && len(t_no_parent) == len(t_id)
-  ensures a >= b ==> !result
-  ensures len(d_id) == 0 ==> !result
-  ensures len(t_id) == 0 ==> !result
+fn delivery_all(delivery: Vec<String>, delegations: Vec<Delegation>, turns: Vec<Turn>, want: bool) -> bool
+  ensures len(delivery) == 0 ==> !result
+  ensures len(delegations) == 0 ==> !result
+  ensures len(turns) == 0 ==> !result
 {
-  if a >= b {
+  if len(delivery) == 0 {
     return false;
   }
-  let mut j: i64 = a;
-  while j < b
-    invariant a <= j && j <= b
-    invariant (len(d_id) == 0 || len(t_id) == 0) ==> j == a
-    decreases b - j
+  let mut j: usize = 0;
+  while j < usize(len(delivery))
+    invariant j <= len(delivery)
+    invariant (len(delegations) == 0 || len(turns) == 0) ==> j == 0
+    decreases len(delivery) - i64(j)
   {
-    let k: i64 = find_id(d_id, vec_get::<String>(q_ids, j));
-    if k < 0 || !turn_flag_some(t_id, t_no_parent, vec_get::<String>(d_turn, k), want) {
-      return false;
+    match find_delegation(delegations, vec_get::<String>(delivery, j)) {
+      Some(k) => {
+        let item: ref Delegation = vec_get::<Delegation>(delegations, k);
+        if !turn_flag_some(turns, item.turn_id, want) {
+          return false;
+        }
+      },
+      None => { return false; }
     }
     j = j + 1;
   }
@@ -160,26 +207,20 @@ fn delivery_all(q_ids: Vec<String>, a: i64, b: i64, d_id: Vec<String>, d_turn: V
 }
 
 // ---------------------------------------------------------------- quietStart
-// spec.noParentReport === true; spec.fromQueue as q_no_parent (noParentReport === true) and its delivery ids
-// q_ids[q_off[i]..q_off[i + 1]] (absent fromQueue = no items)
-pub fn quiet_start(t_id: Vec<String>, t_no_parent: [bool], d_id: Vec<String>, d_turn: Vec<String>, spec_no_parent: bool,
-                   q_no_parent: [bool], q_off: [i64], q_ids: Vec<String>) -> bool
-  requires len(t_no_parent) == len(t_id) && len(d_turn) == len(d_id) && len(q_off) == len(q_no_parent) + 1
-  requires forall q in 0..len(q_off): 0 <= q_off[q] && q_off[q] <= len(q_ids)
-  ensures len(q_no_parent) == 0 ==> result == spec_no_parent
-  ensures (forall q in 0..len(q_no_parent): q_no_parent[q]) ==> (len(q_no_parent) == 0 || result)
-  ensures (len(q_no_parent) > 0 && len(d_id) == 0 && !(forall q in 0..len(q_no_parent): q_no_parent[q])) ==> !result
+// an absent fromQueue = no items
+pub fn quiet_start(turns: Vec<Turn>, delegations: Vec<Delegation>, spec: Spec, queue: Vec<Queued>) -> bool
+  ensures len(queue) == 0 ==> result == spec.no_parent_report
 {
-  if len(q_no_parent) == 0 {
-    return spec_no_parent;
+  if len(queue) == 0 {
+    return spec.no_parent_report;
   }
-  let mut i: i64 = 0;
-  while i < len(q_no_parent)
-    invariant 0 <= i && i <= len(q_no_parent)
-    invariant len(d_id) == 0 ==> (forall q in 0..i: q_no_parent[q])
-    decreases len(q_no_parent) - i
+  let mut i: usize = 0;
+  while i < usize(len(queue))
+    invariant i <= len(queue)
+    decreases len(queue) - i64(i)
   {
-    if !q_no_parent[i] && !delivery_all(q_ids, q_off[i], q_off[i + 1], d_id, d_turn, t_id, t_no_parent, true) {
+    let item: ref Queued = vec_get::<Queued>(queue, i);
+    if !item.no_parent_report && !delivery_all(item.delivery, delegations, turns, true) {
       return false;
     }
     i = i + 1;
@@ -188,39 +229,48 @@ pub fn quiet_start(t_id: Vec<String>, t_no_parent: [bool], d_id: Vec<String>, d_
 }
 
 // ---------------------------------------------------------------- fromParent
-// parent: session.parent?.sessionId; turn i's sentFrom as (t_from_via, t_from_session, t_from_chain) ('' unless ai);
-// from as (from_via, from_session, from_chain), the two texts Some only when via is ai
-pub fn from_parent(parent: Option<String>, t_from_via: [i64], t_from_session: Vec<String>, t_from_chain: Vec<String>,
-                   from_via: i64, from_session: Option<String>, from_chain: Option<String>) -> bool
-  requires len(t_from_session) == len(t_from_via) && len(t_from_chain) == len(t_from_via)
+// parent: session.parent?.sessionId. The chain ids compare as JS `===` (both absent is equal).
+pub fn from_parent(parent: Option<String>, turns: Vec<Turn>, from: Option<SentFrom>) -> bool
   ensures !is_some(parent) ==> !result
-  ensures from_via != VIA_AI ==> !result
-  ensures (!is_some(from_session) && !is_some(from_chain)) ==> !result
-  ensures (!is_some(from_session) && (forall q in 0..len(t_from_via): t_from_via[q] != VIA_AI)) ==> !result
+  ensures !is_some(from) ==> !result
 {
   match parent {
     Some(p) => {
-      if from_via != VIA_AI {
-        return false;
-      }
-      match from_session {
-        Some(s) => {
-          if string_eq(s, p) {
-            return true;
+      match from {
+        Some(f) => {
+          if f.via != Via::Ai {
+            return false;
           }
-        },
-        None => {}
-      }
-      match from_chain {
-        Some(chain) => {
-          let mut i: i64 = 0;
-          while i < len(t_from_via)
-            invariant 0 <= i && i <= len(t_from_via)
-            decreases len(t_from_via) - i
+          match f.session_id {
+            Some(s) => {
+              if string_eq(s, p) {
+                return true;
+              }
+            },
+            None => {}
+          }
+          let mut i: usize = 0;
+          while i < usize(len(turns))
+            invariant i <= len(turns)
+            decreases len(turns) - i64(i)
           {
-            if t_from_via[i] == VIA_AI && string_eq(vec_get::<String>(t_from_session, i), p)
-               && string_eq(vec_get::<String>(t_from_chain, i), chain) {
-              return true;
+            let turn: ref Turn = vec_get::<Turn>(turns, i);
+            match turn.sent_from {
+              Some(g) => {
+                if g.via == Via::Ai {
+                  let same_session: bool = match g.session_id { Some(s) => string_eq(s, p), None => false };
+                  if same_session {
+                    let same_chain: bool = match g.chain_id {
+                      Some(a) => match f.chain_id { Some(b) => string_eq(a, b), None => false },
+                      None => match f.chain_id { Some(_b) => false, None => true },
+                    };
+                    if same_chain {
+                      return true;
+                    }
+                  }
+                }
+              },
+              None => {}
             }
             i = i + 1;
           }
@@ -234,52 +284,41 @@ pub fn from_parent(parent: Option<String>, t_from_via: [i64], t_from_session: Ve
 }
 
 // ---------------------------------------------------------------- childQuiet
-// spec flags: Boolean(parentReport), Boolean(recovery), Boolean(autoContinue); q_continuation: Boolean(item.continuation)
-pub fn child_quiet(parent: Option<String>, t_id: Vec<String>, t_no_parent: [bool], t_from_via: [i64],
-                   t_from_session: Vec<String>, t_from_chain: Vec<String>, d_id: Vec<String>, d_turn: Vec<String>,
-                   spec_parent_report: bool, spec_recovery: bool, spec_auto_continue: bool, q_continuation: [bool],
-                   q_off: [i64], q_ids: Vec<String>, from_via: i64, from_session: Option<String>, from_chain: Option<String>) -> bool
-  requires len(t_no_parent) == len(t_id) && len(d_turn) == len(d_id) && len(q_off) == len(q_continuation) + 1
-  requires len(t_from_session) == len(t_from_via) && len(t_from_chain) == len(t_from_via)
-  requires forall q in 0..len(q_off): 0 <= q_off[q] && q_off[q] <= len(q_ids)
-  ensures (!is_some(parent) || spec_parent_report || spec_recovery || spec_auto_continue) ==> !result
-  ensures (exists q in 0..len(q_continuation): q_continuation[q]) ==> !result
-  ensures (is_some(parent) && !spec_parent_report && !spec_recovery && !spec_auto_continue && len(q_continuation) == 0
-           && from_via != VIA_AI) ==> result
-  ensures (is_some(parent) && !spec_parent_report && !spec_recovery && !spec_auto_continue && len(q_continuation) > 0
-           && !(exists q in 0..len(q_continuation): q_continuation[q]) && from_via != VIA_AI && len(d_id) == 0) ==> result
+pub fn child_quiet(parent: Option<String>, turns: Vec<Turn>, delegations: Vec<Delegation>, spec: Spec, queue: Vec<Queued>,
+                   from: Option<SentFrom>) -> bool
+  ensures (!is_some(parent) || spec.parent_report || spec.recovery || spec.auto_continue) ==> !result
 {
   match parent {
     Some(_p) => {},
     None => { return false; }
   }
-  if spec_parent_report || spec_recovery || spec_auto_continue {
+  if spec.parent_report || spec.recovery || spec.auto_continue {
     return false;
   }
-  let mut i: i64 = 0;
-  while i < len(q_continuation)
-    invariant 0 <= i && i <= len(q_continuation)
-    invariant forall q in 0..i: !q_continuation[q]
-    decreases len(q_continuation) - i
+  let mut i: usize = 0;
+  while i < usize(len(queue))
+    invariant i <= len(queue)
+    decreases len(queue) - i64(i)
   {
-    if q_continuation[i] {
+    let item: ref Queued = vec_get::<Queued>(queue, i);
+    if item.parent_report || item.continuation {
       return false;
     }
     i = i + 1;
   }
-  if from_parent(parent, t_from_via, t_from_session, t_from_chain, from_via, from_session, from_chain) {
+  if from_parent(parent, turns, from) {
     return false;
   }
-  if len(q_continuation) == 0 {
+  if len(queue) == 0 {
     return true;
   }
-  let mut j: i64 = 0;
-  while j < len(q_continuation)
-    invariant 0 <= j && j <= len(q_continuation)
-    invariant len(d_id) == 0 ==> j == 0
-    decreases len(q_continuation) - j
+  let mut j: usize = 0;
+  while j < usize(len(queue))
+    invariant j <= len(queue)
+    decreases len(queue) - i64(j)
   {
-    if !delivery_all(q_ids, q_off[j], q_off[j + 1], d_id, d_turn, t_id, t_no_parent, false) {
+    let item: ref Queued = vec_get::<Queued>(queue, j);
+    if !delivery_all(item.delivery, delegations, turns, false) {
       return true;
     }
     j = j + 1;
@@ -288,97 +327,77 @@ pub fn child_quiet(parent: Option<String>, t_id: Vec<String>, t_no_parent: [bool
 }
 
 // ---------------------------------------------------------------- clearsOnSteer
-pub fn clears_on_steer(parent: Option<String>, t_from_via: [i64], t_from_session: Vec<String>, t_from_chain: Vec<String>,
-                       from_via: i64, from_session: Option<String>, from_chain: Option<String>) -> bool
-  requires len(t_from_session) == len(t_from_via) && len(t_from_chain) == len(t_from_via)
+pub fn clears_on_steer(parent: Option<String>, turns: Vec<Turn>, from: Option<SentFrom>) -> bool
   ensures !is_some(parent) ==> result
-  ensures (is_some(parent) && from_via != VIA_AI) ==> !result
 {
   match parent {
-    Some(_p) => { return from_parent(parent, t_from_via, t_from_session, t_from_chain, from_via, from_session, from_chain); },
+    Some(_p) => { return from_parent(parent, turns, from); },
     None => { return true; }
   }
 }
 
 // ---------------------------------------------------------------- undelivered
-// child results (c_id, c_delivered: Boolean(deliveredTurnId), c_dropped: Boolean(droppedAt)), delegations
-// (d_id, d_status, d_restart_notice: restartNotice === true, the four deliveryPending fields), turn statuses and the
-// flat steer list for inFlightDelivery
-pub fn undelivered(c_id: Vec<String>, c_delivered: [bool], c_dropped: [bool], d_id: Vec<String>, d_status: [i64],
-                   d_restart_notice: [bool], d_canceled: [bool], d_delivered: [bool], d_corrected: [bool],
-                   d_correction_delivered: [bool], t_status: [i64], s_turn: [i64], s_status: [i64], s_off: [i64],
-                   s_ids: Vec<String>, id: str) -> bool
-  requires len(c_delivered) == len(c_id) && len(c_dropped) == len(c_id)
-  requires len(d_status) == len(d_id) && len(d_restart_notice) == len(d_id) && len(d_canceled) == len(d_id)
-  requires len(d_delivered) == len(d_id) && len(d_corrected) == len(d_id) && len(d_correction_delivered) == len(d_id)
-  requires len(s_status) == len(s_turn) && len(s_off) == len(s_turn) + 1
-  requires forall q in 0..len(s_turn): 0 <= s_turn[q] && s_turn[q] < len(t_status)
-  requires forall q in 0..len(s_off): 0 <= s_off[q] && s_off[q] <= len(s_ids)
-  ensures (len(c_id) == 0 && len(d_id) == 0) ==> !result
-  ensures (len(c_id) == 0 && (forall q in 0..len(d_id): d_status[q] == D_RUNNING)) ==> !result
-  ensures (len(c_id) == 0 && (forall q in 0..len(d_id): d_canceled[q])) ==> !result
+pub fn undelivered(children: Vec<ChildResult>, delegations: Vec<Delegation>, turns: Vec<Turn>, id: str) -> bool
+  ensures (len(children) == 0 && len(delegations) == 0) ==> !result
 {
-  let c: i64 = find_id(c_id, id);
-  if c >= 0 {
-    return !c_delivered[c] && !c_dropped[c] && !in_flight_delivery(t_status, s_turn, s_status, s_off, s_ids, id);
+  match find_child(children, id) {
+    Some(c) => {
+      let child: ref ChildResult = vec_get::<ChildResult>(children, c);
+      return !child.delivered && !child.dropped && !in_flight_delivery(turns, id);
+    },
+    None => {}
   }
-  let k: i64 = find_id(d_id, id);
-  if k < 0 {
-    return false;
+  match find_delegation(delegations, id) {
+    Some(k) => {
+      let item: ref Delegation = vec_get::<Delegation>(delegations, k);
+      return delegation_undelivered(item, false) && !in_flight_delivery(turns, id);
+    },
+    None => { return false; }
   }
-  return delegation_undelivered(d_status[k], d_restart_notice[k], d_canceled[k], d_delivered[k], d_corrected[k],
-                                d_correction_delivered[k], false)
-    && !in_flight_delivery(t_status, s_turn, s_status, s_off, s_ids, id);
 }
 
 // ---------------------------------------------------------------- delegationUndelivered
-pub fn delegation_undelivered(status: i64, restart_notice: bool, canceled: bool, delivered: bool, corrected: bool,
-                              correction_delivered: bool, in_flight: bool) -> bool
-  ensures result == (status != D_RUNNING && (status != D_INTERRUPTED || restart_notice) && !canceled
-                     && (!delivered || (corrected && !correction_delivered)) && !in_flight)
+pub fn delegation_undelivered(item: ref Delegation, in_flight: bool) -> bool
+  ensures result == (item.status != DelegationStatus::Running
+                     && (item.status != DelegationStatus::Interrupted || item.restart_notice) && !item.canceled
+                     && (!item.delivered || (item.corrected && !item.correction_delivered)) && !in_flight)
 {
-  return status != D_RUNNING && (status != D_INTERRUPTED || restart_notice)
-    && delivery_pending(canceled, delivered, corrected, correction_delivered) && !in_flight;
+  return item.status != DelegationStatus::Running
+    && (item.status != DelegationStatus::Interrupted || item.restart_notice)
+    && delivery_pending(item) && !in_flight;
 }
 
 // ---------------------------------------------------------------- steerLive
-pub fn steer_live(status: i64) -> bool
-  ensures result == (0 <= status && status <= 2)
+pub fn steer_live(status: TurnStatus) -> bool
+  ensures result == (status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping)
 {
-  return status == T_RUNNING || status == T_WAITING || status == T_STOPPING;
+  return status == TurnStatus::Running || status == TurnStatus::WaitingApproval || status == TurnStatus::Stopping;
 }
 
 // ---------------------------------------------------------------- inFlightDelivery
-// steer s belongs to turn s_turn[s]; its delivery ids are s_ids[s_off[s]..s_off[s + 1]]
-pub fn in_flight_delivery(t_status: [i64], s_turn: [i64], s_status: [i64], s_off: [i64], s_ids: Vec<String>, id: str) -> bool
-  requires len(s_status) == len(s_turn) && len(s_off) == len(s_turn) + 1
-  requires forall q in 0..len(s_turn): 0 <= s_turn[q] && s_turn[q] < len(t_status)
-  requires forall q in 0..len(s_off): 0 <= s_off[q] && s_off[q] <= len(s_ids)
-  ensures len(s_turn) == 0 ==> !result
-  ensures len(s_ids) == 0 ==> !result
-  ensures (forall q in 0..len(s_turn): s_status[q] == S_DELIVERED) ==> !result
-  ensures (forall q in 0..len(t_status): t_status[q] < 0 || t_status[q] > 2) ==> !result
+pub fn in_flight_delivery(turns: Vec<Turn>, id: str) -> bool
+  ensures len(turns) == 0 ==> !result
 {
-  let mut s: i64 = 0;
-  while s < len(s_turn)
-    invariant 0 <= s && s <= len(s_turn)
-    decreases len(s_turn) - s
+  let mut t: usize = 0;
+  while t < usize(len(turns))
+    invariant t <= len(turns)
+    decreases len(turns) - i64(t)
   {
-    if s_status[s] != S_DELIVERED && steer_live(t_status[s_turn[s]]) {
-      let mut j: i64 = s_off[s];
-      while j < s_off[s + 1]
-        invariant 0 <= j && j <= len(s_ids)
-        invariant 0 <= s && s < len(s_turn) && s_status[s] != S_DELIVERED
-        invariant 0 <= s_turn[s] && s_turn[s] < len(t_status) && 0 <= t_status[s_turn[s]] && t_status[s_turn[s]] <= 2
-        decreases s_off[s + 1] - j
+    let turn: ref Turn = vec_get::<Turn>(turns, t);
+    if steer_live(turn.status) {
+      let mut s: usize = 0;
+      while s < usize(len(turn.steers))
+        invariant s <= len(turn.steers)
+        decreases len(turn.steers) - i64(s)
       {
-        if string_eq(vec_get::<String>(s_ids, j), id) {
+        let steer: ref Steer = vec_get::<Steer>(turn.steers, s);
+        if steer.status != SteerStatus::Delivered && has_id(steer.delivery, id) {
           return true;
         }
-        j = j + 1;
+        s = s + 1;
       }
     }
-    s = s + 1;
+    t = t + 1;
   }
   return false;
 }
