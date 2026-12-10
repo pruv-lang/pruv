@@ -260,21 +260,30 @@ pub fn engine_update_cancel(engine: str, job: str) -> Result<(), JobFail>
     return Ok(());
 }
 
-// The first copy of each engine, in order. Result<Vec<Engine>, _> is refused (LMAPPLAN181-G1), so the check is
-// engine_update_all.
-pub fn engines_of(engines: Vec<String>) -> Vec<Engine> ! alloc
-    ensures len(result) <= len(engines)
+// The first copy of each engine, in order. An absent field and an empty list both give an empty Vec.
+pub fn engine_update_all(object: bool, shape: ListShape, engines: Vec<String>) -> Result<Vec<Engine>, ListFail> ! alloc
+    ensures !object ==> !is_ok(result)
+    ensures object && shape == ListShape::Absent ==> is_ok(result)
+    ensures object && shape == ListShape::Array && len(engines) == 0 ==> is_ok(result)
+    ensures shape == ListShape::Array && len(engines) > 10 ==> !is_ok(result)
 {
-    let mut out: Vec<Engine> = vec_new::<Engine>();
+    if !object { return Err(ListFail::Object); }
+    match shape {
+        ListShape::Absent => { return Ok(vec_new::<Engine>()); }
+        ListShape::NotArray => { return Err(ListFail::Shape); }
+        ListShape::Array => {}
+    }
     let n: i64 = len(engines);
+    if n > 10 { return Err(ListFail::Count); }
+    let mut out: Vec<Engine> = vec_new::<Engine>();
     vec_reserve::<Engine>(inout out, n);
     let mut i: i64 = 0;
     while i < n
-        invariant n == len(engines) && 0 <= i && i <= n && len(out) <= i
+        invariant n == len(engines) && 0 <= i && i <= n && n <= 10 && len(out) <= i
         decreases n - i
     {
         match engine_of(vec_get::<String>(engines, i)) {
-            None => {}
+            None => { return Err(ListFail::Engine); }
             Some(e) => {
                 let mut seen: bool = false;
                 let mut j: i64 = 0;
@@ -290,32 +299,7 @@ pub fn engines_of(engines: Vec<String>) -> Vec<Engine> ! alloc
         }
         i = i + 1;
     }
-    return move out;
-}
-
-pub fn engine_update_all(object: bool, shape: ListShape, engines: Vec<String>) -> Result<(), ListFail>
-    ensures !object ==> !is_ok(result)
-    ensures object && shape == ListShape::Absent ==> is_ok(result)
-    ensures object && shape == ListShape::Array && len(engines) == 0 ==> is_ok(result)
-    ensures shape == ListShape::Array && len(engines) > 10 ==> !is_ok(result)
-{
-    if !object { return Err(ListFail::Object); }
-    match shape {
-        ListShape::Absent => { return Ok(()); }
-        ListShape::NotArray => { return Err(ListFail::Shape); }
-        ListShape::Array => {}
-    }
-    let n: i64 = len(engines);
-    if n > 10 { return Err(ListFail::Count); }
-    let mut i: i64 = 0;
-    while i < n
-        invariant n == len(engines) && 0 <= i && i <= n && n <= 10
-        decreases n - i
-    {
-        match engine_of(vec_get::<String>(engines, i)) { None => { return Err(ListFail::Engine); } Some(_e) => {} }
-        i = i + 1;
-    }
-    return Ok(());
+    return Ok(move out);
 }
 
 pub fn engine_update_all_cancel(batch: str) -> Result<(), BatchFail>

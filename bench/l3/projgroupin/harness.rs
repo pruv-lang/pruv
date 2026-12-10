@@ -168,7 +168,7 @@ macro_rules! lane {
                     2 => out.push(move_code),
                     4 => out.push(if group_null { 1 } else { 2 }),
                     5 | 6 if rule_present => {
-                        let kept = port::read_states(&state_items);
+                        let kept = port::read_states(&state_items).unwrap();
                         let indices = port::dedupe_ids(&id_items);
                         out.push(if kept.is_empty() { -1 } else { kept.len() as i64 });
                         out.extend(kept.iter().map(|&state| state_code(state)));
@@ -185,7 +185,7 @@ macro_rules! lane {
                 kept.len() * 1_000_000 + kept.last().copied().unwrap_or(0)
             }
             pub fn states(raw: &Vec<String>) -> usize {
-                let kept = port::read_states(raw);
+                let kept = port::read_states(raw).unwrap();
                 kept.iter().fold(kept.len(), |sum, &state| sum * 8 + state_code(state) as usize)
             }
             pub fn tiny(project: &Option<String>, null: bool) -> usize {

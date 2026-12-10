@@ -185,15 +185,21 @@ pub fn engine_update_cancel(engine: &str, job: &str) -> Result<(), JobFail> {
     return Ok(());
 }
 
-// The first copy of each engine, in order. Result<Vec<Engine>, _> is refused (LMAPPLAN181-G1), so the check is
-// engine_update_all.
-pub fn engines_of(engines: &[String]) -> Vec<Engine> {
+// The first copy of each engine, in order. An absent field and an empty list both give an empty Vec.
+pub fn engine_update_all(object: bool, shape: ListShape, engines: &[String]) -> Result<Vec<Engine>, ListFail> {
+    if !object { return Err(ListFail::Object); }
+    match shape {
+        ListShape::Absent => { return Ok(Vec::new()); }
+        ListShape::NotArray => { return Err(ListFail::Shape); }
+        ListShape::Array => {}
+    }
     let n: usize = engines.len();
+    if n > 10 { return Err(ListFail::Count); }
     let mut out: Vec<Engine> = Vec::with_capacity(n);
     let mut i: usize = 0;
     while i < n {
         match engine_of(&engines[i]) {
-            None => {}
+            None => { return Err(ListFail::Engine); }
             Some(e) => {
                 let mut seen: bool = false;
                 let mut j: usize = 0;
@@ -206,24 +212,7 @@ pub fn engines_of(engines: &[String]) -> Vec<Engine> {
         }
         i = i + 1;
     }
-    return out;
-}
-
-pub fn engine_update_all(object: bool, shape: ListShape, engines: &[String]) -> Result<(), ListFail> {
-    if !object { return Err(ListFail::Object); }
-    match shape {
-        ListShape::Absent => { return Ok(()); }
-        ListShape::NotArray => { return Err(ListFail::Shape); }
-        ListShape::Array => {}
-    }
-    let n: usize = engines.len();
-    if n > 10 { return Err(ListFail::Count); }
-    let mut i: usize = 0;
-    while i < n {
-        match engine_of(&engines[i]) { None => { return Err(ListFail::Engine); } Some(_e) => {} }
-        i = i + 1;
-    }
-    return Ok(());
+    return Ok(out);
 }
 
 pub fn engine_update_all_cancel(batch: &str) -> Result<(), BatchFail> {

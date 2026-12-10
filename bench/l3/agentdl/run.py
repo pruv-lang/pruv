@@ -60,8 +60,8 @@ MUTANTS = (
     ("count_19", "if counted == request_files() {", "if counted + 1 == request_files() {"),
     ("running_done", "if vec_get::<State>(states, i) == State::Progress {",
      "if vec_get::<State>(states, i) == State::Progress || vec_get::<State>(states, i) == State::Done {"),
-    ("drop_keeps_absent", "if list.retired && !(", "if list.retired && list.present && !("),
-    ("retire_ignores_match", "retire_key(list.present, list.matches)", "retire_key(list.present, true)"),
+    ("drop_keeps_absent", "None => false, Some(states) =>", "None => true, Some(states) =>"),
+    ("retire_ignores_match", "retire_key(present, list.matches)", "retire_key(present, true)"),
 )
 
 
@@ -232,8 +232,7 @@ def oracle(scratch, lair_copy):
 
 def check_structure():
     """root.pruv against the hand: the same types (member names) and fns in file order, and per fn the same count of
-    loops and vector creations / pushes. `List.present` is the one root-only member: with `List.states` it stands
-    for the hand's `states: Option<Vec<State>>` (LMAPQY-G3)."""
+    loops and vector creations / pushes."""
     hand = re.sub(r"//[^\n]*", "", (HERE / "hand/agentdl.rs").read_text(encoding="utf-8"))
     root = re.sub(r"//[^\n]*", "", (HERE / "root.pruv").read_text(encoding="utf-8"))
 
@@ -255,7 +254,6 @@ def check_structure():
         return len(re.findall(r"\b(?:while|for) ", body)), tuple(len(re.findall(p, body)) for p in patterns)
 
     ht, rt = names(types(hand)), names(types(root))
-    rt = [(kind, name, [m for m in members if (name, m) != ("List", "present")]) for kind, name, members in rt]
     hf, rf = fns(hand), fns(root)
     diffs = 0
     if ht != rt:
@@ -273,7 +271,6 @@ def check_structure():
         if h != r:
             diffs += 1
             print(f"  {name}: hand loops/vecs {h}, root {r}")
-    print("language-forced difference: List.present + List.states (root) for List.states: Option (hand), LMAPQY-G3")
     print(f"structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)", flush=True)
     return bool(diffs)
 

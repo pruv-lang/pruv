@@ -155,25 +155,14 @@ fn slot(state: FilterState) -> usize {
     }
 }
 
-pub fn states_ok(raw: &[String]) -> bool {
-    let mut i: usize = 0;
-    while i < raw.len() {
-        match state_of(&raw[i]) {
-            None => { return false; }
-            Some(_found) => {}
-        }
-        i += 1;
-    }
-    true
-}
-
-pub fn read_states(raw: &[String]) -> Vec<FilterState> {
+// None: an item is not a state. Otherwise the first copy of each state, in order.
+pub fn read_states(raw: &[String]) -> Option<Vec<FilterState>> {
     let mut seen = [false; 4];
     let mut out: Vec<FilterState> = Vec::new();
     let mut i: usize = 0;
     while i < raw.len() {
         match state_of(&raw[i]) {
-            None => {}
+            None => { return None; }
             Some(state) => {
                 let k = slot(state);
                 if !seen[k] {
@@ -184,7 +173,7 @@ pub fn read_states(raw: &[String]) -> Vec<FilterState> {
         }
         i += 1;
     }
-    out
+    Some(out)
 }
 
 pub fn dedupe_ids(ids: &[String]) -> Vec<usize> {
@@ -234,7 +223,12 @@ pub fn rule_ok(rule: RuleField, states: ListShape, state_items: &[String], activ
     match states {
         ListShape::Absent => { states_fine = true; }
         ListShape::Wrong => { states_fine = false; }
-        ListShape::Items => { states_fine = states_ok(state_items); }
+        ListShape::Items => {
+            match read_states(state_items) {
+                None => { states_fine = false; }
+                Some(_kept) => { states_fine = true; }
+            }
+        }
     }
     let ids_fine;
     match ids {

@@ -11,7 +11,7 @@ Rust and Pruv ports of the input readers of Lair `dc75b4738` `src/backend/inputs
 | engine-path | `engine_path(object, engine, path: PathField)` | `Result<(), PathFail>`; `Null` reverts the path |
 | engine-install, engine-update | `engine_install`, `engine_update` | `Result<Engine, EngineFail>` |
 | engine-install-cancel, engine-update-cancel | `engine_install_cancel`, `engine_update_cancel` | `Result<(), JobFail>` |
-| engine-update-all | `engine_update_all(object, shape: ListShape, engines)` and `engines_of(engines)` | `Result<(), ListFail>`; `engines_of` keeps the first copy of each engine |
+| engine-update-all | `engine_update_all(object, shape: ListShape, engines)` | `Result<Vec<Engine>, ListFail>`; the list keeps the first copy of each engine and is empty for an absent field |
 | engine-update-all-cancel | `engine_update_all_cancel(batch)` | `Result<(), BatchFail>` |
 | engine-import-list, engine-import-open | `engine_import_list`, `engine_import_open(source, folder: FolderPath, thread, mode: Option<OpenMode>, account: TextField)` | `Result<(), ImportFail>` |
 | session-take-over | `session_take_over(session, request, project: FolderPath)` | `Result<(), TakeOverFail>` |
@@ -45,7 +45,6 @@ the TypeScript annotations and runs the result against a minimal Valibot stand-i
 
 | Item | Coverage |
 |---|---|
-| LMAPPLAN181-G1 | `Result<Vec<Engine>, _>` is refused as an entry result, so the list check and the dedup are two functions in both lanes. |
 | LMAPKO-G1 | Pruv string indices, `vec_get` and byte values are i64; hand Rust uses u8 and usize. The structure check folds these. |
 | KD-1 (LG-DX) | POSIX and Windows absolute-path differences are checked with Node `path.posix` / `path.win32`. |
 | UTF-16 | A lone surrogate travels as a same-length U+FFFD; the host reassembles the original string. |
@@ -64,22 +63,22 @@ python3 bench/l3/enginesin/run.py --only perf --rounds 9
 The sources come from `git -C $LAIR_REPO show dc75b4738:<path>` (default `~/Projects/lair`). Without the Lair
 repository, make a copy with `python3 work/gapfix14c7/prep_lair_copy.py bench/l3/enginesin` and pass `--lair-copy DIR`.
 
-## Results (2026-12-11, main ef91abb7 + this re-port)
+## Results (2026-12-11, main 2d2d4187 + LMAP-GF30C)
 
 - Cases (Mac): 3 197 (2 460 generated, 737 fixed), 0 unexplained on rs/rust and rs/llvm, hand and Pruv.
 - Mutants (Mac): 10/10 killed.
-- Structure (Mac): 0 differences over 30 fns and 16 types.
+- Structure (Mac): 0 differences over 29 fns and 16 types.
 
-Performance smoke (PC Linux, 9 alternating rounds, Pruv / hand Rust; memory over 1M calls, max RSS equal in every
-cell):
+Performance smoke (PC Linux, 9 alternating rounds, Pruv / hand Rust; previous smoke in brackets). The
+`engines_of_L` cell keeps its name and now times `engine_update_all` on the ten-item list.
 
-| Cell | rs/rust | rs/llvm | Allocs (llvm) | Peak heap rust, llvm (bytes) | GAPS (rust, llvm) |
-|---|---|---|---|---|---|
-| engine_update_all_M | 1.102x | 1.410x | 2x hand | 8/5, 45/5 | LMAPABJ-P1, P4 |
-| thread_id_L | 0.969x | 1.540x | 0/0 | 0/0, 0/0 | -, P5 |
-| system_resources_tiny | 0.984x | 1.209x | 0/0 | 0/0, 0/0 | -, P6 |
-| engines_of_L | 1.108x | 1.514x | 2x hand | 10/10, 86/10 | P2, P7 |
-| local_model_unload_M | 1.078x | 2.146x | 0/0 | 0/0, 0/0 | P3, P8 |
+| Cell | rs/rust | rs/llvm | GAPS (rust, llvm) |
+|---|---|---|---|
+| engine_update_all_M | 1.042x (1.102x) | 1.392x (1.410x) | LMAPGF30C-P1, P3 |
+| thread_id_L | 0.957x (0.969x) | 1.413x (1.540x) | -, P4 |
+| system_resources_tiny | 0.975x (0.984x) | 1.111x (1.209x) | -, P5 |
+| engines_of_L | 1.127x (1.108x) | 1.422x (1.514x) | P2, P6 |
+| local_model_unload_M | 0.731x (1.078x) | 2.058x (2.146x) | -, P7 |
 
-`engines_of` reserves `len(engines)` once (`vec_reserve`, hand `Vec::with_capacity`); before that rs/llvm was 2.030x
-with 3 allocations per call.
+rs/rust allocations and peak heap equal hand. rs/llvm: `engine_update_all_M` allocates 1.5x hand (peak 45 vs 5 B),
+`engines_of_L` 2x (peak 86 vs 10 B). Max RSS equals hand.

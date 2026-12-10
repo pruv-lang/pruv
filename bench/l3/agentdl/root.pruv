@@ -1,7 +1,6 @@
 pub enum State { Progress, Done, Failed, Cancelled, Limit }
 pub struct Entry { state: State, received: u64, total: Option<u64> }
-// `present` + `states` is the hand's `states: Option<Vec<State>>` (LMAPQY-G3); an absent list has no states.
-pub struct List { retired: bool, matches: bool, present: bool, states: Vec<State> }
+pub struct List { retired: bool, matches: bool, states: Option<Vec<State>> }
 pub enum Line { Progress, ProgressWithTotal, Done, DoneWithPath, Failed, Cancelled, Limit }
 pub enum Tail { Empty, StillRunning, End }
 
@@ -98,7 +97,7 @@ pub fn droppable_lists(lists: Vec<List>) -> Vec<usize> ! alloc
     decreases n - index
   {
     let list: ref List = vec_get::<List>(lists, index);
-    if list.retired && !(list.present && any_running(list.states)) {
+    if list.retired && !(match list.states { None => false, Some(states) => any_running(states) }) {
       positions = vec_push::<usize>(move positions, index);
     }
     index = index + 1;
@@ -121,7 +120,8 @@ pub fn retire_keys(lists: Vec<List>) -> Vec<usize> ! alloc
     decreases n - index
   {
     let list: ref List = vec_get::<List>(lists, index);
-    if retire_key(list.present, list.matches) {
+    let present: bool = match list.states { None => false, Some(_states) => true };
+    if retire_key(present, list.matches) {
       positions = vec_push::<usize>(move positions, index);
     }
     index = index + 1;

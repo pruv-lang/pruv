@@ -66,7 +66,7 @@ MUTANTS = {
     "scan-id-cap-65": ("scan_id_ok", (("text_field(field, 1, 64);", "text_field(field, 1, 65);"),)),
     "row-id-cap-33": ("row_id_ok", (("text_field(field, 1, 32);", "text_field(field, 1, 33);"),)),
     "offset-lower-bound": ("offset_ok", (("return value >= 0;", "return value >= 1;"),)),
-    "thread-count-cap-101": ("work_run", (("if m > 100 ||", "if m > 101 ||"),)),
+    "thread-count-cap-101": ("work_run", (("if m > 100 {", "if m > 101 {"),)),
     "memory-text-cap-262145": ("memory_text_ok", (("0, 262144);", "0, 262145);"),)),
     "archive-import-cap-1001": ("archive_import", (("paths, 1000)", "paths, 1001)"),)),
     "suggest-add-cap-11": ("suggest_add", (("folders, 10)", "folders, 11)"),)),
@@ -82,15 +82,9 @@ MUTANTS = {
 }
 # The entry shapes the language refuses (names that may differ between the hand and root.pruv), each with its GAPS row.
 DIFFERENCES = {
-    "Row": "LMAPPLAN177-G1 / 178-G1 (entry part): `threads: Option<Vec<Thread>>` in a Vec element",
-    "RowThreads": "LMAPPLAN177-G1 / 178-G1 (entry part)",
-    "ThreadList": "LMAPPLAN177-G1 / 178-G1 (entry part)",
-    "work_run": "LMAPPLAN177-G1 / 178-G1 (entry part): flat `threads` Vec and a running cursor",
-    "MemorySource": "LMAPPLAN185-G1: a payload enum param whose payloads are String-payload enums",
-    "memory_apply": "LMAPPLAN185-G1: the source as `Option<SourceKind>` and its fields as params",
-    "CommonEngines": "LMAPPLAN177-G1 / 178-G1 (entry part): `Option<Vec<CommonEngine>>`",
-    "EnginesShape": "LMAPPLAN177-G1 / 178-G1 (entry part)",
-    "rules_apply": "LMAPPLAN177-G1 / 178-G1 (entry part): a shape enum and a plain Vec",
+    "CommonEngines": "LMAPPLAN177-G1 (entry part left): a payload enum param with a `Vec<CommonEngine>` payload",
+    "EnginesShape": "LMAPPLAN177-G1 (entry part left)",
+    "rules_apply": "LMAPPLAN177-G1 (entry part left): a shape enum and a plain Vec",
 }
 
 
