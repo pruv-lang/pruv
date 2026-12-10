@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[]], "exit": 0, "stdout_lines": ["321123120324 7"], "alloc_balance": true, "gen_contains": ["|pruv_e| self::", "|pruv_a, pruv_b| self::"], "gen_absent": ["for pruv_elem in rows.iter()"]}

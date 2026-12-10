@@ -1,0 +1,47 @@
+// R-6g9-21 runtime (GAPFIX-32): read `ref E` parameters of a payload enum and a fieldless enum (hand Rust `&E`),
+// matched, passed on as is and passed from locals and record fields.
+enum Shape { Dot, Line(n: i64), Named(t: String) }
+enum Plain { A, B }
+struct Holder { s: Shape, p: Plain }
+
+fn weight(s: ref Shape) -> i64
+  ensures 0 <= result && result <= 100
+{
+  match s {
+    Shape::Dot => { return 1; }
+    Shape::Line(n) => { if n > 100 || n < 0 { return 0; } return n; }
+    Shape::Named(t) => { if len(t) > 100 { return 0; } return len(t); }
+  }
+}
+
+fn is_line(s: ref Shape) -> bool {
+  match s {
+    Shape::Line(n) => { return true; }
+    _ => { return false; }
+  }
+}
+
+fn twice(s: ref Shape) -> i64
+  ensures 0 <= result && result <= 200
+{
+  if is_line(s) { return 2 * weight(s); }
+  return weight(s);
+}
+
+fn slot(f: ref Plain) -> i64
+  ensures 1 <= result && result <= 2
+{
+  match f {
+    Plain::A => { return 1; }
+    Plain::B => { return 2; }
+  }
+}
+
+pub fn run() -> i64 ! alloc {
+  let a: Shape = Shape::Line(5);
+  let b: Shape = Shape::Named(string_from("abc"));
+  let h: Holder = Holder { s: Shape::Dot, p: Plain::B };
+  let x: Plain = Plain::A;
+  let e: Shape = Shape::Line(7);
+  return twice(a) * 10000 + twice(b) * 1000 + twice(h.s) * 100 + twice(e) + slot(x) * 100000 + slot(h.p) * 1000000;
+}

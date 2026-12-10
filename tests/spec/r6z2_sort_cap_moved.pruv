@@ -1,0 +1,6 @@
+// spec: R-6z2-5 reject (GAPFIX-32): a comparator closure that reads a capture moved before the sort
+fn eat(take s: String) -> () { }
+fn sort(inout v: Vec<String>, take pin: String) -> () {
+  eat(move pin);
+  v.sort_by_key(|e: String| -> i64 { if string_eq(e, pin) { return 0; } return 1; });
+}

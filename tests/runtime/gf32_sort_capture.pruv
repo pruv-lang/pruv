@@ -1,0 +1,135 @@
+// R-6z2-5 runtime (GAPFIX-32): comparator and key closures that read captures (a scalar, a `ref` struct, a String,
+// a Vec), on both back ends, short (insertion) and long (merge) vectors. Equal keys keep their order.
+struct Item { rank: i64, id: i64, name: String }
+struct Ctx { flip: bool, cut: i64 }
+
+fn rkey(rank: i64, c: ref Ctx) -> i64 {
+  if rank < -1000000 || rank > 1000000 { return 0; }
+  if c.flip { return 0 - rank; }
+  return rank;
+}
+
+fn key(r: ref Item, c: ref Ctx) -> i64 {
+  return rkey(r.rank, c);
+}
+
+fn near(x: i64, p: i64) -> i64 {
+  if x < -1000000 || x > 1000000 || p < -1000000 || p > 1000000 { return 0; }
+  if x >= p { return x - p; }
+  return p - x;
+}
+
+fn by_ctx(inout v: Vec<Item>, c: ref Ctx) -> ()
+  ensures len(v) == len(old(v))
+{
+  v.sort_by(|a: Item, b: Item| -> i64 {
+    let ka: i64 = key(a, c);
+    let kb: i64 = key(b, c);
+    if ka < kb { return -1; }
+    if ka > kb { return 1; }
+    return 0;
+  });
+}
+
+fn by_near(inout v: Vec<i64>, pivot: i64) -> () {
+  v.sort_by_key(|x: i64| -> i64 { return near(x, pivot); });
+}
+
+fn pinned_first(inout v: Vec<Item>, pin: String) -> () {
+  v.sort_by_key(|e: Item| -> i64 { if string_eq(e.name, pin) { return 0; } return 1; });
+}
+
+fn by_weight(inout v: Vec<i64>, w: Vec<i64>) -> () {
+  v.sort_by(|a: i64, b: i64| -> i64 {
+    let wa: i64 = if a >= 0 && a < len(w) { vec_get::<i64>(w, a) } else { 0 };
+    let wb: i64 = if b >= 0 && b < len(w) { vec_get::<i64>(w, b) } else { 0 };
+    if wa < wb { return -1; }
+    if wa > wb { return 1; }
+    return 0;
+  });
+}
+
+fn items(n: i64, m: i64) -> Vec<Item> ! alloc
+  requires 0 <= n && n <= 5000 && 1 <= m && m <= 1000
+{
+  let mut v: Vec<Item> = vec_new::<Item>();
+  for i in 0..n invariant len(v) == i {
+    let name: String = if i % 3 == 0 { string_from("pin") } else { string_from("other") };
+    v = vec_push::<Item>(move v, Item { rank: (i * 7) % m, id: i, name: move name });
+  }
+  return move v;
+}
+
+pub fn ctx_order(n: i64, m: i64, flip: bool) -> bool ! alloc
+  requires 0 <= n && n <= 5000 && 1 <= m && m <= 1000
+{
+  let mut v: Vec<Item> = items(n, m);
+  let c: Ctx = Ctx { flip: flip, cut: m };
+  by_ctx(inout v, c);
+  let mut ok: bool = len(v) == n;
+  for i in 1..n invariant true {
+    if i < len(v) {
+      let kp: i64 = rkey(vec_get::<Item>(v, i - 1).rank, c);
+      let kx: i64 = rkey(vec_get::<Item>(v, i).rank, c);
+      if kp > kx || kp == kx && vec_get::<Item>(v, i - 1).id >= vec_get::<Item>(v, i).id { ok = false; }
+    }
+  }
+  return ok;
+}
+
+pub fn near_order(n: i64, pivot: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000 && 0 <= pivot && pivot <= 5000
+{
+  let mut v: Vec<i64> = vec_new::<i64>();
+  for i in 0..n invariant len(v) == i {
+    v = vec_push::<i64>(move v, (i * 37) % 101);
+  }
+  by_near(inout v, pivot);
+  let mut ok: bool = len(v) == n;
+  for i in 1..n invariant true {
+    if i < len(v) {
+      if near(vec_get::<i64>(v, i - 1), pivot) > near(vec_get::<i64>(v, i), pivot) { ok = false; }
+    }
+  }
+  return ok;
+}
+
+pub fn pin_order(n: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000
+{
+  let mut v: Vec<Item> = items(n, 5);
+  let pin: String = string_from("pin");
+  pinned_first(inout v, pin);
+  let mut ok: bool = len(v) == n;
+  for i in 1..n invariant true {
+    if i < len(v) {
+      let kp: i64 = if string_eq(vec_get::<Item>(v, i - 1).name, pin) { 0 } else { 1 };
+      let kx: i64 = if string_eq(vec_get::<Item>(v, i).name, pin) { 0 } else { 1 };
+      if kp > kx || kp == kx && vec_get::<Item>(v, i - 1).id >= vec_get::<Item>(v, i).id { ok = false; }
+    }
+  }
+  return ok;
+}
+
+pub fn weight_order(n: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000
+{
+  let mut w: Vec<i64> = vec_new::<i64>();
+  let mut v: Vec<i64> = vec_new::<i64>();
+  for i in 0..n invariant len(w) == i && len(v) == i {
+    w = vec_push::<i64>(move w, (i * 13) % 17);
+    v = vec_push::<i64>(move v, n - 1 - i);
+  }
+  by_weight(inout v, w);
+  let mut ok: bool = len(v) == n;
+  for i in 1..n invariant true {
+    if i < len(v) {
+      let a: i64 = vec_get::<i64>(v, i - 1);
+      let b: i64 = vec_get::<i64>(v, i);
+      if a >= 0 && a < len(w) && b >= 0 && b < len(w) {
+        if vec_get::<i64>(w, a) > vec_get::<i64>(w, b) { ok = false; }
+      } else { ok = false; }
+    }
+  }
+  return ok;
+}

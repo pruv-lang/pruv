@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["true"], "alloc_balance": true, "gen_contains": [".sort_by(|pruv_a, pruv_b| self::", ".sort_by_key(|pruv_e| self::"], "gen_absent": [".clone()"]}

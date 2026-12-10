@@ -1,1 +1,1 @@
-{"stage": "type", "code": "borrow_signature", "out_contains": ["a ref struct parameter is a read parameter of a non-generic function"]}
+{"stage": "type", "code": "borrow_signature", "out_contains": ["a ref struct or enum parameter is a read parameter of a non-generic function"]}

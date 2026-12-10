@@ -1,0 +1,4 @@
+// spec: R-6z2-5 reject (GAPFIX-32): a comparator closure whose parameters are not the element type
+fn sort(inout v: Vec<i64>, k: i64) -> () {
+  v.sort_by(|a: bool, b: bool| -> i64 { return k; });
+}

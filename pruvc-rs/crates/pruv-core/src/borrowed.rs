@@ -336,6 +336,12 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         TypeDecl::Struct(s) if s.tparams.is_empty() && !structs.contains(&s.name) => Some(s.name.clone()),
         _ => None,
     }).collect();
+    // GAPFIX-32 (R-6g9-21): a read `ref E` parameter of a non-generic user enum that holds no borrowed field, payload
+    // or fieldless (hand Rust `f: &E`), is the same read borrow as `ref S`
+    let param_records: HashSet<String> = records.iter().cloned().chain(prog.types.iter().filter_map(|d| match d {
+        TypeDecl::Enum(e) if e.tparams.is_empty() && !enums.contains(&e.name) => Some(e.name.clone()),
+        _ => None,
+    })).collect();
     for d in &mut prog.types {
         match d {
             TypeDecl::Struct(s) => {
@@ -396,11 +402,12 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             if row_ref(&p.ty) {
                 return Err(error(f.line, f.col, "borrow_signature", "a ref Vec<T> is a local bound to a row; a read Vec<T> parameter is already borrowed"));
             }
-            if let Some(base) = struct_ref(&p.ty, &records) {
+            if let Some(base) = struct_ref(&p.ty, &param_records) {
                 // GAPFIX-14a S4a: a root host entry takes a read `ref S` too (hand `pub fn plan(facts: &SlotFacts)`)
-                let entry_ok = host && f.tparams.is_empty() && f.foreign.is_none();
+                // (GAPFIX-32: a `ref E` enum parameter is not a host entry parameter: the bindings have no borrowed enum form)
+                let entry_ok = host && f.tparams.is_empty() && f.foreign.is_none() && records.contains(&base);
                 if !(permitted || entry_ok) || p.take || p.mode_pos.is_some() {
-                    return Err(error(f.line, f.col, "borrow_signature", "a ref struct parameter is a read parameter of a non-generic function"));
+                    return Err(error(f.line, f.col, "borrow_signature", "a ref struct or enum parameter is a read parameter of a non-generic function"));
                 }
                 p.ty = base;
                 p.by_ref = true;

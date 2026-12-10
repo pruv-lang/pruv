@@ -1,0 +1,10 @@
+// spec: R-6z2-5 reject (GAPFIX-32 audit): a sort closure cannot capture a value whose type has a struct invariant
+// (the lifted closure assumes it; the invariant may be broken between field writes at the sort)
+struct D { n: i64, invariant n > 0 }
+fn run(inout v: Vec<i64>) -> () {
+  let mut d: D = D { n: 1 };
+  d.n = 0;
+  v.sort_by_key(|x: i64| -> i64 { return 10 / d.n; });
+  d.n = 1;
+}
+pub fn go() -> i64 { return 0; }

@@ -4366,6 +4366,67 @@ impl<'a> FnGen<'a> {
 
     /// Address of the storage of an extended expression in a READ position (argument): a local slot or a parameter is
     /// passed as is, a fresh temporary lives (registered in self.temps) until the end of the statement.
+    /// One read argument of a user call (no `inout`, no `take`) for parameter `prm`, as `ev_call` passes it
+    /// (GAPFIX-32: also the read captures of a comparator sort closure).
+    fn read_call_arg(&mut self, prm: &Param, x: &Expr, args: &mut Vec<String>) -> R<()> {
+        if fixed_key(&prm.ty).is_some() {
+            // P7-1: a fixed-array read parameter is a pointer to a fresh copy (GAPFIX-32: also a sort capture)
+            let tmp = self.new_out(&prm.ty);
+            self.fixed_fill(&tmp, x)?;
+            args.push(format!("ptr {}", tmp));
+            return Ok(());
+        }
+        if self.is_ext(&prm.ty) {
+            // G9 A3: a read argument is a pointer to valid caller-owned storage
+            let vp = self.view_ptr(x)?;
+            args.push(format!("ptr {}", vp));
+            return Ok(());
+        }
+        if let Some(n) = expr_ty(x).as_deref().filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty)).and_then(fixed_key)
+            .and_then(|f| f.fixed_parts().map(|(_, n)| n)) {
+            // P7-1 B: a [T; N] borrowed as a read-only [T] for the call: its address and the constant length
+            let p = self.fixed_ptr(x)?;
+            args.push(format!("ptr {}", p));
+            args.push(format!("i64 {}", n));
+            return Ok(());
+        }
+        if prm.ty == STR && expr_ty(x).as_deref() == Some("string") {
+            // SD-LANG 1 (R-6d-3b): a String place lent to a Pruv `str` parameter passes its { data, len }, no copy
+            let v = self.ev(x, false)?;
+            let (data, len) = self.string_bytes(v)?;
+            args.push(format!("ptr {}", data));
+            args.push(format!("i64 {}", len));
+            return Ok(());
+        }
+        let v = self.ev(x, false)?;
+        // LG-28 (R-6e-17): a borrowed `Vec<i64>` / `Vec<bool>` passed to a `[i64]` / `[bool]` parameter lends its
+        // data pointer and length (the `{ data, len, cap }` header's first two fields), the slice parameter's pair
+        if v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| crate::gtype::key_is_vec_slice_arg(t, &prm.ty)) {
+            let data = self.op(format!("extractvalue {} {}, 0", ARR, v.a))?;
+            let len = self.op(format!("extractvalue {} {}, 1", ARR, v.a))?;
+            args.push(format!("ptr {}", data));
+            args.push(format!("i64 {}", len));
+            return Ok(());
+        }
+        match v.k {
+            Kind::Coll => args.push(format!("ptr {}", v.a)), // G6 A3: opaque handle
+            Kind::Arr => {
+                args.push(format!("ptr {}", v.a));
+                args.push(format!("i64 {}", v.b));
+            }
+            Kind::Opt => {
+                let g = self.agg(&v)?;
+                args.push(format!("{} {}", OPT, g));
+            }
+            Kind::Agg => {
+                let ty = need_ty(&v.ty)?;
+                args.push(format!("{} {}", lty(ty), v.a));
+            }
+            k => args.push(format!("{} {}", k.name(), v.a)),
+        }
+        Ok(())
+    }
+
     fn view_ptr(&mut self, e: &Expr) -> R<String> {
         if let Expr::Var(x) = e {
             return match self.lookup(&x.name)? {
@@ -4534,11 +4595,20 @@ impl<'a> FnGen<'a> {
     /// every compare is a direct call of the named callback with borrowed elements (`cmp(a, b) < 0`, or
     /// `key(a) < key(b)` with both keys computed per compare, as Rust's `sort_by_key`), and ties keep their order.
     fn vec_sort(&mut self, e: &Call, elem: &str) -> R<V> {
-        let [Expr::InoutArg(place), Expr::Var(callback)] = e.args.as_slice() else {
-            return Err("invalid comparator sort arguments".into());
+        let (place, callback, captures) = match e.args.as_slice() {
+            [Expr::InoutArg(place), Expr::Var(callback)] => (place, &callback.name, &[][..]),
+            // GAPFIX-32: a lifted comparator closure with its read captures
+            [Expr::InoutArg(place), Expr::Call(lit)] => (place, &lit.name, lit.args.as_slice()),
+            _ => return Err("invalid comparator sort arguments".into()),
         };
         let funcs = self.funcs;
-        let f = *funcs.get(callback.name.as_str()).ok_or_else(|| format!("llvmgen: unknown sort callback {}", callback.name))?;
+        let f = *funcs.get(callback.as_str()).ok_or_else(|| format!("llvmgen: unknown sort callback {callback}"))?;
+        // the captures are lowered once, as read arguments of the callback (its first parameters), and passed
+        // in front of the elements to every compare
+        let mut extra = Vec::new();
+        for (prm, x) in f.params.iter().zip(captures) {
+            self.read_call_arg(prm, x, &mut extra)?;
+        }
         let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
         let ptr = self.inout_place_ptr(&place.expr)?;
         let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
@@ -4548,7 +4618,7 @@ impl<'a> FnGen<'a> {
         let hold = self.g6_out(&lt);
         // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
         self.m.g6_v2 = true;
-        let s = SortCb { f, keyed: e.name == "vec_sort_by_key", elem: elem.to_string(), lt, size: size.clone(), hold };
+        let s = SortCb { f, keyed: e.name == "vec_sort_by_key", elem: elem.to_string(), lt, size: size.clone(), hold, extra, caps: captures.len() };
         let small = self.op(format!("icmp ule i64 {n}, 20"))?;
         let short = self.label("sortshort");
         let long = self.label("sortlong");
@@ -4638,8 +4708,8 @@ impl<'a> FnGen<'a> {
     /// The callback's result for borrowed elements at these slot addresses (the argument passing of a user call:
     /// an extended element by address, a scalar or plain aggregate by value).
     fn sort_callback(&mut self, s: &SortCb, slots: &[&str]) -> R<String> {
-        let mut args = Vec::new();
-        for (p, slot) in s.f.params.iter().zip(slots) {
+        let mut args = s.extra.clone();
+        for (p, slot) in s.f.params[s.caps..].iter().zip(slots) {
             if self.is_ext(&p.ty) {
                 args.push(format!("ptr {slot}"));
                 continue;
@@ -9911,52 +9981,25 @@ impl<'a> FnGen<'a> {
                 args.push(format!("ptr {}", sp));
                 continue;
             }
-            if self.is_ext(&prm.ty) {
-                // G9 A3: a read argument is a pointer to valid caller-owned storage
-                let vp = self.view_ptr(x)?;
-                args.push(format!("ptr {}", vp));
+            if !prm.take {
+                self.read_call_arg(prm, x, &mut args)?;
                 continue;
             }
-            if let Some(n) = expr_ty(x).as_deref().filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty)).and_then(fixed_key)
-                .and_then(|f| f.fixed_parts().map(|(_, n)| n)) {
-                // P7-1 B: a [T; N] borrowed as a read-only [T] for the call: its address and the constant length
-                let p = self.fixed_ptr(x)?;
-                args.push(format!("ptr {}", p));
-                args.push(format!("i64 {}", n));
-                continue;
-            }
-            if prm.ty == STR && expr_ty(x).as_deref() == Some("string") {
-                // SD-LANG 1 (R-6d-3b): a String place lent to a Pruv `str` parameter passes its { data, len }, no copy
-                let v = self.ev(x, false)?;
-                let (data, len) = self.string_bytes(v)?;
-                args.push(format!("ptr {}", data));
-                args.push(format!("i64 {}", len));
-                continue;
-            }
-            let take = prm.take;
-            let v = self.ev(x, take)?;
+            // a `take` argument (read arguments went through read_call_arg)
+            let v = self.ev(x, true)?;
             // SD-LANG-19: a moved owner stays a pending temporary until the call (a cost or later argument stop frees it)
-            if take && self.owned_field(&prm.ty) {
+            if self.owned_field(&prm.ty) {
                 if let Some(region) = self.temps.last_mut() {
                     pending.push(region.len());
                     region.push(v.clone());
                 }
-            }
-            // LG-28 (R-6e-17): a borrowed `Vec<i64>` / `Vec<bool>` passed to a `[i64]` / `[bool]` parameter lends its
-            // data pointer and length (the `{ data, len, cap }` header's first two fields), the slice parameter's pair
-            if !take && v.k == Kind::Agg && v.ty.as_deref().is_some_and(|t| crate::gtype::key_is_vec_slice_arg(t, &prm.ty)) {
-                let data = self.op(format!("extractvalue {} {}, 0", ARR, v.a))?;
-                let len = self.op(format!("extractvalue {} {}, 1", ARR, v.a))?;
-                args.push(format!("ptr {}", data));
-                args.push(format!("i64 {}", len));
-                continue;
             }
             match v.k {
                 Kind::Coll => args.push(format!("ptr {}", v.a)), // G6 A3: opaque handle
                 Kind::Arr => {
                     args.push(format!("ptr {}", v.a));
                     args.push(format!("i64 {}", v.b));
-                    if take && is_array_name(&prm.ty) {
+                    if is_array_name(&prm.ty) {
                         args.push(format!("i64 {}", capof(&v)));
                     }
                 }
@@ -13917,6 +13960,10 @@ struct SortCb<'f> {
     lt: String,
     size: String,
     hold: String,
+    /// GAPFIX-32: the lowered read captures of a comparator closure, after the element arguments
+    extra: Vec<String>,
+    /// GAPFIX-32: the number of capture parameters (one capture may lower to several IR arguments in `extra`)
+    caps: usize,
 }
 
 struct NativeVec {

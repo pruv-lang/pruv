@@ -1,0 +1,4 @@
+// spec: R-6z2-5 reject (GAPFIX-32): a comparator closure with an effect
+fn sort(inout v: Vec<i64>) -> () ! io {
+  v.sort_by(|a: i64, b: i64| -> i64 { print(a); return 0; });
+}
