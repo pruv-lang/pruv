@@ -1,13 +1,12 @@
-// LMAP-CT output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one result line per case.
-// run.py's lair copy `lair.ts` holds (asserted against the Lair checkout at 17101ad5, README "Pieces"):
-//   src/desktop/update/workdir.ts line 149 (ACTIVE_STAGES) and src/desktop/update/resume.ts lines 5-42
-//   (ResumeDecision, ResumeFacts, decideResume) as written; resume.ts's import lines 2-3 are dropped (the type import
-//   is erased anyway, ACTIVE_STAGES sits in the same module). No known differences (README), so no spec copy.
-// Case `D <stage> <from> <to> <app> <bits>`: stage is a JobStage code 0..9 (types.ts:68 order) or `x` (a string that is
-// not a JobStage: the TS gets 'bogus', the port gets 0); a build is the hex of its UTF-8 bytes ('-' when empty); bits
-// are six 0/1 for resultForJob, moveSteps has 'back:begin', 'swap:new-moving', 'swap:new-moved', failMark,
-// swapMarkMatches. moveSteps also always holds two names the fn never reads. Result: the decision code 0 none,
-// 1 hold, 2 watch, 3 finish, 4 handoff.
+// Output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one result line per case.
+// run.py's lair copy `lair.ts` holds the judged lines of src/desktop/update/workdir.ts (ACTIVE_STAGES) and
+// src/desktop/update/resume.ts (ResumeDecision, ResumeFacts, decideResume), cut by number and checked by sha256;
+// resume.ts's import lines are dropped (ACTIVE_STAGES sits in the same module). No known differences, so no spec copy.
+// Case `D <stage> <from> <to> <app> <bits>`: stage is the index 0..9 of a JobStage (STAGES below) or `x` (a string that
+// is not a JobStage: the TS gets 'bogus', the port gets `None`); a build is the hex of its UTF-8 bytes ('-' when
+// empty); bits are six 0/1 for resultForJob, moveSteps has 'back:begin', 'swap:new-moving', 'swap:new-moved',
+// failMark, swapMarkMatches. moveSteps also always holds two names the fn never reads. Result: 0 none, 1 hold,
+// 2 watch, 3 finish, 4 handoff.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';

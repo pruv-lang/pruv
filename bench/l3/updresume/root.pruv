@@ -1,170 +1,131 @@
-// LMAP-CT: Lair 17101ad5 src/desktop/update/resume.ts (`ResumeDecision` l9, `ResumeFacts` l11, `decideResume` l25-42),
-// ported from hand/updresume.rs with the same fns in the same order. ACTIVE_STAGES is src/desktop/update/workdir.ts:149
-// (not ported, given as a code table). Stage codes follow JobStage (src/desktop/update/types.ts:68): 0 downloaded,
-// 1 verified, 2 helper-started, 3 waiting-exit, 4 swapped, 5 launched, 6 healthy, 7 rolled-back, 8 held, 9 failed.
-// Result codes: 0 none, 1 hold, 2 watch, 3 finish, 4 handoff. The host reads job.json / move-log.json and passes only
-// the fields read; the three move-log names the fn reads arrive as bools. Constants are fns (LMAPAL-G2).
+// Lair dc75b4738 src/desktop/update/resume.ts 5-42 (`ResumeDecision`, `ResumeFacts`, `decideResume`) and
+// src/desktop/update/workdir.ts 149 (`ACTIVE_STAGES`), ported from hand/updresume.rs with the same types and fns in
+// the same order. The host reads job.json / move-log.json and passes only the fields read.
 
-// ---------------------------------------------------------------- result codes (ResumeDecision, l9)
-pub fn resume_none() -> i64
-  ensures result == 0
-{
-  return 0;
+// `Nothing` is Lair's 'none' (`None` would shadow `Option::None`).
+pub enum Decision { Nothing, Hold, Watch, Finish, Handoff }
+
+// JobStage in the order of types.ts:68. A job.json stage that is not one of these is `None` at the entry.
+pub enum Stage { Downloaded, Verified, HelperStarted, WaitingExit, Swapped, Launched, Healthy, RolledBack, Held, Failed }
+
+// The three move-log step names the decision reads.
+pub struct MoveSteps {
+    back_begin: bool,
+    new_moving: bool,
+    new_moved: bool,
 }
 
-pub fn resume_hold() -> i64
-  ensures result == 1
-{
-  return 1;
+// ResumeFacts without the job and the app build, which are params.
+pub struct Facts {
+    result_for_job: bool,
+    steps: MoveSteps,
+    fail_mark: bool,
+    swap_mark_matches: bool,
 }
 
-pub fn resume_watch() -> i64
-  ensures result == 2
+// ACTIVE_STAGES (workdir.ts:149)
+fn is_active(stage: Stage) -> bool
+    ensures result == (stage == Stage::HelperStarted || stage == Stage::WaitingExit || stage == Stage::Swapped
+        || stage == Stage::Launched)
 {
-  return 2;
-}
-
-pub fn resume_finish() -> i64
-  ensures result == 3
-{
-  return 3;
-}
-
-pub fn resume_handoff() -> i64
-  ensures result == 4
-{
-  return 4;
-}
-
-// ---------------------------------------------------------------- stage codes (JobStage, types.ts:68)
-fn stage_swapped() -> i64
-  ensures result == 4
-{
-  return 4;
-}
-
-fn stage_launched() -> i64
-  ensures result == 5
-{
-  return 5;
-}
-
-fn stage_healthy() -> i64
-  ensures result == 6
-{
-  return 6;
-}
-
-fn stage_rolled_back() -> i64
-  ensures result == 7
-{
-  return 7;
-}
-
-fn stage_held() -> i64
-  ensures result == 8
-{
-  return 8;
-}
-
-fn stage_failed() -> i64
-  ensures result == 9
-{
-  return 9;
-}
-
-// ACTIVE_STAGES (workdir.ts:149): helper-started, waiting-exit, swapped, launched
-fn active_stage_at(i: i64) -> i64
-  requires 0 <= i && i < 4
-  ensures result == i + 2
-{
-  if i == 0 {
-    return 2;
-  } else if i == 1 {
-    return 3;
-  } else if i == 2 {
-    return 4;
-  }
-  return 5;
-}
-
-fn is_active_stage(stage: i64) -> bool
-  ensures result == (2 <= stage && stage <= 5)
-{
-  return stage == active_stage_at(0) || stage == active_stage_at(1) || stage == active_stage_at(2) || stage == active_stage_at(3);
-}
-
-// ---------------------------------------------------------------- decideResume (l25-42)
-// The pure core: the two build compares arrive as bools; same branch order as the TS. The contracts pin every branch.
-pub fn decide_resume_core(stage: i64, is_from: bool, is_to: bool, result_for_job: bool, back_begin: bool, new_moving: bool,
-                          new_moved: bool, fail_mark: bool, swap_mark_matches: bool) -> i64
-  requires 0 <= stage && stage <= 9
-  ensures 0 <= result && result <= 4
-  ensures (!is_from && !is_to) ==> result == 0
-  ensures ((is_from || is_to) && stage == 6 && !result_for_job && is_to) ==> result == 3
-  ensures ((is_from || is_to) && stage == 6 && (result_for_job || !is_to)) ==> result == 0
-  ensures ((is_from || is_to) && stage == 9) ==> result == 0
-  ensures ((is_from || is_to) && stage == 8 && result_for_job) ==> result == 0
-  ensures ((is_from || is_to) && stage == 8 && !result_for_job) ==> result == 3
-  ensures ((is_from || is_to) && stage == 7 && !result_for_job && is_from) ==> result == 4
-  ensures ((is_from || is_to) && stage == 7 && (result_for_job || !is_from)) ==> result == 0
-  ensures ((is_from || is_to) && stage <= 1) ==> result == 0
-  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && (back_begin || fail_mark)) ==> result == 4
-  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && !back_begin && !fail_mark && is_to
-           && (stage == 4 || stage == 5 || new_moving || new_moved || swap_mark_matches)) ==> result == 2
-  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && !back_begin && !fail_mark && is_to
-           && !(stage == 4 || stage == 5 || new_moving || new_moved || swap_mark_matches)) ==> result == 0
-  ensures ((is_from || is_to) && 2 <= stage && stage <= 5 && !back_begin && !fail_mark && !is_to) ==> result == 1
-{
-  if !is_from && !is_to {
-    return resume_none();
-  }
-  if stage == stage_healthy() {
-    if !result_for_job && is_to {
-      return resume_finish();
+    match stage {
+        Stage::HelperStarted => { return true; }
+        Stage::WaitingExit => { return true; }
+        Stage::Swapped => { return true; }
+        Stage::Launched => { return true; }
+        _ => { return false; }
     }
-    return resume_none();
-  }
-  if stage == stage_failed() {
-    return resume_none();
-  }
-  if stage == stage_held() {
-    if result_for_job {
-      return resume_none();
+}
+
+// The pure core of decideResume: the two build compares arrive as bools; same branch order as the TS.
+// The contracts pin every branch.
+pub fn decide_core(stage: Option<Stage>, is_from: bool, is_to: bool, facts: Facts) -> Decision
+    ensures (!is_from && !is_to) ==> result == Decision::Nothing
+    ensures stage == None ==> result == Decision::Nothing
+    ensures ((is_from || is_to) && stage == Some(Stage::Healthy) && !facts.result_for_job && is_to)
+        ==> result == Decision::Finish
+    ensures ((is_from || is_to) && stage == Some(Stage::Healthy) && (facts.result_for_job || !is_to))
+        ==> result == Decision::Nothing
+    ensures ((is_from || is_to) && stage == Some(Stage::Failed)) ==> result == Decision::Nothing
+    ensures ((is_from || is_to) && stage == Some(Stage::Held) && facts.result_for_job) ==> result == Decision::Nothing
+    ensures ((is_from || is_to) && stage == Some(Stage::Held) && !facts.result_for_job) ==> result == Decision::Finish
+    ensures ((is_from || is_to) && stage == Some(Stage::RolledBack) && !facts.result_for_job && is_from)
+        ==> result == Decision::Handoff
+    ensures ((is_from || is_to) && stage == Some(Stage::RolledBack) && (facts.result_for_job || !is_from))
+        ==> result == Decision::Nothing
+    ensures ((is_from || is_to) && (stage == Some(Stage::Downloaded) || stage == Some(Stage::Verified)))
+        ==> result == Decision::Nothing
+    ensures ((is_from || is_to) && (stage == Some(Stage::HelperStarted) || stage == Some(Stage::WaitingExit)
+        || stage == Some(Stage::Swapped) || stage == Some(Stage::Launched))
+        && (facts.steps.back_begin || facts.fail_mark)) ==> result == Decision::Handoff
+    ensures ((is_from || is_to) && (stage == Some(Stage::HelperStarted) || stage == Some(Stage::WaitingExit)
+        || stage == Some(Stage::Swapped) || stage == Some(Stage::Launched))
+        && !facts.steps.back_begin && !facts.fail_mark && is_to
+        && (stage == Some(Stage::Swapped) || stage == Some(Stage::Launched) || facts.steps.new_moving
+            || facts.steps.new_moved || facts.swap_mark_matches)) ==> result == Decision::Watch
+    ensures ((is_from || is_to) && (stage == Some(Stage::HelperStarted) || stage == Some(Stage::WaitingExit))
+        && !facts.steps.back_begin && !facts.fail_mark && is_to
+        && !(facts.steps.new_moving || facts.steps.new_moved || facts.swap_mark_matches)) ==> result == Decision::Nothing
+    ensures ((is_from || is_to) && (stage == Some(Stage::HelperStarted) || stage == Some(Stage::WaitingExit)
+        || stage == Some(Stage::Swapped) || stage == Some(Stage::Launched))
+        && !facts.steps.back_begin && !facts.fail_mark && !is_to) ==> result == Decision::Hold
+{
+    if !is_from && !is_to {
+        return Decision::Nothing;
     }
-    return resume_finish();
-  }
-  if stage == stage_rolled_back() {
-    if !result_for_job && is_from {
-      return resume_handoff();
+    match stage {
+        None => { return Decision::Nothing; }
+        Some(s) => {
+            match s {
+                Stage::Healthy => {
+                    if !facts.result_for_job && is_to {
+                        return Decision::Finish;
+                    }
+                    return Decision::Nothing;
+                }
+                Stage::Failed => { return Decision::Nothing; }
+                Stage::Held => {
+                    if facts.result_for_job {
+                        return Decision::Nothing;
+                    }
+                    return Decision::Finish;
+                }
+                Stage::RolledBack => {
+                    if !facts.result_for_job && is_from {
+                        return Decision::Handoff;
+                    }
+                    return Decision::Nothing;
+                }
+                _ => {
+                    if !is_active(s) {
+                        return Decision::Nothing;
+                    }
+                    if facts.steps.back_begin || facts.fail_mark {
+                        return Decision::Handoff;
+                    }
+                    if is_to {
+                        if s == Stage::Swapped || s == Stage::Launched || facts.steps.new_moving || facts.steps.new_moved
+                            || facts.swap_mark_matches
+                        {
+                            return Decision::Watch;
+                        }
+                        return Decision::Nothing;
+                    }
+                    return Decision::Hold;
+                }
+            }
+        }
     }
-    return resume_none();
-  }
-  if !is_active_stage(stage) {
-    return resume_none();
-  }
-  if back_begin || fail_mark {
-    return resume_handoff();
-  }
-  if is_to {
-    let swapped: bool = stage == stage_swapped() || stage == stage_launched() || new_moving || new_moved || swap_mark_matches;
-    if swapped {
-      return resume_watch();
-    }
-    return resume_none();
-  }
-  return resume_hold();
 }
 
 // The entry: the two build compares once, then the core (string_eq is not usable in contracts, LMAPBZ-C1, so the
 // branch contracts sit on the core).
-pub fn decide_resume(stage: i64, from_build: str, to_build: str, app_build: str, result_for_job: bool, back_begin: bool,
-                     new_moving: bool, new_moved: bool, fail_mark: bool, swap_mark_matches: bool) -> i64
-  requires 0 <= stage && stage <= 9
-  ensures 0 <= result && result <= 4
+pub fn decide(stage: Option<Stage>, from_build: str, to_build: str, app_build: str, facts: Facts) -> Decision
+    ensures stage == None ==> result == Decision::Nothing
+    ensures (stage == Some(Stage::Downloaded) || stage == Some(Stage::Verified) || stage == Some(Stage::Failed))
+        ==> result == Decision::Nothing
 {
-  let is_from: bool = string_eq(app_build, from_build);
-  let is_to: bool = string_eq(app_build, to_build);
-  return decide_resume_core(stage, is_from, is_to, result_for_job, back_begin, new_moving, new_moved, fail_mark,
-                            swap_mark_matches);
+    let is_from: bool = string_eq(app_build, from_build);
+    let is_to: bool = string_eq(app_build, to_build);
+    return decide_core(stage, is_from, is_to, facts);
 }
