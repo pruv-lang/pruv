@@ -1,4 +1,4 @@
-"""Check netrecords against Lair and optionally run the performance smoke cells."""
+"""Check netrecords against Lair dc75b4738 and optionally run the performance smoke cells."""
 import argparse
 import json
 import os
@@ -17,49 +17,54 @@ REPO = HERE.parents[2]
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/netrecords.rs"
 MANIFEST = HERE / "pruv.json"
-LAIR = Path("/Users/spica4345/Projects/lair")
-COMMIT = "33d3e35c"
-SOURCES = ("src/desktop/browser/network-records.ts", "src/desktop/browser/agent-type.ts",)
+LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
+COMMIT = "dc75b4738"
+SOURCES = ("src/desktop/browser/network-records.ts", "src/desktop/browser/agent-type.ts", "src/desktop/browser/net-redact.ts")
 Q_MUTANTS = (
     ("slice-unit-pair-one", "if c >= 240 { w = 2; }", "if c >= 241 { w = 2; }"),
     ("slice-no-pair-width", "if c >= 240 { w = 2; }", "if c >= 255 { w = 2; }"),
-    ("slice-continuation-counted", "if c < 128 || c >= 192 {", "if c < 128 || c >= 191 {"),
+    ("slice-continuation-counted", "if c < 128 || c >= 192 {\n      let mut w", "if c < 128 || c >= 191 {\n      let mut w"),
     ("slice-over-allowed", "if units + w > max {", "if units + w > max + 1 {"),
-    ("slice-cut-after-char", "return i64(at);\n      }\n      units", "return i64(at) + 1;\n      }\n      units"),
+    ("slice-cut-after-char", "return at;\n      }\n      units", "return at + 1;\n      }\n      units"),
     ("postcut-limit", "slice_end(post, 2048) < len(post)", "slice_end(post, 2047) < len(post)"),
-    ("header-name-cap", "slice_end(name, 100)", "slice_end(name, 101)"),
-    ("header-value-cap", "slice_end(value, 1000)", "slice_end(value, 999)"),
-    ("weight-base", "ensures result == 200 + url + post + failure + mime + req_headers + res_headers\n{\n  return 200 +", "ensures result == 200 + url + post + failure + mime + req_headers + res_headers\n{\n  return 199 +"),
-    ("weight-drops-mime", "failure + mime + req_headers + res_headers;\n}\n\npub fn bytes_after", "failure + req_headers + res_headers;\n}\n\npub fn bytes_after"),
+    ("over-limit-no-byte-test", "(units > 349525 && len(text) > 1048576)", "false"),
+    ("fold-skips-a", "if c >= 65 && c <= 90", "if c >= 66 && c <= 90"),
+    ("secret-no-bearer", ' || fold_at(name, at, "bearer")', ""),
+    ("address-referrer2", '(n == 7 && fold_at(name, 0, "referer"))', '(n == 7 && fold_at(name, 0, "referer")) || (n == 9 && fold_at(name, 0, "referrer2"))'),
+    ("clip-recut-at-limit", "if utf16_units(masked) > limit {", "if utf16_units(masked) >= limit {"),
+    ("header-address-before-secret", "  if secret_header_name(name) {\n    return HeaderStep::Secret;\n  }\n  if address_header_name(name) && !over_net_limit(value) {\n    return HeaderStep::Address;\n  }\n",
+     "  if address_header_name(name) && !over_net_limit(value) {\n    return HeaderStep::Address;\n  }\n  if secret_header_name(name) {\n    return HeaderStep::Secret;\n  }\n"),
+    ("header-address-value-limit", "address_header_name(name) && !over_net_limit(value)", "address_header_name(name)"),
+    ("header-bytes-name-only", "total = total + a + b;", "total = total + a;"),
+    ("weight-base", "{\n  return 200 + s.url", "{\n  return 199 + s.url"),
+    ("weight-drops-mime", "return 200 + s.url + s.post + s.failure + s.mime +", "return 200 + s.url + s.post + s.failure +"),
     ("bytes-after-sign", "return bytes + weight - old;", "return bytes + old - weight;"),
-    ("ring-count-limit", "while left > 200 ||", "while left > 201 ||"),
-    ("ring-bytes-limit", "total > 1048576 &&", "total > 1048577 &&"),
-    ("ring-keeps-one", "&& left > 1)", "&& left > 0)"),
-    ("ring-bytes-ignored", "(total > 1048576 && left > 1)", "(false && left > 1)"),
+    ("ring-count-limit", "while n - dropped > 200 ||", "while n - dropped > 201 ||"),
+    ("ring-bytes-limit", "total > 1048576 && n - dropped", "total > 1048577 && n - dropped"),
+    ("ring-keeps-one", "&& n - dropped > 1)", "&& n - dropped > 0)"),
+    ("ring-bytes-ignored", "(total > 1048576 && n - dropped > 1)", "(false && n - dropped > 1)"),
     ("ring-no-subtract", "total = total - w;", "total = total - 0;"),
-    ("confirm-loader-unset", "let hit: bool = loader_set && main", "let hit: bool = main"),
-    ("confirm-main-ignored", "loader_set && main[i] != 0 && is_doc[i]", "loader_set && is_doc[i]"),
-    ("confirm-doc-ignored", "is_doc[i] != 0 && loader_eq[i] != 0;", "loader_eq[i] != 0;"),
-    ("confirm-loader-ignored", "is_doc[i] != 0 && loader_eq[i] != 0;", "is_doc[i] != 0;"),
-    ("main-unknown-false", "  return true;\n}\n\n// kind", "  return false;\n}\n\n// kind"),
-    ("verdict-frame-loader-ignored", "if loader_is_text { return 2; }\n    return 1;\n  }\n  if !has_id", "return 1;\n  }\n  if !has_id"),
-    ("verdict-frame-parent-ok", "if !frame_main { return 0; }\n    if loader_is_text", "if loader_is_text"),
-    ("verdict-redirect-without-existing", "if has_existing && redirect { return 3; }", "if redirect { return 3; }"),
-    ("verdict-url-ignored", "if !url_is_text { return 0; }\n    if has_existing", "if has_existing"),
-    ("verdict-response-without-existing", "if !has_existing { return 0; }\n  if kind == 2", "if kind == 2 { return 5; }\n  if !has_existing { return 0; }\n  if kind == 2"),
-    ("verdict-data-zero", "if data_ok { return 6; }", "if true { return 6; }"),
-    ("verdict-finished-code", "if kind == 4 { return 7; }", "if kind == 4 { return 6; }"),
-    ("verdict-canceled-last", "if canceled { return 8; }\n    if error_text { return 9; }", "if error_text { return 9; }\n    if canceled { return 8; }"),
-    ("verdict-failed-text-ignored", "if error_text { return 9; }", "if false { return 9; }"),
-    ("edit-richtext-swapped", "if editable == 1 { return 2; }\n    return 1;", "if editable == 1 { return 1; }\n    return 2;"),
-    ("edit-focus-ignored", "if (editable == 1 || editable == 2) && focusable {", "if editable == 1 || editable == 2 {"),
-    ("edit-plain-dropped", "if (editable == 1 || editable == 2) && focusable {", "if editable == 1 && focusable {"),
-    ("scan-first-wins", "if kinds[i] == 1 {\n      editable = values[i];", "if kinds[i] == 1 && editable == 0 {\n      editable = values[i];"),
-    ("scan-focus-sticky", "focusable = values[i] == 1;", "focusable = focusable || values[i] == 1;"),
+    ("confirm-loader-unset", "if loader_set && r.main && r.is_doc", "if r.main && r.is_doc"),
+    ("confirm-main-ignored", "if loader_set && r.main && r.is_doc", "if loader_set && r.is_doc"),
+    ("confirm-doc-ignored", "r.main && r.is_doc && r.loader_eq {", "r.main && r.loader_eq {"),
+    ("confirm-loader-ignored", "r.main && r.is_doc && r.loader_eq {", "r.main && r.is_doc {"),
+    ("main-unknown-false", "  return true;\n}\n\npub fn net_event_verdict", "  return false;\n}\n\npub fn net_event_verdict"),
+    ("verdict-frame-loader-ignored", "if f.loader_is_text { return NetStep::MainFrameLoader; }", ""),
+    ("verdict-frame-parent-ok", "if !f.frame_main { return NetStep::Nothing; }", ""),
+    ("verdict-redirect-without-existing", "if f.has_existing && f.redirect { return NetStep::Redirect; }", "if f.redirect { return NetStep::Redirect; }"),
+    ("verdict-url-ignored", "if !f.url_is_text { return NetStep::Nothing; }", ""),
+    ("verdict-response-without-existing", "if !f.has_existing { return NetStep::Nothing; }", "if kind == NetEvent::ResponseReceived { return NetStep::Response; }\n  if !f.has_existing { return NetStep::Nothing; }"),
+    ("verdict-data-zero", "if f.data_ok { return NetStep::Data; }", "if true { return NetStep::Data; }"),
+    ("verdict-finished-step", "if kind == NetEvent::LoadingFinished { return NetStep::Finished; }", "if kind == NetEvent::LoadingFinished { return NetStep::Data; }"),
+    ("verdict-canceled-last", "if f.canceled { return NetStep::FailedCanceled; }\n    if f.error_text { return NetStep::FailedText; }", "if f.error_text { return NetStep::FailedText; }\n    if f.canceled { return NetStep::FailedCanceled; }"),
+    ("verdict-failed-text-ignored", "if f.error_text { return NetStep::FailedText; }", ""),
+    ("edit-richtext-swapped", "richtext: editor && editable == Editable::Richtext", "richtext: editor && editable == Editable::Plaintext"),
+    ("edit-focus-ignored", "editable == Editable::Plaintext) && focusable;", "editable == Editable::Plaintext);"),
+    ("edit-plain-dropped", "(editable == Editable::Richtext || editable == Editable::Plaintext) && focusable", "editable == Editable::Richtext && focusable"),
+    ("edit-focusable-from-editor", "focusable: focusable };", "focusable: editor };"),
+    ("scan-first-wins", "if p.kind == PropKind::Editable {", "if p.kind == PropKind::Editable && editable == Editable::Other {"),
+    ("scan-focus-sticky", "focusable = p.is_true;", "focusable = focusable || p.is_true;"),
 )
-
-
-OUTIMPL = "impl Text for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }"
 
 
 def command(args, check=True):
@@ -94,11 +99,10 @@ def build(compiler, backend, source, directory):
         link.extend(llvm_lto.bench_link_args(clang, llvm, REPO / "pruvc/runtime.c"))
     harness = directory / "main.rs"
     harness.write_text((HERE / "harness.rs").read_text()
-                       .replace("@SOL@", str(generated)).replace("@HAND@", str(HAND))
-                       .replace("@OUTIMPL@", OUTIMPL if backend == "llvm" else ""))
+                       .replace("@SOL@", str(generated)).replace("@HAND@", str(HAND)))
     exe = directory / "runner"
     rustc = os.getenv("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
-    command([rustc, "-O", "--edition", "2021", *(["--cfg", "llvm"] if backend == "llvm" else []), harness, "-o", exe, *link])
+    command([rustc, "-O", "--edition", "2021", harness, "-o", exe, *link])
     return exe, None
 
 
@@ -114,13 +118,51 @@ def compare(judge, exe, lane, mutation=False):
     return result.returncode == 0
 
 
+CELLS = ("ring_evict_L", "ring_evict_deep_L", "net_weight_M", "confirm_pick_M", "slice_end_L", "edit_candidate_tiny",
+         "over_net_limit_L", "header_bytes_M")
+
+
+def perf_run(exe, cell, lane, work):
+    """one lane in its own process: its JSON line plus the process max RSS in MiB"""
+    with open(work / "perf.out", "w+") as out:
+        p = subprocess.Popen([str(exe), "perf", "3", cell, lane], stdout=out, stderr=subprocess.STDOUT)
+        _, status, usage = os.wait4(p.pid, 0)
+        p.returncode = status
+        out.seek(0)
+        text = out.read()
+    if status:
+        raise RuntimeError(text[-500:])
+    got = json.loads(text)
+    got["rss_mib"] = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+    return got
+
+
+def perf(exe, backend, rounds, work):
+    head = command(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], check=False).stdout.decode().strip()
+    print(f"rs/{backend} perf smoke on {sys.platform}, tree {head or '?'}, load {os.getloadavg()[0]:.1f}, "
+          f"{rounds} alternating processes of 3 passes, ratio = Pruv / hand", flush=True)
+    for cell in CELLS:
+        got = {"hand": [], "pruv": []}
+        for k in range(rounds):
+            for lane in (("hand", "pruv") if k % 2 == 0 else ("pruv", "hand")):
+                got[lane].append(perf_run(exe, cell, lane, work))
+        median = lambda lane, key: sorted(j[key] for j in got[lane])[rounds // 2]
+        parts = []
+        for key in ("median_ns", "allocs", "peak_heap", "rss_mib"):
+            h, s = median("hand", key), median("pruv", key)
+            parts.append(f"{key} {s:.1f}/{h:.1f}" + (f" = {s / h:.3f}x" if h else ""))
+        check = "" if got["hand"][0]["check"] == got["pruv"][0]["check"] else "  CHECK MISMATCH"
+        print(f"  {cell:<20} " + "; ".join(parts) + check, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lair-copy", type=Path, help="directory containing the pinned src tree")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--random", type=int, default=200)
     parser.add_argument("--perf", action="store_true")
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--perf-only", action="store_true")
     args = parser.parse_args()
     if args.rounds < 1 or args.random < 0:
         parser.error("rounds must be positive and random must be nonnegative")
@@ -130,8 +172,7 @@ def main():
     if re.findall(functions, original, re.M) != re.findall(functions, HAND.read_text(), re.M):
         raise RuntimeError("hand and Pruv function order or visibility differs")
     local = REPO / "pruvc-rs/target/release/pruvc"
-    installed = LAIR.parent / "pruv/pruvc-rs/target/release/pruvc"
-    compiler = Path(os.getenv("PRUVC_RS") or (local if local.is_file() else installed))
+    compiler = Path(os.getenv("PRUVC_RS") or local)
     if not compiler.is_file():
         raise RuntimeError("set PRUVC_RS to an existing pruvc-rs executable")
 
@@ -164,11 +205,14 @@ def main():
                 if errors:
                     raise RuntimeError(f"baseline verification failed: {errors}")
                 print(f"rs/{backend}", flush=True)
+                if args.perf_only:
+                    perf(exe, backend, args.rounds, work)
+                    continue
                 hand_ok = compare(judge, exe, "hand")
                 pruv_ok = compare(judge, exe, "pruv")
                 failed |= not (hand_ok and pruv_ok)
                 if args.perf and hand_ok and pruv_ok:
-                    print(command([exe, "perf", args.rounds]).stdout.decode(), end="", flush=True)
+                    perf(exe, backend, args.rounds, work)
                 killed = 0
                 for name, source in mutants.items():
                     print(f"rs/{backend}/{name}", flush=True)
