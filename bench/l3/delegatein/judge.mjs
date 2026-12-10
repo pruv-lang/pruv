@@ -1,49 +1,15 @@
+// Oracle: the pinned Lair lines run with real Valibot. Judged names: identifier (src/backend/requests/common.ts);
+// FILE_PATH_MAX, fits, idSchema, filePathOrEmptySchema (src/backend/inputs/common.ts); ROLE_IDS
+// (src/shared/role-policy.ts); DELEGATION_INPUTS and its schemas (src/backend/inputs/delegation.ts).
+// run.py cuts the lines out of the pinned sources and asserts each range by number and hash.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [copy, fixture, ...outputs] = process.argv.slice(2);
-const ranges = [
-  [
-    "src/backend/requests/common.ts",
-    71,
-    71
-  ],
-  [
-    "src/backend/inputs/common.ts",
-    42,
-    42
-  ],
-  [
-    "src/backend/inputs/common.ts",
-    89,
-    94
-  ],
-  [
-    "src/backend/inputs/common.ts",
-    119,
-    119
-  ],
-  [
-    "src/shared/role-policy.ts",
-    9,
-    9
-  ],
-  [
-    "src/backend/inputs/delegation.ts",
-    9,
-    94
-  ]
-];
-const pinned = readFileSync(new URL("./lair-lines.ts", import.meta.url), "utf8").trimEnd().split("\n");
-let line = 0;
-for (const [path, first, last] of ranges) {
-  const source = readFileSync(resolve(copy, path), "utf8").split(/\r?\n/);
-  for (let n = first; n <= last; n++) assert.equal(pinned[line++], source[n - 1], path + ":" + n);
-}
-assert.equal(line, pinned.length);
+const [copy, lines, fixture, ...outputs] = process.argv.slice(2);
+const pinned = readFileSync(lines, "utf8").trimEnd();
 
 const valibot = pathToFileURL(resolve(copy, "valibot/index.mjs")).href;
 const source = [
@@ -60,7 +26,7 @@ const source = [
     if (target === 3) return { error: 'target', errorI18n: {} };
     return {};
   };`,
-  pinned.join("\n"),
+  pinned,
   "export { delegationApprovalSchema, delegateDirectSchema, changeApplySchema, ShapeError, WireError };",
   "export const lengthFits = (s, n) => fits(v.pipe(v.string(), v.maxLength(n)), s);",
   `export function invoke(kind, input) {
@@ -86,26 +52,29 @@ const direct = { sessionId: id, clientRequestId: id, task: "" };
 const approval = { sessionId: id, delegationId: id, approvalId: id, decision: "accept" };
 const apply = { sessionId: id, delegationId: id, attemptId: id, action: "apply", version: "v" };
 const bytes = x => (typeof x === "string" ? Buffer.from(x).toString("hex") : "") || "-";
-const state = (x, type) => x === undefined ? 0 : x === null ? 1 : typeof x === type ? 2 : 3;
+const field = x => [x === undefined ? 0 : typeof x === "string" ? 2 : 1, bytes(x)];
+const timeout = x => x === undefined ? 0 : typeof x === "number" ? 2 : 1;
 const skip = x => x === undefined ? 0 : x === true ? 1 : x === false ? 2 : 3;
+const directWire = x => [5, bytes(x.sessionId), bytes(x.clientRequestId), Number(typeof x.task === "string"), bytes(x.task),
+  ...field(x.role), ...field(x.mode), ...field(x.folder), ...field(x.continue), timeout(x.timeoutMinutes), x.target ?? 0];
+const viewWire = x => [6, bytes(x.sessionId), bytes(x.delegationId), bytes(x.action), bytes(x.attemptId), skip(x.skipConflicts)];
 
 function encode(op, x) {
   if (op === "utf16") return [op, bytes(x[0]), x[1]];
   if (op === "id-byte") return [op, ...x];
   if (op === "digit" || op === "lower-hex") return [op, x];
-  if (op === "optional") return [op, state(x, "string"), Number(x === "" || typeof x !== "string")];
-  if (op === "keep") return [op, state(x, "string")];
-  if (op === "skip" || op === "apply-code") return [op, skip(x)];
+  // The optional-field helpers are private to the port; these probes go through the public readers.
+  if (op === "optional") return directWire({ ...direct, folder: typeof x === "string" && x !== "" ? "a".repeat(4097) : x });
+  if (op === "keep") return directWire({ ...direct, mode: x });
+  if (op === "skip" || op === "apply-code") return viewWire({ ...apply, skipConflicts: x });
   if (["id", "task", "folder", "version", "decision", "role", "action"].includes(op)) return [op, bytes(x)];
   const kind = kinds.indexOf(x.kind) + 1;
   const s = bytes(x.sessionId), d = bytes(x.delegationId), a = bytes(x.attemptId);
   switch (kind) {
     case 1: case 3: case 4: return [kind, s, d];
     case 2: return [kind, s, d, bytes(x.approvalId), bytes(x.decision)];
-    case 5: return [kind, s, bytes(x.clientRequestId), Number(typeof x.task === "string"), bytes(x.task),
-      state(x.role, "string"), bytes(x.role), state(x.mode, "string"), state(x.folder, "string"), bytes(x.folder),
-      state(x.continue, "string"), state(x.timeoutMinutes, "number"), x.target ?? 0];
-    case 6: return [kind, s, d, bytes(x.action), a, skip(x.skipConflicts)];
+    case 5: return directWire(x);
+    case 6: return viewWire(x);
     case 7: return [kind, s, d, bytes(x.action), a, bytes(x.version), skip(x.skipConflicts)];
     case 8: return [kind, s, bytes(x.turnId), bytes(x.steerId)];
     default: return [0];
@@ -127,19 +96,14 @@ function expected(op, x) {
     case "decision": return fits(delegationApprovalSchema, { ...approval, decision: x }) ? decisions.indexOf(x) + 1 : 0;
     case "role": return fits(delegateDirectSchema, { ...direct, role: x }) ? roles.indexOf(x) + 1 : 0;
     case "action": return oracle.invoke("delegation-change", { ...apply, action: x }).value ? actions.indexOf(x) + 1 : 0;
+    // the same probes, answered with the reader code the port prints
     case "optional": {
       const folder = typeof x === "string" && x !== "" ? "a".repeat(4097) : x;
-      return fits(delegateDirectSchema, { ...direct, folder });
+      return expected("reader", { kind: "delegate-direct", ...direct, folder });
     }
-    case "keep": {
-      const { value } = oracle.invoke("delegate-direct", { ...direct, mode: x });
-      return Number(Object.hasOwn(value, "mode"));
-    }
-    case "skip": return fits(changeApplySchema, { ...apply, skipConflicts: x });
-    case "apply-code": {
-      const { value } = oracle.invoke("delegation-view", { ...apply, skipConflicts: x });
-      return Object.hasOwn(value, "skipConflicts") ? 2 : 1;
-    }
+    case "keep": return expected("reader", { kind: "delegate-direct", ...direct, mode: x });
+    case "skip":
+    case "apply-code": return expected("reader", { ...apply, kind: "delegation-view", skipConflicts: x });
   }
   const { value, error, calls } = oracle.invoke(x.kind, x);
   if (x.kind === "delegate-direct") {
@@ -168,18 +132,15 @@ const cases = JSON.parse(readFileSync(fixture, "utf8"));
 if (outputs[0] === "--wire") {
   writeFileSync(outputs[1], cases.map(([op, x]) => encode(op, x).join(" ")).join("\n") + "\n");
 } else {
-  const wanted = cases.map(([op, x]) => expected(op, x));
-  const reports = outputs.map(path => {
-    const got = readFileSync(path, "utf8").trim().split("\n").map(JSON.parse);
-    assert.equal(got.length, wanted.length, path);
-    let differences = 0;
-    const examples = [];
-    got.forEach((actual, i) => {
-      if (actual === wanted[i]) return;
-      differences++;
-      if (examples.length < 6) examples.push({ case: i, input: JSON.stringify(cases[i]).slice(0, 250), expected: wanted[i], actual });
-    });
-    return { differences, examples };
+  const got = readFileSync(outputs[0], "utf8").trim().split("\n");
+  assert.equal(got.length, cases.length, outputs[0]);
+  let differences = 0;
+  const examples = [];
+  cases.forEach(([op, x], i) => {
+    const wanted = String(expected(op, x));
+    if (got[i] === wanted) return;
+    differences++;
+    if (examples.length < 6) examples.push({ case: i, input: JSON.stringify(cases[i]).slice(0, 250), expected: wanted, actual: got[i] });
   });
-  console.log(JSON.stringify(reports));
+  console.log(JSON.stringify({ differences, examples }));
 }

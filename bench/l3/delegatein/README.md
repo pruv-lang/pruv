@@ -1,113 +1,105 @@
-# LMAP-LT delegation input readers
+# delegatein: input-shape verdicts of Lair's delegation requests
 
-Pruv base `94b2048c` (above `2e90513a`). Lair oracle pinned to `8bd72631`.
-The reader and schema lines below refer to `src/backend/inputs/delegation.ts`.
+Pinned to Lair `dc75b4738`. The port decides which field shapes each reader in `src/backend/inputs/delegation.ts`
+accepts and which optional fields it keeps (with the helpers it uses from `src/backend/inputs/common.ts`,
+`src/backend/requests/common.ts` and `src/shared/role-policy.ts`).
 
-| Kind code | Reader | Lines | Port and verdict |
-|---:|---|---|---|
-| 1 | `stop-delegation` | 12, 46–49 | `stop_verdict`, two identifiers |
-| 2 | `delegation-approval` | 13–18, 50–53 | `approval_verdict`, three identifiers and `decision_code` (1 accept, 2 decline) |
-| 3 | `delegation-retry` | 12, 54–57 | `retry_verdict`, two identifiers |
-| 4 | `delegation-release` | 12, 58–61 | `release_verdict`, two identifiers |
-| 5 | `delegate-direct` | 20–29, 63–71 | `direct_verdict`, shape check, target outcome, and field retention |
-| 6 | `delegation-view` | 30–36, 73–77 | `view_verdict`, apply only, with verdict 2 when retaining `skipConflicts` |
-| 7 | `delegation-change` | 12, 37–42, 78–88 | `change_verdict`, apply 1/2, undo 3, discard 4, cancel-schedule 5, schedule-apply 6 |
-| 8 | `delegation-steer-text` | 43, 90–93 | `steer_verdict`, three identifiers |
+`run.py` cuts the judged lines out of the pinned sources (6 ranges, 96 lines, each asserted by number and sha256; no
+Lair text is committed). `judge.mjs` strips the type annotations in Node, runs those lines with real Valibot (with
+stubs for the host calls) and compares every verdict with the hand Rust and the Pruv programs.
 
-Rejection is 0 and an unqualified success is 1 in the ordinary readers.
-Direct delegation uses 1 for shape rejection, 2 for a plain target error and
-3 for a target wire error. Success is 10 plus the presence mask for role,
-mode, folder, continue and timeout (bits 0–4), with bit 5 for the retained target.
-Optional field states are absent, null, expected type and wrong type (0–3).
-The view/apply skip states are absent, true, false and other (0–3).
-The action lookup uses 1–5 in source order. Unknown actions and kinds use code 0.
+## Scope
 
-The six byte and length helpers come from [viewinput](../viewinput/root.pruv).
-The identifier regex is at `src/backend/requests/common.ts:71`. The ID schema
-and `fits` are at `src/backend/inputs/common.ts:89–94`. Task, folder and version
-are capped at 20,000, 4,096 and 200 UTF-16 units respectively. Only version
-requires at least one unit. The folder cap and schema come from
-`src/backend/inputs/common.ts:42,119`. Role codes are in the order of
-`ROLE_IDS` at `src/shared/role-policy.ts:9` (LMAPLI-P1). Timing smoke covers
-`task_ok` at 20,000 units, `role_code` and a tiny undo verdict (LMAPJE-P1 /
-LMAPKR-P1 shape). Hand Rust walks bytes as `u8` with `usize` positions.
+| Request kind | Hand Rust and Pruv |
+|---|---|
+| `stop-delegation`, `delegation-retry`, `delegation-release` | `stop`, `retry`, `release` -> `bool` |
+| `delegation-approval` | `decision(str) -> Option<Decision>`, `approval(..) -> Option<Decision>` |
+| `delegate-direct` | `direct(DirectInput) -> DirectVerdict`: `Shape`, `TargetError`, `TargetWireError` or `Read(DirectKeep)` |
+| `delegation-view` | `view(..) -> Option<bool>`; the value says whether `skipConflicts` is kept |
+| `delegation-change` | `change_action(str)`, `change(..) -> Option<ChangeRead>` |
+| `delegation-steer-text` | `steer(..) -> bool` |
 
-## Scope and contracts
+`ROLE_IDS` is `role(str) -> Option<RoleId>`. The identifier regex is a byte walk (`id_ok`). Task, folder and version
+are capped at 20,000, 4,096 and 200 UTF-16 code units (`utf16_fits`); only the version must be non-empty. `mode` and
+`continue` have no cap.
 
-The host handles unknown values, kind dispatch, building returned objects,
-`parseDelegateTarget`, message text and timeout number classification. The
-judge uses real Valibot with the pinned schemas and readers, with stubs for
-the host calls. Scheduling and import item indexing belong to
-[schedulein](../schedulein/README.md). None of these eight readers uses a
-nullable schema. Cases exercise missing, null and wrong-type values.
+Out of scope: kind dispatch, building the returned objects, `parseDelegateTarget`, the language and engine lookups,
+and error messages.
 
-No known verdict differences. The wire encodes isolated UTF-16 surrogates
-as U+FFFD for the Rust/Pruv inputs. This preserves the judged unit counts
-and identifier rejection. The Node oracle still receives the original string.
+## Host mapping
 
-Contract gap (LGCF-E1, LMAPKF-C1) at [root.pruv:43](root.pruv#L43),
-[120](root.pruv#L120), [128](root.pruv#L128), [136](root.pruv#L136),
-[221](root.pruv#L221) and [247](root.pruv#L247). The length contracts fix the
-ASCII boundaries and guarantee acceptance when the UTF-8 byte bound suffices.
-They do not give the full exact unit count for multibyte text. The Node
-cases judge the multibyte boundaries and their effects on reader verdicts.
+| JavaScript input | Port input |
+|---|---|
+| an id field, `version` or `attemptId` that is missing or not a string | `""` (rejected the same way) |
+| `task` that is not a string | `None` |
+| `decision`, `action` | `decision(s)` / `change_action(s)`; not a string is `None` |
+| `role`, `mode`, `folder`, `continue`: `undefined` / not a string (including `null`) / string | `TextField::Absent` / `Wrong` / `Text` |
+| `timeoutMinutes`: `undefined` / not a number / number | `ValueField::Absent` / `Wrong` / `Present` |
+| `skipConflicts`: `undefined` / `true` / `false` / anything else | `SkipConflicts::Absent` / `Yes` / `No` / `Wrong` |
+| the result of `parseDelegateTarget`: no target / target / error / error with a wire message | `TargetOutcome::Absent` / `Kept` / `PlainError` / `WireError` |
+
+No known verdict differences. A lone UTF-16 surrogate reaches the Rust programs as U+FFFD, which keeps the unit count
+and the identifier rejection; Node still receives the original string.
+
+## Contracts and shape
+
+- Each simple reader returns `true` (or `Some`) if and only if every identifier check holds; `approval` returns the
+  given decision.
+- `view` has an exact condition and the `skipConflicts` mapping. `change` has an exact postcondition for undo,
+  discard, cancel-schedule and schedule-apply; for apply it fixes what an accepted result implies and which inputs
+  are accepted or rejected.
+- `direct`: a failed shape check gives `Shape`; only then do the target errors apply; otherwise `Read`, with each
+  keep flag set if and only if the field is present (`target`: kept).
+- Length gap (LGCF-E1, LMAPKF-C1): the contracts fix the ASCII boundaries and guarantee acceptance when the UTF-8
+  byte length fits. They do not state the exact unit count of multibyte text; the Node cases judge those boundaries.
+
+`root.pruv` follows `hand/delegatein.rs` function by function and type by type (`run.py --only structure`:
+0 differences over 11 types and 23 functions). Spellings the language forces:
+
+| Pruv | Hand Rust | Gap |
+|---|---|---|
+| enum and record parameters by value (`f: TextField`) | `f: &TextField` | LMAPPLAN176-G1 (`ref` enum parameter refused) |
+| identifier facts written out in the contract of `direct` | not applicable (contract only) | LMAPAAZ-L1 (a `str` predicate refuses a `String` value) |
+| `string_eq(s, "..")` | `s == ".."` | language form |
 
 ## Running
 
-Use Python 3, rustc, and Node with `node:module.stripTypeScriptTypes`. The
-Pruv lanes also use a built `pruvc` (`PRUVC_RS` can select it) and LLVM tools.
-On a machine with the pinned Lair Git object and installed Valibot, create
-a portable copy as follows. The default cases lane creates an equivalent
-temporary copy when `--lair-copy` is omitted.
+Python 3, rustc, clang and Node with `node:module.stripTypeScriptTypes`, and a built `pruvc`. The sources come from
+`git show` in `$LAIR_REPO` (default `~/Projects/lair`) and Valibot from its `node_modules`.
+
+```sh
+python3 bench/l3/delegatein/run.py                      # structure, cases, mutants
+python3 bench/l3/delegatein/run.py --only structure
+python3 bench/l3/delegatein/run.py --only cases         # add --hand-only for rustc and Node only
+python3 bench/l3/delegatein/run.py --only mutants
+python3 bench/l3/delegatein/run.py --only perf
+```
+
+On a machine without the Lair checkout, make the source tree elsewhere and pass it in:
 
 ```sh
 python3 bench/l3/delegatein/run.py --make-lair-copy DIR
-```
-
-```text
-DIR/
-  src/backend/inputs/delegation.ts
-  src/backend/inputs/common.ts
-  src/backend/requests/common.ts
-  src/shared/role-policy.ts
-  valibot/index.mjs
-```
-
-The source files come from `git show 8bd72631:<path>`. The last file comes
-from Lair's `node_modules/valibot/dist/index.mjs`. The judge asserts the
-selected source ranges line by line before stripping types and loading
-them. With this copy, the judge needs no Lair checkout or Lair node_modules.
-
-```sh
-python3 bench/l3/delegatein/run.py --only cases --hand-only
 python3 bench/l3/delegatein/run.py --lair-copy DIR --only cases
-python3 bench/l3/delegatein/run.py --lair-copy DIR --only mutants
-python3 bench/l3/delegatein/run.py --only perf --rounds 3
 ```
 
-`--seed` and `--random` control the generated random cases. The default
-settings are seed 2026 and 250 random cases in addition to the fixed matrix.
+`--seed` (default 2026) and `--random` (default 250) control the random cases.
 
-## Results
+## Results (2026-12-11)
 
-Run on the PC Linux lane (`linuxrun.sh`), 3,452 cases per lane, seed default.
+Cases (Mac): hand Rust, rs/rust and rs/llvm each 4,475 cases (1,023 of them fixed boundary cases), 0 unexplained
+differences.
 
-| Lane | Cases | Unexplained |
-|---|---:|---:|
-| rs/rust hand | 3,452 | 0 |
-| rs/rust Pruv | 3,452 | 0 |
-| rs/llvm hand | 3,452 | 0 |
-| rs/llvm Pruv | 3,452 | 0 |
+Mutants (Mac): 10 / 10 caught. The verifier rejected nine; the Node cases caught `supplementary_one_unit`
+(9 differences).
 
-All six mutants were killed: the verifier rejected five, and the Node cases
-caught the supplementary-character mutant (eight unexplained cases).
-
-Timing is smoke only (5 rounds, smoke, PC Linux), Pruv/hand. Every cell is
-at or below 1.0x, so nothing is owed to REMEAS-n beyond the usual full
-re-measurement.
+Performance smoke (PC Linux WSL, one run of 9 alternating rounds, Pruv / hand Rust; allocations and peak heap are
+zero on both sides and max RSS is equal in every cell):
 
 | Cell | rs/rust | rs/llvm |
 |---|---:|---:|
-| task_ok L | 0.92x | 0.93x |
-| role_code | 0.98x | 0.84x |
-| tiny change verdict (LMAPJE-P1) | 0.90x | 0.92x |
+| `task_ok_L` (20,000 characters) | 1.037x | 0.950x |
+| `role` | 1.102x | 0.942x |
+| `tiny_change` (undo) | 0.958x | 1.014x |
+| `direct` (full record) | 0.991x | 1.351x |
+
+Cells above 1.0x are recorded as GAPS LMAPABA-P1 to P4.
