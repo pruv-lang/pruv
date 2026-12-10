@@ -1,28 +1,35 @@
-// LMAP-AA hand Rust: src/logic/narration.ts splitProgress / stripMarkers (with isSeparator, splitInline, scan and the
-// consts) at Lair 657ef63e. Text is UTF-8 read as bytes; every cut point is an ASCII byte or the start of a multi-byte
+// LMAP-ACX hand Rust: Lair dc75b4738 src/logic/narration.ts splitProgress / stripMarkers (with isSeparator, splitInline,
+// scan and the consts). Text is UTF-8 read as bytes; every cut point is an ASCII byte or the start of a multi-byte
 // sequence matched whole ("› " = E2 80 BA 20, "。" = E3 80 82, "…" = E2 80 A6), so every span is a char boundary.
 // `trim()` and `\s` are ASCII here (9..13 and 32, KD-1); the TS uses the Unicode white-space set.
 
-// TS Item kinds: body (fenced or not), progress, hidden. `fenced` is folded into the kind.
-pub const BODY: i64 = 0;
-pub const FENCED: i64 = 1;
-pub const PROGRESS: i64 = 2;
-pub const HIDDEN: i64 = 3;
-
-// text[start..end]; a hidden item has an empty span.
+// One line or piece of the text, as a span text[start..end]: Body(start, end, fenced), Progress(start, end).
 #[derive(Clone, Copy, Debug)]
-pub struct Item {
-    pub kind: i64,
+pub enum Item {
+    Body(usize, usize, bool),
+    Progress(usize, usize),
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
     pub start: usize,
     pub end: usize,
 }
 
-// A fence run at the start of a line: `len` 0 is no fence.
+// A fence run at the start of a line.
 #[derive(Clone, Copy, Debug)]
 pub struct Fence {
     pub ch: u8,
-    pub len: usize,
+    pub run: usize,
     pub rest: usize,
+}
+
+#[derive(Debug)]
+pub struct Split {
+    pub body: String,
+    pub progress: Vec<String>,
+    pub ends_with_progress: bool,
 }
 
 // `\s` / `trim()` white space, ASCII form (KD-1).
@@ -102,7 +109,7 @@ pub fn is_separator(t: &[u8], a: usize, b: usize) -> bool {
         hi -= 1;
     }
     let mut c = lo;
-    loop {
+    while c <= hi {
         let mut e = c;
         while e < hi && t[e] != b'|' {
             e += 1;
@@ -115,18 +122,18 @@ pub fn is_separator(t: &[u8], a: usize, b: usize) -> bool {
         }
         c = e + 1;
     }
+    false
 }
 
 // FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/ : `.` stops at \r, U+2028, U+2029 (\n never occurs in a line), so a line
 // whose rest holds one of them is no fence.
-pub fn fence(t: &[u8], a: usize, b: usize) -> Fence {
-    let none = Fence { ch: 0, len: 0, rest: b };
+pub fn fence(t: &[u8], a: usize, b: usize) -> Option<Fence> {
     let mut i = a;
     while i < b && i - a < 3 && t[i] == b' ' {
         i += 1;
     }
     if i == b || (t[i] != b'`' && t[i] != b'~') {
-        return none;
+        return None;
     }
     let ch = t[i];
     let mut j = i;
@@ -134,16 +141,16 @@ pub fn fence(t: &[u8], a: usize, b: usize) -> Fence {
         j += 1;
     }
     if j - i < 3 {
-        return none;
+        return None;
     }
     let mut k = j;
     while k < b {
         if t[k] == 13 || (t[k] == 0xE2 && k + 2 < b && t[k + 1] == 0x80 && (t[k + 2] == 0xA8 || t[k + 2] == 0xA9)) {
-            return none;
+            return None;
         }
         k += 1;
     }
-    Fence { ch, len: j - i, rest: j }
+    Some(Fence { ch, run: j - i, rest: j })
 }
 
 // LIST = /^(?:[-*+]|\d{1,9}[.)]) /
@@ -175,6 +182,14 @@ pub fn punct_len(t: &[u8], i: usize, b: usize) -> usize {
     0
 }
 
+// a piece of an inline split: body when it is the first piece of an unmarked line
+pub fn piece(first: bool, start: usize, end: usize) -> Item {
+    if first {
+        return Item::Body(start, end, false);
+    }
+    Item::Progress(start, end)
+}
+
 // splitInline(text.slice(a, b)) then scan's forEach: INLINE = /[.!?。…] › /g; each piece ends after its mark
 // character; the first piece is body unless the line was marked.
 pub fn split_inline(mut items: Vec<Item>, t: &[u8], a: usize, b: usize, marked: bool) -> Vec<Item> {
@@ -184,8 +199,7 @@ pub fn split_inline(mut items: Vec<Item>, t: &[u8], a: usize, b: usize, marked: 
     while k < b {
         let p = punct_len(t, k, b);
         if p > 0 && k + p + 1 <= b && t[k + p] == b' ' && is_mark(t, k + p + 1, b) {
-            let kind = if first { BODY } else { PROGRESS };
-            items.push(Item { kind, start: from, end: k + p });
+            items.push(piece(first, from, k + p));
             first = false;
             from = k + p + 5;
             k = from;
@@ -193,8 +207,7 @@ pub fn split_inline(mut items: Vec<Item>, t: &[u8], a: usize, b: usize, marked: 
             k += 1;
         }
     }
-    let kind = if first { BODY } else { PROGRESS };
-    items.push(Item { kind, start: from, end: b });
+    items.push(piece(first, from, b));
     items
 }
 
@@ -212,52 +225,55 @@ pub fn scan(text: &str, streaming: bool) -> Vec<Item> {
     let t = text.as_bytes();
     let n = t.len();
     let mut items: Vec<Item> = Vec::new();
-    let mut fence_ch: u8 = 0;
-    let mut fence_len: usize = 0;
+    let mut opened: Option<Fence> = None;
     let mut in_table = false;
     let mut a = 0;
-    loop {
+    while a <= n {
         let b = line_end(t, a);
         let last = b == n;
-        if fence_len > 0 {
-            let close = fence(t, a, b);
-            if close.len > 0 && close.ch == fence_ch && close.len >= fence_len && is_blank(t, close.rest, b) {
-                fence_len = 0;
+        match opened {
+            Some(open) => {
+                match fence(t, a, b) {
+                    Some(close) => {
+                        if close.ch == open.ch && close.run >= open.run && is_blank(t, close.rest, b) {
+                            opened = None;
+                        }
+                    }
+                    None => {}
+                }
+                items.push(Item::Body(a, b, true));
             }
-            items.push(Item { kind: FENCED, start: a, end: b });
-        } else {
-            let open = fence(t, a, b);
-            if open.len > 0 {
-                fence_ch = open.ch;
-                fence_len = open.len;
-                in_table = false;
-                items.push(Item { kind: FENCED, start: a, end: b });
-            } else {
-                let indented = a < b && (t[a] == b' ' || t[a] == b'\t');
-                let mut table = false;
-                if !has_byte(t, a, b, b'|') {
+            None => match fence(t, a, b) {
+                Some(open) => {
+                    opened = Some(open);
                     in_table = false;
-                } else if !indented
-                    && (is_separator(t, a, b) || (!last && is_separator(t, b + 1, line_end(t, b + 1))) || in_table)
-                {
-                    in_table = true;
-                    table = true;
+                    items.push(Item::Body(a, b, true));
                 }
-                if table || indented || (a < b && (t[a] == b'>' || t[a] == b'|')) || is_list(t, a, b) {
-                    items.push(Item { kind: BODY, start: a, end: b });
-                } else if streaming && last && b - a == 3 && t[a] == 0xE2 && t[a + 1] == 0x80 && t[a + 2] == 0xBA {
-                    items.push(Item { kind: HIDDEN, start: a, end: a });
-                } else {
-                    let marked = is_mark(t, a, b);
-                    items = split_inline(items, t, if marked { a + 4 } else { a }, b, marked);
+                None => {
+                    let indented = a < b && (t[a] == b' ' || t[a] == b'\t');
+                    let mut table = false;
+                    if !has_byte(t, a, b, b'|') {
+                        in_table = false;
+                    } else if !indented
+                        && (is_separator(t, a, b) || (!last && is_separator(t, b + 1, line_end(t, b + 1))) || in_table)
+                    {
+                        in_table = true;
+                        table = true;
+                    }
+                    if table || indented || (a < b && (t[a] == b'>' || t[a] == b'|')) || is_list(t, a, b) {
+                        items.push(Item::Body(a, b, false));
+                    } else if streaming && last && b - a == 3 && t[a] == 0xE2 && t[a + 1] == 0x80 && t[a + 2] == 0xBA {
+                        items.push(Item::Hidden);
+                    } else {
+                        let marked = is_mark(t, a, b);
+                        items = split_inline(items, t, if marked { a + 4 } else { a }, b, marked);
+                    }
                 }
-            }
-        }
-        if last {
-            return items;
+            },
         }
         a = b + 1;
     }
+    items
 }
 
 // the span of an item lies in the text (always true; the Pruv port tests it before reading the bytes)
@@ -265,14 +281,46 @@ pub fn span_ok(t: &[u8], s: usize, e: usize) -> bool {
     s <= e && e <= t.len()
 }
 
+// the text span an item carries
+pub fn span_of(item: Item) -> Option<Span> {
+    match item {
+        Item::Body(start, end, _) => Some(Span { start, end }),
+        Item::Progress(start, end) => Some(Span { start, end }),
+        Item::Hidden => None,
+    }
+}
+
 // blank(item): a body line (not fenced) that trims to nothing
-pub fn blank_item(t: &[u8], kind: i64, s: usize, e: usize) -> bool {
-    kind == BODY && span_ok(t, s, e) && is_blank(t, s, e)
+pub fn blank_item(t: &[u8], item: Item) -> bool {
+    match item {
+        Item::Body(s, e, fenced) => !fenced && span_ok(t, s, e) && is_blank(t, s, e),
+        Item::Progress(_, _) => false,
+        Item::Hidden => false,
+    }
 }
 
 // a kept line that trims to nothing (fenced lines too: TS `line.trim()` in lines.some / shift / pop)
-pub fn blank_line(t: &[u8], s: usize, e: usize) -> bool {
-    span_ok(t, s, e) && is_blank(t, s, e)
+pub fn blank_line(t: &[u8], item: Item) -> bool {
+    match span_of(item) {
+        Some(sp) => span_ok(t, sp.start, sp.end) && is_blank(t, sp.start, sp.end),
+        None => true,
+    }
+}
+
+pub fn is_progress(item: Item) -> bool {
+    match item {
+        Item::Progress(_, _) => true,
+        Item::Body(_, _, _) => false,
+        Item::Hidden => false,
+    }
+}
+
+pub fn is_hidden(item: Item) -> bool {
+    match item {
+        Item::Hidden => true,
+        Item::Body(_, _, _) => false,
+        Item::Progress(_, _) => false,
+    }
 }
 
 // lines[lo..hi] joined by '\n' (TS lines.join('\n'))
@@ -281,7 +329,10 @@ pub fn join_lines(text: &str, lines: &[Item], lo: usize, hi: usize) -> String {
     let mut cap = 0;
     let mut i = lo;
     while i < hi {
-        cap += lines[i].end - lines[i].start + 1;
+        match span_of(lines[i]) {
+            Some(sp) => cap += sp.end - sp.start + 1,
+            None => {}
+        }
         i += 1;
     }
     let mut out = String::with_capacity(cap);
@@ -290,8 +341,13 @@ pub fn join_lines(text: &str, lines: &[Item], lo: usize, hi: usize) -> String {
         if i > lo {
             out.push('\n');
         }
-        if span_ok(t, lines[i].start, lines[i].end) {
-            out.push_str(&text[lines[i].start..lines[i].end]);
+        match span_of(lines[i]) {
+            Some(sp) => {
+                if span_ok(t, sp.start, sp.end) {
+                    out.push_str(&text[sp.start..sp.end]);
+                }
+            }
+            None => {}
         }
         i += 1;
     }
@@ -310,17 +366,18 @@ pub fn body_of(text: &str, items: &[Item]) -> String {
     let mut any_text = false;
     let mut i = 0;
     while i < count {
-        if items[i].kind == PROGRESS {
+        let item = items[i];
+        if is_progress(item) {
             gap = true;
             i += 1;
-        } else if items[i].kind == HIDDEN {
+        } else if is_hidden(item) {
             i += 1;
-        } else if blank_item(t, items[i].kind, items[i].start, items[i].end) {
-            let mut j = i;
-            while j < count && blank_item(t, items[j].kind, items[j].start, items[j].end) {
+        } else if blank_item(t, item) {
+            let mut j = i + 1;
+            while j < count && blank_item(t, items[j]) {
                 j += 1;
             }
-            if (i > 0 && items[i - 1].kind == PROGRESS) || (j < count && items[j].kind == PROGRESS) {
+            if (i > 0 && is_progress(items[i - 1])) || (j < count && is_progress(items[j])) {
                 i = j;
             } else {
                 while i < j {
@@ -336,22 +393,22 @@ pub fn body_of(text: &str, items: &[Item]) -> String {
         } else {
             run = 0;
             if gap && any_text {
-                lines.push(Item { kind: BODY, start: 0, end: 0 });
+                lines.push(Item::Body(0, 0, false));
             }
             gap = false;
-            lines.push(items[i]);
-            if !blank_line(t, items[i].start, items[i].end) {
+            lines.push(item);
+            if !blank_line(t, item) {
                 any_text = true;
             }
             i += 1;
         }
     }
     let mut lo = 0;
-    while lo < lines.len() && blank_line(t, lines[lo].start, lines[lo].end) {
+    while lo < lines.len() && blank_line(t, lines[lo]) {
         lo += 1;
     }
     let mut hi = lines.len();
-    while hi > lo && blank_line(t, lines[hi - 1].start, lines[hi - 1].end) {
+    while hi > lo && blank_line(t, lines[hi - 1]) {
         hi -= 1;
     }
     join_lines(text, &lines, lo, hi)
@@ -362,44 +419,45 @@ pub fn ends_of(text: &str, items: &[Item]) -> bool {
     let t = text.as_bytes();
     let mut i = items.len();
     while i > 0 {
-        if items[i - 1].kind != HIDDEN && !blank_item(t, items[i - 1].kind, items[i - 1].start, items[i - 1].end) {
-            return items[i - 1].kind == PROGRESS;
+        let item = items[i - 1];
+        if !is_hidden(item) && !blank_item(t, item) {
+            return is_progress(item);
         }
         i -= 1;
     }
     false
 }
 
-// stripMarkers: every body line and progress piece, joined by '\n'
+// stripMarkers: every body line and progress piece, joined by '\n' (not streaming, so nothing is hidden)
 pub fn strip_markers(text: &str) -> String {
     let items = scan(text, false);
     join_lines(text, &items, 0, items.len())
 }
 
-pub fn split_progress_body(text: &str, streaming: bool) -> String {
-    body_of(text, &scan(text, streaming))
-}
-
-pub fn split_progress_ends(text: &str, streaming: bool) -> bool {
-    ends_of(text, &scan(text, streaming))
-}
-
-// ------------------------------------------------------------------ ENTRIES (rs/llvm: wait, Vec<String> has no C ABI)
 // splitProgress progress: the progress pieces that do not trim to nothing
 pub fn progress_of(text: &str, items: &[Item]) -> Vec<String> {
     let t = text.as_bytes();
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
     while i < items.len() {
-        let it = items[i];
-        if it.kind == PROGRESS && span_ok(t, it.start, it.end) && !is_blank(t, it.start, it.end) {
-            out.push(String::from(&text[it.start..it.end]));
+        match items[i] {
+            Item::Progress(s, e) => {
+                if span_ok(t, s, e) && !is_blank(t, s, e) {
+                    out.push(String::from(&text[s..e]));
+                }
+            }
+            Item::Body(_, _, _) => {}
+            Item::Hidden => {}
         }
         i += 1;
     }
     out
 }
 
-pub fn split_progress_progress(text: &str, streaming: bool) -> Vec<String> {
-    progress_of(text, &scan(text, streaming))
+pub fn split_progress(text: &str, streaming: bool) -> Split {
+    let items = scan(text, streaming);
+    let body = body_of(text, &items);
+    let progress = progress_of(text, &items);
+    let ends_with_progress = ends_of(text, &items);
+    Split { body, progress, ends_with_progress }
 }

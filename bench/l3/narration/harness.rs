@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-AA harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (the progress entry is a bare Vec<String> result on both backends, LG-27).
-// The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text). A Pruv String result is read through @SB@:
-// `.as_bytes()` on rs/rust, `.as_slice()` of the PruvText the rs/llvm entry returns.
+// LMAP-ACX harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes
+// (alternating); `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the max RSS
+// of that process). The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is empty).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,9 +11,19 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -25,30 +34,23 @@ fn unhex(h: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn hx(s: &[u8]) -> String { s.iter().map(|b| format!("{b:02x}")).collect() }
-fn words(v: Vec<String>) -> String {
-    let mut out = String::from("W");
-    for (k, w) in v.iter().enumerate() {
-        if k > 0 { out.push(','); }
-        out.push_str(&hx(w.as_bytes()));
-    }
-    out
+// S 0 hex   stripMarkers(text)                  -> S<hex>
+// P s hex   splitProgress(text, s), s = streaming -> S<body hex>;W<progress hex>,..;B<endsWithProgress>
+macro_rules! split_out {
+    ($r:expr) => {{
+        let r = $r;
+        let words: Vec<String> = r.progress.iter().map(|w| hx(w.as_str().as_bytes())).collect();
+        format!("S{};W{};B{}", hx(r.body.as_str().as_bytes()), words.join(","), r.ends_with_progress as u8)
+    }};
 }
-fn flag(b: bool) -> String { if b { "B1".into() } else { "B0".into() } }
-
-// S 0 hex   stripMarkers(text)
-// B s hex   splitProgress(text, s).body
-// E s hex   splitProgress(text, s).endsWithProgress
-// P s hex   splitProgress(text, s).progress
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     let s = w[1] == "1";
     let t = unhex(w[2]);
     let (h, p) = match w[0] {
-        "S" => ("S".to_string() + &hx(hand::strip_markers(&t).as_bytes()), "S".to_string() + &hx(sol::strip_markers(&t)@SB@)),
-        "B" => ("S".to_string() + &hx(hand::split_progress_body(&t, s).as_bytes()), "S".to_string() + &hx(sol::split_progress_body(&t, s)@SB@)),
-        "E" => (flag(hand::split_progress_ends(&t, s)), flag(sol::split_progress_ends(&t, s))),
-        "P" => (words(hand::split_progress_progress(&t, s)),
-                words(sol::split_progress_progress(&t, s))),
+        "S" => ("S".to_string() + &hx(hand::strip_markers(&t).as_bytes()),
+                "S".to_string() + &hx(sol::strip_markers(&t).as_str().as_bytes())),
+        "P" => (split_out!(hand::split_progress(&t, s)), split_out!(sol::split_progress(&t, s))),
         _ => panic!("bad case {line}"),
     };
     format!("{h}\t{p}")
@@ -89,33 +91,55 @@ fn inputs(n: usize) -> Vec<String> {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
+fn run_lane(lane: &str, it: &[String]) -> u64 {
+    macro_rules! strip {
+        ($m:ident) => { it.iter().map(|t| $m::strip_markers(black_box(t)).as_str().len() as u64).sum() };
+    }
+    macro_rules! split {
+        ($m:ident) => {
+            it.iter().map(|t| {
+                let r = $m::split_progress(black_box(t), false);
+                (r.body.as_str().len() + r.progress.len()) as u64 + r.ends_with_progress as u64
+            }).sum()
+        };
+    }
+    match lane {
+        "strip_hand" => strip!(hand),
+        "strip_pruv" => strip!(sol),
+        "split_hand" => split!(hand),
+        "split_pruv" => split!(sol),
+        _ => panic!("bad lane {lane}"),
+    }
+}
+
 fn perf(rounds: usize, n: usize) {
     let it = inputs(n);
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("strip_hand", Box::new(|| (0..n).map(|i| hand::strip_markers(black_box(&it[i])).len() as u64).sum())),
-        ("strip_pruv", Box::new(|| (0..n).map(|i| sol::strip_markers(black_box(&it[i]))@SB@.len() as u64).sum())),
-        ("body_hand", Box::new(|| (0..n).map(|i| hand::split_progress_body(black_box(&it[i]), false).len() as u64).sum())),
-        ("body_pruv", Box::new(|| (0..n).map(|i| sol::split_progress_body(black_box(&it[i]), false)@SB@.len() as u64).sum())),
-        ("ends_hand", Box::new(|| (0..n).map(|i| hand::split_progress_ends(black_box(&it[i]), true) as u64).sum())),
-        ("ends_pruv", Box::new(|| (0..n).map(|i| sol::split_progress_ends(black_box(&it[i]), true) as u64).sum())),
-        ("progress_hand", Box::new(|| (0..n).map(|i| hand::split_progress_progress(black_box(&it[i]), false).len() as u64).sum())),
-        ("progress_pruv", Box::new(|| (0..n).map(|i| sol::split_progress_progress(black_box(&it[i]), false).len() as u64).sum())),
-    ];
-    for (name, f) in lanes.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
-            let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+    for lane in ["strip", "split"] {
+        let names = [format!("{lane}_hand"), format!("{lane}_pruv")];
+        let mut times = [Vec::new(), Vec::new()];
+        let mut sums = [0u64; 2];
+        for k in 0..2 { black_box(run_lane(&names[k], &it)); }
+        for r in 0..rounds {
+            for j in 0..2 {
+                let k = (r + j) % 2;
+                let t = Instant::now();
+                sums[k] = black_box(run_lane(&names[k], &it));
+                times[k].push(t.elapsed().as_nanos());
+            }
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / n as f64);
+        for k in 0..2 {
+            println!("{{\"lane\":\"{}\",\"n\":{n},\"median_ns\":{},\"check\":{}}}", names[k], median(times[k].clone()), sums[k]);
+        }
     }
+}
+
+fn mem(n: usize, lane: &str) {
+    let it = inputs(n);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    let live0 = LIVE.load(Ordering::Relaxed);
+    PEAK.store(live0, Ordering::Relaxed);
+    black_box(run_lane(lane, &it));
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - live0);
 }
 
 fn main() {
@@ -126,6 +150,7 @@ fn main() {
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "mem" => mem(args[2].parse().unwrap(), &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> | mem <n> <lane>"),
     }
 }
