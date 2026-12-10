@@ -1,60 +1,94 @@
-"""LMAP-J runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-J / LMAP-AAE runner: generated cases (boundaries + random + fixed) judged by Node on the Lair sources at
+dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm; a structure check; mutants of root.pruv; a small perf
+cell (M/L) against hand. The Lair repo is $LAIR_REPO (default ~/Projects/lair), or --lair-copy DIR (DIR/src/...).
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--lair-copy DIR] [--pruvc PATH]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '657ef63e'
-LAIR_FILES = ['src/desktop/transfer/settings-compare.ts', 'src/desktop/targets/window-registry.ts']
+REPO = HERE.parents[2]
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
+SETTINGS = 'src/desktop/transfer/settings-compare.ts'
+REGISTRY = 'src/desktop/targets/window-registry.ts'
+LAIR_FILES = [SETTINGS, REGISTRY]
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n').
+RANGES = [
+    (SETTINGS, 1, 1, '0ee6821b0e7612a44e8455af5ccef6c722c9cf36c1df32f6def7f2c4eaf26fe1'),
+    (SETTINGS, 14, 14, '2515ac3ec210532b7fc29d4516e9056b1bc0f468c6aada6174400c8b76813243'),
+    (SETTINGS, 23, 28, 'd0ec85f79a14419d367843a07156ca0da4e922061aae56d2feb635fb5cdb0d3c'),
+    (SETTINGS, 30, 36, '5d8a4feb4b7d4e34c018d94b42de732d0d5aaea82917e72e82b27b008f6df290'),
+    (SETTINGS, 39, 44, 'ede35a5a44e91ba92282440cf3c91c6296092fccf11b90f43fc5b44f73d4a28e'),
+    (SETTINGS, 129, 130, 'c2b4d556ccba3f03e7cafd93df2bdb7b154fdd006ed188f4f2b124c59b684da3'),
+    (REGISTRY, 28, 41, '3cab702399861a2326f03d98f1830c2bd83feb47f5ad9353223a4eba7f3c42f7'),
+    (REGISTRY, 44, 54, '7aabf273822893fd5603d70411a0fc679498d69e07d11799130de77f23b93334'),
+    (REGISTRY, 56, 64, 'fa1619c95aba38bd705f3ff891d8c5177f10bcf5b964dc167c632ba9ad3f8c0b'),
+    (REGISTRY, 88, 91, '9bdfd8783a7d83857cb1838907c894d28263312628fb99d8541561727f14599a'),
+    (REGISTRY, 98, 104, 'c9e6fdafcb60fda0aa3a6ac1d022b34a0d2d2d75e5a6b62e839099b90f9956ed'),
+    (REGISTRY, 110, 117, '23653a7b9d99f5a67d442f7e0ef41cc05cfb80f3fa779a83525bdf2d61aa64d0'),
+    (REGISTRY, 135, 143, '516d9f1807ae761b5a3c98636db650506302865a0676774db3934d297ffa22ef'),
+]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--sizes', default='10000,1000000', help='perf n for the M and L cells')
-ap.add_argument('--lair-copy', help='a folder holding the two LAIR_FILES at LAIR_COMMIT (for lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help='a dir that already holds LAIR_FILES at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--pruvc', help='pruvc-rs binary (default: this tree, or PRUVC_RS)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
+pruvc = args.pruvc or os.environ.get('PRUVC_RS')
+if pruvc:
+    g.COMPILERS['rs'] = [pruvc]
 FLAGS = ['--manifest', str(HERE / 'pruv.json')]
 
-# The settings file's one value import pulls the backend store; the judge never reaches sameValue (no snapshot rows).
-KEYS_IMPORT = "import { sameValue } from '../../backend/settings-compare/keys';"
+# The settings file's one value import (line 1) pulls the backend store; the judge never reaches sameValue (no
+# snapshot rows), so that checked line is replaced by a stub.
 KEYS_STUB = "const sameValue = (_a: unknown, _b: unknown): boolean => { throw new Error('sameValue is not judged'); };"
-# KD-1 (README.md): a self-replacing activate leaves an `order` rank for a contents that has no entry any more.
-KD1_OLD = '    if (rank !== undefined) order.set(ctx.contentsId, rank);'
-KD1_NEW = '    if (rank !== undefined && entries.has(ctx.contentsId)) order.set(ctx.contentsId, rank);'
+KEYS_LINE = 1
+# KD-1 (README.md): a self-replacing activate leaves an `order` rank for a contents that has no entry any more. The
+# spec copy adds a condition after this token on this line.
+KD1_LINE, KD1_AFTER, KD1_ADD = 115, 'rank !== undefined', ' && entries.has(ctx.contentsId)'
 
 
 # ---------------------------------------------------------------- cases
+def source_text(path):
+    if args.lair_copy:
+        return (Path(args.lair_copy) / path).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{path}'], capture_output=True, text=True,
+                          check=True).stdout
+
+
 def lair_copy():
-    """The two files as of LAIR_COMMIT (git show, or --lair-copy), the keys import stubbed, plus spec/ with KD-1 fixed."""
+    """The two files as of LAIR_COMMIT with every judged range checked by number and sha256, the keys import stubbed,
+    plus spec/ with KD-1 fixed."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
-    for f in LAIR_FILES:
-        if args.lair_copy:
-            text = (Path(args.lair_copy) / f).read_text()
-        else:
-            p = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True, check=True)
-            text = p.stdout
-        if f.endswith('settings-compare.ts'):
-            assert text.count(KEYS_IMPORT) == 1
-            text = text.replace(KEYS_IMPORT, KEYS_STUB)
-        (dst / f).parent.mkdir(parents=True, exist_ok=True)
-        (dst / f).write_text(text)
-        if f.endswith('window-registry.ts'):
-            assert text.count(KD1_OLD) == 1
-            (dst / 'spec').mkdir(exist_ok=True)
-            (dst / 'spec/window-registry.ts').write_text(text.replace(KD1_OLD, KD1_NEW))
+    lines = {path: source_text(path).split('\n') for path in LAIR_FILES}
+    for path, first, last, digest in RANGES:
+        text = '\n'.join(lines[path][first - 1:last])
+        assert hashlib.sha256(text.encode()).hexdigest() == digest, (path, first, last)
+    lines[SETTINGS][KEYS_LINE - 1] = KEYS_STUB
+    for path in LAIR_FILES:
+        (dst / path).parent.mkdir(parents=True, exist_ok=True)
+        (dst / path).write_text('\n'.join(lines[path]))
+    spec_lines = list(lines[REGISTRY])
+    assert spec_lines[KD1_LINE - 1].count(KD1_AFTER) == 1
+    spec_lines[KD1_LINE - 1] = spec_lines[KD1_LINE - 1].replace(KD1_AFTER, KD1_AFTER + KD1_ADD)
+    (dst / 'spec').mkdir()
+    (dst / 'spec/window-registry.ts').write_text('\n'.join(spec_lines))
+    print(f'source: {sum(b - a + 1 for _, a, b, _ in RANGES)} lines in {len(RANGES)} ranges match {LAIR_COMMIT}')
     return dst
 
 
@@ -158,29 +192,96 @@ def gen_cases():
     return cases
 
 
+def fixed_cases():
+    """Inputs the generators rarely or never make (GAPS LMAPWXWY-T1)."""
+    out = []
+    E = lambda op, a=0, b=0, c=0, d=0, s='': {'op': op, 'a': a, 'b': b, 'c': c, 'd': d, 's': s}
+
+    def peer(phase='connected', features=('settings-compare',), permission='full'):
+        out.append({'p': 'S', 'local': False, 'present': True, 'phase': phase, 'features': list(features),
+                    'permission': permission, 'participant': False})
+
+    def reg(*events):
+        out.append({'p': 'R', 'events': list(events)})
+
+    def around(word):
+        for b in range(32):
+            ch = chr(b)
+            yield from (ch + word, word[:3] + ch + word[3:], word + ch)
+
+    for v in around('connected'):
+        peer(phase=v)
+    for v in around('full'):
+        peer(permission=v)
+    for v in around('settings-compare'):
+        peer(features=[v])
+        peer(features=['files', v, 'settings-compare'])
+    for code in ('computer-disconnected', 'computer-not-found', 'computer-version-mismatch', 'remote-denied'):
+        for v in around(code):
+            out.append({'p': 'E', 'app': v, 'serr': 2 if code != 'remote-denied' else 0, 'isNull': False})
+    for target in ('local', 'host-a', 'host-b'):
+        for v in around(target):
+            reg(E(0, 1, 1, s=target), E(6, c=1, s=v), E(0, 2, 2, s=v), E(6, c=1, s=target), E(6, c=1, s=v))
+    peer(features=[])
+    peer(features=['settings-compare'])
+    peer(features=['settings-compare\0'])
+    reg()
+    reg(E(6))
+    reg(E(0, 1, 1, 1, s='local'), E(6), E(6, c=1, s='local'))                    # staged is never last focused
+    reg(E(0, 1, 1, 0), E(0, 2, 2, 1), E(3, 2, 2, -1), E(6))                      # activate, replacing none
+    reg(E(0, 1, 1, 0), E(0, 2, 2, 1), E(3, 2, 2, 9, 1), E(6), E(7, 1, 1))        # replacing a stale page id
+    reg(E(0, 1, 1, 0), E(0, 2, 2, 1), E(3, 2, 2, 1, 7), E(6), E(7, 1, 1))        # replacing a foreign contents
+    reg(E(0, 1, 1, 1), E(3, 1, 1, 1, 1), E(6), E(7, 1, 1))                       # replacing itself (KD-1)
+    reg(E(0, 1, 1, 0), E(2, 5), E(6))                                            # focus a window with no page
+    reg(E(0, 1, 1, 0), E(0, 2, 2, 0), E(0, 1, 1, 0), E(6), E(7, 1, 1), E(7, 3, 1), E(7, 1, 2))  # re-add
+    reg(E(0, 1, 1, 0), E(0, 1, 1, 0), E(0, 1, 2, 0), E(6))
+    big = 2 ** 53 - 1
+    for i in (1, big):
+        reg(E(0, i, i, 1), E(7, 1, i), E(3, 1, i, -1), E(2, i), E(6), E(4, b=i), E(7, 1, i), E(6))
+        reg(E(0, i, i, 0), E(5, i), E(6), E(1, b=i), E(7, 1, i))
+        reg(E(7, i, i), E(3, i, i, i, i), E(1, b=i), E(4, b=i), E(5, i), E(6))
+    return out
+
+
 def hx(s):
     return '-' if not s else s.encode().hex()
 
 
-def joined(words):
-    text, ends = '', []
-    for w in words:
-        text += w
-        ends.append(str(len(text.encode())))
-    return text, ','.join(ends) or '-'
+def event_token(e):
+    """The harness spelling of one judge event: op,window,contents,page,target,replacing page,replacing contents."""
+    op, a, b, c_, d, s = (e[k] for k in 'op a b c d s'.split())
+    window = contents = page = 0
+    target, rep = '', (-1, 0)
+    if op == 0:
+        name, window, contents, target = ('AddStaged' if c_ == 1 else 'Add'), a, b, s
+    elif op == 1:
+        name, contents = 'Remove', b
+    elif op == 2:
+        name, window = 'Focus', a
+    elif op == 3:
+        name, page, contents = 'Activate', a, b
+        if c_ >= 0:
+            rep = (c_, d)
+    elif op == 4:
+        name, contents = 'DestroyContents', b
+    elif op == 5:
+        name, window = 'DestroyWindow', a
+    elif op == 6:
+        name, target = ('LastFocusedOf', s) if c_ == 1 else ('LastFocused', '')
+    else:
+        assert op == 7
+        name, page, contents = 'IsLive', a, b
+    return f'{name},{window},{contents},{page},{hx(target)},{rep[0]},{rep[1]}'
 
 
 def harness_line(cs):
     if cs['p'] == 'S':
-        text, ends = joined(cs['features'] or [])
-        return ' '.join(['S', str(int(cs['local'])), str(int(cs['present'])), hx(cs['phase']), hx(text), ends,
-                         hx(cs['permission'] or ''), str(int(cs['participant']))])
+        features = cs['features'] or []
+        return ' '.join(['S', str(int(cs['local'])), str(int(cs['present'])), hx(cs['phase']), hx(cs['permission'] or ''),
+                         str(int(cs['participant'])), str(len(features))] + [hx(f) for f in features])
     if cs['p'] == 'E':
         return f"E {hx(cs['app'] or '')} {cs['serr']}"
-    ev = cs['events']
-    text, ends = joined([e['s'] for e in ev])
-    col = lambda k: ','.join(str(e[k]) for e in ev) or '-'
-    return ' '.join(['R', col('op'), col('a'), col('b'), col('c'), col('d'), hx(text), ends])
+    return ' '.join(['R', str(len(cs['events']))] + [event_token(e) for e in cs['events']])
 
 
 def build(backend, src, tag):
@@ -191,7 +292,8 @@ def build(backend, src, tag):
         return None, built['errors'] or built['stderr']
     extra = []
     if built['ll']:
-        extra, err = g.build_llvm_objects(built['ll'], 'transfer', str(out))
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        extra, err = llvm_lto.host_objects(g.RUSTC, clang, built['ll'], REPO / 'pruvc/runtime.c', str(out), 'gen')
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
@@ -206,6 +308,10 @@ def build(backend, src, tag):
 
 def judged_cases():
     cases = gen_cases()
+    fixed = fixed_cases()
+    by = {p: sum(cs['p'] == p for cs in cases) for p in 'SER'}
+    print(f'cases: {len(cases)} generated {by} + {len(fixed)} fixed')
+    cases += fixed
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -258,24 +364,50 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('phase_any', '  if !present || !same(phase, "connected") {\n    return Err(SettingsError::PeerOffline);',
+    ('phase_any', '  if !present || !string_eq(phase, "connected") {\n    return Err(SettingsError::PeerOffline);',
      '  if !present {\n    return Err(SettingsError::PeerOffline);'),
     ('feature_skip', '  if !includes(features, "settings-compare") {\n    return Err(SettingsError::PeerOutdated);',
      '  if len(features) == 0 {\n    return Err(SettingsError::PeerOutdated);'),
-    ('participant_ok', '  if !same(permission, "full") || participant {', '  if !same(permission, "full") {'),
+    ('participant_ok', '  if !string_eq(permission, "full") || participant {', '  if !string_eq(permission, "full") {'),
     ('local_peer', '  if local {\n    return Err(SettingsError::PeerOffline);\n  }\n', ''),
-    ('includes_last', '    if same(vec_get::<String>(list, i), value) {\n      return true;\n    }\n    i = i + 1;',
-     '    if same(vec_get::<String>(list, i), value) && i + 1 == len(list) {\n      return true;\n    }\n    i = i + 1;'),
-    ('error_order', '  match settings_error {\n    Some(e) => { return e; }', '  match settings_error {\n    Some(e) => { return SettingsError::Failed; }'),
-    ('denied_code', '  if same(app_code, "remote-denied") {\n    return SettingsError::Denied;',
-     '  if same(app_code, "remote-denied") {\n    return SettingsError::Failed;'),
-    ('focus_strict', '      reg.sequence = reg.sequence + 1;\n      let next: i64 = reg.sequence;',
-     '      let next: i64 = reg.sequence;'),
-    ('tie_last', 'vec_get::<Entry>(reg.entries, i).rank > best_rank {', 'vec_get::<Entry>(reg.entries, i).rank >= best_rank {'),
-    ('no_inherit', '        if let Some(v) = rank { e.rank = v; }\n', ''),
-    ('keep_replaced', '      if vec_get::<Entry>(reg.entries, j).page_id == r.page_id {\n        remove(inout reg, r.contents_id);\n      }\n', ''),
-    ('staged_listed', '    if wanted && !vec_get::<Entry>(reg.entries, i).staged && ', '    if wanted && '),
-    ('readd_keeps', '  remove(inout reg, contents_id);\n  reg.sequence = reg.sequence + 1;', '  reg.sequence = reg.sequence + 1;'),
+    ('includes_last', '    if string_eq(vec_get::<String>(list, i), value) {\n      return true;',
+     '    if string_eq(vec_get::<String>(list, i), value) && i + 1 == len(list) {\n      return true;'),
+    ('error_order', '    Some(e) => { return e; }', '    Some(e) => { return SettingsError::Failed; }'),
+    ('denied_code', '  if string_eq(app_code, "remote-denied") {\n    return SettingsError::Denied;',
+     '  if string_eq(app_code, "remote-denied") {\n    return SettingsError::Failed;'),
+    ('focus_strict', '        self.sequence = self.sequence + 1;\n        let next: u64 = self.sequence;',
+     '        let next: u64 = self.sequence;'),
+    ('tie_last', 'e.rank > best_rank {', 'e.rank >= best_rank {'),
+    ('no_inherit', '          if let Some(v) = rank { e.rank = v; }\n', ''),
+    ('keep_replaced', '        if vec_get::<Entry>(self.entries, j).page_id == r.page_id {\n          self.remove(r.contents_id);\n        }\n', ''),
+    ('staged_listed', 'if wanted && !e.staged && ', 'if wanted && '),
+    ('readd_keeps', '    self.remove(contents_id);\n    self.sequence = self.sequence + 1;', '    self.sequence = self.sequence + 1;'),
+    # LMAP-AAE
+    # `find` returning the last match is equivalent (`add` removes the contents first, so ids are unique); this one
+    # makes `find` miss the newest entry.
+    ('find_skips_newest', '      if vec_get::<Entry>(self.entries, i).contents_id == contents_id {',
+     '      if vec_get::<Entry>(self.entries, i).contents_id == contents_id && i + 1 < len(self.entries) {'),
+    ('staged_last_of_target', 'if wanted && !e.staged && ', 'if wanted && (!e.staged || has_target) && '),
+    ('readd_same_page_id', '    self.next_page_id = self.next_page_id + 1;\n    let page_id',
+     '    if !is_some(self.find(contents_id)) {\n      self.next_page_id = self.next_page_id + 1;\n    }\n    let page_id'),
+    ('rank_after_remove', """        rank = Some(vec_get::<Entry>(self.entries, j).rank);
+        if vec_get::<Entry>(self.entries, j).page_id == r.page_id {
+          self.remove(r.contents_id);
+        }
+""", """        if vec_get::<Entry>(self.entries, j).page_id == r.page_id {
+          self.remove(r.contents_id);
+        }
+        if let Some(m) = self.find(r.contents_id) {
+          rank = Some(vec_get::<Entry>(self.entries, m).rank);
+        }
+"""),
+    ('not_found_outdated', """  if string_eq(app_code, "computer-disconnected") || string_eq(app_code, "computer-not-found") {
+    return SettingsError::PeerOffline;
+  }
+  if string_eq(app_code, "computer-version-mismatch") {""", """  if string_eq(app_code, "computer-disconnected") {
+    return SettingsError::PeerOffline;
+  }
+  if string_eq(app_code, "computer-version-mismatch") || string_eq(app_code, "computer-not-found") {"""),
 ]
 
 
@@ -306,7 +438,7 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- perf (smoke)
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, HERE / 'root.pruv', f'rs_{backend}')
@@ -320,16 +452,59 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand; '
+              f'Pruv/hand allocs and peak heap bytes of one run)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<12} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                print(f"  {lane[:-5]:<10} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs']}/{h['allocs']} "
+                      f"peak {j['peak']}/{h['peak']}{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
-failed = False
+# ---------------------------------------------------------------- structure
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (with their member names) in file order, and per fn
+    the same count of loops, vector reservations and pushes."""
+    hand = re.sub(r'//[^\n]*', '', (HERE / 'hand/transfer.rs').read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', (HERE / 'root.pruv').read_text())
+
+    def fns(src):
+        return re.findall(r'^\s*(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            body = re.sub(r'\([^)]*\)', '', body)
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^([ \t]*)(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index(f'\n{m.group(1)}}}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
+failed = check_structure() if args.only in (None, 'structure') else False
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
