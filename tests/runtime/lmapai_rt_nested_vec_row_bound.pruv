@@ -1,0 +1,5 @@
+// LG7-8 (R-6f-12b): every row length of a read `Vec<Vec<T>>` entry parameter is checked against 2^40 before the
+// body runs, also when the body reads none; a stand-in row of 2^40 + 1 bools stops with the SPEC message.
+pub fn rows(f: Vec<Vec<bool>>) -> usize {
+  return len(f);
+}

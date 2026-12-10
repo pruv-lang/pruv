@@ -2011,6 +2011,8 @@ pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
     f.params.iter().any(|p| host_vec_string(f, p) && !host_vec_string_c(f, p)) || opt_string_typed_only(f)
         // LG7-7 (R-6f-12a): a `Vec<Vec<T>>` result has no C ABI (no C free walks three levels); only the Rust binding
         || host_nested_vec_ret(f).is_some()
+        // LG7-8 (R-6f-12b): a nested parameter's row views come from the Rust binding only
+        || f.params.iter().any(|p| host_nested_param(f, p))
 }
 
 /// LG-27 (LLVM half): a bare `Vec<String>` entry result leaves through the out pointer as an R-6p-13 descriptor of
@@ -2023,6 +2025,83 @@ pub(crate) fn host_vec_string_ret(f: &Function) -> bool {
 /// LG7-7 (R-6f-12a): the row element key (`i64` / `bool` / `string`) of a bare `Vec<Vec<T>>` entry result.
 pub(crate) fn host_nested_vec_ret(f: &Function) -> Option<&str> {
     f.ret.strip_prefix("vec<vec<")?.strip_suffix(">>").filter(|e| matches!(*e, "i64" | "bool" | "string"))
+}
+
+/// LG7-8 (R-6f-12b): the row element key (`i64` / `bool` / `string`) of a bare read `Vec<Vec<T>>` entry parameter
+/// (not `take`, `inout` or by reference).
+pub(crate) fn host_nested_vec_param(p: &Param) -> Option<&str> {
+    if p.take || p.mode_pos.is_some() || p.by_ref { return None; }
+    p.ty.strip_prefix("vec<vec<")?.strip_suffix(">>").filter(|e| matches!(*e, "i64" | "bool" | "string"))
+}
+
+/// LG7-8 (R-6f-12b): the LLVM form of a read `Vec<Vec<T>>` entry parameter: an outer descriptor `{data,len,len}` of
+/// row headers `{ptr,len,len}` that the Rust binding builds per call over the host's rows (a `String` row's slots are
+/// the host Strings read from 8 bytes in, as LMAPAU-P1). Beside read parameters only (the binding's borrow of the rows
+/// then cannot overlap any memory the entry writes); other signatures stay `codegen/unsupported_type`.
+pub(crate) fn host_nested_param(f: &Function, p: &Param) -> bool {
+    host_nested_vec_param(p).is_some() && f.params.iter().all(|o| o.mode_pos.is_none() && !o.take)
+}
+
+/// LG7-8 (R-6f-12b): the row locals through which the body of entry `f` reads the `String` cells of its read
+/// `Vec<Vec<String>>` parameter `q`, when that is the only way it reads them: every contract mentions `q` only as
+/// `len(q)`, and the body only as `len(q)`, `len(vec_get(q, i))` or the value of an immutable
+/// `let r: ref Vec<String> = vec_get(q, i);` whose name is bound once and mentioned only as `len(r)` or a str
+/// `vec_get(r, j)` (loop invariants and asserts included). Then each such cell read checks its 2^40 bound (the
+/// LG-LLVM-9 / PERFRM4-E1 read check) and the entry checks only the outer and row lengths; `None` (any other
+/// mention, such as passing `q` or a row on, also in ghost code or lemma calls erased after verification) keeps the
+/// check of every String at entry. A program that never reads a
+/// cell (`len` only, also `len(r)` of a row local) returns an empty list; only row locals with a cell read are listed.
+pub(crate) fn nested_cell_reads(f: &Function, q: &str) -> Option<Vec<String>> {
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+    // proof code that `check::opaque_inline` erased read `q` some other way (elem_touch::mark_proof_reads)
+    if f.params.iter().any(|p| p.name == q && p.proof_read) { return None; }
+    let var = |e: &Expr, n: &str| matches!(e, Expr::Var(v) if v.name == n);
+    let row_of_q = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && var(&c.args[0], q));
+    let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
+    let mut rows: Vec<String> = Vec::new();
+    let mut binds: HashMap<String, usize> = HashMap::new();
+    let mut visit_q = |n: Node<'_>, contract: bool| match n {
+        Node::Let(l) => {
+            *binds.entry(l.name.clone()).or_default() += 1;
+            if l.name == q { bad = true; }
+            if !contract && row_of_q(&l.value) {
+                if l.mutable || l.ghost { bad = true; } else { ok += 1; rows.push(l.name.clone()); }
+            }
+        }
+        Node::Expr(Expr::Var(v)) if v.name == q => total += 1,
+        Node::Expr(Expr::Move(v)) if v.name == q => bad = true,
+        Node::Expr(Expr::Call(c)) if c.name == "len" && c.args.len() == 1 && (var(&c.args[0], q) || !contract && row_of_q(&c.args[0])) => ok += 1,
+        _ => {}
+    };
+    for e in f.requires.iter().chain(f.ensures.iter()) {
+        walk_expr(e, &mut |n| visit_q(n, true));
+    }
+    walk_stmts(&f.body, &mut |n| visit_q(n, false));
+    if bad || ok != total || rows.iter().any(|r| binds.get(r) != Some(&1) || r == q) { return None; }
+    let mut read = Vec::new();
+    for r in &rows {
+        let (mut total, mut ok, mut cells, mut bad) = (0usize, 0usize, 0usize, false);
+        let mentions = |e: &Expr| { let mut m = false; walk_expr(e, &mut |n| if matches!(n, Node::Expr(Expr::Var(v)) if v.name == *r) { m = true; }); m };
+        let mut visit = |n: Node<'_>| match n {
+            // a ghost let is erased after verification, and its cell read with it (no read check would remain)
+            Node::Let(l) if l.ghost && mentions(&l.value) => bad = true,
+            Node::Expr(Expr::Var(v)) if v.name == *r => total += 1,
+            Node::Expr(Expr::Move(v)) if v.name == *r => bad = true,
+            Node::Expr(Expr::Call(c)) if c.args.len() == 1 && c.name == "len" && var(&c.args[0], r) => ok += 1,
+            Node::Expr(Expr::Call(c)) if c.args.len() == 2 && c.name == "vec_get" && var(&c.args[0], r) && c.ty.as_deref() == Some("str") => {
+                ok += 1;
+                cells += 1;
+            }
+            _ => {}
+        };
+        for e in f.requires.iter().chain(f.ensures.iter()) {
+            walk_expr(e, &mut visit);
+        }
+        walk_stmts(&f.body, &mut visit);
+        if bad || ok != total { return None; }
+        if cells > 0 { read.push(r.clone()); }
+    }
+    Some(read)
 }
 
 /// L-LG10: a read `Option<[u16]>` entry parameter (present flag + pointer + length), next to plain bool/int params only.
@@ -2116,7 +2195,7 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
         (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some_and(expanded_host_record)) ||
-        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none())
+        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none() && !host_nested_param(f, p))
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -15525,7 +15604,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         // R-6f-23 (GAPFIX-11): the `Option<Vec<T>>` result out convention, too (a legacy internal fn stays internal)
-        && (host || !host_vec_string_ret(f) && !host_opt_vec_ret(&f.ret) && option_record_vec_element(&f.ret).is_none() && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_opt_vec_param(p) || host_map_param(f, p).is_some()))
+        && (host || !host_vec_string_ret(f) && !host_opt_vec_ret(&f.ret) && option_record_vec_element(&f.ret).is_none() && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_opt_vec_param(p) || host_map_param(f, p).is_some() || host_nested_param(f, p)))
         && (!has_take_array(f) || host && host_take_bytes(f))
         // GAPFIX-2: a borrowed view result crosses the host boundary only at an explicit-mode host entry (R-6f-7)
         && (host || !f.borrowed_result)
@@ -16325,6 +16404,15 @@ fn gen_llvm_body(
     if verified {
         let entries: HashSet<String> = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).map(|(f, _)| f.name.clone()).collect();
         (m.lazy_elems, m.lazy_roots, m.eq_elems) = lazy_elem_params(prog, &entries, trust_callers);
+        // LG7-8 (R-6f-12b): the row locals of a read `Vec<Vec<String>>` entry parameter check each cell they read
+        // (the binding then checks only the outer and row lengths, bindings::nested_param)
+        for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
+            for p in f.params.iter().filter(|p| host_nested_param(f, p) && host_nested_vec_param(p) == Some("string")) {
+                for r in nested_cell_reads(f, &p.name).unwrap_or_default() {
+                    m.lazy_elems.insert((f.name.clone(), r));
+                }
+            }
+        }
     }
     m.host_views = host_view_params(prog, &tt, verified);
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();

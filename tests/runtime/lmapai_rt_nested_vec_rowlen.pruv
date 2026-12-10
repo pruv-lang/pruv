@@ -1,0 +1,9 @@
+// LG7-8 (R-6f-12b): an entry that reads only row lengths does not walk the Strings of its `Vec<Vec<String>>` rows:
+// a cell over 2^40 does not stop the call (verified output, both back ends; --no-verify checks every String).
+pub fn widest(rows: Vec<Vec<String>>) -> usize {
+  let mut w: usize = 0;
+  for i in 0..len(rows) {
+    if len(vec_get::<Vec<String>>(rows, i)) > w { w = len(vec_get::<Vec<String>>(rows, i)); }
+  }
+  return w;
+}

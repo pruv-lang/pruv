@@ -1,0 +1,8 @@
+// LG7-8 (R-6f-12b): a cell read through a `ref` row local checks the 2^40 String bound at the read; the stand-in
+// String of 2^40 + 1 bytes stops the call with the SPEC message, on both back ends and in every mode.
+pub fn cell_len(rows: Vec<Vec<String>>, i: usize, j: usize) -> usize {
+  if i >= len(rows) { return 0; }
+  let row: ref Vec<String> = vec_get::<Vec<String>>(rows, i);
+  if j >= len(row) { return 0; }
+  return len(vec_get::<String>(row, j));
+}

@@ -1,0 +1,9 @@
+// LG7-8 (R-6f-12b): a cell read only by a ghost let of a row local is erased after verification with no read check
+// left, so the entry keeps its walk of every String (exit 101 on a cell over 2^40).
+pub fn widest(rows: Vec<Vec<String>>) -> usize {
+  if len(rows) < 2 { return 0; }
+  let r: ref Vec<String> = vec_get::<Vec<String>>(rows, 1);
+  if len(r) < 2 { return 0; }
+  ghost let n: usize = len(vec_get::<String>(r, 1));
+  return len(r);
+}

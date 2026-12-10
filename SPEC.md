@@ -2512,7 +2512,7 @@ fn tree_count(t: Tree) -> i64
   admits as a vector element (a plain value, or an owned aggregate with `[u8]`, `[u16]` or `[i64]` buffers or `Vec<i64>` / `Vec<bool>`
   handles); each element is dropped with its owned fields when the vector
   is dropped or replaced, and a field assignment through `vec_at_mut` drops the old field value. Output and the
-  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element accepts R-6p-14 and R-6p-21 records and the value enums specified in R-6p-21; `Vec<Vec<i64>>` is internal only (R-6e-22b) and stays `type/entry_signature` at a host entry except as a bare result (R-6f-12a, [accept](tests/spec/r6f_12a_nested_vec_result.pruv)) ([accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
+  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element accepts R-6p-14 and R-6p-21 records and the value enums specified in R-6p-21; `Vec<Vec<i64>>` is internal only (R-6e-22b) and stays `type/entry_signature` at a host entry except as a bare result (R-6f-12a) or bare read parameter (R-6f-12b, [accept](tests/spec/r6f_12a_nested_vec_result.pruv)) ([accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
   [accept handle field, plain enum and copy struct](tests/spec/r6e_22_vl_plain.pruv),
   [accept String element field](tests/spec/r6e_22_vl_string.pruv),
   [accept read-only parameter and result in legacy mode, both backends](tests/spec/lg3_vec_struct.pruv).
@@ -2530,8 +2530,8 @@ fn tree_count(t: Tree) -> i64
   `String`), a push keeps the old rows, and every outer and inner index needs its own bound proof
   (`verify/call_requires`). Contracts may read `rows[i]` and `len(rows[i])`. A third level
   (`Vec<Vec<Vec<T>>>`), `Vec<HashMap<..>>` and other row elements stay `type/foreign_owned_type`; host entries with
-  a nested vector, also inside a record or enum, are `type/entry_signature` (parameters: LG7-8), except a bare
-  `Vec<Vec<T>>` result (R-6f-12a). On LLVM (LG7-6) each row's
+  a nested vector, also inside a record or enum, are `type/entry_signature`, except a bare
+  `Vec<Vec<T>>` result (R-6f-12a) and a bare read parameter (R-6f-12b). On LLVM (LG7-6) each row's
   `{ ptr, len, cap }` header is stored inline in the outer slot (24 bytes, align 8 on 64-bit), as hand Rust: a push
   or a move copies the row header only, outer regrowth moves the headers and never touches the row buffers, a
   `ref Vec<T>` row local is a non-owning copy of the header, the outer drop frees every initialised row (and each
@@ -2666,7 +2666,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
 - R-6f-1 **Vector entry results.** In explicit mode a root `pub` non-generic function may return `Vec<i64>` or
   `Vec<bool>`. The generated Rust module exposes it like any other host entry (`pub fn`, or `pub(crate) fn` under
   manifest `raw_entries`, section 7 Raw entries) returning `::std::vec::Vec<i64>` or `::std::vec::Vec<bool>`.
-  LLVM and `--rust-bindings` expose scalar vector results through R-6p-12 and record vector results through R-6p-14. Vector results of eligible R-6p-21 records are native on LLVM; other vector results that pass the earlier parse and type checks are rejected at LLVM host entries with `codegen/unsupported_type` naming the entry, and `Vec<Vec<i64>>` is `type/entry_signature` (internal only, R-6e-22b; [reject](tests/spec/r6e_22b_reject_entry_record.pruv)) except as a bare result (R-6f-12a). Outside R-6p-8, other collection and
+  LLVM and `--rust-bindings` expose scalar vector results through R-6p-12 and record vector results through R-6p-14. Vector results of eligible R-6p-21 records are native on LLVM; other vector results that pass the earlier parse and type checks are rejected at LLVM host entries with `codegen/unsupported_type` naming the entry, and `Vec<Vec<i64>>` is `type/entry_signature` (internal only, R-6e-22b; [reject](tests/spec/r6e_22b_reject_entry_record.pruv)) except as a bare result (R-6f-12a) or bare read parameter (R-6f-12b). Outside R-6p-8, other collection and
   extended-type results remain `type/entry_signature`. Legacy mode is unchanged.
 - R-6f-2 **Typed resident state entries.** In explicit mode the first parameter of a root `pub` entry may be
   `inout st: S` for a non-generic struct `S`, including a state struct (R-6e-3). The Rust backend emits it,
@@ -2988,7 +2988,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   input vector, may still allocate). A result crosses outward, so it needs no
   incoming length check ("Length bound at host boundaries"); its lengths are at most 2^40 by the proof. Only the bare
   result is covered: a record or enum holding a nested vector and nested vector parameters stay
-  `type/entry_signature` (R-6e-22b; parameters are LG7-8), and `Option<Vec<Vec<T>>>` / `Result<..>` are not types
+  `type/entry_signature` (R-6e-22b; bare read parameters are R-6f-12b), and `Option<Vec<Vec<T>>>` / `Result<..>` are not types
   (`type/foreign_owned_type`, a nested vector is no type argument). The entry has no raw C symbol (the binding calls
   `__typed`, or the GAPFIX-24 `__hostview` form when a read parameter uses it), and `raw_entries` "c" rejects it with
   `codegen/unsupported_type` on both backends. Next to an `f64` parameter LLVM keeps the P18a refusal
@@ -2996,6 +2996,33 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Tests: [runtime parse_csv, empty rows, i64 / bool rows, allocations and layouts](tests/runtime/lmapai_rt_nested_vec_entry.pruv)
   (both backends), [accept](tests/spec/r6f_12a_nested_vec_result.pruv),
   [reject Option result](tests/spec/r6f_12a_reject_option_nested_result.pruv), [raw C](tests/spec/r6f_12a_raw_c.pruv).
+- R-6f-12b **`Vec<Vec<T>>` entry parameters (LG7-8, row LMAPAI-G1, 2026-12-10).** A host entry may take a bare read
+  two-level vector `Vec<Vec<T>>` (R-6e-22b, `T` = `i64`, `bool` or `String`), as hand Rust
+  `pub fn widest(rows: &Vec<Vec<String>>) -> i64`. Both backends bind it as `&::std::vec::Vec<::std::vec::Vec<..>>`
+  (LLVM keeps the Rust backend's signature, so a host call `f(&rows)` is the same; `&[Vec<T>]` would differ from it).
+  The Rust backend lends the vector itself. The LLVM `--rust-bindings` entry builds one array of R-6e-22b row headers
+  `{ptr,len,cap}` per call (on the stack up to 32 rows, else one heap block of 24 bytes per row) pointing at the
+  host's row buffers; no row and no String byte is copied (a `String` row is read from 8 bytes in under the LMAPAU-P1
+  `{cap,ptr,len}` layout probe, else through one view array of `{ptr,len,len}` cells per call). Length bound ("Length
+  bound at host boundaries"): in every mode the outer length and each row length are checked to be at most 2^40 at
+  entry. A `String` cell length is checked at entry too, except in verified output when the body reads the parameter
+  only as `len(rows)`, `len(vec_get(rows, i))` and through immutable `ref` row locals
+  (`let row: ref Vec<String> = vec_get::<Vec<String>>(rows, i);`) that it reads only as `len(row)` and
+  `vec_get::<String>(row, j)` (ghost code and proved lemma calls count, before their erasure, as R-6f-9b): then each
+  such cell read checks that cell (as R-6f-9b checks only read paths), so an entry that reads only row lengths never
+  walks the Strings (nor builds cell views). The message is the SPEC one
+  (`pruv: invalid representation: <n> (..)`, exit 101). `take` and `inout` nested parameters stay
+  `type/entry_signature` (R-6e-22b), as does a record or enum holding a nested vector. LLVM accepts the parameter
+  only when every parameter of the entry is a read parameter; otherwise it is `codegen/unsupported_type` (use the Rust
+  backend), and next to an `f64` parameter it keeps the P18a refusal (`codegen/unsupported_type`). The entry has no raw C symbol, and `raw_entries` "c" rejects it with `codegen/unsupported_type`.
+  Tests: [runtime cell bytes, widths, grid and bool rows, allocations](tests/runtime/lmapai_rt_nested_vec_entry.pruv)
+  (both backends), [row lengths only, no String walk](tests/runtime/lmapai_rt_nested_vec_rowlen.pruv),
+  [cell length bound](tests/runtime/lmapai_rt_nested_vec_len_bound.pruv),
+  [row length bound](tests/runtime/lmapai_rt_nested_vec_row_bound.pruv),
+  [lemma argument keeps the walk](tests/runtime/lmapai_rt_nested_vec_ghost_read.pruv),
+  [ghost cell read keeps the walk](tests/runtime/lmapai_rt_nested_vec_ghost_let.pruv), [accept](tests/spec/r6f_12b_nested_vec_param.pruv),
+  [reject LLVM next to inout](tests/spec/r6f_12b_reject_llvm_inout.pruv),
+  [reject take](tests/must_reject/r6p_8_vec_nested.pruv).
 - R-6f-13 **Entry `requires` implied by the typed inputs (LGAP-VECRES LMAPI-N2, 2026-12-04).** The Rust compiler
   leaves out the run-time check of an entry `requires` clause only when every value the host can pass satisfies it.
   A clause is left out when each of its `&&` conjuncts is `true` or an integer comparison (`<`, `<=`, `>`, `>=`, `!=`)
@@ -5459,7 +5486,7 @@ read by the checker, the verifier and both backends.
   Nested validation costs O(n) in the elements visited. Vector `inout`, invariant-bearing state or vector
   elements, scalar `inout`, and non-first state remain `type/entry_signature`; R-6p-21 admits record vector elements that hold `Vec` fields ([accept](tests/spec/r6p_8_reject_llvm.pruv)) while a `HashMap` field stays `codegen/unsupported_type` on LLVM ([reject](tests/spec/r6p_8_reject_map_element_llvm.pruv)); the state is a public
   non-generic struct. `inout String` is `type/entry_signature` (R-6g-14), `inout str` is `type/inout_type`, `take str` is `type/foreign_move`,
-  nested vectors (`Vec<Vec<i64>>`, internal only by R-6e-22b) are `type/entry_signature` (a bare result is R-6f-12a), and non-i64 integer vector elements
+  nested vectors (`Vec<Vec<i64>>`, internal only by R-6e-22b) are `type/entry_signature` (a bare result is R-6f-12a, a bare read parameter R-6f-12b), and non-i64 integer vector elements
   (`Vec<u16>`) are `small_int_unsupported` (stage `type` since R-6p-5d; `Vec<u8>` stays stage `parse`). R-6p-12 admits direct scalar vectors on LLVM and R-6p-13 admits direct String. R-6p-14 admits eligible record vectors and R-6p-15 admits first inout flat state. Owned enum and tuple entries follow R-6p-16 and R-6p-17. Other newly admitted signatures have no LLVM, LLVM Rust bindings
   or raw C ABI (`codegen/unsupported_type`).
   Tests: [ownership and state](tests/spec/r6p_8_owned.pruv), [requires](tests/spec/r6p_8_requires.pruv),

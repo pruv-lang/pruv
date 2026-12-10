@@ -1,0 +1,15 @@
+// spec: R-6f-12b accept
+// LG7-8: a host entry takes a read Vec<Vec<T>> (hand Rust `&Vec<Vec<T>>`); on rs/llvm the binding lends row views
+pub fn total(rows: Vec<Vec<i64>>) -> i64
+  requires len(rows) <= 10
+{
+  let mut s: i64 = 0;
+  for k in 0..len(rows) invariant -10000 * k <= s && s <= 10000 * k {
+    let row: ref Vec<i64> = vec_get::<Vec<i64>>(rows, k);
+    if len(row) > 0 {
+      let v: i64 = vec_get::<i64>(row, 0);
+      if -10000 <= v && v <= 10000 { s = s + v; }
+    }
+  }
+  return s;
+}

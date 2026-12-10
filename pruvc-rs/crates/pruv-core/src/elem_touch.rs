@@ -559,7 +559,16 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: b
 /// reads to compute it (a let of a whole element or a rebinding reads everything); only a match binder can be used by
 /// proof code alone while the scan sees the match as tag-only.
 pub fn mark_proof_reads(prog: &mut Program) {
-    let set = proof_read_set(prog);
+    let mut set = proof_read_set(prog);
+    // LG7-8 (R-6f-12b): a read Vec<Vec<String>> parameter whose cells the unerased function (ghost code and lemma
+    // calls included) may read other than through checked row-local reads keeps its entry walk after erasure
+    for f in &prog.functions {
+        for p in &f.params {
+            if crate::llvmgen::host_nested_vec_param(p) == Some("string") && crate::llvmgen::nested_cell_reads(f, &p.name).is_none() {
+                set.insert((f.name.clone(), p.name.clone()));
+            }
+        }
+    }
     for f in prog.functions.iter_mut() {
         for p in f.params.iter_mut() {
             p.proof_read |= set.contains(&(f.name.clone(), p.name.clone()));
