@@ -1,26 +1,35 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-C harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
+// LMAP-C / LMAP-ZR harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@. Text goes in and out as hex ("x" + hex) so any byte fits.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
-}
+// Counting allocator with peak heap (the model of bench/l3/relocommit/harness.rs).
+struct Meter;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 #[global_allocator]
-static A: Counting = Counting;
-
-// An owned Pruv string result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl).
-trait Out { fn bytes(self) -> Vec<u8>; }
-impl Out for String { fn bytes(self) -> Vec<u8> { self.into_bytes() } }
-@OUTIMPL@
+static METER: Meter = Meter;
+unsafe impl GlobalAlloc for Meter {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let ptr = System.alloc(layout);
+        if !ptr.is_null() {
+            ALLOCS.fetch_add(1, Relaxed);
+            let live = LIVE.fetch_add(layout.size(), Relaxed) + layout.size();
+            PEAK.fetch_max(live, Relaxed);
+        }
+        ptr
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        System.dealloc(ptr, layout);
+    }
+}
 
 fn hex(b: &[u8]) -> String { let mut s = String::from("x"); for c in b { s.push_str(&format!("{c:02x}")); } s }
 fn unhex(s: &str) -> String {
@@ -28,9 +37,9 @@ fn unhex(s: &str) -> String {
     let b: Vec<u8> = (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect();
     String::from_utf8(b).unwrap()
 }
-fn opt_hand(o: Option<String>) -> String { o.map_or("N".into(), |v| format!("S{}", hex(v.as_bytes()))) }
-// The Pruv drivers return "N" or "S" + value.
-fn opt_pruv(t: Vec<u8>) -> String { if t[0] == b'N' { "N".into() } else { format!("S{}", hex(&t[1..])) } }
+// `Option<String>` results are the std type on hand, rs/rust and rs/llvm. An owned `String` result is `PruvText` on
+// rs/llvm, so those calls end in `.as_str().to_string()`, one line for both back ends.
+fn opt(o: Option<String>) -> String { o.map_or("N".into(), |v| format!("S{}", hex(v.as_bytes()))) }
 
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
@@ -41,12 +50,12 @@ fn case(line: &str) -> String {
         }
         "M" => {
             let (f, t, p) = (unhex(w[1]), unhex(w[2]), unhex(w[3]));
-            format!("{}|{}", hex(hand::map_path(&f, &t, &p).as_bytes()), hex(&sol::map_path(&f, &t, &p).bytes()))
+            format!("{}|{}", hex(hand::map_path(&f, &t, &p).as_bytes()), hex(sol::map_path(&f, &t, &p).as_str().to_string().as_bytes()))
         }
-        "S" => { let s = unhex(w[1]); format!("{}|{}", opt_hand(hand::linux_start_id(&s)), opt_pruv(sol::linux_start_id_test(&s).bytes())) }
-        "P" => { let s = unhex(w[1]); format!("{}|{}", opt_hand(hand::ps_start_id(&s)), opt_pruv(sol::ps_start_id_test(&s).bytes())) }
-        "B" => { let s = unhex(w[1]); format!("{}|{}", hex(hand::linux_boot_id(&s).as_bytes()), hex(&sol::linux_boot_id(&s).bytes())) }
-        "D" => { let s = unhex(w[1]); format!("{}|{}", hex(hand::darwin_boot_id(&s).as_bytes()), hex(&sol::darwin_boot_id(&s).bytes())) }
+        "S" => { let s = unhex(w[1]); format!("{}|{}", opt(hand::linux_start_id(&s)), opt(sol::linux_start_id(&s))) }
+        "P" => { let s = unhex(w[1]); format!("{}|{}", opt(hand::ps_start_id(&s)), opt(sol::ps_start_id(&s))) }
+        "B" => { let s = unhex(w[1]); format!("{}|{}", hex(hand::linux_boot_id(&s).as_bytes()), hex(sol::linux_boot_id(&s).as_str().to_string().as_bytes())) }
+        "D" => { let s = unhex(w[1]); format!("{}|{}", hex(hand::darwin_boot_id(&s).as_bytes()), hex(sol::darwin_boot_id(&s).as_str().to_string().as_bytes())) }
         _ => panic!("bad case {line}"),
     }
 }
@@ -74,25 +83,29 @@ fn perf(rounds: usize, n: usize) {
         ("listable_hand", &|| paths.iter().map(|p| hand::listable(black_box(p), false) as u64).sum()),
         ("listable_pruv", &|| paths.iter().map(|p| sol::listable(black_box(p), false) as u64).sum()),
         ("map_hand", &|| paths.iter().map(|p| hand::map_path(black_box("/home/me/work"), "/srv/new", black_box(p)).len() as u64).sum()),
-        ("map_pruv", &|| paths.iter().map(|p| sol::map_path(black_box("/home/me/work"), "/srv/new", black_box(p)).bytes().len() as u64).sum()),
+        ("map_pruv", &|| paths.iter().map(|p| sol::map_path(black_box("/home/me/work"), "/srv/new", black_box(p)).as_str().len() as u64).sum()),
         ("procid_hand", &|| (0..n).map(|i| {
             hand::linux_start_id(black_box(stat)).map_or(0, |s| s.len() as u64) + hand::darwin_boot_id(black_box("{ sec = 1764800000, usec = 1 }")).len() as u64 + i as u64 * 0 }).sum()),
         ("procid_pruv", &|| (0..n).map(|i| {
-            sol::linux_start_id_test(black_box(stat)).bytes().len() as u64 - 1 + sol::darwin_boot_id(black_box("{ sec = 1764800000, usec = 1 }")).bytes().len() as u64 + i as u64 * 0 }).sum()),
+            sol::linux_start_id(black_box(stat)).map_or(0, |s| s.len() as u64) + sol::darwin_boot_id(black_box("{ sec = 1764800000, usec = 1 }")).as_str().len() as u64 + i as u64 * 0 }).sum()),
     ];
     for (name, f) in lanes.iter() {
         black_box(f());
         let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
+        times.reserve(rounds);
+        let base = LIVE.load(Relaxed);
+        PEAK.store(base, Relaxed);
+        let a0 = ALLOCS.load(Relaxed);
         let mut sum = 0;
         for _ in 0..rounds {
             let t = Instant::now();
             sum = black_box(f());
             times.push(t.elapsed().as_nanos());
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+        let allocs = (ALLOCS.load(Relaxed) - a0) / rounds;
+        let peak = PEAK.load(Relaxed) - base;
         let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
+        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"peak_bytes\":{peak},\"check\":{sum}}}",
             m as f64 / n as f64);
     }
 }
