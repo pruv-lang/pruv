@@ -1,8 +1,9 @@
-// LMAP-AC output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// LMAP-ACV output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
 // run.py's lair copy holds gitremote.ts (reasonText, GhKind, classify, parseRemoteUrl, NAME_PART, repoParts, stripUserInfo,
-// QUOTE_HEAD, branchSlug: the exact source lines of github.ts, github-events.ts, git-changes.ts and worktrees.ts at
-// 657ef63e, asserted block by block, plus a `wire` stub) and spec_gitremote.ts, the same with the README KD spots edited
-// (ASCII trim / \s / toLowerCase, no lone surrogate after the 300 cut, no NFKD). Node strips the types.
+// QUOTE_HEAD, branchSlug: the ranges of src/backend/github.ts, src/backend/github-events.ts, src/backend/git-changes.ts and
+// src/backend/worktrees.ts at dc75b4738, cut by line number and checked by sha256, plus a `wire` stub) and
+// spec_gitremote.ts, the same with the README KD spots edited (ASCII trim / \s / toLowerCase, no lone surrogate after the
+// 300 cut, no NFKD). Node strips the types.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
