@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-D harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
+// LMAP-D harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n> <hand|pruv>` times one side.
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@. The two modules have the same item names, so every
 // helper is written once as a macro and expanded per module.
 #[path = "@SOL@"] mod sol;
@@ -11,9 +11,16 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -24,15 +31,11 @@ fn unhex(s: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 
-trait Limit { fn limit(self) -> Option<i64>; }
-impl Limit for Option<i64> { fn limit(self) -> Option<i64> { self } }
-
 macro_rules! side {
     ($name:ident, $m:ident) => {
         mod $name {
             use super::$m as m;
             use m::*;
-            use crate::Limit;
             pub fn mode(i: i64) -> Mode { [Mode::Research, Mode::Generate, Mode::Write, Mode::Check][i as usize] }
             pub fn platform(i: i64) -> Platform { [Platform::Darwin, Platform::Win32, Platform::Linux, Platform::Other][i as usize] }
             pub fn code(i: i64) -> TunnelCode {
@@ -58,19 +61,19 @@ macro_rules! side {
                     Some(e) => (0..10).map(engine_at).position(|x| x == e).unwrap().to_string(),
                 }
             }
-            fn engine_at(i: i64) -> Engine {
+            fn engine_at(i: usize) -> Engine {
                 use Engine::*;
-                [Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor][i as usize]
+                [Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor][i]
             }
             pub fn caps_line(name: &str, mode_i: i64) -> String {
                 let c = effective_capabilities(engine_of(name), mode(mode_i));
                 format!("{} {} {} {} {}", files(c.files as i64), shell(c.shell as i64), write(c.write as i64), web(c.web as i64),
-                    c.output_limit.limit().map_or("none".to_string(), |v| v.to_string()))
+                    c.output_limit.map_or("none".to_string(), |v| v.to_string()))
             }
             fn key_index(k: SettingKey) -> usize {
                 use SettingKey::*;
                 [OsNotifications, AnswerLanguage, AnswerDetail, ChangeMarks, EmptyPaneOpen, SubSessionRunning, AutoCompactTokens,
-                 AutoRestart, OutputFolderOff, RequestBudget, RecoveryAutoResume, RecoveryOnLimit, RecoveryOverloadFallback,
+                 OutputFolderOff, RequestBudget, RecoveryAutoResume, RecoveryOnLimit, RecoveryOverloadFallback,
                  ReleaseNotesShowAfterUpdate, CommonMemoryAutoSave, AppActionsEnabled, NewChatEngine, NewChatModels,
                  NewChatEfforts].iter().position(|x| *x == k).unwrap()
             }
@@ -85,7 +88,7 @@ macro_rules! side {
                     Parsed::Int(n) => format!("i:{n}"),
                     Parsed::Choice(i) => format!("c:{i}"),
                     Parsed::Object if k == SettingKey::RequestBudget =>
-                        if parse_budget(kc, items, ints) { "budget".into() } else { "invalid".into() },
+                        if parse_budget(usize::try_from(kc).unwrap(), items, ints) { "budget".into() } else { "invalid".into() },
                     Parsed::Object => "object".into(),
                 };
                 format!("{} {} {}", key_index(k), group(group_of(k)), s)
@@ -99,7 +102,7 @@ macro_rules! side {
                 }
             }
             pub fn exe(p: i64, name: &str) -> String { (executable_allowed(platform(p), name) as i64).to_string() }
-            pub fn tunnel(c: i64, terminal: bool, permanent: bool, retries: i64) -> String {
+            pub fn tunnel(c: i64, terminal: bool, permanent: bool, retries: u64) -> String {
                 match after_run(code(c), terminal, permanent, retries) {
                     Step::Failed(r) => format!("failed {r}"),
                     Step::Retrying(d, r) => format!("retrying {d} {r}"),
@@ -114,6 +117,8 @@ side!(s, sol);
 fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     let n = |i: usize| w[i].parse::<i64>().unwrap();
+    // A retry count is never negative: the packet is rejected here, before the call (KD-1).
+    let retries = |i: usize| w[i].parse::<u64>().unwrap();
     match w[0] {
         "E" => { let x = unhex(w[1]); format!("{}|{}", h::engine(&x), s::engine(&x)) }
         "C" => { let x = unhex(w[1]); format!("{}|{}", h::caps_line(&x, n(2)), s::caps_line(&x, n(2))) }
@@ -126,7 +131,7 @@ fn case(line: &str) -> String {
         }
         "A" => { let x = unhex(w[1]); format!("{}|{}", h::asset(&x), s::asset(&x)) }
         "X" => { let x = unhex(w[2]); format!("{}|{}", h::exe(n(1), &x), s::exe(n(1), &x)) }
-        "T" => format!("{}|{}", h::tunnel(n(1), n(2) != 0, n(3) != 0, n(4)), s::tunnel(n(1), n(2) != 0, n(3) != 0, n(4))),
+        "T" => format!("{}|{}", h::tunnel(n(1), n(2) != 0, n(3) != 0, retries(4)), s::tunnel(n(1), n(2) != 0, n(3) != 0, retries(4))),
         _ => panic!("bad case {line}"),
     }
 }
@@ -145,7 +150,6 @@ fn xs(n: usize) -> Vec<u64> {
 macro_rules! lanes {
     ($m:ident, $r:expr) => {{
         use $m::*;
-        use crate::Limit;
         let r: &Vec<u64> = $r;
         let lookup = move || -> u64 { r.iter().map(|&x| {
             setting_key_of(black_box(NAMES[(x % 12) as usize])).map_or(7, |k| group_of(k) as u64)
@@ -155,7 +159,7 @@ macro_rules! lanes {
             let e = [Some(Engine::Codex), Some(Engine::Claude), Some(Engine::Grok), Some(Engine::Kiro), Some(Engine::Cursor), None][(x % 6) as usize];
             let mo = [Mode::Research, Mode::Generate, Mode::Write, Mode::Check][((x >> 8) % 4) as usize];
             let c = effective_capabilities(black_box(e), black_box(mo));
-            c.files as u64 + c.shell as u64 + c.output_limit.limit().unwrap_or(1) as u64 }).sum() };
+            c.files as u64 + c.shell as u64 + c.output_limit.unwrap_or(1) }).sum() };
         let parse = move || -> u64 { r.iter().map(|&x| {
             let k = [SettingKey::OsNotifications, SettingKey::SubSessionRunning, SettingKey::AutoCompactTokens, SettingKey::AnswerDetail,
                 SettingKey::RequestBudget, SettingKey::NewChatEngine][(x % 6) as usize];
@@ -164,14 +168,14 @@ macro_rules! lanes {
             match parse_value(black_box(k), black_box(v), black_box(t)) { Parsed::Invalid => 1, Parsed::Int(n) => n as u64, Parsed::Choice(i) => i as u64 + 2, _ => 3 } }).sum() };
         let retry = move || -> u64 { r.iter().map(|&x| {
             match after_run(black_box(if x & 7 == 0 { TunnelCode::Auth } else { TunnelCode::Refused }), black_box(x & 8 == 0 && x & 16 == 0),
-                black_box(false), black_box(((x >> 8) % 7) as i64)) { Step::Failed(r) => r as u64, Step::Retrying(d, r) => (d + r) as u64 } }).sum() };
+                black_box(false), black_box((x >> 8) % 7)) { Step::Failed(r) => r, Step::Retrying(d, r) => d + r } }).sum() };
         (lookup, capsl, parse, retry)
     }};
 }
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, n: usize) {
+fn perf(rounds: usize, n: usize, side: &str) {
     let r = xs(n);
     let (hl, hc, hp, hr) = lanes!(hand, &r);
     let (sl, sc, sp, sr) = lanes!(sol, &r);
@@ -179,9 +183,11 @@ fn perf(rounds: usize, n: usize) {
         ("lookup_hand", &hl), ("lookup_pruv", &sl), ("caps_hand", &hc), ("caps_pruv", &sc),
         ("parse_hand", &hp), ("parse_pruv", &sp), ("retry_hand", &hr), ("retry_pruv", &sr),
     ];
-    for (name, f) in lanes.iter() {
+    for (name, f) in lanes.iter().filter(|(name, _)| name.ends_with(side)) {
         black_box(f());
-        let mut times = Vec::new();
+        let mut times = Vec::with_capacity(rounds);
+        let live = LIVE.load(Ordering::Relaxed);
+        PEAK.store(live, Ordering::Relaxed);
         let a0 = ALLOCS.load(Ordering::Relaxed);
         let mut sum = 0;
         for _ in 0..rounds {
@@ -190,8 +196,9 @@ fn perf(rounds: usize, n: usize) {
             times.push(t.elapsed().as_nanos());
         }
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+        let peak = PEAK.load(Ordering::Relaxed) - live;
         let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
+        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"peak_heap\":{peak},\"check\":{sum}}}",
             m as f64 / n as f64);
     }
 }
@@ -203,7 +210,7 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), &args[4]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> <hand|pruv>"),
     }
 }

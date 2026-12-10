@@ -34,12 +34,12 @@ pub enum Engine {
 }
 
 // The position in ENGINE_IDS (`ENGINE_IDS.includes(name)` with the index kept).
-fn engine_position(name: &str) -> Option<i64> {
+fn engine_position(name: &str) -> Option<usize> {
     let names: [&str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
     let mut i = 0;
     while i < names.len() {
         if same_text(name, names[i]) {
-            return Some(i as i64);
+            return Some(i);
         }
         i += 1;
     }
@@ -48,7 +48,7 @@ fn engine_position(name: &str) -> Option<i64> {
 
 // Entry i of the table (the last arm takes the last entry). A Rust programmer would keep a `[Engine; 10]` next to
 // the names; Pruv has no fixed arrays of enums (NOTES LMAPD-G1), so both sides match on the index.
-fn engine_at(i: i64) -> Engine {
+fn engine_at(i: usize) -> Engine {
     match i {
         0 => Engine::Codex,
         1 => Engine::Claude,
@@ -113,13 +113,13 @@ pub struct Caps {
     pub shell: Shell,
     pub write: Write,
     pub web: Web,
-    pub output_limit: Option<i64>,
+    pub output_limit: Option<u64>,
 }
 
-pub const CLAUDE_OUTPUT_LIMIT: i64 = 30_000;
-pub const CODEX_OUTPUT_LIMIT: i64 = 40_000;
+pub const CLAUDE_OUTPUT_LIMIT: u64 = 30_000;
+pub const CODEX_OUTPUT_LIMIT: u64 = 40_000;
 
-fn caps(files: Files, shell: Shell, write: Write, web: Web, limit: Option<i64>) -> Caps {
+fn caps(files: Files, shell: Shell, write: Write, web: Web, limit: Option<u64>) -> Caps {
     Caps { files, shell, write, web, output_limit: limit }
 }
 
@@ -175,7 +175,6 @@ pub enum SettingKey {
     EmptyPaneOpen,
     SubSessionRunning,
     AutoCompactTokens,
-    AutoRestart,
     OutputFolderOff,
     RequestBudget,
     RecoveryAutoResume,
@@ -189,9 +188,9 @@ pub enum SettingKey {
     NewChatEfforts,
 }
 
-// Entry i of the table (the last arm takes the last entry). A Rust programmer would keep a `[SettingKey; 19]` next to
+// Entry i of the table (the last arm takes the last entry). A Rust programmer would keep a `[SettingKey; 18]` next to
 // the names; Pruv has no fixed arrays of enums (NOTES LMAPD-G1), so both sides match on the index.
-fn setting_key_at(i: i64) -> SettingKey {
+fn setting_key_at(i: usize) -> SettingKey {
     match i {
         0 => SettingKey::OsNotifications,
         1 => SettingKey::AnswerLanguage,
@@ -200,33 +199,32 @@ fn setting_key_at(i: i64) -> SettingKey {
         4 => SettingKey::EmptyPaneOpen,
         5 => SettingKey::SubSessionRunning,
         6 => SettingKey::AutoCompactTokens,
-        7 => SettingKey::AutoRestart,
-        8 => SettingKey::OutputFolderOff,
-        9 => SettingKey::RequestBudget,
-        10 => SettingKey::RecoveryAutoResume,
-        11 => SettingKey::RecoveryOnLimit,
-        12 => SettingKey::RecoveryOverloadFallback,
-        13 => SettingKey::ReleaseNotesShowAfterUpdate,
-        14 => SettingKey::CommonMemoryAutoSave,
-        15 => SettingKey::AppActionsEnabled,
-        16 => SettingKey::NewChatEngine,
-        17 => SettingKey::NewChatModels,
+        7 => SettingKey::OutputFolderOff,
+        8 => SettingKey::RequestBudget,
+        9 => SettingKey::RecoveryAutoResume,
+        10 => SettingKey::RecoveryOnLimit,
+        11 => SettingKey::RecoveryOverloadFallback,
+        12 => SettingKey::ReleaseNotesShowAfterUpdate,
+        13 => SettingKey::CommonMemoryAutoSave,
+        14 => SettingKey::AppActionsEnabled,
+        15 => SettingKey::NewChatEngine,
+        16 => SettingKey::NewChatModels,
         _ => SettingKey::NewChatEfforts,
     }
 }
 
 // `Object.hasOwn(SETTING_KEYS, name) ? SETTING_KEYS[name] : undefined` (settings-compare/requests.ts:52).
 pub fn setting_key_of(name: &str) -> Option<SettingKey> {
-    let names: [&str; 19] = [
+    let names: [&str; 18] = [
         "osNotifications", "answerLanguage", "answerDetail", "changeMarks", "emptyPaneOpen", "subSessionRunning",
-        "autoCompactTokens", "autoRestart", "outputFolderOff", "requestBudget", "recovery.autoResume", "recovery.onLimit",
+        "autoCompactTokens", "outputFolderOff", "requestBudget", "recovery.autoResume", "recovery.onLimit",
         "recovery.overloadFallback", "releaseNotes.showAfterUpdate", "commonMemoryAutoSave", "appActionsEnabled",
         "newChat.engine", "newChat.models", "newChat.efforts",
     ];
     let mut i = 0;
     while i < names.len() {
         if same_text(name, names[i]) {
-            return Some(setting_key_at(i as i64));
+            return Some(setting_key_at(i));
         }
         i += 1;
     }
@@ -237,7 +235,7 @@ pub fn group_of(key: SettingKey) -> Group {
     match key {
         SettingKey::OsNotifications => Group::Notifications,
         SettingKey::AnswerLanguage | SettingKey::AnswerDetail | SettingKey::ChangeMarks | SettingKey::EmptyPaneOpen => Group::Chat,
-        SettingKey::SubSessionRunning | SettingKey::AutoCompactTokens | SettingKey::AutoRestart | SettingKey::OutputFolderOff
+        SettingKey::SubSessionRunning | SettingKey::AutoCompactTokens | SettingKey::OutputFolderOff
         | SettingKey::RequestBudget => Group::Run,
         SettingKey::RecoveryAutoResume | SettingKey::RecoveryOnLimit | SettingKey::RecoveryOverloadFallback => Group::Recovery,
         SettingKey::ReleaseNotesShowAfterUpdate | SettingKey::CommonMemoryAutoSave | SettingKey::AppActionsEnabled => Group::App,
@@ -267,7 +265,7 @@ pub enum Parsed {
     Null,
     Bool(bool),
     Int(i64),
-    Choice(i64),
+    Choice(usize),
     Object,
 }
 
@@ -281,7 +279,7 @@ fn choice<const N: usize>(list: [&str; N], value: Value, text: &str) -> Parsed {
     let mut i = 0;
     while i < list.len() {
         if same_text(text, list[i]) {
-            return Parsed::Choice(i as i64);
+            return Parsed::Choice(i);
         }
         i += 1;
     }
@@ -290,7 +288,7 @@ fn choice<const N: usize>(list: [&str; N], value: Value, text: &str) -> Parsed {
 
 pub fn parse_value(key: SettingKey, value: Value, text: &str) -> Parsed {
     match key {
-        SettingKey::OsNotifications | SettingKey::ChangeMarks | SettingKey::AutoRestart | SettingKey::OutputFolderOff
+        SettingKey::OsNotifications | SettingKey::ChangeMarks | SettingKey::OutputFolderOff
         | SettingKey::RecoveryAutoResume | SettingKey::RecoveryOverloadFallback | SettingKey::ReleaseNotesShowAfterUpdate
         | SettingKey::CommonMemoryAutoSave | SettingKey::AppActionsEnabled => match value {
             Value::Bool(b) => Parsed::Bool(b),
@@ -306,7 +304,7 @@ pub fn parse_value(key: SettingKey, value: Value, text: &str) -> Parsed {
         },
         SettingKey::AutoCompactTokens => match value {
             Value::Null => Parsed::Null,
-            Value::Int(n) if n == 150_000 || n == 250_000 => Parsed::Int(n),
+            Value::Int(n) if n == 150_000 || n == 200_000 || n == 250_000 => Parsed::Int(n),
             _ => Parsed::Invalid,
         },
         SettingKey::NewChatEngine => match value {
@@ -332,7 +330,7 @@ pub fn parse_value(key: SettingKey, value: Value, text: &str) -> Parsed {
 // parseBudget on an object: `key_count` is Object.keys(value).length, and for each BUDGET_UNIT_RANGE key in table
 // order (timeMinutes, delegations, commands, reviews, checks) `ints[i]` says the value is an integer number in i64
 // range and `items[i]` holds it. The accepted object is the five items as they are.
-pub fn parse_budget(key_count: i64, items: &[i64], ints: &[bool]) -> bool {
+pub fn parse_budget(key_count: usize, items: &[i64], ints: &[bool]) -> bool {
     let min: [i64; 5] = [10, 1, 1, 1, 1];
     let max: [i64; 5] = [1440, 999, 99, 99, 99];
     if key_count != 5 {
@@ -362,7 +360,7 @@ pub enum AssetKey {
 
 // Entry i of the table (the last arm takes the last entry). A Rust programmer would keep a `[AssetKey; 6]` next to
 // the names; Pruv has no fixed arrays of enums (NOTES LMAPD-G1), so both sides match on the index.
-fn asset_key_at(i: i64) -> AssetKey {
+fn asset_key_at(i: usize) -> AssetKey {
     match i {
         0 => AssetKey::DarwinArm64,
         1 => AssetKey::Win32X64,
@@ -378,7 +376,7 @@ pub fn asset_key_of(name: &str) -> Option<AssetKey> {
     let mut i = 0;
     while i < names.len() {
         if same_text(name, names[i]) {
-            return Some(asset_key_at(i as i64));
+            return Some(asset_key_at(i));
         }
         i += 1;
     }
@@ -435,18 +433,23 @@ pub enum TunnelCode {
 // the count raised by one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
-    Failed(i64),
-    Retrying(i64, i64),
+    Failed(u64),
+    Retrying(u64, u64),
 }
 
 // BACKOFF_MS[min(retries, 4)]; `retries` counts runs since the last ready (ready resets it to 0).
-pub fn backoff_ms(retries: i64) -> i64 {
-    let table: [i64; 5] = [2000, 4000, 8000, 16000, 30000];
-    if retries < 4 { table[retries as usize] } else { table[4] }
+pub fn backoff_ms(retries: u64) -> u64 {
+    match retries {
+        0 => 2000,
+        1 => 4000,
+        2 => 8000,
+        3 => 16000,
+        _ => 30000,
+    }
 }
 
 // `permanent` is the spec.permanent?.(code) answer (false when the spec has none); `terminal` is runOnce's flag.
-pub fn after_run(code: TunnelCode, terminal: bool, permanent: bool, retries: i64) -> Step {
+pub fn after_run(code: TunnelCode, terminal: bool, permanent: bool, retries: u64) -> Step {
     match code {
         TunnelCode::Auth | TunnelCode::Hostkey | TunnelCode::Negotiate => Step::Failed(retries),
         _ if terminal || permanent => Step::Failed(retries),

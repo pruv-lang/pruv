@@ -1,159 +1,33 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 
 const [copy, seed, count] = process.argv.slice(2);
-const sources = [
-  ["src/backend/context-cap.ts", `// 긴 대화 맥락 관리 판정(docs/notes/b816-context-management-2026-11-11.md ②·③). 토큰 기준값의 읽기, 마지막 맥락 재기, 단계 판정, 상한 새로 시작 판정을 한곳에 둔다.
-// 맥락 재기는 restart-tool.ts 의 restartLengthOf 와 같은 경계 규칙(마지막 새로 시작·같은 자리 압축 뒤)을 쓴다. 서비스 객체는 받지 않는다.
-import { AUTO_COMPACT_LEGACY, CONTEXT_CAP_TOKENS, type AutoCompactTokens, type Compaction, type SetAutoCompactBody, type Session, type Turn } from '../shared/contracts';
-import { logLine } from './app-log';
-import { message } from './requests/common';
-import { restartLengthOf } from './restart-tool';
-
-/** 저장값이 없을 때의 자동 압축 기준(15만). */
-export const AUTO_COMPACT_DEFAULT_TOKENS: AutoCompactTokens = 150000;
-
-/** 저장값(0 = 사용자가 끔, 없음 = 기본)을 쓰는 값으로. null 이면 자동 압축 끔. */
-export function effectiveAutoCompact(stored: AutoCompactTokens | 0 | undefined): AutoCompactTokens | null {
-  if (stored === 0) return null;
-  return stored ?? AUTO_COMPACT_DEFAULT_TOKENS;
+const hash = text => createHash('sha256').update(text).digest('hex');
+function pinned(path, lines, prefix) {
+  const text = readFileSync(join(copy, path), 'utf8');
+  assert.equal(text.split('\n').length - 1, lines, path + ' line count');
+  assert.equal(hash(text).slice(0, prefix.length), prefix, path + ' sha256');
+  return text;
 }
-
-/** 옛 값(비율 50·70)과 토큰 기준의 짝(폰·옛 판 연결). 변환은 shared 의 AUTO_COMPACT_LEGACY 표를 이 함수들에서만 읽는다. */
-export function autoCompactToPhone(tokens: AutoCompactTokens | null): 50 | 70 | null {
-  return tokens === null ? null : AUTO_COMPACT_LEGACY.find(([, value]) => value === tokens)?.[0] ?? AUTO_COMPACT_LEGACY[0][0];
-}
-export function autoCompactFromPhone(percent: number | null): AutoCompactTokens | null {
-  return percent === null ? null : AUTO_COMPACT_LEGACY.find(([key]) => key === percent)?.[1] ?? AUTO_COMPACT_LEGACY[0][1];
-}
-/** set-auto-compact 요청 본문(새 tokens·옛 percent)을 토큰 기준으로. */
-export function autoCompactOfRequest(body: SetAutoCompactBody): AutoCompactTokens | null {
-  return 'tokens' in body ? body.tokens : autoCompactFromPhone(body.percent);
-}
-
-export type ContextLevel = 'ok' | 'over' | 'cap';
-export interface ContextReading { tokens: number; max: number; threshold: number | null; cap: number; level: ContextLevel }
-
-/** 마지막 맥락 토큰의 단계: 상한 이상 cap, 압축 기준 이상 over, 나머지 ok. threshold 가 null 이면 기준 없음. */
-export function contextLevel(tokens: number, threshold: number | null): ContextLevel {
-  if (tokens >= CONTEXT_CAP_TOKENS) return 'cap';
-  return threshold !== null && tokens >= threshold ? 'over' : 'ok';
-}
-
-/** 이 대화의 마지막 맥락(토큰·창 크기)과 단계. 실행 정보가 있는 마지막 요청 기준이고(가져온 요청·대기 중 요청은 실행 정보가 없다, B-833), 잰 값이 없으면 null. */
-export function contextReading(session: Session, slotOf: (turn: Turn) => string, isUserTurn: (turn: Turn) => boolean, threshold: number | null): ContextReading | null {
-  const last = [...session.turns].reverse().find(item => item.execution);
-  if (!last) return null;
-  const { tokens } = restartLengthOf(session, last, slotOf, isUserTurn);
-  if (tokens === undefined) return null;
-  const slot = slotOf(last);
-  const max = [...session.turns].reverse().find(item => item.execution && slotOf(item) === slot && typeof item.context?.max === 'number')?.context?.max;
-  if (max === undefined) return null;
-  return { tokens, max, threshold, cap: CONTEXT_CAP_TOKENS, level: contextLevel(tokens, threshold) };
-}
-
-/** 이 요청 뒤에 이미 줄였거나 시도했으면(같은 엔진 대화 기준) 참. 늦게 온 끼워 넣기 거절이 대기 처리를 다시 부를 수 있어 다시 하지 않는다. */
-export function compactedAlready(session: Session, turn: Turn, threadId: string): boolean {
-  const previous = session.compactions?.filter(item => item.kind !== 'summary' && item.threadId === threadId).at(-1);
-  return !!previous && (previous.afterTurnId === turn.id || (previous.trigger === 'auto' && previous.status === 'failed'));
-}
-
-/** 상한 새로 시작이 서비스에서 빌리는 것만 모은 좁은 deps. */
-export interface CapRestartDeps {
-  /** 점검·닫힘·저장 오류·실행 중·준비 중·예산 멈춤이면 참. */
-  blocked: (session: Session) => boolean;
-  slotOf: (turn: Turn) => string;
-  isUserTurn: (turn: Turn) => boolean;
-  restarting: () => Set<string>;
-  begin: (session: Session) => void;
-  drain: (session: Session) => void;
-  live: (id: string) => Session | undefined;
-  isActive: (id: string) => boolean;
-}
-
-/** 끝난 요청 뒤 마지막 맥락이 상한 이상이면 기존 새로 시작(요약 인계)으로 새 엔진 대화를 연다. 다음 지시는 없다. 시작했으면 true. */
-export function restartAtCap(session: Session, turn: Turn, deps: CapRestartDeps): boolean {
-  if (deps.restarting().has(session.id) || deps.blocked(session) || turn.status !== 'completed' || session.turns.at(-1)?.id !== turn.id
-    || !contextCapReached(session, turn, deps.slotOf, deps.isUserTurn)) return false;
-  return startGuardedRestart(deps, session, () => deps.begin(session), error => logLine('backend', /* i18n-keep: 로그 */ \`맥락 상한 새로 시작을 하지 못했어. \${message(error)}\`));
-}
-
-/**
- * 자동 압축이 끝난(완료·실패) 뒤 다음 대기 글 전에 상한을 한 번 판정한다. 자동 압축을 시작한 요청은 끝난 직후 상한 판정을 건너뛰었기 때문이다.
- * 완료면 압축 뒤 토큰(postTokens), 실패면 그 요청의 맥락을 restartLengthOf 가 그대로 읽는다. 압축 기록 하나당 한 번만 부르므로 같은 압축으로 두 번 시작하지 않는다.
- * 시작했으면 true(대기는 새로 시작이 처리한다).
- */
-export function restartAfterCompaction(session: Session, record: Compaction, deps: CapRestartDeps): boolean {
-  if (record.trigger !== 'auto' || (record.status !== 'completed' && record.status !== 'failed') || session.temporary || session.runAs) return false;
-  const last = session.turns.at(-1);
-  return !!last && last.id === record.afterTurnId && restartAtCap(session, last, deps);
-}
-
-/** 새로 시작을 같은 동기 구간에서 실행 자리를 잡고 시작한다. 시작하지 못하면 fail 만 부르고, 곧바로 끝났으면 대기를 지금 처리한다(요약이 돌면 끝날 때 runSummary 가 처리한다). */
-export function startGuardedRestart(deps: Pick<CapRestartDeps, 'restarting' | 'isActive' | 'drain' | 'live'>, session: Session, begin: () => void, fail: (error: unknown) => void): boolean {
-  const restarting = deps.restarting();
-  restarting.add(session.id);
-  let started = false;
-  try { begin(); started = true; }
-  catch (error) { fail(error); }
-  finally { restarting.delete(session.id); }
-  if (started && !deps.isActive(session.id)) deps.drain(deps.live(session.id) ?? session);
-  return started;
-}
-
-/** 끝난 요청 뒤 마지막 맥락이 상한 이상이라 다음 요청 전에 새 엔진 대화로 열어야 하는가(자동 압축을 시작하지 않았을 때만 부른다). */
-export function contextCapReached(session: Session, turn: Turn, slotOf: (turn: Turn) => string, isUserTurn: (turn: Turn) => boolean): boolean {
-  // restartLengthOf 는 경계(마지막 새로 시작·같은 자리 압축) 뒤 이 슬롯 요청의 마지막 잰 맥락을 쓴다. 이 요청이 마지막이고 execution 이 있고 잰 값이 상한 미만이며
-  // 이 요청 자리에서 끝난 기록(경계가 이 요청이면 이 요청 값은 건너뛰고 postTokens 를 쓴다)이 없으면 그 값이 곧 결과라 전체 계산 없이 끝낸다.
-  if (turn.execution && typeof turn.context?.tokens === 'number' && turn.context.tokens < CONTEXT_CAP_TOKENS && session.turns.at(-1)?.id === turn.id
-    && !session.compactions?.some(item => item.afterTurnId === turn.id && item.status === 'completed')) return false;
-  const { tokens } = restartLengthOf(session, turn, slotOf, isUserTurn);
-  return tokens !== undefined && tokens >= CONTEXT_CAP_TOKENS;
-}
-`],
-  ["src/shared/context-limits.ts", `/** 문맥 자동 줄이기 기준으로 고를 수 있는 토큰 수(docs/notes/b816-context-management-2026-11-11.md ②). 기본은 15만, 상한 새로 시작은 25만 고정. */
-export type AutoCompactTokens = 150000 | 250000;
-export const AUTO_COMPACT_TOKENS: readonly AutoCompactTokens[] = [150000, 250000];
-export const CONTEXT_CAP_TOKENS = 250000;
-
-/** 옛 판 연결 호환: 옛 칸의 비율 값(50·70)과 토큰 기준의 짝. 이 표 하나로 폰·옛 호스트·옛 손님·동기화 변환을 모두 한다. */
-export const AUTO_COMPACT_LEGACY = [[50, 150000], [70, 250000]] as const;
-export type AutoCompactLegacyPercent = 50 | 70;
-
-/** Snapshot 의 자동 줄이기 칸. 새 칸(autoCompactTokens)과 옛 판 연결 호환 칸(autoCompact)을 함께 싣는다. */
-export interface AutoCompactFields {
-  /** 문맥 자동 줄이기 기준(토큰 수). null이면 끔(docs/notes/b816-context-management-2026-11-11.md ②). 옛 호스트 응답에는 없을 수 있다. */
-  autoCompactTokens: AutoCompactTokens | null;
-  /** 옛 판 연결 호환(50=15만, 70=25만). 옛 손님이 읽고 새 손님은 옛 호스트일 때만 읽는다. */
-  autoCompact: 50 | 70 | null;
-}
-
-/** set-auto-compact 요청 본문: 새 판은 tokens, 옛 판 연결은 percent. */
-export type SetAutoCompactBody = { tokens: AutoCompactTokens | null } | { percent: 50 | 70 | null };
-`],
-];
-
-const [context, limits] = sources.map(([path, pinned]) => {
-  const actual = readFileSync(join(copy, path), 'utf8').split('\n');
-  const expected = pinned.split('\n');
-  assert.equal(actual.length, expected.length, path);
-  expected.forEach((line, i) => assert.equal(actual[i], line, path + ':' + (i + 1)));
-  return pinned;
-});
+const context = pinned('src/backend/context-cap.ts', 130, 'bf56be371e51b3d6');
+const limits = pinned('src/shared/context-limits.ts', 22, 'aefb1202fcf13515');
 
 let measure;
 const exportsList = [
   'CONTEXT_CAP_TOKENS', 'AUTO_COMPACT_LEGACY', 'AUTO_COMPACT_DEFAULT_TOKENS',
-  'effectiveAutoCompact', 'autoCompactToPhone', 'autoCompactFromPhone', 'autoCompactOfRequest',
+  'effectiveAutoCompact', 'layerStored', 'autoCompactToPhone', 'autoCompactFromPhone', 'autoCompactOfRequest',
   'contextLevel', 'contextReading', 'compactedAlready', 'restartAtCap', 'restartAfterCompaction',
   'startGuardedRestart', 'contextCapReached',
 ];
 const code = (limits + context).replace(/^import .*\n/gm, '').replace(/^export /gm, '');
-const lair = new Function('restartLengthOf', 'logLine', 'message',
+// The project of a session by path is host work; every case names it by id or not at all.
+const policyProject = (session, projects) => projects.get(session.projectId);
+const lair = new Function('restartLengthOf', 'logLine', 'message', 'policyProject',
   stripTypeScriptTypes(code) + '\nreturn {' + exportsList.join(',') + '};'
-)((...args) => measure(...args), () => {}, String);
+)((...args) => measure(...args), () => {}, String, policyProject);
 const cases = [];
 const encode = value => {
   if (Array.isArray(value)) return [value.length, ...value.flatMap(encode)];
@@ -162,6 +36,10 @@ const encode = value => {
 };
 function add(op, args, expected, difference = null) {
   cases.push({input: [op, ...args.flatMap(encode)].join(' '), expected: String(Number(expected ?? -1)), difference});
+}
+// Chain packets are already flat numbers (`encode` would prefix every nested list with its length).
+function addFlat(op, args, expected) {
+  cases.push({input: [op, ...args].join(' '), expected: String(Number(expected ?? -1)), difference: null});
 }
 
 add('context_cap_tokens', [], lair.CONTEXT_CAP_TOKENS);
@@ -172,24 +50,54 @@ lair.AUTO_COMPACT_LEGACY.forEach(([percent, tokens], i) => {
 });
 
 const bits = [false, true];
-const numbers = [-2, 0, 49, 50, 69, 70, 71, 149999, 150000, 150001, 249999, 250000, 250001];
+const numbers = [-2, 0, 49, 50, 69, 70, 71, 149999, 150000, 150001, 199999, 200000, 200001, 249999, 250000, 250001];
 function numeric(n) {
   for (const has of bits) {
-    add('effective', [has, n], lair.effectiveAutoCompact(has ? n : undefined));
-    add('to_phone', [has, n], lair.autoCompactToPhone(has ? n : null));
     add('from_phone', [has, n], lair.autoCompactFromPhone(has ? n : null));
-    for (const isTokens of bits) {
-      const value = has ? n : null;
-      add('of_request', [isTokens, has, n], lair.autoCompactOfRequest(isTokens ? {tokens: value} : {percent: value}));
-    }
-    for (const threshold of [0, 150000, 250000, 250001]) {
-      add('context_level', [n, has, threshold], ['ok', 'over', 'cap'].indexOf(lair.contextLevel(n, has ? threshold : null)));
+    add('of_request', [false, -1, has, n], lair.autoCompactOfRequest({percent: has ? n : null}));
+    // Token counts are never negative; -1 in the packet means null.
+    if (n < 0) continue;
+    const tokens = has ? n : null;
+    add('to_phone', [tokens ?? -1], lair.autoCompactToPhone(tokens));
+    add('of_request', [true, tokens ?? -1, false, 0], lair.autoCompactOfRequest({tokens}));
+    for (const threshold of [0, 150000, 200000, 250000, 250001]) {
+      add('context_level', [n, has ? threshold : -1], ['ok', 'over', 'cap'].indexOf(lair.contextLevel(n, has ? threshold : null)));
     }
     measure = () => ({tokens: has ? n : undefined});
-    add('cap_full', [has, n], lair.contextCapReached({turns: []}, {}, () => '', () => true));
+    add('cap_full', [tokens ?? -1], lair.contextCapReached({turns: []}, {}, () => '', () => true));
   }
 }
 numbers.forEach(numeric);
+
+// A stored value in the packet: -1 unset (inherit), 0 off, else tokens.
+const storedValues = [-1, 0, 150000, 200000, 250000];
+const unset = value => value === -1 ? undefined : value;
+const storedCode = value => value === undefined ? -1 : value;
+for (const global of storedValues) {
+  for (const layer of storedValues) {
+    const expected = lair.effectiveAutoCompact(unset(global), {project: {autoCompactTokens: unset(layer)}});
+    add('effective', [global, layer], expected);
+    if (layer === -1) {
+      assert.equal(lair.effectiveAutoCompact(unset(global)), expected);
+      assert.equal(lair.effectiveAutoCompact(unset(global), {project: undefined}), expected);
+    }
+  }
+}
+
+// nodes: [parent, stored]; a parent outside 0..n is an id that sessionById does not find, -1 is no parent.
+function chain(start, nodes, project, global = -1) {
+  const sessions = new Map(nodes.map(([parent, stored], i) => ['s' + i, {
+    id: 's' + i, autoCompactTokens: unset(stored), parent: parent < 0 ? undefined : {sessionId: 's' + parent},
+    projectId: i === start && project !== -1 ? 'p' : undefined,
+  }]));
+  const target = {
+    session: sessions.get('s' + start), sessionById: id => sessions.get(id),
+    projects: new Map([['p', {autoCompactTokens: unset(project)}]]),
+  };
+  const flat = [start, nodes.length, ...nodes.flat(), project];
+  addFlat('session_layer', flat, storedCode(lair.layerStored(target)));
+  addFlat('session_effective', [global, ...flat], lair.effectiveAutoCompact(unset(global), target));
+}
 
 function readTurns(execution, sameSlot, hasMax) {
   // Distinct numeric maxima recover the selected index from the Lair result.
@@ -269,7 +177,7 @@ for (const args of flags(2)) {
   assert.equal(result, started);
   assert.equal(failures, Number(!started));
   assert.equal(fake.restarting().size, 0);
-  add('drain_code', args, drained);
+  add('drain_now', args, drained);
 }
 
 function fast(args, tokens, after, completed, id, absent = false) {
@@ -284,7 +192,7 @@ function fast(args, tokens, after, completed, id, absent = false) {
   measure = () => { calls++; return {tokens: 250000}; };
   const reached = lair.contextCapReached(session, turn, () => '', () => true);
   assert.equal(calls, Number(reached));
-  add('cap_fast_reject', [exec, hasTokens, tokens, isLast, after, completed, id], !reached);
+  add('cap_fast_reject', [exec, hasTokens ? tokens : -1, isLast, after, completed, id], !reached);
 }
 
 for (const args of flags(3)) {
@@ -307,7 +215,7 @@ add('last_max', [[1], [1], []], -1, 'KD-1');
 add('compacted_already', [['x'], [], ['y'], [1], 'x', 'y'], false, 'KD-1');
 add('compacted_already', [['x'], [1], [], [1], 'x', 'y'], false, 'KD-1');
 add('compacted_already', [['x'], [1], ['y'], [], 'x', 'y'], false, 'KD-1');
-add('cap_fast_reject', [true, true, 0, true, ['x'], [], 'x'], false, 'KD-1');
+add('cap_fast_reject', [true, 0, true, ['x'], [], 'x'], false, 'KD-1');
 
 let state = Number(seed) >>> 0;
 function pick(n) {
@@ -324,8 +232,57 @@ for (let i = 0; i < Number(count); i++) {
   const status = column(bit);
   readTurns(column(bit), column(bit), column(bit));
   compact(column(id), column(bit), after, status, id(), id());
-  fast([bit(), bit(), bit()], numbers[pick(numbers.length)], after, status, id());
+  fast([bit(), bit(), bit()], numbers[1 + pick(numbers.length - 1)], after, status, id());
   if (i % 20 === 0) numeric(pick(300002) - 1);
+  randomChain();
 }
+function randomChain() {
+  const n = 1 + pick(pick(4) ? 8 : 64);
+  const shape = pick(5);
+  const dense = pick(3) === 0;
+  const loop = pick(n);
+  const nodes = Array.from({length: n}, (_, i) => {
+    // 0 any index, 1 straight line, 2 line closing into a cycle of 1..3, 3 missing parents, 4 self
+    let parent = i + 1 < n ? i + 1 : -1;
+    if (shape === 0) parent = pick(5) ? pick(n) : -1;
+    if (shape === 2 && i === n - 1) parent = Math.max(0, n - 1 - pick(3));
+    if (shape === 3 && pick(4) === 0) parent = pick(2) ? -1 : n + pick(3);
+    if (shape === 4 && i === loop) parent = i;
+    const stored = (dense ? pick(2) : pick(n + 2) === 0) ? storedValues[1 + pick(4)] : -1;
+    return [parent, stored];
+  });
+  const start = pick(3) ? 0 : pick(n);
+  chain(start, nodes, storedValues[pick(5)], storedValues[pick(5)]);
+}
+
+// Fixed cases (GAPS LMAPWXWY-T1).
+const before = cases.length;
+const odd = [...Array.from({length: 32}, (_, i) => String.fromCharCode(i)), '"', '\\', '\u2028', '\u2029', '\uFEFF'];
+for (const c of ['', ...odd]) {
+  compact([c], [1], [c], [0], c, c);
+  compact([c, 'x' + c], [1, 1], [c, c], [0, 0], c, c);
+  compact(['t' + c, c + 't'], [1, 1], ['a', 'a'], [1, 1], 't', 'a');
+  compact(['t'], [1], [c + 'a'], [0], 't', 'a');
+  compact(['t'], [1], ['a' + c], [0], 't', 'a');
+  fast([1, 1, 1], 0, [c], [1], c);
+  fast([1, 1, 1], 0, [c + 'a', 'a' + c], [1, 1], 'a');
+}
+compact([], [], [], [], '', '');
+fast([1, 1, 1], 0, [], [], '');
+readTurns([], [], []);
+chain(0, [[0, -1]], 200000);
+chain(0, [[0, -1]], -1);
+chain(0, [[1, -1], [2, -1], [-1, -1]], 0, 250000);
+chain(0, [[1, -1], [0, -1]], -1, 200000);
+chain(0, [[1, -1], [2, -1], [0, -1]], 150000);
+chain(0, [[1, -1], [2, -1], [1, 0]], 150000);
+chain(0, [[1, -1], [-1, 0]], 250000);
+chain(0, [[7, -1]], 200000);
+chain(0, [[-1, 0]], 250000, 150000);
+for (const n of [2, 8, 64]) {
+  // The only value is on the last node of a straight line: the walk needs all n steps.
+  chain(0, Array.from({length: n}, (_, i) => [i + 1 < n ? i + 1 : -1, i + 1 < n ? -1 : 200000]), 0);
+}
+for (const c of cases.slice(before)) c.fixed = true;
 
 process.stdout.write(JSON.stringify(cases));
