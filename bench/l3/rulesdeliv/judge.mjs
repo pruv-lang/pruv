@@ -1,10 +1,11 @@
-// LMAP-DE output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// LMAP-YV output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
 // run.py's lair copy holds rules.ts: a judge prelude (see run.py PRELUDE: `createHash` from node:crypto, a recording
-// `cache` whose get() pushes the key it is asked for, an `appInstructions` stub returning '') and then the exact source
-// lines of Lair 0db0d8f2 src/backend/app-rules-delivery.ts (DELIVERY_GENERATION, rulesOf, appInstructionsInfo, the
-// Binding / RecordedTurns types, lastRequestDelivered, narrationDelivered, appRulesPending), asserted line by line, so the
-// fs / path / app-instructions imports are not loaded. The prelude exports the recorded `keys`; a trailing
-// `export { lastRequestDelivered, rulesOf }` exposes the private fns. spec_rules.ts is the same text: no known difference needs a spec edit.
+// `cache` whose get() pushes the key it is asked for, an `appInstructions` stub returning '' that ignores its options,
+// `guides` included) and then the line ranges of Lair dc75b4738 src/backend/app-rules-delivery.ts named in run.py RANGES
+// (DELIVERY_GENERATION, rulesOf, appInstructionsInfo, the Binding / RecordedTurns types, lastRequestDelivered,
+// narrationDelivered, appRulesPending), each asserted by sha256, so the fs / path / app-instructions imports are not
+// loaded. The prelude exports the recorded `keys`; a trailing `export { lastRequestDelivered, rulesOf }` exposes the
+// private fns. spec_rules.ts is the same text: no known difference needs a spec edit.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -28,7 +29,7 @@ function run(m, c) {
     }
     case 'K': case 'I': {
       // the keys rulesOf asks the cache for: K = rulesOf's key; I = appInstructionsInfo's omitted list, the base key
-      // it looks up after its own (none when nothing is omitted) and whether `base` is set
+      // it looks up after its own (none when nothing is omitted and it is not the full version) and whether `base` is set
       m.keys.length = 0;
       const sections = c.sections === null ? undefined : Object.fromEntries(Object.entries(c.sections).filter(([, v]) => v !== null));
       if (c.p === 'K') {

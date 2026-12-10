@@ -1,105 +1,123 @@
-# LMAP-DE — app rules delivery decisions (Lair `app-rules-delivery.ts`)
+# LMAP-DE / LMAP-YV — app rules delivery decisions (Lair `app-rules-delivery.ts`)
 
-Lair commit `0db0d8f2`.
+Lair commit `dc75b4738` (full sha `dc75b47387aa08588e86098859d61bbf3e1d59a4`).
 
 | Piece | Lair file:line | Here |
 |---|---|---|
-| `lastRequestDelivered` | `src/backend/app-rules-delivery.ts:81` | `pub fn last_request_delivered` (+ `fn find`, `fn find_turn` for `turns.find(...)`) |
-| `narrationDelivered` | `src/backend/app-rules-delivery.ts:90` | `pub fn narration_delivered` (+ `fn has_thread` for `binding?.threadId`) |
-| `appRulesPending` | `src/backend/app-rules-delivery.ts:104` | `pub fn app_rules_pending -> i64` (1 true, 0 false, -1 undefined) |
-| `appInstructionsInfo` omitted list | `src/backend/app-rules-delivery.ts:73` | `pub fn omitted_mask(memory, web) -> i64` (bit 1 memory, bit 2 web; 0 = no `base` / `omitted`) |
-| `rulesOf` cache key | `src/backend/app-rules-delivery.ts:27` | `pub fn rules_key(language, app_actions, memory, web, codex) -> String` |
+| `lastRequestDelivered` | `src/backend/app-rules-delivery.ts:88` | `pub fn last_request_delivered` (+ `fn find_turn`, `fn last_index` for `turns.find(...)`) |
+| `narrationDelivered` | `src/backend/app-rules-delivery.ts:97` | `pub fn narration_delivered` (+ `fn has_thread` for `binding?.threadId`) |
+| `appRulesPending` | `src/backend/app-rules-delivery.ts:111` | `pub fn app_rules_pending -> Option<bool>` (`None` is `undefined`) |
+| `appInstructionsInfo` base / omitted | `src/backend/app-rules-delivery.ts:76` | `pub fn info_base -> Option<Omitted>` (`None` = no `base`; both flags false = the full version, no `omitted`), `pub fn base_key` for the base lookup |
+| `rulesOf` cache key | `src/backend/app-rules-delivery.ts:26` | `pub fn rules_key(language, app_actions, sections) -> String` |
 
 Not ported (stay in the host): the `appInstructions` text, the sha256 `version`, `chars`, the cache `Map`,
 `ensureRulesFile`, `appRulesText`.
 
-Codes: delivery 0 other (`'system'`), 1 `'thread-start'`, 2 `'prefix'`, 3 `'resume-inject'` (`AppRulesDelivery`,
-`engine-contract.ts:247`); language 0 `'ko'`, 1 `'en'` (`INSTRUCTION_LANGUAGES`, `engine-text.ts:21`); `sections.memory`
-/ `web` -1 absent, 0 false, 1 true; `codex` = `sections?.engine === 'codex'`. `Binding | undefined` is
-`has_binding` + `thread_id: Option<String>` + `last_turn_id: Option<String>`. The recorded turns are per-field params,
-not a Vec of records (LMAPAM-P1): `turn_ids: Vec<String>`, `turn_status: [i64]` (0 completed, 1 failed, 2 other /
-absent), `turn_narration: [i64]` (1 `true`, 0 `false`, -1 absent / other), `turn_version: Vec<String>` +
-`turn_has_version: Vec<bool>`.
+Types: `Delivery { System, ThreadStart, Prefix, ResumeInject }` (`AppRulesDelivery`, `engine-contract.ts:254`; a string
+outside the union is the host's `System`), `Language { Ko, En }` (`INSTRUCTION_LANGUAGES`, `engine-text.ts:21`),
+`Status { Completed, Failed, Other }`, `Turn { id, status, narration: Option<bool>, version: Option<String> }` in a
+`Vec<Turn>`, `Binding { thread_id, last_turn_id }` as `Option<Binding>`, `Sections { memory, web, guides:
+Option<bool>, codex: bool }` (`codex` = `engine === 'codex'`, from the host), `Omitted { memory, web }`.
 
 Files: `hand/rulesdeliv.rs` (hand Rust, written first), `root.pruv` (the port, same structure), `harness.rs` (cases +
-perf), `judge.mjs` (Node judge on the exact Lair lines), `run.py` (runner), `pruv.json`.
+perf, one file for both back ends), `judge.mjs` (Node judge on the pinned Lair ranges), `run.py` (runner), `pruv.json`.
 
 ## How to run
 
 ```
-python3 bench/l3/rulesdeliv/run.py                    # cases, mutants, perf (needs /Users/spica4345/Projects/lair at 0db0d8f2)
+python3 bench/l3/rulesdeliv/run.py                    # cases, mutants, perf (Lair repo at $LAIR_REPO, default ~/Projects/lair)
 python3 bench/l3/rulesdeliv/run.py --only cases       # or mutants / perf
-python3 bench/l3/rulesdeliv/run.py --random 4000      # random cases on top of the edge matrix (default)
-python3 bench/l3/rulesdeliv/run.py --lair-copy DIR    # DIR holds the three files below as they are at 0db0d8f2
+python3 bench/l3/rulesdeliv/run.py --random 4000      # random cases on top of the fixed and edge cases (default)
+python3 bench/l3/rulesdeliv/run.py --lair-copy DIR    # DIR/src/... holds the three files as they are at dc75b4738
 ```
 
-`--lair-copy DIR` reads `DIR/src/backend/app-rules-delivery.ts`, `DIR/src/backend/engine-contract.ts` and
-`DIR/src/shared/engine-text.ts` instead of `git show 0db0d8f2:...` (lanes without the Lair repo). On the PC Linux lane:
-`bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/rulesdeliv/run.py --only cases --lair-copy <copy>'`
-(the copy must be an untracked, non-ignored folder in the tree; `work/` is not sent).
+Without `--lair-copy` the runner reads `git -C $LAIR_REPO show dc75b4738:<path>`. `--compiler` (or `PRUVC_RS`) picks the
+compiler; the default is this checkout's `pruvc-rs/target/release/pruvc`.
 
-The judge (`judge.mjs`) loads `work/lair/rules.ts`: a judge prelude (the real `createHash`, a `cache` whose `get` records
-the key it is asked for and never hits, an `appInstructions` stub) and then the exact Lair lines (`DELIVERY_GENERATION`,
-`rulesOf`, `appInstructionsInfo`, the `Binding` / `RecordedTurns` types, `lastRequestDelivered`, `narrationDelivered`,
-`appRulesPending`), each asserted to appear exactly once in the source, plus the `AppRulesDelivery` and
-`INSTRUCTION_LANGUAGES` lines the codes come from. The key is read from the cache calls, so `rulesOf` runs as written.
-`spec_rules.ts` is the same text (no KD row).
+No Lair source is kept in this folder: `run.py` `RANGES` names each judged range by path, line numbers and sha256, and
+asserts all of them. The judge (`judge.mjs`) loads `work/lair/rules.ts`: a judge prelude (the real `createHash`, a
+`cache` whose `get` records the key it is asked for and never hits, an `appInstructions` stub) and then those ranges.
+The key is read from the cache calls, so `rulesOf` runs as written. `spec_rules.ts` is the same text (no KD row).
 
-Cases: every language × appActions × memory × web × engine combination for the key and the info (K / I); the binding
-edges (absent, `{}`, empty / present `threadId`, `lastTurnId` absent / empty / not found / found) over an empty list, a
-3-turn list with a delivering last turn and the same list with that turn's version `''`, for every delivery (and an
-unknown one) and current versions `0123456789ab` / `''` / other; then random lists of 0..200 UUID turns with empty and
-duplicate ids, statuses completed / failed / running / cancelled / `Completed` / `''` / absent, narration `true` /
-`false` / `'true'` / absent, versions equal / other / `''` / case-changed / short / non-ASCII / absent, deliveries
-outside the union (`''`, `Prefix`, `'thread-start '`, `other`).
+Cases: every language × appActions × memory × web × guides (absent / false / true) × engine combination for the key and
+the info (K / I); the binding edges over an empty list, a 3-turn list with a delivering last turn and the same list with
+that turn's version `''`, for every delivery (and an unknown one) and three current versions; random lists of 0..200
+UUID turns; fixed cases with each of U+0000-U+001F, `"`, `\`, U+2028, U+2029, U+FEFF and the empty text in the thread
+id, the last id, a turn id and both versions, empty lists, flag-only records and the guides / appActions edges.
 
 ## Structure vs hand Rust
 
-Structure diff 0: the same 8 functions in the same order with the same 18 `if`s, the same 2 `match`es on the optional
-ids, the same `while` id loop in `find`, the same local `["ko", "en"]` table and push sequence in `rules_key`. The only
-differences are syntax: `string_eq` / `vec_get::<T>` vs `==` / indexing, `out = string_push_str(move out, ..)` vs
-`out.push_str(..)`, and `return x;` vs a tail expression.
+Structure diff 0: the same types and the same 9 functions in the same order (`has_thread`, `find_turn`, `last_index`,
+`last_request_delivered`, `narration_delivered`, `app_rules_pending`, `rules_key`, `base_key`, `info_base`) with the
+same `if` / `match` / `while` shape. The only differences are syntax: `string_eq` / `vec_get::<Turn>` + `ref Turn` vs
+`==` / `&turns[i]`, `out = string_push_str(move out, ..)` vs `out.push_str(..)`, `return x;` vs a tail expression, and
+hand params written as `&Option<Binding>` / `&[Turn]` (the generated Pruv signatures borrow the same way).
 
-## Contracts (all verified on rs/rust)
+## Contracts (verified on both back ends)
 
-- `has_thread`: exact, `result == (has_binding && is_some(thread_id) && len(some_val(thread_id)) > 0)`.
-- `find` / `find_turn`: `-1 <= result < len(ids)`; empty list, absent binding or absent id → -1.
-- `last_request_delivered` (`requires` equal lengths): no binding / no id / no turns → false; no narration `1` anywhere
-  → false.
-- `narration_delivered`: delivery ≠ thread-start → true; no thread → true; thread-start with a thread but no last id
-  or no turns → false.
-- `app_rules_pending`: delivery not prefix / resume-inject → -1 exactly; prefix / resume-inject → 0 or 1;
-  resume-inject without a thread → 0; resume-inject with a thread but no last id / no turns → 1; resume-inject with no
-  completed turn → `(result == 1) == has thread`; prefix with no last id / no turns → 1; prefix with no narration `1` → 1.
-- `rules_key` (`requires 0 <= language <= 1`): all on + codex → length 27; all off + plain + base → 28; `24 <= len <= 31`;
-  the first two bytes are `ko` / `en`; byte 2 is `:`.
-- `omitted_mask`: the four memory / web cases pinned exactly.
+- `has_thread`: exact (a binding with a present, non-empty thread id).
+- `find_turn` / `last_index`: a result is `< len(turns)`; no turns (or no binding) → `None`.
+- `last_request_delivered`: no binding or no turns → false.
+- `narration_delivered`: delivery ≠ thread-start → true; no binding → true.
+- `app_rules_pending`: `is_some(result)` exactly for prefix / resume-inject; without a thread resume-inject →
+  `Some(false)` and prefix → `Some(true)`; prefix with no turns → `Some(true)`.
+- `rules_key`: all on + codex → length 32; all off + plain + base → 33; `29 <= len <= 36`; bytes 0-1 `ko` / `en`;
+  byte 2 `:`. `base_key`: `29 <= len <= 36`.
+- `info_base`: exact — `is_some` iff memory off, web off or the full version with app actions; the two fields are exact.
 
-A deliberately false ensures (`web == 0 ==> result == 2` on `omitted_mask`) is rejected with the counterexample
-memory 0, web 0, mask 3.
+A deliberately false ensures (`web == Some(true) ==> !is_some(result)` on `info_base`, without the memory / full
+guard) is rejected with the counterexample app_actions true, memory `Some(false)`, web `Some(true)`, guides
+`Some(false)`.
 
 ## TS behaviour: intent / bug / accident
 
 | Row | Kind | What | Pruv / hand |
 |---|---|---|---|
-| intent | — | thread-start is delivered unless a bound thread continues and its last turn did not record `narration === true`; system / prefix / resume-inject always count as delivered | ported |
-| intent | — | prefix re-sends on no thread, no recorded narration, a `failed` last turn or a version change; resume-inject only judges a bound thread and re-sends unless the last turn is `completed` with a non-empty equal version; other deliveries → `undefined` | ported (-1) |
-| intent | — | only an explicit `false` turns memory / web off; `base` is the key with no section removed and the same engine; omitted lists memory before web | ported |
-| intent | — | `narration` must be the boolean `true` (`'true'` does not count); `engine` must be exactly `'codex'` | narration code -1 for anything else; `codex: bool` from the host |
+| intent | — | thread-start is delivered unless a bound thread continues and its last turn did not record `narration === true`; the other deliveries always count as delivered | ported |
+| intent | — | prefix re-sends on no thread, no recorded narration, a `failed` last turn or a version change; resume-inject only judges a bound thread and re-sends unless the last turn is `completed` with a non-empty equal version; other deliveries → `undefined` | ported (`None`) |
+| intent | — | only an explicit `false` turns memory / web off; the core version needs app actions and `guides !== false`; `base` is the key with no section named and the same engine, set when something is omitted or the version is full; `omitted` lists memory before web and is absent when empty | ported |
+| intent | — | `narration` must be the boolean `true`; `engine` must be exactly `'codex'` | `narration: None` for a non-boolean; `codex: bool` from the host |
 | D1 | accident (kept) | an empty `threadId` is falsy, so it is "no thread" | `has_thread` checks `len > 0` |
-| D2 | accident (kept) | an empty `lastTurnId` matches a recorded turn whose id is `''`; duplicate ids take the first | ported: `find` is a first-match `string_eq` loop |
-| D3 | accident (kept) | prefix compares the version only by `!==` (a `''` version equals a `''` current), while resume-inject treats `''` as missing | ported both ways; the host's current version is a 12-hex sha slice, never `''` |
-| D4 | accident (kept) | prefix only re-sends on status `failed`; running / cancelled / absent count as done | ported: `turn_status == FAILED` |
-| D5 | accident (kept) | a delivery string outside the union behaves like `system` | code 0 (other) |
+| D2 | accident (kept) | an empty `lastTurnId` matches a recorded turn whose id is `''`; duplicate ids take the first | `find_turn` is a first-match loop |
+| D3 | accident (kept) | prefix compares the version only by `!==` (a `''` version equals a `''` current), while resume-inject treats `''` as missing | `Some("")` is kept apart from `None` |
+| D4 | accident (kept) | prefix only re-sends on status `failed`; running / cancelled / absent count as done | `Status::Other` |
+| D5 | accident (kept) | a delivery string outside the union behaves like `system` | the harness maps it to `Delivery::System` |
 
 No bug rows, so no KD rows: `spec_rules.ts` is the TS text, and the judge reports 0 cells judged by spec.
 
 ## Gaps
 
-None blocks a function. rs/llvm needs LG-OPT-STR-L (on main via the e53 merge) for the `Option<String>` params. The
-rs/llvm id loop goes through `string_eq` (perf debt LMAPBZ-P1), see Results.
+None blocks a function. `turns` is a `Vec<Turn>` at the entry (the old per-field split, LMAPAM-P1, is gone); on rs/llvm
+that builds a per-call view of the record Vec (LMAPYH-P1..P3 / LMAPYL-P6..P8 family). A `String` result is `PruvText` on
+rs/llvm (K14G2-S1); the harness reads it with `.as_str()`.
 
-## Results (2026-12-05, seed 1, 4000 random cases on top of the edge matrix)
+## Results (LMAP-YV, Lair dc75b4738)
+
+- Cases: 6319 judged (K 528, I 524, L 706, N 1208, P 3353; of them 1096 fixed, 4000 random, seed 1). rs/rust and rs/llvm
+  0 unexplained differences, 0 judged by spec (Mac).
+- Mutants: 16/16 killed. Rejected by the verifier: empty_thread, prefix_no_thread, other_delivery, key_memory,
+  omitted_web, full_no_base, omitted_stale. Detected by cases: the other 9.
+- Perf, **smoke** (PC Linux, load 19-22, tree 62493837 + LMAP-YV, median of 9 alternating processes, ratio Pruv /
+  hand). Allocations, peak heap and max RSS are equal to hand in every cell.
+
+| cell | n | rs/rust time | rs/llvm time |
+|---|---|---|---|
+| pending | 10 000 | 2.535 | 3.080 |
+| pending | 1 000 000 | 2.352 | 2.540 |
+| key | 10 000 | 0.877 | 0.620 |
+| key | 1 000 000 | 0.870 | 0.629 |
+| info | 10 000 | 1.048 | 1.061 |
+| info | 1 000 000 | 1.048 | 1.099 |
+
+`pending` is over 1.5x because the generated public entry checks the string lengths of every `Turn` on each call before
+the body runs (the body is the hand loop and stops at the first match); removing that one loop from the generated
+rs/rust brings the cell to hand or under. GAPS LMAPYV-P1..P4; `info` rows LMAPYV-P5..P8.
+
+## History: results at Lair 0db0d8f2 (i64 codes, per-field turn params)
+
+The numbers below are for the old shape and are not comparable.
+
+### Results (2026-12-05, seed 1, 4000 random cases on top of the edge matrix)
 
 - Cases: 4791 judged (K 305, I 302, L 401, N 932, P 2851; results L 0/1 305/96, N 1/0 697/235, P u/1/0 946/1503/402,
   I with an omitted section 140). rs/rust 0 unexplained differences, rs/llvm 0 unexplained, 0 judged by spec. Run on the
@@ -126,7 +144,7 @@ rs/rust and rs/llvm key: under 1.5x, smoke only, counted in REMEAS-n. rs/llvm pe
 36-byte UUID against the last id — the open rs/llvm string-compare debt LMAPBZ-P1 (LGLLVM7-O1 / LG-LLVM-DEBT-1). That
 cell stays off the gate.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+### Perf (PC Linux, REMEAS-2, K=5)
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.

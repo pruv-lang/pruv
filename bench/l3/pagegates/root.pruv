@@ -1,8 +1,11 @@
-pub enum Action { Miss, Reload, ReloadHard, Address, Back, Forward, NewTab, CloseTab, NextTab, PreviousTab, Devtools }
-enum Platform { Any, Mac, Other }
-enum Modifier { Primary, PrimaryAlt, Ctrl, Plain, Alt }
+// the tab a number key picks: the first to the eighth, or the last one
+pub enum Tab { First, Second, Third, Fourth, Fifth, Sixth, Seventh, Eighth, Last }
 
-enum KeyText { R, F5, L, Left, ArrowLeft, Right, ArrowRight, T, W, Tab, BracketRight, BracketLeft, KeyI, I, F12 }
+pub enum Action { Reload, ReloadHard, Address, Back, Forward, NewTab, CloseTab, NextTab, PreviousTab, SelectTab(tab: Tab), Devtools }
+enum Platform { Any, Mac, Other }
+enum Modifier { Primary, PrimaryAlt, Ctrl, CtrlAlt, Plain, Alt }
+
+enum KeyText { R, F5, L, Left, ArrowLeft, Right, ArrowRight, T, W, Tab, BracketRight, BracketLeft, KeyI, I, F12, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9 }
 
 struct KeyRow {
     action: Action,
@@ -13,8 +16,12 @@ struct KeyRow {
 }
 
 fn key_row(index: usize) -> KeyRow
-    requires index < 19
+    requires index < 37
     ensures index == 0 ==> result.modifier == Modifier::Primary
+    ensures index == 16 ==> result.action == Action::SelectTab(Tab::First) && result.platform == Platform::Mac && result.modifier == Modifier::Ctrl
+    ensures index == 24 ==> result.action == Action::SelectTab(Tab::Last)
+    ensures index == 25 ==> result.action == Action::SelectTab(Tab::First) && result.platform == Platform::Other && result.modifier == Modifier::CtrlAlt
+    ensures index == 34 ==> result.action == Action::Devtools
     ensures index == 1 ==> result.action == Action::Reload && result.text == KeyText::F5 && result.modifier == Modifier::Plain && !result.shift && result.platform == Platform::Any
 {
     if index == 0 { return KeyRow { action: Action::Reload, text: KeyText::R, modifier: Modifier::Primary, shift: false, platform: Platform::Any }; }
@@ -33,8 +40,26 @@ fn key_row(index: usize) -> KeyRow
     if index == 13 { return KeyRow { action: Action::NextTab, text: KeyText::BracketRight, modifier: Modifier::Primary, shift: true, platform: Platform::Any }; }
     if index == 14 { return KeyRow { action: Action::PreviousTab, text: KeyText::Tab, modifier: Modifier::Ctrl, shift: true, platform: Platform::Any }; }
     if index == 15 { return KeyRow { action: Action::PreviousTab, text: KeyText::BracketLeft, modifier: Modifier::Primary, shift: true, platform: Platform::Any }; }
-    if index == 16 { return KeyRow { action: Action::Devtools, text: KeyText::KeyI, modifier: Modifier::PrimaryAlt, shift: false, platform: Platform::Mac }; }
-    if index == 17 { return KeyRow { action: Action::Devtools, text: KeyText::I, modifier: Modifier::Primary, shift: true, platform: Platform::Other }; }
+    if index == 16 { return KeyRow { action: Action::SelectTab(Tab::First), text: KeyText::Digit1, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 17 { return KeyRow { action: Action::SelectTab(Tab::Second), text: KeyText::Digit2, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 18 { return KeyRow { action: Action::SelectTab(Tab::Third), text: KeyText::Digit3, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 19 { return KeyRow { action: Action::SelectTab(Tab::Fourth), text: KeyText::Digit4, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 20 { return KeyRow { action: Action::SelectTab(Tab::Fifth), text: KeyText::Digit5, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 21 { return KeyRow { action: Action::SelectTab(Tab::Sixth), text: KeyText::Digit6, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 22 { return KeyRow { action: Action::SelectTab(Tab::Seventh), text: KeyText::Digit7, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 23 { return KeyRow { action: Action::SelectTab(Tab::Eighth), text: KeyText::Digit8, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 24 { return KeyRow { action: Action::SelectTab(Tab::Last), text: KeyText::Digit9, modifier: Modifier::Ctrl, shift: false, platform: Platform::Mac }; }
+    if index == 25 { return KeyRow { action: Action::SelectTab(Tab::First), text: KeyText::Digit1, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 26 { return KeyRow { action: Action::SelectTab(Tab::Second), text: KeyText::Digit2, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 27 { return KeyRow { action: Action::SelectTab(Tab::Third), text: KeyText::Digit3, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 28 { return KeyRow { action: Action::SelectTab(Tab::Fourth), text: KeyText::Digit4, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 29 { return KeyRow { action: Action::SelectTab(Tab::Fifth), text: KeyText::Digit5, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 30 { return KeyRow { action: Action::SelectTab(Tab::Sixth), text: KeyText::Digit6, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 31 { return KeyRow { action: Action::SelectTab(Tab::Seventh), text: KeyText::Digit7, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 32 { return KeyRow { action: Action::SelectTab(Tab::Eighth), text: KeyText::Digit8, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 33 { return KeyRow { action: Action::SelectTab(Tab::Last), text: KeyText::Digit9, modifier: Modifier::CtrlAlt, shift: false, platform: Platform::Other }; }
+    if index == 34 { return KeyRow { action: Action::Devtools, text: KeyText::KeyI, modifier: Modifier::PrimaryAlt, shift: false, platform: Platform::Mac }; }
+    if index == 35 { return KeyRow { action: Action::Devtools, text: KeyText::I, modifier: Modifier::Primary, shift: true, platform: Platform::Other }; }
     return KeyRow { action: Action::Devtools, text: KeyText::F12, modifier: Modifier::Plain, shift: false, platform: Platform::Any };
 }
 
@@ -78,36 +103,64 @@ fn row_matches(text: KeyText, key: str, code: str) -> bool
         KeyText::KeyI => string_eq(code, "KeyI"),
         KeyText::I => fold_eq(key, "i"),
         KeyText::F12 => fold_eq(key, "f12"),
+        KeyText::Digit1 => string_eq(code, "Digit1"),
+        KeyText::Digit2 => string_eq(code, "Digit2"),
+        KeyText::Digit3 => string_eq(code, "Digit3"),
+        KeyText::Digit4 => string_eq(code, "Digit4"),
+        KeyText::Digit5 => string_eq(code, "Digit5"),
+        KeyText::Digit6 => string_eq(code, "Digit6"),
+        KeyText::Digit7 => string_eq(code, "Digit7"),
+        KeyText::Digit8 => string_eq(code, "Digit8"),
+        KeyText::Digit9 => string_eq(code, "Digit9"),
     };
 }
 
-pub fn table_action(key: str, code: str, mac: bool, meta: bool, ctrl: bool, alt: bool, shift: bool) -> Action
-    ensures len(key) == 0 && len(code) == 0 ==> result == Action::Miss
-    ensures len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 && !shift && !meta && !ctrl && !alt ==> result == Action::Reload
+// the ctrl-alt rows also need the typed text to be the digit itself (AltGr produces another character)
+fn digit_key(text: KeyText, key: str) -> bool
+    ensures len(key) != 1 ==> !result
+{
+    return match text {
+        KeyText::Digit1 => string_eq(key, "1"),
+        KeyText::Digit2 => string_eq(key, "2"),
+        KeyText::Digit3 => string_eq(key, "3"),
+        KeyText::Digit4 => string_eq(key, "4"),
+        KeyText::Digit5 => string_eq(key, "5"),
+        KeyText::Digit6 => string_eq(key, "6"),
+        KeyText::Digit7 => string_eq(key, "7"),
+        KeyText::Digit8 => string_eq(key, "8"),
+        KeyText::Digit9 => string_eq(key, "9"),
+        _ => false,
+    };
+}
+
+pub fn table_action(key: str, code: str, mac: bool, meta: bool, ctrl: bool, alt: bool, shift: bool) -> Option<Action>
+    ensures len(key) == 0 && len(code) == 0 ==> !is_some(result)
+    ensures len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 && !shift && !meta && !ctrl && !alt ==> is_some(result) && some_val(result) == Action::Reload
 {
     let command: bool = (mac && meta && !ctrl) || (!mac && ctrl && !meta);
     let platform: Platform = if mac { Platform::Mac } else { Platform::Other };
     let mut index: usize = 0;
-    while index < 19
-        invariant index <= 19
+    while index < 37
+        invariant index <= 37
         invariant (len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 && !shift && !meta && !ctrl && !alt) ==> index <= 1
-        decreases 19 - index
+        decreases 37 - index
     {
         let row: KeyRow = key_row(index);
         let modifier: bool = match row.modifier {
             Modifier::Primary => command && !alt,
             Modifier::PrimaryAlt => command && alt,
             Modifier::Ctrl => ctrl && !meta && !alt,
+            Modifier::CtrlAlt => ctrl && alt && !meta && digit_key(row.text, key),
             Modifier::Plain => !ctrl && !meta && !alt,
             Modifier::Alt => alt && !ctrl && !meta,
         };
         if (row.platform == Platform::Any || row.platform == platform) && row.shift == shift && modifier {
             let matched: bool = row_matches(row.text, key, code);
-            if matched { return row.action; }
+            if matched { return Some(row.action); }
         }
         index = index + 1;
     }
-    return Action::Miss;
+    return None;
 }
 
 pub fn remote_owner(owner: str) -> String ! alloc
@@ -122,14 +175,18 @@ pub fn remote_owner(owner: str) -> String ! alloc
     return move result;
 }
 
-pub fn menu_hidden(item: str) -> bool
-    ensures result == (string_eq(item, "image-copy") || string_eq(item, "inspect"))
+pub enum MenuItem { LinkNewTab, LinkCopy, ImageSave, ImageCopy, SelectionCopy, SelectionToChat, Back, Forward, Reload, Find, Inspect }
+
+pub fn menu_hidden(item: MenuItem) -> bool
+    ensures result == (item == MenuItem::ImageCopy || item == MenuItem::Inspect)
 {
-    return string_eq(item, "image-copy") || string_eq(item, "inspect");
+    return match item {
+        MenuItem::ImageCopy | MenuItem::Inspect => true,
+        _ => false,
+    };
 }
 
-pub fn find_clip(units: i64) -> i64
-    requires units >= 0
+pub fn find_clip(units: usize) -> usize
     ensures units <= 1000 ==> result == units
     ensures units > 1000 ==> result == 1000
 {
@@ -137,9 +194,9 @@ pub fn find_clip(units: i64) -> i64
     return 1000;
 }
 
-pub struct PushedOwner { id: i64, count: i64 }
+pub struct PushedOwner { id: usize, count: u64 }
 
-pub fn push_owner(order: Vec<PushedOwner>, owner: i64) -> Vec<PushedOwner> ! alloc
+pub fn push_owner(order: Vec<PushedOwner>, owner: usize) -> Vec<PushedOwner> ! alloc
     requires len(order) <= 32
     ensures 1 <= len(result) && len(result) <= 32
     ensures len(order) == 32 ==> len(result) == 32
@@ -148,7 +205,7 @@ pub fn push_owner(order: Vec<PushedOwner>, owner: i64) -> Vec<PushedOwner> ! all
 {
     let mut index: usize = 0;
     let mut slot: usize = usize(len(order));
-    let mut count: i64 = 1;
+    let mut count: u64 = 1;
     while index < usize(len(order))
         invariant index <= len(order) && slot <= len(order)
         decreases len(order) - i64(index)
@@ -205,7 +262,7 @@ pub fn uuid_ok(text: str) -> bool
     return true;
 }
 
-pub fn large_file(size: i64) -> bool
+pub fn large_file(size: u64) -> bool
     ensures result == (size >= 104857600)
 {
     return size >= 104857600;
@@ -230,8 +287,7 @@ fn header_word(bytes: [u8], at: usize) -> u32
     return u32(bytes[at]) * 16777216 + u32(bytes[at + 1]) * 65536 + u32(bytes[at + 2]) * 256 + u32(bytes[at + 3]);
 }
 
-pub fn png_dims(bytes: [u8], size: i64) -> Result<Dimensions, PngError>
-    requires size >= 0
+pub fn png_dims(bytes: [u8], size: u64) -> Result<Dimensions, PngError>
     ensures (size == 0) == (!is_ok(result) && err_val(result) == PngError::Empty)
     ensures (size > 20971520) == (!is_ok(result) && err_val(result) == PngError::OverLimit)
     ensures size > 0 && size <= 20971520 ==> ((!is_ok(result) && err_val(result) == PngError::Format) == !(len(bytes) >= 33 && (bytes[0] * 16777216 + bytes[1] * 65536 + bytes[2] * 256 + bytes[3]) == 2303741511 && (bytes[4] * 16777216 + bytes[5] * 65536 + bytes[6] * 256 + bytes[7]) == 218765834 && (bytes[8] * 16777216 + bytes[9] * 65536 + bytes[10] * 256 + bytes[11]) == 13 && (bytes[12] * 16777216 + bytes[13] * 65536 + bytes[14] * 256 + bytes[15]) == 1229472850))
@@ -253,10 +309,9 @@ pub fn png_dims(bytes: [u8], size: i64) -> Result<Dimensions, PngError>
 
 pub enum OutputVerdict { Accepted, Unreadable, Dimensions, Mismatch, Size }
 
-pub fn png_output(expected: Dimensions, width: i64, height: i64, safe_integer: bool, readable: bool, encoded_size: i64) -> OutputVerdict
+pub fn png_output(expected: Dimensions, width: i64, height: i64, safe_integer: bool, readable: bool, encoded_size: u64) -> OutputVerdict
     requires -9007199254740991 <= width && width <= 9007199254740991
     requires -9007199254740991 <= height && height <= 9007199254740991
-    requires encoded_size >= 0
     ensures (!readable) == (result == OutputVerdict::Unreadable)
     ensures readable ==> ((result == OutputVerdict::Dimensions) == !(safe_integer && 1 <= width && width <= 16384 && 1 <= height && height <= 16384 && width * height <= 16777216))
     ensures readable && (safe_integer && 1 <= width && width <= 16384 && 1 <= height && height <= 16384 && width * height <= 16777216) ==> ((result == OutputVerdict::Mismatch) == (width != expected.width || height != expected.height))

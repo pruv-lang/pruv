@@ -1,9 +1,33 @@
 # Page gates notes
 
-Pruv base: af782b74ebb42d5a562cfac6eaf8f2a6ac724d58. Lair oracle: 5f14b25b.
-Delegations: none (this is the worker).
+Pruv base: 62493837. Lair oracle: dc75b4738.
 
-## Step 0 redesign
+## Re-pin to dc75b4738 (LMAP-YW)
+
+Redesign: `table_action` returns `Option<Action>` (the `Miss` variant is gone); `Action::SelectTab(Tab)` and `Modifier::CtrlAlt` cover the 18 new select-tab rows (37 rows total), with an exact, unfolded digit match for Ctrl+Alt so AltGr text does not switch tabs. `menu_hidden` takes a `MenuItem`; sizes, counts, owner IDs and the clip length are `usize` / `u64`. Image dimensions stay `i64`.
+
+Cases: 19,148 per backend (5,698 fixed odd-text cases, seed 1, random 500), 0 unexplained differences on rs/rust and rs/llvm. 9 of 9 mutants killed: `devtools_platform` (114 cases) and `ctrl_alt_any_text` (810 cases) by the judge, the other seven by verification.
+
+Smoke, PC Linux, tree 62493837 + LMAP-YV + LMAP-YW, 9 alternating processes, 2026-12-10. Max RSS is equal in every cell. No ratio reached 1.5x. Cells over 1.0x have their own rows in the gap list.
+
+| Backend | Cell | Hand ms | Pruv ms | Time ratio | RSS ratio | Allocs (hand = Pruv) | Peak heap B (hand = Pruv) | Row |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| rust | table_action | 274.911 | 283.996 | 1.033 | 1.000 | 0 | 0 | LMAPYW-P1 |
+| rust | uuid_ok | 98.327 | 89.338 | 0.909 | 1.000 | 0 | 0 | |
+| rust | image_dims_ok | 19.450 | 22.833 | 1.174 | 1.000 | 0 | 0 | LMAPYW-P2 |
+| rust | png_dims | 30.004 | 9.433 | 0.314 | 1.000 | 0 | 0 | |
+| rust | push_owner | 86.331 | 88.255 | 1.022 | 1.000 | 2000000 | 512 | LMAPYW-P3 |
+| llvm | table_action | 274.930 | 362.442 | 1.318 | 1.000 | 0 | 0 | LMAPYW-P4 |
+| llvm | uuid_ok | 99.255 | 98.018 | 0.988 | 1.000 | 0 | 0 | |
+| llvm | image_dims_ok | 19.493 | 23.312 | 1.196 | 1.000 | 0 | 0 | LMAPYW-P5 |
+| llvm | png_dims | 30.147 | 9.953 | 0.330 | 1.000 | 0 | 0 | |
+| llvm | push_owner | 85.350 | 66.908 | 0.784 | 1.000 | 2000000 | 512 | |
+
+## History: Lair 5f14b25b
+
+Pruv base then: af782b74ebb42d5a562cfac6eaf8f2a6ac724d58.
+
+### Step 0 redesign (5f14b25b)
 
 - Electron key objects become borrowed key and code strings plus flags.
 - Nested string-keyed dispatch becomes a fixed typed row table with a usize cursor.

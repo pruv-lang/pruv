@@ -1,17 +1,19 @@
-"""LMAP-DE runner: generated cases (boundaries + random) judged by Node on the Lair source lines at 0db0d8f2, hand Rust and
-Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a smoke perf cell (M/L) against hand.
+"""LMAP-YV runner: generated cases (fixed + boundaries + random) judged by Node on the Lair source ranges at dc75b4738,
+hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a smoke perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, platform, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '0db0d8f2'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 RULES, CONTRACT, TEXT = 'src/backend/app-rules-delivery.ts', 'src/backend/engine-contract.ts', 'src/shared/engine-text.ts'
-spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
-c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+PAIRS = ('rust', 'llvm')
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
@@ -19,32 +21,28 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--sizes', default='10000,1000000', help='perf n (calls) for the M and L cells')
+ap.add_argument('--compiler', default=os.environ.get('PRUVC_RS') or str(REPO / 'pruvc-rs/target/release/pruvc'))
 ap.add_argument('--lair-copy', help=f'a folder holding {RULES}, {CONTRACT} and {TEXT} at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
-g, run = c.configure(WORK)
 ROOT, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
 
-# The exact source lines of app-rules-delivery.ts judged (asserted once each), in order: DELIVERY_GENERATION (17), rulesOf
-# (23-35), appInstructionsInfo (71-75), Binding / RecordedTurns (77-78), lastRequestDelivered (81-83), narrationDelivered
-# (90-94), appRulesPending (104-115). The comment lines between them are not copied.
-LINES = [
-    "const DELIVERY_GENERATION = '3';",
-    "function rulesOf(language: InstructionLanguage, appActions: boolean, sections?: RulesSections): RulesText {\n  const memory = sections?.memory !== false;\n  const web = sections?.web !== false;\n  const codex = sections?.engine === 'codex';\n  const key = `${language}:${appActions ? 'actions' : 'plain'}:${memory ? 'memory' : 'nomemory'}:${web ? 'web' : 'noweb'}:${codex ? 'codex' : 'base'}`;\n  let found = cache.get(key);\n  if (!found) {\n    const text = appInstructions(language, { appActions, memory, web, ...(codex ? { engine: 'codex' as const } : {}) });\n    found = { text, version: createHash('sha256').update(`${text}\\n#delivery-${DELIVERY_GENERATION}`).digest('hex').slice(0, 12), chars: text.length };\n    cache.set(key, found);\n  }\n  return found;\n}",
-    "export function appInstructionsInfo(language: InstructionLanguage, appActions = true, options?: RulesSections): { version: string; chars: number; base?: string; omitted?: ('memory' | 'web')[] } {\n  const { version, chars } = rulesOf(language, appActions, options);\n  const omitted: ('memory' | 'web')[] = [...(options?.memory === false ? ['memory' as const] : []), ...(options?.web === false ? ['web' as const] : [])];\n  return omitted.length ? { version, chars, base: rulesOf(language, appActions, { engine: options?.engine }).version, omitted } : { version, chars };\n}",
-    'type Binding = { threadId?: string; lastTurnId?: string } | undefined;\ntype RecordedTurns = ReadonlyArray<{ id: string; status?: string; rules?: { app?: { narration?: boolean; version?: string } } }>;',
-    'function lastRequestDelivered(binding: Binding, turns: RecordedTurns): boolean {\n  return turns.find(turn => turn.id === binding?.lastTurnId)?.rules?.app?.narration === true;\n}',
-    "export function narrationDelivered(delivery: AppRulesDelivery, binding: Binding, turns: RecordedTurns): boolean {\n  if (delivery !== 'thread-start') return true;\n  if (!binding?.threadId) return true;\n  return lastRequestDelivered(binding, turns);\n}",
-    "export function appRulesPending(delivery: AppRulesDelivery, binding: Binding, turns: RecordedTurns, currentVersion: string): boolean | undefined {\n  if (delivery === 'resume-inject') {\n    if (!binding?.threadId) return false;\n    const last = turns.find(turn => turn.id === binding.lastTurnId);\n    return !last || last.status !== 'completed' || !last.rules?.app?.version || last.rules.app.version !== currentVersion;\n  }\n  if (delivery !== 'prefix') return undefined;\n  if (!binding?.threadId) return true;\n  const last = turns.find(turn => turn.id === binding.lastTurnId);\n  if (last?.rules?.app?.narration !== true) return true;\n  return last.status === 'failed' || last.rules.app.version !== currentVersion;\n}",
-]
-
-# Lines the codes come from (asserted, not run): AppRulesDelivery (engine-contract.ts:247) and INSTRUCTION_LANGUAGES
-# (engine-text.ts:21).
-CODE_LINES = [
-    (CONTRACT, "export type AppRulesDelivery = 'system' | 'thread-start' | 'prefix' | 'resume-inject';"),
-    (TEXT, "export const INSTRUCTION_LANGUAGES: readonly InstructionLanguage[] = ['ko', 'en'];"),
-]
+# The judged ranges (path, first line, last line, sha256 of those lines joined with '\n'); no Lair text is kept here.
+# The RULES ranges are run, in order: DELIVERY_GENERATION, rulesOf, appInstructionsInfo, Binding / RecordedTurns,
+# lastRequestDelivered, narrationDelivered, appRulesPending. The other two are only asserted: AppRulesDelivery and
+# INSTRUCTION_LANGUAGES, which the enums come from.
+RANGES = (
+    (RULES, 20, 20, '5857199760b426299e03344d19e255046aaa229cbfd041c2386c393844b8b93a'),
+    (RULES, 26, 39, 'd46afe3d4634f549a87e5efaa7712f633592c96459ebef1b46f55212ccaf8b95'),
+    (RULES, 76, 82, 'c431305ecd56f1fbaa6167b7c784ad31fb99555ba6e3c915a2b013d9a4ff0663'),
+    (RULES, 84, 85, '460c35976d5d5480ce2c8f25ee777c2743df7c83761babe4b5239d4201100449'),
+    (RULES, 88, 90, '026f04dcae211449b3fc00a51100213912cd5155642a8beb58828c2bf19fb205'),
+    (RULES, 97, 101, '92ec1cecfd6d14b2df94827759136ce58a355e3820b2fed2192c8d72ce863f9a'),
+    (RULES, 111, 122, '6d9efe4031849df22e4fbd7b663ab26841465073901e4d4e50a6ccddb82b0cc4'),
+    (CONTRACT, 254, 254, '69d731d40aa0b6ba89040f85ae224e6e67bd386e1945718531ee6dff5c35dc20'),
+    (TEXT, 21, 21, 'f1391217a1745b47c2c81f8131ad162af47385244bdc87c27fbe686efeedee74'),
+)
 # Judge prelude (not Lair text): the real createHash, a cache that records the keys rulesOf asks for (and never hits, so
 # every call computes), an appInstructions stub. The trailing export exposes the private fns.
 PRELUDE = ("import { createHash } from 'node:crypto';\n"
@@ -54,17 +52,10 @@ PRELUDE = ("import { createHash } from 'node:crypto';\n"
 EPILOGUE = 'export { lastRequestDelivered, rulesOf };\n'
 
 
-def once(text, w, f):
-    lines = text.split('\n')
-    n = w.count('\n') + 1
-    hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-    assert hits == 1, (f, w[:60], hits)
-
-
 # ---------------------------------------------------------------- lair copy
 def lair_copy():
-    """rules.ts: prelude + the judged lines as of LAIR_COMMIT (git show, or --lair-copy) + export; spec_rules.ts: the same
-    text (no KD edit)."""
+    """rules.ts: prelude + the judged ranges as of LAIR_COMMIT (git show, or --lair-copy) + export; spec_rules.ts: the
+    same text (no KD edit)."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
@@ -72,17 +63,19 @@ def lair_copy():
     texts = {}
     for f in (RULES, CONTRACT, TEXT):
         if args.lair_copy:
-            texts[f] = (Path(args.lair_copy) / f).read_text()
+            texts[f] = (Path(args.lair_copy) / f).read_text(encoding='utf-8')
         else:
-            texts[f] = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
-                                      check=True).stdout
-    for w in LINES:
-        once(texts[RULES], w, RULES)
-    for f, w in CODE_LINES:
-        once(texts[f], w, f)
-    s = PRELUDE + '\n'.join(LINES) + '\n' + EPILOGUE
-    (dst / 'rules.ts').write_text(s)
-    (dst / 'spec_rules.ts').write_text(s)
+            texts[f] = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True,
+                                      encoding='utf-8', check=True).stdout
+    parts = []
+    for f, first, last, digest in RANGES:
+        cut = '\n'.join(texts[f].split('\n')[first - 1:last])
+        assert hashlib.sha256(cut.encode()).hexdigest() == digest, (f, first, last)
+        if f == RULES:
+            parts.append(cut)
+    s = PRELUDE + '\n'.join(parts) + '\n' + EPILOGUE
+    (dst / 'rules.ts').write_text(s, encoding='utf-8')
+    (dst / 'spec_rules.ts').write_text(s, encoding='utf-8')
     return dst
 
 
@@ -94,7 +87,6 @@ def uuid(r):
 
 DELIVERIES = ['system', 'thread-start', 'prefix', 'resume-inject']
 ODD_DELIVERIES = ['', 'Prefix', 'thread-start ', 'other']          # outside the union: all "other"
-DCODE = {'thread-start': 1, 'prefix': 2, 'resume-inject': 3}
 STATUSES = ['completed', 'failed', 'running', 'cancelled', 'Completed', '']
 VERSIONS = ['0123456789ab', 'ba9876543210', '', '0123456789aB', '0123456789a', 'é123456789ab']
 CUR = ['0123456789ab', '', 'ba9876543210']
@@ -156,7 +148,7 @@ def gen_sections(r):
     if r.random() < 0.15:
         return None
     s = {}
-    for k in ('memory', 'web'):
+    for k in ('memory', 'web', 'guides'):
         x = r.random()
         if x < 0.3:
             s[k] = False
@@ -173,15 +165,16 @@ def gen_sections(r):
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
-    # every key / omitted combination
+    # every key / base / omitted combination
     for lang in ('ko', 'en'):
         for aa in (True, False):
             for mem in (None, True, False):
                 for web in (None, True, False):
-                    for eng in (None, 'codex', 'claude'):
-                        for p in ('K', 'I'):
-                            cases.append({'p': p, 'language': lang, 'appActions': aa,
-                                          'sections': {'memory': mem, 'web': web, 'engine': eng}})
+                    for guides in (None, True, False):
+                        for eng in (None, 'codex', 'claude'):
+                            for p in ('K', 'I'):
+                                cases.append({'p': p, 'language': lang, 'appActions': aa,
+                                              'sections': {'memory': mem, 'web': web, 'guides': guides, 'engine': eng}})
             for p in ('K', 'I'):
                 cases.append({'p': p, 'language': lang, 'appActions': aa, 'sections': None})
     # binding edges over small turn lists
@@ -200,6 +193,7 @@ def gen_cases():
                 cases.append({'p': 'N', 'delivery': d, 'binding': b, 'turns': turns})
                 for cur in CUR:
                     cases.append({'p': 'P', 'delivery': d, 'binding': b, 'turns': turns, 'current': cur})
+    random_start = len(cases)
     for _ in range(args.random):
         n = r.choice([0, 1, 2, 3, 5, 8]) if r.random() < 0.8 else r.randrange(0, 201)
         turns = gen_turns(r, n)
@@ -217,7 +211,46 @@ def gen_cases():
         else:
             cases.append({'p': r.choice('KI'), 'language': r.choice(['ko', 'en']), 'appActions': r.random() < 0.5,
                           'sections': gen_sections(r)})
-    return cases
+    fixed = fixed_cases()
+    print(f'fixed cases: {len(fixed)}; matrix and edges: {random_start}; random: {args.random}')
+    return cases + fixed
+
+
+# LMAPWXWY-T1: text that random generators rarely make, in every text field
+ODD_TEXT = [chr(i) for i in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff', '']
+
+
+def fixed_cases():
+    out = []
+
+    def turn(i, v):
+        return {'id': i, 'status': 'completed', 'rules': {'app': {'narration': True, 'version': v}}}
+
+    def all_three(binding, turns, current):
+        out.append({'p': 'L', 'binding': binding, 'turns': turns})
+        out.append({'p': 'N', 'delivery': 'thread-start', 'binding': binding, 'turns': turns})
+        for d in ('prefix', 'resume-inject'):
+            out.append({'p': 'P', 'delivery': d, 'binding': binding, 'turns': turns, 'current': current})
+
+    for t in ODD_TEXT:
+        all_three({'threadId': t, 'lastTurnId': 'a'}, [turn('a', 'v')], 'v')           # thread id
+        all_three({'threadId': 't', 'lastTurnId': t}, [turn('a', 'v'), turn(t, 'v')], 'v')   # last id = turn id
+        all_three({'threadId': 't', 'lastTurnId': 'a' + t}, [turn('a', 'v')], 'v')     # last id one char off
+        all_three({'threadId': 't', 'lastTurnId': 'a'}, [turn('a' + t, 'v'), turn('a', 'w')], 'v')   # turn id
+        all_three({'threadId': 't', 'lastTurnId': 'a'}, [turn('a', t)], t)             # both versions equal
+        all_three({'threadId': 't', 'lastTurnId': 'a'}, [turn('a', 'v' + t)], 'v')     # recorded version one char off
+        all_three({'threadId': 't', 'lastTurnId': 'a'}, [turn('a', 'v')], t + 'v')     # current version one char off
+    all_three({'threadId': 't', 'lastTurnId': ''}, [], 'v')                            # empty list
+    all_three({'threadId': 't', 'lastTurnId': ''}, [turn('a', 'v'), turn('', 'v')], 'v')   # the only match has id ''
+    all_three({}, [{'id': ''}], '')                                                    # flag-only records
+    all_three({'threadId': 't', 'lastTurnId': 'a'}, [{'id': 'a'}], '')
+    # guides with and without app actions, and next to an omitted section
+    for aa in (True, False):
+        for sections in ({'guides': False}, {'guides': True}, {'guides': False, 'memory': False},
+                         {'guides': False, 'web': False, 'engine': 'codex'}):
+            for p in ('K', 'I'):
+                out.append({'p': p, 'language': 'en', 'appActions': aa, 'sections': sections})
+    return out
 
 
 # ---------------------------------------------------------------- harness lines
@@ -230,7 +263,7 @@ def ox(s):
 
 
 def tri(v):
-    return -1 if v is None else int(v is not False)
+    return '-' if v is None else str(int(v is not False))
 
 
 def turns_word(turns):
@@ -238,69 +271,69 @@ def turns_word(turns):
         return '-'
     out = []
     for t in turns:
-        st = {'completed': 0, 'failed': 1}.get(t.get('status'), 2)
+        st = {'completed': 'c', 'failed': 'f'}.get(t.get('status'), 'o')
         app = (t.get('rules') or {}).get('app') or {}
         nr = app.get('narration')
-        nc = 1 if nr is True else 0 if nr is False else -1
-        out.append(f"{hx(t['id'])[1:] and hx(t['id']) or 'x'}:{st}:{nc}:{ox(app.get('version'))}")
+        nc = '1' if nr is True else '0' if nr is False else '-'
+        out.append(f"{hx(t['id'])}:{st}:{nc}:{ox(app.get('version'))}")
     return ','.join(out)
 
 
-def bind_words(b, thread=True):
+def bind_words(b):
     hb = '0' if b is None else '1'
     b = b or {}
-    w = [hb]
-    if thread:
-        w.append(ox(b.get('threadId')))
-    w.append(ox(b.get('lastTurnId')))
-    return w
+    return [hb, ox(b.get('threadId')), ox(b.get('lastTurnId'))]
 
 
 def harness_line(cs):
     p = cs['p']
     if p in 'KI':
         s = cs['sections'] or {}
-        return ' '.join([p, str(['ko', 'en'].index(cs['language'])), str(int(cs['appActions'])), str(tri(s.get('memory'))),
-                         str(tri(s.get('web'))), str(int(s.get('engine') == 'codex'))])
+        return ' '.join([p, cs['language'], str(int(cs['appActions'])), tri(s.get('memory')), tri(s.get('web')),
+                         tri(s.get('guides')), str(int(s.get('engine') == 'codex'))])
     if p == 'L':
-        return ' '.join(['L'] + bind_words(cs['binding'], thread=False) + [turns_word(cs['turns'])])
-    d = str(DCODE.get(cs['delivery'], 0))
+        return ' '.join(['L'] + bind_words(cs['binding']) + [turns_word(cs['turns'])])
+    d = cs['delivery'] if cs['delivery'] in DELIVERIES else 'system'   # outside the union: the host's System (D5)
     w = [p, d] + bind_words(cs['binding']) + [turns_word(cs['turns'])]
     if p == 'P':
         w.append(hx(cs['current']))
     return ' '.join(w)
 
 
-def manifest(root):
-    """pruvc wants the manifest's root to be the input file, so a copied root.pruv gets its own pruv.json."""
-    root = Path(root)
-    if root == ROOT:
-        return MANIFEST
-    m = root.parent / 'pruv.json'
-    m.write_text(json.dumps({**json.loads(MANIFEST.read_text()), 'root': root.name}))
-    return m
+def tool(name):
+    return shutil.which(name) or str(Path.home() / '.cargo/bin' / name)
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err)."""
-    root = root or ROOT
+    """root: optional mutant root.pruv. Returns (exe, diagnostics)."""
     out = WORK / tag
-    out.mkdir(exist_ok=True)
-    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    if sol['rc']:
-        return None, sol['errors'] or sol['stderr']
-    extra = []
-    if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'rulesdeliv', str(out))
-        if err:
-            raise RuntimeError(err)
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir()
+    src = out / 'root.pruv'
+    src.write_text((root or ROOT).read_text(encoding='utf-8'), encoding='utf-8')
+    manifest = out / 'pruv.json'
+    shutil.copyfile(MANIFEST, manifest)
+    binding = out / 'solution.rs'
+    llvm = backend == 'llvm'
+    artifact = out / 'gen.ll' if llvm else binding
+    cmd = [args.compiler, str(src), '--manifest', str(manifest), '--backend', backend, '-o', str(artifact),
+           '--proof-cache', str(WORK / 'proof'), '--module-cache', str(WORK / 'modules')]
+    if llvm:
+        cmd += ['--rust-bindings', str(binding)]
+    p = subprocess.run(cmd, capture_output=True, encoding='utf-8')
+    if p.returncode:
+        return None, (p.stdout + p.stderr)[-1500:]
+    link = []
+    if llvm:
+        clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
+        link = llvm_lto.bench_link_args(clang, artifact, REPO / 'pruvc/runtime.c', rustc=tool('rustc'))
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/rulesdeliv.rs'))
-                       .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
+    harness.write_text((HERE / 'harness.rs').read_text(encoding='utf-8').replace('@SOL@', str(binding))
+                       .replace('@HAND@', str(HERE / 'hand/rulesdeliv.rs')), encoding='utf-8')
     exe = out / 'runner'
-    cfg = ['--cfg', 'llvm'] if backend == 'llvm' else []
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([tool('rustc'), '-O', '--edition', '2021', str(harness), '-o', str(exe), *link],
+                       capture_output=True, encoding='utf-8')
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
     return exe, None
@@ -347,7 +380,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
 
 def run_cases(cases, expect):
     failed = False
-    for _, backend in c.PAIRS:
+    for backend in PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
@@ -367,17 +400,25 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('empty_thread', '    Some(t) => { return len(t) > 0; },', '    Some(t) => { return true; },'),
-    ('find_last', '      return i;\n', '      i = i;\n'),
-    ('narration_false', 'return k >= 0 && turn_narration[k] == 1;', 'return k >= 0 && turn_narration[k] != 0;'),
-    ('resume_status', 'turn_status[k] != COMPLETED', 'turn_status[k] == FAILED'),
-    ('resume_empty_version', '       || len(vec_get::<String>(turn_version, k)) == 0 || ', '       || '),
-    ('prefix_failed', 'if turn_status[k] == FAILED || ', 'if '),
-    ('prefix_no_thread', '  if !has_thread(has_binding, thread_id) {\n    return 1;', '  if !has_thread(has_binding, thread_id) {\n    return 0;'),
-    ('other_delivery', '    return -1;\n  }\n  if !has_thread', '    return 1;\n  }\n  if !has_thread'),
-    ('key_memory', '  if memory != 0 {\n    out', '  if memory == 1 {\n    out'),
+    ('empty_thread', '        Some(t) => { return len(t) > 0; }', '        Some(t) => { return true; }'),
+    ('find_last', '      return Some(i);\n    }\n    i = i + 1;', '    }\n    i = i + 1;'),
+    ('narration_false', '        Some(n) => { return n; }', '        Some(n) => { return true; }'),
+    ('resume_status', 'if turn.status != Status::Completed {', 'if turn.status == Status::Failed {'),
+    ('resume_empty_version', 'return Some(len(v) == 0 || !string_eq(v, current));', 'return Some(!string_eq(v, current));'),
+    ('prefix_failed', 'if turn.status == Status::Failed {\n        return Some(true);', 'if turn.status == Status::Failed {\n        return Some(false);'),
+    ('prefix_no_thread', 'return Some(delivery == Delivery::Prefix);', 'return Some(false);'),
+    ('other_delivery', 'if delivery != Delivery::Prefix && delivery != Delivery::ResumeInject {\n    return None;',
+     'if delivery != Delivery::Prefix && delivery != Delivery::ResumeInject {\n    return Some(true);'),
+    ('key_memory', 'let memory: bool = match sections.memory { Some(m) => m, None => true };',
+     'let memory: bool = match sections.memory { Some(m) => m, None => false };'),
     ('key_codex', '":codex"', '":Codex"'),
-    ('mask_web', '    mask = mask + 2;', '    mask = mask + 1;'),
+    ('omitted_web', 'return Some(Omitted { memory: memory, web: web });', 'return Some(Omitted { memory: memory, web: memory });'),
+    ('guides_ignored', 'if guides {\n    out', 'if true {\n    out'),
+    ('guides_without_actions', 'let guides: bool = app_actions && match sections.guides', 'let guides: bool = match sections.guides'),
+    ('full_no_base', 'if !memory && !web && !full {', 'if !memory && !web {'),
+    ('omitted_stale', 'return Some(Omitted { memory: memory, web: web });', 'return Some(Omitted { memory: memory || full, web: web });'),
+    ('base_key_caller_guides', 'Sections { memory: None, web: None, guides: None, codex: codex }',
+     'Sections { memory: None, web: None, guides: Some(false), codex: codex }'),
 ]
 
 def run_mutants(cases, expect):
@@ -392,7 +433,8 @@ def run_mutants(cases, expect):
         (d / 'root.pruv').write_text(src.replace(old, new))
         exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
-            code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else str(err)[:60]
+            found = re.search(r'"code": "([^"]+)"', err)
+            code = found.group(1) if found else err[:80]
             status = f'rejected ({code})'
         else:
             res, rerr = compare(exe, cases, expect, lanes=('pruv',))
@@ -403,27 +445,42 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf (smoke)
+def one_run(exe, lane, n):
+    """One process: the harness's timed pass plus that process's max RSS (bytes) from /usr/bin/time."""
+    mac = platform.system() == 'Darwin'
+    p = subprocess.run(['/usr/bin/time', '-l' if mac else '-v', str(exe), 'perf', lane, str(n)], capture_output=True,
+                       text=True, timeout=1800)
+    if p.returncode:
+        raise RuntimeError(p.stderr[-500:])
+    j = json.loads(p.stdout)
+    if mac:
+        j['rss'] = int(re.search(r'(\d+)\s+maximum resident set size', p.stderr).group(1))
+    else:
+        j['rss'] = 1024 * int(re.search(r'Maximum resident set size \(kbytes\): (\d+)', p.stderr).group(1))
+    return j
+
+
 def run_perf():
-    for _, backend in c.PAIRS:
+    med = lambda v: sorted(v)[len(v) // 2]
+    for backend in PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        print(f'rs/{backend} perf smoke, load {os.getloadavg()[0]:.1f} ({platform.system()}; median of {args.rounds} alternating '
+              'processes; ratio = Pruv / hand)')
         for n in args.sizes.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<6} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+            for cell in ('pending', 'key', 'info'):
+                runs = {'hand': [], 'pruv': []}
+                for _ in range(args.rounds):
+                    for who in runs:
+                        runs[who].append(one_run(exe, f'{cell}_{who}', int(n)))
+                h, s = runs['hand'], runs['pruv']
+                ht, st = med([x['ns'] for x in h]), med([x['ns'] for x in s])
+                hr, sr = med([x['rss'] for x in h]), med([x['rss'] for x in s])
+                print(f"  {cell:<7} n={n:<8} time {st / max(ht, 1):.3f} ({st}/{ht} ns) allocs {s[0]['allocs']}/{h[0]['allocs']} "
+                      f"peak_heap {s[0]['peak_heap']}/{h[0]['peak_heap']} rss {sr / hr:.3f} ({sr}/{hr})"
+                      f"{'' if s[0]['check'] == h[0]['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
 failed = False
