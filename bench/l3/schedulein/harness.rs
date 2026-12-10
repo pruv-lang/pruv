@@ -4,12 +4,45 @@ mod hand;
 #[path = "@SOL@"]
 mod pruv;
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+struct Counting;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        let live = LIVE.fetch_add(layout.size(), Relaxed) + layout.size();
+        PEAK.fetch_max(live, Relaxed);
+        System.alloc(layout)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        System.dealloc(ptr, layout)
+    }
+}
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+#[repr(C)]
+struct Usage { times: [i64; 4], maxrss: i64, rest: [i64; 13] }
+extern "C" { fn getrusage(who: i32, usage: *mut Usage) -> i32; }
+
+fn max_rss_bytes() -> i64 {
+    let mut usage = Usage { times: [0; 4], maxrss: 0, rest: [0; 13] };
+    assert_eq!(unsafe { getrusage(0, &mut usage) }, 0);
+    if cfg!(target_os = "macos") { usage.maxrss } else { usage.maxrss * 1024 }
+}
+
 struct Wire<'a>(std::str::SplitWhitespace<'a>);
 
 impl Wire<'_> {
     fn word(&mut self) -> &str { self.0.next().unwrap() }
     fn int(&mut self) -> i64 { self.word().parse().unwrap() }
     fn flag(&mut self) -> bool { self.int() == 1 }
+    fn count(&mut self) -> usize { self.word().parse().unwrap() }
     fn string(&mut self) -> String {
         let word = self.word();
         if word == "-" { return String::new(); }
@@ -24,48 +57,71 @@ macro_rules! lane {
         mod $module {
             use super::{Wire, $solver as port};
 
-            fn id(w: &mut Wire, reference: bool) -> (i64, bool) {
-                let state = w.int();
+            use port::TextField;
+
+            fn field(w: &mut Wire) -> port::Field {
+                match w.int() {
+                    0 => port::Field::Absent,
+                    1 => port::Field::Null,
+                    2 => port::Field::Value,
+                    3 => port::Field::Wrong,
+                    n => panic!("unknown field state {n}"),
+                }
+            }
+
+            fn is_value(state: port::Field) -> bool { matches!(state, port::Field::Value) }
+            fn kept(state: port::Field) -> i64 { port::keep(state) as i64 }
+            fn settings_kept(state: port::Field) -> i64 {
+                match port::settings_keep(state) {
+                    port::Kept::Omitted => 0,
+                    port::Kept::Null => 1,
+                    port::Kept::Value => 2,
+                }
+            }
+
+            fn id(w: &mut Wire, reference: bool) -> (port::Field, bool) {
+                let state = field(w);
                 let s = w.string();
                 let valid = if reference { port::schedule_ref_ok(&s) } else { port::id_ok(&s) };
-                (state, state == 2 && valid)
+                (state, is_value(state) && valid)
             }
 
-            fn short(w: &mut Wire, field: i64, nonempty: bool) -> (i64, bool) {
-                let state = w.int();
+            fn short(w: &mut Wire, kind: TextField, nonempty: bool) -> (port::Field, bool) {
+                let state = field(w);
                 let s = w.string();
-                (state, state == 2 && port::text_ok(field, &s, nonempty))
+                (state, is_value(state) && port::text_ok(kind, &s, nonempty))
             }
 
-            fn optional(pair: (i64, bool)) -> bool { port::optional_ok(pair.0, pair.1) }
+            fn optional(pair: (port::Field, bool)) -> bool { port::optional_ok(pair.0, pair.1) }
 
-            fn chain(w: &mut Wire, nullable: bool) -> (i64, bool) {
-                let state = w.int();
-                let object = port::chain_verdict(state == 2, w.flag(), w.flag(), w.flag());
+            fn present(state: port::Field) -> bool { port::optional_ok(state, true) }
+
+            fn chain(w: &mut Wire, nullable: bool) -> (port::Field, bool) {
+                let state = field(w);
+                let object = port::chain_verdict(is_value(state), w.flag(), w.flag(), w.flag());
                 (state, port::optional_ok(state, object) || (nullable && port::nullable_ok(state, object)))
             }
 
             fn settings(w: &mut Wire, out: &mut Vec<i64>) -> bool {
-                let state = w.int();
-                let command = short(w, 2, false);
-                let numbers = [w.int(), w.int(), w.int(), w.int()];
-                let deliver = w.int();
-                let session = short(w, 3, false);
-                let prefix = short(w, 4, false);
+                let state = field(w);
+                let command = short(w, TextField::Command, false);
+                let numbers = [field(w), field(w), field(w), field(w)];
+                let deliver = field(w);
+                let session = short(w, TextField::Session, false);
+                let prefix = short(w, TextField::Prefix, false);
                 let (chain, chain_ok) = chain(w, true);
-                let deliver_ok = port::deliver_verdict(deliver == 2, session.1, optional(prefix));
-                let object = port::settings_verdict(state == 2, optional(command),
-                    port::optional_ok(numbers[0], true), port::optional_ok(numbers[1], true),
-                    port::optional_ok(numbers[2], true), port::optional_ok(numbers[3], true),
+                let deliver_ok = port::deliver_verdict(is_value(deliver), session.1, optional(prefix));
+                let object = port::settings_verdict(is_value(state), optional(command),
+                    present(numbers[0]), present(numbers[1]), present(numbers[2]), present(numbers[3]),
                     port::optional_ok(deliver, deliver_ok) || port::nullable_ok(deliver, deliver_ok),
                     chain_ok);
-                out.push(port::settings_keep(state));
-                if state == 2 {
-                    out.push(port::keep(command.0));
-                    out.extend(numbers.map(port::keep));
-                    out.push(port::settings_keep(deliver));
-                    if deliver == 2 { out.push(port::keep(prefix.0)); }
-                    out.push(port::settings_keep(chain));
+                out.push(settings_kept(state));
+                if is_value(state) {
+                    out.push(kept(command.0));
+                    out.extend(numbers.map(kept));
+                    out.push(settings_kept(deliver));
+                    if is_value(deliver) { out.push(kept(prefix.0)); }
+                    out.push(settings_kept(chain));
                 }
                 port::nullable_ok(state, object)
             }
@@ -73,11 +129,11 @@ macro_rules! lane {
             fn wait_answer(w: &mut Wire, reference: bool) -> bool {
                 let event = id(w, false).1;
                 let record = w.flag();
-                let count = w.int();
+                let count = w.count();
                 let mut entries = true;
                 for _ in 0..count {
-                    let key = short(w, 6, false).1;
-                    let value = short(w, 7, false).1;
+                    let key = short(w, TextField::NeedName, false).1;
+                    let value = short(w, TextField::WaitValue, false).1;
                     entries &= port::wait_field_verdict(key, value);
                 }
                 port::wait_answer_verdict(reference, event, record, count, entries)
@@ -85,7 +141,7 @@ macro_rules! lane {
 
             fn export(w: &mut Wire) -> bool {
                 let array = w.flag();
-                let n = w.int();
+                let n = w.count();
                 let mut strings = true;
                 let ids: Vec<_> = (0..n).map(|_| {
                     strings &= w.int() == 2;
@@ -96,47 +152,97 @@ macro_rules! lane {
 
             fn import_item(w: &mut Wire, out: &mut Vec<i64>) -> bool {
                 let object = w.flag();
-                let reference = short(w, 8, true).1;
-                let name = short(w, 8, false).1;
+                let reference = short(w, TextField::Label, true).1;
+                let name = short(w, TextField::Label, false).1;
                 let definition = w.flag();
-                let action = w.int();
-                let command = short(w, 2, false).1;
+                let action = field(w);
+                let command = short(w, TextField::Command, false).1;
                 let (idle, retry, delay, daily) = (w.flag(), w.flag(), w.flag(), w.flag());
-                let deliver = w.int();
-                let prefix = short(w, 4, false);
+                let deliver = field(w);
+                let prefix = short(w, TextField::Prefix, false);
                 let (chain, chain_ok) = chain(w, false);
-                let deliver_ok = port::export_deliver_verdict(deliver == 2, optional(prefix));
-                let action_ok = port::export_action_verdict(action == 2, command, idle, retry,
+                let deliver_ok = port::export_deliver_verdict(is_value(deliver), optional(prefix));
+                let action_ok = port::export_action_verdict(is_value(action), command, idle, retry,
                     delay, daily, port::optional_ok(deliver, deliver_ok), chain_ok);
                 let needs_array = w.flag();
-                let count = w.int();
+                let count = w.count();
                 let mut entries = true;
                 for _ in 0..count {
-                    entries &= port::need_verdict(w.flag(), short(w, 6, false).1, short(w, 8, false).1);
+                    entries &= port::need_verdict(w.flag(), short(w, TextField::NeedName, false).1,
+                        short(w, TextField::Label, false).1);
                 }
-                out.push(port::keep(action));
-                if action == 2 {
-                    out.push(port::keep(deliver));
-                    if deliver == 2 { out.push(port::keep(prefix.0)); }
-                    out.push(port::keep(chain));
+                out.push(kept(action));
+                if is_value(action) {
+                    out.push(kept(deliver));
+                    if is_value(deliver) { out.push(kept(prefix.0)); }
+                    out.push(kept(chain));
                 }
                 port::export_item_verdict(object, reference, name, definition,
                     port::optional_ok(action, action_ok), port::needs_verdict(needs_array, count, entries))
             }
 
             fn import(w: &mut Wire, out: &mut Vec<i64>, issue: &mut i64) -> bool {
-                let header = port::bundle_header_verdict(
-                    w.flag(), &w.string(), w.flag(), w.int(), short(w, 9, false).1);
+                let object = w.flag();
+                let format = w.string();
+                let integer = w.flag();
+                let value = w.int();
+                let header = port::bundle_header_verdict(object, &format, integer.then_some(value),
+                    short(w, TextField::ExportedAt, false).1);
                 let array = w.flag();
-                let count = w.int();
+                let count = w.count();
                 let mut first = None;
                 for index in 0..count {
                     if !import_item(w, out) && first.is_none() { first = Some(index); }
                 }
                 if let Some(index) = first {
-                    *issue = port::import_item_index(header && array, true, index);
+                    *issue = item_number(header && array, Some(index));
                 }
                 port::import_verdict(header, array, count, first.is_none())
+            }
+
+            fn item_number(tasks: bool, index: Option<usize>) -> i64 {
+                port::import_item_index(tasks, index).map_or(0, |n| n as i64)
+            }
+
+            fn action_number(action: Option<port::Action>) -> i64 {
+                match action {
+                    None => 0,
+                    Some(port::Action::Pause) => 1,
+                    Some(port::Action::Resume) => 2,
+                    Some(port::Action::Run) => 3,
+                    Some(port::Action::Delete) => 4,
+                    Some(port::Action::Seen) => 5,
+                }
+            }
+
+            fn chats(code: i64) -> port::Chats {
+                match code {
+                    0 => port::Chats::Absent,
+                    1 => port::Chats::Delete,
+                    2 => port::Chats::Other,
+                    n => panic!("unknown chats {n}"),
+                }
+            }
+
+            fn task_kind(code: i64) -> Option<port::TaskKind> {
+                use port::TaskKind as K;
+                Some(match code {
+                    1 => K::ActionGet,
+                    2 => K::ActionSet,
+                    3 => K::StateGet,
+                    4 => K::StateDetailGet,
+                    5 => K::DryRun,
+                    6 => K::DryRunGet,
+                    7 => K::RunRetry,
+                    8 => K::Resume,
+                    9 => K::HandoffShow,
+                    10 => K::ShotGet,
+                    11 => K::WaitAnswer,
+                    12 => K::Export,
+                    13 => K::Import,
+                    14 => K::WebhookInfo,
+                    _ => return None,
+                })
             }
 
             pub fn decide(op: &str, w: &mut Wire) -> Vec<i64> {
@@ -146,36 +252,49 @@ macro_rules! lane {
                     "schedule-save" => {
                         let request = id(w, false).1;
                         let id = id(w, false);
-                        let form = w.int();
-                        let command = w.int();
-                        out.extend([port::keep(id.0), port::keep(form), port::keep(command)]);
-                        port::schedule_save_verdict(request, optional(id),
-                            port::optional_ok(form, true), port::optional_ok(command, true), w.flag())
+                        let form = field(w);
+                        let command = field(w);
+                        out.extend([kept(id.0), kept(form), kept(command)]);
+                        let schedule = match w.int() {
+                            0 => port::ScheduleArg::NotObject,
+                            1 => port::ScheduleArg::Invalid,
+                            2 => port::ScheduleArg::Valid,
+                            n => panic!("unknown schedule {n}"),
+                        };
+                        port::schedule_save_verdict(request, optional(id), port::keep(id.0),
+                            present(form), present(command), schedule)
                     }
                     "schedule-link" => port::schedule_link_verdict(id(w, false).1, w.flag()),
                     "schedule-precheck-get" => port::schedule_precheck_verdict(id(w, false).1),
                     "schedule-local-log" => {
                         let id = id(w, false).1;
-                        let state = w.int();
-                        let integer = w.flag();
-                        let value = w.int();
-                        out.push(port::keep(state));
-                        port::schedule_log_verdict(id, port::offset_ok(state != 0, integer, value))
+                        let offset = match w.int() {
+                            0 => port::Offset::Absent,
+                            1 => port::Offset::NotInteger,
+                            2 => port::Offset::Negative,
+                            3 => port::Offset::NonNegative,
+                            n => panic!("unknown offset {n}"),
+                        };
+                        out.push((!matches!(offset, port::Offset::Absent)) as i64);
+                        port::schedule_log_verdict(id, port::offset_ok(offset))
                     }
                     "schedule-action" => {
                         let reference = id(w, true).1;
-                        let action = port::action_code(&w.string());
+                        let action = port::action_of(&w.string());
+                        let number = action_number(action);
                         let request = id(w, false);
-                        let event = short(w, 1, true);
-                        out.extend([action, port::keep(request.0), port::keep(event.0)]);
-                        port::schedule_action_verdict(reference, action, optional(request), optional(event))
+                        let event = short(w, TextField::EventKey, true);
+                        let code = w.int();
+                        out.extend([number, kept(request.0), kept(event.0), (code == 1) as i64]);
+                        port::schedule_action_verdict(reference, action, optional(request),
+                            optional(event), chats(code))
                     }
                     "schedule-list" => port::schedule_list_verdict(),
                     "schedule-finish" => {
                         let id = id(w, false).1;
-                        let note = w.int();
-                        out.push(port::keep(note));
-                        port::schedule_finish_verdict(id, port::optional_ok(note, true))
+                        let note = field(w);
+                        out.push(kept(note));
+                        port::schedule_finish_verdict(id, present(note))
                     }
                     "task" => {
                         let kind = w.int();
@@ -185,42 +304,63 @@ macro_rules! lane {
                             6 => port::dry_run_get_verdict(reference, id(w, false).1),
                             7 => {
                                 let event = id(w, false);
-                                out.push(port::keep(event.0));
+                                out.push(kept(event.0));
                                 port::retry_verdict(reference, optional(event))
                             }
-                            10 => port::shot_get_verdict(reference, short(w, 5, false).1),
+                            10 => port::shot_get_verdict(reference, short(w, TextField::ShotName, false).1),
                             11 => wait_answer(w, reference),
                             12 => export(w),
                             13 => import(w, &mut out, &mut issue),
                             _ => true,
                         };
-                        port::task_verdict(kind, reference, details)
+                        port::task_verdict(task_kind(kind), reference, details)
                     }
-                    "issue" => return vec![port::import_item_index(w.flag(), w.flag(), w.int())],
+                    "issue" => {
+                        let tasks = w.flag();
+                        let numeric = w.flag();
+                        let value = w.int();
+                        let index = if numeric { usize::try_from(value).ok() } else { None };
+                        return vec![item_number(tasks, index)];
+                    }
                     _ => panic!("unknown operation {op}"),
                 };
                 if ok { out } else { vec![0, issue] }
             }
 
             #[cfg(not(hand_only))]
-            pub fn perf_rows(ids: &Vec<String>) -> port::IdRows {
-                port::id_rows_new(ids.clone())
-            }
-
-            #[cfg(not(hand_only))]
-            pub fn perf_build(ids: &Vec<String>) -> bool {
-                port::export_verdict(true, true, &port::id_rows_new(ids.clone()))
-            }
-
-            #[cfg(not(hand_only))]
-            pub fn perf_cell(cell: usize, rows: &port::IdRows, command: &str) -> bool {
-                match cell {
-                    0 | 1 => port::export_verdict(true, true, rows),
-                    2 => port::settings_verdict(true, port::text_ok(2, command, false),
-                        true, true, true, true, true, true),
-                    3 => port::offset_ok(true, true, 0),
-                    _ => unreachable!(),
-                }
+            pub fn perf_cell(cell: &str, input: &super::PerfInput) {
+                use std::hint::black_box;
+                let rows = port::id_rows_new(input.ids(cell));
+                super::measure(|| match cell {
+                    "export_M" | "export_L" => for _ in 0..20_000 {
+                        assert!(black_box(port::export_verdict(true, true, black_box(&rows))));
+                    },
+                    "settings_M" => for _ in 0..20_000 {
+                        assert!(black_box(port::settings_verdict(true,
+                            port::text_ok(TextField::Command, black_box(&input.command), false),
+                            true, true, true, true, true, true)));
+                    },
+                    "tiny_offset" => for _ in 0..1_000_000 {
+                        assert!(black_box(port::offset_ok(black_box(port::Offset::NonNegative))));
+                    },
+                    "action" => {
+                        let mut accepted = 0usize;
+                        for i in 0..1_000_000usize {
+                            let action = port::action_of(black_box(super::ACTION_INPUTS[i & 7]));
+                            let given = chats(black_box((i % 3) as i64));
+                            accepted += port::schedule_action_verdict(black_box(true), action,
+                                black_box(true), black_box(true), given) as usize;
+                        }
+                        // pause, resume, run, seen: only without chats; delete also with chats "delete".
+                        assert_eq!(black_box(accepted), 250_000);
+                    }
+                    // One-time cost of building the record from owned ids (clone + build + check).
+                    "build_L" => for _ in 0..20_000 {
+                        let rows = port::id_rows_new(black_box(&input.long).clone());
+                        assert!(black_box(port::export_verdict(true, true, &rows)));
+                    },
+                    _ => panic!("unknown cell {cell}"),
+                });
             }
 
         }
@@ -232,46 +372,57 @@ lane!(hand_lane, hand);
 lane!(pruv_lane, pruv);
 
 #[cfg(not(hand_only))]
+const ACTION_INPUTS: [&str; 8] = ["pause", "resume", "run", "delete", "seen", "Delete", "", "stop"];
+
+#[cfg(not(hand_only))]
+pub struct PerfInput { short: Vec<String>, long: Vec<String>, command: String }
+
+#[cfg(not(hand_only))]
+impl PerfInput {
+    fn new() -> Self {
+        let id = "abcdef00-1234-abcd-5678-0123456789ab".to_owned();
+        PerfInput { short: vec![id.clone(); 32], long: vec![id; 100], command: "한".repeat(900) }
+    }
+    // The validated record is built once at the boundary, outside the measured calls.
+    fn ids(&self, cell: &str) -> Vec<String> {
+        if cell == "export_M" { self.short.clone() } else { self.long.clone() }
+    }
+}
+
+// Nanoseconds, allocations and peak heap growth of the measured calls only.
+#[cfg(not(hand_only))]
+static MEASURED: [AtomicUsize; 3] = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)];
+
+#[cfg(not(hand_only))]
+fn measure(run: impl FnOnce()) {
+    let (allocs, live) = (ALLOCS.load(Relaxed), LIVE.load(Relaxed));
+    PEAK.store(live, Relaxed);
+    let start = std::time::Instant::now();
+    run();
+    MEASURED[0].store(start.elapsed().as_nanos() as usize, Relaxed);
+    MEASURED[1].store(ALLOCS.load(Relaxed) - allocs, Relaxed);
+    MEASURED[2].store(PEAK.load(Relaxed) - live, Relaxed);
+}
+
+#[cfg(not(hand_only))]
 fn perf(rounds: usize) {
-    use std::{hint::black_box, time::Instant};
-    let id = "abcdef00-1234-abcd-5678-0123456789ab";
-    let command = "한".repeat(900);
-    let names = ["export ids M", "export ids L", "settings verdict M", "tiny offset verdict"];
-    for (cell, name) in names.iter().enumerate() {
-        let ids = vec![id.to_owned(); if cell == 0 { 32 } else { 100 }];
-        // The validated record is built once at the boundary, outside the timed calls.
-        let (hand_rows, pruv_rows) = (hand_lane::perf_rows(&ids), pruv_lane::perf_rows(&ids));
-        let mut elapsed = [0.0; 2];
+    let input = PerfInput::new();
+    for cell in ["export_M", "export_L", "settings_M", "tiny_offset", "action", "build_L"] {
         for round in 0..rounds {
-            for lane in [round % 2, 1 - round % 2] {
-                let start = Instant::now();
-                for _ in 0..20_000 {
-                    let ok = if lane == 0 {
-                        hand_lane::perf_cell(black_box(cell), black_box(&hand_rows), black_box(&command))
-                    } else {
-                        pruv_lane::perf_cell(black_box(cell), black_box(&pruv_rows), black_box(&command))
-                    };
-                    assert!(black_box(ok));
-                }
-                elapsed[lane] += start.elapsed().as_secs_f64();
+            let order = if round % 2 == 0 { ["hand", "pruv"] } else { ["pruv", "hand"] };
+            for lane in order {
+                if lane == "hand" { hand_lane::perf_cell(cell, &input) } else { pruv_lane::perf_cell(cell, &input) }
+                println!("{lane} {cell} {}", MEASURED[0].load(Relaxed));
             }
         }
-        println!("{name}: {:.2}x Pruv/hand (smoke)", elapsed[1] / elapsed[0]);
     }
-    // One-time cost of building the record from owned ids (clone + build + check).
-    let ids = vec![id.to_owned(); 100];
-    let mut elapsed = [0.0; 2];
-    for round in 0..rounds {
-        for lane in [round % 2, 1 - round % 2] {
-            let start = Instant::now();
-            for _ in 0..20_000 {
-                let ok = if lane == 0 { hand_lane::perf_build(black_box(&ids)) } else { pruv_lane::perf_build(black_box(&ids)) };
-                assert!(black_box(ok));
-            }
-            elapsed[lane] += start.elapsed().as_secs_f64();
-        }
-    }
-    println!("export ids L build: {:.2}x Pruv/hand (smoke)", elapsed[1] / elapsed[0]);
+}
+
+#[cfg(not(hand_only))]
+fn memory(lane: &str, cell: &str) {
+    let input = PerfInput::new();
+    if lane == "hand" { hand_lane::perf_cell(cell, &input) } else { pruv_lane::perf_cell(cell, &input) }
+    println!("{} {} {}", MEASURED[1].load(Relaxed), MEASURED[2].load(Relaxed), max_rss_bytes());
 }
 
 fn main() {
@@ -279,6 +430,11 @@ fn main() {
     #[cfg(not(hand_only))]
     if args[1] == "perf" {
         perf(args[2].parse().unwrap());
+        return;
+    }
+    #[cfg(not(hand_only))]
+    if args[1] == "mem" {
+        memory(&args[2], &args[3]);
         return;
     }
     let input = std::fs::read_to_string(&args[2]).unwrap();
