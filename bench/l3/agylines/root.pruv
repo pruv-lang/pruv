@@ -1,38 +1,35 @@
-// LMAP-AV: Lair b90b6c53 src/backend/agy-stream.ts, the line splitter of `createAgyParser` with `MAX_LINE`,
+// LMAP-AV / AAJ: Lair dc75b4738 src/backend/agy-stream.ts, the line splitter of `createAgyParser` with `MAX_LINE`,
 // `AGY_TOOL_KIND` + `agyActivityKind`, `deniedName` and `deniedNote`, with the `wireExtra.agy` denied texts of
-// src/shared/i18n/wire-extra.ts (ko 47-52, en 182-187) as a fixed table; ported from hand/agylines.rs with the same
-// structure. The splitter closure state is two params (`buffer`, `overflow`); its result is three per-field entries
-// (LMAPAH-G1). `UiLanguage` is a code (ko 0, en 1), a `WorkerActivityKind` its index in WORKER_ACTIVITY_KINDS. Text is
+// src/shared/i18n/wire-extra.ts (ko 47-52, en 186-191) as a fixed table; ported from hand/agylines.rs with the same
+// structure. The splitter closure state is two params (`buffer`, `overflow`) and its result one `AgyPush`. Text is
 // UTF-8 (`str`); JS `.length` / `slice` count UTF-16 units and are counted by hand. `trim()` / `toLowerCase()` are
 // ASCII here (KD-1 / KD-2). README.md has the structure table and the known differences.
-
-// Texts and lists shorter than this (string / vec push room).
-pub const TEXT_LIMIT: i64 = 1073741824;
+// Texts shorter than 1073741824 bytes (string push room).
 
 // ---------------------------------------------------------------- createAgyParser line splitter
 // MAX_LINE = 16 * 1024 * 1024 (UTF-16 units)
-pub fn max_line() -> i64
+pub fn max_line() -> usize
   ensures result == 16777216
 {
-  return 16 * 1024 * 1024;
+  return 16777216;
 }
 
 // the ASCII part of the JS `trim()` set (KD-1)
-pub fn is_space(b: i64) -> bool
+pub fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
-fn trim_start(s: str) -> i64
-  ensures 0 <= result && result <= len(s)
-  ensures forall q in 0..result: is_space(s[q])
-  ensures result < len(s) ==> !is_space(s[result])
+fn trim_start(s: str) -> usize
+  ensures result <= len(s)
+  ensures forall q in 0..i64(result): is_space(u8(s[q]))
+  ensures result < len(s) ==> !is_space(u8(s[result]))
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(s) && is_space(s[i])
-    invariant 0 <= i && i <= len(s)
-    invariant forall q in 0..i: is_space(s[q])
+    invariant i <= len(s)
+    invariant forall q in 0..i64(i): is_space(u8(s[q]))
     decreases len(s) - i
   {
     i = i + 1;
@@ -40,12 +37,12 @@ fn trim_start(s: str) -> i64
   return i;
 }
 
-fn trim_end(s: str, lo: i64) -> i64
-  requires 0 <= lo && lo <= len(s)
+fn trim_end(s: str, lo: usize) -> usize
+  requires lo <= len(s)
   ensures lo <= result && result <= len(s)
-  ensures result > lo ==> !is_space(s[result - 1])
+  ensures result > lo ==> !is_space(u8(s[result - 1]))
 {
-  let mut i: i64 = len(s);
+  let mut i: usize = len(s);
   while i > lo && is_space(s[i - 1])
     invariant lo <= i && i <= len(s)
     decreases i - lo
@@ -57,32 +54,32 @@ fn trim_end(s: str, lo: i64) -> i64
 
 // handle(raw): `const line = raw.trim(); if (!line) return;` then the line goes to parseAgyLine
 fn push_line(take lines: Vec<String>, raw: str) -> Vec<String> ! alloc
-  requires len(lines) < TEXT_LIMIT
+  requires len(lines) < 1073741824
   ensures len(result) == len(lines) || len(result) == len(lines) + 1
 {
   let mut out: Vec<String> = move lines;
-  let lo: i64 = trim_start(raw);
-  let hi: i64 = trim_end(raw, lo);
-  if hi > lo && is_char_boundary(raw, lo) && is_char_boundary(raw, hi) {
-    out = vec_push::<String>(move out, string_from(subview(raw, lo, hi)));
+  let lo: usize = trim_start(raw);
+  let hi: usize = trim_end(raw, lo);
+  if hi > lo && is_char_boundary(raw, i64(lo)) && is_char_boundary(raw, i64(hi)) {
+    out = vec_push::<String>(move out, string_from(subview(raw, i64(lo), i64(hi))));
   }
   return move out;
 }
 
 // `.length`: UTF-16 units, one per char below U+10000 and two above (a lead byte >= 0xF0)
-fn utf16_len(s: str) -> i64
-  requires len(s) < TEXT_LIMIT
-  ensures 0 <= result && result <= 2 * len(s)
-  ensures (forall q in 0..len(s): s[q] < 128) ==> result == len(s)
+fn utf16_len(s: str) -> usize
+  requires len(s) < 1073741824
+  ensures result <= 2 * len(s)
+  ensures (forall q in 0..i64(len(s)): u8(s[q]) < 128) ==> result == len(s)
 {
-  let mut units: i64 = 0;
-  let mut k: i64 = 0;
+  let mut units: usize = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s) && 0 <= units && units <= 2 * k
-    invariant (forall q in 0..k: s[q] < 128) ==> units == k
+    invariant k <= len(s) && units <= 2 * k
+    invariant (forall q in 0..i64(k): u8(s[q]) < 128) ==> units == k
     decreases len(s) - k
   {
-    let c: i64 = s[k];
+    let c: u8 = s[k];
     if c >= 240 {
       units = units + 2;
     } else if c < 128 || c >= 192 {
@@ -97,49 +94,49 @@ pub struct AgyPush { lines: Vec<String>, rest: String, overflow: bool }
 
 // push(chunk) on the state (buffer, overflow): the lines `handle` passes on, the new buffer, the new overflow. One pass
 // over `chunk` (TS re-slices the whole buffer per line); the first line is the old buffer plus the chunk head.
-fn push(buffer: str, chunk: str, overflow: bool) -> AgyPush ! alloc
-  requires len(buffer) + len(chunk) < TEXT_LIMIT && len(buffer) >= 0 && len(chunk) >= 0
+pub fn push(buffer: str, chunk: str, overflow: bool) -> AgyPush ! alloc
+  requires len(buffer) + len(chunk) < 1073741824
   ensures overflow ==> (result.overflow && len(result.lines) == 0 && len(result.rest) == len(buffer))
   ensures (!overflow && result.overflow) ==> len(result.rest) == 0
   ensures len(result.lines) <= len(chunk)
   ensures result.overflow ==> (overflow || len(buffer) + len(chunk) > 16777216)
-  ensures (!overflow && (forall q in 0..len(chunk): chunk[q] != 10)) ==> len(result.lines) == 0
-  ensures (!overflow && !result.overflow && (forall q in 0..len(chunk): chunk[q] != 10)) ==> len(result.rest) == len(buffer) + len(chunk)
-  ensures (!overflow && !result.overflow && (exists q in 0..len(chunk): chunk[q] == 10)) ==> len(result.rest) < len(chunk)
+  ensures (!overflow && (forall q in 0..i64(len(chunk)): chunk[q] != 10)) ==> len(result.lines) == 0
+  ensures (!overflow && !result.overflow && (forall q in 0..i64(len(chunk)): chunk[q] != 10)) ==> len(result.rest) == len(buffer) + len(chunk)
+  ensures (!overflow && !result.overflow && (exists q in 0..i64(len(chunk)): chunk[q] == 10)) ==> len(result.rest) < len(chunk)
 {
   if overflow {
     return AgyPush { lines: vec_new::<String>(), rest: string_from(buffer), overflow: true };
   }
   let mut lines: Vec<String> = vec_new::<String>();
   let mut rest: String = string_new();
-  let first: i64 = find_byte(chunk, 10, 0, len(chunk));
+  let first: usize = usize(find_byte(chunk, 10, 0, i64(len(chunk))));
   if first == len(chunk) {
-    rest = string_with_capacity(len(buffer) + len(chunk));
+    rest = string_with_capacity(i64(len(buffer) + len(chunk)));
     rest = string_push_str(move rest, buffer);
     rest = string_push_str(move rest, chunk);
   } else {
-    let mut head: String = string_with_capacity(len(buffer) + first);
+    let mut head: String = string_with_capacity(i64(len(buffer) + first));
     head = string_push_str(move head, buffer);
-    if is_char_boundary(chunk, first) {
-      head = string_push_str(move head, subview(chunk, 0, first));
+    if is_char_boundary(chunk, i64(first)) {
+      head = string_push_str(move head, subview(chunk, 0, i64(first)));
     }
     lines = push_line(move lines, head);
-    let mut start: i64 = first + 1;
-    let mut k: i64 = find_byte(chunk, 10, start, len(chunk));
+    let mut start: usize = first + 1;
+    let mut k: usize = usize(find_byte(chunk, 10, i64(start), i64(len(chunk))));
     while k < len(chunk)
       invariant first < start && start <= k && k <= len(chunk) && len(lines) <= start
       invariant k < len(chunk) ==> chunk[k] == 10
       invariant start > 0 && chunk[start - 1] == 10
       decreases len(chunk) - k
     {
-      if is_char_boundary(chunk, start) && is_char_boundary(chunk, k) {
-        lines = push_line(move lines, subview(chunk, start, k));
+      if is_char_boundary(chunk, i64(start)) && is_char_boundary(chunk, i64(k)) {
+        lines = push_line(move lines, subview(chunk, i64(start), i64(k)));
       }
       start = k + 1;
-      k = find_byte(chunk, 10, start, len(chunk));
+      k = usize(find_byte(chunk, 10, i64(start), i64(len(chunk))));
     }
-    if is_char_boundary(chunk, start) {
-      rest = string_push_str(move rest, subview(chunk, start, len(chunk)));
+    if is_char_boundary(chunk, i64(start)) {
+      rest = string_push_str(move rest, subview(chunk, i64(start), i64(len(chunk))));
     }
   }
   // a UTF-16 unit takes at least one UTF-8 byte, so a rest of at most MAX_LINE bytes needs no count
@@ -149,85 +146,63 @@ fn push(buffer: str, chunk: str, overflow: bool) -> AgyPush ! alloc
   return AgyPush { lines: move lines, rest: move rest, overflow: false };
 }
 
-pub fn push_lines(buffer: str, chunk: str, overflow: bool) -> Vec<String> ! alloc
-  requires len(buffer) + len(chunk) < TEXT_LIMIT && len(buffer) >= 0 && len(chunk) >= 0
-  ensures overflow ==> len(result) == 0
-  ensures len(result) <= len(chunk)
-  ensures (forall q in 0..len(chunk): chunk[q] != 10) ==> len(result) == 0
-{
-  let p: AgyPush = push(buffer, chunk, overflow);
-  return move p.lines;
-}
-
-pub fn push_rest(buffer: str, chunk: str, overflow: bool) -> String ! alloc
-  requires len(buffer) + len(chunk) < TEXT_LIMIT && len(buffer) >= 0 && len(chunk) >= 0
-  ensures overflow ==> len(result) == len(buffer)
-  ensures (!overflow && (forall q in 0..len(chunk): chunk[q] != 10)) ==> (len(result) == 0 || len(result) == len(buffer) + len(chunk))
-  ensures (!overflow && (exists q in 0..len(chunk): chunk[q] == 10)) ==> len(result) < len(chunk)
-{
-  let p: AgyPush = push(buffer, chunk, overflow);
-  return move p.rest;
-}
-
-pub fn push_overflow(buffer: str, chunk: str, overflow: bool) -> bool ! alloc
-  requires len(buffer) + len(chunk) < TEXT_LIMIT && len(buffer) >= 0 && len(chunk) >= 0
-  ensures overflow ==> result
-  ensures (len(buffer) + len(chunk) <= 16777216) ==> result == overflow
-{
-  let p: AgyPush = push(buffer, chunk, overflow);
-  return p.overflow;
-}
-
 // end(): `if (!overflow) handle(buffer); buffer = '';` -> the line handled, if any
 pub fn end_line(buffer: str, overflow: bool) -> Option<String> ! alloc
   ensures overflow ==> !is_some(result)
-  ensures (forall q in 0..len(buffer): is_space(buffer[q])) ==> !is_some(result)
+  ensures (forall q in 0..i64(len(buffer)): is_space(u8(buffer[q]))) ==> !is_some(result)
 {
   if overflow {
     return None;
   }
-  let lo: i64 = trim_start(buffer);
-  let hi: i64 = trim_end(buffer, lo);
-  if hi > lo && is_char_boundary(buffer, lo) && is_char_boundary(buffer, hi) {
-    return Some(string_from(subview(buffer, lo, hi)));
+  let lo: usize = trim_start(buffer);
+  let hi: usize = trim_end(buffer, lo);
+  if hi > lo && is_char_boundary(buffer, i64(lo)) && is_char_boundary(buffer, i64(hi)) {
+    return Some(string_from(subview(buffer, i64(lo), i64(hi))));
   }
   return None;
 }
 
 // ---------------------------------------------------------------- AGY_TOOL_KIND, agyActivityKind
-// WORKER_ACTIVITY_KINDS (src/shared/schedule-lists.ts:14): read 0, search 1, list 2, command 3, web 4, edit 5, other 6
-fn agy_tool_kind(name: str) -> Option<i64>
-  ensures !is_some(result) || (some_val(result) == 0 && len(name) == 9) || (some_val(result) == 2 && len(name) == 8)
+// WORKER_ACTIVITY_KINDS (src/shared/schedule-lists.ts:19), in its order
+pub enum ActivityKind {
+  Read,
+  Search,
+  List,
+  Command,
+  Web,
+  Edit,
+  Other,
+}
+
+fn agy_tool_kind(name: str) -> Option<ActivityKind>
+  ensures (len(name) != 8 && len(name) != 9) ==> !is_some(result)
 {
   if string_eq(name, "view_file") {
-    return Some(0);
+    return Some(ActivityKind::Read);
   }
   if string_eq(name, "list_dir") {
-    return Some(2);
+    return Some(ActivityKind::List);
   }
   return None;
 }
 
 // AGY_TOOL_KIND[name] ?? 'other', as a lookup of the table's own keys (KD-3: TS also reads the object prototype)
-pub fn agy_activity_kind(name: str) -> i64
-  ensures result == 0 || result == 2 || result == 6
-  ensures result == 0 ==> len(name) == 9
-  ensures result == 2 ==> len(name) == 8
-  ensures (len(name) != 8 && len(name) != 9) ==> result == 6
+pub fn agy_activity_kind(name: str) -> ActivityKind
+  ensures (len(name) != 8 && len(name) != 9) ==> result == ActivityKind::Other
 {
   match agy_tool_kind(name) {
-    None => {
-      return 6;
-    }
     Some(k) => {
       return k;
+    }
+    None => {
+      return ActivityKind::Other;
     }
   }
 }
 
 // ---------------------------------------------------------------- deniedName, deniedNote
 // toLowerCase() of one byte, ASCII only (KD-2)
-fn lower(b: i64) -> i64
+fn lower(b: u8) -> u8
   ensures (b >= 65 && b <= 90) ==> result == b + 32
   ensures !(b >= 65 && b <= 90) ==> result == b
 {
@@ -244,14 +219,14 @@ fn has_word(s: str, w: str) -> bool
   if len(w) > len(s) {
     return false;
   }
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i + len(w) <= len(s)
-    invariant 0 <= i && i <= len(s) && len(w) <= len(s)
+    invariant i <= len(s) && len(w) <= len(s)
     decreases len(s) - i
   {
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < len(w) && lower(s[i + k]) == w[k]
-      invariant 0 <= k && k <= len(w) && i + len(w) <= len(s)
+      invariant k <= len(w) && i + len(w) <= len(s)
       decreases len(w) - k
     {
       k = k + 1;
@@ -271,78 +246,108 @@ fn key_has(action: str, display: str, w: str) -> bool
   return has_word(action, w) || has_word(display, w);
 }
 
-// the regex chain of deniedName: write 0, command 1, url 2, read 3, mcp 4, none -1
-fn denied_kind(action: str, display: str) -> i64
-  ensures -1 <= result && result <= 4
-  ensures (len(action) < 3 && len(display) < 3) ==> result == -1
+pub enum DeniedKind {
+  Write,
+  Command,
+  Url,
+  Read,
+  Mcp,
+}
+
+pub enum UiLanguage {
+  Ko,
+  En,
+}
+
+// the regex chain of deniedName, in its order
+fn denied_kind(action: str, display: str) -> Option<DeniedKind>
+  ensures (len(action) < 3 && len(display) < 3) ==> !is_some(result)
 {
   if key_has(action, display, "write") || key_has(action, display, "edit") || key_has(action, display, "create")
      || key_has(action, display, "replace") {
-    return 0;
+    return Some(DeniedKind::Write);
   }
   if key_has(action, display, "command") || key_has(action, display, "shell") || key_has(action, display, "bash")
      || key_has(action, display, "terminal") {
-    return 1;
+    return Some(DeniedKind::Command);
   }
   if key_has(action, display, "read_url") || key_has(action, display, "fetch") || key_has(action, display, "browse") {
-    return 2;
+    return Some(DeniedKind::Url);
   }
   if key_has(action, display, "read") || key_has(action, display, "view") || key_has(action, display, "list")
      || key_has(action, display, "grep") || key_has(action, display, "search") {
-    return 3;
+    return Some(DeniedKind::Read);
   }
   if key_has(action, display, "mcp") {
-    return 4;
+    return Some(DeniedKind::Mcp);
   }
-  return -1;
+  return None;
 }
 
-// wireExtra.agy.denied.* (wire-extra.ts ko 47-51, en 182-186)
-fn denied_label(kind: i64, lang: i64) -> String ! alloc
+// wireExtra.agy.denied.* (wire-extra.ts ko 47-51, en 186-190)
+fn denied_label(kind: DeniedKind, lang: UiLanguage) -> str
   ensures 8 <= len(result) && len(result) <= 14
 {
-  if lang == 1 {
-    if kind == 0 {
-      return string_from("file write");
-    } else if kind == 1 {
-      return string_from("command run");
-    } else if kind == 2 {
-      return string_from("URL read");
-    } else if kind == 3 {
-      return string_from("file read");
+  match lang {
+    UiLanguage::En => {
+      match kind {
+        DeniedKind::Write => {
+          return "file write";
+        }
+        DeniedKind::Command => {
+          return "command run";
+        }
+        DeniedKind::Url => {
+          return "URL read";
+        }
+        DeniedKind::Read => {
+          return "file read";
+        }
+        DeniedKind::Mcp => {
+          return "MCP tool";
+        }
+      }
     }
-    return string_from("MCP tool");
+    UiLanguage::Ko => {
+      match kind {
+        DeniedKind::Write => {
+          return "파일 쓰기";
+        }
+        DeniedKind::Command => {
+          return "명령 실행";
+        }
+        DeniedKind::Url => {
+          return "주소 읽기";
+        }
+        DeniedKind::Read => {
+          return "파일 읽기";
+        }
+        DeniedKind::Mcp => {
+          return "MCP 도구";
+        }
+      }
+    }
   }
-  if kind == 0 {
-    return string_from("파일 쓰기");
-  } else if kind == 1 {
-    return string_from("명령 실행");
-  } else if kind == 2 {
-    return string_from("주소 읽기");
-  } else if kind == 3 {
-    return string_from("파일 읽기");
-  }
-  return string_from("MCP 도구");
 }
 
 // s.slice(0, max) in UTF-16 units; a pair across the cut is dropped whole (KD-4: TS keeps its lone high half)
-fn cut_units(s: str, max: i64) -> String ! alloc
-  requires 0 <= max && max < TEXT_LIMIT
+fn cut_units(s: str, max: usize) -> String ! alloc
+  requires max < 1073741824
   ensures len(result) <= len(s)
   ensures len(result) <= 4 * max
-  ensures (forall q in 0..len(s): s[q] < 128) ==> (len(s) <= max ==> len(result) == len(s))
-  ensures (forall q in 0..len(s): s[q] < 128) ==> (len(s) > max ==> len(result) == max)
+  ensures (forall q in 0..i64(len(s)): u8(s[q]) < 128) ==> (len(s) <= max ==> len(result) == len(s))
+  ensures (forall q in 0..i64(len(s)): u8(s[q]) < 128) ==> (len(s) > max ==> len(result) == max)
 {
-  let mut units: i64 = 0;
-  let mut at: i64 = 0;
+  let mut units: usize = 0;
+  let mut at: usize = 0;
   while at < len(s)
-    invariant 0 <= at && at <= len(s) && 0 <= units && units <= max && at <= 4 * units
-    invariant (forall q in 0..at: s[q] < 128) ==> units == at
+    invariant at <= len(s) && units <= max && at <= 4 * units
+    invariant (forall q in 0..i64(at): u8(s[q]) < 128) ==> units == at
     decreases len(s) - at
   {
-    let c: i64 = s[at];
-    let mut w: i64 = 4;
-    let mut u: i64 = 2;
+    let c: u8 = s[at];
+    let mut w: usize = 4;
+    let mut u: usize = 2;
     if c < 128 {
       w = 1;
       u = 1;
@@ -360,21 +365,25 @@ fn cut_units(s: str, max: i64) -> String ! alloc
     at = at + w;
   }
   let mut out: String = string_new();
-  if is_char_boundary(s, at) {
-    out = string_push_str(move out, subview(s, 0, at));
+  if is_char_boundary(s, i64(at)) {
+    out = string_push_str(move out, subview(s, 0, i64(at)));
   }
   return move out;
 }
 
+pub struct Denied { action: String, display: String }
+
 // deniedName(item, language): item is { action, displayName }
-pub fn denied_name(action: str, display: str, lang: i64) -> String ! alloc
-  requires 0 <= lang && lang <= 1
+pub fn denied_name(action: str, display: str, lang: UiLanguage) -> String ! alloc
   ensures len(result) <= 240
   ensures (len(action) == 0 && len(display) == 0) ==> len(result) == 0
 {
-  let kind: i64 = denied_kind(action, display);
-  if kind >= 0 {
-    return denied_label(kind, lang);
+  match denied_kind(action, display) {
+    Some(k) => {
+      let t: str = denied_label(k, lang);
+      return string_from(t);
+    }
+    None => {}
   }
   if len(display) > 0 {
     return cut_units(display, 60);
@@ -385,9 +394,9 @@ pub fn denied_name(action: str, display: str, lang: i64) -> String ! alloc
 // new Set(...) keeps the first of equal names: a linear scan (parseResult keeps at most 50 denied items)
 fn listed(names: Vec<String>, name: str) -> bool
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(names)
-    invariant 0 <= i && i <= len(names)
+    invariant i <= len(names)
     decreases len(names) - i
   {
     if string_eq(vec_get::<String>(names, i), name) {
@@ -398,29 +407,37 @@ fn listed(names: Vec<String>, name: str) -> bool
   return false;
 }
 
-// deniedNote(denied, language): denied[k] is { action: actions[k], displayName: names[k] } (LMAPAM-P1)
-pub fn denied_note(actions: Vec<String>, names: Vec<String>, lang: i64) -> String ! alloc
-  requires len(names) == len(actions) && len(actions) <= 1000000 && 0 <= lang && lang <= 1
-  ensures len(actions) == 0 ==> len(result) == 0
-  ensures len(result) <= 40 + 244 * len(actions)
+// deniedNote(denied, language)
+pub fn denied_note(denied: Vec<Denied>, lang: UiLanguage) -> String ! alloc
+  requires len(denied) <= 1000000
+  ensures len(denied) == 0 ==> len(result) == 0
+  ensures len(result) <= 40 + 244 * len(denied)
 {
   let mut seen: Vec<String> = vec_new::<String>();
   let mut out: String = string_new();
-  let mut k: i64 = 0;
-  while k < len(actions)
-    invariant 0 <= k && k <= len(actions) && len(seen) <= k
+  let mut k: usize = 0;
+  while k < len(denied)
+    invariant k <= len(denied) && len(seen) <= k
     invariant len(out) <= 40 + 244 * k && (len(seen) == 0 ==> len(out) == 0)
-    decreases len(actions) - k
+    decreases len(denied) - k
   {
-    let name: String = denied_name(vec_get::<String>(actions, k), vec_get::<String>(names, k), lang);
+    let d: ref Denied = vec_get::<Denied>(denied, k);
+    let a: ref str = d.action;
+    let b: ref str = d.display;
+    let name: String = denied_name(a, b, lang);
     let n: str = string_into_str(move name);
     if len(n) > 0 && !listed(seen, n) {
       if len(seen) > 0 {
         out = string_push_str(move out, ", ");
-      } else if lang == 1 {
-        out = string_push_str(move out, "Actions agy was not allowed to take: ");
       } else {
-        out = string_push_str(move out, "agy 가 허용받지 못한 동작: ");
+        match lang {
+          UiLanguage::En => {
+            out = string_push_str(move out, "Actions agy was not allowed to take: ");
+          }
+          UiLanguage::Ko => {
+            out = string_push_str(move out, "agy 가 허용받지 못한 동작: ");
+          }
+        }
       }
       out = string_push_str(move out, n);
       seen = vec_push::<String>(move seen, string_from(n));

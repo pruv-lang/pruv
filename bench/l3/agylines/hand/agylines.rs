@@ -1,14 +1,13 @@
-// LMAP-AV hand Rust (written first): Lair b90b6c53 src/backend/agy-stream.ts, the line splitter of `createAgyParser`
-// with `MAX_LINE`, `AGY_TOOL_KIND` + `agyActivityKind`, `deniedName` and `deniedNote`, with the `wireExtra.agy` denied
-// texts of src/shared/i18n/wire-extra.ts (ko 47-52, en 182-187) as a fixed table. The splitter closure state is two
-// params (`buffer`, `overflow`); its result is three per-field entries (LMAPAH-G1). `UiLanguage` is a code (ko 0, en 1),
-// a `WorkerActivityKind` its index in WORKER_ACTIVITY_KINDS. Text is UTF-8 (`&str`); JS `.length` / `slice` count
-// UTF-16 units and are counted by hand. `trim()` / `toLowerCase()` are ASCII here (KD-1 / KD-2). README.md has the rows.
+// LMAP-AV / AAJ hand Rust (written first): Lair dc75b4738 src/backend/agy-stream.ts, the line splitter of
+// `createAgyParser` with `MAX_LINE`, `AGY_TOOL_KIND` + `agyActivityKind`, `deniedName` and `deniedNote`, with the
+// `wireExtra.agy` denied texts of src/shared/i18n/wire-extra.ts (ko 47-52, en 186-191) as a fixed table. The splitter
+// closure state is two params (`buffer`, `overflow`) and its result one `AgyPush`. Text is UTF-8 (`&str`); JS `.length`
+// / `slice` count UTF-16 units and are counted by hand. `trim()` / `toLowerCase()` are ASCII here (KD-1 / KD-2).
 #![allow(dead_code)]
 
 // ---------------------------------------------------------------- createAgyParser line splitter
 // MAX_LINE = 16 * 1024 * 1024 (UTF-16 units)
-pub fn max_line() -> i64 {
+pub fn max_line() -> usize {
     16 * 1024 * 1024
 }
 
@@ -46,7 +45,7 @@ fn push_line(mut lines: Vec<String>, raw: &str) -> Vec<String> {
 }
 
 // `.length`: UTF-16 units, one per char below U+10000 and two above (a lead byte >= 0xF0)
-fn utf16_len(s: &str) -> i64 {
+fn utf16_len(s: &str) -> usize {
     let mut units = 0;
     for &c in s.as_bytes() {
         if c >= 240 {
@@ -66,7 +65,7 @@ pub struct AgyPush {
 
 // push(chunk) on the state (buffer, overflow): the lines `handle` passes on, the new buffer, the new overflow. One pass
 // over `chunk` (TS re-slices the whole buffer per line); the first line is the old buffer plus the chunk head.
-fn push(buffer: &str, chunk: &str, overflow: bool) -> AgyPush {
+pub fn push(buffer: &str, chunk: &str, overflow: bool) -> AgyPush {
     if overflow {
         return AgyPush { lines: Vec::new(), rest: buffer.to_string(), overflow: true };
     }
@@ -93,22 +92,10 @@ fn push(buffer: &str, chunk: &str, overflow: bool) -> AgyPush {
         }
     }
     // a UTF-16 unit takes at least one UTF-8 byte, so a rest of at most MAX_LINE bytes needs no count
-    if rest.len() as i64 > max_line() && utf16_len(&rest) > max_line() {
+    if rest.len() > max_line() && utf16_len(&rest) > max_line() {
         return AgyPush { lines, rest: String::new(), overflow: true };
     }
     AgyPush { lines, rest, overflow: false }
-}
-
-pub fn push_lines(buffer: &str, chunk: &str, overflow: bool) -> Vec<String> {
-    push(buffer, chunk, overflow).lines
-}
-
-pub fn push_rest(buffer: &str, chunk: &str, overflow: bool) -> String {
-    push(buffer, chunk, overflow).rest
-}
-
-pub fn push_overflow(buffer: &str, chunk: &str, overflow: bool) -> bool {
-    push(buffer, chunk, overflow).overflow
 }
 
 // end(): `if (!overflow) handle(buffer); buffer = '';` -> the line handled, if any
@@ -125,22 +112,32 @@ pub fn end_line(buffer: &str, overflow: bool) -> Option<String> {
 }
 
 // ---------------------------------------------------------------- AGY_TOOL_KIND, agyActivityKind
-// WORKER_ACTIVITY_KINDS (src/shared/schedule-lists.ts:14): read 0, search 1, list 2, command 3, web 4, edit 5, other 6
-fn agy_tool_kind(name: &str) -> Option<i64> {
+// WORKER_ACTIVITY_KINDS (src/shared/schedule-lists.ts:19), in its order
+pub enum ActivityKind {
+    Read,
+    Search,
+    List,
+    Command,
+    Web,
+    Edit,
+    Other,
+}
+
+fn agy_tool_kind(name: &str) -> Option<ActivityKind> {
     if name == "view_file" {
-        return Some(0);
+        return Some(ActivityKind::Read);
     }
     if name == "list_dir" {
-        return Some(2);
+        return Some(ActivityKind::List);
     }
     None
 }
 
 // AGY_TOOL_KIND[name] ?? 'other', as a lookup of the table's own keys (KD-3: TS also reads the object prototype)
-pub fn agy_activity_kind(name: &str) -> i64 {
+pub fn agy_activity_kind(name: &str) -> ActivityKind {
     match agy_tool_kind(name) {
         Some(k) => k,
-        None => 6,
+        None => ActivityKind::Other,
     }
 }
 
@@ -178,57 +175,66 @@ fn key_has(action: &str, display: &str, w: &str) -> bool {
     has_word(action, w) || has_word(display, w)
 }
 
-// the regex chain of deniedName: write 0, command 1, url 2, read 3, mcp 4, none -1
-fn denied_kind(action: &str, display: &str) -> i64 {
+#[derive(Clone, Copy)]
+pub enum DeniedKind {
+    Write,
+    Command,
+    Url,
+    Read,
+    Mcp,
+}
+
+#[derive(Clone, Copy)]
+pub enum UiLanguage {
+    Ko,
+    En,
+}
+
+// the regex chain of deniedName, in its order
+fn denied_kind(action: &str, display: &str) -> Option<DeniedKind> {
     if key_has(action, display, "write") || key_has(action, display, "edit") || key_has(action, display, "create")
         || key_has(action, display, "replace") {
-        return 0;
+        return Some(DeniedKind::Write);
     }
     if key_has(action, display, "command") || key_has(action, display, "shell") || key_has(action, display, "bash")
         || key_has(action, display, "terminal") {
-        return 1;
+        return Some(DeniedKind::Command);
     }
     if key_has(action, display, "read_url") || key_has(action, display, "fetch") || key_has(action, display, "browse") {
-        return 2;
+        return Some(DeniedKind::Url);
     }
     if key_has(action, display, "read") || key_has(action, display, "view") || key_has(action, display, "list")
         || key_has(action, display, "grep") || key_has(action, display, "search") {
-        return 3;
+        return Some(DeniedKind::Read);
     }
     if key_has(action, display, "mcp") {
-        return 4;
+        return Some(DeniedKind::Mcp);
     }
-    -1
+    None
 }
 
-// wireExtra.agy.denied.* (wire-extra.ts ko 47-51, en 182-186)
-fn denied_label(kind: i64, lang: i64) -> String {
-    if lang == 1 {
-        if kind == 0 {
-            return String::from("file write");
-        } else if kind == 1 {
-            return String::from("command run");
-        } else if kind == 2 {
-            return String::from("URL read");
-        } else if kind == 3 {
-            return String::from("file read");
-        }
-        return String::from("MCP tool");
+// wireExtra.agy.denied.* (wire-extra.ts ko 47-51, en 186-190)
+fn denied_label(kind: DeniedKind, lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::En => match kind {
+            DeniedKind::Write => "file write",
+            DeniedKind::Command => "command run",
+            DeniedKind::Url => "URL read",
+            DeniedKind::Read => "file read",
+            DeniedKind::Mcp => "MCP tool",
+        },
+        UiLanguage::Ko => match kind {
+            DeniedKind::Write => "파일 쓰기",
+            DeniedKind::Command => "명령 실행",
+            DeniedKind::Url => "주소 읽기",
+            DeniedKind::Read => "파일 읽기",
+            DeniedKind::Mcp => "MCP 도구",
+        },
     }
-    if kind == 0 {
-        return String::from("파일 쓰기");
-    } else if kind == 1 {
-        return String::from("명령 실행");
-    } else if kind == 2 {
-        return String::from("주소 읽기");
-    } else if kind == 3 {
-        return String::from("파일 읽기");
-    }
-    String::from("MCP 도구")
 }
 
 // s.slice(0, max) in UTF-16 units; a pair across the cut is dropped whole (KD-4: TS keeps its lone high half)
-fn cut_units(s: &str, max: i64) -> String {
+fn cut_units(s: &str, max: usize) -> String {
     let b = s.as_bytes();
     let mut units = 0;
     let mut at = 0;
@@ -251,11 +257,16 @@ fn cut_units(s: &str, max: i64) -> String {
     s[..at].to_string()
 }
 
+pub struct Denied {
+    pub action: String,
+    pub display: String,
+}
+
 // deniedName(item, language): item is { action, displayName }
-pub fn denied_name(action: &str, display: &str, lang: i64) -> String {
-    let kind = denied_kind(action, display);
-    if kind >= 0 {
-        return denied_label(kind, lang);
+pub fn denied_name(action: &str, display: &str, lang: UiLanguage) -> String {
+    if let Some(k) = denied_kind(action, display) {
+        let t = denied_label(k, lang);
+        return t.to_string();
     }
     if !display.is_empty() {
         return cut_units(display, 60);
@@ -275,20 +286,22 @@ fn listed(names: &[String], name: &str) -> bool {
     false
 }
 
-// deniedNote(denied, language): denied[k] is { action: actions[k], displayName: names[k] } (LMAPAM-P1)
-pub fn denied_note(actions: &[String], names: &[String], lang: i64) -> String {
+// deniedNote(denied, language)
+pub fn denied_note(denied: &[Denied], lang: UiLanguage) -> String {
     let mut seen: Vec<String> = Vec::new();
     let mut out = String::new();
     let mut k = 0;
-    while k < actions.len() {
-        let name = denied_name(&actions[k], &names[k], lang);
+    while k < denied.len() {
+        let d = &denied[k];
+        let name = denied_name(&d.action, &d.display, lang);
         if !name.is_empty() && !listed(&seen, &name) {
             if !seen.is_empty() {
                 out.push_str(", ");
-            } else if lang == 1 {
-                out.push_str("Actions agy was not allowed to take: ");
             } else {
-                out.push_str("agy 가 허용받지 못한 동작: ");
+                match lang {
+                    UiLanguage::En => out.push_str("Actions agy was not allowed to take: "),
+                    UiLanguage::Ko => out.push_str("agy 가 허용받지 못한 동작: "),
+                }
             }
             out.push_str(&name);
             seen.push(name);
