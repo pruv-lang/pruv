@@ -1,16 +1,19 @@
-"""LMAP-BM runner: generated cases (boundaries + random) judged by Node on the Lair source at a82308fe
+"""LMAP-BM / LMAP-ZW runner: generated cases (boundaries + random + fixed) judged by Node on the Lair source at dc75b4738
 (src/backend/grok-home.ts, and the redactProviderKeys lines of src/backend/provider-accounts.ts), hand Rust and Pruv
 compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; the M / L perf cells against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, math, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, math, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = 'a82308fe'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 GROK = 'src/backend/grok-home.ts'
 PROV = 'src/backend/provider-accounts.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
@@ -32,23 +35,23 @@ g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/grokhome.rs'
 
 # The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 prefix of the lines joined by '\n' plus a final
-# '\n', the first line's text). Each range is asserted by number, text and hash, so a different file cannot pass. The
-# provider-accounts ranges are bench/l3/keyredact's (that file is the same at 5a1b2e62 and a82308fe).
+# '\n'). Each range is asserted by number and hash, so a different file cannot pass. The provider-accounts ranges are
+# bench/l3/keyredact's at the same pin.
 RANGES = [
-    (GROK, 52, 56, 'ab670221ef41443e', "const ASK_TOOLS = ['run_terminal_command', 'write', 'search_replace', 'use_tool', 'image_gen', 'image_edit', 'image_to_video',"),
-    (GROK, 59, 59, '02ac3ea2194d6378', "export function grokAsks(tool: string): boolean { return ASK_SET.has(tool) || tool.includes('__'); }"),
-    (GROK, 63, 94, '9ece0d36212665d1', 'const CONFIG = `# Lair가 관리하는 파일이다. 앱이 요청마다 이 내용으로 다시 쓴다(Lair docs/notes/grok-engine-2026-09-24.md).'),
-    (GROK, 96, 114, '75caff462355a9d7', "function hookCommand(decision: 'ask' | 'deny', reason: string): string {"),
-    (GROK, 246, 246, '129bb96b35cd59ab', "export const WORKER_SANDBOX = 'lair-worker-strict';"),
-    (GROK, 251, 254, '7f0cf9618fd38966', 'const RG_START_FAILURE = /failed to launch rg|ripgrep could not start|ripgrep is not available on this worker|failed to spawn ripgrep|ensure ripgrep is installed/i;'),
-    (GROK, 258, 284, '0d75f2c5254e7d2b', 'function stderrText(value: unknown): string {'),  # stderrText .. grepStartFailure
-    (GROK, 292, 304, 'e912f93e1b05b1b3', 'export function toolOutputText(...values: unknown[]): string {'),
-    (GROK, 319, 323, 'b33468b0d0738d17', 'function workerSandboxToml(vendor: string): string {'),
-    (PROV, 15, 16, '401869718bf376a6', '/** 공통 가림 등록부에 넣을 수 있는 값 길이(OAuth 토큰·MCP 비밀). */'),
-    (PROV, 27, 27, '4bca5ed072db02f7', "export const REDACTED = '<redacted>';"),
-    (PROV, 171, 186, 'a47ce6df4592547d', '/** 이 프로세스가 한 번이라도 받은 키(8자 이상). 바뀌거나 지워져도 앱이 끝날 때까지 가린다. 디스크에 쓰지 않는다. */'),
-    (PROV, 210, 216, 'f1ce1dc04bdb77a8', '/**'),
-    (PROV, 238, 330, 'bf3c25a568c697c7', '/** 메모리에 든 연결 계정 키(8자 이상)를 글자 그대로 "<redacted>"로 바꾼다. 패턴 가림보다 앞에 건다(논쟁 1). */'),
+    (GROK, 52, 56, 'ab670221ef41443e'),    # ASK_TOOLS, DENY_TOOLS
+    (GROK, 59, 59, '02ac3ea2194d6378'),    # grokAsks
+    (GROK, 63, 94, '9ece0d36212665d1'),    # CONFIG
+    (GROK, 96, 114, '75caff462355a9d7'),   # hookCommand, hookFile
+    (GROK, 246, 246, '129bb96b35cd59ab'),  # WORKER_SANDBOX
+    (GROK, 251, 254, '7f0cf9618fd38966'),  # RG_START_FAILURE .. isGrepTool
+    (GROK, 258, 284, '0d75f2c5254e7d2b'),  # stderrText .. grepStartFailure
+    (GROK, 292, 304, 'e912f93e1b05b1b3'),  # toolOutputText
+    (GROK, 319, 323, 'b33468b0d0738d17'),  # workerSandboxToml
+    (PROV, 15, 16, '401869718bf376a6'),    # redactable value lengths
+    (PROV, 27, 27, '4bca5ed072db02f7'),    # REDACTED
+    (PROV, 171, 186, 'a47ce6df4592547d'),  # everKeys .. addRedacted
+    (PROV, 212, 218, 'f1ce1dc04bdb77a8'),  # redactableValue
+    (PROV, 248, 340, 'bf3c25a568c697c7'),  # redactProviderKeys .. failureTable
 ]
 # Glue after the judged lines. hookFile reads engineText(ENGINE_TEXT.grokHook, 'en').ask / .deny (shared/engine-text):
 # here engineText returns the pair `setHook` set. tablesOf and setKeys are bench/l3/keyredact's (the Lair tablesOf
@@ -89,14 +92,13 @@ def lair_copy():
     dst.mkdir()
     files = {src: source_text(src).split('\n') for src in (GROK, PROV)}
     parts, count = [], 0
-    for src, a, b, h, first in RANGES:
+    for src, a, b, h in RANGES:
         lines = files[src]
         w = '\n'.join(lines[a - 1:b])
-        assert lines[a - 1] == first, (src, a, lines[a - 1][:60])
         assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (src, a, b)
         parts.append(w)
         count += b - a + 1
-    print(f'source: {count} lines in {len(RANGES)} ranges of {GROK} and {PROV} match {LAIR_COMMIT} (number, first line, hash)')
+    print(f'source: {count} lines in {len(RANGES)} ranges of {GROK} and {PROV} match {LAIR_COMMIT} (number, hash)')
     s = '\n'.join(parts) + '\n' + GLUE + '\n'
     (dst / 'lair.ts').write_text(s)
     for old, new in SPEC_EDITS:
@@ -150,11 +152,13 @@ def gen_cases():
         cases.append(f'K {hx(t)}')
     # hookCommand: every control char, quotes, backslash, U+2028 / U+2029 (JSON.stringify leaves them), astral, platforms
     reasons = ['', 'plain', "it's", '"q"', '\\', 'a\\"b', '\u2028\u2029', 'é😀한', '</script>', '\x7f', '\ud7ff\ue000'] + CTRL
+    # `decision` is an enum now: the two slots that held other words ('' and 'a"b', win32 only) run ask / deny
     for d in ['ask', 'deny', '', 'a"b']:
         for rs in reasons:
             for pl in (0, 1, 2, 3):
                 if d in ('ask', 'deny') or pl == 2:
-                    cases.append(f'H {hx(d)} {hx(rs)} {pl}')
+                    word = d if d in ('ask', 'deny') else ('ask' if d == '' else 'deny')
+                    cases.append(f'H {hx(word)} {hx(rs)} {pl}')
     for a, d in [('', ''), ('ask me', 'no'), ('a"b\\c\nd', 'x\ty\x01z'), ('é😀', '\u2028'), (''.join(CTRL), "'q'")]:
         for pl in (0, 1, 2, 3):
             cases.append(f'J {hx(a)} {hx(d)} {pl}')
@@ -229,11 +233,48 @@ def gen_cases():
             ks = r.sample(keys, r.randint(0, 3))
             xs = [esc(x) for x in ks if esc(x) != x]
             cases.append(f'V {has} {cd} {code_i64(cd)} {hx(e)} {hx(bd)} {lst(ks)} {lst(xs)}')
+    fixed_cases(cases)
     return cases
 
 
-GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
-GLUE_RUST = ''
+# GAPS LMAPWXWY-T1: inputs random generators rarely make: every C0 control character and the JSON / Unicode edge
+# characters in every text input, empty texts and lists, a key next to a control character. A lone surrogate cannot
+# reach a `str` entry (host side).
+FIXED_COUNT = 0
+
+
+def fixed_cases(cases):
+    global FIXED_COUNT
+    start = len(cases)
+
+    def verdict(has, cd, e, bd, k=(), x=()):
+        cases.append(f'V {has} {cd} {code_i64(cd)} {hx(e)} {hx(bd)} {lst(list(k))} {lst(list(x))}')
+    forms = [('0', '0'), ('1', '2'), ('1', '-1')]
+    key = 'secretkey1'
+    for ch in [chr(k) for k in range(32)] + ['"', '\\', '\u2028', '\u2029', '\ufeff']:
+        for t in [ch + 'write', 'write' + ch, ch, 'a' + ch + '__']:
+            cases.append(f'K {hx(t)}')
+        for pl in (0, 2):
+            for d in ('ask', 'deny'):
+                cases.append(f'H {hx(d)} {hx(ch + "x" + ch)} {pl}')
+            cases.append(f'J {hx(ch + "a")} {hx("d" + ch)} {pl}')
+        for t in [ch + 'failed to launch rg', 'failed to launch rg' + ch, 'failed to launch' + ch + 'rg']:
+            cases.append(f'P {hx(t)}')
+        for t in [ch + 'grep', 'grep' + ch, ch + 'grep' + ch, ch]:
+            cases.append(f'I 1 {hx(t)}')
+        for t in [ch, '/v' + ch, ch + '/v']:
+            cases.append(f'T {hx(t)}')
+        for has, cd in forms:
+            verdict(has, cd, ch + 'x' + ch, '')
+            verdict(has, cd, '', ch + 'failed to launch rg' + ch)
+            verdict(has, cd, ch + key + ch, 'b' + ch, [key])
+            verdict(has, cd, 'a' + ch, '', [key + ch], [esc(key + ch)])
+    for has, cd in [('0', '0')] + [('1', x) for x in ['0', '1', '2', '-1', '0.5', '-0.5', 'NaN', 'Infinity', '-Infinity', '-0']]:
+        verdict(has, cd, '', '')
+        verdict(has, cd, '', '', [key], [key])
+        verdict(has, cd, key, '')
+    cases += ['K -', 'P -', 'I 1 -', 'I 0 -', 'T -', 'J - - 0', 'J - - 2', f'H {hx("ask")} - 0', f'H {hx("deny")} - 2']
+    FIXED_COUNT = len(cases) - start
 
 
 def manifest(root):
@@ -255,12 +296,11 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'grokhome', str(out))
+        extra, err = llvm_lto.host_objects(g.RUSTC, g.CLANG, sol['ll'], REPO / 'pruvc/runtime.c', str(out), 'gen')
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', GLUE_LLVM if sol['ll'] else GLUE_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -277,6 +317,7 @@ def judged_cases():
         raise RuntimeError(p.stderr[-2000:])
     expect = p.stdout.split('\n')[:-1]
     assert len(expect) == len(cases), (len(expect), len(cases))
+    print(f'{len(cases)} cases, {FIXED_COUNT} fixed')
     (WORK / 'cases.txt').write_text('\n'.join(cases) + '\n')
     return cases, expect
 
@@ -333,31 +374,33 @@ def run_cases(cases, expect):
 MUTANTS = [
     ('ask_name', '    return "image_edit";', '    return "image_edits";'),
     ('deny_name', '    return "send_feedback";', '    return "send_feedbac";'),
-    ('asks_count', '  while i < 9\n    invariant 0 <= i && i <= 9\n    decreases 9 - i', '  while i < 8\n    invariant 0 <= i && i <= 9\n    decreases 9 - i'),
-    ('pair_byte', '    if tool[i] == 95 && tool[i + 1] == 95 {', '    if tool[i] == 95 {'),
+    ('asks_count', '  while i < 9\n    invariant i <= 9\n    decreases 9 - i', '  while i < 8\n    invariant i <= 9\n    decreases 9 - i'),
+    ('pair_byte', '    if t[i] == 95 && t[i + 1] == 95 {', '    if t[i] == 95 {'),
     ('config_text', 'permission_mode = \\"ask\\"\\n";', 'permission_mode = \\"ask\\" \\n";'),
-    ('win32_code', '  if platform == 2 {', '  if platform == 1 {'),
+    ('win32_code', '  if platform == Platform::Win32 {', '  if platform == Platform::Darwin {'),
     ('printf_text', '"printf \'%s\' \'"', '"printf \'%s\'\'"'),
     ('exact_sep', '      out = string_push_char(move out, 124);', '      out = string_push_char(move out, 44);'),
     ('deny_n', '    n = 4;', '    n = 3;'),
     ('ask_pair', '    out = string_push_str(move out, "|__");', '    out = string_push_str(move out, "|_");'),
     ('timeout', '\\"timeout\\": 10\\n', '\\"timeout\\": 1\\n'),
-    ('fold_range', '  if b >= 65 && b <= 90 {\n    return b + 32;', '  if b >= 65 && b <= 89 {\n    return b + 32;'),
+    ('fold_range', '  if c >= 65 && c <= 90 {\n    return c + 32;', '  if c >= 65 && c <= 89 {\n    return c + 32;'),
     ('phrase_text', '    return "failed to spawn ripgrep";', '    return "failed to spawn rg";'),
     ('phrases_count', '  while i < 5\n', '  while i < 4\n'),
     ('grep_len', '  if hi - lo != 4 {', '  if hi - lo < 4 {'),
-    ('grep_p', '&& lower_ascii(name[lo + 3]) == 112;', '&& lower_ascii(name[lo + 3]) >= 112;'),
-    ('collapse_one', '      while i < len(text) && is_ws(text[i])\n', '      while false && is_ws(text[i])\n'),
+    ('grep_p', '&& lower_ascii(p) == 112;', '&& lower_ascii(p) >= 112;'),
+    ('collapse_one', '        if !is_ws(d) {\n          break;\n        }\n        i = i + 1;\n      }\n      from = i;', '        if true {\n          break;\n        }\n        i = i + 1;\n      }\n      from = i;'),
     ('cut_astral', '    if c >= 240 {\n      w = 2;', '    if c >= 240 {\n      w = 1;'),
-    ('cut_300', '  let end: i64 = cut_units(string_to_str(short), 300);', '  let end: i64 = cut_units(string_to_str(short), 299);'),
-    ('code_ok', '  if has_code && (code == 0 || code == 1) {\n    return 0;', '  if has_code && code == 0 {\n    return 0;'),
-    ('code_neg', '  if has_code && code < 0 {\n    return 1;', '  if has_code && code < -1 {\n    return 1;'),
-    ('nocode_body', '    if rg_start_failure(err) || rg_start_failure(body) {', '    if rg_start_failure(err) {'),
-    ('nocode_err', '    if len(err) > 0 {\n      return 2;', '    if len(err) > 1 {\n      return 2;'),
+    ('cut_300', '  let end: usize = cut_units(string_to_str(short), 300);', '  let end: usize = cut_units(string_to_str(short), 299);'),
+    ('code_ok', '      if c == 0 || c == 1 {\n        return None;', '      if c == 0 {\n        return None;'),
+    ('code_neg', '      if c < 0 {\n        return Some(IssueKind::Start);', '      if c < -1 {\n        return Some(IssueKind::Start);'),
+    ('nocode_body', '      if rg_start_failure(err) || rg_start_failure(body) {', '      if rg_start_failure(err) {'),
+    ('nocode_err', '      if len(err) > 0 {\n        return Some(IssueKind::Error);', '      if len(err) > 1 {\n        return Some(IssueKind::Error);'),
     ('err_first', '  if len(err) > 0 {\n    flat = collapse_ws(err);', '  if len(body) == 0 {\n    flat = collapse_ws(err);'),
     ('toml_del', '    if b == 34 || b == 92 || b < 32 || b == 127 {', '    if b == 34 || b == 92 || b < 32 {'),
     ('toml_tab', '      } else if b == 9 {\n        out = string_push_char(move out, 116);\n      } else if b == 13 {', '      } else if b == 8 {\n        out = string_push_char(move out, 116);\n      } else if b == 13 {'),
     ('toml_cr', '        out = string_push_char(move out, 116);\n      } else if b == 13 {\n        out = string_push_char(move out, 114);', '        out = string_push_char(move out, 116);\n      } else if b == 13 {\n        out = string_push_char(move out, 82);'),
+    ('error_start', '      return Some(IssueKind::Error);\n    }\n    None => {', '      return Some(IssueKind::Start);\n    }\n    None => {'),
+    ('decision_swap', '  if decision == Decision::Deny {\n    word = "deny";', '  if decision == Decision::Ask {\n    word = "deny";'),
 ]
 
 
@@ -405,14 +448,45 @@ def run_perf():
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<8} cell={n} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f" peak {j['peak_bytes']}/{h['peak_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+def signatures(path):
+    """every struct / enum / fn in file order, with fields, variants, params and result in one common spelling
+    (&str and &[u8] are str; &[T] is Vec<T>; `take x0` / `mut x` is x; `inout x: T` is x: &mut T)"""
+    text = re.sub(r'//[^\n]*', '', path.read_text())
+    out = []
+    pat = re.compile(r'^(?:pub )?(?:(struct|enum) (\w+) \{(.*?)\}|fn (\w+)\((.*?)\)(?:\s*->\s*([^\n{!]+))?)', re.M | re.S)
+
+    def ty(t):
+        t = t.strip().replace("&'static str", 'str').replace('&[u8]', 'str').replace('&str', 'str')
+        t = t.replace('ref [u8]', 'str')
+        return re.sub(r'&\[(\w+)\]', r'Vec<\1>', t)
+    for m in pat.finditer(text):
+        kind, name, body, fn, params, ret = m.groups()
+        if kind:
+            items = [re.sub(r'^pub ', '', x.strip()) for x in body.split(',') if x.strip()]
+            out.append(f'{kind} {name} {{{", ".join(items)}}}')
+            continue
+        ps = []
+        for p in filter(None, (x.strip() for x in params.split(','))):
+            n, t = p.split(':', 1)
+            mutref = n.startswith('inout ') or t.strip().startswith('&mut ')
+            n = re.sub(r'^(take|mut|inout) ', '', n.strip())
+            n = re.sub(r'0$', '', n)
+            t = ty(t.replace('&mut ', ''))
+            ps.append(f'{n}: {"&mut " if mutref else ""}{t}')
+        out.append(f'fn {fn}({", ".join(ps)}) -> {ty(ret or "()")}')
+    return out
+
+
 def check_structure():
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
+    pv, hd = signatures(ROOT), signatures(HAND)
+    diff = [(a, b) for a, b in zip(pv, hd) if a != b]
+    fns = sum(x.startswith('fn ') for x in pv)
+    print(f'structure: {len(pv)} items ({fns} fns, {len(pv) - fns} types) in root.pruv, {len(hd)} in hand, '
+          + ('same signatures in the same order' if pv == hd else f'DIFFER {diff[:4]}'))
     return pv != hd
 
 
