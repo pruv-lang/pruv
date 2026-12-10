@@ -1,3 +1,35 @@
+pub enum ListShape { Absent, NotArray, Array }
+pub enum ListRule { TurnId, AsciiId, ShortText, IncludeText, PathText }
+pub enum ListFail { Shape, Item, Length }
+pub enum TextField { Absent, Text(value: String), Other }
+pub enum TrueField { Absent, True, Other }
+pub enum BoolField { Absent, Bool, Other }
+pub enum RevisionField { Absent, Finite, Other }
+pub enum FieldType { Absent, Text, Number, Object, Other }
+pub enum Base { Number, Text, Other }
+pub enum CopyField { Absent, Copy(base: Base, depth_ok: bool), Other }
+pub enum DaysField { Absent, Number(value: i64, integer: bool), Other }
+pub enum ExpiryDays { One, Seven, Thirty }
+pub enum Pick { Create, Copy, Skip, Overwrite, Append }
+pub enum Selection { Notes, Boards, Folder, Sessions, Skills, Mcp, PaneSets }
+pub enum Side { In, Out }
+pub struct ShareFile { object: bool, turn: Option<String>, path: Option<String>, now: TrueField }
+pub struct PaneRecord { object: bool, id: Option<String>, name: FieldType, layout: FieldType, auto: FieldType, copy: CopyField }
+pub struct Choice { object: bool, key: Option<String>, value: Option<String> }
+pub enum PreviewFail { Object, SessionId, Turns, TurnId, Files, FileObject, FileTurnId, FilePath, FileNow }
+pub enum ShareCreateFail { Object, DraftId, Days, Mask, Confirm }
+pub enum ShareListFail { Object, SessionId }
+pub enum ShareRevokeFail { Object, Id }
+pub enum CopyFail { Object, Base, Depth }
+pub enum PaneFail { Object, Records, Item, Id, Name, Layout, Auto, CopyObject, CopyBase, CopyDepth, Length, Removed, RemovedItem, RemovedLength, Order, OrderItem, OrderLength, Revision }
+pub enum ExportFail { Object, Selection, NoteIds, BoardId, CardIds, FolderPath, Include, Git, ExportId, SessionIds, WithChildren, SkillFolders, McpIds, PaneSetIds }
+pub enum InspectFail { Object, PackageId, Target }
+pub enum DiscardFail { Object, PackageId, Side }
+pub enum IdFail { Object, Id }
+pub enum QueryFail { Object, Query }
+pub enum ApplyFail { Object, PackageId, Choices, ChoiceObject, Key, Value, Length, Confirmed, BoardTarget, ProjectTarget, Target }
+
+
 fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
 fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
 fn id_byte(i: i64, c: i64) -> bool {
@@ -52,25 +84,25 @@ fn utf16_fits(s: str, max: i64) -> bool
     return true;
 }
 
-pub fn turn_max() -> i64
+pub fn turn_max() -> usize
     ensures result == 100
 {
     return 100;
 }
 
-pub fn files_max() -> i64
+pub fn files_max() -> usize
     ensures result == 20
 {
     return 20;
 }
 
-pub fn pane_max() -> i64
+pub fn pane_max() -> usize
     ensures result == 64
 {
     return 64;
 }
 
-pub fn choice_max() -> i64
+pub fn choice_max() -> usize
     ensures result == 500000
 {
     return 500000;
@@ -110,285 +142,574 @@ fn text_ok(s: str, min: i64, max: i64) -> bool
     return len(s) >= min && utf16_fits(s, max);
 }
 
-fn text_list_code(count: i64, items: Vec<String>, min: i64, max: i64, mode: i64) -> i64
-    ensures result >= 0 && result <= 3
+fn id_field(field: TextField) -> bool
 {
-    if count < 0 { return 1; }
+    match field {
+        TextField::Text(value) => { return id_ok(value); }
+        _ => { return false; }
+    }
+}
+
+fn ascii_field(field: TextField, low: i64, high: i64) -> bool
+    ensures !is_variant(field, TextField::Text) ==> !result
+    ensures is_variant(field, TextField::Text) && (len(variant_field(field, TextField::Text, value)) < low || len(variant_field(field, TextField::Text, value)) > high) ==> !result
+{
+    match field {
+        TextField::Text(value) => { return ascii_ok(value, low, high, false); }
+        _ => { return false; }
+    }
+}
+
+fn path_field(field: TextField) -> bool
+{
+    match field {
+        TextField::Text(value) => { return text_ok(value, 1, path_max()); }
+        _ => { return false; }
+    }
+}
+
+fn optional_ascii(field: TextField) -> bool
+{
+    match field {
+        TextField::Absent => { return true; }
+        _ => { return ascii_field(field, 1, 200); }
+    }
+}
+
+fn optional_path(field: TextField) -> bool
+{
+    match field {
+        TextField::Absent => { return true; }
+        _ => { return path_field(field); }
+    }
+}
+
+fn item_ok(s: str, rule: ListRule) -> bool
+{
+    match rule {
+        ListRule::TurnId => { return id_ok(s); }
+        ListRule::AsciiId => { return ascii_ok(s, 1, 200, false); }
+        ListRule::ShortText => { return text_ok(s, 1, 200); }
+        ListRule::IncludeText => { return text_ok(s, 1, 1024); }
+        ListRule::PathText => { return text_ok(s, 1, path_max()); }
+    }
+}
+
+fn text_list(shape: ListShape, items: Vec<String>, min: usize, max: usize, rule: ListRule) -> Result<(), ListFail>
+{
+    match shape {
+        ListShape::Array => {}
+        _ => { return Err(ListFail::Shape); }
+    }
     let mut i: usize = 0;
     while i < usize(len(items))
         invariant i <= usize(len(items))
         decreases usize(len(items)) - i
     {
-        if mode == 0 && !id_ok(vec_get::<String>(items, i64(i))) { return 2; }
-        if mode == 1 && !ascii_ok(vec_get::<String>(items, i64(i)), 1, 200, false) { return 2; }
-        if mode == 2 && !text_ok(vec_get::<String>(items, i64(i)), 1, 200) { return 2; }
-        if mode == 3 && !text_ok(vec_get::<String>(items, i64(i)), 1, 1024) { return 2; }
-        if mode == 4 && !text_ok(vec_get::<String>(items, i64(i)), 1, 8192) { return 2; }
+        if !item_ok(vec_get::<String>(items, i64(i)), rule) { return Err(ListFail::Item); }
         i = i + 1;
     }
-    if count < min || count > max { return 3; }
-    return 0;
+    if usize(len(items)) < min || usize(len(items)) > max { return Err(ListFail::Length); }
+    return Ok(());
 }
 
-pub fn share_preview(object: bool, session: str, turn_count: i64, turns: Vec<String>, file_count: i64, file_turns: Vec<String>, paths: Vec<String>, objects: [i64], now: [i64]) -> i64
-    ensures result >= 0 && result <= 9
-    ensures !object ==> result == 1
+fn list_ok(shape: ListShape, items: Vec<String>, min: usize, max: usize, rule: ListRule) -> bool
 {
-    if !object { return 1; }
-    if !id_ok(session) { return 2; }
-    if turn_count < 0 || turn_count > turn_max() { return 3; }
-    if text_list_code(turn_count, turns, 0, turn_max(), 0) != 0 { return 4; }
-    if file_count < 0 || file_count > files_max() { return 5; }
-    let n: i64 = len(file_turns);
-    if len(paths) != n || len(objects) != n || len(now) != n { return 6; }
-    let mut i: usize = 0;
-    while i < usize(len(file_turns))
-        invariant i <= usize(len(file_turns)) && len(paths) == len(file_turns) && len(objects) == len(file_turns) && len(now) == len(file_turns)
-        decreases usize(len(file_turns)) - i
-    {
-        if objects[i] != 1 { return 6; }
-        if !id_ok(vec_get::<String>(file_turns, i64(i))) { return 7; }
-        if !text_ok(vec_get::<String>(paths, i64(i)), 1, 4096) { return 8; }
-        if now[i] != 1 { return 9; }
-        i = i + 1;
+    match text_list(shape, items, min, max, rule) {
+        Ok(()) => { return true; }
+        Err(_fail) => { return false; }
     }
-    return 0;
 }
 
-pub fn share_create(object: bool, draft: str, days: i64, mask: bool, confirm: bool) -> i64
-    ensures result >= 0 && result <= 5
-    ensures !object ==> result == 1
-    ensures object && (len(draft) < 8 || len(draft) > 64) ==> result == 2
+fn optional_list_ok(shape: ListShape, items: Vec<String>, min: usize, max: usize, rule: ListRule) -> bool
 {
-    if !object { return 1; }
-    if !ascii_ok(draft, 8, 64, false) { return 2; }
-    if days != 1 && days != 7 && days != 30 { return 3; }
-    if !mask { return 4; }
-    if !confirm { return 5; }
-    return 0;
+    match shape {
+        ListShape::Absent => { return true; }
+        _ => { return list_ok(shape, items, min, max, rule); }
+    }
 }
 
-pub fn share_list(object: bool, present: bool, session: str) -> i64
-    ensures result >= 0 && result <= 2
-    ensures !object ==> result == 1
-    ensures object && !present ==> result == 0
+fn share_turns(shape: ListShape, turns: Vec<String>, original_len: usize) -> Result<(), PreviewFail>
 {
-    if !object { return 1; }
-    if present && !id_ok(session) { return 2; }
-    return 0;
+    match shape {
+        ListShape::Array => {}
+        _ => { return Err(PreviewFail::Turns); }
+    }
+    if original_len > turn_max() { return Err(PreviewFail::Turns); }
+    if !list_ok(shape, turns, 0, turn_max(), ListRule::TurnId) { return Err(PreviewFail::TurnId); }
+    return Ok(());
 }
 
-pub fn share_revoke(object: bool, id: str) -> i64
-    ensures result >= 0 && result <= 2
-    ensures !object ==> result == 1
-    ensures object && len(id) != 22 ==> result == 2
+fn share_file(file: ShareFile) -> Result<(), PreviewFail>
 {
-    if !object { return 1; }
-    if !ascii_ok(id, 22, 22, false) { return 2; }
-    return 0;
+    if !file.object { return Err(PreviewFail::FileObject); }
+    match file.turn {
+        None => { return Err(PreviewFail::FileTurnId); }
+        Some(turn) => { if !id_ok(turn) { return Err(PreviewFail::FileTurnId); } }
+    }
+    match file.path {
+        None => { return Err(PreviewFail::FilePath); }
+        Some(path) => { if !text_ok(path, 1, 4096) { return Err(PreviewFail::FilePath); } }
+    }
+    match file.now {
+        TrueField::Other => { return Err(PreviewFail::FileNow); }
+        _ => { return Ok(()); }
+    }
 }
 
-pub fn pane_sets_read() -> i64
-    ensures result == 0
+pub fn share_preview(object: bool, session: TextField, turns_shape: ListShape, turns: Vec<String>, turns_len: usize, files_shape: ListShape, files: Vec<ShareFile>, files_len: usize) -> Result<(), PreviewFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == PreviewFail::Object
 {
-    return 0;
-}
-
-pub fn pane_copy(object: bool, base: i64, depth: bool) -> i64
-    ensures result >= 0 && result <= 3
-    ensures (result == 0) == (object && (base == 1 || base == 2) && depth)
-{
-    if !object { return 1; }
-    if base != 1 && base != 2 { return 2; }
-    if !depth { return 3; }
-    return 0;
-}
-
-fn pane_records_code(count: i64, ids: Vec<String>, objects: [i64], names: [i64], layouts: [i64], autos: [i64], copies: [i64], bases: [i64], depths: [i64]) -> i64
-    ensures result >= 0 && result <= 10
-{
-    if count < 0 { return 1; }
-    let n: i64 = len(ids);
-    if len(objects) != n || len(names) != n || len(layouts) != n || len(autos) != n ||
-        len(copies) != n || len(bases) != n || len(depths) != n { return 2; }
+    if !object { return Err(PreviewFail::Object); }
+    if !id_field(session) { return Err(PreviewFail::SessionId); }
+    match share_turns(turns_shape, turns, turns_len) {
+        Ok(()) => {}
+        Err(fail) => { return Err(fail); }
+    }
+    match files_shape {
+        ListShape::Array => {}
+        _ => { return Err(PreviewFail::Files); }
+    }
+    if files_len > files_max() { return Err(PreviewFail::Files); }
     let mut i: usize = 0;
-    while i < usize(len(ids))
-        invariant i <= usize(len(ids)) && len(objects) == len(ids) && len(names) == len(ids) && len(layouts) == len(ids) && len(autos) == len(ids) && len(copies) == len(ids) && len(bases) == len(ids) && len(depths) == len(ids)
-        decreases usize(len(ids)) - i
+    while i < usize(len(files))
+        invariant i <= usize(len(files))
+        decreases usize(len(files)) - i
     {
-        if objects[i] != 1 { return 2; }
-        if !text_ok(vec_get::<String>(ids, i64(i)), 1, 200) { return 3; }
-        if names[i] != 1 { return 4; }
-        if layouts[i] != 1 { return 5; }
-        if autos[i] != 1 { return 6; }
-        if copies[i] != 0 {
-            let copy: i64 = pane_copy(copies[i] == 1, bases[i], depths[i] == 1);
-            if copy == 1 { return 7; }
-            if copy == 2 { return 8; }
-            if copy == 3 { return 9; }
+        match share_file(vec_get::<ShareFile>(files, i64(i))) {
+            Ok(()) => {}
+            Err(fail) => { return Err(fail); }
         }
         i = i + 1;
     }
-    if count > pane_max() { return 10; }
-    return 0;
+    return Ok(());
 }
 
-pub fn pane_sets_import(object: bool, count: i64, ids: Vec<String>, objects: [i64], names: [i64], layouts: [i64], autos: [i64], copies: [i64], bases: [i64], depths: [i64]) -> i64
-    ensures result >= 0 && result <= 11
-    ensures !object ==> result == 1
+pub fn days_of(days: DaysField) -> Option<ExpiryDays>
+    ensures is_variant(days, DaysField::Number) && variant_field(days, DaysField::Number, integer) && variant_field(days, DaysField::Number, value) == 1 ==> is_some(result) && some_val(result) == ExpiryDays::One
+    ensures is_variant(days, DaysField::Number) && variant_field(days, DaysField::Number, integer) && variant_field(days, DaysField::Number, value) == 7 ==> is_some(result) && some_val(result) == ExpiryDays::Seven
+    ensures is_variant(days, DaysField::Number) && variant_field(days, DaysField::Number, integer) && variant_field(days, DaysField::Number, value) == 30 ==> is_some(result) && some_val(result) == ExpiryDays::Thirty
+    ensures !(is_variant(days, DaysField::Number) && variant_field(days, DaysField::Number, integer) && (variant_field(days, DaysField::Number, value) == 1 || variant_field(days, DaysField::Number, value) == 7 || variant_field(days, DaysField::Number, value) == 30)) ==> !is_some(result)
 {
-    if !object { return 1; }
-    let records: i64 = pane_records_code(count, ids, objects, names, layouts, autos, copies, bases, depths);
-    if records != 0 { return records + 1; }
-    return 0;
+    match days {
+        DaysField::Number(value, integer) => {
+            if !integer { return None; }
+            if value == 1 { return Some(ExpiryDays::One); }
+            if value == 7 { return Some(ExpiryDays::Seven); }
+            if value == 30 { return Some(ExpiryDays::Thirty); }
+            return None;
+        }
+        _ => { return None; }
+    }
 }
 
-pub fn pane_sets_save(object: bool, count: i64, ids: Vec<String>, objects: [i64], names: [i64], layouts: [i64], autos: [i64], copies: [i64], bases: [i64], depths: [i64], removed_count: i64, removed: Vec<String>, order_count: i64, order: Vec<String>, revision: bool) -> i64
-    ensures result >= 0 && result <= 18
-    ensures !object ==> result == 1
-    ensures object && count == -1 && removed_count == -1 && order_count == -1 ==> ((result == 0) == revision)
+pub fn share_create(object: bool, draft: TextField, days: DaysField, mask: BoolField, confirm: TrueField) -> Result<(), ShareCreateFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == ShareCreateFail::Object
+    ensures object && !is_variant(draft, TextField::Text) ==> !is_ok(result) && err_val(result) == ShareCreateFail::DraftId
+    ensures object && is_variant(draft, TextField::Text) && (len(variant_field(draft, TextField::Text, value)) < 8 || len(variant_field(draft, TextField::Text, value)) > 64) ==> !is_ok(result) && err_val(result) == ShareCreateFail::DraftId
 {
-    if !object { return 1; }
-    if count != -1 {
-        let records: i64 = pane_records_code(count, ids, objects, names, layouts, autos, copies, bases, depths);
-        if records != 0 { return records + 1; }
+    if !object { return Err(ShareCreateFail::Object); }
+    if !ascii_field(draft, 8, 64) { return Err(ShareCreateFail::DraftId); }
+    match days_of(days) {
+        None => { return Err(ShareCreateFail::Days); }
+        Some(_days) => {}
     }
-    if removed_count != -1 {
-        let removed_code: i64 = text_list_code(removed_count, removed, 0, pane_max(), 2);
-        if removed_code != 0 { return removed_code + 11; }
+    match mask {
+        BoolField::Bool => {}
+        _ => { return Err(ShareCreateFail::Mask); }
     }
-    if order_count != -1 {
-        let order_code: i64 = text_list_code(order_count, order, 0, pane_max(), 2);
-        if order_code != 0 { return order_code + 14; }
+    match confirm {
+        TrueField::Other => { return Err(ShareCreateFail::Confirm); }
+        _ => { return Ok(()); }
     }
-    if !revision { return 18; }
-    return 0;
 }
 
-pub fn transfer_export(object: bool, selection: i64, all: bool, count: i64, items: Vec<String>, primary: str, git: bool, export_present: bool, export_id: str, children: bool) -> i64
-    ensures result >= 0 && result <= 14
-    ensures !object ==> result == 1
-    ensures object && (selection < 1 || selection > 7) ==> result == 2
-    ensures object && selection == 1 && all ==> result == 0
+pub fn share_list(object: bool, session: TextField) -> Result<(), ShareListFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == ShareListFail::Object
+    ensures object && is_variant(session, TextField::Absent) ==> is_ok(result)
 {
-    if !object { return 1; }
-    if selection == 1 {
-        if !all && text_list_code(count, items, 0, 10000, 1) != 0 { return 3; }
-        return 0;
+    if !object { return Err(ShareListFail::Object); }
+    match session {
+        TextField::Absent => { return Ok(()); }
+        _ => {
+            if !id_field(session) { return Err(ShareListFail::SessionId); }
+            return Ok(());
+        }
     }
-    if selection == 2 {
-        if !ascii_ok(primary, 1, 200, false) { return 4; }
-        if count != -1 && text_list_code(count, items, 0, 10000, 1) != 0 { return 5; }
-        return 0;
-    }
-    if selection == 3 {
-        if !text_ok(primary, 1, path_max()) { return 6; }
-        if count != -1 && text_list_code(count, items, 0, 10000, 3) != 0 { return 7; }
-        if !git { return 8; }
-        if export_present && !ascii_ok(export_id, 1, 200, false) { return 9; }
-        return 0;
-    }
-    if selection == 4 {
-        if text_list_code(count, items, 1, 10000, 1) != 0 { return 10; }
-        if !children { return 11; }
-        return 0;
-    }
-    if selection == 5 {
-        if text_list_code(count, items, 1, 64, 4) != 0 { return 12; }
-        return 0;
-    }
-    if selection == 6 {
-        if text_list_code(count, items, 1, 32, 1) != 0 { return 13; }
-        return 0;
-    }
-    if selection == 7 {
-        if text_list_code(count, items, 1, 9, 1) != 0 { return 14; }
-        return 0;
-    }
-    return 2;
 }
 
-pub fn transfer_inspect(object: bool, package: str, target_present: bool, target: str) -> i64
-    ensures result >= 0 && result <= 3
-    ensures !object ==> result == 1
+pub fn share_revoke(object: bool, id: TextField) -> Result<(), ShareRevokeFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == ShareRevokeFail::Object
+    ensures object && is_variant(id, TextField::Text) && len(variant_field(id, TextField::Text, value)) != 22 ==> !is_ok(result) && err_val(result) == ShareRevokeFail::Id
 {
-    if !object { return 1; }
-    if !ascii_ok(package, 1, 200, false) { return 2; }
-    if target_present && !text_ok(target, 1, path_max()) { return 3; }
-    return 0;
+    if !object { return Err(ShareRevokeFail::Object); }
+    if !ascii_field(id, 22, 22) { return Err(ShareRevokeFail::Id); }
+    return Ok(());
 }
 
-pub fn transfer_discard(object: bool, package: str, side: i64) -> i64
-    ensures result >= 0 && result <= 3
-    ensures !object ==> result == 1
+pub fn pane_copy(copy: CopyField) -> Result<(), CopyFail>
+    ensures is_ok(result) == (is_variant(copy, CopyField::Copy) && !is_variant(variant_field(copy, CopyField::Copy, base), Base::Other) && variant_field(copy, CopyField::Copy, depth_ok))
 {
-    if !object { return 1; }
-    if !ascii_ok(package, 1, 200, false) { return 2; }
-    if side != 1 && side != 2 { return 3; }
-    return 0;
+    match copy {
+        CopyField::Copy(base, depth_ok) => {
+            match base {
+                Base::Other => { return Err(CopyFail::Base); }
+                _ => {}
+            }
+            if !depth_ok { return Err(CopyFail::Depth); }
+            return Ok(());
+        }
+        _ => { return Err(CopyFail::Object); }
+    }
 }
 
-pub fn transfer_export_cancel(object: bool, id: str) -> i64
-    ensures result >= 0 && result <= 2
-    ensures !object ==> result == 1
-    ensures object && (len(id) == 0 || len(id) > 200) ==> result == 2
+fn pane_record(record: PaneRecord) -> Result<(), PaneFail>
 {
-    if !object { return 1; }
-    if !ascii_ok(id, 1, 200, false) { return 2; }
-    return 0;
+    if !record.object { return Err(PaneFail::Item); }
+    match record.id {
+        None => { return Err(PaneFail::Id); }
+        Some(id) => { if !text_ok(id, 1, 200) { return Err(PaneFail::Id); } }
+    }
+    match record.name {
+        FieldType::Text => {}
+        _ => { return Err(PaneFail::Name); }
+    }
+    match record.layout {
+        FieldType::Object => {}
+        _ => { return Err(PaneFail::Layout); }
+    }
+    match record.auto {
+        FieldType::Absent => {}
+        FieldType::Number => {}
+        _ => { return Err(PaneFail::Auto); }
+    }
+    match record.copy {
+        CopyField::Absent => { return Ok(()); }
+        _ => {
+            match pane_copy(record.copy) {
+                Ok(()) => { return Ok(()); }
+                Err(fail) => {
+                    match fail {
+                        CopyFail::Object => { return Err(PaneFail::CopyObject); }
+                        CopyFail::Base => { return Err(PaneFail::CopyBase); }
+                        CopyFail::Depth => { return Err(PaneFail::CopyDepth); }
+                    }
+                }
+            }
+        }
+    }
 }
 
-pub fn transfer_undo(object: bool, id: str) -> i64
-    ensures result >= 0 && result <= 2
-    ensures !object ==> result == 1
-    ensures object && (len(id) == 0 || len(id) > 200) ==> result == 2
+fn pane_records(shape: ListShape, records: Vec<PaneRecord>) -> Result<(), PaneFail>
+    ensures !is_variant(shape, ListShape::Array) ==> !is_ok(result) && err_val(result) == PaneFail::Records
 {
-    if !object { return 1; }
-    if !ascii_ok(id, 1, 200, false) { return 2; }
-    return 0;
-}
-
-pub fn transfer_skill_candidates(object: bool, query_type: i64, query: str) -> i64
-    ensures result >= 0 && result <= 2
-    ensures !object ==> result == 1
-    ensures object && query_type == 0 ==> result == 0
-{
-    if !object { return 1; }
-    if query_type != 0 && (query_type != 1 || !utf16_fits(query, path_max())) { return 2; }
-    return 0;
-}
-
-pub fn choices_code(count: i64, keys: Vec<String>, objects: [i64], types: [i64], picks: [i64]) -> i64
-    ensures result >= 0 && result <= 5
-{
-    if count < 0 { return 1; }
-    let n: i64 = len(keys);
-    if len(objects) != n || len(types) != n || len(picks) != n { return 2; }
+    match shape {
+        ListShape::Array => {}
+        _ => { return Err(PaneFail::Records); }
+    }
     let mut i: usize = 0;
-    while i < usize(len(keys))
-        invariant i <= usize(len(keys)) && len(objects) == len(keys) && len(types) == len(keys) && len(picks) == len(keys)
-        decreases usize(len(keys)) - i
+    while i < usize(len(records))
+        invariant i <= usize(len(records))
+        decreases usize(len(records)) - i
     {
-        if objects[i] != 1 { return 2; }
-        if types[i] != 1 || !utf16_fits(vec_get::<String>(keys, i64(i)), 500) { return 3; }
-        if picks[i] < 1 || picks[i] > 5 { return 4; }
+        match pane_record(vec_get::<PaneRecord>(records, i64(i))) {
+            Ok(()) => {}
+            Err(fail) => { return Err(fail); }
+        }
         i = i + 1;
     }
-    if count > choice_max() { return 5; }
-    return 0;
+    if usize(len(records)) > pane_max() { return Err(PaneFail::Length); }
+    return Ok(());
 }
 
-pub fn transfer_apply(object: bool, package: str, count: i64, keys: Vec<String>, objects: [i64], types: [i64], picks: [i64], confirmed: bool, board_present: bool, board: str, project_present: bool, project: str, target_present: bool, target: str) -> i64
-    ensures result >= 0 && result <= 11
-    ensures !object ==> result == 1
+pub fn pane_sets_import(object: bool, shape: ListShape, records: Vec<PaneRecord>) -> Result<(), PaneFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == PaneFail::Object
+    ensures object && !is_variant(shape, ListShape::Array) ==> !is_ok(result) && err_val(result) == PaneFail::Records
 {
-    if !object { return 1; }
-    if !ascii_ok(package, 1, 200, false) { return 2; }
-    let choices: i64 = choices_code(count, keys, objects, types, picks);
-    if choices != 0 { return choices + 2; }
-    if !confirmed { return 8; }
-    if board_present && !ascii_ok(board, 1, 200, false) { return 9; }
-    if project_present && !ascii_ok(project, 1, 200, false) { return 10; }
-    if target_present && !text_ok(target, 1, path_max()) { return 11; }
-    return 0;
+    if !object { return Err(PaneFail::Object); }
+    return pane_records(shape, records);
+}
+
+fn pane_removed(shape: ListShape, removed: Vec<String>) -> Result<(), PaneFail>
+    ensures is_variant(shape, ListShape::Absent) ==> is_ok(result)
+{
+    match shape {
+        ListShape::Absent => { return Ok(()); }
+        _ => {
+            match text_list(shape, removed, 0, pane_max(), ListRule::ShortText) {
+                Ok(()) => { return Ok(()); }
+                Err(fail) => {
+                    match fail {
+                        ListFail::Shape => { return Err(PaneFail::Removed); }
+                        ListFail::Item => { return Err(PaneFail::RemovedItem); }
+                        ListFail::Length => { return Err(PaneFail::RemovedLength); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn pane_order(shape: ListShape, order: Vec<String>) -> Result<(), PaneFail>
+    ensures is_variant(shape, ListShape::Absent) ==> is_ok(result)
+{
+    match shape {
+        ListShape::Absent => { return Ok(()); }
+        _ => {
+            match text_list(shape, order, 0, pane_max(), ListRule::ShortText) {
+                Ok(()) => { return Ok(()); }
+                Err(fail) => {
+                    match fail {
+                        ListFail::Shape => { return Err(PaneFail::Order); }
+                        ListFail::Item => { return Err(PaneFail::OrderItem); }
+                        ListFail::Length => { return Err(PaneFail::OrderLength); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn pane_sets_save(object: bool, upsert: ListShape, records: Vec<PaneRecord>, removed_shape: ListShape, removed: Vec<String>, order_shape: ListShape, order: Vec<String>, revision: RevisionField) -> Result<(), PaneFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == PaneFail::Object
+    ensures object && is_variant(upsert, ListShape::Absent) && is_variant(removed_shape, ListShape::Absent) && is_variant(order_shape, ListShape::Absent) ==> is_ok(result) == !is_variant(revision, RevisionField::Other)
+{
+    if !object { return Err(PaneFail::Object); }
+    match upsert {
+        ListShape::Absent => {}
+        _ => {
+            match pane_records(upsert, records) {
+                Ok(()) => {}
+                Err(fail) => { return Err(fail); }
+            }
+        }
+    }
+    match pane_removed(removed_shape, removed) {
+        Ok(()) => {}
+        Err(fail) => { return Err(fail); }
+    }
+    match pane_order(order_shape, order) {
+        Ok(()) => {}
+        Err(fail) => { return Err(fail); }
+    }
+    match revision {
+        RevisionField::Other => { return Err(PaneFail::Revision); }
+        _ => { return Ok(()); }
+    }
+}
+
+pub fn selection_of(s: str) -> Option<Selection>
+    ensures string_eq(s, "notes") ==> is_some(result) && some_val(result) == Selection::Notes
+    ensures string_eq(s, "boards") ==> is_some(result) && some_val(result) == Selection::Boards
+    ensures string_eq(s, "folder") ==> is_some(result) && some_val(result) == Selection::Folder
+    ensures string_eq(s, "sessions") ==> is_some(result) && some_val(result) == Selection::Sessions
+    ensures string_eq(s, "skills") ==> is_some(result) && some_val(result) == Selection::Skills
+    ensures string_eq(s, "mcp") ==> is_some(result) && some_val(result) == Selection::Mcp
+    ensures string_eq(s, "pane-sets") ==> is_some(result) && some_val(result) == Selection::PaneSets
+    ensures !(string_eq(s, "notes") || string_eq(s, "boards") || string_eq(s, "folder") || string_eq(s, "sessions") || string_eq(s, "skills") || string_eq(s, "mcp") || string_eq(s, "pane-sets")) ==> !is_some(result)
+{
+    if string_eq(s, "notes") { return Some(Selection::Notes); }
+    if string_eq(s, "boards") { return Some(Selection::Boards); }
+    if string_eq(s, "folder") { return Some(Selection::Folder); }
+    if string_eq(s, "sessions") { return Some(Selection::Sessions); }
+    if string_eq(s, "skills") { return Some(Selection::Skills); }
+    if string_eq(s, "mcp") { return Some(Selection::Mcp); }
+    if string_eq(s, "pane-sets") { return Some(Selection::PaneSets); }
+    return None;
+}
+
+fn export_folder(shape: ListShape, items: Vec<String>, path: TextField, git: BoolField, export_id: TextField) -> Result<(), ExportFail>
+{
+    if !path_field(path) { return Err(ExportFail::FolderPath); }
+    if !optional_list_ok(shape, items, 0, 10000, ListRule::IncludeText) { return Err(ExportFail::Include); }
+    match git {
+        BoolField::Bool => {}
+        _ => { return Err(ExportFail::Git); }
+    }
+    if !optional_ascii(export_id) { return Err(ExportFail::ExportId); }
+    return Ok(());
+}
+
+fn export_sessions(shape: ListShape, items: Vec<String>, children: BoolField) -> Result<(), ExportFail>
+{
+    if !list_ok(shape, items, 1, 10000, ListRule::AsciiId) { return Err(ExportFail::SessionIds); }
+    match children {
+        BoolField::Other => { return Err(ExportFail::WithChildren); }
+        _ => { return Ok(()); }
+    }
+}
+
+pub fn transfer_export(object: bool, selection: Option<Selection>, all: bool, shape: ListShape, items: Vec<String>, primary: TextField, git: BoolField, export_id: TextField, children: BoolField) -> Result<(), ExportFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == ExportFail::Object
+    ensures object && !is_some(selection) ==> !is_ok(result) && err_val(result) == ExportFail::Selection
+    ensures object && is_some(selection) && some_val(selection) == Selection::Notes && all ==> is_ok(result)
+{
+    if !object { return Err(ExportFail::Object); }
+    match selection {
+        None => { return Err(ExportFail::Selection); }
+        Some(kind) => {
+            match kind {
+                Selection::Notes => {
+                    if !all && !list_ok(shape, items, 0, 10000, ListRule::AsciiId) { return Err(ExportFail::NoteIds); }
+                    return Ok(());
+                }
+                Selection::Boards => {
+                    if !ascii_field(primary, 1, 200) { return Err(ExportFail::BoardId); }
+                    if !optional_list_ok(shape, items, 0, 10000, ListRule::AsciiId) { return Err(ExportFail::CardIds); }
+                    return Ok(());
+                }
+                Selection::Folder => { return export_folder(shape, items, primary, git, export_id); }
+                Selection::Sessions => { return export_sessions(shape, items, children); }
+                Selection::Skills => {
+                    if !list_ok(shape, items, 1, 64, ListRule::PathText) { return Err(ExportFail::SkillFolders); }
+                    return Ok(());
+                }
+                Selection::Mcp => {
+                    if !list_ok(shape, items, 1, 32, ListRule::AsciiId) { return Err(ExportFail::McpIds); }
+                    return Ok(());
+                }
+                Selection::PaneSets => {
+                    if !list_ok(shape, items, 1, 9, ListRule::AsciiId) { return Err(ExportFail::PaneSetIds); }
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+pub fn transfer_inspect(object: bool, package: TextField, target: TextField) -> Result<(), InspectFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == InspectFail::Object
+{
+    if !object { return Err(InspectFail::Object); }
+    if !ascii_field(package, 1, 200) { return Err(InspectFail::PackageId); }
+    if !optional_path(target) { return Err(InspectFail::Target); }
+    return Ok(());
+}
+
+pub fn side_of(s: str) -> Option<Side>
+    ensures string_eq(s, "in") ==> is_some(result) && some_val(result) == Side::In
+    ensures string_eq(s, "out") ==> is_some(result) && some_val(result) == Side::Out
+    ensures !(string_eq(s, "in") || string_eq(s, "out")) ==> !is_some(result)
+{
+    if string_eq(s, "in") { return Some(Side::In); }
+    if string_eq(s, "out") { return Some(Side::Out); }
+    return None;
+}
+
+pub fn transfer_discard(object: bool, package: TextField, side: Option<Side>) -> Result<(), DiscardFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == DiscardFail::Object
+{
+    if !object { return Err(DiscardFail::Object); }
+    if !ascii_field(package, 1, 200) { return Err(DiscardFail::PackageId); }
+    match side {
+        None => { return Err(DiscardFail::Side); }
+        Some(_side) => { return Ok(()); }
+    }
+}
+
+pub fn transfer_export_cancel(object: bool, id: TextField) -> Result<(), IdFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == IdFail::Object
+    ensures object && is_variant(id, TextField::Text) && (len(variant_field(id, TextField::Text, value)) == 0 || len(variant_field(id, TextField::Text, value)) > 200) ==> !is_ok(result) && err_val(result) == IdFail::Id
+{
+    if !object { return Err(IdFail::Object); }
+    if !ascii_field(id, 1, 200) { return Err(IdFail::Id); }
+    return Ok(());
+}
+
+pub fn transfer_undo(object: bool, id: TextField) -> Result<(), IdFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == IdFail::Object
+    ensures object && is_variant(id, TextField::Text) && (len(variant_field(id, TextField::Text, value)) == 0 || len(variant_field(id, TextField::Text, value)) > 200) ==> !is_ok(result) && err_val(result) == IdFail::Id
+{
+    if !object { return Err(IdFail::Object); }
+    if !ascii_field(id, 1, 200) { return Err(IdFail::Id); }
+    return Ok(());
+}
+
+pub fn transfer_skill_candidates(object: bool, query: TextField) -> Result<(), QueryFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == QueryFail::Object
+    ensures object && is_variant(query, TextField::Absent) ==> is_ok(result)
+{
+    if !object { return Err(QueryFail::Object); }
+    match query {
+        TextField::Absent => { return Ok(()); }
+        TextField::Text(value) => {
+            if !utf16_fits(value, path_max()) { return Err(QueryFail::Query); }
+            return Ok(());
+        }
+        TextField::Other => { return Err(QueryFail::Query); }
+    }
+}
+
+pub fn pick_of(s: str) -> Option<Pick>
+    ensures string_eq(s, "create") ==> is_some(result) && some_val(result) == Pick::Create
+    ensures string_eq(s, "copy") ==> is_some(result) && some_val(result) == Pick::Copy
+    ensures string_eq(s, "skip") ==> is_some(result) && some_val(result) == Pick::Skip
+    ensures string_eq(s, "overwrite") ==> is_some(result) && some_val(result) == Pick::Overwrite
+    ensures string_eq(s, "append") ==> is_some(result) && some_val(result) == Pick::Append
+    ensures !(string_eq(s, "create") || string_eq(s, "copy") || string_eq(s, "skip") || string_eq(s, "overwrite") || string_eq(s, "append")) ==> !is_some(result)
+{
+    if string_eq(s, "create") { return Some(Pick::Create); }
+    if string_eq(s, "copy") { return Some(Pick::Copy); }
+    if string_eq(s, "skip") { return Some(Pick::Skip); }
+    if string_eq(s, "overwrite") { return Some(Pick::Overwrite); }
+    if string_eq(s, "append") { return Some(Pick::Append); }
+    return None;
+}
+
+fn choice_ok(choice: Choice) -> Result<(), ApplyFail>
+{
+    if !choice.object { return Err(ApplyFail::ChoiceObject); }
+    match choice.key {
+        None => { return Err(ApplyFail::Key); }
+        Some(key) => { if !utf16_fits(key, 500) { return Err(ApplyFail::Key); } }
+    }
+    match choice.value {
+        None => { return Err(ApplyFail::Value); }
+        Some(value) => {
+            match pick_of(value) {
+                None => { return Err(ApplyFail::Value); }
+                Some(_pick) => { return Ok(()); }
+            }
+        }
+    }
+}
+
+pub fn choices_check(shape: ListShape, choices: Vec<Choice>) -> Result<(), ApplyFail>
+{
+    match shape {
+        ListShape::Array => {}
+        _ => { return Err(ApplyFail::Choices); }
+    }
+    let mut i: usize = 0;
+    while i < usize(len(choices))
+        invariant i <= usize(len(choices))
+        decreases usize(len(choices)) - i
+    {
+        match choice_ok(vec_get::<Choice>(choices, i64(i))) {
+            Ok(()) => {}
+            Err(fail) => { return Err(fail); }
+        }
+        i = i + 1;
+    }
+    if usize(len(choices)) > choice_max() { return Err(ApplyFail::Length); }
+    return Ok(());
+}
+
+pub fn transfer_apply(object: bool, package: TextField, shape: ListShape, choices: Vec<Choice>, confirmed: TrueField, board: TextField, project: TextField, target: TextField) -> Result<(), ApplyFail>
+    ensures !object ==> !is_ok(result) && err_val(result) == ApplyFail::Object
+{
+    if !object { return Err(ApplyFail::Object); }
+    if !ascii_field(package, 1, 200) { return Err(ApplyFail::PackageId); }
+    match choices_check(shape, choices) {
+        Ok(()) => {}
+        Err(fail) => { return Err(fail); }
+    }
+    match confirmed {
+        TrueField::True => {}
+        _ => { return Err(ApplyFail::Confirmed); }
+    }
+    if !optional_ascii(board) { return Err(ApplyFail::BoardTarget); }
+    if !optional_ascii(project) { return Err(ApplyFail::ProjectTarget); }
+    if !optional_path(target) { return Err(ApplyFail::Target); }
+    return Ok(());
 }
