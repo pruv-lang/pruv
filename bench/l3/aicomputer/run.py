@@ -1,24 +1,39 @@
-"""LMAP-EY runner: generated cases (boundaries + random) judged by Node on Lair src/desktop/targets/ai-computer-route.ts
-at 5ee126a9, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv on both back ends; smoke perf cells
-against hand (clip L, resolve M over 200 computers, failure L).
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
+"""LMAP-EY runner (LMAP-AAG): generated cases (boundaries + random + fixed) judged by Node on Lair
+src/desktop/targets/ai-computer-route.ts at the pinned commit, hand Rust and Pruv compared on rs/rust and rs/llvm;
+mutants of root.pruv on both back ends; structure check against the hand; smoke perf cells against hand (clip L,
+resolve M over 200 computers, failure L).
+usage: run.py [--only structure|cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]
+The Lair checkout is $LAIR_REPO (default ~/Projects/lair)."""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '5ee126a9'
+LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
+LAIR_COMMIT = 'dc75b4738'
 LAIR_FILES = ['src/desktop/targets/ai-computer-route.ts', 'src/shared/core-types.ts']
+ROUTE, CORE = LAIR_FILES
+# The judged lines of LAIR_COMMIT in judge order: (file, first line, last line, sha256 of the lines joined by '\n').
+# judge.mjs cuts its pieces by these numbers after the hash check, so a different file cannot pass.
+RANGES = [
+    (CORE, 29, 29, '3f8a3b0b834ccd87da8a5600112e318bb2990686209b00845ded716bb0cde068'),     # AI_SENDER_FIELD
+    (ROUTE, 28, 28, '578db52b094480c142368fb93f1069e02c806b45b84fabbc9ea7eefaaec22477'),   # NAMES_MAX
+    (ROUTE, 29, 29, 'ea7c73ca718350c1b0a9486a69d334b0a07dfd666258e5879a106505f556d92f'),   # clip
+    (ROUTE, 35, 37, '98c326a885f32f1e23d2a73c290795ae234be301be582228081023619bdac90b'),   # computerListForAi
+    (ROUTE, 46, 53, '338aeb7b2ca340220e74d911787ff07954a760a9a354b5590db5e69a0d43b75d'),   # computerPageForAi
+    (ROUTE, 63, 63, '0a40ab8b7b6d982d29a1fdda59e501f6a82a2609b32e4814fc9990f01ecdfe6d'),   # UNKNOWN_CODES
+    (ROUTE, 65, 65, '2e2f24c84e353fc61e62361c6059d16ba90fbc9a5d40ac2e66fcff7c788e96cb'),   # NOT_SENT_CODES
+    (ROUTE, 67, 114, 'c4636c5b15a6fea91974a57a768bafb4071351aa236aa2d3f0f09fb4ac8e4131'),  # createAiComputerRoute
+]
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['structure', 'cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
-ap.add_argument('--rounds', type=int, default=9)
+ap.add_argument('--rounds', type=int, default=11)
 ap.add_argument('--sizes', default='1000,100000', help='calls in the M (resolve) and L (clip, failure) perf cells')
 ap.add_argument('--lair-copy', help='a dir that already holds LAIR_FILES at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
@@ -41,18 +56,15 @@ def lair_copy():
     return dst
 
 
-def check_cuts(lair):
-    """LMAP-O form: every piece the judge runs is a run of consecutive lines of one Lair file."""
-    p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), '-', '--print-cuts'], capture_output=True, text=True)
-    if p.returncode:
-        raise RuntimeError(p.stderr[-2000:])
-    files = [(lair / f).read_text().split('\n') for f in LAIR_FILES]
-    cuts = json.loads(p.stdout)
-    for piece in cuts:
-        lines = piece.split('\n')
-        hit = any(src[i:i + len(lines)] == lines for src in files for i in range(len(src)))
-        assert hit, f'judge piece is not a run of Lair lines: {lines[0]}'
-    return len(cuts), sum(len(x.split('\n')) for x in cuts)
+def check_ranges(lair):
+    """every piece the judge runs is the pinned line range of a Lair file, by number + sha256."""
+    total = 0
+    for path, first, last, want in RANGES:
+        block = '\n'.join((lair / path).read_text().split('\n')[first - 1:last])
+        got = hashlib.sha256(block.encode()).hexdigest()
+        assert got == want, (path, first, last, got)
+        total += last - first + 1
+    return len(RANGES), total
 
 
 # ---------------------------------------------------------------- case generator
@@ -156,7 +168,48 @@ def gen_cases():
     return cases
 
 
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+# ---------------------------------------------------------------- fixed cases: inputs the random generator does not
+# make. Counted apart from the boundary + random cases above.
+def fixed_cases():
+    out = []
+    base = [['local', '이 맥'], ['h1', 'Office'], ['ab', 'Desk']]
+
+    def k(phase='connected', code=None, first=None, participant=True, mutate=False):
+        return {'k': 'K', 'conn': {'phase': phase, 'participant': participant},
+                'thr': None if code is None else {'code': code}, 'mutate': mutate,
+                'first': {'aiSender': 1, 'text': 't'} if first is None else first}
+    # every C0 byte at the start / middle / end of the query, an id, a name, the phase, the code and a key
+    for b in range(32):
+        ch = chr(b)
+        for t in (ch + 'ab', 'a' + ch + 'b', 'ab' + ch):
+            out.append({'k': 'R', 'q': t, 'list': base})
+            out.append({'k': 'R', 'q': t, 'list': [['local', 'x'], [t, 'n']]})
+            out.append({'k': 'R', 'q': 'ab', 'list': [['h1', t]]})
+            out.append(k(phase=t))
+            out.append(k(code=t, mutate=bool(b % 2)))
+            out.append(k(first={t: 1, 'aiSender': 2}, participant=bool(b % 2)))
+    # empty row list, one row, a row whose id and name both match, two rows that match
+    for q in ['ab', 'AB', ' ab ', 'x', 'local', '']:
+        for rows in ([], [['ab', 'n']], [['ab', 'AB']], [['ab', 'n'], ['x', 'Ab']], [['local', 'ab']]):
+            out.append({'k': 'R', 'q': q, 'list': rows})
+    # ids at the 499 / 500 / 501 unit cut
+    for n in (499, 500, 501):
+        for s in ('h' * n, 'h' * (n - 2) + '😀', '가' * n):
+            out.append({'k': 'C', 's': s})
+            out.append({'k': 'R', 'q': s, 'list': [[s, 'n']]})
+    # offsets at the edges (i64::MIN is not a JS safe integer, so the lowest value a host can pass is -(2^53 - 1))
+    ids = ['local', 'h1', 'h2']
+    for off in [-(2 ** 53 - 1), -1, 0, len(ids) - 1, len(ids), len(ids) + 1, 2 ** 53 - 1]:
+        out.append({'k': 'P', 'ids': ids, 'sup': [True, True, False], 'off': off})
+        out.append({'k': 'P', 'ids': [], 'sup': [], 'off': off})
+    # no keys, only the sender key
+    for participant in (False, True):
+        for first in ({}, {'aiSender': 1}):
+            out.append(k(first=first, participant=participant))
+    return out
+
+
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, src, tag, manifest):
@@ -199,20 +252,25 @@ def compare(exe, expect, lanes=('hand', 'pruv')):
 
 
 def judged_cases():
-    cases = gen_cases()
+    base, fixed = gen_cases(), fixed_cases()
+    cases = base + fixed
+    print(f'cases: {len(base)} boundary + random, {len(fixed)} fixed')
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
-    pieces, lines = check_cuts(lair)
-    print(f'judge: {pieces} pieces, {lines} lines, each a run of lines of the Lair copy at {LAIR_COMMIT}')
-    p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
+    pieces, lines = check_ranges(lair)
+    print(f'source: {lines} lines in {pieces} ranges match {LAIR_COMMIT} by number + sha256')
+    p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json'),
+                        json.dumps([r[:3] for r in RANGES])], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
     rows = [x.split('\t') for x in p.stdout.splitlines()]
     assert len(rows) == len(cases), (len(rows), len(cases))
     (WORK / 'cases.txt').write_text('\n'.join(r[3] for r in rows) + '\n')
     expect = [r[0] for r in rows]
-    kd = {}
-    for row in rows:
+    kd, base_kd = {}, {}
+    for i, row in enumerate(rows):
+        if row[2] != '-' and i < len(base):
+            base_kd[row[2]] = base_kd.get(row[2], 0) + 1
         assert row[2] != 'UNKNOWN', ('spec and lair differ without a KD', row[:3])
         if row[2] != '-':
             kd[row[2]] = kd.get(row[2], 0) + 1
@@ -222,7 +280,7 @@ def judged_cases():
         kinds[cs['k']][0] += 1
         kinds[cs['k']][1].add(e.split(';')[0] if cs['k'] != 'C' else 'clipped' if len(e) < 2 * len(cs['s'].encode()) + 1 else 'whole')
     print('judge: ' + ', '.join(f'{k} {n} (answers {sorted(a)})' for k, (n, a) in kinds.items()))
-    print(f'judge: known differences (spec != lair): {kd or "none"}')
+    print(f'judge: known differences (spec != lair): {kd or "none"}; in the boundary + random cases: {base_kd}')
     return cases, expect, kd
 
 
@@ -255,26 +313,76 @@ def run_cases(cases, expect, kd):
 
 # ---------------------------------------------------------------- mutants
 MUTANTS = [
-    ('clip-at-500', [('units + size > names_max() - 1', 'units + size > names_max()', 1)]),
-    ('clip-keeps-pair-half', [('if size != 0 && cut == n && units + size > names_max() - 1 {',
-                               'if size != 0 && cut == n && units + 1 > names_max() - 1 {', 1)]),
-    ('resolve-no-trim-end', [('while b > a && is_ws(query[b - 1])', 'while false && b > a && is_ws(query[b - 1])', 1)]),
-    ('resolve-case-sensitive', [('  if c >= 65 && c <= 90 {\n    return c + 32;', '  if false {\n    return c + 32;', 1),
-                                ('ensures (c >= 65 && c <= 90) ==> result == c + 32\n  ensures !(c >= 65 && c <= 90) ==> result == c',
-                                 'ensures result == c', 1)]),
-    ('resolve-keeps-local-row', [('if !is_here(vec_get::<String>(ids, i)) && (', 'if (', 1)]),
-    ('resolve-first-of-many', [('      if found >= 0 {\n        return -3;\n      }\n      found = i;',
-                                '      if found < 0 {\n        found = i;\n      }', 1)]),
-    # offset >= 0 instead of > 0 is an equivalent mutant (an offset of 0 gives from 0 either way): not listed.
-    ('page-no-cap', [('  if from < total {\n    return from;\n  }\n  return total;', '  return from;', 1),
-                     ('(offset_kind == 1 && offset > 0 && offset >= total) ==> result == total',
-                      '(offset_kind == 1 && offset > 0 && offset >= total) ==> result == offset', 1)]),
-    ('unconfirmed-without-mutate', [('if mutate && unknown_code(code)', 'if unknown_code(code)', 1),
-                                    ('(code == 4 || code == 5) && !mutate) ==> result == 6', '(code == 4 || code == 5) && !mutate) ==> result == 4', 1)]),
-    ('not-received-sent', [('return c == 1 || c == 2;', 'return c == 1;', 1), ('ensures result == (c == 1 || c == 2)', 'ensures result == (c == 1)', 1),
-                           ('(phase == 1 && (code == 1 || code == 2)) ==> result == 1', '(phase == 1 && code == 1) ==> result == 1', 1),
-                           ('(phase == 1 && (code < 0 || code > 6))', '(phase == 1 && (code < 0 || code > 6 || code == 2))', 1)]),
-    ('sender-keeps-all', [('if !participant || !string_eq(vec_get::<String>(keys, i), "aiSender") {', 'if true {', 1)]),
+    ('clip-at-500', [
+        ('units + size > names_max() - 1',
+         'units + size > names_max()', 1),
+    ]),
+    ('clip-keeps-pair-half', [
+        ('if size != 0 && cut == n && units + size > names_max() - 1 {',
+         'if size != 0 && cut == n && units + 1 > names_max() - 1 {', 1),
+    ]),
+    ('resolve-no-trim-end', [
+        ('while b > a && is_ws(u8(q[b - 1]))',
+         'while false && b > a && is_ws(u8(q[b - 1]))', 1),
+    ]),
+    ('resolve-case-sensitive', [
+        ('  if c >= 65 && c <= 90 {\n    return c + 32;',
+         '  if false {\n    return c + 32;', 1),
+        ('ensures (c >= 65 && c <= 90) ==> result == c + 32\n  ensures !(c >= 65 && c <= 90) ==> result == c',
+         'ensures result == c', 1),
+    ]),
+    ('resolve-keeps-local-row', [
+        ('if !is_here(id) && (',
+         'if (', 1),
+    ]),
+    ('resolve-first-of-many', [
+        ('Some(_) => { return Pick::Ambiguous; }',
+         'Some(_) => {}', 1),
+    ]),
+    ('resolve-last-of-many', [
+        ('Some(_) => { return Pick::Ambiguous; }',
+         'Some(_) => { found = Some(i); }', 1),
+    ]),
+    ('page-no-cap', [
+        ('  if from < total {\n    return from;\n  }\n  return total;',
+         '  return from;', 1),
+        ('usize(some_val(offset)) >= total) ==> result == total',
+         'usize(some_val(offset)) >= total) ==> result == usize(some_val(offset))', 1),
+    ]),
+    ('page-clamp-turned', [
+        ('  if from < total {',
+         '  if from > total {', 1),
+    ]),
+    ('unconfirmed-without-mutate', [
+        ('if mutate && unknown_code(t)',
+         'if unknown_code(t)', 1),
+        ('&& !mutate) ==> result == Failure::Rethrow',
+         '&& !mutate) ==> result == Failure::Unconfirmed', 1),
+    ]),
+    ('revoked-as-disconnected', [
+        ('Some(Phase::Revoked) => { return Failure::RemoteDenied; }',
+         'Some(Phase::Revoked) => { return Failure::ComputerDisconnected; }', 1),
+        ('Phase::Revoked) ==> result == Failure::RemoteDenied',
+         'Phase::Revoked) ==> result == Failure::ComputerDisconnected', 1),
+    ]),
+    ('not-received-sent', [
+        ('return t == Thrown::Disconnected || t == Thrown::NotReceived;',
+         'return t == Thrown::Disconnected;', 1),
+        ('ensures result == (t == Thrown::Disconnected || t == Thrown::NotReceived)',
+         'ensures result == (t == Thrown::Disconnected)', 1),
+        ('(is_some(thrown) && (some_val(thrown) == Thrown::Disconnected || some_val(thrown) == Thrown::NotReceived))',
+         '(is_some(thrown) && (some_val(thrown) == Thrown::Disconnected))', 1),
+        ('(is_some(thrown) && (some_val(thrown) == Thrown::OtherText || some_val(thrown) == Thrown::NotText))',
+         '(is_some(thrown) && (some_val(thrown) == Thrown::OtherText || some_val(thrown) == Thrown::NotText || some_val(thrown) == Thrown::NotReceived))', 1),
+    ]),
+    ('sender-keeps-all', [
+        ('if !participant || !string_eq(vec_get::<String>(keys, i), "aiSender") {',
+         'if true {', 1),
+    ]),
+    ('sender-drops-first', [
+        ('if !participant || !string_eq(vec_get::<String>(keys, i), "aiSender") {',
+         'if i > 0 && (!participant || !string_eq(vec_get::<String>(keys, i), "aiSender")) {', 1),
+    ]),
 ]
 
 
@@ -323,10 +431,43 @@ def run_perf():
                 h = rows[(lane[:-5] + '_hand', n)]
                 ok = 'same' if j['check'] == h['check'] else 'CHECK DIFFERS'
                 print(f"  {lane[:-5]:<8} calls={n:<7} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} {ok}")
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"peak bytes {j['peak_bytes']}/{h['peak_bytes']} {ok}")
 
 
-failed = False
+def check_structure():
+    """the same types (with their variants) and fns in the same order, and per fn the same count of loops, of fresh
+    owned values and of pushes."""
+    strip = lambda p: re.sub(r'//.*', '', p.read_text())
+    hand, root = strip(HERE / 'hand/aicomputer.rs'), strip(HERE / 'root.pruv')
+
+    def types(src):
+        # Pruv names enum payload fields and has no `pub` on struct fields
+        return [(k, n, re.findall(r'\w+', re.sub(r'\(\w+: ', '(', body.replace('pub ', '')))) for k, n, body in
+                re.findall(r'^(?:pub )?(struct|enum) (\w+)\s*\{(.*?)\}', src, re.M | re.S)]
+    ht, rt = types(hand), types(root)
+    names = lambda src: re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+    hf, rf = names(hand), names(root)
+    diffs = (ht != rt) + (hf != rf)
+    print(f'structure: {len(ht)}/{len(rt)} types, {len(hf)}/{len(rf)} fns (hand/root), type / fn diff {diffs}')
+
+    def body(src, name):
+        return re.search(r'^(?:pub )?fn ' + name + r'\b.*?^}', src, re.M | re.S).group(0)
+    for f in [f for f in hf if f in rf]:
+        hb, rb = body(hand, f), body(root, f)
+        rb = rb[rb.index('\n{') + 1:]   # contracts are not code
+        h = (len(re.findall(r'\b(?:while|for) ', hb)), len(re.findall(r'String::from\(|::with_capacity\(|Vec::new\(', hb)),
+             len(re.findall(r'\.push(?:_str)?\(', hb)))
+        r = (len(re.findall(r'\b(?:while|for) ', rb)), len(re.findall(r'\bstring_from\(|_with_capacity\(|\bvec_new::', rb)),
+             len(re.findall(r'\bstring_push_(?:str|char)\(|\bvec_push::', rb)))
+        if h != r:
+            print(f'  {f}: hand loops/owned values/pushes {h}, root {r}')
+            diffs += 1
+    print(f'structure diff vs hand: {diffs}')
+    return bool(diffs)
+
+
+failed = check_structure() if args.only in (None, 'structure') else False
 if args.only in (None, 'cases', 'mutants'):
     cases, expect, kd = judged_cases()
     if args.only in (None, 'cases'):
