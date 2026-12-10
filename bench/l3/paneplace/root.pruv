@@ -1,67 +1,130 @@
-pub fn first_empty(panes: [i64], quiet: bool) -> i64
-  requires len(panes) <= 10000000
-  ensures result >= -1 && result < len(panes)
-  ensures result >= 0 ==> (panes[result] == 1 || (panes[result] == 2 && !quiet))
-  ensures forall q in 0..len(panes): (result == -1 || q < result) ==> (panes[q] != 1 && (panes[q] != 2 || quiet))
+pub enum EmptyPaneOpen { Sidebar, NewSet, Grow }
+pub enum KeptReason { Setting, Room, Terminal }
+pub enum Step {
+    Focused,
+    Opened,
+    Kept(reason: KeptReason),
+    Full,
+    Changed,
+    Elsewhere,
+    Open,
+    PlaceQuietly,
+    Grow,
+    CreateSet,
+    CreateAndSwitch,
+    FocusExisting,
+    LookUp,
+    PlaceInSet,
+    SwitchSets,
+}
+pub enum PlaceResult { Focused, Opened, Kept, Full }
+pub enum Grown { Ok, Max, Room }
+pub enum SetStep { Here, NoSet, Other }
+pub enum Removed { Missing, Ok, Last }
+pub enum CloseResult { Ok, Last, None }
+pub enum DropStep { Here, Kept, Focused, PlaceInSet }
+
+pub struct Pane {
+    terminal: bool,
+    showing_new: bool,
+    focused: bool,
+    typed: bool,
+    budget: bool,
+    shows: bool,
+}
+pub struct SetPlace { set: usize, pane: usize }
+pub struct NamedFacts {
+    valid: bool,
+    here: bool,
+    elsewhere: bool,
+    terminal: bool,
+    current: bool,
+    available: bool,
+}
+pub struct SavedLeaf { chat: bool, terminal: bool }
+
+pub fn max_leaves() -> usize
+  ensures result == 16
 {
-    let mut i: usize = 0;
-    while i < usize(len(panes))
-        invariant i <= usize(len(panes))
-        invariant forall q in 0..i64(i): panes[q] != 1 && (panes[q] != 2 || quiet)
-        decreases usize(len(panes)) - i
-    {
-        let flag: i64 = panes[i];
-        if flag == 1 || (flag == 2 && !quiet) { return i64(i); }
-        i = i + 1;
-    }
-    return -1;
+    return 16;
 }
 
-pub fn shown_here(panes: [i64]) -> bool
-  requires len(panes) <= 10000000
-  ensures result == (exists q in 0..len(panes): panes[q] == 3)
+pub fn empty_pane_setting(setting: Option<EmptyPaneOpen>) -> EmptyPaneOpen
+  ensures is_some(setting) ==> result == some_val(setting)
+  ensures !is_some(setting) ==> result == EmptyPaneOpen::Grow
+{
+    match setting {
+        Some(mode) => { return mode; }
+        None => { return EmptyPaneOpen::Grow; }
+    }
+}
+
+pub fn first_empty(panes: Vec<Pane>, quiet: bool, protect_draft: bool) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(panes)
+  ensures is_some(result) ==> !panes[some_val(result)].terminal && panes[some_val(result)].showing_new
+  ensures is_some(result) && quiet ==> !panes[some_val(result)].focused && !panes[some_val(result)].typed
+  ensures is_some(result) && protect_draft ==> !panes[some_val(result)].typed && !panes[some_val(result)].budget
+  ensures forall q in 0..len(panes): (!is_some(result) || q < some_val(result)) ==> (panes[q].terminal || !panes[q].showing_new || (quiet && (panes[q].focused || panes[q].typed)) || (protect_draft && (panes[q].typed || panes[q].budget)))
 {
     let mut i: usize = 0;
     while i < usize(len(panes))
-        invariant i <= usize(len(panes))
-        invariant forall q in 0..i64(i): panes[q] != 3
-        decreases usize(len(panes)) - i
+        invariant i <= len(panes)
+        invariant forall q in 0..i64(i): panes[q].terminal || !panes[q].showing_new || (quiet && (panes[q].focused || panes[q].typed)) || (protect_draft && (panes[q].typed || panes[q].budget))
+        decreases len(panes) - i64(i)
     {
-        if panes[i] == 3 { return true; }
+        let p: ref Pane = vec_get::<Pane>(panes, i);
+        if !p.terminal && p.showing_new && !(quiet && (p.focused || p.typed)) && !(protect_draft && (p.typed || p.budget)) {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    return None;
+}
+
+pub fn shown_here(panes: Vec<Pane>) -> bool
+  ensures result == (exists q in 0..len(panes): panes[q].shows)
+{
+    let mut i: usize = 0;
+    while i < usize(len(panes))
+        invariant i <= len(panes)
+        invariant forall q in 0..i64(i): !panes[q].shows
+        decreases len(panes) - i64(i)
+    {
+        let p: ref Pane = vec_get::<Pane>(panes, i);
+        if p.shows { return true; }
         i = i + 1;
     }
     return false;
 }
 
-pub fn sets_showing(ends: [i64], leaves: [i64]) -> Vec<i64> ! alloc
+pub fn sets_showing(ends: Vec<usize>, leaves: Vec<bool>) -> Vec<SetPlace> ! alloc
   requires len(ends) <= 10000000 && len(leaves) <= 10000000
-  ensures len(result) <= 2 * len(ends)
-  ensures len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] == 1 ==> len(result) == 2 && result[0] == 0 && result[1] == 1
+  ensures len(result) <= len(ends)
+  ensures len(ends) == 0 ==> len(result) == 0
+  ensures len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] ==> len(result) == 1 && result[0].set == 0 && result[0].pane == 1
 {
-    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<SetPlace> = vec_new::<SetPlace>();
     let mut set: usize = 0;
     let mut start: usize = 0;
     while set < usize(len(ends))
-        invariant set <= usize(len(ends))
-        invariant len(out) <= 2 * i64(set)
+        invariant set <= len(ends)
+        invariant start <= len(leaves)
+        invariant len(out) <= i64(set)
         invariant set == 0 ==> start == 0
-        invariant set == 1 && len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] == 1 ==> len(out) == 2 && out[0] == 0 && out[1] == 1
-        invariant start <= usize(len(leaves))
-        decreases usize(len(ends)) - set
+        invariant set == 1 && len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] ==> len(out) == 1 && out[0].set == 0 && out[0].pane == 1
+        decreases len(ends) - i64(set)
     {
-        let end_word: i64 = ends[set];
-        if end_word < i64(start) || end_word > len(leaves) { return move out; }
-        let end: usize = usize(end_word);
+        let end: usize = vec_get::<usize>(ends, set);
+        if end < start || end > usize(len(leaves)) { return move out; }
         let mut i: usize = start;
         while i < end
-            invariant len(out) <= 2 * i64(set) && set < usize(len(ends))
-            invariant len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] == 1 ==> start == 0 && i == 0 && end == 1
-            invariant start <= i && i <= end && end <= usize(len(leaves))
+            invariant len(out) <= i64(set) && set < len(ends)
+            invariant len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] ==> start == 0 && i == 0 && end == 1
+            invariant start <= i && i <= end && end <= len(leaves)
             decreases end - i
         {
-            if leaves[i] == 1 {
-                out = vec_push::<i64>(move out, i64(set));
-                out = vec_push::<i64>(move out, i64(i - start + 1));
+            if vec_get::<bool>(leaves, i) {
+                out = vec_push::<SetPlace>(move out, SetPlace { set: set, pane: i - start + 1 });
                 break;
             }
             i = i + 1;
@@ -78,122 +141,151 @@ pub fn open_in_empty(quiet: bool) -> bool
     return !quiet;
 }
 
-pub fn place_start(shown: bool, quiet: bool) -> i64
-  ensures !shown ==> result == 16
-  ensures shown && quiet ==> result == 1
-  ensures shown && !quiet ==> result == 15
+pub fn place_start(shown: bool, quiet: bool) -> Step
+  ensures !shown ==> result == Step::LookUp
+  ensures shown && quiet ==> result == Step::Focused
+  ensures shown && !quiet ==> result == Step::FocusExisting
 {
-    if !shown { return 16; }
-    if quiet { return 1; }
-    return 15;
+    if !shown { return Step::LookUp; }
+    if quiet { return Step::Focused; }
+    return Step::FocusExisting;
 }
 
-pub fn place_terminal(terminal: bool, quiet: bool) -> i64
-  ensures !terminal ==> result == 16
-  ensures terminal && quiet ==> result == 5
-  ensures terminal && !quiet ==> result == 10
+pub fn place_terminal(terminal: bool, quiet: bool) -> Step
+  ensures !terminal ==> result == Step::LookUp
+  ensures terminal && quiet ==> result == Step::Kept(KeptReason::Terminal)
+  ensures terminal && !quiet ==> result == Step::Open
 {
-    if !terminal { return 16; }
-    if quiet { return 5; }
-    return 10;
+    if !terminal { return Step::LookUp; }
+    if quiet { return Step::Kept(KeptReason::Terminal); }
+    return Step::Open;
 }
 
-pub fn place_empty(has_empty: bool, quiet: bool) -> i64
-  ensures !has_empty ==> result == 16
-  ensures has_empty && quiet ==> result == 11
-  ensures has_empty && !quiet ==> result == 10
+pub fn place_empty(empty: Option<usize>, quiet: bool) -> Step
+  ensures !is_some(empty) ==> result == Step::LookUp
+  ensures is_some(empty) && quiet ==> result == Step::PlaceQuietly
+  ensures is_some(empty) && !quiet ==> result == Step::Open
 {
-    if !has_empty { return 16; }
-    if quiet { return 11; }
-    return 10;
-}
-
-pub fn place_mode(mode: i64, quiet: bool) -> i64
-  ensures mode == 1 ==> result == 3
-  ensures mode == 2 && quiet ==> result == 13
-  ensures mode == 2 && !quiet ==> result == 14
-  ensures mode != 1 && mode != 2 ==> result == 12
-{
-    if mode == 1 { return 3; }
-    if mode == 2 {
-        if quiet { return 13; }
-        return 14;
+    match empty {
+        None => { return Step::LookUp; }
+        Some(_i) => {
+            if quiet { return Step::PlaceQuietly; }
+            return Step::Open;
+        }
     }
-    return 12;
 }
 
-pub fn place_created(created: bool, quiet: bool) -> i64
-  ensures !created ==> result == 6
-  ensures created && quiet ==> result == 2
-  ensures created && !quiet ==> result == 10
+pub fn place_mode(drop_grow: bool, setting: EmptyPaneOpen, pane_count: usize, quiet: bool) -> Step
+  ensures drop_grow && pane_count >= 16 ==> result == Step::Full
+  ensures drop_grow && pane_count < 16 ==> result == Step::Grow
+  ensures !drop_grow && setting == EmptyPaneOpen::Sidebar ==> result == Step::Kept(KeptReason::Setting)
+  ensures !drop_grow && setting == EmptyPaneOpen::NewSet && quiet ==> result == Step::CreateSet
+  ensures !drop_grow && setting == EmptyPaneOpen::NewSet && !quiet ==> result == Step::CreateAndSwitch
+  ensures !drop_grow && setting == EmptyPaneOpen::Grow ==> result == Step::Grow
 {
-    if !created { return 6; }
-    if quiet { return 2; }
-    return 10;
+    let mode: EmptyPaneOpen = if drop_grow { EmptyPaneOpen::Grow } else { setting };
+    if mode == EmptyPaneOpen::Sidebar { return Step::Kept(KeptReason::Setting); }
+    if mode == EmptyPaneOpen::NewSet {
+        if quiet { return Step::CreateSet; }
+        return Step::CreateAndSwitch;
+    }
+    if drop_grow && pane_count >= max_leaves() { return Step::Full; }
+    return Step::Grow;
 }
 
-pub fn place_grown(grown: i64) -> i64
-  ensures grown == 2 ==> result == 6
-  ensures grown == 1 ==> result == 16
-  ensures grown != 1 && grown != 2 ==> result == 4
+pub fn place_created(created: bool, quiet: bool) -> Step
+  ensures !created ==> result == Step::Full
+  ensures created && quiet ==> result == Step::Opened
+  ensures created && !quiet ==> result == Step::Open
 {
-    if grown == 2 { return 6; }
-    if grown != 1 { return 4; }
-    return 16;
+    if !created { return Step::Full; }
+    if quiet { return Step::Opened; }
+    return Step::Open;
 }
 
-pub fn place_added(added: bool, quiet: bool) -> i64
-  ensures !added ==> result == 4
-  ensures added && quiet ==> result == 11
-  ensures added && !quiet ==> result == 10
+pub fn place_grown(grown: Grown) -> Step
+  ensures grown == Grown::Max ==> result == Step::Full
+  ensures grown == Grown::Room ==> result == Step::Kept(KeptReason::Room)
+  ensures grown == Grown::Ok ==> result == Step::LookUp
 {
-    if !added { return 4; }
-    if quiet { return 11; }
-    return 10;
+    if grown == Grown::Max { return Step::Full; }
+    if grown != Grown::Ok { return Step::Kept(KeptReason::Room); }
+    return Step::LookUp;
 }
 
-pub fn open_in_set(current: bool, any: bool) -> i64
-  ensures current ==> result == 17
-  ensures !current && !any ==> result == 7
-  ensures !current && any ==> result == 16
+pub fn place_added(added: Option<usize>, quiet: bool) -> Step
+  ensures !is_some(added) ==> result == Step::Kept(KeptReason::Room)
+  ensures is_some(added) && quiet ==> result == Step::PlaceQuietly
+  ensures is_some(added) && !quiet ==> result == Step::Open
 {
-    if current { return 17; }
-    if !any { return 7; }
-    return 16;
+    match added {
+        None => { return Step::Kept(KeptReason::Room); }
+        Some(_i) => {
+            if quiet { return Step::PlaceQuietly; }
+            return Step::Open;
+        }
+    }
 }
 
-pub fn open_other(already: bool, terminal: bool) -> i64
-  ensures already ==> result == 1
-  ensures !already && terminal ==> result == 5
-  ensures !already && !terminal ==> result == 18
+pub fn open_in_set(current: bool, any: bool) -> SetStep
+  ensures current ==> result == SetStep::Here
+  ensures !current && !any ==> result == SetStep::NoSet
+  ensures !current && any ==> result == SetStep::Other
 {
-    if already { return 1; }
-    if terminal { return 5; }
-    return 18;
+    if current { return SetStep::Here; }
+    if !any { return SetStep::NoSet; }
+    return SetStep::Other;
 }
 
-pub fn open_other_done(kept: bool, mode: i64, result_code: i64) -> i64
-  ensures !kept ==> result == result_code
-  ensures kept && mode == 1 ==> result == 3
-  ensures kept && mode != 1 ==> result == 4
+pub fn open_other(already: bool, terminal: bool) -> Step
+  ensures already ==> result == Step::Focused
+  ensures !already && terminal ==> result == Step::Kept(KeptReason::Terminal)
+  ensures !already && !terminal ==> result == Step::PlaceInSet
 {
-    if !kept { return result_code; }
-    if mode == 1 { return 3; }
-    return 4;
+    if already { return Step::Focused; }
+    if terminal { return Step::Kept(KeptReason::Terminal); }
+    return Step::PlaceInSet;
 }
 
-pub fn close_in_set(other: bool) -> bool
-  ensures result == other
+pub fn open_other_done(placed: PlaceResult, mode: EmptyPaneOpen) -> Step
+  ensures placed == PlaceResult::Focused ==> result == Step::Focused
+  ensures placed == PlaceResult::Opened ==> result == Step::Opened
+  ensures placed == PlaceResult::Full ==> result == Step::Full
+  ensures placed == PlaceResult::Kept && mode == EmptyPaneOpen::Sidebar ==> result == Step::Kept(KeptReason::Setting)
+  ensures placed == PlaceResult::Kept && mode != EmptyPaneOpen::Sidebar ==> result == Step::Kept(KeptReason::Room)
 {
-    return other;
+    if placed == PlaceResult::Focused { return Step::Focused; }
+    if placed == PlaceResult::Opened { return Step::Opened; }
+    if placed == PlaceResult::Full { return Step::Full; }
+    if mode == EmptyPaneOpen::Sidebar { return Step::Kept(KeptReason::Setting); }
+    return Step::Kept(KeptReason::Room);
 }
 
-pub fn close_done(removed: i64) -> i64
-  ensures removed == 0 ==> result == 7
-  ensures removed != 0 ==> result == removed
+pub fn find_set(current_flags: Vec<bool>, current: bool) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(current_flags)
+  ensures is_some(result) ==> current_flags[some_val(result)] == current
+  ensures forall q in 0..len(current_flags): (!is_some(result) || q < some_val(result)) ==> current_flags[q] != current
 {
-    if removed == 0 { return 7; }
-    return removed;
+    let mut i: usize = 0;
+    while i < usize(len(current_flags))
+        invariant i <= len(current_flags)
+        invariant forall q in 0..i64(i): current_flags[q] != current
+        decreases len(current_flags) - i64(i)
+    {
+        if vec_get::<bool>(current_flags, i) == current { return Some(i); }
+        i = i + 1;
+    }
+    return None;
+}
+
+pub fn close_done(removed: Removed) -> CloseResult
+  ensures removed == Removed::Missing ==> result == CloseResult::None
+  ensures removed == Removed::Last ==> result == CloseResult::Last
+  ensures removed == Removed::Ok ==> result == CloseResult::Ok
+{
+    if removed == Removed::Missing { return CloseResult::None; }
+    if removed == Removed::Last { return CloseResult::Last; }
+    return CloseResult::Ok;
 }
 
 pub fn quiet_here(opened: bool, created: bool) -> bool
@@ -202,47 +294,58 @@ pub fn quiet_here(opened: bool, created: bool) -> bool
     return opened && !created;
 }
 
-pub fn quiet_brief(created: bool, new_set: i64, current_set: i64) -> i64
-  ensures created ==> result == new_set
-  ensures !created ==> result == current_set
+pub fn quiet_brief(new_set: Option<usize>, current_set: usize) -> usize
+  ensures is_some(new_set) ==> result == some_val(new_set)
+  ensures !is_some(new_set) ==> result == current_set
 {
-    if created { return new_set; }
-    return current_set;
+    match new_set {
+        Some(id) => { return id; }
+        None => { return current_set; }
+    }
 }
 
-pub fn named_start(valid: bool, here: bool, elsewhere: bool, terminal: bool, current: bool, available: bool) -> i64
-  ensures !valid ==> result == 8
-  ensures valid && here ==> result == 1
-  ensures valid && !here && elsewhere ==> result == 9
-  ensures valid && !here && !elsewhere && terminal ==> result == 5
-  ensures valid && !here && !elsewhere && !terminal && !current ==> result == 18
-  ensures valid && !here && !elsewhere && !terminal && current && !available ==> result == 8
-  ensures valid && !here && !elsewhere && !terminal && current && available ==> result == 11
+pub fn named_start(facts: ref NamedFacts) -> Step
+  ensures !facts.valid ==> result == Step::Changed
+  ensures facts.valid && facts.here ==> result == Step::Focused
+  ensures facts.valid && !facts.here && facts.elsewhere ==> result == Step::Elsewhere
+  ensures facts.valid && !facts.here && !facts.elsewhere && facts.terminal ==> result == Step::Kept(KeptReason::Terminal)
+  ensures facts.valid && !facts.here && !facts.elsewhere && !facts.terminal && !facts.current ==> result == Step::PlaceInSet
+  ensures facts.valid && !facts.here && !facts.elsewhere && !facts.terminal && facts.current && !facts.available ==> result == Step::Changed
+  ensures facts.valid && !facts.here && !facts.elsewhere && !facts.terminal && facts.current && facts.available ==> result == Step::PlaceQuietly
 {
-    if !valid { return 8; }
-    if here { return 1; }
-    if elsewhere { return 9; }
-    if terminal { return 5; }
-    if !current { return 18; }
-    if !available { return 8; }
-    return 11;
+    if !facts.valid { return Step::Changed; }
+    if facts.here { return Step::Focused; }
+    if facts.elsewhere { return Step::Elsewhere; }
+    if facts.terminal { return Step::Kept(KeptReason::Terminal); }
+    if !facts.current { return Step::PlaceInSet; }
+    if !facts.available { return Step::Changed; }
+    return Step::PlaceQuietly;
 }
 
-pub fn named_available(present: bool, terminal: bool, showing_new: bool, focused: bool, typed: bool, budget: bool) -> bool
-  ensures result == (present && !terminal && showing_new && !focused && !typed && !budget)
+pub fn named_available(panes: Vec<Pane>, at: Option<usize>) -> bool
+  ensures !is_some(at) ==> !result
+  ensures result ==> is_some(at) && some_val(at) < len(panes)
+  ensures is_some(at) && some_val(at) < len(panes) ==> result == (!panes[some_val(at)].terminal && panes[some_val(at)].showing_new && !panes[some_val(at)].focused && !panes[some_val(at)].typed && !panes[some_val(at)].budget)
 {
-    return present && !terminal && showing_new && !focused && !typed && !budget;
+    match at {
+        None => { return false; }
+        Some(i) => {
+            if i >= usize(len(panes)) { return false; }
+            let p: ref Pane = vec_get::<Pane>(panes, i);
+            return !p.terminal && p.showing_new && !p.focused && !p.typed && !p.budget;
+        }
+    }
 }
 
-pub fn named_done(placed: bool) -> i64
-  ensures placed ==> result == 2
-  ensures !placed ==> result == 8
+pub fn named_done(placed: bool) -> Step
+  ensures placed ==> result == Step::Opened
+  ensures !placed ==> result == Step::Changed
 {
-    if placed { return 2; }
-    return 8;
+    if placed { return Step::Opened; }
+    return Step::Changed;
 }
 
-pub fn brief_field(current: bool, live: i64, saved: i64) -> i64
+pub fn brief_field(current: bool, live: usize, saved: usize) -> usize
   ensures current ==> result == live
   ensures !current ==> result == saved
 {
@@ -250,40 +353,48 @@ pub fn brief_field(current: bool, live: i64, saved: i64) -> i64
     return saved;
 }
 
-pub fn reveal_start(any: bool, current: bool, terminal: bool) -> i64
-  ensures any && current ==> result == 10
-  ensures any && !current ==> result == 19
-  ensures !any && terminal ==> result == 10
-  ensures !any && !terminal ==> result == 16
-{
-    if any {
-        if current { return 10; }
-        return 19;
-    }
-    if terminal { return 10; }
-    return 16;
-}
-
-pub fn reveal_done(switched: bool) -> bool
-  ensures result == switched
-{
-    return switched;
-}
-
-pub fn find_set(ids: [i64], current: bool) -> i64
-  requires len(ids) <= 10000000
-  ensures result >= -1 && result < len(ids)
-  ensures result >= 0 ==> ((ids[result] == 0) == current)
-  ensures forall q in 0..len(ids): (result == -1 || q < result) ==> ((ids[q] == 0) != current)
+pub fn leaf_shown(leaves: Vec<SavedLeaf>) -> bool
+  ensures result == (exists q in 0..len(leaves): leaves[q].chat || leaves[q].terminal)
 {
     let mut i: usize = 0;
-    while i < usize(len(ids))
-        invariant i <= usize(len(ids))
-        invariant forall q in 0..i64(i): (ids[q] == 0) != current
-        decreases usize(len(ids)) - i
+    while i < usize(len(leaves))
+        invariant i <= len(leaves)
+        invariant forall q in 0..i64(i): !leaves[q].chat && !leaves[q].terminal
+        decreases len(leaves) - i64(i)
     {
-        if (ids[i] == 0) == current { return i64(i); }
+        let l: ref SavedLeaf = vec_get::<SavedLeaf>(leaves, i);
+        if l.chat || l.terminal { return true; }
         i = i + 1;
     }
-    return -1;
+    return false;
+}
+
+pub fn drop_start(current: bool, has_layout: bool, shown: bool) -> DropStep
+  ensures current ==> result == DropStep::Here
+  ensures !current && !has_layout ==> result == DropStep::Kept
+  ensures !current && has_layout && shown ==> result == DropStep::Focused
+  ensures !current && has_layout && !shown ==> result == DropStep::PlaceInSet
+{
+    if current { return DropStep::Here; }
+    if !has_layout { return DropStep::Kept; }
+    if shown { return DropStep::Focused; }
+    return DropStep::PlaceInSet;
+}
+
+pub fn reveal_start(place_current: Option<bool>, terminal: bool) -> Step
+  ensures is_some(place_current) && some_val(place_current) ==> result == Step::Open
+  ensures is_some(place_current) && !some_val(place_current) ==> result == Step::SwitchSets
+  ensures !is_some(place_current) && terminal ==> result == Step::Open
+  ensures !is_some(place_current) && !terminal ==> result == Step::LookUp
+{
+    match place_current {
+        Some(current) => {
+            if current { return Step::Open; }
+            return Step::SwitchSets;
+        }
+        None => {
+            if terminal { return Step::Open; }
+            return Step::LookUp;
+        }
+    }
 }
