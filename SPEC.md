@@ -2968,6 +2968,27 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   the same buffer view). Test:
   [nested host view](tests/runtime/g27_rt_nested_hostview.pruv) (both back ends; the harness counts 0 allocations
   over 300 read-only calls).
+  GAPFIX-28 (2026-12-11), host-view element reads at hand cost. The shim views a record element field by field
+  itself (not through `view_<S>`), and the payload buffer of an `Option<String>` / `Option<Vec<_>>` field joins the
+  combined up-front test and the site mask (the bit of the option field). The direct fields the shim's view names
+  before its first nested record vector field are tested up front and then viewed unchecked; a direct field after
+  that point keeps its own checked view, and a nested field (`Vec<String>`, `Vec<Record>`) checks its inner buffers
+  in its own builder. A failed check exits the process (`too_long`), so no view is dropped on an unwind path. The
+  shim is small enough for (Thin)LTO to inline into the reading
+  loop, where the element's unread mirror fields are dead stores. A site bound whole, `let x = vec_get(q, i)` (`x` bound
+  once, never assigned), sets the bits of the fields executed code reads through `x`: `x.f` sets the bit of `f`, except
+  as a direct `string_eq` operand or as the value of a `let y = x.f` whose every mention is a direct `string_eq`
+  operand; passing `x` whole to a read parameter (not `take` / `inout`) of the same record type of a Pruv function adds
+  the bits that function needs through that parameter (its `requires` and executed body, by the same rules, through
+  at most 8 calls). Any other mention checks every viewed direct field, as before. The bound argument is GAPFIX-26's.
+  The binding's `pruv_conv` view builders (`view_str`, `view_slice`, `view_strs`, `keep`, their unchecked `_u` forms
+  and every `view_<T>` / `blank_<T>`) are `unsafe fn`: their results are owned descriptors over borrowed host memory
+  (dropping one frees the host's buffer), so code of the module that includes the binding cannot make one in safe
+  code; the generated wrappers call them in `unsafe` blocks and keep every result in `ManuallyDrop`. The public
+  binding API, rs/rust and the raw C entry are unchanged; `--no-verify` builds get the same shim and site masks,
+  as with GAPFIX-26. Test: [nested host view](tests/runtime/g27_rt_nested_hostview.pruv)
+  (`count_first`: a `let`-bound element passed to an equality-only callee is viewed unchecked, the first element
+  passed to a `len` reader is checked; 0 allocations).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view

@@ -94,7 +94,7 @@ impl super::pruv_owned::PruvElement for Status {
 }
 const _: () = assert!(core::mem::size_of::<Status>() == 8 && core::mem::align_of::<Status>() == 8);
 }
-#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+#[allow(dead_code, non_snake_case, unused, unused_braces, unsafe_op_in_unsafe_fn, clippy::all)]
 mod pruv_conv {
     use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
     use super::pruv_elements as pe;
@@ -127,16 +127,16 @@ mod pruv_conv {
     #[inline(always)]
     pub fn pruv_ck_or<const N: usize>(ns: [usize; N]) { let mut m = 0usize; for n in ns { m |= n; } if (m as u64) > (1u64 << 40) { for n in ns { pruv_ck(n) } } }
     #[inline(always)]
-    pub fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
+    pub unsafe fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
     #[inline(always)]
-    pub fn view_str_u(s: &str) -> PruvText {
+    pub unsafe fn view_str_u(s: &str) -> PruvText {
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
     }
-    pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+    pub unsafe fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
         pruv_ck(a.len());
         let mut a = ::std::mem::ManuallyDrop::new(a);
         let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_mut_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
@@ -148,12 +148,12 @@ mod pruv_conv {
         }
         unsafe { PruvOwned::from_pruv(raw) }
     }
-    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+    pub unsafe fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
         pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
-    pub fn view_str(s: &str) -> PruvText {
+    pub unsafe fn view_str(s: &str) -> PruvText {
         pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
@@ -164,7 +164,7 @@ mod pruv_conv {
     /// element's ptr and len words only (LMAPAU-P1), never the third (the next String's cap, past the buffer for the
     /// last). Every length is checked against 2^40 (one OR, then the exact check names the first). Any other order
     /// keeps the collected views.
-    pub fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
+    pub unsafe fn view_strs(k: &mut Keep, s: &[::std::string::String]) -> PruvOwned<PruvText> {
         use ::std::sync::atomic::{AtomicU8, Ordering};
         static ORDER: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 { cap, ptr, len }, 2 other
         pruv_ck(s.len());
@@ -207,15 +207,15 @@ mod pruv_conv {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
     }
-    pub fn view_Event(x: &super::Event, k: &mut Keep) -> pe::Event { pe::Event { kind: view_EventKind((&x.kind), &mut *k), status: view_Status((&x.status), &mut *k), at_ms: match (&x.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str((&x.key)), ids: view_slice((&x.ids)), latest: match (&x.latest) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_Inner(pruv_v, &mut *k)), ::std::option::Option::None => pe::PruvOption::None }, note: match (&x.note) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_str(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, flag: match (&x.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: view_slice((&x.bits)), labels: view_strs(&mut *k, (&x.labels)), items: { pruv_ck((&x.items).len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (&x.items).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Inner(e, &mut *k))).collect(); keep(k, a) } } }
+    pub unsafe fn view_Event(x: &super::Event, k: &mut Keep) -> pe::Event { pe::Event { kind: view_EventKind((&x.kind), &mut *k), status: view_Status((&x.status), &mut *k), at_ms: match (&x.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str((&x.key)), ids: view_slice((&x.ids)), latest: match (&x.latest) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_Inner(pruv_v, &mut *k)), ::std::option::Option::None => pe::PruvOption::None }, note: match (&x.note) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(view_str(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, flag: match (&x.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: view_slice((&x.bits)), labels: view_strs(&mut *k, (&x.labels)), items: { pruv_ck((&x.items).len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (&x.items).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Inner(e, &mut *k))).collect(); keep(k, a) } } }
     pub fn move_Event(x: super::Event) -> pe::Event { let super::Event { kind, status, at_ms, key, ids, latest, note, flag, bits, labels, items } = x; pe::Event { kind: move_EventKind(kind), status: move_Status(status), at_ms: match at_ms { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: text_in(key), ids: vec_in(ids), latest: match latest { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(move_Inner(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, note: match note { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(text_in(pruv_v)), ::std::option::Option::None => pe::PruvOption::None }, flag: match flag { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: vec_in(bits), labels: { let pruv_m = labels; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(text_in).collect::<::std::vec::Vec<PruvText>>()) }, items: { let pruv_m = items; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(|e| move_Inner(e)).collect::<::std::vec::Vec<_>>()) } } }
-    pub fn view_Inner(x: &super::Inner, k: &mut Keep) -> pe::Inner { pe::Inner { ids: view_slice((&x.ids)) } }
+    pub unsafe fn view_Inner(x: &super::Inner, k: &mut Keep) -> pe::Inner { pe::Inner { ids: view_slice((&x.ids)) } }
     pub fn move_Inner(x: super::Inner) -> pe::Inner { let super::Inner { ids } = x; pe::Inner { ids: vec_in(ids) } }
-    pub fn view_EventKind(x: &super::EventKind, k: &mut Keep) -> pe::EventKind { match x { super::EventKind::Empty => pe::EventKind::Empty, super::EventKind::Text(v0) => pe::EventKind::Text(view_str(v0)) } }
-    pub fn blank_EventKind(x: &super::EventKind, k: &mut Keep) -> pe::EventKind { match x { super::EventKind::Empty => pe::EventKind::Empty, super::EventKind::Text(v0) => pe::EventKind::Text(view_str("")) } }
+    pub unsafe fn view_EventKind(x: &super::EventKind, k: &mut Keep) -> pe::EventKind { match x { super::EventKind::Empty => pe::EventKind::Empty, super::EventKind::Text(v0) => pe::EventKind::Text(view_str(v0)) } }
+    pub unsafe fn blank_EventKind(x: &super::EventKind, k: &mut Keep) -> pe::EventKind { match x { super::EventKind::Empty => pe::EventKind::Empty, super::EventKind::Text(v0) => pe::EventKind::Text(view_str("")) } }
     pub fn move_EventKind(x: super::EventKind) -> pe::EventKind { match x { super::EventKind::Empty => pe::EventKind::Empty, super::EventKind::Text(v0) => pe::EventKind::Text(text_in(v0)) } }
-    pub fn view_Status(x: &super::Status, k: &mut Keep) -> pe::Status { match x { super::Status::New => pe::Status::New, super::Status::Seen => pe::Status::Seen } }
-    pub fn blank_Status(x: &super::Status, k: &mut Keep) -> pe::Status { match x { super::Status::New => pe::Status::New, super::Status::Seen => pe::Status::Seen } }
+    pub unsafe fn view_Status(x: &super::Status, k: &mut Keep) -> pe::Status { match x { super::Status::New => pe::Status::New, super::Status::Seen => pe::Status::Seen } }
+    pub unsafe fn blank_Status(x: &super::Status, k: &mut Keep) -> pe::Status { match x { super::Status::New => pe::Status::New, super::Status::Seen => pe::Status::Seen } }
     pub fn move_Status(x: super::Status) -> pe::Status { match x { super::Status::New => pe::Status::New, super::Status::Seen => pe::Status::Seen } }
 }
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
@@ -505,7 +505,7 @@ extern "C" {
 pub fn read(e: &Event) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
         pruv_abi_read__typed((&*pruv__v_e as *const pruv_elements::Event).cast())
     }
 }
@@ -513,7 +513,7 @@ pub fn read(e: &Event) -> i64 {
 #[inline]
 pub fn keep(e: Event) -> Event {
     unsafe {
-        let mut pruv__take_e = ::std::mem::ManuallyDrop::new({ use pruv_conv::*; use pruv_elements as pe; move_Event(e) });
+        let mut pruv__take_e = ::std::mem::ManuallyDrop::new(unsafe { use pruv_conv::*; use pruv_elements as pe; move_Event(e) });
         let mut pruv__out = ::std::mem::MaybeUninit::<pruv_elements::Event>::uninit();
         pruv_abi_keep__typed((&mut *pruv__take_e as *mut pruv_elements::Event).cast(), pruv__out.as_mut_ptr().cast());
         let pruv__r = pruv__out.assume_init(); Event { kind: match pruv__r.kind { pruv_elements::EventKind::Empty => EventKind::Empty, pruv_elements::EventKind::Text(v0) => EventKind::Text(v0.into_string()) }, status: match pruv__r.status { pruv_elements::Status::New => Status::New, pruv_elements::Status::Seen => Status::Seen }, at_ms: match pruv__r.at_ms { pruv_elements::PruvOption::Some(v) => Some(v), pruv_elements::PruvOption::None => None }, key: pruv__r.key.into_string(), ids: { let raw = pruv__r.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }, latest: match pruv__r.latest { pruv_elements::PruvOption::Some(v) => Some(Inner { ids: { let raw = v.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) } }), pruv_elements::PruvOption::None => None }, note: match pruv__r.note { pruv_elements::PruvOption::Some(v) => Some(v.into_string()), pruv_elements::PruvOption::None => None }, flag: match pruv__r.flag { pruv_elements::PruvOption::Some(v) => Some(v), pruv_elements::PruvOption::None => None }, bits: { let raw = pruv__r.bits.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }, labels: { let raw = pruv__r.labels.into_raw(); pruv__adopt_strings(raw) }, items: { let raw = pruv__r.items.into_raw(); pruv__adopt_vec_drop(raw.data.cast::<pruv_elements::Inner>(), raw.len, raw.cap, |v| Inner { ids: { let raw = v.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) } }) } }
@@ -523,7 +523,7 @@ pub fn keep(e: Event) -> Event {
 #[inline]
 pub fn discard(e: Event) -> i64 {
     unsafe {
-        let mut pruv__take_e = ::std::mem::ManuallyDrop::new({ use pruv_conv::*; use pruv_elements as pe; move_Event(e) });
+        let mut pruv__take_e = ::std::mem::ManuallyDrop::new(unsafe { use pruv_conv::*; use pruv_elements as pe; move_Event(e) });
         pruv_abi_discard__typed((&mut *pruv__take_e as *mut pruv_elements::Event).cast())
     }
 }
@@ -540,7 +540,7 @@ pub fn read_rows(v: &::std::vec::Vec<Event>) -> i64 {
 #[inline]
 pub fn rows(v: ::std::vec::Vec<Event>) -> ::std::vec::Vec<Event> {
     unsafe {
-        let mut pruv__d_v = { let mut v = { use pruv_conv::*; use pruv_elements as pe; { let pruv_m = v; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(|e| move_Event(e)).collect::<::std::vec::Vec<_>>()) } }.into_raw(); if v.cap == 0 { v = pruv_owned::PruvOwned::<pruv_elements::Event>::with_capacity(1).into_raw(); } v };
+        let mut pruv__d_v = { let mut v = unsafe { use pruv_conv::*; use pruv_elements as pe; { let pruv_m = v; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(|e| move_Event(e)).collect::<::std::vec::Vec<_>>()) } }.into_raw(); if v.cap == 0 { v = pruv_owned::PruvOwned::<pruv_elements::Event>::with_capacity(1).into_raw(); } v };
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_rows__typed(&mut pruv__d_v, &mut pruv__out);
         pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_elements::Event>(), pruv__out.len, pruv__out.cap, |v| Event { kind: match v.kind { pruv_elements::EventKind::Empty => EventKind::Empty, pruv_elements::EventKind::Text(v0) => EventKind::Text(v0.into_string()) }, status: match v.status { pruv_elements::Status::New => Status::New, pruv_elements::Status::Seen => Status::Seen }, at_ms: match v.at_ms { pruv_elements::PruvOption::Some(v) => Some(v), pruv_elements::PruvOption::None => None }, key: v.key.into_string(), ids: { let raw = v.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }, latest: match v.latest { pruv_elements::PruvOption::Some(v) => Some(Inner { ids: { let raw = v.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) } }), pruv_elements::PruvOption::None => None }, note: match v.note { pruv_elements::PruvOption::Some(v) => Some(v.into_string()), pruv_elements::PruvOption::None => None }, flag: match v.flag { pruv_elements::PruvOption::Some(v) => Some(v), pruv_elements::PruvOption::None => None }, bits: { let raw = v.bits.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) }, labels: { let raw = v.labels.into_raw(); pruv__adopt_strings(raw) }, items: { let raw = v.items.into_raw(); pruv__adopt_vec_drop(raw.data.cast::<pruv_elements::Inner>(), raw.len, raw.cap, |v| Inner { ids: { let raw = v.ids.into_raw(); pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap) } }) } })
@@ -551,7 +551,7 @@ pub fn rows(v: ::std::vec::Vec<Event>) -> ::std::vec::Vec<Event> {
 pub fn overlap(b: &mut [u8], e: &Event) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; unsafe { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
         pruv_abi_overlap__typed(b.as_mut_ptr(), b.len() as i64, (&*pruv__v_e as *const pruv_elements::Event).cast())
     }
 }
@@ -569,7 +569,7 @@ pub fn make() -> Event {
 unsafe extern "C" fn pruv_hl_9read_rows_1v__t(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {
     let e: &Event = &*(base as *const Event).add(i as usize);
     let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;
-    (out as *mut pruv_elements::Event).write({ use pruv_conv::*; use pruv_elements as pe; pe::Event { kind: blank_EventKind((&e.kind), &mut *k), status: view_Status((&e.status), &mut *k), at_ms: match (&e.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str(""), ids: blank_owned(), latest: pe::PruvOption::None, note: pe::PruvOption::None, flag: match (&e.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: blank_owned(), labels: blank_owned(), items: blank_owned() } });
+    (out as *mut pruv_elements::Event).write(unsafe { use pruv_conv::*; use pruv_elements as pe; pe::Event { kind: blank_EventKind((&e.kind), &mut *k), status: view_Status((&e.status), &mut *k), at_ms: match (&e.at_ms) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, key: view_str(""), ids: blank_owned(), latest: pe::PruvOption::None, note: pe::PruvOption::None, flag: match (&e.flag) { ::std::option::Option::Some(pruv_v) => pe::PruvOption::Some(*pruv_v), ::std::option::Option::None => pe::PruvOption::None }, bits: blank_owned(), labels: blank_owned(), items: blank_owned() } });
 }
 #[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]
 #[no_mangle]

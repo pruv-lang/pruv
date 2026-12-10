@@ -2660,7 +2660,7 @@ runtime|tests/runtime/g24_rt_vec_record_inout.pruv	1 case: obl=39 1	default=c6ae
 runtime|tests/runtime/g26_rt_hostview_eq_site.pruv	1 case: obl=7 1	default=3aa8f161f663
 runtime|tests/runtime/g26_rt_hostview_eq_site_nv.pruv	1 case: obl=7 1	default=b169dce60f3b
 runtime|tests/runtime/g26_rt_hostview_site_len.pruv	1 case: obl=11 1	default=44aa8662a9d3
-runtime|tests/runtime/g27_rt_nested_hostview.pruv	1 case: obl=228 1	default=2d61883ff687
+runtime|tests/runtime/g27_rt_nested_hostview.pruv	1 case: obl=241 1	default=399237d313df
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: obl=2 1	default=11b4488d4663
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: obl=2 1	default=7d0da7266643
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: obl=5 1	default=9ff816b387cb

@@ -5335,7 +5335,7 @@ mutate|tests/runtime/g24_rt_vec_record_inout.pruv	6 cases: error parse/bad_char 
 mutate|tests/runtime/g26_rt_hostview_eq_site.pruv	6 cases: ok 3, error parse/syntax 2, error parse/reserved_name 1	0/check=d4b9d9b34509	1/check=c75b88f4119b	2/check=ff155ad1a520	3/check=4d3bbe8488b7	4/check=fa00363af906	5/check=fd914019f86a
 mutate|tests/runtime/g26_rt_hostview_eq_site_nv.pruv	6 cases: error parse/syntax 2, ok 2, error parse/reserved_name 1, error parse/st	0/check=845d0a237337	1/check=180e97843465	2/check=2ed45fcbc508	3/check=725dfa720af8	4/check=267ff2956705	5/check=c908fa909a7d
 mutate|tests/runtime/g26_rt_hostview_site_len.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/check=ebf792e0c6e1	1/check=0c80ee239c48	2/check=11bfd6443b49	3/check=3424859a05d4	4/check=29c6efb8b72f	5/check=96e5daca10f6
-mutate|tests/runtime/g27_rt_nested_hostview.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/reserved_name	0/check=4ab0e3b8ca1c	1/check=ec3e9e12a756	2/check=2f0db40c286f	3/check=b96acf8a4e7c	4/check=9344db72111f	5/check=8f914618a1ed
+mutate|tests/runtime/g27_rt_nested_hostview.pruv	6 cases: error parse/reserved_name 3, error parse/syntax 2, error parse/bad_char	0/check=f009aae4f5c3	1/check=34f4772eb205	2/check=575c0de74b4c	3/check=e3d28516859f	4/check=ee1f8c0ce41a	5/check=d4dc47f7563b
 mutate|tests/runtime/g2a_rt_alloc_len_first.pruv	6 cases: ok 4, error parse/bad_char 1, error parse/syntax 1	0/check=06011463c495	1/check=fd914019f86a	2/check=fd914019f86a	3/check=e28fdd2f28f1	4/check=6812b36c8373	5/check=e28fdd2f28f1
 mutate|tests/runtime/g2a_rt_alloc_zero_len.pruv	6 cases: error parse/syntax 3, ok 3	0/check=4a95834c4dc6	1/check=d5bfc57af308	2/check=9d5da0506402	3/check=4a95834c4dc6	4/check=93c0587df8e7	5/check=fd914019f86a
 mutate|tests/runtime/g2a_rt_bool_copy_indep.pruv	6 cases: error parse/syntax 4, ok 2	0/check=fd914019f86a	1/check=91c635e3f835	2/check=417f7abd8e5e	3/check=30278992665b	4/check=e3e3d9a69329	5/check=883447bc0e03
@@ -6328,7 +6328,7 @@ runtime|tests/runtime/g24_rt_vec_record_inout.pruv	1 case: ok 1	check=09c0d52a45
 runtime|tests/runtime/g26_rt_hostview_eq_site.pruv	1 case: ok 1	check=245f8a0d59c1
 runtime|tests/runtime/g26_rt_hostview_eq_site_nv.pruv	1 case: ok 1	check=29d5d99c8c89
 runtime|tests/runtime/g26_rt_hostview_site_len.pruv	1 case: ok 1	check=9b8d001b509b
-runtime|tests/runtime/g27_rt_nested_hostview.pruv	1 case: ok 1	check=9423431ce71c
+runtime|tests/runtime/g27_rt_nested_hostview.pruv	1 case: ok 1	check=3d0b149c8a78
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: ok 1	check=e28fdd2f28f1
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: ok 1	check=4a95834c4dc6
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: ok 1	check=e3e3d9a69329
