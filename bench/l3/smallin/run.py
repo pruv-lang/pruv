@@ -33,7 +33,8 @@ SOURCES = (
     "src/shared/core-types.ts",
 )
 # The judged lines (path, first, last, sha256 of the lines joined by "\n"). judge.mjs reads them in this order; the
-# first seven are the input files holding SESSION_PARENT_INPUTS .. SESSION_APPROVAL_INPUTS, then identifier, fits,
+# first seven are the input files holding SESSION_PARENT_INPUTS, COMMAND_ALLOWS_INPUTS, ATTACHMENT_CLIP_INPUTS,
+# CLI_INPUTS, SETTINGS_COMPARE_INPUTS, BUDGET_INPUTS and SESSION_APPROVAL_INPUTS, then identifier, fits,
 # idSchema, sessionSchema, approvalModeSchema, CLI_LIST_MAX_LIMIT, BUDGET_SIZES, BudgetSize (2 ranges), ApprovalMode.
 RANGES = (
     ("src/backend/inputs/session-parent.ts", 5, 30, "cfeadf77eea0c2eaa0a1853d1f354960815af7cdc33ce351d9cd7250eee30b2d"),
