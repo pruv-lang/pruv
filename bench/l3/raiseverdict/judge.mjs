@@ -1,7 +1,7 @@
-// LMAP-CI output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one result line (0 / 1) per case.
+// LMAP-CI / LMAP-YZ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one result line (0 / 1) per case.
 // run.py's lair copy holds lair.ts: the exact lines of src/logic/request-raise.ts (l1-14) and
-// src/logic/approval-raise-offer.ts (l1-13, its two `import type` lines are erased by Node's type stripping) at cabeafa5,
-// asserted line by line. Nothing else is loaded. No known differences: there is no spec judge.
+// src/logic/approval-raise-offer.ts (l1-13, its two `import type` lines are erased by Node's type stripping) at dc75b4738,
+// asserted by line number and sha256. Nothing else is loaded. No known differences: there is no spec judge.
 // A case is [fn, args] with JS values described in JSON: null, true / false and strings as themselves, {"u":1}
 // undefined, {"num":"<text>"} Number(text), {"big":"<text>"} BigInt(text), {"strobj":"<text>"} new String(text),
 // {"obj":{field: value}} a plain object, {"arr":[values]} an array.
