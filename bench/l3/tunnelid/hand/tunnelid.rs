@@ -1,3 +1,10 @@
+// LMAP-ACE: Lair dc75b4738 src/remote/identity.ts (header, tailscaleIdentity, cloudflareIdentity, isIP).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IpVersion {
+    V4,
+    V6,
+}
+
 struct Bounds {
     start: usize,
     end: usize,
@@ -117,44 +124,55 @@ fn ipv6(bytes: &[u8], end: usize) -> bool {
     if compressed { groups < 8 } else { groups == 8 }
 }
 
-pub fn is_ip(text: &str) -> i64 {
+pub fn ip_version(text: &str) -> Option<IpVersion> {
     let bytes = text.as_bytes();
     let n = bytes.len();
-    if ipv4(bytes, 0, n) { return 4; }
+    if ipv4(bytes, 0, n) { return Some(IpVersion::V4); }
     let mut end = 0;
     while end < n && bytes[end] != 37 {
         end += 1;
     }
-    if !ipv6(bytes, end) { return 0; }
+    if !ipv6(bytes, end) { return None; }
     if end < n {
         let mut i = end + 1;
-        if i == n { return 0; }
+        if i == n { return None; }
         while i < n {
-            if !zone_byte(bytes[i]) { return 0; }
+            if !zone_byte(bytes[i]) { return None; }
             i += 1;
         }
     }
-    6
+    Some(IpVersion::V6)
 }
 
-pub fn ts_login(funnel: bool, count: i64, value: &str) -> String {
-    if funnel || count != 1 { return String::new(); }
+// The host counts a string header as 1 value, an array by its length and a missing header as 0.
+fn one_value(count: usize) -> bool {
+    count == 1
+}
+
+pub fn ts_login(funnel: bool, count: usize, value: &str) -> Option<String> {
+    if funnel || !one_value(count) { return None; }
     let bounds = trim_bounds(value);
-    ascii_lower(&value[bounds.start..bounds.end])
+    if bounds.start == bounds.end { return None; }
+    Some(ascii_lower(&value[bounds.start..bounds.end]))
 }
 
-pub fn ts_identity(login: &str) -> String {
-    if login.is_empty() { return String::new(); }
-    let mut out = String::with_capacity(10 + login.len());
-    out.push_str("tailscale:");
-    out.push_str(login);
-    out
+pub fn ts_identity(login: &Option<String>) -> Option<String> {
+    match login {
+        Some(name) => {
+            if name.is_empty() { return None; }
+            let mut out = String::with_capacity(10 + name.len());
+            out.push_str("tailscale:");
+            out.push_str(name);
+            Some(out)
+        }
+        None => None,
+    }
 }
 
-pub fn cf_source(trust: bool, count: i64, value: &str) -> String {
-    if !trust || count != 1 { return String::new(); }
+pub fn cf_source(trust: bool, count: usize, value: &str) -> Option<String> {
+    if !trust || !one_value(count) { return None; }
     let bounds = trim_bounds(value);
     let trimmed = &value[bounds.start..bounds.end];
-    if is_ip(trimmed) == 0 { return String::new(); }
-    ascii_lower(trimmed)
+    if ip_version(trimmed) == None { return None; }
+    Some(ascii_lower(trimmed))
 }

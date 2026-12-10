@@ -1,4 +1,6 @@
-// LMAP-PF: Lair 509849fc src/remote/identity.ts, in hand/tunnelid.rs order.
+// LMAP-ACE: Lair dc75b4738 src/remote/identity.ts (header, tailscaleIdentity, cloudflareIdentity, isIP), in hand/tunnelid.rs order.
+pub enum IpVersion { V4, V6 }
+
 struct Bounds { start: usize, end: usize }
 
 fn ascii_space(byte: u8) -> bool
@@ -162,16 +164,15 @@ fn ipv6(bytes: [u8], end: usize) -> bool
   return if compressed { groups < 8 } else { groups == 8 };
 }
 
-pub fn is_ip(text: str) -> i64
-  ensures result == 0 || result == 4 || result == 6
-  ensures result == 4 ==> 7 <= len(text) && len(text) <= 15
-  ensures len(text) < 2 ==> result == 0
-  ensures len(text) == 2 && text[0] == 58 && text[1] == 58 ==> result == 6
-  ensures len(text) == 2 && (text[0] != 58 || text[1] != 58) ==> result == 0
+pub fn ip_version(text: str) -> Option<IpVersion>
+  ensures len(text) < 2 ==> result == None
+  ensures result == Some(IpVersion::V4) ==> 7 <= len(text) && len(text) <= 15
+  ensures len(text) == 2 && text[0] == 58 && text[1] == 58 ==> result == Some(IpVersion::V6)
+  ensures len(text) == 2 && (text[0] != 58 || text[1] != 58) ==> result == None
 {
   let bytes: ref [u8] = str_bytes(text);
   let n: usize = usize(len(bytes));
-  if ipv4(bytes, 0, n) { return 4; }
+  if ipv4(bytes, 0, n) { return Some(IpVersion::V4); }
   let mut end: usize = 0;
   while end < n && bytes[end] != 37
     invariant end <= n && n == len(bytes)
@@ -179,56 +180,69 @@ pub fn is_ip(text: str) -> i64
   {
     end = end + 1;
   }
-  if !ipv6(bytes, end) { return 0; }
+  if !ipv6(bytes, end) { return None; }
   if end < n {
     let mut i: usize = end + 1;
-    if i == n { return 0; }
+    if i == n { return None; }
     while i < n
       invariant end < i && i <= n && n == len(bytes)
       decreases n - i
     {
-      if !zone_byte(u8(bytes[i])) { return 0; }
+      if !zone_byte(u8(bytes[i])) { return None; }
       i = i + 1;
     }
   }
-  return 6;
+  return Some(IpVersion::V6);
 }
 
-pub fn ts_login(funnel: bool, count: i64, value: str) -> String ! alloc
+// The host counts a string header as 1 value, an array by its length and a missing header as 0.
+fn one_value(count: usize) -> bool
+  ensures result == (count == 1)
+{
+  return count == 1;
+}
+
+pub fn ts_login(funnel: bool, count: usize, value: str) -> Option<String> ! alloc
   requires len(value) <= 1048576
-  ensures len(result) <= len(value)
-  ensures (len(result) == 0) == (funnel || count != 1 ||
+  ensures is_some(result) ==> len(some_val(result)) <= len(value) && len(some_val(result)) != 0
+  ensures !is_some(result) == (funnel || count != 1 ||
     (forall k in 0..len(value): value[k] == 32 || (9 <= value[k] && value[k] <= 13)))
 {
-  if funnel || count != 1 { return string_new(); }
+  if funnel || !one_value(count) { return None; }
   let bounds: Bounds = trim_bounds(value);
-  return ascii_lower(subview(value, i64(bounds.start), i64(bounds.end)));
+  if bounds.start == bounds.end { return None; }
+  return Some(ascii_lower(subview(value, i64(bounds.start), i64(bounds.end))));
 }
 
-pub fn ts_identity(login: str) -> String ! alloc
-  requires len(login) <= 1048576
-  ensures len(login) == 0 ==> len(result) == 0
-  ensures len(login) != 0 ==> len(result) == 10 + len(login)
-  ensures len(login) != 0 ==> result[0] == 116 && result[1] == 97 && result[2] == 105
-    && result[3] == 108 && result[4] == 115 && result[5] == 99 && result[6] == 97
-    && result[7] == 108 && result[8] == 101 && result[9] == 58
-  ensures forall k in 0..len(login): result[10 + k] == login[k]
+pub fn ts_identity(login: Option<String>) -> Option<String> ! alloc
+  requires is_some(login) ==> len(some_val(login)) <= 1048576
+  ensures is_some(result) == (is_some(login) && len(some_val(login)) != 0)
+  ensures is_some(result) ==> len(some_val(result)) == 10 + len(some_val(login))
+  ensures is_some(result) ==> some_val(result)[0] == 116 && some_val(result)[1] == 97 && some_val(result)[2] == 105
+    && some_val(result)[3] == 108 && some_val(result)[4] == 115 && some_val(result)[5] == 99 && some_val(result)[6] == 97
+    && some_val(result)[7] == 108 && some_val(result)[8] == 101 && some_val(result)[9] == 58
+  ensures is_some(result) ==> (forall k in 0..len(some_val(login)): some_val(result)[10 + k] == some_val(login)[k])
 {
-  if len(login) == 0 { return string_new(); }
-  let mut out: String = string_with_capacity(10 + len(login));
-  out = string_push_str(move out, "tailscale:");
-  out = string_push_str(move out, login);
-  return move out;
+  match login {
+    Some(name) => {
+      if len(name) == 0 { return None; }
+      let mut out: String = string_with_capacity(10 + len(name));
+      out = string_push_str(move out, "tailscale:");
+      out = string_push_str(move out, name);
+      return Some(move out);
+    }
+    None => { return None; }
+  }
 }
 
-pub fn cf_source(trust: bool, count: i64, value: str) -> String ! alloc
+pub fn cf_source(trust: bool, count: usize, value: str) -> Option<String> ! alloc
   requires len(value) <= 1048576
-  ensures len(result) <= len(value)
-  ensures !trust || count != 1 || len(value) < 2 ==> len(result) == 0
+  ensures is_some(result) ==> len(some_val(result)) <= len(value)
+  ensures !trust || count != 1 || len(value) < 2 ==> !is_some(result)
 {
-  if !trust || count != 1 { return string_new(); }
+  if !trust || !one_value(count) { return None; }
   let bounds: Bounds = trim_bounds(value);
   let trimmed: ref str = subview(value, i64(bounds.start), i64(bounds.end));
-  if is_ip(trimmed) == 0 { return string_new(); }
-  return ascii_lower(trimmed);
+  if ip_version(trimmed) == None { return None; }
+  return Some(ascii_lower(trimmed));
 }

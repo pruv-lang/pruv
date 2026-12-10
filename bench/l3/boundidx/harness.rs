@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_imports, clippy::too_many_arguments)]
-// LMAP-DJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
+// LMAP-DJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n> <lane>` times one lane.
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@. A B line is 11 list tokens (README.md "Entries"):
 // temporary host engine origin_engine origin_thread fork_end forks cli slot_end slot slot_thread; a list is `_` (empty)
 // or comma-joined, texts are `x` + UTF-8 hex. An E line is `E temporary host`. bound_session_of returns Vec<i64> on
@@ -13,9 +13,19 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -67,7 +77,17 @@ fn case(line: &str) -> String {
     }
 }
 
-// ---------------------------------------------------------------- perf (smoke, loaded)
+// ---------------------------------------------------------------- perf (smoke)
+// getrusage(RUSAGE_SELF): ru_maxrss is bytes on macOS and KiB on Linux.
+#[repr(C)]
+struct Usage { times: [i64; 4], maxrss: i64, rest: [i64; 13] }
+extern "C" { fn getrusage(who: i32, usage: *mut Usage) -> i32; }
+fn max_rss_bytes() -> i64 {
+    let mut u = Usage { times: [0; 4], maxrss: 0, rest: [0; 13] };
+    assert_eq!(unsafe { getrusage(0, &mut u) }, 0);
+    if cfg!(target_os = "macos") { u.maxrss } else { u.maxrss * 1024 }
+}
+
 fn xs(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; *s }
 fn uuid(u: u64) -> String {
     let (a, b) = (u.wrapping_mul(0x9E3779B97F4A7C15), u.wrapping_mul(0xC2B2AE3D27D4EB4F));
@@ -108,7 +128,7 @@ fn sessions(n: usize) -> In {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
-fn perf(rounds: usize, n: usize) {
+fn perf(rounds: usize, n: usize, lane: &str) {
     let x = sessions(n);
     let xp = &x;
     let lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
@@ -117,9 +137,11 @@ fn perf(rounds: usize, n: usize) {
         ("at_hand", Box::new(move || call!(hand, bound_session_of, *black_box(xp)).iter().map(|&i| i as u64 + 1).sum())),
         ("at_pruv", Box::new(move || call!(sol, bound_session_of, *black_box(xp)).as_slice().iter().map(|&i| i as u64 + 1).sum())),
     ];
-    for (name, f) in lanes.iter() {
+    for (name, f) in lanes.iter().filter(|l| l.0 == lane) {
         black_box(f());
-        let mut times = Vec::new();
+        let mut times = Vec::with_capacity(rounds);
+        let base = LIVE.load(Ordering::Relaxed);
+        PEAK.store(base, Ordering::Relaxed);
         let a0 = ALLOCS.load(Ordering::Relaxed);
         let mut sum = 0;
         for _ in 0..rounds {
@@ -128,8 +150,10 @@ fn perf(rounds: usize, n: usize) {
             times.push(t.elapsed().as_nanos());
         }
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
+        let peak = PEAK.load(Ordering::Relaxed) - base;
+        let rss = max_rss_bytes();
         let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
+        println!("{{\"lane\":\"{name}\",\"n\":{n},\"median_ns\":{m},\"per_call_ns\":{:.3},\"allocs_per_round\":{allocs},\"peak\":{peak},\"max_rss\":{rss},\"check\":{sum}}}",
             m as f64 / n as f64);
     }
 }
@@ -141,7 +165,7 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds> <n>"),
+        "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap(), &args[4]),
+        _ => panic!("usage: cases <file> | perf <rounds> <n> <lane>"),
     }
 }

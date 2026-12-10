@@ -1,9 +1,10 @@
-// LMAP-DJ: Lair 125f84be src/backend/engine-import/bound.ts, `sessionThreads`, `excludedFromBound`,
+// LMAP-DJ / LMAP-ACF: Lair dc75b4738 src/backend/engine-import/bound.ts, `sessionThreads`, `excludedFromBound`,
 // `boundSessionIndex` and `boundThreadIndex`, in the shape of hand/boundidx.rs. Sessions are per-field lists
 // (README.md "Entries"); forks and slots are flat lists cut by cumulative ends. The generator is one loop that builds
 // each `engine:thread` key in yield order (origin, forks, cli, slots) and keeps it when a local HashSet<String>
 // (LG-SET-1) has not seen it. `bound_thread_keys` is the Set in insertion order, `bound_session_of` the Map's
 // first-wins session index per key (the host maps it to the session id, LG16-F2).
+// The per-field lists stay until a total length bound over nested record Vecs can be proved (GAPS LMAPACF-G1).
 
 pub struct Bound { keys: Vec<String>, at: Vec<i64> }
 
@@ -15,15 +16,15 @@ pub fn excluded_from_bound(temporary: bool, host_temporary: bool) -> bool
 }
 
 // `slot.split(':', 1)[0]`: the byte index of the first ':' (or the length)
-fn colon_at(s: str) -> i64
-  ensures 0 <= result && result <= len(s)
+fn colon_at(s: str) -> usize
+  ensures result <= len(s)
   ensures result == len(s) || s[result] == 58
-  ensures forall q in 0..result: s[q] != 58
+  ensures forall q in 0..i64(result): s[q] != 58
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(s) && s[i] != 58
-    invariant 0 <= i && i <= len(s)
-    invariant forall q in 0..i: s[q] != 58
+    invariant i <= len(s)
+    invariant forall q in 0..i64(i): s[q] != 58
     decreases len(s) - i
   {
     i = i + 1;
@@ -57,14 +58,8 @@ fn cli_key(engine: str, cli: str) -> String ! alloc
 // a slot key: the engine is the slot name up to its first ':'
 fn slot_key(slot: str, thread: str) -> String ! alloc
 {
-  let c: i64 = colon_at(slot);
-  return key(subview(slot, 0, c), thread);
-}
-
-fn is_empty(s: str) -> bool
-  ensures result == (len(s) == 0)
-{
-  return len(s) == 0;
+  let c: usize = colon_at(slot);
+  return key(subview(slot, 0, i64(c)), thread);
 }
 
 // the keys of all non-excluded sessions, first seen first, and the session index that first bound each
@@ -110,7 +105,7 @@ fn walk(temporary: [i64], host_temporary: [i64], engine: Vec<String>, origin_eng
     fp = fork_end[i];
     sp = slot_end[i];
     if !excluded_from_bound(temporary[i] == 1, host_temporary[i] == 1) {
-      if !is_empty(vec_get::<String>(origin_engine, i)) {
+      if len(vec_get::<String>(origin_engine, i)) != 0 {
         let ko: String = key(vec_get::<String>(origin_engine, i), vec_get::<String>(origin_thread, i));
         if !set_contains::<String>(seen, ko) {
           let _a: bool = set_insert::<String>(inout seen, ko);
@@ -136,7 +131,7 @@ fn walk(temporary: [i64], host_temporary: [i64], engine: Vec<String>, origin_eng
           j = j + 1;
         }
       }
-      if !is_empty(vec_get::<String>(cli, i)) {
+      if len(vec_get::<String>(cli, i)) != 0 {
         let kc: String = cli_key(vec_get::<String>(engine, i), vec_get::<String>(cli, i));
         if !set_contains::<String>(seen, kc) {
           let _c: bool = set_insert::<String>(inout seen, kc);
@@ -154,7 +149,7 @@ fn walk(temporary: [i64], host_temporary: [i64], engine: Vec<String>, origin_eng
         invariant forall k in 1..len(at): at[k - 1] <= at[k]
         decreases sp - j
       {
-        if !is_empty(vec_get::<String>(slot_thread, j)) {
+        if len(vec_get::<String>(slot_thread, j)) != 0 {
           let ks: String = slot_key(vec_get::<String>(slot, j), vec_get::<String>(slot_thread, j));
           if !set_contains::<String>(seen, ks) {
             let _d: bool = set_insert::<String>(inout seen, ks);

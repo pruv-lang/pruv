@@ -1,6 +1,7 @@
 # LMAP-DJ — bound engine thread index (Lair `engine-import/bound.ts`)
 
-Lair commit `125f84be`.
+Lair commit `dc75b4738` (re-pinned by LMAP-ACF; the file did not change). The runner checks lines 15–27, 30–32,
+35–45 and 48–55 of `src/backend/engine-import/bound.ts` by number and sha256 and stores no Lair source text.
 
 | Piece | Lair file:line | Here |
 |---|---|---|
@@ -16,6 +17,11 @@ Files: `hand/boundidx.rs` (hand Rust, written first), `root.pruv` (the port, sam
 perf), `judge.mjs` (Node judge on the exact Lair lines), `run.py` (runner), `pruv.json`.
 
 ## Entries
+
+The record shape (one `Vec<Session>` with `Option` and nested `Vec` fields, `Vec<usize>` indexes) is not ported yet: the
+pushes in the nested fork and slot loops need `len < 2^40`, and no invariant can derive that from the lengths of the
+single nested Vecs, because their sum over all sessions has no bound (GAPS LMAPACF-G1). A run-time guard that the hand
+Rust does not have is not accepted, so `walk` and the two entries keep the per-field lists, and KD-1 / KD-2 stay.
 
 Sessions are per-field lists (LMAPAM-P1), one element per session in iteration order:
 
@@ -47,29 +53,33 @@ and does not decrease; both entries ensure at most `2 * sessions + forks + slots
 | KD-2 | `session.engine ?? 'codex'`: `engine: ""` gives `:cli` | "" = absent → `codex:cli`; spec judge `session.engine \|\| 'codex'` | accident (EngineId is never "") |
 | KD-3 | any length | a text of 2^39 bytes or more gives "" instead of a key (the `string_with_capacity` / `push_str` bound) | unreachable from a real host; not in the cases |
 
-`spec_bound.ts` is `bound.ts` with the KD-1 and KD-2 edits; every case where `bound.ts` and the spec differ must meet one
-of those rows (run.py asserts it), and the port is compared against the spec.
+The spec column of the judge runs the unchanged Lair functions on sessions without an empty-engine `externalThread`
+(KD-1) and without an empty `engine` (KD-2); every case where the two columns differ must meet one of those rows (run.py
+asserts it), and the port is compared against the spec.
 
 ## How to run
 
 ```
-python3 bench/l3/boundidx/run.py                    # cases, mutants, perf (needs /Users/spica4345/Projects/lair at 125f84be)
-python3 bench/l3/boundidx/run.py --only cases       # or mutants / perf
+python3 bench/l3/boundidx/run.py                    # structure, cases, mutants, perf
+python3 bench/l3/boundidx/run.py --only cases       # or mutants / structure / perf
 python3 bench/l3/boundidx/run.py --random 3000      # random cases on top of the edge set (default)
-python3 bench/l3/boundidx/run.py --lair-copy DIR    # DIR/src/backend/engine-import/bound.ts as it is at 125f84be
+python3 bench/l3/boundidx/run.py --lair-copy DIR    # DIR/src/backend/engine-import/bound.ts as it is at dc75b4738
 ```
 
 On the PC Linux lane: `bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/boundidx/run.py --only cases
 --lair-copy <copy>'` (exit 90–93 = no lane, run on the Mac). The compiler is `PRUVC_RS` or the worktree
-`pruvc-rs/target/release/pruvc`. `run.py` asserts each TS block (LMAP-O form: the exact source lines) occurs exactly once
-in `bound.ts`, writes them to `work/lair/bound.ts` and the KD-edited `spec_bound.ts`, builds both back ends, and compares
-every case line (`keys|indices`) against the judge. The judge also checks that the Map's key order equals the Set's.
+`pruvc-rs/target/release/pruvc`. Without `--lair-copy` the file is read with `git show` from the repository named by
+`LAIR_REPO` (default `~/Projects/lair`). `run.py` writes the checked ranges to `work/lair/bound.ts`, builds both back
+ends, and compares every case line (`keys|indices`) against the judge. The judge also checks that the Map's key order
+equals the Set's. 50 of the cases are fixed boundaries (excluded sessions, slot names, empty and repeated keys, control
+characters).
 
 ## Structure vs hand Rust
 
 Same functions (`excluded_from_bound`, `colon_at`, `key`, `cli_key`, `slot_key`, `walk` returning `Bound { keys, at }`,
 the two entries), same loops (one scan in `colon_at`; in `walk` the session loop with the fork and slot loops inside),
-same branches in the same order. `is_empty(s)` in Pruv is `String::is_empty` in hand Rust.
+same branches in the same order. `run.py --only structure` compares functions, types, loops, reservations and pushes
+(0 differences). `len(..) != 0` in Pruv is `!is_empty()` in hand Rust.
 
 ## Perf (PC Linux, REMEAS-2, K=5)
 
@@ -86,3 +96,21 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | keys n=1000 | 1.063 (0.883-1.228) | noise band (over median) |
 | rs/llvm | at n=100000 | 0.953 (0.945-0.986) | at or under hand |
 | rs/llvm | keys n=100000 | 0.942 (0.709-1.000) | at or under hand |
+
+## Smoke with memory (LMAP-ACF, PC Linux, 2026-12-11)
+
+Median of 5 alternating processes of 9 rounds, one lane per process; ratio = Pruv / hand. GAPS LMAPACF-P1..P8.
+
+| back end | cell | time | peak heap | max RSS |
+|---|---|---|---|---|
+| rs/rust | keys n=1000 | 1.049 | 1.000 | 1.000 |
+| rs/rust | at n=1000 | 1.039 | 1.000 | 1.000 |
+| rs/rust | keys n=100000 | 1.013 | 1.000 | 0.999 |
+| rs/rust | at n=100000 | 1.003 | 1.000 | 0.996 |
+| rs/llvm | keys n=1000 | 0.976 | 1.602 | 1.000 |
+| rs/llvm | at n=1000 | 1.012 | 1.602 | 1.000 |
+| rs/llvm | keys n=100000 | 0.974 | 1.915 | 1.374 |
+| rs/llvm | at n=100000 | 0.939 | 1.915 | 1.370 |
+
+The rs/llvm memory comes from its string set: 40-byte slots at a maximum load of 7/16, against 25 bytes per bucket at
+7/8 in the hand's `HashSet`.

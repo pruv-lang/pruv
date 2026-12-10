@@ -1,8 +1,12 @@
-"""LMAP-PF source comparison, mutation checks and performance smoke."""
+"""LMAP-ACE runner for Lair dc75b4738, src/remote/identity.ts: `isIP` (the node:net import), `header`,
+`tailscaleIdentity` and `cloudflareIdentity` (type `TunnelIdentity`). Source comparison, structure check, mutation
+checks and performance smoke."""
 import argparse
+import hashlib
 import importlib.util
 import itertools
 import json
+import os
 import random
 import re
 import subprocess
@@ -124,61 +128,73 @@ WORK = HERE / 'work'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/tunnelid.rs'
 MANIFEST = HERE / 'pruv.json'
-LAIR = Path('/Users/spica4345/Projects/lair')
-LAIR_COMMIT = '509849fc'
+LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
+LAIR_COMMIT = 'dc75b4738'
 IDENTITY = 'src/remote/identity.ts'
 
-EXCERPTS = [
-    (8, """import { isIP } from 'node:net';
-"""),
-    (24, """function header(request: IncomingMessage, name: string): string | null {
-  const value = request.headers[name];
-  if (Array.isArray(value)) return value.length === 1 ? value[0] : null;
-  return typeof value === 'string' ? value : null;
-}
-"""),
-    (30, """export function tailscaleIdentity(request: IncomingMessage): TunnelIdentity {
-  const funnel = request.headers['tailscale-funnel-request'] !== undefined;
-  const login = funnel ? null : header(request, 'tailscale-user-login')?.trim().toLowerCase() || null;
-  return { tunnel: 'tailscale', identity: login ? `tailscale:${login}` : null, login, funnel, source: null };
-}
-"""),
-    (37, """export function cloudflareIdentity(request: IncomingMessage, trustIpHeader = true): TunnelIdentity {
-  if (!trustIpHeader) return { tunnel: 'cloudflare', identity: null, login: null, funnel: false, source: null };
-  const ip = header(request, 'cf-connecting-ip')?.trim() ?? '';
-  return { tunnel: 'cloudflare', identity: null, login: null, funnel: false, source: isIP(ip) ? ip.toLowerCase() : null };
-}
-"""),
+# The judged lines of IDENTITY at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n').
+RANGES = [
+    (8, 8, '691c65e3f8975865b43c3399a3548a00d3f61b93c9ab5a7e3f6b270931933359'),    # isIP import
+    (24, 28, 'b9d80ef8bc73eefd158868ff1d120a4cb3254e4f03d4068acb0cd60d12ad57b2'),  # header
+    (30, 34, '1d32c4b31c105a9f54896cbc5d08076bd9e44a0790aca45741b69d3f761917cd'),  # tailscaleIdentity
+    (37, 41, 'af818fbc2ddcd6f81ae6af42ac2cf1e6d9cb08dbf513bffc4469db6fdb93f6e7'),  # cloudflareIdentity
 ]
-
-PRELUDE = """
-type IncomingMessage = { headers: Record<string, string | string[] | undefined> };
-type TunnelIdentity = {
-  tunnel: 'tailscale' | 'cloudflare';
-  identity: string | null;
-  login: string | null;
-  funnel: boolean;
-  source: string | null;
-};
-"""
 
 
 def lair_copy(copy):
     source = ((Path(copy) / IDENTITY).read_text(encoding='utf-8') if copy else subprocess.check_output(
         ['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{IDENTITY}'], text=True)).split('\n')
-    pinned = []
-    for first, excerpt in EXCERPTS:
-        for number, line in enumerate(excerpt.splitlines(), first):
-            if source[number - 1:number] != [line]:
-                raise ValueError(f'{IDENTITY}:{number} differs from the pinned judge line')
-            pinned.append(source[number - 1])
+    parts = []
+    for first, last, digest in RANGES:
+        block = '\n'.join(source[first - 1:last])
+        if hashlib.sha256(block.encode()).hexdigest() != digest:
+            raise ValueError(f'{IDENTITY}:{first}-{last} differs from the pinned judge lines')
+        parts.append(block)
+    print(f'source: {sum(b - a + 1 for a, b, _ in RANGES)} lines in {len(RANGES)} ranges of {IDENTITY} '
+          f'match {LAIR_COMMIT} (number, sha256)', flush=True)
     dst = WORK / 'lair'
     dst.mkdir(parents=True, exist_ok=True)
-    (dst / 'lair.ts').write_text(PRELUDE + '\n'.join(pinned) + '\n', encoding='utf-8')
+    # Node strips the type annotations, so the judged lines run without any type declarations.
+    (dst / 'lair.ts').write_text('\n'.join(parts) + '\n', encoding='utf-8')
     return dst
 
 
+# Boundaries the random generators rarely make (LMAPWXWY-T1).
+def fixed_cases():
+    valid = ' Alice@EXAMPLE.Com '
+    # A header with 0 / 2 / 3 values while the host still holds a valid value in slot 0.
+    yield dict(op='T', header=[], slot0=valid)
+    yield dict(op='C', header=[], slot0='1.2.3.4', trust=True)
+    for n in (2, 3):
+        yield dict(op='T', header=[valid] * n)
+        yield dict(op='C', header=['1.2.3.4'] * n, trust=True)
+    for blank in (' ', '\t\n\v\f\r ', '\r\n'):
+        yield dict(op='T', header=blank)
+        yield dict(op='T', header=[blank])
+        yield dict(op='C', header=blank, trust=True)
+    for code in range(32):
+        ch = chr(code)
+        yield dict(op='T', header=f'{ch}Ab{ch}cD{ch}')
+        yield dict(op='T', header=ch)
+        for ip in (f'{ch}1.2.3.4', f'1.2.3.4{ch}', f'1.2{ch}.3.4', f'{ch}FE80::1{ch}', f'FE80:{ch}:1'):
+            yield dict(op='P', text=ip)
+            yield dict(op='C', header=ip, trust=True)
+    for header in ('', [''], None, []):
+        c = dict(op='T', funnelHeader='')
+        if header is not None:
+            c['header'] = header
+        yield c
+    for ip in ('1.2.3.4', '::1', 'FE80::1%EN0'):
+        yield dict(op='C', header=ip, trust=False)
+    for ip in ('::', '::1%', '::%', '1.2.3.4%en0', '%', '::1%%', '::1%a'):
+        yield dict(op='P', text=ip)
+        yield dict(op='C', header=ip, trust=True)
+    yield dict(op='I')
+    yield dict(op='I', text='')
+
+
 def fixtures(seed, count):
+    yield from fixed_cases()
     for text, expected in IP_GRAMMAR:
         yield dict(op='P', text=text, expected=expected)
     for header, funnel in itertools.product(
@@ -240,11 +256,13 @@ def token(value):
 
 def case_line(c):
     op = c['op']
-    if op in ('P', 'I'):
+    if op == 'P':
         return f"{op} {token(c['text'])}"
+    if op == 'I':
+        return f"{op} {token(c['text']) if 'text' in c else '-'}"
     header = c.get('header')
     count = len(header) if isinstance(header, list) else int(header is not None)
-    value = (header[0] if isinstance(header, list) else header) if count == 1 else ''
+    value = (header[0] if header else c.get('slot0', '')) if isinstance(header, list) else (header or '')
     flag = ('funnelHeader' in c) if op == 'T' else c['trust']
     return f'{op} {int(flag)} {count} {token(value)}'
 
@@ -269,7 +287,8 @@ def judged_cases(args):
         expected.append(spec)
     inputs = WORK / 'cases.txt'
     inputs.write_text(''.join(case_line(c) + '\n' for c in cases), encoding='utf-8')
-    print(f'Node source and spec compared on {len(expected)} cases ({kd_count} known-difference cases)', flush=True)
+    print(f'Node source and spec compared on {len(expected)} cases ({sum(1 for _ in fixed_cases())} new fixed, '
+          f'{len(IP_GRAMMAR)} IP grammar, {kd_count} known-difference cases)', flush=True)
     return inputs, expected
 
 
@@ -280,23 +299,60 @@ MUTANTS = [
     ('ipv6_zero_width_compression', 'return if compressed { groups < 8 }',
      'return if compressed { groups <= 8 }'),
     ('ipv6_ipv4_tail', 'return if compressed { groups < 6 }', 'return if compressed { groups <= 6 }'),
-    ('ipv6_empty_zone', 'if i == n { return 0; }', ''),
+    ('ipv6_empty_zone', 'if i == n { return None; }', ''),
     ('zone_dash', '|| byte == 45 || byte == 46', '|| byte == 95 || byte == 46'),
-    ('login_funnel', 'if funnel || count != 1 { return string_new(); }',
-     'if count != 1 { return string_new(); }'),
+    ('login_funnel', 'if funnel || !one_value(count) { return None; }',
+     'if !one_value(count) { return None; }'),
     ('ascii_upper_z', 'if 65 <= byte && byte <= 90 {', 'if 65 <= byte && byte < 90 {'),
+    ('login_empty_null', 'if bounds.start == bounds.end { return None; }', ''),
+    ('count_any', 'if funnel || !one_value(count) {', 'if funnel || count == 0 {'),
 ]
 
 
 def check_structure(source):
-    pattern = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pruv, hand = pattern.findall(source), pattern.findall(HAND.read_text())
-    if pruv != hand:
-        raise ValueError(f'function order mismatch: {pruv} vs {hand}')
-    print(f'structure: {len(pruv)} functions in the same order')
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, string reservations and string pushes."""
+    hand = re.sub(r'(?m)//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', source)
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            members = (re.sub(r'^pub ', '', m.strip()) for m in body.split(',') if m.strip())
+            out.append((kind, name, tuple(re.sub(r'\s+', '', m) for m in members)))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hand_fns, root_fns = fns(hand), fns(root)
+    if hand_fns != root_fns:
+        diffs += 1
+        print(f'fns differ: hand {hand_fns}\n  root {root_fns}')
+    hand_types, root_types = types(hand), types(root)
+    if hand_types != root_types:
+        diffs += 1
+        print(f'types differ: hand {hand_types}\n  root {root_types}')
+    for name in hand_fns:
+        if name not in root_fns:
+            continue
+        h = tuple(len(re.findall(p, body(hand + '\n', name))) for p in
+                  (r'\bwhile ', r'String::with_capacity\(', r'\.push(?:_str)?\('))
+        p = tuple(len(re.findall(p, body(root + '\n', name))) for p in
+                  (r'\bwhile ', r'\bstring_with_capacity\(', r'\bstring_push_(?:str|char)\('))
+        if h != p:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {p}')
+    print(f'structure diff vs hand: {diffs} ({len(hand_fns)} fns, {len(hand_types)} types)', flush=True)
     for name, old, _ in MUTANTS:
         if source.count(old) != 1:
             raise ValueError(f'mutant {name}: expected exactly one edit site')
+    return bool(diffs)
 
 
 def build(g, backend, root, out):
@@ -356,28 +412,34 @@ def run_mutants(g, source, inputs, expected):
     return 'SURVIVED' in results.values()
 
 
-def run_perf(exe, cells, rounds):
+PERF = {'M': ('is_ip', 'cf_tiny', 'identity_tiny'), 'L': ('login_long', 'cf_long')}
+
+
+def run_perf(exe, cells, rounds, k=5):
+    """K alternating hand / Pruv processes per cell; the median of the K medians."""
     failed = False
     for cell in cells:
-        output = subprocess.check_output([str(exe), 'perf', str(rounds), cell], text=True, timeout=1800)
-        rows = {}
-        for line in output.splitlines():
-            row = json.loads(line)
-            rows.setdefault(row['name'], {})[row['lane']] = row
-        for name, lanes in rows.items():
-            hand, pruv = lanes['hand'], lanes['pruv']
+        for part in PERF[cell]:
+            runs = {'hand': [], 'pruv': []}
+            for _ in range(k):
+                for lane in runs:
+                    runs[lane].append(json.loads(subprocess.check_output(
+                        [str(exe), 'perf', str(rounds), part, lane], text=True, timeout=1800)))
+            hand, pruv = (sorted(runs[lane], key=lambda row: row['median_ns'])[k // 2] for lane in ('hand', 'pruv'))
             match = hand['check'] == pruv['check']
             failed |= not match
-            ratio = pruv['median_ns'] / max(hand['median_ns'], 1)
-            print(f"{cell} {name}: hand {hand['per_call_ns']:.2f} ns, Pruv {pruv['per_call_ns']:.2f} ns, "
-                  f"ratio {ratio:.3f}, allocs/round {hand['allocs_per_round']}/{pruv['allocs_per_round']}"
-                  f"{'' if match else ' CHECK MISMATCH'}")
+            rss = [sorted(row['max_rss'] for row in runs[lane])[k // 2] for lane in ('hand', 'pruv')]
+            print(f"{hand['name']}: hand {hand['per_call_ns']:.2f} ns, Pruv {pruv['per_call_ns']:.2f} ns, "
+                  f"ratio {pruv['median_ns'] / max(hand['median_ns'], 1):.3f}, "
+                  f"allocs/round {hand['allocs_per_round']}/{pruv['allocs_per_round']}, "
+                  f"peak heap {hand['peak']}/{pruv['peak']}, max RSS {rss[0]}/{rss[1]} (hand/Pruv)"
+                  f"{'' if match else ' CHECK MISMATCH'}", flush=True)
     return failed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=('cases', 'mutants', 'perf'))
+    parser.add_argument('--only', choices=('cases', 'mutants', 'structure', 'perf'))
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=4000)
     parser.add_argument('--rounds', type=int, default=5)
@@ -388,7 +450,9 @@ def main():
     if args.rounds < 1 or args.random < 0 or any(cell not in ('M', 'L') for cell in cells):
         parser.error('expected positive rounds, non-negative random count, and cells M,L')
     source = ROOT.read_text()
-    check_structure(source)
+    differs = check_structure(source)
+    if args.only == 'structure':
+        return int(differs)
     WORK.mkdir(exist_ok=True)
     if args.only != 'perf':
         inputs, expected = judged_cases(args)
@@ -397,7 +461,7 @@ def main():
     shared = importlib.util.module_from_spec(common)
     common.loader.exec_module(shared)
     g, _ = shared.configure(WORK)
-    failed = False
+    failed = differs
     for compiler, backend in shared.PAIRS:
         exe, rejection = build(g, backend, ROOT, WORK / f'{compiler}_{backend}')
         if rejection:
