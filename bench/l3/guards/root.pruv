@@ -1,24 +1,24 @@
-// LMAP-A: the pure decision logic of four Lair pieces (Lair commit 657ef63e), ported from hand/guards.rs with the
-// same structure (README.md has the structure table and the known differences).
+// LMAP-A / LMAP-AAC: the pure decision logic of four Lair pieces (Lair commit dc75b4738), ported from hand/guards.rs
+// with the same structure (README.md has the structure table and the known differences).
 
 // ---------------------------------------------------------------- host/guest-page-number.ts
 pub const GUEST_PAGE_NUMBER_MAX: i64 = 2147483647;
 
-pub fn guest_page_number_of(value: Option<i64>) -> Option<i64>
+pub fn guest_page_number_of(value: Option<i64>) -> Option<u64>
   ensures is_some(result) == (is_some(value) && 1 <= some_val(value) && some_val(value) <= 2147483647)
-  ensures !is_some(result) || some_val(result) == some_val(value)
+  ensures !is_some(result) || i64(some_val(result)) == some_val(value)
 {
   match value {
-    Some(n) if n >= 1 && n <= GUEST_PAGE_NUMBER_MAX => { return Some(n); }
+    Some(n) if n >= 1 && n <= GUEST_PAGE_NUMBER_MAX => { return Some(u64(n)); }
     _ => { return None; }
   }
 }
 
-// ---------------------------------------------------------------- speech/index.ts:72 (whisper audioCtx)
-pub const FAST_WINDOW_SAMPLES: i64 = 224000;
-pub const FAST_AUDIO_CTX: i64 = 750;
+// ---------------------------------------------------------------- speech/index.ts:94 (whisper audioCtx)
+pub const FAST_WINDOW_SAMPLES: usize = 224000;
+pub const FAST_AUDIO_CTX: u64 = 750;
 
-pub fn audio_ctx(fast_window: bool, pcm_bytes: i64) -> i64
+pub fn audio_ctx(fast_window: bool, pcm_bytes: usize) -> u64
   ensures !(fast_window && pcm_bytes <= 448000) || result == 750
   ensures (fast_window && pcm_bytes <= 448000) || result == 0
 {
@@ -30,29 +30,31 @@ pub fn audio_ctx(fast_window: bool, pcm_bytes: i64) -> i64
 }
 
 // ---------------------------------------------------------------- dialog/message-box.ts (answer rule)
-pub enum Key { Escape, Tab, Enter, Space, Other }
+pub enum Input { Escape, Tab, Enter, Space, Other, Click }
 
-pub enum KeyAction { Sent(index: i64), Focus(index: i64), Held, Pass }
+pub enum KeyAction { Sent(index: i64), Focus(index: usize), Held, Pass }
 
-pub struct Dialog { count: i64, default_id: i64, cancel_id: i64, answered: bool }
+pub struct Event { input: Input, shift: bool, composing: bool, at: Option<usize> }
+
+pub struct Dialog { count: usize, default_id: i64, cancel_id: i64, answered: bool }
 
 impl Dialog {
-  pub fn start(count: i64, default_id: i64, cancel_id: i64) -> Option<Dialog>
+  pub fn start(count: usize, default_id: i64, cancel_id: i64) -> Option<Dialog>
     ensures is_some(result) == (count >= 1)
     ensures !is_some(result) || (some_val(result).count == count && some_val(result).default_id == default_id && some_val(result).cancel_id == cancel_id && !some_val(result).answered)
   {
-    if count <= 0 {
+    if count == 0 {
       return None;
     }
     return Some(Dialog { count: count, default_id: default_id, cancel_id: cancel_id, answered: false });
   }
 
-  pub fn initial_focus(self) -> Option<i64>
-    ensures is_some(result) == (self.default_id >= 0 && self.default_id < self.count)
-    ensures !is_some(result) || some_val(result) == self.default_id
+  pub fn initial_focus(self) -> Option<usize>
+    ensures is_some(result) == (self.default_id >= 0 && usize(self.default_id) < self.count)
+    ensures !is_some(result) || i64(some_val(result)) == self.default_id
   {
-    if self.default_id >= 0 && self.default_id < self.count {
-      return Some(self.default_id);
+    if self.default_id >= 0 && usize(self.default_id) < self.count {
+      return Some(usize(self.default_id));
     } else {
       return None;
     }
@@ -71,47 +73,111 @@ impl Dialog {
     return Some(index);
   }
 
-  pub fn key(inout self, key: Key, shift: bool, composing: bool, at: i64) -> KeyAction
-    requires self.count >= 1 && self.count <= 1000000 && at >= -1 && at < self.count
+  pub fn key(inout self, input: Input, shift: bool, composing: bool, at: Option<usize>) -> KeyAction
+    requires self.count >= 1 && self.count <= 1000000 && (!is_some(at) || some_val(at) < self.count)
     ensures self.count == old(self).count && self.default_id == old(self).default_id && self.cancel_id == old(self).cancel_id
-    ensures self.answered == (old(self).answered || key == Key::Escape || ((key == Key::Enter || key == Key::Space) && !composing && at < 0))
-    ensures !(key == Key::Escape && !old(self).answered) || result == KeyAction::Sent(self.cancel_id)
-    ensures !((key == Key::Enter || key == Key::Space) && !composing && at < 0 && !old(self).answered) || result == KeyAction::Sent(self.default_id)
-    ensures !((key == Key::Escape || ((key == Key::Enter || key == Key::Space) && !composing && at < 0)) && old(self).answered) || result == KeyAction::Held
-    ensures !(key == Key::Tab && shift && at <= 0) || result == KeyAction::Focus(self.count - 1)
-    ensures !(key == Key::Tab && !shift && (at < 0 || at == self.count - 1)) || result == KeyAction::Focus(0)
-    ensures !(key == Key::Tab && shift && at > 0) || result == KeyAction::Focus(at - 1)
-    ensures !(key == Key::Tab && !shift && at >= 0 && at < self.count - 1) || result == KeyAction::Focus(at + 1)
-    ensures !(key == Key::Other || ((key == Key::Enter || key == Key::Space) && (composing || at >= 0))) || result == KeyAction::Pass
+    ensures self.answered == (old(self).answered || input == Input::Escape || ((input == Input::Enter || input == Input::Space) && !composing && !is_some(at)) || (input == Input::Click && is_some(at)))
+    ensures !(input == Input::Escape && !old(self).answered) || result == KeyAction::Sent(self.cancel_id)
+    ensures !((input == Input::Enter || input == Input::Space) && !composing && !is_some(at) && !old(self).answered) || result == KeyAction::Sent(self.default_id)
+    ensures !(input == Input::Click && is_some(at) && !old(self).answered) || result == KeyAction::Sent(i64(some_val(at)))
+    ensures !((input == Input::Escape || ((input == Input::Enter || input == Input::Space) && !composing && !is_some(at)) || (input == Input::Click && is_some(at))) && old(self).answered) || result == KeyAction::Held
+    ensures !(input == Input::Tab && shift && (!is_some(at) || some_val(at) == 0)) || result == KeyAction::Focus(self.count - 1)
+    ensures !(input == Input::Tab && !shift && (!is_some(at) || some_val(at) == self.count - 1)) || result == KeyAction::Focus(0)
+    ensures !(input == Input::Tab && shift && is_some(at) && some_val(at) > 0) || result == KeyAction::Focus(some_val(at) - 1)
+    ensures !(input == Input::Tab && !shift && is_some(at) && some_val(at) < self.count - 1) || result == KeyAction::Focus(some_val(at) + 1)
+    ensures !(input == Input::Other || ((input == Input::Enter || input == Input::Space) && (composing || is_some(at))) || (input == Input::Click && !is_some(at))) || result == KeyAction::Pass
   {
-    match key {
-      Key::Escape => {
+    match input {
+      Input::Escape => {
         let id: i64 = self.cancel_id;
         match self.answer(id) {
           Some(i) => { return KeyAction::Sent(i); }
           None => { return KeyAction::Held; }
         }
       }
-      Key::Tab => {
-        let last: i64 = self.count - 1;
-        if shift {
-          if at <= 0 { return KeyAction::Focus(last); } else { return KeyAction::Focus(at - 1); }
-        } else if at < 0 || at == last {
-          return KeyAction::Focus(0);
-        } else {
-          return KeyAction::Focus(at + 1);
+      Input::Tab => {
+        let last: usize = self.count - 1;
+        match at {
+          Some(a) => {
+            if shift {
+              if a == 0 { return KeyAction::Focus(last); } else { return KeyAction::Focus(a - 1); }
+            } else if a >= last {
+              return KeyAction::Focus(0);
+            } else {
+              return KeyAction::Focus(a + 1);
+            }
+          }
+          None => {
+            if shift { return KeyAction::Focus(last); } else { return KeyAction::Focus(0); }
+          }
         }
       }
-      Key::Enter | Key::Space if !composing && at < 0 => {
+      Input::Enter | Input::Space if !composing && at == None => {
         let id: i64 = self.default_id;
         match self.answer(id) {
           Some(i) => { return KeyAction::Sent(i); }
           None => { return KeyAction::Held; }
         }
       }
+      Input::Click => {
+        match at {
+          Some(button) => {
+            match self.answer(i64(button)) {
+              Some(i) => { return KeyAction::Sent(i); }
+              None => { return KeyAction::Held; }
+            }
+          }
+          None => { return KeyAction::Pass; }
+        }
+      }
       _ => { return KeyAction::Pass; }
     }
   }
+}
+
+pub fn first_focus(count: usize, default_id: i64) -> Option<usize>
+  ensures is_some(result) == (default_id >= 0 && usize(default_id) < count)
+  ensures !is_some(result) || i64(some_val(result)) == default_id
+{
+  let opened: Option<Dialog> = Dialog::start(count, default_id, 0);
+  let Some(d) = opened else { return None; };
+  return d.initial_focus();
+}
+
+pub fn dialog_session(count: usize, default_id: i64, cancel_id: i64, events: Vec<Event>) -> Vec<KeyAction> ! alloc
+  requires count <= 1000000 && len(events) <= 1000000
+  ensures len(result) == len(events)
+{
+  let mut acts: Vec<KeyAction> = vec_new::<KeyAction>();
+  vec_reserve::<KeyAction>(inout acts, len(events));
+  let opened: Option<Dialog> = Dialog::start(count, default_id, cancel_id);
+  let Some(d0) = opened else {
+    let mut k: usize = 0;
+    while k < len(events)
+      invariant k <= len(events) && len(events) <= 1000000 && len(acts) == k
+      decreases len(events) - k
+    {
+      acts = vec_push::<KeyAction>(move acts, KeyAction::Pass);
+      k = k + 1;
+    }
+    return move acts;
+  };
+  let mut d: Dialog = d0;
+  let mut j: usize = 0;
+  while j < len(events)
+    invariant j <= len(events) && len(events) <= 1000000 && len(acts) == j && d.count == count && count >= 1 && count <= 1000000
+    decreases len(events) - j
+  {
+    let e: Event = vec_get::<Event>(events, j);
+    let mut act: KeyAction = KeyAction::Pass;
+    match e.at {
+      Some(a) if a >= count => { act = KeyAction::Pass; }
+      _ => { act = d.key(e.input, e.shift, e.composing, e.at); }
+    }
+    acts = vec_push::<KeyAction>(move acts, act);
+    j = j + 1;
+  }
+  return move acts;
 }
 
 // ---------------------------------------------------------------- documents/kinds.ts
@@ -120,14 +186,14 @@ pub enum DocKind { Pdf, Docx, Xlsx, Csv, Text, Image, Unknown, Unsupported }
 fn extension_of(name: str) -> ref str from(name)
   ensures len(result) <= len(name)
 {
-  let mut start: i64 = len(name);
+  let mut start: usize = len(name);
   while start > 0 && name[start - 1] != 47 && name[start - 1] != 92
-    invariant 0 <= start && start <= len(name)
+    invariant start <= len(name)
     decreases start
   {
     start = start - 1;
   }
-  let mut dot: i64 = len(name);
+  let mut dot: usize = len(name);
   while dot > start && name[dot - 1] != 46
     invariant start <= dot && dot <= len(name)
     decreases dot
@@ -143,12 +209,12 @@ fn ext_is(ext: str, entry: str) -> bool
   if len(ext) != len(entry) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(ext)
-    invariant 0 <= k && k <= len(ext) && len(ext) == len(entry)
+    invariant k <= len(ext) && len(ext) == len(entry)
     decreases len(ext) - k
   {
-    let mut c: i64 = ext[k];
+    let mut c: u8 = ext[k];
     if c >= 65 && c <= 90 { c = c + 32; }
     if c != entry[k] {
       return false;
@@ -160,9 +226,9 @@ fn ext_is(ext: str, entry: str) -> bool
 
 fn listed<const N: i64>(table: [str; N], ext: str) -> bool
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(table)
-    invariant 0 <= i && i <= len(table)
+    invariant i <= len(table)
     decreases len(table) - i
   {
     if ext_is(ext, table[i]) {
@@ -206,51 +272,4 @@ pub fn kind_of(name: str) -> DocKind
     return DocKind::Unsupported;
   }
   return DocKind::Unknown;
-}
-
-// ---------------------------------------------------------------- test driver (harness only)
-// Impl functions are not host entries (R-6x-4), so the harness drives a Dialog through this one function.
-// Event j: code[j] 0 Escape, 1 Tab, 2 Enter, 3 Space, 4 other key, 5 click on button at[j]; shift/comp are 0/1.
-// out[2j], out[2j+1] = action tag (0 Sent, 1 Focus, 2 Held, 3 Pass) and its index (0 when none).
-// Returns -2 when start gives no dialog, -3 on a bad event (nothing more written), else the initial focus or -1.
-pub fn dialog_session_test(count: i64, default_id: i64, cancel_id: i64, code: [i64], shift: [i64], comp: [i64], at: [i64], inout out: [i64]) -> i64
-  requires len(shift) == len(code) && len(comp) == len(code) && len(at) == len(code) && len(out) == 2 * len(code)
-  requires len(code) <= 1000000
-{
-  let opened: Option<Dialog> = Dialog::start(count, default_id, cancel_id);
-  let Some(d0) = opened else { return -2; };
-  let mut d: Dialog = d0;
-  let mut first: i64 = -1;
-  match d.initial_focus() {
-    Some(i) => { first = i; }
-    None => { first = -1; }
-  }
-  let mut j: i64 = 0;
-  while j < len(code)
-    invariant 0 <= j && j <= len(code) && len(out) == 2 * len(code) && d.count == count && count >= 1
-    decreases len(code) - j
-  {
-    let c: i64 = code[j];
-    let a: i64 = at[j];
-    if c < 0 || c > 5 || a < -1 || a >= count || count > 1000000 { return -3; }
-    let mut act: KeyAction = KeyAction::Pass;
-    if c == 5 {
-      match d.answer(a) {
-        Some(i) => { act = KeyAction::Sent(i); }
-        None => { act = KeyAction::Held; }
-      }
-    } else {
-      let mut k: Key = Key::Other;
-      if c == 0 { k = Key::Escape; } else if c == 1 { k = Key::Tab; } else if c == 2 { k = Key::Enter; } else if c == 3 { k = Key::Space; }
-      act = d.key(k, shift[j] != 0, comp[j] != 0, a);
-    }
-    match act {
-      KeyAction::Sent(i) => { out[2 * j] = 0; out[2 * j + 1] = i; }
-      KeyAction::Focus(i) => { out[2 * j] = 1; out[2 * j + 1] = i; }
-      KeyAction::Held => { out[2 * j] = 2; out[2 * j + 1] = 0; }
-      KeyAction::Pass => { out[2 * j] = 3; out[2 * j + 1] = 0; }
-    }
-    j = j + 1;
-  }
-  return first;
 }
