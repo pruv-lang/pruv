@@ -112,7 +112,15 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     if t == "vec<string>" { return Some("string"); }
     let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
     ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)
-        || scalar_option_elem(elem)).then_some(elem)
+        || scalar_option_elem(elem) || t.starts_with("vec<") && nested_row_elem(elem).is_some()).then_some(elem)
+}
+
+/// LG7-6 (R-6e-22b): the row element of an outer `Vec<Vec<T>>` (`T` a native scalar or String): the row header is
+/// stored inline in the outer slot (24 bytes, as hand Rust), so moving a row copies its header only and the outer
+/// drop frees every initialised row once. Returns the row's own element key.
+pub(crate) fn nested_row_elem(elem: &str) -> Option<&str> {
+    let inner = elem.strip_prefix("vec<")?.strip_suffix('>')?;
+    (inner == "string" || crate::gtype::key_is_scalar_vec(elem)).then_some(inner)
 }
 
 /// GAPFIX-18 (LMAPWC-G1): a `Vec<Option<s>>` element of a scalar `s` (i64, bool or a wide integer) has the native
@@ -678,7 +686,8 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
         }
         if let Some(elem) = native_vec_elem(t) {
-            if matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) || scalar_option_elem(elem) {
+            if matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) || scalar_option_elem(elem)
+                || nested_row_elem(elem).is_some() {
                 elems.insert(elem.to_string());
             }
         }
@@ -710,6 +719,10 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             }
             _ => {}
         });
+    }
+    // LG7-6: an outer `Vec<Vec<T>>` drops / clones its rows through the row's own helpers
+    for row in elems.clone() {
+        if let Some(inner) = nested_row_elem(&row) { elems.insert(inner.to_string()); }
     }
     if elems.contains("string") { elems.insert("u8".into()); }
     elems
@@ -3193,7 +3206,7 @@ impl<'a> FnGen<'a> {
         let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
             || self.record_option(&p.ty)
             || (host_record_param(self.tt, p).is_some() || enum_with_expanded_records(self.tt, &p.ty)) && self.is_ext(&p.ty)
-            || native_vec_elem(&p.ty).is_some_and(|e| self.m.record_handoffs.contains(e)))).collect();
+            || native_vec_elem(&p.ty).is_some_and(|e| self.m.record_handoffs.contains(e) || nested_row_elem(e).is_some()))).collect();
         for p in &takes {
             if self.cparams.contains(&p.name) {
                 let param = format!("%p.{}", mangle(&p.name));
@@ -6846,9 +6859,11 @@ impl<'a> FnGen<'a> {
                 sc.names.insert(x.name.clone(), Bind::Slot(sl));
                 self.end_temps()
             }
-            Stmt::Let(x) if x.borrowed && matches!(self.tt.decl(&x.ty), Some(TypeDecl::Struct(_))) => {
+            Stmt::Let(x) if x.borrowed && (matches!(self.tt.decl(&x.ty), Some(TypeDecl::Struct(_)))
+                || nested_row_elem(&x.ty).is_some()) => {
                 // SD-LANG-16 (R-6g9-21): a `ref S` local reads the record in place: a shallow copy of the source's
-                // fields that owns nothing (never in the scope's owner list), and no last-use take may move the source
+                // fields that owns nothing (never in the scope's owner list), and no last-use take may move the source.
+                // LG7-6 (R-6e-22b): a `ref Vec<T>` row local is the same: a copy of the row header, never dropped
                 self.views = true;
                 self.begin_temps();
                 let v = self.ev(&x.value, false)?;
@@ -11698,7 +11713,7 @@ impl<'a> FnGen<'a> {
             }
             // LMAPM-G1: a Vec<record> element is addressed in place too (`v[i].x` in a runtime requires)
             Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)
-                || native_vec_elem(ty).is_some_and(|e| crate::emit_common::is_user_key(e) || scalar_option_elem(e))) => {
+                || native_vec_elem(ty).is_some_and(|e| crate::emit_common::is_user_key(e) || scalar_option_elem(e) || nested_row_elem(e).is_some())) => {
                 let ty = need_ty(expr_ty(&x.array))?;
                 let elem = native_vec_elem(ty).ok_or_else(|| IDX_ERR.to_string())?;
                 let ptr = self.cx(&x.array)?;
@@ -13752,6 +13767,8 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
     let header = native_vec_header(deque);
     let tag = native_vec_tag(deque);
     let extended = is_ext_t(tt, elem);
+    // String and LG7-6 row elements own a buffer: the drop clears (each slot freed once), the clone copies each slot
+    let owned_slot = elem == "string" || nested_row_elem(elem).is_some();
     let df = dummy_fn();
     let funcs = HashMap::new();
     let mut out = Vec::new();
@@ -13761,7 +13778,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let value = g.op(format!("load {header}, ptr %v"))?;
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
         let (data, cap) = (&vec.data, &vec.cap);
-        if deque || elem == "string" {
+        if deque || owned_slot {
             g.ins(format!("call void @pruv_{tag}clear__{esym}(ptr %v)", esym = mangle(elem)))?;
         } else if extended {
             g9_vec_each(&mut g, &vec.len, &mut |g, i| {
@@ -13787,10 +13804,10 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         // `drop_in_place::<Vec<T>>`. Left out of line, the failure pads of a loop's guards keep calling it with the
         // local's slot address, so the String / Vec local stays in memory (a store of ptr/len/cap and a zero fill per
         // `move` on every push) instead of in registers (xfernames cut_title).
-        let attr = if deque || elem == "string" || extended { "" } else { " alwaysinline" };
+        let attr = if deque || owned_slot || extended { "" } else { " alwaysinline" };
         out.push(g.render(&format!("define internal void @pruv_{tag}drop__{esym}(ptr %v){attr}", esym = mangle(elem))));
     }
-    if deque || elem == "string" {
+    if deque || owned_slot {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
         g.place("start");
         let value = g.op(format!("load {header}, ptr %v"))?;
@@ -13843,8 +13860,8 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             g9_vec_each(&mut g, len, &mut |g, i| {
                 let sp = vec.slot(g, &tl, i)?;
                 let dp = g.op(format!("getelementptr inbounds {tl}, ptr {dst}, i64 {i}"))?;
-                if elem == "string" {
-                    g.ins(format!("call void @pruv_vclone__u8(ptr {sp}, ptr {dp})"))
+                if let Some(inner) = native_vec_elem(elem).filter(|_| owned_slot) {
+                    g.ins(format!("call void @pruv_vclone__{}(ptr {sp}, ptr {dp})", mangle(inner)))
                 } else if extended {
                     g.ins(format!("call void @pruv_clone__{elem}(ptr {sp}, ptr {dp})"))
                 } else {
@@ -13926,7 +13943,7 @@ fn g9_walks(t: &str) -> bool {
 /// budget pointer the size helper charges.
 fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if let Some(elem) = native_vec_elem(t) {
-        if vec_scalar(elem) || matches!(elem, "u8" | "string") { return Ok(None); }
+        if vec_scalar(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { return Ok(None); }
         g.m.need_size.insert(elem.to_string());
         let deque = native_deque(t);
         let header = native_vec_header(deque);
@@ -14004,8 +14021,10 @@ fn g9_size_fold(g: &mut FnGen, ty: &str, vn: Option<&str>, fs: &[FieldDecl]) -> 
         if g.fb(ty, vn, &f.name) {
             gp = g.op(format!("load ptr, ptr {}", gp))?;
         }
-        let w = g9_weight(g, &f.ty, &gp, "%bud")?.unwrap_or_else(|| "None".to_string());
-        acc = g.checked("i128", "sadd", "+", &acc, &w)?;
+        // a field of no weight (a flat or row vector) adds nothing
+        if let Some(w) = g9_weight(g, &f.ty, &gp, "%bud")? {
+            acc = g.checked("i128", "sadd", "+", &acc, &w)?;
+        }
     }
     Ok(acc)
 }
@@ -14189,7 +14208,8 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
 /// payload type of Option / Result (arrays, str and scalars contribute nothing)
 fn g9_nominals_in(t: &str) -> Vec<String> {
     if let Some(elem) = native_vec_elem(t) {
-        return if vec_scalar(elem) || matches!(elem, "u8" | "string") { Vec::new() } else { vec![elem.to_string()] };
+        // LG7-6: a row of a native scalar or String has no nominal node
+        return if vec_scalar(elem) || matches!(elem, "u8" | "string") || nested_row_elem(elem).is_some() { Vec::new() } else { vec![elem.to_string()] };
     }
     if is_gopt(t) {
         let mut names = g9_nominals_in(g_arg(t));
@@ -14231,6 +14251,9 @@ fn g9_helper_chunks(m: &mut Mod, tt: &TypeTable, vec_budget: Option<u64>) -> R<V
         if targets.contains(d.name()) {
             chunks.extend(g9_node_texts(m, tt, d)?);
         }
+    }
+    for (elem, _) in m.vec_elems.clone() {
+        if let Some(inner) = nested_row_elem(&elem) { m.vec_elems.insert((inner.to_string(), false)); }
     }
     if m.vec_elems.contains(&("string".into(), false)) {
         m.vec_elems.insert(("u8".into(), false));
@@ -14345,7 +14368,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // GAPFIX-5L (R-6z2-5): a comparator / keyed stable sort of an owned-element Vec
         "vec_sort_by" | "vec_sort_by_key" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
-        "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) => Some(elem),
+        "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) || nested_row_elem(elem).is_some() => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
@@ -14894,48 +14917,6 @@ fn g6_type_ok(t: &str, vec_elems: &BTreeSet<String>, records: &HashSet<&str>) ->
         return !contains_collection(g_arg(t));
     }
     !contains_collection(t)
-}
-
-/// LG7-5 (R-6e-22b): `Vec<Vec<T>>` (a field, signature, local or catalog type argument) is lowered by the Rust backend
-/// only; the LLVM inner-header layout is LG7-6.
-pub fn nested_vec_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
-    use crate::foreign_shim::{walk_stmts, Node};
-    fn nested(t: &crate::gtype::GType) -> bool {
-        t.name == "vec" && t.args.first().is_some_and(|a| a.name == "vec") || t.args.iter().any(nested)
-    }
-    let key = |k: &str| crate::gtype::GType::try_from_key(k).is_ok_and(|t| nested(&t));
-    let diag = |line, col| Some(crate::diagnostic::PruvError::new("codegen", line, col, "unsupported_type",
-        "Vec<Vec<T>> is not implemented by the llvm codegen layer yet (LLVM nested vectors are LG7-6)", "use the Rust backend"));
-    for d in &prog.types {
-        for fd in d.all_fields() {
-            if key(&fd.ty) {
-                return diag(fd.line, fd.col);
-            }
-        }
-    }
-    for f in &prog.functions {
-        if key(&f.ret) || f.params.iter().any(|p| key(&p.ty)) {
-            return diag(f.line, f.col);
-        }
-        let mut at: Option<(i64, i64)> = None;
-        walk_stmts(&f.body, &mut |n: Node<'_>| {
-            if at.is_some() {
-                return;
-            }
-            match n {
-                Node::Let(l) if key(&l.ty) => at = Some((l.line, l.col)),
-                Node::Expr(Expr::Call(c)) if c.targs.as_deref().is_some_and(|ts| ts.iter().any(|t| t.name == "vec" || nested(t))) =>
-                    at = Some((c.line, c.col)),
-                // an unnamed temporary (`len(vec_new::<Vec<i64>>())`) is found by its checked type
-                Node::Expr(e) if expr_ty(e).as_deref().is_some_and(key) => at = Some((e.line(), e.col())),
-                _ => {}
-            }
-        });
-        if let Some((line, col)) = at {
-            return diag(line, col);
-        }
-    }
-    None
 }
 
 /// Reject f64 positions without a native representation or a supported host adapter.
@@ -15669,10 +15650,6 @@ pub fn gen_llvm_with_plan(
     target: AbiTarget,
     foreign_checks: &str,
 ) -> Result<(String, String), crate::codegen::GenError> {
-    // LG7-5: the nested-vector refusal names LG7-6 before other signature refusals (an inout Vec<Vec<T>>)
-    if let Some(e) = nested_vec_llvm_error(source) {
-        return Err(crate::codegen::GenError::Diag(e));
-    }
     if let Some(e) = crate::bindings::llvm_param_abi_error(source, g4)
         .or_else(|| crate::bindings::enum_specialization_error(source, &plan.program, g4)) {
         return Err(crate::codegen::GenError::Diag(e));
@@ -15815,9 +15792,6 @@ pub fn gen_llvm_with_specializations(
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
-    }
-    if let Some(e) = nested_vec_llvm_error(prog) {
-        return Err(GenError::Diag(e));
     }
     if let Some(e) = crate::bindings::llvm_param_abi_error(prog, None) {
         return Err(GenError::Diag(e));

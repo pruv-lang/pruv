@@ -2960,6 +2960,8 @@ runtime|tests/runtime/lgmapl_contract_oob.pruv	1 case: obl=3 1	default=575d45cec
 runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	default=e1f197d7988b
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=42 1	default=1d39c746b87a
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=65 1	default=12613f44b601
+runtime|tests/runtime/lmapai_rt_nested_vec_contract.pruv	1 case: obl=15 1	default=ef343288d58d
+runtime|tests/runtime/lmapai_rt_nested_vec_drop.pruv	1 case: obl=37 1	default=0cb003a4fbe4
 runtime|tests/runtime/lmapai_rt_nested_vec_move.pruv	1 case: obl=86 1	default=032148cf60a9
 runtime|tests/runtime/lmapplan132_rt_option_enum_usize.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/lmapplan132_rt_since_repro.pruv	1 case: obl=48 1	default=92dabc7732b4

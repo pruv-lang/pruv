@@ -1,5 +1,0 @@
-// spec: R-6e-22b reject
-// LG7-5: the LLVM backend refuses Vec<Vec<T>> cleanly until LG7-6 (inner vector headers)
-fn f(v: Vec<Vec<i64>>) -> i64 {
-  return len(v);
-}

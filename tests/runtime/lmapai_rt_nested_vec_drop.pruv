@@ -1,0 +1,66 @@
+// LG7-6 (R-6e-22b): drop-once of `Vec<Vec<String>>` / `Vec<Vec<i64>>` on every exit path: an early return with an
+// owned outer vector, a half-built row and a live row view; a row moved out by the early return; a regrown outer
+// vector (rows move by header only) dropped at scope end.
+fn build(n: i64, stop: i64) -> Vec<Vec<String>> ! alloc
+  requires 0 <= n && n <= 50 && 0 <= stop
+{
+  let mut rows: Vec<Vec<String>> = vec_new::<Vec<String>>();
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(rows) == k decreases n - k {
+    let mut row: Vec<String> = vec_new::<String>();
+    row = vec_push::<String>(move row, string_from("cell"));
+    if k == stop {
+      // early return: the half-built row and the outer vector are each freed once
+      return vec_new::<Vec<String>>();
+    }
+    row = vec_push::<String>(move row, string_from("é"));
+    rows = vec_push::<Vec<String>>(move rows, move row);
+    k = k + 1;
+  }
+  return move rows;
+}
+
+// an early return while a row view is live: the view frees nothing, the outer vector is freed by its owner
+fn find_long(rows: Vec<Vec<String>>) -> i64
+  ensures -1 <= result && result <= 1099511627776
+{
+  let mut i: i64 = 0;
+  while i < len(rows) invariant 0 <= i && i <= len(rows) decreases len(rows) - i {
+    let row: ref Vec<String> = vec_get::<Vec<String>>(rows, i);
+    if len(row) >= 2 {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn grid(n: i64, stop: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100 && 0 <= stop
+  ensures 0 <= result && result <= 100
+{
+  let mut g: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(g) == k decreases n - k {
+    let mut r: Vec<i64> = vec_new::<i64>();
+    r = vec_push::<i64>(move r, k);
+    g = vec_push::<Vec<i64>>(move g, move r);
+    if k == stop {
+      return len(g);
+    }
+    k = k + 1;
+  }
+  return len(g);
+}
+
+pub fn run(k: i64) -> i64 ! alloc {
+  if k == 0 {
+    let rows: Vec<Vec<String>> = build(10, 4);
+    return len(rows) * 100 + find_long(rows);
+  }
+  if k == 1 {
+    let rows: Vec<Vec<String>> = build(10, 99);
+    return len(rows) * 100 + find_long(rows);
+  }
+  return grid(40, 17) * 100 + grid(40, 99);
+}

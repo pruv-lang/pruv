@@ -1,0 +1,22 @@
+// LG7-6 (R-6e-22b): contract reads of rows (`len(rows[0])`, `size(g)` of a record holding rows) in runtime requires,
+// vec_clear of an outer vector (rows dropped once), a take parameter (rows freed by the callee).
+struct Grid { rows: Vec<Vec<i64>> }
+fn sz(g: Grid) -> i64 requires size(g) >= 1 && len(g.rows) <= 10 ensures 0 <= result && result <= 10 { return len(g.rows); }
+fn head(rows: Vec<Vec<i64>>) -> i64 requires len(rows) >= 1 && len(rows[0]) >= 1 && len(rows) <= 10 ensures 0 <= result && result <= 10 { return len(rows); }
+fn eat(take rows: Vec<Vec<i64>>, k: i64) -> i64 requires k == 0 && len(rows) <= 10 ensures 0 <= result && result <= 10 { return len(rows); }
+pub fn run(k: i64) -> i64 ! alloc
+  requires 0 <= k && k <= 2
+{
+  let mut rows: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+  let mut r: Vec<i64> = vec_new::<i64>();
+  r = vec_push::<i64>(move r, 5);
+  rows = vec_push::<Vec<i64>>(move rows, move r);
+  let a: i64 = head(rows);
+  vec_clear::<Vec<i64>>(inout rows);
+  let mut r2: Vec<i64> = vec_new::<i64>();
+  r2 = vec_push::<i64>(move r2, 7);
+  rows = vec_push::<Vec<i64>>(move rows, move r2);
+  let g: Grid = Grid { rows: vec_new::<Vec<i64>>() };
+  let b: i64 = sz(g);
+  return a * 100 + b * 10 + eat(move rows, 0);
+}
