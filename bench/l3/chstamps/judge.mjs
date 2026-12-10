@@ -1,9 +1,9 @@
-// LMAP-DZ output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds stamps.ts: the ExpiryEdge interface and createChangeStamps of Lair b64726c5
-// src/backend/change-stamps.ts:10-60, the exact source lines asserted once each, plus EXPIRY_TIMER_MAX_DELAY_MS
-// (src/shared/common-memory.ts:10, same value) and a `ChangeStampFields` type alias (the imports are not copied). Node
-// strips the types and runs the lines as written. spec.ts is stamps.ts with KD-1 edited in (README.md "Intent / bug /
-// accident"). setTimeout / clearTimeout / Date.now are replaced by a fake clock and timer list per case.
+// LMAP-DZ / LMAP-ABO output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
+// run.py's lair copy holds stamps.ts, cut from Lair dc75b4738 by line number and checked by sha256 (run.py RANGES):
+// EXPIRY_TIMER_MAX_DELAY_MS of src/shared/common-memory.ts (its `export` dropped), the ExpiryEdge interface and
+// createChangeStamps of src/backend/change-stamps.ts, plus a `ChangeStampFields` type alias (the imports are not cut).
+// Node strips the types and runs the lines as written. spec.ts is stamps.ts with KD-1 edited in (README.md "Intent /
+// bug / accident"). setTimeout / clearTimeout / Date.now are replaced by a fake clock and timer list per case.
 //
 //   S case: createChangeStamps(start, edge?) driven by ops; the log is the edge calls and fields results in order:
 //           C closed(), N next(), T<delay> setTimeout, Y notify(), F<bits>,<commonMemory>,<edges>,<rules> fields()

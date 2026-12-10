@@ -1,17 +1,17 @@
-// LMAP-DZ: Lair b64726c5 src/backend/change-stamps.ts, `createChangeStamps` minus the timer object, in the shape of
-// hand/chstamps.rs: the state (`commonMemory`, `edges`, `rules`, `stale`, `disposed`) is carried by `fold_stamps`
-// over an op stream; `arm`'s delay is `arm_delay` (`next_at_ms` + `delay_for`), the timer callback's due test is
-// `fire_due`. `EXPIRY_TIMER_MAX_DELAY_MS` (src/shared/common-memory.ts:10) is a fn. `Date.parse` is `ms_from_iso` of the
-// shared isotime lib (bench/l3/lib/isotime.pruv, R-6k-1). Timers, `closed()`, `next()`, `notify()` stay on the host
+// LMAP-DZ / LMAP-ABO: Lair dc75b4738 src/backend/change-stamps.ts, `createChangeStamps` minus the timer object, in the
+// shape of hand/chstamps.rs: the closure state is carried by `fold_stamps` over a list of `Op`, which answers a list of
+// `Event`; `arm`'s delay is `arm_delay` (`next_at_ms` + `delay_for`), the timer callback's due test is `fire_due`.
+// `EXPIRY_TIMER_MAX_DELAY_MS` (src/shared/common-memory.ts:10) is a fn. `Date.parse` is `ms_from_iso` of the shared
+// isotime lib (bench/l3/lib/isotime.pruv, R-6k-1). Timers, `closed()`, `next()`, `notify()` stay on the host
 // (README.md "Entries").
 mod isotime;
 
-// the "no instant" value (i64::MIN)
-fn no_at() -> i64
-  ensures result == 0 - 9223372036854775807 - 1
-{
-  return 0 - 9223372036854775807 - 1;
-}
+// memoryChanged(), memoryChanged(true), rulesChanged(), fields(), the timer callback (the instant it was armed for, the
+// clock at the wake, the host's edge.closed() answer), dispose()
+pub enum Op { Memory, MemoryEdge, Rules, Fields, Fire(at: i64, now: i64, closed: bool), Dispose }
+
+// an arm request, one fields() answer, edge.notify(), a wake after dispose(), a wake while closing
+pub enum Event { Arm, Fields(common_memory: usize, edges: usize, rules: i64), Notify, StopDisposed, StopClosed }
 
 // EXPIRY_TIMER_MAX_DELAY_MS (common-memory.ts:10)
 pub fn expiry_timer_max_delay_ms() -> i64
@@ -20,87 +20,15 @@ pub fn expiry_timer_max_delay_ms() -> i64
   return 2147483647;
 }
 
-// op codes of the fold
-pub fn op_memory() -> i64
-  ensures result == 1
+// `next ? Date.parse(next) : NaN` with `Number.isFinite`: the instant, or None for no timer
+pub fn next_at_ms(has_next: bool, next_at: str) -> Option<i64>
+  ensures (!has_next || len(next_at) == 0) ==> !is_some(result)
+  ensures is_some(result) ==> (-62167392000000 <= some_val(result) && some_val(result) <= 253402473599999)
 {
-  return 1;
-}
-
-pub fn op_memory_edge() -> i64
-  ensures result == 2
-{
-  return 2;
-}
-
-pub fn op_rules() -> i64
-  ensures result == 3
-{
-  return 3;
-}
-
-pub fn op_fields() -> i64
-  ensures result == 4
-{
-  return 4;
-}
-
-pub fn op_fire() -> i64
-  ensures result == 5
-{
-  return 5;
-}
-
-pub fn op_dispose() -> i64
-  ensures result == 6
-{
-  return 6;
-}
-
-// output codes of the fold
-pub fn out_arm() -> i64
-  ensures result == 1
-{
-  return 1;
-}
-
-pub fn out_fields() -> i64
-  ensures result == 2
-{
-  return 2;
-}
-
-pub fn out_notify() -> i64
-  ensures result == 3
-{
-  return 3;
-}
-
-pub fn out_stop_disposed() -> i64
-  ensures result == 4
-{
-  return 4;
-}
-
-pub fn out_stop_closed() -> i64
-  ensures result == 5
-{
-  return 5;
-}
-
-// `next ? Date.parse(next) : NaN` with `Number.isFinite`: the instant, or i64::MIN for no timer
-pub fn next_at_ms(has_next: i64, next_at: str) -> i64
-  ensures (has_next == 0 || len(next_at) == 0) ==> result == 0 - 9223372036854775807 - 1
-  ensures result == 0 - 9223372036854775807 - 1
-          || (-62167392000000 <= result && result <= 253402473599999)
-{
-  if has_next == 0 || len(next_at) == 0 {
-    return no_at();
+  if !has_next || len(next_at) == 0 {
+    return None;
   }
-  match crate::isotime::ms_from_iso(next_at) {
-    Some(v) => { return v; },
-    None => { return no_at(); }
-  }
+  return crate::isotime::ms_from_iso(next_at);
 }
 
 // Math.min(EXPIRY_TIMER_MAX_DELAY_MS, Math.max(0, at - now + 50))
@@ -121,17 +49,16 @@ pub fn delay_for(at_ms: i64, now: i64) -> i64
   return d;
 }
 
-// arm's timer delay for the host's next() answer, -1 = no timer
-pub fn arm_delay(has_next: i64, next_at: str, now: i64) -> i64
+// arm's timer delay for the host's next() answer, None = no timer
+pub fn arm_delay(has_next: bool, next_at: str, now: i64) -> Option<i64>
   requires -9007199254740991 <= now && now <= 9007199254740991
-  ensures (has_next == 0 || len(next_at) == 0) ==> result == -1
-  ensures result == -1 || (0 <= result && result <= 2147483647)
+  ensures (!has_next || len(next_at) == 0) ==> !is_some(result)
+  ensures is_some(result) ==> (0 <= some_val(result) && some_val(result) <= 2147483647)
 {
-  let at: i64 = next_at_ms(has_next, next_at);
-  if at == no_at() {
-    return -1;
+  match next_at_ms(has_next, next_at) {
+    None => { return None; }
+    Some(at) => { return Some(delay_for(at, now)); }
   }
-  return delay_for(at, now);
 }
 
 // the timer callback's `Date.now() >= at`
@@ -141,88 +68,73 @@ pub fn fire_due(at_ms: i64, now: i64) -> bool
   return now >= at_ms;
 }
 
-// fields(): 1 = commonMemoryStamp present, 2 = commonMemoryEdges present
-pub fn present_bits(common_memory: i64, edges: i64) -> i64
-  ensures (common_memory == 0 && edges == 0) ==> result == 0
-  ensures (common_memory != 0 && edges == 0) ==> result == 1
-  ensures (common_memory == 0 && edges != 0) ==> result == 2
-  ensures (common_memory != 0 && edges != 0) ==> result == 3
-{
-  let mut b: i64 = 0;
-  if common_memory != 0 {
-    b = b + 1;
-  }
-  if edges != 0 {
-    b = b + 2;
-  }
-  return b;
-}
-
-// the change stamps over an op stream; args holds (at, now, closed) per op (only fire ops read them)
-pub fn fold_stamps(start: i64, ops: [i64], args: [i64]) -> Vec<i64> ! alloc
-  requires 0 <= start && start + len(ops) <= 9007199254740991
+// the change stamps over a list of ops
+pub fn fold_stamps(start: i64, ops: Vec<Op>) -> Vec<Event> ! alloc
+  requires 0 <= start && start <= 9007199254740991
   requires len(ops) <= 100000000000
-  requires len(args) == 3 * len(ops)
+  requires start + i64(len(ops)) <= 9007199254740991
   ensures len(ops) == 0 ==> len(result) == 0
-  ensures len(result) <= 6 * len(ops)
-  ensures (len(ops) >= 1 && ops[0] == 4) ==> (len(result) >= 6 && result[0] == 1 && result[1] == 2 && result[2] == 0
-                                              && result[3] == 0 && result[4] == 0 && result[5] == start)
+  ensures len(result) <= 2 * len(ops)
+  ensures (len(ops) >= 1 && ops[0] == Op::Fields) ==> (len(result) >= 2 && result[0] == Event::Arm && result[1] == Event::Fields(0, 0, start))
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut common_memory: i64 = 0;
-  let mut edges: i64 = 0;
+  let mut out: Vec<Event> = vec_new::<Event>();
+  let mut common_memory: usize = 0;
+  let mut edges: usize = 0;
   let mut rules: i64 = start;
   let mut stale: bool = true;
   let mut disposed: bool = false;
-  let mut i: i64 = 0;
-  while i < len(ops)
-    invariant 0 <= i && i <= len(ops)
-    invariant 0 <= edges && edges <= common_memory && common_memory <= i
-    invariant start <= rules && rules <= start + i
-    invariant len(out) <= 6 * i
+  let n: usize = len(ops);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(ops)
+    invariant edges <= common_memory && common_memory <= i
+    invariant start <= rules && rules <= start + i64(i)
+    invariant len(out) <= 2 * i
     invariant i == 0 ==> (len(out) == 0 && stale && !disposed)
-    invariant (i >= 1 && ops[0] == 4) ==> (len(out) >= 6 && out[0] == 1 && out[1] == 2 && out[2] == 0 && out[3] == 0
-                                          && out[4] == 0 && out[5] == start)
-    decreases len(ops) - i
+    invariant (i >= 1 && ops[0] == Op::Fields) ==> (len(out) >= 2 && out[0] == Event::Arm && out[1] == Event::Fields(0, 0, start))
+    decreases n - i
   {
-    let op: i64 = ops[i];
-    if op == op_memory() {
-      common_memory = common_memory + 1;
-      stale = true;
-    } else if op == op_memory_edge() {
-      common_memory = common_memory + 1;
-      edges = edges + 1;
-      stale = true;
-    } else if op == op_rules() {
-      rules = rules + 1;
-    } else if op == op_fields() {
-      if stale {
-        stale = false;
-        if !disposed {
-          out = vec_push::<i64>(move out, out_arm());
-        }
+    let op: Op = vec_get::<Op>(ops, i);
+    match op {
+      Op::Memory => {
+        common_memory = common_memory + 1;
+        stale = true;
       }
-      out = vec_push::<i64>(move out, out_fields());
-      out = vec_push::<i64>(move out, present_bits(common_memory, edges));
-      out = vec_push::<i64>(move out, common_memory);
-      out = vec_push::<i64>(move out, edges);
-      out = vec_push::<i64>(move out, rules);
-    } else if op == op_fire() {
-      if disposed {
-        out = vec_push::<i64>(move out, out_stop_disposed());
-      } else if args[3 * i + 2] != 0 {
-        out = vec_push::<i64>(move out, out_stop_closed());
-      } else if fire_due(args[3 * i], args[3 * i + 1]) {
+      Op::MemoryEdge => {
         common_memory = common_memory + 1;
         edges = edges + 1;
         stale = true;
-        out = vec_push::<i64>(move out, out_notify());
-      } else {
-        stale = false;
-        out = vec_push::<i64>(move out, out_arm());
       }
-    } else if op == op_dispose() {
-      disposed = true;
+      Op::Rules => {
+        rules = rules + 1;
+      }
+      Op::Fields => {
+        if stale {
+          stale = false;
+          if !disposed {
+            out = vec_push::<Event>(move out, Event::Arm);
+          }
+        }
+        out = vec_push::<Event>(move out, Event::Fields(common_memory, edges, rules));
+      }
+      Op::Fire(at, now, closed) => {
+        if disposed {
+          out = vec_push::<Event>(move out, Event::StopDisposed);
+        } else if closed {
+          out = vec_push::<Event>(move out, Event::StopClosed);
+        } else if fire_due(at, now) {
+          common_memory = common_memory + 1;
+          edges = edges + 1;
+          stale = true;
+          out = vec_push::<Event>(move out, Event::Notify);
+        } else {
+          stale = false;
+          out = vec_push::<Event>(move out, Event::Arm);
+        }
+      }
+      Op::Dispose => {
+        disposed = true;
+      }
     }
     i = i + 1;
   }
