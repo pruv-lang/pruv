@@ -5,7 +5,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {join} from 'node:path';
 
 const [copy, wirePath, seed, randomCount] = process.argv.slice(2);
-// SHA-256 of each source line, excluding its LF, at Lair 8bd72631.
+// SHA-256 of each source line, excluding its LF, at Lair dc75b4738.
 const pins = [
   ['src/renderer/screen-ai-result.ts', [
     [38, `
@@ -50,7 +50,7 @@ d10b36aa74a59bcf4a88185837f658afaf3646eff2bb16c3928d0e9335e945d2
 `],
   ]],
   ['src/desktop/transfer/coordinator.ts', [
-    [49, `
+    [55, `
 3b018e3ea6d2691d42ca2fa8b4c6fceaf32f1b51b3922e8b0cbf49fcb6ed6b91
 5d0470ca64198cc4a7bf472845abaa2bb4361fb24fcf95d1b2c17b78aec42073
 536d28b5b45a4cf15434aed751c3e2fd3165b872fe5b9d7af1a9aebacf51f969
@@ -62,13 +62,13 @@ c5e945f5d8fbb040a47d06d641d3b94dc0b4e2f5c94b504c223aa594409a6e5f
 4279942eb409908d6c3a7908cc7104410ff34129ef0b65fccad6dd790f78676a
 3510cc475772d483630ce0b4904d7a63daa58be57892ccc2255004d5765f4532
 `],
-    [63, `
+    [69, `
 385357e9e9bf3b033df867d1f02d22ef6fc2919220f6acd816b8799ae3c08b84
 `],
-    [66, `
+    [72, `
 cbbdef3cdb801c1b041e0a14e1f4e5b60b21016e7845f76abd5fb2756c9edce0
 `],
-    [71, `
+    [77, `
 ee8b8afce0836e6fdfdac02457fd36ac4fa3e9730413cc42fd28fcce4a4e4641
 4b4f807db18a87172da633baf87d652a0752a8210b1d921a554e1d92905874aa
 5279a153ca38767e964854e39af13fc9177ac5ad6e41d84a2fedae90ee058933
@@ -81,10 +81,15 @@ a585529cd6ae4293cf36989fa596a897af6ca85e790822a96046d349c3cbee18
 d022cda9d402a5d4b0625178b884cb82565c90ce606b2e02597845e36bf606dc
 d10b36aa74a59bcf4a88185837f658afaf3646eff2bb16c3928d0e9335e945d2
 `],
-    [83, `
-e214c168475430a53b3cb1aaa5e42deea0673dc2204fc4acb4dcf640795db3b3
-`],
     [89, `
+a3d217fad685383ff5e43d59d5984742de7e431f4e8fa69120da57f93302e8d3
+`],
+    [91, `
+eaab5551fdcc65e7cf9e07189c3f77e4de469440e471282985a2ac13ecaa6f06
+18675999d5057a48f6014d50a5859f13befde74980e066d5c8f011869f86cdcc
+d10b36aa74a59bcf4a88185837f658afaf3646eff2bb16c3928d0e9335e945d2
+`],
+    [99, `
 6987e7f74472b289e33f5d858d201a4846fb12878a788eede1f90b7f7c4499e6
 194400ef0016e50b402813f9c86cb60ffe589830e3be53fa95d691666fbed2cf
 ef357d6cab1fd6337a5ca25356fbacf389fd147892a351e6f530446e316b3394
@@ -102,7 +107,8 @@ d10b36aa74a59bcf4a88185837f658afaf3646eff2bb16c3928d0e9335e945d2
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 b1d33b23741eecfda8337fad5af2301070bb96f6c9b37153530aa25a16bc7bbf
 f17c763aa0ab54a12137a27003fdd0fbafc31b23b3a6ebe806d6834ba29e7b7e
-470eef0d51e929ecf8e2277c8020cde5d67865a5022c20428875105501a085b9
+37970bc7eebcd585727125371beaf933bb95dabbd623748435f0edb4533fe191
+0eb2a27b37168beb4ba3bf406a91a7ff9eefac053e9f28a7cdd525c5a5304113
 b1dffb6975be281f531f89e433c14bda7b014c1f1a026ca418c16f69aaf1c86b
 ddf9f1039e18ee6d88bd719f3d13a793c00c4983c3e58f1d33c23f61ef9f6791
 158905ec59cb7a575bf369383a748963656882374fec80cca569f14fc63dd473
@@ -118,13 +124,13 @@ a04932295c4b0fdb3eb8330be49c4d36887fbf2ac432f258fce98bb6378d5ba7
 967592a281b67c9b806105ce65a1a886977994876bc0d56639b3535a23939edb
 d10b36aa74a59bcf4a88185837f658afaf3646eff2bb16c3928d0e9335e945d2
 `],
-    [123, `
+    [134, `
 9563f50430240bcdb9e7dc379c46d9dbc16097d77c1087b1c2aedc1e8bba5efe
 c15b8d00ece0ed531871c9657ba4db6864863164a0ef2855c7ca15414a267883
 `],
-    [130, `
+    [141, `
 e649861e9cb3b009c4254841fc9f907eaec3e98d96ca02f255ae305056130c11
-d0965eff2a4dad3b9073678f8735f075b94aa0ad833f40635da8fd2a9b923637
+f214f9fcf895059e9d6c5d4da80a1015459c2bd8617541da833e96bda5c17ef2
 27f14274591797ecd117b9a2ae4a7fd8e65cd322079d8abad09fa0e2f7bc84bd
 9e375cb0143862dd5e985684721d7a63dbb4703b3c26c7f2f201a4a2fddb1544
 d3b7a4d3f92d2b58112908a9c804c5e121b90b136e9367de4507c49b8bc18306
@@ -132,18 +138,18 @@ b09a562544afe4cf685cf9afe8d7032df4cb9b445343066710668b2d395ad5ba
 88884e2aa2da6fae7471b5c027c275990696095d2a2b691ff9ab1b388d476f20
 d10b36aa74a59bcf4a88185837f658afaf3646eff2bb16c3928d0e9335e945d2
 `],
-    [152, `
+    [163, `
 3ea59767433e402ed37200905ff4bf4f55c6cda93bec97c8769bf4d020f00715
 f3a6b0318571c2b9b8713e163745212415d1a52bcc5d3cd0a61815744bc7298e
 ca487dee501df0fc4425fc181e0d1c72b23e96f2b8b04303329fa07cce66e0ef
 a9370d212a41152ce76acb3f7e793e053e3bfeeaea1d8fc3824eb4cf12fd78a4
-84ed81eed2d3cd776f4a27d2f72c3b175942524d8449c6cfda63e06885ad7343
+2e66679f954cab3dbb0f96110d592ece4eb2c07699b48aa85fb4aa1379241b04
 ca9e27ea7c43a4f0907290eabaa394b1ec140a86e5cdef199146d0ac3507ac36
 1343437a209c035b603818020738e0061c8bf2670ce131e6d52a19752419c296
 a928dfb8a1d8449cb77d6a8cf86d544282934ac3533a5a0e55cf7c904e9d779f
 737db166c79ae98e44bbe5ad43e03bf3774f7b3696068842d56a72e863dfeb20
 `],
-    [162, `
+    [173, `
 32dc3f011691f411b5fc7c089ea3e46c57ca21aea120590b4dc03191708f272f
 f8e9dd23d5bae3e208ec27c02b78be00b4d7722fd8bcd300cf7bed0571d57538
 72b4fcedd728b931eea88ecb7cfc9ef719f29f7c288ee83e9af4a6f014176178
@@ -156,7 +162,7 @@ f8e9dd23d5bae3e208ec27c02b78be00b4d7722fd8bcd300cf7bed0571d57538
 d9853204f6b7e315e1f60b48a8b38d9af7669416f6cff082337ab78fa2474ca7
 5c0254acd0251619029b7742ce33ed692f1099571cf182117eb4e87b71bcf031
 `],
-    [175, `
+    [186, `
 0a143f857af3abef5529448de28d024253a5acd8b452a13d42127a618752f1a1
 ebefc3c5c47c9768dc813e0467cd7b0a6c090cf6e979ecb33f17bfa892d26498
 f410017d5e5d722587727420207e35f5aedfe9f13d076acea0b605bce037ae7b
@@ -234,7 +240,7 @@ const load = new Function('messageOf', 'bytesOf', 'deps', 'Date', 'setTimeout', 
     ${coordinator}
   `) + `
     return {cut, shown, shownTail, shownReason, pageOffset, pagedData, fitPage, safeOffset,
-      fitsInline, slimFolderTarget, previewHead, previewForAi, peer, errorResult, progress,
+      fitsInline, slimFolderTarget, previewHead, previewForAi, itemForAi, slimItem, peer, errorResult, progress,
       PROGRESS_MS, AI_INLINE_LIST_BYTES, AI_SINGLE_ITEM_BYTES, AI_PAGE_MAX_ITEMS,
       CANDIDATE_TTL_MS, AI_FOLDER_HEAD_BYTES, SCREEN_COMMAND_DATA_MAX_BYTES, AI_RESULT_BYTES,
       SCREEN_CUT_MARK, SCREEN_EDGE_MARK};
@@ -246,6 +252,10 @@ const lair = load(() => message, value => byteSize(value), {connection: () => co
 const hex = s => 'x' + Buffer.from(s).toString('hex');
 const word = v => typeof v === 'string' ? hex(v) : typeof v === 'boolean' ? Number(v)
   : Array.isArray(v) ? v.length ? v.map(word).join(',') : '-' : v;
+// Enum words are passed as `raw(..)` so they are not hex encoded.
+const raw = text => ({text});
+const arg = v => v?.text ?? word(v);
+const maybe = v => v === undefined || v === -1 ? '-' : v;
 const rows = [];
 const kd = new Map();
 function emit(entry, args, original, spec = original, reason) {
@@ -253,7 +263,7 @@ function emit(entry, args, original, spec = original, reason) {
     assert.ok(reason, entry);
     kd.set(reason, (kd.get(reason) ?? 0) + 1);
   }
-  rows.push([entry, ...args.map(word), word(spec)].join(' '));
+  rows.push([entry, ...args.map(arg), '=>', arg(spec)].join(' '));
 }
 
 for (const name of ['progress_ms', 'ai_inline_list_bytes', 'ai_single_item_bytes',
@@ -292,14 +302,14 @@ function pages(sizes, offset, base, slim, single) {
   const headSize = Buffer.byteLength(JSON.stringify({...head, items: [], nextOffset: Number.MAX_SAFE_INTEGER}));
   head.pad = 'a'.repeat(base - headSize);
   const data = lair.pagedData('items', jsonItems, offset, head);
-  emit('paged_data', [sizes, offset, base], data === null ? [1, start, start, start]
-    : [0, start, start + data.items.length, data.nextOffset ?? -1]);
+  emit('paged_data', [sizes, offset, base], raw(data === null ? 'null'
+    : `page ${start} ${start + data.items.length} ${maybe(data.nextOffset)}`));
 
   const build = (shown, next) => ({shown, next});
   byteSize = v => v.shown ? (v.shown.length ? single : base) : v.size;
   const page = lair.fitPage(items, offset, build, slim ? item => ({...item, slim: true}) : undefined);
   emit('fit_page', [sizes, offset, base, slim, single],
-    [Number(!!page.shown[0]?.slim), start, start + page.shown.length, page.next ?? -1]);
+    raw(`${page.shown[0]?.slim ? 'slim' : 'full'} ${start} ${start + page.shown.length} ${maybe(page.next)}`));
 }
 
 function inlineCases(sizes, present, inline) {
@@ -307,7 +317,7 @@ function inlineCases(sizes, present, inline) {
   byteSize = v => v.size;
   emit('fits_inline', [sizes], lair.fitsInline(items));
   const {head, lists} = lair.previewHead({excluded: present ? items : undefined}, inline);
-  emit('preview_keep', [present, inline, sizes], head.excluded ? 1 : lists.excluded ? 2 : 0);
+  emit('preview_keep', [present, inline, sizes], raw(head.excluded ? 'inline' : lists.excluded ? 'listed' : 'absent'));
 }
 
 function paths(defaultPath, path, bytes) {
@@ -328,27 +338,27 @@ function preview(counts, next) {
   assert.equal(result.nextOffset ?? -1, next);
   const side = !!result.lists;
   emit('preview_side', counts, side);
-  emit('preview_continue', [side, next], !!result.continueWith);
+  emit('preview_continue', [side, raw(maybe(next))], !!result.continueWith);
 }
 
-const kinds = [undefined, 'sessions', 'pane-sets', 'folder', 'skills', 'mcp'];
+const kinds = [undefined, 'notes', 'boards', 'sessions', 'pane-sets', 'folder', 'skills', 'mcp', 'themes'];
 const codes = ['failed', 'peer-offline', 'peer-outdated', 'denied', 'too-large', 'undo-blocked'];
+const peerWords = {'peer-offline': 'offline', 'peer-outdated': 'outdated', denied: 'denied'};
 function peer(connected, features, kind, full, participant) {
   connection = {state: {phase: connected ? 'connected' : 'connecting', hostFeatures: features,
     permission: full ? 'full' : 'read', participant}};
-  let code = 0;
-  try { lair.peer({}, kinds[kind]); } catch (error) {
-    code = codes.indexOf(error.transferError);
-    assert.ok(code > 0, String(error));
+  let verdict = 'ok';
+  try { lair.peer({}, kind); } catch (error) {
+    verdict = peerWords[error.transferError];
+    assert.ok(verdict, String(error));
   }
-  emit('peer_check', [connected, features, kind, full, participant], code);
+  emit('peer_check', [connected, features, raw(kind ?? '-'), full, participant], raw(verdict));
 }
 
 function error(transferError, appActionCode, code, key) {
   const result = lair.errorResult({transferError, appActionCode, code, i18n: {key}});
-  const resultCode = codes.indexOf(result.error);
-  assert.ok(resultCode >= 0);
-  emit('error_code', [transferError, appActionCode, code, key], resultCode);
+  assert.ok(codes.includes(result.error));
+  emit('error_code', [transferError, appActionCode, code, key], raw(result.error));
 }
 
 function progress(cancelled, last, now, timer) {
@@ -357,8 +367,22 @@ function progress(cancelled, last, now, timer) {
   clock = now;
   const flow = {cancelled, progressAt: last, progressTimer: timer ? {unref() {}} : undefined};
   lair.progress(flow, 'test', 1, 1);
-  const actual = sent ? 0 : delay ?? (flow.progressQueued ? -2 : -1);
-  emit('progress_action', [cancelled, last, now, timer], actual);
+  emit('progress_action', [cancelled, last, now, timer],
+    raw(sent ? 'send' : delay !== undefined ? `delay ${delay}` : flow.progressQueued ? 'queue' : 'ignore'));
+}
+
+// A preview whose items carry a theme (and a themeNames key): the host drops / nulls them and the verdicts stay.
+function themedPreview() {
+  const items = [0, 1].map(() => ({size: 3000, theme: {thumbnail: 'data'}}));
+  byteSize = value => value.size ?? 100;
+  const result = lair.previewForAi({preview: {items, themeNames: ['one'], excluded: [{size: 300}]}}, undefined);
+  assert.ok(!('themeNames' in result.preview));
+  assert.ok(result.preview.items.every(item => !item.theme?.thumbnail));
+  assert.equal(lair.itemForAi(items[0]).theme.thumbnail, null);
+  assert.ok(!('theme' in lair.slimItem(items[0])));
+  emit('preview_side', [1, 0, 0, 0], !!result.lists);
+  emit('preview_continue', [!!result.lists, raw(maybe(result.nextOffset))], !!result.continueWith);
+  pages([3000, 3000], 0, 100, true, 3801);
 }
 
 for (const s of ['', 'a', 'aé한', '🦀', '🦀a', 'a🦀', 'a🦀b', ' 🦀\n', '\u00a0a\u3000', '\t\va\r\n', '\uFEFF']) {
@@ -370,7 +394,7 @@ for (const s of ['', 'a', 'aé한', '🦀', '🦀a', 'a🦀', 'a🦀b', ' 🦀\n
 for (const present of [false, true]) for (const number of [-1, 0, 1, 1.5, 2 ** 53]) {
   const actual = present ? number : undefined;
   const value = Math.trunc(number);
-  emit('page_offset', [present, Number.isInteger(number), value], lair.pageOffset({offset: actual}) ?? -1);
+  emit('page_offset', [present, Number.isInteger(number), value], raw(maybe(lair.pageOffset({offset: actual}))));
   emit('safe_offset', [Number.isSafeInteger(actual), value], lair.safeOffset(actual));
 }
 for (const sizes of [[], [2], [298], [299], [300], [148, 149], [149, 149], [2900, 2],
@@ -386,9 +410,10 @@ for (const bytes of [1199, 1200, 1201]) for (const path of ['a', 'é']) paths('a
 for (let mask = 0; mask < 16; mask++) for (const next of [-1, 1]) {
   preview([1, 2, 4, 8].map(bit => Number(!!(mask & bit))), next);
 }
-for (const connected of [false, true]) for (let kind = 0; kind < kinds.length; kind++) {
-  const needed = 'transfer-' + (kinds[kind] ?? 'unknown');
-  for (const fs of [[], ['transfer'], [needed], ['other', 'transfer', needed]]) {
+for (const connected of [false, true]) for (const kind of kinds) {
+  const needed = 'transfer-' + (kind ?? 'unknown');
+  for (const fs of [[], ['transfer'], [needed], ['transfer', needed], ['other', 'transfer', needed],
+    ...kinds.slice(3).map(other => ['transfer', 'transfer-' + other])]) {
     for (const full of [false, true]) for (const participant of [false, true]) peer(connected, fs, kind, full, participant);
   }
 }
@@ -401,6 +426,43 @@ for (const cancelled of [false, true]) for (const timer of [false, true]) {
   progress(cancelled, 1e15, -1e15, timer);
   progress(cancelled, -1e15, 1e15, timer);
 }
+
+themedPreview();
+
+// Fixed cases (LMAPWXWY-T1): odd characters in every text input, empty lists. Lone surrogates stay host-side (KD-1):
+// the harness reads UTF-8.
+const before = rows.length;
+const odd = [...Array.from({length: 32}, (_, i) => String.fromCharCode(i)), '"', '\\', '\u2028', '\u2029', '\uFEFF'];
+for (const c of odd) {
+  for (const s of [c, c + 'abc', 'abc' + c]) {
+    for (const max of [1, 2, 3, 4, 5]) {
+      strings(s, max, s, s.trim());
+      strings(s, max, 'Error: ' + s, s.trim());
+      strings(s, max, s, s);
+    }
+    byteSize = () => 1200;
+    for (const [a, b] of [[s, s], [s, 'abc'], ['abc', s]]) {
+      emit('default_path_kept', [a, b], 'defaultPath' in lair.slimFolderTarget({defaultPath: a, path: b, root: ''}));
+    }
+  }
+  for (const wrap of [name => c + name, name => name + c]) {
+    for (const t of codes.slice(1, 4)) error(wrap(t), '', '', '');
+    for (const a of ['computer-disconnected', 'computer-not-found']) error('', wrap(a), '', '');
+    for (const code of ['too-large', 'transfer-undo-blocked']) error('', '', wrap(code), '');
+    error('', '', '', wrap('transfer.undoBlocked'));
+    peer(true, [wrap('transfer')], undefined, true, false);
+    for (const kind of kinds.slice(3)) peer(true, ['transfer', wrap('transfer-' + kind)], kind, true, false);
+  }
+}
+strings('', 1, '', '');
+strings('', 2, '', '');
+byteSize = () => 1200;
+emit('default_path_kept', ['', ''], 'defaultPath' in lair.slimFolderTarget({defaultPath: '', path: '', root: ''}));
+error('', '', '', '');
+for (const kind of kinds) peer(true, [], kind, true, false);
+for (const offset of [0, 1]) pages([], offset, 100, false, 100);
+inlineCases([], true, true);
+const fixed = rows.length - before;
 
 let state = Number(seed) >>> 0;
 const rand = n => {
@@ -418,4 +480,4 @@ for (let i = 0; i < Number(randomCount); i++) {
   progress(!!rand(2), rand(1600) - 800, rand(1600) - 800, !!rand(2));
 }
 writeFileSync(wirePath, rows.join('\n') + '\n');
-console.log(`${rows.length} cases from pinned Lair lines (${[...kd].map(([key, n]) => key + ': ' + n).join(', ')})`);
+console.log(`${rows.length} cases (${fixed} fixed odd-input cases) from pinned Lair lines (${[...kd].map(([key, n]) => key + ': ' + n).join(', ')})`);
