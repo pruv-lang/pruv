@@ -1,67 +1,47 @@
-# Project files input readers
+# LMAP-ABC · Project file input readers
 
-This benchmark ports the shape checks in Lair commit
-`8bd726318597f67d989e4899e36a423cdec03a51`. The pinned sources are
-`src/backend/inputs/project-files.ts`, `inputs/common.ts` and
-`requests/common.ts` under `src/backend`, and `src/backend/replace-limits.ts`.
-The checked surface is acceptance and the presence of four optional fields.
-The host reads unknown values, maps request kinds and replace modes to integers,
-reads boolean values, constructs return objects, and handles the common rejection.
+Lair commit `dc75b4738`. Pruv base `65b43126` (first ported by LMAP-LP).
+The checked surface is acceptance and which of the four optional fields stay.
 
-- `hand/projfilesin.rs` is the hand Rust implementation. `root.pruv` and
-  `pruv.json` are the matching Pruv implementation and package manifest.
-  `lower_hex`, `digit`, `id_byte`, `id_ok`, `sha256_ok`, `width`, and
-  `utf16_fits` reuse the logic from `../viewinput`. The Rust copy uses native
-  byte and index types, and the Pruv byte predicates have explicit contracts.
-- Reader verdicts use `-1` for rejection and bits 1, 2, 4, and 8 for
-  `include`, `exclude`, `budgetMs`, and `restoreOp`. List-dir and locate
-  share a shape. Apply combines the replace head and the flat target checks.
-  Target count includes array holes, which reach the target loop as invalid
-  items. Match count includes array holes, which are represented in the flat
-  match vectors by a valid empty placeholder to preserve the array length.
-  The host can stop emitting match entries at the first over-budget target.
-  Flat length guards protect each read in both implementations.
-- `judge.mjs` asserts the copied TypeScript source lines against the supplied
-  Lair snapshot, strips the types with Node, and evaluates the pinned readers.
-  Its Valibot predicate adapter supports the pinned schemas. Setting
-  `PROJFILESIN_VALIBOT` additionally cross-checks every fixture with Valibot.
-  `harness.rs` sends the same lowered inputs to hand Rust and generated code.
-  `run.py` creates fixtures and runs comparison, mutation, and timing lanes.
+| Lair source | Port |
+| --- | --- |
+| `src/backend/requests/common.ts:71` | `identifier` as `id_ok`. |
+| `src/backend/inputs/common.ts:89–91,94,115,123` | `fits` and `noNulTextSchema` as `utf16_fits` / `text_ok(s, max, allow_empty)`, `idSchema`, `sha256Schema` as `sha256_ok`. |
+| `src/backend/replace-limits.ts:3–6` | 2000 targets, 20000 matches, 10000 units of match text. |
+| `src/backend/inputs/project-files.ts:9–147` | `kind_of -> Option<FileKind>`; `list_dir` (also locate), `read_text`, `write_text`, `create`, `rename`, `exists_read`, `scripts -> bool`; `search -> Option<SearchKeep>`; `quick_open`, `trash -> Option<bool>` (is the budget / restore id kept); `replace_head -> Option<GlobKeep>`, `replace_targets(count, Vec<ReplaceTarget>)`; `glob_keep`, `budget_ok`, `match_ok`, `action_ok`. |
 
-## Run
+`digit`, `lower_hex`, `id_byte`, `id_ok`, `sha256_ok`, `width` and `utf16_fits` started as
+copies of [`bench/l3/viewinput`](../viewinput/).
 
-Use Node 26, Python 3, rustc, pruvc-rs, and a clang suitable for the LLVM backend.
-With a Lair checkout on this Mac, `run.py` extracts the pinned files
-automatically. With a snapshot, pass the directory containing the four source
-paths at the pinned commit. Set `PRUVC_RS` or `PRUV_CLANG` for nondefault tools.
+The host reads unknown values: a text slot is `Option<String>`, `include`, `exclude` and
+`restoreOp` are `GlobField { Absent, Wrong, Text }`, the budget is `Option<i64>` (`None`:
+not an integer), `dir` is `Option<bool>` and `mode` is `Option<ReplaceMode>`. It builds
+return objects and the common rejection. Bit masks exist only in the harness protocol.
 
-```sh
-python3 bench/l3/projfilesin/run.py --lair-copy /path/to/pinned-lair
-python3 bench/l3/projfilesin/run.py --only cases --hand-only --lair-copy /path/to/pinned-lair
-```
+Lists:
 
-The Mac run used Valibot 1.5.0 from Lair's installed dependencies and clang
-from `/opt/homebrew/opt/llvm@22/bin/clang`. All 1,667 fixtures agreed on both
-`rs/rust` and `rs/llvm`, including comparison with hand Rust. Fixtures cover
-each reader shape, text and array boundaries, NUL, every ECMA-262 trim character,
-non-members, malformed values, flat ABI length guards, and seeded random inputs.
-All six mutants were killed. The verifier killed the ASCII-space glob, empty
-read path, lower budget bound, and uppercase SHA mutants. The Node judge killed
-the lower total-match cap and skipped last exists item mutants.
+- `exists_read(folder, count, paths)`: `count` is the array length with its holes;
+  `paths` is `None` when it is not an array or a present item is not a string. This is
+  deliberately two values: a record holding a `Vec` cannot be an `Option` parameter
+  (LMAPPLAN177-G1).
+- `replace_targets(count, targets)`: `count` is the array length with its holes. The host
+  stops building at the first item that is not a target, so a shorter list rejects. A
+  value that is not an array is `count` 1 with an empty list. A hole in `matches` counts
+  toward the total and is built as a valid empty match (JS `map` skips holes).
+- A `line`, `start` or `end` that is not a safe integer reaches `ReplaceMatch` as -1,
+  which every range rejects; a non-string match `text` arrives as U+0000, which rejects.
 
-A PC Linux run of the same files also had zero unexplained differences over
-1,667 cases on both `rs/rust` and `rs/llvm`, for hand Rust and Pruv, and killed
-all six mutants (four by the verifier, two by the Node judge). The Valibot
-cross-check was not run on the PC.
+## Contract gaps
 
-The default run created a Lair snapshot under the benchmark's temporary
-`.run-*` directory at `lair/` and removed it with the rest of the run directory.
-No Lair files were copied into `/tmp`.
+Contracts pin each verdict for ASCII text cutoffs, NUL rejection, missing and wrong
+slots, the target count cap, the total cap on the first target and per-match
+coordinates (`match_ok`). Exact non-ASCII UTF-16 length (LMAPLP-C1), the full
+trim-character walk, kept globs for arbitrary text, and validation of every listed path,
+target and running match total are checked against Node only (LMAPGS-E1, LMAPKF-C1).
 
 ## KD rows
 
-The spec judge asserts these expected behaviors independently of the pinned
-readers. They also agree with the Valibot cross-check.
+The judge asserts these independently of the pinned readers.
 
 | Fixture | Behavior | Classification |
 | --- | --- | --- |
@@ -72,24 +52,41 @@ readers. They also agree with the Valibot cross-check.
 | Write NUL | Write-text accepts NUL in its payload. | Intent, write-text length-only schema |
 | Bad budget | A value below 1000 drops the budget field and the search is accepted. | Intent, optional budget |
 
-## Gaps
+## Run
 
-| Reference | Effect on this port |
-| --- | --- |
-| LMAPKO-G1 | Hand Rust uses `u8` bytes and `usize` positions. Pruv uses `i64` for byte reads and string contract positions and for `vec_get` positions. Integer slice reads in the replace loop use `usize`, with an explicit conversion from the bounded running total for match positions. |
-| LMAPEZ-C1 | Flat vector lengths and bounds are checked at runtime in both implementations. Entry contracts avoid element string-length checks. |
-| LMAPGS-E1 / LMAPKF-C1 | Contracts pin ASCII text cutoffs, NUL rejection, and scalar and structural cases. Exact non-ASCII UTF-16 length, the full trim-character walk, field-mask composition for arbitrary globs, and validation of all present entries and the running match count across targets remain unproved as functional postconditions. The Node judge exercises these cases. |
-| LMAPIZ-P1 / LMAPGC-P1 / LMAPEK-P1 | Pruv's generated `Vec<String>` entry checks can add a scan over the string vectors, where hand Rust accepts slices. The medium replace cell includes this cost. |
-| LMAPJE-P1 / LMAPKR-P1 | The tiny scripts verdict exposes cross-object call and inlining costs. |
+```sh
+python3 bench/l3/projfilesin/run.py --only structure
+python3 bench/l3/projfilesin/run.py --only cases --hand-only
+python3 bench/l3/projfilesin/run.py --only cases
+python3 bench/l3/projfilesin/run.py --only mutants
+python3 bench/l3/projfilesin/run.py --only perf --rounds 9
+```
 
-## Smoke, PC Linux
+Lair source is read with `git -C $LAIR_REPO show` (default `~/Projects/lair`). The
+judged lines are cut by number and sha256 (`RANGES` in `run.py`, 150 lines in 7
+ranges); `judge.mjs` strips the types with Node and runs them with a small Valibot
+predicate adapter. `PROJFILESIN_VALIBOT=<valibot/dist/index.mjs>` also checks every
+case with real Valibot. Without the repository, build a copy with
+`work/gapfix14c7/prep_lair_copy.py` and pass `--lair-copy DIR`.
 
-The ratios below divide Pruv time by hand Rust time over three rounds on PC
-Linux. This is a smoke check only, with a quiet remeasurement still owed
-(REMEAS-n). There is no performance gate. All rounds were under 1.5x.
+## Results (2026-12-11, LMAP-ABC)
+
+Cases on the Mac, main `65b43126` + this change: 1,942 (1,667 generated + 275 fixed),
+0 unexplained for hand and Pruv on rs/rust and rs/llvm. The Valibot 1.5.0 cross-check
+(hand lane) also had 0. Structure: 0 differences (34 fns, 7 types). Mutants 11/11
+killed: 10 by the verifier, 1 (skip last exists item) by cases.
+
+Smoke only, PC Linux, 9 alternating rounds, Pruv/hand time:
 
 | Cell | rs/rust | rs/llvm |
-| --- | --- | --- |
-| `text_ok` L, 1 MiB write-text payload | 1.016 / 1.051 / 1.001 | 0.993 / 0.980 / 1.011 |
-| Replace targets M, 128 targets and 2,048 matches | 0.759 / 1.221 / 1.221 | 1.247 / 0.930 / 0.850 |
-| Scripts verdict tiny | 0.966 / 0.945 / 1.071 | 1.071 / 1.247 / 1.129 |
+|---|---:|---:|
+| text_ok L (1 MiB) | 0.99x | 0.95x |
+| replace targets M (128 x 16) | 0.98x | 1.36x |
+| scripts tiny | 1.01x | 1.07x |
+| search tiny | 0.97x | 1.93x |
+
+Memory: rs/rust allocates nothing, as hand. rs/llvm `targets M` allocates 134 times per
+call (101 KB peak) where hand allocates nothing: the binding rebuilds each target's
+`matches` view (GAPFIX27-R2). `search tiny` is the fixed cost of the rs/llvm boundary
+(enum views, representation and UTF-8 checks) on a 6 ns body. Max RSS equals hand.
+Rows: LMAPABC-P1..P4 and LMAPLP-P1.
