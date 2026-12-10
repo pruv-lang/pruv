@@ -1,34 +1,34 @@
-// LMAP-AN: text guards from Lair (commit 657ef63e), ported from hand/textguards.rs with the same structure (README.md
+// LMAP-AN / LMAP-XT: text guards from Lair (commit dc75b4738), ported from hand/textguards.rs with the same structure (README.md
 // has the piece table). sentenceBefore takes the JS string as UTF-16 units (`[u16]`), so every offset is the TS offset.
 // The other guards take a `str` and walk its UTF-8 bytes: every character they test is ASCII or a fixed multi-byte
 // sequence, so byte matching is exact, and runs of kept bytes are copied with `string_push_str(subview(..))`.
 
 // ---------------------------------------------------------------- shared: JS white space
 // JS `\s` (no `u` flag) and `String.prototype.trim` on one UTF-16 unit: WhiteSpace and LineTerminator.
-pub fn js_space(u: i64) -> bool {
+pub fn js_space(u: u16) -> bool {
   return (9 <= u && u <= 13) || u == 32 || u == 160 || u == 5760 || (8192 <= u && u <= 8202) || u == 8232 || u == 8233
     || u == 8239 || u == 8287 || u == 12288 || u == 65279;
 }
 
 // The same set on UTF-8 bytes: the byte length of the white space character that starts at `i`, or 0.
-fn space_at(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
-  ensures 0 <= result && result <= 3 && i + result <= len(s)
+fn space_at(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && result <= len(s) - i
   ensures result == 1 ==> s[i] < 128
   ensures result >= 2 ==> s[i] >= 192
   ensures s[i] == 38 || s[i] == 35 || s[i] == 61 || s[i] == 63 ==> result == 0
 {
-  let n: i64 = len(s);
-  let c: i64 = s[i];
+  let n: usize = len(s);
+  let c: u8 = u8(s[i]);
   if (9 <= c && c <= 13) || c == 32 {
     return 1;
   }
-  if c == 194 && i + 1 < n && s[i + 1] == 160 {
+  if c == 194 && n - i > 1 && s[i + 1] == 160 {
     return 2;
   }
-  if i + 2 < n {
-    let d: i64 = s[i + 1];
-    let e: i64 = s[i + 2];
+  if n - i > 2 {
+    let d: u8 = u8(s[i + 1]);
+    let e: u8 = u8(s[i + 2]);
     if (c == 225 && d == 154 && e == 128)
       || (c == 226 && d == 128 && (e <= 138 || e == 168 || e == 169 || e == 175))
       || (c == 226 && d == 129 && e == 159)
@@ -42,9 +42,9 @@ fn space_at(s: str, i: i64) -> i64
 }
 
 // The byte length of the white space character that ends at `e`, or 0.
-fn space_before(s: str, e: i64) -> i64
-  requires 0 <= e && e <= len(s)
-  ensures 0 <= result && result <= e
+fn space_before(s: str, e: usize) -> usize
+  requires e <= len(s)
+  ensures result <= e && result <= 3
 {
   if e >= 1 && space_at(s, e - 1) == 1 {
     return 1;
@@ -59,11 +59,11 @@ fn space_before(s: str, e: i64) -> i64
 }
 
 // ---------------------------------------------------------------- sentenceBefore (backend/evidence.ts)
-fn digit_end(t: [u16], from: i64) -> i64
-  requires 0 <= from && from <= len(t)
+fn digit_end(t: [u16], from: usize) -> usize
+  requires from <= len(t)
   ensures from <= result && result <= len(t)
 {
-  let mut k: i64 = from;
+  let mut k: usize = from;
   while k < len(t) && 48 <= t[k] && t[k] <= 57
     invariant from <= k && k <= len(t)
     decreases len(t) - k
@@ -73,12 +73,12 @@ fn digit_end(t: [u16], from: i64) -> i64
   return k;
 }
 
-fn skip_space(t: [u16], from: i64) -> i64
-  requires 0 <= from && from <= len(t)
+fn skip_space(t: [u16], from: usize) -> usize
+  requires from <= len(t)
   ensures from <= result && result <= len(t)
 {
-  let mut k: i64 = from;
-  while k < len(t) && js_space(i64(t[k]))
+  let mut k: usize = from;
+  while k < len(t) && js_space(u16(t[k]))
     invariant from <= k && k <= len(t)
     decreases len(t) - k
   {
@@ -87,76 +87,74 @@ fn skip_space(t: [u16], from: i64) -> i64
   return k;
 }
 
-// `S\d{1,6}-\d{1,6}` at `at`: its end, or -1. A run of 7+ digits never matches (no shorter run is followed by `-` or a
+// `S\d{1,6}-\d{1,6}` at `at`: its end. A run of 7+ digits never matches (no shorter run is followed by `-` or a
 // non-digit).
-fn pair_end(t: [u16], at: i64) -> i64
-  requires 0 <= at
-  ensures result == -1 || (at < result && result <= len(t))
+fn pair_end(t: [u16], at: usize) -> Option<usize>
+  requires len(t) <= 600
+  ensures is_some(result) ==> at < some_val(result) && some_val(result) <= len(t)
 {
-  let n: i64 = len(t);
+  let n: usize = len(t);
   if at >= n || t[at] != 83 {
-    return -1;
+    return None;
   }
-  let d: i64 = digit_end(t, at + 1);
+  let d: usize = digit_end(t, at + 1);
   if d - (at + 1) < 1 || d - (at + 1) > 6 || d >= n || t[d] != 45 {
-    return -1;
+    return None;
   }
-  let e: i64 = digit_end(t, d + 1);
+  let e: usize = digit_end(t, d + 1);
   if e - (d + 1) < 1 || e - (d + 1) > 6 {
-    return -1;
+    return None;
   }
-  return e;
+  return Some(e);
 }
 
-// `\[\s*S\d{1,6}-\d{1,6}(?:\s*,\s*S\d{1,6}-\d{1,6})*\s*\]` at `p` (t[p] is `[`): its end, or -1.
-fn group_end(t: [u16], p: i64) -> i64
-  requires 0 <= p && p < len(t)
-  ensures result == -1 || (p < result && result <= len(t))
+// `\[\s*S\d{1,6}-\d{1,6}(?:\s*,\s*S\d{1,6}-\d{1,6})*\s*\]` at `p` (t[p] is `[`): its end.
+fn group_end(t: [u16], p: usize) -> Option<usize>
+  requires p < len(t) && len(t) <= 600
+  ensures is_some(result) ==> p < some_val(result) && some_val(result) <= len(t)
 {
-  let n: i64 = len(t);
-  let mut j: i64 = pair_end(t, skip_space(t, p + 1));
-  if j < 0 {
-    return -1;
+  let n: usize = len(t);
+  let mut k: usize = 0;
+  match pair_end(t, skip_space(t, p + 1)) {
+    Some(j) => { k = skip_space(t, j); }
+    None => { return None; }
   }
-  let mut k: i64 = skip_space(t, j);
   while k < n && t[k] == 44
     invariant p < k && k <= n
     decreases n - k
   {
-    j = pair_end(t, skip_space(t, k + 1));
-    if j < 0 {
-      return -1;
+    match pair_end(t, skip_space(t, k + 1)) {
+      Some(j) => { k = skip_space(t, j); }
+      None => { return None; }
     }
-    k = skip_space(t, j);
   }
   if k < n && t[k] == 93 {
-    return k + 1;
+    return Some(k + 1);
   }
-  return -1;
+  return None;
 }
 
 // `.!?。` (the strip set besides `\s`); `\n` is also a sentence cut.
-fn stop(u: i64) -> bool {
+fn stop(u: u16) -> bool {
   return u == 46 || u == 33 || u == 63 || u == 12290;
 }
 
 // Units h[lo..hi] as text; a lone surrogate becomes U+FFFD.
-fn push_units(take out: String, h: [u16], lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(h) && hi <= 1048576
+fn push_units(inout out: String, h: [u16], lo: usize, hi: usize) -> () ! alloc
+  requires lo <= hi && hi <= len(h) && hi <= 1048576
   requires len(out) == 0
-  ensures len(result) <= 3 * (hi - lo)
+  ensures usize(len(out)) <= 4 * (hi - lo)
 {
-  let mut text: String = move out;
-  let mut i: i64 = lo;
+  let mut i: usize = lo;
   while i < hi
     invariant lo <= i && i <= hi
-    invariant len(text) <= 3 * (i - lo)
+    invariant usize(len(out)) <= 4 * (i - lo)
     decreases hi - i
   {
-    let u: i64 = i64(h[i]);
-    let mut c: i64 = u;
+    let u: u32 = u32(h[i]);
+    let mut c: u32 = u;
     if 55296 <= u && u <= 56319 && i + 1 < hi {
-      let w: i64 = i64(h[i + 1]);
+      let w: u32 = u32(h[i + 1]);
       if 56320 <= w && w <= 57343 {
         c = 65536 + (u - 55296) * 1024 + (w - 56320);
         i = i + 1;
@@ -165,62 +163,64 @@ fn push_units(take out: String, h: [u16], lo: i64, hi: i64) -> String ! alloc
     if 55296 <= c && c <= 57343 {
       c = 65533;
     }
-    text = string_push_char(move text, c);
+    out = string_push_char(move out, char(c));
     i = i + 1;
   }
-  return move text;
 }
 
 // `head` is `text.slice(max(0, start - 600), start)`.
 fn sentence_in(head: [u16]) -> String ! alloc
   requires len(head) <= 600
 {
-  let m: i64 = len(head);
+  let m: usize = len(head);
   // .replace(GROUP, ' ')
-  let mut h: [u16] = alloc(m, 0);
-  let mut k: i64 = 0;
-  let mut i: i64 = 0;
+  let mut h: [u16] = alloc(i64(m), 0);
+  let mut k: usize = 0;
+  let mut i: usize = 0;
   while i < m
-    invariant 0 <= k && k <= i && i <= m && len(h) == m
+    invariant k <= i && i <= m && len(h) == m
     decreases m - i
   {
-    let mut e: i64 = -1;
+    let mut group: Option<usize> = None;
     if head[i] == 91 {
-      e = group_end(head, i);
+      group = group_end(head, i);
     }
-    if e >= 0 {
-      h[k] = 32;
-      i = e;
-    } else {
-      h[k] = head[i];
-      i = i + 1;
+    match group {
+      Some(e) => {
+        h[k] = 32;
+        i = e;
+      }
+      None => {
+        h[k] = head[i];
+        i = i + 1;
+      }
     }
     k = k + 1;
   }
   // .replace(/[\s.!?。]+$/, '')
-  let mut end: i64 = k;
-  while end > 0 && (js_space(i64(h[end - 1])) || stop(i64(h[end - 1])))
-    invariant 0 <= end && end <= k
+  let mut end: usize = k;
+  while end > 0 && (js_space(u16(h[end - 1])) || stop(u16(h[end - 1])))
+    invariant end <= k
     decreases end
   {
     end = end - 1;
   }
   // the last of `.!?。\n`
-  let mut lo: i64 = end;
-  while lo > 0 && !(stop(i64(h[lo - 1])) || h[lo - 1] == 10)
-    invariant 0 <= lo && lo <= end
+  let mut lo: usize = end;
+  while lo > 0 && !(stop(u16(h[lo - 1])) || h[lo - 1] == 10)
+    invariant lo <= end
     decreases lo
   {
     lo = lo - 1;
   }
   // .trim().slice(-300)
-  while lo < end && js_space(i64(h[lo]))
-    invariant 0 <= lo && lo <= end
+  while lo < end && js_space(u16(h[lo]))
+    invariant lo <= end
     decreases end - lo
   {
     lo = lo + 1;
   }
-  while end > lo && js_space(i64(h[end - 1]))
+  while end > lo && js_space(u16(h[end - 1]))
     invariant lo <= end && end <= k
     decreases end
   {
@@ -229,52 +229,54 @@ fn sentence_in(head: [u16]) -> String ! alloc
   if end - lo > 300 {
     lo = end - 300;
   }
-  return push_units(string_with_capacity(3 * (end - lo)), h, lo, end);
+  let mut out: String = string_with_capacity(i64(3 * (end - lo)));
+  push_units(inout out, h, lo, end);
+  return move out;
 }
 
-pub fn sentence_before(text: [u16], start: i64) -> String ! alloc
-  requires start >= 0
+pub fn sentence_before(text: [u16], start: usize) -> String ! alloc
+  requires len(text) <= 17179869184
 {
-  let n: i64 = len(text);
-  let mut b: i64 = start;
+  let n: usize = len(text);
+  let mut b: usize = start;
   if b > n {
     b = n;
   }
-  let mut a: i64 = start - 600;
-  if a < 0 {
-    a = 0;
+  let mut a: usize = 0;
+  if start > 600 {
+    a = start - 600;
   }
   if a > b {
     a = b;
   }
-  return sentence_in(subview(text, a, b));
+  return sentence_in(subview(text, i64(a), i64(b)));
 }
 
 // ---------------------------------------------------------------- tomlString (backend/skills-off.ts)
-fn hex_digit(d: i64) -> i64
-  requires 0 <= d && d <= 15
-  ensures 48 <= result && result <= 102
+fn hex_digit(d: u8) -> char
+  requires d <= 15
+  ensures '0' <= result && result <= 'f'
 {
   if d < 10 {
-    return 48 + d;
+    return char(48 + d);
   }
-  return 87 + d;
+  return char(87 + d);
 }
 
 pub fn toml_string(value: str) -> String ! alloc
   requires len(value) <= 17179869184
 {
-  let n: i64 = len(value);
-  let mut out: String = string_with_capacity(n + 2);
-  out = string_push_char(move out, 34);
-  let mut run: i64 = 0;
-  let mut i: i64 = 0;
+  let n: usize = len(value);
+  let mut out: String = string_with_capacity(i64(n + 2));
+  out = string_push_char(move out, '"');
+  let mut run: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= run && run <= i && i <= n && is_char_boundary(value, run)
-    invariant len(out) <= 1 + 6 * run
+    invariant run <= i && i <= n && is_char_boundary(value, i64(run))
+    invariant usize(len(out)) <= 1 + 6 * run
     decreases n - i
   {
-    let c: i64 = value[i];
+    let c: u8 = u8(value[i]);
     if c == 92 || c == 34 || c < 32 || c == 127 {
       out = string_push_str(move out, subview(value, run, i));
       if c == 92 {
@@ -289,39 +291,39 @@ pub fn toml_string(value: str) -> String ! alloc
         out = string_push_str(move out, "\\t");
       } else {
         out = string_push_str(move out, "\\u00");
-        out = string_push_char(move out, hex_digit(c >> 4));
-        out = string_push_char(move out, hex_digit(c & 15));
+        out = string_push_char(move out, hex_digit(u8(i64(c) >> 4)));
+        out = string_push_char(move out, hex_digit(u8(i64(c) & 15)));
       }
       run = i + 1;
     }
     i = i + 1;
   }
   out = string_push_str(move out, subview(value, run, n));
-  out = string_push_char(move out, 34);
+  out = string_push_char(move out, '"');
   return move out;
 }
 
 // ---------------------------------------------------------------- stripUnsafeText (logic/lair-link.ts)
 // UNSAFE_TEXT at `i`: C0 but tab, line feed and carriage return; DEL and C1 (U+007F-009F); U+061C; U+200E-200F;
 // U+202A-202E; U+2066-2069. The byte length of the character, or 0.
-fn unsafe_at(s: str, i: i64) -> i64
-  requires 0 <= i && i < len(s)
-  ensures 0 <= result && result <= 3 && i + result <= len(s)
+fn unsafe_at(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && result <= len(s) - i
   ensures result == 1 ==> s[i] < 128
   ensures result >= 2 ==> s[i] >= 192
-  ensures result > 0 ==> is_char_boundary(s, i + result)
+  ensures result > 0 ==> is_char_boundary(s, i64(i + result))
 {
-  let n: i64 = len(s);
-  let c: i64 = s[i];
+  let n: usize = len(s);
+  let c: u8 = u8(s[i]);
   if (c < 32 && c != 9 && c != 10 && c != 13) || c == 127 {
     return 1;
   }
-  if i + 1 < n && ((c == 194 && 128 <= s[i + 1] && s[i + 1] <= 159) || (c == 216 && s[i + 1] == 156)) {
+  if n - i > 1 && ((c == 194 && 128 <= s[i + 1] && s[i + 1] <= 159) || (c == 216 && s[i + 1] == 156)) {
     return 2;
   }
-  if i + 2 < n && c == 226 {
-    let d: i64 = s[i + 1];
-    let e: i64 = s[i + 2];
+  if n - i > 2 && c == 226 {
+    let d: u8 = u8(s[i + 1]);
+    let e: u8 = u8(s[i + 2]);
     if (d == 128 && (e == 142 || e == 143 || (170 <= e && e <= 174))) || (d == 129 && 166 <= e && e <= 169) {
       return 3;
     }
@@ -333,15 +335,15 @@ pub fn strip_unsafe_text(text: str) -> String ! alloc
   requires len(text) <= 17179869184
   ensures len(result) <= len(text)
 {
-  let n: i64 = len(text);
-  let mut out: String = string_with_capacity(n);
-  let mut run: i64 = 0;
-  let mut i: i64 = 0;
+  let n: usize = len(text);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut run: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= run && run <= i && i <= n && len(out) <= run && is_char_boundary(text, run)
+    invariant run <= i && i <= n && usize(len(out)) <= run && is_char_boundary(text, i64(run))
     decreases n - i
   {
-    let w: i64 = unsafe_at(text, i);
+    let w: usize = unsafe_at(text, i);
     if w > 0 {
       out = string_push_str(move out, subview(text, run, i));
       i = i + w;
@@ -356,53 +358,53 @@ pub fn strip_unsafe_text(text: str) -> String ! alloc
 
 // ---------------------------------------------------------------- base64 (web/util.ts, logic/lair-link.ts)
 // The base64url alphabet: A-Z a-z 0-9 - _.
-fn b64_char(v: i64) -> i64
-  requires 0 <= v && v <= 63
-  ensures 45 <= result && result <= 122
+fn b64_char(v: usize) -> char
+  requires v <= 63
+  ensures '-' <= result && result <= 'z'
 {
   if v < 26 {
-    return 65 + v;
+    return char(u8(65 + v));
   }
   if v < 52 {
-    return 71 + v;
+    return char(u8(71 + v));
   }
   if v < 62 {
-    return v - 4;
+    return char(u8(v - 4));
   }
   if v == 62 {
-    return 45;
+    return '-';
   }
-  return 95;
+  return '_';
 }
 
 // `btoa(binary of the UTF-8 bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')`.
 pub fn base64url_encode(text: str) -> String ! alloc
   requires len(text) <= 17179869184
 {
-  let n: i64 = len(text);
-  let mut out: String = string_with_capacity((4 * n + 2) / 3);
-  let mut i: i64 = 0;
-  while i + 3 <= n
-    invariant 0 <= i && i <= n
-    invariant len(out) <= 2 * i
+  let n: usize = len(text);
+  let mut out: String = string_with_capacity(i64((4 * n + 2) / 3));
+  let mut i: usize = 0;
+  while n - i >= 3
+    invariant i <= n
+    invariant usize(len(out)) <= 6 * i
     decreases n - i
   {
-    let x: i64 = (text[i] << 16) | (text[i + 1] << 8) | text[i + 2];
-    out = string_push_char(move out, b64_char(x >> 18));
-    out = string_push_char(move out, b64_char((x >> 12) & 63));
-    out = string_push_char(move out, b64_char((x >> 6) & 63));
-    out = string_push_char(move out, b64_char(x & 63));
+    let x: i64 = (i64(text[i]) << 16) | (i64(text[i + 1]) << 8) | i64(text[i + 2]);
+    out = string_push_char(move out, b64_char(usize(x >> 18)));
+    out = string_push_char(move out, b64_char(usize((x >> 12) & 63)));
+    out = string_push_char(move out, b64_char(usize((x >> 6) & 63)));
+    out = string_push_char(move out, b64_char(usize(x & 63)));
     i = i + 3;
   }
   if n - i == 1 {
-    let x: i64 = text[i] << 16;
-    out = string_push_char(move out, b64_char(x >> 18));
-    out = string_push_char(move out, b64_char((x >> 12) & 63));
+    let x: i64 = i64(text[i]) << 16;
+    out = string_push_char(move out, b64_char(usize(x >> 18)));
+    out = string_push_char(move out, b64_char(usize((x >> 12) & 63)));
   } else if n - i == 2 {
-    let x: i64 = (text[i] << 16) | (text[i + 1] << 8);
-    out = string_push_char(move out, b64_char(x >> 18));
-    out = string_push_char(move out, b64_char((x >> 12) & 63));
-    out = string_push_char(move out, b64_char((x >> 6) & 63));
+    let x: i64 = (i64(text[i]) << 16) | (i64(text[i + 1]) << 8);
+    out = string_push_char(move out, b64_char(usize(x >> 18)));
+    out = string_push_char(move out, b64_char(usize((x >> 12) & 63)));
+    out = string_push_char(move out, b64_char(usize((x >> 6) & 63)));
   }
   return move out;
 }
@@ -414,26 +416,36 @@ pub fn encode_config_text(text: str) -> String ! alloc
   return base64url_encode(text);
 }
 
-// The 6-bit value of a body character after the replaces (` ` and `-` are `+`, `_` is `/`), or -1.
-fn sextet(c: i64) -> i64
-  ensures -1 <= result && result <= 63
+// The 6-bit value of a body character after the replaces (` ` and `-` are `+`, `_` is `/`).
+fn sextet(c: u8) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) <= 63
 {
   if 65 <= c && c <= 90 {
-    return c - 65;
+    return Some(usize(c - 65));
   }
   if 97 <= c && c <= 122 {
-    return c - 71;
+    return Some(usize(c - 71));
   }
   if 48 <= c && c <= 57 {
-    return c + 4;
+    return Some(usize(c + 4));
   }
   if c == 43 || c == 32 || c == 45 {
-    return 62;
+    return Some(62);
   }
   if c == 47 || c == 95 {
-    return 63;
+    return Some(63);
   }
-  return -1;
+  return None;
+}
+
+// The value of a body character the first loop of decode_config_text accepted.
+fn six(c: u8) -> usize
+  ensures result <= 63
+{
+  match sextet(c) {
+    Some(v) => { return v; }
+    None => { return 0; }
+  }
 }
 
 // TextDecoder('utf-8', { fatal: true }) on the bytes after the BOM: the text, or None on invalid UTF-8.
@@ -451,39 +463,40 @@ fn text_of(b: [u8]) -> Option<String> ! alloc
 pub fn decode_config_text(text: str) -> Option<String> ! alloc
   requires len(text) <= 17179869184
 {
-  let mut n: i64 = len(text);
+  let mut n: usize = len(text);
   while n > 0 && text[n - 1] == 61
-    invariant 0 <= n && n <= len(text)
+    invariant n <= len(text)
     decreases n
   {
     n = n - 1;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n
-    invariant 0 <= k && k <= n
+    invariant k <= n
     decreases n - k
   {
-    if sextet(text[k]) < 0 {
-      return None;
+    match sextet(u8(text[k])) {
+      Some(v) => {}
+      None => { return None; }
     }
     k = k + 1;
   }
   if n % 4 == 1 {
     return None;
   }
-  let mut tail: i64 = 0;
+  let mut tail: usize = 0;
   if n % 4 != 0 {
     tail = n % 4 - 1;
   }
-  let m: i64 = n / 4 * 3 + tail;
-  let mut buf: [u8] = alloc(m, 0);
-  let mut i: i64 = 0;
-  let mut o: i64 = 0;
-  while i + 4 <= n
-    invariant 0 <= i && i <= n && i % 4 == 0 && o == i / 4 * 3 && len(buf) == m
+  let m: usize = n / 4 * 3 + tail;
+  let mut buf: [u8] = alloc(i64(m), 0);
+  let mut i: usize = 0;
+  let mut o: usize = 0;
+  while n - i >= 4
+    invariant i <= n && i % 4 == 0 && o == i / 4 * 3 && len(buf) == m
     decreases n - i
   {
-    let x: i64 = (sextet(text[i]) << 18) | (sextet(text[i + 1]) << 12) | (sextet(text[i + 2]) << 6) | sextet(text[i + 3]);
+    let x: i64 = (i64(six(u8(text[i]))) << 18) | (i64(six(u8(text[i + 1]))) << 12) | (i64(six(u8(text[i + 2]))) << 6) | i64(six(u8(text[i + 3])));
     buf[o] = (x >> 16) & 255;
     buf[o + 1] = (x >> 8) & 255;
     buf[o + 2] = x & 255;
@@ -491,38 +504,38 @@ pub fn decode_config_text(text: str) -> Option<String> ! alloc
     o = o + 3;
   }
   if n - i >= 2 {
-    let x: i64 = (sextet(text[i]) << 18) | (sextet(text[i + 1]) << 12);
+    let x: i64 = (i64(six(u8(text[i]))) << 18) | (i64(six(u8(text[i + 1]))) << 12);
     buf[o] = (x >> 16) & 255;
     if n - i == 3 {
-      buf[o + 1] = ((x | (sextet(text[i + 2]) << 6)) >> 8) & 255;
+      buf[o + 1] = ((x | (i64(six(u8(text[i + 2]))) << 6)) >> 8) & 255;
     }
   }
-  let mut from: i64 = 0;
+  let mut from: usize = 0;
   if m >= 3 && buf[0] == 239 && buf[1] == 187 && buf[2] == 191 {
     from = 3;
   }
-  return text_of(subview(buf, from, m));
+  return text_of(subview(buf, i64(from), i64(m)));
 }
 
 // ---------------------------------------------------------------- sessionTitleProblem (backend/inputs/sessions.ts)
-pub const SESSION_TITLE_MAX: i64 = 80;
+pub const SESSION_TITLE_MAX: usize = 80;
 
 // CONTROL_CHARS (backend/inputs/common.ts): U+0000-001F, U+007F-009F, U+2028, U+2029.
 fn has_control(s: str) -> bool {
-  let n: i64 = len(s);
-  let mut i: i64 = 0;
+  let n: usize = len(s);
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= i && i <= n
+    invariant i <= n
     decreases n - i
   {
-    let c: i64 = s[i];
+    let c: u8 = u8(s[i]);
     if c < 32 || c == 127 {
       return true;
     }
-    if c == 194 && i + 1 < n && 128 <= s[i + 1] && s[i + 1] <= 159 {
+    if c == 194 && n - i > 1 && 128 <= s[i + 1] && s[i + 1] <= 159 {
       return true;
     }
-    if c == 226 && i + 2 < n && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
+    if c == 226 && n - i > 2 && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
       return true;
     }
     i = i + 1;
@@ -530,38 +543,40 @@ fn has_control(s: str) -> bool {
   return false;
 }
 
-pub fn session_title_problem(title: str) -> bool {
+pub fn session_title_problem(title: str) -> bool
+  requires len(title) <= 17179869184
+{
   if has_control(title) {
     return true;
   }
   // trim()
-  let mut lo: i64 = 0;
+  let mut lo: usize = 0;
   while lo < len(title)
-    invariant 0 <= lo && lo <= len(title)
+    invariant lo <= len(title)
     decreases len(title) - lo
   {
-    let w: i64 = space_at(title, lo);
+    let w: usize = space_at(title, lo);
     if w == 0 {
       break;
     }
     lo = lo + w;
   }
-  let mut hi: i64 = len(title);
+  let mut hi: usize = len(title);
   while hi > lo
     invariant lo <= hi && hi <= len(title)
     decreases hi
   {
-    let w: i64 = space_before(title, hi);
+    let w: usize = space_before(title, hi);
     if w == 0 || hi - w < lo {
       break;
     }
     hi = hi - w;
   }
   // .length in UTF-16 units: one per character, two for a 4-byte one
-  let mut units: i64 = 0;
-  let mut k: i64 = lo;
+  let mut units: usize = 0;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k && k <= hi && 0 <= units && units <= 2 * (k - lo)
+    invariant lo <= k && k <= hi && hi <= len(title) && units <= 2 * (k - lo)
     decreases hi - k
   {
     if title[k] < 128 || title[k] >= 192 {
@@ -576,7 +591,7 @@ pub fn session_title_problem(title: str) -> bool {
 }
 
 // ---------------------------------------------------------------- redactPasswordQuery (desktop/browser/net-redact.ts)
-fn lower(c: i64) -> i64 {
+fn lower(c: u8) -> u8 {
   if 65 <= c && c <= 90 {
     return c + 32;
   }
@@ -584,19 +599,19 @@ fn lower(c: i64) -> i64 {
 }
 
 // s[at..at + len(lit)] equals the lower-case ASCII `lit` with ASCII case folding (`/i` without `u`).
-fn ci_at(s: str, at: i64, hi: i64, lit: str) -> bool
-  requires 0 <= at && at <= hi && hi <= len(s) && len(lit) <= 8
+fn ci_at(s: str, at: usize, hi: usize, lit: str) -> bool
+  requires at <= hi && hi <= len(s) && len(lit) <= 32
 {
-  let l: i64 = len(lit);
-  if at + l > hi {
+  let l: usize = len(lit);
+  if l > hi - at {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < l
-    invariant 0 <= k && k <= l
+    invariant k <= l
     decreases l - k
   {
-    if lower(s[at + k]) != lit[k] {
+    if lower(u8(s[at + k])) != lit[k] {
       return false;
     }
     k = k + 1;
@@ -605,12 +620,12 @@ fn ci_at(s: str, at: i64, hi: i64, lit: str) -> bool
 }
 
 // s[lo..hi] holds password, passwd, passcode or pwd.
-fn has_word(s: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && hi <= len(s)
+fn has_word(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
 {
-  let mut k: i64 = lo;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k
+    invariant lo <= k && k <= hi
     decreases hi - k
   {
     if ci_at(s, k, hi, "password") || ci_at(s, k, hi, "passwd") || ci_at(s, k, hi, "passcode") || ci_at(s, k, hi, "pwd") {
@@ -622,12 +637,12 @@ fn has_word(s: str, lo: i64, hi: i64) -> bool
 }
 
 // The end of the run from `i` of `[^=&#\s]` (key) or `[^&#\s]` (value).
-fn run_end(s: str, i: i64, key: bool) -> i64
-  requires 0 <= i && i <= len(s)
+fn run_end(s: str, i: usize, key: bool) -> usize
+  requires i <= len(s)
   ensures i <= result && result <= len(s)
   ensures result < len(s) ==> s[result] < 128 || s[result] >= 192
 {
-  let mut k: i64 = i;
+  let mut k: usize = i;
   while k < len(s) && s[k] != 38 && s[k] != 35 && !(key && s[k] == 61) && space_at(s, k) == 0
     invariant i <= k && k <= len(s)
     decreases len(s) - k
@@ -642,19 +657,19 @@ fn run_end(s: str, i: i64, key: bool) -> i64
 pub fn redact_password_query(url: str) -> String ! alloc
   requires len(url) <= 17179869184
 {
-  let n: i64 = len(url);
-  let mut out: String = string_with_capacity(n);
-  let mut run: i64 = 0;
-  let mut i: i64 = 0;
+  let n: usize = len(url);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut run: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= run && run <= i && i <= n && is_char_boundary(url, run)
-    invariant len(out) <= 4 * run
+    invariant run <= i && i <= n && is_char_boundary(url, i64(run))
+    invariant usize(len(out)) <= 4 * run
     decreases n - i
   {
     if url[i] == 63 || url[i] == 38 {
-      let q: i64 = run_end(url, i + 1, true);
+      let q: usize = run_end(url, i + 1, true);
       if q < n && url[q] == 61 && (has_word(url, i + 1, q) || (q - (i + 1) == 4 && ci_at(url, i + 1, q, "pass"))) {
-        let v: i64 = run_end(url, q + 1, false);
+        let v: usize = run_end(url, q + 1, false);
         out = string_push_str(move out, subview(url, run, q + 1));
         out = string_push_str(move out, "***");
         run = v;
@@ -665,5 +680,250 @@ pub fn redact_password_query(url: str) -> String ! alloc
     i = i + 1;
   }
   out = string_push_str(move out, subview(url, run, n));
+  return move out;
+}
+
+// ---------------------------------------------------------------- redactUrlQuery (desktop/browser/net-redact.ts)
+// The first `c` in s[lo..hi].
+fn byte_pos(s: str, lo: usize, hi: usize, c: u8) -> Option<usize>
+  requires lo <= hi && hi <= len(s)
+  ensures is_some(result) ==> lo <= some_val(result) && some_val(result) < hi && s[some_val(result)] == i64(c)
+  ensures (forall q in i64(lo)..i64(hi): s[q] != i64(c)) ==> !is_some(result)
+{
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    if s[k] == c {
+      return Some(k);
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+// `[\w-]` without the `u` flag: ASCII only.
+fn name_byte(c: u8) -> bool {
+  return (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) || c == 95 || c == 45;
+}
+
+// s[lo..hi] is the lower-case ASCII `lit` with ASCII case folding.
+fn ci_word(s: str, lo: usize, hi: usize, lit: str) -> bool
+  requires lo <= hi && hi <= len(s) && len(lit) <= 32
+{
+  return hi - lo == len(lit) && ci_at(s, lo, hi, lit);
+}
+
+// The word alternatives of SECRET_QUERY that may follow a `[\w-]*[_-]` prefix.
+fn secret_word(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  return ci_word(s, lo, hi, "token") || ci_word(s, lo, hi, "key") || ci_word(s, lo, hi, "secret")
+    || ci_word(s, lo, hi, "auth") || ci_word(s, lo, hi, "authorization") || ci_word(s, lo, hi, "session")
+    || ci_word(s, lo, hi, "sessionid") || ci_word(s, lo, hi, "sid") || ci_word(s, lo, hi, "code")
+    || ci_word(s, lo, hi, "sig") || ci_word(s, lo, hi, "signature") || ci_word(s, lo, hi, "credential")
+    || ci_word(s, lo, hi, "otp") || ci_word(s, lo, hi, "jwt") || ci_word(s, lo, hi, "password")
+    || ci_word(s, lo, hi, "passwd") || ci_word(s, lo, hi, "passcode") || ci_word(s, lo, hi, "pwd")
+    || ci_word(s, lo, hi, "pass") || ci_word(s, lo, hi, "apikey");
+}
+
+// The alternatives of SECRET_QUERY that must be the whole name.
+fn secret_compound(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  return ci_word(s, lo, hi, "accesstoken") || ci_word(s, lo, hi, "refreshtoken") || ci_word(s, lo, hi, "idtoken")
+    || ci_word(s, lo, hi, "authcode") || ci_word(s, lo, hi, "authorizationcode")
+    || ci_word(s, lo, hi, "verificationcode") || ci_word(s, lo, hi, "clientsecret");
+}
+
+// SECRET_QUERY.test(name). No word holds `_` or `-`, so the word of the first alternative is the part after the last one.
+fn secret_query_name(name: str) -> bool {
+  let n: usize = len(name);
+  if secret_compound(name, 0, n) {
+    return true;
+  }
+  let mut cut: usize = n;
+  while cut > 0 && name[cut - 1] != 95 && name[cut - 1] != 45
+    invariant cut <= n
+    decreases cut
+  {
+    cut = cut - 1;
+  }
+  if !secret_word(name, cut, n) {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < cut
+    invariant k <= cut && cut <= n
+    decreases cut - k
+  {
+    if !name_byte(u8(name[k])) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn hex_value(c: u8) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) <= 15
+{
+  if 48 <= c && c <= 57 {
+    return Some(usize(c - 48));
+  }
+  if 65 <= c && c <= 70 {
+    return Some(usize(c - 55));
+  }
+  if 97 <= c && c <= 102 {
+    return Some(usize(c - 87));
+  }
+  return None;
+}
+
+// decodeURIComponent(name); None where it throws (a `%` without two hex digits, or bytes that are not UTF-8).
+fn decode_name(name: str) -> Option<String> ! alloc
+  requires len(name) <= 17179869184
+{
+  let n: usize = len(name);
+  let mut buf: [u8] = alloc(i64(n), 0);
+  let mut k: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant k <= i && i <= n && len(buf) == n
+    decreases n - i
+  {
+    if name[i] == 37 {
+      if n - i < 3 {
+        return None;
+      }
+      match hex_value(u8(name[i + 1])) {
+        Some(h) => {
+          match hex_value(u8(name[i + 2])) {
+            Some(l) => { buf[k] = i64(h * 16 + l); }
+            None => { return None; }
+          }
+        }
+        None => { return None; }
+      }
+      i = i + 3;
+    } else {
+      buf[k] = i64(name[i]);
+      i = i + 1;
+    }
+    k = k + 1;
+  }
+  return text_of(subview(buf, 0, i64(k)));
+}
+
+// The test of the replace callback: the name is decoded only when it holds `%`, and stays raw when decoding throws.
+fn masked_name(name: str) -> bool ! alloc
+  requires len(name) <= 17179869184
+{
+  match byte_pos(name, 0, len(name), 37) {
+    Some(p) => {
+      match decode_name(name) {
+        Some(decoded) => { return secret_query_name(decoded); }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return secret_query_name(name);
+}
+
+// s[lo..hi] holds a JS `\s` character.
+fn has_space(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    if space_at(s, k) > 0 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// QUERY_PAIR on the `&` segment url[lo..hi]: where its `=` is, when the value is to be masked.
+fn pair_mask(url: str, lo: usize, hi: usize) -> Option<usize> ! alloc
+  requires lo <= hi && hi <= len(url) && len(url) <= 17179869184
+  requires is_char_boundary(url, i64(lo))
+  ensures is_some(result) ==> lo < some_val(result) && some_val(result) < hi && url[some_val(result)] == 61
+{
+  match byte_pos(url, lo, hi, 61) {
+    Some(eq) => {
+      if eq > lo && !has_space(url, lo, eq) && masked_name(subview(url, lo, eq)) {
+        return Some(eq);
+      }
+      return None;
+    }
+    None => { return None; }
+  }
+}
+
+// redactUrlQuery, appended to `out`. Text between masked values is copied in one piece.
+fn redact_query_into(url: str, inout out: String) -> () ! alloc
+  requires len(url) <= 17179869184 && len(out) == 0
+  ensures (forall q in 0..len(url): url[q] != 63) ==> len(out) == len(url)
+{
+  let n: usize = len(url);
+  let mut query: usize = 0;
+  match byte_pos(url, 0, n, 63) {
+    Some(q) => { query = q; }
+    None => {
+      out = string_push_str(move out, url);
+      return;
+    }
+  }
+  let mut end: usize = n;
+  match byte_pos(url, 0, n, 35) {
+    Some(f) => {
+      if f < query {
+        out = string_push_str(move out, url);
+        return;
+      }
+      end = f;
+    }
+    None => {}
+  }
+  let mut run: usize = 0;
+  let mut lo: usize = query + 1;
+  while lo <= end
+    invariant run <= n && end <= n && lo <= end + 1 && run <= lo && run <= end
+    invariant 1 <= lo && url[query] == 63 && query < n
+    invariant lo <= end ==> is_char_boundary(url, i64(lo))
+    invariant is_char_boundary(url, i64(run))
+    invariant usize(len(out)) <= 4 * run
+    decreases end + 1 - lo
+  {
+    let mut hi: usize = end;
+    match byte_pos(url, lo, end, 38) {
+      Some(a) => { hi = a; }
+      None => {}
+    }
+    match pair_mask(url, lo, hi) {
+      Some(eq) => {
+        out = string_push_str(move out, subview(url, run, eq + 1));
+        out = string_push_str(move out, "***");
+        run = hi;
+      }
+      None => {}
+    }
+    lo = hi + 1;
+  }
+  out = string_push_str(move out, subview(url, run, n));
+}
+
+pub fn redact_url_query(url: str) -> String ! alloc
+  requires len(url) <= 17179869184
+  ensures (forall q in 0..len(url): url[q] != 63) ==> len(result) == len(url)
+{
+  let mut out: String = string_with_capacity(i64(len(url)));
+  redact_query_into(url, inout out);
   return move out;
 }
