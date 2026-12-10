@@ -1,192 +1,368 @@
-// LMAP-DP: Lair 2b94c19e src/backend/ai-targets-input.ts, the pure half — targetEngineIds, enginesWithModel and the
-// verdicts of aiTargetEngines (metered, limitsApplicable of the default and each extra account, removed -> state /
-// available / ready override) — ported from hand/aitgtin.rs with the same functions in the same order.
-// `retired_index` and the engine code numbering are copied unchanged from bench/l3/mcpusable (LMAP-CB).
-// Codes (as the hand header): engine = the ENGINE_IDS position (codex 0, claude 1, agy 2, grok 3, opencode 4, kiro 5,
-// qwen 6, gemini 7, copilot 8, cursor 9); account / auth kind = 0 other or absent, 1 'api-key', 2 'bedrock'.
-// Default account flag bits: 1 metered, 2 limitsApplicable, 4 removed (state / available), 8 ready forced false.
+// LMAP-DP, re-pinned and re-shaped by LMAP-AAP: Lair dc75b4738 src/backend/ai-targets-input.ts, the pure half —
+// targetEngineIds, hasDelegableExtraAccount, enginesWithModel and the verdicts of aiTargetEngines (metered,
+// limitsApplicable of the default and each extra account, removed -> state / available / ready override). Ported from
+// hand/aitgtin.rs with the same types and functions in the same order. `engine_id`, `retired_position` and
+// `retired_index` are copied unchanged from bench/l3/threadslot (LMAP-AAF).
 
-const ENGINES: i64 = 10;
-const RETIRED: i64 = 0;
-const KIND_API_KEY: i64 = 1;
-const KIND_BEDROCK: i64 = 2;
+// ENGINE_IDS, in its order
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
 
-// ---------------------------------------------------------------- engines.ts isRetiredEngine (copied from LMAP-CB)
-// the RETIRED_ENGINE_IDS position of value, -1 when not retired (isRetiredEngine is `retired_index(..) >= 0`)
-pub fn retired_index(is_string: bool, value: str) -> i64
-  ensures !is_string ==> result == -1
-  ensures result == -1
+// an account / auth kind string: 'api-key', 'bedrock', any other string (absent is None)
+pub enum AuthKind { ApiKey, Bedrock, Other }
+
+// EngineEnabled, one field per engine in ENGINE_IDS order
+pub struct EngineEnabled {
+  codex: bool,
+  claude: bool,
+  agy: bool,
+  grok: bool,
+  opencode: bool,
+  kiro: bool,
+  qwen: bool,
+  gemini: bool,
+  copilot: bool,
+  cursor: bool
+}
+
+// one model id of an engine's model list, or of one of its accounts' model lists
+pub struct ModelRow {
+  id: String,
+  engine: Engine
+}
+
+// Pick<EngineAccount, 'engine'>
+pub struct AccountOwner {
+  engine: Engine
+}
+
+// the default account's verdicts: metered, limitsApplicable, removed (state 'removed', available false),
+// ready_off = policy.ready forced false (readyReason 'engine-login-removed')
+pub struct DefaultVerdict {
+  metered: bool,
+  limits_applicable: bool,
+  removed: bool,
+  ready_off: bool
+}
+
+// an extra account: account.provider set, account.providerInvalid, deps.authKind(account.id)
+pub struct ExtraAccount {
+  provider: bool,
+  provider_invalid: bool,
+  auth: Option<AuthKind>
+}
+
+// ---------------------------------------------------------------- contracts.ts tables
+fn engine_id(e: Engine) -> str
+  ensures len(result) >= 3 && len(result) <= 8
 {
-  // the table holds the RetiredEngineId placeholder 'none' and the walk covers the first RETIRED (0) entries
-  let names: [str; 1] = ["none"];
-  if !is_string {
-    return -1;
+  match e {
+    Engine::Codex => { return "codex"; }
+    Engine::Claude => { return "claude"; }
+    Engine::Agy => { return "agy"; }
+    Engine::Grok => { return "grok"; }
+    Engine::Opencode => { return "opencode"; }
+    Engine::Kiro => { return "kiro"; }
+    Engine::Qwen => { return "qwen"; }
+    Engine::Gemini => { return "gemini"; }
+    Engine::Copilot => { return "copilot"; }
+    Engine::Cursor => { return "cursor"; }
   }
-  let mut k: i64 = 0;
-  while k < RETIRED
-    invariant 0 <= k && k <= RETIRED
-    decreases RETIRED - k
+}
+
+// ---------------------------------------------------------------- engines.ts isRetiredEngine
+// the RETIRED_ENGINE_IDS position of value (the list is empty today; the walk stays)
+fn retired_position(value: str) -> Option<usize>
+  ensures !is_some(result)
+{
+  let names: [str; 0] = [""; 0];
+  let mut k: usize = 0;
+  while k < len(names)
+    invariant k <= len(names)
+    decreases len(names) - k
   {
     if string_eq(value, names[k]) {
-      return k;
+      return Some(k);
     }
     k = k + 1;
   }
-  return -1;
+  return None;
+}
+
+// isRetiredEngine(id); None = `id` is not a string
+pub fn retired_index(id: Option<String>) -> Option<usize>
+  ensures !is_some(result)
+{
+  match id {
+    Some(value) => { return retired_position(value); }
+    None => { return None; }
+  }
+}
+
+// ---------------------------------------------------------------- the ENGINE_IDS walk
+pub fn engine_at(k: usize) -> Engine
+  requires k < 10
+  ensures k == 0 ==> result == Engine::Codex
+  ensures k == 1 ==> result == Engine::Claude
+  ensures k == 2 ==> result == Engine::Agy
+  ensures k == 3 ==> result == Engine::Grok
+  ensures k == 4 ==> result == Engine::Opencode
+  ensures k == 5 ==> result == Engine::Kiro
+  ensures k == 6 ==> result == Engine::Qwen
+  ensures k == 7 ==> result == Engine::Gemini
+  ensures k == 8 ==> result == Engine::Copilot
+  ensures k == 9 ==> result == Engine::Cursor
+{
+  if k == 0 { return Engine::Codex; }
+  if k == 1 { return Engine::Claude; }
+  if k == 2 { return Engine::Agy; }
+  if k == 3 { return Engine::Grok; }
+  if k == 4 { return Engine::Opencode; }
+  if k == 5 { return Engine::Kiro; }
+  if k == 6 { return Engine::Qwen; }
+  if k == 7 { return Engine::Gemini; }
+  if k == 8 { return Engine::Copilot; }
+  return Engine::Cursor;
+}
+
+pub fn engine_pos(e: Engine) -> usize
+  ensures result < 10
+  ensures e == Engine::Codex ==> result == 0
+  ensures e == Engine::Claude ==> result == 1
+  ensures e == Engine::Agy ==> result == 2
+  ensures e == Engine::Grok ==> result == 3
+  ensures e == Engine::Opencode ==> result == 4
+  ensures e == Engine::Kiro ==> result == 5
+  ensures e == Engine::Qwen ==> result == 6
+  ensures e == Engine::Gemini ==> result == 7
+  ensures e == Engine::Copilot ==> result == 8
+  ensures e == Engine::Cursor ==> result == 9
+{
+  match e {
+    Engine::Codex => { return 0; }
+    Engine::Claude => { return 1; }
+    Engine::Agy => { return 2; }
+    Engine::Grok => { return 3; }
+    Engine::Opencode => { return 4; }
+    Engine::Kiro => { return 5; }
+    Engine::Qwen => { return 6; }
+    Engine::Gemini => { return 7; }
+    Engine::Copilot => { return 8; }
+    Engine::Cursor => { return 9; }
+  }
+}
+
+// enabled[id]
+pub fn enabled_at(enabled: EngineEnabled, e: Engine) -> bool
+  ensures e == Engine::Codex ==> result == enabled.codex
+  ensures e == Engine::Claude ==> result == enabled.claude
+  ensures e == Engine::Agy ==> result == enabled.agy
+  ensures e == Engine::Grok ==> result == enabled.grok
+  ensures e == Engine::Opencode ==> result == enabled.opencode
+  ensures e == Engine::Kiro ==> result == enabled.kiro
+  ensures e == Engine::Qwen ==> result == enabled.qwen
+  ensures e == Engine::Gemini ==> result == enabled.gemini
+  ensures e == Engine::Copilot ==> result == enabled.copilot
+  ensures e == Engine::Cursor ==> result == enabled.cursor
+{
+  match e {
+    Engine::Codex => { return enabled.codex; }
+    Engine::Claude => { return enabled.claude; }
+    Engine::Agy => { return enabled.agy; }
+    Engine::Grok => { return enabled.grok; }
+    Engine::Opencode => { return enabled.opencode; }
+    Engine::Kiro => { return enabled.kiro; }
+    Engine::Qwen => { return enabled.qwen; }
+    Engine::Gemini => { return enabled.gemini; }
+    Engine::Copilot => { return enabled.copilot; }
+    Engine::Cursor => { return enabled.cursor; }
+  }
 }
 
 // ---------------------------------------------------------------- targetEngineIds
-// enabled: the EngineEnabled record as 10 flags in ENGINE_IDS order. Result: the enabled, not retired engine codes.
-pub fn target_engine_ids(enabled: [i64]) -> Vec<i64> ! alloc
-  requires len(enabled) == ENGINES
-  ensures len(result) <= ENGINES
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < ENGINES && enabled[result[q]] != 0
-  ensures forall q in 1..len(result): result[q - 1] < result[q]
-  ensures (forall k in 0..ENGINES: enabled[k] != 0) ==> len(result) == ENGINES
+// the enabled, not retired engines in ENGINE_IDS order
+pub fn target_engine_ids(enabled: EngineEnabled) -> Vec<Engine> ! alloc
+  ensures len(result) <= 10
+  ensures forall q in 0..i64(len(result)): enabled_at(enabled, result[q])
+  ensures (enabled.codex && enabled.claude && enabled.agy && enabled.grok && enabled.opencode && enabled.kiro
+    && enabled.qwen && enabled.gemini && enabled.copilot && enabled.cursor) ==> len(result) == 10
+  ensures (!enabled.codex && !enabled.claude && !enabled.agy && !enabled.grok && !enabled.opencode && !enabled.kiro
+    && !enabled.qwen && !enabled.gemini && !enabled.copilot && !enabled.cursor) ==> len(result) == 0
 {
-  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut k: i64 = 0;
+  let mut out: Vec<Engine> = vec_new::<Engine>();
+  let mut k: usize = 0;
   while k < 10
-    invariant 0 <= k && k <= ENGINES && len(out) <= k
-    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < k && enabled[out[q]] != 0
-    invariant forall q in 1..len(out): out[q - 1] < out[q]
-    invariant (forall j in 0..ENGINES: enabled[j] != 0) ==> len(out) == k
+    invariant k <= 10 && len(out) <= k
+    invariant forall q in 0..i64(len(out)): enabled_at(enabled, out[q])
+    invariant (enabled.codex && enabled.claude && enabled.agy && enabled.grok && enabled.opencode && enabled.kiro
+      && enabled.qwen && enabled.gemini && enabled.copilot && enabled.cursor) ==> len(out) == k
+    invariant (!enabled.codex && !enabled.claude && !enabled.agy && !enabled.grok && !enabled.opencode && !enabled.kiro
+      && !enabled.qwen && !enabled.gemini && !enabled.copilot && !enabled.cursor) ==> len(out) == 0
     decreases 10 - k
   {
-    if retired_index(true, names[k]) < 0 && enabled[k] != 0 {
-      out = vec_push::<i64>(move out, k);
+    let e: Engine = engine_at(k);
+    let id: str = engine_id(e);
+    let mut retired: bool = false;
+    match retired_position(id) {
+      Some(r) => { retired = true; }
+      None => { retired = false; }
+    }
+    if !retired && enabled_at(enabled, e) {
+      out = vec_push::<Engine>(move out, e);
     }
     k = k + 1;
   }
   return move out;
 }
 
-// ---------------------------------------------------------------- enginesWithModel
-// model_ids[i] is an engine model id (views[e].models) owned by engine model_engine[i]; account_model_ids[i] an account
-// model id (views[e].accounts[..].models) owned by account_model_engine[i]. Result: the target engines (ENGINE_IDS
-// order) that have `model` in either list. One walk per list, one compare per item, skipped once that engine is found.
-pub fn engines_with_model(enabled: [i64], model: str, model_ids: Vec<String>, model_engine: [i64],
-                          account_model_ids: Vec<String>, account_model_engine: [i64]) -> Vec<i64> ! alloc
-  requires len(enabled) == ENGINES
-  requires len(model_engine) == len(model_ids) && len(account_model_engine) == len(account_model_ids)
-  requires forall i in 0..len(model_engine): 0 <= model_engine[i] && model_engine[i] < ENGINES
-  requires forall i in 0..len(account_model_engine): 0 <= account_model_engine[i] && account_model_engine[i] < ENGINES
-  ensures len(result) <= ENGINES
-  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < ENGINES && enabled[result[q]] != 0
-  ensures forall q in 1..len(result): result[q - 1] < result[q]
-  ensures (len(model_ids) == 0 && len(account_model_ids) == 0) ==> len(result) == 0
-  ensures (forall k in 0..ENGINES: enabled[k] == 0) ==> len(result) == 0
+// ---------------------------------------------------------------- hasDelegableExtraAccount
+// some account belongs to a target engine
+pub fn has_delegable_extra_account(enabled: EngineEnabled, accounts: Vec<AccountOwner>) -> bool ! alloc
+  ensures len(accounts) == 0 ==> !result
+  ensures (!enabled.codex && !enabled.claude && !enabled.agy && !enabled.grok && !enabled.opencode && !enabled.kiro
+    && !enabled.qwen && !enabled.gemini && !enabled.copilot && !enabled.cursor) ==> !result
 {
-  let targets: Vec<i64> = target_engine_ids(enabled);
-  let mut want: [bool] = alloc(10, false);
-  let mut q: i64 = 0;
+  let targets: Vec<Engine> = target_engine_ids(enabled);
+  let mut want: [bool; 10] = [false; 10];
+  let mut q: usize = 0;
   while q < len(targets)
-    invariant 0 <= q && q <= len(targets) && len(want) == ENGINES
-    invariant forall k in 0..ENGINES: want[k] ==> enabled[k] != 0
+    invariant q <= len(targets)
+    invariant len(targets) == 0 ==> (forall k in 0..10: !want[k])
     decreases len(targets) - q
   {
-    want[vec_get::<i64>(targets, q)] = true;
+    want[engine_pos(vec_get::<Engine>(targets, i64(q)))] = true;
     q = q + 1;
   }
-  let mut found: [bool] = alloc(10, false);
-  let mut i: i64 = 0;
-  while i < len(model_ids)
-    invariant 0 <= i && i <= len(model_ids) && len(found) == ENGINES && len(want) == ENGINES
-    invariant forall k in 0..ENGINES: want[k] ==> enabled[k] != 0
-    invariant forall k in 0..ENGINES: found[k] ==> want[k]
-    invariant len(model_ids) == 0 ==> (forall k in 0..ENGINES: !found[k])
-    decreases len(model_ids) - i
+  let mut i: usize = 0;
+  while i < len(accounts)
+    invariant i <= len(accounts)
+    decreases len(accounts) - i
   {
-    let e: i64 = model_engine[i];
-    if want[e] && !found[e] && string_eq(vec_get::<String>(model_ids, i), model) {
+    let a: ref AccountOwner = vec_get::<AccountOwner>(accounts, i64(i));
+    if want[engine_pos(a.engine)] {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- enginesWithModel
+// `rows` the model ids of every engine's model list, `account_rows` those of every account's list. Result: the target
+// engines (ENGINE_IDS order) that have `model` in either. One walk per list, one compare per row, skipped once that
+// engine is found.
+pub fn engines_with_model(enabled: EngineEnabled, model: str, rows: Vec<ModelRow>, account_rows: Vec<ModelRow>) -> Vec<Engine> ! alloc
+  ensures len(result) <= 10
+  ensures forall q in 0..i64(len(result)): enabled_at(enabled, result[q])
+  ensures (len(rows) == 0 && len(account_rows) == 0) ==> len(result) == 0
+  ensures (!enabled.codex && !enabled.claude && !enabled.agy && !enabled.grok && !enabled.opencode && !enabled.kiro
+    && !enabled.qwen && !enabled.gemini && !enabled.copilot && !enabled.cursor) ==> len(result) == 0
+{
+  let targets: Vec<Engine> = target_engine_ids(enabled);
+  let mut want: [bool; 10] = [false; 10];
+  let mut q: usize = 0;
+  while q < len(targets)
+    invariant q <= len(targets)
+    invariant (want[0] ==> enabled.codex) && (want[1] ==> enabled.claude) && (want[2] ==> enabled.agy)
+      && (want[3] ==> enabled.grok) && (want[4] ==> enabled.opencode) && (want[5] ==> enabled.kiro)
+      && (want[6] ==> enabled.qwen) && (want[7] ==> enabled.gemini) && (want[8] ==> enabled.copilot)
+      && (want[9] ==> enabled.cursor)
+    decreases len(targets) - q
+  {
+    want[engine_pos(vec_get::<Engine>(targets, i64(q)))] = true;
+    q = q + 1;
+  }
+  let mut found: [bool; 10] = [false; 10];
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows)
+    invariant forall k in 0..10: found[k] ==> want[k]
+    invariant len(rows) == 0 ==> (forall k in 0..10: !found[k])
+    decreases len(rows) - i
+  {
+    let row: ref ModelRow = vec_get::<ModelRow>(rows, i64(i));
+    let e: usize = engine_pos(row.engine);
+    let id: ref str = row.id;
+    if want[e] && !found[e] && string_eq(id, model) {
       found[e] = true;
     }
     i = i + 1;
   }
-  let mut j: i64 = 0;
-  while j < len(account_model_ids)
-    invariant 0 <= j && j <= len(account_model_ids) && len(found) == ENGINES && len(want) == ENGINES
-    invariant forall k in 0..ENGINES: want[k] ==> enabled[k] != 0
-    invariant forall k in 0..ENGINES: found[k] ==> want[k]
-    invariant (len(model_ids) == 0 && len(account_model_ids) == 0) ==> (forall k in 0..ENGINES: !found[k])
-    decreases len(account_model_ids) - j
+  let mut j: usize = 0;
+  while j < len(account_rows)
+    invariant j <= len(account_rows)
+    invariant forall k in 0..10: found[k] ==> want[k]
+    invariant (len(rows) == 0 && len(account_rows) == 0) ==> (forall k in 0..10: !found[k])
+    decreases len(account_rows) - j
   {
-    let e: i64 = account_model_engine[j];
-    if want[e] && !found[e] && string_eq(vec_get::<String>(account_model_ids, j), model) {
+    let row: ref ModelRow = vec_get::<ModelRow>(account_rows, i64(j));
+    let e: usize = engine_pos(row.engine);
+    let id: ref str = row.id;
+    if want[e] && !found[e] && string_eq(id, model) {
       found[e] = true;
     }
     j = j + 1;
   }
-  let mut out: Vec<i64> = vec_new::<i64>();
-  let mut k: i64 = 0;
+  let mut out: Vec<Engine> = vec_new::<Engine>();
+  let mut k: usize = 0;
   while k < 10
-    invariant 0 <= k && k <= ENGINES && len(out) <= k && len(found) == ENGINES
-    invariant forall p in 0..len(out): 0 <= out[p] && out[p] < k && enabled[out[p]] != 0
-    invariant forall p in 1..len(out): out[p - 1] < out[p]
-    invariant (len(model_ids) == 0 && len(account_model_ids) == 0) ==> len(out) == 0
-    invariant (forall m in 0..ENGINES: enabled[m] == 0) ==> len(out) == 0
+    invariant k <= 10 && len(out) <= k
+    invariant (want[0] ==> enabled.codex) && (want[1] ==> enabled.claude) && (want[2] ==> enabled.agy)
+      && (want[3] ==> enabled.grok) && (want[4] ==> enabled.opencode) && (want[5] ==> enabled.kiro)
+      && (want[6] ==> enabled.qwen) && (want[7] ==> enabled.gemini) && (want[8] ==> enabled.copilot)
+      && (want[9] ==> enabled.cursor)
+    invariant forall p in 0..10: found[p] ==> want[p]
+    invariant forall p in 0..i64(len(out)): enabled_at(enabled, out[p])
+    invariant (len(rows) == 0 && len(account_rows) == 0) ==> len(out) == 0
+    invariant (len(rows) == 0 && len(account_rows) == 0) ==> (forall p in 0..10: !found[p])
     decreases 10 - k
   {
     if found[k] {
-      out = vec_push::<i64>(move out, k);
+      out = vec_push::<Engine>(move out, engine_at(k));
     }
     k = k + 1;
   }
   return move out;
 }
 
-// ---------------------------------------------------------------- aiTargetEngines: the default account
-// account_kind: view.account?.kind; limits_on: deps.readsLimits(id); removed: deps.engineLogins?.[id]?.removed === true
-pub fn default_account_flags(account_kind: i64, limits_on: i64, removed: i64) -> i64
-  ensures 0 <= result && result < 16
-  ensures (account_kind == KIND_API_KEY || account_kind == KIND_BEDROCK) ==> band(result, 1) == 1
-  ensures (account_kind != KIND_API_KEY && account_kind != KIND_BEDROCK) ==> band(result, 1) == 0
-  ensures (limits_on != 0 && account_kind != KIND_API_KEY && account_kind != KIND_BEDROCK && removed == 0) ==> band(result, 2) == 2
-  ensures (limits_on == 0 || account_kind == KIND_API_KEY || account_kind == KIND_BEDROCK || removed != 0) ==> band(result, 2) == 0
-  ensures removed != 0 ==> band(result, 12) == 12
-  ensures removed == 0 ==> band(result, 12) == 0
+// ---------------------------------------------------------------- aiTargetEngines: the metered kinds
+// kind === 'api-key' || kind === 'bedrock'
+pub fn is_metered(kind: Option<AuthKind>) -> bool
+  ensures result == (is_some(kind) && some_val(kind) != AuthKind::Other)
 {
-  let metered: bool = account_kind == KIND_API_KEY || account_kind == KIND_BEDROCK;
-  let mut f: i64 = 0;
-  if metered {
-    f = f + 1;
+  match kind {
+    Some(k) => { return k != AuthKind::Other; }
+    None => { return false; }
   }
-  if limits_on != 0 && !metered && removed == 0 {
-    f = f + 2;
-  }
-  if removed != 0 {
-    f = f + 4 + 8;
-  }
-  return f;
+}
+
+// ---------------------------------------------------------------- aiTargetEngines: the default account
+// kind: view.account?.kind; limits_on: deps.readsLimits(id); removed: deps.engineLogins?.[id]?.removed === true
+pub fn default_account(kind: Option<AuthKind>, limits_on: bool, removed: bool) -> DefaultVerdict
+  ensures result.metered == (is_some(kind) && some_val(kind) != AuthKind::Other)
+  ensures result.limits_applicable == (limits_on && !result.metered && !removed)
+  ensures result.removed == removed
+  ensures result.ready_off == removed
+{
+  let metered: bool = is_metered(kind);
+  return DefaultVerdict { metered: metered, limits_applicable: limits_on && !metered && !removed, removed: removed, ready_off: removed };
 }
 
 // ---------------------------------------------------------------- aiTargetEngines: the extra accounts
-// account i: provider[i] (account.provider set), provider_invalid[i] (account.providerInvalid), auth_kind[i]
-// (deps.authKind(account.id)). Result: limitsApplicable per account, 0 / 1.
-pub fn extra_limits_applicable(limits_on: i64, provider: [i64], provider_invalid: [i64], auth_kind: [i64]) -> Vec<i64> ! alloc
-  requires len(provider_invalid) == len(provider) && len(auth_kind) == len(provider)
-  requires len(provider) <= 1099511627776
-  ensures len(result) == len(provider)
-  ensures forall q in 0..len(result): result[q] == 0 || result[q] == 1
-  ensures forall q in 0..len(result): (limits_on != 0 && provider[q] == 0 && provider_invalid[q] == 0 && auth_kind[q] != KIND_API_KEY && auth_kind[q] != KIND_BEDROCK) ==> result[q] == 1
-  ensures forall q in 0..len(result): (limits_on == 0 || provider[q] != 0 || provider_invalid[q] != 0 || auth_kind[q] == KIND_API_KEY || auth_kind[q] == KIND_BEDROCK) ==> result[q] == 0
+// limitsApplicable per account
+pub fn extra_limits_applicable(limits_on: bool, accounts: Vec<ExtraAccount>) -> Vec<bool> ! alloc
+  ensures len(result) == len(accounts)
+  ensures forall q in 0..i64(len(result)): result[q] == (limits_on && !accounts[q].provider && !accounts[q].provider_invalid && !(is_some(accounts[q].auth) && some_val(accounts[q].auth) != AuthKind::Other))
 {
-  let mut out: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout out, len(provider));
-  let mut i: i64 = 0;
-  while i < len(provider)
-    invariant 0 <= i && i <= len(provider) && len(out) == i
-    invariant forall q in 0..i: (limits_on != 0 && provider[q] == 0 && provider_invalid[q] == 0 && auth_kind[q] != KIND_API_KEY && auth_kind[q] != KIND_BEDROCK) ==> out[q] == 1
-    invariant forall q in 0..i: (limits_on == 0 || provider[q] != 0 || provider_invalid[q] != 0 || auth_kind[q] == KIND_API_KEY || auth_kind[q] == KIND_BEDROCK) ==> out[q] == 0
-    decreases len(provider) - i
+  let mut out: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout out, len(accounts));
+  let mut i: usize = 0;
+  while i < len(accounts)
+    invariant i <= len(accounts) && len(out) == i
+    invariant forall q in 0..i64(i): out[q] == (limits_on && !accounts[q].provider && !accounts[q].provider_invalid && !(is_some(accounts[q].auth) && some_val(accounts[q].auth) != AuthKind::Other))
+    decreases len(accounts) - i
   {
-    let a: i64 = auth_kind[i];
-    if limits_on != 0 && provider[i] == 0 && provider_invalid[i] == 0 && a != KIND_API_KEY && a != KIND_BEDROCK {
-      out = vec_push::<i64>(move out, 1);
-    } else {
-      out = vec_push::<i64>(move out, 0);
-    }
+    let a: ref ExtraAccount = vec_get::<ExtraAccount>(accounts, i64(i));
+    out = vec_push::<bool>(move out, limits_on && !a.provider && !a.provider_invalid && !is_metered(a.auth));
     i = i + 1;
   }
   return move out;

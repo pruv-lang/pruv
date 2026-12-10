@@ -1,10 +1,13 @@
-// LMAP-DP output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
-// run.py's lair copy holds lair.ts: the exact source lines at 2b94c19e (src/shared/contracts.ts 472, 475, 478 and 480,
-// src/logic/engines.ts 4-6, src/backend/role-policy-resolve.ts 134, src/backend/ai-targets-input.ts 26-70), asserted
-// line by line, so no Electron / node import of those files is loaded. Node strips the types and runs the lines as
-// written. No spec.ts: the port has no known difference (README).
-// Encodings (harness.rs prints the same): `T` / `W` -> engine codes (ENGINE_IDS position) `,`-joined; `A` -> per returned engine, `/`-joined:
-// `<code>:<default id>:<state>:<available>:<limitsApplicable>:<ready>:<readyReason or ->:<extras>` with extras
+// LMAP-DP / LMAP-AAP output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one line per case on stdout.
+// run.py's lair copy holds lair.ts: the judged lines at LAIR_COMMIT (dc75b4738), cut by number and checked by sha256:
+// src/shared/contracts.ts (ENGINE_IDS, RETIRED_ENGINE_IDS, RETIRED_ENGINE_LABELS, ENGINE_LABELS),
+// src/logic/engines.ts (isRetiredEngine), src/backend/role-policy-resolve.ts (DEFAULT_ACCOUNT) and
+// src/backend/ai-targets-input.ts 26-76 (targetEngineIds, hasDelegableExtraAccount, enginesWithModel, aiTargetEngines;
+// the AiTargetEnginesDeps type sits in type positions only). No Electron / node import of those files is loaded. Node
+// strips the types and runs the lines as written. No spec.ts: the port has no known difference (README).
+// Encodings (harness.rs prints the same): `T` / `W` -> engine positions in ENGINE_IDS `,`-joined; `D` -> `0` / `1`;
+// `A` -> per returned engine, `/`-joined:
+// `<position>:<default id>:<state>:<available>:<limitsApplicable>:<ready>:<readyReason or ->:<extras>` with extras
 // `<kind>.<limitsApplicable>` `,`-joined (or `-`).
 // aiTargetEngines' host callbacks are stubs: policyOf answers the case's `ready` (readyReason 'not-ready' when false) for
 // the default account, readsLimits the case's `limits`, authKind the extra account's auth kind, loginName undefined,
@@ -76,6 +79,7 @@ function one(c) {
   switch (c.p) {
     case 'T': return codes(m.targetEngineIds(enabledOf(c.enabled)));
     case 'W': return codes(m.enginesWithModel(views(c), enabledOf(c.enabled), unhex(c.model)));
+    case 'D': return String(b(m.hasDelegableExtraAccount(enabledOf(c.enabled), c.accounts.map(engine => ({ engine })))));
     case 'A': return targets(c);
     default: throw new Error('bad case ' + c.p);
   }
