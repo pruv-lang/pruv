@@ -79,7 +79,11 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
         // R-6f-23 (GAPFIX-11): so is an `Option<Vec<w>>` result (tagged descriptor of the scalar Vec)
         if crate::llvmgen::host_vec_enum(tt, ty).is_some() || crate::llvmgen::wide_option(ty) || crate::gtype::key_is_scalar_vec(ty) || crate::llvmgen::host_opt_vec_ret(ty) || ret && crate::llvmgen::option_record_vec_element(ty).is_some()
             // GAPFIX-30: a `Result<Vec<R|E>, F>` result (tagged descriptor and error word)
-            || ret && crate::llvmgen::result_vec_ok_elem(tt, ty).is_some() { return false; }
+            || ret && crate::llvmgen::result_vec_ok_elem(tt, ty).is_some()
+            // GAPFIX-33 audit: a native `PruvOption<R>` record result carries narrow fields in their own slots (an
+            // `Option<E>` enum payload keeps the scan: GAPFIX-18's u32 refusal)
+            || ret && crate::llvmgen::native_option_result(tt, ty)
+                && ty.strip_prefix("option<").and_then(|r| r.strip_suffix('>')).is_some_and(|p| matches!(tt.decl(p), Some(TypeDecl::Struct(_)))) { return false; }
         if let Some(width) = crate::intwidth::of(ty) {
             return width.is_char();
         }

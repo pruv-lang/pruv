@@ -1,0 +1,8 @@
+// audit #2: a field moved inside an index operand of the return value is never freed
+struct Hit { name: String }
+
+pub fn first(k: i64) -> i64 ! alloc
+{
+  let h: Hit = Hit { name: string_from("xyz") };
+  return (move h.name)[0];
+}

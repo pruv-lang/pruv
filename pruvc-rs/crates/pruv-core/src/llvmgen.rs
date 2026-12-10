@@ -205,9 +205,11 @@ pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
         // GAPFIX-33 (LMAPPLAN204-G1): an owning R with no word result form (a Vec of element records or of value
         // enums) takes the native layout too; R with a word form keeps it
         // (only R with such a vector field directly and no `Option<record>` field: GAPFIX-17's audited refusal stays)
-        || owning_record_option(tt, ty) && opt_vec_elem_option(tt, ty).is_none() && !host_owned_result_record(tt, ty)
+        // (GAPFIX-33 audit: a value-record sibling field (`legacy_value_child_record`) does not keep R off this path)
+        || opt_vec_elem_option(tt, ty).is_none() && !host_owned_result_record(tt, ty)
             && host_option_payload(ty).and_then(|t| host_record_any(tt, t)).is_some_and(|s|
-                s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some() || host_vec_enum(tt, &f.ty).is_some())
+                field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s)
+                && s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some() || host_vec_enum(tt, &f.ty).is_some())
                 && s.fields.iter().all(|f| host_option_payload(&f.ty).is_none_or(|p| tt.decl(p).is_none())))
 }
 

@@ -1152,10 +1152,12 @@ must_reject|must_reject/gapfix25_self_read.pruv	2 cases: exit 2	llvm=233dfe5e6c9
 must_reject|must_reject/gapfix2_entry_inout.pruv	2 cases: exit 2	llvm=b9260a3399fc	rust=b9260a3399fc
 must_reject|must_reject/gapfix2_entry_local.pruv	2 cases: exit 2	llvm=d4afdddb8559	rust=d4afdddb8559
 must_reject|must_reject/gapfix2_entry_temp.pruv	2 cases: exit 2	llvm=13e0c7d57e59	rust=13e0c7d57e59
+must_reject|must_reject/gapfix33_return_move_index.pruv	2 cases: exit 2	llvm=10b5e3b50fd6	rust=10b5e3b50fd6
 must_reject|must_reject/gapfix33_return_move_named_twice.pruv	2 cases: exit 2	llvm=496a84b117de	rust=496a84b117de
 must_reject|must_reject/gapfix33_return_move_read_param.pruv	2 cases: exit 2	llvm=ea29717b2412	rust=ea29717b2412
 must_reject|must_reject/gapfix33_some_binder_use_after.pruv	2 cases: exit 2	llvm=644fb5851088	rust=644fb5851088
-must_reject|must_reject/gapfix33_vec_binder_borrowed.pruv	2 cases: exit 2	llvm=9d127e03030b	rust=9d127e03030b
+must_reject|must_reject/gapfix33_vec_binder_borrowed.pruv	2 cases: exit 2	llvm=8ad18eb6a607	rust=8ad18eb6a607
+must_reject|must_reject/gapfix33_vec_binder_outer_arm.pruv	2 cases: exit 2	llvm=eeb8fcb999e4	rust=eeb8fcb999e4
 must_reject|must_reject/gapfix33_vec_binder_use_after.pruv	2 cases: exit 2	llvm=7447bafb511d	rust=7447bafb511d
 must_reject|must_reject/gapfix5b2_insert_invariant.pruv	2 cases: exit 2	llvm=1e775eb32cb4	rust=1e775eb32cb4
 must_reject|must_reject/gapfix5b2_pop_view.pruv	2 cases: exit 2	llvm=3dab0b89f616	rust=3dab0b89f616
@@ -3579,6 +3581,8 @@ runtime|runtime/gapfix2_entry_views [default]	2 cases: exit 2	llvm=c0e2d00c45fe	
 runtime|runtime/gapfix30_rt_entry_shapes [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=643419b6fff3	rust=7385cdb96fe7
 runtime|runtime/gapfix30_rt_entry_shapes [default]	2 cases: exit 2	llvm=0b57e55b9c71	rust=ef764abef77c
 runtime|runtime/gapfix31_rt_nested_hostview [default]	2 cases: exit 2	llvm=cec7da0f7706	rust=66352dfc9d22
+runtime|runtime/gapfix33_rt_audit_opt [--no-verify]	2 cases: exit 2	llvm=6b606b1a219d	rust=e7bb8762dc06
+runtime|runtime/gapfix33_rt_audit_opt [default]	2 cases: exit 2	llvm=fee2083325af	rust=5b36696cd9bd
 runtime|runtime/gapfix33_rt_entry_abi [--no-verify]	2 cases: exit 2	llvm=f8d8b0531978	rust=f9fa80ff689e
 runtime|runtime/gapfix33_rt_entry_abi [default]	2 cases: exit 2	llvm=3034096aa5a2	rust=ec07d2fe4fd2
 runtime|runtime/gapfix33_rt_return_move [--no-verify]	2 cases: exit 2	llvm=e00adb303563	rust=b03c5f4b7774

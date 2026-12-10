@@ -5438,16 +5438,18 @@ impl Checker {
     /// is named nowhere else in the value is a consuming partial move under the field_move_out root rules: nothing
     /// runs after the return, so the rest of `d` only drops (hand Rust `Some(h) => Some(h.name)`).
     fn return_field_move(&self, value: &Expr, scope: &Scope) -> Res<Option<(i64, i64)>> {
-        // a move under a call argument is not this form (a take argument is field_move_arg's; a read one stays refused)
-        fn collect<'a>(e: &'a Expr, out: &mut Vec<(&'a Move, bool)>, in_call: bool) {
+        // only a move the result owns qualifies: the value itself or a constructor argument (`Some(..)`, a struct or
+        // enum literal) down from it. A move under a call argument (a take argument is field_move_arg's; a read one
+        // stays refused), an index or an operator would leave the moved buffer unowned (GAPFIX-33 audit: a leak)
+        fn collect<'a>(e: &'a Expr, out: &mut Vec<(&'a Move, bool)>, owned: bool) {
             if let Expr::Move(m) = e {
                 if !m.fields.is_empty() {
-                    out.push((m, in_call));
+                    out.push((m, !owned));
                 }
             }
-            let in_call = in_call || matches!(e, Expr::Call(_));
+            let owned = owned && matches!(e, Expr::Ctor(_) | Expr::StructLit(_) | Expr::EnumCtor(_));
             for k in crate::refine::kids(e) {
-                collect(k, out, in_call);
+                collect(k, out, owned);
             }
         }
         fn count(e: &Expr, name: &str) -> usize {
@@ -5455,7 +5457,7 @@ impl Checker {
             usize::from(here) + crate::refine::kids(e).into_iter().map(|k| count(k, name)).sum::<usize>()
         }
         let mut moves = Vec::new();
-        collect(value, &mut moves, false);
+        collect(value, &mut moves, true);
         let [(m, false)] = moves[..] else { return Ok(None) };
         if count(value, &m.name) != 1 {
             return Ok(None);
@@ -7461,7 +7463,9 @@ impl Checker {
             if user {
                 let fnames: Vec<String> = self.fields_of(&t, Some(a.ctor.as_str()))?.into_iter().map(|(n, _)| n).collect();
                 for ((b, bt), fname) in a.binders.iter().zip(ftypes.iter()).zip(fnames.iter()) {
-                    if self.is_struct(bt) || self.is_enum(bt) {
+                    // GAPFIX-33 audit: a `Vec<T>` binder too, so it moves only out of a movable scrutinee (an outer
+                    // arm on the same owner would keep reading the moved buffer)
+                    if self.is_struct(bt) || self.is_enum(bt) || bt.name == "vec" {
                         self.record_binders.insert(b.clone());
                         if self.boxed.contains(&field_label(&t.name, Some(a.ctor.as_str()), fname)) {
                             self.boxed_binders.insert(b.clone());
@@ -7476,7 +7480,7 @@ impl Checker {
                 for (b, bt) in a.binders.iter().zip(ftypes.iter()) {
                     // LG9 (G-DB15-2): a str binder too, for `return x` (see Return)
                     // LB9 (R-6g8-4): a struct binder too, for `let t = move b.f;` (see field_move_out)
-                    if bt.is_array() || *bt == strt() || self.is_struct(bt) {
+                    if bt.is_array() || *bt == strt() || self.is_struct(bt) || bt.name == "vec" {
                         self.match_movable.insert(b.clone());
                     }
                 }

@@ -1072,10 +1072,12 @@ must_reject|tests/must_reject/gapfix25_self_read.pruv	1 case: obl=0 1	default=0b
 must_reject|tests/must_reject/gapfix2_entry_inout.pruv	1 case: obl=0 1	default=87346241025e
 must_reject|tests/must_reject/gapfix2_entry_local.pruv	1 case: obl=0 1	default=5fa04a6f5fc8
 must_reject|tests/must_reject/gapfix2_entry_temp.pruv	1 case: obl=0 1	default=1250e1940e87
+must_reject|tests/must_reject/gapfix33_return_move_index.pruv	1 case: obl=0 1	default=5fc5bda88a67
 must_reject|tests/must_reject/gapfix33_return_move_named_twice.pruv	1 case: obl=0 1	default=a6e3e044b39b
 must_reject|tests/must_reject/gapfix33_return_move_read_param.pruv	1 case: obl=0 1	default=0f12f3a6d689
 must_reject|tests/must_reject/gapfix33_some_binder_use_after.pruv	1 case: obl=0 1	default=ef9376301fc2
-must_reject|tests/must_reject/gapfix33_vec_binder_borrowed.pruv	1 case: obl=0 1	default=77f1eae4b3af
+must_reject|tests/must_reject/gapfix33_vec_binder_borrowed.pruv	1 case: obl=0 1	default=4e64f4e8634b
+must_reject|tests/must_reject/gapfix33_vec_binder_outer_arm.pruv	1 case: obl=0 1	default=2d6dac1b19cd
 must_reject|tests/must_reject/gapfix33_vec_binder_use_after.pruv	1 case: obl=0 1	default=07559a810e9a
 must_reject|tests/must_reject/gapfix5b2_insert_invariant.pruv	1 case: obl=4 1	default=49ecf28a6bef
 must_reject|tests/must_reject/gapfix5b2_pop_view.pruv	1 case: obl=0 1	default=dd43a2c9db5a
@@ -2847,6 +2849,7 @@ runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	default=b734a4
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	default=dd8cc5ef846b
 runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: obl=403 1	default=b5f0188cce34
 runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=100 1	default=b38e6dfa4224
+runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	1 case: obl=7 1	default=aba600b6431a
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: obl=24 1	default=48fe87b7f921
 runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=8 1	default=aa78ae465859
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	default=bfaeec40500b

@@ -1554,7 +1554,8 @@ fn tree_count(t: Tree) -> i64
   [str binder moved on one branch](tests/must_reject/lg36_str_move_branch_read.pruv),
   [str binder moved in a loop](tests/must_reject/lg36_str_move_in_loop.pruv),
   GAPFIX-33 `Vec<T>` binder: [runtime](tests/runtime/gapfix33_rt_return_move.pruv),
-  [borrowed scrutinee](tests/must_reject/gapfix33_vec_binder_borrowed.pruv), [use after](tests/must_reject/gapfix33_vec_binder_use_after.pruv).
+  [borrowed scrutinee](tests/must_reject/gapfix33_vec_binder_borrowed.pruv), [use after](tests/must_reject/gapfix33_vec_binder_use_after.pruv),
+  [under an open outer arm](tests/must_reject/gapfix33_vec_binder_outer_arm.pruv) (a `Vec<T>` binder outside this rule is `array_alias`).
 - R-6e-12b **Moving a struct binder whole (L-gaps 16, LG15-MB).** Under the scrutinee rule of R-6e-12a, `move d`
   of a struct-typed binder `d` (for example `Parse::Parsed(doc)` pushed with `vec_push(move docs, move doc)`) hands
   the whole payload over; the binder is then moved (a second use, a use after a field move `move d.f`, or a move in a
@@ -3927,8 +3928,9 @@ borrowed value is live.
   [branch](tests/spec/r6g8_4_binder_branch.pruv), [whole move](tests/spec/r6g8_4_binder_whole.pruv).
 - R-6g8-5 **Partial moves (L-gaps M).** A consuming field move (G-R09-4: `let t = move s.f;` or the single
   `f(move s.f)` take argument, with no restore in the next statement; GAPFIX-33 (LMAPPLAN202-G1): or the single field
-  move of a `return` value outside any call argument, `return Some(move h.name);`, when the value names `s` nowhere
-  else) may take from an immutable `let` local
+  move of a `return` value that the result owns: the value itself or a constructor argument (`Some(..)`, a struct or
+  enum literal) down from it, `return Some(move h.name);`, when the value names `s` nowhere else; a move under a
+  call argument, an index or an operator stays refused, [index](tests/must_reject/gapfix33_return_move_index.pruv)) may take from an immutable `let` local
   record as well as a `let mut` one, a `take` parameter or a consuming-match binder (GAPFIX-33: also the struct
   `Some(h)` binder of an owned option, a user call result or an owned local no arm names, which owns its record as in
   SD-LANG-11; hand Rust `Some(h) => Some(h.name)`), as Rust's partial move
@@ -6012,6 +6014,8 @@ read by the checker, the verifier and both backends.
   (LMAPPLAN204-G1): so does an `Option<R>` result whose record R has no word result form because a direct field is a
   `Vec` of native element records or of value enums (`Plan { items: Vec<Item { text: String }>, more: usize }`,
   `Marks { statuses: Vec<Status>, .. }`); the binding adopts the payload's buffers as a `Vec<R>` result does (no copy).
+  R may also hold narrow integer fields and value-record siblings of that vector (GAPFIX-33 audit,
+  [runtime](tests/runtime/gapfix33_rt_audit_opt.pruv)).
   An R with an `Option<record>` field keeps the refusal ([runtime](tests/runtime/gapfix33_rt_entry_abi.pruv),
   [refused](tests/must_reject/g17_option_record_vec_result.pruv)). Narrow integer fields of a native record parameter have
   their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
