@@ -129,6 +129,6 @@ pub fn download_line(state: State, has_total: bool, has_path: bool) -> Line {
     }
 }
 
-pub fn wait_more(wait: i64, now: i64, deadline: i64, any_progress: bool) -> bool {
+pub fn wait_more(wait: i64, now: u64, deadline: u64, any_progress: bool) -> bool {
     wait > 0 && any_progress && now < deadline
 }
