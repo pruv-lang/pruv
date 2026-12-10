@@ -1,140 +1,186 @@
-// LMAP-DE hand Rust: Lair 0db0d8f2 src/backend/app-rules-delivery.ts — the decision half: lastRequestDelivered (81),
-// narrationDelivered (90), appRulesPending (104), the omitted list of appInstructionsInfo (71) and the cache key text of
-// rulesOf (23). The text, the sha256 version, `chars`, the cache Map, ensureRulesFile and appRulesText stay in the host.
-// `Binding | undefined` is has_binding + thread_id + last_turn_id; `RecordedTurns` is per-field slices (LMAPAM-P1):
-// turn_ids, turn_status (0 completed, 1 failed, 2 other / absent), turn_narration (1 true, 0 false, -1 absent / other),
-// turn_version + turn_has_version. AppRulesDelivery (engine-contract.ts:247) is a code: 0 other ('system'), 1
-// 'thread-start', 2 'prefix', 3 'resume-inject'. Optional booleans (sections.memory / web) are -1 absent, 0 false, 1 true.
-// InstructionLanguage (engine-text.ts:20) is 0 'ko', 1 'en'.
+// LMAP-YV hand Rust: Lair dc75b4738 src/backend/app-rules-delivery.ts — the decision half: lastRequestDelivered (88),
+// narrationDelivered (97), appRulesPending (111), the base / omitted part of appInstructionsInfo (76) and the cache key
+// text of rulesOf (26). The text, the sha256 version, `chars`, the cache Map, ensureRulesFile and appRulesText stay in the
+// host. AppRulesDelivery is engine-contract.ts:254, InstructionLanguage's list is engine-text.ts:21.
 
-const THREAD_START: i64 = 1;
-const PREFIX: i64 = 2;
-const RESUME_INJECT: i64 = 3;
-const COMPLETED: i64 = 0;
-const FAILED: i64 = 1;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery { System, ThreadStart, Prefix, ResumeInject }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language { Ko, En }
+
+// a recorded turn's status: `running`, `cancelled`, absent and anything else are Other
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status { Completed, Failed, Other }
+
+// `rules.app.narration` is Some only for a boolean; `rules.app.version` is None when absent (an empty text stays Some)
+#[derive(Clone, Debug)]
+pub struct Turn { pub id: String, pub status: Status, pub narration: Option<bool>, pub version: Option<String> }
+
+#[derive(Clone, Debug)]
+pub struct Binding { pub thread_id: Option<String>, pub last_turn_id: Option<String> }
+
+// RulesSections; `codex` is `engine === 'codex'`, decided by the host
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sections { pub memory: Option<bool>, pub web: Option<bool>, pub guides: Option<bool>, pub codex: bool }
+
+// the sections left out; both false is the full version with nothing left out
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Omitted { pub memory: bool, pub web: bool }
 
 // `binding?.threadId` is truthy: present and not empty
-fn has_thread(has_binding: bool, thread_id: &Option<String>) -> bool {
-    if !has_binding {
-        return false;
-    }
-    match thread_id {
-        Some(t) => t.len() > 0,
+fn has_thread(binding: &Option<Binding>) -> bool {
+    match binding {
+        Some(b) => match &b.thread_id {
+            Some(t) => t.len() > 0,
+            None => false,
+        },
         None => false,
     }
 }
 
-// the first index whose id is `id`, -1 when none
-fn find(ids: &[String], id: &str) -> i64 {
-    let mut i: i64 = 0;
-    while i < ids.len() as i64 {
-        if ids[i as usize] == id {
-            return i;
+// the first turn whose id is `id`
+fn find_turn(turns: &[Turn], id: &str) -> Option<usize> {
+    let mut i: usize = 0;
+    while i < turns.len() {
+        let turn: &Turn = &turns[i];
+        if turn.id == id {
+            return Some(i);
         }
         i += 1;
     }
-    -1
+    None
 }
 
 // turns.find(turn => turn.id === binding?.lastTurnId): an absent binding or lastTurnId finds nothing
-fn find_turn(has_binding: bool, last_turn_id: &Option<String>, turn_ids: &[String]) -> i64 {
-    if !has_binding {
-        return -1;
-    }
-    match last_turn_id {
-        Some(id) => find(turn_ids, id),
-        None => -1,
+fn last_index(binding: &Option<Binding>, turns: &[Turn]) -> Option<usize> {
+    match binding {
+        Some(b) => match &b.last_turn_id {
+            Some(t) => find_turn(turns, t),
+            None => None,
+        },
+        None => None,
     }
 }
 
-// lastRequestDelivered (line 81)
-pub fn last_request_delivered(has_binding: bool, last_turn_id: &Option<String>, turn_ids: &[String],
-                              turn_narration: &[i64]) -> bool {
-    let k = find_turn(has_binding, last_turn_id, turn_ids);
-    k >= 0 && turn_narration[k as usize] == 1
+// lastRequestDelivered (line 88)
+pub fn last_request_delivered(binding: &Option<Binding>, turns: &[Turn]) -> bool {
+    match last_index(binding, turns) {
+        None => false,
+        Some(i) => {
+            let turn: &Turn = &turns[i];
+            match turn.narration {
+                Some(n) => n,
+                None => false,
+            }
+        }
+    }
 }
 
-// narrationDelivered (line 90)
-pub fn narration_delivered(delivery: i64, has_binding: bool, thread_id: &Option<String>, last_turn_id: &Option<String>,
-                           turn_ids: &[String], turn_narration: &[i64]) -> bool {
-    if delivery != THREAD_START {
+// narrationDelivered (line 97)
+pub fn narration_delivered(delivery: Delivery, binding: &Option<Binding>, turns: &[Turn]) -> bool {
+    if delivery != Delivery::ThreadStart {
         return true;
     }
-    if !has_thread(has_binding, thread_id) {
+    if !has_thread(binding) {
         return true;
     }
-    last_request_delivered(has_binding, last_turn_id, turn_ids, turn_narration)
+    last_request_delivered(binding, turns)
 }
 
-// appRulesPending (line 104): 1 true, 0 false, -1 undefined
-pub fn app_rules_pending(delivery: i64, has_binding: bool, thread_id: &Option<String>, last_turn_id: &Option<String>,
-                         turn_ids: &[String], turn_status: &[i64], turn_narration: &[i64], turn_version: &[String],
-                         turn_has_version: &[bool], current_version: &str) -> i64 {
-    if delivery == RESUME_INJECT {
-        if !has_thread(has_binding, thread_id) {
-            return 0;
+// appRulesPending (line 111): None is undefined
+pub fn app_rules_pending(delivery: Delivery, binding: &Option<Binding>, turns: &[Turn], current: &str) -> Option<bool> {
+    if delivery != Delivery::Prefix && delivery != Delivery::ResumeInject {
+        return None;
+    }
+    if !has_thread(binding) {
+        return Some(delivery == Delivery::Prefix);
+    }
+    match last_index(binding, turns) {
+        None => Some(true),
+        Some(i) => {
+            let turn: &Turn = &turns[i];
+            if delivery == Delivery::ResumeInject {
+                if turn.status != Status::Completed {
+                    return Some(true);
+                }
+                match &turn.version {
+                    Some(v) => return Some(v.len() == 0 || v != current),
+                    None => return Some(true),
+                }
+            }
+            match turn.narration {
+                Some(n) => {
+                    if !n {
+                        return Some(true);
+                    }
+                }
+                None => return Some(true),
+            }
+            if turn.status == Status::Failed {
+                return Some(true);
+            }
+            match &turn.version {
+                Some(v) => Some(v != current),
+                None => Some(true),
+            }
         }
-        let k = find_turn(has_binding, last_turn_id, turn_ids);
-        if k < 0 || turn_status[k as usize] != COMPLETED || !turn_has_version[k as usize]
-            || turn_version[k as usize].len() == 0 || turn_version[k as usize] != current_version {
-            return 1;
-        }
-        return 0;
     }
-    if delivery != PREFIX {
-        return -1;
-    }
-    if !has_thread(has_binding, thread_id) {
-        return 1;
-    }
-    let k = find_turn(has_binding, last_turn_id, turn_ids);
-    if k < 0 || turn_narration[k as usize] != 1 {
-        return 1;
-    }
-    if turn_status[k as usize] == FAILED || !turn_has_version[k as usize] || turn_version[k as usize] != current_version {
-        return 1;
-    }
-    0
 }
 
-// rulesOf key (line 27): `${language}:${actions|plain}:${memory|nomemory}:${web|noweb}:${codex|base}`;
-// only an explicit false (0) turns memory / web off
-pub fn rules_key(language: i64, app_actions: bool, memory: i64, web: i64, codex: bool) -> String {
+// rulesOf key (line 31): `${language}:${actions|plain}:${memory|nomemory}:${web|noweb}:${codex|base}:${core|full}`;
+// only an explicit false turns memory / web off, and the core version needs app actions
+pub fn rules_key(language: Language, app_actions: bool, sections: Sections) -> String {
+    let memory: bool = match sections.memory { Some(m) => m, None => true };
+    let web: bool = match sections.web { Some(w) => w, None => true };
+    let guides: bool = app_actions && match sections.guides { Some(g) => g, None => true };
+    let mut out = String::with_capacity(40);
     // INSTRUCTION_LANGUAGES (engine-text.ts:21)
-    let languages: [&str; 2] = ["ko", "en"];
-    let mut out = String::with_capacity(32);
-    out.push_str(languages[language as usize]);
+    if language == Language::Ko {
+        out.push_str("ko");
+    } else {
+        out.push_str("en");
+    }
     if app_actions {
         out.push_str(":actions");
     } else {
         out.push_str(":plain");
     }
-    if memory != 0 {
+    if memory {
         out.push_str(":memory");
     } else {
         out.push_str(":nomemory");
     }
-    if web != 0 {
+    if web {
         out.push_str(":web");
     } else {
         out.push_str(":noweb");
     }
-    if codex {
+    if sections.codex {
         out.push_str(":codex");
     } else {
         out.push_str(":base");
     }
+    if guides {
+        out.push_str(":core");
+    } else {
+        out.push_str(":full");
+    }
     out
 }
 
-// appInstructionsInfo omitted list (line 73): bit 1 'memory', bit 2 'web' (list order memory then web); 0 = no base / omitted
-pub fn omitted_mask(memory: i64, web: i64) -> i64 {
-    let mut mask: i64 = 0;
-    if memory == 0 {
-        mask += 1;
+// the key appInstructionsInfo looks `base` up with (line 81): the same app actions and engine, no section named
+pub fn base_key(language: Language, app_actions: bool, codex: bool) -> String {
+    rules_key(language, app_actions, Sections { memory: None, web: None, guides: None, codex: codex })
+}
+
+// appInstructionsInfo (lines 78-81): None is no `base`; Some names the omitted sections
+pub fn info_base(app_actions: bool, sections: Sections) -> Option<Omitted> {
+    let memory: bool = match sections.memory { Some(m) => !m, None => false };
+    let web: bool = match sections.web { Some(w) => !w, None => false };
+    let full: bool = app_actions && match sections.guides { Some(g) => !g, None => false };
+    if !memory && !web && !full {
+        return None;
     }
-    if web == 0 {
-        mask += 2;
-    }
-    mask
+    Some(Omitted { memory: memory, web: web })
 }
