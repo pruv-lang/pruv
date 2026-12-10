@@ -1,67 +1,20 @@
+// Runs the judged Lair functions (the ranges run.py cut by number and hash) with fake `within` / deps.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { join as joinPath } from 'node:path';
 
-const [lair, seed, count, runner, lane] = process.argv.slice(2);
-
-// Exact ec8f9b03 source lines of src/backend/sync-owner.ts (escapes keep the Korean text).
-const excerpts = [
-  ["src/backend/sync-owner.ts", 19, [
-    "export function transferSyncOwner(deps: SyncOwnerDeps, current: Session, target: string, deviceId: string, deviceName: string): void {",
-    "  const next = { ...current };",
-    "  next.projectPath = target;",
-    "  // \uc9c0\uae08 \ubcf4\uc774\ub294 \uc18c\uc18d\uc740 \uc0c8 \uacbd\ub85c\ub97c \ub2f4\ub294 \uac00\uc7a5 \uae4a\uc740 \ub4f1\ub85d \ud504\ub85c\uc81d\ud2b8\ub85c \ub2e4\uc2dc \uacc4\uc0b0\ud55c\ub2e4(\ud615\uc2dd 15 \uc774\ud6c4\ub294 \uce78\uc774 \uc18c\uc18d\uc774\ub2e4).",
-    "  const home = [...deps.projects()].filter(project => within(project.path, target)).sort((a, b) => b.path.length - a.path.length)[0];",
-    "  if (home) next.projectId = home.id; else delete next.projectId;",
-    "  delete next.worktreeId; delete next.isolation; delete next.chatFolder; delete next.noFolder;",
-    "  delete next.engineThreads;",
-    "  next.sync = { ...current.sync, owner: deviceId, ownerName: deviceName, originProjectPath: target };",
-    "  if (home) next.sync.originProjectName = home.name; else delete next.sync.originProjectName;",
-    "  deps.saveHead(next);",
-    "  current.projectPath = next.projectPath;",
-    "  if (next.projectId) current.projectId = next.projectId; else delete current.projectId;",
-    "  delete current.worktreeId; delete current.isolation; delete current.chatFolder; delete current.engineThreads; delete current.noFolder;",
-    "  current.sync = next.sync;",
-    "  deps.forgetPlan(current.id);",
-    "  deps.changed();",
-    "}",
-  ]],
-  ["src/backend/sync-owner.ts", 48, [
-    "export function stampSyncOwners(deps: StampOwnersDeps, deviceId: string, deviceName: string, previous?: string): void {",
-    "  for (const session of deps.sessions()) {",
-    "    if (session.temporary || session.terminal) continue;",
-    "    const own = session.sync;",
-    "    if (own && own.owner !== deviceId && own.owner !== previous) continue;",
-    "    if (own && own.owner === deviceId && own.ownerName === deviceName) continue;",
-    "    const next = { ...session };",
-    "    next.sync = { ...(own ?? {}), owner: deviceId, ownerName: deviceName };",
-    "    deps.saveHead(next);",
-    "    session.sync = next.sync;",
-    "  }",
-    "}",
-  ]],
-];
-
-const sourceLines = readFileSync(joinPath(lair, 'src/backend/sync-owner.ts'), 'utf8').split(/\r?\n/);
-const pieces = new Map(excerpts.map(([file, first, lines]) => {
-  lines.forEach((line, i) => assert.equal(sourceLines[first - 1 + i], line, file + ':' + (first + i)));
-  return [first, lines.join('\n')];
-}));
-const strip = text => stripTypeScriptTypes(text, { mode: 'strip' });
+const [cut, seed, count, runner, lane] = process.argv.slice(2);
+const code = stripTypeScriptTypes(readFileSync(cut, 'utf8').replace(/^export /gm, ''));
 
 // `within` is a host fact: the project path is the target or a parent directory of it.
 const within = (root, target) => target === root || target.startsWith(root.endsWith('/') ? root : root + '/');
-const code = [19, 48].map(first => pieces.get(first)).join('\n').replace(/^export /gm, '');
-const L = new Function('within', strip(code) + '\nreturn { transferSyncOwner, stampSyncOwners };')(within);
+const L = new Function('within', code + '\nreturn { transferSyncOwner, stampSyncOwners };')(within);
 
 const cases = [];
-function add(label, input, expected, decode = x => x) { cases.push({ label, input, expected, decode }); }
-const row = (...values) => values.join('\t');
-const flag = x => x ? 1 : 0;
+function add(label, op, field, expected) { cases.push({ label, input: op + '\t' + field, expected }); }
 const csv = list => list.length ? list.join(',') : '-';
-const uncsv = field => field === '' ? [] : field.split(',').map(Number);
+const flag = x => x ? 1 : 0;
 
 let state = Number(seed) >>> 0 || 1;
 const next = () => { state ^= state << 13; state >>>= 0; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state; };
@@ -77,7 +30,7 @@ function homeCase(label, projects, target) {
   const index = home === undefined ? -1 : projects.findIndex(p => p.id === home);
   assert.equal(saved[0].sync.originProjectName, index < 0 ? undefined : projects[index].name, label);
   assert.equal(session.projectId, home, label);
-  add(label, row('H', csv(projects.map(p => p.path.length)), csv(projects.map(p => flag(within(p.path, target))))), index, Number);
+  add(label, 'H', csv(projects.map(p => p.path.length + ':' + flag(within(p.path, target)))), index < 0 ? '-' : String(index));
 }
 const proj = (id, path) => ({ id, name: 'name-' + id, path });
 homeCase('home none empty', [], '/a/b');
@@ -97,24 +50,26 @@ for (let i = 0; i < Number(count); i++) {
   homeCase('random home/' + i, projects, pick(['/a/b/c/d/e', '/a/b/c', '/a/c/x', '/a/\u{1f600}/q', '/z/y', '/q', '/a/b', '/a/b/']));
 }
 
-// stampSyncOwners: one session verdict is stamped (saveHead called) or skipped.
+// stampSyncOwners: one session is stamped (saveHead called) or skipped. The owner kind is the host's string compare,
+// in Lair's order: this device first, then the previous device number.
+function ownerCode(sync, deviceId, deviceName, previous) {
+  if (!sync) return 'U';
+  if (sync.owner === deviceId) return sync.ownerName === deviceName ? 's' : 'r';
+  return sync.owner === previous ? 'P' : 'O';
+}
 function stampSessions(label, sessions, deviceId, deviceName, previous) {
   const saved = [];
-  const flags = sessions.map(s => ({
-    temporary: flag(s.temporary), terminal: flag(s.terminal), has: flag(s.sync), dev: flag(s.sync && s.sync.owner === deviceId),
-    prev: flag(s.sync && s.sync.owner === previous), same: flag(s.sync && s.sync.ownerName === deviceName),
-  }));
+  const rows = sessions.map(s => '' + flag(s.temporary) + flag(s.terminal) + ownerCode(s.sync, deviceId, deviceName, previous));
   L.stampSyncOwners({ sessions: () => sessions, saveHead: s => saved.push(s) }, deviceId, deviceName, previous);
-  const stamped = sessions.map(s => flag(saved.some(x => x.id === s.id)));
+  const stamped = sessions.map(s => saved.some(x => x.id === s.id) ? 'W' : 'S');
   for (const s of saved) { assert.equal(s.sync.owner, deviceId, label); assert.equal(s.sync.ownerName, deviceName, label); }
-  return { flags, stamped };
+  return { rows, stamped };
 }
-const sessionRow = (kind, f) => row(kind, ...['temporary', 'terminal', 'has', 'dev', 'prev', 'same'].map(k => csv(f.map(x => x[k]))));
 function verdictCases(label, sessions, deviceId, deviceName, previous) {
   const copy = sessions.map(s => ({ ...s, ...(s.sync ? { sync: { ...s.sync } } : {}) }));
-  const { flags, stamped } = stampSessions(label, copy, deviceId, deviceName, previous);
-  add(label + ' batch', sessionRow('B', flags), stamped, uncsv);
-  flags.forEach((f, i) => add(label + ' one/' + i, row('S', f.temporary, f.terminal, f.has, f.dev, f.prev, f.same), stamped[i], Number));
+  const { rows, stamped } = stampSessions(label, copy, deviceId, deviceName, previous);
+  add(label + ' batch', 'B', csv(rows), stamped.join(''));
+  rows.forEach((r, i) => add(label + ' one/' + i, 'S', r, stamped[i]));
 }
 const base = (id, extra) => ({ id, ...extra });
 const sy = (owner, ownerName) => ({ owner, ownerName });
@@ -135,8 +90,22 @@ for (let i = 0; i < Number(count); i++) {
   verdictCases('random stamp/' + i, sessions, 'dev', 'Dev', pick(['old', undefined, 'other']));
 }
 
+// Fixed boundaries (counted apart from the cases above).
+const before = cases.length;
+homeCase('fixed no projects', [], '/a');
+homeCase('fixed one inside', [proj('a', '/a')], '/a/b');
+homeCase('fixed one outside', [proj('a', '/x')], '/a/b');
+homeCase('fixed equal lengths both inside', [proj('a', '/a'), proj('b', '/a')], '/a/b');
+homeCase('fixed deepest last', [proj('a', '/a'), proj('b', '/a/b'), proj('c', '/a/b/c')], '/a/b/c');
+verdictCases('fixed empty', [], 'dev', 'Dev', undefined);
+for (const temporary of [false, true]) for (const terminal of [false, true])
+  for (const sync of [undefined, sy('dev', 'Dev'), sy('dev', 'Old'), sy('old', 'Old'), sy('other', 'Other')])
+    verdictCases('fixed arm', [base('a', { temporary, terminal, ...(sync ? { sync } : {}) })], 'dev', 'Dev', 'old');
+verdictCases('fixed owner-less sync, no previous', [base('a', { sync: {} })], 'dev', 'Dev', undefined);
+const fixed = cases.length - before;
+
 if (!runner) {
-  console.log(cases.length + ' fixtures generated from pinned Lair excerpts');
+  console.log(cases.length + ' fixtures (' + fixed + ' fixed)');
 } else {
   assert.ok(lane === 'hand' || lane === 'pruv');
   const run = spawnSync(runner, ['cases'], { input: cases.map(c => c.input).join('\n') + '\n', encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
@@ -148,11 +117,9 @@ if (!runner) {
   for (const [i, fixture] of cases.entries()) {
     const fields = lines[i].split('|');
     assert.equal(fields.length, 2);
-    try {
-      assert.deepStrictEqual(fixture.decode(fields[lane === 'hand' ? 0 : 1]), fixture.expected);
-    } catch (e) {
-      if (differences++ < 12) console.error(i, fixture.label, fields.map(f => f.slice(0, 80)), e.message.slice(0, 350));
-    }
+    const actual = fields[lane === 'hand' ? 0 : 1];
+    if (actual !== fixture.expected && differences++ < 12)
+      console.error(i, fixture.label, actual.slice(0, 80), 'expected', fixture.expected.slice(0, 80));
   }
   console.log(lane + ': ' + cases.length + ' fixtures, ' + differences + ' unexplained differences');
   process.exitCode = differences ? 1 : 0;

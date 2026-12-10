@@ -1,74 +1,131 @@
 #![allow(dead_code)]
+// `cases` reads rows on stdin and prints `<hand>|<pruv>`; `bench <lane> <cell>` prints ns per call; `mem <lane> <cell>`
+// prints allocations and peak heap of one call. Rows: `H <candidates>` (`len:within` comma list), `S <session>`,
+// `B <sessions>`; a session is `temporary terminal owner` as three characters with owner U / s (same name) /
+// r (renamed) / P / O; `-` is an empty list. Packets exist only here.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::io::{self, BufRead};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-fn number(value: &str) -> i64 { value.parse().unwrap() }
-fn flag(value: &str) -> bool { value == "1" }
-fn ints(value: &str) -> Vec<i64> {
-    if value == "-" { return Vec::new(); }
-    value.split(',').map(|x| x.parse().unwrap()).collect()
+struct Counting;
+static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) {
+    let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
+    PEAK.fetch_max(now, Ordering::Relaxed);
 }
-// Both backends return integer lists as Vec<i64>.
-trait Ints { fn ints(&self) -> &[i64]; }
-impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-fn show(list: &[i64]) -> String { list.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
-
-fn case(line: &str) -> String {
-    let w: Vec<&str> = line.split('\t').collect();
-    macro_rules! both {
-        ($entry:ident($($arg:expr),* $(,)?)) => {
-            format!("{}|{}", hand::$entry($($arg),*), sol::$entry($($arg),*))
-        };
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        grow(n);
+        System.realloc(p, l, n)
     }
-    match w[0] {
-        "H" => both!(home_pick(&ints(w[1]), &ints(w[2]))),
-        "S" => both!(stamp_verdict(flag(w[1]), flag(w[2]), flag(w[3]), flag(w[4]), flag(w[5]), flag(w[6]))),
-        "B" => {
-            let (a, b, c, d, e, f) = (ints(w[1]), ints(w[2]), ints(w[3]), ints(w[4]), ints(w[5]), ints(w[6]));
-            format!("{}|{}", show(hand::stamp_batch(&a, &b, &c, &d, &e, &f).ints()), show(sol::stamp_batch(&a, &b, &c, &d, &e, &f).ints()))
+}
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn list(field: &str) -> impl Iterator<Item = &str> {
+    field.split(',').filter(|item| *item != "-")
+}
+
+macro_rules! port {
+    ($name:ident, $port:ident) => {
+        mod $name {
+            use super::$port as p;
+            use super::*;
+
+            fn row(item: &str) -> p::Row {
+                let c = item.as_bytes();
+                let owner = match c[2] {
+                    b'U' => p::Owner::Unsynced,
+                    b's' => p::Owner::Device(true),
+                    b'r' => p::Owner::Device(false),
+                    b'P' => p::Owner::Previous,
+                    b'O' => p::Owner::Other,
+                    _ => panic!("owner"),
+                };
+                p::Row { temporary: c[0] == b'1', terminal: c[1] == b'1', owner }
+            }
+
+            fn show(stamp: &p::Stamp) -> char {
+                match stamp { p::Stamp::Skip => 'S', p::Stamp::Write => 'W' }
+            }
+
+            pub fn case(op: &str, field: &str) -> String {
+                match op {
+                    "H" => {
+                        let projects: Vec<p::Candidate> = list(field).map(|item| {
+                            let (len, within) = item.split_once(':').unwrap();
+                            p::Candidate { path_len: len.parse().unwrap(), within: within == "1" }
+                        }).collect();
+                        match p::home_pick(&projects) { None => "-".to_string(), Some(i) => i.to_string() }
+                    }
+                    "S" => {
+                        let r = row(field);
+                        show(&p::stamp(r.temporary, r.terminal, r.owner)).to_string()
+                    }
+                    "B" => {
+                        let rows: Vec<p::Row> = list(field).map(row).collect();
+                        p::stamp_batch(&rows).iter().map(show).collect()
+                    }
+                    _ => panic!("unknown case {op}"),
+                }
+            }
+
+            // L: 10,000 projects, six in seven contain the target, lengths grow; M: 10,000 sessions of mixed kinds.
+            pub fn bench(cell: &str, mem: bool) -> String {
+                let projects: Vec<p::Candidate> = (0..10_000usize)
+                    .map(|i| p::Candidate { path_len: 10 + i / 3, within: i % 7 != 0 }).collect();
+                let rows: Vec<p::Row> = (0..10_000usize).map(|i| {
+                    let owner = if i % 3 == 0 {
+                        p::Owner::Unsynced
+                    } else if i % 5 < 3 {
+                        p::Owner::Device(i % 2 == 0)
+                    } else if i % 5 == 3 {
+                        p::Owner::Previous
+                    } else {
+                        p::Owner::Other
+                    };
+                    p::Row { temporary: i % 11 == 0, terminal: i % 13 == 0, owner }
+                }).collect();
+                match cell {
+                    "home_pick-L" => measure(mem, 2_000, || { black_box(p::home_pick(black_box(&projects))); }),
+                    "stamp_batch-M" => measure(mem, 500, || { black_box(p::stamp_batch(black_box(&rows))); }),
+                    "stamp-tiny" => measure(mem, 5_000_000, || {
+                        black_box(p::stamp(black_box(false), black_box(false), black_box(p::Owner::Device(false))));
+                    }),
+                    _ => panic!("unknown smoke cell"),
+                }
+            }
         }
-        _ => panic!("unknown case {}", w[0]),
-    }
+    };
 }
+port!(hand_port, hand);
+port!(sol_port, sol);
 
-fn measure(name: &str, rounds: usize, calls: usize, call: impl Fn() -> i64) {
-    let mut samples = Vec::with_capacity(rounds);
-    let mut sum = 0;
-    black_box(call());
-    for _ in 0..rounds {
-        let start = Instant::now();
-        sum = 0;
-        for _ in 0..calls { sum += black_box(call()); }
-        samples.push(start.elapsed().as_nanos());
+// bench: ns per call over `repeats`; mem: allocations and peak heap above the prepared inputs for one call.
+fn measure(mem: bool, repeats: u32, mut body: impl FnMut()) -> String {
+    if mem {
+        let base = LIVE.load(Ordering::Relaxed);
+        PEAK.store(base, Ordering::Relaxed);
+        let before = ALLOCS.load(Ordering::Relaxed);
+        body();
+        return format!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - before,
+            PEAK.load(Ordering::Relaxed) - base);
     }
-    samples.sort_unstable();
-    let median = samples[rounds / 2];
-    println!("{{\"lane\":\"{name}\",\"calls\":{calls},\"median_ns\":{median},\"check\":{sum}}}");
-}
-
-fn perf(rounds: usize) {
-    // L: 10,000 projects, every one contains the target, lengths grow (the last wins); M: 10,000 sessions of mixed kinds.
-    let lens: Vec<i64> = (0..10_000).map(|i| 10 + i as i64 / 3).collect();
-    let within: Vec<i64> = (0..10_000).map(|i| (i % 7 != 0) as i64).collect();
-    let temporary: Vec<i64> = (0..10_000).map(|i| (i % 11 == 0) as i64).collect();
-    let terminal: Vec<i64> = (0..10_000).map(|i| (i % 13 == 0) as i64).collect();
-    let has: Vec<i64> = (0..10_000).map(|i| (i % 3 != 0) as i64).collect();
-    let dev: Vec<i64> = (0..10_000).map(|i| (i % 5 < 3) as i64).collect();
-    let prev: Vec<i64> = (0..10_000).map(|i| (i % 5 == 3) as i64).collect();
-    let same: Vec<i64> = (0..10_000).map(|i| (i % 2 == 0) as i64).collect();
-    macro_rules! lanes {
-        ($module:ident) => {
-            measure(concat!("home_pick_L_", stringify!($module)), rounds, 2_000, || $module::home_pick(black_box(&lens), black_box(&within)));
-            measure(concat!("stamp_batch_M_", stringify!($module)), rounds, 500, || { let r = $module::stamp_batch(black_box(&temporary), &terminal, &has, &dev, &prev, &same); r.ints().iter().sum::<i64>() });
-            measure(concat!("stamp_verdict_tiny_", stringify!($module)), rounds, 5_000_000, || $module::stamp_verdict(black_box(false), black_box(false), true, black_box(true), false, black_box(false)));
-        };
-    }
-    lanes!(hand);
-    lanes!(sol);
+    body();
+    let start = Instant::now();
+    for _ in 0..repeats { body(); }
+    (start.elapsed().as_nanos() as f64 / f64::from(repeats)).to_string()
 }
 
 fn main() {
@@ -76,10 +133,19 @@ fn main() {
     match args[1].as_str() {
         "cases" => {
             for line in io::stdin().lock().lines() {
-                println!("{}", case(&line.unwrap()));
+                let line = line.unwrap();
+                let (op, field) = line.split_once('\t').unwrap();
+                println!("{}|{}", hand_port::case(op, field), sol_port::case(op, field));
             }
         }
-        "perf" => perf(args[2].parse().unwrap()),
-        _ => panic!("usage: cases | perf <rounds>"),
+        mode @ ("bench" | "mem") => {
+            let cell = args[3].as_str();
+            println!("{}", match args[2].as_str() {
+                "hand" => hand_port::bench(cell, mode == "mem"),
+                "pruv" => sol_port::bench(cell, mode == "mem"),
+                _ => panic!("unknown smoke lane"),
+            });
+        }
+        _ => panic!("usage: cases | bench <lane> <cell> | mem <lane> <cell>"),
     }
 }

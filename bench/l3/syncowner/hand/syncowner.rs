@@ -1,39 +1,55 @@
-// LMAP-NS hand Rust: pure parts of src/backend/sync-owner.ts at Lair ec8f9b03 (the home project pick of
-// `transferSyncOwner` and the per-session stamp decision of `stampSyncOwners`). Walks indexes as usize; the i64 entry
-// values are the boundary only (LMAPHE-S1).
+// Hand Rust form of root.pruv, function by function (src/backend/sync-owner.ts at Lair dc75b4738).
 
-// `filter(within).sort((a, b) => b.path.length - a.path.length)[0]` (23): the longest containing project, the first of
-// equal lengths (the sort is stable). -1 none. `path_lens` are UTF-16 lengths the host counted (KD-2).
-pub fn home_pick(path_lens: &[i64], within_flags: &[i64]) -> i64 {
-    let n = path_lens.len();
-    let mut best: i64 = -1;
-    let mut best_len: i64 = 0;
-    let mut i = 0usize;
+#[derive(Clone, Copy)]
+pub struct Candidate { pub path_len: usize, pub within: bool }
+#[derive(Clone, Copy)]
+pub enum Owner { Unsynced, Device(bool), Previous, Other }
+#[derive(Clone, Copy)]
+pub struct Row { pub temporary: bool, pub terminal: bool, pub owner: Owner }
+#[derive(Clone, Copy)]
+pub enum Stamp { Skip, Write }
+
+// The longest containing project, the first of equal lengths.
+pub fn home_pick(projects: &[Candidate]) -> Option<usize> {
+    let n = projects.len();
+    let mut best: Option<usize> = None;
+    let mut best_len = 0;
+    let mut i = 0;
     while i < n {
-        if within_flags[i] != 0 && (best < 0 || path_lens[i] > best_len) {
-            best = i as i64;
-            best_len = path_lens[i];
+        let c = &projects[i];
+        if c.within {
+            match best {
+                None => { best = Some(i); best_len = c.path_len; }
+                Some(_) => { if c.path_len > best_len { best = Some(i); best_len = c.path_len; } }
+            }
         }
         i += 1;
     }
     best
 }
 
-// stampSyncOwners per session (50-53): 0 skip, 1 stamp.
-pub fn stamp_verdict(temporary: bool, terminal: bool, has_sync: bool, owner_is_device: bool, owner_is_previous: bool, name_same: bool) -> i64 {
-    if temporary || terminal { return 0; }
-    if has_sync && !owner_is_device && !owner_is_previous { return 0; }
-    if has_sync && owner_is_device && name_same { return 0; }
-    1
+// One session: write the owner stamp or leave the session alone.
+pub fn stamp(temporary: bool, terminal: bool, owner: Owner) -> Stamp {
+    if temporary || terminal { return Stamp::Skip; }
+    match owner {
+        Owner::Unsynced => Stamp::Write,
+        Owner::Device(name_same) => {
+            if name_same { return Stamp::Skip; }
+            Stamp::Write
+        }
+        Owner::Previous => Stamp::Write,
+        Owner::Other => Stamp::Skip,
+    }
 }
 
-// The verdicts of every session of one `stampSyncOwners` call (49-58), flags as 0 / non-zero.
-pub fn stamp_batch(temporary: &[i64], terminal: &[i64], has_sync: &[i64], owner_is_device: &[i64], owner_is_previous: &[i64], name_same: &[i64]) -> Vec<i64> {
-    let n = temporary.len();
-    let mut out: Vec<i64> = Vec::with_capacity(n);
-    let mut k = 0usize;
+// The verdicts of every session of one call.
+pub fn stamp_batch(rows: &[Row]) -> Vec<Stamp> {
+    let n = rows.len();
+    let mut out: Vec<Stamp> = Vec::with_capacity(n);
+    let mut k = 0;
     while k < n {
-        out.push(stamp_verdict(temporary[k] != 0, terminal[k] != 0, has_sync[k] != 0, owner_is_device[k] != 0, owner_is_previous[k] != 0, name_same[k] != 0));
+        let r = &rows[k];
+        out.push(stamp(r.temporary, r.terminal, r.owner));
         k += 1;
     }
     out
