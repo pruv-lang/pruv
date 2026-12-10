@@ -1,8 +1,7 @@
-// LMAP-BK output judge. Usage: node judge.mjs <lair copy dir> <cases.txt> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds grok.ts, agy.ts, claude.ts (the exact source lines at a82308fe, asserted line by line by
-// number and hash: src/backend/grok-acp.ts 59-61, 65-66, 68-71, 82-88, 90-93, 118-130; agy-engine.ts 25, 27, 29, 34-43,
-// 55-64, 66-76, 78-83; claude-cli.ts 194-204, 206-209) plus one export line each, and the *.spec.ts copies with the
-// port's rules (README KD-1..KD-3). failureOf / causeOf live in two files, so each file is its own module.
+// LMAP-BK / LMAP-AAW output judge. Usage: node judge.mjs <source copy dir> <cases.txt> -> one `<ts>\t<spec>` line per case.
+// run.py writes grok.mts, agy.mts, claude.mts from Lair at dc75b4738 (src/backend/grok-acp.ts, agy-engine.ts,
+// claude-cli.ts; the ranges are asserted by number and sha256) plus one export line each, and the *.spec.mts copies with
+// the port's rules (README KD-1..KD-3). failureOf / causeOf live in two files, so each file is its own module.
 // Node strips the types and runs the lines as written. Case lines and output forms: harness.rs `case`.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

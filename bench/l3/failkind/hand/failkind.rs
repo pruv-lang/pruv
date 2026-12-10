@@ -1,18 +1,33 @@
-// LMAP-BK hand Rust: the engine failure classifiers of Lair a82308fe (src/backend/grok-acp.ts clip / lines / plainTitle
-// / failureOf / causeOf / activityKind, src/backend/agy-engine.ts MODEL / NOT_SIGNED_IN / LOST_CONVERSATION / failureOf /
-// causeOf / parseVersion / older / parseModels / agyModelsVerdict, src/backend/claude-cli.ts failureKind / failureCause).
-// Written first; root.pruv has the same fns in the same order. The regexes are byte loops: /i without u folds ASCII
-// only, \b \w \d are ASCII, `.` and `[^\n]` count UTF-16 units. trim() and \s are ASCII (KD-1).
-// Codes (one table for the three files):
-//   FailureKind  usage-limit 0, context-window 1, retry-later 2, auth 3, policy 4, sandbox 5, other 6
-//   FailureCause none -1, overloaded 0, local-input 1
-//   Activity kind note 0, reasoning 1, plan 2, command 3, file-change 4, tool 5, web-search 6, image 7, agent 8, notice 9
-//   Activity action none -1, read 0, search 1, list 2
-//   agy models state login-required 0, unknown 1, ready 2
+// LMAP-BK / LMAP-AAW hand Rust: the engine failure classifiers of Lair dc75b4738 (src/backend/grok-acp.ts clip / lines /
+// plainTitle / failureOf / causeOf / activityKind, src/backend/agy-engine.ts MODEL / NOT_SIGNED_IN / LOST_CONVERSATION /
+// failureOf / causeOf / parseVersion / older / parseModels / agyModelsVerdict, src/backend/claude-cli.ts failureKind /
+// failureCause). The result types are FailureKind and FailureCause (src/shared/turn-parts.ts), Activity and EngineModel.
+// Written first; root.pruv has the same types and fns in the same order. The regexes are byte loops: /i without u folds
+// ASCII only, \b \w \d are ASCII, `.` and `[^\n]` count UTF-16 units. trim() and \s are ASCII (KD-1).
 #![allow(dead_code)]
 
 const MAX_TEXT: usize = 1 << 30;
-const SAFE_INT: i64 = 9007199254740991;
+const SAFE_INT: u64 = 9007199254740991;
+
+// ---------------------------------------------------------------- types
+// FailureKind / FailureCause, in turn-parts.ts order
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind { UsageLimit, ContextWindow, RetryLater, Auth, Policy, Sandbox, Other }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FailureCause { Overloaded, LocalInput }
+// Activity's kind, in session-run.ts order, and its action
+#[derive(Clone, Copy)]
+pub enum ActivityKind { Note, Reasoning, Plan, Command, FileChange, Tool, WebSearch, Image, Agent, Notice }
+#[derive(Clone, Copy)]
+pub enum ToolAction { Read, Search, List }
+pub struct Activity { pub kind: ActivityKind, pub action: Option<ToolAction> }
+// clip's `{ value, truncated }`
+pub struct Clip { pub value: String, pub truncated: bool }
+// parseVersion's three numbers
+pub struct Version { pub major: u64, pub minor: u64, pub patch: u64 }
+pub struct EngineModel { pub id: String, pub label: String }
+// agyModelsVerdict's union
+pub enum ModelsVerdict { LoginRequired, Unknown, Ready(Vec<EngineModel>) }
 
 // ---------------------------------------------------------------- byte classes and searches
 pub fn is_space(b: u8) -> bool { b == 32 || (9..=13).contains(&b) }
@@ -66,13 +81,13 @@ fn width(b: u8) -> usize { if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 
 fn units(b: u8) -> usize { if b >= 0xF0 { 2 } else { 1 } }
 
 // `.` (no s, no u) at i: one UTF-16 unit that is not \n \r U+2028 U+2029; an astral char is two units, so `.` takes its
-// high half and the next literal cannot match the low half. Returns the width of the char it takes, 0 for none.
-fn dot_at(t: &[u8], i: usize) -> usize {
-    if i >= t.len() { return 0; }
+// high half and the next literal cannot match the low half. Returns the width of the char it takes, None for none.
+fn dot_at(t: &[u8], i: usize) -> Option<usize> {
+    if i >= t.len() { return None; }
     let b = t[i];
-    if b == 10 || b == 13 || b >= 0xF0 { return 0; }
-    if b == 0xE2 && i + 2 < t.len() && t[i + 1] == 0x80 && (t[i + 2] == 0xA8 || t[i + 2] == 0xA9) { return 0; }
-    width(b)
+    if b == 10 || b == 13 || b >= 0xF0 { return None; }
+    if b == 0xE2 && i + 2 < t.len() && t[i + 1] == 0x80 && (t[i + 2] == 0xA8 || t[i + 2] == 0xA9) { return None; }
+    Some(width(b))
 }
 
 // /a.?b/i.test(t)
@@ -82,8 +97,10 @@ fn gap_ci(t: &[u8], a: &[u8], b: &[u8]) -> bool {
         if at_ci(t, i, a) {
             let j = i + a.len();
             if at_ci(t, j, b) { return true; }
-            let w = dot_at(t, j);
-            if w > 0 && at_ci(t, j + w, b) { return true; }
+            match dot_at(t, j) {
+                Some(w) => { if at_ci(t, j + w, b) { return true; } }
+                None => {}
+            }
         }
         i += 1;
     }
@@ -155,12 +172,12 @@ fn trim_hi(t: &[u8], lo: usize, end: usize) -> usize {
 }
 
 // ---------------------------------------------------------------- grok-acp.ts
-// clip (l59): the byte cut of value.slice(0, limit), a pair across the cut dropped whole (KD-2)
-fn clip_cut(value: &str, limit: i64) -> usize {
+// clip (l65): the byte cut of value.slice(0, limit), a pair across the cut dropped whole (KD-2)
+fn clip_cut(value: &str, limit: usize) -> usize {
     let t = value.as_bytes();
-    let (mut at, mut u) = (0usize, 0i64);
+    let (mut at, mut u) = (0usize, 0usize);
     while at < t.len() {
-        let (w, n) = (width(t[at]), units(t[at]) as i64);
+        let (w, n) = (width(t[at]), units(t[at]));
         if u + n > limit || at + w > t.len() { break; }
         u += n;
         at += w;
@@ -169,36 +186,34 @@ fn clip_cut(value: &str, limit: i64) -> usize {
 }
 
 // value.length (UTF-16 units)
-fn utf16_len(value: &str) -> i64 {
-    let mut n = 0i64;
+fn utf16_len(value: &str) -> usize {
+    let mut n = 0usize;
     for &b in value.as_bytes() {
         if b >= 0xF0 { n += 2; } else if b < 0x80 || b >= 0xC0 { n += 1; }
     }
     n
 }
 
-pub fn clip_truncated(value: &str, limit: i64) -> bool { utf16_len(value) > limit }
-
-pub fn clip_value(value: &str, limit: i64) -> String {
-    if !clip_truncated(value, limit) { return value.to_string(); }
+pub fn clip(value: &str, limit: usize) -> Clip {
+    if utf16_len(value) <= limit { return Clip { value: value.to_string(), truncated: false }; }
     let cut = clip_cut(value, limit);
     let mut out = String::with_capacity(cut + 3);
     out.push_str(&value[..cut]);
     out.push('…');
-    out
+    Clip { value: out, truncated: true }
 }
 
-// lines (l66)
-pub fn lines(value: &str) -> i64 {
+// lines (l71)
+pub fn lines(value: &str) -> usize {
     let t = value.as_bytes();
     if t.is_empty() { return 0; }
-    let mut n = 1i64;
+    let mut n = 1usize;
     for &b in t { if b == b'\n' { n += 1; } }
     if t[t.len() - 1] == b'\n' { n -= 1; }
     n
 }
 
-// plainTitle (l69): where /\s+—\s+hook '[^']*' asks:.*$/s starts (leftmost), t.len() for no match
+// plainTitle (l74): where /\s+—\s+hook '[^']*' asks:.*$/s starts (leftmost), t.len() for no match
 fn hook_cut(t: &[u8]) -> usize {
     let mut p = 1;
     while p + 3 <= t.len() {
@@ -220,20 +235,19 @@ fn hook_cut(t: &[u8]) -> usize {
     t.len()
 }
 
-pub fn plain_title_has(has: bool, value: &str) -> bool {
-    let t = value.as_bytes();
-    let cut = hook_cut(t);
-    let lo = trim_lo(t, 0, cut);
-    has && trim_hi(t, lo, cut) > lo
-}
-
-pub fn plain_title_text(has: bool, value: &str) -> String {
-    let t = value.as_bytes();
-    let cut = hook_cut(t);
-    let lo = trim_lo(t, 0, cut);
-    let hi = trim_hi(t, lo, cut);
-    if !has || hi <= lo { return String::new(); }
-    value[lo..hi].to_string()
+// `value?.replace(..).trim() || undefined`
+pub fn plain_title(value: &Option<String>) -> Option<String> {
+    match value {
+        None => None,
+        Some(v) => {
+            let t = v.as_bytes();
+            let cut = hook_cut(t);
+            let lo = trim_lo(t, 0, cut);
+            let hi = trim_hi(t, lo, cut);
+            if hi <= lo { return None; }
+            Some(v[lo..hi].to_string())
+        }
+    }
 }
 
 // context (window|length)|too long|maximum context|token limit (grok and agy)
@@ -259,76 +273,88 @@ fn overloaded_words(t: &[u8]) -> bool {
     has_ci(t, b"overloaded") || word_ci(t, b"529") || has_ci(t, b"capacity")
 }
 
-// failureOf (l82)
-pub fn grok_failure_of(reason: &str) -> i64 {
+// failureOf (l88)
+pub fn grok_failure_of(reason: &str) -> FailureKind {
     let t = reason.as_bytes();
     if has_ci(t, b"not authenticated") || has_ci(t, b"not signed in") || unauthorized(t) || word_ci(t, b"401")
         || has_ci(t, b"login required") || has_ci(t, b"log in required") || has_ci(t, b"sign in") {
-        return 3;
+        return FailureKind::Auth;
     }
-    if usage_words(t) { return 0; }
-    if context_words(t) { return 1; }
-    if retry_words(t) { return 2; }
-    6
+    if usage_words(t) { return FailureKind::UsageLimit; }
+    if context_words(t) { return FailureKind::ContextWindow; }
+    if retry_words(t) { return FailureKind::RetryLater; }
+    FailureKind::Other
 }
 
-// causeOf (l91)
-pub fn grok_cause_of(reason: &str) -> i64 {
-    if grok_failure_of(reason) == 2 && overloaded_words(reason.as_bytes()) { 0 } else { -1 }
+// causeOf (l96)
+pub fn grok_cause_of(reason: &str) -> Option<FailureCause> {
+    if grok_failure_of(reason) == FailureKind::RetryLater && overloaded_words(reason.as_bytes()) {
+        Some(FailureCause::Overloaded)
+    } else {
+        None
+    }
 }
 
 // t.startsWith(w)
-fn starts(t: &str, w: &str) -> bool { t.as_bytes().starts_with(w.as_bytes()) }
-
-struct ActivityOf { kind: i64, action: i64 }
-
-// activityKind (l118); name / acpKind are (has, text) pairs
-fn activity(has_name: bool, name: &str, has_acp: bool, acp: &str, web: bool) -> ActivityOf {
-    let n = |w: &str| has_name && name == w;
-    let a = |w: &str| has_acp && acp == w;
-    let (kind, action) = if web {
-        (6, -1)
-    } else if n("run_terminal_command") || a("execute") {
-        (3, -1)
-    } else if n("write") || n("search_replace") || a("edit") || a("delete") || a("move") {
-        (4, -1)
-    } else if n("read_file") || a("read") {
-        (5, 0)
-    } else if n("grep") || a("search") {
-        (5, 1)
-    } else if n("list_dir") {
-        (5, 2)
-    } else if n("spawn_subagent") {
-        (8, -1)
-    } else if n("todo_write") {
-        (2, -1)
-    } else if (has_name && starts(name, "image_")) || n("reference_to_video") {
-        (7, -1)
-    } else if a("think") {
-        (1, -1)
-    } else {
-        (5, -1)
-    };
-    ActivityOf { kind, action }
+fn starts(t: &str, w: &str) -> bool {
+    let (t, w) = (t.as_bytes(), w.as_bytes());
+    if w.len() > t.len() { return false; }
+    let mut k = 0;
+    while k < w.len() && t[k] == w[k] { k += 1; }
+    k == w.len()
 }
 
-pub fn activity_kind(has_name: bool, name: &str, has_acp: bool, acp: &str, web: bool) -> i64 {
-    activity(has_name, name, has_acp, acp, web).kind
+// name === w
+fn is_text(value: &Option<String>, w: &str) -> bool {
+    match value {
+        None => false,
+        Some(v) => v == w,
+    }
 }
 
-pub fn activity_action(has_name: bool, name: &str, has_acp: bool, acp: &str, web: bool) -> i64 {
-    activity(has_name, name, has_acp, acp, web).action
+// name.startsWith(w)
+fn text_starts(value: &Option<String>, w: &str) -> bool {
+    match value {
+        None => false,
+        Some(v) => starts(v, w),
+    }
+}
+
+// activityKind (l124)
+pub fn activity_kind(name: &Option<String>, acp_kind: &Option<String>, web: bool) -> Activity {
+    if web { return Activity { kind: ActivityKind::WebSearch, action: None }; }
+    if is_text(name, "run_terminal_command") || is_text(acp_kind, "execute") {
+        return Activity { kind: ActivityKind::Command, action: None };
+    }
+    if is_text(name, "write") || is_text(name, "search_replace") || is_text(acp_kind, "edit") || is_text(acp_kind, "delete")
+        || is_text(acp_kind, "move") {
+        return Activity { kind: ActivityKind::FileChange, action: None };
+    }
+    if is_text(name, "read_file") || is_text(acp_kind, "read") {
+        return Activity { kind: ActivityKind::Tool, action: Some(ToolAction::Read) };
+    }
+    if is_text(name, "grep") || is_text(acp_kind, "search") {
+        return Activity { kind: ActivityKind::Tool, action: Some(ToolAction::Search) };
+    }
+    if is_text(name, "list_dir") { return Activity { kind: ActivityKind::Tool, action: Some(ToolAction::List) }; }
+    if is_text(name, "spawn_subagent") { return Activity { kind: ActivityKind::Agent, action: None }; }
+    if is_text(name, "todo_write") { return Activity { kind: ActivityKind::Plan, action: None }; }
+    if text_starts(name, "image_") || is_text(name, "reference_to_video") {
+        return Activity { kind: ActivityKind::Image, action: None };
+    }
+    if is_text(acp_kind, "think") { return Activity { kind: ActivityKind::Reasoning, action: None }; }
+    Activity { kind: ActivityKind::Tool, action: None }
 }
 
 // ---------------------------------------------------------------- agy-engine.ts
 // MODEL (l25): /^[a-z\d][a-z\d._:/[\]-]{0,127}$/i
 pub fn model_ok(id: &str) -> bool {
     let t = id.as_bytes();
-    if t.is_empty() || t.len() > 128 || !t[0].is_ascii_alphanumeric() { return false; }
+    if t.is_empty() || t.len() > 128 || !(is_word(t[0]) && t[0] != b'_') { return false; }
     let mut i = 1;
     while i < t.len() {
         let b = t[i];
-        if !(b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b':' || b == b'/' || b == b'[' || b == b']' || b == b'-') {
+        if !((is_word(b) && b != b'_') || b == b'.' || b == b'_' || b == b':' || b == b'/' || b == b'[' || b == b']' || b == b'-') {
             return false;
         }
         i += 1;
@@ -352,13 +378,25 @@ fn lost_word(t: &[u8], i: usize, after: bool) -> bool {
 // from j, at most `max` UTF-16 units of [^\n], then `conversation` (want_conv) or a keyword
 fn lost_within(t: &[u8], mut j: usize, max: usize, want_conv: bool) -> bool {
     let mut u = 0;
-    loop {
-        if if want_conv { at_ci(t, j, b"conversation") } else { lost_word(t, j, true) } { return true; }
+    while j <= t.len() {
+        if want_conv {
+            if at_ci(t, j, b"conversation") { return true; }
+        } else if lost_word(t, j, true) {
+            return true;
+        }
         if j >= t.len() || t[j] == b'\n' { return false; }
         u += units(t[j]);
         if u > max { return false; }
         j += width(t[j]);
     }
+    false
+}
+
+// the length of a keyword of the second alternative at i
+fn keyword_len(t: &[u8], i: usize) -> Option<usize> {
+    if at_ci(t, i, b"not found") { return Some(9); }
+    if at_ci(t, i, b"no such") || at_ci(t, i, b"unknown") || at_ci(t, i, b"invalid") { return Some(7); }
+    None
 }
 
 // LOST_CONVERSATION (l29): /conversation[^\n]{0,80}(not found|does not exist|unknown|no such|invalid)|
@@ -368,31 +406,37 @@ pub fn lost_conversation(t: &str) -> bool {
     let mut i = 0;
     while i < t.len() {
         if at_ci(t, i, b"conversation") && lost_within(t, i + 12, 80, false) { return true; }
-        let k = if at_ci(t, i, b"not found") { 9 } else if at_ci(t, i, b"no such") { 7 }
-            else if at_ci(t, i, b"unknown") { 7 } else if at_ci(t, i, b"invalid") { 7 } else { 0 };
-        if k > 0 && lost_within(t, i + k, 40, true) { return true; }
+        match keyword_len(t, i) {
+            Some(k) => { if lost_within(t, i + k, 40, true) { return true; } }
+            None => {}
+        }
         i += 1;
     }
     false
 }
 
 // failureOf (l34)
-pub fn agy_failure_of(reason: &str) -> i64 {
+pub fn agy_failure_of(reason: &str) -> FailureKind {
     let t = reason.as_bytes();
-    if not_signed_in(reason) || unauthorized(t) || word_ci(t, b"401") || has_ci(t, b"permission denied") { return 3; }
-    if usage_words(t) || gap_ci(t, b"resource", b"exhausted") { return 0; }
-    if context_words(t) { return 1; }
-    if retry_words(t) || has_ci(t, b"network") || has_ci(t, b"econn") || has_ci(t, b"enotfound") { return 2; }
-    6
+    if not_signed_in(reason) || unauthorized(t) || word_ci(t, b"401") || has_ci(t, b"permission denied") {
+        return FailureKind::Auth;
+    }
+    if usage_words(t) || gap_ci(t, b"resource", b"exhausted") { return FailureKind::UsageLimit; }
+    if context_words(t) { return FailureKind::ContextWindow; }
+    if retry_words(t) || has_ci(t, b"network") || has_ci(t, b"econn") || has_ci(t, b"enotfound") {
+        return FailureKind::RetryLater;
+    }
+    FailureKind::Other
 }
 
 // causeOf (l41)
-pub fn agy_cause_of(reason: &str) -> i64 {
-    if agy_failure_of(reason) == 2 && overloaded_words(reason.as_bytes()) { 0 } else { -1 }
+pub fn agy_cause_of(reason: &str) -> Option<FailureCause> {
+    if agy_failure_of(reason) == FailureKind::RetryLater && overloaded_words(reason.as_bytes()) {
+        Some(FailureCause::Overloaded)
+    } else {
+        None
+    }
 }
-
-// parseVersion (l55): the first /(\d+)\.(\d+)\.(\d+)/ match; a part above 2^53 - 1 saturates there (KD-3)
-struct Version { has: bool, major: i64, minor: i64, patch: i64 }
 
 fn digits_end(t: &[u8], i: usize) -> usize {
     let mut j = i;
@@ -400,16 +444,17 @@ fn digits_end(t: &[u8], i: usize) -> usize {
     j
 }
 
-fn digits_value(t: &[u8], a: usize, b: usize) -> i64 {
-    let mut v = 0i64;
+fn digits_value(t: &[u8], a: usize, b: usize) -> u64 {
+    let mut v = 0u64;
     for &d in &t[a..b] {
-        v = v * 10 + (d - b'0') as i64;
+        v = v * 10 + (d - b'0') as u64;
         if v > SAFE_INT { return SAFE_INT; }
     }
     v
 }
 
-fn parse_version(output: &str) -> Version {
+// parseVersion (l55): the first /(\d+)\.(\d+)\.(\d+)/ match; a part above 2^53 - 1 saturates there (KD-3)
+pub fn parse_version(output: &str) -> Option<Version> {
     let t = output.as_bytes();
     let mut i = 0;
     while i < t.len() {
@@ -420,24 +465,19 @@ fn parse_version(output: &str) -> Version {
                 if b > a + 1 && b < t.len() && t[b] == b'.' {
                     let c = digits_end(t, b + 1);
                     if c > b + 1 {
-                        return Version { has: true, major: digits_value(t, i, a), minor: digits_value(t, a + 1, b),
-                                         patch: digits_value(t, b + 1, c) };
+                        return Some(Version { major: digits_value(t, i, a), minor: digits_value(t, a + 1, b),
+                                              patch: digits_value(t, b + 1, c) });
                     }
                 }
             }
         }
         i += 1;
     }
-    Version { has: false, major: 0, minor: 0, patch: 0 }
+    None
 }
 
-pub fn version_has(output: &str) -> bool { parse_version(output).has }
-pub fn version_major(output: &str) -> i64 { parse_version(output).major }
-pub fn version_minor(output: &str) -> i64 { parse_version(output).minor }
-pub fn version_patch(output: &str) -> i64 { parse_version(output).patch }
-
 // older (l59)
-pub fn older(version: &[i64], minimum: &[i64]) -> bool {
+pub fn older(version: &[u64], minimum: &[u64]) -> bool {
     let mut index = 0;
     while index < minimum.len() {
         let v = if index < version.len() { version[index] } else { 0 };
@@ -447,22 +487,19 @@ pub fn older(version: &[i64], minimum: &[i64]) -> bool {
     false
 }
 
-// parseModels (l67): per-field lists; the first of equal ids wins (Vec + linear find, LMAPBB-G1)
-struct Models { ids: Vec<String>, labels: Vec<String> }
-
-fn listed(ids: &[String], id: &str) -> bool {
+// parseModels (l66): the first of equal ids wins (Vec + linear find, LMAPBB-G1)
+fn listed(models: &[EngineModel], id: &str) -> bool {
     let mut i = 0;
-    while i < ids.len() {
-        if ids[i] == id { return true; }
+    while i < models.len() {
+        if models[i].id == id { return true; }
         i += 1;
     }
     false
 }
 
-fn parse_models(output: &str) -> Models {
+pub fn parse_models(output: &str) -> Vec<EngineModel> {
     let t = output.as_bytes();
-    let mut ids: Vec<String> = Vec::new();
-    let mut labels: Vec<String> = Vec::new();
+    let mut models: Vec<EngineModel> = Vec::new();
     let mut a = 0;
     while a <= t.len() {
         let mut e = a;
@@ -474,28 +511,32 @@ fn parse_models(output: &str) -> Models {
         let lo = trim_lo(t, a, tab);
         let hi = trim_hi(t, lo, tab);
         let id = &output[lo..hi];
-        if model_ok(id) && !listed(&ids, id) {
+        if model_ok(id) && !listed(&models, id) {
             let (mut nlo, mut nhi) = (b, b);
             if tab < b {
                 nlo = trim_lo(t, tab + 1, b);
                 nhi = trim_hi(t, nlo, b);
             }
-            ids.push(id.to_string());
-            labels.push(if nhi > nlo { output[nlo..nhi].to_string() } else { id.to_string() });
+            let label = if nhi > nlo { output[nlo..nhi].to_string() } else { id.to_string() };
+            models.push(EngineModel { id: id.to_string(), label });
         }
         a = e + 1;
     }
-    Models { ids, labels }
+    models
 }
 
-pub fn parse_models_ids(output: &str) -> Vec<String> { parse_models(output).ids }
-pub fn parse_models_labels(output: &str) -> Vec<String> { parse_models(output).labels }
-
-// agyModelsVerdict (l79): `${stdout}\n${stderr}` holds NOT_SIGNED_IN iff one part does (no word holds \n)
-pub fn models_state(has_code: bool, code: i64, stdout: &str, stderr: &str) -> i64 {
-    if not_signed_in(stdout) || not_signed_in(stderr) { return 0; }
-    if !has_code || code != 0 || parse_models(stdout).ids.is_empty() { return 1; }
-    2
+// agyModelsVerdict (l78): `${stdout}\n${stderr}` holds NOT_SIGNED_IN iff one part does (no word holds \n)
+pub fn agy_models_verdict(code: Option<i64>, stdout: &str, stderr: &str) -> ModelsVerdict {
+    if not_signed_in(stdout) || not_signed_in(stderr) { return ModelsVerdict::LoginRequired; }
+    match code {
+        None => ModelsVerdict::Unknown,
+        Some(c) => {
+            if c != 0 { return ModelsVerdict::Unknown; }
+            let models = parse_models(stdout);
+            if models.is_empty() { return ModelsVerdict::Unknown; }
+            ModelsVerdict::Ready(models)
+        }
+    }
 }
 
 // ---------------------------------------------------------------- claude-cli.ts
@@ -515,35 +556,38 @@ fn hit_your_limit(t: &[u8]) -> bool {
     false
 }
 
-// failureKind (l195); kind is a (has, text) pair
-pub fn claude_failure_kind(has_kind: bool, kind: &str, message: &str, limited: bool) -> i64 {
-    let k = |w: &str| has_kind && kind == w;
+// failureKind (l194)
+pub fn claude_failure_kind(kind: &Option<String>, message: &str, limited: bool) -> FailureKind {
     let t = message.as_bytes();
-    if limited || k("rate_limit") || k("billing_error") { return 0; }
-    if k("authentication_failed") { return 3; }
-    if k("server_error") || k("overloaded") { return 2; }
+    if limited || is_text(kind, "rate_limit") || is_text(kind, "billing_error") { return FailureKind::UsageLimit; }
+    if is_text(kind, "authentication_failed") { return FailureKind::Auth; }
+    if is_text(kind, "server_error") || is_text(kind, "overloaded") { return FailureKind::RetryLater; }
     if has_ci(t, b"prompt is too long") || has_ci(t, b"context window") || has_ci(t, b"context length")
         || has_ci(t, b"too many tokens") {
-        return 1;
+        return FailureKind::ContextWindow;
     }
     if has_ci(t, b"usage limit") || hit_your_limit(t) || has_ci(t, b"limit reached") || has_ci(t, b"out of extra usage")
         || has_ci(t, b"out of credits") {
-        return 0;
+        return FailureKind::UsageLimit;
     }
     if has_ci(t, b"not logged in") || has_ci(t, b"please run /login") || has_ci(t, b"invalid api key")
         || has_ci(t, b"authentication") || has_ci(t, b"oauth token") || has_ci(t, b"api error: 401")
         || has_ci(t, b"401 unauthorized") {
-        return 3;
+        return FailureKind::Auth;
     }
     if has_ci(t, b"overloaded") || api_5xx(t) || has_ci(t, b"internal server error") || has_ci(t, b"connection error")
         || timed_out(t) {
-        return 2;
+        return FailureKind::RetryLater;
     }
-    6
+    FailureKind::Other
 }
 
-// failureCause (l207)
-pub fn claude_failure_cause(has_kind: bool, kind: &str, message: &str) -> i64 {
+// failureCause (l206)
+pub fn claude_failure_cause(kind: &Option<String>, message: &str) -> Option<FailureCause> {
     let t = message.as_bytes();
-    if (has_kind && kind == "overloaded") || has_ci(t, b"overloaded") || word_ci(t, b"529") { 0 } else { -1 }
+    if is_text(kind, "overloaded") || has_ci(t, b"overloaded") || word_ci(t, b"529") {
+        Some(FailureCause::Overloaded)
+    } else {
+        None
+    }
 }
