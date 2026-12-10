@@ -34,7 +34,7 @@ Hand Rust and Pruv have the same two enums and nine functions in the same order;
 | `ai_used_count(count)` | Today's count, or 0 when today has no row. |
 | `answer_verdict(event)` | True (resume) when the event found for the requested schedule is `Waiting`. |
 
-The two counter verdicts take the host daily-counter range (`count < 1000000000000`) as their contract. The text-to-state mapping of `claim_state` and `event_state` has no contract (`string_eq` cannot be used in a contract); the cases and mutants cover it.
+The two counter verdicts take the host daily-counter range (`count < 1000000000000`) as their contract. The contract of `claim_state` states the result for a fresh claim and for each stored text (`done`, `failed`, `unknown`, any other). The text-to-state mapping of `event_state` has no contract; the cases and mutants cover it.
 
 SQL, schema, JSON I/O, date generation, transactions, trim execution and event-object construction belong to the host. On a fresh AI accept the host deletes older dates in SQLite BINARY order and upserts the count the verdict returned. On resume, the Node judge checks that the return value equals the stored object and that retry count and cause, state, timestamp-field removal, values merge and the optional resumed field match the spec. For X, an event of another schedule yields no lookup result and the stored state is unchanged.
 

@@ -3,6 +3,10 @@ pub enum EventState { Pending, Waiting, Closed, Other }
 
 pub fn claim_state(fresh: bool, saved: str) -> ClaimState
   ensures fresh ==> result == ClaimState::Pending
+  ensures !fresh && string_eq(saved, "done") ==> result == ClaimState::Done
+  ensures !fresh && string_eq(saved, "failed") ==> result == ClaimState::Failed
+  ensures !fresh && string_eq(saved, "unknown") ==> result == ClaimState::Unknown
+  ensures !fresh && !string_eq(saved, "done") && !string_eq(saved, "failed") && !string_eq(saved, "unknown") ==> result == ClaimState::Pending
 {
   if fresh {
     return ClaimState::Pending;
