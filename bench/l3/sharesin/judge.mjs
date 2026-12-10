@@ -1,214 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { join } from 'node:path';
 
-// Exact source lines at b7af0679, including the TypeScript annotations.
-const pinned = [
-  ["src/backend/inputs/shares.ts", [
-    [9, [
-      "/** 공유 미리 보기 초안 번호(randomUUID). */",
-      "const SHARE_DRAFT_ID = /^[A-Za-z0-9_-]{8,64}$/;",
-      "",
-      "// 배열 칸은 v.array 로 항목을 읽지 않는다. 희소 배열의 구멍을 every 가 건너뛰는 지금 동작을 지킨다(길이 → 항목 순서).",
-      "const turnIdsSchema = v.custom<string[]>(value => Array.isArray(value) && value.length <= SHARE_LIMITS.turns && value.every(validId));",
-      "const filesSchema = v.custom<unknown[]>(value => Array.isArray(value) && value.length <= SHARE_LIMITS.files);",
-      "const sharePreviewSchema = v.object({ sessionId: idSchema, turnIds: turnIdsSchema, files: filesSchema });",
-      "const shareFileSchema = v.object({",
-      "  turnId: idSchema,",
-      "  path: filePathSchema,",
-      "  now: v.optional(v.literal(true)),",
-      "});",
-      "const shareCreateSchema = v.object({",
-      "  draftId: v.pipe(v.string(), v.regex(SHARE_DRAFT_ID)),",
-      "  expiryDays: v.custom<1 | 7 | 30>(value => SHARE_EXPIRY_DAYS.includes(value as 1 | 7 | 30)),",
-      "  mask: v.boolean(),",
-      "  confirmRaw: v.optional(v.literal(true)),",
-      "});",
-      "const shareListSchema = v.object({ sessionId: v.optional(idSchema) });",
-      "const shareRevokeSchema = v.object({ id: v.custom<string>(value => typeof value === 'string' && SHARE_ID_PATTERN.test(value)) });",
-      "",
-      "export const SHARES_INPUTS = {",
-      "  // 공유 링크 요청(docs/notes/share-links-2026-10-04.md L8). 알려진 칸만 남기고 배열 길이·글자 길이·값 범위를 제한한다.",
-      "  'share-preview': r => {",
-      "    if (!fits(sharePreviewSchema, r)) return undefined;",
-      "    const files = (r.files as unknown[]).map(item => item as { turnId?: unknown; path?: unknown; now?: unknown });",
-      "    if (!files.every(item => fits(shareFileSchema, item))) return undefined;",
-      "    return { kind: 'share-preview', sessionId: r.sessionId as string, turnIds: [...(r.turnIds as string[])],",
-      "      files: files.map(item => ({ turnId: item.turnId as string, path: item.path as string, ...(item.now === true ? { now: true as const } : {}) })) };",
-      "  },",
-      "  'share-create': r => {",
-      "    if (!fits(shareCreateSchema, r)) return undefined;",
-      "    // byDevice 는 주 프로세스가 원격 요청에만 싣는 기기 번호다(감사 actor, G12). 모양이 맞을 때만 둔다.",
-      "    return { kind: 'share-create', draftId: r.draftId as string, expiryDays: r.expiryDays as 1 | 7 | 30, mask: r.mask as boolean, ...(r.confirmRaw === true ? { confirmRaw: true as const } : {}),",
-      "      ...(typeof r.byDevice === 'string' && AUDIT_ID_TEXT.test(r.byDevice) ? { byDevice: r.byDevice } : {}) } as Extract<AppRequest, { kind: 'share-create' }>;",
-      "  },",
-      "  'share-list': r => {",
-      "    if (!fits(shareListSchema, r)) return undefined;",
-      "    return { kind: 'share-list', ...(r.sessionId !== undefined ? { sessionId: r.sessionId as string } : {}) };",
-      "  },",
-      "  'share-revoke': r => {",
-      "    if (!fits(shareRevokeSchema, r)) return undefined;",
-      "    return { kind: 'share-revoke', id: r.id as string, ...(typeof r.byDevice === 'string' && AUDIT_ID_TEXT.test(r.byDevice) ? { byDevice: r.byDevice } : {}) } as Extract<AppRequest, { kind: 'share-revoke' }>;",
-      "  },",
-      "} satisfies InputReaders<ShareKind>;"
-    ]]
-  ]],
-  ["src/backend/inputs/pane-sets.ts", [
-    [8, [
-      "type PaneSetsInputKind = 'pane-sets-read' | 'pane-sets-save' | 'pane-sets-import';",
-      "",
-      "/** 한 요청에 담는 세트·id 수 상한(공유 상수, src/shared/pane-sets-policy.ts). */",
-      "const LIST_MAX = PANE_SETS_IMPORT_MAX;",
-      "const idText = v.pipe(v.string(), v.minLength(1), v.maxLength(200));",
-      "/** 세트 copy 칸 모양. 꾸러미 검사(transfer/schema.ts)도 이 정의를 쓴다. */",
-      "export const paneSetCopySchema = v.object({ base: v.union([v.number(), v.string()]), depth: v.number() });",
-      "const recordSchema = v.object({",
-      "  id: idText,",
-      "  name: v.string(),",
-      "  layout: plainObjectSchema,",
-      "  auto: v.optional(v.number()),",
-      "  copy: v.optional(paneSetCopySchema),",
-      "});",
-      "const saveSchema = v.object({",
-      "  upsert: v.optional(v.pipe(v.array(recordSchema), v.maxLength(LIST_MAX))),",
-      "  removed: v.optional(v.pipe(v.array(idText), v.maxLength(LIST_MAX))),",
-      "  order: v.optional(v.pipe(v.array(idText), v.maxLength(LIST_MAX))),",
-      "  revision: v.optional(v.pipe(v.number(), v.finite())),",
-      "});",
-      "const importSchema = v.object({ sets: v.pipe(v.array(recordSchema), v.maxLength(LIST_MAX)) });",
-      "",
-      "/** 모양을 통과한 레코드에서 아는 칸만 옮겨 담는다. */",
-      "function readRecord(value: unknown): PaneSetRecord {",
-      "  const r = value as Record<string, unknown>;",
-      "  return { id: r.id as string, name: r.name as string, layout: r.layout as object,",
-      "    ...(r.auto !== undefined ? { auto: r.auto as number } : {}), ...(r.copy !== undefined ? { copy: r.copy as NonNullable<PaneSetRecord['copy']> } : {}) };",
-      "}",
-      "",
-      "export const PANE_SETS_INPUTS = {",
-      "  'pane-sets-read': () => ({ kind: 'pane-sets-read' }),",
-      "  'pane-sets-save': r => {",
-      "    if (!fits(saveSchema, r)) return undefined;",
-      "    return { kind: 'pane-sets-save', ...(r.upsert !== undefined ? { upsert: (r.upsert as unknown[]).map(readRecord) } : {}),",
-      "      ...(r.removed !== undefined ? { removed: r.removed as string[] } : {}), ...(r.order !== undefined ? { order: r.order as string[] } : {}),",
-      "      ...(r.revision !== undefined ? { revision: r.revision as number } : {}) };",
-      "  },",
-      "  'pane-sets-import': r => {",
-      "    if (!fits(importSchema, r)) return undefined;",
-      "    return { kind: 'pane-sets-import', sets: (r.sets as unknown[]).map(readRecord) };",
-      "  },",
-      "} satisfies InputReaders<PaneSetsInputKind>;"
-    ]]
-  ]],
-  ["src/backend/inputs/transfer.ts", [
-    [8, [
-      "const path = v.pipe(v.string(), v.minLength(1), v.maxLength(PATH_MAX));",
-      "const selection = v.variant('kind', [",
-      "  v.object({ kind: v.literal('notes'), ids: v.union([v.literal('all'), v.pipe(v.array(idSchema), v.maxLength(10000))]) }),",
-      "  v.object({ kind: v.literal('boards'), boardId: idSchema, cardIds: v.optional(v.pipe(v.array(idSchema), v.maxLength(10000))) }),",
-      "  v.object({ kind: v.literal('folder'), path, include: v.optional(v.pipe(v.array(v.pipe(v.string(), v.minLength(1), v.maxLength(1024))), v.maxLength(10000))), git: v.boolean(), exportId: v.optional(idSchema) }),",
-      "  v.object({ kind: v.literal('sessions'), ids: v.pipe(v.array(idSchema), v.minLength(1), v.maxLength(10000)), withChildren: v.optional(v.boolean()) }),",
-      "  // 스킬·MCP(묶음 4): 개수 상한은 서비스 등록 상한(스킬 64·MCP 32)과 같다. 폴더 의미 검사(SKILL.md·skills 폴더)는 실행부가 한다.",
-      "  v.object({ kind: v.literal('skills'), folders: v.pipe(v.array(path), v.minLength(1), v.maxLength(64)) }),",
-      "  v.object({ kind: v.literal('mcp'), ids: v.pipe(v.array(idSchema), v.minLength(1), v.maxLength(32)) }),",
-      "  v.object({ kind: v.literal('pane-sets'), ids: v.pipe(v.array(idSchema), v.minLength(1), v.maxLength(PANE_SETS_MAX)) }),",
-      "]);",
-      "const choices = v.pipe(v.array(v.object({ key: v.pipe(v.string(), v.maxLength(500)), choice: v.picklist(['create', 'copy', 'skip', 'overwrite', 'append']) })), v.maxLength(FOLDER_ENTRIES_MAX));",
-      "const target = (r: Record<string, unknown>) => (r.target === undefined ? {} : { target: r.target as string });",
-      "export const TRANSFER_INPUTS: InputReaders<TransferRequest['kind']> = {",
-      "  'transfer-export': r => fits(v.object({ selection }), r) ? { kind: 'transfer-export', selection: r.selection as Extract<TransferRequest, { kind: 'transfer-export' }>['selection'] } : undefined,",
-      "  'transfer-inspect': r => fits(v.object({ packageId: idSchema, target: v.optional(path) }), r) ? { kind: 'transfer-inspect', packageId: r.packageId as string, ...target(r) } : undefined,",
-      "  'transfer-discard': r => fits(v.object({ packageId: idSchema, side: v.picklist(['in', 'out']) }), r) ? { kind: 'transfer-discard', packageId: r.packageId as string, side: r.side as 'in' | 'out' } : undefined,",
-      "  'transfer-export-cancel': r => fits(v.object({ exportId: idSchema }), r) ? { kind: 'transfer-export-cancel', exportId: r.exportId as string } : undefined,",
-      "  'transfer-undo': r => fits(v.object({ undoId: idSchema }), r) ? { kind: 'transfer-undo', undoId: r.undoId as string } : undefined,",
-      "  'transfer-skill-candidates': r => fits(v.object({ query: v.optional(v.pipe(v.string(), v.maxLength(PATH_MAX))) }), r)",
-      "    ? { kind: 'transfer-skill-candidates', ...(r.query === undefined ? {} : { query: r.query as string }) } : undefined,",
-      "  // projectTarget 은 받는 쪽 프로젝트 번호나 'none'(둘 다 idSchema 모양). 없는 번호는 실행부가 거절한다.",
-      "  'transfer-apply': r => fits(v.object({ packageId: idSchema, choices, confirmed: v.literal(true), boardTarget: v.optional(idSchema), projectTarget: v.optional(idSchema), target: v.optional(path) }), r)",
-      "    ? { kind: 'transfer-apply', packageId: r.packageId as string, choices: r.choices as Extract<TransferRequest, { kind: 'transfer-apply' }>['choices'], confirmed: true,",
-      "      ...(r.boardTarget === undefined ? {} : { boardTarget: r.boardTarget as string }), ...(r.projectTarget === undefined ? {} : { projectTarget: r.projectTarget as string }), ...target(r) } : undefined,",
-      "};"
-    ]]
-  ]],
-  ["src/backend/inputs/common.ts", [
-    [28, [
-      "export const validId =(id: unknown) => typeof id === 'string' && identifier.test(id);"
-    ]],
-    [42, [
-      "export const FILE_PATH_MAX = 4096;"
-    ]],
-    [89, [
-      "export function fits(schema: v.GenericSchema, value: unknown): boolean {",
-      "  return v.is(schema, value);",
-      "}",
-      ""
-    ]],
-    [94, [
-      "export const idSchema = v.pipe(v.string(), v.regex(identifier));"
-    ]],
-    [113, [
-      "export const plainObjectSchema = v.custom<Record<string, unknown>>(value => value !== null && typeof value === 'object' && !Array.isArray(value));"
-    ]],
-    [117, [
-      "export const filePathSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(FILE_PATH_MAX));"
-    ]]
-  ]],
-  ["src/backend/requests/common.ts", [
-    [71, [
-      "export const identifier = /^[a-f\\d]{8}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{12}$/i;"
-    ]]
-  ]],
-  ["src/backend/input-limits.ts", [
-    [6, [
-      "export const AUDIT_ID_TEXT = /^[A-Za-z0-9._:-]{1,120}$/;"
-    ]]
-  ]],
-  ["src/shared/input-limits.ts", [
-    [3, [
-      "export const PATH_MAX = 8192;"
-    ]]
-  ]],
-  ["src/shared/share-format.ts", [
-    [6, [
-      "export type ShareExpiryDays = 1 | 7 | 30;",
-      "export const SHARE_EXPIRY_DAYS: readonly ShareExpiryDays[] = [1, 7, 30];",
-      "export const SHARE_DEFAULT_EXPIRY: ShareExpiryDays = 7;",
-      "",
-      "export const SHARE_LIMITS = {",
-      "  turns: 100,",
-      "  files: 20,",
-      "  textBytes: 512 * 1024,",
-      "  imageBytes: 2 * 1024 * 1024,",
-      "  /** 압축 전 사본 JSON 전체 */",
-      "  totalBytes: 8 * 1024 * 1024,",
-      "  live: 200,",
-      "  drafts: 20,",
-      "  draftBytes: 64 * 1024 * 1024,",
-      "  draftMs: 10 * 60_000,",
-      "} as const;"
-    ]],
-    [41, [
-      "export const SHARE_ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;"
-    ]]
-  ]],
-  ["src/shared/pane-sets-policy.ts", [
-    [5, [
-      "export const PANE_SETS_MAX = 9;"
-    ]],
-    [7, [
-      "export const PANE_SETS_IMPORT_MAX = 64;"
-    ]]
-  ]],
-  ["src/backend/transfer/schema.ts", [
-    [12, [
-      "export const ID = /^[a-zA-Z0-9_-]{1,200}$/;",
-      "export const idSchema = v.pipe(v.string(), v.regex(ID));"
-    ]],
-    [83, [
-      "export const FOLDER_ENTRIES_MAX = 500_000;"
-    ]]
-  ]]
-];
+// Judge of bench/l3/sharesin: runs the Lair readers of dc75b4738 (cut by run.py, which checks each range by
+// line number and sha256) over a minimal Valibot stand-in and compares them with the harness replies.
+// Judged Lair names: SHARES_INPUTS (src/backend/inputs/shares.ts), PANE_SETS_INPUTS, paneSetCopySchema
+// (src/backend/inputs/pane-sets.ts), TRANSFER_INPUTS (src/backend/inputs/transfer.ts); FILE_PATH_MAX, fits,
+// idSchema, plainObjectSchema (src/backend/inputs/common.ts); identifier (src/backend/requests/common.ts);
+// src/backend/input-limits.ts and src/shared/input-limits.ts (text limits); ShareExpiryDays, SHARE_DEFAULT_EXPIRY,
+// SHARE_ID_PATTERN (src/shared/share-format.ts); PANE_SETS_MAX, PANE_SETS_IMPORT_MAX
+// (src/shared/pane-sets-policy.ts); idSchema, FOLDER_ENTRIES_MAX (src/backend/transfer/schema.ts).
 
 const object = value => value !== null && typeof value === 'object';
 const string = value => typeof value === 'string';
@@ -237,18 +38,11 @@ const v = {
   is: (test, value) => test(value),
 };
 
-function oracle(lair) {
-  const sources = pinned.map(([path, blocks]) => {
-    const lines = readFileSync(join(lair, path), 'utf8').split(/\r?\n/);
-    return blocks.flatMap(([start, expected]) => expected.map((line, i) => {
-      assert.equal(lines[start + i - 1], line, path + ':' + (start + i));
-      return line;
-    })).join('\n');
-  });
-  const [shares, panes, transfer, common, identifier, audit, path, shareCaps, paneCaps, transferCaps] = sources;
+function oracle(p) {
   const typescript = [
-    identifier, audit, path, shareCaps, paneCaps, common, shares, panes,
-    'const transfers = (() => {', transferCaps, transfer, 'return TRANSFER_INPUTS; })();',
+    p.identifier, p.auditLimit, p.pathLimit, p.shareFormat, p.shareId, p.paneMax, p.paneImportMax,
+    p.auditText, p.fileCap, p.fits, p.idSchema, p.plain, p.filePath, p.shares, p.panes,
+    'const transfers = (() => {', p.transferId, p.folderEntries, p.transfer, 'return TRANSFER_INPUTS; })();',
     'return { ...SHARES_INPUTS, ...PANE_SETS_INPUTS, ...transfers, paneSetCopySchema, AUDIT_ID_TEXT };',
   ].join('\n').replace(/^export /gm, '');
   return new Function('v', stripTypeScriptTypes("function read(v) {\n" + typescript + "\n}") + "\nreturn read(v);")(v);
@@ -256,63 +50,70 @@ function oracle(lair) {
 
 const text = value => string(value) ? value : '';
 const present = value => value !== undefined;
-const type = value => !present(value) ? 0 : string(value) ? 1 : 2;
-const code = (value, choices) => choices.indexOf(value) + 1;
-const optTrue = value => !present(value) || value === true;
-const optBool = value => !present(value) || typeof value === 'boolean';
-const optNum = value => !present(value) || number(value);
-const length = value => Array.isArray(value) ? value.length : present(value) ? -2 : -1;
 const dense = value => Array.isArray(value) ? Array.from(value) : [];
 const visited = value => {
   const out = [];
   if (Array.isArray(value)) value.forEach(item => out.push(item));
   return out;
 };
-const base = value => number(value) ? 1 : string(value) ? 2 : 0;
-const rows = (array, ...columns) => [length(array), ...columns.map(column => dense(array).map(column))];
-const texts = array => rows(array, text);
-const records = array => rows(array, r => text(r?.id), object, r => string(r?.name),
-  r => object(r?.layout) && !Array.isArray(r.layout), r => optNum(r?.auto),
-  r => !present(r?.copy) ? 0 : object(r.copy) ? 1 : 2, r => base(r?.copy?.base), r => number(r?.copy?.depth));
-const optional = value => [present(value), text(value)];
+// The wire: facts the harness turns into the typed arguments. flat() writes its items without a length.
+class Flat { constructor(items) { this.items = items; } }
+const flat = (...items) => new Flat(items);
+const tag = (value, ...tests) => {
+  if (!present(value)) return 0;
+  const hit = tests.findIndex(test => test(value));
+  return hit < 0 ? tests.length + 1 : hit + 1;
+};
+const field = value => flat(tag(value, string), text(value));
+const opt = value => flat(string(value), text(value));
+const shape = value => tag(value, x => !Array.isArray(x), Array.isArray);
+const yes = value => tag(value, x => x === true);
+const bool = value => tag(value, x => typeof x === 'boolean');
+const plain = value => object(value) && !Array.isArray(value);
+const kindOf = value => tag(value, string, number, plain);
+const baseOf = value => number(value) ? 0 : string(value) ? 1 : 2;
+const copy = value => flat(tag(value, object), baseOf(value?.base), number(value?.depth));
+const days = value => flat(tag(value, number), Number.isSafeInteger(value) ? value : 0, Number.isSafeInteger(value));
+const strings = value => [shape(value), dense(value).map(text)];
+const records = value => [shape(value), dense(value).map(r => flat(object(r), opt(r?.id), kindOf(r?.name),
+  kindOf(r?.layout), kindOf(r?.auto), copy(r?.copy)))];
 const selectionKinds = ['notes', 'boards', 'folder', 'sessions', 'skills', 'mcp', 'pane-sets'];
 const picks = ['create', 'copy', 'skip', 'overwrite', 'append'];
+const lengthOf = value => Array.isArray(value) ? value.length : 0;
 
 function fields(kind, value) {
   const r = value ?? {};
   const obj = object(value);
   switch (kind) {
-    case 'share-preview': {
-      const files = visited(r.files);
-      return [obj, text(r.sessionId), length(r.turnIds), visited(r.turnIds).map(text),
-        length(r.files), files.map(f => text(f?.turnId)), files.map(f => text(f?.path)),
-        files.map(object), files.map(f => optTrue(f?.now))];
-    }
-    case 'share-create': return [obj, text(r.draftId), Number.isSafeInteger(r.expiryDays) ? r.expiryDays : 0,
-      typeof r.mask === 'boolean', optTrue(r.confirmRaw), text(r.byDevice)];
-    case 'share-list': return [obj, ...optional(r.sessionId)];
-    case 'share-revoke': return [obj, text(r.id), text(r.byDevice)];
+    case 'share-preview':
+      return [obj, field(r.sessionId), shape(r.turnIds), visited(r.turnIds).map(text), lengthOf(r.turnIds),
+        shape(r.files), visited(r.files).map(f => flat(object(f), opt(f?.turnId), opt(f?.path), yes(f?.now))),
+        lengthOf(r.files)];
+    case 'share-create': return [obj, field(r.draftId), days(r.expiryDays), bool(r.mask), yes(r.confirmRaw), text(r.byDevice)];
+    case 'share-list': return [obj, field(r.sessionId)];
+    case 'share-revoke': return [obj, field(r.id), text(r.byDevice)];
     case 'audit-id-ok': return [text(value)];
-    case 'pane-copy': return [obj, base(r.base), number(r.depth)];
+    case 'pane-copy': return [copy(value)];
     case 'pane-sets-read': return [];
-    case 'pane-sets-save': return [obj, ...records(r.upsert), ...texts(r.removed), ...texts(r.order),
-      !present(r.revision) || Number.isFinite(r.revision)];
+    case 'pane-sets-save': return [obj, ...records(r.upsert), ...strings(r.removed), ...strings(r.order),
+      tag(r.revision, Number.isFinite)];
     case 'pane-sets-import': return [obj, ...records(r.sets)];
     case 'transfer-export': {
       const s = r.selection ?? {};
-      const tag = object(r.selection) ? code(s.kind, selectionKinds) : 0;
-      const items = tag === 2 ? s.cardIds : tag === 3 ? s.include : tag === 5 ? s.folders : s.ids;
-      return [obj, tag, s.ids === 'all', ...texts(items), text(tag === 2 ? s.boardId : s.path),
-        typeof s.git === 'boolean', ...optional(s.exportId), optBool(s.withChildren)];
+      const named = object(r.selection) && string(s.kind);
+      const which = named ? s.kind : '';
+      const items = which === 'boards' ? s.cardIds : which === 'folder' ? s.include : which === 'skills' ? s.folders : s.ids;
+      return [obj, flat(named, which), s.ids === 'all', ...strings(items),
+        field(which === 'boards' ? s.boardId : s.path), bool(s.git), field(s.exportId), bool(s.withChildren)];
     }
-    case 'transfer-inspect': return [obj, text(r.packageId), ...optional(r.target)];
-    case 'transfer-discard': return [obj, text(r.packageId), code(r.side, ['in', 'out'])];
-    case 'transfer-export-cancel': return [obj, text(r.exportId)];
-    case 'transfer-undo': return [obj, text(r.undoId)];
-    case 'transfer-skill-candidates': return [obj, type(r.query), text(r.query)];
-    case 'transfer-apply': return [obj, text(r.packageId), ...rows(r.choices,
-      c => text(c?.key), object, c => string(c?.key), c => code(c?.choice, picks)), r.confirmed === true,
-      ...optional(r.boardTarget), ...optional(r.projectTarget), ...optional(r.target)];
+    case 'transfer-inspect': return [obj, field(r.packageId), field(r.target)];
+    case 'transfer-discard': return [obj, field(r.packageId), opt(r.side)];
+    case 'transfer-export-cancel': return [obj, field(r.exportId)];
+    case 'transfer-undo': return [obj, field(r.undoId)];
+    case 'transfer-skill-candidates': return [obj, field(r.query)];
+    case 'transfer-apply': return [obj, field(r.packageId), shape(r.choices),
+      dense(r.choices).map(c => flat(object(c), opt(c?.key), opt(c?.choice))), yes(r.confirmed),
+      field(r.boardTarget), field(r.projectTarget), field(r.target)];
     default: throw new Error(kind);
   }
 }
@@ -418,6 +219,91 @@ function cases(seed, randomCount) {
   add('transfer-apply', {...apply, choices: [{key: '', choice: null}], confirmed: false}, 6);
   add('transfer-apply', {...apply, confirmed: false, target: false}, 8);
 
+  // Fixed cases: inputs the generators above and below rarely or never make.
+  const before = result.length;
+  const select = selection => add('transfer-export', {selection});
+  for (let code = 0; code < 32; code++) {
+    const c = String.fromCharCode(code);
+    patch('share-preview', 'sessionId', [uuid.slice(0, 35) + c, c + uuid.slice(1)]);
+    patch('share-preview', 'turnIds', [[uuid.slice(0, 35) + c]]);
+    patch('share-preview', 'files', [[{...file, turnId: uuid.slice(0, 35) + c}], [{...file, path: 'p' + c}]]);
+    patch('share-list', 'sessionId', [uuid.slice(0, 35) + c]);
+    patch('share-create', 'draftId', ['_Draft-0' + c]);
+    patch('share-create', 'byDevice', ['host' + c]);
+    patch('share-revoke', 'id', ['_'.repeat(21) + c]);
+    add('audit-id-ok', 'host' + c);
+    patch('pane-sets-import', 'sets', [[{...record, id: 'a' + c}], [{...record, name: c}]]);
+    patch('pane-sets-save', 'removed', [[c]]);
+    patch('pane-sets-save', 'order', [[c]]);
+    for (const [kind, key] of [['transfer-inspect', 'packageId'], ['transfer-discard', 'packageId'],
+      ['transfer-export-cancel', 'exportId'], ['transfer-undo', 'undoId'], ['transfer-apply', 'packageId'],
+      ['transfer-apply', 'boardTarget'], ['transfer-apply', 'projectTarget']]) patch(kind, key, ['pack' + c]);
+    patch('transfer-inspect', 'target', ['p' + c]);
+    patch('transfer-apply', 'target', [c]);
+    patch('transfer-skill-candidates', 'query', [c]);
+    patch('transfer-discard', 'side', ['in' + c, c]);
+    patch('transfer-apply', 'choices', [[{key: c, choice: 'create'}], [{key: 'x', choice: 'append' + c}]]);
+    select({kind: 'notes' + c, ids: 'all'});
+    select({kind: 'boards', boardId: 'b' + c});
+    select({kind: 'folder', path: 'x', include: [c], git: true, exportId: 'e' + c});
+    select({kind: 'sessions', ids: ['s' + c]});
+    select({kind: 'skills', folders: [c]});
+    select({kind: 'mcp', ids: ['m' + c]});
+    select({kind: 'pane-sets', ids: ['p' + c]});
+  }
+  for (const id of [uuid.toUpperCase(), uuid.toLowerCase(), 'G' + uuid.slice(1), '']) {
+    patch('share-preview', 'sessionId', [id]);
+    patch('share-preview', 'turnIds', [[id]]);
+    patch('share-list', 'sessionId', [id]);
+  }
+  for (const n of [7, 8, 64, 65]) patch('share-create', 'draftId', ['A'.repeat(n)]);
+  for (const n of [21, 22, 23]) patch('share-revoke', 'id', ['Z'.repeat(n)]);
+  for (const n of [1, 200, 201]) patch('pane-sets-import', 'sets', [[{...record, id: 'A'.repeat(n)}]]);
+  for (const id of ['A', 'A'.repeat(200), 'A'.repeat(201), 'a.b', 'a/b']) {
+    patch('transfer-inspect', 'packageId', [id]);
+    patch('transfer-discard', 'packageId', [id]);
+    patch('transfer-export-cancel', 'exportId', [id]);
+    patch('transfer-undo', 'undoId', [id]);
+    patch('transfer-apply', 'packageId', [id]);
+  }
+  for (const n of [0, 1, 100, 101]) patch('share-preview', 'turnIds', [Array(n).fill(uuid), Array(n)]);
+  for (const n of [0, 1, 20, 21]) patch('share-preview', 'files', [Array(n).fill(file), Array(n)]);
+  patch('share-preview', 'turnIds', [[, uuid], [uuid, , 'bad']]);
+  patch('share-preview', 'files', [[, file], [file, , {...file, path: ''}]]);
+  patch('share-create', 'expiryDays', [1, 7, 30, 0, 31, 7.0, '7', NaN, -1, 2 ** 53]);
+  for (const n of [0, 1, 64, 65]) {
+    patch('pane-sets-import', 'sets', [Array(n).fill(record)]);
+    patch('pane-sets-save', 'upsert', [Array(n).fill(record)]);
+    patch('pane-sets-save', 'removed', [Array(n).fill('id')]);
+    patch('pane-sets-save', 'order', [Array(n).fill('id')]);
+  }
+  add('pane-sets-save', {});
+  add('pane-sets-save', {upsert: [], removed: [], order: []});
+  for (const n of [9, 10]) select({kind: 'pane-sets', ids: Array(n).fill('id')});
+  for (const base of [1, 'x', null, {}, undefined]) {
+    for (const depth of [1, true, false, undefined]) {
+      add('pane-copy', {base, depth});
+      patch('pane-sets-import', 'sets', [[{...record, copy: {base, depth}}]]);
+    }
+  }
+  for (const choices of [[], [{key: 'k', choice: 'skip'}]]) patch('transfer-apply', 'choices', [choices]);
+  for (const choice of [...picks, 'Create', '', 'appen', 'appendx']) patch('transfer-apply', 'choices', [[{key: 'k', choice}]]);
+  for (const key of ['a'.repeat(500), 'a'.repeat(501), 'é'.repeat(500), 'é'.repeat(501), '😀'.repeat(250), '😀'.repeat(250) + 'a']) {
+    patch('transfer-apply', 'choices', [[{key, choice: 'copy'}]]);
+  }
+  for (const path of ['a'.repeat(8192), 'a'.repeat(8193), 'é'.repeat(8192), '😀'.repeat(4096) + 'a']) {
+    patch('transfer-inspect', 'target', [path]);
+    patch('transfer-apply', 'target', [path]);
+    patch('transfer-skill-candidates', 'query', [path]);
+    select({kind: 'folder', path, git: true});
+    select({kind: 'skills', folders: [path]});
+  }
+  for (const query of [undefined, '', 'a'.repeat(1024), 'a'.repeat(1025), 7]) patch('transfer-skill-candidates', 'query', [query]);
+  for (const kind of [...selectionKinds, 'Notes', 'pane-set', '', 7, undefined]) {
+    select({kind, ids: ['id'], boardId: 'b', path: 'x', git: true, folders: ['f']});
+  }
+  const fixed = result.length - before;
+
   const random = max => {
     seed ^= seed << 13;
     seed ^= seed >>> 17;
@@ -436,21 +322,23 @@ function cases(seed, randomCount) {
     }
     add(kind, value);
   }
+  result.fixed = fixed;
   return result;
 }
 
-const [lair, fixture, ...outputs] = process.argv.slice(2);
+const [pieces, fixture, ...outputs] = process.argv.slice(2);
 const {seed, random} = JSON.parse(readFileSync(fixture, 'utf8'));
 const suite = cases(seed, random);
-const ref = oracle(lair);
+const ref = oracle(JSON.parse(readFileSync(pieces, 'utf8')));
 if (outputs[0] === '--wire') {
   // UTF-8 replaces each unpaired surrogate with one U+FFFD, preserving unit counts
   // and ASCII-only rejection. The original JS string stays in the oracle.
-  const encode = value => Array.isArray(value) ? [value.length, ...value.map(encode)].join(' ')
+  const encode = value => value instanceof Flat ? value.items.map(encode).join(' ')
+    : Array.isArray(value) ? [value.length, ...value.map(encode)].join(' ')
     : string(value) ? Buffer.from(value).toString('hex') || '-' : String(Number(value));
   writeFileSync(outputs[1], suite.map(([kind, value]) =>
     [kind, ...fields(kind, value).map(encode)].join(' ')).join('\n') + '\n');
-  console.log(suite.length);
+  console.log(suite.length + ' ' + suite.fixed);
 } else {
   const wants = suite.map(([kind, value, exact]) => {
     if (kind === 'audit-id-ok') return [ref.AUDIT_ID_TEXT.test(text(value)), exact, undefined];
