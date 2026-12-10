@@ -49,23 +49,6 @@ fn unhex(token: &str) -> String {
         .map(|i| u8::from_str_radix(&token[i..i + 2], 16).unwrap()).collect()).unwrap()
 }
 
-trait WireText {
-    fn wire(&self) -> String;
-}
-impl WireText for String {
-    fn wire(&self) -> String { hex(self.as_bytes()) }
-}
-
-#[cfg(llvm)]
-macro_rules! wire {
-    (sol, $value:expr) => { hex($value.as_slice()) };
-    (hand, $value:expr) => { $value.wire() };
-}
-#[cfg(not(llvm))]
-macro_rules! wire {
-    ($lane:ident, $value:expr) => { $value.wire() };
-}
-
 struct Args<'a>(std::str::SplitAsciiWhitespace<'a>);
 impl Args<'_> {
     fn number(&mut self) -> i64 { self.0.next().unwrap().parse().unwrap() }
@@ -169,14 +152,14 @@ macro_rules! answer {
         match args.0.next().unwrap() {
             "safe_count" => $lane::safe_count(args.flag(), args.number()).to_string(),
             "activity_kind" => $codes::activity($lane::activity_kind(&args.text())).to_string(),
-            "tool_title" => wire!($lane, $lane::tool_title(&args.text(), &args.text())),
+            "tool_title" => hex($lane::tool_title(&args.text(), &args.text()).as_str().as_bytes()),
             "activity_target" => $lane::activity_target(
                 &args.text(), &args.text(), &args.text(), &args.text(), &args.text(),
-            ).map_or_else(|| String::from("-"), |target| target.wire()),
+            ).map_or_else(|| String::from("-"), |target| hex(target.as_str().as_bytes())),
             "relative_to" => $lane::relative_to(&args.text(), &args.text()).unwrap_or(0).to_string(),
             "same_or_ancestor" => i64::from($lane::same_or_ancestor(&args.text(), &args.text())).to_string(),
             "result_text_join" => match $lane::result_text_join(args.flag(), &args.text(), &args.list()) {
-                Some(value) => format!("S{}", value.wire()),
+                Some(value) => format!("S{}", hex(value.as_str().as_bytes())),
                 None => String::from("N"),
             },
             "edit_paths_ok" => {
@@ -195,8 +178,8 @@ macro_rules! answer {
                 $codes::mode(args.number()), args.flag(), args.flag(),
                 args.flag(), args.flag(), args.flag(),
             )).to_string(),
-            "worker_prompt" => wire!($lane, $lane::worker_prompt($codes::mode(args.number()),
-                &args.text(), &args.text(), &args.text(), &args.text(), &args.text())),
+            "worker_prompt" => hex($lane::worker_prompt($codes::mode(args.number()),
+                &args.text(), &args.text(), &args.text(), &args.text(), &args.text()).as_str().as_bytes()),
             op => panic!("unknown operation {op}"),
         }
     }};
