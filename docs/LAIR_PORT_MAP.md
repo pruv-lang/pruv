@@ -101,7 +101,7 @@ at 0 structure differences. The pieces below come from the unplanned directories
 | 2 | LMAP-G desktop keys and quit | `desktop/secure-desktop/keymap.ts` `secureKey`, `desktop/quit-wait.ts` quit result decision | Byte-loop table plus prefix ranges (LMAP-D form) and enum decisions; result is a scalar record or `Option` of ints, so no open gap. |
 | 3 | LMAP-H small shared decisions | `shared/requests/answer-detail.ts`, `shared/i18n/core.ts` preferred language, `desktop/theme/targets.ts` target ref check | Enums, P7 and prefix compares. The language list is a `Vec<String>` input (LG-13): use the LMAP-E joined `str` + ends driver form. |
 | 4 | LMAP-I screen and web reads | `screen/capture.ts` frame drop / next keyframe, `web/session-history.ts` history entry read | Ints and bools only; the history read returns a record of ints and an `Option`, no owned text out (avoids LG-11). |
-| 5 | LMAP-J desktop transfer and targets | `desktop/transfer/settings-compare.ts` link/feature/permission decision, `desktop/targets/window-registry.ts` last-focused window | Enum `Result` with a scalar `Ok` (avoids LG-11). If the registry needs a string-keyed map, its LLVM cells wait on ORDER L-2/L-3 and LG-16. |
+| 5 | LMAP-J desktop transfer and targets | `desktop/transfer/settings-compare.ts` link/feature/permission decision, `desktop/targets/window-registry.ts` last-focused window | Enum `Result` with a scalar `Ok` (avoids LG-11). Ported (bench/l3/transfer, re-ported by LMAP-AAE at Lair dc75b4738); the registry keys are all numbers, so no string-keyed map is needed. |
 
 After these, `remote/changed-pacer.ts` needs P13 closures on LLVM (ORDER L-9/L-10). `backend/store-tags.ts` is a DB
 migration and stays in JS. The renderer stays with L4.
