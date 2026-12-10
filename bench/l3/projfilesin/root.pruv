@@ -9,6 +9,8 @@ pub struct GlobKeep { include: bool, exclude: bool }
 pub struct SearchKeep { include: bool, exclude: bool, budget: bool }
 pub struct ReplaceMatch { line: i64, start: i64, end: i64, text: String }
 pub struct ReplaceTarget { path: String, version: String, matches: Vec<ReplaceMatch> }
+// `count` is the array length with its holes.
+pub struct ExistsInput { count: usize, paths: Vec<String> }
 
 pub fn digit(c: u8) -> bool
     ensures result == (c >= 48 && c <= 57)
@@ -377,23 +379,23 @@ pub fn replace_head(folder: Option<String>, mode: Option<ReplaceMode>, query: Op
     return glob_pair(include, exclude);
 }
 
-// `count` is the array length with its holes; `paths` is `None` when it is not an array of strings.
-pub fn exists_read(folder: Option<String>, count: usize, paths: Option<Vec<String>>) -> bool
-    ensures (!is_some(folder) || (is_some(folder) && (len(some_val(folder)) == 0 || (exists j in 0..len(some_val(folder)): some_val(folder)[j] == 0) || (len(some_val(folder)) > 4096 && (forall j in 0..len(some_val(folder)): some_val(folder)[j] < 128)))) || count > 20 || !is_some(paths)) ==> !result
-    ensures (is_some(folder) && len(some_val(folder)) > 0 && len(some_val(folder)) <= 4096 && (forall j in 0..len(some_val(folder)): some_val(folder)[j] > 0 && some_val(folder)[j] < 128) && count <= 20 && is_some(paths) && len(some_val(paths)) == 0) ==> result
-    ensures is_some(paths) && len(some_val(paths)) > i64(count) ==> !result
+// `input` is `None` when the paths are not an array of strings.
+pub fn exists_read(folder: Option<String>, input: Option<ExistsInput>) -> bool
+    ensures (!is_some(folder) || (is_some(folder) && (len(some_val(folder)) == 0 || (exists j in 0..len(some_val(folder)): some_val(folder)[j] == 0) || (len(some_val(folder)) > 4096 && (forall j in 0..len(some_val(folder)): some_val(folder)[j] < 128)))) || !is_some(input) || some_val(input).count > 20) ==> !result
+    ensures (is_some(folder) && len(some_val(folder)) > 0 && len(some_val(folder)) <= 4096 && (forall j in 0..len(some_val(folder)): some_val(folder)[j] > 0 && some_val(folder)[j] < 128) && is_some(input) && some_val(input).count <= 20 && len(some_val(input).paths) == 0) ==> result
+    ensures is_some(input) && len(some_val(input).paths) > i64(some_val(input).count) ==> !result
 {
-    if count > 20 || !path_ok(folder) { return false; }
-    match paths {
+    match input {
         None => { return false; }
-        Some(items) => {
-            if len(items) > count { return false; }
+        Some(list) => {
+            if list.count > 20 || !path_ok(folder) { return false; }
+            if len(list.paths) > list.count { return false; }
             let mut i: usize = 0;
-            while i < len(items)
-                invariant i64(i) <= len(items)
-                decreases len(items) - i64(i)
+            while i < len(list.paths)
+                invariant i64(i) <= len(list.paths)
+                decreases len(list.paths) - i64(i)
             {
-                if !text_ok(vec_get::<String>(items, i64(i)), 4096, false) { return false; }
+                if !text_ok(vec_get::<String>(list.paths, i64(i)), 4096, false) { return false; }
                 i = i + 1;
             }
             return true;

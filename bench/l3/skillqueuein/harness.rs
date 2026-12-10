@@ -117,23 +117,14 @@ macro_rules! list_shape {
     };
 }
 
-macro_rules! target_shape {
-    ($lane:ident, $wire:ident) => {
-        match $wire.int() {
-            0 => $lane::TargetShape::Absent,
-            1 => $lane::TargetShape::Object,
-            _ => $lane::TargetShape::Other,
-        }
-    };
-}
-
 macro_rules! target {
     ($lane:ident, $wire:ident) => {{
+        let object = $wire.int() == 1;
         let engine = text_field!($lane, $wire);
         let model = text_field!($lane, $wire);
         let effort = text_field!($lane, $wire);
         let account = text_field!($lane, $wire);
-        $lane::TranslateTarget { engine, model, effort, account }
+        object.then(|| $lane::TranslateTarget { engine, model, effort, account })
     }};
 }
 
@@ -166,9 +157,8 @@ macro_rules! decide {
                 $lane::engines_list_ok(shape, original_len, &engines).to_string()
             }
             "translate-target-keep" => {
-                let shape = target_shape!($lane, $wire);
                 let target = target!($lane, $wire);
-                $lane::target_keep(shape, &target).to_string()
+                $lane::target_keep(&target).to_string()
             }
             "fingerprint-keep" => $lane::fingerprint_keep(&text_field!($lane, $wire)).to_string(),
             "turn-limit-ok" => $lane::turn_limit_ok(turn_limit!($lane, $wire)).to_string(),
@@ -191,10 +181,9 @@ macro_rules! decide {
                 let list_id = $wire.string();
                 let language = text_field!($lane, $wire);
                 let stop = flag_field!($lane, $wire);
-                let shape = target_shape!($lane, $wire);
                 let target = target!($lane, $wire);
                 let fingerprint = text_field!($lane, $wire);
-                match $lane::skill_translate_run(object, &list_id, &language, stop, shape, &target, &fingerprint) {
+                match $lane::skill_translate_run(object, &list_id, &language, stop, &target, &fingerprint) {
                     Ok(k) => format!("{{\"stop\":{},\"target\":{},\"fingerprint\":{}}}", k.stop, k.target, k.fingerprint),
                     Err(_) => String::from("null"),
                 }
@@ -355,17 +344,17 @@ fn perf(mode: &Mode) {
     macro_rules! translate {
         ($lane:ident) => {{
             let language = $lane::TextField::Text("ko".into());
-            let target = $lane::TranslateTarget {
+            let target = Some($lane::TranslateTarget {
                 engine: $lane::TextField::Text("codex".into()),
                 model: $lane::TextField::Text(model.clone()),
                 effort: $lane::TextField::Absent,
                 account: $lane::TextField::Absent,
-            };
+            });
             let fingerprint = $lane::TextField::Text(print.clone());
             let stops = [$lane::FlagField::Absent, $lane::FlagField::False, $lane::FlagField::True];
             move |i: usize| {
                 match $lane::skill_translate_run(black_box(true), black_box("skill_123"), black_box(&language),
-                    black_box(stops[i % 3]), black_box($lane::TargetShape::Object), black_box(&target), black_box(&fingerprint))
+                    black_box(stops[i % 3]), black_box(&target), black_box(&fingerprint))
                 {
                     Ok(k) => 1 + k.stop as usize + 2 * k.target as usize + 4 * k.fingerprint as usize,
                     Err(_) => 0,

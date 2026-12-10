@@ -9,7 +9,7 @@ Rust and Pruv ports of the input readers of Lair `dc75b4738` `src/backend/inputs
 |---|---|---|
 | skills-list | `skills_list(object, language, project: TextField, refresh: FlagField)` | `Result<(), ListFail>` |
 | skill-translate-plan | `skill_translate_plan(list_id, language, stop)` | `Result<(), TranslateFail>` |
-| skill-translate-run | `skill_translate_run(object, list_id, language, stop, target_shape, target: TranslateTarget, fingerprint)` | `Result<TranslateKeep, TranslateFail>`; says which of `stop`, `target`, `fingerprint` are kept |
+| skill-translate-run | `skill_translate_run(object, list_id, language, stop, target: Option<TranslateTarget>, fingerprint)` | `Result<TranslateKeep, TranslateFail>`; says which of `stop`, `target`, `fingerprint` are kept |
 | lair-custom-skills-list | `lair_custom_skills_list(object, project, include_global)` | `Result<(), CustomListFail>` |
 | lair-custom-skill-register | `lair_custom_skill_register(scope, project, folder, shape: ListShape, original_len, engines)` | `Result<RegisterScope, RegisterFail>`; global ignores the project ID |
 | lair-custom-skill-set-enabled, -delete | `lair_custom_skill_set_enabled`, `lair_custom_skill_delete` | `Result<(), CustomFail>` |
@@ -23,7 +23,7 @@ Rust and Pruv ports of the input readers of Lair `dc75b4738` `src/backend/inputs
 
 A required ID is a string (the host sends `""` for a missing one, which is rejected either way); a field that may be
 absent is a `TextField`, `FlagField`, `TurnLimit` or `ThroughField`. Words are parsed into `Language`, `SkillEngine`,
-`CustomEngine`, `Engine` and `Scope` by the `*_of` functions. An invalid target, fingerprint or recordScope is dropped,
+`CustomEngine`, `Engine` and `Scope` by the `*_of` functions. A target that is absent or not an object is `None`. An invalid target, fingerprint or recordScope is dropped,
 not rejected. The engine list travels as its original length plus its real elements, so holes in a sparse array are
 skipped.
 
@@ -50,7 +50,6 @@ the TypeScript annotations and runs the result against a minimal Valibot stand-i
 
 | Item | Coverage |
 |---|---|
-| LMAPPLAN181-G2 | `Option<TranslateTarget>` is refused, so the target is a `TargetShape` tag plus a plain record, in both lanes. |
 | LMAPPLAN176-G1 | Enum parameters are passed by value. |
 | LMAPKO-G1 | Pruv string indices, `vec_get` and byte values are i64; hand Rust uses u8 and usize. The structure check folds these. |
 | LGCF-E1 | UTF-16 contracts pin ASCII boundaries; non-ASCII boundaries are checked by the Node comparison. |
@@ -72,7 +71,21 @@ The sources come from `git -C $LAIR_REPO show dc75b4738:<path>` (default `~/Proj
 repository, make a copy with `python3 work/gapfix14c7/prep_lair_copy.py bench/l3/skillqueuein` and pass
 `--lair-copy DIR`.
 
-## Results (2026-12-11, main ef91abb7 + LMAP-ABJ ec74c023 + this re-port)
+## Results (2026-12-11, LMAP-GF29C: main 6f27c1be + `Option<TranslateTarget>`)
+
+Mac: cases 4 688, 0 unexplained on rs/rust and rs/llvm, hand and Pruv; mutants 11/11 killed by the verifier;
+structure 0 differences over 48 fns and 23 types. Performance smoke (PC Linux, 9 alternating rounds, Pruv / hand;
+`custom_engines_M` on rs/llvm still allocates once, 3 B; every other cell 0 allocations):
+
+| Cell | rs/rust | rs/llvm |
+|---|---|---|
+| translate_run_M | 1.006x | 1.140x |
+| custom_engines_M | 0.995x | 2.126x |
+| end_temporary_tiny | 1.005x | 1.109x |
+| skills_list_tiny | 1.110x | 4.548x |
+| queue_edit_L | 0.914x | 0.955x |
+
+## Earlier results (2026-12-11, LMAP-ABK: main ef91abb7 + LMAP-ABJ ec74c023 + that re-port)
 
 - Cases (Mac): 4 688 (3 797 generated, 891 fixed), 0 unexplained on rs/rust and rs/llvm, hand and Pruv.
 - Mutants (Mac): 11/11 killed, all by the verifier.

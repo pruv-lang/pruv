@@ -29,10 +29,9 @@ Port notes:
   `RecordEngine` is `Live(Engine)` or `Retired(position)`; the retired list is empty today and the walk stays.
 - `engineIdOf(value: unknown)`: a non-string is `None`; anything that is not a known id (`''`, case or space near
   misses) is codex.
-- A server is `McpServer { enabled, engines: EngineFlags, scope_all, scope_project }`. `server.engines[engine]` is
-  `engine_on` over the ten flags (a retired id has no slot). The scope stays two fields in hand and Pruv: a record
-  holding an enum with a String payload cannot be a Vec element (LMAPPLAN169-G2), and the judgment only reads "all, or
-  the same project id". Results are server indices in order; the host maps them back.
+- A server is `McpServer { enabled, engines: EngineFlags, scope: Scope }` with `Scope { All, Project(id) }`, as the
+  Lair type. `server.engines[engine]` is `engine_on` over the ten flags (a retired id has no slot). Results are server
+  indices in order; the host maps them back.
 - `Boolean(projectId)` is `Some` and non-empty.
 - `session.temporary === true` is the `temporary` flag (the host passes false for absent, `false` or a non-boolean).
 - `sessionMcpLocked`: `status` is `Some` when the session, its turns, a last turn and its status all exist.
@@ -60,6 +59,25 @@ python3 bench/l3/mcpusable/run.py --only perf [--rounds 41] [--cells 20:100,1000
 The runner needs Node 26 and the Lair repo (`~/Projects/lair`, or `LAIR_REPO`), or `--lair-copy DIR` holding the three
 `src/` files at dc75b4738. On the PC Linux lane, first run `work/gapfix14c7/prep_lair_copy.py bench/l3/mcpusable`, then
 `work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/mcpusable/run.py --only perf --lair-copy bench/l3/mcpusable/gapfix14c7_lair'`.
+
+## Results (2026-12-11, LMAP-GF29C: main 6f27c1be + `scope: Scope`)
+
+- Structure: 9 fns and 6 types, 0 differences.
+- Cases (Mac): 5655, 0 unexplained differences on rs/rust and rs/llvm, hand and Pruv.
+- Mutants (Mac) 18/18 killed: 6 by cases, 12 rejected by the verifier.
+
+Perf smoke (PC Linux, one run of 21 rounds, Pruv / hand; allocations and peak heap equal in every cell):
+
+| cell | rs/rust | rs/llvm | before (LMAP-AAM): rs/rust, rs/llvm |
+|---|---|---|---|
+| usable M | 1.079 | 1.188 | 1.123, 1.792 |
+| engine_id_of M | 1.088 | 0.914 | 1.091, 0.840 |
+| usable L | 1.680 | 1.892 | 1.376, 2.950 |
+| engine_id_of L | 1.013 | 0.900 | 1.013, 0.788 |
+
+The rs/llvm per-call copy of the server list is gone (L peak heap 529152 -> 49152 B). The `usable` L ratio is still
+the largest: Pruv 22.8 us against hand 13.6 us on rs/rust (before: 22.2 against 16.2 us, so hand got faster with the
+enum field and Pruv did not). Not profiled. GAPS rows LMAPAAM-P1..P6.
 
 ## Results (2026-12-10, LMAP-AAM)
 

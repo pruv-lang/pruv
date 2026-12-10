@@ -22,12 +22,13 @@ pub struct EngineFlags {
   cursor: bool
 }
 
-// `scope.kind === 'all'` is scope_all; scope_project is `scope.projectId` of a project scope
+// McpServerSummary.scope: kind 'all', or kind 'project' with its projectId
+pub enum Scope { All, Project(id: String) }
+
 pub struct McpServer {
   enabled: bool,
   engines: EngineFlags,
-  scope_all: bool,
-  scope_project: Option<String>
+  scope: Scope
 }
 
 // temporary: `temporary === true`; engine: None when the record's `engine` is not a string
@@ -185,8 +186,8 @@ pub fn usable_mcp_servers(servers: Vec<McpServer>, engine: RecordEngine, project
   ensures forall q in 0..len(result): result[q] < len(servers)
   ensures forall q in 1..len(result): result[q - 1] < result[q]
   ensures forall q in 0..len(result): servers[result[q]].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[result[q]].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[result[q]].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[result[q]].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[result[q]].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[result[q]].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[result[q]].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[result[q]].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[result[q]].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[result[q]].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[result[q]].engines.cursor))
-  ensures forall q in 0..len(result): servers[result[q]].scope_all || is_some(project)
-  ensures (engine != RecordEngine::Live(Engine::Agy) && (forall i in 0..len(servers): servers[i].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[i].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[i].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[i].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[i].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[i].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[i].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[i].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[i].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[i].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[i].engines.cursor)) && servers[i].scope_all)) ==> len(result) == len(servers)
+  ensures forall q in 0..len(result): is_variant(servers[result[q]].scope, Scope::All) || is_some(project)
+  ensures (engine != RecordEngine::Live(Engine::Agy) && (forall i in 0..len(servers): servers[i].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[i].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[i].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[i].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[i].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[i].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[i].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[i].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[i].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[i].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[i].engines.cursor)) && is_variant(servers[i].scope, Scope::All))) ==> len(result) == len(servers)
 {
   let mut out: Vec<usize> = vec_new::<usize>();
   if engine == RecordEngine::Live(Engine::Agy) {
@@ -199,21 +200,21 @@ pub fn usable_mcp_servers(servers: Vec<McpServer>, engine: RecordEngine, project
     invariant forall q in 0..len(out): out[q] < i
     invariant forall q in 1..len(out): out[q - 1] < out[q]
     invariant forall q in 0..len(out): servers[out[q]].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[out[q]].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[out[q]].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[out[q]].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[out[q]].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[out[q]].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[out[q]].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[out[q]].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[out[q]].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[out[q]].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[out[q]].engines.cursor))
-    invariant forall q in 0..len(out): servers[out[q]].scope_all || is_some(project)
-    invariant (forall j in 0..len(servers): servers[j].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[j].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[j].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[j].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[j].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[j].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[j].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[j].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[j].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[j].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[j].engines.cursor)) && servers[j].scope_all) ==> len(out) == i
+    invariant forall q in 0..len(out): is_variant(servers[out[q]].scope, Scope::All) || is_some(project)
+    invariant (forall j in 0..len(servers): servers[j].enabled && ((engine == RecordEngine::Live(Engine::Codex) && servers[j].engines.codex) || (engine == RecordEngine::Live(Engine::Claude) && servers[j].engines.claude) || (engine == RecordEngine::Live(Engine::Agy) && servers[j].engines.agy) || (engine == RecordEngine::Live(Engine::Grok) && servers[j].engines.grok) || (engine == RecordEngine::Live(Engine::Opencode) && servers[j].engines.opencode) || (engine == RecordEngine::Live(Engine::Kiro) && servers[j].engines.kiro) || (engine == RecordEngine::Live(Engine::Qwen) && servers[j].engines.qwen) || (engine == RecordEngine::Live(Engine::Gemini) && servers[j].engines.gemini) || (engine == RecordEngine::Live(Engine::Copilot) && servers[j].engines.copilot) || (engine == RecordEngine::Live(Engine::Cursor) && servers[j].engines.cursor)) && is_variant(servers[j].scope, Scope::All)) ==> len(out) == i
     decreases n - i
   {
     let s: ref McpServer = vec_get::<McpServer>(servers, i64(i));
     if s.enabled && engine_on(s.engines, engine) {
-      let mut ok: bool = s.scope_all;
-      match project {
-        Some(p) => {
-          match s.scope_project {
-            Some(q) => { if len(p) > 0 && string_eq(q, p) { ok = true; } }
+      let mut ok: bool = false;
+      match s.scope {
+        Scope::All => { ok = true; }
+        Scope::Project(q) => {
+          match project {
+            Some(p) => { if len(p) > 0 && string_eq(q, p) { ok = true; } }
             None => {}
           }
         }
-        None => {}
       }
       if ok {
         out = vec_push::<usize>(move out, i);
@@ -232,7 +233,7 @@ pub fn session_mcp_servers_of(servers: Vec<McpServer>, session: Option<Session>)
   ensures forall q in 0..len(result): result[q] < len(servers)
   ensures forall q in 1..len(result): result[q - 1] < result[q]
   ensures forall q in 0..len(result): servers[result[q]].enabled
-  ensures (is_some(session) && !some_val(session).temporary && !is_some(some_val(session).engine) && (forall i in 0..len(servers): servers[i].enabled && servers[i].engines.codex && servers[i].scope_all)) ==> len(result) == len(servers)
+  ensures (is_some(session) && !some_val(session).temporary && !is_some(some_val(session).engine) && (forall i in 0..len(servers): servers[i].enabled && servers[i].engines.codex && is_variant(servers[i].scope, Scope::All))) ==> len(result) == len(servers)
 {
   match session {
     Some(s) => {
