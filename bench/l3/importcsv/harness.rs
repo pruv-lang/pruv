@@ -96,14 +96,12 @@ fn case(line: &str) -> String {
     let (h, p) = match w[0] {
         "C" => {
             let t = unhex(w[1]);
-            (rows(hand::parse_csv(&t).iter().map(|r| &r.cells)), rows(sol::parse_csv(&t).iter().map(|r| &r.cells)))
+            (rows(hand::parse_csv(&t).iter()), rows(sol::parse_csv(&t).iter()))
         }
         "P" => {
             let table = parse_rows(&w[2..]);
             assert_eq!(table.len(), w[1].parse::<usize>().unwrap());
-            let a: Vec<hand::Row> = table.iter().map(|r| hand::Row { cells: r.clone() }).collect();
-            let b: Vec<sol::Row> = table.into_iter().map(|cells| sol::Row { cells }).collect();
-            (logins!(hand::map_password_rows(&a)), logins!(sol::map_password_rows(&b)))
+            (logins!(hand::map_password_rows(&table)), logins!(sol::map_password_rows(&table)))
         }
         "Z" => { let b = unhex_bytes(w[1]); (zip!(hand, hand::zip_uncompressed_total(&b)), zip!(sol, sol::zip_uncompressed_total(&b))) }
         "B" => { let b = unhex_bytes(w[1]); (hand::looks_binary(&b).to_string(), sol::looks_binary(&b).to_string()) }
@@ -121,7 +119,7 @@ const WORD: [&str; 10] = ["https://example.com/login", "alice", "p@ss,word", "ot
     "say \"hi\"", "line\nbreak", "  padded  ", "", "bob@example.org"];
 
 // one exported CSV of n rows (header + quoted / plain fields), its parsed rows, n download names and n paths
-struct Inputs { csv: String, hand_rows: Vec<hand::Row>, pruv_rows: Vec<sol::Row>, names: Vec<String>, paths: Vec<String>, zip: Vec<u8> }
+struct Inputs { csv: String, rows: Vec<Vec<String>>, names: Vec<String>, paths: Vec<String>, zip: Vec<u8> }
 
 fn quote(f: &str) -> String {
     if f.contains([',', '"', '\n']) { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.to_string() }
@@ -136,8 +134,7 @@ fn inputs(n: usize) -> Inputs {
         csv.push_str(&row.join(","));
         csv.push_str(if xs(&mut s) % 2 == 0 { "\r\n" } else { "\n" });
     }
-    let hand_rows = hand::parse_csv(&csv);
-    let pruv_rows: Vec<sol::Row> = hand_rows.iter().map(|r| sol::Row { cells: r.cells.clone() }).collect();
+    let rows = hand::parse_csv(&csv);
     let mut names = vec![];
     let mut paths = vec![];
     for i in 0..n {
@@ -167,7 +164,7 @@ fn inputs(n: usize) -> Inputs {
     eocd[10..12].copy_from_slice(&((n.min(65534)) as u16).to_le_bytes());
     eocd[16..20].copy_from_slice(&cd.to_le_bytes());
     zip.extend_from_slice(&eocd);
-    Inputs { csv, hand_rows, pruv_rows, names, paths, zip }
+    Inputs { csv, rows, names, paths, zip }
 }
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
@@ -182,11 +179,11 @@ fn perf(rounds: usize, n: usize) {
     let it = inputs(n);
     // each lane returns a checksum that must agree between hand and Pruv
     let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("csv_hand", Box::new(|| hand::parse_csv(black_box(&it.csv)).iter().map(|r| r.cells.len() as u64).sum())),
-        ("csv_pruv", Box::new(|| sol::parse_csv(black_box(&it.csv)).iter().map(|r| r.cells.len() as u64).sum())),
-        ("logins_hand", Box::new(|| hand::map_password_rows(black_box(&it.hand_rows))
+        ("csv_hand", Box::new(|| hand::parse_csv(black_box(&it.csv)).iter().map(|r| r.len() as u64).sum())),
+        ("csv_pruv", Box::new(|| sol::parse_csv(black_box(&it.csv)).iter().map(|r| r.len() as u64).sum())),
+        ("logins_hand", Box::new(|| hand::map_password_rows(black_box(&it.rows))
             .map_or(0, |v| v.iter().map(|l| (l.url.len() + l.password.len()) as u64).sum()))),
-        ("logins_pruv", Box::new(|| sol::map_password_rows(black_box(&it.pruv_rows))
+        ("logins_pruv", Box::new(|| sol::map_password_rows(black_box(&it.rows))
             .map_or(0, |v| v.iter().map(|l| (l.url.len() + l.password.len()) as u64).sum()))),
         ("names_hand", Box::new(|| (0..n).map(|i| hand::safe_download_name(black_box(&it.names[i])).len() as u64).sum())),
         ("names_pruv", Box::new(|| (0..n).map(|i| Out::n(&sol::safe_download_name(black_box(&it.names[i]))) as u64).sum())),

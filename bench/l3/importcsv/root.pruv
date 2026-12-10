@@ -1,4 +1,4 @@
-// LMAP-AI / LMAP-XS: Lair dc75b4738 import checks, ported from hand/importcsv.rs with the same structure (README.md has
+// LMAP-AI / LMAP-XS / LMAP-ZZ: Lair dc75b4738 import checks, ported from hand/importcsv.rs with the same structure (README.md has
 // the structure table and the known differences). parseCsv and mapPasswordRows (src/desktop/browser/import/csv.ts),
 // zipUncompressedTotal (src/documents/zip.ts), looksBinary (src/documents/decode.ts), safeDownloadName
 // (src/desktop/browser/format.ts), completionBlockedName (src/shared/code-completion.ts). Text is UTF-8 (`str`); every
@@ -269,11 +269,8 @@ pub fn completion_blocked_name(path: str) -> bool
 }
 
 // ---------------------------------------------------------------- parseCsv
-// One row of `string[][]` (hand Rust would write `Vec<Vec<String>>`; Pruv refuses a nested Vec, LMAPAI-G1).
-pub struct Row { cells: Vec<String> }
-
-// The TS `endRow` closure state: rows so far, the current row and the field being built.
-pub struct Rows { rows: Vec<Row>, row: Vec<String>, field: String }
+// The TS `endRow` closure state: rows (`string[][]`) so far, the current row and the field being built.
+struct Rows { rows: Vec<Vec<String>>, row: Vec<String>, field: String }
 
 // endRow: push the field; a row that is just one empty field is dropped.
 fn end_row(inout st: Rows) -> () ! alloc
@@ -290,11 +287,11 @@ fn end_row(inout st: Rows) -> () ! alloc
   st.row = vec_push::<String>(move st.row, move f);
   let r: Vec<String> = move st.row;
   st.row = vec_new::<String>();
-  st.rows = vec_push::<Row>(move st.rows, Row { cells: move r });
+  st.rows = vec_push::<Vec<String>>(move st.rows, move r);
 }
 
 // Field text is appended in runs `text[lo..i]` (each run ends at an ASCII byte, so a char boundary).
-pub fn parse_csv(text: str) -> Vec<Row> ! alloc
+pub fn parse_csv(text: str) -> Vec<Vec<String>> ! alloc
   requires len(text) <= 1073741824
   ensures len(result) <= len(text) + 1
   ensures len(text) != 0 || len(result) == 0
@@ -306,7 +303,7 @@ pub fn parse_csv(text: str) -> Vec<Row> ! alloc
     // EF BB BF is one whole char (U+FEFF), so the byte after it starts a char (R-6b-5a)
     assert is_char_boundary(text, 3);
   }
-  let mut st: Rows = Rows { rows: vec_new::<Row>(), row: vec_new::<String>(), field: string_new() };
+  let mut st: Rows = Rows { rows: vec_new::<Vec<String>>(), row: vec_new::<String>(), field: string_new() };
   let mut quoted: bool = false;
   let mut lo: usize = i;
   while i < n
@@ -401,20 +398,20 @@ fn same_name(h: str, name: str) -> bool
 }
 
 // `header.findIndex(h => names.includes(h))`
-fn find<const N: i64>(header: Row, names: [str; N]) -> Option<usize>
-  ensures is_some(result) ==> some_val(result) < len(header.cells)
+fn find<const N: i64>(header: Vec<String>, names: [str; N]) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(header)
 {
   let mut k: usize = 0;
-  while k < len(header.cells)
-    invariant k <= len(header.cells)
-    decreases len(header.cells) - k
+  while k < len(header)
+    invariant k <= len(header)
+    decreases len(header) - k
   {
     let mut j: usize = 0;
     while j < len(names)
-      invariant j <= len(names) && k < len(header.cells)
+      invariant j <= len(names) && k < len(header)
       decreases len(names) - j
     {
-      if same_name(vec_get::<String>(header.cells, k), names[j]) {
+      if same_name(vec_get::<String>(header, k), names[j]) {
         return Some(k);
       }
       j = j + 1;
@@ -454,16 +451,16 @@ fn owned(s: str, trim: bool) -> String ! alloc
 }
 
 // `r[col] ?? ''` (trimmed or not)
-fn cell(row: Row, col: usize, trim: bool) -> String ! alloc
-  ensures col < len(row.cells) || len(result) == 0
+fn cell(row: Vec<String>, col: usize, trim: bool) -> String ! alloc
+  ensures col < len(row) || len(result) == 0
 {
-  if col < len(row.cells) {
-    return owned(vec_get::<String>(row.cells, col), trim);
+  if col < len(row) {
+    return owned(vec_get::<String>(row, col), trim);
   }
   return string_new();
 }
 
-pub fn map_password_rows(rows: Vec<Row>) -> Option<Vec<Login>> ! alloc
+pub fn map_password_rows(rows: Vec<Vec<String>>) -> Option<Vec<Login>> ! alloc
   requires len(rows) <= 1073741824
   ensures len(rows) != 0 || !is_some(result)
   ensures is_some(result) ==> len(some_val(result)) == len(rows) - 1
@@ -475,7 +472,7 @@ pub fn map_password_rows(rows: Vec<Row>) -> Option<Vec<Login>> ! alloc
   if len(rows) == 0 {
     return None;
   }
-  let header: ref Row = vec_get::<Row>(rows, 0);
+  let header: ref Vec<String> = vec_get::<Vec<String>>(rows, 0);
   let Some(url) = find(header, url_names) else {
     return None;
   };
@@ -490,22 +487,22 @@ pub fn map_password_rows(rows: Vec<Row>) -> Option<Vec<Login>> ! alloc
     invariant 1 <= i && i <= len(rows) && len(items) == i - 1
     decreases len(rows) - i
   {
-    let row: ref Row = vec_get::<Row>(rows, i);
+    let line: ref Vec<String> = vec_get::<Vec<String>>(rows, i);
     let mut name: String = string_new();
     if let Some(col) = user {
-      name = cell(row, col, false);
+      name = cell(line, col, false);
     }
     let mut otpauth: Option<String> = None;
     if let Some(col) = otp {
-      let code: String = cell(row, col, true);
+      let code: String = cell(line, col, true);
       if len(code) != 0 {
         otpauth = Some(move code);
       }
     }
     items = vec_push::<Login>(move items, Login {
-      url: cell(row, url, true),
+      url: cell(line, url, true),
       username: move name,
-      password: cell(row, password, false),
+      password: cell(line, password, false),
       otpauth: move otpauth
     });
     i = i + 1;

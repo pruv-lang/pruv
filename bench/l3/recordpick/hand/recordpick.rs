@@ -1,7 +1,8 @@
-// LMAP-DQ hand Rust (written first): Lair dc75b4738 src/backend/session-record-view.ts, `timeOf`, `pickDelegations`,
+// LMAP-DQ / LMAP-AAA hand Rust (written first): Lair dc75b4738 src/backend/session-record-view.ts, `timeOf`, `pickDelegations`,
 // `pickCompactions`, the anchor check of `readRecordScope` and the range lookup of `pickRecords`, with
 // `RECORD_VIEW_RECENT_RESULTS` and `RESULT_AREA_MODES` of src/shared/turn-diff.ts as fns. Records are per-field slices
-// (README.md "Entries"); the picks return indices into them in the original order. `iso_parse` / `digits` /
+// (README.md "Entries"); the picks return indices into them in the original order, and pick_delegations walks the pointer
+// rows itself. `iso_parse` / `digits` /
 // `days_from_civil` are copied unchanged from bench/l3/isotime/hand/isotime.rs (the hand side of `ms_from_iso`).
 #![allow(dead_code)]
 use std::collections::{HashMap, HashSet};
@@ -216,7 +217,8 @@ fn same_id(items: &[Deleg], slot: Option<usize>, id: &str) -> bool {
 
 // pickDelegations over the visible turns (shown + the anchor range of all_turn_ids)
 pub fn pick_delegations(shown_turn_ids: &[String], all_turn_ids: &[String], range: Option<Span>, items: &[Deleg],
-                        pointed_ids: &[String]) -> Vec<usize> {
+                        queue_delivery: &Vec<Vec<String>>, shown_ptrs: &Vec<Vec<String>>,
+                        turn_ptrs: &Vec<Vec<String>>) -> Vec<usize> {
     let mut visible: HashSet<String> = HashSet::new();
     let mut w = 0;
     while w < shown_turn_ids.len() {
@@ -230,11 +232,40 @@ pub fn pick_delegations(shown_turn_ids: &[String], all_turn_ids: &[String], rang
             u += 1;
         }
     }
+    // pointed ids: every queue entry's delivery, then the pointer row of each shown turn and of each turn in the range
+    // (a turn's row is its delivery.delegationIds then each steer's delivery)
     let mut pointed: HashSet<String> = HashSet::new();
-    let mut p = 0;
-    while p < pointed_ids.len() {
-        pointed.insert(pointed_ids[p].to_owned());
-        p += 1;
+    let mut qi = 0;
+    while qi < queue_delivery.len() {
+        let qrow = &queue_delivery[qi];
+        let mut qk = 0;
+        while qk < qrow.len() {
+            pointed.insert(qrow[qk].to_owned());
+            qk += 1;
+        }
+        qi += 1;
+    }
+    let mut si = 0;
+    while si < shown_ptrs.len() {
+        let srow = &shown_ptrs[si];
+        let mut sk = 0;
+        while sk < srow.len() {
+            pointed.insert(srow[sk].to_owned());
+            sk += 1;
+        }
+        si += 1;
+    }
+    if let Some(s) = range {
+        let mut ti = s.from;
+        while ti <= s.to {
+            let trow = &turn_ptrs[ti];
+            let mut tk = 0;
+            while tk < trow.len() {
+                pointed.insert(trow[tk].to_owned());
+                tk += 1;
+            }
+            ti += 1;
+        }
     }
     // the recent_results() latest completed result delegations, ties keep the earlier one (stable sort)
     let n = items.len();

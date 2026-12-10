@@ -1,19 +1,20 @@
 #![allow(dead_code, unused_imports, clippy::too_many_arguments)]
-// LMAP-DQ / LMAP-ZC harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both
+// LMAP-DQ / LMAP-ZC / LMAP-AAA harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both
 // lanes in alternation; `mem <n> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the
 // max RSS of that process). The compiled Pruv module is @SOL@, the hand Rust is @HAND@. A case line is a packet that
 // lives only here: lists are `_` (empty) or comma-joined, texts `x` + UTF-8 hex; each lane decodes it into its own
 // `Vec<Deleg>` / `Vec<Comp>` records.
 //   T present text                      -> time_of (`MIN` for None)
 //   A a b                               -> anchor_ok
-//   R <27 lists>                        -> pickRecords: `<delegation indices>|<compaction indices>|<nd>,<nc>,<anchor>`
-// An R line: turn_id turn_ptr_end turn_ptr shown(indices into turns) anchor(_ or a,b) queue_ids, then one list per
+//   R <28 lists>                        -> pickRecords: `<delegation indices>|<compaction indices>|<nd>,<nc>,<anchor>`
+// An R line: turn_id turn_ptr_end turn_ptr shown(indices into turns) anchor(_ or a,b) queue_ids queue_end, then one list per
 // record field: d_turn d_id d_origin d_status d_mode d_present d_at d_has_result d_undelivered d_correction d_apply
 // d_pending, c_after c_has_after c_status c_kind c_restart c_present c_at c_covers c_has_covers. Status 1 = running,
 // 2 = completed; mode 1..3 = research / generate / check; kind 1 = summary; every other code is `Other`.
 // The host part of an R line runs once per lane with that lane's fns: `time_of` for each completedAt, `anchor_range`
-// for the anchor, the shown ids, and `pointed_ids` (queue ids + the pointer ids of the shown turns and of the anchor
-// range, pickDelegations' `shown` walk).
+// for the anchor and the shown ids. The pointer rows are decoded once per case and both lanes borrow them: one row per
+// queue entry (`queue_end`: cumulative ends into queue_ids), one per turn (`turn_ptr_end`) and one per shown turn. The
+// walk over them is pickDelegations' own.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -47,8 +48,8 @@ fn texts(w: &str) -> Vec<String> { items(w).iter().map(|x| unhex(x)).collect() }
 fn join(v: &[usize]) -> String { v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",") }
 
 struct R {
-    turn_id: Vec<String>, turn_ptr_end: Vec<i64>, turn_ptr: Vec<String>, shown: Vec<i64>, anchor: Vec<String>,
-    queue_ids: Vec<String>,
+    turn_id: Vec<String>, shown: Vec<i64>, anchor: Vec<String>,
+    queue_delivery: Vec<Vec<String>>, shown_ptrs: Vec<Vec<String>>, turn_ptrs: Vec<Vec<String>>,
     d_turn: Vec<String>, d_id: Vec<String>, d_origin: Vec<i64>, d_status: Vec<i64>, d_mode: Vec<i64>, d_present: Vec<i64>,
     d_at: Vec<String>, d_has_result: Vec<i64>, d_undelivered: Vec<i64>, d_correction: Vec<i64>, d_apply: Vec<i64>,
     d_pending: Vec<i64>,
@@ -56,14 +57,22 @@ struct R {
     c_present: Vec<i64>, c_at: Vec<String>, c_covers: Vec<String>, c_has_covers: Vec<i64>,
 }
 
+// cumulative ends into a flat list -> one row per end
+fn rows(flat: Vec<String>, ends: &[i64]) -> Vec<Vec<String>> {
+    let mut at = 0;
+    ends.iter().map(|&e| { let row = flat[at..e as usize].to_vec(); at = e as usize; row }).collect()
+}
+
 fn parse_r(w: &[&str]) -> R {
-    R { turn_id: texts(w[1]), turn_ptr_end: ints(w[2]), turn_ptr: texts(w[3]), shown: ints(w[4]), anchor: texts(w[5]),
-        queue_ids: texts(w[6]),
-        d_turn: texts(w[7]), d_id: texts(w[8]), d_origin: ints(w[9]), d_status: ints(w[10]), d_mode: ints(w[11]),
-        d_present: ints(w[12]), d_at: texts(w[13]), d_has_result: ints(w[14]), d_undelivered: ints(w[15]),
-        d_correction: ints(w[16]), d_apply: ints(w[17]), d_pending: ints(w[18]),
-        c_after: texts(w[19]), c_has_after: ints(w[20]), c_status: ints(w[21]), c_kind: ints(w[22]), c_restart: ints(w[23]),
-        c_present: ints(w[24]), c_at: texts(w[25]), c_covers: texts(w[26]), c_has_covers: ints(w[27]) }
+    let turn_ptrs = rows(texts(w[3]), &ints(w[2]));
+    let shown = ints(w[4]);
+    let shown_ptrs = shown.iter().map(|&i| turn_ptrs[i as usize].clone()).collect();
+    R { turn_id: texts(w[1]), shown, anchor: texts(w[5]), queue_delivery: rows(texts(w[6]), &ints(w[7])), shown_ptrs, turn_ptrs,
+        d_turn: texts(w[8]), d_id: texts(w[9]), d_origin: ints(w[10]), d_status: ints(w[11]), d_mode: ints(w[12]),
+        d_present: ints(w[13]), d_at: texts(w[14]), d_has_result: ints(w[15]), d_undelivered: ints(w[16]),
+        d_correction: ints(w[17]), d_apply: ints(w[18]), d_pending: ints(w[19]),
+        c_after: texts(w[20]), c_has_after: ints(w[21]), c_status: ints(w[22]), c_kind: ints(w[23]), c_restart: ints(w[24]),
+        c_present: ints(w[25]), c_at: texts(w[26]), c_covers: texts(w[27]), c_has_covers: ints(w[28]) }
 }
 
 macro_rules! status {
@@ -88,15 +97,6 @@ macro_rules! records {
         let x: &R = &$x;
         let range = if x.anchor.len() == 2 { $m::anchor_range(&x.turn_id, &x.anchor[0], &x.anchor[1]) } else { None };
         let shown_ids: Vec<String> = x.shown.iter().map(|&i| x.turn_id[i as usize].clone()).collect();
-        let mut pointed: Vec<String> = x.queue_ids.clone();
-        let mut walk: Vec<usize> = x.shown.iter().map(|&i| i as usize).collect();
-        if let Some(s) = range.as_ref() {
-            walk.extend(s.from..=s.to);
-        }
-        for t in walk {
-            let a = if t == 0 { 0 } else { x.turn_ptr_end[t - 1] as usize };
-            pointed.extend(x.turn_ptr[a..x.turn_ptr_end[t] as usize].iter().cloned());
-        }
         let ds: Vec<$m::Deleg> = (0..x.d_id.len()).map(|i| $m::Deleg {
             turn_id: x.d_turn[i].clone(), id: x.d_id[i].clone(), direct: x.d_origin[i] == 1,
             status: status!($m, x.d_status[i]), mode: mode!($m, x.d_mode[i]),
@@ -110,7 +110,7 @@ macro_rules! records {
             status: status!($m, x.c_status[i]), kind: kind!($m, x.c_kind[i]), restart: x.c_restart[i] == 1,
             completed_ms: $time(x.c_present[i], &x.c_at[i]),
         }).collect();
-        let d = $m::pick_delegations(&shown_ids, &x.turn_id, span!($m, range), &ds, &pointed);
+        let d = $m::pick_delegations(&shown_ids, &x.turn_id, span!($m, range), &ds, &x.queue_delivery, &x.shown_ptrs, &x.turn_ptrs);
         let c = $m::pick_compactions(&shown_ids, &x.turn_id, span!($m, range), &cs);
         format!("{}|{}|{},{},{}", join(&d), join(&c), x.d_id.len(), x.c_after.len(), range.is_some() as u8)
     }};
@@ -144,11 +144,13 @@ fn uuid(u: u64) -> String {
     format!("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", a >> 32, (a >> 16) & 0xffff, a & 0xffff, b >> 48, b & 0xffff_ffff_ffff)
 }
 
-// n records over n/4 turns: 20 shown turns at the end, an anchor range of 30 turns in the middle, ~5% pointed ids;
+// n records over n/4 turns: 20 shown turns at the end, an anchor range of 30 turns in the middle, ~5% pointed ids
+// (every other one in its own queue row, the rest spread over the rows of the shown and range turns);
 // delegations mostly delivered and completed (a few running / direct / undelivered), times distinct; compactions mostly
 // completed trims after a random turn, 1/50 restarts, 1/20 summaries. All records are built before timing.
 struct P {
-    all: Vec<String>, shown: Vec<String>, range: (usize, usize), pointed: Vec<String>,
+    all: Vec<String>, shown: Vec<String>, range: (usize, usize),
+    queue_delivery: Vec<Vec<String>>, shown_ptrs: Vec<Vec<String>>, turn_ptrs: Vec<Vec<String>>,
     hand_d: Vec<hand::Deleg>, hand_c: Vec<hand::Comp>, sol_d: Vec<sol::Deleg>, sol_c: Vec<sol::Comp>,
 }
 
@@ -189,15 +191,27 @@ fn records(n: usize) -> P {
         let q = xs(&mut s);
         c.push((all[(q % nt as u64) as usize].clone(), all[((q >> 8) % nt as u64) as usize].clone(), q, t0 + i as i64 * 997));
     }
+    let mut queue_delivery: Vec<Vec<String>> = Vec::new();
+    let mut turn_ptrs: Vec<Vec<String>> = vec![Vec::new(); nt];
+    for (k, id) in pointed.into_iter().enumerate() {
+        if k % 2 == 0 {
+            queue_delivery.push(vec![id]);
+        } else {
+            let j = (k / 2) % 50;
+            turn_ptrs[if j < 20 { nt - 20 + j } else { range.0 + j - 20 }].push(id);
+        }
+    }
+    let shown_ptrs = turn_ptrs[nt - 20..].to_vec();
     let (hand_d, hand_c) = build_records!(hand, d, c);
     let (sol_d, sol_c) = build_records!(sol, d, c);
-    P { all, shown, range, pointed, hand_d, hand_c, sol_d, sol_c }
+    P { all, shown, range, queue_delivery, shown_ptrs, turn_ptrs, hand_d, hand_c, sol_d, sol_c }
 }
 
 macro_rules! dele {
     ($m:ident, $items:ident, $p:expr) => {{
         let p: &P = $p;
-        $m::pick_delegations(&p.shown, &p.all, Some($m::Span { from: p.range.0, to: p.range.1 }), &p.$items, &p.pointed)
+        $m::pick_delegations(&p.shown, &p.all, Some($m::Span { from: p.range.0, to: p.range.1 }), &p.$items,
+            &p.queue_delivery, &p.shown_ptrs, &p.turn_ptrs)
     }};
 }
 macro_rules! comp {

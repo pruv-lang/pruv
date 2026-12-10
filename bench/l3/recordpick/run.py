@@ -1,4 +1,4 @@
-"""LMAP-DQ / LMAP-ZC runner: generated and fixed cases judged by Node on the Lair source lines at dc75b4738, hand Rust and
+"""LMAP-DQ / LMAP-ZC / LMAP-AAA runner: generated and fixed cases judged by Node on the Lair source lines at dc75b4738, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; a smoke perf cell (M/L) with
 allocations, peak heap and max RSS. LAIR_REPO names the Lair checkout (default ~/Projects/lair).
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
@@ -252,8 +252,56 @@ def gen_cases():
     cases += edge_records()
     cases += [gen_record(r) for _ in range(args.random)]
     fixed = fixed_cases()
-    print(f'cases: {len(cases)} generated, {len(fixed)} fixed')
-    return cases + fixed
+    pointer = pointer_cases()
+    print(f'cases: {len(cases)} generated, {len(fixed)} fixed, {len(pointer)} fixed pointer-row cases (LMAP-AAA)')
+    all_cases = cases + fixed + pointer
+    print('cases by family:', {p: sum(cs['p'] == p for cs in all_cases) for p in 'TAR'})
+    return all_cases
+
+
+def pointer_cases():
+    """the pointer rows pickDelegations walks: only an id's pointer can pick these delegations"""
+    E = []
+    rec = lambda turns, shown, scope, ids, queue=None: E.append(
+        {'p': 'R', 'turns': turns, 'shown': shown, 'scope': scope, 'pending': [], 'session': {
+            'delegations': [{'id': i, 'turnId': 'zz', 'status': 'failed', 'mode': 'write', 'deliveredTurnId': 't1'} for i in ids],
+            **({} if queue is None else {'queue': queue})}})
+    T = [{'id': f't{k}'} for k in range(4)]
+    # queue entries without / with an empty delivery around one that points
+    rec(T, [], 'view', ['a', 'b'], [{}, {'delivery': []}, {'delivery': ['a']}, {}])
+    # only the first / only the last queue entry points
+    rec(T, [], 'view', ['a', 'b'], [{'delivery': ['a']}, {}])
+    rec(T, [], 'view', ['a', 'b'], [{}, {'delivery': ['b']}])
+    # a turn with steers and no delivery; an id only a steer points at
+    steer = [{'id': 't0', 'steers': [{}, {'delivery': []}, {'delivery': ['a']}]}, {'id': 't1', 'delivery': {'delegationIds': []}}]
+    rec(steer, [0, 1], 'view', ['a', 'b'])
+    rec(steer, [1], 'view', ['a', 'b'])
+    # only the first / only the last shown turn points
+    two = [{'id': 't0', 'delivery': {'delegationIds': ['a']}}, {'id': 't1', 'delivery': {'delegationIds': ['b']}}]
+    rec(two, [0, 1], 'view', ['a', 'b', 'c'])
+    rec(two, [1], 'view', ['a', 'b', 'c'])
+    # the same id from the queue, a turn and a steer
+    same = [{'id': 't0', 'delivery': {'delegationIds': ['a']}, 'steers': [{'delivery': ['a']}]}]
+    rec(same, [0], 'view', ['a', 'b'], [{'delivery': ['a', 'a']}])
+    # range turns (first, middle, last) pointing at ids no shown turn points at; the turns outside it do not count
+    five = [{'id': f't{k}', 'delivery': {'delegationIds': [f'd{k}']}} for k in range(5)]
+    ids = [f'd{k}' for k in range(5)]
+    for a, b in (('t1', 't3'), ('t1', 't1'), ('t3', 't3'), ('t0', 't4'), ('t4', 't0')):
+        rec(five, [], {'anchor': [a, b]}, ids)
+        rec(five, [4], {'anchor': [a, b]}, ids)
+    # more than 32 shown turns, queue entries and turns (the LG7-8 stack / heap row-header switch)
+    for n in (32, 33, 40):
+        turns = [{'id': f't{k}', 'delivery': {'delegationIds': [f's{k}']}} for k in range(n)]
+        queue = [{'delivery': [f'q{k}']} if k % 3 else {} for k in range(n)]
+        ids = [f's{k}' for k in range(n)] + [f'q{k}' for k in range(n)] + ['none']
+        rec(turns, list(range(n)), 'view', ids, queue)
+        rec(turns, [], {'anchor': ['t0', f't{n - 1}']}, ids, queue)
+        rec(turns, [n - 1], 'view', ids)
+    # C0 bytes in ids pointed at from the queue and from a steer
+    for x in range(32):
+        a, b = 'a' + chr(x), chr(x) + 'b'
+        rec([{'id': 't0', 'steers': [{'delivery': [b]}]}], [0], 'view', [a, b, 'a', 'b'], [{'delivery': [a]}])
+    return E
 
 
 def fixed_cases():
@@ -331,7 +379,10 @@ def harness_line(cs):
             tptr += [hx(x) for x in st.get('delivery') or []]
         tend.append(str(len(tptr)))
     anchor = [hx(x) for x in cs['scope']['anchor']] if isinstance(cs['scope'], dict) else []
-    queue = [hx(x) for e in s.get('queue') or [] for x in e.get('delivery') or []]
+    queue, qend = [], []
+    for e in s.get('queue') or []:
+        queue += [hx(x) for x in e.get('delivery') or []]
+        qend.append(str(len(queue)))
     pend = set(cs['pending'])
     D = s.get('delegations') or []
     d = [[hx(x['turnId']) for x in D], [hx(x['id']) for x in D], [str(int(x.get('origin') == 'direct')) for x in D],
@@ -347,7 +398,7 @@ def harness_line(cs):
           [str(STATUS.get(x['status'], 0)) for x in C], [str(KIND.get(x['kind'], 0)) for x in C], [str(int(truthy(x.get('restart')))) for x in C],
           [str(int('completedAt' in x)) for x in C], [hx(x.get('completedAt', '')) for x in C],
           [hx(x.get('coversTurnId', '')) for x in C], [str(int('coversTurnId' in x)) for x in C]]
-    return ' '.join(['R'] + [lst(x) for x in [tid, tend, tptr, [str(i) for i in cs['shown']], anchor, queue] + d + cc])
+    return ' '.join(['R'] + [lst(x) for x in [tid, tend, tptr, [str(i) for i in cs['shown']], anchor, queue, qend] + d + cc])
 
 
 def build(backend, tag, root=None):
@@ -454,6 +505,9 @@ MUTANTS = [
     ('none_takes_slot', '                t2 = Some(t);\n              }\n            }\n          }\n        }\n        None => {}', '                t2 = Some(t);\n              }\n            }\n          }\n        }\n        None => { r0 = Some(i); }'),
     ('range_ignored', '      let mut u: usize = s.from;', '      let mut u: usize = s.to + 1;'),
     ('no_after_dropped', '        None => { keep = true; }\n        Some(after) => {', '        None => {}\n        Some(after) => {'),
+    ('queue_from_1', '  let mut qi: usize = 0;\n', '  let mut qi: usize = 0;\n  if len(queue_delivery) > 0 { qi = 1; }\n'),
+    ('shown_skips_last', '  while si < len(shown_ptrs)\n', '  while si + 1 < len(shown_ptrs)\n'),
+    ('range_from_next', '      let mut ti: usize = s.from;', '      let mut ti: usize = s.from + 1;'),
     ('ties_later', '    Some(u) => { return t > u; }', '    Some(u) => { return t >= u; }'),
 ]
 
@@ -484,27 +538,30 @@ def run_mutants(cases, expect):
 
 # ---------------------------------------------------------------- structure (fn names, order, loop / alloc spots)
 def run_structure():
-    """the same fns in the same order (hand's iso helpers are the lib's ms_from_iso; root's own is hand's
-    to_owned) and the same count of loops, set / map inserts and output pushes per pick."""
+    """the same types and fns in the same order (hand's iso helpers are the lib's ms_from_iso; root's own is hand's
+    to_owned) and, per fn, the same count of loops, set / map inserts and output pushes."""
     hand = (HERE / 'hand/recordpick.rs').read_text()
     root = ROOT.read_text()
+    types = r'^(?:pub )?(?:struct|enum) (\w+)'
+    ht, rt = re.findall(types, hand, re.M), re.findall(types, root, re.M)
     hf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', hand, re.M) if m not in ('days_from_civil', 'digits', 'iso_parse')]
     rf = [m for m in re.findall(r'^(?:pub )?fn (\w+)', root, re.M) if m != 'own']
-    diffs = 0 if hf == rf else 1
-    print(f'fns hand {hf}\nfns root {rf}\nfn diff {diffs}')
+    diffs = (ht != rt) + (hf != rf)
+    print(f'types hand {ht}\ntypes root {rt}\nfns hand {hf}\nfns root {rf}\ntype / fn diff {diffs}')
 
     def body(src, name):
-        i = src.index(f'fn {name}(')
-        j = src.find('\nfn ', i + 1)
-        k = src.find('\npub fn ', i + 1)
-        return src[i:min(x for x in (j, k, len(src)) if x > 0)]
-    for f in ('pick_delegations', 'pick_compactions', 'anchor_range', 'find_index', 'utf16_len'):
+        m = re.search(r'^(?:pub )?fn ' + name + r'\b.*?^}', src, re.M | re.S)
+        return re.sub(r'//.*', '', m.group(0))
+    for f in hf:
         hb, rb = body(hand, f), body(root, f)
-        h = (hb.count('while '), hb.count('.insert('), hb.count('out.push('))
-        r = (rb.count('while '), rb.count('set_insert') + rb.count('map_insert'), rb.count('vec_push'))
-        print(f'  {f}: hand loops/inserts/pushes {h}, root {r}')
+        h = (len(re.findall(r'\b(?:while|for) ', hb)), hb.count('.insert('), hb.count('out.push('))
+        r = (len(re.findall(r'\b(?:while|for) ', rb)), rb.count('set_insert') + rb.count('map_insert'), rb.count('vec_push'))
+        if h != r or f.startswith('pick_'):
+            print(f'  {f}: hand loops/inserts/pushes {h}, root {r}')
         diffs += h != r
-    print(f'structure diff vs hand: {diffs}')
+    guards = root.count('if len(pointed) < 1099511627776 {')
+    print(f'language-forced difference: {guards} bound guards before pointed inserts in root.pruv only (LMAPPLAN163-G1)')
+    print(f'structure diff vs hand: {diffs} (over {len(hf)} fns)')
     return bool(diffs)
 
 
