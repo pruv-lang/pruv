@@ -1,69 +1,84 @@
-// LMAP-Q: SSH lines of Lair 657ef63e (remote/ssh-route.ts buildKnownHostsLine and its checks;
-// desktop/remote-routes/ssh-server.ts pickPackageManager, buildLinuxEnableCommand), ported from hand/sshline.rs with
-// the same structure. The regexes are byte loops. Codes: key type 0 ssh-ed25519 / 1 ecdsa-sha2-nistp256 / 2 ssh-rsa;
-// package manager 0 apt-get / 1 dnf / 2 zypper / 3 pacman. README.md has the structure table.
-// Everything above the TEXT ENTRIES line builds on rs/llvm; run.py cuts the file there for rs/llvm (the text entries
-// wait on L-LG11 / L-LG13 / LG-25).
+// LMAP-Q, re-ported by LMAP-ADG: SSH lines of Lair dc75b4738 (remote/ssh-route.ts buildKnownHostsLine and its checks;
+// desktop/remote-routes/ssh-server.ts pickPackageManager, buildLinuxEnableCommand), the same structure as
+// hand/sshline.rs. The regexes are byte loops. README.md has the structure table.
+
+pub enum SshKeyType { Ed25519, EcdsaNistp256, Rsa }
+
+pub enum PackageManager { AptGet, Dnf, Zypper, Pacman }
 
 // ---------------------------------------------------------------- byte classes
-fn is_digit(b: i64) -> bool
+fn is_digit(b: u8) -> bool
   ensures result == (b >= 48 && b <= 57)
 {
   return b >= 48 && b <= 57;
 }
 
-fn is_alnum(b: i64) -> bool
+fn is_alnum(b: u8) -> bool
   ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
 {
   return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
 }
 
 // ASCII `\s` / trim set (KD-1: JS adds the Unicode spaces)
-fn is_space(b: i64) -> bool
+fn is_space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
 }
 
 // ---------------------------------------------------------------- key type table (KEY_PREFIX)
-// isKeyType on t[lo..hi]: the code of the listed type, or -1.
-fn key_type_in(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result >= -1 && result <= 2
-  ensures (result == 0) == (hi - lo == 11 && t[lo] == 115 && t[lo + 1] == 115 && t[lo + 2] == 104 && t[lo + 3] == 45 && t[lo + 4] == 101 && t[lo + 5] == 100 && t[lo + 6] == 50 && t[lo + 7] == 53 && t[lo + 8] == 53 && t[lo + 9] == 49 && t[lo + 10] == 57)
-  ensures (result == 1) == (hi - lo == 19 && t[lo] == 101 && t[lo + 1] == 99 && t[lo + 2] == 100 && t[lo + 3] == 115 && t[lo + 4] == 97 && t[lo + 5] == 45 && t[lo + 6] == 115 && t[lo + 7] == 104 && t[lo + 8] == 97 && t[lo + 9] == 50 && t[lo + 10] == 45 && t[lo + 11] == 110 && t[lo + 12] == 105 && t[lo + 13] == 115 && t[lo + 14] == 116 && t[lo + 15] == 112 && t[lo + 16] == 50 && t[lo + 17] == 53 && t[lo + 18] == 54)
-  ensures (result == 2) == (hi - lo == 7 && t[lo] == 115 && t[lo + 1] == 115 && t[lo + 2] == 104 && t[lo + 3] == 45 && t[lo + 4] == 114 && t[lo + 5] == 115 && t[lo + 6] == 97)
+// isKeyType on t[lo..hi]
+fn key_type_in(t: str, lo: usize, hi: usize) -> Option<SshKeyType>
+  requires lo <= hi && hi <= len(t)
+  ensures (result == Some(SshKeyType::Ed25519)) == (hi - lo == 11 && t[i64(lo)] == 115 && t[i64(lo) + 1] == 115 && t[i64(lo) + 2] == 104 && t[i64(lo) + 3] == 45 && t[i64(lo) + 4] == 101 && t[i64(lo) + 5] == 100 && t[i64(lo) + 6] == 50 && t[i64(lo) + 7] == 53 && t[i64(lo) + 8] == 53 && t[i64(lo) + 9] == 49 && t[i64(lo) + 10] == 57)
+  ensures (result == Some(SshKeyType::EcdsaNistp256)) == (hi - lo == 19 && t[i64(lo)] == 101 && t[i64(lo) + 1] == 99 && t[i64(lo) + 2] == 100 && t[i64(lo) + 3] == 115 && t[i64(lo) + 4] == 97 && t[i64(lo) + 5] == 45 && t[i64(lo) + 6] == 115 && t[i64(lo) + 7] == 104 && t[i64(lo) + 8] == 97 && t[i64(lo) + 9] == 50 && t[i64(lo) + 10] == 45 && t[i64(lo) + 11] == 110 && t[i64(lo) + 12] == 105 && t[i64(lo) + 13] == 115 && t[i64(lo) + 14] == 116 && t[i64(lo) + 15] == 112 && t[i64(lo) + 16] == 50 && t[i64(lo) + 17] == 53 && t[i64(lo) + 18] == 54)
+  ensures (result == Some(SshKeyType::Rsa)) == (hi - lo == 7 && t[i64(lo)] == 115 && t[i64(lo) + 1] == 115 && t[i64(lo) + 2] == 104 && t[i64(lo) + 3] == 45 && t[i64(lo) + 4] == 114 && t[i64(lo) + 5] == 115 && t[i64(lo) + 6] == 97)
+  ensures is_some(result) ==> hi - lo <= 19
 {
-  if hi - lo == 11 && eq_range(t, lo, "ssh-ed25519", 0, 11) {
-    return 0;
+  if hi - lo == 11 && eq_range(t, i64(lo), "ssh-ed25519", 0, 11) {
+    return Some(SshKeyType::Ed25519);
   }
-  if hi - lo == 19 && eq_range(t, lo, "ecdsa-sha2-nistp256", 0, 19) {
-    return 1;
+  if hi - lo == 19 && eq_range(t, i64(lo), "ecdsa-sha2-nistp256", 0, 19) {
+    return Some(SshKeyType::EcdsaNistp256);
   }
-  if hi - lo == 7 && eq_range(t, lo, "ssh-rsa", 0, 7) {
-    return 2;
+  if hi - lo == 7 && eq_range(t, i64(lo), "ssh-rsa", 0, 7) {
+    return Some(SshKeyType::Rsa);
   }
-  return -1;
+  return None;
 }
 
-pub fn key_type_of(value: str) -> i64
-  ensures result >= -1 && result <= 2
+pub fn key_type_of(value: str) -> Option<SshKeyType>
+  ensures is_some(result) ==> len(value) <= 19
 {
   return key_type_in(value, 0, len(value));
 }
 
 // base64.startsWith(KEY_PREFIX[type]) on t[lo..hi]
-fn has_key_prefix(t: str, lo: i64, hi: i64, code: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures !result || (code == 0 && hi - lo >= 20) || (code == 1 && hi - lo >= 31) || (code == 2 && hi - lo >= 15)
+fn has_key_prefix(t: str, lo: usize, hi: usize, kind: SshKeyType) -> bool
+  requires lo <= hi && hi <= len(t)
+  ensures !result || (kind == SshKeyType::Ed25519 && hi - lo >= 20) || (kind == SshKeyType::EcdsaNistp256 && hi - lo >= 31) || (kind == SshKeyType::Rsa && hi - lo >= 15)
 {
-  if code == 0 {
-    return hi - lo >= 20 && eq_range(t, lo, "AAAAC3NzaC1lZDI1NTE5", 0, 20);
+  match kind {
+    SshKeyType::Ed25519 => { return hi - lo >= 20 && eq_range(t, i64(lo), "AAAAC3NzaC1lZDI1NTE5", 0, 20); }
+    SshKeyType::EcdsaNistp256 => { return hi - lo >= 31 && eq_range(t, i64(lo), "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY", 0, 31); }
+    SshKeyType::Rsa => { return hi - lo >= 15 && eq_range(t, i64(lo), "AAAAB3NzaC1yc2E", 0, 15); }
   }
-  if code == 1 {
-    return hi - lo >= 31 && eq_range(t, lo, "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY", 0, 31);
+}
+
+fn push_key_type(take s: String, kind: SshKeyType) -> String ! alloc
+  requires len(s) <= 1000000
+  ensures kind != SshKeyType::Ed25519 || len(result) == len(s) + 11
+  ensures kind != SshKeyType::EcdsaNistp256 || len(result) == len(s) + 19
+  ensures kind != SshKeyType::Rsa || len(result) == len(s) + 7
+  ensures len(result) >= len(s) + 7 && len(result) <= len(s) + 19
+{
+  let mut o: String = move s;
+  match kind {
+    SshKeyType::Ed25519 => { o = string_push_str(move o, "ssh-ed25519"); }
+    SshKeyType::EcdsaNistp256 => { o = string_push_str(move o, "ecdsa-sha2-nistp256"); }
+    SshKeyType::Rsa => { o = string_push_str(move o, "ssh-rsa"); }
   }
-  return code == 2 && hi - lo >= 15 && eq_range(t, lo, "AAAAB3NzaC1yc2E", 0, 15);
+  return move o;
 }
 
 // ---------------------------------------------------------------- isTailscaleAddress
@@ -71,27 +86,27 @@ fn has_key_prefix(t: str, lo: i64, hi: i64, code: i64) -> bool
 pub fn is_tailscale_address(host: str) -> bool
   ensures !result || (len(host) >= 7 && len(host) <= 15 && host[0] == 49 && host[1] == 48 && host[2] == 48 && host[3] == 46)
 {
-  let n: i64 = len(host);
-  let mut i: i64 = 0;
-  let mut part: i64 = 0;
-  let mut a: i64 = 0;
-  let mut b: i64 = 0;
+  let n: usize = len(host);
+  let mut i: usize = 0;
+  let mut part: usize = 0;
+  let mut a: usize = 0;
+  let mut b: usize = 0;
   // the whole match is 7..15 bytes and a == 100 means it starts `100.`
   if n < 7 || n > 15 || host[0] != 49 || host[1] != 48 || host[2] != 48 || host[3] != 46 {
     return false;
   }
   while part < 4
-    invariant 0 <= part && part <= 4 && 0 <= i && i <= n
-    decreases 4 - part
+    invariant part <= 4 && i <= n && n == len(host) && n <= 15
+    decreases 4 - i64(part)
   {
-    let start: i64 = i;
-    let mut v: i64 = 0;
+    let start: usize = i;
+    let mut v: usize = 0;
     while i < n && i - start < 3 && is_digit(host[i])
-      invariant start <= i && i <= n && i - start <= 3 && v >= 0
+      invariant start <= i && i <= n && n == len(host) && n <= 15 && i - start <= 3
       invariant (i - start == 0 && v == 0) || (i - start == 1 && v <= 9) || (i - start == 2 && v <= 99) || (i - start == 3 && v <= 999)
-      decreases n - i
+      decreases i64(n) - i64(i)
     {
-      v = v * 10 + (host[i] - 48);
+      v = v * 10 + usize(host[i] - 48);
       i = i + 1;
     }
     if i == start {
@@ -122,28 +137,28 @@ pub fn is_tailscale_address(host: str) -> bool
 pub fn is_ipv4(value: str) -> bool
   ensures !result || (len(value) >= 7 && len(value) <= 15)
 {
-  let n: i64 = len(value);
-  let mut i: i64 = 0;
-  let mut part: i64 = 0;
+  let n: usize = len(value);
+  let mut i: usize = 0;
+  let mut part: usize = 0;
   // four parts of 1..3 digits and three dots
   if n < 7 || n > 15 {
     return false;
   }
   while part < 4
-    invariant 0 <= part && part <= 4 && 0 <= i && i <= n
-    decreases 4 - part
+    invariant part <= 4 && i <= n && n == len(value) && n <= 15
+    decreases 4 - i64(part)
   {
-    let start: i64 = i;
-    let mut v: i64 = 0;
+    let start: usize = i;
+    let mut v: usize = 0;
     while i < n && value[i] != 46
-      invariant start <= i && i <= n && i - start <= 3 && v >= 0
+      invariant start <= i && i <= n && n == len(value) && n <= 15 && i - start <= 3
       invariant (i - start == 0 && v == 0) || (i - start == 1 && v <= 9) || (i - start == 2 && v <= 99) || (i - start == 3 && v <= 999)
-      decreases n - i
+      decreases i64(n) - i64(i)
     {
       if i - start >= 3 || !is_digit(value[i]) {
         return false;
       }
-      v = v * 10 + (value[i] - 48);
+      v = v * 10 + usize(value[i] - 48);
       i = i + 1;
     }
     if i == start || v > 255 {
@@ -162,11 +177,11 @@ pub fn is_ipv4(value: str) -> bool
 
 // ---------------------------------------------------------------- isValidSshHost
 // HOST_LABEL /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/ on h[lo..hi]
-fn host_label(h: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(h)
-  ensures !result || (hi - lo >= 1 && hi - lo <= 63 && is_alnum(h[lo]) && is_alnum(h[hi - 1]))
-  ensures !(hi - lo == 1 && is_alnum(h[lo])) || result
-  ensures !(hi - lo == 1 && !is_alnum(h[lo])) || !result
+fn host_label(h: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(h)
+  ensures !result || (hi - lo >= 1 && hi - lo <= 63 && is_alnum(u8(h[i64(lo)])) && is_alnum(u8(h[i64(hi) - 1])))
+  ensures !(hi - lo == 1 && is_alnum(u8(h[i64(lo)]))) || result
+  ensures !(hi - lo == 1 && !is_alnum(u8(h[i64(lo)]))) || !result
 {
   if hi - lo < 1 || hi - lo > 63 {
     return false;
@@ -174,10 +189,10 @@ fn host_label(h: str, lo: i64, hi: i64) -> bool
   if !is_alnum(h[lo]) || !is_alnum(h[hi - 1]) {
     return false;
   }
-  let mut k: i64 = lo + 1;
+  let mut k: usize = lo + 1;
   while k < hi - 1
-    invariant lo + 1 <= k && (k <= hi - 1 || k == lo + 1)
-    decreases hi - k
+    invariant lo < hi && hi <= len(h) && lo + 1 <= k && (k <= hi - 1 || k == lo + 1)
+    decreases i64(hi) - i64(k)
   {
     if !is_alnum(h[k]) && h[k] != 45 {
       return false;
@@ -191,16 +206,16 @@ pub fn is_valid_ssh_host(value: str) -> bool
   ensures !result || (len(value) >= 1 && len(value) <= 253)
   ensures !(len(value) == 1 && ((value[0] >= 65 && value[0] <= 90) || (value[0] >= 97 && value[0] <= 122))) || result
 {
-  let n: i64 = len(value);
+  let n: usize = len(value);
   if n == 0 || n > 253 {
     return false;
   }
   // /^[\d.]+$/
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n && (is_digit(value[k]) || value[k] == 46)
-    invariant 0 <= k && k <= n
+    invariant k <= n && n == len(value)
     invariant k == 0 || (value[0] >= 48 && value[0] <= 57) || value[0] == 46
-    decreases n - k
+    decreases i64(n) - i64(k)
   {
     k = k + 1;
   }
@@ -208,12 +223,12 @@ pub fn is_valid_ssh_host(value: str) -> bool
     return is_ipv4(value);
   }
   // value.split('.').every(label => HOST_LABEL.test(label))
-  let mut lo: i64 = 0;
-  let mut i: i64 = 0;
+  let mut lo: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= lo && lo <= i && i <= n
-    invariant lo == 0 || value[lo - 1] == 46
-    decreases n - i
+    invariant lo <= i && i <= n && n == len(value) && n <= 253
+    invariant lo == 0 || value[i64(lo) - 1] == 46
+    decreases i64(n) - i64(i)
   {
     if value[i] == 46 {
       if !host_label(value, lo, i) {
@@ -233,31 +248,30 @@ pub fn is_valid_ssh_port(value: i64) -> bool
   return value >= 1 && value <= 65535;
 }
 
-// ---------------------------------------------------------------- TEXT ENTRIES (rs/llvm: wait)
 // ---------------------------------------------------------------- parseSshPublicKey
-pub struct SshPublicKey { key_type: i64, base64: String, line: String }
+pub struct SshPublicKey { key_type: SshKeyType, base64: String, line: String }
 
 // BASE64 /^[A-Za-z0-9+/]+={0,2}$/ on t[lo..hi]
-fn base64_ok(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures !result || (hi > lo && t[hi - 1] < 128)
-  ensures !(hi - lo == 1 && is_alnum(t[lo])) || result
+fn base64_ok(t: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(t)
+  ensures !result || (hi > lo && t[i64(hi) - 1] < 128)
+  ensures !(hi - lo == 1 && is_alnum(u8(t[i64(lo)]))) || result
 {
-  let mut i: i64 = lo;
+  let mut i: usize = lo;
   while i < hi && (is_alnum(t[i]) || t[i] == 43 || t[i] == 47)
-    invariant lo <= i && i <= hi
-    invariant i == lo || t[i - 1] < 128
-    decreases hi - i
+    invariant lo <= i && i <= hi && hi <= len(t)
+    invariant i == lo || t[i64(i) - 1] < 128
+    decreases i64(hi) - i64(i)
   {
     i = i + 1;
   }
   if i == lo {
     return false;
   }
-  let body: i64 = i;
+  let body: usize = i;
   while i < hi && i - body < 2 && t[i] == 61
-    invariant body <= i && i <= hi && i - body <= 2 && t[i - 1] < 128
-    decreases hi - i
+    invariant lo < body && body <= i && i <= hi && hi <= len(t) && i - body <= 2 && t[i64(i) - 1] < 128
+    decreases i64(hi) - i64(i)
   {
     i = i + 1;
   }
@@ -265,15 +279,15 @@ fn base64_ok(t: str, lo: i64, hi: i64) -> bool
 }
 
 // JS `.length` of valid UTF-8 t[lo..hi]: one unit per lead byte, two for a 4-byte sequence.
-fn utf16_len(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result >= 0 && result <= 2 * (hi - lo)
+fn utf16_len(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t) && len(t) <= 1048576
+  ensures result <= 2 * (hi - lo)
 {
-  let mut units: i64 = 0;
-  let mut k: i64 = lo;
+  let mut units: usize = 0;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k && k <= hi && 0 <= units && units <= 2 * (k - lo)
-    decreases hi - k
+    invariant lo <= k && k <= hi && hi <= len(t) && len(t) <= 1048576 && units <= 2 * (k - lo)
+    decreases i64(hi) - i64(k)
   {
     if t[k] < 128 || t[k] >= 192 {
       units = units + 1;
@@ -286,65 +300,46 @@ fn utf16_len(t: str, lo: i64, hi: i64) -> i64
   return units;
 }
 
-fn push_key_type(take s: String, code: i64) -> String ! alloc
-  requires len(s) <= 1000000
-  ensures code != 0 || len(result) == len(s) + 11
-  ensures code != 1 || len(result) == len(s) + 19
-  ensures code == 0 || code == 1 || len(result) == len(s) + 7
-  ensures len(result) >= len(s) + 7 && len(result) <= len(s) + 19
-{
-  let mut o: String = move s;
-  if code == 0 {
-    o = string_push_str(move o, "ssh-ed25519");
-  } else if code == 1 {
-    o = string_push_str(move o, "ecdsa-sha2-nistp256");
-  } else {
-    o = string_push_str(move o, "ssh-rsa");
-  }
-  return move o;
-}
-
 // { type, base64, line: `${type} ${base64}` }
-fn key_record(b64: str, code: i64, type_len: i64) -> SshPublicKey ! alloc
-  requires code >= 0 && code <= 2 && len(b64) >= 4 && len(b64) <= 8000 && type_len >= 0 && type_len <= 19
-  ensures result.key_type == code && len(result.base64) == len(b64)
+fn key_record(b64: str, kind: SshKeyType, type_len: usize) -> SshPublicKey ! alloc
+  requires len(b64) >= 4 && len(b64) <= 8000 && type_len <= 19
+  ensures result.key_type == kind && len(result.base64) == len(b64)
   ensures len(result.line) >= 8 + len(b64) && len(result.line) <= 20 + len(b64)
 {
-  let mut line: String = string_with_capacity(type_len + 1 + len(b64));
-  line = push_key_type(move line, code);
+  let mut line: String = string_with_capacity(i64(type_len) + 1 + i64(len(b64)));
+  line = push_key_type(move line, kind);
   line = string_push_str(move line, " ");
   line = string_push_str(move line, b64);
-  return SshPublicKey { key_type: code, base64: string_from(b64), line: move line };
+  return SshPublicKey { key_type: kind, base64: string_from(b64), line: move line };
 }
 
-fn parse_ssh_public_key(text: str) -> Option<SshPublicKey> ! alloc
+pub fn parse_ssh_public_key(text: str) -> Option<SshPublicKey> ! alloc
   requires len(text) <= 1048576
-  ensures !is_some(result) || (some_val(result).key_type >= 0 && some_val(result).key_type <= 2)
   ensures !is_some(result) || (len(some_val(result).base64) >= 4 && len(some_val(result).base64) <= 8000)
   ensures !is_some(result) || (len(some_val(result).line) >= 12 && len(some_val(result).line) <= 8020)
   ensures len(text) != 0 || !is_some(result)
 {
-  let mut lo: i64 = 0;
-  let mut hi: i64 = len(text);
+  let mut lo: usize = 0;
+  let mut hi: usize = len(text);
   while lo < hi && is_space(text[lo])
-    invariant 0 <= lo && lo <= hi && hi == len(text)
-    decreases hi - lo
+    invariant lo <= hi && hi == len(text)
+    decreases i64(hi) - i64(lo)
   {
     lo = lo + 1;
   }
   while hi > lo && is_space(text[hi - 1])
-    invariant 0 <= lo && lo <= hi && hi <= len(text)
-    decreases hi - lo
+    invariant lo <= hi && hi <= len(text)
+    decreases i64(hi) - i64(lo)
   {
     hi = hi - 1;
   }
   if hi == lo || utf16_len(text, lo, hi) > 8192 {
     return None;
   }
-  let mut k: i64 = lo;
+  let mut k: usize = lo;
   while k < hi
-    invariant lo <= k && k <= hi
-    decreases hi - k
+    invariant lo <= k && k <= hi && hi <= len(text)
+    decreases i64(hi) - i64(k)
   {
     if text[k] == 13 || text[k] == 10 || text[k] == 0 {
       return None;
@@ -352,36 +347,40 @@ fn parse_ssh_public_key(text: str) -> Option<SshPublicKey> ! alloc
     k = k + 1;
   }
   // parts[0], parts[1] of trimmed.split(/\s+/)
-  let mut e0: i64 = lo;
+  let mut e0: usize = lo;
   while e0 < hi && !is_space(text[e0])
-    invariant lo <= e0 && e0 <= hi
-    decreases hi - e0
+    invariant lo <= e0 && e0 <= hi && hi <= len(text)
+    decreases i64(hi) - i64(e0)
   {
     e0 = e0 + 1;
   }
-  let mut s1: i64 = e0;
+  let mut s1: usize = e0;
   while s1 < hi && is_space(text[s1])
-    invariant e0 <= s1 && s1 <= hi
-    invariant s1 == e0 || text[s1 - 1] < 128
-    decreases hi - s1
+    invariant e0 <= s1 && s1 <= hi && hi <= len(text)
+    invariant s1 == e0 || text[i64(s1) - 1] < 128
+    decreases i64(hi) - i64(s1)
   {
     s1 = s1 + 1;
   }
-  let mut e1: i64 = s1;
+  let mut e1: usize = s1;
   while e1 < hi && !is_space(text[e1])
-    invariant s1 <= e1 && e1 <= hi
-    decreases hi - e1
+    invariant s1 <= e1 && e1 <= hi && hi <= len(text)
+    decreases i64(hi) - i64(e1)
   {
     e1 = e1 + 1;
   }
-  let code: i64 = key_type_in(text, lo, e0);
-  if code < 0 || e1 == s1 || e1 - s1 > 8000 || !base64_ok(text, s1, e1) || (e1 - s1) % 4 != 0 {
-    return None;
+  match key_type_in(text, lo, e0) {
+    Some(kind) => {
+      if e1 == s1 || e1 - s1 > 8000 || !base64_ok(text, s1, e1) || (e1 - s1) % 4 != 0 {
+        return None;
+      }
+      if !has_key_prefix(text, s1, e1, kind) {
+        return None;
+      }
+      return Some(key_record(subview(text, i64(s1), i64(e1)), kind, e0 - lo));
+    }
+    None => { return None; }
   }
-  if !has_key_prefix(text, s1, e1, code) {
-    return None;
-  }
-  return Some(key_record(subview(text, s1, e1), code, e0 - lo));
 }
 
 // a String field lent as text (R-6d-3b): string_push_str takes only `str` places
@@ -390,25 +389,6 @@ fn push_text(take s: String, x: str) -> String ! alloc
   ensures len(result) == len(s) + len(x)
 {
   return string_push_str(move s, x);
-}
-
-// parse driver: `type|base64|line`
-pub fn parse_test(text: str) -> Option<String> ! alloc
-  requires len(text) <= 1048576
-  ensures len(text) != 0 || !is_some(result)
-{
-  match parse_ssh_public_key(text) {
-    Some(key) => {
-      let mut s: String = string_with_capacity(2 * len(key.line) + 1);
-      s = push_key_type(move s, key.key_type);
-      s = string_push_str(move s, "|");
-      s = push_text(move s, key.base64);
-      s = string_push_str(move s, "|");
-      s = push_text(move s, key.line);
-      return Some(move s);
-    }
-    None => { return None; }
-  }
 }
 
 // ---------------------------------------------------------------- buildKnownHostsLine
@@ -448,19 +428,19 @@ fn includes(id: str, name: str) -> bool
   ensures !result || len(name) <= len(id)
   ensures len(name) != 0 || result
 {
-  let n: i64 = len(id);
-  let m: i64 = len(name);
-  let mut at: i64 = 0;
+  let n: usize = len(id);
+  let m: usize = len(name);
+  let mut at: usize = 0;
   while at + m <= n
-    invariant 0 <= at
+    invariant n == len(id) && m == len(name) && m <= 16
     invariant m != 0 || at == 0
     invariant at <= n + 1
-    decreases n - at + 1
+    decreases i64(n) - i64(at) + 1
   {
-    let mut k: i64 = 0;
+    let mut k: usize = 0;
     while k < m && id[at + k] == name[k]
-      invariant 0 <= k && k <= m && at + m <= n
-      decreases m - k
+      invariant k <= m && at + m <= n && n == len(id) && m == len(name)
+      decreases i64(m) - i64(k)
     {
       k = k + 1;
     }
@@ -473,27 +453,25 @@ fn includes(id: str, name: str) -> bool
 }
 
 // names.some(name => id.includes(name)) for the hint names of one manager
-fn hint_hit(id: str, manager: i64) -> bool {
-  if manager == 0 {
-    return includes(id, "debian") || includes(id, "ubuntu");
+fn hint_hit(id: str, manager: PackageManager) -> bool {
+  match manager {
+    PackageManager::AptGet => { return includes(id, "debian") || includes(id, "ubuntu"); }
+    PackageManager::Dnf => { return includes(id, "fedora") || includes(id, "rhel") || includes(id, "centos") || includes(id, "rocky") || includes(id, "almalinux"); }
+    PackageManager::Zypper => { return includes(id, "suse") || includes(id, "opensuse") || includes(id, "sles"); }
+    PackageManager::Pacman => { return includes(id, "arch") || includes(id, "manjaro"); }
   }
-  if manager == 1 {
-    return includes(id, "fedora") || includes(id, "rhel") || includes(id, "centos") || includes(id, "rocky") || includes(id, "almalinux");
-  }
-  if manager == 2 {
-    return includes(id, "suse") || includes(id, "opensuse") || includes(id, "sles");
-  }
-  return includes(id, "arch") || includes(id, "manjaro");
 }
 
 // osIds.some(id => ...)
-fn hinted(os_ids: Vec<String>, manager: i64) -> bool {
-  let mut i: i64 = 0;
-  while i < len(os_ids)
-    invariant 0 <= i && i <= len(os_ids)
-    decreases len(os_ids) - i
+fn hinted(os_ids: Vec<String>, manager: PackageManager) -> bool {
+  let n: usize = len(os_ids);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(os_ids)
+    decreases i64(n) - i64(i)
   {
-    if hint_hit(vec_get::<String>(os_ids, i), manager) {
+    let id: ref str = vec_get::<String>(os_ids, i64(i));
+    if hint_hit(id, manager) {
       return true;
     }
     i = i + 1;
@@ -501,15 +479,16 @@ fn hinted(os_ids: Vec<String>, manager: i64) -> bool {
   return false;
 }
 
-fn has(available: [i64], manager: i64) -> bool
+fn has(available: Vec<PackageManager>, manager: PackageManager) -> bool
   ensures !result || len(available) > 0
 {
-  let mut i: i64 = 0;
-  while i < len(available)
-    invariant 0 <= i && i <= len(available)
-    decreases len(available) - i
+  let n: usize = len(available);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(available)
+    decreases i64(n) - i64(i)
   {
-    if available[i] == manager {
+    if vec_get::<PackageManager>(available, i64(i)) == manager {
       return true;
     }
     i = i + 1;
@@ -517,62 +496,60 @@ fn has(available: [i64], manager: i64) -> bool
   return false;
 }
 
-pub fn pick_package_manager(os_ids: Vec<String>, available: [i64]) -> Option<i64>
-  requires forall q in 0..len(available): available[q] >= 0 && available[q] <= 3
+// the hint table in its order (no array of enums: LMAPPLAN136-G1), then available[0]
+pub fn pick_package_manager(os_ids: Vec<String>, available: Vec<PackageManager>) -> Option<PackageManager>
   ensures is_some(result) == (len(available) > 0)
-  ensures !is_some(result) || (some_val(result) >= 0 && some_val(result) <= 3)
 {
-  let mut manager: i64 = 0;
-  while manager < 4
-    invariant 0 <= manager && manager <= 4
-    decreases 4 - manager
-  {
-    if has(available, manager) && hinted(os_ids, manager) {
-      return Some(manager);
-    }
-    manager = manager + 1;
+  if has(available, PackageManager::AptGet) && hinted(os_ids, PackageManager::AptGet) {
+    return Some(PackageManager::AptGet);
+  }
+  if has(available, PackageManager::Dnf) && hinted(os_ids, PackageManager::Dnf) {
+    return Some(PackageManager::Dnf);
+  }
+  if has(available, PackageManager::Zypper) && hinted(os_ids, PackageManager::Zypper) {
+    return Some(PackageManager::Zypper);
+  }
+  if has(available, PackageManager::Pacman) && hinted(os_ids, PackageManager::Pacman) {
+    return Some(PackageManager::Pacman);
   }
   if len(available) == 0 {
     return None;
   }
-  return Some(available[0]);
+  return Some(vec_get::<PackageManager>(available, 0));
 }
 
 // ---------------------------------------------------------------- buildLinuxEnableCommand
 // INSTALL_COMMANDS[manager]
-fn push_install(take s: String, manager: i64) -> String ! alloc
+fn push_install(take s: String, manager: PackageManager) -> String ! alloc
   requires len(s) <= 1000000
   ensures len(result) > len(s) && len(result) <= len(s) + 52
 {
   let mut o: String = move s;
-  if manager == 0 {
-    o = string_push_str(move o, "sudo apt-get install -y openssh-server");
-  } else if manager == 1 {
-    o = string_push_str(move o, "sudo dnf install -y openssh-server");
-  } else if manager == 2 {
-    o = string_push_str(move o, "sudo zypper --non-interactive install openssh");
-  } else {
-    o = string_push_str(move o, "sudo pacman -S --noconfirm openssh");
+  match manager {
+    PackageManager::AptGet => { o = string_push_str(move o, "sudo apt-get install -y openssh-server"); }
+    PackageManager::Dnf => { o = string_push_str(move o, "sudo dnf install -y openssh-server"); }
+    PackageManager::Zypper => { o = string_push_str(move o, "sudo zypper --non-interactive install openssh"); }
+    PackageManager::Pacman => { o = string_push_str(move o, "sudo pacman -S --noconfirm openssh"); }
   }
   return move o;
 }
 
 // /^[A-Za-z0-9._@-]{1,64}$/ on b[0..end]
-fn unit_name_ok(b: str, end: i64) -> bool
-  requires 0 <= end && end <= len(b)
-  ensures !result || (end >= 1 && end <= 64 && b[end - 1] < 128)
-  ensures !(end == 1 && is_alnum(b[0])) || result
+fn unit_name_ok(b: str, end: usize) -> bool
+  requires end <= len(b)
+  ensures !result || (end >= 1 && end <= 64 && b[i64(end) - 1] < 128)
+  ensures !(end == 1 && is_alnum(u8(b[0]))) || result
 {
   if end == 0 || end > 64 {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < end
-    invariant 0 <= k && k <= end
-    invariant k == 0 || b[k - 1] < 128
-    decreases end - k
+    invariant k <= end && end <= len(b) && end <= 64
+    invariant k == 0 || b[i64(k) - 1] < 128
+    decreases i64(end) - i64(k)
   {
-    let c: i64 = b[k];
+    let c: u8 = b[k];
     if !is_alnum(c) && c != 46 && c != 95 && c != 64 && c != 45 {
       return false;
     }
@@ -582,7 +559,7 @@ fn unit_name_ok(b: str, end: i64) -> bool
 }
 
 // `sudo systemctl enable --now ${name}`, after INSTALL_COMMANDS[manager] when not installed
-fn enable_text(name: str, manager: Option<i64>, installed: bool) -> Option<String> ! alloc
+fn enable_text(name: str, manager: Option<PackageManager>, installed: bool) -> Option<String> ! alloc
   requires len(name) >= 1 && len(name) <= 64
   ensures !installed || (is_some(result) && len(some_val(result)) == 28 + len(name))
   ensures installed || is_some(manager) || !is_some(result)
@@ -607,7 +584,7 @@ fn enable_text(name: str, manager: Option<i64>, installed: bool) -> Option<Strin
   }
 }
 
-pub fn build_linux_enable_command(manager: Option<i64>, installed: bool, unit: str) -> Option<String> ! alloc
+pub fn build_linux_enable_command(manager: Option<PackageManager>, installed: bool, unit: str) -> Option<String> ! alloc
   requires len(unit) <= 1048576
   ensures len(unit) != 0 || !is_some(result)
   ensures len(unit) <= 72 || !is_some(result)
@@ -616,12 +593,12 @@ pub fn build_linux_enable_command(manager: Option<i64>, installed: bool, unit: s
   ensures !(!installed && is_some(manager) && len(unit) == 1 && ((unit[0] >= 48 && unit[0] <= 57) || (unit[0] >= 65 && unit[0] <= 90) || (unit[0] >= 97 && unit[0] <= 122))) || (is_some(result) && len(some_val(result)) > 33)
 {
   // unit.replace(/\.service$/, '')
-  let mut end: i64 = len(unit);
-  if len(unit) >= 8 && eq_range(unit, len(unit) - 8, ".service", 0, 8) {
+  let mut end: usize = len(unit);
+  if len(unit) >= 8 && eq_range(unit, i64(len(unit)) - 8, ".service", 0, 8) {
     end = end - 8;
   }
   if !unit_name_ok(unit, end) {
     return None;
   }
-  return enable_text(subview(unit, 0, end), manager, installed);
+  return enable_text(subview(unit, 0, i64(end)), manager, installed);
 }
