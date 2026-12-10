@@ -396,6 +396,33 @@ unsafe fn pruv__adopt_strings(raw: pruv_owned::PruvOwnedRaw) -> ::std::vec::Vec<
     }
 }"##;
 
+// LG7-7 (R-6f-12a): a `Vec<Vec<T>>` result. The outer Pruv buffer (layout cap * 24 / 8) holds each row's
+// { ptr, len, cap }; with a 24 / 8 `Vec<T>` every slot is rewritten in place as the Vec that adopts the same row
+// buffer (`row`: pruv__adopt_strings or pruv__adopt_vec), so neither rows nor String bytes are copied. The order of
+// the words inside a Rust Vec is never assumed: each Vec is built by `row` and written whole. Any other Vec layout
+// collects the adopted rows into a new outer buffer and frees the Pruv one.
+const ADOPT_ROWS: &str = r##"#[allow(dead_code, non_snake_case, unused)]
+unsafe fn pruv__adopt_rows<T>(raw: pruv_owned::PruvOwnedRaw, mut row: impl FnMut(pruv_owned::PruvOwnedRaw) -> ::std::vec::Vec<T>) -> ::std::vec::Vec<::std::vec::Vec<T>> {
+    let (data, len, cap) = (raw.data, raw.len, raw.cap);
+    assert!(0 <= len && len <= cap && (cap == 0) == data.is_null() && data as usize % 8 == 0, "pruv: bad Vec<Vec<T>> result");
+    if cap == 0 { return ::std::vec::Vec::new(); }
+    // each slot is a row header with the #[repr(C)] PruvOwnedRaw layout { data, len, cap }
+    let slots = data.cast::<pruv_owned::PruvOwnedRaw>();
+    let slot = |i: usize| unsafe { slots.add(i).read() };
+    if ::std::mem::size_of::<::std::vec::Vec<T>>() == 24 && ::std::mem::align_of::<::std::vec::Vec<T>>() == 8 {
+        let out = data.cast::<::std::vec::Vec<T>>();
+        for i in 0..len as usize {
+            let r = slot(i);
+            unsafe { out.add(i).write(row(r)) };
+        }
+        unsafe { ::std::vec::Vec::from_raw_parts(out, len as usize, cap as usize) }
+    } else {
+        let v = (0..len as usize).map(|i| row(slot(i))).collect();
+        unsafe { ::std::alloc::dealloc(data, ::std::alloc::Layout::from_size_align_unchecked(cap as usize * 24, 8)) };
+        v
+    }
+}"##;
+
 const ADOPT_VEC_DROP: &str = r#"#[allow(dead_code, non_snake_case)]
 unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: impl FnMut(R) -> T) -> Vec<T> {
     extern "C" { fn pruv_runtime_rust_allocator_v2(); }
@@ -409,7 +436,7 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
 fn drop_unused_adopt(mut s: String) -> String {
     loop {
         let mut changed = false;
-        for (block, calls) in [(ADOPT_STRINGS, &["pruv__adopt_strings("][..]), (ADOPT, &["pruv__adopt_string("][..]),
+        for (block, calls) in [(ADOPT_ROWS, &["pruv__adopt_rows("][..]), (ADOPT_STRINGS, &["pruv__adopt_strings("][..]), (ADOPT, &["pruv__adopt_string("][..]),
             (ADOPT_VEC_DROP, &["pruv__adopt_vec_drop("][..]), (ADOPT_VEC, &["pruv__adopt_vec("][..])] {
             let Some(at) = s.find(block) else { continue };
             let end = at + block.len() + usize::from(s[at + block.len()..].starts_with('\n'));
@@ -1827,6 +1854,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     o.push(ADOPT_VEC.to_string());
     o.push(ADOPT.to_string());
     o.push(ADOPT_STRINGS.to_string());
+    if prog.functions.iter().any(|f| crate::llvmgen::host_nested_vec_ret(f).is_some()) {
+        o.push(ADOPT_ROWS.to_string());
+    }
     if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::lg13_param(f, p))) {
         o.push(STRINGS_VIEW.to_string());
     }
@@ -2018,7 +2048,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<::std::vec::Vec<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() || crate::gtype::key_is_scalar_vec(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
+        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<::std::vec::Vec<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if let Some(e) = crate::llvmgen::host_nested_vec_ret(f) { format!(" -> ::std::vec::Vec<::std::vec::Vec<{}>>", if e == "string" { "::std::string::String" } else { e }) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> {}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) && mirror_vec_elem(&tt, &f.ret).is_some() || crate::gtype::key_is_scalar_vec(&f.ret) { format!(" -> {}", rty(&f.ret, false)) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
             let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
@@ -2358,7 +2388,12 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             // LG-27: the outer descriptor and every String descriptor in it move to the host
             body.push("let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };".into());
             body.push(format!("{callo};"));
-            body.push("pruv__adopt_strings(pruv__out)".into());
+            // LG7-7 (R-6f-12a): a Vec<Vec<T>> result adopts the outer buffer and every row (and each row's Strings)
+            body.push(match crate::llvmgen::host_nested_vec_ret(f) {
+                Some("string") => "pruv__adopt_rows(pruv__out, |r| pruv__adopt_strings(r))".into(),
+                Some(e) => format!("pruv__adopt_rows(pruv__out, |r| pruv__adopt_vec(r.data.cast::<{e}>(), r.len, r.cap))"),
+                None => "pruv__adopt_strings(pruv__out)".into(),
+            });
         } else if let Some(size) = crate::llvmgen::host_string_sum(&tt, &f.ret) {
             // L-LG11: the tagged descriptor words; the String adopts the Pruv buffer (PERFRM4-E3)
             body.push(format!("let mut pruv__out = [0i64; {}];", size / 8));

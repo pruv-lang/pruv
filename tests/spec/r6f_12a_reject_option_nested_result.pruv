@@ -1,0 +1,3 @@
+// spec: R-6f-12a reject
+// LG7-7: only a bare Vec<Vec<T>> result crosses; Option<Vec<Vec<T>>> is not a type at all (R-6e-22b type argument)
+pub fn rows() -> Option<Vec<Vec<i64>>> ! alloc { return Some::<Vec<Vec<i64>>>(vec_new::<Vec<i64>>()); }

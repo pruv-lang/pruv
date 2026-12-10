@@ -1,3 +1,0 @@
-// spec: R-6e-22 R-6f-1 reject
-// a host entry result never carries Vec<Vec<i64>>: the two-level vector is internal only (R-6e-22b) until LG7-7
-pub fn rows() -> Vec<Vec<i64>> ! alloc { return vec_new::<Vec<i64>>(); }

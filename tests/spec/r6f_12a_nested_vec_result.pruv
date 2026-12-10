@@ -1,0 +1,16 @@
+// spec: R-6f-12a accept
+// LG7-7: a host entry returns a bare Vec<Vec<i64>> by value (was a reject until LG7-7); the binding adopts the rows
+pub fn rows(n: i64) -> Vec<Vec<i64>> ! alloc
+  requires 0 <= n && n <= 10
+{
+  let mut rows: Vec<Vec<i64>> = vec_new::<Vec<i64>>();
+  let mut k: i64 = 0;
+  while k < n invariant 0 <= k && k <= n && len(rows) == 2 * k decreases n - k {
+    let mut row: Vec<i64> = vec_new::<i64>();
+    row = vec_push::<i64>(move row, k);
+    rows = vec_push::<Vec<i64>>(move rows, move row);
+    rows = vec_push::<Vec<i64>>(move rows, vec_new::<i64>());
+    k = k + 1;
+  }
+  return move rows;
+}

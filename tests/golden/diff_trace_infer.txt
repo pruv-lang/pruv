@@ -2962,6 +2962,7 @@ runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=101 1	--infer=93bd75fde6
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=d02c46b6c059
 runtime|tests/runtime/lmapai_rt_nested_vec_contract.pruv	1 case: obl=15 1	--infer=80ba2a410bad
 runtime|tests/runtime/lmapai_rt_nested_vec_drop.pruv	1 case: obl=73 1	--infer=b946661a5b50
+runtime|tests/runtime/lmapai_rt_nested_vec_entry.pruv	1 case: obl=303 1	--infer=cd6e36c3fe73
 runtime|tests/runtime/lmapai_rt_nested_vec_move.pruv	1 case: obl=147 1	--infer=18ff32205367
 runtime|tests/runtime/lmapplan132_rt_option_enum_usize.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/lmapplan132_rt_since_repro.pruv	1 case: obl=48 1	--infer=d925b430739b
