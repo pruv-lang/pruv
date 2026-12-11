@@ -1,0 +1,12 @@
+// The scheduler owns the failure count. This leaf computes only the next timeout.
+pub fn next_probe_delay_ms(failures: u64) -> u64
+    ensures failures != 0 || result == 4000
+    ensures failures != 1 || result == 8000
+    ensures failures != 2 || result == 16000
+    ensures failures < 3 || result == 30000
+{
+    let exponent: u64 = if failures < 3 { failures } else { 3 };
+    let base_ms: u64 = 4000;
+    let delay_ms: u64 = base_ms << exponent;
+    return if delay_ms > 30000 { 30000 } else { delay_ms };
+}
