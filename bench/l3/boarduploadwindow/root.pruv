@@ -1,0 +1,22 @@
+pub fn chunk_bytes(requested: usize) -> usize
+  requires 0 < requested && requested <= 9007199254740991
+  ensures 65536 <= result && result <= 8388608
+  ensures (requested < 65536) ==> result == 65536
+  ensures (requested > 8388608) ==> result == 8388608
+  ensures (65536 <= requested && requested <= 8388608) ==> result == requested
+{
+  return if requested < 65536 {
+    65536
+  } else if requested > 8388608 {
+    8388608
+  } else {
+    requested
+  };
+}
+
+pub fn slice_end(offset: usize, chunk: usize) -> usize
+  requires offset + chunk <= 18446744073709551615
+  ensures result == offset + chunk
+{
+  return offset + chunk;
+}
