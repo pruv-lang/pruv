@@ -1,0 +1,31 @@
+pub fn mac_args_run_bridge_host(args: str, install: str, exe: str) -> bool
+  ensures result == (
+    len(exe) >= len(install) + 16 &&
+    eq_range(exe, 0, install, 0, len(install)) &&
+    eq_range(exe, len(install), "/Contents/MacOS/", 0, 16) &&
+    len(args) >= len(exe) + 1 + len(install) + 60 &&
+    eq_range(args, 0, exe, 0, len(exe)) &&
+    args[len(exe)] == 32 &&
+    eq_range(args, len(exe) + 1, install, 0, len(install)) &&
+    eq_range(args, len(exe) + 1 + len(install), "/Contents/Resources/app/dist/desktop/browser-bridge-host.cjs", 0, 60) &&
+    (len(args) == len(exe) + 1 + len(install) + 60 ||
+      args[len(exe) + 1 + len(install) + 60] == 32))
+{
+  let install_len: usize = usize(len(install));
+  let contents_end: usize = install_len + usize(16);
+  if usize(len(exe)) < contents_end ||
+     !eq_range(exe, 0, install, 0, i64(install_len)) ||
+     !eq_range(exe, i64(install_len), "/Contents/MacOS/", 0, 16) {
+    return false;
+  }
+
+  let install_start: usize = usize(len(exe)) + usize(1);
+  let script_start: usize = install_start + install_len;
+  let end: usize = script_start + usize(60);
+  return usize(len(args)) >= end &&
+    eq_range(args, 0, exe, 0, len(exe)) &&
+    args[len(exe)] == 32 &&
+    eq_range(args, i64(install_start), install, 0, len(install)) &&
+    eq_range(args, i64(script_start), "/Contents/Resources/app/dist/desktop/browser-bridge-host.cjs", 0, 60) &&
+    (usize(len(args)) == end || args[end] == 32);
+}
