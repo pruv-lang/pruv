@@ -1,0 +1,12 @@
+// The host's nonempty array length is bounded by JavaScript's maximum array length.
+pub fn roving_index(rows: usize, requested: i64) -> usize
+  requires 1 <= rows && rows <= 4294967295
+  ensures result < rows
+  ensures requested < 0 ==> result == 0
+  ensures (0 <= requested && requested < rows) ==> result == requested
+  ensures requested >= rows ==> result == rows - 1
+{
+  let last: i64 = i64(rows - 1);
+  let selected: i64 = if requested < 0 { 0 } else if requested > last { last } else { requested };
+  return usize(selected);
+}
