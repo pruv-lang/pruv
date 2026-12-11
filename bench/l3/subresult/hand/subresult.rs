@@ -232,10 +232,23 @@ pub fn result_sections(user_asked: bool, queue: &[QRow], kind: Kind, changes: us
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Approval { Ask, Workspace, Full }
-pub struct DeliveryRow { pub id: String, pub open: bool, pub index: usize, pub chain_count: usize, pub approval: Approval }
+#[derive(PartialEq)]
+pub enum SenderKind { Ai, Local, Other }
+pub struct ChildSender { pub kind: SenderKind, pub session_id: String, pub turn_id: String }
+pub struct OwnerSender { pub kind: SenderKind, pub scheduled: bool }
+pub struct OwnerTurn { pub sender: Option<OwnerSender> }
+pub struct DeliveryRow {
+  pub id: String, pub open: bool, pub index: usize, pub chain_count: usize, pub approval: Approval,
+  pub chain_id: String, pub child: Option<ChildSender>, pub owner: Option<OwnerTurn>,
+}
 pub struct SourceRow { pub has_source: bool, pub index: usize, pub ai: bool, pub chain_count: usize, pub approval: Approval }
 pub struct Origin { pub index: Option<usize>, pub approval: Approval, pub chain_count: usize }
-pub struct Start { pub origin: Option<usize>, pub approval: Approval, pub hold: bool }
+#[derive(Clone, Copy)]
+pub struct ApprovalInputs {
+  pub sender: Approval, pub session: Approval, pub given_ai: bool,
+  pub given_recorded: Option<Approval>, pub restart_recorded: Option<Approval>,
+}
+pub struct Start { pub origin: Option<usize>, pub approval: Approval, pub hold: bool, pub approval_lookup: Option<usize> }
 
 fn narrower(a: Approval, b: Approval) -> Approval {
     if a == Approval::Ask || b == Approval::Ask { return Approval::Ask; }
@@ -243,47 +256,118 @@ fn narrower(a: Approval, b: Approval) -> Approval {
     Approval::Full
 }
 
-pub fn delivery_origin(results: &[DeliveryRow], batch_ids: &[String]) -> Origin {
-    let mut out = Origin { index: None, approval: Approval::Full, chain_count: 0 };
-    let mut seen = HashSet::new();
-    for id in batch_ids {
-        if !seen.insert(id.as_str()) { continue; }
-        if let Some(row) = results.iter().find(|row| row.id == *id) {
-            if !row.open { continue; }
-            if out.index.is_none() || row.chain_count > out.chain_count {
-                out.index = Some(row.index);
-                out.chain_count = row.chain_count;
-            }
-            out.approval = narrower(out.approval, row.approval);
+fn asked_by_human(row: &DeliveryRow, session_id: &str) -> bool {
+        match &row.child {
+                Some(child) => {
+                        if child.kind != SenderKind::Ai || child.session_id != session_id || child.turn_id != row.chain_id {
+                                return false;
+                        }
+                },
+                None => { return false; },
         }
-    }
-    out
+        match &row.owner {
+                Some(owner) => {
+                        match &owner.sender {
+                                Some(sender) => {
+                                        return sender.kind != SenderKind::Ai && !(sender.kind == SenderKind::Local && sender.scheduled);
+                                },
+                                None => { return true; },
+                        }
+                },
+                None => { return false; },
+        }
+}
+
+pub fn delivery_origin(results: &[DeliveryRow], batch_ids: &[String], session_id: &str) -> Origin {
+        let mut out: Origin = Origin { index: None, approval: Approval::Full, chain_count: 0 };
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut i: usize = 0;
+        while i < batch_ids.len()
+
+        {
+                let id: &str = batch_ids[i].as_str();
+                if seen.insert(id) {
+                        let mut j: usize = 0;
+                        while j < results.len()
+
+                        {
+                                let row = &results[j];
+                                if row.id == id {
+                                        if row.open {
+                                                let first: bool = match out.index { Some(_) => false, None => true };
+                                                if !asked_by_human(row, session_id) {
+                                                        out.approval = narrower(out.approval, row.approval);
+                                                }
+                                                if first || row.chain_count > out.chain_count {
+                                                        out.index = Some(row.index);
+                                                        out.chain_count = row.chain_count;
+                                                }
+                                        }
+                                        break;
+                                }
+                                j += 1;
+                        }
+                }
+                i += 1;
+        }
+        return out;
+}
+
+fn recovery_recorded(base: ApprovalInputs) -> Option<Approval> {
+        if base.given_ai {
+                match base.given_recorded {
+                        Some(value) => { return Some(value); },
+                        None => {},
+                }
+        }
+        return base.restart_recorded;
 }
 
 pub fn delivery_start(
-    given: Option<usize>, first: Option<usize>, unknown: bool, sources: &[SourceRow],
-    base: Approval, restart_matches: bool, session_approval: Approval, recorded: Approval,
-    results: &[DeliveryRow], batch_ids: &[String], already_held: bool, chain_limit: usize, consented: bool,
+        given: Option<usize>, first: Option<usize>, unknown: bool, sources: &[SourceRow],
+        base: ApprovalInputs, results: &[DeliveryRow], batch_ids: &[String], session_id: &str,
+        already_held: bool, chain_limit: usize, consented: bool,
 ) -> Start {
-    let results = delivery_origin(results, batch_ids);
-    let mut fallback = None;
-    let mut ai = false;
-    let mut top = 0;
-    let mut approval = base;
-    if restart_matches { approval = narrower(session_approval, recorded); }
-    for row in sources {
-        if row.has_source && (fallback.is_none() || (row.ai && (!ai || row.chain_count > top))) {
-            fallback = Some(row.index);
-            ai = row.ai;
-            top = row.chain_count;
+        let result_origin: Origin = delivery_origin(results, batch_ids, session_id);
+        let mut fallback: Option<usize> = None;
+        let mut ai: bool = false;
+        let mut top: usize = 0;
+        let input_sender: Option<usize> = match given { Some(g) => Some(g), None => first };
+        let mut approval_lookup: Option<usize> = input_sender;
+        let mut approval: Approval = base.sender;
+        match recovery_recorded(base) {
+                Some(recorded) => {
+                        approval_lookup = None;
+                        approval = narrower(base.session, recorded);
+                },
+                None => {},
         }
-        approval = narrower(approval, row.approval);
-    }
-    let origin = if unknown { None } else { given.or(first).or(results.index).or(fallback) };
-    approval = narrower(approval, results.approval);
-    let hold = results.index.is_some() && !already_held && results.chain_count > chain_limit
-        && approval != Approval::Full && !consented;
-    Start { origin, approval, hold }
+        let mut i: usize = 0;
+        while i < sources.len()
+
+        {
+                let row = &sources[i];
+                let empty: bool = match fallback { Some(_) => false, None => true };
+                if row.has_source && (empty || (row.ai && (!ai || row.chain_count > top))) {
+                        fallback = Some(row.index);
+                        ai = row.ai;
+                        top = row.chain_count;
+                }
+                approval = narrower(approval, row.approval);
+                i += 1;
+        }
+        let mut origin: Option<usize> = None;
+        if !unknown {
+                origin = match input_sender {
+                        Some(source) => Some(source),
+                        None => match result_origin.index { Some(r) => Some(r), None => fallback },
+                };
+        }
+        approval = narrower(approval, result_origin.approval);
+        let has_result: bool = match result_origin.index { Some(_) => true, None => false };
+        let hold: bool = has_result && !already_held && result_origin.chain_count > chain_limit
+                && approval != Approval::Full && !consented;
+        return Start { origin: origin, approval: approval, hold: hold, approval_lookup: approval_lookup };
 }
 
 pub struct DelegationRow { pub id: String, pub turn_id: String, pub direct: bool, pub has_source: bool }
