@@ -1,0 +1,8 @@
+pub fn committed_total(previous: usize, batch_len: usize) -> usize
+    requires 1 <= batch_len && batch_len <= 200
+    requires previous + batch_len <= 18446744073709551615
+    ensures result == previous + batch_len
+    ensures previous < result
+{
+    return previous + batch_len;
+}
