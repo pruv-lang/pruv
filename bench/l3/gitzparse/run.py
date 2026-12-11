@@ -5,9 +5,11 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
@@ -15,17 +17,23 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-PIN = "8bd72631:src/backend/checkpoints.ts"
+LAIR_COMMIT = "8bd72631"
+LAIR_FILE = "src/backend/checkpoints.ts"
 LOCAL_COMPILER = Path.home() / "Projects/pruv/pruvc-rs/target/release/pruvc"
 CELLS = ("names-L", "status_pairs-M", "status_pairs-L", "numstat-M", "tree-M", "tree-L")
 MUTANTS = {
     "double_dot": ("if dot && b == 46", "if dot && b == 95"),
-    "short_name": ("out, i64(start)", "out, i64(i - 1)"),
-    "wrong_status_start": ("spans, i64(status_start)", "spans, 0"),
-    "repeat_keeps_wrong_count": ("removed[row], entry.removed)", "removed[row], entry.added)"),
-    "link_as_exec": ("kind = 2;", "kind = 1;"),
+    "short_name": ("move out, string_from(subview(text, i64(start), i64(i)))",
+                   "move out, string_from(subview(text, i64(i), i64(i)))"),
+    "wrong_status_start": ("i64(status_start), i64(status_end)))", "i64(status_start), i64(status_start)))"),
+    "repeat_keeps_wrong_count": ("slot.removed = row.removed;", "slot.removed = row.added;"),
+    "link_as_exec": ("kind = EntryKind::Link;", "kind = EntryKind::Exec;"),
+    "cap_none_overflow": ("None => {}\n                        }\n                        if is_char_boundary",
+                          "None => { return Changes { changes: move changes, overflow: true }; }\n"
+                          "                        }\n                        if is_char_boundary"),
+    "map_first_value": ("if at < len(out) {\n                                match vec_at_mut::<NumstatEntry>",
+                        "if at > len(out) {\n                                match vec_at_mut::<NumstatEntry>"),
 }
-
 
 def run(command, env, payload=None, check=True):
     result = subprocess.run(list(map(str, command)), cwd=env["TMPDIR"], env=env,
@@ -91,17 +99,63 @@ def compare(exe, cases, env):
     return diffs, known
 
 
+def structure():
+    """root.pruv against the hand: every fn (pub and private) with its parameter names, in file order, and every type with
+    its member names."""
+    def shapes(file):
+        src = re.sub(r'(?m)//[^\n"]*$', '', (HERE / file).read_text())
+        fns = [(name, tuple(re.findall(r'(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:', params)))
+               for name, params in re.findall(r'^(?:pub )?fn (\w+)(?:<[^>(]*>)?\(([^)]*)\)', src, re.M)]
+        types = []
+        for kind, name, body in re.findall(r'^(?:pub )?(enum|struct) (\w+)(?:<[^>]*>)?\s*\{([^}]*)}', src, re.M):
+            members = (re.findall(r'(\w+)\s*:', body) if kind == 'struct'
+                       else re.findall(r'(\w+)\s*(?:\([^)]*\))?\s*(?:,|$)', body.strip()))
+            types.append((kind, name, tuple(members)))
+        return fns, sorted(types)
+
+    (hand_fns, hand_types), (fns, types) = shapes("hand/gitzparse.rs"), shapes("root.pruv")
+    diffs = 0
+    if hand_fns != fns:
+        diffs += 1
+        print("  fns differ: hand", hand_fns, "Pruv", fns)
+    if hand_types != types:
+        diffs += 1
+        print("  types differ:", sorted(set(hand_types) ^ set(types)))
+    print(f"structure: {len(hand_fns)} fns, {len(hand_types)} types, diff = {diffs}", flush=True)
+    return bool(diffs)
+
+
+def sample(exe, lane, cell, n, env):
+    """One bench process: ns per call, allocations, peak heap bytes and max RSS in KB."""
+    process = subprocess.Popen([str(exe), "bench", lane, cell, str(n)], cwd=env["TMPDIR"], env=env,
+                               stdout=subprocess.PIPE, text=True)
+    output = process.stdout.read()
+    _, status, usage = os.wait4(process.pid, 0)
+    process.returncode = status
+    process.stdout.close()
+    if status:
+        raise RuntimeError(f"bench {lane} {cell}: status {status}")
+    ns, allocs, peak = output.split()
+    rss = usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
+    return float(ns), int(allocs), int(peak), rss
+
+
 def perf(exe, backend, rounds, sizes, env):
     for cell in CELLS:
         samples = {"hand": [], "pruv": []}
         n = sizes[cell.endswith("-L")]
         for i in range(rounds):
             for lane in ("hand", "pruv") if i % 2 == 0 else ("pruv", "hand"):
-                samples[lane].append(float(run([exe, "bench", lane, cell, n], env).stdout))
-        hand, pruv = samples["hand"], samples["pruv"]
-        ratio = statistics.median(p / h for h, p in zip(hand, pruv))
-        print(f"rs/{backend} {cell} n={n} hand {statistics.median(hand):.1f} ns "
-              f"pruv {statistics.median(pruv):.1f} ns ratio {ratio:.3f}", flush=True)
+                samples[lane].append(sample(exe, lane, cell, n, env))
+        for at, metric in enumerate(("ns", "allocs", "peak_bytes", "max_rss_kb")):
+            hand = [row[at] for row in samples["hand"]]
+            pruv = [row[at] for row in samples["pruv"]]
+            h, p = statistics.median(hand), statistics.median(pruv)
+            if at == 0:
+                ratio = statistics.median(b / a for a, b in zip(hand, pruv))
+            else:
+                ratio = p / h if h else (1.0 if not p else float("inf"))
+            print(f"smoke {backend}/{cell} n={n} {metric}: {p:.0f}/{h:.0f} = {ratio:.4f}x", flush=True)
 
 
 def main():
@@ -112,7 +166,7 @@ def main():
     parser.add_argument("--random", type=int, default=600)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--sizes", default="128,8192", metavar="M,L")
-    parser.add_argument("--only", choices=("cases", "mutants", "perf"), default="cases")
+    parser.add_argument("--only", choices=("cases", "mutants", "structure", "perf"), default="cases")
     args = parser.parse_args()
     try:
         sizes = tuple(map(int, args.sizes.split(",")))
@@ -120,6 +174,9 @@ def main():
         parser.error("--sizes must be M,L with positive integers")
     if len(sizes) != 2 or min(sizes) < 1 or args.rounds < 1 or args.random < 0:
         parser.error("--sizes and --rounds must be positive, --random must be nonnegative")
+
+    if args.only == "structure":
+        return int(structure())
 
     repo_compiler = REPO / "pruvc-rs/target/release/pruvc"
     compiler = Path(os.environ.get("PRUVC_RS", repo_compiler if repo_compiler.is_file()
@@ -138,10 +195,10 @@ def main():
         if args.only != "perf":
             copy = args.lair_copy.resolve() if args.lair_copy else work / "lair"
             if not args.lair_copy:
-                copy.mkdir()
+                (copy / LAIR_FILE).parent.mkdir(parents=True)
                 lair = Path(env.get("LAIR_REPO", "~/Projects/lair")).expanduser().resolve()
-                original = run(["git", "-C", lair, "show", PIN], env).stdout
-                (copy / "checkpoints.ts").write_text(original)
+                original = run(["git", "-C", lair, "show", f"{LAIR_COMMIT}:{LAIR_FILE}"], env).stdout
+                (copy / LAIR_FILE).write_text(original)
             cases = json.loads(run(["node", HERE / "judge.mjs", copy, args.seed, args.random], env).stdout)
 
         runtime = work / "runtime.o"
@@ -158,7 +215,8 @@ def main():
             if args.only == "cases":
                 differences, known = compare(exe, cases, env)
                 failed |= bool(differences)
-                print(f"rs/{backend}: {len(cases)} hand and Pruv cases, "
+                fixed = sum("fixed" in case for case in cases)
+                print(f"rs/{backend}: {len(cases)} hand and Pruv cases ({len(cases) - fixed} generated + {fixed} fixed), "
                       f"{len(differences)} unexplained diffs, {dict(known)}", flush=True)
                 for diff in differences[:10]:
                     print(diff)

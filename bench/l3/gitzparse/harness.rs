@@ -5,10 +5,34 @@ mod hand;
 #[path = "@SOL@"]
 mod solution;
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write;
 use std::hint::black_box;
 use std::io::{self, BufRead};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
+
+struct Meter;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+#[global_allocator]
+static METER: Meter = Meter;
+unsafe impl GlobalAlloc for Meter {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let ptr = System.alloc(layout);
+        if !ptr.is_null() {
+            ALLOCS.fetch_add(1, Relaxed);
+            let live = LIVE.fetch_add(layout.size(), Relaxed) + layout.size();
+            PEAK.fetch_max(live, Relaxed);
+        }
+        ptr
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        System.dealloc(ptr, layout);
+    }
+}
 
 fn bytes(hex: &str) -> Vec<u8> {
     if hex == "-" { return Vec::new(); }
@@ -18,46 +42,46 @@ fn bytes(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-fn numbers(values: impl IntoIterator<Item = i64>) -> String {
-    let mut out = String::new();
-    for value in values {
-        if !out.is_empty() { out.push(','); }
-        write!(out, "{value}").unwrap();
+// "x" + hex, so an empty string is still one item.
+fn hex(value: &str) -> String {
+    let mut out = String::from("x");
+    for byte in value.bytes() {
+        write!(out, "{byte:02x}").unwrap();
     }
-    if out.is_empty() { out.push('-'); }
     out
 }
 
-fn column(values: impl IntoIterator<Item = i64>) -> Vec<i64> {
-    values.into_iter().collect()
+fn list(items: Vec<String>) -> String {
+    if items.is_empty() { "-".to_string() } else { items.join(",") }
 }
 
-// Rows in order, all columns of one row together.
-fn table<const N: usize>(columns: [Vec<i64>; N]) -> String {
-    let columns = &columns;
-    numbers((0..columns[0].len()).flat_map(|i| columns.iter().map(move |c| c[i])))
-}
-
+// The host decodes the whole Git output once (lossy UTF-8).
 macro_rules! common {
     ($port:ident, $op:expr, $bytes:expr, $arg:expr) => {{
         use $port as p;
+        let text = String::from_utf8_lossy($bytes);
+        let text: &str = &text;
         match $op {
             "change-list" => p::change_list().to_string(),
-            "ref" => i64::from(p::ref_part_keeps(std::str::from_utf8($bytes).unwrap())).to_string(),
-            "names" => numbers(p::names($bytes).as_slice().iter().copied()),
+            "ref" => i64::from(p::ref_part_keeps(text)).to_string(),
+            "names" => list(p::names(text).iter().map(|name| hex(name)).collect()),
             "status" => {
-                let row = p::status_pairs($bytes, $arg);
-                format!("{}:{}", i64::from(row.overflow), numbers(row.spans))
+                let cap: Option<usize> = if $arg == "n" { None } else { Some($arg.parse().unwrap()) };
+                let result = p::status_pairs(text, cap);
+                format!("{}:{}", i64::from(result.overflow), list(result.changes.iter()
+                    .map(|c| format!("{},{}", hex(&c.status), hex(&c.path))).collect()))
             }
-            "numstat" => {
-                let r = p::numstat(std::str::from_utf8($bytes).unwrap());
-                table([column(r.added), column(r.removed), column(r.path_start), column(r.path_end)])
-            }
-            "tree" => {
-                let r = p::tree(std::str::from_utf8($bytes).unwrap(), $arg == 1);
-                table([column(r.kind), column(r.oid_start), column(r.oid_end), column(r.size),
-                    column(r.path_start), column(r.path_end)])
-            }
+            "numstat" => list(p::numstat(text).iter()
+                .map(|e| format!("{},{},{}", hex(&e.path), e.added, e.removed)).collect()),
+            "tree" => list(p::tree(text, $arg == "1").iter().map(|e| {
+                let kind = match e.kind {
+                    p::EntryKind::File => "file",
+                    p::EntryKind::Exec => "exec",
+                    p::EntryKind::Link => "link",
+                };
+                let size = e.size.map_or_else(|| "n".to_string(), |n| n.to_string());
+                format!("{},{kind},{},{size}", hex(&e.path), hex(&e.oid))
+            }).collect()),
             _ => unreachable!(),
         }
     }};
@@ -83,8 +107,8 @@ macro_rules! bench {
     ($port:ident, $cell:expr, $text:expr) => {{
         use $port as p;
         match $cell {
-            "names-L" => { black_box(p::names($text.as_bytes())); }
-            "status_pairs-M" | "status_pairs-L" => { black_box(p::status_pairs($text.as_bytes(), 1 << 40)); }
+            "names-L" => { black_box(p::names($text)); }
+            "status_pairs-M" | "status_pairs-L" => { black_box(p::status_pairs($text, None)); }
             "numstat-M" => { black_box(p::numstat($text)); }
             "tree-M" | "tree-L" => { black_box(p::tree($text, true)); }
             _ => unreachable!(),
@@ -99,13 +123,17 @@ fn main() {
         let n: usize = args[4].parse().unwrap();
         let text = perf_input(cell, n);
         let loops = (250_000 / n).clamp(3, 2_000);
+        let baseline = LIVE.load(Relaxed);
+        PEAK.store(baseline, Relaxed);
+        let before = ALLOCS.load(Relaxed);
         let start = Instant::now();
         for _ in 0..loops {
             let input = black_box(text.as_str());
             if args[2] == "hand" { bench!(hand, cell, input); }
             else { bench!(solution, cell, input); }
         }
-        println!("{}", start.elapsed().as_secs_f64() * 1e9 / loops as f64);
+        let ns = start.elapsed().as_secs_f64() * 1e9 / loops as f64;
+        println!("{ns} {} {}", ALLOCS.load(Relaxed) - before, PEAK.load(Relaxed) - baseline);
         return;
     }
     for line in io::stdin().lock().lines() {
@@ -113,7 +141,7 @@ fn main() {
         let mut words = line.split_whitespace();
         let op = words.next().unwrap();
         let bytes = bytes(words.next().unwrap_or("-"));
-        let arg = words.next().map_or(0, |word| word.parse().unwrap());
+        let arg = words.next().unwrap_or("0");
         assert!(words.next().is_none());
         println!("{}|{}", common!(hand, op, &bytes, arg), common!(solution, op, &bytes, arg));
     }

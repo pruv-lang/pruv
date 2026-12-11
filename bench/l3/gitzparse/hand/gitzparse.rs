@@ -1,6 +1,19 @@
+// LMAP-LJ / LMAP-ADV hand Rust: the Git -z parsers of Lair src/backend/checkpoints.ts @8bd72631. Same types and fns in
+// the same order as root.pruv. The host decodes the whole Git output once (lossy UTF-8) and passes the text.
 use std::collections::HashMap;
 
-pub fn change_list() -> i64 { 2000 }
+#[derive(Debug)]
+pub struct Change { pub status: String, pub path: String }
+#[derive(Debug)]
+pub struct Changes { pub changes: Vec<Change>, pub overflow: bool }
+#[derive(Debug)]
+pub struct NumstatEntry { pub path: String, pub added: u64, pub removed: u64 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind { File, Exec, Link }
+#[derive(Debug)]
+pub struct TreeEntry { pub path: String, pub kind: EntryKind, pub oid: String, pub size: Option<u64> }
+
+pub fn change_list() -> usize { 2000 }
 
 fn digit(b: u8) -> bool { b >= b'0' && b <= b'9' }
 fn alnum(b: u8) -> bool {
@@ -28,16 +41,24 @@ pub fn ref_part_keeps(value: &str) -> bool {
     !dot && !lock
 }
 
-pub fn names(bytes: &[u8]) -> Vec<i64> {
+fn nul_end(bytes: &[u8], start: usize) -> usize {
+    let n = bytes.len();
+    let mut i = start;
+    while i < n && bytes[i] != 0 { i += 1; }
+    i
+}
+
+// The non-empty names that end in NUL; an unterminated tail is dropped.
+pub fn names(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
     let n = bytes.len();
     let mut out = Vec::new();
     let mut start = 0;
     let mut i = 0;
     while i < n {
         if bytes[i] == 0 {
-            if start < i {
-                out.push(start as i64);
-                out.push(i as i64);
+            if start < i && text.is_char_boundary(start) && text.is_char_boundary(i) {
+                out.push(text[start..i].to_string());
             }
             start = i + 1;
         }
@@ -46,111 +67,105 @@ pub fn names(bytes: &[u8]) -> Vec<i64> {
     out
 }
 
-pub struct Status { pub spans: Vec<i64>, pub overflow: bool }
-
-pub fn status_pairs(bytes: &[u8], cap: i64) -> Status {
+// Status / path pairs over the non-empty NUL-separated parts (the tail counts); an odd last part is dropped.
+pub fn status_pairs(text: &str, cap: Option<usize>) -> Changes {
+    let bytes = text.as_bytes();
     let n = bytes.len();
-    let mut spans = Vec::new();
+    let mut changes: Vec<Change> = Vec::new();
     let mut start = 0;
     let mut i = 0;
-    let mut pending = false;
-    let mut status_start = 0;
+    let mut pending: Option<usize> = None;
     let mut status_end = 0;
     while i <= n {
         if i == n || bytes[i] == 0 {
             if start < i {
-                if pending {
-                    if spans.len() as i64 / 4 == cap {
-                        return Status { spans, overflow: true };
+                match pending {
+                    Some(status_start) => {
+                        match cap {
+                            Some(limit) => {
+                                if changes.len() == limit {
+                                    return Changes { changes, overflow: true };
+                                }
+                            }
+                            None => {}
+                        }
+                        if text.is_char_boundary(status_start) && text.is_char_boundary(status_end)
+                            && text.is_char_boundary(start) && text.is_char_boundary(i) {
+                            changes.push(Change { status: text[status_start..status_end].to_string(), path: text[start..i].to_string() });
+                        }
+                        pending = None;
                     }
-                    spans.push(status_start as i64);
-                    spans.push(status_end as i64);
-                    spans.push(start as i64);
-                    spans.push(i as i64);
-                } else {
-                    status_start = start;
-                    status_end = i;
+                    None => {
+                        pending = Some(start);
+                        status_end = i;
+                    }
                 }
-                pending = !pending;
             }
             start = i + 1;
         }
         i += 1;
     }
-    Status { spans, overflow: false }
+    Changes { changes, overflow: false }
 }
 
-fn nul_end(bytes: &[u8], start: usize) -> usize {
-    let n = bytes.len();
-    let mut i = start;
-    while i < n && bytes[i] != 0 { i += 1; }
-    i
-}
+struct Number { end: usize, value: u64 }
 
-fn number(bytes: &[u8], start: usize, end: usize) -> (usize, i64) {
+// The decimal digits at `start`, stopping at i64::MAX (README KD-1).
+fn number(bytes: &[u8], start: usize, end: usize) -> Number {
     let mut i = start;
-    let mut value = 0;
+    let mut value = 0u64;
     while i < end && digit(bytes[i]) {
-        let d = i64::from(bytes[i] - b'0');
-        if value > (i64::MAX - d) / 10 {
-            value = i64::MAX;
+        let d = u64::from(bytes[i] - b'0');
+        if value > (9223372036854775807 - d) / 10 {
+            value = 9223372036854775807;
         } else {
             value = value * 10 + d;
         }
         i += 1;
     }
-    (i, value)
+    Number { end: i, value }
 }
 
-struct NumstatRow { added: i64, removed: i64, path: usize }
+struct NumstatRow { added: u64, removed: u64, path: usize }
 
 fn numstat_row(bytes: &[u8], start: usize, end: usize) -> Option<NumstatRow> {
-    let (tab, added) = number(bytes, start, end);
+    let added = number(bytes, start, end);
+    let tab = added.end;
     if tab == start || tab == end || bytes[tab] != b'\t' { return None; }
     let next = tab + 1;
-    let (path_tab, removed) = number(bytes, next, end);
+    let removed = number(bytes, next, end);
+    let path_tab = removed.end;
     if path_tab == next || path_tab + 1 >= end || bytes[path_tab] != b'\t' { return None; }
-    Some(NumstatRow { added, removed, path: path_tab + 1 })
+    Some(NumstatRow { added: added.value, removed: removed.value, path: path_tab + 1 })
 }
 
-pub struct Numstat {
-    pub added: Vec<i64>,
-    pub removed: Vec<i64>,
-    pub path_start: Vec<i64>,
-    pub path_end: Vec<i64>,
-}
-
-pub fn numstat(text: &str) -> Numstat {
+// Map order: a repeated path keeps its first position and takes the last value.
+pub fn numstat(text: &str) -> Vec<NumstatEntry> {
     let bytes = text.as_bytes();
     let n = bytes.len();
-    let mut slots: HashMap<&str, i64> = HashMap::new();
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
-    let mut path_start = Vec::new();
-    let mut path_end = Vec::new();
+    let mut slots: HashMap<&str, usize> = HashMap::new();
+    let mut out: Vec<NumstatEntry> = Vec::new();
     let mut start = 0;
     while start < n {
         let end = nul_end(bytes, start);
         match numstat_row(bytes, start, end) {
-            Some(entry) => {
-                let path_at = entry.path;
+            Some(row) => {
+                let path_at = row.path;
                 if text.is_char_boundary(path_at) && text.is_char_boundary(end) {
                     let path = &text[path_at..end];
                     match slots.get(path).copied() {
-                        Some(row) => {
-                            if row >= 0 && row < added.len() as i64 {
-                                added[row as usize] = entry.added;
-                                removed[row as usize] = entry.removed;
-                                path_start[row as usize] = path_at as i64;
-                                path_end[row as usize] = end as i64;
+                        Some(at) => {
+                            match out.get_mut(at) {
+                                Some(slot) => {
+                                    slot.added = row.added;
+                                    slot.removed = row.removed;
+                                }
+                                None => {}
                             }
                         }
                         None => {
-                            slots.insert(path, added.len() as i64);
-                            added.push(entry.added);
-                            removed.push(entry.removed);
-                            path_start.push(path_at as i64);
-                            path_end.push(end as i64);
+                            slots.insert(path, out.len());
+                            out.push(NumstatEntry { path: path.to_string(), added: row.added, removed: row.removed });
                         }
                     }
                 }
@@ -159,35 +174,36 @@ pub fn numstat(text: &str) -> Numstat {
         }
         start = end + 1;
     }
-    Numstat { added, removed, path_start, path_end }
+    out
 }
 
 fn hex_digit(b: u8) -> bool { digit(b) || (b >= b'a' && b <= b'f') }
 
-struct TreeRow { kind: i64, lo: usize, hi: usize, size: i64, path: usize }
+struct TreeRow { kind: EntryKind, oid: usize, oid_end: usize, size: Option<u64>, path: usize }
 
 fn tree_row(bytes: &[u8], start: usize, end: usize, with_sizes: bool) -> Option<TreeRow> {
-    let (mode_end, mode) = number(bytes, start, end);
+    let mode = number(bytes, start, end);
+    let mode_end = mode.end;
     if mode_end == start || mode_end + 6 > end ||
         bytes[mode_end] != b' ' || bytes[mode_end + 1] != b'b' ||
         bytes[mode_end + 2] != b'l' || bytes[mode_end + 3] != b'o' ||
         bytes[mode_end + 4] != b'b' || bytes[mode_end + 5] != b' ' {
         return None;
     }
-    let mut kind = 0;
+    let mut kind = EntryKind::File;
     if mode_end - start == 6 {
-        if mode == 120000 {
-            kind = 2;
-        } else if mode == 100755 {
-            kind = 1;
+        if mode.value == 120000 {
+            kind = EntryKind::Link;
+        } else if mode.value == 100755 {
+            kind = EntryKind::Exec;
         }
     }
-    let oid_start = mode_end + 6;
-    let mut oid_end = oid_start;
+    let oid = mode_end + 6;
+    let mut oid_end = oid;
     while oid_end < end && hex_digit(bytes[oid_end]) { oid_end += 1; }
-    if oid_end - oid_start < 40 || oid_end - oid_start > 64 { return None; }
+    if oid_end - oid < 40 || oid_end - oid > 64 { return None; }
     let mut tab = oid_end;
-    let mut size = -1;
+    let mut size: Option<u64> = None;
     if with_sizes {
         if tab == end || bytes[tab] != b' ' { return None; }
         while tab < end && bytes[tab] == b' ' { tab += 1; }
@@ -195,62 +211,45 @@ fn tree_row(bytes: &[u8], start: usize, end: usize, with_sizes: bool) -> Option<
         if bytes[tab] == b'-' {
             tab += 1;
         } else {
-            let (after_size, count) = number(bytes, tab, end);
-            if after_size == tab { return None; }
-            tab = after_size;
-            size = count;
+            let count = number(bytes, tab, end);
+            if count.end == tab { return None; }
+            tab = count.end;
+            size = Some(count.value);
         }
     }
     if tab == end || bytes[tab] != b'\t' { return None; }
-    Some(TreeRow { kind, lo: oid_start, hi: oid_end, size, path: tab + 1 })
+    Some(TreeRow { kind, oid, oid_end, size, path: tab + 1 })
 }
 
-pub struct Tree {
-    pub kind: Vec<i64>,
-    pub oid_start: Vec<i64>,
-    pub oid_end: Vec<i64>,
-    pub size: Vec<i64>,
-    pub path_start: Vec<i64>,
-    pub path_end: Vec<i64>,
-}
-
-pub fn tree(text: &str, with_sizes: bool) -> Tree {
+pub fn tree(text: &str, with_sizes: bool) -> Vec<TreeEntry> {
     let bytes = text.as_bytes();
     let n = bytes.len();
-    let mut slots: HashMap<&str, i64> = HashMap::new();
-    let mut kind = Vec::new();
-    let mut oid_start = Vec::new();
-    let mut oid_end = Vec::new();
-    let mut size = Vec::new();
-    let mut path_start = Vec::new();
-    let mut path_end = Vec::new();
+    let mut slots: HashMap<&str, usize> = HashMap::new();
+    let mut out: Vec<TreeEntry> = Vec::new();
     let mut start = 0;
     while start < n {
         let end = nul_end(bytes, start);
         match tree_row(bytes, start, end, with_sizes) {
-            Some(entry) => {
-                let path_at = entry.path;
-                if text.is_char_boundary(path_at) && text.is_char_boundary(end) {
+            Some(row) => {
+                let path_at = row.path;
+                if text.is_char_boundary(path_at) && text.is_char_boundary(end)
+                    && text.is_char_boundary(row.oid) && text.is_char_boundary(row.oid_end) {
                     let path = &text[path_at..end];
+                    let oid = &text[row.oid..row.oid_end];
                     match slots.get(path).copied() {
-                        Some(row) => {
-                            if row >= 0 && row < kind.len() as i64 {
-                                kind[row as usize] = entry.kind;
-                                oid_start[row as usize] = entry.lo as i64;
-                                oid_end[row as usize] = entry.hi as i64;
-                                size[row as usize] = entry.size;
-                                path_start[row as usize] = path_at as i64;
-                                path_end[row as usize] = end as i64;
+                        Some(at) => {
+                            match out.get_mut(at) {
+                                Some(slot) => {
+                                    slot.kind = row.kind;
+                                    slot.oid = oid.to_string();
+                                    slot.size = row.size;
+                                }
+                                None => {}
                             }
                         }
                         None => {
-                            slots.insert(path, kind.len() as i64);
-                            kind.push(entry.kind);
-                            oid_start.push(entry.lo as i64);
-                            oid_end.push(entry.hi as i64);
-                            size.push(entry.size);
-                            path_start.push(path_at as i64);
-                            path_end.push(end as i64);
+                            slots.insert(path, out.len());
+                            out.push(TreeEntry { path: path.to_string(), kind: row.kind, oid: oid.to_string(), size: row.size });
                         }
                     }
                 }
@@ -259,5 +258,5 @@ pub fn tree(text: &str, with_sizes: bool) -> Tree {
         }
         start = end + 1;
     }
-    Tree { kind, oid_start, oid_end, size, path_start, path_end }
+    out
 }

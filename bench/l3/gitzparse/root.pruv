@@ -1,4 +1,13 @@
-pub fn change_list() -> i64
+// LMAP-LJ / LMAP-ADV: the Git -z parsers of Lair src/backend/checkpoints.ts @8bd72631, ported from hand/gitzparse.rs with the
+// same types and fns. The host decodes the whole Git output once (lossy UTF-8) and passes the text.
+
+pub struct Change { status: String, path: String }
+pub struct Changes { changes: Vec<Change>, overflow: bool }
+pub struct NumstatEntry { path: String, added: u64, removed: u64 }
+pub enum EntryKind { File, Exec, Link }
+pub struct TreeEntry { path: String, kind: EntryKind, oid: String, size: Option<u64> }
+
+pub fn change_list() -> usize
   ensures result == 2000
 { return 2000; }
 
@@ -40,91 +49,6 @@ pub fn ref_part_keeps(value: str) -> bool
     return !dot && !lock;
 }
 
-pub fn names(bytes: [u8]) -> Vec<i64> ! alloc
-  ensures len(result) <= len(bytes)
-  ensures len(bytes) == 2 && bytes[0] != 0 && bytes[1] == 0
-      ==> len(result) == 2 && result[0] == 0 && result[1] == 1
-{
-    let n: usize = usize(len(bytes));
-    let mut out: Vec<i64> = vec_new::<i64>();
-    let mut start: usize = 0;
-    let mut i: usize = 0;
-    while i < n
-      invariant 0 <= start && start <= i && i <= n
-      invariant len(out) <= start
-      invariant n == 2 && bytes[0] != 0 && bytes[1] == 0 && i <= 1 ==> start == 0
-      invariant n == 2 && bytes[0] != 0 && bytes[1] == 0 && i == 2
-          ==> len(out) == 2 && out[0] == 0 && out[1] == 1
-      decreases n - i
-    {
-        if bytes[i] == 0 {
-            if start < i {
-                out = vec_push::<i64>(move out, i64(start));
-                out = vec_push::<i64>(move out, i64(i));
-            }
-            start = i + 1;
-        }
-        i = i + 1;
-    }
-    return move out;
-}
-
-pub struct Status { spans: Vec<i64>, overflow: bool }
-
-pub fn status_pairs(bytes: [u8], cap: i64) -> Status ! alloc
-  requires 0 <= cap && cap <= 1099511627776 && len(bytes) <= 549755813888
-  ensures len(result.spans) <= cap * 4
-  ensures result.overflow ==> len(result.spans) == cap * 4
-  ensures len(bytes) < 3 ==> len(result.spans) == 0 && !result.overflow
-  ensures len(bytes) == 3 && bytes[0] != 0 && bytes[1] == 0 && bytes[2] != 0 && cap == 0
-      ==> result.overflow
-  ensures len(bytes) == 3 && bytes[0] != 0 && bytes[1] == 0 && bytes[2] != 0 && cap > 0
-      ==> !result.overflow && len(result.spans) == 4 &&
-          result.spans[0] == 0 && result.spans[1] == 1 && result.spans[2] == 2 && result.spans[3] == 3
-{
-    let n: usize = usize(len(bytes));
-    let mut spans: Vec<i64> = vec_new::<i64>();
-    let mut start: usize = 0;
-    let mut i: usize = 0;
-    let mut pending: bool = false;
-    let mut status_start: usize = 0;
-    let mut status_end: usize = 0;
-    while i <= n
-      invariant 0 <= start && start <= i && i <= n + 1
-      invariant len(spans) % 4 == 0 && len(spans) <= cap * 4
-      invariant len(spans) <= 2 * i64(i) && len(spans) <= 2 * i64(start)
-      invariant n < 3 ==> len(spans) == 0
-      invariant pending ==> 0 <= status_start && status_start < status_end && status_end < start
-      invariant n == 3 && bytes[0] != 0 && bytes[1] == 0 && bytes[2] != 0 && i <= 1 ==> start == 0 && !pending
-      invariant n == 3 && bytes[0] != 0 && bytes[1] == 0 && bytes[2] != 0 && 2 <= i && i <= 3
-          ==> start == 2 && pending && status_start == 0 && status_end == 1 && len(spans) == 0
-      invariant n == 3 && bytes[0] != 0 && bytes[1] == 0 && bytes[2] != 0 && i == 4
-          ==> cap > 0 && len(spans) == 4 && spans[0] == 0 && spans[1] == 1 && spans[2] == 2 && spans[3] == 3
-      decreases n + 1 - i
-    {
-        if i == n || bytes[i] == 0 {
-            if start < i {
-                if pending {
-                    if len(spans) / 4 == cap {
-                        return Status { spans: move spans, overflow: true };
-                    }
-                    spans = vec_push::<i64>(move spans, i64(status_start));
-                    spans = vec_push::<i64>(move spans, i64(status_end));
-                    spans = vec_push::<i64>(move spans, i64(start));
-                    spans = vec_push::<i64>(move spans, i64(i));
-                } else {
-                    status_start = start;
-                    status_end = i;
-                }
-                pending = !pending;
-            }
-            start = i + 1;
-        }
-        i = i + 1;
-    }
-    return Status { spans: move spans, overflow: false };
-}
-
 fn nul_end(bytes: [u8], start: usize) -> usize
   requires start <= len(bytes)
   ensures start <= result && result <= len(bytes)
@@ -138,17 +62,112 @@ fn nul_end(bytes: [u8], start: usize) -> usize
     return i;
 }
 
-fn number(bytes: [u8], start: usize, end: usize) -> (usize, i64)
+// The non-empty names that end in NUL; an unterminated tail is dropped.
+pub fn names(text: str) -> Vec<String> ! alloc
+  requires len(text) <= 549755813888
+  ensures len(result) <= len(text)
+  ensures len(text) == 2 && text[0] != 0 && text[1] == 0 ==> len(result) == 1
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut out: Vec<String> = vec_new::<String>();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+      invariant n == len(text) && 0 <= start && start <= i && i <= n
+      invariant len(out) <= start
+      invariant n == 2 && text[0] != 0 && text[1] == 0 && i <= 1 ==> start == 0 && len(out) == 0
+      invariant n == 2 && text[0] != 0 && text[1] == 0 && i == 2 ==> len(out) == 1
+      decreases n - i
+    {
+        if text[i] == 0 {
+            if start < i && is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(i)) {
+                out = vec_push::<String>(move out, string_from(subview(text, i64(start), i64(i))));
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+// Status / path pairs over the non-empty NUL-separated parts (the tail counts); an odd last part is dropped.
+pub fn status_pairs(text: str, cap: Option<usize>) -> Changes ! alloc
+  requires len(text) <= 549755813888
+  ensures is_some(cap) ==> len(result.changes) <= some_val(cap)
+  ensures result.overflow ==> is_some(cap) && len(result.changes) == some_val(cap)
+  ensures len(text) < 3 ==> len(result.changes) == 0 && !result.overflow
+  ensures len(text) == 3 && text[0] != 0 && text[1] == 0 && text[2] != 0 && is_some(cap) && some_val(cap) == 0
+      ==> result.overflow
+  ensures len(text) == 3 && text[0] != 0 && text[1] == 0 && text[2] != 0 && (!is_some(cap) || some_val(cap) > 0)
+      ==> !result.overflow && len(result.changes) == 1
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut changes: Vec<Change> = vec_new::<Change>();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    let mut pending: Option<usize> = None;
+    let mut status_end: usize = 0;
+    while i <= n
+      invariant n == len(text) && 0 <= start && start <= i && i <= n + 1
+      invariant len(changes) <= start && len(changes) <= i
+      invariant is_some(cap) ==> len(changes) <= some_val(cap)
+      invariant n < 3 ==> len(changes) == 0
+      invariant n < 3 && is_some(pending) ==> start >= 2
+      invariant is_some(pending) ==> some_val(pending) < status_end && status_end < start && status_end <= len(text)
+      invariant n == 3 && text[0] != 0 && text[1] == 0 && text[2] != 0 && i <= 1 ==> start == 0 && !is_some(pending) && len(changes) == 0
+      invariant n == 3 && text[0] != 0 && text[1] == 0 && text[2] != 0 && 2 <= i && i <= 3
+          ==> start == 2 && is_some(pending) && some_val(pending) == 0 && status_end == 1 && len(changes) == 0
+      invariant n == 3 && text[0] != 0 && text[1] == 0 && text[2] != 0 && i == 4
+          ==> (!is_some(cap) || some_val(cap) > 0) && len(changes) == 1
+      decreases n + 1 - i
+    {
+        if i == n || text[i] == 0 {
+            if start < i {
+                match pending {
+                    Some(status_start) => {
+                        match cap {
+                            Some(limit) => {
+                                if len(changes) == limit {
+                                    return Changes { changes: move changes, overflow: true };
+                                }
+                            }
+                            None => {}
+                        }
+                        if is_char_boundary(text, i64(status_start)) && is_char_boundary(text, i64(status_end))
+                            && is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(i)) {
+                            changes = vec_push::<Change>(move changes, Change { status: string_from(subview(text, i64(status_start), i64(status_end))), path: string_from(subview(text, i64(start), i64(i))) });
+                        }
+                        pending = None;
+                    }
+                    None => {
+                        pending = Some(start);
+                        status_end = i;
+                    }
+                }
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return Changes { changes: move changes, overflow: false };
+}
+
+struct Number { end: usize, value: u64 }
+
+// The decimal digits at `start`, stopping at i64::MAX (README KD-1).
+fn number(bytes: [u8], start: usize, end: usize) -> Number
   requires start <= end && end <= len(bytes)
-  ensures start <= result.0 && result.0 <= end && result.1 >= 0
+  ensures start <= result.end && result.end <= end && result.value <= 9223372036854775807
 {
     let mut i: usize = start;
-    let mut value: i64 = 0;
+    let mut value: u64 = 0;
     while i < end && digit(u8(bytes[i]))
-      invariant start <= i && i <= end && value >= 0
+      invariant start <= i && i <= end && value <= 9223372036854775807
       decreases end - i
     {
-        let d: i64 = i64(u8(bytes[i]) - 48);
+        let d: u64 = u64(u8(bytes[i]) - 48);
         if value > (9223372036854775807 - d) / 10 {
             value = 9223372036854775807;
         } else {
@@ -156,73 +175,61 @@ fn number(bytes: [u8], start: usize, end: usize) -> (usize, i64)
         }
         i = i + 1;
     }
-    return (i, value);
+    return Number { end: i, value: value };
 }
 
-struct NumstatRow { added: i64, removed: i64, path: usize }
+struct NumstatRow { added: u64, removed: u64, path: usize }
 
 fn numstat_row(bytes: [u8], start: usize, end: usize) -> Option<NumstatRow>
   requires start <= end && end <= len(bytes)
   ensures is_some(result) ==> start < some_val(result).path && some_val(result).path < end
 {
-    let scan_a: (usize, i64) = number(bytes, start, end);
-    let tab: usize = scan_a.0;
-    let added: i64 = scan_a.1;
+    let added: Number = number(bytes, start, end);
+    let tab: usize = added.end;
     if tab == start || tab == end || bytes[tab] != 9 { return None; }
     let next: usize = tab + 1;
-    let scan_r: (usize, i64) = number(bytes, next, end);
-    let path_tab: usize = scan_r.0;
-    let removed: i64 = scan_r.1;
+    let removed: Number = number(bytes, next, end);
+    let path_tab: usize = removed.end;
     if path_tab == next || path_tab + 1 >= end || bytes[path_tab] != 9 { return None; }
-    return Some(NumstatRow { added: added, removed: removed, path: path_tab + 1 });
+    return Some(NumstatRow { added: added.value, removed: removed.value, path: path_tab + 1 });
 }
 
-pub struct Numstat {
-    added: Vec<i64>,
-    removed: Vec<i64>,
-    path_start: Vec<i64>,
-    path_end: Vec<i64>
-}
-
-pub fn numstat(text: str) -> Numstat ! alloc
-  ensures len(result.added) <= len(text)
-  ensures len(result.removed) == len(result.added) && len(result.path_start) == len(result.added) && len(result.path_end) == len(result.added)
+// Map order: a repeated path keeps its first position and takes the last value.
+pub fn numstat(text: str) -> Vec<NumstatEntry> ! alloc
+  requires len(text) <= 549755813888
+  ensures len(result) <= len(text)
 {
     let bytes: ref [u8] = str_bytes(text);
     let n: usize = usize(len(bytes));
-    let mut slots: HashMap<ref str, i64> = map_new::<ref str, i64>();
-    let mut added: Vec<i64> = vec_new::<i64>();
-    let mut removed: Vec<i64> = vec_new::<i64>();
-    let mut path_start: Vec<i64> = vec_new::<i64>();
-    let mut path_end: Vec<i64> = vec_new::<i64>();
+    let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+    let mut out: Vec<NumstatEntry> = vec_new::<NumstatEntry>();
     let mut start: usize = 0;
     while start < n
-      invariant n == len(text) && start <= n + 1 && len(added) <= start && len(added) <= n && len(slots) <= len(added)
-      invariant len(removed) == len(added) && len(path_start) == len(added) && len(path_end) == len(added)
+      invariant n == len(text) && start <= n + 1 && len(out) <= start && len(out) <= n && len(slots) <= len(out)
       decreases n + 1 - start
     {
         let end: usize = nul_end(bytes, start);
         match numstat_row(bytes, start, end) {
-            Some(entry) => {
-                let path_at: usize = entry.path;
+            Some(row) => {
+                let path_at: usize = row.path;
                 if is_char_boundary(text, i64(path_at)) && is_char_boundary(text, i64(end)) {
                     let path: ref str = subview(text, i64(path_at), i64(end));
-                    match map_get::<ref str, i64>(slots, path) {
-                        Some(row) => {
+                    match map_get::<ref str, usize>(slots, path) {
+                        Some(at) => {
                             // LMAPDO-V1: a stored row index carries no bound, so both sides check it.
-                            if row >= 0 && row < len(added) {
-                                let old_added: i64 = replace(inout added[row], entry.added);
-                                let old_removed: i64 = replace(inout removed[row], entry.removed);
-                                let old_path_start: i64 = replace(inout path_start[row], i64(path_at));
-                                let old_path_end: i64 = replace(inout path_end[row], i64(end));
+                            if at < len(out) {
+                                match vec_at_mut::<NumstatEntry>(inout out, i64(at)) {
+                                    Some(slot) => {
+                                        slot.added = row.added;
+                                        slot.removed = row.removed;
+                                    }
+                                    None => {}
+                                }
                             }
                         }
                         None => {
-                            slots = map_insert::<ref str, i64>(move slots, path, len(added));
-                            added = vec_push::<i64>(move added, entry.added);
-                            removed = vec_push::<i64>(move removed, entry.removed);
-                            path_start = vec_push::<i64>(move path_start, i64(path_at));
-                            path_end = vec_push::<i64>(move path_end, i64(end));
+                            slots = map_insert::<ref str, usize>(move slots, path, usize(len(out)));
+                            out = vec_push::<NumstatEntry>(move out, NumstatEntry { path: string_from(path), added: row.added, removed: row.removed });
                         }
                     }
                 }
@@ -231,44 +238,43 @@ pub fn numstat(text: str) -> Numstat ! alloc
         }
         start = end + 1;
     }
-    return Numstat { added: move added, removed: move removed, path_start: move path_start, path_end: move path_end };
+    return move out;
 }
 
 fn hex_digit(b: u8) -> bool { return digit(b) || (b >= 97 && b <= 102); }
 
-struct TreeRow { kind: i64, lo: usize, hi: usize, size: i64, path: usize }
+struct TreeRow { kind: EntryKind, oid: usize, oid_end: usize, size: Option<u64>, path: usize }
 
 fn tree_row(bytes: [u8], start: usize, end: usize, with_sizes: bool) -> Option<TreeRow>
   requires start <= end && end <= len(bytes)
   ensures is_some(result) ==> start < some_val(result).path && some_val(result).path <= end
-  ensures is_some(result) ==> start <= some_val(result).lo && some_val(result).lo <= some_val(result).hi && some_val(result).hi <= end
+  ensures is_some(result) ==> start <= some_val(result).oid && some_val(result).oid <= some_val(result).oid_end && some_val(result).oid_end <= end
 {
-    let scan_mode: (usize, i64) = number(bytes, start, end);
-    let mode_end: usize = scan_mode.0;
-    let mode: i64 = scan_mode.1;
+    let mode: Number = number(bytes, start, end);
+    let mode_end: usize = mode.end;
     if mode_end == start || mode_end + 6 > end ||
         bytes[mode_end] != 32 || bytes[mode_end + 1] != 98 ||
         bytes[mode_end + 2] != 108 || bytes[mode_end + 3] != 111 ||
         bytes[mode_end + 4] != 98 || bytes[mode_end + 5] != 32 {
         return None;
     }
-    let mut kind: i64 = 0;
+    let mut kind: EntryKind = EntryKind::File;
     if mode_end - start == 6 {
-        if mode == 120000 {
-            kind = 2;
-        } else if mode == 100755 {
-            kind = 1;
+        if mode.value == 120000 {
+            kind = EntryKind::Link;
+        } else if mode.value == 100755 {
+            kind = EntryKind::Exec;
         }
     }
-    let oid_start: usize = mode_end + 6;
-    let mut oid_end: usize = oid_start;
+    let oid: usize = mode_end + 6;
+    let mut oid_end: usize = oid;
     while oid_end < end && hex_digit(u8(bytes[oid_end]))
-      invariant oid_start <= oid_end && oid_end <= end
+      invariant oid <= oid_end && oid_end <= end
       decreases end - oid_end
     { oid_end = oid_end + 1; }
-    if oid_end - oid_start < 40 || oid_end - oid_start > 64 { return None; }
+    if oid_end - oid < 40 || oid_end - oid > 64 { return None; }
     let mut tab: usize = oid_end;
-    let mut size: i64 = -1;
+    let mut size: Option<u64> = None;
     if with_sizes {
         if tab == end || bytes[tab] != 32 { return None; }
         while tab < end && bytes[tab] == 32
@@ -279,72 +285,54 @@ fn tree_row(bytes: [u8], start: usize, end: usize, with_sizes: bool) -> Option<T
         if bytes[tab] == 45 {
             tab = tab + 1;
         } else {
-            let scan_size: (usize, i64) = number(bytes, tab, end);
-            let after_size: usize = scan_size.0;
-            let count: i64 = scan_size.1;
-            if after_size == tab { return None; }
-            tab = after_size;
-            size = count;
+            let count: Number = number(bytes, tab, end);
+            if count.end == tab { return None; }
+            tab = count.end;
+            size = Some(count.value);
         }
     }
     if tab == end || bytes[tab] != 9 { return None; }
-    return Some(TreeRow { kind: kind, lo: oid_start, hi: oid_end, size: size, path: tab + 1 });
+    return Some(TreeRow { kind: kind, oid: oid, oid_end: oid_end, size: size, path: tab + 1 });
 }
 
-pub struct Tree {
-    kind: Vec<i64>,
-    oid_start: Vec<i64>,
-    oid_end: Vec<i64>,
-    size: Vec<i64>,
-    path_start: Vec<i64>,
-    path_end: Vec<i64>
-}
-
-pub fn tree(text: str, with_sizes: bool) -> Tree ! alloc
-  ensures len(result.kind) <= len(text)
-  ensures len(result.oid_start) == len(result.kind) && len(result.oid_end) == len(result.kind) && len(result.size) == len(result.kind) && len(result.path_start) == len(result.kind) && len(result.path_end) == len(result.kind)
+pub fn tree(text: str, with_sizes: bool) -> Vec<TreeEntry> ! alloc
+  requires len(text) <= 549755813888
+  ensures len(result) <= len(text)
 {
     let bytes: ref [u8] = str_bytes(text);
     let n: usize = usize(len(bytes));
-    let mut slots: HashMap<ref str, i64> = map_new::<ref str, i64>();
-    let mut kind: Vec<i64> = vec_new::<i64>();
-    let mut oid_start: Vec<i64> = vec_new::<i64>();
-    let mut oid_end: Vec<i64> = vec_new::<i64>();
-    let mut size: Vec<i64> = vec_new::<i64>();
-    let mut path_start: Vec<i64> = vec_new::<i64>();
-    let mut path_end: Vec<i64> = vec_new::<i64>();
+    let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+    let mut out: Vec<TreeEntry> = vec_new::<TreeEntry>();
     let mut start: usize = 0;
     while start < n
-      invariant n == len(text) && start <= n + 1 && len(kind) <= start && len(kind) <= n && len(slots) <= len(kind)
-      invariant len(oid_start) == len(kind) && len(oid_end) == len(kind) && len(size) == len(kind) && len(path_start) == len(kind) && len(path_end) == len(kind)
+      invariant n == len(text) && start <= n + 1 && len(out) <= start && len(out) <= n && len(slots) <= len(out)
       decreases n + 1 - start
     {
         let end: usize = nul_end(bytes, start);
         match tree_row(bytes, start, end, with_sizes) {
-            Some(entry) => {
-                let path_at: usize = entry.path;
-                if is_char_boundary(text, i64(path_at)) && is_char_boundary(text, i64(end)) {
+            Some(row) => {
+                let path_at: usize = row.path;
+                if is_char_boundary(text, i64(path_at)) && is_char_boundary(text, i64(end))
+                    && is_char_boundary(text, i64(row.oid)) && is_char_boundary(text, i64(row.oid_end)) {
                     let path: ref str = subview(text, i64(path_at), i64(end));
-                    match map_get::<ref str, i64>(slots, path) {
-                        Some(row) => {
+                    let oid: ref str = subview(text, i64(row.oid), i64(row.oid_end));
+                    match map_get::<ref str, usize>(slots, path) {
+                        Some(at) => {
                             // LMAPDO-V1: same checked row as numstat.
-                            if row >= 0 && row < len(kind) {
-                                let old_kind: i64 = replace(inout kind[row], entry.kind);
-                                let old_oid_start: i64 = replace(inout oid_start[row], i64(entry.lo));
-                                let old_oid_end: i64 = replace(inout oid_end[row], i64(entry.hi));
-                                let old_size: i64 = replace(inout size[row], entry.size);
-                                let old_path_start: i64 = replace(inout path_start[row], i64(path_at));
-                                let old_path_end: i64 = replace(inout path_end[row], i64(end));
+                            if at < len(out) {
+                                match vec_at_mut::<TreeEntry>(inout out, i64(at)) {
+                                    Some(slot) => {
+                                        slot.kind = row.kind;
+                                        slot.oid = string_from(oid);
+                                        slot.size = row.size;
+                                    }
+                                    None => {}
+                                }
                             }
                         }
                         None => {
-                            slots = map_insert::<ref str, i64>(move slots, path, len(kind));
-                            kind = vec_push::<i64>(move kind, entry.kind);
-                            oid_start = vec_push::<i64>(move oid_start, i64(entry.lo));
-                            oid_end = vec_push::<i64>(move oid_end, i64(entry.hi));
-                            size = vec_push::<i64>(move size, entry.size);
-                            path_start = vec_push::<i64>(move path_start, i64(path_at));
-                            path_end = vec_push::<i64>(move path_end, i64(end));
+                            slots = map_insert::<ref str, usize>(move slots, path, usize(len(out)));
+                            out = vec_push::<TreeEntry>(move out, TreeEntry { path: string_from(path), kind: row.kind, oid: string_from(oid), size: row.size });
                         }
                     }
                 }
@@ -353,5 +341,5 @@ pub fn tree(text: str, with_sizes: bool) -> Tree ! alloc
         }
         start = end + 1;
     }
-    return Tree { kind: move kind, oid_start: move oid_start, oid_end: move oid_end, size: move size, path_start: move path_start, path_end: move path_end };
+    return move out;
 }
