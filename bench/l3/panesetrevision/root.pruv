@@ -1,0 +1,10 @@
+pub fn advance_revision(prior: i64, sample: i64) -> i64
+    requires -9007199254740991 <= prior && prior < 9007199254740991
+    requires -9007199254740991 <= sample && sample <= 9007199254740991
+    ensures result >= prior + 1 && result >= sample
+    ensures result == prior + 1 || result == sample
+    ensures -9007199254740991 <= result && result <= 9007199254740991
+{
+    let next: i64 = prior + 1;
+    return if next > sample { next } else { sample };
+}
