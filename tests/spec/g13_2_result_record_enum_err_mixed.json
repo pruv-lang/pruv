@@ -1,0 +1,1 @@
+{"run":{"backends":["rust","llvm"],"exit":0,"stdout_lines":["entry conventions ok"],"gen_contains":["if let Some(pruv_part) = value.as_ref() { if (pruv_part.len() as u64) > (1u64 << 40)"]}}

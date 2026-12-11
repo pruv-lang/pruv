@@ -725,7 +725,9 @@ fn output_region(tt: &TypeTable, f: &Function, target: AbiTarget) -> R<Option<(&
     let rt = f.ret.as_str();
     let bytes = if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
         enum_size(tt, e)
-    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() || crate::llvmgen::native_option_result(tt, rt) {
+    } else if let Some(record) = crate::llvmgen::enum_error_record(tt, rt) {
+        16 + record_layout(tt, record).0
+    } else if wide_option(rt) || crate::llvmgen::entry_record_result(tt, f).is_some() || crate::llvmgen::native_option_result(tt, rt) {
         field_layout(tt, rt).0
     } else if let Some(size) = crate::llvmgen::host_string_sum(tt, rt) {
         size
@@ -1040,7 +1042,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
             }
         }
     }
-    if wide_option(&f.ret) || crate::llvmgen::host_record_result(tt, &f.ret).is_some() || crate::llvmgen::native_option_result(tt, &f.ret) {
+    if wide_option(&f.ret) || crate::llvmgen::entry_record_result(tt, f).is_some() || crate::llvmgen::native_option_result(tt, &f.ret) {
         inouts.push(("%out".into(), field_layout(tt, &f.ret).0.to_string(), 1));
     } else if crate::llvmgen::host_record(tt, &f.ret).is_some_and(|record|
         !expanded_host_record(record) && record.fields.iter().any(|field| field.ty == "array_u8")) {
@@ -1048,6 +1050,8 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
         inouts.push(("%out".into(), words(tt, &f.ret)?.to_string(), 8));
     } else if host_descriptor(tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) {
         inouts.push(("%out".into(), "24".into(), 1));
+    } else if let Some(record) = crate::llvmgen::enum_error_record(tt, &f.ret) {
+        inouts.push(("%out".into(), (16 + record_layout(tt, record).0).to_string(), 1));
     } else if let Some(size) = crate::llvmgen::host_string_sum(tt, &f.ret) {
         // R-6f-8 / R-6f-23: the tagged result slot is compared with every owned region of the record arguments
         inouts.push(("%out".into(), size.to_string(), 1));
@@ -1551,11 +1555,17 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
                 format!("%c.{q}.v1 = insertvalue {st} zeroinitializer, i1 %c.{q}.t, 0"),
                 format!("%c.{q}.v2 = insertvalue {st} %c.{q}.v1, ptr %a.{q}.s, 1, 0"),
                 format!("%c.{q}.v3 = insertvalue {st} %c.{q}.v2, i64 %a.{q}.l, 1, 1"),
-                format!("%c.{q}.v = insertvalue {st} %c.{q}.v3, i64 %a.{q}.l, 1, 2"),
-                format!("%c.{q} = alloca {st}"),
-                format!("store {st} %c.{q}.v, ptr %c.{q}"),
             ]);
-            args.push(format!("ptr %c.{q}"));
+            if crate::borrowed::is_option_str_view(&p.ty) {
+                args.push(format!("{st} %c.{q}.v3"));
+            } else {
+                pre.extend([
+                    format!("%c.{q}.v = insertvalue {st} %c.{q}.v3, i64 %a.{q}.l, 1, 2"),
+                    format!("%c.{q} = alloca {st}"),
+                    format!("store {st} %c.{q}.v, ptr %c.{q}"),
+                ]);
+                args.push(format!("ptr %c.{q}"));
+            }
         } else if !field && crate::llvmgen::host_opt_u16(f, p) {
             // L-LG10: (present flag, ptr, len) -> internal { i1, { ptr, i64 } }; an absent value ignores ptr / len
             ext.push(format!("i64 %a.{q}.t"));
@@ -1856,6 +1866,8 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             } else if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_nested_param(f, p) {
                 // L-LG13: the outer descriptor itself (its element buffers are covered by the sole-owner rule)
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
+            } else if crate::borrowed::is_option_str_view(&p.ty) {
+                ptrs.push((format!("%a.{q}.s"), format!("%a.{q}.l"), 1, false));
             } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) && !crate::llvmgen::host_opt_vec_param(p) {
                 let size = match crate::llvmgen::host_enum(tt, &p.ty) {
                     Some(e) => enum_size(tt,e),
@@ -2068,7 +2080,37 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             "  ret void".into(),
         ]);
         ret = "void";
-    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() || crate::llvmgen::host_enum(tt, rt).is_some()
+    } else if let Some(record) = crate::llvmgen::enum_error_record(tt, rt) {
+        ext.push("ptr %out".into());
+        let ty = crate::llvmgen::st(rt, false);
+        let success = lty(&record.name);
+        let error_offset = 8 + record_layout(tt, record).0;
+        if crate::llvmgen::is_ext_t(tt, rt) {
+            args.insert(0, "ptr %result.buf".into());
+            body.push(format!("  %result.buf = alloca {ty}"));
+            body.push(format!("  call void {entry}({})", args.join(", ")));
+            body.push(format!("  %rs.v = load {ty}, ptr %result.buf"));
+        } else {
+            body.push(format!("  %rs.v = call {ty} {entry}({argl})"));
+        }
+        body.extend([
+            format!("  %rs.ok = extractvalue {ty} %rs.v, 0"),
+            "  %rs.tag = zext i1 %rs.ok to i64".into(),
+            "  store i64 %rs.tag, ptr %out".into(),
+            "  br i1 %rs.ok, label %result.ok, label %result.err".into(),
+            "result.ok:".into(),
+            format!("  %rs.payload = extractvalue {ty} %rs.v, 1"),
+            "  %rs.payload.ptr = getelementptr i8, ptr %out, i64 8".into(),
+            format!("  store {success} %rs.payload, ptr %rs.payload.ptr"),
+            "  ret void".into(),
+            "result.err:".into(),
+            format!("  %rs.error.tag = extractvalue {ty} %rs.v, 2, 0"),
+            format!("  %rs.error.ptr = getelementptr i8, ptr %out, i64 {error_offset}"),
+            "  store i64 %rs.error.tag, ptr %rs.error.ptr".into(),
+            "  ret void".into(),
+        ]);
+        ret = "void";
+    } else if wide_option(rt) || crate::llvmgen::entry_record_result(tt, f).is_some() || crate::llvmgen::host_enum(tt, rt).is_some()
         || crate::llvmgen::native_option_result(tt, rt) {
         ext.push("ptr %out".into());
         let ty = lty(rt);

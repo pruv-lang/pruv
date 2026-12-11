@@ -112,7 +112,7 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
         has_narrow(tt, ty, &mut Default::default(), true)
     }
     let mut seen = Default::default();
-    (f.ret != "array_u16" && unsupported(&f.ret, tt, &mut seen, true))
+    (f.ret != "array_u16" && crate::llvmgen::enum_error_record(tt, &f.ret).is_none() && unsupported(&f.ret, tt, &mut seen, true))
         || f.params.iter().any(|p| if p.ty == "array_u16" {
             p.take || p.mode_pos.is_some()
         } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::owning_record_option(tt, &p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() {

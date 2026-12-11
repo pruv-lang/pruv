@@ -351,6 +351,20 @@ pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a 
     })
 }
 
+/// Read text/u32 entries previously rejected subword text-record results. A collection
+/// parameter can select the older word entry for the very same output record.
+pub(crate) fn entry_record_result<'a>(tt: &'a TypeTable, f: &Function) -> Option<&'a StructDecl> {
+    host_record_result(tt, &f.ret).or_else(|| {
+        if tt.raw_c || f.params.is_empty() || !f.params.iter().all(|p|
+            !p.take && p.mode_pos.is_none() && matches!(p.ty.as_str(), "str" | "u32")) {
+            return None;
+        }
+        host_record_any(tt, &f.ret).filter(|s| s.fields.len() == 2
+            && s.fields.iter().any(|field| field.ty == "string")
+            && s.fields.iter().any(|field| field.ty == "u32"))
+    })
+}
+
 /// GAPFIX-17 (LMAPPLAN114-G1): a record whose record fields all hold only plain values (no storage, no f64 at any
 /// depth) already has the word ABI as an entry result or `Option` result payload, so those keep it; as a parameter,
 /// a vector element or a nested field it had none and takes the native layout.
@@ -2196,7 +2210,7 @@ pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
 /// (LMAPPLAN102-G1): `take` neighbours are allowed too, but then the entry is typed-only (`opt_string_typed_only`):
 /// safe Rust cannot pass a view into a buffer it also moves, a raw C caller could.
 pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
-    p.ty == "option<string>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none())
+    (p.ty == "option<string>" || crate::borrowed::is_option_str_view(&p.ty)) && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none())
 }
 
 /// A borrowed vector option has a presence word and a pointer to its view descriptor.
@@ -2265,7 +2279,19 @@ pub(crate) fn sealed_signature(f: &Function, tt: &TypeTable) -> bool {
     sealed_record(tt, result).is_some() || f.params.iter().any(|p| sealed_record(tt, &p.ty).is_some())
 }
 
+/// The native success storage is followed by the declaration-order enum tag.
+pub(crate) fn enum_error_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    if !ty.starts_with("result<") || sum_error_word(tt, g_error(ty)) != Some(ErrWord::Tag) {
+        return None;
+    }
+    // Buffer-only records were already eligible for word serialization. Only a
+    // collection field makes this a previously unsupported result shape.
+    host_record_any(tt, g_arg(ty)).filter(|r| !r.sealed && host_owned_result_record(tt, &r.name)
+        && r.fields.iter().any(|f| contains_collection(&f.ty)))
+}
+
 pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
+    if ty.starts_with("result<") && g_error(ty) != "i64" { return enum_error_record(tt, ty).is_some(); }
     let ty = if is_gopt(ty) && (ty.starts_with("option<") || g_error(ty) == "i64") { g_arg(ty) } else { ty };
     let Some(TypeDecl::Struct(s)) = tt.decl(ty) else { return false };
     if s.sealed { return true; }
@@ -4271,7 +4297,7 @@ impl<'a> FnGen<'a> {
 
     /// SD-LANG-17 (19.31): `Option<P>` over an extended record P (R-6e-31g), an owner released by its scope
     fn ext_option(&self, t: &str) -> bool {
-        is_gopt(t) && (t.starts_with("option<") || g_error(t) == "i64" && host_owned_result_record(self.tt, t)) && self.is_ext(g_arg(t))
+        is_gopt(t) && (t.starts_with("option<") || host_owned_result_record(self.tt, t)) && self.is_ext(g_arg(t))
     }
 
     fn record_option(&self, ty: &str) -> bool {
@@ -16139,7 +16165,7 @@ fn native_layout_type(tt: &TypeTable, p: Option<&Param>, ty: &str) -> bool {
         // GAPFIX-30 audit: `Option<Vec<R>>` read params and `Option<Vec<R>>` / `Result<Vec<R>, F>` results of a native
         // element record are on the native layout too (f64 fields as `double` slots)
         || opt_vec_elem_option(tt, ty).is_some() && p.map_or(true, |p| p.mode_pos.is_none() && !p.take)
-        || p.is_none() && result_vec_ok_elem(tt, ty).is_some()
+        || p.is_none() && (result_vec_ok_elem(tt, ty).is_some() || enum_error_record(tt, ty).is_some())
 }
 
 pub(crate) fn float_return_type(f: &Function) -> &str {
@@ -16401,7 +16427,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
 pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) -> bool {
     let map_kind = host_map_params(f);
     !float_signature(f, tt) && f.foreign.is_none()
-        && !has_option_str_view_param(f)
+        && (host || !has_option_str_view_param(f))
         && !crate::emit_common::is_spec_fn(&f.name)
         // LG-MAP-L3: a host entry's read HashMap<String, V> parameters have a view-table ABI (host_map_param)
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || map_kind(p).is_some()))
@@ -16707,7 +16733,8 @@ pub fn gen_llvm_with_specializations(
         // P12a: only a host entry or a foreign fn is a host boundary; a module `pub` function is internal
         // An owned Rust entry has no C layout even when a record also contains narrow fields.
         let owned_host = mark.is_some_and(|m| m.host_entry)
-            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() || host_record_result(tt,t).is_some() })
+            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() || enum_error_record(tt,t).is_some() || host_record_result(tt,t).is_some() })
+                || entry_record_result(tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)), f).is_some()
                 || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));

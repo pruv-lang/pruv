@@ -9723,7 +9723,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<") || key.starts_with("hashmap<string,");
     // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too;
     // R-6f-15 (LMAPAS-G1): a read `Option<String>` one the `Some` string length.
-    let read_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
+    let read_option = |key: &str| crate::borrowed::is_option_str_view(key) || GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
         || key == "option<string>" || crate::llvmgen::host_opt_vec_ret(key) || crate::llvmgen::owning_record_option(&g.table, key);
     // GAPFIX-24 (LMAPWXWY-C1): a record / enum passed directly checks its (touched) buffers too (any it reaches,
     // `Option<String>` fields included)
@@ -9737,6 +9737,9 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
         || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || read_option(&p.ty))
         .flat_map(|p| {
+            if crate::borrowed::is_option_str_view(&p.ty) {
+                return visit(&GType::new("option", vec![GType::str()]), &p.name, g, &mut helpers, &Touch::All);
+            }
             if matches!(g.table.decl(&p.ty), Some(TypeDecl::Struct(s)) if s.sealed) { return Vec::new(); }
             if crate::llvmgen::host_nested_vec_param(p).is_some() && g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {
                 // LG7-8 (R-6f-12b): the outer and row lengths; each cell is checked where a row local reads it

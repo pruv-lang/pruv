@@ -3256,10 +3256,15 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   GAPFIX-13 (LMAPPLAN104-G1, LMAPUN-G1, 2026-12-08): the error of such a `Result<R, E>` may also be a non-generic
   fieldless enum (hand Rust `-> Result<Config, Refusal>`, `Config` with `String`, `Option<String>`, `Vec<String>` and
   enum fields); everything above holds as for `i64` (the error is a plain value, the payload moves as before). Rust backend:
-  the entry returns `::std::result::Result<R, E>` by value. LLVM keeps the i64-error word ABI only and refuses an enum
-  error with `codegen/unsupported_type` for now. An error enum with a payload keeps `type/type_argument`.
-  Tests: [accept, Rust](tests/spec/g13_2_result_record_enum_err.pruv), [LLVM refusal](tests/spec/g13_2_result_record_enum_err_llvm.pruv),
+  the entry returns `::std::result::Result<R, E>` by value. LLVM entries with an unsealed native-layout success record that contains a string or vector field (including optional strings) and a fieldless
+  error enum store an eight-byte success tag, the aligned record slot, then an eight-byte error variant index.
+  Only the active slot is initialized. The Rust binding adopts the success fields only on Ok.
+  Existing i64-error entries and word-layout records owning only byte arrays retain their word layout. An error enum with a payload keeps `type/type_argument`.
+  Tests: [accept, Rust](tests/spec/g13_2_result_record_enum_err.pruv), [LLVM entry](tests/spec/g13_2_result_record_enum_err_mixed.pruv),
   reject [second match](tests/must_reject/g13_2_result_enum_err_match_twice.pruv), [payload error enum](tests/must_reject/g13_2_result_payload_enum_err.pruv).
+  GAPFIX-39: a two-field result record containing one `String` and one `u32` uses its native layout for
+  explicit entries with one or more read `str` or `u32` parameters only. Existing entries with a `Vec<i64>`
+  parameter retain the word output and its zero-extended integer field.
 - R-6f-17 **`HashMap<String, V>` at the entry boundary (LG-16, 2026-12-05).** A Rust host entry may take a read
   `HashMap<String, V>` parameter and return an owned `HashMap<String, V>` result, where `V` is `i64`, `bool` or a plain
   non-generic struct without an invariant that is either a plain host value or an R-6f-3 / R-6f-16 result record (so
@@ -4246,10 +4251,12 @@ borrowed value is live.
   allowed as a `from` function result, as the type of an immutable `let`, and as the first type argument of
   `Some` / `None` / `Ok` / `Err` (the hand tape access `fn value<'a>(doc: &'a Document<'_>, id: i64) ->
   Result<&'a [i64], i64>`).
-  - *Signature.* A non-generic internal function may take a read-only `Option<ref str>` parameter by value.
+  - *Signature.* A non-generic internal function or root Rust host entry may take a read-only `Option<ref str>` parameter by value.
+    A host entry with this parameter has no inout arguments. Its LLVM binding passes presence, byte pointer and
+    length, with the usual length and UTF-8 checks. None ignores the pointer and length.
     Its `Some` binder borrows the caller's text for the call. The parameter cannot be a source in a `from` list.
     A wrapper in another parameter position, or anywhere else (`let mut`, field, nested in another type, a typed error
-    `Result<V, E>`, a `Vec` or user generic argument, a host or foreign boundary) is `type/borrow_signature`.
+    `Result<V, E>`, a `Vec` or user generic argument, a host boundary outside the parameter case above, or a foreign boundary) is `type/borrow_signature`.
   - *Provenance.* A wrapper is a borrow local like a view (R-6g9-4: its own liveness bit). `Some::<V>(e)` /
     `Ok::<V>(e)` take the provenance of the view `e`; `None` / `Err` borrow nothing; a `from` call that yields a
     wrapper borrows its arguments as a view result does (R-6g9-7). Returning a wrapper whose payload is not covered
