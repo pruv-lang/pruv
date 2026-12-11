@@ -1,0 +1,6 @@
+// AEQ-G1: the unchanged hand result is Option<&Attachment>.
+pub struct Attachment { id: String }
+pub struct Session { file: Attachment }
+pub fn borrowed(session: Session) -> Option<ref Attachment> from(session) {
+  return Some(session.file);
+}

@@ -1,0 +1,126 @@
+// Lair fc7754176, attachment-pick.ts:11-19,22-25,28,31-38.
+pub struct Scene { ms: i64 }
+pub struct Attachment { id: String, upload_id: Option<String>, scene: Scene }
+pub struct Batch { attachments: Vec<Attachment> }
+pub struct Session { pending: Vec<Attachment>, queue: Vec<Batch>, turns: Vec<Batch> }
+pub struct Linked { key: String, attachments: Vec<Attachment> }
+pub enum RawId { Other, Text(value: String) }
+pub enum PickError { Missing }
+
+fn copy_attachment(file: ref Attachment) -> Attachment ! alloc
+  ensures string_eq(result.id, file.id) && result.scene.ms == file.scene.ms
+  ensures is_some(result.upload_id) == is_some(file.upload_id)
+  ensures is_some(file.upload_id) ==> string_eq(some_val(result.upload_id), some_val(file.upload_id))
+{
+  let mut upload_id: Option<String> = None;
+  if let Some(id) = file.upload_id {
+    let copy: String = string_from(id);
+    upload_id = Some(move copy);
+  }
+  return Attachment { id: string_from(file.id), upload_id: move upload_id, scene: Scene { ms: file.scene.ms } };
+}
+
+fn copy_attachments(files: Vec<Attachment>) -> Vec<Attachment> ! alloc
+  ensures len(result) == len(files)
+{
+  let mut out: Vec<Attachment> = vec_new::<Attachment>();
+  for index in 0..len(files)
+    invariant len(out) == index
+  {
+    out = vec_push::<Attachment>(move out, copy_attachment(vec_get::<Attachment>(files, index)));
+  }
+  return move out;
+}
+
+pub fn selected_attachments(session: Session, ids: Vec<String>, request_id: Option<String>, shared: Vec<Linked>) -> Result<Vec<Attachment>, PickError> ! alloc
+  ensures !is_some(request_id) && is_ok(result) ==> len(ok_val(result)) == len(ids)
+  ensures !is_some(request_id) && len(ids) == 0 ==> is_ok(result)
+{
+  if let Some(key) = request_id {
+    for index in 0..len(shared) {
+      let link: ref Linked = vec_get::<Linked>(shared, index);
+      if string_eq(link.key, key) {
+        let out: Vec<Attachment> = copy_attachments(link.attachments);
+        return Ok(move out);
+      }
+    }
+  }
+  let mut out: Vec<Attachment> = vec_new::<Attachment>();
+  for index in 0..len(ids)
+    invariant len(out) == index
+  {
+    let id: ref str = vec_get::<String>(ids, index);
+    let mut found: bool = false;
+    for pending in 0..len(session.pending)
+      invariant len(out) == index && !found
+    {
+      let file: ref Attachment = vec_get::<Attachment>(session.pending, pending);
+      if string_eq(file.id, id) {
+        out = vec_push::<Attachment>(move out, copy_attachment(file));
+        found = true;
+        break;
+      }
+    }
+    if !found {
+      return Err(PickError::Missing);
+    }
+  }
+  return Ok(move out);
+}
+
+pub fn upload_index(files: Vec<Attachment>, upload: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(files)
+{
+  for index in 0..len(files) {
+    if let Some(id) = vec_get::<Attachment>(files, index).upload_id {
+      if string_eq(id, upload) {
+        return Some(usize(index));
+      }
+    }
+  }
+  return None;
+}
+
+// uploaded_attachment returns Option<&Attachment> scoped to session in hand Rust.
+// find_upload uses that borrowed result. See the borrowed-result repro in the README.
+
+fn uuid(id: str) -> bool
+  ensures result ==> len(id) == 36
+{
+  if len(id) != 36 { return false; }
+  for index in 0..len(id) {
+    let byte: i64 = id[index];
+    if index == 8 || index == 13 || index == 18 || index == 23 {
+      if byte != 45 { return false; }
+    } else if !((48 <= byte && byte <= 57) || (97 <= byte && byte <= 102) || (65 <= byte && byte <= 70)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+pub fn identifier(id: RawId) -> bool
+  ensures result ==> is_variant(id, RawId::Text) && len(variant_field(id, RawId::Text, value)) == 36
+{
+  match id {
+    RawId::Text(value) => { return uuid(value); },
+    RawId::Other => { return false; },
+  }
+}
+
+pub fn normalize_upload(id: str) -> String ! alloc
+  requires len(id) <= 36
+  ensures len(result) == len(id)
+{
+  let mut out: String = string_new();
+  for ch in id.chars()
+    invariant len(out) == index(ch)
+  {
+    if 'A' <= ch && ch <= 'F' {
+      out = string_push_char(move out, i64(ch) + 32);
+    } else {
+      out = string_push_char(move out, ch);
+    }
+  }
+  return move out;
+}
