@@ -23,7 +23,7 @@ pub enum Scope {
 pub enum ScopeLabel {
     Once,
     Project,
-    Other,
+    Empty,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RememberFlag {
@@ -70,7 +70,7 @@ pub fn action_scope_label(scope: Scope) -> ScopeLabel {
     match scope {
         Scope::Once => ScopeLabel::Once,
         Scope::Project => ScopeLabel::Project,
-        Scope::ProjectAll => ScopeLabel::Other,
+        Scope::ProjectAll => ScopeLabel::Empty,
     }
 }
 

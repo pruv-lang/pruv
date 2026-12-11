@@ -115,10 +115,7 @@ fn check_line(line: &str) -> (String, String) {
         }
         "C" => {
             let coords = std::array::from_fn(|_| fields.next().unwrap().parse::<f64>().unwrap());
-            #[cfg(pruv_geometry)]
             let pruv = clamp_bits!(sol, coords);
-            #[cfg(not(pruv_geometry))]
-            let pruv = "-".to_owned();
             (clamp_bits!(hand, coords), pruv)
         }
         op => panic!("unknown case {op}"),
@@ -217,7 +214,6 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
         ("file_size", "hand") => size!(hand),
         ("file_size", "pruv") => size!(sol),
         ("clamp_rect", "hand") => clamp!(hand),
-        #[cfg(pruv_geometry)]
         ("clamp_rect", "pruv") => clamp!(sol),
         ("remember_of", "hand") => remember_cell!(hand),
         ("remember_of", "pruv") => remember_cell!(sol),

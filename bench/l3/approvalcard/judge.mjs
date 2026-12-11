@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
@@ -6,24 +7,25 @@ import { runInNewContext } from 'node:vm';
 
 const [pinPath, copy, casesPath] = process.argv.slice(2);
 const pin = JSON.parse(readFileSync(pinPath, 'utf8'));
+const checked = {};
 for (const [path, ranges] of Object.entries(pin)) {
   const actual = readFileSync(join(copy, path), 'utf8').split(/\r?\n/);
-  for (const [range, lines] of Object.entries(ranges)) {
+  checked[path] = [];
+  for (const [range, sha256] of Object.entries(ranges)) {
     const [first, last] = range.split(':').map(Number);
-    assert.equal(lines.length, last - first + 1);
-    lines.forEach((line, offset) =>
-      assert.equal(actual[first + offset - 1], line, `${path}:${first + offset}`));
+    const lines = actual.slice(first - 1, last);
+    assert.equal(lines.length, last - first + 1, `${path}:${range}`);
+    const source = lines.join('\n');
+    assert.equal(createHash('sha256').update(source).digest('hex'), sha256, `${path}:${range}`);
+    checked[path].push(source);
   }
 }
 
-const card = pin['src/renderer/browser-approval.ts'];
-const util = pin['src/renderer/util.ts']['34:40'].join('\n');
-const source = [util, ...Object.values(card).map(lines => lines.join('\n'))]
+const source = [...checked['src/renderer/util.ts'], ...checked['src/renderer/browser-approval.ts']]
   .join('\n').replace(/^export /gm, '');
 const oracle = runInNewContext(stripTypeScriptTypes(`
   (() => {
     const t = (key, args) => args === undefined ? key : JSON.stringify({key, args});
-    const scopeLabel = scope => 'host:' + scope;
     const node = () => ({style: {}, children: [], setAttribute() {},
       append(child) { this.children.push(child); }});
     const loadActionImage = () => ({then() {}});
@@ -53,9 +55,14 @@ function judge({op, args}) {
     }
     case 'S': {
       const label = oracle.actionScopeLabel(a);
-      if (label === 'host:' + a) return 'Other';
-      assert.ok(label.startsWith('browser.approval.action.scope.'));
-      return capitalize(label.split('.').at(-1));
+      const raw = {
+        once: 'browser.approval.action.scope.once',
+        project: 'browser.approval.action.scope.project',
+        'project-all': '',
+      };
+      assert.ok(Object.hasOwn(raw, a));
+      assert.equal(label, raw[a], `raw scope label for ${a}`);
+      return { '': 'Empty', [raw.once]: 'Once', [raw.project]: 'Project' }[label];
     }
     case 'R':
       return Number(oracle.browserActionRemember(a));

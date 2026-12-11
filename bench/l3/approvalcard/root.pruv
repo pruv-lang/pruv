@@ -1,7 +1,7 @@
 pub enum ApprovalStatus { Pending, Accepted, Declined, Expired }
 pub enum StatusKind { Pending, Accepted, Declined, Expired, Agent }
 pub enum Scope { Once, Project, ProjectAll }
-pub enum ScopeLabel { Once, Project, Other }
+pub enum ScopeLabel { Once, Project, Empty }
 pub enum RememberFlag { Absent, True, False, Other }
 pub enum FillSummary {
   CodeKinds, CodeDefault, KindsSectionCount, LoginDefaultSectionCount, KindsCount, LoginDefaultCount
@@ -23,7 +23,7 @@ pub fn action_scope_label(scope: Scope) -> ScopeLabel {
   match scope {
     Scope::Once => { return ScopeLabel::Once; }
     Scope::Project => { return ScopeLabel::Project; }
-    Scope::ProjectAll => { return ScopeLabel::Other; }
+    Scope::ProjectAll => { return ScopeLabel::Empty; }
   }
 }
 
@@ -63,13 +63,11 @@ pub struct Rect { x: f64, y: f64, width: f64, height: f64 }
 
 fn unit(value: f64) -> f64 {
   if !f64_is_finite(value) || value <= 0.0 { return 0.0; }
-  if value > 1.0 { return 1.0; }
-  return value;
+  return f64_min(value, 1.0);
 }
 
 fn cap(value: f64, limit: f64) -> f64 {
-  if value > limit { return limit; }
-  return value;
+  return f64_min(value, limit);
 }
 
 pub fn clamp_rect(r: Rect) -> Rect {
