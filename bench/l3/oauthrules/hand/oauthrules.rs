@@ -261,7 +261,6 @@ pub fn set_pair(q: &str, name: &str, value: &str) -> String {
 }
 
 // authorizeUrl (254-269): the query of the authorization URL from encoded parts.
-// An extra whose name or value is over 100000 bytes is skipped, as in the Pruv port (LMAPACN-G1).
 pub fn authorize_query(base: &str, client_id: &str, redirect_uri: &str, challenge: &str, state: &str,
                        scope: &Option<String>, resource: &str, extras: &[Extra]) -> String {
     let mut q = set_pair(base, "response_type", "code");
@@ -282,7 +281,7 @@ pub fn authorize_query(base: &str, client_id: &str, redirect_uri: &str, challeng
         let e = &extras[i];
         let n = e.name.as_str();
         let v = e.value.as_str();
-        if n.len() <= 100000 && v.len() <= 100000 && !authorize_reserved(n) {
+        if !authorize_reserved(n) {
             q = set_pair(&q, n, v);
         }
         i += 1;
