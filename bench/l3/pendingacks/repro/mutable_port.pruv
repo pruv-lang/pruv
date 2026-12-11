@@ -1,0 +1,5 @@
+// Even a scalar standing in for the live port cannot be lent mutably here.
+trusted rust fn post_message(inout port: i64, generation: u32, bytes: usize, ts: f64, frame: bool, drawn: bool)
+  -> () ! io
+  ensures true
+  = "::std::convert::identity";

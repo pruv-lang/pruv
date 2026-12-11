@@ -1,0 +1,14 @@
+// The state and traversal of release_pending, isolated from port effects.
+pub struct Pending { generation: u32, bytes: usize, ts: f64, at: f64 }
+pub struct State { pending: Vec<Pending>, held_acked: usize }
+
+pub fn reset_after_scan(inout state: State) -> () ! alloc
+  ensures len(state.pending) == 0
+  ensures state.held_acked == 0
+{
+  for entry in state.pending {
+    assert entry.generation >= 0;
+  }
+  state.pending = vec_new::<Pending>();
+  state.held_acked = 0;
+}
