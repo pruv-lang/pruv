@@ -1,0 +1,4 @@
+// Minimal R-6z1-7 probe. Rust accepts, LLVM rejects this mixed host signature.
+pub fn probe(widths: [f64], active: Option<usize>) -> bool {
+    return len(widths) != 0;
+}

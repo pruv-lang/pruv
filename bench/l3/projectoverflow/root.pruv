@@ -1,0 +1,37 @@
+pub struct Visibility {
+    tail_folded: bool,
+    more_hidden: bool,
+}
+
+fn decide(total: f64, active_width: f64, width: f64, gap: f64, more: f64, tail: f64) -> Visibility
+    ensures result.tail_folded == (total > width - tail && active_width + gap + more > width - tail)
+    ensures result.more_hidden == (total <= width - tail && !result.tail_folded)
+{
+    let remaining: f64 = width - tail;
+    let tail_folded: bool = total > remaining && active_width + gap + more > remaining;
+    let mut available: f64 = remaining;
+    if tail_folded { available = width; }
+    return Visibility { tail_folded: tail_folded, more_hidden: total <= available && !tail_folded };
+}
+
+pub fn visibility(widths: [f64], active: Option<usize>, width: f64, gap: f64, more: f64, tail: f64) -> Visibility
+    requires is_some(active) ==> some_val(active) < len(widths)
+    ensures !(result.tail_folded && result.more_hidden)
+    ensures len(widths) == 0 ==> result.tail_folded == (0.0 > width - tail && 0.0 + gap + more > width - tail)
+    ensures len(widths) == 0 ==> result.more_hidden == (0.0 <= width - tail)
+{
+    let mut total: f64 = 0.0;
+    for (i, button) in widths.iter().enumerate()
+        invariant index(button) == 0 ==> total == 0.0
+    {
+        let mut step_gap: f64 = 0.0;
+        if i != 0 { step_gap = gap; }
+        total = total + button + step_gap;
+    }
+    let mut active_width: f64 = 0.0;
+    match active {
+        Some(index) => { active_width = widths[index]; }
+        None => {}
+    }
+    return decide(total, active_width, width, gap, more, tail);
+}

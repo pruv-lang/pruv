@@ -1,0 +1,9 @@
+// Judge-only bridge for the floating-point typed LLVM host ABI, R-6z1-7.
+// The Pruv implementation still consumes the original Option<usize>.
+pub fn visibility_abi(widths: [f64], present: bool, position: usize, width: f64, gap: f64, more: f64, tail: f64) -> Visibility
+    requires present ==> position < len(widths)
+{
+    let mut active: Option<usize> = None;
+    if present { active = Some(position); }
+    return visibility(widths, active, width, gap, more, tail);
+}
