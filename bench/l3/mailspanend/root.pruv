@@ -1,0 +1,9 @@
+// JavaScript can supply every nonnegative integer through 2^53 - 1 exactly.
+// The host also checks the native word width before passing the pair.
+pub fn span_end(start: usize, fragment_units: usize) -> usize
+  requires start <= 9007199254740991
+  requires fragment_units <= 9007199254740991 - start
+  ensures result == start + fragment_units
+{
+  return start + fragment_units;
+}
