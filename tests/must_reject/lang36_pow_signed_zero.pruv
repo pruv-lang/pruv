@@ -1,0 +1,4 @@
+fn f(x: f64, y: f64) -> f64
+  requires x == y
+  ensures f64_to_bits(result) == f64_to_bits(f64_pow(y, 3.0))
+{ return f64_pow(x, 3.0); }

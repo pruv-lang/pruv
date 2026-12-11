@@ -1526,6 +1526,8 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
         "f64_round" => format!("{{ let pruv_rx: f64 = {}; let pruv_rr = pruv_rx.floor(); \
 let pruv_rv = if pruv_rx - pruv_rr >= 0.5 {{ pruv_rr + 1.0 }} else {{ pruv_rr }}; \
 if pruv_rv == 0.0 {{ pruv_rv.copysign(pruv_rx) }} else {{ pruv_rv }} }}", at(0)),
+        "f64_pow" => format!("({}).powf({})", at(0), at(1)),
+        "f64_sqrt" => format!("({}).sqrt()", at(0)),
         "f64_min" => format!("({}).min({})", at(0), at(1)),
         "f64_max" => format!("({}).max({})", at(0), at(1)),
         "f64_clamp" => format!("({}).clamp({}, {})", at(0), at(1), at(2)),
@@ -1725,6 +1727,12 @@ fn loop_exits(w: &While, out: &mut HashSet<usize>) {
     if let Some((i, bound)) = exit_bound(&w.cond) {
         tail(&w.body, i, bound, out);
     }
+}
+
+struct ProductInput<'a> {
+    value: &'a Expr,
+    ty: &'a str,
+    as_str_view: bool,
 }
 
 struct Gen<'a> {
@@ -4998,6 +5006,164 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         self.mut_slots.iter().rev().find(|s| s.0 == key).map(|s| (s.1.clone(), s.2.clone(), s.3.clone()))
     }
 
+    fn product_shape(&self, first: &str) -> Option<&'a ProductShape> {
+        if !first.starts_with("pruv_pat") { return None; }
+        self.fmap.get(&self.function_name)?.products.iter().find(|p| p.first == first)
+    }
+
+    fn product_scrutinee(&mut self, shape: &ProductShape, inputs: &[ProductInput<'_>]) -> R<String> {
+        if shape.whole {
+            self.e(inputs[0].value)
+        } else if shape.literal || inputs.iter().any(|i| i.as_str_view) {
+            let values = inputs.iter().map(|i| {
+                let v = self.e(i.value)?;
+                Ok(if i.as_str_view { format!("{v}.as_deref()") } else { v })
+            }).collect::<R<Vec<_>>>()?;
+            Ok(format!("({})", values.join(", ")))
+        } else if let Expr::FieldAccess(f) = inputs[0].value {
+            self.e(&f.base)
+        } else {
+            Err("expected tuple projection in a product match".into())
+        }
+    }
+
+    fn product_pattern(&mut self, pat: &SubPat, ty: &GType, borrowed: bool, copies: &mut Vec<String>) -> R<String> {
+        if borrowed {
+            if let SubPat::Bind(name) | SubPat::At(name, _) = pat {
+                let value = if ty.int_width().is_some() || *ty == GType::bool() || ty.name == "f64" {
+                    format!("*{name}")
+                } else {
+                    format!("(*{name}).clone()")
+                };
+                copies.push(format!("let {name} = {value};"));
+            }
+        }
+        Ok(match pat {
+            SubPat::Wild => "_".into(),
+            SubPat::Bool(b) => b.to_string(),
+            SubPat::Int(n) => n.clone(),
+            SubPat::Bind(n) => {
+                if let Some(base) = ty.view_base() {
+                    self.vars.insert(n.clone(), base.to_key());
+                    self.refs.insert(n.clone());
+                } else {
+                    self.vars.insert(n.clone(), ty.to_key());
+                }
+                n.clone()
+            }
+            SubPat::At(n, sub) => {
+                self.vars.insert(n.clone(), ty.to_key());
+                format!("{} @ {}", n, self.product_pattern(sub, ty, borrowed, copies)?)
+            }
+            SubPat::Variant(en, ctor, subs) => {
+                // The constructor's type comes from the specialized scrutinee.
+                let name = if en.is_some() { format!("{}::{}", ty.name, ctor) } else { ctor.clone() };
+                if subs.is_empty() {
+                    return Ok(if en.is_none() && ctor == "Ok" { "Ok(())".into() } else { name });
+                }
+                let fields = if en.is_some() {
+                    k_fields(&self.table, &ty.name, Some(ctor))?.iter().map(|f| GType::from_key(&f.ty)).collect()
+                } else if ctor == "Err" {
+                    vec![ty.result_error().cloned().unwrap_or_else(|| GType::from_key("i64"))]
+                } else {
+                    vec![ty.args.first().cloned().unwrap_or_else(GType::i64)]
+                };
+                let pats = subs.iter().zip(&fields).map(|(p, t)| self.product_pattern(p, t, borrowed, copies)).collect::<R<Vec<_>>>()?;
+                format!("{}({})", name, pats.join(", "))
+            }
+        })
+    }
+
+    fn product_arm_pattern(&mut self, shape: &ProductShape, copies: &mut Vec<String>, arm: &ProductArm, inputs: &[ProductInput<'_>]) -> R<String> {
+        let mut parts = Vec::new();
+        let constructed = shape.literal || inputs.iter().any(|i| i.as_str_view);
+        for (p, input) in arm.patterns.iter().zip(inputs) {
+            let viewed = constructed && self.is_ext(Some(input.ty))
+                && matches!(input.value, Expr::Var(v) if self.refs.contains(&v.name));
+            parts.push(self.product_pattern(p, &GType::from_key(input.ty), viewed, copies)?);
+        }
+        Ok(format!("({})", parts.join(", ")))
+    }
+
+    fn product_stmt(&mut self, shape: &ProductShape, stmts: &[Stmt], ind: usize) -> R<()> {
+        let n = shape.columns + usize::from(shape.whole);
+        let mut inputs = Vec::new();
+        for st in &stmts[..n] {
+            let Stmt::Let(l) = st else { return Err("expected product input".into()) };
+            inputs.push(ProductInput { value: &l.value, ty: &l.ty, as_str_view: crate::borrowed::option_str_place_view(l) });
+        }
+        let scrutinee = self.product_scrutinee(shape, &inputs)?;
+        self.emit(ind, &format!("match {scrutinee} {{"));
+        let saved = self.vars.clone();
+        let refs = self.refs.clone();
+        for arm in &shape.arms {
+            let mut copies = Vec::new();
+            let pat = self.product_arm_pattern(shape, &mut copies, arm, &inputs[usize::from(shape.whole)..])?;
+            self.emit(ind + 1, &format!("{pat} => {{"));
+            for binding in copies { self.emit(ind + 2, &binding); }
+            let mut body = &stmts[n..n + 1];
+            for &side in &arm.path {
+                body = match &body[0] {
+                    Stmt::If(s) => if side == 0 { &s.then } else { &s.els },
+                    Stmt::Match(m) => &m.arms[side].body,
+                    _ => return Err("expected a product decision".into()),
+                };
+            }
+            if arm.renames.is_empty() {
+                self.block(body, ind + 2)?;
+            } else {
+                let mut body = body.to_vec();
+                crate::check::rename_stmts_all(&mut body, &arm.renames);
+                self.block(&body, ind + 2)?;
+            }
+            self.vars.clone_from(&saved);
+            self.refs.clone_from(&refs);
+            self.emit(ind + 1, "}");
+        }
+        self.emit(ind, "}");
+        Ok(())
+    }
+
+    fn product_value(&mut self, shape: &ProductShape, root: &Expr) -> R<String> {
+        let mut tree = root;
+        let mut inputs = Vec::new();
+        for _ in 0..shape.columns + usize::from(shape.whole) {
+            let Expr::Call(c) = tree else { return Err("expected a product binding".into()) };
+            let v = &c.args[0];
+            inputs.push(ProductInput { value: v, ty: expr_ty(v).as_deref().ok_or("untyped product input")?, as_str_view: false });
+            tree = &c.args[1];
+        }
+        let static_arm = std::mem::take(&mut self.static_arm);
+        self.value_sole = false;
+        let mut out = format!("(match {} {{", self.product_scrutinee(shape, &inputs)?);
+        let saved = self.vars.clone();
+        let refs = self.refs.clone();
+        for arm in &shape.arms {
+            let mut copies = Vec::new();
+            let pat = self.product_arm_pattern(shape, &mut copies, arm, &inputs[usize::from(shape.whole)..])?;
+            let mut value = tree;
+            for &side in &arm.path {
+                let Expr::Call(c) = value else { return Err("expected a product value decision".into()) };
+                value = &c.args[side + 1];
+            }
+            let mut wrapper;
+            if !arm.renames.is_empty() {
+                wrapper = [Stmt::Return(Return { line: value.line(), col: value.col(), value: Some(value.clone()) })];
+                crate::check::rename_stmts_all(&mut wrapper, &arm.renames);
+                let Stmt::Return(r) = &wrapper[0] else { unreachable!() };
+                value = r.value.as_ref().unwrap();
+            }
+            let v = if static_arm { self.static_arm_e(value)? } else { self.e(value)? };
+            out.push_str(&format!(" {pat} => {{ "));
+            for binding in copies { out.push_str(&binding); out.push(' '); }
+            out.push_str(&format!("{v} }},"));
+            self.vars.clone_from(&saved);
+            self.refs.clone_from(&refs);
+        }
+        out.push_str(" })");
+        Ok(out)
+    }
+
     fn block_in(&mut self, stmts: &[Stmt], ind: usize, decls: &[String], lp: bool) -> R<()> {
         let saved = self.vars.clone();
         let saved_refs = self.refs.clone();
@@ -5015,8 +5181,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         // P6: a destructuring group (the temp let and its field lets), folded into one `let (a, b) = e;`
         let mut group: Option<(usize, usize, usize)> = None; // (first and last statement index, first output line)
         let mut prev_start: Option<usize> = None; // first output line of the previous statement
+        let mut next = 0;
         for (i, st) in stmts.iter().enumerate() {
+            if i < next { continue; }
             let top = self.frames.len() - 1;
+            if let Stmt::Let(l) = st {
+                if let Some(shape) = self.product_shape(&l.name) {
+                    next = i + shape.columns + usize::from(shape.whole) + 1;
+                    self.frames[top].1 = std::mem::take(&mut later[next]);
+                    self.frames[top].3 = matches!(stmts.get(next), Some(Stmt::Return(_)));
+                    self.product_stmt(shape, &stmts[i..next], ind)?;
+                    prev_start = None;
+                    continue;
+                }
+            }
             self.frames[top].1 = std::mem::take(&mut later[i + 1]);
             self.frames[top].3 = matches!(stmts.get(i + 1), Some(Stmt::Return(_)));
             if group.is_none() {
@@ -7299,6 +7477,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             Expr::Call(c) if crate::ast::ValueIf::matches(c) => Ok(format!("(if {} {{ {} }} else {{ {} }})",
                 self.e(&c.args[0])?, self.e(&c.args[1])?, self.e(&c.args[2])?)),
+            Expr::Call(c) if ValueMatch::product_binding(c).is_some() => {
+                let name = ValueMatch::product_binding(c).unwrap();
+                let shape = self.product_shape(name).ok_or("missing product match shape")?;
+                self.product_value(shape, e)
+            }
             Expr::Call(c) if crate::ast::ValueMatch::matches(c) => {
                 // LG7-12 (R-6g8-3): the arms of a static text local's value match are static, its scrutinee is not
                 let st = std::mem::take(&mut self.static_arm);
@@ -9666,7 +9849,7 @@ mod tests {
         Expr::Binary(Binary { line: 1, col: 1, op: op.into(), left: Box::new(l), right: Box::new(r), ty: Some("i64".into()) })
     }
     fn prog(requires: Vec<Expr>) -> Program {
-        let f = Function { borrow_from: None, borrowed_result: false,
+        let f = Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
             line: 1,
             col: 1,
             name: "f".into(),
@@ -9718,7 +9901,7 @@ mod tests {
             index: Box::new(int("0")),
             ty: Some("i64".into()),
         });
-        let f = Function { borrow_from: None, borrowed_result: false,
+        let f = Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
             line: 1,
             col: 1,
             name: "g".into(),
@@ -9952,7 +10135,7 @@ mod tests {
     }
 
     fn small_func(name: &str, ret: &str, ensures: Vec<Expr>, body: Vec<Stmt>) -> Function {
-        Function { borrow_from: None, borrowed_result: false,
+        Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
             line: 1,
             col: 1,
             name: name.into(),

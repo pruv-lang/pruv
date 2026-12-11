@@ -1192,6 +1192,16 @@ must_reject|tests/must_reject/l3_static_str_bad_ensures.pruv	1 case: obl=2 1	--i
 must_reject|tests/must_reject/l3_static_str_escape.pruv	1 case: obl=0 1	--infer=5670f0d8b38f
 must_reject|tests/must_reject/l3_truncate_long.pruv	1 case: obl=1 1	--infer=b3b57f47dd90
 must_reject|tests/must_reject/l3_truncate_str.pruv	1 case: obl=0 1	--infer=2e44d9908246
+must_reject|tests/must_reject/lang36_pow_arity.pruv	1 case: obl=0 1	--infer=1549866e8755
+must_reject|tests/must_reject/lang36_pow_signed_zero.pruv	1 case: obl=1 1	--infer=02a3c335ae76
+must_reject|tests/must_reject/lang36_pow_type.pruv	1 case: obl=0 1	--infer=8c704e5b3ad1
+must_reject|tests/must_reject/lang36_tuple_false_contract.pruv	1 case: obl=1 1	--infer=8b1ad17d3b83
+must_reject|tests/must_reject/lang36_tuple_inout_alias.pruv	1 case: obl=0 1	--infer=244921577274
+must_reject|tests/must_reject/lang36_tuple_missing.pruv	1 case: obl=0 1	--infer=3ca63d602e98
+must_reject|tests/must_reject/lang36_tuple_or_type.pruv	1 case: obl=0 1	--infer=070841f629e7
+must_reject|tests/must_reject/lang36_tuple_wrong_type.pruv	1 case: obl=0 1	--infer=abf412406646
+must_reject|tests/must_reject/lang36_unguarded_argument.pruv	1 case: obl=0 1	--infer=2682d9281289
+must_reject|tests/must_reject/lang36_unguarded_or.pruv	1 case: obl=0 1	--infer=bb8288230bcd
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b

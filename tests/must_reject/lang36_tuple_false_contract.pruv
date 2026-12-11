@@ -1,0 +1,5 @@
+fn f(pair: (bool, bool)) -> i64
+  ensures result == 0
+{
+  return match pair { (false, true) => 1, (_, _) => 0 };
+}

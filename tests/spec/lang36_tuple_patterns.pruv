@@ -1,0 +1,143 @@
+// spec: R-6u-1 accept
+enum Signal { Off, Count(value: i64) }
+
+pub fn classify(a: bool, b: bool, n: i64) -> i64
+  ensures (a && b) ==> result == 1
+  ensures (!a && n != -1) ==> result == n
+{
+  match (a, b, n) {
+    (true, true, _) => { return 1; }
+    (_, _, -1) => { return 2; }
+    (false, _, v) => { return v; }
+    (_, _, _) => { return 3; }
+  }
+}
+
+fn dispatch(s: Signal, enabled: bool) -> i64 {
+  let pair: (Signal, bool) = (s, enabled);
+  return match pair {
+    (Signal::Count(0), true) => 4,
+    (Signal::Count(k), true) => k,
+    (Signal::Off, true) => 5,
+    (_, false) => 6,
+  };
+}
+
+pub fn signal(count: bool, n: i64, enabled: bool) -> i64 {
+  if count { return dispatch(Signal::Count(n), enabled); }
+  return dispatch(Signal::Off, enabled);
+}
+
+fn mark(n: i64) -> i64 ! io {
+  print(n);
+  return n;
+}
+
+pub fn eval_order() -> i64 ! io {
+  return match (mark(1), mark(2)) {
+    (1, _) => 7,
+    (_, _) => 0,
+  };
+}
+
+pub fn nested(a: bool, b: i64) -> bool {
+  return (if a { match (a, b) { (true, 1) => 1, (_, n) => n } } else { 2 }) == b;
+}
+struct Cross { turn: Option<String> }
+fn same_line(a: Cross, b: Cross) -> bool {
+    match (a.turn, b.turn) {
+        (Some(x), Some(y)) => { return string_eq(x, y); }
+        (Some(_), None) => { return false; }
+        (None, Some(_)) => { return false; }
+        (None, None) => { return true; }
+    }
+}
+
+pub fn compare_turns(left: bool, right: bool, x: str, y: str) -> bool ! alloc {
+  let mut a: Cross = Cross { turn: None::<String> };
+  let mut b: Cross = Cross { turn: None::<String> };
+  if left { a.turn = Some(string_from(x)); }
+  if right { b.turn = Some(string_from(y)); }
+  return same_line(a, b);
+}
+
+fn get(inout n: i64) -> i64 { return n; }
+
+pub fn eager_inout(input: i64) -> i64 {
+  let mut n: i64 = input;
+  return match (true, get(inout n)) { (true, v) => v, _ => 0 };
+}
+
+fn pair(n: i64) -> (bool, i64) ! io {
+  print(3);
+  return (true, n);
+}
+
+pub fn whole_input(n: i64) -> i64 ! io {
+  match pair(n) {
+    (true, x) => { return x; }
+    (_, _) => { return 0; }
+  }
+}
+
+pub fn statement_order(n: i64) -> i64 ! io {
+  match (mark(4), mark(n)) {
+    (4, k) => { let v: i64 = k; return v; }
+    (_, _) => { return 0; }
+  }
+}
+
+pub fn whole_value(n: i64) -> i64 ! io {
+  return match pair(n) { (true, x) => x, (_, _) => 0 };
+}
+
+pub fn option_stmt(a: i64, h: bool, z: bool) -> i64 {
+  let o: Option<i64> = if h { Some(a) } else { None::<i64> };
+  match (o, z) {
+    (Some(3), true) => { return 77; }
+    (Some(k), _) => { return k; }
+    (None, _) => { return 0; }
+  }
+}
+
+pub fn option_value(a: i64, h: bool, z: bool) -> i64 {
+  let o: Option<i64> = if h { Some(a) } else { None::<i64> };
+  return match (o, z) { (Some(k), true) => k, _ => 0 };
+}
+
+pub fn result_value(a: i64, h: bool, z: bool) -> i64 {
+  let r: Result<i64> = if h { Ok(a) } else { Err(a) };
+  return match (r, z) { (Ok(k), true) => k, (Err(e), false) => e, _ => 0 };
+}
+
+pub fn result_stmt(a: i64, h: bool, z: bool) -> i64 {
+  let r: Result<i64> = if h { Ok(a) } else { Err(a) };
+  match (r, z) { (Ok(k), true) => { return k; } (Err(e), false) => { return e; } _ => { return 0; } }
+}
+
+enum Tag { Name(text: String), Num(v: i64) }
+fn read_tag(s: Tag, z: bool) -> i64 ! alloc {
+  match (s, z) {
+    (Tag::Num(3), true) => { return 3; }
+    (Tag::Num(k), _) => { return k; }
+    (Tag::Name(_), _) => { return 99; }
+  }
+}
+
+pub fn tag_entry(n: i64, num: bool, z: bool) -> i64 ! alloc {
+  if num { return read_tag(Tag::Num(n), z); }
+  return read_tag(Tag::Name(string_from("name")), z);
+}
+
+enum Chain { End, Next(t: Chain) }
+pub fn recursive() -> i64 ! alloc {
+  match (Chain::Next(Chain::End), true) {
+    (Chain::Next(Chain::End), true) => { return 1; }
+    _ => { return 0; }
+  }
+}
+
+pub fn always(b: bool) -> i64 {
+  if let (true, _) | (false, _) = (b, b) { return 1; }
+  return 0;
+}

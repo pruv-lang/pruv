@@ -483,6 +483,7 @@ struct Checker {
     view_arms: Option<usize>,
     /// P9a-6: counter for the fresh field names of a lowered pattern match
     pat_tmp: usize,
+    products: Vec<ProductShape>,
     collection_records: std::cell::RefCell<HashSet<String>>,
     nested_records: HashSet<String>,
     holder_records: HashSet<String>,
@@ -564,6 +565,7 @@ struct Checker {
     x_busy: HashSet<String>,
     /// set by `call` on a contract call: the expansion that replaces the Call node
     x_pending: Option<Expr>,
+    x_guards: Vec<Expr>,
     /// R-6-2h (GAPFIX-14b S5): functions a contract applies as their ensures-symbol (loop or recursive bodies)
     x_sym: HashSet<String>,
     /// R-6-2h: (caller, F, line, col) of each ensures-symbol application
@@ -862,7 +864,7 @@ fn expand_forms_block(
                 }
                 let ext = m.arms.len() != 1
                     || Checker::has_ext_pattern(m.arms.iter().map(|a| (a.ctor.as_str(), a.binders.as_slice())))
-                    || m.arms.iter().any(|a| slice_arm_shape(&a.ctor).is_some() || a.ctor == "()");
+                    || m.arms.iter().any(|a| slice_arm_shape(&a.ctor).is_some() || matches!(a.ctor.as_str(), "()" | "@product"));
                 if m.arms.len() == 1 && m.arms[0].ctor == "()" && m.arms[0].binders.iter().all(|b| crate::ast::SubPat::is_plain(b)) {
                     // a tuple of names matches every value: the else block never runs (as for a one-variant enum)
                     if !m.els.is_empty() {
@@ -1585,10 +1587,11 @@ fn inout_statement_calls<'a>(
             return;
         }
         if crate::ast::ValueMatch::matches(c) {
-            // P9a-5: only one arm runs
+            // Source arms are conditional; an internal product binding always runs its body.
+            let arm_conditional = conditional || ValueMatch::product_binding(c).is_none();
             inout_statement_calls(&c.args[0], conditional, calls);
             for arm in &c.args[1..] {
-                inout_statement_calls(arm, true, calls);
+                inout_statement_calls(arm, arm_conditional, calls);
             }
             return;
         }
@@ -1844,7 +1847,7 @@ impl Checker {
                 || is_bit_builtin(&name)
                 || is_word_builtin(&name)
                 // P18a (R-6z1): the f64 builtins are picked by name in the proof and both printers
-                || matches!(written, "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
+                || matches!(written, "f64" | "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" | "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" | "f64_pow" | "f64_min" | "f64_max" | "f64_clamp" | "f64_from_bits" | "f64_to_bits")
                 || written == "str_cmp"
                 || contract_only(&name).is_some()
                 || (is_catalog(&name) && !is_async_op(&name) && !crate::foreign::shadowable_catalog(&name))
@@ -1924,6 +1927,7 @@ impl Checker {
             value_arms: Vec::new(),
             view_arms: None,
             pat_tmp: 0,
+            products: Vec::new(),
             collection_records: Default::default(),
             nested_records: HashSet::new(),
             holder_records: HashSet::new(),
@@ -1975,6 +1979,7 @@ impl Checker {
             x_memo: HashMap::new(),
             x_busy: HashSet::new(),
             x_pending: None,
+            x_guards: Vec::new(),
             x_sym: HashSet::new(),
             x_sym_apps: Vec::new(),
             x_sym_off: false,
@@ -4831,6 +4836,7 @@ impl Checker {
         }
         let mut body_scope = scope.clone();
         self.block(&mut f.body, &mut body_scope)?;
+        f.products.extend(std::mem::take(&mut self.products));
         if ret != unitt() && !ends_in_return(&f.body) {
             return Err(terr(
                 f.line,
@@ -4942,7 +4948,7 @@ impl Checker {
                 }
                 if m.arms.iter().any(|a| arm_guard_of(&a.body).is_some()) {
                     // P9a-7: a guard is a test of the decision tree; slice and tuple arms have no tree
-                    if let Some(a) = m.arms.iter().find(|a| slice_arm_shape(&a.ctor).is_some() || a.ctor == "()") {
+                    if let Some(a) = m.arms.iter().find(|a| slice_arm_shape(&a.ctor).is_some() || matches!(a.ctor.as_str(), "()" | "@product")) {
                         return Err(terr(a.line, a.col, "match_guard",
                             "a match guard follows a variant, literal or `_` pattern; a slice or tuple pattern has none",
                             "test the condition with an if inside the arm"));
@@ -4962,6 +4968,15 @@ impl Checker {
                     } else {
                         stmts[i] = st;
                     }
+                    continue;
+                }
+                if m.arms.iter().any(|a| a.ctor == "@product") {
+                    let (mut prefix, tree) = self.product_tree(m, scope, true)?;
+                    let bodies = m.arms.iter().map(|a| a.body.clone()).collect::<Vec<_>>();
+                    let count = bodies.len();
+                    prefix.extend(pat_stmts(&tree, &m.scrutinee, &bodies, &vec![Vec::new(); count],
+                        &vec![None; count], m.line, m.col)?);
+                    stmts.splice(i..i + 1, prefix);
                     continue;
                 }
                 if Self::has_ext_pattern(m.arms.iter().map(|a| (a.ctor.as_str(), a.binders.as_slice()))) {
@@ -7086,6 +7101,153 @@ impl Checker {
         Ok(ty)
     }
 
+    /// Product rows enter the same coverage matrix as the fields of an enum variant.
+    /// Every column has its own temporary, including columns skipped by every arm.
+    fn product_tree(&mut self, m: &Match, scope: &Scope, allow_views: bool) -> Res<(Vec<Stmt>, PNode)> {
+        self.check_inout_context(&[&m.scrutinee], InoutContext::Value)?;
+        let (line, col) = (m.line, m.col);
+        let mut prefix = Vec::new();
+        let mut components = Vec::new();
+        let mut add = |me: &mut Self, ty: GType, value: Expr| {
+            me.pat_tmp += 1;
+            let name = format!("pruv_pat{}", me.pat_tmp);
+            // A statement match on an Option<String> place reads its Some payload by
+            // reference. Materialize the existing Option<ref str> view for the decision tree.
+            let borrowed = allow_views && ty.to_key() == "option<string>" && me.option_string_place(&value, scope);
+            let ty = if borrowed { GType::from_key("option<@ref<str>>") } else { ty };
+            prefix.push(Stmt::Let(Let { ghost: false, borrowed, line, col, name: name.clone(),
+                mutable: false, ty: ty.to_key(), value, refine: None }));
+            components.push((name, ty));
+        };
+        match &m.scrutinee {
+            Expr::StructLit(lit) if lit.name == crate::gtype::TUPLE_PENDING => {
+                for f in &lit.fields {
+                    let mut probe = f.value.clone();
+                    let ty = self.match_scrutinee(&mut probe, scope)?;
+                    add(self, ty, f.value.clone());
+                }
+            }
+            s => {
+                let mut probe = s.clone();
+                let ty = self.match_scrutinee(&mut probe, scope)?;
+                let fields = crate::gtype::tuple_components(&ty.name).ok_or_else(|| terr(line, col,
+                    "tuple_pattern_type", format!("a tuple pattern needs a tuple, found {}", tn(&ty)), ""))?;
+                for (i, k) in fields.iter().enumerate() {
+                    let read = Expr::FieldAccess(FieldAccess { line, col, base: Box::new(s.clone()), field: i.to_string(), ty: None });
+                    add(self, GType::from_key(k), read);
+                }
+                if !is_plain_place(s) {
+                    self.pat_tmp += 1;
+                    let name = format!("pruv_pat{}", self.pat_tmp);
+                    for st in &mut prefix {
+                        if let Stmt::Let(l) = st {
+                            if let Expr::FieldAccess(f) = &mut l.value { f.base = Box::new(pat_var(line, col, &name)); }
+                        }
+                    }
+                    prefix.insert(0, Stmt::Let(Let { ghost: false, borrowed: false, line, col, name, mutable: false,
+                        ty: ty.to_key(), value: s.clone(), refine: None }));
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        let mut patterns = Vec::new();
+        let mut arms = Vec::new();
+        let mut uses = Vec::new();
+        for (k, a) in m.arms.iter().enumerate() {
+            let (l, c) = (a.line, a.col);
+            let slots = match a.ctor.as_str() {
+                "@product" if a.pats.is_empty() => a.binders.iter().map(|b| SubPat::decode(b)).collect::<Vec<_>>(),
+                "_" => vec![SubPat::Wild; components.len()],
+                "()" => {
+                    let Some(Some(TuplePat::Tuple(_, _, ps))) = a.pats.first() else {
+                        return Err(terr(l, c, "tuple_pattern_type", "expected a tuple pattern", ""));
+                    };
+                    ps.iter().map(|p| match p {
+                        TuplePat::Bind(_, _, n, false) => Ok(SubPat::Bind(n.clone())),
+                        TuplePat::Wild => Ok(SubPat::Wild),
+                        _ => Err(terr(l, c, "tuple_pattern_type", "a refutable tuple match takes flat component patterns", "")),
+                    }).collect::<Res<Vec<_>>>()?
+                }
+                _ => return Err(terr(l, c, "tuple_pattern_type", "expected a tuple pattern or wildcard", "")),
+            };
+            if slots.len() != components.len() {
+                return Err(terr(l, c, "tuple_pattern_type", format!("the pattern has {} components but the tuple has {}",
+                    slots.len(), components.len()), ""));
+            }
+            let mut row = PRow { tests: Vec::new(), binds: Vec::new(), arm: k };
+            let mut names = Vec::new();
+            let mut used = HashSet::new();
+            pat_names_stmts(&a.body, &mut used);
+            let declared = body_decls(&a.body);
+            for (pat, (name, ty)) in slots.iter().zip(&components) {
+                if matches!(pat, SubPat::At(..)) {
+                    return Err(terr(l, c, "tuple_pattern_type",
+                        "a tuple component takes a binder, wildcard, literal or constructor", ""));
+                }
+                product_names(pat, &mut names);
+                if matches!(pat, SubPat::Bind(_)) && ty.int_width().is_none() && *ty != boolt() {
+                    return Err(terr(l, c, "tuple_pattern_owned", format!("a tuple binder cannot bind {}", tn(ty)), ""));
+                }
+                row.add(name.clone(), ty.clone(), pat.clone());
+            }
+            let mut unique = HashSet::new();
+            for name in names {
+                if !unique.insert(name.clone()) || scope.contains_key(&name) || declared.contains(&name) {
+                    return Err(terr(l, c, "shadow", format!("{} is already defined", name), "use a new name"));
+                }
+                used.insert(name);
+            }
+            rows.push(row);
+            patterns.push(slots);
+            uses.push(used);
+            arms.push((l, c, None, a.ctor.clone(), Vec::new()));
+        }
+        let mut reached = vec![false; rows.len()];
+        let node = self.pat_compile(rows, &mut reached, &mut 4096, &mut Vec::new(), &arms, &uses,
+            &vec![false; arms.len()], line, col)?;
+        if let Some(k) = reached.iter().position(|b| !b) {
+            let arm = &m.arms[k];
+            if k + 1 != reached.len() || !is_else_arm(m, arm) {
+                return Err(terr(arm.line, arm.col, "unreachable_arm", "this arm can never match", ""));
+            }
+            if let Some(st) = arm.body.first() {
+                let (l, c) = st.position();
+                return Err(terr(l, c, "irrefutable_pattern", "the pattern matches every value", "bind the value with a match or a let"));
+            }
+            patterns.pop(); // the implicit fallthrough of an exhaustive if let has no decision-tree leaf
+        }
+        let groups = or_groups(&m.arms.iter().map(|a| a.body.as_slice()).collect::<Vec<_>>());
+        if groups.iter().enumerate().any(|(i, &g)| i != g) {
+            let positions = m.arms.iter().map(|a| (a.line, a.col)).collect::<Vec<_>>();
+            tree_or_types(&node, &groups, &vec![Vec::new(); m.arms.len()], &positions)?;
+        }
+        // Stable Rust patterns cannot destructure through Box. The checked decision
+        // tree uses ordinary single-enum matches, whose payload lowering handles Box.
+        fn boxed_pattern(p: &SubPat, boxed: &HashSet<(String, Option<String>)>) -> bool {
+            match p {
+                SubPat::Variant(en, ctor, subs) => en.as_ref().is_some_and(|name| boxed.contains(&(name.clone(), Some(ctor.clone()))))
+                    || subs.iter().any(|sub| boxed_pattern(sub, boxed)),
+                SubPat::At(_, sub) => boxed_pattern(sub, boxed),
+                _ => false,
+            }
+        }
+        if allow_views && !self.boxed_decls.is_empty()
+            && patterns.iter().flatten().any(|p| boxed_pattern(p, &self.boxed_decls)) {
+            return Ok((prefix, node));
+        }
+        let mut leaves = vec![None; patterns.len()];
+        product_leaves(&node, &mut Vec::new(), &mut leaves);
+        let arms = patterns.into_iter().zip(leaves).map(|(patterns, leaf)| {
+            let (path, renames) = leaf.expect("every product arm is reachable");
+            ProductArm { path, patterns, renames }
+        }).collect();
+        let Stmt::Let(first) = &prefix[0] else { unreachable!("product input") };
+        self.products.push(ProductShape { first: first.name.clone(), columns: components.len(),
+            whole: prefix.len() != components.len(), literal: matches!(&m.scrutinee, Expr::StructLit(l) if l.name == crate::gtype::TUPLE_PENDING),
+            arms });
+        Ok((prefix, node))
+    }
+
     /// P8: `match t { (a, b) => { B } }` is the destructuring `if true { let tmp: T = t; let a = tmp.0; ..; B }`
     /// (one shape, one arm; the components follow the match-pattern rule of `lower_arm_pat`).
     fn tuple_match(&mut self, m: &Match, scope: &Scope) -> Res<Stmt> {
@@ -8403,8 +8565,8 @@ impl Checker {
         let (args, ret): (usize, GType) = match n.as_str() {
             "f64" => (1, f64t()),
             "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" => (1, boolt()),
-            "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" => (1, f64t()),
-            "f64_min" | "f64_max" => (2, f64t()),
+            "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_round" => (1, f64t()),
+            "f64_pow" | "f64_min" | "f64_max" => (2, f64t()),
             "f64_clamp" => (3, f64t()),
             // SD-LANG-3 R-6z1-11: Rust f64::from_bits over a u64 (total; NaN payloads are not observable)
             "f64_from_bits" => (1, f64t()),
@@ -8736,17 +8898,14 @@ impl Checker {
                         }
                         Ok(boolt())
                     }
-                    "&&" | "||" => {
-                        self.expect(&mut x.left, &boolt(), scope, c, Some("a boolean operation"))?;
-                        self.expect(&mut x.right, &boolt(), scope, c, Some("a boolean operation"))?;
-                        Ok(boolt())
-                    }
-                    "==>" => {
-                        if !c {
+                    "&&" | "||" | "==>" => {
+                        if op == "==>" && !c {
                             return Err(terr(x.line, x.col, "contract_only", "==> is only allowed in contracts", ""));
                         }
                         self.expect(&mut x.left, &boolt(), scope, c, Some("a boolean operation"))?;
-                        self.expect(&mut x.right, &boolt(), scope, c, Some("a boolean operation"))?;
+                        self.with_x_guard(&x.left, op != "||", c, |ck| {
+                            ck.expect(&mut x.right, &boolt(), scope, c, Some("a boolean operation"))
+                        })?;
                         Ok(boolt())
                     }
                     _ => Err(terr(x.line, x.col, "internal", "unknown expression", "")),
@@ -9057,6 +9216,15 @@ impl Checker {
         }
     }
 
+    fn with_x_guard<T>(&mut self, cond: &Expr, truth: bool, contract: bool,
+                       check: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let saved = self.x_guards.len();
+        if contract { x_tag_guards(cond, truth, &mut self.x_guards); }
+        let result = check(self);
+        self.x_guards.truncate(saved);
+        result
+    }
+
     /// P9a-3: a value `if`. The condition is bool; with `want` every arm is checked against it, otherwise the first
     /// arm that is not a bare literal fixes the type. A result type that owns storage takes only fresh arms (a call,
     /// a literal, a `move` or a constructor), so the value is new on either path, like a call result.
@@ -9069,15 +9237,15 @@ impl Checker {
         self.expect(cond, &boolt(), scope, c, None)?;
         let t = match want {
             Some(w) => w.clone(),
-            None if bare_lit(then) && !bare_lit(els) => self.expr(els, scope, c)?,
-            None => self.expr(then, scope, c)?,
+            None if bare_lit(then) && !bare_lit(els) => self.with_x_guard(cond, false, c, |ck| ck.expr(els, scope, c))?,
+            None => self.with_x_guard(cond, true, c, |ck| ck.expr(then, scope, c))?,
         };
-        for arm in [&mut *then, &mut *els] {
+        for (arm, truth) in [(&mut *then, true), (&mut *els, false)] {
             // LG7-12 (R-6g8-3): a result arm of a static text local's value is static text too
             self.static_lit = st && matches!(arm, Expr::StrLit(_));
             self.static_arms = st && crate::codegen::static_select(arm);
             self.want_alloc(arm, &t); // `alloc` takes the arm type, as in a `let`
-            let r = self.expect(arm, &t, scope, c, None);
+            let r = self.with_x_guard(cond, truth, c, |ck| ck.expect(arm, &t, scope, c, None));
             self.static_lit = false;
             self.static_arms = false;
             r?;
@@ -9117,6 +9285,11 @@ impl Checker {
             return Err(terr(line, col, "value_branch_context", "a value `match` is not allowed in a contract",
                 "write the cases with `is` tests and `==>`"));
         }
+        // Type inference may revisit a checked arm. Its internal binding already holds
+        // the type of the checked body and is never a source-level variant pattern.
+        if ValueMatch::product_binding(call).is_some() {
+            if let Some(ty) = &call.ty { return Ok(GType::from_key(ty)); }
+        }
         if matches!(call.args.first(), Some(Expr::Call(x)) if x.name == "vec_pop_front" && !self.funcs.contains_key(&x.name)) {
             return Err(terr(line, col, "foreign_contract", "vec_pop_front is only allowed as a direct match scrutinee", ""));
         }
@@ -9132,13 +9305,41 @@ impl Checker {
         guards_without_inout(&vguards)?;
         let any_guard = guarded.iter().any(|g| *g);
         if any_guard {
-            if let Some(k) = varms.iter().position(|a| slice_arm_shape(&a.ctor).is_some() || a.ctor == "()") {
+            if let Some(k) = varms.iter().position(|a| slice_arm_shape(&a.ctor).is_some() || matches!(a.ctor.as_str(), "()" | "@product")) {
                 return Err(terr(vals[k].line(), vals[k].col(), "match_guard",
                     "a match guard follows a variant, literal or `_` pattern; a slice or tuple pattern has none",
                     "test the condition with a value `if` in the arm"));
             }
         }
-        if varms.iter().any(|a| slice_arm_shape(&a.ctor).is_some() || a.ctor == "()") {
+        if varms.iter().any(|a| a.ctor == "@product") {
+            let mut m = ValueMatch::as_match(call);
+            for (arm, source) in m.arms.iter_mut().zip(&varms) { arm.pats = source.pats.clone(); }
+            let (prefix, node) = self.product_tree(&m, scope, false)?;
+            let count = vals.len();
+            let mut scoped = scope.clone();
+            let mut inputs = Vec::new();
+            for st in prefix {
+                let Stmt::Let(mut l) = st else { unreachable!("product input") };
+                let ty = GType::from_key(&l.ty);
+                if self.value_branch_kind(&ty) != Some(false) {
+                    return Err(terr(line, col, "tuple_pattern_owned", "a value tuple pattern reads copied components", ""));
+                }
+                self.expect(&mut l.value, &ty, &scoped, false, None)?;
+                scoped.insert(l.name.clone(), Entry { ty, mutable: false, kind: "local" });
+                inputs.push(l);
+            }
+            let mut body = pat_value(&node, &m.scrutinee, &vals, &vec![Vec::new(); count], &vguards, line, col)?;
+            let ty = self.value_relowered(&mut body, want, &scoped, c, stat)?;
+            for input in inputs.into_iter().rev() {
+                body = ValueMatch::expr(line, col, input.value, vec![(ValueArm {
+                    enum_name: None, ctor: "@bind".into(), binders: vec![input.name], pats: Vec::new(),
+                }, body)]);
+                set_ty(&mut body, &ty);
+            }
+            *e = body;
+            return Ok(ty);
+        }
+        if varms.iter().any(|a| slice_arm_shape(&a.ctor).is_some() || matches!(a.ctor.as_str(), "()" | "@product")) {
             // P9a-6c: slice arms and a top-level tuple arm read the scrutinee place in the arm value
             return self.value_place_match(e, want, scope, c, stat);
         }
@@ -10833,7 +11034,11 @@ impl Checker {
         self.x_busy.insert(n.to_string());
         let scope: Scope = f.pnames.iter().zip(f.params.iter())
             .map(|(p, t)| (p.clone(), Entry { ty: t.clone(), mutable: false, kind: "param" })).collect();
-        let t = self.x_walk(line, col, n, f, &mut raw, scope, HashMap::new())?;
+        // A memoized template has its own parameter bindings and evaluation context.
+        let guards = std::mem::take(&mut self.x_guards);
+        let t = self.x_walk(line, col, n, f, &mut raw, scope, HashMap::new());
+        self.x_guards = guards;
+        let t = t?;
         self.x_busy.remove(n);
         self.x_memo.insert(n.to_string(), t.clone());
         Ok(t)
@@ -12081,11 +12286,11 @@ impl Checker {
                 // inlines it: opaque_inline)
                 self.x_edge(&n);
                 e.opaque_c = true;
-                if f.pred && e.args.iter().any(|arg| !x_total_value(arg)) {
+                if f.pred && e.args.iter().any(|arg| !x_total_value(arg, &self.x_guards)) {
                     let tpl = &self.x_memo[&n];
                     let mut body = Expr::Call(e.clone());
                     set_ty(&mut body, &f.ret);
-                    self.x_pending = Some(x_eager_actuals(tpl, &f, e, body)?);
+                    self.x_pending = Some(x_eager_actuals(tpl, &f, e, body, &self.x_guards)?);
                 }
                 return Ok(substitute(&f.ret, &m));
             }
@@ -12126,7 +12331,7 @@ impl Checker {
                 }
             }
             let x = x_instantiate(&tpl, &f.pnames, &e.args, line, col);
-            let x = x_eager_actuals(&tpl, &f, e, x)?;
+            let x = x_eager_actuals(&tpl, &f, e, x, &self.x_guards)?;
             self.x_pending = Some(x);
             return Ok(substitute(&f.ret, &m));
         }
@@ -12169,24 +12374,41 @@ fn x_names(e: &Expr, names: &mut HashSet<String>) {
     }
 }
 
-fn x_total_value(e: &Expr) -> bool {
+fn x_tag_guards(cond: &Expr, truth: bool, out: &mut Vec<Expr>) {
+    match cond {
+        Expr::Unary(u) if u.op == "!" => x_tag_guards(&u.operand, !truth, out),
+        Expr::Binary(b) if (truth && b.op == "&&") || (!truth && b.op == "||") => {
+            x_tag_guards(&b.left, truth, out);
+            x_tag_guards(&b.right, truth, out);
+        }
+        Expr::IsVariant(_) if truth => out.push(cond.clone()),
+        Expr::Call(c) if truth && c.name == "is_some" => out.push(cond.clone()),
+        _ => {}
+    }
+}
+
+fn x_total_value(e: &Expr, guards: &[Expr]) -> bool {
     match e {
         Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) => true,
-        Expr::Call(c) if c.name == "len" => matches!(c.args.as_slice(), [arg] if x_total_value(arg)),
+        Expr::Call(c) if c.name == "len" => matches!(c.args.as_slice(), [arg] if x_total_value(arg, guards)),
+        Expr::VariantField(f) => guards.iter().any(|g| matches!(g, Expr::IsVariant(v)
+            if v.enum_name == f.enum_name && v.variant == f.variant && same_place(&v.value, &f.value))),
+        Expr::Call(c) if c.name == "some_val" => guards.iter().any(|g| matches!(g, Expr::Call(v)
+            if v.name == "is_some" && same_place(&v.args[0], &c.args[0]))),
         Expr::Ctor(_) | Expr::EnumCtor(_) | Expr::StructLit(_) | Expr::FieldAccess(_) =>
-            crate::refine::kids(e).into_iter().all(x_total_value),
+            crate::refine::kids(e).into_iter().all(|e| x_total_value(e, guards)),
         _ => false,
     }
 }
 
 // A reflexive scalar comparison forces the actual's domain check. Its false arm
 // is unreachable, so a typed constant suffices without duplicating the body.
-fn x_eager_actuals(tpl: &Expr, f: &FuncInfo, call: &Call, mut body: Expr) -> Res<Expr> {
+fn x_eager_actuals(tpl: &Expr, f: &FuncInfo, call: &Call, mut body: Expr, guards: &[Expr]) -> Res<Expr> {
     let (line, col) = (call.line, call.col);
     let mut used = HashSet::new();
     x_eager_names(tpl, &mut used);
     for (name, arg) in f.pnames.iter().zip(&call.args).rev() {
-        if used.contains(name) || x_total_value(arg) { continue; }
+        if used.contains(name) || x_total_value(arg, guards) { continue; }
         let ty = expr_ty(arg).as_deref().map(GType::from_key);
         if !ty.is_some_and(|t| t == boolt() || t.args.is_empty() && crate::intwidth::of(&t.name).is_some()) {
             return Err(terr(line, col, "call_in_contract",
@@ -13142,6 +13364,42 @@ fn pat_names_node(n: crate::foreign_shim::Node<'_>, out: &mut HashSet<String>) {
 }
 
 /// The names a match sub-pattern slot binds (nested variants included).
+/// Record one path per source arm. Branch indices follow the emitted if/match,
+/// including the branch swap used for a negative boolean test.
+fn product_leaves(node: &PNode, path: &mut Vec<usize>, leaves: &mut [Option<(Vec<usize>, Vec<(String, String)>)>]) {
+    let mut descend = |index, child: &PNode| {
+        path.push(index);
+        product_leaves(child, path, leaves);
+        path.pop();
+    };
+    match node {
+        PNode::Leaf(k, binds) => {
+            if leaves[*k].is_none() {
+                leaves[*k] = Some((path.clone(), binds.iter().filter(|(n, v, _)| n != v)
+                    .map(|(n, v, _)| (v.clone(), n.clone())).collect()));
+            }
+        }
+        PNode::Test(_, lit, yes, no) => {
+            let a = usize::from(*lit == SubPat::Bool(false));
+            descend(a, yes);
+            descend(1 - a, no);
+        }
+        PNode::Match(_, arms) => {
+            for (i, (_, _, _, child)) in arms.iter().enumerate() { descend(i, child); }
+        }
+        PNode::Guard(..) => unreachable!("tuple guards are rejected"),
+    }
+}
+
+fn product_names(p: &SubPat, out: &mut Vec<String>) {
+    match p {
+        SubPat::Bind(n) => out.push(n.clone()),
+        SubPat::At(n, q) => { out.push(n.clone()); product_names(q, out); }
+        SubPat::Variant(_, _, ps) => ps.iter().for_each(|p| product_names(p, out)),
+        _ => {}
+    }
+}
+
 pub(crate) fn pat_slot_names(slot: &str, out: &mut HashSet<String>) {
     fn go(p: &crate::ast::SubPat, out: &mut HashSet<String>) {
         match p {
@@ -13690,7 +13948,7 @@ fn tree_or_types(node: &PNode, groups: &[usize], tuples: &[Vec<(String, TuplePat
 /// P9a-8: renames every `(from, to)` pair at once in statements (through a fresh intermediate name, so a pair whose
 /// `to` is another pair's `from` is not renamed twice). Only uses are renamed: the caller rejects a body that declares
 /// `from` again (`body_decls`, type/shadow).
-fn rename_stmts_all(stmts: &mut [Stmt], pairs: &[(String, String)]) {
+pub(crate) fn rename_stmts_all(stmts: &mut [Stmt], pairs: &[(String, String)]) {
     let mids: Vec<String> = (0..pairs.len()).map(|i| format!("pruv\u{1}ren{}", i)).collect();
     for ((from, _), mid) in pairs.iter().zip(&mids) {
         rename_stmts(stmts, from, mid);

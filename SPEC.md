@@ -340,7 +340,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     stays one even when the body folds to a constant; a run-time check evaluates `R` once (also for a `bool` callee).
     An argument keeps its own contract domain even when the expanded body reads it only in an unselected branch: it is evaluated
     first (an integer or `bool` argument). Field reads from total values and constructors with total operands
-    are always defined. Other potentially undefined non-scalar arguments without a guaranteed read are
+    are always defined. A matching `is_variant(place, E::V)` or `is_some(place)` in the application's
+    guard establishes the domain of `variant_field(place, E::V, field)` or `some_val(place)` respectively.
+    This applies on the right of a short-circuit operator and in the selected branch of a value `if`.
+    Other potentially undefined non-scalar arguments without a guaranteed read are
     `type/call_in_contract`. With `--no-verify` a host-entry run-time check that reaches the
     application outside `R` stops with `pruv: requires undefined` (exit 101) on both back ends. A code call proves `R`
     first, so it gets the body fact too (R-6-1), except a `bool` callee whose body calls a bit builtin: it keeps only
@@ -6827,16 +6830,19 @@ variants (R-6u-5).
   [runtime](tests/runtime/g4_lg25_const_fields/root.pruv).
 
 - R-6u-1 **Tuple patterns in arms.** A match arm binds a tuple payload by components: `Some((a, b))`, `Ok((a, _))`,
-  `E::V((x, (y, _)))`, and a top-level `match t { (a, b) => { .. } }` over a tuple value (one arm, the whole
-  product). `E::V((a, b))` reads one tuple field; `E::V(a, b)` reads two fields. Each binder equals its component
-  and `_` skips one. The pattern has one binder or `_` per component and the payload must be a tuple
+  `E::V((x, (y, _)))`, and a top-level `match t { (a, b) => { .. } }` over a tuple value. `E::V((a, b))` reads one tuple field; `E::V(a, b)` reads two fields. Each binder equals its component
+  and `_` skips one. A top-level tuple match may also test integer literals, booleans and enum variants
+  in component positions. A statement match on two `Option<String>` fields reads their payloads as borrowed text.
+  It evaluates the scrutinee once, takes the first matching arm and requires
+  the arms together to cover every possible tuple (`type/match_arms`). For example,
+  `match (a, b) { (true, 0) => 1, (_, n) => n }` is exhaustive. A tuple pattern must match the arity of the tuple
   (`type/tuple_pattern_type`); constructor arity stays `type/match_arity` and a repeated or outer name is
   `type/shadow`. Components bound by a pattern are integers, `bool` or `char` (`type/tuple_pattern_owned`); bind the
   payload and destructure it with a `let` (R-6s-2, R-6s-3) for owned components. Tests:
   [accept](tests/spec/p8_tuple_arm_accept.pruv), [reject](tests/spec/p8_tuple_arm_reject.pruv),
   [owned](tests/spec/p8_tuple_arm_owned.pruv), [false contract](tests/spec/p8_tuple_arm_reject_contract.pruv),
   [Some](tests/spec/p8_tuple_arm_some.pruv), [enum](tests/spec/p8_tuple_arm_enum.pruv),
-  [top level](tests/spec/p8_tuple_arm_top.pruv), [runtime](tests/runtime/p8_rt_tuple_arm.pruv).
+  [top level](tests/spec/p8_tuple_arm_top.pruv), [refutable components](tests/spec/lang36_tuple_patterns.pruv), [runtime](tests/runtime/p8_rt_tuple_arm.pruv).
 - R-6u-2 **`if let`.** `if let P = e { A } else { B }` evaluates `e` once and runs `A` with the pattern's binders
   when `e` matches `P` (a constructor of `Option`, `Result` or a user enum, with tuple patterns as in R-6u-1), and
   `B` otherwise; `else` is optional and `else if ..` chains. It checks as the full `match` whose other variants run
@@ -7115,12 +7121,12 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   integer or `bool` (R-6u-8); the arms cover every case
   (`type/match_arms`, also for a value `match` with no arms). An arm value is a block
   holding exactly one expression, or a bare expression followed by `,` or the closing `}` (`parse/syntax`). Tuple
-  patterns (R-6u-1: `Some((a, b))`, nested `Ok((a, (c, _)))`, `E::V((_, h))`, or one top `(a, b) =>` arm over a
+  patterns (R-6u-1: `Some((a, b))`, nested `Ok((a, (c, _)))`, `E::V((_, h))`, or top-level tuple arms over a
   tuple) and slice arms (R-6u-4 and R-6t-4 on a fixed array) are accepted with the statement rules and codes; each
   binder reads its component or element, a slice arm is a length test tried in order (each read is proved under its
   arm's test), and a named rest is read by `len(rest)`, `rest[i]` (proved against the rest view, `0 <= i <
   len(rest)`; an index that calls a function is `type/match_type`, as it is read by the test and the read) and as an
-  array argument. A binder that a nested value `match` in its arm binds again is `type/shadow`. A slice or tuple-arm
+  array argument. A binder that a nested value `match` in its arm binds again is `type/shadow`. A refutable tuple match accepts a tuple expression of copied components. A slice or irrefutable tuple-arm
   scrutinee is a place: a local, a parameter or a field path rooted at one (`type/match_type`; bind a call result
   with a `let`), so a nested value `match` on a rest binder is `type/match_type` too (use a `match` statement). A
   tuple pattern inside a nested variant pattern (`Some(Ok((a, b)))`) is `parse/value_match_pattern`, in both forms.
@@ -7723,6 +7729,14 @@ and R-6z1-7.
   [negative tie](tests/spec/r6z1_14_round_neg_tie.pruv), [LLVM intrinsics](tests/spec/r6z1_14_floor_round_llvm.pruv),
   [reserved name](tests/must_reject/r6z1_14_reserved_round.pruv),
   [reserved name in a module](tests/must_reject/g4_r6z1_14_reserved_round/root.pruv).
+- R-6z1-15 **Power and square root.** The pure builtins `f64_pow(x: f64, y: f64) -> f64` and
+  `f64_sqrt(x: f64) -> f64` are available in code and contracts. Rust emits `x.powf(y)` and `x.sqrt()`;
+  LLVM emits `llvm.pow.f64` and `llvm.sqrt.f64`. Power follows the target's Rust `powf` precision.
+  The prover treats power as one uninterpreted function of two FP64 values. Identical FP inputs give the
+  same FP result, including its NaN classification. No numeric identity, finite range, sign or NaN
+  propagation is assumed. IEEE equality still compares NaN unequal to itself and signed zeros equal.
+  Square root uses IEEE binary64 square root rounded to nearest, ties to even. Tests:
+  [proof and runtime](tests/spec/lang36_f64_math.pruv), [unproved power identity](tests/spec/lang36_pow_opaque.pruv).
 
 ## 6z2. Search and sort (P19)
 
@@ -8503,7 +8517,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/loop_label_unknown` | type | a `break`/`continue` label that no enclosing loop has (R-6r-2) |
 | `type/match_arity` | type | a match arm binds the wrong number of fields |
 | `type/match_arms` | type | match arms that are missing or repeated; a slice length no arm takes or a slice arm earlier arms cover (R-6u-4); a case no pattern arm takes (R-6u-6) |
-| `type/match_type` | type | a match on a value that is not Option, Result or an enum (or an array place with slice arms); slice arms on a target that is not an array place, or mixed with other arms (R-6u-4); literal arms of a value `match` on a narrow-integer scrutinee that is not a place (R-6u-8); slice arms or a top tuple arm of a value `match` on a scrutinee that is not a place (R-6w-5); a constructor of another type in a payload pattern (R-6u-6); a value `match` that starts with a guard on a scrutinee that is not a place (R-6u-11) |
+| `type/match_type` | type | a match on a value that is not Option, Result or an enum (or an array place with slice arms); slice arms on a target that is not an array place, or mixed with other arms (R-6u-4); literal arms of a value `match` on a narrow-integer scrutinee that is not a place (R-6u-8); slice arms or an irrefutable tuple arm of a value `match` on a scrutinee that is not a place (R-6w-5); a constructor of another type in a payload pattern (R-6u-6); a value `match` that starts with a guard on a scrutinee that is not a place (R-6u-11) |
 | `type/method_name_clash` | type | an impl function named like a variant of its enum (R-6x-1) |
 | `type/method_receiver` | type | a method call whose receiver has no known static type, or an `inout self` method on a receiver that is not a place (R-6x-3) |
 | `type/lemma_argument` | type | an argument of a `lemma fn` call that is not a place, integer or bool literal, operator or `len(..)` (R-6o-7) |

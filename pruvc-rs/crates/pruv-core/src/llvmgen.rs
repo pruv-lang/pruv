@@ -2548,6 +2548,8 @@ pub struct Mod {
     /// LG-25: some `string_push_int` / `_pad` calls @pruv_i64_text (DECLS_INT_TEXT, defined only then)
     int_text: bool,
     float_intrinsics: bool,
+    pow_used: bool,
+    sqrt_used: bool,
     floor_used: bool,
     copysign_used: bool,
     f64_text: bool,
@@ -2650,6 +2652,8 @@ impl Mod {
             parse_i64: false,
             int_text: false,
             float_intrinsics: false,
+            pow_used: false,
+            sqrt_used: false,
             floor_used: false,
             copysign_used: false,
             f64_text: false,
@@ -8436,6 +8440,15 @@ impl<'a> FnGen<'a> {
     /// marker `@arm_value(ek)`, which stores the owned arm value into a result slot, so only the chosen arm runs and
     /// its temporaries end inside the arm. The joined value is handled as for a value `if`.
     fn value_match(&mut self, x: &Call, owned: bool, view: bool) -> R<V> {
+        if let Some(name) = crate::ast::ValueMatch::product_binding(x) {
+            // Product inputs are copied values. Keep each one in SSA throughout the remaining columns and arms.
+            let value = self.ev(&x.args[0], false)?;
+            self.push_scope();
+            self.scopes.last_mut().unwrap().names.insert(name.to_owned(), Bind::Ssa(value));
+            let body = if view { self.ev_view_if(&x.args[1]) } else { self.ev(&x.args[1], owned) };
+            self.pop_scope()?;
+            return body;
+        }
         let ty = need_ty(&x.ty)?;
         let kind = vkind(&ty);
         let slot = self.new_slot("vmatch", &ty)?;
@@ -8937,7 +8950,7 @@ impl<'a> FnGen<'a> {
     fn float_call(&mut self, call: &Call, contract: bool) -> R<Option<V>> {
         let name = call.name.as_str();
         if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_abs" | "f64_fract"
-            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_round") {
+            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_round" | "f64_pow" | "f64_sqrt") {
             return Ok(None);
         }
         let args = call.args.iter().map(|e| if contract { self.cev(e) } else { self.ev(e, false) })
@@ -8956,6 +8969,14 @@ impl<'a> FnGen<'a> {
                 if !contract { return Ok(Some(V::new(vkind("u64"), bits))); }
                 kind = Kind::I128;
                 format!("zext i64 {bits} to i128")
+            }
+            "f64_pow" => {
+                self.m.pow_used = true;
+                format!("call double @llvm.pow.f64(double {x}, double {})", args[1].a)
+            }
+            "f64_sqrt" => {
+                self.m.sqrt_used = true;
+                format!("call double @llvm.sqrt.f64(double {x})")
             }
             "f64_floor" => {
                 self.m.floor_used = true;
@@ -13668,7 +13689,7 @@ type Var9<'t> = (Option<&'t str>, Option<usize>, &'t [FieldDecl]);
 
 /// A function that stands in for `None` (the helper generators have no function): never read by the helper code.
 fn dummy_fn() -> Function {
-    Function { borrow_from: None, borrowed_result: false,
+    Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
         line: 0,
         col: 0,
         name: String::new(),
@@ -17205,6 +17226,12 @@ fn gen_llvm_body(
             g6decls.push('\n');
         }
     }
+    if m.pow_used {
+        chunks.push("declare double @llvm.pow.f64(double, double)".into());
+    }
+    if m.sqrt_used {
+        chunks.push("declare double @llvm.sqrt.f64(double)".into());
+    }
     if m.floor_used {
         chunks.push("declare double @llvm.floor.f64(double)".into());
     }
@@ -17387,7 +17414,7 @@ mod tests {
     fn fn_gen_labels_and_guard() {
         let tt = TypeTable::new(&[]);
         let funcs: HashMap<String, &Function> = HashMap::new();
-        let f = Function { borrow_from: None, borrowed_result: false,
+        let f = Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
             line: 1,
             col: 1,
             name: "f".into(),
@@ -17414,7 +17441,7 @@ mod tests {
     fn opt_prog() -> Program {
         Program { traits: Default::default(),
             types: vec![],
-            functions: vec![Function { borrow_from: None, borrowed_result: false,
+            functions: vec![Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
                 line: 1,
                 col: 1,
                 name: "f".into(),

@@ -1,0 +1,5 @@
+fn get(inout x: i64) -> i64 { return x; }
+fn f() -> i64 {
+  let mut n: i64 = 1;
+  match (get(inout n), n) { (1, x) => { return x; } _ => { return 0; } }
+}

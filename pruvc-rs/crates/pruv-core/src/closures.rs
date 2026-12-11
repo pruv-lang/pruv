@@ -98,6 +98,7 @@ pub(crate) fn call(line: i64, col: i64, n: &str, args: Vec<Expr>) -> Expr {
 fn generated(base: &Function, name: String, params: Vec<Param>, ret: String,
     body: Option<Vec<Stmt>>, line: i64, col: i64) -> Function {
     Function {
+        products: Vec::new(),
         line,
         col,
         name,
