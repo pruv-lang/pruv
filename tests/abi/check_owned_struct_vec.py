@@ -170,6 +170,50 @@ def check_nested_reader(work, compiler):
 
     assert "second_thread__hv_n0_" in definition("passed_whole__hv__pruv_body")
 
+    review = ROOT / "tests/runtime/gapfix36_rt_results.pruv"
+    subprocess.run([compiler, review, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "review.rs"], check=True)
+    bindings = (work / "review.rs").read_text()
+    assert "pub fn review_data(" in bindings and "pub fn log_tail(" in bindings
+    assert "MaybeUninit" in bindings.split("pub fn review_data(", 1)[1].split("pub fn", 1)[0]
+
+    # The raw entry existed before native narrow results. Keep one word per u8 for its callers.
+    mixed = work / "gapfix37_mixed.pruv"
+    mixed.write_text("""pub struct Bytes { a: u8, b: u8, text: String }
+pub fn bytes(xs: Vec<i64>) -> Bytes ! alloc {
+    return Bytes { a: 3, b: 7, text: string_from("ab") };
+}
+pub enum Status { Idle, Code(n: i64) }
+pub struct Check { name: String }
+pub struct Counts { n: i64 }
+pub struct Review { checks: Vec<Check>, counts: Counts, status: Status }
+pub fn mixed() -> Review ! alloc {
+    return Review { checks: vec_new::<Check>(), counts: Counts { n: 5 }, status: Status::Code(9) };
+}
+""")
+    subprocess.run([compiler, mixed, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "mixed.rs"], check=True)
+    ir = ll.read_text()
+    words = definition("pruv_abi_bytes")
+    assert "zext i8" in words and "getelementptr inbounds i64" in words, words
+    subprocess.run(["clang", "-O2", "-c", ll, "-o", work / "mixed.o"], check=True)
+    caller = work / "mixed_caller.rs"
+    caller.write_text("""mod mixed;
+fn main() {
+    let r = mixed::mixed();
+    assert!(r.checks.is_empty());
+    assert_eq!(r.counts.n, 5);
+    assert!(matches!(r.status, mixed::Status::Code(9)));
+}
+""")
+    exe = work / "mixed_caller"
+    subprocess.run([RUSTC, "--edition=2021", caller, "-o", exe, "-C", f"link-arg={work / 'mixed.o'}",
+                    "-C", f"link-arg={work / 'rt.o'}"], check=True)
+    subprocess.run([exe], check=True)
+    subprocess.run([compiler, mixed, "--backend", "rust", "--emit", "rs", "-o", work / "mixed.rs"], check=True)
+    subprocess.run([RUSTC, "--edition=2021", caller, "-o", exe], check=True)
+    subprocess.run([exe], check=True)
+
     # Distinct arm scopes may reuse a name. The root optimization keys by name,
     # so a statement binder shadowed by a value-match binder must stay mirrored.
     shadow = work / "shadow.pruv"

@@ -1162,6 +1162,7 @@ must_reject|must_reject/gapfix33_vec_binder_use_after.pruv	2 cases: exit 2	llvm=
 must_reject|must_reject/gapfix34_audit_enum_payload_vec_enum.pruv	2 cases: exit 2	llvm=704e9510f521	rust=704e9510f521
 must_reject|must_reject/gapfix34_enum_vec_string_payload.pruv	2 cases: exit 2	llvm=57f788dbaef1	rust=57f788dbaef1
 must_reject|must_reject/gapfix34_inout_option_string.pruv	2 cases: exit 2	llvm=b6ebde25f5f7	rust=cc8b5a60117f
+must_reject|must_reject/gapfix37_map_capacity.pruv	2 cases: exit 2	llvm=a345ea2ed252	rust=a345ea2ed252
 must_reject|must_reject/gapfix5b2_insert_invariant.pruv	2 cases: exit 2	llvm=1e775eb32cb4	rust=1e775eb32cb4
 must_reject|must_reject/gapfix5b2_pop_view.pruv	2 cases: exit 2	llvm=3dab0b89f616	rust=3dab0b89f616
 must_reject|must_reject/gapfix5b2_reassign_view.pruv	2 cases: exit 2	llvm=3dab0b89f616	rust=3dab0b89f616
@@ -2132,7 +2133,6 @@ must_reject|must_reject/r6p_13_result_string.pruv	2 cases: exit 2	llvm=5834d759b
 must_reject|must_reject/r6p_14_struct_vec_inout.pruv	2 cases: exit 2	llvm=f674100f0164	rust=f674100f0164
 must_reject|must_reject/r6p_21_fixed.pruv	2 cases: exit 2	llvm=0b7b8b21a0ad	rust=0b7b8b21a0ad
 must_reject|must_reject/r6p_21_generic.pruv	2 cases: exit 2	llvm=8554279ce54d	rust=8554279ce54d
-must_reject|must_reject/r6p_21_illegal_holder.pruv	2 cases: exit 2	llvm=c594fa03d358	rust=c594fa03d358
 must_reject|must_reject/r6p_21_nested_result_payload.pruv	2 cases: exit 2	llvm=aab68ac8e705	rust=aab68ac8e705
 must_reject|must_reject/r6p_21_recursive.pruv	2 cases: exit 2	llvm=3d7d3e6a6ee8	rust=3d7d3e6a6ee8
 must_reject|must_reject/r6p_23_false_bound.pruv	2 cases: exit 2	llvm=a2cb9948d697	rust=a2cb9948d697
@@ -3675,7 +3675,7 @@ runtime|runtime/gapfix34_rt_option_nested_enum [--no-verify]	2 cases: exit 2	llv
 runtime|runtime/gapfix34_rt_option_nested_enum [default]	2 cases: exit 2	llvm=c44ebd3c48e9	rust=2c214b4b4f79
 runtime|runtime/gapfix34_rt_vec_requires [default]	2 cases: exit 2	llvm=ed4e911f7ecb	rust=e6c0dba4494b
 runtime|runtime/gapfix34_rt_vec_requires_bad [default]	2 cases: exit 2	llvm=ed4e911f7ecb	rust=e6c0dba4494b
-runtime|runtime/gapfix36_rt_results [default]	2 cases: exit 2	llvm=77eee52fb8d4	rust=48b50787c2a4
+runtime|runtime/gapfix36_rt_results [default]	2 cases: exit 2	llvm=2746ab700530	rust=42e02c77c17b
 runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=252136e8f803	rust=741390791cf7
 runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=879969d973d9	rust=7684d746a057
 runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=c19961defb5b	rust=2f72859f3950

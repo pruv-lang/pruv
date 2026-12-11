@@ -2514,7 +2514,9 @@ fn tree_count(t: Tree) -> i64
   LLVM copies plain records and clones records with owned storage into the reserved tail.
   [Record extension](tests/spec/lang37_extend_records.pruv).
 - An owned vector can start empty with room for `n` elements using
-  `vec_with_capacity::<T>(n)`, with allocation effect and a `usize` capacity bounded by 2^40.
+  `vec_with_capacity::<T>(n)`, with allocation effect and a `usize` capacity bounded by 2^40. The same capacity bound
+  and allocation effect apply to `map_with_capacity::<K, V>(n)` and `set_with_capacity::<K>(n)`.
+  Each creates an empty table with room for at least `n` distinct keys.
   Its initial length is zero. [Runtime examples](tests/spec/lang39_replace.pruv).
 - R-6e-19 **Reserving vector capacity.** `vec_reserve::<T>(inout P, n) -> ()` is a whole statement that
   needs `! alloc`; the place `P` and `T` follow R-6e-10. The verifier requires `0 <= n <= 2^40`
@@ -3111,7 +3113,10 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   The [record-vector](tests/runtime/gapfix31_rt_nested_hostview.pruv) and
   [enum-vector](tests/runtime/gapfix34_rt_hostview.pruv) runtime rows check both returned values and allocations.
   An entry result record with a value-only record field beside a vector of value enums uses the native
-  record result layout ([Fold result](tests/runtime/gapfix36_rt_results.pruv)).
+  record result layout. The same layout applies when the vector holds records with owned fields, or when
+  a flat record combines an owned string with a narrow integer and every scalar occupies a full 64-bit word. An optional result containing a plain child
+  record and a vector of records with owned text options uses the native tagged result layout
+  ([Fold, review and log tail results](tests/runtime/gapfix36_rt_results.pruv)).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
@@ -6130,13 +6135,13 @@ read by the checker, the verifier and both backends.
   their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
   R-6e-6 declaration restrictions still apply, except that (GAPFIX-19, LMAPPLAN117-G1) a record this rule lays out
   natively may hold an R-6e-6 nested-collection record (`A { labels: Vec<String> }`) as a direct field beside any field
-  form above, such as `Option<usize>` in the parent or the child, or a `Vec<R>` in the parent, not only beside the
+  form above, such as `Option<usize>` in the parent or the child, or a `Vec<R>` or `Vec<String>` in the parent, not only beside the
   holder-record field set ([runtime](tests/runtime/g19_rt_nested_record_entries.pruv)). Such a parent is then a holder
   record under every R-6e-6 holder rule: it may not be a direct field of another record or an `Option` / `Result`
   payload ([field](tests/must_reject/g19_native_holder_in_record.pruv),
   [option](tests/must_reject/g19_native_holder_option_result.pruv)).
   A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word
-  results. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
+  results, except for the layout-compatible full-word integer and String combination described above. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
   beside a String (`e: ExitCode` with `Code(n: i64)`) and also has an owned `Option` field (`Option<String>`): the word
   ABI carries such a field only in a result, so as a read or take parameter the record is native
   ([runtime](tests/runtime/g19_rt_value_enum_option_param.pruv)). GAPFIX-20 (GAPFIX19-S1): the word ABI has no form
@@ -6203,7 +6208,7 @@ read by the checker, the verifier and both backends.
   Tests: [Option Vec reject](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py). GAPFIX-7b: [enum options](tests/spec/r6p_21_option_enum.pruv), [String and byte buffers](tests/spec/r6p_21_flat_buffers.pruv),
   [nested record](tests/spec/r6p_21_nested_record.pruv), [owned fields runtime](tests/runtime/r6p_21_owned_fields.pruv),
   [enum options in `Vec<S>` elements](tests/runtime/r6p_21_vec_option_enum.pruv), [depth 2 reject](tests/must_reject/r6p_21_deep_entry.pruv),
-  [illegal holder reject](tests/must_reject/r6p_21_illegal_holder.pruv), [C and Rust callers](tests/abi/check_entry_record_fields.py).
+  [nested holder with a sibling vector](tests/runtime/gapfix36_rt_results.pruv), [C and Rust callers](tests/abi/check_entry_record_fields.py).
 
 - R-6p-23 **Wide integer type arguments.** For each `w` in `u64 usize u32 i32`, the Rust backend emits
   `Option<w>` and `Vec<w>` with the Pruv spelling. Both backends admit locals, read parameters, results,

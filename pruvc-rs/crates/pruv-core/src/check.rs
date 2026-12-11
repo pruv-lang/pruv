@@ -1272,7 +1272,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
-    matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_with_capacity" | "vec_push" | "vec_get" | "map_new" | "map_insert"
+    matches!(name, "map_with_capacity" | "set_with_capacity" | "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_with_capacity" | "vec_push" | "vec_get" | "map_new" | "map_insert"
         | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice")
 }
 
@@ -3457,7 +3457,7 @@ impl Checker {
                     // GAPFIX-19 (LMAPPLAN117-G1): a record the entry classifier lays out natively (direct record
                     // fields, GAPFIX-7b / 16) may hold a nested-collection record as a direct field beside any entry
                     // field form (`Option<usize>`, `Vec<R>`), not only beside the holder-record field set. Still one
-                    // level, as for a holder: the parent has no nested collection of its own and the child is no holder.
+                    // level, as for a holder: the child is not itself a holder.
                     let native_holder_field = self.native_holders.contains(d.name())
                         && ft.owner.is_none() && ft.args.is_empty()
                         && self.nested_records.contains(&ft.name) && !self.holder_records.contains(&ft.name);
@@ -3893,14 +3893,14 @@ impl Checker {
         self.nested_records.extend(self.holder_records.iter().cloned());
     }
 
-    /// GAPFIX-19 (LMAPPLAN117-G1): a non-generic record without a nested collection of its own that holds a
+    /// GAPFIX-19 (LMAPPLAN117-G1): a non-generic record that holds a
     /// nested-collection record (not a holder) as a direct field, and that the entry classifier lays out natively
     /// (`host_record_any`: `Option<usize>`, `Vec<R>`, .. beside it), is a holder record like the R-6e-6 ones, so every
     /// holder rule (no deeper nesting, no `Option` / `Result` payload, map keys) applies to it. Needs the type table.
     fn add_native_holders(&mut self) {
         self.native_holders = self.decls.iter().filter_map(|(name, decl)| {
             let TypeDecl::Struct(d) = decl else { return None };
-            (d.tparams.is_empty() && !self.nested_records.contains(name)
+            (d.tparams.is_empty() && !self.holder_records.contains(name)
                 && d.fields.iter().any(|f| {
                     let ft = GType::from_key(&f.ty);
                     ft.owner.is_none() && ft.args.is_empty()
@@ -4432,6 +4432,7 @@ impl Checker {
             // GAPFIX-16 (LMAPPLAN109-G2): an `Option<R>` result of a native owning record (GAPFIX-7b out form), with the
             // record's own nested Option fields laid out natively like `-> R`
             let native_option_result = crate::llvmgen::owning_record_option(&self.tt, &f.ret)
+                || crate::llvmgen::native_option_result(&self.tt, &f.ret)
                 || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|p| self.struct_decl(p).is_some_and(|s| s.host.is_some()));
             let owned_option = f.params.iter().enumerate()
                 .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty)

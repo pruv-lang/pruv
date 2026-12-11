@@ -41,16 +41,18 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 145] = [
+pub const CATALOG_NAMES: [&str; 147] = [
     "vec_new",
     "vec_with_capacity",
     "vec_push",
     "vec_get",
     "set_new",
+    "set_with_capacity",
     "set_contains",
     "set_insert",
     "set_remove",
     "map_new",
+    "map_with_capacity",
     "map_get",
     "map_get_mut",
     "map_remove",
@@ -330,20 +332,23 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![],
             tparams: tp_t(),
         },
-        "set_new" | "set_insert" | "set_remove" | "set_contains" => {
+        "set_new" | "set_with_capacity" | "set_insert" | "set_remove" | "set_contains" => {
             let set = GType::new("hashset", vec![k()]);
             CatFn {
                 requires: vec![], ensures: vec![],
                 params: match name {
                     "set_new" => vec![],
+                    "set_with_capacity" => vec![p("n", GType::from_key("usize"), false)],
                     "set_contains" => vec![p("s", set.clone(), false), p("k", k(), false)],
                     _ => vec![inout("s", set.clone()), p("k", k(), false)],
                 },
-                ret: if name == "set_new" { set } else { GType::bool() },
-                effects: if matches!(name, "set_new" | "set_insert") { alloc() } else { vec![] },
+                ret: if matches!(name, "set_new" | "set_with_capacity") { set } else { GType::bool() },
+                effects: if matches!(name, "set_new" | "set_with_capacity" | "set_insert") { alloc() } else { vec![] },
                 tparams: vec![tp("K", Some("Element"))],
             }
         }
+        "map_with_capacity" => CatFn { requires: vec![], ensures: vec![], params: vec![p("n", GType::from_key("usize"), false)],
+            ret: map_of(k(), v()), effects: alloc(), tparams: tp_kv() },
         "map_new" => CatFn { requires: vec![], ensures: vec![], params: vec![], ret: map_of(k(), v()), effects: alloc(), tparams: tp_kv() },
         "map_get" | "map_get_mut" | "map_take" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("m", map_of(k(), v()), false), p("k", k(), false)],
