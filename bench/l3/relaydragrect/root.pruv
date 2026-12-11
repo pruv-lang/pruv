@@ -1,0 +1,40 @@
+pub struct Point {
+    x: f64,
+    y: f64,
+}
+
+pub struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+// JavaScript Math.min prefers negative zero when both operands are zero.
+fn js_min(a: f64, b: f64) -> f64
+  requires 0.0 <= a && a <= 1.0 && 0.0 <= b && b <= 1.0
+  ensures result == f64_min(a, b)
+  ensures a != 0.0 || b != 0.0 || f64_to_bits(result) == f64_to_bits(-(-a + -b))
+{
+    return if a == 0.0 && b == 0.0 { -(-a + -b) } else { f64_min(a, b) };
+}
+
+pub fn drag_rect(start: Point, end: Point) -> Rect
+  requires 0.0 <= start.x && start.x <= 1.0 && 0.0 <= start.y && start.y <= 1.0
+  requires 0.0 <= end.x && end.x <= 1.0 && 0.0 <= end.y && end.y <= 1.0
+  ensures result.x == f64_min(start.x, end.x)
+  ensures result.y == f64_min(start.y, end.y)
+  ensures start.x != 0.0 || end.x != 0.0
+       || f64_to_bits(result.x) == f64_to_bits(-(-start.x + -end.x))
+  ensures start.y != 0.0 || end.y != 0.0
+       || f64_to_bits(result.y) == f64_to_bits(-(-start.y + -end.y))
+  ensures f64_to_bits(result.width) == f64_to_bits(f64_abs(end.x - start.x))
+  ensures f64_to_bits(result.height) == f64_to_bits(f64_abs(end.y - start.y))
+{
+    return Rect {
+        x: js_min(start.x, end.x),
+        y: js_min(start.y, end.y),
+        width: f64_abs(end.x - start.x),
+        height: f64_abs(end.y - start.y),
+    };
+}
