@@ -1,0 +1,33 @@
+pub fn sidebar_max_width(viewport: f64, docked: bool, panel_open: bool) -> f64
+  requires f64_is_finite(viewport) && viewport >= 0.0 && f64_floor(viewport) == viewport
+  ensures result >= 0.0
+  ensures viewport <= 640.0 ==> result == f64_min(f64_floor(viewport * 0.85), 320.0)
+  ensures viewport > 640.0 && !docked ==> result == f64_floor(viewport * 0.5)
+  ensures viewport > 640.0 && docked ==>
+    result == f64_max(f64_min(f64_floor(viewport * 0.5), viewport - 360.0 - (if panel_open { 320.0 } else { 0.0 })), 220.0)
+{
+    if viewport <= 640.0 {
+        return f64_min(f64_floor(viewport * 0.85), 320.0);
+    }
+    let mut max: f64 = f64_floor(viewport * 0.5);
+    if docked {
+        let panel: f64 = if panel_open { 320.0 } else { 0.0 };
+        max = f64_max(f64_min(max, viewport - 360.0 - panel), 220.0);
+    }
+    return max;
+}
+
+pub fn clamp_sidebar_width(width: f64, viewport: f64, docked: bool, panel_open: bool) -> f64
+  requires f64_is_finite(width)
+  requires f64_is_finite(viewport) && viewport >= 0.0 && f64_floor(viewport) == viewport
+  ensures viewport <= 640.0 ==> result >= f64_min(220.0, f64_floor(viewport * 0.85))
+    && result <= f64_min(f64_floor(viewport * 0.85), 320.0)
+  ensures viewport > 640.0 ==> result >= 220.0
+  ensures viewport > 640.0 && !docked ==> result <= f64_floor(viewport * 0.5)
+  ensures viewport > 640.0 && docked ==>
+    result <= f64_max(f64_min(f64_floor(viewport * 0.5), viewport - 360.0 - (if panel_open { 320.0 } else { 0.0 })), 220.0)
+{
+    let max: f64 = sidebar_max_width(viewport, docked, panel_open);
+    let min: f64 = f64_min(220.0, max);
+    return f64_max(f64_min(f64_round(width), max), min);
+}
