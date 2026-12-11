@@ -1,0 +1,26 @@
+// Only a current child's close may select the healthy reset.
+pub fn delay_after_close(delay: i64, elapsed: i64) -> i64
+  requires 5_000 <= delay && delay <= 300_000
+  ensures 5_000 <= result && result <= 300_000
+  ensures elapsed >= 60_000 ==> result == 5_000
+  ensures elapsed < 60_000 ==> result == delay
+{
+    if elapsed >= 60_000 {
+        return 5_000;
+    }
+    return delay;
+}
+
+// The host schedules the old delay and stores this value for its next attempt.
+pub fn advance_delay(delay: i64) -> i64
+  requires 5_000 <= delay && delay <= 300_000
+  ensures delay <= result && result <= 300_000
+  ensures delay <= 150_000 ==> result == delay * 2
+  ensures delay > 150_000 ==> result == 300_000
+{
+    let doubled: i64 = delay * 2;
+    if doubled > 300_000 {
+        return 300_000;
+    }
+    return doubled;
+}

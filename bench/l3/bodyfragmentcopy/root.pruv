@@ -1,0 +1,18 @@
+// Copy once into the caller's body buffer. Both cursors belong to the frame reader.
+pub fn copy_body_fragment(inout body: [u8], fill: usize, chunk: [u8], read: usize) -> usize
+  requires fill <= len(body) && read <= len(chunk)
+  ensures result <= len(old(body)) - fill && result <= len(chunk) - read
+  ensures result == len(old(body)) - fill || result == len(chunk) - read
+  ensures len(body) == len(old(body))
+  ensures forall k in 0..i64(result): body[i64(fill) + k] == chunk[i64(read) + k]
+  ensures forall p in 0..len(body): (p < i64(fill) || p >= i64(fill) + i64(result)) ==> body[p] == old(body)[p]
+{
+    let body_left: usize = len(body) - fill;
+    let chunk_left: usize = len(chunk) - read;
+    let mut count: usize = chunk_left;
+    if body_left < chunk_left {
+        count = body_left;
+    }
+    copy_range(inout body, i64(fill), chunk, i64(read), i64(count));
+    return count;
+}
