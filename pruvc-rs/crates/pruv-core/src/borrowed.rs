@@ -1179,7 +1179,7 @@ impl Analysis<'_> {
                         return self.provenance(c.arg.as_deref().unwrap(), locals);
                     }
                 }
-                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes") => return self.provenance(&c.args[0], locals),
+                Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes" | "string_trim_char") => return self.provenance(&c.args[0], locals),
                 // GAPFIX-14a S3 (R-6w-9): a value `if` of views borrows what either arm borrows
                 Expr::Call(c) if crate::ast::ValueIf::matches(c) => {
                     for arm in &c.args[1..] {
@@ -1900,7 +1900,7 @@ fn view_lists(f: &Function, user_join: bool) -> Res<Vec<String>> {
         match e {
             Expr::Call(c) if matches!(c.name.as_str(), "vec_push" | "vec_clear" | "vec_truncate" | "vec_reverse" | "vec_sort_by" | "vec_sort_by_key" | "vec_reserve" | "vec_pop")
                 && c.args.first().is_some_and(|a| list(a, true)) => c.args[1..].iter().try_for_each(|a| uses(a, set, uj)),
-            Expr::Call(c) if (matches!(c.name.as_str(), "vec_get" | "len" | "vec_views_len") || c.name == "vec_join" && !uj)
+            Expr::Call(c) if (matches!(c.name.as_str(), "vec_get" | "len" | "vec_views_len" | "pruv_vec_join") || c.name == "vec_join" && !uj)
                 && c.args.first().is_some_and(|a| list(a, false)) => c.args[1..].iter().try_for_each(|a| uses(a, set, uj)),
             Expr::Var(v) if set.contains(v.name.as_str()) => Err(escape(v.line, v.col)),
             Expr::Move(m) if set.contains(m.name.as_str()) => Err(escape(m.line, m.col)),

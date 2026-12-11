@@ -1,0 +1,47 @@
+// spec: R-6q-4 accept
+fn equal_at(token: [u16]) -> Option<usize>
+  ensures is_some(result) ==> i64(some_val(result)) < len(token)
+{
+  return token.iter().position(|unit: i64| -> bool { return unit == 61; });
+}
+
+pub fn find_equal(token: [u16]) -> i64 {
+  let at: Option<usize> = equal_at(token);
+  let Some(index) = at else { return -1; };
+  return i64(index);
+}
+
+pub fn only_a(token: [u16]) -> bool {
+  return token.iter().all(|unit: i64| -> bool { return unit == 65; });
+}
+
+pub fn has_word(words: Vec<String>, needle: str) -> bool {
+  return words.iter().any(|word: str| -> bool { return string_eq(word, needle); });
+}
+
+pub fn every_bit(bits: [bool]) -> bool {
+  return bits.iter().all(|bit: bool| -> bool { return bit; });
+}
+
+pub fn some_bit(bits: [bool]) -> bool {
+  return bits.iter().any(|bit: bool| -> bool { return bit; });
+}
+
+fn always(bits: [bool]) -> bool
+  ensures result
+{
+  return bits.iter().all(|bit: bool| -> bool { return true; });
+}
+
+fn first_if_present(bits: [bool]) -> Option<usize>
+  ensures is_some(result) == (len(bits) > 0)
+  ensures is_some(result) ==> i64(some_val(result)) == 0
+{
+  return bits.iter().position(|bit: bool| -> bool { return true; });
+}
+
+fn never_present(bits: [bool]) -> Option<usize>
+  ensures !is_some(result)
+{
+  return bits.iter().position(|bit: bool| -> bool { return false; });
+}

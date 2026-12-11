@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 140] = [
+pub const CATALOG_NAMES: [&str; 144] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -69,6 +69,10 @@ pub const CATALOG_NAMES: [&str; 140] = [
     "map_insert",
     "string_new",
     "string_from",
+    "string_replace",
+    "string_contains_char",
+    "string_contains_text",
+    "string_trim_char",
     "string_push_str",
     "string_push_char",
     "string_push_int",
@@ -417,6 +421,15 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             ret: map_of(k(), v()),
             effects: alloc(),
             tparams: tp_kv(),
+        },
+        "string_replace" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("text", GType::str(), false), p("pat", GType::str(), false), p("to", GType::str(), false)],
+            ret: string_t(), effects: alloc(), tparams: vec![],
+        },
+        "string_contains_char" | "string_contains_text" | "string_trim_char" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("text", GType::str(), false), p("pat",
+                if name == "string_contains_text" { GType::str() } else { GType::from_key("char") }, false)],
+            ret: if name == "string_trim_char" { GType::str() } else { GType::bool() }, effects: vec![], tparams: vec![],
         },
         "string_new" => CatFn { requires: vec![], ensures: vec![], params: vec![], ret: string_t(), effects: alloc(), tparams: vec![] },
         "string_from" => CatFn { requires: vec![], ensures: vec![],
@@ -2466,7 +2479,7 @@ fn g6_expr(e: &Expr, out: &mut Cands) {
         Expr::Call(c) => {
             if let Some(t) = &c.ty {
                 // P17: str_parse_i64 returns a scalar Option, so its name marks the G6 use (like string_eq)
-                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_parse_i64" | "str_parse_f64") {
+                if key_contains_collection(t) || matches!(c.name.as_str(), "string_eq" | "str_cmp" | "str_parse_i64" | "str_parse_f64" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
                     out.push((c.line, c.col));
                 }
             }
@@ -2995,7 +3008,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 140);
+        assert_eq!(CATALOG_NAMES.len(), 144);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

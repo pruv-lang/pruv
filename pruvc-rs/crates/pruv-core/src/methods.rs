@@ -167,7 +167,11 @@ impl Resolver<'_> {
                         match s {
                             Stmt::Let(l) if k < n => {
                                 self.expr(&mut l.value, scopes)?;
-                                let ty = self.value_type(&l.value, scopes);
+                                let mut ty = self.value_type(&l.value, scopes);
+                                if w.for_head.as_ref().is_some_and(|h| h.kind == ForKind::Shared)
+                                    && matches!(ty.as_deref(), Some("string" | "String")) {
+                                    ty = Some("str".into());
+                                }
                                 scopes.last_mut().unwrap().insert(l.name.clone(), ty);
                             }
                             _ => self.stmt(s, scopes)?,
@@ -300,6 +304,9 @@ impl Resolver<'_> {
     fn value_type(&self, e: &Expr, scopes: &Scopes) -> Option<String> {
         match e {
             Expr::Var(v) => Self::lookup(scopes, &v.name).flatten(),
+            Expr::StrLit(l) if !l.empty => Some("str".into()),
+            Expr::Call(c) if c.name == "string_trim_char" => Some("str".into()),
+            Expr::Call(c) if c.name == "string_replace" => Some("string".into()),
             Expr::FieldAccess(fa) => {
                 let base = GType::from_key(&self.value_type(&fa.base, scopes)?);
                 let f = self.fields.get(&base.name).and_then(|fs| fs.get(&fa.field))?;
@@ -364,6 +371,22 @@ impl Resolver<'_> {
                     scopes.pop();
                     self.literals.borrow_mut()[index].2=body;
                 }
+                // Consume the whole chain before resolving the inner .iter(): the
+                // iterator exists only for this call and has no first-class type.
+                if let Some(op) = c.name.strip_prefix(METHOD_CALL).filter(|op| matches!(*op, "all" | "any" | "position")) {
+                    if let Some(Expr::Call(iter)) = c.args.first() {
+                        if iter.name.strip_prefix(METHOD_CALL) == Some("iter") && iter.args.len() == 1
+                            && iter.targs.is_none() && c.targs.is_none() && c.args.len() == 2
+                            && self.value_type(&iter.args[0], scopes).is_some_and(|ty| {
+                                let ty = GType::from_key(&ty);
+                                matches!(ty.name.as_str(), "vec" | "Vec") || ty.array_elem().is_some() || ty.view_base().is_some_and(|v| v.array_elem().is_some())
+                            })
+                        {
+                            c.name = format!("pruv_iter_{op}");
+                            c.args[0] = iter.args[0].clone();
+                        }
+                    }
+                }
                 let value_match = crate::ast::ValueMatch::matches(c) && !c.args.is_empty();
                 let n = if value_match { 1 } else { c.args.len() };
                 for a in c.args[..n].iter_mut() {
@@ -390,6 +413,32 @@ impl Resolver<'_> {
                         return Ok(());
                     }
                     let owner = GType::from_key(&ty);
+                    if matches!(owner.name.as_str(), "str" | "String" | "string") || owner.view_base() == Some(&GType::str()) {
+                        let op = match m.as_str() {
+                            "replace" => Some("string_replace"),
+                            "contains" => Some("string_contains_text"),
+                            "trim_matches" => Some("string_trim_char"),
+                            _ => None,
+                        };
+                        if let Some(op) = op {
+                            if c.targs.is_some() {
+                                return Err(terr(c.line, c.col, "type_arity", format!(".{m} takes no type arguments"), ""));
+                            }
+                            c.name = op.into();
+                            return Ok(());
+                        }
+                    }
+                    if matches!(owner.name.as_str(), "vec" | "Vec") && m == "join" && owner.args.len() == 1 {
+                        if c.targs.is_some() {
+                            return Err(terr(c.line, c.col, "type_arity", ".join takes no type arguments".into(), ""));
+                        }
+                        let element = &owner.args[0];
+                        if element.view_base() == Some(&GType::str()) || matches!(element.name.as_str(), "String" | "string") {
+                            c.name = "pruv_vec_join".into();
+                            c.targs = Some(owner.args);
+                            return Ok(());
+                        }
+                    }
                     if matches!(owner.name.as_str(), "vec" | "Vec") && m == "swap"
                         && owner.args.len() == 1 && owner.args[0].view_base().is_none()
                     {

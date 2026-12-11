@@ -757,6 +757,19 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
     [wrong borrowed length](tests/must_reject/lgaps9_str_bytes_len.pruv),
     [move of a parameter](tests/must_reject/lgaps9_into_bytes_borrowed.pruv) and
     [escaping view](tests/must_reject/lgaps9_str_bytes_escape.pruv).
+- R-6b-7 **Search and replace on borrowed text.** `s.replace(pat, to) -> String ! alloc` accepts three read-only
+  `str` values and returns owned UTF-8 text. It replaces non-overlapping matches from left to right.
+  An empty pattern inserts `to` at every Unicode scalar boundary, including the start and end.
+  Callers prove the result fits the collection limit of 2^40 bytes. Replacing a pattern with a
+  shorter or equal-length string meets this obligation for every input.
+  [Runtime and proof](tests/spec/lang39_replace.pruv), [wrong pattern](tests/must_reject/lang39_replace_type.pruv),
+  [missing effect](tests/spec/lang39_replace_effect.pruv).
+  `s.contains(pat) -> bool` accepts a `str` or a `char` pattern and searches without allocating.
+  Every string contains the empty string. [Runtime](tests/spec/lang39_contains.pruv),
+  [wrong pattern type](tests/must_reject/lang39_contains_type.pruv).
+  `s.trim_matches(c)` with a `char` removes consecutive occurrences from both ends and returns a
+  UTF-8 view borrowed from `s`. Its byte length is at most `len(s)`.
+  [Borrowed view and runtime](tests/spec/lang39_trim.pruv), [escaping view](tests/must_reject/lang39_trim_escape.pruv).
 - Not available: `==`/`!=` on whole strings (use `string_eq`, R-6e-11), `print` of a string, `str` in
   `Option`/`Result`/struct fields, char/code-point indexing. Character counts are written with boundaries, e.g.
   `count(t in 0..len(s): is_char_boundary(s, t))` counts the characters of `s`.
@@ -4412,6 +4425,10 @@ borrowed value is live.
     ([`2^40` bytes accepted](tests/spec/lgaps8_join_bound.pruv), [one byte over](tests/spec/lgaps8_join_bound_sep.pruv)).
     With `--no-verify`, LLVM saturates the running sum and computes `(n - 1) * L` and the total with overflow
     intrinsics, so a wrapped total cannot pass the bound check (LG7-B1).
+  - `parts.join(sep)` accepts a `Vec<String>` or `Vec<ref str>` and a `str` separator. The
+    list and separator are read-only. The owned UTF-8 result has the same length formula and
+    size obligation as the view-list join. [Both list types and an empty list](tests/spec/lang39_join.pruv),
+    [wrong separator](tests/must_reject/lang39_join_type.pruv).
 - R-6g9-17 **Borrowing enums (4.4zg-LB, L-gaps 30).** A non-generic enum with a variant field of borrowing
   struct type carries its lifetime (Rust `enum E<'a>`). An immutable local or an internal non-generic read
   parameter may hold it. A result requires a `from` list, even for a unit variant. The list may be empty (`from()`,
@@ -6231,7 +6248,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   builtins that write `P` (`store_be`, `copy_within`, `arr_push` and the like) are `type/recursive_borrow` too. Code:
   Rust emits `for &x in P.iter() { .. }` (with `let x = x as i64;` for `[u8]`/`[u16]` and for a refined array kept in
   a narrow storage layout), with no index or bound check; LLVM
-  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>`, the R-6p-23 integer vectors or (SD-LANG-33, R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
+  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>`, the R-6p-23 integer vectors or (SD-LANG-33, R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); borrowed iteration over `Vec<String>` is R-6q-4; other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
   Tests: [accept](tests/spec/r6q_2_accept.pruv), [reject](tests/spec/r6q_2_reject.pruv),
   [false contract](tests/spec/r6q_2_reject_contract.pruv), [runtime](tests/runtime/p4_rt_for.pruv),
   [Vec runtime](tests/runtime/p4_rt_for_vec.pruv), [layout and sibling runtime](tests/runtime/p4_rt_for_layout.pruv),
@@ -6240,7 +6257,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `type/for_enumerate` (write `P.iter().enumerate()`, R-6q-4); inclusive ranges `a..=b`, `map`, `filter`,
   `take_while`, a second adapter (such as `.enumerate().rev()`), `zip` with anything but `Q.iter()`, and `rev` on
   anything but a half-open range, `P.iter()` or `P.iter_mut()` (R-6q-5) are `parse/for_iterable` (P15-2); non-integer range bounds, `.iter()`
-  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types (owned structs and enums, `String`; plain records are R-6q-7) are `type/for_iterable`;
+  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types (owned structs and enums, `String` in a bare loop; plain records are R-6q-7) are `type/for_iterable`;
   `break`/`continue` are R-6r. Map iteration stays R-6e-13.
   Tests: [reject](tests/spec/r6q_3_reject.pruv), [accept](tests/spec/r6q_3_accept.pruv), [adapter](tests/must_reject/p4_for_adapter.pruv),
   [inclusive](tests/must_reject/p4_for_inclusive.pruv), [Vec of String](tests/must_reject/p4_for_vec_string.pruv),
@@ -6267,6 +6284,24 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   [empty rev](tests/must_reject/p15_rev_empty.pruv), [zip single binder](tests/must_reject/p15_zip_single.pruv),
   [rev pair binder](tests/must_reject/p15_rev_pair.pruv), [zip left mutation](tests/must_reject/p15_zip_left_mutate.pruv),
   [zip over a range](tests/must_reject/p15_zip_range.pruv).
+- R-6q-4 also supports `for piece in text.split(sep)` over borrowed UTF-8 text. A `str` separator
+  matches non-overlapping substrings. A `char` matches one Unicode scalar value. A char array literal
+  such as `['/', '\\']` or `&['/', '\\']` matches any of its members. A fixed array place of type `[char; N]` may also be passed by shared reference. Each iteration borrows
+  a contiguous UTF-8 slice of the input, with byte length at most `len(text)`. Leading, adjacent and
+  trailing matches yield empty pieces. An empty string separator splits on scalar boundaries and
+  includes both empty ends. An empty char array yields the whole text once.
+  [Order, boundaries and lengths](tests/spec/lang39_split.pruv), [wrong separator](tests/must_reject/lang39_split_type.pruv).
+- R-6q-4 also supports `for word in &words` and `for word in words.iter()` when `words` is a
+  `Vec<String>`. Each `word` borrows the current string as a read-only text view for that iteration.
+  The loop keeps the vector borrowed. [Runtime](tests/spec/lang39_word_iter.pruv),
+  [mutating the vector](tests/must_reject/lang39_word_iter_mutate.pruv).
+  In a value expression, `P.iter().position(predicate)` returns the index of the first match as
+  `Option<usize>`. A present index is strictly below `len(P)`. `all` returns true when every
+  element passes, including an empty input. `any` returns true when at least one element passes.
+  Each consumer stops as soon as its answer is known. The inline predicate reads the current
+  element and may read captures. String elements reach the predicate as borrowed `str`.
+  [Bounds and runtime](tests/spec/lang39_consumers.pruv), [wrong result type](tests/must_reject/lang39_consumer_callback.pruv),
+  [escaping predicate](tests/must_reject/lang39_consumer_escape.pruv).
 - R-6q-5 **Mutable iterator loops (P16).** `for x in P.iter_mut()`, `for x in P.iter_mut().rev()`,
   `for (i, x) in P.iter_mut().enumerate()` and `for (x, y) in P.iter_mut().zip(Q.iter())` iterate a mutable place `P`
   (a `let mut` slice or fixed array, an `inout` slice parameter, or a field path of one) of the R-6q-2 scalar element

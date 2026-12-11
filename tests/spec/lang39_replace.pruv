@@ -1,0 +1,17 @@
+// spec: R-6b-7 accept
+pub fn replaced(text: str, pat: str, to: str) -> String ! alloc
+  requires len(text) <= 64 && len(pat) <= 64 && len(to) <= 64
+{
+  let out: String = text.replace(pat, to);
+  if len(out) > 5 {
+    let boundary: i64 = floor_char_boundary(out, 5);
+    assert boundary >= 2;
+  }
+  return move out;
+}
+
+pub fn normalized(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+{
+  return text.replace("\r\n", "\n");
+}

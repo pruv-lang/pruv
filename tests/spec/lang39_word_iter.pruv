@@ -1,0 +1,15 @@
+// spec: R-6q-4 accept
+pub fn has_word(words: Vec<String>, needle: str) -> bool {
+  for word in &words {
+    if string_eq(word, needle) { return true; }
+  }
+  return false;
+}
+
+pub fn last_width(words: Vec<String>) -> i64 {
+  let mut width: i64 = -1;
+  for word in words.iter() {
+    width = len(word);
+  }
+  return width;
+}

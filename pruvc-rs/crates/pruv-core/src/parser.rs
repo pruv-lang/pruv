@@ -3901,8 +3901,10 @@ impl Parser<'_> {
         if rev {
             self.bump();
         }
+        let shared = !rev && self.at("&", 0);
+        if shared { self.bump(); }
         let first = self.for_operand()?;
-        let range = self.at("..", 0);
+        let range = !shared && self.at("..", 0);
         if rev && !range {
             return Err(PruvError::new("parse", l, c, "for_iterable",
                 "`.rev()` in a for loop takes a half-open range `(a..b).rev()`",
@@ -4026,10 +4028,90 @@ impl Parser<'_> {
         };
         lets.push(Stmt::While(While {
             line: l, col: c, cond, invariants, decreases, body,
-            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: ForKind::Plain, mutable: false }), label: None, bare: false,
+            for_head: Some(ForHead { var: var.val, counter, slice: !range, rev, kind: if shared { ForKind::Shared } else { ForKind::Plain }, mutable: false }), label: None, bare: false,
         }));
         Ok(Stmt::If(If { line: l, col: c, cond: Expr::BoolLit(BoolLit { line: l, col: c, value: true, ty: None }),
             then: lets, els: Vec::new() }))
+    }
+
+    /// The cursor is a byte offset for nonempty delimiters. For the empty string delimiter
+    /// zero denotes the leading empty piece, offsets 1..=len encode a scalar starting one byte
+    /// earlier, and len+1 denotes the trailing empty piece. len+2 is exhausted in both cases.
+    fn for_split(&mut self, line: i64, col: i64, binders: Vec<Tok>, source: Expr) -> R<Stmt> {
+        if binders.len() != 1 {
+            return Err(PruvError::new("parse", line, col, "for_iterable", "split binds a single string view", ""));
+        }
+        let binder = &binders[0];
+        self.expect_tok("(")?;
+        let borrowed_set = self.at("&", 0);
+        if borrowed_set { self.bump(); }
+        let set = self.at("[", 0);
+        let mut pats = Vec::new();
+        if set {
+            self.bump();
+            while !self.at("]", 0) {
+                pats.push(self.expr()?);
+                if !self.at(",", 0) { break; }
+                self.bump();
+            }
+            self.expect_tok("]")?;
+        } else {
+            let pat = self.expr()?;
+            if borrowed_set && crate::check::place_root(&pat).is_none() {
+                return Err(PruvError::new("parse", line, col, "for_iterable",
+                    "a borrowed split delimiter must be a character array place or literal", ""));
+            }
+            pats.push(pat);
+        }
+        self.expect_tok(")")?;
+        let mut user = Vec::new();
+        while self.at("invariant", 0) { self.bump(); user.push(self.expr()?); }
+        if self.at("decreases", 0) {
+            return Err(PruvError::new("parse", line, col, "for_decreases", "a for loop generates its own measure", ""));
+        }
+        let mut body = self.block()?;
+        let var = |name: &str| Expr::Var(Var { line, col, name: name.into(), ty: None });
+        let num = |n: i64| Expr::IntLit(IntLit { line, col, value: n.to_string(), ty: None, kind: LitKind::Int });
+        let bin = |op: &str, a, b| Expr::Binary(Binary { line, col, op: op.into(), left: Box::new(a), right: Box::new(b), ty: None });
+        let call = |name: &str, args| Expr::Call(Call { line, col, name: name.into(), args, ty: None,
+            targs: None, inst: None, old: None, opaque_c: false, ens_c: false });
+        let binding = |name: &str, ty: &str, mutable, value| Stmt::Let(Let { line, col, name: name.into(),
+            ty: ty.into(), value, mutable, borrowed: false, ghost: false, refine: None });
+        let cursor = format!("__pruv_for_i_{line}_{col}");
+        let end = format!("__pruv_for_end_{line}_{col}");
+        let hi = format!("__pruv_split_hi_{line}_{col}");
+        let next = format!("__pruv_split_next_{line}_{col}");
+        let mut args = vec![source.clone(), var(&cursor)];
+        let mut outer = Vec::new();
+        for (k, pat) in pats.into_iter().enumerate() {
+            if borrowed_set && !set {
+                args.push(pat);
+                continue;
+            }
+            let name = format!("__pruv_split_pat_{line}_{col}_{k}");
+            args.push(var(&name));
+            outer.push(binding(&name, if set { "char" } else { "_" }, false, pat));
+        }
+        let intrinsic = |what: &str, a| call(&format!("pruv_split_{what}{}", if set { "_set" } else if borrowed_set { "_ref" } else { "" }), a);
+        let lo = intrinsic("lo", args.clone());
+        body.insert(0, binding(&binder.val, "@ref<str>", false, call("subview", vec![source.clone(), lo, var(&hi)])));
+        body.insert(0, binding(&hi, "i64", false, intrinsic("hi", args.clone())));
+        args.push(var(&hi));
+        // The continue edge executes the step after the body scope has dropped.
+        body.insert(2, Stmt::Assign(Assign { line, col, name: next.clone(), deref: false, value: intrinsic("next", args) }));
+        body.push(Stmt::Assign(Assign { line, col, name: cursor.clone(), deref: false, value: var(&next) }));
+        outer.push(binding(&next, "i64", true, num(0)));
+        let limit = || bin("+", call("len", vec![source.clone()]), num(2));
+        outer.push(binding(&end, "i64", false, limit()));
+        outer.push(binding(&cursor, "i64", true, num(0)));
+        let mut invariants = vec![bin("&&", bin("<=", num(0), var(&cursor)), bin("<=", var(&cursor), var(&end))),
+            bin("==", limit(), var(&end))];
+        invariants.extend(user);
+        outer.push(Stmt::While(While { line, col, cond: bin("<", var(&cursor), var(&end)), invariants,
+            decreases: bin("-", var(&end), var(&cursor)), body, for_head: Some(ForHead { var: binder.val.clone(),
+                counter: cursor, slice: true, rev: false, kind: ForKind::Split, mutable: false }), label: None, bare: false }));
+        Ok(Stmt::If(If { line, col, cond: Expr::BoolLit(BoolLit { line, col, value: true, ty: None }),
+            then: outer, els: Vec::new() }))
     }
 
     /// P15: the head `P.iter()` with `P` a binding or field path: the number of tokens of `P` when the tokens from
@@ -4044,6 +4126,9 @@ impl Parser<'_> {
         }
         let mut k = 1;
         loop {
+            if self.at(".", b + k) && self.at_ident("split", b + k + 1) && self.at("(", b + k + 2) {
+                return Some(k);
+            }
             if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1)
                     || self.at_ident("chars", b + k + 1) || self.at_ident("encode_utf16", b + k + 1))
                 && self.at("(", b + k + 2) && self.at(")", b + k + 3) {
@@ -4081,6 +4166,7 @@ impl Parser<'_> {
         }
         self.expect_tok(".")?;
         let method = self.next().val;
+        if method == "split" { return Ok((e, method)); }
         self.expect_tok("(")?;
         self.expect_tok(")")?;
         Ok((e, method))
@@ -4103,6 +4189,9 @@ impl Parser<'_> {
     /// ```
     fn for_iter(&mut self, l: i64, c: i64, binders: Vec<Tok>) -> R<Stmt> {
         let (p, method) = self.iter_place()?;
+        if method == "split" {
+            return self.for_split(l, c, binders, p);
+        }
         let mutable = method == "iter_mut";
         if method == "chars" {
             return self.for_chars(l, c, binders, p);
@@ -4135,7 +4224,7 @@ impl Parser<'_> {
             self.expect_tok(")")?;
             ForKind::Zip
         } else {
-            ForKind::Plain
+            ForKind::Shared
         };
         if self.at(".", 0) {
             let t = self.peek(0);

@@ -125,6 +125,9 @@ fn generated(base: &Function, name: String, params: Vec<Param>, ret: String,
         attribute: None,
     }
 }
+pub fn iter_consumer(name: &str) -> bool {
+    matches!(name, "pruv_iter_all" | "pruv_iter_any" | "pruv_iter_position")
+}
 pub(crate) fn closure_ty(s: &str) -> bool {
     ["Fn(", "FnMut(", "FnOnce("].iter().any(|k| s.contains(k))
 }
@@ -523,10 +526,13 @@ impl Lower<'_> {
     /// `pruv_cls<n>_<caller>(elements.., captures..) -> i64` (empty effects, no contract, verified on its own), and the
     /// callback argument the partial call `pruv_cls<n>_<caller>(captures..)`: the sort passes the elements in front.
     /// Captures are read only (the sort takes an `Fn`) and cannot be the sorted vector.
-    fn sort_literal(&mut self, call: &mut Call, caller: &Function, scope: &Scope) -> R<()> {
+    fn read_literal(&mut self, call: &mut Call, caller: &Function, scope: &Scope) -> R<()> {
         let arg = &call.args[1];
         let (l, c) = (arg.line(), arg.col());
         let (ps, ret, mut body, uses) = literal_captures(self.data, arg, scope)?;
+        if iter_consumer(&call.name) && (ps.len() != 1 || ret != "bool" || ps[0].refine.is_some()) {
+            return Err(err(l, c, "closure_kind", "an iterator predicate takes one unrefined read parameter and returns bool"));
+        }
         let sorted = match &call.args[0] { Expr::InoutArg(a) => place(&a.expr).map(str::to_owned), _ => None };
         if ps.iter().any(|p| p.take || p.mode_pos.is_some()) {
             return Err(err(l, c, "closure_kind", "a comparator sort closure takes its elements as read parameters"))
@@ -562,6 +568,18 @@ impl Lower<'_> {
         call.args[1] = self::call(l, c, &target, args);
         Ok(())
     }
+    fn lift_iter_predicates(&mut self, e: &mut Expr, f: &Function, scope: &Scope) -> R<()> {
+        if let Expr::Call(call) = e {
+            if iter_consumer(&call.name) {
+                if !matches!(call.args.get(1), Some(Expr::Call(lit)) if lit.name == "@closure") {
+                    return Err(err(call.line, call.col, "closure_kind", "expected an iterator predicate literal"));
+                }
+                self.read_literal(call, f, scope)?;
+            }
+        }
+        for child in children(e) { self.lift_iter_predicates(child, f, scope)?; }
+        Ok(())
+    }
     fn block(&mut self, body: &mut Vec<Stmt>, f: &Function, mut scope: Scope,
         counts: &mut HashMap<String, u8>) -> R<bool> {
         let mut live = true;
@@ -589,7 +607,7 @@ impl Lower<'_> {
             if let Some(Expr::Call(call)) = top {
                 if crate::foreign::is_vec_sort(&call.name) && call.args.len() == 2
                     && matches!(&call.args[1], Expr::Call(a) if a.name == "@closure") {
-                    self.sort_literal(call, f, &scope)?;
+                    self.read_literal(call, f, &scope)?;
                 }
                 if let Some(cf) =
                         self.defs.get(&call.name).filter(|cf|
@@ -629,6 +647,7 @@ impl Lower<'_> {
                 if live { counts.clone() } else { HashMap::new() };
             let contract = matches!(s,Stmt::Assert(_));
             for (i, e) in roots(&mut s).into_iter().enumerate() {
+                self.lift_iter_predicates(e, f, &scope)?;
                 let prev = state.clone();
                 self.rewrite(e, f, &mut state, contract || looped && i > 0)?;
                 if looped && prev != state {
