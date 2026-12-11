@@ -12322,7 +12322,8 @@ impl Checker {
                     } else if i == 0 && want_deque && n == "vec_push" {
                         self.expect(arg, &GType::new("vecdeque", want.args), scope, c, None)?;
                     } else if !c && want == strt() && (n == "string_from" && i == 0 || n == "string_push_str" && i == 1)
-                        && string_place(arg)
+                        && (string_place(arg) || matches!(arg, Expr::Call(read) if read.name == "vec_get"
+                            && read.targs.as_deref().is_some_and(|ts| ts.len() == 1 && ts[0].to_key() == "string")))
                     {
                         // GAPFIX-14a S1 (R-6d-3d): a String place is read in place as the copied / appended text
                         // (hand `String::from(&r.name)` / `s.push_str(&r.name)`), no extra copy
