@@ -1,0 +1,16 @@
+pub struct Dimensions {
+  width: u32,
+  height: u32
+}
+
+pub fn png_dimensions(bytes: [u8]) -> Option<Dimensions>
+  ensures is_some(result) == (len(bytes) >= 24 && len(bytes) <= 41943040 && load_be(bytes, 0, 8) == -8552249625308161526)
+  ensures !is_some(result) || (len(bytes) >= 24 && i64(some_val(result).width) == load_be(bytes, 16, 4) && i64(some_val(result).height) == load_be(bytes, 20, 4))
+{
+  if len(bytes) < 24 || len(bytes) > 41943040 { return None; }
+  if load_be(bytes, 0, 8) != -8552249625308161526 { return None; }
+  return Some(Dimensions {
+    width: u32(load_be(bytes, 16, 4)),
+    height: u32(load_be(bytes, 20, 4))
+  });
+}
