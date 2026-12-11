@@ -1,0 +1,33 @@
+fn prefix(i: usize) -> str ! alloc ensures len(result) <= 3 {
+  if i == 0 { return "한"; }
+  if i == 1 { return "x"; }
+  if i == 2 { return "sk-"; }
+  if i == 3 { return "sk_"; }
+  return "";
+}
+pub fn width(i: usize) -> usize ! alloc {
+  let p: str = prefix(i);
+  return len(p);
+}
+pub fn owned(i: usize) -> str ! alloc { return prefix(i); }
+pub fn escaping(i: usize) -> str ! alloc {
+  let text: str = prefix(i);
+  return text;
+}
+
+pub fn find_dash(start: usize) -> usize ! alloc {
+  let mut i: usize = start;
+  while i < 4
+    decreases 4 - i
+  {
+    let p: str = prefix(i);
+    if string_eq(p, "sk-") { return i + len(p); }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn computed(i: usize) -> usize ! alloc {
+  let p: str = prefix(i % 5);
+  return len(p);
+}

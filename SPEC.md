@@ -4524,10 +4524,16 @@ borrowed value is live.
   allocation) and the caller binds it as a static text local that it never frees. The empty literal has length
   zero and points to a one-byte constant. With `! alloc` (STR-LIT-1), a fn
   that is otherwise a static text fn (an empty literal is allowed) and whose parameters are all read `bool` or integer
-  values keeps its owned `String` result and, in verified Rust only, also gets a private `&'static str` twin with the
+  values keeps its owned `String` result and, in verified Rust, also gets a private `&'static str` twin with the
   same body; a call in a borrow position (a `str` read argument, `len`, `string_eq`, `string_push_str`'s source, a
   borrow-only `let x: str`) calls the twin and allocates nothing, and every other use keeps the owned call. Pruv call
-  sites, typing and verification are unchanged. In verified Rust (STR-COPY-1) a `let mut x: str` initialised with a
+  sites, typing and verification are unchanged. Verified LLVM also specializes a direct call initializing a
+  uniquely named immutable borrow-only `let x: str` when the helper has only the `alloc` effect and its body
+  consists of literal returns and scalar branches and each argument is a scalar variable or literal. The private helper returns the literal global and byte length.
+  The caller can read the view across statements and loop exits without taking ownership. Owned calls and the
+  host ABI retain the original result. Metered callers, unverified compilation, trusted callers and
+  nondefault foreign-check modes use the owned path. [Runtime case](tests/runtime/perf15_literal.pruv).
+  In verified Rust (STR-COPY-1) a `let mut x: str` initialised with a
   string literal, assigned only string literals and otherwise read only by borrowing (as a static text local) is
   `let mut x: &'static str`, and `string_to_str(s)` of a `String` local in a borrow position (a `str` read argument,
   `string_push_str`'s source) borrows `s` (`s.as_str()`) instead of copying it, except under `--foreign-checks all`,

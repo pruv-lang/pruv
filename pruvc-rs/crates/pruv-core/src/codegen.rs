@@ -1126,14 +1126,18 @@ pub(crate) fn static_select(e: &Expr) -> bool {
 }
 
 pub(crate) fn static_str_locals(f: &Function, fmap: &HashMap<String, &Function>) -> HashSet<String> {
-    static_str_locals_with(f, fmap, &HashSet::new(), false)
+    static_str_locals_with(f, fmap, &HashSet::new(), false, &HashSet::new()).0
 }
 
 /// static_str_locals, where a borrow-only `let x: str = g(..);` of a `lit` fn (STR-LIT-1 twin calls) also counts,
 /// and with `mut_lits` (STR-COPY-1, verified Rust only) a borrow-only `let mut x: str = "a";` whose every
 /// assignment is a string literal counts too (`let mut x: &'static str`)
-fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: &HashSet<String>, mut_lits: bool) -> HashSet<String> {
+pub(crate) fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: &HashSet<String>, mut_lits: bool, direct: &HashSet<String>) -> (HashSet<String>, HashSet<String>) {
     struct Scan<'m, 'f> {
+        // LLVM permits allocating literal tables only as direct initializers, and
+        // only at a unique binding. Compound initializers retain their old rules.
+        direct: &'m HashSet<String>,
+        direct_lets: HashSet<String>,
         mut_lits: bool,
         lit: &'m HashSet<String>,
         fmap: &'m HashMap<String, &'f Function>,
@@ -1220,8 +1224,15 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
                 match st {
                     Stmt::Let(x) => {
                         self.binders.push(x.name.clone());
-                        if !x.mutable && x.ty == "str" && static_init(&x.value, self.fmap, self.lit) && x.refine.is_none() {
-                            self.lets.push(x.name.clone());
+                        if !x.mutable && x.ty == "str" && x.refine.is_none() {
+                            // Complex argument evaluation stays in the original owned-call
+                            // path, including its nested temporaries and cleanup on failure.
+                            if matches!(&x.value, Expr::Call(c) if self.direct.contains(&c.name)
+                                && c.args.iter().all(|a| matches!(a, Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_)))) {
+                                self.direct_lets.insert(x.name.clone());
+                            } else if static_init(&x.value, self.fmap, self.lit) {
+                                self.lets.push(x.name.clone());
+                            }
                         } else if self.mut_lits && x.mutable && x.ty == "str" && x.refine.is_none()
                             && matches!(&x.value, Expr::StrLit(l) if !l.empty)
                         {
@@ -1288,16 +1299,26 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
             }
         }
     }
-    let mut sc = Scan { mut_lits, lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), mutable: HashSet::new(), bad: HashSet::new(), hidden: Vec::new() };
+    let mut sc = Scan { direct, direct_lets: HashSet::new(), mut_lits, lit, fmap, lets: Vec::new(), binders: f.params.iter().map(|p| p.name.clone()).collect(), mutable: HashSet::new(), bad: HashSet::new(), hidden: Vec::new() };
     sc.block(&f.body);
-    let Scan { lets, binders, mutable, bad, .. } = sc;
-    lets.iter()
+    let Scan { lets, mut direct_lets, binders, mutable, bad, .. } = sc;
+    if !direct_lets.is_empty() {
+        direct_lets.retain(|n| !bad.contains(n));
+        let mut seen = HashSet::new();
+        for name in &binders {
+            if direct_lets.contains(name) && !seen.insert(name) {
+                direct_lets.remove(name);
+            }
+        }
+    }
+    let statics = lets.iter()
         .filter(|n| {
             let count = binders.iter().filter(|b| *b == *n).count();
             !bad.contains(*n) && (count == 1 || !mutable.contains(*n) && lets.iter().filter(|b| *b == *n).count() == count)
         })
         .cloned()
-        .collect()
+        .collect();
+    (statics, direct_lets)
 }
 
 fn lit_str(bytes: &[u8]) -> String {
@@ -2799,7 +2820,7 @@ impl<'a> Gen<'a> {
         self.cost = !self.verified && f.cost.is_some();
         // R-6g9-3: also metered, the checker charges them no alloc; STR-LIT-1: a twin-call local is one too
         // STR-COPY-1: a mutable literal-only one, verified (unmetered) code only
-        self.static_strs = static_str_locals_with(f, &self.fmap, &self.lit_fns, !self.cost && self.verified);
+        self.static_strs = static_str_locals_with(f, &self.fmap, &self.lit_fns, !self.cost && self.verified, &HashSet::new()).0;
         if self.cost {
             let args = join_map(&f.params, ", ", |p| {
                 if self.take_arrays.contains(&p.name)

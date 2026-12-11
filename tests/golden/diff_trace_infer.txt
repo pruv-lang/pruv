@@ -3257,6 +3257,7 @@ runtime|tests/runtime/p9b_rt_names.pruv	1 case: obl=12 1	--infer=4474fe54a007
 runtime|tests/runtime/p9b_rt_proven.pruv	1 case: obl=11 1	--infer=04f978b29d9c
 runtime|tests/runtime/p9b_rt_small.pruv	1 case: obl=19 1	--infer=a210f52c5e27
 runtime|tests/runtime/p9b_rt_vec_rec.pruv	1 case: obl=60 1	--infer=eee6dc0effb9
+runtime|tests/runtime/perf15_literal.pruv	1 case: obl=10 1	--infer=d636d74550aa
 runtime|tests/runtime/qb_across_requires.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/qb_budget_edge.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/qb_nested_budget.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

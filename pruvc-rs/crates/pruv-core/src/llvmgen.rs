@@ -2511,6 +2511,8 @@ pub struct Mod {
     pub(crate) vec_elems: BTreeSet<(String, bool)>,
     foreign_requires: bool,
     foreign_budget: Option<u64>,
+    literal_tables: HashSet<String>,
+    used_literal_tables: BTreeSet<String>,
     string_failure: bool,
     vec_get_checked: bool,
     verified: bool,
@@ -2629,6 +2631,8 @@ impl Mod {
             vec_elems: BTreeSet::new(),
             foreign_requires: false,
             foreign_budget: None,
+            literal_tables: HashSet::new(),
+            used_literal_tables: BTreeSet::new(),
             string_failure: false,
             vec_get_checked: false,
             verified: false,
@@ -3080,6 +3084,7 @@ pub struct FnGen<'a> {
     payload_slots: HashSet<String>,
     /// R-6g9-3: the R-6g8-3 static text locals (codegen::static_str_locals): each binds the read-only global
     static_strs: HashSet<String>,
+    literal_table_lets: HashSet<String>,
     cost: bool,
     cost_bound: String,
     lines: Vec<String>,
@@ -3154,7 +3159,9 @@ impl<'a> FnGen<'a> {
         verified: bool,
     ) -> FnGen<'a> {
         let resize_slots = crate::check::resize_slot_names_mem(f, &m.resize_params, &|n| !funcs.contains_key(n));
-        let static_strs = crate::codegen::static_str_locals(f, funcs);
+        let empty = HashSet::new();
+        let tables = if verified && f.cost.is_none() { &m.literal_tables } else { &empty };
+        let (static_strs, literal_table_lets) = crate::codegen::static_str_locals_with(f, funcs, &empty, false, tables);
         FnGen {
             m,
             tt,
@@ -3170,6 +3177,7 @@ impl<'a> FnGen<'a> {
             pinned: HashSet::new(),
             payload_slots: HashSet::new(),
             static_strs,
+            literal_table_lets,
             cost: !verified && f.cost.is_some(),
             cost_bound: String::new(),
             lines: Vec::new(),
@@ -7275,13 +7283,24 @@ impl<'a> FnGen<'a> {
             Stmt::Let(x) if self.m.stack.contains(x) && !self.resize_slots.contains(&x.name) => self.stack_let(x),
             Stmt::Let(x) if self.m.stack.base.lit(x) && !self.cost
                 || matches!(x.value, Expr::StrLit(_)) && self.static_strs.contains(&x.name)
+                || self.literal_table_lets.contains(&x.name)
                 || matches!(&x.value, Expr::Call(c) if self.funcs.get(&c.name).is_some_and(|g| crate::codegen::static_str_fn(g))) => {
                 // P3: a borrowed literal local binds the read-only global directly: no copy, never freed. R-6g9-3: so
                 // does a static text local (the checker charged it no alloc), also in a recursive or metered function.
                 // R-6g9-19 (L-1): so does the { ptr, len } view a static text fn returns (the checker only lets an
                 // immutable `let x: str` bind it, and every read of x borrows)
                 self.begin_temps();
-                let v = self.ev(&x.value, false)?;
+                let v = if self.literal_table_lets.contains(&x.name) {
+                    let Expr::Call(c) = &x.value else { return Err(IDX_ERR.into()) };
+                    let f = self.funcs[&c.name];
+                    let mut args = Vec::new();
+                    for (param, arg) in f.params.iter().zip(&c.args) {
+                        self.read_call_arg(param, arg, &mut args)?;
+                    }
+                    self.m.used_literal_tables.insert(f.name.clone());
+                    let symbol = format!("@{}.literal_view", mangle(&f.name));
+                    self.call_view(f, &symbol, &args.join(", "))?
+                } else { self.ev(&x.value, false)? };
                 let sl = self.new_slot(&x.name, &x.ty)?;
                 self.store(&sl, &v)?;
                 let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
@@ -10442,14 +10461,7 @@ impl<'a> FnGen<'a> {
         }
         if view_ret(f) {
             // R-6g9-1: a borrowed view of the caller's sources: not a temporary, never freed
-            let r = self.op(format!("call {VIEW} {}({})", callee, argl))?;
-            let x0 = self.op(format!("extractvalue {VIEW} {}, 0", r))?;
-            let x1 = self.op(format!("extractvalue {VIEW} {}, 1", r))?;
-            let mut rv = V::with_b(Kind::Arr, x0, x1);
-            rv.ty = elem_ty(&f.ret);
-            rv.layout = self.m.storage.layout_of(f);
-            rv.rng = self.m.storage.range_of(f);
-            return Ok(rv);
+            return self.call_view(f, &callee, &argl);
         }
         let r = self.op(format!("call {} {}({})", lty(&f.ret), callee, argl))?;
         if crate::intwidth::of(&f.ret).is_some() || matches!(f.ret.as_str(), "bool" | "f64") {
@@ -10480,6 +10492,17 @@ impl<'a> FnGen<'a> {
             return self.temp_arr(rv, owned);
         }
         Ok(V::with_b(Kind::Opt, x0, x1))
+    }
+
+    fn call_view(&mut self, f: &Function, callee: &str, argl: &str) -> R<V> {
+        let r = self.op(format!("call {VIEW} {}({})", callee, argl))?;
+        let x0 = self.op(format!("extractvalue {VIEW} {}, 0", r))?;
+        let x1 = self.op(format!("extractvalue {VIEW} {}, 1", r))?;
+        let mut rv = V::with_b(Kind::Arr, x0, x1);
+        rv.ty = elem_ty(&f.ret);
+        rv.layout = self.m.storage.layout_of(f);
+        rv.rng = self.m.storage.range_of(f);
+        Ok(rv)
     }
 
     // ---------- G6 A3: catalog operations and trusted rust fn through the bridge ----------
@@ -17486,6 +17509,24 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
     (out, roots, eq_elems)
 }
 
+// A private borrowing twin only replaces the literal return's allocation. Restrict
+// its body to a scalar decision tree so the removed allocation is its sole effect.
+fn literal_table(f: &Function) -> bool {
+    fn operand(e: &Expr) -> bool { matches!(e, Expr::Var(_) | Expr::BoolLit(_) | Expr::IntLit(_)) }
+    fn condition(e: &Expr) -> bool {
+        operand(e) || matches!(e, Expr::Binary(b) if matches!(b.op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=")
+            && operand(&b.left) && operand(&b.right))
+    }
+    fn branches(body: &[Stmt]) -> bool {
+        body.iter().all(|s| match s {
+            Stmt::Return(_) => true, // lit_text_fn checked the return expression
+            Stmt::If(i) => condition(&i.cond) && branches(&i.then) && branches(&i.els),
+            _ => false,
+        })
+    }
+    crate::codegen::lit_text_fn(f) && f.effects.iter().all(|e| e == "alloc") && branches(&f.body)
+}
+
 fn gen_llvm_body(
     prog: &Program,
     verified: bool,
@@ -17536,6 +17577,9 @@ fn gen_llvm_body(
     m.foreign_budget = (foreign_checks == "all").then_some(budget);
     m.vec_get_checked = !verified || foreign_checks == "all" || prog.functions.iter().any(|f| f.trusted());
     m.verified = verified;
+    if verified && !trust_callers && foreign_checks == "requires" {
+        m.literal_tables = prog.functions.iter().filter(|f| literal_table(f)).map(|f| f.name.clone()).collect();
+    }
     m.sym_pre = sym_prefix(prog.pkg_name.as_deref());
     m.resize_params = crate::check::resize_params(prog);
     m.storage = plan_storage(prog, verified);
@@ -17770,6 +17814,16 @@ fn gen_llvm_body(
         let params = ir_params(f, &tt, &g.m.resize_params);
         let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
         chunks.push(g.render(&format!("define internal {} @{name}({sig}, ptr %hv.t, ptr %hv.k)", ir_ret(&tt, f))));
+    }
+    for name in std::mem::take(&mut m.used_literal_tables) {
+        // Only this internal body uses the existing static-result convention. The
+        // original function remains in funcs with its owning return type and ABI.
+        let mut twin = funcs[&name].clone();
+        twin.effects.clear();
+        let params = ir_params(&twin, &tt, &m.resize_params);
+        let mut g = FnGen::new(&mut m, &tt, &funcs, &twin, verified);
+        g.body()?;
+        chunks.push(g.render(&format!("define internal {VIEW} @{}.literal_view({})", mangle(&name), sig_text(&params, Some(&twin)))));
     }
     if !tt.g9_ext.is_empty() || !m.vec_elems.is_empty() || !m.need_size.is_empty() || !m.need_eq.is_empty() {
         // G9 A3: clone / drop / node helpers, then the contract helpers above
