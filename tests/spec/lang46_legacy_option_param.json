@@ -1,1 +1,12 @@
-{"backend":"rust","gen_contains":["fn score(o: Option<&str>)","pub fn measured("],"gen_absent":["pub fn score("]}
+{
+  "backend": "rust",
+  "gen_contains": ["fn score(o: Option<&str>)", "pub fn measured("],
+  "gen_absent": ["pub fn score("],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "flags_matrix": [[], ["--no-verify"]],
+    "ll_absent": ["@pruv_abi_score"],
+    "exit": 0,
+    "stdout_lines": ["legacy option ok"]
+  }
+}
