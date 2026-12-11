@@ -1,4 +1,6 @@
 fn main() {
+    assert_eq!(sol::literal_lines(), 1);
+    assert_eq!(sol::trimmed_lines("  a\r\nb  "), 2);
     for text in ["", "\n", "\r", "\r\n", "\n\n", "🦀\r\n\ré\n", "a\r\r\nb\r", "\na\0b"] {
         assert_eq!(sol::count_lines(text), text.lines().count());
         for (i, line) in text.lines().enumerate() {

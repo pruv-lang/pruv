@@ -7636,8 +7636,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if self.verified || !matches!(op.as_str(), "<<" | ">>") {
                     return Ok(format!("({l} {op} {r})"));
                 }
-                let bits = x.ty.as_deref().and_then(crate::intwidth::of).unwrap().bits;
-                Ok(format!("{{ let (a, k) = ({l}, {r}); if (k as u128) >= {bits} {{ pruv_ovf(\"shift count outside 0..{bits}\") }} a {op} k }}"))
+                let width = x.ty.as_deref().and_then(crate::intwidth::of).unwrap();
+                let (ty, bits) = (width.name, width.bits);
+                Ok(format!("{{ let (a, k): ({ty}, _) = ({l}, {r}); if (k as u128) >= {bits} {{ pruv_ovf(\"shift count outside 0..{bits}\") }} a.wrapping_{}(k as u32) }}", if op == "<<" { "shl" } else { "shr" }))
             }
             Expr::Binary(x) if x.ty.as_deref() == Some("u64") && matches!(x.op.as_str(), "&" | "|" | "^" | "<<" | ">>") => {
                 // SD-LANG-4 (R-6p-20): u64 bit operations are Rust's; without verification a shift checks its count and
@@ -8214,7 +8215,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"));
                 }
                 if n == "pruv_lines_count" {
-                    return Ok(format!("({}).lines().count()", self.e(arg(a, 0)?)?));
+                    return Ok(format!("({}).lines().count()", self.borrowed_value(arg(a, 0)?)?));
                 }
                 if n == "pruv_slice_fill" {
                     let Expr::InoutArg(dst) = arg(a, 0)? else { return Err("expected fill destination".into()); };
@@ -8964,6 +8965,7 @@ fn gen_rust_concrete_core(
         for c in &prog.consts {
             let v = match (c.ty.as_str(), c.value.as_str()) {
                 ("char", v) => rust_char_lit(v, false),
+                ("f64", "-NaN") => "(-f64::NAN)".into(),
                 ("f64", "NaN") => "f64::NAN".into(),
                 ("f64", "inf") => "f64::INFINITY".into(),
                 ("f64", "-inf") => "f64::NEG_INFINITY".into(),

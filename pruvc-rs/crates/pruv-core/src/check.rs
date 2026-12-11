@@ -11719,11 +11719,15 @@ impl Checker {
                 if c {
                     return Err(terr(line, col, "contract_call", "lines().count() is a code iterator consumer", ""));
                 }
-                if matches!(&e.args[0], Expr::StrLit(_)) { self.static_lit = true; }
-                let ty = self.text_expr(&mut e.args[0], scope, c)?;
-                let base = ty.view_base().unwrap_or(&ty);
-                if *base != strt() && base.name != "string" {
-                    return Err(terr(line, col, "type_mismatch", "lines requires a text receiver", ""));
+                if matches!(&e.args[0], Expr::Call(call) if call.name == "string_trim_char") {
+                    self.string_place_view_value(&mut e.args[0], &strt(), scope, false)?;
+                } else {
+                    if matches!(&e.args[0], Expr::StrLit(_)) { self.static_lit = true; }
+                    let ty = self.text_expr(&mut e.args[0], scope, c)?;
+                    let base = ty.view_base().unwrap_or(&ty);
+                    if *base != strt() && base.name != "string" {
+                        return Err(terr(line, col, "type_mismatch", "lines requires a text receiver", ""));
+                    }
                 }
                 return Ok(GType::new("usize", vec![]));
             }

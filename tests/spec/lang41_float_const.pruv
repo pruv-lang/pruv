@@ -13,3 +13,9 @@ pub fn deadline() -> f64
 pub fn minus_zero() -> f64 {
   return MINUS_ZERO;
 }
+
+const NAN_VALUE: f64 = 0.0 / 0.0;
+const NEGATED_NAN: f64 = -NAN_VALUE;
+
+pub fn nan_value() -> f64 { return NAN_VALUE; }
+pub fn negated_nan() -> f64 { return NEGATED_NAN; }

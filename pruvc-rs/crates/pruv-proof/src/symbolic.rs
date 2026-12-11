@@ -4756,6 +4756,10 @@ impl<'a> FnVerifier<'a> {
                 self.prove_elem_range(st, g, pos(e), av.elem, value, "for the fill value");
                 let cells = self.z.const_array(&self.z.int_sort(), value);
                 let Expr::InoutArg(dst) = &x.args[0] else { return Err("missing fill destination".into()); };
+                if let Some((lo, hi)) = dst.fill_range {
+                    let ok = self.z.and(&[value.ge_i(lo), value.le_i(hi)]);
+                    self.prove_core(st, g, &ok, pos(e), "refinement_assign", "fill value in the refined element range", None);
+                }
                 let filled = av.like(cells, av.n.clone(), &av.name);
                 self.store_collection_place(&dst.expr, st, Val::Arr(filled), g)?;
                 self.post_refine(e, &[0], st, g)?;

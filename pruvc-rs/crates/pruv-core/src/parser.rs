@@ -506,7 +506,8 @@ impl<'a> ConstEval<'a> {
         }
         self.busy.push(n.val.clone());
         let v = if w == "f64" {
-            format!("{:?}", self.float(e)?)
+            let value = self.float(e)?;
+            if value.is_nan() && value.is_sign_negative() { "-NaN".into() } else { format!("{value:?}") }
         } else {
             self.eval(e, intwidth::of(w).expect("validated constant width"))?.to_string()
         };
@@ -2260,7 +2261,7 @@ impl Parser<'_> {
                     "write `inout name`; compute other values into a local first",
                 ));
             }
-            return Ok(Expr::InoutArg(InoutArg { line: t.line, col: t.col, expr: Box::new(e), ty: None, post_refine: Vec::new() }));
+            return Ok(Expr::InoutArg(InoutArg { line: t.line, col: t.col, expr: Box::new(e), ty: None, fill_range: None, post_refine: Vec::new() }));
         }
         self.expr()
     }
@@ -3565,7 +3566,7 @@ impl Parser<'_> {
                 let t = self.next();
                 Expr::InoutArg(InoutArg {
                     line: t.line, col: t.col, expr: Box::new(self.place_operand()?),
-                    ty: None, post_refine: Vec::new(),
+                    ty: None, fill_range: None, post_refine: Vec::new(),
                 })
             } else {
                 self.expr()?

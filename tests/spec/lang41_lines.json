@@ -1,4 +1,5 @@
 {
   "gen_contains": [".lines().count()", ".lines()"],
+  "gen_absent": ["String::from(\"literal\")"],
   "run": {"backends": ["rust", "llvm"], "exit": 0}
 }

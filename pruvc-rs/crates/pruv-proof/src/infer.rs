@@ -1256,7 +1256,7 @@ impl Bld {
                 col,
                 expr: Box::new(self.clone_e(&x.expr, sub)),
                 ty: x.ty.clone(),
-                post_refine: x.post_refine.clone(),
+                fill_range: x.fill_range, post_refine: x.post_refine.clone(),
             }),
             Expr::Index(x) => Expr::Index(ast::Index {
                 line,

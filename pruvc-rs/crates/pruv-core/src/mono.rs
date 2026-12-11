@@ -582,7 +582,7 @@ impl<'a> Mono<'a> {
             Expr::Move(x) => Expr::Move(Move { line: x.line, col: x.col, name: x.name.clone(), fields: x.fields.clone(), ty: self.ty_opt(&x.ty)? }),
             Expr::InoutArg(x) => {
                 let expr = self.bx(&x.expr)?;
-                Expr::InoutArg(InoutArg { line: x.line, col: x.col, expr, ty: self.ty_opt(&x.ty)?, post_refine: Vec::new() })
+                Expr::InoutArg(InoutArg { line: x.line, col: x.col, expr, ty: self.ty_opt(&x.ty)?, fill_range: None, post_refine: Vec::new() })
             }
             Expr::Unary(x) => {
                 let operand = self.bx(&x.operand)?;

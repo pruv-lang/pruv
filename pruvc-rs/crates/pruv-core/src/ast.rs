@@ -144,7 +144,7 @@ pub struct Move { pub line: i64, pub col: i64, pub name: String, pub fields: Vec
 #[derive(Debug, Clone, PartialEq)]
 /// `post_refine`: G5 A1, set by refine.rs (Python `a.post_refine`): the synthesized assertions of the refined local this
 /// argument names, proved right after the call transition. Not emitted in the dump; empty everywhere else (also in mono copies).
-pub struct InoutArg { pub line: i64, pub col: i64, pub expr: Box<Expr>, pub ty: Ty, pub post_refine: Vec<Assert> }
+pub struct InoutArg { pub line: i64, pub col: i64, pub expr: Box<Expr>, pub ty: Ty, pub post_refine: Vec<Assert>, pub fill_range: Option<(i64, i64)> }
 
 /// Conditional place syntax, encoded in the expression enum's call payload.
 /// The reserved name cannot be written in source, and the front end handles this

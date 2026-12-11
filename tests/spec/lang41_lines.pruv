@@ -16,3 +16,6 @@ pub fn line_is(text: str, position: i64, expected: str) -> bool {
   }
   return false;
 }
+
+pub fn trimmed_lines(text: str) -> usize { return text.trim_matches(' ').lines().count(); }
+pub fn literal_lines() -> usize { return "literal".lines().count(); }

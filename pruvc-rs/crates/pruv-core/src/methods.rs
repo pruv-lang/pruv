@@ -388,7 +388,10 @@ impl Resolver<'_> {
                     }
                 }
                 if c.name.strip_prefix(METHOD_CALL) == Some("count") && c.args.len() == 1 && c.targs.is_none() {
-                    if let Expr::Call(lines) = &c.args[0] {
+                    if let Expr::Call(lines) = &mut c.args[0] {
+                        if lines.name.strip_prefix(METHOD_CALL) == Some("lines") && lines.args.len() == 1 && lines.targs.is_none() {
+                            self.expr(&mut lines.args[0], scopes)?;
+                        }
                         if lines.name.strip_prefix(METHOD_CALL) == Some("lines") && lines.args.len() == 1
                             && lines.targs.is_none() && self.value_type(&lines.args[0], scopes).is_some_and(|key| {
                                 let ty = GType::from_key(&key);
@@ -422,7 +425,7 @@ impl Resolver<'_> {
                         }
                         let r = c.args[0].clone();
                         c.args[0] = Expr::InoutArg(InoutArg { line: r.line(), col: r.col(),
-                            expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                            expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() });
                         c.name = if m == "fill" { "pruv_slice_fill" } else { "arr_truncate" }.into();
                         return Ok(());
                     }
@@ -467,7 +470,7 @@ impl Resolver<'_> {
                             let index = Expr::Index(Index { line, col, ty: None,
                                 array: Box::new(receiver.clone()), index: Box::new(arg.clone()) });
                             *arg = Expr::InoutArg(InoutArg { line, col, expr: Box::new(index),
-                                ty: None, post_refine: Vec::new() });
+                                ty: None, fill_range: None, post_refine: Vec::new() });
                         }
                         return Ok(());
                     }
@@ -479,7 +482,7 @@ impl Resolver<'_> {
                         }
                         let r = c.args[0].clone();
                         c.args[0] = Expr::InoutArg(InoutArg { line: r.line(), col: r.col(),
-                            expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                            expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() });
                         c.name = format!("vec_{m}");
                         let local = format!("{}::{}", self.cur_mod, c.name);
                         if self.fn_ret.contains_key(&local) {
@@ -503,7 +506,7 @@ impl Resolver<'_> {
                                 let r = c.args[0].clone();
                                 let (line, col) = (r.line(), r.col());
                                 if recv == Receiver::Inout {
-                                    c.args[0] = Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                                    c.args[0] = Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() });
                                 } else if recv == Receiver::Take {
                                     if let Expr::Var(v) = &r {
                                         c.args[0] = Expr::Move(Move { line, col, name: v.name.clone(), fields: vec![], ty: None });
@@ -546,7 +549,7 @@ impl Resolver<'_> {
                             "bind the value with `let mut x: T = ..;` and call the method on x"));
                     }
                     c.args[0] = match recv {
-                        Receiver::Inout => Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, post_refine: Vec::new() }),
+                        Receiver::Inout => Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() }),
                         Receiver::Take if Self::is_place(&r) => {
                             let mut path = Vec::new();
                             let mut cur = &r;
