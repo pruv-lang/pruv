@@ -1,0 +1,87 @@
+pub struct Dimensions {
+    nat_w: f64,
+    nat_h: f64,
+    stage_w: f64,
+    stage_h: f64,
+}
+
+pub struct Transform {
+    min: f64,
+    scale: f64,
+    x: f64,
+    y: f64,
+    touched: bool,
+}
+
+pub struct Outcome {
+    min: f64,
+    scale: f64,
+    x: f64,
+    y: f64,
+    touched: bool,
+    scheduled: bool,
+}
+
+fn js_min(a: f64, b: f64) -> f64 {
+    return if a == 0.0 && b == 0.0 { -(-a + -b) } else { f64_min(a, b) };
+}
+
+fn js_max(a: f64, b: f64) -> f64 {
+    return if a == 0.0 && b == 0.0 { a + b } else { f64_max(a, b) };
+}
+
+fn outcome(s: Transform, scheduled: bool) -> Outcome {
+    return Outcome { min: s.min, scale: s.scale, x: s.x, y: s.y, touched: s.touched, scheduled: scheduled };
+}
+
+fn recompute_min(d: Dimensions, inout s: Transform) -> () {
+    if d.nat_w == 0.0 || d.nat_h == 0.0 || d.stage_w <= 0.0 || d.stage_h <= 0.0 {
+        return;
+    }
+    s.min = js_min(js_min(1.0, d.stage_w / d.nat_w), d.stage_h / d.nat_h);
+}
+
+fn clamp(d: Dimensions, inout s: Transform) -> () {
+    let width: f64 = d.nat_w * s.scale;
+    let height: f64 = d.nat_h * s.scale;
+    s.x = if width <= d.stage_w {
+        (d.stage_w - width) / 2.0
+    } else {
+        js_min(0.0, js_max(d.stage_w - width, s.x))
+    };
+    s.y = if height <= d.stage_h {
+        (d.stage_h - height) / 2.0
+    } else {
+        js_min(0.0, js_max(d.stage_h - height, s.y))
+    };
+}
+
+pub fn fit(d: Dimensions, initial: Transform) -> Outcome {
+    let mut s: Transform = initial;
+    if d.nat_w == 0.0 || d.stage_w <= 0.0 || d.stage_h <= 0.0 {
+        return outcome(s, false);
+    }
+    recompute_min(d, inout s);
+    s.scale = s.min;
+    s.touched = false;
+    clamp(d, inout s);
+    return outcome(s, true);
+}
+
+pub fn zoom_at(d: Dimensions, initial: Transform, next: f64, cx: f64, cy: f64) -> Outcome {
+    let mut s: Transform = initial;
+    if d.nat_w == 0.0 {
+        return outcome(s, false);
+    }
+    let target: f64 = js_min(js_max(next, s.min), js_max(8.0, s.min));
+    if f64_abs(target - s.scale) < 0.000001 {
+        return outcome(s, false);
+    }
+    let ratio: f64 = target / s.scale;
+    s.x = cx - (cx - s.x) * ratio;
+    s.y = cy - (cy - s.y) * ratio;
+    s.scale = target;
+    s.touched = s.scale > s.min + 0.000001;
+    clamp(d, inout s);
+    return outcome(s, true);
+}

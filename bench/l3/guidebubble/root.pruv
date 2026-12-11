@@ -1,0 +1,55 @@
+pub struct Size {
+    width: f64,
+    height: f64,
+}
+
+pub struct Rect {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+pub struct Spot {
+    left: f64,
+    top: f64,
+}
+
+const PAD: i64 = 6;
+const GAP: i64 = 10;
+
+fn clamp_axis(value: f64, viewport: f64, bubble: f64) -> f64 {
+    return f64_max(f64(PAD), f64_min(value, viewport - bubble - f64(PAD)));
+}
+
+pub fn bubble_spot(viewport: Size, target: Rect, bubble: Size) -> Spot {
+    let pad: f64 = f64(PAD);
+    let gap: f64 = f64(GAP);
+    let below: f64 = target.bottom + gap;
+    let above: f64 = target.top - gap - bubble.height;
+    let right: f64 = target.right + gap;
+    let left: f64 = target.left - gap - bubble.width;
+    let spot: Spot = if below + bubble.height + pad <= viewport.height {
+        Spot { left: clamp_axis(target.left, viewport.width, bubble.width), top: below }
+    } else if above >= pad {
+        Spot { left: clamp_axis(target.left, viewport.width, bubble.width), top: above }
+    } else if right + bubble.width + pad <= viewport.width {
+        Spot { left: right, top: clamp_axis(target.top, viewport.height, bubble.height) }
+    } else if left >= pad {
+        Spot { left: left, top: clamp_axis(target.top, viewport.height, bubble.height) }
+    } else {
+        Spot { left: clamp_axis(target.left, viewport.width, bubble.width), top: below }
+    };
+    return Spot {
+        left: clamp_axis(spot.left, viewport.width, bubble.width),
+        top: clamp_axis(spot.top, viewport.height, bubble.height),
+    };
+}
+
+fn js_round(value: f64) -> f64 {
+    return f64_round(value);
+}
+
+pub fn css_pixels(spot: Spot) -> Spot {
+    return Spot { left: js_round(spot.left), top: js_round(spot.top) };
+}
