@@ -1,0 +1,26 @@
+pub fn cover_column(heights: [u16], inout cover: [u8]) -> ()
+  requires 1 <= len(heights) && len(heights) <= 32 && len(cover) == 300
+  requires forall channel in 0..len(heights): heights[channel] <= 300
+  ensures len(cover) == 300
+  ensures forall row in 0..len(cover): cover[row] <= len(heights)
+  ensures forall row in 0..len(cover):
+    cover[row] == count(channel in 0..len(heights):
+      (300 - heights[channel]) / 2 <= row &&
+      row < (300 - heights[channel]) / 2 + heights[channel])
+{
+  cover.fill(0);
+  for height in heights
+    invariant len(cover) == 300
+    invariant forall row in 0..len(cover): cover[row] <= index(height)
+  {
+    let pixels: usize = usize(height);
+    let top: usize = (usize(300) - pixels) / usize(2);
+    for row in top..top + pixels
+      invariant len(cover) == 300
+      invariant forall i in 0..len(cover): cover[i] <= index(height) + 1
+      invariant forall i in i64(row)..i64(top + pixels): cover[i] <= index(height)
+    {
+      cover[row] = cover[row] + 1;
+    }
+  }
+}
