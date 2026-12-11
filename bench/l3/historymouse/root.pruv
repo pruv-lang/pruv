@@ -1,0 +1,23 @@
+// Lair session-history-input.ts:10–18. The host supplies the DOM observation.
+pub enum Target { NonElement, MatchingElement, OtherElement }
+pub enum Route { Ignore, Back, Forward }
+
+pub fn route(button: i64, remote: bool, target: Target) -> Route
+    ensures ((button != 3 && button != 4) || remote || target == Target::MatchingElement) ==> result == Route::Ignore
+    ensures (button == 3 && !remote && target != Target::MatchingElement) ==> result == Route::Back
+    ensures (button == 4 && !remote && target != Target::MatchingElement) ==> result == Route::Forward
+{
+    if button != 3 && button != 4 {
+        return Route::Ignore;
+    }
+    if remote {
+        return Route::Ignore;
+    }
+    if target == Target::MatchingElement {
+        return Route::Ignore;
+    }
+    if button == 3 {
+        return Route::Back;
+    }
+    return Route::Forward;
+}
