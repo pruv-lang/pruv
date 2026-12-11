@@ -871,3 +871,4 @@ e131 gate: GAPFIX-14b part 1
 - e230 (2026-12-11): LMAP-AKO..AKT merged.
 - e231 (2026-12-11): LANG-44, GAPFIX-36, LMAP-AKU..AKZ merged.
 - e232 (2026-12-12): PERF-15 merged (safe_text literal-view).
+- e233 (2026-12-12): LMAP-ALA/ALB merged.
