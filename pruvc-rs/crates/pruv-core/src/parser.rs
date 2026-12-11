@@ -1140,7 +1140,7 @@ impl Parser<'_> {
     fn fixed_array_type(&mut self, open: &Tok, e: &Tok, fixed_ok: bool) -> R<GType> {
         let elem = if let Some(t) = self.scope.get(&e.val).filter(|t| !t.is_const_arg()) {
             t.clone()
-        } else if e.val.starts_with("crate::") || matches!(e.val.as_str(), "bool" | "str" | "f64") || intwidth::of(&e.val).is_some() {
+        } else if crate::typeinfo::is_user_type(&e.val) || matches!(e.val.as_str(), "bool" | "str" | "f64") || intwidth::of(&e.val).is_some() {
             GType::new(&e.val, Vec::new())
         } else {
             return Err(fixed_element(e.line, e.col, &e.val));

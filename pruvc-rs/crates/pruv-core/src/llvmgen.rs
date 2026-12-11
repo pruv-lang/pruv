@@ -8153,7 +8153,7 @@ impl<'a> FnGen<'a> {
             value.ty = Some(STR.into());
             return Ok(value);
         }
-        if el.is_scalar_tuple() {
+        if el.is_scalar_tuple() || fieldless_enum(self.tt, &el.name) {
             return self.load(&V::agg(g, &el.name));
         }
         let k = vkind(&el.name);
@@ -12946,7 +12946,7 @@ impl<'a> FnGen<'a> {
                         self.guard(&ok, und("array index out of range".to_string()), false)?;
                         if vs.is_empty() {
                             // `[x; 0][i]`: the guard above always fails
-                            if el.is_scalar_tuple() { return Ok(V::agg("zeroinitializer", &el.name)); }
+                            if el.is_scalar_tuple() || fieldless_enum(self.tt, &el.name) { return Ok(V::agg("zeroinitializer", &el.name)); }
                             let kind = match el.name.as_str() { "bool" => Kind::I1, "f64" => Kind::F64, _ => Kind::I128 };
                             let zero = match kind { Kind::I1 => "false", Kind::F64 => "0.0", _ => "0" };
                             return Ok(V::new(kind, zero));

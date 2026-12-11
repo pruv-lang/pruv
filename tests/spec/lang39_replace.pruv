@@ -53,3 +53,9 @@ pub fn table_entry(i: usize) -> str requires i < 2 {
   let table: [str; 2] = ["", "東京"];
   return table[i];
 }
+
+enum Level { View, Change }
+pub fn can_change(i: usize) -> bool requires i < 2 ensures result == (i == 1) {
+  let levels: [Level; 2] = [Level::View, Level::Change];
+  return levels[i] == Level::Change;
+}

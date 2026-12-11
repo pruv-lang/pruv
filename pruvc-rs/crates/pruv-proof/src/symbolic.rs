@@ -4167,9 +4167,9 @@ impl<'a> FnVerifier<'a> {
             Some(v) => pack(v)?,
             None if is_bool => self.z.bool_val(false),
             None if *e == GType::f64() => self.z.fp_val(0.0),
-            None if e.is_scalar_tuple() => {
+            None if e.is_user_type() => {
                 let sort = self.model.try_sort_of(&Ty::from_gtype(e))?;
-                self.z.constant("empty_fixed_tuple_cell", &sort)
+                self.z.constant("empty_fixed_nominal_cell", &sort)
             }
             // R-6g9-3a (LMAPCB-G1): `[str; 0]` still needs a str buf cell as its fill (never read)
             None if *e == GType::str() => {

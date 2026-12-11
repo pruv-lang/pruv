@@ -2949,6 +2949,9 @@ impl Checker {
     /// Every type reference: arity, known names, type-argument and bound rules (G3_SPEC 3.1, 3.2, 3.4).
     fn check_type(&self, line: i64, col: i64, ty: &GType) -> Res<()> {
         if let Some((elem, len)) = ty.fixed_shape() {
+            if elem.is_user_type() && !elem.is_scalar_tuple() {
+                return Err(terr(line, col, "fixed_array_element", "a unit-enum table is a local array", ""));
+            }
             if elem.owner.is_some() && !is_element(elem, &self.elem_params) {
                 return Err(terr(line, col, "generic_bound", "a fixed-array type parameter requires Element", ""));
             }
@@ -5925,7 +5928,9 @@ impl Checker {
                 if sty == unitt() {
                     return Err(terr(s.line, s.col, "unit_let", "cannot bind a () value", ""));
                 }
-                if !crate::borrowed::key_table(s) {
+                if let Some((el, n)) = sty.fixed_parts().filter(|(el, _)| crate::llvmgen::fieldless_enum(&self.tt, &el.name)) {
+                    crate::parser::fixed_size(s.line, s.col, el, n)?;
+                } else if !crate::borrowed::key_table(s) {
                     self.check_type(s.line, s.col, &sty)?;
                 }
                 if !(self.entry_owned_sum && sty == self.cur_ret) {
@@ -8541,7 +8546,7 @@ impl Checker {
                 }
                 lit.ty = Some("str".into());
             }
-        } else if !el.is_scalar_tuple() && el != boolt() && el != GType::f64() && el.int_width().is_none() && !(n.owner.is_some() && is_element(&el, &self.elem_params)) {
+        } else if !el.is_scalar_tuple() && !crate::llvmgen::fieldless_enum(&self.tt, &el.name) && el != boolt() && el != GType::f64() && el.int_width().is_none() && !(n.owner.is_some() && is_element(&el, &self.elem_params)) {
             return Err(terr(call.line, call.col, "fixed_array_element",
                 format!("a fixed-length array holds scalar integers, char, bool, str or f64, found {}", tn(&el)),
                 "use a buffer ([T]) or a Vec for other elements"));

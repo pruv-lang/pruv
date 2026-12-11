@@ -4088,6 +4088,9 @@ borrowed value is live.
   [owned still allocates](tests/spec/r6g9_3_owned_still_allocs.pruv), [`[]` owned](tests/spec/r6g9_3_empty_owned.pruv),
   [call argument](tests/spec/r6g9_3_empty_call_arg.pruv), [string operand](tests/spec/r6g9_3_empty_string_eq.pruv),
   [`ref str`](tests/spec/r6g9_3_empty_ref_str.pruv).
+- A local fixed table can hold a nongeneric enum whose variants have no payloads.
+  Indexing returns the enum value at the selected position and requires the ordinary
+  fixed-array bounds proof. [Runtime and proof](tests/spec/lang39_replace.pruv).
 - R-6g9-3a **Empty fixed tables (LG-REC-OUT LMAPCB-G1, 2026-12-04).** `[]` given an expected type `[T; 0]` (a `let`
   with that annotation, a `[T; 0]` field or result) is the empty array literal, as hand Rust writes
   `let names: [&str; 0] = [];`, so a generated `[str; N]` table also works when the source table is empty. It is
