@@ -1,0 +1,56 @@
+pub struct Point { x: f64, y: f64 }
+pub struct Owner { id: i64 }
+pub struct Submenu { id: i64 }
+
+trusted rust fn submenu_open(id: i64) -> bool ! io
+  ensures true = "::menutriangle_host::submenu_open";
+trusted rust fn owner_left(id: i64) -> f64 ! io
+  ensures true = "::menutriangle_host::owner_left";
+trusted rust fn submenu_bounds(id: i64) -> (f64, f64, f64, f64) ! io
+  ensures true = "::menutriangle_host::submenu_bounds";
+
+fn side(p1: Point, p2: Point, p3: Point) -> f64 {
+    return (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
+}
+
+fn same_side(d1: f64, d2: f64, d3: f64) -> bool
+  ensures result == !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+{
+    let negative: bool = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let positive: bool = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    return !(negative && positive);
+}
+
+pub fn in_safe_triangle(from: Point, to: Point, owner: Option<Owner>, submenu: Option<Submenu>) -> bool ! io
+  ensures (!is_some(owner) || !is_some(submenu)) ==> !result
+{
+    match owner {
+        None => { return false; }
+        Some(owner_value) => {
+            match submenu {
+                None => { return false; }
+                Some(submenu_value) => {
+                    let open: bool = submenu_open(submenu_value.id);
+                    return triangle_when_open(from, to, owner_value, submenu_value, open);
+                }
+            }
+        }
+    }
+}
+
+fn triangle_when_open(from: Point, to: Point, owner: Owner, submenu: Submenu, open: bool) -> bool ! io
+  ensures !open ==> !result
+{
+    if !open {
+        return false;
+    }
+    let left_of_owner: f64 = owner_left(owner.id);
+    let (left, right, top, bottom): (f64, f64, f64, f64) = submenu_bounds(submenu.id);
+    let near_x: f64 = if left >= left_of_owner { left } else { right };
+    let a: Point = Point { x: near_x, y: top };
+    let b: Point = Point { x: near_x, y: bottom };
+    let d1: f64 = side(to, from, a);
+    let d2: f64 = side(to, a, b);
+    let d3: f64 = side(to, b, from);
+    return same_side(d1, d2, d3);
+}

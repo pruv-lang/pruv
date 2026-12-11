@@ -1,0 +1,71 @@
+trusted rust struct TestId { id: i64 } = "::micstreamgate_host::TestId";
+trusted rust struct StreamId { id: i64 } = "::micstreamgate_host::StreamId";
+trusted rust struct TrackId { id: i64 } = "::micstreamgate_host::TrackId";
+
+trusted rust fn current_test() -> Option<TestId> ! io
+  ensures true = "::micstreamgate_host::current_test";
+trusted rust fn current_page() -> ref str from(host) ! io
+  ensures len(result) <= 1099511627776 = "::micstreamgate_host::current_page";
+trusted rust fn page_visible() -> bool ! io
+  ensures true = "::micstreamgate_host::page_visible";
+trusted rust fn get_tracks(stream: StreamId) -> Vec<TrackId> ! alloc, io
+  ensures true = "::micstreamgate_host::get_tracks";
+trusted rust fn stop(track: TrackId) -> () ! io
+  ensures true = "::micstreamgate_host::stop";
+trusted rust fn clear_test() -> () ! io
+  ensures true = "::micstreamgate_host::clear_test";
+trusted rust fn set_level(level: i64) -> () ! io
+  ensures true = "::micstreamgate_host::set_level";
+trusted rust fn redraw() -> () ! io
+  ensures true = "::micstreamgate_host::redraw";
+trusted rust fn attach(mine: TestId, stream: StreamId) -> () ! io
+  ensures true = "::micstreamgate_host::attach";
+
+fn stop_tracks(tracks: [TrackId]) -> () ! io {
+    let total: usize = usize(len(tracks));
+    let mut index: usize = 0;
+    while index < total
+      invariant index <= total && i64(total) == len(tracks)
+      decreases i64(total) - i64(index)
+    {
+        stop(tracks[i64(index)]);
+        index = index + 1;
+    }
+}
+
+fn finish_current(mine: TestId, stream: StreamId, visible_speech: bool) -> Option<StreamId> ! alloc, io
+  ensures is_some(result) == visible_speech
+  ensures is_some(result) ==> some_val(result) == stream
+{
+    if !visible_speech {
+        let tracks: Vec<TrackId> = get_tracks(stream);
+        stop_tracks(tracks);
+        if current_test() == Some(mine) {
+            clear_test();
+            set_level(0);
+            redraw();
+        }
+        return None;
+    }
+    attach(mine, stream);
+    return Some(stream);
+}
+
+fn finish_observed(mine: TestId, stream: StreamId, observed: Option<TestId>) -> Option<StreamId> ! alloc, io
+  ensures observed != Some(mine) ==> !is_some(result)
+  ensures is_some(result) ==> some_val(result) == stream
+{
+    if observed != Some(mine) {
+        let tracks: Vec<TrackId> = get_tracks(stream);
+        stop_tracks(tracks);
+        return None;
+    }
+    let visible_speech: bool = string_eq(current_page(), "speech") && page_visible();
+    return finish_current(mine, stream, visible_speech);
+}
+
+pub fn finish(mine: TestId, stream: StreamId) -> Option<StreamId> ! alloc, io
+  ensures is_some(result) ==> some_val(result) == stream
+{
+    return finish_observed(mine, stream, current_test());
+}
