@@ -36,3 +36,29 @@ pub fn bitmap(n: usize) -> [u8] ! alloc
     return move data;
 }
 pub fn rounded(x: f64) -> i64 requires -100.0 <= x && x <= 100.0 { return i64(x.round()); }
+
+fn half(x: i64) -> i64 { return x / 2; }
+pub fn negative_half() -> i64 ensures result == -1 { return half(-3); }
+pub fn ref_count() -> usize {
+    let empty: ref [u8] = [];
+    return empty.iter().count();
+}
+pub fn ref_sum(xs: [i64]) -> i64
+    requires forall k in 0..len(xs): xs[k] >= 0
+    requires sum(k in 0..len(xs): xs[k]) <= 1000
+{
+    let view: ref [i64] = xs;
+    return view.iter().sum();
+}
+pub fn compact_sum() -> i64 ! alloc {
+    let xs: [i64 | 0..=255] = alloc(1, 200);
+    return xs.iter().sum();
+}
+const INF: f64 = 1.0 / 0.0;
+pub fn infinite_fill(n: usize) -> f64 ! alloc requires 1 <= n && n <= 4 {
+    let xs: [f64] = alloc(n, INF);
+    return xs[0];
+}
+pub fn unreachable_store(inout dst: [u8], i: usize) -> () requires i == 0 {
+    if i != 0 { dst[i] = 256; }
+}

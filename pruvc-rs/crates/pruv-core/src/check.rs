@@ -8820,7 +8820,7 @@ impl Checker {
                 }
             }
             Expr::Binary(x) => {
-                let op = x.op.clone();
+                let op = match x.op.as_str() { "@div" => "/".into(), "@rem" => "%".into(), _ => x.op.clone() };
                 match op.as_str() {
                     "+" | "-" | "*" | "/" | "%" | "<" | "<=" | ">" | ">=" => {
                         let ordering = matches!(op.as_str(), "<" | "<=" | ">" | ">=");
@@ -8856,6 +8856,7 @@ impl Checker {
                         if ordering && !c {
                             specialize_byte_comparison(x);
                         }
+                        if !lt.int_width().is_some_and(|w| w.signed) { x.op = op; }
                         Ok(if ordering { boolt() } else { lt })
                     }
                     "&" | "|" | "^" | "<<" | ">>" => {
@@ -11731,8 +11732,9 @@ impl Checker {
             "pruv_slice_sum" | "pruv_slice_count" => {
                 arity(1)?;
                 if c { return Err(terr(line, col, "contract_call", "iterator reductions are code expressions", "")); }
-                let ty = self.expect_array(&mut e.args[0], scope, false, false)?;
-                if ty.array_elem().is_none() || ty.fixed_parts().is_some() || (n == "pruv_slice_sum" && ty != GType::array()) {
+                let recv = self.expr(&mut e.args[0], scope, false)?;
+                let ty = recv.view_base().unwrap_or(&recv);
+                if ty.array_elem().is_none() || ty.fixed_parts().is_some() || (n == "pruv_slice_sum" && *ty != GType::array()) {
                     return Err(terr(line, col, "for_iterable", "expected a slice (an i64 slice for sum)", ""));
                 }
                 return Ok(if n == "pruv_slice_sum" { i64t() } else { GType::from_key("usize") });
@@ -12922,7 +12924,37 @@ fn x_is_undef(e: &Expr) -> bool {
 }
 
 fn x_guarded(f: &Function) -> Vec<Stmt> {
-    let Some(first) = f.requires.first() else { return f.body.clone() };
+    // Code-body divisions keep truncating semantics when embedded in a contract.
+    // Written requires, predicates and the synthetic undefined branch use contract arithmetic.
+    fn mark(e: &mut Expr) {
+        match e {
+            Expr::Binary(b) => {
+                if b.op == "/" { b.op = "@div".into(); }
+                if b.op == "%" { b.op = "@rem".into(); }
+                mark(&mut b.left);
+                mark(&mut b.right);
+            }
+            Expr::Unary(u) => mark(&mut u.operand),
+            Expr::Call(c) => c.args.iter_mut().for_each(mark),
+            Expr::FieldAccess(f) => mark(&mut f.base),
+            Expr::Index(i) => { mark(&mut i.array); mark(&mut i.index); }
+            _ => {}
+        }
+    }
+    fn mark_body(stmts: &mut [Stmt]) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(l) if !l.ghost => mark(&mut l.value),
+                Stmt::Return(r) => { if let Some(v) = &mut r.value { mark(v); } }
+                Stmt::If(i) => { mark(&mut i.cond); mark_body(&mut i.then); mark_body(&mut i.els); }
+                Stmt::Match(m) => { mark(&mut m.scrutinee); for arm in &mut m.arms { mark_body(&mut arm.body); } }
+                _ => {}
+            }
+        }
+    }
+    let mut body = f.body.clone();
+    if !f.pred && !f.lemma { mark_body(&mut body); }
+    let Some(first) = f.requires.first() else { return body };
     let (line, col) = (first.line(), first.col());
     let cond = f.requires[1..].iter().fold(first.clone(), |a, b| Expr::Binary(Binary {
         line, col, op: "&&".into(), left: Box::new(a), right: Box::new(b.clone()), ty: None,
@@ -12932,7 +12964,7 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
     if GType::from_key(&f.ret) == boolt() {
         undef = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(undef), right: Box::new(int("0")), ty: None });
     }
-    vec![Stmt::If(If { line, col, cond, then: f.body.clone(), els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
+    vec![Stmt::If(If { line, col, cond, then: body, els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
 }
 
 fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<String> {

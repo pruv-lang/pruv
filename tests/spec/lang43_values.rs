@@ -1,4 +1,10 @@
 fn main() {
+    assert_eq!(sol::negative_half(), -1);
+    assert_eq!(sol::ref_count(), 0);
+    assert_eq!(sol::ref_sum(&[100, 12]), 112);
+    assert_eq!(sol::compact_sum(), 200);
+    assert_eq!(sol::infinite_fill(1), f64::INFINITY);
+    sol::unreachable_store(&mut [], 0);
     for xs in [&[][..], &[0], &[2, 3, 5], &[9007199254740991]] {
         assert_eq!(sol::stray_bytes(xs), xs.iter().sum());
     }

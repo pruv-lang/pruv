@@ -9944,15 +9944,17 @@ impl<'a> FnGen<'a> {
             let overlap = within || crate::check::same_place(target, arg(a, 2)?);
             let (sv, jv, cnt) = if n == "pruv_copy_slices" {
                 let end = self.ev(&a[2], false)?;
-                let src = self.ev(&a[3], false)?;
-                let start = self.ev(&a[4], false)?;
-                let limit = self.ev(&a[5], false)?;
                 let count = self.op(format!("sub i64 {}, {}", end.a, iv.a))?;
                 if !self.verified {
                     let valid_dst = self.op(format!("icmp ule i64 {}, {}", iv.a, end.a))?;
                     let dst_end = self.op(format!("icmp ule i64 {}, {}", end.a, dv.b))?;
                     let ok = self.op(format!("and i1 {valid_dst}, {dst_end}"))?;
                     self.guard(&ok, Fail::Oob(iv.a.clone(), dv.b.clone()), false)?;
+                }
+                let src = self.ev(&a[3], false)?;
+                let start = self.ev(&a[4], false)?;
+                let limit = self.ev(&a[5], false)?;
+                if !self.verified {
                     let valid_src = self.op(format!("icmp ule i64 {}, {}", start.a, limit.a))?;
                     let src_end = self.op(format!("icmp ule i64 {}, {}", limit.a, src.b))?;
                     let size = self.op(format!("sub i64 {}, {}", limit.a, start.a))?;
@@ -12810,6 +12812,16 @@ impl<'a> FnGen<'a> {
                     };
                     let v = self.checked("i128", name, op, &l.a, &r.a)?;
                     return Ok(V::new(Kind::I128, v));
+                }
+                if matches!(op, "@div" | "@rem") {
+                    let zero = self.op(format!("icmp eq i128 {}, 0", r.a))?;
+                    self.guard(&zero, Fail::Panic1("pruv_panic_undefined", "division by zero".into()), true)?;
+                    let min = self.op(format!("icmp eq i128 {}, {}", l.a, i128::MIN))?;
+                    let neg_one = self.op(format!("icmp eq i128 {}, -1", r.a))?;
+                    let overflow = self.op(format!("and i1 {min}, {neg_one}"))?;
+                    self.guard(&overflow, Fail::Panic1("pruv_panic_undefined", "i128 division overflow".into()), true)?;
+                    let inst = if op == "@div" { "sdiv" } else { "srem" };
+                    return Ok(V::new(Kind::I128, self.op(format!("{inst} i128 {}, {}", l.a, r.a))?));
                 }
                 if op == "/" || op == "%" {
                     let func = if op == "/" { "pruv_cdiv" } else { "pruv_crem" };

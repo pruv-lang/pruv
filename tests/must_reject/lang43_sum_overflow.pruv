@@ -1,1 +1,1 @@
-fn bad(xs: [i64]) -> i64 { return xs.iter().sum(); }
+fn bad(xs: [i64]) -> i64 requires forall k in 0..len(xs): xs[k] >= 0 { return xs.iter().sum(); }

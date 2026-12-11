@@ -3823,6 +3823,10 @@ impl<'a> Gen<'a> {
                     self.need_bits.insert(op.to_string());
                     return Ok(format!("pruv_c{}_op({}, {})", name, l, r));
                 }
+                if matches!(op, "@div" | "@rem") {
+                    let method = if op == "@div" { "checked_div" } else { "checked_rem" };
+                    return Ok(format!("({l}).{method}({r}).unwrap_or_else(|| pruv_ud(\"division outside domain\"))"));
+                }
                 if let Some(f) = contract_arith(op) {
                     return Ok(format!("{}({}, {})", f, l, r));
                 }
@@ -5998,7 +6002,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if self.verified && expr_ty(&x.index).as_deref() == Some("usize") && matches!(elem, "u8" | "u16") {
                     let index = self.e(&x.index)?;
                     let value = match &x.value {
-                        Expr::IntLit(lit) => format!("{}{elem}", lit.value),
+                        Expr::IntLit(lit) if lit.value.parse::<u64>().is_ok_and(|v| v <= if elem == "u8" { 255 } else { 65535 }) => format!("{}{elem}", lit.value),
                         other => format!("({}) as {elem}", self.e(other)?),
                     };
                     self.emit(ind, &format!("{{ let pruv_i = {index}; let pruv_v = {value}; unsafe {{ *{}.get_unchecked_mut(pruv_i) = pruv_v; }} }}", x.name));
@@ -8031,7 +8035,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if expr_ty(&a[0]).as_deref() == Some("usize") {
                         let layout = if elem == "i64" { self.layout(e) } else { elem };
                         let fill = match &a[1] {
-                            Expr::IntLit(lit) => format!("{}{layout}", lit.value),
+                            Expr::IntLit(lit) if crate::intwidth::of(layout).is_some_and(|w| {
+                                lit.value.parse::<i128>().is_ok_and(|v| w.min <= v && v <= w.max)
+                            }) => format!("{}{layout}", lit.value),
                             _ if matches!(layout, "bool" | "f64" | "i64") => v0,
                             _ => format!("({v0}) as {layout}"),
                         };
@@ -8296,7 +8302,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let ty = x.ty.as_deref().ok_or("missing div_ceil type")?;
                     let (lhs, rhs) = (self.e(&a[0])?, self.e(&a[1])?);
                     return Ok(if self.verified { format!("({lhs}).div_ceil({rhs})") } else {
-                        format!("{{ let a: {ty} = {lhs}; let b: {ty} = {rhs}; if b == 0 {{ pruv_ovf(\"division outside domain\") }} a.div_ceil(b) }}")
+                        format!("{{ let (pruv_a, pruv_b): ({ty}, {ty}) = ({lhs}, {rhs}); if pruv_b == 0 {{ pruv_ovf(\"division outside domain\") }} pruv_a.div_ceil(pruv_b) }}")
                     });
                 }
                 if matches!(n, "pruv_slice_sum" | "pruv_slice_count") {

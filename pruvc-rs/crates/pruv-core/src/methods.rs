@@ -391,7 +391,10 @@ impl Resolver<'_> {
                     if let [Expr::Call(iter)] = c.args.as_slice() {
                         if iter.name.strip_prefix(METHOD_CALL) == Some("iter") && iter.args.len() == 1
                             && iter.targs.is_none() && c.targs.is_none()
-                            && self.value_type(&iter.args[0], scopes).is_some_and(|ty| GType::from_key(&ty).array_elem().is_some())
+                            && self.value_type(&iter.args[0], scopes).is_some_and(|ty| {
+                                let ty = GType::from_key(&ty);
+                                ty.view_base().unwrap_or(&ty).array_elem().is_some()
+                            })
                         {
                             c.name = format!("pruv_slice_{op}");
                             c.args[0] = iter.args[0].clone();

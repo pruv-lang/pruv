@@ -5536,7 +5536,8 @@ read by the checker, the verifier and both backends.
   (`i64`, `u64`, `usize`, `isize`), since contract values are unbounded integers and nothing is truncated; other
   narrowing casts in a contract follow R-6p-5f. Signed code division truncates toward zero and the remainder has the dividend's sign. Both operations
   require a nonzero divisor and exclude the width's minimum divided by -1 (`verify/div`). Contract arithmetic retains
-  mathematical Euclidean division. Unsigned `n.div_ceil(d)` computes the least integer whose product with nonzero
+  mathematical Euclidean division. Expanding an ordinary function in a contract preserves the truncating
+  semantics of division and remainder in its executable body. Unsigned `n.div_ceil(d)` computes the least integer whose product with nonzero
   `d` is at least `n`, including when `n + d - 1` would overflow. Binary bit operations
   follow R-6p-20. The existing restrictions on unary `-` and `!` still apply. **Indexes:** an array index
   (`a[i]` read or write on `[i64]`, `[u8]`, `[u16]` or `[bool]`) may be `i64` or any unsigned width

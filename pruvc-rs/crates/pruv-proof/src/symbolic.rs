@@ -321,7 +321,7 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::VariantField(_) => kind != PKind::Other,
         _ if kind == PKind::Variant => false,
         Expr::Index(_) => true,
-        Expr::Binary(b) => b.op == "/" || b.op == "%" || bit_operator(&b.op),
+        Expr::Binary(b) => matches!(b.op.as_str(), "/" | "%" | "@div" | "@rem") || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
                 || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range")
@@ -2745,7 +2745,7 @@ impl<'a> FnVerifier<'a> {
         res
     }
 
-    /// Binary `/ %` (lines 373-376): obligation `r > 0 && l >= 0` (code "div").
+    /// Signed division and remainder require a nonzero divisor and exclude MIN/-1.
     pub fn ev_div(&mut self, st: &State, g: &[Ast], is_mod: bool, l: &Ast, r: &Ast, node: Pos) -> Ast {
         let representable = self.z.or(&[l.ne(&self.z.int(i64::MIN)), r.ne_i(-1)]);
         let ob = self.z.and(&[r.ne_i(0), representable]);
@@ -3778,9 +3778,9 @@ impl<'a> FnVerifier<'a> {
                     "+" => l.add(&r),
                     "-" => l.sub(&r),
                     "*" => l.mul(&r),
-                    "/" | "%" => {
+                    "/" | "%" | "@div" | "@rem" => {
+                        let width = expr_int_width(x.ty.as_deref());
                         if code {
-                            let width = expr_int_width(x.ty.as_deref());
                             let (ob, what) = if width.signed {
                                 let min = self.z.int_str(&width.min.to_string());
                                 let safe = self.z.or(&[l.ne(&min), r.ne_i(-1)]);
@@ -3789,16 +3789,16 @@ impl<'a> FnVerifier<'a> {
                                 (r.gt_i(0), "divisor > 0")
                             };
                             self.prove_core(st, g, &ob, pos(e), "div", what, None);
-                            if width.signed {
-                                let divisor = self.z.ite(&r.lt_i(0), &r.neg(), &r);
-                                let magnitude = self.z.ite(&l.lt_i(0), &l.neg(), &l);
-                                let (unsigned, negative) = if op == "/" {
-                                    (magnitude.div(&divisor), l.lt_i(0).ne(&r.lt_i(0)))
-                                } else {
-                                    (magnitude.modulo(&divisor), l.lt_i(0))
-                                };
-                                return Ok(Val::Int(self.z.ite(&negative, &unsigned.neg(), &unsigned)));
-                            }
+                        }
+                        if width.signed && (code || matches!(op, "@div" | "@rem")) {
+                            let divisor = self.z.ite(&r.lt_i(0), &r.neg(), &r);
+                            let magnitude = self.z.ite(&l.lt_i(0), &l.neg(), &l);
+                            let (unsigned, negative) = if matches!(op, "/" | "@div") {
+                                (magnitude.div(&divisor), l.lt_i(0).ne(&r.lt_i(0)))
+                            } else {
+                                (magnitude.modulo(&divisor), l.lt_i(0))
+                            };
+                            return Ok(Val::Int(self.z.ite(&negative, &unsigned.neg(), &unsigned)));
                         }
                         return Ok(Val::Int(if op == "/" { l.div(&r) } else { l.modulo(&r) }));
                     }
@@ -7763,7 +7763,7 @@ impl<'a> FnVerifier<'a> {
                 }
                 let dr = self.dom(&x.right, st, g, env, kind)?;
                 let mut parts = vec![dl, dr];
-                if wo && (x.op == "/" || x.op == "%") {
+                if wo && matches!(x.op.as_str(), "/" | "%" | "@div" | "@rem") {
                     let r = self.ev_ast(&x.right, st, g, false, env)?;
                     // P18a: f64 division by zero is an IEEE value (inf or NaN), not a domain error
                     if r.sort().is_int() {
