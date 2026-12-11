@@ -1,0 +1,7 @@
+// LMAP-AHD: The nonconstant `all` predicate needs to contribute facts to the proof.
+pub fn three_hyphens(units: [u16]) -> bool
+  requires len(units) == 3 && units[0] == 45 && units[1] == 45 && units[2] == 45
+  ensures result
+{
+  return units.iter().all(|unit: u16| -> bool { return unit == 45; });
+}
