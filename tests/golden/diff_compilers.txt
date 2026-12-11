@@ -3651,7 +3651,7 @@ runtime|runtime/gapfix2_entry_views [--no-verify]	2 cases: exit 2	llvm=d0c1492c2
 runtime|runtime/gapfix2_entry_views [default]	2 cases: exit 2	llvm=c0e2d00c45fe	rust=664d14975475
 runtime|runtime/gapfix30_rt_entry_shapes [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=d5b456f7b19a	rust=9b5801500c8d
 runtime|runtime/gapfix30_rt_entry_shapes [default]	2 cases: exit 2	llvm=f322559cd8a5	rust=ef764abef77c
-runtime|runtime/gapfix31_rt_nested_hostview [default]	2 cases: exit 2	llvm=cec7da0f7706	rust=66352dfc9d22
+runtime|runtime/gapfix31_rt_nested_hostview [default]	2 cases: exit 2	llvm=38d40c9eced8	rust=66352dfc9d22
 runtime|runtime/gapfix33_rt_audit_opt [--no-verify]	2 cases: exit 2	llvm=6b606b1a219d	rust=0710f14a4635
 runtime|runtime/gapfix33_rt_audit_opt [default]	2 cases: exit 2	llvm=fee2083325af	rust=5b36696cd9bd
 runtime|runtime/gapfix33_rt_entry_abi [--no-verify]	2 cases: exit 2	llvm=f8d8b0531978	rust=475c58997d6f
@@ -3665,13 +3665,14 @@ runtime|runtime/gapfix34_rt_audit_raw_tag [--no-verify]	2 cases: exit 2	llvm=e8d
 runtime|runtime/gapfix34_rt_audit_raw_tag [default]	2 cases: exit 2	llvm=e8d2d73f9606	rust=5a00681539f5
 runtime|runtime/gapfix34_rt_audit_zst [--no-verify]	2 cases: exit 2	llvm=9305677785a2	rust=8c4d5f2e0344
 runtime|runtime/gapfix34_rt_audit_zst [default]	2 cases: exit 2	llvm=93e5d7eaa84b	rust=a69f82303096
-runtime|runtime/gapfix34_rt_hostview [default]	2 cases: exit 2	llvm=41d655cf02e3	rust=72d41eb97e81
+runtime|runtime/gapfix34_rt_hostview [default]	2 cases: exit 2	llvm=de51b1eb7d16	rust=738e20043d4d
 runtime|runtime/gapfix34_rt_inout_opt [--no-verify]	2 cases: exit 2	llvm=1dcb34d4bcdb	rust=edde3035db7d
 runtime|runtime/gapfix34_rt_inout_opt [default]	2 cases: exit 2	llvm=d5b538bee32d	rust=29b73f9631dc
 runtime|runtime/gapfix34_rt_option_nested_enum [--no-verify]	2 cases: exit 2	llvm=52d6fe64dced	rust=b10efeb5bce1
 runtime|runtime/gapfix34_rt_option_nested_enum [default]	2 cases: exit 2	llvm=c44ebd3c48e9	rust=2c214b4b4f79
 runtime|runtime/gapfix34_rt_vec_requires [default]	2 cases: exit 2	llvm=ed4e911f7ecb	rust=e6c0dba4494b
 runtime|runtime/gapfix34_rt_vec_requires_bad [default]	2 cases: exit 2	llvm=ed4e911f7ecb	rust=e6c0dba4494b
+runtime|runtime/gapfix36_rt_results [default]	2 cases: exit 2	llvm=77eee52fb8d4	rust=48b50787c2a4
 runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=252136e8f803	rust=741390791cf7
 runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=879969d973d9	rust=7684d746a057
 runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=c19961defb5b	rust=2f72859f3950

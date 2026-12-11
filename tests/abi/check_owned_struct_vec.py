@@ -156,6 +156,19 @@ def check_extra(work, compiler):
     check_process([exe, "spare"], 0, "", "3 3")
 
 
+def check_nested_reader(work, compiler):
+    source = ROOT / "tests/runtime/gapfix31_rt_nested_hostview.pruv"
+    ll = work / "nested.ll"
+    subprocess.run([compiler, source, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "nested.rs"], check=True)
+    ir = ll.read_text()
+    def definition(symbol):
+        return next(chunk for chunk in ir.split("\n}") if any(
+            line.startswith("define ") and ("@" + symbol + "(") in line for line in chunk.splitlines()))
+    assert "@passed_whole__pruv_body(" in definition("pruv_abi_passed_whole")
+    assert "@passed_whole__hv__pruv_body(" in definition("pruv_abi_passed_whole__hostview")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pruvc", type=Path, default=ROOT / "pruvc-rs/target/release/pruvc")
@@ -163,3 +176,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="p12g2_svec_") as tmp:
         check(Path(tmp), args.pruvc.resolve())
         check_extra(Path(tmp), args.pruvc.resolve())
+        check_nested_reader(Path(tmp), args.pruvc.resolve())

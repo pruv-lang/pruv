@@ -33,6 +33,7 @@ fn main() {
         acc += sol::listed_total(&rows);
         acc += sol::opt_plain(&rows);
         acc += sol::via_callee(&rows);
+        acc += sol::passed_whole(&rows);
     }
     let after = ALLOCS.load(Ordering::Relaxed);
     println!("acc {} allocs {}", acc, after - before);

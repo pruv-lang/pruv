@@ -29,10 +29,15 @@ fn main() {
     // the first calls (a once-per-process String layout probe may allocate)
     println!("{} {} {} {} {}", sol::answers_total(&some), sol::answers_total(&none), sol::answers_total(&empty), sol::busy_total(&lists), sol::busy_total(&no_lists));
     // read-only calls after the first: no allocation in the binding or the body
+    let busy = vec![sol::List { name: String::new(), states: Some(vec![Busy(9)]), flags: vec![] }];
+    let absent = vec![sol::List { name: String::new(), states: None, flags: vec![] }];
+    assert!(!sol::first_busy(&absent));
     let before = ALLOCS.load(Ordering::Relaxed);
     let mut acc = 0i64;
     for _ in 0..100 {
         acc += sol::answers_total(&some) as i64 + sol::answers_total(&none) as i64;
+        assert!(sol::first_busy(&busy));
+        assert!(!sol::first_busy(&lists));
         acc += sol::busy_total(&lists) + sol::state_mix(&ss, &fs);
     }
     let after = ALLOCS.load(Ordering::Relaxed);

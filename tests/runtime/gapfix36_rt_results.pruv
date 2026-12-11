@@ -1,0 +1,16 @@
+pub enum Seen { Kept(slot: usize), Ignored }
+pub struct Summary { total: usize, last: Option<usize> }
+pub struct Fold { seen: Vec<Seen>, summary: Summary }
+pub struct Score { cell: usize, score: f64 }
+
+pub fn fold(slot: usize) -> Fold ! alloc {
+    let mut seen: Vec<Seen> = vec_new::<Seen>();
+    seen = vec_push::<Seen>(move seen, Seen::Kept(slot));
+    return Fold { seen: move seen, summary: Summary { total: 1, last: Some(slot) } };
+}
+
+pub fn scores(cell: usize, score: f64) -> Vec<Score> ! alloc {
+    let mut result_rows: Vec<Score> = vec_new::<Score>();
+    result_rows = vec_push::<Score>(move result_rows, Score { cell: cell, score: score });
+    return move result_rows;
+}
