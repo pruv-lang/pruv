@@ -1,0 +1,9 @@
+// Positive control: only the borrowed field's view type differs from the text case.
+struct Tab { url: ref [u8] }
+
+fn append(original: [u8]) -> i64 ! alloc {
+    let mut tabs: Vec<Tab> = vec_new::<Tab>();
+    let tab: Tab = Tab { url: original };
+    tabs = vec_push::<Tab>(move tabs, move tab);
+    return len(tabs);
+}

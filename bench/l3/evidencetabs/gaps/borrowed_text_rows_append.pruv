@@ -1,0 +1,9 @@
+// R-6g9-18 describes this append for a borrowing struct, but text fields are rejected.
+struct Tab { url: ref str }
+
+fn append(original: str) -> i64 ! alloc {
+    let mut tabs: Vec<Tab> = vec_new::<Tab>();
+    let tab: Tab = Tab { url: original };
+    tabs = vec_push::<Tab>(move tabs, move tab);
+    return len(tabs);
+}

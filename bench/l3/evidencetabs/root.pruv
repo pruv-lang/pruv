@@ -1,0 +1,37 @@
+// The borrowed key and first-seen slot component of usedTabs.
+// The projection's ordered vector of borrowed rows hits the R-6g9-18 limits in gaps/.
+pub struct Step {
+    tab_id: Option<String>,
+    url: Option<String>,
+    human: bool,
+}
+
+pub fn distinct_tab_count(steps: Vec<Step>) -> usize ! alloc
+    requires len(steps) <= 64
+    ensures result <= len(steps)
+    ensures len(steps) == 0 ==> result == 0
+{
+    let mut slots: HashMap<ref str, usize> = map_new::<ref str, usize>();
+    let mut i: usize = 0;
+    while i < len(steps)
+        invariant i <= len(steps) && len(slots) <= i
+        decreases len(steps) - i
+    {
+        match vec_get::<Step>(steps, i).tab_id {
+            Some(id) => {
+                if len(id) > 0 {
+                    match map_get::<ref str, usize>(slots, id) {
+                        Some(_) => {}
+                        None => {
+                            let slot: usize = len(slots);
+                            slots = map_insert::<ref str, usize>(move slots, id, slot);
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+        i = i + 1;
+    }
+    return len(slots);
+}
