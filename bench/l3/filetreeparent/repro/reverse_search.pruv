@@ -1,0 +1,9 @@
+pub fn last_slash(path: str) -> Option<usize>
+    ensures is_some(result) == (exists k in 0..len(path): path[k] == 47)
+    ensures is_some(result) ==>
+        (i64(some_val(result)) < len(path) && path[i64(some_val(result))] == 47)
+    ensures is_some(result) ==>
+        (forall k in i64(some_val(result)) + 1..len(path): path[k] != 47)
+{
+    return path.rfind('/');
+}

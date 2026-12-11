@@ -1,0 +1,14 @@
+// Shape target. The release compiler lacks the reverse text search.
+pub fn dirname(path: str) -> ref str from(path)
+    ensures len(result) <= len(path)
+    ensures eq_range(result, 0, path, 0, len(result))
+    ensures len(result) > 0 ==> (len(result) < len(path) && path[len(result)] == 47)
+    ensures forall k in len(result) + 1..len(path): path[k] != 47
+{
+    let found: Option<usize> = path.rfind('/');
+    let end: usize = match found {
+        Some(index) => index,
+        None => 0,
+    };
+    return subview(path, 0, i64(end));
+}
