@@ -1,0 +1,22 @@
+pub fn seek_target(requested: usize, base: usize, retained: usize) -> usize
+    requires retained <= 18446744073709551615 - base
+    ensures (requested < base) ==> (result == base)
+    ensures (requested > base + retained) ==> (result == base + retained)
+    ensures (base <= requested && requested <= base + retained) ==> (result == requested)
+{
+    let end: usize = base + retained;
+    if requested < base {
+        return base;
+    }
+    if requested > end {
+        return end;
+    }
+    return requested;
+}
+
+pub fn entry_offset(number: usize, base: usize) -> usize
+    requires number >= base
+    ensures result == number - base
+{
+    return number - base;
+}

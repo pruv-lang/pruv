@@ -1,0 +1,8 @@
+pub fn changed_total(previous: usize, lines: usize, head: usize, tail: usize) -> usize
+    requires head <= lines
+    requires tail <= lines - head
+    requires (lines - head) - tail <= 18446744073709551615 - previous
+    ensures result == previous + ((lines - head) - tail)
+{
+    return previous + ((lines - head) - tail);
+}
