@@ -1,0 +1,59 @@
+pub struct Projection {
+    projects: Vec<String>,
+    person: Option<String>,
+    run: Option<i64>,
+}
+
+fn identifier(text: str) -> bool {
+    if len(text) != 36 { return false; }
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    while i < 36
+        invariant i <= 36 && len(bytes) == 36
+        decreases 36 - i
+    {
+        let byte: u8 = bytes[i];
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if byte != 45 { return false; }
+        } else if !((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn participant_projection(
+    root_kind: u8, projects_kind: u8, element_kinds: [u8], candidates: Vec<String>,
+    person_kind: u8, person_text: str, run_kind: u8, run_handle: i64,
+) -> Projection ! alloc
+    requires len(element_kinds) == len(candidates)
+{
+    let mut projects: Vec<String> = vec_new::<String>();
+    let mut person: Option<String> = None;
+    let mut run: Option<i64> = None;
+    if root_kind == 3 || root_kind == 4 {
+        if projects_kind == 4 {
+            let mut i: usize = 0;
+            while i < len(element_kinds)
+                invariant i <= len(element_kinds) && len(projects) <= i
+                decreases len(element_kinds) - i
+            {
+                if element_kinds[i] == 2 {
+                    let candidate: ref str = vec_get::<String>(candidates, i);
+                    if identifier(candidate) {
+                        projects = vec_push::<String>(move projects, string_from(candidate));
+                    }
+                }
+                i = i + 1;
+            }
+        }
+        if person_kind == 2 && len(person_text) != 0 {
+            person = Some(string_from(person_text));
+        }
+        if run_kind == 3 || run_kind == 4 {
+            run = Some(run_handle);
+        }
+    }
+    return Projection { projects: move projects, person: move person, run: run };
+}
