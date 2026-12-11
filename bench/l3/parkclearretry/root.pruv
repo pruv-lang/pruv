@@ -1,0 +1,11 @@
+pub fn retry_exhausted(tries: usize) -> bool
+    ensures result == (tries >= 2)
+{
+    return tries >= 2;
+}
+
+pub fn retry_eligible(shown: bool, closed: bool, emulated: bool) -> bool
+    ensures result == (shown && !closed && !emulated)
+{
+    return shown && !closed && !emulated;
+}
