@@ -1,0 +1,40 @@
+{
+  "backends": [
+    "rust",
+    "llvm"
+  ],
+  "flags_matrix": [
+    []
+  ],
+  "exit": 0,
+  "stdout_lines": [
+    "3:한",
+    "1:x",
+    "3:sk-",
+    "3:sk_",
+    "0:",
+    "5 0",
+    "600 0"
+  ],
+  "llvm_fn_absent": {
+    "width": [
+      "call { ptr, i64, i64 }",
+      "call void @pruv_free"
+    ],
+    "find_dash": [
+      "call { ptr, i64, i64 }",
+      "call void @pruv_free"
+    ]
+  },
+  "llvm_fn_contains": {
+    "computed": [
+      "call { ptr, i64, i64 }"
+    ],
+    "owned": [
+      "call { ptr, i64, i64 }"
+    ],
+    "escaping": [
+      "call { ptr, i64, i64 }"
+    ]
+  }
+}

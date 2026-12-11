@@ -4312,6 +4312,7 @@ runtime|runtime/p9b_rt_proven [--proven-entries]	2 cases: exit 2	llvm=0155787dcc
 runtime|runtime/p9b_rt_small [default]	2 cases: exit 2	llvm=da145cad3244	rust=1da4db747296
 runtime|runtime/p9b_rt_vec_rec [--no-verify]	2 cases: exit 2	llvm=6c7b3ccf5898	rust=ce614e7772c9
 runtime|runtime/p9b_rt_vec_rec [default]	2 cases: exit 2	llvm=7e205d23ef81	rust=65736614b72b
+runtime|runtime/perf15_literal [default]	2 cases: exit 2	llvm=d8d09d1c1fc0	rust=09cb457874a3
 runtime|runtime/qb_across_requires [default]	2 cases: exit 2	llvm=de938de8e32d	rust=6ee5c5bba606
 runtime|runtime/qb_budget_edge [--no-verify]	2 cases: exit 2	llvm=fb4564361514	rust=dacb3481ba1c
 runtime|runtime/qb_budget_edge [default]	2 cases: exit 2	llvm=fb4564361514	rust=6ead3aa9059b
