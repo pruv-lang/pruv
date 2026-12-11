@@ -6301,7 +6301,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   builtins that write `P` (`store_be`, `copy_within`, `arr_push` and the like) are `type/recursive_borrow` too. Code:
   Rust emits `for &x in P.iter() { .. }` (with `let x = x as i64;` for `[u8]`/`[u16]` and for a refined array kept in
   a narrow storage layout), with no index or bound check; LLVM
-  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>`, the R-6p-23 integer vectors or (SD-LANG-33, R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); borrowed iteration over `Vec<String>` is R-6q-4; other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
+  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>`, the R-6p-23 integer vectors or (SD-LANG-33, R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); borrowed iteration over `Vec<String>` is R-6q-4; other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except for vectors of plain structs or enums and shared iteration over supported records with owned fields (R-6q-7). Both backends support `for row in rows.iter()` and `for row in &rows` for those records.
   Tests: [accept](tests/spec/r6q_2_accept.pruv), [reject](tests/spec/r6q_2_reject.pruv),
   [false contract](tests/spec/r6q_2_reject_contract.pruv), [runtime](tests/runtime/p4_rt_for.pruv),
   [Vec runtime](tests/runtime/p4_rt_for_vec.pruv), [layout and sibling runtime](tests/runtime/p4_rt_for_layout.pruv),
