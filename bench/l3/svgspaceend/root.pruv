@@ -1,0 +1,29 @@
+// LMAP-AJI: icon-import.ts:75 and :89.
+pub fn is_svg_space(unit: u16) -> bool
+  ensures result == ((9 <= unit && unit <= 13) || unit == 32 ||
+    unit == 160 || unit == 5760 || (8192 <= unit && unit <= 8202) ||
+    unit == 8232 || unit == 8233 || unit == 8239 || unit == 8287 ||
+    unit == 12288 || unit == 65279)
+{
+  return (9 <= unit && unit <= 13) || unit == 32 || unit == 160 ||
+    unit == 5760 || (8192 <= unit && unit <= 8202) || unit == 8232 ||
+    unit == 8233 || unit == 8239 || unit == 8287 || unit == 12288 ||
+    unit == 65279;
+}
+
+pub fn space_end(units: [u16], start: usize) -> usize
+  requires start <= len(units)
+  ensures start <= result && result <= len(units)
+  ensures start < len(units) && is_svg_space(u16(units[start])) ==> start < result
+  ensures result < len(units) ==> !is_svg_space(u16(units[result]))
+{
+  let size: usize = len(units);
+  let mut at: usize = start;
+  while at < size && is_svg_space(u16(units[at]))
+    invariant start <= at && at <= size
+    decreases size - at
+  {
+    at = at + 1;
+  }
+  return at;
+}
