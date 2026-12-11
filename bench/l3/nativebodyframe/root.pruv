@@ -1,0 +1,14 @@
+// Intended Rust shape. See README for compiler support at the pinned base.
+pub fn frame_of(body: [u8]) -> [u8] ! alloc
+  requires len(body) <= 4294967295
+  ensures len(result) == len(body) + 4
+  ensures forall i in 0..len(body): result[i + 4] == body[i]
+{
+  let mut frame: [u8] = alloc(0, 0);
+  arr_reserve(inout frame, len(body) + 4);
+  let mut header: [u8; 4] = [0, 0, 0, 0];
+  store_le(inout header, 0, len(body), 4);
+  arr_append(inout frame, header, 0, 4);
+  arr_append(inout frame, body, 0, len(body));
+  return frame;
+}
