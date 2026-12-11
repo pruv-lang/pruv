@@ -1,0 +1,48 @@
+// Lair fc7754176, src/renderer/context-menu-surfaces.ts:95-99.
+// UTF-8 byte bound for the worst case, where the whole body is one run.
+pub fn fenced(body: str, language: str) -> String ! alloc
+    requires 3 * len(body) + len(language) + 8 <= 1099511627776
+    ensures len(body) + len(language) + 8 <= len(result)
+    ensures len(result) <= 3 * len(body) + len(language) + 8
+{
+    let mut longest: usize = 0;
+    let mut run: usize = 0;
+    let mut index: usize = 0;
+    while index < len(body)
+        invariant index <= len(body) && run <= longest && longest <= index
+        decreases len(body) - index
+    {
+        if body[index] == 96 {
+            run = run + 1;
+            if run > longest {
+                longest = run;
+            }
+        } else {
+            run = 0;
+        }
+        index = index + 1;
+    }
+
+    let mut width: usize = longest + 1;
+    if width < 3 {
+        width = 3;
+    }
+    let mut fence: String = string_with_capacity(i64(width));
+    let mut written: usize = 0;
+    while written < width
+        invariant written <= width && len(fence) == written
+        decreases width - written
+    {
+        fence = string_push_char(move fence, '`');
+        written = written + 1;
+    }
+
+    let mut output: String = string_with_capacity(2 * i64(width) + len(body) + len(language) + 2);
+    output = string_push_str(move output, fence);
+    output = string_push_str(move output, language);
+    output = string_push_str(move output, "\n");
+    output = string_push_str(move output, body);
+    output = string_push_str(move output, "\n");
+    output = string_push_str(move output, fence);
+    return move output;
+}
