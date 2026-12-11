@@ -1,7 +1,8 @@
+// Port of Lair src/renderer/sources.ts at fc7754176 (LMAP-ADX). The host renders the text.
 pub enum DocPhase { Queued, Reading, Done, Partial, Failed, Unsupported }
 pub enum DocKind { Pdf, Docx, Xlsx, Csv, Text, Image, Unknown, Unsupported }
 pub enum StateTone { Reading, Done, Partial, Failed, Blur, Idle }
-pub enum StateTextKind { Queued, Reading, ReadingProgress, Done, ImageBlurred, Blurred, Partial, Failed, Unsupported, ImageRead, ReadExtent }
+pub enum StateTextKind { Queued, Reading, ReadingProgress, Done, ImageBlurred, Blurred, Partial, NoText, Failed, Unsupported, ImageRead, ReadExtent }
 pub enum ExtentKind { Absent, Pages, Blocks, Sheets, Lines }
 pub enum LabelKind { Pdf, Docx, Xlsx, Csv, Text, Image, File }
 pub enum FailKind { OpenFailed, FileChanged, Wire }
@@ -10,7 +11,8 @@ pub enum NoteLine { Original, ShortBlur, Skip }
 
 pub struct DocState {
     phase: DocPhase, kind: DocKind, pages: usize, blocks: usize,
-    sheets: usize, lines: usize, blurry: usize, progress_done: usize, progress_total: usize
+    sheets: usize, lines: usize, blurry: usize, progress_done: usize, progress_total: usize,
+    reason_key: Option<String>
 }
 pub struct StateLine {
     kind: StateTextKind, tone: StateTone, extent: ExtentKind, count_a: usize, count_b: usize
@@ -18,27 +20,33 @@ pub struct StateLine {
 struct Extent { kind: ExtentKind, count: usize }
 pub struct TitleFacts { reason: bool, missing: bool, ocr: OcrLine, units: usize, blurry: usize }
 
-fn note_matches(notes_len: usize, paired: bool, keys: Vec<String>, i: usize, expected: str) -> bool
-    ensures result == (paired && len(keys) == notes_len && i < len(keys) && string_eq(keys[i], expected))
+fn note_matches(notes_len: usize, keys: Option<Vec<String>>, i: usize, expected: str) -> bool
+    ensures result == (is_some(keys) && len(some_val(keys)) == notes_len && i < len(some_val(keys)) && string_eq(some_val(keys)[i], expected))
 {
-    return paired && len(keys) == notes_len && i < len(keys) && string_eq(vec_get::<String>(keys, i), expected);
+    match keys {
+        Some(ks) => { return len(ks) == notes_len && i < len(ks) && string_eq(vec_get::<String>(ks, i), expected); }
+        None => { return false; }
+    }
 }
 
-fn blurred(s: DocState, notes_len: usize, paired: bool, keys: Vec<String>) -> bool
+fn blurred(s: DocState, notes_len: usize, keys: Option<Vec<String>>) -> bool
     requires notes_len <= 1048576
-    ensures result == (s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry"))))
+    ensures result == (s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry"))))
 {
     if s.blurry > 0 { return true; }
-    if !paired || len(keys) != notes_len { return false; }
+    match keys {
+        Some(ks) => { if len(ks) != notes_len { return false; } }
+        None => { return false; }
+    }
     let mut i: usize = 0;
     while i < notes_len
-        invariant i <= notes_len && notes_len <= 1048576 && len(keys) == notes_len
-        invariant forall j in 0..i64(i): !string_eq(keys[j], "wireDocs.note.imageBlurry") && !string_eq(keys[j], "wireDocs.note.pdfBlurry")
+        invariant i <= notes_len && notes_len <= 1048576 && is_some(keys) && len(some_val(keys)) == notes_len
+        invariant forall j in 0..i64(i): !string_eq(some_val(keys)[j], "wireDocs.note.imageBlurry") && !string_eq(some_val(keys)[j], "wireDocs.note.pdfBlurry")
         decreases notes_len - i
     {
-        if note_matches(notes_len, paired, keys, i, "wireDocs.note.imageBlurry")
-            || note_matches(notes_len, paired, keys, i, "wireDocs.note.pdfBlurry") { return true; }
+        if note_matches(notes_len, keys, i, "wireDocs.note.imageBlurry")
+            || note_matches(notes_len, keys, i, "wireDocs.note.pdfBlurry") { return true; }
         i = i + 1;
     }
     return false;
@@ -51,18 +59,19 @@ fn line(kind: StateTextKind, tone: StateTone, extent: ExtentKind, a: usize, b: u
     return StateLine { kind: kind, tone: tone, extent: extent, count_a: a, count_b: b };
 }
 
-pub fn doc_state_text(s: DocState, notes_len: usize, paired: bool, keys: Vec<String>) -> StateLine
+pub fn doc_state_text(s: DocState, notes_len: usize, keys: Option<Vec<String>>) -> StateLine
     requires notes_len <= 1048576
     ensures s.phase == DocPhase::Queued ==> result.kind == StateTextKind::Queued && result.tone == StateTone::Reading
     ensures s.phase == DocPhase::Reading && s.progress_total == 0 ==> result.kind == StateTextKind::Reading && result.tone == StateTone::Reading
     ensures s.phase == DocPhase::Reading && s.progress_total > 0 ==> result.kind == StateTextKind::ReadingProgress && result.tone == StateTone::Reading
-    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) ==> result.kind == StateTextKind::Done && result.tone == StateTone::Done
-    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) && s.kind == DocKind::Image ==> result.kind == StateTextKind::ImageBlurred && result.tone == StateTone::Blur
-    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image ==> result.kind == StateTextKind::Blurred && result.tone == StateTone::Blur
-    ensures s.phase == DocPhase::Partial ==> result.kind == StateTextKind::Partial && result.tone == StateTone::Partial
+    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) ==> result.kind == StateTextKind::Done && result.tone == StateTone::Done
+    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) && s.kind == DocKind::Image ==> result.kind == StateTextKind::ImageBlurred && result.tone == StateTone::Blur
+    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image ==> result.kind == StateTextKind::Blurred && result.tone == StateTone::Blur
+    ensures s.phase == DocPhase::Partial && is_some(s.reason_key) && string_eq(some_val(s.reason_key), "wireDocs.reason.noReadableText") ==> result.kind == StateTextKind::NoText && result.tone == StateTone::Idle
+    ensures s.phase == DocPhase::Partial && !(is_some(s.reason_key) && string_eq(some_val(s.reason_key), "wireDocs.reason.noReadableText")) ==> result.kind == StateTextKind::Partial && result.tone == StateTone::Partial
     ensures s.phase == DocPhase::Failed ==> result.kind == StateTextKind::Failed && result.tone == StateTone::Failed
     ensures s.phase == DocPhase::Unsupported ==> result.kind == StateTextKind::Unsupported && result.tone == StateTone::Idle
     ensures result.extent == ExtentKind::Absent
@@ -75,13 +84,19 @@ pub fn doc_state_text(s: DocState, notes_len: usize, paired: bool, keys: Vec<Str
         return line(StateTextKind::Reading, StateTone::Reading, ExtentKind::Absent, 0, 0);
     }
     if s.phase == DocPhase::Done {
-        if blurred(s, notes_len, paired, keys) {
+        if blurred(s, notes_len, keys) {
             if s.kind == DocKind::Image { return line(StateTextKind::ImageBlurred, StateTone::Blur, ExtentKind::Absent, 0, 0); }
             return line(StateTextKind::Blurred, StateTone::Blur, ExtentKind::Absent, 0, 0);
         }
         return line(StateTextKind::Done, StateTone::Done, ExtentKind::Absent, 0, 0);
     }
-    if s.phase == DocPhase::Partial { return line(StateTextKind::Partial, StateTone::Partial, ExtentKind::Absent, 0, 0); }
+    if s.phase == DocPhase::Partial {
+        match s.reason_key {
+            Some(k) => { if string_eq(k, "wireDocs.reason.noReadableText") { return line(StateTextKind::NoText, StateTone::Idle, ExtentKind::Absent, 0, 0); } }
+            None => {}
+        }
+        return line(StateTextKind::Partial, StateTone::Partial, ExtentKind::Absent, 0, 0);
+    }
     if s.phase == DocPhase::Failed { return line(StateTextKind::Failed, StateTone::Failed, ExtentKind::Absent, 0, 0); }
     return line(StateTextKind::Unsupported, StateTone::Idle, ExtentKind::Absent, 0, 0);
 }
@@ -102,22 +117,23 @@ fn extent_label(s: DocState) -> Extent
     return Extent { kind: ExtentKind::Absent, count: 0 };
 }
 
-pub fn doc_chip_kind(s: DocState, notes_len: usize, paired: bool, keys: Vec<String>) -> StateLine
+pub fn doc_chip_kind(s: DocState, notes_len: usize, keys: Option<Vec<String>>) -> StateLine
     requires notes_len <= 1048576
     ensures s.phase == DocPhase::Queued ==> result.kind == StateTextKind::Queued && result.tone == StateTone::Reading
     ensures s.phase == DocPhase::Reading && s.progress_total == 0 ==> result.kind == StateTextKind::Reading && result.tone == StateTone::Reading
     ensures s.phase == DocPhase::Reading && s.progress_total > 0 ==> result.kind == StateTextKind::ReadingProgress && result.tone == StateTone::Reading
-    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) && s.kind == DocKind::Image ==> result.kind == StateTextKind::ImageBlurred && result.tone == StateTone::Blur
-    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image ==> result.kind == StateTextKind::Blurred && result.tone == StateTone::Blur
-    ensures s.phase == DocPhase::Partial ==> result.kind == StateTextKind::Partial && result.tone == StateTone::Partial
+    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) && s.kind == DocKind::Image ==> result.kind == StateTextKind::ImageBlurred && result.tone == StateTone::Blur
+    ensures s.phase == DocPhase::Done && (s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image ==> result.kind == StateTextKind::Blurred && result.tone == StateTone::Blur
+    ensures s.phase == DocPhase::Partial && is_some(s.reason_key) && string_eq(some_val(s.reason_key), "wireDocs.reason.noReadableText") ==> result.kind == StateTextKind::NoText && result.tone == StateTone::Idle
+    ensures s.phase == DocPhase::Partial && !(is_some(s.reason_key) && string_eq(some_val(s.reason_key), "wireDocs.reason.noReadableText")) ==> result.kind == StateTextKind::Partial && result.tone == StateTone::Partial
     ensures s.phase == DocPhase::Failed ==> result.kind == StateTextKind::Failed && result.tone == StateTone::Failed
     ensures s.phase == DocPhase::Unsupported ==> result.kind == StateTextKind::Unsupported && result.tone == StateTone::Idle
-    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) && s.kind == DocKind::Image ==> result.kind == StateTextKind::ImageRead && result.tone == StateTone::Done
-    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image ==>
+    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) && s.kind == DocKind::Image ==> result.kind == StateTextKind::ImageRead && result.tone == StateTone::Done
+    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image ==>
         (result.kind == StateTextKind::ReadExtent) == (s.pages > 0 || s.blocks > 0 || s.sheets > 0 || s.lines > 0)
     ensures result.kind == StateTextKind::ReadExtent ==> result.tone == StateTone::Done && result.count_b == 0
     ensures result.kind == StateTextKind::ReadExtent && s.pages > 0 ==> result.extent == ExtentKind::Pages && result.count_a == s.pages
@@ -127,11 +143,11 @@ pub fn doc_chip_kind(s: DocState, notes_len: usize, paired: bool, keys: Vec<Stri
     ensures result.kind == StateTextKind::ReadingProgress ==> result.count_a == s.progress_done && result.count_b == s.progress_total
     ensures result.kind != StateTextKind::ReadingProgress && result.kind != StateTextKind::ReadExtent ==> result.count_a == 0 && result.count_b == 0
     ensures result.kind != StateTextKind::ReadExtent ==> result.extent == ExtentKind::Absent
-    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (paired && len(keys) == notes_len &&
-        (exists i in 0..len(keys): string_eq(keys[i], "wireDocs.note.imageBlurry") || string_eq(keys[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image &&
+    ensures s.phase == DocPhase::Done && !(s.blurry > 0 || (is_some(keys) && len(some_val(keys)) == notes_len &&
+        (exists i in 0..len(some_val(keys)): string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry") || string_eq(some_val(keys)[i], "wireDocs.note.pdfBlurry")))) && s.kind != DocKind::Image &&
         s.pages == 0 && s.blocks == 0 && s.sheets == 0 && s.lines == 0 ==> result.kind == StateTextKind::Done && result.tone == StateTone::Done
 {
-    let base: StateLine = doc_state_text(s, notes_len, paired, keys);
+    let base: StateLine = doc_state_text(s, notes_len, keys);
     if s.phase == DocPhase::Done && base.tone == StateTone::Done {
         if s.kind == DocKind::Image { return line(StateTextKind::ImageRead, StateTone::Done, ExtentKind::Absent, 0, 0); }
         let ext: Extent = extent_label(s);
@@ -156,27 +172,44 @@ pub fn title_facts(s: DocState, reason: str, missing_len: usize, has_ocr: bool, 
     return TitleFacts { reason: len(reason) > 0, missing: missing_len > 0, ocr: OcrLine::Absent, units: 0, blurry: 0 };
 }
 
-pub fn title_note(kind: DocKind, has_ocr: bool, notes_len: usize, paired: bool, keys: Vec<String>, i: usize) -> NoteLine
-    ensures (result != NoteLine::Original) == (kind == DocKind::Image && paired && len(keys) == notes_len && i < len(keys) && string_eq(keys[i], "wireDocs.note.imageBlurry"))
+fn title_note(kind: DocKind, has_ocr: bool, notes_len: usize, keys: Option<Vec<String>>, i: usize) -> NoteLine
+    ensures (result != NoteLine::Original) == (kind == DocKind::Image && is_some(keys) && len(some_val(keys)) == notes_len && i < len(some_val(keys)) && string_eq(some_val(keys)[i], "wireDocs.note.imageBlurry"))
     ensures result != NoteLine::Original ==> (result == NoteLine::Skip) == has_ocr
 {
-    if kind == DocKind::Image && note_matches(notes_len, paired, keys, i, "wireDocs.note.imageBlurry") {
+    if kind == DocKind::Image && note_matches(notes_len, keys, i, "wireDocs.note.imageBlurry") {
         if has_ocr { return NoteLine::Skip; }
         return NoteLine::ShortBlur;
     }
     return NoteLine::Original;
 }
 
-pub fn confidence_round(confidence: f64) -> i64
+pub fn title_notes(kind: DocKind, has_ocr: bool, notes_len: usize, keys: Option<Vec<String>>) -> Vec<NoteLine> ! alloc
+    requires notes_len <= 1048576
+    ensures len(result) == notes_len
+{
+    let mut out: Vec<NoteLine> = vec_new::<NoteLine>();
+    vec_reserve::<NoteLine>(inout out, i64(notes_len));
+    let mut i: usize = 0;
+    while i < notes_len
+        invariant i <= notes_len && notes_len <= 1048576 && len(out) == i64(i)
+        decreases notes_len - i
+    {
+        out = vec_push::<NoteLine>(move out, title_note(kind, has_ocr, notes_len, keys, i));
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn confidence_round(confidence: f64) -> usize
     requires confidence >= 0.0 && confidence <= 100.0
-    ensures 0 <= result && result <= 100
+    ensures result <= 100
     ensures confidence == 0.5 ==> result == 1
     ensures confidence == 99.5 ==> result == 100
     ensures confidence == 0.0 ==> result == 0
     ensures confidence == 100.0 ==> result == 100
 {
     let whole: f64 = f64_floor(confidence);
-    return i64(if confidence - whole >= 0.5 { whole + 1.0 } else { whole });
+    return usize(i64(if confidence - whole >= 0.5 { whole + 1.0 } else { whole }));
 }
 
 pub fn doc_kind_label(kind: DocKind) -> LabelKind

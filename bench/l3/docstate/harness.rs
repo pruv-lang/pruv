@@ -156,6 +156,8 @@ macro_rules! state {
                 match $s.kind { 0 => Pdf, 1 => Docx, 2 => Xlsx, 3 => Csv, 4 => Text, 5 => Image, 6 => Unknown, _ => Unsupported } },
             pages: $s.pages, blocks: $s.blocks, sheets: $s.sheets, lines: $s.lines,
             blurry: $s.blurry, progress_done: $s.done, progress_total: $s.total,
+            // The wire writes an absent `reasonI18n` or `key` as an empty text.
+            reason_key: (!$s.reason_key.is_empty()).then(|| $s.reason_key.clone()),
         }
     }};
 }
@@ -175,6 +177,7 @@ macro_rules! renderers {
                 ImageBlurred => t("imageBlurred", &[]),
                 Blurred => t("blurred", &[]),
                 Partial => t("partial", &[]),
+                NoText => t("noText", &[]),
                 Failed => t("failed", &[]),
                 Unsupported => t("unsupported", &[]),
                 ImageRead => t("imageRead", &[]),
@@ -250,23 +253,20 @@ renderers!(portt, portl, port_state, port_title, port_label, port_fail);
 fn doc(s: &Doc) -> (String, String) {
     let h = state!(hand, s);
     let p = state!(portt, s);
-    let paired = s.note_keys.is_some();
-    let empty = Vec::new();
-    let keys = s.note_keys.as_ref().unwrap_or(&empty);
     let borrowed = s.note_keys.as_deref();
     let n = s.notes.len();
     let hand = [
-        hand_state(hand::doc_state_text(h, n, borrowed), s),
-        hand_state(hand::doc_chip_kind(h, n, borrowed), s),
-        hand_title(hand::title_facts(h, &s.reason, s.missing.len(), s.ocr, s.units),
+        hand_state(hand::doc_state_text(&h, n, borrowed), s),
+        hand_state(hand::doc_chip_kind(&h, n, borrowed), s),
+        hand_title(hand::title_facts(&h, &s.reason, s.missing.len(), s.ocr, s.units),
             hand::title_notes(h.kind, s.ocr, n, borrowed),
             || hand::confidence_round(s.confidence).to_string(), s),
     ];
     let port = [
-        port_state(portl::doc_state_text(@PORT_REF@p, n, paired, keys), s),
-        port_state(portl::doc_chip_kind(@PORT_REF@p, n, paired, keys), s),
-        port_title(portl::title_facts(@PORT_REF@p, &s.reason, s.missing.len(), s.ocr, s.units),
-            (0..n).map(|i| portl::title_note(kinds!(portl)[s.kind], s.ocr, n, paired, keys, i)),
+        port_state(portl::doc_state_text(&p, n, &s.note_keys), s),
+        port_state(portl::doc_chip_kind(&p, n, &s.note_keys), s),
+        port_title(portl::title_facts(&p, &s.reason, s.missing.len(), s.ocr, s.units),
+            portl::title_notes(kinds!(portl)[s.kind], s.ocr, n, &s.note_keys),
             || portl::confidence_round(s.confidence).to_string(), s),
     ];
     (hand.join("\n"), port.join("\n"))
@@ -337,20 +337,21 @@ fn perf(lane: &str, cell: &str) {
             let h: Vec<_> = docs.iter().map(|s| state!(hand, s)).collect();
             let p: Vec<_> = docs.iter().map(|s| state!(portt, s)).collect();
             let keys = vec![String::from("wireDocs.note.pdfBlurry")];
-            let no_keys = Vec::new();
+            let some_keys = Some(keys.clone());
+            let no_keys: Option<Vec<String>> = None;
             let chip = cell == "doc_chip_kind";
             if hand {
                 let entry = if chip { hand::doc_chip_kind } else { hand::doc_state_text };
                 measure(|| for i in 0..100_000 {
                     let paired = (i / 6) % 3 == 0;
-                    black_box(entry(black_box(h[i % h.len()]), 1, paired.then_some(black_box(&keys))));
+                    black_box(entry(black_box(&h[i % h.len()]), 1, paired.then_some(black_box(&keys[..]))));
                 });
             } else {
                 let entry = if chip { portl::doc_chip_kind } else { portl::doc_state_text };
                 measure(|| for i in 0..100_000 {
                     let paired = (i / 6) % 3 == 0;
-                    let notes = if paired { &keys } else { &no_keys };
-                    black_box(entry(black_box(@PORT_REF@p[i % p.len()]), 1, paired, black_box(notes)));
+                    let notes = if paired { &some_keys } else { &no_keys };
+                    black_box(entry(black_box(&p[i % p.len()]), 1, black_box(notes)));
                 });
             }
         }
@@ -376,6 +377,21 @@ fn perf(lane: &str, cell: &str) {
             } else {
                 measure(|| for i in 0..2_000_000 {
                     black_box(portl::fail_reason(black_box(reasons[i % reasons.len()])));
+                });
+            }
+        }
+        "title_notes" => {
+            let keys: Vec<String> = ["wireDocs.note.imageBlurry", "wireDocs.note.pdfBlurry", "", "wireDocs.note.other"]
+                .iter().cycle().take(8).map(|s| s.to_string()).collect();
+            let n = keys.len();
+            let some_keys = Some(keys.clone());
+            if hand {
+                measure(|| for i in 0..100_000 {
+                    black_box(hand::title_notes(black_box(hand::DocKind::Image), i % 2 == 0, n, Some(black_box(&keys[..]))));
+                });
+            } else {
+                measure(|| for i in 0..100_000 {
+                    black_box(portl::title_notes(black_box(portl::DocKind::Image), i % 2 == 0, n, black_box(&some_keys)));
                 });
             }
         }
