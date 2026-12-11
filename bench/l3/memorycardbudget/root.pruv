@@ -1,0 +1,10 @@
+pub fn projected_size(used: usize, line_units: usize, prior_lines: usize) -> usize
+    requires used <= 1800
+    requires prior_lines != 0 || used + line_units <= 18446744073709551615
+    requires prior_lines == 0 || used + line_units + 1 <= 18446744073709551615
+    ensures prior_lines != 0 || result == used + line_units
+    ensures prior_lines == 0 || result == used + line_units + 1
+{
+    let separator: usize = if prior_lines == 0 { 0 } else { 1 };
+    return used + line_units + separator;
+}
