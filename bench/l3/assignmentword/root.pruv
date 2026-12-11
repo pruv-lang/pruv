@@ -1,0 +1,19 @@
+// Shape-preserving draft, blocked at the iterator and borrowed split operations.
+fn letter_or_underscore(unit: i64) -> bool {
+    return (65 <= unit && unit <= 90) || (97 <= unit && unit <= 122) || unit == 95;
+}
+
+pub fn is_assignment(token: [u16]) -> bool
+  ensures result == (exists eq in 1..len(token): token[eq] == 61 &&
+    ((65 <= token[0] && token[0] <= 90) || (97 <= token[0] && token[0] <= 122) || token[0] == 95) &&
+    (forall i in 1..eq: (65 <= token[i] && token[i] <= 90) || (97 <= token[i] && token[i] <= 122) ||
+      token[i] == 95 || (48 <= token[i] && token[i] <= 57)))
+{
+    let Some(equal) = token.iter().position(|unit: i64| -> bool { return unit == 61; })
+      else { return false; };
+    let name: ref [u16] = subview(token, 0, equal);
+    let Some((first, rest)) = name.split_first() else { return false; };
+    return letter_or_underscore(first) && rest.iter().all(|unit: i64| -> bool {
+        return letter_or_underscore(unit) || (48 <= unit && unit <= 57);
+    });
+}
