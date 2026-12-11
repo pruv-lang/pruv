@@ -1,0 +1,14 @@
+const DATE_LIMIT: i64 = 8640000000000000;
+const IDLE_MS: i64 = 600000;
+const MAX_LIFETIME_MS: i64 = 7200000;
+
+pub fn renewal_expiry(issued_at: i64, now: i64) -> i64
+    requires -DATE_LIMIT <= issued_at && issued_at <= DATE_LIMIT
+    requires -DATE_LIMIT <= now && now <= DATE_LIMIT
+    ensures result <= now + IDLE_MS && result <= issued_at + MAX_LIFETIME_MS
+    ensures result == now + IDLE_MS || result == issued_at + MAX_LIFETIME_MS
+{
+    let sliding: i64 = now + IDLE_MS;
+    let hard: i64 = issued_at + MAX_LIFETIME_MS;
+    return if sliding < hard { sliding } else { hard };
+}
