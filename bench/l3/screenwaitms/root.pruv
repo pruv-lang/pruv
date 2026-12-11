@@ -1,0 +1,16 @@
+const SCREEN_COMMAND_WAIT_MS: i64 = 10000;
+const SCREEN_COMMAND_VIDEO_WAIT_MS: i64 = 110000;
+const STRING: i64 = 4;
+
+pub fn screen_command_wait_ms(command: str, media_kind: i64, media: str, asset_kind: i64, asset_id: str) -> i64
+  ensures (result == 110000) == (string_eq(command, "theme-background") && media_kind == STRING && string_eq(media, "video") && asset_kind == STRING && len(asset_id) != 0)
+  ensures result == 10000 || result == 110000
+{
+    return if string_eq(command, "theme-background") && media_kind == STRING && string_eq(media, "video")
+        && asset_kind == STRING && len(asset_id) != 0
+    {
+        SCREEN_COMMAND_VIDEO_WAIT_MS
+    } else {
+        SCREEN_COMMAND_WAIT_MS
+    };
+}
