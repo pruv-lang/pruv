@@ -1,0 +1,25 @@
+pub fn older(installed: [f64], minimum: [f64]) -> bool
+    ensures len(minimum) == 0 ==> !result
+    ensures (exists i in 0..len(minimum):
+        (if i < len(installed) { installed[i] } else { 0.0 }) != minimum[i] &&
+        result == ((if i < len(installed) { installed[i] } else { 0.0 }) < minimum[i]) &&
+        (forall j in 0..i: (if j < len(installed) { installed[j] } else { 0.0 }) == minimum[j])) ||
+        (!result && (forall i in 0..len(minimum):
+            (if i < len(installed) { installed[i] } else { 0.0 }) == minimum[i]))
+{
+    let mut index: usize = 0;
+    while index < len(minimum)
+        invariant index <= len(minimum)
+        invariant forall j in 0..i64(index):
+            (if j < len(installed) { installed[j] } else { 0.0 }) == minimum[j]
+        decreases len(minimum) - i64(index)
+    {
+        let actual: f64 = if index < len(installed) { installed[index] } else { 0.0 };
+        let required: f64 = minimum[index];
+        if actual != required {
+            return actual < required;
+        }
+        index = index + 1;
+    }
+    return false;
+}
