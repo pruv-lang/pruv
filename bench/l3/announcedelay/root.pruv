@@ -1,0 +1,19 @@
+pub fn announcement_delay(now: i64, first_at: i64, wrote_at: i64) -> i64
+  requires -1000000000000000 <= now && now <= 1000000000000000
+  requires -1000000000000000 <= first_at && first_at <= 1000000000000000
+  requires -1000000000000000 <= wrote_at && wrote_at <= 1000000000000000
+  ensures result >= 0
+  ensures (first_at + 5000 <= now && wrote_at + 5000 <= now) ==> result == 0
+  ensures (now + 1000 <= first_at + 5000 && now + 1000 >= wrote_at + 5000) ==> result == 1000
+  ensures (first_at + 5000 < now + 1000 && first_at >= wrote_at && first_at + 5000 > now) ==>
+    result == first_at + 5000 - now
+  ensures ((wrote_at + 5000 > now + 1000 || wrote_at > first_at) && wrote_at + 5000 > now) ==>
+    result == wrote_at + 5000 - now
+{
+  let quiet: i64 = now + 1000;
+  let burst: i64 = first_at + 5000;
+  let write: i64 = wrote_at + 5000;
+  let candidate: i64 = if quiet < burst { quiet } else { burst };
+  let due: i64 = if candidate > write { candidate } else { write };
+  return if due > now { due - now } else { 0 };
+}
