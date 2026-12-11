@@ -1,0 +1,11 @@
+pub struct Column {
+    left: i64,
+    right: i64,
+}
+
+pub fn width_of_first(columns: [Column]) -> i64
+    requires len(columns) > 0
+    ensures result == columns[0].right
+{
+    return columns[0].right;
+}

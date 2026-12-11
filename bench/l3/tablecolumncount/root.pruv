@@ -1,0 +1,23 @@
+pub struct Column {
+    left: i64,
+    right: i64,
+}
+
+pub fn visible_columns(columns: [Column], scroll_left: f64, client_width: i64) -> usize
+    requires f64_is_finite(scroll_left) && 0 <= client_width && client_width <= 2147483647
+    ensures result <= len(columns)
+    ensures len(columns) == 0 ==> result == 0
+    ensures len(columns) == 1 ==> (result == 1) ==
+        (f64(columns[0].right) <= scroll_left + f64(client_width) + 2.0 &&
+         f64(columns[0].left) >= scroll_left - 2.0)
+{
+    let mut seen: usize = 0;
+    for column in columns invariant seen <= index(column) {
+        if f64(column.right) <= scroll_left + f64(client_width) + 2.0 &&
+           f64(column.left) >= scroll_left - 2.0
+        {
+            seen = seen + 1;
+        }
+    }
+    return seen;
+}
