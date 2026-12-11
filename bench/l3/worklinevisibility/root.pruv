@@ -1,0 +1,11 @@
+pub fn progress_hidden(progress: str, status: str) -> bool
+    ensures result == (len(progress) == 0 || string_eq(progress, status))
+{
+    return len(progress) == 0 || string_eq(progress, status);
+}
+
+pub fn progress_clipped(scroll_width: i32, client_width: i32) -> bool
+    ensures result == (scroll_width > client_width)
+{
+    return scroll_width > client_width;
+}
