@@ -1,0 +1,72 @@
+const REPLY_MIN: i64 = 200;
+
+pub struct Layout {
+    has_prompt: bool,
+    has_main: bool,
+    min: f64,
+    main_height: f64,
+    main_bottom: f64,
+    textarea_height: f64,
+    has_area: bool,
+    area_top: f64,
+    area_bottom: f64,
+    margin: f64,
+    has_view: bool,
+    view_top: f64,
+    view_height: f64,
+}
+
+pub struct Bounds {
+    min: f64,
+    max: f64,
+}
+
+fn layout_bounds(layout: Layout) -> Option<Bounds>
+    ensures is_some(result) == (layout.has_prompt && layout.has_main && layout.min != 0.0 && !f64_is_nan(layout.min) && layout.main_height != 0.0 && !f64_is_nan(layout.main_height))
+{
+    if !layout.has_prompt || !layout.has_main || layout.min == 0.0 || f64_is_nan(layout.min) {
+        return None::<Bounds>;
+    }
+    if layout.main_height == 0.0 || f64_is_nan(layout.main_height) {
+        return None::<Bounds>;
+    }
+    let mut slack: f64 = 0.0;
+    if layout.has_area {
+        let mut margin: f64 = layout.margin;
+        if f64_is_nan(margin) || margin == 0.0 {
+            margin = 0.0;
+        }
+        let area_bottom: f64 = layout.area_bottom + margin;
+        slack = layout.main_bottom - area_bottom;
+        if layout.has_view && layout.view_top < layout.area_top {
+            slack = slack + (layout.view_height - f64(REPLY_MIN));
+        }
+    }
+    let max: f64 = f64_floor(layout.textarea_height + slack);
+    return Some(Bounds { min: layout.min, max: f64_max(layout.min, max) });
+}
+
+pub fn clamp_to(value: f64, bounds: Bounds) -> f64
+{
+    return f64_round(f64_min(bounds.max, f64_max(bounds.min, value)));
+}
+
+pub struct Judgment {
+    present: bool,
+    min: f64,
+    max: f64,
+    height: f64,
+}
+
+pub fn judge_bounds(layout: Layout, value: f64) -> Judgment
+{
+    match layout_bounds(layout) {
+        Some(bounds) => {
+            let height: f64 = clamp_to(value, bounds);
+            return Judgment { present: true, min: bounds.min, max: bounds.max, height: height };
+        },
+        None => {
+            return Judgment { present: false, min: 0.0, max: 0.0, height: 0.0 };
+        },
+    }
+}
