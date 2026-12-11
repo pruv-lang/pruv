@@ -1,0 +1,11 @@
+pub fn reset_minute(now: i64) -> i64
+    requires -8640000000000000 <= now && now <= 8639999992800000
+    ensures result % 60000 == 0
+    ensures now + 7200000 <= result && result <= now + 7259999
+    ensures -8640000000000000 <= result && result <= 8640000000000000
+{
+    let shifted: i64 = now + 7200000;
+    let minute: i64 = shifted / 60000;
+    let rounded: i64 = if shifted % 60000 > 0 { minute + 1 } else { minute };
+    return rounded * 60000;
+}
