@@ -1,0 +1,20 @@
+pub fn poll_left(until: f64, sample: f64) -> f64
+    ensures f64_is_nan(result) == f64_is_nan(until - sample)
+    ensures !f64_is_nan(result) ==> result == until - sample
+{
+    return until - sample;
+}
+
+pub fn poll_expired(left: f64) -> bool
+    ensures result == (left <= 0.0)
+{
+    return left <= 0.0;
+}
+
+pub fn poll_delay(left: f64) -> f64
+    ensures f64_is_nan(result) == f64_is_nan(left)
+    ensures left > 100.0 ==> result == 100.0
+    ensures !f64_is_nan(left) && left <= 100.0 ==> result == left
+{
+    return if left > 100.0 { 100.0 } else { left };
+}
