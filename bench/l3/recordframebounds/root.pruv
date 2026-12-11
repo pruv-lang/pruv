@@ -1,0 +1,28 @@
+pub struct Rect {
+  x: i32,
+  y: i32,
+  width: i32,
+  height: i32
+}
+
+pub fn same_rect(a: Option<Rect>, b: Option<Rect>) -> bool
+  ensures result == (is_some(a) && is_some(b) && some_val(a) == some_val(b))
+{
+  let Some(a_rect) = a else { return false; };
+  let Some(b_rect) = b else { return false; };
+  return a_rect.x == b_rect.x && a_rect.y == b_rect.y &&
+    a_rect.width == b_rect.width && a_rect.height == b_rect.height;
+}
+
+pub fn intersects(target: Rect, bounds: Rect) -> bool
+  ensures result == (
+    i64(target.x) < i64(bounds.x) + i64(bounds.width) &&
+    i64(target.x) + i64(target.width) > i64(bounds.x) &&
+    i64(target.y) < i64(bounds.y) + i64(bounds.height) &&
+    i64(target.y) + i64(target.height) > i64(bounds.y))
+{
+  return i64(target.x) < i64(bounds.x) + i64(bounds.width) &&
+    i64(target.x) + i64(target.width) > i64(bounds.x) &&
+    i64(target.y) < i64(bounds.y) + i64(bounds.height) &&
+    i64(target.y) + i64(target.height) > i64(bounds.y);
+}
