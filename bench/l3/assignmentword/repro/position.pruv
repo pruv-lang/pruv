@@ -1,0 +1,3 @@
+pub fn equal_at(token: [u16]) -> Option<usize> {
+    return token.iter().position(|unit: i64| -> bool { return unit == 61; });
+}

@@ -1,0 +1,4 @@
+pub fn has_first(token: [u16]) -> bool {
+    let Some((first, rest)) = token.split_first() else { return false; };
+    return first == 65;
+}

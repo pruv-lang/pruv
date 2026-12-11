@@ -1,0 +1,3 @@
+pub fn only_a(token: [u16]) -> bool {
+    return token.iter().all(|unit: i64| -> bool { return unit == 65; });
+}
