@@ -1,0 +1,5 @@
+const GAP: f64 = 4.0;
+
+pub fn gap() -> f64 {
+    return GAP;
+}
