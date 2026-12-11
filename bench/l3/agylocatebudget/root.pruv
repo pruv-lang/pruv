@@ -1,0 +1,19 @@
+// LMAP-AJJ: agy-worker.ts:72; engine-locate.ts:205.
+const LOCATE_RUN_BUDGET_MS: i64 = 5000;
+const FIXTURE_LIMIT_MS: i64 = 1000000000000000;
+
+pub fn locate_budget(timeout: i64, start: i64, now: i64) -> i64
+  requires 0 <= timeout && timeout <= FIXTURE_LIMIT_MS
+  requires -FIXTURE_LIMIT_MS <= start && start <= FIXTURE_LIMIT_MS
+  requires -FIXTURE_LIMIT_MS <= now && now <= FIXTURE_LIMIT_MS
+  ensures result <= LOCATE_RUN_BUDGET_MS
+  ensures result <= timeout - (now - start)
+  ensures result == LOCATE_RUN_BUDGET_MS || result == timeout - (now - start)
+{
+  let elapsed: i64 = now - start;
+  let remaining: i64 = timeout - elapsed;
+  if remaining < LOCATE_RUN_BUDGET_MS {
+    return remaining;
+  }
+  return LOCATE_RUN_BUDGET_MS;
+}
