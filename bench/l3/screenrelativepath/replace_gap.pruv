@@ -1,0 +1,3 @@
+fn normalize(raw: str) -> String ! alloc {
+  return raw.replace('\\', "/");
+}
