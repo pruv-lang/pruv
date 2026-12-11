@@ -1,0 +1,6 @@
+pub fn scan_len(size: usize) -> usize
+  ensures (size <= 1024) ==> result == size
+  ensures (size > 1024) ==> result == 1024
+{
+  return if size <= 1024 { size } else { 1024 };
+}
