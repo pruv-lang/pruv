@@ -1,0 +1,7 @@
+// Passing the record a second time would transfer the same storage twice.
+struct Action { text: String }
+trusted rust fn consume(take action: Action) -> () ensures true = "::std::mem::drop";
+fn test(take action: Action) -> () {
+  consume(move action);
+  consume(move action);
+}

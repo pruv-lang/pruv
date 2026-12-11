@@ -1427,8 +1427,8 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
             .map(|(i, p)| (p.name.as_str(), i))
             .collect();
         if params.is_empty() { continue; }
-        // Callback calls and capture havocs have no body from which to infer length framing.
-        if f.foreign.is_some() && !f.trusted() {
+        // Bodyless calls, including trusted Rust calls, may resize their mutable vectors.
+        if f.foreign.is_some() {
             resizes.extend(params.values().map(|i| (f.name.clone(), *i)));
         }
         walk_resize_uses(&f.body, &HashMap::new(), &mut |_, root, call| {
@@ -4013,7 +4013,7 @@ impl Checker {
         let next = if matches!(inside, Some("coll" | "coll_nested")) { "coll_nested" } else { "arg" };
         for a in &ty.args {
             // R-6e-31g: an Option payload may be a plain collection struct (owned fields only, no views)
-            if ty.name == "option" && inside.is_none() && (self.plain_collection_struct(a) || self.plain_owned_enum(a)) {
+            if ty.name == "option" && inside.is_none() && (self.struct_decl(&a.name).is_some_and(|s| s.host.is_some()) || self.plain_collection_struct(a) || self.plain_owned_enum(a)) {
                 continue;
             }
             self.ext_misuse(line, col, a, Some(next))?;
@@ -4380,7 +4380,7 @@ impl Checker {
                 }
             }
             let mut sig: Vec<(String, &str)> = f.params.iter().enumerate().filter(|(i, p)| {
-                !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed) || *i == 0 && self.explicit && p.mode_pos.is_some()
+                !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed || s.host.is_some() && p.mode_pos.is_none() && !p.take) || *i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6g-14a (LG7-9): an `inout String` parameter (Rust `&mut String`)
@@ -4428,7 +4428,8 @@ impl Checker {
                 || crate::llvmgen::host_enum(&self.tt, ty).is_some();
             // GAPFIX-16 (LMAPPLAN109-G2): an `Option<R>` result of a native owning record (GAPFIX-7b out form), with the
             // record's own nested Option fields laid out natively like `-> R`
-            let native_option_result = crate::llvmgen::owning_record_option(&self.tt, &f.ret);
+            let native_option_result = crate::llvmgen::owning_record_option(&self.tt, &f.ret)
+                || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|p| self.struct_decl(p).is_some_and(|s| s.host.is_some()));
             let owned_option = f.params.iter().enumerate()
                 .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty)
                     && crate::llvmgen::host_record_param(&self.tt, p).is_none_or(|s| !crate::llvmgen::expanded_host_record(s)) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
@@ -4697,15 +4698,8 @@ impl Checker {
         self.cur_cost = f.cost.is_some();
         self.cur_params = f.params.iter().map(|p| p.name.clone()).collect();
         if f.foreign.is_some() {
-            // R-6d-4: parameters whose type is a `trusted rust struct`
-            let hosts: HashSet<String> = f.params.iter().filter_map(|p| {
-                let g = GType::from_key(&p.ty);
-                match self.tt.decl(&g.name) {
-                    Some(TypeDecl::Struct(sd)) if sd.host.is_some() && g.owner.is_none() => Some(g.name.clone()),
-                    _ => None,
-                }
-            }).collect();
-            check_foreign_decl(f, &self.externs, &hosts, self.callback_functions.contains(&self.funcs[&f.name].src_name))?; // G6: signature, then path of a trusted rust fn
+            check_foreign_decl(f, &self.externs, &self.tt,
+                self.callback_functions.contains(&self.funcs[&f.name].src_name))?;
             if let Some(d) = &f.decreases {
                 // G9 A0: foreign termination is trusted
                 return Err(terr(
@@ -9996,7 +9990,7 @@ impl Checker {
             && !(self.entry_owned_sum && self.cur_ret == ctor_ty) {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
-            if result || !self.plain_collection_struct(&x) && !self.plain_owned_enum(&x) && crate::llvmgen::host_enum(&self.tt, &x.name).is_none() {
+            if result || !self.struct_decl(&x.name).is_some_and(|s| s.host.is_some()) && !self.plain_collection_struct(&x) && !self.plain_owned_enum(&x) && crate::llvmgen::host_enum(&self.tt, &x.name).is_none() {
                 // R-6e-31g: Some(p) of a plain collection struct is an owned payload
                 self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
             }

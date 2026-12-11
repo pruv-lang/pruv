@@ -990,7 +990,9 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   `! alloc`. The result moves into Pruv. LLVM descriptor results retain the Rust allocation and capacity under R-6p-18. Its `ensures` may use `len(result)`; `result[i]`
   is allowed for `String` and `Vec<i64>`. A result longer than 2^40 is a run-time representation failure
   (section 7, length bound). A trusted `Vec<String>` result requires the Rust backend and the same
-  length limit applies to each returned String.
+  length limit applies to each returned String. On the Rust backend, a trusted function can also return
+  `Option<H>` or `Vec<H>` for a declared host record `H` (R-6d-4). `Vec<H>` requires `! alloc` and has the
+  same length bound. The Rust function transfers the native result to its caller.
   Other result types outside the trusted signature, such as `[i64]`, are `type/foreign_signature`.
   A drop guard reports a panic while the foreign call unwinds. The LLVM adapter catches the unwind and exits 101. Tests:
   [accept](tests/spec/r6d_1_owned_results.pruv), [reject](tests/spec/r6d_1_array_result.pruv),
@@ -1091,6 +1093,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   read as `&a` ([runtime](tests/runtime/g14a_1c_audit_views.pruv)), also when pushed to a `Vec<ref str>` (hand `l.push(&t)`,
   [runtime](tests/runtime/g14a_2d_audit2.pruv)).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
+  may be prefixed with `pub` to expose the host type in a public signature (including a read-only `ref Name` parameter). It
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
   (`type/foreign_signature`); the path follows the `trusted rust fn` path rules (`type/foreign_path`). Inside Pruv
@@ -3538,9 +3541,7 @@ set_at(inout w, 0, 7);
   length, and `--rust-bindings` forwards `b: &mut [T]` (section 7; `tests/runtime/g5_r19_resident_entry`). The host
   supplies the buffer and keeps its length. A scalar `inout` entry parameter is `type/entry_signature`; an `inout`
   struct is allowed only as the R-6f-2 typed state entry. In legacy mode an `inout` function is automatically
-  internal (private, child-`pub` and generic functions may always use `inout`); a
-  `trusted rust fn` with `inout` is `type/foreign_signature`. Give the host an ordinary function that owns a
-  `copy` of its input, calls the `inout` helpers on it and returns it.
+  internal (private, child-`pub` and generic functions may always use `inout`). Trusted Rust calls follow R-6p-18.
 - **Not supported.** Elements as `inout` places,
   `str` (`String` is R-6g-14), collection types outside R-6e-7, or generic struct `inout` parameters (non-generic structs are R-6g-2), `old` of anything but a place chain (or its `len`) from an array or struct `inout` parameter, mutable host entries other than `inout` arrays and R-6f-2.
 - **New error codes:** `inout_syntax`, `inout_type`, `inout_argument`, `inout_alias`, `inout_context`, `old_context`,
@@ -5986,8 +5987,11 @@ read by the checker, the verifier and both backends.
   After the length check, LLVM transfers `String` and `Vec<i64>` descriptors without copying, preserving spare capacity.
   Zero capacity uses a null pointer; capacity above 2^40 incurs one shrink. Narrow Option/Result payloads retain
   `parse/small_int_unsupported`, as does a direct `char` (stage `parse`). A tuple containing a struct, char, enum, Option, Result or
-  owned component retains `type/foreign_signature`. Except for R-6p-19, borrowed results and take/inout parameters also retain
-  `type/foreign_signature`. Tests: [char](tests/spec/r6p_18_char.pruv), [direct char](tests/spec/r6p_18_direct_char.pruv), [result](tests/spec/r6p_18_result.pruv), [inout](tests/spec/r6p_18_inout.pruv), [option](tests/spec/r6p_18_option.pruv), [option_result](tests/spec/r6p_18_option_result.pruv), [string](tests/spec/r6p_18_string.pruv), [struct](tests/spec/r6p_18_struct.pruv), [take](tests/spec/r6p_18_take.pruv), [trusted](tests/spec/r6p_18_trusted.pruv), [both backends](tests/runtime/p12h_trusted.pruv), [requires](tests/runtime/p12h_requires.pruv), [capacity and allocation balance](tests/runtime/p12h_owned.pruv), [WinX64](tests/abi/winci/src/p12h_trusted.pruv), [ensures default](tests/runtime/p12i_ensures_default.pruv), [ensures all](tests/runtime/p12i_ensures_all.pruv), [requires off](tests/runtime/p12i_requires_off.pruv), [nested tuples](tests/runtime/p12i_nested.pruv), [u16 elements](tests/runtime/p12i_units.pruv), [LLVM take](tests/spec/r6p_18_take_llvm.pruv), [wrapping](tests/runtime/p12i_wrapping.pruv), [drop and grow balance](tests/runtime/p12i_owned.pruv), [two take buffers](tests/runtime/p12i_take_arrays.pruv), [enum param](tests/must_reject/p12i_enum_param.pruv), [enum result](tests/must_reject/p12i_enum_result.pruv), [option param](tests/must_reject/p12i_option_param.pruv), [option result](tests/must_reject/p12i_option_result.pruv), [result param](tests/must_reject/p12i_result_param.pruv), [result result](tests/must_reject/p12i_result_result.pruv), [ref u16](tests/must_reject/p12i_ref_units.pruv), [extern](tests/must_reject/p12i_extern.pruv).
+  owned component retains `type/foreign_signature`. Borrowed results follow R-6p-19. On the Rust backend a trusted function may take ownership of
+  a non-generic Pruv record without borrowed fields. Pass it with `move`. Its postcondition cannot refer to the
+  consumed record. A trusted function may also borrow an eligible scalar, scalar vector or plain record with
+  `inout`. Rust receives `&mut T`; ordinary alias checks and the callee's postconditions govern the caller.
+  See [mutable arguments](tests/spec/lang42_host_inout.pruv) and [owned record](tests/spec/lang42_host_take_record.pruv). Tests: [char](tests/spec/r6p_18_char.pruv), [direct char](tests/spec/r6p_18_direct_char.pruv), [result](tests/spec/r6p_18_result.pruv), [inout](tests/spec/r6p_18_inout.pruv), [option](tests/spec/r6p_18_option.pruv), [option_result](tests/spec/r6p_18_option_result.pruv), [string](tests/spec/r6p_18_string.pruv), [struct](tests/spec/r6p_18_struct.pruv), [take](tests/spec/r6p_18_take.pruv), [trusted](tests/spec/r6p_18_trusted.pruv), [both backends](tests/runtime/p12h_trusted.pruv), [requires](tests/runtime/p12h_requires.pruv), [capacity and allocation balance](tests/runtime/p12h_owned.pruv), [WinX64](tests/abi/winci/src/p12h_trusted.pruv), [ensures default](tests/runtime/p12i_ensures_default.pruv), [ensures all](tests/runtime/p12i_ensures_all.pruv), [requires off](tests/runtime/p12i_requires_off.pruv), [nested tuples](tests/runtime/p12i_nested.pruv), [u16 elements](tests/runtime/p12i_units.pruv), [LLVM take](tests/spec/r6p_18_take_llvm.pruv), [wrapping](tests/runtime/p12i_wrapping.pruv), [drop and grow balance](tests/runtime/p12i_owned.pruv), [two take buffers](tests/runtime/p12i_take_arrays.pruv), [enum param](tests/must_reject/p12i_enum_param.pruv), [enum result](tests/must_reject/p12i_enum_result.pruv), [option param](tests/must_reject/p12i_option_param.pruv), [option result](tests/must_reject/p12i_option_result.pruv), [result param](tests/must_reject/p12i_result_param.pruv), [result result](tests/must_reject/p12i_result_result.pruv), [ref u16](tests/must_reject/p12i_ref_units.pruv), [extern](tests/must_reject/p12i_extern.pruv).
 
 - R-6p-19 **Host views.** A `trusted rust fn f(i: i64) -> ref str from(host) ! io ensures E = "::path";`
   takes only integer or bool parameters, none named `host`. Its result borrows the shared host root until

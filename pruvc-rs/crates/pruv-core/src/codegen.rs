@@ -3306,6 +3306,11 @@ impl<'a> Gen<'a> {
     }
 
     fn carr(&mut self, e: &Expr) -> R<String> {
+        if let Expr::Call(c) = e {
+            if let Some((_, index)) = &c.old {
+                if self.vars.contains_key(&format!("pruv_old_{index}")) { return Ok(format!("(&pruv_old_{index})")); }
+            }
+        }
         match e {
             // R03L: an owned take array is read through a borrow
             Expr::Var(x) if self.take_arrays.contains(&x.name) => Ok(format!("(&{})", x.name)),
@@ -3432,6 +3437,11 @@ impl<'a> Gen<'a> {
                     rt = rty(&fty, false),
                     m = rstr(&msg)
                 ))
+            }
+            Expr::Call(x) if x.name == "some_val" && x.ty.as_deref()
+                .is_some_and(|t| matches!(self.table.decl(t), Some(TypeDecl::Struct(s)) if s.host.is_some())) => {
+                let base = self.c_borrowed(arg(&x.args, 0)?)?;
+                Ok(format!("({base}).as_ref().unwrap_or_else(|| pruv_ud(\"some_val of None\"))"))
             }
             // a constructor (with or without payload) is a REAL temporary value of the type; a reference to it lives
             // through the enclosing statement. Every i64 field is converted from the i128 contract value (checked).
@@ -3664,7 +3674,8 @@ impl<'a> Gen<'a> {
             let tn = v.ty.as_deref().map(key_name).unwrap_or("");
             // audit C4: the tag and the String payload read the parameter itself, whatever its error type
             if matches!(tn, "option" | "result") && self.params.contains(&v.name) && !self.bound.iter().any(|b| b == &v.name)
-                && !self.is_ext(v.ty.as_deref())
+                && (!self.is_ext(v.ty.as_deref()) || v.ty.as_deref().and_then(crate::llvmgen::host_option_payload)
+                        .is_some_and(|t| matches!(self.table.decl(t), Some(TypeDecl::Struct(s)) if s.host.is_some())))
             {
                 return Ok(if self.inouts.contains(&v.name) { format!("(*{})", v.name) } else { v.name.clone() });
             }
@@ -3705,6 +3716,10 @@ impl<'a> Gen<'a> {
 
     fn c(&mut self, e: &Expr) -> R<String> {
         match e {
+            Expr::Call(c) if c.old.as_ref().is_some_and(|(_, i)| self.vars.contains_key(&format!("pruv_old_{i}"))) => {
+                let (_, i) = c.old.as_ref().unwrap();
+                try_conv(c.ty.as_deref().unwrap_or("i64"), &format!("pruv_old_{i}"))
+            }
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
             Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
                 if let crate::ast::LitKind::Const(name) = &x.kind { Ok(name.clone()) }
@@ -3739,7 +3754,7 @@ impl<'a> Gen<'a> {
                 }
                 let t = x.ty.as_deref().unwrap_or("i64");
                 let tn = key_name(t);
-                let name = if self.inouts.contains(&x.name) && (crate::intwidth::of(tn).is_some() || tn == "bool") {
+                let name = if self.inouts.contains(&x.name) && (crate::intwidth::of(tn).is_some() || tn == "bool" || self.plain_record(t)) {
                     format!("(*{})", x.name)
                 } else {
                     x.name.clone()
@@ -7378,6 +7393,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 checks += 1;
             }
         }
+        if ens {
+            let mut snapshots = std::collections::BTreeSet::new();
+            for e in &f.ensures {
+                crate::foreign_shim::walk_expr(e, &mut |node| {
+                    if let crate::foreign_shim::Node::Expr(Expr::Call(call)) = node {
+                        if let Some((_, index)) = &call.old { snapshots.insert(*index); }
+                    }
+                });
+            }
+            for i in snapshots {
+                self.vars.insert(format!("pruv_old_{i}"), f.params[i].ty.clone());
+                body.push(format!("let pruv_old_{i} = (*{}).clone();", f.params[i].name));
+            }
+        }
         let args = join_map(&f.params, ", ", |p| p.name.clone());
         let rt = if crate::foreign::host_view(f) { "&'static str".to_string() } else { rty(&f.ret, false) };
         let path = match &f.foreign {
@@ -7404,6 +7433,25 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 "if (result.len() as u128) > (1u128 << 40) {{ pruv_g6_repr({}); }}",
                 rstr(&format!("{}: result length", disp))
             ));
+        }
+        for p in &f.params {
+            if p.mode_pos.is_some() && GType::from_key(&p.ty).is_vector() {
+                body.push(format!("if ({}.len() as u128) > (1u128 << 40) {{ pruv_g6_repr({}); }}",
+                    p.name, rstr(&format!("{}: {} length", disp, p.name))));
+            }
+        }
+        let result_ty = GType::from_key(&f.ret);
+        if let ("option" | "vec", [elem]) = (result_ty.name.as_str(), result_ty.args.as_slice()) {
+            if let Some(TypeDecl::Struct(s)) = self.table.decl(&elem.name) {
+                if s.host.is_some() {
+                    let checks: Vec<String> = s.fields.iter().filter(|field| key_is_collection(&field.ty))
+                        .map(|field| format!("(pruv_value.{}.len() as u128) > (1u128 << 40)", field.name)).collect();
+                    if !checks.is_empty() {
+                        body.push(format!("if result.iter().any(|pruv_value| {}) {{ pruv_g6_repr({}); }}",
+                            checks.join(" || "), rstr(&format!("{}: result field length", disp))));
+                    }
+                }
+            }
         }
         if f.ret == "vec<string>" {
             body.push(format!(

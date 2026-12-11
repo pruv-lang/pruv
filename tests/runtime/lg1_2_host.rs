@@ -23,3 +23,15 @@ pub fn seed_store(s: Seed) -> i64 {
 pub struct Pt { pub x: i64, pub ok: bool }
 
 pub fn pt_sum(p: &Pt) -> i64 { p.x + if p.ok { 1 } else { 0 } }
+
+pub fn maybe_pt(present: bool) -> Option<Pt> {
+    present.then_some(Pt { x: -9, ok: false })
+}
+
+pub fn points(present: bool) -> Vec<Pt> {
+    if present {
+        vec![Pt { x: 2, ok: false }, Pt { x: 5, ok: true }]
+    } else {
+        Vec::new()
+    }
+}

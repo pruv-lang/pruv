@@ -1,4 +1,4 @@
-trusted rust struct Pt { x: i64, ok: bool } = "::lg1_2_host::Pt";
+pub trusted rust struct Pt { x: i64, ok: bool } = "::lg1_2_host::Pt";
 
 struct Holder { p: Pt, n: i64 }
 
@@ -15,4 +15,32 @@ pub fn run(e: i64) -> i64
   let h: Holder = Holder { p: move p, n: 3 };
   let b: i64 = pt_sum(h.p);
   return a * 10 + b + h.n;
+}
+
+pub fn coordinate(p: ref Pt) -> i64 ensures result == p.x { return p.x; }
+
+trusted rust fn maybe_pt(present: bool) -> Option<Pt>
+  ensures is_some(result) == present
+  = "::lg1_2_host::maybe_pt";
+
+trusted rust fn points(present: bool) -> Vec<Pt> ! alloc
+  ensures present ==> len(result) == 2
+  ensures !present ==> len(result) == 0
+  = "::lg1_2_host::points";
+
+pub fn optional_coordinate(present: bool) -> i64
+  ensures !present ==> result == 0
+{
+  match maybe_pt(present) {
+    Some(p) => { return p.x; }
+    None => { return 0; }
+  }
+}
+
+pub fn point_count(present: bool) -> i64 ! alloc
+  ensures present ==> result == 2
+  ensures !present ==> result == 0
+{
+  let snapshot: Vec<Pt> = points(present);
+  return len(snapshot);
 }

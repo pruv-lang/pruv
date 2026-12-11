@@ -1235,6 +1235,10 @@ must_reject|tests/must_reject/lang41_fill_readonly.pruv	1 case: obl=0 1	default=
 must_reject|tests/must_reject/lang41_negative_shift.pruv	1 case: obl=1 1	default=062131bd6449
 must_reject|tests/must_reject/lang41_nonconst_float.pruv	1 case: obl=0 1	default=6c1c73b1e464
 must_reject|tests/must_reject/lang41_width_shift.pruv	1 case: obl=1 1	default=263115702f7d
+must_reject|tests/must_reject/lang42_host_inout_alias.pruv	1 case: obl=0 1	default=b8056df32b92
+must_reject|tests/must_reject/lang42_host_inout_havoc.pruv	1 case: obl=1 1	default=78109383db99
+must_reject|tests/must_reject/lang42_host_readonly.pruv	1 case: obl=0 1	default=4c7751fa5ddd
+must_reject|tests/must_reject/lang42_host_take_twice.pruv	1 case: obl=0 1	default=184c35e53f23
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99
@@ -2978,7 +2982,7 @@ runtime|tests/runtime/lg1_2_b5_inout_str.pruv	1 case: obl=28 1	default=2c6508fad
 runtime|tests/runtime/lg1_2_g1_static.pruv	1 case: obl=7 1	default=eafb58d48355
 runtime|tests/runtime/lg1_2_g2_contract.pruv	1 case: obl=0 1	default=9543e4a4aa73
 runtime|tests/runtime/lg1_2_g3_host.pruv	1 case: obl=0 1	default=30311aa28560
-runtime|tests/runtime/lg1_2_g3_scalar.pruv	1 case: obl=0 1	default=1d381e88b65a
+runtime|tests/runtime/lg1_2_g3_scalar.pruv	1 case: obl=0 1	default=c2c5c4b32b4f
 runtime|tests/runtime/lg1_g2_string_str.pruv	1 case: obl=19 1	default=0f80d45e7433
 runtime|tests/runtime/lg1_g5_set.pruv	1 case: obl=85 1	default=09900acd7ba9
 runtime|tests/runtime/lg20_try_value_call_args.pruv	1 case: obl=27 1	default=8ac85b0a2502

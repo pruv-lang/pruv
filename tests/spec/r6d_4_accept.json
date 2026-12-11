@@ -1,1 +1,1 @@
-{"backend": "rust", "gen_contains": ["use ::host::Seed as", "s: &pruv_", "weigh(&s)", "store(s)"], "gen_absent": ["pub struct pruv_m_t_1_4_Seed"], "flags": ["--rust-extern", "host=libhost.rlib"]}
+{"backend": "rust", "gen_contains": ["use ::host::Seed as", "s: &Seed", "weigh(&s)", "store(s)"], "gen_absent": ["pub struct Seed {"], "flags": ["--rust-extern", "host=libhost.rlib"]}

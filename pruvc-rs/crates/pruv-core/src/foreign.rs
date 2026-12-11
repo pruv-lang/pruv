@@ -908,7 +908,7 @@ fn path_ok(path: &str) -> bool {
 /// signature (foreign_signature), then path (foreign_path) of a trusted rust fn
 /// hosts: the names of the program's `trusted rust struct` records (R-6d-4); a parameter of such a type is passed
 /// as `&T` (or by value with `take`).
-pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collections::HashSet<String>, callback: bool) -> Res<()> {
+pub fn check_foreign_decl(f: &Function, externs: &[String], types: &crate::typeinfo::TypeTable, callback: bool) -> Res<()> {
     if !f.trusted() { return Ok(()); }
     let (fl, fc) = (f.line, f.col);
     if !f.tparams.is_empty() {
@@ -921,7 +921,13 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
         ));
     }
     let ret = GType::from_key(&f.ret);
-    if !host_view(f) && !allowed_result(&ret) {
+    let record = |key: &str| match types.decl(key) {
+        Some(crate::ast::TypeDecl::Struct(s)) => Some(s),
+        _ => None,
+    };
+    let host_container = matches!((ret.name.as_str(), ret.args.as_slice()), ("option" | "vec", [elem])
+        if record(&elem.to_key()).is_some_and(|s| s.host.is_some()));
+    if !host_view(f) && !allowed_result(&ret) && !host_container {
         return Err(err(
             fl,
             fc,
@@ -932,7 +938,14 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
     }
     for prm in &f.params {
         let pt = GType::from_key(&prm.ty);
-        if let Some((ml, mc)) = prm.mode_pos.filter(|_| !callback || !hosts.contains(&pt.name)) {
+        let decl = record(&prm.ty);
+        let host = decl.is_some_and(|s| s.host.is_some());
+        let plain = decl.is_some_and(|s| s.host.is_none() && !s.sealed && s.tparams.is_empty()
+            && !crate::gtype::is_tuple_name(&s.name) && s.invariants.is_empty()
+            && s.fields.iter().all(|f| !f.borrowed && (f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char()))));
+        let mutable = prm.ty == "bool" || crate::intwidth::of(&prm.ty).is_some_and(|w| !w.is_char())
+            || crate::gtype::key_is_scalar_vec(&prm.ty) || plain;
+        if let Some((ml, mc)) = prm.mode_pos.filter(|_| !mutable && !(callback && host)) {
             // G5 A0: rejected whether or not the declaration is ever called; points at the `inout` token
             return Err(err(
                 ml,
@@ -942,8 +955,10 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
                 "remove `inout`; a foreign function only reads its arguments",
             ));
         }
-        let host = pt.owner.is_none() && pt.args.is_empty() && hosts.contains(&pt.name);
-        if prm.take && !host {
+        if prm.mode_pos.is_some() && mutable { continue; }
+        let take_record = prm.take && decl.is_some_and(|s| !s.sealed && !crate::gtype::is_tuple_name(&s.name)
+            && s.tparams.is_empty() && s.fields.iter().all(|f| !f.borrowed));
+        if prm.take && !host && !take_record {
             return Err(err(
                 fl,
                 fc,
@@ -952,7 +967,7 @@ pub fn check_foreign_decl(f: &Function, externs: &[String], hosts: &std::collect
                 "remove `take`; a foreign function only reads its arguments",
             ));
         }
-        if host {
+        if host || take_record {
             // R-6d-4: a host record, `&T` or (take) `T`; a taken record is gone after the call, so no ensures reads it
             if prm.take && f.ensures.iter().any(|e| mentions(e, &prm.name)) {
                 return Err(err(fl, fc, "foreign_signature",

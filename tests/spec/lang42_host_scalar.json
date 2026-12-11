@@ -1,0 +1,1 @@
+{"run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--foreign-checks", "all"]], "exit": 0}}

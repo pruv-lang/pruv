@@ -2012,13 +2012,6 @@ impl Parser<'_> {
             } else if self.peek(0).kind == Kind::Id && self.peek(0).val == "trusted" {
                 // G6 A0: `trusted rust fn name(..) -> T ensures .. = "::path";`
                 let t = self.peek(0).clone();
-                if let Some(pt) = &pub_tok {
-                    return Err(self.visibility_syntax(
-                        pt,
-                        "a trusted rust fn cannot be `pub`",
-                        "keep it private and expose it through a public Pruv function with explicit contracts",
-                    ));
-                }
                 if self.peek(1).kind == Kind::Id && self.peek(1).val == "rust" && self.at("struct", 2) {
                     // R-6d-4 (LG1-2 G3): `trusted rust struct Name { .. } = "::path";` declares a host Rust record
                     self.bump();
@@ -2036,10 +2029,17 @@ impl Parser<'_> {
                     self.bump();
                     self.expect(";")?;
                     sd.host = Some(String::from_utf8_lossy(&decode_str_lit(&pt.val)).into_owned());
-                    self.ty_pub.push(false);
+                    self.ty_pub.push(is_pub);
                     p.types.push(TypeDecl::Struct(sd));
                     self.items.push(Item::Ty(p.types.len() - 1));
                     continue;
+                }
+                if let Some(pt) = &pub_tok {
+                    return Err(self.visibility_syntax(
+                        pt,
+                        "a trusted rust fn cannot be `pub`",
+                        "keep it private and expose it through a public Pruv function with explicit contracts",
+                    ));
                 }
                 if !(self.peek(1).kind == Kind::Id && self.peek(1).val == "rust" && self.at("fn", 2)) {
                     return Err(self.foreign_syntax(
