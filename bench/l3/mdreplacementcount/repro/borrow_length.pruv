@@ -1,0 +1,6 @@
+// Isolate the host entry shape from the replacement search body.
+pub fn decoded_byte_length(decoded: str) -> usize
+  ensures result == usize(len(decoded))
+{
+    return usize(len(decoded));
+}
