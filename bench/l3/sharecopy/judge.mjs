@@ -1,279 +1,36 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { basename, extname, join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
-// Exact Lair 8bd72631 lines. Validate every line before compiling snippets.
-const pinned = {
-  "src/shared/share-format.ts": {
-    "10": "export const SHARE_LIMITS = {",
-    "11": "  turns: 100,",
-    "12": "  files: 20,",
-    "13": "  textBytes: 512 * 1024,",
-    "14": "  imageBytes: 2 * 1024 * 1024,",
-    "15": "  /** 압축 전 사본 JSON 전체 */",
-    "16": "  totalBytes: 8 * 1024 * 1024,",
-    "17": "  live: 200,",
-    "18": "  drafts: 20,",
-    "19": "  draftBytes: 64 * 1024 * 1024,",
-    "20": "  draftMs: 10 * 60_000,",
-    "21": "} as const;",
-    "32": "export const SHARE_IMAGE_TYPES: Readonly<Record<string, string>> = {",
-    "33": "  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',",
-    "34": "};",
-    "43": "export const SHARE_PATH_PREFIX = '/lair/share/';",
-    "44": "",
-    "45": "export function shareLink(base: string, id: string, key: string): string {",
-    "46": "  return `${base.replace(/\\/+$/, '')}${SHARE_PATH_PREFIX}${id}#k=${key}`;",
-    "47": "}"
-  },
-  "src/backend/share-build.ts": {
-    "44": "const none = (): ShareFindings => ({ secrets: 0, emails: 0, paths: 0 });",
-    "45": "const add = (into: ShareFindings, more: ShareFindings): void => { into.secrets += more.secrets; into.emails += more.emails; into.paths += more.paths; };",
-    "47": "type ReportItems = NonNullable<ShareEnvelopeTurn['reportItems']>;",
-    "48": "/** 보고 줄 목록의 칸 순서와 미리 보기 머리말 키. */",
-    "49": "const REPORT_HEADS = [['verified', 'web.share.reportVerified'], ['unverified', 'web.share.reportUnverified'], ['remaining', 'web.share.reportRemaining']] as const;",
-    "50": "",
-    "51": "/** 글 한 덩이의 가린 판·그대로 판과 찾은 수. */",
-    "52": "function scanText(raw: string): { masked: string; findings: ShareFindings } {",
-    "53": "  const result = redact(raw);",
-    "54": "  return { masked: result.text, findings: { ...result.redactions } };",
-    "55": "}",
-    "56": "",
-    "57": "/** 작업 결과 보고의 줄마다 한 번씩 가린다. 빈 목록은 칸을 빼고, 세 목록이 다 비면 undefined. */",
-    "58": "function scanReport(report: AgentReport | undefined): { raw: ReportItems; masked: ReportItems; findings: ShareFindings } | undefined {",
-    "59": "  if (!report) return undefined;",
-    "60": "  const raw: ReportItems = {};",
-    "61": "  const masked: ReportItems = {};",
-    "62": "  const findings = none();",
-    "63": "  for (const [field] of REPORT_HEADS) {",
-    "64": "    const list = report[field];",
-    "65": "    if (!list?.length) continue;",
-    "66": "    const scanned = list.map(scanText);",
-    "67": "    raw[field] = list;",
-    "68": "    masked[field] = scanned.map(item => item.masked);",
-    "69": "    for (const item of scanned) add(findings, item.findings);",
-    "70": "  }",
-    "71": "  return Object.keys(raw).length ? { raw, masked, findings } : undefined;",
-    "72": "}",
-    "73": "",
-    "74": "/** 보고 줄 목록에 화면 언어 머리말을 붙인 미리 보기 글(\"머리말\\n- 줄\" 묶음을 빈 줄로 이은 것). */",
-    "75": "function reportText(items: ReportItems, language: UiLanguage): string {",
-    "76": "  const parts: string[] = [];",
-    "77": "  for (const [field, head] of REPORT_HEADS) {",
-    "78": "    const list = items[field];",
-    "79": "    if (list?.length) parts.push(`${webText.in(language, head)}\\n${list.map(line => `- ${line}`).join('\\n')}`);",
-    "80": "  }",
-    "81": "  return parts.join('\\n\\n');",
-    "82": "}",
-    "83": "",
-    "84": "function decodeText(bytes: Buffer): string | undefined {",
-    "85": "  if (bytes.includes(0)) return undefined;",
-    "86": "  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return undefined; }",
-    "87": "}",
-    "88": "",
-    "89": "export async function buildShare(input: ShareBuildInput): Promise<ShareBuilt> {",
-    "90": "  const { session } = input;",
-    "91": "  const sections: ShareDraftSection[] = [];",
-    "92": "  const skipped: ShareSkipped[] = [];",
-    "93": "  const findings = none();",
-    "94": "  const maskedTurns: ShareEnvelopeTurn[] = [];",
-    "95": "  const rawTurns: ShareEnvelopeTurn[] = [];",
-    "96": "  const included: Turn[] = [];",
-    "97": "",
-    "98": "  // 공개 제목은 이 컴퓨터 목록용 제목과 따로 두고 같이 검사한다(논쟁 1).",
-    "99": "  // 제목이 비면 미리 보기 구역만 화면 언어 대체 글로 채우고, 봉투에는 빈 제목 그대로 싣는다(받는 페이지가 받는 사람 언어로 그린다).",
-    "100": "  const title = scanText(session.title);",
-    "101": "  const untitled = session.title ? undefined : webText.in(input.language, 'web.share.untitled');",
-    "102": "  sections.push({ kind: 'title', findings: title.findings, masked: untitled ?? title.masked, raw: untitled ?? session.title });",
-    "103": "  add(findings, title.findings);",
-    "104": "",
-    "105": "  // 턴: 끝난 것만, 대화 순서대로, 100개까지(L1)",
-    "106": "  const wanted = new Set(input.turnIds);",
-    "107": "  for (const turn of session.turns) {",
-    "108": "    if (!wanted.has(turn.id)) continue;",
-    "109": "    if (turn.status !== 'completed') {",
-    "110": "      const i18n = wire('wireWork.share.skip.notCompleted');",
-    "111": "      skipped.push({ turnId: turn.id, code: 'missing', reason: wireKo(i18n), reasonI18n: i18n });",
-    "112": "      continue;",
-    "113": "    }",
-    "114": "    if (included.length >= SHARE_LIMITS.turns) {",
-    "115": "      const i18n = wire('wireWork.share.skip.turnLimit', { count: SHARE_LIMITS.turns });",
-    "116": "      skipped.push({ turnId: turn.id, code: 'limit', reason: wireKo(i18n), reasonI18n: i18n });",
-    "117": "      continue;",
-    "118": "    }",
-    "119": "    included.push(turn);",
-    "120": "  }",
-    "121": "  if (!included.length) throw new WireError(wire('wireWork.share.noTurns'));",
-    "122": "",
-    "123": "  for (const turn of included) {",
-    "124": "    const engine = turn.execution?.engine ?? session.engine;",
-    "125": "    const engineName = engine ? originLabel(String(engine), input.language) : undefined;",
-    "126": "    const model = turn.execution?.model ?? session.model;",
-    "127": "    // 공유 문서에는 Codex 비동기 질문 답을 사람 글로 담는다.",
-    "128": "    const promptText = asyncReplyDisplay(turn.prompt, input.language);",
-    "129": "    const prompt = scanText(promptText);",
-    "130": "    const reply = scanText(splitReply(turn.reply).body);",
-    "131": "    const report = scanReport(turn.report ?? splitReply(turn.reply).report);",
-    "132": "    const names = (turn.attachments ?? []).map(file => file.name.split(/[\\\\/]/).pop() || file.name);",
-    "133": "    const scannedNames = names.map(scanText);",
-    "134": "    // 엔진·모델 이름은 따로 보이는 칸이 없어 그 요청의 요청 글 칸에 센다.",
-    "135": "    const engineScan = scanText(engineName ?? '');",
-    "136": "    const modelScan = scanText(model ?? '');",
-    "137": "    const extra = none();",
-    "138": "    add(extra, engineScan.findings); add(extra, modelScan.findings);",
-    "139": "    const promptFindings = { ...prompt.findings }; add(promptFindings, extra);",
-    "140": "    sections.push({ kind: 'prompt', turnId: turn.id, findings: promptFindings, masked: prompt.masked, raw: promptText });",
-    "141": "    sections.push({ kind: 'reply', turnId: turn.id, findings: reply.findings, masked: reply.masked, raw: splitReply(turn.reply).body });",
-    "142": "    if (report) sections.push({ kind: 'report', turnId: turn.id, findings: report.findings, masked: reportText(report.masked, input.language), raw: reportText(report.raw, input.language) });",
-    "143": "    if (names.length) {",
-    "144": "      const nameFindings = none();",
-    "145": "      for (const item of scannedNames) add(nameFindings, item.findings);",
-    "146": "      sections.push({ kind: 'attachments', turnId: turn.id, findings: nameFindings, masked: scannedNames.map(item => item.masked).join('\\n'), raw: names.join('\\n') });",
-    "147": "    }",
-    "148": "    const at = turn.completedAt ?? turn.createdAt;",
-    "149": "    maskedTurns.push({ at, ...(engineName ? { engine: engineScan.masked } : {}), ...(model ? { model: modelScan.masked } : {}), prompt: prompt.masked, reply: reply.masked,",
-    "150": "      ...(report ? { reportItems: report.masked } : {}), attachments: scannedNames.map(item => item.masked) });",
-    "151": "    rawTurns.push({ at, ...(engineName ? { engine: engineName } : {}), ...(model ? { model } : {}), prompt: promptText, reply: splitReply(turn.reply).body,",
-    "152": "      ...(report ? { reportItems: report.raw } : {}), attachments: names });",
-    "153": "  }",
-    "154": "  for (const section of sections.slice(1)) add(findings, section.findings);",
-    "155": "",
-    "156": "  const base: ShareEnvelopeDraft = { v: 1, title: title.masked, masked: true, turns: maskedTurns, files: [] };",
-    "157": "  const rawBase: ShareEnvelopeDraft = { v: 1, title: session.title, masked: false, turns: rawTurns, files: [] };",
-    "158": "  let size = Buffer.byteLength(JSON.stringify(base), 'utf8');",
-    "159": "  let rawSize = Buffer.byteLength(JSON.stringify(rawBase), 'utf8');",
-    "160": "  if (Math.max(size, rawSize) > SHARE_LIMITS.totalBytes) throw new WireError(wire('wireWork.share.tooLarge'));",
-    "161": "",
-    "162": "  // 결과 파일: L1 허용 순서(다른 기기 대화 → 그 턴의 resultFiles → 폴더 검사 → 내용 읽기)",
-    "163": "  const draftFiles: ShareDraftFile[] = [];",
-    "164": "  const maskedFiles: ShareEnvelopeFile[] = [];",
-    "165": "  const rawFiles: ShareEnvelopeFile[] = [];",
-    "166": "  let images = 0;",
-    "167": "  const seen = new Set<string>();",
-    "168": "  let counted = 0;",
-    "169": "  for (const wantedFile of input.files) {",
-    "170": "    const key = `${wantedFile.turnId}\\0${wantedFile.path}`;",
-    "171": "    if (seen.has(key)) continue;",
-    "172": "    seen.add(key);",
-    "173": "    const note = (code: ShareSkipped['code'], i18n: WireText) => {",
-    "174": "      skipped.push({ turnId: wantedFile.turnId, path: wantedFile.path, display: scanText(wantedFile.path).masked, code, reason: wireKo(i18n), reasonI18n: i18n });",
-    "175": "    };",
-    "176": "    if (counted >= SHARE_LIMITS.files) { note('limit', wire('wireWork.share.skip.fileLimit', { count: SHARE_LIMITS.files })); continue; }",
-    "177": "    const index = included.findIndex(turn => turn.id === wantedFile.turnId);",
-    "178": "    if (index < 0) { note('missing', wire('wireWork.share.skip.otherTurn')); continue; }",
-    "179": "    if (input.foreign) { note('foreign', wire('wireWork.share.skip.foreign')); continue; }",
-    "180": "    const turn = included[index];",
-    "181": "    if (!(turn.resultFiles ?? []).some(file => file.path === wantedFile.path)",
-    "182": "      && !(turn.changes ?? []).some(change => change.kind !== 'deleted' && change.path === wantedFile.path)",
-    "183": "      && !(turn.checkpoint?.files ?? []).some(file => file.kind !== 'deleted' && file.path === wantedFile.path)) { note('outside', wire('wireWork.share.skip.notResult')); continue; }",
-    "184": "    let spot: { folder: string; rel: string } | undefined;",
-    "185": "    try { spot = input.locate(turn, wantedFile.path); } catch { spot = undefined; }",
-    "186": "    if (!spot) { note('outside', wire('wireWork.share.skip.outside')); continue; }",
-    "187": "    const ext = extname(spot.rel).slice(1).toLowerCase();",
-    "188": "    const mime = SHARE_IMAGE_TYPES[ext];",
-    "189": "    // 그 요청 뒤의 판을 읽는다. 없으면 now 를 따로 켰을 때만 지금 내용을 담는다.",
-    "190": "    let found: { bytes: Buffer; at: string } | undefined;",
-    "191": "    let label: 'turn' | 'now' = 'turn';",
-    "192": "    const after = turn.checkpoint?.after;",
-    "193": "    if (after) found = await input.read(spot.folder, spot.rel, after).catch(() => undefined);",
-    "194": "    if (!found) {",
-    "195": "      if (!wantedFile.now) { note('no-version', wire('wireWork.share.skip.noVersion')); continue; }",
-    "196": "      found = await input.read(spot.folder, spot.rel, 'now').catch(() => undefined);",
-    "197": "      label = 'now';",
-    "198": "      if (!found) { note('missing', wire('wireWork.share.skip.unreadable')); continue; }",
-    "199": "    }",
-    "200": "    const bytes = found.bytes;",
-    "201": "    const pathScan = scanText(spot.rel);",
-    "202": "    let kind: 'text' | 'image';",
-    "203": "    let entry: { masked: ShareEnvelopeFile; raw: ShareEnvelopeFile; section?: ShareDraftSection };",
-    "204": "    if (mime) {",
-    "205": "      if (bytes.length > SHARE_LIMITS.imageBytes) { note('size', wire('wireWork.share.skip.imageSize', { mib: SHARE_LIMITS.imageBytes / 1024 / 1024 })); continue; }",
-    "206": "      kind = 'image';",
-    "207": "      const common = { turn: index, at: found.at, label, kind, mime, data: bytes.toString('base64') } as const;",
-    "208": "      entry = { masked: { ...common, path: pathScan.masked }, raw: { ...common, path: spot.rel } };",
-    "209": "    } else {",
-    "210": "      if (bytes.length > SHARE_LIMITS.textBytes) { note('size', wire('wireWork.share.skip.textSize', { kib: SHARE_LIMITS.textBytes / 1024 })); continue; }",
-    "211": "      const text = decodeText(bytes);",
-    "212": "      if (text === undefined) { note('kind', wire('wireWork.share.skip.kind')); continue; }",
-    "213": "      kind = 'text';",
-    "214": "      const content = scanText(text);",
-    "215": "      const sectionFindings = { ...content.findings }; add(sectionFindings, pathScan.findings);",
-    "216": "      const common = { turn: index, at: found.at, label, kind, mime: 'text/plain' } as const;",
-    "217": "      entry = { masked: { ...common, path: pathScan.masked, text: content.masked }, raw: { ...common, path: spot.rel, text },",
-    "218": "        // 섹션 path 는 표시용(가린 값). 그대로 판 미리 보기에는 원래 상대 경로 줄을 앞에 둔다.",
-    "219": "        section: { kind: 'file', turnId: turn.id, path: pathScan.masked, findings: sectionFindings, masked: content.masked, raw: `경로: ${spot.rel}\\n\\n${text}` } };",
-    "220": "    }",
-    "221": "    // 전체 한도(압축 전 JSON). 가린 판·그대로 판 중 큰 쪽이 넘으면 이 파일을 뺀다.",
-    "222": "    const grow = Buffer.byteLength(JSON.stringify(entry.masked), 'utf8') + 1;",
-    "223": "    const rawGrow = Buffer.byteLength(JSON.stringify(entry.raw), 'utf8') + 1;",
-    "224": "    if (Math.max(size + grow, rawSize + rawGrow) > SHARE_LIMITS.totalBytes) { note('limit', wire('wireWork.share.skip.totalLimit')); continue; }",
-    "225": "    size += grow;",
-    "226": "    rawSize += rawGrow;",
-    "227": "    counted++;",
-    "228": "    maskedFiles.push(entry.masked);",
-    "229": "    rawFiles.push(entry.raw);",
-    "230": "    draftFiles.push({ turnId: turn.id, path: wantedFile.path, display: pathScan.masked, kind, size: bytes.length, label, at: found.at });",
-    "231": "    if (entry.section) { sections.push(entry.section); add(findings, entry.section.findings); }",
-    "232": "    else { images++; add(findings, pathScan.findings); }",
-    "233": "  }",
-    "234": "  return {",
-    "235": "    sections, files: draftFiles, skipped, findings, images, size, rawSize,",
-    "236": "    masked: { ...base, files: maskedFiles },",
-    "237": "    raw: { ...rawBase, files: rawFiles },",
-    "238": "  };",
-    "239": "}"
-  },
-  "src/backend/diagnostics.ts": {
-    "12": "const REDACTED = '<redacted>';",
-    "13": "const EMAIL = '<email>';",
-    "14": "const HOME = '<home>';",
-    "253": "export function redact(text: string, home = homedir()): { text: string; redactions: Redactions } {",
-    "254": "  const redactions: Redactions = { secrets: 0, emails: 0, paths: 0 };",
-    "255": "  const secret = (replacement: string) => (...match: string[]) => { redactions.secrets++; return replacement.replace(/\\$(\\d)/g, (_all, index: string) => match[Number(index)] ?? ''); };",
-    "256": "  let value = text;",
-    "257": "  for (const pattern of [",
-    "258": "    /\\b(?:sk|rk|pk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g,",
-    "259": "    /\\bxai-[A-Za-z0-9_-]{16,}/g,",
-    "260": "    /\\bgh[pousr]_[A-Za-z0-9]{20,}/g,",
-    "261": "    /\\bgithub_pat_[A-Za-z0-9_]{20,}/g,",
-    "262": "    /\\bAKIA[0-9A-Z]{16}\\b/g,",
-    "263": "    /\\bAIza[0-9A-Za-z_-]{30,}/g,",
-    "264": "    /\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}/g,",
-    "265": "    /\\b[0-9a-f]{32,}\\b/gi,",
-    "266": "  ]) value = value.replace(pattern, secret(REDACTED));",
-    "267": "  value = value.replace(/\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{8,}/gi, secret(`$1 ${REDACTED}`));",
-    "268": "  value = value.replace(/([?&](?:token|access_token|refresh_token|id_token|code|key|api_key|apikey|secret|signature|sig|auth|password)=)[^&\\s\"'<>#]+/gi, secret(`$1${REDACTED}`));",
-    "269": "  value = value.replace(/\\b([A-Za-z0-9_.-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_.-]*)(\\s*[\"']?\\s*[:=]\\s*)(\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s,;&\"']+)/gi,",
-    "270": "    secret(`$1$2${REDACTED}`));",
-    "271": "  value = value.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g, () => { redactions.emails++; return EMAIL; });",
-    "272": "  // 홈 폴더는 이름이 이어지지 않는 자리에서만 바꾼다(/Users/ab가 /Users/abc 앞부분을 바꾸지 않게).",
-    "273": "  const homes = [...new Set([home, home.replace(/\\\\/g, '/')])].filter(item => item.length > 1).sort((a, b) => b.length - a.length);",
-    "274": "  for (const item of homes) {",
-    "275": "    const escaped = item.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');",
-    "276": "    value = value.replace(new RegExp(`${escaped}(?![A-Za-z0-9._-])`, 'g'), () => { redactions.paths++; return '~'; });",
-    "277": "  }",
-    "278": "  value = value.replace(/(?:\\/Users|\\/home|\\b[A-Za-z]:\\\\Users)[\\\\/][^\\\\/\\s\"'`)]+/g, () => { redactions.paths++; return HOME; });",
-    "279": "  return { text: value, redactions };",
-    "280": "}"
-  }
-};
-
 const [directory, seed, random] = process.argv.slice(2);
-for (const [file, expected] of Object.entries(pinned)) {
-    const nested = join(directory, file);
-    const path = existsSync(nested) ? nested : join(directory, basename(file));
-    const lines = readFileSync(path, 'utf8').split(/\r?\n/);
-    for (const [line, value] of Object.entries(expected)) {
-        assert.equal(lines[Number(line) - 1], value, file + ':' + line);
+const sources = new Map();
+const verified = new Map();
+for (const [file, from, to, digest] of [
+    ['src/shared/share-format.ts', 10, 21, 'd8f5b5a78c6ad8b47a1f4e1496d9fddd35edc5ddf05c5045658a7209685ffe75'],
+    ['src/shared/share-format.ts', 32, 34, 'ceadf1bc1f7db11711e27f533fcc790e66ff12e30e665c57a649080e1261b124'],
+    ['src/shared/share-format.ts', 43, 47, '616c41e2cf708fb179eed2f387e8ee7d8a412c25fc585612020e3d15f35b35a0'],
+    ['src/backend/share-build.ts', 44, 45, '0f1ff00756179ab6ffe1f34796dca664bc02fdcd2891550d53c9f4be8a0e056d'],
+    ['src/backend/share-build.ts', 47, 239, '7addfb9d59cdda5854d9d412a881313b10cd856a30f4ce67c070d36e723b69de'],
+    ['src/backend/diagnostics.ts', 12, 14, 'c540e07cfeade893d70b2f94f10af2b378e197b6b4adf3909b17133fdb386c97'],
+    ['src/backend/diagnostics.ts', 253, 280, '8e5b6c2bd93acf6008e0d32c88e77694c2ce5876bea6f31915ce737ef60f860c'],
+]) {
+    if (!sources.has(file)) {
+        const nested = join(directory, file);
+        const path = existsSync(nested) ? nested : join(directory, basename(file));
+        sources.set(file, readFileSync(path, 'utf8').split(/\r?\n/));
+        verified.set(file, []);
     }
+    const text = sources.get(file).slice(from - 1, to).join('\n');
+    assert.equal(createHash('sha256').update(text).digest('hex'), digest, file + ':' + from + '-' + to);
+    verified.get(file).push([from, to]);
 }
+
 function lines(file, from, to) {
-    return Array.from({length: to - from + 1}, (_, i) => {
-        assert(Object.hasOwn(pinned[file], from + i));
-        return pinned[file][from + i];
-    }).join('\n');
+    assert(verified.get(file).some(([lo, hi]) => lo <= from && to <= hi));
+    return sources.get(file).slice(from - 1, to).join('\n');
 }
 const format = 'src/shared/share-format.ts';
 const build = 'src/backend/share-build.ts';
@@ -528,4 +285,33 @@ for (let i = 0; i < Number(random); i++) {
         case 5: await report([input, wanted, ck], [sample(), sample(), sample()]); break;
     }
 }
-process.stdout.write(JSON.stringify(cases));
+
+const historical = cases.length;
+turns(['a'], ['a'], [true]);
+files([], []);
+files(['a'], ['same']);
+const cookieFixtures = [
+    ['Set-Cookie:', 'Set-Cookie:<redacted>', '1,0,0'],
+    ['Cookie: demo', 'Cookie: <redacted>', '1,0,0'],
+    ['sEt-CoOkIe:\t', 'sEt-CoOkIe:\t<redacted>', '1,0,0'],
+    ['sEt-CoOkIe:\tdemo', 'sEt-CoOkIe:\t<redacted>', '1,0,0'],
+    ['x-cookie: demo', 'x-cookie: demo', '0,0,0'],
+    ['Cookie: demo\r\nSet-Cookie: demo\r\na@b.example /fixture/account/a',
+        'Cookie: <redacted>\r\nSet-Cookie: <redacted>\r\n<email> ~/a', '2,1,1'],
+];
+for (const [raw, masked, findings] of cookieFixtures) {
+    const scan = oracle.scanText(raw);
+    assert.equal(scan.masked, masked);
+    assert.equal(counts(scan.findings), findings);
+    add(['redact_text', hex(raw), hex(home)], hex(scan.masked));
+    add(['redact_counts', hex(raw), hex(home)], counts(scan.findings));
+    const built = await draft([turn({prompt: raw})]);
+    const section = built.sections.find(item => item.kind === 'prompt');
+    assert.equal(section.raw, raw);
+    assert.equal(section.masked, masked);
+    assert.equal(built.masked.turns[0].prompt, masked);
+    assert.equal(counts(section.findings), findings);
+    assert.equal(counts(built.findings), findings);
+    add(['scan_prompt', ...[raw, '', '', home].map(hex)], hex(section.masked) + ';' + counts(section.findings));
+}
+process.stdout.write(JSON.stringify({historical, cases}));
