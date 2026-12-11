@@ -1,0 +1,17 @@
+// LMAP-AHD: isBoundary, Lair bdec96293d22c7dbe69f647d5186e995d2643cc8, src/backend/migrate/memory-split.ts:37, 89–94.
+pub fn is_boundary(units: [u16]) -> bool
+  ensures len(units) < 3 ==> !result
+  ensures result ==> len(units) >= 3 &&
+    (units[0] == 45 || units[0] == 8211 || units[0] == 8212 ||
+     units[0] == 42 || units[0] == 61 || units[0] == 95)
+{
+  if len(units) < usize(3) {
+    return false;
+  }
+  let first: u16 = units[0];
+  // Hyphen-minus, en dash, em dash, asterisk, equals, underscore.
+  if !(first == 45 || first == 8211 || first == 8212 || first == 42 || first == 61 || first == 95) {
+    return false;
+  }
+  return units.iter().all(|unit: u16| -> bool { return unit == first; });
+}
