@@ -1,7 +1,8 @@
-"""LMAP-CL / LMAP-XY runner: generated channel cases (boundaries + random) judged by Node on the Lair source at dc75b4738
-(src/desktop/guest-events.ts, the whole file, and src/shared/ipc-channels.ts line 397): the judge drives the Lair closure and a rebuilt host fed by the hand Rust
+"""LMAP-CL / XY / ADT runner: generated channel cases (boundaries + random) judged by Node on the Lair source at fc7754176
+(src/desktop/guest-events.ts, the whole file, src/shared/ipc-channels.ts line 410 and src/shared/browser-chrome.ts lines
+23-29): the judge drives the Lair closure and a rebuilt host fed by the hand Rust
 and Pruv routes with fake deps that log their calls, and compares the logs (LMAP-O form). Hand Rust and Pruv on
-rs/rust and rs/llvm; the two constant tables via their count / at fns; mutants of root.pruv; a structure check; a perf
+rs/rust and rs/llvm; the three constant tables via their Vec fns; mutants of root.pruv; a structure check; a perf
 smoke cell for guest_event_route (M = 100 channels, L = 100,000 channels) against hand. Entries take `str` and return
 usize / `Option<Route>` / bool / `String`, so every case runs on both back ends.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
@@ -14,9 +15,10 @@ HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 REPO = HERE.parents[2]
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = 'dc75b4738'
+LAIR_COMMIT = 'fc7754176'
 GUEST_EVENTS = 'src/desktop/guest-events.ts'
 IPC_CHANNELS = 'src/shared/ipc-channels.ts'
+BROWSER_CHROME = 'src/shared/browser-chrome.ts'
 sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto  # noqa: E402
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
@@ -28,7 +30,7 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=11)
 ap.add_argument('--cells', default='M,L', help='perf cells')
-ap.add_argument('--lair-copy', help=f'a folder holding {GUEST_EVENTS} and {IPC_CHANNELS} at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help=f'a folder holding {GUEST_EVENTS}, {IPC_CHANNELS} and {BROWSER_CHROME} at LAIR_COMMIT (lanes without the Lair repo)')
 ap.add_argument('--mutants', help='a slice a:b of MUTANTS')
 ap.add_argument('--no-verify', action='store_true', help='pass --no-verify to pruvc')
 args = ap.parse_args()
@@ -37,18 +39,19 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/guestroute.rs'
 
-# guest-events.ts at LAIR_COMMIT, asserted line by line (sha256 prefix of each of the 41 lines) and as a whole, so a
-# different file cannot pass. In the judge copy line 3's import specifier gets the `.ts` extension Node ESM needs, and
-# one line exporting the two constant sets is appended. Of ipc-channels.ts only line 397 is used (the whole file
-# imports modules the judge does not need), asserted by line number and sha256 prefix.
-SOURCE_HASH = 'a79399480fa542bb'
-LINE_HASHES = (
-               '5d25e2 5fcb11 535f1a e3b0c4 5f3666 e3b0c4 67ad41 e3b0c4 4452f6 0b74f8 ba0316 b78e67 9ab074 f1f1ca f2713a '
-               '52156f b7f2fa cfdb33 4c28d9 8f2f4c d10b36 e3b0c4 c4fb1c 1a80f6 6bf074 f85b85 b8648d 32cf41 236c42 e05ed9 '
-               '1dbf42 6178be ee65c3 02b467 e0e500 28d867 6792b8 373d48 1b28bf 5c0254 d10b36').split()
-IPC_LINE, IPC_LINE_HASH = 397, '3d487f767b0ffea9'
-SPECIFIER = ("'../shared/ipc-channels'", "'../shared/ipc-channels.ts'")
-EXPORT_LINE = 'export { FORWARD_TO_WINDOW, REMOTE_LIBRARY_EVENTS };\n'
+# guest-events.ts at LAIR_COMMIT is asserted as a whole (sha256), the other two files by line range and sha256 of the
+# lines joined by '\n', so a different file cannot pass. In the judge copy the two shared import specifiers (lines 3
+# and 4) get the `.ts` extension Node ESM needs, one line exporting the three constant sets is appended, and of the
+# other two files only the listed lines are written (the rest imports modules the judge does not need).
+SOURCE_SHA = 'ae80f87fec52b0e974885789063d4c36194e7d2eaaf4c477c0f00c5bfef5e8c6'
+SOURCE_LINES = 44
+RANGES = [
+    (IPC_CHANNELS, 410, 410, '3d487f767b0ffea939da2f46d6ff9f5f1853a692f5a4748db8baaf2cf023c56e'),
+    (BROWSER_CHROME, 23, 29, 'e30839edd7a5ddf48cf2dd3dc656e18709cadfdd64ada0e1c5c7a580cc585532'),
+]
+SPECIFIERS = [(3, "'../shared/browser-chrome'", "'../shared/browser-chrome.ts'"),
+              (4, "'../shared/ipc-channels'", "'../shared/ipc-channels.ts'")]
+EXPORT_LINE = 'export { FORWARD_TO_WINDOW, REMOTE_LIBRARY_EVENTS, CHROME_EVENTS };\n'
 N_ARGS = 14  # judge.mjs ARGS
 
 
@@ -64,20 +67,22 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     s = source_text(GUEST_EVENTS)
+    assert hashlib.sha256(s.encode()).hexdigest() == SOURCE_SHA, f'{GUEST_EVENTS} differs'
     lines = s.split('\n')
-    assert lines[-1] == '' and len(lines) - 1 == len(LINE_HASHES), len(lines)
-    for k, (line, h) in enumerate(zip(lines, LINE_HASHES)):
-        assert hashlib.sha256(line.encode()).hexdigest()[:6] == h, f'line {k + 1} differs'
-    assert hashlib.sha256(s.encode()).hexdigest()[:16] == SOURCE_HASH
-    assert lines[2].count(SPECIFIER[0]) == 1
-    lines[2] = lines[2].replace(*SPECIFIER)
-    ipc = source_text(IPC_CHANNELS).split('\n')[IPC_LINE - 1]
-    assert hashlib.sha256(ipc.encode()).hexdigest()[:16] == IPC_LINE_HASH, f'{IPC_CHANNELS} line {IPC_LINE} differs'
-    for path, text in ((GUEST_EVENTS, '\n'.join(lines) + EXPORT_LINE), (IPC_CHANNELS, ipc + '\n')):
+    assert lines[-1] == '' and len(lines) - 1 == SOURCE_LINES, len(lines)
+    for n, old, new in SPECIFIERS:
+        assert lines[n - 1].count(old) == 1, n
+        lines[n - 1] = lines[n - 1].replace(old, new)
+    files = [(GUEST_EVENTS, '\n'.join(lines) + EXPORT_LINE)]
+    for path, a, b, h in RANGES:
+        part = '\n'.join(source_text(path).split('\n')[a - 1:b])
+        assert hashlib.sha256(part.encode()).hexdigest() == h, f'{path} lines {a}-{b} differ'
+        files.append((path, part + '\n'))
+    for path, text in files:
         (dst / path).parent.mkdir(parents=True, exist_ok=True)
         (dst / path).write_text(text)
-    print(f'source: {len(LINE_HASHES)} lines of {GUEST_EVENTS} (each line and the whole) and {IPC_CHANNELS} line '
-          f'{IPC_LINE} match {LAIR_COMMIT}')
+    print(f'source: {GUEST_EVENTS} (whole, {SOURCE_LINES} lines), '
+          + ', '.join(f'{p} {a}-{b}' for p, a, b, _ in RANGES) + f' match {LAIR_COMMIT} (sha256)')
     return dst
 
 
@@ -92,7 +97,11 @@ ROUTED = ['lair:attention', 'remote:attention-count', 'remote:speech-status', 'l
           'lair:draft-changed', 'lair:notes-changed', 'lair:boards-changed', 'lair:file-changed',
           'lair:workspace-changed', 'lair:coedit', 'lair:comments-changed', 'remote:theme-changed',
           'lair:browser-detected']
-assert len(ROUTED) == 22
+CHROME = ['lair:browser-chrome-changed', 'lair:browser-chrome-frame', 'lair:browser-chrome-stalled',
+          'lair:browser-chrome-pointer', 'lair:browser-chrome-activated']
+OLD_ROUTED = list(ROUTED)
+ROUTED += CHROME
+assert len(ROUTED) == 27
 # other channels a host or a window uses, prefix-only, empty, odd bytes
 OTHERS = ['', 'remote:', 'lair:', 'remote', 'lair', ':', 'lair:remote-event', 'remote:attention', 'lair:attention-count',
           'remote:app-command', 'lair:speech-status', 'lair:hello', 'lair:permission', 'remote:changed',
@@ -146,6 +155,10 @@ def gen_cases():
         chans.append((s, r.randrange(N_ARGS)))
     generated = len(chans)
     fixed = [''] + ODD_CHARS + [t for s in ROUTED for ch in ODD_CHARS for t in (s + ch, ch + s)]
+    # the chrome names (LMAP-ADT): each alone and with a space after / before (NUL, U+2028 and BOM are in ODD_CHARS),
+    # the prefix alone, and every older routed name alone
+    fixed += CHROME + [t for s in CHROME for t in (s + ' ', ' ' + s)] + ['lair:browser-chrome-', 'lair:browser-chrome']
+    fixed += OLD_ROUTED
     chans += [(s, k % N_ARGS) for k, s in enumerate(fixed)]
     print(f'cases: {generated} generated + {len(chans) - generated} fixed')
     return [(hx(s), a) for s, a in chans]
@@ -245,7 +258,7 @@ def run_cases(cases):
             by[d[0]] = by.get(d[0], 0) + 1
         tok = tables_ok(exe, tab)
         print(f'rs/{backend}: {len(cases)} cases (hand route counts {dict(sorted(routes.items()))}), '
-              f'{len(diffs)} unexplained differences {by}; tables (count / at vs the two Sets) '
+              f'{len(diffs)} unexplained differences {by}; tables (Vec fns vs the three Sets) '
               f'{"same" if tok else "DIFFER"}')
         for d in diffs[:6]:
             print('  DIFF', d)
@@ -265,17 +278,22 @@ MUTANTS = [
      '"lair:browser-bookmarks-changed",\n    "lair:browser-bookmarks-changed"\n  ];\n  let mut i'),
     ('remote_entry', '"remote:devices-changed", "remote:restarting"\n  ];\n  let mut i',
      '"remote:devices-changed", "remote:restarted"\n  ];\n  let mut i'),
-    ('fw_at_entry', '"lair:coedit", "lair:comments-changed"\n  ];\n  return',
-     '"lair:coedits", "lair:comments-changed"\n  ];\n  return'),
-    ('fw_count', '  ensures result == 9\n{\n  return 9;', '  ensures result == 8\n{\n  return 8;'),
-    ('lib_count', '  ensures result == 4\n{\n  return 4;', '  ensures result == 3\n{\n  return 3;'),
+    # the table fns
+    ('fw_at_entry', '"lair:coedit", "lair:comments-changed"\n  ];\n  let mut out',
+     '"lair:coedits", "lair:comments-changed"\n  ];\n  let mut out'),
+    ('fw_count', '  ensures len(result) == 9\n', '  ensures len(result) == 8\n'),
+    ('lib_count', '  ensures len(result) == 4\n', '  ensures len(result) == 3\n'),
     ('route_attention', 'return Some(Route::Attention);', 'return Some(Route::AppCommand);'),
     ('route_count_name', '"remote:attention-count"', '"lair:attention-count"'),
     ('route_speech', 'return Some(Route::SpeechStatus);', 'return None;'),
     ('theme_line_dropped', '  if string_eq(channel, "remote:theme-changed") {\n    return Some(Route::ThemeChanged);\n  }\n', ''),
     ('theme_as_app_command', 'return Some(Route::ThemeChanged);', 'return Some(Route::AppCommand);'),
-    ('route_lib_as_fw', '  if is_remote_library_event(channel) {\n    return Some(Route::RemoteLibraryEvent);',
-     '  if is_remote_library_event(channel) {\n    return Some(Route::ForwardToWindow);'),
+    ('route_lib_as_fw', '|| is_chrome_event(channel) {\n    return Some(Route::RemoteLibraryEvent);',
+     '|| is_chrome_event(channel) {\n    return Some(Route::ForwardToWindow);'),
+    ('chrome_drop', '"lair:browser-chrome-pointer", "lair:browser-chrome-activated"\n  ];\n  let mut i',
+     '"lair:browser-chrome-pointer", "lair:browser-chrome-pointer"\n  ];\n  let mut i'),
+    ('chrome_route', '  if is_remote_library_event(channel) || is_chrome_event(channel) {\n',
+     '  if is_chrome_event(channel) {\n    return Some(Route::ForwardToWindow);\n  }\n  if is_remote_library_event(channel) {\n'),
     ('route_remote_as_lib', '  if is_remote_event(channel) {\n    return Some(Route::RemoteEvent);',
      '  if is_remote_event(channel) {\n    return Some(Route::RemoteLibraryEvent);'),
     ('route_drop', '  }\n  return None;\n}', '  }\n  return Some(Route::ForwardToWindow);\n}'),
@@ -323,6 +341,17 @@ def run_mutants(cases):
 
 
 # ---------------------------------------------------------------- perf (smoke only, counted in REMEAS-2)
+def memory(exe, cell, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -340,18 +369,48 @@ def run_perf():
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, lane[:-5] + '_hand')
                 print(f"  {lane[:-5]:<9} cell={n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
-                      f"peak B {j['peak_bytes']}/{h['peak_bytes']}"
+                      f"peak B {j['peak_bytes']}/{h['peak_bytes']} max RSS KB {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    pat = re.compile(r'^(?:pub )?(?:fn|enum|struct) (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} items in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (with their member names) in file order, and per fn
+    the same count of loops and vector pushes."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        return [(kind, name, tuple(m.strip().split(':')[0] for m in body.split(',') if m.strip()))
+                for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S)]
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf, ht, rt = fns(hand), fns(root), types(hand), types(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand + '\n', name))) for p in (r'\b(?:while|for) ', r'\.push\('))
+        p_ = tuple(len(re.findall(p, body(root + '\n', name))) for p in (r'\b(?:while|for) ', r'vec_push::'))
+        if h != p_:
+            diffs += 1
+            print(f'  {name}: hand loops/pushes {h}, root {p_}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()
