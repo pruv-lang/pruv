@@ -3,5 +3,6 @@ struct Turn { plan: Option<String>, n: i64 }
 fn f(inout t: Turn) -> i64 {
   let p: Option<String> = move t.plan;
   t.plan = None;
+  assert !is_some(t.plan);
   match p { Some(s) => { return 1; } None => { return 0; } }
 }

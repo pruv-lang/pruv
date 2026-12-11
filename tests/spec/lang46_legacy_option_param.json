@@ -1,0 +1,1 @@
+{"backend":"rust","gen_contains":["fn score(o: Option<&str>)","pub fn measured("],"gen_absent":["pub fn score("]}
