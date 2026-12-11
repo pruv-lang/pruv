@@ -5,19 +5,60 @@
 // joined by `,`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+// Enabled only in the memory runner. LLVM links the runtime with PRUV_RUST_ALLOCATOR.
+#[cfg(alloc_stats)]
+mod memory {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    struct Counting;
+
+    pub static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+    pub static LIVE: AtomicUsize = AtomicUsize::new(0);
+    pub static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+    fn record(bytes: usize) {
+        ALLOCATIONS.fetch_add(1, Relaxed);
+        let live = LIVE.fetch_add(bytes, Relaxed) + bytes;
+        PEAK.fetch_max(live, Relaxed);
+    }
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let ptr = unsafe { System.alloc(layout) };
+            if !ptr.is_null() { record(layout.size()); }
+            ptr
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            LIVE.fetch_sub(layout.size(), Relaxed);
+            unsafe { System.dealloc(ptr, layout) };
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            let resized = unsafe { System.realloc(ptr, layout, size) };
+            if !resized.is_null() {
+                LIVE.fetch_sub(layout.size(), Relaxed);
+                record(size);
+            }
+            resized
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    pub fn measure(check: impl FnOnce() -> u64) {
+        let baseline = LIVE.load(Relaxed);
+        ALLOCATIONS.store(0, Relaxed);
+        PEAK.store(baseline, Relaxed);
+        let checksum = std::hint::black_box(check());
+        println!("{} {} {checksum}", ALLOCATIONS.load(Relaxed), PEAK.load(Relaxed) - baseline);
+    }
 }
-#[global_allocator]
-static A: Counting = Counting;
 
 trait Text { fn text(&self) -> &[u8]; }
 impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
@@ -35,6 +76,12 @@ fn names(h: &str) -> Vec<String> {
     h.split(',').map(|k| unhex(if k.len() == 1 { "-" } else { &k[1..] })).collect()
 }
 fn b(s: &str) -> bool { s == "1" }
+fn refusal_wire(code: Option<String>) -> String {
+    match code {
+        Some(value) => format!("1|{}", hx(value.as_bytes())),
+        None => "0|-".to_string(),
+    }
+}
 
 // C | L max keys escaped home text | N keys escaped home text | Q has_code code is_error message pending
 // | F kind has_code code is_error message pending has_stack stack text keys escaped home
@@ -42,18 +89,17 @@ fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     let (h, p) = match w[0] {
         "C" => {
-            let table = |f: &dyn Fn(i64) -> String, n: i64| -> String {
-                let mut v: Vec<String> = (0..n).map(|i| f(i)).collect();
-                let past = f(n);
-                if past != "-" { v.push(past); }
+            let table = |f: fn(usize) -> Option<String>, n: usize| -> String {
+                let mut v: Vec<String> = (0..n).map(|i| hx(f(i).unwrap().as_bytes())).collect();
+                if let Some(past) = f(n) { v.push(hx(past.as_bytes())); }
                 format!("{}|{}", v.join(","), n)
             };
-            (table(&|i| hx(hand::expected_refusal(i).as_bytes()), hand::refusal_count()),
-             table(&|i| hx(sol::expected_refusal(i).text()), sol::refusal_count()))
+            (table(hand::expected_refusal, hand::refusal_count()),
+             table(sol::expected_refusal, sol::refusal_count()))
         }
         "L" => {
             let (m, k, e, home, t) = (w[1].parse::<i64>().unwrap(), names(w[2]), names(w[3]), unhex(w[4]), unhex(w[5]));
-            let (mh, mp) = if m < 0 { (hand::default_maximum(), sol::default_maximum()) } else { (m, m) };
+            let (mh, mp) = if m < 0 { (hand::default_maximum(), sol::default_maximum()) } else { (m as usize, m as usize) };
             (hx(hand::log_text(&t, mh, &k, &e, &home).as_bytes()), hx(sol::log_text(&t, mp, &k, &e, &home).text()))
         }
         "N" => {
@@ -61,27 +107,21 @@ fn case(line: &str) -> String {
             (hx(hand::notice_line(&t, &k, &e, &home).as_bytes()), hx(sol::notice_line(&t, &k, &e, &home).text()))
         }
         "Q" => {
-            let (hc, code, ie, msg, pend) = (b(w[1]), unhex(w[2]), b(w[3]), unhex(w[4]), b(w[5]));
-            (format!("{}|{}", hand::refusal_code_has(hc, &code, ie, &msg, pend) as u8,
-                     hx(hand::refusal_code_text(hc, &code, ie, &msg, pend).as_bytes())),
-             format!("{}|{}", sol::refusal_code_has(hc, &code, ie, &msg, pend) as u8,
-                     hx(sol::refusal_code_text(hc, &code, ie, &msg, pend).text())))
+            let (code, ie, msg, pend) = (b(w[1]).then(|| unhex(w[2])), b(w[3]), unhex(w[4]), b(w[5]));
+            (refusal_wire(hand::refusal_code(&code, ie, &msg, pend)),
+             refusal_wire(sol::refusal_code(&code, ie, &msg, pend)))
         }
         "F" => {
-            let (kind, hc, code, ie, msg, pend) = (unhex(w[1]), b(w[2]), unhex(w[3]), b(w[4]), unhex(w[5]), b(w[6]));
-            let (hs, stack, text) = (b(w[7]), unhex(w[8]), unhex(w[9]));
+            let (kind, code, ie, msg, pend) = (unhex(w[1]), b(w[2]).then(|| unhex(w[3])), b(w[4]), unhex(w[5]), b(w[6]));
+            let (stack, text) = (b(w[7]).then(|| unhex(w[8])), unhex(w[9]));
             let (k, e, home) = (names(w[10]), names(w[11]), unhex(w[12]));
-            let hand_line = if hand::refusal_code_has(hc, &code, ie, &msg, pend) {
-                "R|".to_string() + &hx(hand::refusal_line(&kind, &hand::refusal_code_text(hc, &code, ie, &msg, pend)).as_bytes())
-            } else {
-                "E|".to_string() + &hx(hand::error_line(&kind, hs, &stack, &text, &k, &e, &home).as_bytes())
+            let hand_line = match hand::refusal_code(&code, ie, &msg, pend) {
+                Some(value) => "R|".to_string() + &hx(hand::refusal_line(&kind, &value).as_bytes()),
+                None => "E|".to_string() + &hx(hand::error_line(&kind, &stack, &text, &k, &e, &home).as_bytes()),
             };
-            let sol_line = if sol::refusal_code_has(hc, &code, ie, &msg, pend) {
-                let c = sol::refusal_code_text(hc, &code, ie, &msg, pend);
-                let c = std::str::from_utf8(c.text()).unwrap().to_string();
-                "R|".to_string() + &hx(sol::refusal_line(&kind, &c).text())
-            } else {
-                "E|".to_string() + &hx(sol::error_line(&kind, hs, &stack, &text, &k, &e, &home).text())
+            let sol_line = match sol::refusal_code(&code, ie, &msg, pend) {
+                Some(value) => "R|".to_string() + &hx(sol::refusal_line(&kind, &value).text()),
+                None => "E|".to_string() + &hx(sol::error_line(&kind, &stack, &text, &k, &e, &home).text()),
             };
             (hand_line, sol_line)
         }
@@ -121,7 +161,7 @@ fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 // M: a 300 B one-line error (logText 1000 times per round); 1 refusal message (1000 times per round).
 // L: a 1 MB multi-line error whose first line (about 4 KB, after two blank lines) holds a key (logText once per
 // round); 10,000 refusal messages (each once per round).
-fn perf(rounds: usize, cell: &str) {
+fn perf(rounds: usize, cell: &str, memory_lane: Option<&str>) {
     let keys = perf_keys();
     let escaped: Vec<String> = Vec::new();
     let home = "/Users/ann".to_string();
@@ -139,42 +179,46 @@ fn perf(rounds: usize, cell: &str) {
         }
         (t, 1usize)
     };
-    // refusal messages: (has_code, code, is_error, message, pending)
+    // refusal messages: (code, is_error, message, pending)
     let codes = ["send-cancelled", "broad-scope-ai", "LAIR_STALE", "not-listed", "rules-conflict"];
     let msgs = ["LAIR_NOTE_MISSING: gone", "LAIR_STALE", "LAIR_RECEIPT_MISMATCH: x", "boom", "LAIR_DRAFT_CONFLICT"];
     let n_msgs = if cell == "M" { 1 } else { 10_000 };
     let mut s: u64 = 0xC0FFEE;
-    let qs: Vec<(bool, String, bool, String, bool)> = (0..n_msgs).map(|i| {
+    let qs: Vec<(Option<String>, bool, String, bool)> = (0..n_msgs).map(|i| {
         let r = xs(&mut s);
-        if i == 0 { return (false, String::new(), true, "LAIR_NOTE_MISSING: gone".to_string(), false); }
-        (r % 3 == 0, codes[(r >> 8) as usize % 5].to_string(), r % 5 != 0, msgs[(r >> 16) as usize % 5].to_string(), r % 7 == 0)
+        if i == 0 { return (None, true, "LAIR_NOTE_MISSING: gone".to_string(), false); }
+        ((r % 3 == 0).then(|| codes[(r >> 8) as usize % 5].to_string()), r % 5 != 0, msgs[(r >> 16) as usize % 5].to_string(), r % 7 == 0)
     }).collect();
     let q_reps = if cell == "M" { 1000 } else { 1 };
     let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
         ("log_hand", Box::new(|| (0..reps).map(|_| hand::log_text(black_box(&text), 300, &keys, &escaped, &home).len() as u64).sum())),
         ("log_pruv", Box::new(|| (0..reps).map(|_| sol::log_text(black_box(&text), 300, &keys, &escaped, &home).text().len() as u64).sum())),
-        ("refusal_hand", Box::new(|| (0..q_reps).map(|_| qs.iter().map(|q| hand::refusal_code_text(q.0, black_box(&q.1), q.2, &q.3, q.4).len() as u64).sum::<u64>()).sum())),
-        ("refusal_pruv", Box::new(|| (0..q_reps).map(|_| qs.iter().map(|q| sol::refusal_code_text(q.0, black_box(&q.1), q.2, &q.3, q.4).text().len() as u64).sum::<u64>()).sum())),
+        ("refusal_hand", Box::new(|| (0..q_reps).map(|_| qs.iter().map(|q| hand::refusal_code(black_box(&q.0), q.1, &q.2, q.3).map_or(0, |code| code.len() as u64)).sum::<u64>()).sum())),
+        ("refusal_pruv", Box::new(|| (0..q_reps).map(|_| qs.iter().map(|q| sol::refusal_code(black_box(&q.0), q.1, &q.2, q.3).map_or(0, |code| code.len() as u64)).sum::<u64>()).sum())),
     ];
+    if let Some(name) = memory_lane {
+        #[cfg(alloc_stats)]
+        memory::measure(lanes.iter().find(|(lane, _)| *lane == name).unwrap().1.as_ref());
+        #[cfg(not(alloc_stats))]
+        panic!("memory runner required for {name}");
+        return;
+    }
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
     for pair in lanes.chunks(2) {
         let mut times = [Vec::new(), Vec::new()];
-        let mut allocs = [0u64, 0u64];
         let mut sums = [0u64, 0u64];
         for j in 0..2 { black_box((pair[j].1)()); }
         for r in 0..rounds {
             for o in 0..2 {
                 let j = (r + o) % 2;
-                let a0 = ALLOCS.load(Ordering::Relaxed);
                 let t = Instant::now();
                 sums[j] = black_box((pair[j].1)());
                 times[j].push(t.elapsed().as_nanos());
-                allocs[j] += ALLOCS.load(Ordering::Relaxed) - a0;
             }
         }
         for j in 0..2 {
-            let (name, m, al, sum) = (pair[j].0, median(times[j].clone()), allocs[j] / rounds as u64, sums[j]);
-            println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"allocs_per_round\":{al},\"check\":{sum}}}");
+            let (name, m, sum) = (pair[j].0, median(times[j].clone()), sums[j]);
+            println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"check\":{sum}}}");
         }
     }
 }
@@ -186,7 +230,7 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), &args[3]),
+        "perf" => perf(args[2].parse().unwrap(), &args[3], args.get(4).map(String::as_str)),
         _ => panic!("usage: cases <file> | perf <rounds> <M|L>"),
     }
 }

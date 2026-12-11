@@ -1,11 +1,11 @@
 // LMAP-BI output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>\t<kd>\t<host>` line
 // per case.
-// run.py's lair copy holds (all asserted against the Lair checkout at a82308fe, README "Pieces"):
+// run.py's lair copy holds (all asserted against the Lair checkout at fc7754176, README "Pieces"):
 //   lair.ts       src/backend/runtime-log.ts lines 1-74 as written, the two import lines (2-3) pointed at the copies
 //                 below, plus one appended export line (EXPECTED_REFUSALS and the two setters)
 //   provider.ts   the provider-accounts.ts ranges bench/l3/keyredact judges + its glue (`setKeys` fills everKeys /
 //                 everKeysEscaped)
-//   diagnostics.ts the diagnostics.ts ranges asserted here (LMAP-AZ ranges at a82308fe) + a `homedir` stand-in and `setHome`
+//   diagnostics.ts the diagnostics.ts ranges asserted here (LMAP-AZ ranges at fc7754176) + a `homedir` stand-in and `setHome`
 //   spec1.ts      lair.ts with KD-1 (`trim()` is ASCII 9..13 and 32)
 //   spec.ts       spec1.ts with KD-3 (`slice(0, maximum)` does not split a surrogate pair)
 // The kd column: KD1 when lair.ts and spec1.ts differ, KD3 when spec1.ts and spec.ts differ, LS when a spec result holds
@@ -108,6 +108,9 @@ function host(c) {
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
 const lines = cases.map(c => {
   const raw = [ts, spec1, spec].map(m => one(m, c));
+  if (c.expected !== undefined && raw[2] !== c.expected) {
+    throw new Error(`fixed ${c.p}: expected ${JSON.stringify(c.expected)}, got ${JSON.stringify(raw[2])}`);
+  }
   const bad = raw.slice(1).some(s => !s.isWellFormed());
   const kd = raw[0] !== raw[1] ? 'KD1' : raw[1] !== raw[2] ? 'KD3' : bad ? 'LS' : '-';
   const [a, , b] = raw.map(s => (c.p === 'L' || c.p === 'N' ? hx(s) : c.p === 'F' ? s.slice(0, 2) + hx(s.slice(2)) : s));
