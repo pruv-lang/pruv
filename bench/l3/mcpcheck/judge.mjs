@@ -1,5 +1,5 @@
-// LMAP-BE output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
-// run.py's lair copy holds lair.ts (PRELUDE, then the exact source lines at 7afd7290, asserted line by line: src/shared/
+// LMAP-AEB output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case on stdout.
+// run.py's lair copy holds lair.ts (PRELUDE, then the exact source lines at fc7754176, verified by range SHA-256: src/shared/
 // mcp-field-rules.ts lines 2-4 and src/backend/mcp-registry.ts pieces, then one export line for the private fns) and
 // spec.ts, which is lair.ts with the port's rules (README KD-1 ASCII `\s`, KD-2 ASCII `toLowerCase()`, KD-3 a cut
 // surrogate pair is left out). Node strips the types and runs the lines as written.
@@ -53,7 +53,7 @@ function one(m, c) {
     }
     case 'V': {
       const name = textOf(c.name);
-      const tools = c.hasRule ? { [name]: { policy: POLICY[c.rp], ...(c.rfp === '-' ? {} : { fingerprint: textOf(c.rfp) }) } } : {};
+      const tools = c.hasRule ? { [name]: { policy: POLICY[c.rp], ...(c.rfp === null ? {} : { fingerprint: textOf(c.rfp) }) } } : {};
       const server = { tools, defaultPolicy: POLICY[c.dp], ...(c.cw ? { confirmWrites: true } : {}) };
       const raw = {};
       if (c.nm === 0) raw.name = name; else if (c.nm === 1) raw.name = 7;
