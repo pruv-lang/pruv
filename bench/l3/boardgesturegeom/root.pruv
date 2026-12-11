@@ -1,0 +1,79 @@
+pub struct Gesture {
+    scroll_x: f64,
+    scroll_y: f64,
+    client_x: f64,
+    client_y: f64,
+    start_x: f64,
+    start_y: f64,
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+    view_w: f64,
+    view_h: f64,
+}
+
+pub struct Delta {
+    dx: f64,
+    dy: f64,
+}
+
+pub struct Rect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+const MIN_W: i64 = 48;
+const MIN_H: i64 = 40;
+
+// Math.max prefers positive zero, Math.min prefers negative zero.
+fn js_max(a: f64, b: f64) -> f64 {
+    return if a == 0.0 && b == 0.0 { a + b } else { f64_max(a, b) };
+}
+
+fn js_min(a: f64, b: f64) -> f64 {
+    return if a == 0.0 && b == 0.0 { -(-a + -b) } else { f64_min(a, b) };
+}
+
+pub fn drag_delta(scroll_left: f64, scroll_top: f64, g: Gesture) -> Delta
+{
+    let stay_x: f64 = scroll_left - g.scroll_x;
+    let stay_y: f64 = scroll_top - g.scroll_y;
+    let mut dx: f64 = g.client_x - g.start_x + stay_x;
+    let mut dy: f64 = g.client_y - g.start_y + stay_y;
+    if g.right - g.left < g.view_w {
+        dx = js_min(dx, js_max(scroll_left + g.view_w - g.right, stay_x));
+        dx = js_max(dx, js_min(scroll_left - g.left, stay_x));
+    }
+    if g.bottom - g.top < g.view_h {
+        dy = js_min(dy, js_max(scroll_top + g.view_h - g.bottom, stay_y));
+        dy = js_max(dy, js_min(scroll_top - g.top, stay_y));
+    }
+    dx = js_max(dx, -g.left);
+    dy = js_max(dy, -g.top);
+    return Delta { dx: dx, dy: dy };
+}
+
+pub fn resized_rect(base: Rect, dir: str, dx: f64, dy: f64, ratio: f64) -> Rect
+  requires base.w > 0.0 && base.h > 0.0
+{
+    let west: bool = string_eq(dir, "nw") || string_eq(dir, "sw");
+    let north: bool = string_eq(dir, "nw") || string_eq(dir, "ne");
+    let mut w: f64 = js_max(f64(MIN_W), base.w + (if west { -dx } else { dx }));
+    let mut h: f64 = js_max(f64(MIN_H), base.h + (if north { -dy } else { dy }));
+    if ratio > 0.0 {
+        if f64_abs(w - base.w) / base.w >= f64_abs(h - base.h) / base.h {
+            h = js_max(f64(MIN_H), w / ratio);
+        } else {
+            w = js_max(f64(MIN_W), h * ratio);
+        }
+    }
+    return Rect {
+        x: if west { base.x + base.w - w } else { base.x },
+        y: if north { base.y + base.h - h } else { base.y },
+        w: w,
+        h: h,
+    };
+}
