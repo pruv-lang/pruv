@@ -1,0 +1,6 @@
+// Isolate the entry representation check from the iterator expression.
+pub fn borrowed_length(sizes: [i64]) -> i64
+  ensures result == len(sizes)
+{
+  return len(sizes);
+}
