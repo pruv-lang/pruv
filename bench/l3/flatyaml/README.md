@@ -10,33 +10,24 @@ boundaries. Node runs the Lair lines as the judge.
 
 | Lair source | Port (hand and root.pruv, same order) |
 |---|---|
-| `RULE_PLACES` (path and shape columns only) | `place_count`, `place_path`, `place_shape` (fixed table as fns, LMAPAL-G2; shape codes 0 file, 1 tree, 2 file-or-tree, 3 mode-tree, 4 mode-file, 5 aider) |
+| `RULE_PLACES` (path and shape columns only), `RuleShape`, `RulePlace` | `enum RuleShape`, `struct RulePlace`, `add_place`, `rule_places` (a fixed table as a fn, LMAPAL-G2), `is_named_file`, `is_mode_file`, `is_tree`, `is_mode_tree` |
 | `lowerLast` (108) | `is_upper`, `push_lower`, `lower_last` |
-| `RULE_FILE_NAMES` (110), `RULE_FILE_PREFIXES` (115), `RULE_DIR_FRAGMENTS` (117), `RULE_DIR_PREFIXES` (118) | `has_text` (the Set as a Vec + linear find), `rule_file_names`, `rule_file_prefixes`, `dir_piece`, `rule_dir_fragments`, `rule_dir_prefixes` (fns over the rows; the judge asserts the derived lists) |
+| `RULE_FILE_NAMES` (110), `RULE_FILE_PREFIXES` (115), `RULE_DIR_FRAGMENTS` (117), `RULE_DIR_PREFIXES` (118) | `has_text` (the Set as a Vec + linear find), `rule_file_names`, `rule_file_prefixes`, `dir_piece`, `rule_dir_fragments`, `rule_dir_prefixes` |
 | `pointsAtToolRule` (121) | `starts_at`, `includes`, `points_at_tool_rule` |
-| `splitInline` (138), `stripComment` (153), `scalar` (169) | `is_space`, `trim_start`, `trim_end`, `has_line_sep`, `copy_text`, `text_len`, `push_text`, `split_inline`, `strip_comment`, `scalar` + entries `split_inline_texts`, `strip_comment_text`, `scalar_text` |
-| `parseFlatYaml` (185) | `struct Value`, `struct Front`, `drop_owner`, `slot`, `set_value`, `struct Lines`, `split_lines`, `skip_line`, `is_key_first`, `is_key_char`, `key_end`, `value_start`, `item_start`, `is_block_head`, `parse_flat_yaml`, `live_items`, `live_owners`, `value_kinds`, `value_texts` + entries `parse_flat_yaml_{keys,kinds,texts,items,owners,broken}` |
-| `splitFrontmatter` (237) | `struct Span`, `newline_at`, `close_tail`, `split_span` + entries `split_frontmatter_{has_front,body,keys,kinds,texts,items,owners,broken}` |
-| `textOf` (251), `listOf` (252), `flagOf` (253), `DETAIL_LIMIT`, `detailOf` (256) | `text_of`, `list_of`, `flag_of`, `detail_limit`, `is_control`, `joined_of`, `clean_controls`, `cut_points`, `detail_of` |
+| `splitInline` (138), `stripComment` (153), `scalar` (169) | `is_space`, `trim_start`, `trim_end`, `trim_copy`, `has_line_sep`, `copy_text`, `text_len`, `push_text`, `bom_len`, `split_inline`, `strip_comment` (a view of its input), `scalar` |
+| `FrontValue`, `Frontmatter`, `parseFlatYaml` (185) | `FrontValue`, `Entry`, `Frontmatter`, `find_key`, `set_value`, `newline_end`, `line_end`, `next_line`, `skip_line`, `is_key_first`, `is_key_char`, `find_colon`, `key_end`, `value_start`, `item_start`, `is_block_head`, `block_list`, `block_text`, `inline_list`, `parse_entry`, `parse_flat_yaml` |
+| `splitFrontmatter` (237) | `SplitFront`, `Cut`, `close_tail`, `front_cut`, `split_frontmatter` |
+| `textOf` (251), `listOf` (252), `flagOf` (253), `DETAIL_LIMIT`, `detailOf` (256) | `text_of`, `kept_items`, `one_text`, `list_of`, `is_true_word`, `flag_of`, `detail_limit`, `is_control`, `join_items`, `clean_controls`, `cut_points`, `detail_text`, `detail_of` |
 | `aiderReads` (471) | `aider_reads` |
 
-Not ported: `classify` (285), `triggerClass` (269) (next round on top of this bundle), `collect*` / `walk*` / `addFile`
-(fs, async), `userBase` (387). A front value is (kind, text, items): kind -1 undefined, 0 text, 1 list. The value
-readers take `(kind, text, items)` params (no `Option<String>` param, LMAPAS-G1).
+Not ported: `classify` (285), `triggerClass` (269), `collect*` / `walk*` / `addFile` (fs, async), `userBase` (387).
 
-`Frontmatter` crosses the boundary as one entry per field (LMAPAH-G1): `keys` in insertion order, `kinds` (0 text /
-1 list), `texts` (`''` for a list), `items` with `owners` (the index of the key each item belongs to) and `broken`.
-`split_frontmatter_has_front` false means no front (the other front entries are then empty). Duplicate keys keep the
-first position and take the last value (linear find on `keys`, overwrite in place), as a JS object does; the items of
-a list key that is given a new value leave `items` / `owners` (they are marked with owner -1 inside, and `live_items` /
-`live_owners` drop them; when no list key was overwritten, the `dead` flag lets the entries hand the vectors back
-without a copy).
-
-Inside, a value is `struct Value { kind, text }` in one `Vec<Value>`: an overwrite needs an element write, and
-`vec_at_mut` takes only owned aggregate elements (not `String` / `i64`), so `kinds` / `texts` are joined into one
-struct and projected back into the two entries by `value_kinds` / `value_texts` (the hand does the same).
-`Vec<i64>` owner writes are the element assignment `owners[q] = -1` in `drop_owner` (R-6g9-23, LG-ELEMVIEW; hand
-`owners[q] = -1`). The `Value` join stays: a `Vec<String>` element assignment is not in R-6g9-23 yet (LMAPBF-G1).
+Shapes follow the TS: `Frontmatter { values: Vec<Entry>, broken }` keeps insertion order and a repeated key overwrites
+in place (as a JS object does); `split_frontmatter` returns `SplitFront { front: Option<Frontmatter>, body }`; the value
+readers take `Option<FrontValue>` (`None` is `undefined`) and `detail_of` returns `Option<String>`. One difference from
+the hand: `FrontValue` is `enum FrontValue { Text(String), List(Vec<String>) }` there, and `enum ValueKind` +
+`struct FrontValue { kind, text, items }` in root.pruv (LMAPPLAN212-G1). The generated Rust takes the read parameter as
+`&Option<FrontValue>` (the hand: `Option<&FrontValue>`).
 
 ## Run
 
@@ -48,10 +39,10 @@ python3 bench/l3/flatyaml/run.py --only perf      # parse / split M 2 KB, L 1 MB
 ```
 
 `cases` needs Node 26 and the Lair checkout (`git show 7afd7290:...`), or `--lair-copy DIR` holding the file at that
-commit (used on the PC lane). The judge's Lair copy is the exact source lines (214 lines in 9 pieces, each asserted
-once against the file) plus one appended line exporting the private pieces; `node:fs` / `path` are never loaded.
-Cases: 340 boundary pins plus 2000 seeded random (`--seed`, `--random`). Outputs go to `work/` (ignored). Every run
-also checks the structure (fn and struct names of root.pruv and hand in file order).
+commit (used on the PC lane). The judge's Lair copy is 214 lines in 9 ranges, each asserted by line numbers and sha256,
+plus one appended line exporting the private pieces; `node:fs` / `path` are never loaded. Cases: boundary pins, 33
+fixed cases and 2000 seeded random ones (`--seed`, `--random`). Outputs go to `work/` (ignored). Every run also checks
+the structure (fns, types and member names in file order; per fn the loop / reservation / push counts).
 
 ## Known differences (KD) and the intent / bug / accident split
 
@@ -73,75 +64,52 @@ line (`has_line_sep`). `for (const char of text)` in `splitInline` (per code poi
 BOM `^﻿` / `charCodeAt(0) === 0xfeff` is the bytes EF BB BF. Keys never start with a digit, so a JS object
 never reorders integer keys.
 
-One port bound: `joined_of` (the list join inside `detailOf`) stops adding items once the joined text would reach
-`LIST_LIMIT` (2^30 bytes), so the result fits the `string_push_str` room; `detailOf` keeps only 200 code points of it, so
-an input under the bound gives the same result (the hand has the same check).
+One port bound: the list join inside `detailOf` (`join_items`) stops adding items once the joined text would reach
+`LIST_LIMIT` (2^30 bytes), and `detail_of` gives `None` for a single text that long; both keep `string_push_str` in
+range and no real input reaches them (the hand has the same checks).
 
-## Results (2026-12-04)
+## Results (2026-12-11)
 
-- Source: 214 lines in 9 pieces match 7afd7290 once each.
-- root.pruv verifies (`pruvc root.pruv --manifest pruv.json`: ok).
-- Cases (Mac): 2393 (L 1, P 381, Y 737, S 438, A 216, V 346, C 274; boundary pins + 2000 random, seed 1).
-  rs/rust: **0 unexplained differences**; rs/llvm: **0 unexplained differences**; hand: 0. TS != spec cells judged by
-  the KD rows: KD-1 127 (Y 66, V 20, C 34, S 5, A 2), KD-3 106 (Y 103, S 3), KD-2 0 (the cases with non-ASCII
-  letters in paths give the same membership either way).
-- Structure: 75 fns / structs in root.pruv, 75 in hand, same names in the same order. Diff 0.
-- Mutants (rs/rust): 21 of 21 killed, none survived: 15 detected by cases (`key_first`, `key_char_space`,
-  `value_tab`, `line_sep`, `strip_hash_space`, `strip_escape`, `strip_last`, `scalar_cut`, `block_digit`,
-  `block_indent`, `crlf_line`, `bom_byte`, `close_dots`, `inline_empty`, `roo_prefix`), 2 stopped by the harness's
-  owner check (`owner_reset`, `dead_flag`: an item left with a key that is no longer a list; run.py prints these as
-  `detected (runner failed)`), 4 rejected by the verifier (`ensures`: `space_set`, `upper_set`, `close_first`,
-  `detail_200`).
+- Source: 214 lines in 9 ranges match 7afd7290.
+- root.pruv verifies with proofs on, both back ends.
+- Cases (Mac): 2426 (33 fixed). rs/rust, rs/llvm, hand: **0 unexplained differences**. TS != spec cells judged by the KD
+  rows: KD-1 127 (Y 66, V 20, C 34, S 5, A 2), KD-3 106 (Y 103, S 3), KD-2 0.
+- Structure: 65 fns, 8 types; difference 0 apart from `FrontValue` / `ValueKind`.
+- Mutants (rs/rust): 23 of 23 stopped: 19 by cases, 4 by the verifier (`ensures`: `space_set`, `upper_set`,
+  `close_first`, `detail_200`).
 
-### Perf (PC Linux lane, 9 rounds, ratio = Pruv / hand)
+### Perf
 
-| cell | rs/rust | rs/llvm |
-|---|---|---|
-| parse:M (2 KB rule file) | 0.889 | 0.955 |
-| parse:L (1 MB, 10,000 keys + 10,000-item list) | 1.032 | 1.100 |
-| split:M | 0.867 | 0.922 |
-| split:L | 1.056 | 1.092 |
-| points:M (1 path) | 1.036 | 0.928 |
-| points:L (10,000 paths) | 1.005 | 1.098 |
+PC Linux lane, 9 alternating rounds, smoke only; ratio = Pruv / hand. "before" is the old shape (old root.pruv and old
+hand) on the same lane. Allocation counts and max RSS are equal in every cell.
 
-Allocations per round are equal on rs/rust in every cell; on rs/llvm parse / split make one more per call (330,500
-vs 329,500 per round; the entry glue, cause not traced). An earlier run on the same lane read rs/rust parse:L 0.992
-and split:L 0.992, so the rs/rust L cells sit within lane noise of 1.0. That first run also found `rule_file_prefixes`
-made each row's path before the shape test (29 allocations per call more than the hand, points 1.17); the path is now
-made inside the test, as in the hand, and the allocations match.
+| cell | rs/rust time | rs/llvm time | peak heap | before rs/rust / rs/llvm time |
+|---|---|---|---|---|
+| parse:M (2 KB rule file) | 1.061 | 1.186 | 1.199 | 0.914 / 0.875 |
+| parse:L (1 MB, 10,000 keys + 10,000-item list) | 1.033 | 1.213 | 1.181 | 0.919 / 1.206 |
+| split:M | 1.061 | 1.147 | 1.198 | 0.926 / 0.917 |
+| split:L | 1.040 | 1.221 | 1.181 | 1.039 / 1.199 |
+| points:M (1 path) | 0.971 | 1.007 | 1.000 | 0.858 / 0.949 |
+| points:L (10,000 paths) | 0.984 | 1.049 | 1.000 | 0.825 / 0.948 |
 
-The L cells spend their time in `slot`'s linear find (10,000 keys, the find is quadratic in both, ~0.8 s per call).
-rs/llvm reads 1.09-1.15 on parse:L / split:L across the two runs and 1.10 on points:L; the nearest known row is
-LMAPAT-P1 (rs/llvm parse loop 1.06-1.07x, waiting for LG-LLVM-6). The rs/llvm L cells stay off the perf gate until
-LG-LLVM-6 merges; the cause was not profiled here. No entry takes a `Vec<String>` in a perf cell, so LMAPAU-P1 is
-not measured (`list_of` / `detail_of` stay off the rs/llvm gate by that row).
+The peak heap ratio comes from the `FrontValue` record (LMAPPLAN212-G1): an `Entry` is 80 bytes against the hand's 56.
+The time ratios over 1.0 were not profiled (all under 1.5); each cell has a GAPS row (LMAPADS-P1..P10). Per call the new
+shape is faster than the old one in both languages (parse:L about 132 ms against 1.25 s for the hand on rs/rust).
 
 ## Contracts
 
-- `place_count == 30`, `place_path` 6..64 bytes, `detail_limit == 200`; the derived tables have at most 30 rows.
-- `push_lower`: the result grows by exactly `hi - lo` bytes. `lower_last`: never longer than the path.
-- `trim_start` / `trim_end`: result in `lo..hi` on a char boundary, everything skipped is white space, the byte at the
-  new edge is not.
-- `split_inline`: 1..`hi - lo + 1` piece ends, the last is `hi`, each end on a char boundary and every end but the
-  last is a `,`. `split_lines`: starts / ends in range, on char boundaries, strictly increasing between lines.
-- `key_end` / `value_start` / `item_start`, `newline_at`, `close_tail`, `split_span`: each cut in range and on a char
-  boundary; `newline_at` is 0..2 and only after an ASCII byte.
-- `parse_flat_yaml`: `values` and `keys` have the same length (at most one key per line), `owners` and `items` too; the
-  items never outnumber the bytes before the current line (proved per line, so pushes stay in room).
-- `slot`: the key count grows by at most one and the result is a valid index; `set_value` keeps every length.
-- `clean_controls`: never longer than its input. `joined_of`: under `LIST_LIMIT`.
+- `rule_places` has 30 rows of at most 64 bytes; the derived tables at most 30; `detail_limit == 200`.
+- `push_lower` grows the text by exactly the input length; `lower_last` is never longer than the path.
+- `trim_start` / `trim_end` / `bom_len`, `line_end`, `next_line`, `newline_end`, `key_end`, `value_start`,
+  `item_start`, `close_tail`, `front_cut`: every position is in range and on a char boundary; the line walk moves
+  strictly forward.
+- `split_inline`: at most `len + 1` pieces. `strip_comment` / `scalar` / `trim_copy` / `clean_controls`: never longer
+  than the input. `join_items`: under `LIST_LIMIT`.
+- `set_value`, `block_list`, `block_text`, `inline_list`, `parse_entry`: at most one more key.
 
 ## Gaps
 
-- LMAPAH-G1: `Frontmatter` (a struct with owned `String` fields) as one entry per field.
-- LMAPAL-G2: `RULE_PLACES`, `DETAIL_LIMIT` and the derived tables as fns.
-- LMAPAS-G1: no `Option<String>` param; the value readers take `(kind, text, items)`.
-- R-6e-9: a `Vec<String>` element is a view only as a direct `str` argument of a user fn (not `len(..)`, not a catalog
-  fn's argument), hence `copy_text`, `text_len` and `push_text` (the hand has them too).
-- `vec_at_mut` takes owned aggregate elements only and a `Vec<String>` element cannot be assigned: the `Value` struct
-  above (LMAPBF-G1, owed after LG-ELEMVIEW).
-- LMAPAU-P1: rs/llvm cells whose entry takes a `Vec<String>` (`list_of`, `detail_of`) rebuild the `&[String]` view per
-  call; they are not perf cells here, and stay off the rs/llvm perf gate until LG-LLVM-6 merges.
-- LMAPAY-P1: by-value `x = vec_push(move x, v)` on a local. rs/rust split:L read 1.056 in one run and 0.992 in the
-  other; cited for that cell (kept off the gate until VEC-PUSH-1 merges), no other rs/rust cell is over 1.05.
-- LMAPAT-P1 (LG-LLVM-6): the rs/llvm L cells above.
+- LMAPPLAN212-G1: a payload enum variant cannot hold `Vec<String>`: `FrontValue` is a record with a `ValueKind` tag.
+- LMAPAL-G2: `RULE_PLACES` and `DETAIL_LIMIT` as fns.
+- R-6e-9: a `Vec<String>` element is a view only as a direct `str` argument of a user fn, hence `copy_text`, `text_len`
+  and `push_text` (the hand has them too).

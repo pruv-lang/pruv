@@ -5,7 +5,7 @@ usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
@@ -30,236 +30,19 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/flatyaml.rs'
 
-# The exact source lines judged, in order; each piece asserted once against the file at LAIR_COMMIT: TREE_DEPTH (23,
-# used by RULE_PLACES), DETAIL_LIMIT (29), the RuleJudge / RuleBase / RuleShape / RulePlace types (39-61), MD / MD_TXT
-# (63-64), RULE_PLACES (73-104), lowerLast, the four derived tables and pointsAtToolRule (106-126), FrontValue,
-# Frontmatter, splitInline, stripComment, scalar, parseFlatYaml, splitFrontmatter (128-245), textOf, listOf, flagOf,
-# detailOf (251-261) and aiderReads (470-474). classify / triggerClass / collect* / walk* / addFile / userBase are not
-# ported. The private pieces are exported by one appended line (EXPORTS).
-PIECES = [
-    # lines 23-23
-    r'''export const TREE_DEPTH = 3;''',
-    # lines 29-29
-    r'''export const DETAIL_LIMIT = 200;''',
-    # lines 39-61
-    r'''export type RuleJudge = 'always' | 'cursor' | 'windsurf' | 'devin' | 'copilot' | 'cline' | 'roo' | 'mode';
-
-/** 위치의 기준 폴더: project 는 폴더와 Git 뿌리 두 곳, home 은 사용자 홈, copilot-home 은 COPILOT_HOME 또는 ~/.copilot, devin-config 는 ~/.config/devin(Windows 는 %APPDATA%\devin) */
-export type RuleBase = 'project' | 'home' | 'copilot-home' | 'devin-config';
-
-/**
- * 위치 모양: file 파일 하나, tree 폴더 안(suffix 로 거른다), file-or-tree 파일일 수도 폴더일 수도 있음(.clinerules),
- * mode-tree path 로 시작하는 폴더마다(`.roo/rules-{mode}`), mode-file path 로 시작하는 파일마다(`.roorules-{mode}`), aider 설정 파일의 `read:` 가 가리키는 파일
- */
-export type RuleShape = 'file' | 'tree' | 'file-or-tree' | 'mode-tree' | 'mode-file' | 'aider';
-
-export interface RulePlace {
-  tool: RuleToolId;
-  base: RuleBase;
-  /** 기준 폴더에서 `/` 로 나눈 상대 경로 */
-  path: string;
-  shape: RuleShape;
-  /** tree 안에서 받는 파일 이름 끝(소문자) */
-  suffix?: readonly string[];
-  /** tree 재귀 깊이(없으면 1) */
-  depth?: number;
-  judge: RuleJudge;
-}''',
-    # lines 63-64
-    r'''const MD = ['.md'] as const;
-const MD_TXT = ['.md', '.txt'] as const;''',
-    # lines 73-104
-    r'''export const RULE_PLACES: readonly RulePlace[] = [
-  { tool: 'cursor', base: 'project', path: '.cursor/rules', shape: 'tree', suffix: ['.mdc'], depth: TREE_DEPTH, judge: 'cursor' },
-  { tool: 'cursor', base: 'project', path: '.cursorrules', shape: 'file', judge: 'always' },
-  { tool: 'cursor', base: 'home', path: '.cursor/rules', shape: 'tree', suffix: ['.mdc'], depth: TREE_DEPTH, judge: 'cursor' },
-  { tool: 'windsurf', base: 'project', path: '.windsurf/rules', shape: 'tree', suffix: MD, judge: 'windsurf' },
-  { tool: 'windsurf', base: 'project', path: '.windsurfrules', shape: 'file', judge: 'always' },
-  { tool: 'windsurf', base: 'home', path: '.codeium/windsurf/memories/global_rules.md', shape: 'file', judge: 'always' },
-  { tool: 'devin', base: 'project', path: '.devin/rules', shape: 'tree', suffix: MD, judge: 'devin' },
-  { tool: 'devin', base: 'project', path: '.devin/global_rules.md', shape: 'file', judge: 'always' },
-  { tool: 'devin', base: 'home', path: '.devin/rules', shape: 'tree', suffix: MD, judge: 'devin' },
-  { tool: 'devin', base: 'home', path: '.devin/global_rules.md', shape: 'file', judge: 'always' },
-  { tool: 'devin', base: 'devin-config', path: 'AGENTS.md', shape: 'file', judge: 'always' },
-  { tool: 'gemini', base: 'project', path: 'GEMINI.md', shape: 'file', judge: 'always' },
-  { tool: 'gemini', base: 'home', path: '.gemini/GEMINI.md', shape: 'file', judge: 'always' },
-  { tool: 'copilot', base: 'project', path: '.github/copilot-instructions.md', shape: 'file', judge: 'always' },
-  { tool: 'copilot', base: 'project', path: '.github/instructions', shape: 'tree', suffix: ['.instructions.md'], depth: TREE_DEPTH, judge: 'copilot' },
-  { tool: 'copilot', base: 'copilot-home', path: 'copilot-instructions.md', shape: 'file', judge: 'always' },
-  { tool: 'copilot', base: 'copilot-home', path: 'instructions', shape: 'tree', suffix: ['.instructions.md'], depth: TREE_DEPTH, judge: 'copilot' },
-  { tool: 'aider', base: 'project', path: '.aider.conf.yml', shape: 'aider', judge: 'always' },
-  { tool: 'aider', base: 'home', path: '.aider.conf.yml', shape: 'aider', judge: 'always' },
-  { tool: 'cline', base: 'project', path: '.clinerules', shape: 'file-or-tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'cline' },
-  { tool: 'cline', base: 'project', path: '.cline/rules', shape: 'tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'cline' },
-  { tool: 'cline', base: 'home', path: 'Documents/Cline/Rules', shape: 'tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'cline' },
-  { tool: 'cline', base: 'home', path: '.cline/rules', shape: 'tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'cline' },
-  { tool: 'cline', base: 'home', path: 'Cline/Rules', shape: 'tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'cline' },
-  { tool: 'roo', base: 'project', path: '.roo/rules', shape: 'tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'roo' },
-  { tool: 'roo', base: 'project', path: '.roorules', shape: 'file', judge: 'always' },
-  { tool: 'roo', base: 'project', path: '.roo/rules-', shape: 'mode-tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'mode' },
-  { tool: 'roo', base: 'project', path: '.roorules-', shape: 'mode-file', judge: 'mode' },
-  { tool: 'roo', base: 'home', path: '.roo/rules', shape: 'tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'roo' },
-  { tool: 'roo', base: 'home', path: '.roo/rules-', shape: 'mode-tree', suffix: MD_TXT, depth: TREE_DEPTH, judge: 'mode' },
-];''',
-    # lines 106-126
-    r'''// ---- 경로 조각 판정 ----
-
-const lowerLast = (path: string): string => path.split('/').pop()!.toLowerCase();
-// 파일 이름(file·file-or-tree·mode-file). Devin 의 AGENTS.md 는 흔한 이름이라 뺀다
-const RULE_FILE_NAMES: ReadonlySet<string> = new Set(
-  RULE_PLACES.filter(place => (place.shape === 'file' || place.shape === 'file-or-tree' || place.shape === 'mode-file') && place.path !== 'AGENTS.md')
-    .map(place => lowerLast(place.path)),
-);
-// `.roorules-` 처럼 모드 이름이 뒤따르는 파일 이름 머리
-const RULE_FILE_PREFIXES: readonly string[] = RULE_PLACES.filter(place => place.shape === 'mode-file').map(place => lowerLast(place.path));
-// 점으로 시작하는 폴더의 규칙 폴더 조각(`/.cursor/rules/`). mode-tree 는 `/.roo/rules` 로 시작하면 된다. `.clinerules` 폴더도 여기서 잡힌다
-const RULE_DIR_FRAGMENTS: readonly string[] = RULE_PLACES.filter(place => (place.shape === 'tree' || place.shape === 'file-or-tree') && place.path.startsWith('.')).map(place => `/${place.path.toLowerCase()}/`);
-const RULE_DIR_PREFIXES: readonly string[] = RULE_PLACES.filter(place => place.shape === 'mode-tree' && place.path.startsWith('.')).map(place => `/${place.path.toLowerCase()}`);
-
-/** 실제 경로가 다른 도구의 규칙 파일·폴더를 가리키는 모양인가(경로 조각만 본다. 파일을 읽지 않고 상한 있는 목록에 기대지 않는다. Windows 구분자 포함) */
-export function pointsAtToolRule(realPath: string): boolean {
-  const path = `/${realPath.replace(/\\/g, '/').toLowerCase()}`;
-  const name = lowerLast(path);
-  if (RULE_FILE_NAMES.has(name) || RULE_FILE_PREFIXES.some(prefix => name.startsWith(prefix))) return true;
-  return RULE_DIR_FRAGMENTS.some(fragment => path.includes(fragment)) || RULE_DIR_PREFIXES.some(prefix => path.includes(prefix));
-}''',
-    # lines 128-245
-    r'''// ---- 앞머리 해석 ----
-
-export type FrontValue = string | string[];
-
-/**
- * 앞머리(평평한 key: value). broken 은 이 해석기가 못 읽는 줄이 있었다는 뜻이다(들여쓴 줄, 여러 줄 `[` 목록 같은 모르는 문법 포함).
- */
-export interface Frontmatter { values: Record<string, FrontValue>; broken: boolean }
-
-/** 따옴표 밖에서 쉼표로 나눈다 */
-function splitInline(text: string): string[] {
-  const out: string[] = [];
-  let quote = '';
-  let current = '';
-  for (const char of text) {
-    if (quote) { current += char; if (char === quote) quote = ''; }
-    else if (char === '"' || char === "'") { quote = char; current += char; }
-    else if (char === ',') { out.push(current); current = ''; }
-    else current += char;
-  }
-  out.push(current);
-  return out;
-}
-
-/** 값 줄에서 따옴표 밖 ` #` 뒤 주석을 뗀다. 따옴표는 값이 시작하는 자리(처음, `[` 뒤, `,` 뒤)에서만 연다 */
-function stripComment(raw: string): string {
-  let quote = '';
-  let last = '';
-  for (let index = 0; index < raw.length; index += 1) {
-    const char = raw[index]!;
-    if (quote) {
-      if (char === '\\' && quote === '"') index += 1;
-      else if (char === quote) quote = '';
-    } else if ((char === '"' || char === "'") && (last === '' || last === '[' || last === ',')) quote = char;
-    else if (char === '#' && (index === 0 || /\s/.test(raw[index - 1]!))) return raw.slice(0, index);
-    if (!/\s/.test(char)) last = char;
-  }
-  return raw;
-}
-
-/** 값 하나: 따옴표 밖 ` #` 주석을 떼고 앞뒤 공백과 짝이 맞는 따옴표를 벗긴다 */
-function scalar(raw: string): string {
-  let text = raw.trim();
-  const first = text[0];
-  if (first === '"' || first === "'") {
-    const end = text.indexOf(first, 1);
-    if (end > 0) return first === '"' ? text.slice(1, end).replace(/\\"/g, '"') : text.slice(1, end);
-  }
-  const hash = text.search(/\s#/);
-  if (hash >= 0) text = text.slice(0, hash).trim();
-  return text;
-}
-
-/**
- * 평평한 YAML(key: value) 해석. 인라인 `[a, b]`·블록 `- x` 목록, 따옴표, CRLF 를 다룬다. `|`·`>` 블록 글은 줄을 이어 한 글로 받는다.
- * 중첩 맵 같은 모르는 모양은 broken 으로 알리고 가능한 만큼만 담는다. 새 의존 없이 쓰는 작은 해석기이고 SKILL 전용 parseFrontmatter 와 별개다.
- */
-export function parseFlatYaml(text: string): Frontmatter {
-  const values: Record<string, FrontValue> = {};
-  let broken = false;
-  const lines = text.replace(/^﻿/, '').split(/\r\n|\n|\r/);
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    if (!line.trim() || line.trimStart().startsWith('#')) continue;
-    const match = /^([A-Za-z_][\w.\- ]*?)\s*:(?:[ \t]+(.*))?$/.exec(line);
-    if (!match) {
-      broken = true;
-      continue;
-    }
-    const key = match[1]!;
-    const rest = stripComment(match[2] ?? '').trim();
-    if (rest === '' || rest.startsWith('#')) {
-      // 값이 없으면 뒤따르는 `- x` 줄을 목록으로 모은다
-      const items: string[] = [];
-      let cursor = index + 1;
-      for (; cursor < lines.length; cursor += 1) {
-        const next = lines[cursor]!;
-        if (!next.trim() || next.trimStart().startsWith('#')) continue;
-        const item = /^\s*-(?:\s+(.*))?$/.exec(next);
-        if (!item) break;
-        items.push(scalar(item[1] ?? ''));
-      }
-      if (items.length) { values[key] = items; index = cursor - 1; } else values[key] = '';
-      continue;
-    }
-    if (/^[|>][+-]?\d?$/.test(rest)) {
-      const parts: string[] = [];
-      let cursor = index + 1;
-      for (; cursor < lines.length; cursor += 1) {
-        const next = lines[cursor]!;
-        if (next.trim() && !/^\s/.test(next)) break;
-        parts.push(next.trim());
-      }
-      values[key] = parts.join('\n').trim();
-      index = cursor - 1;
-      continue;
-    }
-    if (rest.startsWith('[')) {
-      if (!rest.endsWith(']')) { broken = true; values[key] = ''; continue; }
-      const inner = rest.slice(1, -1);
-      values[key] = inner.trim() ? splitInline(inner).map(scalar).filter(item => item !== '') : [];
-      continue;
-    }
-    values[key] = scalar(rest);
-  }
-  return { values, broken };
-}
-
-/** 맨 앞 `---` 줄과 다음 `---`(또는 `...`) 줄 사이를 앞머리로 읽고 나머지를 본문으로 돌려준다. 앞머리가 없거나 닫히지 않으면 전체가 본문이다. 앞 BOM 은 뗀다 */
-export function splitFrontmatter(raw: string): { front?: Frontmatter; body: string } {
-  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-  const open = /^---[ \t]*(?:\r\n|\n|\r)/.exec(text);
-  if (!open) return { body: text };
-  const rest = text.slice(open[0].length);
-  const close = /(?:^|\r\n|\n|\r)(?:---|\.\.\.)[ \t]*(?:\r\n|\n|\r|$)/.exec(rest);
-  if (!close) return { body: text };
-  return { front: parseFlatYaml(rest.slice(0, close.index)), body: rest.slice(close.index + close[0].length) };
-}''',
-    # lines 251-261
-    r'''const textOf = (value: FrontValue | undefined): string => (typeof value === 'string' ? value.trim() : '');
-const listOf = (value: FrontValue | undefined): string[] => (Array.isArray(value) ? value.filter(item => item !== '') : textOf(value) ? [textOf(value)] : []);
-const flagOf = (value: FrontValue | undefined): boolean => textOf(value).toLowerCase() === 'true';
-
-/** 조건 글: 제어 문자를 공백으로 바꾸고 200자까지 */
-function detailOf(value: string | string[] | undefined): string | undefined {
-  const joined = Array.isArray(value) ? value.join(', ') : value ?? '';
-  // eslint-disable-next-line no-control-regex
-  const clean = joined.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
-  return clean ? [...clean].slice(0, DETAIL_LIMIT).join('') : undefined;
-}''',
-    # lines 470-474
-    r'''/** Aider 설정의 `read:` 값(문자열 하나나 목록) */
-function aiderReads(text: string): string[] {
-  const value = parseFlatYaml(text).values.read;
-  return (Array.isArray(value) ? value : value ? [value] : []).filter(item => item !== '');
-}''',
+# The judged lines of SOURCE at LAIR_COMMIT, in order: (first line, last line, sha256 of the lines joined by '\n').
+# Each range is asserted by number and hash, so a different file cannot pass. classify / triggerClass / collect* /
+# walk* / addFile / userBase are not ported. The private pieces are exported by one appended line (EXPORTS).
+RANGES = [
+    (23, 23, '0710b4abe6074c0ae998bb8c0421bd15fce6ad71fda7f7931501de62f4331c38'),    # TREE_DEPTH (used by RULE_PLACES)
+    (29, 29, '64c7d7673ef9b48e257f8803da472917460cb117ba9c63ba9ec975f36a874a2b'),    # DETAIL_LIMIT
+    (39, 61, '1202c41f9da91da3077db01372997786555ae354db7ded7f9ecc6fbe53f4933e'),    # RuleJudge .. RulePlace types
+    (63, 64, '2804d6224cf8fcabe9db4f52230fead9a4d7e71de09646381e9ef6faf4b6d28f'),    # MD, MD_TXT
+    (73, 104, '358bea882fee4e05b892fea0550cb5e73e9680fa22f31096c788db44525ab02f'),   # RULE_PLACES
+    (106, 126, '28fc124371d4970909c29aec062f1afb7e918bcbadc8fa273178d02dc304aab0'),  # lowerLast .. pointsAtToolRule
+    (128, 245, 'e834e8f0b76927f20cc17e910ce09923aeba1c0015e3322615bfe0a299914a80'),  # FrontValue .. splitFrontmatter
+    (251, 261, '5e00883b41522817ad1c667213ec3d64a02ba80465746011010075c885cf6a1e'),  # textOf, listOf, flagOf, detailOf
+    (470, 474, 'a228a12ecf12e3d876212c6a091912a4d1807af72d8cd084ca42fbf49a8a282b'),  # aiderReads
 ]
 EXPORTS = ('export { splitInline, stripComment, scalar, detailOf, aiderReads, textOf, listOf, flagOf, lowerLast, '
            'RULE_FILE_NAMES, RULE_FILE_PREFIXES, RULE_DIR_FRAGMENTS, RULE_DIR_PREFIXES };')
@@ -274,8 +57,8 @@ KD1_EDITS = [
     (r'\s', WS, 7),
 ]
 KD2_EDITS = [('.toLowerCase()', '.replace(/[A-Z]+/g, c => c.toLowerCase())', 5)]
-KD3_EDITS = [('const values: Record<string, FrontValue> = {};',
-              'const values: Record<string, FrontValue> = Object.create(null);', 1)]
+# a regex edit: (pattern, replacement, hit count)
+KD3_EDITS = [(r'(\bvalues\b[^=\n]*= )\{\};', r'\1Object.create(null);', 1)]
 
 
 def source_text():
@@ -292,18 +75,24 @@ def lair_copy():
         shutil.rmtree(dst)
     dst.mkdir()
     lines = source_text().split('\n')
-    for w in PIECES:
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    s = '\n\n'.join(PIECES) + '\n\n' + EXPORTS + '\n'
+    parts, count = [], 0
+    for a, b, h in RANGES:
+        w = '\n'.join(lines[a - 1:b])
+        assert hashlib.sha256(w.encode()).hexdigest() == h, (a, b)
+        parts.append(w)
+        count += b - a + 1
+    print(f'source: {count} lines in {len(RANGES)} ranges of {SOURCE} match {LAIR_COMMIT} (number, sha256)')
+    s = '\n\n'.join(parts) + '\n\n' + EXPORTS + '\n'
     (dst / 'lair.ts').write_text(s)
-    for name, edits in (('kd1.ts', KD1_EDITS), ('kd12.ts', KD2_EDITS), ('spec.ts', KD3_EDITS)):
+    for name, edits in (('kd1.ts', KD1_EDITS), ('kd12.ts', KD2_EDITS)):
         for old, new, count in edits:
             assert s.count(old) == count, (old, s.count(old))
             s = s.replace(old, new)
         (dst / name).write_text(s)
+    for pattern, new, count in KD3_EDITS:
+        s, hits = re.subn(pattern, new, s)
+        assert hits == count, (pattern, hits)
+    (dst / 'spec.ts').write_text(s)
     return dst
 
 
@@ -466,6 +255,24 @@ C_TEXTS = [
 C_ALPHA = ['a', ' ', '\t', '"', "'", ',', '#', '\\', '[', ']', NB, E, 'é', 'x y', '\r', '\x0b', '\x0c']
 
 
+# Fixed cases for inputs the random generators rarely make (GAPS LMAPWXWY-T1), counted apart.
+F_YAML = [
+    '', BOM, 'k:', 'k:\n\n# c\n  - a\n\n  # d\n  - b\n\n# e\nj: v',
+    'k: a\nj: 1\nk: b', 'k:\n- a\nj: 1\nk:\n- b\n- c', 'k:\n- a\n- b\nj: 1\nk: t', 'k: t\nj: 1\nk:\n- a\n- b',
+    'k: [ ]', 'k: [a,,b]', 'k: [a', 'k: |\n\n  a\n\n  b\n\nj: v', 'k: >-\n  a\n\n\n  b\n\n', 'k: a\r\nj:\r\n- b\r\n', 'k: a\rj:\r- b\r',
+]
+F_SPLIT = ['---\nk: v\n...\nbody', '---\nk: v\n---', '---\nk: v\n...', '---\nk: v\nbody', '---\nk: v\n']
+F_AIDER = ['read: a.md', 'read:\n- a\n- b', "read: ''", 'model: x']
+
+
+def fixed_cases():
+    out = [{'p': 'Y', 'text': one(t)} for t in F_YAML]
+    out += [{'p': 'S', 'text': one(t)} for t in F_SPLIT]
+    out += [{'p': 'A', 'text': one(t)} for t in F_AIDER]
+    out += [v_case(0, ch * n, []) for ch in ('a', 'é', E) for n in (199, 200, 201)]
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = [{'p': 'L'}]
@@ -477,6 +284,7 @@ def gen_cases():
         cases += [v_case(kind, t, []) for t in V_TEXTS]
     cases += [v_case(1, '', items) for items in V_ITEMS]
     cases += [{'p': 'C', 'text': one(t)} for t in C_TEXTS]
+    cases += fixed_cases()
     for _ in range(args.random):
         k = r.random()
         if k < 0.15:
@@ -517,9 +325,6 @@ def manifest(root):
     return m
 
 
-OUTIMPL = 'impl Str for sol::pruv_owned::PruvText { fn s(self) -> String { self.into_string() } }'
-
-
 def build(backend, tag, root=None):
     """root: optional mutant root.pruv; backend 'hand' builds the hand as both lanes. Returns (exe, err)."""
     out = WORK / tag
@@ -537,8 +342,14 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    text = (HERE / 'harness.rs').read_text()
+    if backend == 'hand':
+        # no Pruv module: the hand is both lanes
+        for old, new in (('#[path = "@SOL@"] mod sol;\n', ''), ('case!(sol, line)', 'case!(hand, line)'),
+                         ('lanes!(sol, ', 'lanes!(hand, ')):
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+    harness.write_text(text.replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
@@ -610,7 +421,7 @@ def run_cases(cases, expect, backends):
             kinds[k] = kinds.get(k, 0) + 1
         for cs in cases:
             per[cs['p']] = per.get(cs['p'], 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases {per}, {len(diffs)} unexplained differences {by}; '
+        print(f'rs/{backend}: {len(cases)} cases ({len(fixed_cases())} fixed) {per}, {len(diffs)} unexplained differences {by}; '
               f'TS != spec cells judged by the KD rows: {kinds}')
         for lane, cs, want, got in diffs[:12]:
             print('  DIFF', lane, show_text(cs), '\n    want', want[:300], '\n    got ', got[:300])
@@ -619,31 +430,39 @@ def run_cases(cases, expect, backends):
 
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
-# Each `old` must occur exactly once in root.pruv; run.py stops on the first that does not (fix the list after edits).
+# Each `old` must occur exactly once in root.pruv; run_mutants prints an entry whose `old` is not found exactly once as
+# PENDING and fails the run.
 MUTANTS = [
-    # Each `old` is found exactly once in root.pruv; run_mutants prints an entry whose `old` is not found exactly once as
-    # PENDING and runs the rest.
     ('space_set', 'return b == 32 || (b >= 9 && b <= 13);', 'return b == 32 || (b >= 9 && b <= 12);'),
     ('upper_set', 'return b >= 65 && b <= 90;', 'return b >= 66 && b <= 90;'),
     ('key_first', '|| (c >= 97 && c <= 122) || c == 95', '|| (c >= 97 && c <= 122)'),
     ('key_char_space', '|| c == 46 || c == 45 || c == 32', '|| c == 46 || c == 45'),
-    ('value_tab', 't[v] != 32 && t[v] != 9', 't[v] != 32'),
-    ('line_sep', 't[k + 2] == 168 || t[k + 2] == 169', 't[k + 2] == 168'),
-    ('strip_hash_space', 'c == 35 && (k == lo || is_space(t[k - 1]))', 'c == 35'),
+    ('value_tab', 'if line[v] != 32 && line[v] != 9 {', 'if line[v] != 32 {'),
+    ('line_sep', 's[k + 2] == 168 || s[k + 2] == 169', 's[k + 2] == 168'),
+    ('strip_hash_space', 'c == 35 && (k == 0 || is_space(raw[k - 1]))', 'c == 35'),
     ('strip_escape', 'if c == 92 && quote == 34 {', 'if c == 92 {'),
     ('strip_last', '(last == 0 || last == 91 || last == 44)', '(last == 0 || last == 91)'),
-    ('scalar_cut', 'while k + 1 < e', 'while k + 2 < e'),
-    ('block_digit', 't[p] >= 48 && t[p] <= 57', 't[p] >= 48 && t[p] <= 56'),
-    ('block_indent', 'if pa < cb && !is_space(t[ca])', 'if pa < cb && !is_space(t[pa])'),
-    ('crlf_line', 'if c == 13 && k + 1 < n && t[k + 1] == 10', 'if c == 13 && k + 1 < n && t[k + 1] == 13'),
-    ('bom_byte', 't[lo] == 239', 't[lo] == 238'),
+    ('scalar_cut', 'while k + 1 < len(value)', 'while k + 2 < len(value)'),
+    ('block_digit', 'head[p] >= 48 && head[p] <= 57', 'head[p] >= 48 && head[p] <= 56'),
+    ('block_indent', 'if a < len(line) && !is_space(u8(line[0])) {', 'if a < len(line) && !is_space(line[a]) {'),
+    ('crlf_line', 'if k + 1 < len(t) && t[k + 1] == 10 {', 'if k + 1 < len(t) && t[k + 1] == 13 {'),
+    ('bom_byte', 's[0] == 239', 's[0] == 238'),
     ('close_dots', '(c == 45 || c == 46) &&', '(c == 45) &&'),
-    ('close_first', 'if p == rest {', 'if p == rest + 1 {'),
+    ('close_first', 'if p == rest {', 'if p != rest {'),
     ('detail_200', 'ensures result == 200\n{\n  return 200;', 'ensures result == 200\n{\n  return 199;'),
     ('inline_empty', 'if len(item) > 0 {', 'if len(item) >= 0 {'),
     ('roo_prefix', '".roorules-"', '".roorule-"'),
-    ('owner_reset', 'replace(inout owners[q], -1)', 'replace(inout owners[q], k)'),
-    ('dead_flag', 'f.dead = true;', 'f.dead = false;'),
+    # a repeated key keeps the first value
+    ('dup_first', 'Some(slot) => { slot.value = move value; }', 'Some(slot) => {}'),
+    # a repeated key is pushed as a new entry
+    ('dup_push', '  match find_key(f.values, key) {\n', '  let none: Option<usize> = None;\n  match none {\n'),
+    # list_of / aider_reads keep the '' items of a list
+    ('list_empty_item', 'if text_len(vec_get::<String>(items, i64(q))) > 0 {', 'if text_len(vec_get::<String>(items, i64(q))) >= 0 {'),
+    # aider_reads gives [''] for an empty text value
+    ('aider_text_empty', 'ValueKind::Text => { return one_text(replace(inout slot.value.text, string_new())); }',
+     "ValueKind::Text => {\n              let mut all: Vec<String> = vec_new::<String>();\n"
+     "              all = vec_push::<String>(move all, replace(inout slot.value.text, string_new()));\n"
+     "              return move all;\n            }"),
 ]
 
 
@@ -670,10 +489,21 @@ def run_mutants(cases, expect):
         results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    return any(r['status'] == 'SURVIVED' for r in results)
+    return any(r['status'] in ('SURVIVED', 'pending') for r in results)
 
 
 # ---------------------------------------------------------------- perf
+def memory(exe, cell, lane):
+    """allocations and peak heap of one lane round, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf(backends):
     for backend in backends:
         exe, err = build(backend, f'rs_{backend}')
@@ -687,22 +517,61 @@ def run_perf(backends):
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf (median ns per call over {args.rounds} alternating rounds; ratio = Pruv / hand; Pruv/hand '
+              f'allocs per round, peak heap bytes, max RSS KB)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, lane[:-5] + '_hand')
                 print(f"  {lane[:-5]:<7} {n:<10} pruv {j['per_call_ns']:>14} hand {h['per_call_ns']:>14} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 
 def check_structure():
-    """the fn and struct names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?(?:fn|struct) (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns/structs in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
+    order, and per fn the same count of loops, vector reservations and pushes (vector elements and single chars). One listed difference: the hand's
+    `enum FrontValue { Text(String), List(Vec<String>) }` is `enum ValueKind` + `struct FrontValue` in root.pruv (a
+    payload enum cannot hold `Vec<String>`, GAPS LMAPPLAN212-G1)."""
+    hand = re.sub(r'//[^\n]*', '', HAND.read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', ROOT.read_text())
+
+    def fns(src):
+        return re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            out.append((kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip())))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        return src[m.start():src.index('\n}\n', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    listed_hand = [('enum', 'FrontValue', ('Text(String)', 'List(Vec<String>)'))]
+    listed_root = [('enum', 'ValueKind', ('Text', 'List')), ('struct', 'FrontValue', ('kind', 'text', 'items'))]
+    listed = all(t in ht for t in listed_hand) and all(t in rt for t in listed_root)
+    if not listed or [t for t in ht if t not in listed_hand] != [t for t in rt if t not in listed_root]:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\b(?:while|for) ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\b(?:while|for) ', r'vec_reserve::', r'vec_push::|string_push_char\('))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/reservations/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(rt)} types; listed: FrontValue / ValueKind, LMAPPLAN212-G1)')
+    return bool(diffs)
 
 
 BACKENDS = [b for _, b in c.PAIRS]

@@ -1,7 +1,8 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-CL / LMAP-XY harness: `cases <file>` prints `<hand route> <hand perm> <pruv route> <pruv perm>` per channel line
-// (hex of the UTF-8 bytes, `-` = empty; a route is the word below, `none` for None); `tables` prints the two constant
-// tables from the count / at fns of both lanes; `perf <rounds> <M|L>` times guest_event_route on both lanes. The
+// LMAP-CL / XY / ADT harness: `cases <file>` prints `<hand route> <hand perm> <pruv route> <pruv perm>` per channel line
+// (hex of the UTF-8 bytes, `-` = empty; a route is the word below, `none` for None); `tables` prints the
+// three constant tables from the Vec fns of both lanes; `perf <rounds> <M|L>` times guest_event_route on both lanes;
+// `mem <M|L> <lane>` runs one lane once and prints its allocations and peak heap. The
 // compiled Pruv module and hand Rust are the SOL / HAND path slots; one file serves rs/rust and rs/llvm (a Pruv
 // `String` result is `PruvText` on llvm, K14G2-S1: `.as_str().to_string()`).
 #[path = "@SOL@"] mod sol;
@@ -61,14 +62,11 @@ fn case(line: &str) -> String {
             sol_route(sol::guest_event_route(&c)).1, sol::guest_event_permission_first(&c) as u8)
 }
 
-// `<forward list> <library list>` per lane, hex entries joined by ','
+// `<forward list> <library list> <chrome list>` per lane, hex entries joined by ','
 fn tables() {
-    let h1: Vec<String> = (0..hand::forward_to_window_count()).map(|i| hx(hand::forward_to_window_at(i).as_bytes())).collect();
-    let h2: Vec<String> = (0..hand::remote_library_event_count()).map(|i| hx(hand::remote_library_event_at(i).as_bytes())).collect();
-    let p1: Vec<String> = (0..sol::forward_to_window_count()).map(|i| hx(sol::forward_to_window_at(i).as_str().to_string().as_bytes())).collect();
-    let p2: Vec<String> = (0..sol::remote_library_event_count()).map(|i| hx(sol::remote_library_event_at(i).as_str().to_string().as_bytes())).collect();
-    println!("hand {} {}", h1.join(","), h2.join(","));
-    println!("pruv {} {}", p1.join(","), p2.join(","));
+    macro_rules! list { ($f:expr) => { $f.iter().map(|x| hx(x.as_str().as_bytes())).collect::<Vec<_>>().join(",") } }
+    println!("hand {} {} {}", list!(hand::forward_to_window()), list!(hand::remote_library_events()), list!(hand::chrome_events()));
+    println!("pruv {} {} {}", list!(sol::forward_to_window()), list!(sol::remote_library_events()), list!(sol::chrome_events()));
 }
 
 // ---------------------------------------------------------------- perf
@@ -100,16 +98,37 @@ fn channels(n: usize) -> Vec<String> {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
+fn cell_input(cell: &str) -> (Vec<String>, usize) {
+    if cell == "M" { (channels(100), 2000) } else { (channels(100_000), 2) }
+}
+
+fn lanes<'a>(chs: &'a [String], reps: usize) -> Vec<(&'static str, Box<dyn Fn() -> u64 + 'a>)> {
+    vec![
+        ("route_hand", Box::new(move || (0..reps).map(|_| {
+            black_box(chs).iter().map(|x| hand_route(hand::guest_event_route(x)).0).sum::<u64>()
+        }).sum())),
+        ("route_pruv", Box::new(move || (0..reps).map(|_| {
+            black_box(chs).iter().map(|x| sol_route(sol::guest_event_route(x)).0).sum::<u64>()
+        }).sum())),
+    ]
+}
+
+// one run of one lane: its allocations and peak heap (run.py reads the max RSS of this process)
+fn mem(cell: &str, lane: &str) {
+    let (chs, reps) = cell_input(cell);
+    let all = lanes(&chs, reps);
+    let f = &all.iter().find(|x| x.0 == lane).unwrap().1;
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    let live0 = LIVE.load(Ordering::Relaxed);
+    PEAK.store(live0, Ordering::Relaxed);
+    black_box(f());
+    let (al, peak) = (ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - live0);
+    println!("{{\"allocs\":{al},\"peak_heap\":{peak}}}");
+}
+
 fn perf(rounds: usize, cell: &str) {
-    let (chs, reps) = if cell == "M" { (channels(100), 2000usize) } else { (channels(100_000), 2usize) };
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
-        ("route_hand", Box::new(|| (0..reps).map(|_| {
-            black_box(&chs).iter().map(|x| hand_route(hand::guest_event_route(x)).0).sum::<u64>()
-        }).sum())),
-        ("route_pruv", Box::new(|| (0..reps).map(|_| {
-            black_box(&chs).iter().map(|x| sol_route(sol::guest_event_route(x)).0).sum::<u64>()
-        }).sum())),
-    ];
+    let (chs, reps) = cell_input(cell);
+    let lanes = lanes(&chs, reps);
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
     for pair in lanes.chunks(2) {
         let mut times = [Vec::new(), Vec::new()];
@@ -146,6 +165,7 @@ fn main() {
         }
         "tables" => tables(),
         "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | tables | perf <rounds> <M|L>"),
+        "mem" => mem(&args[2], &args[3]),
+        _ => panic!("usage: cases <file> | tables | perf <rounds> <M|L> | mem <M|L> <lane>"),
     }
 }

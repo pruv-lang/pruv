@@ -1,8 +1,10 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-BF harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. `Vec<String>` params and results are
-// `&Vec<String>` / `Vec<String>` on both back ends, and integer lists return as `Vec<i64>`.
-// A `String` result is `PruvText` on rs/llvm, so run.py fills the OUTIMPL slot with its impl.
+// LMAP-BF harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
+// in alternation; `mem <cell> <lane>` runs one lane once and prints its allocations and peak heap (run.py reads the
+// max RSS of that process).
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods. The only per-lane spellings are the front
+// value (hand: the enum `FrontValue`; Pruv: the record `FrontValue { kind: ValueKind, text, items }`, LMAPPLAN212-G1)
+// and the `Option` value param (hand `Option<&FrontValue>`; Pruv `&Option<FrontValue>`).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,19 +14,18 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
-
-// The int list / text result on a lane, as a plain Vec / String.
-trait Ints { fn ints(self) -> Vec<i64>; }
-impl Ints for Vec<i64> { fn ints(self) -> Vec<i64> { self } }
-trait Str { fn s(self) -> String; }
-impl Str for String { fn s(self) -> String { self } }
-@OUTIMPL@
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }
@@ -58,23 +59,74 @@ impl<'a> Toks<'a> {
     fn texts(&mut self) -> Vec<String> { let n = self.int(); (0..n).map(|_| text_of(self.next())).collect() }
 }
 
-// a front as one entry per field -> the judge form; the items of key k are the ones it owns, in order
-fn show_front(broken: bool, keys: &[String], kinds: &[i64], texts: &[String], items: &[String], owners: &[i64]) -> String {
-    assert!(keys.len() == kinds.len() && keys.len() == texts.len() && items.len() == owners.len());
-    let mut out = format!("B{}", broken as i32);
-    for k in 0..keys.len() {
-        if kinds[k] == 0 {
-            out += &format!(";{}=T{}", hex(&keys[k]), hex(&texts[k]));
-        } else {
-            assert!(kinds[k] == 1 && texts[k].is_empty());
-            let own: Vec<String> = (0..items.len()).filter(|&q| owners[q] == k as i64).map(|q| items[q].clone()).collect();
-            out += &format!(";{}=L{}", hex(&keys[k]), list(&own));
+// a front value as (is a list, text, items)
+macro_rules! parts {
+    (hand, $v:expr) => {{
+        match $v {
+            hand::FrontValue::Text(text) => (false, text.as_str(), &[] as &[String]),
+            hand::FrontValue::List(items) => (true, "", &items[..]),
         }
-    }
-    for q in 0..owners.len() {
-        assert!(owners[q] >= 0 && (owners[q] as usize) < keys.len() && kinds[owners[q] as usize] == 1);
-    }
-    out
+    }};
+    (sol, $v:expr) => {{
+        let v = $v;
+        match v.kind {
+            sol::ValueKind::Text => { assert!(v.items.is_empty()); (false, v.text.as_str(), &[] as &[String]) }
+            sol::ValueKind::List => { assert!(v.text.as_str().is_empty()); (true, "", &v.items[..]) }
+        }
+    }};
+}
+
+// a case's (kind, text, items) as the lane's `Option<FrontValue>`; kind -1 is None
+macro_rules! value {
+    (hand, $kind:expr, $text:expr, $items:expr) => {{
+        match $kind {
+            -1 => None,
+            0 => Some(hand::FrontValue::Text($text)),
+            _ => Some(hand::FrontValue::List($items)),
+        }
+    }};
+    (sol, $kind:expr, $text:expr, $items:expr) => {{
+        match $kind {
+            -1 => None,
+            0 => Some(sol::FrontValue { kind: sol::ValueKind::Text, text: $text.into(), items: Vec::new() }),
+            _ => Some(sol::FrontValue { kind: sol::ValueKind::List, text: String::new().into(), items: $items }),
+        }
+    }};
+}
+
+macro_rules! param {
+    (hand, $v:ident) => { $v.as_ref() };
+    (sol, $v:ident) => { &$v };
+}
+
+// the judge form of one front
+macro_rules! show_front {
+    ($m:ident, $f:expr) => {{
+        let f = $f;
+        let mut out = format!("B{}", f.broken as i32);
+        for e in f.values.iter() {
+            let (is_list, text, items) = parts!($m, &e.value);
+            if is_list {
+                out += &format!(";{}=L{}", hex(e.key.as_str()), list(items));
+            } else {
+                out += &format!(";{}=T{}", hex(e.key.as_str()), hex(text));
+            }
+        }
+        out
+    }};
+}
+
+macro_rules! shape_code {
+    ($m:ident, $s:expr) => {{
+        match $s {
+            $m::RuleShape::File => 0,
+            $m::RuleShape::Tree => 1,
+            $m::RuleShape::FileOrTree => 2,
+            $m::RuleShape::ModeTree => 3,
+            $m::RuleShape::ModeFile => 4,
+            $m::RuleShape::Aider => 5,
+        }
+    }};
 }
 
 // One case on one lane (`$m` the module). Output forms as judge.mjs.
@@ -83,7 +135,7 @@ macro_rules! case {
         let mut t = Toks { t: $line.split(' ').collect(), k: 0 };
         match t.next() {
             "L" => {
-                let rows: Vec<String> = (0..$m::place_count()).map(|k| format!("{}:{}", hex(&$m::place_path(k).s()), $m::place_shape(k))).collect();
+                let rows: Vec<String> = $m::rule_places().iter().map(|p| format!("{}:{}", hex(p.path.as_str()), shape_code!($m, &p.shape))).collect();
                 format!("{}|{}|{}|{}|{}|{}", rows.join(","), $m::detail_limit(), list(&$m::rule_file_names()),
                     list(&$m::rule_file_prefixes()), list(&$m::rule_dir_fragments()), list(&$m::rule_dir_prefixes()))
             }
@@ -93,24 +145,15 @@ macro_rules! case {
             }
             "Y" => {
                 let text = text_of(t.next());
-                show_front($m::parse_flat_yaml_broken(&text), &$m::parse_flat_yaml_keys(&text), &$m::parse_flat_yaml_kinds(&text).ints(),
-                    &$m::parse_flat_yaml_texts(&text), &$m::parse_flat_yaml_items(&text), &$m::parse_flat_yaml_owners(&text).ints())
+                show_front!($m, &$m::parse_flat_yaml(&text))
             }
             "S" => {
                 let raw = text_of(t.next());
-                let body = hex(&$m::split_frontmatter_body(&raw).s());
-                let keys = $m::split_frontmatter_keys(&raw);
-                let kinds = $m::split_frontmatter_kinds(&raw).ints();
-                let texts = $m::split_frontmatter_texts(&raw);
-                let items = $m::split_frontmatter_items(&raw);
-                let owners = $m::split_frontmatter_owners(&raw).ints();
-                let broken = $m::split_frontmatter_broken(&raw);
-                if $m::split_frontmatter_has_front(&raw) {
-                    format!("F{}|{}", show_front(broken, &keys, &kinds, &texts, &items, &owners), body)
-                } else {
-                    // no front: the field entries must be empty
-                    let stray = !keys.is_empty() || !items.is_empty() || broken;
-                    format!("N{}|{}", if stray { "STRAY" } else { "" }, body)
+                let split = $m::split_frontmatter(&raw);
+                let body = hex(split.body.as_str());
+                match &split.front {
+                    Some(f) => format!("F{}|{}", show_front!($m, f), body),
+                    None => format!("N|{}", body),
                 }
             }
             "A" => {
@@ -121,14 +164,18 @@ macro_rules! case {
                 let kind = t.int();
                 let text = text_of(t.next());
                 let items = t.texts();
-                let d = $m::detail_of(kind, &text, &items).s();
-                format!("{}|{}|{}|{}", hex(&$m::text_of(kind, &text).s()), list(&$m::list_of(kind, &text, &items)),
-                    $m::flag_of(kind, &text) as i32, if d.is_empty() { "U".to_string() } else { hex(&d) })
+                let v = value!($m, kind, text, items);
+                let d = $m::detail_of(param!($m, v));
+                format!("{}|{}|{}|{}", hex($m::text_of(param!($m, v)).as_str()), list(&$m::list_of(param!($m, v))),
+                    $m::flag_of(param!($m, v)) as i32, match &d { None => "U".to_string(), Some(d) => hex(d.as_str()) })
             }
             "C" => {
                 let text = text_of(t.next());
-                format!("{}|{}|{}", list(&$m::split_inline_texts(&text)), hex(&$m::strip_comment_text(&text).s()),
-                    hex(&$m::scalar_text(&text).s()))
+                let pieces = $m::split_inline(&text);
+                let stripped = $m::strip_comment(&text);
+                let scalar = $m::scalar(&text);
+                let stripped: &str = &stripped;
+                format!("{}|{}|{}", list(&pieces), hex(stripped), hex(scalar.as_str()))
             }
             p => panic!("bad case {p}"),
         }
@@ -185,6 +232,22 @@ fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 // one perf lane: (name, calls per round, the round)
 type Lane = (String, usize, Box<dyn Fn() -> u64>);
 
+// every field of a front once, so both lanes are read the same way
+macro_rules! front_sum {
+    ($m:ident, $f:expr) => {{
+        let f = $f;
+        let mut sum = f.broken as u64;
+        for (k, e) in f.values.iter().enumerate() {
+            let (is_list, text, items) = parts!($m, &e.value);
+            sum += 1 + is_list as u64 + text.len() as u64;
+            for item in items {
+                sum += item.len() as u64 + k as u64;
+            }
+        }
+        sum
+    }};
+}
+
 macro_rules! lanes {
     ($m:ident, $cell:expr, $tag:literal) => {{
         let cell: &'static str = $cell;
@@ -201,16 +264,13 @@ macro_rules! lanes {
                     for _ in 0..reps {
                         let t = black_box(txt.as_str());
                         if split {
-                            sum += $m::split_frontmatter_has_front(t) as u64 + $m::split_frontmatter_body(t).s().len() as u64;
-                            sum += $m::split_frontmatter_keys(t).len() as u64 + $m::split_frontmatter_kinds(t).ints().iter().sum::<i64>() as u64;
-                            sum += $m::split_frontmatter_texts(t).iter().map(|x| x.len() as u64).sum::<u64>();
-                            sum += $m::split_frontmatter_items(t).iter().map(|x| x.len() as u64).sum::<u64>();
-                            sum += $m::split_frontmatter_owners(t).ints().iter().sum::<i64>() as u64 + $m::split_frontmatter_broken(t) as u64;
+                            let r = $m::split_frontmatter(t);
+                            sum += r.body.as_str().len() as u64;
+                            if let Some(f) = &r.front {
+                                sum += 1 + front_sum!($m, f);
+                            }
                         } else {
-                            sum += $m::parse_flat_yaml_keys(t).len() as u64 + $m::parse_flat_yaml_kinds(t).ints().iter().sum::<i64>() as u64;
-                            sum += $m::parse_flat_yaml_texts(t).iter().map(|x| x.len() as u64).sum::<u64>();
-                            sum += $m::parse_flat_yaml_items(t).iter().map(|x| x.len() as u64).sum::<u64>();
-                            sum += $m::parse_flat_yaml_owners(t).ints().iter().sum::<i64>() as u64 + $m::parse_flat_yaml_broken(t) as u64;
+                            sum += front_sum!($m, &$m::parse_flat_yaml(t));
                         }
                     }
                     sum
@@ -236,25 +296,41 @@ macro_rules! lanes {
     }};
 }
 
-fn perf(rounds: usize, cell: &str) {
+fn all_lanes(cell: &str) -> Vec<Lane> {
     let cell: &'static str = Box::leak(cell.to_string().into_boxed_str());
     let mut all = lanes!(hand, cell, "hand");
     all.extend(lanes!(sol, cell, "pruv"));
-    for (name, calls, f) in all.iter() {
-        black_box(f());
-        let mut times = Vec::new();
-        let a0 = ALLOCS.load(Ordering::Relaxed);
-        let mut sum = 0;
-        for _ in 0..rounds {
+    all
+}
+
+// hand and Pruv alternate round by round
+fn perf(rounds: usize, cell: &str) {
+    let all = all_lanes(cell);
+    let mut times: Vec<Vec<u128>> = all.iter().map(|_| Vec::new()).collect();
+    let mut sums: Vec<u64> = all.iter().map(|(_, _, f)| black_box(f())).collect();
+    for _ in 0..rounds {
+        for (j, (_, _, f)) in all.iter().enumerate() {
             let t = Instant::now();
-            sum = black_box(f());
-            times.push(t.elapsed().as_nanos());
+            sums[j] = black_box(f());
+            times[j].push(t.elapsed().as_nanos());
         }
-        let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
-        let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"per_call_ns\":{:.1},\"calls\":{calls},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
-            m as f64 / *calls as f64);
     }
+    for (j, (name, calls, _)) in all.iter().enumerate() {
+        let m = median(times[j].clone());
+        println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"per_call_ns\":{:.1},\"calls\":{calls},\"check\":{}}}",
+            m as f64 / *calls as f64, sums[j]);
+    }
+}
+
+// one round of one lane: its allocations and peak heap above the inputs
+fn mem(cell: &str, lane: &str) {
+    let all = all_lanes(cell);
+    let f = &all.iter().find(|l| l.0 == lane).expect("lane").2;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(f());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
 }
 
 fn main() {
@@ -267,6 +343,7 @@ fn main() {
             }
         }
         "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <cell>"),
+        "mem" => mem(&args[2], &args[3]),
+        _ => panic!("usage: cases <file> | perf <rounds> <cell> | mem <cell> <lane>"),
     }
 }
