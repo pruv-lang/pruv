@@ -1,0 +1,15 @@
+// Takeover tags: absent = 0, starting = 1, held = 2.
+// Route tags: null = 0, move = 1, open = 2.
+pub fn address_submit_mode(has_tab: bool, lock: str, has_owner: bool, owner: str, takeover: u8) -> u8
+  ensures (result == 0) == (len(lock) != 0)
+  ensures (result == 1) == (len(lock) == 0 && has_tab && (!(has_owner && len(owner) != 0) || takeover == 2))
+  ensures (result == 2) == (len(lock) == 0 && !(has_tab && (!(has_owner && len(owner) != 0) || takeover == 2)))
+{
+    if len(lock) != 0 {
+        return 0;
+    }
+    if has_tab && (!(has_owner && len(owner) != 0) || takeover == 2) {
+        return 1;
+    }
+    return 2;
+}

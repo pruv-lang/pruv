@@ -1,0 +1,13 @@
+// Change tags: origins = 0, site = 1, vault = 2, clear = 3, storage = 4.
+// Mode tags: null = 0, project = 1, shared = 2.
+pub fn same_store(kind: u8, changed_key: str, key: str, mode: u8) -> bool
+  ensures result == (kind == 4 || string_eq(changed_key, key) || (kind != 0 && mode == 2))
+{
+    if kind == 4 {
+        return true;
+    }
+    if kind == 0 {
+        return string_eq(changed_key, key);
+    }
+    return string_eq(changed_key, key) || mode == 2;
+}
