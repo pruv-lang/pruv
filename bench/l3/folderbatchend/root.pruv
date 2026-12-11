@@ -1,0 +1,6 @@
+pub fn next_batch(index: usize) -> usize
+    requires index <= 18446744073709551551
+    ensures result == index + 64
+{
+    return index + 64;
+}

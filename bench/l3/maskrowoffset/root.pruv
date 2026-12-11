@@ -1,0 +1,6 @@
+pub fn byte_offset(y: usize, width: usize, edge: usize) -> usize
+    requires (y * width + edge) * 4 <= 18446744073709551615
+    ensures result == (y * width + edge) * 4
+{
+    return (y * width + edge) * 4;
+}
