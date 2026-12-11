@@ -1,0 +1,7 @@
+pub fn guest_local_channel(channel: str) -> bool
+  ensures result == ((len(channel) >= 12 && eq_range(channel, 0, "door:device.", 0, 12)) ||
+                     string_eq(channel, "remote:pick"))
+{
+  return (len(channel) >= 12 && eq_range(channel, 0, "door:device.", 0, 12)) ||
+         string_eq(channel, "remote:pick");
+}
