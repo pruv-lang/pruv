@@ -1,0 +1,79 @@
+pub struct Rect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+pub struct Placement {
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+}
+
+fn min(a: i64, b: i64) -> i64
+  ensures result == (if a <= b { a } else { b })
+{
+    if a <= b { return a; }
+    return b;
+}
+
+fn max(a: i64, b: i64) -> i64
+  ensures result == (if a >= b { a } else { b })
+{
+    if a >= b { return a; }
+    return b;
+}
+
+fn band_on_area(y: i32, left: i64, right: i64, area: ref Rect) -> bool
+  requires -5000000000 <= left && left <= 5000000000 && -5000000000 <= right && right <= 5000000000
+  ensures result == (y >= area.y && i64(y) + 32 <= i64(area.y) + i64(area.height)
+    && min(right, i64(area.x) + i64(area.width)) - max(left, i64(area.x)) >= 100)
+{
+    if y < area.y || i64(y) + 32 > i64(area.y) + i64(area.height) {
+        return false;
+    }
+    return min(right, i64(area.x) + i64(area.width)) - max(left, i64(area.x)) >= 100;
+}
+
+pub fn band_fits(bounds: Rect, areas: Vec<Rect>) -> bool
+  ensures result == (exists j in 0..len(areas):
+    bounds.y >= areas[j].y && i64(bounds.y) + 32 <= i64(areas[j].y) + i64(areas[j].height)
+    && i64(bounds.width) - 80 >= 100
+    && i64(bounds.x) + i64(bounds.width) - 40 - i64(areas[j].x) >= 100
+    && i64(areas[j].x) + i64(areas[j].width) - i64(bounds.x) - 40 >= 100
+    && i64(areas[j].width) >= 100)
+{
+    let left: i64 = i64(bounds.x) + 40;
+    let right: i64 = i64(bounds.x) + i64(bounds.width) - 40;
+    for area in areas.iter()
+      invariant forall j in 0..index(area): !(bounds.y >= areas[j].y
+        && i64(bounds.y) + 32 <= i64(areas[j].y) + i64(areas[j].height)
+        && right - left >= 100
+        && right - i64(areas[j].x) >= 100
+        && i64(areas[j].x) + i64(areas[j].width) - left >= 100
+        && i64(areas[j].width) >= 100)
+    {
+        if band_on_area(bounds.y, left, right, area) {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn primary_fit(bounds: Rect, area: Rect) -> Placement
+  ensures result.width == (if bounds.width <= area.width { i64(bounds.width) } else { i64(area.width) })
+    && result.height == (if bounds.height <= area.height { i64(bounds.height) } else { i64(area.height) })
+    && result.x == i64(area.x) + (i64(area.width) - result.width + 1) / 2
+    && result.y == i64(area.y) + (i64(area.height) - result.height + 1) / 2
+{
+    let width: i64 = min(i64(bounds.width), i64(area.width));
+    let height: i64 = min(i64(bounds.height), i64(area.height));
+    return Placement {
+        x: i64(area.x) + (i64(area.width) - width + 1) / 2,
+        y: i64(area.y) + (i64(area.height) - height + 1) / 2,
+        width: width,
+        height: height,
+    };
+}

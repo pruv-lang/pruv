@@ -1,0 +1,94 @@
+pub struct TabTarget {
+    browser_id: String,
+    tab_id: i64,
+}
+
+pub fn is_chrome_tab_id(id: str) -> bool
+  ensures result == (len(id) >= 7 && eq_range(id, 0, "chrome:", 0, 7))
+{
+    return len(id) >= 7 && eq_range(id, 0, "chrome:", 0, 7);
+}
+
+fn last_colon(text: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(text)
+    && is_char_boundary(text, i64(some_val(result)))
+    && is_char_boundary(text, i64(some_val(result)) + 1)
+    && text[some_val(result)] == 58
+{
+    let mut at: usize = len(text);
+    while at > 0
+      invariant at <= len(text)
+      decreases at
+    {
+        at = at - 1;
+        if text[at] == 58 {
+            return Some(at);
+        }
+    }
+    return None;
+}
+
+fn has_non_space(text: str) -> bool {
+    for c in text.chars() {
+        let space: bool = ('\u{9}' <= c && c <= '\u{d}')
+            || c == '\u{20}' || c == '\u{a0}' || c == '\u{1680}'
+            || ('\u{2000}' <= c && c <= '\u{200a}')
+            || c == '\u{2028}' || c == '\u{2029}' || c == '\u{202f}'
+            || c == '\u{205f}' || c == '\u{3000}' || c == '\u{feff}';
+        if !space {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn canonical_decimal(text: str) -> bool {
+    if len(text) == 0 {
+        return false;
+    }
+    if text[0] == 48 {
+        return len(text) == 1;
+    }
+    let mut at: usize = 0;
+    while at < len(text)
+      invariant at <= len(text)
+      decreases len(text) - at
+    {
+        let byte: u8 = text[at];
+        if byte < 48 || byte > 57 {
+            return false;
+        }
+        at = at + 1;
+    }
+    return true;
+}
+
+pub fn parse_chrome_tab_id(is_string: bool, id: str) -> Option<TabTarget> ! alloc
+  ensures !is_string || !is_chrome_tab_id(id) ==> !is_some(result)
+  ensures is_some(result) ==> len(some_val(result).browser_id) > 0
+    && 0 <= some_val(result).tab_id && some_val(result).tab_id <= 9007199254740991
+{
+    if !is_string || !is_chrome_tab_id(id) {
+        return None;
+    }
+    let rest: ref str = subview(id, 7, len(id));
+    match last_colon(rest) {
+        Some(at) => {
+            let browser: ref str = subview(rest, 0, at);
+            let decimal: ref str = subview(rest, at + 1, len(rest));
+            if !has_non_space(browser) || !canonical_decimal(decimal) {
+                return None;
+            }
+            match str_parse_i64(decimal) {
+                Some(tab_id) => {
+                    if at > 0 && tab_id >= 0 && tab_id <= 9007199254740991 {
+                        return Some(TabTarget { browser_id: string_from(browser), tab_id: tab_id });
+                    }
+                    return None;
+                }
+                None => { return None; }
+            }
+        }
+        None => { return None; }
+    }
+}
