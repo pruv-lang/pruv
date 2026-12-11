@@ -1,0 +1,6 @@
+pub struct Step { model: String }
+pub fn append_records(take new_order: Vec<Step>, tail: Vec<Step>) -> Vec<Step> ! alloc {
+    let mut order: Vec<Step> = move new_order;
+    vec_extend_from_slice::<Step>(inout order, tail);
+    return move order;
+}

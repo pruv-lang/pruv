@@ -1,0 +1,7 @@
+pub enum Json { Null, Array(items: Vec<Json>) }
+pub fn is_null(value: Json) -> bool {
+    match value {
+        Json::Null => { return true; }
+        Json::Array(_) => { return false; }
+    }
+}

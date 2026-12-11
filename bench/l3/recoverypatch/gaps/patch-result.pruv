@@ -1,0 +1,8 @@
+pub struct Step { model: String, account: Option<String> }
+pub struct Settings { order: Vec<Step> }
+pub enum LineProblem { InvalidLine }
+pub fn returns_settings() -> Result<Settings, LineProblem> ! alloc {
+    let order: Vec<Step> = vec_new::<Step>();
+    let next: Settings = Settings { order: move order };
+    return Ok::<Settings, LineProblem>(next);
+}

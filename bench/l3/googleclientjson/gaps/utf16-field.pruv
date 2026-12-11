@@ -1,0 +1,2 @@
+pub struct Text { units: [u16] }
+pub fn units(text: Text) -> i64 { return len(text.units); }
