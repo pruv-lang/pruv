@@ -110,6 +110,63 @@ macro_rules! lane {
                 let r = $module::segment_specs(input.get(), input.flag(), input.flag(), input.get(), input.get());
                 format!("{} {} {}", r.kind, r.cut, r.rest)
             }
+            "decision" => {
+                use $module::{Axis, Effect, Grid, ShareReadings, ShareStatus, ShareStep, Side};
+                let read_axis = |code| if code == 2 { Axis::Height } else { Axis::Width };
+                let read_side = |code| if code == 2 { Side::B } else { Side::A };
+                let status_code = |status| match status {
+                    ShareStatus::Ready => 0, ShareStatus::Gesture => 1, ShareStatus::Missing => 2,
+                    ShareStatus::Hidden => 3, ShareStatus::Range => 4,
+                };
+                let axis_code = input.get::<i64>();
+                let (gesture, percent, mode) = (input.flag(), input.get(), input.get::<i64>());
+                let (line, parent, range) = (input.flag(), input.flag(), input.flag());
+                let (gap, low, high) = (input.get(), input.get(), input.get());
+                let mut path = Vec::new();
+                let mut readings = Vec::new();
+                for _ in 0..input.get::<usize>() {
+                    path.push(ShareStep { axis: read_axis(input.get::<i64>()), side: read_side(input.get::<i64>()) });
+                    let slot = input.get::<usize>();
+                    let grid = match mode { 1 => Grid::Visible, 2 => Grid::Hidden, _ => Grid::Missing };
+                    readings.push((slot, ShareReadings {
+                        grid, line, parent, range, gap, low, high,
+                        width: input.get(), height: input.get(), left: input.get(), top: input.get(),
+                        min_width_a: input.get(), min_width_b: input.get(),
+                        min_height_a: input.get(), min_height_b: input.get(), previous: 0.0,
+                    }));
+                }
+                let mut sizes: Vec<f64> = (0..input.get::<usize>()).map(|_| input.get()).collect();
+                let selection = $module::select_share(gesture, &path, read_axis(axis_code));
+                let mut out;
+                let mut effects = Vec::new();
+                if let Some(index) = selection.index {
+                    let (slot, data) = &mut readings[index];
+                    data.previous = sizes[*slot];
+                    let side = match selection.side { Side::A => 1, Side::B => 2 };
+                    let decision = $module::decide_share(read_axis(axis_code), selection.side, percent, data);
+                    let status = status_code(decision.status);
+                    let observed_axis = if status == 0 { axis_code } else { 0 };
+                    out = format!("{status} {index} {side} {mode} {observed_axis}");
+                    if status == 0 {
+                        write!(out, " {} {} {} {} {} {}", decision.before, decision.after, decision.ratio,
+                            decision.absolute, decision.min_a, decision.min_b).unwrap();
+                    }
+                    for effect in [decision.first, decision.second] {
+                        match effect {
+                            Effect::None => {}
+                            Effect::CommitSize => { effects.push(1); sizes[*slot] = decision.ratio; }
+                            Effect::ApplyTreeSizes => { effects.push(2); sizes[*slot] = decision.ratio; }
+                            Effect::SizeCommitted => effects.push(3),
+                        }
+                    }
+                } else {
+                    out = format!("{} -1 0 0 0", status_code(selection.status));
+                }
+                write!(out, " {}", effects.len()).unwrap();
+                for effect in effects { write!(out, " {effect}").unwrap(); }
+                for size in sizes { write!(out, " {size}").unwrap(); }
+                out
+            }
             "share" => {
                 let (axis, gesture, tree, found, visible, range) =
                     (input.get(), input.flag(), input.flag(), input.flag(), input.flag(), input.flag());

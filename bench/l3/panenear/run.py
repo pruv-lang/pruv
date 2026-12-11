@@ -17,8 +17,8 @@ import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = "8bd72631"
-SOURCES = ("src/renderer/pane-keys.ts", "src/renderer/pane-drag.ts")
+COMMIT = "fc7754176"
+SOURCES = ("src/renderer/pane-keys.ts", "src/renderer/pane-drag.ts", "src/logic/pane-layout-tree.ts")
 
 # Keys are protocol operations, values map guarded calls to their documented gap.
 OFF = {
@@ -36,6 +36,15 @@ MUTANTS = {
     "flip_segment_axis": ("kind: if hvv { 1 } else { 2 }", "kind: if hvv { 2 } else { 1 }"),
     "prefer_far_overlap": ("if overlap != best_overlap { return overlap; }",
                            "if overlap != best_overlap { return !overlap; }"),
+    "hidden_grid_unavailable": ("if input.grid == Grid::Missing { return",
+                                  "if input.grid != Grid::Visible { return"),
+    "reject_equal_minimum": ("if total < min_a + min_b + input.gap",
+                              "if total <= min_a + min_b + input.gap"),
+    "do_not_invert_side_b": ("let requested: f64 = if second { 1.0 - percent / 100.0 }",
+                              "let requested: f64 = if second { percent / 100.0 }"),
+    "write_on_unchanged_ratio": ("if ratio != input.previous {", "if true {"),
+    "reverse_saved_effects": ("first = Effect::ApplyTreeSizes;\n      last = Effect::SizeCommitted;",
+                               "first = Effect::SizeCommitted;\n      last = Effect::ApplyTreeSizes;"),
 }
 
 
@@ -171,14 +180,16 @@ def main():
     parser.add_argument("--only", choices=("cases", "mutants", "perf"), default="cases")
     parser.add_argument("--lair-copy", type=Path)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--random", type=int, default=100)
+    parser.add_argument("--random", type=int, default=20000)
     args = parser.parse_args()
     if args.random < 0:
         parser.error("--random must be nonnegative")
-    with tempfile.TemporaryDirectory(prefix=".panenear-", dir=HERE) as tmp:
+    if args.only == "perf" and any(OFF.values()):
+        parser.error("performance requires structural parity on both backends")
+    with tempfile.TemporaryDirectory(prefix="aen_panenear_", dir="/tmp") as tmp:
         work = Path(tmp)
         env = dict(os.environ, TMPDIR=str(work))
-        cases = []
+        fixed, cases = [], []
         if args.only != "perf":
             copy = args.lair_copy.resolve() if args.lair_copy else work / "lair"
             if not args.lair_copy:
@@ -187,6 +198,7 @@ def main():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     repo = env.get("LAIR_REPO", str(Path.home() / "Projects/lair"))
                     path.write_text(run(["git", "-C", repo, "show", f"{COMMIT}:{source}"], env).stdout)
+            fixed = json.loads(run(["node", HERE / "judge.mjs", copy, args.seed, 0], env).stdout)
             cases = json.loads(run(["node", HERE / "judge.mjs", copy, args.seed, args.random], env).stdout)
         compiler = env.get("PRUVC_RS")
         if not compiler:
@@ -204,7 +216,10 @@ def main():
                 smoke(exe, backend, env)
                 continue
             diffs, off, kd = compare(exe, backend, cases, env)
-            print(f"rs/{backend}: {len(cases)} hand cases, {len(cases)-sum(off.values())} Pruv cases, "
+            fixed_off = Counter(c["op"] for c in fixed if c["op"] in OFF[backend])
+            print(f"rs/{backend}: {len(fixed)} fixed + {len(cases)-len(fixed)} seeded (seed {args.seed}); "
+                  f"{len(cases)} hand cases, {len(cases)-sum(off.values())} Pruv cases, "
+                  f"Pruv fixed exclusions {dict(fixed_off)}, "
                   f"{len(diffs)} unexplained differences, KD {dict(kd)}, off {dict(off)}", flush=True)
             for diff in diffs[:10]:
                 print(diff, flush=True)
@@ -223,10 +238,11 @@ def main():
                                for line in error.splitlines() if line.startswith("{"))
                 if not mutant and not rejected:
                     raise RuntimeError(error)
-                changed = mutant and any(diff[0] == "pruv" for diff in compare(mutant, backend, cases, env)[0])
-                killed += bool(rejected or changed)
-                print(f"rs/{backend} {name}: {'proof' if rejected else 'oracle' if changed else 'survived'}",
-                      flush=True)
+                diffs = compare(mutant, backend, cases, env)[0] if mutant else []
+                hit = next((case["label"] for lane, case, _ in diffs if lane == "pruv"), None)
+                killed += bool(rejected or hit)
+                result = "proof" if rejected else f"oracle ({hit})" if hit else "survived"
+                print(f"rs/{backend} {name}: {result}", flush=True)
             print(f"rs/{backend}: {killed}/{len(mutants)} mutants killed", flush=True)
             failed |= killed != len(mutants)
         return int(failed)

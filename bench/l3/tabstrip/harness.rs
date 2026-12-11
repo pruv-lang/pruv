@@ -74,11 +74,15 @@ mod regular {
 }
 
 macro_rules! lane {
-    ($module:ident, $api:ident, $types:ident, $storage:ident, $active:ident, $who:ident, $rows:ident, $bytes:ident) => {
+    ($module:ident, $api:ident, $types:ident, $storage:ident, $active:ident, $who:ident, $rows:ident, $bytes:ident, $enabled:meta) => {
         mod $module {
             use super::*;
-            use $api::{last_user_tab, look_of, owners_of, strip_rows, tab_name, visible_tabs, LookDeps};
-            use $types::{EKind, Engine, Look, Name, Tab, TakeState, Tip, Who};
+            use $api::{last_user_tab, look_of, owners_of, tab_name, LookDeps};
+            #[cfg($enabled)]
+            use $api::{group_members, strip_rows, visible_tabs};
+            use $types::{Engine, LiveTip, Look, Name, Tab, TakeState, Tip, Who};
+            #[cfg($enabled)]
+            use $types::{EKind, Part, StripState};
             use $storage::{optional, tabs, text};
 
             fn engine(word: &str) -> Engine {
@@ -109,7 +113,7 @@ macro_rules! lane {
                     owner: optional(p.optional()), shared: optional(p.optional()),
                     has_take: p.bit(), take_state: take(p.word()), last_used: p.number(),
                     pinned: p.bit(), suspended: p.bit(), keep: p.bit(), muted: p.bit(), audible: p.bit(),
-                    agent_active: p.bit(), loading: p.bit(), permission: p.bit(), dialog: p.bit(),
+                    agent_active: p.bit(), user_turn: p.bit(), loading: p.bit(), permission: p.bit(), dialog: p.bit(),
                     favicon: text(p.text()),
                 }
             }
@@ -121,7 +125,14 @@ macro_rules! lane {
                 let bit = |value| if value { "1" } else { "0" };
                 fields.extend([look.active, look.agent_active, look.pinned, look.suspended,
                     look.grouped, look.host, look.draggable].map(bit));
-                fields.extend([engine_word(&look.ec), bit(look.live), tip, bit(look.favicon), bit(look.loading),
+                let live_tip = match look.live_tip {
+                    Some(LiveTip::UserTurn) => "browser.panel.userTurn",
+                    Some(LiveTip::AgentLive) => "browser.tabs.agentLive",
+                    None => "-",
+                };
+                let line = if look.has_engine { format!("var(--engine-{})", engine_word(&look.line)) } else { "-".into() };
+                fields.extend([engine_word(&look.ec), bit(look.live), live_tip, bit(look.user_turn),
+                    &line, tip, bit(look.favicon), bit(look.loading),
                     engine_word(&look.engine), bit(look.has_engine), bit(look.shared), bit(look.handoff),
                     bit(look.has_take), take, bit(look.take_badge)]);
                 fields.extend([look.perm, look.offer, look.keep, look.dialog, look.sound, look.muted, look.close_block].map(bit));
@@ -175,24 +186,54 @@ macro_rules! lane {
                             out.then(|| look_text(look))
                         })
                     }
+                    #[cfg(not($enabled))]
+                    "rows" => Box::new(|| Some("off".into())),
+                    #[cfg($enabled)]
                     "rows" => {
-                        let own = tabs(p.vector(tab));
-                        let remote = tabs(p.vector(tab));
-                        let active = p.optional();
-                        let collapsed = p.vector(Packet::text);
+                        let steps = p.vector(|p| {
+                            let own = tabs(p.vector(tab));
+                            let remote = tabs(p.vector(tab));
+                            let active = p.optional();
+                            let collapsed = p.vector(Packet::text);
+                            let probes = p.vector(Packet::text);
+                            (own, remote, active, collapsed, probes)
+                        });
+                        let mut state = StripState { runs: Vec::new() };
                         Box::new(move || {
-                            let rows = black_box(strip_rows(black_box(&own), &remote, $active!(active), &collapsed));
-                            out.then(|| {
-                                let mut answer = rows.len().to_string();
+                            let mut answer = if out { steps.len().to_string() } else { String::new() };
+                            for (own, remote, active, collapsed, probes) in &steps {
+                                let rows = black_box(strip_rows(&mut state, black_box(own), remote, $active!(active), collapsed));
+                                let shown = black_box(visible_tabs(&rows));
+                                if !out { continue; }
+                                write!(answer, " {}", rows.len()).unwrap();
                                 for row in $rows!(rows) {
                                     let kind = match row.kind { EKind::TabAt => "tab", EKind::Head => "head", EKind::Sep => "sep" };
                                     write!(answer, " {kind} {} {} {} {}", hex($bytes!(&row.id)),
                                         u8::from(row.grouped), row.n, u8::from(row.perm)).unwrap();
                                 }
                                 answer.push(' ');
-                                ids(&mut answer, visible_tabs(&rows));
-                                answer
-                            })
+                                ids(&mut answer, shown);
+                                write!(answer, " {}", probes.len()).unwrap();
+                                for owner in probes {
+                                    let Some(index) = group_members(&state.runs, owner) else {
+                                        answer.push_str(" 0 0");
+                                        continue;
+                                    };
+                                    let run = &state.runs[index];
+                                    let source = match run.part { Part::Own => own, Part::Remote => remote };
+                                    let Some(members) = source.get(run.start..run.end) else {
+                                        answer.push_str(" invalid");
+                                        continue;
+                                    };
+                                    write!(answer, " {}", members.len()).unwrap();
+                                    for tab in members { write!(answer, " {}", hex($bytes!(&tab.id))).unwrap(); }
+                                    match run.asking.and_then(|at| source.get(at)) {
+                                        Some(tab) => write!(answer, " 1 {}", hex($bytes!(&tab.id))).unwrap(),
+                                        None => answer.push_str(" 0"),
+                                    }
+                                }
+                            }
+                            out.then_some(answer)
                         })
                     }
                     _ => panic!("unknown case {kind}"),
@@ -213,8 +254,8 @@ macro_rules! deref { ($value:ident) => { $value.as_deref() }; }
 macro_rules! slice { ($value:ident) => { $value.as_slice() }; }
 macro_rules! native_bytes { ($value:expr) => { ($value).as_bytes() }; }
 
-lane!(hand_lane, hand, hand, regular, deref, borrow, slice, native_bytes);
-lane!(pruv_lane, sol, sol, regular, borrow, value, slice, native_bytes);
+lane!(hand_lane, hand, hand, regular, deref, borrow, slice, native_bytes, all());
+lane!(pruv_lane, sol, sol, regular, borrow, value, slice, native_bytes, not(off_rows));
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

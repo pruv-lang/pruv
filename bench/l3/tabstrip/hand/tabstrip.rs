@@ -4,6 +4,9 @@ pub enum Name { Title(String), Host(String), NewTab }
 #[derive(Clone, Copy)]
 pub enum Engine { Claude, Codex, Grok, Other }
 pub enum Tip { Agent, Shared, Plain }
+pub enum LiveTip { UserTurn, AgentLive }
+#[derive(Clone, Copy)]
+pub enum Part { Own, Remote }
 #[derive(PartialEq, Eq)]
 pub enum EKind { TabAt, Head, Sep }
 
@@ -12,18 +15,20 @@ pub struct Tab {
     pub handoff: Option<String>, pub takeover: Option<String>, pub owner: Option<String>, pub shared: Option<String>,
     pub has_take: bool, pub take_state: TakeState, pub last_used: i64,
     pub pinned: bool, pub suspended: bool, pub keep: bool, pub muted: bool, pub audible: bool,
-    pub agent_active: bool, pub loading: bool, pub permission: bool, pub dialog: bool, pub favicon: String,
+    pub agent_active: bool, pub user_turn: bool, pub loading: bool, pub permission: bool, pub dialog: bool, pub favicon: String,
 }
 pub struct Who { pub has_owner: bool, pub owner_engine: Engine, pub has_sharer: bool, pub sharer_engine: Engine }
 #[derive(Clone, Copy)]
 pub struct LookDeps { pub host: bool, pub offer: bool, pub close_block: bool, pub can_move: bool, pub can_mute: bool }
 pub struct Look {
     pub active: bool, pub agent_active: bool, pub pinned: bool, pub suspended: bool, pub grouped: bool, pub host: bool,
-    pub draggable: bool, pub ec: Engine, pub live: bool, pub tip: Tip, pub favicon: bool, pub loading: bool,
+    pub draggable: bool, pub ec: Engine, pub live: bool, pub live_tip: Option<LiveTip>, pub user_turn: bool, pub line: Engine, pub tip: Tip, pub favicon: bool, pub loading: bool,
     pub engine: Engine, pub has_engine: bool, pub shared: bool, pub handoff: bool, pub has_take: bool,
     pub take_state: TakeState, pub take_badge: bool, pub perm: bool, pub offer: bool, pub keep: bool,
     pub dialog: bool, pub sound: bool, pub muted: bool, pub close_block: bool,
 }
+pub struct Run { pub owner: String, pub part: Part, pub start: usize, pub end: usize, pub asking: Option<usize> }
+pub struct StripState { pub runs: Vec<Run> }
 pub struct ERow { pub kind: EKind, pub id: String, pub grouped: bool, pub n: i64, pub perm: bool }
 
 fn copy_text(text: &str) -> String {
@@ -104,10 +109,16 @@ pub fn look_of(tab: &Tab, who: &Who, active: Option<&str>, deps: LookDeps, group
         engine = who.owner_engine;
         if tab.agent_active { ec = engine; }
     }
+    let live_tip = if owner || sharer {
+        if tab.user_turn { Some(LiveTip::UserTurn) }
+        else if tab.agent_active { Some(LiveTip::AgentLive) }
+        else { None }
+    } else { None };
     Look {
         active: id_is(active, &tab.id), agent_active: tab.agent_active, pinned: tab.pinned,
         suspended: tab.suspended, grouped, host: deps.host,
-        draggable: deps.can_move && !nonempty(tab.owner.as_deref()), ec, live: tab.agent_active && (owner || sharer),
+        draggable: deps.can_move, ec, live: (tab.agent_active || tab.user_turn) && (owner || sharer),
+        live_tip, user_turn: tab.user_turn, line: engine,
         tip, favicon: data_icon(&tab.favicon), loading: tab.loading, engine, has_engine: owner,
         shared: sharer, handoff, has_take: tab.has_take, take_state: tab.take_state,
         take_badge: !handoff && tab.has_take, perm: tab.permission, offer: deps.offer, keep: tab.keep,
@@ -119,51 +130,81 @@ fn contains(ids: &[String], id: &str) -> bool {
     ids.iter().any(|item| item == id)
 }
 
-fn first_owner(tabs: &[Tab], end: usize, owner: &str) -> bool {
-    !tabs[..end].iter().any(|tab| id_is(tab.owner.as_deref(), owner))
-}
-
 fn tab_row(tab: &Tab, grouped: bool) -> ERow {
     ERow { kind: EKind::TabAt, id: copy_text(&tab.id), grouped, n: 0, perm: false }
 }
 
-fn group_head(tabs: &[Tab], first: usize, owner: &str) -> ERow {
-    let mut n = 1;
-    let mut perm = tabs[first].permission;
-    for member in &tabs[first + 1..] {
-        if id_is(member.owner.as_deref(), owner) {
-            n += 1;
-            perm = perm || member.permission;
-        }
+pub fn group_members(runs: &[Run], owner: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < runs.len() {
+        if runs[i].owner == owner { return Some(i); }
+        i += 1;
     }
-    ERow { kind: EKind::Head, id: copy_text(owner), grouped: false, n, perm }
+    None
 }
 
-fn add_part(mut rows: Vec<ERow>, tabs: &[Tab], active: Option<&str>, collapsed: &[String]) -> Vec<ERow> {
-    for (i, tab) in tabs.iter().enumerate() {
-        if !nonempty(tab.owner.as_deref()) {
-            rows.push(tab_row(tab, false));
-        } else if let Some(owner) = tab.owner.as_deref() {
-            if i == 0 || first_owner(tabs, i, owner) {
-                rows.push(group_head(tabs, i, owner));
-                let folded = contains(collapsed, owner);
-                for member in &tabs[i..] {
-                    if id_is(member.owner.as_deref(), owner) && (!folded || id_is(active, &member.id)) {
-                        rows.push(tab_row(member, true));
-                    }
+fn run_end(tabs: &[Tab], start: usize, owner: &str) -> usize {
+    let pinned = tabs[start].pinned;
+    let mut end = start + 1;
+    while end < tabs.len() {
+        let member = &tabs[end];
+        if !id_is(member.owner.as_deref(), owner) || member.pinned != pinned { break; }
+        end += 1;
+    }
+    end
+}
+
+fn first_permission(tabs: &[Tab], start: usize, end: usize) -> Option<usize> {
+    let mut i = start;
+    while i < end {
+        if tabs[i].permission { return Some(i); }
+        i += 1;
+    }
+    None
+}
+
+fn add_part(mut rows: Vec<ERow>, state: &mut StripState, tabs: &[Tab], part: Part,
+            active: Option<&str>, collapsed: &[String]) -> Vec<ERow> {
+    let mut started = Vec::new();
+    let mut at = 0;
+    while at < tabs.len() {
+        let tab = &tabs[at];
+        if let Some(owner) = tab.owner.as_deref() {
+            if !owner.is_empty() && !contains(&started, owner) {
+                started.push(copy_text(owner));
+                let end = run_end(tabs, at, owner);
+                let asking = first_permission(tabs, at, end);
+                if group_members(&state.runs, owner).is_none() {
+                    state.runs.push(Run { owner: copy_text(owner), part, start: at, end, asking });
                 }
+                rows.push(ERow { kind: EKind::Head, id: copy_text(owner), grouped: false,
+                    n: (end - at) as i64, perm: asking.is_some() });
+                let folded = contains(collapsed, owner);
+                let mut i = at;
+                while i < end {
+                    let member = &tabs[i];
+                    if !folded || id_is(active, &member.id) { rows.push(tab_row(member, true)); }
+                    i += 1;
+                }
+                at = end;
+                continue;
             }
         }
+        rows.push(tab_row(tab, false));
+        at += 1;
     }
     rows
 }
 
-pub fn strip_rows(own: &[Tab], remote: &[Tab], active: Option<&str>, collapsed: &[String]) -> Vec<ERow> {
-    let mut out = add_part(Vec::new(), own, active, collapsed);
+pub fn strip_rows(state: &mut StripState, own: &[Tab], remote: &[Tab], active: Option<&str>,
+                  collapsed: &[String]) -> Vec<ERow> {
+    let mut rows = Vec::new();
+    state.runs.clear();
+    rows = add_part(rows, state, own, Part::Own, active, collapsed);
     if !own.is_empty() && !remote.is_empty() {
-        out.push(ERow { kind: EKind::Sep, id: String::new(), grouped: false, n: 0, perm: false });
+        rows.push(ERow { kind: EKind::Sep, id: String::new(), grouped: false, n: 0, perm: false });
     }
-    add_part(out, remote, active, collapsed)
+    add_part(rows, state, remote, Part::Remote, active, collapsed)
 }
 
 pub fn visible_tabs(rows: &[ERow]) -> Vec<String> {

@@ -1,181 +1,25 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 
-// Pinned source excerpts, including surrounding lines specified in the brief.
-const excerpts = [
-  ["pane-keys", 23, `
-const EDGE_TOLERANCE = 4;
-const TIE = 2;
-`],
-  ["pane-keys", 30, `
-export function nearestPane(boxes: readonly PaneBox[], fromId: string, dir: PaneDir, tolerance = EDGE_TOLERANCE): string | null {
-  const from = boxes.find(box => box.id === fromId);
-  if (!from) return null;
-  const horizontal = dir === 'left' || dir === 'right';
-  const forward = dir === 'right' || dir === 'down' ? 1 : -1;
-  const along = (box: PaneBox) => (horizontal ? box.left + box.right : box.top + box.bottom) / 2;
-  const across = (box: PaneBox) => (horizontal ? box.top + box.bottom : box.left + box.right) / 2;
-  let best: { id: string; overlap: boolean; gap: number; offset: number } | null = null;
-  for (const box of boxes) {
-    if (box.id === from.id || forward * (along(box) - along(from)) <= 0) continue;
-    const gap = horizontal ? (forward > 0 ? box.left - from.right : from.left - box.right) : (forward > 0 ? box.top - from.bottom : from.top - box.bottom);
-    if (gap < -tolerance) continue;
-    const overlap = (horizontal ? Math.min(box.bottom, from.bottom) - Math.max(box.top, from.top) : Math.min(box.right, from.right) - Math.max(box.left, from.left)) > 0;
-    const candidate = { id: box.id, overlap, gap: Math.max(0, gap), offset: Math.abs(across(box) - across(from)) };
-    if (!best) { best = candidate; continue; }
-    if (candidate.overlap !== best.overlap) { if (candidate.overlap) best = candidate; continue; }
-    if (Math.abs(candidate.gap - best.gap) > tolerance / TIE) { if (candidate.gap < best.gap) best = candidate; continue; }
-    if (candidate.offset < best.offset) best = candidate;
-  }
-  return best?.id ?? null;
-}
-`],
-  ["pane-keys", 52, `
-const UNIT = 1000;
-`],
-  ["pane-keys", 55, `
-export function treeBoxes(tree: TreeNode, box: Omit<PaneBox, 'id'> = { left: 0, top: 0, right: UNIT, bottom: UNIT }): PaneBox[] {
-  if (tree.type === 'leaf') return [{ id: tree.paneId, ...box }];
-  if (tree.dir === 'h') {
-    const mid = box.left + (box.right - box.left) * tree.sizeA;
-    return [...treeBoxes(tree.a, { ...box, right: mid }), ...treeBoxes(tree.b, { ...box, left: mid })];
-  }
-  const mid = box.top + (box.bottom - box.top) * tree.sizeA;
-  return [...treeBoxes(tree.a, { ...box, bottom: mid }), ...treeBoxes(tree.b, { ...box, top: mid })];
-}
-`],
-  ["pane-keys", 131, `
-export function focusNthPane(n: number): boolean {
-  const boxes = soloOn() && app.tree ? treeBoxes(app.tree) : visibleBoxes();
-  const ordered = [...boxes].sort((a, b) => (Math.abs(a.top - b.top) > 1 ? a.top - b.top : a.left - b.left));
-  const id = ordered[n - 1]?.id;
-`],
-  ["pane-keys", 185, `
-const DIR_BY_CODE: Readonly<Record<string, PaneDir>> = {
-  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', KeyH: 'left', KeyL: 'right', KeyK: 'up', KeyJ: 'down',
+const [copy, seed = "1", count = "20000"] = process.argv.slice(2);
+const manifest = {
+  keys: ["src/renderer/pane-keys.ts", "8083ee3568f3076f6da4c29358cded42bb5fa29e6eca66600bfc6facdc7f2746"],
+  drag: ["src/renderer/pane-drag.ts", "0728cbab3778259c9cd990d321feff8c203b064dff5a96599ffec2fa0aae6bc1"],
+  tree: ["src/logic/pane-layout-tree.ts", "e6e6ff11a7a5cdc18319635e830cf0c728f0183fdf009309c9cda56e75b7c9f0"],
 };
-const NTH_BY_LETTER: Readonly<Record<string, number>> = { KeyA: 10, KeyB: 11, KeyC: 12, KeyD: 13, KeyE: 14, KeyF: 15, KeyG: 16 };
-`],
-  ["pane-keys", 199, `
-function leaderAction(event: KeyboardEvent): () => void {
-  // 리더 키 재입력은 수식 검사보다 먼저 본다(리더 키 자체가 수식 조합이다).
-  if (isLeaderKey(event)) return () => { focusLastPane(); };
-  // 그 밖에는 수식 없음 또는 Shift 만 허용한다. Ctrl·Meta·Alt 가 있으면 취소.
-  if (event.ctrlKey || event.metaKey || event.altKey) return () => undefined;
-  const code = event.code;
-  const dir = DIR_BY_CODE[code];
-  if (dir) return () => { if (event.shiftKey) swapDirection(dir); else focusDirection(dir); };
-  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(code);
-  if (digit) return () => { focusNthPane(Number(digit[1])); };
-  const letterNth = NTH_BY_LETTER[code];
-  if (letterNth) return () => { focusNthPane(letterNth); };
-  // ; 를 누르면 직전 칸(리더 키 재입력은 위에서 처리)
-  if (code === 'Semicolon') return () => { focusLastPane(); };
-  if (code === 'KeyZ') return () => { if (panesMany()) zoomFocusedPane(); };
-  if (code === 'KeyX') return () => runCommand('close-pane');
-  if (code === 'KeyS') return () => runCommand(event.shiftKey ? 'split-down' : 'split');
-  if (code === 'Equal') return () => runCommand('equalize-panes');
-  // 다중대화창 세트 다섯 동작(기본 W 개요, ] 다음, [ 이전, Tab 직전, T 새 세트, 설정에서 바꾼 키면 그 키). 명령 처리표의 보일 조건이 없으면 아무 일도 하지 않는다.
-  const setCommand = leaderSetCommandAt(code, event.shiftKey);
-  if (setCommand) return () => runCommand(setCommand);
-  if (code === 'Slash') return () => runCommand('keyboard-cheatsheet');
-  return () => undefined;
-}
-
-function onLeaderKey(event: KeyboardEvent): void {
-  // 리더 대기 중 모달이 떠 있으면 리더를 취소하고 키는 건드리지 않는다.
-  // 명령 팔레트(dialog)도 같이 본다.
-  if (document.querySelector(\`\${MODALS}, dialog[open]\`)) { cancelLeader(); return; }
-  // 수식 키만 눌린 것은 다음 키를 기다린다(Shift+방향을 누르려고 Shift 를 먼저 눌러도 취소되지 않는다).
-  if (isModifierOnlyKey(event.key)) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  // 리더를 시작한 키를 계속 누르고 있을 때 생기는 반복 입력은 삼키기만 한다.
-`],
-  ["pane-drag", 126, `
-function segmentSpecs(split: SplitNode): { id: 'a' | 'b' | 'full'; label: string; style?: Partial<CSSStyleDeclaration> }[] {
-  if (isLocalHVV(split)) {
-    const top = Math.max(5, Math.min(95, ((split.a.sizeA + split.b.sizeA) / 2) * 100));
-    return [
-      { id: 'a', label: panesText('panes.drag.vTop'), style: { top: '0%', height: \`\${top}%\` } },
-      { id: 'b', label: panesText('panes.drag.vBottom'), style: { top: \`\${top}%\`, height: \`\${100 - top}%\` } },
-    ];
-  }
-  if (isLocalVHH(split)) {
-    const left = Math.max(5, Math.min(95, ((split.a.sizeA + split.b.sizeA) / 2) * 100));
-    return [
-      { id: 'a', label: panesText('panes.drag.hLeft'), style: { left: '0%', width: \`\${left}%\` } },
-      { id: 'b', label: panesText('panes.drag.hRight'), style: { left: \`\${left}%\`, width: \`\${100 - left}%\` } },
-    ];
-  }
-  return [{ id: 'full', label: split.dir === 'v' ? panesText('panes.drag.hFull') : panesText('panes.drag.vFull') }];
-}
-
-/**
- * 표시 트리의 분할 하나에 놓는 경계. 끌거나 방향키(Shift는 크게)로 비율을 바꾸고 두 번 누르면 반반으로 돌아간다.
-`],
-  ["pane-drag", 201, `
-function pathToLeaf(tree: TreeNode, paneId: string, path: Side[] = []): Side[] | null {
-  if (tree.type === 'leaf') return tree.paneId === paneId ? path : null;
-  return pathToLeaf(tree.a, paneId, [...path, 'a']) ?? pathToLeaf(tree.b, paneId, [...path, 'b']);
-}
-
-`],
-  ["pane-drag", 214, `
-export function setPaneShare(paneId: string, axis: 'width' | 'height', percent: number): PaneShareResult {
-  if (paneGestureActive()) return { ok: false, reason: 'gesture' };
-  if (!app.tree) return { ok: false, reason: 'missing' };
-  const leafPath = pathToLeaf(app.tree, paneId);
-  if (!leafPath) return { ok: false, reason: 'missing' };
-  const dir: SplitDir = axis === 'height' ? 'v' : 'h';
-  let splitPath: Side[] | null = null;
-  for (let length = leafPath.length - 1; length >= 0; length--) {
-    const candidate = getNodeAtPath(app.tree, leafPath.slice(0, length));
-    if (candidate?.type === 'split' && candidate.dir === dir) { splitPath = leafPath.slice(0, length); break; }
-  }
-  if (!splitPath) return { ok: false, reason: 'missing' };
-  const key = splitPath.join(',');
-  const line = Array.from(document.querySelectorAll<HTMLElement>('.pane-grid .pane-divider')).find(item => item.dataset.path === key && dirOf(item) === dir);
-  const split = line?.parentElement;
-  if (!line || !split?.classList.contains('pane-split')) return { ok: false, reason: 'hidden' };
-  const mins = dividerMins.get(line) ?? [0, 0];
-  const rect = split.getBoundingClientRect();
-  const thick = thickness(line, dir);
-  const range = legalAbsRange(dir, rect, thick, ...mins, keepOf(splitPath));
-  if (!range) return { ok: false, reason: 'range' };
-  const second = leafPath[splitPath.length] === 'b';
-  const wantA = second ? 1 - percent / 100 : percent / 100;
-  const total = dir === 'v' ? rect.height : rect.width;
-  const origin = dir === 'v' ? rect.top : rect.left;
-  const abs = Math.min(range.max, Math.max(range.min, origin + wantA * (total - thick)));
-  const previousA = sizeAt(splitPath);
-  commitSize(line, ratioFromAbs(dir, abs, rect, thick, ...mins));
-  const nowA = sizeAt(splitPath);
-  const share = (value: number) => Math.round((second ? 1 - value : value) * 100);
-  return { ok: true, percent: share(nowA), previous: share(previousA) };
-}
-
-`],
-];
-
-const [copy, seed = "1", count = "100"] = process.argv.slice(2);
-const sources = new Map();
-const pinned = new Map();
-for (const [file, start, literal] of excerpts) {
-  if (!sources.has(file)) {
-    sources.set(file, readFileSync(join(copy, "src/renderer", file + ".ts"), "utf8").split(/\r?\n/));
-  }
-  const expected = literal.slice(1, -1).split("\n");
-  const actual = sources.get(file).slice(start - 1, start - 1 + expected.length);
-  for (let i = 0; i < expected.length; i++) {
-    assert.equal(actual[i], expected[i], file + ".ts:" + (start + i));
-  }
-  pinned.set(file + start, actual.join("\n"));
-}
-const keys = (line) => pinned.get("pane-keys" + line);
-const drag = (line) => pinned.get("pane-drag" + line);
+const sources = Object.fromEntries(Object.entries(manifest).map(([key, [file, digest]]) => {
+  const blob = readFileSync(join(copy, file));
+  assert.equal(createHash("sha256").update(blob).digest("hex"), digest, file);
+  return [key, blob.toString("utf8").split("\n")];
+}));
+const cut = (key, start, end) => sources[key].slice(start - 1, end).join("\n");
+const keys = (start, end) => cut("keys", start, end);
+const drag = (start, end) => cut("drag", start, end);
+const treeCut = (start, end) => cut("tree", start, end);
+const shareSource = drag(212, 265);
 const compiled = new Map();
 function evaluate(source, args = {}) {
   const names = Object.keys(args).join(",");
@@ -186,10 +30,14 @@ function evaluate(source, args = {}) {
   }
   return compiled.get(key)(...Object.values(args));
 }
-const core = evaluate([keys(23), keys(30), keys(52), keys(55), keys(185), drag(201),
-  "return {EDGE_TOLERANCE,TIE,UNIT,nearestPane,treeBoxes,DIR_BY_CODE,NTH_BY_LETTER,pathToLeaf};"].join("\n"));
+const treeCore = evaluate([
+  treeCut(16, 21), treeCut(31, 60), treeCut(125, 134), treeCut(224, 239), treeCut(409, 427),
+  "return {clampRatioMinPx, getNodeAtPath, setSizeAtPath, treeRequiredWidth, treeRequiredHeight, pathToLeaf, boxAtPath};",
+].join("\n"));
+const core = evaluate([keys(23, 24), keys(30, 50), keys(52, 52), keys(55, 63), keys(185, 188),
+  "return {EDGE_TOLERANCE,TIE,UNIT,nearestPane,treeBoxes,DIR_BY_CODE,NTH_BY_LETTER};"].join("\n"));
 // Lines 133–134 take the host-provided visible boxes and select an ID.
-const focusNth = (boxes, n) => evaluate(keys(131).split("\n").slice(2).join("\n") + "\nreturn id;", {boxes, n});
+const focusNth = (boxes, n) => evaluate(keys(133, 134) + "\nreturn id;", {boxes, n});
 const dirs = ["", "left", "right", "up", "down"];
 const keysCode = ["", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyH", "KeyL", "KeyK", "KeyJ",
   ..."ABCDEFGZSX".split("").map(c => "Key" + c), "Equal", "Slash", "Semicolon", "BracketLeft", "Tab",
@@ -199,7 +47,7 @@ const command = {"close-pane": 6, split: 7, "split-down": 8, "equalize-panes": 9
 const leader = (code, flags, set) => {
   const [again, ctrlKey, metaKey, altKey, shiftKey, many] = flags;
   let result = [0, 0];
-  evaluate(keys(199).split("\n").slice(0, 24).join("\n") + "\nleaderAction(event)();", {
+  evaluate(keys(199, 222) + "\nleaderAction(event)();", {
     ...core, event: {code, ctrlKey, metaKey, altKey, shiftKey},
     isLeaderKey: () => again, panesMany: () => many,
     focusLastPane: () => { result = [1, 0]; },
@@ -213,15 +61,15 @@ const leader = (code, flags, set) => {
   return result;
 };
 const segments = (dir, hvv, vhh, a, b) =>
-  evaluate(drag(126).split("\n").slice(0, 17).join("\n") + "\nreturn segmentSpecs(split);", {
+  evaluate(drag(130, 146) + "\nreturn segmentSpecs(split);", {
     split: {dir, a: {sizeA: a}, b: {sizeA: b}},
     isLocalHVV: () => hvv, isLocalVHH: () => vhh, panesText: text => text,
   });
 
 const cases = [];
 const encode = x => typeof x === "boolean" ? Number(x) : Object.is(x, -0) ? "-0" : x;
-function add(op, input, expected, kd = null, spec = expected) {
-  cases.push({op, input: [op, ...input.map(encode)].join(" "), expected: expected.map(encode),
+function add(op, input, expected, kd = null, spec = expected, label = op) {
+  cases.push({op, label, input: [op, ...input.map(encode)].join(" "), expected: expected.map(encode),
               kd, spec: spec.map(encode)});
 }
 let state = Number(seed) >>> 0;
@@ -295,7 +143,7 @@ function treeCases(tree, target) {
   const leaves = rows.flatMap((row, index) => row[0] === 0 ? [index] : []);
   add("tree", input, [boxes.length, ...boxes.flatMap((b, i) =>
     [leaves[i], hex(b.id), b.left, b.top, b.right, b.bottom])]);
-  const path = core.pathToLeaf(tree, target);
+  const path = treeCore.pathToLeaf(tree, target);
   add("path", [hex(target), ...input], [path?.length ?? -1, ...(path ?? []).map(side => side === "a" ? 0 : 1)]);
 }
 add("tree", [0], [0]);
@@ -335,15 +183,16 @@ function share(tree, target, axis, gesture, visible, hasRange, percent, previous
   const rect = {width: 103, height: 202, left: 7, top: -5};
   const thick = 3;
   const range = signedZero ? {min: 0, max: -0} : {min: 20, max: 80};
-  const path = tree ? core.pathToLeaf(tree, target) : null;
+  const path = tree ? treeCore.pathToLeaf(tree, target) : null;
   // Host answers used by the ports. The original function owns the loop and decision.
   const answers = path?.map((_, length) => path.slice(0, length).reduce((node, side) => node[side], tree).dir) ?? [];
   let chosen;
   let absolute;
   let before = true;
-  const result = evaluate(drag(214) + "\nreturn setPaneShare(paneId, axis, percent);", {
-    paneId: target, axis, percent, app: {tree}, pathToLeaf: core.pathToLeaf, paneGestureActive: () => gesture,
-    getNodeAtPath: (root, prefix) => prefix.reduce((node, side) => node[side], root),
+  const result = evaluate(shareSource + "\nreturn setPaneShare(paneId, axis, percent);", {
+    paneId: target, axis, percent, app: {tree}, pathToLeaf: treeCore.pathToLeaf, paneGestureActive: () => gesture,
+    getNodeAtPath: treeCore.getNodeAtPath, paneGridBox: () => visible ? {visible: true} : null,
+    dividerPx: () => thick,
     document: {querySelectorAll: () => {
       if (!visible) return [];
       return answers.map((_, i) => ({dataset: {path: path.slice(0,i).join(",")},
@@ -374,6 +223,130 @@ share(shareTree,"a","width",false,true,true,0,.125,-.001,true);
 share(shareTree,"a","width",false,true,true,0,.125,-.001);
 order([box("a", 2, 0), box("b", 1, .75), box("c", 0, 1.5)], 2);
 
+function splitEntries(tree, path = [], entries = []) {
+  if (tree?.type === "split") {
+    entries.push({key: path.join(","), size: tree.sizeA});
+    splitEntries(tree.a, [...path, "a"], entries);
+    splitEntries(tree.b, [...path, "b"], entries);
+  }
+  return entries;
+}
+
+function shareDecision(label, tree, target, axis, percent, options = {}) {
+  const {gesture = false, grid = {width: 1300, height: 900, visible: false},
+    line = true, parent = true, hasRange = true, gap = 1} = options;
+  const dir = axis === "height" ? "v" : "h";
+  const axisCode = Number(dir === "v") + 1;
+  const mode = grid ? (grid.visible ? 1 : 2) : 0;
+  const path = tree ? treeCore.pathToLeaf(tree, target) : null;
+  const entries = splitEntries(tree);
+  const rect = {width: 1100, height: 800, left: 7, top: -5};
+  const range = {min: 250, max: 650};
+  const app = {tree};
+  const steps = (path ?? []).map((side, i) => {
+    const prefix = path.slice(0, i);
+    const node = treeCore.getNodeAtPath(tree, prefix);
+    const box = mode === 1 ? rect : grid && treeCore.boxAtPath(tree, prefix, grid, gap);
+    return {side, node, box, key: prefix.join(","), slot: entries.findIndex(entry => entry.key === prefix.join(",")),
+      minWidthA: treeCore.treeRequiredWidth(node.a, gap), minWidthB: treeCore.treeRequiredWidth(node.b, gap),
+      minHeightA: treeCore.treeRequiredHeight(node.a, gap), minHeightB: treeCore.treeRequiredHeight(node.b, gap)};
+  });
+  let chosen = -1;
+  let absolute = 0;
+  let reasonMode = 0;
+  let observedAxis = 0;
+  let minA = 0;
+  let minB = 0;
+  let lastRatio;
+  const effects = [];
+  const lines = steps.map(step => ({
+    dataset: {path: step.key, dir: step.node.dir},
+    parentElement: {classList: {contains: name => parent && name === "pane-split"},
+      getBoundingClientRect: () => rect},
+  }));
+  const minima = new Map(lines.map((item, i) => {
+    const step = steps[i];
+    return [item, dir === "h" ? [step.minWidthA, step.minWidthB] : [step.minHeightA, step.minHeightB]];
+  }));
+  const observedRatio = (direction, value, total, thickness, a, b) => {
+    observedAxis = direction === "v" ? 2 : 1;
+    minA = a;
+    minB = b;
+    lastRatio = treeCore.clampRatioMinPx(direction, value, total, thickness, a, b);
+    return lastRatio;
+  };
+  const result = evaluate(shareSource + "\nreturn setPaneShare(paneId, axis, percent);", {
+    paneId: target, axis, percent, app, ...treeCore,
+    paneGestureActive: () => gesture,
+    getNodeAtPath(root, prefix) {
+      const node = treeCore.getNodeAtPath(root, prefix);
+      if (chosen < 0 && node?.type === "split" && node.dir === dir) chosen = prefix.length;
+      return node;
+    },
+    paneGridBox() { reasonMode = mode; return grid; },
+    dividerPx: () => gap,
+    document: {querySelectorAll: () => line ? lines : []},
+    dirOf: item => item.dataset.dir,
+    dividerMins: minima, thickness: () => gap, keepOf: () => undefined,
+    legalAbsRange: () => hasRange ? range : null,
+    sizeAt: prefix => treeCore.getNodeAtPath(app.tree, prefix).sizeA,
+    ratioFromAbs(direction, abs, bounds, thickness, a, b) {
+      absolute = abs;
+      const vertical = direction === "v";
+      const total = vertical ? bounds.height : bounds.width;
+      const origin = vertical ? bounds.top : bounds.left;
+      const gapPx = Math.max(0, thickness);
+      return total > 0 ? observedRatio(direction, (abs - origin + gapPx) / (total + gapPx),
+                                       total, gapPx, a, b) : 0.5;
+    },
+    commitSize(item, ratio) {
+      effects.push(1);
+      const prefix = item.dataset.path ? item.dataset.path.split(",") : [];
+      app.tree = treeCore.setSizeAtPath(app.tree, prefix, ratio);
+    },
+    clampRatioMinPx: observedRatio,
+    applyTreeSizes(updated) { effects.push(2); app.tree = updated; },
+    sizeCommitted() { effects.push(3); },
+  });
+  const codes = {gesture: 1, missing: 2, hidden: 3, range: 4};
+  const side = chosen < 0 ? 0 : path[chosen] === "b" ? 2 : 1;
+  const status = result.ok ? 0 : codes[result.reason];
+  const outcome = result.ok ? [result.previous, result.percent, lastRatio, absolute, minA, minB] : [];
+  add("decision", [
+    axisCode, gesture, percent, mode, line, parent, hasRange, gap, range.min, range.max,
+    steps.length, ...steps.flatMap(step => [
+      step.node.dir === "v" ? 2 : 1, step.side === "b" ? 2 : 1, step.slot,
+      step.box?.width ?? 0, step.box?.height ?? 0, step.box?.left ?? 0, step.box?.top ?? 0,
+      step.minWidthA, step.minWidthB, step.minHeightA, step.minHeightB,
+    ]),
+    entries.length, ...entries.map(entry => entry.size),
+  ], [status, chosen, side, reasonMode, observedAxis, ...outcome,
+    effects.length, ...effects, ...splitEntries(app.tree).map(entry => entry.size)],
+  null, undefined, label);
+}
+
+const unequal = split("h", .5, leaf("a"), split("h", .5, leaf("b"), leaf("c")));
+for (const [label, tree, target, axis, percent, options] of [
+  ["no-grid", shareTree, "d", "width", 40, {grid: null}],
+  ["visible-no-divider", shareTree, "d", "width", 40, {grid: {visible: true}, line: false}],
+  ["visible-wrong-parent", shareTree, "d", "width", 40, {grid: {visible: true}, parent: false}],
+  ["visible-no-range", shareTree, "d", "width", 40, {grid: {visible: true}, hasRange: false}],
+  ["visible-commit", shareTree, "c", "width", 40, {grid: {visible: true}}],
+  ["visible-height-side-b", shareTree, "d", "height", 60, {grid: {visible: true}}],
+  ["hidden-nested-width-a", shareTree, "c", "width", 85, {grid: {width: 2600, height: 1000}}],
+  ["hidden-nested-width-b", shareTree, "d", "width", 36, {grid: {width: 2600, height: 1000}}],
+  ["hidden-nested-height-a", shareTree, "b", "height", 62, {}],
+  ["hidden-nested-height-b", shareTree, "d", "height", 62, {}],
+  ["one-pixel-too-small", unequal, "a", "width", 40, {grid: {width: 721, height: 850}}],
+  ["exact-minimum-sum", unequal, "a", "width", 40, {grid: {width: 722, height: 850}}],
+  ["hidden-percent-out-of-range", unequal, "a", "width", -25, {}],
+  ["hidden-unchanged", unequal, "a", "width", 50, {}],
+  ["ratio-changes-rounded-share-unchanged", unequal, "a", "width", 50.4, {}],
+  ["gesture-before-missing-tree", null, "missing", "width", 40, {gesture: true, grid: null}],
+  ["missing-path-before-grid", shareTree, "missing", "height", 60, {grid: null}],
+  ["missing-axis", split("h", .5, leaf("a"), leaf("b")), "a", "height", 40, {}],
+]) shareDecision(label, tree, target, axis, percent, options);
+
 function randomTree(n, i = 0) {
   if (n === 1) return leaf("pane" + i);
   const left = 1 + rand(n - 1);
@@ -389,5 +362,11 @@ for (let i = 0; i < Number(count); i++) {
   const target = "pane"+rand(15);
   treeCases(tree,target);
   share(tree,target,rand(2) ? "height" : "width",false,true,true,rand(241)-60,rand(101)/100,rand(101)/100);
+  const gridMode = rand(3);
+  shareDecision("seeded-" + i, tree, target, rand(2) ? "height" : "width", rand(241)-60, {
+    grid: gridMode === 0 ? null : {width: 200 + rand(2000), height: 100 + rand(1500), visible: gridMode === 1},
+    gesture: rand(20) === 0, line: rand(8) !== 0, parent: rand(8) !== 0, hasRange: rand(8) !== 0,
+    gap: rand(8),
+  });
 }
 process.stdout.write(JSON.stringify(cases));
