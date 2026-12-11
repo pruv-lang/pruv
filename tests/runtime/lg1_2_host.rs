@@ -35,3 +35,5 @@ pub fn points(present: bool) -> Vec<Pt> {
         Vec::new()
     }
 }
+
+pub fn measure(n: &mut i64) -> f64 { *n = 7; 1.5 }

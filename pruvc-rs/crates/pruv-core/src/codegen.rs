@@ -4128,6 +4128,12 @@ impl<'a> Gen<'a> {
                     return Ok(format!("{}({}, {})", f, self.c(arg(a, 0)?)?, self.c(arg(a, 1)?)?));
                 }
                 if n == "len" {
+                    if let Expr::Call(old) = arg(a, 0)? {
+                        if let Some((_, i)) = &old.old {
+                            let length = format!("pruv_old_len_{i}");
+                            if self.vars.contains_key(&length) { return Ok(format!("({length} as i128)")); }
+                        }
+                    }
                     return Ok(format!("({}.len() as i128)", self.carr(arg(a, 0)?)?));
                 }
                 if n == "sorted" {
@@ -7394,17 +7400,29 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
         }
         if ens {
-            let mut snapshots = std::collections::BTreeSet::new();
+            // Count direct len(old(v)) uses separately. Mixed uses still need the full value.
+            let mut uses = std::collections::BTreeMap::<usize, (usize, usize)>::new();
             for e in &f.ensures {
                 crate::foreign_shim::walk_expr(e, &mut |node| {
                     if let crate::foreign_shim::Node::Expr(Expr::Call(call)) = node {
-                        if let Some((_, index)) = &call.old { snapshots.insert(*index); }
+                        if let Some((_, index)) = &call.old { uses.entry(*index).or_default().0 += 1; }
+                        if call.name == "len" {
+                            if let [Expr::Call(arg)] = call.args.as_slice() {
+                                if let Some((_, index)) = &arg.old { uses.entry(*index).or_default().1 += 1; }
+                            }
+                        }
                     }
                 });
             }
-            for i in snapshots {
-                self.vars.insert(format!("pruv_old_{i}"), f.params[i].ty.clone());
-                body.push(format!("let pruv_old_{i} = (*{}).clone();", f.params[i].name));
+            for (i, (total, lengths)) in uses {
+                let p = &f.params[i];
+                if total == lengths && GType::from_key(&p.ty).is_vector() {
+                    self.vars.insert(format!("pruv_old_len_{i}"), "usize".into());
+                    body.push(format!("let pruv_old_len_{i} = {}.len();", p.name));
+                } else {
+                    self.vars.insert(format!("pruv_old_{i}"), p.ty.clone());
+                    body.push(format!("let pruv_old_{i} = (*{}).clone();", p.name));
+                }
             }
         }
         let args = join_map(&f.params, ", ", |p| p.name.clone());

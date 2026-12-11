@@ -1237,6 +1237,7 @@ must_reject|tests/must_reject/lang41_nonconst_float.pruv	1 case: obl=0 1	default
 must_reject|tests/must_reject/lang41_width_shift.pruv	1 case: obl=1 1	default=263115702f7d
 must_reject|tests/must_reject/lang42_host_inout_alias.pruv	1 case: obl=0 1	default=b8056df32b92
 must_reject|tests/must_reject/lang42_host_inout_havoc.pruv	1 case: obl=1 1	default=78109383db99
+must_reject|tests/must_reject/lang42_host_post_domain.pruv	1 case: obl=1 1	default=082c4c5e13d3
 must_reject|tests/must_reject/lang42_host_readonly.pruv	1 case: obl=0 1	default=4c7751fa5ddd
 must_reject|tests/must_reject/lang42_host_take_twice.pruv	1 case: obl=0 1	default=184c35e53f23
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade

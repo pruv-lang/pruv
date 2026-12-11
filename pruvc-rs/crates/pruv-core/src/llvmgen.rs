@@ -15565,7 +15565,7 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 // SD-LANG-37 R-6z1-7e: an Option / Result of scalars may be the result next to f64 arguments
                 (f.ret == "unit" || crate::foreign::trusted_value(&f.ret)
                     || crate::foreign::scalar_opt_result(&crate::gtype::GType::from_key(&f.ret)))
-                    && f.params.iter().all(|p| !p.take && p.mode_pos.is_none() && (crate::foreign::trusted_value(&p.ty)
+                    && f.params.iter().all(|p| !p.take && (p.mode_pos.is_none() || crate::intwidth::of(&p.ty).is_some()) && (crate::foreign::trusted_value(&p.ty)
                         || matches!(p.ty.as_str(), "str" | "array" | "array_u8" | "array_u16" | "array_bool")))
             } else if host && prog.raw_entries.as_deref() == Some("c") {
                 (scalar(&f.ret) || f.ret == "unit") && f.params.iter().all(|p| !p.take && (

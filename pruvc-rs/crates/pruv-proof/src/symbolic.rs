@@ -9234,6 +9234,15 @@ impl<'a> FnVerifier<'a> {
     fn run_foreign(&mut self, st: &mut State) -> R<()> {
         let f = self.f.ok_or_else(|| "no function".to_string())?;
         let mut env = st.env.clone();
+        for p in f.params.iter().filter(|p| p.mode_pos.is_some()) {
+            let ty = Ty::from_name(&p.ty);
+            let final_value = self.try_fresh(&p.name, &ty)?;
+            if let Some(wf) = self.wf_of_val(&ty, &final_value)? {
+                st.pc.push(wf);
+            }
+            env.set(&old_key(&p.name), st.env.get(&p.name).clone());
+            env.set(&p.name, final_value);
+        }
         let rty = Ty::from_name(&f.ret);
         if rty != Ty::Unit {
             let res = self.try_fresh("result", &rty)?;

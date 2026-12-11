@@ -1317,6 +1317,7 @@ must_reject|must_reject/lang41_nonconst_float.pruv	2 cases: exit 2	llvm=5ba14750
 must_reject|must_reject/lang41_width_shift.pruv	2 cases: exit 2	llvm=dbdd2449ab80	rust=dbdd2449ab80
 must_reject|must_reject/lang42_host_inout_alias.pruv	2 cases: exit 2	llvm=eb3e053391a9	rust=eb3e053391a9
 must_reject|must_reject/lang42_host_inout_havoc.pruv	2 cases: exit 2	llvm=5e6f81dd254f	rust=5e6f81dd254f
+must_reject|must_reject/lang42_host_post_domain.pruv	2 cases: exit 2	llvm=025a1c1ce499	rust=025a1c1ce499
 must_reject|must_reject/lang42_host_readonly.pruv	2 cases: exit 2	llvm=c39577838066	rust=c39577838066
 must_reject|must_reject/lang42_host_take_twice.pruv	2 cases: exit 2	llvm=e422af31bc38	rust=e422af31bc38
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a

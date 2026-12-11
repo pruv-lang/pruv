@@ -2,7 +2,7 @@
 struct Cell { value: i64 }
 
 trusted rust fn swap_vectors(inout left: Vec<i64>, inout right: Vec<i64>) -> ()
-  ensures true
+  ensures len(left) == len(old(right)) && len(right) == len(old(left))
   = "::std::mem::swap";
 trusted rust fn swap_cells(inout left: Cell, inout right: Cell) -> ()
   ensures true
