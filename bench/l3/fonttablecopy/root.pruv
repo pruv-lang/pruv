@@ -1,0 +1,22 @@
+pub fn copy_table_chunk(table_start: usize, inout table: [u8], chunk_start: usize, chunk: [u8]) -> ()
+    requires len(table) <= 8388608
+    requires table_start <= 134217728 - usize(len(table))
+    requires chunk_start <= 18446744073709551615 - usize(len(chunk))
+    ensures len(table) == old(len(table))
+    ensures forall k in 0..len(table):
+        (chunk_start <= table_start + usize(k) &&
+         table_start + usize(k) < chunk_start + usize(len(chunk))) ==>
+        table[k] == chunk[i64(table_start + usize(k) - chunk_start)]
+    ensures forall k in 0..len(table):
+        (table_start + usize(k) < chunk_start ||
+         table_start + usize(k) >= chunk_start + usize(len(chunk))) ==>
+        table[k] == old(table)[k]
+{
+    let from: usize = if table_start > chunk_start { table_start } else { chunk_start };
+    let table_end: usize = table_start + usize(len(table));
+    let chunk_end: usize = chunk_start + usize(len(chunk));
+    let to: usize = if table_end < chunk_end { table_end } else { chunk_end };
+    if from < to {
+        copy_range(inout table, i64(from - table_start), chunk, i64(from - chunk_start), i64(to - from));
+    }
+}
