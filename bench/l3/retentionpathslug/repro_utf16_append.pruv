@@ -1,0 +1,12 @@
+// A pending low surrogate does not advance index(unit).
+pub fn append_per_unit(path: str) -> String ! alloc
+  requires len(path) <= 16
+{
+  let mut out: String = string_new();
+  for unit in path.encode_utf16()
+    invariant len(out) <= index(unit)
+  {
+    out = string_push_char(move out, '-');
+  }
+  return move out;
+}
