@@ -30,6 +30,17 @@ def check(work, compiler):
                 in lines), target
         # Single-buffer length bound: 2^40 is accepted, anything above (or negative, as unsigned) is not.
         assert "  %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776" in lines, target
+        # The record is shared; each signature independently chooses its output layout.
+        mixed = ROOT / "tests/spec/g13_2_result_record_enum_err_mixed.pruv"
+        subprocess.run([compiler, mixed, "--backend", "llvm", "--emit", "ll",
+                        "--target", target, "-o", ir], check=True)
+        contents = ir.read_text()
+        for suffix in ("", "__typed"):
+            def wrapper(name):
+                start = contents.index(f"define void @pruv_abi_{name}{suffix}(")
+                return contents[start:contents.index("\n}", start)]
+            assert "zext i32" in wrapper("old_tail")
+            assert "store %pruv_t_LogTail %result.value, ptr %out" in wrapper("new_tail")
     for flags in ([], ["--trust-callers"]):
         subprocess.run(emit + flags, check=True)
         subprocess.run(["clang", "-O2", "-DPRUV_COUNT_ALLOCS", ir, ROOT / "pruvc/runtime.c",

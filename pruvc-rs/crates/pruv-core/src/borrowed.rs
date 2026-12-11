@@ -389,8 +389,10 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         // from its direct read `[u16]` parameters; every other position stays banned.
         let host_view = host && f.tparams.is_empty() && f.foreign.is_none()
             && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>" | "@ref<array_u16>");
+        let host_text = host && f.foreign.is_none() && f.tparams.is_empty()
+            && prog.raw_entries.as_deref() != Some("c") && f.params.iter().all(|p| p.mode_pos.is_none());
         for p in &mut f.params {
-            if permitted && !p.take && p.mode_pos.is_none() && is_option_str_view(&p.ty) {
+            if (permitted || host_text) && !p.take && p.mode_pos.is_none() && is_option_str_view(&p.ty) {
                 continue;
             }
             if let Some(ty) = key_table_type(&p.ty) {

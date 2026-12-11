@@ -1,1 +1,1 @@
-{"run": {"backends": ["rust"], "exit": 0, "stdout_lines": ["ok:u:m1+u:true:true err:models err:address true true 0 true"]}}
+{"run": {"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["ok:u:m1+u:true:true err:models err:address true true 0 true"]}}
