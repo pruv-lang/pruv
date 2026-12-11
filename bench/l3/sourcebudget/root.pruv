@@ -1,0 +1,88 @@
+// Lair fc7754176, source-budget.ts:7-8,11-22 and records.ts:7-9.
+pub struct Context { max: f64, tokens: f64 }
+pub struct Execution { engine: String, account: Option<String> }
+pub struct Turn { execution: Option<Execution>, context: Option<Context> }
+pub struct Binding { slot: String, thread_id: Option<String> }
+pub enum Note { Unknown, Known(room: f64, chars: f64) }
+pub enum Wire { Unknown, Known(room: f64, chars: f64) }
+pub struct Budget { chars: f64, known: bool, note: Note, wire: Wire }
+
+pub fn thread_slot(engine: str, account: Option<String>) -> String ! alloc
+  requires len(engine) <= 549755813887
+  requires is_some(account) ==> len(some_val(account)) <= 549755813888
+  ensures len(result) >= len(engine)
+  ensures !is_some(account) ==> string_eq(result, engine)
+{
+  let mut slot: String = string_from(engine);
+  if let Some(id) = account {
+    if len(id) != 0 {
+      slot = string_push_str(move slot, ":");
+      slot = string_push_str(move slot, id);
+    }
+  }
+  return move slot;
+}
+
+fn has_thread(bindings: Vec<Binding>, slot: str) -> bool {
+  for index in 0..len(bindings) {
+    let binding: ref Binding = vec_get::<Binding>(bindings, index);
+    if string_eq(binding.slot, slot) {
+      if let Some(id) = binding.thread_id {
+        return len(id) != 0;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+fn last_context(prior: Vec<Turn>, slot: str) -> Option<Context> ! alloc
+  requires forall i in 0..len(prior): is_some(prior[i].execution) ==> len(some_val(prior[i].execution).engine) <= 549755813887 && (is_some(some_val(prior[i].execution).account) ==> len(some_val(some_val(prior[i].execution).account)) <= 549755813888) {
+  let mut index: usize = len(prior);
+  while index > 0
+    invariant index <= len(prior)
+    decreases index
+  {
+    index = index - 1;
+    let turn: ref Turn = vec_get::<Turn>(prior, index);
+    if let Some(context) = turn.context {
+      if let Some(exec) = turn.execution {
+        if string_eq(thread_slot(exec.engine, exec.account), slot) {
+          return Some(context);
+        }
+      }
+    }
+  }
+  return None;
+}
+
+pub fn source_budget(temporary: bool, bindings: Vec<Binding>, slot: str, prior: Vec<Turn>) -> Budget ! alloc
+  requires forall i in 0..len(prior): is_some(prior[i].execution) ==> len(some_val(prior[i].execution).engine) <= 549755813887 && (is_some(some_val(prior[i].execution).account) ==> len(some_val(some_val(prior[i].execution).account)) <= 549755813888)
+  ensures !result.known ==> result.chars == 40000.0 && is_variant(result.note, Note::Unknown) && is_variant(result.wire, Wire::Unknown)
+  ensures result.known ==> is_variant(result.note, Note::Known) && is_variant(result.wire, Wire::Known)
+  ensures temporary ==> !result.known
+{
+  let mut context: Option<Context> = None;
+  if !temporary && has_thread(bindings, slot) {
+    context = last_context(prior, slot);
+  }
+  return budget_for_context(context);
+}
+
+fn budget_for_context(context: Option<Context>) -> Budget
+  ensures result.known == (is_some(context) && some_val(context).max > 0.0 && some_val(context).tokens >= 0.0)
+  ensures !result.known ==> result.chars == 40000.0 && is_variant(result.note, Note::Unknown) && is_variant(result.wire, Wire::Unknown)
+  ensures result.known ==> is_variant(result.note, Note::Known) && is_variant(result.wire, Wire::Known)
+  ensures is_variant(result.note, Note::Known) && !f64_is_nan(result.chars) ==> variant_field(result.note, Note::Known, chars) == result.chars
+  ensures is_variant(result.wire, Wire::Known) && !f64_is_nan(result.chars) ==> variant_field(result.wire, Wire::Known, chars) == result.chars
+{
+  if let Some(ctx) = context {
+    if ctx.max > 0.0 && ctx.tokens >= 0.0 {
+      let room: f64 = f64_floor(ctx.max - ctx.tokens - ctx.max * 0.25);
+      let chars: f64 = if room <= 0.0 { 0.0 } else if room > 80000.0 { 80000.0 } else { room };
+      let display_room: f64 = if room <= 0.0 { 0.0 } else { room };
+      return Budget { chars: chars, known: true, note: Note::Known(display_room, chars), wire: Wire::Known(display_room, chars) };
+    }
+  }
+  return Budget { chars: 40000.0, known: false, note: Note::Unknown, wire: Wire::Unknown };
+}
