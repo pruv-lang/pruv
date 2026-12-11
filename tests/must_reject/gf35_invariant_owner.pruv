@@ -1,6 +1,6 @@
 struct Bounded { n: i64, invariant valid(n) }
-fn read(value: Bounded) -> i64 { return value.n; }
-fn valid(n: i64) -> bool {
+fn read(value: Bounded) -> i64 ensures result == value.n { return value.n; }
+fn valid(n: i64) -> bool ensures result {
   let value: Bounded = Bounded { n: n };
   return read(value) == n;
 }

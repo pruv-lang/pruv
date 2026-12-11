@@ -1,0 +1,1 @@
+fn f(a: [f64]) -> i64 { let mut x: i64 = len(a); return x; } fn g(a: [f64]) -> i64 ensures result == f(a) { return f(a); }

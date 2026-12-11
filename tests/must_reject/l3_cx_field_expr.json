@@ -1,1 +1,1 @@
-{"stage": "type", "code": "call_in_contract", "line": 4, "col": 31, "message": "function mk cannot be expanded in a contract: it does not return bool or i64"}
+{"stage": "type", "code": "call_in_contract", "line": 4, "col": 30, "message": "function mk cannot be expanded in a contract: it does not return bool or i64"}

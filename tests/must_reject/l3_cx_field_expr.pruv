@@ -1,5 +1,4 @@
-// P06 contract expansion reject: a field read is expandable (R03L) but its base call returns a struct
+// A field read expands, but its base cannot be a struct-valued contract call.
 struct P { x: i64 }
 fn mk(x: i64) -> P { return P { x: x }; }
-fn p(x: i64) -> bool { return mk(x).x > 0; }
-fn f(x: i64) -> i64 requires p(x) { return x; }
+fn f(x: i64) -> i64 requires mk(x).x > 0 { return x; }

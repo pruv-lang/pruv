@@ -339,8 +339,9 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     under the application's guard, is a `verify/contract_domain` obligation (like `is_some` before `some_val`), and it
     stays one even when the body folds to a constant; a run-time check evaluates `R` once (also for a `bool` callee).
     An argument keeps its own contract domain even when the expanded body reads it only in an unselected branch: it is evaluated
-    first (an integer or `bool` argument), and an unread argument of another type that is not a plain name or
-    literal is `type/call_in_contract`. With `--no-verify` a host-entry run-time check that reaches the
+    first (an integer or `bool` argument). Field reads from total values and constructors with total operands
+    are always defined. Other potentially undefined non-scalar arguments without a guaranteed read are
+    `type/call_in_contract`. With `--no-verify` a host-entry run-time check that reaches the
     application outside `R` stops with `pruv: requires undefined` (exit 101) on both back ends. A code call proves `R`
     first, so it gets the body fact too (R-6-1), except a `bool` callee whose body calls a bit builtin: it keeps only
     its written `ensures` as before (GAPFIX-14b-FIX: `lex::ascii_block`'s bit-vector fact made `validate_utf8`'s loop
@@ -395,7 +396,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   - R-6-2h **Ensures symbols for loop and recursive functions** (GAPFIX-14b S5, 2026-12-09; LGCF-E1, LMAPJQ-E1,
     LMAPSD-G2). A function that cannot be expanded (a loop, a recursive call, a statement outside R-6-2) may still be
     called in a contract when it has no type parameters, no effects, no `cost` clause, no `inout`/`take` parameter,
-    takes only integer, `bool`, `str`, supported slice (including `[f64]`) or `Vec<String>` parameters and returns
+    takes only integer, `bool`, `str`, `[i64]`, `[u8]`, `[u16]`, `[bool]` or `Vec<String>` parameters and returns
     `bool` or an integer of at most 64 bits. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
     its type's range and F's `requires` holds, so the symbol is in the result type's range and F's `ensures` holds
     with `result` the symbol" (a fact over a quantifier binder stays under that quantifier). Each application proves
@@ -410,7 +411,8 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [requires](tests/spec/g14b_5_loop_fn_requires_unproved.pruv), [ensures only](tests/spec/g14b_5_loop_fn_weak.pruv),
     [argument range](tests/must_reject/g14b_5_loop_fn_arg_range.pruv),
     [assert cycle](tests/must_reject/g14b_5_loop_fn_assert_cycle.pruv),
-    [own contract](tests/must_reject/g14b_5_loop_fn_self.pruv), [effect](tests/must_reject/g14b_5_loop_fn_effect.pruv),
+    [conditional arguments](tests/spec/gf35_total_args.pruv), [predicate owner](tests/spec/gf35_pred_owner.pruv),
+    [float slice](tests/must_reject/gf35_float_symbol.pruv), [own contract](tests/must_reject/g14b_5_loop_fn_self.pruv), [effect](tests/must_reject/g14b_5_loop_fn_effect.pruv),
     [inout](tests/must_reject/g14b_5_loop_fn_inout.pruv), [runtime](tests/runtime/g14b_rt_contract_calls.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
