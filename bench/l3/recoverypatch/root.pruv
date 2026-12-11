@@ -1,0 +1,46 @@
+pub enum Engine { Codex, Claude, Grok, Agy, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub struct Step { engine: Engine, model: String, account: Option<String> }
+pub struct Target { engine: Engine, model: String }
+
+fn same_account(left: Option<String>, right: Option<String>) -> bool {
+    match left {
+        Some(account) => {
+            match right {
+                Some(other) => { return string_eq(account, other); }
+                None => { return false; }
+            }
+        }
+        None => {
+            match right {
+                Some(_) => { return false; }
+                None => { return true; }
+            }
+        }
+    }
+}
+
+pub fn removal_index(order: Vec<Step>, target: Target) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(order)
+{
+    let n: usize = usize(len(order));
+    let mut first: Option<usize> = None;
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n
+      invariant is_some(first) ==> some_val(first) < i
+      decreases n - i
+    {
+        let step: ref Step = vec_get::<Step>(order, i64(i));
+        if step.engine == target.engine && string_eq(step.model, target.model) {
+            if let Some(at) = first {
+                if !same_account(step.account, vec_get::<Step>(order, i64(at)).account) {
+                    return None;
+                }
+            } else {
+                first = Some(i);
+            }
+        }
+        i = i + 1;
+    }
+    return first;
+}
