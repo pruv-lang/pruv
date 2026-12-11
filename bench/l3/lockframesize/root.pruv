@@ -1,0 +1,45 @@
+pub struct FrameSize { width: i64, height: i64 }
+
+// Isolate the unary rounding proof from the two-variable scale query.
+lemma fn rounded_range(scaled: f64) -> ()
+  requires 0.0 <= scaled && scaled <= 2147483647.0
+  ensures 2.0 <= f64_max(f64_floor(scaled / 2.0) * 2.0, 2.0)
+  ensures f64_max(f64_floor(scaled / 2.0) * 2.0, 2.0) <= 2147483648.0
+{
+}
+
+pub fn frame_size(width: i64, height: i64, max_width: i64, max_height: i64) -> FrameSize
+  requires 0 <= width && width <= 2147483647
+  requires 0 <= height && height <= 2147483647
+  requires 0 <= max_width && max_width <= 2147483647
+  requires 0 <= max_height && max_height <= 2147483647
+  ensures result.width >= 2
+  ensures result.height >= 2
+{
+  let sw: f64 = f64_max(f64(width), 2.0);
+  let sh: f64 = f64_max(f64(height), 2.0);
+  assert 2.0 <= sw && sw <= 2147483647.0;
+  assert 2.0 <= sh && sh <= 2147483647.0;
+
+  let width_ratio: f64 = f64(max_width) / sw;
+  let height_ratio: f64 = f64(max_height) / sh;
+  assert 0.0 <= width_ratio;
+  assert 0.0 <= height_ratio;
+  let scale: f64 = f64_min(f64_min(1.0, width_ratio), height_ratio);
+  assert 0.0 <= scale && scale <= 1.0;
+
+  let scaled_width: f64 = sw * scale;
+  let scaled_height: f64 = sh * scale;
+  assert 0.0 <= scaled_width && scaled_width <= 2147483647.0;
+  assert 0.0 <= scaled_height && scaled_height <= 2147483647.0;
+
+  rounded_range(scaled_width);
+  rounded_range(scaled_height);
+  let width_f: f64 = f64_max(f64_floor(scaled_width / 2.0) * 2.0, 2.0);
+  let height_f: f64 = f64_max(f64_floor(scaled_height / 2.0) * 2.0, 2.0);
+  let width_px: i64 = i64(width_f);
+  assert width_px >= 2;
+  let height_px: i64 = i64(height_f);
+  assert height_px >= 2;
+  return FrameSize { width: width_px, height: height_px };
+}
