@@ -549,9 +549,9 @@ MUTANTS = {
     'config_untrimmed': ('if code == 0 && len(t) > 0 { return Some(string_from(t)); }', 'if code == 0 && len(t) > 0 { return Some(string_from(out)); }'),
     'helper_bang_kept': ('if len(first) > 0 && first[0] == 33 { return Helper::Other; }', ''),
     'helper_no_backslash': ('if p == 0 || t[p - 1] == 92 || t[p - 1] == 47 {', 'if p == 0 || t[p - 1] == 47 {'),
-    'helper_greedy_exe': ('if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(range(t, a, e)); }', ''),
+    'helper_greedy_exe': ('if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(subview(t, i64(a), i64(e))); }', ''),
     'helper_end_quote': ('return t[k] == 34 || t[k] == 39 || space_at(t, k) > 0;', 'return t[k] == 34 || space_at(t, k) > 0;'),
-    'helper_word_exe': ('if w >= 4 && eq_ci(first, w - 4, ".exe") { return helper_of(range(first, 0, w - 4)); }', ''),
+    'helper_word_exe': ('if w >= 4 && eq_ci(first, w - 4, ".exe") { return helper_of(subview(first, 0, i64(w - 4))); }', ''),
     'helper_manager_ui': ('|| same_ci(named, "manager-ui")', ''),
     'helper_case': ('if same_ci(named, "store") { return Helper::Store; }', 'if string_eq(named, "store") { return Helper::Store; }'),
     'https_no_reset': ('        helper = None;\n        plaintext = false;', '        helper = None;'),
@@ -559,13 +559,13 @@ MUTANTS = {
         '          Some(_) => { helper = Some(h); },\n          None => { helper = Some(h); },'),
     'https_keep_last_lf': ('    if end > 0 && out[end - 1] == 10 {\n      end = end - 1;', '    if false {\n      end = end - 1;'),
     'ssh_code_swap': ('if code == 2 { return SshOut { agent: Agent::NoAgent', 'if code == 3 { return SshOut { agent: Agent::NoAgent'),
-    'ssh_blank_counted': ('if len(js_trimmed(range(stdout, lo, hi))) > 0 && keys <', 'if hi > lo && keys <'),
+    'ssh_blank_counted': ('if len(js_trimmed(subview(stdout, i64(lo), i64(hi)))) > 0 && keys <', 'if hi > lo && keys <'),
     'git_ws_optional': ('    if k > 11 { from = k; }', '    from = k;'),
     'author_128_one': ('if name_code == 128 || email_code == 128 ||', 'if name_code == 128 ||'),
     'author_both_timeout': ('(name_code == -1 && email_code == -1)', '(name_code == -1 || email_code == -1)'),
     'url_userinfo_slash': ('while j < len(u) && u[j] != 64 && u[j] != 47 && space_at(u, j) == 0\n    invariant p <= j',
         'while j < len(u) && u[j] != 64 && space_at(u, j) == 0\n    invariant p <= j'),
-    'url_bracket': ('    if k < len(u) && k > p + 1 { return Some(range(u, p, k + 1)); }', ''),
+    'url_bracket': ('    if k < len(u) && k > p + 1 { return Some(subview(u, i64(p), i64(k + 1))); }', ''),
     'url_scheme_digit': ('(alpha(u8(bytes[i])) || (u[i] >= 48 && u[i] <= 57) || u[i] == 43', '(alpha(u8(bytes[i])) || u[i] == 43'),
     'scp_drive_len': ('return len(h) > w || w == 4;', 'return len(h) > w;'),
     'scp_no_lookahead': ('&& !(k + 2 < len(u) && u[k + 1] == 47 && u[k + 2] == 47)', ''),
@@ -585,7 +585,7 @@ MUTANTS = {
     'gh_entry_state': ('if entry_ok { state = GhState::Fine; }', 'state = GhState::Fine;'),
     'transport_http': ('if eq_ci(url, 0, "http://") || ', 'if '),
     'pick_dash_kept': ('if line[7] != 45 {', 'if true {'),
-    'pick_first_not_origin': ('if string_eq(range(line, 7, e), "origin") {', 'if false {'),
+    'pick_first_not_origin': ('if string_eq(subview(line, 7, i64(e)), "origin") {', 'if false {'),
     'pick_cr_kept': ('        if end > lo && out[end - 1] == 13 { end = end - 1; }\n        let line: ref str', '        let line: ref str'),
     'pick_lazy_name': ('    if starts(t, e, ".url ") { return Some(e); }\n    e = e - 1;',
         '    if starts(t, e, ".url ") { return Some(e); }\n    if e > 8 && starts(t, e - 1, ".url ") { e = e - 1; }\n    e = e - 1;'),
@@ -597,9 +597,9 @@ MUTANTS = {
     'check_403_only': ('(t[k + 2] == 49 || t[k + 2] == 51)', '(t[k + 2] == 51)'),
     'check_order': ('if has_ci(err, "remote host identification has changed") { return Check::HostkeyChanged; }', ''),
     'check_not_found': ('|| has_ci(err, "not found")', ''),
-    'linux_first_line': ('      return Some(range(v, a, z));\n    }\n    lo = hi + 1;', '    }\n    lo = hi + 1;'),
+    'linux_first_line': ('      return Some(subview(v, i64(a), i64(z)));\n    }\n    lo = hi + 1;', '    }\n    lo = hi + 1;'),
     'linux_quote_end': ('if z > a && (v[z - 1] == 34 || v[z - 1] == 39) { z = z - 1; }', ''),
-    'linux_case': ('word = push_lower(move word, range(t, s, k));', 'word = push_s(move word, range(t, s, k));'),
+    'linux_case': ('word = push_lower(move word, subview(t, i64(s), i64(k)));', 'word = push_s(move word, subview(t, i64(s), i64(k)));'),
     'linux_opensuse_prefix': ('starts(w, 0, "opensuse")', 'string_eq(w, "opensuse")'),
     'linux_like_first': ('  match os_value(os_release, "ID=") {', '  match os_value(os_release, "ID_LIKE=") {'),
     'install_brew_ignored': ('if brew { return InstallPlan', 'if true { return InstallPlan'),
@@ -646,9 +646,8 @@ def run_mutants(cases):
     return failed
 
 
-# Language-forced differences from the hand Rust (GAPS rows in the README): the two string / push helpers Pruv needs where
-# Rust slices and pushes directly, and the two consts written as fns (LMAPAL-G2).
-PRUV_ONLY = ('push_s', 'range')
+# The bounded push helper and the two consts written as fns (GAPS rows in the README).
+PRUV_ONLY = ('push_s',)
 CONST_FNS = {'remote_projects': 'REMOTE_PROJECTS', 'key_file_max': 'KEY_FILE_MAX'}
 
 

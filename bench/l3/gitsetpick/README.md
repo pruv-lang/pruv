@@ -52,7 +52,8 @@ Spawning git / ssh-add, `findGit`, `findProgram`, `xcodeSelectInstall`, file rea
 | KD-3 | host | `auth.hosts[host]` on a prototype key (`constructor`, `__proto__`) | the host passes `has_entry`; such hosts are not generated |
 | KD-4 | bound | unbounded strings / arrays / counts | Pruv pushes stop at 1e9 bytes / 2^40-1 items, `keys` stops at 2^40; not reachable, not judged |
 
-Gaps cited: LMAPAL-G2 (consts are fns: `remote_projects`, `key_file_max`), LMAPADU-S1 (Pruv-only `range` and `push_s`).
+Gaps cited: LMAPAL-G2 (consts are fns: `remote_projects`, `key_file_max`), LMAPADU-S1 (Pruv-only bounded `push_s`).
+The slice endpoints carry UTF-8 boundary facts through contracts and loop invariants.
 
 ## Results (LMAP-ADU, PC Linux, 2026-12-11)
 
