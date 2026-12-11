@@ -1,0 +1,16 @@
+pub fn down(index: usize, count: usize) -> usize
+    requires index < count
+    ensures result < count
+    ensures index >= count - 1 || result == index + 1
+    ensures index < count - 1 || result == count - 1
+{
+    let last: usize = count - 1;
+    return if index < last { index + 1 } else { last };
+}
+
+pub fn up(index: usize) -> usize
+    ensures index != 0 || result == 0
+    ensures index == 0 || result == index - 1
+{
+    return if index == 0 { 0 } else { index - 1 };
+}
