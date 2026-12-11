@@ -1,0 +1,18 @@
+pub struct ReconnectStep {
+    delay_ms: i64,
+    next_backoff_ms: i64,
+}
+
+pub fn reconnect_step(backoff_ms: i64, sample: f64) -> ReconnectStep
+    requires 1000 <= backoff_ms && backoff_ms <= 15000
+    requires 0.0 <= sample && sample < 1.0
+    ensures backoff_ms <= result.delay_ms && result.delay_ms <= backoff_ms + 199
+    ensures 2000 <= result.next_backoff_ms && result.next_backoff_ms <= 15000
+    ensures result.next_backoff_ms == (if backoff_ms <= 7500 { backoff_ms * 2 } else { 15000 })
+{
+    let jitter: i64 = i64(f64_floor(sample * 200.0));
+    let delay_ms: i64 = backoff_ms + jitter;
+    let doubled: i64 = backoff_ms * 2;
+    let next_backoff_ms: i64 = if doubled < 15000 { doubled } else { 15000 };
+    return ReconnectStep { delay_ms: delay_ms, next_backoff_ms: next_backoff_ms };
+}
