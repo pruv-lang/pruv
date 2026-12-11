@@ -2922,7 +2922,7 @@ runtime|tests/runtime/gapfix29_rt_owned_wrappers.pruv	1 case: obl=255 1	--infer=
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	--infer=9fa87e953500
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	--infer=4e4a4b18ceb2
 runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: obl=582 1	--infer=6453eee91556
-runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=126 1	--infer=6cb109e1305c
+runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=127 1	--infer=bc8015bc3f05
 runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	1 case: obl=7 1	--infer=68538cc9a015
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: obl=62 1	--infer=51b040dcfdeb
 runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=8 1	--infer=28908bf614b8
@@ -2930,11 +2930,12 @@ runtime|tests/runtime/gapfix34_rt_audit_opt_nested.pruv	1 case: obl=33 1	--infer
 runtime|tests/runtime/gapfix34_rt_audit_raw_bool.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/gapfix34_rt_audit_raw_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/gapfix34_rt_audit_zst.pruv	1 case: obl=31 1	--infer=3d063bb56b94
-runtime|tests/runtime/gapfix34_rt_hostview.pruv	1 case: obl=205 1	--infer=8a6c289a81cf
+runtime|tests/runtime/gapfix34_rt_hostview.pruv	1 case: obl=207 1	--infer=ad44d3098fe8
 runtime|tests/runtime/gapfix34_rt_inout_opt.pruv	1 case: obl=30 1	--infer=66f58d222c06
 runtime|tests/runtime/gapfix34_rt_option_nested_enum.pruv	1 case: obl=9 1	--infer=232a30dbe411
 runtime|tests/runtime/gapfix34_rt_vec_requires.pruv	1 case: obl=4 1	--infer=4047c8b92161
 runtime|tests/runtime/gapfix34_rt_vec_requires_bad.pruv	1 case: obl=4 1	--infer=f15ee38b1cfa
+runtime|tests/runtime/gapfix36_rt_results.pruv	1 case: obl=2 1	--infer=39418ad76194
 runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	--infer=026d9b36f24b
 runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: obl=44 1	--infer=28f42eae92c6
 runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: obl=5 1	--infer=7bd0f590512c

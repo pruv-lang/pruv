@@ -156,6 +156,35 @@ def check_extra(work, compiler):
     check_process([exe, "spare"], 0, "", "3 3")
 
 
+def check_nested_reader(work, compiler):
+    source = ROOT / "tests/runtime/gapfix31_rt_nested_hostview.pruv"
+    ll = work / "nested.ll"
+    subprocess.run([compiler, source, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "nested.rs"], check=True)
+    ir = ll.read_text()
+    def definition(symbol):
+        return next(chunk for chunk in ir.split("\n}") if any(
+            line.startswith("define ") and ("@" + symbol + "(") in line for line in chunk.splitlines()))
+    assert "@passed_whole__pruv_body(" in definition("pruv_abi_passed_whole")
+    assert "@passed_whole__hv__pruv_body(" in definition("pruv_abi_passed_whole__hostview")
+
+    assert "second_thread__hv_n0_" in definition("passed_whole__hv__pruv_body")
+
+    # Distinct arm scopes may reuse a name. The root optimization keys by name,
+    # so a statement binder shadowed by a value-match binder must stay mirrored.
+    shadow = work / "shadow.pruv"
+    shadow.write_text("""pub struct A { x: i64 }
+pub struct B { x: i64, y: i64 }
+pub fn sizes(a: Option<Vec<A>>, b: Option<Vec<B>>) -> i64 {
+    match a { None => {} Some(v) => { if len(v) == 0 { return 0; } } }
+    return match b { None => 0, Some(v) => i64(len(v)) };
+}
+""")
+    subprocess.run([compiler, shadow, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "shadow.rs"], check=True)
+    assert "@pruv_abi_sizes__hostview(" not in ll.read_text()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pruvc", type=Path, default=ROOT / "pruvc-rs/target/release/pruvc")
@@ -163,3 +192,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="p12g2_svec_") as tmp:
         check(Path(tmp), args.pruvc.resolve())
         check_extra(Path(tmp), args.pruvc.resolve())
+        check_nested_reader(Path(tmp), args.pruvc.resolve())

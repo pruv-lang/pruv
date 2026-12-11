@@ -100,3 +100,15 @@ pub fn state_mix(ss: Vec<State>, fs: Vec<Flag>) -> i64
     }
     return t + 100 * count_on(fs);
 }
+
+fn starts_busy(ss: Vec<State>) -> bool {
+    if len(ss) == 0 { return false; }
+    return state_value(vec_get::<State>(ss, 0)) > 0;
+}
+
+// Same borrowed value match and whole-vector call as agentdl's droppable_lists.
+pub fn first_busy(lists: Vec<List>) -> bool {
+    if len(lists) == 0 { return false; }
+    let l: ref List = vec_get::<List>(lists, 0);
+    return match l.states { None => false, Some(ss) => starts_busy(ss) };
+}

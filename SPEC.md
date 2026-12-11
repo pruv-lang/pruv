@@ -3105,6 +3105,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Audit tests: [zero-size enum host view](tests/runtime/gapfix34_rt_audit_zst.pruv),
   [Option root nested vector, 0 allocations](tests/runtime/gapfix34_rt_audit_opt_nested.pruv),
   raw inout [bad tag](tests/runtime/gapfix34_rt_audit_raw_tag.pruv) and [bad bool](tests/runtime/gapfix34_rt_audit_raw_bool.pruv).
+  GAPFIX-36 extends the nested host view to borrowed value matches on an optional vector field and to
+  whole arm binders passed to a read-only Pruv helper. A qualifying helper returns a scalar and reads its
+  vector only through `len` and `vec_get`. Its specialized body receives the caller's nested element shim.
+  The [record-vector](tests/runtime/gapfix31_rt_nested_hostview.pruv) and
+  [enum-vector](tests/runtime/gapfix34_rt_hostview.pruv) runtime rows check both returned values and allocations.
+  An entry result record with a value-only record field beside a vector of value enums uses the native
+  record result layout ([Fold result](tests/runtime/gapfix36_rt_results.pruv)).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
