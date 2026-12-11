@@ -164,7 +164,7 @@ pub(crate) fn option_str_place_view(s: &Let) -> bool {
 }
 
 pub(crate) fn uses_view_wrappers(f: &Function) -> bool {
-    let mut found = is_view_wrapper(&f.ret);
+    let mut found = is_view_wrapper(&f.ret) || f.params.iter().any(|p| is_option_str_view(&p.ty));
     crate::foreign_shim::walk_stmts(&f.body, &mut |node| {
         if let Node::Expr(e) = node {
             found |= expr_ty(e).as_deref().is_some_and(is_view_wrapper);
@@ -390,6 +390,9 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         let host_view = host && f.tparams.is_empty() && f.foreign.is_none()
             && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>" | "@ref<array_u16>");
         for p in &mut f.params {
+            if permitted && !p.take && p.mode_pos.is_none() && is_option_str_view(&p.ty) {
+                continue;
+            }
             if let Some(ty) = key_table_type(&p.ty) {
                 if !permitted || p.take || p.mode_pos.is_some() { return Err(signature(f.line, f.col)); }
                 p.ty = ty;

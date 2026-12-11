@@ -1333,6 +1333,7 @@ must_reject|must_reject/lang43_sum_overflow.pruv	2 cases: exit 2	llvm=f94cd04dfa
 must_reject|must_reject/lang44_capacity.pruv	2 cases: exit 2	llvm=f7f3e1ba8c3e	rust=f7f3e1ba8c3e
 must_reject|must_reject/lang44_count_bound.pruv	2 cases: exit 2	llvm=ee7ae53a41de	rust=ee7ae53a41de
 must_reject|must_reject/lang44_enum_table.pruv	2 cases: exit 2	llvm=b006b0fbb26a	rust=b006b0fbb26a
+must_reject|must_reject/lang46_optional_param_escape.pruv	2 cases: exit 2	llvm=1a70f62744b9	rust=1a70f62744b9
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995
@@ -4657,8 +4658,8 @@ runtime|runtime/sdl30_rt_deadline_loop [--no-verify --foreign-checks all]	2 case
 runtime|runtime/sdl30_rt_deadline_loop [default]	2 cases: exit 2	llvm=24dfef40ffec	rust=cfcc5a94ac89
 runtime|runtime/sdl30_rt_encode_utf16 [--no-verify]	2 cases: exit 2	llvm=a8054d656c3a	rust=9123444816ce
 runtime|runtime/sdl30_rt_encode_utf16 [default]	2 cases: exit 2	llvm=3b5513606999	rust=1b44fe0c78b7
-runtime|runtime/sdl30_rt_option_view [--no-verify]	2 cases: exit 2	llvm=f88a0fff65a8	rust=3f93f5f02715
-runtime|runtime/sdl30_rt_option_view [default]	2 cases: exit 2	llvm=26c8da1036c0	rust=d1698bc19b76
+runtime|runtime/sdl30_rt_option_view [--no-verify]	2 cases: exit 2	llvm=f07c5334e058	rust=c6df26265eee
+runtime|runtime/sdl30_rt_option_view [default]	2 cases: exit 2	llvm=f5d32711332c	rust=4cbeca1bf85d
 runtime|runtime/sdl31_rt_deadline_single [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=975ed28f9052	rust=3f0d0b9af62f
 runtime|runtime/sdl31_rt_deadline_single [default]	2 cases: exit 2	llvm=f2b0e2383696	rust=dfff51dbeef7
 runtime|runtime/sdl31_rt_u16_key_map [--no-verify]	2 cases: exit 2	llvm=bd089701f2ce	rust=b1a80c40bfc6
