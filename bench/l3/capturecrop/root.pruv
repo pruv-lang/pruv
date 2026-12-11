@@ -1,0 +1,122 @@
+pub struct Region {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+struct Geometry {
+    area: Region,
+    out_w: f64,
+    out_h: f64,
+    src_x: f64,
+    src_y: f64,
+    src_w: f64,
+    src_h: f64,
+}
+
+enum CaptureSize {
+    InvalidViewport,
+}
+
+pub struct Observation {
+    valid: bool,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    out_w: f64,
+    out_h: f64,
+    src_x: f64,
+    src_y: f64,
+    src_w: f64,
+    src_h: f64,
+    dst_x: f64,
+    dst_y: f64,
+    dst_w: f64,
+    dst_h: f64,
+}
+
+fn clamp_region(region: Region, width: f64, height: f64) -> Region
+  requires width >= 1.0 && height >= 1.0
+  ensures 0.0 <= result.x && result.x <= width - 1.0
+  ensures 0.0 <= result.y && result.y <= height - 1.0
+  ensures result.w == f64_max(f64_min(region.w, width - result.x), 1.0)
+  ensures result.h == f64_max(f64_min(region.h, height - result.y), 1.0)
+{
+    let x: f64 = if region.x > 0.0 { f64_min(region.x, width - 1.0) } else { 0.0 };
+    let y: f64 = if region.y > 0.0 { f64_min(region.y, height - 1.0) } else { 0.0 };
+    return Region { x: x, y: y, w: f64_max(f64_min(region.w, width - x), 1.0),
+                               h: f64_max(f64_min(region.h, height - y), 1.0) };
+}
+
+fn output_side(length: f64, scale: f64) -> f64
+  ensures result == f64_max(f64_round(length * scale), 1.0)
+  ensures result >= 1.0
+{
+    return f64_max(f64_round(length * scale), 1.0);
+}
+
+fn capture_geometry(
+    width: f64,
+    height: f64,
+    dpr: f64,
+    region: Option<Region>,
+    natural_width: f64
+) -> Result<Geometry, CaptureSize>
+  requires !f64_is_nan(width) && !f64_is_nan(height)
+  ensures is_ok(result) == (width >= 1.0 && height >= 1.0)
+  ensures is_ok(result) ==> ok_val(result).out_w >= 1.0 && ok_val(result).out_h >= 1.0
+{
+    if width < 1.0 || height < 1.0 {
+        return Err(CaptureSize::InvalidViewport);
+    }
+    let device_scale: f64 = if dpr == 0.0 { 1.0 } else { dpr };
+    let scale: f64 = f64_min(device_scale, 16000.0 / f64_max(width, height));
+    let area: Region = match region {
+        Some(requested) => clamp_region(requested, width, height),
+        None => Region { x: 0.0, y: 0.0, w: width, h: height }
+    };
+    let out_w: f64 = output_side(area.w, scale);
+    let out_h: f64 = output_side(area.h, scale);
+    let ratio: f64 = natural_width / width;
+    let source_scale: f64 = if ratio == 0.0 { scale } else { ratio };
+    return Ok(Geometry {
+        area: area,
+        out_w: out_w,
+        out_h: out_h,
+        src_x: area.x * source_scale,
+        src_y: area.y * source_scale,
+        src_w: area.w * source_scale,
+        src_h: area.h * source_scale
+    });
+}
+
+pub fn observe(
+    width: f64, height: f64, dpr: f64, present: bool,
+    x: f64, y: f64, w: f64, h: f64, natural_width: f64
+) -> Observation
+  requires !f64_is_nan(width) && !f64_is_nan(height)
+  ensures result.valid == (width >= 1.0 && height >= 1.0)
+  ensures result.valid ==> result.dst_w == result.out_w && result.dst_h == result.out_h
+  ensures result.valid ==> result.out_w >= 1.0 && result.out_h >= 1.0
+{
+    let region: Option<Region> = if present { Some(Region { x: x, y: y, w: w, h: h }) } else { None };
+    match capture_geometry(width, height, dpr, region, natural_width) {
+        Ok(geometry) => {
+            return Observation {
+                valid: true, x: geometry.area.x, y: geometry.area.y, w: geometry.area.w, h: geometry.area.h,
+                out_w: geometry.out_w, out_h: geometry.out_h,
+                src_x: geometry.src_x, src_y: geometry.src_y, src_w: geometry.src_w, src_h: geometry.src_h,
+                dst_x: 0.0, dst_y: 0.0, dst_w: geometry.out_w, dst_h: geometry.out_h
+            };
+        }
+        Err(CaptureSize::InvalidViewport) => {
+            return Observation {
+                valid: false, x: 0.0, y: 0.0, w: 0.0, h: 0.0, out_w: 0.0, out_h: 0.0,
+                src_x: 0.0, src_y: 0.0, src_w: 0.0, src_h: 0.0,
+                dst_x: 0.0, dst_y: 0.0, dst_w: 0.0, dst_h: 0.0
+            };
+        }
+    }
+}
