@@ -1,0 +1,3 @@
+pub fn normalize_crlf(text: str) -> String ! alloc {
+    return text.replace("\r\n", "\n");
+}

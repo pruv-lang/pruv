@@ -1,0 +1,14 @@
+// The complete quoted function is blocked by the borrowed str replacement gap.
+fn ecmascript_whitespace(ch: char) -> bool {
+    return ('\u{0009}' <= ch && ch <= '\u{000D}') || ch == ' ' || ch == '\u{00A0}'
+        || ch == '\u{1680}' || ('\u{2000}' <= ch && ch <= '\u{200A}')
+        || ch == '\u{2028}' || ch == '\u{2029}' || ch == '\u{202F}'
+        || ch == '\u{205F}' || ch == '\u{3000}' || ch == '\u{FEFF}';
+}
+
+// Scalar wire conversion for the predicate-only judge.
+pub fn is_whitespace(code_point: i64) -> bool
+  requires 0 <= code_point && code_point <= 1114111 && (code_point < 55296 || code_point > 57343)
+{
+    return ecmascript_whitespace(char(u32(code_point)));
+}
