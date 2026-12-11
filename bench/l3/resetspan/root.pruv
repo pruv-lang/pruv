@@ -1,0 +1,38 @@
+pub struct Span { start: usize, old_end: usize, new_end: usize }
+
+pub fn reset_span(old: [u16], new: [u16]) -> Span
+  ensures result.start <= result.old_end && result.old_end <= usize(len(old))
+  ensures result.start <= result.new_end && result.new_end <= usize(len(new))
+  ensures usize(len(old)) - result.old_end == usize(len(new)) - result.new_end
+  ensures forall k in 0..i64(result.start): old[k] == new[k]
+  ensures result.start == usize(len(old)) || result.start == usize(len(new)) ||
+          old[i64(result.start)] != new[i64(result.start)]
+  ensures forall k in 0..len(old) - i64(result.old_end):
+            old[i64(result.old_end) + k] == new[i64(result.new_end) + k]
+  ensures result.old_end == result.start || result.new_end == result.start ||
+          old[i64(result.old_end) - 1] != new[i64(result.new_end) - 1]
+{
+    let old_len: usize = usize(len(old));
+    let new_len: usize = usize(len(new));
+    let limit: usize = if old_len < new_len { old_len } else { new_len };
+    let mut start: usize = 0;
+    while start < limit && old[i64(start)] == new[i64(start)]
+      invariant start <= limit
+      invariant forall k in 0..i64(start): old[k] == new[k]
+      decreases limit - start
+    {
+        start = start + 1;
+    }
+
+    let mut suffix: usize = 0;
+    while suffix < limit - start &&
+          old[i64(old_len - 1 - suffix)] == new[i64(new_len - 1 - suffix)]
+      invariant suffix <= limit - start
+      invariant forall k in 0..i64(suffix): old[len(old) - 1 - k] == new[len(new) - 1 - k]
+      decreases limit - start - suffix
+    {
+        suffix = suffix + 1;
+    }
+
+    return Span { start: start, old_end: old_len - suffix, new_end: new_len - suffix };
+}
