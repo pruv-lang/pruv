@@ -1,0 +1,8 @@
+// The owned iterator is the transfer of the existing allocation to Older.
+pub struct Entry { identity: usize, version: String, text: String }
+
+pub fn remaining(take history: Vec<Entry>) -> usize
+  ensures result == len(history)
+{
+  return history.into_iter().len();
+}

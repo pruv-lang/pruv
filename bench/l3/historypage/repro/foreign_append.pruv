@@ -1,0 +1,7 @@
+// The deferred action is owned by the button after the append.
+struct Entry { identity: usize, version: String, text: String }
+struct Older { entries: Vec<Entry>, version: Option<String> }
+trusted rust fn append_older(count: usize, take action: Older)
+  -> () ! io
+  ensures true
+  = "::std::convert::identity";
