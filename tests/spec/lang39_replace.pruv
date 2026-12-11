@@ -59,3 +59,27 @@ pub fn can_change(i: usize) -> bool requires i < 2 ensures result == (i == 1) {
   let levels: [Level; 2] = [Level::View, Level::Change];
   return levels[i] == Level::Change;
 }
+
+pub fn last_replaced(s: str) -> Option<usize> ! alloc requires len(s) <= 64 {
+  return s.replace('a', "b").rfind('b');
+}
+
+pub fn count_replaced(s: str) -> usize ! alloc requires len(s) <= 64 {
+  let t: String = s.replace('a', "b");
+  return t.matches('b').count();
+}
+
+pub fn last_in_table() -> Option<usize> {
+  let s: str = table_entry(1);
+  return s.rfind('京');
+}
+
+pub fn crab_count(s: str) -> usize ensures result <= usize(len(s)) / 4 {
+  return s.matches('🦀').count();
+}
+
+pub fn check_last_boundary(s: str) -> bool ensures result {
+  let last: Option<usize> = s.rfind('京');
+  if let Some(i) = last { return is_char_boundary(s, i); }
+  return true;
+}

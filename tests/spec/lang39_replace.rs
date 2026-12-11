@@ -25,5 +25,11 @@ fn main() {
     assert_eq!(sol::table_entry(1), "東京");
     assert!(!sol::can_change(0));
     assert!(sol::can_change(1));
+    assert_eq!(sol::last_replaced("aa"), Some(1));
+    assert_eq!(sol::count_replaced("aa"), 2);
+    assert_eq!(sol::last_in_table(), Some(3));
+    assert_eq!(sol::crab_count("🦀a🦀"), 2);
+    assert!(sol::check_last_boundary("東京"));
+    assert_eq!(sol::count_char(&"a".repeat(4096), 0), 4096);
     println!("ok");
 }

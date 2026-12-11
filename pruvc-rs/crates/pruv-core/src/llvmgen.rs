@@ -9336,14 +9336,15 @@ impl<'a> FnGen<'a> {
             return Ok(V::new(Kind::I1, result));
         }
         if matches!(n, "pruv_matches_count" | "pruv_rfind_char") {
-            let text = self.ev_text_view(&a[0])?;
+            let text = self.ev(&a[0], false)?;
+            let (data, len) = self.string_bytes(text)?;
             let scalar = self.ev(&a[1], false)?;
             let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
             let pat = self.g6_out("[4 x i8]");
             self.encode_char(&wide, &pat)?;
             let width = self.utf8_char(&pat, true)?.a;
             let op = n.trim_start_matches("pruv_");
-            let result = self.op(format!("call i64 @pruv_text_{op}(ptr {}, i64 {}, ptr {pat}, i64 {width})", text.a, text.b))?;
+            let result = self.op(format!("call i64 @pruv_text_{op}(ptr {data}, i64 {len}, ptr {pat}, i64 {width})"))?;
             if n == "pruv_matches_count" { return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), result)); }
             let ty = need_ty(&e.ty)?;
             let tag = self.op(format!("icmp sge i64 {result}, 0"))?;
@@ -10954,6 +10955,7 @@ impl<'a> FnGen<'a> {
         let tag = native_vec_tag(deque);
         match e.name.as_str() {
             "vec_with_capacity" => {
+                self.m.vec_elems.insert((elem.to_string(), deque));
                 let cap = self.ev(&e.args[0], false)?.a;
                 if !self.verified {
                     let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;

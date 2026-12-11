@@ -270,7 +270,26 @@ done:
 
 define internal i64 @pruv_text_matches_count(ptr %hay, i64 %n, ptr %pat, i64 %width) nounwind {
 entry:
-  br label %scan
+  %ascii = icmp eq i64 %width, 1
+  br i1 %ascii, label %ascii_start, label %scan
+ascii_start:
+  %key = load i8, ptr %pat
+  br label %ascii_loop
+ascii_loop:
+  %i = phi i64 [ 0, %ascii_start ], [ %next_i, %ascii_byte ]
+  %sum = phi i64 [ 0, %ascii_start ], [ %next_sum, %ascii_byte ]
+  %end = icmp eq i64 %i, %n
+  br i1 %end, label %ascii_done, label %ascii_byte
+ascii_byte:
+  %ptr = getelementptr i8, ptr %hay, i64 %i
+  %byte = load i8, ptr %ptr
+  %equal = icmp eq i8 %byte, %key
+  %increment = zext i1 %equal to i64
+  %next_sum = add i64 %sum, %increment
+  %next_i = add i64 %i, 1
+  br label %ascii_loop
+ascii_done:
+  ret i64 %sum
 scan:
   %count = phi i64 [ 0, %entry ], [ %inc, %found ]
   %start = phi i64 [ 0, %entry ], [ %next, %found ]

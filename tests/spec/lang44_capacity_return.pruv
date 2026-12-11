@@ -1,0 +1,4 @@
+// spec: LANG-44 accept
+pub fn make(n: usize) -> Vec<i64> ! alloc requires n <= 4 {
+  return vec_with_capacity::<i64>(n);
+}

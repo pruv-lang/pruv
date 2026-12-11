@@ -1191,7 +1191,7 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
                 }
                 Expr::Call(c) => {
                     let n = c.name.as_str();
-                    let flags: Vec<bool> = if (matches!(n, "len" | "str_bytes") && c.args.len() == 1) || (matches!(n, "subview" | "substr") && !c.args.is_empty()) {
+                    let flags: Vec<bool> = if (matches!(n, "len" | "str_bytes") && c.args.len() == 1) || (matches!(n, "subview" | "substr" | "pruv_rfind_char" | "pruv_matches_count") && !c.args.is_empty()) {
                         (0..c.args.len()).map(|i| i == 0).collect()
                     } else if let Some(g) = self.fmap.get(n) {
                         (0..c.args.len())
