@@ -1,0 +1,8 @@
+// GAPFIX-34: an inout entry record with an owned Option field (`Option<String>`) stays refused on rs/llvm; only
+// scalar Option fields (`Option<usize|i64|bool|u8>`) are written back in place
+pub struct S { a: usize, b: Option<String> }
+pub fn bump(inout s: S, x: usize) -> ()
+  requires x <= 100 && s.a <= 1000000
+{
+    s.a = s.a + x;
+}

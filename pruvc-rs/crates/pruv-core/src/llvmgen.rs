@@ -174,7 +174,10 @@ fn flat_record_field(t: &str) -> bool {
 }
 
 pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
-    p.mode_pos.and_then(|_| host_record(tt, &p.ty)).filter(|s| !expanded_host_record(s))
+    // GAPFIX-34 (LMAPPLAN196-G1): a scalar `Option` field (`Option<usize>`, native tag + slot) is written back in place
+    // like the other fields; the typed root scan checks its tag on entry
+    p.mode_pos.and_then(|_| record_on_path(tt, &p.ty, &mut HashSet::new(), FieldForms::Declaration)).filter(|s| s.fields.iter().all(|f| flat_record_field(&f.ty)
+        || host_option_payload(&f.ty).is_some_and(|t| t == "i64" || t == "bool" || t == "u8" || crate::intwidth::is_wide_arg(t))))
 }
 
 pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
@@ -2254,7 +2257,7 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
-        (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some_and(expanded_host_record)) ||
+        (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some() && host_state(tt, p).is_none()) ||
         is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none() && !host_nested_param(f, p)
             && !(p.mode_pos.is_none() && !p.take && owning_record_option(tt, &p.ty)))
 }
@@ -16334,7 +16337,16 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
         // LG7-9 (R-6g-14a): an `inout String` entry keeps its `__typed` symbol (no host-view twin)
         if !mk.host_entry || f.params.iter().any(|p| mixed_vec_string(tt, f, p) || host_inout_string(p)) { continue; }
         for p in &f.params {
-            if !plain(f, &p.name, &p.ty) || host_vec_struct_any(tt, &p.ty).is_none() || !host_descriptor(tt, &p.ty) {
+            // GAPFIX-34 (LMAPGF31-G1): a read `Option<Vec<R>>` the body only matches on, its `Some` binder used only as
+            // `len(v)` / `vec_get(v, i)`: the binding passes `Some` of the hand buffer and the binder reads elements
+            // through the same shim as a `Vec<R>` host view
+            if plain(f, &p.name, &p.ty) && hv_option_root(tt, &p.ty).is_some() && hv_option_binder(f, &p.name).is_some() {
+                out.insert((f.name.clone(), p.name.clone()));
+                continue;
+            }
+            // GAPFIX-34 (LMAPGF31-G2): a read `Vec<E>` of value enums too (each `vec_get` views element i with `view_<E>`)
+            if !plain(f, &p.name, &p.ty) || host_vec_struct_any(tt, &p.ty).is_none() && host_vec_enum(tt, &p.ty).is_none()
+                || !host_descriptor(tt, &p.ty) {
                 continue;
             }
             let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
@@ -16352,6 +16364,48 @@ pub(crate) fn host_view_params(prog: &Program, tt: &TypeTable, verified: bool) -
         }
     }
     out
+}
+
+/// GAPFIX-34 (LMAPGF31-G1): the element record of a read `Option<Vec<R>>` entry param that may cross as a host view
+pub(crate) fn hv_option_root<'a>(tt: &TypeTable, ty: &'a str) -> Option<&'a str> {
+    opt_vec_elem_option(tt, ty).filter(|_| host_option_payload(ty).is_some_and(|t| host_vec_struct_any(tt, t).is_some()))
+}
+
+/// GAPFIX-34: for an `Option<Vec<R>>` host-view root `q` of `f`, the name of its `Some` binder (empty when no arm binds
+/// it), or None when `q` is not only the scrutinee of one statement-level `match` (no contract or other mention) whose
+/// binder, declared once, is used only as `len(v)` / `vec_get(v, i)`.
+pub(crate) fn hv_option_binder(f: &Function, q: &str) -> Option<String> {
+    use crate::foreign_shim::{walk_expr, Node};
+    let mut in_contract = 0usize;
+    for e in &f.requires { walk_expr(e, &mut |n| match n {
+        Node::Expr(Expr::Var(v)) if v.name == q => in_contract += 1,
+        Node::Expr(Expr::Move(v)) if v.name == q => in_contract += 1,
+        _ => {}
+    }); }
+    let mut matches = Vec::new();
+    exec_matches(&f.body, &mut matches);
+    let on_q: Vec<_> = matches.iter().filter(|m| matches!(&m.scrutinee, Expr::Var(v) if v.name == q)).collect();
+    // (a read param's match is a borrow match, R-6e-31h: the binder views the payload and nothing moves)
+    if in_contract != 0 || on_q.len() != 1 { return None; }
+    let mut binder = String::new();
+    for arm in &on_q[0].arms {
+        if arm.pats.iter().any(|p| p.is_some()) { return None; }
+        if arm.ctor == "Some" { if let Some(b) = arm.binders.first().filter(|b| b.as_str() != "_") { binder = b.clone(); } }
+    }
+    let mut decls = f.params.iter().filter(|p| p.name == binder).count();
+    for m in &matches { for arm in &m.arms { decls += arm.binders.iter().filter(|b| **b == binder).count(); } }
+    let (mut q_uses, mut b_uses, mut b_ok, mut bad) = (0usize, 0usize, 0usize, false);
+    let is_b = |e: &Expr| matches!(e, Expr::Var(v) if v.name == binder);
+    walk_exec_stmts(&f.body, &mut |n| match n {
+        Node::Let(l) => if l.name == binder || l.name == q { decls += 1; bad |= l.name == q; },
+        Node::Expr(Expr::Var(v)) if v.name == q => q_uses += 1,
+        Node::Expr(Expr::Move(v)) if v.name == q || v.name == binder => bad = true,
+        Node::Expr(Expr::Var(v)) if !binder.is_empty() && v.name == binder => b_uses += 1,
+        Node::Expr(Expr::Call(c)) if !binder.is_empty() && c.args.first().is_some_and(is_b)
+            && (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.args.len() == 2 && !is_b(&c.args[1])) => b_ok += 1,
+        _ => {}
+    });
+    (!bad && q_uses == 1 && b_uses == b_ok && (binder.is_empty() || decls == 1)).then_some(binder)
 }
 
 /// GAPFIX-27: `foreign_shim::walk_stmts` without the parts verified output erases (loop invariants and decreases,
@@ -16394,18 +16448,26 @@ pub(crate) fn host_view_nested(prog: &Program, tt: &TypeTable, roots: &HashSet<(
     for (rf, rp) in roots {
         let Some(f) = fns.get(rf.as_str()) else { continue };
         let Some(p) = f.params.iter().find(|p| &p.name == rp) else { continue };
-        let Some(elem) = native_vec_elem(&p.ty) else { continue };
+        // GAPFIX-34 audit #3: an `Option<Vec<R>>` root is read through its `Some` binder (hv_option_binder), which is
+        // the name the body's element reads use; it is never passed on, so its closure is the function alone
+        let (elem, q0) = if let Some(e) = native_vec_elem(&p.ty) { (e, rp.clone()) } else if let Some(e) = hv_option_root(tt, &p.ty) {
+            let Some(b) = hv_option_binder(f, rp).filter(|b| !b.is_empty()) else { continue };
+            (e, b)
+        } else { continue };
         let Some(TypeDecl::Struct(s)) = tt.decl(elem) else { continue };
         let mut cands = Vec::new();
+        // GAPFIX-34 (LMAPGF31-G2): a vector of value enums too (`Option<Vec<State>>`); its nested shim views element i
+        // with `view_<E>` as a record element's does field by field
+        let nested_vec = |t: &str| host_vec_struct_any(tt, t).is_some() || host_vec_enum(tt, t).is_some();
         for fd in &s.fields {
-            if host_vec_struct_any(tt, &fd.ty).is_some() {
+            if nested_vec(&fd.ty) {
                 cands.push(HvNested { field: fd.name.clone(), variant: None, at: 0, elem: native_vec_elem(&fd.ty).unwrap_or_default().to_string() });
-            } else if let Some(pl) = host_option_payload(&fd.ty).filter(|pl| host_vec_struct_any(tt, pl).is_some()) {
+            } else if let Some(pl) = host_option_payload(&fd.ty).filter(|pl| nested_vec(pl)) {
                 cands.push(HvNested { field: fd.name.clone(), variant: Some("Some".into()), at: 0, elem: native_vec_elem(pl).unwrap_or_default().to_string() });
             } else if let Some(e) = host_field_enum(tt, &fd.ty) {
                 for v in &e.variants {
                     for (at, vf) in v.fields.iter().enumerate() {
-                        if host_vec_struct_any(tt, &vf.ty).is_some() {
+                        if nested_vec(&vf.ty) {
                             cands.push(HvNested { field: fd.name.clone(), variant: Some(v.name.clone()), at, elem: native_vec_elem(&vf.ty).unwrap_or_default().to_string() });
                         }
                     }
@@ -16414,7 +16476,7 @@ pub(crate) fn host_view_nested(prog: &Program, tt: &TypeTable, roots: &HashSet<(
         }
         if cands.is_empty() { continue; }
         // the closure of (function, parameter) pairs the root reaches whole (host_view_params checked each edge)
-        let mut closure: Vec<(String, String)> = vec![(rf.clone(), rp.clone())];
+        let mut closure: Vec<(String, String)> = vec![(rf.clone(), q0)];
         let mut i = 0;
         while i < closure.len() {
             let (g, q) = closure[i].clone();
@@ -17036,7 +17098,14 @@ fn gen_llvm_body(
                     // binding's `__typed` entry becomes `__hostview` (one more `ptr` argument: the call's view keep) and
                     // calls that clone (through an `__pruv_hv_entry` clone of the checked entry when there is one)
                     let mut g = FnGen::new(&mut m, &tt, &funcs, f, verified);
-                    g.hv = views.iter().map(|q| (q.to_string(), (f.name.clone(), q.to_string()))).collect();
+                    // GAPFIX-34: an `Option<Vec<R>>` root reads through its `Some` binder
+                    g.hv = views.iter().filter_map(|q| {
+                        let key = match f.params.iter().find(|p| p.name == *q).filter(|p| hv_option_root(&tt, &p.ty).is_some()) {
+                            Some(_) => hv_option_binder(f, q).filter(|b| !b.is_empty())?,
+                            None => q.to_string(),
+                        };
+                        Some((key, (f.name.clone(), q.to_string())))
+                    }).collect();
                     g.hv_mask = hv_site_masks(f, &g.hv, &tt, &funcs);
                     g.hv_nested_init();
                     g.body()?;

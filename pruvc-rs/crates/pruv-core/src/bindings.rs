@@ -2310,7 +2310,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let w = format!("pruv__w_{}", p.name);
                 strings_param(&mut pre, &w, &p.name, p.take);
                 args.push(if p.take { format!("&mut {w}") } else { format!("&{w}") });
-            } else if crate::llvmgen::owning_record_option(&tt, &p.ty) {
+            } else if crate::llvmgen::owning_record_option(&tt, &p.ty) && !host_views.contains(&(f.name.clone(), p.name.clone())) {
                 // GAPFIX-14c5 A1-core: a non-owning mirror view of the host value (never dropped)
                 let t = g_arg(&p.ty);
                 let v = conv_view(&tt, &shared_records, t, "pruv_v");
@@ -2337,14 +2337,24 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     args.push(format!("(&*pruv__v_{} as *const pruv_elements::{}).cast()",p.name,p.ty));
                     uses_keep = true;
                 }
-            } else if let Some(elem) = mirror_vec_elem(&tt, &p.ty).filter(|_| host_views.contains(&(f.name.clone(), p.name.clone()))) {
+            } else if let Some(elem) = mirror_vec_elem(&tt, &p.ty).or_else(|| crate::llvmgen::hv_option_root(&tt, &p.ty))
+                .filter(|_| host_views.contains(&(f.name.clone(), p.name.clone()))) {
+                let opt_root = crate::llvmgen::hv_option_root(&tt, &p.ty).is_some();
                 // GAPFIX-23 (design H): the hand buffer itself as `{data, len, len}` (no mirror array); each `vec_get` of
                 // the body fills a mirror view of one element (its touched parts) through this shim, inlined by LTO
                 let w = format!("pruv__h_{}", p.name);
+                if opt_root {
+                    // GAPFIX-34 (LMAPGF31-G1): `Some` of the hand buffer (`pruv__view_host` checks its length); the body
+                    // reads it only through its `Some` binder's `len` / `vec_get` (llvmgen::hv_option_binder)
+                    // (never dropped: the buffer stays the host's)
+                    pre.push(format!("let {w}: ::std::mem::ManuallyDrop<pruv_elements::PruvRecordOption<pruv_owned::PruvOwned<pruv_elements::{elem}>>> = ::std::mem::ManuallyDrop::new(match {0} {{ ::std::option::Option::Some(v) => pruv_elements::PruvRecordOption::Some(pruv__view_host(v)), ::std::option::Option::None => pruv_elements::PruvRecordOption::None }});", p.name));
+                    args.push(format!("(&*{w} as *const pruv_elements::PruvRecordOption<pruv_owned::PruvOwned<pruv_elements::{elem}>>).cast()"));
+                } else {
                 pre.insert(len_checks, len_bound_stop(&p.name));
                 len_checks += 1;
                 pre.push(format!("let {w} = pruv_owned::PruvOwnedRaw {{ data: if {0}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {0}.as_ptr() as *mut u8 }}, len: {0}.len() as i64, cap: {0}.len() as i64 }};", p.name));
                 args.push(format!("&{w}"));
+                }
                 // GAPFIX-28 (GAPFIX27-R3): a record element is viewed field by field in the shim itself (not through
                 // `view_<R>`), so hv_hoist_checks can check the direct buffers named before the first nested `|e|`
                 // closure first and view them unchecked; later direct fields keep checked views and nested builders
@@ -2389,7 +2399,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, m: u64) {{\n    let e: &{elem} = &*(base as *const {elem}).add(i as usize);\n    {ck}{k}\n    (out as *mut pruv_elements::{elem}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void, m: u64) {{\n    {shim}(base, i, out, k, m)\n}}",
                     conv_expr_path(&v)));
                 hv_slots.push(shim);
-                if nested.is_some() && !hv_shims.iter().any(|x| x.contains("fn pruv__view_host")) {
+                if (nested.is_some() || opt_root) && !hv_shims.iter().any(|x| x.contains("fn pruv__view_host")) {
                     // GAPFIX-31: a nested record vector of a host-view element as the hand buffer itself (`{data, len,
                     // len}` in the host element layout); the LLVM body reads only its length and views element i
                     // through a nested shim

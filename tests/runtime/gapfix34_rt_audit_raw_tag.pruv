@@ -1,0 +1,5 @@
+// GAPFIX-34 audit #2: raw ABI inout record with only an Option<bool> field
+pub struct S { flag: Option<bool> }
+pub fn flip(inout s: S) -> () {
+    match s.flag { Some(b) => { s.flag = Some(!b); } None => { s.flag = Some(true); } }
+}

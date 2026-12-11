@@ -1,0 +1,27 @@
+// GAPFIX-34 audit #4: a viewed record whose enum field carries a Vec of a value enum
+pub enum Flag { On, Off }
+pub enum Payload { Empty, Flags(xs: Vec<Flag>) }
+pub struct Row { name: String, payload: Payload }
+
+pub fn second_on(rows: Vec<Row>) -> i64
+  requires len(rows) <= 1000000
+{
+    let mut c: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(rows)
+      invariant 0 <= i && i <= len(rows) && 0 <= c && c <= i
+      decreases len(rows) - i
+    {
+        let r: ref Row = vec_get::<Row>(rows, i);
+        match r.payload {
+            Payload::Flags(xs) => {
+                if len(xs) >= 2 {
+                    match vec_get::<Flag>(xs, 1) { Flag::On => { c = c + 1; } Flag::Off => {} }
+                }
+            }
+            Payload::Empty => {}
+        }
+        i = i + 1;
+    }
+    return c;
+}

@@ -1,0 +1,1 @@
+{"stage": "type", "code": "entry_signature", "line": 6, "col": 5, "message": "host entry crate::second_on cannot have the type Vec<crate::Row> in parameter rows"}

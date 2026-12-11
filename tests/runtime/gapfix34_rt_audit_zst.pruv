@@ -1,0 +1,21 @@
+// GAPFIX-34 audit #1: a host-view `Vec<E>` of a zero-size (single fieldless variant) or 1-byte enum
+pub enum One { On }
+pub enum Flag { On, Off }
+
+pub fn count_one(fs: Vec<One>) -> i64 { return len(fs); }
+
+pub fn count_on(fs: Vec<Flag>) -> i64
+  requires len(fs) <= 1000000
+  ensures 0 <= result && result <= len(fs)
+{
+    let mut c: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(fs)
+      invariant 0 <= k && k <= len(fs) && 0 <= c && c <= k
+      decreases len(fs) - k
+    {
+        match vec_get::<Flag>(fs, k) { Flag::On => { c = c + 1; } Flag::Off => {} }
+        k = k + 1;
+    }
+    return c;
+}

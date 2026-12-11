@@ -1,0 +1,36 @@
+// GAPFIX-34 (LMAPPLAN198-G1): `Option<E>` where a payload of E is another enum with a String payload
+pub enum RemoteAi { Human, Ai, AiTitled(title: String) }
+pub enum Root { Local(scheduled: bool), Remote(device_id: String, ai: RemoteAi) }
+pub enum SentFrom { User, Ai(session_id: String, root: Root) }
+
+fn root_score(r: Root) -> i64 {
+    match r {
+        Root::Local(scheduled) => { if scheduled { return 1; } return 2; }
+        Root::Remote(device_id, ai) => {
+            match ai {
+                RemoteAi::Human => { return 10 + len(device_id); }
+                RemoteAi::Ai => { return 20 + len(device_id); }
+                RemoteAi::AiTitled(title) => { return 30 + len(device_id) + len(title); }
+            }
+        }
+    }
+}
+
+pub fn origin_score(a: Option<SentFrom>) -> i64 {
+    match a {
+        Some(x) => {
+            match x {
+                SentFrom::User => { return 100; }
+                SentFrom::Ai(session_id, root) => { return 1000 * len(session_id) + root_score(root); }
+            }
+        }
+        None => { return 0; }
+    }
+}
+
+pub fn remote_origin(take id: String, titled: bool) -> Option<SentFrom> ! alloc {
+    if titled {
+        return Some(SentFrom::Ai(string_from("s"), Root::Remote(move id, RemoteAi::AiTitled(string_from("t")))));
+    }
+    return Some(SentFrom::Ai(string_from("s"), Root::Remote(move id, RemoteAi::Ai)));
+}

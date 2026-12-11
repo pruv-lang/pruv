@@ -1,0 +1,26 @@
+// GAPFIX-34 audit #3: an `Option<Vec<R>>` host view whose record holds a nested `Vec<Flag>`, read K times
+pub enum Flag { On, Off }
+pub struct Row { name: String, flags: Vec<Flag> }
+
+pub fn first_flags(q: Option<Vec<Row>>, k: i64) -> i64
+  requires 0 <= k && k <= 1000
+{
+    match q {
+        Some(v) => {
+            if len(v) == 0 { return 0; }
+            let mut t: i64 = 0;
+            let mut j: i64 = 0;
+            while j < k
+              invariant 0 <= j && j <= k && 0 <= t && t <= j * 1000000
+              decreases k - j
+            {
+                let r: ref Row = vec_get::<Row>(v, 0);
+                if len(r.flags) > 1000000 { return -1; }
+                t = t + len(r.flags);
+                j = j + 1;
+            }
+            return t;
+        }
+        None => { return -2; }
+    }
+}

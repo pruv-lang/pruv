@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[]], "exit": 0, "stdout_contains": "gapfix34 vec requires ok"}

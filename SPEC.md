@@ -3031,6 +3031,38 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   as with GAPFIX-26. Test: [nested host view](tests/runtime/g27_rt_nested_hostview.pruv)
   (`count_first`: a `let`-bound element passed to an equality-only callee is viewed unchecked, the first element
   passed to a `len` reader is checked; 0 allocations).
+  GAPFIX-34 (2026-12-11, LMAPGF31-G1 / G2, LMAPPLAN196-G1, LMAPACN-G1 = LMAPACP-G1, LMAPPLAN198-G1).
+  (a) A read top-level `q: Option<Vec<S>>` entry parameter (S a host record) is a host view too when the body has no
+  `requires` mention of `q`, exactly one statement `match q { Some(v) => .., None => .. }` (the R-6e-31h borrow), and
+  its `Some` binder `v` is read only as `len(v)` / `vec_get(v, i)`; the binding passes
+  `PruvRecordOption::Some(pruv__view_host(v))` (the host's own buffer, no per-call view array or `Keep`), and the
+  body's `vec_get(v, i)` sites call the element shim as for a plain `Vec<S>` host view. (b) A read top-level `Vec<E>`
+  of a value enum (payloads of value fields only), and a nested `Vec<E>` / `Option<Vec<E>>` field of a viewed record
+  (also under an `Option<Vec<S>>` root's `Some` binder), is viewed the same way (the nested shim `view_<E>` per read
+  element), so a read-only call over such values allocates nothing. A record whose enum field carries a `Vec<E>`
+  payload is not a host entry type (`type/entry_signature`, LMAPPLAN177-G1 entry part), so that path has no entry.
+  Other shapes keep the per-call view arrays. The `__hostview` entry checks a host-view `Vec<E>` descriptor with
+  byte layout (the hand buffer of a zero-size or 1-byte enum is not 8-aligned); the raw entry keeps the mirror check. (c) LLVM `inout` record entry: a record whose
+  fields are flat (ints, bool, String, ...) plus scalar `Option` fields (`Option<usize>` / `Option<i64>` / `Option<bool>` /
+  `Option<u8>` and the other wide ints) is passed as a pointer to the `pruv_elements` layout, moved in before the call and
+  adopted back after it, as other `inout` host records; the raw entry walks such a record like other typed roots
+  (each option tag 0 or 1, a `Some` bool payload byte 0 or 1) before the body; an `inout` record with an `Option<String>` (or any other owned
+  option) field stays `codegen/unsupported_type` on LLVM. (d) rs/rust: a runtime `requires` may read a field of a
+  `Vec<record>` element (`len(items[j].name) <= N`, also under `forall`), lowered as a bounds-checked `get`.
+  (e) `Option<E>` where a payload field of `E` is itself an enum with an owned payload (`Ai(s: String, root: Root)`
+  with `Root { Remote(id: String, ..) }`, non-recursive) is admitted like the one-level case (R-6e-31g positions) on
+  both back ends. An enum payload `Vec<String>` (LMAPPLAN199-G1) stays `type/foreign_owned_type`.
+  Tests: [host views](tests/runtime/gapfix34_rt_hostview.pruv) (both back ends, 0 allocations over 100 read-only
+  calls), [inout scalar options](tests/runtime/gapfix34_rt_inout_opt.pruv),
+  [requires over a Vec element field](tests/runtime/gapfix34_rt_vec_requires.pruv),
+  [its violation](tests/runtime/gapfix34_rt_vec_requires_bad.pruv),
+  [nested owned enum in an Option](tests/runtime/gapfix34_rt_option_nested_enum.pruv); rejected:
+  [inout Option<String> on LLVM](tests/must_reject/gapfix34_inout_option_string.pruv),
+  [enum payload Vec<String>](tests/must_reject/gapfix34_enum_vec_string_payload.pruv),
+  [enum field with a Vec<E> payload in an entry record](tests/must_reject/gapfix34_audit_enum_payload_vec_enum.pruv).
+  Audit tests: [zero-size enum host view](tests/runtime/gapfix34_rt_audit_zst.pruv),
+  [Option root nested vector, 0 allocations](tests/runtime/gapfix34_rt_audit_opt_nested.pruv),
+  raw inout [bad tag](tests/runtime/gapfix34_rt_audit_raw_tag.pruv) and [bad bool](tests/runtime/gapfix34_rt_audit_raw_bool.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
