@@ -32,14 +32,25 @@ fn remote_seen(closed: bool, remote_shown: bool, visible: bool) -> bool {
     return !closed && remote_shown && !visible;
 }
 
-pub fn shown_code(closed: bool, remote_shown: bool, visible: bool, window: bool) -> i64 {
-    if remote_seen(closed, remote_shown, visible) { return 0; }
-    if window {
-        if visible { return 1; }
-        return 2;
+#[derive(PartialEq)]
+pub enum Surface { Panel, Window }
+pub enum ShownLabel { RemoteShown, WindowShown, WindowHidden, PanelShown, PanelHidden }
+pub struct Notice { pub label: Option<ShownLabel>, pub told: bool }
+
+pub fn shown_notice(
+    told: bool, closed: bool, remote_shown: bool, visible: bool, surface: Surface, replaced: bool
+) -> Notice {
+    if remote_seen(closed, remote_shown, visible) {
+        return Notice { label: Some(ShownLabel::RemoteShown), told: false };
     }
-    if visible { return 3; }
-    return 4;
+    if !visible && told { return Notice { label: None, told: true }; }
+    let mark: bool = !visible && !replaced;
+    if surface == Surface::Window {
+        if visible { return Notice { label: Some(ShownLabel::WindowShown), told: mark }; }
+        return Notice { label: Some(ShownLabel::WindowHidden), told: mark };
+    }
+    if visible { return Notice { label: Some(ShownLabel::PanelShown), told: mark }; }
+    return Notice { label: Some(ShownLabel::PanelHidden), told: mark };
 }
 
 pub fn hidden_why(
@@ -83,24 +94,24 @@ pub fn shown_short_code(
 }
 
 pub fn tab_list_line(
-    id: &str, url: &str, title: &str, untitled: &str, blank: &str,
+    id: &str, redacted_url: &str, redacted_title: &str, untitled: &str, blank: &str,
     has_owner: bool, owner: &str, session: &str, agent_label: &str, user_label: &str,
     shown_text: &str, has_permission: bool, perm_label: &str, perm_id: &str,
-    perm_origin: &str, perm_kinds: &str, has_blocked: bool, blocked_label: &str,
-    blocked_id: i64, blocked_origin: &str
+    redacted_permission_origin: &str, perm_kinds: &str, has_blocked: bool, blocked_label: &str,
+    blocked_id: i64, redacted_blocked_origin: &str
 ) -> String {
-    let base: usize = id.len() + url.len() + blank.len() + title.len() + untitled.len()
+    let base: usize = id.len() + redacted_url.len() + blank.len() + redacted_title.len() + untitled.len()
         + agent_label.len() + user_label.len() + shown_text.len() + 16;
     let pending: usize = if has_permission {
-        perm_label.len() + perm_id.len() + perm_origin.len() + perm_kinds.len() + 14
+        perm_label.len() + perm_id.len() + redacted_permission_origin.len() + perm_kinds.len() + 14
     } else { 0 };
-    let blocked: usize = if has_blocked { blocked_label.len() + blocked_origin.len() + 30 } else { 0 };
+    let blocked: usize = if has_blocked { blocked_label.len() + redacted_blocked_origin.len() + 30 } else { 0 };
     let mut s: String = String::with_capacity(base + pending + blocked);
     s.push_str(id);
     s.push_str(" · ");
-    if url.len() == 0 { s.push_str(blank); } else { s.push_str(url); }
+    if redacted_url.len() == 0 { s.push_str(blank); } else { s.push_str(redacted_url); }
     s.push_str(" · ");
-    if title.len() == 0 { s.push_str(untitled); } else { s.push_str(title); }
+    if redacted_title.len() == 0 { s.push_str(untitled); } else { s.push_str(redacted_title); }
     s.push_str(" · ");
     if has_owner && owner == session { s.push_str(agent_label); } else { s.push_str(user_label); }
     s.push_str(" · ");
@@ -111,7 +122,7 @@ pub fn tab_list_line(
         s.push_str(": ");
         s.push_str(perm_id);
         s.push_str(" · ");
-        s.push_str(perm_origin);
+        s.push_str(redacted_permission_origin);
         s.push_str(" · ");
         s.push_str(perm_kinds);
     }
@@ -121,7 +132,7 @@ pub fn tab_list_line(
         s.push_str(": ");
         write!(&mut s, "{}", blocked_id).unwrap();
         s.push_str(" · ");
-        s.push_str(blocked_origin);
+        s.push_str(redacted_blocked_origin);
     }
     return s;
 }

@@ -52,7 +52,7 @@ fn opt(p: &mut Words) -> Option<String> {
     let token = word(p);
     token.strip_prefix('x').map(unhex)
 }
-fn rows<T>(p: &mut Words, mut read: impl FnMut(&mut Words) -> T) -> Vec<T> {
+fn rows<'a, T>(p: &mut Words<'a>, mut read: impl FnMut(&mut Words<'a>) -> T) -> Vec<T> {
     (0..num(p)).map(|_| read(p)).collect()
 }
 fn hex(s: &str) -> String {
@@ -100,10 +100,22 @@ macro_rules! lane {
                     prep_root: native::option(opt(p).map(native::text)), project_id: native::option(opt(p).map(native::text)),
                 })) };
             }
+            let approval = |code| match code {
+                0 => rec::Approval::Ask, 1 => rec::Approval::Workspace, _ => rec::Approval::Full,
+            };
+            let kind = |p: &mut Words| match num(p) {
+                0 => rec::SenderKind::Ai, 1 => rec::SenderKind::Local, _ => rec::SenderKind::Other,
+            };
             macro_rules! read_results {
                 () => { native::vec(rows(&mut p, |p| rec::DeliveryRow {
                     id: native::text(s(p)), open: flag(p), index: num(p), chain_count: num(p),
-                    approval: match num(p) { 0 => rec::Approval::Ask, 1 => rec::Approval::Workspace, _ => rec::Approval::Full },
+                    approval: approval(num(p)), chain_id: native::text(s(p)),
+                    child: flag(p).then(|| rec::ChildSender {
+                        kind: kind(p), session_id: native::text(s(p)), turn_id: native::text(s(p)),
+                    }),
+                    owner: flag(p).then(|| rec::OwnerTurn {
+                        sender: flag(p).then(|| rec::OwnerSender { kind: kind(p), scheduled: flag(p) }),
+                    }),
                 })) };
             }
             macro_rules! approval_label {
@@ -210,32 +222,64 @@ macro_rules! lane {
                             show_index(native::index_out(v.first_held)), match v.body { rec::Kind::Done => 0, rec::Kind::Failed => 1, rec::Kind::Stopped => 2, rec::Kind::Unknown => 3 }, v.shown, v.more, u8::from(v.earlier)))
                 }
                 "delivery_origin" => {
+                    let session = s(&mut p);
                     let ids = rows(&mut p, s);
                     let results = read_results!();
-                    run!(n, $api::delivery_origin(&results, &ids), |v|
+                    run!(n, $api::delivery_origin(&results, &ids, &session), |v|
                         format!("{},{},{}", show_index(native::index_out(v.index)), approval_label!(v.approval), v.chain_count))
                 }
                 "delivery_start" => {
                     let given = native::option(word(&mut p).parse().ok());
                     let first = native::option(word(&mut p).parse().ok());
                     let unknown = flag(&mut p);
-                    let approval = |p: &mut Words| match num(p) { 0 => $api::Approval::Ask, 1 => $api::Approval::Workspace, _ => $api::Approval::Full };
-                    let base = approval(&mut p);
-                    let restart = flag(&mut p);
-                    let session_approval = approval(&mut p);
-                    let recorded = approval(&mut p);
+                    let base = rec::ApprovalInputs {
+                        sender: approval(num(&mut p)), session: approval(num(&mut p)), given_ai: flag(&mut p),
+                        given_recorded: word(&mut p).parse().ok().map(approval),
+                        restart_recorded: word(&mut p).parse().ok().map(approval),
+                    };
                     let held = flag(&mut p);
                     let limit = num(&mut p);
                     let consent = flag(&mut p);
+                    let session = s(&mut p);
                     let ids = rows(&mut p, s);
                     let results = read_results!();
                     let sources = native::vec(rows(&mut p, |p| rec::SourceRow {
                         has_source: flag(p), index: num(p), ai: flag(p), chain_count: num(p),
-                        approval: match num(p) { 0 => rec::Approval::Ask, 1 => rec::Approval::Workspace, _ => rec::Approval::Full },
+                        approval: approval(num(p)),
                     }));
-                    run!(n, $api::delivery_start(native::index(&given), native::index(&first), unknown, &sources,
-                            base, restart, session_approval, recorded, &results, &ids, held, limit, consent),
-                        |v| if v.hold { "hold".into() } else { format!("{},{}", show_index(native::index_out(v.origin)), approval_label!(v.approval)) })
+                    let queued = rows(&mut p, s);
+                    // Keep the remaining queue payload in its wire representation. The
+                    // compiled membership result determines which hold fields change.
+                    let saved = rows(&mut p, |p| (s(p), word(p), word(p), word(p), word(p), num(p)));
+                    let queue = native::vec(saved.iter().map(|(id, _, state, _, _, _)| rec::QRow {
+                        id: native::text(id.clone()), delivery: native::vec(Vec::new()),
+                        state: if *state == hex("held") { rec::QState::Held }
+                            else if *state == hex("waiting") { rec::QState::Waiting }
+                            else { rec::QState::Pending },
+                    }).collect());
+                    run!(n, $api::delivery_start(native::index(&given), native::index(&first), unknown,
+                            &sources, base, &results, &ids, &session, held, limit, consent),
+                        |v| {
+                            let decision = if v.hold {
+                                let members = $api::hold_for_chain(&queue, &queued);
+                                let held = hex("held");
+                                let reason = hex("AI 간 지시 사슬 상한에 닿아 멈췄어. 이어서 실행하면 보내.");
+                                let key = hex("wireWork.held.chainLimit");
+                                let rows: Vec<_> = saved.iter().zip(members.as_slice()).map(
+                                    |((_, payload, state, prior_reason, prior_key, prior_held), &marked)| {
+                                        let (state, reason, key, held) = if marked {
+                                            (held.as_str(), reason.as_str(), key.as_str(), 2)
+                                        } else {
+                                            (*state, *prior_reason, *prior_key, *prior_held)
+                                        };
+                                        format!("{payload},{state},{reason},{key},{held}")
+                                    }).collect();
+                                format!("hold:{}", rows.join(";"))
+                            } else {
+                                format!("{},{}", show_index(native::index_out(v.origin)), approval_label!(v.approval))
+                            };
+                            format!("{decision}|{}", show_index(native::index_out(v.approval_lookup)))
+                        })
                 }
                 "owners" => {
                     let ids = rows(&mut p, s);

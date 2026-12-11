@@ -1,24 +1,25 @@
-// Lair 03f76602a. Evaluate consecutive source cuts without loading the service.
+// Lair fc7754176. Evaluate consecutive source cuts without loading the service.
+import { strictEqual } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 
-const commit = '03f76602a';
+const commit = 'fc7754176';
 const file = 'src/backend/sub-sessions.ts';
 const mode = process.argv[2];
 const copy = process.argv[3];
 const seed = Number(process.argv[4] ?? 1);
-const count = Number(process.argv[5] ?? 400);
+const count = Number(process.argv[5] ?? 20000);
 const source = copy
-  ? readFileSync(posix.join(copy, file), 'utf8')
-  : execFileSync('git', ['-C', process.env.LAIR_REPO ?? '/Users/spica4345/Projects/lair', 'show', `${commit}:${file}`], { encoding: 'utf8' });
+  ? readFileSync(posix.join(copy, file))
+  : execFileSync('git', ['-C', process.env.LAIR_REPO ?? '/Users/spica4345/Projects/lair', 'show', `${commit}:${file}`]);
 const digest = createHash('sha256').update(source).digest('hex');
-if (digest !== '1e2a0a3effbce89e087e0aa2ebff72fccc3fd24d0712e1e46ce0eb76fcaec4c9') {
+if (digest !== '8892a97b3c3f3cc2759fc8739a9abd729630b06235662d0c3510255838a0264c') {
   throw Error(`Expected ${file} at ${commit}`);
 }
-const lines = source.split('\n');
+const lines = source.toString('utf8').split('\n');
 function cut(first, last, starts) {
   const block = lines.slice(first - 1, last).join('\n');
   if (!block.trimStart().startsWith(starts)) throw Error(`Lair ${commit} cut changed at ${first}`);
@@ -30,14 +31,14 @@ const clipping = cut(139, 139, 'const clip =');
 const rooms = cut(142, 143, 'const room =');
 const append = cut(148, 150, 'function withResult');
 const drop = cut(153, 157, 'export function dropResults').replace('export function', 'function');
-const origin = cut(358, 371, 'const ORIGIN_HOPS');
-const place = cut(390, 421, 'export function inheritedPlace').replace('export function', 'function');
-const hold = cut(561, 564, 'function holdForChainLimit');
+const origin = cut(369, 382, 'const ORIGIN_HOPS');
+const place = cut(401, 432, 'export function inheritedPlace').replace('export function', 'function');
+const hold = cut(572, 575, 'function holdForChainLimit');
 const result = cut(112, 145, 'function resultText');
-const parentLink = cut(349, 355, 'export function parentLinkFor').replace('export function', 'function');
-const delivery = cut(227, 235, 'function deliveryOrigin');
-const owners = cut(243, 259, 'function delegationOwners');
-const start = cut(275, 306, 'export function deliveryStart').replace('export function', 'function');
+const parentLink = cut(360, 366, 'export function parentLinkFor').replace('export function', 'function');
+const delivery = cut(231, 244, 'function deliveryOrigin');
+const owners = cut(252, 268, 'function delegationOwners');
+const start = cut(285, 317, 'export function deliveryStart').replace('export function', 'function');
 const approvalNames = ['ask', 'workspace', 'full'];
 const approvalLabel = a => a[0].toUpperCase() + a.slice(1);
 const narrowerApproval = (a, b) => approvalNames[Math.min(approvalNames.indexOf(a), approvalNames.indexOf(b))];
@@ -100,8 +101,9 @@ const flags = (...xs) => xs.map(Number);
 const statuses = ['running', 'completed', 'failed', 'interrupted'];
 const kinds = ['done', 'failed', 'stopped', 'unknown'];
 const cases = [];
-function emit(name, fields, answer, kd = '') {
-  cases.push({name, packet: [name, ...fields].join(' '), answer, kd});
+let seeded = false;
+function emit(name, fields, answer, kd = '', fixture = '') {
+  cases.push({name, packet: [name, ...fields].join(' '), answer, kd, fixture, seeded});
 }
 function earlierCase(ts, id, at) {
   const turns = ts.map(([id, status, noParentReport, completedAt]) => ({id, status: statuses[status], noParentReport, completedAt}));
@@ -189,37 +191,104 @@ function ownerCase(ids, ds, ts) {
     [picked.owners.map(t => turns.indexOf(t)).join(','), picked.directs.map(d => d.sentFrom.sessionId).join(','),
       Number(picked.unknown)].join(';'));
 }
-function deliveryCase(results, ids, ownersCase, given, human, resumer, held, limit, consent, restart) {
-  const session = { childResults:results.map(([id, open, chainCount, approval], i) => ({
-    id, open, chain:{chainCount,chainId:id}, approval:approvalNames[approval], childSessionId:String(i),
-  })), turns:[], delegations:[] };
-  const fields = [...pack(ids,opt), ...pack(results, ([id,o,c,a],i) => [opt(id),Number(o),i,c,a])];
-  const expected = deliveryOrigin(session, ids);
-  emit('delivery_origin', fields, expected ? [expected.sentFrom.sessionId, approvalLabel(expected.approval), expected.sentFrom.chainCount].join(',') : '-,Full,0');
-  const queued = [{id:'d', delivery:[...ids], sentFrom:resumer, chainHeld:held}];
-  if (human) queued.push({id:'h', sentFrom:human, continuation:restart !== undefined});
+const sessionId = 'parent-a';
+const kindCode = sender => sender.via === 'ai' ? 0 : sender.via === 'local' ? 1 : 2;
+const approvalCode = approval => approval === undefined ? '-' : approvalNames.indexOf(approval);
+const queueState = value => value === undefined ? 0 : value ? 2 : 1;
+function queueFields({state, heldReason, heldReasonI18n, chainHeld, ...payload}) {
+  return [opt(JSON.stringify(payload)), opt(state), opt(heldReason), opt(heldReasonI18n), queueState(chainHeld)];
+}
+function deliveryCase(results, ids, ownersCase, given, human, resumer, held, limit, consent, restart, opts = {}) {
+  const session = { id: sessionId, childResults:[], turns:[], delegations:[] };
+  const children = new Map();
+  for (const [i, [id, open, chainCount, approval, relation = 'missing-child']] of results.entries()) {
+    const ownerId = `owner-${i}`;
+    const childSessionId = String(i), childTurnId = `child-${i}`;
+    const sentFrom = {
+      via: relation === 'non-ai-child' ? 'local' : 'ai',
+      sessionId: relation === 'wrong-session' ? 'elsewhere' : session.id,
+      turnId: relation === 'wrong-chain' ? `other-${i}` : ownerId,
+    };
+    const owner = { id: sentFrom.turnId };
+    if (relation === 'ai-owner') owner.sentFrom = { via:'ai' };
+    if (relation === 'scheduled-local' || relation === 'ordinary-local') {
+      owner.sentFrom = { via:'local', scheduled:relation === 'scheduled-local' };
+    }
+    if (relation === 'other-owner') owner.sentFrom = { via:'user' };
+    if (relation !== 'missing-owner') session.turns.push(owner);
+    if (relation !== 'missing-child') {
+      const turn = { id: relation === 'missing-child-turn' ? 'different-turn' : childTurnId,
+        sentFrom: relation === 'missing-child-sender' ? undefined : sentFrom };
+      children.set(childSessionId, { turns:[turn] });
+    }
+    session.childResults.push({ id, open, chain:{chainCount,chainId:ownerId,root:`root-${i}`},
+      approval:approvalNames[approval], childSessionId, childTurnId, childTitle:`title-${i}` });
+  }
+  const sessionOf = id => children.get(id);
+  const resultFields = batch => [opt(session.id), ...pack(batch,opt), ...pack(session.childResults, (row,i) => {
+    const child = sessionOf(row.childSessionId)?.turns.find(turn => turn.id === row.childTurnId)?.sentFrom;
+    const owner = child && session.turns.find(turn => turn.id === child.turnId);
+    return [opt(row.id), Number(row.open), i, row.chain.chainCount, approvalCode(row.approval), opt(row.chain.chainId),
+      Number(!!child), ...(child ? [kindCode(child), opt(child.sessionId), opt(child.turnId)] : []),
+      Number(!!owner), ...(owner ? [Number(!!owner.sentFrom),
+        ...(owner.sentFrom ? [kindCode(owner.sentFrom), Number(!!owner.sentFrom.scheduled)] : [])] : [])];
+  })];
+  const queued = [{id:'d', delivery:[...ids], sentFrom:resumer, chainHeld:held, state:'pending'}];
+  if (human || opts.humanItem) queued.push({id:'h', sentFrom:human, continuation:restart !== undefined, state:'waiting'});
   if (restart) session.turns.push({id:'r', restartAsk:{id:'h'}, sentFrom:restart.source, execution:{approval:restart.approval}});
   if (ownersCase) {
     queued[0].delivery.push('tool1','tool2','direct1');
-    session.turns.push({id:'t', sentFrom:sourceFor(103,true,2,'workspace'), execution:{approval:'ask'}});
+    session.turns.push({id:'t', sentFrom:sourceFor(103,true,2,'workspace'),
+      execution:ownersCase === 3 ? undefined : {approval:'ask'}});
     session.delegations.push({id:'tool1', turnId:'t'},
       {id:'tool2', turnId:ownersCase === 2 ? 'missing' : 't'},
       {id:'direct1',origin:'direct',direct:{sentFrom:sourceFor(104,true,5,'workspace'),approval:'workspace'}});
   }
-  const deps = { approvalFor: (_, x) => x?.approval ?? (restart?.sessionApproval ?? 'full'), chainLimitOf: () => limit, consented: () => consent };
-  session.queue = queued;
-  const ans = deliveryStart(session, queued, given, deps);
-  const {owners, directs, unknown} = given || human ? {owners:[], directs:[], unknown:false} : delegationOwners(session,queued[0].delivery);
-  const sources = owners.map(t => [t.sentFrom, t.execution?.approval ?? deps.approvalFor(session,t.sentFrom)])
+  const batch = queued.flatMap(item => item.delivery ?? []);
+  const fields = resultFields(batch);
+  const expected = deliveryOrigin(session, batch, sessionOf);
+  emit('delivery_origin', fields, expected ?
+    [expected.sentFrom.sessionId, approvalLabel(expected.approval), expected.sentFrom.chainCount].join(',') : '-,Full,0',
+    '', opts.label);
+  const {owners, directs, unknown} = given || human || opts.humanItem ?
+    {owners:[], directs:[], unknown:false} : delegationOwners(session,batch);
+  const sessionApproval = opts.sessionApproval ?? restart?.sessionApproval ?? 'full';
+  const scriptedApproval = sender => sender?.approval ?? sessionApproval;
+  const calls = [];
+  const deps = { session:sessionOf, approvalFor: (target, sender) => {
+    if (target !== session) throw Error('approvalFor target session mismatch');
+    calls.push(sender);
+    return scriptedApproval(sender);
+  }, chainLimitOf: () => limit, consented: () => consent };
+  session.queue = [
+    {id:'unrelated', state:'held', heldReason:'previous', heldReasonI18n:'existing-key', chainHeld:false, payload:'upstream'},
+    ...queued.map(row => ({...row, payload:'queued-' + row.id})),
+    {id:'d', state:'waiting', payload:'duplicate queue key'},
+    {id:'tail', state:'pending', delivery:['other'], payload:'tail text'},
+  ];
+  const ans = deliveryStart(session, queued, given, deps, opts.recorded);
+  const sources = owners.flatMap(turn => turn.execution?.approval ? [[turn.sentFrom, turn.execution.approval]] :
+    turn.sentFrom ? [[turn.sentFrom, scriptedApproval(turn.sentFrom)]] : [])
     .concat(directs.map(d => [d.sentFrom,d.approval]), resumer ? [[resumer,resumer.approval]] : []);
-  const recorded = restart?.approval ?? 'full';
-  const same = !!(restart && human?.via === 'ai' && (!given || given === human) && restart.source.via === 'ai'
+  const same = !!(restart && human?.via === 'ai' && (!given || given === human) && restart.source?.via === 'ai'
     && restart.source.sessionId === human.sessionId && restart.source.turnId === human.turnId);
+  const recovery = (given?.via === 'ai' && opts.recorded !== undefined) || (same && restart.approval !== undefined);
+  const expectedCalls = owners.filter(t => !t.execution?.approval && t.sentFrom).map(t => t.sentFrom);
+  if (resumer) expectedCalls.push(resumer);
+  expectedCalls.push(recovery ? undefined : given ?? human);
+  strictEqual(calls.length, expectedCalls.length, `approvalFor call count: ${opts.label ?? 'delivery'}`);
+  for (const [i, sender] of expectedCalls.entries()) {
+    strictEqual(calls[i], sender, `approvalFor argument ${i}: ${opts.label ?? 'delivery'}`);
+  }
+  const expectedOutput = ans.hold ? 'hold:' + ans.hold.map(row => queueFields(row).join(',')).join(';') :
+    [ans.origin?.sessionId ?? '-', approvalLabel(ans.approval)].join(',');
   emit('delivery_start', [given?.sessionId ?? '-', human?.sessionId ?? '-', Number(unknown),
-    approvalNames.indexOf(deps.approvalFor(session,given ?? human)), Number(same),
-    approvalNames.indexOf(deps.approvalFor(session,undefined)), approvalNames.indexOf(recorded), Number(held), limit, Number(consent), ...fields,
-    ...pack(sources, ([s,a]) => [Number(!!s),s?.sessionId ?? 0,Number(s?.via === 'ai'),s?.chainCount ?? 0,approvalNames.indexOf(a)])],
-    ans.hold ? 'hold' : [ans.origin?.sessionId ?? '-', approvalLabel(ans.approval)].join(','));
+    approvalCode(scriptedApproval(given ?? human)), approvalCode(sessionApproval), Number(given?.via === 'ai'),
+    approvalCode(opts.recorded), same ? approvalCode(restart.approval) : '-', Number(held), limit, Number(consent), ...fields,
+    ...pack(sources, ([source,a]) => [Number(!!source),source?.sessionId ?? 0,Number(source?.via === 'ai'),
+      source?.chainCount ?? 0,approvalCode(a)]),
+    ...pack(queued,row => [opt(row.id)]), ...pack(session.queue,row => [opt(row.id), ...queueFields(row)])],
+    expectedOutput + '|' + (calls.at(-1)?.sessionId ?? '-'), '', opts.label);
 }
 
 const chain = [
@@ -283,10 +352,36 @@ if (mode === 'perf') {
   for (const prior of [human, sourceFor(106,true,2,'ask'), sourceFor(105,false,0,'ask')])
     for (const given of [undefined,human,{...human}])
       deliveryCase([],[],0,given,human,undefined,false,0,false,{source:prior,approval:'ask',sessionApproval:'workspace'});
+  const relations = ['missing-child', 'missing-child-turn', 'missing-child-sender', 'non-ai-child', 'wrong-session',
+    'wrong-chain', 'missing-owner', 'no-owner-sender', 'ai-owner', 'scheduled-local', 'ordinary-local', 'other-owner'];
+  for (const relation of relations) {
+    const rows = [['x',true,8,0,relation], ['y',true,8,1,'missing-owner'], ['closed',false,99,0,'missing-child']];
+    const ids = ['x','y','x','closed','missing'];
+    deliveryCase(rows, ids, 0, undefined, undefined, undefined, false, 7, false, undefined, {label:relation});
+    deliveryCase(rows, ids, 0, undefined, undefined, undefined, true, 7, false, undefined, {label:relation+'-chain-held'});
+  }
+  const recovered = sourceFor(120,true,5,'ask');
+  deliveryCase([], [], 0, recovered, recovered, undefined, false, 0, false,
+    {source:recovered, approval:'ask'}, {recorded:'full', sessionApproval:'workspace', label:'given-recorded-precedence'});
+  deliveryCase([], [], 0, recovered, recovered, undefined, false, 0, false,
+    {source:recovered, approval:'full'}, {recorded:'full', sessionApproval:'ask', label:'recorded-session-cap'});
+  deliveryCase([], [], 0, recovered, recovered, undefined, false, 0, false,
+    {source:recovered, approval:'workspace'}, {label:'absent-given-recorded'});
+  deliveryCase([], [], 0, sourceFor(121,false,0,'ask'), undefined, undefined, false, 0, false,
+    undefined, {recorded:'full', label:'non-ai-given-recorded'});
+  deliveryCase([], [], 0, undefined, undefined, undefined, false, 0, false,
+    undefined, {recorded:'ask', humanItem:true, label:'missing-sender-recorded'});
+  deliveryCase([], [], 0, recovered, recovered, sourceFor(122,true,2,'ask'), false, 0, false,
+    {source:recovered, approval:'ask'}, {recorded:'full', label:'recovery-resumer-narrows'});
+  deliveryCase([], [], 3, undefined, undefined, sourceFor(122,true,2,'ask'), false, 0, false,
+    undefined, {label:'legacy-owner-and-resumer-lookups'});
+  deliveryCase([['open',true,15,0,'ordinary-local']], ['open'], 0, undefined, undefined, undefined, false, 0, false,
+    undefined, {label:'all-exempt-remains-full'});
   appendCase(undefined,3); appendCase([],0); appendCase([3,1,2],4);
   let state = seed >>> 0;
   const pick = max => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return (state >>> 8) % max; };
   const many = f => Array.from({length:pick(12)}, f);
+  seeded = true;
   for (let i = 0; i < count; i++) {
     const key = () => ['a','b','c','가','😀',''][pick(6)];
     const stamp = () => [null,'','2026-12-07','2026-12-08'][pick(4)];
@@ -301,6 +396,18 @@ if (mode === 'perf') {
     originCase(path,[...chain,...stack]);
     placeCase(pick(2) ? {parentSessionId:'p'} : {isolation:{kind:'worktree'}},
       pick(2) ? parent : undefined,path,stack,projects,pick(2) ? ['known'] : [],pick(2) ? null : '/repo/work');
+    const resultRows = many((_, j) => ['r' + j, pick(5) !== 0, pick(6), pick(3), relations[pick(relations.length)]]);
+    const batch = many(() => 'r' + pick(resultRows.length + 2));
+    const sender = pick(3) ? sourceFor(130,pick(3) !== 0,4,approvalNames[pick(3)]) : undefined;
+    const given = pick(3) ? (pick(2) ? sender : {...sender}) : undefined;
+    const actualGiven = given?.sessionId === undefined ? undefined : given;
+    const restart = sender && pick(3) !== 0 ? {source:pick(3) ? sender : undefined, approval:approvalNames[pick(3)]} : undefined;
+    deliveryCase(resultRows, batch, pick(4), actualGiven, sender,
+      pick(3) === 0 ? sourceFor(131,true,pick(8),approvalNames[pick(3)]) : undefined,
+      pick(4) === 0, pick(6), pick(4) === 0, restart, {
+        recorded: [undefined, ...approvalNames][pick(4)], sessionApproval:approvalNames[pick(3)],
+        humanItem:pick(4) === 0,
+      });
   }
 }
 process.stdout.write(JSON.stringify(cases));
