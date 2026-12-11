@@ -823,6 +823,7 @@ must_reject|must_reject/g2b_substr_type.pruv	2 cases: exit 2	llvm=b37aaed67160	r
 must_reject|must_reject/g2b_to_bytes.pruv	2 cases: exit 2	llvm=c5cea1838991	rust=c5cea1838991
 must_reject|must_reject/g2b_unterminated.pruv	2 cases: exit 2	llvm=fa4876a4ad4a	rust=fa4876a4ad4a
 must_reject|must_reject/g2b_unterminated_escape.pruv	2 cases: exit 2	llvm=fa4876a4ad4a	rust=fa4876a4ad4a
+must_reject|must_reject/g38_optional_holder_result.pruv	2 cases: exit 2	llvm=baa8a18f4c29	rust=baa8a18f4c29
 must_reject|must_reject/g3_arg_array.pruv	2 cases: exit 2	llvm=22c098d622e3	rust=22c098d622e3
 must_reject|must_reject/g3_arg_ctor_type.pruv	2 cases: exit 2	llvm=00a248041242	rust=00a248041242
 must_reject|must_reject/g3_arg_nested_owned.pruv	2 cases: exit 2	llvm=9bf896b440d3	rust=9bf896b440d3

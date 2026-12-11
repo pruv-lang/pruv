@@ -743,6 +743,7 @@ must_reject|tests/must_reject/g2b_substr_type.pruv	1 case: obl=0 1	--infer=de5e5
 must_reject|tests/must_reject/g2b_to_bytes.pruv	1 case: obl=0 1	--infer=9cda9b644117
 must_reject|tests/must_reject/g2b_unterminated.pruv	1 case: obl=0 1	--infer=0e247a59bb90
 must_reject|tests/must_reject/g2b_unterminated_escape.pruv	1 case: obl=0 1	--infer=0e247a59bb90
+must_reject|tests/must_reject/g38_optional_holder_result.pruv	1 case: obl=0 1	--infer=3cd3cf9f88d8
 must_reject|tests/must_reject/g3_arg_array.pruv	1 case: obl=0 1	--infer=0e8ed6e5f478
 must_reject|tests/must_reject/g3_arg_ctor_type.pruv	1 case: obl=0 1	--infer=a51816aeebec
 must_reject|tests/must_reject/g3_arg_nested_owned.pruv	1 case: obl=0 1	--infer=9064d4f4f441
