@@ -1,0 +1,11 @@
+// R-6g9-14 and R-6p-5e. Compare the generated capacity and append paths
+// with String::with_capacity(input.len()) followed by output.push('A').
+pub fn shape(input: [u8]) -> String ! alloc
+  requires len(input) == 1
+  ensures len(result) == 1 && result[0] == 65
+{
+  let mut output: String = string_with_capacity(len(input));
+  let ascii: u8 = 65;
+  output = string_push_char(move output, ascii);
+  return move output;
+}

@@ -1,0 +1,18 @@
+// The host supplies exactly sixteen synthetic bytes to the benchmark.
+pub fn transform(input: [u8]) -> String ! alloc
+  requires len(input) == 16
+  ensures len(result) == 16
+  ensures forall i in 0..len(result): result[i] == "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[input[i] % 32]
+{
+  let alphabet: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let mut output: String = string_with_capacity(len(input));
+  for byte in input
+    invariant len(output) == index(byte)
+    invariant forall i in 0..index(byte) trigger output[i]: output[i] == "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[input[i] % 32]
+  {
+    let digit: usize = usize(byte % 32);
+    let symbol: u8 = alphabet[digit];
+    output = string_push_char(move output, symbol);
+  }
+  return move output;
+}
