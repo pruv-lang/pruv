@@ -1,0 +1,11 @@
+trusted rust struct MetricsContext {} = "::board_metrics::MetricsContext";
+
+trusted rust fn measure_text(ctx: MetricsContext, candidate: str) -> f64 ! io
+  ensures result >= 0.0
+  = "::board_metrics::measure_text";
+
+pub fn measured_width(ctx: ref MetricsContext, candidate: str) -> f64 ! io
+  ensures result >= 0.0
+{
+  return measure_text(ctx, candidate);
+}
