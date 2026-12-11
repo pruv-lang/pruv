@@ -1,0 +1,10 @@
+pub fn extent(current: i64, required: i64) -> i64
+  ensures result >= current && result >= required
+  ensures result == current || result == required
+{
+  if current >= required {
+    return current;
+  } else {
+    return required;
+  }
+}
