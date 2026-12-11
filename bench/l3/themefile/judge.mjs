@@ -64,18 +64,21 @@ const whole = (text, spec) => (spec && /[\ud800-\udbff]$/.test(text) ? text.slic
 const value = v => (typeof v === 'string' ? `t:${hex(v)}` : typeof v === 'number' ? `n:${bits(v)}`
   : `f:${v.map(e => ('local' in e ? `l.${hex(e.local)}` : `f.${e.file}`)).join('+')}`);
 const map = m => Object.entries(m).map(([k, v]) => `${hex(k)}=${value(v)}`).join(';') || '-';
+const video = v => v ? [hex(v.file), hex(v.name), String(v.bytes)].join('/') : '~';
 const background = ([area, b]) => [area, b.image ?? '~', bits(b.opacity), b.fit, b.position, bits(b.blur),
-  b.range ? `${String(b.range[0])}-${String(b.range[1])}` : '~', b.source ?? '~'].join(',');
+  b.range ? `${String(b.range[0])}-${String(b.range[1])}` : '~', b.source ?? '~', video(b.video)].join(',');
 const font = ([id, f], spec) => [id, f.file, hex(whole(f.family, spec)), bits(f.weight), hex(whole(f.style, spec)), hex(whole(f.license, spec)),
   hex(whole(f.source, spec)), !('notice' in f) ? '!' : f.notice === null ? '~' : f.notice].join(',');
 const icons = i => (i ? `${i.file},${String(i.count)},${i.sources.map(s => [s.license, s.source === undefined ? '~' : hex(s.source), s.notice ?? '~'].join('/')).join('+')}` : '~');
+const scene = s => s ? [hex(s.entry), s.layer,
+  s.files.map(f => [hex(f.path), hex(f.file), String(f.bytes)].join('/')).join('+')].join(',') : '~';
 
 function show(out, spec) {
   if (out.status !== 'ok') return out.status;
   const t = out.value;
   return ['ok', t.id, hex(t.name), bits(t.revision), hex(t.updatedAt), map(t.values), map(t.light), map(t.dark),
     Object.entries(t.backgrounds).map(background).join(';') || '-', Object.entries(t.fonts).map(row => font(row, spec)).join(';') || '-',
-    icons(t.icons), hex(out.warnings.join('\n'))].join(' ');
+    icons(t.icons), scene(t.scene), hex(out.warnings.join('\n'))].join(' ');
 }
 
 function run(bytes, expected, spec) {

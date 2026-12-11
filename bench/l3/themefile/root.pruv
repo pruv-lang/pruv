@@ -1,7 +1,5 @@
-// LMAP-VU verified Pruv port of Lair ef6c8adb0 src/logic/theme-values.ts `themeToken` 14-15, `readValues` 273-283,
-// `readFonts` 309-323, `readIconsRef` 326-334, `parseThemeFile` 337-367 and src/logic/icon-pack.ts `checkIconSource`
-// 154-163 (see README.md). The file bytes are read with pkgs/parse `parse_json` onto the pkgs/json tape and walked with
-// pkgs/access (hand: serde_json into a `Value`, as LMAP-VT).
+// LMAP-AEH verified Pruv port of Lair fc7754176 theme-values.ts and theme-scene.ts.
+// JSON bytes are parsed onto the pkgs/json tape and read through pkgs/access.
 mod json;
 mod access;
 mod parse;
@@ -9,11 +7,7 @@ mod jstr;
 mod lex;
 
 // ---------------------------------------------------------------- copied callees (read-only)
-// Copied unchanged from bench/l3/themecheck/root.pruv (LMAP-VL): 1-338 (parse_color, push_text, UTF-16 counts, JS trim
-// set, fold_at), 339-341 (Pos), 346-455 (is_theme_id / is_font_id / is_image_name / is_font_name / clean_theme_name),
-// 513-610 (format_color, coerce_position_text), 673-968 (the f64 block: check_theme_value, check_font,
-// check_background_fields and their types).
-// LMAP-VL verified Pruv port of Lair b62841135 src/logic/theme-values.ts (see README.md).
+// Color, text, value and background checks reused from bench/l3/themecheck/root.pruv (LMAP-AEG).
 // Copied unchanged from bench/l3/themeapply/root.pruv:2-181 (parse_color and its private fns).
 pub struct Rgba { ok: bool, r: i64, g: i64, b: i64, a: i64 }
 struct Decimal { end: usize, micro: i64 }
@@ -351,7 +345,7 @@ fn fold_at(b: [u8], at: usize, lit: str) -> bool
   return true;
 }
 
-// ---------------------------------------------------------------- LMAP-VL: Lair b62841135 src/logic/theme-values.ts
+// ---------------------------------------------------------------- Theme names and colors
 
 pub enum Pos { Center, Top, Bottom, Left, Right }
 fn lower_hex(c: u8) -> bool {
@@ -562,14 +556,15 @@ pub fn coerce_position_text(v: str) -> Option<Pos> {
     return Some(Pos::Center);
 }
 
-// ---- f64 entries (rs/rust only: LMAPPLAN103-G1) ----
+// ---- Theme values and background fields ----
 
 pub enum Area { Window, Sidebar, Chat, Panel, Target }
-pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing }
-pub enum Kind { Color, Length, Number, Choice, Font }
-// The JS type of an unknown value. LMAPPLAN110-G3: an entry param enum cannot carry String / f64 payloads, so the
-// payloads ride next to it (`text`, `num`, `items`).
-pub enum Val { Absent, Text, Num, List, Other }
+pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing, UnknownIcon }
+pub enum Kind { Color, Length, Number, Choice, Font, FileMap }
+pub enum Val { Absent, Text(text: String), Num(num: f64), List(items: Vec<FontItem>), Other, Object(items: Vec<FileMapItem>) }
+pub enum Value { Text(text: String), Num(num: f64), Fonts(items: Vec<FontEntry>) }
+pub enum Check { Accepted(value: Value), Rejected(code: Reject) }
+pub enum RawIconName { Text(name: String), Null, Bool, Number, Array, Object }
 pub enum FontKey { Local, File, Other }
 pub enum FontKind { Local, File }
 pub enum Fit { Cover, Contain, Tile, Center }
@@ -580,14 +575,17 @@ pub struct Row { kind: Kind, min: Option<f64>, max: Option<f64>, step: Option<f6
 // is \p{L}, \p{N} or a JS whitespace char.
 pub struct FontItem { key: FontKey, name: String, letters: bool }
 pub struct FontEntry { kind: FontKind, name: String }
-// ThemeCheck. Hand Rust returns Result<Value, Reject>; a Result / Option payload cannot hold a String (p1/p2/p5), so
-// this is a record: `reject` set, or the value in `text` (color, enum), `num` (length, number) or `fonts` (font).
-pub struct Check { reject: Option<Reject>, text: String, num: f64, fonts: Vec<FontEntry> }
-pub struct Field { val: Val, text: String, num: f64 }
-// ThemeBackground without image / source: a record with Option<String> fields is refused at the entry (q3), the host
-// keeps those two.
-pub struct Bg { opacity: f64, fit: Fit, position: Pos, blur: f64 }
+pub struct FileMapItem { key: String, name: RawIconName }
+pub struct FileIconPair { ext: String, name: String }
+pub struct ParsedFileMap { pairs: Vec<FileIconPair>, bad: bool, unknown: bool }
+pub struct WindowVideo { file: String, name: String, bytes: u64 }
+pub struct Bg {
+    image: Option<String>, source: Option<String>, video: Option<WindowVideo>,
+    opacity: f64, fit: Fit, position: Pos, blur: f64,
+}
 pub struct BgBad { field: BgField, code: Reject }
+pub enum BgChecked { Accepted(bg: Bg), Rejected(reason: BgBad) }
+pub struct BgPatch { opacity: Val, fit: Val, position: Val, blur: Val }
 
 // JS Math.min / Math.max on non-NaN operands (f64_min / f64_max leave the zero sign unspecified).
 fn js_min(a: f64, b: f64) -> f64 {
@@ -600,7 +598,7 @@ fn js_max(a: f64, b: f64) -> f64 {
     return b;
 }
 
-// ---- coerceNumberText (:86-91) on a string value. None: the value stays as it is.
+// ---- coerceNumberText (:119-124) on a string value. None: the value stays as it is.
 pub fn coerce_number_text(v: str, allow_px: bool) -> Option<f64> {
     let n: usize = usize(len(v));
     if units_over(v, 0, n, 24) { return None; }
@@ -632,7 +630,7 @@ pub fn coerce_number_text(v: str, allow_px: bool) -> Option<f64> {
     return str_parse_f64(subview(v, i64(start), i64(end)));
 }
 
-// ---- bgOpacityMax / roundBgOpacity (:219-222)
+// ---- bgOpacityMax / roundBgOpacity (:285-288)
 pub fn bg_opacity_max(area: Area) -> f64 {
     if area == Area::Window { return 1.0; }
     return 0.6;
@@ -642,7 +640,7 @@ pub fn round_bg_opacity(value: f64) -> f64 {
     return f64_round(value * 100.0) / 100.0;
 }
 
-// ---- normalizeLocalFontName (:145, trim; NFC is the host's) / FONT_LOCAL / checkFont (:147-166)
+// ---- normalizeLocalFontName (:178, trim; NFC is the host's) / FONT_LOCAL / checkFont (:180-199)
 fn local_letters(name: str, start: usize, end: usize, letters: bool) -> bool
     requires start <= end && end <= usize(len(name))
 {
@@ -665,8 +663,8 @@ fn local_letters(name: str, start: usize, end: usize, letters: bool) -> bool
     return letters;
 }
 
-fn rejected(code: Reject) -> Check ! alloc {
-    return Check { reject: Some(code), text: string_new(), num: 0.0, fonts: vec_new::<FontEntry>() };
+fn rejected(code: Reject) -> Check {
+    return Check::Rejected(code);
 }
 
 fn listed(list: Vec<String>, value: str) -> bool {
@@ -719,73 +717,433 @@ fn check_font(items: Vec<FontItem>, font_ids: Vec<String>) -> Check ! alloc {
         }
         i = i + 1;
     }
-    return Check { reject: None, text: string_new(), num: 0.0, fonts: move out };
+    return Check::Accepted(Value::Fonts(move out));
 }
 
-// ---- checkThemeValue (:169-195)
+// ---- checkThemeValue (:233-261)
 fn integer(x: f64) -> bool {
     return f64_is_finite(x) && f64_fract(x) == 0.0;
 }
 
-fn number(num: f64) -> Check ! alloc {
-    return Check { reject: None, text: string_new(), num: num, fonts: vec_new::<FontEntry>() };
+fn number(num: f64) -> Check {
+    return Check::Accepted(Value::Num(num));
 }
 
-pub fn check_theme_value(row: Row, val: Val, text: str, num: f64, items: Vec<FontItem>, font_ids: Vec<String>) -> Check ! alloc {
-    if row.kind == Kind::Color {
-        if val != Val::Text { return rejected(Reject::BadFormat); }
-        let c: Rgba = parse_color(text);
-        if !c.ok { return rejected(Reject::BadFormat); }
-        match row.min_alpha {
-            Some(min_alpha) => {
-                if f64(c.a) / 255.0 < min_alpha - 0.000000001 { return rejected(Reject::ContrastLow); }
+fn checked_text(take text: String) -> Check {
+    return Check::Accepted(Value::Text(move text));
+}
+
+// Find the next ASCII separator. A separator and the byte after it are UTF-8 boundaries.
+fn find_separator(text: str, start: usize, end: usize, sep: u8) -> usize
+    requires start <= end && end <= usize(len(text)) && sep < 128
+    ensures start <= result && result <= end
+    ensures result < end ==> is_char_boundary(text, i64(result)) && is_char_boundary(text, i64(result + 1))
+{
+    let b: ref [u8] = str_bytes(text);
+    let mut at: usize = start;
+    while at < end
+        invariant start <= at && at <= end && end <= usize(len(b))
+        decreases end - at
+    {
+        if u8(b[at]) == sep { return at; }
+        at = at + 1;
+    }
+    return end;
+}
+
+fn extension(text: str, start: usize, end: usize) -> Option<String> ! alloc
+    requires start <= end && end <= usize(len(text))
+{
+    let b: ref [u8] = str_bytes(text);
+    let mut at: usize = start;
+    if at < end && b[at] == 46 { at = at + 1; }
+    let first: usize = at;
+    // U+212A is the only non-ASCII code point whose lowercase is an ASCII extension character.
+    if first == end || end - first > 36 { return None; }
+    let mut out: String = string_new();
+    while at < end
+        invariant first <= at && at <= end && end <= usize(len(b)) && len(out) <= 12
+        decreases end - at
+    {
+        if len(out) == 12 { return None; }
+        let mut c: u8 = fold(u8(b[at]));
+        let mut width: usize = 1;
+        if end - at >= 3 && c == 226 && b[at + 1] == 132 && b[at + 2] == 170 {
+            c = 107;
+            width = 3;
+        }
+        if !((48 <= c && c <= 57) || (97 <= c && c <= 122) || (at != first && (c == 95 || c == 45))) {
+            return None;
+        }
+        out = string_push_char(move out, i64(c));
+        at = at + width;
+    }
+    return Some(move out);
+}
+
+fn file_map_pairs(map: HashMap<String, String>, keys: Vec<String>) -> Vec<FileIconPair> ! alloc {
+    let n: usize = usize(len(keys));
+    let mut pairs: Vec<FileIconPair> = vec_new::<FileIconPair>();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(keys)) && len(pairs) <= i64(i)
+        decreases n - i
+    {
+        let key: ref str = vec_get::<String>(keys, i);
+        match map_get::<String, String>(map, key) {
+            Some(name) => {
+                pairs = vec_push::<FileIconPair>(move pairs, FileIconPair {
+                    ext: string_from(key), name: string_from(name),
+                });
             },
             None => {},
         }
-        return Check { reject: None, text: format_color(c), num: 0.0, fonts: vec_new::<FontEntry>() };
+        i = i + 1;
     }
-    if row.kind == Kind::Length || row.kind == Kind::Number {
-        let length: bool = row.kind == Kind::Length;
-        let mut v: f64 = num;
-        if val == Val::Text {
-            match coerce_number_text(text, length) {
-                Some(x) => { v = x; },
-                None => { return rejected(Reject::BadFormat); },
-            }
-        } else if val != Val::Num {
-            return rejected(Reject::BadFormat);
-        }
-        let mut min: f64 = 0.0;
-        let mut max: f64 = 0.0;
-        match row.min { Some(x) => { min = x; }, None => {}, }
-        match row.max { Some(x) => { max = x; }, None => {}, }
-        if length {
-            if !integer(v) { return rejected(Reject::BadFormat); }
-            if v < min || v > max { return rejected(Reject::OutOfRange); }
-            return number(v);
-        }
-        if !f64_is_finite(v) { return rejected(Reject::BadFormat); }
-        if v < min - 0.000000001 || v > max + 0.000000001 { return rejected(Reject::OutOfRange); }
-        let mut step: f64 = 0.01;
-        match row.step { Some(x) => { step = x; }, None => {}, }
-        let snapped: f64 = f64_round(f64_round(v / step) * step * 1000000.0) / 1000000.0;
-        let mut low: f64 = snapped;
-        let mut high: f64 = snapped;
-        match row.min { Some(x) => { low = x; }, None => {}, }
-        match row.max { Some(x) => { high = x; }, None => {}, }
-        return number(js_min(high, js_max(low, snapped)));
-    }
-    if row.kind == Kind::Choice {
-        if val == Val::Text && listed(row.options, text) {
-            return Check { reject: None, text: string_from(text), num: 0.0, fonts: vec_new::<FontEntry>() };
-        }
-        return rejected(Reject::BadFormat);
-    }
-    if val != Val::List { return rejected(Reject::BadFormat); }
-    return check_font(items, font_ids);
+    return move pairs;
 }
 
-// ---- checkBackgroundFields (:228-252)
+// ICON_NAMES from fc7754176:src/shared/icon-names.ts.
+fn is_icon_name(name: str) -> bool {
+    if string_eq(name, "alarm") { return true; }
+    if string_eq(name, "arrow-bend-up-left") { return true; }
+    if string_eq(name, "arrow-down") { return true; }
+    if string_eq(name, "arrow-elbow-down-right") { return true; }
+    if string_eq(name, "arrow-right") { return true; }
+    if string_eq(name, "arrow-square-out") { return true; }
+    if string_eq(name, "arrow-up") { return true; }
+    if string_eq(name, "arrows-clockwise") { return true; }
+    if string_eq(name, "arrows-in-simple") { return true; }
+    if string_eq(name, "bell") { return true; }
+    if string_eq(name, "bell-fill") { return true; }
+    if string_eq(name, "binoculars") { return true; }
+    if string_eq(name, "book-open") { return true; }
+    if string_eq(name, "brackets-curly") { return true; }
+    if string_eq(name, "broom") { return true; }
+    if string_eq(name, "calendar-blank") { return true; }
+    if string_eq(name, "calendar-dots") { return true; }
+    if string_eq(name, "caret-down") { return true; }
+    if string_eq(name, "caret-left") { return true; }
+    if string_eq(name, "caret-right") { return true; }
+    if string_eq(name, "caret-up") { return true; }
+    if string_eq(name, "chart-bar") { return true; }
+    if string_eq(name, "chat-circle") { return true; }
+    if string_eq(name, "chat-circle-fill") { return true; }
+    if string_eq(name, "check") { return true; }
+    if string_eq(name, "check-circle") { return true; }
+    if string_eq(name, "circle") { return true; }
+    if string_eq(name, "circle-half") { return true; }
+    if string_eq(name, "circle-half-tilt") { return true; }
+    if string_eq(name, "circle-notch") { return true; }
+    if string_eq(name, "clipboard") { return true; }
+    if string_eq(name, "clipboard-text") { return true; }
+    if string_eq(name, "clock") { return true; }
+    if string_eq(name, "cloud") { return true; }
+    if string_eq(name, "cloud-arrow-up") { return true; }
+    if string_eq(name, "cloud-sun") { return true; }
+    if string_eq(name, "code") { return true; }
+    if string_eq(name, "copy") { return true; }
+    if string_eq(name, "corners-in") { return true; }
+    if string_eq(name, "corners-out") { return true; }
+    if string_eq(name, "crop") { return true; }
+    if string_eq(name, "database") { return true; }
+    if string_eq(name, "device-mobile-speaker") { return true; }
+    if string_eq(name, "diamond") { return true; }
+    if string_eq(name, "dot") { return true; }
+    if string_eq(name, "dots-three") { return true; }
+    if string_eq(name, "dots-three-outline") { return true; }
+    if string_eq(name, "download-simple") { return true; }
+    if string_eq(name, "exclamation-mark") { return true; }
+    if string_eq(name, "export") { return true; }
+    if string_eq(name, "eye") { return true; }
+    if string_eq(name, "file") { return true; }
+    if string_eq(name, "file-archive") { return true; }
+    if string_eq(name, "file-arrow-down") { return true; }
+    if string_eq(name, "file-arrow-up") { return true; }
+    if string_eq(name, "file-audio") { return true; }
+    if string_eq(name, "file-c") { return true; }
+    if string_eq(name, "file-c-sharp") { return true; }
+    if string_eq(name, "file-cloud") { return true; }
+    if string_eq(name, "file-code") { return true; }
+    if string_eq(name, "file-cpp") { return true; }
+    if string_eq(name, "file-css") { return true; }
+    if string_eq(name, "file-csv") { return true; }
+    if string_eq(name, "file-dashed") { return true; }
+    if string_eq(name, "file-doc") { return true; }
+    if string_eq(name, "file-html") { return true; }
+    if string_eq(name, "file-image") { return true; }
+    if string_eq(name, "file-ini") { return true; }
+    if string_eq(name, "file-jpg") { return true; }
+    if string_eq(name, "file-js") { return true; }
+    if string_eq(name, "file-jsx") { return true; }
+    if string_eq(name, "file-lock") { return true; }
+    if string_eq(name, "file-md") { return true; }
+    if string_eq(name, "file-pdf") { return true; }
+    if string_eq(name, "file-png") { return true; }
+    if string_eq(name, "file-ppt") { return true; }
+    if string_eq(name, "file-py") { return true; }
+    if string_eq(name, "file-rs") { return true; }
+    if string_eq(name, "file-sql") { return true; }
+    if string_eq(name, "file-svg") { return true; }
+    if string_eq(name, "file-text") { return true; }
+    if string_eq(name, "file-ts") { return true; }
+    if string_eq(name, "file-tsx") { return true; }
+    if string_eq(name, "file-video") { return true; }
+    if string_eq(name, "file-vue") { return true; }
+    if string_eq(name, "file-x") { return true; }
+    if string_eq(name, "file-xls") { return true; }
+    if string_eq(name, "file-zip") { return true; }
+    if string_eq(name, "flow-arrow") { return true; }
+    if string_eq(name, "folder") { return true; }
+    if string_eq(name, "folder-fill") { return true; }
+    if string_eq(name, "folder-open") { return true; }
+    if string_eq(name, "gear-six") { return true; }
+    if string_eq(name, "gear-six-fill") { return true; }
+    if string_eq(name, "git-branch") { return true; }
+    if string_eq(name, "git-pull-request") { return true; }
+    if string_eq(name, "github-logo") { return true; }
+    if string_eq(name, "globe") { return true; }
+    if string_eq(name, "hourglass-high") { return true; }
+    if string_eq(name, "image") { return true; }
+    if string_eq(name, "info") { return true; }
+    if string_eq(name, "keyboard") { return true; }
+    if string_eq(name, "lightbulb") { return true; }
+    if string_eq(name, "lightning") { return true; }
+    if string_eq(name, "lightning-fill") { return true; }
+    if string_eq(name, "list") { return true; }
+    if string_eq(name, "list-bullets") { return true; }
+    if string_eq(name, "list-dashes") { return true; }
+    if string_eq(name, "lock") { return true; }
+    if string_eq(name, "magnifying-glass") { return true; }
+    if string_eq(name, "map-pin") { return true; }
+    if string_eq(name, "microphone") { return true; }
+    if string_eq(name, "microphone-fill") { return true; }
+    if string_eq(name, "monitor") { return true; }
+    if string_eq(name, "moon") { return true; }
+    if string_eq(name, "music-notes") { return true; }
+    if string_eq(name, "note-pencil") { return true; }
+    if string_eq(name, "notebook") { return true; }
+    if string_eq(name, "package") { return true; }
+    if string_eq(name, "panes") { return true; }
+    if string_eq(name, "panes-rows") { return true; }
+    if string_eq(name, "paper-plane-tilt") { return true; }
+    if string_eq(name, "paper-plane-tilt-fill") { return true; }
+    if string_eq(name, "paperclip") { return true; }
+    if string_eq(name, "pause") { return true; }
+    if string_eq(name, "pencil-simple") { return true; }
+    if string_eq(name, "play") { return true; }
+    if string_eq(name, "plus") { return true; }
+    if string_eq(name, "puzzle-piece") { return true; }
+    if string_eq(name, "question") { return true; }
+    if string_eq(name, "shield-check") { return true; }
+    if string_eq(name, "shuffle-angular") { return true; }
+    if string_eq(name, "sparkle") { return true; }
+    if string_eq(name, "speaker-high") { return true; }
+    if string_eq(name, "speaker-simple-high") { return true; }
+    if string_eq(name, "squares-four") { return true; }
+    if string_eq(name, "star") { return true; }
+    if string_eq(name, "star-fill") { return true; }
+    if string_eq(name, "stop") { return true; }
+    if string_eq(name, "stop-fill") { return true; }
+    if string_eq(name, "sun") { return true; }
+    if string_eq(name, "tag") { return true; }
+    if string_eq(name, "terminal-window") { return true; }
+    if string_eq(name, "text-aa") { return true; }
+    if string_eq(name, "trash") { return true; }
+    if string_eq(name, "tree-structure") { return true; }
+    if string_eq(name, "upload-simple") { return true; }
+    if string_eq(name, "user") { return true; }
+    if string_eq(name, "video-camera") { return true; }
+    if string_eq(name, "warning") { return true; }
+    if string_eq(name, "wrench") { return true; }
+    if string_eq(name, "x") { return true; }
+    if string_eq(name, "x-circle") { return true; }
+    return false;
+}
+
+// parseFileIconMap (theme-values.ts:202–218). Only valid assignments replace an earlier pair.
+fn parse_file_icon_map(text: str) -> ParsedFileMap ! alloc {
+    let n: usize = usize(len(text));
+    let mut map: HashMap<String, String> = map_new::<String, String>();
+    let mut keys: Vec<String> = vec_new::<String>();
+    let mut bad: bool = false;
+    let mut unknown: bool = false;
+    let mut at: usize = 0;
+    while at < n
+        invariant at <= n && n == usize(len(text)) && is_char_boundary(text, i64(at))
+        invariant len(map) <= i64(at) && len(keys) <= i64(at)
+        decreases n - at
+    {
+        let end: usize = find_separator(text, at, n, 44);
+        let start: usize = trim_start(text, at, end, false);
+        if start < end {
+            let equal: usize = find_separator(text, start, end, 61);
+            if equal == end || find_separator(text, equal + 1, end, 61) != end {
+                bad = true;
+            } else {
+                let left: usize = trim_end(text, start, equal, false);
+                let right: usize = trim_start(text, equal + 1, end, false);
+                let last: usize = trim_end(text, right, end, false);
+                match extension(text, start, left) {
+                    None => { bad = true; },
+                    Some(ext) => {
+                        if right == last {
+                            bad = true;
+                        } else {
+                            if !is_icon_name(subview(text, i64(right), i64(last))) {
+                                unknown = true;
+                            } else {
+                                let name: String = copy_part(text, right, last);
+                                if !map_contains::<String, String>(map, ext) {
+                                    keys = vec_push::<String>(move keys, string_from(ext));
+                                }
+                                map = map_insert::<String, String>(move map, move ext, move name);
+                            }
+                        }
+                    },
+                }
+            }
+        }
+        if end == n { break; }
+        at = end + 1;
+    }
+    return ParsedFileMap { pairs: file_map_pairs(map, keys), bad: bad, unknown: unknown };
+}
+
+fn contains_file_separator(text: str) -> bool {
+    let n: usize = usize(len(text));
+    return find_separator(text, 0, n, 44) < n || find_separator(text, 0, n, 61) < n;
+}
+
+fn extension_order(a: FileIconPair, b: FileIconPair) -> i64 {
+    return str_cmp(a.ext, b.ext);
+}
+
+fn check_parsed_map(take parsed: ParsedFileMap) -> Check ! alloc {
+    if parsed.unknown { return rejected(Reject::UnknownIcon); }
+    let mut pairs: Vec<FileIconPair> = move parsed.pairs;
+    vec_sort_by::<FileIconPair>(inout pairs, extension_order);
+    let n: usize = usize(len(pairs));
+    if parsed.bad || n == 0 { return rejected(Reject::BadFormat); }
+    if n > 60 { return rejected(Reject::OutOfRange); }
+    let mut s: String = string_new();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(pairs))
+        decreases n - i
+    {
+        if i != 0 { s = push_text(move s, ","); }
+        s = push_text(move s, vec_get::<FileIconPair>(pairs, i).ext);
+        s = push_text(move s, "=");
+        s = push_text(move s, vec_get::<FileIconPair>(pairs, i).name);
+        i = i + 1;
+    }
+    return checked_text(move s);
+}
+
+// checkFileMap (theme-values.ts:220–231). Validate the raw object before parsing its pairs.
+fn check_file_map_object(items: Vec<FileMapItem>) -> Check ! alloc {
+    let n: usize = usize(len(items));
+    let mut s: String = string_new();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(items))
+        decreases n - i
+    {
+        if contains_file_separator(vec_get::<FileMapItem>(items, i).key) {
+            return rejected(Reject::BadFormat);
+        }
+        match vec_get::<FileMapItem>(items, i).name {
+            RawIconName::Text(name) => {
+                if contains_file_separator(name) { return rejected(Reject::BadFormat); }
+                if i != 0 { s = push_text(move s, ","); }
+                s = push_text(move s, vec_get::<FileMapItem>(items, i).key);
+                s = push_text(move s, "=");
+                s = push_text(move s, name);
+            },
+            _ => { return rejected(Reject::BadFormat); },
+        }
+        i = i + 1;
+    }
+    return check_parsed_map(parse_file_icon_map(s));
+}
+
+fn check_file_map(value: Val) -> Check ! alloc {
+    match value {
+        Val::Text(text) => { return check_parsed_map(parse_file_icon_map(text)); },
+        Val::Object(items) => { return check_file_map_object(items); },
+        _ => { return rejected(Reject::BadFormat); },
+    }
+}
+
+fn numeric_value(value: Val, allow_px: bool) -> Option<f64> {
+    match value {
+        Val::Text(text) => { return coerce_number_text(text, allow_px); },
+        Val::Num(num) => { return Some(num); },
+        _ => { return None; },
+    }
+}
+
+fn number_default(value: Option<f64>, default: f64) -> f64 {
+    match value { Some(num) => { return num; }, None => { return default; }, }
+}
+
+fn check_number(row: Row, value: Val, length: bool) -> Check {
+    let Some(v) = numeric_value(value, length) else { return rejected(Reject::BadFormat); };
+    let min: f64 = number_default(row.min, 0.0);
+    let max: f64 = number_default(row.max, 0.0);
+    if length {
+        if !integer(v) { return rejected(Reject::BadFormat); }
+        if v < min || v > max { return rejected(Reject::OutOfRange); }
+        return number(v);
+    }
+    if !f64_is_finite(v) { return rejected(Reject::BadFormat); }
+    if v < min - 0.000000001 || v > max + 0.000000001 { return rejected(Reject::OutOfRange); }
+    let step: f64 = number_default(row.step, 0.01);
+    let snapped: f64 = f64_round(f64_round(v / step) * step * 1000000.0) / 1000000.0;
+    return number(js_min(number_default(row.max, snapped), js_max(number_default(row.min, snapped), snapped)));
+}
+
+pub fn check_theme_value(row: Row, value: Val, font_ids: Vec<String>) -> Check ! alloc {
+    match row.kind {
+        Kind::Color => {
+            match value {
+                Val::Text(text) => {
+                    let c: Rgba = parse_color(text);
+                    if !c.ok { return rejected(Reject::BadFormat); }
+                    match row.min_alpha {
+                        Some(min_alpha) => {
+                            if f64(c.a) / 255.0 < min_alpha - 0.000000001 { return rejected(Reject::ContrastLow); }
+                        },
+                        None => {},
+                    }
+                    return checked_text(format_color(c));
+                },
+                _ => { return rejected(Reject::BadFormat); },
+            }
+        },
+        Kind::Length => { return check_number(row, value, true); },
+        Kind::Number => { return check_number(row, value, false); },
+        Kind::Choice => {
+            match value {
+                Val::Text(text) => {
+                    if listed(row.options, text) { return checked_text(string_from(text)); }
+                    return rejected(Reject::BadFormat);
+                },
+                _ => { return rejected(Reject::BadFormat); },
+            }
+        },
+        Kind::Font => {
+            match value {
+                Val::List(items) => { return check_font(items, font_ids); },
+                _ => { return rejected(Reject::BadFormat); },
+            }
+        },
+        Kind::FileMap => { return check_file_map(value); },
+    }
+}
+
+// ---- checkBackgroundFields (theme-values.ts:294–318)
 fn fit_of(t: str) -> Option<Fit> {
     if string_eq(t, "cover") { return Some(Fit::Cover); }
     if string_eq(t, "contain") { return Some(Fit::Contain); }
@@ -803,69 +1161,57 @@ fn pos_of(t: str) -> Option<Pos> {
     return None;
 }
 
-fn bad(field: BgField, code: Reject) -> Result<Bg, BgBad> {
-    return Err(BgBad { field: field, code: code });
+fn bad(field: BgField, code: Reject) -> BgChecked {
+    return BgChecked::Rejected(BgBad { field: field, code: code });
 }
 
-pub fn check_background_fields(opacity: Field, fit: Field, position: Field, blur: Field, area: Area, base: Bg) -> Result<Bg, BgBad> ! alloc {
+pub fn check_background_fields(patch: BgPatch, area: Area, base: Bg) -> BgChecked ! alloc {
     let mut bg: Bg = base;
-    if opacity.val != Val::Absent {
-        let mut x: f64 = opacity.num;
-        if opacity.val == Val::Text {
-            match coerce_number_text(opacity.text, false) {
-                Some(y) => { x = y; },
-                None => { return bad(BgField::Opacity, Reject::BadFormat); },
+    if area != Area::Target { bg.source = None; }
+    if area != Area::Window { bg.video = None; }
+    match patch.opacity {
+        Val::Absent => {},
+        _ => {
+            let Some(x) = numeric_value(patch.opacity, false) else { return bad(BgField::Opacity, Reject::BadFormat); };
+            if !f64_is_finite(x) { return bad(BgField::Opacity, Reject::BadFormat); }
+            if x < 0.05 - 0.000000001 || x > bg_opacity_max(area) + 0.000000001 { return bad(BgField::Opacity, Reject::OutOfRange); }
+            bg.opacity = round_bg_opacity(x);
+        },
+    }
+    match patch.fit {
+        Val::Absent => {},
+        Val::Text(text) => {
+            let Some(fit) = fit_of(text) else { return bad(BgField::Fit, Reject::BadFormat); };
+            bg.fit = fit;
+        },
+        _ => { return bad(BgField::Fit, Reject::BadFormat); },
+    }
+    match patch.position {
+        Val::Absent => {},
+        Val::Text(text) => {
+            match coerce_position_text(text) {
+                Some(p) => { bg.position = p; },
+                None => {
+                    let Some(p) = pos_of(text) else { return bad(BgField::Position, Reject::BadFormat); };
+                    bg.position = p;
+                },
             }
-        } else if opacity.val != Val::Num {
-            return bad(BgField::Opacity, Reject::BadFormat);
-        }
-        if !f64_is_finite(x) { return bad(BgField::Opacity, Reject::BadFormat); }
-        if x < 0.05 - 0.000000001 || x > bg_opacity_max(area) + 0.000000001 { return bad(BgField::Opacity, Reject::OutOfRange); }
-        bg.opacity = round_bg_opacity(x);
+        },
+        _ => { return bad(BgField::Position, Reject::BadFormat); },
     }
-    if fit.val != Val::Absent {
-        if fit.val != Val::Text { return bad(BgField::Fit, Reject::BadFormat); }
-        match fit_of(fit.text) {
-            Some(f) => { bg.fit = f; },
-            None => { return bad(BgField::Fit, Reject::BadFormat); },
-        }
+    match patch.blur {
+        Val::Absent => {},
+        _ => {
+            let Some(x) = numeric_value(patch.blur, true) else { return bad(BgField::Blur, Reject::BadFormat); };
+            if !integer(x) { return bad(BgField::Blur, Reject::BadFormat); }
+            if x < 0.0 || x > 24.0 { return bad(BgField::Blur, Reject::OutOfRange); }
+            bg.blur = x;
+        },
     }
-    if position.val != Val::Absent {
-        if position.val != Val::Text { return bad(BgField::Position, Reject::BadFormat); }
-        match coerce_position_text(position.text) {
-            Some(p) => { bg.position = p; },
-            None => {
-                match pos_of(position.text) {
-                    Some(p) => { bg.position = p; },
-                    None => { return bad(BgField::Position, Reject::BadFormat); },
-                }
-            },
-        }
-    }
-    if blur.val != Val::Absent {
-        let mut x: f64 = blur.num;
-        if blur.val == Val::Text {
-            match coerce_number_text(blur.text, true) {
-                Some(y) => { x = y; },
-                None => { return bad(BgField::Blur, Reject::BadFormat); },
-            }
-        } else if blur.val != Val::Num {
-            return bad(BgField::Blur, Reject::BadFormat);
-        }
-        if !integer(x) { return bad(BgField::Blur, Reject::BadFormat); }
-        if x < 0.0 || x > 24.0 { return bad(BgField::Blur, Reject::OutOfRange); }
-        bg.blur = x;
-    }
-    return Ok(bg);
+    return BgChecked::Accepted(move bg);
 }
 
-// Copied unchanged from bench/l3/themeread/root.pruv (LMAP-VT): 396-399 (Status), 410-456 (text_of, num_at, is_object,
-// version_of, upgrade), 648-649 (Range), 656-657 (Background), 662-801 (bg_default, field_of, channel, image_range,
-// warn, warn_field, image_name, source_name, read_background).
-// ---------------------------------------------------------------- LMAP-VT: Lair ef6c8adb0 src/logic/theme-values.ts
-// ThemeParse status. Hand: `ThemeParse<T> { Ready { value, warnings }, FormatNewer, LoadFailed }`; a generic entry enum
-// with payloads is not taken at the entry (LMAPPLAN108-G1 family), so the status rides next to the value here.
-pub enum Status { Ready, FormatNewer, LoadFailed }
+// JSON and background readers extend the LMAP-VT port in bench/l3/themeread/root.pruv.
 
 // The decoded text of string record id; None for another kind. KD: a lone surrogate escape became U+FFFD (JS keeps it).
 fn text_of(d: crate::json::JsonDocument, id: i64) -> Option<String> ! alloc {
@@ -915,27 +1261,25 @@ fn upgrade(from: f64) -> bool {
 
 // isImageRange: `[min, max]`, integers 0..=255, min <= max.
 pub struct Range { lo: u8, hi: u8 }
-// readBackground's record inside the port (not at the entry).
-struct Background { image: Option<String>, bg: Bg, range: Option<Range>, source: Option<String> }
-// THEME_BG_DEFAULT (theme-catalog.ts:174) without image / source.
+// THEME_BG_DEFAULT (theme-catalog.ts:210).
 fn bg_default() -> Bg {
-    return Bg { opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0 };
+    return Bg { image: None, source: None, video: None, opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0 };
 }
 
-fn field_of(d: crate::json::JsonDocument, obj: i64, key: str) -> Field ! alloc
+fn field_of(d: crate::json::JsonDocument, obj: i64, key: str) -> Val ! alloc
     requires crate::json::doc_members(d)
 {
     let v: i64 = crate::access::field(d, obj, key);
-    if v < 0 { return Field { val: Val::Absent, text: string_new(), num: 0.0 }; }
+    if v < 0 { return Val::Absent; }
     match text_of(d, v) {
-        Some(t) => { return Field { val: Val::Text, text: move t, num: 0.0 }; },
+        Some(t) => { return Val::Text(move t); },
         None => {},
     }
     match num_at(d, v) {
-        Some(x) => { return Field { val: Val::Num, text: string_new(), num: x }; },
+        Some(x) => { return Val::Num(x); },
         None => {},
     }
-    return Field { val: Val::Other, text: string_new(), num: 0.0 };
+    return Val::Other;
 }
 
 // An integer channel 0..=255 (Option<u8> is not a type argument before P11, so the count rides in i64 until Range).
@@ -1013,8 +1357,86 @@ fn source_name(d: crate::json::JsonDocument, id: i64, image: str, blur: f64) -> 
     }
 }
 
-// readBackground (:288-303).
-fn read_background(d: crate::json::JsonDocument, raw: i64, area: Area, inout warnings: Vec<String>, where_: str) -> Option<Background> ! alloc
+// theme-values.ts:27–45 (videos/<hash>.<mp4|webm> and the cleaned original basename).
+fn is_video_file(file: str) -> bool {
+    let b: ref [u8] = str_bytes(file);
+    let n: usize = usize(len(b));
+    if n != 27 && n != 28 { return false; }
+    if !ascii_at(b, 0, "videos/") || b[23] != 46 { return false; }
+    if !(n == 27 && ascii_at(b, 24, "mp4") || n == 28 && ascii_at(b, 24, "webm")) { return false; }
+    let mut i: usize = 7;
+    while i < 23
+        invariant 7 <= i && i <= 23 && len(b) >= 27
+        decreases 23 - i
+    {
+        if !lower_hex(u8(b[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn clean_video_basename(text: str) -> Option<String> ! alloc {
+    let mut clean: String = string_new();
+    for c in text.chars()
+        invariant len(clean) <= index(c)
+    {
+        let point: i64 = i64(c);
+        if point >= 32 && (point < 127 || point > 159) && point != 8232 && point != 8233 {
+            if len(clean) > 1099511627772 { return None; }
+            clean = string_push_char(move clean, c);
+        }
+    }
+    let n: usize = usize(len(clean));
+    let start: usize = trim_start(clean, 0, n, false);
+    let end: usize = trim_end(clean, start, n, false);
+    let trimmed: ref str = subview(clean, i64(start), i64(end));
+    let cap: usize = units_prefix(trimmed, 255);
+    let last: usize = trim_end(trimmed, 0, cap, false);
+    if last == 0 { return None; }
+    return Some(copy_part(trimmed, 0, last));
+}
+
+fn clean_video_name(text: str) -> Option<String> ! alloc {
+    let b: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(b));
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant start <= i && i <= n && n == usize(len(b))
+        invariant is_char_boundary(text, i64(start))
+        decreases n - i
+    {
+        if b[i] == 47 || b[i] == 92 { start = i + 1; }
+        i = i + 1;
+    }
+    return clean_video_basename(subview(text, i64(start), i64(n)));
+}
+
+fn asset_byte_count(x: f64) -> Option<u64>
+    ensures is_some(result) ==> some_val(result) <= 67108864
+{
+    if x >= 0.0 && x <= 67108864.0 && f64_fract(x) == 0.0 {
+        return Some(u64(i64(x)));
+    }
+    return None;
+}
+
+fn read_window_video(d: crate::json::JsonDocument, raw: i64) -> Option<WindowVideo> ! alloc
+    requires crate::json::doc_members(d)
+{
+    if !is_object(d, raw) { return None; }
+    let Some(file) = text_of(d, crate::access::field(d, raw, "file")) else { return None; };
+    if !is_video_file(file) { return None; }
+    let Some(raw_name) = text_of(d, crate::access::field(d, raw, "name")) else { return None; };
+    let Some(name) = clean_video_name(raw_name) else { return None; };
+    let Some(num) = num_at(d, crate::access::field(d, raw, "bytes")) else { return None; };
+    let Some(bytes) = asset_byte_count(num) else { return None; };
+    if bytes < 1 { return None; }
+    return Some(WindowVideo { file: move file, name: move name, bytes: bytes });
+}
+
+// readBackground (theme-values.ts:355–379).
+fn read_background(d: crate::json::JsonDocument, raw: i64, area: Area, inout warnings: Vec<String>, where_: str) -> Option<AreaBg> ! alloc
     requires crate::json::doc_local(d) && crate::json::doc_members(d)
 {
     if raw < 0 || !is_object(d, raw) { return None; }
@@ -1026,40 +1448,193 @@ fn read_background(d: crate::json::JsonDocument, raw: i64, area: Area, inout war
             None => { warn(inout warnings, where_, "image"); return None; },
         }
     }
-    let opacity: Field = field_of(d, raw, "opacity");
-    let fit: Field = field_of(d, raw, "fit");
-    let position: Field = field_of(d, raw, "position");
-    let blur: Field = field_of(d, raw, "blur");
-    match check_background_fields(opacity, fit, position, blur, area, bg_default()) {
-        Err(bad) => { warn_field(inout warnings, where_, bad.field); return None; },
-        Ok(bg) => {
+    let patch: BgPatch = BgPatch {
+        opacity: field_of(d, raw, "opacity"), fit: field_of(d, raw, "fit"),
+        position: field_of(d, raw, "position"), blur: field_of(d, raw, "blur"),
+    };
+    match check_background_fields(patch, area, bg_default()) {
+        BgChecked::Rejected(bad) => { warn_field(inout warnings, where_, bad.field); return None; },
+        BgChecked::Accepted(bg) => {
             let mut range: Option<Range> = None;
             let mut source: Option<String> = None;
+            let mut video: Option<WindowVideo> = None;
+            let video_id: i64 = crate::access::field(d, raw, "video");
+            let source_id: i64 = crate::access::field(d, raw, "source");
             match image {
                 Some(name) => {
-                    range = image_range(d, crate::access::field(d, raw, "range"));
-                    if area == Area::Target {
-                        let s: i64 = crate::access::field(d, raw, "source");
-                        if s >= 0 {
-                            match source_name(d, s, name, bg.blur) {
-                                Some(t) => { source = Some(move t); },
-                                None => { warn(inout warnings, where_, "source"); },
-                            }
+                    let mut has_video: bool = false;
+                    if area == Area::Window && video_id >= 0 {
+                        match read_window_video(d, video_id) {
+                            Some(v) => { video = Some(move v); has_video = true; },
+                            None => { warn(inout warnings, where_, "video"); },
                         }
                     }
-                    return Some(Background { image: Some(move name), bg: bg, range: range, source: move source });
+                    if !has_video { range = image_range(d, crate::access::field(d, raw, "range")); }
+                    if area == Area::Target && source_id >= 0 {
+                        match source_name(d, source_id, name, bg.blur) {
+                            Some(t) => { source = Some(move t); },
+                            None => { warn(inout warnings, where_, "source"); },
+                        }
+                    }
+                    return Some(AreaBg { area: area, image: Some(move name), opacity: bg.opacity, fit: bg.fit,
+                        position: bg.position, blur: bg.blur, range: range, source: move source, video: move video });
                 },
                 None => {
-                    if area == Area::Target && crate::access::field(d, raw, "source") >= 0 { warn(inout warnings, where_, "source"); }
-                    return Some(Background { image: None, bg: bg, range: None, source: None });
+                    if area == Area::Window && video_id >= 0 { warn(inout warnings, where_, "video"); }
+                    if area == Area::Target && source_id >= 0 { warn(inout warnings, where_, "source"); }
+                    return Some(AreaBg { area: area, image: None, opacity: bg.opacity, fit: bg.fit,
+                        position: bg.position, blur: bg.blur, range: None, source: None, video: None });
                 },
             }
         },
     }
 }
 
-// ---------------------------------------------------------------- LMAP-VU: Lair ef6c8adb0 src/logic/theme-values.ts
-// THEME_TOKENS (theme-catalog.ts:40-126, 142 rows) as a fixed table. themeToken (:14-15): the row number of `key`.
+// theme-scene.ts:7–50. Paths are ASCII relative names with a registered extension.
+fn scene_ext_is(b: [u8], at: usize, lit: str) -> bool
+    requires at <= usize(len(b))
+{
+    return usize(len(b)) - at == usize(len(lit)) && fold_at(b, at, lit);
+}
+
+fn scene_type(b: [u8], at: usize) -> bool
+    requires at <= usize(len(b))
+{
+    return scene_ext_is(b, at, "html") || scene_ext_is(b, at, "htm") || scene_ext_is(b, at, "js") ||
+           scene_ext_is(b, at, "mjs") || scene_ext_is(b, at, "css") || scene_ext_is(b, at, "json") ||
+           scene_ext_is(b, at, "txt") || scene_ext_is(b, at, "glsl") || scene_ext_is(b, at, "frag") ||
+           scene_ext_is(b, at, "vert") || scene_ext_is(b, at, "svg") || scene_ext_is(b, at, "png") ||
+           scene_ext_is(b, at, "jpg") || scene_ext_is(b, at, "jpeg") || scene_ext_is(b, at, "gif") ||
+           scene_ext_is(b, at, "webp") || scene_ext_is(b, at, "avif") || scene_ext_is(b, at, "mp4") ||
+           scene_ext_is(b, at, "webm") || scene_ext_is(b, at, "mp3") || scene_ext_is(b, at, "ogg") ||
+           scene_ext_is(b, at, "wav") || scene_ext_is(b, at, "woff2") || scene_ext_is(b, at, "ttf") ||
+           scene_ext_is(b, at, "otf") || scene_ext_is(b, at, "wasm");
+}
+
+fn scene_path_extension(path: str) -> Option<usize>
+    ensures is_some(result) ==> len(path) <= 120 && some_val(result) <= usize(len(path))
+{
+    let b: ref [u8] = str_bytes(path);
+    let n: usize = usize(len(b));
+    if n == 0 || n > 120 { return None; }
+    let mut at: usize = 0;
+    let mut extension: usize = 0;
+    let mut segments: usize = 1;
+    let mut first: bool = true;
+    while at < n
+        invariant at <= n && n == usize(len(b)) && n <= 120 && extension <= at && segments <= 4
+        decreases n - at
+    {
+        let c: u8 = u8(b[at]);
+        if c == 47 {
+            if first || segments == 4 { return None; }
+            segments = segments + 1;
+            first = true;
+        } else {
+            let lower: u8 = fold(c);
+            if !((97 <= lower && lower <= 122) || (48 <= c && c <= 57) || c == 95 || c == 45 || (c == 46 && !first)) {
+                return None;
+            }
+            if c == 46 { extension = at + 1; }
+            first = false;
+        }
+        at = at + 1;
+    }
+    if first || !scene_type(b, extension) { return None; }
+    return Some(extension);
+}
+
+fn scene_stored_name(file: str, path: str, ext: usize) -> bool
+    requires ext <= usize(len(path)) && len(path) <= 120
+{
+    let b: ref [u8] = str_bytes(file);
+    let p: ref [u8] = str_bytes(path);
+    let count: usize = usize(len(p)) - ext;
+    if count < 1 || count > 5 || len(b) != 17 + i64(count) || b[16] != 46 { return false; }
+    let mut i: usize = 0;
+    while i < 16
+        invariant i <= 16 && len(b) >= 18
+        decreases 16 - i
+    {
+        if !lower_hex(u8(b[i])) { return false; }
+        i = i + 1;
+    }
+    let mut j: usize = 0;
+    while j < count
+        invariant j <= count && count <= 5 && usize(len(b)) == 17 + count && count + ext == usize(len(p))
+        decreases count - j
+    {
+        if u8(b[17 + j]) != fold(u8(p[ext + j])) { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn scene_path_key(path: str) -> String ! alloc
+    requires len(path) <= 120
+{
+    let mut key: String = string_with_capacity(len(path));
+    for c in path.chars()
+        invariant len(key) <= 4 * index(c)
+    {
+        let point: i64 = i64(c);
+        if 65 <= point && point <= 90 { key = string_push_char(move key, point + 32); }
+        else { key = string_push_char(move key, c); }
+    }
+    return move key;
+}
+
+fn is_scene_entry(entry: str) -> bool {
+    let b: ref [u8] = str_bytes(entry);
+    let n: usize = usize(len(b));
+    return (n >= 5 && fold_at(b, n - 5, ".html")) || (n >= 4 && fold_at(b, n - 4, ".htm"));
+}
+
+fn read_theme_scene(d: crate::json::JsonDocument, raw: i64) -> Option<Scene> ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    if !is_object(d, raw) { return None; }
+    let list: i64 = crate::access::field(d, raw, "files");
+    if list < 0 || list >= len(d.tape) / 6 || crate::access::kind(d, list) != 5 { return None; }
+    let stop: i64 = d.tape[6 * list + 3];
+    let mut item: i64 = list + 1;
+    if item >= stop { return None; }
+    let layer_id: i64 = crate::access::field(d, raw, "layer");
+    let mut layer: SceneLayer = SceneLayer::Back;
+    if crate::access::string_is(d, layer_id, "front") == 1 { layer = SceneLayer::Front; }
+    else if crate::access::string_is(d, layer_id, "back") != 1 { return None; }
+    let Some(entry) = text_of(d, crate::access::field(d, raw, "entry")) else { return None; };
+    if !is_scene_entry(entry) { return None; }
+    let mut files: Vec<SceneFile> = vec_new::<SceneFile>();
+    let mut seen: HashSet<String> = set_new::<String>();
+    let mut total: u64 = 0;
+    let mut has_entry: bool = false;
+    while item < stop
+        invariant 0 < item && item <= len(d.tape) / 6 && stop <= len(d.tape) / 6
+        invariant len(seen) <= len(files) && len(files) <= 32 && total <= 33554432
+        decreases len(d.tape) / 6 - item
+    {
+        if len(files) == 32 || !is_object(d, item) { return None; }
+        let Some(path) = text_of(d, crate::access::field(d, item, "path")) else { return None; };
+        let Some(ext) = scene_path_extension(path) else { return None; };
+        let key: String = scene_path_key(path);
+        if !set_insert::<String>(inout seen, move key) { return None; }
+        let Some(file) = text_of(d, crate::access::field(d, item, "file")) else { return None; };
+        if !scene_stored_name(file, path, ext) { return None; }
+        let Some(num) = num_at(d, crate::access::field(d, item, "bytes")) else { return None; };
+        let Some(bytes) = asset_byte_count(num) else { return None; };
+        if bytes > 33554432 { return None; }
+        total = total + bytes;
+        if total > 33554432 { return None; }
+        if string_eq(path, entry) { has_entry = true; }
+        files = vec_push::<SceneFile>(move files, SceneFile { path: move path, file: move file, bytes: bytes });
+        item = d.tape[6 * item + 3];
+    }
+    if !has_entry { return None; }
+    return Some(Scene { entry: move entry, layer: layer, files: move files });
+}
+
+// THEME_TOKENS (theme-catalog.ts:84–175, 152 rows). themeToken returns the row number.
 fn theme_token(key: str) -> Option<usize> {
     if string_eq(key, "surface.frame") { return Some(0); }
     if string_eq(key, "surface.paper") { return Some(1); }
@@ -1203,12 +1778,22 @@ fn theme_token(key: str) -> Option<usize> {
     if string_eq(key, "code.commentFlash") { return Some(139); }
     if string_eq(key, "icons.set") { return Some(140); }
     if string_eq(key, "icons.scale") { return Some(141); }
+    if string_eq(key, "fileKind.pdf.color") { return Some(142); }
+    if string_eq(key, "fileKind.doc.color") { return Some(143); }
+    if string_eq(key, "fileKind.sheet.color") { return Some(144); }
+    if string_eq(key, "fileKind.slide.color") { return Some(145); }
+    if string_eq(key, "fileKind.code.color") { return Some(146); }
+    if string_eq(key, "fileKind.video.color") { return Some(147); }
+    if string_eq(key, "fileKind.audio.color") { return Some(148); }
+    if string_eq(key, "fileKind.archive.color") { return Some(149); }
+    if string_eq(key, "icons.fileLabel") { return Some(150); }
+    if string_eq(key, "icons.files") { return Some(151); }
     return None;
 }
 
 // The scheme of row i: colors are `per` (light / dark), the rest `both`.
 fn token_per(i: usize) -> bool {
-    return (0 <= i && i <= 39) || (43 <= i && i <= 47) || (49 <= i && i <= 84) || (86 <= i && i <= 89) || (103 <= i && i <= 139);
+    return (0 <= i && i <= 39) || (43 <= i && i <= 47) || (49 <= i && i <= 84) || (86 <= i && i <= 89) || (103 <= i && i <= 139) || (142 <= i && i <= 149);
 }
 
 // Row i of THEME_TOKENS (kind, min, max, step, minAlpha, options).
@@ -1242,33 +1827,40 @@ fn token_row(i: usize) -> Row ! alloc {
         return Row { kind: Kind::Choice, min: None, max: None, step: None, min_alpha: None, options: move options };
     }
     if i == 141 { return Row { kind: Kind::Number, min: Some(0.75), max: Some(1.75), step: Some(0.05), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 150 {
+        let mut options: Vec<String> = vec_new::<String>();
+        options = vec_push::<String>(move options, string_from("on"));
+        options = vec_push::<String>(move options, string_from("off"));
+        return Row { kind: Kind::Choice, min: None, max: None, step: None, min_alpha: None, options: move options };
+    }
+    if i == 151 { return Row { kind: Kind::FileMap, min: None, max: None, step: None, min_alpha: None, options: vec_new::<String>() }; }
     let mut min_alpha: Option<f64> = None;
     if i == 1 || i == 6 || i == 9 || i == 10 || i == 11 { min_alpha = Some(0.4); }
     if i == 19 || i == 20 || i == 21 || i == 22 || i == 23 || i == 24 || i == 25 || i == 26 || i == 52 || i == 53 || i == 60 || i == 61 || i == 62 || i == 63 || i == 64 || i == 65 || i == 66 || i == 67 || i == 68 || i == 69 || i == 70 || i == 71 || i == 72 || i == 73 || i == 74 || i == 75 || i == 76 || i == 77 || i == 78 || i == 79 || i == 80 || i == 81 || i == 82 || i == 83 || i == 84 || i == 87 || i == 121 { min_alpha = Some(0.7); }
+    if 142 <= i && i <= 149 { min_alpha = Some(0.7); }
     if i == 50 || i == 120 { min_alpha = Some(1.0); }
     return Row { kind: Kind::Color, min: None, max: None, step: None, min_alpha: min_alpha, options: vec_new::<String>() };
 }
 
-// readValues' value. Hand: `(String, Value)` with `Value::Fonts(Vec<FontEntry>)`; a Vec inside a Vec element is not taken
-// at the entry (LMAPPLAN109-G1, the t2b shape of GAPFIX-15), so a font list is `font_count` rows of ThemeFile.font_refs
-// from `font_start`, and the payload rides next to `kind` (LMAPPLAN110-G3).
-pub enum ValKind { Text, Num, Fonts }
-pub struct Tok { key: String, kind: ValKind, text: String, num: f64, font_start: usize, font_count: usize }
-// ThemeFontFile.notice: absent, null or the font id in `notice_id` (an Option<String> field is refused at the entry, q3).
-pub enum Notice { Absent, Null, Id }
-pub struct FontFile { id: String, file: String, family: String, weight: f64, style: String, license: String, source: String, notice: Notice, notice_id: String }
-// One backgrounds row. `image` "" is null (a real image is a hash name, never empty); a file background has no source.
-pub struct AreaBg { area: Area, image: String, opacity: f64, fit: Fit, position: Pos, blur: f64, range: Option<Range> }
-// THEME_ICON_LICENSES (theme-catalog.ts:207).
-pub enum License { Mit, Isc, Apache2, Ofl11, Cc0, User, Own }
-// ThemeIconSource; `source` / `notice` "" are absent (both are non-empty when present).
-pub struct IconSource { license: License, source: String, notice: String }
-// ThemeParse<ThemeFile>: `status` with the record (LMAPVT-G1). `icons_file` "" is no icons (a pack name is never empty).
-pub struct ThemeFile {
-    status: Status, id: String, name: String, revision: f64, updated_at: String,
-    values: Vec<Tok>, light: Vec<Tok>, dark: Vec<Tok>, font_refs: Vec<FontEntry>, backgrounds: Vec<AreaBg>,
-    fonts: Vec<FontFile>, icons_file: String, icons_count: i64, icon_sources: Vec<IconSource>, warnings: Vec<String>
+pub struct Tok { key: String, value: Value }
+pub enum Notice { Absent, Null, Id(id: String) }
+pub struct FontFile { id: String, file: String, family: String, weight: f64, style: String, license: String, source: String, notice: Notice }
+pub struct AreaBg {
+    area: Area, image: Option<String>, opacity: f64, fit: Fit, position: Pos, blur: f64,
+    range: Option<Range>, source: Option<String>, video: Option<WindowVideo>,
 }
+pub enum License { Mit, Isc, Apache2, Ofl11, Cc0, User, Own }
+pub struct IconSource { license: License, source: Option<String>, notice: Option<String> }
+pub struct IconsRef { file: String, count: usize, sources: Vec<IconSource> }
+pub enum SceneLayer { Back, Front }
+pub struct SceneFile { path: String, file: String, bytes: u64 }
+pub struct Scene { entry: String, layer: SceneLayer, files: Vec<SceneFile> }
+pub struct ThemeFile {
+    id: String, name: String, revision: f64, updated_at: String,
+    values: Vec<Tok>, light: Vec<Tok>, dark: Vec<Tok>, backgrounds: Vec<AreaBg>,
+    fonts: Vec<FontFile>, icons: Option<IconsRef>, scene: Option<Scene>, warnings: Vec<String>,
+}
+pub enum ThemeParse { Ready(value: ThemeFile), FormatNewer, LoadFailed }
 
 // A canonical array index key ("0", "17"; at most 4294967294) as its number, else -1.
 fn index_of(t: str) -> i64
@@ -1475,8 +2067,54 @@ fn font_items(d: crate::json::JsonDocument, arr: i64) -> Vec<FontItem> ! alloc
     return move out;
 }
 
-// readValues (:273-283). Font lists go to `refs`.
-fn read_values(d: crate::json::JsonDocument, raw: i64, per: bool, where_: str, font_ids: Vec<String>, inout warnings: Vec<String>, inout refs: Vec<FontEntry>) -> Vec<Tok> ! alloc
+// Convert the raw Object.entries into typed file-map items without normalizing either side.
+fn file_map_items(d: crate::json::JsonDocument, raw: i64) -> Vec<FileMapItem> ! alloc
+    requires crate::json::doc_members(d)
+{
+    let ms: Members = members(d, raw);
+    let n: i64 = len(ms.order);
+    let mut out: Vec<FileMapItem> = vec_new::<FileMapItem>();
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ms.order) && len(ms.order) == len(ms.keys) && len(ms.keys) <= len(ms.vals)
+        invariant forall k in 0..len(ms.order): 0 <= ms.order[k] && ms.order[k] < len(ms.keys)
+        invariant len(out) <= i
+        decreases n - i
+    {
+        let q: i64 = ms.order[i];
+        let id: i64 = ms.vals[q];
+        let kind: i64 = crate::access::kind(d, id);
+        let mut name: RawIconName = RawIconName::Null;
+        if kind == 1 || kind == 2 { name = RawIconName::Bool; }
+        else if kind == 3 { name = RawIconName::Number; }
+        else if kind == 4 {
+            match text_of(d, id) { Some(t) => { name = RawIconName::Text(move t); }, None => {}, }
+        } else if kind == 5 { name = RawIconName::Array; }
+        else if kind == 6 { name = RawIconName::Object; }
+        out = vec_push::<FileMapItem>(move out, FileMapItem { key: own_text(vec_get::<String>(ms.keys, usize(q))), name: name });
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn row_value(d: crate::json::JsonDocument, v: i64, kind: Kind) -> Val ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    let k: i64 = crate::access::kind(d, v);
+    if k == 4 {
+        match text_of(d, v) { Some(t) => { return Val::Text(move t); }, None => {}, }
+    } else if k == 3 {
+        match num_at(d, v) { Some(x) => { return Val::Num(x); }, None => {}, }
+    } else if k == 5 && kind == Kind::Font {
+        return Val::List(font_items(d, v));
+    } else if k == 6 && kind == Kind::FileMap {
+        return Val::Object(file_map_items(d, v));
+    }
+    return Val::Other;
+}
+
+// readValues (theme-values.ts:340–351).
+fn read_values(d: crate::json::JsonDocument, raw: i64, per: bool, where_: str, font_ids: Vec<String>, inout warnings: Vec<String>) -> Vec<Tok> ! alloc
     requires crate::json::doc_local(d) && crate::json::doc_members(d)
 {
     let mut out: Vec<Tok> = vec_new::<Tok>();
@@ -1492,54 +2130,19 @@ fn read_values(d: crate::json::JsonDocument, raw: i64, per: bool, where_: str, f
         let q: i64 = ms.order[i];
         let mut at: i64 = -1;
         match theme_token(vec_get::<String>(ms.keys, usize(q))) {
-            Some(t) => { if t <= 141 && token_per(t) == per { at = i64(t); } },
+            Some(t) => { if t <= 151 && token_per(t) == per { at = i64(t); } },
             None => {},
         }
         if at < 0 {
             warn_key(inout warnings, "unknown-key:", where_, vec_get::<String>(ms.keys, usize(q)));
         } else {
-            let v: i64 = ms.vals[q];
-            let k: i64 = crate::access::kind(d, v);
-            let mut val: Val = Val::Other;
-            let mut text: String = string_new();
-            let mut num: f64 = 0.0;
-            let mut items: Vec<FontItem> = vec_new::<FontItem>();
-            if k == 4 {
-                match text_of(d, v) { Some(t) => { val = Val::Text; text = move t; }, None => {}, }
-            } else if k == 3 {
-                match num_at(d, v) { Some(x) => { val = Val::Num; num = x; }, None => {}, }
-            } else if k == 5 {
-                val = Val::List;
-                items = font_items(d, v);
-            }
             let row: Row = token_row(usize(at));
-            let rk: Kind = row.kind;
-            let mut c: Check = check_theme_value(row, val, text, num, items, font_ids);
-            match c.reject {
-                Some(r) => { warn_key(inout warnings, "bad-value:", where_, vec_get::<String>(ms.keys, usize(q))); },
-                None => {
+            let value: Val = row_value(d, ms.vals[q], row.kind);
+            match check_theme_value(row, value, font_ids) {
+                Check::Rejected(r) => { warn_key(inout warnings, "bad-value:", where_, vec_get::<String>(ms.keys, usize(q))); },
+                Check::Accepted(v) => {
                     let key: String = own_text(vec_get::<String>(ms.keys, usize(q)));
-                    if rk == Kind::Font {
-                        let start: usize = usize(len(refs));
-                        let m: usize = usize(len(c.fonts));
-                        let mut f: usize = 0;
-                        while f < m
-                            invariant f <= m && m == usize(len(c.fonts))
-                            decreases m - f
-                        {
-                            if len(refs) < 1099511627775 {
-                                refs = vec_push::<FontEntry>(move refs, FontEntry { kind: vec_get::<FontEntry>(c.fonts, f).kind, name: own_text(vec_get::<FontEntry>(c.fonts, f).name) });
-                            }
-                            f = f + 1;
-                        }
-                        if len(out) < 1099511627775 { out = vec_push::<Tok>(move out, Tok { key: move key, kind: ValKind::Fonts, text: string_new(), num: 0.0, font_start: start, font_count: m }); }
-                    } else if rk == Kind::Length || rk == Kind::Number {
-                        if len(out) < 1099511627775 { out = vec_push::<Tok>(move out, Tok { key: move key, kind: ValKind::Num, text: string_new(), num: c.num, font_start: 0, font_count: 0 }); }
-                    } else {
-                        let t: String = move c.text;
-                        c.text = string_new();
-                        if len(out) < 1099511627775 { out = vec_push::<Tok>(move out, Tok { key: move key, kind: ValKind::Text, text: move t, num: 0.0, font_start: 0, font_count: 0 }); }
-                    }
+                    if len(out) < 1099511627775 { out = vec_push::<Tok>(move out, Tok { key: move key, value: v }); }
                 },
             }
         }
@@ -1556,27 +2159,25 @@ fn cut(take t: String, cap: usize) -> String ! alloc
     return string_truncate(move t, i64(at));
 }
 
-// One fonts row (:313-318), pushed; false when its asset reference cannot be trusted. (An Option of a record holding
-// Strings is not a call result the caller can push, LMAPVT-G6.)
-fn read_font(d: crate::json::JsonDocument, id: str, item: i64, inout fonts: Vec<FontFile>) -> bool ! alloc
+// One fonts row (:313-318).
+fn read_font(d: crate::json::JsonDocument, id: str, item: i64) -> Option<FontFile> ! alloc
     requires crate::json::doc_members(d)
 {
-    if !is_font_id(id) || !is_object(d, item) { return false; }
+    if !is_font_id(id) || !is_object(d, item) { return None; }
     let mut file: String = string_new();
     match text_of(d, crate::access::field(d, item, "file")) {
-        Some(t) => { if !is_font_name(t) { return false; } file = move t; },
-        None => { return false; },
+        Some(t) => { if !is_font_name(t) { return None; } file = move t; },
+        None => { return None; },
     }
     let mut notice: Notice = Notice::Absent;
-    let mut notice_id: String = string_new();
     let at: i64 = crate::access::field(d, item, "notice");
     if at >= 0 {
         if crate::access::kind(d, at) == 0 {
             notice = Notice::Null;
         } else {
             match text_of(d, at) {
-                Some(t) => { if !is_font_id(t) { return false; } notice = Notice::Id; notice_id = move t; },
-                None => { return false; },
+                Some(t) => { if !is_font_id(t) { return None; } notice = Notice::Id(move t); },
+                None => { return None; },
             }
         }
     }
@@ -1585,29 +2186,27 @@ fn read_font(d: crate::json::JsonDocument, id: str, item: i64, inout fonts: Vec<
     if fa < 0 {
         family = string_from(id);
     } else {
-        match text_of(d, fa) { Some(t) => { family = move t; }, None => { return false; }, }
+        match text_of(d, fa) { Some(t) => { family = move t; }, None => { return None; }, }
     }
     let mut weight: f64 = 0.0;
-    match num_at(d, crate::access::field(d, item, "weight")) { Some(x) => { weight = x; }, None => { return false; }, }
+    match num_at(d, crate::access::field(d, item, "weight")) { Some(x) => { weight = x; }, None => { return None; }, }
     let mut style: String = string_new();
-    match text_of(d, crate::access::field(d, item, "style")) { Some(t) => { style = move t; }, None => { return false; }, }
+    match text_of(d, crate::access::field(d, item, "style")) { Some(t) => { style = move t; }, None => { return None; }, }
     let mut license: String = string_new();
-    match text_of(d, crate::access::field(d, item, "license")) { Some(t) => { license = move t; }, None => { return false; }, }
+    match text_of(d, crate::access::field(d, item, "license")) { Some(t) => { license = move t; }, None => { return None; }, }
     let mut source: String = string_new();
-    match text_of(d, crate::access::field(d, item, "source")) { Some(t) => { source = move t; }, None => { return false; }, }
-    if len(fonts) < 1099511627775 {
-        fonts = vec_push::<FontFile>(move fonts, FontFile { id: string_from(id), file: move file, family: cut(move family, 120), weight: weight,
-            style: cut(move style, 20), license: cut(move license, 40), source: cut(move source, 512), notice: notice, notice_id: move notice_id });
-    }
-    return true;
+    match text_of(d, crate::access::field(d, item, "source")) { Some(t) => { source = move t; }, None => { return None; }, }
+    return Some(FontFile { id: string_from(id), file: move file, family: cut(move family, 120), weight: weight,
+        style: cut(move style, 20), license: cut(move license, 40), source: cut(move source, 512), notice: notice });
 }
 
-// readFonts (:309-323). False: the whole file is load-failed.
-fn read_fonts(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>, inout fonts: Vec<FontFile>) -> bool ! alloc
+// readFonts (:309-323). None invalidates the whole file.
+fn read_fonts(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>) -> Option<Vec<FontFile>> ! alloc
     requires crate::json::doc_members(d)
 {
-    if raw < 0 { return true; }
-    if !is_object(d, raw) { warn(inout warnings, "fonts", ""); return false; }
+    let mut fonts: Vec<FontFile> = vec_new::<FontFile>();
+    if raw < 0 { return Some(move fonts); }
+    if !is_object(d, raw) { warn(inout warnings, "fonts", ""); return None; }
     let ms: Members = members(d, raw);
     let n: i64 = len(ms.order);
     let mut i: i64 = 0;
@@ -1617,14 +2216,18 @@ fn read_fonts(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String
         decreases n - i
     {
         let q: i64 = ms.order[i];
-        let good: bool = read_font(d, vec_get::<String>(ms.keys, usize(q)), ms.vals[q], inout fonts);
-        if !good {
-            warn_key(inout warnings, "bad-value:", "fonts", vec_get::<String>(ms.keys, usize(q)));
-            return false;
+        match read_font(d, vec_get::<String>(ms.keys, usize(q)), ms.vals[q]) {
+            Some(font) => {
+                if len(fonts) < 1099511627775 { fonts = vec_push::<FontFile>(move fonts, move font); }
+            },
+            None => {
+                warn_key(inout warnings, "bad-value:", "fonts", vec_get::<String>(ms.keys, usize(q)));
+                return None;
+            },
         }
         i = i + 1;
     }
-    return true;
+    return Some(move fonts);
 }
 
 // `^[0-9a-f]{16}\.json$` (isIconPackName) / `\.txt$` (isIconNoticeName), icon-pack.ts:28-29.
@@ -1676,36 +2279,33 @@ fn has_control(t: str) -> bool {
     return false;
 }
 
-// checkIconSource (icon-pack.ts:154-163), pushed; false for null.
-fn check_icon_source(d: crate::json::JsonDocument, e: i64, inout sources: Vec<IconSource>) -> bool ! alloc
+// checkIconSource (icon-pack.ts:154-163).
+fn check_icon_source(d: crate::json::JsonDocument, e: i64) -> Option<IconSource> ! alloc
     requires crate::json::doc_members(d)
 {
-    if !is_object(d, e) { return false; }
+    if !is_object(d, e) { return None; }
     let mut license: License = License::Mit;
-    match license_of(d, crate::access::field(d, e, "license")) { Some(l) => { license = l; }, None => { return false; }, }
-    let mut source: String = string_new();
+    match license_of(d, crate::access::field(d, e, "license")) { Some(l) => { license = l; }, None => { return None; }, }
+    let mut source: Option<String> = None;
     let s: i64 = crate::access::field(d, e, "source");
     if s >= 0 {
         match text_of(d, s) {
             Some(t) => {
-                if len(t) == 0 || units_over(t, 0, usize(len(t)), 300) || has_control(t) { return false; }
-                source = move t;
+                if len(t) == 0 || units_over(t, 0, usize(len(t)), 300) || has_control(t) { return None; }
+                source = Some(move t);
             },
-            None => { return false; },
+            None => { return None; },
         }
     }
-    let mut notice: String = string_new();
+    let mut notice: Option<String> = None;
     let at: i64 = crate::access::field(d, e, "notice");
     if at >= 0 {
         match text_of(d, at) {
-            Some(t) => { if !icon_name(t, false) { return false; } notice = move t; },
-            None => { return false; },
+            Some(t) => { if !icon_name(t, false) { return None; } notice = Some(move t); },
+            None => { return None; },
         }
     }
-    if len(sources) < 1099511627775 {
-        sources = vec_push::<IconSource>(move sources, IconSource { license: license, source: move source, notice: move notice });
-    }
-    return true;
+    return Some(IconSource { license: license, source: move source, notice: move notice });
 }
 
 // An integer 1..=ICON_NAMES.length (153).
@@ -1726,17 +2326,11 @@ fn icon_count(d: crate::json::JsonDocument, id: i64) -> i64
     }
 }
 
-// readIconsRef (:326-334); `file` "" when absent or refused (the three ride in a record, as hand `Option<IconsRef>`).
-struct Icons { file: String, count: i64, sources: Vec<IconSource> }
-
-fn no_icons() -> Icons ! alloc {
-    return Icons { file: string_new(), count: 0, sources: vec_new::<IconSource>() };
-}
-
-fn read_icons_ref(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>) -> Icons ! alloc
+// readIconsRef (theme-values.ts:399–407).
+fn read_icons_ref(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>) -> Option<IconsRef> ! alloc
     requires crate::json::doc_local(d) && crate::json::doc_members(d)
 {
-    if raw < 0 { return no_icons(); }
+    if raw < 0 { return None; }
     let mut ok: bool = is_object(d, raw);
     let mut list: Vec<IconSource> = vec_new::<IconSource>();
     let mut name: String = string_new();
@@ -1757,8 +2351,12 @@ fn read_icons_ref(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<St
                 if n > 153 {
                     ok = false;
                 } else {
-                    let good: bool = check_icon_source(d, j, inout list);
-                    if !good { ok = false; }
+                    match check_icon_source(d, j) {
+                        Some(source) => {
+                            if len(list) < 1099511627775 { list = vec_push::<IconSource>(move list, move source); }
+                        },
+                        None => { ok = false; },
+                    }
                 }
                 j = d.tape[6 * j + 3];
             }
@@ -1771,8 +2369,8 @@ fn read_icons_ref(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<St
         c = icon_count(d, crate::access::field(d, raw, "count"));
         if c < 1 { ok = false; }
     }
-    if !ok { warn(inout warnings, "icons", ""); return no_icons(); }
-    return Icons { file: move name, count: c, sources: move list };
+    if !ok || c < 1 { warn(inout warnings, "icons", ""); return None; }
+    return Some(IconsRef { file: move name, count: usize(c), sources: move list });
 }
 
 // THEME_BG_AREAS (theme-catalog.ts:130).
@@ -1783,9 +2381,6 @@ fn area_of(key: str) -> Option<Area> {
     if string_eq(key, "panel") { return Some(Area::Panel); }
     return None;
 }
-
-// The restore value of a moved-out Option<String> field (a restore must be a call or a move).
-fn no_text() -> Option<String> { return None; }
 
 // The backgrounds table, in Object.entries order.
 fn read_backgrounds(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>) -> Vec<AreaBg> ! alloc
@@ -1808,19 +2403,9 @@ fn read_backgrounds(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<
                 let mut where_: String = string_with_capacity(24);
                 where_ = push_text(move where_, "backgrounds.");
                 where_ = push_text(move where_, vec_get::<String>(ms.keys, usize(q)));
-                let got: Option<Background> = read_background(d, ms.vals[q], area, inout warnings, where_);
-                match got {
-                    Some(b) => {
-                        let mut whole: Background = move b;
-                        let bg: Bg = whole.bg;
-                        let image: Option<String> = move whole.image;
-                        whole.image = no_text();
-                        let mut name: String = string_new();
-                        match image { Some(t) => { name = move t; }, None => {}, }
-                        if len(out) < 1099511627775 {
-                            out = vec_push::<AreaBg>(move out, AreaBg { area: area, image: move name, opacity: bg.opacity, fit: bg.fit,
-                                position: bg.position, blur: bg.blur, range: whole.range });
-                        }
+                match read_background(d, ms.vals[q], area, inout warnings, where_) {
+                    Some(bg) => {
+                        if len(out) < 1099511627775 { out = vec_push::<AreaBg>(move out, move bg); }
                     },
                     None => {},
                 }
@@ -1831,51 +2416,42 @@ fn read_backgrounds(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<
     return move out;
 }
 
-fn theme_file(status: Status) -> ThemeFile ! alloc {
-    return ThemeFile { status: status, id: string_new(), name: string_new(), revision: 0.0, updated_at: string_new(),
-        values: vec_new::<Tok>(), light: vec_new::<Tok>(), dark: vec_new::<Tok>(), font_refs: vec_new::<FontEntry>(),
-        backgrounds: vec_new::<AreaBg>(), fonts: vec_new::<FontFile>(), icons_file: string_new(), icons_count: 0,
-        icon_sources: vec_new::<IconSource>(), warnings: vec_new::<String>() };
-}
-
-// parseThemeFile (:337-367) on the file bytes. `expected_id` "" is absent (TS `expectedId &&`).
-pub fn parse_theme_file(input: [u8], expected_id: str) -> ThemeFile ! alloc {
+// parseThemeFile (theme-values.ts:410–444) on the file bytes. An empty expected ID is absent.
+pub fn parse_theme_file(input: [u8], expected_id: str) -> ThemeParse ! alloc {
     match crate::parse::parse_json(input) {
-        crate::json::JsonParse::Failed(e) => { return theme_file(Status::LoadFailed); },
+        crate::json::JsonParse::Failed(e) => { return ThemeParse::LoadFailed; },
         crate::json::JsonParse::Parsed(d) => {
             let mut version: f64 = 0.0;
             match version_of(d, 0) {
                 Some(v) => { version = v; },
-                None => { return theme_file(Status::LoadFailed); },
+                None => { return ThemeParse::LoadFailed; },
             }
-            if crate::access::string_is(d, crate::access::field(d, 0, "format"), "lair-theme") != 1 { return theme_file(Status::LoadFailed); }
-            if version > 1.0 { return theme_file(Status::FormatNewer); }
-            if !upgrade(version) { return theme_file(Status::LoadFailed); }
+            if crate::access::string_is(d, crate::access::field(d, 0, "format"), "lair-theme") != 1 { return ThemeParse::LoadFailed; }
+            if version > 1.0 { return ThemeParse::FormatNewer; }
+            if !upgrade(version) { return ThemeParse::LoadFailed; }
             let mut id: String = string_new();
             match text_of(d, crate::access::field(d, 0, "id")) {
-                Some(t) => { if !is_theme_id(t) { return theme_file(Status::LoadFailed); } id = move t; },
-                None => { return theme_file(Status::LoadFailed); },
+                Some(t) => { if !is_theme_id(t) { return ThemeParse::LoadFailed; } id = move t; },
+                None => { return ThemeParse::LoadFailed; },
             }
-            if len(expected_id) > 0 && !string_eq(id, expected_id) { return theme_file(Status::LoadFailed); }
+            if len(expected_id) > 0 && !string_eq(id, expected_id) { return ThemeParse::LoadFailed; }
             let mut name: String = string_new();
             match text_of(d, crate::access::field(d, 0, "name")) {
                 Some(t) => {
                     match clean_theme_name(t) {
                         Some(c) => { name = move c; },
-                        None => { return theme_file(Status::LoadFailed); },
+                        None => { return ThemeParse::LoadFailed; },
                     }
                 },
-                None => { return theme_file(Status::LoadFailed); },
+                None => { return ThemeParse::LoadFailed; },
             }
             let mut revision: f64 = 0.0;
             match num_at(d, crate::access::field(d, 0, "revision")) {
-                Some(r) => { if !integer(r) || r < 0.0 { return theme_file(Status::LoadFailed); } revision = r; },
-                None => { return theme_file(Status::LoadFailed); },
+                Some(r) => { if !integer(r) || r < 0.0 { return ThemeParse::LoadFailed; } revision = r; },
+                None => { return ThemeParse::LoadFailed; },
             }
             let mut warnings: Vec<String> = vec_new::<String>();
-            let mut fonts: Vec<FontFile> = vec_new::<FontFile>();
-            let read: bool = read_fonts(d, crate::access::field(d, 0, "fonts"), inout warnings, inout fonts);
-            if !read { return theme_file(Status::LoadFailed); }
+            let Some(fonts) = read_fonts(d, crate::access::field(d, 0, "fonts"), inout warnings) else { return ThemeParse::LoadFailed; };
             let mut font_ids: Vec<String> = vec_new::<String>();
             let nf: usize = usize(len(fonts));
             let mut f: usize = 0;
@@ -1889,18 +2465,21 @@ pub fn parse_theme_file(input: [u8], expected_id: str) -> ThemeFile ! alloc {
             let backgrounds: Vec<AreaBg> = read_backgrounds(d, crate::access::field(d, 0, "backgrounds"), inout warnings);
             let mut updated_at: String = string_new();
             match text_of(d, crate::access::field(d, 0, "updatedAt")) { Some(t) => { updated_at = move t; }, None => {}, }
-            let mut refs: Vec<FontEntry> = vec_new::<FontEntry>();
-            let values: Vec<Tok> = read_values(d, crate::access::field(d, 0, "values"), false, "values", font_ids, inout warnings, inout refs);
-            let light: Vec<Tok> = read_values(d, crate::access::field(d, 0, "light"), true, "light", font_ids, inout warnings, inout refs);
-            let dark: Vec<Tok> = read_values(d, crate::access::field(d, 0, "dark"), true, "dark", font_ids, inout warnings, inout refs);
-            let mut icons: Icons = read_icons_ref(d, crate::access::field(d, 0, "icons"), inout warnings);
-            let icons_file: String = move icons.file;
-            icons.file = string_new();
-            let icon_sources: Vec<IconSource> = move icons.sources;
-            icons.sources = vec_new::<IconSource>();
-            return ThemeFile { status: Status::Ready, id: move id, name: move name, revision: revision, updated_at: move updated_at,
-                values: move values, light: move light, dark: move dark, font_refs: move refs, backgrounds: move backgrounds,
-                fonts: move fonts, icons_file: move icons_file, icons_count: icons.count, icon_sources: move icon_sources, warnings: move warnings };
+            let values: Vec<Tok> = read_values(d, crate::access::field(d, 0, "values"), false, "values", font_ids, inout warnings);
+            let light: Vec<Tok> = read_values(d, crate::access::field(d, 0, "light"), true, "light", font_ids, inout warnings);
+            let dark: Vec<Tok> = read_values(d, crate::access::field(d, 0, "dark"), true, "dark", font_ids, inout warnings);
+            let icons: Option<IconsRef> = read_icons_ref(d, crate::access::field(d, 0, "icons"), inout warnings);
+            let scene_id: i64 = crate::access::field(d, 0, "scene");
+            let mut scene: Option<Scene> = None;
+            if scene_id >= 0 {
+                match read_theme_scene(d, scene_id) {
+                    Some(s) => { scene = Some(move s); },
+                    None => { warn(inout warnings, "scene", ""); },
+                }
+            }
+            return ThemeParse::Ready(ThemeFile { id: move id, name: move name, revision: revision, updated_at: move updated_at,
+                values: move values, light: move light, dark: move dark, backgrounds: move backgrounds,
+                fonts: move fonts, icons: move icons, scene: move scene, warnings: move warnings });
         },
     }
 }
