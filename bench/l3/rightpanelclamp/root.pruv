@@ -1,0 +1,10 @@
+// The caller has already resolved the workspace width.
+pub fn clamp_width(width: f64, area: f64) -> f64
+  requires f64_is_finite(width) && f64_is_finite(area) && area >= 0.0
+  ensures result >= 320.0
+  ensures result <= f64_max(320.0, f64_min(f64_floor(area * 0.7), area - 360.0))
+  ensures width < 320.0 ==> result == 320.0
+{
+  let ceiling: f64 = f64_max(f64_min(f64_floor(area * 0.7), area - 360.0), 320.0);
+  return f64_max(f64_min(f64_round(width), ceiling), 320.0);
+}

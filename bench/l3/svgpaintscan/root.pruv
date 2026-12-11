@@ -1,0 +1,31 @@
+// Accept a changed complete pixel, or a uniform visible pixel other than opaque white.
+pub fn painted(bitmap: [u8]) -> bool
+  ensures len(bitmap) < 8 ==> !result
+  ensures len(bitmap) >= 8 &&
+    (bitmap[4] != bitmap[0] || bitmap[5] != bitmap[1] || bitmap[6] != bitmap[2] || bitmap[7] != bitmap[3]) ==> result
+{
+  let size: usize = len(bitmap);
+  if size < 8 { return false; }
+
+  let r: u8 = bitmap[0];
+  let g: u8 = bitmap[1];
+  let b: u8 = bitmap[2];
+  let a: u8 = bitmap[3];
+  let last_start: usize = size - 4;
+  let mut offset: usize = 4;
+  while offset <= last_start
+    invariant 4 <= offset && offset <= size
+    invariant offset == 4 ||
+      (bitmap[4] == bitmap[0] && bitmap[5] == bitmap[1] && bitmap[6] == bitmap[2] && bitmap[7] == bitmap[3])
+    decreases size - offset
+  {
+    if u8(bitmap[offset]) != r ||
+      u8(bitmap[offset + 1]) != g ||
+      u8(bitmap[offset + 2]) != b ||
+      u8(bitmap[offset + 3]) != a
+    { return true; }
+    offset = offset + 4;
+  }
+
+  return a != 0 && !(r == 255 && g == 255 && b == 255 && a == 255);
+}
