@@ -1,0 +1,13 @@
+# LMAP-AKE: retained share draft charge
+
+The native boundary is `add_bytes(left: usize, right: usize) -> usize`. The caller supplies a representable sum and the contract proves exact addition. Both implementations take two scalar values and perform one addition with no branch, traversal, copy of owned data, or allocation. The host adapter calls the entry only for nonnegative safe integer inputs and a safe, target-width sum. Other operands retain the original JavaScript expression.
+
+The oracle is Lair commit `a72d4253d93aaa32c1b320870041bf4ed9f6e91c`, `src/backend/requests/shares.ts`, lines 84–122 and 125–131. The two native call sites are lines 109 and 111. The runner also checks the complete `src/shared/share-format.ts` blob before reading the 20-draft, 64-MiB and lifetime limits.
+
+The source requests run in the judge with a synthetic builder, clock, session and store. They retain the original ordered map, prune, initial zero, eviction guard, oldest-first deletion and insertion. The core is constant time. A preview's arithmetic visits each retained entry once, plus the incoming masked/raw pair. These visits stay with the host that owns the drafts and effects.
+
+`python3 -B bench/l3/sharedraftcharge/run.py --lair /path/to/lair --show-entries` compares complete oracle replies, refusals, confirmations, store calls and audit calls against replay fed by hand Rust, proof-checked Rust and proof-checked LLVM. Use `--lair-copy /path/to/source-root` with the pinned files in their original paths when the Lair Git object is unavailable. The judge needs Node 26 or a compatible Node release with `stripTypeScriptTypes`. Native builds use the release Pruv compiler by default. The host adapter enforces the native precondition before invocation, allowing `--trust-callers` with verification enabled.
+
+The seed is `0xa4e0d041`. The 24 fixed traces cover byte capacity −1/exact/+1, asymmetric sizes, 19 and 20 retained drafts, two successive evictions with different charges, expiry at the instant of confirmation, pruning, and refusal paths. Each prior-ID probe around the capacity boundary reconstructs its own initial map. The exact-capacity witness kills eviction at equality, and cap +1 kills both dropping `rawSize` and keeping only the last retained charge.
+
+After reviewing the generated entry shape, add `--bench 6 --shape-reviewed` to run mixed prepared pairs in alternating lane order. The benchmark reports timing, allocations and extra peak heap inside the native batch, and maximum RSS for the runner process. It verifies the checksum from all results. The judge reports addition calls per preview separately from scalar timing.

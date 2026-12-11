@@ -446,11 +446,14 @@ impl Z3 {
         if bound.is_empty() {
             return body.clone();
         }
+        // A pattern only steers instantiation, never meaning: drop a group z3 would refuse (e.g. native signed
+        // division encoded with `ite` inside an index term). With no group left, z3 picks its own triggers.
+        let safe: Vec<&Vec<&Ast>> = groups.iter().filter(|g| g.iter().all(|t| t.pattern_safe())).collect();
         let c = self.raw();
         // SAFETY: S1 S2 S3 — variables are constant ASTs (`Z3_to_app` is an app view of the same pointer); patterns/arrays are borrowed only for the call.
         unsafe {
             let apps: Vec<RawApp> = bound.iter().map(|b| nn(z::Z3_to_app(c, b.raw))).collect();
-            let pats: Vec<RawPattern> = groups
+            let pats: Vec<RawPattern> = safe
                 .iter()
                 .map(|g| {
                     let terms: Vec<RawAst> = g.iter().map(|p| p.raw).collect();
@@ -959,6 +962,26 @@ impl Ast {
             }
         }
         out
+    }
+
+    /// Can this term appear in a z3 pattern? z3 refuses boolean connectives, equality, `distinct` and `ite`
+    /// (basic-family kinds Eq..Oeq) anywhere inside a pattern term and then fails the whole quantifier.
+    fn pattern_safe(&self) -> bool {
+        let c = self.z.raw();
+        let mut seen: HashSet<u32> = HashSet::new();
+        let mut stack = vec![self.clone()];
+        while let Some(t) = stack.pop() {
+            if t.kind() != K_APP || !seen.insert(t.id()) {
+                continue;
+            }
+            // SAFETY: S1 S2 — kind()==APP.
+            let k = unsafe { z::Z3_get_decl_kind(c, nn(z::Z3_get_app_decl(c, nn(z::Z3_to_app(c, t.raw))))) } as u32;
+            if (z::DeclKind::Eq as u32..=z::DeclKind::Oeq as u32).contains(&k) {
+                return false;
+            }
+            stack.extend(t.children());
+        }
+        true
     }
 
     /// z3py `z3.is_app`: kind APP or NUMERAL.

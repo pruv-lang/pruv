@@ -1,0 +1,7 @@
+pub fn remaining(total: usize, done: usize) -> usize
+    requires done <= total
+    ensures result + done == total
+    ensures result <= total
+{
+    return total - done;
+}

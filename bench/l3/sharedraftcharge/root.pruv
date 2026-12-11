@@ -1,0 +1,8 @@
+const MAX_BYTES: usize = 18446744073709551615;
+
+pub fn add_bytes(left: usize, right: usize) -> usize
+  requires left <= MAX_BYTES - right
+  ensures result == left + right
+{
+  return left + right;
+}
