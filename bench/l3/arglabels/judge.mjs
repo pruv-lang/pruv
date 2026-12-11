@@ -1,5 +1,5 @@
 // LMAP-CV output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one expected line per case on stdout.
-// run.py's lair copy holds (asserted against the Lair checkout at 17101ad5, README "Pieces"):
+// run.py's lair copy holds (checked against the digests pinned at fc7754176):
 //   app-action-arg-labels.ts  src/backend/app-action-arg-labels.ts whole, as written, plus one appended line that
 //                             exports its module-private LABEL / ARG / REUSED / OWN / ARG_LABEL_KEYS (for the C case and
 //                             the key-set check)
@@ -7,6 +7,7 @@
 //   storage-copy-keys.ts      src/desktop/targets/storage-copy-keys.ts whole, as written
 // Encodings (harness.rs prints the same): a text is the hex of its UTF-8 bytes ('-' when empty), an optional text is
 // 'N' (undefined) or 'S' + hex, a bool 0 / 1.
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -25,6 +26,16 @@ const unhex = h => (h === '-' ? '' : Buffer.from(h, 'hex').toString('utf8'));
 const hx = s => (s === '' ? '-' : Buffer.from(s, 'utf8').toString('hex'));
 
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
+
+assert.equal(al.OWN.length, 326);
+assert.equal(Object.keys(al.REUSED).length, 11);
+assert.equal(Object.keys(al.ARG_LABEL_KEYS).length, 337);
+for (const name of ['watch', 'sampleId', 'templateId']) {
+  assert.equal(al.argLabelKey(name), undefined, name);
+}
+for (const name of ['eventKey', 'schedule']) {
+  assert.equal(al.argLabelKey(name), 'wireWork.appActionCard.arg.' + name, name);
+}
 
 // the port keeps two disjoint tables with REUSED checked first: that equals the spread only when no REUSED name is in OWN
 for (const k of Object.keys(al.REUSED)) if (al.OWN.includes(k)) throw new Error('REUSED name also in OWN: ' + k);

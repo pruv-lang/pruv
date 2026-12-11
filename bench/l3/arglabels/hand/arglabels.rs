@@ -1,5 +1,5 @@
 // LMAP-CV hand Rust: the app action arg label table (Lair src/backend/app-action-arg-labels.ts), the app tool names
-// (src/backend/app-tool-names.ts) and the storage copy keys (src/desktop/targets/storage-copy-keys.ts), commit 17101ad5.
+// (src/backend/app-tool-names.ts) and the storage copy keys (src/desktop/targets/storage-copy-keys.ts), commit fc7754176.
 // The shape reference for root.pruv. Each table is one fixed `[&str; N]` local compared directly in one loop; no map is
 // built (the TS builds ARG_LABEL_KEYS with fromEntries + spread at load). Text is built only on a hit, in one builder.
 
@@ -14,13 +14,13 @@ pub fn arg_prefix() -> String {
 }
 
 // Object.keys(REUSED).length (app-action-arg-labels.ts:8-20)
-pub fn reused_count() -> i64 {
+pub fn reused_count() -> usize {
     11
 }
 
 // OWN.length (app-action-arg-labels.ts:23-50)
-pub fn own_count() -> i64 {
-    329
+pub fn own_count() -> usize {
+    326
 }
 
 // argLabelKey(name) (app-action-arg-labels.ts:52-60): REUSED wins over OWN (spread order); Object.hasOwn -> table
@@ -44,7 +44,7 @@ pub fn arg_label_key(name: &str) -> Option<String> {
         }
         i += 1;
     }
-    let own: [&str; 329] = [
+    let own: [&str; 326] = [
         "turnLimit", "known", "recordScope", "path", "engine", "account", "action", "code", "name", "provider",
         "accountId", "models", "needsKey", "setting", "prefix", "suffix", "generation", "baseUrl", "replacement",
         "step", "later", "route", "projectPath", "model", "effort", "effortStrict", "folderId", "terminal", "mode",
@@ -64,7 +64,7 @@ pub fn arg_label_key(name: &str) -> Option<String> {
         "sourceFolder", "documents", "afterTurnId", "askId", "sendNext", "acceptCommandConsent", "shellScripts",
         "policy", "fromSessionId", "proposalId", "answers", "skip", "providers", "clientRequestId", "task", "role",
         "timeoutMinutes", "continue", "decision", "approvalId", "skipConflicts", "steerId", "jobId", "batchId",
-        "schedule", "watch", "sampleId", "templateId", "eventKey", "note", "server", "tool", "defaultPolicy", "url",
+        "schedule", "eventKey", "note", "server", "tool", "defaultPolicy", "url",
         "change", "keys", "includeGlobal", "refresh", "dryRun", "planId", "rect", "strip", "displayId", "windowId",
         "kind", "consent", "approval", "fromMs", "toMs", "count", "cards", "root", "turnIds", "targetSessionId",
         "clear", "host", "op", "user", "undo", "number", "base", "draft", "runId", "search", "seen", "docId",
@@ -99,24 +99,26 @@ pub fn app_mcp_server() -> String {
     String::from("lair_app")
 }
 
-// appToolName(engine, tool) (app-tool-names.ts:8-16). engine: -1 undefined, else EngineId order (core-types.ts:7,12):
-// 0 codex, 1 claude, 2 grok, 3 agy, 4 opencode, 5 kiro, 6 qwen, 7 gemini, 8 copilot, 9 cursor.
-// tool: 0 delegate, 1 apply_delegation, 2 work_card. APP_TOOL_PREFIX has claude and grok only.
-pub fn app_tool_name(engine: i64, tool: i64) -> String {
-    let tools: [&str; 3] = ["delegate", "apply_delegation", "work_card"];
-    let mut prefix_len = 0;
-    if engine == 1 {
-        prefix_len = 15;
-    } else if engine == 2 {
-        prefix_len = 10;
-    }
-    let mut out = String::with_capacity(prefix_len + tools[tool as usize].len());
-    if engine == 1 {
-        out.push_str("mcp__lair_app__");
-    } else if engine == 2 {
-        out.push_str("lair_app__");
-    }
-    out.push_str(tools[tool as usize]);
+#[derive(Clone, Copy)]
+pub enum EngineId { Codex, Claude, Grok, Agy, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+#[derive(Clone, Copy)]
+pub enum Tool { Delegate, ApplyDelegation, WorkCard }
+
+// appToolName(engine, tool) (app-tool-names.ts:8-16)
+pub fn app_tool_name(engine: Option<EngineId>, tool: Tool) -> String {
+    let prefix = match engine {
+        Some(EngineId::Claude) => "mcp__lair_app__",
+        Some(EngineId::Grok) => "lair_app__",
+        _ => "",
+    };
+    let name = match tool {
+        Tool::Delegate => "delegate",
+        Tool::ApplyDelegation => "apply_delegation",
+        Tool::WorkCard => "work_card",
+    };
+    let mut out = String::with_capacity(prefix.len() + name.len());
+    out.push_str(prefix);
+    out.push_str(name);
     out
 }
 
@@ -129,14 +131,14 @@ pub fn host_suffix(host_id: &str) -> String {
 }
 
 // DEVICE_COPY_KEYS.length (storage-copy-keys.ts:14)
-pub fn device_copy_key_count() -> i64 {
+pub fn device_copy_key_count() -> usize {
     2
 }
 
 // DEVICE_COPY_KEYS[i], 0 <= i < 2
-pub fn device_copy_key_at(i: i64) -> String {
+pub fn device_copy_key_at(i: usize) -> String {
     let table: [&str; 2] = ["lair-next.read-aloud.v1", "lair-next.dictation-anywhere.v1"];
-    String::from(table[i as usize])
+    String::from(table[i])
 }
 
 // copiesToHost(key, hostId) (storage-copy-keys.ts:17-19): key.endsWith('@' + hostId) as a tail byte compare (no suffix
@@ -168,11 +170,11 @@ pub fn copies_to_host(key: &str, host_id: &str) -> bool {
 }
 
 // COPY_MAX_KEYS (storage-copy-keys.ts:22)
-pub fn copy_max_keys() -> i64 {
+pub fn copy_max_keys() -> usize {
     400
 }
 
 // COPY_MAX_CHARS (storage-copy-keys.ts:23)
-pub fn copy_max_chars() -> i64 {
+pub fn copy_max_chars() -> usize {
     4 * 1024 * 1024
 }
