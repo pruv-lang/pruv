@@ -1,0 +1,2 @@
+pub struct Client { redirect_uris: Vec<ref [u16]> }
+pub fn sample() -> i64 { return 0; }

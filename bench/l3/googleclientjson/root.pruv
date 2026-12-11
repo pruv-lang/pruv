@@ -1,0 +1,36 @@
+fn bad_character(unit: u16) -> bool {
+    return unit <= 32 || (unit >= 127 && unit <= 160) || unit == 5760
+        || (unit >= 8192 && unit <= 8202) || unit == 8232 || unit == 8233
+        || unit == 8239 || unit == 8287 || unit == 12288 || unit == 65279;
+}
+
+pub fn valid_client_id(id: [u16], suffix: [u16]) -> bool
+  ensures result ==> 0 < len(id) && len(id) <= 256 && len(suffix) <= len(id)
+{
+    let n: usize = usize(len(id));
+    if n == 0 || n > 256 {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n
+      decreases n - i
+    {
+        let unit: u16 = id[i];
+        if bad_character(unit) {
+            return false;
+        }
+        i = i + 1;
+    }
+    let end: usize = usize(len(suffix));
+    if end > n {
+        return false;
+    }
+    return eq_range(id, i64(n - end), suffix, 0, i64(end));
+}
+
+pub fn retain_secret(secret: [u16]) -> bool
+  ensures result == (0 < len(secret) && len(secret) <= 512)
+{
+    return len(secret) != 0 && len(secret) <= 512;
+}
