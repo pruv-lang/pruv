@@ -711,6 +711,7 @@ enum Access { Read, Write }
 struct Source {
     root: String,
     binding: Option<usize>,
+    fields: Vec<String>,
 }
 
 type Roots = BTreeMap<Source, Access>;
@@ -722,7 +723,7 @@ fn merge(roots: &mut Roots, source: Source, access: Access) {
 
 impl Source {
     fn direct(root: &str) -> Self {
-        Self { root: root.to_owned(), binding: None }
+        Self { root: root.to_owned(), binding: None, fields: Vec::new() }
     }
 }
 
@@ -973,6 +974,7 @@ impl Graph {
         let width = self.borrows.len();
         let mut masks: HashMap<&str, [Bits; 2]> = HashMap::new();
         let mut places: HashMap<&str, (Bits, Vec<(usize, &[String])>)> = HashMap::new();
+        let mut shared_fields: HashMap<&str, Vec<(usize, &[String])>> = HashMap::new();
         let mut add_place = |bit, root, footprint| {
             let (mask, paths) = places.entry(root).or_insert_with(|| (Bits::new(width), Vec::new()));
             mask.set(bit);
@@ -983,6 +985,10 @@ impl Graph {
         }
         for (bit, roots) in self.borrows.iter().enumerate() {
             for (source, access) in roots {
+                if !source.fields.is_empty() && *access == Access::Read {
+                    shared_fields.entry(&source.root).or_default().push((bit, &source.fields));
+                    continue;
+                }
                 let name = if let Some(binding) = source.binding {
                     // The view holds the place's footprint and borrows its alias with the view's own mode.
                     let (alias, _, footprint) = &self.places[&binding];
@@ -1012,6 +1018,10 @@ impl Graph {
                             format!("{place} overlaps the place bound by a live place binding"),
                             "use the binding instead, or move this after its last use"));
                     }
+                }
+                if *access == Access::Write && shared_fields.get(name.as_str()).is_some_and(|loans|
+                    loans.iter().any(|(bit, fields)| live.contains(*bit) && paths_overlap(path, fields))) {
+                    return Err(error(point.site.0, point.site.1, "borrow_conflict", "write overlaps a borrowed vector field"));
                 }
                 let Some([shared, exclusive]) = masks.get(name.as_str()) else { continue };
                 if live.meets(exclusive) || (*access == Access::Write && live.meets(shared)) {
@@ -1216,7 +1226,30 @@ impl Analysis<'_> {
                 }
                 // SD-LANG-16 (R-6g9-21): `let d: ref S = vec_get::<S>(P, i)` borrows the element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
-                    && expr_ty(e).as_deref().is_some_and(struct_key) => return self.provenance(&c.args[0], locals),
+                    && expr_ty(e).as_deref().is_some_and(struct_key) => {
+                    let mut held = self.provenance(&c.args[0], locals)?;
+                    // Only the lowered iterator gets field precision. Explicit ref locals and
+                    // place aliases retain their original loans.
+                    if matches!(&c.args[1], Expr::Var(v) if v.name == format!("__pruv_for_i_{}_{}", c.line, c.col)) {
+                        let (base, fields) = field_place(&c.args[0]);
+                        if let Expr::Var(v) = base {
+                            let direct_storage = match locals.get(&v.name) {
+                                Some(Origin::Place(_)) => false,
+                                Some(Origin::View(_)) => matches!(&c.args[0], Expr::FieldAccess(f)
+                                    if !self.ref_field(&f.base, &f.field) && !self.struct_borrow(&c.args[0])),
+                                _ => true,
+                            };
+                            if !fields.is_empty() && direct_storage {
+                                let mut source = Source::direct(&v.name);
+                                if let Some(access) = held.remove(&source) {
+                                    source.fields = fields;
+                                    merge(&mut held, source, access);
+                                }
+                            }
+                        }
+                    }
+                    return Ok(held);
+                }
                 // LG7-5 (R-6e-22b): `let row: ref Vec<T> = vec_get::<Vec<T>>(P, i)` borrows the row in place
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
                     && c.targs.as_ref().and_then(|t| t.first()).is_some_and(crate::check::nested_row) => return self.provenance(&c.args[0], locals),
@@ -1556,7 +1589,7 @@ impl Analysis<'_> {
                     point.uses.insert(0, (root.clone(), footprint.clone(), Access::Write));
                     point.gen.extend(scope.get(root.as_str()).copied());
                     let bit = graph.borrows.len();
-                    let source = Source { root: root.clone(), binding: Some(bit) };
+                    let source = Source { root: root.clone(), binding: Some(bit), fields: Vec::new() };
                     locals_undo.push((s.name.clone(), locals.insert(s.name.clone(), Origin::Place(source))));
                     point.kill = Some(bit);
                     scope_undo.push((&s.name, scope.insert(&s.name, bit)));

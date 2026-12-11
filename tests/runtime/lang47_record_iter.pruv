@@ -1,13 +1,15 @@
 struct Turn { name: String }
-fn contains_turn(rows: Vec<Turn>) -> bool {
-  let mut found: bool = false;
-  for row in rows.iter() {
-    if len(row.name) == 4 { found = true; }
+struct State { rows: Vec<Turn>, seen: bool }
+fn contains_turn(inout state: State) -> bool {
+  for row in state.rows.iter() {
+    state.seen = true;
+    if len(row.name) == 4 { return state.seen; }
   }
-  return found;
+  return false;
 }
 pub fn probe(empty: bool) -> bool ! alloc {
   let mut rows: Vec<Turn> = vec_new::<Turn>();
   if !empty { rows = vec_push::<Turn>(move rows, Turn { name: string_from("turn") }); }
-  return contains_turn(rows);
+  let mut state: State = State { rows: move rows, seen: false };
+  return contains_turn(inout state);
 }

@@ -6466,7 +6466,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   ([index zero](tests/spec/r6q_6c_index_zero.pruv); with 1 instead it is `verify/invariant_entry`,
   [reject](tests/spec/r6q_6c_index_zero_reject.pruv)); a pair binder `for (i, u) in s.encode_utf16()` is
   `parse/for_iterable` ([pair binder](tests/must_reject/sdl31_utf16_pair.pruv)). Rows: RUST_PARITY 19.59, 19.60, 19.62.
-- R-6q-7 **Vec of plain records (SD-LANG-9, gap 50).** Shared iteration over a vector of records with owned fields binds each element by reference. The binder follows the same read and move rules as a `ref S` local borrowed from `vec_get`.
+- R-6q-7 **Vec of plain records (SD-LANG-9, gap 50).** Shared iteration over a vector of records with owned fields binds each element by reference. The binder follows the same read and move rules as a `ref S` local borrowed from `vec_get`. When iterating a vector field, a write to a disjoint sibling field is allowed. [Sibling write](tests/runtime/lang47_record_iter.pruv), [owned vector in a borrowing record](tests/spec/lang47_iter_view_owner.pruv), [overlapping write](tests/spec/lang47_iter_overlap.pruv).
   `for e in P` and `for e in P.iter()` (with every R-6q-4
   adapter) also accept `Vec<T>` with `T` a plain non-generic struct or enum: one that is `Copy` (fields and payloads
   are integers, `bool`, `f64`, fixed arrays, tuples, `Option`/`Result` and other plain records; no `String`, `Vec`, map
