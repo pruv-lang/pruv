@@ -1,7 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AW / LMAP-ADD harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell> <lane>` times
-// one lane. The case packets are turned into each lane's records here. `--cfg g1_cut` (rs/llvm) leaves out the two
-// plan entries.
+// one lane. The case packets are turned into each lane's records here.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -93,15 +92,7 @@ macro_rules! plan_fns {
     };
 }
 mod hand_plan { plan_fns!(hand); }
-#[cfg(not(g1_cut))]
 mod sol_plan { plan_fns!(sol); }
-// LMAPPLAN204-G1: rs/llvm builds root.pruv without `fit` / `codex_plan`, so those cells wait
-#[cfg(g1_cut)]
-mod sol_plan {
-    pub fn fit_case(_: Vec<String>, _: Vec<i64>) -> String { "wait".to_string() }
-    pub fn codex_case(_: &str) -> String { "wait".to_string() }
-    pub fn codex_sum(_: &str) -> u64 { panic!("codex cells wait on rs/llvm (LMAPPLAN204-G1)") }
-}
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

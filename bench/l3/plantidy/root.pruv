@@ -131,6 +131,34 @@ pub struct LastPlanItem { text: String, status: Option<PlanStatus> }
 // `more == 0` is the TS plan without `more`
 pub struct LastPlan { items: Vec<LastPlanItem>, more: usize }
 
+// `None` is `undefined` (no item survived)
+pub fn fit(entries: Vec<LastPlanItem>) -> Option<LastPlan> ! alloc
+  requires len(entries) < LIST_LIMIT
+{
+  let mut items: Vec<LastPlanItem> = vec_new::<LastPlanItem>();
+  let mut k: usize = 0;
+  while k < len(entries)
+    invariant k <= len(entries) && len(entries) < LIST_LIMIT && i64(len(items)) <= i64(k)
+    decreases i64(len(entries)) - i64(k)
+  {
+    let e: ref LastPlanItem = vec_get::<LastPlanItem>(entries, k);
+    let item: String = fit_text(e.text);
+    if len(item) > 0 {
+      items = vec_push::<LastPlanItem>(move items, LastPlanItem { text: move item, status: e.status });
+    }
+    k = k + 1;
+  }
+  if len(items) == 0 {
+    return None;
+  }
+  if len(items) > last_plan_items() {
+    let more: usize = len(items) - last_plan_items();
+    vec_truncate::<LastPlanItem>(inout items, i64(last_plan_items()));
+    return Some(LastPlan { items: move items, more: more });
+  }
+  return Some(LastPlan { items: move items, more: 0 });
+}
+
 // ---------------------------------------------------------------- codexPlan (plan.ts)
 // the leading list marker (`-`, `*` or digits and `.`, then white space) of t[lo..hi]: the new start
 fn strip_marker(t: str, lo: usize, hi: usize) -> usize
@@ -165,6 +193,40 @@ fn strip_marker(t: str, lo: usize, hi: usize) -> usize
     m = m + 1;
   }
   return m;
+}
+
+// one entry per line (split at LF, a CR before it dropped), trimmed, its list marker stripped, trimmed again; then fit
+pub fn codex_plan(text: str) -> Option<LastPlan> ! alloc
+  requires len(text) + 1 < LIST_LIMIT
+{
+  let n: usize = len(text);
+  let mut entries: Vec<LastPlanItem> = vec_new::<LastPlanItem>();
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1 && n == len(text) && n + 1 < LIST_LIMIT && i64(len(entries)) <= i64(start)
+    invariant start <= n ==> is_char_boundary(text, i64(start))
+    decreases i64(n) + 1 - i64(start)
+  {
+    let mut end: usize = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n && is_char_boundary(text, i64(start))
+      decreases i64(n) - i64(end)
+    {
+      end = end + 1;
+    }
+    let mut line_end: usize = end;
+    if line_end > start && text[line_end - 1] == 13 {
+      line_end = line_end - 1;
+    }
+    let lo: usize = trim_start(text, start, line_end);
+    let hi: usize = trim_end(text, lo, line_end);
+    let bare: usize = strip_marker(text, lo, hi);
+    let lo2: usize = trim_start(text, bare, hi);
+    let hi2: usize = trim_end(text, lo2, hi);
+    entries = vec_push::<LastPlanItem>(move entries, LastPlanItem { text: string_from(subview(text, i64(lo2), i64(hi2))), status: None });
+    start = end + 1;
+  }
+  return fit(entries);
 }
 
 // ---------------------------------------------------------------- tab-tidy.ts
@@ -268,68 +330,4 @@ pub fn count_by_project(closed: Vec<String>) -> Vec<ProjectCount> ! alloc
     k = k + 1;
   }
   return move counts;
-}
-
-// ==== LMAPPLAN204-G1 (rs/llvm cut)
-// rs/llvm refuses an `Option<R>` entry result whose R holds a Vec of records, so run.py cuts the file here for rs/llvm.
-// `None` is `undefined` (no item survived)
-pub fn fit(entries: Vec<LastPlanItem>) -> Option<LastPlan> ! alloc
-  requires len(entries) < LIST_LIMIT
-{
-  let mut items: Vec<LastPlanItem> = vec_new::<LastPlanItem>();
-  let mut k: usize = 0;
-  while k < len(entries)
-    invariant k <= len(entries) && len(entries) < LIST_LIMIT && i64(len(items)) <= i64(k)
-    decreases i64(len(entries)) - i64(k)
-  {
-    let e: ref LastPlanItem = vec_get::<LastPlanItem>(entries, k);
-    let item: String = fit_text(e.text);
-    if len(item) > 0 {
-      items = vec_push::<LastPlanItem>(move items, LastPlanItem { text: move item, status: e.status });
-    }
-    k = k + 1;
-  }
-  if len(items) == 0 {
-    return None;
-  }
-  if len(items) > last_plan_items() {
-    let more: usize = len(items) - last_plan_items();
-    vec_truncate::<LastPlanItem>(inout items, i64(last_plan_items()));
-    return Some(LastPlan { items: move items, more: more });
-  }
-  return Some(LastPlan { items: move items, more: 0 });
-}
-
-// one entry per line (split at LF, a CR before it dropped), trimmed, its list marker stripped, trimmed again; then fit
-pub fn codex_plan(text: str) -> Option<LastPlan> ! alloc
-  requires len(text) + 1 < LIST_LIMIT
-{
-  let n: usize = len(text);
-  let mut entries: Vec<LastPlanItem> = vec_new::<LastPlanItem>();
-  let mut start: usize = 0;
-  while start <= n
-    invariant start <= n + 1 && n == len(text) && n + 1 < LIST_LIMIT && i64(len(entries)) <= i64(start)
-    invariant start <= n ==> is_char_boundary(text, i64(start))
-    decreases i64(n) + 1 - i64(start)
-  {
-    let mut end: usize = start;
-    while end < n && text[end] != 10
-      invariant start <= end && end <= n && is_char_boundary(text, i64(start))
-      decreases i64(n) - i64(end)
-    {
-      end = end + 1;
-    }
-    let mut line_end: usize = end;
-    if line_end > start && text[line_end - 1] == 13 {
-      line_end = line_end - 1;
-    }
-    let lo: usize = trim_start(text, start, line_end);
-    let hi: usize = trim_end(text, lo, line_end);
-    let bare: usize = strip_marker(text, lo, hi);
-    let lo2: usize = trim_start(text, bare, hi);
-    let hi2: usize = trim_end(text, lo2, hi);
-    entries = vec_push::<LastPlanItem>(move entries, LastPlanItem { text: string_from(subview(text, i64(lo2), i64(hi2))), status: None });
-    start = end + 1;
-  }
-  return fit(entries);
 }

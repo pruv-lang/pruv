@@ -21,8 +21,7 @@ Not ported: `plain`, `statusOf`, `ClaudePlanTracker`, `opencodePlan`, `qwenPlan`
 `createTurnTidy` (tab-tidy.ts). `at` only passes through `fit` (`at ? { at } : {}`), so the host keeps it and it is
 not a param (the judge checks it passes through unchanged). `LastPlan | undefined` is `Option<LastPlan>`
 (None = undefined). The judge runs 51 lines in 5 ranges, each asserted by line number and sha256 against the file at
-dc75b4738, plus one appended line exporting `fit` and `LAST_TAB_LIMIT`. `fit` and `codex_plan` sit at the end of both
-files behind the line `// ==== LMAPPLAN204-G1 (rs/llvm cut)`: rs/llvm refuses them (see Gaps).
+dc75b4738, plus one appended line exporting `fit` and `LAST_TAB_LIMIT`.
 
 ## Run
 
@@ -34,11 +33,9 @@ python3 bench/l3/plantidy/run.py --only perf --rounds 9   # codex M 64 KB / L 8 
 
 `cases` needs Node 26 and the Lair checkout (`git show dc75b4738:...`), or `--lair-copy DIR` holding the three `src/`
 files at that commit (used on the PC lane). Outputs go to `work/` (ignored). Every run first checks the structure of
-root.pruv against the hand: fns and types (with member names) in file order, loops and pushes per fn, and the same two
-fns below the cut. The `L` case compares the three constants with the TS literals. On rs/llvm the runner first
-compiles the whole root.pruv and asserts the exact refusal, then builds the part above the cut; the Pruv `F` / `X`
-cells print `wait` there and the codex perf cells are skipped. The packet forms (hex text, status codes, parallel
-lists) exist only in the case files and `harness.rs`.
+root.pruv against the hand: fns and types (with member names) in file order, and loops and pushes per fn. The `L` case
+compares the three constants with the TS literals. The packet forms (hex text, status codes, parallel lists) exist only
+in the case files and `harness.rs`.
 
 ## Known differences (KD) and the intent / bug / accident split
 
@@ -56,7 +53,28 @@ trim removes the space the marker needs); a CR-only line end (`a\rb`) does not s
 marker strip changes nothing (the marker's `\s+` is greedy and the end is already trimmed), so a mutant that drops it
 is equivalent and is not in the list. No bug rows.
 
-## Results (2026-12-11, LMAP-ADD, Rust shape, Lair @ dc75b4738)
+## Results (2026-12-11, FOLLOW-33: `fit` / `codex_plan` back on rs/llvm, after GAPFIX-33)
+
+- Structure: 16 fns and 5 types, 0 differences. `fit` / `codex_plan` are back at their TS places in both files.
+- Cases (Mac): 3255 on rs/rust and on rs/llvm (all `F` / `X` cells run), **0 unexplained differences**.
+- Mutants (rs/rust): all 27 killed (11 rejected by contracts, 16 detected by cases).
+- Perf smoke (Mac, K=3 x 9 rounds; time ratio = Pruv / hand; allocations equal in every cell):
+
+| cell | rs/rust time | rs/llvm time | rs/llvm peak heap | rs/llvm max RSS |
+|---|---|---|---|---|
+| codex M 64 KB | 0.909 | 1.027 | 1.093x | 1.038x |
+| codex L 8 MB | 0.895 | 1.052 | 1.093x | 3.061x |
+| count M 1,000x10 | 0.962 | 1.080 | 1.000x | 1.000x |
+| count L 100,000x1,000 | 1.005 | 1.022 | 1.000x | 1.000x |
+| tidy L 100,000 | 1.168 | 1.012 | 1.000x | 0.998x |
+
+  rs/rust peak heap and max RSS are 1.000x everywhere. The rs/llvm codex L max RSS depends on the round count (macOS:
+  1 round 44 MB, 9 rounds 111 MB, 100 and 300 rounds 303 MB; hand 36 MB at 1, 9 and 30). It is not a leak: live heap
+  bytes at the start of each round stay at 8.39 MB and `leaks` finds only the harness's own leaked input. Turning the
+  runtime's freed-block cache off changes nothing. The extra peak heap is 2 MiB: `LastPlanItem` is wider in the LLVM
+  element layout (`PruvOption<PlanStatus>`), and the wrapper converts the result Vec afterwards.
+
+## Results before FOLLOW-33 (2026-12-11, LMAP-ADD, Rust shape, Lair @ dc75b4738)
 
 - Structure: 16 fns and 5 types in root.pruv and in hand, 0 differences.
 - Cases (Mac, 3000 random, seed 1, 20 of them fixed boundary cases): 3255 on rs/rust, **0 unexplained differences**;
@@ -95,9 +113,6 @@ is equivalent and is not in the list. No bug rows.
 
 ## Gaps
 
-- LMAPPLAN204-G1: rs/llvm refuses an `Option<R>` entry result whose `R` holds a Vec of records
-  (`host entry crate::fit has owned collections in its signature, which have no C ABI`), so `fit` and `codex_plan` are
-  cut from the rs/llvm build; the runner fails as soon as the refusal changes.
 - LMAPAW-G1: the `Option<LastPlan>` compile gap with the old column shape is closed by R-6p-21; the row stays open for
   perf (see Results).
 - LG-14: `Vec<String>` elements cannot be read in contracts, so "a non-blank text gives a plan" cannot be pinned on

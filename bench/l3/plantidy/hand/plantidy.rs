@@ -87,6 +87,29 @@ pub struct LastPlanItem { pub text: String, pub status: Option<PlanStatus> }
 // `more == 0` is the TS plan without `more`
 pub struct LastPlan { pub items: Vec<LastPlanItem>, pub more: usize }
 
+// `None` is `undefined` (no item survived)
+pub fn fit(entries: &[LastPlanItem]) -> Option<LastPlan> {
+    let mut items: Vec<LastPlanItem> = Vec::new();
+    let mut k: usize = 0;
+    while k < entries.len() {
+        let e = &entries[k];
+        let item = fit_text(&e.text);
+        if !item.is_empty() {
+            items.push(LastPlanItem { text: item, status: e.status });
+        }
+        k += 1;
+    }
+    if items.is_empty() {
+        return None;
+    }
+    if items.len() > last_plan_items() {
+        let more = items.len() - last_plan_items();
+        items.truncate(last_plan_items());
+        return Some(LastPlan { items, more });
+    }
+    Some(LastPlan { items, more: 0 })
+}
+
 // ---------------------------------------------------------------- codexPlan (plan.ts)
 // the leading list marker (`-`, `*` or digits and `.`, then white space) of t[lo..hi]: the new start
 fn strip_marker(t: &str, lo: usize, hi: usize) -> usize {
@@ -111,6 +134,32 @@ fn strip_marker(t: &str, lo: usize, hi: usize) -> usize {
         m += 1;
     }
     m
+}
+
+// one entry per line (split at LF, a CR before it dropped), trimmed, its list marker stripped, trimmed again; then fit
+pub fn codex_plan(text: &str) -> Option<LastPlan> {
+    let b = text.as_bytes();
+    let n = text.len();
+    let mut entries: Vec<LastPlanItem> = Vec::new();
+    let mut start: usize = 0;
+    while start <= n {
+        let mut end = start;
+        while end < n && b[end] != 10 {
+            end += 1;
+        }
+        let mut line_end = end;
+        if line_end > start && b[line_end - 1] == 13 {
+            line_end -= 1;
+        }
+        let lo = trim_start(text, start, line_end);
+        let hi = trim_end(text, lo, line_end);
+        let bare = strip_marker(text, lo, hi);
+        let lo2 = trim_start(text, bare, hi);
+        let hi2 = trim_end(text, lo2, hi);
+        entries.push(LastPlanItem { text: text[lo2..hi2].to_string(), status: None });
+        start = end + 1;
+    }
+    fit(&entries)
 }
 
 // ---------------------------------------------------------------- tab-tidy.ts
@@ -183,54 +232,4 @@ pub fn count_by_project(closed: &[String]) -> Vec<ProjectCount> {
         k += 1;
     }
     counts
-}
-
-// ==== LMAPPLAN204-G1 (rs/llvm cut)
-// `None` is `undefined` (no item survived)
-pub fn fit(entries: &[LastPlanItem]) -> Option<LastPlan> {
-    let mut items: Vec<LastPlanItem> = Vec::new();
-    let mut k: usize = 0;
-    while k < entries.len() {
-        let e = &entries[k];
-        let item = fit_text(&e.text);
-        if !item.is_empty() {
-            items.push(LastPlanItem { text: item, status: e.status });
-        }
-        k += 1;
-    }
-    if items.is_empty() {
-        return None;
-    }
-    if items.len() > last_plan_items() {
-        let more = items.len() - last_plan_items();
-        items.truncate(last_plan_items());
-        return Some(LastPlan { items, more });
-    }
-    Some(LastPlan { items, more: 0 })
-}
-
-// one entry per line (split at LF, a CR before it dropped), trimmed, its list marker stripped, trimmed again; then fit
-pub fn codex_plan(text: &str) -> Option<LastPlan> {
-    let b = text.as_bytes();
-    let n = text.len();
-    let mut entries: Vec<LastPlanItem> = Vec::new();
-    let mut start: usize = 0;
-    while start <= n {
-        let mut end = start;
-        while end < n && b[end] != 10 {
-            end += 1;
-        }
-        let mut line_end = end;
-        if line_end > start && b[line_end - 1] == 13 {
-            line_end -= 1;
-        }
-        let lo = trim_start(text, start, line_end);
-        let hi = trim_end(text, lo, line_end);
-        let bare = strip_marker(text, lo, hi);
-        let lo2 = trim_start(text, bare, hi);
-        let hi2 = trim_end(text, lo2, hi);
-        entries.push(LastPlanItem { text: text[lo2..hi2].to_string(), status: None });
-        start = end + 1;
-    }
-    fit(&entries)
 }

@@ -273,35 +273,11 @@ def manifest(root):
     return m
 
 
-# LMAPPLAN204-G1: rs/llvm refuses `fit` (an `Option<LastPlan>` entry result holding a Vec of records). They sit last in
-# root.pruv behind CUT; rs/llvm must give exactly REFUSAL on the whole file and builds the part above CUT.
-CUT = '// ==== LMAPPLAN204-G1 (rs/llvm cut)'
-REFUSAL = ('codegen', 'unsupported_type', 'host entry crate::fit has owned collections in its signature, which have no C ABI')
-
-
-def cut_for_llvm(root, out):
-    full = out / 'full'
-    full.mkdir(exist_ok=True)
-    sol = g.compile_pruv('rs', str(root), str(full), 'llvm', ['--manifest', str(manifest(root))])
-    got = [(e.get('stage'), e.get('code'), e.get('message')) for e in sol['errors'] or []]
-    assert sol['rc'] and got == [REFUSAL], ('LMAPPLAN204-G1: the rs/llvm refusal changed', sol['rc'], got, sol['stderr'][-500:])
-    parts = Path(root).read_text().split(CUT)
-    assert len(parts) == 2, 'one cut marker'
-    cut = out / 'cut'
-    cut.mkdir(exist_ok=True)
-    (cut / 'root.pruv').write_text(parts[0])
-    return cut / 'root.pruv'
-
-
 def build(backend, tag, root=None):
     """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    cfg = []
-    if backend == 'llvm':
-        root = cut_for_llvm(root, out)
-        cfg = ['--cfg', 'g1_cut']
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
         return None, sol['errors'] or sol['stderr']
@@ -313,7 +289,7 @@ def build(backend, tag, root=None):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
     return exe, None
@@ -332,14 +308,13 @@ def judged_cases():
     return cases, expect
 
 
-def compare(exe, cases, expect, lanes=('hand', 'pruv'), cut=False):
-    """cut: the Pruv F / X cells must print `wait` (rs/llvm, LMAPPLAN204-G1) and are counted apart"""
+def compare(exe, cases, expect, lanes=('hand', 'pruv')):
     p = subprocess.run([str(exe), 'cases', str(WORK / 'cases.txt')], capture_output=True, text=True, timeout=1200)
     if p.returncode:
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, kd1, want = e.split('\t')
@@ -349,13 +324,9 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv'), cut=False):
             kd.append(f"KD-2:{cs['p']}")
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if cut and lane == 'pruv' and cs['p'] in ('F', 'X') and res[lane] == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    assert not cut or waits == sum(cs['p'] in ('F', 'X') for cs in cases), waits
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
@@ -364,10 +335,10 @@ def run_cases(cases, expect):
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
-        res, err = compare(exe, cases, expect, cut=backend == 'llvm')
+        res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kinds, per = {}, {}, {}
         for lane, cs, _, _ in diffs:
             by[f"{lane}:{cs['p']}"] = by.get(f"{lane}:{cs['p']}", 0) + 1
@@ -376,8 +347,7 @@ def run_cases(cases, expect):
         for cs in cases:
             per[cs['p']] = per.get(cs['p'], 0) + 1
         print(f'rs/{backend}: {len(cases)} cases ({len(fixed_cases())} fixed) {per}, {len(diffs)} unexplained differences {by}; '
-              f'TS != spec cells judged by the KD rows: {kinds}'
-              + (f'; {waits} Pruv F / X cells wait (LMAPPLAN204-G1, rs/llvm refusal asserted)' if waits else ''))
+              f'TS != spec cells judged by the KD rows: {kinds}')
         for lane, cs, want, got in diffs[:10]:
             print('  DIFF', lane, json.dumps(cs)[:300], '\n    want', want[:200], '\n    got ', got[:200])
         failed |= bool(diffs)
@@ -448,9 +418,6 @@ def run_perf():
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         reps = {}
         for cell in args.cells.split(','):
-            if backend == 'llvm' and cell.startswith('codex:'):
-                print(f'rs/llvm: {cell} waits (LMAPPLAN204-G1)')
-                continue
             for k in range(args.k):
                 # hand and Pruv alternate, the first lane flips every repetition (one process per lane so RSS is per lane)
                 for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
@@ -481,7 +448,7 @@ def run_perf():
 
 def check_structure():
     """root.pruv against the hand: the same fns and the same types (structs / enums with their member names) in file
-    order, per fn the same count of loops and pushes, and the rs/llvm cut at the same place."""
+    order, and per fn the same count of loops and pushes."""
     hand_raw, root_raw = HAND.read_text(), ROOT.read_text()
     hand = re.sub(r'(?m)//[^\n]*$', '', hand_raw)
     root = re.sub(r'(?m)^\s*//[^\n]*', '', root_raw)
@@ -516,10 +483,6 @@ def check_structure():
         if h != r:
             diffs += 1
             print(f'  {name}: hand loops/pushes {h}, root {r}')
-    below = [fns(x.split(CUT)[-1]) if x.count(CUT) == 1 else None for x in (hand_raw, root_raw)]
-    if below != [['fit', 'codex_plan']] * 2:
-        diffs += 1
-        print(f'fns below the cut: hand {below[0]}, root {below[1]}')
     print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
     return bool(diffs)
 

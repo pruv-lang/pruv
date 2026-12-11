@@ -67,7 +67,7 @@ macro_rules! kind {
          $m::PermKind::ClipboardRead, $m::PermKind::Midi][$i]
     };
 }
-// The one shape difference: the hand returns `Decision`, Pruv returns `Decided { verdict, ask }`.
+// The one shape difference: the hand returns `Decision`, the Pruv entry `decide_entry` returns `Decided { verdict, ask }`.
 // `decide` -> (0 allow / 1 block / 2 ask, the asked kinds)
 macro_rules! lane {
     (hand, decide, $k:expr, $at:expr) => {
@@ -78,7 +78,7 @@ macro_rules! lane {
         }
     };
     (sol, decide, $k:expr, $at:expr) => {{
-        let d = sol::decide($k, $at);
+        let d = sol::decide_entry($k, $at);
         let v = match d.verdict { sol::Verdict::Allow => 0u8, sol::Verdict::Block => 1, sol::Verdict::Ask => 2 };
         (v, d.ask)
     }};
@@ -86,7 +86,7 @@ macro_rules! lane {
         hand::request_step(&hand::decide($k, $at), $w)
     };
     (sol, request, $k:expr, $at:expr, $w:expr) => {
-        sol::request_step(sol::decide($k, $at).verdict, $w)
+        sol::request_step(sol::decide_entry($k, $at).verdict, $w)
     };
 }
 

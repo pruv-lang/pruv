@@ -2215,12 +2215,7 @@ pub fn shell_delegation_mark(source: str, windows: bool, keys: Vec<String>) -> O
       let r: str = string_into_str(move rest);
       match scan(r, windows, 0, keys) {
         Some(h) => {
-          // LMAPPLAN202-G1: `return Some(move h.name)` of a match binder is refused (type/foreign_move), so the
-          // name is moved out of a local and an empty String restored in its place.
-          let mut x: Hit = move h;
-          let nm: String = move x.name;
-          x.name = string_new();
-          return Some(move nm);
+          return Some(move h.name);
         }
         None => {
           return None;
