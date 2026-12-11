@@ -1,3 +1,16 @@
+pub enum RequestDecision { InvalidPort, Off, Reserved, On }
+
+pub fn request_decision(on: bool, requested: Option<i64>) -> RequestDecision {
+    if let Some(port) = requested {
+        if port < 1 || port > 65535 { return RequestDecision::InvalidPort; }
+    }
+    if !on { return RequestDecision::Off; }
+    if let Some(port) = requested {
+        if port == 8448 { return RequestDecision::Reserved; }
+    }
+    return RequestDecision::On;
+}
+
 pub fn serve_gate(running: bool, same_on: bool, same_port: bool) -> i64 {
     if !running { return 0; }
     if same_on && same_port { return 1; }

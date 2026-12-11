@@ -5,7 +5,7 @@
  * 처리 전체(이전 포트 닫기~설정 저장)는 한 번에 하나만 돈다. 같은 요청(on·servePort 가 같음)은 진행 중인 결과를 같이 받고, 다른 요청은 거절한다.
  */
 import { t } from '../../shared/i18n/desktop-remote';
-import { channelOrigin, type RemoteHostAction, type TailscaleServeState, type WebBinding } from '../../remote/shared';
+import { channelOrigin, TAILSCALE_CANVAS_SERVE_PORT, type RemoteHostAction, type TailscaleServeState, type WebBinding } from '../../remote/shared';
 import { isValidServePort } from '../../remote/route-guide';
 import { readOwnedMark, readState, serveOff, serveOn, type ServeReadOptions } from '../../remote/tailscale-serve';
 
@@ -71,6 +71,8 @@ async function runOnce(input: TailscaleServeInput): Promise<TailscaleServeState>
     }
     return off;
   }
+  // 캔버스 전용 포트는 작업 화면 포트로 열지 않는다(한 출처가 두 역할을 오가면 출처별 저장소가 섞인다).
+  if (servePort === TAILSCALE_CANVAS_SERVE_PORT) throw new Error(t('desktopRemote.tsServe.canvasPortReserved', { port: TAILSCALE_CANVAS_SERVE_PORT }));
 
   // 표식의 이전 포트가 새 포트와 다르고 앱이 연 것이면 옮기는 중이다. 이전 항목은 새 포트가 열 수 있다고 확인한 뒤에만 닫는다.
   let moving: { port: number; origin: string | null } | null = null;

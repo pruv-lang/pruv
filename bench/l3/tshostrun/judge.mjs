@@ -7,12 +7,17 @@ import { join } from 'node:path';
 const [copy, cases] = process.argv.slice(2);
 const pinned = readFileSync(join(copy, 'src/desktop/remote-routes/tailscale-host.ts'));
 assert.equal(createHash('sha256').update(pinned).digest('hex'),
-  '067cae529e93f5e058d47517383a157bce63eed1b6f5c7eb60faf227fde5c324',
-  'tailscale-host.ts differs from Lair 33d3e35c (including line contents)');
+  '610b5617e7e381ce143ca75d56f14133a41f203307009b1bb87670af2dbe52f6',
+  'tailscale-host.ts differs from Lair fc7754176 (including line contents)');
 const lines = pinned.toString().split('\n');
 const cut = (first, last) => lines.slice(first - 1, last).join('\n');
-const bindingCode = 'const patch: any = {};\n' + cut(136, 138) + '\nreturn patch.web.bindings;';
-const source = cut(40, 58).replace(/^export /m, '') + '\n' + cut(60, 143)
+const bindingCode = 'const patch: any = {};\n' + cut(138, 140) + '\nreturn patch.web.bindings;';
+const shared = readFileSync(join(copy, 'src/remote/shared.ts'));
+assert.equal(createHash('sha256').update(shared).digest('hex'),
+  '38828edb789f30db3c43d8a27c29c9b478de7e6542a461f3f3010d55cb814447');
+const canvasPort = shared.toString().split('\n')[1225];
+assert.equal(canvasPort, 'export const TAILSCALE_CANVAS_SERVE_PORT = 8448;');
+const source = canvasPort.replace(/^export /, '') + '\n' + cut(40, 58).replace(/^export /m, '') + '\n' + cut(60, 145)
   + '\nfunction rebind(now: any, oldOrigin: string, origin: string) {\n' + bindingCode + '\n}'
   + '\nreturn { runTailscaleServe, replaceOrigin, rebind };';
 const phases = ['missing', 'error', 'needs-login', 'needs-machine-auth', 'stopped',
@@ -61,7 +66,7 @@ async function run(line) {
       }),
     ];
   }
-  const [on, requested, force, max, secondOn, secondPort, mark] = ints(fields[0]);
+  const [on, requested, force, max, secondOn, secondPort, mark, retryAfterPair] = ints(fields[0]);
   const [old, peek, closed, served, back] = fields.slice(1, 6).map(field => state(ints(field)));
   const views = fields.slice(6);
   let cursor = 0;
@@ -105,7 +110,13 @@ async function run(line) {
     });
     const outcomes = Promise.all([packed(first), packed(other)]);
     release();
-    return [trace, first === other, ...await outcomes];
+    const [result, second] = await outcomes;
+    const pair = [trace.slice(), first === other, result, second];
+    if (!retryAfterPair) return pair;
+    cursor = 0;
+    trace.length = 0;
+    const retry = core.runTailscaleServe({ ...input, request: { on: false } });
+    return [...pair, [trace, await packed(retry)]];
   }
   return [trace, await packed(first)];
 }
