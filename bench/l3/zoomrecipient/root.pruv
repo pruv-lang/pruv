@@ -1,0 +1,32 @@
+pub fn can_probe(closed: bool, suspended: bool, leased: bool) -> bool {
+    return !closed && !suspended && !leased;
+}
+
+pub fn can_read_shown(destroyed: bool) -> bool {
+    return !destroyed;
+}
+
+pub fn replaces(last_used: f64, winner_used: f64) -> bool {
+    return last_used > winner_used;
+}
+
+pub fn needs_focus(active: bool) -> bool {
+    return !active;
+}
+
+pub fn needs_host(has_bounds: bool, covered: bool, has_host: bool) -> bool {
+    return has_bounds && !covered && has_host;
+}
+
+pub struct Bounds {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+pub fn hit(bounds: Bounds, origin_x: f64, origin_y: f64, point_x: f64, point_y: f64) -> bool {
+    let x: f64 = point_x - origin_x;
+    let y: f64 = point_y - origin_y;
+    return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
+}
