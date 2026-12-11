@@ -8017,6 +8017,9 @@ impl Checker {
         }
         let ct = self.expr(&mut place.clone(), scope, false)?;
         let base = ct.view_base().cloned().unwrap_or_else(|| ct.clone());
+        let shared_record = w.for_head.as_ref().is_some_and(|h| h.kind == ForKind::Shared)
+            && base.name == "vec" && base.args.first().is_some_and(|e| self.is_extended(e) && self.is_struct(e)
+                && self.struct_decl(&e.name).is_some_and(|d| !d.sealed && d.host.is_none() && d.tparams.is_empty()));
         let elem = if base.is_fixed_str() {
             return Err(fixed_str_position(line, col));
         } else if base.is_array() {
@@ -8033,15 +8036,15 @@ impl Checker {
             && (base.args[0].int_width().is_some() || base.args[0] == boolt() || is_f64(&base.args[0])
                 || base.args[0].to_key() == "string" && w.for_head.as_ref().is_some_and(|h| h.kind == ForKind::Shared)
                 // R-6q-7 (gap 50): a plain (Copy) struct or enum element is read like `vec_get::<T>`
-                || self.is_plain_nominal(&base.args[0]) && !self.is_extended(&base.args[0])) {
+                || shared_record || self.is_plain_nominal(&base.args[0]) && !self.is_extended(&base.args[0])) {
             let elem = base.args[0].clone();
             let Some(Stmt::Let(l)) = w.body.get_mut(k) else { unreachable!() };
             let Expr::Index(i) = std::mem::replace(&mut l.value, Expr::BoolLit(BoolLit { line, col, value: true, ty: None }))
                 else { unreachable!() };
             l.value = Expr::Call(Call { line: i.line, col: i.col, name: "vec_get".into(), args: vec![*i.array, *i.index],
                 ty: None, targs: Some(vec![elem.clone()]), inst: None, old: None, opaque_c: false, ens_c: false });
+            l.borrowed = shared_record || elem.to_key() == "string";
             if elem.to_key() == "string" {
-                l.borrowed = true;
                 strt()
             } else {
                 elem

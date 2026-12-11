@@ -1,5 +1,5 @@
-// spec: R-6q-7 reject
-// an owned element (a String field) is not a plain record
+// spec: R-6q-7 accept
+// shared iteration borrows the element in place
 struct Turn { name: String, n: i64 }
 fn f(v: Vec<Turn>) -> i64 {
   for t in v.iter() { }

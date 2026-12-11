@@ -6310,7 +6310,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `type/for_enumerate` (write `P.iter().enumerate()`, R-6q-4); inclusive ranges `a..=b`, `map`, `filter`,
   `take_while`, a second adapter (such as `.enumerate().rev()`), `zip` with anything but `Q.iter()`, and `rev` on
   anything but a half-open range, `P.iter()` or `P.iter_mut()` (R-6q-5) are `parse/for_iterable` (P15-2); non-integer range bounds, `.iter()`
-  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types (owned structs and enums, `String` in a bare loop; plain records are R-6q-7) are `type/for_iterable`;
+  on a value that is not a slice, fixed array or `Vec`, and `Vec` of other element types (owned enums, owned records and `String` in a bare loop; plain records are R-6q-7) are `type/for_iterable`;
   `break`/`continue` are R-6r. Map iteration stays R-6e-13.
   Tests: [reject](tests/spec/r6q_3_reject.pruv), [accept](tests/spec/r6q_3_accept.pruv), [adapter](tests/must_reject/p4_for_adapter.pruv),
   [inclusive](tests/must_reject/p4_for_inclusive.pruv), [Vec of String](tests/must_reject/p4_for_vec_string.pruv),
@@ -6466,7 +6466,8 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   ([index zero](tests/spec/r6q_6c_index_zero.pruv); with 1 instead it is `verify/invariant_entry`,
   [reject](tests/spec/r6q_6c_index_zero_reject.pruv)); a pair binder `for (i, u) in s.encode_utf16()` is
   `parse/for_iterable` ([pair binder](tests/must_reject/sdl31_utf16_pair.pruv)). Rows: RUST_PARITY 19.59, 19.60, 19.62.
-- R-6q-7 **Vec of plain records (SD-LANG-9, gap 50).** `for e in P` and `for e in P.iter()` (with every R-6q-4
+- R-6q-7 **Vec of plain records (SD-LANG-9, gap 50).** Shared iteration over a vector of records with owned fields binds each element by reference. The binder follows the same read and move rules as a `ref S` local borrowed from `vec_get`.
+  `for e in P` and `for e in P.iter()` (with every R-6q-4
   adapter) also accept `Vec<T>` with `T` a plain non-generic struct or enum: one that is `Copy` (fields and payloads
   are integers, `bool`, `f64`, fixed arrays, tuples, `Option`/`Result` and other plain records; no `String`, `Vec`, map
   or other owned field, R-6e-31 extended types excluded). `e` is a read-only copy of the element, as
@@ -6474,15 +6475,13 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   position (`k`, or `len(P) - 1 - k` under `.rev()`): `e` is that element (so `e.f` is `P[k].f` and a match on `e` sees
   the variant of `P[k]`; a record with an `f64` or array field has no whole-record `==` (`type/eq_type`), and `e.x == e.x`
   on an `f64` field is IEEE and fails on NaN), `index(e)` is the visit count `k` (R-6q-4, also under `.rev()`), and the body holds `P` read-only (`type/recursive_borrow`). A `Vec`
-  of a generic struct stays `type/for_iterable`; a `Vec` of an owned struct or enum (such as one with a `String` field,
-  or a field-less struct) is rejected where the `Vec` type is written (`type/foreign_owned_type`) or at the loop
-  (`type/for_iterable`); read an owned struct by index with the borrowed
-  `vec_get` forms. Code: Rust emits `for &e in P.iter() {` (the hand-Rust `for e in &events` loop with a `Copy`
+  of a generic struct stays `type/for_iterable`. A supported non-generic record with owned fields can be read with
+  `P.iter()` or by index using the borrowed `vec_get` forms. Bare iteration and chained adapters retain the Copy requirement for records. Code: Rust emits `for &e in P.iter() {` (the hand-Rust `for e in &events` loop with a `Copy`
   element); LLVM emits the counted loop over the native vector and reads each element by value, so both backends run
   it (a record with an `f64` field runs on both back ends since SD-LANG-33). Proof story: the
   loop is the R-6q-2 `while k < len(P)` with `e` bound to the element at the position; the element value is the one the
   verifier already tracks for `P[k]`. Tests: [runtime](tests/runtime/r6q_7_vec_struct.pruv),
-  [element fact](tests/spec/r6q_7_vec_struct_fact.pruv), [rev position](tests/spec/r6q_7_rev_position.pruv), rejected: [rev swapped](tests/spec/r6q_7_rev_swapped.pruv), [owned element](tests/spec/r6q_7_owned_element.pruv), [false contract](tests/spec/r6q_7_false_contract.pruv),
+  [shared owned element](tests/spec/r6q_7_owned_element.pruv), [element fact](tests/spec/r6q_7_vec_struct_fact.pruv), [rev position](tests/spec/r6q_7_rev_position.pruv), rejected: [rev swapped](tests/spec/r6q_7_rev_swapped.pruv), [false contract](tests/spec/r6q_7_false_contract.pruv),
   [owned element (must_reject)](tests/must_reject/sdl9_for_vec_owned.pruv),
   [no range](tests/must_reject/sdl9_for_vec_struct_bound.pruv), [write](tests/must_reject/sdl9_for_vec_struct_write.pruv).
 
