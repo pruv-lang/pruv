@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Case, mutant, structure and perf-smoke checks for the Lair action runner port."""
+"""Case, mutant, structure and perf-smoke checks for the Lair fc7754176 action runner port (src/backend/automation/action-runner.ts)."""
 import argparse
 from collections import defaultdict
 import importlib.util
+import itertools
 import os
 from pathlib import Path
 import re
@@ -17,51 +18,65 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/actionrun.rs'
 BACKENDS = ('rust', 'llvm')
+COMMIT = 'fc7754176'
 MUTANTS = (
-    ('note_limit', 'return cut_units(note, 500);', 'return cut_units(note, 499);'),
-    ('unit_width', 'if b < 240 { return 1; }\n    return 2;', 'if b < 240 { return 1; }\n    return 1;'),
-    ('cut_boundary', 'if units + w > max_units { return i; }', 'if units + w >= max_units { return i; }'),
-    ('pump_gate_order', 'if closed || closing { return 0; }\n    if running { return 1; }', 'if running { return 1; }\n    if closed || closing { return 0; }'),
-    ('pump_head_order', 'if claimed { return 1; }\n    if head_state == 1 { return 2; }', 'if head_state == 1 { return 2; }\n    if claimed { return 1; }'),
-    ('pump_due_equal', 'if due > now_ms { return 3; }', 'if due >= now_ms { return 3; }'),
-    ('pump_manual', 'let rewrite: bool = manual && has_next_at;', 'let rewrite: bool = manual || has_next_at;'),
-    ('pump_blocked', 'if rewrite { return 7; }', 'if rewrite { return 4; }'),
-    ('arm_clamp', 'if at_ms > now_ms { return at_ms - now_ms; }', 'if at_ms > now_ms { return at_ms; }'),
-    ('launch_delivery_gate', 'if has_session && has_deliver_fn { return 1; }', 'if has_session || has_deliver_fn { return 1; }'),
-    ('launch_claim', 'if scheduled { return 2; }', 'if !scheduled { return 2; }'),
-    ('launch_keep', 'return has_outcome && !closed && gen_now == gen_start && !outcome_aborted;', 'return has_outcome && !closed && gen_now == gen_start;'),
-    ('run_record_timeout', 'if timed_out { return 2; }', 'if timed_out { return 0; }'),
-    ('run_record_retry', 'if res == 4 { return 1; }', 'if res == 4 { return 0; }'),
-    ('crash_generation', 'return !closed && gen_now == gen_start;', 'return !closed;'),
-    ('crash_attempt', 'return attempts + 1;', 'return attempts;'),
-    ('finally_wake', 'let missed: bool = has_woken && woken == gen_now;', 'let missed: bool = has_woken && woken == gen_start;'),
-    ('retry_boundary', 'return res == 4 && attempts + 1 > retry_max && !deliver_failed;', 'return res == 4 && attempts + 1 >= retry_max && !deliver_failed;'),
-    ('retry_delivery', 'if attempts + 1 > retry_max { return 5; }', 'if attempts > retry_max { return 5; }'),
+    ('pump_gate_order', 'if closed || closing { return PumpGate::Stop; }\n    if running { return PumpGate::Mark; }', 'if running { return PumpGate::Mark; }\n    if closed || closing { return PumpGate::Stop; }'),
+    ('pump_head_order', 'if claimed { return HeadVerdict::Interrupted; }\n    if state == EventState::Waiting { return HeadVerdict::Hold; }', 'if state == EventState::Waiting { return HeadVerdict::Hold; }\n    if claimed { return HeadVerdict::Interrupted; }'),
+    ('pump_due_equal', 'if due > now_ms { return HeadVerdict::WaitDue; }', 'if due >= now_ms { return HeadVerdict::WaitDue; }'),
+    ('pump_manual', 'rewrite = manual;\n', 'rewrite = true;\n'),
+    ('pump_blocked', 'if rewrite { return HeadVerdict::RewriteBlocked; }', 'if rewrite { return HeadVerdict::Blocked; }'),
+    ('arm_clamp', 'if at_ms > now_ms { return Some(at_ms - now_ms); }', 'if at_ms > now_ms { return Some(at_ms); }'),
+    ('launch_delivery_gate', 'if has_session && has_deliver_fn { return LaunchHead::Deliver; }', 'if has_session || has_deliver_fn { return LaunchHead::Deliver; }'),
+    ('launch_claim', 'if scheduled { return LaunchTail::ClaimRun; }', 'if !scheduled { return LaunchTail::ClaimRun; }'),
+    ('launch_keep', 'Some(a) => { return !a && !closed && gen_now == gen_start; }', 'Some(a) => { return !closed && gen_now == gen_start; }'),
+    ('run_record_timeout', 'if timed_out { return RunRecord::Timeout; }', 'if timed_out { return RunRecord::Ok; }'),
+    ('run_record_retry', 'if res == ScriptResult::Retry { return RunRecord::Fail; }', 'if res == ScriptResult::Retry { return RunRecord::Ok; }'),
+    ('unchanged_as_ok', 'if res == ScriptResult::Unchanged { return RunRecord::Empty; }', 'if res == ScriptResult::Unchanged { return RunRecord::Ok; }'),
+    ('crash_generation', 'return !closed && gen_now == gen_start;\n}', 'return !closed;\n}'),
+    ('crash_attempt', 'return attempts + 1; }', 'return attempts; }'),
+    ('finally_wake', 'Some(w) => { missed = w == gen_now; }', 'Some(w) => { missed = w == gen_start; }'),
+    ('retry_boundary', 'return res == ScriptResult::Retry && attempts + 1 > retry_max && !deliver_failed;', 'return res == ScriptResult::Retry && attempts + 1 >= retry_max && !deliver_failed;'),
+    ('retry_delivery', 'if attempts + 1 > retry_max { return SettleKind::GaveUp; }', 'if attempts > retry_max { return SettleKind::GaveUp; }'),
     ('retry_exponent', 'while i < next_attempts && seconds < 3600', 'while i + 1 < next_attempts && seconds < 3600'),
     ('retry_cap', 'if seconds > 3600 { seconds = 3600; }', 'if seconds > 3600 { seconds = 3599; }'),
     ('trace_limit', 'if steps_len > 30 { return steps_len - 30; }', 'if steps_len > 30 { return steps_len - 29; }'),
-    ('trace_number', 'return index + 1;', 'return index;'),
-    ('commit_callback', 'if saved_state == 2 && saved_has_result && has_closed_cb', 'if saved_state == 2 && has_closed_cb'),
+    ('trace_number', 'None => { return index + 1; }', 'None => { return index; }'),
+    ('commit_callback', 'closed_cb: closed_state && has_result && has_closed_cb', 'closed_cb: closed_state && has_closed_cb'),
+    ('calm_when_closed', 'calm: closed_state && unchanged && !closed', 'calm: closed_state && unchanged'),
     ('commit_report', '{ return !reported; }', '{ return reported; }'),
-    ('close_unsaved_mask', '(state_mask / divisor) % 2 == 1 { mask = mask + 1; }', '(state_mask / divisor) % 2 == 0 { mask = mask + 1; }'),
-    ('stop_close_unsaved', 'if has_slot { mask = mask + 4; }', 'if !has_slot { mask = mask + 4; }'),
-    ('comeback_match', 'if has_head && has_waiting && string_eq(head_id, waiting_id) {', 'if has_head && has_waiting {'),
+    ('close_unsaved_states', 'if e == EventState::Pending { rewrite = states.pending; }', 'if e == EventState::Pending { rewrite = !states.pending; }'),
+    ('stop_close_unsaved', 'close_events: !closed, close_unsaved: has_slot }', 'close_events: !closed, close_unsaved: !has_slot }'),
+    ('comeback_match', 'if string_eq(head, waiting) {', 'if true {'),
 )
 PERF_CELLS = ('fold_both_M', 'fold_sequence_L', 'pump_head_tiny', 'settle_kind_tiny')
 
 
+def shapes(path):
+    """Every fn (name, parameter names, in order), every type (fields / variants) and the loop count of one file."""
+    body = path.read_text()
+    fns = [(name, re.findall(r'(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:', params))
+           for name, params in re.findall(r'^(?:pub )?fn (\w+)\(([^)]*)\)', body, re.M)]
+    types = []
+    for kind, name, members in re.findall(r'^pub (enum|struct) (\w+)\s*\{([^}]*)}', body, re.M):
+        pattern = r'(\w+)\s*:' if kind == 'struct' else r'\w+'
+        types.append((kind, name, re.findall(pattern, members)))
+    return fns, types, len(re.findall(r'^\s*while\s+', body, re.M))
+
+
 def structure():
-    hand, pruv = (path.read_text() for path in (HAND, ROOT))
-    function = r'^\s*(?:pub )?fn (\w+)\('
-    loop = r'^\s*while\s+'
-    hand_names, pruv_names = (re.findall(function, body, re.M) for body in (hand, pruv))
-    hand_loops, pruv_loops = (len(re.findall(loop, body, re.M)) for body in (hand, pruv))
-    if not hand_names or hand_names != pruv_names or hand_loops != pruv_loops:
-        raise RuntimeError(f'structure differs: hand {hand_names}, loops {hand_loops} / Pruv {pruv_names}, loops {pruv_loops}')
-    invalid = [name for name, old, _ in MUTANTS if pruv.count(old) != 1]
+    hand, pruv = shapes(HAND), shapes(ROOT)
+    differences = [pair for index in (0, 1) for pair in itertools.zip_longest(hand[index], pruv[index])
+                   if pair[0] != pair[1]]
+    differences += [] if hand[2] == pruv[2] else [(f'{hand[2]} loops', f'{pruv[2]} loops')]
+    for hand_item, pruv_item in differences[:4]:
+        print(f'  hand {hand_item}\n  pruv {pruv_item}')
+    if not hand[0] or differences:
+        raise RuntimeError(f'structure differs: {len(differences)}')
+    source = ROOT.read_text()
+    invalid = [name for name, old, _ in MUTANTS if source.count(old) != 1]
     if invalid:
         raise RuntimeError(f'non-unique mutation sites: {invalid}')
-    print(f'function order and loop count match: {len(pruv_names)} functions, {pruv_loops} loops', flush=True)
+    print(f'structure: {len(pruv[0])} fns, {len(pruv[1])} types, {pruv[2]} loops, differences=0', flush=True)
 
 
 def driver(work):
@@ -81,7 +96,11 @@ def fixtures(args, work):
     subprocess.run(prepare, check=True, timeout=120)
     command = [*judge, '--lair-ts', source, '--seed', str(args.seed), '--random', str(args.random)]
     cases = []
-    for row in subprocess.check_output(command, text=True, timeout=120).splitlines():
+    judged = subprocess.run(command, text=True, capture_output=True, timeout=120)
+    if judged.returncode:
+        raise RuntimeError(f'judge exit code {judged.returncode}: {judged.stderr}')
+    print(next(line for line in judged.stderr.splitlines() if line.startswith('fixed cases:')), flush=True)
+    for row in judged.stdout.splitlines():
         case, expected = row.split('\t')
         cases.append({'input': case, 'expected': expected, 'label': case.split(':', 1)[0]})
     actual = {row['label'] for row in cases}
@@ -216,29 +235,35 @@ def perf(binary, backend, rounds, reps):
     for cell in PERF_CELLS:
         samples = defaultdict(list)
         for row in run(binary, 'perf', cell, str(rounds), str(reps)):
-            name, lane, ns, allocs = row.split()
+            name, lane, ns, allocs, peak = row.split()
             if name != cell or lane not in ('hand', 'pruv'):
                 raise RuntimeError(f'unexpected sample: {row}')
-            samples[lane].append((float(ns), float(allocs)))
+            samples[lane].append((float(ns), float(allocs), float(peak)))
         h, p = (samples[lane] for lane in ('hand', 'pruv'))
         if len(h) != rounds or len(p) != rounds:
             raise RuntimeError(f'{cell}: wrong number of smoke samples')
-        ht, ha = map(median, zip(*h))
-        pt, pa = map(median, zip(*p))
-        maximum = max(pt_round / ht_round for (ht_round, _), (pt_round, _) in zip(h, p))
-        print(f'rs/{backend} {cell}: hand {ht:.1f} ns/call, Pruv {pt:.1f} ns/call, '
-              f'median alloc/realloc per call {ha:g}/{pa:g}, '
-              f'max paired Pruv/hand {maximum:.3f}x (smoke, {platform})', flush=True)
+        ht, ha, hp = map(median, zip(*h))
+        pt, pa, pp = map(median, zip(*p))
+        paired = [b[0] / a[0] for a, b in zip(h, p)]
+        rss = defaultdict(list)
+        for turn in range(rounds):
+            for lane in ('hand', 'pruv') if turn % 2 == 0 else ('pruv', 'hand'):
+                rss[lane].append(int(run(binary, 'rss', cell, lane, str(reps))[0]))
+        hr, pr = (median(rss[lane]) for lane in ('hand', 'pruv'))
+        resident = f'{hr:g}/{pr:g} kB ({pr / hr:.3f}x)' if hr else 'not read'
+        print(f'rs/{backend} {cell}: hand {ht:.2f} ns/call, Pruv {pt:.2f} ns/call, median ratio {median(paired):.3f}x, '
+              f'max paired {max(paired):.3f}x, allocs/call {ha:g}/{pa:g}, peak heap {hp:g}/{pp:g} B, '
+              f'max RSS {resident} (smoke, {platform})', flush=True)
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--only', choices=('structure', 'cases', 'hand', 'mutants', 'perf'))
-    cli.add_argument('--lair-copy', type=Path, help='source tree of Lair ea9c703a')
+    cli.add_argument('--lair-copy', type=Path, help=f'source tree of Lair {COMMIT}')
     cli.add_argument('--backend', choices=BACKENDS, help='run cases or smoke on this back end only')
     cli.add_argument('--seed', type=int, default=1)
     cli.add_argument('--random', type=int, default=1000)
-    cli.add_argument('--rounds', type=int, default=5)
+    cli.add_argument('--rounds', type=int, default=9)
     cli.add_argument('--reps', type=int, default=1000)
     args = cli.parse_args()
     if args.random < 0 or args.rounds < 1 or args.reps < 1:
@@ -253,7 +278,7 @@ def main():
             work = Path(folder)
             cases = None if args.only == 'perf' else fixtures(args, work)
             if cases is not None:
-                print(f'Lair ea9c703a: {len(cases)} cases (seed {args.seed})', flush=True)
+                print(f'Lair {COMMIT}: {len(cases)} cases (seed {args.seed})', flush=True)
             if args.only == 'hand':
                 return int(report_cases(build_hand(work), cases))
             tools = driver(work)

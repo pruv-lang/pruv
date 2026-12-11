@@ -1,176 +1,182 @@
-// Lair ea9c703a, src/backend/automation/action-runner.ts (pure judgements only). Hand Rust shaped as the Pruv port.
-// Bytes are u8, positions usize. The host keeps timers, the slot map, epochs, the settings cache, AbortController, deps,
-// taskOpsExchange, guard, changed(), engine IO and every Date call (it passes millisecond numbers).
-// Codes: event state 0 pending, 1 waiting, 2 closed. Script result 0 unchanged, 1 done, 2 judge, 3 human, 4 retry.
-// Run cause 0 time, 1 resume, 2 boot, 3 manual. Run record result 0 ok, 1 fail, 2 timeout.
+// Lair fc7754176, src/backend/automation/action-runner.ts (pure judgements only). Idiomatic hand Rust; root.pruv follows it.
+// The host keeps timers, the slot map, epochs, the settings cache, AbortController, deps, taskOpsExchange, guard,
+// changed(), engine IO and every Date call (it passes millisecond numbers). Counts and generations are usize.
 
 const RANGE: i64 = 1_000_000_000_000_000;
-const COUNT: i64 = 1_000_000_000;
+const COUNT: usize = 1_000_000_000;
 
-pub fn note_max() -> i64 { 500 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventState { Pending, Waiting, Closed }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptResult { Unchanged, Done, Judge, Human, Retry }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunCause { Time, Resume, Boot, Manual }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunRecord { Ok, Fail, Timeout, Empty }
+/// `pump` entry: return, mark the wake (slot.woken = slot.gen), or go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PumpGate { Stop, Mark, Go }
+/// `pump` after `openEvent`. `Rewrite*`: a manual pump first drops `nextAt` from the head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadVerdict { NoHead, Interrupted, Hold, WaitDue, Blocked, Launch, RewriteLaunch, RewriteBlocked }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchHead { Aborted, Deliver, Direct }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchTail { DeliverFailed, Aborted, ClaimRun, Run }
+/// `settle` branches. `GaveUp`: retries ran out on `deliver-failed` (notice only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettleKind { Closed, Done, Judge, Exhausted, Human, GaveUp, Retry }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComeBack { Pump, Rerun, RerunByPerson }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FinallyPlan { pub pump: bool, pub release_native: bool }
+/// The judge lines to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JudgeLines { pub task: bool, pub exhausted: bool, pub start_url: bool, pub read_url: bool, pub read_text: bool, pub first_shot: bool, pub shot: bool, pub failed_step: bool, pub note: bool }
+/// The optional fields of a run trace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TracePlan { pub failed: bool, pub crashed: bool, pub note: bool, pub first_shot: bool, pub shot: bool }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommitPlan { pub save: bool, pub calm: bool, pub closed_cb: bool, pub judge: bool, pub finish: bool }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StateSet { pub pending: bool, pub waiting: bool, pub closed: bool }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloseUnsavedPlan { pub rewrite: bool, pub commit: bool }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StopPlan { pub bump_slot: bool, pub close_events: bool, pub close_unsaved: bool }
+
 pub fn retry_later_ms() -> i64 { 5_000 }
-pub fn trace_steps() -> i64 { 30 }
-pub fn manual_cause() -> i64 { 3 }
+pub fn trace_steps() -> usize { 30 }
+pub fn manual_cause() -> RunCause { RunCause::Manual }
 
-/// Line 190 / 238: `head.cause ?? 'time'`.
-pub fn run_cause(has_cause: bool, cause: i64) -> i64 {
-    assert!(cause >= 0 && cause <= 3);
-    if has_cause { cause } else { 0 }
+/// `head.cause ?? 'time'`.
+pub fn run_cause(cause: Option<RunCause>) -> RunCause {
+    cause.unwrap_or(RunCause::Time)
 }
 
-/// UTF-16 units one byte adds (copied unchanged from bench/l3/chainstop).
-fn unit_width(b: u8) -> i64 {
-    if b < 0x80 { 1 } else if b < 0xC0 { 0 } else if b < 0xF0 { 1 } else { 2 }
+// ---- pump (177-212) ----
+
+pub fn pump_gate(closed: bool, closing: bool, running: bool) -> PumpGate {
+    if closed || closing { return PumpGate::Stop; }
+    if running { return PumpGate::Mark; }
+    PumpGate::Go
 }
 
-/// `text.slice(0, max_units)`: the UTF-8 byte offset where the cut falls (copied unchanged from bench/l3/chainstop).
-pub fn cut_units(text: &str, max_units: i64) -> i64 {
-    let s = text.as_bytes();
-    let n = s.len();
-    assert!(max_units >= 0 && max_units <= COUNT && n <= 100_000_000);
-    let mut i: usize = 0;
-    let mut units: i64 = 0;
-    while i < n {
-        let w = unit_width(s[i]);
-        if units + w > max_units { return i as i64; }
-        units += w;
-        i += 1;
-    }
-    n as i64
-}
-
-/// Lines 288 and 38: `note.slice(0, NOTE_MAX)`.
-pub fn note_cut(note: &str) -> i64 { cut_units(note, 500) }
-
-// ---- pump (175-210) ----
-
-/// Lines 177-179: 0 return, 1 mark the wake (slot.woken = slot.gen), 2 go on.
-pub fn pump_gate(closed: bool, closing: bool, running: bool) -> i64 {
-    if closed || closing { return 0; }
-    if running { return 1; }
-    2
-}
-
-/// Line 180: `!commit(id, slot) || slot.waiting`: true means return.
+/// `!commit(id, slot) || slot.waiting`: true means return.
 pub fn pump_hold(commit_ok: bool, waiting: bool) -> bool { !commit_ok || waiting }
 
-/// Lines 181-183: a task without settings or without a task record is skipped.
+/// A task without settings or without a task record is skipped.
 pub fn pump_ready(has_settings: bool, has_task: bool) -> bool { has_settings && has_task }
 
-/// Lines 186-209 after `openEvent`: 0 no head (clear the timer), 1 interrupted (close + failed run record),
-/// 2 hold for a human, 3 arm at the due time, 4 blocked cwd: arm later, 5 launch, 6 manual rewrite then launch,
-/// 7 manual rewrite then blocked: arm later. A claimed head wins over a waiting one.
-pub fn pump_head(has_head: bool, claimed: bool, head_state: i64, manual: bool, has_next_at: bool, next_at_ms: i64, now_ms: i64, blocked: bool) -> i64 {
-    assert!(head_state >= 0 && head_state <= 2);
-    assert!(next_at_ms >= 0 && next_at_ms <= RANGE && now_ms >= 0 && now_ms <= RANGE);
-    if !has_head { return 0; }
-    if claimed { return 1; }
-    if head_state == 1 { return 2; }
-    let rewrite = manual && has_next_at;
-    let due = if has_next_at && !rewrite { next_at_ms } else { 0 };
-    if due > now_ms { return 3; }
-    if blocked { return if rewrite { 7 } else { 4 }; }
-    if rewrite { 6 } else { 5 }
+/// `head` is the open event's state. A claimed head wins over a waiting one.
+pub fn pump_head(head: Option<EventState>, claimed: bool, manual: bool, next_at_ms: Option<i64>, now_ms: i64, blocked: bool) -> HeadVerdict {
+    assert!(next_at_ms.is_none_or(|at| at >= 0 && at <= RANGE) && now_ms >= 0 && now_ms <= RANGE);
+    let Some(state) = head else { return HeadVerdict::NoHead; };
+    if claimed { return HeadVerdict::Interrupted; }
+    if state == EventState::Waiting { return HeadVerdict::Hold; }
+    let rewrite = manual && next_at_ms.is_some();
+    let due = match next_at_ms {
+        Some(at) if !rewrite => at,
+        _ => 0,
+    };
+    if due > now_ms { return HeadVerdict::WaitDue; }
+    if blocked { return if rewrite { HeadVerdict::RewriteBlocked } else { HeadVerdict::Blocked }; }
+    if rewrite { HeadVerdict::RewriteLaunch } else { HeadVerdict::Launch }
 }
 
-// ---- arm (213-223) ----
+// ---- arm (215-225) ----
 
-/// -1 no timer is set (closed); else the delay `Math.max(0, at - Date.now())`.
-pub fn arm_plan(closed: bool, at_ms: i64, now_ms: i64) -> i64 {
+/// None: no timer is set (closed); else the delay `Math.max(0, at - Date.now())`.
+pub fn arm_plan(closed: bool, at_ms: i64, now_ms: i64) -> Option<i64> {
     assert!(at_ms >= 0 && at_ms <= RANGE && now_ms >= 0 && now_ms <= RANGE);
-    if closed { return -1; }
-    if at_ms > now_ms { at_ms - now_ms } else { 0 }
+    if closed { return None; }
+    Some(if at_ms > now_ms { at_ms - now_ms } else { 0 })
 }
 
-// ---- launch (226-284) ----
+// ---- launch (228-287) ----
 
-/// Lines 230-231: no settings or no task record: do not start.
+/// No settings or no task record: do not start.
 pub fn launch_ready(has_settings: bool, has_task: bool) -> bool { has_settings && has_task }
 
-/// Lines 248-250: 0 aborted retry outcome, 1 send the delivery first, 2 no delivery.
-pub fn launch_head(aborted: bool, closing: bool, has_session: bool, has_deliver_fn: bool) -> i64 {
-    if aborted || closing { return 0; }
-    if has_session && has_deliver_fn { 1 } else { 2 }
+pub fn launch_head(aborted: bool, closing: bool, has_session: bool, has_deliver_fn: bool) -> LaunchHead {
+    if aborted || closing { return LaunchHead::Aborted; }
+    if has_session && has_deliver_fn { LaunchHead::Deliver } else { LaunchHead::Direct }
 }
 
-/// Lines 250-254 (`delivered` is true when no delivery was asked for): 0 `deliver-failed` retry,
-/// 1 aborted retry, 2 mark claimed then run, 3 run.
-pub fn launch_tail(delivered: bool, aborted: bool, closing: bool, scheduled: bool) -> i64 {
-    if !delivered { return 0; }
-    if aborted || closing { return 1; }
-    if scheduled { 2 } else { 3 }
+/// `delivered` is true when no delivery was asked for.
+pub fn launch_tail(delivered: bool, aborted: bool, closing: bool, scheduled: bool) -> LaunchTail {
+    if !delivered { return LaunchTail::DeliverFailed; }
+    if aborted || closing { return LaunchTail::Aborted; }
+    if scheduled { LaunchTail::ClaimRun } else { LaunchTail::Run }
 }
 
-/// Line 259: the outcome is used only when it exists, the runner is open, the generation is unchanged and it was not aborted.
-pub fn launch_keep(has_outcome: bool, closed: bool, gen_now: i64, gen_start: i64, outcome_aborted: bool) -> bool {
-    assert!(gen_now >= 0 && gen_now <= COUNT && gen_start >= 0 && gen_start <= COUNT);
-    has_outcome && !closed && gen_now == gen_start && !outcome_aborted
+/// The outcome (`aborted` is its flag, None without an outcome) is used only when the runner is open,
+/// the generation is unchanged and it was not aborted.
+pub fn launch_keep(aborted: Option<bool>, closed: bool, gen_now: usize, gen_start: usize) -> bool {
+    assert!(gen_now <= COUNT && gen_start <= COUNT);
+    aborted == Some(false) && !closed && gen_now == gen_start
 }
 
-/// Line 262: `timedOut ? 'timeout' : result === 'retry' ? 'fail' : 'ok'`: 0 ok, 1 fail, 2 timeout.
-pub fn run_result(timed_out: bool, res: i64) -> i64 {
-    assert!(res >= 0 && res <= 4);
-    if timed_out { return 2; }
-    if res == 4 { 1 } else { 0 }
+/// The recorded run result; `unchanged` is recorded as empty.
+pub fn run_result(timed_out: bool, res: ScriptResult) -> RunRecord {
+    if timed_out { return RunRecord::Timeout; }
+    if res == ScriptResult::Retry { return RunRecord::Fail; }
+    if res == ScriptResult::Unchanged { return RunRecord::Empty; }
+    RunRecord::Ok
 }
 
-/// Line 267: the thrown run is closed only while the runner is open and the generation is unchanged.
-pub fn crash_keep(closed: bool, gen_now: i64, gen_start: i64) -> bool {
-    assert!(gen_now >= 0 && gen_now <= COUNT && gen_start >= 0 && gen_start <= COUNT);
+/// The thrown run is closed only while the runner is open and the generation is unchanged.
+pub fn crash_keep(closed: bool, gen_now: usize, gen_start: usize) -> bool {
+    assert!(gen_now <= COUNT && gen_start <= COUNT);
     !closed && gen_now == gen_start
 }
 
-/// Line 269: `attempts: event.attempts + 1`.
-pub fn crash_attempts(attempts: i64) -> i64 {
-    assert!(attempts >= 0 && attempts <= COUNT);
+/// `attempts: event.attempts + 1`.
+pub fn crash_attempts(attempts: usize) -> usize {
+    assert!(attempts <= COUNT);
     attempts + 1
 }
 
-/// Lines 276-279 of the `finally`: bit 0 pump again (`gen same || missed`), bit 1 release the native tab
-/// (`gen same && !task.enabled`; a missing task is not enabled).
-pub fn finally_plan(has_woken: bool, woken: i64, gen_now: i64, gen_start: i64, enabled: bool) -> i64 {
-    assert!(woken >= 0 && woken <= COUNT && gen_now >= 0 && gen_now <= COUNT && gen_start >= 0 && gen_start <= COUNT);
-    let missed = has_woken && woken == gen_now;
+/// The `finally`: pump again (`gen same || missed`), release the native tab (`gen same && !task.enabled`;
+/// a missing task is not enabled).
+pub fn finally_plan(woken: Option<usize>, gen_now: usize, gen_start: usize, enabled: bool) -> FinallyPlan {
+    assert!(woken.is_none_or(|w| w <= COUNT) && gen_now <= COUNT && gen_start <= COUNT);
+    let missed = woken == Some(gen_now);
     let same = gen_now == gen_start;
-    let mut mask: i64 = 0;
-    if same || missed { mask += 1; }
-    if same && !enabled { mask += 2; }
-    mask
+    FinallyPlan { pump: same || missed, release_native: same && !enabled }
 }
 
-// ---- settle (286-345) ----
+// ---- settle (289-348) ----
 
-/// Line 297: `retry` past `retryMax` and not a `deliver-failed` note.
-pub fn settle_exhausted(res: i64, attempts: i64, retry_max: i64, deliver_failed: bool) -> bool {
-    assert!(res >= 0 && res <= 4 && attempts >= 0 && attempts <= COUNT && retry_max >= 0 && retry_max <= COUNT);
-    res == 4 && attempts + 1 > retry_max && !deliver_failed
+/// `retry` past `retryMax` and not a `deliver-failed` note.
+pub fn settle_exhausted(res: ScriptResult, attempts: usize, retry_max: usize, deliver_failed: bool) -> bool {
+    assert!(attempts <= COUNT && retry_max <= COUNT);
+    res == ScriptResult::Retry && attempts + 1 > retry_max && !deliver_failed
 }
 
-/// Lines 298-341: 0 closed as it is, 1 done, 2 judge, 3 judge after the retries ran out, 4 human wait,
-/// 5 retries ran out on `deliver-failed` (notice only), 6 retry later.
-pub fn settle_kind(res: i64, attempts: i64, retry_max: i64, deliver_failed: bool) -> i64 {
-    assert!(res >= 0 && res <= 4 && attempts >= 0 && attempts <= COUNT && retry_max >= 0 && retry_max <= COUNT);
-    if res == 1 { return 1; }
+pub fn settle_kind(res: ScriptResult, attempts: usize, retry_max: usize, deliver_failed: bool) -> SettleKind {
+    assert!(attempts <= COUNT && retry_max <= COUNT);
+    if res == ScriptResult::Done { return SettleKind::Done; }
     let exhausted = settle_exhausted(res, attempts, retry_max, deliver_failed);
-    if res == 2 || exhausted { return if exhausted { 3 } else { 2 }; }
-    if res == 3 { return 4; }
-    if res == 4 { return if attempts + 1 > retry_max { 5 } else { 6 }; }
-    0
+    if res == ScriptResult::Judge || exhausted { return if exhausted { SettleKind::Exhausted } else { SettleKind::Judge }; }
+    if res == ScriptResult::Human { return SettleKind::Human; }
+    if res == ScriptResult::Retry { return if attempts + 1 > retry_max { SettleKind::GaveUp } else { SettleKind::Retry }; }
+    SettleKind::Closed
 }
 
-/// Lines 324, 337: the state the next event is saved in: 0 pending, 1 waiting, 2 closed.
-pub fn settle_state(kind: i64) -> i64 {
-    assert!(kind >= 0 && kind <= 6);
-    if kind == 4 { return 1; }
-    if kind == 6 { return 0; }
-    2
+/// The state the next event is saved in.
+pub fn settle_state(kind: SettleKind) -> EventState {
+    if kind == SettleKind::Human { return EventState::Waiting; }
+    if kind == SettleKind::Retry { return EventState::Pending; }
+    EventState::Closed
 }
 
-/// Lines 336-339: milliseconds until the next attempt, `min(delay * 3 ** (next - 1), 3600) * 1000`.
-pub fn retry_after_ms(delay_s: i64, next_attempts: i64) -> i64 {
+/// Milliseconds until the next attempt, `min(delay * 3 ** (next - 1), 3600) * 1000`.
+pub fn retry_after_ms(delay_s: i64, next_attempts: usize) -> i64 {
     assert!(delay_s >= 1 && delay_s <= 3600 && next_attempts >= 1 && next_attempts <= COUNT);
     let mut seconds = delay_s;
-    let mut i: i64 = 1;
+    let mut i: usize = 1;
     while i < next_attempts && seconds < 3600 {
         seconds *= 3;
         i += 1;
@@ -179,115 +185,91 @@ pub fn retry_after_ms(delay_s: i64, next_attempts: i64) -> i64 {
     seconds * 1000
 }
 
-/// Line 316 (and 39): `firstShot && firstShot !== shot`.
+/// `firstShot && firstShot !== shot`.
 pub fn first_differs(first: &str, shot: &str) -> bool {
     !first.is_empty() && first != shot
 }
 
-/// Line 318: `recent?.n ?? outcome.steps.length`.
-pub fn failed_step_n(has_recent_last: bool, recent_n: i64, steps_len: i64) -> i64 {
-    assert!(recent_n >= 0 && recent_n <= COUNT && steps_len >= 0 && steps_len <= COUNT);
-    if has_recent_last { recent_n } else { steps_len }
+/// `recent?.n ?? outcome.steps.length`.
+pub fn failed_step_n(recent_n: Option<usize>, steps_len: usize) -> usize {
+    recent_n.unwrap_or(steps_len)
 }
 
-/// Lines 311-319: the judge lines to write, as a mask: 1 task name (always), 2 retry exhausted, 4 start url,
-/// 8 read url, 16 read text, 32 first shot, 64 shot, 128 failed step, 256 note.
-pub fn judge_mask(exhausted: bool, has_url: bool, has_read: bool, has_read_text: bool, first_diff: bool, has_shot: bool, failed_last: bool, has_note: bool) -> i64 {
-    let mut mask: i64 = 1;
-    if exhausted { mask += 2; }
-    if has_url { mask += 4; }
-    if has_read { mask += 8; }
-    if has_read && has_read_text { mask += 16; }
-    if first_diff { mask += 32; }
-    if has_shot { mask += 64; }
-    if failed_last { mask += 128; }
-    if has_note { mask += 256; }
-    mask
+pub fn judge_mask(exhausted: bool, has_url: bool, has_read: bool, has_read_text: bool, first_diff: bool, has_shot: bool, failed_last: bool, has_note: bool) -> JudgeLines {
+    JudgeLines { task: true, exhausted, start_url: has_url, read_url: has_read, read_text: has_read && has_read_text,
+        first_shot: first_diff, shot: has_shot, failed_step: failed_last, note: has_note }
 }
 
-// ---- runTrace (27-42) ----
+// ---- runTrace (26-42) ----
 
-/// Lines 28-41: -1 no trace (`done` / `unchanged`); else a mask of the optional fields: 1 failed, 2 crashed,
-/// 4 note, 8 firstShot, 16 shot.
-pub fn trace_plan(res: i64, last_failed: bool, crashed: bool, has_note: bool, first_diff: bool, has_shot: bool) -> i64 {
-    assert!(res >= 0 && res <= 4);
-    if res == 0 || res == 1 { return -1; }
-    let mut mask: i64 = 0;
-    if last_failed { mask += 1; }
-    if crashed { mask += 2; }
-    if has_note { mask += 4; }
-    if first_diff { mask += 8; }
-    if has_shot { mask += 16; }
-    mask
+/// None: no trace (`done` / `unchanged`).
+pub fn trace_plan(res: ScriptResult, last_failed: bool, crashed: bool, has_note: bool, first_diff: bool, has_shot: bool) -> Option<TracePlan> {
+    if res == ScriptResult::Unchanged || res == ScriptResult::Done { return None; }
+    Some(TracePlan { failed: last_failed, crashed, note: has_note, first_shot: first_diff, shot: has_shot })
 }
 
-/// Line 29: the first index of the steps kept: all of `recent`, else the last 30 of `steps`.
-pub fn trace_start(has_recent: bool, steps_len: i64) -> i64 {
-    assert!(steps_len >= 0 && steps_len <= COUNT);
-    if has_recent { return 0; }
+/// The first index of the steps kept: all of `recent` (Some: its length), else the last 30 of `steps`.
+pub fn trace_start(recent: Option<usize>, steps_len: usize) -> usize {
+    if recent.is_some() { return 0; }
     if steps_len > 30 { steps_len - 30 } else { 0 }
 }
 
-/// Line 29: the step number: `recent` carries its own `n`, else `index + 1`.
-pub fn trace_n(has_recent: bool, recent_n: i64, index: i64) -> i64 {
-    assert!(recent_n >= 0 && recent_n <= COUNT && index >= 0 && index <= COUNT);
-    if has_recent { recent_n } else { index + 1 }
-}
-
-// ---- commit (137-160), closeUnsaved (163-168), stop (347-360), rerun, comeBack (370-381) ----
-
-/// Lines 141-151: the saves to do, as a mask: 1 update the event, 2 tell the downstream (closed with a result and a callback),
-/// 4 hand the judge over (not when closed), 8 `finished`. 0 when there is no unsaved work.
-pub fn commit_plan(has_work: bool, has_event: bool, saved_state: i64, saved_has_result: bool, has_closed_cb: bool, has_judge: bool, closed: bool, finish: bool) -> i64 {
-    assert!(saved_state >= 0 && saved_state <= 2);
-    if !has_work { return 0; }
-    let mut mask: i64 = 0;
-    if has_event {
-        mask += 1;
-        if saved_state == 2 && saved_has_result && has_closed_cb { mask += 2; }
+/// The step number: `recent` carries its own `n`, else `index + 1`.
+pub fn trace_n(recent_n: Option<usize>, index: usize) -> usize {
+    assert!(index <= COUNT);
+    match recent_n {
+        Some(n) => n,
+        None => index + 1,
     }
-    if has_judge && !closed { mask += 4; }
-    if finish { mask += 8; }
-    mask
 }
 
-/// Line 153: the first save failure is reported once.
+// ---- commit (138-162), closeUnsaved (165-171), stop (350-363), rerun, comeBack (373-384) ----
+
+/// The saves to do: update the event, tell calm (closed and unchanged, runner open), tell the downstream
+/// (closed with a result and a callback), hand the judge over (runner open), `finished`.
+pub fn commit_plan(has_work: bool, has_event: bool, saved_state: EventState, saved_result: Option<ScriptResult>, has_closed_cb: bool, has_judge: bool, closed: bool, finish: bool) -> CommitPlan {
+    if !has_work { return CommitPlan { save: false, calm: false, closed_cb: false, judge: false, finish: false }; }
+    let closed_state = has_event && saved_state == EventState::Closed;
+    let unchanged = saved_result == Some(ScriptResult::Unchanged);
+    CommitPlan { save: has_event, calm: closed_state && unchanged && !closed,
+        closed_cb: closed_state && saved_result.is_some() && has_closed_cb, judge: has_judge && !closed, finish }
+}
+
+/// The first save failure is reported once.
 pub fn commit_report(reported: bool) -> bool { !reported }
 
-/// Lines 164-168: bit 0 rewrite the unsaved event as closed (no nextAt, no result; its state is in `state_mask`),
-/// bit 1 commit (the runner is open). 0 when there is no unsaved work.
-pub fn close_unsaved_plan(has_work: bool, has_event: bool, event_state: i64, state_mask: i64, closed: bool) -> i64 {
-    assert!(event_state >= 0 && event_state <= 2 && state_mask >= 0 && state_mask <= 7);
-    if !has_work { return 0; }
-    let mut mask: i64 = 0;
-    if has_event && (state_mask / (if event_state == 0 { 1 } else if event_state == 1 { 2 } else { 4 })) % 2 == 1 { mask += 1; }
-    if !closed { mask += 2; }
-    mask
+/// Rewrite the unsaved event as closed (when its state is in `states`), and commit (the runner is open).
+pub fn close_unsaved_plan(has_work: bool, event: Option<EventState>, states: StateSet, closed: bool) -> CloseUnsavedPlan {
+    if !has_work { return CloseUnsavedPlan { rewrite: false, commit: false }; }
+    let rewrite = match event {
+        Some(EventState::Pending) => states.pending,
+        Some(EventState::Waiting) => states.waiting,
+        Some(EventState::Closed) => states.closed,
+        None => false,
+    };
+    CloseUnsavedPlan { rewrite, commit: !closed }
 }
 
-/// Lines 351-359: bit 0 bump the slot (generation, abort, clear the timer, `closeUnsaved`), bit 1 close the pending events
-/// as `stopped` (the runner is open), bit 2 `closeUnsaved` (a slot exists). The epoch bump, cache delete and `releaseNative` always happen.
-pub fn stop_plan(has_slot: bool, closed: bool) -> i64 {
-    let mut mask: i64 = 0;
-    if has_slot { mask += 1; }
-    if !closed { mask += 2; }
-    if has_slot { mask += 4; }
-    mask
+/// `stop`: bump the slot (generation, abort, clear the timer), close the pending events as `stopped` (runner open),
+/// `closeUnsaved` (a slot exists). The epoch bump, cache delete and `releaseNative` always happen.
+pub fn stop_plan(has_slot: bool, closed: bool) -> StopPlan {
+    StopPlan { bump_slot: has_slot, close_events: !closed, close_unsaved: has_slot }
 }
 
-/// Lines 351, 353: a generation or epoch counter bump.
-pub fn gen_bump(epoch: i64) -> i64 {
-    assert!(epoch >= 0 && epoch < COUNT);
+/// A generation or epoch counter bump.
+pub fn gen_bump(epoch: usize) -> usize {
+    assert!(epoch < COUNT);
     epoch + 1
 }
 
-/// Lines 371-378: 0 pump, 1 rerun the waiting event, 2 rerun it with `resumed` (the actor is a person).
-pub fn come_back_verdict(has_head: bool, head_id: &str, has_waiting: bool, waiting_id: &str, actor_person: bool) -> i64 {
-    if has_head && has_waiting && head_id == waiting_id {
-        if actor_person { 2 } else { 1 }
-    } else {
-        0
+/// Rerun the waiting event when it is still the head; `RerunByPerson` also sets `resumed`.
+pub fn come_back_verdict(head_id: Option<&str>, waiting_id: Option<&str>, actor_person: bool) -> ComeBack {
+    if let (Some(head), Some(waiting)) = (head_id, waiting_id) {
+        if head == waiting {
+            return if actor_person { ComeBack::RerunByPerson } else { ComeBack::Rerun };
+        }
     }
+    ComeBack::Pump
 }
 
 // ---- smoke folds (bench only) ----
@@ -295,12 +277,83 @@ pub fn come_back_verdict(has_head: bool, head_id: &str, has_waiting: bool, waiti
 fn lcg(s: i64) -> i64 { (s * 1_103_515_245 + 12_345) % 2_147_483_648 }
 fn bit(s: i64, d: i64) -> bool { (s / d) % 2 == 1 }
 fn mix(h: i64, v: i64) -> i64 { (h * 31 + v + 1) % 1_000_000_007 }
+fn flag(b: bool, w: i64) -> i64 { if b { w } else { 0 } }
 
-pub fn fold_pump(n: i64, seed: i64) -> i64 {
-    assert!(n >= 0 && n <= 100_000_000 && seed >= 0 && seed < 2_147_483_648);
+fn state_of(k: i64) -> EventState {
+    if k == 0 { return EventState::Pending; }
+    if k == 1 { return EventState::Waiting; }
+    EventState::Closed
+}
+
+fn result_of(k: i64) -> ScriptResult {
+    if k == 0 { return ScriptResult::Unchanged; }
+    if k == 1 { return ScriptResult::Done; }
+    if k == 2 { return ScriptResult::Judge; }
+    if k == 3 { return ScriptResult::Human; }
+    ScriptResult::Retry
+}
+
+fn gate_code(g: PumpGate) -> i64 {
+    match g { PumpGate::Stop => 0, PumpGate::Mark => 1, PumpGate::Go => 2 }
+}
+
+fn head_code(v: HeadVerdict) -> i64 {
+    match v {
+        HeadVerdict::NoHead => 0, HeadVerdict::Interrupted => 1, HeadVerdict::Hold => 2, HeadVerdict::WaitDue => 3,
+        HeadVerdict::Blocked => 4, HeadVerdict::Launch => 5, HeadVerdict::RewriteLaunch => 6, HeadVerdict::RewriteBlocked => 7,
+    }
+}
+
+fn delay_code(d: Option<i64>) -> i64 {
+    match d { Some(ms) => ms, None => -1 }
+}
+
+fn kind_code(k: SettleKind) -> i64 {
+    match k {
+        SettleKind::Closed => 0, SettleKind::Done => 1, SettleKind::Judge => 2, SettleKind::Exhausted => 3,
+        SettleKind::Human => 4, SettleKind::GaveUp => 5, SettleKind::Retry => 6,
+    }
+}
+
+fn state_code(s: EventState) -> i64 {
+    match s { EventState::Pending => 0, EventState::Waiting => 1, EventState::Closed => 2 }
+}
+
+fn judge_code(j: JudgeLines) -> i64 {
+    flag(j.task, 1) + flag(j.exhausted, 2) + flag(j.start_url, 4) + flag(j.read_url, 8) + flag(j.read_text, 16)
+        + flag(j.first_shot, 32) + flag(j.shot, 64) + flag(j.failed_step, 128) + flag(j.note, 256)
+}
+
+fn trace_code(t: Option<TracePlan>) -> i64 {
+    match t {
+        Some(p) => 1 + flag(p.failed, 1) + flag(p.crashed, 2) + flag(p.note, 4) + flag(p.first_shot, 8) + flag(p.shot, 16),
+        None => 0,
+    }
+}
+
+fn finally_code(p: FinallyPlan) -> i64 { flag(p.pump, 1) + flag(p.release_native, 2) }
+
+fn commit_code(p: CommitPlan) -> i64 {
+    flag(p.save, 1) + flag(p.calm, 2) + flag(p.closed_cb, 4) + flag(p.judge, 8) + flag(p.finish, 16)
+}
+
+fn stop_code(p: StopPlan) -> i64 { flag(p.bump_slot, 1) + flag(p.close_events, 2) + flag(p.close_unsaved, 4) }
+
+fn back_code(v: ComeBack) -> i64 {
+    match v { ComeBack::Pump => 0, ComeBack::Rerun => 1, ComeBack::RerunByPerson => 2 }
+}
+
+fn back_of(head: Option<&str>, first: Option<&str>, second: Option<&str>, none: Option<&str>, waiting: bool, s: i64) -> ComeBack {
+    if !waiting { return come_back_verdict(head, none, bit(s, 16384)); }
+    if bit(s, 8192) { return come_back_verdict(head, first, bit(s, 16384)); }
+    come_back_verdict(head, second, bit(s, 16384))
+}
+
+pub fn fold_pump(n: usize, seed: i64) -> i64 {
+    assert!(n <= 100_000_000 && seed >= 0 && seed < 2_147_483_648);
     let mut s = seed;
     let mut h: i64 = 7;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
         s = lcg(s);
         let a = pump_gate(bit(s, 8), bit(s, 16), bit(s, 32));
@@ -310,81 +363,81 @@ pub fn fold_pump(n: i64, seed: i64) -> i64 {
         let now = 1_000_000 + (s / 16) % 1000;
         s = lcg(s);
         let next_at = 1_000_000 + (s / 16) % 1000;
-        let c = pump_head(bit(s, 8), bit(s, 16), (s / 32) % 3, bit(s, 128), bit(s, 256), next_at, now, bit(s, 512));
+        let head = if bit(s, 8) { Some(state_of((s / 32) % 3)) } else { None };
+        let due = if bit(s, 256) { Some(next_at) } else { None };
+        let c = pump_head(head, bit(s, 16), bit(s, 128), due, now, bit(s, 512));
         let d = arm_plan(bit(s, 1024), next_at, now);
-        h = mix(h, a * 64 + if b { 32 } else { 0 } + if r { 16 } else { 0 } + c + d);
+        h = mix(h, gate_code(a) * 64 + flag(b, 32) + flag(r, 16) + head_code(c) + delay_code(d));
         i += 1;
     }
     h
 }
 
-pub fn fold_settle(n: i64, seed: i64) -> i64 {
-    assert!(n >= 0 && n <= 100_000_000 && seed >= 0 && seed < 2_147_483_648);
+pub fn fold_settle(n: usize, seed: i64) -> i64 {
+    assert!(n <= 100_000_000 && seed >= 0 && seed < 2_147_483_648);
     let mut s = seed;
     let mut h: i64 = 11;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n {
         s = lcg(s);
-        let res = (s / 8) % 5;
-        let attempts = (s / 64) % 12;
-        let retry_max = (s / 1024) % 11;
+        let res = result_of((s / 8) % 5);
+        let attempts = ((s / 64) % 12) as usize;
+        let retry_max = ((s / 1024) % 11) as usize;
         let k = settle_kind(res, attempts, retry_max, bit(s, 16384));
         let st = settle_state(k);
         let after = retry_after_ms(1 + (s / 16384) % 3600, 1 + attempts);
         s = lcg(s);
         let jm = judge_mask(bit(s, 8), bit(s, 16), bit(s, 32), bit(s, 64), bit(s, 128), bit(s, 256), bit(s, 512), bit(s, 1024));
         let tp = trace_plan(res, bit(s, 2048), bit(s, 4096), bit(s, 8192), bit(s, 16384), bit(s, 32768));
-        let f = finally_plan(bit(s, 65536), (s / 64) % 4, (s / 256) % 4, (s / 1024) % 4, bit(s, 1048576));
-        let cm = commit_plan(bit(s, 8), bit(s, 16), (s / 32) % 3, bit(s, 128), bit(s, 256), bit(s, 512), bit(s, 1024), bit(s, 2048));
-        h = mix(mix(mix(mix(mix(h, k * 8 + st), after), jm * 64 + tp + 1), f), cm);
+        let woken = if bit(s, 65536) { Some(((s / 64) % 4) as usize) } else { None };
+        let f = finally_plan(woken, ((s / 256) % 4) as usize, ((s / 1024) % 4) as usize, bit(s, 1048576));
+        let saved = if bit(s, 128) { Some(result_of((s / 4096) % 5)) } else { None };
+        let cm = commit_plan(bit(s, 8), bit(s, 16), state_of((s / 32) % 3), saved, bit(s, 256), bit(s, 512), bit(s, 1024), bit(s, 2048));
+        h = mix(mix(mix(mix(mix(h, kind_code(k) * 8 + state_code(st)), after), judge_code(jm) * 64 + trace_code(tp)), finally_code(f)), commit_code(cm));
         i += 1;
     }
     h
 }
 
 /// One M cell: both folds over `n` generated states.
-pub fn fold_both(n: i64, seed: i64) -> i64 {
+pub fn fold_both(n: usize, seed: i64) -> i64 {
     (fold_pump(n, seed) * 31 + fold_settle(n, seed)) % 1_000_000_007
 }
 
 /// One L cell: a long generated event sequence on one task slot (a pump / finish / stop / come-back mix),
 /// the slot counters (generation, wake mark, running, waiting) held in locals the way the host holds them.
-pub fn fold_sequence(n: i64, seed: i64) -> i64 {
-    assert!(n >= 0 && n <= 100_000_000 && seed >= 0 && seed < 2_147_483_648);
+pub fn fold_sequence(n: usize, seed: i64) -> i64 {
+    assert!(n <= 100_000_000 && seed >= 0 && seed < 2_147_483_648);
+    let first = Some("e1");
+    let second = Some("e2");
     let mut s = seed;
     let mut h: i64 = 13;
-    let mut epoch: i64 = 0;
-    let mut woken: i64 = 0;
-    let mut has_woken = false;
-    let mut run_gen: i64 = 0;
+    let mut epoch: usize = 0;
+    let mut woken: Option<usize> = None;
+    let mut run_gen: usize = 0;
     let mut running = false;
     let mut waiting = false;
     let closed = false;
-    let mut pumps: i64 = 0;
-    let mut i: i64 = 0;
+    let mut pumps: usize = 0;
+    let mut i: usize = 0;
     while i < n {
         s = lcg(s);
         let op = (s / 8) % 8;
         if running && op >= 5 {
-            let plan = finally_plan(has_woken, woken, epoch, run_gen, bit(s, 4096));
+            let plan = finally_plan(woken, epoch, run_gen, bit(s, 4096));
             running = false;
-            has_woken = false;
-            if plan % 2 == 1 { pumps += 1; }
-            h = mix(h, 100 + plan);
+            woken = None;
+            if plan.pump { pumps += 1; }
+            h = mix(h, 100 + finally_code(plan));
         } else if op == 4 {
             let plan = stop_plan(true, closed);
             epoch = if epoch < 1_000_000 { gen_bump(epoch) } else { 0 };
-            h = mix(h, 200 + plan);
+            h = mix(h, 200 + stop_code(plan));
         } else if op == 3 {
-            let v;
-            if bit(s, 8192) {
-                v = come_back_verdict(bit(s, 4096), "e1", waiting, "e1", bit(s, 16384));
-            } else {
-                v = come_back_verdict(bit(s, 4096), "e1", waiting, "e2", bit(s, 16384));
-            }
+            let v = if bit(s, 4096) { back_of(first, first, second, None, waiting, s) } else { back_of(None, first, second, None, waiting, s) };
             waiting = false;
-            if v == 0 { pumps += 1; }
-            h = mix(h, 300 + v);
+            if v == ComeBack::Pump { pumps += 1; }
+            h = mix(h, 300 + back_code(v));
         } else {
             pumps += 1;
         }
@@ -392,17 +445,18 @@ pub fn fold_sequence(n: i64, seed: i64) -> i64 {
             pumps -= 1;
             s = lcg(s);
             let g = pump_gate(closed, bit(s, 8), running);
-            if g == 1 {
-                woken = epoch;
-                has_woken = true;
-            } else if g == 2 && !pump_hold(bit(s, 16) || bit(s, 32) || bit(s, 64), waiting) && pump_ready(bit(s, 128) || bit(s, 256), true) {
-                let c = pump_head(bit(s, 512) || bit(s, 1024), bit(s, 2048) && bit(s, 4096) && bit(s, 8192), (s / 16384) % 2, bit(s, 32768), bit(s, 65536), 1_000_000 + (s / 256) % 8, 1_000_000 + (s / 1024) % 8, bit(s, 131072) && bit(s, 262144));
-                if c == 2 { waiting = true; }
-                if c == 5 || c == 6 {
+            if g == PumpGate::Mark {
+                woken = Some(epoch);
+            } else if g == PumpGate::Go && !pump_hold(bit(s, 16) || bit(s, 32) || bit(s, 64), waiting) && pump_ready(bit(s, 128) || bit(s, 256), true) {
+                let head = if bit(s, 512) || bit(s, 1024) { Some(state_of((s / 16384) % 2)) } else { None };
+                let due = if bit(s, 65536) { Some(1_000_000 + (s / 256) % 8) } else { None };
+                let c = pump_head(head, bit(s, 2048) && bit(s, 4096) && bit(s, 8192), bit(s, 32768), due, 1_000_000 + (s / 1024) % 8, bit(s, 131072) && bit(s, 262144));
+                if c == HeadVerdict::Hold { waiting = true; }
+                if c == HeadVerdict::Launch || c == HeadVerdict::RewriteLaunch {
                     running = true;
                     run_gen = epoch;
                 }
-                h = mix(h, 400 + c);
+                h = mix(h, 400 + head_code(c));
             }
         }
         i += 1;
