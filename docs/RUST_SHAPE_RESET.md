@@ -862,3 +862,4 @@ e131 gate: GAPFIX-14b part 1
 - e220 (2026-12-11): LANG-39, LMAP-AGQ..AGX merged.
 - e221 (2026-12-11): LMAP-AGY..AHH merged (rerun after app exit).
 - e222 (2026-12-11): LANG-40 (casts, fixed byte endian ops, inout self, ratio saturation) and LMAP-AHI/AHJ merged.
+- e223 (2026-12-11): LMAP-AHK..AHT merged.
