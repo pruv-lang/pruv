@@ -1569,11 +1569,11 @@ fn fixed_elem_bytes(e: &crate::gtype::GType) -> u64 {
 }
 
 /// P7-1: the in-memory IR type of a fixed-array element.
-fn fixed_elem_ir(e: &crate::gtype::GType) -> &'static str {
+fn fixed_elem_ir(e: &crate::gtype::GType) -> String {
     match e.name.as_str() {
-        "bool" => "i8",
-        "str" => STR_CELL,
-        _ => vkind(&e.name).name(),
+        "bool" => "i8".into(),
+        "str" => STR_CELL.into(),
+        _ => lty(&e.name),
     }
 }
 
@@ -2550,6 +2550,7 @@ pub struct Mod {
     float_intrinsics: bool,
     pow_used: bool,
     sqrt_used: bool,
+    ceil_used: bool,
     floor_used: bool,
     copysign_used: bool,
     f64_text: bool,
@@ -2654,6 +2655,7 @@ impl Mod {
             float_intrinsics: false,
             pow_used: false,
             sqrt_used: false,
+            ceil_used: false,
             floor_used: false,
             copysign_used: false,
             f64_text: false,
@@ -7971,7 +7973,7 @@ impl<'a> FnGen<'a> {
                 }
                 // LG-LLVM-7: a literal of 16 or more integer constants is copied from a private constant (as rustc
                 // does), so LLVM can read the constant in place instead of storing every element on each entry.
-                let int_elem = matches!(eir, "i8" | "i16" | "i32" | "i64") && el.name != "bool";
+                let int_elem = matches!(eir.as_str(), "i8" | "i16" | "i32" | "i64") && el.name != "bool";
                 if int_elem && n >= 16 && vs.iter().all(|v| v.parse::<i128>().is_ok()) {
                     let items: Vec<String> = vs.iter().map(|v| format!("{eir} {v}")).collect();
                     let g = self.m.const_array(format!("{aty} [{}]", items.join(", ")));
@@ -8068,6 +8070,9 @@ impl<'a> FnGen<'a> {
             let mut value = V::with_b(Kind::Arr, ptr, len);
             value.ty = Some(STR.into());
             return Ok(value);
+        }
+        if el.is_scalar_tuple() {
+            return self.load(&V::agg(g, &el.name));
         }
         let k = vkind(&el.name);
         let r = self.op(format!("load {}, ptr {}", k.name(), g))?;
@@ -8950,7 +8955,7 @@ impl<'a> FnGen<'a> {
     fn float_call(&mut self, call: &Call, contract: bool) -> R<Option<V>> {
         let name = call.name.as_str();
         if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_abs" | "f64_fract"
-            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_round" | "f64_pow" | "f64_sqrt") {
+            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "f64_pow" | "f64_sqrt") {
             return Ok(None);
         }
         let args = call.args.iter().map(|e| if contract { self.cev(e) } else { self.ev(e, false) })
@@ -8977,6 +8982,10 @@ impl<'a> FnGen<'a> {
             "f64_sqrt" => {
                 self.m.sqrt_used = true;
                 format!("call double @llvm.sqrt.f64(double {x})")
+            }
+            "f64_ceil" => {
+                self.m.ceil_used = true;
+                format!("call double @llvm.ceil.f64(double {x})")
             }
             "f64_floor" => {
                 self.m.floor_used = true;
@@ -12503,18 +12512,19 @@ impl<'a> FnGen<'a> {
                         self.guard(&ok, und("array index out of range".to_string()), false)?;
                         if vs.is_empty() {
                             // `[x; 0][i]`: the guard above always fails
+                            if el.is_scalar_tuple() { return Ok(V::agg("zeroinitializer", &el.name)); }
                             let kind = match el.name.as_str() { "bool" => Kind::I1, "f64" => Kind::F64, _ => Kind::I128 };
                             let zero = match kind { Kind::I1 => "false", Kind::F64 => "0.0", _ => "0" };
                             return Ok(V::new(kind, zero));
                         }
                         let k0 = vs[0].k.clone();
-                        let ty = k0.name();
+                        let ty = if k0 == Kind::Agg { st(&el.name, true) } else { k0.name().into() };
                         let mut r = vs[0].a.clone();
                         for (k, v) in vs.iter().enumerate().skip(1) {
                             let hit = self.op(format!("icmp eq i128 {}, {}", i.a, k))?;
                             r = self.op(format!("select i1 {hit}, {ty} {}, {ty} {r}", v.a))?;
                         }
-                        return Ok(V::new(k0, r));
+                        return Ok(if k0 == Kind::Agg { V::agg(r, &el.name) } else { V::new(k0, r) });
                     }
                 }
                 let p = self.cfixed_ptr(&x.array)?;
@@ -12524,6 +12534,7 @@ impl<'a> FnGen<'a> {
                 let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
                 let g = self.op(format!("getelementptr inbounds {}, ptr {}, i64 0, i64 {}", lty(&f.to_key()), p, ii))?;
                 let v = self.fixed_load(&el, &g)?;
+                if v.k == Kind::Agg { return self.to_c(&v, &el.name); }
                 match v.k {
                     Kind::F64 | Kind::I1 | Kind::Arr => Ok(v),
                     Kind::Narrow(w) => {
@@ -17265,6 +17276,9 @@ fn gen_llvm_body(
     }
     if m.sqrt_used {
         chunks.push("declare double @llvm.sqrt.f64(double)".into());
+    }
+    if m.ceil_used {
+        chunks.push("declare double @llvm.ceil.f64(double)".into());
     }
     if m.floor_used {
         chunks.push("declare double @llvm.floor.f64(double)".into());

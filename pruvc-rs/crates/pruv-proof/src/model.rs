@@ -891,7 +891,7 @@ impl Model {
                 let (elem, _) = g.fixed_shape().unwrap();
                 if *elem == GType::bool() {
                     Elem::Bool
-                } else if *elem == GType::str() || *elem == GType::f64() || elem.owner.is_some() {
+                } else if *elem == GType::str() || *elem == GType::f64() || elem.is_scalar_tuple() || elem.owner.is_some() {
                     Elem::Abs
                 } else {
                     Elem::I64

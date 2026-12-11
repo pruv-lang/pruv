@@ -1,0 +1,5 @@
+pub fn wrong() -> f64
+  ensures result == 0.0
+{
+  return f64_ceil(0.5);
+}

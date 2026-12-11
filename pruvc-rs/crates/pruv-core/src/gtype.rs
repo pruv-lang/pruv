@@ -311,7 +311,23 @@ impl GType {
         self.is_fixed_str() || self.args.iter().any(Self::contains_fixed_str)
     }
 
+    pub fn is_scalar_tuple(&self) -> bool {
+        tuple_components(&self.name).is_some_and(|fields| fields.iter().all(|f|
+            matches!(f.as_str(), "bool" | "f64") || crate::intwidth::of(f).is_some()))
+    }
+
     pub fn fixed_elem_bytes(elem: &GType) -> u64 {
+        if let Some(fields) = tuple_components(&elem.name) {
+            // LLVM stores the scalar fields in declaration order with natural alignment.
+            let mut offset = 0u64;
+            let mut alignment = 1;
+            for field in fields {
+                let width = Self::fixed_elem_bytes(&GType::from_key(&field));
+                alignment = alignment.max(width);
+                offset = offset.next_multiple_of(width) + width;
+            }
+            return offset.next_multiple_of(alignment);
+        }
         if *elem == Self::str() {
             16
         } else if *elem == Self::f64() || elem.owner.is_some() {

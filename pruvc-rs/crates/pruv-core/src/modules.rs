@@ -45,7 +45,7 @@ const BUILTIN_FNS: &[&str] = &[
     "arr_sort",          // P19
     "arr_binary_search", // P19
     "f64", "f64_is_nan", "f64_is_finite", "f64_is_infinite", "f64_abs", "f64_fract",
-    "f64_floor", "f64_round", "f64_pow", "f64_sqrt", "f64_min", "f64_max", "f64_clamp", "f64_from_bits", "f64_to_bits",
+    "f64_floor", "f64_ceil", "f64_round", "f64_pow", "f64_sqrt", "f64_min", "f64_max", "f64_clamp", "f64_from_bits", "f64_to_bits",
 ];
 
 /// Display form of a module path: crate, crate::a, crate::a::b.
@@ -1355,7 +1355,7 @@ impl<'a> Rs<'a> {
         let resolved = GType::new(&name, args);
         if ty.args.first().is_some_and(|a| a.name.starts_with("crate::")) {
             if let Some((elem, len)) = resolved.fixed_shape() {
-                if !(elem.int_width().is_some() || elem == &GType::bool() || elem == &GType::f64() || elem == &GType::str()) {
+                if !(elem.int_width().is_some() || elem == &GType::bool() || elem == &GType::f64() || elem == &GType::str() || elem.is_scalar_tuple()) {
                     return Err(err(line, col, "fixed_array_element", "a fixed array requires scalar elements", ""));
                 }
                 if let Some(n) = len.const_value() { crate::parser::fixed_size(line, col, elem, n)?; }

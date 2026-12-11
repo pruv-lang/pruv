@@ -1287,6 +1287,13 @@ must_reject|must_reject/lang37_extend_bound.pruv	2 cases: exit 2	llvm=23e645fea1
 must_reject|must_reject/lang37_extend_source.pruv	2 cases: exit 2	llvm=c0bf7b24b140	rust=c0bf7b24b140
 must_reject|must_reject/lang37_optional_string_variant.pruv	2 cases: exit 2	llvm=0b451495e291	rust=0b451495e291
 must_reject|must_reject/lang37_optional_turn_inout.pruv	2 cases: exit 2	llvm=06a00c95bc76	rust=06a00c95bc76
+must_reject|must_reject/lang38_ceil_arity.pruv	2 cases: exit 2	llvm=876e1ac1470b	rust=876e1ac1470b
+must_reject|must_reject/lang38_ceil_false_contract.pruv	2 cases: exit 2	llvm=2c3cb3792ac0	rust=2c3cb3792ac0
+must_reject|must_reject/lang38_ceil_reserved.pruv	2 cases: exit 2	llvm=a7dd37cab10c	rust=a7dd37cab10c
+must_reject|must_reject/lang38_ceil_type.pruv	2 cases: exit 2	llvm=730087e3a146	rust=730087e3a146
+must_reject|must_reject/lang38_tuple_false_contract.pruv	2 cases: exit 2	llvm=68060142bb4f	rust=68060142bb4f
+must_reject|must_reject/lang38_tuple_oob.pruv	2 cases: exit 2	llvm=dba2291d3c05	rust=dba2291d3c05
+must_reject|must_reject/lang38_tuple_size.pruv	2 cases: exit 2	llvm=c462701cd687	rust=c462701cd687
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995

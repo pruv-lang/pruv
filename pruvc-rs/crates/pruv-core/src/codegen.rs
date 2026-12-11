@@ -1522,6 +1522,7 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
         "f64_abs" => format!("({}).abs()", at(0)),
         "f64_fract" => format!("({}).fract()", at(0)),
         // LG-20: JS Math.floor / Math.round (ties toward +inf, a zero result keeps the sign of x)
+        "f64_ceil" => format!("({}).ceil()", at(0)),
         "f64_floor" => format!("({}).floor()", at(0)),
         "f64_round" => format!("{{ let pruv_rx: f64 = {}; let pruv_rr = pruv_rx.floor(); \
 let pruv_rv = if pruv_rx - pruv_rr >= 0.5 {{ pruv_rr + 1.0 }} else {{ pruv_rr }}; \
@@ -3835,6 +3836,11 @@ impl<'a> Gen<'a> {
                 }
                 if let Some(et) = aty.and_then(direct_elem) {
                     // P7-1 B: a fixed-length array read in a runtime contract, through a shared borrow
+                    if let Some(fields) = crate::gtype::tuple_components(&et.name) {
+                        let values = fields.iter().enumerate().map(|(k, ty)|
+                            try_conv(ty, &format!("pruv_row.{k}"))).collect::<R<Vec<_>>>()?.join(", ");
+                        return Ok(format!("{{ let pruv_a = &({a}); let pruv_i: i128 = {i}; if pruv_i >= 0 && pruv_i < pruv_a.len() as i128 {{ let pruv_row = pruv_a[pruv_i as usize]; ({values}) }} else {{ pruv_ud(\"array index out of range\") }} }}"));
+                    }
                     let conv = if matches!(et.name.as_str(), "bool" | "str" | "f64") { "" } else { " as i128" };
                     return Ok(format!("{{ let pruv_a = &({}); let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < pruv_a.len() as i128 {{ pruv_a[pruv_i as usize]{} }} else {{ pruv_ud(\"array index out of range\") }} }}", a, i, conv));
                 }
@@ -4941,7 +4947,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     self.layout(place).to_string()
                 } else if let Some((elem, _)) = base.fixed_parts() {
                     // a fixed array `[T; N]` stores its elements at T
-                    rty_g(elem, false)
+                    elem.to_key()
                 } else {
                     array_elem_name(&base.name).unwrap_or("i64").to_string()
                 };

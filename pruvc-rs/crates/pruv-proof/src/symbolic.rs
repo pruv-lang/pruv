@@ -4082,6 +4082,10 @@ impl<'a> FnVerifier<'a> {
             Some(v) => pack(v)?,
             None if is_bool => self.z.bool_val(false),
             None if *e == GType::f64() => self.z.fp_val(0.0),
+            None if e.is_scalar_tuple() => {
+                let sort = self.model.try_sort_of(&Ty::from_gtype(e))?;
+                self.z.constant("empty_fixed_tuple_cell", &sort)
+            }
             // R-6g9-3a (LMAPCB-G1): `[str; 0]` still needs a str buf cell as its fill (never read)
             None if *e == GType::str() => {
                 let zero = self.z.int(0);
@@ -4165,6 +4169,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Fp(a.fp_arith("-", &rne, &a.fp_round_integral(&z.fp_rtz())))
             }
             // LG-20: Rust f64::floor
+            "f64_ceil" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtp())),
             "f64_floor" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtn())),
             // LG-20: JS Math.round (ties toward +inf): r = floor(x); r + 1 when x - r >= 0.5 (both exact below 2^52,
             // and x - r is 0 above it); a zero result takes the sign of x (Math.round(-0.4) is -0)
