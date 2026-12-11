@@ -1,0 +1,7 @@
+pub fn latest(previous: usize, incoming: usize) -> usize
+    ensures (incoming > previous) ==> result == incoming
+    ensures (incoming <= previous) ==> result == previous
+    ensures result >= previous && result >= incoming
+{
+    return if incoming > previous { incoming } else { previous };
+}
