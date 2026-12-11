@@ -106,7 +106,7 @@ macro_rules! operation {
 }
 
 macro_rules! outcome {
-    ($lane:ident, $len:ident, $sent:expr, $error:expr, $matched:expr) => {{
+    ($lane:ident, $len:ident, $sent:expr, $error:expr, $matched:expr, $label:expr) => {{
         use $lane::{ErrKind, SentFlag, outcome_of};
         let sent = match $sent {
             "true" => SentFlag::True,
@@ -120,7 +120,7 @@ macro_rules! outcome {
             "other" => ErrKind::Other,
             _ => panic!("error kind"),
         };
-        outcome_of(sent, error, $len!(optional($matched)))
+        outcome_of(sent, error, $len!(optional($matched)), scalar($label))
     }};
 }
 
@@ -128,7 +128,7 @@ macro_rules! verdict {
     ($lane:ident, $outcome:expr) => {{
         use $lane::Outcome;
         match $outcome {
-            Outcome::Sent => "sent".to_owned(),
+            Outcome::Sent(label) => format!("sent:{label}"),
             Outcome::Ambiguous(n) => format!("ambiguous:{n}"),
             Outcome::Timeout => "timeout".to_owned(),
             Outcome::NotFound => "not-found".to_owned(),
@@ -156,8 +156,9 @@ fn cases() {
                 let sent = fields.next().unwrap();
                 let error = fields.next().unwrap();
                 let matched = fields.next().unwrap();
-                let hand = verdict!(hand, outcome!(hand, hand_len, sent, error, matched));
-                let port = verdict!(port, outcome!(port, port_len, sent, error, matched));
+                let label = fields.next().unwrap();
+                let hand = verdict!(hand, outcome!(hand, hand_len, sent, error, matched, label));
+                let port = verdict!(port, outcome!(port, port_len, sent, error, matched, label));
                 writeln!(out, "{hand}|{port}").unwrap();
             }
             "fit" => {
@@ -167,10 +168,7 @@ fn cases() {
             "guard" => {
                 let deadline = scalar(fields.next().unwrap());
                 let hand = encode(&hand::guard_script(deadline));
-                #[cfg(pruv_guard)]
                 let port = encode(&port::guard_script(deadline));
-                #[cfg(not(pruv_guard))]
-                let port = "unported";
                 writeln!(out, "{hand}|{port}").unwrap();
             }
             name => {
@@ -223,7 +221,7 @@ fn perf(lane: &str, cell: &str) {
     macro_rules! outcomes {
         ($module:ident, $len:ident) => {
             measure(|| for n in 0..1_000_000usize {
-                black_box($module::outcome_of(black_box($module::SentFlag::False), black_box($module::ErrKind::Ambiguous), $len!(black_box(Some(n)))));
+                black_box($module::outcome_of(black_box($module::SentFlag::False), black_box($module::ErrKind::Ambiguous), $len!(black_box(Some(n))), black_box(n)));
             })
         };
     }
@@ -235,7 +233,6 @@ fn perf(lane: &str, cell: &str) {
         ("hand", "guard_script") => measure(|| for _ in 0..1_000 {
             black_box(hand::guard_script(black_box(1_800_000_000_000.5)));
         }),
-        #[cfg(pruv_guard)]
         ("pruv", "guard_script") => measure(|| for _ in 0..1_000 {
             black_box(port::guard_script(black_box(1_800_000_000_000.5)));
         }),

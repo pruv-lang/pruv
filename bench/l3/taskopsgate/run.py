@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""LMAP-RF Node oracle, two rs backends, proof/output mutants and Linux smoke."""
+"""LMAP-RF / LMAP-ADY Node oracle, two rs backends, proof/output mutants, structure check and Linux smoke."""
 import argparse
 from collections import Counter
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -19,17 +20,27 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / "tests"))
 import llvm_lto
 
-COMMIT = "5f14b25b"
+COMMIT = "fc7754176"
 LAIR = Path(os.environ.get("LAIR_REPO", Path.home() / "Projects/lair"))
+# Judged lines at COMMIT: (first line, last line, sha256 of those lines joined by '\n').
 RANGES = {
-    "src/shared/automation-ops.ts": [(6, 6), (15, 19), (21, 21)],
-    "src/shared/browser-site-data.ts": [(2, 2)],
-    "src/desktop/browser/task-ops.ts": [(31, 34), (36, 68), (100, 105), (166, 167), (303, 311)],
+    "src/shared/automation-ops.ts": [
+        (6, 6, "905421625ae86dd5708672032a7b7d78cb9adfcd1ffcdd74115c109661bb892c"),
+        (15, 19, "43a183c573214a1c92bab783f51426f4bb8ebdd0a11e279939a013ad18239e5c"),
+        (21, 21, "ce150f74693bc3e7237bf58b11b288ce06f7731d9678ae80a065c8e68688d941"),
+    ],
+    "src/shared/browser-site-data.ts": [(2, 2, "34cd78d556181065165dd85cdce1d5d395dc32d1aaad2c53f66abe84978233ca")],
+    "src/desktop/browser/task-ops.ts": [
+        (31, 34, "a38b9b3ef3848b9fc60babdb5eb5dc1ea566a05e5c73bc1c4922308b990eaf02"),
+        (36, 68, "565739df6591fc3cb49c8d8451b99265533e94d24703ecedac2563df1c98ebad"),
+        (100, 105, "4738e91c727345a4547ea39c850b32b17cb3500063cb25be86bc8945996fc0c7"),
+        (180, 181, "edd42d1a70781d98ee6fa179d8537d24e57910e695ccb67b724d942c2181ddea"),
+        (319, 327, "d5944af3c09dacf89d15eaca998b66c69aca52813c4e0b147d9c717311947daa"),
+    ],
 }
-LOCAL_COPIES = {
-    "src/shared/automation-ops.ts": "AUTOMATION_OPS_SRC.ts",
-    "src/desktop/browser/task-ops.ts": "TASKOPS_SRC.ts",
-}
+# Pruv-only helpers the language forces: `is_some` is contract-only in bodies (LMAPAAS-L1), so the hand
+# `is_some` / `is_none_or` / `== Some(n)` expressions are `match` fns in root.pruv.
+PRUV_ONLY = {"present", "given", "equal", "body_fits"}
 BACKENDS = ("rust", "llvm")
 MUTANTS = [
     ("selector_count", "selectors.count <= 200", "selectors.count < 200"),
@@ -43,6 +54,8 @@ MUTANTS = [
     ("result_size", "return size <= 262144;", "return size < 262144;"),
     ("outcome_match", "return Outcome::Ambiguous(n);", "return Outcome::NotFound;"),
     ("fixed_deadline", "i64(f64_floor(deadline))", "0"),
+    ("label_cap", "return 60;", "return 61;"),
+    ("label_on_fail", "return Outcome::Ambiguous(n);", "return Outcome::Ambiguous(label);"),
 ]
 
 
@@ -57,29 +70,52 @@ def run(argv, *, data=None, check=True):
 def source_text(source, lair_copy):
     if lair_copy:
         return (lair_copy / source).read_text(encoding="utf-8")
-    if source in LOCAL_COPIES:
-        return (HERE / LOCAL_COPIES[source]).read_text(encoding="utf-8")
     return run(["git", "-C", LAIR, "show", f"{COMMIT}:{source}"]).stdout
 
 
 def oracle_file(out, lair_copy):
-    pins = json.loads((HERE / "source-lines.json").read_text(encoding="utf-8"))
     pieces = []
     for source, ranges in RANGES.items():
         lines = source_text(source, lair_copy).split("\n")
-        for start, end in ranges:
-            assert end <= len(lines), (source, end)
-            picked = lines[start-1:end]
-            for number, line in enumerate(picked, start):
-                digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
-                if digest != pins[source][str(number)]:
-                    raise SystemExit(f"{source}:{number} differs from Lair {COMMIT}")
-            pieces.extend(picked)
+        for start, end, digest in ranges:
+            picked = "\n".join(lines[start-1:end])
+            if hashlib.sha256(picked.encode("utf-8")).hexdigest() != digest:
+                raise SystemExit(f"{source}:{start}-{end} differs from Lair {COMMIT}")
+            pieces.append(picked)
+    print(f"source: {sum(map(len, RANGES.values()))} ranges match Lair {COMMIT} (number, sha256)", flush=True)
     oracle = out / "lair.ts"
     oracle.write_text("\n".join(pieces) + "\n"
                       "export { validOp, fitResult, guard, outcomeOf, OpFailure };\n",
                       encoding="utf-8")
     return oracle
+
+
+def structure():
+    """Every fn (name, parameter names, order) and type (fields / variants with payload arity) of both files."""
+    def shapes(file):
+        src = (HERE / file).read_text(encoding="utf-8")
+        fns = [(name, re.findall(r"(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:", params))
+               for name, params in re.findall(r"^(?:pub )?fn (\w+)\(([^)]*)\)", src, re.M)]
+        types = []
+        for kind, name, body in re.findall(r"^pub (enum|struct) (\w+)\s*\{([^}]*)}", src, re.M):
+            if kind == "struct":
+                members = re.findall(r"(\w+)\s*:", body)
+            else:
+                members = [(v, len(payload.split(",")) if payload else 0)
+                           for v, payload in re.findall(r"(\w+)\s*(?:\(([^)]*)\))?\s*(?:,|$)", body.strip())]
+            types.append((kind, name, members))
+        return fns, types
+    hand, port = shapes("hand/taskopsgate.rs"), shapes("root.pruv")
+    helpers = {name for name, _ in port[0]} & PRUV_ONLY
+    fns = [f for f in port[0] if f[0] not in PRUV_ONLY]
+    differences = [pair for index in (0, 1)
+                   for pair in itertools.zip_longest(hand[index], (fns, port[1])[index])
+                   if pair[0] != pair[1]]
+    print(f"structure: {len(fns)} fns, {len(port[1])} types, differences={len(differences)}; "
+          f"language-forced Pruv helpers={sorted(helpers)} (LMAPAAS-L1)")
+    for hand_item, port_item in differences[:4]:
+        print(f"  hand {hand_item}\n  pruv {port_item}")
+    return bool(differences)
 
 
 def build(root, backend, out):
@@ -94,15 +130,6 @@ def build(root, backend, out):
     if llvm:
         cmd += ["--rust-bindings", binding]
     result = run(cmd, check=False)
-    if llvm and result.returncode and "f64 (P18a) needs the Rust backend" in (result.stdout + result.stderr):
-        print("rs/llvm full root: LG-26; retrying without guard_script", flush=True)
-        subset = out / "root.pruv"
-        before, marker, _ = root.read_text(encoding="utf-8").partition("\npub fn guard_script(")
-        assert marker, "guard_script must be the final declaration"
-        subset.write_text(before + "\n", encoding="utf-8")
-        shutil.copyfile(root.with_name("pruv.json"), out / "pruv.json")
-        cmd[1:4] = [subset, "--manifest", out / "pruv.json"]
-        result = run(cmd, check=False)
     if result.returncode:
         return None, result.stdout + result.stderr
     print(f"rs/{backend}: compiler emitted {'IR and Rust bindings' if llvm else 'Rust'}", flush=True)
@@ -117,15 +144,14 @@ def build(root, backend, out):
                     .replace("@SOL@", str(binding)).replace("@HAND@", str(HERE / "hand/taskopsgate.rs")),
                     encoding="utf-8")
     exe = out / "runner"
-    cfg = ["--cfg", "pruv_guard"] if not (out / "root.pruv").exists() else []
-    cfg += ["--cfg", "pruv_llvm"] if llvm else []
+    cfg = ["--cfg", "pruv_llvm"] if llvm else []
     result = run([rustc, "--edition=2021", "-O", main, "-o", exe, *cfg, *link], check=False)
     if result.returncode:
         return None, result.stdout + result.stderr
     return exe, ""
 
 
-def compare(exe, cases, *, skip_guard=False):
+def compare(exe, cases):
     output = run([exe], data="".join(case[1] + "\n" for case in cases)).stdout.splitlines()
     if len(output) != len(cases):
         raise SystemExit(f"expected {len(cases)} lines; got {len(output)}")
@@ -133,11 +159,10 @@ def compare(exe, cases, *, skip_guard=False):
     for number, ((kind, _, expected), actual) in enumerate(zip(cases, output), 1):
         hand, port = actual.split("|")
         for lane, value in [("hand", hand), ("pruv", port)]:
-            target = "unported" if kind == "guard" and lane == "pruv" and skip_guard else expected
-            if value != target:
+            if value != expected:
                 differences[lane] += 1
                 if sum(differences.values()) <= 4:
-                    print(f"DIFF case={number} kind={kind} lane={lane} expected={target[:100]} actual={value[:100]}")
+                    print(f"DIFF case={number} kind={kind} lane={lane} expected={expected[:100]} actual={value[:100]}")
     return differences
 
 
@@ -179,14 +204,11 @@ def mutants(root, out, cases):
     return bool(survivors)
 
 
-def perf(exe, backend, rounds, *, skip_guard):
+def perf(exe, backend, rounds):
     print("| cell | backend | time ns hand/port | allocs hand/port | peak heap B hand/port | max RSS KiB hand/port |")
     print("|---|---|---|---|---|---|")
     maximum = 0.0
-    cells_to_measure = ["read_op_valid", "outcome_of"]
-    if not skip_guard:
-        cells_to_measure.append("guard_script")
-    for cell in cells_to_measure:
+    for cell in ("read_op_valid", "outcome_of", "guard_script"):
         samples = {"hand": [], "pruv": []}
         for index in range(rounds):
             for lane in (("hand", "pruv") if index % 2 == 0 else ("pruv", "hand")):
@@ -212,7 +234,7 @@ def perf(exe, backend, rounds, *, skip_guard):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=["cases", "mutants", "perf"])
+    parser.add_argument("--only", choices=["cases", "mutants", "structure", "perf"])
     parser.add_argument("--seed", type=int, default=20261207)
     parser.add_argument("--random", type=int, default=1024, help="random cases per group (validation, fit, outcome, guard)")
     parser.add_argument("--rounds", type=int, default=7)
@@ -230,6 +252,10 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source_text(source, None), encoding="utf-8")
         return 0
+    if args.only in (None, "structure") and structure():
+        return 1
+    if args.only == "structure":
+        return 0
     root = HERE / "root.pruv"
     os.environ.setdefault("LC_ALL", "C")
     with tempfile.TemporaryDirectory(prefix="run-", dir=HERE) as folder:
@@ -241,6 +267,7 @@ def main():
             node = os.environ.get("NODE", "node")
             result = run([node, HERE / "judge.mjs", oracle, args.seed, args.random])
             cases = [json.loads(line) for line in result.stdout.splitlines()]
+            print(next(line for line in result.stderr.splitlines() if line.startswith("fixed label cases:")))
             print(f"Node oracle: {len(cases)} cases {dict(Counter(case[0] for case in cases))}", flush=True)
         if args.only == "mutants":
             return int(mutants(root, out, cases))
@@ -252,21 +279,19 @@ def main():
                 print(f"rs/{backend} build failed:\n{error}", flush=True)
                 failed = True
                 continue
-            skip_guard = (out / backend / "root.pruv").exists()
-            builds[backend] = exe, skip_guard
+            builds[backend] = exe
             if args.only in (None, "cases", "mutants"):
-                diffs = compare(exe, cases, skip_guard=skip_guard)
-                skipped = sum(case[0] == "guard" for case in cases) if skip_guard else 0
-                print(f"rs/{backend}: hand={len(cases)} Pruv={len(cases) - skipped}, "
-                      f"unported={skipped}, unexplained differences={sum(diffs.values())}")
+                diffs = compare(exe, cases)
+                print(f"rs/{backend}: hand={len(cases)} Pruv={len(cases)}, "
+                      f"unexplained differences={sum(diffs.values())}")
                 failed |= bool(diffs)
         if failed:
             return 1
         if args.only in (None, "mutants") and mutants(root, out, cases):
             return 1
         if args.only in (None, "perf"):
-            for backend, (exe, skip_guard) in builds.items():
-                perf(exe, backend, args.rounds, skip_guard=skip_guard)
+            for backend, exe in builds.items():
+                perf(exe, backend, args.rounds)
     return 0
 
 

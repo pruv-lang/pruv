@@ -1,3 +1,4 @@
+// Hand Rust for the pure decisions of Lair fc7754176 (task operation gate).
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -10,10 +11,10 @@ pub enum SentFlag { True, False, Other }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ErrKind { Ambiguous, Timeout, Other }
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Outcome { Sent, Ambiguous(usize), Timeout, NotFound, Failed }
+pub enum Outcome { Sent(usize), Ambiguous(usize), Timeout, NotFound, Failed }
 
 
-fn text(len: usize, max: usize) -> bool { len > 0 && len <= max }
+fn text(n: usize, max: usize) -> bool { n > 0 && n <= max }
 fn count(value: Option<i64>, max: i64) -> bool { value.is_none_or(|n| n >= 0 && n <= max) }
 
 pub fn read_op_valid(shape: bool, selectors: TextList, attrs: TextList, offset: Option<i64>, limit: Option<i64>) -> bool {
@@ -85,8 +86,13 @@ pub fn wait_op_valid(shape: bool, selector: Option<usize>, url: Option<usize>, e
     shape && one && count(timeout, 60000) && timeout != Some(0)
 }
 
-pub fn outcome_of(sent: SentFlag, error: ErrKind, matched: Option<usize>) -> Outcome {
-    if sent == SentFlag::True { return Outcome::Sent; }
+pub fn label_max() -> usize {
+    60
+}
+
+/// `label` is the UTF-16 length of the element name; 0 means Lair attaches none.
+pub fn outcome_of(sent: SentFlag, error: ErrKind, matched: Option<usize>, label: usize) -> Outcome {
+    if sent == SentFlag::True { return Outcome::Sent(label.min(label_max())); }
     if sent == SentFlag::False {
         if error == ErrKind::Ambiguous {
             if let Some(n) = matched { return Outcome::Ambiguous(n); }
