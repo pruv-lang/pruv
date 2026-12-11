@@ -1,0 +1,34 @@
+// LMAP-AHC: rangeText, Lair bdec96293d22c7dbe69f647d5186e995d2643cc8, src/documents/pdf.ts:72–81.
+pub fn range_text(pages: [i64]) -> String ! alloc
+  requires len(pages) <= 52357696560
+  requires forall k in 0..len(pages): 0 < pages[k] && pages[k] <= 9007199254740991
+  ensures (len(result) == 0) == (len(pages) == 0)
+  ensures len(result) <= 21 * len(pages)
+{
+  let mut out: String = string_new();
+  let mut first: usize = 0;
+  while first < len(pages)
+    invariant first <= len(pages) && len(out) <= 21 * i64(first)
+    invariant first > 0 ==> len(out) > 0
+    decreases len(pages) - first
+  {
+    let mut last: usize = first;
+    while last + 1 < len(pages) && pages[last + 1] == pages[last] + 1
+      invariant first <= last && last < len(pages)
+      decreases len(pages) - last
+    {
+      last = last + 1;
+    }
+    if first != 0 {
+      out = string_push_str(move out, ", ");
+    }
+    out = string_push_int(move out, pages[first]);
+    if first != last {
+      out = string_push_char(move out, 126);
+      out = string_push_int(move out, pages[last]);
+    }
+    out = string_push_str(move out, "쪽");
+    first = last + 1;
+  }
+  return move out;
+}
