@@ -1,0 +1,12 @@
+// R-6b-6, R-6g4-1, R-6g4-2a, and the section 7 host length bound.
+// Hand: let mut out = Vec::with_capacity(s.len()); out.push(s.as_bytes()[0]); out
+pub fn buffer_shape(s: str) -> [u8] ! alloc
+  requires 16 <= len(s) && len(s) <= 206
+  ensures len(result) == 1 && result[0] == s[0]
+{
+  let mut out: [u8] = alloc(0, 0);
+  arr_reserve(inout out, len(s));
+  let bytes: ref [u8] = str_bytes(s);
+  arr_push(inout out, bytes[0]);
+  return move out;
+}

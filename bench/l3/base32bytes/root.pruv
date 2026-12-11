@@ -1,0 +1,33 @@
+// LMAP-AHO: decodeBase32, the canonical ASCII spelling supplied by the producer.
+pub fn decode_base32(input: str) -> [u8] ! alloc
+  requires 16 <= len(input) && len(input) <= 206
+  requires forall i in 0..len(input):
+    (65 <= input[i] && input[i] <= 90) || (50 <= input[i] && input[i] <= 55)
+  ensures len(result) == len(input) * 5 / 8
+{
+  let capacity: usize = usize(len(input)) * 5 / 8;
+  let mut output: [u8] = alloc(0, 0);
+  arr_reserve(inout output, i64(capacity));
+  let mut value: u16 = 0;
+  let mut bits: u16 = 0;
+  let spelling: ref [u8] = str_bytes(input);
+
+  for byte in spelling
+    invariant len(output) == index(byte) * 5 / 8
+    invariant i64(bits) == index(byte) * 5 % 8
+    invariant bits < 8
+    invariant i64(value) < (1 << i64(bits))
+  {
+    let symbol: u8 = u8(byte);
+    // ASCII 'A' starts the letter range, and ASCII '2' starts the digit range.
+    let digit: u8 = if symbol >= 65 { symbol - 65 } else { symbol - 50 + 26 };
+    value = (value << 5) | u16(digit);
+    bits = bits + 5;
+    if bits >= 8 {
+      bits = bits - 8;
+      arr_push(inout output, i64(u8((value >> bits) & 255)));
+      value = value & ((u16(1) << bits) - 1);
+    }
+  }
+  return move output;
+}
