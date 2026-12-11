@@ -1,0 +1,129 @@
+enum Observed { Missing, Null, Number(value: f64), Other }
+struct SnapshotFields { present: bool, modern: Observed, legacy: Observed }
+pub struct Readout { present: bool, value: f64 }
+
+fn legacy_threshold(percent: f64) -> Option<f64>
+{
+    let table: [(f64, f64); 2] = [(50.0, 150000.0), (70.0, 250000.0)];
+    for entry in table {
+        if percent == entry.0 {
+            return Some(entry.1);
+        }
+    }
+    return None;
+}
+
+fn global_auto_compact(snapshot: SnapshotFields) -> Option<f64>
+  ensures (!snapshot.present || is_variant(snapshot.modern, Observed::Null)) ==> !is_some(result)
+{
+    if !snapshot.present {
+        return None;
+    }
+    match snapshot.modern {
+        Observed::Number(value) => { return Some(value); }
+        Observed::Missing => {
+            match snapshot.legacy {
+                Observed::Number(percent) => { return legacy_threshold(percent); }
+                _ => { return None; }
+            }
+        }
+        _ => { return None; }
+    }
+}
+
+fn inherited_auto_compact(snapshot: SnapshotFields, parent: Observed, project: Observed) -> Option<f64>
+  ensures is_variant(parent, Observed::Null) ==> !is_some(result)
+  ensures is_variant(parent, Observed::Number) ==> (is_some(result) && f64_to_bits(some_val(result)) == f64_to_bits(variant_field(parent, Observed::Number, value)))
+  ensures !is_variant(parent, Observed::Number) && is_variant(project, Observed::Number) && variant_field(project, Observed::Number, value) == 0.0 ==> !is_some(result)
+{
+    match parent {
+        Observed::Null => { return None; }
+        Observed::Number(value) => { return Some(value); }
+        _ => {}
+    }
+    if let Observed::Number(value) = project {
+        if value == 0.0 {
+            return None;
+        }
+        if value > 0.0 {
+            return Some(value);
+        }
+    }
+    return global_auto_compact(snapshot);
+}
+
+fn effective_auto_compact(snapshot: SnapshotFields, own: Observed, summary: Observed) -> Option<f64>
+  ensures (is_variant(own, Observed::Null) || (is_variant(own, Observed::Missing) && is_variant(summary, Observed::Null))) ==> !is_some(result)
+{
+    let raw: Observed = match own {
+        Observed::Missing => summary,
+        _ => own,
+    };
+    match raw {
+        Observed::Null => { return None; }
+        Observed::Number(value) => { return Some(value); }
+        _ => { return global_auto_compact(snapshot); }
+    }
+}
+
+fn observe(kind: i64, value: f64) -> Observed
+  ensures is_variant(result, Observed::Missing) == (kind == 0)
+  ensures is_variant(result, Observed::Null) == (kind == 1)
+  ensures is_variant(result, Observed::Number) == (kind == 2)
+{
+    if kind == 0 {
+        return Observed::Missing;
+    }
+    if kind == 1 {
+        return Observed::Null;
+    }
+    if kind == 2 {
+        return Observed::Number(value);
+    }
+    return Observed::Other;
+}
+
+fn snapshot(present: bool, modern_kind: i64, modern: f64, legacy_kind: i64, legacy: f64) -> SnapshotFields
+{
+    return SnapshotFields { present: present, modern: observe(modern_kind, modern), legacy: observe(legacy_kind, legacy) };
+}
+
+fn flatten(threshold: Option<f64>) -> Readout
+  ensures result.present == is_some(threshold)
+  ensures result.present ==> f64_to_bits(result.value) == f64_to_bits(some_val(threshold))
+  ensures !result.present ==> result.value == 0.0
+{
+    match threshold {
+        Some(value) => { return Readout { present: true, value: value }; }
+        None => { return Readout { present: false, value: 0.0 }; }
+    }
+}
+
+pub fn read_global(present: bool, modern_kind: i64, modern: f64, legacy_kind: i64, legacy: f64) -> Readout
+{
+    return flatten(global_auto_compact(snapshot(present, modern_kind, modern, legacy_kind, legacy)));
+}
+
+pub fn read_inherited(
+    present: bool, modern_kind: i64, modern: f64, legacy_kind: i64, legacy: f64,
+    parent_kind: i64, parent: f64, project_kind: i64, project: f64,
+) -> Readout
+{
+    return flatten(inherited_auto_compact(
+        snapshot(present, modern_kind, modern, legacy_kind, legacy),
+        observe(parent_kind, parent),
+        observe(project_kind, project),
+    ));
+}
+
+pub fn read_effective(
+    present: bool, modern_kind: i64, modern: f64, legacy_kind: i64, legacy: f64,
+    own_kind: i64, own: f64, summary_kind: i64, summary: f64,
+) -> Readout
+{
+    return flatten(effective_auto_compact(
+        snapshot(present, modern_kind, modern, legacy_kind, legacy),
+        observe(own_kind, own),
+        observe(summary_kind, summary),
+    ));
+}
