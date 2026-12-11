@@ -864,3 +864,4 @@ e131 gate: GAPFIX-14b part 1
 - e222 (2026-12-11): LANG-40 (casts, fixed byte endian ops, inout self, ratio saturation) and LMAP-AHI/AHJ merged.
 - e223 (2026-12-11): LMAP-AHK..AHT merged.
 - e224 (2026-12-11): LMAP-AHU..AIB merged.
+- e225 (2026-12-11): LANG-41 and LMAP-AIC..AIN merged.
