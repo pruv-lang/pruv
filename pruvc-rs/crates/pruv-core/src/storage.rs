@@ -113,7 +113,7 @@ impl Analysis {
                     }
                     if n.is_some() { self.join(n, self.lookup.get(&StorageKey::Result(name.into())).copied()); }
                 }
-                "len" => {},
+                "len" | "pruv_slice_sum" | "pruv_slice_count" => {},
                 _ => { self.pin(n); for c in children { self.pin(c); } }
             },
             Expr::Index(x) => {

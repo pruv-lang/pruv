@@ -195,6 +195,13 @@ def rs_main(work, binary, update_golden=False):
                 if update_golden and backend == "llvm":   # the .ll text is the Rust compiler's golden too
                     expected[key]["output"] = got["output"]
                     want["output"] = got["output"]
+                # Signed div/rem use checked Rust operations in the safe prelude.
+                # Retain the Python distribution's original output hashes.
+                if backend == "rust" and mode == "safe" and got["output"] is not None:
+                    rust_safe = expected.setdefault("rs_safe_output", {})
+                    if update_golden:
+                        rust_safe[key] = got["output"]
+                    want["output"] = rust_safe.get(key, want["output"])
                 want["bindings"] = rs_bindings.get(key, want["bindings"])
                 assert got == want, (key, got, want)
     if update_golden:

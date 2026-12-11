@@ -1,5 +1,5 @@
 # golden standalone.txt: standalone: result of the Rust --emit exe programs (run) and error JSON (reject)
-standalone|tests/standalone/f01_div_zero.pruv	1 case: run 1	run --no-verify=303462779c99
+standalone|tests/standalone/f01_div_zero.pruv	1 case: run 1	run --no-verify=18191c11efc6
 standalone|tests/standalone/f02_overflow_add.pruv	1 case: run 1	run --no-verify=be2c175a5797
 standalone|tests/standalone/f03_index_oob.pruv	1 case: run 1	run --no-verify=9882df5ebdda
 standalone|tests/standalone/f04_alloc_negative.pruv	1 case: run 1	run --no-verify=4f03c2c78a3a

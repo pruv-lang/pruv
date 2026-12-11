@@ -321,7 +321,7 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::VariantField(_) => kind != PKind::Other,
         _ if kind == PKind::Variant => false,
         Expr::Index(_) => true,
-        Expr::Binary(b) => b.op == "/" || b.op == "%" || bit_operator(&b.op),
+        Expr::Binary(b) => matches!(b.op.as_str(), "/" | "%" | "@div" | "@rem") || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
                 || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range")
@@ -1749,7 +1749,7 @@ fn struct_len_changes(prog: &ast::Program, resizes: &HashSet<(String, usize)>) -
                     changes.entry(key.clone()).or_default().insert(path);
                 }
             } else if !matches!(call.name.as_str(),
-                "copy_range" | "copy_within" | "arr_sort" | "pruv_slice_fill" | "store_be" | "store_le" | "vec_reserve" | "arr_reserve")
+                "copy_range" | "copy_within" | "pruv_copy_slices" | "arr_sort" | "pruv_slice_fill" | "store_be" | "store_le" | "vec_reserve" | "arr_reserve")
             {
                 changes.entry(key.clone()).or_default().insert(path);
             }
@@ -2745,15 +2745,19 @@ impl<'a> FnVerifier<'a> {
         res
     }
 
-    /// Binary `/ %` (lines 373-376): obligation `r > 0 && l >= 0` (code "div").
+    /// Signed division and remainder require a nonzero divisor and exclude MIN/-1.
     pub fn ev_div(&mut self, st: &State, g: &[Ast], is_mod: bool, l: &Ast, r: &Ast, node: Pos) -> Ast {
-        let ob = self.z.and(&[r.gt_i(0), l.ge_i(0)]);
+        let representable = self.z.or(&[l.ne(&self.z.int(i64::MIN)), r.ne_i(-1)]);
+        let ob = self.z.and(&[r.ne_i(0), representable]);
         self.prove(st, g, &ob, node, "div", None);
-        if is_mod {
-            l.modulo(r)
+        let lhs = self.z.ite(&l.lt_i(0), &l.neg(), l);
+        let rhs = self.z.ite(&r.lt_i(0), &r.neg(), r);
+        let (magnitude, negative) = if is_mod {
+            (lhs.modulo(&rhs), l.lt_i(0))
         } else {
-            l.div(r)
-        }
+            (lhs.div(&rhs), l.lt_i(0).ne(&r.lt_i(0)))
+        };
+        self.z.ite(&negative, &magnitude.neg(), &magnitude)
     }
 
     /// Unary `-` (lines 358-360).
@@ -3774,15 +3778,27 @@ impl<'a> FnVerifier<'a> {
                     "+" => l.add(&r),
                     "-" => l.sub(&r),
                     "*" => l.mul(&r),
-                    "/" | "%" => {
+                    "/" | "%" | "@div" | "@rem" => {
+                        let width = expr_int_width(x.ty.as_deref());
                         if code {
-                            let width = expr_int_width(x.ty.as_deref());
                             let (ob, what) = if width.signed {
-                                (self.z.and(&[r.gt_i(0), l.ge_i(0)]), "divisor > 0 and dividend >= 0")
+                                let min = self.z.int_str(&width.min.to_string());
+                                let safe = self.z.or(&[l.ne(&min), r.ne_i(-1)]);
+                                (self.z.and(&[r.ne_i(0), safe]), "nonzero divisor and representable quotient")
                             } else {
                                 (r.gt_i(0), "divisor > 0")
                             };
                             self.prove_core(st, g, &ob, pos(e), "div", what, None);
+                        }
+                        if width.signed && (code || matches!(op, "@div" | "@rem")) {
+                            let divisor = self.z.ite(&r.lt_i(0), &r.neg(), &r);
+                            let magnitude = self.z.ite(&l.lt_i(0), &l.neg(), &l);
+                            let (unsigned, negative) = if matches!(op, "/" | "@div") {
+                                (magnitude.div(&divisor), l.lt_i(0).ne(&r.lt_i(0)))
+                            } else {
+                                (magnitude.modulo(&divisor), l.lt_i(0))
+                            };
+                            return Ok(Val::Int(self.z.ite(&negative, &unsigned.neg(), &unsigned)));
                         }
                         return Ok(Val::Int(if op == "/" { l.div(&r) } else { l.modulo(&r) }));
                     }
@@ -4243,6 +4259,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Fp(a.fp_arith("-", &rne, &a.fp_round_integral(&z.fp_rtz())))
             }
             // LG-20: Rust f64::floor
+            "pruv_round_away" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rna())),
             "f64_ceil" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtp())),
             "f64_floor" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtn())),
             // LG-20: JS Math.round (ties toward +inf): r = floor(x); r + 1 when x - r >= 0.5 (both exact below 2^52,
@@ -4502,10 +4519,40 @@ impl<'a> FnVerifier<'a> {
                 let lam = self.z.lambda(&[k], &body);
                 return Ok(Val::Arr(av.like(lam, m, "resize")));
             }
-            "pruv_lines_count" => {
+            "pruv_div_ceil" => {
+                let (a, b) = (arg(0)?.try_ast()?, arg(1)?.try_ast()?);
+                self.prove_core(st, g, &b.gt_i(0), pos(e), "div", "divisor > 0", None);
+                return Ok(Val::Int(a.add(b).sub_i(1).div(b)));
+            }
+            "pruv_slice_count" => return Ok(Val::Int(arg(0)?.try_arr()?.n.clone())),
+            "pruv_slice_sum" => {
+                let arr = arg(0)?.try_arr()?;
+                let z = self.z.clone();
+                let k = z.fresh_int_const("sum_index");
+                let item = arr.a.select(&k);
+                let total = self.aggregate("sum", &k, &z.int(0), &arr.n, &item);
+                // For nonnegative elements every prefix is between zero and the total.
+                let valid_index = z.and(&[k.ge_i(0), k.lt(&arr.n)]);
+                let nonnegative = z.forall(&[k], &valid_index.implies(&item.ge_i(0)), &[]);
+                self.prove_core(st, g, &nonnegative, pos(e), "overflow", "sum elements are nonnegative", None);
+                self.prove_core(st, g, &total.le(&z.int(i64::MAX)), pos(e), "overflow", "sum fits i64", None);
+                self.assume(st, g, total.ge_i(0));
+                return Ok(Val::Int(total));
+            }
+            "pruv_starts_with" | "pruv_ends_with" => {
+                let text = arg(0)?.try_arr()?;
+                let pat = arg(1)?.try_arr()?;
+                let z = &self.z;
+                let k = z.fresh_int_const("affix_byte");
+                let offset = if n == "pruv_ends_with" { text.n.sub(&pat.n) } else { z.int(0) };
+                let same = text.a.select(&offset.add(&k)).eq(&pat.a.select(&k));
+                let part = z.and(&[k.ge_i(0), k.lt(&pat.n)]).implies(&same);
+                return Ok(Val::Bool(z.and(&[pat.n.le(&text.n), z.forall(&[k], &part, &[])])));
+            }
+            "pruv_lines_count" | "pruv_utf16_count" => {
                 let text = arg(0)?.try_arr()?;
                 let z = &self.z;
-                let op = z.func_decl("str_lines_count!", &[text.a.sort(), z.int_sort()], &z.int_sort());
+                let op = z.func_decl(if n == "pruv_lines_count" { "str_lines_count!" } else { "str_utf16_count!" }, &[text.a.sort(), z.int_sort()], &z.int_sort());
                 let count = op.apply(&[text.a.clone(), text.n.clone()]);
                 self.assume(st, g, z.and(&[
                     count.ge_i(0), count.le(&text.n),
@@ -4884,10 +4931,16 @@ impl<'a> FnVerifier<'a> {
                 self.post_refine(e, &[0], st, g)?;
                 return Ok(Val::Unit);
             }
-            "copy_range" | "copy_within" => {
+            "copy_range" | "copy_within" | "pruv_copy_slices" => {
                 let dv = arg(0)?.try_arr()?.clone();
                 let i = arg(1)?.try_ast()?.clone();
-                let (sv, j, cnt, dst, src) = if n == "copy_within" {
+                let (sv, j, cnt, dst, src) = if n == "pruv_copy_slices" {
+                    let count = arg(2)?.try_ast()?.sub(&i);
+                    let j = arg(4)?.try_ast()?.clone();
+                    let same = count.eq(&arg(5)?.try_ast()?.sub(&j));
+                    self.prove_core(st, g, &same, pos(e), "index_oob", "copy ranges have equal lengths", None);
+                    (arg(3)?.try_arr()?.clone(), j, count, "dst", "src")
+                } else if n == "copy_within" {
                     (dv.clone(), arg(2)?.try_ast()?.clone(), arg(3)?.try_ast()?.clone(), "dst", "src")
                 } else {
                     (arg(2)?.try_arr()?.clone(), arg(3)?.try_ast()?.clone(), arg(4)?.try_ast()?.clone(), "i", "j")
@@ -7710,11 +7763,19 @@ impl<'a> FnVerifier<'a> {
                 }
                 let dr = self.dom(&x.right, st, g, env, kind)?;
                 let mut parts = vec![dl, dr];
-                if wo && (x.op == "/" || x.op == "%") {
+                if wo && matches!(x.op.as_str(), "/" | "%" | "@div" | "@rem") {
                     let r = self.ev_ast(&x.right, st, g, false, env)?;
                     // P18a: f64 division by zero is an IEEE value (inf or NaN), not a domain error
                     if r.sort().is_int() {
                         parts.push(Some(r.ne_i(0)));
+                        if matches!(x.op.as_str(), "@div" | "@rem") {
+                            let l = self.ev_ast(&x.left, st, g, false, env)?;
+                            let width = expr_int_width(x.ty.as_deref());
+                            parts.push(Some(in_int_range(&self.z, &l, width)));
+                            parts.push(Some(in_int_range(&self.z, &r, width)));
+                            let min = self.z.int_str(&width.min.to_string());
+                            parts.push(Some(self.z.or(&[l.ne(&min), r.ne_i(-1)])));
+                        }
                     }
                 }
                 if wo && bit_operator(&x.op) {

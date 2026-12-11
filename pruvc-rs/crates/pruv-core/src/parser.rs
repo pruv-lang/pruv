@@ -602,17 +602,15 @@ impl<'a> ConstEval<'a> {
                     return Err(Self::fail(e, "const_div_zero", format!("division by zero in `{}`", b.op),
                         "a constant divisor must be nonzero"));
                 }
-                if (b.op == "/" || b.op == "%") && (r < 0 || l < 0) {
-                    // the run-time rule (R-6p) asks divisor > 0 and dividend >= 0; Rust truncates where Euclid floors
-                    return Err(Self::fail(e, "const_expr", format!("`{}` on a negative operand", b.op),
-                        "a constant `/` or `%` takes a dividend >= 0 and a divisor > 0, as at run time"));
+                if matches!(b.op.as_str(), "/" | "%") && w.signed && l == w.min && r == -1 {
+                    return range(None, "division");
                 }
                 let v = match b.op.as_str() {
                     "+" => l.checked_add(r),
                     "-" => l.checked_sub(r),
                     "*" => l.checked_mul(r),
-                    "/" => l.checked_div_euclid(r),
-                    _ => l.checked_rem_euclid(r),
+                    "/" => l.checked_div(r),
+                    _ => l.checked_rem(r),
                 };
                 range(v, &format!("arithmetic `{}`", b.op))
             }
@@ -3829,6 +3827,32 @@ impl Parser<'_> {
             let n = self.next().val;
             self.bump();
             let idx = self.expr()?;
+            if self.at("..", 0) {
+                self.bump();
+                let end = self.expr()?;
+                self.expect("]")?;
+                self.expect(".")?;
+                if !self.at_ident("copy_from_slice", 0) {
+                    return Err(self.err("expected copy_from_slice after a destination range", "use dst[a..b].copy_from_slice(&src[c..d]);", None));
+                }
+                self.bump();
+                self.expect("(")?;
+                self.expect("&")?;
+                let source = self.ident()?;
+                self.expect("[")?;
+                let start = self.expr()?;
+                self.expect("..")?;
+                let limit = self.expr()?;
+                self.expect("]")?;
+                self.expect(")")?;
+                self.expect(";")?;
+                let dst = Expr::Var(Var { line: l, col: c, name: n, ty: None });
+                let dst = Expr::InoutArg(InoutArg { line: l, col: c, expr: Box::new(dst), ty: None,
+                    fill_range: None, post_refine: Vec::new() });
+                let src = Expr::Var(Var { line: source.line, col: source.col, name: source.val, ty: None });
+                let expr = crate::closures::call(l, c, "pruv_copy_slices", vec![dst, idx, end, src, start, limit]);
+                return Ok(Stmt::ExprStmt(ExprStmt { line: l, col: c, expr }));
+            }
             self.expect("]")?;
             if self.at("=", 0) {
                 self.bump();

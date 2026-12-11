@@ -1,0 +1,20 @@
+{
+  "gen_contains": [
+    ".iter().sum::<i64>()",
+    ".iter().count()",
+    ".iter().map(|&item| item as i64).sum::<i64>()",
+    ".div_ceil(",
+    ".starts_with(",
+    ".ends_with(",
+    ".encode_utf16().count()",
+    ".copy_from_slice(",
+    ".round()"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0
+  }
+}

@@ -8635,7 +8635,7 @@ impl Checker {
         let (args, ret): (usize, GType) = match n.as_str() {
             "f64" => (1, f64t()),
             "f64_is_nan" | "f64_is_finite" | "f64_is_infinite" => (1, boolt()),
-            "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" => (1, f64t()),
+            "f64_sqrt" | "f64_abs" | "f64_fract" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" => (1, f64t()),
             "f64_pow" | "f64_min" | "f64_max" => (2, f64t()),
             "f64_clamp" => (3, f64t()),
             // SD-LANG-3 R-6z1-11: Rust f64::from_bits over a u64 (total; NaN payloads are not observable)
@@ -8820,7 +8820,7 @@ impl Checker {
                 }
             }
             Expr::Binary(x) => {
-                let op = x.op.clone();
+                let op = match x.op.as_str() { "@div" => "/".into(), "@rem" => "%".into(), _ => x.op.clone() };
                 match op.as_str() {
                     "+" | "-" | "*" | "/" | "%" | "<" | "<=" | ">" | ">=" => {
                         let ordering = matches!(op.as_str(), "<" | "<=" | ">" | ">=");
@@ -8856,6 +8856,7 @@ impl Checker {
                         if ordering && !c {
                             specialize_byte_comparison(x);
                         }
+                        if !lt.int_width().is_some_and(|w| w.signed) { x.op = op; }
                         Ok(if ordering { boolt() } else { lt })
                     }
                     "&" | "|" | "^" | "<<" | ">>" => {
@@ -10758,7 +10759,8 @@ impl Checker {
         let sort = builtin == "arr_sort";
         let fill = builtin == "pruv_slice_fill";
         // LB6 SX (R-6g5-5): arr_push(inout a, v1, .., vk) appends k values in one step
-        let arity = if sort { 1 } else if fill { 2 } else if within || append { 4 } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
+        let pair = builtin == "pruv_copy_slices";
+        let arity = if pair { 6 } else if sort { 1 } else if fill { 2 } else if within || append { 4 } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
             e.args.len()
         } else if grow { 2 } else { 5 };
         if c {
@@ -10881,7 +10883,13 @@ impl Checker {
             let got = this.expr(x, scope, c)?;
             Ok(if dty == GType::array_u8() && got == strt() { GType::array_u8() } else { got })
         };
-        if sort {
+        if pair {
+            let src = self.expr(&mut e.args[3], scope, c)?;
+            if src != dty { return Err(terr(line, col, "type_mismatch", "copy_from_slice needs matching slice types", "")); }
+            for index in [1, 2, 4, 5] {
+                self.expect(&mut e.args[index], &GType::from_key("usize"), scope, false, None)?;
+            }
+        } else if sort {
         } else if append {
             let src = byte_src(self, &mut e.args[1])?;
             // SD-LANG-16 (R-6g4-6a, gap 61): a fixed `[T; N]` is a source like the `[T]` buffer of its element
@@ -10900,7 +10908,7 @@ impl Checker {
                 self.expect(&mut e.args[i], &value_ty, scope, c, None)?;
             }
         }
-        if !grow && !sort && !fill {
+        if !grow && !sort && !fill && !pair {
             if within {
                 self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
             } else {
@@ -10920,7 +10928,7 @@ impl Checker {
         }
         let Expr::InoutArg(dst) = &e.args[0] else { unreachable!() };
         if e.args.iter().enumerate().skip(1).any(|(i, arg)| {
-            if !grow && !within && i == 2 && same_place(&dst.expr, arg) {
+            if !grow && !within && !pair && i == 2 && same_place(&dst.expr, arg) {
                 return false;
             }
             if path.is_empty() {
@@ -11640,7 +11648,10 @@ impl Checker {
                     return Err(terr(line, col, "effect_in_contract", "alloc not allowed in contracts", ""));
                 }
                 arity(2)?;
-                self.expect(&mut e.args[0], &i64t(), scope, c, None)?;
+                let count = self.expect_index(&mut e.args[0], scope, false)?;
+                if count != i64t() && count.name != "usize" {
+                    return Err(terr(line, col, "type_mismatch", "alloc length requires i64 or usize", ""));
+                }
                 // G2 A5: the fill value is bool when the hinted type is [bool]; G3: T when it is [T]
                 let vwant = match &want {
                     Some(h) => elem_type(h),
@@ -11708,7 +11719,40 @@ impl Checker {
             }
             // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()` (a user name cannot start with
             // `pruv_`): the character at byte offset i and its UTF-8 width
-            "pruv_lines_count" => {
+            "pruv_div_ceil" => {
+                arity(2)?;
+                if c { return Err(terr(line, col, "contract_call", "div_ceil is a code expression", "")); }
+                let ty = self.expr(&mut e.args[0], scope, false)?;
+                if !ty.int_width().is_some_and(|w| !w.signed && !w.is_char()) {
+                    return Err(terr(line, col, "type_mismatch", "div_ceil requires unsigned integers", ""));
+                }
+                self.expect(&mut e.args[1], &ty, scope, false, None)?;
+                return Ok(ty);
+            }
+            "pruv_slice_sum" | "pruv_slice_count" => {
+                arity(1)?;
+                if c { return Err(terr(line, col, "contract_call", "iterator reductions are code expressions", "")); }
+                let recv = self.expr(&mut e.args[0], scope, false)?;
+                let ty = recv.view_base().unwrap_or(&recv);
+                if ty.array_elem().is_none() || ty.fixed_parts().is_some() || (n == "pruv_slice_sum" && *ty != GType::array()) {
+                    return Err(terr(line, col, "for_iterable", "expected a slice (an i64 slice for sum)", ""));
+                }
+                return Ok(if n == "pruv_slice_sum" { i64t() } else { GType::from_key("usize") });
+            }
+            "pruv_starts_with" | "pruv_ends_with" => {
+                arity(2)?;
+                if c { return Err(terr(line, col, "contract_call", "text affix methods are code expressions", "")); }
+                for operand in &mut e.args {
+                    if matches!(operand, Expr::StrLit(_)) { self.static_lit = true; }
+                    let ty = self.text_expr(operand, scope, false)?;
+                    let base = ty.view_base().unwrap_or(&ty);
+                    if *base != strt() && base.name != "string" {
+                        return Err(terr(line, col, "type_mismatch", "expected a text operand", ""));
+                    }
+                }
+                return Ok(boolt());
+            }
+            "pruv_lines_count" | "pruv_utf16_count" => {
                 arity(1)?;
                 if c {
                     return Err(terr(line, col, "contract_call", "lines().count() is a code iterator consumer", ""));
@@ -11806,7 +11850,7 @@ impl Checker {
             // P2 batch 4: load_be / store_be
             _ if is_word_builtin(&n) => return self.word_call(e, scope, c),
             // L-copy-range: copy_range(inout dst: [T], i, src: [T], j, n), a statement, T an integer element type
-            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "pruv_slice_fill" => return self.array_stmt_call(e, scope, c),
+            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "pruv_slice_fill" | "pruv_copy_slices" => return self.array_stmt_call(e, scope, c),
             // P19 (R-6z2-2): arr_binary_search(a: [T], x) -> Result<i64, i64>, code only, requires sorted(a)
             "arr_binary_search" => {
                 if c {
@@ -12880,7 +12924,37 @@ fn x_is_undef(e: &Expr) -> bool {
 }
 
 fn x_guarded(f: &Function) -> Vec<Stmt> {
-    let Some(first) = f.requires.first() else { return f.body.clone() };
+    // Code-body divisions keep truncating semantics when embedded in a contract.
+    // Written requires, predicates and the synthetic undefined branch use contract arithmetic.
+    fn mark(e: &mut Expr) {
+        match e {
+            Expr::Binary(b) => {
+                if b.op == "/" { b.op = "@div".into(); }
+                if b.op == "%" { b.op = "@rem".into(); }
+                mark(&mut b.left);
+                mark(&mut b.right);
+            }
+            Expr::Unary(u) => mark(&mut u.operand),
+            Expr::Call(c) => c.args.iter_mut().for_each(mark),
+            Expr::FieldAccess(f) => mark(&mut f.base),
+            Expr::Index(i) => { mark(&mut i.array); mark(&mut i.index); }
+            _ => {}
+        }
+    }
+    fn mark_body(stmts: &mut [Stmt]) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(l) if !l.ghost => mark(&mut l.value),
+                Stmt::Return(r) => { if let Some(v) = &mut r.value { mark(v); } }
+                Stmt::If(i) => { mark(&mut i.cond); mark_body(&mut i.then); mark_body(&mut i.els); }
+                Stmt::Match(m) => { mark(&mut m.scrutinee); for arm in &mut m.arms { mark_body(&mut arm.body); } }
+                _ => {}
+            }
+        }
+    }
+    let mut body = f.body.clone();
+    if !f.pred && !f.lemma { mark_body(&mut body); }
+    let Some(first) = f.requires.first() else { return body };
     let (line, col) = (first.line(), first.col());
     let cond = f.requires[1..].iter().fold(first.clone(), |a, b| Expr::Binary(Binary {
         line, col, op: "&&".into(), left: Box::new(a), right: Box::new(b.clone()), ty: None,
@@ -12890,7 +12964,7 @@ fn x_guarded(f: &Function) -> Vec<Stmt> {
     if GType::from_key(&f.ret) == boolt() {
         undef = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(undef), right: Box::new(int("0")), ty: None });
     }
-    vec![Stmt::If(If { line, col, cond, then: f.body.clone(), els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
+    vec![Stmt::If(If { line, col, cond, then: body, els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
 }
 
 fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<String> {

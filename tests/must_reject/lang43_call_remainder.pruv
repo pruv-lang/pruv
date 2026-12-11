@@ -1,0 +1,2 @@
+fn half(x: i64) -> i64 { return x % 2; }
+fn caller() -> i64 ensures result == 1 { return half(-3); }

@@ -2552,6 +2552,7 @@ pub struct Mod {
     sqrt_used: bool,
     ceil_used: bool,
     floor_used: bool,
+    round_used: bool,
     copysign_used: bool,
     f64_text: bool,
     pub uses_utf8_valid: bool,
@@ -2657,6 +2658,7 @@ impl Mod {
             sqrt_used: false,
             ceil_used: false,
             floor_used: false,
+            round_used: false,
             copysign_used: false,
             f64_text: false,
             uses_utf8_valid: false,
@@ -9005,19 +9007,22 @@ impl<'a> FnGen<'a> {
         if op == "/" || op == "%" {
             if !self.verified {
                 let ok = if width.signed {
-                    let c1 = self.op(format!("icmp sgt {ty} {}, 0", r.a))?;
-                    let c2 = self.op(format!("icmp sge {ty} {}, 0", l.a))?;
-                    self.op(format!("and i1 {}, {}", c1, c2))?
+                    let nonzero = self.op(format!("icmp ne {ty} {}, 0", r.a))?;
+                    let minimum = self.op(format!("icmp eq {ty} {}, {}", l.a, width.min))?;
+                    let minus_one = self.op(format!("icmp eq {ty} {}, -1", r.a))?;
+                    let overflow = self.op(format!("and i1 {minimum}, {minus_one}"))?;
+                    let safe = self.op(format!("xor i1 {overflow}, true"))?;
+                    self.op(format!("and i1 {nonzero}, {safe}"))?
                 } else {
                     self.op(format!("icmp ne {ty} {}, 0", r.a))?
                 };
                 self.guard(
                     &ok,
-                    Fail::Panic1("pruv_panic_arith", "division outside domain: need divisor > 0 and dividend >= 0".to_string()),
+                    Fail::Panic1("pruv_panic_arith", "division outside domain".to_string()),
                     false,
                 )?;
             }
-            let v = self.op(format!("{} {ty} {}, {}", if op == "/" { "udiv" } else { "urem" }, l.a, r.a))?;
+            let v = self.op(format!("{} {ty} {}, {}", match (op, width.signed) { ("/", true) => "sdiv", ("/", false) => "udiv", (_, true) => "srem", _ => "urem" }, l.a, r.a))?;
             return Ok(V::new(l.k, v));
         }
         if (op == "==" || op == "!=") && l.k == Kind::Opt {
@@ -9064,7 +9069,7 @@ impl<'a> FnGen<'a> {
     fn float_call(&mut self, call: &Call, contract: bool) -> R<Option<V>> {
         let name = call.name.as_str();
         if !matches!(name, "f64" | "f64_from_bits" | "f64_to_bits" | "f64_abs" | "f64_fract"
-            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "f64_pow" | "f64_sqrt") {
+            | "f64_is_nan" | "f64_is_infinite" | "f64_is_finite" | "f64_min" | "f64_max" | "f64_clamp" | "f64_floor" | "f64_ceil" | "f64_round" | "pruv_round_away" | "f64_pow" | "f64_sqrt") {
             return Ok(None);
         }
         let args = call.args.iter().map(|e| if contract { self.cev(e) } else { self.ev(e, false) })
@@ -9107,6 +9112,10 @@ impl<'a> FnGen<'a> {
             "f64_ceil" => {
                 self.m.ceil_used = true;
                 format!("call double @llvm.ceil.f64(double {x})")
+            }
+            "pruv_round_away" => {
+                self.m.round_used = true;
+                format!("call double @llvm.round.f64(double {x})")
             }
             "f64_floor" => {
                 self.m.floor_used = true;
@@ -9253,10 +9262,83 @@ impl<'a> FnGen<'a> {
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
         }
-        if n == "pruv_lines_count" {
+        if n == "pruv_div_ceil" {
+            let lhs = self.ev(&a[0], false)?;
+            let rhs = self.ev(&a[1], false)?;
+            let ty = lhs.k.name();
+            if !self.verified {
+                let zero = self.op(format!("icmp eq {ty} {}, 0", rhs.a))?;
+                self.guard(&zero, Fail::Panic1("pruv_panic_arith", "division outside domain".into()), true)?;
+            }
+            let q = self.op(format!("udiv {ty} {}, {}", lhs.a, rhs.a))?;
+            let r = self.op(format!("urem {ty} {}, {}", lhs.a, rhs.a))?;
+            let more = self.op(format!("icmp ne {ty} {r}, 0"))?;
+            let increment = self.op(format!("zext i1 {more} to {ty}"))?;
+            let result = self.op(format!("add nuw {ty} {q}, {increment}"))?;
+            return Ok(V::new(lhs.k, result));
+        }
+        if matches!(n, "pruv_slice_sum" | "pruv_slice_count") {
+            let arr = self.ev(&a[0], false)?;
+            if n == "pruv_slice_count" { return Ok(V::new(vkind("usize"), arr.b)); }
+            let entry = self.cur.clone();
+            let check = self.label("sumcheck");
+            let body = self.label("sumitem");
+            let advance = self.label("sumadvance");
+            let done = self.label("sumdone");
+            let next = self.tmp();
+            let total = self.tmp();
+            self.br(&check)?;
+            self.place(&check);
+            let i = self.op(format!("phi i64 [0, %{entry}], [{next}, %{advance}]"))?;
+            let acc = self.op(format!("phi i64 [0, %{entry}], [{total}, %{advance}]"))?;
+            let more = self.op(format!("icmp ult i64 {i}, {}", arr.b))?;
+            self.condbr(&more, &body, &done)?;
+            self.place(&body);
+            let lt = elem_ir(&arr);
+            let pointer = self.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {i}", arr.a))?;
+            let raw = self.op(format!("load {lt}, ptr {pointer}"))?;
+            let item = if lt == "i64" { raw } else {
+                let ext = if buffer_layout(&arr).starts_with('i') { "sext" } else { "zext" };
+                self.op(format!("{ext} {lt} {raw} to i64"))?
+            };
+            let value = if self.verified { self.op(format!("add nsw i64 {acc}, {item}"))? }
+                else { self.checked("i64", "sadd", "+", &acc, &item)? };
+            self.br(&advance)?;
+            self.place(&advance);
+            self.ins(format!("{total} = add i64 {value}, 0"))?;
+            self.ins(format!("{next} = add i64 {i}, 1"))?;
+            self.br(&check)?;
+            self.place(&done);
+            return Ok(V::new(Kind::I64, acc));
+        }
+        if matches!(n, "pruv_starts_with" | "pruv_ends_with") {
+            let v = self.ev(&a[0], false)?;
+            let (text, len) = self.string_bytes(v)?;
+            let p = self.ev(&a[1], false)?;
+            let (pat, plen) = self.string_bytes(p)?;
+            let fits = self.op(format!("icmp ule i64 {plen}, {len}"))?;
+            let empty = self.op(format!("icmp eq i64 {plen}, 0"))?;
+            let nonempty = self.op(format!("icmp ne i64 {plen}, 0"))?;
+            let compare = self.op(format!("and i1 {fits}, {nonempty}"))?;
+            let start = self.cur.clone();
+            let bytes = self.label("affixbytes");
+            let done = self.label("affixdone");
+            self.condbr(&compare, &bytes, &done)?;
+            self.place(&bytes);
+            let data = if n == "pruv_starts_with" { text } else {
+                let offset = self.op(format!("sub nuw i64 {len}, {plen}"))?;
+                self.op(format!("getelementptr inbounds i8, ptr {text}, i64 {offset}"))?
+            };
+            let same = self.eqr_mem(&data, &pat, &plen, 1)?;
+            self.br(&done)?;
+            self.place(&done);
+            let result = self.op(format!("phi i1 [{empty}, %{start}], [{same}, %{bytes}]"))?;
+            return Ok(V::new(Kind::I1, result));
+        }
+        if matches!(n, "pruv_lines_count" | "pruv_utf16_count") {
             let v = self.ev(&a[0], false)?;
             let (data, len) = self.string_bytes(v)?;
-            let count = self.op(format!("call i64 @pruv_lines_count(ptr {data}, i64 {len})"))?;
+            let count = self.op(format!("call i64 @{n}(ptr {data}, i64 {len})"))?;
             return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), count));
         }
         if n.starts_with("pruv_split_") && n.ends_with("_lines") {
@@ -9839,7 +9921,7 @@ impl<'a> FnGen<'a> {
             }
             return Ok(V::unit());
         }
-        if matches!(n, "copy_range" | "copy_within") {
+        if matches!(n, "copy_range" | "copy_within" | "pruv_copy_slices") {
             let target = match arg(a, 0)? {
                 Expr::InoutArg(ia) => ia.expr.as_ref(),
                 other => other,
@@ -9860,7 +9942,29 @@ impl<'a> FnGen<'a> {
             let within = n == "copy_within";
             // LG5: a copy_range whose source is the destination place reuses its loaded view and copies by memmove
             let overlap = within || crate::check::same_place(target, arg(a, 2)?);
-            let (sv, jv, cnt) = if within {
+            let (sv, jv, cnt) = if n == "pruv_copy_slices" {
+                let end = self.ev(&a[2], false)?;
+                let count = self.op(format!("sub i64 {}, {}", end.a, iv.a))?;
+                if !self.verified {
+                    let valid_dst = self.op(format!("icmp ule i64 {}, {}", iv.a, end.a))?;
+                    let dst_end = self.op(format!("icmp ule i64 {}, {}", end.a, dv.b))?;
+                    let ok = self.op(format!("and i1 {valid_dst}, {dst_end}"))?;
+                    self.guard(&ok, Fail::Oob(iv.a.clone(), dv.b.clone()), false)?;
+                }
+                let src = self.ev(&a[3], false)?;
+                let start = self.ev(&a[4], false)?;
+                let limit = self.ev(&a[5], false)?;
+                if !self.verified {
+                    let valid_src = self.op(format!("icmp ule i64 {}, {}", start.a, limit.a))?;
+                    let src_end = self.op(format!("icmp ule i64 {}, {}", limit.a, src.b))?;
+                    let size = self.op(format!("sub i64 {}, {}", limit.a, start.a))?;
+                    let equal = self.op(format!("icmp eq i64 {size}, {count}"))?;
+                    let ok = self.op(format!("and i1 {valid_src}, {src_end}"))?;
+                    let ok = self.op(format!("and i1 {ok}, {equal}"))?;
+                    self.guard(&ok, Fail::Oob(start.a.clone(), src.b.clone()), false)?;
+                }
+                (src, start, V::new(vkind("usize"), count))
+            } else if within {
                 (dv.clone(), self.ev(arg(a, 2)?, false)?, self.ev(arg(a, 3)?, false)?)
             } else if overlap {
                 (dv.clone(), self.ev(arg(a, 3)?, false)?, self.ev(arg(a, 4)?, false)?)
@@ -9870,7 +9974,7 @@ impl<'a> FnGen<'a> {
             if dv.k != Kind::Arr || sv.k != Kind::Arr {
                 return Err(format!("{}{n}:{}:{}:operand", CPR_DIAG_TAG, e.line, e.col));
             }
-            if !self.verified {
+            if !self.verified && n != "pruv_copy_slices" {
                 // P13i2a.audit-1: the destination check (i < 0 || n < 0 || i > len(dst) - n) reports (i, len(dst)),
                 // then the source check (j < 0 || j > len(src) - n) reports (j, len(src))
                 let ta = self.op(format!("sub i64 {}, {}", dv.b, cnt.a))?;
@@ -12708,6 +12812,22 @@ impl<'a> FnGen<'a> {
                     };
                     let v = self.checked("i128", name, op, &l.a, &r.a)?;
                     return Ok(V::new(Kind::I128, v));
+                }
+                if matches!(op, "@div" | "@rem") {
+                    let width = x.ty.as_deref().and_then(crate::intwidth::of).ok_or("missing signed division width")?;
+                    for operand in [&l, &r] {
+                        let offset = self.op(format!("sub i128 {}, {}", operand.a, width.min))?;
+                        let fits = self.op(format!("icmp ule i128 {offset}, {}", width.max - width.min))?;
+                        self.guard(&fits, Fail::Panic1("pruv_panic_undefined", "division operand outside domain".into()), false)?;
+                    }
+                    let zero = self.op(format!("icmp eq i128 {}, 0", r.a))?;
+                    self.guard(&zero, Fail::Panic1("pruv_panic_undefined", "division by zero".into()), true)?;
+                    let min = self.op(format!("icmp eq i128 {}, {}", l.a, width.min))?;
+                    let neg_one = self.op(format!("icmp eq i128 {}, -1", r.a))?;
+                    let overflow = self.op(format!("and i1 {min}, {neg_one}"))?;
+                    self.guard(&overflow, Fail::Panic1("pruv_panic_undefined", "signed division overflow".into()), true)?;
+                    let inst = if op == "@div" { "sdiv" } else { "srem" };
+                    return Ok(V::new(Kind::I128, self.op(format!("{inst} i128 {}, {}", l.a, r.a))?));
                 }
                 if op == "/" || op == "%" {
                     let func = if op == "/" { "pruv_cdiv" } else { "pruv_crem" };
@@ -17552,6 +17672,7 @@ fn gen_llvm_body(
     if m.ceil_used {
         chunks.push("declare double @llvm.ceil.f64(double)".into());
     }
+    if m.round_used { chunks.push("declare double @llvm.round.f64(double)".into()); }
     if m.floor_used {
         chunks.push("declare double @llvm.floor.f64(double)".into());
     }
@@ -17583,6 +17704,9 @@ fn gen_llvm_body(
         // R-6e-10d: the runtime flushes the Rust host's stdout (PRUV_RUST_ALLOCATOR) and every C stream first.
         chunks.push(format!("{write_decl}\ndeclare void @pruv_stop_flush_v1()\ndeclare void @exit(i32) noreturn\n\
             define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call void @pruv_stop_flush_v1()\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
+    }
+    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_utf16_count")) {
+        chunks.push(include_str!("utf16_count.ll").to_string());
     }
     if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_lines_")) {
         chunks.push(include_str!("lines.ll").to_string());
