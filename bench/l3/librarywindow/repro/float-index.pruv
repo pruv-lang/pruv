@@ -1,0 +1,7 @@
+// A bounded, nonnegative integral row coordinate converted directly to an index.
+pub fn row_index(row: f64) -> usize
+  requires row >= 0.0 && row <= 4095.0
+  ensures result <= 4095
+{
+    return usize(f64_floor(row));
+}

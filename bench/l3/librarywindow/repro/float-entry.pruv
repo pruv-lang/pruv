@@ -1,0 +1,12 @@
+// Positive control for the mixed scalar, enum, option and owned vector entry shape.
+pub enum LayoutMode { List, Grid }
+
+pub fn singleton(row: f64, cols: usize, mode: LayoutMode, focus: Option<usize>) -> Vec<usize> ! alloc
+  requires row >= 0.0 && row <= 4095.0
+  requires cols > 0 && cols <= 32
+  ensures len(result) == 1 && result[0] == cols
+{
+    let mut out: Vec<usize> = vec_new::<usize>();
+    vec_insert::<usize>(inout out, 0, cols);
+    return move out;
+}
