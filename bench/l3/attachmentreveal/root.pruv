@@ -1,0 +1,21 @@
+pub fn displacement(item_left: f64, item_right: f64, item_width: f64, box_left: f64, box_right: f64, box_width: f64) -> f64
+    ensures (item_right > box_right + 1.0 || item_width > box_width) && f64_is_nan(item_right - box_right) ==> f64_is_nan(result)
+    ensures (item_right > box_right + 1.0 || item_width > box_width) && !f64_is_nan(item_right - box_right) ==> f64_to_bits(result) == f64_to_bits(item_right - box_right)
+    ensures !(item_right > box_right + 1.0 || item_width > box_width) && item_left < box_left - 1.0 && f64_is_nan(item_left - box_left) ==> f64_is_nan(result)
+    ensures !(item_right > box_right + 1.0 || item_width > box_width) && item_left < box_left - 1.0 && !f64_is_nan(item_left - box_left) ==> f64_to_bits(result) == f64_to_bits(item_left - box_left)
+    ensures !(item_right > box_right + 1.0 || item_width > box_width) && !(item_left < box_left - 1.0) ==> f64_to_bits(result) == f64_to_bits(0.0)
+{
+    if item_right > box_right + 1.0 || item_width > box_width {
+        return item_right - box_right;
+    } else if item_left < box_left - 1.0 {
+        return item_left - box_left;
+    } else {
+        return 0.0;
+    }
+}
+
+pub fn should_scroll(delta: f64) -> bool
+    ensures result == (f64_abs(delta) > 1.0)
+{
+    return f64_abs(delta) > 1.0;
+}
