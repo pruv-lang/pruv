@@ -1,0 +1,77 @@
+// Lair's completion guard permits only ECMAScript whitespace and eight punctuation bytes.
+// Inspect the UTF-8 encoding of the scalar at i, consuming it only if it is permitted.
+fn tail_width(text: [u8], i: usize) -> usize
+  requires i < len(text)
+  ensures result <= 3 && result <= len(text) - i
+  ensures text[i] < 128 ==> ((result == 1) ==
+    ((9 <= text[i] && text[i] <= 13) || text[i] == 32 || text[i] == 34 ||
+     text[i] == 39 || text[i] == 41 || text[i] == 44 || text[i] == 59 ||
+     text[i] == 93 || text[i] == 96 || text[i] == 125))
+  ensures text[i] < 128 ==> result <= 1
+  ensures result == 2 ==> text[i + 1] >= 128
+  ensures result == 3 ==> text[i + 1] >= 128 && text[i + 2] >= 128
+{
+  let first: u8 = text[i];
+  if (9 <= first && first <= 13) || first == 32 || first == 34 || first == 39 ||
+     first == 41 || first == 44 || first == 59 || first == 93 || first == 96 ||
+     first == 125 { return 1; }
+  if first < 128 || i + 1 >= len(text) { return 0; }
+  let second: u8 = text[i + 1];
+  if first == 194 && second == 160 { return 2; } // NBSP
+  if i + 2 >= len(text) { return 0; }
+  let third: u8 = text[i + 2];
+  if first == 225 && second == 154 && third == 128 { return 3; } // Ogham space mark
+  if first == 226 && second == 128 &&
+     ((128 <= third && third <= 138) || third == 168 || third == 169 || third == 175) { return 3; }
+  if first == 226 && second == 129 && third == 159 { return 3; } // Medium mathematical space
+  if first == 227 && second == 128 && third == 128 { return 3; } // Ideographic space
+  if first == 239 && second == 187 && third == 191 { return 3; } // BOM
+  return 0;
+}
+
+pub fn completion_tail(text: str) -> bool
+  ensures len(text) == 0 ==> result
+  ensures result ==> (forall k in 0..len(text):
+    text[k] < 128 ==> ((9 <= text[k] && text[k] <= 13) || text[k] == 32 ||
+    text[k] == 34 || text[k] == 39 || text[k] == 41 || text[k] == 44 ||
+    text[k] == 59 || text[k] == 93 || text[k] == 96 || text[k] == 125))
+  ensures (forall k in 0..len(text): (9 <= text[k] && text[k] <= 13) || text[k] == 32 ||
+    text[k] == 34 || text[k] == 39 || text[k] == 41 || text[k] == 44 ||
+    text[k] == 59 || text[k] == 93 || text[k] == 96 || text[k] == 125) ==> result
+{
+  let bytes: ref [u8] = str_bytes(text);
+  let mut i: usize = 0;
+  while i < len(bytes)
+    invariant i <= len(text)
+    invariant forall k in 0..i64(i):
+      text[k] < 128 ==> ((9 <= text[k] && text[k] <= 13) || text[k] == 32 ||
+      text[k] == 34 || text[k] == 39 || text[k] == 41 || text[k] == 44 ||
+      text[k] == 59 || text[k] == 93 || text[k] == 96 || text[k] == 125)
+    decreases len(text) - i
+  {
+    let width: usize = tail_width(bytes, i);
+    if width == 0 { return false; }
+    i = i + width;
+  }
+  return true;
+}
+
+pub fn line_breaks(text: str) -> usize
+  ensures result <= len(text)
+  ensures result == count(k in 0..len(text): text[k] == 10)
+  ensures len(text) == 0 ==> result == 0
+  ensures len(text) == 1 && text[0] == 10 ==> result == 1
+{
+  let bytes: ref [u8] = str_bytes(text);
+  let mut i: usize = 0;
+  let mut count_lf: usize = 0;
+  while i < len(bytes)
+    invariant i <= len(text) && count_lf <= i
+    invariant count_lf == count(k in 0..i64(i): text[k] == 10)
+    decreases len(text) - i
+  {
+    if bytes[i] == 10 { count_lf = count_lf + 1; }
+    i = i + 1;
+  }
+  return count_lf;
+}
