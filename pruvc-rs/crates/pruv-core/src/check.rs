@@ -8556,6 +8556,14 @@ impl Checker {
         Ok(GType::fixed_with_len(el, n))
     }
 
+    fn text_position(&mut self, arg: &mut Expr, scope: &Scope, contract: bool) -> Res<()> {
+        let ty = self.expr(arg, scope, contract)?;
+        if ty.to_key() != "usize" {
+            self.check_expected_type(arg, &i64t(), None, ty)?;
+        }
+        Ok(())
+    }
+
     /// P3: an index is i64 or any unsigned scalar integer (`u8`..`usize`); a literal index stays i64.
     fn expect_index(&mut self, e: &mut Expr, scope: &Scope, contract: bool) -> Res<GType> {
         if bare_lit(e) {
@@ -11752,8 +11760,9 @@ impl Checker {
                 }
                 return Ok(boolt());
             }
-            "pruv_lines_count" | "pruv_utf16_count" => {
-                arity(1)?;
+            "pruv_lines_count" | "pruv_utf16_count" | "pruv_matches_count" | "pruv_rfind_char" => {
+                let pattern = matches!(n.as_str(), "pruv_matches_count" | "pruv_rfind_char");
+                arity(if pattern { 2 } else { 1 })?;
                 if c {
                     return Err(terr(line, col, "contract_call", "lines().count() is a code iterator consumer", ""));
                 }
@@ -11767,7 +11776,10 @@ impl Checker {
                         return Err(terr(line, col, "type_mismatch", "lines requires a text receiver", ""));
                     }
                 }
-                return Ok(GType::new("usize", vec![]));
+                if pattern {
+                    self.expect(&mut e.args[1], &GType::from_key("char"), scope, c, None)?;
+                }
+                return Ok(GType::from_key(if n == "pruv_rfind_char" { "option<usize>" } else { "usize" }));
             }
             name if name.starts_with("pruv_split_") => {
                 let text = self.text_expr(&mut e.args[0], scope, c)?;
@@ -11815,7 +11827,7 @@ impl Checker {
                     return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
                         format!("expected str, found {}", tn(&sty)), ""));
                 }
-                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                self.text_position(&mut e.args[1], scope, c)?;
                 return Ok(boolt());
             }
             // P2: pure i64 bit operation, allowed in code and contracts
@@ -12263,7 +12275,9 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if i == 1 && n == "string_contains_text" && cat.is_some()
+                    if n == "string_with_capacity" && cat.is_some() {
+                        self.text_position(arg, scope, c)?;
+                    } else if i == 1 && matches!(n.as_str(), "string_contains_text" | "string_replace") && cat.is_some()
                     {
                         // Choose Pattern from the checked expression, including casts and value branches.
                         if matches!(arg, Expr::StrLit(_)) || matches!(arg, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char")) {
@@ -12271,7 +12285,7 @@ impl Checker {
                         } else {
                             let actual = self.text_expr(arg, scope, c)?;
                             if actual.to_key() == "char" {
-                                e.name = "string_contains_char".into();
+                                if n == "string_contains_text" { e.name = "string_contains_char".into(); }
                             } else if !(actual.to_key() == "string" && string_place(arg)) {
                                 self.check_expected_type(arg, &want, None, actual)?;
                             }

@@ -4549,6 +4549,41 @@ impl<'a> FnVerifier<'a> {
                 let part = z.and(&[k.ge_i(0), k.lt(&pat.n)]).implies(&same);
                 return Ok(Val::Bool(z.and(&[pat.n.le(&text.n), z.forall(&[k], &part, &[])])));
             }
+            "pruv_rfind_char" | "pruv_matches_count" => {
+                let text = arg(0)?.try_arr()?;
+                let scalar = arg(1)?.try_ast()?;
+                let z = &self.z;
+                let width = z.ite(&scalar.lt_i(128), &z.int(1), &z.ite(&scalar.lt_i(2048), &z.int(2),
+                    &z.ite(&scalar.lt_i(65536), &z.int(3), &z.int(4))));
+                let matches_at = |at: &Ast| {
+                    let digit = |shift: i64| scalar.div(&z.int(1 << shift)).modulo(&z.int(64));
+                    let lead = z.ite(&width.eq(&z.int(1)), scalar,
+                        &z.ite(&width.eq(&z.int(2)), &digit(6).add_i(192),
+                            &z.ite(&width.eq(&z.int(3)), &digit(12).add_i(224), &digit(18).add_i(240))));
+                    let mut facts = vec![at.ge_i(0), at.add(&width).le(&text.n), text.a.select(at).eq(&lead)];
+                    for offset in 1..4 {
+                        let byte = z.ite(&width.eq(&z.int(offset + 1)), &digit(0),
+                            &z.ite(&width.eq(&z.int(offset + 2)), &digit(6), &digit(12))).add_i(128);
+                        facts.push(width.gt_i(offset).implies(&text.a.select(&at.add_i(offset)).eq(&byte)));
+                    }
+                    z.and(&facts)
+                };
+                if n == "pruv_matches_count" {
+                    let count = z.fresh_int_const("matches_count");
+                    self.assume(st, g, z.and(&[count.ge_i(0), count.le(&text.n.div(&width)),
+                        matches_at(&z.int(0)).implies(&count.gt_i(0))]));
+                    return Ok(Val::Int(count));
+                }
+                let last = z.fresh_int_const("last_match");
+                let k = z.fresh_int_const("candidate");
+                let found = last.ge_i(0);
+                self.assume(st, g, z.and(&[last.ge_i(-1), found.implies(&matches_at(&last)),
+                    found.implies(&self.str_boundary(text, &last)),
+                    z.forall(std::slice::from_ref(&k), &matches_at(&k).implies(&k.le(&last)), &[])]));
+                let ty = self.t(x.ty.as_deref()).ok_or("missing rfind result type")?;
+                let opt = self.model.opt(Some(&ty))?;
+                return Ok(Val::Dt(z.ite(&found, &opt.some.apply1(&last), &opt.none), ty));
+            }
             "pruv_lines_count" | "pruv_utf16_count" => {
                 let text = arg(0)?.try_arr()?;
                 let z = &self.z;
@@ -7142,14 +7177,18 @@ impl<'a> FnVerifier<'a> {
             }
             "string_replace" => {
                 let text = argv(0)?.try_arr()?;
-                let pat = argv(1)?.try_arr()?;
+                let width = if crate::infer::expr_ty(&x.args[1]).map(String::as_str) == Some("char") {
+                    let c = argv(1)?.try_ast()?;
+                    z.ite(&c.lt_i(128), &z.int(1), &z.ite(&c.lt_i(2048), &z.int(2),
+                        &z.ite(&c.lt_i(65536), &z.int(3), &z.int(4))))
+                } else { argv(1)?.try_arr()?.n.clone() };
                 let to = argv(2)?.try_arr()?;
                 // A nonempty pattern consumes its own width per match. An empty pattern matches
                 // on scalar boundaries, of which there are at most byte length plus one.
                 let count = self.fresh_int("replace_count");
-                let limit = z.ite(&pat.n.eq(&z.int(0)), &text.n.add_i(1), &text.n.div(&pat.n));
+                let limit = z.ite(&width.eq(&z.int(0)), &text.n.add_i(1), &text.n.div(&width));
                 self.assume(st, g, z.and(&[count.ge_i(0), count.le(&limit)]));
-                let total = text.n.add(&count.mul(&to.n.sub(&pat.n)));
+                let total = text.n.add(&count.mul(&to.n.sub(&width)));
                 if code {
                     self.prove_core(st, g, &total.le_i(MAX_LEN), pos(e), "call_requires", &what, None);
                 }

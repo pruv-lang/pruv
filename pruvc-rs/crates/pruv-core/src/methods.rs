@@ -402,18 +402,23 @@ impl Resolver<'_> {
                     }
                 }
                 if c.name.strip_prefix(METHOD_CALL) == Some("count") && c.args.len() == 1 && c.targs.is_none() {
-                    if let Expr::Call(lines) = &mut c.args[0] {
-                        if matches!(lines.name.strip_prefix(METHOD_CALL), Some("lines" | "encode_utf16")) && lines.args.len() == 1 && lines.targs.is_none() {
-                            self.expr(&mut lines.args[0], scopes)?;
-                        }
-                        if matches!(lines.name.strip_prefix(METHOD_CALL), Some("lines" | "encode_utf16")) && lines.args.len() == 1
-                            && lines.targs.is_none() && self.value_type(&lines.args[0], scopes).is_some_and(|key| {
+                    if let Expr::Call(iter) = &mut c.args[0] {
+                        let op = iter.name.strip_prefix(METHOD_CALL);
+                        let consumer = match (op, iter.args.len()) {
+                            (Some("matches"), 2) => Some("pruv_matches_count"),
+                            (Some("lines"), 1) => Some("pruv_lines_count"),
+                            (Some("encode_utf16"), 1) => Some("pruv_utf16_count"),
+                            _ => None,
+                        };
+                        if let Some(consumer) = consumer.filter(|_| iter.targs.is_none()) {
+                            self.expr(&mut iter.args[0], scopes)?;
+                            if self.value_type(&iter.args[0], scopes).is_some_and(|key| {
                                 let ty = GType::from_key(&key);
                                 ty == GType::str() || ty.view_base() == Some(&GType::str()) || ty.name == "string"
-                            })
-                        {
-                            c.name = if lines.name.strip_prefix(METHOD_CALL) == Some("lines") { "pruv_lines_count" } else { "pruv_utf16_count" }.into();
-                            c.args[0] = lines.args[0].clone();
+                            }) {
+                                c.name = consumer.into();
+                                c.args = iter.args.clone();
+                            }
                         }
                     }
                 }
@@ -455,6 +460,7 @@ impl Resolver<'_> {
                     if matches!(owner.name.as_str(), "str" | "String" | "string") || owner.view_base() == Some(&GType::str()) {
                         let op = match m.as_str() {
                             "replace" => Some("string_replace"),
+                            "rfind" => Some("pruv_rfind_char"),
                             "contains" => Some("string_contains_text"),
                             "starts_with" => Some("pruv_starts_with"),
                             "ends_with" => Some("pruv_ends_with"),

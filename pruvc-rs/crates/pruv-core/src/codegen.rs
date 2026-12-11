@@ -6822,6 +6822,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let key = self.borrowed_map_key(&x.args[1])?;
             return Ok(format!("({map}).get({key}).copied()"));
         }
+        if x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let n = self.e(&x.args[0])?;
+            if self.verified { return Ok(format!("::std::string::String::with_capacity({n})")); }
+            return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("string_with_capacity", "0 <= n && n <= 2^40"); }} ::std::string::String::with_capacity(n) }}"#));
+        }
         if x.name == "set_new" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::collections::HashSet::<{}>::new()", rty_g(&low[0], false)));
@@ -7040,10 +7046,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
                 "string_replace" => {
-                    let pat = self.arr_ref(&x.args[1])?;
+                    let is_char = expr_ty(&x.args[1]).as_deref() == Some("char");
+                    let (pat, ty, width) = if is_char {
+                        (self.e(&x.args[1])?, "char", "pruv_p.len_utf8()")
+                    } else {
+                        (self.arr_ref(&x.args[1])?, "&str", "pruv_p.len()")
+                    };
                     let to = self.arr_ref(&x.args[2])?;
-                    if self.verified { return Ok(format!("({text}).replace(&({pat})[..], {to})")); }
-                    return Ok(format!(r#"{{ let pruv_t: &str = {text}; let pruv_p: &str = {pat}; let pruv_r: &str = {to}; if pruv_r.len() > pruv_p.len() {{ let count = pruv_t.matches(pruv_p).count() as u64; if (pruv_t.len() as u64).saturating_add(count.saturating_mul((pruv_r.len() - pruv_p.len()) as u64)) > (1u64 << 40) {{ pruv_g6_req("string_replace", "total length <= 2^40"); }} }} pruv_t.replace(pruv_p, pruv_r) }}"#));
+                    if self.verified {
+                        if is_char { return Ok(format!("({text}).replace({pat}, {to})")); }
+                        return Ok(format!("({text}).replace(&({pat})[..], {to})"));
+                    }
+                    return Ok(format!(r#"{{ let pruv_t: &str = {text}; let pruv_p: {ty} = {pat}; let pruv_r: &str = {to}; if pruv_r.len() > {width} {{ let count = pruv_t.matches(pruv_p).count() as u64; if (pruv_t.len() as u64).saturating_add(count.saturating_mul((pruv_r.len() - {width}) as u64)) > (1u64 << 40) {{ pruv_g6_req("string_replace", "total length <= 2^40"); }} }} pruv_t.replace(pruv_p, pruv_r) }}"#));
                 }
                 "string_contains_text" => format!("contains(&({})[..])", self.arr_ref(&x.args[1])?),
                 "string_contains_char" => format!("contains({})", self.e(&x.args[1])?),
@@ -8323,6 +8337,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let pattern = self.borrowed_value(&a[1])?;
                     return Ok(format!("({text}).{op}(&({pattern})[..])"));
                 }
+                if matches!(n, "pruv_matches_count" | "pruv_rfind_char") {
+                    let text = self.borrowed_value(&a[0])?;
+                    let pattern = self.e(&a[1])?;
+                    return Ok(if n == "pruv_matches_count" { format!("({text}).matches({pattern}).count()") }
+                        else { format!("({text}).rfind({pattern})") });
+                }
                 if n == "pruv_utf16_count" {
                     return Ok(format!("({}).encode_utf16().count()", self.borrowed_value(&a[0])?));
                 }
@@ -8521,6 +8541,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.arr_ref(arg(a, 0)?)?
                     };
                     let i0 = self.e(arg(a, 1)?)?;
+                    if expr_ty(&a[1]).as_deref() == Some("usize") { return Ok(format!("({s0}).is_char_boundary({i0})")); }
                     return Ok(format!("pruv_str_boundary({}, {})", s0, i0));
                 }
                 if n == "floor_char_boundary" {

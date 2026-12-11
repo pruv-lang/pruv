@@ -15,3 +15,30 @@ pub fn normalized(text: str) -> String ! alloc
 {
   return text.replace("\r\n", "\n");
 }
+
+fn pattern(k: usize) -> char {
+  if k == 0 { return 'a'; }
+  if k == 1 { return '🦀'; }
+  if k == 2 { return 'é'; }
+  if k == 3 { return '東'; }
+  if k == 4 { return '\0'; }
+  return 'x';
+}
+
+pub fn replace_char(text: str, k: usize, to: str) -> String ! alloc
+  requires len(text) <= 64 && len(to) <= 64
+{ return text.replace(pattern(k), to); }
+
+pub fn last_char(text: str, k: usize) -> Option<usize>
+{ return text.rfind(pattern(k)); }
+
+pub fn count_char(text: str, k: usize) -> usize
+  ensures result <= usize(len(text))
+{ return text.matches(pattern(k)).count(); }
+
+pub fn boundary_at(text: str, i: usize) -> bool
+{ return is_char_boundary(text, i); }
+
+pub fn empty_buffer(n: usize) -> String ! alloc requires n <= 64
+  ensures len(result) == 0
+{ return string_with_capacity(n); }

@@ -9335,6 +9335,22 @@ impl<'a> FnGen<'a> {
             let result = self.op(format!("phi i1 [{empty}, %{start}], [{same}, %{bytes}]"))?;
             return Ok(V::new(Kind::I1, result));
         }
+        if matches!(n, "pruv_matches_count" | "pruv_rfind_char") {
+            let text = self.ev_text_view(&a[0])?;
+            let scalar = self.ev(&a[1], false)?;
+            let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
+            let pat = self.g6_out("[4 x i8]");
+            self.encode_char(&wide, &pat)?;
+            let width = self.utf8_char(&pat, true)?.a;
+            let op = n.trim_start_matches("pruv_");
+            let result = self.op(format!("call i64 @pruv_text_{op}(ptr {}, i64 {}, ptr {pat}, i64 {width})", text.a, text.b))?;
+            if n == "pruv_matches_count" { return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), result)); }
+            let ty = need_ty(&e.ty)?;
+            let tag = self.op(format!("icmp sge i64 {result}, 0"))?;
+            let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", &tag)?;
+            let value = self.put(&tagged, ty, 1, &V::new(vkind("usize"), result), "usize", false)?;
+            return Ok(V::agg(value, ty));
+        }
         if matches!(n, "pruv_lines_count" | "pruv_utf16_count") {
             let v = self.ev(&a[0], false)?;
             let (data, len) = self.string_bytes(v)?;
@@ -10530,7 +10546,7 @@ impl<'a> FnGen<'a> {
         if matches!(n, "string_replace" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
             let (p, nbytes) = (text.a, text.b);
-            let (pat, width) = if matches!(n, "string_contains_char" | "string_trim_char") {
+            let (pat, width) = if expr_ty(&e.args[1]).as_deref() == Some("char") {
                 let scalar = self.ev(arg(&e.args, 1)?, false)?;
                 let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
                 let bytes = self.g6_out("[4 x i8]");

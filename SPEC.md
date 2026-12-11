@@ -763,7 +763,13 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   `str` values and returns owned UTF-8 text. It replaces non-overlapping matches from left to right.
   An empty pattern inserts `to` at every Unicode scalar boundary, including the start and end.
   Callers prove the result fits the collection limit of 2^40 bytes. Replacing a pattern with a
-  shorter or equal-length string meets this obligation for every input.
+  shorter or equal-length string meets this obligation for every input. The pattern may also
+  be a Unicode scalar (`char`), whose width is its UTF-8 encoded length.
+  On borrowed text, `s.rfind(c)` returns the last matching byte offset as `Option<usize>`.
+  A successful offset starts a scalar. `s.matches(c).count()` returns a `usize` no larger
+  than the text byte length divided by the scalar width. Both searches borrow the input.
+  `is_char_boundary` accepts an i64 or usize byte offset. `string_with_capacity` accepts
+  either integer type with the same collection-size obligation.
   [Runtime and proof](tests/spec/lang39_replace.pruv), [wrong pattern](tests/must_reject/lang39_replace_type.pruv),
   [missing effect](tests/spec/lang39_replace_effect.pruv).
   `s.contains(pat) -> bool` accepts a `str` or a `char` pattern and searches without allocating.
