@@ -387,6 +387,22 @@ impl Resolver<'_> {
                         }
                     }
                 }
+                if c.name.strip_prefix(METHOD_CALL) == Some("count") && c.args.len() == 1 && c.targs.is_none() {
+                    if let Expr::Call(lines) = &mut c.args[0] {
+                        if lines.name.strip_prefix(METHOD_CALL) == Some("lines") && lines.args.len() == 1 && lines.targs.is_none() {
+                            self.expr(&mut lines.args[0], scopes)?;
+                        }
+                        if lines.name.strip_prefix(METHOD_CALL) == Some("lines") && lines.args.len() == 1
+                            && lines.targs.is_none() && self.value_type(&lines.args[0], scopes).is_some_and(|key| {
+                                let ty = GType::from_key(&key);
+                                ty == GType::str() || ty.view_base() == Some(&GType::str()) || ty.name == "string"
+                            })
+                        {
+                            c.name = "pruv_lines_count".into();
+                            c.args[0] = lines.args[0].clone();
+                        }
+                    }
+                }
                 let value_match = crate::ast::ValueMatch::matches(c) && !c.args.is_empty();
                 let n = if value_match { 1 } else { c.args.len() };
                 for a in c.args[..n].iter_mut() {
@@ -400,16 +416,17 @@ impl Resolver<'_> {
                             "bind the value with `let x: T = ..;` first"));
                     };
                     // SD-LANG-37 (R-6g4-7): `a.truncate(n)` on an array place is `arr_truncate(inout a, n)`
-                    if m == "truncate" && crate::typeinfo::is_array_name(&ty) && Self::is_place(&c.args[0])
-                        && !self.fn_ret.contains_key("arr_truncate")
+                    let fill = m == "fill" && GType::from_key(&ty).is_array();
+                    let truncate = m == "truncate" && crate::typeinfo::is_array_name(&ty) && !self.fn_ret.contains_key("arr_truncate");
+                    if (fill || truncate) && Self::is_place(&c.args[0])
                     {
                         if c.targs.is_some() {
-                            return Err(terr(c.line, c.col, "arity", ".truncate takes no type arguments".to_string(), ""));
+                            return Err(terr(c.line, c.col, "arity", format!(".{m} takes no type arguments"), ""));
                         }
                         let r = c.args[0].clone();
                         c.args[0] = Expr::InoutArg(InoutArg { line: r.line(), col: r.col(),
-                            expr: Box::new(r), ty: None, post_refine: Vec::new() });
-                        c.name = "arr_truncate".to_string();
+                            expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() });
+                        c.name = if m == "fill" { "pruv_slice_fill" } else { "arr_truncate" }.into();
                         return Ok(());
                     }
                     let owner = GType::from_key(&ty);
@@ -453,7 +470,7 @@ impl Resolver<'_> {
                             let index = Expr::Index(Index { line, col, ty: None,
                                 array: Box::new(receiver.clone()), index: Box::new(arg.clone()) });
                             *arg = Expr::InoutArg(InoutArg { line, col, expr: Box::new(index),
-                                ty: None, post_refine: Vec::new() });
+                                ty: None, fill_range: None, post_refine: Vec::new() });
                         }
                         return Ok(());
                     }
@@ -465,7 +482,7 @@ impl Resolver<'_> {
                         }
                         let r = c.args[0].clone();
                         c.args[0] = Expr::InoutArg(InoutArg { line: r.line(), col: r.col(),
-                            expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                            expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() });
                         c.name = format!("vec_{m}");
                         let local = format!("{}::{}", self.cur_mod, c.name);
                         if self.fn_ret.contains_key(&local) {
@@ -489,7 +506,7 @@ impl Resolver<'_> {
                                 let r = c.args[0].clone();
                                 let (line, col) = (r.line(), r.col());
                                 if recv == Receiver::Inout {
-                                    c.args[0] = Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, post_refine: Vec::new() });
+                                    c.args[0] = Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() });
                                 } else if recv == Receiver::Take {
                                     if let Expr::Var(v) = &r {
                                         c.args[0] = Expr::Move(Move { line, col, name: v.name.clone(), fields: vec![], ty: None });
@@ -532,7 +549,7 @@ impl Resolver<'_> {
                             "bind the value with `let mut x: T = ..;` and call the method on x"));
                     }
                     c.args[0] = match recv {
-                        Receiver::Inout => Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, post_refine: Vec::new() }),
+                        Receiver::Inout => Expr::InoutArg(InoutArg { line, col, expr: Box::new(r), ty: None, fill_range: None, post_refine: Vec::new() }),
                         Receiver::Take if Self::is_place(&r) => {
                             let mut path = Vec::new();
                             let mut cur = &r;

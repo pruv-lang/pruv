@@ -561,6 +561,11 @@ impl Expander {
                     };
                     if let Some(name) = name {
                         if let Some(r) = scope_get(scope, &name) {
+                            if c.name == "pruv_slice_fill" {
+                                if let (Some(lo), Some(hi)) = (&r.lo, &r.hi) {
+                                    ia.fill_range = Some((lo.parse().expect("validated lower bound"), hi.parse().expect("validated upper bound")));
+                                }
+                            }
                             let mut posts: Vec<Assert> = Vec::new();
                             for (label, ex) in parts(r, &name, &self.k) {
                                 let what = format!(

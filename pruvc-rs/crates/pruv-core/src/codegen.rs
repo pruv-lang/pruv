@@ -3706,7 +3706,10 @@ impl<'a> Gen<'a> {
     fn c(&mut self, e: &Expr) -> R<String> {
         match e {
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
-            Expr::IntLit(x) if x.kind == crate::ast::LitKind::Float => Ok(format!("({}_f64)", x.value)),
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
+                if let crate::ast::LitKind::Const(name) = &x.kind { Ok(name.clone()) }
+                else { Ok(format!("({}_f64)", x.value)) }
+            }
             Expr::IntLit(x) => Ok(if x.value.starts_with('-') {
                 format!("({}i128)", x.value)
             } else {
@@ -3789,6 +3792,16 @@ impl<'a> Gen<'a> {
                 if expr_ty(&x.left).as_deref() == Some("f64") {
                     // P18a: IEEE f64 operators, no i128 widening and no overflow
                     return Ok(format!("({} {} {})", l, op, r));
+                }
+                if let Some(w) = x.ty.as_deref().and_then(crate::intwidth::native_bit_width).filter(|_| contract_op_name(op).is_some()) {
+                    let ty = w.name;
+                    let (min, max, bits) = (w.min, w.max, w.bits);
+                    let right = if matches!(op, "<<" | ">>") {
+                        format!("if b < 0 || b >= {bits} {{ pruv_ud(\"shift count outside 0..{bits} in {op}\") }}")
+                    } else {
+                        format!("if b < {min} || b > {max} {{ pruv_ud(\"argument outside {ty} in {op}\") }}")
+                    };
+                    return Ok(format!("{{ let (a, b): (i128, i128) = ({l}, {r}); if a < {min} || a > {max} {{ pruv_ud(\"argument outside {ty} in {op}\") }} {right} ((a as {ty}) {op} (b as {ty})) as i128 }}"));
                 }
                 if contract_op_name(op).is_some() && x.ty.as_deref() == Some("u64") {
                     // SD-LANG-4 (R-6p-20): the low 64 bits as the proof's int2bv(64); `<<` drops high bits as bvshl
@@ -4940,12 +4953,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let Stmt::Let(p) = stmt else { unreachable!("split pattern binding") };
                 members.push(if p.ty == "str" { self.borrowed_value(&p.value)? } else { self.e(&p.value)? });
             }
-            let pattern = if call.name.ends_with("_ref") { format!("&{}", self.e(&call.args[2])?) }
+            let iter = if call.name.ends_with("_lines") { "lines()".into() } else {
+                let pattern = if call.name.ends_with("_ref") { format!("&{}", self.e(&call.args[2])?) }
                 else if call.name.ends_with("_set") { format!("[{}]", members.join(", ")) }
                 else { members.remove(0) };
+                format!("split({pattern})")
+            };
             self.vars.insert(head.var.clone(), "str".into());
             self.refs.insert(head.var.clone());
-            (format!("for {} in ({text}).split({pattern}) {{", head.var), &w.body[3..w.body.len()-1], None)
+            (format!("for {} in ({text}).{iter} {{", head.var), &w.body[3..w.body.len()-1], None)
         } else if matches!(head.kind, ForKind::Chars | ForKind::Utf16) {
             // R-6q-6: `for c in P.chars()` (R-6q-6c: `for u in P.encode_utf16()`); the hidden offset lets and step
             // only feed the proof
@@ -7613,6 +7629,17 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
                 Ok(format!("({}{})", if x.op == "~" { "!" } else { &x.op }, self.e(&x.operand)?))
             }
+            Expr::Binary(x) if x.ty.as_deref().and_then(crate::intwidth::native_bit_width).is_some() && contract_op_name(&x.op).is_some() => {
+                let l = self.e(&x.left)?;
+                let r = self.e(&x.right)?;
+                let op = &x.op;
+                if self.verified || !matches!(op.as_str(), "<<" | ">>") {
+                    return Ok(format!("({l} {op} {r})"));
+                }
+                let width = x.ty.as_deref().and_then(crate::intwidth::of).unwrap();
+                let (ty, bits) = (width.name, width.bits);
+                Ok(format!("{{ let (a, k): ({ty}, _) = ({l}, {r}); if (k as u128) >= {bits} {{ pruv_ovf(\"shift count outside 0..{bits}\") }} a.wrapping_{}(k as u32) }}", if op == "<<" { "shl" } else { "shr" }))
+            }
             Expr::Binary(x) if x.ty.as_deref() == Some("u64") && matches!(x.op.as_str(), "&" | "|" | "^" | "<<" | ">>") => {
                 // SD-LANG-4 (R-6p-20): u64 bit operations are Rust's; without verification a shift checks its count and
                 // `<<` checks that no bit is lost (the proof obligations)
@@ -7633,6 +7660,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     if let Some(f) = shift_safe(&x.op) {
                         let l = self.e(&x.left)?;
                         let r = self.e(&x.right)?;
+                        let r = if expr_ty(&x.right).as_deref().is_some_and(|t| t != "i64") {
+                            format!("({r} as i64)")
+                        } else { r };
                         self.need_shift.insert(x.op.clone());
                         return Ok(format!("{}({}, {})", f, l, r));
                     }
@@ -8183,6 +8213,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         check.push_str(&buffer_elem_check(declared, "pruv_v"));
                     }
                     return Ok(format!("{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"));
+                }
+                if n == "pruv_lines_count" {
+                    return Ok(format!("({}).lines().count()", self.borrowed_value(arg(a, 0)?)?));
+                }
+                if n == "pruv_slice_fill" {
+                    let Expr::InoutArg(dst) = arg(a, 0)? else { return Err("expected fill destination".into()); };
+                    let place = self.e(&dst.expr)?;
+                    let value = self.e(arg(a, 1)?)?;
+                    let elem = dst.ty.as_deref().and_then(array_elem_name).unwrap_or("f64");
+                    let layout = if elem == "i64" { self.layout(&dst.expr) } else { elem };
+                    if matches!(layout, "i64" | "f64" | "bool") { return Ok(format!("{place}.fill({value})")); }
+                    if self.verified { return Ok(format!("{place}.fill(({value}) as {layout})")); }
+                    let guard = buffer_elem_check(elem, "pruv_v");
+                    return Ok(format!("{{ let pruv_v: i64 = {value}; {guard}{place}.fill(pruv_v as {layout}) }}"));
                 }
                 if n == "arr_sort" {
                     // P19 (R-6z2-3): std sort_unstable in place
@@ -8919,7 +8963,14 @@ fn gen_rust_concrete_core(
             g.out.push(String::new());
         }
         for c in &prog.consts {
-            let v = if c.ty == "char" { rust_char_lit(&c.value.to_string(), false) } else { c.value.to_string() };
+            let v = match (c.ty.as_str(), c.value.as_str()) {
+                ("char", v) => rust_char_lit(v, false),
+                ("f64", "-NaN") => "(-f64::NAN)".into(),
+                ("f64", "NaN") => "f64::NAN".into(),
+                ("f64", "inf") => "f64::INFINITY".into(),
+                ("f64", "-inf") => "f64::NEG_INFINITY".into(),
+                _ => c.value.clone(),
+            };
             g.out.push(format!("#[allow(dead_code)]\nconst {}: {} = {};", c.name, c.ty, v));
         }
         // P9: the used non-generic aliases of scalar, fixed-array and tuple types (uses print expanded, row P9a-2)

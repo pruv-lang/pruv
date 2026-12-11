@@ -508,7 +508,7 @@ impl Lower<'_> {
                                                     ty: None,
                                                 })),
                                         ty: None,
-                                        post_refine: vec![],
+                                        fill_range: None, post_refine: vec![],
                                     })
                             }).collect();
             self.extra.push(generated(callee, name.clone(), changed,

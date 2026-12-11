@@ -1,0 +1,64 @@
+// spec: R-6g-1 accept
+pub fn paint(inout bytes: [u8], value: i64) -> ()
+  requires 0 <= value && value <= 255
+  ensures len(bytes) == len(old(bytes))
+  ensures forall i in 0..len(bytes): bytes[i] == value
+{
+  bytes.fill(value);
+}
+
+pub fn set_words(inout words: [i64], value: i64) -> ()
+  ensures len(words) == len(old(words))
+  ensures forall i in 0..len(words): words[i] == value
+{
+  words.fill(value);
+}
+
+pub fn set_flags(inout flags: [bool], value: bool) -> ()
+  ensures len(flags) == len(old(flags))
+  ensures forall i in 0..len(flags): flags[i] == value
+{
+  flags.fill(value);
+}
+
+fn set_units(inout units: [u16], value: i64) -> ()
+  requires 0 <= value && value <= 65535
+  ensures len(units) == len(old(units))
+  ensures forall i in 0..len(units): units[i] == value
+{
+  units.fill(value);
+}
+
+pub fn last_unit(value: i64) -> i64 ! alloc
+  requires 0 <= value && value <= 65535
+  ensures result == value
+{
+  let mut units: [u16] = alloc(5, 0);
+  set_units(inout units, value);
+  return units[4];
+}
+
+fn set_floats(inout values: [f64], value: f64) -> ()
+  ensures len(values) == len(old(values))
+  ensures forall i in 0..len(values): values[i] == value || (f64_is_nan(values[i]) && f64_is_nan(value))
+{
+  values.fill(value);
+}
+
+pub fn last_float(value: f64) -> f64 ! alloc {
+  let mut values: [f64] = alloc(3, 1.25);
+  set_floats(inout values, value);
+  return values[2];
+}
+
+fn fill_all<T: Element>(inout items: [T], value: T) -> ()
+  ensures len(items) == len(old(items))
+  ensures forall i in 0..len(items): items[i] == value
+{
+  items.fill(value);
+}
+
+pub fn fill_generic(inout words: [i64], inout flags: [bool], word: i64, flag: bool) -> () {
+  fill_all::<i64>(inout words, word);
+  fill_all::<bool>(inout flags, flag);
+}

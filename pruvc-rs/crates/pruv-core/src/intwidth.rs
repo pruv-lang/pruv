@@ -73,6 +73,12 @@ pub fn of(name: &str) -> Option<&'static IntWidth> {
     SCALAR_INTS.iter().find(|w| w.name == name)
 }
 
+/// Integer widths with native truncating left shift semantics (R-6p-20).
+/// The original i64 and u64 operators retain their checked-left-shift contracts.
+pub fn native_bit_width(name: &str) -> Option<&'static IntWidth> {
+    of(name).filter(|w| !w.is_char() && !matches!(w.name, "i64" | "u64"))
+}
+
 /// True for every scalar integer type other than `i64` (P1 `u8`/`u16`, P3 widths).
 /// These share the P1 rules: no host boundary, no type arguments, typed literals and explicit casts.
 /// GAPFIX-7 R-6p-23: the wide integer widths admitted as `Option<..>` and `Vec<..>` type arguments.
