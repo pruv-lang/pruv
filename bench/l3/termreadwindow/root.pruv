@@ -1,0 +1,9 @@
+// Include one older logical line to distinguish a full page from more history.
+pub fn history_window(offset: usize, lines: usize) -> usize
+  requires offset <= 5000
+  requires 1 <= lines && lines <= 200
+  ensures result == (offset + lines) + 1
+  ensures result <= 5201
+{
+  return (offset + lines) + 1;
+}
