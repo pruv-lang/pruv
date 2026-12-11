@@ -1,10 +1,10 @@
 # golden l3_abi_proven_entries.txt: check_proven_entries: generated Rust text per case
-proven_entries|app --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=9be7e06716ea	rust-proven=a25a5bdeb0da
+proven_entries|app --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=f52ba6868faf	rust-proven=3055fe6358a0
 proven_entries|app --trust-callers	2 cases: rust-plain 1, rust-proven 1	rust-plain=2f04a1790346	rust-proven=5b171b4de7bd
 proven_entries|app default	2 cases: rust-plain 1, rust-proven 1	rust-plain=6faab83eab12	rust-proven=7ac0236ae6f3
 proven_entries|attrs	1 case: rust-proven 1	rust-proven=c2fe07aa4ca0
 proven_entries|clash	2 cases: diagnostic 1, rust-plain 1	diagnostic=028129dbb122	rust-plain=a8ae709ecbb9
-proven_entries|fp --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=8ca2bb56fe79	rust-proven=949d184b6cda
+proven_entries|fp --no-verify	2 cases: rust-plain 1, rust-proven 1	rust-plain=57c86476b37d	rust-proven=e5f7732f12ea
 proven_entries|fp --trust-callers	2 cases: rust-plain 1, rust-proven 1	rust-plain=4b8e67a06753	rust-proven=4cfeece0c21b
 proven_entries|fp default	2 cases: rust-plain 1, rust-proven 1	rust-plain=4b8e67a06753	rust-proven=4cfeece0c21b
 proven_entries|fp-print --trust-callers --foreign-checks all	1 case: rust-proven 1	rust-proven=5aa3137a5986
