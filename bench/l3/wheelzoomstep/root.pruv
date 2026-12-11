@@ -1,0 +1,148 @@
+struct WheelState {
+    pixels: f64,
+    direction: i64,
+    at: f64,
+    pending: Option<f64>,
+}
+
+enum Action { None, ZoomIn, ZoomOut, Set(value: f64) }
+
+fn modifier_held(ctrl: bool, meta: bool, mac: bool) -> bool {
+    return ctrl || (mac && meta);
+}
+
+fn next_factor(current: f64, direction: i64) -> Option<f64> {
+    let steps: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+    if direction > 0 {
+        for step in steps.iter() {
+            if step > current + 0.000001 {
+                return Some::<f64>(step);
+            }
+        }
+    } else {
+        for step in steps.iter().rev() {
+            if step < current - 0.000001 {
+                return Some::<f64>(step);
+            }
+        }
+    }
+    return None::<f64>;
+}
+
+fn step_once(inout state: WheelState, reported: Option<f64>, in_browser: bool) -> Action {
+    if in_browser {
+        return if state.direction > 0 { Action::ZoomIn } else { Action::ZoomOut };
+    }
+    let current: Option<f64> = match state.pending {
+        Some(pending) => Some::<f64>(pending),
+        None => reported,
+    };
+    match current {
+        Some(value) => {
+            match next_factor(value, state.direction) {
+                Some(next) => {
+                    state.pending = Some::<f64>(next);
+                    return Action::Set(next);
+                }
+                None => { return Action::None; }
+            }
+        }
+        None => { return Action::None; }
+    }
+}
+
+pub struct Event {
+    delta: f64,
+    mode: i64,
+    at: f64,
+    ctrl: bool,
+    meta: bool,
+    mac: bool,
+    excluded: bool,
+    prevented: bool,
+    has_view: bool,
+    view_is_main: bool,
+    browser_panel: bool,
+}
+
+fn on_wheel(inout state: WheelState, reported: Option<f64>, event: Event) -> (bool, Action) {
+    if !modifier_held(event.ctrl, event.meta, event.mac) {
+        return (false, Action::None);
+    }
+    if event.excluded {
+        state.pixels = 0.0;
+        return (false, Action::None);
+    }
+    if event.prevented || event.delta == 0.0 {
+        return (false, Action::None);
+    }
+    let direction: i64 = if event.delta < 0.0 { 1 } else { -1 };
+    if direction != state.direction || event.at - state.at > 250.0 {
+        state.pixels = 0.0;
+    }
+    state.direction = direction;
+    state.at = event.at;
+    let auxiliary: bool = event.has_view && !event.view_is_main;
+    let scale: f64 = if auxiliary {
+        1.0
+    } else {
+        match reported {
+            Some(value) => value,
+            None => 1.0,
+        }
+    };
+    let size: f64 = f64_abs(event.delta) * scale;
+    let in_browser: bool = auxiliary || event.browser_panel;
+    if event.mode != 0 || size >= 50.0 {
+        state.pixels = 0.0;
+        return (true, step_once(inout state, reported, in_browser));
+    }
+    state.pixels = state.pixels + size;
+    if state.pixels < 50.0 {
+        return (true, Action::None);
+    }
+    state.pixels = state.pixels - 50.0;
+    return (true, step_once(inout state, reported, in_browser));
+}
+
+pub struct ScalarState {
+    pixels: f64,
+    direction: i64,
+    at: f64,
+    has_pending: bool,
+    pending: f64,
+}
+
+pub struct Outcome {
+    state: ScalarState,
+    prevent: bool,
+    action: i64,
+    factor: f64,
+}
+
+pub fn observe(input: ScalarState, has_reported: bool, reported: f64, event: Event) -> Outcome {
+    let reported_opt: Option<f64> = if has_reported { Some::<f64>(reported) } else { None::<f64> };
+    let mut state: WheelState = WheelState {
+        pixels: input.pixels,
+        direction: input.direction,
+        at: input.at,
+        pending: if input.has_pending { Some::<f64>(input.pending) } else { None::<f64> },
+    };
+    let (prevent, decision): (bool, Action) = on_wheel(inout state, reported_opt, event);
+    let (action, factor): (i64, f64) = match decision {
+        Action::None => (0, 0.0),
+        Action::ZoomIn => (1, 0.0),
+        Action::ZoomOut => (-1, 0.0),
+        Action::Set(next) => (2, next),
+    };
+    let (has_pending, pending): (bool, f64) = match state.pending {
+        Some(value) => (true, value),
+        None => (false, 0.0),
+    };
+    return Outcome {
+        state: ScalarState { pixels: state.pixels, direction: state.direction, at: state.at, has_pending: has_pending, pending: pending },
+        prevent: prevent,
+        action: action,
+        factor: factor,
+    };
+}
