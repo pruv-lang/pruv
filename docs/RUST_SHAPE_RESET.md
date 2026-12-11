@@ -859,3 +859,4 @@ e131 gate: GAPFIX-14b part 1
 - e217 (2026-12-11): LANG-37, LMAP-AFC..AFP merged.
 - e218 (2026-12-11): LMAP-AFQ..AGD merged.
 - e219 (2026-12-11): LANG-38, LMAP-AGE..AGP merged.
+- e220 (2026-12-11): LANG-39, LMAP-AGQ..AGX merged.
