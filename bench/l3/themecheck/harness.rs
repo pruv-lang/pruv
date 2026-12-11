@@ -10,10 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use sol::{Img, Pos};
-#[cfg(not(lane_llvm))]
-use sol::{Area, BgField, Fit, FontItem, FontKey, FontKind, Kind, Reject, Row};
+use sol::{Area, BgField, FileMapItem, Fit, FontItem, FontKey, FontKind, Kind, RawIconName, Reject, Row, WindowVideo};
 
-// Host values (what the Lair caller has after its JSON / token-row lookups). Each lane turns them into its own
+// Host values and the pinned token table. Each lane turns them into its own
 // records once, outside the timed runs. Strings travel hex-encoded ("-" is empty, "~" is absent).
 struct Tokens<'a>(std::str::SplitWhitespace<'a>);
 
@@ -50,16 +49,33 @@ fn pos_name(p: Pos) -> &'static str {
 }
 fn img_name(k: Img) -> &'static str { match k { Img::Png => "png", Img::Jpeg => "jpeg", Img::Webp => "webp" } }
 
-#[cfg(not(lane_llvm))]
 mod host {
     use super::*;
-    // A JS value: 0 undefined, 1 string, 2 number, 3 array (font items), 4 anything else.
-    pub struct HVal { pub tag: usize, pub text: String, pub num: f64, pub items: Vec<FontItem> }
-    pub struct HBg { pub image: Option<String>, pub opacity: f64, pub fit: Fit, pub position: Pos, pub blur: f64, pub source: Option<String> }
+    // A JS value: 0 undefined, 1 string, 2 number, 3 array (font items), 4 other, 5 object.
+    pub struct HVal { pub tag: usize, pub text: String, pub num: f64, pub items: Vec<FontItem>, pub file_items: Vec<FileMapItem> }
+    pub struct HBg {
+        pub image: Option<String>, pub opacity: f64, pub fit: Fit, pub position: Pos, pub blur: f64,
+        pub source: Option<String>, pub video: Option<WindowVideo>,
+    }
+    pub struct Cases {
+        pub catalog: ty::Catalog,
+        pub icons: Vec<String>,
+    }
+    impl Cases {
+        pub fn read(line: &str, drop_file_label: bool) -> Self {
+            let mut t = Tokens(line.split_whitespace());
+            let n = t.number();
+            let catalog = (0..n).map(|_| (t.text(), row(&mut t)))
+                .filter(|(key, _)| !drop_file_label || key != "icons.fileLabel").map(ty::catalog_row).collect();
+            let icons = t.strings();
+            assert!(t.0.next().is_none());
+            Self { catalog, icons }
+        }
+    }
     pub fn reject_name(r: Reject) -> &'static str {
         match r {
             Reject::UnknownKey => "unknown-key", Reject::BadFormat => "bad-format", Reject::OutOfRange => "out-of-range",
-            Reject::ContrastLow => "contrast-low", Reject::FontMissing => "font-missing",
+            Reject::ContrastLow => "contrast-low", Reject::FontMissing => "font-missing", Reject::UnknownIcon => "unknown-icon",
         }
     }
     pub fn field_name(f: BgField) -> &'static str {
@@ -71,7 +87,7 @@ mod host {
     pub fn area_of(n: usize) -> Area { [Area::Window, Area::Sidebar, Area::Chat, Area::Panel, Area::Target][n] }
     pub fn fit_of(n: usize) -> Fit { [Fit::Cover, Fit::Contain, Fit::Tile, Fit::Center][n] }
     pub fn pos_of(n: usize) -> Pos { [Pos::Center, Pos::Top, Pos::Bottom, Pos::Left, Pos::Right][n] }
-    pub fn kind_of(n: usize) -> Kind { [Kind::Color, Kind::Length, Kind::Number, Kind::Choice, Kind::Font][n] }
+    pub fn kind_of(n: usize) -> Kind { [Kind::Color, Kind::Length, Kind::Number, Kind::Choice, Kind::Font, Kind::FileMap][n] }
     pub fn val(t: &mut Tokens) -> HVal {
         let tag = t.number();
         let text = t.text();
@@ -82,7 +98,18 @@ mod host {
             let name = t.text();
             FontItem { key, name, letters: t.number() == 1 }
         }).collect();
-        HVal { tag, text, num, items }
+        let n = t.number();
+        let file_items = (0..n).map(|_| {
+            let key = t.text();
+            let tag = t.number();
+            let text = t.opt_text();
+            let name = match tag {
+                0 => RawIconName::Text(text.unwrap()), 1 => RawIconName::Null, 2 => RawIconName::Bool,
+                3 => RawIconName::Number, 4 => RawIconName::Array, 5 => RawIconName::Object, _ => unreachable!(),
+            };
+            FileMapItem { key, name }
+        }).collect();
+        HVal { tag, text, num, items, file_items }
     }
     pub fn row(t: &mut Tokens) -> Row {
         let kind = kind_of(t.number());
@@ -98,21 +125,31 @@ mod host {
         let fit = fit_of(t.number());
         let position = pos_of(t.number());
         let blur = t.f64();
-        HBg { image, opacity, fit, position, blur, source: t.opt_text() }
+        let source = t.opt_text();
+        let video = t.opt_text().map(|file| WindowVideo { file, name: t.text(), bytes: t.raw().parse().unwrap() });
+        HBg { image, opacity, fit, position, blur, source, video }
     }
     pub fn fonts(kinds: impl Iterator<Item = (FontKind, String)>) -> String {
         let parts: Vec<String> = kinds.map(|(k, n)| format!("{}:{}", if k == FontKind::Local { "L" } else { "F" }, hex(&n))).collect();
         format!("F{}", parts.join(","))
     }
-    pub fn show_bg(bg: Result<(f64, Fit, Pos, f64, Option<&str>, Option<&str>), (BgField, Reject)>) -> String {
+    pub fn show_bg(bg: Result<&sol::Bg, (BgField, Reject)>) -> String {
         match bg {
-            Ok((opacity, fit, position, blur, image, source)) => format!("ok {} {} {} {} {} {}", bits(opacity), fit_name(fit), pos_name(position),
-                bits(blur), opt_hex(image), opt_hex(source)),
+            Ok(b) => {
+                let video = b.video.as_ref().map_or("~".to_string(), |v| format!("{},{},{}", hex(&v.file), hex(&v.name), v.bytes));
+                format!("ok {} {} {} {} {} {} {}", bits(b.opacity), fit_name(b.fit), pos_name(b.position),
+                    bits(b.blur), opt_hex(b.image.as_deref()), opt_hex(b.source.as_deref()), video)
+            }
             Err((field, code)) => format!("bad {} {}", field_name(field), reject_name(code)),
         }
     }
+    pub fn show_file_map<'a>(bad: bool, unknown: bool, pairs: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+        let mut pairs: Vec<_> = pairs.collect();
+        pairs.sort_unstable_by_key(|(key, _)| *key);
+        let pairs = pairs.iter().map(|(key, name)| format!("{key}={name}")).collect::<Vec<_>>().join(",");
+        format!("{} {} {}", u8::from(bad), u8::from(unknown), if pairs.is_empty() { "-" } else { &pairs })
+    }
 }
-#[cfg(not(lane_llvm))]
 use host::*;
 
 // ---- hand Rust records
@@ -120,8 +157,13 @@ use host::*;
 mod ty {
     use super::*;
     use super::sol::{check_background_fields, check_theme_value, Bg, BgPatch, PatchEntry, Val, Value};
+    pub type Catalog = std::collections::HashMap<String, Row>;
+    pub fn catalog_row(pair: (String, Row)) -> (String, Row) { pair }
     pub fn hand_val(h: &HVal) -> Val<'_> {
-        match h.tag { 0 => Val::Absent, 1 => Val::Text(&h.text), 2 => Val::Num(h.num), 3 => Val::List(&h.items), _ => Val::Other }
+        match h.tag {
+            0 => Val::Absent, 1 => Val::Text(&h.text), 2 => Val::Num(h.num), 3 => Val::List(&h.items),
+            5 => Val::Object(&h.file_items), _ => Val::Other,
+        }
     }
     pub fn show(r: &Result<Value, Reject>) -> String {
         match r {
@@ -131,31 +173,38 @@ mod ty {
             Ok(Value::Fonts(list)) => fonts(list.iter().map(|e| (e.kind, e.name.clone()))),
         }
     }
-    pub fn value(row: &Row, v: &HVal, ids: &Vec<String>) -> String { show(&check_theme_value(row, &hand_val(v), ids)) }
+    pub fn value(row: &Row, v: HVal, ids: &Vec<String>, icons: &Vec<String>) -> String { show(&check_theme_value(row, &hand_val(&v), ids, icons)) }
     pub fn value_len(row: &Row, v: &HVal, ids: &Vec<String>) -> usize {
-        match check_theme_value(row, &hand_val(v), ids) {
+        match check_theme_value(row, &hand_val(v), ids, &[]) {
             Err(code) => code as usize, Ok(Value::Text(s)) => s.len(), Ok(Value::Num(x)) => x.to_bits() as usize & 255,
             Ok(Value::Fonts(list)) => list.len(),
         }
     }
-    pub fn background(fields: &[HVal; 4], area: Area, base: &HBg) -> String {
-        let r = bg_raw(fields, area, base);
-        show_bg(r.as_ref().map(|b| (b.opacity, b.fit, b.position, b.blur, b.image.as_deref(), b.source.as_deref())).map_err(|e| (e.field, e.code)))
+    pub fn background(fields: [HVal; 4], area: Area, base: &HBg) -> String {
+        let r = bg_raw(&fields, area, base);
+        show_bg(r.as_ref().map_err(|e| (e.field, e.code)))
     }
     pub fn bg_raw(fields: &[HVal; 4], area: Area, base: &HBg) -> Result<Bg, sol::BgBad> {
-        let base = Bg { image: base.image.clone(), opacity: base.opacity, fit: base.fit, position: base.position, blur: base.blur, source: base.source.clone() };
+        let base = Bg {
+            image: base.image.clone(), opacity: base.opacity, fit: base.fit, position: base.position,
+            blur: base.blur, source: base.source.clone(), video: base.video.clone(),
+        };
         let patch = BgPatch { opacity: hand_val(&fields[0]), fit: hand_val(&fields[1]), position: hand_val(&fields[2]), blur: hand_val(&fields[3]) };
         check_background_fields(&patch, area, &base)
     }
     pub fn bg_code(fields: &[HVal; 4], area: Area, base: &HBg) -> usize {
         match bg_raw(fields, area, base) { Ok(b) => (b.opacity * 100.0) as usize + b.fit as usize + b.blur as usize, Err(e) => e.field as usize * 7 + e.code as usize }
     }
-    pub fn patch(entries: &[(String, Option<Row>, HVal)], ids: &Vec<String>) -> Option<String> {
-        let list: Vec<PatchEntry> = entries.iter().map(|(k, r, v)| PatchEntry { key: k, row: r.as_ref(), value: hand_val(v) }).collect();
-        let result = sol::check_theme_patch(&list, ids);
+    pub fn patch(entries: Vec<(String, HVal)>, ids: &Vec<String>, tables: &Cases) -> String {
+        let list: Vec<PatchEntry> = entries.iter().map(|(k, v)| PatchEntry { key: k, value: hand_val(v) }).collect();
+        let result = sol::check_theme_patch(&list, &tables.catalog, ids, &tables.icons);
         let applied: Vec<String> = result.applied.iter().map(|(k, v)| format!("{}={}", hex(k), show(&Ok(v.clone())))).collect();
         let rejected: Vec<String> = result.rejected.iter().map(|(k, c)| format!("{}={}", hex(k), reject_name(*c))).collect();
-        Some(format!("A{}|R{}", applied.join(";"), rejected.join(";")))
+        format!("A{}|R{}", applied.join(";"), rejected.join(";"))
+    }
+    pub fn file_map(text: &str, icons: &Vec<String>) -> String {
+        let parsed = sol::parse_file_icon_map(text, icons);
+        show_file_map(parsed.bad, parsed.unknown, parsed.map.iter().map(|(key, name)| (key.as_str(), name.as_str())))
     }
     pub fn contrast(fg: &str, bg: &str) -> Option<String> {
         Some(sol::contrast_ratio(fg, bg).map_or("~".to_string(), bits))
@@ -165,64 +214,98 @@ mod ty {
     }
 }
 
-// ---- Pruv records (rs/rust: every entry; rs/llvm: the text part only)
+// ---- Pruv records
 #[cfg(not(lane_hand))]
 mod ty {
     use super::*;
-    #[cfg(not(lane_llvm))]
-    use super::sol::{check_background_fields, check_theme_value, Bg, Check, Field, Val};
-    #[cfg(not(lane_llvm))]
-    pub fn val_of(tag: usize) -> Val { [Val::Absent, Val::Text, Val::Num, Val::List, Val::Other][tag] }
-    #[cfg(not(lane_llvm))]
-    pub fn show(row: &Row, c: &Check) -> String {
-        if let Some(code) = c.reject { return format!("E{}", reject_name(code)); }
-        match row.kind {
-            Kind::Color | Kind::Choice => format!("T{}", hex(&c.text)),
-            Kind::Length | Kind::Number => format!("N{}", bits(c.num)),
-            Kind::Font => fonts(c.fonts.iter().map(|e| (e.kind, e.name.clone()))),
+    use super::sol::{Bg, BgChecked, BgPatch, CatalogRow, Check, HeaderResult, PatchEntry, Val, Value};
+
+    pub type Catalog = Vec<CatalogRow>;
+    pub fn catalog_row((key, row): (String, Row)) -> CatalogRow { CatalogRow { key, row } }
+
+    fn port_val(v: HVal) -> Val {
+        match v.tag {
+            0 => Val::Absent, 1 => Val::Text(v.text), 2 => Val::Num(v.num), 3 => Val::List(v.items),
+            5 => Val::Object(v.file_items), _ => Val::Other,
         }
     }
-    #[cfg(not(lane_llvm))]
-    fn check(row: &Row, v: &HVal, ids: &Vec<String>) -> Check { check_theme_value(row, val_of(v.tag), &v.text, v.num, &v.items, ids) }
-    #[cfg(not(lane_llvm))]
-    pub fn value(row: &Row, v: &HVal, ids: &Vec<String>) -> String { show(row, &check(row, v, ids)) }
-    #[cfg(not(lane_llvm))]
-    pub fn value_len(row: &Row, v: &HVal, ids: &Vec<String>) -> usize {
-        let c = check(row, v, ids);
-        if let Some(code) = c.reject { return code as usize; }
-        match row.kind {
-            Kind::Color | Kind::Choice => c.text.len(), Kind::Length | Kind::Number => c.num.to_bits() as usize & 255, Kind::Font => c.fonts.len(),
+
+    fn show(v: &Value) -> String {
+        match v {
+            Value::Text(s) => format!("T{}", hex(s)),
+            Value::Num(x) => format!("N{}", bits(*x)),
+            Value::Fonts(list) => fonts(list.iter().map(|e| (e.kind, e.name.clone()))),
         }
     }
-    #[cfg(not(lane_llvm))]
-    pub fn field(h: &HVal) -> Field { Field { val: val_of(h.tag), text: h.text.clone(), num: h.num } }
-    // Host side of LMAPVL-G4: the port's Bg has no image / source; the host keeps image and keeps source only for a
-    // target background.
-    #[cfg(not(lane_llvm))]
-    pub fn background(fields: &[HVal; 4], area: Area, base: &HBg) -> String {
-        let r = bg_raw(&fields.each_ref().map(field), area, base);
-        let source = if area == Area::Target { base.source.as_deref() } else { None };
-        show_bg(r.map(|b| (b.opacity, b.fit, b.position, b.blur, base.image.as_deref(), source)).map_err(|e| (e.field, e.code)))
+
+    pub fn value(row: &Row, v: HVal, ids: &Vec<String>, icons: &Vec<String>) -> String {
+        match sol::check_theme_value(row, &port_val(v), ids, icons) {
+            Check::Accepted(value) => show(&value),
+            Check::Rejected(code) => format!("E{}", reject_name(code)),
+        }
     }
-    #[cfg(not(lane_llvm))]
-    pub fn bg_raw(fields: &[Field; 4], area: Area, base: &HBg) -> Result<Bg, sol::BgBad> {
-        let core = Bg { opacity: base.opacity, fit: base.fit, position: base.position, blur: base.blur };
-        check_background_fields(&fields[0], &fields[1], &fields[2], &fields[3], area, core)
+
+    pub fn value_len(row: &Row, v: &Val, ids: &Vec<String>) -> usize {
+        match sol::check_theme_value(row, v, ids, &Vec::new()) {
+            Check::Rejected(code) => code as usize,
+            Check::Accepted(Value::Text(s)) => s.len(),
+            Check::Accepted(Value::Num(x)) => x.to_bits() as usize & 255,
+            Check::Accepted(Value::Fonts(list)) => list.len(),
+        }
     }
-    #[cfg(not(lane_llvm))]
-    pub fn bg_code(fields: &[Field; 4], area: Area, base: &HBg) -> usize {
-        match bg_raw(fields, area, base) { Ok(b) => (b.opacity * 100.0) as usize + b.fit as usize + b.blur as usize, Err(e) => e.field as usize * 7 + e.code as usize }
+
+    pub fn prepare_value(v: HVal) -> Val { port_val(v) }
+
+    pub fn prepare_bg([opacity, fit, position, blur]: [HVal; 4]) -> BgPatch {
+        BgPatch { opacity: port_val(opacity), fit: port_val(fit), position: port_val(position), blur: port_val(blur) }
     }
-    // checkThemePatch and contrastRatio are not in the Pruv port (LMAPVL-G2 / LMAPVL-G3).
-    #[cfg(not(lane_llvm))]
-    pub fn patch(_: &[(String, Option<Row>, HVal)], _: &Vec<String>) -> Option<String> { None }
+
+    pub fn background(fields: [HVal; 4], area: Area, base: &HBg) -> String {
+        match bg_raw(&prepare_bg(fields), area, base) {
+            BgChecked::Accepted(b) => show_bg(Ok(&b)),
+            BgChecked::Rejected(e) => show_bg(Err((e.field, e.code))),
+        }
+    }
+
+    fn bg_raw(fields: &BgPatch, area: Area, base: &HBg) -> BgChecked {
+        let core = Bg {
+            image: base.image.clone(), opacity: base.opacity, fit: base.fit, position: base.position,
+            blur: base.blur, source: base.source.clone(), video: base.video.clone(),
+        };
+        sol::check_background_fields(fields, area, &core)
+    }
+
+    pub fn bg_code(fields: &BgPatch, area: Area, base: &HBg) -> usize {
+        match bg_raw(fields, area, base) {
+            BgChecked::Accepted(b) => (b.opacity * 100.0) as usize + b.fit as usize + b.blur as usize,
+            BgChecked::Rejected(e) => e.field as usize * 7 + e.code as usize,
+        }
+    }
+
+    pub fn patch(entries: Vec<(String, HVal)>, ids: &Vec<String>, tables: &Cases) -> String {
+        let patch = entries.into_iter().map(|(key, raw)| PatchEntry { key, value: port_val(raw) }).collect();
+        let result = sol::check_theme_patch(&tables.catalog, &patch, ids, &tables.icons);
+        let applied: Vec<_> = result.applied.iter().map(|e| format!("{}={}", hex(&e.key), show(&e.value))).collect();
+        let rejected: Vec<_> = result.rejected.iter().map(|e| format!("{}={}", hex(&e.key), reject_name(e.code))).collect();
+        format!("A{}|R{}", applied.join(";"), rejected.join(";"))
+    }
+
+    pub fn file_map(text: &str, icons: &Vec<String>) -> String {
+        let parsed = sol::parse_file_icon_map(text, icons);
+        show_file_map(parsed.bad, parsed.unknown, parsed.pairs.iter().map(|pair| (pair.ext.as_str(), pair.name.as_str())))
+    }
+
     pub fn contrast(_: &str, _: &str) -> Option<String> { None }
+
     pub fn header(bytes: &[u8]) -> Option<(Img, u64, u64)> {
-        sol::image_header(bytes).map(|h| (h.kind, h.width as u64, h.height as u64))
+        match sol::image_header(bytes) {
+            HeaderResult::Found(h) => Some((h.kind, u64::from(h.width), u64::from(h.height))),
+            HeaderResult::Missing => None,
+        }
     }
 }
 
-fn case(line: &str) -> String {
+fn case(line: &str, tables: &Cases) -> String {
     let mut t = Tokens(line.split_whitespace());
     let op = t.raw();
     let out = match op {
@@ -248,44 +331,34 @@ fn case(line: &str) -> String {
             let bg = t.text();
             ty::contrast(&fg, &bg).unwrap_or_else(|| "skip".to_string())
         }
-        #[cfg(not(lane_llvm))]
         "X" => {
             let px = t.number() == 1;
             sol::coerce_number_text(&t.text(), px).map_or("~".to_string(), bits)
         }
-        #[cfg(not(lane_llvm))]
         "O" => {
             let area = area_of(t.number());
             let v = t.f64();
             format!("{} {}", bits(sol::bg_opacity_max(area)), bits(sol::round_bg_opacity(v)))
         }
-        #[cfg(not(lane_llvm))]
         "V" => {
             let row = row(&mut t);
             let v = val(&mut t);
             let ids = t.strings();
-            ty::value(&row, &v, &ids)
+            ty::value(&row, v, &ids, &tables.icons)
         }
-        #[cfg(not(lane_llvm))]
+        "F" => ty::file_map(&t.text(), &tables.icons),
         "T" => {
             let n = t.number();
-            let entries: Vec<(String, Option<Row>, HVal)> = (0..n).map(|_| {
-                let key = t.text();
-                let row = if t.number() == 1 { Some(row(&mut t)) } else { None };
-                (key, row, val(&mut t))
-            }).collect();
+            let entries = (0..n).map(|_| (t.text(), val(&mut t))).collect();
             let ids = t.strings();
-            ty::patch(&entries, &ids).unwrap_or_else(|| "skip".to_string())
+            ty::patch(entries, &ids, tables)
         }
-        #[cfg(not(lane_llvm))]
         "B" => {
             let area = area_of(t.number());
             let base = bg(&mut t);
             let fields = [val(&mut t), val(&mut t), val(&mut t), val(&mut t)];
-            ty::background(&fields, area, &base)
+            ty::background(fields, area, &base)
         }
-        #[cfg(lane_llvm)]
-        "X" | "O" | "V" | "T" | "B" => { while t.0.next().is_some() {} "skip".to_string() }
         other => panic!("unknown operation {other}"),
     };
     assert!(t.0.next().is_none());
@@ -394,11 +467,9 @@ fn smoke(rounds: usize) {
         for i in 0..10_000usize { sum += black_box(sol::theme_import_name(black_box(&bases[i % 4]), black_box(&names))).len(); }
         sum
     });
-    #[cfg(not(lane_llvm))]
     f64_cells(rounds);
 }
 
-#[cfg(not(lane_llvm))]
 fn f64_cells(rounds: usize) {
     // coerce_number M: 1e6 short strings with and without "px".
     let texts: Vec<String> = ["8px", " 12 ", "0.5", "-3.25", "16PX ", "abc", "1e3", "  0.125  "].iter().map(|s| s.to_string()).collect();
@@ -413,8 +484,8 @@ fn f64_cells(rounds: usize) {
     let row = |kind: usize, min: Option<f64>, max: Option<f64>, step: Option<f64>, min_alpha: Option<f64>, options: &[&str]| Row {
         kind: kind_of(kind), min, max, step, min_alpha, options: options.iter().map(|s| s.to_string()).collect(),
     };
-    let text = |s: &str| HVal { tag: 1, text: s.to_string(), num: 0.0, items: Vec::new() };
-    let num = |x: f64| HVal { tag: 2, text: String::new(), num: x, items: Vec::new() };
+    let text = |s: &str| HVal { tag: 1, text: s.to_string(), num: 0.0, items: Vec::new(), file_items: Vec::new() };
+    let num = |x: f64| HVal { tag: 2, text: String::new(), num: x, items: Vec::new(), file_items: Vec::new() };
     let item = |k: FontKey, n: &str| FontItem { key: k, name: n.to_string(), letters: true };
     let sets = ["regular", "thin", "light", "bold", "fill", "duotone"];
     let ids: Vec<String> = (0..6).map(|k| format!("{:016x}", 0xabcdef0123456789u64.wrapping_mul(k + 1))).collect();
@@ -428,8 +499,10 @@ fn f64_cells(rounds: usize) {
         (row(2, Some(0.75), Some(1.75), Some(0.05), None, &[]), text(" 1.5 ")),
         (row(3, None, None, None, None, &sets), text("duotone")),
         (row(4, None, None, None, None, &[]), HVal { tag: 3, text: String::new(), num: 0.0,
-            items: vec![item(FontKey::Local, "  Noto Sans KR  "), item(FontKey::File, &ids[3]), item(FontKey::Local, "Fira Code")] }),
+            items: vec![item(FontKey::Local, "  Noto Sans KR  "), item(FontKey::File, &ids[3]), item(FontKey::Local, "Fira Code")], file_items: Vec::new() }),
     ];
+    #[cfg(not(lane_hand))]
+    let pairs: Vec<_> = pairs.into_iter().map(|(row, value)| (row, ty::prepare_value(value))).collect();
     cell("check_value M", rounds, || {
         let mut sum = 0usize;
         for i in 0..100_000usize {
@@ -439,8 +512,8 @@ fn f64_cells(rounds: usize) {
         sum
     });
     // background M: four field sets per area, 2e5 calls.
-    let base = HBg { image: Some("0123456789abcdef.jpg".to_string()), opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0, source: Some("x.jpg".to_string()) };
-    let absent = || HVal { tag: 0, text: String::new(), num: 0.0, items: Vec::new() };
+    let base = HBg { image: Some("0123456789abcdef.jpg".to_string()), opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0, source: Some("x.jpg".to_string()), video: None };
+    let absent = || HVal { tag: 0, text: String::new(), num: 0.0, items: Vec::new(), file_items: Vec::new() };
     let field_sets: Vec<[HVal; 4]> = vec![
         [text("0.35"), text("contain"), text("bottom right"), text("8px")],
         [num(0.5), absent(), text("top"), num(4.0)],
@@ -450,7 +523,7 @@ fn f64_cells(rounds: usize) {
     #[cfg(lane_hand)]
     let prepared = &field_sets;
     #[cfg(not(lane_hand))]
-    let prepared: Vec<[sol::Field; 4]> = field_sets.iter().map(|f| f.each_ref().map(ty::field)).collect();
+    let prepared: Vec<_> = field_sets.into_iter().map(ty::prepare_bg).collect();
     cell("background M", rounds, || {
         let mut sum = 0usize;
         for i in 0..200_000usize {
@@ -461,9 +534,12 @@ fn f64_cells(rounds: usize) {
 }
 
 fn main() {
-    match std::env::args().nth(1).as_deref() {
-        Some("cases") => {
-            for line in io::stdin().lock().lines() { println!("{}", case(&line.unwrap())); }
+    let mode = std::env::args().nth(1);
+    match mode.as_deref() {
+        Some("cases" | "cases-drop-file-label") => {
+            let mut lines = io::stdin().lock().lines();
+            let tables = Cases::read(&lines.next().expect("catalog header").unwrap(), mode.as_deref() == Some("cases-drop-file-label"));
+            for line in lines { println!("{}", case(&line.unwrap(), &tables)); }
         }
         Some("smoke") => smoke(std::env::args().nth(2).unwrap().parse().unwrap()),
         _ => panic!("usage: runner cases | smoke ROUNDS"),

@@ -1,4 +1,6 @@
-// LMAP-VL hand Rust port of Lair b62841135 src/logic/theme-values.ts (see ../README.md).
+// LMAP-AEG hand Rust port of Lair fc7754176 src/logic/theme-values.ts (see ../README.md).
+
+use std::collections::HashMap;
 
 // Copied unchanged from bench/l3/themeapply/hand/themeapply.rs:4-130 (parse_color and its private fns).
 pub struct Rgba { pub ok: bool, pub r: i64, pub g: i64, pub b: i64, pub a: i64 }
@@ -258,7 +260,7 @@ pub fn luminance(color: Rgba) -> f64 {
 }
 }
 
-// ---------------------------------------------------------------- LMAP-VL: Lair b62841135 src/logic/theme-values.ts
+// ---------------------------------------------------------------- LMAP-AEG: Lair fc7754176 src/logic/theme-values.ts
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pos { Center, Top, Bottom, Left, Right }
@@ -271,9 +273,9 @@ pub enum Img { Png, Jpeg, Webp }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Header { pub kind: Img, pub width: u32, pub height: u32 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing }
+pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing, UnknownIcon }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind { Color, Length, Number, Choice, Font }
+pub enum Kind { Color, Length, Number, Choice, Font, FileMap }
 pub struct Row { pub kind: Kind, pub min: Option<f64>, pub max: Option<f64>, pub step: Option<f64>, pub min_alpha: Option<f64>, pub options: Vec<String> }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FontKey { Local, File, Other }
@@ -285,24 +287,37 @@ pub struct FontItem { pub key: FontKey, pub name: String, pub letters: bool }
 pub enum FontKind { Local, File }
 #[derive(Clone, PartialEq, Debug)]
 pub struct FontEntry { pub kind: FontKind, pub name: String }
-pub enum Val<'a> { Absent, Text(&'a str), Num(f64), List(&'a [FontItem]), Other }
+pub enum RawIconName { Text(String), Null, Bool, Number, Array, Object }
+pub struct FileMapItem { pub key: String, pub name: RawIconName }
+pub struct ParsedFileMap { pub map: HashMap<String, String>, pub bad: bool, pub unknown: bool }
+pub enum Val<'a> { Absent, Text(&'a str), Num(f64), List(&'a [FontItem]), Other, Object(&'a [FileMapItem]) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value { Text(String), Num(f64), Fonts(Vec<FontEntry>) }
 #[derive(Clone, PartialEq, Debug)]
-pub struct Bg { pub image: Option<String>, pub opacity: f64, pub fit: Fit, pub position: Pos, pub blur: f64, pub source: Option<String> }
+pub struct WindowVideo { pub file: String, pub name: String, pub bytes: u64 }
+#[derive(Clone, PartialEq, Debug)]
+pub struct Bg {
+    pub image: Option<String>,
+    pub opacity: f64,
+    pub fit: Fit,
+    pub position: Pos,
+    pub blur: f64,
+    pub source: Option<String>,
+    pub video: Option<WindowVideo>,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BgField { Opacity, Fit, Position, Blur }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BgBad { pub field: BgField, pub code: Reject }
 pub struct BgPatch<'a> { pub opacity: Val<'a>, pub fit: Val<'a>, pub position: Val<'a>, pub blur: Val<'a> }
-pub struct PatchEntry<'a> { pub key: &'a str, pub row: Option<&'a Row>, pub value: Val<'a> }
+pub struct PatchEntry<'a> { pub key: &'a str, pub value: Val<'a> }
 pub struct PatchResult { pub applied: Vec<(String, Value)>, pub rejected: Vec<(String, Reject)> }
 
 const NAME_MAX: usize = 40;
 const FONT_LOCAL_NAME_MAX: usize = 64;
 const FONT_LIST_MAX: usize = 4;
 
-// ---- isThemeId / isHashName / isImageName / isFontName / isFontId (:18-23)
+// ---- isThemeId / isHashName / isImageName / isFontName / isFontId (:20-25)
 fn lower_hex(c: u8) -> bool {
     (48 <= c && c <= 57) || (97 <= c && c <= 102)
 }
@@ -349,7 +364,7 @@ pub fn is_font_name(v: &str) -> bool {
     is_hash_name(v, true)
 }
 
-// ---- cleanThemeName (:30-35)
+// ---- cleanThemeName (:63-68)
 // [\u0000-\u001f\u007f-\u009f  ] at byte i (a lead byte or an ASCII byte).
 fn control_at(b: &[u8], i: usize) -> bool {
     let c: u8 = b[i];
@@ -370,7 +385,7 @@ pub fn clean_theme_name(v: &str) -> Option<String> {
     Some(v[start..end].to_string())
 }
 
-// ---- themeImportName (:38-46). KD-2: names are compared with ASCII case folding (JS toLocaleLowerCase folds all of
+// ---- themeImportName (:71-79). KD-2: names are compared with ASCII case folding (JS toLocaleLowerCase folds all of
 // Unicode). The suffixes make every candidate distinct, so at most len(names) + 1 candidates are taken (one candidate
 // can equal `base`): the loop bound never stops the search early.
 fn taken(names: &[String], name: &str) -> bool {
@@ -410,7 +425,7 @@ fn push_int(out: &mut String, n: usize) {
     }
 }
 
-// ---- formatColor / normalizeColor (:112-114) and rgbFunctionToHex (:54-84) over the copied parse_color.
+// ---- formatColor / normalizeColor (:145-147) and rgbFunctionToHex (:89-117) over the copied parse_color.
 fn hex_char(d: i64) -> char {
     (if d < 10 { 48 + d } else { 87 + d }) as u8 as char
 }
@@ -443,7 +458,7 @@ pub fn rgb_function_to_hex(v: &str) -> Option<String> {
     normalize_color(v)
 }
 
-// ---- coercePositionText (:93-98). None: the value stays as it is.
+// ---- coercePositionText (:126-131). None: the value stays as it is.
 fn position_word(b: &[u8], lo: usize, hi: usize) -> Option<Pos> {
     let n: usize = hi - lo;
     if n == 6 && fold_at(b, lo, "center") { return Some(Pos::Center); }
@@ -480,7 +495,7 @@ pub fn coerce_position_text(v: &str) -> Option<Pos> {
     Some(first_vertical.or(first_side).unwrap_or(Pos::Center))
 }
 
-// ---- imageHeader (:399-425)
+// ---- imageHeader (:476-502)
 fn ascii_at(b: &[u8], at: usize, text: &[u8]) -> bool {
     at + text.len() <= b.len() && &b[at..at + text.len()] == text
 }
@@ -552,7 +567,7 @@ fn js_max(a: f64, b: f64) -> f64 {
     if a > b || (a == b && !a.is_sign_negative()) { a } else { b }
 }
 
-// ---- coerceNumberText (:86-91) on a string value. None: the value stays as it is.
+// ---- coerceNumberText (:119-124) on a string value. None: the value stays as it is.
 pub fn coerce_number_text(v: &str, allow_px: bool) -> Option<f64> {
     let n: usize = v.len();
     if units_over(v, 0, n, 24) { return None; }
@@ -578,7 +593,7 @@ pub fn coerce_number_text(v: &str, allow_px: bool) -> Option<f64> {
     v[start..end].parse::<f64>().ok()
 }
 
-// ---- bgOpacityMax / roundBgOpacity (:219-222)
+// ---- bgOpacityMax / roundBgOpacity (:285-288)
 pub fn bg_opacity_max(area: Area) -> f64 {
     if area == Area::Window { 1.0 } else { 0.6 }
 }
@@ -587,7 +602,7 @@ pub fn round_bg_opacity(value: f64) -> f64 {
     js_round(value * 100.0) / 100.0
 }
 
-// ---- contrastRatio / contrastOfRgba (:127-138) over the copied compositeOver / luminance. Not in the Pruv port
+// ---- contrastRatio / contrastOfRgba (:150-170) over the copied compositeOver / luminance. Not in the Pruv port
 // (LMAPRA-G1: no f64 power builtin).
 fn unit(c: &Rgba) -> ratio::Rgba {
     ratio::Rgba { r: c.r as f64, g: c.g as f64, b: c.b as f64, a: c.a as f64 / 255.0 }
@@ -607,7 +622,7 @@ pub fn contrast_ratio(foreground: &str, background: &str) -> Option<f64> {
     Some(contrast_of(unit(&fg), ratio::composite_over(unit(&bg), white)))
 }
 
-// ---- normalizeLocalFontName (:145, trim; NFC is the host's) / FONT_LOCAL / checkFont (:147-166)
+// ---- normalizeLocalFontName (:178, trim; NFC is the host's) / FONT_LOCAL / checkFont (:180-199)
 fn local_letters(name: &str, start: usize, end: usize, letters: bool) -> bool {
     let b: &[u8] = name.as_bytes();
     for i in start..end {
@@ -646,12 +661,64 @@ fn check_font(items: &[FontItem], font_ids: &[String]) -> Result<Value, Reject> 
     Ok(Value::Fonts(out))
 }
 
-// ---- checkThemeValue (:169-195)
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c| matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' |
+        '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'))
+}
+
+pub fn parse_file_icon_map(text: &str, icon_names: &[String]) -> ParsedFileMap {
+    let mut parsed = ParsedFileMap { map: HashMap::new(), bad: false, unknown: false };
+    for part in text.split(',') {
+        if js_trim(part).is_empty() { continue; }
+        let mut sides = part.split('=');
+        let left = js_trim(sides.next().unwrap_or_default()).to_lowercase();
+        let ext = left.strip_prefix('.').unwrap_or(&left);
+        let name = js_trim(sides.next().unwrap_or_default());
+        let mut bytes = ext.bytes();
+        let first_ok = bytes.next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        if sides.next().is_some() || ext.len() > 12 || !first_ok ||
+            !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') || name.is_empty() {
+            parsed.bad = true;
+        } else if !icon_names.iter().any(|icon| icon == name) {
+            parsed.unknown = true;
+        } else {
+            parsed.map.insert(ext.to_string(), name.to_string());
+        }
+    }
+    parsed
+}
+
+fn check_file_map(value: &Val, icon_names: &[String]) -> Result<Value, Reject> {
+    let owned;
+    let text = match value {
+        Val::Text(text) => *text,
+        Val::Object(items) => {
+            let mut pairs = Vec::new();
+            for item in *items {
+                let RawIconName::Text(name) = &item.name else { return Err(Reject::BadFormat); };
+                if item.key.contains([',', '=']) || name.contains([',', '=']) { return Err(Reject::BadFormat); }
+                pairs.push(format!("{}={name}", item.key));
+            }
+            owned = pairs.join(",");
+            &owned
+        }
+        _ => return Err(Reject::BadFormat),
+    };
+    let parsed = parse_file_icon_map(text, icon_names);
+    if parsed.unknown { return Err(Reject::UnknownIcon); }
+    let mut entries: Vec<_> = parsed.map.into_iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if parsed.bad || entries.is_empty() { return Err(Reject::BadFormat); }
+    if entries.len() > 60 { return Err(Reject::OutOfRange); }
+    Ok(Value::Text(entries.into_iter().map(|(ext, name)| format!("{ext}={name}")).collect::<Vec<_>>().join(",")))
+}
+
+// ---- checkThemeValue (:233-261)
 fn integer(x: f64) -> bool {
     x.is_finite() && x.trunc() == x
 }
 
-pub fn check_theme_value(row: &Row, value: &Val, font_ids: &[String]) -> Result<Value, Reject> {
+pub fn check_theme_value(row: &Row, value: &Val, font_ids: &[String], icon_names: &[String]) -> Result<Value, Reject> {
     match row.kind {
         Kind::Color => {
             let c: Rgba = match value { Val::Text(t) => parse_color(t), _ => return Err(Reject::BadFormat) };
@@ -691,20 +758,20 @@ pub fn check_theme_value(row: &Row, value: &Val, font_ids: &[String]) -> Result<
             Val::List(items) => check_font(items, font_ids),
             _ => Err(Reject::BadFormat),
         },
+        Kind::FileMap => check_file_map(value, icon_names),
     }
 }
 
-// ---- checkThemePatch (:199-209). The host looks the row up (themeToken) and gives the entries in Object.entries order.
-// Not in the Pruv port (owned records inside Vec elements, LMAPPLAN110-G1 family).
-pub fn check_theme_patch(patch: &[PatchEntry], font_ids: &[String]) -> PatchResult {
+// ---- checkThemePatch (:265-275). The patch is in Object.entries order.
+pub fn check_theme_patch(patch: &[PatchEntry], catalog: &HashMap<String, Row>, font_ids: &[String], icon_names: &[String]) -> PatchResult {
     let mut applied: Vec<(String, Value)> = Vec::new();
     let mut rejected: Vec<(String, Reject)> = Vec::new();
     for entry in patch {
-        let row: &Row = match entry.row {
+        let row: &Row = match catalog.get(entry.key) {
             Some(row) => row,
             None => { rejected.push((entry.key.to_string(), Reject::UnknownKey)); continue; }
         };
-        match check_theme_value(row, &entry.value, font_ids) {
+        match check_theme_value(row, &entry.value, font_ids, icon_names) {
             Ok(value) => applied.push((entry.key.to_string(), value)),
             Err(code) => rejected.push((entry.key.to_string(), code)),
         }
@@ -712,7 +779,7 @@ pub fn check_theme_patch(patch: &[PatchEntry], font_ids: &[String]) -> PatchResu
     PatchResult { applied, rejected }
 }
 
-// ---- checkBackgroundFields (:228-252)
+// ---- checkBackgroundFields (:294-318)
 fn fit_of(t: &str) -> Option<Fit> {
     match t { "cover" => Some(Fit::Cover), "contain" => Some(Fit::Contain), "tile" => Some(Fit::Tile), "center" => Some(Fit::Center), _ => None }
 }
@@ -731,6 +798,7 @@ fn bad(field: BgField, code: Reject) -> Result<Bg, BgBad> {
 pub fn check_background_fields(patch: &BgPatch, area: Area, base: &Bg) -> Result<Bg, BgBad> {
     let mut bg: Bg = base.clone();
     if area != Area::Target { bg.source = None; }
+    if area != Area::Window { bg.video = None; }
     let opacity: Option<f64> = match patch.opacity {
         Val::Absent => None,
         Val::Num(x) => Some(x),

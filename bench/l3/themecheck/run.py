@@ -1,4 +1,4 @@
-"""LMAP-VL differential cases, mutation checks, and performance smoke."""
+"""LMAP-AEG differential cases and mutation checks."""
 import argparse
 import hashlib
 import importlib.util
@@ -19,35 +19,22 @@ import unicodedata
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = 'b62841135'
+COMMIT = 'fc7754176'
 LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
 VALUES = 'src/logic/theme-values.ts'
 CATALOG = 'src/shared/theme-catalog.ts'
-COLORS = 'src/shared/conversation-color.ts'
-# Exact Lair lines (path, first, last, sha256 of the lines joined with '\n'), in module order.
-RANGES = [
-    (COLORS, 5, 5, '76ab35591f040fb81c7c403affeacadb68d6dfea857be9e88f2c2d3bbf760e05'),
-    (COLORS, 9, 9, '35c51651aeb598887ffce098156004160a59667ca2d4c2ecb03828e50e1a5b76'),
-    (CATALOG, 10, 124, 'bd719b7f132a3aa720f072ba6a311ff1f2b1ff5d754606975fa291db8de1695e'),
-    (CATALOG, 130, 130, 'a6812a827f214da407c684a225e8dea6aa29af83997e7f0e3657b1d127c11ece'),
-    (CATALOG, 136, 137, '3f4f1f1dc3870e45c7ab3e61a0efef6711a7b434b6dbc1dbe613c9f5d81b3b09'),
-    (CATALOG, 153, 155, 'f4904c8c08b77d03e64fe05f20815262f30dc9eb7dcc733355ffcbadbbc70365'),
-    (CATALOG, 162, 195, '9dbbfe5dad65bd2c879a6c71e31b1a9c92497d046a5fe69e95246f0c8fec1b18'),
-    (CATALOG, 198, 198, 'b9608a2cb0d9f2b661641678bc20c55de6ae5382c627b44318df3cf945b0a7b2'),
-    (CATALOG, 200, 200, '512268067077b0c7e91a0fb39d5e42b030dde13065140c7acf98eb38ecb53f5d'),
-    (VALUES, 14, 15, '640022e769304d5b99d58bcc0a9c1781ff11cb544335835f81a3679a51bdcac3'),
-    (VALUES, 18, 23, 'a049da06ea3bfb035755612c3a5b1bec43d2458137808089ff1bd224e20940b8'),
-    (VALUES, 30, 46, '89a553a88650847a966a1faac00224c69e2e214b0d815774663b94bd67bde66c'),
-    (VALUES, 49, 138, '6986864e256cb43162b95ae68438c11f6a05837c9bf0e50bc563fccbdf195b79'),
-    (VALUES, 141, 209, 'cb2ca974520e7594c1ce34b47feb5903b9b3cde2717b16856499a37a89658318'),
-    (VALUES, 219, 252, '8d258cb8536b9f63ced972f4508de987be509afc4e8915fe1a325af77306561a'),
-    (VALUES, 398, 425, '28470dc07ec452523ff2475f4a6cc61c551671496cf26225e915232086dd4618'),
+ICON_NAMES = 'src/shared/icon-names.ts'
+# SHA-256 of the complete Git blobs, including the final newline.
+FILES = [
+    (VALUES, '3bf82025cf4653ad926630a5c546909a08da19737218ba34d2c6937f5fffb0b1'),
+    (CATALOG, '60dc9b6b3fa87ece0e2ec1b1c0d0ed7e88b15deb81a42894e2649e35a7e5afcc'),
+    ('src/logic/theme-scene.ts', '22736af886065120c9e221f297733349361f7456d51abe7e7e45ad4acd50df7c'),
+    ('src/shared/conversation-color.ts', 'ae542a8aa8a2c6d506db5acc18bb1bfe92426cbb40b7d67b57002af3bd5048d4'),
+    (ICON_NAMES, '34fd2830cc2630b582646cfd1976ed6e68aaeaae0eed99e7daa15418c422488d'),
+    ('src/logic/icon-pack.ts', '59c1c4f53e22d39ac7422d2a501f9d684c9e3fea012db46c003f2712e1109d60'),
 ]
-EXPORTS = 'export { rgbFunctionToHex };'
-MARKER = '// ---- f64 entries (rs/rust only: LMAPPLAN103-G1) ----'
-# Operations a lane does not carry print "skip": contrast (R) and the patch (T) are hand only (LMAPVL-G2/G3); rs/llvm
-# has no f64 entries (LMAPPLAN103-G1).
-SKIPS = {'hand': set(), 'rs/rust': {'R', 'T'}, 'rs/llvm': {'R', 'T', 'X', 'O', 'V', 'B'}}
+# Contrast uses the original power operation in the hand lane.
+SKIPS = {'hand': set(), 'rs/rust': {'R'}, 'rs/llvm': {'R'}}
 ULP = 8
 
 
@@ -61,32 +48,28 @@ def command(argv, **kwargs):
 
 def source(copy, path):
     if copy:
-        return (copy / path).read_text(encoding='utf-8')
+        return (copy / path).read_bytes()
     if not LAIR.is_dir():
         raise RuntimeError(f'Lair checkout missing at {LAIR}. Pass --lair-copy DIR with {path} from {COMMIT}.')
-    return command(['git', '-C', LAIR, 'show', f'{COMMIT}:{path}']).stdout
+    return subprocess.check_output(['git', '-C', LAIR, 'show', f'{COMMIT}:{path}'])
 
 
 def oracle(work, copy):
-    files = {}
-
-    def block(path, first, last, digest):
-        if path not in files:
-            files[path] = source(copy, path).split('\n')
-        text = '\n'.join(files[path][first - 1:last])
-        if hashlib.sha256(text.encode()).hexdigest() != digest:
-            raise RuntimeError(f'{path}:{first}-{last} differs from Lair {COMMIT}')
-        return text
-
-    path = work / 'lair.ts'
-    path.write_text('\n\n'.join([block(*r) for r in RANGES] + [EXPORTS]), encoding='utf-8')
-    return path
+    root = work / 'lair'
+    for path, digest in FILES:
+        blob = source(copy, path)
+        if hashlib.sha256(blob).hexdigest() != digest:
+            raise RuntimeError(f'{path} differs from Lair {COMMIT}')
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(blob)
+    return root
 
 
 # ---------------------------------------------------------------- host side of the entries
 JS_SPACE = set('\t\n\v\f\r              '
                '    　﻿')
-KINDS = {'color': 0, 'length': 1, 'number': 2, 'enum': 3, 'font': 4}
+KINDS = {'color': 0, 'length': 1, 'number': 2, 'enum': 3, 'font': 4, 'filemap': 5}
 AREAS = ['window', 'sidebar', 'chat', 'panel', 'target']
 FITS = ['cover', 'contain', 'tile', 'center']
 POSITIONS = ['center', 'top', 'bottom', 'left', 'right']
@@ -107,7 +90,8 @@ def opt_bits(x):
 def js_order(record):
     """Object.entries order: array-index keys ascending, then the rest in insertion order."""
     def index(key):
-        return key.isdigit() and str(int(key)) == key and int(key) < 2 ** 32 - 1
+        return (0 < len(key) <= 10 and key.isascii() and key.isdecimal()
+                and str(int(key)) == key and int(key) < 2 ** 32 - 1)
     return sorted((k for k in record if index(k)), key=int) + [k for k in record if not index(k)]
 
 
@@ -131,15 +115,22 @@ UNDEFINED = {'$undefined': 1}
 
 def val(value):
     if value == UNDEFINED:
-        return [0, '-', bits(0), 0]
+        return [0, '-', bits(0), 0, 0]
     if isinstance(value, str):
-        return [1, text(value), bits(0), 0]
+        return [1, text(value), bits(0), 0, 0]
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return [2, '-', bits(value), 0]
+        return [2, '-', bits(value), 0, 0]
     if isinstance(value, list):
         items = [font_item(e) for e in value]
-        return [3, '-', bits(0), len(items), *[f for item in items for f in item]]
-    return [4, '-', bits(0), 0]
+        return [3, '-', bits(0), len(items), *[f for item in items for f in item], 0]
+    if isinstance(value, dict):
+        kinds = {str: 0, type(None): 1, bool: 2, int: 3, float: 3, list: 4, dict: 5}
+        fields = []
+        for key in js_order(value):
+            item = value[key]
+            fields += [text(key), kinds[type(item)], text(item) if isinstance(item, str) else '~']
+        return [5, '-', bits(0), 0, len(value), *fields]
+    return [4, '-', bits(0), 0, 0]
 
 
 def row_fields(row):
@@ -155,7 +146,7 @@ def harness_line(case, rows):
     op = case['op']
     if op == 'I':
         fields = [case['kind'], text(case['value'])]
-    elif op in ('N', 'G', 'C', 'P'):
+    elif op in ('N', 'G', 'C', 'P', 'F'):
         fields = [text(case['value'])]
     elif op == 'M':
         fields = [text(case['base']), *strings(case['names'])]
@@ -173,14 +164,15 @@ def harness_line(case, rows):
     elif op == 'T':
         fields = [len(case['patch'])]
         for key, value in case['patch']:
-            row = rows.get(key)
-            fields += [text(key), int(row is not None), *(row_fields(row) if row else []), *val(value)]
+            fields += [text(key), *val(value)]
         fields += strings(case['ids'])
     else:
         base = case['base']
         fields = [AREAS.index(case['area']), '~' if base['image'] is None else text(base['image']), bits(base['opacity']),
                   FITS.index(base['fit']), POSITIONS.index(base['position']), bits(base['blur']),
                   text(base['source']) if 'source' in base else '~']
+        video = base.get('video')
+        fields += [text(video['file']), text(video['name']), video['bytes']] if video else ['~']
         for field in ('opacity', 'fit', 'position', 'blur'):
             fields += val(case['patch'].get(field, UNDEFINED))
     return ' '.join(map(str, [op, *fields])) + '\n'
@@ -380,6 +372,9 @@ def generate(seed, count, rows):
         if kind == 'font' and r < 0.8:
             value, ids = font_list()
             return value
+        if kind == 'filemap' and r < 0.8:
+            return pick(['.Z=star,a=star', {' .Z ': 'star', 'a': 'star'}, 'bad=zzUnknown,!!=star', 'hwp=file-doc',
+                         'Z=star,Z=file-doc', 'str=star,', '!!=star', 'a=star=star'])
         return pick([None, True, 5, 'x', [], {'a': 1}, ['#fff'], '#fff', 3.5, ''])
 
     def synthetic_row():
@@ -465,6 +460,61 @@ def generate(seed, count, rows):
         for value in [-0.0, 0.0, -1e-10, 1e-10, '-0', '0']:
             row = dict(key='', kind='number', min=lo, max=hi, step=0.01, minAlpha=None, options=[])
             cases.append(dict(op='V', row=row, value=value, ids=[]))
+    good_values = {
+        'color': lambda row: '#fff',
+        'length': lambda row: row['min'],
+        'number': lambda row: row['min'],
+        'enum': lambda row: row['options'][-1],
+        'font': lambda row: [{'local': 'Inter'}],
+        'filemap': lambda row: '.Z=star,a=star',
+    }
+    for key, row in rows.items():
+        value = good_values[row['kind']](row)
+        cases.append(dict(op='T', patch=[[key, value]], ids=[]))
+        if row['minAlpha'] is not None:
+            cases.append(dict(op='V', key=key, value='#fff0', ids=[]))
+        for option in row['options']:
+            cases.append(dict(op='V', key=key, value=option, ids=[]))
+
+    def patch_fixture(label, key, value):
+        cases.append(dict(op='T', label=label, patch=[[key, value]], ids=[]))
+
+    patch_fixture('file_label_off', 'icons.fileLabel', 'off')
+    patch_fixture('file_label_on', 'icons.fileLabel', 'on')
+    patch_fixture('file_label_bad_enum', 'icons.fileLabel', 'sometimes')
+    patch_fixture('file_label_unknown_neighbor', 'icons.fileLabels', 'off')
+    for label, value in [
+        ('file_map_sort', '.Z=star,a=star'),
+        ('file_map_object', {'.Z': 'star', 'a': 'star'}),
+        ('file_map_duplicate', 'Z=star,z=file-doc,z=,z=bogus'),
+        ('file_map_last_valid', 'Z=star,z=file-doc'),
+        ('file_map_unknown_first', '!!=star,a=bogus'),
+        ('file_map_object_unknown_first', {'!!': 'star', 'a': 'bogus'}),
+        ('file_map_object_prevalidation', {'z': 'bogus', 'a': 4}),
+        ('file_map_object_delimiter_key', {'a=b': 'star'}),
+        ('file_map_object_delimiter_value', {'a': 'star,star'}),
+        ('file_map_object_empty', {}),
+        ('file_map_empty', ' , , '),
+        ('file_map_ext_12', 'a' * 12 + '=star'),
+        ('file_map_ext_13', 'a' * 13 + '=star'),
+        ('file_map_single_dot', '..a=star'),
+        ('file_map_kelvin', '.K=star'),
+        ('file_map_pairs_60', ','.join(f'x{i}=star' for i in range(60))),
+        ('file_map_pairs_61', ','.join(f'x{i}=star' for i in range(61))),
+        ('file_map_distinct_cap', ','.join('x=star' for _ in range(61))),
+        *[(f'file_map_raw_{kind}', {'x': value}) for kind, value in
+          [('null', None), ('bool', True), ('array', ['star']), ('object', {'name': 'star'})]],
+    ]:
+        patch_fixture(label, 'icons.files', value)
+        cases.append(dict(op='V', label=label + '_row', key='icons.files', value=value, ids=[]))
+        if isinstance(value, str):
+            cases.append(dict(op='F', label=label + '_parse', value=value))
+
+    for area in AREAS:
+        base = {'image': '0123456789abcdef.jpg', 'opacity': 0.25, 'fit': 'cover', 'position': 'center', 'blur': 0,
+                'source': 'fedcba9876543210.jpg',
+                'video': {'file': 'videos/0123456789abcdef.mp4', 'name': 'Theme video.mp4', 'bytes': 123}}
+        cases.append(dict(op='B', label='video_' + area, area=area, base=base, patch={}))
     fixed = len(cases)
     makers = [lambda: dict(op='I', kind=rng.randrange(4), value=pick([theme_id, hash_name, font_id, name_text])()),
               lambda: dict(op='N', value=name_text()), import_case, lambda: dict(op='G', value=color()),
@@ -481,7 +531,14 @@ def judge(work, args):
     pinned = oracle(work, args.lair_copy)
     empty = work / 'empty.json'
     empty.write_text('[]', encoding='utf-8')
-    rows = {row['key']: row for row in json.loads(command(['node', '--no-warnings', HERE / 'judge.mjs', pinned, empty, '--rows']).stdout)}
+    tables = json.loads(command(['node', '--no-warnings', HERE / 'judge.mjs', pinned, empty, '--rows']).stdout)
+    rows = {row['key']: row for row in tables['rows']}
+    if len(rows) != len(tables['rows']) or len(rows) != 152:
+        raise RuntimeError(f'Expected 152 distinct catalog rows, got {len(rows)}')
+    header = [len(rows)]
+    for key, row in rows.items():
+        header += [text(key), *row_fields(row)]
+    header += strings(tables['icons'])
     cases, fixed = generate(args.seed, args.random, rows)
     data = work / 'cases.json'
     data.write_text(json.dumps(cases), encoding='utf-8')
@@ -491,7 +548,7 @@ def judge(work, args):
         raise RuntimeError(f'Node produced {len(expected)} answers for {len(cases)} cases')
     print(f'Lair oracle: {fixed} fixed + {args.random} random cases, seed={args.seed}; {result.stderr.strip()} '
           f'(cases where JS and the KD spec disagree)', flush=True)
-    return cases, expected, [harness_line(case, rows) for case in cases]
+    return cases, expected, ' '.join(map(str, header)) + '\n', [harness_line(case, rows) for case in cases], fixed
 
 
 def load_module(name, path):
@@ -510,16 +567,6 @@ def build(work, name, g2, backend=None, root_path=None):
     if not backend:
         extra = ['--cfg', 'lane_hand']
     else:
-        if backend == 'llvm':
-            # The llvm lane builds the text part only (the f64 entries are refused there, LMAPPLAN103-G1).
-            full = root_path.read_text(encoding='utf-8')
-            if full.count(MARKER) != 1:
-                raise RuntimeError('f64 marker missing in root.pruv')
-            part = dest / 'text'
-            part.mkdir()
-            (part / 'root.pruv').write_text(full.split(MARKER)[0], encoding='utf-8')
-            shutil.copyfile(root_path.with_name('pruv.json'), part / 'pruv.json')
-            root_path = part / 'root.pruv'
         result = g2.compile_pruv('rs', str(root_path), str(dest), backend, [
             '--manifest', str(root_path.with_name('pruv.json')),
             '--proof-cache', str(work / 'proof'), '--module-cache', str(work / 'modules'),
@@ -531,7 +578,6 @@ def build(work, name, g2, backend=None, root_path=None):
             sys.path.insert(0, str(REPO / 'tests'))
             import llvm_lto
             extra = llvm_lto.bench_link_args(g2.CLANG, result['ll'], REPO / 'pruvc/runtime.c', 'gen', rustc=g2.RUSTC)
-            extra += ['--cfg', 'lane_llvm']
     rustc = os.environ.get('RUSTC') or g2.RUSTC
     template = (HERE / 'harness.rs').read_text(encoding='utf-8')
     harness = dest / 'main.rs'
@@ -546,17 +592,19 @@ def ulps(a, b):
     return abs(x - y)
 
 
-def compare(exe, lane, name, judged):
-    cases, expected, wire = judged
-    answers = command([exe, 'cases'], input=''.join(wire)).stdout.splitlines()
+def compare(exe, lane, name, judged, fixed_witness=None, mode='cases'):
+    cases, expected, header, wire, fixed = judged
+    answers = command([exe, mode], input=header + ''.join(wire)).stdout.splitlines()
     if len(answers) != len(cases):
         raise RuntimeError(f'{name}: {len(answers)} output lines for {len(cases)} cases')
-    errors, skipped, allowed = [], 0, 0
+    errors, skipped, allowed = [], {}, 0
     for i, (case, want, got) in enumerate(zip(cases, expected, answers)):
         if got == want:
             continue
         if got == 'skip' and case['op'] in SKIPS[lane]:
-            skipped += 1
+            op = case['op']
+            tally = skipped.setdefault(op, [0, 0])
+            tally[int(i >= fixed)] += 1
             continue
         if case['op'] == 'R' and '~' not in (want, got) and ulps(want, got) <= ULP:
             allowed += 1
@@ -564,8 +612,16 @@ def compare(exe, lane, name, judged):
         errors.append((i, case, want, got))
     for i, case, want, got in errors[:3]:
         print(f'{name} case {i} {repr(case)[:300]}: expected {repr(want)[:200]}, got {repr(got)[:200]}')
-    print(f'{name}: {len(cases)} cases ({len(cases) - skipped} compared, {skipped} skipped by lane, {allowed} contrast '
+    skip_fixed = sum(counts[0] for counts in skipped.values())
+    skip_random = sum(counts[1] for counts in skipped.values())
+    print(f'{name}: {fixed - skip_fixed} fixed + {len(cases) - fixed - skip_random} seeded compared '
+          f'({skipped} skipped [fixed, seeded], {allowed} contrast '
           f'answers within {ULP} ULP), {len(errors)} differences', flush=True)
+    if fixed_witness:
+        hit = next((error for error in errors if error[1].get('label') == fixed_witness), None)
+        if hit:
+            print(f'{name}: fixed witness {fixed_witness}: expected {hit[2]}, got {hit[3]}', flush=True)
+        return hit is not None
     return bool(errors)
 
 
@@ -584,31 +640,38 @@ MUTANTS = [
     ('position_vertical', 'if p == Pos::Top || p == Pos::Bottom {', 'if p == Pos::Top {'),
     ('jpeg_c4', ' && marker != 196 &&', ' &&'),
     ('jpeg_size', 'at = at + 2 + size;', 'at = at + size;'),
-    ('vp8_mask', 'width: le16(bytes, 26) & 16383', 'width: le16(bytes, 26)'),
-    ('vp8l_shift', 'bits >> 14 & 16383', 'bits >> 15 & 16383'),
+    ('vp8_mask', 'width: le16(bytes, 26) % 16384', 'width: le16(bytes, 26)'),
+    ('vp8l_shift', 'bits / 16384 % 16384', 'bits / 32768 % 16384'),
     ('vp8x_plus1', 'width: 1 + le24(bytes, 24)', 'width: le24(bytes, 24)'),
-    ('png_order', 'be16(bytes, 16) << 16 | be16(bytes, 18)', 'be16(bytes, 18) << 16 | be16(bytes, 16)'),
+    ('png_order', 'be16(bytes, 16) * 65536 + be16(bytes, 18)', 'be16(bytes, 18) * 65536 + be16(bytes, 16)'),
     ('coerce_px', 'fold(u8(b[end - 1])) == 120', 'fold(u8(b[end - 1])) == 121'),
     ('coerce_24', 'units_over(v, 0, n, 24)', 'units_over(v, 0, n, 25)'),
     ('opacity_max', '    return 0.6;', '    return 0.5;'),
     ('opacity_round', 'f64_round(value * 100.0) / 100.0', 'f64_round(value * 10.0) / 10.0'),
     ('min_alpha_eps', 'f64(c.a) / 255.0 < min_alpha - 0.000000001', 'f64(c.a) / 255.0 < min_alpha + 0.000000001'),
-    ('length_integer', '            if !integer(v) { return rejected(Reject::BadFormat); }\n', ''),
-    ('step_default', 'let mut step: f64 = 0.01;', 'let mut step: f64 = 0.1;'),
-    ('number_clamp', 'return number(js_min(high, js_max(low, snapped)));', 'return number(snapped);'),
+    ('length_integer', '        if !integer(v) { return rejected(Reject::BadFormat); }\n', ''),
+    ('step_default', 'number_default(row.step, 0.01)', 'number_default(row.step, 0.1)'),
+    ('number_clamp', 'return number(js_min(number_default(row.max, snapped), js_max(number_default(row.min, snapped), snapped)));',
+     'return number(snapped);'),
     ('max_zero_sign', '(a == b && !(1.0 / a < 0.0))', '(a == b && 1.0 / a < 0.0)'),
-    ('choice_listed', 'if val == Val::Text && listed(row.options, text)', 'if val == Val::Text'),
+    ('choice_listed', 'if listed(row.options, text) { return checked_text(string_from(text)); }',
+     'if true { return checked_text(string_from(text)); }'),
     ('font_max4', 'if n == 0 || n > 4 {', 'if n == 0 || n > 5 {'),
     ('font_64', 'units_over(vec_get::<FontItem>(items, i).name, start, end, 64)', 'units_over(vec_get::<FontItem>(items, i).name, start, end, 63)'),
     ('font_missing', 'return rejected(Reject::FontMissing);', 'return rejected(Reject::BadFormat);'),
     ('local_underscore', ' || c == 95 ||', ' ||'),
     ('blur_max', 'x > 24.0', 'x > 23.0'),
-    ('position_fallback', 'match pos_of(position.text) {', 'match pos_of("x") {'),
-    ('opacity_px', 'coerce_number_text(opacity.text, false)', 'coerce_number_text(opacity.text, true)'),
+    ('position_fallback', 'let Some(p) = pos_of(text)', 'let Some(p) = pos_of("x")'),
+    ('opacity_px', 'numeric_value(patch.opacity, false)', 'numeric_value(patch.opacity, true)'),
+    ('file_map_unsorted', '    vec_sort_by::<FileIconPair>(inout pairs, extension_order);\n', ''),
+    ('file_map_bad_first', '    if parsed.unknown { return rejected(Reject::UnknownIcon); }',
+     '    if parsed.bad { return rejected(Reject::BadFormat); }\n    if parsed.unknown { return rejected(Reject::UnknownIcon); }'),
 ]
+WITNESSES = {'file_map_unsorted': 'file_map_sort', 'file_map_bad_first': 'file_map_unknown_first'}
+DROP_FILE_LABEL = 'file_label_row_missing'
 
 
-def mutants(work, g2, judged, selected):
+def mutants(work, g2, judged, selected, rust):
     failed = False
     original = (HERE / 'root.pruv').read_text(encoding='utf-8')
     for name, before, after in MUTANTS:
@@ -623,12 +686,16 @@ def mutants(work, g2, judged, selected):
         shutil.copyfile(HERE / 'pruv.json', dest / 'pruv.json')
         exe, error = build(work, 'mutant_' + name, g2, 'rust', root)
         if error:
-            killed = isinstance(error, list) and all(
+            killed = name not in WITNESSES and isinstance(error, list) and all(
                 e.get('stage') in ('proof', 'verify') and e.get('code') not in ('timeout', 'verify_unknown') for e in error)
             print(f'{name}: {"killed by verifier" if killed else "build failed"} {error}', flush=True)
         else:
-            killed = compare(exe, 'rs/rust', name, judged)
+            killed = compare(exe, 'rs/rust', name, judged, WITNESSES.get(name))
             print(f'{name}: {"killed by cases" if killed else "SURVIVED"}', flush=True)
+        failed |= not killed
+    if not selected or DROP_FILE_LABEL in selected:
+        killed = compare(rust, 'rs/rust', DROP_FILE_LABEL, judged, 'file_label_off', 'cases-drop-file-label')
+        print(f'{DROP_FILE_LABEL}: {"killed by cases" if killed else "SURVIVED"}', flush=True)
         failed |= not killed
     return failed
 
@@ -702,14 +769,14 @@ def main():
     parser.add_argument('--random', type=int, default=20000)
     parser.add_argument('--k', type=int, default=3)
     parser.add_argument('--rounds', type=int, default=3)
-    parser.add_argument('--mutant', action='append', choices=[row[0] for row in MUTANTS])
+    parser.add_argument('--mutant', action='append', choices=[row[0] for row in MUTANTS] + [DROP_FILE_LABEL])
     args = parser.parse_args()
     if args.random < 0 or args.k < 1 or args.rounds < 1:
         parser.error('--random must be nonnegative and --k/--rounds positive')
     run_cases = args.only in (None, 'cases') and not args.smoke
     run_mutants = args.only in (None, 'mutants') and not args.smoke
-    run_perf = args.smoke or args.only in (None, 'perf')
-    with TemporaryDirectory(dir=HERE, prefix='.themecheck-') as directory:
+    run_perf = args.smoke or args.only == 'perf'
+    with TemporaryDirectory(dir='/tmp', prefix='aegh_themecheck_') as directory:
         work = Path(directory)
         os.environ['TMPDIR'] = directory
         judged = judge(work, args) if run_cases or run_mutants else None
@@ -740,7 +807,7 @@ def main():
                 print(f'{lane}: {error}', file=sys.stderr, flush=True)
                 failed = True
         if run_mutants and 'rs/rust' in executables and not failed:
-            failed |= mutants(work, g2, judged, args.mutant)
+            failed |= mutants(work, g2, judged, args.mutant, executables['rs/rust'])
         if run_perf and executables:
             failed |= smoke(executables, args)
         return int(failed)
