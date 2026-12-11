@@ -1,0 +1,6 @@
+pub fn web_url(url: str) -> bool
+    ensures result == ((len(url) >= 7 && eq_range(url, 0, "http://", 0, 7))
+        || (len(url) >= 8 && eq_range(url, 0, "https://", 0, 8)))
+{
+    return url.starts_with("http://") || url.starts_with("https://");
+}
