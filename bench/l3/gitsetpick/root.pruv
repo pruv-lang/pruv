@@ -37,21 +37,12 @@ fn push_s(take out: String, s: str) -> String ! alloc {
   return string_push_str(move out, s);
 }
 
-// t[a..b] as a borrowed str
-fn range(t: str, a: usize, b: usize) -> ref str from(t)
-  requires a <= b && b <= len(t)
-{
-  if is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) {
-    return subview(t, i64(a), i64(b));
-  }
-  return subview(t, 0, 0);
-}
-
 // ---------------------------------------------------------------- JS white space (bench/l3/hostcli)
 // Byte length of a JS white space / line terminator char starting at k, 0 if none.
 fn space_at(t: str, k: usize) -> usize
   requires k < len(t)
   ensures result <= 3 && k + result <= len(t)
+  ensures result > 0 ==> is_char_boundary(t, i64(k)) && is_char_boundary(t, i64(k + result))
 {
   let bytes: ref [u8] = str_bytes(t);
   let n: usize = len(t);
@@ -75,6 +66,7 @@ fn space_at(t: str, k: usize) -> usize
 fn space_before(t: str, lo: usize, hi: usize) -> usize
   requires lo < hi && hi <= len(t)
   ensures result <= 3 && lo + result <= hi
+  ensures result > 0 ==> is_char_boundary(t, i64(hi - result))
 {
   let bytes: ref [u8] = str_bytes(t);
   let c: u8 = u8(bytes[hi - 1]);
@@ -97,7 +89,7 @@ fn space_before(t: str, lo: usize, hi: usize) -> usize
 fn js_trimmed(text: str) -> ref str from(text) {
   let mut lo: usize = 0;
   while lo < len(text)
-    invariant lo <= len(text)
+    invariant lo <= len(text) && is_char_boundary(text, i64(lo))
     decreases len(text) - i64(lo)
   {
     let w: usize = space_at(text, lo);
@@ -106,14 +98,14 @@ fn js_trimmed(text: str) -> ref str from(text) {
   }
   let mut hi: usize = len(text);
   while hi > lo
-    invariant lo <= hi && hi <= len(text)
+    invariant lo <= hi && hi <= len(text) && is_char_boundary(text, i64(hi))
     decreases hi - lo
   {
     let w: usize = space_before(text, lo, hi);
     if w == 0 { break; }
     hi = hi - w;
   }
-  return range(text, lo, hi);
+  return subview(text, i64(lo), i64(hi));
 }
 
 // Byte length of a char `.` does not match (\n \r U+2028 U+2029) at k, 0 if none.
@@ -127,19 +119,27 @@ fn line_end_at(t: str, k: usize) -> usize
   return 0;
 }
 
-fn lower(b: u8) -> u8 {
+fn lower(b: u8) -> u8
+  ensures (result < 128) == (b < 128)
+{
   if b >= 65 && b <= 90 { return b + 32; }
   return b;
 }
 
 // t[i..] starts with lit, ASCII case-insensitive (lit is lower-case ASCII)
-fn eq_ci(t: str, i: usize, lit: str) -> bool {
+fn eq_ci(t: str, i: usize, lit: str) -> bool
+  ensures result ==> i <= len(t) && len(lit) <= len(t) - i
+  ensures result && len(lit) > 0 && lit[0] < 128 ==> t[i] < 128
+  ensures result && len(lit) > 0 && lit[len(lit) - 1] < 128 ==> t[i + len(lit) - 1] < 128
+{
   if i > len(t) || len(lit) > len(t) - i { return false; }
   let bytes: ref [u8] = str_bytes(t);
   let want: ref [u8] = str_bytes(lit);
   let mut k: usize = 0;
   while k < len(lit)
     invariant k <= len(lit)
+    invariant k > 0 && lit[0] < 128 ==> t[i] < 128
+    invariant k > 0 && lit[k - 1] < 128 ==> t[i + k - 1] < 128
     decreases len(lit) - i64(k)
   {
     if lower(u8(bytes[i + k])) != u8(want[k]) { return false; }
@@ -186,7 +186,7 @@ fn push_lower(take s: String, t: str) -> String ! alloc {
   let bytes: ref [u8] = str_bytes(t);
   let mut k: usize = 0;
   while k < len(t)
-    invariant k <= len(t)
+    invariant k <= len(t) && is_char_boundary(t, i64(k))
     decreases len(t) - i64(k)
   {
     let c: u8 = u8(bytes[k]);
@@ -204,18 +204,23 @@ fn push_lower(take s: String, t: str) -> String ! alloc {
       {
         k = k + 1;
       }
-      out = push_s(move out, range(t, r, k));
+      out = push_s(move out, subview(t, i64(r), i64(k)));
     }
   }
   return move out;
 }
 
 // t[i..] starts with lit exactly
-fn starts(t: str, i: usize, lit: str) -> bool {
+fn starts(t: str, i: usize, lit: str) -> bool
+  ensures result ==> i <= len(t) && len(lit) <= len(t) - i
+  ensures result && len(lit) > 0 && lit[0] < 128 ==> t[i] < 128
+  ensures result && len(lit) > 0 && lit[len(lit) - 1] < 128 ==> t[i + len(lit) - 1] < 128
+{
   if i > len(t) || len(lit) > len(t) - i { return false; }
   let mut k: usize = 0;
   while k < len(lit)
     invariant k <= len(lit)
+    invariant k > 0 ==> t[i] == lit[0] && t[i + k - 1] == lit[k - 1]
     decreases len(lit) - i64(k)
   {
     if t[i + k] != lit[k] { return false; }
@@ -233,7 +238,9 @@ pub fn config_value(code: i64, out: str) -> Option<String> ! alloc {
 
 // ---------------------------------------------------------------- helperKind (45-59)
 // [a-z0-9-] with /i
-fn name_char(b: u8) -> bool {
+fn name_char(b: u8) -> bool
+  ensures result ==> b < 128
+{
   return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45;
 }
 
@@ -256,12 +263,12 @@ fn credential_name(t: str) -> Option<ref str> from(t) {
         let a: usize = p + 15;
         let mut e: usize = a;
         while e < len(t) && name_char(u8(bytes[e]))
-          invariant a <= e && e <= len(t)
+          invariant a <= e && e <= len(t) && is_char_boundary(t, i64(a))
           decreases len(t) - i64(e)
         {
           e = e + 1;
-          if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(range(t, a, e)); }
-          if name_end_ok(t, e) { return Some(range(t, a, e)); }
+          if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(subview(t, i64(a), i64(e))); }
+          if name_end_ok(t, e) { return Some(subview(t, i64(a), i64(e))); }
         }
       }
     }
@@ -297,14 +304,14 @@ pub fn helper_kind(value: str) -> Helper {
   }
   let mut k: usize = 0;
   while k < w
-    invariant k <= w && w <= len(first)
+    invariant k <= w && w <= len(first) && is_char_boundary(first, i64(w))
     decreases w - k
   {
     if first[k] == 92 || first[k] == 47 { return helper_of(""); }
     k = k + 1;
   }
-  if w >= 4 && eq_ci(first, w - 4, ".exe") { return helper_of(range(first, 0, w - 4)); }
-  return helper_of(range(first, 0, w));
+  if w >= 4 && eq_ci(first, w - 4, ".exe") { return helper_of(subview(first, 0, i64(w - 4))); }
+  return helper_of(subview(first, 0, i64(w)));
 }
 
 // ---------------------------------------------------------------- readHttps tail (61-73)
@@ -320,7 +327,8 @@ pub fn https_helpers(code: i64, out: str) -> HttpsOut {
     }
     let mut lo: usize = 0;
     while lo <= end
-      invariant end <= len(out)
+      invariant end <= len(out) && is_char_boundary(out, i64(end))
+      invariant lo <= end ==> is_char_boundary(out, i64(lo))
       decreases end + 1 - lo
     {
       let mut hi: usize = lo;
@@ -330,7 +338,7 @@ pub fn https_helpers(code: i64, out: str) -> HttpsOut {
       {
         hi = hi + 1;
       }
-      let line: ref str = range(out, lo, hi);
+      let line: ref str = subview(out, i64(lo), i64(hi));
       if len(js_trimmed(line)) == 0 {
         helper = None;
         plaintext = false;
@@ -356,6 +364,7 @@ pub fn ssh_state(found: bool, ok: bool, code: i64, stdout: str) -> SshOut {
     let mut lo: usize = 0;
     while lo <= len(stdout)
       invariant keys <= 1099511627776
+      invariant lo <= len(stdout) ==> is_char_boundary(stdout, i64(lo))
       decreases len(stdout) + 1 - i64(lo)
     {
       let mut hi: usize = lo;
@@ -365,7 +374,7 @@ pub fn ssh_state(found: bool, ok: bool, code: i64, stdout: str) -> SshOut {
       {
         hi = hi + 1;
       }
-      if len(js_trimmed(range(stdout, lo, hi))) > 0 && keys < 1099511627776 { keys = keys + 1; }
+      if len(js_trimmed(subview(stdout, i64(lo), i64(hi)))) > 0 && keys < 1099511627776 { keys = keys + 1; }
       lo = hi + 1;
     }
     if keys > 0 { return SshOut { agent: Agent::Keys, keys: keys }; }
@@ -385,7 +394,7 @@ pub fn git_version(code: i64, out: str) -> Option<String> ! alloc {
   if eq_ci(v, 0, "git version") && len(v) >= 11 {
     let mut k: usize = 11;
     while k < len(v)
-      invariant 11 <= k && k <= len(v)
+      invariant 11 <= k && k <= len(v) && is_char_boundary(v, i64(k))
       decreases len(v) - i64(k)
     {
       let w: usize = space_at(v, k);
@@ -394,7 +403,7 @@ pub fn git_version(code: i64, out: str) -> Option<String> ! alloc {
     }
     if k > 11 { from = k; }
   }
-  if from < len(v) { return Some(string_from(range(v, from, len(v)))); }
+  if from < len(v) { return Some(string_from(subview(v, i64(from), len(v)))); }
   return None;
 }
 
@@ -413,7 +422,9 @@ fn alpha(b: u8) -> bool {
 }
 
 // (\[[^\]]+\]|[^/:?#\s]+) at p
-fn url_host_at(u: str, p: usize) -> Option<ref str> from(u) {
+fn url_host_at(u: str, p: usize) -> Option<ref str> from(u)
+  requires p <= len(u) && is_char_boundary(u, i64(p))
+{
   if p < len(u) && u[p] == 91 {
     let mut k: usize = p + 1;
     while k < len(u) && u[k] != 93
@@ -422,9 +433,8 @@ fn url_host_at(u: str, p: usize) -> Option<ref str> from(u) {
     {
       k = k + 1;
     }
-    if k < len(u) && k > p + 1 { return Some(range(u, p, k + 1)); }
+    if k < len(u) && k > p + 1 { return Some(subview(u, i64(p), i64(k + 1))); }
   }
-  if p > len(u) { return None; }
   let mut k: usize = p;
   while k < len(u) && u[k] != 47 && u[k] != 58 && u[k] != 63 && u[k] != 35 && space_at(u, k) == 0
     invariant p <= k && k <= len(u)
@@ -432,7 +442,7 @@ fn url_host_at(u: str, p: usize) -> Option<ref str> from(u) {
   {
     k = k + 1;
   }
-  if k > p { return Some(range(u, p, k)); }
+  if k > p { return Some(subview(u, i64(p), i64(k))); }
   return None;
 }
 
@@ -466,8 +476,9 @@ fn url_host(u: str) -> Option<ref str> from(u) {
 }
 
 // ([^/:\s]+):(?!\/\/) at p
-fn scp_host_at(u: str, p: usize) -> Option<ref str> from(u) {
-  if p > len(u) { return None; }
+fn scp_host_at(u: str, p: usize) -> Option<ref str> from(u)
+  requires p <= len(u) && is_char_boundary(u, i64(p))
+{
   let mut k: usize = p;
   while k < len(u) && u[k] != 47 && u[k] != 58 && space_at(u, k) == 0
     invariant p <= k && k <= len(u)
@@ -475,7 +486,7 @@ fn scp_host_at(u: str, p: usize) -> Option<ref str> from(u) {
   {
     k = k + 1;
   }
-  if k > p && k < len(u) && u[k] == 58 && !(k + 2 < len(u) && u[k + 1] == 47 && u[k + 2] == 47) { return Some(range(u, p, k)); }
+  if k > p && k < len(u) && u[k] == 58 && !(k + 2 < len(u) && u[k + 1] == 47 && u[k + 2] == 47) { return Some(subview(u, i64(p), i64(k))); }
   return None;
 }
 
@@ -514,7 +525,7 @@ fn host_text(h: str) -> String ! alloc {
   if b > 0 && h[0] == 91 { a = 1; }
   if b > a && h[b - 1] == 93 { b = b - 1; }
   let mut host: String = string_with_capacity(i64(b - a));
-  host = push_lower(move host, range(h, a, b));
+  host = push_lower(move host, subview(h, i64(a), i64(b)));
   if string_eq(host, "ssh.github.com") { return string_from("github.com"); }
   return move host;
 }
@@ -575,6 +586,7 @@ pub fn remote_counts(outs: Vec<FolderOut>) -> Vec<HostCount> ! alloc {
       let out: ref str = folder.out;
       let mut lo: usize = 0;
       while lo <= len(out)
+        invariant lo <= len(out) ==> is_char_boundary(out, i64(lo))
         decreases len(out) + 1 - i64(lo)
       {
         let mut hi: usize = lo;
@@ -592,7 +604,7 @@ pub fn remote_counts(outs: Vec<FolderOut>) -> Vec<HostCount> ! alloc {
           s = s + 1;
         }
         if s < hi && s > lo {
-          match remote_host(range(out, s + 1, hi)) {
+          match remote_host(subview(out, i64(s + 1), i64(hi))) {
             Some(h) => {
               if len(h) > 0 && len(hosts) < 1099511627775 && len(folder_of) < 1099511627775 {
                 hosts = vec_push::<String>(move hosts, move h);
@@ -731,13 +743,15 @@ pub fn transport_of(url: str) -> Transport {
 // /^remote\.(.+)\.url (.+)$/ on one line (one trailing \r already cut): the end of the name, which starts at 7; the url
 // starts 5 bytes after it
 fn remote_line(t: str) -> Option<usize>
-  ensures !is_some(result) || (7 < some_val(result) && some_val(result) + 5 < len(t))
+  ensures is_some(result) ==> 7 < some_val(result) && some_val(result) + 5 < len(t)
+  ensures is_some(result) ==> is_char_boundary(t, 7) && is_char_boundary(t, i64(some_val(result)))
+    && is_char_boundary(t, i64(some_val(result) + 5))
 {
   let n: usize = len(t);
   if n < 14 || !starts(t, 0, "remote.") { return None; }
   let mut k: usize = 0;
   while k < len(t)
-    invariant k <= len(t)
+    invariant k <= len(t) && is_char_boundary(t, 7)
     decreases len(t) - i64(k)
   {
     if line_end_at(t, k) > 0 { return None; }
@@ -746,7 +760,7 @@ fn remote_line(t: str) -> Option<usize>
   // greedy name: the last ".url " with a name before it and a url after it
   let mut e: usize = n - 6;
   while e >= 8
-    invariant e + 6 <= len(t)
+    invariant e + 6 <= len(t) && is_char_boundary(t, 7)
     decreases e
   {
     if starts(t, e, ".url ") { return Some(e); }
@@ -757,8 +771,9 @@ fn remote_line(t: str) -> Option<usize>
 
 fn picked(folder_at: usize, line: str, name_end: usize) -> Pick ! alloc
   requires 7 <= name_end && name_end + 5 <= len(line)
+  requires is_char_boundary(line, 7) && is_char_boundary(line, i64(name_end)) && is_char_boundary(line, i64(name_end + 5))
 {
-  return Pick { folder_at: folder_at, remote: string_from(range(line, 7, name_end)), url: string_from(range(line, name_end + 5, len(line))) };
+  return Pick { folder_at: folder_at, remote: string_from(subview(line, 7, i64(name_end))), url: string_from(subview(line, i64(name_end + 5), len(line))) };
 }
 
 pub fn pick_remote(outs: Vec<FolderOut>, host: str) -> Option<Pick> ! alloc {
@@ -777,6 +792,9 @@ pub fn pick_remote(outs: Vec<FolderOut>, host: str) -> Option<Pick> ! alloc {
       let mut first_end: usize = 0;
       let mut lo: usize = 0;
       while lo <= len(out)
+        invariant lo <= len(out) ==> is_char_boundary(out, i64(lo))
+        invariant is_some(first) ==> some_val(first) <= first_end && first_end <= len(out)
+          && is_char_boundary(out, i64(some_val(first))) && is_char_boundary(out, i64(first_end))
         decreases len(out) + 1 - i64(lo)
       {
         let mut hi: usize = lo;
@@ -788,14 +806,14 @@ pub fn pick_remote(outs: Vec<FolderOut>, host: str) -> Option<Pick> ! alloc {
         }
         let mut end: usize = hi;
         if end > lo && out[end - 1] == 13 { end = end - 1; }
-        let line: ref str = range(out, lo, end);
+        let line: ref str = subview(out, i64(lo), i64(end));
         match remote_line(line) {
           Some(e) => {
             if line[7] != 45 {
-              match remote_host(range(line, e + 5, len(line))) {
+              match remote_host(subview(line, i64(e + 5), len(line))) {
                 Some(h) => {
                   if string_eq(h, host) {
-                    if string_eq(range(line, 7, e), "origin") { return Some(picked(f, line, e)); }
+                    if string_eq(subview(line, 7, i64(e)), "origin") { return Some(picked(f, line, e)); }
                     match first {
                       Some(_) => {},
                       None => {
@@ -816,7 +834,7 @@ pub fn pick_remote(outs: Vec<FolderOut>, host: str) -> Option<Pick> ! alloc {
       match first {
         Some(at) => {
           if at <= first_end && first_end <= len(out) {
-            let line: ref str = range(out, at, first_end);
+            let line: ref str = subview(out, i64(at), i64(first_end));
             match remote_line(line) {
               Some(e) => { return Some(picked(f, line, e)); },
               None => {},
@@ -902,7 +920,9 @@ pub fn classify_check(code: i64, err: str, timed_out: bool, overflow: bool) -> C
 
 // ---------------------------------------------------------------- linuxGitCommand (465-479)
 // the value of the first `name=` line: trimmed, one quote cut at each end
-fn os_value(t: str, name: str) -> Option<ref str> from(t) {
+fn os_value(t: str, name: str) -> Option<ref str> from(t)
+  requires len(name) > 0 && name[len(name) - 1] < 128
+{
   let mut lo: usize = 0;
   while lo <= len(t)
     decreases len(t) + 1 - i64(lo)
@@ -915,12 +935,12 @@ fn os_value(t: str, name: str) -> Option<ref str> from(t) {
       hi = hi + 1;
     }
     if starts(t, lo, name) && lo + len(name) <= hi {
-      let v: ref str = js_trimmed(range(t, lo + len(name), hi));
+      let v: ref str = js_trimmed(subview(t, i64(lo + len(name)), i64(hi)));
       let mut a: usize = 0;
       let mut z: usize = len(v);
       if a < z && (v[a] == 34 || v[a] == 39) { a = a + 1; }
       if z > a && (v[z - 1] == 34 || v[z - 1] == 39) { z = z - 1; }
-      return Some(range(v, a, z));
+      return Some(subview(v, i64(a), i64(z)));
     }
     lo = hi + 1;
   }
@@ -940,7 +960,7 @@ fn command_of(w: str) -> Option<LinuxCmd> {
 fn first_known(t: str) -> Option<LinuxCmd> ! alloc {
   let mut k: usize = 0;
   while k < len(t)
-    invariant k <= len(t)
+    invariant k <= len(t) && is_char_boundary(t, i64(k))
     decreases len(t) - i64(k)
   {
     let w: usize = space_at(t, k);
@@ -956,7 +976,7 @@ fn first_known(t: str) -> Option<LinuxCmd> ! alloc {
         k = k + 1;
       }
       let mut word: String = string_with_capacity(i64(k - s));
-      word = push_lower(move word, range(t, s, k));
+      word = push_lower(move word, subview(t, i64(s), i64(k)));
       match command_of(word) {
         Some(c) => { return Some(c); },
         None => {},
@@ -1046,6 +1066,7 @@ pub fn agent_keys(stdout: str) -> Vec<String> ! alloc {
   let mut all: Vec<String> = vec_new::<String>();
   let mut lo: usize = 0;
   while lo <= len(stdout)
+    invariant lo <= len(stdout) ==> is_char_boundary(stdout, i64(lo))
     decreases len(stdout) + 1 - i64(lo)
   {
     let mut hi: usize = lo;
@@ -1055,7 +1076,7 @@ pub fn agent_keys(stdout: str) -> Vec<String> ! alloc {
     {
       hi = hi + 1;
     }
-    let line: ref str = js_trimmed(range(stdout, lo, hi));
+    let line: ref str = js_trimmed(subview(stdout, i64(lo), i64(hi)));
     // const [kind, blob] = line.trim().split(/\s+/)
     let mut k: usize = 0;
     while k < len(line) && space_at(line, k) == 0
@@ -1066,7 +1087,7 @@ pub fn agent_keys(stdout: str) -> Vec<String> ! alloc {
     }
     let ke: usize = k;
     while k < len(line)
-      invariant ke <= k && k <= len(line)
+      invariant ke <= k && k <= len(line) && is_char_boundary(line, i64(k))
       decreases len(line) - i64(k)
     {
       let w: usize = space_at(line, k);
@@ -1082,9 +1103,9 @@ pub fn agent_keys(stdout: str) -> Vec<String> ! alloc {
     }
     if ke > 0 && k > bs && k < 1000000000 {
       let mut key: String = string_with_capacity(i64(ke + 1 + k - bs));
-      key = push_s(move key, range(line, 0, ke));
+      key = push_s(move key, subview(line, 0, i64(ke)));
       key = push_s(move key, " ");
-      key = push_s(move key, range(line, bs, k));
+      key = push_s(move key, subview(line, i64(bs), i64(k)));
       if len(all) < 1099511627775 {
         all = vec_push::<String>(move all, move key);
       }
@@ -1132,6 +1153,9 @@ pub fn public_key_line(is_file: bool, size: u64, text: str) -> Option<String> ! 
   let mut found_end: usize = 0;
   let mut lo: usize = 0;
   while lo <= len(text)
+    invariant lo <= len(text) ==> is_char_boundary(text, i64(lo))
+    invariant is_some(found) ==> some_val(found) <= found_end && found_end <= len(text)
+      && is_char_boundary(text, i64(some_val(found))) && is_char_boundary(text, i64(found_end))
     decreases len(text) + 1 - i64(lo)
   {
     let mut hi: usize = lo;
@@ -1143,7 +1167,7 @@ pub fn public_key_line(is_file: bool, size: u64, text: str) -> Option<String> ! 
     }
     let mut end: usize = hi;
     if end > lo && text[end - 1] == 13 { end = end - 1; }
-    if len(js_trimmed(range(text, lo, end))) > 0 {
+    if len(js_trimmed(subview(text, i64(lo), i64(end)))) > 0 {
       match found {
         Some(_) => { return None; },
         None => {},
@@ -1156,7 +1180,7 @@ pub fn public_key_line(is_file: bool, size: u64, text: str) -> Option<String> ! 
   match found {
     Some(at) => {
       if !(at <= found_end && found_end <= len(text)) { return None; }
-      let line: ref str = js_trimmed(range(text, at, found_end));
+      let line: ref str = js_trimmed(subview(text, i64(at), i64(found_end)));
       let mut p: usize = 0;
       if starts(line, 0, "ssh-") { p = 4; } else if starts(line, 0, "ecdsa-") { p = 6; } else if starts(line, 0, "sk-") { p = 3; } else { return None; }
       let mut k: usize = p;

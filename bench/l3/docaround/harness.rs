@@ -78,7 +78,7 @@ macro_rules! cases {
             let range = $lane::around_range(target, before, after, max);
             let mut scan = $lane::new_scan(range.from, range.target, range.to);
             for block in bytes.chunks(block_size) {
-                scan = $lane::scan_block(scan, block);
+                $lane::scan_block(&mut scan, block);
             }
             let totals = $lane::around_totals(scan, bytes.len());
             let Some(window) = totals.window else {
@@ -130,8 +130,9 @@ macro_rules! cell {
     ($lane:ident, $name:expr, $calls:expr, $block:expr) => {
         match $name {
             "scan" => sample($calls, || {
-                let scan = $lane::new_scan(1, 100, 200);
-                black_box($lane::scan_block(scan, black_box(&$block)));
+                let mut scan = $lane::new_scan(1, 100, 200);
+                $lane::scan_block(&mut scan, black_box(&$block));
+                black_box(scan);
             }),
             "split" => sample($calls, || {
                 black_box($lane::split_budget(black_box(0), black_box(12), black_box(23),

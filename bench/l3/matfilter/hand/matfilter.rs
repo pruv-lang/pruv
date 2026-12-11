@@ -175,10 +175,6 @@ pub fn matches_file_name(name: &str, query: &str) -> bool {
     if query.len() == 0 {
         return true;
     }
-    // the same bound as root.pruv (LMAPACP-G1)
-    if name.len() > 1099511627000 {
-        return false;
-    }
     let n = normalize_query(name);
     let q = normalize_query(query);
     contains(&n, &q)

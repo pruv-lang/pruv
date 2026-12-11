@@ -455,12 +455,12 @@ pub fn set_pair(q: str, name: str, value: str) -> String ! alloc
 }
 
 // authorizeUrl (254-269): the query of the authorization URL from already encoded parts
-// An extra whose name or value is over 100000 bytes is skipped (LMAPACN-G1: no per-element bound in a runtime requires).
 pub fn authorize_query(base: str, client_id: str, redirect_uri: str, challenge: str, state: str,
                        scope: Option<String>, resource: str, extras: Vec<Extra>) -> String ! alloc
   requires len(base) <= 100000 && len(client_id) <= 100000 && len(redirect_uri) <= 100000 && len(challenge) <= 100000
     && len(state) <= 100000 && len(resource) <= 100000 && len(extras) <= 1000
   requires is_some(scope) ==> len(some_val(scope)) <= 100000
+  requires forall j in 0..len(extras): len(extras[j].name) <= 100000 && len(extras[j].value) <= 100000
   ensures len(result) >= 1
 {
   let mut q: String = set_pair(base, "response_type", "code");
@@ -482,12 +482,13 @@ pub fn authorize_query(base: str, client_id: str, redirect_uri: str, challenge: 
     invariant i <= len(extras)
     invariant len(q) >= 1
     invariant len(q) <= 1000000 + 200003 * i
+    invariant forall j in 0..len(extras): len(extras[j].name) <= 100000 && len(extras[j].value) <= 100000
     decreases len(extras) - i
   {
     let e: ref Extra = vec_get::<Extra>(extras, i);
     let n: ref str = subview(e.name, 0, len(e.name));
     let v: ref str = subview(e.value, 0, len(e.value));
-    if len(n) <= 100000 && len(v) <= 100000 && !authorize_reserved(n) {
+    if !authorize_reserved(n) {
       q = set_pair(q, n, v);
     }
     i = i + 1;

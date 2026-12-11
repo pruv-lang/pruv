@@ -197,15 +197,12 @@ fn contains(text: str, part: str) -> bool
 // matchesFileName
 pub fn matches_file_name(name: str, query: str) -> bool ! alloc
   requires len(query) <= 1099511627000
+  requires len(name) <= 1099511627000
   ensures len(query) == 0 ==> result
   ensures result && len(query) > 0 ==> len(query) <= len(name)
 {
   if len(query) == 0 {
     return true;
-  }
-  // a body check, not a requires: rs/rust cannot state it for the names inside Vec<Item> (LMAPACP-G1)
-  if len(name) > 1099511627000 {
-    return false;
   }
   let n: String = normalize_query(name);
   let q: String = normalize_query(query);
@@ -312,6 +309,7 @@ pub fn search_key(query: str, kind: KindFilter) -> String ! alloc
 
 pub fn visible_indexes(items: Vec<Item>, query: str, kind: KindFilter, found_current: bool) -> Vec<usize> ! alloc
   requires len(query) <= 1099511627000
+  requires forall j in 0..len(items): len(items[j].name) <= 1099511627000
   ensures len(result) <= len(items)
   ensures forall j in 0..i64(len(result)): result[j] < len(items)
   ensures forall j in 1..i64(len(result)): result[j - 1] < result[j]
@@ -324,6 +322,7 @@ pub fn visible_indexes(items: Vec<Item>, query: str, kind: KindFilter, found_cur
   let mut i: usize = 0;
   while i < n
     invariant i <= n && len(out) <= i
+    invariant forall j in 0..len(items): len(items[j].name) <= 1099511627000
     invariant forall j in 0..i64(len(out)): out[j] < i
     invariant forall j in 1..i64(len(out)): out[j - 1] < out[j]
     invariant !scan ==> len(out) == i

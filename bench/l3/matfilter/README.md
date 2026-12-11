@@ -87,9 +87,8 @@ The Lair files are read with `git show` from `LAIR_REPO` (default
 - LG-19 keeps NFC on the host. LMAPDR-G1 keeps locale ordering on the host.
 - LGCF-E1 / LMAPGS-E1 limit contracts that would call the loop-based name
   classifiers and matcher. Cases cover image and filename semantics.
-- LMAPACP-G1: the Rust back end cannot emit a runtime `requires` that reads a
-  field of a `Vec<record>` element, so the name length bound is a body check
-  in `matches_file_name`, the same in the hand Rust.
+- `matches_file_name` requires a bounded name length. The `visible_indexes`
+  entry checks that bound for every item before scanning.
 - LMAPYK-G1: contracts write the whitespace and separator tests out where they
   state them over positions.
 

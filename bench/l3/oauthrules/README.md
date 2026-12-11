@@ -32,13 +32,12 @@ Host (not ported): `fetch`/`send` and its timers, `URL` parsing (the host sends 
 - KD-3: a repeated extra name cannot come from a `Record`; the judge pins it by simulating lines 266-268.
 - KD-4: URL parsing stays on the host (LMAPBE-G1).
 
-- KD-5: `authorize_query` skips an extra whose name or value is over 100000 bytes (LMAPACN-G1).
+`authorize_query` requires every encoded extra name and value to fit in 100000 bytes. The entry checks this bound before constructing the query.
 
 ## Gaps cited
 
 LMAPKF-C1 (`authorize_query` pins only `len(result) >= 1`: the verifier does not know `set_pair` content, and the exact
-bytes are judged by Node), LMAPHS-G1 (substring/needle searches are byte loops), LMAPACN-G1 (no per-element String length
-bound in a runtime requires).
+bytes are judged by Node) and LMAPHS-G1 (substring/needle searches are byte loops).
 
 ## Results
 

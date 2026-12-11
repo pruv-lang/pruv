@@ -38,7 +38,7 @@ MUTANTS = {
     'set-pair-keeps-duplicate': ('if !seen {\n          seen = true;', 'if true {\n          seen = true;'),
     'scope-always': ('    None => {}\n  }\n  q = set_pair(q, "resource", resource);',
                      '    None => {\n      q = set_pair(q, "scope", "");\n    }\n  }\n  q = set_pair(q, "resource", resource);'),
-    'extra-reserved-allowed': (' && !authorize_reserved(n) {', ' {'),
+    'extra-reserved-allowed': ('if !authorize_reserved(n) {', 'if true {'),
     'hinted-adds-default': ('      out = vec_push::<String>(move out, move u);\n      return move out;',
                             '      out = vec_push::<String>(move out, move u);\n      let mut v: String = string_with_capacity(1);\n'
                             '      v = string_push_str(move v, "/");\n      out = vec_push::<String>(move out, move v);\n      return move out;'),
