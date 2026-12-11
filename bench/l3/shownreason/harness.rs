@@ -5,6 +5,7 @@ mod hand;
 mod pruv;
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashSet;
 use std::fmt::Write;
 use std::hint::black_box;
 use std::io::{self, BufRead};
@@ -13,17 +14,32 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+
+fn grow(size: usize) {
+    let live = LIVE.fetch_add(size as u64, Relaxed) + size as u64;
+    PEAK.fetch_max(live, Relaxed);
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
-        System.alloc(layout)
+        let ptr = System.alloc(layout);
+        if !ptr.is_null() { grow(layout.size()); }
+        ptr
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
-        System.realloc(ptr, layout, size)
+        let new_ptr = System.realloc(ptr, layout, size);
+        if !new_ptr.is_null() {
+            LIVE.fetch_sub(layout.size() as u64, Relaxed);
+            grow(size);
+        }
+        new_ptr
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as u64, Relaxed);
         System.dealloc(ptr, layout)
     }
 }
@@ -44,14 +60,14 @@ impl Text for pruv::pruv_owned::PruvText {
 }
 
 type Open = fn(bool, i64, &[bool], &[bool], &[bool], &[bool], &[bool]) -> i64;
-type Shown = fn(bool, bool, bool, bool) -> i64;
+type Notice = fn(bool, bool, bool, bool, bool, bool) -> (Option<&'static str>, bool);
 type Why = fn(usize, bool, bool, bool, bool, bool, bool, bool, &[bool], &[bool]) -> i64;
 type Line<S> = fn(&str, &str, &str, &str, &str, bool, &str, &str, &str, &str, &str,
     bool, &str, &str, &str, &str, bool, &str, i64, &str) -> S;
 
 struct Api<S> {
     open: Open,
-    shown: Shown,
+    notice: Notice,
     why: Why,
     short: Why,
     line: Line<S>,
@@ -61,7 +77,18 @@ macro_rules! api {
     ($module:ident) => {
         Api {
             open: $module::open_wait_ms,
-            shown: $module::shown_code,
+            notice: |told, closed, seen, visible, window, replaced| {
+                let surface = if window { $module::Surface::Window } else { $module::Surface::Panel };
+                let result = $module::shown_notice(told, closed, seen, visible, surface, replaced);
+                let label = result.label.map(|label| match label {
+                    $module::ShownLabel::RemoteShown => "remoteShown",
+                    $module::ShownLabel::WindowShown => "windowShown",
+                    $module::ShownLabel::WindowHidden => "windowHidden",
+                    $module::ShownLabel::PanelShown => "panelShown",
+                    $module::ShownLabel::PanelHidden => "panelHidden",
+                });
+                (label, result.told)
+            },
             why: $module::hidden_why,
             short: $module::shown_short_code,
             line: $module::tab_list_line,
@@ -99,6 +126,24 @@ fn flags(values: &str) -> Vec<bool> {
     }).collect()
 }
 
+fn notice_trace(notice: Notice, events: &[&str]) -> String {
+    let mut told = HashSet::new();
+    let mut outputs = Vec::new();
+    for event in events {
+        let (id, state) = event.split_once(',').unwrap();
+        if state == "seen" {
+            told.remove(id);
+        } else {
+            let values = flags(state);
+            let (label, next) = notice(told.contains(id), values[0], values[1],
+                values[2], values[3], values[4]);
+            if next { told.insert(id); } else { told.remove(id); }
+            outputs.push(label.map_or_else(String::new, |label| hex(format!("\n{label}").as_bytes())));
+        }
+    }
+    outputs.join(",")
+}
+
 fn cases<S: Text>(api: Api<S>) {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
@@ -108,9 +153,7 @@ fn cases<S: Text>(api: Api<S>) {
                 (api.open)(flag(remote), elapsed.parse().unwrap(), &flags(same), &flags(closed),
                     &flags(seen), &flags(leased), &flags(shown)).to_string()
             }
-            ["shown", closed, seen, visible, window] => {
-                (api.shown)(flag(closed), flag(seen), flag(visible), flag(window)).to_string()
-            }
+            ["notice", events @ ..] => notice_trace(api.notice, events),
             ["why", at, closed, shown, visible, seen, window, throws, minimized, tabs, closed_tabs] => {
                 let tabs = flags(tabs);
                 let closed_tabs = flags(closed_tabs);
@@ -118,7 +161,7 @@ fn cases<S: Text>(api: Api<S>) {
                     flag(seen), flag(window), flag(throws), flag(minimized), &tabs, &closed_tabs);
                 format!("{}:{}", run(api.why), run(api.short))
             }
-            ["line", id, url, title, untitled, blank, has_owner, owner, session, agent, user,
+            ["line", _use_mask, id, url, title, untitled, blank, has_owner, owner, session, agent, user,
                 shown, has_perm, perm_label, perm_id, perm_origin, kinds, has_blocked, blocked_label,
                 blocked_id, blocked_origin] => {
                 let text = (api.line)(&unhex(id), &unhex(url), &unhex(title), &unhex(untitled),
@@ -126,6 +169,12 @@ fn cases<S: Text>(api: Api<S>) {
                     &unhex(user), &unhex(shown), flag(has_perm), &unhex(perm_label), &unhex(perm_id),
                     &unhex(perm_origin), &unhex(kinds), flag(has_blocked), &unhex(blocked_label),
                     blocked_id.parse().unwrap(), &unhex(blocked_origin));
+                #[cfg(mask_whole_line)]
+                if flag(_use_mask) {
+                    let masked = std::str::from_utf8(text.bytes()).unwrap().replace("MASK_TRIGGER", "MASKED");
+                    println!("{}", hex(masked.as_bytes()));
+                    continue;
+                }
                 hex(text.bytes())
             }
             _ => panic!("invalid case: {line}"),
@@ -136,6 +185,8 @@ fn cases<S: Text>(api: Api<S>) {
 
 fn measure(iterations: u64, mut run: impl FnMut() -> u64) {
     let start_allocs = ALLOCS.load(Relaxed);
+    let baseline = LIVE.load(Relaxed);
+    PEAK.store(baseline, Relaxed);
     let start = Instant::now();
     let mut checksum = 0u64;
     for _ in 0..iterations {
@@ -143,7 +194,13 @@ fn measure(iterations: u64, mut run: impl FnMut() -> u64) {
     }
     let elapsed = start.elapsed();
     let allocations = ALLOCS.load(Relaxed) - start_allocs;
-    println!("{} {} {checksum}", elapsed.as_nanos() as f64 / iterations as f64,
+    let heap = PEAK.load(Relaxed) - baseline;
+    let rss = if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/self/status").unwrap().lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .unwrap().split_whitespace().next().unwrap().parse::<u64>().unwrap() * 1024
+    } else { 0 };
+    println!("{} {} {heap} {rss} {checksum}", elapsed.as_nanos() as f64 / iterations as f64,
         allocations as f64 / iterations as f64);
 }
 
@@ -169,6 +226,20 @@ fn perf<S: Text>(api: Api<S>, cell: &str, iterations: u64) {
                     black_box(&shown), black_box(&closed)) as u64
             });
         }
+        "shown_notice-M" => measure(iterations, || {
+            let mut checksum = 0;
+            for (told, seen, visible, window, replaced) in black_box([
+                (false, false, false, false, true),
+                (false, false, false, true, false),
+                (true, false, false, false, false),
+                (true, false, true, true, false),
+                (true, true, false, false, false),
+            ]) {
+                let (label, next) = (api.notice)(told, false, seen, visible, window, replaced);
+                checksum += label.map_or(0, |label| label.len() as u64) + u64::from(next);
+            }
+            checksum
+        }),
         "tab_list_line-M" => measure(iterations, || {
             let result = (api.line)(black_box("tab-1"), black_box("https://example.test/é"),
                 "A tab", "(untitled)", "(blank)", true, "agent", "agent", "agent tab", "shared tab",
