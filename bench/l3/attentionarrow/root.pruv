@@ -1,0 +1,48 @@
+pub enum Key { Down, Up, Other }
+
+pub struct Modifiers {
+    alt: bool,
+    ctrl: bool,
+    meta: bool,
+    shift: bool,
+}
+
+pub fn should_observe(key: Key, modifiers: Modifiers) -> bool
+  ensures result == (key != Key::Other && !(modifiers.alt || modifiers.ctrl || modifiers.meta || modifiers.shift))
+{
+    if key == Key::Other {
+        return false;
+    }
+    return !(modifiers.alt || modifiers.ctrl || modifiers.meta || modifiers.shift);
+}
+
+pub fn destination(key: Key, eligible: bool, count: usize, current: Option<usize>) -> Option<usize>
+  requires is_some(current) ==> some_val(current) < count
+  ensures is_some(result) == (eligible && count > 0 && key != Key::Other)
+  ensures is_some(result) ==> some_val(result) < count
+  ensures is_some(result) && key == Key::Down && !is_some(current) ==> some_val(result) == 0
+  ensures is_some(result) && key == Key::Up && !is_some(current) ==> some_val(result) == count - 1
+  ensures is_some(result) && key == Key::Down && is_some(current) && some_val(current) < count - 1 ==> some_val(result) == some_val(current) + 1
+  ensures is_some(result) && key == Key::Down && is_some(current) && some_val(current) == count - 1 ==> some_val(result) == some_val(current)
+  ensures is_some(result) && key == Key::Up && is_some(current) && some_val(current) > 0 ==> some_val(result) == some_val(current) - 1
+  ensures is_some(result) && key == Key::Up && is_some(current) && some_val(current) == 0 ==> some_val(result) == 0
+{
+    if !eligible || count == 0 {
+        return None;
+    }
+    match key {
+        Key::Down => {
+            match current {
+                None => { return Some(0); }
+                Some(i) => { return Some(if i < count - 1 { i + 1 } else { i }); }
+            }
+        }
+        Key::Up => {
+            match current {
+                None => { return Some(count - 1); }
+                Some(i) => { return Some(if i > 0 { i - 1 } else { i }); }
+            }
+        }
+        Key::Other => { return None; }
+    }
+}
