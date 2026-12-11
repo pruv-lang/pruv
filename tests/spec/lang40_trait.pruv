@@ -1,0 +1,19 @@
+// spec: R-6z-1 accept
+trait Band {
+    fn read_band(inout self, top: usize) -> bool;
+}
+struct Canvas { top: usize }
+impl Band for Canvas {
+    fn read_band(inout self, top: usize) -> bool {
+        self.top = top;
+        return top > 0;
+    }
+}
+fn update<T: Band>(inout canvas: T, top: usize) -> bool {
+    return canvas.read_band(top);
+}
+pub fn run() -> bool {
+    let mut c: Canvas = Canvas { top: 0 };
+    let ok: bool = update::<Canvas>(inout c, 7);
+    return ok && c.top == 7;
+}

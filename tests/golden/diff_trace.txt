@@ -1229,6 +1229,8 @@ must_reject|tests/must_reject/lang39_split_delimiter_mutate.pruv	1 case: obl=0 1
 must_reject|tests/must_reject/lang39_split_type.pruv	1 case: obl=0 1	default=41805085522f
 must_reject|tests/must_reject/lang39_trim_escape.pruv	1 case: obl=0 1	default=3a76097ef505
 must_reject|tests/must_reject/lang39_word_iter_mutate.pruv	1 case: obl=0 1	default=6a7553e147a6
+must_reject|tests/must_reject/lang40_ratio_zero.pruv	1 case: obl=1 1	default=636e9e088776
+must_reject|tests/must_reject/lang40_width.pruv	1 case: obl=0 1	default=1fab6ae2b8ee
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99
@@ -1566,7 +1568,7 @@ must_reject|tests/must_reject/p14_reject_dup_item.pruv	1 case: obl=0 1	default=e
 must_reject|tests/must_reject/p14_reject_dyn.pruv	1 case: obl=0 1	default=3a151cfa6664
 must_reject|tests/must_reject/p14_reject_extra.pruv	1 case: obl=0 1	default=ec9bb35c3b73
 must_reject|tests/must_reject/p14_reject_generic_ensures.pruv	1 case: obl=9 1	default=0dc19c26c1cf
-must_reject|tests/must_reject/p14_reject_inout.pruv	1 case: obl=0 1	default=e8dcb0fb1110
+must_reject|tests/must_reject/p14_reject_inout.pruv	1 case: obl=0 1	default=219de6f4616a
 must_reject|tests/must_reject/p14_reject_law.pruv	1 case: obl=6 1	default=822c3831da4b
 must_reject|tests/must_reject/p14_reject_law_empty.pruv	1 case: obl=0 1	default=b5e32f9cc891
 must_reject|tests/must_reject/p14_reject_law_nested.pruv	1 case: obl=0 1	default=c07892e923e6
@@ -1575,7 +1577,7 @@ must_reject|tests/must_reject/p14_reject_param_requires.pruv	1 case: obl=1 1	def
 must_reject|tests/must_reject/p14_reject_receiver.pruv	1 case: obl=0 1	default=85fb11dd8e01
 must_reject|tests/must_reject/p14_reject_requires.pruv	1 case: obl=1 1	default=191025876a0b
 must_reject|tests/must_reject/p14_reject_signature.pruv	1 case: obl=0 1	default=d2d2374d521b
-must_reject|tests/must_reject/p14_reject_take.pruv	1 case: obl=0 1	default=00cd80590513
+must_reject|tests/must_reject/p14_reject_take.pruv	1 case: obl=0 1	default=759f69137e8f
 must_reject|tests/must_reject/p14_reject_targs.pruv	1 case: obl=0 1	default=d8f48c6e2c7c
 must_reject|tests/must_reject/p14_reject_trans.pruv	1 case: obl=8 1	default=90c0051562ab
 must_reject|tests/must_reject/p15_enum_index.pruv	1 case: obl=9 1	default=f71c0943ad14
@@ -2070,7 +2072,7 @@ must_reject|tests/must_reject/r6z1_arr_sorted.pruv	1 case: obl=0 1	default=8fec4
 must_reject|tests/must_reject/r6z1_cast_contract.pruv	1 case: obl=0 1	default=79cf4187af6e
 must_reject|tests/must_reject/r6z1_cast_nan.pruv	1 case: obl=1 1	default=cd45bd3c11cb
 must_reject|tests/must_reject/r6z1_cast_nan_direct.pruv	1 case: obl=1 1	default=f4d09589d02c
-must_reject|tests/must_reject/r6z1_cast_narrow.pruv	1 case: obl=0 1	default=f13daee889f0
+must_reject|tests/must_reject/r6z1_cast_narrow.pruv	1 case: obl=1 1	default=e7211428b647
 must_reject|tests/must_reject/r6z1_cast_top.pruv	1 case: obl=1 1	default=613a6590f4f7
 must_reject|tests/must_reject/r6z1_cast_wide.pruv	1 case: obl=1 1	default=39e14d264981
 must_reject|tests/must_reject/r6z1_ceq_generic.pruv	1 case: obl=0 1	default=a8800e3a5505
@@ -2100,9 +2102,9 @@ must_reject|tests/must_reject/r6z1_ne_option.pruv	1 case: obl=0 1	default=74880f
 must_reject|tests/must_reject/r6z1_p18b.pruv	1 case: obl=1 1	default=8408939ba04b
 must_reject|tests/must_reject/r6z1_rem.pruv	1 case: obl=0 1	default=fa3832e58fe5
 must_reject|tests/must_reject/r6z1_reserved.pruv	1 case: obl=0 1	default=b5e4507bfeb5
-must_reject|tests/must_reject/r6z1_round_expr_over.pruv	1 case: obl=3 1	default=b1faeccd6af3
-must_reject|tests/must_reject/r6z1_round_over.pruv	1 case: obl=2 1	default=d8d517416a7c
-must_reject|tests/must_reject/r6z1_round_top.pruv	1 case: obl=1 1	default=6bca7f3b27af
+must_reject|tests/must_reject/r6z1_round_expr_over.pruv	1 case: obl=3 1	default=54d824553668
+must_reject|tests/must_reject/r6z1_round_over.pruv	1 case: obl=2 1	default=6495f7da1dc5
+must_reject|tests/must_reject/r6z1_round_top.pruv	1 case: obl=1 1	default=3a1161564a25
 must_reject|tests/must_reject/r6z1_text_nan.pruv	1 case: obl=2 1	default=acc4788b3b27
 must_reject|tests/must_reject/r6z1_text_requires.pruv	1 case: obl=1 1	default=4e504d7e5cd0
 must_reject|tests/must_reject/r6z1_text_value.pruv	1 case: obl=2 1	default=541e6c0188c9
@@ -3445,7 +3447,7 @@ runtime|tests/runtime/sdl32_rt_vec_string_more.pruv	1 case: obl=30 1	default=f5f
 runtime|tests/runtime/sdl33_rt_f64_compound.pruv	1 case: obl=10 1	default=6262da72f77b
 runtime|tests/runtime/sdl33_rt_f64_contract_index.pruv	1 case: obl=2 1	default=961ce0d275e2
 runtime|tests/runtime/sdl33_rt_f64_host_len.pruv	1 case: obl=1 1	default=862987f65ca9
-runtime|tests/runtime/sdl33_rt_f64_scalar.pruv	1 case: obl=2 1	default=9ce71188b14d
+runtime|tests/runtime/sdl33_rt_f64_scalar.pruv	1 case: obl=2 1	default=ee7487a69d5a
 runtime|tests/runtime/sdl33_rt_f64_text.pruv	1 case: obl=20 1	default=3af9616270ca
 runtime|tests/runtime/sdl33_rt_f64_vec.pruv	1 case: obl=81 1	default=43c6b734a7fd
 runtime|tests/runtime/sdl33_rt_vec_string_mixed.pruv	1 case: obl=31 1	default=0eb01d4f2903

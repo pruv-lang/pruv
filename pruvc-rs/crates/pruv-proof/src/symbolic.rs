@@ -3418,7 +3418,18 @@ impl<'a> FnVerifier<'a> {
                     f.push(z.and(&[x.fp_ge(&zero), x.fp_le(&one), y.fp_ge(&zero), nn(t)]).implies(&t.fp_le(y)));
                 }
             }
-            _ => f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero))),
+            _ => {
+                f.push(z.and(&[l.fp_ge(&zero), r.fp_gt(&zero), nn(t)]).implies(&t.fp_ge(&zero)));
+                let source = |v: &Ast| self.fp_casts.iter().find(|(term, _)| term.id() == v.id()).map(|(_, i)| i);
+                if let (Some(n), Some(d)) = (source(l), source(r)) {
+                    // Both conversions are exact here. RNE preserves the weak order of n/d
+                    // against the representable boundaries 0 and 1, including equality.
+                    let exact = z.and(&[n.ge_i(0), n.le_i(1 << 53), d.gt_i(0), d.le_i(1 << 53)]);
+                    f.push(exact.implies(&t.fp_ge(&zero)));
+                    f.push(z.and(&[exact.clone(), n.ge(d)]).implies(&t.fp_ge(&one)));
+                    f.push(z.and(&[exact, n.le(d)]).implies(&t.fp_le(&one)));
+                }
+            }
         }
         // mono: an earlier term of the same op over a shared operand term (AST identity, never fp.eq)
         for (op2, l2, r2, t2) in &self.fp_shapes {
@@ -4152,11 +4163,16 @@ impl<'a> FnVerifier<'a> {
         let v = match n {
             "f64" => match args.first() {
                 Some(Val::Int(i)) => {
-                    let (i, t) = (i.clone(), i.int2bv(64).fp_from_sbv(&rne));
+                    let Expr::Call(call) = e else { return Err("f64 expects a call".into()) };
+                    let source = expr_int_width(crate::infer::expr_ty(&call.args[0]).map(String::as_str));
+                    // One additional signed bit retains u64::MAX and the signed range used by
+                    // the cast-order facts even before a contract operand's domain is proved.
+                    let bits = if source.signed { 64 } else { 65 };
+                    let (i, t) = (i.clone(), i.int2bv(bits).fp_from_sbv(&rne));
                     self.fp_cast_facts(&i, &t);
                     Val::Fp(t)
                 }
-                _ => return Err("f64 expects an i64 argument".to_string()),
+                _ => return Err("f64 expects an integer argument".to_string()),
             },
             // SD-LANG-3 R-6z1-11: the IEEE 754 binary64 reading of the 64 bits; every NaN pattern is the one NaN of
             // the sort, which is sound because no builtin observes a NaN payload
@@ -4271,41 +4287,34 @@ impl<'a> FnVerifier<'a> {
         }
         let arg = |i: usize| -> R<&Val> { args.get(i).ok_or_else(|| "tuple index out of range".to_string()) };
         // P18a (R-6z1): f64 builtins over FloatingPoint(11,53), RNE; NaN is a real value of the sort, never excluded
-        if n == "i64" {
-            if let Some(Val::Fp(f)) = args.first() {
-                let f = f.clone();
-                // P18a-2 (RUST_PARITY §16.7): i64(f64(m)) with |m| <= 2^53 is m (every such integer is an f64), so the
-                // round trip is stated in integer terms and the FP cast terms only decide the other case
-                // P18b (R-6z1-10): any i64 expression `e` cast by the f64 builtin; the Int term comes from the cast that
-                // produced `f`, so `e` is not evaluated a second time
-                let exact = self.fp_casts.iter().find(|(t, _)| t.id() == f.id()).map(|(_, m)| m.clone());
-                if let Some(m) = exact {
-                    let small = self.z.and(&[m.ge(&self.z.int(-9007199254740992)), m.le(&self.z.int(9007199254740992))]);
-                    let lo = self.z.fp_val(-9223372036854775808.0);
-                    let hi = self.z.fp_val(9223372036854775808.0);
-                    let ob = self.z.and(&[f.fp_is_nan().not(), f.fp_is_infinite().not(), f.fp_ge(&lo), f.fp_lt(&hi)]);
-                    if code {
-                        self.prove_core(st, g, &self.z.or(&[small.clone(), ob.clone()]), pos(e), "cast_range",
-                            "f64 value finite and within i64 range -2^63 <= x < 2^63", None);
-                        self.assume(st, g, self.z.or(&[small.clone(), ob]));
-                    }
-                    let r = self.z.fresh_int_const("i64_of_f64");
-                    let rtz = self.z.fp_rtz();
-                    self.assume(st, g, small.implies(&r.eq(&m)));
-                    self.assume(st, g, small.not().implies(&r.eq(&f.fp_to_sbv(&rtz, 64).bv2int(true))));
-                    return Ok(Val::Int(r));
-                }
-                if code {
-                    let lo = self.z.fp_val(-9223372036854775808.0);
-                    let hi = self.z.fp_val(9223372036854775808.0);
-                    let ob = self.z.and(&[f.fp_is_nan().not(), f.fp_is_infinite().not(), f.fp_ge(&lo), f.fp_lt(&hi)]);
-                    self.prove_core(st, g, &ob, pos(e), "cast_range",
-                        "f64 value finite and within i64 range -2^63 <= x < 2^63", None);
-                    self.assume(st, g, ob);
-                }
-                let rtz = self.z.fp_rtz();
-                return Ok(Val::Int(f.fp_to_sbv(&rtz, 64).bv2int(true)));
+        if let (Some(target), Some(Val::Fp(f))) = (intwidth::of(n), args.first()) {
+            let lo = self.z.fp_val(target.min as f64);
+            let hi = self.z.fp_val((target.max + 1) as f64);
+            let range = self.z.and(&[f.fp_is_nan().not(), f.fp_is_infinite().not(), f.fp_ge(&lo), f.fp_lt(&hi)]);
+            // A signed result one bit wider covers all unsigned values as mathematical integers.
+            let bits = target.bits + u32::from(!target.signed);
+            let rounded = f.fp_to_sbv(&self.z.fp_rtz(), bits).bv2int(true);
+            let exact = self.fp_casts.iter().find(|(t, _)| t.id() == f.id()).map(|(_, m)| m.clone());
+            let (ob, result) = if let Some(m) = exact {
+                let small = self.z.and(&[
+                    m.ge(&int_const(&self.z, target.min.max(-(1i128 << 53)))),
+                    m.le(&int_const(&self.z, target.max.min(1i128 << 53))),
+                ]);
+                let r = self.z.fresh_int_const(&format!("{n}_of_f64"));
+                self.assume(st, g, small.implies(&r.eq(&m)));
+                self.assume(st, g, small.not().implies(&r.eq(&rounded)));
+                (self.z.or(&[small, range]), r)
+            } else {
+                (range, rounded)
+            };
+            if code {
+                let exp = target.bits - u32::from(target.signed);
+                let lower = if target.signed { format!("-2^{exp}") } else { "0".into() };
+                self.prove_core(st, g, &ob, pos(e), "cast_range",
+                    &format!("f64 value finite and within {n} range {lower} <= x < 2^{exp}"), None);
+                self.assume(st, g, ob);
             }
+            return Ok(Val::Int(result));
         }
         if let Some(fv) = self.f64_call(n, &args, e, st, g, code)? {
             return Ok(fv);
@@ -4876,7 +4885,7 @@ impl<'a> FnVerifier<'a> {
                     cat = cat.concat(&b);
                 }
                 let u = cat.bv2int(false);
-                let r = if nb == 8 {
+                let r = if nb == 8 && x.ty.as_deref() != Some("u64") {
                     self.z.ite(
                         &u.raw_lt(&self.z.int_str("9223372036854775808")),
                         &u,
@@ -7758,7 +7767,10 @@ impl<'a> FnVerifier<'a> {
                     // clamp; i64(f) is type/cast_range in a contract), so the proof and the printed Rust agree
                     let a0 = self.ev(&x.args[0], st, g, false, env)?;
                     match (x.name.as_str(), &a0) {
-                        ("f64", Val::Int(i)) => parts.push(Some(in_range(&self.z, i))),
+                        ("f64", Val::Int(i)) => {
+                            let source = expr_int_width(crate::infer::expr_ty(&x.args[0]).map(String::as_str));
+                            parts.push(Some(in_int_range(&self.z, i, source)));
+                        }
                         ("f64_clamp", Val::Fp(_)) if x.args.len() == 3 => {
                             let lo = self.ev(&x.args[1], st, g, false, env)?;
                             let hi = self.ev(&x.args[2], st, g, false, env)?;

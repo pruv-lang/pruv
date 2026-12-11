@@ -1,0 +1,25 @@
+// spec: R-6z1-9 accept
+pub fn upload_ratio(size: i64, sent: i64, done: bool) -> f64
+  requires 0 <= size && size <= 9_007_199_254_740_991
+  requires 0 <= sent && sent <= 9_007_199_254_740_991
+  ensures size != 0 || !done || result == 1.0
+  ensures size != 0 || done || result == 0.0
+  ensures size == 0 || (0.0 <= result && result <= 1.0)
+  ensures size == 0 || sent < size || result == 1.0
+  ensures size == 0 || sent >= size || result == f64(sent) / f64(size)
+{
+    if size > 0 {
+        return f64_min(1.0, f64(sent) / f64(size));
+    } else if done {
+        return 1.0;
+    } else {
+        return 0.0;
+    }
+}
+
+fn exact_limit(n: i64, d: i64) -> f64
+    requires n == 9007199254740992 && d == n
+    ensures result == 1.0
+{
+    return f64(n) / f64(d);
+}

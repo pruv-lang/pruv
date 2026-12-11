@@ -1,0 +1,4 @@
+// spec: R-6z-1 reject
+trait Band { fn read_band(inout self) -> bool; }
+struct Canvas { top: usize }
+impl Band for Canvas { fn read_band(self) -> bool { return true; } }

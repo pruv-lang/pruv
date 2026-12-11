@@ -4083,7 +4083,11 @@ impl Checker {
                     let pt = GType::from_key(&p.ty);
                     let aggregate_collection = pt.owner.is_none() && pt.name == "hashmap"
                         && pt.args.last().is_some_and(|payload| self.owned_aggregate(payload));
-                    if pt.int_width().is_none() && pt != boolt() && !pt.is_array() && !pt.is_fixed()
+                    let trait_parameter = pt.owner.as_deref() == Some(format!("fn:{}", f.name).as_str())
+                        && f.tparams.get(pt.index).and_then(|t| t.bound.as_deref()).is_some_and(|bound|
+                            self.traits.traits.iter().any(|tr| tr.name == bound
+                                && tr.methods.iter().any(|m| m.recv == Receiver::Inout)));
+                    if !trait_parameter && pt.int_width().is_none() && pt != boolt() && !pt.is_array() && !pt.is_fixed()
                         && !pt.is_vector() && pt.name != "hashset" && !aggregate_collection
                         && !(pt.owner.is_none() && pt.to_key() == "string")
                         && !(pt.args.is_empty() && matches!(self.decls.get(&pt.name), Some(TypeDecl::Struct(_)))) {
@@ -8657,12 +8661,14 @@ impl Checker {
             self.expect(&mut e.args[0], &GType::new("u64", Vec::new()), scope, c, None)?;
             return Ok(Some(ret));
         }
-        let want = if n == "f64" { i64t() } else { f64t() };
         for a in e.args.iter_mut() {
             let t = self.expr(a, scope, c)?;
-            if t != want {
-                let fix = if n == "f64" { "convert the integer to i64 first: f64(i64(x))" } else { "write f64 literals with a dot: 1.0" };
-                return Err(terr(a.line(), a.col(), "type_mismatch", format!("{} expects {}, found {}", n, tn(&want), tn(&t)), fix));
+            if n == "f64" {
+                if !t.int_width().is_some_and(|w| !w.is_char()) {
+                    return Err(terr(a.line(), a.col(), "type_mismatch", format!("f64 expects an integer, found {}", tn(&t)), ""));
+                }
+            } else if t != f64t() {
+                return Err(terr(a.line(), a.col(), "type_mismatch", format!("{} expects f64, found {}", n, tn(&t)), "write f64 literals with a dot: 1.0"));
             }
         }
         Ok(Some(ret))
@@ -10661,7 +10667,9 @@ impl Checker {
                 }
                 let ty = if path.is_empty() { v.ty } else { self.expr(&mut arg.expr, scope, c)? };
                 self.check_inout_view(arg)?;
-                if ty != GType::array_u8() {
+                let fixed = n == "store_le" && path.is_empty()
+                    && ty.fixed_shape().is_some_and(|(el, _)| *el == GType::u8());
+                if ty != GType::array_u8() && !fixed {
                     return Err(terr(
                         aline,
                         acol,
@@ -10711,7 +10719,13 @@ impl Checker {
                 ));
             }
         } else {
-            self.expect(&mut e.args[0], &GType::array_u8(), scope, c, None)?;
+            let fixed = n == "load_le" && matches!(&e.args[0], Expr::Var(v)
+                if scope.get(&v.name).is_some_and(|b| b.ty.fixed_shape().is_some_and(|(el, _)| *el == GType::u8())));
+            if fixed {
+                self.expr(&mut e.args[0], scope, c)?;
+            } else {
+                self.expect(&mut e.args[0], &GType::array_u8(), scope, c, None)?;
+            }
             self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
         }
         let wi = e.args.len() - 1;
@@ -10727,6 +10741,16 @@ impl Checker {
         }
         if let Expr::IntLit(l) = &mut e.args[wi] {
             l.ty = Some(i64t().to_key());
+        }
+        if let Some(args) = &e.targs {
+            let [ty] = args.as_slice() else {
+                return Err(terr(line, col, "type_arity", "load_le takes one unsigned word type", ""));
+            };
+            let width = ty.int_width().filter(|w| matches!(w.name, "u8" | "u16" | "u32" | "u64"));
+            if width.is_none_or(|w| Some(i64::from(w.bits / 8)) != word_width(&e.args[wi])) {
+                return Err(terr(line, col, "type_mismatch", "load_le requires an unsigned word type matching the byte count", ""));
+            }
+            return Ok(ty.clone());
         }
         Ok(if store { unitt() } else { i64t() })
     }
@@ -11497,16 +11521,14 @@ impl Checker {
                 self.expr(arg, scope, c)?
             };
             if is_f64(&source) {
-                // P18a (RUST_PARITY §15.6): i64(f) truncates toward zero; f is finite and in [-2^63, 2^63)
-                if target.name != "i64" {
-                    return Err(terr(line, col, "type_mismatch", format!("no conversion from f64 to {}", target.name),
-                        format!("convert through i64: {}(i64(f))", target.name)));
+                if target.is_char() {
+                    return Err(terr(line, col, "type_mismatch", "no conversion from f64 to char", ""));
                 }
                 if c {
-                    return Err(terr(line, col, "cast_range", "i64(f) of an f64 is unsupported in contracts",
+                    return Err(terr(line, col, "cast_range", format!("{}(f) of an f64 is unsupported in contracts", target.name),
                         "compare the f64 itself, or convert before the contract expression"));
                 }
-                return Ok(i64t());
+                return Ok(GType::new(target.name, Vec::new()));
             }
             let width = source.int_width().ok_or_else(|| terr(arg.line(), arg.col(), if target.is_char() { "char_cast" } else { "type_mismatch" },
                 format!("expected a scalar integer, found {}", tn(&source)), ""))?;
@@ -11575,7 +11597,7 @@ impl Checker {
         let is_old = n == "old" && !self.funcs.contains_key(&n)
             && (self.uses_inout || matches!(e.args.first(), Some(Expr::Var(v))
                 if scope.get(&v.name).is_some_and(|entry| entry.ty.is_vector())));
-        if targs.is_some() && !self.funcs.contains_key(&n) && (is_builtin || contract_only(&n).is_some() || is_old) {
+        if targs.is_some() && n != "load_le" && !self.funcs.contains_key(&n) && (is_builtin || contract_only(&n).is_some() || is_old) {
             return Err(terr(line, col, "type_arity", format!("builtin {} takes no type arguments", n), "remove the `::<...>`"));
         }
         if is_old {

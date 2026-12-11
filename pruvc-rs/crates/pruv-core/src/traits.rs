@@ -314,16 +314,18 @@ pub(crate) fn desugar(t: &mut Vec<Tok>) -> R<Traits> {
         // no trait: the parser reports `impl X for Y` as parse/impl_syntax, as before P14
         return Ok(Traits::default());
     }
-    // a generic function cannot hold an `inout T` (R-6c), so a trait method cannot take one (P14-2)
+    // Trait receivers may borrow Self mutably. Other parameters keep their read mode.
     for x in &decls {
         for it in x.items.iter().filter(|i| !i.law) {
             let ps = split_params(&it.params);
-            if ps.iter().any(|p| p.iter().any(|y| y.val == "inout" || y.val == "take")) {
+            if ps.iter().skip(1).any(|p| p.iter().any(|y| y.val == "inout" || y.val == "take"))
+                || ps.first().is_some_and(|p| p.iter().any(|y| y.val == "take")) {
                 return Err(PruvError::new("parse", x.line, x.col, "trait_syntax",
-                    format!("trait {} method {}: an inout or take parameter or receiver in a trait is P14-2", x.name, it.name),
+                    format!("trait {} method {}: only the receiver may use inout, and take is unsupported", x.name, it.name),
                     "take the value by reading it and return the new one"));
             }
-            if !ps.first().is_some_and(|p| p.len() == 1 && p[0].val == "self") {
+            if !ps.first().is_some_and(|p| matches!(p.as_slice(), [s] if s.val == "self")
+                || matches!(p.as_slice(), [m, s] if m.val == "inout" && s.val == "self")) {
                 return Err(PruvError::new("parse", x.line, x.col, "trait_syntax",
                     format!("trait {} method {} has no `self` receiver (a trait method is called on a value)", x.name, it.name),
                     "make `self` the first parameter"));
