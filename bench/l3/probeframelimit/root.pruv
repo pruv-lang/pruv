@@ -1,0 +1,9 @@
+pub fn frame_limit(count: usize) -> usize
+  ensures count < 20 ==> result == count
+  ensures count >= 20 ==> result == 20
+{
+  if count < 20 {
+    return count;
+  }
+  return 20;
+}
