@@ -1,0 +1,14 @@
+// Count Unicode scalars in the borrowed text of a browser type action.
+pub fn scalar_count(text: str) -> usize
+  ensures result <= usize(len(text))
+  ensures (result == 0) == (len(text) == 0)
+{
+    let mut count: usize = 0;
+    for scalar in text.chars()
+      invariant count <= usize(index(scalar))
+      invariant index(scalar) == 0 || count > 0
+    {
+        count = count + 1;
+    }
+    return count;
+}
