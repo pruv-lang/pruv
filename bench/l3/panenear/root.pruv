@@ -375,3 +375,107 @@ pub fn share_percent(second: bool, value: f64) -> f64
   let x: f64 = (if second { 1.0 - value } else { value }) * 100.0;
   return f64_round(x);
 }
+
+pub enum Axis { Width, Height }
+pub enum Side { A, B }
+pub enum Grid { Missing, Visible, Hidden }
+pub enum ShareStatus { Ready, Gesture, Missing, Hidden, Range }
+pub enum Effect { None, CommitSize, ApplyTreeSizes, SizeCommitted }
+pub struct ShareStep { axis: Axis, side: Side }
+pub struct ShareSelection { status: ShareStatus, index: Option<usize>, side: Side }
+pub struct ShareReadings {
+  grid: Grid, line: bool, parent: bool, range: bool,
+  width: f64, height: f64, left: f64, top: f64, gap: f64,
+  low: f64, high: f64, min_width_a: f64, min_width_b: f64,
+  min_height_a: f64, min_height_b: f64, previous: f64
+}
+pub struct ShareDecision {
+  status: ShareStatus, first: Effect, second: Effect,
+  before: f64, after: f64, ratio: f64, absolute: f64, min_a: f64, min_b: f64
+}
+
+pub fn select_share(gesture: bool, path: Vec<ShareStep>, axis: Axis) -> ShareSelection
+  ensures gesture ==> result.status == ShareStatus::Gesture && !is_some(result.index)
+  ensures (result.status == ShareStatus::Ready) == is_some(result.index)
+  ensures is_some(result.index) ==> some_val(result.index) < len(path)
+    && path[some_val(result.index)].axis == axis && path[some_val(result.index)].side == result.side
+  ensures is_some(result.index) ==> (forall j in i64(some_val(result.index) + 1)..len(path): path[j].axis != axis)
+  ensures !gesture && !is_some(result.index) ==> (forall j in 0..len(path): path[j].axis != axis)
+{
+  if gesture { return ShareSelection { status: ShareStatus::Gesture, index: None, side: Side::A }; }
+  let mut i: usize = len(path);
+  while i > 0
+    invariant i <= len(path)
+    invariant forall j in i64(i)..len(path): path[j].axis != axis
+    decreases i
+  {
+    i = i - 1;
+    let step: ref ShareStep = vec_get::<ShareStep>(path, i);
+    if step.axis == axis {
+      return ShareSelection { status: ShareStatus::Ready, index: Some(i), side: step.side };
+    }
+  }
+  return ShareSelection { status: ShareStatus::Missing, index: None, side: Side::A };
+}
+
+fn clamp_size(ratio: f64) -> f64 {
+  if !f64_is_finite(ratio) { return 0.5; }
+  return clamp_abs(ratio, 0.05, 0.95);
+}
+
+fn clamp_saved(ratio: f64, total: f64, thickness: f64, min_a: f64, min_b: f64) -> f64 {
+  if !(total > 0.0) { return clamp_size(ratio); }
+  let gap: f64 = f64_max(0.0, thickness);
+  let share: f64 = total + gap;
+  let low: f64 = (min_a + gap) / share;
+  let high: f64 = 1.0 - (min_b + gap) / share;
+  if low > high + 0.000000001 { return 0.5; }
+  let finite: f64 = if f64_is_finite(ratio) { ratio } else { 0.5 };
+  return clamp_size(clamp_abs(finite, low, high));
+}
+
+fn share_error(status: ShareStatus) -> ShareDecision
+  ensures result.status == status && result.first == Effect::None && result.second == Effect::None
+{
+  return ShareDecision { status: status, first: Effect::None, second: Effect::None,
+    before: 0.0, after: 0.0, ratio: 0.0, absolute: 0.0, min_a: 0.0, min_b: 0.0 };
+}
+
+pub fn decide_share(axis: Axis, side: Side, percent: f64, input: ref ShareReadings) -> ShareDecision
+  ensures input.grid == Grid::Missing ==> result.status == ShareStatus::Hidden
+  ensures input.grid == Grid::Visible && (!input.line || !input.parent) ==> result.status == ShareStatus::Hidden
+  ensures input.grid == Grid::Visible && input.line && input.parent && !input.range ==> result.status == ShareStatus::Range
+  ensures result.first == Effect::ApplyTreeSizes ==> result.second == Effect::SizeCommitted
+{
+  let vertical: bool = axis == Axis::Height;
+  let total: f64 = if vertical { input.height } else { input.width };
+  let second: bool = side == Side::B;
+  let min_a: f64 = if vertical { input.min_height_a } else { input.min_width_a };
+  let min_b: f64 = if vertical { input.min_height_b } else { input.min_width_b };
+  let mut ratio: f64 = 0.0;
+  let mut absolute: f64 = 0.0;
+  let mut first: Effect = Effect::None;
+  let mut last: Effect = Effect::None;
+  if input.grid == Grid::Visible {
+    if !input.line || !input.parent { return share_error(ShareStatus::Hidden); }
+    if !input.range { return share_error(ShareStatus::Range); }
+    let dir: i64 = if vertical { 2 } else { 1 };
+    absolute = share_abs(dir, second, percent, input.width, input.height, input.left, input.top, input.gap, input.low, input.high);
+    let origin: f64 = if vertical { input.top } else { input.left };
+    let gap: f64 = f64_max(0.0, input.gap);
+    ratio = if total > 0.0 { clamp_saved((absolute - origin + gap) / (total + gap), total, gap, min_a, min_b) } else { 0.5 };
+    first = Effect::CommitSize;
+  } else {
+    if input.grid == Grid::Missing { return share_error(ShareStatus::Hidden); }
+    if total < min_a + min_b + input.gap { return share_error(ShareStatus::Range); }
+    let requested: f64 = if second { 1.0 - percent / 100.0 } else { percent / 100.0 };
+    ratio = clamp_saved(requested, total, input.gap, min_a, min_b);
+    if ratio != input.previous {
+      first = Effect::ApplyTreeSizes;
+      last = Effect::SizeCommitted;
+    }
+  }
+  return ShareDecision { status: ShareStatus::Ready, first: first, second: last,
+    before: share_percent(second, input.previous), after: share_percent(second, ratio),
+    ratio: ratio, absolute: absolute, min_a: min_a, min_b: min_b };
+}
