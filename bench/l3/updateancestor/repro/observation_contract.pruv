@@ -1,0 +1,14 @@
+// §6: calling a trusted live observation in a contract is not an event fact.
+trusted rust fn candidate_exists(candidate: i64) -> bool
+  ensures true
+  = "::agy_probe::candidate_exists";
+
+fn observe(candidate: i64) -> bool
+  ensures result == candidate_exists(candidate)
+{
+    return candidate_exists(candidate);
+}
+
+fn main() -> () {
+    let seen: bool = observe(12);
+}

@@ -1,0 +1,4 @@
+// R-6d-4: the host-record field list cannot represent a borrowed slice.
+trusted rust struct BorrowedService {
+    script: ref [u8],
+} = "::agy_probe::BorrowedService";
