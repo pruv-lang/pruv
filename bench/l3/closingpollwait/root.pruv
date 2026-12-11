@@ -1,0 +1,11 @@
+pub fn poll_wait(left_ms: i64) -> i64
+  ensures left_ms <= 100 ==> result == left_ms
+  ensures left_ms > 100 ==> result == 100
+  ensures left_ms > 0 ==> 1 <= result && result <= left_ms
+{
+  if left_ms <= 100 {
+    return left_ms;
+  } else {
+    return 100;
+  }
+}
