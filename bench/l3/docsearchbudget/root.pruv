@@ -1,0 +1,6 @@
+pub fn projected_chars(used: usize, candidate_chars: usize) -> usize
+    requires candidate_chars <= 18446744073709551615 - used
+    ensures result == used + candidate_chars
+{
+    return used + candidate_chars;
+}
