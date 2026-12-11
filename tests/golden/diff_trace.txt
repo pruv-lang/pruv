@@ -601,7 +601,7 @@ must_reject|tests/must_reject/g14c_c_inout_field_of_read_vec.pruv	1 case: obl=0 
 must_reject|tests/must_reject/g14c_c_take_field_from_vec_get.pruv	1 case: obl=0 1	default=3dc061c61233
 must_reject|tests/must_reject/g14c_d_generic_unit_error.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g14c_d_raw_c_result_string.pruv	1 case: obl=0 1	default=c0f6163aeb7a
-must_reject|tests/must_reject/g14c_e_extend_strings.pruv	1 case: obl=0 1	default=204422838739
+must_reject|tests/must_reject/g14c_e_extend_strings.pruv	1 case: obl=0 1	default=f6fc9e7cd603
 must_reject|tests/must_reject/g15_elem_bool_array_view.pruv	1 case: obl=0 1	default=f5ca552f6420
 must_reject|tests/must_reject/g15_elem_generic_arg_not_f64.pruv	1 case: obl=0 1	default=d4c2d7f66a2e
 must_reject|tests/must_reject/g15_elem_nested_field_move.pruv	1 case: obl=0 1	default=f4c9f3db1256
@@ -1202,6 +1202,11 @@ must_reject|tests/must_reject/lang36_tuple_or_type.pruv	1 case: obl=0 1	default=
 must_reject|tests/must_reject/lang36_tuple_wrong_type.pruv	1 case: obl=0 1	default=1a7bbd801054
 must_reject|tests/must_reject/lang36_unguarded_argument.pruv	1 case: obl=0 1	default=76b07301f866
 must_reject|tests/must_reject/lang36_unguarded_or.pruv	1 case: obl=0 1	default=0d8e6ea96a53
+must_reject|tests/must_reject/lang37_extend_alias.pruv	1 case: obl=0 1	default=137306ef7b76
+must_reject|tests/must_reject/lang37_extend_bound.pruv	1 case: obl=1 1	default=aaaf4ba661f8
+must_reject|tests/must_reject/lang37_extend_source.pruv	1 case: obl=0 1	default=ca2fe7294075
+must_reject|tests/must_reject/lang37_optional_string_variant.pruv	1 case: obl=0 1	default=d0c0eb60536e
+must_reject|tests/must_reject/lang37_optional_turn_inout.pruv	1 case: obl=0 1	default=a60c1658a5d2
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99

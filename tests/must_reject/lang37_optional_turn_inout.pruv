@@ -1,0 +1,4 @@
+pub enum Root { Local, Remote(device_id: String) }
+pub enum SentFrom { Local, Ai(root: Root) }
+pub struct Turn { sent_from: Option<SentFrom> }
+pub fn replace_turn(inout turn: Option<Turn>) -> () { return; }

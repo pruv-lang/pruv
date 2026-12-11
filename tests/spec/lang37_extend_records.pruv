@@ -1,0 +1,45 @@
+// spec: R-6e-18 accept
+pub struct Step { model: String }
+struct Count { n: i64 }
+
+fn append(inout order: Vec<Step>, tail: Vec<Step>) -> () ! alloc
+  requires len(order) + len(tail) <= 1099511627776
+  ensures len(order) == len(old(order)) + len(tail)
+{
+  vec_extend_from_slice::<Step>(inout order, tail);
+}
+
+pub fn check() -> bool ! alloc {
+  let mut order: Vec<Step> = vec_new::<Step>();
+  let mut tail: Vec<Step> = vec_new::<Step>();
+  append(inout order, tail);
+  order = vec_push::<Step>(move order, Step { model: string_from("first") });
+  tail = vec_push::<Step>(move tail, Step { model: string_from("second") });
+  tail = vec_push::<Step>(move tail, Step { model: string_from("third") });
+  tail = vec_push::<Step>(move tail, Step { model: string_from("fourth") });
+  tail = vec_push::<Step>(move tail, Step { model: string_from("fifth") });
+  vec_extend_from_slice::<Step>(inout order, tail);
+  let last: ref Step = vec_get::<Step>(tail, 3);
+  let source_ok: bool = string_eq(last.model, "fifth");
+  vec_truncate::<Step>(inout tail, 0);
+  vec_extend_from_slice::<Step>(inout order, vec_push::<Step>(vec_new::<Step>(), Step { model: string_from("sixth") }));
+  let c: ref Step = vec_get::<Step>(order, 2);
+  let d: ref Step = vec_get::<Step>(order, 3);
+  let e: ref Step = vec_get::<Step>(order, 4);
+  let f: ref Step = vec_get::<Step>(order, 5);
+  let a: ref Step = vec_get::<Step>(order, 0);
+  let b: ref Step = vec_get::<Step>(order, 1);
+  let mut counts: Vec<Count> = vec_new::<Count>();
+  let mut more: Vec<Count> = vec_new::<Count>();
+  more = vec_push::<Count>(move more, Count { n: 17 });
+  vec_extend_from_slice::<Count>(inout counts, more);
+  return source_ok && string_eq(d.model, "fourth") && string_eq(e.model, "fifth") && string_eq(f.model, "sixth") && string_eq(c.model, "third") && string_eq(a.model, "first") && string_eq(b.model, "second") && vec_get::<Count>(counts, 0).n == 17;
+}
+
+pub fn append_records(take new_order: Vec<Step>, tail: Vec<Step>) -> Vec<Step> ! alloc
+  requires len(new_order) + len(tail) <= 1099511627776
+{
+  let mut order: Vec<Step> = move new_order;
+  vec_extend_from_slice::<Step>(inout order, tail);
+  return move order;
+}

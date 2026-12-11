@@ -681,7 +681,7 @@ must_reject|must_reject/g14c_c_inout_field_of_read_vec.pruv	2 cases: exit 2	llvm
 must_reject|must_reject/g14c_c_take_field_from_vec_get.pruv	2 cases: exit 2	llvm=005391cd8c5e	rust=005391cd8c5e
 must_reject|must_reject/g14c_d_generic_unit_error.pruv	2 cases: exit 2	llvm=7fbf45305cea	rust=46b8961ecbf6
 must_reject|must_reject/g14c_d_raw_c_result_string.pruv	2 cases: exit 2	llvm=d6f2e5e4c136	rust=87534f0a4990
-must_reject|must_reject/g14c_e_extend_strings.pruv	2 cases: exit 2	llvm=c98a9d68166f	rust=c98a9d68166f
+must_reject|must_reject/g14c_e_extend_strings.pruv	2 cases: exit 2	llvm=f477bdd0499e	rust=f477bdd0499e
 must_reject|must_reject/g15_elem_bool_array_view.pruv	2 cases: exit 2	llvm=431110e50d5a	rust=431110e50d5a
 must_reject|must_reject/g15_elem_generic_arg_not_f64.pruv	2 cases: exit 2	llvm=6fd23d260384	rust=6fd23d260384
 must_reject|must_reject/g15_elem_nested_field_move.pruv	2 cases: exit 2	llvm=f5c706abc161	rust=f5c706abc161
@@ -1282,6 +1282,11 @@ must_reject|must_reject/lang36_tuple_or_type.pruv	2 cases: exit 2	llvm=f2dc248e1
 must_reject|must_reject/lang36_tuple_wrong_type.pruv	2 cases: exit 2	llvm=6d73e0149745	rust=6d73e0149745
 must_reject|must_reject/lang36_unguarded_argument.pruv	2 cases: exit 2	llvm=1a356d621c99	rust=1a356d621c99
 must_reject|must_reject/lang36_unguarded_or.pruv	2 cases: exit 2	llvm=1c5223ee4590	rust=1c5223ee4590
+must_reject|must_reject/lang37_extend_alias.pruv	2 cases: exit 2	llvm=6b1cdc6da6c8	rust=6b1cdc6da6c8
+must_reject|must_reject/lang37_extend_bound.pruv	2 cases: exit 2	llvm=23e645fea1ff	rust=23e645fea1ff
+must_reject|must_reject/lang37_extend_source.pruv	2 cases: exit 2	llvm=c0bf7b24b140	rust=c0bf7b24b140
+must_reject|must_reject/lang37_optional_string_variant.pruv	2 cases: exit 2	llvm=0b451495e291	rust=0b451495e291
+must_reject|must_reject/lang37_optional_turn_inout.pruv	2 cases: exit 2	llvm=06a00c95bc76	rust=06a00c95bc76
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995

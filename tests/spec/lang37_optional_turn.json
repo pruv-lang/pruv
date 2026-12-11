@@ -1,0 +1,1 @@
+{"backend":"rust","gen_contains":["pub fn turn_score(turn: &::std::option::Option<Turn>) -> i64"],"run":{"sig_equal":true,"backends":["rust","llvm"],"exit":0,"alloc_balance":true,"stdout_lines":["ok"]}}

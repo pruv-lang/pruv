@@ -601,7 +601,7 @@ must_reject|tests/must_reject/g14c_c_inout_field_of_read_vec.pruv	1 case: obl=0 
 must_reject|tests/must_reject/g14c_c_take_field_from_vec_get.pruv	1 case: obl=0 1	--infer=73f233cdccf4
 must_reject|tests/must_reject/g14c_d_generic_unit_error.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/g14c_d_raw_c_result_string.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
-must_reject|tests/must_reject/g14c_e_extend_strings.pruv	1 case: obl=0 1	--infer=177d61bd5b93
+must_reject|tests/must_reject/g14c_e_extend_strings.pruv	1 case: obl=0 1	--infer=cb4445ff2671
 must_reject|tests/must_reject/g15_elem_bool_array_view.pruv	1 case: obl=0 1	--infer=86534d392d3f
 must_reject|tests/must_reject/g15_elem_generic_arg_not_f64.pruv	1 case: obl=0 1	--infer=8d0960529f67
 must_reject|tests/must_reject/g15_elem_nested_field_move.pruv	1 case: obl=0 1	--infer=cf5c288df60b
@@ -1202,6 +1202,11 @@ must_reject|tests/must_reject/lang36_tuple_or_type.pruv	1 case: obl=0 1	--infer=
 must_reject|tests/must_reject/lang36_tuple_wrong_type.pruv	1 case: obl=0 1	--infer=abf412406646
 must_reject|tests/must_reject/lang36_unguarded_argument.pruv	1 case: obl=0 1	--infer=2682d9281289
 must_reject|tests/must_reject/lang36_unguarded_or.pruv	1 case: obl=0 1	--infer=bb8288230bcd
+must_reject|tests/must_reject/lang37_extend_alias.pruv	1 case: obl=0 1	--infer=e5ecaa969acd
+must_reject|tests/must_reject/lang37_extend_bound.pruv	1 case: obl=1 1	--infer=3fa4a8868338
+must_reject|tests/must_reject/lang37_extend_source.pruv	1 case: obl=0 1	--infer=08b784353b9c
+must_reject|tests/must_reject/lang37_optional_string_variant.pruv	1 case: obl=0 1	--infer=509ee4650caf
+must_reject|tests/must_reject/lang37_optional_turn_inout.pruv	1 case: obl=0 1	--infer=87be236190f1
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
