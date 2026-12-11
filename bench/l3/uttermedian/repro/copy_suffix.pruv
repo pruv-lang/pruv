@@ -1,0 +1,17 @@
+// Isolates the byte-for-byte suffix copy from the Vec<f64> type handoff.
+pub fn copy_pick(levels: [f64], from: i64) -> f64 ! alloc
+  requires len(levels) < 2147483648
+  requires forall i in 0..len(levels): f64_is_finite(levels[i]) && levels[i] >= 0.0
+  ensures (len(levels) == 0 || from >= len(levels)) ==> result == 0.0
+  ensures (len(levels) == 1 && from <= 0) ==> result == levels[0]
+  ensures (0 <= from && from == len(levels) - 1) ==> result == levels[from]
+{
+  let end: usize = len(levels);
+  let clamped: i64 = if from > 0 { from } else { 0 };
+  if clamped >= i64(end) { return 0.0; }
+  let start: usize = usize(clamped);
+  let suffix: [f64] = copy(subview(levels, i64(start), i64(end)));
+  let middle: usize = usize(len(suffix)) / usize(2);
+  assert i64(middle) < len(suffix);
+  return suffix[i64(middle)];
+}
