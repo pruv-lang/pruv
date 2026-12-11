@@ -1,0 +1,35 @@
+pub fn clip_midpoints(from: f64, to: f64, count: Option<f64>) -> Vec<i64> ! alloc
+    requires 0.0 <= from && from < to && to <= 9007199254740991.0
+    requires !is_some(count) || f64_is_finite(some_val(count))
+    ensures 1 <= len(result) && len(result) <= 8
+{
+    let wanted: f64 = match count {
+        Some(value) => f64_floor(value),
+        None => 4.0,
+    };
+    let frames: i64 = i64(f64_clamp(wanted, 1.0, 8.0));
+    let step: f64 = (to - from) / f64(frames);
+    let mut times: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout times, frames);
+    let mut previous: Option<i64> = None;
+    let mut index: i64 = 0;
+    while index < frames
+        invariant 1 <= frames && frames <= 8
+        invariant 0 <= index && index <= frames
+        invariant len(times) <= index
+        invariant (len(times) == 0) == (index == 0)
+        invariant (len(times) == 0) == !is_some(previous)
+        decreases frames - index
+    {
+        let midpoint: f64 = from + step * (f64(index) + 0.5);
+        let lower: f64 = f64_floor(midpoint);
+        let rounded: f64 = if midpoint - lower >= 0.5 { lower + 1.0 } else { lower };
+        let time: i64 = i64(rounded);
+        if previous != Some(time) {
+            times = vec_push::<i64>(move times, time);
+            previous = Some(time);
+        }
+        index = index + 1;
+    }
+    return move times;
+}
