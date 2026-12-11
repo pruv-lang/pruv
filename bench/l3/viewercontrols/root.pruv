@@ -1,0 +1,57 @@
+pub enum Shown { None, Thumb, Original }
+
+pub struct Navigation {
+  previous_disabled: bool,
+  next_disabled: bool,
+  ordinal: usize
+}
+
+pub struct Controls {
+  multi: bool,
+  navigation: Option<Navigation>,
+  download_visible: bool,
+  copy_visible: bool,
+  copy_disabled: bool,
+  zoom_disabled: bool
+}
+
+pub fn controls(index: usize, total: usize, can_download: bool, can_copy: bool, shown: Shown, copying: bool) -> Controls
+  requires index < total
+  ensures result.multi == (total > 1)
+  ensures is_some(result.navigation) == (total > 1)
+  ensures is_some(result.navigation) ==> some_val(result.navigation).previous_disabled == (index == 0)
+  ensures is_some(result.navigation) ==> some_val(result.navigation).next_disabled == (index + 1 == total)
+  ensures is_some(result.navigation) ==> some_val(result.navigation).ordinal == index + 1
+  ensures result.download_visible == can_download && result.copy_visible == can_copy
+  ensures result.copy_disabled == (!is_variant(shown, Shown::Original) || copying)
+  ensures result.zoom_disabled == is_variant(shown, Shown::None)
+{
+  let multi: bool = total > 1;
+  let navigation: Option<Navigation> = if multi {
+    Some(Navigation {
+      previous_disabled: index == 0,
+      next_disabled: index == total - 1,
+      ordinal: index + 1
+    })
+  } else {
+    None
+  };
+  let copy_disabled: bool = match shown {
+    Shown::Original => copying,
+    Shown::None => true,
+    Shown::Thumb => true
+  };
+  let zoom_disabled: bool = match shown {
+    Shown::None => true,
+    Shown::Thumb => false,
+    Shown::Original => false
+  };
+  return Controls {
+    multi: multi,
+    navigation: navigation,
+    download_visible: can_download,
+    copy_visible: can_copy,
+    copy_disabled: copy_disabled,
+    zoom_disabled: zoom_disabled
+  };
+}
