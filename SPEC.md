@@ -1435,7 +1435,7 @@ fn tree_count(t: Tree) -> i64
   the whole root) is `type/recursive_borrow`, and disjoint sibling paths stay usable.
 - R-6e-9 **Borrowing a String vector element.** `vec_get::<String>(v, i)` borrows a `str` from a
   `Vec<String>` local, parameter or field. It is allowed only as a direct argument to a user
-  function's `str` parameter, as the text key of `map_get`, `map_get_mut`, `map_remove`, `map_take`,
+  function's `str` parameter, as the first argument of `string_from` or the second argument of `string_push_str`, as the text key of `map_get`, `map_get_mut`, `map_remove`, `map_take`,
   `map_contains`, `set_contains` or `set_remove` (looked up by `&str`, no copy), as the inserted key of a
   borrowed-key table (R-6g9-22), as an operand of `string_eq`,
   `len` or `str_bytes`, as a `ref str` view value (the pushed value of `vec_push::<ref str>(inout parts, ...)`, the

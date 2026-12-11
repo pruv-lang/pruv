@@ -28,13 +28,14 @@ pub fn probe() -> i64 ! alloc {
   vec_clear::<String>(inout a.names);
   if len(a.names) != 0 || len(c.names) != 3 { return -2; }
   if first_byte(vec_get::<String>(c.names, 2)) != 122 { return -3; }
-  let back: String = string_push_str(string_new(), vec_get::<String>(c.names, 2));
+  if len(vec_get::<String>(c.names, 2)) != 3 { return -7; }
+  let back: String = string_push_str(string_from("pre:"), vec_get::<String>(c.names, 2));
   a.names = vec_push::<String>(move a.names, move back);
   a.names = vec_push::<String>(move a.names, string_from("omega"));
   let mut d: Bag = dup(c);
   vec_drain::<String>(inout d.names, 0, 2);
   if len(d.names) != 1 || len(c.names) != 3 { return -4; }
-  if !same(vec_get::<String>(d.names, 0), vec_get::<String>(a.names, 0)) { return -5; }
+  if !same(vec_get::<String>(d.names, 0), "zed") || !same(vec_get::<String>(a.names, 0), "pre:zed") { return -5; }
   if len(vec_get::<String>(c.names, 1)) != 5 || len(vec_get::<String>(a.names, 1)) != 5 { return -6; }
   vec_drain::<String>(inout d.names, 0, 1);
   return len(d.names) + len(a.names) * 10 + len(c.names) * 100;

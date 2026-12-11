@@ -2464,7 +2464,7 @@ must_reject|must_reject/sdl32_tz_char.pruv	2 cases: exit 2	llvm=673f3cf67147	rus
 must_reject|must_reject/sdl32_tz_contract.pruv	2 cases: exit 2	llvm=30e8a1c3fef7	rust=30e8a1c3fef7
 must_reject|must_reject/sdl32_tz_u8_bound.pruv	2 cases: exit 2	llvm=3713f203a0ee	rust=3713f203a0ee
 must_reject|must_reject/sdl33_clock_below_cap.pruv	2 cases: exit 2	llvm=baebb14a9f9f	rust=baebb14a9f9f
-must_reject|must_reject/sdl33_vecstr_elem_owned_arg.pruv	2 cases: exit 2	llvm=912c458be241	rust=912c458be241
+must_reject|must_reject/sdl33_vecstr_elem_owned_arg.pruv	2 cases: exit 2	llvm=3cb2ead05bc8	rust=3cb2ead05bc8
 must_reject|must_reject/sdl33_vecstr_field_move_kept.pruv	2 cases: exit 2	llvm=9720688f2748	rust=9720688f2748
 must_reject|must_reject/sdl34_fm_branch_maybe_moved.pruv	2 cases: exit 2	llvm=c7ce12912cca	rust=c7ce12912cca
 must_reject|must_reject/sdl34_fm_hashset_take.pruv	2 cases: exit 2	llvm=8758e3b21564	rust=8758e3b21564
@@ -4686,8 +4686,8 @@ runtime|runtime/sdl33_rt_f64_text [--no-verify]	2 cases: exit 2	llvm=aae35b90445
 runtime|runtime/sdl33_rt_f64_text [default]	2 cases: exit 2	llvm=aae35b904452	rust=a8c6fbc5d39f
 runtime|runtime/sdl33_rt_f64_vec [--no-verify]	2 cases: exit 2	llvm=b611a5a58a82	rust=30b122c67a10
 runtime|runtime/sdl33_rt_f64_vec [default]	2 cases: exit 2	llvm=2c6ef589fc75	rust=307451264134
-runtime|runtime/sdl33_rt_vec_string_mixed [--no-verify]	2 cases: exit 2	llvm=54cf3fae3984	rust=fecaba37fc7f
-runtime|runtime/sdl33_rt_vec_string_mixed [default]	2 cases: exit 2	llvm=53791c29ff92	rust=0f6ebebbed1b
+runtime|runtime/sdl33_rt_vec_string_mixed [--no-verify]	2 cases: exit 2	llvm=2bd53f4b14a8	rust=b1fab4b531c5
+runtime|runtime/sdl33_rt_vec_string_mixed [default]	2 cases: exit 2	llvm=c618a8b0b5a3	rust=1dbdd286a636
 runtime|runtime/sdl34_rt_f64_host_str [--no-verify]	2 cases: exit 2	llvm=36dc5c1af035	rust=b46bc638b288
 runtime|runtime/sdl34_rt_f64_host_str [--trust-callers]	2 cases: exit 2	llvm=36dc5c1af035	rust=afebf5bed807
 runtime|runtime/sdl34_rt_f64_host_str [default]	2 cases: exit 2	llvm=36dc5c1af035	rust=afebf5bed807

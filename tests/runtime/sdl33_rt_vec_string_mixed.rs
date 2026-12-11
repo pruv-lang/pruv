@@ -5,13 +5,14 @@ fn main() {
     names.push(String::from("zed"));
     let snapshot = names.clone();
     names.clear();
-    let mut back = String::new();
+    let mut back = String::from("pre:");
     back.push_str(&snapshot[2]);
     names.push(back);
     names.push(String::from("omega"));
     let mut drained = snapshot.clone();
     drained.drain(0..2);
-    assert_eq!(drained[0], names[0]);
+    assert_eq!(drained[0], "zed");
+    assert_eq!(names[0], "pre:zed");
     drained.drain(..);
     let expected = drained.len() + names.len() * 10 + snapshot.len() * 100;
     assert_eq!(sol::probe(), expected as i64);

@@ -4,6 +4,6 @@
 fn f() -> i64 ! alloc {
   let mut v: Vec<String> = vec_new::<String>();
   v = vec_push::<String>(move v, string_from("ab"));
-  let s: String = string_push_char(vec_get::<String>(v, 0), 'x');
+  let s: String = string_push_str(vec_get::<String>(v, 0), "x");
   return len(s);
 }
