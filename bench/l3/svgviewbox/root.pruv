@@ -1,0 +1,29 @@
+const VIEW_PIXELS: f64 = 4_194_304.0;
+
+pub struct Size { width: f64, height: f64 }
+
+pub fn raster_side(value: f64) -> f64
+  ensures f64_is_finite(value) && value >= 0.0 && f64_is_finite(result) ==> result >= 2.0
+  ensures value == 1024.0 ==> result == 1024.0
+{
+    let even: f64 = f64_round(value / 2.0) * 2.0;
+    if even < 2.0 { return 2.0; }
+    return even;
+}
+
+pub fn view_box(width: f64, height: f64, side: f64) -> Size
+  requires f64_is_finite(width) && width > 0.0
+  requires f64_is_finite(height) && height > 0.0
+  requires f64_is_finite(side) && side > 0.0
+  ensures width == 1.0 && height == 1.0 && side == 1024.0 ==>
+    result.width == 1024.0 && result.height == 1024.0
+{
+    let mut scale: f64 = side / f64_max(width, height);
+    if width * height * scale * scale > VIEW_PIXELS {
+        scale = f64_sqrt(VIEW_PIXELS / (width * height));
+    }
+    return Size {
+        width: raster_side(width * scale),
+        height: raster_side(height * scale),
+    };
+}

@@ -1,0 +1,7 @@
+// SPEC R-6p-1 and R-6p-20. The hand accumulator starts this step below 128.
+pub fn shift(value: u16) -> u16
+  requires value < 128
+  ensures result == value * 32
+{
+  return value << 5;
+}
