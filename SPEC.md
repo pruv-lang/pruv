@@ -3114,7 +3114,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [enum-vector](tests/runtime/gapfix34_rt_hostview.pruv) runtime rows check both returned values and allocations.
   An entry result record with a value-only record field beside a vector of value enums uses the native
   record result layout. The same layout applies when the vector holds records with owned fields, or when
-  a flat record combines an owned string with a narrow integer. An optional result containing a plain child
+  a flat record combines an owned string with a narrow integer and every scalar occupies a full 64-bit word. An optional result containing a plain child
   record and a vector of records with owned text options uses the native tagged result layout
   ([Fold, review and log tail results](tests/runtime/gapfix36_rt_results.pruv)).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
@@ -6135,7 +6135,7 @@ read by the checker, the verifier and both backends.
   payload ([field](tests/must_reject/g19_native_holder_in_record.pruv),
   [option](tests/must_reject/g19_native_holder_option_result.pruv)).
   A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word
-  results, except for the native narrow-integer and String combination described above. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
+  results, except for the layout-compatible full-word integer and String combination described above. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
   beside a String (`e: ExitCode` with `Code(n: i64)`) and also has an owned `Option` field (`Option<String>`): the word
   ABI carries such a field only in a result, so as a read or take parameter the record is native
   ([runtime](tests/runtime/g19_rt_value_enum_option_param.pruv)). GAPFIX-20 (GAPFIX19-S1): the word ABI has no form

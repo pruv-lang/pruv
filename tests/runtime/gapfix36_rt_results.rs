@@ -14,6 +14,8 @@ fn main() {
     assert_eq!(review.checks.len(), 1);
     assert_eq!(review.checks[0].name, "build");
     assert_eq!(review.checks[0].job_id.as_deref(), Some("job"));
+    let direct = sol::review_data(11);
+    assert_eq!((direct.counts.pass, direct.checks[0].job_id.as_deref()), (11, Some("job")));
     let tail = sol::log_tail("tail", 19);
     assert_eq!((tail.text.as_str(), tail.dropped), ("tail", 19));
     let view = sol::View {

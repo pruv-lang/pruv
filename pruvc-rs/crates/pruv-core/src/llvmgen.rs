@@ -336,14 +336,18 @@ fn field_owns_storage(tt: &TypeTable, ty: &str) -> bool {
 
 pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     host_record_any(tt, ty).filter(|s| {
-        // The flat word result does not admit a narrow counter next to an owned string.
+        // Existing word callers can share native storage when every scalar occupies a full word.
+        // A subword field must keep the original word serializer, including its extension bits.
         if !expanded_host_record(s) && s.fields.iter().any(|f| f.ty == "string")
-            && s.fields.iter().any(|f| crate::intwidth::is_narrow(&f.ty)) {
+            && s.fields.iter().any(|f| crate::intwidth::is_narrow(&f.ty))
+            && s.fields.iter().all(|f| matches!(f.ty.as_str(), "string" | "array_u8")
+                || crate::intwidth::of(&f.ty).is_some_and(|width| width.bits == 64)) {
             return true;
         }
-        native_record_result(tt, s) && (!legacy_value_child_record(tt, s) || s.fields.iter().any(|f|
-            host_vec_enum(tt, &f.ty).is_some() || host_vec_struct_any(tt, &f.ty).is_some()
-                && host_plain_record_vector(tt, &f.ty).is_none()))
+        // A vector of non-plain records never had a word-result ABI, even beside a value enum.
+        s.fields.iter().any(|f| host_vec_struct_any(tt, &f.ty).is_some_and(|element| !plain_vector_element(element)))
+            || native_record_result(tt, s) && (!legacy_value_child_record(tt, s)
+                || s.fields.iter().any(|f| host_vec_enum(tt, &f.ty).is_some()))
     })
 }
 
@@ -2229,9 +2233,13 @@ pub(crate) fn host_map_ret(f: &Function) -> Option<&'static str> {
     match g.args[1].to_key().as_str() { "i64" => Some("i64"), "bool" => Some("bool"), "string" => Some("string"), _ => None }
 }
 
+fn plain_vector_element(s: &StructDecl) -> bool {
+    s.host.is_none() && s.fields.iter().all(|f| flat_record_field(&f.ty) && !matches!(f.ty.as_str(), "string" | "array_u8"))
+}
+
 /// A native vector whose elements also have the public Rust record layout.
 pub(crate) fn host_plain_record_vector<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    host_vec_struct(tt, ty).filter(|s| s.host.is_none() && s.fields.iter().all(|f| flat_record_field(&f.ty) && !matches!(f.ty.as_str(), "string" | "array_u8")))
+    host_vec_struct(tt, ty).filter(|s| plain_vector_element(s))
 }
 
 pub(crate) fn sealed_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
