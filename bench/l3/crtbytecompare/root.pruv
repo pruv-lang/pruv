@@ -1,0 +1,24 @@
+pub fn compare(left: [u8], right: [u8], count: usize) -> i32
+  requires count <= len(left) && count <= len(right)
+  ensures result >= -255 && result <= 255
+  ensures count == 0 ==> result == 0
+  ensures (result == 0) == (forall j in 0..i64(count): left[j] == right[j])
+  ensures result != 0 ==> (exists pos in 0..i64(count):
+    left[pos] != right[pos] && result == i32(left[pos]) - i32(right[pos]) &&
+    (forall j in 0..pos: left[j] == right[j]))
+{
+    let mut i: usize = 0;
+    while i < count
+      invariant i <= count
+      invariant forall j in 0..i64(i): left[j] == right[j]
+      decreases count - i
+    {
+        let a: u8 = left[i];
+        let b: u8 = right[i];
+        if a != b {
+            return i32(a) - i32(b);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
