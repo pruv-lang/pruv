@@ -1,0 +1,4 @@
+// R-6p-19: even the shared host-root form accepts only a text view.
+trusted rust fn read_band(top: usize) -> ref [u8] from(host) ! io
+    ensures len(result) <= 1024
+    = "::std::read_band";

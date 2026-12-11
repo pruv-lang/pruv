@@ -1,0 +1,10 @@
+// R-6y-5: the callee may assume no band-size fact about a callback result.
+fn read_once(read: FnMut(usize) -> usize) -> usize
+    ensures result == 4
+{
+    return read(0);
+}
+
+pub fn exercise() -> usize {
+    return read_once(|top: usize| -> usize { return 4; });
+}

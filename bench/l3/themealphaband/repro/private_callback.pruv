@@ -1,0 +1,13 @@
+// R-6y-2 and R-6y-7: a private scalar callback with mutable capture.
+fn read_once(read: FnMut(usize) -> bool) -> bool {
+    return read(0);
+}
+
+pub fn exercise(enabled: bool) -> bool {
+    let mut requested: bool = false;
+    let result: bool = read_once(|top: usize| -> bool {
+        requested = top == 0;
+        return enabled && requested;
+    });
+    return result;
+}

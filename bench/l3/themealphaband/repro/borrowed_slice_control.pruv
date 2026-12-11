@@ -1,0 +1,7 @@
+// R-6f-7 and R-6g-11: lending directly from an already supplied byte slice works.
+pub fn lend_band(bytes: [u8], end: i64) -> ref [u8] from(bytes)
+    requires 0 <= end && end <= len(bytes)
+    ensures len(result) == end
+{
+    return subview(bytes, 0, end);
+}
