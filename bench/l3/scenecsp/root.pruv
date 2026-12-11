@@ -1,0 +1,21 @@
+// Build the header value. The caller supplies the source token verbatim.
+pub fn scene_csp(source: str) -> String ! alloc
+  requires len(source) <= 32768
+  ensures len(result) >= 220 && len(result) == 220 + 6 * len(source)
+{
+    let mut out: String = string_with_capacity(220 + 6 * len(source));
+    out = string_push_str(move out, "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ");
+    out = string_push_str(move out, source);
+    out = string_push_str(move out, "; style-src 'unsafe-inline' ");
+    out = string_push_str(move out, source);
+    out = string_push_str(move out, "; img-src ");
+    out = string_push_str(move out, source);
+    out = string_push_str(move out, " data: blob:; media-src ");
+    out = string_push_str(move out, source);
+    out = string_push_str(move out, " blob:; font-src ");
+    out = string_push_str(move out, source);
+    out = string_push_str(move out, " data:; connect-src ");
+    out = string_push_str(move out, source);
+    out = string_push_str(move out, "; base-uri 'none'; form-action 'none'; sandbox allow-scripts");
+    return move out;
+}
