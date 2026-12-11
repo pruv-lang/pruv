@@ -1,0 +1,17 @@
+// A path is borrowed and its complete slug is returned as an owned String.
+pub fn transform(path: str) -> String ! alloc
+  requires len(path) <= 549755813888
+  ensures len(result) <= len(path)
+{
+  let mut slug: String = string_with_capacity(len(path));
+  for unit in path.encode_utf16()
+    invariant len(slug) <= index(unit)
+  {
+    if (65 <= unit && unit <= 90) || (97 <= unit && unit <= 122) || (48 <= unit && unit <= 57) {
+      slug = string_push_char(move slug, u8(unit));
+    } else {
+      slug = string_push_char(move slug, '-');
+    }
+  }
+  return move slug;
+}

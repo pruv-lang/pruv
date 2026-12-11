@@ -1,0 +1,21 @@
+// Each replacement is appended to the output once, in original scalar order.
+pub fn transform(text: str) -> String ! alloc
+  requires len(text) <= 219902325554
+  ensures len(result) <= 5 * len(text)
+{
+  let mut escaped: String = string_with_capacity(len(text));
+  for ch in text.chars()
+    invariant len(escaped) <= 5 * index(ch)
+  {
+    if ch == '&' {
+      escaped = string_push_str(move escaped, "&amp;");
+    } else if ch == '<' {
+      escaped = string_push_str(move escaped, "&lt;");
+    } else if ch == '>' {
+      escaped = string_push_str(move escaped, "&gt;");
+    } else {
+      escaped = string_push_char(move escaped, ch);
+    }
+  }
+  return move escaped;
+}
