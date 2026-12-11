@@ -1,0 +1,101 @@
+pub struct Point { x: f64, y: f64 }
+pub struct Rect { at: Point, w: f64, h: f64 }
+pub struct Size { page_w: f64, page_h: f64, w: f64, h: f64 }
+pub enum Action { Move, Click, Type, Scroll, Press }
+pub struct Sample { at: Point, action: Action, rect: Option<Rect> }
+pub struct Previous {
+    last: Option<Sample>,
+    shown_at: Option<Point>,
+    hidden: bool,
+    idle: bool,
+    box_hidden: bool,
+}
+pub enum BoxUpdate { Keep, Hide, Show(rect: Rect) }
+pub struct Projection {
+    last: Sample,
+    shown_at: Point,
+    cursor: Point,
+    motion_from: Option<Point>,
+    box_update: BoxUpdate,
+}
+
+fn scale_of(size: Size) -> Option<Point> {
+    return if size.page_w > 0.0 && size.page_h > 0.0 && size.w > 0.0 && size.h > 0.0 {
+        Some::<Point>(Point { x: size.w / size.page_w, y: size.h / size.page_h })
+    } else {
+        None::<Point>
+    };
+}
+
+fn clamp_to(value: f64, high: f64) -> f64 {
+    if f64_is_nan(value) {
+        return value;
+    }
+    if value <= 0.0 {
+        return 0.0;
+    }
+    return f64_min(value, high);
+}
+
+fn js_round(value: f64) -> f64 {
+    return f64_round(value);
+}
+
+fn translate(at: Point) -> Point {
+    return Point { x: js_round(at.x), y: js_round(at.y) };
+}
+
+fn min_extent(value: f64) -> f64 {
+    let rounded: f64 = js_round(value);
+    return if rounded < 2.0 { 2.0 } else { rounded };
+}
+
+fn put_box(rect: Option<Rect>, scale: Point) -> BoxUpdate {
+    let Some(bounds) = rect else { return BoxUpdate::Hide; };
+    return BoxUpdate::Show(Rect {
+        at: translate(Point { x: bounds.at.x * scale.x, y: bounds.at.y * scale.y }),
+        w: min_extent(bounds.w * scale.x),
+        h: min_extent(bounds.h * scale.y),
+    });
+}
+
+fn project(at: Point, size: Size, scale: Point) -> Point {
+    return Point { x: clamp_to(at.x * scale.x, size.w), y: clamp_to(at.y * scale.y, size.h) };
+}
+
+pub fn place(previous: Previous, at: Sample, size: Option<Size>, draw_box: bool) -> Option<Projection>
+  ensures !is_some(size) ==> !is_some(result)
+  ensures is_some(result) && !f64_is_nan(at.at.x) ==>
+      f64_to_bits(some_val(result).last.at.x) == f64_to_bits(at.at.x)
+{
+    let Some(dimensions) = size else { return None; };
+    let scaled: Option<Point> = scale_of(dimensions);
+    let Some(scale) = scaled else { return None; };
+    let to: Point = project(at.at, dimensions, scale);
+    let cursor: Point = translate(to);
+    let motion_from: Option<Point> = match previous.shown_at {
+        Some(shown) => if !previous.hidden && !previous.idle { Some::<Point>(translate(shown)) } else { None::<Point> },
+        None => None::<Point>,
+    };
+    let box_update: BoxUpdate = match at.action {
+        Action::Type => if draw_box && (match at.rect { Some(_) => true, None => false }) { put_box(at.rect, scale) } else { BoxUpdate::Keep },
+        _ => BoxUpdate::Hide,
+    };
+    return Some(Projection { last: at, shown_at: to, cursor: cursor, motion_from: motion_from, box_update: box_update });
+}
+
+pub fn resize_projection(previous: Previous, size: Option<Size>) -> Option<Projection>
+  ensures previous.hidden || !is_some(previous.last) || !is_some(size) ==> !is_some(result)
+{
+    let Some(dimensions) = size else { return None; };
+    let scaled: Option<Point> = scale_of(dimensions);
+    let Some(scale) = scaled else { return None; };
+    let Some(last) = previous.last else { return None; };
+    if previous.hidden {
+        return None;
+    }
+    let to: Point = project(last.at, dimensions, scale);
+    let cursor: Point = translate(to);
+    let box_update: BoxUpdate = if previous.box_hidden { BoxUpdate::Keep } else { put_box(last.rect, scale) };
+    return Some(Projection { last: last, shown_at: to, cursor: cursor, motion_from: None, box_update: box_update });
+}
