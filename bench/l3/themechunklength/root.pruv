@@ -1,0 +1,10 @@
+// Preserve the hand iterator count and suffix operations at the language gap.
+pub fn expected_chunk_length(data: str) -> usize
+  ensures len(data) == 0 ==> result == 0
+  ensures len(data) > 0 ==> result > 0
+{
+  let units: usize = data.encode_utf16().count();
+  let groups: usize = (units + 3) / 4;
+  let padding: usize = if data.ends_with("==") { 2 } else if data.ends_with("=") { 1 } else { 0 };
+  return groups * 3 - padding;
+}
