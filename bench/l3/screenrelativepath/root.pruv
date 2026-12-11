@@ -1,0 +1,46 @@
+// LMAP-AGD: Lair fc7754176, src/renderer/screen-ai-image.ts:18–25.
+// Full entry draft, blocked at the borrowed replacement (AGD-G1).
+// The checks below the blocked line are unverified.
+pub fn relative_path(raw: str) -> Option<String> ! alloc
+  requires len(raw) <= 1099511627772
+{
+  let replaced: String = raw.replace('\\', "/");
+  let text: str = string_into_str(move replaced);
+
+  let trimmed: ref str = text.trim_matches(|c: char| -> bool {
+    let point: i64 = i64(c);
+    return (9 <= point && point <= 13)
+      || point == 32 || point == 160 || point == 5760
+      || (8192 <= point && point <= 8202)
+      || point == 8232 || point == 8233 || point == 8239
+      || point == 8287 || point == 12288 || point == 65279;
+  });
+  let bytes: ref [u8] = str_bytes(text);
+  if len(trimmed) == 0 || text.starts_with('/')
+    || (len(bytes) >= 2 && bytes[1] == 58
+      && ((65 <= bytes[0] && bytes[0] <= 90) || (97 <= bytes[0] && bytes[0] <= 122)))
+    || text.contains('\0')
+  {
+    return None;
+  }
+
+  let mut parts: Vec<ref str> = text.split('/').collect();
+  for part in parts.iter() {
+    let trimmed_part: ref str = part.trim_matches(|c: char| -> bool {
+      let point: i64 = i64(c);
+      return (9 <= point && point <= 13)
+        || point == 32 || point == 160 || point == 5760
+        || (8192 <= point && point <= 8202)
+        || point == 8232 || point == 8233 || point == 8239
+        || point == 8287 || point == 12288 || point == 65279;
+    });
+    if len(trimmed_part) == 0 || part == ".." {
+      return None;
+    }
+  }
+  parts.retain(|part: str| -> bool { return part != "."; });
+  if len(parts) == 0 {
+    return None;
+  }
+  return Some(vec_join::<ref str>(parts, "/"));
+}

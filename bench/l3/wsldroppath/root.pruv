@@ -1,0 +1,43 @@
+// LMAP-AGC: Lair fc7754176 src/renderer/terminal.ts:982–985.
+pub fn wsl_path(path: str) -> Option<String> ! alloc
+  requires len(path) <= 1099511627769
+  ensures is_some(result) ==> len(some_val(result)) == len(path) + 4
+{
+    let bytes: ref [u8] = str_bytes(path);
+    if len(bytes) < 3 {
+        return None;
+    }
+
+    let drive: u8 = bytes[0];
+    let upper: bool = 65 <= drive && drive <= 90;
+    let lower: bool = 97 <= drive && drive <= 122;
+    if (!upper && !lower) || bytes[1] != 58 || (bytes[2] != 47 && bytes[2] != 92) {
+        return None;
+    }
+
+    let tail: ref str = subview(path, 3, len(path));
+    for c in tail.chars() {
+        if c == '\n' || c == '\r' || c == '\u{2028}' || c == '\u{2029}' {
+            return None;
+        }
+    }
+
+    let mut output: String = string_with_capacity(len(path) + 4);
+    output = string_push_str(move output, "/mnt/");
+    let mut folded: u8 = drive;
+    if upper {
+        folded = folded + 32;
+    }
+    output = string_push_char(move output, folded);
+    output = string_push_char(move output, '/');
+    for c in tail.chars()
+      invariant len(output) == index(c) + 7
+    {
+        if c == '\\' {
+            output = string_push_char(move output, '/');
+        } else {
+            output = string_push_char(move output, c);
+        }
+    }
+    return Some(output);
+}
