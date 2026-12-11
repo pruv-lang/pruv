@@ -1,0 +1,10 @@
+pub fn request_length(length: usize, done: usize) -> usize
+  requires done <= length
+  ensures result <= length - done && result <= 1048576
+  ensures result == length - done || result == 1048576
+  ensures (done < length) ==> result > 0
+  ensures (done == length) ==> result == 0
+{
+  let remaining: usize = length - done;
+  return if remaining < 1048576 { remaining } else { 1048576 };
+}
