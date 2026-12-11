@@ -1,0 +1,11 @@
+const CHUNK: usize = 1048576;
+
+pub fn read_size(total: usize, done: usize) -> usize
+    requires done < total
+    ensures 0 < result && result <= total - done
+    ensures total - done >= CHUNK || result == total - done
+    ensures total - done < CHUNK || result == CHUNK
+{
+    let remaining: usize = total - done;
+    return if remaining < CHUNK { remaining } else { CHUNK };
+}
