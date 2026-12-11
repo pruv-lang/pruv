@@ -1207,7 +1207,7 @@ must_reject|tests/must_reject/lang39_consumer_callback.pruv	4 cases: error type/
 must_reject|tests/must_reject/lang39_consumer_escape.pruv	4 cases: error type/closure_position 4	VT=4db4b26e53a6	Vt=4db4b26e53a6	vT=4db4b26e53a6	vt=4db4b26e53a6
 must_reject|tests/must_reject/lang39_contains_type.pruv	4 cases: error type/type_mismatch 4	VT=f96580478cad	Vt=f96580478cad	vT=f96580478cad	vt=f96580478cad
 must_reject|tests/must_reject/lang39_join_type.pruv	4 cases: error type/type_mismatch 4	VT=c3e196648625	Vt=c3e196648625	vT=c3e196648625	vt=c3e196648625
-must_reject|tests/must_reject/lang39_replace_size.pruv	4 cases: ok 4	VT=c47068cb3314	Vt=c47068cb3314	vT=5052f7bc7d8e	vt=5052f7bc7d8e
+must_reject|tests/must_reject/lang39_replace_size.pruv	4 cases: ok 4	VT=50398a8b8d06	Vt=50398a8b8d06	vT=68d5b3726daa	vt=68d5b3726daa
 must_reject|tests/must_reject/lang39_replace_type.pruv	4 cases: error type/type_mismatch 4	VT=8681b43f5845	Vt=8681b43f5845	vT=8681b43f5845	vt=8681b43f5845
 must_reject|tests/must_reject/lang39_split_delimiter_mutate.pruv	4 cases: error type/borrow_conflict 4	VT=66c46afec0e5	Vt=66c46afec0e5	vT=66c46afec0e5	vt=66c46afec0e5
 must_reject|tests/must_reject/lang39_split_type.pruv	4 cases: error type/type_mismatch 4	VT=940d016fd17b	Vt=940d016fd17b	vT=940d016fd17b	vt=940d016fd17b
@@ -1233,8 +1233,8 @@ must_reject|tests/must_reject/lang43_div_overflow.pruv	4 cases: ok 4	VT=43aaa42e
 must_reject|tests/must_reject/lang43_rem_overflow.pruv	4 cases: ok 4	VT=2c5d8e3ee9c8	Vt=2c5d8e3ee9c8	vT=09cd65ae5f8a	vt=09cd65ae5f8a
 must_reject|tests/must_reject/lang43_round_range.pruv	4 cases: ok 4	VT=778ca0336841	Vt=778ca0336841	vT=a1ecbaebd04f	vt=a1ecbaebd04f
 must_reject|tests/must_reject/lang43_sum_overflow.pruv	4 cases: ok 4	VT=0e76a93e89ab	Vt=4aff8a289ac7	vT=4aa5c4795939	vt=ab9dc63de992
-must_reject|tests/must_reject/lang44_capacity.pruv	4 cases: ok 4	VT=d47d76d6f48d	Vt=d47d76d6f48d	vT=d0449714c240	vt=d0449714c240
-must_reject|tests/must_reject/lang44_count_bound.pruv	4 cases: ok 4	VT=1cda6f29742c	Vt=1cda6f29742c	vT=1cda6f29742c	vt=1cda6f29742c
+must_reject|tests/must_reject/lang44_capacity.pruv	4 cases: ok 4	VT=68e0af6cab5f	Vt=68e0af6cab5f	vT=5352a8846f42	vt=5352a8846f42
+must_reject|tests/must_reject/lang44_count_bound.pruv	4 cases: ok 4	VT=fab450362a9e	Vt=fab450362a9e	vT=fab450362a9e	vt=fab450362a9e
 must_reject|tests/must_reject/lang44_enum_table.pruv	4 cases: error type/fixed_array_element 4	VT=fc1fb188fd3b	Vt=fc1fb188fd3b	vT=fc1fb188fd3b	vt=fc1fb188fd3b
 must_reject|tests/must_reject/lg10_err_binder.pruv	4 cases: error type/type_mismatch 4	VT=9af28a9a78a5	Vt=9af28a9a78a5	vT=9af28a9a78a5	vt=9af28a9a78a5
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	4 cases: error type/result_error_type 4	VT=75efb840c944	Vt=75efb840c944	vT=75efb840c944	vt=75efb840c944
