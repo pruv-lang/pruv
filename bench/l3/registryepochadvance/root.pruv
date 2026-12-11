@@ -1,0 +1,9 @@
+pub fn advance_epoch(current: usize, stale: usize) -> usize
+    requires current <= 9007199254740991
+    requires stale < 9007199254740991
+    ensures result >= current && result > stale
+    ensures result == current || result == stale + 1
+{
+    let next: usize = stale + 1;
+    return if current > next { current } else { next };
+}
