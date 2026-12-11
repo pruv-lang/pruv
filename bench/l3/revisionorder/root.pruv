@@ -1,0 +1,11 @@
+// R-6z2-5 currently limits comparator sorts to Vec, excluding this native borrow.
+pub fn order_revisions(inout revisions: [i64]) -> ()
+    requires forall i in 0..len(revisions): 0 <= revisions[i] && revisions[i] <= 999999999
+    ensures len(revisions) == old(len(revisions))
+{
+    revisions.sort_by(|a: i64, b: i64| -> i64 {
+        if a > b { return -1; }
+        if a < b { return 1; }
+        return 0;
+    });
+}
