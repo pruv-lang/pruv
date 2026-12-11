@@ -1,0 +1,28 @@
+pub fn fallback_end(scroll_height: f64, sent_room: f64) -> f64
+    requires f64_is_finite(scroll_height) && f64_is_finite(sent_room)
+    ensures result == scroll_height - sent_room
+{
+    return scroll_height - sent_room;
+}
+
+pub fn measured_end(scroll_top: f64, element_top: f64, scroller_top: f64,
+                    heights: [f64], padding: f64) -> f64
+    requires f64_is_finite(scroll_top) && f64_is_finite(element_top) &&
+             f64_is_finite(scroller_top) && f64_is_finite(padding)
+    requires -18014398509481984.0 <= scroll_top && scroll_top <= 18014398509481984.0
+    requires -18014398509481984.0 <= element_top && element_top <= 18014398509481984.0
+    requires -18014398509481984.0 <= scroller_top && scroller_top <= 18014398509481984.0
+    ensures len(heights) == 0 ==> result == ((scroll_top + element_top) - scroller_top) + padding
+    ensures len(heights) == 0 && padding == 0.0 ==> result == (scroll_top + element_top) - scroller_top
+{
+    let base: f64 = (scroll_top + element_top) - scroller_top;
+    assert !f64_is_nan(base);
+    let mut end: f64 = base;
+    for height in heights
+        invariant !f64_is_nan(base)
+        invariant index(height) == 0 ==> end == base
+    {
+        end = end + height;
+    }
+    return end + padding;
+}
