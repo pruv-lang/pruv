@@ -1,0 +1,15 @@
+pub fn elapsed_seconds(now: f64, started_at: f64) -> f64
+    ensures !f64_is_nan((now - started_at) / 1000.0) ==>
+        f64_to_bits(result) == f64_to_bits(f64_floor((now - started_at) / 1000.0))
+    ensures f64_is_nan((now - started_at) / 1000.0) ==> f64_is_nan(result)
+{
+    return f64_floor((now - started_at) / 1000.0);
+}
+
+pub fn remaining_visible_ms(now: f64, shown_at: f64) -> f64
+    ensures !f64_is_nan(400.0 - (now - shown_at)) ==>
+        f64_to_bits(result) == f64_to_bits(400.0 - (now - shown_at))
+    ensures f64_is_nan(400.0 - (now - shown_at)) ==> f64_is_nan(result)
+{
+    return 400.0 - (now - shown_at);
+}
