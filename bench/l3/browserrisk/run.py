@@ -1,22 +1,22 @@
-"""LMAP-AK runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm; both backends build the full root (rs/llvm takes `grants_cover`'s `Vec<String>`
-next to str / Vec<i64> since LG-LLVM-4). Mutants of root.pruv; a small perf cell (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
+"""LMAP-ADM runner (LMAP-AK folder re-pinned to Lair dc75b4738): generated cases (boundaries, fixed, random) judged by
+Node on the Lair lines at LAIR_COMMIT, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv;
+structure check against the hand; a perf smoke (time, allocations, peak heap, max RSS) against hand.
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, itertools, json, random, re, shutil, struct, subprocess
+import argparse, hashlib, importlib.util, itertools, json, random, re, shutil, struct, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '657ef63e'
+LAIR_COMMIT = 'dc75b4738'
 SCHED, ORIG, RISK = 'src/shared/schedule-lists.ts', 'src/shared/browser-origins.ts', 'src/desktop/browser/action-risk.ts'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -29,57 +29,73 @@ g, run = c.configure(WORK)
 SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
 OUT_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 
-# The exact source lines judged (asserted once each): the fixed tables and the ported functions.
-SCHED_LINES = [
-    "export const BROWSER_ACTION_RISKS = ['payment', 'delete', 'send', 'account', 'submit', 'unknown', 'credential', 'upload'] as const;",
+# The judged lines at LAIR_COMMIT: (first line, last line, sha256 of the lines joined by '\n', no final newline). They
+# define BROWSER_ACTION_RISKS (schedule-lists.ts); BrowserActionRisk, BROWSER_RISK_MODES, BrowserRiskMode,
+# BROWSER_RISK_MODE_DEFAULTS and BrowserRiskModes (src/shared/browser-origins.ts); and in action-risk.ts SAFE_ORDER,
+# WORDS, classifyWords, ordered, RiskFacts, judgeFacts, judgeUpload, judgePress, judgeDialog, grantsCover,
+# summarizeText, unit, rectRatio and dialogSignature.
+RANGES = [
+    (SCHED, [(28, 28, 'a42ab990e503edd3a83d6db0ad68bc56a97ca45be28b0c686466364e4f123c0c')]),
+    (ORIG, [(15, 15, 'dfc1ea6355f2f8622c7ca6e5fcc0c5064437f9ebf7ae7eb1527dd4f3e099c81b'),
+            (20, 21, '94884b9f9888ef1dec79f1fb50513e19806d00cc35997d1c0e2cc4e2c5d897d4'),
+            (23, 25, 'fd87e2c90fa820b46e429ea972c35ba9cbe085b2f943149f46caf91649198fdf'),
+            (27, 27, 'e2b19f37f76677cb34a2bb2a71353fda659301a8ffc01e130a9bb6c3e505b4f4')]),
+    (RISK, [(10, 10, 'ed342ae1814a3c1ea13382616a0cd439c02fef35d3697b348d9c7dfcb8c2b002'),
+            (13, 18, 'e4f457721b32fc162baaba79aaef8b5405e6b5dbba43fd2da06497c483690371'),
+            (21, 26, '5da9c0a8b411e2e5472ece42240a0859b329f39eb3a872295e3bf415cdf6d30b'),
+            (28, 28, '68e0498d43a6576440a7c4adbdf294295277bdc29eaa2e79eb1ccdb5ad6be5ee'),
+            (146, 157, '5365608549219de62323f7edefeddca70ebaf92f494e62e3e4f7e621cb3fff5f'),
+            (191, 204, '1783e962740182f03c0106d080ed3b64d8e42539cdf8c5dc940de43f146f30e5'),
+            (207, 212, 'bc46a2edd8a94571f26fcbdd68076d92b1dc3247d506bec64bfd5c7fbdb3b4e4'),
+            (223, 231, 'd6d5a9c5aeff5a0317db7c9b81d4c9f45010a27f505a920e8da62d5d5d41228d'),
+            (234, 239, '5555362dd27372e3bbb2bf2e069eb6a3f1d6244602bfa4bdca117c6102767b63'),
+            (245, 252, 'bf3f8a8e11abce5c1b5460ac7b8d03c1bcc09af818d49669d65ec85118670f76'),
+            (255, 259, '62f291a5262729bb84de66aac4ea58c0bfa3877ecd35b0289200c5717d9a45db'),
+            (261, 261, 'bc6715e8fb25da33143b4645a3cd577adc83a2464ca23b98797d2796c9c93fde'),
+            (263, 271, 'fdd9da674b2f4ef4516c7bb64405bac95e43ec1f88c289e1e8208534fa4b5021'),
+            (305, 305, 'b0a507cb25bb6e4f1a9d734b51f8b18912d6d0facffdc0bc9380a7b868f613a6')]),
 ]
-ORIG_LINES = [
-    'export type BrowserActionRisk = typeof BROWSER_ACTION_RISKS[number];',
-    "export const BROWSER_RISK_MODES = ['ask', 'site', 'allow'] as const;\nexport type BrowserRiskMode = typeof BROWSER_RISK_MODES[number];",
-    "export const BROWSER_ALWAYS_ASK_RISKS: ReadonlySet<BrowserActionRisk> = new Set(['payment']);",
-    "export const BROWSER_RISK_MODE_DEFAULTS: Readonly<Record<BrowserActionRisk, BrowserRiskMode>> = {\n  payment: 'ask', delete: 'site', send: 'site', account: 'ask', submit: 'site', upload: 'site', unknown: 'ask', credential: 'ask',\n};",
-    'export type BrowserRiskModes = Partial<Record<BrowserActionRisk, BrowserRiskMode>>;',
-]
-RISK_LINES = [
-    'const SAFE_ORDER: readonly BrowserActionRisk[] = BROWSER_ACTION_RISKS;',
-    "const WORDS: ReadonlyArray<readonly [BrowserActionRisk, RegExp]> = [\n  ['payment', /결제|구매|주문|구독|\\b(?:pay(?:ments?)?|purchase|buy|checkout|check out|place (?:an |your )?order|order now|subscribe|subscription|donate)\\b|決済|購入|注文|支払|購読|定期購入|支付|付款|结算|結算|购买|購買|下单|下單|订阅|訂閱/i],\n  ['delete', /삭제|탈퇴|\\b(?:delete|deleting|deactivate|close (?:my |your )?account|remove (?:my |your )?account|erase|destroy|terminate)\\b|削除|退会|解約|删除|刪除|注销|註銷|销户|銷戶/i],\n  ['send', /보내|전송|게시|답글|답장|발송|댓글 ?(?:등록|작성)|\\b(?:send|post|publish|reply|tweet|broadcast)\\b|送信|投稿|返信|発信|发送|發送|发布|發佈|发表|發表|回复|回覆/i],\n  ['account', /로그아웃|비밀번호|암호|이메일|메일 주소|권한|소유권|계정 ?(?:연결|연동|전환)|\\b(?:log ?out|sign ?out|password|e-?mail|permissions?|ownership|transfer ownership|two-factor|2fa)\\b|ログアウト|サインアウト|パスワード|メールアドレス|権限|所有権|登出|退出登录|退出登錄|密码|密碼|邮箱|郵箱|電子郵件|电子邮件|权限|權限|所有权|所有權/i],\n];",
-    'export function classifyWords(text: string): BrowserActionRisk[] {\n  if (!text) return [];\n  const found: BrowserActionRisk[] = [];\n  for (const [kind, pattern] of WORDS) if (pattern.test(text)) found.push(kind);\n  return found;\n}',
-    'const ordered = (found: ReadonlySet<BrowserActionRisk>): BrowserActionRisk[] => SAFE_ORDER.filter(kind => found.has(kind));',
-    'export interface RiskFacts {\n  empty: boolean;\n  tag: string; role: string; name: string; type: string; secret: boolean;\n  inForm: boolean; isSubmit: boolean; isButton: boolean; textual: boolean;\n  method: string; formOrigin: string; dest: string;\n  /** 서명용 목적지(query 포함, 300자). 카드에는 싣지 않는다. */\n  destKey: string;\n  inDialog: boolean; context: string; isSearch: boolean;\n  frameUrl: string; frameOrigin: string;\n  rect?: { x: number; y: number; w: number; h: number };\n  view?: { w: number; h: number };\n}',
-    "export function judgeFacts(facts: RiskFacts | null, how: { implicit?: boolean } = {}): BrowserActionRisk[] {\n  if (!facts) return ['unknown'];\n  if (facts.empty) return [];\n  const submits = facts.isSubmit || (how.implicit === true && facts.inForm);\n  const found = new Set<BrowserActionRisk>(classifyWords(facts.name));\n  if (submits || facts.inForm || facts.inDialog) for (const kind of classifyWords(facts.context)) found.add(kind);\n  if (found.size) return ordered(found);\n  if (submits) {\n    if (facts.method === 'post') return ['submit'];\n    if (facts.formOrigin !== '' && facts.formOrigin !== facts.frameOrigin && !facts.isSearch) return ['submit'];\n  }\n  if (facts.name === '' && (submits || (facts.isButton && (facts.inForm || facts.inDialog)))) return ['unknown'];\n  return [];\n}",
-    "export function judgeUpload(facts: RiskFacts | null, button: boolean): BrowserActionRisk[] {\n  const found = new Set<BrowserActionRisk>(['upload']);\n  if (!facts) found.add('unknown');\n  else if (button) for (const kind of judgeFacts(facts)) found.add(kind);\n  return ordered(found);\n}",
-    "export function judgePress(facts: RiskFacts | null, kind: 'enter' | 'space'): BrowserActionRisk[] {\n  if (!facts) return ['unknown'];\n  if (facts.empty) return [];\n  if (facts.isButton) return judgeFacts(facts);\n  if (kind === 'enter' && facts.inForm && facts.textual) return judgeFacts(facts, { implicit: true });\n  // Enter 로 여는 링크도 클릭과 같은 낱말 판정을 받는다(감사 6beaa2da 필수 3).\n  if (kind === 'enter' && (facts.tag === 'a' || facts.role === 'link')) return judgeFacts(facts);\n  return [];\n}",
-    "export function judgeDialog(type: string, message: string): BrowserActionRisk[] {\n  if (type === 'alert') return [];\n  const text = message.trim();\n  if (!text) return ['unknown'];\n  return ordered(new Set(classifyWords(text)));\n}",
-    "export function grantsCover(origin: string, risks: readonly BrowserActionRisk[], grants: readonly string[] | undefined, modes: BrowserRiskModes | undefined): boolean {\n  if (!risks.length) return false;\n  return risks.every(kind => {\n    if (BROWSER_ALWAYS_ASK_RISKS.has(kind)) return false;\n    const mode = modes?.[kind] ?? BROWSER_RISK_MODE_DEFAULTS[kind];\n    if (mode === 'allow') return true;\n    return mode === 'site' && grants !== undefined && grants.includes(`${origin}|${kind}`);\n  });\n}",
-    "export function summarizeText(text: string, secret: boolean): string | undefined {\n  if (secret) return undefined;\n  const flat = text.replace(/\\s+/g, ' ').trim().slice(0, 120);\n  return flat || undefined;\n}",
-    'const unit = (value: number): number => Math.min(1, Math.max(0, value));',
-    'export function rectRatio(facts: RiskFacts): { x: number; y: number; width: number; height: number } | undefined {\n  const { rect, view } = facts;\n  if (!rect || !view || view.w <= 0 || view.h <= 0 || rect.w <= 0 || rect.h <= 0) return undefined;\n  const left = unit(rect.x / view.w);\n  const top = unit(rect.y / view.h);\n  const width = unit((rect.x + rect.w) / view.w) - left;\n  const height = unit((rect.y + rect.h) / view.h) - top;\n  return width > 0 && height > 0 ? { x: left, y: top, width, height } : undefined;\n}',
-    'export const dialogSignature = (type: string, message: string): string => `dialog|${type}|${message.trim().slice(0, 200)}`;',
+# spec.ts = the loaded text with JS-syntax regex edits, each with its expected hit count: KD-1 (`trim()` and `\s` are
+# ASCII 9..13 and 32) and KD-2 (a UTF-16 cut drops a high surrogate left at the end).
+ASCII_SPACE = r'[\t\n\v\f\r ]'
+SPEC_EDITS = [
+    (r'\.trim\(\)', lambda m: r".replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '')", 3),
+    (r'\\s', lambda m: ASCII_SPACE, 1),
+    (r'\.slice\(0, (\d+)\)', lambda m: f".slice(0, {m.group(1)}).replace(/[\\uD800-\\uDBFF]$/, '')", 2),
 ]
 
 
 # ---------------------------------------------------------------- cases
+def source_text(f):
+    if args.lair_copy:
+        return (Path(args.lair_copy) / f).read_text()
+    return subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
+                          check=True).stdout
+
+
 def lair_copy():
-    """risk.ts: the judged lines of the three files as of LAIR_COMMIT (git show, or --lair-copy)."""
+    """risk.ts: the judged ranges of the three files (asserted by number and hash); spec.ts: SPEC_EDITS applied."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    out = []
-    for f, wanted in ((SCHED, SCHED_LINES), (ORIG, ORIG_LINES), (RISK, RISK_LINES)):
-        if args.lair_copy:
-            text = (Path(args.lair_copy) / f).read_text()
-        else:
-            text = subprocess.run(['git', '-C', str(LAIR), 'show', f'{LAIR_COMMIT}:{f}'], capture_output=True, text=True,
-                                  check=True).stdout
-        lines = text.split('\n')
-        for w in wanted:
-            n = w.count('\n') + 1
-            hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-            assert hits == 1, (f, w[:50], hits)
-            out.append(w)
-    (dst / 'risk.ts').write_text('\n'.join(out) + '\n')
-    return dst
+    parts, count, ranges = [], 0, 0
+    for f, wanted in RANGES:
+        lines = source_text(f).split('\n')
+        for a, b, h in wanted:
+            w = '\n'.join(lines[a - 1:b])
+            assert hashlib.sha256(w.encode()).hexdigest() == h, (f, a, b)
+            parts.append(w)
+            count, ranges = count + b - a + 1, ranges + 1
+    print(f'source: {count} lines in {ranges} ranges of {LAIR_COMMIT} match (number, hash)')
+    text = '\n'.join(parts) + '\n'
+    (dst / 'risk.ts').write_text(text)
+    spec = text
+    for pat, new, hits in SPEC_EDITS:
+        spec, n = re.subn(pat, new, spec)
+        assert n == hits, (pat, n)
+    (dst / 'spec.ts').write_text(spec)
+    return dst, text
 
 
 # Every WORDS alternative (the Hangul / kana / Han runs are read from the copied WORDS line), near misses, ASCII word
@@ -98,8 +114,9 @@ UNI_SPACES = [' ', '　', '﻿', ' ', ' ', ' ', ' ', ' ', ' ', ' 
               '\u0085', '​']
 
 
-def cjk_words():
-    w = [x for x in RISK_LINES if x.startswith('const WORDS')][0]
+def cjk_words(text):
+    """the non-ASCII runs of the loaded WORDS table"""
+    w = text[text.index('const WORDS'):text.index('export function classifyWords')]
     return sorted(set(re.findall(r'[^\x00-\x7f]+(?: ?[^\x00-\x7f|()?:]+)?', w)) | {'댓글등록', '댓글 작성', '계정연결',
                                                                                '계정 전환', '계정 연동', '메일 주소', '메일주소'})
 
@@ -129,10 +146,10 @@ METHODS = ['post', 'get', '', 'POST', 'post ']
 ORIGINS = ['', 'https://a.example', 'https://b.example']
 
 
-def gen_cases():
-    """Each case is (harness line, judge object)."""
+def gen_cases(lair_text):
+    """Each case is (harness line, judge object). Returns (cases, number of fixed cases at the end)."""
     r = random.Random(args.seed)
-    cjk = cjk_words()
+    cjk = cjk_words(lair_text)
     vocab = ENGLISH + NEAR + cjk
     cases = []
 
@@ -219,7 +236,8 @@ def gen_cases():
 
     def G(origin, risks, has, grants, modes, no_modes=False):
         m = [-1] * 8 if no_modes else modes
-        line = ' '.join(['G', hexw(origin), b01(has), ','.join(map(str, risks)) or '-', ','.join(map(str, m))]
+        line = ' '.join(['G', hexw(origin), b01(has), ','.join(map(str, risks)) or '-',
+                         'u' if no_modes else ','.join(map(str, m))]      # u: modes undefined
                         + [hexw(x) for x in grants])
         cases.append((line, {'p': 'G', 'origin': origin, 'risks': risks, 'hasGrants': has, 'grants': grants,
                              'modes': m, 'noModes': no_modes}))
@@ -274,7 +292,58 @@ def gen_cases():
     for _ in range(args.random):
         R(r.random() < 0.95, *(r.choice(EDGES) if r.random() < 0.5 else r.uniform(-200, 2200) for _ in range(4)),
           r.random() < 0.95, *(r.choice(EDGES) if r.random() < 0.5 else r.uniform(-10, 2200) for _ in range(2)))
-    return cases
+
+    # ---- fixed cases (inputs the random generators rarely make), counted apart
+    before = len(cases)
+    none = [-1] * 8
+    ASK, SITE, ALLOW = 0, 1, 2
+
+    def only(k, mode):
+        return [mode if j == k else -1 for j in range(8)]
+    G('o', [0], False, [], none, True)                        # payment, no modes: covered by the default
+    G('o', [0], False, [], none)                              # modes {}
+    G('o', [0], True, ['o|payment'], only(0, SITE))           # payment 'site' with a grant
+    G('o', [0], True, [], only(0, SITE))                      # .. without
+    G('o', [0], False, [], only(0, SITE))
+    G('o', [0], True, ['o|payment'], only(0, ASK))
+    G('o', [1], False, [], none)                              # grants undefined vs [] and modes undefined vs {}
+    G('o', [1], True, [], none)
+    G('o', [1], False, [], none, True)
+    G('o', [], False, [], none, True)                         # no risks
+    G('o', [], True, [], none)
+    for k in range(8):
+        for mode in (ASK, SITE, ALLOW):
+            G('o', [k], True, [f'o|{kinds[k]}'], only(k, mode))
+    def facts_of(has=True, empty=False, tag='div', role='', name='', inf=False, sub=False, btn=False, txt=False,
+                 method='get', fo='', ind=False, ctx='', srch=False, fr=''):
+        return (has, empty, tag, role, name, inf, sub, btn, txt, method, fo, ind, ctx, srch, fr)
+    for f in (facts_of(has=False), facts_of(empty=True)):
+        F(f, False), F(f, True), U(f, False), U(f, True), P(f, 0), P(f, 1)
+    for f in (facts_of(tag='input', inf=True, txt=True, name='Send', method='post'), facts_of(tag='a', name='Delete'),
+              facts_of(role='link', name='Pay now'), facts_of(tag='a'), facts_of(role='link')):
+        P(f, 0), P(f, 1)
+    R(False, 0.0, 0.0, 0.0, 0.0, False, 0.0, 0.0)
+    R(True, 10.0, 10.0, 50.0, 20.0, False, 0.0, 0.0)
+    R(False, 0.0, 0.0, 0.0, 0.0, True, 100.0, 100.0)
+    for rw, rh, vw, vh in ((0.0, 20.0, 100.0, 100.0), (50.0, 0.0, 100.0, 100.0), (-50.0, 20.0, 100.0, 100.0),
+                           (50.0, -20.0, 100.0, 100.0), (50.0, 20.0, 0.0, 100.0), (50.0, 20.0, 100.0, 0.0),
+                           (50.0, 20.0, -100.0, 100.0), (50.0, 20.0, 100.0, -100.0)):
+        R(True, 10.0, 10.0, rw, rh, True, vw, vh)
+    for x, y in ((90.0, 10.0), (10.0, 90.0), (100.0, 10.0), (-60.0, 10.0), (-10.0, -10.0)):
+        R(True, x, y, 50.0, 20.0, True, 100.0, 100.0)         # past a view edge
+    for edge, make in ((120, lambda m: S(m)),
+                       (200, lambda m: cases.append((f'X {hexw("confirm")} {hexw(m)}', {'p': 'X', 'ty': 'confirm', 't': m})))):
+        for k in (edge - 1, edge, edge + 1):
+            make('a' * k)
+            make('a' * (k - 1) + '\U0001F980' + 'z')            # a pair across the edge
+            make('a' * (k - 2) + '\U0001F980' + 'z')
+    for m in ('   ', '\t\r\n', ' \v\f '):
+        for ty in ('confirm', 'alert', 'prompt'):
+            cases.append((f'D {hexw(ty)} {hexw(m)}', {'p': 'D', 'ty': ty, 't': m}))
+            cases.append((f'X {hexw(ty)} {hexw(m)}', {'p': 'X', 'ty': ty, 't': m}))
+        S(m)
+    cases.append((f'D {hexw("alert")} {hexw("delete account")}', {'p': 'D', 'ty': 'alert', 't': 'delete account'}))
+    return cases, len(cases) - before
 
 
 def compile_pkg(backend, out, src=SRC):
@@ -282,13 +351,12 @@ def compile_pkg(backend, out, src=SRC):
 
 
 def build(backend, tag, src=SRC):
-    """Returns (exe, err, wait); wait is always None since LG-LLVM-4 (both backends build grants_cover)."""
+    """Returns (exe, err)."""
     out = WORK / tag
     out.mkdir(exist_ok=True)
     r = compile_pkg(backend, out, src)
     if r['rc']:
-        return None, r['errors'] or r['stderr'], None
-    wait = None  # LG-LLVM-4: rs/llvm builds grants_cover too (LMAPAK-N1 closed)
+        return None, r['errors'] or r['stderr']
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs'])
                        .replace('@HAND@', str(HERE / 'hand/browserrisk.rs'))
@@ -303,14 +371,15 @@ def build(backend, tag, src=SRC):
                        capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, wait
+    return exe, None
 
 
 def judged_cases():
-    cases = gen_cases()
+    lair, text = lair_copy()
+    cases, fixed = gen_cases(text)
+    print(f'{len(cases)} cases, {fixed} of them fixed')
     (WORK / 'cases.txt').write_text('\n'.join(cs[0] for cs in cases) + '\n')
     (WORK / 'cases.json').write_text(json.dumps([cs[1] for cs in cases]))
-    lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
@@ -325,7 +394,7 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.splitlines()
     assert len(got) == len(cases), (len(got), len(cases))
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('|')
         ts, want = e.split('|')
@@ -333,12 +402,9 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs)
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            if lane == 'pruv' and s == 'wait':
-                waits += 1
-                continue
             if res[lane] != want:
                 diffs.append((lane, cs[0][:160], want[:80], res[lane][:80]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
@@ -347,21 +413,20 @@ def run_cases(cases, expect):
     for cs in cases:
         ops[cs[1]['p']] = ops.get(cs[1]['p'], 0) + 1
     for _, backend in c.PAIRS:
-        exe, err, wait = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kby = {}, {}
         for _, line, _, _ in diffs:
             by[line[0]] = by.get(line[0], 0) + 1
         for cs in kd:
             kby[cs[1]['p']] = kby.get(cs[1]['p'], 0) + 1
         print(f'rs/{backend}: {len(cases)} cases {ops}, {len(diffs)} unexplained differences {by}; KD-1/KD-2 judged by '
-              f'spec: {len(kd)} {kby}; pruv wait: {waits}'
-              + (f' (LG-13: codegen/unsupported_type "{wait}")' if wait else ''))
+              f'spec: {len(kd)} {kby}')
         for d in diffs[:10]:
             print('  DIFF', ascii(d))
         failed |= bool(diffs)
@@ -378,11 +443,13 @@ MUTANTS = [
     ('context_only_form', '  if submits || f.in_form || f.in_dialog {', '  if f.in_form || f.in_dialog {'),
     ('implicit_any', '  let submits: bool = f.is_submit || (implicit && f.in_form);', '  let submits: bool = f.is_submit || implicit;'),
     ('search_ignored', ' && !f.is_search {', ' {'),
-    ('space_enter', '  if kind == 0 && in_form && textual {', '  if in_form && textual {'),
-    ('payment_site', '  if kind == PAYMENT {\n    return false;', '  if kind == 6 {\n    return false;'),
+    ('space_enter', '      if kind == PressKey::Enter && f.in_form && f.textual {', '      if f.in_form && f.textual {'),
+    ('payment_default_ask', 'Risk::Payment => { return Mode::Allow; }', 'Risk::Payment => { return Mode::Ask; }'),
     ('pair_one_unit', '  if b >= 240 {\n    return 2;', '  if b >= 240 {\n    return 1;'),
-    ('sig_cut_201', '  let end: i64 = cut_units(message, lo, hi, 200);', '  let end: i64 = cut_units(message, lo, hi, 201);'),
+    ('sig_cut_201', '  let end: usize = cut_units(message, lo, hi, 200);', '  let end: usize = cut_units(message, lo, hi, 201);'),
     ('unit_no_clamp', '      return v;\n    }\n    return 1.0;', '      return v;\n    }\n    return v;'),
+    ('mode_ignored', '        Some(x) => { mode = x; }', '        Some(x) => {}'),
+    ('press_space_enter', '      if kind == PressKey::Enter && (string_eq(f.tag, "a")', '      if (string_eq(f.tag, "a")'),
 ]
 EQUIVALENT = set()
 
@@ -398,7 +465,7 @@ def run_mutants(cases, expect):
         d.mkdir(exist_ok=True)
         (d / 'pruv.json').write_text(MANIFEST.read_text())
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -411,10 +478,69 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' for r in results)
 
 
-# ---------------------------------------------------------------- perf
+# ---------------------------------------------------------------- structure
+PROOF_ONLY = {'rank', 'mode_rank'}     # contract helpers: a pred cannot test an enum variant (GAPS.md LMAPADM-G1)
+
+
+def check_structure():
+    """root.pruv against the hand: the same fns and the same types (with their member names) in file order, and per fn
+    the same count of loops and vector pushes. `pred fn`s have no code and PROOF_ONLY fns are called by contracts only."""
+    hand = re.sub(r'//[^\n]*', '', (HERE / 'hand/browserrisk.rs').read_text())
+    root = re.sub(r'(?m)^\s*//[^\n]*', '', SRC.read_text())
+
+    def fns(src):
+        return [n for n in re.findall(r'^(?:pub )?fn (\w+)', src, re.M) if n not in PROOF_ONLY]
+
+    def types(src):
+        out = []
+        for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+            members = [re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip()]
+            out.append((kind, name, tuple(members)))
+        return out
+
+    def body(src, name):
+        m = re.search(rf'^(?:pub )?fn {name}\b', src, re.M)
+        line = src[m.start():src.index('\n', m.start())]
+        if line.endswith('}'):                                  # a one-line fn
+            return line
+        return src[m.start():src.index('\n}', m.start())]
+
+    diffs = 0
+    hf, rf = fns(hand), fns(root)
+    if hf != rf:
+        diffs += 1
+        print(f'fns differ: hand {hf}\n  root {rf}')
+    ht, rt = types(hand), types(root)
+    if ht != rt:
+        diffs += 1
+        print(f'types differ: hand {ht}\n  root {rt}')
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, body(hand, name))) for p in (r'\bwhile ', r'\.push(?:_str)?\('))
+        r = tuple(len(re.findall(p, body(root, name))) for p in (r'\bwhile ', r'vec_push::|string_push'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand loops/pushes {h}, root {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
+
+
+# ---------------------------------------------------------------- perf (smoke)
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, wait = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -425,17 +551,22 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + (' grants: wait (LG-13)' if wait else ''))
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
+        for (lane, n), j in sorted(rows.items(), key=lambda kv: (int(kv[0][1]), kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<10} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<10} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 failed = False
+if args.only in (None, 'structure'):
+    failed |= check_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
