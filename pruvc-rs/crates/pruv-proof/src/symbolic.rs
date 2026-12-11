@@ -7768,6 +7768,14 @@ impl<'a> FnVerifier<'a> {
                     // P18a: f64 division by zero is an IEEE value (inf or NaN), not a domain error
                     if r.sort().is_int() {
                         parts.push(Some(r.ne_i(0)));
+                        if matches!(x.op.as_str(), "@div" | "@rem") {
+                            let l = self.ev_ast(&x.left, st, g, false, env)?;
+                            let width = expr_int_width(x.ty.as_deref());
+                            parts.push(Some(in_int_range(&self.z, &l, width)));
+                            parts.push(Some(in_int_range(&self.z, &r, width)));
+                            let min = self.z.int_str(&width.min.to_string());
+                            parts.push(Some(self.z.or(&[l.ne(&min), r.ne_i(-1)])));
+                        }
                     }
                 }
                 if wo && bit_operator(&x.op) {

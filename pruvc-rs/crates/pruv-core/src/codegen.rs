@@ -3825,7 +3825,8 @@ impl<'a> Gen<'a> {
                 }
                 if matches!(op, "@div" | "@rem") {
                     let method = if op == "@div" { "checked_div" } else { "checked_rem" };
-                    return Ok(format!("({l}).{method}({r}).unwrap_or_else(|| pruv_ud(\"division outside domain\"))"));
+                    let ty = x.ty.as_deref().ok_or("missing signed division type")?;
+                    return Ok(format!("{{ let (pruv_l, pruv_r): (i128, i128) = ({l}, {r}); {ty}::try_from(pruv_l).ok().and_then(|a| {ty}::try_from(pruv_r).ok().and_then(|b| a.{method}(b))).unwrap_or_else(|| pruv_ud(\"division outside domain\")) as i128 }}"));
                 }
                 if let Some(f) = contract_arith(op) {
                     return Ok(format!("{}({}, {})", f, l, r));

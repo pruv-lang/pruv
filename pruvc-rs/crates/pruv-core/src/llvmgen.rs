@@ -12814,12 +12814,18 @@ impl<'a> FnGen<'a> {
                     return Ok(V::new(Kind::I128, v));
                 }
                 if matches!(op, "@div" | "@rem") {
+                    let width = x.ty.as_deref().and_then(crate::intwidth::of).ok_or("missing signed division width")?;
+                    for operand in [&l, &r] {
+                        let offset = self.op(format!("sub i128 {}, {}", operand.a, width.min))?;
+                        let fits = self.op(format!("icmp ule i128 {offset}, {}", width.max - width.min))?;
+                        self.guard(&fits, Fail::Panic1("pruv_panic_undefined", "division operand outside domain".into()), false)?;
+                    }
                     let zero = self.op(format!("icmp eq i128 {}, 0", r.a))?;
                     self.guard(&zero, Fail::Panic1("pruv_panic_undefined", "division by zero".into()), true)?;
-                    let min = self.op(format!("icmp eq i128 {}, {}", l.a, i128::MIN))?;
+                    let min = self.op(format!("icmp eq i128 {}, {}", l.a, width.min))?;
                     let neg_one = self.op(format!("icmp eq i128 {}, -1", r.a))?;
                     let overflow = self.op(format!("and i1 {min}, {neg_one}"))?;
-                    self.guard(&overflow, Fail::Panic1("pruv_panic_undefined", "i128 division overflow".into()), true)?;
+                    self.guard(&overflow, Fail::Panic1("pruv_panic_undefined", "signed division overflow".into()), true)?;
                     let inst = if op == "@div" { "sdiv" } else { "srem" };
                     return Ok(V::new(Kind::I128, self.op(format!("{inst} i128 {}, {}", l.a, r.a))?));
                 }

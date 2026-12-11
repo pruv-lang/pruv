@@ -1320,13 +1320,15 @@ must_reject|must_reject/lang42_host_inout_havoc.pruv	2 cases: exit 2	llvm=5e6f81
 must_reject|must_reject/lang42_host_post_domain.pruv	2 cases: exit 2	llvm=025a1c1ce499	rust=025a1c1ce499
 must_reject|must_reject/lang42_host_readonly.pruv	2 cases: exit 2	llvm=c39577838066	rust=c39577838066
 must_reject|must_reject/lang42_host_take_twice.pruv	2 cases: exit 2	llvm=e422af31bc38	rust=e422af31bc38
+must_reject|must_reject/lang43_call_quotient.pruv	2 cases: exit 2	llvm=17036b420463	rust=17036b420463
+must_reject|must_reject/lang43_call_remainder.pruv	2 cases: exit 2	llvm=efbfad72dc5f	rust=efbfad72dc5f
 must_reject|must_reject/lang43_ceil_zero.pruv	2 cases: exit 2	llvm=0fed5bb0fb2b	rust=0fed5bb0fb2b
 must_reject|must_reject/lang43_copy_bounds.pruv	2 cases: exit 2	llvm=ff69ee207804	rust=ff69ee207804
 must_reject|must_reject/lang43_copy_length.pruv	2 cases: exit 2	llvm=718749d6ef47	rust=718749d6ef47
 must_reject|must_reject/lang43_div_overflow.pruv	2 cases: exit 2	llvm=0086c0a24d69	rust=0086c0a24d69
 must_reject|must_reject/lang43_rem_overflow.pruv	2 cases: exit 2	llvm=0086c0a24d69	rust=0086c0a24d69
 must_reject|must_reject/lang43_round_range.pruv	2 cases: exit 2	llvm=cf4e6e934d10	rust=cf4e6e934d10
-must_reject|must_reject/lang43_sum_overflow.pruv	2 cases: exit 2	llvm=f2b683e10e38	rust=f2b683e10e38
+must_reject|must_reject/lang43_sum_overflow.pruv	2 cases: exit 2	llvm=f94cd04dfab9	rust=f94cd04dfab9
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995
@@ -2933,7 +2935,7 @@ runtime|runtime/g14b3_rt_audit_sym_guards [--no-verify]	2 cases: exit 2	llvm=227
 runtime|runtime/g14b3_rt_audit_sym_guards [default]	2 cases: exit 2	llvm=fae963a70048	rust=f7fcd8ba5048
 runtime|runtime/g14b3_rt_cost_ref_param [--no-verify --trust-callers]	2 cases: exit 2	llvm=a656f7199148	rust=c09358d3e11c
 runtime|runtime/g14b3_rt_cost_ref_param [--no-verify]	2 cases: exit 2	llvm=4ff227f4c5ae	rust=69fe3b1e33e0
-runtime|runtime/g14b_rt_callee_requires [--no-verify]	2 cases: exit 2	llvm=c6f4cf3d50bd	rust=af4f5e75c0f7
+runtime|runtime/g14b_rt_callee_requires [--no-verify]	2 cases: exit 2	llvm=474fda54a145	rust=6357e906a170
 runtime|runtime/g14b_rt_contract_calls [--no-verify]	2 cases: exit 2	llvm=8442f8264255	rust=2c1fe19a4d0a
 runtime|runtime/g14b_rt_contract_calls [default]	2 cases: exit 2	llvm=04c38085edce	rust=ccdc855cad80
 runtime|runtime/g14b_rt_entry_i64_checks [--no-verify]	2 cases: exit 2	llvm=f2a89cfc8a5b	rust=ee4bb2898e36
@@ -3718,6 +3720,7 @@ runtime|runtime/l3_rt_truncate [default]	2 cases: exit 2	llvm=49853c3aa7ba	rust=
 runtime|runtime/l3_static_str [--foreign-checks all]	2 cases: exit 2	llvm=c5302b7a25fb	rust=e2d23899a163
 runtime|runtime/l3_static_str [--no-verify]	2 cases: exit 2	llvm=483788b43e73	rust=1dca9ee81c82
 runtime|runtime/l3_static_str [default]	2 cases: exit 2	llvm=c5302b7a25fb	rust=e2d23899a163
+runtime|runtime/lang43_checked	2 cases: exit 2	llvm=ed860cb87d76	rust=3a27012871f5
 runtime|runtime/lg10_e1_bool_err [--no-verify --trust-callers]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--no-verify]	2 cases: exit 2	llvm=42624ef1de4e	rust=2fa53d51f46a
 runtime|runtime/lg10_e1_bool_err [--trust-callers]	2 cases: exit 2	llvm=c7eea5824321	rust=72aecf4528c6
