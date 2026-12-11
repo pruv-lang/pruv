@@ -1,0 +1,3 @@
+pub enum E { A, B }
+pub fn pick(e: E, n: i64) -> i64 { match e { E::A => { return 1; } E::B => { return n; } } }
+pub fn entry(v: Vec<String>) -> i64 requires pick(E::A, len(v[0])) == 1 { return 2; }

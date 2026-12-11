@@ -1,0 +1,7 @@
+struct Bounded { n: i64, invariant valid(n) }
+fn need<T>(value: T) -> bool ensures result { return true; }
+fn valid(n: i64) -> bool ensures result {
+  let value: Bounded = Bounded { n: n };
+  return need::<Bounded>(value);
+}
+pub fn run(n: i64) -> bool { return valid(n); }

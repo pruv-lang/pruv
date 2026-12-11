@@ -1,0 +1,3 @@
+pub opaque pred fn yes(n: i64) -> bool { return true; }
+pub opaque pred fn nested(n: i64) -> bool { return yes(n); }
+pub fn entry(a: [i64]) -> i64 requires nested(a[0]) { return 5; }

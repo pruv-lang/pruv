@@ -1,0 +1,2 @@
+fn f(b: bool,n: i64) -> bool { return b && n > 0; }
+fn entry(a: [i64]) -> i64 requires !f(false,a[0]) { return 0; }

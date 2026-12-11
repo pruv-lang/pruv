@@ -1094,6 +1094,18 @@ must_reject|tests/must_reject/gapfix5b_remove_element.pruv	1 case: obl=4 1	defau
 must_reject|tests/must_reject/gapfix5b_remove_oob.pruv	1 case: obl=1 1	default=b70cd0e2d913
 must_reject|tests/must_reject/gapfix5b_swap_alias.pruv	1 case: obl=3 1	default=ceebbb07413c
 must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	default=b17ab4b8881a
+must_reject|tests/must_reject/gf35_and.pruv	1 case: obl=1 1	default=4803af1cf546
+must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: obl=0 1	default=ce8c93a304c5
+must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: obl=1 1	default=bda528d4870d
+must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: obl=0 1	default=6ab299f4e0fb
+must_reject|tests/must_reject/gf35_generic_invariant.pruv	1 case: obl=0 1	default=5b69c9907fc8
+must_reject|tests/must_reject/gf35_invariant_owner.pruv	1 case: obl=0 1	default=de06413feedf
+must_reject|tests/must_reject/gf35_option_match.pruv	1 case: obl=1 1	default=c385117a6297
+must_reject|tests/must_reject/gf35_or.pruv	1 case: obl=1 1	default=fb5b409b488c
+must_reject|tests/must_reject/gf35_quant.pruv	1 case: obl=1 1	default=e4340be9e13c
+must_reject|tests/must_reject/gf35_result_binding.pruv	1 case: obl=2 1	default=fd1b9dd607ca
+must_reject|tests/must_reject/gf35_result_match.pruv	1 case: obl=1 1	default=c385117a6297
+must_reject|tests/must_reject/gf35_unpicked_match.pruv	1 case: obl=1 1	default=bfd123dd7d29
 must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
@@ -1115,7 +1127,7 @@ must_reject|tests/must_reject/l3_cx_dom_div.pruv	1 case: obl=2 1	default=5614541
 must_reject|tests/must_reject/l3_cx_dom_index.pruv	1 case: obl=2 1	default=a2866b6a1aec
 must_reject|tests/must_reject/l3_cx_ensures_reason.pruv	1 case: obl=2 1	default=d4169b5300ed
 must_reject|tests/must_reject/l3_cx_false_ensures.pruv	1 case: obl=1 1	default=4e7ac7ebe6be
-must_reject|tests/must_reject/l3_cx_field_expr.pruv	1 case: obl=0 1	default=436f397df76f
+must_reject|tests/must_reject/l3_cx_field_expr.pruv	1 case: obl=0 1	default=7600a5573e14
 must_reject|tests/must_reject/l3_cx_generic.pruv	1 case: obl=0 1	default=2c5302fc2d81
 must_reject|tests/must_reject/l3_cx_header_meaning.pruv	1 case: obl=7 1	default=19dfffb3e7a5
 must_reject|tests/must_reject/l3_cx_i64_as_bool.pruv	1 case: obl=0 1	default=f8783939f7c5
@@ -2872,6 +2884,8 @@ runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: obl=3 1	default=d3ce875e
 runtime|tests/runtime/gf32_ref_enum.pruv	1 case: obl=21 1	default=6d9a402723ef
 runtime|tests/runtime/gf32_sort_audit.pruv	1 case: obl=40 1	default=071456e1a10e
 runtime|tests/runtime/gf32_sort_capture.pruv	1 case: obl=171 1	default=62aecac9ccc2
+runtime|tests/runtime/gf35_ctor_guard.pruv	1 case: obl=1 1	default=9125e1bb7d94
+runtime|tests/runtime/gf35_opaque_actual.pruv	1 case: obl=1 1	default=2f1987b43534
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	default=079c3e3f497d
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	default=96991fc1a587
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	default=ef0a48a95990

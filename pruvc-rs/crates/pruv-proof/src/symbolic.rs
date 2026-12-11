@@ -5525,6 +5525,13 @@ impl<'a> FnVerifier<'a> {
             (true, Some(xa)) => Some(self.ev_ast(xa, st, g, false, &cenv)?),
             _ => None,
         };
+        if code && f.ens_sym {
+            // R-6-2h (GAPFIX-14b S5): F is deterministic (no effects, values in), so a code call is the symbol a
+            // contract application of F denotes
+            let app = self.ens_app(f, &args_of(&cenv, f), st, g, false)?;
+            let eq = res.try_ast()?.eq(app.try_ast()?);
+            self.assume(st, g, eq);
+        }
         cenv.set("result", res.clone());
         for ic in self.call_inv_ensures(f) {
             let v = self.ev_ast(&ic.expr, st, g, false, &cenv)?; // LG16
@@ -5536,13 +5543,6 @@ impl<'a> FnVerifier<'a> {
         }
         if let Some(v) = xv {
             let eq = res.try_ast()?.eq(&v);
-            self.assume(st, g, eq);
-        }
-        if code && f.ens_sym {
-            // R-6-2h (GAPFIX-14b S5): F is deterministic (no effects, values in), so a code call is the symbol a
-            // contract application of F denotes
-            let app = self.ens_app(f, &args_of(&cenv, f), st, g, false)?;
-            let eq = res.try_ast()?.eq(app.try_ast()?);
             self.assume(st, g, eq);
         }
         if !ios.is_empty() {

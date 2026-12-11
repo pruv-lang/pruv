@@ -1,0 +1,2 @@
+fn choose(n: i64) -> i64 { let tag: Result<i64> = Err::<i64>(1); return match tag { Ok(x) => n, Err(e) => 0 }; }
+fn entry(a: [i64]) -> i64 requires choose(a[0]) >= 0 { return 0; }
