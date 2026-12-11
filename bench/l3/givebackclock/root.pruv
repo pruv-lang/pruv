@@ -1,0 +1,34 @@
+pub enum Countdown {
+  Missing,
+  Soon,
+  Seconds(s: i64),
+  MinSec(m: i64, s: i64)
+}
+
+// Both clock readings are nonnegative integral JavaScript Date milliseconds.
+pub fn remain(deadline: Option<i64>, now: i64) -> Countdown
+  requires 0 <= now && now <= 8640000000000000
+  requires !is_some(deadline) || (0 <= some_val(deadline) && some_val(deadline) <= 8640000000000000)
+  ensures is_variant(result, Countdown::Missing) == !is_some(deadline)
+  ensures is_variant(result, Countdown::Soon) == (is_some(deadline) && some_val(deadline) <= now)
+  ensures is_variant(result, Countdown::Seconds) == (is_some(deadline) && 0 < some_val(deadline) - now && some_val(deadline) - now <= 59000)
+  ensures is_variant(result, Countdown::Seconds) ==>
+    (1 <= variant_field(result, Countdown::Seconds, s) && variant_field(result, Countdown::Seconds, s) <= 59)
+  ensures is_variant(result, Countdown::MinSec) == (is_some(deadline) && some_val(deadline) - now > 59000)
+  ensures is_variant(result, Countdown::MinSec) ==>
+    (variant_field(result, Countdown::MinSec, m) >= 1 &&
+     0 <= variant_field(result, Countdown::MinSec, s) && variant_field(result, Countdown::MinSec, s) <= 59)
+{
+  match deadline {
+    None => { return Countdown::Missing; }
+    Some(at) => {
+      let difference: i64 = at - now;
+      if difference <= 0 { return Countdown::Soon; }
+      let total: i64 = 1 + (difference - 1) / 1000;
+      let minutes: i64 = total / 60;
+      let seconds: i64 = total % 60;
+      if minutes == 0 { return Countdown::Seconds(seconds); }
+      else { return Countdown::MinSec(minutes, seconds); }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+// The caller supplies the borrowed ASCII digit spelling after matching and cleaning.
+pub fn luhn(digits: [u8]) -> bool
+  requires 13 <= len(digits) && len(digits) <= 19
+  requires forall k in 0..len(digits): 48 <= digits[k] && digits[k] <= 57
+  ensures (forall k in 0..len(digits): digits[k] == 48) ==> result
+  ensures ((forall k in 0..len(digits) - 1: digits[k] == 48) && digits[len(digits) - 1] == 49) ==> !result
+{
+  let n: usize = len(digits);
+  let mut sum: i64 = 0;
+  let mut double: bool = false;
+  let mut at: usize = n;
+  while at > 0
+    invariant at <= n && n == len(digits)
+    invariant 0 <= sum && sum <= 9 * (len(digits) - i64(at))
+    invariant at == n ==> !double
+    invariant (forall k in 0..len(digits): digits[k] == 48) ==> sum == 0
+    invariant ((forall k in 0..len(digits) - 1: digits[k] == 48) && digits[len(digits) - 1] == 49) ==>
+        ((at == n && sum == 0) || (at < n && sum == 1))
+    decreases at
+  {
+    at = at - 1;
+    let mut value: i64 = i64(u8(digits[at])) - 48;
+    if double {
+      value = value * 2;
+      if value > 9 { value = value - 9; }
+    }
+    sum = sum + value;
+    double = !double;
+  }
+  return sum % 10 == 0;
+}
