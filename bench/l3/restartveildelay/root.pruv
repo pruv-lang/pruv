@@ -1,0 +1,12 @@
+pub fn update_exit_delay(sent: Option<f64>, now: f64) -> f64
+  requires -8640000000000000.0 <= now && now <= 8640000000000000.0
+  requires !is_some(sent) ||
+    (-8640000000000000.0 <= some_val(sent) && some_val(sent) <= 8640000000000000.0)
+  ensures result >= 100.0
+  ensures is_some(sent) || result == 100.0
+{
+  match sent {
+    None => { return 100.0; }
+    Some(at) => { return f64_max(100.0, 1500.0 - (now - at)); }
+  }
+}
