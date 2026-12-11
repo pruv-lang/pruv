@@ -1,0 +1,17 @@
+// Lair ZIP EOCD signature 0x06054b50 = 101010256.
+pub fn find_eocd(file: [u8]) -> Option<usize>
+  ensures len(file) < 22 ==> !is_some(result)
+  ensures is_some(result) ==> (
+    some_val(result) + 22 <= len(file) &&
+    some_val(result) + 65557 >= len(file) &&
+    load_le(file, i64(some_val(result)), 4) == 101010256)
+{
+    let n: usize = usize(len(file));
+    if n < 22 { return None; }
+    let start: usize = if n > 65557 { n - 65557 } else { 0 };
+    let end: usize = n - 22 + 1;
+    for at in (start..end).rev() {
+        if load_le(file, i64(at), 4) == 101010256 { return Some(at); }
+    }
+    return None;
+}

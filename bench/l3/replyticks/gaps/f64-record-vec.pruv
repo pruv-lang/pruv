@@ -1,0 +1,9 @@
+// R-6z1-5 / R-6z1-7: isolate the host result of two f64 fields.
+pub struct Tick { value: f64, y: f64 }
+
+pub fn one_tick() -> Vec<Tick> ! alloc
+    ensures len(result) == 1
+{
+    let out: Vec<Tick> = vec_new::<Tick>();
+    return vec_push::<Tick>(move out, Tick { value: 3.25, y: 14.0 });
+}

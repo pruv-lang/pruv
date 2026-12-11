@@ -1,0 +1,15 @@
+// R-6z1-7c controls: a single f64 record and an owned scalar f64 vector.
+pub struct Tick { value: f64, y: f64 }
+
+pub fn one_tick(value: f64) -> Tick
+    ensures result.y == 14.0
+{
+    return Tick { value: value, y: 14.0 };
+}
+
+pub fn one_value(value: f64) -> Vec<f64> ! alloc
+    ensures len(result) == 1
+{
+    let out: Vec<f64> = vec_new::<f64>();
+    return vec_push::<f64>(move out, value);
+}

@@ -1,0 +1,29 @@
+// Lair reply-chart.ts:15–16, 70–83. Keep the direct usize-to-f64 cast
+// so this source preserves the hand implementation at the R-6z1-4 gap.
+pub struct Tick {
+    value: f64,
+    y: f64,
+}
+
+pub fn reply_ticks(lo: f64, hi: f64, step: f64, ticks: usize) -> Vec<Tick> ! alloc
+    requires f64_is_finite(lo) && f64_is_finite(hi) && lo < hi
+    requires f64_is_finite(hi - lo) && f64_is_finite(step) && step > 0.0
+    requires 1 <= ticks && ticks <= 10
+    ensures len(result) == i64(ticks) + 1
+{
+    let height: f64 = 260.0;
+    let top: f64 = 14.0;
+    let bottom: f64 = 40.0;
+    let plot_height: f64 = height - top - bottom;
+    let count: usize = ticks + 1;
+    let mut output: Vec<Tick> = vec_new::<Tick>();
+    vec_reserve::<Tick>(inout output, i64(count));
+    for i in 0..count
+        invariant len(output) == i64(i)
+    {
+        let value: f64 = lo + f64(i) * step;
+        let y: f64 = top + plot_height - ((value - lo) / (hi - lo)) * plot_height;
+        output = vec_push::<Tick>(move output, Tick { value: value, y: y });
+    }
+    return output;
+}

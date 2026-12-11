@@ -1,0 +1,23 @@
+// SPEC §7, Length bound at host boundaries.
+pub fn slice_length(data: [u8]) -> i64
+  ensures result == len(data)
+{
+    return len(data);
+}
+
+// SPEC §5, load_le. The minimum width that isolates the EOCD word.
+pub fn little_word(data: [u8]) -> i64
+  requires len(data) >= 4
+  ensures result == load_le(data, 0, 4)
+{
+    return load_le(data, 0, 4);
+}
+
+// SPEC R-6p-23, host ABI for Option<usize>.
+pub fn optional_position(found: bool) -> Option<usize>
+  ensures is_some(result) == found
+  ensures found ==> some_val(result) == 2
+{
+    if found { return Some(2); }
+    return None;
+}

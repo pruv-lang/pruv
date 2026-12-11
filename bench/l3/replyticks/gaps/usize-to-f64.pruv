@@ -1,0 +1,7 @@
+// R-6z1-4: isolate the direct usize conversion independently of the vector ABI.
+pub fn index_as_float(index: usize) -> f64
+    requires index <= 10
+    ensures result >= 0.0
+{
+    return f64(index);
+}
