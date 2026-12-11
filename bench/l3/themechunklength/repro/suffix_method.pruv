@@ -1,0 +1,5 @@
+pub fn suffix(data: str) -> bool
+  ensures result ==> len(data) >= 2
+{
+  return data.ends_with("==");
+}

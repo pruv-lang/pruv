@@ -1,0 +1,8 @@
+// Supported range comparison, isolated from the exact-shape candidate.
+pub fn suffix(data: str) -> bool
+  ensures result ==> len(data) >= 2
+{
+  let end: i64 = len(data);
+  if end < 2 || !is_char_boundary(data, end - 2) { return false; }
+  return string_eq(subview(data, end - 2, end), "==");
+}
