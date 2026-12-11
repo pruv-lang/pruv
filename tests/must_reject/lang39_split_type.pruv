@@ -1,0 +1,3 @@
+fn invalid_separator(text: str) -> () {
+  for part in text.split(true) { }
+}

@@ -1643,7 +1643,7 @@ pub(crate) fn for_element_read_at(body: &[Stmt], k: usize) -> (&Expr, &Expr) {
     match body.get(k) {
         Some(Stmt::Let(l)) => match &l.value {
             Expr::Index(i) => (&i.array, &i.index),
-            Expr::Call(c) if c.args.len() == 2 || c.name == "pruv_str_utf16" => (&c.args[0], &c.args[1]),
+            Expr::Call(c) if c.args.len() == 2 || c.name == "pruv_str_utf16" || c.name.starts_with("pruv_split_hi") => (&c.args[0], &c.args[1]),
             _ => unreachable!("lowered for element read"),
         },
         _ => unreachable!("lowered for element binder"),
@@ -4561,7 +4561,7 @@ impl Checker {
                 if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
                     if let Some(t) = self.closure_targets.get(&unq(&c.name)) {
                         found.push((c.line, c.col, t.clone()));
-                    } else if crate::foreign::is_vec_sort(&c.name) {
+                    } else if crate::foreign::is_vec_sort(&c.name) || crate::closures::iter_consumer(&c.name) {
                         match c.args.get(1) {
                             Some(Expr::Var(callback)) => found.push((c.line, c.col, unq(&callback.name))),
                             Some(Expr::Call(lit)) => found.push((c.line, c.col, unq(&lit.name))),
@@ -5774,12 +5774,23 @@ impl Checker {
                     });
                     self.stmt(&mut store, &mut sc.clone(), None)?;
                 }
+                let held = self.for_holds.len();
+                if head.kind == ForKind::Split {
+                    let Stmt::Let(hi) = &s.body[0] else { unreachable!("split offset") };
+                    if let Expr::Call(c) = &hi.value {
+                        if c.name.ends_with("_ref") {
+                            let (base, path) = field_place(&c.args[2]);
+                            let Expr::Var(v) = base else { unreachable!("split pattern place") };
+                            self.for_holds.push((v.name.clone(), path));
+                        }
+                    }
+                }
                 for k in first..n {
                     let (root, path) = for_collection(&s.body, k);
                     self.for_holds.push((root, path));
                 }
                 let r = self.block(&mut s.body, &mut sc);
-                self.for_holds.truncate(self.for_holds.len() - (n - first));
+                self.for_holds.truncate(held);
                 r?;
             }
             Some(head) => {
@@ -7946,6 +7957,24 @@ impl Checker {
             }
             return Ok(());
         }
+        if for_loop_of(s).is_some_and(|w| w.for_head.as_ref().is_some_and(|h| h.kind == ForKind::Split)) {
+            // Evaluate each delimiter once. A string place or literal stays borrowed, while
+            // a char (including each member of an inline set) is copied into the loop.
+            for stmt in &mut s.then {
+                let Stmt::Let(p) = stmt else { break };
+                if !p.name.starts_with("__pruv_split_pat_") { break; }
+                if p.ty == "char" { continue; }
+                let ty = if matches!(p.value, Expr::StrLit(_)) { strt() }
+                    else { self.text_expr(&mut p.value.clone(), scope, false)? };
+                if ty.fixed_parts().is_some_and(|(e, _)| e.name == "char") { p.ty = ty.to_key(); continue; }
+                match ty.to_key().as_str() {
+                    "char" => p.ty = "char".into(),
+                    "str" | "string" => { p.ty = "str".into(); p.borrowed = true; }
+                    _ => return Err(terr(p.line, p.col, "type_mismatch", "split expects a str or char pattern", "")),
+                }
+            }
+            return Ok(());
+        }
         let Some(Stmt::While(w)) = s.then.last_mut() else { unreachable!() };
         let n = w.for_head.as_ref().map_or(1, |h| h.kind.element_lets());
         for k in 0..n {
@@ -7991,6 +8020,7 @@ impl Checker {
                 "iterate a slice or fixed array, or rebuild the Vec in an indexed loop"));
         } else if base.owner.is_none() && base.name == "vec" && base.args.len() == 1
             && (base.args[0].int_width().is_some() || base.args[0] == boolt() || is_f64(&base.args[0])
+                || base.args[0].to_key() == "string" && w.for_head.as_ref().is_some_and(|h| h.kind == ForKind::Shared)
                 // R-6q-7 (gap 50): a plain (Copy) struct or enum element is read like `vec_get::<T>`
                 || self.is_plain_nominal(&base.args[0]) && !self.is_extended(&base.args[0])) {
             let elem = base.args[0].clone();
@@ -7999,7 +8029,12 @@ impl Checker {
                 else { unreachable!() };
             l.value = Expr::Call(Call { line: i.line, col: i.col, name: "vec_get".into(), args: vec![*i.array, *i.index],
                 ty: None, targs: Some(vec![elem.clone()]), inst: None, old: None, opaque_c: false, ens_c: false });
-            elem
+            if elem.to_key() == "string" {
+                l.borrowed = true;
+                strt()
+            } else {
+                elem
+            }
         } else if base.is_vector() {
             return Err(terr(line, col, "for_iterable",
                 format!("a for loop over {} is not available: only Vec elements of integer, bool, f64 or plain struct / enum type", tn(&ct)),
@@ -8192,6 +8227,20 @@ impl Checker {
 
     fn user_arg_slices_inner(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool, string_key: bool) -> Res<bool> {
         let fixed_borrow = std::mem::take(&mut self.fixed_borrow);
+        if let Expr::Call(x) = e {
+            if x.name == "string_trim_char" {
+                if !borrow_vector || *ty != strt() || c || self.in_view {
+                    return Err(Self::view_context(x));
+                }
+                let [text, pat] = &mut x.args[..] else {
+                    return Err(terr(x.line, x.col, "arity", "trim_matches takes one character", ""));
+                };
+                self.string_place_view_value(text, &strt(), scope, false)?;
+                self.expect(pat, &GType::from_key("char"), scope, false, None)?;
+                x.ty = Some("str".into());
+                return Ok(false);
+            }
+        }
         if let Expr::Call(x) = e {
             if x.name == "subview" {
                 let string_view = *ty == strt();
@@ -11213,7 +11262,7 @@ impl Checker {
     /// `vec_reserve::<ref str>(inout l, n)` on a view list `l`. A pushed element is a read-only view (a `str` place, a
     /// `subview`, a borrowed result or a literal); an element read is a `str` view of the list's provenance.
     fn view_list_call(&mut self, e: &mut Call, scope: &Scope, c: bool) -> Res<GType> {
-        let (line, col, n) = (e.line, e.col, e.name.clone());
+        let (line, col, n) = (e.line, e.col, if e.name == "pruv_vec_join" { "vec_join".to_string() } else { e.name.clone() });
         let bad = |line, col, msg: &str| terr(line, col, "borrow_signature", msg.to_string(), "");
         if !matches!(n.as_str(), "vec_push" | "vec_get" | "vec_clear" | "vec_reserve" | "vec_pop" | "vec_views_len" | "vec_join") {
             return Err(bad(line, col, "a Vec<ref str> supports vec_new, vec_push, vec_get, vec_pop, vec_clear, vec_reserve, vec_join, vec_views_len and len"));
@@ -11367,12 +11416,60 @@ impl Checker {
             }
             Ok(())
         };
+        if crate::closures::iter_consumer(&n) {
+            if c { return Err(terr(line, col, "contract_call", "iterator consumers are code expressions", "")); }
+            if place_root(&e.args[0]).is_none() {
+                return Err(terr(line, col, "for_iterable", "an iterator receiver must be a slice or Vec place", ""));
+            }
+            if matches!(&e.args[0], Expr::Var(v) if scope.get(&v.name).is_some_and(|b| matches!(b.kind, "view_list" | "view_list_u8"))) {
+                return Err(terr(line, col, "for_iterable", "expected an ordinary slice or Vec", ""));
+            }
+            let container = self.expr(&mut e.args[0], scope, false)?;
+            let elem = container.array_elem().or_else(|| (container.name == "vec").then(|| container.args[0].clone()))
+                .ok_or_else(|| terr(line, col, "for_iterable", "expected a slice or Vec", ""))?;
+            let literal_error = || terr(line, col, "closure_kind", "expected a read predicate over the iterator element", "");
+            let Expr::Call(lit) = &mut e.args[1] else { return Err(literal_error()); };
+            let f = self.funcs.get(&lit.name).filter(|_| is_sort_literal(&lit.name)).ok_or_else(literal_error)?.clone();
+            let Some((param, captures)) = f.params.split_last() else { return Err(literal_error()); };
+            let supported = crate::intwidth::of(&elem.name).is_some() || matches!(elem.name.as_str(), "string" | "bool" | "f64");
+            let compatible = param == &elem && elem.name != "string" || elem.name == "string" && param == &strt()
+                || matches!(elem.name.as_str(), "u8" | "u16") && param == &i64t();
+            if !supported || !compatible || f.ret != boolt() || captures.len() != lit.args.len() {
+                return Err(literal_error());
+            }
+            for (arg, ty) in lit.args.iter_mut().zip(captures) {
+                if self.invariant_owner(&ty.to_key()).is_some() {
+                    return Err(terr(line, col, "callback_contract", "the iterator predicate cannot capture an invariant-bearing value", ""));
+                }
+                self.expect(arg, ty, scope, false, None)?;
+            }
+            return Ok(if n == "pruv_iter_position" { mk_option(GType::from_key("usize")) } else { boolt() });
+        }
         if crate::borrowed::is_view_list_targ(&targs) && !self.funcs.contains_key(&n) {
             return self.view_list_call(e, scope, c);
         }
         if matches!(n.as_str(), "swap" | "replace") && !self.funcs.contains_key(&n)
             && matches!(e.args.first(), Some(Expr::InoutArg(_))) {
             return self.mem_call(e, scope, c);
+        }
+        if matches!(n.as_str(), "vec_join" | "pruv_vec_join" | "vec_views_len") && !self.funcs.contains_key(&n) {
+            arity(2)?;
+            if targs.as_ref().is_some_and(|ts| !matches!(ts.as_slice(), [t] if matches!(t.name.as_str(), "string" | "String"))) {
+                return Err(terr(line, col, "type_mismatch", "expected a String element type", ""));
+            }
+            self.expect(&mut e.args[0], &GType::from_key("vec<string>"), scope, c, None)?;
+            if !matches!(&e.args[0], Expr::Var(v) if scope.get(&v.name).is_some_and(|b| b.kind != "view_list" && b.kind != "view_list_u8")) {
+                return Err(terr(line, col, "borrow_signature", "the string list must be a Vec<String> binding", ""));
+            }
+            if n == "vec_views_len" {
+                if !c { return Err(terr(line, col, "contract_only", "vec_views_len is only allowed in contracts", "")); }
+                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                return Ok(i64t());
+            }
+            if c { return Err(terr(line, col, "foreign_contract", "vec_join cannot be called in a contract", "")); }
+            self.string_place_view_value(&mut e.args[1], &strt(), scope, c)?;
+            self.used_effects.insert("alloc".into());
+            return Ok(GType::from_key("string"));
         }
         if n.starts_with("vec_") && !self.funcs.contains_key(&n) {
             // R-6g9-10: a view list takes only the `ref str` operations
@@ -11434,7 +11531,7 @@ impl Checker {
         if let Some(t) = self.f64_builtin(e, scope, c)? {
             return Ok(t);
         }
-        if n == "subview" {
+        if matches!(n.as_str(), "subview" | "string_trim_char") {
             return Err(Self::view_context(e));
         }
         for arg in &e.args {
@@ -11446,6 +11543,9 @@ impl Checker {
             if let Expr::Call(x) = arg {
                 if x.name == "subview" {
                     if key_table && matches!(n.as_str(), "map_insert" | "set_insert") && e.args.get(1).is_some_and(|k| std::ptr::eq(k,arg)) {
+                        continue;
+                    }
+                    if matches!(n.as_str(), "string_replace" | "string_contains_text" | "string_contains_char") && !c && !self.in_view {
                         continue;
                     }
                     // LG8: copy(subview(a, lo, hi))
@@ -11593,6 +11693,19 @@ impl Checker {
             }
             // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()` (a user name cannot start with
             // `pruv_`): the character at byte offset i and its UTF-8 width
+            name if name.starts_with("pruv_split_") => {
+                let text = self.text_expr(&mut e.args[0], scope, c)?;
+                if text != strt() && text.to_key() != "string" {
+                    return Err(terr(line, col, "for_iterable", "split iterates a str or String place", ""));
+                }
+                for (index, operand) in e.args[1..].iter_mut().enumerate() {
+                    let ty = self.expr(operand, scope, c)?;
+                    if index == 1 && name.ends_with("_ref") && !ty.fixed_parts().is_some_and(|(e, _)| e.name == "char") {
+                        return Err(terr(line, col, "type_mismatch", "a borrowed split pattern must be a char array", ""));
+                    }
+                }
+                return Ok(i64t());
+            }
             "pruv_str_char" | "pruv_str_char_width" => {
                 arity(2)?;
                 let t = self.text_expr(&mut e.args[0], scope, c)?;
@@ -12074,7 +12187,22 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if key_table && n == "map_insert" && i == 1 {
+                    if i == 1 && n == "string_contains_text" && cat.is_some()
+                    {
+                        // Choose Pattern from the checked expression, including casts and value branches.
+                        if matches!(arg, Expr::StrLit(_)) || matches!(arg, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char")) {
+                            self.string_place_view_value(arg, &want, scope, c)?;
+                        } else {
+                            let actual = self.text_expr(arg, scope, c)?;
+                            if actual.to_key() == "char" {
+                                e.name = "string_contains_char".into();
+                            } else if !(actual.to_key() == "string" && string_place(arg)) {
+                                self.check_expected_type(arg, &want, None, actual)?;
+                            }
+                        }
+                    } else if cat.is_some() && matches!(n.as_str(), "string_replace" | "string_contains_char" | "string_contains_text") && want == strt() {
+                        self.string_place_view_value(arg, &want, scope, c)?;
+                    } else if key_table && n == "map_insert" && i == 1 {
                         self.borrowed_insert_key(arg, scope, c)?;
                     } else if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.to_key() == "string" {
                         self.check_text_key(arg, scope, c, None)?;

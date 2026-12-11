@@ -713,6 +713,10 @@ pub struct ForHead {
 pub enum ForKind {
     #[default]
     Plain,
+    /// An explicitly shared place in a plain iterator loop.
+    Shared,
+    /// One hidden delimiter offset followed by a borrowed piece.
+    Split,
     Rev,
     Enumerate,
     Zip,
@@ -726,7 +730,7 @@ pub enum ForKind {
 impl ForKind {
     /// the number of leading body lets the header binds (element reads and the enumerate index)
     pub fn binder_lets(self) -> usize {
-        match self { ForKind::Plain | ForKind::Rev | ForKind::Chars | ForKind::Utf16 => 1, ForKind::Enumerate | ForKind::Zip => 2 }
+        match self { ForKind::Plain | ForKind::Shared | ForKind::Rev | ForKind::Chars | ForKind::Utf16 => 1, ForKind::Enumerate | ForKind::Zip | ForKind::Split => 2 }
     }
     /// the number of leading body lets that read an element (typed by the checker)
     pub fn element_lets(self) -> usize {

@@ -1,0 +1,72 @@
+// spec: R-6q-4 accept
+pub fn piece_text(text: str, sep: str, index_to_check: i64, expected: str) -> bool {
+  let mut skip: i64 = index_to_check;
+  for piece in text.split(sep) {
+    assert len(piece) <= len(text);
+    if skip <= 0 { return string_eq(piece, expected); }
+    skip = skip - 1;
+  }
+  return false;
+}
+
+fn piece_char_internal(text: str, delimiter: char, index_to_check: i64, expected: str) -> bool {
+  let mut skip: i64 = index_to_check;
+  for piece in text.split(delimiter) {
+    assert len(piece) <= len(text);
+    if skip <= 0 { return string_eq(piece, expected); }
+    skip = skip - 1;
+  }
+  return false;
+}
+
+pub fn piece_path(text: str, index_to_check: i64, expected: str) -> bool {
+  let mut skip: i64 = index_to_check;
+  for piece in text.split(['/', '\\']) {
+    assert len(piece) <= len(text);
+    if skip <= 0 { return string_eq(piece, expected); }
+    skip = skip - 1;
+  }
+  return false;
+}
+
+pub fn piece_lf(text: str, index_to_check: i64, expected: str) -> bool {
+  let mut skip: i64 = index_to_check;
+  for piece in text.split('\n') {
+    if skip <= 0 { return string_eq(piece, expected); }
+    skip = skip - 1;
+  }
+  return false;
+}
+
+pub fn piece_crab(text: str, index_to_check: i64, expected: str) -> bool {
+  return piece_char_internal(text, '🦀', index_to_check, expected);
+}
+
+pub fn piece_unicode(text: str, index_to_check: i64, expected: str) -> bool {
+  let mut skip: i64 = index_to_check;
+  for piece in text.split(&['🦀', 'é']) {
+    assert len(piece) <= len(text);
+    if skip <= 0 { return string_eq(piece, expected); }
+    skip = skip - 1;
+  }
+  return false;
+}
+
+pub fn piece_empty_set(text: str, index_to_check: i64, expected: str) -> bool {
+  let mut skip: i64 = index_to_check;
+  for piece in text.split([]) {
+    assert len(piece) <= len(text);
+    if skip <= 0 { return string_eq(piece, expected); }
+    skip = skip - 1;
+  }
+  return false;
+}
+
+pub fn first_nonempty_is(text: str, expected: str) -> bool {
+  let delimiters: [char; 2] = ['🦀', '/'];
+  for piece in text.split(&delimiters) {
+    if len(piece) == 0 { continue; }
+    return string_eq(piece, expected);
+  }
+  return false;
+}

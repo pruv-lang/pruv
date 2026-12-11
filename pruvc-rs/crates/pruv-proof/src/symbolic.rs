@@ -4238,6 +4238,31 @@ impl<'a> FnVerifier<'a> {
                 None => self.snap.try_get(param).cloned().ok_or_else(|| format!("'{}'", param)),
             };
         }
+        if pruv_core::closures::iter_consumer(n) {
+            let seq = self.ev(&x.args[0], st, g, code, env)?;
+            let len = &seq.try_arr()?.n;
+            let constant = match &x.args[1] {
+                Expr::Call(cb) => self.funcs.get(cb.name.as_str()).and_then(|f| match f.body.as_slice() {
+                    [ast::Stmt::Return(r)] => match r.value.as_ref() {
+                        Some(Expr::BoolLit(b)) => Some(b.value),
+                        _ => None,
+                    },
+                    _ => None,
+                }),
+                _ => None,
+            };
+            if n == "pruv_iter_position" {
+                let ty = self.t(x.ty.as_deref()).ok_or("missing position result type")?;
+                let o = self.model.opt(Some(&ty))?;
+                let i = if constant.is_some() { self.z.int(0) } else { self.z.fresh_int_const("position") };
+                let present = if constant == Some(false) { self.z.bool_val(false) } else { self.z.and(&[i.ge_i(0), i.lt(len)]) };
+                let result = self.z.ite(&present, &o.some.apply1(&i), &o.none);
+                return Ok(Val::Dt(result, ty));
+            }
+            let choice = constant.map(|b| self.z.bool_val(b)).unwrap_or_else(|| self.z.fresh_int_const("predicate").eq(&self.z.int(0)));
+            return Ok(Val::Bool(if n == "pruv_iter_all" { self.z.or(&[len.eq(&self.z.int(0)), choice]) }
+                else { self.z.and(&[len.gt_i(0), choice]) }));
+        }
         let mut args: Vec<Val> = Vec::new();
         // The callback name is metadata, so only the vector is evaluated.
         let operands = if pruv_core::foreign::is_vec_sort(n) { &x.args[..1] } else { &x.args };
@@ -4431,6 +4456,27 @@ impl<'a> FnVerifier<'a> {
                 let body = self.z.ite(&k.lt(&av.n), &av.a.select(&k), &v);
                 let lam = self.z.lambda(&[k], &body);
                 return Ok(Val::Arr(av.like(lam, m, "resize")));
+            }
+            name if name.starts_with("pruv_split_") => {
+                let text = arg(0)?.try_arr()?;
+                let cursor = arg(1)?.try_ast()?;
+                let z = &self.z;
+                let lo = if !name.ends_with("_set") && crate::infer::expr_ty(&x.args[2]).map(String::as_str) == Some("str") {
+                    if let Val::Arr(pat) = arg(2)? {
+                        let adjust = z.and(&[pat.n.eq(&z.int(0)), cursor.gt_i(0)]);
+                        z.ite(&adjust, &cursor.sub_i(1), cursor)
+                    } else { cursor.clone() }
+                } else { cursor.clone() };
+                if name.starts_with("pruv_split_next") {
+                    let next = z.fresh_int_const("split_next");
+                    self.assume(st, g, z.and(&[next.gt(cursor), next.le(&text.n.add_i(2))]));
+                    return Ok(Val::Int(next));
+                }
+                self.assume(st, g, z.and(&[lo.ge_i(0), lo.le(&text.n), self.str_boundary(text, &lo)]));
+                if name.starts_with("pruv_split_lo") { return Ok(Val::Int(lo)); }
+                let hi = z.fresh_int_const("split_hi");
+                self.assume(st, g, z.and(&[lo.le(&hi), hi.le(&text.n), self.str_boundary(text, &hi)]));
+                return Ok(Val::Int(hi));
             }
             "pruv_str_utf16" | "pruv_str_utf16_low" => {
                 // R-6q-6c (SD-LANG-30): the hidden reads of a lowered `for u in s.encode_utf16()`. The character at
@@ -5083,7 +5129,7 @@ impl<'a> FnVerifier<'a> {
                 return Ok(Val::Int(r));
             }
             // LG6-VJ (R-6g9-16): `vec_join::<ref T>(parts, sep)` (the checker admits it only on a view list)
-            "vec_join" if !self.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::Var(_))) => {
+            "vec_join" | "pruv_vec_join" if !self.funcs.contains_key(n) && matches!(x.args.first(), Some(Expr::Var(_))) => {
                 let v = arg(0)?.try_arr()?.clone();
                 let sep = arg(1)?.try_arr()?.clone();
                 let bytes = x.ty.as_deref() == Some("array_u8");
@@ -6969,6 +7015,59 @@ impl<'a> FnVerifier<'a> {
                 let c3 = z.forall(std::slice::from_ref(&j), &body, &[]);
                 Ok(Val::Bool(z.and(&[c1, c2, c3])))
             }
+            "string_replace" => {
+                let text = argv(0)?.try_arr()?;
+                let pat = argv(1)?.try_arr()?;
+                let to = argv(2)?.try_arr()?;
+                // A nonempty pattern consumes its own width per match. An empty pattern matches
+                // on scalar boundaries, of which there are at most byte length plus one.
+                let count = self.fresh_int("replace_count");
+                let limit = z.ite(&pat.n.eq(&z.int(0)), &text.n.add_i(1), &text.n.div(&pat.n));
+                self.assume(st, g, z.and(&[count.ge_i(0), count.le(&limit)]));
+                let total = text.n.add(&count.mul(&to.n.sub(&pat.n)));
+                if code {
+                    self.prove_core(st, g, &total.le_i(MAX_LEN), pos(e), "call_requires", &what, None);
+                }
+                let result = self.try_fresh(n, &Ty::User("string".into()))?;
+                let bytes = result.try_arr()?;
+                self.assume(st, g, z.and(&[bytes.n.ge_i(0), bytes.n.eq(&total)]));
+                self.assume_str_utf8(st, g, &Ty::Str, &result);
+                Ok(result)
+            }
+            "string_contains_text" => {
+                let text = argv(0)?.try_arr()?;
+                let pat = argv(1)?.try_arr()?;
+                let at = z.int_const("contains!at");
+                let k = z.int_const("contains!byte");
+                let same = text.a.select(&at.add(&k)).eq(&pat.a.select(&k));
+                let matched = z.forall(std::slice::from_ref(&k), &z.and(&[k.ge_i(0), k.lt(&pat.n)]).implies(&same), &[]);
+                let found = z.and(&[at.ge_i(0), at.add(&pat.n).le(&text.n), matched]);
+                Ok(Val::Bool(z.exists(&[at], &found, &[])))
+            }
+            "string_contains_char" => {
+                let text = argv(0)?.try_arr()?;
+                let c = argv(1)?.try_ast()?;
+                let at = z.int_const("contains!at");
+                let decoded = z.func_decl("str_char_at!", &[text.a.sort(), z.int_sort()], &z.int_sort());
+                let lead = text.a.select(&at);
+                let scalar = z.ite(&lead.lt_i(128), &lead, &decoded.apply(&[text.a.clone(), at.clone()]));
+                Ok(Val::Bool(z.exists(std::slice::from_ref(&at), &z.and(&[
+                    at.ge_i(0), at.lt(&text.n),
+                    self.str_boundary(text, &at), scalar.eq(c),
+                ]), &[])))
+            }
+            "string_trim_char" => {
+                let text = argv(0)?.try_arr()?;
+                let lo = self.fresh_int("trim_start");
+                let hi = self.fresh_int("trim_end");
+                self.assume(st, g, z.and(&[lo.ge_i(0), lo.le(&hi), hi.le(&text.n),
+                    self.str_boundary(text, &lo), self.str_boundary(text, &hi)]));
+                let i = z.int_const("trim!i");
+                let data = z.lambda(std::slice::from_ref(&i), &text.a.select(&lo.add(&i)));
+                let value = Val::Arr(text.like(data, hi.sub(&lo), n));
+                self.assume_str_utf8(st, g, &Ty::Str, &value);
+                Ok(value)
+            }
             "string_from" | "str_into_string" => {
                 // R-6e-23b: str_into_string has the string_from facts without the copy
                 let t = argv(0)?.try_arr()?;
@@ -7365,6 +7464,7 @@ impl<'a> FnVerifier<'a> {
         }
         let ty = if bytes { Ty::Array(Elem::U8) } else { Ty::User("string".to_string()) };
         let res_v = self.try_fresh("vec_join", &ty)?;
+        if !bytes { self.assume_str_utf8(st, g, &Ty::Str, &res_v); }
         let res = res_v.try_arr()?.clone();
         self.assume(st, g, res.n.eq(&total));
         let i = z.int_const("vjoin!i");

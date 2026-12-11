@@ -1,0 +1,4 @@
+fn escaped(units: [u16]) -> bool {
+  let predicate: i64 = |unit: i64| -> bool { return unit == 61; };
+  return units.iter().any(predicate);
+}

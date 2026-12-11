@@ -4921,7 +4921,23 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let w = crate::check::for_loop_of(x).expect("for loop");
         let head = w.for_head.as_ref().expect("for head");
         let saved_vars = self.vars.clone();
-        let (header, inner, binder_cast) = if matches!(head.kind, ForKind::Chars | ForKind::Utf16) {
+        let (header, inner, binder_cast) = if head.kind == ForKind::Split {
+            let Stmt::Let(hi) = &w.body[0] else { unreachable!("split offset") };
+            let Expr::Call(call) = &hi.value else { unreachable!("split scan") };
+            let text = self.e(&call.args[0])?;
+            let mut members = Vec::new();
+            let captures = if call.name.ends_with("_ref") { 0 } else { call.args.len() - 2 };
+            for stmt in &x.then[..captures] {
+                let Stmt::Let(p) = stmt else { unreachable!("split pattern binding") };
+                members.push(if p.ty == "str" { self.borrowed_value(&p.value)? } else { self.e(&p.value)? });
+            }
+            let pattern = if call.name.ends_with("_ref") { format!("&{}", self.e(&call.args[2])?) }
+                else if call.name.ends_with("_set") { format!("[{}]", members.join(", ")) }
+                else { members.remove(0) };
+            self.vars.insert(head.var.clone(), "str".into());
+            self.refs.insert(head.var.clone());
+            (format!("for {} in ({text}).split({pattern}) {{", head.var), &w.body[3..w.body.len()-1], None)
+        } else if matches!(head.kind, ForKind::Chars | ForKind::Utf16) {
             // R-6q-6: `for c in P.chars()` (R-6q-6c: `for u in P.encode_utf16()`); the hidden offset lets and step
             // only feed the proof
             let (place, _) = crate::check::for_element_read_at(&w.body, 0);
@@ -4959,13 +4975,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     iters.push((binder.name.clone(), format!("{}.iter_mut()", p)));
                     continue;
                 }
+                if binder.borrowed && stored == "string" {
+                    self.refs.insert(binder.name.clone());
+                    iters.push((binder.name.clone(), format!("{}.iter()", p)));
+                    continue;
+                }
                 if stored != binder.ty {
                     casts.push(format!("let {} = {} as {};", binder.name, binder.name, binder.ty));
                 }
                 iters.push((format!("&{}", binder.name), format!("{}.iter()", p)));
             }
             let header = match head.kind {
-                ForKind::Plain => format!("for {} in {} {{", iters[0].0, iters[0].1),
+                ForKind::Plain | ForKind::Shared => format!("for {} in {} {{", iters[0].0, iters[0].1),
                 ForKind::Rev => format!("for {} in {}.rev() {{", iters[0].0, iters[0].1),
                 ForKind::Enumerate => {
                     let Stmt::Let(i) = &w.body[1] else { unreachable!("lowered enumerate index") };
@@ -4974,7 +4995,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     format!("for ({}, {}) in {}.enumerate() {{", i.name, iters[0].0, iters[0].1)
                 }
                 ForKind::Zip => format!("for ({}, {}) in {}.zip({}) {{", iters[0].0, iters[1].0, iters[0].1, iters[1].1),
-                ForKind::Chars | ForKind::Utf16 => unreachable!("text loop handled above"),
+                ForKind::Chars | ForKind::Utf16 | ForKind::Split => unreachable!("text loop handled above"),
             };
             let cast = (!casts.is_empty()).then(|| casts.join(" "));
             (header, &w.body[head.kind.binder_lets()..w.body.len() - 1], cast)
@@ -4998,6 +5019,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             self.emit(ind + 1, &c);
         }
         let r = self.block_in(inner, ind + 1, &[], true);
+        if head.kind == ForKind::Split || head.kind == ForKind::Shared && matches!(&w.body[0], Stmt::Let(l) if l.borrowed) {
+            self.refs.remove(&head.var);
+        }
         self.vars = saved_vars;
         if head.slice && head.mutable {
             self.mut_slots.pop();
@@ -6586,7 +6610,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             return Ok(x.name.clone());
         }
-        if self.is_ref_value(e) || matches!(e, Expr::Call(x) if x.name == "subview") {
+        if self.is_ref_value(e) || matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char")) {
             return self.e(e);
         }
         if matches!(e, Expr::Call(x) if x.name == "vec_get" && x.ty.as_deref() == Some("str") && !self.fmap.contains_key(&x.name)) {
@@ -6956,6 +6980,22 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     slice, p, p
                 ));
             }
+        }
+        if matches!(x.name.as_str(), "string_replace" | "string_contains_char" | "string_contains_text" | "string_trim_char") {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let text = self.arr_ref(&x.args[0])?;
+            let method = match x.name.as_str() {
+                "string_replace" => {
+                    let pat = self.arr_ref(&x.args[1])?;
+                    let to = self.arr_ref(&x.args[2])?;
+                    if self.verified { return Ok(format!("({text}).replace(&({pat})[..], {to})")); }
+                    return Ok(format!(r#"{{ let pruv_t: &str = {text}; let pruv_p: &str = {pat}; let pruv_r: &str = {to}; if pruv_r.len() > pruv_p.len() {{ let count = pruv_t.matches(pruv_p).count() as u64; if (pruv_t.len() as u64).saturating_add(count.saturating_mul((pruv_r.len() - pruv_p.len()) as u64)) > (1u64 << 40) {{ pruv_g6_req("string_replace", "total length <= 2^40"); }} }} pruv_t.replace(pruv_p, pruv_r) }}"#));
+                }
+                "string_contains_text" => format!("contains(&({})[..])", self.arr_ref(&x.args[1])?),
+                "string_contains_char" => format!("contains({})", self.e(&x.args[1])?),
+                _ => format!("trim_matches({})", self.e(&x.args[1])?),
+            };
+            return Ok(format!("({text}).{method}"));
         }
         if x.name == "str_cmp" {
             let (a, b) = self.str_cmp_operands(x)?;
@@ -7784,6 +7824,30 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Expr::Call(x) => {
                 let n = x.name.as_str();
                 let a = &x.args;
+                if matches!(n, "pruv_iter_position" | "pruv_iter_all" | "pruv_iter_any") {
+                    let [receiver, Expr::Call(closure)] = a.as_slice() else {
+                        return Err("invalid iterator predicate".into());
+                    };
+                    let callback = self.fmap[&closure.name];
+                    let name = if self.explicit {
+                        self.callee(&closure.name)
+                    } else if self.verified && self.body_named.contains(&closure.name) {
+                        format!("{}__pruv_body", closure.name)
+                    } else {
+                        closure.name.clone()
+                    };
+                    let place = self.e(receiver)?;
+                    let mut args = self.user_call_args(&closure.name, &closure.args, Some(callback))?;
+                    let ty = callback.params.last().ok_or("missing iterator element")?.ty.as_str();
+                    let item = match ty {
+                        "str" => "pruv_e.as_str()".to_string(),
+                        "i64" => "(*pruv_e as i64)".to_string(),
+                        _ => "*pruv_e".to_string(),
+                    };
+                    args.push(item);
+                    let method = n.trim_start_matches("pruv_iter_");
+                    return Ok(format!("({place}).iter().{method}(|pruv_e| self::{name}({}))", args.join(", ")));
+                }
                 if n == "i64" && expr_ty(arg(a, 0)?).as_deref() == Some("f64") {
                     // P18a: Rust `as` saturates and maps NaN to 0; the proof rules both out, --no-verify panics instead
                     let value = self.e(arg(a, 0)?)?;
@@ -8410,8 +8474,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if n == "vec_pop" && !self.fmap.contains_key(n) && self.view_list_arg(x).is_some() {
                     return self.catalog_call(x); // L3-VP: pop a view list
                 }
-                if n == "vec_join" && !self.fmap.contains_key(n) {
-                    if let Some(list) = self.view_list_arg(x) {
+                if matches!(n, "pruv_vec_join" | "vec_join") && !self.fmap.contains_key(n) {
+                    if let Some(list) = self.view_list_arg(x).or_else(|| match x.args.first() {
+                        Some(Expr::Var(v)) if v.ty.as_deref() == Some("vec<string>") => Some(v.name.clone()),
+                        _ => None,
+                    }) {
                         // LG6-VJ (R-6g9-16): hand `parts.join(sep)` (a String for str views, a Vec<u8> for [u8]);
                         // the verifier proves the total length <= 2^40. LG8-A4: unverified code sums a saturating u64
                         // total before joining, as LLVM does, so an oversized join stops before it allocates

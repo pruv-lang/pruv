@@ -1,0 +1,4 @@
+{
+  "gen_contains": [".split("],
+  "run": {"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["ok"]}
+}

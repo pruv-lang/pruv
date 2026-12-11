@@ -1,0 +1,6 @@
+fn append_during_split(text: str, take sep: String) -> () ! alloc {
+  let mut delimiter: String = move sep;
+  for piece in text.split(delimiter) {
+    delimiter = string_push_str(move delimiter, piece);
+  }
+}

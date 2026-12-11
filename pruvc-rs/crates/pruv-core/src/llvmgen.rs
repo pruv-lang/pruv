@@ -4603,6 +4603,86 @@ impl<'a> FnGen<'a> {
         self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))
     }
 
+    /// A consuming iterator predicate borrows the backing storage and stops at the first
+    /// decisive callback. No iterator object or temporary sequence needs storage.
+    fn iter_predicate(&mut self, e: &Call) -> R<V> {
+        let [receiver, Expr::Call(closure)] = e.args.as_slice() else {
+            return Err("invalid iterator predicate".into());
+        };
+        let callback = *self.funcs.get(closure.name.as_str()).ok_or("missing iterator predicate")?;
+        let elem = callback.params.last().ok_or("missing iterator element")?.ty.as_str();
+        let shape = expr_ty(receiver).as_deref().ok_or("missing receiver type")?;
+        let (data, len, lt, signed) = if let Some(f) = fixed_key(shape) {
+            let (item, len) = f.fixed_parts().ok_or("invalid fixed array")?;
+            (self.fixed_ptr(receiver)?, len.to_string(), fixed_elem_ir(item), crate::intwidth::of(&item.name).is_some_and(|w| w.signed))
+        } else {
+            let value = self.ev(receiver, false)?;
+            if let Some(item) = native_vec_elem(shape) {
+                let vec = NativeVec::unpack(self, &value.a, false)?;
+                let lt = if item == "bool" { "i8".into() } else { lty(item) };
+                (vec.data, vec.len, lt, crate::intwidth::of(item).is_some_and(|w| w.signed))
+            } else {
+                let lt = elem_ir(&value).to_string();
+                let signed = shape == "array" && buffer_layout(&value).starts_with('i');
+                (value.a, value.b, lt, signed)
+            }
+        };
+        let mut args = Vec::new();
+        for (p, capture) in callback.params.iter().zip(&closure.args) {
+            self.read_call_arg(p, capture, &mut args)?;
+        }
+        let entry = self.cur.clone();
+        let check = self.label("itercheck");
+        let body = self.label("iteritem");
+        let advance = self.label("iternext");
+        let done = self.label("iterdone");
+        let next = self.tmp();
+        self.br(&check)?;
+        self.place(&check);
+        let i = self.op(format!("phi i64 [0, %{entry}], [{next}, %{advance}]"))?;
+        let more = self.op(format!("icmp ult i64 {i}, {len}"))?;
+        self.condbr(&more, &body, &done)?;
+        self.place(&body);
+        let ptr = self.op(format!("getelementptr inbounds {lt}, ptr {data}, i64 {i}"))?;
+        if elem == "str" {
+            let header = self.op(format!("load {lt}, ptr {ptr}"))?;
+            let text = self.op(format!("extractvalue {lt} {header}, 0"))?;
+            let bytes = self.op(format!("extractvalue {lt} {header}, 1"))?;
+            args.push(format!("ptr {text}"));
+            args.push(format!("i64 {bytes}"));
+        } else if elem == "bool" {
+            let b = self.bool_byte_load(&ptr)?;
+            args.push(format!("i1 {b}"));
+        } else {
+            let raw = self.op(format!("load {lt}, ptr {ptr}"))?;
+            let target = lty(elem);
+            let value = if lt == target { raw } else {
+                self.op(format!("{} {lt} {raw} to {target}", if signed { "sext" } else { "zext" }))?
+            };
+            args.push(format!("{target} {value}"));
+        }
+        if self.cost { self.cost_call(&callback.name, &args)?; }
+        let entry_needed = !self.verified && (!self.m.explicit || !callback.requires.is_empty());
+        let symbol = format!("{}__pruv_{}", mangle(&callback.name), if entry_needed { "entry" } else { "body" });
+        let matched = self.op(format!("call i1 @{symbol}({})", args.join(", ")))?;
+        let tested = self.cur.clone();
+        let all = e.name == "pruv_iter_all";
+        if all { self.condbr(&matched, &advance, &done)?; } else { self.condbr(&matched, &done, &advance)?; }
+        self.place(&advance);
+        self.ins(format!("{next} = add i64 {i}, 1"))?;
+        self.br(&check)?;
+        self.place(&done);
+        let hit = self.op(format!("phi i1 [false, %{check}], [true, %{tested}]"))?;
+        if e.name == "pruv_iter_position" {
+            let ty = need_ty(&e.ty)?;
+            let tag = self.insert_sum_tag(ty, false, "zeroinitializer", &hit)?;
+            let value = self.put(&tag, ty, 1, &V::new(vkind("usize"), i), "usize", false)?;
+            return Ok(V::agg(value, ty));
+        }
+        let result = if all { self.op(format!("xor i1 {hit}, true"))? } else { hit };
+        Ok(V::new(Kind::I1, result))
+    }
+
     /// GAPFIX-5L (R-6z2-5): `vec_sort_by` / `vec_sort_by_key` in place, the stable sort of Rust's `sort_by` /
     /// `sort_by_key` monomorphised for this element layout. Up to 20 elements: insertion sort, no scratch (as Rust's
     /// driftsort). Longer: insertion sort of 16-element runs, then bottom-up merge passes that alternate between the
@@ -9124,9 +9204,51 @@ impl<'a> FnGen<'a> {
     fn ev_call_inner(&mut self, e: &Call, owned: bool, layout: &'static str, rng: Option<(i128, i128)>) -> R<V> {
         let n = e.name.as_str();
         let a = &e.args;
+        if matches!(n, "pruv_iter_position" | "pruv_iter_all" | "pruv_iter_any") {
+            return self.iter_predicate(e);
+        }
         if let Some(v) = self.float_call(e, false)? { return Ok(v); }
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
+        }
+        if n.starts_with("pruv_split_") {
+            let text = self.ev(&a[0], false)?;
+            let (data, bytes) = self.string_bytes(text)?;
+            let cursor = self.ev(&a[1], false)?.a;
+            let next = n.starts_with("pruv_split_next");
+            let pats = &a[2..a.len() - usize::from(next)];
+            let fixed_len = pats.first().and_then(|p| expr_ty(p).as_deref()).and_then(fixed_key)
+                .and_then(|t| t.fixed_parts().map(|(_, n)| n));
+            let set = fixed_len.is_some() || n.ends_with("_set") || pats.first().is_some_and(|p| expr_ty(p).as_deref() == Some("char"));
+            let (ptr, plen) = if !set {
+                let pat = self.ev(&pats[0], false)?;
+                self.string_bytes(pat)?
+            } else if let Some(len) = fixed_len {
+                let ptr = if n.starts_with("pruv_split_hi") { self.fixed_ptr(&pats[0])? } else { "null".into() };
+                (ptr, len.to_string())
+            } else if n.starts_with("pruv_split_hi") && !pats.is_empty() {
+                let slot = self.tmp();
+                self.allocas.push(format!("{slot} = alloca [{} x i32]", pats.len()));
+                for (j, pat) in pats.iter().enumerate() {
+                    let elem = self.ev(pat, false)?.a;
+                    let cell = self.op(format!("getelementptr i32, ptr {slot}, i64 {j}"))?;
+                    self.ins(format!("store i32 {elem}, ptr {cell}"))?;
+                }
+                (slot, pats.len().to_string())
+            } else { ("null".into(), pats.len().to_string()) };
+            let value = if next {
+                let hi = self.ev(a.last().unwrap(), false)?.a;
+                self.op(format!("call i64 @pruv_split_next(ptr {data}, i64 {bytes}, i64 {cursor}, i64 {hi}, i64 {plen}, i1 {set})"))?
+            } else if n.starts_with("pruv_split_hi") {
+                self.op(format!("call i64 @pruv_split_hi(ptr {data}, i64 {bytes}, i64 {cursor}, ptr {ptr}, i64 {plen}, i1 {set})"))?
+            } else if set { cursor } else {
+                let empty = self.op(format!("icmp eq i64 {plen}, 0"))?;
+                let past = self.op(format!("icmp ne i64 {cursor}, 0"))?;
+                let adjust = self.op(format!("and i1 {empty}, {past}"))?;
+                let delta = self.op(format!("zext i1 {adjust} to i64"))?;
+                self.op(format!("sub i64 {cursor}, {delta}"))?
+            };
+            return Ok(V::new(Kind::I64, value));
         }
         if matches!(n, "pruv_str_utf16" | "pruv_str_utf16_low") {
             // R-6q-6c (SD-LANG-30): the hidden reads of a lowered `for u in s.encode_utf16()`, split in the UTF-8
@@ -9269,7 +9391,7 @@ impl<'a> FnGen<'a> {
             // G6 A3: reserved names
             return self.catalog_call(e, owned);
         }
-        if matches!(n, "vec_pop" | "vec_join") && !self.funcs.contains_key(n) && native_vec_call_elem(e) == Some(VIEW_ELEM) {
+        if matches!(n, "vec_pop" | "vec_join" | "pruv_vec_join") && !self.funcs.contains_key(n) && native_vec_call_elem(e).is_some() {
             return self.catalog_call(e, owned); // L3-VP / LG6-VJ: pop or join a view list
         }
         if matches!(n, "swap" | "replace") && !self.funcs.contains_key(n) && matches!(a.first(), Some(Expr::InoutArg(_))) {
@@ -10220,6 +10342,47 @@ impl<'a> FnGen<'a> {
 
     fn native_string(&mut self, e: &Call, owned: bool) -> R<V> {
         let n = e.name.as_str();
+        if matches!(n, "string_replace" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
+            let text = self.ev_text_view(arg(&e.args, 0)?)?;
+            let (p, nbytes) = (text.a, text.b);
+            let (pat, width) = if matches!(n, "string_contains_char" | "string_trim_char") {
+                let scalar = self.ev(arg(&e.args, 1)?, false)?;
+                let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
+                let bytes = self.g6_out("[4 x i8]");
+                self.encode_char(&wide, &bytes)?;
+                let width = self.utf8_char(&bytes, true)?.a;
+                (bytes, width)
+            } else {
+                let v = self.ev_text_view(arg(&e.args, 1)?)?;
+                (v.a, v.b)
+            };
+            if n == "string_replace" {
+                self.m.g6_v2 = true;
+                self.m.vec_elems.insert(("u8".into(), false));
+                let to = self.ev_text_view(arg(&e.args, 2)?)?;
+                let len = self.op(format!("call i64 @pruv_text_replace_len(ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width}, i64 {})", to.b))?;
+                if !self.verified {
+                    let ok = self.op(format!("icmp ule i64 {len}, {}", 1u64 << 40))?;
+                    self.guard(&ok, Fail::RequiresFreed(n.into(), "total length <= 2^40".into()), false)?;
+                }
+                let dst = self.op(format!("call ptr @pruv_alloc_u8(i64 {len}, i64 0)"))?;
+                self.ins(format!("call void @pruv_text_replace_write(ptr {dst}, ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width}, ptr {}, i64 {})", to.a, to.b))?;
+                return self.string_value(&dst, &len, &len, owned);
+            }
+            if n == "string_trim_char" {
+                let range = self.op(format!("call {{i64,i64}} @pruv_text_trim(ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width})"))?;
+                let lo = self.op(format!("extractvalue {{i64,i64}} {range}, 0"))?;
+                let hi = self.op(format!("extractvalue {{i64,i64}} {range}, 1"))?;
+                let data = self.op(format!("getelementptr i8, ptr {p}, i64 {lo}"))?;
+                let len = self.op(format!("sub i64 {hi}, {lo}"))?;
+                let mut v = V::with_b(Kind::Arr, data, len);
+                v.ty = Some(STR.into());
+                v.layout = "i8";
+                return Ok(v);
+            }
+            let at = self.op(format!("call i64 @pruv_text_find(ptr {p}, i64 {nbytes}, ptr {pat}, i64 {width}, i64 0)"))?;
+            return Ok(V::new(Kind::I1, self.op(format!("icmp sge i64 {at}, 0"))?));
+        }
         if !matches!(n, "string_eq" | "str_cmp") { self.m.vec_elems.insert(("u8".into(), false)); }
         if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
         let update = matches!(n, "string_push_f64" | "string_push_int" | "string_push_int_pad" | "string_push_uint" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
@@ -10580,7 +10743,7 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
-        if elem == VIEW_ELEM || e.name == "vec_reserve" || e.name == "vec_extend_from_slice" || (vec_scalar(elem) && e.name == "vec_clear") {
+        if elem == VIEW_ELEM || matches!(e.name.as_str(), "pruv_vec_join" | "vec_join") || e.name == "vec_reserve" || e.name == "vec_extend_from_slice" || (vec_scalar(elem) && e.name == "vec_clear") {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
@@ -11189,7 +11352,7 @@ impl<'a> FnGen<'a> {
                 self.ins(format!("store {ARR} {fin}, ptr {p}"))?;
                 Ok(Some(V::unit()))
             }
-            "vec_join" => {
+            "vec_join" | "pruv_vec_join" => {
                 // LG6-VJ (R-6g9-16): hand `parts.join(sep)`. Pass 1 sums the view lengths; the total is
                 // sum + (n - 1) * len(sep) (0 for an empty list). Pass 2 appends each view, with the separator
                 // before every view but the first, into a String box of that capacity (str) or a fresh [u8].
@@ -14694,7 +14857,8 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
-        "vec_reserve" | "vec_pop" | "vec_join" if elem == VIEW_ELEM => Some(elem),
+        "vec_join" | "pruv_vec_join" if elem == "string" && !native_deque(ty) => Some(elem),
+        "vec_reserve" | "vec_pop" | "vec_join" | "pruv_vec_join" if elem == VIEW_ELEM => Some(elem),
         // GAPFIX-14c E (LMAPJY-G1): an i64 / bool Vec extends from a slice natively
         "vec_extend_from_slice" if !native_deque(ty) => Some(elem),
         _ => None,
@@ -17312,7 +17476,15 @@ fn gen_llvm_body(
         chunks.push(format!("{write_decl}\ndeclare void @pruv_stop_flush_v1()\ndeclare void @exit(i32) noreturn\n\
             define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call void @pruv_stop_flush_v1()\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
     }
+    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_split_")) {
+        chunks.push(include_str!("split.ll").to_string());
+    }
     let alloc_narrow = narrowed || m.alloc_narrow;
+    if chunks.iter().any(|chunk| chunk.contains("call ") && chunk.contains("@pruv_text_")) {
+        chunks.push(include_str!("string_patterns.ll").to_string());
+        m.memchr = true;
+        m.memcmp = true;
+    }
     let memmove = chunks.iter().any(|chunk| chunk.contains("call void @llvm.memmove.p0.p0.i64("));
     let mut ir = format!(
         "{}{}\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{}",

@@ -1,0 +1,10 @@
+// spec: R-6b-7 accept
+pub fn contains_text(text: str, pat: str) -> bool
+  ensures len(pat) > len(text) ==> !result
+{
+  return text.contains(pat);
+}
+
+pub fn contains_crab(text: str) -> bool {
+  return text.contains('🦀');
+}

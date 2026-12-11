@@ -1299,6 +1299,16 @@ must_reject|must_reject/lang38_tuple_size.pruv	2 cases: exit 2	llvm=c462701cd687
 must_reject|must_reject/lang38_tuple_size_padded.pruv	2 cases: exit 2	llvm=811706e6e595	rust=811706e6e595
 must_reject|must_reject/lang38_tuple_write_negative.pruv	2 cases: exit 2	llvm=b6db1a972b03	rust=b6db1a972b03
 must_reject|must_reject/lang38_tuple_write_upper.pruv	2 cases: exit 2	llvm=b6db1a972b03	rust=b6db1a972b03
+must_reject|must_reject/lang39_consumer_callback.pruv	2 cases: exit 2	llvm=0bdc03182c41	rust=0bdc03182c41
+must_reject|must_reject/lang39_consumer_escape.pruv	2 cases: exit 2	llvm=d63bc33ce5eb	rust=d63bc33ce5eb
+must_reject|must_reject/lang39_contains_type.pruv	2 cases: exit 2	llvm=a9809fae1020	rust=a9809fae1020
+must_reject|must_reject/lang39_join_type.pruv	2 cases: exit 2	llvm=cd0b4a5c12cd	rust=cd0b4a5c12cd
+must_reject|must_reject/lang39_replace_size.pruv	2 cases: exit 2	llvm=bc72de34efec	rust=bc72de34efec
+must_reject|must_reject/lang39_replace_type.pruv	2 cases: exit 2	llvm=8f7a912a5bbb	rust=8f7a912a5bbb
+must_reject|must_reject/lang39_split_delimiter_mutate.pruv	2 cases: exit 2	llvm=9b71cb6bc14d	rust=9b71cb6bc14d
+must_reject|must_reject/lang39_split_type.pruv	2 cases: exit 2	llvm=1ee291bfc515	rust=1ee291bfc515
+must_reject|must_reject/lang39_trim_escape.pruv	2 cases: exit 2	llvm=5a4ac7a6ffc8	rust=5a4ac7a6ffc8
+must_reject|must_reject/lang39_word_iter_mutate.pruv	2 cases: exit 2	llvm=b58f7a79b013	rust=b58f7a79b013
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995
