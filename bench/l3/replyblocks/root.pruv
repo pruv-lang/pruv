@@ -1,61 +1,88 @@
-// LMAP-Z: src/logic/reply-blocks.ts at Lair 657ef63e (whole file), ported from hand/replyblocks.rs with the same
-// shape. Fixed input copied from src/shared/reply-blocks.ts (the three delimiters, REPORT_HEADINGS ko + en) and
+// LMAP-ADQ: src/logic/reply-blocks.ts at Lair dc75b4738 (whole file), the same shape as hand/replyblocks.rs fn by fn.
+// Fixed input from src/shared/reply-blocks.ts (the three delimiters, REPORT_HEADINGS ko + en) and
 // src/shared/common-memory.ts (CANDIDATE_LINE behind hasCandidatePrefix).
-// Text is UTF-8 `str` read as bytes, offsets are i64, lines are flat (lo, hi) pairs, marks flat (line, delimiter) pairs.
-// Delimiter ids: 1 NEXT, 2 REPORT, 3 MEMORY (0 none). Report fields: 0 verified, 1 unverified, 2 remaining.
-// Every cut point is a char start in valid UTF-8; the prover reads str as raw bytes, so push_sub spells out the two
+// Lines are `str` views, positions and counts usize, bytes u8. One difference from the hand code: a Vec of views
+// cannot be a parameter (LMAPPLAN211-G1), so the line list is Vec<Span> next to the text and line_at makes the view.
+// Every cut point is a char start in valid UTF-8; the prover reads str as raw bytes, so part spells out the two
 // is_char_boundary tests (always true at run time, LMAPE-G6).
-// A record cannot hold an Option of a record or a record with collections (type/foreign_owned_type), so the optional
-// report is a present flag next to three flat Vec<String> fields (LMAPZ-G1, same answer as LMAPK-N1).
 // KD-1: `\s`, trim() and trimEnd() are ASCII. KD-2: a 200-unit report cut that would split a surrogate pair cuts
 // before the pair.
 
-const MAX_TEXT: i64 = 1073741824;
+const MAX_TEXT: usize = 1073741824;
+
+pub enum Delim {
+  Next,
+  Report,
+  Memory,
+}
+
+pub enum Field {
+  Verified,
+  Unverified,
+  Remaining,
+}
+
+pub struct Fence {
+  mark: u8,
+  run: usize,
+}
+
+pub struct Span {
+  lo: usize,
+  hi: usize,
+}
+
+pub struct Mark {
+  at: usize,
+  delimiter: Delim,
+}
 
 pub struct Scan {
-  marks: Vec<i64>,
+  marks: Vec<Mark>,
   fenced: bool,
 }
 
 pub struct Chips {
-  end: i64,
+  end: usize,
   items: Vec<String>,
 }
 
-pub struct ReportRead {
-  end: i64,
+pub struct AgentReport {
   verified: Vec<String>,
   unverified: Vec<String>,
   remaining: Vec<String>,
-  present: bool,
-  keep: Vec<i64>,
+}
+
+pub struct ReportRead {
+  end: usize,
+  report: Option<AgentReport>,
+  keep: Vec<usize>,
 }
 
 pub struct Split {
   body: String,
   suggestions: Vec<String>,
-  has_report: bool,
-  verified: Vec<String>,
-  unverified: Vec<String>,
-  remaining: Vec<String>,
+  report: Option<AgentReport>,
   memory: Vec<String>,
 }
 
 // ------------------------------------------------------------------ bytes
-fn is_space(c: i64) -> bool
+// `\s` and trim() in the port: tab, LF, VT, FF, CR, space (KD-1).
+fn is_space(c: u8) -> bool
   ensures result == (c == 32 || (c >= 9 && c <= 13))
 {
   return c == 32 || (c >= 9 && c <= 13);
 }
 
-fn is_word(c: i64) -> bool
+// `\w` without the u flag: [A-Za-z0-9_].
+fn is_word(c: u8) -> bool
   ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95)
 {
   return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
 }
 
-fn lower(c: i64) -> i64
-  requires 0 <= c && c <= 255
+// `/i` without the u flag folds ASCII letters only.
+fn lower(c: u8) -> u8
   ensures (c >= 65 && c <= 90) ==> result == c + 32
   ensures !(c >= 65 && c <= 90) ==> result == c
 {
@@ -65,7 +92,8 @@ fn lower(c: i64) -> i64
   return c;
 }
 
-fn char_len(c: i64) -> i64
+// UTF-8 length of the char whose lead byte is c.
+fn char_len(c: u8) -> usize
   ensures 1 <= result && result <= 4
   ensures c < 128 ==> result == 1
   ensures c >= 240 ==> result == 4
@@ -82,20 +110,21 @@ fn char_len(c: i64) -> i64
   return 4;
 }
 
-fn units(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures 0 <= result && result <= 2 * (hi - lo)
-  ensures (forall k in lo..hi: t[k] < 128) ==> result == hi - lo
+// UTF-16 units of s (`length` in TS): one per char, two for a 4-byte char.
+fn units(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= 2 * len(s)
+  ensures (forall k in 0..i64(len(s)): s[k] < 128) ==> result == len(s)
 {
-  let mut n: i64 = 0;
-  let mut i: i64 = lo;
-  while i < hi
-    invariant lo <= i && i <= hi
-    invariant 0 <= n && n <= 2 * (i - lo)
-    invariant (forall k in lo..i: t[k] < 128) ==> n == i - lo
-    decreases hi - i
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(s)
+    invariant i <= len(s)
+    invariant n <= 2 * i
+    invariant (forall k in 0..i64(i): s[k] < 128) ==> n == i
+    decreases len(s) - i
   {
-    let c: i64 = t[i];
+    let c: u8 = s[i];
     if c < 128 || c >= 192 {
       n = n + 1;
     }
@@ -107,56 +136,78 @@ fn units(t: str, lo: i64, hi: i64) -> i64
   return n;
 }
 
-fn trim_lo(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures lo <= result && result <= hi
-  ensures forall k in lo..result: is_space(t[k])
-  ensures result < hi ==> !is_space(t[result])
+// s[lo..hi]; every cut in this file is a char start.
+fn part(s: str, lo: usize, hi: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
 {
-  let mut p: i64 = lo;
-  while p < hi && is_space(t[p])
-    invariant lo <= p && p <= hi
-    invariant forall k in lo..p: is_space(t[k])
-    decreases hi - p
-  {
-    p = p + 1;
+  if lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) {
+    return subview(s, i64(lo), i64(hi));
   }
-  return p;
+  return subview(s, 0, 0);
 }
 
-fn trim_hi(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures lo <= result && result <= hi
-  ensures forall k in result..hi: is_space(t[k])
-  ensures result > lo ==> !is_space(t[result - 1])
+// s from p on
+fn tail(s: str, p: usize) -> ref str from(s)
+  ensures len(result) <= len(s)
 {
-  let mut p: i64 = hi;
-  while p > lo && is_space(t[p - 1])
-    invariant lo <= p && p <= hi
-    invariant forall k in p..hi: is_space(t[k])
-    decreases p - lo
+  return part(s, p, len(s));
+}
+
+// The first position from p on that is not white space.
+fn skip_space(s: str, p: usize) -> usize
+  requires p <= len(s)
+  ensures p <= result && result <= len(s)
+  ensures forall k in i64(p)..i64(result): is_space(u8(s[k]))
+  ensures result < len(s) ==> !is_space(u8(s[result]))
+{
+  let mut q: usize = p;
+  while q < len(s) && is_space(s[q])
+    invariant p <= q && q <= len(s)
+    invariant forall k in i64(p)..i64(q): is_space(u8(s[k]))
+    decreases len(s) - q
+  {
+    q = q + 1;
+  }
+  return q;
+}
+
+fn trim_end(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let mut p: usize = len(s);
+  while p > 0 && is_space(s[p - 1])
+    invariant p <= len(s)
+    decreases p
   {
     p = p - 1;
   }
-  return p;
+  return part(s, 0, p);
 }
 
-fn eq_at(t: str, p: i64, hi: i64, lit: str) -> bool
-  requires 0 <= hi && hi <= len(t) && len(t) <= MAX_TEXT && -8 <= p && p <= MAX_TEXT && len(lit) <= 64
-  ensures result ==> 0 <= p && p + len(lit) <= hi
-  ensures result ==> forall k in 0..len(lit): t[p + k] == lit[k]
+fn trim(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
 {
-  let n: i64 = len(lit);
-  if p < 0 || p + n > hi {
+  let rest: ref str = tail(s, skip_space(s, 0));
+  return trim_end(rest);
+}
+
+// s[p..] starts with lit.
+fn eq_at(s: str, p: usize, lit: str) -> bool
+  requires len(s) <= MAX_TEXT && p <= MAX_TEXT + 8 && len(lit) <= 64
+  ensures result ==> p + len(lit) <= len(s)
+  ensures result ==> forall k in 0..i64(len(lit)): s[i64(p) + k] == lit[k]
+{
+  let n: usize = len(lit);
+  if p + n > len(s) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n
-    invariant 0 <= k && k <= n
-    invariant forall j in 0..k: t[p + j] == lit[j]
+    invariant k <= n
+    invariant forall j in 0..i64(k): s[i64(p) + j] == lit[j]
     decreases n - k
   {
-    if t[p + k] != lit[k] {
+    if s[p + k] != lit[k] {
       return false;
     }
     k = k + 1;
@@ -164,20 +215,21 @@ fn eq_at(t: str, p: i64, hi: i64, lit: str) -> bool
   return true;
 }
 
-fn eq_at_ci(t: str, p: i64, hi: i64, lit: str) -> bool
-  requires 0 <= hi && hi <= len(t) && len(t) <= MAX_TEXT && 0 <= p && p <= MAX_TEXT && len(lit) <= 64
-  ensures result ==> p + len(lit) <= hi
+// Same, ASCII case-insensitive (lit is lower case).
+fn eq_at_ci(s: str, p: usize, lit: str) -> bool
+  requires len(s) <= MAX_TEXT && p <= MAX_TEXT && len(lit) <= 64
+  ensures result ==> p + len(lit) <= len(s)
 {
-  let n: i64 = len(lit);
-  if p + n > hi {
+  let n: usize = len(lit);
+  if p + n > len(s) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n
-    invariant 0 <= k && k <= n
+    invariant k <= n
     decreases n - k
   {
-    if lower(t[p + k]) != lit[k] {
+    if lower(s[p + k]) != lit[k] {
       return false;
     }
     k = k + 1;
@@ -185,39 +237,25 @@ fn eq_at_ci(t: str, p: i64, hi: i64, lit: str) -> bool
   return true;
 }
 
-fn is_prefix_of(t: str, lo: i64, hi: i64, s: str) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result ==> hi - lo <= len(s)
-  ensures result ==> forall k in lo..hi: t[k] == s[k - lo]
+// whole.startsWith(s)
+fn is_prefix_of(s: str, whole: str) -> bool
+  requires len(whole) <= 64
+  ensures result ==> len(s) <= len(whole)
+  ensures result ==> forall k in 0..i64(len(s)): s[k] == whole[k]
 {
-  if hi - lo > len(s) {
-    return false;
-  }
-  let mut k: i64 = 0;
-  while lo + k < hi
-    invariant 0 <= k && lo + k <= hi
-    invariant forall j in lo..lo + k: t[j] == s[j - lo]
-    decreases hi - lo - k
-  {
-    if t[lo + k] != s[k] {
-      return false;
-    }
-    k = k + 1;
-  }
-  return true;
+  return len(s) <= len(whole) && eq_at(whole, 0, s);
 }
 
-fn has_byte(t: str, lo: i64, hi: i64, c: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result == (exists k in lo..hi: t[k] == c)
+fn has_byte(s: str, c: u8) -> bool
+  ensures result == (exists k in 0..i64(len(s)): u8(s[k]) == c)
 {
-  let mut p: i64 = lo;
-  while p < hi
-    invariant lo <= p && p <= hi
-    invariant forall k in lo..p: t[k] != c
-    decreases hi - p
+  let mut p: usize = 0;
+  while p < len(s)
+    invariant p <= len(s)
+    invariant forall k in 0..i64(p): u8(s[k]) != c
+    decreases len(s) - p
   {
-    if t[p] == c {
+    if s[p] == c {
       return true;
     }
     p = p + 1;
@@ -225,108 +263,108 @@ fn has_byte(t: str, lo: i64, hi: i64, c: i64) -> bool
   return false;
 }
 
-// out + t[lo..hi]
-// (every String here stays under 8 * MAX_TEXT, so the length test never fails at run time)
-fn push_sub(take out: String, t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-{
-  let mut s: String = move out;
-  if len(s) + (hi - lo) <= 8 * MAX_TEXT && is_char_boundary(t, lo) && is_char_boundary(t, hi) {
-    s = string_push_str(move s, subview(t, lo, hi));
-  }
-  return move s;
-}
-
-// s + a
+// s + a (every String here stays under 8 * MAX_TEXT, so the length test never fails at run time)
 fn append(take s: String, a: str) -> String ! alloc
 {
   let mut out: String = move s;
-  if len(out) + len(a) <= 8 * MAX_TEXT {
+  if len(out) + len(a) <= 8589934592 {
     out = string_push_str(move out, a);
   }
   return move out;
 }
 
-// t[lo..hi] as a new String
-fn sub_string(t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+fn own(s: str) -> String ! alloc
+  requires len(s) <= 8 * MAX_TEXT
 {
-  return push_sub(string_with_capacity(hi - lo), t, lo, hi);
+  let mut out: String = string_with_capacity(i64(len(s)));
+  out = append(move out, s);
+  return move out;
 }
 
-// text.split(/\r?\n/): (lo, hi) per line, a CR right before LF left out.
-fn line_bounds(t: str) -> Vec<i64> ! alloc
+// text.split(/\r?\n/): a CR right before LF is left out.
+fn line_list(t: str) -> Vec<Span> ! alloc
   requires len(t) <= MAX_TEXT
-  ensures 2 <= len(result) && len(result) % 2 == 0 && len(result) <= 2 * len(t) + 2
-  ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= len(t)
-  ensures forall k in 1..len(result): result[k - 1] <= result[k]
+  ensures 1 <= len(result) && len(result) <= len(t) + 1
 {
-  let n: i64 = len(t);
-  let mut v: Vec<i64> = vec_new::<i64>();
-  let mut lo: i64 = 0;
-  let mut i: i64 = 0;
+  let n: usize = len(t);
+  let mut v: Vec<Span> = vec_new::<Span>();
+  let mut lo: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= lo && lo <= i && i <= n
-    invariant len(v) % 2 == 0 && len(v) <= 2 * i
-    invariant forall k in 0..len(v): 0 <= v[k] && v[k] <= lo
-    invariant forall k in 1..len(v): v[k - 1] <= v[k]
+    invariant lo <= i && i <= n
+    invariant len(v) <= i
     decreases n - i
   {
     if t[i] == 10 {
-      let mut hi: i64 = i;
+      let mut hi: usize = i;
       if hi > lo && t[hi - 1] == 13 {
         hi = hi - 1;
       }
-      v = vec_push::<i64>(move v, lo);
-      v = vec_push::<i64>(move v, hi);
+      v = vec_push::<Span>(move v, Span { lo: lo, hi: hi });
       lo = i + 1;
     }
     i = i + 1;
   }
-  v = vec_push::<i64>(move v, lo);
-  v = vec_push::<i64>(move v, n);
+  v = vec_push::<Span>(move v, Span { lo: lo, hi: n });
   return move v;
 }
 
-// lines[from..to].join('\n').trimEnd(), lines with keep[k] != 0 only (keep empty = all).
-fn join_lines(t: str, lines: [i64], from: i64, to: i64, keep: [i64]) -> String ! alloc
-  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
-  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
-  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
-  requires 0 <= from && from <= to && 2 * to <= len(lines)
-  requires len(keep) == 0 || 2 * len(keep) == len(lines)
+// Line k of the list (the hand code's lines[k]).
+fn line_at(t: str, lines: Vec<Span>, k: usize) -> ref str from(t)
+  requires k < len(lines)
+  ensures len(result) <= len(t)
 {
-  let mut last: i64 = -1;
-  let mut k: i64 = from;
+  let s: ref Span = vec_get::<Span>(lines, i64(k));
+  return part(t, s.lo, s.hi);
+}
+
+// lines[..to] without the dropped ones (dropped empty = none), .join('\n').trimEnd(). size = the text's length.
+fn join_lines(size: usize, t: str, lines: Vec<Span>, to: usize, dropped: [bool]) -> String ! alloc
+  requires size <= MAX_TEXT && len(t) <= MAX_TEXT && len(lines) <= MAX_TEXT + 1
+  requires to <= len(lines)
+  requires len(dropped) == 0 || len(dropped) == len(lines)
+{
+  let mut last: Option<usize> = None;
+  let mut k: usize = 0;
   while k < to
-    invariant from <= k && k <= to
-    invariant -1 <= last && last < k
+    invariant k <= to
+    invariant is_some(last) ==> some_val(last) < k
     decreases to - k
   {
-    let lo: i64 = lines[2 * k];
-    let hi: i64 = lines[2 * k + 1];
-    if (len(keep) == 0 || keep[k] != 0) && trim_hi(t, lo, hi) > lo {
-      last = k;
+    if (len(dropped) == 0 || !dropped[k]) && len(trim_end(line_at(t, lines, k))) > 0 {
+      last = Some(k);
     }
     k = k + 1;
   }
-  let mut out: String = string_with_capacity(len(t));
+  let mut out: String = string_with_capacity(i64(size));
+  let mut end: usize = 0;
+  match last {
+    Some(l) => {
+      end = l;
+    }
+    None => {
+      return move out;
+    }
+  }
+  if end >= to {
+    return move out;
+  }
   let mut first: bool = true;
-  k = from;
-  while k <= last
-    invariant from <= k && k <= to && last < to
-    decreases last + 1 - k
+  k = 0;
+  while k <= end
+    invariant end < to && k <= end + 1
+    decreases end + 1 - k
   {
-    if len(keep) == 0 || keep[k] != 0 {
-      let lo: i64 = lines[2 * k];
-      let mut hi: i64 = lines[2 * k + 1];
-      if k == last {
-        hi = trim_hi(t, lo, hi);
-      }
+    if len(dropped) == 0 || !dropped[k] {
+      let line: ref str = line_at(t, lines, k);
       if !first {
         out = append(move out, "\n");
       }
-      out = push_sub(move out, t, lo, hi);
+      if k == end {
+        out = append(move out, trim_end(line));
+      } else {
+        out = append(move out, line);
+      }
       first = false;
     }
     k = k + 1;
@@ -335,46 +373,67 @@ fn join_lines(t: str, lines: [i64], from: i64, to: i64, keep: [i64]) -> String !
 }
 
 // ------------------------------------------------------------------ delimiters (NEXT_DELIM, REPORT_DELIM, MEMORY_DELIM)
-fn delim_text(id: i64) -> str
+fn delim_text(d: Delim) -> str
   ensures len(result) <= 17
 {
-  if id == 1 {
-    return "<<<LAIR_NEXT>>>";
+  match d {
+    Delim::Next => {
+      return "<<<LAIR_NEXT>>>";
+    }
+    Delim::Report => {
+      return "<<<LAIR_REPORT>>>";
+    }
+    Delim::Memory => {
+      return "<<<LAIR_MEMORY>>>";
+    }
   }
-  if id == 2 {
-    return "<<<LAIR_REPORT>>>";
-  }
-  return "<<<LAIR_MEMORY>>>";
 }
 
 // d.slice(3, -3)
-fn delim_name(id: i64) -> str
+fn delim_name(d: Delim) -> str
   ensures len(result) <= 11
 {
-  if id == 1 {
-    return "LAIR_NEXT";
+  match d {
+    Delim::Next => {
+      return "LAIR_NEXT";
+    }
+    Delim::Report => {
+      return "LAIR_REPORT";
+    }
+    Delim::Memory => {
+      return "LAIR_MEMORY";
+    }
   }
-  if id == 2 {
-    return "LAIR_REPORT";
-  }
-  return "LAIR_MEMORY";
 }
 
-// JUNK = (?:[^\w\s<`]|<(?!<)){0,4}: up to 4 UTF-16 units of junk, greedy (a junk unit is never the `<<` after it).
-fn junk_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures lo <= result && result <= hi
-  ensures result <= lo + 16
+// The i-th of DELIMS.
+fn delim_at(i: usize) -> Delim
 {
-  let mut p: i64 = lo;
-  let mut n: i64 = 0;
-  while p < hi
-    invariant lo <= p && p <= hi
-    invariant 0 <= n && n <= 4 && p <= lo + 4 * n
-    decreases hi - p
+  if i == 0 {
+    return Delim::Next;
+  }
+  if i == 1 {
+    return Delim::Report;
+  }
+  return Delim::Memory;
+}
+
+// JUNK = (?:[^\w\s<`]|<(?!<)){0,4}: up to 4 UTF-16 units of junk. Greedy and never ambiguous, because a junk unit is
+// never the `<<` that has to follow it.
+fn junk_end(line: str) -> usize
+  requires len(line) <= MAX_TEXT
+  ensures result <= len(line)
+  ensures result <= 16
+{
+  let mut p: usize = 0;
+  let mut n: usize = 0;
+  while p < len(line)
+    invariant p <= len(line)
+    invariant n <= 4 && p <= 4 * n
+    decreases len(line) - p
   {
-    let c: i64 = t[p];
-    let mut w: i64 = 1;
+    let c: u8 = line[p];
+    let mut w: usize = 1;
     if c >= 240 {
       w = 2;
     }
@@ -382,7 +441,7 @@ fn junk_end(t: str, lo: i64, hi: i64) -> i64
       return p;
     }
     if c == 60 {
-      if p + 1 < hi && t[p + 1] == 60 {
+      if p + 1 < len(line) && line[p + 1] == 60 {
         return p;
       }
     } else if is_word(c) || is_space(c) || c == 96 {
@@ -390,247 +449,284 @@ fn junk_end(t: str, lo: i64, hi: i64) -> i64
     }
     n = n + w;
     p = p + char_len(c);
-    if p > hi {
-      return hi;
+    if p > len(line) {
+      return len(line);
     }
   }
   return p;
 }
 
-// DELIM_LINE = ^JUNK<{3,}\s*(\w+)\s*>*$ on the trimmed line, then the name must be one of the three.
-fn delimiter_of(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures 0 <= result && result <= 3
-  ensures result > 0 ==> hi - lo >= 3 + 9
+// JUNK<{3,}\s* : where the name starts, None without three `<`.
+fn name_start(line: str) -> Option<usize>
+  requires len(line) <= MAX_TEXT
+  ensures is_some(result) ==> 3 <= some_val(result) && some_val(result) <= len(line)
 {
-  let mut p: i64 = junk_end(t, lo, hi);
-  let s: i64 = p;
-  while p < hi && t[p] == 60
-    invariant s <= p && p <= hi
-    decreases hi - p
+  let mut p: usize = junk_end(line);
+  let s: usize = p;
+  while p < len(line) && line[p] == 60
+    invariant s <= p && p <= len(line)
+    decreases len(line) - p
   {
     p = p + 1;
   }
   if p - s < 3 {
-    return 0;
+    return None;
   }
-  p = trim_lo(t, p, hi);
-  let ns: i64 = p;
-  while p < hi && is_word(t[p])
-    invariant ns <= p && p <= hi
-    decreases hi - p
+  return Some(skip_space(line, p));
+}
+
+// \w* from p: its end.
+fn word_end(line: str, p: usize) -> usize
+  requires p <= len(line)
+  ensures p <= result && result <= len(line)
+{
+  let mut q: usize = p;
+  while q < len(line) && is_word(line[q])
+    invariant p <= q && q <= len(line)
+    decreases len(line) - q
   {
-    p = p + 1;
+    q = q + 1;
   }
-  let ne: i64 = p;
-  if ne == ns {
-    return 0;
-  }
-  p = trim_lo(t, p, hi);
-  while p < hi && t[p] == 62
-    invariant ne <= p && p <= hi
-    decreases hi - p
-  {
-    p = p + 1;
-  }
-  if p != hi {
-    return 0;
-  }
-  let mut id: i64 = 1;
-  while id <= 3
-    invariant 1 <= id && id <= 4
-    decreases 4 - id
-  {
-    let name: str = delim_name(id);
-    if ne - ns == len(name) && len(name) >= 9 && eq_at(t, ns, ne, name) {
-      return id;
+  return q;
+}
+
+// DELIM_LINE = ^JUNK<{3,}\s*(\w+)\s*>*$ on the trimmed line, then the name must be one of the three.
+fn delimiter_of(line: str) -> Option<Delim>
+  requires len(line) <= MAX_TEXT
+  ensures is_some(result) ==> len(line) >= 3
+{
+  let mut ns: usize = 0;
+  match name_start(line) {
+    Some(p) => {
+      ns = p;
     }
-    id = id + 1;
+    None => {
+      return None;
+    }
   }
-  return 0;
+  if ns > len(line) {
+    return None;
+  }
+  let ne: usize = word_end(line, ns);
+  if ne == ns {
+    return None;
+  }
+  let mut p: usize = skip_space(line, ne);
+  while p < len(line) && line[p] == 62
+    invariant ne <= p && p <= len(line)
+    decreases len(line) - p
+  {
+    p = p + 1;
+  }
+  if p != len(line) {
+    return None;
+  }
+  let name: ref str = part(line, ns, ne);
+  let mut i: usize = 0;
+  while i < 3
+    invariant i <= 3
+    decreases 3 - i
+  {
+    let want: str = delim_name(delim_at(i));
+    if string_eq(name, want) {
+      if len(line) >= 3 {
+        return Some(delim_at(i));
+      }
+    }
+    i = i + 1;
+  }
+  return None;
 }
 
 // A delimiter's start, or DELIM_PART = ^JUNK<{3,}\s*(\w*)$ with a name that starts with the word part.
-fn is_delimiter_prefix(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+fn is_delimiter_prefix(line: str) -> bool
+  requires len(line) <= MAX_TEXT
 {
-  let mut id: i64 = 1;
-  while id <= 3
-    invariant 1 <= id && id <= 4
-    decreases 4 - id
+  let mut i: usize = 0;
+  while i < 3
+    invariant i <= 3
+    decreases 3 - i
   {
-    let d: str = delim_text(id);
-    if is_prefix_of(t, lo, hi, d) {
+    let full: str = delim_text(delim_at(i));
+    if is_prefix_of(line, full) {
       return true;
     }
-    id = id + 1;
+    i = i + 1;
   }
-  let mut p: i64 = junk_end(t, lo, hi);
-  let s: i64 = p;
-  while p < hi && t[p] == 60
-    invariant s <= p && p <= hi
-    decreases hi - p
-  {
-    p = p + 1;
+  let mut ns: usize = 0;
+  match name_start(line) {
+    Some(p) => {
+      ns = p;
+    }
+    None => {
+      return false;
+    }
   }
-  if p - s < 3 {
+  if ns > len(line) || word_end(line, ns) != len(line) {
     return false;
   }
-  p = trim_lo(t, p, hi);
-  let ns: i64 = p;
-  while p < hi && is_word(t[p])
-    invariant ns <= p && p <= hi
-    decreases hi - p
+  let word: ref str = tail(line, ns);
+  i = 0;
+  while i < 3
+    invariant i <= 3
+    decreases 3 - i
   {
-    p = p + 1;
-  }
-  if p != hi {
-    return false;
-  }
-  id = 1;
-  while id <= 3
-    invariant 1 <= id && id <= 4
-    decreases 4 - id
-  {
-    let name: str = delim_name(id);
-    if is_prefix_of(t, ns, p, name) {
+    let want: str = delim_name(delim_at(i));
+    if is_prefix_of(word, want) {
       return true;
     }
-    id = id + 1;
+    i = i + 1;
   }
   return false;
 }
 
-// /^(`{3,}|~{3,})/ on the trimmed line: the run length, 0 when it is not a fence.
-fn fence_run(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result == 0 || (3 <= result && result <= hi - lo)
-  ensures result > 0 ==> (t[lo] == 96 || t[lo] == 126)
-  ensures result > 0 ==> forall k in lo..lo + result: t[k] == t[lo]
+// /^(`{3,}|~{3,})/ on the trimmed line: the fence it opens.
+fn fence_of(line: str) -> Option<Fence>
+  ensures is_some(result) ==> 3 <= some_val(result).run && some_val(result).run <= len(line)
+  ensures is_some(result) ==> (some_val(result).mark == 96 || some_val(result).mark == 126)
 {
-  if lo >= hi {
-    return 0;
+  if len(line) == 0 {
+    return None;
   }
-  let c: i64 = t[lo];
+  let z: usize = 0;
+  let c: u8 = line[z];
   if c != 96 && c != 126 {
-    return 0;
+    return None;
   }
-  let mut p: i64 = lo;
-  while p < hi && t[p] == c
-    invariant lo <= p && p <= hi
-    invariant forall k in lo..p: t[k] == c
-    decreases hi - p
+  let mut p: usize = 0;
+  while p < len(line) && line[p] == c
+    invariant p <= len(line)
+    decreases len(line) - p
   {
     p = p + 1;
   }
-  if p - lo < 3 {
-    return 0;
+  if p < 3 {
+    return None;
   }
-  return p - lo;
+  return Some(Fence { mark: c, run: p });
+}
+
+// The open fence after a fence line f (the trimmed line has size bytes): it opens one, and closes only a bare fence
+// line of the same char that is at least as long.
+fn fence_after(open: Option<Fence>, f: Fence, size: usize) -> Option<Fence>
+  ensures !is_some(open) ==> is_some(result)
+{
+  match open {
+    None => {
+      return Some(f);
+    }
+    Some(o) => {
+      if f.mark == o.mark && f.run >= o.run && f.run == size {
+        return None;
+      }
+      return Some(Fence { mark: o.mark, run: o.run });
+    }
+  }
 }
 
 // Delimiter lines outside code fences, and whether a fence is still open at the end.
-fn scan(t: str, lines: [i64]) -> Scan ! alloc
-  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
-  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
-  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
-  ensures len(result.marks) % 2 == 0 && len(result.marks) <= len(lines)
-  ensures forall j in 0..len(result.marks): (j % 2 == 0 ==> 0 <= result.marks[j] && 2 * result.marks[j] < len(lines))
-  ensures forall j in 0..len(result.marks): (j % 2 == 1 ==> 1 <= result.marks[j] && result.marks[j] <= 3)
-  ensures forall j in 2..len(result.marks): (j % 2 == 0 ==> result.marks[j - 2] < result.marks[j])
+fn scan(t: str, lines: Vec<Span>) -> Scan ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) <= MAX_TEXT + 1
+  ensures len(result.marks) <= len(lines)
+  ensures forall j in 0..len(result.marks): 0 <= result.marks[j].at && result.marks[j].at < len(lines)
+  ensures forall j in 1..len(result.marks): result.marks[j - 1].at < result.marks[j].at
 {
-  let n: i64 = len(lines) / 2;
-  let mut marks: Vec<i64> = vec_new::<i64>();
-  let mut fence_c: i64 = 0;
-  let mut fence_n: i64 = 0;
-  let mut k: i64 = 0;
-  while k < n
-    invariant 0 <= k && k <= n
-    invariant len(marks) % 2 == 0 && len(marks) <= 2 * k
-    invariant forall j in 0..len(marks): (j % 2 == 0 ==> 0 <= marks[j] && marks[j] < k)
-    invariant forall j in 0..len(marks): (j % 2 == 1 ==> 1 <= marks[j] && marks[j] <= 3)
-    invariant forall j in 2..len(marks): (j % 2 == 0 ==> marks[j - 2] < marks[j])
-    decreases n - k
+  let mut marks: Vec<Mark> = vec_new::<Mark>();
+  let mut open: Option<Fence> = None;
+  let mut k: usize = 0;
+  while k < len(lines)
+    invariant k <= len(lines)
+    invariant len(marks) <= k
+    invariant forall j in 0..len(marks): 0 <= marks[j].at && marks[j].at < k
+    invariant forall j in 1..len(marks): marks[j - 1].at < marks[j].at
+    decreases len(lines) - k
   {
-    let lo: i64 = trim_lo(t, lines[2 * k], lines[2 * k + 1]);
-    let hi: i64 = trim_hi(t, lo, lines[2 * k + 1]);
-    let r: i64 = fence_run(t, lo, hi);
-    if r > 0 {
-      if fence_n == 0 {
-        fence_c = t[lo];
-        fence_n = r;
-      } else if t[lo] == fence_c && r >= fence_n && lo + r == hi {
-        fence_n = 0;
+    let line: ref str = trim(line_at(t, lines, k));
+    match fence_of(line) {
+      Some(f) => {
+        open = fence_after(open, f, len(line));
       }
-    } else if fence_n == 0 {
-      let d: i64 = delimiter_of(t, lo, hi);
-      if d > 0 {
-        marks = vec_push::<i64>(move marks, k);
-        marks = vec_push::<i64>(move marks, d);
+      None => {
+        if !is_open(open) {
+          match delimiter_of(line) {
+            Some(d) => {
+              marks = vec_push::<Mark>(move marks, Mark { at: k, delimiter: d });
+            }
+            None => {}
+          }
+        }
       }
     }
     k = k + 1;
   }
-  return Scan { marks: move marks, fenced: fence_n > 0 };
+  return Scan { marks: move marks, fenced: is_open(open) };
+}
+
+// open.is_some() (is_some is contract-only, LMAPAAS-L1)
+fn is_open(open: Option<Fence>) -> bool
+  ensures result == is_some(open)
+{
+  match open {
+    Some(o) => {
+      return true;
+    }
+    None => {
+      return false;
+    }
+  }
 }
 
 // ------------------------------------------------------------------ visibleReply
 // PLAN_MARKS.includes(trimmed)
-fn is_plan_mark(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures result ==> (hi - lo == 6 || hi - lo == 7) && t[lo] == 60
+fn is_plan_mark(line: str) -> bool
 {
-  return (hi - lo == 6 && eq_at(t, lo, hi, "<plan>")) || (hi - lo == 7 && eq_at(t, lo, hi, "</plan>"));
+  return string_eq(line, "<plan>") || string_eq(line, "</plan>");
 }
 
-// trimmed.length > 1 && PLAN_MARKS.some(mark => mark.startsWith(trimmed))
-fn is_plan_prefix(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result ==> 2 <= hi - lo && hi - lo <= 7 && t[lo] == 60
+// trimmed.length > 1 && PLAN_MARKS.some(mark => mark.startsWith(trimmed)) (a prefix of an ASCII mark is ASCII, so
+// bytes count as units here)
+fn is_plan_prefix(line: str) -> bool
+  ensures result ==> 2 <= len(line) && len(line) <= 7
 {
-  return hi - lo > 1 && (is_prefix_of(t, lo, hi, "<plan>") || is_prefix_of(t, lo, hi, "</plan>"));
+  return len(line) > 1 && (is_prefix_of(line, "<plan>") || is_prefix_of(line, "</plan>"));
 }
 
 fn without_plan_marks(t: str, streaming: bool) -> String ! alloc
   requires len(t) <= MAX_TEXT
 {
-  if !has_byte(t, 0, len(t), 60) {
-    return sub_string(t, 0, len(t));
+  if !has_byte(t, 60) {
+    return own(t);
   }
-  let lines: Vec<i64> = line_bounds(t);
-  let n: i64 = len(lines) / 2;
-  let mut out: String = string_with_capacity(len(t));
+  let lines: Vec<Span> = line_list(t);
+  let n: usize = len(lines);
+  let mut out: String = string_with_capacity(i64(len(t)));
   let mut changed: bool = false;
   let mut first: bool = true;
-  let mut fence_c: i64 = 0;
-  let mut fence_n: i64 = 0;
-  let mut k: i64 = 0;
+  let mut open: Option<Fence> = None;
+  let mut k: usize = 0;
   while k < n
-    invariant 0 <= k && k <= n
+    invariant n == len(lines)
+    invariant k <= n
     decreases n - k
   {
-    let lo: i64 = vec_get::<i64>(lines, 2 * k);
-    let hi: i64 = vec_get::<i64>(lines, 2 * k + 1);
-    let tl: i64 = trim_lo(t, lo, hi);
-    let th: i64 = trim_hi(t, tl, hi);
-    let r: i64 = fence_run(t, tl, th);
+    let line: ref str = trim(line_at(t, lines, k));
     let mut keep: bool = true;
-    if r > 0 {
-      if fence_n == 0 {
-        fence_c = t[tl];
-        fence_n = r;
-      } else if t[tl] == fence_c && r >= fence_n && tl + r == th {
-        fence_n = 0;
+    match fence_of(line) {
+      Some(f) => {
+        open = fence_after(open, f, len(line));
       }
-    } else if fence_n == 0 && (is_plan_mark(t, tl, th) || (streaming && k == n - 1 && is_plan_prefix(t, tl, th))) {
-      changed = true;
-      keep = false;
+      None => {
+        if !is_open(open) && (is_plan_mark(line) || (streaming && k == n - 1 && is_plan_prefix(line))) {
+          changed = true;
+          keep = false;
+        }
+      }
     }
     if keep {
       if !first {
         out = append(move out, "\n");
       }
-      out = push_sub(move out, t, lo, hi);
+      out = append(move out, line_at(t, lines, k));
       first = false;
     }
     k = k + 1;
@@ -638,25 +734,27 @@ fn without_plan_marks(t: str, streaming: bool) -> String ! alloc
   if changed {
     return move out;
   }
-  return sub_string(t, 0, len(t));
+  return own(t);
 }
 
 fn visible_blocks(t: str, streaming: bool) -> String ! alloc
   requires len(t) <= MAX_TEXT
 {
-  let lines: Vec<i64> = line_bounds(t);
-  let n: i64 = len(lines) / 2;
+  let lines: Vec<Span> = line_list(t);
+  let n: usize = len(lines);
   let sc: Scan = scan(t, lines);
-  let all: Vec<i64> = vec_new::<i64>();
+  let all: Vec<bool> = vec_new::<bool>();
   if len(sc.marks) > 0 {
-    return join_lines(t, lines, 0, vec_get::<i64>(sc.marks, 0), all);
+    let m: ref Mark = vec_get::<Mark>(sc.marks, 0);
+    if m.at <= n {
+      return join_lines(len(t), t, lines, m.at, all);
+    }
   }
-  let lo: i64 = trim_lo(t, vec_get::<i64>(lines, 2 * n - 2), vec_get::<i64>(lines, 2 * n - 1));
-  let hi: i64 = trim_hi(t, lo, vec_get::<i64>(lines, 2 * n - 1));
-  if streaming && !sc.fenced && hi > lo && is_delimiter_prefix(t, lo, hi) {
-    return join_lines(t, lines, 0, n - 1, all);
+  let line: ref str = trim(line_at(t, lines, n - 1));
+  if streaming && !sc.fenced && len(line) > 0 && is_delimiter_prefix(line) {
+    return join_lines(len(t), t, lines, n - 1, all);
   }
-  return sub_string(t, 0, len(t));
+  return own(t);
 }
 
 pub fn visible_reply(t: str, streaming: bool) -> String ! alloc
@@ -671,185 +769,186 @@ pub fn visible_reply(t: str, streaming: bool) -> String ! alloc
 
 // ------------------------------------------------------------------ chip block
 // One of [-*•·▪◦] at p: its byte length, else 0.
-fn bullet_len(t: str, p: i64, hi: i64) -> i64
-  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures 0 <= result && result <= hi - p && result <= 3
+fn bullet_len(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures result <= len(s) - p && result <= 3
 {
-  if p >= hi {
+  if p >= len(s) {
     return 0;
   }
-  let c: i64 = t[p];
+  let c: u8 = s[p];
   if c == 45 || c == 42 {
     return 1;
   }
-  if eq_at(t, p, hi, "•") || eq_at(t, p, hi, "▪") || eq_at(t, p, hi, "◦") {
+  if eq_at(s, p, "•") || eq_at(s, p, "▪") || eq_at(s, p, "◦") {
     return 3;
   }
-  if eq_at(t, p, hi, "·") {
+  if eq_at(s, p, "·") {
     return 2;
   }
   return 0;
 }
 
-// \d+[.)]\s+ at p: its end, else p.
-fn number_end(t: str, p: i64, hi: i64) -> i64
-  requires 0 <= p && p <= hi && hi <= len(t)
-  ensures p == result || (p + 3 <= result && result <= hi)
+// \d+[.)]\s+ at the start: its end.
+fn number_end(s: str) -> Option<usize>
+  ensures is_some(result) ==> 3 <= some_val(result) && some_val(result) <= len(s)
 {
-  let mut q: i64 = p;
-  while q < hi && t[q] >= 48 && t[q] <= 57
-    invariant p <= q && q <= hi
-    decreases hi - q
+  let mut q: usize = 0;
+  while q < len(s) && s[q] >= 48 && s[q] <= 57
+    invariant q <= len(s)
+    decreases len(s) - q
   {
     q = q + 1;
   }
-  if q == p || q >= hi || (t[q] != 46 && t[q] != 41) {
-    return p;
+  if q == 0 || q >= len(s) || (s[q] != 46 && s[q] != 41) {
+    return None;
   }
   q = q + 1;
-  if q >= hi || !is_space(t[q]) {
-    return p;
+  if q >= len(s) || !is_space(s[q]) {
+    return None;
   }
-  return trim_lo(t, q, hi);
+  return Some(skip_space(s, q));
 }
 
-// /^(?:[-*•·▪◦]+\s*|\d+[.)]\s+)/
-fn chip_bullet_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures lo <= result && result <= hi
+// /^(?:[-*•·▪◦]+\s*|\d+[.)]\s+)/: the length of the match, 0 without one.
+fn chip_bullet_end(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
 {
-  let mut p: i64 = lo;
-  let mut w: i64 = bullet_len(t, p, hi);
+  let mut p: usize = 0;
+  let mut w: usize = bullet_len(s, p);
   if w > 0 {
     while w > 0
-      invariant lo <= p && 0 <= w && p + w <= hi
-      decreases hi - p
+      invariant p <= len(s) && w <= len(s) - p
+      decreases len(s) - p
     {
       p = p + w;
-      w = bullet_len(t, p, hi);
+      w = bullet_len(s, p);
     }
-    return trim_lo(t, p, hi);
+    return skip_space(s, p);
   }
-  return number_end(t, lo, hi);
+  match number_end(s) {
+    Some(e) => {
+      return e;
+    }
+    None => {
+      return 0;
+    }
+  }
 }
 
 // ^["'“‘「『]: its byte length, else 0.
-fn open_quote_len(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures 0 <= result && result <= hi - lo
+fn open_quote_len(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
 {
-  if lo >= hi {
+  if len(s) == 0 {
     return 0;
   }
-  if t[lo] == 34 || t[lo] == 39 {
+  let z: usize = 0;
+  let c: u8 = s[z];
+  if c == 34 || c == 39 {
     return 1;
   }
-  if eq_at(t, lo, hi, "“") || eq_at(t, lo, hi, "‘") || eq_at(t, lo, hi, "「") || eq_at(t, lo, hi, "『") {
+  if eq_at(s, 0, "“") || eq_at(s, 0, "‘") || eq_at(s, 0, "「") || eq_at(s, 0, "『") {
     return 3;
   }
   return 0;
 }
 
 // ["'”’」』]$: its byte length, else 0.
-fn close_quote_len(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures 0 <= result && result <= hi - lo
+fn close_quote_len(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
 {
-  if lo >= hi {
+  let n: usize = len(s);
+  if n == 0 {
     return 0;
   }
-  if t[hi - 1] == 34 || t[hi - 1] == 39 {
+  let c: u8 = s[n - 1];
+  if c == 34 || c == 39 {
     return 1;
   }
-  let p: i64 = hi - 3;
-  if p >= lo && (eq_at(t, p, hi, "”") || eq_at(t, p, hi, "’") || eq_at(t, p, hi, "」") || eq_at(t, p, hi, "』")) {
+  if n >= 3 && (eq_at(s, n - 3, "”") || eq_at(s, n - 3, "’") || eq_at(s, n - 3, "」") || eq_at(s, n - 3, "』")) {
     return 3;
   }
   return 0;
 }
 
 // /^#{1,6}\s/
-fn is_heading(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result ==> hi - lo >= 2 && t[lo] == 35
+fn is_heading(s: str) -> bool
+  ensures result ==> len(s) >= 2 && s[0] == 35
 {
-  let mut p: i64 = lo;
-  while p < hi && t[p] == 35
-    invariant lo <= p && p <= hi
-    invariant forall k in lo..p: t[k] == 35
-    decreases hi - p
+  let mut p: usize = 0;
+  while p < len(s) && s[p] == 35
+    invariant p <= len(s)
+    invariant forall k in 0..i64(p): s[k] == 35
+    decreases len(s) - p
   {
     p = p + 1;
   }
-  return p > lo && p - lo <= 6 && p < hi && is_space(t[p]);
+  return p > 0 && p <= 6 && p < len(s) && is_space(s[p]);
 }
 
-// <\/?br\s*\/?> (case-insensitive) at p: its end, else -1.
-fn br_end(t: str, p: i64, hi: i64) -> i64
-  requires 0 <= p && p < hi && hi <= len(t)
-  ensures result == -1 || (p + 4 <= result && result <= hi)
+// <\/?br\s*\/?> (case-insensitive) at p: its end.
+fn br_end(s: str, p: usize) -> Option<usize>
+  requires p < len(s) && len(s) <= MAX_TEXT
+  ensures is_some(result) ==> p + 4 <= some_val(result) && some_val(result) <= len(s)
 {
-  let mut q: i64 = p + 1;
-  if q < hi && t[q] == 47 {
+  let mut q: usize = p + 1;
+  if q < len(s) && s[q] == 47 {
     q = q + 1;
   }
-  if q + 1 >= hi || lower(t[q]) != 98 || lower(t[q + 1]) != 114 {
-    return -1;
+  if q + 1 >= len(s) || lower(s[q]) != 98 || lower(s[q + 1]) != 114 {
+    return None;
   }
-  q = trim_lo(t, q + 2, hi);
-  if q < hi && t[q] == 47 {
+  q = skip_space(s, q + 2);
+  if q < len(s) && s[q] == 47 {
     q = q + 1;
   }
-  if q < hi && t[q] == 62 {
-    return q + 1;
+  if q < len(s) && s[q] == 62 {
+    return Some(q + 1);
   }
-  return -1;
+  return None;
 }
 
 // original.replace(/<\/?br\s*\/?>/gi, ' ')
-fn without_br(t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+fn without_br(line: str) -> String ! alloc
+  requires len(line) <= MAX_TEXT
 {
-  let mut out: String = string_with_capacity(hi - lo);
-  let mut s: i64 = lo;
-  let mut p: i64 = lo;
-  while p < hi
-    invariant lo <= s && s <= p && p <= hi
-    decreases hi - p
+  let mut out: String = string_with_capacity(i64(len(line)));
+  let mut s: usize = 0;
+  let mut p: usize = 0;
+  while p < len(line)
+    invariant s <= p && p <= len(line)
+    decreases len(line) - p
   {
-    if t[p] == 60 {
-      let e: i64 = br_end(t, p, hi);
-      if e > 0 {
-        out = push_sub(move out, t, s, p);
-        out = append(move out, " ");
-        p = e;
-        s = e;
-        continue;
+    if line[p] == 60 {
+      match br_end(line, p) {
+        Some(e) => {
+          out = append(move out, part(line, s, p));
+          out = append(move out, " ");
+          p = e;
+          s = e;
+          continue;
+        }
+        None => {}
       }
     }
     p = p + 1;
   }
-  out = push_sub(move out, t, s, hi);
+  out = append(move out, tail(line, s));
   return move out;
 }
 
-// a == t[lo..hi]
-fn same_text(a: str, t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
-  ensures result ==> len(a) == hi - lo
-{
-  return len(a) == hi - lo && is_prefix_of(t, lo, hi, a);
-}
-
-fn has_item(items: Vec<String>, t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t)
+fn has_item(items: Vec<String>, s: str) -> bool
 {
   let mut k: i64 = 0;
   while k < len(items)
     invariant 0 <= k && k <= len(items)
     decreases len(items) - k
   {
-    if same_text(vec_get::<String>(items, k), t, lo, hi) {
+    if string_eq(vec_get::<String>(items, k), s) {
       return true;
     }
     k = k + 1;
@@ -857,31 +956,28 @@ fn has_item(items: Vec<String>, t: str, lo: i64, hi: i64) -> bool
   return false;
 }
 
-fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
-  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
-  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
-  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
-  requires 0 <= from && from <= to && 2 * to <= len(lines)
+fn chip_block(t: str, lines: Vec<Span>, from: usize, to: usize) -> Chips ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) <= MAX_TEXT + 1
+  requires from <= to && to <= len(lines)
   ensures from <= result.end && result.end <= to
   ensures len(result.items) <= 3
   ensures len(result.items) > 0 ==> result.end > from
 {
   let mut items: Vec<String> = vec_new::<String>();
-  let mut end: i64 = from;
-  let mut k: i64 = from;
+  let mut end: usize = from;
+  let mut k: usize = from;
   let mut bulleted: bool = false;
   let mut gap: bool = false;
-  let mut count: i64 = 0;
+  let mut count: usize = 0;
   while k < to
     invariant from <= k && k <= to && from <= end && end <= k
     invariant len(items) <= k - from
-    invariant 0 <= count && count <= k - from
+    invariant count <= k - from
     invariant len(items) > 0 ==> end > from
     decreases to - k
   {
-    let lo: i64 = trim_lo(t, lines[2 * k], lines[2 * k + 1]);
-    let hi: i64 = trim_hi(t, lo, lines[2 * k + 1]);
-    if lo == hi {
+    let line: ref str = trim(line_at(t, lines, k));
+    if len(line) == 0 {
       if len(items) > 0 {
         if !bulleted || count >= 3 {
           break;
@@ -891,42 +987,41 @@ fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
       k = k + 1;
       continue;
     }
-    if gap && chip_bullet_end(t, lo, hi) == lo {
+    if gap && chip_bullet_end(line) == 0 {
       break;
     }
     gap = false;
-    let raw: String = without_br(t, lo, hi);
-    if len(raw) > MAX_TEXT {
+    let unbroken: String = without_br(line);
+    if len(unbroken) > MAX_TEXT {
       break;
     }
-    let rn: i64 = len(raw);
-    let rl: i64 = trim_lo(raw, 0, rn);
-    let rh: i64 = trim_hi(raw, rl, rn);
-    if rl == rh {
+    let raw: ref str = trim(unbroken);
+    if len(raw) == 0 {
       if len(items) > 0 {
         end = k + 1;
       }
       k = k + 1;
       continue;
     }
-    let p: i64 = chip_bullet_end(raw, rl, rh);
+    let p: usize = chip_bullet_end(raw);
     if len(items) == 0 {
-      bulleted = p > rl;
+      bulleted = p > 0;
     }
-    let mut ql: i64 = p + open_quote_len(raw, p, rh);
-    let mut qh: i64 = rh;
-    let c: i64 = close_quote_len(raw, p, rh);
-    if c > 0 && rh - c >= ql {
-      qh = rh - c;
+    let rest: ref str = tail(raw, p);
+    let ql: usize = open_quote_len(rest);
+    let mut qh: usize = len(rest);
+    let c: usize = close_quote_len(rest);
+    if c > 0 && c <= qh && qh - c >= ql {
+      qh = qh - c;
     }
-    ql = trim_lo(raw, ql, qh);
-    qh = trim_hi(raw, ql, qh);
-    if ql == qh || units(raw, ql, qh) > 60 || has_byte(raw, ql, qh, 96) || is_heading(raw, ql, qh) {
+    let quoted: ref str = part(rest, ql, qh);
+    let chip: ref str = trim(quoted);
+    if len(chip) == 0 || units(chip) > 60 || has_byte(chip, 96) || is_heading(chip) {
       break;
     }
     count = count + 1;
-    if !has_item(items, raw, ql, qh) {
-      items = vec_push::<String>(move items, sub_string(raw, ql, qh));
+    if !has_item(items, chip) {
+      items = vec_push::<String>(move items, own(chip));
     }
     end = k + 1;
     k = k + 1;
@@ -936,171 +1031,237 @@ fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
 }
 
 // ------------------------------------------------------------------ report block (REPORT_HEADINGS ko + en)
-// Label k (0..5: ko verified, unverified, remaining, en verified, unverified, remaining) has label_words(k) words.
-fn label_words(k: i64) -> i64
-  ensures 1 <= result && result <= 3
+// The i-th report field.
+fn field_at(i: usize) -> Field
 {
-  if k == 1 {
-    return 3;
+  if i == 0 {
+    return Field::Verified;
   }
-  if k == 2 || k == 4 {
-    return 2;
+  if i == 1 {
+    return Field::Unverified;
   }
-  return 1;
+  return Field::Remaining;
 }
 
-// Word w of label k. English words are lower case (the label regex has the i flag).
-fn label_word(k: i64, w: i64) -> str
+// The number of words in a heading.
+fn label_words(field: Field, english: bool) -> usize
+  ensures 1 <= result && result <= 3
+{
+  match field {
+    Field::Verified => {
+      return 1;
+    }
+    Field::Unverified => {
+      if english {
+        return 2;
+      }
+      return 3;
+    }
+    Field::Remaining => {
+      if english {
+        return 1;
+      }
+      return 2;
+    }
+  }
+}
+
+// Word w of a heading. English words are lower case (the label regex has the i flag).
+fn label_word(field: Field, english: bool, w: usize) -> str
   ensures len(result) <= 9
 {
-  if k == 0 && w == 0 {
-    return "확인함";
+  match field {
+    Field::Verified => {
+      if english {
+        return "verified";
+      }
+      return "확인함";
+    }
+    Field::Unverified => {
+      if english {
+        if w == 0 {
+          return "not";
+        }
+        return "verified";
+      }
+      if w == 0 {
+        return "확인";
+      }
+      if w == 1 {
+        return "못";
+      }
+      return "함";
+    }
+    Field::Remaining => {
+      if english {
+        return "remaining";
+      }
+      if w == 0 {
+        return "남은";
+      }
+      return "일";
+    }
   }
-  if k == 1 && w == 0 {
-    return "확인";
-  }
-  if k == 1 && w == 1 {
-    return "못";
-  }
-  if k == 1 && w == 2 {
-    return "함";
-  }
-  if k == 2 && w == 0 {
-    return "남은";
-  }
-  if k == 2 && w == 1 {
-    return "일";
-  }
-  if k == 3 && w == 0 {
-    return "verified";
-  }
-  if k == 4 && w == 0 {
-    return "not";
-  }
-  if k == 4 && w == 1 {
-    return "verified";
-  }
-  return "remaining";
 }
 
 // (?:\*\*|__)? at p
-fn bold_end(t: str, p: i64, hi: i64) -> i64
-  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures result == p || (result == p + 2 && result <= hi)
+fn bold_end(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures result == p || (result == p + 2 && result <= len(s))
 {
-  if eq_at(t, p, hi, "**") || eq_at(t, p, hi, "__") {
+  if eq_at(s, p, "**") || eq_at(s, p, "__") {
     return p + 2;
   }
   return p;
 }
 
-// [:：] at p: its end, else -1.
-fn colon_end(t: str, p: i64, hi: i64) -> i64
-  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures result == -1 || (p < result && result <= hi && result <= p + 3)
+// \s*(?:\*\*|__)?\s*
+fn around_bold(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures p <= result && result <= len(s)
 {
-  if p < hi && t[p] == 58 {
-    return p + 1;
-  }
-  if eq_at(t, p, hi, "：") {
-    return p + 3;
-  }
-  return -1;
+  return skip_space(s, bold_end(s, skip_space(s, p)));
 }
 
-// label(word) = ^(?:\*\*|__)?\s*W1\s*W2..\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s* (i): the match end, else -1.
-fn label_end(t: str, lo: i64, hi: i64, k: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures result == -1 || (lo < result && result <= hi)
+// [:：] at p: its end.
+fn colon_end(s: str, p: usize) -> Option<usize>
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures is_some(result) ==> p < some_val(result) && some_val(result) <= len(s) && some_val(result) <= p + 3
 {
-  let mut p: i64 = trim_lo(t, bold_end(t, lo, hi), hi);
-  let mut w: i64 = 0;
-  let nw: i64 = label_words(k);
+  if p < len(s) && s[p] == 58 {
+    return Some(p + 1);
+  }
+  if eq_at(s, p, "：") {
+    return Some(p + 3);
+  }
+  return None;
+}
+
+// label(word) = ^(?:\*\*|__)?\s*W1\s*W2..\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s* (i) in one language: the match end.
+fn label_in(s: str, field: Field, english: bool) -> Option<usize>
+  requires len(s) <= MAX_TEXT
+  ensures is_some(result) ==> 0 < some_val(result) && some_val(result) <= len(s)
+{
+  let mut p: usize = skip_space(s, bold_end(s, 0));
+  let mut w: usize = 0;
+  let nw: usize = label_words(field, english);
   while w < nw
-    invariant 0 <= w && w <= nw && lo <= p && p <= hi
+    invariant w <= nw && p <= len(s)
     decreases nw - w
   {
-    let word: str = label_word(k, w);
+    let word: str = label_word(field, english, w);
     if w > 0 {
-      p = trim_lo(t, p, hi);
+      p = skip_space(s, p);
     }
-    if !eq_at_ci(t, p, hi, word) {
-      return -1;
+    if !eq_at_ci(s, p, word) {
+      return None;
     }
     p = p + len(word);
     w = w + 1;
   }
-  p = trim_lo(t, bold_end(t, trim_lo(t, p, hi), hi), hi);
-  p = colon_end(t, p, hi);
-  if p < 0 {
-    return -1;
+  match colon_end(s, around_bold(s, p)) {
+    Some(e) => {
+      return Some(around_bold(s, e));
+    }
+    None => {
+      return None;
+    }
   }
-  return trim_lo(t, bold_end(t, trim_lo(t, p, hi), hi), hi);
 }
 
-// /^(?:[-*•·▪◦]\s+|\d+[.)]\s+)/
-fn report_bullet_end(t: str, lo: i64, hi: i64) -> i64
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures lo <= result && result <= hi
+// The field's heading in either language (the two never both match).
+fn label_end(s: str, field: Field) -> Option<usize>
+  requires len(s) <= MAX_TEXT
+  ensures is_some(result) ==> 0 < some_val(result) && some_val(result) <= len(s)
 {
-  let w: i64 = bullet_len(t, lo, hi);
-  if w > 0 {
-    if lo + w < hi && is_space(t[lo + w]) {
-      return trim_lo(t, lo + w, hi);
+  match label_in(s, field, false) {
+    Some(e) => {
+      return Some(e);
     }
-    return lo;
+    None => {
+      return label_in(s, field, true);
+    }
   }
-  return number_end(t, lo, hi);
+}
+
+// /^(?:[-*•·▪◦]\s+|\d+[.)]\s+)/: the length of the match, 0 without one.
+fn report_bullet_end(s: str) -> usize
+  requires len(s) <= MAX_TEXT
+  ensures result <= len(s)
+{
+  let w: usize = bullet_len(s, 0);
+  if w > 0 {
+    if w < len(s) && is_space(s[w]) {
+      return skip_space(s, w);
+    }
+    return 0;
+  }
+  match number_end(s) {
+    Some(e) => {
+      return e;
+    }
+    None => {
+      return 0;
+    }
+  }
 }
 
 // `.` stops at a line terminator: CR, U+2028, U+2029 (LF never reaches a line).
-fn is_terminator(t: str, p: i64, hi: i64) -> bool
-  requires 0 <= p && p < hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures t[p] == 13 ==> result
+fn is_terminator(s: str, p: usize) -> bool
+  requires p < len(s) && len(s) <= MAX_TEXT
+  ensures s[p] == 13 ==> result
 {
   // U+2028 / U+2029 = E2 80 A8 / E2 80 A9
-  return t[p] == 13 || (p + 2 < hi && t[p] == 226 && t[p + 1] == 128 && (t[p + 2] == 168 || t[p + 2] == 169));
+  return s[p] == 13 || (p + 2 < len(s) && s[p] == 226 && s[p + 1] == 128 && (s[p + 2] == 168 || s[p + 2] == 169));
+}
+
+// The closing `**` of a `**` at p, with at least one char between and no line terminator.
+fn bold_close(s: str, p: usize) -> Option<usize>
+  requires len(s) <= MAX_TEXT && p + 2 <= len(s)
+  ensures is_some(result) ==> p + 2 < some_val(result) && some_val(result) + 2 <= len(s)
+{
+  let mut q: usize = p + 2;
+  while q < len(s)
+    invariant p + 2 <= q && q <= len(s)
+    decreases len(s) - q
+  {
+    if q > p + 2 && q + 1 < len(s) && s[q] == 42 && s[q + 1] == 42 {
+      return Some(q);
+    }
+    if is_terminator(s, q) {
+      return None;
+    }
+    q = q + 1;
+  }
+  return None;
 }
 
 // .replace(/\*\*(.+?)\*\*/g, '$1')
-fn unbold(t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+fn unbold(t: str) -> String ! alloc
+  requires len(t) <= MAX_TEXT
 {
-  let mut out: String = string_with_capacity(hi - lo);
-  let mut s: i64 = lo;
-  let mut p: i64 = lo;
-  while p + 1 < hi
-    invariant lo <= s && s <= p && p <= hi
-    decreases hi - p
+  let mut out: String = string_with_capacity(i64(len(t)));
+  let mut s: usize = 0;
+  let mut p: usize = 0;
+  while p + 1 < len(t)
+    invariant s <= p && p <= len(t)
+    decreases len(t) - p
   {
     if t[p] == 42 && t[p + 1] == 42 {
-      let mut q: i64 = p + 2;
-      let mut e: i64 = -1;
-      while q < hi
-        invariant p + 2 <= q && q <= hi
-        invariant e == -1
-        decreases hi - q
-      {
-        if q > p + 2 && q + 1 < hi && t[q] == 42 && t[q + 1] == 42 {
-          e = q;
-          break;
+      match bold_close(t, p) {
+        Some(e) => {
+          out = append(move out, part(t, s, p));
+          out = append(move out, part(t, p + 2, e));
+          p = e + 2;
+          s = p;
+          continue;
         }
-        if is_terminator(t, q, hi) {
-          break;
-        }
-        q = q + 1;
-      }
-      if e >= 0 {
-        out = push_sub(move out, t, s, p);
-        out = push_sub(move out, t, p + 2, e);
-        p = e + 2;
-        s = p;
-        continue;
+        None => {}
       }
     }
     p = p + 1;
   }
-  out = push_sub(move out, t, s, hi);
+  out = append(move out, tail(t, s));
   return move out;
 }
 
@@ -1108,16 +1269,17 @@ fn unbold(t: str, lo: i64, hi: i64) -> String ! alloc
 fn uncode(t: str) -> String ! alloc
   requires len(t) <= MAX_TEXT
 {
-  let n: i64 = len(t);
-  let mut out: String = string_with_capacity(n);
-  let mut s: i64 = 0;
-  let mut p: i64 = 0;
+  let n: usize = len(t);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut s: usize = 0;
+  let mut p: usize = 0;
   while p < n
-    invariant 0 <= s && s <= p && p <= n
+    invariant n == len(t)
+    invariant s <= p && p <= n
     decreases n - p
   {
     if t[p] == 96 {
-      let mut q: i64 = p + 1;
+      let mut q: usize = p + 1;
       while q < n && t[q] != 96
         invariant p < q && q <= n
         decreases n - q
@@ -1128,8 +1290,8 @@ fn uncode(t: str) -> String ! alloc
         break;
       }
       if q > p + 1 {
-        out = push_sub(move out, t, s, p);
-        out = push_sub(move out, t, p + 1, q);
+        out = append(move out, part(t, s, p));
+        out = append(move out, part(t, p + 1, q));
         p = q + 1;
         s = p;
         continue;
@@ -1137,25 +1299,25 @@ fn uncode(t: str) -> String ! alloc
     }
     p = p + 1;
   }
-  out = push_sub(move out, t, s, n);
+  out = append(move out, tail(t, s));
   return move out;
 }
 
 // content.length > 200 ? `${content.slice(0, 200)}…` : content, on UTF-16 units (KD-2 at a split pair).
-fn cut_200(t: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+fn cut_200(t: str) -> String ! alloc
+  requires len(t) <= MAX_TEXT
 {
-  if units(t, lo, hi) <= 200 {
-    return sub_string(t, lo, hi);
+  if units(t) <= 200 {
+    return own(t);
   }
-  let mut p: i64 = lo;
-  let mut n: i64 = 0;
-  while p < hi
-    invariant lo <= p && p <= hi && 0 <= n && n <= 200
-    decreases hi - p
+  let mut p: usize = 0;
+  let mut n: usize = 0;
+  while p < len(t)
+    invariant p <= len(t) && n <= 200
+    decreases len(t) - p
   {
-    let c: i64 = t[p];
-    let mut w: i64 = 1;
+    let c: u8 = t[p];
+    let mut w: usize = 1;
     if c >= 240 {
       w = 2;
     }
@@ -1164,25 +1326,34 @@ fn cut_200(t: str, lo: i64, hi: i64) -> String ! alloc
     }
     n = n + w;
     p = p + char_len(c);
-    if p > hi {
-      p = hi;
+    if p > len(t) {
+      p = len(t);
     }
   }
-  let mut out: String = string_with_capacity(p - lo + 3);
-  out = push_sub(move out, t, lo, p);
+  let mut out: String = string_with_capacity(i64(p) + 3);
+  out = append(move out, part(t, 0, p));
   out = append(move out, "…");
   return move out;
 }
 
-// field f (0 verified, 1 unverified, 2 remaining) gets content[cl..ch] when it has fewer than 6 items.
-fn report_block(t: str, lines: [i64], from: i64, to: i64) -> ReportRead ! alloc
-  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
-  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
-  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
-  requires 0 <= from && from <= to && 2 * to <= len(lines)
+// list gets content, cut, when it has fewer than 6 items.
+fn push_item(take list: Vec<String>, content: str) -> Vec<String> ! alloc
+  requires len(content) <= MAX_TEXT && len(list) <= 6
+  ensures len(result) <= 6
+{
+  let mut out: Vec<String> = move list;
+  if len(out) < 6 {
+    out = vec_push::<String>(move out, cut_200(content));
+  }
+  return move out;
+}
+
+fn report_block(t: str, lines: Vec<Span>, from: usize, to: usize) -> ReportRead ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) <= MAX_TEXT + 1
+  requires from <= to && to <= len(lines)
   ensures from <= result.end && result.end <= to
-  ensures len(result.verified) <= 6 && len(result.unverified) <= 6 && len(result.remaining) <= 6
-  ensures result.present == (len(result.verified) + len(result.unverified) + len(result.remaining) > 0)
+  ensures is_some(result.report) ==> len(some_val(result.report).verified) <= 6 && len(some_val(result.report).unverified) <= 6 && len(some_val(result.report).remaining) <= 6
+  ensures is_some(result.report) ==> len(some_val(result.report).verified) + len(some_val(result.report).unverified) + len(some_val(result.report).remaining) > 0
   ensures result.end == from ==> len(result.keep) == 0
   ensures len(result.keep) <= 2
   ensures forall j in 0..len(result.keep): from <= result.keep[j] && result.keep[j] < result.end
@@ -1190,174 +1361,230 @@ fn report_block(t: str, lines: [i64], from: i64, to: i64) -> ReportRead ! alloc
   let mut verified: Vec<String> = vec_new::<String>();
   let mut unverified: Vec<String> = vec_new::<String>();
   let mut remaining: Vec<String> = vec_new::<String>();
-  let mut current: i64 = -1;
-  let mut end: i64 = from;
-  let mut lead: Vec<i64> = vec_new::<i64>();
-  let mut k: i64 = from;
+  let mut current: Option<Field> = None;
+  let mut end: usize = from;
+  let mut lead: Vec<usize> = vec_new::<usize>();
+  let mut k: usize = from;
   while k < to
     invariant from <= k && k <= to && from <= end && end <= k
-    invariant -1 <= current && current <= 2
     invariant len(verified) <= 6 && len(unverified) <= 6 && len(remaining) <= 6
     invariant len(lead) <= 2
     invariant forall j in 0..len(lead): from <= lead[j] && lead[j] < k
-    invariant current == -1 ==> end == from
-    invariant current >= 0 ==> forall j in 0..len(lead): lead[j] < end
+    invariant !is_some(current) ==> end == from
+    invariant is_some(current) ==> forall j in 0..len(lead): lead[j] < end
     decreases to - k
   {
-    let lo: i64 = trim_lo(t, lines[2 * k], lines[2 * k + 1]);
-    let hi: i64 = trim_hi(t, lo, lines[2 * k + 1]);
-    if lo == hi {
+    let line: ref str = trim(line_at(t, lines, k));
+    if len(line) == 0 {
       k = k + 1;
       continue;
     }
-    let p: i64 = report_bullet_end(t, lo, hi);
-    let mut found: i64 = -1;
-    let mut cs: i64 = p;
-    let mut j: i64 = 0;
-    while j < 6
-      invariant 0 <= j && j <= 6 && p <= cs && cs <= hi
-      invariant found == -1 || (0 <= found && found < 6)
-      decreases 6 - j
+    let p: usize = report_bullet_end(line);
+    let rest: ref str = tail(line, p);
+    let mut found: Option<Field> = None;
+    let mut cs: usize = 0;
+    let mut j: usize = 0;
+    while j < 3
+      invariant j <= 3 && cs <= len(rest)
+      decreases 3 - j
     {
-      let e: i64 = label_end(t, p, hi, j);
-      if e >= 0 {
-        found = j;
-        cs = e;
-        break;
+      match label_end(rest, field_at(j)) {
+        Some(e) => {
+          found = Some(field_at(j));
+          cs = e;
+          break;
+        }
+        None => {}
       }
       j = j + 1;
     }
-    if found < 0 && current < 0 && len(lead) < 2 && units(t, lo, hi) <= 120 {
-      lead = vec_push::<i64>(move lead, k);
-      k = k + 1;
-      continue;
-    }
-    if found < 0 && (current < 0 || p == lo) {
-      break;
-    }
-    if found >= 0 {
-      current = found % 3;
+    match found {
+      Some(field) => {
+        current = Some(field);
+      }
+      None => {
+        let mut started: bool = false;
+        match current {
+          Some(c) => {
+            started = true;
+          }
+          None => {}
+        }
+        if !started && len(lead) < 2 && units(line) <= 120 {
+          lead = vec_push::<usize>(move lead, k);
+          k = k + 1;
+          continue;
+        }
+        if !started || p == 0 {
+          break;
+        }
+      }
     }
     end = k + 1;
-    let plain: String = unbold(t, cs, hi);
+    let plain: String = unbold(tail(rest, cs));
     if len(plain) > MAX_TEXT {
       break;
     }
-    let content: String = uncode(plain);
-    if len(content) > MAX_TEXT {
+    let code: String = uncode(plain);
+    if len(code) > MAX_TEXT {
       break;
     }
-    let cn: i64 = len(content);
-    let cl: i64 = trim_lo(content, 0, cn);
-    let ch: i64 = trim_hi(content, cl, cn);
-    if current >= 0 && ch > cl {
-      if current == 0 && len(verified) < 6 {
-        verified = vec_push::<String>(move verified, cut_200(content, cl, ch));
-      } else if current == 1 && len(unverified) < 6 {
-        unverified = vec_push::<String>(move unverified, cut_200(content, cl, ch));
-      } else if current == 2 && len(remaining) < 6 {
-        remaining = vec_push::<String>(move remaining, cut_200(content, cl, ch));
+    let content: ref str = trim(code);
+    if len(content) > 0 {
+      match current {
+        Some(field) => {
+          match field {
+            Field::Verified => {
+              verified = push_item(move verified, content);
+            }
+            Field::Unverified => {
+              unverified = push_item(move unverified, content);
+            }
+            Field::Remaining => {
+              remaining = push_item(move remaining, content);
+            }
+          }
+        }
+        None => {}
       }
     }
     k = k + 1;
   }
-  let present: bool = len(verified) + len(unverified) + len(remaining) > 0;
   if end == from {
-    vec_truncate::<i64>(inout lead, 0);
+    vec_truncate::<usize>(inout lead, 0);
   }
-  return ReportRead { end: end, verified: move verified, unverified: move unverified, remaining: move remaining, present: present, keep: move lead };
+  let mut report: Option<AgentReport> = None;
+  if len(verified) > 0 || len(unverified) > 0 || len(remaining) > 0 {
+    report = Some(AgentReport { verified: move verified, unverified: move unverified, remaining: move remaining });
+  }
+  return ReportRead { end: end, report: move report, keep: move lead };
 }
 
 // ------------------------------------------------------------------ memory block (common-memory.ts CANDIDATE_LINE)
-fn candidate_word(k: i64) -> str
-  ensures len(result) <= 12
+// One of the candidate words at p, case-insensitive: its end.
+fn candidate_word_end(s: str, p: usize) -> Option<usize>
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures is_some(result) ==> p <= some_val(result) && some_val(result) <= len(s)
 {
-  if k == 0 {
-    return "전역";
+  if eq_at_ci(s, p, "전역") {
+    return Some(p + len("전역"));
   }
-  if k == 1 {
-    return "프로젝트";
+  if eq_at_ci(s, p, "프로젝트") {
+    return Some(p + len("프로젝트"));
   }
-  if k == 2 {
-    return "이 대화";
+  if eq_at_ci(s, p, "이 대화") {
+    return Some(p + len("이 대화"));
   }
-  if k == 3 {
-    return "대화";
+  if eq_at_ci(s, p, "대화") {
+    return Some(p + len("대화"));
   }
-  if k == 4 {
-    return "규칙";
+  if eq_at_ci(s, p, "규칙") {
+    return Some(p + len("규칙"));
   }
-  if k == 5 {
-    return "global";
+  if eq_at_ci(s, p, "global") {
+    return Some(p + len("global"));
   }
-  if k == 6 {
-    return "project";
+  if eq_at_ci(s, p, "project") {
+    return Some(p + len("project"));
   }
-  if k == 7 {
-    return "session";
+  if eq_at_ci(s, p, "session") {
+    return Some(p + len("session"));
   }
-  if k == 8 {
-    return "conversation";
+  if eq_at_ci(s, p, "conversation") {
+    return Some(p + len("conversation"));
   }
-  return "rules";
+  if eq_at_ci(s, p, "rules") {
+    return Some(p + len("rules"));
+  }
+  return None;
 }
 
-// CANDIDATE_LINE.test(line). Every part is greedy and never has to give back: the bullet needs white space after it
-// (so `**` is the bold), the bracket matches iff a `]` follows the `~`, and `(.*)$` only needs no line terminator in
-// the rest.
-fn has_candidate_prefix(t: str, lo: i64, hi: i64) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT
+// [-*•·] (the candidate bullet has no ▪ ◦): its byte length, else 0.
+fn candidate_bullet_len(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures result <= len(s) - p && result <= 3
 {
-  let mut p: i64 = trim_lo(t, lo, hi);
-  let bw: i64 = candidate_bullet_len(t, p, hi);
-  if bw > 0 && p + bw < hi && is_space(t[p + bw]) {
-    p = trim_lo(t, p + bw, hi);
+  if p >= len(s) {
+    return 0;
   }
-  p = trim_lo(t, bold_end(t, p, hi), hi);
-  let mut k: i64 = 0;
-  let mut e: i64 = -1;
-  while k < 10
-    invariant 0 <= k && k <= 10
-    invariant e == -1 || (p <= e && e <= hi)
-    decreases 10 - k
-  {
-    let word: str = candidate_word(k);
-    if eq_at_ci(t, p, hi, word) {
-      e = p + len(word);
-      break;
-    }
-    k = k + 1;
+  let c: u8 = s[p];
+  if c == 45 || c == 42 {
+    return 1;
   }
-  if e < 0 {
-    return false;
+  if eq_at(s, p, "•") {
+    return 3;
   }
-  p = trim_lo(t, e, hi);
-  if p < hi && t[p] == 91 {
-    let q: i64 = trim_lo(t, p + 1, hi);
-    if q < hi && t[q] == 126 {
-      let mut r: i64 = q + 1;
-      while r < hi && t[r] != 93
-        invariant q < r && r <= hi
-        decreases hi - r
+  if eq_at(s, p, "·") {
+    return 2;
+  }
+  return 0;
+}
+
+// (?:\[\s*~[^\]]*\])? at p, then \s*: the bracket matches iff a `]` follows the `~`.
+fn until_end(s: str, p: usize) -> usize
+  requires p <= len(s) && len(s) <= MAX_TEXT
+  ensures p <= result && result <= len(s)
+{
+  if p < len(s) && s[p] == 91 {
+    let q: usize = skip_space(s, p + 1);
+    if q < len(s) && s[q] == 126 {
+      let mut r: usize = q + 1;
+      while r < len(s) && s[r] != 93
+        invariant q < r && r <= len(s)
+        decreases len(s) - r
       {
         r = r + 1;
       }
-      if r < hi {
-        p = trim_lo(t, r + 1, hi);
+      if r < len(s) {
+        return skip_space(s, r + 1);
       }
     }
   }
-  p = trim_lo(t, bold_end(t, p, hi), hi);
-  p = colon_end(t, p, hi);
-  if p < 0 {
+  return p;
+}
+
+// CANDIDATE_LINE.test(line). Every part is greedy and never has to give back: the bullet needs white space after it
+// (so `**` is the bold), and `(.*)$` only needs no line terminator in the rest.
+fn has_candidate_prefix(line: str) -> bool
+  requires len(line) <= MAX_TEXT
+{
+  let mut p: usize = skip_space(line, 0);
+  let bw: usize = candidate_bullet_len(line, p);
+  if bw > 0 && p + bw < len(line) && is_space(line[p + bw]) {
+    p = skip_space(line, p + bw);
+  }
+  p = skip_space(line, bold_end(line, p));
+  let mut e: usize = 0;
+  match candidate_word_end(line, p) {
+    Some(end) => {
+      e = end;
+    }
+    None => {
+      return false;
+    }
+  }
+  if e > len(line) {
     return false;
   }
-  p = trim_lo(t, bold_end(t, trim_lo(t, p, hi), hi), hi);
-  while p < hi
-    invariant lo <= p && p <= hi
-    decreases hi - p
+  p = until_end(line, skip_space(line, e));
+  p = skip_space(line, bold_end(line, p));
+  match colon_end(line, p) {
+    Some(c) => {
+      p = c;
+    }
+    None => {
+      return false;
+    }
+  }
+  if p > len(line) {
+    return false;
+  }
+  p = around_bold(line, p);
+  while p < len(line)
+    invariant p <= len(line)
+    decreases len(line) - p
   {
-    if is_terminator(t, p, hi) {
+    if is_terminator(line, p) {
       return false;
     }
     p = p + 1;
@@ -1365,55 +1592,50 @@ fn has_candidate_prefix(t: str, lo: i64, hi: i64) -> bool
   return true;
 }
 
-// [-*•·] (the candidate bullet has no ▪ ◦)
-fn candidate_bullet_len(t: str, p: i64, hi: i64) -> i64
-  requires 0 <= p && p <= hi && hi <= len(t) && len(t) <= MAX_TEXT
-  ensures 0 <= result && result <= hi - p && result <= 3
+// s.includes(lit)
+fn has_text(s: str, lit: str) -> bool
+  requires len(s) <= MAX_TEXT && 1 <= len(lit) && len(lit) <= 64
+  ensures result ==> len(s) >= len(lit)
 {
-  if p >= hi {
-    return 0;
+  let mut p: usize = 0;
+  while p + len(lit) <= len(s)
+    invariant p <= len(s)
+    decreases len(s) - p
+  {
+    if eq_at(s, p, lit) {
+      return true;
+    }
+    p = p + 1;
   }
-  if t[p] == 45 || t[p] == 42 {
-    return 1;
-  }
-  if eq_at(t, p, hi, "•") {
-    return 3;
-  }
-  if eq_at(t, p, hi, "·") {
-    return 2;
-  }
-  return 0;
+  return false;
 }
 
-fn memory_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
-  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
-  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
-  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
-  requires 0 <= from && from <= to && 2 * to <= len(lines)
+fn memory_block(t: str, lines: Vec<Span>, from: usize, to: usize) -> Chips ! alloc
+  requires len(t) <= MAX_TEXT && len(lines) <= MAX_TEXT + 1
+  requires from <= to && to <= len(lines)
   ensures from <= result.end && result.end <= to
   ensures len(result.items) <= result.end - from
 {
   let mut items: Vec<String> = vec_new::<String>();
-  let mut end: i64 = from;
-  let mut k: i64 = from;
+  let mut end: usize = from;
+  let mut k: usize = from;
   while k < to
     invariant from <= k && k <= to && from <= end && end <= k
     invariant len(items) <= end - from
     decreases to - k
   {
-    let lo: i64 = lines[2 * k];
-    let hi: i64 = lines[2 * k + 1];
-    if trim_hi(t, lo, hi) == lo {
+    let line: ref str = line_at(t, lines, k);
+    if len(trim_end(line)) == 0 {
       if end > from {
         break;
       }
       k = k + 1;
       continue;
     }
-    if has_candidate_prefix(t, lo, hi) {
+    if has_candidate_prefix(line) {
       end = k + 1;
-      items = vec_push::<String>(move items, sub_string(t, lo, hi));
-    } else if end > from && has_text(t, lo, hi, "LAIR_MEMORY") {
+      items = vec_push::<String>(move items, own(line));
+    } else if end > from && has_text(line, "LAIR_MEMORY") {
       end = k + 1;
     } else {
       break;
@@ -1423,52 +1645,21 @@ fn memory_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
   return Chips { end: end, items: move items };
 }
 
-// t[lo..hi].includes(lit)
-fn has_text(t: str, lo: i64, hi: i64, lit: str) -> bool
-  requires 0 <= lo && lo <= hi && hi <= len(t) && len(t) <= MAX_TEXT && 1 <= len(lit) && len(lit) <= 64
-  ensures result ==> hi - lo >= len(lit)
-{
-  let mut p: i64 = lo;
-  while p + len(lit) <= hi
-    invariant lo <= p && p <= hi
-    decreases hi - p
-  {
-    if eq_at(t, p, hi, lit) {
-      return true;
-    }
-    p = p + 1;
-  }
-  return false;
-}
-
 // ------------------------------------------------------------------ splitReply
 // The next mark's line after mark i, or the line count.
-fn block_to(marks: [i64], i: i64, n: i64) -> i64
-  requires 0 <= i && 2 * i + 1 < len(marks) && len(marks) % 2 == 0
-  ensures (2 * i + 2 < len(marks) && result == marks[2 * i + 2]) || (2 * i + 2 >= len(marks) && result == n)
+fn block_to(marks: Vec<Mark>, i: usize, n: usize) -> usize
+  requires i < len(marks)
+  ensures (i + 1 < len(marks) && result == marks[i64(i) + 1].at) || (i + 1 >= len(marks) && result == n)
 {
-  if 2 * i + 2 < len(marks) {
-    return marks[2 * i + 2];
+  if i + 1 < len(marks) {
+    let m: ref Mark = vec_get::<Mark>(marks, i64(i) + 1);
+    return m.at;
   }
   return n;
 }
 
-fn split_reply(t: str) -> Split ! alloc
-  requires len(t) <= MAX_TEXT
-  ensures len(result.suggestions) <= 3
-  ensures len(result.verified) <= 6 && len(result.unverified) <= 6 && len(result.remaining) <= 6
-{
-  let lines: Vec<i64> = line_bounds(t);
-  let sc: Scan = scan(t, lines);
-  let marks: Vec<i64> = move sc.marks;
-  if len(marks) == 0 {
-    return Split { body: sub_string(t, 0, len(t)), suggestions: vec_new::<String>(), has_report: false, verified: vec_new::<String>(), unverified: vec_new::<String>(), remaining: vec_new::<String>(), memory: vec_new::<String>() };
-  }
-  return split_marked(t, lines, marks);
-}
-
 // k is one of v's entries
-fn listed(v: [i64], k: i64) -> bool
+fn listed(v: Vec<usize>, k: usize) -> bool
   ensures result == (exists j in 0..len(v): v[j] == k)
 {
   let mut j: i64 = 0;
@@ -1477,7 +1668,7 @@ fn listed(v: [i64], k: i64) -> bool
     invariant forall q in 0..j: v[q] != k
     decreases len(v) - j
   {
-    if v[j] == k {
+    if vec_get::<usize>(v, j) == k {
       return true;
     }
     j = j + 1;
@@ -1486,166 +1677,102 @@ fn listed(v: [i64], k: i64) -> bool
 }
 
 // splitReply after the scan, one pass over the marks: each block sets its field (the last block of a kind wins) and
-// keep gets 0 for the delimiter line and the block's lines (a report's lead lines stay), 1 for the rest.
+// dropped is true for the delimiter line and the block's lines (a report's lead lines stay), false for the rest.
 // Blocks never overlap, so this is the TS order (chips, reports + kept lead lines, memory) in one pass.
-fn split_marked(t: str, lines: [i64], marks: [i64]) -> Split ! alloc
-  requires len(t) <= MAX_TEXT && len(lines) % 2 == 0 && len(lines) <= 2 * len(t) + 2
-  requires forall k in 0..len(lines): 0 <= lines[k] && lines[k] <= len(t)
-  requires forall k in 1..len(lines): lines[k - 1] <= lines[k]
-  requires len(marks) % 2 == 0 && len(marks) <= len(lines)
-  requires forall j in 0..len(marks): (j % 2 == 0 ==> 0 <= marks[j] && 2 * marks[j] < len(lines))
-  requires forall j in 2..len(marks): (j % 2 == 0 ==> marks[j - 2] < marks[j])
+fn split_marked(size: usize, t: str, lines: Vec<Span>, marks: Vec<Mark>) -> Split ! alloc
+  requires size <= MAX_TEXT && len(t) <= MAX_TEXT && len(lines) <= MAX_TEXT + 1
+  requires len(marks) <= len(lines)
+  requires forall j in 0..len(marks): 0 <= marks[j].at && marks[j].at < len(lines)
+  requires forall j in 1..len(marks): marks[j - 1].at < marks[j].at
   ensures len(result.suggestions) <= 3
-  ensures len(result.verified) <= 6 && len(result.unverified) <= 6 && len(result.remaining) <= 6
+  ensures is_some(result.report) ==> len(some_val(result.report).verified) <= 6 && len(some_val(result.report).unverified) <= 6 && len(some_val(result.report).remaining) <= 6
 {
-  let n: i64 = len(lines) / 2;
-  let nm: i64 = len(marks) / 2;
-  let mut keep: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout keep, n);
+  let n: usize = len(lines);
+  let nm: usize = len(marks);
+  let mut dropped: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout dropped, i64(n));
   let mut suggestions: Vec<String> = vec_new::<String>();
-  let mut has_report: bool = false;
-  let mut verified: Vec<String> = vec_new::<String>();
-  let mut unverified: Vec<String> = vec_new::<String>();
-  let mut remaining: Vec<String> = vec_new::<String>();
+  let mut report: Option<AgentReport> = None;
   let mut memory: Vec<String> = vec_new::<String>();
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < nm
-    invariant 0 <= i && i <= nm && len(keep) <= n
-    invariant i < nm ==> len(keep) <= marks[2 * i]
+    invariant n == len(lines) && nm == len(marks)
+    invariant i <= nm && len(dropped) <= n
+    invariant i < nm ==> len(dropped) <= marks[i].at
     invariant len(suggestions) <= 3
-    invariant len(verified) <= 6 && len(unverified) <= 6 && len(remaining) <= 6
+    invariant is_some(report) ==> len(some_val(report).verified) <= 6 && len(some_val(report).unverified) <= 6 && len(some_val(report).remaining) <= 6
     decreases nm - i
   {
-    let m: i64 = marks[2 * i];
-    let d: i64 = marks[2 * i + 1];
-    let to: i64 = block_to(marks, i, n);
-    while len(keep) < m
-      invariant len(keep) <= m
-      decreases m - len(keep)
+    let mark: ref Mark = vec_get::<Mark>(marks, i64(i));
+    let m: usize = mark.at;
+    let to: usize = block_to(marks, i, n);
+    while len(dropped) < m
+      invariant len(dropped) <= m
+      decreases m - len(dropped)
     {
-      keep = vec_push::<i64>(move keep, 1);
+      dropped = vec_push::<bool>(move dropped, false);
     }
-    keep = vec_push::<i64>(move keep, 0);
-    let from: i64 = m + 1;
-    let mut end: i64 = from;
-    let mut lead: Vec<i64> = vec_new::<i64>();
-    if d == 1 {
-      let c: Chips = chip_block(t, lines, from, to);
-      end = c.end;
-      let got_suggestions: Vec<String> = move c.items;
-      suggestions = move got_suggestions;
-    } else if d == 2 {
-      let r: ReportRead = report_block(t, lines, from, to);
-      end = r.end;
-      has_report = r.present;
-      let got_lead: Vec<i64> = move r.keep;
-      lead = move got_lead;
-      let got_verified: Vec<String> = move r.verified;
-      verified = move got_verified;
-      let got_unverified: Vec<String> = move r.unverified;
-      unverified = move got_unverified;
-      let got_remaining: Vec<String> = move r.remaining;
-      remaining = move got_remaining;
-    } else {
-      let c: Chips = memory_block(t, lines, from, to);
-      end = c.end;
-      let got_memory: Vec<String> = move c.items;
-      memory = move got_memory;
+    dropped = vec_push::<bool>(move dropped, true);
+    let from: usize = m + 1;
+    let mut end: usize = from;
+    let mut lead: Vec<usize> = vec_new::<usize>();
+    match mark.delimiter {
+      Delim::Next => {
+        let c: Chips = chip_block(t, lines, from, to);
+        end = c.end;
+        let got: Vec<String> = move c.items;
+        suggestions = move got;
+      }
+      Delim::Report => {
+        let mut r: ReportRead = report_block(t, lines, from, to);
+        end = r.end;
+        let got_lead: Vec<usize> = move r.keep;
+        lead = move got_lead;
+        match r.report {
+          Some(a) => {
+            report = Some(move a);
+          }
+          None => {
+            report = None;
+          }
+        }
+      }
+      Delim::Memory => {
+        let c: Chips = memory_block(t, lines, from, to);
+        end = c.end;
+        let got: Vec<String> = move c.items;
+        memory = move got;
+      }
     }
-    let mut k: i64 = from;
+    let mut k: usize = from;
     while k < end
-      invariant from <= k && k <= end && end <= to && len(keep) == k
+      invariant from <= k && k <= end && end <= to && len(dropped) == k
       decreases end - k
     {
-      if listed(lead, k) {
-        keep = vec_push::<i64>(move keep, 1);
-      } else {
-        keep = vec_push::<i64>(move keep, 0);
-      }
+      dropped = vec_push::<bool>(move dropped, !listed(lead, k));
       k = k + 1;
     }
     i = i + 1;
   }
-  while len(keep) < n
-    invariant len(keep) <= n
-    decreases n - len(keep)
+  while len(dropped) < n
+    invariant len(dropped) <= n
+    decreases n - len(dropped)
   {
-    keep = vec_push::<i64>(move keep, 1);
+    dropped = vec_push::<bool>(move dropped, false);
   }
-  return Split { body: join_lines(t, lines, 0, n, keep), suggestions: move suggestions, has_report: has_report, verified: move verified, unverified: move unverified, remaining: move remaining, memory: move memory };
+  return Split { body: join_lines(size, t, lines, n, dropped), suggestions: move suggestions, report: move report, memory: move memory };
 }
 
-// ---------------------------------------------------------------- ENTRIES
-// visibleReply(text) with the default streaming = false.
-pub fn visible_reply_default(t: str) -> String ! alloc
+// ------------------------------------------------------------------ ENTRIES
+pub fn split_reply(t: str) -> Split ! alloc
   requires len(t) <= MAX_TEXT
+  ensures len(result.suggestions) <= 3
+  ensures is_some(result.report) ==> len(some_val(result.report).verified) <= 6 && len(some_val(result.report).unverified) <= 6 && len(some_val(result.report).remaining) <= 6
 {
-  return visible_reply(t, false);
-}
-
-pub fn split_reply_body(t: str) -> String ! alloc
-  requires len(t) <= MAX_TEXT
-{
-  let s: Split = split_reply(t);
-  return move s.body;
-}
-
-pub fn split_reply_suggestions(t: str) -> Vec<String> ! alloc
-  requires len(t) <= MAX_TEXT
-  ensures len(result) <= 3
-{
-  let s: Split = split_reply(t);
-  return move s.suggestions;
-}
-
-pub fn split_reply_memory(t: str) -> Vec<String> ! alloc
-  requires len(t) <= MAX_TEXT
-{
-  let s: Split = split_reply(t);
-  return move s.memory;
-}
-
-
-// items appended to out, out_ends[at..] = their end offsets; the next free slot.
-fn push_field(take out: String, inout ends: [i64], at: i64, items: Vec<String>) -> String ! alloc
-  requires 4 <= at && at + len(items) <= len(ends) && len(items) <= 6
-{
-  let mut s: String = move out;
-  let mut a: i64 = at;
-  let mut k: i64 = 0;
-  while k < len(items)
-    invariant 0 <= k && k <= len(items) && a == at + k
-    decreases len(items) - k
-  {
-    s = append(move s, vec_get::<String>(items, k));
-    ends[a] = len(s);
-    a = a + 1;
-    k = k + 1;
+  let lines: Vec<Span> = line_list(t);
+  let sc: Scan = scan(t, lines);
+  if len(sc.marks) == 0 {
+    return Split { body: own(t), suggestions: vec_new::<String>(), report: None, memory: vec_new::<String>() };
   }
-  return move s;
-}
-
-// report driver: out[0] = 1 when the report is there, out[1..4] = item counts (verified, unverified, remaining),
-// out[4..] = end offsets of the items in the returned text (the items joined). out[0] = -1 when out is shorter
-// than 22 (3 fields of at most 6 items).
-pub fn split_reply_report(t: str, inout out: [i64]) -> String ! alloc
-  requires len(t) <= MAX_TEXT && len(out) >= 1
-{
-  let mut joined: String = string_new();
-  if len(out) < 22 {
-    out[0] = -1;
-    return move joined;
-  }
-  let s: Split = split_reply(t);
-  out[0] = 0;
-  if s.has_report {
-    out[0] = 1;
-  }
-  out[1] = len(s.verified);
-  out[2] = len(s.unverified);
-  out[3] = len(s.remaining);
-  joined = push_field(move joined, inout out, 4, s.verified);
-  joined = push_field(move joined, inout out, 4 + len(s.verified), s.unverified);
-  joined = push_field(move joined, inout out, 4 + len(s.verified) + len(s.unverified), s.remaining);
-  return move joined;
+  return split_marked(len(t), t, lines, sc.marks);
 }

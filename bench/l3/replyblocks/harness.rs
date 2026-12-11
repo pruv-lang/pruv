@@ -1,22 +1,24 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-Z harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (the whole root.pruv on both back ends) and @TXT@ (a re-export of @SOL@ for the
-// two Vec<String> entries; since LG-LLVM-3 nothing waits on rs/llvm). The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text).
+// LMAP-ADQ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
+// `mem <n> <lane>` prints one pass's allocations and peak heap. The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text).
 #[path = "@SOL@"] mod sol;
-#[path = "@TXT@"] mod txt;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-const TXT_WAIT: bool = @TXTWAIT@;
-
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: usize) { let now = LIVE.fetch_add(n as u64, Ordering::Relaxed) + n as u64; PEAK.fetch_max(now, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size()); System.alloc(l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed); LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); grow(n); System.realloc(p, l, n)
+    }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -33,35 +35,13 @@ impl Out for String { fn text(self) -> String { self } }
 fn hx(s: &str) -> String { s.bytes().map(|b| format!("{b:02x}")).collect() }
 fn list(v: &[String]) -> String { v.iter().map(|w| hx(w)).collect::<Vec<_>>().join(",") }
 
-// The report driver's joined text and ends back into R<- | v/u/r>; also checks the short-out refusal.
-fn report(joined: &str, out: &[i64]) -> String {
-    assert!(out[0] == 0 || out[0] == 1, "report flag {}", out[0]);
-    if out[0] == 0 {
-        assert!(joined.is_empty() && out[1] + out[2] + out[3] == 0);
-        return "R-".into();
-    }
-    let mut at = 4usize;
-    let mut prev = 0usize;
-    let mut fields = vec![];
-    for f in 0..3 {
-        let mut items = vec![];
-        for _ in 0..out[1 + f] {
-            let e = out[at] as usize;
-            items.push(joined[prev..e].to_string());
-            prev = e;
-            at += 1;
-        }
-        fields.push(list(&items));
-    }
-    assert_eq!(prev, joined.len());
-    format!("R{}/{}/{}", fields[0], fields[1], fields[2])
-}
-
-fn split(t: &str, body: String, sugg: Option<Vec<String>>, rep: (String, Vec<i64>), mem: Option<Vec<String>>) -> String {
-    let s = match sugg { Some(v) => format!("S{}", list(&v)), None => "Swait".into() };
-    let m = match mem { Some(v) => format!("M{}", list(&v)), None => "Mwait".into() };
-    let _ = t;
-    format!("B{} {} {} {}", hx(&body), s, report(&rep.0, &rep.1), m)
+// splitReply's result as B<body> S<items> R<- | v/u/r> M<items>.
+fn split_line(body: &str, sugg: &[String], report: Option<[&[String]; 3]>, mem: &[String]) -> String {
+    let r = match report {
+        None => "R-".to_string(),
+        Some([v, u, m]) => format!("R{}/{}/{}", list(v), list(u), list(m)),
+    };
+    format!("B{} S{} {} M{}", hx(body), list(sugg), r, list(mem))
 }
 
 // V hex s     visibleReply(t, s == 1)
@@ -72,30 +52,15 @@ fn case(line: &str) -> String {
     let t = unhex(w[1]);
     match w[0] {
         "V" => format!("{}\t{}", hx(&hand::visible_reply(&t, w[2] == "1")), hx(&sol::visible_reply(&t, w[2] == "1").text())),
-        "D" => format!("{}\t{}", hx(&hand::visible_reply_default(&t)), hx(&sol::visible_reply_default(&t).text())),
+        "D" => format!("{}\t{}", hx(&hand::visible_reply(&t, false)), hx(&sol::visible_reply(&t, false).text())),
         "S" => {
-            let mut ho = vec![0i64; 22];
-            let hj = hand::split_reply_report(&t, &mut ho);
-            let h = split(&t, hand::split_reply_body(&t), Some(hand::split_reply_suggestions(&t)), (hj, ho),
-                          Some(hand::split_reply_memory(&t)));
-            let mut po = vec![0i64; 22];
-            let pj = sol::split_reply_report(&t, &mut po).text();
-            let (ps, pm) = if TXT_WAIT { (None, None) } else { (Some(txt::split_reply_suggestions(&t)), Some(txt::split_reply_memory(&t))) };
-            let p = split(&t, sol::split_reply_body(&t).text(), ps, (pj, po), pm);
-            format!("{h}\t{p}")
+            let h = hand::split_reply(&t);
+            let p = sol::split_reply(&t);
+            let hr = h.report.as_ref().map(|r| [&r.verified[..], &r.unverified[..], &r.remaining[..]]);
+            let pr = p.report.as_ref().map(|r| [&r.verified[..], &r.unverified[..], &r.remaining[..]]);
+            format!("{}\t{}", split_line(&h.body, &h.suggestions, hr, &h.memory), split_line(&p.body, &p.suggestions, pr, &p.memory))
         }
         _ => panic!("bad case {line}"),
-    }
-}
-
-// The short-out refusal of the report driver (out[0] = -1), the same in both lanes.
-fn short_out() {
-    let t = "a\n<<<LAIR_REPORT>>>\n확인함: x";
-    for n in [1usize, 21] {
-        let mut h = vec![0i64; n];
-        let mut p = vec![0i64; n];
-        assert!(hand::split_reply_report(t, &mut h).is_empty() && h[0] == -1);
-        assert!(sol::split_reply_report(t, &mut p).len() == 0 && p[0] == -1);
     }
 }
 
@@ -136,21 +101,36 @@ fn cut(t: &str, k: usize) -> &str {
 
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
+fn lanes<'a>(it: &'a [String], n: usize) -> Vec<(&'static str, Box<dyn Fn() -> u64 + 'a>)> {
+    vec![
+        ("stream_hand", Box::new(move || (0..n * 8).map(|i| hand::visible_reply(black_box(cut(&it[i / 8], i % 8 + 1)), true).len() as u64).sum())),
+        ("stream_pruv", Box::new(move || (0..n * 8).map(|i| sol::visible_reply(black_box(cut(&it[i / 8], i % 8 + 1)), true).len() as u64).sum())),
+        ("split_hand", Box::new(move || (0..n).map(|i| {
+            let r = hand::split_reply(black_box(&it[i]));
+            (r.body.len() + r.suggestions.len() + r.memory.len() + r.report.as_ref().map_or(0, |x| 1 + x.verified.len() + x.unverified.len() + x.remaining.len())) as u64
+        }).sum())),
+        ("split_pruv", Box::new(move || (0..n).map(|i| {
+            let r = sol::split_reply(black_box(&it[i]));
+            (r.body.len() + r.suggestions.len() + r.memory.len() + r.report.as_ref().map_or(0, |x| 1 + x.verified.len() + x.unverified.len() + x.remaining.len())) as u64
+        }).sum())),
+    ]
+}
+
+// allocations and peak heap of one pass of one lane (run.py reads the process max RSS).
+fn mem(n: usize, lane: &str) {
+    let it = inputs(n);
+    let all = lanes(&it, n);
+    let f = &all.iter().find(|l| l.0 == lane).unwrap().1;
+    let base = LIVE.load(Ordering::Relaxed);
+    PEAK.store(base, Ordering::Relaxed);
+    let a0 = ALLOCS.load(Ordering::Relaxed);
+    black_box(f());
+    println!("{{\"allocs\":{},\"peak_heap\":{}}}", ALLOCS.load(Ordering::Relaxed) - a0, PEAK.load(Ordering::Relaxed) - base);
+}
+
 fn perf(rounds: usize, n: usize) {
     let it = inputs(n);
-    let lanes: Vec<(&str, Box<dyn Fn() -> u64>)> = vec![
-        ("stream_hand", Box::new(|| (0..n * 8).map(|i| hand::visible_reply(black_box(cut(&it[i / 8], i % 8 + 1)), true).len() as u64).sum())),
-        ("stream_pruv", Box::new(|| (0..n * 8).map(|i| sol::visible_reply(black_box(cut(&it[i / 8], i % 8 + 1)), true).len() as u64).sum())),
-        ("split_hand", Box::new(|| (0..n).map(|i| {
-            let mut o = [0i64; 22];
-            (hand::split_reply_body(black_box(&it[i])).len() + hand::split_reply_report(&it[i], &mut o).len()) as u64 + o[0] as u64
-        }).sum())),
-        ("split_pruv", Box::new(|| (0..n).map(|i| {
-            let mut o = [0i64; 22];
-            (sol::split_reply_body(black_box(&it[i])).len() + sol::split_reply_report(&it[i], &mut o).len()) as u64 + o[0] as u64
-        }).sum())),
-    ];
-    for (name, f) in lanes.iter() {
+    for (name, f) in lanes(&it, n).iter() {
         black_box(f());
         let mut times = Vec::new();
         let a0 = ALLOCS.load(Ordering::Relaxed);
@@ -170,11 +150,11 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args[1].as_str() {
         "cases" => {
-            short_out();
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
         "perf" => perf(args[2].parse().unwrap(), args[3].parse().unwrap()),
+        "mem" => mem(args[2].parse().unwrap(), &args[3]),
         _ => panic!("usage: cases <file> | perf <rounds> <n>"),
     }
 }

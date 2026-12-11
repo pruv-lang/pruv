@@ -1,9 +1,9 @@
-"""LMAP-XP runner: generated session rows (boundaries + fixed + random) judged by Node on the exact Lair dc75b4738 lines
-of sessionSummary, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf smoke (M/L).
+"""LMAP-XP / LMAP-ADR runner: generated session rows (boundaries + fixed + random) judged by Node on Lair dc75b4738
+sessionSummary (two line ranges checked by number and sha256), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf smoke (M/L).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, os, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
@@ -28,97 +28,13 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/sessrow.rs'
 
-# The judged lines: (file, first line, text). Each is asserted equal to those lines of the file at LAIR_COMMIT, then they
-# are joined into the judge's lair.ts (only types erased by Node; the import lines 2-4 are left out, hasOpenQuestion
-# comes from its own excerpt). Kept here so a changed source is caught with --lair-copy.
-EXCERPTS = [
-    ('src/backend/sub-sessions.ts', 71, r'''/**
- * 마지막 요청에 Codex 비동기 질문이 있는가. 있으면 사람이 답할 일로 보고 보고하지 않는다(질문마다 답이 왔는지는 백엔드가 알 수 없어 보수적으로).
- * 사람이 답하면 새 요청이 생겨 마지막 요청이 바뀌므로 그 요청이 끝날 때 보고된다(docs/notes/codex-async-question-2026-10-14.md).
- */
-export function hasOpenQuestion(turn: Turn | undefined): boolean {
-  return (turn?.asyncQuestions?.length ?? 0) > 0;
-}
-'''),
-    ('src/backend/session-summary.ts', 6, r'''/** 서비스가 미리 계산해 넘기는 값. 이 파일은 서비스·설정을 직접 읽지 않는다. */
-export interface SummaryParts {
-  /** this.commentTotalOf(session.id, commentTotals) */
-  commentCount: number;
-  /** this.vaultSync.foreignOwner(session) */
-  syncForeign: string | undefined;
-  /** this.effectiveApproval(session): 다음 요청에 적용될 값(session-approval.ts) */
-  approval: ApprovalMode;
-  /** this.lockedFields(session) */
-  locked: { lockedReason: string | undefined; lockedReasonI18n?: WireText };
-  /** session.temporary && this.ending.has(session.id) */
-  ending: boolean;
-  /** session.worktreeId 가 있을 때 this.worktrees.get(session.worktreeId)?.sourceRoot */
-  sourceRoot: string | undefined;
-  /** session.parent 가 있고 this.sessions.has(session.parent.sessionId) */
-  parentLive: boolean;
-  /** this.subSessionDeps.isRunning(session.id): 도는 요청이 있다(openQuestion 판정에 씀) */
-  running: boolean;
-  /** 이 대화에 적용될 자동 압축 기준(부모·프로젝트·전역을 거친 값, null=끔). 하위 대화가 부모 값을 상속해 보여 줄 때 쓴다. */
-  effectiveAutoCompact: number | null;
-}
-
-/** 대화 목록 한 줄. 전체 상태와 원격 문 목록 읽기가 같이 쓴다. */
-export function sessionSummary(session: Session, attention: AttentionItem[], canDeleteWithSchedule: (session: Session) => boolean, parts: SummaryParts): SessionSummary {
-  const { commentCount, syncForeign } = parts;
-  const queue = session.queue ?? [];
-  // 폴더 대기는 앱이 깨워 시작하므로 멈춘 대기가 아니라 자동 실행 대기로 센다(docs/notes/worktree-2026-10-02.md D1).
-  const queued = queue.filter(item => item.state !== 'held').length;
-  const held = queue.length - queued;
-  const status = session.turns.at(-1)?.status ?? 'idle';
-  // 지금 살아 있는 작업 중 가장 이른 시작(ISO 문자열 그대로 비교). 승인 대기 요청은 사람을 기다리는 중이라 넣지 않는다.
-  const earlier = (current: string | undefined, at: string) => (current === undefined || at < current ? at : current);
-  let workingSince = status === 'running' || status === 'stopping' ? session.turns.at(-1)?.createdAt : undefined;
-  let compacting = false;
-  let summarizing = false;
-  for (const item of session.compactions ?? []) {
-    if (item.status !== 'running') continue;
-    compacting = true;
-    if (item.kind === 'summary') summarizing = true;
-    workingSince = earlier(workingSince, item.createdAt);
-  }
-  let delegating = 0;
-  let delegatingCommands = 0;
-  for (const item of session.delegations ?? []) {
-    if (item.status !== 'running') continue;
-    delegating += 1;
-    if (item.mode === 'command') delegatingCommands += 1;
-    workingSince = earlier(workingSince, item.createdAt);
-  }
-  return { id: session.id, title: session.title, ...(session.temporary ? { temporary: true as const } : {}), ...(session.settingsAssistant ? { settingsAssistant: true as const } : {}), ...(session.temporary && parts.ending ? { ending: true as const } : {}), pinned: session.pinned ?? false, folderId: session.folderId,
-    // 저장된 프로젝트 소속. 경로로 다시 짐작하지 않는다(docs/notes/sidebar-scope-2026-10-02.md S3·논쟁 2).
-    ...(session.projectId !== undefined ? { projectId: session.projectId } : {}),
-    ...(session.tagId ? { tagId: session.tagId } : {}),
-    ...(session.noFolder ? { noFolder: true as const } : {}),
-    projectPath: session.projectPath, engine: session.engine ?? 'codex', model: session.model, createdAt: session.createdAt, updatedAt: session.updatedAt,
-    status, approval: parts.approval, ...parts.locked,
-    // 작업트리 대화는 원본 프로젝트 소속으로 묶인다(docs/notes/worktree-2026-10-02.md D2)
-    ...(session.chatFolder?.made && session.chatFolder.path && session.chatFolder.path === session.projectPath ? { chatFolderPath: session.chatFolder.path } : {}),
-    ...(session.worktreeId ? { worktreeId: session.worktreeId, ...(parts.sourceRoot !== undefined ? { sourceRoot: parts.sourceRoot } : {}) } : {}),
-    // 충돌 사본은 안 읽은 대화로 둬 열면 화면이 읽음 표시를 보내고 확인할 일에서 빠진다(7-1 고침 확인).
-    ...(attention.some(item => item.kind === 'result' || item.kind === 'failed' || item.kind === 'unknown' || (item.kind === 'sync' && item.sync === 'conflict')) ? { unread: true } : {}),
-    ...(attention.some(item => item.kind === 'question') ? { asking: true } : {}),
-    ...(session.branch ? { branch: session.branch } : {}),
-    ...(session.parent && parts.parentLive ? { parentId: session.parent.sessionId } : {}),
-    ...(session.autoCompactTokens !== undefined ? { autoCompactTokens: session.autoCompactTokens } : {}),
-    effectiveAutoCompactTokens: parts.effectiveAutoCompact as SessionSummary['effectiveAutoCompactTokens'],
-    ...(hasOpenQuestion(session.turns.at(-1)) && !parts.running ? { openQuestion: true as const } : {}),
-    ...(syncForeign !== undefined ? { syncForeign } : {}), ...(session.sync?.conflictOf ? { syncConflict: true as const } : {}),
-    ...(session.sync?.conflictTitleI18n ? { conflictTitleI18n: session.sync.conflictTitleI18n } : {}),
-    ...(session.scheduled ? { scheduled: { scheduleId: session.scheduled.scheduleId, name: session.scheduled.name, ...(canDeleteWithSchedule(session) ? { onlyScheduled: true as const } : {}) } } : {}),
-    ...(session.approvalOverride ? { approvalOverride: session.approvalOverride } : {}),
-    ...(session.runAs ? { runAs: { personId: session.runAs.personId, name: session.runAs.name } } : {}),
-    ...(commentCount ? { commentCount } : {}),
-    ...(queued ? { queued } : {}), ...(held ? { held } : {}), ...(compacting ? { compacting: true } : {}), ...(summarizing ? { summarizing: true } : {}),
-    ...(workingSince !== undefined ? { workingSince } : {}),
-    ...(delegating ? { delegating } : {}), ...(delegatingCommands ? { delegatingCommands } : {}), ...(session.importedFrom?.source === 'lair' ? { fromLair: true as const } : {}),
-    ...(session.terminal ? { terminal: { state: session.terminal.state, started: session.terminal.started, doneAt: session.terminal.doneAt } } : {}) };
-}
-'''),
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Each range is
+# checked by number and hash, so a changed source is caught with --lair-copy too. They are joined into the judge's
+# lair.ts (only types erased by Node; the import lines 2-4 of session-summary.ts are left out, hasOpenQuestion comes from
+# its own range).
+RANGES = [
+    ('src/backend/sub-sessions.ts', 71, 77, '464462486d0b2e2fdabc62ebcef629556905d1b727acb3413c6967aa5835e675'),
+    ('src/backend/session-summary.ts', 6, 83, '03ec5c38363ad810dd5cf64308cb908eadbc5f2cd1c262cb0ad5a492259db449'),
 ]
 
 
@@ -134,16 +50,15 @@ def lair_copy():
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    total = 0
-    for path, first, text in EXCERPTS:
-        want = text.split('\n')[:-1]
-        got = source_text(path).split('\n')[first - 1:first - 1 + len(want)]
-        for k, (w, h) in enumerate(zip(want, got)):
-            assert w == h, f'{path}:{first + k} differs from the judged line\n  judged {w}\n  source {h}'
-        assert len(got) == len(want), path
-        total += len(want)
-    (dst / 'lair.ts').write_text('\n'.join(text for _, _, text in EXCERPTS))
-    print(f'source: {total} judged lines in {len(EXCERPTS)} excerpts match {LAIR_COMMIT} line by line')
+    parts, total = [], 0
+    for path, first, last, want in RANGES:
+        lines = source_text(path).split('\n')[first - 1:last]
+        got = hashlib.sha256('\n'.join(lines).encode()).hexdigest()
+        assert len(lines) == last - first + 1 and got == want, f'{path}:{first}-{last} differs from {LAIR_COMMIT}: {got}'
+        parts.append('\n'.join(lines) + '\n')
+        total += len(lines)
+    (dst / 'lair.ts').write_text('\n'.join(parts))
+    print(f'source: {total} lines in {len(RANGES)} ranges match {LAIR_COMMIT} (number, sha256)')
     return dst
 
 
@@ -227,6 +142,21 @@ def fixed_cases():
     cases += [row(turns=[{'status': 2, 'at': ISO[1], 'q': None}], delegs=[run_d(ISO[3], 0)]),
               row(turns=[{'status': 2, 'at': ISO[3], 'q': None}], delegs=[run_d(ISO[1], 0)]),
               row(turns=[{'status': 2, 'at': ISO[1], 'q': None}])]
+    # LMAP-ADR: no turn / each status with 0 and 1 async question, running and not
+    cases += [row(turns=[], running=on_) for on_ in (False, True)]
+    cases += [row(turns=[{'status': s, 'at': ISO[0], 'q': q}], running=on_)
+              for s in range(7) for q in (0, 1) for on_ in (False, True)]
+    # queues: empty, one of each state, all held, mixed
+    cases += [row(queue=q) for q in ([], [0], [1], [2], [1, 1, 1], [0, 1, 2], [2, 2], [2, 1, 0, 1])]
+    # a supplementary-character stamp against U+FFFF (KD-1), from each pair of sources
+    for a, b in (('\U00010000', '\uffff'), ('\uffff', '\U00010000')):
+        cases += [row(turns=[{'status': 0, 'at': a, 'q': None}], comps=[run_c(b)]),
+                  row(turns=[{'status': 0, 'at': a, 'q': None}], delegs=[run_d(b)]),
+                  row(comps=[run_c(a)], delegs=[run_d(b)])]
+    # chat folder: absent, made without a path, '' path, equal and different from the project path
+    cases += [row(folder=None)] + [row(folder={'made': made, 'path': path}, project=project)
+                                   for made in (False, True) for path in (None, '', '/p', '/q') for project in ('/p', '')]
+    cases += [row(parent=p, live=l) for p, l in ((False, False), (True, False), (True, True))]
     return cases
 
 
@@ -278,16 +208,17 @@ def strs(v):
 
 
 def harness_line(cs):
-    """the host's read of the session: [] for absent lists, held flags, the last turn's status / stamp / questions"""
+    """the host's read of the session: [] for absent lists, queue states, the last turn (7 = none), the chat folder
+    (0 = none, 1 = not made, 2 = made)"""
     q, cm, dl, last = cs['queue'] or [], cs['comps'] or [], cs['delegs'] or [], (cs['turns'] or [None])[-1]
     f = cs['folder']
     return ' '.join([
-        'S', ints([int(x == 1) for x in q]), ints([x['status'] for x in cm]), ints([x['kind'] for x in cm]),
+        'S', ints(q), ints([x['status'] for x in cm]), ints([x['kind'] for x in cm]),
         strs([x['at'] for x in cm]), ints([x['status'] for x in dl]), ints([x['mode'] for x in dl]),
         strs([x['at'] for x in dl]), str(7 if last is None else last['status']), hx('' if last is None else last['at']),
         ints([x['kind'] for x in cs['attn']]), ints([int(x['sync'] == 0) for x in cs['attn']]),
-        str(int(f is not None and f['made'])), hx('' if f is None or f['path'] is None else f['path']), hx(cs['project']),
-        str(int(cs['parent'])), str(int(cs['live'])), str(int(last is not None)),
+        str(0 if f is None else 2 if f['made'] else 1), hx('' if f is None or f['path'] is None else f['path']), hx(cs['project']),
+        str(int(cs['parent'])), str(int(cs['live'])),
         str(0 if last is None or last['q'] is None else last['q']), str(int(cs['running']))])
 
 
@@ -377,24 +308,26 @@ def run_cases(cases, expect, kd1):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('held_flag', '    if queue_held[k] {\n', '    if !queue_held[k] {\n'),
-    ('held_as_queued', 'queued: len(queue_held) - held, held: held', 'queued: len(queue_held), held: held'),
+    ('held_flag', '    if vec_get::<QueueState>(queue, k) == QueueState::Held {', '    if vec_get::<QueueState>(queue, k) != QueueState::Held {'),
+    ('held_state', '    if vec_get::<QueueState>(queue, k) == QueueState::Held {', '    if vec_get::<QueueState>(queue, k) != QueueState::Pending {'),
+    ('held_as_queued', 'queued: len(queue) - held, held: held', 'queued: len(queue), held: held'),
     ('summary_not_running', '      if vec_get::<Comp>(comps, c).summary {\n        summarizing = true;\n      }\n    }\n',
      '    }\n    if vec_get::<Comp>(comps, c).summary {\n      summarizing = true;\n    }\n'),
     ('command_every_mode', '      if vec_get::<Deleg>(delegs, d).mode == DelegMode::Command {',
      '      if vec_get::<Deleg>(delegs, d).mode == vec_get::<Deleg>(delegs, d).mode {'),
-    ('stopping_dropped', '      if status == TurnStatus::Running || status == TurnStatus::Stopping {',
-     '      if status == TurnStatus::Running {'),
+    ('stopping_dropped', '      if t.status == TurnStatus::Running || t.status == TurnStatus::Stopping {',
+     '      if t.status == TurnStatus::Running {'),
     ('tie_to_later', 'return str_cmp(a, b) < 0;', 'return str_cmp(a, b) <= 0;'),
-    ('turn_order_swapped', 'return stamp_before(at, last_created_at);', 'return stamp_before(last_created_at, at);'),
-    ('deleg_vs_comp', 'return stamp_before(at, vec_get::<Comp>(comps, b.index).created_at);', 'return true;'),
-    ('folder_path_differs', '&& string_eq(chat_folder_path, project_path),', '&& !string_eq(chat_folder_path, project_path),'),
-    ('empty_folder', 'chat_folder_made && len(chat_folder_path) > 0 && string_eq', 'chat_folder_made && string_eq'),
+    ('since_tie', 'return stamp_before(at, vec_get::<Comp>(comps, j).created_at);',
+     'return !stamp_before(vec_get::<Comp>(comps, j).created_at, at);'),
+    ('turn_order_swapped', 'return stamp_before(at, t.created_at);', 'return stamp_before(t.created_at, at);'),
+    ('deleg_vs_comp', 'return stamp_before(at, vec_get::<Comp>(comps, j).created_at);', 'return true;'),
+    ('folder_path_differs', '&& string_eq(f.path, project_path);', '&& !string_eq(f.path, project_path);'),
+    ('empty_folder', 'f.made && len(f.path) > 0 && string_eq', 'f.made && string_eq'),
     ('unread_no_unknown', '|| item.kind == AttnKind::Unknown\n', '\n'),
     ('conflict_ignored', '|| (item.kind == AttnKind::Sync && item.conflict) {', '|| item.kind == AttnKind::Sync {'),
     ('early_stop_drops_asking', 'return Marks { unread: true, asking: true };', 'return Marks { unread: true, asking: false };'),
-    ('open_running', 'open_question: has_open_question(has_turn, async_questions) && !running,',
-     'open_question: has_open_question(has_turn, async_questions),'),
+    ('open_running', 'open_question: has_open_question(last) && !running,', 'open_question: has_open_question(last),'),
     ('parent_dead', 'parent: has_parent && parent_live,', 'parent: has_parent,'),
 ]
 
@@ -422,6 +355,17 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf (smoke only; counted numbers are REMEAS-n's)
+def memory(exe, cell, lane):
+    """allocations and peak heap of one pass of one lane, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', cell, lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (cell, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in LANES:
         exe, err = build(backend, f'rs_{backend}')
@@ -435,23 +379,38 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf smoke (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf smoke (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, lane[:-5] + '_hand')
                 print(f"  {lane[:-5]:<6} {n:<3} calls {j['calls']:<8} pruv {j['per_call_ns']:>12} hand {h['per_call_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
-                      f"peak heap {j['peak_heap']}/{h['peak_heap']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"peak heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+def shape(path):
+    """fn names and types (kind, name, (member, member type)), in file order"""
+    src = re.sub(r'//.*', '', path.read_text())
+    types = []
+    for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S):
+        members = []
+        for part in filter(None, (x.strip() for x in body.split(','))):
+            words = re.findall(r'\w+', re.sub(r'\bpub\b', '', part))
+            members.append((words[0], words[-1] if len(words) > 1 else ''))
+        types.append((kind, name, members))
+    return re.findall(r'^(?:pub )?fn (\w+)', src, re.M), types
+
+
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    (pf, pt), (hf, ht) = shape(ROOT), shape(HAND)
+    same = pf == hf and sorted(pt, key=str) == sorted(ht, key=str)
+    diff = [x for x in pf + pt if x not in hf + ht] + [x for x in hf + ht if x not in pf + pt]
+    print(f'structure: {len(hf)} fns and {len(ht)} types in hand; root.pruv: '
+          + ('0 differences (same fns in the same order, same types and members)' if same else f'DIFFER {diff or "order"}'))
+    return not same
 
 
 failed = check_structure()

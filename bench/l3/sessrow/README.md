@@ -1,4 +1,4 @@
-# sessrow (LMAP-DR, re-ported by LMAP-XP): the decision half of Lair `sessionSummary`
+# sessrow (LMAP-DR, re-ported by LMAP-XP, re-shaped by LMAP-ADR): the decision half of Lair `sessionSummary`
 
 Port of Lair commit **dc75b4738** `src/backend/session-summary.ts` `sessionSummary` (l29-83): the queue / compaction /
 delegation counts, `workingSince`, and the five optional flags (unread, asking, chatFolderPath, parentId, openQuestion).
@@ -13,39 +13,35 @@ Hand Rust first (`hand/sessrow.rs`), then `root.pruv` with the same types and fn
 
 ## Entries
 
+Signatures as the hand writes them; Pruv takes `Vec<T>` for `&[T]` and `Option<T>` for `Option<&T>`.
+
 | entry | result | Lair lines |
 |---|---|---|
-| `row_counts(queue_held: &[bool], comps: &Vec<Comp>, delegs: &Vec<Deleg>)` | `RowCounts { queued, held, compacting, summarizing, delegating, delegating_commands }` | l31-34, l39-54 |
-| `working_since(last: Option<TurnStatus>, last_created_at: &str, comps, delegs)` | `Option<Since { from: From, index: usize }>` (earliest stamp, first wins a tie) | l35-38, l41-54 |
-| `row_flags(attn: &Vec<Attn>, chat_folder_made, chat_folder_path, project_path, has_parent, parent_live, has_turn, async_questions: usize, running)` | `RowFlags { unread, asking, chat_folder, parent, open_question }` | l63, l66-69, l72 |
+| `row_counts(queue: &[QueueState], comps: &[Comp], delegs: &[Deleg])` | `RowCounts { queued, held, compacting, summarizing, delegating, delegating_commands }` | l31-34, l39-54 |
+| `working_since(last: Option<&LastTurn>, comps, delegs)` | `Option<Since>`: `LastTurn`, `Compaction(j)` or `Delegation(j)` (earliest stamp, first wins a tie) | l35-38, l41-54 |
+| `row_flags(attn: &[Attn], chat_folder: Option<&ChatFolder>, project_path, has_parent, parent_live, last: Option<&LastTurn>, running)` | `RowFlags { unread, asking, chat_folder, parent, open_question }` | l63, l66-69, l72 |
 
-Helpers: `has_open_question`, `stamp_before` (JS `<` on stamps), `before_best`, `attention_marks` (one walk, stops when
-both marks are found).
+Helpers: `has_open_question` (`hasOpenQuestion`, src/backend/sub-sessions.ts l71-77), `stamp_before` (JS `<` on stamps),
+`before_best` (reads the best stamp back through `Since`), `attention_marks` (one walk, stops when both marks are found).
 
-Host reads: absent arrays are empty; `queue_held[j]` is `state === 'held'`; `last` is `None` when there is no turn
-(`last_created_at` '' then; the TS 'idle'); `chat_folder_path` is '' when absent; `Attn.conflict` is
-`sync === 'conflict'`; `Comp.summary` is `kind === 'summary'`; `async_questions` is the last turn's array length (0
-absent). A stored status outside the union maps to `Unknown`; a delegation mode outside the union maps to any variant
-but `Command`.
+Host reads: absent arrays are empty; `queue[j]` is the item's state; `last` is the last turn (`None` when there is none,
+the TS 'idle') with its status, stamp and async question count (0 absent); `chat_folder` is `None` when absent and its
+`path` is '' when absent (the Lair rule tests the string for truthiness, so '' is not an extra sentinel);
+`Attn.conflict` is `sync === 'conflict'`; `Comp.summary` is `kind === 'summary'`. A stored status outside the union maps
+to `Unknown`; a delegation mode outside the union maps to any variant but `Command`.
 
-`has_open_question` was first copied from `bench/l3/subidle`; this copy now takes `usize` (subidle keeps `i64`).
+`bench/l3/subidle` has its own `has_open_question` with a different signature.
 
-## Shape (old -> new)
+## Shape (old -> new, LMAP-ADR)
 
-| old (LMAP-DR) | new |
+| old (LMAP-XP) | new |
 |---|---|
-| status / kind / mode / attention `i64` codes and code fns | `TurnStatus`, `CompStatus`, `DelegStatus`, `DelegMode`, `AttnKind` |
-| code 7 for no turn | `Option<TurnStatus>` `None` |
-| column arrays (`comp_status`, `comp_kind`, `comp_created_at`, ...) | `Vec<Comp>`, `Vec<Deleg>`, `Vec<Attn>` |
-| `queue_held: [i64]` | `[bool]` |
-| `working_since -> i64` (-1 none, 0 turn, 1 + j, 1 + nc + j) | `Option<Since>` |
-| `row_flags -> i64` bit mask and `bit_*` fns, `attention_bits` | `RowFlags`, `attention_marks -> Marks` |
-| `i64` counts | `usize` |
+| `last: Option<TurnStatus>` + `last_created_at` ('' without a turn) + `has_turn` + `async_questions` | `Option<LastTurn>` |
+| `chat_folder_made` + `chat_folder_path` ('' without a folder) | `Option<ChatFolder>` |
+| `queue_held: [bool]` | `QueueState { Pending, Held, Waiting }` list |
+| `struct Since { from: From, index: usize }` + `enum From` | `enum Since { LastTurn, Compaction(usize), Delegation(usize) }` |
 
-Structure differences between hand and Pruv: 0.
-
-`Since` would be `enum Since { LastTurn, Compaction(usize), Delegation(usize) }` in natural Rust. rs/llvm refuses a
-`usize` payload in a direct `Option<E>` result (LMAPPLAN132-G1), so both sides use the struct.
+Structure differences between hand and Pruv: 0 (fns and types).
 
 ## How to run
 
@@ -55,8 +51,8 @@ python3 bench/l3/sessrow/run.py --only cases|mutants|perf [--seed N] [--random N
 python3 bench/l3/sessrow/run.py --lair-copy DIR   # DIR/src/backend/{session-summary,sub-sessions}.ts at dc75b4738
 ```
 
-`run.py` asserts the judged lines (sub-sessions.ts l71-77, session-summary.ts l6-83) line by line against the Lair
-source, writes them to `work/lair/lair.ts`, and `judge.mjs` runs them in Node (types stripped). Each case is judged twice:
+`run.py` checks the judged lines (src/backend/sub-sessions.ts l71-77 `hasOpenQuestion`, src/backend/session-summary.ts
+l6-83 `SummaryParts` and `sessionSummary`) by line range and sha256, writes them to `work/lair/lair.ts`, and `judge.mjs` runs them in Node (types stripped). Each case is judged twice:
 as is (TS, UTF-16 order) and on stamps mapped to fixed-width hex code points (spec, code-point order). Hand and Pruv are
 compared to the spec line, including which source `Since` names; a case where TS and spec differ is a KD-1 case (run.py
 checks only the stamp differs and the case holds a supplementary character).
@@ -81,41 +77,47 @@ A lone surrogate in a stamp or path is not UTF-8: converting it is the host's jo
 
 ## Contracts
 
-- `row_counts`: `queued + held == len(queue_held)`, held 0 / len iff no / every flag; compacting and summarizing equal
+- `row_counts`: `queued + held == len(queue)`, held 0 / len iff no / every item is `Held`; compacting and summarizing equal
   the `exists`; `summarizing ==> compacting`; delegating bound, 0 / len iff no / every running;
   `delegating_commands <= delegating`, 0 iff no running command.
 - `working_since`: `None` iff the last turn is not running / stopping and no compaction or delegation is running; a
-  `Some` names a live source and its `index` is in that list (0 for the last turn).
+  `Some` names a live source and a payload index is inside its list.
 - `stamp_before`: '' is before any non-empty stamp, nothing is before ''; a smaller / larger first byte decides.
 - `row_flags` / `attention_marks`: one equality per field (the chat folder as length + per-byte equality).
 - Not stated: that the `Since` source is the earliest one. It is pinned by cases and mutants.
 
-## Results (LMAP-XP, 2026-12-10, on main 72353c04)
+## Results (LMAP-ADR, 2026-12-11, PC Linux, main c668bfe8 + this change)
 
-- Source: 85 judged lines in 2 excerpts match dc75b4738 line by line.
-- Cases (Mac): 4,800 = 565 boundary + 235 fixed (control characters, `"` `\` U+2028 U+2029, empty lists, flag-only
-  rows, equal stamps) + 4,000 random (seed 1); 18 KD-1. rs/rust 0 unexplained differences, rs/llvm 0.
-- Mutants (rs/rust, Mac): 15 of 15 killed: 13 rejected by the verifier, 2 detected by cases (compare against the last
-  turn swapped: 736 cases; compare against a compaction dropped: 507 cases).
+- Source: 85 lines in 2 ranges match dc75b4738 (line number, sha256).
+- Cases: 4,864 = 565 boundary + 299 fixed + 4,000 random (seed 1); 24 KD-1. rs/rust 0 unexplained differences, rs/llvm 0.
+- Mutants (rs/rust): 17 of 17 killed: 14 rejected by the verifier, 3 detected by cases (`since_tie` 137,
+  `turn_order_swapped` 740, `deleg_vs_comp` 508).
+- Structure: 7 fns and 15 types, 0 differences.
 
-### Perf (smoke; Mac arm64, load 1.5, 9 rounds, median, hand and Pruv alternated; ratio = Pruv / hand; main 72353c04)
+### Perf (smoke; PC Linux, 9 rounds, median, hand and Pruv alternated; time ratio = Pruv / hand)
 
-The PC Linux lane was busy. M: 1,000 items, 1,000 calls; L: 100,000 items, 10 calls.
+M: 1,000 items, 1,000 calls; L: 100,000 items, 10 calls. The machine was not quiet: hand times moved by up to 2x between
+runs, so single cells are weak evidence. "Before" is the old shape on the same machine.
 
-| cell | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
-|---|---|---|---|---|
-| `working_since` | 1.351 | 1.228 | 1.228 | 1.512 |
-| `row_flags` | 0.994 | 1.004 | 1.677 | 1.792 |
-| `row_counts` | 1.339 | 1.470 | 2.836 | 3.565 |
+| backend | entry | size | before | after, run 1 | after, run 2 |
+|---|---|---|---|---|---|
+| rs/rust | `working_since` | M | 1.204 | 1.409 | 0.627 |
+| rs/rust | `row_flags` | M | 1.022 | 1.665 | 1.112 |
+| rs/rust | `row_counts` | M | 1.290 | 1.630 | 1.304 |
+| rs/rust | `working_since` | L | 1.121 | 1.893 | 1.415 |
+| rs/rust | `row_flags` | L | 1.013 | 0.571 | 1.169 |
+| rs/rust | `row_counts` | L | 2.130 | 1.831 | 1.633 |
+| rs/llvm | `working_since` | M | 0.462 | 0.619 | 0.599 |
+| rs/llvm | `row_flags` | M | 1.426 | 1.680 | 1.362 |
+| rs/llvm | `row_counts` | M | 1.267 | 0.845 | 0.751 |
+| rs/llvm | `working_since` | L | 0.447 | 0.835 | 1.072 |
+| rs/llvm | `row_flags` | L | 1.395 | 1.694 | 1.315 |
+| rs/llvm | `row_counts` | L | 1.159 | 1.323 | 1.094 |
 
-Memory: rs/rust 0 allocations and 0 peak heap on every cell, like the hand. rs/llvm allocates one view per record Vec
-per call (2 for `working_since` and `row_counts`, 1 for `row_flags`; peak 16 kB-4 MB): the host binding converts
-`Vec<record>` entry params (GAPFIX20-E1), which is the cause of the rs/llvm cells at 1.5x and above.
-
-Before the re-shape (REMEAS-3, PC Linux, so not the same machine): since M / L rs/rust 1.54x / 1.38x, now
-1.35x / 1.23x; flags M / L rs/llvm 1.53x / 1.59x, now 1.68x / 1.79x (the old shape passed `i64` slices without a copy).
+Memory: no allocation and no peak heap in either lane, except rs/llvm `row_counts`, which allocates once per call
+(8,000 B at M, 800,000 B at L): the host binding collects the `Vec<QueueState>` param (LMAPAAI-P8 family). Max RSS is
+equal in every cell.
 
 ## Gaps
 
-- LMAPPLAN132-G1: `Since` is a struct because rs/llvm refuses `Option<E>` results with `usize` payloads.
-- LMAPXP-P1..P11: every perf cell over 1.0x.
+- LMAPADR-P1..P11: every cell over 1.0x in time or memory.

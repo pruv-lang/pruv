@@ -1,11 +1,11 @@
-"""LMAP-Z runner: generated cases (boundaries + random) judged by Node on the Lair source at dc75b4738, hand Rust and
-Pruv compared on rs/rust and rs/llvm (the whole module on both since LG-LLVM-2 and LG-28); mutants of root.pruv; a
-small perf cell (M/L) against hand.
+"""LMAP-ADQ runner: generated cases (boundaries + random, then the fixed list) judged by Node on the Lair source at
+dc75b4738, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf smoke (time,
+allocations, peak heap, max RSS) against hand; a structure check (fns and types of root.pruv and the hand).
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
@@ -28,40 +28,33 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/replyblocks.rs'
 OUTIMPL = 'impl Out for sol::pruv_owned::PruvText { fn text(self) -> String { self.into_string() } }'
-VEC_ENTRIES = ['split_reply_suggestions', 'split_reply_memory']
 
-# The import lines of reply-blocks.ts (lines 4-6) and the exact lines they stand for (LMAP-O form, asserted).
-IMPORTS = [
-    "import type { AgentReport } from '../shared/contracts';",
-    "import { hasCandidatePrefix } from '../shared/common-memory';",
-    "import { MEMORY_DELIM, NEXT_DELIM, REPORT_DELIM, REPORT_HEADINGS } from '../shared/reply-blocks';",
+# The judged lines at LAIR_COMMIT: (file, first line, last line, sha256 of the lines joined by '\n'). Each range is
+# asserted by number and hash, so a different file cannot pass. IMPORT_RANGE (the three import lines) is replaced in the
+# lair copy by SHARED_RANGES, the constants those imports name (host glue; no other module is loaded).
+IMPORT_RANGE = (BLOCKS, 4, 6, '608dabdc4580559630d57438d92638aa6676f3f384d4514b6da7079f8b1e3151')
+HEAD_RANGE = (BLOCKS, 1, 3, '13f8b97b2f478be72bd174922c920193b624f8b2ed8011124b40255030df22c4')
+BODY_RANGE = (BLOCKS, 7, 190, '2b2d4401bd5d7e90c2dd235f3213ddfa2491d185ad3cf7fd880d247bf0dc6f84')
+SHARED_RANGES = [
+    (SHARED, 5, 6, '3dfb54b601d3a8f0c719440e0ae3d0526a72cf22df135ac561ff781904174daf'),
+    (SHARED, 9, 9, '45573af87429a8b1e955830927d797e006d330af3e846ba1ac5a7a423581d054'),
+    (SHARED, 12, 15, '75935da45d7f4c0fd98195ed202867337671007b2f0e613ed4faf35081acdc82'),
+    (MEMORY, 72, 72, '5b0e8b1f3a007f0ad6a2eb301555f7b8104cc24cf0f560dd7ed8d6d09a1f5199'),
+    (MEMORY, 75, 77, 'd014d63d31132fc7c41a1483ead1023bcc6e97a726fc5e3a271a9285f896328d'),
 ]
-SHARED_LINES = {   # file: {line number: exact text}
-    SHARED: {
-        5: "export const NEXT_DELIM = '<<<LAIR_NEXT>>>';",
-        6: "export const REPORT_DELIM = '<<<LAIR_REPORT>>>';",
-        9: "export const MEMORY_DELIM = '<<<LAIR_MEMORY>>>';",
-        12: "export const REPORT_HEADINGS: Readonly<Record<'ko' | 'en', Readonly<Record<keyof AgentReport, string>>>> = {",
-        13: "  ko: { verified: '확인함', unverified: '확인 못 함', remaining: '남은 일' },",
-        14: "  en: { verified: 'Verified', unverified: 'Not verified', remaining: 'Remaining' },",
-        15: '};',
-    },
-    MEMORY: {
-        72: "export const CANDIDATE_LINE = /^\\s*(?:[-*•·]\\s+)?(?:\\*\\*|__)?\\s*(전역|프로젝트|이 대화|대화|규칙|global|project|session|conversation|rules)\\s*(?:\\[\\s*~\\s*([^\\]]*?)\\s*\\])?\\s*(?:\\*\\*|__)?\\s*[:：]\\s*(?:\\*\\*|__)?\\s*(.*)$/i;",
-        75: 'export function hasCandidatePrefix(line: string): boolean {',
-        76: '  return CANDIDATE_LINE.test(line);',
-        77: '}',
-    },
-}
 ASPACE = '[\\t\\n\\v\\f\\r ]'
-# spec.ts: the port's rules (README KD rows), each edit counted.
-SPEC_EDITS = [   # (old, new, count); `re:` = a regex on the source text
-    ("[^\\\\w\\\\s<`]", "[^\\\\w\\\\t\\\\n\\\\v\\\\f\\\\r <`]", 1),                 # KD-1: JUNK's class
-    ('\\\\s', ASPACE.replace('\\', '\\\\'), 9),                                      # KD-1: `\s` in string-built regexes
-    ('re:(?<!\\\\)\\\\s', ASPACE, 21),                                                # KD-1: `\s` in regex literals
-    ('.trim()', ".replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')", 9),    # KD-1: trim()
-    ('.trimEnd()', ".replace(/[\\t\\n\\v\\f\\r ]+$/, '')", 3),                       # KD-1: trimEnd()
-    ('content.slice(0, 200)', 'content.slice(0, /[\\uD800-\\uDBFF]/.test(content[199]) ? 199 : 200)', 1),  # KD-2
+TRIM = ".replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')"
+TRIM_END = ".replace(/[\\t\\n\\v\\f\\r ]+$/, '')"
+# spec.ts: the port's rules (README KD rows) as JS-syntax regex edits on the loaded text: (regex, replacement, hits).
+SPEC_EDITS = [
+    # KD-1: `\s` inside a negated class that is built from a string (first, before the general string row)
+    (r'(?<=\[\^\\\\w)\\\\s', ASPACE[1:-1].replace('\\', '\\\\'), 1),
+    (r'\\\\s', ASPACE.replace('\\', '\\\\'), 9),               # KD-1: `\s` in string-built regexes
+    (r'(?<!\\)\\s', ASPACE, 21),                                     # KD-1: `\s` in regex literals
+    (r'\.trim\(\)', TRIM, 9),                                          # KD-1: trim()
+    (r'\.trimEnd\(\)', TRIM_END, 3),                                   # KD-1: trimEnd()
+    # KD-2: a cut at N units that would split a surrogate pair cuts one unit earlier
+    (r'(\w+)\.slice\(0, 200\)', r'\1.slice(0, /[\uD800-\uDBFF]/.test(\1[199]) ? 199 : 200)', 1),
 ]
 
 
@@ -73,29 +66,28 @@ def source(path):
 
 
 def lair_copy():
-    """blocks.ts: reply-blocks.ts with its imports swapped for the asserted lines; spec.ts: blocks.ts with SPEC_EDITS."""
+    """blocks.ts: reply-blocks.ts with its imports swapped for the shared ranges; spec.ts: blocks.ts with SPEC_EDITS."""
     dst = WORK / 'lair'
     if dst.exists():
         shutil.rmtree(dst)
     dst.mkdir()
-    lines = source(BLOCKS).split('\n')
-    assert lines[3:6] == IMPORTS, lines[3:6]
-    fixed = []
-    for f, want in SHARED_LINES.items():
-        got = source(f).split('\n')
-        for n, w in want.items():
-            assert got[n - 1] == w, (f, n, got[n - 1])
-            fixed.append(w)
-    s = '\n'.join(lines[:3] + fixed + lines[6:])
+    texts = {path: source(path).split('\n') for path in (BLOCKS, SHARED, MEMORY)}
+
+    def cut(r):
+        path, a, b, h = r
+        lines = texts[path][a - 1:b]
+        assert hashlib.sha256('\n'.join(lines).encode()).hexdigest() == h, (path, a, b)
+        return lines
+    cut(IMPORT_RANGE)
+    parts = cut(HEAD_RANGE) + [line for r in SHARED_RANGES for line in cut(r)] + cut(BODY_RANGE)
+    ranges = [HEAD_RANGE, IMPORT_RANGE, BODY_RANGE, *SHARED_RANGES]
+    print(f'source: {sum(b - a + 1 for _, a, b, _ in ranges)} lines in {len(ranges)} ranges match {LAIR_COMMIT} (number, sha256)')
+    s = '\n'.join(parts) + '\n'
     (dst / 'blocks.ts').write_text(s)
-    for old, new, n in SPEC_EDITS:
-        if old.startswith('re:'):
-            k = len(re.findall(old[3:], s))
-            assert k == n, (old, k)
-            s = re.sub(old[3:], lambda _: new, s)
-        else:
-            assert s.count(old) == n, (old, s.count(old))
-            s = s.replace(old, new)
+    for pat, new, n in SPEC_EDITS:
+        literal = '\\1' not in new
+        s, k = re.subn(pat, (lambda _: new) if literal else new.replace('\\u', '\\\\u'), s)
+        assert k == n, (pat, k)
     (dst / 'spec.ts').write_text(s)
     return dst
 
@@ -238,7 +230,37 @@ def gen_texts(r):
     return texts
 
 
+def fixed_texts():
+    """boundaries named one by one (no random input)"""
+    nx, rep, mem = DELIMS
+    items = {nx: '- 칩', rep: '확인함: x', mem: '전역: x'}
+    other = {nx: '- 다른 칩', rep: '남은 일: y', mem: '프로젝트: y'}
+    texts = ['']
+    for d in DELIMS:
+        texts += [d, f'a\r\n{d}\r\n{items[d]}\r\n', f'a\r{d}\r{items[d]}', f'a\n{d}\r{items[d]}', f'a\n{d}\n{items[d]}\r',
+                  f'a\n{d}\r', f'a\n{d}\n{items[d]}\n{d}\n{other[d]}', f'a\n{d}\n{items[d]}\n{d}\n본문만']
+        for f in ('```', '~~~'):
+            texts += [f'a\n{f}\n{d}\n{items[d]}\n{f}', f'a\n{f}\n{d}\n{f}\n{d}\n{items[d]}', f'a\n{f}\n{d}\n{items[d]}']
+    for mark in DELIMS + ['<plan>', '</plan>']:
+        texts += ['x\n' + mark[:k] for k in range(1, len(mark) + 1)]
+    for chip in ('x' * 60, 'x' * 61, '한' * 60, '한' * 61, '😀' * 30, '😀' * 31):
+        texts.append(f'a\n{nx}\n- {chip}\n- 뒤')
+    texts += [f'a\n{nx}\n- 1\n- 2\n- 3', f'a\n{nx}\n- 1\n- 2\n- 3\n- 4', f'a\n{nx}\n- 같은\n- 같은\n- 다른', f'a\n{nx}\n- 1\n- 1\n- 1\n- 2']
+    for item in ('a' * 199, 'a' * 200, 'a' * 201, 'a' * 198 + '😀', 'a' * 199 + '😀', 'a' * 200 + '😀'):
+        texts.append(f'a\n{rep}\n확인함: {item}')
+    for head in ('확인함', '확인 못 함', '남은 일', 'Verified', 'Not verified', 'Remaining'):
+        for n in (6, 7):
+            texts.append('\n'.join(['a', rep] + [f'{head}: {i}' for i in range(n)]))
+    for word in ('전역', '프로젝트', '이 대화', '대화', '규칙', 'global', 'project', 'session', 'conversation', 'rules'):
+        texts.append(f'a\n{mem}\n{word}: 기억\n뒤 본문')
+    return texts
+
+
+FIXED = 0   # set by gen_cases
+
+
 def gen_cases():
+    global FIXED
     r = random.Random(args.seed)
     cases = []
     for t in gen_texts(r):
@@ -250,6 +272,10 @@ def gen_cases():
         if t:                    # the live view: the text cut somewhere, streaming
             cut = r.randint(0, len(t))
             cases.append({'p': 'V', 't': hx(t[:cut]), 's': 1})
+    before = len(cases)
+    for t in fixed_texts():
+        cases += [{'p': 'S', 't': hx(t)}, {'p': 'D', 't': hx(t)}, {'p': 'V', 't': hx(t), 's': 1}, {'p': 'V', 't': hx(t), 's': 0}]
+    FIXED = len(cases) - before
     return cases
 
 
@@ -271,32 +297,26 @@ def manifest(root):
 
 
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, txt_waits); txt_waits is always False now (the harness
-    keeps the switch for the Swait / Mwait fields)."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
-    full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-    waits = False
-    sol = full
+    sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], False
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'replyblocks', str(out))
         if err:
             raise RuntimeError(err)
-    txt = out / 'txt.rs'                  # the same module again by name only, so it is not compiled (and linked) twice
-    txt.write_text('pub use super::sol::*;\n')
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
-                       .replace('@HAND@', str(HAND)).replace('@TXTWAIT@', 'true' if waits else 'false')
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@OUTIMPL@', OUTIMPL if backend == 'llvm' else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, waits
+    return exe, None
 
 
 def judged_cases():
@@ -312,29 +332,13 @@ def judged_cases():
     return cases, expect
 
 
-def same(got, want):
-    """field by field; a `Swait` / `Mwait` field (rs/llvm Vec<String> entries) counts as a wait. (equal, waits)"""
-    if got == want:
-        return True, 0
-    gw, ww = got.split(' '), want.split(' ')
-    if len(gw) != len(ww) or len(gw) != 4:
-        return False, 0
-    waits = 0
-    for a, b in zip(gw, ww):
-        if a in ('Swait', 'Mwait'):
-            waits += 1
-        elif a != b:
-            return False, 0
-    return True, waits
-
-
 def compare(exe, cases, expect, lanes=('hand', 'pruv')):
     p = subprocess.run([str(exe), 'cases', str(WORK / 'cases.txt')], capture_output=True, text=True, timeout=600)
     if p.returncode:
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
@@ -342,31 +346,29 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
-            ok, w = same(res[lane], want)
-            waits += w if lane == 'pruv' else 0
-            if not ok or (lane == 'hand' and w):
+            if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, waits = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by = {}
         for lane, cs, _, _ in diffs:
             by[lane + cs['p']] = by.get(lane + cs['p'], 0) + 1
         kinds = {}
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD judged by spec: '
-              f'{len(kd)} {kinds}; Pruv fields waiting (Vec<String> entries, no C ABI): {waits}')
+        print(f'rs/{backend}: {len(cases)} cases ({len(cases) - FIXED} generated + {FIXED} fixed), {len(diffs)} unexplained differences {by}; KD judged by spec: '
+              f'{len(kd)} {kinds}')
         for d in diffs[:8]:
             print('  DIFF', str(d)[:600])
         failed |= bool(diffs)
@@ -387,7 +389,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -401,9 +403,20 @@ def run_mutants(cases, expect):
 
 
 # ---------------------------------------------------------------- perf
+def memory(exe, n, lane):
+    """allocations and peak heap of one lane run, and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), 'mem', str(n), lane], stdout=subprocess.PIPE, text=True)
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (n, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return {**json.loads(out), 'rss_kb': rss}
+
+
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, waits = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -414,45 +427,67 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} rounds; ratio = Pruv / hand; Pruv/hand allocs, '
+              f'peak heap bytes, max RSS KB)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                name = lane[:-5]
+                h = rows[(name + '_hand', n)]
+                mp, mh = memory(exe, n, lane), memory(exe, n, name + '_hand')
+                print(f"  {name:<8} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {mp['allocs']}/{mh['allocs']} "
+                      f"heap {mp['peak_heap']}/{mh['peak_heap']} rss {mp['rss_kb']}/{mh['rss_kb']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
+# The listed Pruv-only pieces: a Vec of views cannot be a parameter (LMAPPLAN211-G1), so the line list is
+# Vec<Span> read through line_at; is_some is contract-only (LMAPAAS-L1), so is_open stands for open.is_some().
+PRUV_ONLY_FNS, PRUV_ONLY_TYPES = {'line_at', 'is_open'}, {'Span'}
+
+
+def shape(path):
+    """fn names and types (kind, name, member names), in file order"""
+    src = path.read_text()
+    fns = re.findall(r'^(?:pub )?fn (\w+)', src, re.M)
+    types = [(kind, name, re.findall(r'^\s*(?:pub )?(\w+)', body, re.M))
+             for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{\n(.*?)^\}', src, re.M | re.S)]
+    return fns, types
+
+
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {pv} != {hd}'))
-    return pv != hd
+    (pf, pt), (hf, ht) = shape(ROOT), shape(HAND)
+    pf = [f for f in pf if f not in PRUV_ONLY_FNS]
+    pt = [t for t in pt if t[1] not in PRUV_ONLY_TYPES]
+    diff = [x for x in pf + pt if x not in hf + ht] + [x for x in hf + ht if x not in pf + pt]
+    same = pf == hf and pt == ht
+    print(f'structure: {len(hf)} fns and {len(ht)} types in hand; root.pruv without {sorted(PRUV_ONLY_FNS)} / '
+          f'{sorted(PRUV_ONLY_TYPES)}: ' + ('0 differences (same names and members in the same order)' if same else f'DIFFER {diff or "order"}'))
+    return not same
 
 
 MUTANTS += [
     ('cr_strip', 'if hi > lo && t[hi - 1] == 13 {', 'if hi > lo && t[hi - 1] == 12 {'),
-    ('delim_3', '  if p - s < 3 {\n    return 0;', '  if p - s < 2 {\n    return 0;'),
-    ('fence_len', 't[lo] == fence_c && r >= fence_n && lo + r == hi', 't[lo] == fence_c && r > fence_n && lo + r == hi'),
-    ('plan_fence', 't[tl] == fence_c && r >= fence_n && tl + r == th', 't[tl] == fence_c && r >= fence_n'),
-    ('plan_len', 'return hi - lo > 1 && (is_prefix_of', 'return hi - lo > 0 && (is_prefix_of'),
-    ('stream_last', '(streaming && k == n - 1 && is_plan_prefix', '(streaming && k >= n - 2 && is_plan_prefix'),
-    ('stream_fenced', 'if streaming && !sc.fenced && hi > lo', 'if streaming && hi > lo'),
-    ('chip_60', 'units(raw, ql, qh) > 60', 'units(raw, ql, qh) > 61'),
-    ('chip_tick', 'has_byte(raw, ql, qh, 96)', 'has_byte(raw, ql, qh, 95)'),
+    ('delim_3', '  if p - s < 3 {\n    return None;', '  if p - s < 2 {\n    return None;'),
+    ('fence_len', 'f.run >= o.run', 'f.run > o.run'),
+    ('plan_fence', ' && f.run == size {', ' {'),
+    ('plan_len', 'return len(line) > 1 && (is_prefix_of', 'return len(line) > 0 && (is_prefix_of'),
+    ('stream_last', '(streaming && k == n - 1 && is_plan_prefix', '(streaming && k + 2 >= n && is_plan_prefix'),
+    ('stream_fenced', 'if streaming && !sc.fenced && len(line) > 0', 'if streaming && len(line) > 0'),
+    ('chip_60', 'units(chip) > 60', 'units(chip) > 61'),
+    ('chip_tick', 'has_byte(chip, 96)', 'has_byte(chip, 95)'),
     ('chip_gap_count', 'if !bulleted || count >= 3 {', 'if !bulleted || count >= 4 {'),
-    ('chip_gap_bullet', 'if gap && chip_bullet_end(t, lo, hi) == lo {', 'if gap && false {'),
+    ('chip_gap_bullet', 'if gap && chip_bullet_end(line) == 0 {', 'if gap && false {'),
     ('chips_3', 'vec_truncate::<String>(inout items, 3);', 'vec_truncate::<String>(inout items, 2);'),
-    ('heading_6', 'p - lo <= 6 && p < hi && is_space(t[p])', 'p - lo <= 7 && p < hi && is_space(t[p])'),
+    ('heading_6', 'p > 0 && p <= 6 &&', 'p > 0 && p <= 7 &&'),
     ('lead_2', 'len(lead) < 2 &&', 'len(lead) < 3 &&'),
-    ('lead_120', 'units(t, lo, hi) <= 120 {', 'units(t, lo, hi) <= 119 {'),
-    ('cut_200', 'if units(t, lo, hi) <= 200 {', 'if units(t, lo, hi) <= 199 {'),
-    ('items_6', 'current == 0 && len(verified) < 6', 'current == 0 && len(verified) < 5'),
-    ('u2029', '(t[p + 2] == 168 || t[p + 2] == 169)', '(t[p + 2] == 168 || t[p + 2] == 170)'),
-    ('cand_rules', '  while k < 10\n', '  while k < 9\n'),
-    ('fullwidth_colon', '  if eq_at(t, p, hi, "：") {\n    return p + 3;', '  if eq_at(t, p, hi, ";") {\n    return p + 1;'),
+    ('lead_120', 'units(line) <= 120 {', 'units(line) <= 119 {'),
+    ('cut_200', 'if units(t) <= 200 {', 'if units(t) <= 199 {'),
+    ('items_6', 'if len(out) < 6 {', 'if len(out) < 5 {'),
+    ('u2029', '(s[p + 2] == 168 || s[p + 2] == 169)', '(s[p + 2] == 168 || s[p + 2] == 170)'),
+    ('cand_rules', 'if eq_at_ci(s, p, "rules") {', 'if eq_at_ci(s, p, "rulez") {'),
+    ('fullwidth_colon', '  if eq_at(s, p, "：") {\n    return Some(p + 3);', '  if eq_at(s, p, ";") {\n    return Some(p + 1);'),
+    ('last_block', '        suggestions = move got;\n', '        if len(suggestions) == 0 {\n          suggestions = move got;\n        }\n'),
+    ('keep_lead', 'vec_push::<bool>(move dropped, !listed(lead, k));', 'vec_push::<bool>(move dropped, true);'),
 ]
 
 failed = check_structure()
