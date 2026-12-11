@@ -1,0 +1,46 @@
+pub struct Metadata {
+  dev: f64,
+  ino: f64,
+  size: f64,
+  mtime_ms: f64,
+}
+
+pub struct FileIdentity {
+  target: Metadata,
+  entry: Metadata,
+  symbolic_link: bool,
+}
+
+pub struct Observation {
+  metadata: Metadata,
+  regular_file: bool,
+  symbolic_link: bool,
+}
+
+pub fn matches_file(expected: ref FileIdentity, info: ref Observation) -> bool
+  ensures result == (info.regular_file
+    && expected.target.dev == info.metadata.dev
+    && expected.target.ino == info.metadata.ino
+    && expected.target.size == info.metadata.size
+    && expected.target.mtime_ms == info.metadata.mtime_ms)
+{
+  return info.regular_file
+    && expected.target.dev == info.metadata.dev
+    && expected.target.ino == info.metadata.ino
+    && expected.target.size == info.metadata.size
+    && expected.target.mtime_ms == info.metadata.mtime_ms;
+}
+
+pub fn same_entry(expected: ref FileIdentity, info: ref Observation) -> bool
+  ensures result == (info.symbolic_link == expected.symbolic_link
+    && info.metadata.dev == expected.entry.dev
+    && info.metadata.ino == expected.entry.ino
+    && info.metadata.size == expected.entry.size
+    && info.metadata.mtime_ms == expected.entry.mtime_ms)
+{
+  return info.symbolic_link == expected.symbolic_link
+    && info.metadata.dev == expected.entry.dev
+    && info.metadata.ino == expected.entry.ino
+    && info.metadata.size == expected.entry.size
+    && info.metadata.mtime_ms == expected.entry.mtime_ms;
+}
