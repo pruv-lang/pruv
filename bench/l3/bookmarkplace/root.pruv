@@ -1,0 +1,95 @@
+pub enum PlacementMode {
+    Reset,
+    Measure,
+}
+
+pub struct Rect {
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+}
+
+pub struct Viewport {
+    width: f64,
+    height: f64,
+}
+
+pub struct Layout {
+    viewport: Viewport,
+    requested_width: f64,
+}
+
+pub struct PanelSize {
+    width: i64,
+    height: i64,
+}
+
+pub struct Coordinates {
+    top: f64,
+    left: f64,
+}
+
+pub fn begin(has_anchor: bool) -> PlacementMode
+  ensures has_anchor ==> result == PlacementMode::Measure
+  ensures !has_anchor ==> result == PlacementMode::Reset
+{
+    if has_anchor {
+        return PlacementMode::Measure;
+    }
+    return PlacementMode::Reset;
+}
+
+fn round_js(value: f64) -> f64
+  ensures value >= 8.0 ==> result >= 8.0
+  ensures value <= 320.0 ==> result <= 320.0
+{
+    return f64_round(value);
+}
+
+pub fn prepare(rect: Rect, view: Option<Viewport>) -> Layout
+  requires f64_is_finite(rect.right) && f64_is_finite(rect.bottom)
+  requires is_some(view) ==> f64_is_finite(some_val(view).width) && f64_is_finite(some_val(view).height)
+  ensures !is_some(view) ==> result.viewport.width == rect.right && result.viewport.height == rect.bottom
+  ensures is_some(view) ==> result.viewport.width == some_val(view).width && result.viewport.height == some_val(view).height
+  ensures result.requested_width <= 320.0
+{
+    let viewport: Viewport = match view {
+        Some(dimensions) => dimensions,
+        None => Viewport {
+            width: rect.right,
+            height: rect.bottom,
+        },
+    };
+    let requested_width: f64 = round_js(f64_min(viewport.width - 16.0, 320.0));
+    return Layout {
+        viewport: viewport,
+        requested_width: requested_width,
+    };
+}
+
+pub fn coordinates(rect: Rect, viewport: Viewport, measured: PanelSize) -> Coordinates
+  requires f64_is_finite(rect.left) && f64_is_finite(rect.top) && f64_is_finite(rect.bottom)
+  requires f64_is_finite(viewport.width) && f64_is_finite(viewport.height)
+  requires measured.width >= 0 && measured.width <= 2147483647
+  requires measured.height >= 0 && measured.height <= 2147483647
+  ensures result.top >= 8.0
+  ensures result.left >= 8.0
+{
+    let width: f64 = f64(measured.width);
+    let height: f64 = f64(measured.height);
+    let below: f64 = rect.bottom + 4.0;
+    let top: f64 = if below + height <= viewport.height - 8.0 {
+        below
+    } else {
+        rect.top - 4.0 - height
+    };
+    let clamped_top: f64 = f64_max(f64_min(top, viewport.height - height - 8.0), 8.0);
+    assert clamped_top >= 8.0;
+    let clamped_left: f64 = f64_max(f64_min(rect.left, viewport.width - width - 8.0), 8.0);
+    assert clamped_left >= 8.0;
+    return Coordinates {
+        top: round_js(clamped_top),
+        left: round_js(clamped_left),
+    };
+}
