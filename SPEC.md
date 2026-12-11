@@ -4230,7 +4230,7 @@ borrowed value is live.
     a field, an assignment to it) is `type/borrow_escape`; another `vec_*` call, an operation without the
     `::<ref str>` type argument, a list initialised other than by `vec_new::<ref str>()`, a list named like a
     parameter or bound twice, and a list in a generic function are `type/borrow_signature`. `Vec<ref [u8]>` and `vec_pop` are R-6g9-11. Not yet: lists as parameters or
-    results, `for` over a list.
+    results, `for` over a list. A record field containing `Vec<ref [u16]>` is outside these local-list rules.
   - *Values.* `v` is any `str` view argument (R-6g9-1): a `str` parameter or local, a field, a `subview`, a view
     local, a `from` call result, a string literal (static). An owned `str` local or field is borrowed, not moved.
   - *Provenance.* The list is a borrow local (R-6g9-4) whose provenance is the union of every pushed value's
@@ -6636,7 +6636,9 @@ fn is_digit(c: char) -> bool
   [for binder](tests/must_reject/p7_const_for_binder.pruv), [char from int](tests/must_reject/p7_const_char_int.pruv),
   [negative division](tests/must_reject/p7_const_neg_div.pruv).
 - R-6t-4 **Fixed-length arrays (values).** `[T; N]` is a local value type written in a `let` annotation;
-  `T` is a scalar integer of any width, `char`, `bool` or (both back ends since SD-LANG-33, R-6z1-6) `f64` (8 bytes), and `N` is a closed constant expression (literals,
+  `T` is an integer of any supported width, `char`, `bool`, `f64` (8 bytes, R-6z1-6), or a flat tuple of these
+  scalar types. The tuple element size includes alignment between fields and trailing padding in declaration order.
+  `N` is a closed constant expression (literals,
   constants, `+ - * / %`, casts) evaluated in its own width, `>= 0`; `N = 0` is allowed. One array holds at most
   65536 bytes (element size times `N`, overflow included). The literals are `[a, b, c]` (all elements of one type; an
   annotation fixes it, otherwise the first element that is not a bare integer literal, otherwise `i64`) and `[x; N]`
@@ -7143,6 +7145,7 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   A binder names the payload in its arm only (`type/unknown_name` elsewhere). Evaluation order: `v` once, then only
   the chosen arm; operands to the left run before `v`, operands to the right after the arm. A `match` at the start
   of a statement stays the statement form.
+  A block ending in a function `return` cannot currently supply a value-match arm.
 - R-6w-6 **Types.** The arms are typed as the arms of a value `if` (R-6w-2): the expected type types every arm,
   otherwise the first arm that is not a bare literal fixes the type (`type/type_mismatch`); the same result types
   are supported (`type/value_branch_type`), an owned result needs a new value in every arm
@@ -7727,7 +7730,9 @@ and R-6z1-7.
   [NaN payload](tests/spec/r6z1_to_bits_nan.pruv), [i64 argument](tests/spec/r6z1_to_bits_type.pruv),
   [two arguments](tests/spec/r6z1_to_bits_arity.pruv),
   [runtime](tests/runtime/sdl4_rt_to_bits.pruv).
-- R-6z1-14 **Floor and round (LG-20, 2026-12-05).** `f64_floor(x: f64) -> f64` rounds toward negative infinity
+- R-6z1-14 **Floor, ceiling and round.** The pure, reserved builtin `f64_ceil(x: f64) -> f64` rounds toward positive infinity
+  (`fp.roundToIntegral RTP` in contracts, Rust `f64::ceil`, LLVM `llvm.ceil.f64`). It preserves signed zeros
+  and infinities, returns NaN for NaN, and maps `-0.5` to `-0.0`. `f64_floor(x: f64) -> f64` rounds toward negative infinity
   (`fp.roundToIntegral RTN` in the verifier). `f64_round(x: f64) -> f64` is JS `Math.round(x)`. It returns
   `floor(x)` plus one when `x - floor(x) >= 0.5`, so ties go toward positive infinity (`2.5` gives `3.0`,
   `-2.5` gives `-2.0`) and `0.49999999999999994` gives `0.0`. A zero result keeps the sign of `x` (`-0.4`

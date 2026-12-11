@@ -1108,6 +1108,10 @@ impl Parser<'_> {
         } else {
             return Err(fixed_element(e.line, e.col, &e.val));
         };
+        self.fixed_array_tail(open, e, elem, fixed_ok)
+    }
+
+    fn fixed_array_tail(&mut self, open: &Tok, e: &Tok, elem: GType, fixed_ok: bool) -> R<GType> {
         self.expect(";")?;
         let n = self.fixed_len()?;
         self.expect("]")?;
@@ -2847,8 +2851,12 @@ impl Parser<'_> {
             if self.at("[", 0) || self.at("(", 0) {
                 // P7-1: a nested or tuple element of a fixed-length array
                 let inner = self.peek(0).clone();
-                let _ = self.type_g(false)?;
+                let (elem, _) = self.type_g(false)?;
                 if self.at(";", 0) {
+                    let elem = self.shape(elem, inner.line, inner.col)?;
+                    if elem.is_scalar_tuple() {
+                        return Ok((self.fixed_array_tail(&open, &inner, elem, fixed_ok)?, None));
+                    }
                     return Err(fixed_element(inner.line, inner.col, "a compound type"));
                 }
                 return Err(self.err("only [i64], [u8], [u16], [bool] and [f64] arrays exist", "use [i64], [u8], [u16], [bool] or [f64]", Some(&inner)));
@@ -2863,6 +2871,10 @@ impl Parser<'_> {
                     e.val = g.name;
                 } else {
                     if self.at(";", 0) && !self.at("<=", 1) {
+                        let g = self.shape(g, e.line, e.col)?;
+                        if g.is_scalar_tuple() {
+                            return Ok((self.fixed_array_tail(&open, &e, g, fixed_ok)?, None));
+                        }
                         return Err(fixed_element(e.line, e.col, &e.val));
                     }
                     alias_elem = Some(g);

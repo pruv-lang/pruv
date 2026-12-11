@@ -1,0 +1,11 @@
+{
+  "backend": "llvm",
+  "gen_contains": ["alloca [2 x %pruv_t_", "getelementptr inbounds [2 x %pruv_t_"],
+  "run": {
+    "backends": ["rust", "llvm"],
+    "flags_matrix": [[], ["--no-verify"]],
+    "exit": 0,
+    "stdout_lines": ["17"],
+    "ll_contains": ["alloca [2 x %pruv_t_", "getelementptr inbounds [2 x %pruv_t_"]
+  }
+}

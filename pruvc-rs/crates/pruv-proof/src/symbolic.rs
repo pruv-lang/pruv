@@ -2368,7 +2368,7 @@ impl<'a> FnVerifier<'a> {
     fn wf_field(&self, ft: &Ty, term: &Ast) -> R<Option<Ast>> {
         if Model::is_buf(ft) {
             let (a, n) = self.model.buf_parts(ft, term)?;
-            return Ok(Some(self.wf_buf(ft, &n, &a)));
+            return Ok(Some(self.wf_buf(ft, &n, &a)?));
         }
         if matches!(ft.coll(), Some(Coll::Map(..))) {
             let (_, f) = self.model.map_field(ft)?;
@@ -2383,21 +2383,21 @@ impl<'a> FnVerifier<'a> {
         let payload = Ty::from_gtype(&wrapper.args[0]);
         if wrapper.view_payload().is_some() && self.utf8_aware && payload == Ty::Str {
             let (a, n) = self.model.buf_parts(&payload, term)?;
-            return Ok(Some(self.z.and(&[self.wf_buf(&payload, &n, &a), self.model.utf8_valid(&n, &a)])));
+            return Ok(Some(self.z.and(&[self.wf_buf(&payload, &n, &a)?, self.model.utf8_valid(&n, &a)])));
         }
         self.wf_field(&payload, term)
     }
 
     /// The Arr branch of verify.py `_wf_of` for a buffer field: `0 <= len <= 2^40` and, for narrow integers, the element domain.
-    fn wf_buf(&self, ty: &Ty, n: &Ast, a: &Ast) -> Ast {
+    fn wf_buf(&self, ty: &Ty, n: &Ast, a: &Ast) -> R<Ast> {
         if let Ty::Inst(g) = ty {
             if let Some((e, len)) = g.fixed_shape() {
                 // A stored fixed array has the declared length and element range.
                 let ln = n.eq(&self.length_term(&len));
-                return match intwidth::of(&e.name) {
-                    Some(w) => self.z.and(&[ln, self.narrow_elem_domain(a, n, w)]),
+                return Ok(match self.fixed_cell_domain(e, a, n)? {
+                    Some(domain) => self.z.and(&[ln, domain]),
                     None => ln,
-                };
+                });
             }
         }
         let ln = self.z.and(&[n.ge_i(0), n.le_i(MAX_LEN)]);
@@ -2405,15 +2405,15 @@ impl<'a> FnVerifier<'a> {
         if let Some(Coll::Vec(e)) = ty.coll() {
             if e.owner.is_none() && e.args.is_empty() && intwidth::is_wide_arg(&e.name) {
                 if let Some(width) = intwidth::of(&e.name) {
-                    return self.z.and(&[ln, self.narrow_elem_domain(a, n, width)]);
+                    return Ok(self.z.and(&[ln, self.narrow_elem_domain(a, n, width)]));
                 }
             }
         }
-        if let Some(width) = Model::buf_elem(ty).narrow_width() {
+        Ok(if let Some(width) = Model::buf_elem(ty).narrow_width() {
             self.z.and(&[ln, self.narrow_elem_domain(a, n, width)])
         } else {
             ln
-        }
+        })
     }
 
     /// `wf(ty, v)` of an environment value: an Arr view of a buffer field (G9) uses the buffer branch, anything else `try_wf`.
@@ -2429,7 +2429,7 @@ impl<'a> FnVerifier<'a> {
         if let Val::PArgs(a) = v { return Ok(Some(self.wf_pargs(a))); }
         if let Val::Arr(a) = v {
             if Model::is_buf(ty) {
-                return Ok(Some(self.wf_buf(ty, &a.n, &a.a)));
+                return Ok(Some(self.wf_buf(ty, &a.n, &a.a)?));
             }
         }
         self.try_wf(ty, v.try_ast()?)
@@ -2870,11 +2870,11 @@ impl<'a> FnVerifier<'a> {
                     };
                     let nv = self.try_fresh(n, &fty)?;
                     let mut a = nv.try_arr()?.clone();
-                    if let Some(f) = &a.fix {
+                    if a.fix.is_some() {
                         // P7-1: the length of a fixed array is the constant N (set by try_fresh); its elements keep
                         // the range of the element type, which contract reads do not assume
-                        if let Some(width) = f.fixed_shape().and_then(|(e, _)| intwidth::of(&e.name)) {
-                            h.pc.push(self.narrow_elem_domain(&a.a, &a.n, width));
+                        if let Some(domain) = self.fixed_array_domain(&a)? {
+                            h.pc.push(domain);
                         }
                     } else if keep.contains(n) {
                         a.n = old_arr.n.clone();
@@ -3007,6 +3007,28 @@ impl<'a> FnVerifier<'a> {
         let rng = self.z.and(&[k.ge_i(0), k.lt(n)]);
         let body = in_int_range(&self.z, &a.select(&k), width);
         self.z.forall(std::slice::from_ref(&k), &rng.implies(&body), &[])
+    }
+
+    // Attach width facts to typed storage. Contract literals instead retain the
+    // mathematical values of their expressions, including out-of-range integers.
+    fn fixed_cell_domain(&self, elem: &GType, a: &Ast, n: &Ast) -> R<Option<Ast>> {
+        if let Some(w) = intwidth::of(&elem.name) {
+            return Ok(Some(self.narrow_elem_domain(a, n, w)));
+        }
+        if !elem.is_scalar_tuple() { return Ok(None); }
+        let k = self.z.int_const("elem!k");
+        let wf = self.try_wf(&Ty::from_gtype(elem), &a.select(&k))?;
+        Ok(wf.map(|body| {
+            let bounds = self.z.and(&[k.ge_i(0), k.lt(n)]);
+            self.z.forall(std::slice::from_ref(&k), &bounds.implies(&body), &[])
+        }))
+    }
+
+    fn fixed_array_domain(&self, arr: &Arr) -> R<Option<Ast>> {
+        match arr.fix.as_ref().and_then(GType::fixed_shape) {
+            Some((elem, _)) => self.fixed_cell_domain(elem, &arr.a, &arr.n),
+            None => Ok(None),
+        }
     }
 
     fn u8_dom(&self, arr: &Arr) -> Ast {
@@ -3766,7 +3788,7 @@ impl<'a> FnVerifier<'a> {
                     let (bytes, len) = model.buf_parts(&Ty::Str, &v)?;
                     let mut valid_index = g.to_vec();
                     valid_index.push(self.z.and(&[i.ge_i(0), i.lt(&arr.n)]));
-                    let wf = self.wf_buf(&Ty::Str, &len, &bytes);
+                    let wf = self.wf_buf(&Ty::Str, &len, &bytes)?;
                     if self.qstack.is_empty() {
                         self.assume(st, &valid_index, wf);
                     } else {
@@ -4082,6 +4104,10 @@ impl<'a> FnVerifier<'a> {
             Some(v) => pack(v)?,
             None if is_bool => self.z.bool_val(false),
             None if *e == GType::f64() => self.z.fp_val(0.0),
+            None if e.is_scalar_tuple() => {
+                let sort = self.model.try_sort_of(&Ty::from_gtype(e))?;
+                self.z.constant("empty_fixed_tuple_cell", &sort)
+            }
             // R-6g9-3a (LMAPCB-G1): `[str; 0]` still needs a str buf cell as its fill (never read)
             None if *e == GType::str() => {
                 let zero = self.z.int(0);
@@ -4165,6 +4191,7 @@ impl<'a> FnVerifier<'a> {
                 Val::Fp(a.fp_arith("-", &rne, &a.fp_round_integral(&z.fp_rtz())))
             }
             // LG-20: Rust f64::floor
+            "f64_ceil" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtp())),
             "f64_floor" => Val::Fp(fp(0)?.fp_round_integral(&z.fp_rtn())),
             // LG-20: JS Math.round (ties toward +inf): r = floor(x); r + 1 when x - r >= 0.5 (both exact below 2^52,
             // and x - r is 0 above it); a zero result takes the sign of x (Math.round(-0.4) is -0)
@@ -5494,10 +5521,12 @@ impl<'a> FnVerifier<'a> {
         if let Val::Arr(ra) = &res {
             let w = self.z.and(&[ra.n.ge_i(0), ra.n.le_i(MAX_LEN)]);
             self.assume(st, g, w);
-            if let Some(width) = ra.elem.narrow_width().or_else(|| fixed_elem_width(ra)) {
+            if let Some(width) = ra.elem.narrow_width() {
                 // P7-1 B: a fixed-array result holds values of its element type
                 let d = self.narrow_elem_domain(&ra.a, &ra.n, width);
                 self.assume(st, g, d);
+            } else if let Some(domain) = self.fixed_array_domain(ra)? {
+                self.assume(st, g, domain);
             } else if f.foreign.is_some() && is_vec_i64(&rty) {
                 // G6b: a fresh foreign Vec<i64>
                 let d = self.i64_dom(ra);
@@ -5701,8 +5730,7 @@ impl<'a> FnVerifier<'a> {
                         self.assume(st, g, d);
                     }
                     // P7-1 B: a fixed inout keeps the range of its element type across the call
-                    if let Some(width) = fixed_elem_width(&nv) {
-                        let d = self.narrow_elem_domain(&nv.a, &nv.n, width);
+                    if let Some(d) = self.fixed_array_domain(&nv)? {
                         self.assume(st, g, d);
                     }
                     Val::Arr(nv)
@@ -9094,8 +9122,8 @@ impl<'a> FnVerifier<'a> {
                         shape.push(pc[pc.len() - 1].clone());
                     }
                     // P7-1 B: a fixed-array parameter holds values of its element type
-                    if let Some(width) = fixed_elem_width(a) {
-                        pc.push(self.narrow_elem_domain(&a.a, &a.n, width));
+                    if let Some(domain) = self.fixed_array_domain(a)? {
+                        pc.push(domain);
                         shape.push(pc[pc.len() - 1].clone());
                     }
                 }
@@ -9269,11 +9297,6 @@ fn bind_params(general: &Ast, plain: &Ast, ps: &[Ast], k0: &Ast, out: &mut [Opti
         return false;
     }
     gc.iter().zip(pc.iter()).all(|(g, p)| bind_params(g, p, ps, k0, out))
-}
-
-/// P7-1 B: the integer width of a fixed array's element type (None for bool and for other arrays)
-fn fixed_elem_width(a: &Arr) -> Option<&'static IntWidth> {
-    a.fix.as_ref().and_then(|f| f.fixed_shape()).and_then(|(e, _)| intwidth::of(&e.name))
 }
 
 /// P19: an `ite` array term (a Vec element place from vec_at_mut) is not a valid z3 pattern; such a quantifier gets

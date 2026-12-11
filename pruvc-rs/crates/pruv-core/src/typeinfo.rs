@@ -882,6 +882,14 @@ impl TypeTable {
         t
     }
 
+    /// Scalar tuple fields have no declaration dependencies.
+    pub(crate) fn insert_scalar_tuple(&mut self, decl: TypeDecl) {
+        let index = self.decls.len();
+        self.index.insert(decl.name().to_string(), index);
+        self.order.push(index);
+        self.decls.push(decl);
+    }
+
     /// Declarations listed in dependency order.
     pub fn ordered(&self) -> impl Iterator<Item = &TypeDecl> {
         self.order.iter().map(move |&i| &self.decls[i])

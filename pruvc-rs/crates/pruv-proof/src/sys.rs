@@ -324,6 +324,11 @@ impl Z3 {
         // SAFETY: S1 S2.
         unsafe { self.wrap(nn(z::Z3_mk_fpa_rtz(self.raw()))) }
     }
+    /// Round toward positive infinity (f64::ceil).
+    pub fn fp_rtp(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.wrap(nn(z::Z3_mk_fpa_rtp(self.raw()))) }
+    }
     /// LG-20: z3py `RTN()`, round toward negative (`f64::floor`).
     pub fn fp_rtn(&self) -> Ast {
         // SAFETY: S1 S2.

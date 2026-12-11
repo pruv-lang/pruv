@@ -1,4 +1,4 @@
 // spec: R-6z1-14 accept
 pub fn rounded(x: f64) -> f64 {
-  return f64_round(x) + f64_floor(x);
+  return f64_round(x) + f64_floor(x) + f64_ceil(x);
 }
