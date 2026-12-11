@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the LMAP-TE oracle, differential checks, mutants and smoke measurements."""
+"""Run the LMAP-TE oracle (Lair dc75b4738), differential checks, mutants and smoke measurements."""
 import argparse
 from collections import Counter
 import json
@@ -19,26 +19,30 @@ REPO = HERE.parents[2]
 sys.path.insert(0, str(REPO / 'tests'))
 from llvm_lto import bench_link_args
 
+LAIR_COMMIT = 'dc75b4738'
 SOURCE = Path('src/remote/ssh-route.ts')
-COMMIT = '6fc47362c'
 BACKENDS = ('rust', 'llvm')
 MUTANTS = (
     ("user_65", "if n == 0 || n > 64 || text[0] == 45", "if n == 0 || n > 65 || text[0] == 45"),
     ("device_129", "if n == 0 || n > 128 { return false; }", "if n == 0 || n > 129 { return false; }"),
-    ("reject_leading_zero", "let n: i64 = len(text);\n    if n == 0 || n > 5 { return None; }", "let n: i64 = len(text);\n    if n == 0 || n > 5 || text[0] == 48 { return None; }"),
+    ("reject_leading_zero", "if n == 0 || n > 5 { return None; }\n    let mut value", "if n == 0 || n > 5 || text[0] == 48 { return None; }\n    let mut value"),
     ("print_default_port", "if port != 22 {\n        out = string_push_str", "if port >= 22 {\n        out = string_push_str"),
-    ("default_port", "let mut port: i64 = 22;", "let mut port: i64 = 23;"),
-    ("omit_dedup", "if !duplicate {\n                    out = vec_push", "if route.port > 0 {\n                    out = vec_push"),
-    ("emit_7_route_slots", "ensures result == (index < 8)\n{ return index < 8; }", "ensures result == (index < 7)\n{ return index < 7; }"),
+    ("default_port", "let mut port: usize = 22;", "let mut port: usize = 23;"),
+    ("omit_dedup", "if !duplicate { out = vec_push", "if route.port > 0 { out = vec_push"),
+    ("emit_7_route_slots", "pub const MAX_ROUTES: i64 = 8;", "pub const MAX_ROUTES: i64 = 7;"),
     ("accept_percent_path", "b == 34 || b == 37 || b == 0", "b == 34 || b == 0"),
-    ("ignore_tailscale_port", "Some(tp) => { forbidden = forbidden_remote_port(ports.remote_port, true, tp); }", "Some(tp) => { forbidden = forbidden_remote_port(ports.remote_port, false, tp); }"),
-    ("swap_batch_flag", "yes_no(string_from(\"BatchMode=\"), batch)", "yes_no(string_from(\"BatchMode=\"), !batch)"),
-    ("skip_quote_escaping", "if b == 92 && i + 1 < n && line[i + 1] == 34", "if b == 93 && i + 1 < n && line[i + 1] == 34"),
-    ("ignore_failed_unit", "line_eq(line, lo, hi, \"failed\")", "line_eq(line, lo, hi, \"dead\")"),
-    ("drop_socket", "if line_eq(line, lo, hi, \"ssh.socket\")", "if line_eq(line, lo, hi, \"ssh.service\")"),
+    ("ignore_tailscale_port", "Some(tailscale) => { return port == tailscale; }", "Some(tailscale) => { return false; }"),
+    ("swap_batch_flag", "string_from(\"BatchMode=\"), input.batch_mode", "string_from(\"BatchMode=\"), !input.batch_mode"),
+    ("skip_quote_escaping", "if b == 92 && n - i >= 2 && line[i + 1] == 34", "if b == 93 && n - i >= 2 && line[i + 1] == 34"),
+    ("ignore_failed_unit", "string_eq(word, \"failed\")", "string_eq(word, \"dead\")"),
+    ("drop_socket", "if string_eq(word, \"ssh.socket\")", "if string_eq(word, \"ssh.service\")"),
     ("ignore_launch_113", "if value == 113 { return OsState::Off; }", "if value == 114 { return OsState::Off; }"),
     ("drop_connection_reset", "contains_ci(stderr, \"Connection reset by\")", "contains_ci(stderr, \"Connection reset from\")"),
-    ("ignore_rule_error", "if rule_error || firewall_unread { return Fw::Unknown; }", "if firewall_unread { return Fw::Unknown; }"),
+    ("ignore_rule_error", "if rule_error || unread {", "if unread {"),
+    ("units_order", "    if service { units = vec_push::<SshUnit>(move units, SshUnit::Service); }\n    if sshd { units = vec_push::<SshUnit>(move units, SshUnit::Sshd); }\n",
+     "    if sshd { units = vec_push::<SshUnit>(move units, SshUnit::Sshd); }\n    if service { units = vec_push::<SshUnit>(move units, SshUnit::Service); }\n"),
+    ("blocked_sorted", "    if len(blocked) == 0 { return FirewallJudgement { firewall: Fw::Good",
+     "    if len(blocked) == 3 && !rule_error && !unread {\n        let mut sorted: Vec<NetKind> = vec_new::<NetKind>();\n        sorted = vec_push::<NetKind>(move sorted, NetKind::Public);\n        sorted = vec_push::<NetKind>(move sorted, NetKind::Private);\n        sorted = vec_push::<NetKind>(move sorted, NetKind::Domain);\n        return FirewallJudgement { firewall: Fw::Blocked, blocked: move sorted };\n    }\n    if len(blocked) == 0 { return FirewallJudgement { firewall: Fw::Good"),
 )
 
 def run(args, env, check=True):
@@ -50,7 +54,7 @@ def source_copy(arg, scratch, env):
     if arg:
         return arg.resolve()
     lair = env.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
-    pinned = run(['git', '-C', lair, 'show', f'{COMMIT}:{SOURCE}'], env)
+    pinned = run(['git', '-C', lair, 'show', f'{LAIR_COMMIT}:{SOURCE}'], env)
     dest = scratch / 'lair' / SOURCE
     dest.parent.mkdir(parents=True)
     dest.write_text(pinned.stdout, encoding='utf8')
@@ -86,6 +90,37 @@ MESSAGES = ['Host key verification failed', 'REMOTE HOST IDENTIFICATION HAS CHAN
             'no matching key exchange', 'no matching host key type', 'no matching cipher', 'no matching MAC',
             'kex_exchange_identification', 'Connection closed by', 'Connection reset by', 'timed out', 'timeout', '']
 CONNECT = ['me', 'box', r'C:\Users\a b\id', '/one/two', 22, True, False]
+
+
+def fixed_cases():
+    """Hand-picked boundaries, run before the generated cases and counted separately."""
+    tunnel = ['me', 'box', '/x', '/y', 22, False, True, 1]
+    cases = []
+    for port in (0, 1, 22, 65535, 65536, 47881):
+        cases += [['port', str(port)], ['format', 'me', 'box', port]]
+        cases += [['tunnel', *tunnel, port, tp] for tp in (None, port)]
+    cases += [['port', '022'], ['route', 'me@box:022']]
+    cases += [['user', 'a' * n] for n in (64, 65)] + [['device', 'a' * n] for n in (128, 129)]
+    routes = [f'a@h{i}' for i in range(9)]
+    cases += [['link', routes[:n], '22', None, None] for n in (0, 1, 8, 9)]
+    cases += [['link', [], None, '22', KEY]]
+    cases += [['pairs', [['a', f'h{i}', 22] for i in range(n)], None, None, None] for n in (0, 1, 8, 9)]
+    cases += [['authorize', key, 'a', 'n', 22, False] for key in (
+        KEY, 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYA', 'ssh-rsa AAAAB3NzaC1yc2EA',
+        'ssh-dss AAAAB3NzaC1kc3MA')]
+    own = 'ssh-rsa AAAA lair-device:a one'
+    cases += [['keys', ''], ['removed', '', 'a'], ['removed', own + '\n' + own, 'a'],
+              ['keys', own + '\r\n' + own + '\r\n'], ['removed', own + '\r\nkeep\r\n', 'a']]
+    cases += [['exit', False], ['exit', True]]
+    names = ['ssh.socket', 'ssh.service', 'sshd.service']
+    cases += [['units', '\n'.join(names)], ['units', 'other.service'], ['units', '\n'.join(reversed(names))]]
+    rule = {'Enabled': 'True', 'Action': 'Allow', 'Profile': 'Private'}
+    three = [{'NetworkCategory': name} for name in ('DomainAuthenticated', 'Private', 'Public')]
+    firewall = lambda conns, rule, listed, error: ['firewall', {'profiles': conns, 'rule': rule, 'firewall': listed, 'ruleError': error}]
+    cases += [firewall(three, None, None, False), firewall(three, None, [], False),
+              firewall(three[:1], None, [], False), firewall(three, None, [{'Name': 'x'}], False),
+              firewall(three, rule, [], False), firewall(three, None, [], True)]
+    return cases
 
 
 def gen_cases(seed, count):
@@ -212,13 +247,40 @@ def compare(exe, lane, path, expected, env):
 
 
 def structure():
-    def entries(file):
-        return set(re.findall(r'^pub fn (\w+)', file.read_text(), flags=re.M))
-    pruv, hand = entries(HERE/'root.pruv'), entries(HERE/'hand/sshroute.rs')
-    print(f'structure: {len(hand)} hand / {len(pruv)} Pruv public functions')
-    if pruv != hand:
-        print('Pruv only:', sorted(pruv-hand), 'hand only:', sorted(hand-pruv))
-    return pruv == hand
+    """root.pruv against the hand: the same fns and types (with member names) in file order, and per fn the same count of
+    loops, vector reservations and pushes. SshArgs is the one listed language-forced type (LMAPPLAN210-G1)."""
+    def read(path):
+        return re.sub(r'(?m)^\s*//[^\n]*', '', path.read_text())
+    hand, root = read(HERE / 'hand/sshroute.rs'), read(HERE / 'root.pruv')
+
+    def fns(src):
+        found = list(re.finditer(r'^(?:pub )?fn (\w+)', src, re.M))
+        ends = [m.start() for m in found[1:]] + [len(src)]
+        return {m[1]: src[m.start():end] for m, end in zip(found, ends)}
+
+    def types(src):
+        return [(kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip()))
+                for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S)]
+
+    hf, rf = fns(hand), fns(root)
+    ht, rt = types(hand), [t for t in types(root) if t[1] != 'SshArgs']
+    diffs = 0
+    if list(hf) != list(rf):
+        diffs += 1
+        print('fns differ:', 'hand only', [f for f in hf if f not in rf], 'Pruv only', [f for f in rf if f not in hf])
+    if ht != rt:
+        diffs += 1
+        print('types differ:', set(ht) ^ set(rt))
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, hf[name])) for p in (r'\bwhile ', r'\bfor \w+ in ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, rf[name])) for p in (r'\bwhile ', r'\bfor \w+ in ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand while/for/reservations/pushes {h}, Pruv {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types; listed: SshArgs, Removed.removed i64)')
+    return not diffs
 
 
 def smoke_inputs():
@@ -229,7 +291,7 @@ def smoke_inputs():
         ('build_tunnel_args-S', [['tunnel',*CONNECT,10000,10001,None]], 20000),
         ('split_outside_quotes-M', [['split',' '.join([OPTIONS, r'a\" b', 'other']*50)]], 6000),
         ('parse_authorized_key_lines-L', [['keys',long_keys]], 200),
-        ('removed_text-L', [['removed',long_keys,'a']], 200),
+        ('remove_authorized_key_lines-L', [['removed',long_keys,'a']], 200),
         ('classify_ssh_failure-M', [['failure','ordinary diagnostic\n'*50+'Connection reset by peer']], 2500),
         ('parse_systemd_units-M', [['units','other.service masked\n'*80+'ssh.socket enabled\nssh.service disabled']], 6000),
     ]
@@ -259,11 +321,14 @@ def smoke(exe, backend, source, scratch, env, rounds):
                     observations[lane].append((elapsed,rss))
         hand, port = ([statistics.median(x) for x in zip(*observations[lane])] for lane in ('hand','port'))
         alloc_calls = min(calls, 100)
-        allocations = [int(run([exe.with_name('alloc_runner'), 'perf', lane, path, alloc_calls],
-                               env).stdout.splitlines()[-1]) for lane in ('port','hand')]
+        # alloc_runner prints .., allocations, peak heap bytes
+        (port_allocs, port_heap), (hand_allocs, hand_heap) = [tuple(map(int, run(
+            [exe.with_name('alloc_runner'), 'perf', lane, path, alloc_calls], env).stdout.splitlines()[-2:]))
+            for lane in ('port','hand')]
         print(f'rs/{backend} {cell} smoke: time {port[0]/hand[0]:.3f}x; RSS {port[1]/hand[1]:.3f}x '
               f'({int(port[0])}/{int(hand[0])} ns, {int(port[1])}/{int(hand[1])} B); '
-              f'alloc/realloc calls {allocations[0]}/{allocations[1]} over {alloc_calls} calls', flush=True)
+              f'alloc/realloc calls {port_allocs}/{hand_allocs} over {alloc_calls} calls; '
+              f'peak heap {port_heap}/{hand_heap} B', flush=True)
 
 
 def main():
@@ -272,7 +337,7 @@ def main():
     parser.add_argument('--lair-copy',type=Path)
     parser.add_argument('--seed',type=int,default=1)
     parser.add_argument('--random',type=int,default=1000)
-    parser.add_argument('--rounds',type=int,default=3)
+    parser.add_argument('--rounds',type=int,default=9)
     parser.add_argument('--compiler', type=Path)
     args = parser.parse_args()
     if args.rounds < 1 or args.random < 0:
@@ -301,12 +366,13 @@ def main():
         source = source_copy(args.lair_copy,scratch,env)
         root = HERE/'root.pruv'
         if args.only != 'perf':
-            cases = gen_cases(args.seed,args.random)
+            fixed = fixed_cases()
+            cases = fixed + gen_cases(args.seed,args.random)
             rows = judge(cases,source,scratch,env)
             expected = [row[0] for row in rows]
             packets = scratch/'packets.txt'
             packets.write_text(''.join(row[2]+'\n' for row in rows))
-            print(f'{len(cases)} cases {dict(Counter(c[0] for c in cases))}; '
+            print(f'{len(cases)} cases ({len(fixed)} fixed + {len(cases) - len(fixed)} generated) {dict(Counter(c[0] for c in cases))}; '
                   f'{sum(a != b for a,b,_ in rows)} known differences',flush=True)
         if args.only in (None,'cases','perf'):
             for backend in BACKENDS:

@@ -1,29 +1,25 @@
-
+// LMAP-TE oracle: Lair src/remote/ssh-route.ts at dc75b4738. The judged text is three line ranges, asserted by
+// number and sha256: SshPlatform .. removeAuthorizedKeyLines, parseWindowsSshdService (a host function, the state
+// wrapper's dependency) and SshNetworkKind .. classifySshFailure.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { createHash } from 'node:crypto';
 
-const [directory, inputs] = process.argv.slice(2);
-const path = join(directory, 'src/remote/ssh-route.ts');
-const source = readFileSync(path, 'utf8');
-if (createHash('sha256').update(source).digest('hex') !==
-    'e55fcd304ccb6e1e90004a9099ec0513868512b2e9629a8877fa32df3437f0d8') {
-  throw new Error('Expected ssh-route.ts from Lair 6fc47362c');
-}
-const lines = source.split('\n');
-const cut = (start, end, first, last) => {
-  if (!lines[start - 1].includes(first) || !lines[end - 1].includes(last)) {
-    throw new Error('Unexpected source range ' + start + '–' + end);
-  }
-  return lines.slice(start - 1, end).join('\n');
-};
-const cuts = [
-  cut(6, 347, 'export type SshPlatform', '}'),
-  cut(406, 519, 'export type SshNetworkKind', '}'),
+const RANGES = [
+  [6, 347, '234fc56fcc2347707a59bbe335c30e8d778ce903a2c86aeab7713afb6013f60a'],
+  [389, 404, '100d16c825bb2ceb32ef62a1351217323451f12317c09bfb6f6d61e6b1b0d1e6'],
+  [406, 519, '7fe2891afb2bbf4a07922b3071eb0a14230c4fe8c8b3a4e8f12be6ca4a4978f7'],
 ];
-// The service parser is a host function; include it as the state wrapper's dependency.
-cuts.splice(1, 0, cut(389, 404, 'export function parseWindowsSshdService', '}'));
+const [directory, inputs] = process.argv.slice(2);
+const lines = readFileSync(join(directory, 'src/remote/ssh-route.ts'), 'utf8').split('\n');
+const cuts = RANGES.map(([first, last, sha]) => {
+  const text = lines.slice(first - 1, last).join('\n');
+  if (createHash('sha256').update(text).digest('hex') !== sha) {
+    throw new Error('ssh-route.ts ' + first + '-' + last + ' differs from Lair dc75b4738');
+  }
+  return text;
+});
 const js = stripTypeScriptTypes(cuts.join('\n'));
 const lair = await import('data:text/javascript;base64,' + Buffer.from(js +
   '\nexport { parsePort, quoteOptionPath, splitOutsideQuotes };').toString('base64'));
@@ -37,14 +33,24 @@ const code = value => value[0].toUpperCase() + value.slice(1);
 const route = ({user, host, port}) => [hex(user), hex(host), port].join(' ');
 const keyType = new Map([['ssh-ed25519','Ed25519'],['ecdsa-sha2-nistp256','Ecdsa'],['ssh-rsa','Rsa']]);
 const text = value => typeof value === 'string' ? value : '';
+const unitName = new Map([['ssh.socket','Socket'],['ssh.service','Service'],['sshd.service','Sshd']]);
+const recordOf = value => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
 const records = value => (Array.isArray(value) ? value : [value]).filter(
   item => item !== null && typeof item === 'object' && !Array.isArray(item));
-const kdUser = /^[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*$/;
+// KD-1: the account-name pattern of ssh-route.ts line 23 with its Unicode classes narrowed to ASCII.
+function edit(text, pattern, replacement, want) {
+  const hits = text.match(pattern)?.length ?? 0;
+  if (hits !== want) throw new Error(`spec edit ${pattern}: ${hits} hits, want ${want}`);
+  return text.replace(pattern, replacement);
+}
+const kdLine = edit(edit(lines[22], /\\p\{L\}\\p\{N\}/g, 'A-Za-z0-9', 2), /\/u;/g, '/;', 1);
+const kdUser = new RegExp(kdLine.slice(kdLine.indexOf('/') + 1, kdLine.lastIndexOf('/')));
 const keyInput = (key, spec) => spec && typeof key === "string" ?
   key.replace(/[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g, 'é') : key;
 const asciiUser = user => kdUser.test(user) && !/[^\x00-\x7f]/.test(user);
 const routeUser = value => value.slice(0, value.indexOf('@'));
-const state = value => ({on:'On', off:'Off', unknown:'Unknown'})[value];
+const state = value => ({on:'On', off:'Off', missing:'Missing', unknown:'Unknown'})[value];
+const optional = value => [bit(value !== null), hex(value ?? '')];
 
 function evaluate(case_, spec) {
   const [kind, x, y, z, a, b, c, d, e, f] = case_;
@@ -95,10 +101,7 @@ function evaluate(case_, spec) {
       return hex(result.text) + ' ' + result.removed;
     }
     case 'active': return state(lair.parseSystemctlIsActive(x));
-    case 'units': {
-      const units = lair.parseSystemdSshUnits(x);
-      return ['ssh.socket','ssh.service','sshd.service'].map(name => bit(units.includes(name))).join('');
-    }
+    case 'units': return lair.parseSystemdSshUnits(x).map(name => unitName.get(name)).join(',');
     case 'launch': return state(lair.parseLaunchctlSshd(x));
     case 'failure': {
       const result = lair.classifySshFailure(x);
@@ -107,7 +110,7 @@ function evaluate(case_, spec) {
     case 'firewall': {
       const result = lair.judgeWindowsSshFirewall(JSON.stringify(x));
       const verdict = result.firewall === 'ok' ? 'Good' : code(result.firewall);
-      return verdict + ' ' + ['public','private','domain'].map(name => bit(result.blockedProfiles.includes(name))).join('');
+      return verdict + ' ' + result.blockedProfiles.map(code).join(',');
     }
     default: throw new Error(kind);
   }
@@ -119,8 +122,8 @@ function packet([kind, x,y,z,a,...rest]) {
     case 'split': case 'keys': case 'active': case 'units': case 'failure':
       return [kind,hex(x)];
     case 'format': return [kind,hex(x),hex(y),z];
-    case 'link': return [kind,...list(x),hex(y),hex(z),hex(a)];
-    case 'pairs': return [kind,x.length,...x.map(([user,host,port]) => route({user,host,port})),hex(typeof y === "object" ? y?.line ?? "" : y),bit(z !== null),z ?? 0,bit(a !== null),a ?? 0];
+    case 'link': return [kind,...list(x),...optional(y),...optional(z),...optional(a)];
+    case 'pairs': return [kind,x.length,...x.map(([user,host,port]) => route({user,host,port})),...optional(typeof y === "object" ? y?.line ?? null : y),bit(z !== null),z ?? 0,bit(a !== null),a ?? 0];
     case 'tunnel': case 'command': {
       const [port,batch,password,...end] = rest;
       return [kind,...[x,y,z,a].map(hex),port,bit(batch),bit(password),
@@ -132,15 +135,15 @@ function packet([kind, x,y,z,a,...rest]) {
     case 'launch': return [kind,bit(x !== null),x ?? 0];
     case 'firewall': {
       const conns = records(x.profiles);
-      const rules = records(x.rule);
-      const rule = !Array.isArray(x.rule) ? rules[0] : undefined;
+      const rule = recordOf(x.rule);
       const on = text(rule?.Enabled).toLowerCase() === 'true' && text(rule?.Action).toLowerCase() === 'allow';
-      const profiles = records(x.firewall);
+      const read = Array.isArray(x.firewall) || recordOf(x.firewall) !== null;
+      const profiles = read ? records(x.firewall) : [];
       return [kind,conns.length,...conns.flatMap(conn => [
         bit(conn.IPv4Connectivity === 'Internet' || conn.IPv6Connectivity === 'Internet'),hex(text(conn.NetworkCategory)),
-      ]),bit(on),hex(text(rule?.Profile)),profiles.length,...profiles.flatMap(profile => [
+      ]),bit(rule !== null),bit(on),hex(text(rule?.Profile)),bit(read),profiles.length,...profiles.flatMap(profile => [
         hex(text(profile.Name)),bit(profile.Enabled === false || text(profile.Enabled).toLowerCase() === 'false'),
-      ]),bit(x.ruleError === true),bit(!Array.isArray(x.firewall) && profiles.length === 0)];
+      ]),bit(x.ruleError === true)];
     }
     default: throw new Error(kind);
   }
