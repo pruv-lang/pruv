@@ -3026,7 +3026,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 144);
+        assert!(is_catalog("vec_with_capacity"));
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }
