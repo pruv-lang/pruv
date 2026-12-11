@@ -1,0 +1,8 @@
+// The host charges the bytes of the timestamped text after persistence succeeds.
+pub fn written_after(previous: usize, appended_utf8_bytes: usize) -> usize
+    requires appended_utf8_bytes <= 18446744073709551615 - previous
+    ensures result == previous + appended_utf8_bytes
+    ensures result >= previous && result >= appended_utf8_bytes
+{
+    return previous + appended_utf8_bytes;
+}
