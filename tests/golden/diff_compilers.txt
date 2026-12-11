@@ -1174,6 +1174,11 @@ must_reject|must_reject/gapfix5b_remove_element.pruv	2 cases: exit 2	llvm=4e5c3e
 must_reject|must_reject/gapfix5b_remove_oob.pruv	2 cases: exit 2	llvm=d48ed1dc6e4b	rust=d48ed1dc6e4b
 must_reject|must_reject/gapfix5b_swap_alias.pruv	2 cases: exit 2	llvm=04a6afea45ea	rust=04a6afea45ea
 must_reject|must_reject/gapfix5b_wrapper_length.pruv	2 cases: exit 2	llvm=752be73fe8ea	rust=752be73fe8ea
+must_reject|must_reject/gf35_closure_target.pruv	2 cases: exit 2	llvm=05b7011ebdd8	rust=05b7011ebdd8
+must_reject|must_reject/gf35_conditional_argument.pruv	2 cases: exit 2	llvm=60d2a17566f9	rust=60d2a17566f9
+must_reject|must_reject/gf35_invariant_owner.pruv	2 cases: exit 2	llvm=93bb715c5337	rust=93bb715c5337
+must_reject|must_reject/gf35_opaque_domain.pruv	2 cases: exit 2	llvm=3cc06b9e4977	rust=3cc06b9e4977
+must_reject|must_reject/gf35_result_binding.pruv	2 cases: exit 2	llvm=3b356a0df801	rust=3b356a0df801
 must_reject|must_reject/l2_str_map_get_mut_llvm.pruv	2 cases: exit 2	llvm=dbbddb6e2f5a	rust=99d8a26bc91e
 must_reject|must_reject/l2_str_map_record_llvm.pruv	2 cases: exit 2	llvm=7b69aadd7d2b	rust=018b4fab4109
 must_reject|must_reject/l2_str_map_remove_llvm.pruv	2 cases: exit 2	llvm=af69181cda14	rust=26c28394103c

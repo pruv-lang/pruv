@@ -338,7 +338,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     with `requires R` expands as `if R { body } else { <undefined> }`: at each application `R` at the arguments,
     under the application's guard, is a `verify/contract_domain` obligation (like `is_some` before `some_val`), and it
     stays one even when the body folds to a constant; a run-time check evaluates `R` once (also for a `bool` callee).
-    An argument whose parameter the expanded body does not read keeps its own contract domain: it is evaluated
+    An argument keeps its own contract domain even when the expanded body reads it only in an unselected branch: it is evaluated
     first (an integer or `bool` argument), and an unread argument of another type that is not a plain name or
     literal is `type/call_in_contract`. With `--no-verify` a host-entry run-time check that reaches the
     application outside `R` stops with `pruv: requires undefined` (exit 101) on both back ends. A code call proves `R`
@@ -395,16 +395,16 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   - R-6-2h **Ensures symbols for loop and recursive functions** (GAPFIX-14b S5, 2026-12-09; LGCF-E1, LMAPJQ-E1,
     LMAPSD-G2). A function that cannot be expanded (a loop, a recursive call, a statement outside R-6-2) may still be
     called in a contract when it has no type parameters, no effects, no `cost` clause, no `inout`/`take` parameter,
-    takes only integer, `bool`, `str`, array or `Vec<String>` parameters and returns `bool` or an integer of at most
-    64 bits. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
+    takes only integer, `bool`, `str`, supported slice (including `[f64]`) or `Vec<String>` parameters and returns
+    `bool` or an integer of at most 64 bits. The call `F(args)` is then an uninterpreted symbol: the verifier knows only "each integer argument is in
     its type's range and F's `requires` holds, so the symbol is in the result type's range and F's `ensures` holds
     with `result` the symbol" (a fact over a quantifier binder stays under that quantifier). Each application proves
     the argument ranges and F's `requires` as `verify/contract_domain`. A code call of F also equals the symbol, so
     `ensures result == F(x)` proves at a call. F's body is never expanded: a fact the `ensures` does not give fails
     (`verify/ensures`). It is `type/call_in_contract` when F's own proof (its code calls, its contracts' expansions and
     applications) reaches the function whose contract applies F (a cycle, including F applied in its own contract or
-    assert) or reaches a trusted function. Run-time requires call F's verified body behind the same argument-range and
-    `requires` guard (undefined otherwise) on both back ends. Equal arrays with different contents past their length
+    assert) or reaches a trusted function. These paths include closure targets and implicit struct invariant clauses.
+    Run-time requires call F's verified body behind the same argument-range and `requires` guard (undefined otherwise) on both back ends. Equal arrays with different contents past their length
     give different applications. Tests: [accept](tests/spec/g14b_5_loop_fn_contract.pruv),
     [unreached](tests/spec/g14b_5_loop_fn_requires_guarded_ok.pruv),
     [requires](tests/spec/g14b_5_loop_fn_requires_unproved.pruv), [ensures only](tests/spec/g14b_5_loop_fn_weak.pruv),

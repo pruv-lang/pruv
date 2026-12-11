@@ -1094,6 +1094,11 @@ must_reject|tests/must_reject/gapfix5b_remove_element.pruv	1 case: obl=4 1	--inf
 must_reject|tests/must_reject/gapfix5b_remove_oob.pruv	1 case: obl=1 1	--infer=03f1a51b93ec
 must_reject|tests/must_reject/gapfix5b_swap_alias.pruv	1 case: obl=3 1	--infer=a0b7ffe5ceab
 must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	--infer=db39af4dd05a
+must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: obl=0 1	--infer=eff015639d76
+must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: obl=1 1	--infer=36f166edfc75
+must_reject|tests/must_reject/gf35_invariant_owner.pruv	1 case: obl=0 1	--infer=e378aac51f9a
+must_reject|tests/must_reject/gf35_opaque_domain.pruv	1 case: obl=1 1	--infer=f921e515dbc4
+must_reject|tests/must_reject/gf35_result_binding.pruv	1 case: obl=2 1	--infer=c2055f7f340c
 must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

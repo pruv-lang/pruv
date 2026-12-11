@@ -1094,6 +1094,11 @@ must_reject|tests/must_reject/gapfix5b_remove_element.pruv	1 case: obl=4 1	defau
 must_reject|tests/must_reject/gapfix5b_remove_oob.pruv	1 case: obl=1 1	default=b70cd0e2d913
 must_reject|tests/must_reject/gapfix5b_swap_alias.pruv	1 case: obl=3 1	default=ceebbb07413c
 must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	default=b17ab4b8881a
+must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: obl=0 1	default=ce8c93a304c5
+must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: obl=1 1	default=b7325250e4e5
+must_reject|tests/must_reject/gf35_invariant_owner.pruv	1 case: obl=0 1	default=de06413feedf
+must_reject|tests/must_reject/gf35_opaque_domain.pruv	1 case: obl=1 1	default=80c601494a4c
+must_reject|tests/must_reject/gf35_result_binding.pruv	1 case: obl=2 1	default=fd1b9dd607ca
 must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	default=c0f6163aeb7a

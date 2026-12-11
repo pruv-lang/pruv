@@ -1,0 +1,10 @@
+fn length(result: [i64]) -> i64 {
+  let mut n: i64 = len(result);
+  return n;
+}
+fn check(a: [i64]) -> i64
+  ensures result == length(a)
+  ensures result < 0
+{
+  return length(a);
+}

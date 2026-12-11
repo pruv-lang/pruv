@@ -67,3 +67,19 @@ fn has_ext(s: str) -> bool
 {
   return last_dot(s) >= 0;
 }
+
+fn down(n: i64) -> i64 requires n >= 0 ensures result == 0 decreases n {
+  if n == 0 { return 0; }
+  return down(n - 1);
+}
+fn recursive_contract(n: i64) -> i64 requires n >= 0 ensures down(n) == 0 { return 0; }
+
+fn slice_length(result: [f64]) -> i64 {
+  let mut size: i64 = len(result);
+  return size;
+}
+fn length_contract(a: [f64]) -> i64 ensures result == slice_length(a) { return slice_length(a); }
+
+fn zero<T>(x: T) -> i64 ensures result == 0 { return 0; }
+fn via_generic(n: i64) -> i64 ensures result == 0 { return zero::<i64>(n); }
+fn generic_contract(n: i64) -> i64 ensures result == via_generic(n) { return via_generic(n); }

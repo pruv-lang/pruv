@@ -1,0 +1,5 @@
+pub enum E { A, B }
+pub fn a(e: E) -> bool { match e { E::A => { return true; } E::B => { return false; } } }
+pub fn only_a(e: E) -> bool requires a(e) { return true; }
+pub opaque pred fn admitted(e: E) -> bool { return only_a(e); }
+pub fn entry(e: E) -> i64 requires admitted(e) { return 7; }

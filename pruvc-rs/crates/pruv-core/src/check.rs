@@ -2121,6 +2121,20 @@ impl Checker {
                 }
             }
         }
+        // Implicit parameter and result clauses belong to the proof of the function.
+        // As in inv_type_clauses, unwrap a collection only at the contract root.
+        for f in &prog.functions {
+            for ty in f.params.iter().map(|p| &p.ty).chain(std::iter::once(&f.ret)) {
+                let ty = GType::from_key(ty);
+                let root = match (ty.name.as_str(), ty.args.as_slice()) {
+                    ("vec" | "vecdeque", [elem]) => elem,
+                    _ => &ty,
+                };
+                for (owner, _) in effective_invariant_structs(root, &|n| self.decls.get(n)) {
+                    stub_edges.push((f.name.clone(), format!("\u{1}invariant:{}", owner.name)));
+                }
+            }
+        }
         let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
         for (a, b) in self.x_edges.iter().chain(&stub_edges) {
             adj.entry(a.as_str()).or_default().push(b.as_str());
@@ -4538,6 +4552,7 @@ impl Checker {
                     if !adj[i].contains(&j) {
                         adj[i].push(j);
                     }
+                    self.x_edges.push((f.name.clone(), names[j].to_string()));
                     via_closure.push((i, line, col, j));
                 }
             }
@@ -12096,7 +12111,7 @@ impl Checker {
             // GAPFIX-14b audit A-02: an argument the body does not read still has its contract domain (R-6-2e):
             // it is evaluated first, as the choice `if a == a { X } else { X }`; one of another type is refused
             let mut used = HashSet::new();
-            x_names(&tpl, &mut used);
+            x_eager_names(&tpl, &mut used);
             for (pn, a) in f.pnames.iter().zip(&e.args) {
                 if used.contains(pn) || matches!(a, Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_)) {
                     continue;
@@ -12104,7 +12119,7 @@ impl Checker {
                 let at = expr_ty(a).as_deref().map(GType::from_key);
                 if !at.as_ref().is_some_and(|t| *t == boolt() || crate::intwidth::of(&t.name).is_some() && t.args.is_empty()) {
                     return Err(terr(line, col, "call_in_contract",
-                        format!("function {} cannot be expanded in a contract: its body does not read the parameter {}, whose argument is not a plain value", n, pn),
+                        format!("function {} cannot be expanded in a contract: its body does not read the parameter {}, on every path, whose argument is not a plain value", n, pn),
                         format!("bind the argument to a name first, or drop the parameter {}", pn)));
                 }
                 let cond = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(a.clone()), right: Box::new(a.clone()), ty: Some("bool".into()) });
@@ -12154,6 +12169,27 @@ fn x_names(e: &Expr, names: &mut HashSet<String>) {
     }
     for child in crate::refine::kids(e) {
         x_names(child, names);
+    }
+}
+
+// Only an unconditional read can discharge eager argument evaluation.
+fn x_eager_names(e: &Expr, names: &mut HashSet<String>) {
+    match e {
+        Expr::Var(v) => { names.insert(v.name.clone()); }
+        Expr::Binary(b) if matches!(b.op.as_str(), "&&" | "||" | "==>") => x_eager_names(&b.left, names),
+        Expr::Call(c) if ValueIf::matches(c) && c.args.len() == 3 => {
+            x_eager_names(&c.args[0], names);
+            let mut yes = HashSet::new();
+            let mut no = HashSet::new();
+            x_eager_names(&c.args[1], &mut yes);
+            x_eager_names(&c.args[2], &mut no);
+            names.extend(yes.intersection(&no).cloned());
+        }
+        Expr::Quant(q) => {
+            x_eager_names(&q.lo, names);
+            x_eager_names(&q.hi, names);
+        }
+        _ => for child in crate::refine::kids(e) { x_eager_names(child, names); }
     }
 }
 
@@ -12371,7 +12407,7 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
 /// in (no inout or take), scalar, array, str or Vec<String> parameters, a bool or integer result, no cost clause.
 fn x_sym_sig(f: &Function) -> bool {
     let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(),
-        GType::array_bool(), strt(), GType::from_key("vec<string>")];
+        GType::array_bool(), GType::from_key("array<f64>"), strt(), GType::from_key("vec<string>")];
     let ret = GType::from_key(&f.ret);
     f.tparams.is_empty() && f.cost.is_none()
         && f.params.iter().all(|p| p.mode_pos.is_none() && !p.take && {
@@ -12469,6 +12505,9 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::Call(c) if crate::ast::ValueMatch::matches(c) => Some("it uses a value `match`".into()),
         Expr::Call(c) => {
             // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
+            if checker.funcs.get(&c.name).is_some_and(|f| !f.tparams.is_empty()) {
+                return Some(format!("it calls the generic function {}", c.name));
+            }
             if checker.funcs.contains_key(&c.name) || c.name == "len" || is_bit_builtin(&c.name)
                 || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq" | "str_cmp" | "div_euclid" | "rem_euclid" | "eq_range")
                 || crate::intwidth::of(&c.name).is_some_and(|w| !w.is_char()) {
