@@ -1,0 +1,4 @@
+// R-6z-1: the lending provider's mutable receiver is outside the trait syntax.
+trait BandProvider {
+    fn read_band(inout self, top: usize) -> bool;
+}

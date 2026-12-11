@@ -1,0 +1,6 @@
+// R-6d-1 and R-6p-18/19: the trusted result must lend from the provider instance.
+trusted rust struct Canvas { read_count: i64 } = "::std::Canvas";
+
+trusted rust fn read_band(inout canvas: Canvas, top: usize) -> ref [u8] from(canvas) ! io
+    ensures len(result) <= 1024
+    = "::std::read_band";

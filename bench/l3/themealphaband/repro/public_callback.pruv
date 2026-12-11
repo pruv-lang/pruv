@@ -1,0 +1,4 @@
+// R-6y-3: same scalar signature at the host-facing public boundary.
+pub fn read_once(read: FnMut(usize) -> bool) -> bool {
+    return read(0);
+}

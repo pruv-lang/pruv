@@ -1,0 +1,29 @@
+// LMAP-AGT. The host supplies the key flags and the platform of the current event.
+pub enum Modifier { Shift, Control, Alt, Meta }
+
+pub fn modifiers_of(shift: bool, ctrl: bool, alt: bool, meta: bool, local_mac: bool, host_mac: bool) -> Vec<Modifier> ! alloc
+  ensures len(result) == (if shift { 1 } else { 0 }) + (if ctrl { 1 } else { 0 })
+                      + (if alt { 1 } else { 0 }) + (if meta { 1 } else { 0 })
+  ensures shift ==> result[0] == Modifier::Shift
+  ensures ctrl && local_mac != host_mac ==> result[if shift { 1 } else { 0 }] == Modifier::Meta
+  ensures ctrl && local_mac == host_mac ==> result[if shift { 1 } else { 0 }] == Modifier::Control
+  ensures alt ==> result[(if shift { 1 } else { 0 }) + (if ctrl { 1 } else { 0 })] == Modifier::Alt
+  ensures meta && local_mac != host_mac ==> result[len(result) - 1] == Modifier::Control
+  ensures meta && local_mac == host_mac ==> result[len(result) - 1] == Modifier::Meta
+{
+    let mut modifiers: Vec<Modifier> = vec_new::<Modifier>();
+    if shift {
+        modifiers = vec_push::<Modifier>(move modifiers, Modifier::Shift);
+    }
+    let swap: bool = local_mac != host_mac;
+    if ctrl {
+        modifiers = vec_push::<Modifier>(move modifiers, if swap { Modifier::Meta } else { Modifier::Control });
+    }
+    if alt {
+        modifiers = vec_push::<Modifier>(move modifiers, Modifier::Alt);
+    }
+    if meta {
+        modifiers = vec_push::<Modifier>(move modifiers, if swap { Modifier::Control } else { Modifier::Meta });
+    }
+    return move modifiers;
+}
