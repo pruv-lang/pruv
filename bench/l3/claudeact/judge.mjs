@@ -4,72 +4,107 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [source, out, count = '3000', seed = '1'] = process.argv.slice(2);
-const lines = readFileSync(source, 'utf8').replace(/\r\n/g, '\n').split('\n');
-assert.equal(lines.length, 419);
-// The judged line ranges of Lair dc75b4738 and the sha256 of each (lines joined with '\n').
-const RANGES = [
-  [11, 12, '1a1d51c5278a329d961ff1d28038b1a69a25825a06a55aaa38ac7f381e284d3d'],
-  [14, 15, '7e8c72bc11b7aca22af5b7a01a58f5be537f9e456bf54f95aab8bbf0d9bfce56'],
-  [18, 54, '53899e67f24cfbaa3307075075e0da1d0aa5afe8ac7881ddcfd4c173056425cc'],
-  [57, 101, '5e1373a987c3eac7d6d920e229ed66ab75678e7ec4588ed7ec756b341bef4444'],
-  [107, 124, 'cfaaf06abedd10dd2b9be538e1b9236cb3638cc0ab8af15a3eccb762f9cd5115'],
-  [136, 163, '87f694fc9e5071fcbefdd3c560a595d08bdc36b08009c5722209398af00e0fa2'],
-  [182, 186, '7459710a2397edabf8b81ab1773a9822aba77837fff7385fcf848a40515c91a3'],
-  [189, 216, '940f9b08cf4e12bc356f1d940c6ed56f9d2b31e7aab06630d7a87152bc6f43c8'],
-  [218, 297, '60d7d1ab42116cb2d70f72b2ff6c284b1904850e482104ddc450a737f11c83b7'],
-];
-const selected = [];
-for (const [start, end, digest] of RANGES) {
-  const part = lines.slice(start - 1, end);
-  assert.equal(createHash('sha256').update(part.join('\n')).digest('hex'), digest, 'Lair dc75b4738 lines ' + start + '-' + end);
-  selected.push(...part);
+const [source, accounts, out, count = '3000', seed = '1'] = process.argv.slice(2);
+// Reads a pinned file, checks its line count and each judged range (number, sha256 of the lines joined with '\n'),
+// and returns the judged lines.
+function judged(path, total, ranges) {
+  const lines = readFileSync(path, 'utf8').replace(/\r\n/g, '\n').split('\n');
+  assert.equal(lines.length, total, path);
+  const selected = [];
+  for (const [start, end, digest] of ranges) {
+    const part = lines.slice(start - 1, end);
+    assert.equal(createHash('sha256').update(part.join('\n')).digest('hex'), digest, 'Lair fc7754176 ' + path + ' lines ' + start + '-' + end);
+    selected.push(...part);
+  }
+  return selected;
 }
-const oracle = resolve(out + '.ts');
-writeFileSync(oracle, [
+// src/backend/claude-activity.ts at fc7754176.
+const RANGES = [
+  [12, 13, '1a1d51c5278a329d961ff1d28038b1a69a25825a06a55aaa38ac7f381e284d3d'],
+  [15, 16, '7e8c72bc11b7aca22af5b7a01a58f5be537f9e456bf54f95aab8bbf0d9bfce56'],
+  [19, 61, 'e6ca193621c0dd24e75b3168ad817102c4fac8d9c4b17c11ad43fdbb9e95f6b4'],
+  [64, 108, '5e1373a987c3eac7d6d920e229ed66ab75678e7ec4588ed7ec756b341bef4444'],
+  [114, 131, 'cfaaf06abedd10dd2b9be538e1b9236cb3638cc0ab8af15a3eccb762f9cd5115'],
+  [143, 170, '87f694fc9e5071fcbefdd3c560a595d08bdc36b08009c5722209398af00e0fa2'],
+  [189, 193, '7459710a2397edabf8b81ab1773a9822aba77837fff7385fcf848a40515c91a3'],
+  [196, 223, '940f9b08cf4e12bc356f1d940c6ed56f9d2b31e7aab06630d7a87152bc6f43c8'],
+  [225, 304, '9638d6edb20cbd86a0a983cff9749654b60bfe4c1262f21209940cc87568d33f'],
+];
+// src/backend/provider-accounts.ts at fc7754176: only the key redaction the host runs before the port.
+const KEY_RANGES = [
+  [15, 16, '38fb5824cdabdd5ade7d7161ae165b4126a81de02e8d5255d1cfbd1c9ef156ab'],
+  [27, 27, 'd19d71ae39058f7c754042f4b1fb1170bdeb6841284de1f8f64554008e338fa4'],
+  [171, 186, '3c6608c20884164cdbcab9d08027267e7bdd19f0962557f59cb9742c23e569ec'],
+  [248, 340, 'd03682c4f3f95ee6be812d7c040f180ecda79fbb1e0b2c259e4b3e28e26a07f2'],
+];
+const keyOracle = resolve(out + '.keys.ts');
+writeFileSync(keyOracle, [
+  ...judged(accounts, 694, KEY_RANGES),
+  // Host glue: a table lookup without the original's cache, and a way to fill and empty the module sets.
+  'const tablesOf = (form: string) => ({ fail: failureTable(form) });',
+  'export function setKeys(keys: string[]): void { everKeys.clear(); everKeysEscaped.clear(); for (const k of keys) rememberRedacted(k); }',
+].join('\n'));
+const K = await import(pathToFileURL(keyOracle).href);
+const moduleText = [
   'import { resolve, sep } from "node:path";',
+  'import { redactProviderKeys } from ' + JSON.stringify(pathToFileURL(keyOracle).href) + ';',
   'const ACTIVITY_LIMIT = 200;',
   'const wire = (key: string, args?: unknown) => ({key, args});',
   'const shellDelegationMark = () => undefined;',
   'const browserInputForDisplay = () => undefined;',
   'const appActionInputForDisplay = () => undefined;',
-  ...selected,
+  ...judged(source, 426, RANGES),
   '  const browserI18n = () => ({});',
   '  return {describe, put, dropped, entries, close: () => { closed = true; }};',
   '}',
-  'export {titleOf, titleCut, headOf, tailOf, patchText, webEventOf, TITLE_LIMIT, DETAIL_LIMIT};',
-].join('\n'));
+  'export {titleOf, titleOfRedacted, commandTitle, headOf, tailOf, patchText, webEventOf, TITLE_LIMIT, DETAIL_LIMIT};',
+].join('\n');
+const oracle = resolve(out + '.ts');
+writeFileSync(oracle, moduleText);
 const L = await import(pathToFileURL(oracle).href);
+// The port's rules (KD-1) come from the same text with JS syntax edits: ASCII-only `trim()` and `\s`.
+let specText = moduleText;
+for (const [find, edit, hits] of [[/\.trim\(\)/g, ".replace(/^[\\t-\\r ]+|[\\t-\\r ]+$/g, '')", 0], [/#\+\\s\*/g, '#+[\\t-\\r ]*', 1]]) {
+  const found = specText.match(find)?.length ?? 0;
+  if (hits) assert.equal(found, hits, String(find)); else assert.ok(found > 0, String(find));
+  specText = specText.replace(find, () => edit);
+}
+const specOracle = resolve(out + '.spec.ts');
+writeFileSync(specOracle, specText);
+const S = await import(pathToFileURL(specOracle).href);
 
 const rows = [];
+// The same rows with the unredacted text as port input, for the run.py mutant `title_before_redact`.
+const rawRows = [];
 const hex = s => Buffer.from(s, 'utf8').toString('hex') || '-';
 const atom = x => typeof x === 'string' ? hex(x) : typeof x === 'boolean' ? Number(x) : x;
 const encode = x => Array.isArray(x) ? (x.map(atom).join(',') || '_') : atom(x);
 const clean = s => s.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
-function row(entry, args, native, expected = native, kd = '-') {
+function row(entry, args, native, expected = native, kd = '-', rawArgs = args) {
   assert.notEqual(expected, undefined, entry);
-  assert.ok(kd !== '-' || Object.is(expected, native), entry);
-  rows.push([entry, encode(expected), kd, ...args.map(encode)].join('\t'));
+  assert.ok(kd !== '-' || Object.is(encode(expected), encode(native)), entry);
+  const line = input => [entry, encode(expected), kd, ...input.map(encode)].join('\t');
+  rows.push(line(args));
+  rawRows.push(line(rawArgs));
 }
 const trim = s => s.replace(/^[\t-\r ]+|[\t-\r ]+$/g, '');
 const first = s => s.split('\n')[0];
-const asciiLines = s => s.split('\n').map(trim).filter(Boolean);
-function titleSpec(s) {
-  const title = (asciiLines(s)[0] ?? '').replace(/^#+[\t-\r ]*/, '').replace(/^\*\*(.+)\*\*$/, '$1');
-  return title.length > L.TITLE_LIMIT ? clean(title.slice(0, L.TITLE_LIMIT)) + '…' : title;
-}
+// The port takes the text the host has already redacted; Lair's own answers start from the raw text.
 function textCase(s) {
+  const r = K.redactProviderKeys(s);
   const t = L.titleOf(s);
-  const v = titleSpec(s);
+  const v = S.titleOfRedacted(r).replace(/[\uD800-\uDBFF]…$/, '…');
   const splitPair = /[\uD800-\uDBFF]…$/.test(t);
-  row('title_range', [s], t, v, t === v ? '-' : splitPair && t.replace(/[\uD800-\uDBFF]…$/, '…') === v ? 'KD-2' : 'KD-1');
-  const lines = asciiLines(s);
-  const cut = lines.length > 1 || (lines[0]?.length ?? 0) > L.TITLE_LIMIT;
-  row('title_cut', [s], L.titleCut(s), cut, cut === L.titleCut(s) ? '-' : 'KD-1');
-  for (const [entry, value] of [['head_len', L.headOf(s)], ['tail_start', L.tailOf(s)]]) {
+  const kd = t === v ? '-' : splitPair && t.replace(/[\uD800-\uDBFF]…$/, '…') === v ? 'KD-2' : 'KD-1';
+  row('title_range', [r], t, v, kd, [s]);
+  const lair = L.commandTitle(s);
+  assert.equal(lair.title, t);
+  const cut = S.commandTitle(r).titleCut;
+  row('command_title', [r], [t, lair.titleCut], [v, cut], cut === lair.titleCut ? kd : 'KD-1', [s]);
+  for (const [entry, value, input] of [['head_len', L.headOf(s), r], ['tail_start', L.tailOf(s), s]]) {
     const native = value.detail ?? '';
     const expected = clean(native);
-    row(entry, [s], native, expected, native === expected ? '-' : 'KD-2');
+    row(entry, [input], native, expected, native === expected ? '-' : 'KD-2', [s]);
   }
   const queried = L.webEventOf('id', 'WebSearch', {query:s}, {}, undefined).query ?? '';
   row('query_end', [s], queried, clean(queried), queried === clean(queried) ? '-' : 'KD-2');
@@ -352,5 +387,56 @@ todo([]);
 for (const [description, command] of [['desc', 'cmd'], [' two\nlines ', 'cmd'], ['', ' first\nsecond'], ['  ', 'only command'],
   [undefined, 'c\r\nd'], ['', ''], [undefined, undefined], ['# **bold**', 'cmd'], ['x'.repeat(301), 'cmd']]) delegateCommand(description, command);
 
+
+// Fixed cases with registered account keys. Everything above ran with an empty key set (redaction is the identity).
+const keyless = rows.length;
+const KEY = 'sk-test-0123456789abcdefghij';
+const QUOTED = 'pw-"quoted"\\0123456789';
+assert.equal(K.redactProviderKeys('run ' + KEY), 'run ' + KEY);
+textCase('run ' + KEY);
+K.setKeys([KEY, QUOTED]);
+const redacted = (s, want) => { assert.equal(K.redactProviderKeys(s), want); textCase(s); };
+// A key inside the first line, a whole-text key (headOf of a non-empty raw stays non-empty) and the empty raw.
+redacted('export TOKEN=' + KEY + ' && run', 'export TOKEN=<redacted> && run');
+redacted(KEY, '<redacted>');
+assert.equal(L.headOf(KEY).detail, '<redacted>');
+redacted('', '');
+assert.deepEqual(L.headOf(''), {});
+// A key straddling the 300-unit title cut and the 2 000-unit head cut: no key prefix survives.
+for (const at of [271, 280, 290, 299, 300]) {
+  const s = 'x'.repeat(at) + KEY + ' tail';
+  textCase(s);
+  assert.ok(!L.titleOf(s).includes('sk-'));
+}
+// Over the limit only before redaction: the title is not cut.
+assert.equal(L.commandTitle('x'.repeat(280) + KEY).titleCut, false);
+textCase('x'.repeat(280) + KEY);
+for (const at of [1971, 1990, 1999, 2000]) {
+  const s = 'x'.repeat(at) + KEY + ' tail';
+  textCase(s);
+  assert.ok(!L.headOf(s).detail.includes('sk-'));
+}
+// A key on line 2 only: cut, and the title is unchanged.
+assert.deepEqual(L.commandTitle('title\n' + KEY), {title:'title', titleCut:true});
+textCase('title\n' + KEY);
+textCase('# **' + KEY + '**\r\n' + KEY);
+// The JSON-escaped form of a key differs from the key.
+redacted(JSON.stringify({password:QUOTED}), '{"password":"<redacted>"}');
+redacted(QUOTED, '<redacted>');
+textCase('x'.repeat(290) + JSON.stringify(QUOTED));
+textCase(KEY + KEY + ' 한 ' + KEY);
+// A Read target, a shell command and the command-mode delegation title.
+for (const [name, input, value] of [['Read', {file_path:'/tmp/' + KEY + '.txt'}, '/tmp/' + KEY + '.txt'],
+  ['Bash', {command:'curl -H ' + KEY + '\nnext'}, 'curl -H ' + KEY + '\nnext']]) {
+  const a = act.describe(name, input);
+  assert.deepEqual({title:a.title, titleCut:a.titleCut}, L.commandTitle(value));
+  assert.ok(!a.title.includes('sk-'));
+  textCase(value);
+}
+delegateCommand('use ' + KEY, 'cmd');
+delegateCommand(undefined, 'echo ' + KEY + '\nnext');
+K.setKeys([]);
+
 writeFileSync(out, rows.join('\n')+'\n');
-console.log(rows.length + ' cases from Lair dc75b4738 (' + (rows.length - generated) + ' fixed)');
+writeFileSync(out + '.raw', rawRows.join('\n')+'\n');
+console.log(rows.length + ' cases from Lair fc7754176 (' + (rows.length - generated) + ' fixed, of which ' + (rows.length - keyless) + ' with registered keys)');

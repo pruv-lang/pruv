@@ -1,12 +1,12 @@
-# LMAP-HD / LMAP-ZK: claudeact
+# LMAP-HD / LMAP-ZK / LMAP-ADW: claudeact
 
-The decision half of `src/backend/claude-activity.ts` at Lair `dc75b4738`: tool input to activity record fields and file change counting. Pruv base commit: `dc22156d`.
+The decision half of `src/backend/claude-activity.ts` at Lair `fc7754176`: tool input to activity record fields and file change counting. Pruv base commit: `47197f73`.
 
-`hand/claudeact.rs` and `root.pruv` have the same types, control flow and allocation spots. `judge.mjs` reads the pinned source file, checks each judged line range by line number and sha256, builds its own TypeScript module from those ranges (so the file's imports are not loaded) and computes the expected answers from that module. No source text of the original is kept in this folder.
+`hand/claudeact.rs` and `root.pruv` have the same types, control flow and allocation spots. `judge.mjs` reads the pinned source file, checks each judged line range by line number and sha256, builds its own TypeScript module from those ranges (so the file's imports are not loaded) and computes the expected answers from that module. For the key redaction it does the same with a few ranges of `src/backend/provider-accounts.ts`. The port's own expectations (KD-1) come from the same module text with JS syntax edits (`trim()` and `\s` made ASCII). No source text of the original is kept in this folder.
 
 | Original piece | Entries | Types |
 | --- | --- | --- |
-| Title and body limits | `title_limit`, `detail_limit`, `title_range`, `title_cut`, `head_len`, `tail_start` | `TitleRange` |
+| Title and body limits | `title_limit`, `detail_limit`, `title_range` (`titleOfRedacted`), `command_title` (`commandTitle`), `head_len`, `tail_start` | `TitleRange`, `CommandTitle` |
 | Result text | `result_text` | `Vec<ResultItem>`, `ItemKind` |
 | Tool classes and display decisions | `tool_class`, `asks_user`, `plan_file`, `is_image_path`, `image_limit`, `first_line_end`, `why_range`, `todo_done`, `todo_detail` | `ToolClass`, `Why`, `WhySource`, `Vec<Todo>` |
 | File fields and change counting | `file_field`, `change_field`, `is_created`, `created_content_field`, `created_end`, `created_line_count`, `created_text_diff`, `patch_added`, `patch_removed`, `patch_diff` | `Option<FileField>`, `Option<ContentField>`, `Vec<Hunk>` |
@@ -16,7 +16,7 @@ The decision half of `src/backend/claude-activity.ts` at Lair `dc75b4738`: tool 
 
 ## Structure against hand Rust
 
-`run.py` compares the two sources token by token after removing proof clauses, type declarations, borrow and move words, integer casts and the builder spellings (`string_push_str`, `vec_push`, `vec_get`).
+`run.py` compares every struct and enum declaration of the two sources, then compares the code token by token after removing proof clauses, borrow and move words, integer casts and the builder spellings (`string_push_str`, `vec_push`, `vec_get`).
 
 | Item | Hand Rust | Pruv | Differences |
 | --- | --- | --- | ---: |
@@ -26,7 +26,7 @@ The decision half of `src/backend/claude-activity.ts` at Lair `dc75b4738`: tool 
 
 ## Host side
 
-The clock, event emission, the maps and sets, JSON field reads, translated and Korean title texts, path resolution and browser / app-action display stay in the host. So do the `mcp__server__tool` title split, the `pattern · path` join of a read target, and the choice of title by name inside one tool class (`TodoWrite` / `ExitPlanMode` / `TaskCreate` / `TaskUpdate`, `Task` / `Agent` / delegate). New at `dc75b4738` and also host work: the `readPaths` field of Read / Grep / Glob, the title of a command-mode delegation (first line of the trimmed description or command, then cut like any title; `judge.mjs` has rows for it) and dropping the body of a completed delegate result.
+The clock, event emission, the maps and sets, JSON field reads, translated and Korean title texts, path resolution and browser / app-action display stay in the host. So do the `mcp__server__tool` title split, the `pattern · path` join of a read target, and the choice of title by name inside one tool class (`TodoWrite` / `ExitPlanMode` / `TaskCreate` / `TaskUpdate`, `Task` / `Agent` / delegate). Redaction of connected account keys (`redactProviderKeys`, a module key set in `src/backend/provider-accounts.ts`, ported by `bench/l3/keyredact`) is host work too: the host redacts first and passes the redacted text to `title_range`, `command_title` and `head_len`. `headOf` redacts after its empty check, and a non-empty text stays non-empty. `tail_start` and `query_end` take the text as is, as Lair does. Also host work: the `readPaths` field of Read / Grep / Glob, the title of a command-mode delegation (first line of the trimmed description or command, then cut like any title; `judge.mjs` has rows for it) and dropping the body of a completed delegate result.
 
 The host passes presence and truthiness separately: an empty string still takes its place in the file field priority. Text ranges are UTF-8 byte offsets; the host appends the title ellipsis and the fallback text of an empty web error. The host decides whether a web code is a JS integer and whether it is 400 or more, and passes `String(code)` for the error text. Texts are valid UTF-8, so a lone surrogate never reaches the port.
 
@@ -44,7 +44,7 @@ Each row has a spec judge in `judge.mjs`.
 
 ## Running
 
-From the repository root. `PRUVC_RS` can point to a prebuilt compiler. The source is read with `git show dc75b4738:src/backend/claude-activity.ts` from the Lair checkout (`LAIR_REPO`, default `~/Projects/lair`), or from `--lair-copy DIR` (`DIR/src/backend/claude-activity.ts`). For a PC run pass an untracked copy outside `work/` and delete it afterwards.
+From the repository root. `PRUVC_RS` can point to a prebuilt compiler. The source is read with `git show fc7754176:<path>` (`src/backend/claude-activity.ts` and `src/backend/provider-accounts.ts`) from the Lair checkout (`LAIR_REPO`, default `~/Projects/lair`), or from `--lair-copy DIR` (`DIR/<path>`). For a PC run pass an untracked copy outside `work/` and delete it afterwards.
 
 ```sh
 python3 bench/l3/claudeact/run.py --only cases
@@ -53,6 +53,23 @@ python3 bench/l3/claudeact/run.py --only perf --cells M,L --rounds 9
 ```
 
 ## Results
+
+### Lair fc7754176 (LMAP-ADW)
+
+PC Linux: 101,805 cases (seed 1, of which 15,309 fixed, 120 of those with registered keys) pass on rs/rust and rs/llvm with 0 unexplained differences. All 10 mutants are killed on both back ends: the verifier rejects 4, and 6 change results (`title_before_redact` feeds the port the text before redaction).
+
+Smoke, PC Linux, tree `47197f73` + LMAP-ADW, medians of 9 alternating rounds, load 0.7-1.1. Pruv / hand Rust. Not counted numbers.
+
+| Cell | Input | Back end | Time | Allocations | Peak heap | Max RSS |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| M | `command_title` over 100,000 short strings | rs/rust | 0.941x | 0 / 0 | equal | 1.000x |
+| M | `command_title` | rs/llvm | 0.907x | 0 / 0 | equal | 0.982x |
+| M | 1,000,000 `tool_class` calls | rs/rust | 0.875x | 0 / 0 | equal | 1.000x |
+| M | `tool_class` | rs/llvm | 0.897x | 0 / 0 | equal | 1.083x |
+| L | `created_text_diff` over 20,000 lines | rs/rust | 0.961x | 17 / 17 | 1.000x | 1.000x |
+| L | `created_text_diff` | rs/llvm | 1.438x | 17 / 17 | 1.000x | 1.003x |
+| L | `patch_diff` over 2,000 hunks x 10 lines | rs/rust | 1.094x | 17 / 17 | 1.000x | 0.999x |
+| L | `patch_diff` | rs/llvm | 1.004x | 17 / 17 | 1.000x | 0.999x |
 
 ### Lair dc75b4738 (LMAP-ZK)
 

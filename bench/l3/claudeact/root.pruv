@@ -1,6 +1,7 @@
-// Port of Lair src/backend/claude-activity.ts at dc75b4738 (LMAP-ZK). The host extracts JSON fields.
+// Port of Lair src/backend/claude-activity.ts at fc7754176 (LMAP-ADW). The host extracts JSON fields and redacts keys.
 // Text offsets are UTF-8 bytes.
 pub struct TitleRange { start: usize, end: usize, ellipsis: bool }
+pub struct CommandTitle { title: TitleRange, cut: bool }
 pub enum WhySource { Reason, Next }
 pub struct Why { source: WhySource, start: usize, end: usize }
 pub struct Range { start: usize, end: usize }
@@ -138,7 +139,7 @@ fn trim_end(s: str, lo: usize, hi: usize) -> usize
     return i;
 }
 
-// titleCut separately uses the raw first line.
+// The cut flag of command_title separately uses the raw first line.
 pub fn title_range(s: str) -> TitleRange
     ensures result.start <= result.end && result.end <= len(s)
     ensures (count(k in i64(result.start)..i64(result.end): s[k] < 128 || s[k] >= 192) + count(k in i64(result.start)..i64(result.end): s[k] >= 240)) <= 300
@@ -176,12 +177,15 @@ pub fn title_range(s: str) -> TitleRange
     let end: usize = prefix_end(s, lo, hi, title_limit());
     return TitleRange { start: lo, end: end, ellipsis: end < hi };
 }
-pub fn title_cut(s: str) -> bool
+pub fn command_title(s: str) -> CommandTitle
+    ensures result.title.start <= result.title.end && result.title.end <= len(s)
 {
+    let title: TitleRange = title_range(s);
     let lo: usize = trim_start(s, 0, len(s));
     let line: usize = first_line_end(s, lo, len(s));
     let hi: usize = trim_end(s, lo, line);
-    return prefix_end(s, lo, hi, title_limit()) < hi || trim_start(s, line, len(s)) < len(s);
+    let cut: bool = prefix_end(s, lo, hi, title_limit()) < hi || trim_start(s, line, len(s)) < len(s);
+    return CommandTitle { title: title, cut: cut };
 }
 pub fn why_range(reason: str, next: str) -> Why
 {
