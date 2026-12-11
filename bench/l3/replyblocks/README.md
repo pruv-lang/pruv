@@ -1,15 +1,15 @@
-# LMAP-Z reply blocks
+# LMAP-Z / LMAP-ADQ reply blocks
 
-Port of Lair `src/logic/reply-blocks.ts` (whole file, 183 lines) at Lair commit **dc75b4738**.
+Port of Lair `src/logic/reply-blocks.ts` (whole file, 190 lines) at Lair commit **dc75b4738**.
 
-Pieces: `visibleReply` (79), `splitReply` (160) with `delimiterOf` (19), `isDelimiterPrefix` (25), `scan` (34),
-`withoutPlanMarks` (55), `visibleBlocks` (83), `chipBlock` (93), `reportBlock` (117), `memoryBlock` (141) and the module
-consts `DELIM_LINE`, `DELIM_PART`, `JUNK`, `label`. Fixed input (copied, not pieces): `shared/reply-blocks.ts`
-`NEXT_DELIM` / `REPORT_DELIM` / `MEMORY_DELIM` / `REPORT_HEADINGS` (ko + en) and `shared/common-memory.ts`
-`CANDIDATE_LINE` / `hasCandidatePrefix` (75).
+Pieces: `visibleReply` (:79), `splitReply` (:167) with `delimiterOf` (:19), `isDelimiterPrefix` (:25), `scan` (:34),
+`withoutPlanMarks` (:55), `visibleBlocks` (:83), `chipBlock` (:93), `reportBlock` (:124), `memoryBlock` (:148) and the
+module consts `DELIMS`, `label`, `JUNK`, `DELIM_LINE`, `DELIM_PART`; the result type `AgentReport`. Fixed input (copied,
+not pieces): `src/shared/reply-blocks.ts` `NEXT_DELIM` / `REPORT_DELIM` / `MEMORY_DELIM` / `REPORT_HEADINGS` (ko + en)
+and `src/shared/common-memory.ts` `CANDIDATE_LINE` / `hasCandidatePrefix` (:75).
 
-Files: `hand/replyblocks.rs` (hand Rust, written first), `root.pruv` (the Pruv port, same 65 fns in the same order),
-`judge.mjs` (Node output judge), `harness.rs` (cases + perf), `run.py` (driver), `pruv.json`.
+Files: `hand/replyblocks.rs` (hand Rust, written first), `root.pruv` (the Pruv port, same fns and types), `judge.mjs`
+(Node output judge), `harness.rs` (cases + perf), `run.py` (driver), `pruv.json`.
 
 ## Run
 
@@ -19,30 +19,30 @@ python3 run.py [--only cases|mutants|perf] [--random N] [--seed N] [--rounds N] 
 
 Without `--lair-copy`, the three source files are read with `git -C /Users/spica4345/Projects/lair show dc75b4738:<path>`.
 On a lane without the Lair repo, pass a folder holding `src/logic/reply-blocks.ts`, `src/shared/reply-blocks.ts` and
-`src/shared/common-memory.ts` at that commit. Work files go to `work/` (ignored). `run.py` asserts the three import
-lines and each copied source line (LMAP-O form). Node then runs `blocks.ts` (the TS as written) and `spec.ts` (the TS
-with the KD rules below, each edit counted).
+`src/shared/common-memory.ts` at that commit. Work files go to `work/` (ignored). `run.py` checks every judged line by
+line range and sha256. Node then runs `blocks.ts` (the TS as written) and `spec.ts` (the TS with the KD rules below,
+each edit counted).
 
-## Entries
+## Entries and shape (LMAP-ADQ)
 
-| TS | Pruv entry | rs/rust | rs/llvm |
+| TS | entry (hand and Pruv, rs/rust and rs/llvm) |
+|---|---|
+| `visibleReply(text, streaming)` | `visible_reply(t, streaming: bool) -> String` |
+| `splitReply(text)` | `split_reply(t) -> Split { body, suggestions, report: Option<AgentReport>, memory }` |
+
+`AgentReport { verified, unverified, remaining }` holds three string lists. The five former entries and the flat
+`out: [i64]` report packet are gone, so the host parses a reply once.
+
+Inside, positions are `usize`, "not found" is `Option`, delimiters and report fields are enums (`Delim`, `Field`), and an
+open fence is `Option<Fence>`. `run.py` compares fn names and type members of `root.pruv` with the hand file. Spots where
+the two differ:
+
+| spot | hand | Pruv | why |
 |---|---|---|---|
-| `visibleReply(t, streaming)` | `visible_reply(t: str, streaming: bool) -> String` | runs | runs |
-| `visibleReply(t)` | driver `visible_reply_default(t)` = `visible_reply(t, false)` | runs | runs |
-| `splitReply(t).body` | `split_reply_body(t) -> String` | runs | runs |
-| `splitReply(t).suggestions` | `split_reply_suggestions(t) -> Vec<String>` (bare, LG-27) | runs | runs |
-| `splitReply(t).memory` | `split_reply_memory(t) -> Vec<String>` (bare, LG-27) | runs | runs |
-| `splitReply(t).report` | driver `split_reply_report(t, inout out: [i64]) -> String` | runs | runs |
-
-Report driver (LMAP-E pattern; no optional owned record, LMAPK-N1): the result is the joined item text of all three
-fields. `out` needs 22 slots: `out[0]` = 1 present / 0 absent (-1 if `len(out) < 22`, nothing else written),
-`out[1..4]` = item counts of verified / unverified / remaining (each <= 6), `out[4..]` = the end offset of each item in
-the joined text, in field order. The harness checks the flag, the counts and that the last end is the joined length.
-
-rs/llvm (2026-12-04, LG-LLVM-3): the whole module runs. The two `Vec<String>` entries lower since LG-LLVM-2, and the
-`Vec<i64>` locals passed to read-only `[i64]` params (`lines`, `marks`, `keep`, `lead`: gap LMAPZ-G2, R-6e-17) lower
-since LG-28: the call lends the vector header's data pointer and length. 12915 cases, 0 unexplained differences.
-On rs/llvm a String result is `PruvOwned<u8>`; the harness reads it through `Out::text` (`into_string`, no copy).
+| line list | `Vec<&str>` | `Vec<Span>` + `line_at(t, lines, k) -> ref str` | LMAPPLAN211-G1 (no `Vec<ref str>` parameter) |
+| fence test | `open.is_some()` | `is_open(open)` | `is_some` is contract-only (LMAPAAS-L1) |
+| `keep` list parameter | `&[usize]` | `Vec<usize>` | `[usize]` parameter is refused (parity row P3-1) |
+| string building | `&mut String` / `&mut Vec<String>` | take and return (`append`, `push_item`) | a push takes the owned value |
 
 ## Known differences (spec judge)
 
@@ -68,42 +68,21 @@ matches neither is an unexplained difference.
   cross U+2028 / U+2029 / `\n` / `\r`. Line lengths are UTF-16 units. The report lead counts raw length before the bullet strip.
 - Accident chosen as a KD: KD-1. Bug: KD-2.
 
-## Results (2026-12-04, Mac; PC lane was busy at 91% CPU, rc 91)
+## Results (LMAP-ADQ, 2026-12-11, PC Linux, main c668bfe8 + this change)
 
-- Cases (`--only cases`, default random 3000 + boundaries + pinned): rs/rust 12915 cases, 0 unexplained differences,
-  KD judged by spec 1637 (S 494, V 771, D 372); short-out refusal (len 1, 21) checked. rs/llvm (2026-12-04): the same 12915 cases, 0 unexplained differences.
-- Mutants (`--only mutants --random 300`, rs/rust): 15 detected (cr_strip, fence_len, plan_fence, stream_last,
-  stream_fenced, chip_60, chip_tick, chips_3, heading_6, lead_120, cut_200, items_6, u2029, cand_rules,
-  fullwidth_colon). 3 rejected by the verifier (delim_3, plan_len: ensures; lead_2: invariant). 0 survived.
-- Structure: 65 fns in root.pruv and hand, same names in the same order.
-- Perf (rs/rust, median ns over 9 rounds, ratio = Pruv / hand; allocations equal in every cell):
+- Cases (`--only cases`): rs/rust and rs/llvm 14639 cases each (14067 generated + 572 fixed boundary texts), 0
+  unexplained differences; 1530 KD cases judged by spec (S 458, D 345, V 727).
+- Mutants (`--only mutants`): 22/22. 19 detected; 3 rejected by the verifier (`delim_3`, `plan_len`: ensures;
+  `lead_2`: invariant). 0 survived.
+- Structure: 70 fns and 9 types in hand; 0 differences in `root.pruv` apart from `line_at`, `is_open` and `Span`.
+- Perf smoke, median of 9, ratio = Pruv / hand. Max RSS is equal in every cell. Gap rows LMAPADQ-P1..P8.
 
-| cell | n | pruv | hand | ratio |
-|---|---|---|---|---|
-| split (body + report driver) M | 2000 | 3218292 | 3401167 | 0.946 |
-| stream (`visible_reply(cut, true)` x 8 cuts) M | 2000 | 15802708 | 15168708 | 1.042 |
-| split L | 20000 | 30592167 | 30838333 | 0.992 |
-| stream L | 20000 | 139294208 | 137656208 | 1.012 |
-
-rs/llvm perf (LG-LLVM-3 run, 2026-12-04, PC Linux lane, median of 9; allocations equal to hand in every cell):
-
-| cell | n | pruv | hand | ratio | allocs |
+| cell | n | rs/rust time | rs/llvm time | allocs (Pruv = hand) | peak heap B (Pruv = hand) |
 |---|---|---|---|---|---|
-| split M | 2000 | 3116998 | 3242770 | 0.961 | 29298/29298 |
-| stream M | 2000 | 13048580 | 12787358 | 1.020 | 161825/161825 |
-| split L | 20000 | 31425612 | 33046800 | 0.951 | 289795/289795 |
-| stream L | 20000 | 130998587 | 124170866 | 1.055 | 1624613/1624613 |
+| split M | 2000 | 1.039 | 1.038 | 12526 | 2431 |
+| stream M | 2000 | 1.044 | 1.075 | 132521 | 4519 |
+| split L | 20000 | 1.039 | 1.050 | 123783 | 2562 |
+| stream L | 20000 | 1.068 | 1.102 | 1330096 | 4678 |
 
-## Re-pin to Lair dc75b4738 (LMAP-XJ, 2026-12-10, PC Linux)
-
-`chipBlock` now skips blank lines between bulleted chips (up to 3 chip lines). 261 fixed texts added, plus random
-gapped chip lists. 14067 cases, 0 unexplained differences on rs/rust and rs/llvm; 1529 KD cases judged by spec
-(S 457, V 727, D 345). Mutants 20/20 (17 detected, 3 rejected by the verifier), including `chip_gap_count` and
-`chip_gap_bullet`. Perf smoke, median of 9, Pruv / hand (allocations equal in every cell):
-
-| cell | rs/rust | rs/llvm |
-|---|---|---|
-| split M | 0.984 | 1.029 |
-| stream M | 0.963 | 1.143 |
-| split L | 0.991 | 1.050 |
-| stream L | 1.010 | 1.153 |
+`split` is one `split_reply` call per reply. Before the re-shape the host made two (body and report), so its absolute
+split times and allocation counts are not like for like with these.
