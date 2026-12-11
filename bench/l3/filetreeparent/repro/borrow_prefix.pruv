@@ -1,0 +1,8 @@
+// Control for prefix bounds, UTF-8 proof and the public borrowing boundary.
+pub fn prefix_at(path: str, end: usize) -> ref str from(path)
+    requires end == 0 || (end < usize(len(path)) && path[i64(end)] == 47)
+    ensures len(result) == i64(end)
+    ensures eq_range(result, 0, path, 0, len(result))
+{
+    return subview(path, 0, i64(end));
+}

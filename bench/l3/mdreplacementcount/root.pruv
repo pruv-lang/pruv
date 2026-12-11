@@ -1,0 +1,6 @@
+pub fn replacement_count(decoded: str) -> usize
+  ensures result <= usize(len(decoded) / 3)
+  ensures string_eq(decoded, "�") ==> result == 1
+{
+    return decoded.matches('\u{fffd}').count();
+}
