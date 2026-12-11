@@ -1,0 +1,8 @@
+// Exact hand-shape reproducer for the missing borrowed lines count.
+pub fn count_lines(text: str) -> usize
+  ensures result <= len(text)
+  ensures (result == 0) == (len(text) == 0)
+  ensures string_eq(text, "\n") ==> result == 1
+{
+  return text.lines().count();
+}
