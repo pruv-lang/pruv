@@ -1,0 +1,4 @@
+// Positive probe for the release host result boundary.
+pub fn empty() -> Vec<String> ! alloc {
+  return vec_new::<String>();
+}

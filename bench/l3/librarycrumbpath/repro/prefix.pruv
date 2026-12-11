@@ -1,0 +1,6 @@
+pub fn first_len(parts: Vec<String>, end: i64) -> i64
+  requires 0 <= end && end <= len(parts)
+{
+  let prefix: ref [String] = subview(parts, 0, end);
+  return len(prefix);
+}

@@ -1,0 +1,12 @@
+// Positive probe for binding a borrowed trim result without a copy.
+fn trim_space(text: str) -> ref str from(text) {
+  if len(text) > 0 && text[0] == 32 {
+    return subview(text, 1, len(text));
+  }
+  return subview(text, 0, len(text));
+}
+
+pub fn trimmed_len(text: str) -> i64 {
+  let trimmed: ref str = trim_space(text);
+  return len(trimmed);
+}

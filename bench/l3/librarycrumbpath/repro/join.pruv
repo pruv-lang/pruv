@@ -1,0 +1,3 @@
+pub fn join(parts: Vec<String>) -> String ! alloc {
+  return vec_join::<String>(parts, "/");
+}
