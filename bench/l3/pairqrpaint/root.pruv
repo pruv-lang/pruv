@@ -1,0 +1,33 @@
+trusted rust fn scale(canvas: u64, x: usize, y: usize) -> () ! io
+  ensures true = "::qr_host::scale";
+trusted rust fn set_color(canvas: u64, color: str) -> () ! io
+  ensures true = "::qr_host::set_color";
+trusted rust fn fill_rect(canvas: u64, x: usize, y: usize, width: usize, height: usize) -> () ! io
+  ensures true = "::qr_host::fill_rect";
+trusted rust fn is_dark(matrix: u64, row: usize, col: usize) -> bool ! io
+  ensures true = "::qr_host::is_dark";
+
+pub fn paint(matrix: u64, count: usize, size: usize, cell: usize, device_scale: usize, canvas: u64) -> () ! io
+  requires 21 <= count && count <= 177 && count % 4 == 1
+  requires (cell == 3 && 176 / (count + 8) <= 3) ||
+           cell == 176 / (count + 8) || cell == 240 / (count + 8)
+  requires 3 <= cell && cell <= 8
+  requires size == (count + 8) * cell
+  requires device_scale > 0
+  ensures (count + 4) * cell == size - 4 * cell
+{
+  scale(canvas, device_scale, device_scale);
+  set_color(canvas, "#ffffff");
+  fill_rect(canvas, 0, 0, size, size);
+  set_color(canvas, "#000000");
+  for y in 0..count {
+    for x in 0..count {
+      assert x < count && y < count;
+      if is_dark(matrix, y, x) {
+        assert (x + 4) * cell + cell <= size - 4 * cell;
+        assert (y + 4) * cell + cell <= size - 4 * cell;
+        fill_rect(canvas, (x + 4) * cell, (y + 4) * cell, cell, cell);
+      }
+    }
+  }
+}
