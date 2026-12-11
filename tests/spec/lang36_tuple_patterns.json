@@ -1,0 +1,8 @@
+{
+  "run": {
+    "backends": ["rust", "llvm"],
+    "exit": 0,
+    "stdout_lines": ["1", "2", "3", "4", "13", "3"],
+    "gen_contains": ["(true, true, _)", "(false, _, v)"]
+  }
+}

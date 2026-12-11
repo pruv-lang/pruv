@@ -1247,6 +1247,24 @@ impl Parser<'_> {
     /// One pattern of a match arm: a top-level tuple `(a, b)`, a slice pattern or a variant/`_`/literal pattern.
     fn one_arm_pat(&mut self) -> R<MatchArm> {
         if self.at("(", 0) {
+            // Refutable components use the same binder-slot encoding as enum payloads.
+            // Keep the original destructuring representation for an ordinary tuple of names.
+            let mut depth = 0;
+            let refutable = self.t[self.i..].iter().take_while(|t| {
+                if t.val == "(" { depth += 1; }
+                if t.val == ")" { depth -= 1; }
+                depth > 0
+            }).any(|t| t.kind == Kind::Int || matches!(t.val.as_str(), "true" | "false" | "::" | "Some" | "None" | "Ok" | "Err" | "@"));
+            if refutable {
+                let ct = self.peek(0).clone();
+                let (binders, pats) = self.arm_binders("tuple")?;
+                if !(2..=crate::gtype::TUPLE_MAX_ARITY).contains(&binders.len()) {
+                    return Err(PruvError::new("parse", ct.line, ct.col, "tuple_arity",
+                        "a tuple pattern has 2 to 8 components", "write a pattern for each component"));
+                }
+                return Ok(MatchArm { line: ct.line, col: ct.col, enum_name: None, ctor: "@product".into(),
+                    binders, pats, body: Vec::new(), pat_lets: 0 });
+            }
             // P8: `(a, b) =>` destructures a tuple scrutinee; the checker (Checker::block) turns the single-arm match
             // into the destructuring lets
             let ct = self.peek(0).clone();
@@ -3175,7 +3193,7 @@ impl Parser<'_> {
             body = self.block()?;
         }
         self.scope = HashMap::new();
-        Ok(Function { borrow_from, borrowed_result: false,
+        Ok(Function { products: Vec::new(), borrow_from, borrowed_result: false,
             line: kw.line, col: kw.col, name, params, ret, effects, requires: req, ensures: ens, body, ret_refine, tparams,
             foreign: info,
             decreases,

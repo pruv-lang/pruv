@@ -3525,7 +3525,7 @@ mod tests {
     }
 
     fn func(name: &str, params: Vec<(&str, &str)>, ret: &str) -> Function {
-        Function { borrow_from: None, borrowed_result: false,
+        Function { products: Vec::new(), borrow_from: None, borrowed_result: false,
             line: 1, col: 1, name: name.into(),
             params: params.into_iter().map(|(n, t)| Param { proof_read: false, borrowed_keys: false, by_ref: false, name: n.into(), ty: t.into(), refine: None, take: false, mode_pos: None }).collect(),
             ret: ret.into(), effects: vec![], requires: vec![], ensures: vec![], body: vec![], ret_refine: None, tparams: vec![],

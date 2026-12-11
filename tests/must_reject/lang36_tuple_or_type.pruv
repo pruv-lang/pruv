@@ -1,0 +1,3 @@
+fn mismatch(b: bool, i: i64) -> i64 {
+  return match (b, b, i) { (true, x, _) | (false, _, x) => 0 };
+}

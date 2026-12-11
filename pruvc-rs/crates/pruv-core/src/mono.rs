@@ -937,7 +937,7 @@ impl<'a> Mono<'a> {
         let ensures = if f.foreign.is_some() { self.cp_es(&f.ensures)? } else { Vec::new() };
         let body = self.cp_stmts(&f.body)?;
         let small_bound = crate::small::declared_bound(f);
-        Ok(Function { borrow_from: f.borrow_from.clone(), borrowed_result: f.borrowed_result,
+        Ok(Function { products: f.products.clone(), borrow_from: f.borrow_from.clone(), borrowed_result: f.borrowed_result,
             line: f.line,
             col: f.col,
             name: name.to_string(),

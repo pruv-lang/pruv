@@ -358,6 +358,11 @@ impl ValueMatch {
         call.name == Self::NAME || call.name.starts_with("@value_match|") || Self::is_view(call)
     }
 
+    /// A checked, one-arm binding that evaluates a tuple match input once.
+    pub fn product_binding(call: &Call) -> Option<&str> {
+        call.name.strip_prefix("@value_match|;@bind;")
+    }
+
     /// R-6e-31h: the value match views a borrowed payload (see `VIEW`).
     pub fn is_view(call: &Call) -> bool {
         call.name == Self::VIEW || call.name.starts_with("@value_match@view|")
@@ -819,8 +824,27 @@ pub enum FnAttribute {
     InlineAlways,
 }
 
+/// Source tuple arms and their paths into the checked decision tree. Rust emits each
+/// arm once, reusing the checked leaf body after refinement and specialization.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProductArm {
+    pub path: Vec<usize>,
+    pub patterns: Vec<SubPat>,
+    pub renames: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProductShape {
+    pub first: String,
+    pub columns: usize,
+    pub whole: bool,
+    pub literal: bool,
+    pub arms: Vec<ProductArm>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
+    pub products: Vec<ProductShape>,
     /// Parameter names and dotted paths to owned buffer fields.
     pub borrow_from: Option<Vec<String>>,
     pub borrowed_result: bool,

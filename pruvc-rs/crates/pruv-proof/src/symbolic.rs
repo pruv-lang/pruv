@@ -4153,6 +4153,12 @@ impl<'a> FnVerifier<'a> {
                 let a = fp(0)?;
                 Val::Bool(z.and(&[a.fp_is_nan().not(), a.fp_is_infinite().not()]))
             }
+            "f64_pow" => {
+                let sort = z.fp_sort();
+                let pow = z.func_decl("builtin!f64_pow", &[sort.clone(), sort.clone()], &sort);
+                Val::Fp(pow.apply(&[fp(0)?, fp(1)?]))
+            }
+            "f64_sqrt" => Val::Fp(fp(0)?.fp_sqrt(&rne)),
             "f64_abs" => Val::Fp(fp(0)?.fp_abs()),
             "f64_fract" => {
                 let a = fp(0)?;
@@ -8046,6 +8052,18 @@ impl<'a> FnVerifier<'a> {
             }
             e => self.ev(e, st, g, code, env)?,
         };
+        if let Some(name) = ast::ValueMatch::product_binding(x) {
+            let saved = st.env.try_get(name).cloned();
+            let mut body_env = env.clone();
+            body_env.set(name, sv.clone());
+            st.env.set(name, sv);
+            let result = self.ev(&x.args[1], st, g, code, &body_env);
+            match saved {
+                Some(value) => st.env.set(name, value),
+                None => st.env.remove(name),
+            }
+            return result;
+        }
         let v = sv.try_ast()?.clone();
         let sty: Option<Ty> = match &sv {
             Val::Dt(_, t) => Some(t.clone()),

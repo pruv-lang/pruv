@@ -1,0 +1,6 @@
+// spec: R-6z1-15 reject
+fn cube_two() -> f64
+  ensures result == 8.0
+{
+  return f64_pow(2.0, 3.0);
+}

@@ -742,6 +742,10 @@ impl Ast {
         // SAFETY: S1 S2.
         unsafe { self.z.wrap(nn(z::Z3_mk_fpa_is_zero(self.z.raw(), self.raw))) }
     }
+    pub fn fp_sqrt(&self, rm: &Ast) -> Ast {
+        // SAFETY: S1 S2 — rm is a rounding mode and self is an FP value in this context.
+        unsafe { self.z.wrap(nn(z::Z3_mk_fpa_sqrt(self.z.raw(), rm.raw, self.raw))) }
+    }
     /// P18a: `fp.roundToIntegral rm self`.
     pub fn fp_round_integral(&self, rm: &Ast) -> Ast {
         // SAFETY: S1 S2 — rm is a rounding-mode AST of this context.

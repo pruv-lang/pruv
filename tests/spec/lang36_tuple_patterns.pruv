@@ -1,0 +1,92 @@
+// spec: R-6u-1 accept
+enum Signal { Off, Count(value: i64) }
+
+pub fn classify(a: bool, b: bool, n: i64) -> i64
+  ensures (a && b) ==> result == 1
+  ensures (!a && n != -1) ==> result == n
+{
+  match (a, b, n) {
+    (true, true, _) => { return 1; }
+    (_, _, -1) => { return 2; }
+    (false, _, v) => { return v; }
+    (_, _, _) => { return 3; }
+  }
+}
+
+fn dispatch(s: Signal, enabled: bool) -> i64 {
+  let pair: (Signal, bool) = (s, enabled);
+  return match pair {
+    (Signal::Count(0), true) => 4,
+    (Signal::Count(k), true) => k,
+    (Signal::Off, true) => 5,
+    (_, false) => 6,
+  };
+}
+
+pub fn signal(count: bool, n: i64, enabled: bool) -> i64 {
+  if count { return dispatch(Signal::Count(n), enabled); }
+  return dispatch(Signal::Off, enabled);
+}
+
+fn mark(n: i64) -> i64 ! io {
+  print(n);
+  return n;
+}
+
+pub fn eval_order() -> i64 ! io {
+  return match (mark(1), mark(2)) {
+    (1, _) => 7,
+    (_, _) => 0,
+  };
+}
+
+pub fn nested(a: bool, b: i64) -> bool {
+  return (if a { match (a, b) { (true, 1) => 1, (_, n) => n } } else { 2 }) == b;
+}
+struct Cross { turn: Option<String> }
+fn same_line(a: Cross, b: Cross) -> bool {
+    match (a.turn, b.turn) {
+        (Some(x), Some(y)) => { return string_eq(x, y); }
+        (Some(_), None) => { return false; }
+        (None, Some(_)) => { return false; }
+        (None, None) => { return true; }
+    }
+}
+
+pub fn compare_turns(left: bool, right: bool, x: str, y: str) -> bool ! alloc {
+  let mut a: Cross = Cross { turn: None::<String> };
+  let mut b: Cross = Cross { turn: None::<String> };
+  if left { a.turn = Some(string_from(x)); }
+  if right { b.turn = Some(string_from(y)); }
+  return same_line(a, b);
+}
+
+fn get(inout n: i64) -> i64 { return n; }
+
+pub fn eager_inout(input: i64) -> i64 {
+  let mut n: i64 = input;
+  return match (true, get(inout n)) { (true, v) => v, _ => 0 };
+}
+
+fn pair(n: i64) -> (bool, i64) ! io {
+  print(3);
+  return (true, n);
+}
+
+pub fn whole_input(n: i64) -> i64 ! io {
+  match pair(n) {
+    (true, x) => { return x; }
+    (_, _) => { return 0; }
+  }
+}
+
+pub fn statement_order(n: i64) -> i64 ! io {
+  match (mark(4), mark(n)) {
+    (4, k) => { let v: i64 = k; return v; }
+    (_, _) => { return 0; }
+  }
+}
+
+pub fn whole_value(n: i64) -> i64 ! io {
+  return match pair(n) { (true, x) => x, (_, _) => 0 };
+}
