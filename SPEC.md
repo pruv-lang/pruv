@@ -2029,8 +2029,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-31f-1 **Mixed borrowed and owned `Vec<String>` in one function (SD-LANG-33, 2026-12-03).** One body may hold a
   `Vec<String>` local, borrowed `vec_get::<String>` views of its slots, an owned `String` copied from such a view through a
   user function with a `str` parameter, and the same vector inside a record field that is cloned, cleared, pushed and
-  drained in place. A slot view is only a direct borrowed text argument (`type/foreign_owned_type` for any other position,
-  such as the text argument of `string_push_str`), and a field moved out of an owned record cannot be read again before
+  drained in place. A slot view can also supply the source text to `string_from` or `string_push_str` directly.
+  An owned destination rejects a slot view with `type/foreign_owned_type`, and a field moved out of an owned record cannot be read again before
   it is reassigned (`type/foreign_move`; since SD-LANG-34 R-6g8-5b the move itself needs no restore, as in Rust). Nothing new is assumed: the view, clone and drop rules are R-6e-31f; allocation
   balance is compared on the LLVM backend (the Rust run checks the output only). Tests: [runtime](tests/runtime/sdl33_rt_vec_string_mixed.pruv), rejected:
   [slot view in an owned position](tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv),

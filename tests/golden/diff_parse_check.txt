@@ -1345,7 +1345,7 @@ must_reject|tests/must_reject/l3_static_str_escape.pruv	1 case: error type/stati
 must_reject|tests/must_reject/l3_truncate_long.pruv	1 case: ok 1	check=584ffa5bbd73
 must_reject|tests/must_reject/l3_truncate_str.pruv	1 case: error type/type_mismatch 1	check=622386719ee2
 must_reject|tests/must_reject/lang36_pow_arity.pruv	1 case: error type/arity 1	check=4d35bcbd71f4
-must_reject|tests/must_reject/lang36_pow_signed_zero.pruv	1 case: ok 1	check=34b252cd6008
+must_reject|tests/must_reject/lang36_pow_signed_zero.pruv	1 case: ok 1	check=8e61699a3559
 must_reject|tests/must_reject/lang36_pow_type.pruv	1 case: error type/type_mismatch 1	check=41c652a9113f
 must_reject|tests/must_reject/lang36_tuple_false_contract.pruv	1 case: ok 1	check=c1f02702287b
 must_reject|tests/must_reject/lang36_tuple_inout_alias.pruv	1 case: error type/inout_context 1	check=00e5ed06371d
@@ -2536,7 +2536,7 @@ must_reject|tests/must_reject/sdl32_tz_char.pruv	1 case: error type/type_mismatc
 must_reject|tests/must_reject/sdl32_tz_contract.pruv	1 case: error type/effect_in_contract 1	check=e5ee0aa6c81c
 must_reject|tests/must_reject/sdl32_tz_u8_bound.pruv	1 case: ok 1	check=7c0a220912f3
 must_reject|tests/must_reject/sdl33_clock_below_cap.pruv	1 case: ok 1	check=91e5ae4d2873
-must_reject|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	1 case: error type/foreign_owned_type 1	check=08efa1ad3c59
+must_reject|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	1 case: error type/foreign_owned_type 1	check=1d6bd8e8ad68
 must_reject|tests/must_reject/sdl33_vecstr_field_move_kept.pruv	1 case: error type/foreign_move 1	check=709814fafe89
 must_reject|tests/must_reject/sdl34_fm_branch_maybe_moved.pruv	1 case: error type/foreign_move 1	check=39c485a3a980
 must_reject|tests/must_reject/sdl34_fm_hashset_take.pruv	1 case: error type/foreign_move 1	check=dedbe7586e85
@@ -3891,7 +3891,7 @@ mutate|tests/must_reject/l3_static_str_escape.pruv	6 cases: error parse/syntax 2
 mutate|tests/must_reject/l3_truncate_long.pruv	6 cases: error parse/syntax 5, ok 1	0/check=fd914019f86a	1/check=5710110c1a1d	2/check=deb2a01ba3cc	3/check=fd6b5bd370af	4/check=443cec3a1706	5/check=5f2a2f947c4a
 mutate|tests/must_reject/l3_truncate_str.pruv	6 cases: error type/type_mismatch 4, error parse/syntax 2	0/check=622386719ee2	1/check=5d3b4fd517c2	2/check=622386719ee2	3/check=875ba351d7b0	4/check=e24625267614	5/check=622386719ee2
 mutate|tests/must_reject/lang36_pow_arity.pruv	6 cases: error parse/syntax 5, error type/unknown_name 1	0/check=7d6717f4ed0b	1/check=32f66f1edbc6	2/check=a1b436f1b35f	3/check=d877056b98ec	4/check=50e6a5d7f032	5/check=411712dae792
-mutate|tests/must_reject/lang36_pow_signed_zero.pruv	6 cases: error parse/syntax 5, error parse/bad_int 1	0/check=4c538962c5a0	1/check=2e50f68f8884	2/check=f46ac69cc1f9	3/check=054b4d98f4cd	4/check=b6dac5597906	5/check=01042c8f95c9
+mutate|tests/must_reject/lang36_pow_signed_zero.pruv	6 cases: error parse/syntax 5, error parse/float_literal 1	0/check=71771a772592	1/check=2edb3514c4b7	2/check=6838a17653db	3/check=b54662f046d0	4/check=48159c4909fc	5/check=93247b11ee0a
 mutate|tests/must_reject/lang36_pow_type.pruv	6 cases: error parse/syntax 4, error parse/loop_label_name 1, error type/type_mi	0/check=fad6e498efc7	1/check=749bbbe03651	2/check=41c652a9113f	3/check=76eac66002fd	4/check=ba314efeed34	5/check=a7cc641e0f82
 mutate|tests/must_reject/lang36_tuple_false_contract.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/reserved_name	0/check=3df5f299549d	1/check=c1f02702287b	2/check=1daa9929da6a	3/check=9fb53ea2dc81	4/check=b75e75f321a6	5/check=cec75a3a0ea7
 mutate|tests/must_reject/lang36_tuple_inout_alias.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=63e7d87b4e5e	1/check=7d7d421c03f4	2/check=d45ffca3fbca	3/check=9217c7a1490d	4/check=bc80755f9e10	5/check=0563e1cb064d
@@ -5096,7 +5096,7 @@ mutate|tests/must_reject/sdl32_tz_u8_bound.pruv	6 cases: error parse/bad_char 2,
 mutate|tests/must_reject/sdl33_clock_below_cap.pruv	6 cases: error parse/syntax 5, ok 1	0/check=2462d6e2d9e8	1/check=6aa584f242dc	2/check=09a20eec1192	3/check=b1dd0f640bef	4/check=35ce596bc850	5/check=e4c9e7d664d0
 mutate|tests/must_reject/sdl33_f64_host_str_llvm.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=e14f478c6362	1/check=5d9b6df22cdb	2/check=ff23040bc3c6	3/check=14e37425388f	4/check=0088c1ec584a	5/check=fd914019f86a
 mutate|tests/must_reject/sdl33_f64_map_llvm.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error parse/reserved_name	0/check=e4bf23f65a1e	1/check=6cb25e7fb49f	2/check=1c44b532f324	3/check=00229119e692	4/check=8daa09909501	5/check=1746287c3a57
-mutate|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	6 cases: error type/foreign_owned_type 2, error parse/string_character 1, error 	0/check=01585dd2caac	1/check=fd914019f86a	2/check=aeb41c130e47	3/check=f35f62f78246	4/check=9c581f71e9bc	5/check=21cbed2c4bd3
+mutate|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	6 cases: error parse/syntax 3, error parse/string_character 1, error type/foreig	0/check=cdc2a3febda3	1/check=fd914019f86a	2/check=90eeb0090e1a	3/check=f35f62f78246	4/check=17567a7ab0d0	5/check=2169669b11a7
 mutate|tests/must_reject/sdl33_vecstr_field_move_kept.pruv	6 cases: error parse/syntax 3, error type/foreign_move 2, error parse/bad_char 1	0/check=0dc6f12be59a	1/check=0f9b3201ea3b	2/check=18d29de18b8b	3/check=3fb4c2619011	4/check=dd768a7f6f18	5/check=c3d2bd473be8
 mutate|tests/must_reject/sdl34_f64_host_bytes_llvm.pruv	6 cases: error parse/syntax 4, ok 2	0/check=0052338f58bf	1/check=5da4a23cbe5b	2/check=296c06013ab2	3/check=9e55383efdb7	4/check=7e0844afb8e8	5/check=13d009d960b0
 mutate|tests/must_reject/sdl34_f64_map_record_llvm.pruv	6 cases: ok 4, error parse/syntax 2	0/check=fd914019f86a	1/check=2dd51ce40dec	2/check=50e0092750d9	3/check=640eb637be68	4/check=71f3f91a04d0	5/check=9a08feadf2a6
@@ -6266,7 +6266,7 @@ mutate|tests/runtime/sdl33_rt_f64_host_len.pruv	6 cases: error parse/syntax 3, o
 mutate|tests/runtime/sdl33_rt_f64_scalar.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=d27a247d65c2	1/check=b95c6008fb67	2/check=0ec92e1c94ac	3/check=7c7554a91264	4/check=b75446a8770a	5/check=26fcfd4b6bd3
 mutate|tests/runtime/sdl33_rt_f64_text.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=6f8cd909f455	1/check=e0c63c2aed1e	2/check=f2d0d4fc1cdf	3/check=d5c1b7e85f9b	4/check=772a55b1ee7e	5/check=bc07dadfc993
 mutate|tests/runtime/sdl33_rt_f64_vec.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/check=675b0c55db03	1/check=3dc824cc8712	2/check=291626dc1f79	3/check=3d4b1a6a08d7	4/check=8af73a1aa376	5/check=45e29eb67406
-mutate|tests/runtime/sdl33_rt_vec_string_mixed.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=fd914019f86a	1/check=66545dff787d	2/check=16c06c81f62e	3/check=4a27516039f6	4/check=91c40e6dcf28	5/check=d561b3c74663
+mutate|tests/runtime/sdl33_rt_vec_string_mixed.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/inout_syntax 	0/check=fd914019f86a	1/check=26022d5fbced	2/check=16c06c81f62e	3/check=d3e32de19643	4/check=91c40e6dcf28	5/check=d21c84cffa8a
 mutate|tests/runtime/sdl34_rt_f64_host_str.pruv	6 cases: ok 3, error parse/bad_char 1, error parse/syntax 1, error type/unknown_	0/check=80c09776a219	1/check=0dcc75995ebd	2/check=cffbe17ac226	3/check=b2ecd11f1d3b	4/check=1ef4c1e48cfe	5/check=b6520e304bf1
 mutate|tests/runtime/sdl34_rt_f64_map.pruv	6 cases: ok 2, error parse/bad_char 1, error parse/generic_syntax 1, error parse	0/check=12564f4b61a4	1/check=38a941ae6a43	2/check=1b0746ec950b	3/check=bc0ae9dd139e	4/check=ea793e57f697	5/check=ff7ae2c8c954
 mutate|tests/runtime/sdl34_rt_field_move_late.pruv	6 cases: error parse/reserved_name 2, error parse/string_character 1, error pars	0/check=092a5ae36419	1/check=8a1e06747ded	2/check=fd914019f86a	3/check=eb833ebb7ba7	4/check=b29e1318ea54	5/check=c955c0bddfd6
@@ -7262,7 +7262,7 @@ runtime|tests/runtime/sdl33_rt_f64_host_len.pruv	1 case: ok 1	check=92dd0120d92f
 runtime|tests/runtime/sdl33_rt_f64_scalar.pruv	1 case: ok 1	check=122f580b3aec
 runtime|tests/runtime/sdl33_rt_f64_text.pruv	1 case: ok 1	check=a7fcc6262eb3
 runtime|tests/runtime/sdl33_rt_f64_vec.pruv	1 case: ok 1	check=6d5a637d5f4d
-runtime|tests/runtime/sdl33_rt_vec_string_mixed.pruv	1 case: ok 1	check=8316fbff7c55
+runtime|tests/runtime/sdl33_rt_vec_string_mixed.pruv	1 case: ok 1	check=697b7204c8e0
 runtime|tests/runtime/sdl34_rt_f64_host_str.pruv	1 case: ok 1	check=4d26b1535917
 runtime|tests/runtime/sdl34_rt_f64_map.pruv	1 case: ok 1	check=23af5bd0d4c5
 runtime|tests/runtime/sdl34_rt_field_move_late.pruv	1 case: ok 1	check=770bedd88ffa

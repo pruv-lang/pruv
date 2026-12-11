@@ -1193,7 +1193,7 @@ must_reject|tests/must_reject/l3_static_str_escape.pruv	1 case: obl=0 1	default=
 must_reject|tests/must_reject/l3_truncate_long.pruv	1 case: obl=1 1	default=942f600b88fe
 must_reject|tests/must_reject/l3_truncate_str.pruv	1 case: obl=0 1	default=3ca2c9be735b
 must_reject|tests/must_reject/lang36_pow_arity.pruv	1 case: obl=0 1	default=41a5a43aea1b
-must_reject|tests/must_reject/lang36_pow_signed_zero.pruv	1 case: obl=1 1	default=ba8254198b66
+must_reject|tests/must_reject/lang36_pow_signed_zero.pruv	1 case: obl=1 1	default=8a8d8031f1ce
 must_reject|tests/must_reject/lang36_pow_type.pruv	1 case: obl=0 1	default=047fc0d5fe75
 must_reject|tests/must_reject/lang36_tuple_false_contract.pruv	1 case: obl=1 1	default=1d8b7c5a210a
 must_reject|tests/must_reject/lang36_tuple_inout_alias.pruv	1 case: obl=0 1	default=4f5840433b08
@@ -2384,7 +2384,7 @@ must_reject|tests/must_reject/sdl32_tz_char.pruv	1 case: obl=0 1	default=b6782b1
 must_reject|tests/must_reject/sdl32_tz_contract.pruv	1 case: obl=0 1	default=1be0e4d9e2b6
 must_reject|tests/must_reject/sdl32_tz_u8_bound.pruv	1 case: obl=1 1	default=d9b12f1be99c
 must_reject|tests/must_reject/sdl33_clock_below_cap.pruv	1 case: obl=2 1	default=ef098527bcfa
-must_reject|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	1 case: obl=0 1	default=0e6eb6ba27f4
+must_reject|tests/must_reject/sdl33_vecstr_elem_owned_arg.pruv	1 case: obl=0 1	default=751e40af6fef
 must_reject|tests/must_reject/sdl33_vecstr_field_move_kept.pruv	1 case: obl=0 1	default=6035d61f5f9e
 must_reject|tests/must_reject/sdl34_fm_branch_maybe_moved.pruv	1 case: obl=0 1	default=8e126c5d916a
 must_reject|tests/must_reject/sdl34_fm_hashset_take.pruv	1 case: obl=0 1	default=ba6771529847
@@ -3473,7 +3473,7 @@ runtime|tests/runtime/sdl33_rt_f64_host_len.pruv	1 case: obl=1 1	default=862987f
 runtime|tests/runtime/sdl33_rt_f64_scalar.pruv	1 case: obl=2 1	default=ee7487a69d5a
 runtime|tests/runtime/sdl33_rt_f64_text.pruv	1 case: obl=20 1	default=3af9616270ca
 runtime|tests/runtime/sdl33_rt_f64_vec.pruv	1 case: obl=81 1	default=43c6b734a7fd
-runtime|tests/runtime/sdl33_rt_vec_string_mixed.pruv	1 case: obl=31 1	default=0eb01d4f2903
+runtime|tests/runtime/sdl33_rt_vec_string_mixed.pruv	1 case: obl=32 1	default=fe4e24368564
 runtime|tests/runtime/sdl34_rt_f64_host_str.pruv	1 case: obl=2 1	default=5fbec4843eca
 runtime|tests/runtime/sdl34_rt_f64_map.pruv	1 case: obl=4 1	default=6c1425bb659e
 runtime|tests/runtime/sdl34_rt_field_move_late.pruv	1 case: obl=7 1	default=6ae75dfdd130

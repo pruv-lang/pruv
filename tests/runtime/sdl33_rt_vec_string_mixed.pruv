@@ -11,8 +11,6 @@ fn same(a: str, b: str) -> bool {
   return eq_range(a, 0, b, 0, len(a));
 }
 
-fn copy_of(s: str) -> String ! alloc { return string_push_str(string_new(), s); }
-
 fn first_byte(s: str) -> i64 {
   if len(s) == 0 { return -1; }
   return s[0];
@@ -21,7 +19,7 @@ fn first_byte(s: str) -> i64 {
 pub fn probe() -> i64 ! alloc {
   let mut w: Vec<String> = vec_new::<String>();
   w = vec_push::<String>(move w, string_from("alpha"));
-  let own: String = copy_of(vec_get::<String>(w, 0));
+  let own: String = string_from(vec_get::<String>(w, 0));
   w = vec_push::<String>(move w, move own);
   w = vec_push::<String>(move w, string_from("zed"));
   if !same(vec_get::<String>(w, 0), vec_get::<String>(w, 1)) { return -1; }
@@ -30,7 +28,7 @@ pub fn probe() -> i64 ! alloc {
   vec_clear::<String>(inout a.names);
   if len(a.names) != 0 || len(c.names) != 3 { return -2; }
   if first_byte(vec_get::<String>(c.names, 2)) != 122 { return -3; }
-  let back: String = copy_of(vec_get::<String>(c.names, 2));
+  let back: String = string_push_str(string_new(), vec_get::<String>(c.names, 2));
   a.names = vec_push::<String>(move a.names, move back);
   a.names = vec_push::<String>(move a.names, string_from("omega"));
   let mut d: Bag = dup(c);
