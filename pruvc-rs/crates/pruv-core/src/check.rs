@@ -3459,8 +3459,7 @@ impl Checker {
                     // field form (`Option<usize>`, `Vec<R>`), not only beside the holder-record field set. Still one
                     // level, as for a holder: the child is not itself a holder.
                     let native_holder_field = self.native_holders.contains(d.name())
-                        && ft.owner.is_none() && ft.args.is_empty()
-                        && self.nested_records.contains(&ft.name) && !self.holder_records.contains(&ft.name);
+                        && self.native_holder_child(&ft);
                     if crate::llvmgen::host_record(&self.tt, d.name()).is_none()
                         && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none() && !self.state_collection(&ft) && !holder_field && !native_holder_field && self.depends_on_nested_record(&ft) {
                         return Err(terr(f.line, f.col, "foreign_owned_type", "a record with nested collection fields cannot be a direct field", ""));
@@ -3901,15 +3900,20 @@ impl Checker {
         self.native_holders = self.decls.iter().filter_map(|(name, decl)| {
             let TypeDecl::Struct(d) = decl else { return None };
             (d.tparams.is_empty() && !self.holder_records.contains(name)
-                && d.fields.iter().any(|f| {
-                    let ft = GType::from_key(&f.ty);
-                    ft.owner.is_none() && ft.args.is_empty()
-                        && self.nested_records.contains(&ft.name) && !self.holder_records.contains(&ft.name)
-                })
+                && d.fields.iter().any(|f| self.native_holder_child(&GType::from_key(&f.ty)))
                 && crate::llvmgen::host_record_any(&self.tt, name).is_some()).then(|| name.clone())
         }).collect();
         self.holder_records.extend(self.native_holders.iter().cloned());
         self.nested_records.extend(self.native_holders.iter().cloned());
+    }
+
+    fn native_holder_child(&self, ty: &GType) -> bool {
+        let child = match (ty.name.as_str(), ty.args.as_slice()) {
+            ("option", [payload]) if ty.owner.is_none() => payload,
+            _ => ty,
+        };
+        child.owner.is_none() && child.args.is_empty()
+            && self.nested_records.contains(&child.name) && !self.holder_records.contains(&child.name)
     }
 
     fn nested_child_type(&self, ty: &GType) -> bool {
@@ -4120,6 +4124,7 @@ impl Checker {
             && matches!(self.decls.get(&e.name), Some(TypeDecl::Enum(d)) if d.tparams.is_empty()
                 && d.variants.iter().all(|v| v.fields.is_empty()));
         ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none_or(fieldless_error))
+            && !self.holder_records.contains(&payload.name)
             && !crate::gtype::is_tuple_name(&payload.name) && self.is_result_record(payload)
             && !crate::llvmgen::nested_owning_record(&self.tt, &payload.name)).then_some(payload)
     }

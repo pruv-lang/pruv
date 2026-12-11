@@ -38,6 +38,14 @@ pub fn log_tail(s: str, count: usize) -> Tail ! alloc {
 
 pub struct Topics { ids: Vec<String>, tail: i64 }
 pub struct View { topics: Topics, extras: Vec<String> }
-pub fn topic_count(v: View) -> usize {
+pub fn topic_count(v: View) -> i64 {
     return len(v.topics.ids);
+}
+
+pub struct OptionalView { topics: Option<Topics>, extras: Vec<String>, counts: Counts }
+pub fn optional_count(v: OptionalView) -> i64 {
+    match v.topics {
+        Some(t) => { return len(t.ids); }
+        None => { return len(v.extras); }
+    }
 }

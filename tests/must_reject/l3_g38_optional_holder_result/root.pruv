@@ -1,0 +1,3 @@
+pub struct Topics { ids: Vec<String> }
+pub struct View { topics: Option<Topics>, extras: Vec<String> }
+pub fn bad() -> Option<View> { return None::<View>; }

@@ -3676,7 +3676,7 @@ runtime|runtime/gapfix34_rt_option_nested_enum [--no-verify]	2 cases: exit 2	llv
 runtime|runtime/gapfix34_rt_option_nested_enum [default]	2 cases: exit 2	llvm=c44ebd3c48e9	rust=2c214b4b4f79
 runtime|runtime/gapfix34_rt_vec_requires [default]	2 cases: exit 2	llvm=ed4e911f7ecb	rust=e6c0dba4494b
 runtime|runtime/gapfix34_rt_vec_requires_bad [default]	2 cases: exit 2	llvm=ed4e911f7ecb	rust=e6c0dba4494b
-runtime|runtime/gapfix36_rt_results [default]	2 cases: exit 2	llvm=2746ab700530	rust=42e02c77c17b
+runtime|runtime/gapfix36_rt_results [default]	2 cases: exit 2	llvm=62e5fa80ce95	rust=0a850887af5a
 runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=252136e8f803	rust=741390791cf7
 runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=879969d973d9	rust=7684d746a057
 runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=c19961defb5b	rust=2f72859f3950

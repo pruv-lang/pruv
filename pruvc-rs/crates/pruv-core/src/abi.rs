@@ -1135,6 +1135,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
 }
 
 fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mod, callee: &str) -> R<String> {
+    let map_kind = crate::llvmgen::host_map_params(f);
     if crate::emit_common::has_llvm_unsupported_int_sig(f, tt) {
         return Err(crate::emit_common::SMALL_INT_HOST_ERROR.into());
     }
@@ -1360,7 +1361,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
                 }
                 pre.extend(contents);
             }
-        } else if let Some(kind) = (!field).then(|| crate::llvmgen::host_map_param(f, p)).flatten() {
+        } else if let Some(kind) = (!field).then(|| map_kind(p)).flatten() {
             // LG-MAP-L3 (LG16-L2): the binding's descriptor of entry views ([key ptr, key len, value] for i64 / bool,
             // [key ptr, key len, value ptr, value len] for String) becomes a borrowed native table: keys and String
             // values point into the host map (cap 0, never freed here); after the call only the table is freed
@@ -2238,7 +2239,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         }
     }
     // LG-MAP-L3: free each borrowed view table (header and slots only; its keys and values are the host's)
-    let views: Vec<(String, usize)> = f.params.iter().filter_map(|p| crate::llvmgen::host_map_param(f, p)
+    let views: Vec<(String, usize)> = f.params.iter().filter_map(|p| map_kind(p)
         .map(|kind| (mangle(&p.name), if kind == "string" { 7 } else { 5 }))).collect();
     if !views.is_empty() {
         let mut k = 0;
@@ -2346,7 +2347,7 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
     // typed scan reads only the length word (one scalar load), never the whole element
     // LG-LLVM-7: the outer descriptor is the binding's own (non-null data exactly when n > 0, 8-aligned, len == cap
     // == n), so the out-of-line runtime check becomes the one bound it can still miss, inline: cap <= 2^40
-    let cap_msg = if !f.params.iter().any(|p| !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some()) { String::new() } else { m.uses_repr = true; m.string("cap of owned buffer") };
+    let cap_msg = if !f.params.iter().any(|p| !p.take && crate::llvmgen::host_vec_string(f, p) || map_kind(p).is_some()) { String::new() } else { m.uses_repr = true; m.string("cap of owned buffer") };
     let typed_ld: Vec<(String, Option<String>)> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
         let q = mangle(&p.name);
         let e = format!("%field.{q}.0");
