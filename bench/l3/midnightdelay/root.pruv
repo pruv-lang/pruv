@@ -1,0 +1,11 @@
+// The host derives local midnight from the same Date sample used for now_ms.
+pub fn midnight_delay(now_ms: i64, next_local_midnight_ms: i64) -> i64
+  requires -8640000000000000 <= now_ms && now_ms <= 8640000000000000
+  requires -8640000000000000 <= next_local_midnight_ms && next_local_midnight_ms <= 8640000000000000
+  ensures result >= 1000
+  ensures next_local_midnight_ms <= now_ms ==> result == 1000
+  ensures next_local_midnight_ms > now_ms ==> result == next_local_midnight_ms - now_ms + 1000
+{
+  let difference: i64 = next_local_midnight_ms - now_ms;
+  return if difference > 0 { difference + 1000 } else { 1000 };
+}
