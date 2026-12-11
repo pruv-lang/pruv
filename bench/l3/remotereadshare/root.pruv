@@ -1,0 +1,6 @@
+pub fn share_eligible(now: f64, started_at: f64) -> bool
+    ensures result == (now - started_at <= 1000.0)
+{
+    let elapsed: f64 = now - started_at;
+    return elapsed <= 1000.0;
+}
