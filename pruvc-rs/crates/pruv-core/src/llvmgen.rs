@@ -2210,16 +2210,23 @@ pub(crate) fn opt_string_typed_only(f: &Function) -> bool {
 /// descriptor of entry views (key ptr, key len, value word(s)) over the host map's own bytes; the entry builds a
 /// borrowed native table (keys and String values point into the host map, cap 0) and frees only its table after
 /// the call. Like a read Vec<String> (LG-LLVM-4) it may sit next to read parameters only. Returns the value kind.
-pub(crate) fn host_map_param(f: &Function, p: &Param) -> Option<&'static str> {
-    if p.take || p.mode_pos.is_some() || !p.ty.starts_with("hashmap") {
-        return None;
+pub(crate) fn host_map_params(f: &Function) -> impl Fn(&Param) -> Option<&'static str> {
+    let read_only = f.params.iter().all(|p| p.mode_pos.is_none() && !p.take);
+    move |p| if read_only {
+        match p.ty.as_str() {
+            "hashmap<string,i64>" => Some("i64"),
+            "hashmap<string,bool>" => Some("bool"),
+            "hashmap<string,string>" => Some("string"),
+            _ => None,
+        }
+    } else {
+        None
     }
-    let g = crate::gtype::GType::from_key(&p.ty);
-    if g.name != "hashmap" || g.args.len() != 2 || g.args[0].to_key() != "string" {
-        return None;
-    }
-    let kind = match g.args[1].to_key().as_str() { "i64" => "i64", "bool" => "bool", "string" => "string", _ => return None };
-    f.params.iter().all(|o| o.mode_pos.is_none() && !o.take).then_some(kind)
+}
+
+fn has_host_map_param(f: &Function) -> bool {
+    let kind = host_map_params(f);
+    f.params.iter().any(|p| kind(p).is_some())
 }
 
 /// LG-MAP-L3 (LG16-L2): a `HashMap<String, V>` entry result (V = i64 / bool / String) leaves through the out pointer as
@@ -2273,9 +2280,10 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 }
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
+    let map_kind = host_map_params(f);
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
         (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some() && host_state(tt, p).is_none()) ||
-        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none() && !host_nested_param(f, p)
+        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && map_kind(p).is_none() && !host_nested_param(f, p)
             && !(p.mode_pos.is_none() && !p.take && owning_record_option(tt, &p.ty)))
 }
 
@@ -16387,10 +16395,11 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
 /// specialization or collection/extended-bearing; G4 explicit mode = additionally only the host entries (a child-public
 /// function is never exported just because Pruv callers can name it). `host` = the function's host-entry flag.
 pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) -> bool {
+    let map_kind = host_map_params(f);
     !float_signature(f, tt) && f.foreign.is_none()
         && !crate::emit_common::is_spec_fn(&f.name)
         // LG-MAP-L3: a host entry's read HashMap<String, V> parameters have a view-table ABI (host_map_param)
-        && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
+        && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || map_kind(p).is_some()))
         && !host_unsupported_ext(f, tt)
         && (host || !host_owned_result_record(tt, &f.ret) && !f.params.iter().any(|p| host_record_param(tt, p).is_some()))
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_vec_enum(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()
@@ -16399,7 +16408,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         // R-6f-23 (GAPFIX-11): the `Option<Vec<T>>` result out convention, too (a legacy internal fn stays internal)
-        && (host || !host_vec_string_ret(f) && !host_opt_vec_ret(&f.ret) && option_record_vec_element(&f.ret).is_none() && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_opt_vec_param(p) || host_map_param(f, p).is_some() || host_nested_param(f, p)))
+        && (host || !host_vec_string_ret(f) && !host_opt_vec_ret(&f.ret) && option_record_vec_element(&f.ret).is_none() && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_opt_vec_param(p) || map_kind(p).is_some() || host_nested_param(f, p)))
         && (!has_take_array(f) || host && host_take_bytes(f))
         // GAPFIX-2: a borrowed view result crosses the host boundary only at an explicit-mode host entry (R-6f-7)
         && (host || !f.borrowed_result)
@@ -17891,7 +17900,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = m.record_checks || enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| lg13_param(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some())) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = m.record_checks || enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| lg13_param(f, p) || host_opt_string(f, p)) || has_host_map_param(f)) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -17990,7 +17999,7 @@ fn gen_llvm_body(
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
         if m.record_checks || m.bool_checks || enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || m.record_checks || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || host_map_param(f, p).is_some() || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || m.record_checks || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || p.take && p.ty == "array_u8")) || hosts.get(i) == Some(&true) && has_host_map_param(f)) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

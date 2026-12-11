@@ -6134,7 +6134,7 @@ read by the checker, the verifier and both backends.
   [refused](tests/must_reject/g17_option_record_vec_result.pruv)). Narrow integer fields of a native record parameter have
   their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
   R-6e-6 declaration restrictions still apply, except that (GAPFIX-19, LMAPPLAN117-G1) a record this rule lays out
-  natively may hold an R-6e-6 nested-collection record (`A { labels: Vec<String> }`) as a direct field beside any field
+  natively may hold an R-6e-6 nested-collection record (`A { labels: Vec<String> }`) as a direct field or the payload of one optional field beside any field
   form above, such as `Option<usize>` in the parent or the child, or a `Vec<R>` or `Vec<String>` in the parent, not only beside the
   holder-record field set ([runtime](tests/runtime/g19_rt_nested_record_entries.pruv)). Such a parent is then a holder
   record under every R-6e-6 holder rule: it may not be a direct field of another record or an `Option` / `Result`

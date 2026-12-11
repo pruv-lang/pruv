@@ -1114,6 +1114,7 @@ pub fn owned_collection_abi_error(
             }
             // L-LG11: a String in the Some / Ok slot of the result has a tagged C ABI (not as a parameter)
             // LG-27: a bare Vec<String> result is a descriptor of String descriptors (not under raw_entries "c")
+            let map_kind = crate::llvmgen::host_map_params(f);
             let ret = Some(&f.ret).filter(|ty| prog.raw_entries.as_deref() == Some("c") || ty.as_str() != "result<vec<i64>>" && crate::llvmgen::host_record_result(&tt, ty).is_none() && !crate::llvmgen::host_owned_result_record(&tt, ty) && !crate::llvmgen::native_option_result(&tt, ty) && crate::llvmgen::host_string_sum(&tt, ty).is_none() && !crate::llvmgen::host_vec_string_ret(f) && crate::llvmgen::host_map_ret(f).is_none());
             let mut work: Vec<_> = ret.into_iter().chain(f.params.iter().filter(|p| crate::llvmgen::host_state(&tt, p).is_none()
                 && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_record_param(&tt, p).is_none())
@@ -1123,7 +1124,7 @@ pub fn owned_collection_abi_error(
                 && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_opt_string(f, p) && !crate::llvmgen::host_opt_vec_param(p)
                     && !crate::llvmgen::owning_record_option(&tt, &p.ty))
                 // LG-MAP-L3 (LG16-L2): so does a read HashMap<String, V> one (a descriptor of entry views)
-                && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_map_param(f, p).is_none())
+                && (prog.raw_entries.as_deref() == Some("c") || map_kind(p).is_none())
                 // LG7-8 (R-6f-12b): a read Vec<Vec<T>> one (the binding's row views, no raw C symbol)
                 && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_nested_param(f, p))).map(|p| &p.ty))
                 .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (crate::llvmgen::sealed_record(&tt, ty).is_none() && ty.as_str() != "vec<f64>" && crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
@@ -2040,6 +2041,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     let returns_array = pubs.iter().any(|f| rust_blocks(f)); // G2 B2: str returns are counted too
     let mut decls: Vec<String> = Vec::new();
     for f in &pubs {
+        let map_kind = crate::llvmgen::host_map_params(f);
         if needs_mangling(&f.name) {
             return Err(format!(
                 "llvmgen: function name {} needs mangling; the bindings use the raw name",
@@ -2056,7 +2058,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.extend(["i64", "*const pruv_owned::PruvOwnedRaw"]);
             } else if crate::llvmgen::host_opt_u16(f, p) {
                 ps.extend(["i64", "*const u16", "i64"]); // L-LG10: present flag, pointer, length
-            } else if crate::llvmgen::host_map_param(f, p).is_some() {
+            } else if map_kind(p).is_some() {
                 ps.push("*const pruv_owned::PruvOwnedRaw"); // LG-MAP-L3: descriptor of entry views
      } else if crate::llvmgen::host_opt_string(f, p) {
                 ps.extend(["i64", "*const u8", "i64"]); // LGOPTSTR-L1: present flag, pointer, length
@@ -2142,6 +2144,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     o.push(ALLOW.to_string());
     o.push(format!("extern \"C\" {{\n{}\n}}", decls.join("\n")));
     for f in &pubs {
+        let map_kind = crate::llvmgen::host_map_params(f);
         let ps: Vec<String> = f
             .params
             .iter()
@@ -2158,7 +2161,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     format!("{}: &{}", p.name, rty(&p.ty, false))
                 } else if crate::llvmgen::host_opt_u16(f, p) {
                     format!("{}: ::std::option::Option<&[u16]>", p.name) // L-LG10
-                } else if let Some(kind) = crate::llvmgen::host_map_param(f, p) {
+                } else if let Some(kind) = map_kind(p) {
                     // LG-MAP-L3: the rs/rust surface of a read map parameter (R-6f-17)
                     format!("{}: &::std::collections::HashMap<::std::string::String, {}>", p.name, if kind == "string" { "::std::string::String" } else { kind })
                 } else if crate::llvmgen::host_opt_string(f, p) {
@@ -2264,7 +2267,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 pre.push(format!("let pruv__view_{name} = {view}.map(|v| pruv_owned::PruvOwnedRaw {{ data: if v.is_empty() {{ ::std::ptr::null_mut() }} else {{ v.as_ptr() as *mut u8 }}, len: v.len() as i64, cap: v.len() as i64 }});"));
                 args.push(format!("{name}.is_some() as i64"));
                 args.push(format!("pruv__view_{name}.as_ref().map_or(::std::ptr::null(), |v| v as *const _)"));
-            } else if let Some(kind) = crate::llvmgen::host_map_param(f, p) {
+            } else if let Some(kind) = map_kind(p) {
                 // LG-MAP-L3 (LG16-L2): one view per entry over the host map's own bytes (no copy of the text): [key ptr,
                 // key len, value] or, for a String value, [key ptr, key len, value ptr, value len]
                 let w = format!("pruv__m_{}", p.name);
