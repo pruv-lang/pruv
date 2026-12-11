@@ -1,0 +1,83 @@
+pub fn channel_range(data: [u8]) -> (u8, u8)
+  requires len(data) % 4 == 0
+  ensures result.0 == 255 && result.1 == 0 || result.0 <= result.1
+{
+    let mut low: u8 = 255;
+    let mut high: u8 = 0;
+    let mut at: usize = 0;
+    while at < usize(len(data))
+      invariant i64(at) <= len(data) && i64(at) % 4 == 0
+      invariant low == 255 && high == 0 || low <= high
+      decreases len(data) - i64(at)
+    {
+        for channel in usize(0)..usize(3)
+          invariant low == 255 && high == 0 || low <= high
+        {
+            let value: u8 = data[at + channel];
+            if value < low {
+                low = value;
+            }
+            if value > high {
+                high = value;
+            }
+        }
+        at = at + 4;
+    }
+    return (low, high);
+}
+
+pub fn has_transparency(data: [u8]) -> bool
+  requires len(data) % 4 == 0
+  ensures result == (exists i in 0..len(data): i % 4 == 3 && data[i] != 255)
+{
+    let mut at: usize = 3;
+    while at < usize(len(data))
+      invariant i64(at) <= len(data) + 3 && i64(at) % 4 == 3
+      invariant forall i in 0..len(data): i < i64(at) && i % 4 == 3 ==> data[i] == 255
+      decreases len(data) + 3 - i64(at)
+    {
+        if data[at] != 255 {
+            return true;
+        }
+        at = at + 4;
+    }
+    return false;
+}
+
+pub fn premultiply(inout data: [u8], undo: bool) -> ()
+  requires len(data) % 4 == 0
+  ensures len(data) == old(len(data))
+  ensures forall i in 0..len(data): i % 4 == 3 ==> data[i] == old(data[i])
+{
+    let mut at: usize = 0;
+    while at < usize(len(data))
+      invariant len(data) == old(len(data))
+      invariant i64(at) <= len(data) && i64(at) % 4 == 0
+      invariant forall i in 0..len(data): i % 4 == 3 ==> data[i] == old(data[i])
+      decreases len(data) - i64(at)
+    {
+        let alpha: u8 = data[at + 3];
+        if !(alpha == 255 || alpha == 0 && !undo) {
+            for channel in usize(0)..usize(3)
+              invariant len(data) == old(len(data))
+              invariant forall i in 0..len(data): i % 4 == 3 ==> data[i] == old(data[i])
+            {
+                let value: u16 = u16(data[at + channel]);
+                let alpha_wide: u16 = u16(alpha);
+                if undo {
+                    if alpha_wide == 0 {
+                        data[at + channel] = 0;
+                    } else {
+                        let rounded: u16 = (value * 255 + alpha_wide / 2) / alpha_wide;
+                        let next: u16 = if rounded > 255 { 255 } else { rounded };
+                        data[at + channel] = i64(next);
+                    }
+                } else {
+                    let next: u16 = (value * alpha_wide + 127) / 255;
+                    data[at + channel] = i64(next);
+                }
+            }
+        }
+        at = at + 4;
+    }
+}
