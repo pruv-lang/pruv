@@ -5709,7 +5709,7 @@ mutate|tests/runtime/gapfix29_rt_owned_wrappers.pruv	6 cases: error parse/reserv
 mutate|tests/runtime/gapfix2_entry_view_bad.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/check=661f86c88a74	1/check=2f14bfacb30e	2/check=dc6a928554e5	3/check=5251b9a010dd	4/check=e9f289d3a522	5/check=9a1db5372e8c
 mutate|tests/runtime/gapfix2_entry_views.pruv	6 cases: error parse/bad_char 3, ok 2, error parse/syntax 1	0/check=12c2188b26c2	1/check=13ef999b93bc	2/check=ac2dacbe3a70	3/check=c24d1a1b7bdc	4/check=d771b365efbf	5/check=96a6241df6a0
 mutate|tests/runtime/gapfix30_rt_entry_shapes.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=4fb1148f398c	1/check=4f0eae526994	2/check=4191e17f1a00	3/check=06e81676e1e5	4/check=5cc8d931e04c	5/check=396eb6a81e65
-mutate|tests/runtime/gapfix31_rt_nested_hostview.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=d73c1a29ad4a	1/check=9058e0e404f9	2/check=a80430e7c148	3/check=8e3b706e777b	4/check=5cf4b23b254c	5/check=4d0cc97014d3
+mutate|tests/runtime/gapfix31_rt_nested_hostview.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 1, error type/unknown_f	0/check=d73c1a29ad4a	1/check=9058e0e404f9	2/check=a80430e7c148	3/check=344896aecbb6	4/check=849d42c7fe64	5/check=fa7aa67741c0
 mutate|tests/runtime/gapfix33_rt_audit_opt.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/immutable	0/check=801a4dbd378f	1/check=eeda1125f539	2/check=8de95886e60f	3/check=437fd4d3c156	4/check=81e4a34492fd	5/check=1064864d5f8d
 mutate|tests/runtime/gapfix33_rt_entry_abi.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, error type/unknown_t	0/check=1d0ee999e2c1	1/check=1e556ee56135	2/check=d9033d5022ae	3/check=7fe7fabfcf7e	4/check=7cb3d5d8f24e	5/check=340d253a43f6
 mutate|tests/runtime/gapfix33_rt_return_move.pruv	6 cases: error parse/syntax 2, error parse/bad_char 1, error parse/reserved_name	0/check=731a6a918471	1/check=25830facb2f5	2/check=0360111add2c	3/check=557a76c5bb8d	4/check=a8b02fae349b	5/check=9ded20c55d84
@@ -6705,7 +6705,7 @@ runtime|tests/runtime/gapfix29_rt_owned_wrappers.pruv	1 case: ok 1	check=51d389d
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: ok 1	check=357ede7b737b
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: ok 1	check=69f4f35e4b64
 runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: ok 1	check=7b9ea5bc68ee
-runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: ok 1	check=1092ed861b0d
+runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: ok 1	check=04a6191239ec
 runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	1 case: ok 1	check=9a4b810cf3a4
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: ok 1	check=74bd4d033c1b
 runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: ok 1	check=abea51ccb74c

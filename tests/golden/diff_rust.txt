@@ -6429,7 +6429,7 @@ runtime|tests/runtime/gapfix29_rt_owned_wrappers.pruv	4 cases: ok 4	VT=0d039b3a0
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	4 cases: ok 4	VT=a1a4a712b4ea	Vt=163d3fb13347	vT=ae6c9d353719	vt=9fc0fad04ef9
 runtime|tests/runtime/gapfix2_entry_views.pruv	4 cases: ok 4	VT=28e1a66ae97b	Vt=f6d49f947bf7	vT=c89448cecd53	vt=46eab47cfc0c
 runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	4 cases: ok 4	VT=9b08e3d635ca	Vt=4c5c1720cc96	vT=288b746482d0	vt=c00e5f9c261b
-runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	4 cases: ok 4	VT=3f5f9a8a3f7b	Vt=3f5f9a8a3f7b	vT=e31d924a48e5	vt=e31d924a48e5
+runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	4 cases: ok 4	VT=b83dc227a004	Vt=b83dc227a004	vT=263559d8c172	vt=263559d8c172
 runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	4 cases: ok 4	VT=450bfb700bd3	Vt=8199aea3ca82	vT=fd7041ce0dc5	vt=60c1ea872dc7
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	4 cases: ok 4	VT=8a1b43e834b9	Vt=cc26c71f6d39	vT=ae8a654a8441	vt=e3e7ada20715
 runtime|tests/runtime/gapfix33_rt_return_move.pruv	4 cases: ok 4	VT=39c14c3b606d	Vt=97c31e93fa41	vT=8734b49a8fe9	vt=8734b49a8fe9

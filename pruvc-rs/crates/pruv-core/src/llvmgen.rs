@@ -16864,6 +16864,12 @@ pub(crate) fn hv_option_binder(f: &Function, q: &str) -> Option<String> {
     let is_b = |e: &Expr| matches!(e, Expr::Var(v) if v.name == binder);
     walk_exec_stmts(&f.body, &mut |n| match n {
         Node::Let(l) => if l.name == binder || l.name == q { decls += 1; bad |= l.name == q; },
+        Node::Expr(Expr::Call(c)) if crate::ast::ValueMatch::matches(c) => {
+            for arm in crate::ast::ValueMatch::arms(c) {
+                decls += arm.binders.iter().filter(|b| **b == binder).count();
+                bad |= arm.binders.iter().any(|b| b == q);
+            }
+        }
         Node::Expr(Expr::Var(v)) if v.name == q => q_uses += 1,
         Node::Expr(Expr::Move(v)) if v.name == q || v.name == binder => bad = true,
         Node::Expr(Expr::Var(v)) if !binder.is_empty() && v.name == binder => b_uses += 1,

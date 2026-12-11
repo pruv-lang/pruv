@@ -5527,7 +5527,7 @@ mutate|tests/runtime/gapfix29_rt_owned_wrappers.pruv	6 cases: ok 3, error parse/
 mutate|tests/runtime/gapfix2_entry_view_bad.pruv	6 cases: error parse/syntax 5, error parse/bad_char 1	0/parse=661f86c88a74	1/parse=2f14bfacb30e	2/parse=dc6a928554e5	3/parse=5251b9a010dd	4/parse=e9f289d3a522	5/parse=9a1db5372e8c
 mutate|tests/runtime/gapfix2_entry_views.pruv	6 cases: error parse/bad_char 3, ok 2, error parse/syntax 1	0/parse=12c2188b26c2	1/parse=13ef999b93bc	2/parse=ef58743102ee	3/parse=0be274ea314f	4/parse=d771b365efbf	5/parse=96a6241df6a0
 mutate|tests/runtime/gapfix30_rt_entry_shapes.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/parse=4fb1148f398c	1/parse=4f0eae526994	2/parse=4191e17f1a00	3/parse=06e81676e1e5	4/parse=5cc8d931e04c	5/parse=396eb6a81e65
-mutate|tests/runtime/gapfix31_rt_nested_hostview.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=d73c1a29ad4a	1/parse=9b83e3e66b5b	2/parse=a80430e7c148	3/parse=4a73481a9f5f	4/parse=5cf4b23b254c	5/parse=4d0cc97014d3
+mutate|tests/runtime/gapfix31_rt_nested_hostview.pruv	6 cases: error parse/syntax 3, ok 2, error parse/reserved_name 1	0/parse=d73c1a29ad4a	1/parse=9b83e3e66b5b	2/parse=a80430e7c148	3/parse=6cbde510a45b	4/parse=849d42c7fe64	5/parse=fa7aa67741c0
 mutate|tests/runtime/gapfix33_rt_audit_opt.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, ok 2	0/parse=801a4dbd378f	1/parse=9ea3216ff48b	2/parse=8de95886e60f	3/parse=1c5af69fcdaf	4/parse=81e4a34492fd	5/parse=1064864d5f8d
 mutate|tests/runtime/gapfix33_rt_entry_abi.pruv	6 cases: error parse/reserved_name 2, error parse/syntax 2, ok 2	0/parse=ca64d68d26f7	1/parse=1e556ee56135	2/parse=d9033d5022ae	3/parse=7fe7fabfcf7e	4/parse=7cb3d5d8f24e	5/parse=39b195496624
 mutate|tests/runtime/gapfix33_rt_return_move.pruv	6 cases: error parse/syntax 2, ok 2, error parse/bad_char 1, error parse/reserve	0/parse=731a6a918471	1/parse=25830facb2f5	2/parse=2a9b53925040	3/parse=557a76c5bb8d	4/parse=a8b02fae349b	5/parse=5c19c30f9fba
@@ -6523,7 +6523,7 @@ runtime|tests/runtime/gapfix29_rt_owned_wrappers.pruv	1 case: ok 1	parse=e7342aa
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: ok 1	parse=123157604ec0
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: ok 1	parse=89d90a1082d0
 runtime|tests/runtime/gapfix30_rt_entry_shapes.pruv	1 case: ok 1	parse=2ac9dfe8021c
-runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: ok 1	parse=27daa80f31e6
+runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: ok 1	parse=a738888bcc46
 runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	1 case: ok 1	parse=49f7e0d8e0e7
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: ok 1	parse=11f88666af83
 runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: ok 1	parse=9ee92d2a7fa5

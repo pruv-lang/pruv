@@ -168,6 +168,22 @@ def check_nested_reader(work, compiler):
     assert "@passed_whole__pruv_body(" in definition("pruv_abi_passed_whole")
     assert "@passed_whole__hv__pruv_body(" in definition("pruv_abi_passed_whole__hostview")
 
+    assert "second_thread__hv_n0_" in definition("passed_whole__hv__pruv_body")
+
+    # Distinct arm scopes may reuse a name. The root optimization keys by name,
+    # so a statement binder shadowed by a value-match binder must stay mirrored.
+    shadow = work / "shadow.pruv"
+    shadow.write_text("""pub struct A { x: i64 }
+pub struct B { x: i64, y: i64 }
+pub fn sizes(a: Option<Vec<A>>, b: Option<Vec<B>>) -> i64 {
+    match a { None => {} Some(v) => { if len(v) == 0 { return 0; } } }
+    return match b { None => 0, Some(v) => i64(len(v)) };
+}
+""")
+    subprocess.run([compiler, shadow, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "shadow.rs"], check=True)
+    assert "@pruv_abi_sizes__hostview(" not in ll.read_text()
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

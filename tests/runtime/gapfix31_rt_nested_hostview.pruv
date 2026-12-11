@@ -2,7 +2,7 @@
 // parameter (an enum payload, an `Option<Vec<Thread>>` field, a plain `Vec<Thread>` field) crosses as the host buffer
 // itself (no per-call array): the body reads it only through `len` and `vec_get`, each `vec_get` viewing one element
 // through a nested shim. Also through a callee the root reaches whole (host-view clone), and an entry that passes the
-// nested list whole to a callee that only reads its length. Same results on both back ends; the harness counts Rust
+// nested list whole to a callee that reads the second record. Same results on both back ends; the harness counts Rust
 // allocations around read-only calls of the nested-buffer entries (0 after the first call).
 pub struct Thread { source: String, n: i64 }
 pub enum Threads { Absent, Listed(threads: Vec<Thread>), Other(text: String) }
@@ -87,12 +87,13 @@ pub fn via_callee(rows: Vec<Row>) -> i64 {
   return add(listed_total(rows), 5);
 }
 
-fn thread_count(ts: Vec<Thread>) -> i64 {
-  if len(ts) > 1000 { return 0; }
-  return i64(len(ts));
+fn second_thread(ts: Vec<Thread>) -> i64 {
+  if len(ts) < 2 { return 0; }
+  let t: ref Thread = vec_get::<Thread>(ts, 1);
+  return add(t.n, i64(len(t.source)));
 }
 
-// the nested list passed whole to a callee: its length is read directly from the host descriptor
+// the nested list passed whole to a callee: the helper reads the second record through the nested shim
 pub fn passed_whole(rows: Vec<Row>) -> i64 {
   let mut c: i64 = 0;
   let mut i: usize = 0;
@@ -102,7 +103,7 @@ pub fn passed_whole(rows: Vec<Row>) -> i64 {
   {
     let row: ref Row = vec_get::<Row>(rows, i64(i));
     match row.threads {
-      Threads::Listed(ts) => { c = add(c, thread_count(ts)); }
+      Threads::Listed(ts) => { c = add(c, second_thread(ts)); }
       _ => {}
     }
     i = i + 1;
