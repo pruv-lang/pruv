@@ -1,0 +1,24 @@
+mod std;
+
+pub fn poll_deadline(initial_now: i64, armed_at: i64, limit: i64) -> i64
+  requires -1000000000000000 <= initial_now && initial_now <= 1000000000000000
+  requires -1000000000000000 <= armed_at && armed_at <= 1000000000000000
+  requires 0 <= limit && limit <= 1000000000000
+  ensures result <= initial_now + 1000 && result <= armed_at + limit
+  ensures result == initial_now + 1000 || result == armed_at + limit
+{
+  return crate::std::min_i64(initial_now + 1000, armed_at + limit);
+}
+
+pub fn poll_delay(poll_ms: i64, deadline: i64, timer_now: i64) -> i64
+  requires 1 <= poll_ms && poll_ms <= 1000000000000
+  requires -1000000000000000 <= deadline && deadline <= 1000000000001000
+  requires -1000000000000000 <= timer_now && timer_now <= 1000000000000000
+  ensures 1 <= result && result <= poll_ms
+  ensures deadline - timer_now < 1 ==> result == 1
+  ensures deadline - timer_now > poll_ms ==> result == poll_ms
+  ensures (1 <= deadline - timer_now && deadline - timer_now <= poll_ms)
+    ==> result == deadline - timer_now
+{
+  return crate::std::max_i64(1, crate::std::min_i64(poll_ms, deadline - timer_now));
+}
