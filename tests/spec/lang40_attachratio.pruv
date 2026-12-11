@@ -16,3 +16,10 @@ pub fn upload_ratio(size: i64, sent: i64, done: bool) -> f64
         return 0.0;
     }
 }
+
+fn exact_limit(n: i64, d: i64) -> f64
+    requires n == 9007199254740992 && d == n
+    ensures result == 1.0
+{
+    return f64(n) / f64(d);
+}

@@ -4067,6 +4067,11 @@ impl<'a> Gen<'a> {
                     for s in a {
                         xs.push(self.c(s)?);
                     }
+                    if n == "f64" {
+                        let w = expr_ty(arg(a, 0)?).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                        return Ok(format!("({{ let pruv_cv: i128 = {}; if pruv_cv < ({}i128) || pruv_cv > ({}i128) {{ pruv_ud({}) }} pruv_cv as f64 }})",
+                            xs[0], w.min, w.max, rstr("f64 cast operand outside its integer range")));
+                    }
                     if n == "f64_to_bits" {
                         // SD-LANG-4: the u64 pattern as a contract integer
                         return Ok(format!("(({}).to_bits() as i128)", xs.first().cloned().unwrap_or_default()));

@@ -4084,7 +4084,9 @@ impl Checker {
                     let aggregate_collection = pt.owner.is_none() && pt.name == "hashmap"
                         && pt.args.last().is_some_and(|payload| self.owned_aggregate(payload));
                     let trait_parameter = pt.owner.as_deref() == Some(format!("fn:{}", f.name).as_str())
-                        && f.tparams.get(pt.index).and_then(|t| t.bound.as_deref()).is_some_and(|b| self.traits.is_trait(b));
+                        && f.tparams.get(pt.index).and_then(|t| t.bound.as_deref()).is_some_and(|bound|
+                            self.traits.traits.iter().any(|tr| tr.name == bound
+                                && tr.methods.iter().any(|m| m.recv == Receiver::Inout)));
                     if !trait_parameter && pt.int_width().is_none() && pt != boolt() && !pt.is_array() && !pt.is_fixed()
                         && !pt.is_vector() && pt.name != "hashset" && !aggregate_collection
                         && !(pt.owner.is_none() && pt.to_key() == "string")

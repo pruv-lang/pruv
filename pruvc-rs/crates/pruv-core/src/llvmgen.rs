@@ -9053,7 +9053,14 @@ impl<'a> FnGen<'a> {
         let mut kind = Kind::F64;
         let ir = match name {
             "f64" => {
-                // Contract integers are signed mathematical values represented in i128.
+                // Contract expressions carry mathematical integers, including out-of-domain intermediates.
+                if contract {
+                    let w = expr_ty(&call.args[0]).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                    let lo = self.op(format!("icmp sge i128 {x}, {}", w.min))?;
+                    let hi = self.op(format!("icmp sle i128 {x}, {}", w.max))?;
+                    let ok = self.op(format!("and i1 {lo}, {hi}"))?;
+                    self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "f64 cast operand outside its integer range".into()), false)?;
+                }
                 let unsigned = !contract && args[0].k.int_width().is_some_and(|w| !w.signed);
                 let op = if unsigned { "uitofp" } else { "sitofp" };
                 format!("{op} {} {x} to double", args[0].k.name())
