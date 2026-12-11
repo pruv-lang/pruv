@@ -1,0 +1,3 @@
+pub fn contains(names: Vec<String>, name: str) -> bool {
+  return names.iter().any(|prior: str| -> bool { return string_eq(prior, name); });
+}

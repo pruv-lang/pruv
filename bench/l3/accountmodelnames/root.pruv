@@ -1,0 +1,18 @@
+// Shape target. The unsupported operations are isolated in repro/.
+fn js_whitespace(c: char) -> bool {
+  let cp: u32 = u32(c);
+  return (cp >= 9 && cp <= 13) || cp == 32 || cp == 160
+    || cp == 5760 || (cp >= 8192 && cp <= 8202) || cp == 8232
+    || cp == 8233 || cp == 8239 || cp == 8287 || cp == 12288 || cp == 65279;
+}
+
+pub fn parse_models(text: str) -> Vec<String> ! alloc {
+  let mut out: Vec<String> = vec_new::<String>();
+  for line in text.split('\n') {
+    let name: ref str = line.trim_matches(|c: char| -> bool { return js_whitespace(c); });
+    if len(name) != 0 && !out.iter().any(|prior: str| -> bool { return string_eq(prior, name); }) {
+      out = vec_push::<String>(move out, string_from(name));
+    }
+  }
+  return move out;
+}

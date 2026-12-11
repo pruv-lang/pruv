@@ -1,0 +1,6 @@
+pub fn first_len(text: str) -> i64 {
+  for line in text.split('\n') {
+    return len(line);
+  }
+  return 0;
+}
