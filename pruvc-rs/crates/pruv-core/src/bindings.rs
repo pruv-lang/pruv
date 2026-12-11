@@ -2581,14 +2581,14 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let callo = format!("{}pruv_abi_{}({})", sp, typed_abi_name(f), args_out.join(", "));
         if let Some(record) = crate::llvmgen::enum_error_record(&tt, &f.ret) {
             let payload = &record.name;
-            let adopted = adopt_element(&tt, payload, "value");
-            let error = sum_error_value(&tt, g_error(&f.ret), "(*slot).error.assume_init()");
-            body.push(format!("#[repr(C)] struct Output {{ tag: i64, value: ::std::mem::MaybeUninit<pruv_elements::{payload}>, error: ::std::mem::MaybeUninit<i64> }}"));
-            body.push("let mut output = ::std::mem::MaybeUninit::<Output>::uninit(); let slot = output.as_mut_ptr();".into());
+            let adopted = adopt_element(&tt, payload, "pruv_value");
+            let error = sum_error_value(&tt, g_error(&f.ret), "(*pruv_slot).error.assume_init()");
+            body.push(format!("#[repr(C)] struct pruv_Output {{ tag: i64, value: ::std::mem::MaybeUninit<pruv_elements::{payload}>, error: ::std::mem::MaybeUninit<i64> }}"));
+            body.push("let mut pruv_output = ::std::mem::MaybeUninit::<pruv_Output>::uninit(); let pruv_slot = pruv_output.as_mut_ptr();".into());
             args_out.pop();
-            args_out.push("slot.cast()".into());
+            args_out.push("pruv_slot.cast()".into());
             body.push(format!("{}pruv_abi_{}({});", sp, typed_abi_name(f), args_out.join(", ")));
-            body.push(format!("if (*slot).tag != 0 {{ let value = (*slot).value.assume_init_read(); Ok({adopted}) }} else {{ Err({error}) }}"));
+            body.push(format!("if (*pruv_slot).tag != 0 {{ let pruv_value = (*pruv_slot).value.assume_init_read(); Ok({adopted}) }} else {{ Err({error}) }}"));
         } else if wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::entry_record_result(&tt, f).is_some()
             || crate::llvmgen::native_option_result(&tt, &f.ret) {
             let ty = if crate::llvmgen::native_option_result(&tt, &f.ret) {

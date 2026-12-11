@@ -41,6 +41,18 @@ def check(work, compiler):
                 return contents[start:contents.index("\n}", start)]
             assert "zext i32" in wrapper("old_tail")
             assert "store %pruv_t_LogTail %result.value, ptr %out" in wrapper("new_tail")
+    subprocess.run([compiler, mixed, "--backend", "llvm", "--emit", "ll", "-o", ir], check=True)
+    caller = """#include <stdint.h>
+extern void pruv_abi_legacy_bytes(int64_t *out);
+int main(void) {
+    int64_t out[7] = {-1, -1, -1, -1, -1, -1, -1};
+    pruv_abi_legacy_bytes(out);
+    return !(out[0] == 0 && out[6] == 1);
+}
+"""
+    subprocess.run(["clang", "-O2", ir, ROOT / "pruvc/runtime.c", "-x", "c", "-", "-o", exe],
+                   input=caller, text=True, check=True)
+    subprocess.run([exe], check=True)
     for flags in ([], ["--trust-callers"]):
         subprocess.run(emit + flags, check=True)
         subprocess.run(["clang", "-O2", "-DPRUV_COUNT_ALLOCS", ir, ROOT / "pruvc/runtime.c",

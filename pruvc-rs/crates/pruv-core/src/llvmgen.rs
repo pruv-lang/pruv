@@ -2284,7 +2284,10 @@ pub(crate) fn enum_error_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a S
     if !ty.starts_with("result<") || sum_error_word(tt, g_error(ty)) != Some(ErrWord::Tag) {
         return None;
     }
-    host_record_any(tt, g_arg(ty)).filter(|r| !r.sealed && host_owned_result_record(tt, &r.name))
+    // Buffer-only records were already eligible for word serialization. Only a
+    // collection field makes this a previously unsupported result shape.
+    host_record_any(tt, g_arg(ty)).filter(|r| !r.sealed && host_owned_result_record(tt, &r.name)
+        && r.fields.iter().any(|f| contains_collection(&f.ty)))
 }
 
 pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
@@ -16162,7 +16165,7 @@ fn native_layout_type(tt: &TypeTable, p: Option<&Param>, ty: &str) -> bool {
         // GAPFIX-30 audit: `Option<Vec<R>>` read params and `Option<Vec<R>>` / `Result<Vec<R>, F>` results of a native
         // element record are on the native layout too (f64 fields as `double` slots)
         || opt_vec_elem_option(tt, ty).is_some() && p.map_or(true, |p| p.mode_pos.is_none() && !p.take)
-        || p.is_none() && result_vec_ok_elem(tt, ty).is_some()
+        || p.is_none() && (result_vec_ok_elem(tt, ty).is_some() || enum_error_record(tt, ty).is_some())
 }
 
 pub(crate) fn float_return_type(f: &Function) -> &str {

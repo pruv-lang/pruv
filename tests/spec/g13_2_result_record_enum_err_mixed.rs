@@ -9,5 +9,8 @@ fn main() {
     for s in [None, Some(""), Some("서울")] {
         assert_eq!(sol::text_width(s), s.map_or(-1, |v| v.len() as i64));
     }
+    let measured = sol::measured_output(false).ok().unwrap();
+    assert_eq!((measured.text.as_str(), measured.dropped, measured.score), ("ok", 7, 1.5));
+    assert!(matches!(sol::measured_output(true), Err(sol::Refusal::Models)));
     println!("entry conventions ok");
 }
