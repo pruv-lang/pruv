@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
 const [file, seed, randomCount] = process.argv.slice(2);
-// Expand the constructor's parameter properties for Node's strip-only mode.
+// Expand the constructor's parameter properties for Node's strip-only mode (regex edit, one hit).
 const original = readFileSync(file, 'utf8');
-const constructor = "constructor(readonly code: TaskOpError, readonly sent: TaskOpResult['sent'], readonly value?: TaskOpResult['value']) { super(code); }";
-if (!original.includes(constructor)) throw new Error('unexpected OpFailure constructor');
-const source = stripTypeScriptTypes(original.replace(constructor,
-    'constructor(code, sent, value) { super(code); this.code = code; this.sent = sent; this.value = value; }'));
+const properties = /constructor\(readonly (\w+):[^,]+, readonly (\w+):[^,]+, readonly (\w+)\?:[^)]+\) \{ super\(\1\);/g;
+const hits = original.match(properties)?.length ?? 0;
+if (hits !== 1) throw new Error(`constructor edit: ${hits} hits`);
+const source = stripTypeScriptTypes(original.replace(properties,
+    'constructor($1, $2, $3) { super($1); this.$1 = $1; this.$2 = $2; this.$3 = $3;'));
 const oracle = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const { validOp, fitResult, guard, outcomeOf, OpFailure, TASK_FETCH_METHODS, SITE_DATA_KINDS } = oracle;
 const emit = (kind, facts, expected) => console.log(JSON.stringify([kind, [kind, ...facts].join(' '), String(expected)]));
@@ -78,19 +79,19 @@ function fit(value) {
     emit('fit', [size], accepted);
 }
 
-function outcome(sent, error, matched) {
+function outcome(sent, error, matched, label) {
     let expected;
     try {
-        const result = outcomeOf({ sent, error, matched }, 'about:blank');
+        const result = outcomeOf({ sent, error, matched, label }, 'about:blank');
         if (result.sent !== true) throw new Error('unexpected successful outcome');
-        expected = 'sent';
+        expected = 'sent:' + (result.label?.length ?? 0);
     } catch (failure) {
         if (!(failure instanceof OpFailure)) throw failure;
         expected = failure.code === 'ambiguous' ? 'ambiguous:' + failure.value.matched : failure.code;
     }
     emit('outcome', [typeof sent === 'boolean' ? sent : 'other',
         ['ambiguous', 'timeout'].includes(error) ? error : 'other',
-        maybe(typeof matched === 'number' ? matched : undefined)], expected);
+        maybe(typeof matched === 'number' ? matched : undefined), len(label)], expected);
 }
 
 function script(deadline) {
@@ -154,6 +155,14 @@ for (const sent of [true, false, undefined, 'unknown', 1])
     for (const error of ['ambiguous', 'timeout', 'other', undefined])
         for (const matched of [undefined, null, '1', 0, 1, 10001, Number.MAX_SAFE_INTEGER])
             outcome(sent, error, matched);
+// Fixed label cases: absent, empty, not a string, around the cap, a surrogate pair on unit 60, and failed results.
+let fixed = 0;
+const labelCase = (sent, error, matched, label) => { fixed++; outcome(sent, error, matched, label); };
+for (const label of [undefined, '', 7, {}, ...[1, 59, 60, 61, 200].map(n => 'x'.repeat(n)), 'x'.repeat(59) + '🙂'])
+    labelCase(true, undefined, undefined, label);
+for (const [error, matched] of [['ambiguous', 2], ['timeout', undefined], ['not-found', undefined]])
+    for (const label of ['x', 'x'.repeat(61)]) labelCase(false, error, matched, label);
+console.error(`fixed label cases: ${fixed}`);
 const edge = 2 ** 53;
 for (const deadline of [-edge, -edge + 1, -100.75, -2, -1.5, -1, -0.5, -Number.MIN_VALUE,
     -0, 0, Number.MIN_VALUE, 0.5, 0.9999999999999999, 1, 1.5, 1e12 + 0.75, edge - 1, edge]) script(deadline);
@@ -184,6 +193,7 @@ for (let i = 0; i < Number(randomCount); i++) {
     ];
     valid(from(options)());
     fit(str(262142 + pick(401) - 200));
-    outcome(from([true, false, undefined]), from(['ambiguous', 'timeout', 'other']), from([undefined, pick(100000)]));
+    outcome(from([true, false, undefined]), from(['ambiguous', 'timeout', 'other']), from([undefined, pick(100000)]),
+        from([undefined, '', 5, str(near(60)), str(pick(300))]));
     script((pick(2_000_000) - 1_000_000) / 8);
 }

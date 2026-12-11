@@ -1,9 +1,10 @@
+// Pure decisions of Lair fc7754176 (task operation gate).
 pub enum Op { Read, Click, Wait, Evaluate, Fetch, Fill, Press, Goto, HandoffShow, ClearSiteData, Screenshot, Cookies, Other }
 pub struct TextList { count: usize, max_len: usize, all_nonempty: bool }
 pub struct Headers { count: usize, max_name: usize, max_value: usize, all_names_nonempty: bool }
 pub enum SentFlag { True, False, Other }
 pub enum ErrKind { Ambiguous, Timeout, Other }
-pub enum Outcome { Sent, Ambiguous(n: usize), Timeout, NotFound, Failed }
+pub enum Outcome { Sent(label: usize), Ambiguous(n: usize), Timeout, NotFound, Failed }
 
 pub fn text(n: usize, max: usize) -> bool
   ensures result == (n > 0 && n <= max)
@@ -116,15 +117,23 @@ pub fn wait_op_valid(shape: bool, selector: Option<usize>, url: Option<usize>, e
     return shape && one && count(timeout, 60000) && !equal(timeout, 0);
 }
 
-pub fn outcome_of(sent: SentFlag, error: ErrKind, matched: Option<usize>) -> Outcome
-  ensures (result == Outcome::Sent) == (sent == SentFlag::True)
+pub fn label_max() -> usize
+  ensures result == 60
+{ return 60; }
+
+pub fn outcome_of(sent: SentFlag, error: ErrKind, matched: Option<usize>, label: usize) -> Outcome
+  ensures is_variant(result, Outcome::Sent) == (sent == SentFlag::True)
+  ensures is_variant(result, Outcome::Sent) ==> variant_field(result, Outcome::Sent, label) == (if label > 60 { 60 } else { label })
   ensures (result == Outcome::Failed) == (sent == SentFlag::Other)
   ensures is_variant(result, Outcome::Ambiguous) == (sent == SentFlag::False && error == ErrKind::Ambiguous && is_some(matched))
   ensures is_variant(result, Outcome::Ambiguous) ==> variant_field(result, Outcome::Ambiguous, n) == some_val(matched)
   ensures (result == Outcome::Timeout) == (sent == SentFlag::False && error == ErrKind::Timeout)
   ensures (result == Outcome::NotFound) == (sent == SentFlag::False && error != ErrKind::Timeout && (error != ErrKind::Ambiguous || !is_some(matched)))
 {
-    if sent == SentFlag::True { return Outcome::Sent; }
+    if sent == SentFlag::True {
+        let cut: usize = if label > label_max() { label_max() } else { label };
+        return Outcome::Sent(cut);
+    }
     if sent == SentFlag::False {
         if error == ErrKind::Ambiguous {
             match matched { Some(n) => { return Outcome::Ambiguous(n); } None => {} }
