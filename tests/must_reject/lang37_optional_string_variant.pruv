@@ -1,0 +1,3 @@
+enum Message { Text(text: Option<String>), Empty }
+struct Envelope { message: Option<Message> }
+fn read(source: Option<Envelope>) -> bool { return true; }

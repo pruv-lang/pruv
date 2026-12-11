@@ -1,0 +1,54 @@
+// spec: R-6e-31g accept
+pub enum Root { Local, Remote(device_id: String) }
+pub enum SentFrom { Local, Ai(root: Root) }
+pub struct Turn { sent_from: Option<SentFrom> }
+
+fn score(turn: Option<Turn>) -> i64 {
+    match turn {
+        Some(t) => {
+            match t.sent_from {
+                None => { return 1; }
+                Some(sender) => {
+                    match sender {
+                        SentFrom::Local => { return 2; }
+                        SentFrom::Ai(root) => {
+                            match root {
+                                Root::Local => { return 3; }
+                                Root::Remote(device_id) => { return 4 + len(device_id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None => { return 0; }
+    }
+}
+
+pub fn turn_score(turn: Option<Turn>) -> i64 { return score(turn); }
+
+enum Message { Text(text: String), Status(status: Result<i64>) }
+struct Envelope { message: Option<Message> }
+
+fn copy_envelope(source: Envelope) -> Envelope ! alloc {
+    let copy: Envelope = source;
+    return copy;
+}
+
+fn fresh_copy() -> Envelope ! alloc {
+    let source: Envelope = Envelope { message: Some(Message::Text(string_from("retained"))) };
+    return copy_envelope(source);
+}
+
+pub fn retained_text() -> bool ! alloc {
+    let copy: Envelope = fresh_copy();
+    match copy.message {
+        Some(message) => {
+            match message {
+                Message::Text(text) => { return string_eq(text, "retained"); }
+                Message::Status(status) => { return false; }
+            }
+        }
+        None => { return false; }
+    }
+}

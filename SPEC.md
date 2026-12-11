@@ -2015,7 +2015,12 @@ fn tree_count(t: Tree) -> i64
   [reject](tests/spec/r6e_31f1_elem_owned_arg.pruv).
 - R-6e-31g **`Option<P>` of a plain collection struct (SD-LANG-10, 2026-12-01).** `P` is a non-generic, non-recursive
   struct whose fields are all owned (`String`, owned arrays, `Vec` of `i64` / `bool` / owned aggregates, nested plain
-  collection structs, or (this row) `Option<P2>` of one); a field that is a view (`str`, `[T]` borrowed) or generic keeps
+  collection structs, or an `Option` of another such struct or of a non-recursive plain owned enum). An internal
+  enum may have both a `String` variant and a value variant carrying `Result<i64>`. Copying the enclosing record
+  clones the active owned payload, and dropping the record releases it. Host entry layout eligibility is checked
+  separately. A direct `Option<String>` variant payload retains the R-6e-29 rejection.
+  [Nested optional enum and copy after source drop](tests/spec/lang37_optional_turn.pruv).
+  A field that is a view (`str`, `[T]` borrowed) or generic keeps
   `P` out. `Option<P>` is then an owned payload type in a parameter, a return, a local and a struct field, `Some(p)` moves
   `p` (since SD-LANG-14 without `! alloc`, R-6e-31j), `match o { Some(p) => .., None => .. }` binds the owned record, and a record field of type `Option<P>` follows
   R-6e-31e. A `match` on an owned local (or a field path of one) moves the payload into the binder, so a later use of
@@ -2468,7 +2473,7 @@ fn tree_count(t: Tree) -> i64
   the Rust backend (`codegen/unsupported_type`).
 - R-6e-18 **Appending a slice to a vector.** `vec_extend_from_slice::<T>(inout P, s: [T]) -> ()` for `T`
   `i64` or `bool` is a whole statement and needs `! alloc`. The place `P` follows R-6e-10; other
-  element types are `type/foreign_owned_type`. Rust emits `P.extend_from_slice(&(s)[..]);` with no
+  element types follow the record rule below or are `type/foreign_owned_type`. Rust emits `P.extend_from_slice(&(s)[..]);` with no
   per-element loop. Unless the catalog runs unchecked (verified, foreign checks not `all`, no foreign
   functions), Rust first checks `len(P) + len(s) <= 2^40` and otherwise fails as a foreign `requires`
   violation. The verifier proves the new length is at most 2^40 and sets it to
@@ -2479,6 +2484,11 @@ fn tree_count(t: Tree) -> i64
   [accept](tests/spec/r6e_18_vec_extend.pruv), [reject element type](tests/spec/r6e_18_extend_string.pruv),
   [reject borrowed vector](tests/spec/r6e_18_extend_borrowed.pruv),
   [run-time length check](tests/spec/r6e_18_extend_guard.pruv).
+  For a record element `R`, the source is a read `Vec<R>` and the destination is an `inout Vec<R>`.
+  The same length bound and alias rules apply. Each appended element is a clone of its source element,
+  including owned fields. The source remains usable after the call. Rust uses `extend_from_slice`;
+  LLVM copies plain records and clones records with owned storage into the reserved tail.
+  [Record extension](tests/spec/lang37_extend_records.pruv).
 - R-6e-19 **Reserving vector capacity.** `vec_reserve::<T>(inout P, n) -> ()` is a whole statement that
   needs `! alloc`; the place `P` and `T` follow R-6e-10. The verifier requires `0 <= n <= 2^40`
   (`verify/call_requires`) and keeps `len(P)`, every element and sibling fields unchanged; capacity is not

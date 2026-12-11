@@ -3364,8 +3364,8 @@ impl Checker {
             if name == "map_contains" && targs[0] != i64t() && targs[0].to_key() != "string" {
                 return Err(terr(line, col, "type_mismatch", "map_contains requires String or i64 keys", ""));
             }
-            if name == "vec_extend_from_slice" && targs[0] != i64t() && targs[0] != boolt() {
-                return Err(terr(line, col, "foreign_owned_type", "vec_extend_from_slice requires i64 or bool elements", ""));
+            if name == "vec_extend_from_slice" && targs[0] != i64t() && targs[0] != boolt() && !self.is_struct(&targs[0]) {
+                return Err(terr(line, col, "foreign_owned_type", "vec_extend_from_slice requires i64, bool or record elements", ""));
             }
             let ty = match name {
                 "vec_pop_front" | "vec_from_deque" => "vecdeque",
@@ -3823,8 +3823,9 @@ impl Checker {
                         || self.owned_aggregate(&t) || self.plain_collection_struct(&t)
                         // GAPFIX-29 (LMAPPLAN181-G2): a field of a plain owned enum (`Text(value: String)`)
                         || self.plain_owned_enum(&t)
-                        // R-6e-31g: an Option field over a plain collection struct
-                        || matches!((t.name.as_str(), t.args.as_slice()), ("option", [p]) if self.plain_collection_struct(p))
+                        // An optional owned record or enum is itself an owned field.
+                        || matches!((t.name.as_str(), t.args.as_slice()), ("option", [p])
+                            if self.plain_collection_struct(p) || self.plain_owned_enum(p))
                 }))
     }
 
@@ -9920,7 +9921,7 @@ impl Checker {
             && !(self.entry_owned_sum && self.cur_ret == ctor_ty) {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
-            if result || !self.plain_collection_struct(&x) && crate::llvmgen::host_enum(&self.tt, &x.name).is_none() {
+            if result || !self.plain_collection_struct(&x) && !self.plain_owned_enum(&x) && crate::llvmgen::host_enum(&self.tt, &x.name).is_none() {
                 // R-6e-31g: Some(p) of a plain collection struct is an owned payload
                 self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
             }
@@ -10168,6 +10169,12 @@ impl Checker {
                     self.expect(&mut e.args[i], &want, scope, c, None)?;
                 } else if collection_place && n != "vec_insert" && want.to_key() == "string" {
                     self.check_text_key(&mut e.args[i], scope, c, None)?;
+                } else if !user_call && n == "vec_extend_from_slice" && i == 1
+                    && want.args.first().is_some_and(|element| self.is_struct(element))
+                {
+                    // Record slices are read through the source Vec's borrowed storage.
+                    let vector = substitute(&f.params[0], m);
+                    self.expect(&mut e.args[i], &vector, scope, c, None)?;
                 } else if user_call && !c && want == strt() && self.funcs.contains_key(&n)
                     && (place_root(&e.args[i]).is_some() || !f.foreign && vec_elem_field(&e.args[i]))
                 {

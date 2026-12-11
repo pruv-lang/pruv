@@ -6934,13 +6934,20 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         if x.name == "vec_extend_from_slice" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {
-                let (p, src_arr) = (self.e(&place.expr)?, self.e(&x.args[1])?);
+                let p = self.e(&place.expr)?;
+                let slice = if expr_ty(&x.args[1]).as_deref().is_some_and(|t|
+                    t.strip_prefix("vec<").and_then(|v| v.strip_suffix('>')).is_some_and(|v| self.table.is_struct(v)))
+                {
+                    self.cref(&x.args[1])?
+                } else {
+                    format!("&({})[..]", self.e(&x.args[1])?)
+                };
                 if self.unchecked_collections() {
-                    return Ok(format!("{}.extend_from_slice(&({})[..])", p, src_arr));
+                    return Ok(format!("{p}.extend_from_slice({slice})"));
                 }
                 return Ok(format!(
-                    "{{ let pruv_s = &({})[..]; if (({}.len() as u64) + (pruv_s.len() as u64)) > (1u64 << 40) {{ pruv_g6_req(\"vec_extend_from_slice\", \"len(v) + len(s) <= 2^40\"); }} {}.extend_from_slice(pruv_s) }}",
-                    src_arr, p, p
+                    "{{ let pruv_s = {}; if (({}.len() as u64) + (pruv_s.len() as u64)) > (1u64 << 40) {{ pruv_g6_req(\"vec_extend_from_slice\", \"len(v) + len(s) <= 2^40\"); }} {}.extend_from_slice(pruv_s) }}",
+                    slice, p, p
                 ));
             }
         }

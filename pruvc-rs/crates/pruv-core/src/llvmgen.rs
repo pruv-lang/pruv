@@ -4233,7 +4233,7 @@ impl<'a> FnGen<'a> {
 
     fn record_option(&self, ty: &str) -> bool {
         self.ext_option(ty) && (matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Struct(_)))
-            || ty.starts_with("option<") && host_enum(self.tt, g_arg(ty)).is_some())
+            || ty.starts_with("option<") && matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Enum(_))))
     }
 
     fn owned_field(&self, ty: &str) -> bool {
@@ -11068,13 +11068,19 @@ impl<'a> FnGen<'a> {
                 self.place(&done);
                 Ok(Some(V::unit()))
             }
-            "vec_extend_from_slice" if matches!(elem, "i64" | "bool") => {
+            "vec_extend_from_slice" => {
                 // GAPFIX-14c E (LMAPJY-G1): hand `o.extend_from_slice(a)`: one reserve to len + len(a) (the 2^40 bound
                 // checked before any growth or copy), one memcpy when the slice slots have the Vec slot width (a
                 // narrow-stored [i64] widens element by element), then the length. The checker keeps `o` and `a`
                 // disjoint, and the slice is read before the Vec header so a grown buffer never moves it.
                 let s = self.ev(arg(&e.args, 1)?, false)?;
-                let s = self.scalar_vec_view(s)?;
+                let record = !matches!(elem, "i64" | "bool");
+                let s = if record {
+                    let vec = NativeVec::unpack(self, &s.a, false)?;
+                    V::with_b(Kind::Arr, vec.data, vec.len)
+                } else {
+                    self.scalar_vec_view(s)?
+                };
                 let p = self.inout_place_ptr(&place(e)?)?;
                 let slot = if elem == "bool" { 1usize } else { 8 };
                 let src = buffer_size(&s);
@@ -11101,10 +11107,20 @@ impl<'a> FnGen<'a> {
                 let more = self.op(format!("icmp ugt i64 {double}, {need}"))?;
                 let want = self.op(format!("select i1 {more}, i64 {double}, i64 {need}"))?;
                 let want = self.bounded_capacity(&want)?;
-                let old = self.op(format!("mul i64 {cap}, {slot}"))?;
-                let bytes = self.op(format!("mul i64 {want}, {slot}"))?;
-                let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {slot})"))?;
-                if self.m.track_handoffs {
+                let (size, align) = if record {
+                    g9_node_layout(self, &lty(elem))?
+                } else {
+                    (slot.to_string(), slot.to_string())
+                };
+                if record {
+                    let prod = self.op(format!("call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 {want}, i64 {size})"))?;
+                    let overflow = self.op(format!("extractvalue {{ i64, i1 }} {prod}, 1"))?;
+                    self.guard(&overflow, Fail::Panic1("pruv_panic_arith", "vec_extend_from_slice capacity overflow".into()), true)?;
+                }
+                let old = self.op(format!("mul i64 {cap}, {size}"))?;
+                let bytes = self.op(format!("mul i64 {want}, {size}"))?;
+                let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
+                if self.m.track_handoffs && (!record || self.m.record_handoffs.contains(elem)) {
                     self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
                 }
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
@@ -11114,6 +11130,24 @@ impl<'a> FnGen<'a> {
                 self.place(&done);
                 let header = self.op(format!("phi {ARR} [ {value}, %{ready} ], [ {grown_value}, %{grown} ]"))?;
                 let base = self.op(format!("extractvalue {ARR} {header}, 0"))?;
+                if record {
+                    let lt = lty(elem);
+                    let at = self.op(format!("getelementptr {lt}, ptr {base}, i64 {len}"))?;
+                    if is_ext_t(self.tt, elem) {
+                        g9_vec_each(self, &s.b, &mut |g, i| {
+                            let sp = g.op(format!("getelementptr inbounds {lt}, ptr {}, i64 {i}", s.a))?;
+                            let dp = g.op(format!("getelementptr inbounds {lt}, ptr {at}, i64 {i}"))?;
+                            g.ins(format!("call void @pruv_clone__{elem}(ptr {sp}, ptr {dp})"))
+                        })?;
+                    } else {
+                        let (size, _) = g9_node_layout(self, &lt)?;
+                        let bytes = self.op(format!("mul i64 {}, {size}", s.b))?;
+                        self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {at}, ptr {}, i64 {bytes}, i1 false)", s.a))?;
+                    }
+                    self.ins(format!("store {ARR} {header}, ptr {p}"))?;
+                    self.vec_set_len(elem, &p, &base, &need)?;
+                    return Ok(Some(V::unit()));
+                }
                 let off = if slot == 1 { len.clone() } else { self.op(format!("mul i64 {len}, 8"))? };
                 let at = self.op(format!("getelementptr inbounds i8, ptr {base}, i64 {off}"))?;
                 if src == slot {
@@ -14651,7 +14685,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
         "vec_reserve" | "vec_pop" | "vec_join" if elem == VIEW_ELEM => Some(elem),
         // GAPFIX-14c E (LMAPJY-G1): an i64 / bool Vec extends from a slice natively
-        "vec_extend_from_slice" if matches!(elem, "i64" | "bool") && !native_deque(ty) => Some(elem),
+        "vec_extend_from_slice" if !native_deque(ty) => Some(elem),
         _ => None,
     }
 }

@@ -1,0 +1,4 @@
+struct Step { model: String }
+fn f(inout steps: Vec<Step>, tail: Vec<Step>) -> () ! alloc {
+    vec_extend_from_slice::<Step>(inout steps, tail);
+}
