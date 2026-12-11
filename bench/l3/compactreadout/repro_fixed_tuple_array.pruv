@@ -1,0 +1,5 @@
+// SPEC R-6t-4: a fixed-length array of value tuples is rejected before code generation.
+pub fn tuple_table() -> bool {
+    let table: [(f64, f64); 2] = [(50.0, 150000.0), (70.0, 250000.0)];
+    return true;
+}
