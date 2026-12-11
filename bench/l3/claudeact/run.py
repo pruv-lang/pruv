@@ -1,4 +1,4 @@
-"""Compare the hand implementation and both Pruv backends with Lair dc75b4738."""
+"""Compare the hand implementation and both Pruv backends with the pinned Lair source."""
 import argparse
 from collections import Counter
 import difflib
@@ -14,12 +14,14 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-COMMIT = 'dc75b4738'
+COMMIT = 'fc7754176'
 SOURCE = 'src/backend/claude-activity.ts'
+# Judge only: the key redaction the host runs before the port (bench/l3/keyredact ports it).
+KEY_SOURCE = 'src/backend/provider-accounts.ts'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand' / 'claudeact.rs'
 MANIFEST = HERE / 'pruv.json'
-CELLS = {'M': ['title_cut', 'tool_class'], 'L': ['created_text_diff', 'patch_diff']}
+CELLS = {'M': ['command_title', 'tool_class'], 'L': ['created_text_diff', 'patch_diff']}
 sys.path.insert(0, str(REPO / 'tests'))
 import llvm_lto  # noqa: E402
 
@@ -33,7 +35,11 @@ MUTANTS = [
      'if dropped_size < 10000 { return PutAction::DropOnly; }\n    return PutAction::DropRemember;'),
     ('fetch_empty', 'if !has_code { return Some(WebStatus::Unknown); }', 'if !has_code { return Some(WebStatus::Empty); }'),
     ('ellipsis_raw_line', 'ellipsis: end < hi }', 'ellipsis: end < line }'),
+    ('cut_from_title_only', 'let cut: bool = prefix_end(s, lo, hi, title_limit()) < hi || trim_start(s, line, len(s)) < len(s);',
+     'let cut: bool = prefix_end(s, lo, hi, title_limit()) < hi;'),
 ]
+# One more mutant changes the host step instead of root.pruv: the port is fed the text before redaction.
+RAW_MUTANT = 'title_before_redact'
 
 
 def invoke(argv, timeout=300):
@@ -44,7 +50,15 @@ def invoke(argv, timeout=300):
 
 
 def check_structure():
-    """Normalize Rust ownership, borrow and builder syntax and drop proof clauses and type declarations."""
+    """Compare every type declaration, then the function code after normalizing Rust ownership, borrow and builder
+    syntax and dropping proof clauses."""
+    def types(source):
+        found = re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', source, re.M | re.S)
+        return [(kind, name, re.sub(r'\bpub |\s|,$', '', body.strip())) for kind, name, body in found]
+
+    ours, theirs = types(HAND.read_text()), types(ROOT.read_text())
+    if not ours or sorted(ours) != sorted(theirs):
+        raise RuntimeError(f'type mismatch: hand only {set(ours) - set(theirs)}, Pruv only {set(theirs) - set(ours)}')
     hand = HAND.read_text().split('// BEGIN PORT\n', 1)[1] if '// BEGIN PORT\n' in HAND.read_text() else None
     if hand is None:
         raise RuntimeError('hand source has no BEGIN PORT marker')
@@ -77,19 +91,22 @@ def check_structure():
     if a != b:
         delta = list(difflib.unified_diff(a, b, 'hand', 'Pruv', n=5, lineterm=''))
         raise RuntimeError('structure mismatch\n' + ' '.join(delta[:150]))
-    print('structure: 0 differences in normalized signatures and bodies', flush=True)
+    print(f'structure: 0 differences in {len(ours)} types and in normalized signatures and bodies', flush=True)
 
 
 def case_wire(args, work):
-    if args.lair_copy:
-        source = args.lair_copy / SOURCE
-        if not source.is_file():
-            raise RuntimeError(f'missing pinned source: {source}')
-    else:
-        source = work / 'claude-activity.ts'
-        source.write_text(invoke(['git', '-C', LAIR, 'show', f'{COMMIT}:{SOURCE}']), encoding='utf-8')
+    sources = []
+    for path in (SOURCE, KEY_SOURCE):
+        if args.lair_copy:
+            source = args.lair_copy / path
+            if not source.is_file():
+                raise RuntimeError(f'missing pinned source: {source}')
+        else:
+            source = work / Path(path).name
+            source.write_text(invoke(['git', '-C', LAIR, 'show', f'{COMMIT}:{path}']), encoding='utf-8')
+        sources.append(source)
     wire = work / 'cases.txt'
-    print(invoke(['node', HERE / 'judge.mjs', source, wire, str(args.random), str(args.seed)]), end='', flush=True)
+    print(invoke(['node', HERE / 'judge.mjs', *sources, wire, str(args.random), str(args.seed)]), end='', flush=True)
     rows = [line.split('\t', 3)[:3] for line in wire.read_text().splitlines()]
     covered = {entry for entry, _, _ in rows}
     entries = set(re.findall(r'^pub fn (\w+)\(', ROOT.read_text(), re.M))
@@ -130,7 +147,8 @@ def differences(exe, wire, rows, mutant=False):
     bad = []
     for i, ((entry, expected, kd), result) in enumerate(zip(rows, output), 1):
         hand, pruv = result.split('\t')
-        if hand != expected:
+        # A mutant run may feed both lanes other inputs, so only the Pruv answer counts there.
+        if hand != expected and not mutant:
             raise RuntimeError(f'hand row {i} ({entry}, {kd}): expected {expected[:90]}, got {hand[:90]}')
         if pruv != expected:
             bad.append((i, entry, kd, expected[:90], pruv[:90]))
@@ -157,8 +175,11 @@ def run_mutants(g, backend, work, wire, rows):
             killed += int(n > 0)
             outcome = f'{n} differing cases' if n else 'survived'
         print(f'rs/{backend} mutant {name}: {outcome}', flush=True)
-    print(f'rs/{backend} mutants: {killed}/{len(MUTANTS)} killed', flush=True)
-    return killed == len(MUTANTS)
+    n = differences(work / backend / 'runner', wire.with_name(wire.name + '.raw'), rows, mutant=True)
+    killed += int(n > 0)
+    print(f'rs/{backend} mutant {RAW_MUTANT}: ' + (f'{n} differing cases' if n else 'survived'), flush=True)
+    print(f'rs/{backend} mutants: {killed}/{len(MUTANTS) + 1} killed', flush=True)
+    return killed == len(MUTANTS) + 1
 
 
 def max_rss_kib(exe, cell, lane):

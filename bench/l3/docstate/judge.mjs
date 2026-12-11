@@ -9,11 +9,13 @@ const phases = ['queued', 'reading', 'done', 'partial', 'failed', 'unsupported']
 const kinds = ['pdf', 'docx', 'xlsx', 'csv', 'text', 'image', 'unknown', 'unsupported'];
 const image = 'wireDocs.note.imageBlurry';
 const pdf = 'wireDocs.note.pdfBlurry';
+const noText = 'wireDocs.reason.noReadableText';
 const wire = key => ({ key });
 const flag = x => x ? 1 : 0;
 const pair = xs => xs === undefined ? [0, 0] : [1, xs.length, ...xs.map(x => hex(x?.key ?? ''))];
 const list = xs => [xs.length, ...xs.map(hex)];
-const emit = (kind, input, expected) => console.log(JSON.stringify([kind, [kind, ...input].join(' '), hex(expected)]));
+let emitted = 0;
+const emit = (kind, input, expected) => { emitted++; console.log(JSON.stringify([kind, [kind, ...input].join(' '), hex(expected)])); };
 
 function doc(patch) {
     const s = { state: 'done', kind: 'pdf', notes: [], missing: [], ...patch };
@@ -67,6 +69,22 @@ for (const i of new Set([...Array.from({ length: 2001 }, (_, i) => i),
     emit('col', [i], oracle.colName(i));
 }
 
+// Fixed cases (LMAPWXWY-T1): the no-readable-text reason, notes lists and rounding boundaries.
+const before = emitted;
+const reasons = [undefined, wire(noText), wire('wireDocs.reason.other'), wire(noText + 'X'), wire(noText.slice(0, -1)), {}];
+for (const state of phases) for (const kind of ['pdf', 'image']) for (const reasonI18n of reasons) {
+    for (const reason of [undefined, 'raw reason']) doc({ state, kind, pages: 2, reason, reasonI18n });
+}
+for (const state of ['done', 'partial']) for (const kind of ['pdf', 'image']) {
+    doc({ state, kind, notes: [], notesI18n: [] });
+    doc({ state, kind, notes: [] });
+    doc({ state, kind, notes: ['a'] });
+    doc({ state, kind, notes: ['a'], notesI18n: [wire(image)] });
+    doc({ state, kind, notes: ['a'], notesI18n: [wire(pdf)] });
+}
+for (const confidence of [0, 0.5, 99.5, 100]) doc({ ocr: { units: 1, confidence, blurry: 0 } });
+console.error('fixed reason / notes / rounding cases: ' + (emitted - before));
+
 let rng = Number(seed) >>> 0;
 function pick(n) {
     rng = (Math.imul(1664525, rng) + 1013904223) >>> 0;
@@ -78,6 +96,7 @@ for (let i = 0; i < Number(count); i++) {
     const paired = Array.from({ length: pick(3) ? notes.length : pick(5) }, () => keys[pick(keys.length)]);
     doc({ state: phases[pick(phases.length)], kind: kinds[pick(kinds.length)],
         notes, notesI18n: pick(2) ? paired : undefined,
+        reasonI18n: reasons[pick(reasons.length)],
         reason: pick(2) ? 'a|b\0' : '', missing: pick(2) ? ['1, 2'] : [],
         progress: pick(2) ? { done: pick(11), total: pick(11), unit: '개' } : undefined,
         pages: pick(2) ? pick(101) : undefined, blocks: pick(2) ? pick(101) : undefined,

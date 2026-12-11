@@ -68,6 +68,15 @@ macro_rules! title {
         encode(&out)
     }};
 }
+macro_rules! command {
+    ($m:ident, $s:expr) => {{
+        let s: &str = $s;
+        let r: $m::CommandTitle = $m::command_title(s);
+        let mut out = span(s, r.title.start, r.title.end).to_owned();
+        if r.title.ellipsis { out.push('…'); }
+        format!("{},{}", encode(&out), u8::from(r.cut))
+    }};
+}
 macro_rules! why {
     ($m:ident, $reason:expr, $next:expr) => {{
         let (reason, next): (&str, &str) = ($reason, $next);
@@ -147,7 +156,7 @@ macro_rules! call {
             "tail_start" => { let s = decode(a[0]); encode(span(&s, $lane::tail_start(&decode(a[0])), s.len())) },
             "first_line_end" => $lane::first_line_end(&decode(a[0]), as_int(a[1]), as_int(a[2])).to_string(),
             "title_range" => title!($lane, &decode(a[0])),
-            "title_cut" => i64::from($lane::title_cut(&decode(a[0]))).to_string(),
+            "command_title" => command!($lane, &decode(a[0])),
             "why_range" => why!($lane, &decode(a[0]), &decode(a[1])),
             "tool_class" => class_code!($lane, $lane::tool_class(&decode(a[0]))),
             "asks_user" => i64::from($lane::asks_user(&decode(a[0]))).to_string(),
@@ -194,9 +203,16 @@ const HUNKS: usize = 2000;
 macro_rules! lane {
     ($m:ident, $cell:expr) => {{
         let run: Box<dyn Fn() -> u64> = match $cell {
-            "title_cut" => {
+            "command_title" => {
                 let titles: Vec<String> = (0..100_000).map(|i| format!(" # **{i}**\n next")).collect();
-                Box::new(move || { let mut a = 0u64; for s in &titles { a = a * 3 % 1_000_003 + u64::from($m::title_cut(black_box(s))); } a })
+                Box::new(move || {
+                    let mut a = 0u64;
+                    for s in &titles {
+                        let r = $m::command_title(black_box(s));
+                        a = a * 3 % 1_000_003 + u64::from(r.cut) + r.title.end as u64 * 2;
+                    }
+                    a
+                })
             }
             "tool_class" => Box::new(|| {
                 let mut a = 0u64;

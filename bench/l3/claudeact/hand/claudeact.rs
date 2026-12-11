@@ -5,6 +5,9 @@ fn view(s: &str, lo: usize, hi: usize) -> &str { &s[lo..hi] }
 /// `title_range`: the slice of the input, and whether an ellipsis follows it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TitleRange { pub start: usize, pub end: usize, pub ellipsis: bool }
+/// `command_title`: the title, and whether the command was cut (a second line, or a first line over the limit).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CommandTitle { pub title: TitleRange, pub cut: bool }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum WhySource { Reason, Next }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,11 +128,13 @@ pub fn title_range(s: &str) -> TitleRange {
     let end: usize = prefix_end(s, lo, hi, title_limit());
     return TitleRange { start: lo, end: end, ellipsis: end < hi };
 }
-pub fn title_cut(s: &str) -> bool {
+pub fn command_title(s: &str) -> CommandTitle {
+    let title: TitleRange = title_range(s);
     let lo: usize = trim_start(s, 0, s.len());
     let line: usize = first_line_end(s, lo, s.len());
     let hi: usize = trim_end(s, lo, line);
-    return prefix_end(s, lo, hi, title_limit()) < hi || trim_start(s, line, s.len()) < s.len();
+    let cut: bool = prefix_end(s, lo, hi, title_limit()) < hi || trim_start(s, line, s.len()) < s.len();
+    return CommandTitle { title: title, cut: cut };
 }
 pub fn why_range(reason: &str, next: &str) -> Why {
     let lo: usize = trim_start(reason, 0, reason.len());
