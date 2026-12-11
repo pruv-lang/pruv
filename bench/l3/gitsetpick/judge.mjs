@@ -13,7 +13,6 @@ const hx = s => 'x' + Buffer.from(s, 'utf8').toString('hex');
 const list = a => (a.length ? a.map(hx).join(',') : '_');
 const ox = s => (s === undefined || s === null ? '-' : hx(s));
 const m = await import(pathToFileURL(join(lair, 'blocks_ts.ts')).href);
-const LINUX = { 'sudo apt install git': 'a', 'sudo dnf install git': 'd', 'sudo pacman -S git': 'p', 'sudo zypper install git': 'z' };
 const names = n => Array.from({ length: n }, (_, i) => `/p${i}`);
 
 async function runCase(c) {
@@ -49,7 +48,7 @@ async function runCase(c) {
       return r ? `${folders.indexOf(r.folder)}/${hx(r.remote)}/${hx(r.url)}` : '-';
     }
     case 'K': return m.classifyCheck({ code: c.code, err: c.err, timedOut: c.timedOut, overflow: c.overflow });
-    case 'L': { const r = await m.linuxGitCommand(); return r === null ? '-' : (LINUX[r] ?? 'ERR ' + r); }
+    case 'L': return ox(await m.linuxGitCommand());
     case 'I': {
       Object.defineProperty(process, 'platform', { value: c.platform, configurable: true });
       const r = await m.installPlan(c.tool);

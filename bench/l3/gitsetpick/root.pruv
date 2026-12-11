@@ -1,14 +1,15 @@
-// LMAP-UG: the pure parts of Lair 18e452470 src/backend/git-settings.ts, ported from hand/gitsetpick.rs with the same
-// structure. Every regex is a byte matcher. The host runs git / gh / ssh-add / file reads and passes their outputs.
+// LMAP-UG / LMAP-ADU: the pure parts of Lair 18e452470 src/backend/git-settings.ts, ported from hand/gitsetpick.rs with the
+// same types and fns; helpers return `str` views. Every regex is a byte matcher. The host runs git / gh / ssh-add / file reads and passes their outputs.
 // Bounded pushes: a list at vec_push's bound or a text past 1e9 bytes is left alone (README KD-2).
 
 pub enum Helper { Osxkeychain, Manager, Libsecret, Store, Cache, Wincred, Other }
 pub struct HttpsOut { helper: Option<Helper>, plaintext: bool }
 pub enum Agent { Unknown, Keys, Empty, NoAgent }
-pub struct SshOut { agent: Agent, keys: i64 }
+pub struct SshOut { agent: Agent, keys: usize }
 pub struct AuthorLocal { local_name: bool, local_email: bool }
 pub enum Service { Github, Gitlab, Bitbucket, Azure, GithubEnterprise, Other }
-pub struct HostCount { host: String, count: i64 }
+pub struct HostCount { host: String, count: usize }
+pub struct FolderOut { out: String, ok: bool }
 pub enum AuthKind { Fine, Missing, Old, Error }
 pub struct AccountIn { login: String, active: bool, token_source: String }
 pub enum Source { Env, Gh }
@@ -16,16 +17,13 @@ pub struct GhAccount { user: String, active: bool, source: Source, plaintext: bo
 pub enum GhState { Absent, Error, Login, Fine }
 pub struct GhHost { state: GhState, accounts: Vec<GhAccount> }
 pub enum Transport { Https, Ssh }
-pub struct Pick { folder_at: i64, remote: String, url: String }
+pub struct Pick { folder_at: usize, remote: String, url: String }
 pub enum Check { Fine, Timeout, HostkeyChanged, Hostkey, Auth, Network, Missing, Error }
 pub enum LinuxCmd { Apt, Dnf, Pacman, Zypper }
 pub enum Platform { Darwin, Win32, Linux }
 pub enum Tool { Git, Gh }
 pub enum PlanKind { Xcode, Terminal, Page }
 pub struct InstallPlan { kind: PlanKind, text: String }
-
-// a byte range
-struct Span { a: usize, b: usize }
 
 // ---------------------------------------------------------------- constants at the pin
 fn remote_projects() -> usize { return 50; }
@@ -39,29 +37,6 @@ fn push_s(take out: String, s: str) -> String ! alloc {
   return string_push_str(move out, s);
 }
 
-fn push_text(take v: Vec<String>, s: str) -> Vec<String> ! alloc {
-  if len(v) >= 1099511627775 {
-    return move v;
-  }
-  return vec_push::<String>(move v, string_from(s));
-}
-
-fn own(s: str) -> String ! alloc
-  ensures len(result) == len(s)
-{
-  return string_from(s);
-}
-
-// t[a..b] as an owned String ("" if a / b are not char boundaries; the callers pass ASCII-delimited ranges)
-fn own_range(t: str, a: usize, b: usize) -> String ! alloc
-  requires a <= b && b <= len(t)
-{
-  if is_char_boundary(t, i64(a)) && is_char_boundary(t, i64(b)) {
-    return string_from(subview(t, i64(a), i64(b)));
-  }
-  return string_new();
-}
-
 // t[a..b] as a borrowed str
 fn range(t: str, a: usize, b: usize) -> ref str from(t)
   requires a <= b && b <= len(t)
@@ -72,18 +47,20 @@ fn range(t: str, a: usize, b: usize) -> ref str from(t)
   return subview(t, 0, 0);
 }
 
-// ---------------------------------------------------------------- JS white space (bench/l3/hostcli, with an end bound)
-// Byte length of a JS white space / line terminator char starting at k (below end), 0 if none.
-fn space_in(t: str, k: usize, end: usize) -> usize
-  requires k < end && end <= len(t)
-  ensures result <= 3 && k + result <= end
+// ---------------------------------------------------------------- JS white space (bench/l3/hostcli)
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
 {
-  let c: i64 = i64(t[k]);
+  let bytes: ref [u8] = str_bytes(t);
+  let n: usize = len(t);
+  let c: u8 = u8(bytes[k]);
   if c == 32 || (c >= 9 && c <= 13) { return 1; }
-  if c == 194 && k + 1 < end && t[k + 1] == 160 { return 2; }
-  if k + 2 < end {
-    let d: i64 = i64(t[k + 1]);
-    let e: i64 = i64(t[k + 2]);
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: u8 = u8(bytes[k + 1]);
+    let e: u8 = u8(bytes[k + 2]);
     if (c == 225 && d == 154 && e == 128)
       || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
       || (c == 226 && d == 129 && e == 159)
@@ -94,24 +71,18 @@ fn space_in(t: str, k: usize, end: usize) -> usize
   return 0;
 }
 
-fn space_at(t: str, k: usize) -> usize
-  requires k < len(t)
-  ensures result <= 3 && k + result <= len(t)
-{
-  return space_in(t, k, len(t));
-}
-
 // Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
 fn space_before(t: str, lo: usize, hi: usize) -> usize
   requires lo < hi && hi <= len(t)
   ensures result <= 3 && lo + result <= hi
 {
-  let c: i64 = i64(t[hi - 1]);
+  let bytes: ref [u8] = str_bytes(t);
+  let c: u8 = u8(bytes[hi - 1]);
   if c == 32 || (c >= 9 && c <= 13) { return 1; }
   if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
   if hi - lo >= 3 {
-    let a: i64 = i64(t[hi - 3]);
-    let d: i64 = i64(t[hi - 2]);
+    let a: u8 = u8(bytes[hi - 3]);
+    let d: u8 = u8(bytes[hi - 2]);
     if (a == 225 && d == 154 && c == 128)
       || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
       || (a == 226 && d == 129 && c == 159)
@@ -122,49 +93,41 @@ fn space_before(t: str, lo: usize, hi: usize) -> usize
   return 0;
 }
 
-// JS `trim()` of t[a..b] as a byte range
-fn trim_range(t: str, a: usize, b: usize) -> Span
-  requires a <= b && b <= len(t)
-  ensures a <= result.a && result.a <= result.b && result.b <= b
-{
-  let mut lo: usize = a;
-  while lo < b
-    invariant a <= lo && lo <= b
-    decreases b - lo
+// JS `trim()`
+fn js_trimmed(text: str) -> ref str from(text) {
+  let mut lo: usize = 0;
+  while lo < len(text)
+    invariant lo <= len(text)
+    decreases len(text) - i64(lo)
   {
-    let w: usize = space_in(t, lo, b);
+    let w: usize = space_at(text, lo);
     if w == 0 { break; }
     lo = lo + w;
   }
-  let mut hi: usize = b;
+  let mut hi: usize = len(text);
   while hi > lo
-    invariant lo <= hi && hi <= b
+    invariant lo <= hi && hi <= len(text)
     decreases hi - lo
   {
-    let w: usize = space_before(t, lo, hi);
+    let w: usize = space_before(text, lo, hi);
     if w == 0 { break; }
     hi = hi - w;
   }
-  return Span { a: lo, b: hi };
-}
-
-// JS `trim()`
-fn js_trimmed(text: str) -> ref str from(text) {
-  let s: Span = trim_range(text, 0, len(text));
-  return range(text, s.a, s.b);
+  return range(text, lo, hi);
 }
 
 // Byte length of a char `.` does not match (\n \r U+2028 U+2029) at k, 0 if none.
 fn line_end_at(t: str, k: usize) -> usize
   requires k < len(t)
 {
-  let c: i64 = i64(t[k]);
+  let bytes: ref [u8] = str_bytes(t);
+  let c: u8 = u8(bytes[k]);
   if c == 10 || c == 13 { return 1; }
   if c == 226 && k + 2 < len(t) && t[k + 1] == 128 && (t[k + 2] == 168 || t[k + 2] == 169) { return 3; }
   return 0;
 }
 
-fn lower(b: i64) -> i64 {
+fn lower(b: u8) -> u8 {
   if b >= 65 && b <= 90 { return b + 32; }
   return b;
 }
@@ -172,12 +135,14 @@ fn lower(b: i64) -> i64 {
 // t[i..] starts with lit, ASCII case-insensitive (lit is lower-case ASCII)
 fn eq_ci(t: str, i: usize, lit: str) -> bool {
   if i > len(t) || len(lit) > len(t) - i { return false; }
+  let bytes: ref [u8] = str_bytes(t);
+  let want: ref [u8] = str_bytes(lit);
   let mut k: usize = 0;
   while k < len(lit)
     invariant k <= len(lit)
     decreases len(lit) - i64(k)
   {
-    if lower(i64(t[i + k])) != i64(lit[k]) { return false; }
+    if lower(u8(bytes[i + k])) != u8(want[k]) { return false; }
     k = k + 1;
   }
   return true;
@@ -211,32 +176,31 @@ fn ends_ci(t: str, lit: str) -> bool {
   return n >= m && eq_ci(t, n - m, lit);
 }
 
-fn is_word(b: i64) -> bool {
+fn is_word(b: u8) -> bool {
   return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
 }
 
-// s + t[a..b] with A-Z lowered (ASCII toLowerCase, README KD-1)
-fn push_lower(take s: String, t: str, a: usize, b: usize) -> String ! alloc
-  requires a <= b && b <= len(t)
-{
+// s + t with A-Z lowered (ASCII toLowerCase, README KD-1)
+fn push_lower(take s: String, t: str) -> String ! alloc {
   let mut out: String = move s;
-  let mut k: usize = a;
-  while k < b
-    invariant a <= k && k <= b
-    decreases b - k
+  let bytes: ref [u8] = str_bytes(t);
+  let mut k: usize = 0;
+  while k < len(t)
+    invariant k <= len(t)
+    decreases len(t) - i64(k)
   {
-    let c: i64 = i64(t[k]);
+    let c: u8 = u8(bytes[k]);
     if c >= 65 && c <= 90 {
       if len(out) < 1000000000 {
-        out = string_push_char(move out, lower(c));
+        out = string_push_char(move out, i64(lower(c)));
       }
       k = k + 1;
     } else {
       let r: usize = k;
       k = k + 1;
-      while k < b && !(t[k] >= 65 && t[k] <= 90)
-        invariant r < k && k <= b
-        decreases b - k
+      while k < len(t) && !(t[k] >= 65 && t[k] <= 90)
+        invariant r < k && k <= len(t)
+        decreases len(t) - i64(k)
       {
         k = k + 1;
       }
@@ -269,7 +233,7 @@ pub fn config_value(code: i64, out: str) -> Option<String> ! alloc {
 
 // ---------------------------------------------------------------- helperKind (45-59)
 // [a-z0-9-] with /i
-fn name_char(b: i64) -> bool {
+fn name_char(b: u8) -> bool {
   return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45;
 }
 
@@ -279,8 +243,9 @@ fn name_end_ok(t: str, k: usize) -> bool {
   return t[k] == 34 || t[k] == 39 || space_at(t, k) > 0;
 }
 
-// /(?:^|[\\/])git-credential-([a-z0-9-]+?)(?:\.exe)?(?=["'\s]|$)/i: the name's byte range of the first match
-fn credential_name(t: str) -> Option<Span> {
+// /(?:^|[\\/])git-credential-([a-z0-9-]+?)(?:\.exe)?(?=["'\s]|$)/i: the name of the first match
+fn credential_name(t: str) -> Option<ref str> from(t) {
+  let bytes: ref [u8] = str_bytes(t);
   let mut p: usize = 0;
   while p < len(t)
     invariant p <= len(t)
@@ -290,13 +255,13 @@ fn credential_name(t: str) -> Option<Span> {
       if eq_ci(t, p, "git-credential-") && p + 15 <= len(t) {
         let a: usize = p + 15;
         let mut e: usize = a;
-        while e < len(t) && name_char(i64(t[e]))
+        while e < len(t) && name_char(u8(bytes[e]))
           invariant a <= e && e <= len(t)
           decreases len(t) - i64(e)
         {
           e = e + 1;
-          if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(Span { a: a, b: e }); }
-          if name_end_ok(t, e) { return Some(Span { a: a, b: e }); }
+          if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(range(t, a, e)); }
+          if name_end_ok(t, e) { return Some(range(t, a, e)); }
         }
       }
     }
@@ -319,10 +284,7 @@ pub fn helper_kind(value: str) -> Helper {
   let first: ref str = js_trimmed(value);
   if len(first) > 0 && first[0] == 33 { return Helper::Other; }
   match credential_name(first) {
-    Some(s) => {
-      if s.a <= s.b && s.b <= len(first) { return helper_of(range(first, s.a, s.b)); }
-      return Helper::Other;
-    },
+    Some(name) => { return helper_of(name); },
     None => {},
   }
   // first.split(/\s+/)[0]
@@ -348,7 +310,6 @@ pub fn helper_kind(value: str) -> Helper {
 // ---------------------------------------------------------------- readHttps tail (61-73)
 pub fn https_helpers(code: i64, out: str) -> HttpsOut {
   let mut helper: Option<Helper> = None;
-  let mut have: bool = false;
   let mut plaintext: bool = false;
   if code == 0 {
     // out.replace(/\r?\n$/, '')
@@ -372,14 +333,13 @@ pub fn https_helpers(code: i64, out: str) -> HttpsOut {
       let line: ref str = range(out, lo, hi);
       if len(js_trimmed(line)) == 0 {
         helper = None;
-        have = false;
         plaintext = false;
       } else {
         let h: Helper = helper_kind(line);
         if h == Helper::Store { plaintext = true; }
-        if !have {
-          helper = Some(h);
-          have = true;
+        match helper {
+          Some(_) => {},
+          None => { helper = Some(h); },
         }
       }
       lo = hi + 1;
@@ -405,11 +365,10 @@ pub fn ssh_state(found: bool, ok: bool, code: i64, stdout: str) -> SshOut {
       {
         hi = hi + 1;
       }
-      let s: Span = trim_range(stdout, lo, hi);
-      if s.b > s.a && keys < 1099511627776 { keys = keys + 1; }
+      if len(js_trimmed(range(stdout, lo, hi))) > 0 && keys < 1099511627776 { keys = keys + 1; }
       lo = hi + 1;
     }
-    if keys > 0 { return SshOut { agent: Agent::Keys, keys: i64(keys) }; }
+    if keys > 0 { return SshOut { agent: Agent::Keys, keys: keys }; }
     return SshOut { agent: Agent::Empty, keys: 0 };
   }
   if code == 1 { return SshOut { agent: Agent::Empty, keys: 0 }; }
@@ -435,7 +394,7 @@ pub fn git_version(code: i64, out: str) -> Option<String> ! alloc {
     }
     if k > 11 { from = k; }
   }
-  if from < len(v) { return Some(own_range(v, from, len(v))); }
+  if from < len(v) { return Some(string_from(range(v, from, len(v)))); }
   return None;
 }
 
@@ -449,12 +408,12 @@ pub fn author_local(name_code: i64, name_out: str, email_code: i64, email_out: s
 }
 
 // ---------------------------------------------------------------- remoteHost (140-151)
-fn alpha(b: i64) -> bool {
+fn alpha(b: u8) -> bool {
   return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
 }
 
 // (\[[^\]]+\]|[^/:?#\s]+) at p
-fn url_host_at(u: str, p: usize) -> Option<Span> {
+fn url_host_at(u: str, p: usize) -> Option<ref str> from(u) {
   if p < len(u) && u[p] == 91 {
     let mut k: usize = p + 1;
     while k < len(u) && u[k] != 93
@@ -463,7 +422,7 @@ fn url_host_at(u: str, p: usize) -> Option<Span> {
     {
       k = k + 1;
     }
-    if k < len(u) && k > p + 1 { return Some(Span { a: p, b: k + 1 }); }
+    if k < len(u) && k > p + 1 { return Some(range(u, p, k + 1)); }
   }
   if p > len(u) { return None; }
   let mut k: usize = p;
@@ -473,15 +432,16 @@ fn url_host_at(u: str, p: usize) -> Option<Span> {
   {
     k = k + 1;
   }
-  if k > p { return Some(Span { a: p, b: k }); }
+  if k > p { return Some(range(u, p, k)); }
   return None;
 }
 
 // /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?(\[[^\]]+\]|[^/:?#\s]+)/i
-fn url_host(u: str) -> Option<Span> {
-  if len(u) == 0 || !alpha(i64(u[0])) { return None; }
+fn url_host(u: str) -> Option<ref str> from(u) {
+  let bytes: ref [u8] = str_bytes(u);
+  if len(u) == 0 || !alpha(u8(bytes[0])) { return None; }
   let mut i: usize = 1;
-  while i < len(u) && (alpha(i64(u[i])) || (u[i] >= 48 && u[i] <= 57) || u[i] == 43 || u[i] == 46 || u[i] == 45)
+  while i < len(u) && (alpha(u8(bytes[i])) || (u[i] >= 48 && u[i] <= 57) || u[i] == 43 || u[i] == 46 || u[i] == 45)
     invariant 1 <= i && i <= len(u)
     decreases len(u) - i64(i)
   {
@@ -506,7 +466,7 @@ fn url_host(u: str) -> Option<Span> {
 }
 
 // ([^/:\s]+):(?!\/\/) at p
-fn scp_host_at(u: str, p: usize) -> Option<Span> {
+fn scp_host_at(u: str, p: usize) -> Option<ref str> from(u) {
   if p > len(u) { return None; }
   let mut k: usize = p;
   while k < len(u) && u[k] != 47 && u[k] != 58 && space_at(u, k) == 0
@@ -515,12 +475,12 @@ fn scp_host_at(u: str, p: usize) -> Option<Span> {
   {
     k = k + 1;
   }
-  if k > p && k < len(u) && u[k] == 58 && !(k + 2 < len(u) && u[k + 1] == 47 && u[k + 2] == 47) { return Some(Span { a: p, b: k }); }
+  if k > p && k < len(u) && u[k] == 58 && !(k + 2 < len(u) && u[k + 1] == 47 && u[k + 2] == 47) { return Some(range(u, p, k)); }
   return None;
 }
 
 // /^(?:[^@/\s]+@)?([^/:\s]+):(?!\/\/)/
-fn scp_host(u: str) -> Option<Span> {
+fn scp_host(u: str) -> Option<ref str> from(u) {
   let mut j: usize = 0;
   while j < len(u) && u[j] != 64 && u[j] != 47 && space_at(u, j) == 0
     invariant j <= len(u)
@@ -537,45 +497,41 @@ fn scp_host(u: str) -> Option<Span> {
   return scp_host_at(u, 0);
 }
 
-// UTF-16 length > 1 of a non-empty UTF-8 range
-fn units_over_one(u: str, a: usize, b: usize) -> bool
-  requires a < b && b <= len(u)
-{
-  let c: i64 = i64(u[a]);
+// UTF-16 length > 1 of a non-empty string
+fn units_over_one(h: str) -> bool {
+  if len(h) == 0 { return false; }
+  let bytes: ref [u8] = str_bytes(h);
+  let c: u8 = u8(bytes[0]);
   let mut w: usize = 4;
   if c < 128 { w = 1; } else if c < 224 { w = 2; } else if c < 240 { w = 3; }
-  return b - a > w || w == 4;
+  return len(h) > w || w == 4;
+}
+
+// .replace(/^\[|\]$/g, '').toLowerCase(), then the ssh.github.com rename
+fn host_text(h: str) -> String ! alloc {
+  let mut a: usize = 0;
+  let mut b: usize = len(h);
+  if b > 0 && h[0] == 91 { a = 1; }
+  if b > a && h[b - 1] == 93 { b = b - 1; }
+  let mut host: String = string_with_capacity(i64(b - a));
+  host = push_lower(move host, range(h, a, b));
+  if string_eq(host, "ssh.github.com") { return string_from("github.com"); }
+  return move host;
 }
 
 pub fn remote_host(raw: str) -> Option<String> ! alloc {
   let url: ref str = js_trimmed(raw);
-  let mut a: usize = 0;
-  let mut b: usize = 0;
   match url_host(url) {
-    Some(h) => {
-      a = h.a;
-      b = h.b;
-    },
-    None => {
-      match scp_host(url) {
-        Some(h) => {
-          if !(h.a < h.b && h.b <= len(url)) { return None; }
-          if !units_over_one(url, h.a, h.b) { return None; }
-          a = h.a;
-          b = h.b;
-        },
-        None => { return None; },
-      }
-    },
+    Some(h) => { return Some(host_text(h)); },
+    None => {},
   }
-  if !(a < b && b <= len(url)) { return None; }
-  // .replace(/^\[|\]$/g, '')
-  if url[a] == 91 { a = a + 1; }
-  if b > a && url[b - 1] == 93 { b = b - 1; }
-  let mut host: String = string_with_capacity(i64(b - a));
-  host = push_lower(move host, url, a, b);
-  if string_eq(host, "ssh.github.com") { return Some(string_from("github.com")); }
-  return Some(move host);
+  match scp_host(url) {
+    Some(h) => {
+      if units_over_one(h) { return Some(host_text(h)); }
+    },
+    None => {},
+  }
+  return None;
 }
 
 // ---------------------------------------------------------------- serviceOf (153-160)
@@ -603,20 +559,20 @@ pub fn service_of(host: str, gh_hosts: Vec<String>) -> Service {
 }
 
 // ---------------------------------------------------------------- readRemoteHosts (163-187)
-// outs / ok: the `git config --get-regexp` output and code === 0 per project folder, in folder order
-pub fn remote_counts(outs: Vec<String>, ok: Vec<bool>) -> Vec<HostCount> ! alloc {
+// outs: the `git config --get-regexp` output and code === 0 per project folder, in folder order
+pub fn remote_counts(outs: Vec<FolderOut>) -> Vec<HostCount> ! alloc {
   let mut n: usize = remote_projects();
   if len(outs) < n { n = len(outs); }
-  if len(ok) < n { n = len(ok); }
   let mut hosts: Vec<String> = vec_new::<String>();
   let mut folder_of: Vec<usize> = vec_new::<usize>();
   let mut f: usize = 0;
   while f < n
-    invariant f <= n && n <= len(outs) && n <= len(ok)
+    invariant f <= n && n <= len(outs)
     decreases n - f
   {
-    if vec_get::<bool>(ok, f) {
-      let out: ref str = vec_get::<String>(outs, f);
+    let folder: ref FolderOut = vec_get::<FolderOut>(outs, f);
+    if folder.ok {
+      let out: ref str = folder.out;
       let mut lo: usize = 0;
       while lo <= len(out)
         decreases len(out) + 1 - i64(lo)
@@ -699,7 +655,7 @@ pub fn remote_counts(outs: Vec<String>, ok: Vec<bool>) -> Vec<HostCount> ! alloc
         None => {},
       }
       if c < 1099511627776 {
-        out = vec_push::<HostCount>(move out, HostCount { host: string_from(h), count: i64(c) });
+        out = vec_push::<HostCount>(move out, HostCount { host: string_from(h), count: c });
       }
     }
     k = k + 1;
@@ -719,7 +675,7 @@ fn account_of(a: AccountIn) -> GhAccount ! alloc {
   let plaintext: bool = !env && len(src) > 0 && !same_ci(src, "keyring");
   let mut source: Source = Source::Gh;
   if env { source = Source::Env; }
-  return GhAccount { user: own(a.login), active: a.active, source: source, plaintext: plaintext };
+  return GhAccount { user: string_from(a.login), active: a.active, source: source, plaintext: plaintext };
 }
 
 pub fn gh_host_state(kind: AuthKind, has_entry: bool, entry_ok: bool, accounts: Vec<AccountIn>) -> GhHost ! alloc {
@@ -772,44 +728,52 @@ pub fn transport_of(url: str) -> Transport {
 }
 
 // ---------------------------------------------------------------- pickRemote (363-382)
-// /^remote\.(.+)\.url (.+)$/ on t[lo..end] (one trailing \r already cut): the name range; the url starts 5 bytes after it
-fn remote_line(t: str, lo: usize, end: usize) -> Option<Span>
-  requires lo <= end && end <= len(t)
-  ensures !is_some(result) || (lo + 7 <= some_val(result).a && some_val(result).a < some_val(result).b && some_val(result).b + 5 < end)
+// /^remote\.(.+)\.url (.+)$/ on one line (one trailing \r already cut): the end of the name, which starts at 7; the url
+// starts 5 bytes after it
+fn remote_line(t: str) -> Option<usize>
+  ensures !is_some(result) || (7 < some_val(result) && some_val(result) + 5 < len(t))
 {
-  if end - lo < 14 || !starts(t, lo, "remote.") { return None; }
-  let mut k: usize = lo;
-  while k < end
-    invariant lo <= k && k <= end
-    decreases end - k
+  let n: usize = len(t);
+  if n < 14 || !starts(t, 0, "remote.") { return None; }
+  let mut k: usize = 0;
+  while k < len(t)
+    invariant k <= len(t)
+    decreases len(t) - i64(k)
   {
     if line_end_at(t, k) > 0 { return None; }
     k = k + 1;
   }
   // greedy name: the last ".url " with a name before it and a url after it
-  let mut e: usize = end - 6;
-  while e >= lo + 8
-    invariant e + 6 <= end
+  let mut e: usize = n - 6;
+  while e >= 8
+    invariant e + 6 <= len(t)
     decreases e
   {
-    if starts(t, e, ".url ") { return Some(Span { a: lo + 7, b: e }); }
+    if starts(t, e, ".url ") { return Some(e); }
     e = e - 1;
   }
   return None;
 }
 
-pub fn pick_remote(outs: Vec<String>, ok: Vec<bool>, host: str) -> Option<Pick> ! alloc {
+fn picked(folder_at: usize, line: str, name_end: usize) -> Pick ! alloc
+  requires 7 <= name_end && name_end + 5 <= len(line)
+{
+  return Pick { folder_at: folder_at, remote: string_from(range(line, 7, name_end)), url: string_from(range(line, name_end + 5, len(line))) };
+}
+
+pub fn pick_remote(outs: Vec<FolderOut>, host: str) -> Option<Pick> ! alloc {
   let mut n: usize = remote_projects();
   if len(outs) < n { n = len(outs); }
-  if len(ok) < n { n = len(ok); }
   let mut f: usize = 0;
   while f < n
-    invariant f <= n && n <= len(outs) && n <= len(ok)
+    invariant f <= n && n <= len(outs)
     decreases n - f
   {
-    if vec_get::<bool>(ok, f) {
-      let out: ref str = vec_get::<String>(outs, f);
-      let mut first: Option<Span> = None;
+    let folder: ref FolderOut = vec_get::<FolderOut>(outs, f);
+    if folder.ok {
+      let out: ref str = folder.out;
+      // the first matching line that is not `origin`, as its byte range in `out`
+      let mut first: Option<usize> = None;
       let mut first_end: usize = 0;
       let mut lo: usize = 0;
       while lo <= len(out)
@@ -824,18 +788,20 @@ pub fn pick_remote(outs: Vec<String>, ok: Vec<bool>, host: str) -> Option<Pick> 
         }
         let mut end: usize = hi;
         if end > lo && out[end - 1] == 13 { end = end - 1; }
-        match remote_line(out, lo, end) {
-          Some(nm) => {
-            if out[nm.a] != 45 {
-              match remote_host(range(out, nm.b + 5, end)) {
+        let line: ref str = range(out, lo, end);
+        match remote_line(line) {
+          Some(e) => {
+            if line[7] != 45 {
+              match remote_host(range(line, e + 5, len(line))) {
                 Some(h) => {
                   if string_eq(h, host) {
-                    if string_eq(range(out, nm.a, nm.b), "origin") {
-                      return Some(Pick { folder_at: i64(f), remote: own_range(out, nm.a, nm.b), url: own_range(out, nm.b + 5, end) });
-                    }
-                    if first_end == 0 {
-                      first = Some(nm);
-                      first_end = end;
+                    if string_eq(range(line, 7, e), "origin") { return Some(picked(f, line, e)); }
+                    match first {
+                      Some(_) => {},
+                      None => {
+                        first = Some(lo);
+                        first_end = end;
+                      },
                     }
                   }
                 },
@@ -848,9 +814,13 @@ pub fn pick_remote(outs: Vec<String>, ok: Vec<bool>, host: str) -> Option<Pick> 
         lo = hi + 1;
       }
       match first {
-        Some(nm) => {
-          if first_end >= 5 && nm.a <= nm.b && nm.b <= first_end - 5 && first_end <= len(out) {
-            return Some(Pick { folder_at: i64(f), remote: own_range(out, nm.a, nm.b), url: own_range(out, nm.b + 5, first_end) });
+        Some(at) => {
+          if at <= first_end && first_end <= len(out) {
+            let line: ref str = range(out, at, first_end);
+            match remote_line(line) {
+              Some(e) => { return Some(picked(f, line, e)); },
+              None => {},
+            }
           }
         },
         None => {},
@@ -906,7 +876,7 @@ fn code_40x(t: str, head: str) -> bool {
         if w == 0 { break; }
         k = k + w;
       }
-      if k + 3 <= len(t) && t[k] == 52 && t[k + 1] == 48 && (t[k + 2] == 49 || t[k + 2] == 51) && (k + 3 == len(t) || !is_word(i64(t[k + 3]))) {
+      if k + 3 <= len(t) && t[k] == 52 && t[k + 1] == 48 && (t[k + 2] == 49 || t[k + 2] == 51) && (k + 3 == len(t) || !is_word(u8(str_bytes(t)[k + 3]))) {
         return true;
       }
     }
@@ -931,10 +901,8 @@ pub fn classify_check(code: i64, err: str, timed_out: bool, overflow: bool) -> C
 }
 
 // ---------------------------------------------------------------- linuxGitCommand (465-479)
-// the value range of the first `name=` line: trimmed, one quote cut at each end
-fn os_value(t: str, name: str) -> Option<Span>
-  ensures !is_some(result) || (some_val(result).a <= some_val(result).b && some_val(result).b <= len(t))
-{
+// the value of the first `name=` line: trimmed, one quote cut at each end
+fn os_value(t: str, name: str) -> Option<ref str> from(t) {
   let mut lo: usize = 0;
   while lo <= len(t)
     decreases len(t) + 1 - i64(lo)
@@ -947,12 +915,12 @@ fn os_value(t: str, name: str) -> Option<Span>
       hi = hi + 1;
     }
     if starts(t, lo, name) && lo + len(name) <= hi {
-      let s: Span = trim_range(t, lo + len(name), hi);
-      let mut a: usize = s.a;
-      let mut b: usize = s.b;
-      if a < b && (t[a] == 34 || t[a] == 39) { a = a + 1; }
-      if b > a && (t[b - 1] == 34 || t[b - 1] == 39) { b = b - 1; }
-      return Some(Span { a: a, b: b });
+      let v: ref str = js_trimmed(range(t, lo + len(name), hi));
+      let mut a: usize = 0;
+      let mut z: usize = len(v);
+      if a < z && (v[a] == 34 || v[a] == 39) { a = a + 1; }
+      if z > a && (v[z - 1] == 34 || v[z - 1] == 39) { z = z - 1; }
+      return Some(range(v, a, z));
     }
     lo = hi + 1;
   }
@@ -968,29 +936,27 @@ fn command_of(w: str) -> Option<LinuxCmd> {
   return None;
 }
 
-// the first known word of t[a..b] (lower-cased, split on JS white space)
-fn first_known(t: str, a: usize, b: usize) -> Option<LinuxCmd> ! alloc
-  requires a <= b && b <= len(t)
-{
-  let mut k: usize = a;
-  while k < b
-    invariant a <= k && k <= b
-    decreases b - k
+// the first known word of t (lower-cased, split on JS white space)
+fn first_known(t: str) -> Option<LinuxCmd> ! alloc {
+  let mut k: usize = 0;
+  while k < len(t)
+    invariant k <= len(t)
+    decreases len(t) - i64(k)
   {
-    let w: usize = space_in(t, k, b);
+    let w: usize = space_at(t, k);
     if w > 0 {
       k = k + w;
     } else {
       let s: usize = k;
       k = k + 1;
-      while k < b && space_in(t, k, b) == 0
-        invariant s < k && k <= b
-        decreases b - k
+      while k < len(t) && space_at(t, k) == 0
+        invariant s < k && k <= len(t)
+        decreases len(t) - i64(k)
       {
         k = k + 1;
       }
       let mut word: String = string_with_capacity(i64(k - s));
-      word = push_lower(move word, t, s, k);
+      word = push_lower(move word, range(t, s, k));
       match command_of(word) {
         Some(c) => { return Some(c); },
         None => {},
@@ -1002,8 +968,8 @@ fn first_known(t: str, a: usize, b: usize) -> Option<LinuxCmd> ! alloc
 
 pub fn linux_git_command(os_release: str) -> Option<LinuxCmd> ! alloc {
   match os_value(os_release, "ID=") {
-    Some(s) => {
-      match first_known(os_release, s.a, s.b) {
+    Some(v) => {
+      match first_known(v) {
         Some(c) => { return Some(c); },
         None => {},
       }
@@ -1011,8 +977,8 @@ pub fn linux_git_command(os_release: str) -> Option<LinuxCmd> ! alloc {
     None => {},
   }
   match os_value(os_release, "ID_LIKE=") {
-    Some(s) => {
-      match first_known(os_release, s.a, s.b) {
+    Some(v) => {
+      match first_known(v) {
         Some(c) => { return Some(c); },
         None => {},
       }
@@ -1089,36 +1055,36 @@ pub fn agent_keys(stdout: str) -> Vec<String> ! alloc {
     {
       hi = hi + 1;
     }
-    let s: Span = trim_range(stdout, lo, hi);
+    let line: ref str = js_trimmed(range(stdout, lo, hi));
     // const [kind, blob] = line.trim().split(/\s+/)
-    let mut k: usize = s.a;
-    while k < s.b && space_in(stdout, k, s.b) == 0
-      invariant s.a <= k && k <= s.b
-      decreases s.b - k
+    let mut k: usize = 0;
+    while k < len(line) && space_at(line, k) == 0
+      invariant k <= len(line)
+      decreases len(line) - i64(k)
     {
       k = k + 1;
     }
     let ke: usize = k;
-    while k < s.b
-      invariant ke <= k && k <= s.b
-      decreases s.b - k
+    while k < len(line)
+      invariant ke <= k && k <= len(line)
+      decreases len(line) - i64(k)
     {
-      let w: usize = space_in(stdout, k, s.b);
+      let w: usize = space_at(line, k);
       if w == 0 { break; }
       k = k + w;
     }
     let bs: usize = k;
-    while k < s.b && space_in(stdout, k, s.b) == 0
-      invariant bs <= k && k <= s.b
-      decreases s.b - k
+    while k < len(line) && space_at(line, k) == 0
+      invariant bs <= k && k <= len(line)
+      decreases len(line) - i64(k)
     {
       k = k + 1;
     }
-    if ke > s.a && k > bs && k - s.a < 1000000000 {
-      let mut key: String = string_with_capacity(i64(ke - s.a + 1 + k - bs));
-      key = push_s(move key, range(stdout, s.a, ke));
+    if ke > 0 && k > bs && k < 1000000000 {
+      let mut key: String = string_with_capacity(i64(ke + 1 + k - bs));
+      key = push_s(move key, range(line, 0, ke));
       key = push_s(move key, " ");
-      key = push_s(move key, range(stdout, bs, k));
+      key = push_s(move key, range(line, bs, k));
       if len(all) < 1099511627775 {
         all = vec_push::<String>(move all, move key);
       }
@@ -1136,7 +1102,10 @@ pub fn agent_keys(stdout: str) -> Vec<String> ! alloc {
     if len(seen) < 1099511627776 {
       fresh = set_insert::<ref str>(inout seen, vec_get::<String>(all, i));
     }
-    if fresh { out = push_text(move out, vec_get::<String>(all, i)); }
+    if fresh && len(out) < 1099511627775 {
+      let key: ref str = vec_get::<String>(all, i);
+      out = vec_push::<String>(move out, string_from(key));
+    }
     i = i + 1;
   }
   return move out;
@@ -1158,8 +1127,9 @@ pub fn pub_name_ok(name: str) -> bool {
 
 pub fn public_key_line(is_file: bool, size: u64, text: str) -> Option<String> ! alloc {
   if !is_file || size > key_file_max() { return None; }
-  let mut found: Option<Span> = None;
-  let mut have: bool = false;
+  // the one non-blank line, as its byte range in `text`
+  let mut found: Option<usize> = None;
+  let mut found_end: usize = 0;
   let mut lo: usize = 0;
   while lo <= len(text)
     decreases len(text) + 1 - i64(lo)
@@ -1173,25 +1143,27 @@ pub fn public_key_line(is_file: bool, size: u64, text: str) -> Option<String> ! 
     }
     let mut end: usize = hi;
     if end > lo && text[end - 1] == 13 { end = end - 1; }
-    let s: Span = trim_range(text, lo, end);
-    if s.b > s.a {
-      if have { return None; }
-      found = Some(s);
-      have = true;
+    if len(js_trimmed(range(text, lo, end))) > 0 {
+      match found {
+        Some(_) => { return None; },
+        None => {},
+      }
+      found = Some(lo);
+      found_end = end;
     }
     lo = hi + 1;
   }
   match found {
-    Some(s) => {
-      if !(s.a <= s.b && s.b <= len(text)) { return None; }
+    Some(at) => {
+      if !(at <= found_end && found_end <= len(text)) { return None; }
+      let line: ref str = js_trimmed(range(text, at, found_end));
       let mut p: usize = 0;
-      if starts(text, s.a, "ssh-") { p = 4; } else if starts(text, s.a, "ecdsa-") { p = 6; } else if starts(text, s.a, "sk-") { p = 3; } else { return None; }
-      let mut k: usize = s.a + p;
-      while k < s.b
-        invariant s.b <= len(text)
-        decreases s.b - k
+      if starts(line, 0, "ssh-") { p = 4; } else if starts(line, 0, "ecdsa-") { p = 6; } else if starts(line, 0, "sk-") { p = 3; } else { return None; }
+      let mut k: usize = p;
+      while k < len(line)
+        decreases len(line) - i64(k)
       {
-        if space_in(text, k, s.b) > 0 { return Some(own_range(text, s.a, s.b)); }
+        if space_at(line, k) > 0 { return Some(string_from(line)); }
         k = k + 1;
       }
       return None;
