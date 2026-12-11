@@ -839,10 +839,10 @@ fn pruv_sub(a: i64, b: i64) -> i64 { match a.checked_sub(b) { Some(v) => v, None
 fn pruv_mul(a: i64, b: i64) -> i64 { match a.checked_mul(b) { Some(v) => v, None => pruv_ovf("overflow in *") } }
 #[allow(dead_code)]
 #[inline]
-fn pruv_div(a: i64, b: i64) -> i64 { if b > 0 && a >= 0 { a / b } else { pruv_ovf("division outside domain: need divisor > 0 and dividend >= 0") } }
+fn pruv_div(a: i64, b: i64) -> i64 { a.checked_div(b).unwrap_or_else(|| pruv_ovf("division outside domain")) }
 #[allow(dead_code)]
 #[inline]
-fn pruv_rem(a: i64, b: i64) -> i64 { if b > 0 && a >= 0 { a % b } else { pruv_ovf("division outside domain: need divisor > 0 and dividend >= 0") } }
+fn pruv_rem(a: i64, b: i64) -> i64 { a.checked_rem(b).unwrap_or_else(|| pruv_ovf("division outside domain")) }
 #[allow(dead_code)]
 #[inline]
 fn pruv_neg(a: i64) -> i64 { match a.checked_neg() { Some(v) => v, None => pruv_ovf("overflow in unary -") } }
@@ -1367,7 +1367,7 @@ fn elem_of(e: &Expr) -> &'static str {
 
 /// Checked integer operation and its runtime failure message.
 fn safe_arith(op: &str) -> Option<(&'static str, &'static str)> {
-    const DIV_DOMAIN: &str = "division outside domain: need divisor > 0 and dividend >= 0";
+    const DIV_DOMAIN: &str = "division outside domain";
     match op {
         "+" => Some(("add", "overflow in +")),
         "-" => Some(("sub", "overflow in -")),
@@ -1379,13 +1379,6 @@ fn safe_arith(op: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn safe_small_int_helper(ty: &str, method: &str, message: &str) -> String {
-    // P3: a signed width also needs the Pruv division domain (dividend >= 0), which checked_div does not test
-    if crate::intwidth::of(ty).is_some_and(|w| w.signed) && matches!(method, "div" | "rem") {
-        let op = if method == "div" { "/" } else { "%" };
-        return format!(
-            "#[inline]\nfn pruv_{method}_{ty}(a: {ty}, b: {ty}) -> {ty} {{ if a < 0 || b <= 0 {{ pruv_ovf({message:?}) }} a {op} b }}\n"
-        );
-    }
     format!(
         "#[inline]\nfn pruv_{method}_{ty}(a: {ty}, b: {ty}) -> {ty} {{ a.checked_{method}(b).unwrap_or_else(|| pruv_ovf({message:?})) }}\n"
     )
@@ -1522,6 +1515,7 @@ fn f64_method(n: &str, a: &[String]) -> Option<String> {
         "f64_abs" => format!("({}).abs()", at(0)),
         "f64_fract" => format!("({}).fract()", at(0)),
         // LG-20: JS Math.floor / Math.round (ties toward +inf, a zero result keeps the sign of x)
+        "pruv_round_away" => format!("({}).round()", at(0)),
         "f64_ceil" => format!("({}).ceil()", at(0)),
         "f64_floor" => format!("({}).floor()", at(0)),
         "f64_round" => format!("{{ let pruv_rx: f64 = {}; let pruv_rr = pruv_rx.floor(); \
@@ -5723,7 +5717,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             Stmt::Let(x) if self.small_o.as_deref() == Some(x.name.as_str()) => {
                 let (n0, v0) = match &x.value {
                     Expr::Call(c) if c.args.len() == 2 => {
-                        let n0 = self.e(&c.args[0])?;
+                        let n0 = self.idx_i64(&c.args[0])?;
                         let v0 = self.e(&c.args[1])?;
                         (n0, v0)
                     }
@@ -6000,9 +5994,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 }
             }
             Stmt::IndexAssign(x) => {
+                let elem = self.vars.get(&x.name).and_then(|t| array_elem_name(t)).unwrap_or("i64");
+                if self.verified && expr_ty(&x.index).as_deref() == Some("usize") && matches!(elem, "u8" | "u16") {
+                    let index = self.e(&x.index)?;
+                    let value = match &x.value {
+                        Expr::IntLit(lit) => format!("{}{elem}", lit.value),
+                        other => format!("({}) as {elem}", self.e(other)?),
+                    };
+                    self.emit(ind, &format!("{{ let pruv_i = {index}; let pruv_v = {value}; unsafe {{ *{}.get_unchecked_mut(pruv_i) = pruv_v; }} }}", x.name));
+                    return Ok(());
+                }
                 let i = self.idx_i64(&x.index)?;
                 let v = self.e(&x.value)?;
-                let elem = self.vars.get(&x.name).and_then(|t| array_elem_name(t)).unwrap_or("i64");
                 let is_bool = self.vars.get(&x.name).map(|t| t.as_str()) == Some("array_bool"); // G2 A5
                 if is_bool {
                     if self.verified {
@@ -8010,7 +8013,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 if n == "alloc" {
                     let elem = x.ty.as_deref().and_then(array_elem_name).unwrap_or("i64");
                     if !self.verified {
-                        let n0 = self.e(arg(a, 0)?)?;
+                        let n0 = self.idx_i64(arg(a, 0)?)?;
                         let v0 = self.e(arg(a, 1)?)?;
                         if elem == "f64" {
                             // P18a-3: inline, so the shared prelude (and every golden) stays unchanged
@@ -8025,6 +8028,15 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     // Source order: n first, v later (vec![v; n] evaluates v first)
                     let n0 = self.e(arg(a, 0)?)?;
                     let v0 = self.e(arg(a, 1)?)?;
+                    if expr_ty(&a[0]).as_deref() == Some("usize") {
+                        let layout = if elem == "i64" { self.layout(e) } else { elem };
+                        let fill = match &a[1] {
+                            Expr::IntLit(lit) => format!("{}{layout}", lit.value),
+                            _ if matches!(layout, "bool" | "f64" | "i64") => v0,
+                            _ => format!("({v0}) as {layout}"),
+                        };
+                        return Ok(format!("{{ let pruv_n: usize = {n0}; vec![{fill}; pruv_n] }}"));
+                    }
                     if matches!(elem, "bool" | "f64") {
                         return Ok(format!(
                             "{{ let pruv_n: i64 = {}; let pruv_v: {elem} = {}; vec![pruv_v; pruv_n as usize] }}",
@@ -8280,6 +8292,33 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     }
                     return Ok(format!("{{ let pruv_v: {vty} = {value}; {check}{place}.push({elem}) }}"));
                 }
+                if n == "pruv_div_ceil" {
+                    let ty = x.ty.as_deref().ok_or("missing div_ceil type")?;
+                    let (lhs, rhs) = (self.e(&a[0])?, self.e(&a[1])?);
+                    return Ok(if self.verified { format!("({lhs}).div_ceil({rhs})") } else {
+                        format!("{{ let a: {ty} = {lhs}; let b: {ty} = {rhs}; if b == 0 {{ pruv_ovf(\"division outside domain\") }} a.div_ceil(b) }}")
+                    });
+                }
+                if matches!(n, "pruv_slice_sum" | "pruv_slice_count") {
+                    let place = self.e(&a[0])?;
+                    if n == "pruv_slice_count" { return Ok(format!("({place}).iter().count()")); }
+                    if !self.verified {
+                        return Ok(format!("({place}).iter().fold(0i64, |acc, &item| pruv_add(acc, item as i64))"));
+                    }
+                    if self.layout(&a[0]) != "i64" {
+                        return Ok(format!("({place}).iter().map(|&item| item as i64).sum::<i64>()"));
+                    }
+                    return Ok(format!("({place}).iter().sum::<i64>()"));
+                }
+                if matches!(n, "pruv_starts_with" | "pruv_ends_with") {
+                    let op = n.trim_start_matches("pruv_");
+                    let text = self.borrowed_value(&a[0])?;
+                    let pattern = self.borrowed_value(&a[1])?;
+                    return Ok(format!("({text}).{op}(&({pattern})[..])"));
+                }
+                if n == "pruv_utf16_count" {
+                    return Ok(format!("({}).encode_utf16().count()", self.borrowed_value(&a[0])?));
+                }
                 if n == "pruv_lines_count" {
                     return Ok(format!("({}).lines().count()", self.borrowed_value(arg(a, 0)?)?));
                 }
@@ -8301,6 +8340,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     };
                     let name = self.e(&dst.expr)?;
                     return Ok(format!("{name}.sort_unstable()"));
+                }
+                if n == "pruv_copy_slices" {
+                    let Expr::InoutArg(dst) = &a[0] else { return Err("expected copy destination".into()); };
+                    let target = self.e(&dst.expr)?;
+                    let src = self.e(&a[3])?;
+                    let (lo, hi) = (self.e(&a[1])?, self.e(&a[2])?);
+                    let (start, end) = (self.e(&a[4])?, self.e(&a[5])?);
+                    return Ok(format!("({target})[{lo}..{hi}].copy_from_slice(&({src})[{start}..{end}])"));
                 }
                 if matches!(n, "copy_range" | "copy_within") {
                     // L-copy-range: dst[i..i+n].copy_from_slice(&src[j..j+n]); i, src, j, n bound once in source order

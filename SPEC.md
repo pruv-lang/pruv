@@ -98,7 +98,7 @@ it can never be silently dropped.
 
 ## 5. Expressions
 - Literals `123`, `true`, `false`; variables; `f(a, b)`; `a[i]`; `len(a)` (i64).
-- Arithmetic `+ - * / %` on i64. `/` and `%` require proving divisor `> 0` and dividend `>= 0`.
+- Arithmetic `+ - * / %` on i64. `/` and `%` require a nonzero divisor and exclude the overflow pair (minimum, -1).
 - Bitwise `& | ^ << >>` and unary `~` on i64.
 - Comparison `== != < <= > >=` (i64, and `== !=` on bool). In contracts `== !=` also work on Option/Result.
   Arrays can never be compared with `==`; compare `len` and elements with `forall`.
@@ -5534,8 +5534,10 @@ read by the checker, the verifier and both backends.
   accepted where the context type is `u64`/`usize`, `i64(x)` of such a value must be proven `<= i64::MAX`
   (`verify/cast_range`), and `print` writes it unsigned. A contract may also cast between two 64-bit types
   (`i64`, `u64`, `usize`, `isize`), since contract values are unbounded integers and nothing is truncated; other
-  narrowing casts in a contract follow R-6p-5f. Signed `/` and `%` need a proven non-negative dividend and a
-  positive divisor (`verify/div`), so Pruv never depends on truncating versus flooring division. Binary bit operations
+  narrowing casts in a contract follow R-6p-5f. Signed code division truncates toward zero and the remainder has the dividend's sign. Both operations
+  require a nonzero divisor and exclude the width's minimum divided by -1 (`verify/div`). Contract arithmetic retains
+  mathematical Euclidean division. Unsigned `n.div_ceil(d)` computes the least integer whose product with nonzero
+  `d` is at least `n`, including when `n + d - 1` would overflow. Binary bit operations
   follow R-6p-20. The existing restrictions on unary `-` and `!` still apply. **Indexes:** an array index
   (`a[i]` read or write on `[i64]`, `[u8]`, `[u16]` or `[bool]`) may be `i64` or any unsigned width
   (`u8 u16 u32 u64 usize`); the verifier proves `0 <= i < len(a)` as for `i64`. `len(a)` defaults to `i64` and keeps the
@@ -6314,6 +6316,14 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   `Vec<String>`. Each `word` borrows the current string as a read-only text view for that iteration.
   The loop keeps the vector borrowed. [Runtime](tests/spec/lang39_word_iter.pruv),
   [mutating the vector](tests/must_reject/lang39_word_iter_mutate.pruv).
+  Borrowed slices support `P.iter().count()` (the length as usize). For an i64 slice, `P.iter().sum()` is its
+  mathematical sum when all elements are proved nonnegative and the sum fits i64. An overflowing reduction is rejected.
+  Borrowed text supports UTF-8 byte prefix and suffix tests with `starts_with` and `ends_with`.
+  `s.encode_utf16().count()` returns a usize between zero and the UTF-8 byte length, zero exactly for empty text.
+  Slice-pair copy `dst[i..end].copy_from_slice(&src[j..limit]);` takes distinct named integer slices and usize
+  endpoints. Both half-open ranges must be in bounds and equal in length. Array allocation accepts a usize length
+  under the existing length obligation. On f64, `x.round()` rounds halfway cases away from zero. Conversion of
+  the rounded value to i64 retains the finite range obligation. [Runtime and proof examples](tests/spec/lang43_values.pruv).
   In a value expression, `P.iter().position(predicate)` returns the index of the first match as
   `Option<usize>`. A present index is strictly below `len(P)`. `all` returns true when every
   element passes, including an empty input. `any` returns true when at least one element passes.
@@ -6672,9 +6682,8 @@ fn is_digit(c: char) -> bool
 - R-6t-3 **Constants.** `const NAME: T = expr;` at module level declares a constant of an integer width, `char`, or `f64`
   (`type/const_type` for other types, including bool). For integer and character constants the compiler evaluates `expr` at compile time from literals,
   other constants (in any order; a cycle is `type/const_expr`), `+ - * / %`, unary `-` and int-width or char
-  conversions; anything else is `type/const_expr`. `/` and `%` take the run-time domain (section 7: dividend >= 0,
-  divisor > 0, so Euclidean and Rust's truncating results agree): a zero divisor is `type/const_div_zero` and a
-  negative operand is `type/const_expr`. Every value is checked against the type it has: the operands and result of an
+  conversions; anything else is `type/const_expr`. `/` and `%` take the run-time domain (section 7: truncate toward zero and exclude the overflow pair): a zero divisor is `type/const_div_zero` and a
+  minimum divided by -1 is `type/const_range`. Every value is checked against the type it has: the operands and result of an
   arithmetic step against `T`, the operand of a conversion against its own type and the result against the target
   (`type/const_range`). An operand of another type, or an integer literal as a char constant, is `type/const_type`. A use of the name is the value, so the verifier knows it exactly. A parameter, local, binder,
   `for` binder, function or field named like a constant, or a second constant of the same name, is `parse/const_shadow`. A constant name is upper case (`A-Z`, digits, `_`, starting with a letter), as in Rust style; any other name, `result` included, is `parse/const_name`. A constant is an ordinary typed operand: `1 + N` with `N: u8` is `u8`, `0..N` is a range and `a[N]` an index. Constants
@@ -7908,7 +7917,7 @@ docs/RUST_PARITY_SPEC.md section 17.
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.
 2. Every `+ - * unary-` in code: result within i64 range.
-3. `/ %`: divisor > 0, dividend >= 0. `alloc(n, v)`: 0 <= n <= 2^40.
+3. `/ %`: nonzero divisor and representable quotient. `alloc(n, v)`: 0 <= n <= 2^40.
 4. Callee `requires` at each call; `ensures` at each return; `assert`s.
 5. Loop invariants hold on entry and are preserved on every back edge (the end of the body and each `continue`);
    `decreases` is >= 0 at each iteration start and strictly decreases on every back edge (R-6r-1).
@@ -7979,7 +7988,7 @@ bitwise operators reports `pruv: requires undefined: argument outside i64 in &` 
 `pruv: requires undefined: overflow in <<`, according to which domain check fails.
 
 `--no-verify` emits safe mode: no proof exists, so indexing and arithmetic are checked (panic on out-of-range index
-or i64 overflow), and `/` `%` use the verifier's domain (divisor > 0 and dividend >= 0, otherwise panic).
+or i64 overflow), and `/` `%` use the verifier's domain (nonzero divisor and representable quotient, otherwise panic).
 `--trust-callers` makes the public entry skip the `requires` checks (for benchmarking; callers must be trusted).
 It never skips the length bound below.
 `--contract-budget N` (`1..2**62`, default `2^30`) sets the per-call quantifier and aggregate iteration budget of the

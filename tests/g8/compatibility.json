@@ -88,5 +88,9 @@
     "legacy/llvm/safe": "b7450a71a9268f5540d30f2fc35e94a42bafb07877270a3f118d38ee797f7cc6",
     "modules/llvm/default": "b7450a71a9268f5540d30f2fc35e94a42bafb07877270a3f118d38ee797f7cc6",
     "modules/llvm/safe": "b7450a71a9268f5540d30f2fc35e94a42bafb07877270a3f118d38ee797f7cc6"
+  },
+  "rs_safe_output": {
+    "legacy/rust/safe": "ede5091c8ea603dd8b3c10cf153abf700a0e910f87636e433f002a92dbdeaa2c",
+    "modules/rust/safe": "b848df1530e814dacfe50c5f2c9d9c657c31c62f895f8ee7ed0ef1ad60f99f04"
   }
 }

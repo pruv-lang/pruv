@@ -224,7 +224,7 @@ then.1:
   %t3 = insertvalue { i1, i64 } %t2, i64 1, 1
   ret { i1, i64 } %t3
 endif.2:
-  %t4 = udiv i64 %p.a, %p.b
+  %t4 = sdiv i64 %p.a, %p.b
   %t5 = insertvalue { i1, i64 } undef, i1 true, 0
   %t6 = insertvalue { i1, i64 } %t5, i64 %t4, 1
   ret { i1, i64 } %t6

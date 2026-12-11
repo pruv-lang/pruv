@@ -1,0 +1,38 @@
+// spec: R-6q-4 R-6p-5 R-6q-6c R-5-1 R-6z1-4 accept
+pub fn stray_bytes(sizes: [i64]) -> i64
+  requires forall k in 0..len(sizes): sizes[k] >= 0
+  requires sum(k in 0..len(sizes): sizes[k]) <= 9007199254740991
+  ensures result == sum(k in 0..len(sizes): sizes[k])
+  ensures 0 <= result && result <= 9007199254740991
+  ensures len(sizes) == 0 ==> result == 0
+{
+  return sizes.iter().sum();
+}
+
+pub fn slice_count(xs: [bool]) -> usize ensures result == len(xs) { return xs.iter().count(); }
+pub fn ceil(n: u64, d: u64) -> u64 requires d != 0 { return n.div_ceil(d); }
+pub fn quotient(a: i64, b: i64) -> i64
+    requires b != 0 && (a != -9223372036854775808 || b != -1)
+{ return a / b; }
+pub fn remainder(a: i64, b: i64) -> i64
+    requires b != 0 && (a != -9223372036854775808 || b != -1)
+{ return a % b; }
+pub fn units(s: str) -> usize
+    ensures result <= len(s)
+    ensures (result == 0) == (len(s) == 0)
+{ return s.encode_utf16().count(); }
+pub fn prefix(s: str, p: str) -> bool { return s.starts_with(p); }
+pub fn suffix(s: str, p: str) -> bool { return s.ends_with(p); }
+pub fn blit(inout dst: [u8], src: [u8], i: usize, j: usize) -> ()
+    requires i + 2 <= len(dst) && j + 2 <= len(src)
+    ensures dst[i] == src[j] && dst[i + 1] == src[j + 1]
+{ dst[i..i + 2].copy_from_slice(&src[j..j + 2]); }
+pub fn bitmap(n: usize) -> [u8] ! alloc
+    requires 1 <= n && n <= 200
+    ensures len(result) == n && result[n - 1] == 255
+{
+    let mut data: [u8] = alloc(n, 0);
+    data[n - 1] = 255;
+    return move data;
+}
+pub fn rounded(x: f64) -> i64 requires -100.0 <= x && x <= 100.0 { return i64(x.round()); }

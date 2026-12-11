@@ -319,6 +319,11 @@ impl Z3 {
         // SAFETY: S1 S2.
         unsafe { self.wrap(nn(z::Z3_mk_fpa_rne(self.raw()))) }
     }
+    /// Round to nearest with ties away from zero (Rust f64::round).
+    pub fn fp_rna(&self) -> Ast {
+        // SAFETY: S1 S2.
+        unsafe { self.wrap(nn(z::Z3_mk_fpa_rna(self.raw()))) }
+    }
     /// P18a: z3py `RTZ()`, round toward zero (`as i64`, `fract`).
     pub fn fp_rtz(&self) -> Ast {
         // SAFETY: S1 S2.

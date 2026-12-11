@@ -387,18 +387,29 @@ impl Resolver<'_> {
                         }
                     }
                 }
+                if let Some(op) = c.name.strip_prefix(METHOD_CALL).filter(|op| matches!(*op, "sum" | "count")) {
+                    if let [Expr::Call(iter)] = c.args.as_slice() {
+                        if iter.name.strip_prefix(METHOD_CALL) == Some("iter") && iter.args.len() == 1
+                            && iter.targs.is_none() && c.targs.is_none()
+                            && self.value_type(&iter.args[0], scopes).is_some_and(|ty| GType::from_key(&ty).array_elem().is_some())
+                        {
+                            c.name = format!("pruv_slice_{op}");
+                            c.args[0] = iter.args[0].clone();
+                        }
+                    }
+                }
                 if c.name.strip_prefix(METHOD_CALL) == Some("count") && c.args.len() == 1 && c.targs.is_none() {
                     if let Expr::Call(lines) = &mut c.args[0] {
-                        if lines.name.strip_prefix(METHOD_CALL) == Some("lines") && lines.args.len() == 1 && lines.targs.is_none() {
+                        if matches!(lines.name.strip_prefix(METHOD_CALL), Some("lines" | "encode_utf16")) && lines.args.len() == 1 && lines.targs.is_none() {
                             self.expr(&mut lines.args[0], scopes)?;
                         }
-                        if lines.name.strip_prefix(METHOD_CALL) == Some("lines") && lines.args.len() == 1
+                        if matches!(lines.name.strip_prefix(METHOD_CALL), Some("lines" | "encode_utf16")) && lines.args.len() == 1
                             && lines.targs.is_none() && self.value_type(&lines.args[0], scopes).is_some_and(|key| {
                                 let ty = GType::from_key(&key);
                                 ty == GType::str() || ty.view_base() == Some(&GType::str()) || ty.name == "string"
                             })
                         {
-                            c.name = "pruv_lines_count".into();
+                            c.name = if lines.name.strip_prefix(METHOD_CALL) == Some("lines") { "pruv_lines_count" } else { "pruv_utf16_count" }.into();
                             c.args[0] = lines.args[0].clone();
                         }
                     }
@@ -430,10 +441,20 @@ impl Resolver<'_> {
                         return Ok(());
                     }
                     let owner = GType::from_key(&ty);
+                    if m == "round" && owner == GType::f64() && c.targs.is_none() {
+                        c.name = "pruv_round_away".into();
+                        return Ok(());
+                    }
+                    if m == "div_ceil" && owner.int_width().is_some_and(|w| !w.signed && !w.is_char()) && c.targs.is_none() {
+                        c.name = "pruv_div_ceil".into();
+                        return Ok(());
+                    }
                     if matches!(owner.name.as_str(), "str" | "String" | "string") || owner.view_base() == Some(&GType::str()) {
                         let op = match m.as_str() {
                             "replace" => Some("string_replace"),
                             "contains" => Some("string_contains_text"),
+                            "starts_with" => Some("pruv_starts_with"),
+                            "ends_with" => Some("pruv_ends_with"),
                             "trim_matches" => Some("string_trim_char"),
                             _ => None,
                         };
