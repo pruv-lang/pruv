@@ -1,1 +1,1 @@
-{"sig_equal": true, "backends": ["rust", "llvm"], "alloc_balance": true, "alloc_adopted": 2, "flags_matrix": [[]], "exit": 0, "stdout_lines": ["ok"]}
+{"sig_equal": true, "backends": ["rust", "llvm"], "alloc_balance": true, "alloc_adopted": 7, "flags_matrix": [[]], "exit": 0, "stdout_lines": ["ok"]}

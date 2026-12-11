@@ -511,6 +511,11 @@ fn vec_reserve_adapter(helper: &str, elem: &GType, checked: bool) -> String {
     )
 }
 
+fn capacity_adapter(sym: &str, table: &str) -> String {
+    fn_text(sym, "n: i64", Some("PruvH"),
+        &format!("pruv_g6_guard(|| pruv_g6_new::<{table}>(<{table}>::with_capacity(n as usize)))"))
+}
+
 /// LG-SET-1: an i64 `HashSet` is the host's `std::collections::HashSet` (hand Rust's table); one adapter per op.
 fn set_adapter(helper: &str, op: &str, k: &GType, checked: bool) -> R<String> {
     if k.to_key() != "i64" {
@@ -519,6 +524,7 @@ fn set_adapter(helper: &str, op: &str, k: &GType, checked: bool) -> R<String> {
     let set = rty_t(&GType::new("hashset", vec![k.clone()]));
     let sym = adapter_sym(helper);
     Ok(match op {
+        "set_with_capacity" => capacity_adapter(&sym, &set),
         "set_new" => fn_text(&sym, "", Some("PruvH"), &format!("pruv_g6_guard(|| pruv_g6_new::<{set}>(<{set}>::new()))")),
         "set_contains" => fn_text(&sym, "s: PruvH, k: i64", Some("i64"),
             &format!("pruv_g6_guard(|| pruv_g6_ref::<{set}>(s).contains(&k) as i64)")),
@@ -1126,6 +1132,10 @@ pub fn build_shim(
     for (name, (op, low)) in cats.iter().filter(|(_, (op, _))| op.starts_with("set_")).collect::<BTreeMap<_, _>>() {
         // the LLVM call site checks the -1 status under the same flag (foreign_requires)
         adapters.push(set_adapter(name, op, low_at(low, 0)?, foreign_checks != "off")?);
+    }
+    for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "map_with_capacity").collect::<BTreeMap<_, _>>() {
+        let map = rty_t(&GType::new("hashmap", vec![low_at(low, 0)?.clone(), low_at(low, 1)?.clone()]));
+        adapters.push(capacity_adapter(&adapter_sym(name), &map));
     }
     // LG-MAP-L (LG16-L1): the Rust backend emits `m.contains_key(&k)` inline, so the i64-key adapter is written here.
     for (name, (_, low)) in cats.iter().filter(|(_, (op, _))| op == "map_contains").collect::<BTreeMap<_, _>>() {

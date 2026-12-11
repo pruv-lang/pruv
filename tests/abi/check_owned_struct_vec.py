@@ -170,6 +170,13 @@ def check_nested_reader(work, compiler):
 
     assert "second_thread__hv_n0_" in definition("passed_whole__hv__pruv_body")
 
+    review = ROOT / "tests/runtime/gapfix36_rt_results.pruv"
+    subprocess.run([compiler, review, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "review.rs"], check=True)
+    bindings = (work / "review.rs").read_text()
+    assert "pub fn review_data(" in bindings and "pub fn log_tail(" in bindings
+    assert "MaybeUninit" in bindings.split("pub fn review_data(", 1)[1].split("pub fn", 1)[0]
+
     # Distinct arm scopes may reuse a name. The root optimization keys by name,
     # so a statement binder shadowed by a value-match binder must stay mirrored.
     shadow = work / "shadow.pruv"

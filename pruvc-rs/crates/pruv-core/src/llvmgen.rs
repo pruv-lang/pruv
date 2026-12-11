@@ -335,10 +335,16 @@ fn field_owns_storage(tt: &TypeTable, ty: &str) -> bool {
 }
 
 pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    host_record_any(tt, ty).filter(|s| native_record_result(tt, s)
-        // The legacy result accepts vectors of records, but never a vector of enums.
-        // A plain child beside such a vector can therefore use the native result ABI.
-        && (!legacy_value_child_record(tt, s) || s.fields.iter().any(|f| host_vec_enum(tt, &f.ty).is_some())))
+    host_record_any(tt, ty).filter(|s| {
+        // The flat word result does not admit a narrow counter next to an owned string.
+        if !expanded_host_record(s) && s.fields.iter().any(|f| f.ty == "string")
+            && s.fields.iter().any(|f| crate::intwidth::is_narrow(&f.ty)) {
+            return true;
+        }
+        native_record_result(tt, s) && (!legacy_value_child_record(tt, s) || s.fields.iter().any(|f|
+            host_vec_enum(tt, &f.ty).is_some() || host_vec_struct_any(tt, &f.ty).is_some()
+                && host_plain_record_vector(tt, &f.ty).is_none()))
+    })
 }
 
 /// GAPFIX-17 (LMAPPLAN114-G1): a record whose record fields all hold only plain values (no storage, no f64 at any
@@ -2594,6 +2600,7 @@ pub struct Mod {
     u16_map: bool,
     pub(crate) str_map: bool,
     /// LG-MAP-L3 (LG16-L1): String-keyed tables with owned text values (`strs`: String, `stro`: Option<String>)
+    capacity_maps: std::collections::BTreeSet<&'static str>,
     pub(crate) text_maps: std::collections::BTreeSet<&'static str>,
     /// LB6 MC: some find_byte lowers to a memchr call (declare ptr @memchr)
     pub memchr: bool,
@@ -2687,6 +2694,7 @@ impl Mod {
             memcmp: false,
             u16_map: false,
             str_map: false,
+            capacity_maps: Default::default(),
             text_maps: Default::default(),
             memchr: false,
             cttz: BTreeSet::new(),
@@ -11909,6 +11917,15 @@ impl<'a> FnGen<'a> {
         let lt = lty(elem);
         let map = match e.name.as_str() {
             "map_new" | "set_new" => self.op(format!("call ptr @pruv_{unit}_map_new()"))?,
+            "map_with_capacity" | "set_with_capacity" => {
+                let cap = self.ev(arg(&e.args, 0)?, false)?.a;
+                if !self.verified {
+                    let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
+                    self.guard(&valid, Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()), false)?;
+                }
+                self.m.capacity_maps.insert(unit);
+                self.op(format!("call ptr @pruv_{unit}_map_with_capacity(i64 {cap})"))?
+            }
             // LG-MAP-L (LG16-L1): `m.contains_key(k)` is the same find as `s.contains(k)`
             "set_contains" | "map_contains" => {
                 let (_, node) = self.native_map_lookup(e)?;
@@ -12088,7 +12105,7 @@ impl<'a> FnGen<'a> {
                 _ => x,
             };
             let mut v = self.ev(x, p.take)?;
-            if n == "vec_get" && p.ty == crate::gtype::GType::i64() {
+            if n == "vec_get" && p.ty == crate::gtype::GType::i64() || matches!(n, "map_with_capacity" | "set_with_capacity") {
                 v = self.index_word(v)?;
             }
             if n == "map_insert" && v.k == Kind::Agg {
@@ -12097,13 +12114,18 @@ impl<'a> FnGen<'a> {
                 args.extend(self.g6_arg(&v)?);
             }
         }
+        if matches!(n, "map_with_capacity" | "set_with_capacity") && !self.verified {
+            let cap = &args[0].1;
+            let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
+            self.guard(&valid, Fail::RequiresFreed(n.into(), "0 <= n && n <= 2^40".into()), false)?;
+        }
         if matches!(n, "vec_reserve" | "vec_clear") {
             self.g6_call(&sym, "void", &args)?;
             return Ok(V::unit());
         }
         if matches!(
             n,
-            "vec_new" | "map_new" | "set_new" | "vec_push" | "map_insert"
+            "vec_new" | "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" | "vec_push" | "map_insert"
                 | "file_open_read" | "file_create" | "file_read_all" | "file_write_str" | "file_write_bytes"
                 | "proc_args_new" | "proc_args_push" | "proc_spawn" | "proc_spawn_env" | "proc_spawn_quiet" | "proc_spawn_env_quiet" | "proc_write_str" | "proc_write_bytes"
                 | "proc_close_stdin" | "proc_read" | "proc_read_all"
@@ -15178,7 +15200,7 @@ fn native_map_unit(ty: &str) -> &'static str {
 
 fn native_map_call_ty(call: &Call) -> Option<&str> {
     let ty = match call.name.as_str() {
-        "map_new" | "set_new" => call.ty.as_deref()?,
+        "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" => call.ty.as_deref()?,
         "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "map_contains" | "set_insert" | "set_contains" | "set_remove" => native_vec_call_ty(call)?,
         _ => return None,
     };
@@ -15187,7 +15209,7 @@ fn native_map_call_ty(call: &Call) -> Option<&str> {
 
 fn native_map_call(call: &Call) -> Option<&str> {
     match call.name.as_str() {
-        "map_new" | "set_new" => native_map_value(call.ty.as_deref()?),
+        "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" => native_map_value(call.ty.as_deref()?),
         "map_insert" | "map_get" | "map_get_mut" | "map_remove" | "map_contains" | "set_insert" | "set_contains" | "set_remove" => {
             native_map_value(native_vec_call_ty(call)?)
         }
@@ -15262,6 +15284,35 @@ fn native_map_ir(unit: &str, src: &str) -> String {
         .replace("udiv i64 %offset, 40", &format!("udiv i64 %offset, {}", words * 8))
         + &free.replace("UNIT", unit)
 }
+
+// A fresh table needs no rehash. Use the same load threshold as insert, including the small-table case.
+const MAP_CAPACITY_IR: &str = "
+define internal ptr @pruv_UNIT_map_with_capacity(i64 %n) {
+entry:
+  %map = call ptr @pruv_UNIT_map_new()
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %done, label %size
+size:
+  %slots = phi i64 [ 8, %entry ], [ %double, %more ]
+  %limit = call i64 @pruv_UNIT_map_limit(i64 %slots)
+  %short = icmp ult i64 %limit, %n
+  br i1 %short, label %more, label %alloc
+more:
+  %double = shl i64 %slots, 1
+  br label %size
+alloc:
+  %end = getelementptr %pruv_UNIT_entry, ptr null, i64 %slots
+  %bytes = ptrtoint ptr %end to i64
+  %table = call ptr @pruv_raw_alloc_zeroed_v3(i64 %bytes, i64 1, i64 8)
+  %countp = getelementptr %pruv_UNIT_map, ptr %map, i32 0, i32 1
+  store i64 %slots, ptr %countp
+  %tablep = getelementptr %pruv_UNIT_map, ptr %map, i32 0, i32 2
+  store ptr %table, ptr %tablep
+  br label %done
+done:
+  ret ptr %map
+}
+";
 
 const TEXT_VALUE_FREE: &str = "
 define internal void @pruv_UNIT_value_free(ptr %value) {
@@ -15983,7 +16034,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     }
                     if !funcs.contains_key(c.name.as_str()) && crate::foreign::is_catalog(&c.name) && !crate::foreign::is_catalog_contract_only(&c.name) {
                         if let Some(inst) = &c.inst {
-                            let compound_map = matches!(c.name.as_str(), "map_new" | "map_get" | "map_insert" | "map_contains")
+                            let compound_map = matches!(c.name.as_str(), "map_new" | "map_with_capacity" | "map_get" | "map_insert" | "map_contains")
                                 && compound_f64_map(&inst.args, &map_records);
                             if !compound_map && native_map_call(c).is_none() && !inst.args.iter().all(|a| g6_scalar(&a.to_key())) {
                                 bad.push((c.line, c.col));
@@ -17931,6 +17982,9 @@ fn gen_llvm_body(
     }
     for unit in &m.text_maps {
         ir.push_str(&native_map_ir(unit, U16_MAP_IR));
+    }
+    for unit in &m.capacity_maps {
+        ir.push_str(&MAP_CAPACITY_IR.replace("UNIT", unit));
     }
     let native_maps = m.u16_map || m.str_map || !m.text_maps.is_empty() || is_g6 && uses_native_map(prog);
     let mut shim = if is_g6 && (!m.g6_decls.is_empty() || m.g6_bridge || vec_elems.is_empty() && !native_maps && !m.f64_text) {

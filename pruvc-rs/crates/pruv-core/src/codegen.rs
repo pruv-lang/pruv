@@ -5788,7 +5788,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             Stmt::Let(x) if crate::borrowed::key_table(x) => {
                 let ty = Self::key_table_rty(&x.ty, "&str");
-                let value = if matches!(&x.value, Expr::Call(c) if crate::borrowed::key_call(c)) {
+                let value = if matches!(&x.value, Expr::Call(c) if crate::borrowed::key_call(c) && matches!(c.name.as_str(), "map_new" | "set_new")) {
                     "::std::default::Default::default()".into()
                 } else { self.e(&x.value)? };
                 let mutable = if x.mutable { "mut " } else { "" };
@@ -6839,10 +6839,17 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let key = self.borrowed_map_key(&x.args[1])?;
             return Ok(format!("({map}).get({key}).copied()"));
         }
-        if x.name == "vec_with_capacity" || x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
+        if matches!(x.name.as_str(), "vec_with_capacity" | "map_with_capacity" | "set_with_capacity") || x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let n = self.e(&x.args[0])?;
-            let constructor = if x.name == "vec_with_capacity" { format!("::std::vec::Vec::<{}>::with_capacity", rty_g(&low[0], false)) } else { "::std::string::String::with_capacity".into() };
+            let constructor = match x.name.as_str() {
+                "vec_with_capacity" => format!("::std::vec::Vec::<{}>::with_capacity", rty_g(&low[0], false)),
+                "map_with_capacity" | "set_with_capacity" if crate::borrowed::key_call(x) =>
+                    if x.name == "map_with_capacity" { "::std::collections::HashMap::with_capacity".into() } else { "::std::collections::HashSet::with_capacity".into() },
+                "map_with_capacity" => format!("::std::collections::HashMap::<{}, {}>::with_capacity", rty_g(&low[0], false), rty_g(&low[1], false)),
+                "set_with_capacity" => format!("::std::collections::HashSet::<{}>::with_capacity", rty_g(&low[0], false)),
+                _ => "::std::string::String::with_capacity".into(),
+            };
             if self.verified { return Ok(format!("{constructor}({n})")); }
             return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("{}", "0 <= n && n <= 2^40"); }} {constructor}(n) }}"#, x.name));
         }

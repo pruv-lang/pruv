@@ -2,3 +2,19 @@
 pub fn make(n: usize) -> Vec<i64> ! alloc requires n <= 4 {
   return vec_with_capacity::<i64>(n);
 }
+
+pub fn has_text(q: str, n: usize) -> bool ! alloc requires n <= 128 {
+    let mut keys: HashSet<ref str> = set_with_capacity::<ref str>(n);
+    let mut counts: HashMap<ref str, i64> = map_with_capacity::<ref str, i64>(n);
+    let added: bool = set_insert::<ref str>(inout keys, q);
+    counts = map_insert::<ref str, i64>(move counts, q, 7);
+    return added && set_contains::<ref str>(keys, q) && map_contains::<ref str, i64>(counts, q);
+}
+
+pub fn has_number(k: i64, n: usize) -> bool ! alloc requires n <= 128 {
+    let mut keys: HashSet<i64> = set_with_capacity::<i64>(n);
+    let mut counts: HashMap<i64, i64> = map_with_capacity::<i64, i64>(n);
+    let added: bool = set_insert::<i64>(inout keys, k);
+    counts = map_insert::<i64, i64>(move counts, k, 7);
+    return added && set_contains::<i64>(keys, k) && map_contains::<i64, i64>(counts, k);
+}

@@ -624,7 +624,7 @@ fn check_tables(body: &[Stmt], names: &mut HashMap<String, TableBinding>, f: &Fu
             }
             Stmt::Let(l) if key_table(l) => {
                 let Expr::Call(c) = &l.value else { return Err(escape()); };
-                if !(table_args(c, &l.ty) && matches!(c.name.as_str(), "map_new" | "set_new") && !funcs.contains_key(c.name.as_str())
+                if !(table_args(c, &l.ty) && matches!(c.name.as_str(), "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity") && !funcs.contains_key(c.name.as_str())
                     || funcs.get(c.name.as_str()).is_some_and(|g| g.borrowed_result && g.ret == l.ty)) {
                     return Err(signature(c.line, c.col));
                 }

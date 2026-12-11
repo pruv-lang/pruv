@@ -14,3 +14,30 @@ pub fn scores(cell: usize, score: f64) -> Vec<Score> ! alloc {
     result_rows = vec_push::<Score>(move result_rows, Score { cell: cell, score: score });
     return move result_rows;
 }
+
+pub struct Counts { pass: usize, fail: usize, pending: usize }
+pub struct Check { name: String, job_id: Option<String> }
+pub struct Review { url: String, folder: Option<String>, checks: Vec<Check>, counts: Counts }
+pub struct Tail { text: String, dropped: usize }
+
+pub fn review(found: bool, count: usize) -> Option<Review> ! alloc {
+    if !found { return None; }
+    return Some(review_data(count));
+}
+
+pub fn review_data(count: usize) -> Review ! alloc {
+    let mut checks: Vec<Check> = vec_new::<Check>();
+    checks = vec_push::<Check>(move checks, Check { name: string_from("build"), job_id: Some(string_from("job")) });
+    return Review { url: string_from("url"), folder: None, checks: move checks,
+        counts: Counts { pass: count, fail: 2, pending: 3 } };
+}
+
+pub fn log_tail(s: str, count: usize) -> Tail ! alloc {
+    return Tail { text: string_from(s), dropped: count };
+}
+
+pub struct Topics { ids: Vec<String>, tail: i64 }
+pub struct View { topics: Topics, extras: Vec<String> }
+pub fn topic_count(v: View) -> usize {
+    return len(v.topics.ids);
+}

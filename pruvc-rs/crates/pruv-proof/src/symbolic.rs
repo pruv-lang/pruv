@@ -6730,14 +6730,14 @@ impl<'a> FnVerifier<'a> {
             return Ok(res);
         }
         match n {
-            "vec_new" | "vec_with_capacity" | "string_new" | "map_new" | "set_new" => {
-                if n == "vec_with_capacity" && code {
+            "vec_new" | "vec_with_capacity" | "string_new" | "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity" => {
+                if matches!(n, "vec_with_capacity" | "map_with_capacity" | "set_with_capacity") && code {
                     let cap = argv(0)?.try_ast()?;
                     self.prove_core(st, g, &z.and(&[cap.ge_i(0), cap.le_i(MAX_LEN)]), pos(e), "call_requires", &what, None);
                 }
                 let rt = rty.clone().ok_or_else(|| "fresh: None".to_string())?;
                 let r = self.try_fresh(n, &rt)?;
-                if matches!(n, "map_new" | "set_new") {
+                if matches!(n, "map_new" | "set_new" | "map_with_capacity" | "set_with_capacity") {
                     let r = r.try_map()?.clone();
                     let ksort = self.model.map_key_sort(&r.kty)?;
                     let kt = z.const_array(&ksort, &z.bool_val(false));
