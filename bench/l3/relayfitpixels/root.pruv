@@ -1,0 +1,13 @@
+pub fn fit_scale(width: f64, height: f64, source_width: f64, source_height: f64) -> f64
+    ensures !f64_is_nan(f64_min(width / source_width, height / source_height)) ==>
+        result == f64_min(width / source_width, height / source_height)
+    ensures f64_is_nan(f64_min(width / source_width, height / source_height)) ==> f64_is_nan(result)
+{
+    return f64_min(width / source_width, height / source_height);
+}
+
+pub fn fit_extent(source: f64, scale: f64) -> f64
+    ensures result == f64_max(f64_floor(source * scale), 1.0)
+{
+    return f64_max(f64_floor(source * scale), 1.0);
+}
