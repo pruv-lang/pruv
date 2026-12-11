@@ -1,0 +1,9 @@
+pub fn remaining_delay(until: f64, now: f64, started: f64) -> f64
+    ensures !f64_is_nan(until - (now - started)) ==>
+        f64_to_bits(result) == f64_to_bits(
+            if until - (now - started) <= 0.0 { 0.0 } else { until - (now - started) })
+    ensures f64_is_nan(until - (now - started)) ==> f64_is_nan(result)
+{
+    let remaining: f64 = until - (now - started);
+    return if remaining <= 0.0 { 0.0 } else { remaining };
+}
