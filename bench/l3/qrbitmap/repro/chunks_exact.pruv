@@ -1,0 +1,10 @@
+// A four-byte borrowed group is the unit of iteration in the hand function.
+pub fn first_blue(bitmap: [u8]) -> i64
+  requires len(bitmap) >= 4
+  ensures result == bitmap[0]
+{
+    for pixel in bitmap.chunks_exact(4) {
+        return pixel[0];
+    }
+    return 0;
+}

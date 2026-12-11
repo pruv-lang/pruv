@@ -1,0 +1,6 @@
+// Isolate the native byte-slice entry from the unsupported group iterator.
+pub fn byte_length(bitmap: [u8]) -> usize
+  ensures result == usize(len(bitmap))
+{
+    return usize(len(bitmap));
+}
