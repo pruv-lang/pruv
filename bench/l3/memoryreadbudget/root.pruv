@@ -1,0 +1,7 @@
+pub fn projected_read(used: usize, stat_bytes: usize) -> usize
+    requires used <= 8388608
+    requires stat_bytes <= 262144
+    ensures result == used + stat_bytes
+{
+    return used + stat_bytes;
+}
