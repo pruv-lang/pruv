@@ -485,8 +485,8 @@ impl IterMut<'_> {
 
 /// P7: the closed evaluator of module constants.
 struct ConstEval<'a> {
-    decls: &'a [(Tok, &'static intwidth::IntWidth, Expr)],
-    vals: HashMap<String, i128>,
+    decls: &'a [(Tok, String, Expr)],
+    vals: HashMap<String, String>,
     busy: Vec<String>,
 }
 
@@ -495,20 +495,55 @@ impl<'a> ConstEval<'a> {
         PruvError::new("type", e.line(), e.col(), code, msg, fix)
     }
 
-    fn value_of(&mut self, k: usize) -> R<i128> {
+    fn value_of(&mut self, k: usize) -> R<String> {
         let (n, w, e) = &self.decls[k];
         if let Some(v) = self.vals.get(&n.val) {
-            return Ok(*v);
+            return Ok(v.clone());
         }
         if self.busy.contains(&n.val) {
             return Err(PruvError::new("type", n.line, n.col, "const_expr",
                 format!("constant {} depends on itself", repr_str(&n.val)), "break the cycle"));
         }
         self.busy.push(n.val.clone());
-        let v = self.eval(e, w)?;
+        let v = if w == "f64" {
+            format!("{:?}", self.float(e)?)
+        } else {
+            self.eval(e, intwidth::of(w).expect("validated constant width"))?.to_string()
+        };
         self.busy.pop();
-        self.vals.insert(n.val.clone(), v);
+        self.vals.insert(n.val.clone(), v.clone());
         Ok(v)
+    }
+
+    fn float(&mut self, e: &Expr) -> R<f64> {
+        match e {
+            Expr::IntLit(l) if l.ty.as_deref() == Some("f64") => l.value.parse().map_err(|_| {
+                Self::fail(e, "const_expr", "invalid f64 constant".into(), "")
+            }),
+            Expr::Var(x) => {
+                let k = self.decls.iter().position(|d| d.0.val == x.name).ok_or_else(||
+                    Self::fail(e, "const_expr", format!("{} is not a constant", repr_str(&x.name)), ""))?;
+                if self.decls[k].1 != "f64" {
+                    return Err(Self::fail(e, "const_type", format!("expected f64, found {}", self.decls[k].1), ""));
+                }
+                Ok(self.value_of(k)?.parse().expect("evaluated f64 constant"))
+            }
+            Expr::Unary(u) if u.op == "-" => Ok(-self.float(&u.operand)?),
+            Expr::Binary(b) if matches!(b.op.as_str(), "+" | "-" | "*" | "/") => {
+                let l = self.float(&b.left)?;
+                let r = self.float(&b.right)?;
+                Ok(match b.op.as_str() { "+" => l + r, "-" => l - r, "*" => l * r, _ => l / r })
+            }
+            Expr::Call(c) if c.name == "f64" && c.args.len() == 1 && c.targs.is_none() => {
+                let src = self.ty_of(&c.args[0]).unwrap_or(&intwidth::I64);
+                if src.is_char() {
+                    return Err(Self::fail(e, "const_type", "cannot convert char to f64".into(), ""));
+                }
+                Ok(self.eval(&c.args[0], src)? as f64)
+            }
+            Expr::IntLit(_) | Expr::BoolLit(_) => Err(Self::fail(e, "const_type", "expected an f64 literal".into(), "")),
+            _ => Err(Self::fail(e, "const_expr", "this expression cannot be evaluated at compile time".into(), "")),
+        }
     }
 
     /// The type an expression has on its own; None for an untyped integer literal.
@@ -521,7 +556,7 @@ impl<'a> ConstEval<'a> {
                 LitKind::Const(_) => l.ty.as_deref().and_then(intwidth::of),
                 _ => None,
             },
-            Expr::Var(x) => self.decls.iter().find(|d| d.0.val == x.name).map(|d| d.1),
+            Expr::Var(x) => self.decls.iter().find(|d| d.0.val == x.name).and_then(|d| intwidth::of(&d.1)),
             Expr::Call(c) if c.args.len() == 1 && c.targs.is_none() => intwidth::of(&c.name),
             Expr::Unary(u) => self.ty_of(&u.operand),
             Expr::Binary(b) => self.ty_of(&b.left).or_else(|| self.ty_of(&b.right)),
@@ -546,9 +581,12 @@ impl<'a> ConstEval<'a> {
         match e {
             Expr::IntLit(l) if l.kind == LitKind::Int && w.is_char() => Err(Self::fail(e, "const_type",
                 "expected char, found an integer literal".to_string(), "write a char literal such as 'a', or char(X) with X: u32")),
+            Expr::IntLit(l) if l.ty.as_deref() == Some("f64") => Err(Self::fail(e, "const_type",
+                format!("expected {}, found f64", w.name), "")),
             Expr::IntLit(l) => range(l.value.parse::<i128>().ok(), "literal"),
             Expr::Var(x) => match self.decls.iter().position(|d| d.0.val == x.name) {
-                Some(k) => self.value_of(k),
+                Some(k) if self.decls[k].1 == "f64" => Err(Self::fail(e, "const_type", format!("expected {}, found f64", w.name), "")),
+                Some(k) => Ok(self.value_of(k)?.parse().expect("evaluated integer constant")),
                 None => Err(Self::fail(e, "const_expr", format!("{} is not a constant", repr_str(&x.name)),
                     "a constant uses only literals, other constants, arithmetic and int-width casts")),
             },
@@ -668,7 +706,7 @@ struct Parser<'a> {
     pending: Vec<Stmt>,
     // ---- P7 constants ----
     /// evaluated module constants: name -> (type name, value); a use of the name parses as that literal
-    consts: HashMap<String, (String, i128)>,
+    consts: HashMap<String, (String, String)>,
     /// P12b: inside an if/while head an all-caps module path before `{}` is a constant, not an empty struct literal
     in_head: bool,
     /// P7-1: the next `type_g` may read a fixed-length array (only a local `let` annotation for now, P7-1 A)
@@ -845,7 +883,7 @@ impl Parser<'_> {
     /// (literals, other constants, arithmetic and int-width casts), so uses anywhere in the file parse as literals.
     fn const_prepass(&mut self) -> R<Vec<ConstItem>> {
         let mut public = std::collections::HashSet::new();
-        let mut decls: Vec<(Tok, &'static intwidth::IntWidth, Expr)> = Vec::new();
+        let mut decls: Vec<(Tok, String, Expr)> = Vec::new();
         let mut j = 0;
         while j < self.t.len() {
             if !(self.t[j].kind == Kind::Kw && self.t[j].val == "const") {
@@ -874,11 +912,11 @@ impl Parser<'_> {
             } else {
                 self.bump();
             }
-            let w = match intwidth::of(&tt.val) {
-                Some(w) if tt.kind == Kind::Id => w,
+            let w = match tt.val.as_str() {
+                ty if tt.kind == Kind::Id && (ty == "f64" || intwidth::of(ty).is_some()) => ty.to_string(),
                 _ => {
                     return Err(PruvError::new("type", tt.line, tt.col, "const_type",
-                        format!("a constant has an integer width or char type, found {}", tt.repr()),
+                        format!("a constant has an integer width, char or f64 type, found {}", tt.repr()),
                         "bool and compound constants are not available yet (parity row P7-4); write the value inline"));
                 }
             };
@@ -899,10 +937,10 @@ impl Parser<'_> {
         for k in 0..decls.len() {
             let v = ev.value_of(k)?;
             out.push(ConstItem { is_pub: public.contains(&decls[k].0.val), line: decls[k].0.line, col: decls[k].0.col, name: decls[k].0.val.clone(),
-                ty: decls[k].1.name.to_string(), value: v });
+                ty: decls[k].1.clone(), value: v });
         }
         for c in &out {
-            self.consts.insert(c.name.clone(), (c.ty.clone(), c.value));
+            self.consts.insert(c.name.clone(), (c.ty.clone(), c.value.clone()));
         }
         Ok(out)
     }
@@ -4037,15 +4075,15 @@ impl Parser<'_> {
     /// The cursor is a byte offset for nonempty delimiters. For the empty string delimiter
     /// zero denotes the leading empty piece, offsets 1..=len encode a scalar starting one byte
     /// earlier, and len+1 denotes the trailing empty piece. len+2 is exhausted in both cases.
-    fn for_split(&mut self, line: i64, col: i64, binders: Vec<Tok>, source: Expr) -> R<Stmt> {
+    fn for_split(&mut self, line: i64, col: i64, binders: Vec<Tok>, source: Expr, lines: bool) -> R<Stmt> {
         if binders.len() != 1 {
             return Err(PruvError::new("parse", line, col, "for_iterable", "split binds a single string view", ""));
         }
         let binder = &binders[0];
         self.expect_tok("(")?;
-        let borrowed_set = self.at("&", 0);
+        let borrowed_set = !lines && self.at("&", 0);
         if borrowed_set { self.bump(); }
-        let set = self.at("[", 0);
+        let set = !lines && self.at("[", 0);
         let mut pats = Vec::new();
         if set {
             self.bump();
@@ -4055,7 +4093,7 @@ impl Parser<'_> {
                 self.bump();
             }
             self.expect_tok("]")?;
-        } else {
+        } else if !lines {
             let pat = self.expr()?;
             if borrowed_set && crate::check::place_root(&pat).is_none() {
                 return Err(PruvError::new("parse", line, col, "for_iterable",
@@ -4092,7 +4130,7 @@ impl Parser<'_> {
             args.push(var(&name));
             outer.push(binding(&name, if set { "char" } else { "_" }, false, pat));
         }
-        let intrinsic = |what: &str, a| call(&format!("pruv_split_{what}{}", if set { "_set" } else if borrowed_set { "_ref" } else { "" }), a);
+        let intrinsic = |what: &str, a| call(&format!("pruv_split_{what}{}", if lines { "_lines" } else if set { "_set" } else if borrowed_set { "_ref" } else { "" }), a);
         let lo = intrinsic("lo", args.clone());
         body.insert(0, binding(&binder.val, "@ref<str>", false, call("subview", vec![source.clone(), lo, var(&hi)])));
         body.insert(0, binding(&hi, "i64", false, intrinsic("hi", args.clone())));
@@ -4101,7 +4139,10 @@ impl Parser<'_> {
         body.insert(2, Stmt::Assign(Assign { line, col, name: next.clone(), deref: false, value: intrinsic("next", args) }));
         body.push(Stmt::Assign(Assign { line, col, name: cursor.clone(), deref: false, value: var(&next) }));
         outer.push(binding(&next, "i64", true, num(0)));
-        let limit = || bin("+", call("len", vec![source.clone()]), num(2));
+        let limit = || {
+            let len = call("len", vec![source.clone()]);
+            if lines { len } else { bin("+", len, num(2)) }
+        };
         outer.push(binding(&end, "i64", false, limit()));
         outer.push(binding(&cursor, "i64", true, num(0)));
         let mut invariants = vec![bin("&&", bin("<=", num(0), var(&cursor)), bin("<=", var(&cursor), var(&end))),
@@ -4126,7 +4167,7 @@ impl Parser<'_> {
         }
         let mut k = 1;
         loop {
-            if self.at(".", b + k) && self.at_ident("split", b + k + 1) && self.at("(", b + k + 2) {
+            if self.at(".", b + k) && (self.at_ident("split", b + k + 1) || self.at_ident("lines", b + k + 1)) && self.at("(", b + k + 2) {
                 return Some(k);
             }
             if self.at(".", b + k) && (self.at_ident("iter", b + k + 1) || self.at_ident("iter_mut", b + k + 1)
@@ -4166,7 +4207,7 @@ impl Parser<'_> {
         }
         self.expect_tok(".")?;
         let method = self.next().val;
-        if method == "split" { return Ok((e, method)); }
+        if matches!(method.as_str(), "split" | "lines") { return Ok((e, method)); }
         self.expect_tok("(")?;
         self.expect_tok(")")?;
         Ok((e, method))
@@ -4189,8 +4230,8 @@ impl Parser<'_> {
     /// ```
     fn for_iter(&mut self, l: i64, c: i64, binders: Vec<Tok>) -> R<Stmt> {
         let (p, method) = self.iter_place()?;
-        if method == "split" {
-            return self.for_split(l, c, binders, p);
+        if matches!(method.as_str(), "split" | "lines") {
+            return self.for_split(l, c, binders, p, method == "lines");
         }
         let mutable = method == "iter_mut";
         if method == "chars" {

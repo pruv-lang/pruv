@@ -1,0 +1,15 @@
+// spec: R-6t-3 accept
+const WAIT_MS: f64 = 7000.0;
+const MARGIN: f64 = WAIT_MS * 0.125;
+const DEADLINE: f64 = (WAIT_MS - MARGIN + 0.5) / 2.0;
+const MINUS_ZERO: f64 = -0.0;
+
+pub fn deadline() -> f64
+  ensures result == 3062.75
+{
+  return DEADLINE;
+}
+
+pub fn minus_zero() -> f64 {
+  return MINUS_ZERO;
+}

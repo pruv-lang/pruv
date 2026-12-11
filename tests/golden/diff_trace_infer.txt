@@ -1231,6 +1231,10 @@ must_reject|tests/must_reject/lang39_trim_escape.pruv	1 case: obl=0 1	--infer=b8
 must_reject|tests/must_reject/lang39_word_iter_mutate.pruv	1 case: obl=0 1	--infer=4867f27fcfcf
 must_reject|tests/must_reject/lang40_ratio_zero.pruv	1 case: obl=1 1	--infer=8e57fc1a0a36
 must_reject|tests/must_reject/lang40_width.pruv	1 case: obl=0 1	--infer=89cdb6df840e
+must_reject|tests/must_reject/lang41_fill_readonly.pruv	1 case: obl=0 1	--infer=ab2fd6a2f691
+must_reject|tests/must_reject/lang41_negative_shift.pruv	1 case: obl=1 1	--infer=82db69f9c415
+must_reject|tests/must_reject/lang41_nonconst_float.pruv	1 case: obl=0 1	--infer=3dfc62592a8c
+must_reject|tests/must_reject/lang41_width_shift.pruv	1 case: obl=1 1	--infer=c168dce50d1c
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
@@ -1617,7 +1621,7 @@ must_reject|tests/must_reject/p16_view_param.pruv	1 case: obl=0 1	--infer=681c25
 must_reject|tests/must_reject/p16_zip_mut_second.pruv	1 case: obl=0 1	--infer=a08261635388
 must_reject|tests/must_reject/p16_zip_self.pruv	1 case: obl=0 1	--infer=c17e4b99f3f7
 must_reject|tests/must_reject/p1_add_overflow.pruv	1 case: obl=1 1	--infer=188377af221c
-must_reject|tests/must_reject/p1_bit_and.pruv	1 case: obl=0 1	--infer=8211483d2318
+must_reject|tests/must_reject/p1_bit_and.pruv	1 case: obl=0 1	--infer=4be822dc033f
 must_reject|tests/must_reject/p1_cast_in_contract.pruv	1 case: obl=1 1	--infer=17df3686cff3
 must_reject|tests/must_reject/p1_cast_max_plus_one.pruv	1 case: obl=1 1	--infer=803bb2d54a1e
 must_reject|tests/must_reject/p1_cast_unproven.pruv	1 case: obl=1 1	--infer=6da7c9b8b84d
@@ -1657,7 +1661,7 @@ must_reject|tests/must_reject/p3_add_isize.pruv	1 case: obl=1 1	--infer=ddd2c4ce
 must_reject|tests/must_reject/p3_add_usize.pruv	1 case: obl=1 1	--infer=130b3c90047d
 must_reject|tests/must_reject/p3_arr_u32.pruv	1 case: obl=0 1	--infer=c8dfe6d13d6a
 must_reject|tests/must_reject/p3_arr_usize.pruv	1 case: obl=0 1	--infer=ad7c6229862f
-must_reject|tests/must_reject/p3_bit_u32.pruv	1 case: obl=0 1	--infer=d745e02d1a8c
+must_reject|tests/must_reject/p3_bit_u32.pruv	1 case: obl=0 1	--infer=923a372811ad
 must_reject|tests/must_reject/p3_cast_i8.pruv	1 case: obl=1 1	--infer=1c5f77231441
 must_reject|tests/must_reject/p3_cast_isize_usize.pruv	1 case: obl=1 1	--infer=bb125829dcf5
 must_reject|tests/must_reject/p3_cast_u32.pruv	1 case: obl=1 1	--infer=10ec5f02ccaa
@@ -1740,7 +1744,7 @@ must_reject|tests/must_reject/p7_const_neg_range.pruv	1 case: obl=0 1	--infer=08
 must_reject|tests/must_reject/p7_const_pub.pruv	1 case: obl=0 1	--infer=805b2827fc14
 must_reject|tests/must_reject/p7_const_result.pruv	1 case: obl=0 1	--infer=7ce9a26ba7ee
 must_reject|tests/must_reject/p7_const_shadow.pruv	1 case: obl=0 1	--infer=12616c96d4e1
-must_reject|tests/must_reject/p7_const_type.pruv	1 case: obl=0 1	--infer=a329f7fbcec3
+must_reject|tests/must_reject/p7_const_type.pruv	1 case: obl=0 1	--infer=19af54fb136d
 must_reject|tests/must_reject/p7_fixed_arg.pruv	1 case: obl=0 1	--infer=9a696da8d4af
 must_reject|tests/must_reject/p7_fixed_arg_lit.pruv	1 case: obl=0 1	--infer=baff8d8989fe
 must_reject|tests/must_reject/p7_fixed_assign_len.pruv	1 case: obl=0 1	--infer=f3e5e36383b5

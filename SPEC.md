@@ -3357,6 +3357,11 @@ set_at(inout w, 0, 7);
   exactly the parameter's type (see R-6g-3 for field paths). Immutable locals, ordinary parameters,
   read-only `match` binders, elements and calls are rejected. `inout` is contextual, not a keyword;
   malformed or combined modes (e.g. with `take`) are `parse/inout_syntax`.
+- **Bulk fill.** On an `inout` slice, `a.fill(v);` evaluates the value once and replaces every
+  element with it. The element type and range requirements are the same as for a single store,
+  including when the slice is empty. The caller retains the original storage and length.
+  Every in-range read after the call returns the stored value. Rust uses the slice method and LLVM uses a byte fill for byte slices.
+  [Runtime and contracts](tests/spec/lang41_fill.pruv).
 - **What the callee may do.** Read, index, `len`, `copy`, and assign elements (`a[i] = e`, with the usual bounds,
   `u8` range and refinement proofs). A callee may reassign an `inout` array parameter as a whole under the
   assignment rules in section 6c. It may pass `a` unmarked to a read-only parameter or forward it as `inout a`.
@@ -5477,7 +5482,7 @@ read by the checker, the verifier and both backends.
   conversions). The verifier proves each result is in the range of its type (`verify/overflow`, which for `-`
   includes `result >= 0`) and each divisor non-zero (`verify/div`). It models `u8`/`u16` values as integers with
   range facts (parameters, call results, field reads and loop-changed variables are known to be in range); bit-vector
-  terms are used only for bitwise operators. Bitwise operators, shifts, unary `-` and `!` on `u8`/`u16` are
+  terms are used only for bitwise operators. Binary bit operations follow R-6p-20. Unary `-` and `!` on `u8`/`u16` are
   `type/small_int_op`. Code: Rust spells the types `u8`/`u16` and proven operations are plain operators; LLVM uses
   `i8`/`i16`, `add/sub/mul nuw`, `udiv`/`urem` and unsigned compares. With `--no-verify` an out-of-range result stops
   the program with `pruv: arithmetic error: overflow in +` (exit 101) on both backends; nothing wraps. `print` of a
@@ -5529,8 +5534,8 @@ read by the checker, the verifier and both backends.
   (`verify/cast_range`), and `print` writes it unsigned. A contract may also cast between two 64-bit types
   (`i64`, `u64`, `usize`, `isize`), since contract values are unbounded integers and nothing is truncated; other
   narrowing casts in a contract follow R-6p-5f. Signed `/` and `%` need a proven non-negative dividend and a
-  positive divisor (`verify/div`), so Pruv never depends on truncating versus flooring division. Unary `-`, `!`,
-  bitwise operators and shifts on any width other than `i64` and `u64` (R-6p-20) stay `type/small_int_op`. **Indexes:** an array index
+  positive divisor (`verify/div`), so Pruv never depends on truncating versus flooring division. Binary bit operations
+  follow R-6p-20. The existing restrictions on unary `-` and `!` still apply. **Indexes:** an array index
   (`a[i]` read or write on `[i64]`, `[u8]`, `[u16]` or `[bool]`) may be `i64` or any unsigned width
   (`u8 u16 u32 u64 usize`); the verifier proves `0 <= i < len(a)` as for `i64`. `len(a)` defaults to `i64` and keeps the
   2^40 cap (TIDY_SPEC 4.2-3) and takes `usize` in the contexts of R-6p-5e. `Vec`, `str` and `String`
@@ -5999,8 +6004,8 @@ read by the checker, the verifier and both backends.
   Rust returns `&'static str`, checks length <= 2^40, and binds an `&str` without copying.
   LLVM passes the adapter two out slots; after the same helper check it writes the pointer to the host-owned bytes and
   the length into them (an empty view writes a null pointer), and the view is a borrowed `str` that is never copied or freed. Tests: [generated Rust](tests/spec/r6p_19_accept.pruv), [LLVM](tests/spec/r6p_19_llvm.pruv), [LLVM live](tests/spec/r6p_19_llvm_live.pruv), [view](tests/runtime/r6p19_view.pruv), [no_io](tests/must_reject/r6p19_no_io.pruv), [host_param](tests/must_reject/r6p19_host_param.pruv), [text](tests/must_reject/r6p19_text.pruv), [bytes](tests/must_reject/r6p19_bytes.pruv), [array_result](tests/must_reject/r6p19_array_result.pruv), [bytes_result](tests/must_reject/r6p19_bytes_result.pruv), [param_root](tests/must_reject/r6p19_param_root.pruv), [no_root](tests/must_reject/r6p19_no_root.pruv), [record_param](tests/must_reject/r6p19_record_param.pruv), [record_result](tests/must_reject/r6p19_record_result.pruv), [user_root](tests/must_reject/r6p19_user_root.pruv), [live_fact](tests/must_reject/r6p19_live_fact.pruv), [live_user](tests/must_reject/r6p19_live_user.pruv), [arg](tests/must_reject/r6p19_arg.pruv), [nested](tests/must_reject/r6p19_nested.pruv), [argument order](tests/must_reject/r6p19_arg_order.pruv), [escape](tests/must_reject/r6p19_escape.pruv), [store](tests/must_reject/r6p19_store.pruv), [index](tests/must_reject/r6p19_index.pruv), [same statement](tests/must_reject/r6p19_same_stmt.pruv), [host name](tests/must_reject/r6p19_host_name.pruv), [ref param](tests/must_reject/r6p19_ref_param.pruv), [char param](tests/must_reject/r6p19_char_param.pruv), [u16 result](tests/must_reject/r6p19_u16_result.pruv), [fixed param](tests/must_reject/r6p19_fixed_param.pruv), [while](tests/must_reject/r6p19_p12i_while.pruv), [if](tests/must_reject/r6p19_p12i_if.pruv), [match](tests/must_reject/r6p19_p12i_match.pruv), [from(host, i)](tests/must_reject/r6p19_p12i_mixed_roots.pruv), [field assign](tests/must_reject/r6p19_p12i_field_assign.pruv), [no ensures](tests/must_reject/r6p19_p12i_no_ensures.pruv), [two views](tests/runtime/r6p19_p12i_two_views.pruv), [narrow params](tests/runtime/r6p19_p12i_narrow.pruv), [across a view fact](tests/runtime/r6p19_p12i_across_view.pruv), [empty view](tests/runtime/r6p19_p12i_empty.pruv).
-- R-6p-20 **u64 bit operations (SD-LANG-4, 2026-12-01).** On a `u64` left operand that is not a literal, `&`, `|`
-  and `^` take a `u64` right operand and give `u64`; `<<` and `>>` take an `i64` or `u64` count (a literal count is
+- R-6p-20 **Integer bit operations.** On a `u64` left operand, `&`, `|`
+  and `^` take a `u64` right operand and give `u64`; `<<` and `>>` take an integer count of any width (a literal count is
   `i64`) and give `u64`; `>>` is a logical shift. A narrower integer right operand of `&`, `|`, `^` (`u64 | u32`) is
   `type/small_int_op` (write `u64(b)`); any other right type is `type/type_mismatch`. The verifier proves the
   count is in `0..64` (`verify/shift_range`) and that `<<` loses no set bit (`verify/overflow`: the result is below
@@ -6008,12 +6013,15 @@ read by the checker, the verifier and both backends.
   `a | b >= a, b`, `a | b, a ^ b <= a + b` and `a >> k <= a`. In a contract (requires, ensures, invariant, assert) the
   operands are unbounded integers, so the verifier proves each operand is in `0..2^64`, the count is in `0..64` and
   `<<` loses no set bit (`verify/contract_domain`); `(w - x) >> 1` with a possibly negative `w - x` is rejected.
-  Bit operators on `u8`, `u16`, `u32` and `usize` stay
-  `type/small_int_op`. Rust emits the operator on `u64` (under `--no-verify` the count and lost-bit checks run and
+  For the other integer widths (`u8`, `u16`, `u32`, `usize`, `i8`, `i16`, `i32`, `isize`), masks operate
+  on operands of the same type. Shifts require a count from zero up to, excluding, the left
+  operand’s width. A left shift discards high bits. A right shift extends the sign bit for signed
+  operands and inserts zeros for unsigned operands. Each result has the left operand’s type.
+  Rust emits the operator on `u64` (under `--no-verify` the count and lost-bit checks run and
   call `pruv_ovf`); LLVM emits `and`/`or`/`xor`/`shl`/`lshr` on i64 with the same guards. Tests:
   [accept](tests/spec/r6p_20_u64_bits.pruv), [lost bits](tests/spec/r6p_20_lost_bits.pruv),
   [shift count](tests/spec/r6p_20_shift_count.pruv), [mixed widths](tests/spec/r6p_20_mixed.pruv),
-  [u32](tests/spec/r6p_20_narrow.pruv), [u32 right operand](tests/spec/r6p_20_narrow_right.pruv),
+  [native widths and signed shifts](tests/spec/lang41_bits.pruv), [u32](tests/spec/r6p_20_narrow.pruv), [u32 right operand](tests/spec/r6p_20_narrow_right.pruv),
   [contracts](tests/spec/r6p_20_contract_bits.pruv), [contract domain](tests/spec/r6p_20_contract_wrap.pruv),
   [`--no-verify` lost-bit stop on both backends](tests/runtime/sdl5_rt_lost_bits.pruv),
   [runtime, u64 count](tests/runtime/sdl4_rt_u64bits.pruv).
@@ -6293,6 +6301,11 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   trailing matches yield empty pieces. An empty string separator splits on scalar boundaries and
   includes both empty ends. An empty char array yields the whole text once.
   [Order, boundaries and lengths](tests/spec/lang39_split.pruv), [wrong separator](tests/must_reject/lang39_split_type.pruv).
+- R-6q-4 also supports `for line in text.lines()` on a borrowed UTF-8 string. Each line is a
+  borrowed slice of the input. LF terminates a line and an immediately preceding CR is part of
+  that terminator. A lone CR remains in the line. Empty input yields no lines, a final terminator
+  adds no extra line, and each adjacent terminator ends an empty line. `text.lines().count()`
+  returns the number of lines as a `usize`. [Line boundaries and count](tests/spec/lang41_lines.pruv).
 - R-6q-4 also supports `for word in &words` and `for word in words.iter()` when `words` is a
   `Vec<String>`. Each `word` borrows the current string as a read-only text view for that iteration.
   The loop keeps the vector borrowed. [Runtime](tests/spec/lang39_word_iter.pruv),
@@ -6652,8 +6665,8 @@ fn is_digit(c: char) -> bool
   [runtime](tests/runtime/p7_rt_char_proven.pruv), [run-time check](tests/runtime/p7_rt_char_cast_fail.pruv),
   [narrowing](tests/must_reject/p7_char_narrow.pruv), [from bool](tests/must_reject/p7_char_cast_bool.pruv),
   [in a contract](tests/must_reject/p7_char_contract_cast.pruv).
-- R-6t-3 **Constants.** `const NAME: T = expr;` at module level declares a constant of an integer width or `char`
-  (`type/const_type` for other types, including bool). The compiler evaluates `expr` at compile time from literals,
+- R-6t-3 **Constants.** `const NAME: T = expr;` at module level declares a constant of an integer width, `char`, or `f64`
+  (`type/const_type` for other types, including bool). For integer and character constants the compiler evaluates `expr` at compile time from literals,
   other constants (in any order; a cycle is `type/const_expr`), `+ - * / %`, unary `-` and int-width or char
   conversions; anything else is `type/const_expr`. `/` and `%` take the run-time domain (section 7: dividend >= 0,
   divisor > 0, so Euclidean and Rust's truncating results agree): a zero divisor is `type/const_div_zero` and a
@@ -6661,7 +6674,11 @@ fn is_digit(c: char) -> bool
   arithmetic step against `T`, the operand of a conversion against its own type and the result against the target
   (`type/const_range`). An operand of another type, or an integer literal as a char constant, is `type/const_type`. A use of the name is the value, so the verifier knows it exactly. A parameter, local, binder,
   `for` binder, function or field named like a constant, or a second constant of the same name, is `parse/const_shadow`. A constant name is upper case (`A-Z`, digits, `_`, starting with a letter), as in Rust style; any other name, `result` included, is `parse/const_name`. A constant is an ordinary typed operand: `1 + N` with `N: u8` is `u8`, `0..N` is a range and `a[N]` an index. Constants
-  and `pub const` in a module program follow R-6p-7 (parity row P7-3). Code: Rust emits `const NAME: T = value;` with the evaluated value and
+  and `pub const` in a module program follow R-6p-7 (parity row P7-3).
+  A binary64 constant accepts float literals, other binary64 constants, unary negation,
+  integer-to-float constant casts and binary `+ - * /`. Each arithmetic step follows R-6z1-3,
+  including rounding, signed zero, infinities and NaN. A nonconstant initializer is
+  `type/const_expr`. [Folded constants](tests/spec/lang41_float_const.pruv). Code: Rust emits `const NAME: T = value;` with the evaluated value and
   spells uses by name; LLVM uses the value. Tests: [accept](tests/spec/r6t_3_accept.pruv),
   [reject](tests/spec/r6t_3_reject.pruv), [false contract](tests/spec/r6t_3_reject_contract.pruv),
   [runtime](tests/runtime/p7_rt_const.pruv), [call](tests/must_reject/p7_const_expr.pruv),

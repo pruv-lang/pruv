@@ -1,2 +1,2 @@
-// P3: & on u32 is small_int_op
-fn f(x: u32) -> u32 { return x & 1; }
+// A typed i64 mask does not narrow to u32.
+fn f(x: u32, mask: i64) -> u32 { return x & mask; }

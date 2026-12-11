@@ -1,0 +1,18 @@
+// spec: R-6q-4 accept
+pub fn count_lines(text: str) -> usize
+  ensures result <= len(text)
+  ensures (result == 0) == (len(text) == 0)
+  ensures string_eq(text, "\n") ==> result == 1
+{
+  return text.lines().count();
+}
+
+pub fn line_is(text: str, position: i64, expected: str) -> bool {
+  let mut skip: i64 = position;
+  for line in text.lines() {
+    assert len(line) <= len(text);
+    if skip <= 0 { return string_eq(line, expected); }
+    skip = skip - 1;
+  }
+  return false;
+}

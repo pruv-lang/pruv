@@ -1,0 +1,2 @@
+fn wait() -> f64 { return 7.25; }
+const WAIT_MS: f64 = wait();

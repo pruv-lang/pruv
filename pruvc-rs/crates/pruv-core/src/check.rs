@@ -8865,29 +8865,27 @@ impl Checker {
                         Ok(if ordering { boolt() } else { lt })
                     }
                     "&" | "|" | "^" | "<<" | ">>" => {
-                        // SD-LANG-4 (R-6p-20): u64 bit operations (hand Rust `(b as u64) << 32 | a as u64`); the left
-                        // operand decides: `&` `|` `^` take two u64, a shift count is i64 or u64
-                        let u64t = GType::new("u64", Vec::new());
-                        let lt = if bare_lit(&x.left) { None } else { Some(self.expr(&mut x.left, scope, c)?) };
-                        if lt.as_ref() == Some(&u64t) {
-                            if matches!(op.as_str(), "<<" | ">>") {
-                                let rt = if bare_lit(&x.right) { self.expect(&mut x.right, &i64t(), scope, c, None)? }
-                                    else { self.expr(&mut x.right, scope, c)? };
-                                if rt != i64t() && rt != u64t {
-                                    return Err(terr(x.right.line(), x.right.col(), "type_mismatch",
-                                        format!("a u64 shift count is i64 or u64, found {}", tn(&rt)), "write i64(k)"));
-                                }
-                            } else {
-                                self.expect(&mut x.right, &u64t, scope, c, Some(&op))?;
+                        let shift = matches!(op.as_str(), "<<" | ">>");
+                        let (left, right) = if shift {
+                            (self.expr(&mut x.left, scope, c)?, None)
+                        } else {
+                            self.scalar_left(x, scope, c)?
+                        };
+                        if !left.int_width().is_some_and(|w| !w.is_char()) {
+                            self.check_expected_type(&x.left, &i64t(), Some(&op), left.clone())?;
+                        }
+                        if shift {
+                            let count = self.expr(&mut x.right, scope, c)?;
+                            if !count.int_width().is_some_and(|w| !w.is_char()) {
+                                return Err(terr(x.right.line(), x.right.col(), "type_mismatch",
+                                    format!("expected an integer shift count, found {}", tn(&count)), ""));
                             }
-                            return Ok(u64t);
+                        } else if let Some(right) = right {
+                            self.check_expected_type(&x.right, &left, Some(&op), right)?;
+                        } else {
+                            self.expect(&mut x.right, &left, scope, c, Some(&op))?;
                         }
-                        match lt {
-                            Some(lt) => { self.check_expected_type(&x.left, &i64t(), Some(&op), lt)?; }
-                            None => { self.expect(&mut x.left, &i64t(), scope, c, Some(&op))?; }
-                        }
-                        self.expect(&mut x.right, &i64t(), scope, c, Some(&op))?;
-                        Ok(i64t())
+                        Ok(left)
                     }
                     "==" | "!=" => {
                         let (lt, rt) = self.scalar_left(x, scope, c)?;
@@ -10764,14 +10762,15 @@ impl Checker {
         let append = builtin == "arr_append";
         // P19 (R-6z2-3): arr_sort(inout a) sorts in place, a statement like copy_within
         let sort = builtin == "arr_sort";
+        let fill = builtin == "pruv_slice_fill";
         // LB6 SX (R-6g5-5): arr_push(inout a, v1, .., vk) appends k values in one step
-        let arity = if sort { 1 } else if within || append { 4 } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
+        let arity = if sort { 1 } else if fill { 2 } else if within || append { 4 } else if builtin == "arr_push" && (3..=ARR_PUSH_MAX + 1).contains(&e.args.len()) {
             e.args.len()
         } else if grow { 2 } else { 5 };
         if c {
             return Err(terr(line, col, "effect_in_contract", format!("{builtin} is not allowed in contracts"), ""));
         }
-        if grow && self.statement_call != Some(&*e as *const Call as usize) {
+        if (grow || fill) && self.statement_call != Some(&*e as *const Call as usize) {
             return Err(terr(line, col, "inout_context", format!("{builtin} must be a whole expression statement"), ""));
         }
         if e.args.len() != arity {
@@ -10849,7 +10848,7 @@ impl Checker {
             if sort && !is_concrete_int_buffer(&dty) {
                 return Err(sort_elem_err(aline, acol, builtin, &dty));
             }
-            if !(is_concrete_int_buffer(&dty) || grow && !append && dty == GType::array_bool()) {
+            if !(is_concrete_int_buffer(&dty) || grow && !append && dty == GType::array_bool() || fill && dty.is_array()) {
                 return Err(terr(
                     aline,
                     acol,
@@ -10902,12 +10901,12 @@ impl Checker {
             self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
             self.expect(&mut e.args[3], &i64t(), scope, c, None)?;
         } else {
-            let value_ty = if builtin == "arr_push" { elem_type(&dty) } else { i64t() };
+            let value_ty = if builtin == "arr_push" || fill { elem_type(&dty) } else { i64t() };
             for i in 1..if builtin == "arr_push" { e.args.len() } else { 2 } {
                 self.expect(&mut e.args[i], &value_ty, scope, c, None)?;
             }
         }
-        if !grow && !sort {
+        if !grow && !sort && !fill {
             if within {
                 self.expect(&mut e.args[2], &i64t(), scope, c, None)?;
             } else {
@@ -11715,6 +11714,19 @@ impl Checker {
             }
             // R-6q-6 (SD-LANG-6): the hidden reads of a lowered `for c in s.chars()` (a user name cannot start with
             // `pruv_`): the character at byte offset i and its UTF-8 width
+            "pruv_lines_count" => {
+                arity(1)?;
+                if c {
+                    return Err(terr(line, col, "contract_call", "lines().count() is a code iterator consumer", ""));
+                }
+                if matches!(&e.args[0], Expr::StrLit(_)) { self.static_lit = true; }
+                let ty = self.text_expr(&mut e.args[0], scope, c)?;
+                let base = ty.view_base().unwrap_or(&ty);
+                if *base != strt() && base.name != "string" {
+                    return Err(terr(line, col, "type_mismatch", "lines requires a text receiver", ""));
+                }
+                return Ok(GType::new("usize", vec![]));
+            }
             name if name.starts_with("pruv_split_") => {
                 let text = self.text_expr(&mut e.args[0], scope, c)?;
                 if text != strt() && text.to_key() != "string" {
@@ -11796,7 +11808,7 @@ impl Checker {
             // P2 batch 4: load_be / store_be
             _ if is_word_builtin(&n) => return self.word_call(e, scope, c),
             // L-copy-range: copy_range(inout dst: [T], i, src: [T], j, n), a statement, T an integer element type
-            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" => return self.array_stmt_call(e, scope, c),
+            "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "pruv_slice_fill" => return self.array_stmt_call(e, scope, c),
             // P19 (R-6z2-2): arr_binary_search(a: [T], x) -> Result<i64, i64>, code only, requires sorted(a)
             "arr_binary_search" => {
                 if c {

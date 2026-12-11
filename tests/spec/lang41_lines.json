@@ -1,0 +1,4 @@
+{
+  "gen_contains": [".lines().count()", ".lines()"],
+  "run": {"backends": ["rust", "llvm"], "exit": 0}
+}

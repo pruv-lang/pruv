@@ -293,7 +293,7 @@ const FP_PAIR_CAP: usize = 64;
 
 fn fp_constant(e: &Expr) -> bool {
     match e {
-        Expr::IntLit(l) => l.kind == ast::LitKind::Float,
+        Expr::IntLit(l) => l.ty.as_deref() == Some("f64"),
         Expr::Unary(u) => u.op == "-" && fp_constant(&u.operand),
         _ => false,
     }
@@ -1749,7 +1749,7 @@ fn struct_len_changes(prog: &ast::Program, resizes: &HashSet<(String, usize)>) -
                     changes.entry(key.clone()).or_default().insert(path);
                 }
             } else if !matches!(call.name.as_str(),
-                "copy_range" | "copy_within" | "arr_sort" | "store_be" | "store_le" | "vec_reserve" | "arr_reserve")
+                "copy_range" | "copy_within" | "arr_sort" | "pruv_slice_fill" | "store_be" | "store_le" | "vec_reserve" | "arr_reserve")
             {
                 changes.entry(key.clone()).or_default().insert(path);
             }
@@ -3475,7 +3475,7 @@ impl<'a> FnVerifier<'a> {
     /// lies between `a` and `b` when `a`, `b` and `s` are finite.
     fn fp_midpoint_facts(&mut self, op: &str, l: &Ast, r: &Ast, le: &Expr, re: &Expr, t: &Ast) {
         let lit = |e: &Expr| match e {
-            Expr::IntLit(x) if x.kind == ast::LitKind::Float => x.value.parse::<f64>().ok(),
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => x.value.parse::<f64>().ok(),
             _ => None,
         };
         let s = match op {
@@ -3548,7 +3548,15 @@ impl<'a> FnVerifier<'a> {
         let value: R<Val> = match e {
             Expr::Spent(_) => Ok(st.env.get("spent").clone()),
             // P18a: the exact binary64 value the lexer rounded to (RNE)
-            Expr::IntLit(x) if x.kind == ast::LitKind::Float => Ok(Val::Fp(self.z.fp_val(x.value.parse::<f64>().map_err(|_| format!("f64 literal {}", x.value))?))),
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
+                let v = x.value.parse::<f64>().map_err(|_| format!("f64 literal {}", x.value))?;
+                let fp = if v.is_finite() && v.to_bits() != (-0.0f64).to_bits() {
+                    self.z.fp_val(v)
+                } else {
+                    int_const(&self.z, i128::from(v.to_bits())).int2bv(64).fp_from_bv()
+                };
+                Ok(Val::Fp(fp))
+            }
             Expr::IntLit(x) => Ok(Val::Int(self.z.int_str(&norm_int(&x.value)))),
             Expr::BoolLit(x) => Ok(Val::Bool(self.z.bool_val(x.value))),
             Expr::StrLit(x) => {
@@ -3621,6 +3629,34 @@ impl<'a> FnVerifier<'a> {
                     return Ok(self.fp_binary(op, l, &r, &x.left, &x.right));
                 }
                 let l = lv.try_ast()?.clone();
+                if let Some(w) = x.ty.as_deref().and_then(intwidth::native_bit_width).filter(|_| bit_operator(op)) {
+                    let shift = matches!(op, "<<" | ">>");
+                    if code && shift {
+                        let ok = self.z.and(&[r.ge_i(0), r.lt_i(i64::from(w.bits))]);
+                        self.prove_core(st, g, &ok, pos(e), "shift_range",
+                            &format!("shift count in 0..{} in `{}`", w.bits, op), None);
+                    }
+                    if let Some(factor) = shift_factor(&x.right).filter(|_| shift) {
+                        let scale = int_const(&self.z, factor);
+                        if op == ">>" {
+                            return Ok(Val::Int(l.div(&scale)));
+                        }
+                        let min = int_const(&self.z, w.min);
+                        let modulus = int_const(&self.z, 1i128 << w.bits);
+                        return Ok(Val::Int(l.mul(&scale).sub(&min).modulo(&modulus).add(&min)));
+                    }
+                    let a = l.int2bv(w.bits);
+                    let b = r.int2bv(w.bits);
+                    let word = match op {
+                        "&" => a.bvand(&b),
+                        "|" => a.bvor(&b),
+                        "^" => a.bvxor(&b),
+                        "<<" => a.bvshl(&b),
+                        _ if w.signed => a.bvashr(&b),
+                        _ => a.bvlshr(&b),
+                    };
+                    return Ok(Val::Int(word.bv2int(w.signed)));
+                }
                 if bit_operator(op) && x.ty.as_deref() == Some("u64") {
                     // SD-LANG-4 (R-6p-20): u64 bit operations on the unsigned 64-bit pattern; a shift count is in
                     // 0..64 and `<<` keeps every bit (the result is the product by 2^k inside u64)
@@ -4466,11 +4502,22 @@ impl<'a> FnVerifier<'a> {
                 let lam = self.z.lambda(&[k], &body);
                 return Ok(Val::Arr(av.like(lam, m, "resize")));
             }
+            "pruv_lines_count" => {
+                let text = arg(0)?.try_arr()?;
+                let z = &self.z;
+                let op = z.func_decl("str_lines_count!", &[text.a.sort(), z.int_sort()], &z.int_sort());
+                let count = op.apply(&[text.a.clone(), text.n.clone()]);
+                self.assume(st, g, z.and(&[
+                    count.ge_i(0), count.le(&text.n),
+                    count.eq(&z.int(0)).eq(&text.n.eq(&z.int(0))),
+                ]));
+                return Ok(Val::Int(count));
+            }
             name if name.starts_with("pruv_split_") => {
                 let text = arg(0)?.try_arr()?;
                 let cursor = arg(1)?.try_ast()?;
                 let z = &self.z;
-                let lo = if !name.ends_with("_set") && crate::infer::expr_ty(&x.args[2]).map(String::as_str) == Some("str") {
+                let lo = if !name.ends_with("_lines") && !name.ends_with("_set") && crate::infer::expr_ty(&x.args[2]).map(String::as_str) == Some("str") {
                     if let Val::Arr(pat) = arg(2)? {
                         let adjust = z.and(&[pat.n.eq(&z.int(0)), cursor.gt_i(0)]);
                         z.ite(&adjust, &cursor.sub_i(1), cursor)
@@ -4478,7 +4525,8 @@ impl<'a> FnVerifier<'a> {
                 } else { cursor.clone() };
                 if name.starts_with("pruv_split_next") {
                     let next = z.fresh_int_const("split_next");
-                    self.assume(st, g, z.and(&[next.gt(cursor), next.le(&text.n.add_i(2))]));
+                    let limit = if name.ends_with("_lines") { text.n.clone() } else { text.n.add_i(2) };
+                    self.assume(st, g, z.and(&[next.gt(cursor), next.le(&limit)]));
                     return Ok(Val::Int(next));
                 }
                 self.assume(st, g, z.and(&[lo.ge_i(0), lo.le(&text.n), self.str_boundary(text, &lo)]));
@@ -4701,6 +4749,17 @@ impl<'a> FnVerifier<'a> {
                 let facts = self.z.and(&[lo.le(&r_ast), r_ast.le(&hi), fa, hit]);
                 self.assume(st, g, facts);
                 return Ok(r);
+            }
+            "pruv_slice_fill" => {
+                let av = arg(0)?.try_arr()?;
+                let value = arg(1)?.try_ast()?;
+                self.prove_elem_range(st, g, pos(e), av.elem, value, "for the fill value");
+                let cells = self.z.const_array(&self.z.int_sort(), value);
+                let Expr::InoutArg(dst) = &x.args[0] else { return Err("missing fill destination".into()); };
+                let filled = av.like(cells, av.n.clone(), &av.name);
+                self.store_collection_place(&dst.expr, st, Val::Arr(filled), g)?;
+                self.post_refine(e, &[0], st, g)?;
+                return Ok(Val::Unit);
             }
             "arr_reserve" => {
                 let cnt = arg(1)?.try_ast()?;
@@ -7657,6 +7716,15 @@ impl<'a> FnVerifier<'a> {
                 if wo && bit_operator(&x.op) {
                     let l = self.ev_ast(&x.left, st, g, false, env)?;
                     let r = self.ev_ast(&x.right, st, g, false, env)?;
+                    if let Some(w) = x.ty.as_deref().and_then(intwidth::native_bit_width) {
+                        parts.push(Some(in_int_range(&self.z, &l, w)));
+                        parts.push(Some(if matches!(x.op.as_str(), "<<" | ">>") {
+                            self.z.and(&[r.ge_i(0), r.lt_i(i64::from(w.bits))])
+                        } else {
+                            in_int_range(&self.z, &r, w)
+                        }));
+                        return Ok(conj(&self.z, parts));
+                    }
                     // SD-LANG-4 (R-6p-20): a u64 bit operation has the u64 domain, `<<` keeps every bit inside u64
                     let wide = x.ty.as_deref() == Some("u64");
                     let u64_range = |v: &Ast| {

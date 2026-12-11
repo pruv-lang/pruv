@@ -1,1 +1,1 @@
-{"stage": "type", "code": "small_int_op", "line": 4}
+{"gen_contains": ["a | b"]}

@@ -8617,7 +8617,7 @@ impl<'a> FnGen<'a> {
         match e {
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
             // P3: a u64/usize literal above i64 max is written in its two's-complement i64 IR form
-            Expr::IntLit(x) if x.kind == crate::ast::LitKind::Float => {
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
                 let bits = x.value.parse::<f64>().map_err(|e| e.to_string())?.to_bits();
                 Ok(V::new(Kind::F64, format!("0x{bits:016X}")))
             }
@@ -8932,6 +8932,27 @@ impl<'a> FnGen<'a> {
         let l = self.ev(&e.left, false)?;
         let r = self.ev(&e.right, false)?;
         if l.k == Kind::F64 { return self.float_binary(op, &l.a, &r.a); }
+        if let (Some(ins), Some(w)) = (bit_operator_llvm(op), e.ty.as_deref().and_then(crate::intwidth::native_bit_width)) {
+            let mut b = r.a;
+            if matches!(op, "<<" | ">>") {
+                let count = r.k.int_width().ok_or("missing integer shift count")?;
+                if !self.verified {
+                    let valid = self.op(format!("icmp ult {} {}, {}", count.llvm(), b, w.bits))?;
+                    self.guard(&valid, Fail::Panic1("pruv_panic_arith", format!("shift count outside 0..{}", w.bits)), false)?;
+                }
+                if count.bits != w.bits {
+                    let cast = if count.bits > w.bits { "trunc" } else { "zext" };
+                    b = self.op(format!("{cast} {} {} to {}", count.llvm(), b, w.llvm()))?;
+                }
+            }
+            let ins = if op == ">>" && !w.signed { "lshr" } else { ins };
+            return Ok(V::new(l.k, self.op(format!("{ins} {} {}, {}", w.llvm(), l.a, b))?));
+        }
+        let mut r = r;
+        if matches!(op, "<<" | ">>") && r.k.int_width().is_some_and(|w| w.bits < 64) {
+            let ty = r.k.int_width().unwrap().llvm();
+            r.a = self.op(format!("zext {ty} {} to i64", r.a))?;
+        }
         if let (Some(ins), Some("u64")) = (bit_operator_llvm(op), e.ty.as_deref()) {
             // SD-LANG-4 (R-6p-20): u64 bit operations; `>>` is the logical shift, `<<` keeps every bit (proved, or
             // checked without verification)
@@ -9231,6 +9252,25 @@ impl<'a> FnGen<'a> {
         if let Some(v) = self.float_call(e, false)? { return Ok(v); }
         if let Some(target) = crate::intwidth::of(n) {
             return self.ev_cast(arg(a, 0)?, target);
+        }
+        if n == "pruv_lines_count" {
+            let v = self.ev(&a[0], false)?;
+            let (data, len) = self.string_bytes(v)?;
+            let count = self.op(format!("call i64 @pruv_lines_count(ptr {data}, i64 {len})"))?;
+            return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), count));
+        }
+        if n.starts_with("pruv_split_") && n.ends_with("_lines") {
+            let cursor = self.ev(&a[1], false)?.a;
+            if n == "pruv_split_lo_lines" { return Ok(V::new(Kind::I64, cursor)); }
+            let v = self.ev(&a[0], false)?;
+            let (data, len) = self.string_bytes(v)?;
+            let op = if n == "pruv_split_hi_lines" {
+                format!("call i64 @pruv_lines_hi(ptr {data}, i64 {len}, i64 {cursor})")
+            } else {
+                let hi = self.ev(&a[2], false)?.a;
+                format!("call i64 @pruv_lines_next(ptr {data}, i64 {len}, i64 {hi})")
+            };
+            return Ok(V::new(Kind::I64, self.op(op)?));
         }
         if n.starts_with("pruv_split_") {
             let text = self.ev(&a[0], false)?;
@@ -9779,6 +9819,25 @@ impl<'a> FnGen<'a> {
         }
         if crate::check::array_grow_builtin(n) {
             return self.array_grow_stmt(e);
+        }
+        if n == "pruv_slice_fill" {
+            let Expr::InoutArg(dst) = &a[0] else { return Err("expected fill destination".into()); };
+            let buf = self.ev(&dst.expr, false)?;
+            let value = self.ev(&a[1], false)?;
+            self.guard_buffer_elem(buf.ty.as_deref(), &value.a)?;
+            let size = buffer_size(&buf);
+            if size == 1 {
+                let cast = if value.k == Kind::I1 { "zext i1" } else { "trunc i64" };
+                let byte = self.op(format!("{cast} {} to i8", value.a))?;
+                self.ins(format!("call void @llvm.memset.p0.i64(ptr {}, i8 {byte}, i64 {}, i1 false)", buf.a, buf.b))?;
+            } else {
+                let bits = if value.k == Kind::F64 {
+                    self.op(format!("bitcast double {} to i64", value.a))?
+                } else { value.a };
+                self.m.fill = true;
+                self.ins(format!("call void @pruv_fill_v2(ptr {}, i64 {}, i64 {bits}, i64 {size})", buf.a, buf.b))?;
+            }
+            return Ok(V::unit());
         }
         if matches!(n, "copy_range" | "copy_within") {
             let target = match arg(a, 0)? {
@@ -12518,7 +12577,7 @@ impl<'a> FnGen<'a> {
         let tt = self.tt;
         match e {
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
-            Expr::IntLit(x) if x.kind == crate::ast::LitKind::Float => {
+            Expr::IntLit(x) if x.ty.as_deref() == Some("f64") => {
                 let bits = x.value.parse::<f64>().map_err(|e| e.to_string())?.to_bits();
                 Ok(V::new(Kind::F64, format!("0x{bits:016X}")))
             }
@@ -12583,6 +12642,26 @@ impl<'a> FnGen<'a> {
                 let l = self.cev(&x.left)?;
                 let r = self.cev(&x.right)?;
                 if l.k == Kind::F64 { return self.float_binary(op, &l.a, &r.a); }
+                if let (Some(ins), Some(w)) = (bit_operator_llvm(op), x.ty.as_deref().and_then(crate::intwidth::native_bit_width)) {
+                    let shift = matches!(op, "<<" | ">>");
+                    let args = [&l, &r];
+                    for v in &args[..if shift { 1 } else { 2 }] {
+                        let off = self.op(format!("sub i128 {}, {}", v.a, w.min))?;
+                        let ok = self.op(format!("icmp ule i128 {}, {}", off, w.max - w.min))?;
+                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("argument outside {} in {op}", w.name)), false)?;
+                    }
+                    if shift {
+                        let ok = self.op(format!("icmp ult i128 {}, {}", r.a, w.bits))?;
+                        self.guard(&ok, Fail::Panic1("pruv_panic_undefined", format!("shift count outside 0..{} in {op}", w.bits)), false)?;
+                    }
+                    let ty = w.llvm();
+                    let a = self.op(format!("trunc i128 {} to {ty}", l.a))?;
+                    let b = self.op(format!("trunc i128 {} to {ty}", r.a))?;
+                    let ins = if op == ">>" && !w.signed { "lshr" } else { ins };
+                    let v = self.op(format!("{ins} {ty} {a}, {b}"))?;
+                    let ext = if w.signed { "sext" } else { "zext" };
+                    return Ok(V::new(Kind::I128, self.op(format!("{ext} {ty} {v} to i128"))?));
+                }
                 if let (Some(ins), Some("u64")) = (bit_operator_llvm(op), x.ty.as_deref()) {
                     // SD-LANG-4 (R-6p-20): a u64 bit operation on the low 64 bits (the proof's int2bv(64)); `<<` drops
                     // high bits in a contract as the proof's bvshl does
@@ -17498,6 +17577,9 @@ fn gen_llvm_body(
         // R-6e-10d: the runtime flushes the Rust host's stdout (PRUV_RUST_ALLOCATOR) and every C stream first.
         chunks.push(format!("{write_decl}\ndeclare void @pruv_stop_flush_v1()\ndeclare void @exit(i32) noreturn\n\
             define internal void @pruv_string_stop(ptr %msg, i32 %len) cold noreturn {{\n  call void @pruv_stop_flush_v1()\n  {write_call}\n  call void @exit(i32 101)\n  unreachable\n}}"));
+    }
+    if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_lines_")) {
+        chunks.push(include_str!("lines.ll").to_string());
     }
     if chunks.iter().any(|chunk| chunk.contains("call i64 @pruv_split_")) {
         chunks.push(include_str!("split.ll").to_string());

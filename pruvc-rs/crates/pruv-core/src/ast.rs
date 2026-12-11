@@ -1039,7 +1039,7 @@ pub struct AliasItem {
     pub rhs: String,
 }
 
-/// P7: one evaluated module constant; `ty` is an int width name or `char`.
+/// An evaluated module constant, in the same round-trip spelling used by IntLit.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ConstItem {
     pub is_pub: bool,
@@ -1047,5 +1047,5 @@ pub struct ConstItem {
     pub col: i64,
     pub name: String,
     pub ty: String,
-    pub value: i128,
+    pub value: String,
 }

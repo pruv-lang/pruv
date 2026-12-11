@@ -1,0 +1,3 @@
+fn bad(bytes: [u8]) -> () {
+  bytes.fill(0);
+}
