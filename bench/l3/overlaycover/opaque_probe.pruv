@@ -1,0 +1,7 @@
+// Minimal borrowed DOM query binding missing from R-6p-19.
+struct Snapshot { length: usize }
+trusted rust fn query() -> ref Snapshot from(host) ! io
+  ensures true
+  = "::dom::query";
+
+fn main() -> i64 { return 0; }
