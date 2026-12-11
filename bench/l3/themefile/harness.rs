@@ -9,7 +9,7 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-use sol::{Area, Fit, FontEntry, FontKind, Pos};
+use sol::{Area, Fit, FontEntry, FontKind, Pos, Scene, SceneLayer, WindowVideo};
 
 // One case per input line: `<expectedId or -> <hex>` (theme.json bytes). The answer line matches judge.mjs: the status,
 // or `ok` with the ThemeFile fields; text that may hold anything travels hex-encoded.
@@ -39,9 +39,18 @@ fn fonts_text(list: &[FontEntry]) -> String {
     let parts: Vec<String> = list.iter().map(|e| match e.kind { FontKind::Local => format!("l.{}", hex(&e.name)), FontKind::File => format!("f.{}", e.name) }).collect();
     format!("f:{}", parts.join("+"))
 }
-fn bg_text(area: Area, image: &str, opacity: f64, fit: Fit, position: Pos, blur: f64, range: Option<(u8, u8)>) -> String {
-    format!("{},{},{},{},{},{},{},~", area_name(area), if image.is_empty() { "~" } else { image }, bits(opacity), fit_name(fit), pos_name(position),
-        bits(blur), range.map_or("~".to_string(), |(lo, hi)| format!("{lo}-{hi}")))
+#[allow(clippy::too_many_arguments)]
+fn bg_text(area: Area, image: Option<&str>, opacity: f64, fit: Fit, position: Pos, blur: f64,
+           range: Option<(u8, u8)>, source: Option<&str>, video: Option<&WindowVideo>) -> String {
+    format!("{},{},{},{},{},{},{},{},{}", area_name(area), image.unwrap_or("~"), bits(opacity), fit_name(fit), pos_name(position),
+        bits(blur), range.map_or("~".to_string(), |(lo, hi)| format!("{lo}-{hi}")), source.unwrap_or("~"),
+        video.map_or("~".to_string(), |v| format!("{}/{}/{}", hex(&v.file), hex(&v.name), v.bytes)))
+}
+fn scene_text(scene: Option<&Scene>) -> String {
+    let Some(scene) = scene else { return "~".to_string() };
+    let layer = match scene.layer { SceneLayer::Back => "back", SceneLayer::Front => "front" };
+    let files = scene.files.iter().map(|f| format!("{}/{}/{}", hex(&f.path), hex(&f.file), f.bytes)).collect::<Vec<_>>();
+    format!("{},{},{}", hex(&scene.entry), layer, files.join("+"))
 }
 #[allow(clippy::too_many_arguments)]
 fn font_text(id: &str, file: &str, family: &str, weight: f64, style: &str, license: &str, source: &str, notice: Option<Option<&str>>) -> String {
@@ -66,8 +75,8 @@ mod ty {
     pub fn theme(input: &[u8], expected: &str) -> String {
         match sol::parse_theme_file(input, expected) {
             ThemeParse::Ready { value: t, warnings } => {
-                let bgs = rows(t.backgrounds.iter().map(|(a, b)| bg_text(*a, b.bg.image.as_deref().unwrap_or(""), b.bg.opacity, b.bg.fit, b.bg.position,
-                    b.bg.blur, b.range.map(|r| (r.lo, r.hi)))).collect(), ";");
+                let bgs = rows(t.backgrounds.iter().map(|(a, b)| bg_text(*a, b.bg.image.as_deref(), b.bg.opacity, b.bg.fit, b.bg.position,
+                    b.bg.blur, b.range.map(|r| (r.lo, r.hi)), b.bg.source.as_deref(), b.bg.video.as_ref())).collect(), ";");
                 let fonts = rows(t.fonts.iter().map(|(id, f)| font_text(id, &f.file, &f.family, f.weight, &f.style, &f.license, &f.source,
                     match &f.notice { Notice::Absent => None, Notice::Null => Some(None), Notice::Id(n) => Some(Some(n.as_str())) })).collect(), ";");
                 let icons = match &t.icons {
@@ -75,8 +84,8 @@ mod ty {
                     Some(i) => format!("{},{},{}", i.file, i.count, i.sources.iter().map(|s| format!("{}/{}/{}", license_name(s.license),
                         s.source.as_deref().map_or("~".to_string(), hex), s.notice.as_deref().unwrap_or("~"))).collect::<Vec<_>>().join("+")),
                 };
-                format!("ok {} {} {} {} {} {} {} {} {} {} {}", t.id, hex(&t.name), bits(t.revision), hex(&t.updated_at), map(&t.values), map(&t.light),
-                    map(&t.dark), bgs, fonts, icons, hex(&warnings.join("\n")))
+                format!("ok {} {} {} {} {} {} {} {} {} {} {} {}", t.id, hex(&t.name), bits(t.revision), hex(&t.updated_at), map(&t.values), map(&t.light),
+                    map(&t.dark), bgs, fonts, icons, scene_text(t.scene.as_ref()), hex(&warnings.join("\n")))
             }
             ThemeParse::FormatNewer => "format-newer".to_string(),
             ThemeParse::LoadFailed => "load-failed".to_string(),
@@ -85,7 +94,8 @@ mod ty {
     pub fn theme_size(input: &[u8]) -> usize {
         match sol::parse_theme_file(input, "") {
             ThemeParse::Ready { value: t, warnings } => t.values.len() + t.light.len() + t.dark.len() + t.backgrounds.len() * 3 + t.fonts.len() * 5
-                + t.icons.map_or(0, |i| i.sources.len()) + warnings.len(),
+                + t.backgrounds.iter().filter(|(_, b)| b.bg.video.is_some()).count()
+                + t.icons.map_or(0, |i| i.sources.len()) + t.scene.map_or(0, |s| s.files.len()) + warnings.len(),
             _ => 1,
         }
     }
@@ -94,31 +104,37 @@ mod ty {
 #[cfg(not(lane_hand))]
 mod ty {
     use super::*;
-    use sol::{Notice, Status, Tok, ValKind};
-    fn map(m: &[Tok], refs: &[FontEntry]) -> String {
-        rows(m.iter().map(|t| format!("{}={}", hex(&t.key), match t.kind {
-            ValKind::Text => format!("t:{}", hex(&t.text)), ValKind::Num => format!("n:{}", bits(t.num)),
-            ValKind::Fonts => fonts_text(&refs[t.font_start..t.font_start + t.font_count]),
+    use sol::{Notice, ThemeParse, Tok, Value};
+    fn map(m: &[Tok]) -> String {
+        rows(m.iter().map(|t| format!("{}={}", hex(&t.key), match &t.value {
+            Value::Text(text) => format!("t:{}", hex(text)), Value::Num(n) => format!("n:{}", bits(*n)),
+            Value::Fonts(fonts) => fonts_text(fonts),
         })).collect(), ";")
     }
     pub fn theme(input: &[u8], expected: &str) -> String {
-        let t = sol::parse_theme_file(input, expected);
-        match t.status { Status::Ready => {}, Status::FormatNewer => return "format-newer".to_string(), Status::LoadFailed => return "load-failed".to_string() }
-        let bgs = rows(t.backgrounds.iter().map(|b| bg_text(b.area, &b.image, b.opacity, b.fit, b.position, b.blur, b.range.as_ref().map(|r| (r.lo, r.hi))))
+        let t = match sol::parse_theme_file(input, expected) {
+            ThemeParse::Ready(t) => t,
+            ThemeParse::FormatNewer => return "format-newer".to_string(),
+            ThemeParse::LoadFailed => return "load-failed".to_string(),
+        };
+        let bgs = rows(t.backgrounds.iter().map(|b| bg_text(b.area, b.image.as_deref(), b.opacity, b.fit, b.position, b.blur,
+            b.range.as_ref().map(|r| (r.lo, r.hi)), b.source.as_deref(), b.video.as_ref()))
             .collect(), ";");
         let fonts = rows(t.fonts.iter().map(|f| font_text(&f.id, &f.file, &f.family, f.weight, &f.style, &f.license, &f.source,
-            match f.notice { Notice::Absent => None, Notice::Null => Some(None), Notice::Id => Some(Some(f.notice_id.as_str())) })).collect(), ";");
-        let icons = if t.icons_file.is_empty() { "~".to_string() } else {
-            format!("{},{},{}", t.icons_file, t.icons_count, t.icon_sources.iter().map(|s| format!("{}/{}/{}", license_name(s.license),
-                if s.source.is_empty() { "~".to_string() } else { hex(&s.source) }, if s.notice.is_empty() { "~" } else { &s.notice })).collect::<Vec<_>>().join("+"))
+            match &f.notice { Notice::Absent => None, Notice::Null => Some(None), Notice::Id(n) => Some(Some(n.as_str())) })).collect(), ";");
+        let icons = match &t.icons {
+            None => "~".to_string(),
+            Some(i) => format!("{},{},{}", i.file, i.count, i.sources.iter().map(|s| format!("{}/{}/{}", license_name(s.license),
+                s.source.as_deref().map_or("~".to_string(), hex), s.notice.as_deref().unwrap_or("~"))).collect::<Vec<_>>().join("+")),
         };
-        format!("ok {} {} {} {} {} {} {} {} {} {} {}", t.id, hex(&t.name), bits(t.revision), hex(&t.updated_at), map(&t.values, &t.font_refs),
-            map(&t.light, &t.font_refs), map(&t.dark, &t.font_refs), bgs, fonts, icons, hex(&t.warnings.join("\n")))
+        format!("ok {} {} {} {} {} {} {} {} {} {} {} {}", t.id, hex(&t.name), bits(t.revision), hex(&t.updated_at), map(&t.values),
+            map(&t.light), map(&t.dark), bgs, fonts, icons, scene_text(t.scene.as_ref()), hex(&t.warnings.join("\n")))
     }
     pub fn theme_size(input: &[u8]) -> usize {
-        let t = sol::parse_theme_file(input, "");
-        if t.status != Status::Ready { return 1; }
-        t.values.len() + t.light.len() + t.dark.len() + t.backgrounds.len() * 3 + t.fonts.len() * 5 + t.icon_sources.len() + t.warnings.len()
+        let ThemeParse::Ready(t) = sol::parse_theme_file(input, "") else { return 1 };
+        t.values.len() + t.light.len() + t.dark.len() + t.backgrounds.len() * 3 + t.fonts.len() * 5
+            + t.backgrounds.iter().filter(|b| b.video.is_some()).count()
+            + t.icons.map_or(0, |i| i.sources.len()) + t.scene.map_or(0, |s| s.files.len()) + t.warnings.len()
     }
 }
 
@@ -180,8 +196,8 @@ fn cell(name: &str, rounds: usize, mut run: impl FnMut() -> usize) {
 }
 
 // A theme.json with every token set (both-scheme values, light and dark colors), four fonts used by the font rows,
-// the four background areas and an icon reference with three sources; `junk` unknown keys go into values (one
-// warning each, the L cell).
+// four backgrounds, a window video, an icon reference with three sources, and a scene.
+// Unknown keys in the L cell each add one warning.
 fn theme_doc(junk: usize) -> Vec<u8> {
     let tokens = include_str!("@TOKENS@");
     let mut values = String::new();
@@ -194,6 +210,8 @@ fn theme_doc(junk: usize) -> Vec<u8> {
             "length" => "\"4px\"".to_string(),
             "number" => "1".to_string(),
             "font" => format!("[{{\"file\":\"{:016x}\"}},{{\"local\":\" Noto Sans \"}}]", 0xf0 + k % 4),
+            "filemap" => "\"pdf=book-open,zip=folder\"".to_string(),
+            "enum" if key == "icons.fileLabel" => "\"on\"".to_string(),
             _ => "\"bold\"".to_string(),
         };
         let target = if scheme == "per" { &mut colors } else { &mut values };
@@ -214,10 +232,15 @@ fn theme_doc(junk: usize) -> Vec<u8> {
     write!(s, "\"values\":{{{values}}},\"light\":{{{colors}}},\"dark\":{{{colors}}},\"fonts\":{{{fonts}}},\"backgrounds\":{{").unwrap();
     for (k, area) in ["window", "sidebar", "chat", "panel"].iter().enumerate() {
         if k > 0 { s.push(','); }
-        write!(s, "\"{area}\":{{\"image\":\"{:016x}.jpg\",\"opacity\":0.3,\"fit\":\"contain\",\"position\":\"bottom right\",\"blur\":4,\"range\":[3,250]}}", 0xb0 + k).unwrap();
+        write!(s, "\"{area}\":{{\"image\":\"{:016x}.jpg\",\"opacity\":0.3,\"fit\":\"contain\",\"position\":\"bottom right\",\"blur\":4,\"range\":[3,250]", 0xb0 + k).unwrap();
+        if *area == "window" {
+            s.push_str(",\"video\":{\"file\":\"videos/0123456789abcdef.mp4\",\"name\":\"Sample.mp4\",\"bytes\":1234}");
+        }
+        s.push('}');
     }
     s.push_str("},\"icons\":{\"file\":\"00000000000000aa.json\",\"count\":40,\"sources\":[{\"license\":\"MIT\",\"source\":\"https://example.com/a\"},\
-        {\"license\":\"own\"},{\"license\":\"CC0-1.0\",\"notice\":\"00000000000000bb.txt\"}]}}");
+        {\"license\":\"own\"},{\"license\":\"CC0-1.0\",\"notice\":\"00000000000000bb.txt\"}]},\
+        \"scene\":{\"entry\":\"index.html\",\"layer\":\"front\",\"files\":[{\"path\":\"index.html\",\"file\":\"0123456789abcdef.html\",\"bytes\":550}]}}");
     s.into_bytes()
 }
 

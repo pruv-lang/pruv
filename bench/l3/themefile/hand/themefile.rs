@@ -1,13 +1,9 @@
-//! LMAP-VU hand Rust: Lair ef6c8adb0 src/logic/theme-values.ts `themeToken` 14-15, `readValues` 273-283, `readFonts`
-//! 309-323, `readIconsRef` 326-334, `parseThemeFile` 337-367 and src/logic/icon-pack.ts `checkIconSource` 154-163 (see
-//! ../README.md). The file bytes are read with serde_json into a `Value` as in LMAP-VT (features `preserve_order`,
-//! `arbitrary_precision`, `unbounded_depth`) and walked as `&Value`.
-#![allow(dead_code)] // copied callees keep their full enums and helpers
+//! LMAP-AEH hand Rust port of Lair fc7754176 theme file and scene parsing.
+#![allow(dead_code)] // Copied callees keep their full enums and helpers.
 use serde_json::{Map, Value as Json};
 
-// ---------------------------------------------------------------- copied callees (read-only)
-// Copied unchanged from bench/l3/themecheck/hand/themecheck.rs (LMAP-VL), whole file without its header.
-// LMAP-VL hand Rust port of Lair b62841135 src/logic/theme-values.ts (see ../README.md).
+// Copied from bench/l3/themecheck/hand/themecheck.rs (LMAP-AEG).
+use std::collections::{HashMap, HashSet};
 
 // Copied unchanged from bench/l3/themeapply/hand/themeapply.rs:4-130 (parse_color and its private fns).
 pub struct Rgba { pub ok: bool, pub r: i64, pub g: i64, pub b: i64, pub a: i64 }
@@ -267,7 +263,7 @@ pub fn luminance(color: Rgba) -> f64 {
 }
 }
 
-// ---------------------------------------------------------------- LMAP-VL: Lair b62841135 src/logic/theme-values.ts
+// ---------------------------------------------------------------- LMAP-AEG: Lair fc7754176 src/logic/theme-values.ts
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pos { Center, Top, Bottom, Left, Right }
@@ -280,9 +276,9 @@ pub enum Img { Png, Jpeg, Webp }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Header { pub kind: Img, pub width: u32, pub height: u32 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing }
+pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing, UnknownIcon }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind { Color, Length, Number, Choice, Font }
+pub enum Kind { Color, Length, Number, Choice, Font, FileMap }
 pub struct Row { pub kind: Kind, pub min: Option<f64>, pub max: Option<f64>, pub step: Option<f64>, pub min_alpha: Option<f64>, pub options: Vec<String> }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FontKey { Local, File, Other }
@@ -294,24 +290,37 @@ pub struct FontItem { pub key: FontKey, pub name: String, pub letters: bool }
 pub enum FontKind { Local, File }
 #[derive(Clone, PartialEq, Debug)]
 pub struct FontEntry { pub kind: FontKind, pub name: String }
-pub enum Val<'a> { Absent, Text(&'a str), Num(f64), List(&'a [FontItem]), Other }
+pub enum RawIconName { Text(String), Null, Bool, Number, Array, Object }
+pub struct FileMapItem { pub key: String, pub name: RawIconName }
+pub struct ParsedFileMap { pub map: HashMap<String, String>, pub bad: bool, pub unknown: bool }
+pub enum Val<'a> { Absent, Text(&'a str), Num(f64), List(&'a [FontItem]), Other, Object(&'a [FileMapItem]) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value { Text(String), Num(f64), Fonts(Vec<FontEntry>) }
 #[derive(Clone, PartialEq, Debug)]
-pub struct Bg { pub image: Option<String>, pub opacity: f64, pub fit: Fit, pub position: Pos, pub blur: f64, pub source: Option<String> }
+pub struct WindowVideo { pub file: String, pub name: String, pub bytes: u64 }
+#[derive(Clone, PartialEq, Debug)]
+pub struct Bg {
+    pub image: Option<String>,
+    pub opacity: f64,
+    pub fit: Fit,
+    pub position: Pos,
+    pub blur: f64,
+    pub source: Option<String>,
+    pub video: Option<WindowVideo>,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BgField { Opacity, Fit, Position, Blur }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BgBad { pub field: BgField, pub code: Reject }
 pub struct BgPatch<'a> { pub opacity: Val<'a>, pub fit: Val<'a>, pub position: Val<'a>, pub blur: Val<'a> }
-pub struct PatchEntry<'a> { pub key: &'a str, pub row: Option<&'a Row>, pub value: Val<'a> }
+pub struct PatchEntry<'a> { pub key: &'a str, pub value: Val<'a> }
 pub struct PatchResult { pub applied: Vec<(String, Value)>, pub rejected: Vec<(String, Reject)> }
 
 const NAME_MAX: usize = 40;
 const FONT_LOCAL_NAME_MAX: usize = 64;
 const FONT_LIST_MAX: usize = 4;
 
-// ---- isThemeId / isHashName / isImageName / isFontName / isFontId (:18-23)
+// ---- isThemeId / isHashName / isImageName / isFontName / isFontId (:20-25)
 fn lower_hex(c: u8) -> bool {
     (48 <= c && c <= 57) || (97 <= c && c <= 102)
 }
@@ -358,7 +367,7 @@ pub fn is_font_name(v: &str) -> bool {
     is_hash_name(v, true)
 }
 
-// ---- cleanThemeName (:30-35)
+// ---- cleanThemeName (:63-68)
 // [\u0000-\u001f\u007f-\u009f  ] at byte i (a lead byte or an ASCII byte).
 fn control_at(b: &[u8], i: usize) -> bool {
     let c: u8 = b[i];
@@ -379,7 +388,7 @@ pub fn clean_theme_name(v: &str) -> Option<String> {
     Some(v[start..end].to_string())
 }
 
-// ---- themeImportName (:38-46). KD-2: names are compared with ASCII case folding (JS toLocaleLowerCase folds all of
+// ---- themeImportName (:71-79). KD-2: names are compared with ASCII case folding (JS toLocaleLowerCase folds all of
 // Unicode). The suffixes make every candidate distinct, so at most len(names) + 1 candidates are taken (one candidate
 // can equal `base`): the loop bound never stops the search early.
 fn taken(names: &[String], name: &str) -> bool {
@@ -419,7 +428,7 @@ fn push_int(out: &mut String, n: usize) {
     }
 }
 
-// ---- formatColor / normalizeColor (:112-114) and rgbFunctionToHex (:54-84) over the copied parse_color.
+// ---- formatColor / normalizeColor (:145-147) and rgbFunctionToHex (:89-117) over the copied parse_color.
 fn hex_char(d: i64) -> char {
     (if d < 10 { 48 + d } else { 87 + d }) as u8 as char
 }
@@ -452,7 +461,7 @@ pub fn rgb_function_to_hex(v: &str) -> Option<String> {
     normalize_color(v)
 }
 
-// ---- coercePositionText (:93-98). None: the value stays as it is.
+// ---- coercePositionText (:126-131). None: the value stays as it is.
 fn position_word(b: &[u8], lo: usize, hi: usize) -> Option<Pos> {
     let n: usize = hi - lo;
     if n == 6 && fold_at(b, lo, "center") { return Some(Pos::Center); }
@@ -489,7 +498,7 @@ pub fn coerce_position_text(v: &str) -> Option<Pos> {
     Some(first_vertical.or(first_side).unwrap_or(Pos::Center))
 }
 
-// ---- imageHeader (:399-425)
+// ---- imageHeader (:476-502)
 fn ascii_at(b: &[u8], at: usize, text: &[u8]) -> bool {
     at + text.len() <= b.len() && &b[at..at + text.len()] == text
 }
@@ -561,7 +570,7 @@ fn js_max(a: f64, b: f64) -> f64 {
     if a > b || (a == b && !a.is_sign_negative()) { a } else { b }
 }
 
-// ---- coerceNumberText (:86-91) on a string value. None: the value stays as it is.
+// ---- coerceNumberText (:119-124) on a string value. None: the value stays as it is.
 pub fn coerce_number_text(v: &str, allow_px: bool) -> Option<f64> {
     let n: usize = v.len();
     if units_over(v, 0, n, 24) { return None; }
@@ -587,7 +596,7 @@ pub fn coerce_number_text(v: &str, allow_px: bool) -> Option<f64> {
     v[start..end].parse::<f64>().ok()
 }
 
-// ---- bgOpacityMax / roundBgOpacity (:219-222)
+// ---- bgOpacityMax / roundBgOpacity (:285-288)
 pub fn bg_opacity_max(area: Area) -> f64 {
     if area == Area::Window { 1.0 } else { 0.6 }
 }
@@ -596,7 +605,7 @@ pub fn round_bg_opacity(value: f64) -> f64 {
     js_round(value * 100.0) / 100.0
 }
 
-// ---- contrastRatio / contrastOfRgba (:127-138) over the copied compositeOver / luminance. Not in the Pruv port
+// ---- contrastRatio / contrastOfRgba (:150-170) over the copied compositeOver / luminance. Not in the Pruv port
 // (LMAPRA-G1: no f64 power builtin).
 fn unit(c: &Rgba) -> ratio::Rgba {
     ratio::Rgba { r: c.r as f64, g: c.g as f64, b: c.b as f64, a: c.a as f64 / 255.0 }
@@ -616,7 +625,7 @@ pub fn contrast_ratio(foreground: &str, background: &str) -> Option<f64> {
     Some(contrast_of(unit(&fg), ratio::composite_over(unit(&bg), white)))
 }
 
-// ---- normalizeLocalFontName (:145, trim; NFC is the host's) / FONT_LOCAL / checkFont (:147-166)
+// ---- normalizeLocalFontName (:178, trim; NFC is the host's) / FONT_LOCAL / checkFont (:180-199)
 fn local_letters(name: &str, start: usize, end: usize, letters: bool) -> bool {
     let b: &[u8] = name.as_bytes();
     for i in start..end {
@@ -655,12 +664,64 @@ fn check_font(items: &[FontItem], font_ids: &[String]) -> Result<Value, Reject> 
     Ok(Value::Fonts(out))
 }
 
-// ---- checkThemeValue (:169-195)
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c| matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' |
+        '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'))
+}
+
+pub fn parse_file_icon_map(text: &str, icon_names: &[&str]) -> ParsedFileMap {
+    let mut parsed = ParsedFileMap { map: HashMap::new(), bad: false, unknown: false };
+    for part in text.split(',') {
+        if js_trim(part).is_empty() { continue; }
+        let mut sides = part.split('=');
+        let left = js_trim(sides.next().unwrap_or_default()).to_lowercase();
+        let ext = left.strip_prefix('.').unwrap_or(&left);
+        let name = js_trim(sides.next().unwrap_or_default());
+        let mut bytes = ext.bytes();
+        let first_ok = bytes.next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        if sides.next().is_some() || ext.len() > 12 || !first_ok ||
+            !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') || name.is_empty() {
+            parsed.bad = true;
+        } else if !icon_names.contains(&name) {
+            parsed.unknown = true;
+        } else {
+            parsed.map.insert(ext.to_string(), name.to_string());
+        }
+    }
+    parsed
+}
+
+fn check_file_map(value: &Val, icon_names: &[&str]) -> Result<Value, Reject> {
+    let owned;
+    let text = match value {
+        Val::Text(text) => *text,
+        Val::Object(items) => {
+            let mut pairs = Vec::new();
+            for item in *items {
+                let RawIconName::Text(name) = &item.name else { return Err(Reject::BadFormat); };
+                if item.key.contains([',', '=']) || name.contains([',', '=']) { return Err(Reject::BadFormat); }
+                pairs.push(format!("{}={name}", item.key));
+            }
+            owned = pairs.join(",");
+            &owned
+        }
+        _ => return Err(Reject::BadFormat),
+    };
+    let parsed = parse_file_icon_map(text, icon_names);
+    if parsed.unknown { return Err(Reject::UnknownIcon); }
+    let mut entries: Vec<_> = parsed.map.into_iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    if parsed.bad || entries.is_empty() { return Err(Reject::BadFormat); }
+    if entries.len() > 60 { return Err(Reject::OutOfRange); }
+    Ok(Value::Text(entries.into_iter().map(|(ext, name)| format!("{ext}={name}")).collect::<Vec<_>>().join(",")))
+}
+
+// ---- checkThemeValue (:233-261)
 fn integer(x: f64) -> bool {
     x.is_finite() && x.trunc() == x
 }
 
-pub fn check_theme_value(row: &Row, value: &Val, font_ids: &[String]) -> Result<Value, Reject> {
+pub fn check_theme_value(row: &Row, value: &Val, font_ids: &[String], icon_names: &[&str]) -> Result<Value, Reject> {
     match row.kind {
         Kind::Color => {
             let c: Rgba = match value { Val::Text(t) => parse_color(t), _ => return Err(Reject::BadFormat) };
@@ -700,20 +761,20 @@ pub fn check_theme_value(row: &Row, value: &Val, font_ids: &[String]) -> Result<
             Val::List(items) => check_font(items, font_ids),
             _ => Err(Reject::BadFormat),
         },
+        Kind::FileMap => check_file_map(value, icon_names),
     }
 }
 
-// ---- checkThemePatch (:199-209). The host looks the row up (themeToken) and gives the entries in Object.entries order.
-// Not in the Pruv port (owned records inside Vec elements, LMAPPLAN110-G1 family).
-pub fn check_theme_patch(patch: &[PatchEntry], font_ids: &[String]) -> PatchResult {
+// ---- checkThemePatch (:265-275). The patch is in Object.entries order.
+pub fn check_theme_patch(patch: &[PatchEntry], catalog: &HashMap<String, Row>, font_ids: &[String], icon_names: &[&str]) -> PatchResult {
     let mut applied: Vec<(String, Value)> = Vec::new();
     let mut rejected: Vec<(String, Reject)> = Vec::new();
     for entry in patch {
-        let row: &Row = match entry.row {
+        let row: &Row = match catalog.get(entry.key) {
             Some(row) => row,
             None => { rejected.push((entry.key.to_string(), Reject::UnknownKey)); continue; }
         };
-        match check_theme_value(row, &entry.value, font_ids) {
+        match check_theme_value(row, &entry.value, font_ids, icon_names) {
             Ok(value) => applied.push((entry.key.to_string(), value)),
             Err(code) => rejected.push((entry.key.to_string(), code)),
         }
@@ -721,7 +782,7 @@ pub fn check_theme_patch(patch: &[PatchEntry], font_ids: &[String]) -> PatchResu
     PatchResult { applied, rejected }
 }
 
-// ---- checkBackgroundFields (:228-252)
+// ---- checkBackgroundFields (:294-318)
 fn fit_of(t: &str) -> Option<Fit> {
     match t { "cover" => Some(Fit::Cover), "contain" => Some(Fit::Contain), "tile" => Some(Fit::Tile), "center" => Some(Fit::Center), _ => None }
 }
@@ -740,6 +801,7 @@ fn bad(field: BgField, code: Reject) -> Result<Bg, BgBad> {
 pub fn check_background_fields(patch: &BgPatch, area: Area, base: &Bg) -> Result<Bg, BgBad> {
     let mut bg: Bg = base.clone();
     if area != Area::Target { bg.source = None; }
+    if area != Area::Window { bg.video = None; }
     let opacity: Option<f64> = match patch.opacity {
         Val::Absent => None,
         Val::Num(x) => Some(x),
@@ -790,7 +852,7 @@ pub fn check_background_fields(patch: &BgPatch, area: Area, base: &Bg) -> Result
 // Copied unchanged from bench/l3/themeread/hand/themeread.rs (LMAP-VT) 379-542 without ThemeState / TargetKind /
 // TargetItem / TargetsFile (consts, ThemeParse, ImageRange, Background, bg_default, number, js_integer, upgrade,
 // version_of, val_of, image_range, warn, field_name, read_background, too_deep, read_json).
-// ---------------------------------------------------------------- LMAP-VT: Lair ef6c8adb0 src/logic/theme-values.ts
+// ---------------------------------------------------------------- LMAP-VT: Lair fc7754176 src/logic/theme-values.ts
 /// THEME_FORMAT_VERSION (theme-catalog.ts:158).
 const FORMAT_VERSION: f64 = 1.0;
 /// THEME_TARGETS_FORMAT (theme-catalog.ts:160).
@@ -813,7 +875,7 @@ pub struct Background { pub bg: Bg, pub range: Option<ImageRange> }
 
 /// THEME_BG_DEFAULT (theme-catalog.ts:174).
 fn bg_default() -> Bg {
-    Bg { image: None, opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0, source: None }
+    Bg { image: None, opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0, source: None, video: None }
 }
 
 /// A JSON number as JS reads it (`arbitrary_precision` keeps the text; Rust's parse is correctly rounded like JSON.parse).
@@ -882,7 +944,22 @@ fn field_name(f: BgField) -> &'static str {
     match f { BgField::Opacity => "opacity", BgField::Fit => "fit", BgField::Position => "position", BgField::Blur => "blur" }
 }
 
-/// readBackground (:288-303).
+/// cleanVideoName, readThemeWindowVideo.
+fn read_theme_window_video(raw: &Json) -> Option<WindowVideo> {
+    let object = raw.as_object()?;
+    let file = object.get("file")?.as_str()?;
+    let stored = file.strip_prefix("videos/")?;
+    if !hash_name(stored, "mp4") && !hash_name(stored, "webm") { return None; }
+    let name = object.get("name")?.as_str()?.rsplit(['/', '\\']).next()?;
+    let clean: String = name.chars().filter(|c| !matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}')).collect();
+    let clean = js_trim(&clean);
+    let clean = js_trim(&clean[..units_prefix(clean, 255)]);
+    let bytes = js_integer(object.get("bytes")?)?;
+    if clean.is_empty() || !(1.0..=67_108_864.0).contains(&bytes) { return None; }
+    Some(WindowVideo { file: file.to_owned(), name: clean.to_owned(), bytes: bytes as u64 })
+}
+
+/// readBackground.
 pub fn read_background(raw: Option<&Json>, area: Area, warnings: &mut Vec<String>, where_: &str) -> Option<Background> {
     let raw = raw?.as_object()?;
     let image: Option<&str> = match raw.get("image") {
@@ -898,7 +975,13 @@ pub fn read_background(raw: Option<&Json>, area: Area, warnings: &mut Vec<String
         Ok(bg) => bg,
         Err(bad) => { warn(warnings, "bad-value:", where_, field_name(bad.field)); return None; }
     };
-    let range = if image.is_some() { image_range(raw.get("range")) } else { None };
+    if area == Area::Window {
+        if let Some(video) = raw.get("video") {
+            bg.video = image.and_then(|_| read_theme_window_video(video));
+            if bg.video.is_none() { warn(warnings, "bad-value:", where_, "video"); }
+        }
+    }
+    let range = if image.is_some() && bg.video.is_none() { image_range(raw.get("range")) } else { None };
     if area == Area::Target {
         if let Some(source) = raw.get("source") {
             match (image, source) {
@@ -943,8 +1026,8 @@ fn read_json(input: &[u8]) -> Option<Json> {
     Some(value)
 }
 
-// ---------------------------------------------------------------- LMAP-VU: Lair ef6c8adb0 src/logic/theme-values.ts
-/// THEME_TOKENS (theme-catalog.ts:40-126, 142 rows) as a fixed table. themeToken (:14-15): the row number of `key`.
+// ---------------------------------------------------------------- LMAP-VU: Lair fc7754176 src/logic/theme-values.ts
+/// THEME_TOKENS (theme-catalog.ts, 152 rows) as a fixed table. themeToken (:14-15): the row number of `key`.
 fn theme_token(key: &str) -> Option<usize> {
     match key {
         "surface.frame" => Some(0),
@@ -1089,13 +1172,23 @@ fn theme_token(key: &str) -> Option<usize> {
         "code.commentFlash" => Some(139),
         "icons.set" => Some(140),
         "icons.scale" => Some(141),
+        "fileKind.pdf.color" => Some(142),
+        "fileKind.doc.color" => Some(143),
+        "fileKind.sheet.color" => Some(144),
+        "fileKind.slide.color" => Some(145),
+        "fileKind.code.color" => Some(146),
+        "fileKind.video.color" => Some(147),
+        "fileKind.audio.color" => Some(148),
+        "fileKind.archive.color" => Some(149),
+        "icons.fileLabel" => Some(150),
+        "icons.files" => Some(151),
         _ => None,
     }
 }
 
 /// The scheme of row i: colors are `per` (light / dark), the rest `both`.
 fn token_per(i: usize) -> bool {
-    (0..=39).contains(&i) || (43..=47).contains(&i) || (49..=84).contains(&i) || (86..=89).contains(&i) || (103..=139).contains(&i)
+    (0..=39).contains(&i) || (43..=47).contains(&i) || (49..=84).contains(&i) || (86..=89).contains(&i) || (103..=139).contains(&i) || (142..=149).contains(&i)
 }
 
 /// Row i of THEME_TOKENS (kind, min, max, step, minAlpha, options).
@@ -1120,7 +1213,9 @@ fn token_row(i: usize) -> Row {
     if i == 102 { return Row { kind: Kind::Number, min: Some(0.85), max: Some(1.25), step: Some(0.05), min_alpha: None, options: Vec::new() }; }
     if i == 140 { return Row { kind: Kind::Choice, min: None, max: None, step: None, min_alpha: None, options: vec!["regular".to_string(), "thin".to_string(), "light".to_string(), "bold".to_string(), "fill".to_string(), "duotone".to_string()] }; }
     if i == 141 { return Row { kind: Kind::Number, min: Some(0.75), max: Some(1.75), step: Some(0.05), min_alpha: None, options: Vec::new() }; }
-    let min_alpha = if i == 1 || i == 6 || i == 9 || i == 10 || i == 11 { Some(0.4) } else if i == 19 || i == 20 || i == 21 || i == 22 || i == 23 || i == 24 || i == 25 || i == 26 || i == 52 || i == 53 || i == 60 || i == 61 || i == 62 || i == 63 || i == 64 || i == 65 || i == 66 || i == 67 || i == 68 || i == 69 || i == 70 || i == 71 || i == 72 || i == 73 || i == 74 || i == 75 || i == 76 || i == 77 || i == 78 || i == 79 || i == 80 || i == 81 || i == 82 || i == 83 || i == 84 || i == 87 || i == 121 { Some(0.7) } else if i == 50 || i == 120 { Some(1.0) } else { None };
+    if i == 150 { return Row { kind: Kind::Choice, min: None, max: None, step: None, min_alpha: None, options: vec!["on".to_string(), "off".to_string()] }; }
+    if i == 151 { return Row { kind: Kind::FileMap, min: None, max: None, step: None, min_alpha: None, options: Vec::new() }; }
+    let min_alpha = if i == 1 || i == 6 || i == 9 || i == 10 || i == 11 { Some(0.4) } else if i == 19 || i == 20 || i == 21 || i == 22 || i == 23 || i == 24 || i == 25 || i == 26 || i == 52 || i == 53 || i == 60 || i == 61 || i == 62 || i == 63 || i == 64 || i == 65 || i == 66 || i == 67 || i == 68 || i == 69 || i == 70 || i == 71 || i == 72 || i == 73 || i == 74 || i == 75 || i == 76 || i == 77 || i == 78 || i == 79 || i == 80 || i == 81 || i == 82 || i == 83 || i == 84 || i == 87 || i == 121 || (142..=149).contains(&i) { Some(0.7) } else if i == 50 || i == 120 { Some(1.0) } else { None };
     Row { kind: Kind::Color, min: None, max: None, step: None, min_alpha, options: Vec::new() }
 }
 
@@ -1129,7 +1224,31 @@ const FILE_FORMAT: &str = "lair-theme";
 /// THEME_LIMITS.fontSourceMax / iconSourceMax (theme-catalog.ts:194 / 190), ICON_NAMES.length (icon-names.ts).
 const FONT_SOURCE_MAX: usize = 512;
 const ICON_SOURCE_MAX: usize = 300;
-const ICON_NAMES: usize = 153;
+const ICON_NAMES: &[&str] = &[
+    "alarm", "arrow-bend-up-left", "arrow-down", "arrow-elbow-down-right", "arrow-right",
+    "arrow-square-out", "arrow-up", "arrows-clockwise", "arrows-in-simple", "bell", "bell-fill",
+    "binoculars", "book-open", "brackets-curly", "broom", "calendar-blank", "calendar-dots",
+    "caret-down", "caret-left", "caret-right", "caret-up", "chart-bar", "chat-circle",
+    "chat-circle-fill", "check", "check-circle", "circle", "circle-half", "circle-half-tilt",
+    "circle-notch", "clipboard", "clipboard-text", "clock", "cloud", "cloud-arrow-up", "cloud-sun",
+    "code", "copy", "corners-in", "corners-out", "crop", "database", "device-mobile-speaker", "diamond",
+    "dot", "dots-three", "dots-three-outline", "download-simple", "exclamation-mark", "export", "eye",
+    "file", "file-archive", "file-arrow-down", "file-arrow-up", "file-audio", "file-c", "file-c-sharp",
+    "file-cloud", "file-code", "file-cpp", "file-css", "file-csv", "file-dashed", "file-doc",
+    "file-html", "file-image", "file-ini", "file-jpg", "file-js", "file-jsx", "file-lock", "file-md",
+    "file-pdf", "file-png", "file-ppt", "file-py", "file-rs", "file-sql", "file-svg", "file-text",
+    "file-ts", "file-tsx", "file-video", "file-vue", "file-x", "file-xls", "file-zip", "flow-arrow",
+    "folder", "folder-fill", "folder-open", "gear-six", "gear-six-fill", "git-branch",
+    "git-pull-request", "github-logo", "globe", "hourglass-high", "image", "info", "keyboard",
+    "lightbulb", "lightning", "lightning-fill", "list", "list-bullets", "list-dashes", "lock",
+    "magnifying-glass", "map-pin", "microphone", "microphone-fill", "monitor", "moon", "music-notes",
+    "note-pencil", "notebook", "package", "panes", "panes-rows", "paper-plane-tilt",
+    "paper-plane-tilt-fill", "paperclip", "pause", "pencil-simple", "play", "plus", "puzzle-piece",
+    "question", "shield-check", "shuffle-angular", "sparkle", "speaker-high", "speaker-simple-high",
+    "squares-four", "star", "star-fill", "stop", "stop-fill", "sun", "tag", "terminal-window",
+    "text-aa", "trash", "tree-structure", "upload-simple", "user", "video-camera", "warning", "wrench",
+    "x", "x-circle",
+];
 
 /// ThemeFontFile.notice: absent, null or a font id.
 #[derive(Clone, PartialEq, Debug)]
@@ -1146,12 +1265,19 @@ pub struct IconSource { pub license: License, pub source: Option<String>, pub no
 /// ThemeIconsRef (theme-catalog.ts:232).
 #[derive(Clone, PartialEq, Debug)]
 pub struct IconsRef { pub file: String, pub count: usize, pub sources: Vec<IconSource> }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SceneLayer { Back, Front }
+#[derive(Clone, PartialEq, Debug)]
+pub struct SceneFile { pub path: String, pub file: String, pub bytes: u64 }
+#[derive(Clone, PartialEq, Debug)]
+pub struct Scene { pub entry: String, pub layer: SceneLayer, pub files: Vec<SceneFile> }
 /// ThemeFile without its constant `format` / `formatVersion`. The maps keep Object.entries order.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ThemeFile {
     pub id: String, pub name: String, pub revision: f64, pub updated_at: String,
     pub values: Vec<(String, Value)>, pub light: Vec<(String, Value)>, pub dark: Vec<(String, Value)>,
     pub backgrounds: Vec<(Area, Background)>, pub fonts: Vec<(String, FontFile)>, pub icons: Option<IconsRef>,
+    pub scene: Option<Scene>,
 }
 
 /// A canonical array index key ("0", "17"; at most 4294967294): Object.entries lists those first, ascending.
@@ -1207,13 +1333,28 @@ fn read_values(raw: Option<&Json>, per: bool, where_: &str, font_ids: &[String],
         };
         // checkFont refuses more than fontListMax (4) elements before it reads one, so 5 are enough.
         let items: Vec<FontItem>;
+        let file_items: Vec<FileMapItem>;
         let val = match value {
             Json::String(s) => Val::Text(s),
             Json::Number(n) => Val::Num(number(n)),
             Json::Array(list) => { items = list.iter().take(FONT_LIST_MAX + 1).map(font_item).collect(); Val::List(&items) }
+            Json::Object(object) if i == 151 => {
+                file_items = entries(object).into_iter().map(|(key, name)| FileMapItem {
+                    key: key.clone(),
+                    name: match name {
+                        Json::String(text) => RawIconName::Text(text.clone()),
+                        Json::Null => RawIconName::Null,
+                        Json::Bool(_) => RawIconName::Bool,
+                        Json::Number(_) => RawIconName::Number,
+                        Json::Array(_) => RawIconName::Array,
+                        Json::Object(_) => RawIconName::Object,
+                    },
+                }).collect();
+                Val::Object(&file_items)
+            }
             _ => Val::Other,
         };
-        match check_theme_value(&token_row(i), &val, font_ids) {
+        match check_theme_value(&token_row(i), &val, font_ids, ICON_NAMES) {
             Ok(v) => out.push((key.clone(), v)),
             Err(_) => warn_key(warnings, "bad-value:", where_, key),
         }
@@ -1268,6 +1409,54 @@ fn hash_name(v: &str, ext: &str) -> bool {
     b.len() == 17 + ext.len() && b[..16].iter().all(|&c| lower_hex(c)) && b[16] == b'.' && &v[17..] == ext
 }
 
+fn scene_extension(path: &str) -> String {
+    path.rsplit_once('.').map_or(path, |(_, extension)| extension).to_ascii_lowercase()
+}
+
+fn is_scene_path(path: &str) -> bool {
+    let part_ok = |part: &str| {
+        let mut chars = part.bytes();
+        let base = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
+        chars.next().is_some_and(base) && chars.all(|c| base(c) || c == b'.')
+    };
+    !path.is_empty() && path.len() <= 120 && path.split('/').count() <= 4 && path.split('/').all(part_ok)
+        && matches!(scene_extension(path).as_str(), "html" | "htm" | "js" | "mjs" | "json" | "txt" | "glsl" |
+            "frag" | "vert" | "css" | "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" |
+            "mp4" | "webm" | "mp3" | "ogg" | "wav" | "woff2" | "ttf" | "otf" | "wasm")
+}
+
+/// readThemeScene (theme-scene.ts).
+fn read_theme_scene(raw: &Json) -> Option<Scene> {
+    const BYTE_CAP: f64 = 33_554_432.0;
+    let object = raw.as_object()?;
+    let raw_files = object.get("files")?.as_array()?;
+    if raw_files.is_empty() || raw_files.len() > 32 { return None; }
+    let layer = match object.get("layer")?.as_str()? {
+        "back" => SceneLayer::Back,
+        "front" => SceneLayer::Front,
+        _ => return None,
+    };
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    let mut total = 0.0;
+    for item in raw_files {
+        let item = item.as_object()?;
+        let path = item.get("path")?.as_str()?;
+        if !is_scene_path(path) || !seen.insert(path.to_ascii_lowercase()) { return None; }
+        let file = item.get("file")?.as_str()?;
+        if !hash_name(file, &scene_extension(path)) { return None; }
+        let bytes = js_integer(item.get("bytes")?)?;
+        if !(0.0..=BYTE_CAP).contains(&bytes) { return None; }
+        total += bytes;
+        files.push(SceneFile { path: path.to_owned(), file: file.to_owned(), bytes: bytes as u64 });
+    }
+    let entry = object.get("entry")?.as_str()?;
+    let entry_lower = entry.to_ascii_lowercase();
+    if total > BYTE_CAP || !(entry_lower.ends_with(".html") || entry_lower.ends_with(".htm"))
+        || !files.iter().any(|file| file.path == entry) { return None; }
+    Some(Scene { entry: entry.to_owned(), layer, files })
+}
+
 /// isIconLicense (icon-pack.ts:31).
 fn license_of(v: Option<&Json>) -> Option<License> {
     match v? {
@@ -1302,11 +1491,11 @@ fn read_icons_ref(raw: Option<&Json>, warnings: &mut Vec<String>) -> Option<Icon
     let raw = raw?;
     let m = raw.as_object();
     let sources: Option<Vec<IconSource>> = match m.and_then(|m| m.get("sources")) {
-        Some(Json::Array(list)) if !list.is_empty() && list.len() <= ICON_NAMES => list.iter().map(check_icon_source).collect(),
+        Some(Json::Array(list)) if !list.is_empty() && list.len() <= ICON_NAMES.len() => list.iter().map(check_icon_source).collect(),
         _ => None,
     };
     let file = match m.and_then(|m| m.get("file")) { Some(Json::String(s)) if hash_name(s, "json") => Some(s), _ => None };
-    let count = m.and_then(|m| m.get("count")).and_then(js_integer).filter(|&c| c >= 1.0 && c <= ICON_NAMES as f64);
+    let count = m.and_then(|m| m.get("count")).and_then(js_integer).filter(|&c| c >= 1.0 && c <= ICON_NAMES.len() as f64);
     match (file, count, sources) {
         (Some(file), Some(count), Some(sources)) => Some(IconsRef { file: file.clone(), count: count as usize, sources }),
         _ => { warnings.push("bad-value:icons".to_string()); None }
@@ -1348,6 +1537,11 @@ pub fn parse_theme_file(input: &[u8], expected_id: &str) -> ThemeParse<ThemeFile
     let light = read_values(source.get("light"), true, "light", &font_ids, &mut warnings);
     let dark = read_values(source.get("dark"), true, "dark", &font_ids, &mut warnings);
     let icons = read_icons_ref(source.get("icons"), &mut warnings);
-    let value = ThemeFile { id: id.clone(), name, revision, updated_at, values, light, dark, backgrounds, fonts, icons };
+    let scene = source.get("scene").and_then(|raw| {
+        let scene = read_theme_scene(raw);
+        if scene.is_none() { warnings.push("bad-value:scene".to_string()); }
+        scene
+    });
+    let value = ThemeFile { id: id.clone(), name, revision, updated_at, values, light, dark, backgrounds, fonts, icons, scene };
     ThemeParse::Ready { value, warnings }
 }

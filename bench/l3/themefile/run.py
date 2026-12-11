@@ -1,4 +1,4 @@
-"""LMAP-VU differential cases, mutation checks, and performance smoke."""
+"""LMAP-AEH differential cases, mutation checks, and performance smoke."""
 import argparse
 import hashlib
 import importlib.util
@@ -16,24 +16,25 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-COMMIT = 'ef6c8adb0'
+COMMIT = 'fc7754176'
 LAIR = Path(os.environ.get('LAIR_REPO', Path.home() / 'Projects/lair'))
 VALUES = 'src/logic/theme-values.ts'
-# The exact Lair files (whole, sha256 of the file text): parseThemeFile's module and everything it imports.
+CATALOG = 'src/shared/theme-catalog.ts'
+ICON_NAMES = 'src/shared/icon-names.ts'
+# SHA-256 of the complete Git blobs, including the final newline.
 FILES = [
-    (VALUES, '6c8f27f22718484123c9500cc21393f1e0125bbe09c37f99e08e7bb045eaef6d'),
-    ('src/logic/icon-pack.ts', '59c1c4f53e22d39ac7422d2a501f9d684c9e3fea012db46c003f2712e1109d60'),
-    ('src/shared/theme-catalog.ts', '34d8b8819ff3da825d90a59c211ec220076b52a4da201b6f2cee0ce47476d467'),
-    ('src/shared/icon-names.ts', '34fd2830cc2630b582646cfd1976ed6e68aaeaae0eed99e7daa15418c422488d'),
+    (VALUES, '3bf82025cf4653ad926630a5c546909a08da19737218ba34d2c6937f5fffb0b1'),
+    (CATALOG, '60dc9b6b3fa87ece0e2ec1b1c0d0ed7e88b15deb81a42894e2649e35a7e5afcc'),
+    ('src/logic/theme-scene.ts', '22736af886065120c9e221f297733349361f7456d51abe7e7e45ad4acd50df7c'),
     ('src/shared/conversation-color.ts', 'ae542a8aa8a2c6d506db5acc18bb1bfe92426cbb40b7d67b57002af3bd5048d4'),
+    (ICON_NAMES, '34fd2830cc2630b582646cfd1976ed6e68aaeaae0eed99e7daa15418c422488d'),
+    ('src/logic/icon-pack.ts', '59c1c4f53e22d39ac7422d2a501f9d684c9e3fea012db46c003f2712e1109d60'),
 ]
 # KD-4 (judge.mjs): the spec copy of theme-values.ts checks local font names with ASCII letters and no NFC.
 KD4 = [
     ('const FONT_LOCAL = /^[\\p{L}\\p{N} _.-]+$/u;', 'const FONT_LOCAL = /^[A-Za-z0-9 _.-]+$/;'),
     ("name.trim().normalize('NFC')", 'name.trim()'),
 ]
-# Every entry returns f64 fields (revision, weight, opacity, numeric values): rs/llvm is not built (LMAPPLAN103-G1).
-SKIP_LLVM = 'rs/llvm: not built (every parse_theme_file record carries f64 fields at the entry, LMAPPLAN103-G1)'
 # The hand reads JSON with serde_json (preserve_order: JSON.parse key order; arbitrary_precision: the number text is
 # parsed with str::parse::<f64>, so 1e400 is +inf as in JS). Built offline from the local cargo registry.
 SERDE_TOML = '''[package]
@@ -56,27 +57,20 @@ def command(argv, **kwargs):
 
 def source(copy, path):
     if copy:
-        return (copy / path).read_text(encoding='utf-8')
+        return (copy / path).read_bytes()
     if not LAIR.is_dir():
         raise RuntimeError(f'Lair checkout missing at {LAIR}. Pass --lair-copy DIR with {path} from {COMMIT}.')
-    return command(['git', '-C', LAIR, 'show', f'{COMMIT}:{path}']).stdout
-
-
-def source(copy, path):
-    if copy:
-        return (copy / path).read_text(encoding='utf-8')
-    if not LAIR.is_dir():
-        raise RuntimeError(f'Lair checkout missing at {LAIR}. Pass --lair-copy DIR with {path} from {COMMIT}.')
-    return command(['git', '-C', LAIR, 'show', f'{COMMIT}:{path}']).stdout
+    return subprocess.check_output(['git', '-C', LAIR, 'show', f'{COMMIT}:{path}'])
 
 
 def oracle(work, copy):
     """work/lair/exact: the files as they are at COMMIT; work/lair/spec: the same with the KD-4 lines."""
     root = work / 'lair'
     for path, digest in FILES:
-        text = source(copy, path)
-        if hashlib.sha256(text.encode()).hexdigest() != digest:
+        blob = source(copy, path)
+        if hashlib.sha256(blob).hexdigest() != digest:
             raise RuntimeError(f'{path} differs from Lair {COMMIT}')
+        text = blob.decode('utf-8')
         spec = text
         if path == VALUES:
             for before, after in KD4:
@@ -90,7 +84,7 @@ def oracle(work, copy):
     tokens = command(['node', '--no-warnings', HERE / 'judge.mjs', root, '-', '--tokens']).stdout
     (work / 'tokens.txt').write_text(tokens, encoding='utf-8')
     rows = [line.split(' ') for line in tokens.splitlines()]
-    if len(rows) < 100 or any(len(row) != 3 for row in rows):
+    if len(rows) != 152 or any(len(row) != 3 for row in rows) or len({row[0] for row in rows}) != 152:
         raise RuntimeError('THEME_TOKENS dump looks wrong')
     return root, rows
 
@@ -187,7 +181,10 @@ def generate(seed, count, tokens):
             return pick([1, 0.85, '1.05', 1.251, 0.05, 2, 2.0000000001, '1e0', raw('1e400'), 'x', 1.123456, 0.75, 1.75, 1.76, ' 1.2 ', None])
         if kind == 'font':
             return font_items(ids)
-        return pick(['regular', 'thin', 'light', 'bold', 'fill', 'duotone', 'Bold', ' bold', 'x', 5, None]) if r < 0.95 else []
+        if kind == 'filemap':
+            return pick([' .PDF = file, jpg=image, pdf=book-open', {'ZIP': 'folder', '.Mp4': 'video-camera'},
+                         {'bad=key': 'file'}, {'pdf': 3}, 'pdf=bad-icon', ', ', None])
+        return pick(['regular', 'thin', 'light', 'bold', 'fill', 'duotone', 'on', 'off', 'Bold', ' bold', 'x', 5, None]) if r < 0.95 else []
 
     def values(keys, ids):
         if rng.random() < 0.06:
@@ -264,6 +261,8 @@ def generate(seed, count, tokens):
             bg['range'] = pick([[0, 255], [3, 250], [12, 12], [5, 3], [raw('1.0'), 2], [1, 2, 3], [256, 1], 'x', [0.5, 1], [], None])
         if rng.random() < 0.3:
             bg['source'] = pick([image(), bad_image(), None, 5])
+        if rng.random() < 0.35:
+            bg['video'] = video()
         keys = list(bg)
         rng.shuffle(keys)
         return {k: bg[k] for k in keys}
@@ -305,10 +304,29 @@ def generate(seed, count, tokens):
                 [] if r < 0.9 else [{'license': 'MIT'}] * pick([153, 154]) if r < 0.95 else pick(['x', {}, None])
         return out
 
+    def video():
+        return pick([
+            dict(file='videos/' + hexid() + pick(['.mp4', '.webm']),
+                 name=pick(['C:\\temp\\ clip.mp4 ', 'movies/雪.webm', 'x' * 254 + '😀', 'x' * 253 + ' 😀']),
+                 bytes=pick([1, 67_108_864, 0, 67_108_865, 1.5, raw('1e0')])),
+            dict(file='videos/0123456789abcdef.mp4', name='path/\u0085 ', bytes=1), None, [],
+        ])
+
+    def scene():
+        entry = pick(['index.html', 'sub/View.HTM', 'INDEX.HTML', 'bad.js', '../index.html'])
+        assets = [dict(path=entry, file=hexid() + '.' + entry.rsplit('.', 1)[-1].lower(),
+                       bytes=pick([0, 1, 33_554_432, 33_554_433, raw('-0')]))]
+        if rng.random() < 0.6:
+            assets.append(dict(path='scripts/main.JS', file=hexid() + '.js', bytes=3))
+        if rng.random() < 0.15:
+            assets.append(dict(assets[0], path=entry.swapcase()))
+        return pick([dict(entry=entry if rng.random() < 0.9 else entry.swapcase(), files=assets,
+                          layer=pick(['back', 'front', 'Front'])), None, {'files': []}])
+
     def theme_doc():
         doc = {}
         keys = ['format', 'formatVersion', 'id', 'name', 'revision', 'updatedAt', 'fonts', 'backgrounds', 'values', 'light', 'dark',
-                'icons', 'extra']
+                'icons', 'scene', 'extra']
         rng.shuffle(keys)
         ids = []
         made = {}
@@ -341,12 +359,14 @@ def generate(seed, count, tokens):
                 doc[key] = values(per, ids)
             elif key == 'icons' and r < 0.5:
                 doc[key] = icons()
+            elif key == 'scene' and r < 0.5:
+                doc[key] = scene()
             elif key == 'extra' and r < 0.2:
                 doc[key] = {'nested': [1, 2, {'a': None}]}
         return doc
 
-    def add(text, expected=''):
-        cases.append(dict(expected=expected, hex=text.encode('utf-8').hex() if isinstance(text, str) else text.hex()))
+    def add(text, expected='', label=''):
+        cases.append(dict(expected=expected, hex=text.encode('utf-8').hex() if isinstance(text, str) else text.hex(), label=label))
 
     # Fixed boundary cases: broken files, nesting depth, escapes, duplicate keys, index key order, expectedId.
     head = '{"format":"lair-theme","formatVersion":1,"id":"t-0123456789ab","name":"T","revision":1'
@@ -378,6 +398,52 @@ def generate(seed, count, tokens):
                 row[field] = 'x' * k + tail * 3
                 add(dump(dict(format='lair-theme', formatVersion=1, id='t-0123456789ab', name='T', revision=1,
                               fonts={'00000000000000f0': row}), rng))
+    if len(cases) != 135:
+        raise RuntimeError(f'Expected 135 baseline cases, got {len(cases)}')
+
+    def fixture(label, **fields):
+        add(head + ',' + dump(fields, rng)[1:], label=label)
+
+    index = dict(path='index.html', file='0123456789abcdef.html', bytes=0, extra=True)
+    js = dict(path='assets/scripts/main.JS', file='fedcba9876543210.js', bytes=17)
+    good_scene = dict(entry='index.html', layer='front', files=[index, js], extra=True)
+    fixture('scene_front', scene=good_scene)
+    fixture('scene_absent', extra=good_scene)
+    fixture('scene_null', scene=None)
+    fixture('scene_duplicate', scene=dict(good_scene, files=[index, dict(index, path='INDEX.HTML')]))
+    fixture('scene_suffix', scene=dict(good_scene, files=[dict(index, file='0123456789abcdef.htm')]))
+    fixture('scene_entry', scene=dict(good_scene, entry='INDEX.HTML'))
+    fixture('scene_total', scene=dict(good_scene, files=[dict(index, bytes=33_554_432), js]))
+    fixture('scene_path', scene=dict(good_scene, files=[index, dict(js, path='assets/../main.JS')]))
+    fixture('scene_layer', scene=dict(good_scene, layer='Front'))
+    fixture('scene_caps', scene=dict(entry='INDEX.HTM', layer='back', files=[
+        dict(path='INDEX.HTM', file='0123456789abcdef.htm', bytes=33_554_432),
+        *[dict(path=f'a/b/c/{i}.js', file='0123456789abcdef.js', bytes=0) for i in range(31)],
+    ]))
+    fixture('scene_over_files', scene=dict(good_scene, files=[index, *[
+        dict(path=f'{i}.js', file='0123456789abcdef.js', bytes=0) for i in range(32)]]))
+    fixture('scene_no_dot_asset', scene=dict(good_scene, files=[index, dict(js, path='JS')]))
+    fixture('ordered_warnings', icons=None, scene=None, light={'icons.files': 'pdf=file'},
+            values={'fileKind.pdf.color': '#123456'}, backgrounds={'bogus': {}, 'window': {'video': None}})
+
+    movie = dict(file='videos/0123456789abcdef.mp4', name='X:\\clips/  My\x1f Clip.mp4  ', bytes=1)
+    poster = dict(image='fedcba9876543210.jpg', range=[3, 250], video=movie)
+    fixture('video_range', backgrounds=dict(window=poster))
+    fixture('video_webm', backgrounds=dict(window=dict(poster, video=dict(movie, file='videos/0123456789abcdef.webm',
+                                                                        name='x' * 254 + '😀', bytes=67_108_864))))
+    fixture('video_no_poster', backgrounds=dict(window=dict(video=movie, range=[3, 250])))
+    fixture('video_over_size', backgrounds=dict(window=dict(poster, video=dict(movie, bytes=67_108_865))))
+    fixture('video_bad_size', backgrounds=dict(window=dict(poster, video=dict(movie, bytes=1.5))))
+    fixture('video_bad_name', backgrounds=dict(window=dict(poster, video=dict(movie, name='path/\u0085\u2028'))))
+    fixture('video_bad_file', backgrounds=dict(window=dict(poster, video=dict(movie, file='videos/0123456789ABCDEf.mp4'))))
+    fixture('video_other_area', backgrounds=dict(sidebar=poster))
+    fixture('still_range', backgrounds=dict(window={k: v for k, v in poster.items() if k != 'video'}))
+    fixture('video_null', backgrounds=dict(window=dict(poster, video=None)))
+    fixture('filemap_normalized', values={'icons.files': ' .PDF = file, jpg=image, pdf=book-open', 'icons.fileLabel': 'off'})
+    fixture('filemap_object', values={'icons.files': {'ZIP': 'folder', '.Mp4': 'video-camera'}, 'icons.fileLabel': 'on'})
+    fixture('filemap_invalid', values={'icons.files': {'pdf': 'missing-icon'}, 'icons.fileLabel': 'Off'})
+    for key in (f'fileKind.{kind}.color' for kind in ('pdf', 'doc', 'sheet', 'slide', 'code', 'video', 'audio', 'archive')):
+        fixture(key, values={key: '#334455'}, light={key: '#112233b3'}, dark={key: '#112233b2'})
     fixed = len(cases)
     for _ in range(count):
         doc = theme_doc()
@@ -398,7 +464,7 @@ def judge(work, args):
         raise RuntimeError(f'Node produced {len(expected)} answers for {len(cases)} cases')
     print(f'Lair oracle: {fixed} fixed + {args.random} random cases, seed={args.seed}; {result.stderr.strip()} '
           f'(cases where JS and the KD spec disagree)', flush=True)
-    return cases, expected, [f"{case['expected'] or '-'} {case['hex']}\n" for case in cases]
+    return cases, expected, [f"{case['expected'] or '-'} {case['hex']}\n" for case in cases], fixed
 
 
 def load_module(name, path):
@@ -458,6 +524,10 @@ def build(work, name, g2, lib, backend=None, root_path=None):
             return None, result['errors'] or result['stderr']
         solution = Path(result['rs'])
         extra = ['--extern', f"pruv_str={lib['adapter']}"]
+        if backend == 'llvm':
+            sys.path.insert(0, str(REPO / 'tests'))
+            import llvm_lto
+            extra += llvm_lto.bench_link_args(g2.CLANG, result['ll'], REPO / 'pruvc/runtime.c', 'gen', rustc=g2.RUSTC)
     rustc = os.environ.get('RUSTC') or g2.RUSTC
     template = (HERE / 'harness.rs').read_text(encoding='utf-8')
     harness = dest / 'main.rs'
@@ -468,8 +538,8 @@ def build(work, name, g2, lib, backend=None, root_path=None):
     return runner, None
 
 
-def compare(exe, lane, name, judged):
-    cases, expected, wire = judged
+def compare(exe, name, judged, witness=None):
+    cases, expected, wire, fixed = judged
     answers = command([exe, 'cases'], input=''.join(wire)).stdout.splitlines()
     if len(answers) != len(cases):
         raise RuntimeError(f'{name}: {len(answers)} output lines for {len(cases)} cases')
@@ -480,8 +550,12 @@ def compare(exe, lane, name, judged):
         errors.append((i, case, want, got))
     for i, case, want, got in errors[:3]:
         text = bytes.fromhex(case['hex']).decode('utf-8', 'replace')
-        print(f'{name} case {i} {case["expected"]!r} {text[:300]!r}: expected {want[:300]!r}, got {got[:300]!r}')
-    print(f'{name}: {len(cases)} cases, {len(errors)} differences', flush=True)
+        print(f'{name} case {i} {case["label"]} {case["expected"]!r} {text[:300]!r}: expected {want[:300]!r}, got {got[:300]!r}')
+    print(f'{name}: {fixed} fixed + {len(cases) - fixed} random compared (0 excluded), {len(errors)} differences', flush=True)
+    if witness:
+        caught = any(i < fixed and case['label'] == witness for i, case, _, _ in errors)
+        print(f'{name}: fixed witness {witness} {"caught" if caught else "missed"}', flush=True)
+        return caught
     return bool(errors)
 
 
@@ -491,34 +565,49 @@ MUTANTS = [
     ('index_sort', 'idx[order[p - 1]] > idx[q]', 'idx[order[p - 1]] < idx[q]'),
     ('dup_last', '            if found < used { vals[found] = key + 1; }\n', ''),
     ('warn_dot', '    w = push_text(move w, ".");\n    w = push_text(move w, key);', '    w = push_text(move w, key);'),
-    ('scheme', 'if t <= 141 && token_per(t) == per {', 'if t <= 141 {'),
+    ('scheme', 'if t <= 151 && token_per(t) == per {', 'if t <= 151 {'),
     ('font_list_5', 'while j < stop && len(out) < 5', 'while j < stop && len(out) < 4'),
     ('local_ascii', '        if b[i] >= 192 && space_width(t, i, false) == 0 { return false; }\n', ''),
     ('family_cut', 'family: cut(move family, 120)', 'family: cut(move family, 121)'),
     ('source_cut', 'source: cut(move source, 512)', 'source: cut(move source, 511)'),
     ('notice_null', 'if crate::access::kind(d, at) == 0 {\n            notice = Notice::Null;', 'if crate::access::kind(d, at) == 1 {\n            notice = Notice::Null;'),
     ('family_default', 'family = string_from(id);', 'family = string_new();'),
-    ('fonts_absent', 'if raw < 0 { return true; }', 'if raw < 0 { return false; }'),
+    ('fonts_absent', 'if raw < 0 { return Some(move fonts); }', 'if raw < 0 { return None; }'),
     ('icon_source_cap', 'units_over(t, 0, usize(len(t)), 300)', 'units_over(t, 0, usize(len(t)), 299)'),
     ('icon_control', 'if b[i] < 32 || b[i] == 127 { return true; }', 'if b[i] < 32 { return true; }'),
     ('icon_count_max', 'if !integer(x) || x < 1.0 || x > 153.0 { return -1; }', 'if !integer(x) || x < 1.0 || x > 154.0 { return -1; }'),
-    ('icon_sources_max', 'if n > 153 {', 'if n > 154 {'),
+    ('icon_sources_max',
+     'invariant 0 < j && j <= len(d.tape) / 6 && 0 <= n && n <= 154 && (ok ==> n <= 153)\n'
+     '                decreases len(d.tape) / 6 - j\n'
+     '            {\n'
+     '                n = n + 1;\n'
+     '                if n > 153 {',
+     'invariant 0 < j && j <= len(d.tape) / 6 && 0 <= n && n <= 155 && (ok ==> n <= 154)\n'
+     '                decreases len(d.tape) / 6 - j\n'
+     '            {\n'
+     '                n = n + 1;\n'
+     '                if n > 154 {'),
     ('icon_sources_empty', '            if n == 0 { ok = false; }\n', ''),
     ('notice_ext', '    return ext_is(b, "txt");\n}', '    return ext_is(b, "json");\n}'),
     ('area_panel', '    if string_eq(key, "panel") { return Some(Area::Panel); }\n', ''),
     ('revision_min', 'if !integer(r) || r < 0.0 {', 'if !integer(r) || r < -1.0 {'),
     ('expected_id', 'if len(expected_id) > 0 && !string_eq(id, expected_id)', 'if len(expected_id) > 1 && !string_eq(id, expected_id)'),
-    ('format_newer', 'if version > 1.0 { return theme_file(Status::FormatNewer); }', 'if version > 2.0 { return theme_file(Status::FormatNewer); }'),
+    ('format_newer', 'if version > 1.0 { return ThemeParse::FormatNewer; }', 'if version > 2.0 { return ThemeParse::FormatNewer; }'),
     ('format_text', '"lair-theme") != 1', '"lair-them") != 1'),
     ('bg_unknown', '"unknown-key:", "backgrounds",', '"unknown-key:", "background",'),
     ('updated_at', 'match text_of(d, crate::access::field(d, 0, "updatedAt")) { Some(t) => { updated_at = move t; }, None => {}, }', ''),
+    ('scene_drop', 'scene: move scene, warnings: move warnings', 'scene: None, warnings: move warnings', 'scene_front'),
+    ('scene_warning', 'None => { warn(inout warnings, "scene", ""); },', 'None => {},', 'scene_null'),
+    ('video_range', 'if !has_video { range = image_range(d, crate::access::field(d, raw, "range")); }',
+     'range = image_range(d, crate::access::field(d, raw, "range"));', 'video_range'),
+    ('filemap_order', '    vec_sort_by::<FileIconPair>(inout pairs, extension_order);\n', '', 'filemap_normalized'),
 ]
 
 
 def mutants(work, g2, lib, judged, selected):
     failed = False
     original = (HERE / 'root.pruv').read_text(encoding='utf-8')
-    for name, before, after in MUTANTS:
+    for name, before, after, *witness in MUTANTS:
         if selected and name not in selected:
             continue
         if original.count(before) != 1:
@@ -530,11 +619,11 @@ def mutants(work, g2, lib, judged, selected):
         relink(HERE, dest)
         exe, error = build(work, 'mutant_' + name, g2, lib, 'rust', root)
         if error:
-            killed = isinstance(error, list) and all(
+            killed = not witness and isinstance(error, list) and all(
                 e.get('stage') in ('proof', 'verify') and e.get('code') not in ('timeout', 'verify_unknown') for e in error)
             print(f'{name}: {"killed by verifier" if killed else "build failed"} {error}', flush=True)
         else:
-            killed = compare(exe, 'rs/rust', name, judged)
+            killed = compare(exe, name, judged, witness[0] if witness else None)
             print(f'{name}: {"killed by cases" if killed else "SURVIVED"}', flush=True)
         failed |= not killed
     return failed
@@ -607,7 +696,7 @@ def main():
     parser.add_argument('--lair-copy', type=Path, help=f'Lair source folder at {COMMIT}')
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=20000)
-    parser.add_argument('--k', type=int, default=3)
+    parser.add_argument('--k', type=int, default=5)
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--mutant', action='append', choices=[row[0] for row in MUTANTS])
     args = parser.parse_args()
@@ -615,8 +704,11 @@ def main():
         parser.error('--random must be nonnegative and --k/--rounds positive')
     run_cases = args.only in (None, 'cases') and not args.smoke
     run_mutants = args.only in (None, 'mutants') and not args.smoke
-    run_perf = args.smoke or args.only in (None, 'perf')
-    with TemporaryDirectory(dir=HERE, prefix='.themefile-') as directory:
+    run_perf = args.smoke or args.only == 'perf'
+    if run_perf and args.k < 5:
+        parser.error('performance runs require at least five repetitions')
+    work_parent = HERE if os.name == 'nt' else '/tmp'
+    with TemporaryDirectory(dir=work_parent, prefix='aegh_themefile_') as directory:
         work = Path(directory)
         os.environ['TMPDIR'] = directory
         if run_cases or run_mutants:
@@ -633,10 +725,9 @@ def main():
         if run_cases or run_perf:
             executables['hand'] = build(work, 'hand', g2, lib)[0]
             if run_cases:
-                failed |= compare(executables['hand'], 'hand', 'hand', judged)
+                failed |= compare(executables['hand'], 'hand', judged)
         for _, backend in common.PAIRS:
-            if backend == 'llvm':
-                print(SKIP_LLVM, flush=True)
+            if backend == 'llvm' and not (run_cases or run_perf):
                 continue
             lane = 'rs/' + backend
             try:
@@ -647,7 +738,7 @@ def main():
                     continue
                 executables[lane] = exe
                 if run_cases or run_mutants:
-                    failed |= compare(exe, lane, lane, judged)
+                    failed |= compare(exe, lane, judged)
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
                 print(f'{lane}: {error}', file=sys.stderr, flush=True)
                 failed = True
