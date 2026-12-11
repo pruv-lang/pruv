@@ -1,0 +1,7 @@
+pub fn projected_total(used: usize, charge: usize) -> usize
+    requires used <= 1048576
+    requires charge <= 18446744073709551615 - used
+    ensures result == used + charge
+{
+    return used + charge;
+}
