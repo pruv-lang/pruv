@@ -878,3 +878,4 @@ e131 gate: GAPFIX-14b part 1
 - e237 (2026-12-12): LMAP-ALG/ALH merged.
 - e238 (2026-12-12): LMAP-ALI/ALJ merged.
 - e239 (2026-12-12): LMAP-ALK/ALL merged.
+- e240 (2026-12-12): LANG-46 and GAPFIX-38 merged.
