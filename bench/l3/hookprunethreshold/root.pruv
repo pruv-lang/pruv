@@ -1,0 +1,10 @@
+// LMAP-AJH: element-hooks.ts:18. On 64-bit targets, the JS bound is smaller.
+pub fn next_prune_at(live: usize) -> usize
+    requires live <= 4503599627370495
+    ensures result >= 64
+    ensures live <= 32 ==> result == 64
+    ensures live >= 32 ==> result == live * 2
+{
+    let doubled: usize = live * 2;
+    return if doubled < 64 { 64 } else { doubled };
+}

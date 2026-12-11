@@ -1,0 +1,23 @@
+// LMAP-AJG: browser-chrome-view.ts:428–430, browser-chrome.ts:57.
+const CHROME_TEXT_MAX: usize = 4000;
+
+pub fn chunk_end(units: [u16], from: usize) -> usize
+    requires from < len(units)
+    requires len(units) <= 536870888
+    ensures from < result && result <= len(units)
+    ensures result - from <= CHROME_TEXT_MAX
+    ensures len(units) <= from + CHROME_TEXT_MAX ==> result == len(units)
+    ensures from + CHROME_TEXT_MAX < len(units) ==>
+        result == from + CHROME_TEXT_MAX -
+            (if units[from + CHROME_TEXT_MAX - 1] >= 55296 &&
+                units[from + CHROME_TEXT_MAX - 1] <= 56319 { 1 } else { 0 })
+{
+    let cap: usize = from + CHROME_TEXT_MAX;
+    let size: usize = len(units);
+    let to: usize = if size < cap { size } else { cap };
+    let last: u16 = units[to - 1];
+    if to < size && last >= 55296 && last <= 56319 {
+        return to - 1;
+    }
+    return to;
+}
