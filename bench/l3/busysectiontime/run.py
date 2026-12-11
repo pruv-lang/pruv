@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Compare the pinned busy section with hand Rust and verified Pruv backends."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "tests"))
+import llvm_lto  # noqa: E402
+
+PIN = "a72d4253d93aaa32c1b320870041bf4ed9f6e91c"
+SOURCE = "src/renderer/busy.ts"
+SHA256 = "d72bf444ddec27b593138259a821281e946ba1cc60e2eccaf6d1b3ab5731b975"
+ENTRIES = ("elapsed_seconds", "remaining_visible_ms")
+
+
+def capture(command):
+    return subprocess.check_output(command, timeout=300)
+
+
+def build(args, temp, lane):
+    bindings = temp / f"{lane}.rs"
+    link = []
+    if lane == "hand":
+        bindings = HERE / "hand.rs"
+    else:
+        artifact = temp / "kernel.ll" if lane == "llvm" else bindings
+        options = ["--rust-bindings", bindings] if lane == "llvm" else []
+        subprocess.run([args.pruvc, HERE / "root.pruv", "--manifest", HERE / "pruv.json",
+                        "--backend", lane, "-o", artifact, *options], check=True, timeout=300)
+        if args.show_entries:
+            print(f"SHAPE {lane}", flush=True)
+            source = bindings.read_text()
+            for name in ENTRIES:
+                for line in source.splitlines():
+                    if name in line:
+                        print(line)
+            if lane == "rust":
+                for body in re.findall(r"^(?:pub )?fn [^\n]+\{.*?^}", source, re.M | re.S):
+                    if any(name in body.split("\n", 1)[0] for name in ENTRIES):
+                        print(body)
+            else:
+                for body in re.findall(r"^define [^\n]+\{.*?^}", artifact.read_text(), re.M | re.S):
+                    if any(name in body.split("\n", 1)[0] for name in ENTRIES):
+                        print(body)
+        if lane == "llvm":
+            link = llvm_lto.bench_link_args(args.clang, artifact, REPO / "pruvc/runtime.c",
+                                            rustc=args.rustc)
+    runner_source = temp / f"{lane}_runner.rs"
+    runner_source.write_text((HERE / "harness.rs").read_text().replace("@MODULE@", str(bindings)))
+    runner = temp / f"{lane}_runner"
+    capture([args.rustc, "--edition=2021", "-O", runner_source, "-o", runner, *link])
+    return runner
+
+
+def smoke(temp, runners, rounds):
+    rss_file = temp / "rss"
+    for entry in ENTRIES:
+        samples = {runner.name: [] for runner in runners}
+        checksum = None
+        for i in range(rounds):
+            order = runners if i % 2 == 0 else runners[::-1]
+            for runner in order:
+                row = capture(["/usr/bin/time", "-f", "%M", "-o", rss_file,
+                               runner, "--smoke", entry])
+                elapsed, allocs, peak, total = map(int, row.split())
+                if checksum is None:
+                    checksum = total
+                assert total == checksum, (runner.name, entry, total, checksum)
+                rss = int(rss_file.read_text())
+                samples[runner.name].append((elapsed, allocs, peak, rss))
+                print("SAMPLE", entry, i + 1, runner.name, elapsed, allocs, peak, rss,
+                      flush=True)
+        baseline = samples[runners[0].name]
+        for runner in runners:
+            lane = samples[runner.name]
+            elapsed = statistics.median(row[0] for row in lane)
+            ratio = statistics.median(row[0] / hand[0] for row, hand in zip(lane, baseline))
+            allocs = max(row[1] for row in lane)
+            peak = max(row[2] for row in lane)
+            rss = statistics.median(row[3] for row in lane)
+            rss_ratio = statistics.median(row[3] / hand[3] for row, hand in zip(lane, baseline))
+            print(f"SMOKE {entry} {runner.name} {elapsed / 4_194_304:.6f} ns/call "
+                  f"time_ratio={ratio:.6f} allocs={allocs} extra_peak_B={peak} "
+                  f"RSS_KiB={rss:.1f} rss_ratio={rss_ratio:.6f}", flush=True)
+            if ratio >= 1.5 or rss_ratio >= 1.5:
+                # The kernel is inlined into the monomorphized timed loop under LTO.
+                # Dump only those functions for comparison when an investigation is needed.
+                for binary in (runners[0], runner):
+                    assembly = capture(["objdump", "-Cd", binary]).decode()
+                    for block in assembly.split("\n\n"):
+                        if block.splitlines() and "::measure" in block.splitlines()[0]:
+                            print(f"DIAGNOSTIC {binary.name} {entry}\n{block}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    origin = parser.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--lair", type=Path)
+    origin.add_argument("--lair-copy", type=Path)
+    parser.add_argument("--pin-only", action="store_true")
+    parser.add_argument("--hand-only", action="store_true")
+    parser.add_argument("--show-entries", action="store_true")
+    parser.add_argument("--smoke-after-shape", action="store_true")
+    parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--pruvc", default=REPO / "pruvc-rs/target/release/pruvc")
+    parser.add_argument("--rustc", default="rustc")
+    parser.add_argument("--clang", default="clang")
+    parser.add_argument("--node", default=os.environ.get("NODE", "node"))
+    args = parser.parse_args()
+    if args.smoke_after_shape and (args.hand_only or sys.platform != "linux" or args.rounds < 5):
+        parser.error("smoke requires both generated lanes, Linux, and at least five rounds")
+    source = ((args.lair_copy / SOURCE).read_bytes() if args.lair_copy else
+              capture(["git", "-C", args.lair, "show", f"{PIN}:{SOURCE}"]))
+    actual = hashlib.sha256(source).hexdigest()
+    if actual != SHA256:
+        raise ValueError(f"{SOURCE}: expected {SHA256}, got {actual}")
+    print(f"PIN {'copy' if args.lair_copy else 'git'} {PIN} {SOURCE} {actual}", flush=True)
+    if args.pin_only:
+        return
+    with tempfile.TemporaryDirectory(prefix="alj_", dir="/tmp") as scratch:
+        temp = Path(scratch)
+        blob = temp / Path(SOURCE).name
+        blob.write_bytes(source)
+        lanes = ("hand",) if args.hand_only else ("hand", "rust", "llvm")
+        runners = [build(args, temp, lane) for lane in lanes]
+        if args.smoke_after_shape:
+            smoke(temp, runners, args.rounds)
+        else:
+            subprocess.run([args.node, HERE / "judge.mjs", blob, *runners], check=True, timeout=300)
+
+
+if __name__ == "__main__":
+    main()

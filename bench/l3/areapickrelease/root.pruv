@@ -1,0 +1,15 @@
+pub fn label_top(y: f64, height: f64) -> f64
+    ensures y >= 22.0 ==> f64_to_bits(result) == f64_to_bits(y - 22.0)
+    ensures !(y >= 22.0) && !f64_is_nan((y + height) + 2.0) ==>
+        f64_to_bits(result) == f64_to_bits((y + height) + 2.0)
+    ensures !(y >= 22.0) && f64_is_nan((y + height) + 2.0) ==> f64_is_nan(result)
+{
+    if y >= 22.0 { return y - 22.0; }
+    else { return (y + height) + 2.0; }
+}
+
+pub fn reject_release(width: f64, height: f64) -> bool
+    ensures result == (width < 4.0 || height < 4.0)
+{
+    return width < 4.0 || height < 4.0;
+}
