@@ -1079,6 +1079,7 @@ must_reject|tests/must_reject/gapfix33_some_binder_use_after.pruv	1 case: obl=0 
 must_reject|tests/must_reject/gapfix33_vec_binder_borrowed.pruv	1 case: obl=0 1	--infer=6f06a523d60a
 must_reject|tests/must_reject/gapfix33_vec_binder_outer_arm.pruv	1 case: obl=0 1	--infer=bf0619907c55
 must_reject|tests/must_reject/gapfix33_vec_binder_use_after.pruv	1 case: obl=0 1	--infer=b89f6276f22d
+must_reject|tests/must_reject/gapfix34_audit_enum_payload_vec_enum.pruv	1 case: obl=0 1	--infer=2ed628ea7d73
 must_reject|tests/must_reject/gapfix34_enum_vec_string_payload.pruv	1 case: obl=0 1	--infer=95adb5aa532f
 must_reject|tests/must_reject/gapfix34_inout_option_string.pruv	1 case: obl=1 1	--infer=7314ecacb732
 must_reject|tests/must_reject/gapfix5b2_insert_invariant.pruv	1 case: obl=4 1	--infer=9e12c6ea3f6b
@@ -2853,6 +2854,10 @@ runtime|tests/runtime/gapfix31_rt_nested_hostview.pruv	1 case: obl=126 1	--infer
 runtime|tests/runtime/gapfix33_rt_audit_opt.pruv	1 case: obl=7 1	--infer=68538cc9a015
 runtime|tests/runtime/gapfix33_rt_entry_abi.pruv	1 case: obl=62 1	--infer=51b040dcfdeb
 runtime|tests/runtime/gapfix33_rt_return_move.pruv	1 case: obl=8 1	--infer=28908bf614b8
+runtime|tests/runtime/gapfix34_rt_audit_opt_nested.pruv	1 case: obl=33 1	--infer=eb75afe115f3
+runtime|tests/runtime/gapfix34_rt_audit_raw_bool.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/gapfix34_rt_audit_raw_tag.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/gapfix34_rt_audit_zst.pruv	1 case: obl=31 1	--infer=3d063bb56b94
 runtime|tests/runtime/gapfix34_rt_hostview.pruv	1 case: obl=205 1	--infer=8a6c289a81cf
 runtime|tests/runtime/gapfix34_rt_inout_opt.pruv	1 case: obl=30 1	--infer=0cb8821e0c51
 runtime|tests/runtime/gapfix34_rt_option_nested_enum.pruv	1 case: obl=9 1	--infer=232a30dbe411

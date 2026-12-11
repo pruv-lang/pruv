@@ -924,7 +924,10 @@ fn mixed_raw_signature(tt: &TypeTable, f: &Function) -> bool {
 fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) -> R<(Vec<String>, Vec<String>, Vec<String>)> {
     use crate::llvmgen::{host_record_param, host_vec_struct, host_state, host_descriptor, expanded_host_record};
     let expanded_vector = |ty: &str| host_vec_struct(tt, ty).is_some_and(expanded_host_record) || crate::llvmgen::host_vec_enum(tt, ty).is_some();
+    // GAPFIX-34 audit #2: an `inout` state record with scalar `Option` fields gets the typed root walk too (tags,
+    // bool payload bytes), so the raw entry refuses a bad representation before the body
     let needed = mixed || f.params.iter().any(|p| crate::llvmgen::owning_record_option(tt, &p.ty) || host_record_param(tt, p).is_some()
+        || host_state(tt, p).is_some_and(expanded_host_record)
         || crate::llvmgen::enum_with_expanded_records(tt, &p.ty)
         || expanded_vector(&p.ty)
         || crate::llvmgen::host_tuple(tt, &p.ty).is_some_and(|tuple|
@@ -1583,7 +1586,18 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
         } else if *field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) {
             let record = crate::llvmgen::host_vec_struct(tt, &p.ty);
             let (size, align) = owned_layout(&p.ty, tt);
-            descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"));
+            if !field && crate::llvmgen::host_vec_enum(tt, &p.ty).is_some() && m.host_views.contains(&(f.name.clone(), p.name.clone())) {
+                // GAPFIX-34 audit #1: a host-view `Vec<E>` is the hand buffer in Rust layout (a zero-size or 1-byte
+                // enum is not 8-aligned): `__hostview` checks the descriptor bounds only, the raw entry the mirror layout
+                descriptors.extend([
+                    format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 1, i64 1)"),
+                    TYPED_BEGIN.into(),
+                    format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
+                    TYPED_END.into(),
+                ]);
+            } else {
+                descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"));
+            }
             if !field && take_bytes(p) {
                 // LMAPAL-G3: the checked descriptor's data / len / cap become the body's owned (a, n, c) parameter
                 ext.push(format!("ptr %a.{q}"));

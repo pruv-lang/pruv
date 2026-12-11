@@ -3800,7 +3800,14 @@ impl Checker {
     /// GAPFIX-16 (LMAPPLAN108-G1 `Option<E>` half): a plain non-generic, non-recursive enum whose payload fields are
     /// owned-aggregate fields (`String`, ..) or plain values; like R-6e-31g it is an Option payload only directly.
     fn plain_owned_enum(&self, ty: &GType) -> bool {
-        ty.owner.is_none() && ty.args.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
+        self.plain_owned_enum_memo(ty, &mut HashMap::new())
+    }
+
+    /// GAPFIX-34 audit #5: `plain_owned_enum` with one verdict per enum name, so shared nested payload enums are
+    /// judged once (linear, not exponential, in the nesting depth)
+    fn plain_owned_enum_memo(&self, ty: &GType, memo: &mut HashMap<String, bool>) -> bool {
+        if let Some(&v) = memo.get(&ty.to_key()) { return v; }
+        let v = ty.owner.is_none() && ty.args.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
             && matches!(self.decls.get(&ty.name), Some(TypeDecl::Enum(d)) if d.tparams.is_empty()
                 && d.variants.iter().flat_map(|v| &v.fields).all(|f| {
                     let t = GType::from_key(&f.ty);
@@ -3809,8 +3816,10 @@ impl Checker {
                             && dependencies(&t).iter().all(|n| !self.extended.contains(n))
                         // GAPFIX-34 (LMAPPLAN198-G1): a payload field that is itself such an enum (`Ai(s: String,
                         // root: Root)` with `Root { Remote(id: String) }`); type_sccs above rules out recursion
-                        || t.is_user_type() && t.name != ty.name && self.plain_owned_enum(&t))
-                }))
+                        || t.is_user_type() && t.name != ty.name && self.plain_owned_enum_memo(&t, memo))
+                }));
+        memo.insert(ty.to_key(), v);
+        v
     }
 
     fn record_map_field(&self, ty: &GType) -> bool {

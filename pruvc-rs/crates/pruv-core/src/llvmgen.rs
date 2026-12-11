@@ -16448,7 +16448,12 @@ pub(crate) fn host_view_nested(prog: &Program, tt: &TypeTable, roots: &HashSet<(
     for (rf, rp) in roots {
         let Some(f) = fns.get(rf.as_str()) else { continue };
         let Some(p) = f.params.iter().find(|p| &p.name == rp) else { continue };
-        let Some(elem) = native_vec_elem(&p.ty) else { continue };
+        // GAPFIX-34 audit #3: an `Option<Vec<R>>` root is read through its `Some` binder (hv_option_binder), which is
+        // the name the body's element reads use; it is never passed on, so its closure is the function alone
+        let (elem, q0) = if let Some(e) = native_vec_elem(&p.ty) { (e, rp.clone()) } else if let Some(e) = hv_option_root(tt, &p.ty) {
+            let Some(b) = hv_option_binder(f, rp).filter(|b| !b.is_empty()) else { continue };
+            (e, b)
+        } else { continue };
         let Some(TypeDecl::Struct(s)) = tt.decl(elem) else { continue };
         let mut cands = Vec::new();
         // GAPFIX-34 (LMAPGF31-G2): a vector of value enums too (`Option<Vec<State>>`); its nested shim views element i
@@ -16471,7 +16476,7 @@ pub(crate) fn host_view_nested(prog: &Program, tt: &TypeTable, roots: &HashSet<(
         }
         if cands.is_empty() { continue; }
         // the closure of (function, parameter) pairs the root reaches whole (host_view_params checked each edge)
-        let mut closure: Vec<(String, String)> = vec![(rf.clone(), rp.clone())];
+        let mut closure: Vec<(String, String)> = vec![(rf.clone(), q0)];
         let mut i = 0;
         while i < closure.len() {
             let (g, q) = closure[i].clone();
