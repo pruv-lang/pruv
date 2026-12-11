@@ -1,0 +1,17 @@
+pub fn chunk_size(candidate: i64) -> i64
+    ensures 65536 <= result && result <= 8388608
+    ensures candidate != 0 || result == 1048576
+    ensures candidate == 0 || candidate >= 65536 || result == 65536
+    ensures candidate <= 8388608 || result == 8388608
+    ensures candidate < 65536 || candidate > 8388608 || result == candidate
+{
+    return if candidate == 0 {
+        1048576
+    } else if candidate < 65536 {
+        65536
+    } else if candidate > 8388608 {
+        8388608
+    } else {
+        candidate
+    };
+}
