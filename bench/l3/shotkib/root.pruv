@@ -1,0 +1,9 @@
+pub fn shot_kib(bytes: usize) -> usize
+  requires bytes <= 409600
+  ensures result <= 400
+  ensures bytes <= result * 1024
+  ensures bytes == 0 ==> result == 0
+  ensures bytes > 0 ==> (result > 0 && (result - 1) * 1024 < bytes)
+{
+  return bytes.div_ceil(1024);
+}
