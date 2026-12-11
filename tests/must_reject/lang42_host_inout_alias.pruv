@@ -1,0 +1,6 @@
+// One place cannot supply both mutable arguments, even across a trusted call.
+trusted rust fn exchange(inout a: i64, inout b: i64) -> ()
+  ensures true = "::std::mem::swap";
+fn test(inout x: i64) -> () {
+  exchange(inout x, inout x);
+}

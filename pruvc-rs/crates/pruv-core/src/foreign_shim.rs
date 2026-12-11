@@ -857,6 +857,11 @@ fn trusted_params(f: &Function, tt: &crate::typeinfo::TypeTable) -> R<(Vec<Strin
     let mut params: Vec<String> = Vec::new();
     let mut args: Vec<String> = Vec::new();
     for (i, p) in f.params.iter().enumerate() {
+        if p.mode_pos.is_some() && crate::intwidth::of(&p.ty).is_some() {
+            params.push(format!("a{i}: *mut {}", p.ty));
+            args.push(format!("unsafe {{ &mut *a{i} }}"));
+            continue;
+        }
         match p.ty.as_str() {
             ty if ty == "f64" || crate::intwidth::of(ty).is_some() => {
                 params.push(format!("a{i}: {ty}"));

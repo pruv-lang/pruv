@@ -1315,6 +1315,11 @@ must_reject|must_reject/lang41_fill_readonly.pruv	2 cases: exit 2	llvm=0c8a6fe80
 must_reject|must_reject/lang41_negative_shift.pruv	2 cases: exit 2	llvm=601352f22e66	rust=601352f22e66
 must_reject|must_reject/lang41_nonconst_float.pruv	2 cases: exit 2	llvm=5ba14750a30a	rust=5ba14750a30a
 must_reject|must_reject/lang41_width_shift.pruv	2 cases: exit 2	llvm=dbdd2449ab80	rust=dbdd2449ab80
+must_reject|must_reject/lang42_host_inout_alias.pruv	2 cases: exit 2	llvm=eb3e053391a9	rust=eb3e053391a9
+must_reject|must_reject/lang42_host_inout_havoc.pruv	2 cases: exit 2	llvm=5e6f81dd254f	rust=5e6f81dd254f
+must_reject|must_reject/lang42_host_post_domain.pruv	2 cases: exit 2	llvm=025a1c1ce499	rust=025a1c1ce499
+must_reject|must_reject/lang42_host_readonly.pruv	2 cases: exit 2	llvm=c39577838066	rust=c39577838066
+must_reject|must_reject/lang42_host_take_twice.pruv	2 cases: exit 2	llvm=e422af31bc38	rust=e422af31bc38
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995
@@ -3792,9 +3797,9 @@ runtime|runtime/lg1_2_g2_contract [default]	2 cases: exit 2	llvm=00adffc12812	ru
 runtime|runtime/lg1_2_g3_host [--foreign-checks all]	2 cases: exit 2	llvm=6834631a5877	rust=6834631a5877
 runtime|runtime/lg1_2_g3_host [--no-verify]	2 cases: exit 2	llvm=6834631a5877	rust=6834631a5877
 runtime|runtime/lg1_2_g3_host [default]	2 cases: exit 2	llvm=6834631a5877	rust=6834631a5877
-runtime|runtime/lg1_2_g3_scalar [--foreign-checks all]	2 cases: exit 2	llvm=19a400d110cc	rust=19a400d110cc
-runtime|runtime/lg1_2_g3_scalar [--no-verify]	2 cases: exit 2	llvm=19a400d110cc	rust=19a400d110cc
-runtime|runtime/lg1_2_g3_scalar [default]	2 cases: exit 2	llvm=19a400d110cc	rust=19a400d110cc
+runtime|runtime/lg1_2_g3_scalar [--foreign-checks all]	2 cases: exit 2	llvm=6b9a8e86f10f	rust=6b9a8e86f10f
+runtime|runtime/lg1_2_g3_scalar [--no-verify]	2 cases: exit 2	llvm=6b9a8e86f10f	rust=6b9a8e86f10f
+runtime|runtime/lg1_2_g3_scalar [default]	2 cases: exit 2	llvm=6b9a8e86f10f	rust=6b9a8e86f10f
 runtime|runtime/lg1_g2_string_str [--foreign-checks all]	2 cases: exit 2	llvm=a8377d6d4992	rust=3b49bd0918aa
 runtime|runtime/lg1_g2_string_str [--no-verify]	2 cases: exit 2	llvm=fc29906e3dfd	rust=dd209345812e
 runtime|runtime/lg1_g2_string_str [default]	2 cases: exit 2	llvm=13a1e2d4ca49	rust=2d4fcf2f86e9

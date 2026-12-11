@@ -1,0 +1,10 @@
+// Without a preservation contract the earlier field value no longer holds.
+struct Cell { value: i64 }
+trusted rust fn exchange(inout a: Cell, inout b: Cell) -> ()
+  ensures true = "::std::mem::swap";
+fn test() -> i64 ensures result == 1 {
+  let mut a: Cell = Cell { value: 1 };
+  let mut b: Cell = Cell { value: 2 };
+  exchange(inout a, inout b);
+  return a.value;
+}

@@ -1,0 +1,14 @@
+// spec: R-6p-18 accept
+struct Entry { text: String }
+struct Action { entries: Vec<Entry>, version: Option<String> }
+
+trusted rust fn consume(take action: Action) -> () ensures true = "::std::mem::drop";
+
+pub fn dispatch() -> i64 ! alloc {
+  let entry: Entry = Entry { text: string_from("one") };
+  let mut entries: Vec<Entry> = vec_new::<Entry>();
+  entries = vec_push::<Entry>(move entries, move entry);
+  let action: Action = Action { entries: move entries, version: Some(string_from("v1")) };
+  consume(move action);
+  return 1;
+}

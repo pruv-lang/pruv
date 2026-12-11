@@ -1,0 +1,4 @@
+trusted rust fn clear(inout v: Vec<i64>) -> ()
+  requires len(v) > 0
+  ensures v[0] == v[0]
+  = "::std::vec::Vec::clear";

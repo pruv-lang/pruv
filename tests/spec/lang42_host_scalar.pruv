@@ -1,0 +1,23 @@
+// spec: R-6p-18 accept
+trusted rust fn swap_words(inout left: i64, inout right: i64) -> ()
+  ensures left == old(right) && right == old(left)
+  = "::std::mem::swap";
+
+pub fn swap_scalar(a: i64, b: i64) -> (i64, i64)
+  ensures result.0 == b && result.1 == a
+{
+  let mut left: i64 = a;
+  let mut right: i64 = b;
+  swap_words(inout left, inout right);
+  return (left, right);
+}
+
+trusted rust fn measure(inout n: i64) -> f64
+  ensures n == 7
+  = "::lg1_2_host::measure";
+
+pub fn mixed(a: i64) -> bool {
+  let mut n: i64 = a;
+  let value: f64 = measure(inout n);
+  return n == 7 && value == 1.5;
+}

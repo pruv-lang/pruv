@@ -12064,6 +12064,9 @@ impl<'a> FnGen<'a> {
 
     /// one trusted-call argument; every trusted call path (plain, unboxed String result) goes through here
     fn trusted_call_arg(&mut self, x: &Expr, ty: &str) -> R<Vec<(String, String)>> {
+        if let Expr::InoutArg(arg) = x {
+            return Ok(vec![("ptr".into(), self.inout_place_ptr(&arg.expr)?)]);
+        }
         let v = self.ev(x, false)?;
         if ty == STR && expr_ty(x).as_deref() == Some("string") {
             // LG1 G2 (R-6d-3): a String place lent to a `str` parameter passes its { data, len }, no copy
@@ -15562,7 +15565,7 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 // SD-LANG-37 R-6z1-7e: an Option / Result of scalars may be the result next to f64 arguments
                 (f.ret == "unit" || crate::foreign::trusted_value(&f.ret)
                     || crate::foreign::scalar_opt_result(&crate::gtype::GType::from_key(&f.ret)))
-                    && f.params.iter().all(|p| !p.take && p.mode_pos.is_none() && (crate::foreign::trusted_value(&p.ty)
+                    && f.params.iter().all(|p| !p.take && (p.mode_pos.is_none() || crate::intwidth::of(&p.ty).is_some()) && (crate::foreign::trusted_value(&p.ty)
                         || matches!(p.ty.as_str(), "str" | "array" | "array_u8" | "array_u16" | "array_bool")))
             } else if host && prog.raw_entries.as_deref() == Some("c") {
                 (scalar(&f.ret) || f.ret == "unit") && f.params.iter().all(|p| !p.take && (
@@ -15704,6 +15707,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     let rust_type = |key: &str| needs_rust(&crate::gtype::GType::from_key(key)) && native_map(key).is_none();
     let funcs: HashMap<_, _> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     for f in &prog.functions {
+        if f.trusted() && f.params.iter().any(|p| p.take || p.mode_pos.is_some() && crate::intwidth::of(&p.ty).is_none()) {
+            return Some(rust_error(f.line, f.col, "this mutable or consuming trusted Rust argument"));
+        }
         if f.foreign.is_some() {
             if f.ret == "vec<string>" || rust_type(&f.ret) {
                 return Some(rust_error(f.line, f.col, "a trusted Vec<String> result"));

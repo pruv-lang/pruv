@@ -1,0 +1,25 @@
+{
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--foreign-checks",
+        "all"
+      ]
+    ],
+    "exit": 0
+  },
+  "flags": [
+    "--foreign-checks",
+    "all"
+  ],
+  "gen_contains": [
+    "pruv_old_len_0 = left.len()"
+  ],
+  "gen_absent": [
+    "(*left).clone()"
+  ]
+}

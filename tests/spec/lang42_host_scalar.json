@@ -1,0 +1,23 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--foreign-checks",
+        "all"
+      ]
+    ],
+    "exit": 0,
+    "rust_externs": {
+      "lg1_2_host": "tests/runtime/lg1_2_host.rs"
+    }
+  },
+  "flags": [
+    "--rust-extern",
+    "lg1_2_host=liblg1_2_host.rlib"
+  ]
+}
