@@ -1,0 +1,6 @@
+pub fn write_left(read: usize, written: usize) -> usize
+  requires written < read && read <= 1048576
+  ensures result == read - written && result > 0
+{
+  return read - written;
+}
