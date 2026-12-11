@@ -1,0 +1,69 @@
+type Display = (i64, i64, i64, i64, i64, i64);
+
+fn detail_of(time_minutes: i64, delegations: i64, commands: i64, reviews: i64, checks: i64) -> Display
+  ensures result == (2, time_minutes, delegations, commands, reviews, checks)
+{
+    return (2, time_minutes, delegations, commands, reviews, checks);
+}
+
+pub fn row_detail(
+    size: i64, has_open: bool, open_unlimited: bool,
+    unit_time: i64, unit_delegations: i64, unit_commands: i64, unit_reviews: i64, unit_checks: i64,
+    open_time: i64, open_delegations: i64, open_commands: i64, open_reviews: i64, open_checks: i64
+) -> Display
+  requires size == 0 || size == 1 || size == 2 || size == 4 || size == 8
+  requires 10 <= unit_time && unit_time <= 1440
+  requires 1 <= unit_delegations && unit_delegations <= 999
+  requires 1 <= unit_commands && unit_commands <= 99
+  requires 1 <= unit_reviews && unit_reviews <= 99
+  requires 1 <= unit_checks && unit_checks <= 99
+  ensures has_open && open_unlimited ==> result == (1, 0, 0, 0, 0, 0)
+  ensures !(has_open && open_unlimited) && size == 0 ==> result == (0, 0, 0, 0, 0, 0)
+  ensures has_open && size == 1 ==> result == (1, 0, 0, 0, 0, 0)
+  ensures !has_open && size != 0 ==> result == (2, unit_time * size, unit_delegations * size, unit_commands * size, unit_reviews * size, unit_checks * size)
+  ensures has_open && !open_unlimited && size >= 2 ==>
+      ((result.0 == 1) == (unit_time * size <= open_time && unit_delegations * size <= open_delegations
+          && unit_commands * size <= open_commands && unit_reviews * size <= open_reviews && unit_checks * size <= open_checks))
+  ensures result.0 == 2 && has_open ==> result.1 == (if unit_time * size > open_time { unit_time * size } else { open_time })
+      && result.2 == (if unit_delegations * size > open_delegations { unit_delegations * size } else { open_delegations })
+      && result.3 == (if unit_commands * size > open_commands { unit_commands * size } else { open_commands })
+      && result.4 == (if unit_reviews * size > open_reviews { unit_reviews * size } else { open_reviews })
+      && result.5 == (if unit_checks * size > open_checks { unit_checks * size } else { open_checks })
+{
+    if has_open && open_unlimited {
+        return (1, 0, 0, 0, 0, 0);
+    }
+    if size == 0 {
+        return (0, 0, 0, 0, 0, 0);
+    }
+    if has_open && size == 1 {
+        return (1, 0, 0, 0, 0, 0);
+    }
+    if !has_open {
+        return detail_of(
+            unit_time * size, unit_delegations * size, unit_commands * size,
+            unit_reviews * size, unit_checks * size
+        );
+    }
+    let unit: [i64; 5] = [unit_time, unit_delegations, unit_commands, unit_reviews, unit_checks];
+    let existing: [i64; 5] = [open_time, open_delegations, open_commands, open_reviews, open_checks];
+    let mut next: [i64; 5] = existing;
+    let mut changed: bool = false;
+    for key in 0..5
+      invariant forall k in 0..5: 1 <= unit[k] && unit[k] <= 1440
+      invariant forall k in 0..key: next[k] == (if unit[k] * size > existing[k] { unit[k] * size } else { existing[k] })
+      invariant forall k in key..5: next[k] == existing[k]
+      invariant changed == (exists k in 0..key: unit[k] * size > existing[k])
+    {
+        let raised: i64 = unit[key] * size;
+        if raised > next[key] {
+            next[key] = raised;
+            changed = true;
+        }
+    }
+    return if changed {
+        detail_of(next[0], next[1], next[2], next[3], next[4])
+    } else {
+        (1, 0, 0, 0, 0, 0)
+    };
+}
