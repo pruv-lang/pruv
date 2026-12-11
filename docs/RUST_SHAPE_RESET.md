@@ -869,3 +869,4 @@ e131 gate: GAPFIX-14b part 1
 - e227 (2026-12-11): LMAP-AIY..AJL merged.
 - e229 (2026-12-11): LANG-43, z3 pattern fix, LMAP-AJM..AKN merged (e228 failed on invalid z3 patterns).
 - e230 (2026-12-11): LMAP-AKO..AKT merged.
+- e231 (2026-12-11): LANG-44, GAPFIX-36, LMAP-AKU..AKZ merged.
