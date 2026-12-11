@@ -1,0 +1,7 @@
+pub fn received_total(total: usize, chunk_bytes: usize) -> usize
+    requires total <= 8192
+    requires chunk_bytes <= 18446744073709551615 - total
+    ensures result == total + chunk_bytes
+{
+    return total + chunk_bytes;
+}
