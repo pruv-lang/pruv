@@ -6730,7 +6730,11 @@ impl<'a> FnVerifier<'a> {
             return Ok(res);
         }
         match n {
-            "vec_new" | "string_new" | "map_new" | "set_new" => {
+            "vec_new" | "vec_with_capacity" | "string_new" | "map_new" | "set_new" => {
+                if n == "vec_with_capacity" && code {
+                    let cap = argv(0)?.try_ast()?;
+                    self.prove_core(st, g, &z.and(&[cap.ge_i(0), cap.le_i(MAX_LEN)]), pos(e), "call_requires", &what, None);
+                }
                 let rt = rty.clone().ok_or_else(|| "fresh: None".to_string())?;
                 let r = self.try_fresh(n, &rt)?;
                 if matches!(n, "map_new" | "set_new") {

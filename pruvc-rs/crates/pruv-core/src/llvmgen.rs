@@ -10953,6 +10953,37 @@ impl<'a> FnGen<'a> {
         let header = native_vec_header(deque);
         let tag = native_vec_tag(deque);
         match e.name.as_str() {
+            "vec_with_capacity" => {
+                let cap = self.ev(&e.args[0], false)?.a;
+                if !self.verified {
+                    let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
+                    self.guard(&valid, Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()), false)?;
+                }
+                let slot = if elem == "bool" { "i8".into() } else { lty(elem) };
+                let (size, align) = g9_node_layout(self, &slot)?;
+                let product = self.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {cap}, i64 {size})"))?;
+                let bytes = self.op(format!("extractvalue {{ i64, i1 }} {product}, 0"))?;
+                let overflow = self.op(format!("extractvalue {{ i64, i1 }} {product}, 1"))?;
+                let negative = self.op(format!("icmp slt i64 {bytes}, 0"))?;
+                let invalid = self.op(format!("or i1 {negative}, {overflow}"))?;
+                self.guard(&invalid, Fail::Panic1("pruv_panic_arith", "capacity overflow".into()), true)?;
+                let before = self.cur.clone();
+                let alloc = self.label("vcapalloc");
+                let done = self.label("vcapdone");
+                let empty = self.op(format!("icmp eq i64 {bytes}, 0"))?;
+                self.condbr(&empty, &done, &alloc)?;
+                self.place(&alloc);
+                let data = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
+                if self.m.track_handoffs && (vec_scalar(elem) || self.m.record_handoffs.contains(elem)) {
+                    self.ins(format!("call void @pruv_handoff_update(ptr null, ptr {data}, i64 {bytes})"))?;
+                }
+                self.br(&done)?;
+                self.place(&done);
+                let ptr = self.op(format!("phi ptr [null, %{before}], [{data}, %{alloc}]"))?;
+                let buf = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {ptr}, 0"))?;
+                let value = self.op(format!("insertvalue {ARR} {buf}, i64 {cap}, 2"))?;
+                self.temp_arr(V::agg(value, need_ty(&e.ty)?), owned)
+            }
             "vec_new" => Ok(V::agg("zeroinitializer", need_ty(&e.ty)?)),
             // SD-LANG-17 (R-6e-32b, gap 57): transfer the backing allocation when the elements already start at zero.
             "vec_from_deque" => {
@@ -15072,7 +15103,7 @@ pub fn gen_llvm(prog: &Program, verified: bool, trust_callers: bool, budget: u64
 const WIN_X64_HEADER: &str = "target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-pc-windows-msvc\"\n\n";
 
 fn native_vec_call_ty(c: &Call) -> Option<&str> {
-    if c.name == "vec_new" {
+    if matches!(c.name.as_str(), "vec_new" | "vec_with_capacity") {
         return c.ty.as_deref();
     }
     let first = c.args.first()?;
@@ -15084,7 +15115,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
     let ty = native_vec_call_ty(c)?;
     let elem = native_vec_elem(ty)?;
     match c.name.as_str() {
-        "vec_new" | "vec_push" | "vec_get" => Some(elem),
+        "vec_new" | "vec_with_capacity" | "vec_push" | "vec_get" => Some(elem),
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots); LG-29: a record or enum
         // vector grows the same way with its node layout

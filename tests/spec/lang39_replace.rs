@@ -20,5 +20,8 @@ fn main() {
         }
     }
     assert!(sol::empty_buffer(32).as_str().is_empty());
+    for n in [0, 1, 64] { assert_eq!(sol::reserved_length(n), 1); }
+    assert_eq!(sol::table_entry(0), "");
+    assert_eq!(sol::table_entry(1), "東京");
     println!("ok");
 }

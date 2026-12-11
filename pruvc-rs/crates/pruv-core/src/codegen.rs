@@ -1006,7 +1006,18 @@ fn is_optres(t: &GType) -> bool {
 /// R-6g9-19 (LG1-2 G1): a user fn whose result is `str`, which declares no `alloc` and whose every `return` is a
 /// string literal returns the literal's `&'static str`. Its calls may only bind a static text local.
 pub(crate) fn static_str_fn(f: &Function) -> bool {
-    literal_shape(f, true) && !f.effects.iter().any(|e| e == "alloc")
+    !f.effects.iter().any(|e| e == "alloc") && (literal_shape(f, true) || static_table_fn(f))
+}
+
+/// A literal table stores static str views. Returning a selected cell copies the view.
+fn static_table_fn(f: &Function) -> bool {
+    if f.ret != "str" || f.foreign.is_some() || !f.tparams.is_empty() || f.borrowed_result || f.cost.is_some() || f.pred {
+        return false;
+    }
+    let [Stmt::Let(table), Stmt::Return(ret)] = f.body.as_slice() else { return false };
+    !table.mutable && GType::from_key(&table.ty).is_fixed_str()
+        && matches!(&table.value, Expr::Call(c) if crate::ast::is_array_lit(&c.name))
+        && matches!(&ret.value, Some(Expr::Index(i)) if matches!(i.array.as_ref(), Expr::Var(v) if v.name == table.name))
 }
 
 /// A `str` fn whose every `return` is a string literal (with at least one byte unless `allow_empty`).
@@ -6177,6 +6188,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             {
                 self.emit(ind, &format!("return {};", lit_str(&v.value))); // R-6g9-19
             }
+            Stmt::Return(Return { value: Some(v @ Expr::Index(_)), .. })
+                if self.fmap.get(&self.function_name).is_some_and(|f| static_table_fn(f)) =>
+            {
+                let text = self.borrowed_value(v)?;
+                self.emit(ind, &format!("return {text};"));
+            }
             Stmt::Return(x) => match &x.value {
                 None => self.emit(ind, "return;"),
                 Some(v) => {
@@ -6822,11 +6839,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let key = self.borrowed_map_key(&x.args[1])?;
             return Ok(format!("({map}).get({key}).copied()"));
         }
-        if x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
+        if x.name == "vec_with_capacity" || x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let n = self.e(&x.args[0])?;
-            if self.verified { return Ok(format!("::std::string::String::with_capacity({n})")); }
-            return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("string_with_capacity", "0 <= n && n <= 2^40"); }} ::std::string::String::with_capacity(n) }}"#));
+            let constructor = if x.name == "vec_with_capacity" { format!("::std::vec::Vec::<{}>::with_capacity", rty_g(&low[0], false)) } else { "::std::string::String::with_capacity".into() };
+            if self.verified { return Ok(format!("{constructor}({n})")); }
+            return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("{}", "0 <= n && n <= 2^40"); }} {constructor}(n) }}"#, x.name));
         }
         if x.name == "set_new" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);

@@ -1272,7 +1272,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
-    matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
+    matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_with_capacity" | "vec_push" | "vec_get" | "map_new" | "map_insert"
         | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice")
 }
 
@@ -6349,7 +6349,8 @@ impl Checker {
                         let binder_ret = ret == strt() && matches!(&*v, Expr::Var(x)
                             if self.match_movable.contains(&x.name)
                                 && scope.get(&x.name).is_some_and(|entry| entry.ty == strt()));
-                        if !self.borrowed_result && (ret.is_array() || ret == strt()) && !binder_ret {
+                        if !self.borrowed_result && (ret.is_array() || ret == strt()) && !binder_ret
+                            && !(self.static_fn && matches!(&*v, Expr::Index(i) if expr_ty(&i.array).as_deref().is_some_and(|t| GType::from_key(t).is_fixed_str()))) {
                             self.array_source(s.line, s.col, v, scope, true, &ret)?;
                         }
                         if binder_ret {

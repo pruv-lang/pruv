@@ -42,3 +42,14 @@ pub fn boundary_at(text: str, i: usize) -> bool
 pub fn empty_buffer(n: usize) -> String ! alloc requires n <= 64
   ensures len(result) == 0
 { return string_with_capacity(n); }
+
+pub fn reserved_length(n: usize) -> usize ! alloc requires n <= 64 {
+  let mut v: Vec<i64> = vec_with_capacity::<i64>(n);
+  v = vec_push::<i64>(move v, 19);
+  return len(v);
+}
+
+pub fn table_entry(i: usize) -> str requires i < 2 {
+  let table: [str; 2] = ["", "東京"];
+  return table[i];
+}
