@@ -1253,6 +1253,7 @@ must_reject|tests/must_reject/lang43_sum_overflow.pruv	1 case: obl=3 1	--infer=2
 must_reject|tests/must_reject/lang44_capacity.pruv	1 case: obl=1 1	--infer=477e3850e0a2
 must_reject|tests/must_reject/lang44_count_bound.pruv	1 case: obl=1 1	--infer=62cca6dc7cf8
 must_reject|tests/must_reject/lang44_enum_table.pruv	1 case: obl=0 1	--infer=3c7fdac452ef
+must_reject|tests/must_reject/lang46_optional_param_escape.pruv	1 case: obl=0 1	--infer=7d0aa83bbfd4
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
@@ -3459,7 +3460,7 @@ runtime|tests/runtime/sdl20_floor_cb_tmp.pruv	1 case: obl=2 1	--infer=799e1bb881
 runtime|tests/runtime/sdl20_opt_match_move_both.pruv	1 case: obl=6 1	--infer=f36d7bce5b6b
 runtime|tests/runtime/sdl30_rt_deadline_loop.pruv	1 case: obl=87 1	--infer=d8e5cfa1508d
 runtime|tests/runtime/sdl30_rt_encode_utf16.pruv	1 case: obl=694 1	--infer=8cbe5091584e
-runtime|tests/runtime/sdl30_rt_option_view.pruv	1 case: obl=34 1	--infer=6ad2c1661623
+runtime|tests/runtime/sdl30_rt_option_view.pruv	1 case: obl=36 1	--infer=403e2f2fd2bf
 runtime|tests/runtime/sdl31_rt_deadline_single.pruv	1 case: obl=22 1	--infer=facdc7fd9017
 runtime|tests/runtime/sdl31_rt_u16_key_map.pruv	1 case: obl=92 1	--infer=27f45e9db745
 runtime|tests/runtime/sdl32_rt_find_byte.pruv	1 case: obl=14 1	--infer=f5d4811a5d73

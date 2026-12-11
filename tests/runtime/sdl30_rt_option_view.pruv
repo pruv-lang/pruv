@@ -5,6 +5,12 @@ fn view_len(r: Rec) -> i64
   ensures -1 <= result && result <= 1000000
 {
   let o: Option<ref str> = r.at;
+  return capped_len(o);
+}
+
+fn capped_len(o: Option<ref str>) -> i64
+  ensures -1 <= result && result <= 1000000
+{
   match o { Some(s) => { if len(s) > 1000000 { return 1000000; } return len(s); } None => { return -1; } }
 }
 
@@ -33,3 +39,16 @@ pub fn probe(s: str, some: bool) -> i64 ! alloc
 }
 
 pub fn main() -> () { return; }
+
+fn drain(inout r: Rec) -> i64 {
+  let old: Option<String> = move r.at;
+  r.at = None;
+  match old { Some(s) => { return len(s); } None => { return -1; } }
+}
+
+pub fn drain_twice(s: str) -> bool ! alloc {
+  let mut r: Rec = Rec { at: Some(string_from(s)), n: 0 };
+  let first: i64 = drain(inout r);
+  let second: i64 = drain(inout r);
+  return first == len(s) && second == -1;
+}

@@ -1989,7 +1989,7 @@ fn tree_count(t: Tree) -> i64
   `type/foreign_loop_move`. On an `inout` parameter a `match` of the field is `type/foreign_borrow` ("borrowed
   alias"), on a read parameter it is the R-6e-31h borrowed view, and `move t.plan` follows the G-R09-4 field move rule of a `String` field: the field must be reassigned by
   the next statement (`type/foreign_move` otherwise, and a read parameter cannot be reassigned), so an `inout` move and
-  restore is accepted (Rust `::std::mem::take(&mut t.plan)`). A tuple component (`match t.1`) is not a field move: of
+  restore is accepted (Rust `::std::mem::take(&mut t.plan)`). An option field can be restored directly with `None`. A tuple component (`match t.1`) is not a field move: of
   an owned tuple it stays `type/foreign_borrow` (R-6e-31), of a read tuple parameter it is an R-6e-31h view. Rust `match t.plan { Some(s) => .. }` (a Rust partial move, no clone).
   Proof story: the field's value is the same option value the verifier already tracks for the record field; the
   ownership pass marks the path `t.plan` dead, as for a moved `String` field. LLVM: as R-6e-29; `String` payload
@@ -4246,7 +4246,9 @@ borrowed value is live.
   allowed as a `from` function result, as the type of an immutable `let`, and as the first type argument of
   `Some` / `None` / `Ok` / `Err` (the hand tape access `fn value<'a>(doc: &'a Document<'_>, id: i64) ->
   Result<&'a [i64], i64>`).
-  - *Signature.* A wrapper anywhere else (parameter, `let mut`, field, nested in another type, a typed error
+  - *Signature.* A non-generic internal function may take a read-only `Option<ref str>` parameter by value.
+    Its `Some` binder borrows the caller's text for the call. The parameter cannot be a source in a `from` list.
+    A wrapper in another parameter position, or anywhere else (`let mut`, field, nested in another type, a typed error
     `Result<V, E>`, a `Vec` or user generic argument, a host or foreign boundary) is `type/borrow_signature`.
   - *Provenance.* A wrapper is a borrow local like a view (R-6g9-4: its own liveness bit). `Some::<V>(e)` /
     `Ok::<V>(e)` take the provenance of the view `e`; `None` / `Err` borrow nothing; a `from` call that yields a

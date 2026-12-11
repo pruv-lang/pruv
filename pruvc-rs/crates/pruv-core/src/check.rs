@@ -5593,7 +5593,8 @@ impl Checker {
         }
         let chained = matches!(&restore.value, Expr::Move(other)
             if other.name == m.name && !other.fields.is_empty());
-        if !matches!(&restore.value, Expr::Call(_) | Expr::Move(_))
+        let empty_option = ty.name == "option" && matches!(&restore.value, Expr::Ctor(c) if c.name == "None");
+        if !(empty_option || matches!(&restore.value, Expr::Call(_) | Expr::Move(_)))
             || (!chained && mentions(&restore.value, &m.name))
         {
             return Err(field_move_error(m));

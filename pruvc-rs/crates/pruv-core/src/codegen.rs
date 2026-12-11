@@ -2451,7 +2451,7 @@ impl<'a> Gen<'a> {
         is_spec_fn(&f.name)
             || crate::emit_common::has_u16_buffer_sig(f)
             || crate::emit_common::has_narrow_scalar_sig(f, &self.table)
-            || f.params.iter().any(|p| key_is_collection_owner(&p.ty))
+            || f.params.iter().any(|p| key_is_collection_owner(&p.ty) || crate::borrowed::is_option_str_view(&p.ty))
             || key_is_collection_owner(&f.ret)
             || f.params.iter().any(|p| self.is_ext(Some(&p.ty)))
             || self.is_ext(Some(&f.ret))

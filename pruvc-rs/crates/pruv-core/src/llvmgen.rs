@@ -1956,10 +1956,14 @@ pub(crate) fn host_take_bytes(f: &Function) -> bool {
         && !f.params.iter().any(|p| crate::gtype::is_tuple_name(&p.ty))
 }
 
+fn has_option_str_view_param(f: &Function) -> bool {
+    f.params.iter().any(|p| crate::borrowed::is_option_str_view(&p.ty))
+}
+
 /// Legacy functions with extended, inout, take-array or unsupported integer signatures use only internal entry points.
 /// R-6g9-1: a borrowed result (a { ptr, i64 } view the host would read as an owned array) is internal too
 pub fn is_internal_fn(f: &Function, tt: &TypeTable) -> bool {
-    has_ext_sig(f, tt) || has_inout(f) || has_take_array(f) || f.borrowed_result
+    has_ext_sig(f, tt) || has_inout(f) || has_take_array(f) || f.borrowed_result || has_option_str_view_param(f)
         || crate::emit_common::has_llvm_unsupported_int_sig(f, tt)
 }
 
@@ -16388,6 +16392,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
 /// function is never exported just because Pruv callers can name it). `host` = the function's host-entry flag.
 pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) -> bool {
     !float_signature(f, tt) && f.foreign.is_none()
+        && !has_option_str_view_param(f)
         && !crate::emit_common::is_spec_fn(&f.name)
         // LG-MAP-L3: a host entry's read HashMap<String, V> parameters have a view-table ABI (host_map_param)
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
