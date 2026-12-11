@@ -1,6 +1,6 @@
 // LMAP-XP output judge. Usage: node judge.mjs <lair copy dir> <cases.json> -> one `<ts>\t<spec>` line per case.
-// run.py's lair copy holds lair.ts: the exact Lair dc75b4738 lines of hasOpenQuestion (sub-sessions.ts l71-77) and
-// SummaryParts + sessionSummary (session-summary.ts l6-83), each asserted line by line against the source. Only types
+// run.py's lair copy holds lair.ts: hasOpenQuestion (src/backend/sub-sessions.ts l71-77) and SummaryParts +
+// sessionSummary (src/backend/session-summary.ts l6-83) at Lair dc75b4738, each range checked by sha256. Only types
 // are erased (Node type stripping). The record is read back as `queued|held|compacting|summarizing|delegating|
 // delegatingCommands|since|flags`, the form harness.rs prints: since `N` (absent) or `T0` / `C<j>` / `D<j>` + `:` + the
 // stamp in hex (`~` for ''); flags five 0/1 digits unread, asking, chatFolderPath, parentId, openQuestion. Stamps are

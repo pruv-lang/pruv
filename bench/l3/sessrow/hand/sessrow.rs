@@ -1,11 +1,14 @@
 // LMAP-XP hand Rust: Lair dc75b4738 src/backend/session-summary.ts `sessionSummary` (l29-83), the decision half (counts,
 // workingSince, the five optional flags). The host assembles the record (SummaryParts, WireText) and copies the winning
-// stamp. root.pruv has the same types and the same fns in the same order.
+// stamp. root.pruv has the same types and the same fns in the same order (LMAP-ADR shape).
 
 // ---------------------------------------------------------------- types
 // TurnStatus; the TS 'idle' (no turn) is `None`. A stored string outside the union is `Unknown` (host)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueState { Pending, Held, Waiting }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompStatus { Running, Completed, Failed, Interrupted, Unknown }
@@ -32,6 +35,21 @@ pub struct Deleg {
     pub status: DelegStatus,
     pub mode: DelegMode,
     pub created_at: String,
+}
+
+// the session's last request; `None` when it has none. async_questions is the array length (0 when absent)
+#[derive(Clone, Debug)]
+pub struct LastTurn {
+    pub status: TurnStatus,
+    pub created_at: String,
+    pub async_questions: usize,
+}
+
+// path is '' when absent: the Lair rule tests the string for truthiness
+#[derive(Clone, Debug)]
+pub struct ChatFolder {
+    pub made: bool,
+    pub path: String,
 }
 
 // conflict: `sync === 'conflict'`
@@ -66,29 +84,28 @@ pub struct RowFlags {
     pub open_question: bool,
 }
 
+// where the earliest start is: the last turn, or an index into the compactions / delegations
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum From { LastTurn, Compaction, Delegation }
-
-// index into the list `from` names (0 for LastTurn). One enum with payloads would be the natural shape; rs/llvm refuses
-// a usize payload in a direct `Option<E>` result (LMAPPLAN132-G1), so both sides use this struct
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Since {
-    pub from: From,
-    pub index: usize,
+pub enum Since {
+    LastTurn,
+    Compaction(usize),
+    Delegation(usize),
 }
 
 // ---------------------------------------------------------------- hasOpenQuestion
-// (turn?.asyncQuestions?.length ?? 0) > 0; async_questions is the array length (0 when absent)
-pub fn has_open_question(has_turn: bool, async_questions: usize) -> bool {
-    has_turn && async_questions > 0
+pub fn has_open_question(last: Option<&LastTurn>) -> bool {
+    match last {
+        Some(t) => t.async_questions > 0,
+        None => false,
+    }
 }
 
 // ---------------------------------------------------------------- counts
-// queue_held[j]: `state === 'held'`. Absent arrays are empty.
-pub fn row_counts(queue_held: &[bool], comps: &[Comp], delegs: &[Deleg]) -> RowCounts {
+// Absent arrays are empty. Pending and Waiting both count as queued.
+pub fn row_counts(queue: &[QueueState], comps: &[Comp], delegs: &[Deleg]) -> RowCounts {
     let mut held = 0;
-    for &h in queue_held {
-        if h {
+    for &state in queue {
+        if state == QueueState::Held {
             held += 1;
         }
     }
@@ -112,7 +129,7 @@ pub fn row_counts(queue_held: &[bool], comps: &[Comp], delegs: &[Deleg]) -> RowC
             }
         }
     }
-    RowCounts { queued: queue_held.len() - held, held, compacting, summarizing, delegating,
+    RowCounts { queued: queue.len() - held, held, compacting, summarizing, delegating,
                 delegating_commands: commands }
 }
 
@@ -123,34 +140,37 @@ fn stamp_before(a: &str, b: &str) -> bool {
 }
 
 // `at < current` against the stamp `best` names (none: true)
-fn before_best(at: &str, best: Option<Since>, last_created_at: &str, comps: &[Comp], delegs: &[Deleg]) -> bool {
+fn before_best(at: &str, best: Option<Since>, last: Option<&LastTurn>, comps: &[Comp], delegs: &[Deleg]) -> bool {
     match best {
         None => true,
-        Some(b) => match b.from {
-            From::LastTurn => stamp_before(at, last_created_at),
-            From::Compaction => stamp_before(at, &comps[b.index].created_at),
-            From::Delegation => stamp_before(at, &delegs[b.index].created_at),
+        Some(b) => match b {
+            Since::LastTurn => match last {
+                Some(t) => stamp_before(at, &t.created_at),
+                None => true,
+            },
+            Since::Compaction(j) => stamp_before(at, &comps[j].created_at),
+            Since::Delegation(j) => stamp_before(at, &delegs[j].created_at),
         },
     }
 }
 
 // The earliest start among the running / stopping last turn, running compactions and running delegations (first wins a
 // tie). The host copies that stamp.
-pub fn working_since(last: Option<TurnStatus>, last_created_at: &str, comps: &[Comp], delegs: &[Deleg]) -> Option<Since> {
+pub fn working_since(last: Option<&LastTurn>, comps: &[Comp], delegs: &[Deleg]) -> Option<Since> {
     let mut best = None;
-    if let Some(status) = last {
-        if status == TurnStatus::Running || status == TurnStatus::Stopping {
-            best = Some(Since { from: From::LastTurn, index: 0 });
+    if let Some(t) = last {
+        if t.status == TurnStatus::Running || t.status == TurnStatus::Stopping {
+            best = Some(Since::LastTurn);
         }
     }
     for (c, item) in comps.iter().enumerate() {
-        if item.status == CompStatus::Running && before_best(&item.created_at, best, last_created_at, comps, delegs) {
-            best = Some(Since { from: From::Compaction, index: c });
+        if item.status == CompStatus::Running && before_best(&item.created_at, best, last, comps, delegs) {
+            best = Some(Since::Compaction(c));
         }
     }
     for (d, item) in delegs.iter().enumerate() {
-        if item.status == DelegStatus::Running && before_best(&item.created_at, best, last_created_at, comps, delegs) {
-            best = Some(Since { from: From::Delegation, index: d });
+        if item.status == DelegStatus::Running && before_best(&item.created_at, best, last, comps, delegs) {
+            best = Some(Since::Delegation(d));
         }
     }
     best
@@ -176,17 +196,20 @@ fn attention_marks(attn: &[Attn]) -> Marks {
     Marks { unread, asking }
 }
 
-// The record's optional flags: unread, asking, chatFolderPath (`chatFolder?.made && path && path === projectPath`;
-// chat_folder_path '' when absent), parentId (`parent && parts.parentLive`), openQuestion
-// (`hasOpenQuestion(turns.at(-1)) && !parts.running`).
-pub fn row_flags(attn: &[Attn], chat_folder_made: bool, chat_folder_path: &str, project_path: &str, has_parent: bool,
-                 parent_live: bool, has_turn: bool, async_questions: usize, running: bool) -> RowFlags {
+// The record's optional flags: unread, asking, chatFolderPath (`chatFolder?.made && path && path === projectPath`),
+// parentId (`parent && parts.parentLive`), openQuestion (`hasOpenQuestion(turns.at(-1)) && !parts.running`).
+pub fn row_flags(attn: &[Attn], chat_folder: Option<&ChatFolder>, project_path: &str, has_parent: bool,
+                 parent_live: bool, last: Option<&LastTurn>, running: bool) -> RowFlags {
     let marks = attention_marks(attn);
+    let mut folder = false;
+    if let Some(f) = chat_folder {
+        folder = f.made && !f.path.is_empty() && f.path == project_path;
+    }
     RowFlags {
         unread: marks.unread,
         asking: marks.asking,
-        chat_folder: chat_folder_made && !chat_folder_path.is_empty() && chat_folder_path == project_path,
+        chat_folder: folder,
         parent: has_parent && parent_live,
-        open_question: has_open_question(has_turn, async_questions) && !running,
+        open_question: has_open_question(last) && !running,
     }
 }

@@ -1,11 +1,14 @@
 // LMAP-XP: Lair dc75b4738 src/backend/session-summary.ts `sessionSummary` (l29-83), the decision half: the queue /
 // compaction / delegation counts, `workingSince`, and the unread / asking / chatFolderPath / parentId / openQuestion
-// conditions. Ported from hand/sessrow.rs with the same types and the same fns in the same order. The host assembles
+// conditions. Ported from hand/sessrow.rs with the same types and the same fns in the same order (LMAP-ADR
+// shape). The host assembles
 // the record (id, title, SummaryParts, WireText) and copies the winning `workingSince` stamp. Text is UTF-8.
 
 // ---------------------------------------------------------------- types
 // TurnStatus; the TS 'idle' (no turn) is `None`. A stored string outside the union is `Unknown` (host)
 pub enum TurnStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+
+pub enum QueueState { Pending, Held, Waiting }
 
 pub enum CompStatus { Running, Completed, Failed, Interrupted, Unknown }
 
@@ -20,6 +23,12 @@ pub struct Comp { status: CompStatus, summary: bool, created_at: String }
 
 pub struct Deleg { status: DelegStatus, mode: DelegMode, created_at: String }
 
+// the session's last request; `None` when it has none. async_questions is the array length (0 when absent)
+pub struct LastTurn { status: TurnStatus, created_at: String, async_questions: usize }
+
+// path is '' when absent: the Lair rule tests the string for truthiness
+pub struct ChatFolder { made: bool, path: String }
+
 // conflict: `sync === 'conflict'`
 pub struct Attn { kind: AttnKind, conflict: bool }
 
@@ -29,26 +38,25 @@ pub struct Marks { unread: bool, asking: bool }
 
 pub struct RowFlags { unread: bool, asking: bool, chat_folder: bool, parent: bool, open_question: bool }
 
-pub enum From { LastTurn, Compaction, Delegation }
-
-// index into the list `from` names (0 for LastTurn). One enum with payloads would be the natural shape; rs/llvm refuses
-// a usize payload in a direct `Option<E>` result (LMAPPLAN132-G1), so both sides use this struct
-pub struct Since { from: From, index: usize }
+// where the earliest start is: the last turn, or an index into the compactions / delegations
+pub enum Since { LastTurn, Compaction(j: usize), Delegation(j: usize) }
 
 // ---------------------------------------------------------------- hasOpenQuestion
-// (turn?.asyncQuestions?.length ?? 0) > 0; async_questions is the array length (0 when absent)
-pub fn has_open_question(has_turn: bool, async_questions: usize) -> bool
-  ensures result == (has_turn && async_questions > 0)
+pub fn has_open_question(last: Option<LastTurn>) -> bool
+  ensures result == (is_some(last) && some_val(last).async_questions > 0)
 {
-  return has_turn && async_questions > 0;
+  match last {
+    Some(t) => { return t.async_questions > 0; }
+    None => { return false; }
+  }
 }
 
 // ---------------------------------------------------------------- counts
-// queue_held[j]: `state === 'held'`. Absent arrays are empty.
-pub fn row_counts(queue_held: [bool], comps: Vec<Comp>, delegs: Vec<Deleg>) -> RowCounts
-  ensures result.queued + result.held == len(queue_held)
-  ensures (result.held == 0) == (forall j in 0..i64(len(queue_held)): !queue_held[j])
-  ensures (result.held == len(queue_held)) == (forall j in 0..i64(len(queue_held)): queue_held[j])
+// Absent arrays are empty. Pending and Waiting both count as queued.
+pub fn row_counts(queue: Vec<QueueState>, comps: Vec<Comp>, delegs: Vec<Deleg>) -> RowCounts
+  ensures result.queued + result.held == len(queue)
+  ensures (result.held == 0) == (forall j in 0..i64(len(queue)): queue[j] != QueueState::Held)
+  ensures (result.held == len(queue)) == (forall j in 0..i64(len(queue)): queue[j] == QueueState::Held)
   ensures result.compacting == (exists j in 0..i64(len(comps)): comps[j].status == CompStatus::Running)
   ensures result.summarizing == (exists j in 0..i64(len(comps)): comps[j].status == CompStatus::Running && comps[j].summary)
   ensures result.summarizing ==> result.compacting
@@ -60,13 +68,13 @@ pub fn row_counts(queue_held: [bool], comps: Vec<Comp>, delegs: Vec<Deleg>) -> R
 {
   let mut held: usize = 0;
   let mut k: usize = 0;
-  while k < len(queue_held)
-    invariant k <= len(queue_held) && held <= k
-    invariant (held == 0) == (forall j in 0..i64(k): !queue_held[j])
-    invariant (held == k) == (forall j in 0..i64(k): queue_held[j])
-    decreases len(queue_held) - k
+  while k < len(queue)
+    invariant k <= len(queue) && held <= k
+    invariant (held == 0) == (forall j in 0..i64(k): queue[j] != QueueState::Held)
+    invariant (held == k) == (forall j in 0..i64(k): queue[j] == QueueState::Held)
+    decreases len(queue) - k
   {
-    if queue_held[k] {
+    if vec_get::<QueueState>(queue, k) == QueueState::Held {
       held = held + 1;
     }
     k = k + 1;
@@ -106,7 +114,7 @@ pub fn row_counts(queue_held: [bool], comps: Vec<Comp>, delegs: Vec<Deleg>) -> R
     }
     d = d + 1;
   }
-  return RowCounts { queued: len(queue_held) - held, held: held, compacting: compacting, summarizing: summarizing,
+  return RowCounts { queued: len(queue) - held, held: held, compacting: compacting, summarizing: summarizing,
     delegating: delegating, delegating_commands: commands };
 }
 
@@ -122,18 +130,23 @@ fn stamp_before(a: str, b: str) -> bool
 }
 
 // `at < current` against the stamp `best` names (none: true)
-fn before_best(at: str, best: Option<Since>, last_created_at: str, comps: Vec<Comp>, delegs: Vec<Deleg>) -> bool
-  requires (is_some(best) && some_val(best).from == From::Compaction) ==> some_val(best).index < len(comps)
-  requires (is_some(best) && some_val(best).from == From::Delegation) ==> some_val(best).index < len(delegs)
+fn before_best(at: str, best: Option<Since>, last: Option<LastTurn>, comps: Vec<Comp>, delegs: Vec<Deleg>) -> bool
+  requires (is_some(best) && is_variant(some_val(best), Since::Compaction)) ==> variant_field(some_val(best), Since::Compaction, j) < len(comps)
+  requires (is_some(best) && is_variant(some_val(best), Since::Delegation)) ==> variant_field(some_val(best), Since::Delegation, j) < len(delegs)
   ensures !is_some(best) ==> result
 {
   match best {
     None => { return true; }
     Some(b) => {
-      match b.from {
-        From::LastTurn => { return stamp_before(at, last_created_at); }
-        From::Compaction => { return stamp_before(at, vec_get::<Comp>(comps, b.index).created_at); }
-        From::Delegation => { return stamp_before(at, vec_get::<Deleg>(delegs, b.index).created_at); }
+      match b {
+        Since::LastTurn => {
+          match last {
+            Some(t) => { return stamp_before(at, t.created_at); }
+            None => { return true; }
+          }
+        }
+        Since::Compaction(j) => { return stamp_before(at, vec_get::<Comp>(comps, j).created_at); }
+        Since::Delegation(j) => { return stamp_before(at, vec_get::<Deleg>(delegs, j).created_at); }
       }
     }
   }
@@ -141,19 +154,19 @@ fn before_best(at: str, best: Option<Since>, last_created_at: str, comps: Vec<Co
 
 // The earliest start among the running / stopping last turn, running compactions and running delegations (first wins a
 // tie). The host copies that stamp.
-pub fn working_since(last: Option<TurnStatus>, last_created_at: str, comps: Vec<Comp>, delegs: Vec<Deleg>) -> Option<Since>
-  ensures !is_some(result) == (!(last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping))
+pub fn working_since(last: Option<LastTurn>, comps: Vec<Comp>, delegs: Vec<Deleg>) -> Option<Since>
+  ensures !is_some(result) == (!(is_some(last) && (some_val(last).status == TurnStatus::Running || some_val(last).status == TurnStatus::Stopping))
     && (forall j in 0..i64(len(comps)): comps[j].status != CompStatus::Running)
     && (forall j in 0..i64(len(delegs)): delegs[j].status != DelegStatus::Running))
-  ensures (is_some(result) && some_val(result).from == From::LastTurn) ==> (some_val(result).index == 0 && (last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping)))
-  ensures (is_some(result) && some_val(result).from == From::Compaction) ==> (some_val(result).index < len(comps) && comps[some_val(result).index].status == CompStatus::Running)
-  ensures (is_some(result) && some_val(result).from == From::Delegation) ==> (some_val(result).index < len(delegs) && delegs[some_val(result).index].status == DelegStatus::Running)
+  ensures (is_some(result) && is_variant(some_val(result), Since::LastTurn)) ==> (is_some(last) && (some_val(last).status == TurnStatus::Running || some_val(last).status == TurnStatus::Stopping))
+  ensures (is_some(result) && is_variant(some_val(result), Since::Compaction)) ==> (variant_field(some_val(result), Since::Compaction, j) < len(comps) && comps[variant_field(some_val(result), Since::Compaction, j)].status == CompStatus::Running)
+  ensures (is_some(result) && is_variant(some_val(result), Since::Delegation)) ==> (variant_field(some_val(result), Since::Delegation, j) < len(delegs) && delegs[variant_field(some_val(result), Since::Delegation, j)].status == DelegStatus::Running)
 {
   let mut best: Option<Since> = None;
   match last {
-    Some(status) => {
-      if status == TurnStatus::Running || status == TurnStatus::Stopping {
-        best = Some(Since { from: From::LastTurn, index: 0 });
+    Some(t) => {
+      if t.status == TurnStatus::Running || t.status == TurnStatus::Stopping {
+        best = Some(Since::LastTurn);
       }
     }
     None => {}
@@ -161,31 +174,31 @@ pub fn working_since(last: Option<TurnStatus>, last_created_at: str, comps: Vec<
   let mut c: usize = 0;
   while c < len(comps)
     invariant c <= len(comps)
-    invariant !is_some(best) == (!(last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping))
+    invariant !is_some(best) == (!(is_some(last) && (some_val(last).status == TurnStatus::Running || some_val(last).status == TurnStatus::Stopping))
       && (forall j in 0..i64(c): comps[j].status != CompStatus::Running))
-    invariant (is_some(best) && some_val(best).from == From::LastTurn) ==> (some_val(best).index == 0 && (last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping)))
-    invariant (is_some(best) && some_val(best).from == From::Compaction) ==> (some_val(best).index < c && comps[some_val(best).index].status == CompStatus::Running)
-    invariant (is_some(best) && some_val(best).from == From::Delegation) ==> false
+    invariant (is_some(best) && is_variant(some_val(best), Since::LastTurn)) ==> (is_some(last) && (some_val(last).status == TurnStatus::Running || some_val(last).status == TurnStatus::Stopping))
+    invariant (is_some(best) && is_variant(some_val(best), Since::Compaction)) ==> (variant_field(some_val(best), Since::Compaction, j) < c && comps[variant_field(some_val(best), Since::Compaction, j)].status == CompStatus::Running)
+    invariant (is_some(best) && is_variant(some_val(best), Since::Delegation)) ==> false
     decreases len(comps) - c
   {
-    if vec_get::<Comp>(comps, c).status == CompStatus::Running && before_best(vec_get::<Comp>(comps, c).created_at, best, last_created_at, comps, delegs) {
-      best = Some(Since { from: From::Compaction, index: c });
+    if vec_get::<Comp>(comps, c).status == CompStatus::Running && before_best(vec_get::<Comp>(comps, c).created_at, best, last, comps, delegs) {
+      best = Some(Since::Compaction(c));
     }
     c = c + 1;
   }
   let mut d: usize = 0;
   while d < len(delegs)
     invariant d <= len(delegs)
-    invariant !is_some(best) == (!(last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping))
+    invariant !is_some(best) == (!(is_some(last) && (some_val(last).status == TurnStatus::Running || some_val(last).status == TurnStatus::Stopping))
       && (forall j in 0..i64(len(comps)): comps[j].status != CompStatus::Running)
       && (forall j in 0..i64(d): delegs[j].status != DelegStatus::Running))
-    invariant (is_some(best) && some_val(best).from == From::LastTurn) ==> (some_val(best).index == 0 && (last == Some(TurnStatus::Running) || last == Some(TurnStatus::Stopping)))
-    invariant (is_some(best) && some_val(best).from == From::Compaction) ==> (some_val(best).index < len(comps) && comps[some_val(best).index].status == CompStatus::Running)
-    invariant (is_some(best) && some_val(best).from == From::Delegation) ==> (some_val(best).index < d && delegs[some_val(best).index].status == DelegStatus::Running)
+    invariant (is_some(best) && is_variant(some_val(best), Since::LastTurn)) ==> (is_some(last) && (some_val(last).status == TurnStatus::Running || some_val(last).status == TurnStatus::Stopping))
+    invariant (is_some(best) && is_variant(some_val(best), Since::Compaction)) ==> (variant_field(some_val(best), Since::Compaction, j) < len(comps) && comps[variant_field(some_val(best), Since::Compaction, j)].status == CompStatus::Running)
+    invariant (is_some(best) && is_variant(some_val(best), Since::Delegation)) ==> (variant_field(some_val(best), Since::Delegation, j) < d && delegs[variant_field(some_val(best), Since::Delegation, j)].status == DelegStatus::Running)
     decreases len(delegs) - d
   {
-    if vec_get::<Deleg>(delegs, d).status == DelegStatus::Running && before_best(vec_get::<Deleg>(delegs, d).created_at, best, last_created_at, comps, delegs) {
-      best = Some(Since { from: From::Delegation, index: d });
+    if vec_get::<Deleg>(delegs, d).status == DelegStatus::Running && before_best(vec_get::<Deleg>(delegs, d).created_at, best, last, comps, delegs) {
+      best = Some(Since::Delegation(d));
     }
     d = d + 1;
   }
@@ -225,25 +238,31 @@ fn attention_marks(attn: Vec<Attn>) -> Marks
   return Marks { unread: unread, asking: asking };
 }
 
-// The record's optional flags: unread, asking, chatFolderPath (`chatFolder?.made && path && path === projectPath`;
-// chat_folder_path '' when absent), parentId (`parent && parts.parentLive`), openQuestion
-// (`hasOpenQuestion(turns.at(-1)) && !parts.running`).
-pub fn row_flags(attn: Vec<Attn>, chat_folder_made: bool, chat_folder_path: str, project_path: str, has_parent: bool,
-                 parent_live: bool, has_turn: bool, async_questions: usize, running: bool) -> RowFlags
+// The record's optional flags: unread, asking, chatFolderPath (`chatFolder?.made && path && path === projectPath`),
+// parentId (`parent && parts.parentLive`), openQuestion (`hasOpenQuestion(turns.at(-1)) && !parts.running`).
+pub fn row_flags(attn: Vec<Attn>, chat_folder: Option<ChatFolder>, project_path: str, has_parent: bool,
+                 parent_live: bool, last: Option<LastTurn>, running: bool) -> RowFlags
   ensures result.unread == (exists j in 0..i64(len(attn)): attn[j].kind == AttnKind::Result || attn[j].kind == AttnKind::Failed
     || attn[j].kind == AttnKind::Unknown || (attn[j].kind == AttnKind::Sync && attn[j].conflict))
   ensures result.asking == (exists j in 0..i64(len(attn)): attn[j].kind == AttnKind::Question)
-  ensures result.chat_folder == (chat_folder_made && len(chat_folder_path) > 0
-    && len(chat_folder_path) == len(project_path) && (forall j in 0..i64(len(project_path)): chat_folder_path[j] == project_path[j]))
+  ensures result.chat_folder == (is_some(chat_folder) && some_val(chat_folder).made && len(some_val(chat_folder).path) > 0
+    && len(some_val(chat_folder).path) == len(project_path) && (forall j in 0..i64(len(project_path)): some_val(chat_folder).path[j] == project_path[j]))
   ensures result.parent == (has_parent && parent_live)
-  ensures result.open_question == (has_turn && async_questions > 0 && !running)
+  ensures result.open_question == (is_some(last) && some_val(last).async_questions > 0 && !running)
 {
   let marks: Marks = attention_marks(attn);
+  let mut folder: bool = false;
+  match chat_folder {
+    Some(f) => {
+      folder = f.made && len(f.path) > 0 && string_eq(f.path, project_path);
+    }
+    None => {}
+  }
   return RowFlags {
     unread: marks.unread,
     asking: marks.asking,
-    chat_folder: chat_folder_made && len(chat_folder_path) > 0 && string_eq(chat_folder_path, project_path),
+    chat_folder: folder,
     parent: has_parent && parent_live,
-    open_question: has_open_question(has_turn, async_questions) && !running,
+    open_question: has_open_question(last) && !running,
   };
 }
