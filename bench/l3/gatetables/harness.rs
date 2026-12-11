@@ -53,14 +53,14 @@ fn case(line: &str) -> String {
     let w: Vec<&str> = line.split(' ').collect();
     let (h, p) = match w[0] {
         "C" => {
-            let hand_ch: Vec<String> = (0..hand::remote_request_channel_count()).map(|i| hx(hand::remote_request_channel_at(i).as_bytes())).collect();
-            let sol_ch: Vec<String> = (0..sol::remote_request_channel_count()).map(|i| hx(sol::remote_request_channel_at(i).as_str().to_string().as_bytes())).collect();
-            let hand_dr: Vec<String> = (0..hand::door_action_count()).map(|i| hx(hand::door_action_at(i).as_bytes())).collect();
-            let sol_dr: Vec<String> = (0..sol::door_action_count()).map(|i| hx(sol::door_action_at(i).as_str().to_string().as_bytes())).collect();
-            (format!("{}|{}|{}|{}|{}", hx(hand::remote_app_command_reply().as_bytes()), hand_ch.join(","),
-                     hand::remote_request_channel_count(), hand_dr.join(","), hand::door_action_count()),
+            let hand_ch: Vec<String> = hand::remote_request_channels().iter().map(|s| hx(s.as_bytes())).collect();
+            let sol_ch: Vec<String> = sol::remote_request_channels().iter().map(|s| hx(s.as_str().as_bytes())).collect();
+            let hand_dr: Vec<String> = hand::door_actions().iter().map(|s| hx(s.as_bytes())).collect();
+            let sol_dr: Vec<String> = sol::door_actions().iter().map(|s| hx(s.as_str().as_bytes())).collect();
+            (format!("{}|{}|{}|{}|{}", hx(hand::remote_app_command_reply().as_bytes()), hand_ch.join(","), hand_ch.len(),
+                     hand_dr.join(","), hand_dr.len()),
              format!("{}|{}|{}|{}|{}", hx(sol::remote_app_command_reply().as_str().to_string().as_bytes()), sol_ch.join(","),
-                     sol::remote_request_channel_count(), sol_dr.join(","), sol::door_action_count()))
+                     sol_ch.len(), sol_dr.join(","), sol_dr.len()))
         }
         "R" => { let n = unhex(w[1]); ((hand::is_remote_request_channel(&n) as u8).to_string(), (sol::is_remote_request_channel(&n) as u8).to_string()) }
         "D" => { let n = unhex(w[1]); ((hand::is_door_action(&n) as u8).to_string(), (sol::is_door_action(&n) as u8).to_string()) }
@@ -77,8 +77,8 @@ fn xs(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; *s }
 // inherited keys; `n` names drawn from that pool
 fn names(n: usize) -> Vec<String> {
     let mut pool: Vec<String> = Vec::new();
-    let mut base: Vec<String> = (0..hand::remote_request_channel_count()).map(hand::remote_request_channel_at).collect();
-    base.extend((0..hand::door_action_count()).map(hand::door_action_at));
+    let mut base: Vec<String> = hand::remote_request_channels();
+    base.extend(hand::door_actions());
     base.extend(["status", "audit-list", "tailscale-serve-state", "person-remove-project", "cli-install", "people-list",
                  "invite-revoke", "oidc-set"].iter().map(|s| s.to_string()));
     for b in &base {
@@ -101,7 +101,7 @@ fn names(n: usize) -> Vec<String> {
 fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
 
 // M: 100 names (1000 passes per round); L: 100,000 names (one pass per round)
-fn perf(rounds: usize, cell: &str) {
+fn perf(rounds: usize, cell: &str, only: Option<&str>) {
     let (n, reps) = if cell == "M" { (100usize, 1000usize) } else { (100_000usize, 1usize) };
     let ns = names(n);
     let lanes: Vec<(&str, Box<dyn Fn() -> u64 + '_>)> = vec![
@@ -110,6 +110,11 @@ fn perf(rounds: usize, cell: &str) {
         ("admin_hand", Box::new(|| (0..reps).map(|_| ns.iter().map(|x| hand_level(hand::host_admin_level(black_box(x))).0).sum::<u64>()).sum())),
         ("admin_pruv", Box::new(|| (0..reps).map(|_| ns.iter().map(|x| sol_level(sol::host_admin_level(black_box(x))).0).sum::<u64>()).sum())),
     ];
+    // `rss <lane> <cell>`: run that lane once and leave (run.py reads the process max RSS)
+    if let Some(name) = only {
+        black_box((lanes.iter().find(|l| l.0 == name).unwrap().1)());
+        return;
+    }
     // each hand / pruv pair is timed round by round in alternation (which one goes first alternates too)
     for pair in lanes.chunks(2) {
         let mut times = [Vec::new(), Vec::new()];
@@ -144,7 +149,8 @@ fn main() {
             let text = std::fs::read_to_string(&args[2]).unwrap();
             for line in text.lines() { println!("{}", case(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <M|L>"),
+        "perf" => perf(args[2].parse().unwrap(), &args[3], None),
+        "rss" => perf(0, &args[3], Some(&args[2])),
+        _ => panic!("usage: cases <file> | perf <rounds> <M|L> | rss <lane> <M|L>"),
     }
 }

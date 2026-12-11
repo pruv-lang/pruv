@@ -1,5 +1,5 @@
 """LMAP-CH / LMAP-XX runner: generated cases (every table entry, near misses, inherited keys, random) judged by Node on the Lair
-source at dc75b4738 (src/shared/remote-channels.ts and src/shared/host-admin.ts whole, request-gate.ts lines 98 and 203),
+source at dc75b4738 (src/shared/remote-channels.ts and src/shared/host-admin.ts whole, request-gate.ts lines 18, 98 and 203),
 hand Rust and Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; a structure check;
 perf cells M (100 names) / L (100,000 names) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
@@ -35,12 +35,15 @@ g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/gatetables.rs'
 
 # ---------------------------------------------------------------- the lair copy
+# request-gate.ts imports the table and the `HostAdminKind` type of host-admin.ts
 CH, HA, RG = 'src/shared/remote-channels.ts', 'src/shared/host-admin.ts', 'src/host/request-gate.ts'
-# the two table files whole: line count and sha256 prefix of the text
-WHOLE = [(CH, 64, '0cee26a236ac97f1'), (HA, 39, '559942c883d36735')]
-# request-gate.ts: the two lines the host-admin gate runs (line number, sha256 prefix of the line)
-GATE_LINES = [(98, 'bb4d70a2fb793765'), (203, 'f02da602974b11e3')]
-GATE_HEAD = "import { HOST_ADMIN_ACTIONS, type HostAdminKind } from './host-admin.ts';\n"
+# the two table files whole: line count and sha256 of the text
+WHOLE = [(CH, 64, '0cee26a236ac97f1dfc63307ff09ccf9a02b141034cda99ae74444f282a146b2'),
+         (HA, 39, '559942c883d367353fc101f016f1404c595fef0251cc7661f6decc653351c067')]
+# request-gate.ts: the import line of host-admin.ts and the two lines the host-admin gate runs (number, sha256 of the line)
+GATE_LINES = [(18, 'c5e4583046a91094ac75c75c252b996b59221e43c31ecc71d6ef9675b6c0884e'),
+              (98, 'bb4d70a2fb793765799d31a9481176fcb2d8b8291d9d5bf0eae177254ddbb6b6'),
+              (203, 'f02da602974b11e3f42082a84d0e7882359178525cb148107a5cf39c64a5357b')]
 
 
 def source_text(path):
@@ -58,19 +61,21 @@ def lair_copy():
     for path, n, sha in WHOLE:
         s = source_text(path)
         assert s.count('\n') == n and s.endswith('\n'), (path, s.count('\n'))
-        assert hashlib.sha256(s.encode()).hexdigest()[:16] == sha, (path, hashlib.sha256(s.encode()).hexdigest()[:16])
+        assert hashlib.sha256(s.encode()).hexdigest() == sha, (path, hashlib.sha256(s.encode()).hexdigest())
         (dst / Path(path).name).write_text(s)
     rg = source_text(RG).split('\n')
     lines = []
     for ln, sha in GATE_LINES:
-        got = hashlib.sha256(rg[ln - 1].encode()).hexdigest()[:16]
+        got = hashlib.sha256(rg[ln - 1].encode()).hexdigest()
         assert got == sha, (RG, ln, got)
         lines.append(rg[ln - 1])
-    gate = (GATE_HEAD + lines[0] + '\nconst table: Record<string, (args: unknown[]) => string> = {\n'
-            + lines[1] + "\n};\nexport const hostAdminGate = table['remote:host-admin'];\n")
+    head, hits = re.subn(r"from '\.\./shared/host-admin'", "from './host-admin.ts'", lines[0])
+    assert hits == 1, hits
+    gate = (head + '\n' + lines[1] + '\nconst table: Record<string, (args: unknown[]) => string> = {\n'
+            + lines[2] + "\n};\nexport const hostAdminGate = table['remote:host-admin'];\n")
     (dst / 'gate.ts').write_text(gate)
     print(f'source: {LAIR_COMMIT} {CH} {WHOLE[0][1]} lines (sha256 {WHOLE[0][2]}); {HA} {WHOLE[1][1]} lines '
-          f'(sha256 {WHOLE[1][2]}); {RG} lines {GATE_LINES[0][0]}, {GATE_LINES[1][0]}')
+          f'(sha256 {WHOLE[1][2]}); {RG} lines {", ".join(str(ln) for ln, _ in GATE_LINES)}')
     return dst
 
 
@@ -122,6 +127,17 @@ def fixed_names(names):
     return out
 
 
+def boundary_names(lists):
+    """every table entry as is, with one byte added / dropped / case-changed at either end, the empty name, names an
+    object inherits, and the first and last entry of each list again"""
+    out = ['', 'constructor', 'toString', '__proto__']
+    for names in lists:
+        for s in names:
+            out += [s, s + 'a', 'a' + s, s[:-1], s[1:], s[:-1] + s[-1].upper(), s[:1].upper() + s[1:], s.upper()]
+        out += [names[0], names[-1]]
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     ch, dr, views, changes = tables()
@@ -147,7 +163,7 @@ def gen_cases():
             n = ''.join(r.choice(alpha) for _ in range(r.randint(0, 30)))
         cases.append({'p': r.choice('RDH'), 'name': hx(n)})
     generated = len(cases)
-    for n in fixed_names(ch + dr + ha):
+    for n in fixed_names(ch + dr + ha) + boundary_names([ch, dr, views, changes]):
         for p in 'RDH':
             cases.append({'p': p, 'name': hx(n)})
     print(f'cases: {generated} generated + {len(cases) - generated} fixed')
@@ -252,25 +268,27 @@ def run_cases(cases, rows):
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
     ('reply_text', 'string_from("remote:app-command-reply")', 'string_from("remote:app-command-replay")'),
-    ('count_38', 'ensures result == 39\n{\n  return 39;', 'ensures result == 38\n{\n  return 38;'),
-    ('at_entry', '"internal:commit-upload"\n  ];\n  return string_from', '"internal:commit-uploads"\n  ];\n  return string_from'),
-    ('at_order', '"remote:theme-request", "remote:theme-package", "remote:app-command-reply", "internal:dictation",\n'
-     '    "internal:canvas-source", "internal:file-source", "internal:commit-upload"\n  ];\n  return',
+    # the list entries: one entry dropped, one changed, two swapped
+    ('list_dropped', 'vec_reserve::<String>(inout out, 39);\n  let mut i: usize = 0;\n  while i < 39\n',
+     'vec_reserve::<String>(inout out, 39);\n  let mut i: usize = 0;\n  while i < 38\n'),
+    ('list_entry', '"internal:commit-upload"\n  ];\n  let mut out', '"internal:commit-uploads"\n  ];\n  let mut out'),
+    ('list_swapped', '"remote:theme-request", "remote:theme-package", "remote:app-command-reply", "internal:dictation",\n'
+     '    "internal:canvas-source", "internal:file-source", "internal:commit-upload"\n  ];\n  let mut out',
      '"remote:theme-package", "remote:theme-request", "remote:app-command-reply", "internal:dictation",\n'
-     '    "internal:canvas-source", "internal:file-source", "internal:commit-upload"\n  ];\n  return'),
-    ('chan_entry', '"internal:commit-upload"\n  ];\n  let mut', '"internal:commit-uplod"\n  ];\n  let mut'),
+     '    "internal:canvas-source", "internal:file-source", "internal:commit-upload"\n  ];\n  let mut out'),
+    ('chan_entry', '"internal:commit-upload"\n  ];\n  let mut i', '"internal:commit-uplod"\n  ];\n  let mut i'),
     ('chan_new_dropped', '"remote:theme-read", "remote:theme-transfer",\n    "remote:theme-request", "remote:theme-package", '
      '"remote:app-command-reply", "internal:dictation",\n    "internal:canvas-source", "internal:file-source", '
-     '"internal:commit-upload"\n  ];\n  let mut',
+     '"internal:commit-upload"\n  ];\n  let mut i',
      '"remote:theme-read", "remote:theme-read",\n    "remote:theme-request", "remote:theme-package", '
      '"remote:app-command-reply", "internal:dictation",\n    "internal:canvas-source", "internal:file-source", '
-     '"internal:commit-upload"\n  ];\n  let mut'),
+     '"internal:commit-upload"\n  ];\n  let mut i'),
     ('chan_found_false', 'if string_eq(name, table[i]) {\n      return true;\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// DOOR',
      'if string_eq(name, table[i]) {\n      return false;\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// DOOR'),
     ('door_skip_last', '"remote.status"\n  ];\n  let mut i: usize = 0;\n  while i < len(table)',
      '"remote.status"\n  ];\n  let mut i: usize = 0;\n  while i < 6 && i < len(table)'),
-    ('door_entry', '"remote.disable", "remote.status"\n  ];\n  let mut',
-     '"remote.disabled", "remote.status"\n  ];\n  let mut'),
+    ('door_entry', '"remote.disable", "remote.status"\n  ];\n  let mut i',
+     '"remote.disabled", "remote.status"\n  ];\n  let mut i'),
     ('view_as_change', 'return Some(AdminLevel::View);', 'return Some(AdminLevel::Change);'),
     ('key_view_to_change', 'let views: [str; 5] = [\n    "status", "audit-list", "tailscale-serve-state", "cli-status", "people-list"\n'
      '  ];\n  let changes: [str; 17] = [\n    ',
@@ -278,6 +296,10 @@ MUTANTS = [
      '  ];\n  let changes: [str; 18] = [\n    "cli-status", '),
     ('unknown_as_change', '  return None;\n}', '  return Some(AdminLevel::Change);\n}'),
     ('admin_key', '"person-remove-project", "person-remove"', '"person-remove-project", "person-remov"'),
+    ('door_dup', 'let mut out: Vec<String> = vec_new::<String>();\n  vec_reserve::<String>(inout out, 7);',
+     'let mut out: Vec<String> = vec_new::<String>();\n  vec_reserve::<String>(inout out, 7);\n'
+     '  out = vec_push::<String>(move out, string_from(table[0]));'),
+    ('admin_case', 'if string_eq(action, views[i]) {', 'if string_eq(action, views[i]) || string_eq(action, "STATUS") {'),
 ]
 
 
@@ -309,6 +331,20 @@ def run_mutants(cases, rows):
 
 
 # ---------------------------------------------------------------- perf
+def max_rss(exe, lane, cell):
+    """peak resident bytes of `exe rss <lane> <cell>`, median of args.rounds processes"""
+    linux = sys.platform.startswith('linux')
+    seen = []
+    for _ in range(args.rounds):
+        p = subprocess.run(['/usr/bin/time', '-v' if linux else '-l', str(exe), 'rss', lane, cell], capture_output=True,
+                           text=True, timeout=600, check=True)
+        m = re.search(r'Maximum resident set size \(kbytes\):\s*(\d+)' if linux else r'(\d+)\s+maximum resident set size',
+                      p.stderr)
+        assert m, p.stderr[-500:]
+        seen.append(int(m[1]) * (1024 if linux else 1))
+    return sorted(seen)[len(seen) // 2]
+
+
 def run_perf():
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
@@ -322,23 +358,54 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+        for key, j in rows.items():
+            j['rss'] = max_rss(exe, key[0], key[1])
+        print(f'\nrs/{backend} perf (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round; '
+              'max RSS of a process running that lane alone)')
         for (lane, n), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<6} {n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
                       f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
-                      f"peak B {j['peak_bytes']}/{h['peak_bytes']}"
+                      f"peak B {j['peak_bytes']}/{h['peak_bytes']} "
+                      f"RSS B {j['rss']}/{h['rss']} ({j['rss'] / h['rss']:.3f})"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {[(a, b) for a, b in zip(pv, hd) if a != b][:5]}'))
-    return pv != hd
+    """root.pruv against the hand: the same fns and types (with member names) in file order, and per fn the same count of
+    loops, vector reservations and pushes"""
+    def read(path):
+        return re.sub(r'(?m)^\s*//[^\n]*', '', path.read_text())
+    hand, root = read(HAND), read(ROOT)
+
+    def fns(src):
+        found = list(re.finditer(r'^(?:pub )?fn (\w+)', src, re.M))
+        ends = [m.start() for m in found[1:]] + [len(src)]
+        return {m[1]: src[m.start():end] for m, end in zip(found, ends)}
+
+    def types(src):
+        return [(kind, name, tuple(re.sub(r'^pub ', '', m.strip()).split(':')[0] for m in body.split(',') if m.strip()))
+                for kind, name, body in re.findall(r'^(?:pub )?(struct|enum) (\w+) \{(.*?)\}', src, re.M | re.S)]
+
+    hf, rf, ht, rt = fns(hand), fns(root), types(hand), types(root)
+    diffs = 0
+    if list(hf) != list(rf):
+        diffs += 1
+        print('fns differ:', 'hand only', [f for f in hf if f not in rf], 'Pruv only', [f for f in rf if f not in hf])
+    if ht != rt:
+        diffs += 1
+        print('types differ:', set(ht) ^ set(rt))
+    for name in hf:
+        if name not in rf:
+            continue
+        h = tuple(len(re.findall(p, hf[name])) for p in (r'\bwhile ', r'\bfor \w+ in ', r'Vec::with_capacity\(', r'\.push\('))
+        r = tuple(len(re.findall(p, rf[name])) for p in (r'\bwhile ', r'\bfor \w+ in ', r'vec_reserve::', r'vec_push::'))
+        if h != r:
+            diffs += 1
+            print(f'  {name}: hand while/for/reservations/pushes {h}, Pruv {r}')
+    print(f'structure diff vs hand: {diffs} ({len(hf)} fns, {len(ht)} types)')
+    return bool(diffs)
 
 
 failed = check_structure()

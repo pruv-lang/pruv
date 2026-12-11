@@ -1,8 +1,9 @@
 // LMAP-CH / LMAP-XX: the remote gate tables of Lair src/shared/remote-channels.ts and src/shared/host-admin.ts
 // (commit dc75b4738), ported in the shape of hand/gatetables.rs. Each table is one fixed `[str; N]` local, and the
 // lookups compare the name against its entries directly in one loop (STRCOPY-F1: no per-element text-fn call, no
-// HashSet, LMAPBB-G1). Constants are fns (LMAPAL-G2). Table membership cannot be stated in a contract (string_eq is not
-// usable in contracts, LMAPBZ-C1); the counts and the index bounds are pinned, the judge covers the rest.
+// HashSet, LMAPBB-G1). Language-forced: Rust would export the lists as `pub const` tables; Pruv refuses `pub const`
+// of `str` / `[str; N]` (P7-4 / LMAPAL-G2), so the hand and this file both use fns. Table membership cannot be stated in a contract (string_eq is not
+// usable in contracts, LMAPBZ-C1); the list lengths are pinned, the judge covers the rest.
 
 // the value of a HOST_ADMIN_ACTIONS entry
 pub enum AdminLevel { View, Change }
@@ -14,16 +15,9 @@ pub fn remote_app_command_reply() -> String ! alloc
   return string_from("remote:app-command-reply");
 }
 
-// REMOTE_REQUEST_CHANNELS.length (remote-channels.ts:9-49)
-pub fn remote_request_channel_count() -> usize
-  ensures result == 39
-{
-  return 39;
-}
-
-// REMOTE_REQUEST_CHANNELS[i], i < 39
-pub fn remote_request_channel_at(i: usize) -> String ! alloc
-  requires i < 39
+// REMOTE_REQUEST_CHANNELS (remote-channels.ts:9-49), in order
+pub fn remote_request_channels() -> Vec<String> ! alloc
+  ensures len(result) == 39
 {
   let table: [str; 39] = [
     "remote:file-info", "remote:speech", "remote:export-session", "remote:export-delegation", "remote:export-note",
@@ -36,7 +30,17 @@ pub fn remote_request_channel_at(i: usize) -> String ! alloc
     "remote:theme-request", "remote:theme-package", "remote:app-command-reply", "internal:dictation",
     "internal:canvas-source", "internal:file-source", "internal:commit-upload"
   ];
-  return string_from(table[i]);
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 39);
+  let mut i: usize = 0;
+  while i < 39
+    invariant i <= 39 && len(out) == i64(i)
+    decreases 39 - i
+  {
+    out = vec_push::<String>(move out, string_from(table[i]));
+    i = i + 1;
+  }
+  return move out;
 }
 
 // (REMOTE_REQUEST_CHANNELS as readonly string[]).includes(name)
@@ -66,22 +70,25 @@ pub fn is_remote_request_channel(name: str) -> bool
   return false;
 }
 
-// DOOR_ACTIONS.length (remote-channels.ts:54-62)
-pub fn door_action_count() -> usize
-  ensures result == 7
-{
-  return 7;
-}
-
-// DOOR_ACTIONS[i], i < 7
-pub fn door_action_at(i: usize) -> String ! alloc
-  requires i < 7
+// DOOR_ACTIONS (remote-channels.ts:54-62), in order
+pub fn door_actions() -> Vec<String> ! alloc
+  ensures len(result) == 7
 {
   let table: [str; 7] = [
     "device.list", "device.rename", "device.rename-other", "device.lower-permission", "device.revoke",
     "remote.disable", "remote.status"
   ];
-  return string_from(table[i]);
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, 7);
+  let mut i: usize = 0;
+  while i < 7
+    invariant i <= 7 && len(out) == i64(i)
+    decreases 7 - i
+  {
+    out = vec_push::<String>(move out, string_from(table[i]));
+    i = i + 1;
+  }
+  return move out;
 }
 
 // (DOOR_ACTIONS as readonly string[]).includes(name)
