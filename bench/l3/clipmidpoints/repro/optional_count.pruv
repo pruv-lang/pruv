@@ -1,0 +1,15 @@
+pub fn optional_count(count: Option<f64>) -> f64
+    ensures !is_some(count) ==> result == 4.0
+{
+    return match count {
+        Some(value) => value,
+        None => 4.0,
+    };
+}
+
+pub fn optional_vector(from: f64, to: f64, count: Option<f64>) -> Vec<i64> ! alloc
+    requires 0.0 <= from && from < to
+    ensures len(result) == 0
+{
+    return vec_new::<i64>();
+}
