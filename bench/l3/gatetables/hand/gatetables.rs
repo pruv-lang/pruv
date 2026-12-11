@@ -3,6 +3,9 @@
 // local, and the lookups compare the name against its entries directly in one loop (STRCOPY-F1: no per-element
 // text-fn call, no HashSet).
 
+// Plain Rust would export the lists as `pub const` tables; Pruv has no `pub const` of `str` / `[str; N]`
+// (P7-4 / LMAPAL-G2), so both sides use fns.
+
 // the value of a HOST_ADMIN_ACTIONS entry
 #[derive(Clone, Copy)]
 pub enum AdminLevel {
@@ -15,13 +18,8 @@ pub fn remote_app_command_reply() -> String {
     String::from("remote:app-command-reply")
 }
 
-// REMOTE_REQUEST_CHANNELS.length (remote-channels.ts:9-49)
-pub fn remote_request_channel_count() -> usize {
-    39
-}
-
-// REMOTE_REQUEST_CHANNELS[i], i < 39
-pub fn remote_request_channel_at(i: usize) -> String {
+// REMOTE_REQUEST_CHANNELS (remote-channels.ts:9-49), in order
+pub fn remote_request_channels() -> Vec<String> {
     let table: [&str; 39] = [
         "remote:file-info", "remote:speech", "remote:export-session", "remote:export-delegation",
         "remote:export-note", "remote:export-browser-record", "remote:editors", "remote:open-in-editor",
@@ -34,7 +32,13 @@ pub fn remote_request_channel_at(i: usize) -> String {
         "remote:app-command-reply", "internal:dictation", "internal:canvas-source", "internal:file-source",
         "internal:commit-upload",
     ];
-    String::from(table[i])
+    let mut out: Vec<String> = Vec::with_capacity(39);
+    let mut i = 0;
+    while i < 39 {
+        out.push(String::from(table[i]));
+        i += 1;
+    }
+    out
 }
 
 // (REMOTE_REQUEST_CHANNELS as readonly string[]).includes(name)
@@ -61,18 +65,19 @@ pub fn is_remote_request_channel(name: &str) -> bool {
     false
 }
 
-// DOOR_ACTIONS.length (remote-channels.ts:54-62)
-pub fn door_action_count() -> usize {
-    7
-}
-
-// DOOR_ACTIONS[i], i < 7
-pub fn door_action_at(i: usize) -> String {
+// DOOR_ACTIONS (remote-channels.ts:54-62), in order
+pub fn door_actions() -> Vec<String> {
     let table: [&str; 7] = [
         "device.list", "device.rename", "device.rename-other", "device.lower-permission", "device.revoke",
         "remote.disable", "remote.status",
     ];
-    String::from(table[i])
+    let mut out: Vec<String> = Vec::with_capacity(7);
+    let mut i = 0;
+    while i < 7 {
+        out.push(String::from(table[i]));
+        i += 1;
+    }
+    out
 }
 
 // (DOOR_ACTIONS as readonly string[]).includes(name)

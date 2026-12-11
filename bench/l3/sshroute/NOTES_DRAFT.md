@@ -1,5 +1,5 @@
 # LMAP-TE redesign (step 0)
-Base 78d92387. Oracle 6fc47362c.
+Historic notes of the first port; LMAP-ADO replaced these shapes (see README.md).
 
 - Use te1f for the direct route result and te1d for link routes.
 - Separate tunnel verdict from argv (te3b). Keep command argv as a vector.

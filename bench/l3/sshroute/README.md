@@ -1,39 +1,50 @@
 # LMAP-TE · SSH route decisions
 
-Source is Lair `src/remote/ssh-route.ts` at commit `6fc47362c`.
-The benchmark evaluates pure functions on strings and typed rows.
+Source is Lair `src/remote/ssh-route.ts` at commit `dc75b4738`. The judge loads three line ranges, each asserted by
+sha256: `SshPlatform` .. `removeAuthorizedKeyLines`, `parseWindowsSshdService` and `SshNetworkKind` .. `classifySshFailure`.
 
 | Piece | Lair location | Benchmark entry |
 | --- | --- | --- |
-| Validate user, port text and device ID | `ssh-route.ts:54–57,75–84` | `is_valid_ssh_user`, `parse_port`, `is_valid_device_id` |
+| Validate address, user, host, port text, device ID, public key | `ssh-route.ts:40–100` | `is_tailscale_address`, `is_valid_ssh_user`, `is_valid_ssh_host`, `parse_port`, `is_valid_device_id`, `parse_ssh_public_key` |
 | Format and parse routes | `ssh-route.ts:112–133` | `format_ssh_route`, `parse_ssh_route` |
-| Read and write link fields | `ssh-route.ts:135–170` | `parse_ssh_link`, `build_ssh_link_pairs`, `link_host_key`, and the route and port entries |
-| Quote paths and build connection options and arguments | `ssh-route.ts:191–244` | `quote_option_path`, `tunnel_verdict`, `build_tunnel_args`, `build_command_args` |
-| Build, parse and remove managed key lines | `ssh-route.ts:253–347` | `exit_command_for`, `sanitize_device_name`, `build_authorized_key_line`, `split_outside_quotes`, `parse_authorized_key_lines`, `removed_text`, `removed_count` |
-| Judge firewall profiles | `ssh-route.ts:439–478` | `firewall_kinds`, `firewall_blocked`, `firewall_verdict` |
+| Read and write link fields | `ssh-route.ts:135–168` | `parse_ssh_link`, `build_ssh_link_pairs` |
+| Quote paths and build arguments | `ssh-route.ts:191–251` | `quote_option_path`, `build_tunnel_args`, `build_command_args`, `build_known_hosts_line`, `forbidden_remote_port` |
+| Build, parse and remove managed key lines | `ssh-route.ts:253–347` | `exit_command_for`, `sanitize_device_name`, `build_authorized_key_line`, `split_outside_quotes`, `parse_authorized_key_lines`, `remove_authorized_key_lines` |
+| Judge firewall profiles | `ssh-route.ts:406–478` | `judge_firewall` |
 | Read OS service state and classify failure text | `ssh-route.ts:480–519` | `parse_systemctl_is_active`, `parse_systemd_units`, `parse_launchctl`, `classify_ssh_failure` |
 
-Host and public-key validators, their byte classes and the known-hosts formatter come from [sshline](../sshline/README.md).
-The shared prohibited-port predicate comes from [sshkeyscan](../sshkeyscan/README.md).
-Unicode whitespace in the new line walkers uses the whitespace table from [acctname](../acctname/README.md).
-New hand-written byte walks use `u8` bytes and `usize` indices. The copied sshline code retains its original private index and key-type representations.
+`hand/sshroute.rs` was written first; `root.pruv` follows it function by function and type by type
+(`run.py --only structure`: 0 differences).
 
 ## Known differences and host boundaries
 
 - **KD-1 (LMAPCF-G1).** The benchmark accepts the ASCII subset of SSH account names. Windows-style single spaces between words are supported, with the original leading-hyphen and length constraints. The spec oracle rejects names requiring Unicode letter or number classification.
 - **KD-2 (sshline KD-1).** Public-key trim and field splitting use ASCII whitespace. The spec oracle treats non-ASCII JavaScript whitespace in a public-key input as ordinary characters. The new authorized-key line parser and service-state walkers handle the JavaScript whitespace set.
 - **KD-3.** The host applies `encodeURIComponent` and supplies decoded link fields. The harness serializes the accepted values with the same UTF-8 percent encoding and the judge checks the full serialized pairs against Lair.
-- The host extracts Windows JSON fields, normalizes connectivity and rule flags, and maps the three profile flags to the host representation. The flags represent membership. A caller requiring Lair's first-seen order can project the flags over the input connections in that order. Windows service JSON and admin ACL scripts remain host-owned.
+- The host extracts Windows JSON fields and normalizes connectivity and rule flags. `judge_firewall` returns the
+  blocked kinds as a list in Lair's first-seen order; `parse_systemd_units` returns units in Lair's order.
+  `parseWindowsSshdService` (JSON reading) has no port function, so `OsState::Missing` is never produced. Windows
+  service JSON and admin ACL scripts remain host-owned.
 - List, key and removal entries that require a text bound are judged with at most 1 MiB of UTF-8 input. Ports are integral or absent. Unknown JavaScript input types are represented by the host before calling typed entries.
 
-## Entry shapes
+## Language-forced differences from the hand Rust
 
-| Reproduction accepted by both backends | Benchmark shape | Rejected shapes and gap |
+| Hand Rust | `root.pruv` | Gap |
 | --- | --- | --- |
-| `te1f_route_i64`, `te1d_link_vec_only` | Direct single-route result with `i64` port and vector of route structs with `usize` port | `te1_route`, `te1b_route_u16`, `te1c_route_opt_only`, `te1e_route_i64_flag` with small integers beside owned text fail in rs/llvm (LMAPQM-G1 / LMAPQO-G1) |
-| `te3b_args_split` | Verdict enum, separate argv vector, and a `Ports` record with optional tailscale port | `te2_args_record`, `te3_args_flat` reject enum payloads containing `Vec<String>` on both backends (`foreign_owned_type`) |
-| `te4c_keys_no_removed` | Key-entry vector and separate removal text and count | `te4_keys`, `te4b_removed_only` reject `{text, removed}` in rs/llvm (LMAPQM-G1 / LMAPQO-G1) |
-| `te5c_os_bools` | State enums and unit/profile flag records | `te5_os` rejects a vector of enums inside a record (LMAPRG-G1), and `te5b_os_split` rejects a vector of enums as an entry result (LMAPQY-G2) |
+| `Result<Vec<String>, ArgsError>` | `struct SshArgs { error: Option<ArgsError>, args: Vec<String> }` | LMAPPLAN210-G1 |
+| `Removed.removed: usize` | `Removed.removed: i64` | LMAPUS-L1 (rs/llvm) |
+
+Ports are `usize` in both (narrow integers are refused). Inside function bodies the port guards each byte slice with
+`is_char_boundary`, where the hand slices directly.
+
+## Results (LMAP-ADO, 2026-12-11)
+
+Structure diff against the hand Rust: 0 (70 fns, 21 types, apart from the table above). Cases (Mac): 1710 (59 fixed,
+1651 generated), 0 unexplained differences on rs/rust and rs/llvm, 111 known differences. Mutants (Mac): 18 of 18.
+
+Perf smoke (PC Linux, 9 alternating rounds), time Pruv / hand: rs/rust 0.802x-1.043x, rs/llvm 0.820x-1.243x
+(highest: `split_outside_quotes-M`). Max RSS 1.000x in every cell. Peak heap is equal except rs/llvm
+`parse_systemd_units-M` (34 vs 8 B: the entry collects the enum list again).
 
 ## Run
 
@@ -48,4 +59,4 @@ python3 run.py --only perf --lair-copy _wk/lair
 
 Omit `--only` to run all steps. With no `--lair-copy`, `LAIR_REPO` supplies the pinned source via `git show`.
 Set `PRUVC_RS` or pass `--compiler` to select a compiler. LLVM linking uses `tests/llvm_lto.py`.
-The judge verifies the pinned file hash and executes source slices after stripping types. Smoke measures timed calls and peak process RSS for hand Rust and both Pruv backends. A separately linked harness counts allocations and reallocations. The `work/` directory is disposable.
+The judge verifies the pinned range hashes and executes source slices after stripping types. Smoke measures timed calls and peak process RSS for hand Rust and both Pruv backends. A separately linked harness counts allocations and reallocations. The `work/` directory is disposable.

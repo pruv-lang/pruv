@@ -2,9 +2,9 @@
 // run.py's lair copy holds (asserted against the Lair checkout at dc75b4738, README "Pieces"):
 //   remote-channels.ts  src/shared/remote-channels.ts whole, as written (Node strips the types)
 //   host-admin.ts       src/shared/host-admin.ts whole, as written
-//   gate.ts             src/host/request-gate.ts line 98 (`kindOfAction`) and line 203 (the remote:host-admin gate
-//                       entry), read from the pinned file by line number + sha256 (run.py), inside a one-entry table,
-//                       with an import of host-admin.ts
+//   gate.ts             src/host/request-gate.ts line 18 (the import of host-admin.ts, its path edited to the copy),
+//                       line 98 (`kindOfAction`) and line 203 (the remote:host-admin gate entry), read from the
+//                       pinned file by line number + sha256 (run.py); line 203 sits inside a one-entry table
 // Encodings (harness.rs prints the same): a text is the hex of its UTF-8 bytes ('-' when empty), a bool 0 / 1, a text
 // list is its items' hex joined by ',', a level 'none' / 'view' / 'change'.
 import { readFileSync } from 'node:fs';
