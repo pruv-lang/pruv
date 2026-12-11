@@ -1,0 +1,6 @@
+pub fn charged_bytes(used: usize, row_bytes: usize) -> usize
+    requires used + row_bytes + 1 <= 18446744073709551615
+    ensures result == used + row_bytes + 1
+{
+    return used + row_bytes + 1;
+}
