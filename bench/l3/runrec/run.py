@@ -1,31 +1,41 @@
 #!/usr/bin/env python3
 """LMAP-UM runner: generated cases (boundaries + random) judged by Node on the exact Lair lines of
-src/backend/run-record.ts at e462eb0f9 (LMAP-O form; withinPath from path-compare.ts is the real one), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
+src/backend/run-record.ts at fc7754176 (LMAP-O form; withinPath from path-compare.ts is the real one), hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of
 root.pruv; the fn structure against hand; smoke perf cells (time, allocations, peak heap) against hand.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
-import argparse, json, os, random, re, shutil, statistics, subprocess, sys
+import argparse, hashlib, json, os, random, re, shutil, statistics, subprocess, sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-WORK = HERE / 'work'
+WORK = Path(os.environ.get('RUNREC_WORK', HERE / 'work')).resolve()
 sys.path.insert(0, str(ROOT / 'tests'))
 from llvm_lto import bench_link_args
 
 LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
-COMMIT = 'e462eb0f9'
+COMMIT = 'fc7754176'
 SRC = 'src/backend/run-record.ts'
-SRCS = [SRC, 'src/backend/path-compare.ts']
+SOURCE_HASHES = {
+    SRC: '3f7fd1a7e1fe90f307bef548f32bd42c486e474728a4751f22d0ae22457d14a2',
+    'src/backend/path-compare.ts': '787d093891684bea64f7589641d86920e3f384c9360df696af20e477176d3632',
+    'src/backend/files.ts': 'e1b85cf53b815b3b66ea140013b535ddf0bd3daee880ccd88240ff2bea6990c8',
+    'src/backend/requests/common.ts': '087ed24574e6e90557854ef9f787ff1b265e870adafcf084cde008727621e888',
+    'src/backend/workspace.ts': '2ce745386389a9d7b7c2a76221f6d76e0798b46c1694ee0dffe3b4b3025896b1',
+    'src/shared/file-types.ts': '05d60a3fe186e52be5a3bb9d66d378f6e09fe0404ff9ee9172d26d3fd364fb8c',
+    'src/shared/session-run.ts': '96a97bcc283fac2e61a025543cb011c2a59df7560acecd62938a8e777a227f82',
+}
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--random', type=int, default=5000)
+ap.add_argument('--random', type=int, default=20000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--lair-copy', help='a folder holding src/backend/run-record.ts and path-compare.ts at the pinned commit (lanes without the Lair repo)')
 args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
+RUSTC = os.environ.get('RUSTC', shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc'))
+HOST_LIB = WORK / 'libdiscovery_host.rlib'
 
 
 # ---------------------------------------------------------------- the Lair copy and the judge cuts
@@ -33,26 +43,30 @@ def lair_copy():
     if args.lair_copy:
         return Path(args.lair_copy).resolve()
     dst = WORK / 'lair'
-    for f in SRCS:
-        p = subprocess.run(['git', '-C', LAIR, 'show', f'{COMMIT}:{f}'], capture_output=True, text=True)
+    for f in SOURCE_HASHES:
+        p = subprocess.run(['git', '-C', LAIR, 'show', f'{COMMIT}:{f}'], capture_output=True)
         if p.returncode:
             raise RuntimeError(p.stderr)
         (dst / f).parent.mkdir(parents=True, exist_ok=True)
-        (dst / f).write_text(p.stdout)
+        (dst / f).write_bytes(p.stdout)
     return dst
 
 
 def check_cuts(lair):
     """LMAP-O form: every piece the judge runs is a run of consecutive lines of the Lair file."""
+    for name, want in SOURCE_HASHES.items():
+        got = hashlib.sha256((lair / name).read_bytes()).hexdigest()
+        if got != want:
+            raise ValueError(f'oracle SHA-256 mismatch for {name}: {got} != {want}')
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), '-', '--print-cuts'], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
-    src = (lair / SRC).read_text().split('\n')
     cuts = json.loads(p.stdout)
-    for piece in cuts:
+    for name, piece in cuts:
+        src = (lair / name).read_text().split('\n')
         lines = piece.split('\n')
         assert any(src[i:i + len(lines)] == lines for i in range(len(src))), f'judge piece is not a run of Lair lines: {lines[0]}'
-    return len(cuts), sum(len(x.split('\n')) for x in cuts)
+    return len(cuts), sum(len(piece.split('\n')) for _, piece in cuts)
 
 
 
@@ -284,14 +298,49 @@ def gen_paths_cases(r, out):
 
 def gen_mention(r, out):
     mixes = [[4, 4, 1, 1], [1, 1, 1, 1], [8, 1, 1, 0], [1, 8, 1, 1], [2, 2, 2, 2], [6, 1, 0, 0]]
+    def fixture(label, reply, **options):
+        out.append(dict(k='W', label=label, win=False, work='', reply=reply, salt=1, mix=[1, 0, 0, 0], **options))
+    def prefix(n):
+        return ' '.join(f'`/w/file{i}.rs`' for i in range(n))
     for _ in range(900):
-        out.append({'k': 'W', 'win': r.random() < 0.3, 'work': r.choice(['', '/w', '/a/b.rs', '/a', 'C:\\w']), 'reply': gen_reply(r, r.randint(1, 12)),
-                    'salt': r.randrange(1000), 'mix': r.choice(mixes)})
+        out.append({'k': 'W', 'win': r.random() < 0.3, 'work': r.choice(['', '/w', '/a/b.rs', '/a', 'C:\\w']),
+                    'reply': gen_reply(r, r.randint(1, 12)), 'salt': r.randrange(1000), 'mix': r.choice(mixes)})
     for n in (99, 100, 101, 150, 250):
         reply = ' '.join('`/f/dir%d/file%d.rs` /p/dir%d/g%d.md [l](/q/h%d.ts)' % (i, i, i, i, i) for i in range(n))
         for mix in ([1, 0, 0, 0], [8, 1, 1, 0]):
             out.append({'k': 'W', 'win': False, 'work': '', 'reply': reply, 'salt': n, 'mix': mix})
-    out.append({'k': 'W', 'win': False, 'work': '', 'reply': '', 'salt': 1, 'mix': [1, 1, 1, 1]})
+    for n in (99, 100, 101):
+        fixture(f'quota-{n}', prefix(n) + ' `/ordinary.rs` `/photo.PNG` `/document.pdf` `/alias%2ers` /plain.pdf',
+                stat={'/alias%2ers': 'M', '/alias.rs': 'F'})
+    for n in (99, 100, 101, 199, 200, 201):
+        links = ' '.join(f'`/failed{i}.PNG`' for i in range(n))
+        plain = ' '.join(f'/plain{i}.pdf' for i in range(103))
+        fixture(f'failed-links-{n}', prefix(100) + ' ' + links + ' ' + plain,
+                stat={f'/failed{i}.PNG': 'D' if i % 2 else 'M' for i in range(n)})
+    fixture('plain-raw-before-stripped', prefix(100) + ' /both.PDF가 /fallback.PNG는 /skip.rs가 /seen0.pdf `/seen0.pdf` /seen0.pdf',
+            stat={'/fallback.PNG는': 'M'})
+    fixture('alias-dedup-and-errors', prefix(100) + r' `/a%20b.txt` `/a%20b.txt` `/a b.txt` `/folder%2ePDF` `/unknown%2epdf` `/bad%00.pdf` `/not%2fdir` `/special.PDF` `/decode-to-network%2ex`',
+            stat={'/a%20b.txt': 'M', '/folder%2ePDF': 'M', '/folder.PDF': 'D', '/unknown%2epdf': 'U',
+                  '/bad%00.pdf': 'M', '/bad\0.pdf': 'U', '/not%2fdir': 'N', '/not/dir': 'N',
+                  '/special.PDF': 'O', '/decode-to-network%2ex': 'M'},
+            decode={'/decode-to-network%2ex': '//server/share/file.pdf'})
+    out.append(dict(k='W', label='windows-network-and-work-alias', win=True, work=r'C:\work', salt=1, mix=[1,0,0,0],
+                    reply=r'`c:/work` `C:\work\inside.PDF` `\\server\share\missing%20file.pdf` `D:\outside.PDF`',
+                    stat={r'\\server\share\missing%20file.pdf': 'M'}, start=5, mtime=5))
+    for label, work, start, no_folder in [
+        ('timestamp-equality', '/w', 12.5, False), ('no-folder-recent-inside', '/w', 12.5, True),
+        ('no-work-dir', '', 12.5, True), ('nan-start', '/w', 'NaN', False), ('infinite-start', '/w', '-Infinity', True),
+    ]:
+        out.append(dict(k='W', label=label, work=work, start=start, noFolder=no_folder, win=False, salt=1, mix=[1,0,0,0],
+                        reply='`/w` `/w/inside.PDF` `/outside/equal.txt` `/outside/earlier.txt` `/outside/later.txt` `/outside/special.txt` /w/inside.PDF',
+                        stat={'/w/inside.PDF': ['F', 12.5], '/outside/equal.txt': ['F', 12.5], '/outside/earlier.txt': ['F', 12.49],
+                              '/outside/later.txt': ['F', 12.51], '/outside/special.txt': ['O', 12.5]}))
+    fixture('empty-reply', '')
+    for i in range(args.random):
+        n = r.choice([0, 0, 0, 0, 0, 99, 100, 101]) if i % 37 == 0 else 0
+        out.append({'k': 'W', 'seeded': True, 'win': r.random() < 0.3, 'work': r.choice(['', '/w', '/a/b.rs', '/a', 'C:\\w']),
+                    'reply': prefix(n) + ' ' + gen_reply(r, r.randint(1, 12)), 'salt': r.randrange(1000), 'mix': r.choice(mixes),
+                    'mtime': r.choice([0, 10, 10.5]), 'start': r.choice(['NaN', 'Infinity', 0, 10, 10.5]), 'noFolder': r.choice([False, True])})
 
 
 def gen_cases():
@@ -329,7 +378,8 @@ def judged_cases():
     kinds = {}
     for case in cases:
         kinds[case['k']] = kinds.get(case['k'], 0) + 1
-    print(f'judge: {len(cases)} cases by kind {dict(sorted(kinds.items()))}')
+    seeded = sum(bool(case.get('seeded')) for case in cases)
+    print(f'judge: {len(cases)} cases ({len(cases) - seeded} controls, {seeded} added seeded) by kind {dict(sorted(kinds.items()))}')
     return cases, expect
 
 
@@ -359,24 +409,26 @@ def build(backend, tag, source=None):
         shutil.copy(HERE / 'form.pruv', out / 'form.pruv')
     generated = out / 'sol.rs'
     pruvc = os.environ.get('PRUVC_RS', str(ROOT / 'pruvc-rs/target/release/pruvc'))
-    a = [pruvc, str(root), '--manifest', str(manifest), '--backend', backend]
+    if not HOST_LIB.exists() or HOST_LIB.stat().st_mtime < (HERE / 'discovery_host.rs').stat().st_mtime:
+        checked([RUSTC, '-O', '--edition', '2021', '--crate-type', 'rlib', str(HERE / 'discovery_host.rs'), '-o', str(HOST_LIB)])
+    rust_extern = f'discovery_host={HOST_LIB}'
+    a = [pruvc, str(root), '--manifest', str(manifest), '--backend', backend, '--rust-extern', rust_extern]
     extra = []
-    rustc = os.environ.get('RUSTC', shutil.which('rustc') or str(Path.home() / '.cargo/bin/rustc'))
     if backend == 'llvm':
         ll = out / 'sol.ll'
         p = command(a + ['--emit', 'll', '-o', str(ll), '--rust-bindings', str(generated)])
         if p.returncode:
-            return None, (p.stdout or p.stderr)[-1500:]
+            return None, (p.stdout or p.stderr)
         clang = os.environ.get('CLANG', shutil.which('clang') or 'clang')
-        extra = ['--cfg', 'llvm', *bench_link_args(clang, ll, ROOT / 'pruvc/runtime.c', rustc=rustc)]
+        extra = ['--cfg', 'llvm', *bench_link_args(clang, ll, ROOT / 'pruvc/runtime.c', rustc=RUSTC)]
     else:
         p = command(a + ['--emit', 'rs', '-o', str(generated)])
         if p.returncode:
-            return None, (p.stdout or p.stderr)[-1500:]
+            return None, (p.stdout or p.stderr)
     main = out / 'main.rs'
     main.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', str(generated)).replace('@HAND@', str(HERE / 'hand')))
     exe = out / 'runner'
-    checked([rustc, '-O', '--edition', '2021', str(main), '-o', str(exe), *extra])
+    checked([RUSTC, '-O', '--edition', '2021', str(main), '-o', str(exe), '--extern', rust_extern, *extra])
     return exe, None
 
 
@@ -452,32 +504,48 @@ MUTANTS = [
     ('plain_drive_ignored', [('if c == 47 && !drive_before(reply, i) {', 'if c == 47 {', 1)]),
     ('punct_ideographic', [('(t[k - 1] == 129 || t[k - 1] == 130 || t[k - 1] == 141 || t[k - 1] == 143)', '(t[k - 1] == 129 || t[k - 1] == 130 || t[k - 1] == 141)', 1)]),
     ('stop_comma', [('c == 40 || c == 41 || c == 44 {\n    return true;', 'c == 40 || c == 41 {\n    return true;', 1)]),
+    ('break_at_100', [('    if len(files) >= 100 {\n      if !(', '    if len(files) >= 100 { break; }\n    if len(files) >= 100 {\n      if !(', 1)]),
+    ('reset_before_plain', [('  let plain: Vec<String> = plain_paths(reply);', '  extra = 0;\n  let plain: Vec<String> = plain_paths(reply);', 1)]),
+    ('charge_only_success', [('      extra = extra + 1;\n      if extra > 100', '      if extra > 100', 1),
+                             ('    if keep_found(found, has_extension(path)) && !contains_path(files, path) {', '    if keep_found(found, has_extension(path)) && !contains_path(files, path) {\n      if len(files) >= 100 { extra = extra + 1; }', 1),
+                             ('if extra > 100 { continue; }','if extra >= 100 { continue; }',1)]),
+    ('ignore_percent_eligibility', [('discovery_viewable(path) || find_byte(path, 37, 0, len(path)) < len(path)', 'discovery_viewable(path)', 1)]),
+    ('raw_suffix_only', [('Some(path) => discovery_viewable(raw) || discovery_viewable(path),', 'Some(path) => discovery_viewable(raw),', 1)]),
+    ('ignore_no_folder', [('(no_folder || !discovery_within(work, path))','!discovery_within(work, path)',1)]),
 ]
 
 
 def run_mutants(cases, expect):
     src = (HERE / 'root.pruv').read_text()
     results = []
-    for name, edits in MUTANTS:
-        m = src
-        for old, new, count in edits:
-            assert m.count(old) == count, (name, old, m.count(old))
-            m = m.replace(old, new)
-        exe, err = build('rust', f'mut_{name}', m)
-        if err:
-            mm = re.search(r'"code": ?"(\w+)"', err)
-            code = mm.group(1) if mm else err.strip()[:60]
-            status = f'rejected ({code})'
-        else:
-            res, rerr = compare(exe, expect, lanes=('pruv',))
-            status = 'detected (runner failed)' if rerr else f'detected ({len(res)} cases)' if res else 'SURVIVED'
-        results.append({'mutant': name, 'status': status})
-        print(f'mutant {name}: {status}', flush=True)
-        shutil.rmtree(WORK / f'mut_{name}', ignore_errors=True)
+    for backend in ('rust', 'llvm'):
+        for name, edits in (MUTANTS if backend == 'rust' else MUTANTS[-6:]):
+            m = src
+            for old, new, count in edits:
+                assert m.count(old) == count, (name, old, m.count(old))
+                m = m.replace(old, new)
+            tag = f'mut_{backend}_{name}'
+            exe, err = build(backend, tag, m)
+            if err:
+                proof = re.search(r'"stage":\s*"verify"[^\n]*?"code":\s*"([\w/]+)"', err)
+                status = f'rejected ({proof.group(1)})' if proof else f'ERROR ({err.strip()[:160]})'
+            else:
+                diffs, rerr = compare(exe, expect, lanes=('pruv',))
+                if rerr:
+                    status = f'ERROR ({rerr})'
+                elif diffs:
+                    fixed = next((d for d in diffs if cases[d[1]].get('label')), diffs[0])
+                    label = cases[fixed[1]].get('label', f'case {fixed[1]}')
+                    status = f'detected ({len(diffs)} cases, {label})'
+                else:
+                    status = 'SURVIVED'
+            results.append({'backend': backend, 'mutant': name, 'status': status})
+            print(f'rs/{backend} mutant {name}: {status}', flush=True)
+            shutil.rmtree(WORK / tag, ignore_errors=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    killed = sum(1 for r in results if r['status'] != 'SURVIVED')
+    killed = sum(1 for r in results if r['status'].startswith(('detected', 'rejected')))
     print(f'mutants: {killed}/{len(results)} killed')
-    return any(r['status'] == 'SURVIVED' for r in results)
+    return killed != len(results)
 
 
 
@@ -496,27 +564,54 @@ def run_structure():
 
 
 # ---------------------------------------------------------------- perf (smoke)
+PERF_CELLS = (
+    'mention_M', 'mention_L', 'discovery_M', 'discovery_L', 'merge_M', 'prune_M', 'prune_L', 'cross_lines_M',
+    'judge_send_tiny', 'mark_delivered_tiny', 'hold_above_tiny', 'receipt_tiny',
+)
+
+
+def sample_perf(exe, lane, cell):
+    with subprocess.Popen([str(exe), 'perf', lane, cell], stdout=subprocess.PIPE, text=True) as child:
+        output = child.stdout.read()
+        _, status, usage = os.wait4(child.pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
+        if child.returncode:
+            raise RuntimeError(f'{lane} {cell}: performance process exited {child.returncode}')
+    ns, allocations, heap, rss, checksum = output.split()
+    rss = int(rss) or usage.ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
+    return (float(ns), float(allocations), int(heap), rss), checksum
+
+
 def run_perf():
-    allrows = []
+    if args.rounds < 5:
+        ap.error('performance requires at least five alternating rounds')
+    rows = []
     for backend in ('rust', 'llvm'):
         exe, err = build_backend(backend)
         if err:
-            print(f'rs/{backend}: off ({err[:160]})'); continue
-        print(f'\nrs/{backend} perf, smoke (median ns over {args.rounds} alternating rounds; ratio = Pruv / hand)')
-        p = subprocess.run([str(exe), 'perf', str(args.rounds)], capture_output=True, text=True, timeout=3600)
-        if p.returncode:
-            print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); continue
-        for line in p.stdout.splitlines():
-            j = json.loads(line)
-            ratio = j['pruv_ns'] / max(j['hand_ns'], 1)
-            allrows.append({'backend': backend, **j, 'ratio': round(ratio, 3)})
-            print(f"  {j['cell']:<12} calls={j['n']:<7} pruv {j['pruv_ns']:>12} hand {j['hand_ns']:>12} ratio {ratio:6.3f}"
-                  f" allocs {j['pruv_allocs']}/{j['hand_allocs']} peak {j['pruv_peak']}/{j['hand_peak']} {j['check']}")
-    (WORK / 'perf.json').write_text(json.dumps(allrows, indent=1))
+            raise RuntimeError(f'rs/{backend}: compile/verify failed: {err}')
+        for cell in PERF_CELLS:
+            samples = {'hand': [], 'pruv': []}
+            checksums = set()
+            for i in range(args.rounds):
+                lanes = ('hand', 'pruv') if i % 2 == 0 else ('pruv', 'hand')
+                for lane in lanes:
+                    sample, checksum = sample_perf(exe, lane, cell)
+                    samples[lane].append(sample)
+                    checksums.add(checksum)
+            if len(checksums) != 1:
+                raise RuntimeError(f'rs/{backend} {cell}: performance checksum mismatch')
+            hand, pruv = [tuple(statistics.median(col) for col in zip(*samples[lane])) for lane in ('hand', 'pruv')]
+            metrics = ', '.join(f'{h:g}/{p:g} {unit}' for h, p, unit in zip(
+                hand, pruv, ('ns/call', 'allocs/call', 'peak heap bytes', 'max RSS bytes')))
+            ratios = [p / h if h else (1.0 if not p else float('inf')) for h, p in zip(hand, pruv)]
+            print(f'rs/{backend} {cell}: {metrics} hand/Pruv, ratios {", ".join(f"{x:.3f}" for x in ratios)}', flush=True)
+            rows.append(dict(backend=backend, cell=cell, hand=hand, pruv=pruv, ratios=ratios, samples=samples))
+    (WORK / 'perf.json').write_text(json.dumps(rows, indent=1))
 
 
 failed = False
-if args.only in (None, 'structure'):
+if args.only in (None, 'structure', 'perf'):
     failed |= run_structure()
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
@@ -524,6 +619,6 @@ if args.only in (None, 'cases', 'mutants'):
         failed |= run_cases(cases, expect)
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
-if args.only in (None, 'perf'):
+if not failed and args.only == 'perf':
     run_perf()
 sys.exit(1 if failed else 0)

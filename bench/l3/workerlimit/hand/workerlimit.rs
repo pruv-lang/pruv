@@ -1,5 +1,4 @@
-// LMAP-OM: Lair ea9c703a src/backend/worker-limit.ts and src/backend/delegation/worker-account.ts, the pure ladders only.
-// Hand Rust twin of root.pruv: same fns, same order. Codes and flags come from the host (see README).
+// Lair fc7754176 worker limit and worker-account decisions. Classifiers and credentials stay in the host.
 
 // engine: 0 codex, 1 grok, 2 any other engine (claude text classifiers); err_kind: 0 EngineFailure, 1 not an Error /
 // AbortError / WorkerTimeoutError, 2 any other Error; failure: 0 other, 1 usage-limit, 2 retry-later.
@@ -96,36 +95,83 @@ pub fn worker_limit_state_verdict(has_previous: bool, previous_state: i64, engin
     2
 }
 
-// state: 0 other, 1 login-required, 2 missing / unsupported-version; `blocks` is the host's limitBlocksPicked /
-// limitBlocksNoCredits answer. result: 0 default account (no id), 1 login removed, 2 no such account, 3 account blocked,
-// 4 login required, 5 limited, 6 engine unusable, 7 pick the ref, 8 pick the ref pinned by the main turn.
-pub fn resolve_account_verdict(has_id: bool, login_blocked: bool, found: bool, engine_match: bool, blocked: bool, state: i64,
-    blocks: bool, same_as_main: bool) -> i64 {
-    if !has_id {
-        if login_blocked {
-            return 1;
-        } else if blocks {
-            return 5;
+#[derive(PartialEq, Eq)]
+pub enum Status { Ready, LoginRequired, Limited, Missing, Unsupported, Checking, Unknown }
+
+pub struct Detail {
+    pub ko: String,
+    pub en: String,
+}
+
+pub struct Readiness {
+    pub engine: String,
+    pub name: String,
+    pub blocked: bool,
+    pub blocked_detail: Option<Detail>,
+    pub status: Status,
+    pub detail: Option<Detail>,
+    pub credit_use: bool,
+    pub blocks_without_credits: bool,
+    pub blocks_with_credits: bool,
+}
+
+pub enum AccountDecision {
+    Default,
+    Missing(String, String),
+    Unavailable(String, String, String),
+    Picked(String, String),
+    RefError,
+}
+
+fn unavailable(name: &str, detail: &Option<Detail>, fallback_ko: &str, fallback_en: &str) -> AccountDecision {
+    match detail {
+        Some(text) => AccountDecision::Unavailable(name.to_owned(), text.ko.clone(), text.en.clone()),
+        None => AccountDecision::Unavailable(name.to_owned(), fallback_ko.to_owned(), fallback_en.to_owned()),
+    }
+}
+
+fn limited(name: &str) -> AccountDecision {
+    AccountDecision::Unavailable(name.to_owned(), "사용 한도에 도달했습니다".to_owned(), "usage limit reached".to_owned())
+}
+
+pub fn resolve_account_verdict(account_id: &str, engine: &str, label: &str, removed: bool, use_credits: bool,
+    default_credit_use: bool, default_blocks_without: bool, default_blocks_with: bool,
+    readiness: &Option<Readiness>, main_account: &str, turn: &str) -> AccountDecision {
+    if account_id.is_empty() {
+        if removed {
+            return AccountDecision::Unavailable(label.to_owned(), "엔진 로그인이 제거되었습니다".to_owned(), "engine login was removed".to_owned());
         }
-        return 0;
+        if (use_credits && default_credit_use && default_blocks_with)
+            || (!(use_credits && default_credit_use) && default_blocks_without) {
+            return limited(label);
+        }
+        return AccountDecision::Default;
     }
-    if !found || !engine_match {
-        return 2;
+    match readiness {
+        Some(ready) => {
+            if ready.engine != engine {
+                return AccountDecision::Missing(account_id.to_owned(), engine.to_owned());
+            }
+            let name = &ready.name;
+            if ready.blocked {
+                return unavailable(name, &ready.blocked_detail, "계정이 차단되었습니다", "account blocked");
+            }
+            if ready.status == Status::LoginRequired {
+                return AccountDecision::Unavailable(name.clone(), "로그인이 필요합니다".to_owned(), "login required".to_owned());
+            }
+            if (use_credits && ready.credit_use && ready.blocks_with_credits)
+                || (!(use_credits && ready.credit_use) && ready.blocks_without_credits) {
+                return limited(name);
+            }
+            if ready.status == Status::Missing || ready.status == Status::Unsupported {
+                return unavailable(name, &ready.detail, "엔진을 사용할 수 없습니다", "engine unavailable");
+            }
+            let pinned = main_account == account_id;
+            if ::account_host::lookup_account_ref(account_id, turn, pinned) {
+                return AccountDecision::Picked(account_id.to_owned(), name.clone());
+            }
+            AccountDecision::RefError
+        }
+        None => AccountDecision::Missing(account_id.to_owned(), engine.to_owned()),
     }
-    if blocked {
-        return 3;
-    }
-    if state == 1 {
-        return 4;
-    }
-    if blocks {
-        return 5;
-    }
-    if state == 2 {
-        return 6;
-    }
-    if same_as_main {
-        return 8;
-    }
-    7
 }

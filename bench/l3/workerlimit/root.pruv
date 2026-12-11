@@ -1,6 +1,4 @@
-// LMAP-OM: Lair ea9c703a src/backend/worker-limit.ts and src/backend/delegation/worker-account.ts, the pure ladders only,
-// ported from hand/workerlimit.rs with the same fns in the same order. The host passes error kinds, classifier answers,
-// state codes and the limitBlocks* answers as codes and flags, and maps each result code to its object and text.
+// Lair fc7754176 worker limit and worker-account decisions, following hand/workerlimit.rs.
 
 // engine: 0 codex, 1 grok, 2 any other engine; err_kind: 0 EngineFailure, 1 not an Error / AbortError / WorkerTimeoutError,
 // 2 any other Error; failure: 0 other, 1 usage-limit, 2 retry-later. result: 0 none, 1 usage-limit, 2 overloaded.
@@ -131,48 +129,83 @@ pub fn worker_limit_state_verdict(has_previous: bool, previous_state: i64, engin
     return 2;
 }
 
-// state: 0 other, 1 login-required, 2 missing / unsupported-version; `blocks` is the host's limitBlocksPicked /
-// limitBlocksNoCredits answer. result: 0 default account (no id), 1 login removed, 2 no such account, 3 account blocked,
-// 4 login required, 5 limited, 6 engine unusable, 7 pick the ref, 8 pick the ref pinned by the main turn.
-pub fn resolve_account_verdict(has_id: bool, login_blocked: bool, found: bool, engine_match: bool, blocked: bool, state: i64,
-    blocks: bool, same_as_main: bool) -> i64
-    ensures 0 <= result && result <= 8
-    ensures (!has_id && login_blocked) ==> result == 1
-    ensures (!has_id && !login_blocked && blocks) ==> result == 5
-    ensures (!has_id && !login_blocked && !blocks) ==> result == 0
-    ensures (has_id && (!found || !engine_match)) ==> result == 2
-    ensures (has_id && found && engine_match && blocked) ==> result == 3
-    ensures (has_id && found && engine_match && !blocked && state == 1) ==> result == 4
-    ensures (has_id && found && engine_match && !blocked && state != 1 && blocks) ==> result == 5
-    ensures (has_id && found && engine_match && !blocked && state == 2 && !blocks) ==> result == 6
-    ensures (has_id && found && engine_match && !blocked && state != 1 && state != 2 && !blocks && same_as_main) ==> result == 8
-    ensures (has_id && found && engine_match && !blocked && state != 1 && state != 2 && !blocks && !same_as_main) ==> result == 7
+pub enum Status { Ready, LoginRequired, Limited, Missing, Unsupported, Checking, Unknown }
+
+pub struct Detail { ko: String, en: String }
+
+pub struct Readiness {
+    engine: String,
+    name: String,
+    blocked: bool,
+    blocked_detail: Option<Detail>,
+    status: Status,
+    detail: Option<Detail>,
+    credit_use: bool,
+    blocks_without_credits: bool,
+    blocks_with_credits: bool,
+}
+
+pub enum AccountDecision {
+    Default,
+    Missing(name: String, engine: String),
+    Unavailable(name: String, ko: String, en: String),
+    Picked(id: String, name: String),
+    RefError,
+}
+
+trusted rust fn lookup_account_ref(id: str, turn: str, pinned: bool) -> bool ! io
+    ensures true = "::account_host::lookup_account_ref";
+
+fn unavailable(name: str, detail: Option<Detail>, fallback_ko: str, fallback_en: str) -> AccountDecision ! alloc {
+    match detail {
+        Some(text) => { return AccountDecision::Unavailable(string_from(name), string_from(text.ko), string_from(text.en)); },
+        None => { return AccountDecision::Unavailable(string_from(name), string_from(fallback_ko), string_from(fallback_en)); },
+    }
+}
+
+fn limited(name: str) -> AccountDecision ! alloc {
+    return AccountDecision::Unavailable(string_from(name), string_from("사용 한도에 도달했습니다"), string_from("usage limit reached"));
+}
+
+pub fn resolve_account_verdict(account_id: str, engine: str, label: str, removed: bool, use_credits: bool,
+    default_credit_use: bool, default_blocks_without: bool, default_blocks_with: bool,
+    readiness: Option<Readiness>, main_account: str, turn: str) -> AccountDecision ! alloc, io
 {
-    if !has_id {
-        if login_blocked {
-            return 1;
-        } else if blocks {
-            return 5;
+    if len(account_id) == 0 {
+        if removed {
+            return AccountDecision::Unavailable(string_from(label), string_from("엔진 로그인이 제거되었습니다"), string_from("engine login was removed"));
         }
-        return 0;
+        if (use_credits && default_credit_use && default_blocks_with)
+            || (!(use_credits && default_credit_use) && default_blocks_without) {
+            return limited(label);
+        }
+        return AccountDecision::Default;
     }
-    if !found || !engine_match {
-        return 2;
+    match readiness {
+        Some(ready) => {
+            if !string_eq(ready.engine, engine) {
+                return AccountDecision::Missing(string_from(account_id), string_from(engine));
+            }
+            let name: ref str = ready.name;
+            if ready.blocked {
+                return unavailable(name, ready.blocked_detail, "계정이 차단되었습니다", "account blocked");
+            }
+            if ready.status == Status::LoginRequired {
+                return AccountDecision::Unavailable(string_from(name), string_from("로그인이 필요합니다"), string_from("login required"));
+            }
+            if (use_credits && ready.credit_use && ready.blocks_with_credits)
+                || (!(use_credits && ready.credit_use) && ready.blocks_without_credits) {
+                return limited(name);
+            }
+            if ready.status == Status::Missing || ready.status == Status::Unsupported {
+                return unavailable(name, ready.detail, "엔진을 사용할 수 없습니다", "engine unavailable");
+            }
+            let pinned: bool = string_eq(main_account, account_id);
+            if lookup_account_ref(account_id, turn, pinned) {
+                return AccountDecision::Picked(string_from(account_id), string_from(name));
+            }
+            return AccountDecision::RefError;
+        },
+        None => { return AccountDecision::Missing(string_from(account_id), string_from(engine)); },
     }
-    if blocked {
-        return 3;
-    }
-    if state == 1 {
-        return 4;
-    }
-    if blocks {
-        return 5;
-    }
-    if state == 2 {
-        return 6;
-    }
-    if same_as_main {
-        return 8;
-    }
-    return 7;
 }

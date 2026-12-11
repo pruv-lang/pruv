@@ -1,4 +1,4 @@
-// LMAP-UM hand Rust: Lair src/backend/run-record.ts (e462eb0f9) pure decisions. Same functions, same order, same loops
+// LMAP-UM hand Rust: Lair src/backend/run-record.ts (fc7754176) pure decisions. Same functions, same order, same loops
 // as root.pruv. Bytes are u8, positions usize. Platform codes as pathcmp: 0 win32, 1 darwin, anything else other.
 use super::form;
 use std::collections::HashSet;
@@ -823,4 +823,124 @@ pub fn hangul_stripped(raw: &str) -> Option<String> {
         return None;
     }
     Some(own(&raw[0..e]))
+}
+
+// ---------------------------------------------------------------- discovery
+#[derive(Clone, Copy)]
+pub enum Source { Mentioned, Changed }
+
+pub struct MentionedFile {
+    pub path: String,
+    pub source: Source,
+}
+
+fn probe(path: &str) -> (Stat, bool, f64) {
+    let (kind, is_file, mtime) = discovery_host::stat(path);
+    let mut verdict = Stat::Unknown;
+    if kind == 0 { verdict = Stat::Folder; }
+    else if kind == 1 { verdict = Stat::File; }
+    else if kind == 2 { verdict = Stat::Missing; }
+    (verdict, is_file, f64::from_bits(mtime))
+}
+
+fn contains_path(files: &Vec<String>, path: &str) -> bool {
+    let mut i = 0;
+    while i < files.len() {
+        if files[i] == path { return true; }
+        i += 1;
+    }
+    false
+}
+
+fn changed_outside(path: &str, work: &str, started_at: f64, no_folder: bool) -> bool {
+    if work.is_empty() || !started_at.is_finite() {
+        return false;
+    }
+    let (_, is_file, mtime) = probe(path);
+    is_file && (no_folder || !discovery_host::within(work, path)) && mtime >= started_at
+}
+
+fn viewable_candidates(raw: &str, stripped: &Option<String>) -> bool {
+    use discovery_host::viewable;
+    match stripped {
+        Some(path) => viewable(raw) || viewable(path),
+        None => viewable(raw),
+    }
+}
+
+pub fn mentioned_files(reply: &str, windows: bool, work: &str, started_at: f64, no_folder: bool) -> Vec<MentionedFile> {
+    use discovery_host::{decode, same, viewable};
+    let links = link_paths(reply);
+    let mut files = Vec::<String>::new();
+    let mut extra = 0usize;
+    let mut i = 0usize;
+    while i < links.len() {
+        let path = &links[i];
+        i += 1;
+        if files.len() >= 100 {
+            if !(viewable(path) || path.as_bytes().contains(&b'%')) { continue; }
+            extra += 1;
+            if extra > 100 { continue; }
+        }
+        if !path_shaped(path, windows) || (!work.is_empty() && same(path, work)) { continue; }
+        let (found, _, _) = probe(path);
+        if found == Stat::Missing && !is_network(path) {
+            let decoded = decode(path);
+            if !decoded.is_empty() && path_shaped(&decoded, windows) && !is_network(&decoded)
+                && (work.is_empty() || !same(&decoded, work))
+            {
+                let (decoded_found, _, _) = probe(&decoded);
+                match decoded_verdict(decoded_found) {
+                    Decoded::Skip => continue,
+                    Decoded::Use => {
+                        if !contains_path(&files, &decoded) { files.push(decoded); }
+                        continue;
+                    }
+                    Decoded::Fallback => {}
+                }
+            }
+        }
+        if keep_found(found, has_extension(path)) && !contains_path(&files, path) {
+            files.push(path.clone());
+        }
+    }
+    let plain = plain_paths(reply);
+    let mut seen = HashSet::<String>::new();
+    let mut j = 0;
+    while j < files.len() {
+        seen.insert(files[j].clone());
+        j += 1;
+    }
+    j = 0;
+    while j < plain.len() {
+        let raw = &plain[j];
+        j += 1;
+        let stripped = hangul_stripped(raw);
+        if files.len() >= 100 {
+            if !viewable_candidates(raw, &stripped) { continue; }
+            extra += 1;
+            if extra > 200 { continue; }
+        }
+        if path_shaped(raw, windows) && probe(raw).1 {
+            if seen.insert(raw.clone()) { files.push(raw.clone()); }
+        } else {
+            match stripped {
+                Some(path) => {
+                    if path_shaped(&path, windows) && probe(&path).1 {
+                        if seen.insert(path.clone()) { files.push(path); }
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < files.len() {
+        let path = &files[k];
+        let source = if changed_outside(path, work, started_at, no_folder) { Source::Changed } else { Source::Mentioned };
+        out.push(MentionedFile { path: path.clone(), source });
+        k += 1;
+    }
+    out
 }

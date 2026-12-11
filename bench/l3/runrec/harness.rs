@@ -1,5 +1,5 @@
 #![allow(dead_code, unused_imports)]
-// LMAP-UM harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds>` times both lanes.
+// LMAP-UM harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <lane> <cell>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@/{form,runrec}.rs. Case lines (texts are `x<hex of UTF-8>`,
 // options `-`, lists `n item*`, a cross line is one token `session,turn,kind,title,more,temp,paths` with `;` between paths):
 //   H plat x<key a> x<key b>                     hold_above               -> T / F
@@ -19,7 +19,7 @@
 //   P x<reply> / Y x<reply>                      link_paths / plain_paths -> <n>:<hex>,<hex>
 //   V found ext / E found                        keep_found / decoded_verdict -> T / F, S / U / F
 //   G x<raw>                                     hangul_stripped          -> N / S<hex>
-//   W w x<work> x<reply> <stat table> <decode table>   mentionedFiles flow -> <n>:<hex>,<hex>
+//   W w x<work> x<reply> <start> <noFolder> <host observations>   discovery -> ordered paths/sources and stat probes
 // The host side of Lair (statSync, percentDecodedPath, samePath, JSON.parse, store callbacks, structuredClone) is a table
 // or a fake in this file, the same for every lane.
 #[path = "@SOL@"] mod sol;
@@ -113,6 +113,7 @@ trait Lane {
     fn links(r: &str) -> Vec<String>;
     fn plains(r: &str) -> Vec<String>;
     fn hangul(r: &str) -> Option<String>;
+    fn mention(reply: &str, windows: bool, work: &str, start: f64, no_folder: bool) -> String;
 }
 
 struct HandLane;
@@ -167,6 +168,18 @@ macro_rules! std_lane {
             fn links(r: &str) -> Vec<String> { $m::link_paths(r) }
             fn plains(r: &str) -> Vec<String> { $m::plain_paths(r) }
             fn hangul(r: &str) -> Option<String> { $m::hangul_stripped(r) }
+            fn mention(reply: &str, windows: bool, work: &str, start: f64, no_folder: bool) -> String {
+                let files = $m::mentioned_files(reply, windows, work, start, no_folder);
+                let files = files.iter().map(|file| {
+                    let source = match file.source {
+                        $m::Source::Mentioned => "mentioned",
+                        $m::Source::Changed => "changed",
+                    };
+                    format!("{}:{source}", hex(file.path.as_str()))
+                }).collect::<Vec<_>>().join(",");
+                let probes = discovery_host::probes().iter().map(|path| hex(path)).collect::<Vec<_>>().join(",");
+                format!("{files}#{probes}")
+            }
         }
     };
 }
@@ -249,42 +262,25 @@ fn cross_flow<L: Lane>(t: &mut Tok) -> String {
     ans
 }
 
-// ---- the mentionedFiles flow over the ported pieces; statSync / percentDecodedPath / samePath are tables here
-fn mention<L: Lane>(windows: bool, work: &str, reply: &str, stat: &HashMap<String, u8>, dec: &HashMap<String, String>) -> Vec<String> {
-    let verdict = |p: &str| -> u8 { *stat.get(p).unwrap_or(&2) };
-    let is_file = |p: &str| -> bool { verdict(p) == 1 };
-    let mut files: Vec<String> = Vec::new();
-    for path in L::links(reply) {
-        if files.len() >= 100 { break; }
-        if !L::shaped(&path, windows) || (!work.is_empty() && path == work) { continue; }
-        let found = verdict(&path);
-        if found == 2 && !L::network(&path) {
-            if let Some(d) = dec.get(&path) {
-                if L::shaped(d, windows) && !L::network(d) && !(!work.is_empty() && d == work) {
-                    let df = verdict(d);
-                    let v = L::decoded(df);
-                    if v == 0 { continue; }
-                    if v == 1 {
-                        if !files.contains(d) { files.push(d.clone()); }
-                        continue;
-                    }
-                }
-            }
-        }
-        if !L::keep(found, L::ext(&path)) { continue; }
-        if !files.contains(&path) { files.push(path); }
+fn prepare_discovery(work: &str, tokens: &mut Tok<'_>) {
+    let mut observations = HashMap::new();
+    for _ in 0..tokens.num::<usize>() {
+        let path = tokens.text();
+        let (kind, is_file) = match tokens.next() {
+            "D" => (0, false),
+            "F" => (1, true),
+            "O" => (1, false),
+            "M" | "N" => (2, false),
+            "U" => (3, false),
+            other => panic!("invalid stat observation {other}"),
+        };
+        let mtime = tokens.num();
+        let same = tokens.flag();
+        let within = tokens.flag();
+        let decoded = opt(tokens.next());
+        observations.insert(path, discovery_host::Observation { kind, is_file, mtime, same, within, decoded });
     }
-    let mut seen: std::collections::HashSet<String> = files.iter().cloned().collect();
-    for raw in L::plains(reply) {
-        if files.len() >= 100 { break; }
-        let mut candidates = vec![raw.clone()];
-        if let Some(s) = L::hangul(&raw) { candidates.push(s); }
-        let path = candidates.into_iter().find(|c| L::shaped(c, windows) && is_file(c));
-        if let Some(p) = path {
-            if !seen.contains(&p) { seen.insert(p.clone()); files.push(p); }
-        }
-    }
-    files
+    discovery_host::prepare(work, observations);
 }
 
 fn case<L: Lane>(line: &str) -> String {
@@ -335,13 +331,10 @@ fn case<L: Lane>(line: &str) -> String {
         "W" => {
             let w = t.flag();
             let (work, reply) = (t.text(), t.text());
-            let n: usize = t.num();
-            let mut stat = HashMap::new();
-            for _ in 0..n { let p = t.text(); stat.insert(p, match t.next() { "D" => 0u8, "F" => 1, "M" => 2, _ => 3 }); }
-            let n: usize = t.num();
-            let mut dec = HashMap::new();
-            for _ in 0..n { let p = t.text(); if let Some(d) = opt(t.next()) { dec.insert(p, d); } }
-            list_answer(&mention::<L>(w, &work, &reply, &stat, &dec))
+            let start = t.num();
+            let no_folder = t.flag();
+            prepare_discovery(&work, &mut t);
+            L::mention(&reply, w, &work, start, no_folder)
         }
         k => panic!("case kind {k}"),
     }
@@ -349,28 +342,23 @@ fn case<L: Lane>(line: &str) -> String {
 
 // ---- perf (smoke)
 fn pick(s: &mut u64, n: usize) -> usize { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; (*s % n as u64) as usize }
-fn median(mut v: Vec<u128>) -> u128 { v.sort(); v[v.len() / 2] }
-
-fn round(calls: usize, f: &dyn Fn(usize) -> usize) -> (u128, usize, usize, usize) {
+fn round(calls: usize, f: &dyn Fn(usize) -> usize) {
+    black_box(f(0));
     let baseline = LIVE.load(Relaxed);
     PEAK.store(baseline, Relaxed);
     let before = ALLOCS.load(Relaxed);
     let t0 = Instant::now();
     let mut sum = 0usize;
     for k in 0..calls { sum = sum.wrapping_add(black_box(f(k))); }
-    (t0.elapsed().as_nanos(), ALLOCS.load(Relaxed) - before, PEAK.load(Relaxed) - baseline, sum)
-}
-
-fn cell(name: &str, calls: usize, rounds: usize, hand: &dyn Fn(usize) -> usize, sol: &dyn Fn(usize) -> usize) {
-    black_box(round(calls, hand)); black_box(round(calls, sol));
-    let (mut th, mut ts) = (Vec::new(), Vec::new());
-    let (mut ah, mut as_, mut ph, mut ps, mut ch, mut cs) = (0, 0, 0, 0, 0, 0);
-    for _ in 0..rounds {
-        let (t, a, p, c) = round(calls, hand); th.push(t); ah = a; ph = p; ch = c;
-        let (t, a, p, c) = round(calls, sol); ts.push(t); as_ = a; ps = p; cs = c;
-    }
-    println!("{{\"cell\":\"{name}\",\"n\":{calls},\"hand_ns\":{},\"pruv_ns\":{},\"hand_allocs\":{ah},\"pruv_allocs\":{as_},\"hand_peak\":{ph},\"pruv_peak\":{ps},\"check\":\"{}\"}}",
-        median(th), median(ts), if ch == cs { "same" } else { "DIFFERS" });
+    let ns = t0.elapsed().as_nanos();
+    let allocs = ALLOCS.load(Relaxed) - before;
+    let heap = PEAK.load(Relaxed) - baseline;
+    let rss = if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/self/status").unwrap().lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .unwrap().split_whitespace().next().unwrap().parse::<u64>().unwrap() * 1024
+    } else { 0 };
+    println!("{} {} {} {rss} {sum}", ns as f64 / calls as f64, allocs as f64 / calls as f64, heap);
 }
 
 // the reply of the mention cells: one path per chunk (backtick, link, plain in turn) in prose with Korean text
@@ -396,24 +384,36 @@ fn cross_of(k: usize, kind: u8) -> NCross {
         paths: (0..(k % 7)).map(|j| format!("/work/project/src/file{j}.rs")).collect(), more: if k % 7 > 5 { Some(k % 7 - 5) } else { None }, temporary: false }
 }
 
-fn perf(rounds: usize) {
+fn perf(lane: &str, selected: &str) {
+    let cell = |name, calls, hand: &dyn Fn(usize) -> usize, sol: &dyn Fn(usize) -> usize| {
+        if name == selected { round(calls, if lane == "hand" { hand } else { sol }); }
+    };
     let mut s: u64 = 0x9E3779B97F4A7C15;
     // mention_candidates: M = a 20 KB reply with 200 paths x 2000, L = a 200 KB reply with 2000 paths x 200
     for (name, paths, calls) in [("mention_M", 200usize, 2000usize), ("mention_L", 2000, 200)] {
         let reply = reply_of(paths);
-        cell(name, calls, rounds, &|_| p_mention::<HandLane>(&reply), &|_| p_mention::<SolLane>(&reply));
+        cell(name, calls, &|_| p_mention::<HandLane>(&reply), &|_| p_mention::<SolLane>(&reply));
+    }
+    for (name, paths, calls) in [("discovery_M", 200usize, 1000usize), ("discovery_L", 2000, 100)] {
+        let reply = reply_of(paths).replace(".md#intro", ".md");
+        discovery_host::prepare_perf("/project");
+        cell(name, calls,
+            &|_| hand::mentioned_files(&reply, false, "/project", 1.0, true).iter()
+                .map(|file| file.path.len() + matches!(file.source, hand::Source::Changed) as usize).sum(),
+            &|_| sol::mentioned_files(&reply, false, "/project", 1.0, true).iter()
+                .map(|file| file.path.as_str().len() + matches!(file.source, sol::Source::Changed) as usize).sum());
     }
     // merge_cross_edits M: 50 lines (every key twice) into an empty list, 20000 calls; the input lists are built per call
     let lines: Vec<NCross> = (0..50).map(|k| cross_of(k / 2, [0u8, 2, 3, 4][(k / 2) % 4])).collect();
     let (hl, sl) = (HandLane::crosses(&lines), SolLane::crosses(&lines));
-    cell("merge_M", 20000, rounds, &|_| HandLane::merge(HandLane::crosses(&[]), &hl).len(), &|_| SolLane::native(&SolLane::merge(SolLane::crosses(&[]), &sl)).len());
+    cell("merge_M", 20000, &|_| HandLane::merge(HandLane::crosses(&[]), &hl).len(), &|_| SolLane::native(&SolLane::merge(SolLane::crosses(&[]), &sl)).len());
     // prune_child_results: M = 2000 results x 2000 calls, L = 20000 results x 200 (60% finished, ids unique)
     for (name, n, calls) in [("prune_M", 2000usize, 2000usize), ("prune_L", 20000, 200)] {
         let ids: Vec<String> = (0..n).map(|k| format!("result-{k:08}-0000-0000-0000-000000000000")).collect();
         let del: Vec<String> = (0..n).map(|k| if k % 10 < 6 { format!("turn-{}", k % 40) } else { String::new() }).collect();
         let dr: Vec<bool> = (0..n).map(|k| k % 10 == 7).collect();
         let (hb, sb) = (HandLane::bools(&dr), SolLane::bools(&dr));
-        cell(name, calls, rounds, &|_| HandLane::prune(&ids, &del, &hb, "turn-3").map_or(0, |v| v.len()), &|_| SolLane::prune(&ids, &del, &sb, "turn-3").map_or(0, |v| v.len()));
+        cell(name, calls, &|_| HandLane::prune(&ids, &del, &hb, "turn-3").map_or(0, |v| v.len()), &|_| SolLane::prune(&ids, &del, &sb, "turn-3").map_or(0, |v| v.len()));
     }
     // cross_lines M: 40 concurrent items, 30 own paths, 2000 calls
     let n = 40;
@@ -432,22 +432,22 @@ fn perf(rounds: usize) {
     let (hq, hm, hn, ht, hu) = (HandLane::bools(&req), HandLane::bools(&term), HandLane::bools(&none), HandLane::bools(&temp), HandLane::usizes(&tlen));
     let (sq, sm, sn, st, su) = (SolLane::bools(&req), SolLane::bools(&term), SolLane::bools(&none), SolLane::bools(&temp), SolLane::usizes(&tlen));
     let (hp, sp) = (HandLane::bools(&pok), SolLane::bools(&pok));
-    cell("cross_lines_M", 2000, rounds,
+    cell("cross_lines_M", 2000,
         &|_| HandLane::lines("/Users/x/proj", 1, false, false, true, &mine, &sess, &hold, &hq, &hm, &key, &ht, &hn, &title, &hp, &theirs, &hu).len(),
         &|_| SolLane::lines("/Users/x/proj", 1, false, false, true, &mine, &sess, &hold, &sq, &sm, &key, &st, &sn, &title, &sp, &theirs, &su).as_slice().len());
     // tiny cells: one scalar decision per call
     let facts = |k: usize| -> [bool; 9] { let b = pick(&mut (0x1234 + k as u64 * 7919), 512); std::array::from_fn(|i| b >> i & 1 == 1) };
     let table: Vec<[bool; 9]> = (0..1000).map(facts).collect();
-    cell("judge_send_tiny", 200000, rounds, &|k| HandLane::judge(table[k % 1000]) as usize, &|k| SolLane::judge(table[k % 1000]) as usize);
-    cell("mark_delivered_tiny", 200000, rounds, &|k| HandLane::mark(k & 1 == 1, k & 2 == 2, k & 4 == 4) as usize + HandLane::child(k & 1 == 1) as usize,
+    cell("judge_send_tiny", 200000, &|k| HandLane::judge(table[k % 1000]) as usize, &|k| SolLane::judge(table[k % 1000]) as usize);
+    cell("mark_delivered_tiny", 200000, &|k| HandLane::mark(k & 1 == 1, k & 2 == 2, k & 4 == 4) as usize + HandLane::child(k & 1 == 1) as usize,
         &|k| SolLane::mark(k & 1 == 1, k & 2 == 2, k & 4 == 4) as usize + SolLane::child(k & 1 == 1) as usize);
     let (ka, kb) = ("/users/x/workspace/projects".to_string(), "/users/x/workspace/projects/pruv/bench".to_string());
-    cell("hold_above_tiny", 200000, rounds, &|_| HandLane::hold(&ka, &kb, 2) as usize + HandLane::hold(&kb, &ka, 2) as usize,
+    cell("hold_above_tiny", 200000, &|_| HandLane::hold(&ka, &kb, 2) as usize + HandLane::hold(&kb, &ka, 2) as usize,
         &|_| SolLane::hold(&ka, &kb, 2) as usize + SolLane::hold(&kb, &ka, 2) as usize);
     let (ids, sids): (Vec<String>, Vec<String>) = ((0..4).map(|k| format!("0123456{k}-89ab-cdef-0123-456789abcdef")).collect(), (0..4).map(|k| format!("0123456{k}-89ab-cdef-0123-456789abcdef")).collect());
     let text = Some("보낼 글 ".repeat(20));
     let st_ = "보낼 글 ".repeat(20);
-    cell("receipt_tiny", 200000, rounds, &|_| HandLane::receipt(&text, &ids, &st_, &sids) as usize, &|_| SolLane::receipt(&text, &ids, &st_, &sids) as usize);
+    cell("receipt_tiny", 200000, &|_| HandLane::receipt(&text, &ids, &st_, &sids) as usize, &|_| SolLane::receipt(&text, &ids, &st_, &sids) as usize);
 }
 
 fn main() {
@@ -457,7 +457,7 @@ fn main() {
             let t = std::fs::read_to_string(&args[2]).unwrap();
             for line in t.lines() { println!("{}\t{}", case::<HandLane>(line), case::<SolLane>(line)); }
         }
-        "perf" => perf(args[2].parse().unwrap()),
-        _ => panic!("usage: cases <file> | perf <rounds>"),
+        "perf" => perf(&args[2], &args[3]),
+        _ => panic!("usage: cases <file> | perf <lane> <cell>"),
     }
 }
