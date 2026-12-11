@@ -1,5 +1,5 @@
 // LMAP-FG output judge. Usage: node judge.mjs <lair copy dir> <cases.json> [--print-cuts]
-// Runs the exact Lair lines at efbc399e (LMAP-O form: run.py checks every cut piece is a run of lines of the copy) with
+// Runs the exact Lair lines at fc7754176 (LMAP-O form: run.py checks every cut piece is a run of lines of the copy) with
 // the types stripped: route-guide.ts l36-50 (serve port, args, commands) and from src/remote/tailscale-serve.ts the
 // limits + SUGGEST_PORTS (l15-21), isApprovalUrl, target, addressOf, baseState, sameTarget, parseJson, reason, the owned
 // mark read / write / remove, usesPort, usedPorts, firstFreePort, inspect, readState, exclusive, deniedHint, serveOn and
@@ -11,14 +11,23 @@
 //  KD-3 `Number(` is the strict port parse (ASCII trim, empty 0, optional `+`, digits only); KD-4 `new URL` is the byte
 //  rule of is_approval_url.
 // Per case it prints `<spec answer>\t<lair answer>\t<KD tag or ->\t<harness line>`. The ports must equal spec.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 
 const [lair, casesPath] = process.argv.slice(2);
-const read = f => readFileSync(join(lair, f), 'utf8');
-const guide = read('src/remote/route-guide.ts');
-const serve = read('src/remote/tailscale-serve.ts');
+function read(path, sha256) {
+  const blob = readFileSync(join(lair, path));
+  assert.equal(createHash('sha256').update(blob).digest('hex'), sha256, path);
+  return blob.toString('utf8');
+}
+const guide = read('src/remote/route-guide.ts', '91a56303c49983462e1664e205c8bdded941ca59e4f19001a1e26db7443f06c7');
+const serve = read('src/remote/tailscale-serve.ts', 'da89828cb60795cf23ab27de8104809278dd6311288fb3f5cf1ae3a38dc50b7a');
+const shared = read('src/remote/shared.ts', '38828edb789f30db3c43d8a27c29c9b478de7e6542a461f3f3010d55cb814447');
+const canvasPort = shared.split('\n')[1225];
+assert.equal(canvasPort, 'export const TAILSCALE_CANVAS_SERVE_PORT = 8448;');
 
 function cut(text, re, what) {
   const m = text.match(re);
@@ -52,6 +61,9 @@ const pieces = [
   line(serve, 'function deniedHint\\(', 'deniedHint'),
   block(serve, 'export function serveOn\\(', 'serveOn'),
   block(serve, 'export function serveOff\\(', 'serveOff'),
+  block(serve, 'async function openCanvas\\(', 'openCanvas'),
+  block(serve, 'async function closeCanvas\\(', 'closeCanvas'),
+  canvasPort,
 ];
 if (process.argv[4] === '--print-cuts') {
   process.stdout.write(JSON.stringify(pieces));
@@ -69,8 +81,9 @@ const glue = [
   'const rm = async p => H.rm(p);',
   "const randomUUID = () => 'u';",
   'function run(file, args, limitMs, watch) { return H.run(file, args, limitMs, watch); }',
+  'function inspect(port, options) { H.select(options.viewPort); return inspectImpl(port, options); }',
 ].join('\n');
-const body = [glue, ...pieces, 'export { sameTarget, reason, firstFreePort, parseJson };'].join('\n');
+const source = [glue, ...pieces, 'export { sameTarget, reason, firstFreePort, parseJson };'].join('\n');
 
 /* eslint-disable no-extend-native */
 const asciiSpace = c => c === 32 || (c >= 9 && c <= 13);
@@ -105,6 +118,8 @@ const swap = (src, from, to, n) => {
   if (src.split(from).length !== n + 1) throw new Error(`judge: expected ${n} of ${from}`);
   return src.replaceAll(from, to);
 };
+// Rename the exact inspect declaration so the host can select the scripted status stream by its view.
+const body = swap(source, 'async function inspect(', 'async function inspectImpl(', 1);
 const KD = [
   s => swap(s, '.trim()', '.asciiTrim()', 4),
   s => swap(s, 'text.trim().slice(0, 200); }', 'text.trim().slice(0, 200).dropHalf(); }', 1),
@@ -134,22 +149,47 @@ const MARK = '/data/remote/tailscale-serve-owned.json';
 
 function host(m, c) {
   const store = { file: c.markRaw, tmp: undefined };
-  let bin = 0, r = -1;
+  const work = { reads: c.reads, act: c.act, cursor: -1 };
+  const canvas = c.canvas && { ...c.canvas, cursor: -1 };
+  const writes = c.writes ?? [c.writeOk];
+  const effects = [];
+  let bin = 0, write = 0, view, selected;
   const res = v => ({ out: v.out ?? '', err: v.err ?? '', code: v.code === undefined ? 0 : v.code, timedOut: !!v.timedOut,
     approvalUrl: null });
   return {
-    store,
+    effects,
+    select: port => { view = port; selected = canvas && canvas.port === port ? canvas : work; },
     t: (key, params) => key + (params ? Object.entries(params).map(([k, v]) => `|${k}=${v}`).join('') : ''),
     binary: () => (c.files[Math.min(bin++, c.files.length - 1)] ? '/usr/bin/tailscale' : null),
     readFile: async () => { if (store.file === undefined) throw new Error('ENOENT'); return store.file; },
-    writeFile: async (p, d) => { if (!c.writeOk) throw new Error('EACCES'); store.tmp = d; },
-    rename: async () => { store.file = store.tmp; },
-    rm: async p => { if (p === MARK) store.file = undefined; },
+    writeFile: async (p, d) => {
+      const ok = writes[Math.min(write++, writes.length - 1)];
+      effects.push(`W:${markProj(JSON.parse(d))}:${b(ok)}`);
+      if (!ok) throw new Error('EACCES');
+      store.tmp = d;
+    },
+    rename: async () => { store.file = store.tmp; store.tmp = undefined; },
+    rm: async p => {
+      effects.push(p === MARK ? 'D' : 'X');
+      if (p === MARK) store.file = undefined;
+      else store.tmp = undefined;
+    },
     run: async (file, args, limit, watch) => {
-      if (args[0] === 'status') { r = Math.min(r + 1, c.reads.length - 1); return res(c.reads[r].status); }
-      if (args[0] === 'serve' && args[1] === 'status') return res(c.reads[r].serve);
-      const out = res(c.act);
-      if (watch) out.approvalUrl = (c.act.urls ?? []).find(m.isApprovalUrl) ?? null;
+      const command = args.map(hex).join(',');
+      if (args[0] === 'status') {
+        effects.push(`R:${view ?? '-'}:${command}`);
+        selected.cursor = Math.min(selected.cursor + 1, selected.reads.length - 1);
+        return res(selected.reads[selected.cursor].status);
+      }
+      if (args[0] === 'serve' && args[1] === 'status') {
+        effects.push(`R:${view ?? '-'}:${command}`);
+        return res(selected.reads[selected.cursor].serve);
+      }
+      effects.push(`C:${command}`);
+      const port = Number(args.find(arg => arg.startsWith('--https=')).slice(8));
+      const act = canvas && canvas.port === port ? canvas.act : work.act;
+      const out = res(act);
+      if (watch) out.approvalUrl = (act.urls ?? []).find(m.isApprovalUrl) ?? null;
       return out;
     },
   };
@@ -157,7 +197,7 @@ function host(m, c) {
 
 const opt = v => (v === null || v === undefined ? '-' : hex(String(v)));
 const tri = v => (v === undefined ? '-' : b(v));
-const markProj = mk => (mk ? `${hex(mk.nodeId)},${mk.servePort},${hex(mk.target)}` : '-');
+const markProj = mk => (mk ? `${hex(mk.nodeId)},${mk.servePort},${hex(mk.target)},${mk.canvasPort ?? '-'}` : '-');
 const stateProj = s => [PHASES.indexOf(s.phase), s.servePort, opt(s.address), hex(s.command), hex(s.offCommand), opt(s.existingProxy),
   opt(s.approvalUrl), b(s.hint), opt(s.detail), tri(s.owned), tri(s.httpsAllowed), s.suggestedPort ?? '-'].join(';');
 
@@ -166,11 +206,17 @@ async function opAnswer(m, c) {
   m.setHost(h);
   const options = { markerPath: MARK, ...(c.view === undefined ? {} : { viewPort: c.view }),
     ...(c.settings === undefined ? {} : { settingsServePort: c.settings }) };
-  let s;
-  if (c.op === 0) s = await m.readState(c.port, options);
-  else if (c.op === 1) s = await m.serveOn(c.port, options);
-  else s = await m.serveOff(c.port, { ...options, ...(c.force === undefined ? {} : { force: c.force }) });
-  return `${stateProj(s)}|${markProj(await m.readOwnedMark(MARK))}`;
+  const one = async () => {
+    let s;
+    if (c.op === 0) s = await m.readState(c.port, options);
+    else if (c.op === 1) s = await m.serveOn(c.port, options);
+    else s = await m.serveOff(c.port, { ...options, ...(c.force === undefined ? {} : { force: c.force }) });
+    const row = `${stateProj(s)}|${markProj(await m.readOwnedMark(MARK))}|${h.effects.join(';')}`;
+    h.effects.length = 0;
+    return row;
+  };
+  const first = await one();
+  return c.repeat ? first + '~' + await one() : first;
 }
 
 // The harness line: what the host reads and parses (JSON fields with JS typeof checks, the map entries of a parsed
@@ -183,7 +229,7 @@ function cfgLine(cfg) {
   const web = entries(cfg.Web).map(([k, v]) => {
     const hd = v?.Handlers?.['/'];
     return [x(k), b(hd), b(typeof hd?.Proxy === 'string'), x(hd?.Proxy), b(typeof hd?.Path === 'string'), x(hd?.Path),
-      b(typeof hd?.Text === 'string')].join(' ');
+      b(typeof hd?.Text === 'string'), list(Object.keys(v?.Handlers ?? {}), x)].join(' ');
   });
   const fun = entries(cfg.AllowFunnel).map(([k, v]) => `${x(k)} ${b(v === true)}`);
   const fg = (isObj(cfg.Foreground) ? Object.values(cfg.Foreground) : []).map(sn => (isObj(sn)
@@ -206,17 +252,24 @@ function readLine(rd) {
     b(!!caps && typeof caps === 'object' && Object.prototype.hasOwnProperty.call(caps, 'https')),
     b(sv.timedOut), b(code !== null), code ?? 0, x(st.err), x(sv.err), x(sv.out), b(cfg), cfgLine(cfg ?? {})].join(' ');
 }
-function markLine(c) {
+async function markLine(c) {
   const h = host(L, c);
   L.setHost(h);
-  return L.readOwnedMark(MARK).then(mk => (mk ? `1 ${x(mk.nodeId)} ${mk.servePort} ${x(mk.target)}` : '0 x 0 x'));
+  const mk = await L.readOwnedMark(MARK);
+  if (!mk) return '0 x 0 x -';
+  const rawCanvas = JSON.parse(c.markRaw).canvasPort;
+  return `1 ${x(mk.nodeId)} ${mk.servePort} ${x(mk.target)} ${Number.isSafeInteger(rawCanvas) ? rawCanvas : '-'}`;
+}
+function scriptLine(script) {
+  const a = script.act;
+  const code = a.code === undefined ? 0 : a.code;
+  return [list(script.reads, readLine), x(a.err), x(a.out), b(a.timedOut), b(code !== null), code ?? 0,
+    list(a.urls ?? [], x)].join(' ');
 }
 async function opLine(c) {
-  const a = c.act;
-  const code = a.code === undefined ? 0 : a.code;
   return ['O', c.op, b(c.force === true), c.port, b(c.view !== undefined), c.view ?? 0, b(c.settings !== undefined), c.settings ?? 0,
-    list(c.files, b), b(c.writeOk), await markLine(c), list(c.reads, readLine), x(a.err), x(a.out), b(a.timedOut), b(code !== null),
-    code ?? 0, list(a.urls ?? [], x)].join(' ');
+    list(c.files, b), list(c.writes ?? [c.writeOk], b), await markLine(c), b(c.repeat), scriptLine(c),
+    c.canvas ? `${c.canvas.port} ${scriptLine(c.canvas)}` : '-'].join(' ');
 }
 
 // ---------------------------------------------------------------- T sameTarget, U firstFreePort, P isApprovalUrl, R reason
