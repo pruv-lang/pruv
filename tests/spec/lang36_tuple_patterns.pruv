@@ -90,3 +90,54 @@ pub fn statement_order(n: i64) -> i64 ! io {
 pub fn whole_value(n: i64) -> i64 ! io {
   return match pair(n) { (true, x) => x, (_, _) => 0 };
 }
+
+pub fn option_stmt(a: i64, h: bool, z: bool) -> i64 {
+  let o: Option<i64> = if h { Some(a) } else { None::<i64> };
+  match (o, z) {
+    (Some(3), true) => { return 77; }
+    (Some(k), _) => { return k; }
+    (None, _) => { return 0; }
+  }
+}
+
+pub fn option_value(a: i64, h: bool, z: bool) -> i64 {
+  let o: Option<i64> = if h { Some(a) } else { None::<i64> };
+  return match (o, z) { (Some(k), true) => k, _ => 0 };
+}
+
+pub fn result_value(a: i64, h: bool, z: bool) -> i64 {
+  let r: Result<i64> = if h { Ok(a) } else { Err(a) };
+  return match (r, z) { (Ok(k), true) => k, (Err(e), false) => e, _ => 0 };
+}
+
+pub fn result_stmt(a: i64, h: bool, z: bool) -> i64 {
+  let r: Result<i64> = if h { Ok(a) } else { Err(a) };
+  match (r, z) { (Ok(k), true) => { return k; } (Err(e), false) => { return e; } _ => { return 0; } }
+}
+
+enum Tag { Name(text: String), Num(v: i64) }
+fn read_tag(s: Tag, z: bool) -> i64 ! alloc {
+  match (s, z) {
+    (Tag::Num(3), true) => { return 3; }
+    (Tag::Num(k), _) => { return k; }
+    (Tag::Name(_), _) => { return 99; }
+  }
+}
+
+pub fn tag_entry(n: i64, num: bool, z: bool) -> i64 ! alloc {
+  if num { return read_tag(Tag::Num(n), z); }
+  return read_tag(Tag::Name(string_from("name")), z);
+}
+
+enum Chain { End, Next(t: Chain) }
+pub fn recursive() -> i64 ! alloc {
+  match (Chain::Next(Chain::End), true) {
+    (Chain::Next(Chain::End), true) => { return 1; }
+    _ => { return 0; }
+  }
+}
+
+pub fn always(b: bool) -> i64 {
+  if let (true, _) | (false, _) = (b, b) { return 1; }
+  return 0;
+}

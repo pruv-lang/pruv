@@ -5027,7 +5027,17 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         }
     }
 
-    fn product_pattern(&mut self, pat: &SubPat, ty: &GType) -> R<String> {
+    fn product_pattern(&mut self, pat: &SubPat, ty: &GType, borrowed: bool, copies: &mut Vec<String>) -> R<String> {
+        if borrowed {
+            if let SubPat::Bind(name) | SubPat::At(name, _) = pat {
+                let value = if ty.int_width().is_some() || *ty == GType::bool() || ty.name == "f64" {
+                    format!("*{name}")
+                } else {
+                    format!("(*{name}).clone()")
+                };
+                copies.push(format!("let {name} = {value};"));
+            }
+        }
         Ok(match pat {
             SubPat::Wild => "_".into(),
             SubPat::Bool(b) => b.to_string(),
@@ -5043,7 +5053,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             }
             SubPat::At(n, sub) => {
                 self.vars.insert(n.clone(), ty.to_key());
-                format!("{} @ {}", n, self.product_pattern(sub, ty)?)
+                format!("{} @ {}", n, self.product_pattern(sub, ty, borrowed, copies)?)
             }
             SubPat::Variant(en, ctor, subs) => {
                 // The constructor's type comes from the specialized scrutinee.
@@ -5056,18 +5066,21 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 } else if ctor == "Err" {
                     vec![ty.result_error().cloned().unwrap_or_else(|| GType::from_key("i64"))]
                 } else {
-                    ty.args.clone()
+                    vec![ty.args.first().cloned().unwrap_or_else(GType::i64)]
                 };
-                let pats = subs.iter().zip(&fields).map(|(p, t)| self.product_pattern(p, t)).collect::<R<Vec<_>>>()?;
+                let pats = subs.iter().zip(&fields).map(|(p, t)| self.product_pattern(p, t, borrowed, copies)).collect::<R<Vec<_>>>()?;
                 format!("{}({})", name, pats.join(", "))
             }
         })
     }
 
-    fn product_arm_pattern(&mut self, arm: &ProductArm, inputs: &[ProductInput<'_>]) -> R<String> {
+    fn product_arm_pattern(&mut self, shape: &ProductShape, copies: &mut Vec<String>, arm: &ProductArm, inputs: &[ProductInput<'_>]) -> R<String> {
         let mut parts = Vec::new();
+        let constructed = shape.literal || inputs.iter().any(|i| i.as_str_view);
         for (p, input) in arm.patterns.iter().zip(inputs) {
-            parts.push(self.product_pattern(p, &GType::from_key(input.ty))?);
+            let viewed = constructed && self.is_ext(Some(input.ty))
+                && matches!(input.value, Expr::Var(v) if self.refs.contains(&v.name));
+            parts.push(self.product_pattern(p, &GType::from_key(input.ty), viewed, copies)?);
         }
         Ok(format!("({})", parts.join(", ")))
     }
@@ -5084,8 +5097,10 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let saved = self.vars.clone();
         let refs = self.refs.clone();
         for arm in &shape.arms {
-            let pat = self.product_arm_pattern(arm, &inputs[usize::from(shape.whole)..])?;
+            let mut copies = Vec::new();
+            let pat = self.product_arm_pattern(shape, &mut copies, arm, &inputs[usize::from(shape.whole)..])?;
             self.emit(ind + 1, &format!("{pat} => {{"));
+            for binding in copies { self.emit(ind + 2, &binding); }
             let mut body = &stmts[n..n + 1];
             for &side in &arm.path {
                 body = match &body[0] {
@@ -5124,7 +5139,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
         let saved = self.vars.clone();
         let refs = self.refs.clone();
         for arm in &shape.arms {
-            let pat = self.product_arm_pattern(arm, &inputs[usize::from(shape.whole)..])?;
+            let mut copies = Vec::new();
+            let pat = self.product_arm_pattern(shape, &mut copies, arm, &inputs[usize::from(shape.whole)..])?;
             let mut value = tree;
             for &side in &arm.path {
                 let Expr::Call(c) = value else { return Err("expected a product value decision".into()) };
@@ -5138,7 +5154,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 value = r.value.as_ref().unwrap();
             }
             let v = if static_arm { self.static_arm_e(value)? } else { self.e(value)? };
-            out.push_str(&format!(" {pat} => {{ {v} }},"));
+            out.push_str(&format!(" {pat} => {{ "));
+            for binding in copies { out.push_str(&binding); out.push(' '); }
+            out.push_str(&format!("{v} }},"));
             self.vars.clone_from(&saved);
             self.refs.clone_from(&refs);
         }

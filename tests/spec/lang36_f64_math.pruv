@@ -7,6 +7,7 @@ pub fn power(x: f64, exponent: f64) -> f64
 }
 
 pub fn root(x: f64) -> f64
+  ensures f64_is_nan(f64_sqrt(-1.0))
   ensures x == 4.0 ==> result == 2.0
 {
   return f64_sqrt(x);

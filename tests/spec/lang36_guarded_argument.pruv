@@ -10,4 +10,5 @@ fn packet(p: Packet) -> bool
 pred fn ignores_units(units: [u16]) -> bool { return true; }
 fn optional(take o: Option<[u16]>) -> bool
   ensures is_some(o) ==> ignores_units(some_val(o))
+  ensures !is_some(o) || ignores_units(some_val(o))
 { return true; }

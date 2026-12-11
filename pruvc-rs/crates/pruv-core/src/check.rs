@@ -7104,6 +7104,7 @@ impl Checker {
     /// Product rows enter the same coverage matrix as the fields of an enum variant.
     /// Every column has its own temporary, including columns skipped by every arm.
     fn product_tree(&mut self, m: &Match, scope: &Scope, allow_views: bool) -> Res<(Vec<Stmt>, PNode)> {
+        self.check_inout_context(&[&m.scrutinee], InoutContext::Value)?;
         let (line, col) = (m.line, m.col);
         let mut prefix = Vec::new();
         let mut components = Vec::new();
@@ -7205,12 +7206,34 @@ impl Checker {
         let node = self.pat_compile(rows, &mut reached, &mut 4096, &mut Vec::new(), &arms, &uses,
             &vec![false; arms.len()], line, col)?;
         if let Some(k) = reached.iter().position(|b| !b) {
-            return Err(terr(arms[k].0, arms[k].1, "unreachable_arm", "this arm can never match", ""));
+            let arm = &m.arms[k];
+            if k + 1 != reached.len() || !is_else_arm(m, arm) {
+                return Err(terr(arm.line, arm.col, "unreachable_arm", "this arm can never match", ""));
+            }
+            if let Some(st) = arm.body.first() {
+                let (l, c) = st.position();
+                return Err(terr(l, c, "irrefutable_pattern", "the pattern matches every value", "bind the value with a match or a let"));
+            }
+            patterns.pop(); // the implicit fallthrough of an exhaustive if let has no decision-tree leaf
         }
         let groups = or_groups(&m.arms.iter().map(|a| a.body.as_slice()).collect::<Vec<_>>());
         if groups.iter().enumerate().any(|(i, &g)| i != g) {
             let positions = m.arms.iter().map(|a| (a.line, a.col)).collect::<Vec<_>>();
-            tree_or_types(&node, &groups, &vec![Vec::new(); patterns.len()], &positions)?;
+            tree_or_types(&node, &groups, &vec![Vec::new(); m.arms.len()], &positions)?;
+        }
+        // Stable Rust patterns cannot destructure through Box. The checked decision
+        // tree uses ordinary single-enum matches, whose payload lowering handles Box.
+        fn boxed_pattern(p: &SubPat, boxed: &HashSet<(String, Option<String>)>) -> bool {
+            match p {
+                SubPat::Variant(en, ctor, subs) => en.as_ref().is_some_and(|name| boxed.contains(&(name.clone(), Some(ctor.clone()))))
+                    || subs.iter().any(|sub| boxed_pattern(sub, boxed)),
+                SubPat::At(_, sub) => boxed_pattern(sub, boxed),
+                _ => false,
+            }
+        }
+        if allow_views && !self.boxed_decls.is_empty()
+            && patterns.iter().flatten().any(|p| boxed_pattern(p, &self.boxed_decls)) {
+            return Ok((prefix, node));
         }
         let mut leaves = vec![None; patterns.len()];
         product_leaves(&node, &mut Vec::new(), &mut leaves);
