@@ -1,0 +1,30 @@
+const DATE_LIMIT: i64 = 8640000000000000;
+
+pub fn relay_delay(fast: bool, same: u64, now: i64, input_at: i64) -> u64
+  requires -DATE_LIMIT <= now && now <= DATE_LIMIT
+  requires -DATE_LIMIT <= input_at && input_at <= DATE_LIMIT
+  ensures 30 <= result && result <= 1000
+  ensures (result == 30) == fast
+  ensures !fast && same == 0 && now - input_at < 2000 ==> result == 40
+  ensures !fast && same == 0 && now - input_at >= 2000 ==> result == 150
+  ensures !fast && same == 1 ==> result == 100
+  ensures !fast && same == 2 ==> result == 200
+  ensures !fast && same == 3 ==> result == 400
+  ensures !fast && same == 4 ==> result == 800
+  ensures !fast && same >= 5 ==> result == 1000
+{
+    if fast {
+        return 30;
+    }
+    if same == 0 {
+        if now - input_at < 2000 {
+            return 40;
+        }
+        return 150;
+    }
+    if same >= 5 {
+        return 1000;
+    }
+    let base: u64 = 100;
+    return base << (same - 1);
+}
