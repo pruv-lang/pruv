@@ -1,4 +1,4 @@
-// LMAP-FG: the decision half of Lair efbc399e src/remote/tailscale-serve.ts (Tailscale serve on / off), ported from
+// LMAP-FG: the decision half of Lair fc7754176 src/remote/tailscale-serve.ts (Tailscale serve on / off), ported from
 // hand/tsserve.rs with the same shape.
 //   SUGGEST_PORTS (21)                    -> suggest_count, suggest_port
 //   isApprovalUrl (26)                    -> is_approval_url (byte rule for `new URL`, LMAPBE-G1, KD-4)
@@ -8,8 +8,8 @@
 //   reason (115)                          -> reason, fail_reason
 //   usesPort (163), usedPorts (169), firstFreePort (183)
 //                                         -> uses_port, used_ports, free_port
-//   inspect (191-258)                     -> owned_here, pick_serve_port, serve_text_empty, inspect_phase, has_address
-//   serveOn (281), serveOff (308)         -> is_denied, serve_on_gate, serve_on_check, serve_on_after, serve_off_gate,
+//   inspect (194-263)                     -> owned_here, pick_serve_port, serve_text_empty, inspect_phase, has_address
+//   serveOn (286), serveOff (316)         -> is_denied, serve_on_gate, serve_on_check, serve_on_after, serve_off_gate,
 //                                            serve_off_after
 // Phase codes: 0 missing, 1 error, 2 needs-login, 3 needs-machine-auth, 4 stopped, 5 conflict, 6 on, 7 ready,
 // 8 needs-approval, 9 denied. inspect_phase packs `phase | sub << 4 | flag << 8` (README.md). ASCII trim (KD-1), a lone
@@ -706,14 +706,14 @@ pub fn used_ports(tcp_keys: Vec<String>, web_keys: Vec<String>, funnel_keys: Vec
   return move out;
 }
 
-fn has_port(used: Vec<i64>, p: i64) -> bool
+fn has_port(used: [i64], p: i64) -> bool
 {
   let mut i: i64 = 0;
   while i < len(used)
     invariant 0 <= i && i <= len(used)
     decreases len(used) - i
   {
-    if vec_get::<i64>(used, i) == p {
+    if used[i] == p {
       return true;
     }
     i = i + 1;
@@ -722,7 +722,7 @@ fn has_port(used: Vec<i64>, p: i64) -> bool
 }
 
 // SUGGEST_PORTS.find(candidate => candidate !== current && !used.has(candidate)); 0 = none
-pub fn free_port(used: Vec<i64>, current: i64) -> i64
+pub fn free_port(used: [i64], current: i64) -> i64
   ensures result == 0 || result == 8443 || result == 4443 || result == 10000
   ensures result != current || current == 0
 {
@@ -950,4 +950,64 @@ pub fn serve_off_after(after: i64, denied: bool, mark_match: bool) -> i64
     return 9;
   }
   return 1;
+}
+
+pub enum CanvasPhase { On, Ready, Conflict, Other }
+pub enum CanvasClose { Run, Skip, Fail }
+pub enum OffStep { Canvas(port: i64), Work(port: i64), Done }
+
+pub struct OffPlan {
+    first: OffStep,
+    second: OffStep,
+    mark_matches: bool,
+}
+
+pub fn canvas_mark_port(raw: Option<i64>) -> Option<i64> {
+    if let Some(port) = raw {
+        if is_valid_serve_port(port) { return Some(port); }
+    }
+    return None;
+}
+
+pub fn canvas_backfill(phase: CanvasPhase, owned: bool, has_node: bool) -> bool {
+    return phase == CanvasPhase::On && owned && has_node;
+}
+
+pub fn canvas_open_port(work_port: i64, file_ok: bool, mark_port: Option<i64>,
+    mark_node: str, node: str) -> Option<i64> {
+    if work_port == 8448 || !file_ok { return None; }
+    if mark_port == Some::<i64>(work_port) && string_eq(mark_node, node) { return Some(8448); }
+    return None;
+}
+
+pub fn canvas_vacant(phase: CanvasPhase, tcp: bool, handler_keys: Vec<String>) -> bool {
+    return phase == CanvasPhase::Ready && !tcp && len(handler_keys) == 0;
+}
+
+pub fn canvas_open_after(phase: CanvasPhase, port: i64) -> Option<i64> {
+    if phase == CanvasPhase::On { return Some(port); }
+    return None;
+}
+
+pub fn off_plan(work_port: i64, mark_port: Option<i64>, canvas_port: Option<i64>) -> OffPlan {
+    let mark_matches: bool = mark_port == Some::<i64>(work_port);
+    if mark_matches {
+        if let Some(port) = canvas_port {
+            return OffPlan { first: OffStep::Canvas(port), second: OffStep::Work(work_port), mark_matches: mark_matches };
+        }
+    }
+    return OffPlan { first: OffStep::Work(work_port), second: OffStep::Done, mark_matches: mark_matches };
+}
+
+pub fn canvas_close_before(phase: CanvasPhase, node: str, mark_node: str) -> CanvasClose {
+    if phase != CanvasPhase::On {
+        if phase == CanvasPhase::Ready || phase == CanvasPhase::Conflict { return CanvasClose::Skip; }
+        return CanvasClose::Fail;
+    }
+    if !string_eq(node, mark_node) { return CanvasClose::Skip; }
+    return CanvasClose::Run;
+}
+
+pub fn canvas_close_after(phase: CanvasPhase) -> bool {
+    return phase == CanvasPhase::Ready;
 }

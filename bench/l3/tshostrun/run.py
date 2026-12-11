@@ -1,5 +1,6 @@
 """Compare the pinned Lair host with the hand and Pruv lanes."""
 import argparse
+from collections import Counter
 from itertools import product
 import json
 import os
@@ -8,6 +9,8 @@ import random
 import re
 import shutil
 import subprocess
+import sys
+from statistics import median
 import tempfile
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
@@ -17,7 +20,17 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 LAIR = Path(os.environ.get("LAIR_REPO", str(Path.home() / "Projects/lair")))
 SOURCE = Path("src/desktop/remote-routes/tailscale-host.ts")
-COMMIT = "33d3e35c"
+SHARED = Path("src/remote/shared.ts")
+COMMIT = "fc7754176"
+GUARD_MUTANTS = {
+    "allow_reserved_on": ("if port == 8448 { return RequestDecision::Reserved; }",
+                          "if port == 8448 { return RequestDecision::On; }", "reserved_on"),
+    "reject_reserved_off": ("if !on { return RequestDecision::Off; }\n    if let Some(port) = requested {\n"
+                            "        if port == 8448 { return RequestDecision::Reserved; }\n    }",
+                            "if let Some(port) = requested {\n"
+                            "        if port == 8448 { return RequestDecision::Reserved; }\n    }\n"
+                            "    if !on { return RequestDecision::Off; }", "reserved_off"),
+}
 Q_MUTANTS = (
     ("serve_gate", "if !running { return 0; }", "if !running { return 2; }"),
     ("off_save", "if origin_present && phase_ready && listed { return 1; }", "if origin_present && phase_ready && listed { return 0; }"),
@@ -82,10 +95,10 @@ def view(ids=(), enabled=1, port=-1, flags=(), origins=(), present=1):
 
 def scenario(kind="M", on=1, port=8443, force=0, maximum=3, other_on=1, other_port=8443,
              mark=443, old=(6, 1, 1), peek=(7, 2, 0), closed=(7, 1, 0),
-             served=(6, 2, 1), back=(1, 0, 0), views=None):
+             served=(6, 2, 1), back=(1, 0, 0), views=None, retry=0):
     if views is None:
         views = [view([1])] * 8
-    fields = [(on, port, force, maximum, other_on, other_port, mark),
+    fields = [(on, port, force, maximum, other_on, other_port, mark, retry),
               old, peek, closed, served, back]
     return "\t".join([kind, *map(csv, fields), *views])
 
@@ -138,6 +151,19 @@ def fixtures(seed, count):
         lists([1, 1], [1, 1, 2, 2], [1, 1, 1, 0], [1, 1, 2, 1]),
     ])
 
+    named = {
+        "reserved_on": scenario(port=8448),
+        "reserved_off": scenario("F", on=0, port=8448),
+        "implicit_8448": scenario(port=-1, views=[view([1], port=8448)] * 8),
+        "neighbor_8447": scenario(port=8447),
+        "neighbor_8449": scenario(port=8449),
+        "invalid_off": scenario("F", on=0, port=0),
+        "reserved_same_then_retry": scenario("G", port=8448, other_port=8448, retry=1),
+        "reserved_busy_then_retry": scenario("G", port=8448, other_port=8447, retry=1),
+    }
+    named_indices = {name: len(rows) + i for i, name in enumerate(named)}
+    rows.extend(named.values())
+    fixed = len(rows)
     rng = random.Random(seed)
     for i in range(count):
         if i % 4 == 0:
@@ -149,15 +175,15 @@ def fixtures(seed, count):
         for _ in range(8):
             ids = [rng.randrange(1, 7) for _ in range(rng.randrange(7))]
             flags = [rng.randrange(2) for _ in ids]
-            views.append(view(ids, rng.randrange(2), rng.choice([-1, 443, 8443]),
+            views.append(view(ids, rng.randrange(2), rng.choice([-1, 443, 8443, 8448]),
                               flags, ids[::-1], rng.randrange(2)))
         states = [(rng.randrange(10), rng.randrange(4), rng.randrange(2)) for _ in range(5)]
         rows.append(scenario("F" if i % 4 == 1 else "M", on=int(i % 4 != 1),
-                             port=rng.choice([-1, 443, 8443]), force=rng.randrange(2),
-                             maximum=rng.randrange(7), mark=rng.choice([-1, 443, 8443]),
+                             port=rng.choice([-1, 443, 8443, 8448]), force=rng.randrange(2),
+                             maximum=rng.randrange(7), mark=rng.choice([-1, 443, 8443, 8448]),
                              **dict(zip(("old", "peek", "closed", "served", "back"), states)),
                              views=views))
-    return rows
+    return rows, fixed, named_indices
 
 
 def compare(exe, lane, data, expected, verbose=False):
@@ -172,16 +198,35 @@ def compare(exe, lane, data, expected, verbose=False):
     return not differences
 
 
+def performance(exe, rounds):
+    timer = ["/usr/bin/time", "-l"] if sys.platform == "darwin" else ["/usr/bin/time", "-f", "%M"]
+    for cell in ("patch_plan", "replace_origin", "serve_gate", "request_decision"):
+        samples = {"hand": [], "pruv": []}
+        for i in range(rounds):
+            for lane in (("hand", "pruv") if i % 2 == 0 else ("pruv", "hand")):
+                res = command([*timer, exe, "perf", lane, cell])
+                if res.returncode:
+                    raise RuntimeError(res.stdout + res.stderr)
+                vals = tuple(map(int, res.stdout.split()))
+                rss = (int(re.search(r"(\d+)\s+maximum resident set size", res.stderr)[1]) // 1024
+                       if sys.platform == "darwin" else int(res.stderr.strip()))
+                samples[lane].append((*vals, rss))
+        assert len({sample[3] for lane in samples.values() for sample in lane}) == 1
+        summary = {lane: [median(row[i] for row in vals) for i in (0, 1, 2, 4)]
+                   for lane, vals in samples.items()}
+        print(f"smoke {cell} K={rounds} (ns, allocations, peak B, RSS KiB): {summary}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lair-copy", type=Path)
     parser.add_argument("--seed", type=int, default=2026)
-    parser.add_argument("--random", type=int, default=200)
+    parser.add_argument("--random", type=int, default=20_000)
     parser.add_argument("--perf", action="store_true")
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--rounds", type=int, default=9)
     args = parser.parse_args()
-    if args.rounds < 1 or args.random < 0:
-        parser.error("rounds must be positive and random must be nonnegative")
+    if (args.perf and args.rounds < 5) or args.random < 0:
+        parser.error("performance requires at least five rounds; random must be nonnegative")
 
     root = HERE / "root.pruv"
     original = root.read_text()
@@ -192,27 +237,35 @@ def main():
     installed = LAIR.parent / "pruv/pruvc-rs/target/release/pruvc"
     compiler = Path(os.getenv("PRUVC_RS") or (local if local.is_file() else installed)).resolve()
     bundled = HERE / "lair-copy"
-    rows = fixtures(args.seed, args.random)
+    rows, fixed, named = fixtures(args.seed, args.random)
     data = "\n".join(rows) + "\n"
-    with tempfile.TemporaryDirectory(prefix=".tshostrun-", dir=HERE) as tmp:
+    with tempfile.TemporaryDirectory(prefix="aeij_tshostrun-", dir="/tmp") as tmp:
         work = Path(tmp)
         os.environ["TMPDIR"] = tmp
-        lair = args.lair_copy.resolve() if args.lair_copy else bundled
-        if not args.lair_copy and not (bundled / SOURCE).is_file():
-            lair = work / "lair-copy"
-            dest = lair / SOURCE
-            dest.parent.mkdir(parents=True)
-            res = subprocess.run(["git", "-C", LAIR, "show", f"{COMMIT}:{SOURCE}"],
-                                 check=True, capture_output=True)
-            dest.write_bytes(res.stdout)
+        lair = args.lair_copy.resolve() if args.lair_copy else work / "lair-copy"
+        if not args.lair_copy:
+            for source in (SOURCE, SHARED):
+                dest = lair / source
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if (bundled / source).is_file():
+                    shutil.copyfile(bundled / source, dest)
+                else:
+                    res = subprocess.run(["git", "-C", LAIR, "show", f"{COMMIT}:{source}"],
+                                         check=True, capture_output=True)
+                    dest.write_bytes(res.stdout)
         cases = work / "cases.tsv"
         cases.write_text(data)
         expected = checked([os.getenv("NODE", "node"), HERE / "judge.mjs", lair, cases]).splitlines()
         if len(expected) != len(rows):
             raise RuntimeError(f"Node returned {len(expected)} results for {len(rows)} fixtures")
-        print(f"Node: {len(rows)} fixtures (seed {args.seed}, random {args.random})", flush=True)
+        fixed_kinds = Counter(row[0] for row in rows[:fixed])
+        random_kinds = Counter(row[0] for row in rows[fixed:])
+        print(f"Node: {fixed} fixed + {args.random} random (seed {args.seed})"
+              f"; fixed {dict(sorted(fixed_kinds.items()))}; random {dict(sorted(random_kinds.items()))}",
+              flush=True)
         mutants = {}
-        for name, before, after in Q_MUTANTS:
+        for name, before, after in (*Q_MUTANTS, *((name, before, after)
+                for name, (before, after, _) in GUARD_MUTANTS.items())):
             if original.count(before) != 1:
                 raise RuntimeError(f"non-unique mutation anchor: {name}")
             source = work / name / "root.pruv"
@@ -234,11 +287,18 @@ def main():
                 pruv_ok = compare(exe, "pruv", data, expected, verbose=True)
                 failed |= not (hand_ok and pruv_ok)
                 if args.perf and hand_ok and pruv_ok:
-                    print(checked([exe, "perf", args.rounds]), end="", flush=True)
+                    performance(exe, args.rounds)
                 killed = 0
                 for name, source in mutants.items():
                     mutant, errors = build(compiler, backend, source, directory / name)
-                    if errors:
+                    if name in GUARD_MUTANTS:
+                        fixture = GUARD_MUTANTS[name][2]
+                        index = named[fixture]
+                        if errors:
+                            raise RuntimeError(f"{name} must compile to test {fixture}: {errors}")
+                        print(f"{name}: named fixed case {fixture}", flush=True)
+                        killed += not compare(mutant, "pruv", rows[index] + "\n", [expected[index]])
+                    elif errors:
                         print(f"{name}: killed by verification", flush=True)
                         killed += 1
                     else:

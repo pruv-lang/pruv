@@ -2,9 +2,40 @@
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::io::{self, BufRead};
 use std::time::Instant;
+
+struct Counting;
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn grow(size: usize) {
+    ALLOCS.fetch_add(1, Relaxed);
+    PEAK.fetch_max(LIVE.fetch_add(size, Relaxed) + size, Relaxed);
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        grow(layout.size());
+        System.alloc(layout)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        System.dealloc(ptr, layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        grow(size);
+        System.realloc(ptr, layout, size)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
@@ -108,16 +139,20 @@ macro_rules! lane {
             use super::*;
 
             fn run_once(host: &mut Host<'_>, s: &Script, on: bool) -> String {
-                if s.requested >= 0 && !(1..=65535).contains(&s.requested) {
-                    return format!(r#"["{PREFIX}invalidPort"]"#);
-                }
-                if !on {
-                    let off = host.call("off", s.requested, Some(s.force), s.closed);
-                    let listed = off.id != 0 && off.phase == 7 && host.current().addresses.contains(&off.id);
-                    if $core::off_save(off.id != 0, off.phase == 7, listed) == 1 {
-                        host.remove(off.id);
+                let requested = (s.requested >= 0).then_some(s.requested);
+                use $core::RequestDecision;
+                match $core::request_decision(on, requested) {
+                    RequestDecision::InvalidPort => return format!(r#"["{PREFIX}invalidPort"]"#),
+                    RequestDecision::Reserved => return format!(r#"["{PREFIX}canvasPortReserved:8448"]"#),
+                    RequestDecision::On => (),
+                    RequestDecision::Off => {
+                        let off = host.call("off", s.requested, Some(s.force), s.closed);
+                        let listed = off.id != 0 && off.phase == 7 && host.current().addresses.contains(&off.id);
+                        if $core::off_save(off.id != 0, off.phase == 7, listed) == 1 {
+                            host.remove(off.id);
+                        }
+                        return off.render("scripted");
                     }
-                    return off.render("scripted");
                 }
                 let port_given = s.requested >= 0;
                 if port_given {
@@ -225,37 +260,63 @@ macro_rules! lane {
                 let first = if start { run_once(&mut host, &script, on) } else { busy.clone() };
                 if let Some(next) = next {
                     let second = if next == 1 { first.clone() } else { busy };
-                    return array(&[array(&host.trace), (next == 1).to_string(), first, second]);
+                    let mut pair = vec![array(&host.trace), (next == 1).to_string(), first, second];
+                    if c[7] != 0 {
+                        host.cursor = 0;
+                        host.trace.clear();
+                        let retry_script = Script { requested: -1, force: false, ..script };
+                        let retry = if $core::serve_gate(false, false, false) == 0 {
+                            run_once(&mut host, &retry_script, false)
+                        } else { format!(r#"["{PREFIX}busy"]"#) };
+                        pair.push(array(&[array(&host.trace), retry]));
+                    }
+                    return array(&pair);
                 }
                 array(&[array(&host.trace), first])
             }
 
-            pub fn perf(rounds: usize) {
-                let mut rng = 2026_u64;
-                let mut draw = || {
-                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    rng >> 32
-                };
-                let tuples: Vec<_> = (0..20_000).map(|_| (draw(), (draw() % 11) as i64)).collect();
-                measure(concat!(stringify!($core), "/patch_plan M"), rounds, || {
-                    tuples.iter().map(|&(f, count)| {
-                        let f = black_box(f);
-                        $core::patch_plan(f & 1 != 0, f & 2 != 0, count, 5, f & 4 != 0,
-                            f & 8 != 0, f & 16 != 0)
-                    }).sum()
-                });
-                let ids: Vec<i64> = (0..1_000).map(|_| (draw() % 32) as i64).collect();
-                measure(concat!(stringify!($core), "/replace_origin L"), rounds, || {
-                    (0..500).map(|_| $core::replace_origin(black_box(&ids), 3, 9).ints()
-                        .iter().sum::<i64>()).sum()
-                });
-                measure(concat!(stringify!($core), "/serve_gate+moving_verdict tiny"), rounds, || {
-                    (0..500_000).map(|i| {
+            pub fn perf(cell: &str) {
+                match cell {
+                    "patch_plan" => {
+                        let mut rng = 2026_u64;
+                        let tuples: Vec<_> = (0..20_000).map(|_| {
+                            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                            (rng >> 32, ((rng >> 16) % 11) as i64)
+                        }).collect();
+                        measure(|| tuples.iter().map(|&(f, count)| {
+                            let f = black_box(f);
+                            $core::patch_plan(f & 1 != 0, f & 2 != 0, count, 5, f & 4 != 0,
+                                f & 8 != 0, f & 16 != 0)
+                        }).sum());
+                    }
+                    "replace_origin" => {
+                        let mut rng = 2026_u64;
+                        let ids: Vec<_> = (0..1_000).map(|_| {
+                            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                            ((rng >> 32) % 32) as i64
+                        }).collect();
+                        measure(|| (0..500).map(|_| $core::replace_origin(black_box(&ids), 3, 9)
+                            .ints().iter().sum::<i64>()).sum());
+                    }
+                    "serve_gate" => measure(|| (0..500_000).map(|i| {
                         let x = black_box(i);
                         $core::serve_gate(x % 2 == 0, x % 3 == 0, x % 5 == 0)
                             + $core::moving_verdict(x % 10, x % 3 == 0)
-                    }).sum()
-                });
+                    }).sum()),
+                    "request_decision" => {
+                        use $core::RequestDecision::*;
+                        let ports = [None, Some(0), Some(8447), Some(8448), Some(8449), Some(65536)];
+                        measure(|| (0..500_000).map(|i| {
+                            match $core::request_decision(black_box(i % 2 == 0), black_box(ports[i % 6])) {
+                                InvalidPort => 1,
+                                Off => 2,
+                                Reserved => 3,
+                                On => 4,
+                            }
+                        }).sum());
+                    }
+                    _ => panic!("unknown cell"),
+                }
             }
         }
     };
@@ -263,25 +324,26 @@ macro_rules! lane {
 lane!(hand_lane, hand);
 lane!(pruv_lane, sol);
 
-fn measure(name: &str, rounds: usize, run: impl Fn() -> i64) {
-    let mut samples = Vec::with_capacity(rounds);
-    let mut check = black_box(run());
-    for _ in 0..rounds {
-        let start = Instant::now();
-        assert_eq!(black_box(run()), check);
-        samples.push(start.elapsed().as_nanos());
-    }
-    samples.sort_unstable();
-    check = black_box(check);
-    println!("smoke {name}: median={} ns check={check}", samples[rounds / 2]);
+fn measure(run: impl Fn() -> i64) {
+    let baseline = LIVE.load(Relaxed);
+    let start_allocs = ALLOCS.load(Relaxed);
+    PEAK.store(baseline, Relaxed);
+    let start = Instant::now();
+    let check = black_box(run());
+    let nanos = start.elapsed().as_nanos();
+    let count = ALLOCS.load(Relaxed) - start_allocs;
+    let peak = PEAK.load(Relaxed) - baseline;
+    println!("{nanos} {count} {peak} {check}");
 }
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     if args[1] == "perf" {
-        let rounds = args[2].parse().unwrap();
-        hand_lane::perf(rounds);
-        pruv_lane::perf(rounds);
+        match args[2].as_str() {
+            "hand" => hand_lane::perf(&args[3]),
+            "pruv" => pruv_lane::perf(&args[3]),
+            _ => panic!("unknown lane"),
+        }
         return;
     }
     let run = match args[1].as_str() {

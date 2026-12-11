@@ -1,5 +1,5 @@
 // LMAP-FG hand Rust (written first, then put in the shape of ../root.pruv fn for fn): the decision half of Lair
-// efbc399e src/remote/tailscale-serve.ts (Tailscale serve on / off). Phase codes: 0 missing, 1 error, 2 needs-login,
+// fc7754176 src/remote/tailscale-serve.ts (Tailscale serve on / off). Phase codes: 0 missing, 1 error, 2 needs-login,
 // 3 needs-machine-auth, 4 stopped, 5 conflict, 6 on, 7 ready, 8 needs-approval, 9 denied. ASCII trim (KD-1), `reason`
 // drops a lone high surrogate at the cut (KD-2), strict `Number` (KD-3), byte rule for `new URL` (KD-4): README.md.
 #![allow(dead_code)]
@@ -649,4 +649,65 @@ pub fn serve_off_after(after: i64, denied: bool, mark_match: bool) -> i64 {
         return 9;
     }
     1
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CanvasPhase { On, Ready, Conflict, Other }
+pub enum CanvasClose { Run, Skip, Fail }
+pub enum OffStep { Canvas(i64), Work(i64), Done }
+
+pub struct OffPlan {
+    pub first: OffStep,
+    pub second: OffStep,
+    pub mark_matches: bool,
+}
+
+pub fn canvas_mark_port(raw: Option<i64>) -> Option<i64> {
+    if let Some(port) = raw {
+        if is_valid_serve_port(port) { return Some(port); }
+    }
+    return None;
+}
+
+pub fn canvas_backfill(phase: CanvasPhase, owned: bool, has_node: bool) -> bool {
+    return phase == CanvasPhase::On && owned && has_node;
+}
+
+pub fn canvas_open_port(work_port: i64, file_ok: bool, mark_port: Option<i64>,
+    mark_node: &str, node: &str) -> Option<i64> {
+    if work_port == 8448 || !file_ok { return None; }
+    if mark_port == Some(work_port) && mark_node == node { return Some(8448); }
+    return None;
+}
+
+pub fn canvas_vacant(phase: CanvasPhase, tcp: bool, handler_keys: &Vec<String>) -> bool {
+    return phase == CanvasPhase::Ready && !tcp && handler_keys.len() == 0;
+}
+
+pub fn canvas_open_after(phase: CanvasPhase, port: i64) -> Option<i64> {
+    if phase == CanvasPhase::On { return Some(port); }
+    return None;
+}
+
+pub fn off_plan(work_port: i64, mark_port: Option<i64>, canvas_port: Option<i64>) -> OffPlan {
+    let mark_matches = mark_port == Some(work_port);
+    if mark_matches {
+        if let Some(port) = canvas_port {
+            return OffPlan { first: OffStep::Canvas(port), second: OffStep::Work(work_port), mark_matches };
+        }
+    }
+    return OffPlan { first: OffStep::Work(work_port), second: OffStep::Done, mark_matches };
+}
+
+pub fn canvas_close_before(phase: CanvasPhase, node: &str, mark_node: &str) -> CanvasClose {
+    if phase != CanvasPhase::On {
+        if phase == CanvasPhase::Ready || phase == CanvasPhase::Conflict { return CanvasClose::Skip; }
+        return CanvasClose::Fail;
+    }
+    if node != mark_node { return CanvasClose::Skip; }
+    return CanvasClose::Run;
+}
+
+pub fn canvas_close_after(phase: CanvasPhase) -> bool {
+    return phase == CanvasPhase::Ready;
 }

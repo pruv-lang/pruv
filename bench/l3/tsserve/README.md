@@ -1,7 +1,8 @@
-# tsserve (LMAP-FG)
+# tsserve (LMAP-FG / LMAP-AEJ)
 
-Port of the decision half of Lair `src/remote/tailscale-serve.ts` at commit **efbc399e** (`/Users/spica4345/Projects/lair`),
-with the serve constants and commands of `src/remote/route-guide.ts:36-50`. The process runs (`run`, `tailscaleBinary`),
+Port of the decision half of Lair `src/remote/tailscale-serve.ts` at commit **fc7754176** (`/Users/spica4345/Projects/lair`),
+with the serve constants and commands of `src/remote/route-guide.ts:36-50` and the reserved port declaration at
+`src/remote/shared.ts:1226`. The process runs (`run`, `tailscaleBinary`),
 `exclusive`, mark read / write / remove, `JSON.parse` / `parseJson`, the map lookups by key, `deniedHint`
 (`process.platform`) and `t(...)` stay on the host; the host passes the read fields and gets phase codes back.
 
@@ -20,9 +21,12 @@ with the serve constants and commands of `src/remote/route-guide.ts:36-50`. The 
 | `usesPort` 163 | `uses_port(tcp_hit, web_keys, serve_port)`, `ends_with_port` |
 | `usedPorts` 169 | `used_ports(tcp_keys, web_keys, funnel_keys) -> Vec<i64>` (`port_number`, `key_port`, `after_colon`) |
 | `firstFreePort` 183 | `free_port(used, current)` (0 = none), `has_port` |
-| `inspect` 191-258 | `pick_serve_port`, `owned_here`, `serve_text_empty`, `inspect_phase -> phase + sub·16 + flag·256`, `phase_of` / `sub_of` / `flag_of`, `has_address` |
-| `serveOn` 281 | `serve_on_gate`, `serve_on_check`, `serve_on_after`, `is_denied` (`has_ci`) |
-| `serveOff` 308 | `serve_off_gate`, `serve_off_after`, `is_denied` |
+| `inspect` 194–263 | `pick_serve_port`, `owned_here`, `serve_text_empty`, `inspect_phase -> phase + sub·16 + flag·256`, `phase_of` / `sub_of` / `flag_of`, `has_address` |
+| `serveOn` 286–310 | `serve_on_gate`, `serve_on_check`, `serve_on_after`, `is_denied` (`has_ci`) |
+| `serveOff` 316–342 | `serve_off_gate`, `off_plan`, `serve_off_after`, `is_denied` |
+| `readOwnedMark` 123–131 | Host decodes the JSON fields and `canvas_mark_port` validates the optional integer. |
+| `openCanvas` 349–359 | `canvas_backfill`, `canvas_open_port`, `canvas_vacant`, `canvas_open_after` |
+| `closeCanvas` 365–375 | `canvas_close_before`, `canvas_close_after` |
 
 Phase codes: 0 missing, 1 error, 2 needs-login, 3 needs-machine-auth, 4 stopped, 5 conflict, 6 on, 7 ready,
 8 needs-approval, 9 denied. Error sub: 1 status, 2 notReady, 3 noDns, 4 serve status failed, 5 config unparsable.
@@ -46,32 +50,43 @@ Copied unchanged from `bench/l3/serveargs/root.pruv` (LMAP serveargs port of rou
 
 | File | |
 |---|---|
-| `root.pruv`, `pruv.json` | the Pruv port (55 fns) |
+| `root.pruv`, `pruv.json` | the Pruv port (63 functions) |
 | `hand/tsserve.rs` | hand Rust, written first, the shape reference |
-| `judge.mjs` | Node judge: 22 pieces (219 lines) cut from the Lair copy (LMAP-O form), host prep, spec and lair answer per case |
-| `harness.rs` | `cases <file>` drives inspect / serveOn / serveOff on both lanes; `perf <rounds> <n> <cell>` |
-| `run.py` | cases (fixed + random, judged), 20 mutants, smoke perf |
+| `judge.mjs` | Node judge: 25 pieces (252 lines) cut from the Lair copy (LMAP-O form), host prep, spec and lair answer per case |
+| `harness.rs` | `cases <file>` drives inspect / serveOn / serveOff on both lanes; `perf <n> <cell> <lane>` |
+| `run.py` | cases (fixed + random, judged), 24 mutant intents, separate smoke perf |
 
 Run:
 
 ```
-python3 bench/l3/tsserve/run.py --only cases          # git show efbc399e from /Users/spica4345/Projects/lair
+python3 bench/l3/tsserve/run.py --only cases          # git show fc7754176 from /Users/spica4345/Projects/lair
 python3 bench/l3/tsserve/run.py --only mutants
 python3 bench/l3/tsserve/run.py --only perf [--rounds 9]
-python3 bench/l3/tsserve/run.py --only cases --lair-copy DIR   # DIR holds src/remote/{tailscale-serve,route-guide}.ts at efbc399e
+python3 bench/l3/tsserve/run.py --only cases --lair-copy DIR   # DIR holds src/remote/{tailscale-serve,route-guide,shared}.ts at fc7754176
 ```
 
-Both back ends (rs/rust, rs/llvm) run each time. On rs/llvm the lists are `PruvOwned<..>`; the harness reads them
-through `as_slice()` (run.py's out impls).
+Both back ends (rs/rust, rs/llvm) run each time. The default command compares the fixed suite and 20,000 seeded cases, then
+checks the mutants on both backends. Run `--only perf` on a quiet machine after
+checking function shapes. The performance runner alternates hand and compiled
+Pruv processes and records time, allocations, peak heap, and maximum RSS.
 
 ## Judge
 
-`judge.mjs` cuts 22 pieces (219 lines) from the 2 files; run.py checks each is a run of consecutive Lair lines. The
-pieces load as lair (as is) and spec (KD rows applied). Each case prints `spec \t lair \t KD tag \t harness line`; the
-projection is `phase;servePort;address;command;offCommand;existingProxy;approvalUrl;hint;detail;owned;httpsAllowed;suggested|mark`
-(`detail` = `desktopRemote.tsServe.<key>|k=v`). The ports must equal spec.
+The judge verifies SHA-256 for all three Git blobs. The runner verifies that each
+cut matches upstream lines and checks the command, canvas and constant ranges.
+It applies all four KD transforms together for the spec and separately to label
+differences against Lair. Hand Rust and both compiled Pruv lanes compare against
+the spec.
 
-Cases (seed 1, 3000 random): P 185, R 186, T 297, U 355, O 2442 (1405 distinct); every (op, phase) pair is hit.
+Work and canvas status and action responses come from separate scripts. The
+projection includes the work outcome, script view and ordered CLI arguments,
+work/canvas mark write attempts, successful writes, removals and the final mark
+including its optional canvas port. The repeated off fixture checks the mark
+after both attempts. Host lookups pass the selected handler keys into
+`canvas_vacant`, so a non-root entry or an occupied TCP entry blocks opening.
+A fresh work mark must be written before canvas setup. The off plan uses the
+captured mark, closes its stored canvas port first when appropriate, and stops
+before work off on a canvas-close failure.
 
 ## Known differences (KD)
 
@@ -92,7 +107,7 @@ Cases (seed 1, 3000 random): P 185, R 186, T 297, U 355, O 2442 (1405 distinct);
 - Accident (kept): `exit null` when no exit code; `TCP ` + empty TCPForward when it is ''; `'text'` / `'/'` as
   existingProxy; `needs-approval` wins over `denied`.
 
-## Results (2026-12-05)
+## Earlier FG results (efbc399e, 2026-12-05)
 
 | Check | rs/rust | rs/llvm |
 |---|---|---|
@@ -106,7 +121,7 @@ count on both back ends): tcp-https-only 9, on-owned-any-target 6, ready-remove-
 url-port-any 29, target-keeps-slash 163, denied-one-text 20, null-not-empty 6, web-port-no-colon 18,
 address-443-port 559, address-on-dns-error 311, port-no-plus 36.
 
-## Structure vs hand
+## Earlier FG structure at efbc399e
 
 | | hand | Pruv |
 |---|---|---|
@@ -117,7 +132,7 @@ address-443-port 559, address-on-dns-error 311, port-no-plus 36.
 Structure diff = 0 (the two hand shims stand for Pruv's `str_byte_at` / `str_len`; Rust tail expressions are
 `return` in Pruv).
 
-## Perf (smoke, loaded)
+## Earlier FG perf (smoke, loaded)
 
 Mac, load average 5.09 / 12.67 / 14.35, median of 9 rounds, ratio Pruv / hand; check sums equal on every cell.
 `used_ports` = 100,000 calls over one generated TCP / Web / AllowFunnel key set; `same_target` = 100,000 calls over 64
