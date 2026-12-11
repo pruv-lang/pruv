@@ -1,0 +1,12 @@
+pub fn target_seconds(ms: f64) -> f64
+    ensures f64_is_nan(ms / 1000.0) ==> f64_is_nan(result)
+    ensures !f64_is_nan(ms / 1000.0) ==> f64_to_bits(result) == f64_to_bits(ms / 1000.0)
+{
+    return ms / 1000.0;
+}
+
+pub fn is_near(current: f64, target: f64) -> bool
+    ensures result == (f64_abs(current - target) < 0.0005)
+{
+    return f64_abs(current - target) < 0.0005;
+}

@@ -1,0 +1,13 @@
+pub fn expected_right(right: f64, scrollbar: f64, resizable_multiline: bool) -> f64
+    ensures f64_is_nan(right - scrollbar - 4.0) ==> f64_is_nan(result)
+    ensures !f64_is_nan(right - scrollbar - 4.0) ==>
+        f64_to_bits(result) == f64_to_bits(right - scrollbar - 4.0 - (if resizable_multiline { 16.0 } else { 0.0 }))
+{
+    return right - scrollbar - 4.0 - (if resizable_multiline { 16.0 } else { 0.0 });
+}
+
+pub fn aligned(actual: f64, expected: f64) -> bool
+    ensures result == (f64_abs(actual - expected) <= 2.0)
+{
+    return f64_abs(actual - expected) <= 2.0;
+}
