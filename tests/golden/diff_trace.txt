@@ -1249,6 +1249,9 @@ must_reject|tests/must_reject/lang43_div_overflow.pruv	1 case: obl=1 1	default=1
 must_reject|tests/must_reject/lang43_rem_overflow.pruv	1 case: obl=1 1	default=1144c6fc210e
 must_reject|tests/must_reject/lang43_round_range.pruv	1 case: obl=1 1	default=e697f054f125
 must_reject|tests/must_reject/lang43_sum_overflow.pruv	1 case: obl=3 1	default=bf43bf977f1d
+must_reject|tests/must_reject/lang44_capacity.pruv	1 case: obl=1 1	default=c53fffb342ae
+must_reject|tests/must_reject/lang44_count_bound.pruv	1 case: obl=1 1	default=257c2cf3885e
+must_reject|tests/must_reject/lang44_enum_table.pruv	1 case: obl=0 1	default=c7fab40974a0
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	default=5f8757ac4ade
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	default=1827c097935d
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	default=ae6b1074cf99

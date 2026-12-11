@@ -1006,7 +1006,18 @@ fn is_optres(t: &GType) -> bool {
 /// R-6g9-19 (LG1-2 G1): a user fn whose result is `str`, which declares no `alloc` and whose every `return` is a
 /// string literal returns the literal's `&'static str`. Its calls may only bind a static text local.
 pub(crate) fn static_str_fn(f: &Function) -> bool {
-    literal_shape(f, true) && !f.effects.iter().any(|e| e == "alloc")
+    !f.effects.iter().any(|e| e == "alloc") && (literal_shape(f, true) || static_table_fn(f))
+}
+
+/// A literal table stores static str views. Returning a selected cell copies the view.
+fn static_table_fn(f: &Function) -> bool {
+    if f.ret != "str" || f.foreign.is_some() || !f.tparams.is_empty() || f.borrowed_result || f.cost.is_some() || f.pred {
+        return false;
+    }
+    let [Stmt::Let(table), Stmt::Return(ret)] = f.body.as_slice() else { return false };
+    !table.mutable && GType::from_key(&table.ty).is_fixed_str()
+        && matches!(&table.value, Expr::Call(c) if crate::ast::is_array_lit(&c.name))
+        && matches!(&ret.value, Some(Expr::Index(i)) if matches!(i.array.as_ref(), Expr::Var(v) if v.name == table.name))
 }
 
 /// A `str` fn whose every `return` is a string literal (with at least one byte unless `allow_empty`).
@@ -1180,7 +1191,7 @@ fn static_str_locals_with(f: &Function, fmap: &HashMap<String, &Function>, lit: 
                 }
                 Expr::Call(c) => {
                     let n = c.name.as_str();
-                    let flags: Vec<bool> = if (matches!(n, "len" | "str_bytes") && c.args.len() == 1) || (matches!(n, "subview" | "substr") && !c.args.is_empty()) {
+                    let flags: Vec<bool> = if (matches!(n, "len" | "str_bytes") && c.args.len() == 1) || (matches!(n, "subview" | "substr" | "pruv_rfind_char" | "pruv_matches_count") && !c.args.is_empty()) {
                         (0..c.args.len()).map(|i| i == 0).collect()
                     } else if let Some(g) = self.fmap.get(n) {
                         (0..c.args.len())
@@ -6177,6 +6188,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             {
                 self.emit(ind, &format!("return {};", lit_str(&v.value))); // R-6g9-19
             }
+            Stmt::Return(Return { value: Some(v @ Expr::Index(_)), .. })
+                if self.fmap.get(&self.function_name).is_some_and(|f| static_table_fn(f)) =>
+            {
+                let text = self.borrowed_value(v)?;
+                self.emit(ind, &format!("return {text};"));
+            }
             Stmt::Return(x) => match &x.value {
                 None => self.emit(ind, "return;"),
                 Some(v) => {
@@ -6822,6 +6839,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let key = self.borrowed_map_key(&x.args[1])?;
             return Ok(format!("({map}).get({key}).copied()"));
         }
+        if x.name == "vec_with_capacity" || x.name == "string_with_capacity" && expr_ty(&x.args[0]).as_deref() == Some("usize") {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let n = self.e(&x.args[0])?;
+            let constructor = if x.name == "vec_with_capacity" { format!("::std::vec::Vec::<{}>::with_capacity", rty_g(&low[0], false)) } else { "::std::string::String::with_capacity".into() };
+            if self.verified { return Ok(format!("{constructor}({n})")); }
+            return Ok(format!(r#"{{ let n = {n}; if n as u64 > (1u64 << 40) {{ pruv_g6_req("{}", "0 <= n && n <= 2^40"); }} {constructor}(n) }}"#, x.name));
+        }
         if x.name == "set_new" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::collections::HashSet::<{}>::new()", rty_g(&low[0], false)));
@@ -7040,10 +7064,18 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             let text = self.arr_ref(&x.args[0])?;
             let method = match x.name.as_str() {
                 "string_replace" => {
-                    let pat = self.arr_ref(&x.args[1])?;
+                    let is_char = expr_ty(&x.args[1]).as_deref() == Some("char");
+                    let (pat, ty, width) = if is_char {
+                        (self.e(&x.args[1])?, "char", "pruv_p.len_utf8()")
+                    } else {
+                        (self.arr_ref(&x.args[1])?, "&str", "pruv_p.len()")
+                    };
                     let to = self.arr_ref(&x.args[2])?;
-                    if self.verified { return Ok(format!("({text}).replace(&({pat})[..], {to})")); }
-                    return Ok(format!(r#"{{ let pruv_t: &str = {text}; let pruv_p: &str = {pat}; let pruv_r: &str = {to}; if pruv_r.len() > pruv_p.len() {{ let count = pruv_t.matches(pruv_p).count() as u64; if (pruv_t.len() as u64).saturating_add(count.saturating_mul((pruv_r.len() - pruv_p.len()) as u64)) > (1u64 << 40) {{ pruv_g6_req("string_replace", "total length <= 2^40"); }} }} pruv_t.replace(pruv_p, pruv_r) }}"#));
+                    if self.verified {
+                        if is_char { return Ok(format!("({text}).replace({pat}, {to})")); }
+                        return Ok(format!("({text}).replace(&({pat})[..], {to})"));
+                    }
+                    return Ok(format!(r#"{{ let pruv_t: &str = {text}; let pruv_p: {ty} = {pat}; let pruv_r: &str = {to}; if pruv_r.len() > {width} {{ let count = pruv_t.matches(pruv_p).count() as u64; if (pruv_t.len() as u64).saturating_add(count.saturating_mul((pruv_r.len() - {width}) as u64)) > (1u64 << 40) {{ pruv_g6_req("string_replace", "total length <= 2^40"); }} }} pruv_t.replace(pruv_p, pruv_r) }}"#));
                 }
                 "string_contains_text" => format!("contains(&({})[..])", self.arr_ref(&x.args[1])?),
                 "string_contains_char" => format!("contains({})", self.e(&x.args[1])?),
@@ -8323,6 +8355,12 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let pattern = self.borrowed_value(&a[1])?;
                     return Ok(format!("({text}).{op}(&({pattern})[..])"));
                 }
+                if matches!(n, "pruv_matches_count" | "pruv_rfind_char") {
+                    let text = self.borrowed_value(&a[0])?;
+                    let pattern = self.e(&a[1])?;
+                    return Ok(if n == "pruv_matches_count" { format!("({text}).matches({pattern}).count()") }
+                        else { format!("({text}).rfind({pattern})") });
+                }
                 if n == "pruv_utf16_count" {
                     return Ok(format!("({}).encode_utf16().count()", self.borrowed_value(&a[0])?));
                 }
@@ -8521,6 +8559,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         self.arr_ref(arg(a, 0)?)?
                     };
                     let i0 = self.e(arg(a, 1)?)?;
+                    if expr_ty(&a[1]).as_deref() == Some("usize") { return Ok(format!("({s0}).is_char_boundary({i0})")); }
                     return Ok(format!("pruv_str_boundary({}, {})", s0, i0));
                 }
                 if n == "floor_char_boundary" {

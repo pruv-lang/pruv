@@ -1329,6 +1329,9 @@ must_reject|must_reject/lang43_div_overflow.pruv	2 cases: exit 2	llvm=0086c0a24d
 must_reject|must_reject/lang43_rem_overflow.pruv	2 cases: exit 2	llvm=0086c0a24d69	rust=0086c0a24d69
 must_reject|must_reject/lang43_round_range.pruv	2 cases: exit 2	llvm=cf4e6e934d10	rust=cf4e6e934d10
 must_reject|must_reject/lang43_sum_overflow.pruv	2 cases: exit 2	llvm=f94cd04dfab9	rust=f94cd04dfab9
+must_reject|must_reject/lang44_capacity.pruv	2 cases: exit 2	llvm=f7f3e1ba8c3e	rust=f7f3e1ba8c3e
+must_reject|must_reject/lang44_count_bound.pruv	2 cases: exit 2	llvm=ee7ae53a41de	rust=ee7ae53a41de
+must_reject|must_reject/lang44_enum_table.pruv	2 cases: exit 2	llvm=b006b0fbb26a	rust=b006b0fbb26a
 must_reject|must_reject/lg10_err_binder.pruv	2 cases: exit 2	llvm=4e0cb09bd58a	rust=4e0cb09bd58a
 must_reject|must_reject/lg10_err_buffer_record.pruv	2 cases: exit 2	llvm=983822251bfd	rust=983822251bfd
 must_reject|must_reject/lg10_err_ctor_payload.pruv	2 cases: exit 2	llvm=5c0b5d88c995	rust=5c0b5d88c995

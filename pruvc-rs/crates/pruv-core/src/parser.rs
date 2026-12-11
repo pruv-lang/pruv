@@ -1140,7 +1140,8 @@ impl Parser<'_> {
     fn fixed_array_type(&mut self, open: &Tok, e: &Tok, fixed_ok: bool) -> R<GType> {
         let elem = if let Some(t) = self.scope.get(&e.val).filter(|t| !t.is_const_arg()) {
             t.clone()
-        } else if e.val.starts_with("crate::") || matches!(e.val.as_str(), "bool" | "str" | "f64") || intwidth::of(&e.val).is_some() {
+        } else if e.val.starts_with("crate::") || (is_upper(&e.val) && e.val != "String" && !crate::check::RESERVED_TYPE_NAMES.contains(&e.val.as_str()))
+            || matches!(e.val.as_str(), "bool" | "str" | "f64") || intwidth::of(&e.val).is_some() {
             GType::new(&e.val, Vec::new())
         } else {
             return Err(fixed_element(e.line, e.col, &e.val));

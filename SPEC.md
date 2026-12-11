@@ -763,7 +763,13 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
   `str` values and returns owned UTF-8 text. It replaces non-overlapping matches from left to right.
   An empty pattern inserts `to` at every Unicode scalar boundary, including the start and end.
   Callers prove the result fits the collection limit of 2^40 bytes. Replacing a pattern with a
-  shorter or equal-length string meets this obligation for every input.
+  shorter or equal-length string meets this obligation for every input. The pattern may also
+  be a Unicode scalar (`char`), whose width is its UTF-8 encoded length.
+  On borrowed text, `s.rfind(c)` returns the last matching byte offset as `Option<usize>`.
+  A successful offset starts a scalar. `s.matches(c).count()` returns a `usize` no larger
+  than the text byte length divided by the scalar width. Both searches borrow the input.
+  `is_char_boundary` accepts an i64 or usize byte offset. `string_with_capacity` accepts
+  either integer type with the same collection-size obligation.
   [Runtime and proof](tests/spec/lang39_replace.pruv), [wrong pattern](tests/must_reject/lang39_replace_type.pruv),
   [missing effect](tests/spec/lang39_replace_effect.pruv).
   `s.contains(pat) -> bool` accepts a `str` or a `char` pattern and searches without allocating.
@@ -2507,6 +2513,9 @@ fn tree_count(t: Tree) -> i64
   including owned fields. The source remains usable after the call. Rust uses `extend_from_slice`;
   LLVM copies plain records and clones records with owned storage into the reserved tail.
   [Record extension](tests/spec/lang37_extend_records.pruv).
+- An owned vector can start empty with room for `n` elements using
+  `vec_with_capacity::<T>(n)`, with allocation effect and a `usize` capacity bounded by 2^40.
+  Its initial length is zero. [Runtime examples](tests/spec/lang39_replace.pruv).
 - R-6e-19 **Reserving vector capacity.** `vec_reserve::<T>(inout P, n) -> ()` is a whole statement that
   needs `! alloc`; the place `P` and `T` follow R-6e-10. The verifier requires `0 <= n <= 2^40`
   (`verify/call_requires`) and keeps `len(P)`, every element and sibling fields unchanged; capacity is not
@@ -4079,6 +4088,9 @@ borrowed value is live.
   [owned still allocates](tests/spec/r6g9_3_owned_still_allocs.pruv), [`[]` owned](tests/spec/r6g9_3_empty_owned.pruv),
   [call argument](tests/spec/r6g9_3_empty_call_arg.pruv), [string operand](tests/spec/r6g9_3_empty_string_eq.pruv),
   [`ref str`](tests/spec/r6g9_3_empty_ref_str.pruv).
+- A local fixed table can hold a nongeneric enum whose variants have no payloads.
+  Indexing returns the enum value at the selected position and requires the ordinary
+  fixed-array bounds proof. [Runtime and proof](tests/spec/lang39_replace.pruv).
 - R-6g9-3a **Empty fixed tables (LG-REC-OUT LMAPCB-G1, 2026-12-04).** `[]` given an expected type `[T; 0]` (a `let`
   with that annotation, a `[T; 0]` field or result) is the empty array literal, as hand Rust writes
   `let names: [&str; 0] = [];`, so a generated `[str; N]` table also works when the source table is empty. It is
@@ -4482,6 +4494,9 @@ borrowed value is live.
   Tests: [qwen shape](tests/spec/r6g9_18_qwen.pruv), [last use](tests/spec/r6g9_18_last_use.pruv), [exit paths](tests/spec/r6g9_18_exit_drop.pruv), [other inout](tests/spec/r6g9_18_inout_other.pruv), [contract reads](tests/spec/r6g9_18_contract.pruv);
   rejects: [late local](tests/spec/r6g9_18_late_local.pruv), [write live](tests/spec/r6g9_18_write_live.pruv), [exclusive loan](tests/spec/r6g9_18_exclusive_read.pruv), [exclusive loan before the list](tests/spec/r6g9_18_exclusive_late.pruv), [alias call](tests/spec/r6g9_18_alias_call.pruv), [get from](tests/spec/r6g9_18_get_from.pruv), [get let](tests/spec/r6g9_18_get_let.pruv), [no from](tests/spec/r6g9_18_no_from.pruv), [with from](tests/spec/r6g9_18_with_from.pruv), [field](tests/spec/r6g9_18_field.pruv), [inout](tests/spec/r6g9_18_inout.pruv), [nested](tests/spec/r6g9_18_nested.pruv), [option](tests/spec/r6g9_18_option.pruv), [get out of range](tests/spec/r6g9_18_get_oob.pruv), [unnamed list](tests/spec/r6g9_18_unnamed.pruv), [element invariant](tests/spec/r6g9_18_invariant.pruv).
 
+- A function whose body binds an immutable literal `[str; N]` table and directly
+  returns one indexed cell can return `str` under the static text result rules below.
+  The table's string literals outlive the local array.
 - R-6g9-19 **Static text results (LG1-2 G1).** A user fn whose result is `str`, that declares no `alloc`, has no type
   parameters or `cost` clause, and whose every `return` is a string literal (including `""`) is a static text fn: Rust returns
   the literal's `&'static str` (no copy, no allocation), and its literal returns charge no `alloc`.

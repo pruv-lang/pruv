@@ -330,7 +330,7 @@ impl GType {
         }
         if *elem == Self::str() {
             16
-        } else if *elem == Self::f64() || elem.owner.is_some() {
+        } else if *elem == Self::f64() || elem.owner.is_some() || elem.is_user_type() {
             // Element permits i64 and bool, so both layouts must fit.
             8
         } else {

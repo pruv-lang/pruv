@@ -1272,7 +1272,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
-    matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
+    matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_with_capacity" | "vec_push" | "vec_get" | "map_new" | "map_insert"
         | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice")
 }
 
@@ -2949,6 +2949,9 @@ impl Checker {
     /// Every type reference: arity, known names, type-argument and bound rules (G3_SPEC 3.1, 3.2, 3.4).
     fn check_type(&self, line: i64, col: i64, ty: &GType) -> Res<()> {
         if let Some((elem, len)) = ty.fixed_shape() {
+            if elem.is_user_type() && !elem.is_scalar_tuple() {
+                return Err(terr(line, col, "fixed_array_element", "a unit-enum table is a local array", ""));
+            }
             if elem.owner.is_some() && !is_element(elem, &self.elem_params) {
                 return Err(terr(line, col, "generic_bound", "a fixed-array type parameter requires Element", ""));
             }
@@ -5925,7 +5928,9 @@ impl Checker {
                 if sty == unitt() {
                     return Err(terr(s.line, s.col, "unit_let", "cannot bind a () value", ""));
                 }
-                if !crate::borrowed::key_table(s) {
+                if let Some((el, n)) = sty.fixed_parts().filter(|(el, _)| crate::llvmgen::fieldless_enum(&self.tt, &el.name)) {
+                    crate::parser::fixed_size(s.line, s.col, el, n)?;
+                } else if !crate::borrowed::key_table(s) {
                     self.check_type(s.line, s.col, &sty)?;
                 }
                 if !(self.entry_owned_sum && sty == self.cur_ret) {
@@ -6349,7 +6354,8 @@ impl Checker {
                         let binder_ret = ret == strt() && matches!(&*v, Expr::Var(x)
                             if self.match_movable.contains(&x.name)
                                 && scope.get(&x.name).is_some_and(|entry| entry.ty == strt()));
-                        if !self.borrowed_result && (ret.is_array() || ret == strt()) && !binder_ret {
+                        if !self.borrowed_result && (ret.is_array() || ret == strt()) && !binder_ret
+                            && !(self.static_fn && matches!(&*v, Expr::Index(i) if expr_ty(&i.array).as_deref().is_some_and(|t| GType::from_key(t).is_fixed_str()))) {
                             self.array_source(s.line, s.col, v, scope, true, &ret)?;
                         }
                         if binder_ret {
@@ -8540,7 +8546,7 @@ impl Checker {
                 }
                 lit.ty = Some("str".into());
             }
-        } else if !el.is_scalar_tuple() && el != boolt() && el != GType::f64() && el.int_width().is_none() && !(n.owner.is_some() && is_element(&el, &self.elem_params)) {
+        } else if !el.is_scalar_tuple() && !crate::llvmgen::fieldless_enum(&self.tt, &el.name) && el != boolt() && el != GType::f64() && el.int_width().is_none() && !(n.owner.is_some() && is_element(&el, &self.elem_params)) {
             return Err(terr(call.line, call.col, "fixed_array_element",
                 format!("a fixed-length array holds scalar integers, char, bool, str or f64, found {}", tn(&el)),
                 "use a buffer ([T]) or a Vec for other elements"));
@@ -8554,6 +8560,14 @@ impl Checker {
             crate::parser::fixed_size(call.line, call.col, &el, k)?;
         }
         Ok(GType::fixed_with_len(el, n))
+    }
+
+    fn text_position(&mut self, arg: &mut Expr, scope: &Scope, contract: bool) -> Res<()> {
+        let ty = self.expr(arg, scope, contract)?;
+        if ty.to_key() != "usize" {
+            self.check_expected_type(arg, &i64t(), None, ty)?;
+        }
+        Ok(())
     }
 
     /// P3: an index is i64 or any unsigned scalar integer (`u8`..`usize`); a literal index stays i64.
@@ -11752,8 +11766,9 @@ impl Checker {
                 }
                 return Ok(boolt());
             }
-            "pruv_lines_count" | "pruv_utf16_count" => {
-                arity(1)?;
+            "pruv_lines_count" | "pruv_utf16_count" | "pruv_matches_count" | "pruv_rfind_char" => {
+                let pattern = matches!(n.as_str(), "pruv_matches_count" | "pruv_rfind_char");
+                arity(if pattern { 2 } else { 1 })?;
                 if c {
                     return Err(terr(line, col, "contract_call", "lines().count() is a code iterator consumer", ""));
                 }
@@ -11767,7 +11782,10 @@ impl Checker {
                         return Err(terr(line, col, "type_mismatch", "lines requires a text receiver", ""));
                     }
                 }
-                return Ok(GType::new("usize", vec![]));
+                if pattern {
+                    self.expect(&mut e.args[1], &GType::from_key("char"), scope, c, None)?;
+                }
+                return Ok(GType::from_key(if n == "pruv_rfind_char" { "option<usize>" } else { "usize" }));
             }
             name if name.starts_with("pruv_split_") => {
                 let text = self.text_expr(&mut e.args[0], scope, c)?;
@@ -11815,7 +11833,7 @@ impl Checker {
                     return Err(terr(e.args[0].line(), e.args[0].col(), "type_mismatch",
                         format!("expected str, found {}", tn(&sty)), ""));
                 }
-                self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+                self.text_position(&mut e.args[1], scope, c)?;
                 return Ok(boolt());
             }
             // P2: pure i64 bit operation, allowed in code and contracts
@@ -12263,7 +12281,9 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if i == 1 && n == "string_contains_text" && cat.is_some()
+                    if n == "string_with_capacity" && cat.is_some() {
+                        self.text_position(arg, scope, c)?;
+                    } else if i == 1 && matches!(n.as_str(), "string_contains_text" | "string_replace") && cat.is_some()
                     {
                         // Choose Pattern from the checked expression, including casts and value branches.
                         if matches!(arg, Expr::StrLit(_)) || matches!(arg, Expr::Call(x) if matches!(x.name.as_str(), "subview" | "string_trim_char")) {
@@ -12271,7 +12291,7 @@ impl Checker {
                         } else {
                             let actual = self.text_expr(arg, scope, c)?;
                             if actual.to_key() == "char" {
-                                e.name = "string_contains_char".into();
+                                if n == "string_contains_text" { e.name = "string_contains_char".into(); }
                             } else if !(actual.to_key() == "string" && string_place(arg)) {
                                 self.check_expected_type(arg, &want, None, actual)?;
                             }

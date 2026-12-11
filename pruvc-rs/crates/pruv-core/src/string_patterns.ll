@@ -267,3 +267,65 @@ done:
   %result = insertvalue {i64, i64} %pair, i64 %hi, 1
   ret {i64, i64} %result
 }
+
+define internal i64 @pruv_text_matches_count(ptr %hay, i64 %n, ptr %pat, i64 %width) nounwind {
+entry:
+  %ascii = icmp eq i64 %width, 1
+  br i1 %ascii, label %ascii_start, label %scan
+ascii_start:
+  %key = load i8, ptr %pat
+  br label %ascii_loop
+ascii_loop:
+  %i = phi i64 [ 0, %ascii_start ], [ %next_i, %ascii_byte ]
+  %sum = phi i64 [ 0, %ascii_start ], [ %next_sum, %ascii_byte ]
+  %end = icmp eq i64 %i, %n
+  br i1 %end, label %ascii_done, label %ascii_byte
+ascii_byte:
+  %ptr = getelementptr i8, ptr %hay, i64 %i
+  %byte = load i8, ptr %ptr
+  %equal = icmp eq i8 %byte, %key
+  %increment = zext i1 %equal to i64
+  %next_sum = add i64 %sum, %increment
+  %next_i = add i64 %i, 1
+  br label %ascii_loop
+ascii_done:
+  ret i64 %sum
+scan:
+  %count = phi i64 [ 0, %entry ], [ %inc, %found ]
+  %start = phi i64 [ 0, %entry ], [ %next, %found ]
+  %at = call i64 @pruv_text_find(ptr %hay, i64 %n, ptr %pat, i64 %width, i64 %start)
+  %miss = icmp eq i64 %at, -1
+  br i1 %miss, label %done, label %found
+found:
+  %inc = add i64 %count, 1
+  %next = add i64 %at, %width
+  br label %scan
+done:
+  ret i64 %count
+}
+
+define internal i64 @pruv_text_rfind_char(ptr %hay, i64 %n, ptr %pat, i64 %width) nounwind {
+entry:
+  %short = icmp ult i64 %n, %width
+  %last = sub i64 %n, %width
+  br i1 %short, label %absent, label %scan
+scan:
+  %at = phi i64 [ %last, %entry ], [ %prev, %advance ]
+  %src = getelementptr i8, ptr %hay, i64 %at
+  %lead = load i8, ptr %src
+  %key = load i8, ptr %pat
+  %candidate = icmp eq i8 %lead, %key
+  br i1 %candidate, label %compare, label %advance
+compare:
+  %diff = call i32 @memcmp(ptr %src, ptr %pat, i64 %width)
+  %same = icmp eq i32 %diff, 0
+  br i1 %same, label %found, label %advance
+advance:
+  %first = icmp eq i64 %at, 0
+  %prev = sub i64 %at, 1
+  br i1 %first, label %absent, label %scan
+found:
+  ret i64 %at
+absent:
+  ret i64 -1
+}

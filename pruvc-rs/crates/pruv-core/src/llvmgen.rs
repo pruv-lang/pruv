@@ -8153,7 +8153,7 @@ impl<'a> FnGen<'a> {
             value.ty = Some(STR.into());
             return Ok(value);
         }
-        if el.is_scalar_tuple() {
+        if el.is_scalar_tuple() || fieldless_enum(self.tt, &el.name) {
             return self.load(&V::agg(g, &el.name));
         }
         let k = vkind(&el.name);
@@ -9334,6 +9334,23 @@ impl<'a> FnGen<'a> {
             self.place(&done);
             let result = self.op(format!("phi i1 [{empty}, %{start}], [{same}, %{bytes}]"))?;
             return Ok(V::new(Kind::I1, result));
+        }
+        if matches!(n, "pruv_matches_count" | "pruv_rfind_char") {
+            let text = self.ev(&a[0], false)?;
+            let (data, len) = self.string_bytes(text)?;
+            let scalar = self.ev(&a[1], false)?;
+            let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
+            let pat = self.g6_out("[4 x i8]");
+            self.encode_char(&wide, &pat)?;
+            let width = self.utf8_char(&pat, true)?.a;
+            let op = n.trim_start_matches("pruv_");
+            let result = self.op(format!("call i64 @pruv_text_{op}(ptr {data}, i64 {len}, ptr {pat}, i64 {width})"))?;
+            if n == "pruv_matches_count" { return Ok(V::new(Kind::Narrow(&crate::intwidth::USIZE), result)); }
+            let ty = need_ty(&e.ty)?;
+            let tag = self.op(format!("icmp sge i64 {result}, 0"))?;
+            let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", &tag)?;
+            let value = self.put(&tagged, ty, 1, &V::new(vkind("usize"), result), "usize", false)?;
+            return Ok(V::agg(value, ty));
         }
         if matches!(n, "pruv_lines_count" | "pruv_utf16_count") {
             let v = self.ev(&a[0], false)?;
@@ -10530,7 +10547,7 @@ impl<'a> FnGen<'a> {
         if matches!(n, "string_replace" | "string_contains_text" | "string_contains_char" | "string_trim_char") {
             let text = self.ev_text_view(arg(&e.args, 0)?)?;
             let (p, nbytes) = (text.a, text.b);
-            let (pat, width) = if matches!(n, "string_contains_char" | "string_trim_char") {
+            let (pat, width) = if expr_ty(&e.args[1]).as_deref() == Some("char") {
                 let scalar = self.ev(arg(&e.args, 1)?, false)?;
                 let wide = self.op(format!("zext i32 {} to i64", scalar.a))?;
                 let bytes = self.g6_out("[4 x i8]");
@@ -10937,6 +10954,38 @@ impl<'a> FnGen<'a> {
         let header = native_vec_header(deque);
         let tag = native_vec_tag(deque);
         match e.name.as_str() {
+            "vec_with_capacity" => {
+                self.m.vec_elems.insert((elem.to_string(), deque));
+                let cap = self.ev(&e.args[0], false)?.a;
+                if !self.verified {
+                    let valid = self.op(format!("icmp ule i64 {cap}, {}", 1u64 << 40))?;
+                    self.guard(&valid, Fail::RequiresFreed(e.name.clone(), "0 <= n && n <= 2^40".into()), false)?;
+                }
+                let slot = if elem == "bool" { "i8".into() } else { lty(elem) };
+                let (size, align) = g9_node_layout(self, &slot)?;
+                let product = self.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {cap}, i64 {size})"))?;
+                let bytes = self.op(format!("extractvalue {{ i64, i1 }} {product}, 0"))?;
+                let overflow = self.op(format!("extractvalue {{ i64, i1 }} {product}, 1"))?;
+                let negative = self.op(format!("icmp slt i64 {bytes}, 0"))?;
+                let invalid = self.op(format!("or i1 {negative}, {overflow}"))?;
+                self.guard(&invalid, Fail::Panic1("pruv_panic_arith", "capacity overflow".into()), true)?;
+                let before = self.cur.clone();
+                let alloc = self.label("vcapalloc");
+                let done = self.label("vcapdone");
+                let empty = self.op(format!("icmp eq i64 {bytes}, 0"))?;
+                self.condbr(&empty, &done, &alloc)?;
+                self.place(&alloc);
+                let data = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
+                if self.m.track_handoffs && (vec_scalar(elem) || self.m.record_handoffs.contains(elem)) {
+                    self.ins(format!("call void @pruv_handoff_update(ptr null, ptr {data}, i64 {bytes})"))?;
+                }
+                self.br(&done)?;
+                self.place(&done);
+                let ptr = self.op(format!("phi ptr [null, %{before}], [{data}, %{alloc}]"))?;
+                let buf = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {ptr}, 0"))?;
+                let value = self.op(format!("insertvalue {ARR} {buf}, i64 {cap}, 2"))?;
+                self.temp_arr(V::agg(value, need_ty(&e.ty)?), owned)
+            }
             "vec_new" => Ok(V::agg("zeroinitializer", need_ty(&e.ty)?)),
             // SD-LANG-17 (R-6e-32b, gap 57): transfer the backing allocation when the elements already start at zero.
             "vec_from_deque" => {
@@ -12899,7 +12948,7 @@ impl<'a> FnGen<'a> {
                         self.guard(&ok, und("array index out of range".to_string()), false)?;
                         if vs.is_empty() {
                             // `[x; 0][i]`: the guard above always fails
-                            if el.is_scalar_tuple() { return Ok(V::agg("zeroinitializer", &el.name)); }
+                            if el.is_scalar_tuple() || fieldless_enum(self.tt, &el.name) { return Ok(V::agg("zeroinitializer", &el.name)); }
                             let kind = match el.name.as_str() { "bool" => Kind::I1, "f64" => Kind::F64, _ => Kind::I128 };
                             let zero = match kind { Kind::I1 => "false", Kind::F64 => "0.0", _ => "0" };
                             return Ok(V::new(kind, zero));
@@ -15056,7 +15105,7 @@ pub fn gen_llvm(prog: &Program, verified: bool, trust_callers: bool, budget: u64
 const WIN_X64_HEADER: &str = "target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-pc-windows-msvc\"\n\n";
 
 fn native_vec_call_ty(c: &Call) -> Option<&str> {
-    if c.name == "vec_new" {
+    if matches!(c.name.as_str(), "vec_new" | "vec_with_capacity") {
         return c.ty.as_deref();
     }
     let first = c.args.first()?;
@@ -15068,7 +15117,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
     let ty = native_vec_call_ty(c)?;
     let elem = native_vec_elem(ty)?;
     match c.name.as_str() {
-        "vec_new" | "vec_push" | "vec_get" => Some(elem),
+        "vec_new" | "vec_with_capacity" | "vec_push" | "vec_get" => Some(elem),
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots); LG-29: a record or enum
         // vector grows the same way with its node layout

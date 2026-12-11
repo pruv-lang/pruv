@@ -41,8 +41,9 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 144] = [
+pub const CATALOG_NAMES: [&str; 145] = [
     "vec_new",
+    "vec_with_capacity",
     "vec_push",
     "vec_get",
     "set_new",
@@ -315,6 +316,8 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
     let tp_kv = || vec![tp("K", Some("Element")), tp("V", None)];
     let mut f = match name {
         "vec_new" => CatFn { requires: vec![], ensures: vec![], params: vec![], ret: vec_of(t()), effects: alloc(), tparams: tp_t() },
+        "vec_with_capacity" => CatFn { requires: vec![], ensures: vec![], params: vec![p("n", GType::from_key("usize"), false)],
+            ret: vec_of(t()), effects: alloc(), tparams: tp_t() },
         "vec_push" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("v", vec_of(t()), true), p("x", t(), false)],
             ret: vec_of(t()),
@@ -3023,7 +3026,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 144);
+        assert!(is_catalog("vec_with_capacity"));
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }
