@@ -1,0 +1,9 @@
+// R-6g9-18: an internal function cannot return Vec<Tab> even with from(id).
+struct Tab { tab_id: ref str }
+
+fn rows(id: str) -> Vec<Tab> from(id) ! alloc {
+    let mut tabs: Vec<Tab> = vec_new::<Tab>();
+    let tab: Tab = Tab { tab_id: id };
+    tabs = vec_push::<Tab>(move tabs, move tab);
+    return move tabs;
+}

@@ -1,0 +1,10 @@
+// R-6g9-18: a local list of borrowed rows cannot update a URL in place.
+struct Tab { url: ref str }
+
+fn update(original: str, latest: str) -> usize ! alloc {
+    let mut tabs: Vec<Tab> = vec_new::<Tab>();
+    let tab: Tab = Tab { url: original };
+    tabs = vec_push::<Tab>(move tabs, move tab);
+    tabs[0].url = latest;
+    return len(tabs);
+}

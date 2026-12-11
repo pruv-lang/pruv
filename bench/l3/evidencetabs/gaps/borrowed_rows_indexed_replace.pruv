@@ -1,0 +1,11 @@
+// R-6g9-18: even replacing an entire row of an accepted borrowing list is unavailable.
+struct Tab { url: ref [u8] }
+
+fn replace_tab(original: [u8], latest: [u8]) -> i64 ! alloc {
+    let mut tabs: Vec<Tab> = vec_new::<Tab>();
+    let tab: Tab = Tab { url: original };
+    tabs = vec_push::<Tab>(move tabs, move tab);
+    let replacement: Tab = Tab { url: latest };
+    tabs[0] = move replacement;
+    return len(tabs);
+}
