@@ -1,0 +1,14 @@
+// Native V8 string length in UTF-16 code units. 536870888 + 2000 fits a 32-bit usize.
+pub fn history_chunk_end(length: usize, offset: usize, size: usize) -> usize
+  requires length <= 536870888
+  requires offset <= length
+  requires size <= 2000
+  ensures result <= length
+  ensures result <= offset + size
+  ensures result >= offset
+  ensures length < offset + size ==> result == length
+  ensures length >= offset + size ==> result == offset + size
+{
+  let proposed: usize = offset + size;
+  return if length < proposed { length } else { proposed };
+}
