@@ -1,0 +1,18 @@
+pub fn is_busy(status: str, has_compacting: bool, compacting: bool) -> bool
+  ensures result == (string_eq(status, "running") || string_eq(status, "waiting-approval") || string_eq(status, "stopping") || (has_compacting && compacting))
+{
+    return string_eq(status, "running") || string_eq(status, "waiting-approval") || string_eq(status, "stopping")
+        || (has_compacting && compacting);
+}
+
+pub fn is_working(status: str, has_compacting: bool, compacting: bool, has_delegating: bool, delegating: f64) -> bool
+  ensures result == (is_busy(status, has_compacting, compacting) || (has_delegating && delegating != 0.0 && !f64_is_nan(delegating)))
+{
+    return is_busy(status, has_compacting, compacting) || (has_delegating && delegating != 0.0 && !f64_is_nan(delegating));
+}
+
+pub fn is_row_working(status: str, has_compacting: bool, compacting: bool, has_delegating: bool, delegating: f64) -> bool
+  ensures result == ((is_busy(status, has_compacting, compacting) || (has_delegating && delegating != 0.0 && !f64_is_nan(delegating))) && !string_eq(status, "waiting-approval"))
+{
+    return is_working(status, has_compacting, compacting, has_delegating, delegating) && !string_eq(status, "waiting-approval");
+}
