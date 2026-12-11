@@ -1,53 +1,61 @@
-"""LMAP-BI runner: generated cases (boundaries + random) judged by Node on the Lair source at a82308fe
+"""LMAP-BI runner: generated cases (boundaries + random) judged by Node on the Lair source at fc7754176
 (src/backend/runtime-log.ts whole, with the keyredact / diagredact pieces of its two callees), hand Rust and Pruv
 compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; a structure check; a perf cell (M/L)
-against hand. Params are str / Vec<String> / bool / i64; results String / str / bool / i64.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
+against hand. Host options are Option<String>; counts and positions are usize. The wire stays in the harness.
+usage: run.py [--only cases|mutants|perf|structure] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]
           [--no-verify] [--mutants a:b]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, hashlib, importlib.util, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, random, re, statistics, subprocess, tempfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
-WORK = HERE / 'work'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = 'a82308fe'
+LAIR_COMMIT = 'fc77541762ba81e87b48a98e6652b2d1523e753c'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'perf', 'structure'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=4000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--cells', default='M,L', help='perf cells: M (300 B line, 1 message) and L (1 MB text, 10,000 messages)')
 ap.add_argument('--lair-copy', help='a folder holding the three src/backend files at LAIR_COMMIT (lanes without the Lair repo)')
 ap.add_argument('--mutants', help='a slice a:b of MUTANTS')
+ap.add_argument('--backend', choices=['rust', 'llvm'], action='append')
 ap.add_argument('--no-verify', action='store_true', help='pass --no-verify to pruvc')
 args = ap.parse_args()
 
-WORK.mkdir(exist_ok=True)
+if args.only in (None, 'perf') and args.rounds < 5:
+    ap.error('smoke requires five or more alternating rounds')
+temp = tempfile.TemporaryDirectory(prefix='aecd_logline_')
+WORK = Path(temp.name)
 g, run = c.configure(WORK)
+PAIRS = [(engine, backend) for engine, backend in c.PAIRS if not args.backend or backend in args.backend]
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/logline.rs'
 
 # ---------------------------------------------------------------- the lair copy
 LOG = 'src/backend/runtime-log.ts'
 PROV = 'src/backend/provider-accounts.ts'
 DIAG = 'src/backend/diagnostics.ts'
-# runtime-log.ts: the whole file (lines 1-74), asserted by line count and sha256 of the text; the two import lines are
-# then pointed at the callee copies (Node needs the `.ts` suffix; the copies hold only the judged pieces).
-LOG_LINES, LOG_SHA = 74, '08cb980e18a9d2ba'
-IMPORTS = ("import { redact } from './diagnostics';\nimport { redactProviderKeys } from './provider-accounts';",
-           "import { redact, setHome } from './diagnostics.ts';\nimport { redactProviderKeys, setKeys } from './provider.ts';")
-LOG_EXPORTS = 'export { EXPECTED_REFUSALS, setHome, setKeys };'
-# provider-accounts.ts: the ranges bench/l3/keyredact judges (number, first line, sha256 prefix), and its glue
+LOG_RANGES = [
+    (1, 74, '7869a77eded11fff3494b042e14d7c5608f7555477df1c35dd79546e03fab14b'),
+]
 PROV_RANGES = [
-    (15, 16, '401869718bf376a6', '/** 공통 가림 등록부에 넣을 수 있는 값 길이(OAuth 토큰·MCP 비밀). */'),
-    (27, 27, '4bca5ed072db02f7', "export const REDACTED = '<redacted>';"),
-    (171, 186, 'a47ce6df4592547d', '/** 이 프로세스가 한 번이라도 받은 키(8자 이상). 바뀌거나 지워져도 앱이 끝날 때까지 가린다. 디스크에 쓰지 않는다. */'),
-    (210, 216, 'f1ce1dc04bdb77a8', '/**'),
-    (238, 330, 'bf3c25a568c697c7', '/** 메모리에 든 연결 계정 키(8자 이상)를 글자 그대로 "<redacted>"로 바꾼다. 패턴 가림보다 앞에 건다(논쟁 1). */'),
+    (15, 16, '38fb5824cdabdd5ade7d7161ae165b4126a81de02e8d5255d1cfbd1c9ef156ab'),
+    (27, 27, 'd19d71ae39058f7c754042f4b1fb1170bdeb6841284de1f8f64554008e338fa4'),
+    (171, 186, '3c6608c20884164cdbcab9d08027267e7bdd19f0962557f59cb9742c23e569ec'),
+    (212, 218, 'b43810f8427b53d4ab876dc898c696dba1e8c0b218023074089c9fc24a8982c6'),
+    (248, 340, 'd03682c4f3f95ee6be812d7c040f180ecda79fbb1e0b2c259e4b3e28e26a07f2'),
+]
+DIAG_RANGES = [
+    (11, 14, 'ea911a75e92f4de0548f344c82473fc3ef8770b9bd4a6544f4fe33f292973494'),
+    (47, 47, 'd478547d4dc5d6980b0d74f881926c7ada2adbd49d32f8dfbc2e25518d9ed159'),
+    (249, 280, 'ce6809bf19ac9a5699564a34338ed7a6404d0ca0ea969a20d84310673488d672'),
 ]
 PROV_GLUE = '''const tablesOf = (form: string) => ({ fail: failureTable(form) });
 export function setKeys(keys: string[], escaped: string[]): void {
@@ -55,24 +63,9 @@ export function setKeys(keys: string[], escaped: string[]): void {
   for (const k of keys) everKeys.add(k);
   for (const e of escaped) everKeysEscaped.add(e);
 }'''
-# diagnostics.ts: the ranges asserted here (LMAP-AZ ranges at a82308fe: the marks, `Redactions`, `redact` with its doc
-# comment; (first, last, sha256 of the lines joined by '\n')), and a `homedir` stand-in: `redact(text)` is called with one
-# arg, so the default `home = homedir()` is evaluated here.
-DIAG_RANGES = [
-    (11, 14, 'ea911a75e92f4de0548f344c82473fc3ef8770b9bd4a6544f4fe33f292973494'),
-    (47, 47, 'd478547d4dc5d6980b0d74f881926c7ada2adbd49d32f8dfbc2e25518d9ed159'),
-    (249, 280, '5a63c13347154dce21402a8ef8e44fa01bf94ac5ac3288031cf0905b855bd4f5'),
-]
 DIAG_GLUE = '''let homeDir = '';
 function homedir(): string { return homeDir; }
 export function setHome(home: string): void { homeDir = home; }'''
-# spec1.ts: KD-1, `trim()` is ASCII 9..13 and 32. spec.ts: + KD-3, the cut keeps whole code points.
-TRIM = "replace(/^[\\t\\n\\v\\f\\r ]+|[\\t\\n\\v\\f\\r ]+$/g, '')"
-KD1 = ('.find(item => item.trim())?.trim() ??', f'.find(item => item.{TRIM})?.{TRIM} ??')
-KD3 = ('`${line.slice(0, maximum)}…`',
-       '`${line.slice(0, maximum - (maximum > 0 && /[\\uD800-\\uDBFF]/.test(line[maximum - 1]) ? 1 : 0))}…`')
-
-
 def source_text(path):
     if args.lair_copy:
         return (Path(args.lair_copy) / path).read_text()
@@ -80,45 +73,50 @@ def source_text(path):
                           check=True).stdout
 
 
+def ranges(path, source, manifest):
+    lines = source.splitlines()
+    parts = []
+    for first, last, digest in manifest:
+        part = '\n'.join(lines[first - 1:last])
+        actual = hashlib.sha256(part.encode()).hexdigest()
+        if actual != digest:
+            raise ValueError(f'{path}:{first}-{last}: expected {digest}, got {actual}')
+        parts.append(part)
+    return parts
+
+
+def edit(source, pattern, replacement, expected):
+    source, hits = re.subn(pattern, lambda _: replacement, source, flags=re.M)
+    if hits != expected:
+        raise ValueError(f'{pattern}: expected {expected} hits, got {hits}')
+    return source
+
+
 def lair_copy():
     dst = WORK / 'lair'
-    if dst.exists():
-        shutil.rmtree(dst)
-    dst.mkdir()
-    # runtime-log.ts
+    dst.mkdir(exist_ok=True)
     log = source_text(LOG)
-    lines = log.split('\n')
-    assert len(lines) == LOG_LINES + 1 and lines[-1] == '', len(lines)
-    assert hashlib.sha256(log.encode()).hexdigest()[:16] == LOG_SHA, hashlib.sha256(log.encode()).hexdigest()[:16]
-    assert log.count(IMPORTS[0]) == 1
-    s = log.replace(IMPORTS[0], IMPORTS[1]) + '\n' + LOG_EXPORTS + '\n'
-    (dst / 'lair.ts').write_text(s)
-    for name, edits in (('spec1.ts', [KD1]), ('spec.ts', [KD1, KD3])):
-        t = s
-        for old, new in edits:
-            assert t.count(old) == 1, old
-            t = t.replace(old, new)
-        (dst / name).write_text(t)
-    # provider-accounts.ts
-    plines = source_text(PROV).split('\n')
-    parts = []
-    for a, b, h, first in PROV_RANGES:
-        w = '\n'.join(plines[a - 1:b])
-        assert plines[a - 1] == first, (a, plines[a - 1][:60])
-        assert hashlib.sha256((w + '\n').encode()).hexdigest()[:16] == h, (a, b)
-        parts.append(w)
-    (dst / 'provider.ts').write_text('\n'.join(parts) + '\n' + PROV_GLUE + '\n')
-    # diagnostics.ts
-    dlines = source_text(DIAG).split('\n')
-    pieces = []
-    for a, b, h in DIAG_RANGES:
-        w = '\n'.join(dlines[a - 1:b])
-        assert hashlib.sha256(w.encode()).hexdigest() == h, (DIAG, a, b)
-        pieces.append(w)
-    (dst / 'diagnostics.ts').write_text('\n\n'.join(pieces) + '\n\n' + DIAG_GLUE + '\n')
-    print(f'source: {LAIR_COMMIT} {LOG} {LOG_LINES} lines (sha256 {LOG_SHA}); {PROV} '
-          f'{sum(b - a + 1 for a, b, _, _ in PROV_RANGES)} lines in {len(PROV_RANGES)} ranges; {DIAG} '
-          f'{sum(b - a + 1 for a, b, _ in DIAG_RANGES)} lines in {len(pieces)} ranges')
+    if len(log.splitlines()) != 74 or not log.endswith('\n'):
+        raise ValueError(f'{LOG}: expected 74 lines with final LF')
+    (log,) = ranges(LOG, log, LOG_RANGES)
+    log = edit(log, r"^import\s+\{\s*redact\s*\}\s+from\s+['\"]\./diagnostics['\"];$",
+               "import { redact, setHome } from './diagnostics.ts';", 1)
+    log = edit(log, r"^import\s+\{\s*redactProviderKeys\s*\}\s+from\s+['\"]\./provider-accounts['\"];$",
+               "import { redactProviderKeys, setKeys } from './provider.ts';", 1)
+    log += '\nexport { EXPECTED_REFUSALS, setHome, setKeys };\n'
+    (dst / 'lair.ts').write_text(log)
+    # KD-1: ASCII trim. KD-3: keep the whole code point at the UTF-16 cut.
+    ascii_trim = edit(log, r'\.trim\(\)', r".replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '')", 2)
+    (dst / 'spec1.ts').write_text(ascii_trim)
+    whole_point = edit(ascii_trim, r'\bline\.slice\(\s*0\s*,\s*maximum\s*\)',
+                       r'line.slice(0, maximum - (maximum > 0 && /[\uD800-\uDBFF]/.test(line[maximum - 1]) ? 1 : 0))', 1)
+    (dst / 'spec.ts').write_text(whole_point)
+    for name, path, manifest, glue in (
+        ('provider.ts', PROV, PROV_RANGES, PROV_GLUE),
+        ('diagnostics.ts', DIAG, DIAG_RANGES, DIAG_GLUE),
+    ):
+        (dst / name).write_text('\n\n'.join([*ranges(path, source_text(path), manifest), glue]) + '\n')
+    print(f'source: {LAIR_COMMIT[:9]}, {len(LOG_RANGES) + len(PROV_RANGES) + len(DIAG_RANGES)} verified ranges')
     return dst
 
 
@@ -255,6 +253,35 @@ def gen_cases():
     return cases
 
 
+def fixed_cases():
+    pairs = [
+        ('\n \t\n Cookie: demo-value ', (), 'Cookie: <redacted>'),
+        (' SeT-CoOkIe:\t ', (), 'SeT-CoOkIe:<redacted>'),
+        ('\nSeT-CoOkIe:\tdemo-value', (), 'SeT-CoOkIe:\t<redacted>'),
+        ('x-cookie: demo-value', (), 'x-cookie: demo-value'),
+        ('first\nCookie: demo-value', (), 'first'),
+        ('Cookie: demo-key', ('demo-key',), 'Cookie: <redacted>'),
+        ('Cookie: demo-key', ('Cookie: demo-key',), '<redacted>'),
+    ]
+    notice = '실행부 알림 · '
+    for text, keys, expected in pairs:
+        yield {**l_case(text, keys=keys), 'expected': expected}
+        yield {**l_case(text, keys=keys, p='N'), 'expected': notice + expected}
+    replacement = 'Cookie: <redacted>'
+    for maximum in (17, 18, 19):
+        expected = replacement[:maximum] + '…' if len(replacement) > maximum else replacement
+        yield {**l_case('Cookie: ' + 'a' * 32, maximum), 'expected': expected}
+    for padding in (281, 282, 283):
+        prefix = ('a ' * ((padding - 1) // 2)).ljust(padding)
+        masked = prefix + replacement
+        expected = masked[:300] + '…' if len(masked) > 300 else masked
+        yield {**l_case(prefix + 'Cookie: ' + 'a' * 32, p='N'), 'expected': notice + expected}
+    for err, expected in [('U', replacement), ('T', '')]:
+        fields = {k: v for k, v in l_case('').items() if k in ('keys', 'escaped', 'home')}
+        yield {'p': 'F', 'kind': hx('send'), **err_fields(err, 'Cookie: demo-value'), **fields,
+               'expected': 'E|요청 처리 오류 · send · ' + expected}
+
+
 def harness_line(cs, host):
     p = cs['p']
     if p == 'L':
@@ -282,7 +309,7 @@ def manifest(root):
 OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 
 
-def build(backend, tag, root=None):
+def build(backend, tag, root=None, memory=False):
     root = root or ROOT
     out = WORK / tag
     out.mkdir(exist_ok=True)
@@ -292,21 +319,25 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'logline', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(os.environ.get('CLANG', 'clang'), sol['ll'],
+                                        REPO / 'pruvc/runtime.c', rustc=g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@OUTIMPL@', OUTIMPL if extra else ''))
-    exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
-    if p.returncode:
-        raise RuntimeError(p.stderr[-3000:])
-    return exe, None
+    base = [g.RUSTC, '-O', '--edition', '2021', str(harness)]
+    runners = [('runner', [])]
+    if memory:
+        runners.append(('memory', ['--cfg', 'alloc_stats']))
+    for name, options in runners:
+        p = subprocess.run([*base, *options, '-o', str(out / name), *extra], capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError(p.stderr[-3000:])
+    return out / 'runner', None
 
 
 def judged_cases():
-    cases = gen_cases()
+    historical, fixed = gen_cases(), list(fixed_cases())
+    cases = historical + fixed
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -321,7 +352,7 @@ def judged_cases():
     by_p = {}
     for cs in cases:
         by_p[cs['p']] = by_p.get(cs['p'], 0) + 1
-    print(f'judge: {len(cases)} cases {by_p}; kd column {kd}')
+    print(f'judge: {len(historical)} historical cases + {len(fixed)} fixed {by_p}; kd column {kd}')
     assert 'LS' not in kd, 'a spec result holds a lone surrogate'
     return cases, rows
 
@@ -358,7 +389,7 @@ def show(cs, out):
 
 def run_cases(cases, rows):
     failed = False
-    for _, backend in c.PAIRS:
+    for _, backend in PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
@@ -377,86 +408,175 @@ def run_cases(cases, rows):
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
 MUTANTS = [
-    ('table_entry', 'return "LAIR_NOTE_MISSING";', 'return "LAIR_NOTE_MISSNG";'),
+    ('table_entry', 'return Some(string_from("LAIR_NOTE_MISSING"));', 'return Some(string_from("LAIR_NOTE_MISSNG"));'),
     ('has_entry', 'if string_eq(code, "broad-scope-ai") {', 'if string_eq(code, "broad-scope-a") {'),
     ('head_no_underscore', '((m[i] >= 65 && m[i] <= 90) || m[i] == 95)', '(m[i] >= 65 && m[i] <= 90)'),
     ('head_space_end', '(i == len(m) || m[i] == 58)', '(i == len(m) || m[i] == 58 || m[i] == 32)'),
-    ('code_unchecked', 'if has_code && is_expected(code) {', 'if has_code {'),
-    ('head_any_value', 'if is_error {\n    let head', 'if true {\n    let head'),
-    ('head_text_whole', 'string_from(subview(message, 0, lair_head(message)))', 'string_from(message)'),
+    ('code_unchecked', 'if is_expected(value) {', 'if true {'),
+    ('head_any_value', 'if is_error {\n    match lair_head', 'if true {\n    match lair_head'),
+    ('head_text_whole', 'return Some(string_from(head));', 'return Some(string_from(message));'),
     ('pending_text', 'string_from("receipt-pending")', 'string_from("receipt_pending")'),
     ('cut_astral_one', 'if n + 2 > maximum {', 'if n + 1 > maximum {'),
-    ('cut_at_equal', 'if units(line) <= maximum {', 'if units(line) < maximum {'),
+    ('cut_at_equal', 'if units_of(line) <= maximum {', 'if units_of(line) < maximum {'),
     ('ellipsis', 'out = string_push_str(move out, "…");', 'out = string_push_str(move out, "...");'),
-    ('first_line_empty', 'if lo < hi {\n      return (lo, hi);', 'if lo <= hi {\n      return (lo, hi);'),
+    ('first_line_empty', 'if lo < hi {\n      return Some(Line', 'if lo <= hi {\n      return Some(Line'),
     ('trim_space_only', 'while lo < e && is_ws(t[lo])', 'while lo < e && t[lo] == 32'),
     ('trim_no_tail', 'while hi > lo && is_ws(t[hi - 1])', 'while hi > lo && t[hi - 1] == 10'),
-    ('keys_unused', 'redact_provider_keys(subview(text, lo, hi), keys, escaped)', 'redact_provider_keys(subview(text, lo, hi), escaped, escaped)'),
-    ('no_redact', 'let line: String = redact_text(keyed, home);', 'let line: String = redact_text(keyed, "");'),
-    ('stack_flip', 'if has_stack {', 'if !has_stack {'),
+    ('keys_unused', 'redact_provider_keys(raw, keys, escaped)', 'redact_provider_keys(raw, escaped, escaped)'),
+    ('no_redact', 'let scanned: Redacted = redact(keyed, home);', 'let scanned: Redacted = redact(keyed, "");'),
+    ('stack_flip', 'Some(value) => { out = string_push_str(move out, value); }\n    None => {\n      let line',
+                   'None => {}\n    Some(value) => {\n      let line'),
     ('notice_mark', '"실행부 알림 · "', '"실행부 알림 - "'),
     ('refusal_mark', '"요청 거절 · "', '"요청 거절 ·"'),
     ('default_299', 'ensures result == 300\n{\n  return 300;', 'ensures result == 299\n{\n  return 299;'),
+    ('omit_cookie', 'replace_all(text, Rule::Cookie, home, inout c)', 'string_from(text)'),
+    ('cut_before_mask', '  let keyed: String = redact_provider_keys(raw, keys, escaped);',
+                        '  if units_of(raw) > maximum { return cut_line(raw, maximum); }\n'
+                        '  let keyed: String = redact_provider_keys(raw, keys, escaped);'),
 ]
 
 
 def run_mutants(cases, rows):
     mdir = WORK / 'mutants'
     mdir.mkdir(exist_ok=True)
-    results = []
-    src = ROOT.read_text()
-    sel = MUTANTS
+    source = ROOT.read_text()
+    selected = MUTANTS
     if args.mutants:
         a, b = args.mutants.split(':')
-        sel = MUTANTS[int(a or 0):int(b) if b else None]
-    for name, old, new in sel:
-        assert src.count(old) == 1, name
-        d = mdir / name
-        d.mkdir(exist_ok=True)
-        (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
-        if err:
-            code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else str(err)[:60]
-            status = f'rejected ({code})'
-        else:
-            res, rerr = compare(exe, cases, rows, lanes=('pruv',))
-            status = 'detected (runner failed)' if rerr else f'detected ({len(res)} cases)' if res else 'SURVIVED'
-        results.append({'mutant': name, 'status': status})
-        print(f'mutant {name}: {status}', flush=True)
-    (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    return any(r['status'] == 'SURVIVED' for r in results)
+        selected = MUTANTS[int(a or 0):int(b) if b else None]
+    failed = False
+    for name, old, new in selected:
+        assert source.count(old) == 1, name
+        root = mdir / name / 'root.pruv'
+        root.parent.mkdir(exist_ok=True)
+        root.write_text(source.replace(old, new))
+        for _, backend in PAIRS:
+            exe, err = build(backend, f'mut_{name}_{backend}', root)
+            if err:
+                proof = isinstance(err, list) and all(
+                    isinstance(e, dict) and e.get('stage') == 'verify' and e.get('code') != 'verify_unknown'
+                    for e in err
+                )
+                status = f'proof ({err[0]["code"]})' if proof else f'UNEXPECTED ({err})'
+                failed |= not proof
+            else:
+                diffs, rerr = compare(exe, cases, rows, lanes=('pruv',))
+                fixed = sum('expected' in cs for _, cs, _, _ in diffs or [])
+                status = f'RUNNER ERROR ({rerr})' if rerr else f'oracle ({len(diffs)} cases, {fixed} fixed)' if diffs else 'SURVIVED'
+                failed |= not diffs or (name in ('omit_cookie', 'cut_before_mask') and not fixed)
+            print(f'mutant rs/{backend} {name}: {status}', flush=True)
+    return failed
 
 
 # ---------------------------------------------------------------- perf
+def memory_sample(exe, cell, lane):
+    with subprocess.Popen([str(exe), 'perf', '1', cell, lane], stdout=subprocess.PIPE, text=True) as p:
+        output = p.stdout.read()
+        _, status, usage = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+        if p.returncode:
+            raise RuntimeError(f'memory runner failed for {cell}/{lane}: {p.returncode}')
+    allocations, peak, checksum = map(int, output.split())
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    return (allocations, peak, rss), checksum
+
+
 def run_perf():
-    for _, backend in c.PAIRS:
-        exe, err = build(backend, f'rs_{backend}')
+    failed = False
+    for _, backend in PAIRS:
+        exe, err = build(backend, f'rs_{backend}', memory=True)
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+            print(f'rs/{backend}: compile/verify failed: {err}')
+            failed = True
+            continue
+        machine = os.uname()
+        print(f'smoke machine {machine.sysname}/{machine.machine} {machine.nodename}, K={args.rounds}, '
+              f'load {os.getloadavg()}', flush=True)
         for cell in args.cells.split(','):
             p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=1800)
             if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per round over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} {n:<2} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                raise RuntimeError(f'rs/{backend}: perf failed {p.stderr[-500:]}')
+            rows = {j['lane']: j for j in map(json.loads, p.stdout.splitlines())}
+            for name in ('log', 'refusal'):
+                lanes = [f'{name}_hand', f'{name}_pruv']
+                samples = {lane: [] for lane in lanes}
+                checks = {rows[lane]['check'] for lane in lanes}
+                for i in range(args.rounds):
+                    for lane in lanes if i % 2 == 0 else reversed(lanes):
+                        sample, checksum = memory_sample(exe.with_name('memory'), cell, lane)
+                        checks.add(checksum)
+                        samples[lane].append(sample)
+                if len(checks) != 1:
+                    raise RuntimeError(f'rs/{backend} {name}-{cell}: checksum mismatch {checks}')
+                medians = [(rows[lane]['median_ns'], *map(statistics.median, zip(*samples[lane]))) for lane in lanes]
+                for metric, hand, pruv in zip(('ns', 'allocs', 'peak_bytes', 'rss_kib'), *medians):
+                    ratio = f'{pruv / hand:.6f}' if hand else '0/0' if not pruv else 'inf'
+                    print(f'smoke rs/{backend} {name}-{cell} {metric} hand {hand} pruv {pruv} ratio {ratio}')
+    return failed
 
 
 def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd)} in hand, '
-          + ('same names in the same order' if pv == hd else f'DIFFER {[(a, b) for a, b in zip(pv, hd) if a != b][:5]}'))
-    return pv != hd
+    def shapes(source, pruv=False):
+        source = re.sub(r"(?m)^ *//.*$|^\s*(?:requires|ensures|invariant|decreases)\b.*$", "", source)
+        sections = re.split(r"^(?:pub )?fn (\w+)\(", source, flags=re.M)[1:]
+        common = (r"\b(?:while|for)\b", r"\bif\b", r"\belse\b", r"\bmatch\b")
+        hand = (r"Vec::new\(", r"Vec::with_capacity\(", r"String::new\(", r"String::with_capacity\(",
+                r"\.push\((?!'\\0')", r"\.push_str\(", r"\.push\('\\0'\)|\.push_char\(", r"\.(?:to_string|to_owned)\(")
+        port = (r"vec_new::", r"vec_reserve::", r"string_new\(", r"string_with_capacity\(",
+                r"vec_push::", r"string_push_str\(", r"string_push_char\(", r"string_from\(")
+        operations = re.compile("|".join(f"({pattern})" for pattern in (*common, *(port if pruv else hand))))
+        result = []
+        for name, section in zip(sections[::2], sections[1::2]):
+            # Normalize equivalent syntax in the byte-checked canonical callees.
+            if name == "byte_units":
+                section = re.sub(r"\belse\b(?!\s+if)", "", section)
+            if name == "json_escaped" and not pruv:
+                section = section.replace(".push(", ".push_char(")
+            if name == "failure_table" and pruv:
+                section = section.replace("vec_new::<usize>()", "")
+            if name == "occurrence_runs" and not pruv:
+                section = re.sub(r"let Some\((?:first|next)\) = index_of\([^;]+?\) else", "match", section)
+            if name == "space_len" and pruv:
+                section = re.sub(r"if !three \{\s*return 0;\s*\}", "", section)
+            if name == "replace_all" and not pruv:
+                section = section.replace("let Some(hit) = match_at", "match match_at")
+            if name in diag_functions:
+                section = re.sub(r"\belse\b", "", section)
+            result.append((name, tuple(m.lastindex for m in operations.finditer(section))))
+        return result
+
+    def types(source):
+        return [
+            (kind, name, tuple(re.sub(r"^pub ", "", field.strip()) for field in body.split(",") if field.strip()))
+            for kind, name, body in re.findall(r"(?:pub )?(struct|enum) (\w+) \{([^{}]*)\}", source)
+        ]
+
+    failed = 0
+    for path, provider_sha, diag_sha in (
+        ('root.pruv', 'cd9475ac4c894291af7b4d9d3425a51b894a4749e203b2bf48178f799301b143', 'de119ecdf9801da6f4c8667ce1dab1377cd79babfea7a737d8df97231a778187'),
+        ('hand/logline.rs', '67ade213f6e2309bb595026a2dd2d32a83ba2b5647e5989a99da2636f96a22ff', '3a13c10963cefb88e215d754696ebc11a5887c7e08598382d240e3fd599a1a71'),
+    ):
+        text = (HERE / path).read_text()
+        provider = text.split('// Provider pieces from keyredact (Pruv f0d1bbed).\n', 1)[1]
+        provider, diag = provider.split('// Diagnostic pieces from diagredact (Pruv f0d1bbed).\n', 1)
+        diag = diag.split('// Runtime log pieces', 1)[0]
+        for label, source, digest in (('keyredact', provider, provider_sha), ('diagredact', diag, diag_sha)):
+            if hashlib.sha256(source.encode()).hexdigest() != digest:
+                print(f'structure: {path} {label} differs from pinned paired source')
+                failed += 1
+    diag_functions = set(re.findall(r'^(?:pub )?fn (\w+)', diag, re.M))
+    hand_source, pruv_source = HAND.read_text(), ROOT.read_text()
+    hd, pv = shapes(hand_source), shapes(pruv_source, pruv=True)
+    for a, b in zip(hd, pv):
+        if a != b:
+            print(f'structure mismatch: {a} != {b}')
+            failed += 1
+    if types(hand_source) != types(pruv_source) or len(hd) != len(pv):
+        print('structure: type or function inventory differs')
+        failed += 1
+    print(f'structure diff vs hand: {failed} ({len(hd)} hand functions, {len(pv)} Pruv functions, '
+          f'{len(types(hand_source))} types)')
+    return bool(failed)
 
 
 failed = check_structure()
@@ -466,6 +586,6 @@ if args.only in (None, 'cases', 'mutants'):
         failed |= run_cases(cases, rows)
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, rows)
-if args.only in (None, 'perf'):
-    run_perf()
+if args.only in (None, 'perf') and not failed:
+    failed |= run_perf()
 sys.exit(1 if failed else 0)

@@ -10,6 +10,58 @@ use std::hint::black_box;
 use std::io::{self, BufRead};
 use std::time::Instant;
 
+// Enabled only in the memory runner. LLVM links the runtime with PRUV_RUST_ALLOCATOR.
+#[cfg(alloc_stats)]
+mod memory {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    struct Counting;
+
+    pub static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+    pub static LIVE: AtomicUsize = AtomicUsize::new(0);
+    pub static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+    fn record(bytes: usize) {
+        ALLOCATIONS.fetch_add(1, Relaxed);
+        let live = LIVE.fetch_add(bytes, Relaxed) + bytes;
+        PEAK.fetch_max(live, Relaxed);
+    }
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let ptr = unsafe { System.alloc(layout) };
+            if !ptr.is_null() { record(layout.size()); }
+            ptr
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            LIVE.fetch_sub(layout.size(), Relaxed);
+            unsafe { System.dealloc(ptr, layout) };
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            let resized = unsafe { System.realloc(ptr, layout, size) };
+            if !resized.is_null() {
+                LIVE.fetch_sub(layout.size(), Relaxed);
+                record(size);
+            }
+            resized
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    pub fn measure(check: impl FnOnce() -> u64) {
+        let baseline = LIVE.load(Relaxed);
+        ALLOCATIONS.store(0, Relaxed);
+        PEAK.store(baseline, Relaxed);
+        let checksum = std::hint::black_box(check());
+        println!("{} {} {checksum}", ALLOCATIONS.load(Relaxed), PEAK.load(Relaxed) - baseline);
+    }
+}
+
 fn hex(text: &[u8]) -> String {
     if text.is_empty() { return "-".into(); }
     let mut out = String::new();
@@ -27,6 +79,7 @@ struct Input<'a>(std::str::SplitWhitespace<'a>);
 impl Input<'_> {
     fn word(&mut self) -> &str { self.0.next().unwrap() }
     fn int(&mut self) -> i64 { self.word().parse().unwrap() }
+    fn size(&mut self) -> usize { self.word().parse().unwrap() }
     fn flag(&mut self) -> bool { self.int() == 1 }
     fn bytes(&mut self) -> Vec<u8> {
         let word = self.word();
@@ -76,11 +129,20 @@ fn flags(input: &mut Input<'_>) -> Vec<bool> {
     input.ints().into_iter().map(|flag| flag == 1).collect()
 }
 
-macro_rules! bools {
-    (hand, $values:expr) => { $values };
-    (solution, $values:expr) => {{
-        let values = $values;
-        values
+macro_rules! gate_code {
+    ($port:ident, $gate:expr) => {{
+        use $port::Gate::*;
+        match $gate {
+            Accept => 0u64, FileLimit => 1, OtherTurn => 2, Foreign => 3, NotResult => 4,
+            Outside => 5, ImageSize => 6, TextSize => 7, Kind => 8, TotalLimit => 9,
+        }
+    }};
+}
+
+macro_rules! status_code {
+    ($port:ident, $status:expr) => {{
+        use $port::TurnStatus::*;
+        match $status { Included => 0, NotCompleted => 1, Limit => 2 }
     }};
 }
 
@@ -109,12 +171,19 @@ macro_rules! dispatch {
             "share_total_bytes" => p::share_total_bytes().to_string(),
             "share_path_prefix" => hex(p::share_path_prefix().as_bytes()),
             "share_link" => hex(p::share_link(&input.text(), &input.text(), &input.text()).note_bytes()),
-            "image_mime" => p::image_mime(&input.text()).to_string(),
+            "image_mime" => {
+                use p::ImageMime::*;
+                match p::image_mime(&input.text()) {
+                    Some(Png) => 1, Some(Jpeg) => 2, Some(Gif) => 3, Some(Webp) => 4, None => 0,
+                }.to_string()
+            }
             "pick_turns" => {
                 let wanted = input.texts();
-                let ids = input.texts();
-                let done = bools!($port, flags(&mut input));
-                numbers(p::pick_turns(&wanted, &ids, &done).as_slice())
+                let turns: Vec<_> = input.texts().into_iter().zip(flags(&mut input))
+                    .map(|(id, completed)| p::TurnInput { id, completed }).collect();
+                let values: Vec<_> = p::pick_turns(&wanted, &turns).iter()
+                    .flat_map(|row| [row.index as i64, status_code!(p, row.status)]).collect();
+                numbers(&values)
             }
             "base_name" => hex(p::base_name(&input.text()).note_bytes()),
             "base_names" => texts(&p::base_names(&input.texts())),
@@ -129,9 +198,14 @@ macro_rules! dispatch {
                 let home = input.text();
                 counts!(p::list_counts(&lines, &home))
             }
-            "redact_text" => hex(p::redact_text(&input.text(), &input.text()).note_bytes()),
-            "redact_counts" => counts!(p::redact_counts(&input.text(), &input.text())),
-            "prompt_counts" => counts!(p::prompt_counts(&input.text(), &input.text(), &input.text(), &input.text())),
+            "redact_text" => hex(p::redact(&input.text(), &input.text()).text.note_bytes()),
+            "redact_counts" => counts!(p::redact(&input.text(), &input.text()).redactions),
+            "prompt_counts" | "scan_prompt" => {
+                let show_text = $line.starts_with("scan_prompt ");
+                let scanned = p::scan_prompt(&input.text(), &input.text(), &input.text(), &input.text());
+                let counts = counts!(scanned.redactions);
+                if show_text { format!("{};{counts}", hex(scanned.text.note_bytes())) } else { counts }
+            }
             "has_report" => {
                 let (v, u, r) = (input.texts(), input.texts(), input.texts());
                 i64::from(p::has_report(&v, &u, &r)).to_string()
@@ -148,19 +222,26 @@ macro_rules! dispatch {
             "has_nul" => i64::from(p::has_nul(&input.bytes())).to_string(),
             "first_files" => {
                 let (ids, paths) = (input.texts(), input.texts());
-                numbers(p::first_files(&ids, &paths).as_slice())
+                let files: Vec<_> = ids.into_iter().zip(paths)
+                    .map(|(turn_id, path)| p::FileInput { turn_id, path }).collect();
+                numbers(&p::first_files(&files).into_iter().map(|index| index as i64).collect::<Vec<_>>())
             }
-            "find_turn" => p::find_turn(&input.texts(), &input.text()).to_string(),
+            "find_turn" => p::find_turn(&input.texts(), &input.text()).map_or(-1, |index| index as i64).to_string(),
             "in_result" => {
                 let (path, paths, changes) = (input.text(), input.texts(), input.texts());
-                let deleted = bools!($port, flags(&mut input));
-                let ck = input.texts();
-                let ck_deleted = bools!($port, flags(&mut input));
-                i64::from(p::in_result(&path, &paths, &changes, &deleted, &ck, &ck_deleted)).to_string()
+                let changes: Vec<_> = changes.into_iter().zip(flags(&mut input))
+                    .map(|(path, deleted)| p::FileChange { path, deleted }).collect();
+                let checkpoint: Vec<_> = input.texts().into_iter().zip(flags(&mut input))
+                    .map(|(path, deleted)| p::FileChange { path, deleted }).collect();
+                i64::from(p::in_result(&path, &paths, &changes, &checkpoint)).to_string()
             }
-            "pre_gate" => p::pre_gate(input.int(), input.int(), input.flag(), input.flag(), input.flag()).to_string(),
-            "body_gate" => p::body_gate(input.flag(), input.int(), input.flag(), input.flag()).to_string(),
-            "total_gate" => p::total_gate(input.int(), input.int(), input.int(), input.int()).to_string(),
+            "pre_gate" => {
+                let counted = input.size();
+                let index = usize::try_from(input.int()).ok();
+                gate_code!(p, p::pre_gate(counted, index, input.flag(), input.flag(), input.flag())).to_string()
+            }
+            "body_gate" => gate_code!(p, p::body_gate(input.flag(), input.size(), input.flag(), input.flag())).to_string(),
+            "total_gate" => gate_code!(p, p::total_gate(input.size(), input.size(), input.size(), input.size())).to_string(),
             op => panic!("unknown operation {op}"),
         };
         assert!(input.0.next().is_none());
@@ -171,13 +252,15 @@ macro_rules! dispatch {
 macro_rules! bench_lane {
     ($port:ident, $cell:expr, $rounds:expr, $ids:expr, $wanted:expr, $flags:expr) => {{
         use $port as p;
-        let done = bools!($port, $flags);
+        let turns: Vec<_> = $ids.iter().cloned().zip($flags)
+            .map(|(id, completed)| p::TurnInput { id, completed }).collect();
         let check = || {
             match black_box($cell) {
                 "pick_turns-L" => {
-                    let result = p::pick_turns(black_box($wanted), black_box($ids), black_box(&done));
-                    let result = result.as_slice();
-                    (result.len() as u64).wrapping_mul(31) ^ result.last().copied().unwrap_or(-1) as u64
+                    let rows = p::pick_turns(black_box($wanted), black_box(&turns));
+                    (rows.len() as u64).wrapping_mul(31) ^ rows.last().map_or(u64::MAX, |row| {
+                        (row.index as u64).wrapping_mul(3) + status_code!(p, row.status) as u64
+                    })
                 }
                 "report_text-M" | "report_text-L" => {
                     let lines = black_box($ids);
@@ -185,16 +268,21 @@ macro_rules! bench_lane {
                 }
                 "share_link" => checksum(p::share_link(black_box("https://lair///"), "id", "key").note_bytes()),
                 "file_gate" => {
-                    let (counted, index, foreign, in_result, spot) = black_box((19, 0, false, true, true));
+                    let (counted, index, foreign, in_result, spot) = black_box((19, Some(0), false, true, true));
                     let (image, bytes, nul, utf8) = black_box((false, 524288, false, true));
                     let (size, raw_size, grow, raw_grow) = black_box((8388607, 8388607, 1, 2));
-                    p::pre_gate(counted, index, foreign, in_result, spot) as u64
-                        + 10 * p::body_gate(image, bytes, nul, utf8) as u64
-                        + 100 * p::total_gate(size, raw_size, grow, raw_grow) as u64
+                    gate_code!(p, p::pre_gate(counted, index, foreign, in_result, spot))
+                        + 10 * gate_code!(p, p::body_gate(image, bytes, nul, utf8))
+                        + 100 * gate_code!(p, p::total_gate(size, raw_size, grow, raw_grow))
                 }
                 _ => panic!("unknown cell"),
             }
         };
+        #[cfg(alloc_stats)]
+        if std::env::args().nth(1).as_deref() == Some("mem") {
+            memory::measure(check);
+            return;
+        }
         let mut sum = 0u64;
         let start = Instant::now();
         for _ in 0..$rounds {
@@ -210,7 +298,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).is_some_and(|arg| arg == "bench") {
+    if args.get(1).is_some_and(|arg| arg == "bench" || arg == "mem") {
         let cell = args[3].as_str();
         let n = if cell.ends_with("-L") { 8192 } else { 128 };
         let ids: Vec<String> = (0..n).map(|i| format!("{}-{i:06}", "작업/😀/".repeat(10))).collect();

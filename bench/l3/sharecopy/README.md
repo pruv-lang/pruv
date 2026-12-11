@@ -1,8 +1,8 @@
 # Share copy
 
-Share-draft pieces from Lair commit `8bd72631`. The hand Rust implementation walks UTF-8 bytes with `u8` values and `usize` indexes. The host supplies the home directory and localized report headings.
+Share-draft pieces from Lair commit `fc7754176`. The hand Rust implementation walks UTF-8 bytes with `u8` values and `usize` indexes. The host supplies the home directory and localized report headings.
 
-| Piece | Lair source at `8bd72631` |
+| Piece | Lair source at `fc7754176` |
 | --- | --- |
 | `share_*_limit`, `share_*_bytes`, `share_path_prefix` | `src/shared/share-format.ts:10–21,43` |
 | `share_link` | `src/shared/share-format.ts:45–47` |
@@ -10,31 +10,31 @@ Share-draft pieces from Lair commit `8bd72631`. The hand Rust implementation wal
 | `pick_turns` | `src/backend/share-build.ts:105–121` |
 | `base_name`, `base_names` | `src/backend/share-build.ts:132` |
 | `add_counts` | `src/backend/share-build.ts:44–45,137–139,154,215` |
-| `mask_lines`, `list_counts`, `prompt_counts` | `src/backend/share-build.ts:52–55,129–147` |
+| `mask_lines`, `list_counts`, `scan_prompt` | `src/backend/share-build.ts:52–55,129–147` |
 | `has_report`, `report_counts`, `report_text` | `src/backend/share-build.ts:49,58–82,142` |
 | `has_nul` | `src/backend/share-build.ts:84–86` |
 | `first_files`, `find_turn`, `in_result` | `src/backend/share-build.ts:167–183` |
 | `pre_gate`, `body_gate`, `total_gate` | `src/backend/share-build.ts:176–186,204–212,222–224` |
-| `redact_text`, `redact_counts` | `src/backend/diagnostics.ts:12–14,253–280` |
+| `redact` | `src/backend/diagnostics.ts:12–14,253–280` |
 
-The callee `redact_text` / `redact_counts` / `redact` / `Redactions` and all its helpers are copied from bench/l3/diagredact as of Pruv 396c5c76 (LMAP-AZ form, Lair `5a1b2e62`); [diagredact](../diagredact/README.md) moved to `dc75b4738` in LMAP-AAB. The judge checks the diagnostics source at `8bd72631`.
+The [diagredact](../diagredact/README.md) pair from Pruv `f0d1bbed` supplies `redact -> Redacted`, including the cookie pass before the other rules. Its original Lair reference is `dc75b4738`. Share-build and share-format are byte-identical to their previous share oracle at `8bd72631`. The diagnostics range at `fc7754176` adds cookie masking at line 256.
 
 ## Host boundary
 
-The host owns the `buildShare` shell, `locate` and `read`, `extname` and lower-casing, strict UTF-8 decoding, `splitReply`, `asyncReplyDisplay`, `originLabel`, `wire` and `wireKo`, `JSON.stringify`, `Buffer.byteLength`, and envelope assembly. It raises `noTurns` when no turn row has code 0 and builds masked report text by passing the results of `mask_lines` into `report_text`.
+The host supplies ordered turns and files as typed collections. Turn rows carry the conversation index and `TurnStatus`. File deduplication returns ordered indexes, turn lookup returns `Option<usize>`, and gates return `Gate`. MIME lookup returns `Option<ImageMime>`. Only the harness translates these results to the historical case wire format.
 
-Turn rows alternate conversation indexes with codes 0 (included), 1 (unfinished), or 2 (limit). File gate codes are 0 (ok), 1 (file limit), 2 (other turn), 3 (foreign), 4 (outside result lists), 5 (outside folder), 6 (image size), 7 (text size), 8 (non-text), and 9 (total size). The host passes equal-length parallel vectors, precomputed sizes and growth in bytes, and nonnegative counts. The `base_name` result is owned on both sides to use the allowed String representation and work with both host ABIs. The static path prefix is borrowed in the builder. The generated Pruv host entry materializes the standalone prefix as a String.
+The host owns the `buildShare` shell, `locate` and `read`, `extname` and lower-casing, strict UTF-8 decoding, `splitReply`, `asyncReplyDisplay`, `originLabel`, `wire` and `wireKo`, `JSON.stringify`, `Buffer.byteLength`, and envelope assembly. Report helpers keep verified, unverified and remaining in that order. `scan_prompt` scans the prompt once, keeps its masked text and adds findings from the engine and model in source order. The static path prefix is borrowed in the link builder. The standalone Pruv host entry materializes it as a String.
 
 ## Known differences
 
 | ID | Lair | Port and judge |
 | --- | --- | --- |
-| KD-1 | An inherited image-table property such as `constructor` or `__proto__` is truthy. | Unknown extensions return 0. The judge uses `Object.hasOwn` for the specification result. |
+| KD-1 | An inherited image-table property such as `constructor` or `__proto__` is truthy. | Unknown extensions return None. The judge uses `Object.hasOwn` for the specification result. |
 | KD-2 | Findings use ordinary addition. | Each field saturates at 2^62. The judge applies that cap to the pinned addition using exact BigInt values for synthetic count boundaries. |
 
 ## Contracts and gaps
 
-Contracts pin constants, MIME literals, the complete gate ladders, trimmed link length, row shape and order, incomplete-turn codes, report presence, empty or non-empty report text, NUL presence, and the first matching turn. Size inputs to the total gate are bounded by 2^62−1 apiece so each addition fits an i64. The public entry requirements use scalar and vector-length checks. Per-element requirements would add the scans described by LMAPHW-P1 and LMAPGH-P1. The byte scan for NUL uses the same direct-loop approach as the LMAPHS-G1 family.
+Contracts pin constants, MIME literals, the complete gate ladders, trimmed link length, row shape and order, incomplete-turn status, report presence, empty or non-empty report text, NUL presence, and the first matching turn. Size inputs to the total gate are bounded by 2^62−1 apiece so each addition stays in the checked size range. The public entry requirements use scalar and vector-length checks. Per-element requirements would add the scans described by LMAPHW-P1 and LMAPGH-P1. The byte scan for NUL uses the same direct-loop approach as the LMAPHS-G1 family.
 
 | GAPS.md ID | Affected piece | How this port handles it (same shape in hand Rust) |
 | --- | --- | --- |
@@ -57,22 +57,28 @@ copy=$(mktemp -d "$PWD/.lair-copy.XXXXXX")
 trap 'rm -rf -- "$copy"' EXIT
 mkdir -p "$copy/src/backend" "$copy/src/shared"
 for path in src/backend/share-build.ts src/shared/share-format.ts src/backend/diagnostics.ts; do
-    git -C /Users/spica4345/Projects/lair show "8bd72631:$path" > "$copy/$path" || exit
+    git -C /Users/spica4345/Projects/lair show "fc7754176:$path" > "$copy/$path" || exit
 done
 export PRUVC_RS=/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc
 python3 run.py --only structure
 python3 run.py --lair-copy "$copy" --only cases
 python3 run.py --lair-copy "$copy" --only mutants
 # On Linux, with PRUVC_RS pointing to the local release compiler
-python3 run.py --lair-copy "$copy" --only perf --bench 3
+python3 run.py --lair-copy "$copy" --only perf --bench 5
 ```
 
-The Node judge asserts the pinned lines before evaluating the TypeScript snippets. It drives the original `buildShare` with host fakes for the pre/body/total ladders and observes the actual wire keys, sections, and findings. Body fixtures allocate buffers at and around both file size limits. Total fixtures inject serialization lengths. Case inputs include repeated turn IDs, unfinished turns after the limit, multibyte names, and synthetic redaction fixtures. Both backends run by default. Use `--backend` to select one or `--seed` and `--random` to change the generated cases. Mutants count as killed by a failed proof or a judge mismatch. Linux smoke timings compare checksums for `pick_turns-L`, `report_text-M`, `report_text-L`, `share_link`, and the combined `file_gate` cell. The timings are a smoke check only.
+The Node judge verifies the SHA-256 of each pinned range and reads the same verified file for its nested slices. It drives the original `buildShare` with host fakes for the pre/body/total ladders and observes the actual wire keys, sections, and findings. Body fixtures allocate buffers at and around both file size limits. Total fixtures inject serialization lengths. Case inputs include repeated turn IDs and file paths, empty and single-item selections, unfinished turns after the limit, and multibyte names. Fixed cookie cases check scanText and real buildShare draft outputs, including the masked prompt and all three findings. Both backends run by default. Use `--backend` to select one or `--seed` and `--random` to change the generated cases. Mutants count as killed by a failed proof or a judge mismatch. Linux smoke timings compare checksums for `pick_turns-L`, `report_text-M`, `report_text-L`, `share_link`, and the combined `file_gate` cell. The timings are a smoke check only.
 
-## Perf (PC Linux, REMEAS-7, K=5)
+## LMAP-AEC verification
+
+The PC Linux release compiler ran 1,452 historical cases and 21 new fixed cases through hand Rust, rs/rust and rs/llvm. Both backend comparisons had zero unexplained differences; KD-1 affected three cases and KD-2 affected one. Each backend killed 11/11 mutants, including the omitted cookie pass and the mutant that masks the prompt without counting it. The structure gate compared 69 paired functions and 13 types with zero differences.
+
+The smoke runner measures time separately from allocation count and peak heap. It also records max RSS for each memory process.
+
+## Historical smoke (previous scalar port, PC Linux, REMEAS-7)
 
 Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.2-3.8 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+median (min-max) of the per-run ratios. These measurements predate LMAP-AEC.
 
 | back end | cell | ratio | verdict |
 |---|---|---|---|

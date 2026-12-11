@@ -1,17 +1,20 @@
-// LMAP-AZ: Lair 5a1b2e62 src/backend/diagnostics.ts `redact` (253) and the constants REDACTED (12), EMAIL (13), HOME
-// (14) as fns (LMAPAL-G2), ported from hand/diagredact.rs with the same structure. `home` is a plain `str` (the
-// `homedir()` default stays on the host; at the boundary `home` is always a string, so no Option and no LMAPAS-G1).
-// Each global regex is a byte loop: `match_*` gives the match end (0: no match) and the end of the kept `$1` /
-// `$1$2` text; `replace_all` applies one rule left to right and counts its matches. `\b` and `/i` (no `u` flag) are
-// ASCII; `\s` is the exact JS set (`space_len`). The result `{text, redactions}` is two entries: `redact_text` and the
-// i64 record `redact_counts`. README.md has the rows.
+// LMAP-AZ / LMAP-AAB: Lair dc75b4738 src/backend/diagnostics.ts `redact` and the constants REDACTED, EMAIL, HOME as
+// fns (LMAPAL-G2), ported from hand/diagredact.rs with the same structure. `home` is a plain `str` (the `homedir()`
+// default stays on the host; at the boundary `home` is always a string, so no Option and no LMAPAS-G1).
+// Each global regex is a byte loop: `match_*` gives `Some` match end, or a `Hit` with the end of the kept `$1` /
+// `$1$2` text; `replace_all` applies one `Rule` left to right and counts its matches. `\b` and `/i` (no `u` flag) are
+// ASCII; `\s` is the exact JS set (`space_len`). The one entry `redact` gives `{ text, redactions }`; the counters are
+// i64 because the llvm back end refuses small-int fields next to a String field (LMAPUS-L1). README.md has the rows.
 
-// Texts the contracts take: shorter than this (each pass at most quadruples a text, see replace_all).
-pub const TEXT_LIMIT: i64 = 1073741824;
-// A pass's input stays shorter than this (128 * TEXT_LIMIT).
-pub const PASS_LIMIT: i64 = 137438953472;
-// Counters stay at most this (14 passes of at most PASS_LIMIT matches each, with room).
-pub const COUNT_LIMIT: i64 = 4398046511104;
+// Texts the contracts take: at most this long (a pass at most quadruples a text, see replace_all).
+pub const TEXT_LIMIT: usize = 1073741824;
+// A pass's input stays at most this long (512 * TEXT_LIMIT: the cookie, Bearer, query and name passes can each
+// quadruple and the email pass double).
+pub const PASS_LIMIT: usize = 549755813888;
+// The input of a rule that can grow the text (cookie, Bearer, query, name, email) stays at most this (half of it).
+pub const GROW_LIMIT: usize = 274877906944;
+// Counters stay at most this (16 passes of at most PASS_LIMIT matches each, with room).
+pub const COUNT_LIMIT: i64 = 17592186044416;
 
 // ---------------------------------------------------------------- diagnostics.ts constants
 pub fn redacted() -> String ! alloc
@@ -35,29 +38,45 @@ pub fn home_mark() -> String ! alloc
 // the TS `Redactions`: counts per kind
 pub struct Redactions { secrets: i64, emails: i64, paths: i64 }
 
+// the TS result `{ text, redactions }`
+pub struct Redacted { text: String, redactions: Redactions }
+
+// One replace pass of `redact`, in the TS order
+enum Rule { Cookie, Sk, Xai, Gh, Pat, Akia, Aiza, Jwt, Hex, Bearer, Query, Name, Email, Home, Users }
+
+// A match: its end, and the end of the kept text at its start (the start itself when nothing is kept)
+struct Hit { end: usize, keep: usize }
+
+// The ASCII classes: [A-Za-z0-9_-], [A-Za-z0-9], [A-Za-z0-9_], [0-9A-Z], [0-9a-f] with /i, [A-Za-z0-9._~+/=-],
+// [A-Za-z0-9_.-] (also `[\w.-]` and the home lookahead [A-Za-z0-9._-]), [A-Za-z0-9._%+-], [A-Za-z0-9.-], [A-Za-z]
+enum Class { Key, Alnum, Word, UpperDigit, Hex, Bearer, Name, Local, Domain, Alpha }
+
+// The negated classes with `\s`: [^&\s"'<>#], [^\s,;&"'], [^\\/\s"'`)]
+enum Rest { Query, Value, Segment }
+
 // ---------------------------------------------------------------- character classes (ASCII, as without the u flag)
-fn is_alpha(c: i64) -> bool
+fn is_alpha(c: u8) -> bool
   ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122))
 {
   return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 }
 
-fn is_digit(c: i64) -> bool
+fn is_digit(c: u8) -> bool
   ensures result == (c >= 48 && c <= 57)
 {
   return c >= 48 && c <= 57;
 }
 
 // \w: [A-Za-z0-9_]
-fn is_word(c: i64) -> bool
+fn is_word(c: u8) -> bool
   ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95)
 {
   return is_alpha(c) || is_digit(c) || c == 95;
 }
 
 // \b at `i`: the bytes before and at `i` differ in being word chars (a non-ASCII byte is not a word char)
-fn boundary(b: str, i: i64) -> bool
-  requires 0 <= i && i <= len(b)
+fn boundary(b: str, i: usize) -> bool
+  requires i <= len(b)
 {
   let before: bool = i > 0 && is_word(b[i - 1]);
   let at: bool = i < len(b) && is_word(b[i]);
@@ -66,15 +85,15 @@ fn boundary(b: str, i: i64) -> bool
 
 // The JS `\s` char starting at `k` (U+0009-000D, U+0020, U+00A0, U+1680, U+2000-200A, U+2028, U+2029, U+202F,
 // U+205F, U+3000, U+FEFF): its UTF-8 length, 0 if none.
-fn space_len(b: str, k: i64) -> i64
-  requires 0 <= k && k < len(b)
-  ensures 0 <= result && result <= 3 && k + result <= len(b)
+fn space_len(b: str, k: usize) -> usize
+  requires k < len(b)
+  ensures result <= 3 && k + result <= len(b)
   ensures result == 1 ==> b[k] < 128
   ensures result >= 2 ==> b[k] >= 192
-  ensures result > 0 ==> is_char_boundary(b, k + result)
+  ensures result > 0 ==> is_char_boundary(b, i64(k + result))
 {
-  let n: i64 = len(b);
-  let c: i64 = b[k];
+  let n: usize = len(b);
+  let c: u8 = b[k];
   if c == 32 || (c >= 9 && c <= 13) {
     return 1;
   }
@@ -84,8 +103,8 @@ fn space_len(b: str, k: i64) -> i64
   if k + 2 >= n {
     return 0;
   }
-  let c1: i64 = b[k + 1];
-  let c2: i64 = b[k + 2];
+  let c1: u8 = b[k + 1];
+  let c2: u8 = b[k + 2];
   let mut three: bool = false;
   if c == 225 && c1 == 154 && c2 == 128 {
     three = true;
@@ -105,16 +124,16 @@ fn space_len(b: str, k: i64) -> i64
 }
 
 // `\s*` from `k`: the end of the run of JS white space
-fn skip_space(b: str, k: i64) -> i64
-  requires 0 <= k && k <= len(b) && is_char_boundary(b, k)
-  ensures k <= result && result <= len(b) && is_char_boundary(b, result)
+fn skip_space(b: str, k: usize) -> usize
+  requires k <= len(b) && is_char_boundary(b, i64(k))
+  ensures k <= result && result <= len(b) && is_char_boundary(b, i64(result))
 {
-  let mut p: i64 = k;
+  let mut p: usize = k;
   while p < len(b)
-    invariant k <= p && p <= len(b) && is_char_boundary(b, p)
+    invariant k <= p && p <= len(b) && is_char_boundary(b, i64(p))
     decreases len(b) - p
   {
-    let s: i64 = space_len(b, p);
+    let s: usize = space_len(b, p);
     if s == 0 {
       break;
     }
@@ -123,51 +142,34 @@ fn skip_space(b: str, k: i64) -> i64
   return p;
 }
 
-// The ASCII classes, by number: 0 [A-Za-z0-9_-], 1 [A-Za-z0-9], 2 [A-Za-z0-9_], 3 [0-9A-Z], 4 [0-9a-f] with /i,
-// 5 [A-Za-z0-9._~+/=-], 6 [A-Za-z0-9_.-] (also the home lookahead [A-Za-z0-9._-]), 7 [A-Za-z0-9._%+-],
-// 8 [A-Za-z0-9.-], 9 [A-Za-z]
-fn in_class(c: i64, class: i64) -> bool
+fn in_class(c: u8, class: Class) -> bool
   ensures result ==> c < 128
-  ensures class == 6 ==> (result == (is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45))
+  ensures class == Class::Name ==> (result == (is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45))
 {
-  if class == 0 {
-    return is_alpha(c) || is_digit(c) || c == 95 || c == 45;
+  match class {
+    Class::Key => { return is_alpha(c) || is_digit(c) || c == 95 || c == 45; }
+    Class::Alnum => { return is_alpha(c) || is_digit(c); }
+    Class::Word => { return is_word(c); }
+    Class::UpperDigit => { return (c >= 65 && c <= 90) || is_digit(c); }
+    Class::Hex => { return is_digit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70); }
+    Class::Bearer => {
+      return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 126 || c == 43 || c == 47 || c == 61 || c == 45;
+    }
+    Class::Name => { return is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45; }
+    Class::Local => { return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 37 || c == 43 || c == 45; }
+    Class::Domain => { return is_alpha(c) || is_digit(c) || c == 46 || c == 45; }
+    Class::Alpha => { return is_alpha(c); }
   }
-  if class == 1 {
-    return is_alpha(c) || is_digit(c);
-  }
-  if class == 2 {
-    return is_word(c);
-  }
-  if class == 3 {
-    return (c >= 65 && c <= 90) || is_digit(c);
-  }
-  if class == 4 {
-    return is_digit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
-  }
-  if class == 5 {
-    return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 126 || c == 43 || c == 47 || c == 61 || c == 45;
-  }
-  if class == 6 {
-    return is_alpha(c) || is_digit(c) || c == 95 || c == 46 || c == 45;
-  }
-  if class == 7 {
-    return is_alpha(c) || is_digit(c) || c == 46 || c == 95 || c == 37 || c == 43 || c == 45;
-  }
-  if class == 8 {
-    return is_alpha(c) || is_digit(c) || c == 46 || c == 45;
-  }
-  return is_alpha(c);
 }
 
 // `[class]*` from `k` (greedy): the end of the run
-fn run_end(b: str, k: i64, class: i64) -> i64
-  requires 0 <= k && k <= len(b)
+fn run_end(b: str, k: usize, class: Class) -> usize
+  requires k <= len(b)
   ensures k <= result && result <= len(b)
   ensures result > k ==> b[result - 1] < 128
-  ensures k < len(b) && in_class(b[k], class) ==> result > k
+  ensures k < len(b) && in_class(u8(b[k]), class) ==> result > k
 {
-  let mut p: i64 = k;
+  let mut p: usize = k;
   while p < len(b) && in_class(b[p], class)
     invariant k <= p && p <= len(b)
     invariant p > k ==> b[p - 1] < 128
@@ -178,34 +180,31 @@ fn run_end(b: str, k: i64, class: i64) -> i64
   return p;
 }
 
-// The negated classes with `\s`, by number: 0 [^&\s"'<>#], 1 [^\s,;&"'], 2 [^\\/\s"'`)]. A non-ASCII char is in the
-// class unless it is JS white space.
-fn in_rest(b: str, k: i64, class: i64) -> bool
-  requires 0 <= k && k < len(b)
+// A non-ASCII char is in a negated class unless it is JS white space.
+fn in_rest(b: str, k: usize, class: Rest) -> bool
+  requires k < len(b)
   ensures !result ==> (b[k] < 128 || b[k] >= 192)
 {
-  let c: i64 = b[k];
+  let c: u8 = b[k];
   if c >= 128 {
     return space_len(b, k) == 0;
   }
   if c == 32 || (c >= 9 && c <= 13) || c == 34 || c == 39 {
     return false;
   }
-  if class == 0 {
-    return c != 38 && c != 60 && c != 62 && c != 35;
+  match class {
+    Rest::Query => { return c != 38 && c != 60 && c != 62 && c != 35; }
+    Rest::Value => { return c != 44 && c != 59 && c != 38; }
+    Rest::Segment => { return c != 92 && c != 47 && c != 96 && c != 41; }
   }
-  if class == 1 {
-    return c != 44 && c != 59 && c != 38;
-  }
-  return c != 92 && c != 47 && c != 96 && c != 41;
 }
 
 // `[^...]*` from `k` (greedy): the end of the run
-fn rest_end(b: str, k: i64, class: i64) -> i64
-  requires 0 <= k && k <= len(b)
-  ensures k <= result && result <= len(b) && is_char_boundary(b, result)
+fn rest_end(b: str, k: usize, class: Rest) -> usize
+  requires k <= len(b)
+  ensures k <= result && result <= len(b) && is_char_boundary(b, i64(result))
 {
-  let mut p: i64 = k;
+  let mut p: usize = k;
   while p < len(b) && in_rest(b, p, class)
     invariant k <= p && p <= len(b)
     decreases len(b) - p
@@ -216,23 +215,23 @@ fn rest_end(b: str, k: i64, class: i64) -> i64
 }
 
 // `w` (lowercase ASCII) at `at`, letters compared without case (/i)
-fn fold_at(b: str, at: i64, w: str) -> bool
-  requires 0 <= at && at <= len(b)
+fn fold_at(b: str, at: usize, w: str) -> bool
+  requires at <= len(b)
   requires forall q in 0..len(w): w[q] < 128
   ensures result ==> at + len(w) <= len(b)
-  ensures result ==> (forall q in at..at + len(w): b[q] < 128)
+  ensures result ==> (forall q in i64(at)..i64(at) + len(w): b[q] < 128)
 {
   if at + len(w) > len(b) {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(w)
-    invariant 0 <= k && k <= len(w)
-    invariant forall q in at..at + k: b[q] < 128
+    invariant k <= len(w)
+    invariant forall q in i64(at)..i64(at) + i64(k): b[q] < 128
     decreases len(w) - k
   {
-    let c: i64 = b[at + k];
-    let mut lower: i64 = c;
+    let c: u8 = b[at + k];
+    let mut lower: u8 = c;
     if c >= 65 && c <= 90 {
       lower = c + 32;
     }
@@ -245,202 +244,248 @@ fn fold_at(b: str, at: i64, w: str) -> bool
 }
 
 // `w` at `at`, exact
-fn same_at(b: str, at: i64, w: str) -> bool
-  requires 0 <= at && at <= len(b)
+fn same_at(b: str, at: usize, w: str) -> bool
+  requires at <= len(b)
   ensures result ==> at + len(w) <= len(b)
-  ensures result ==> (forall q in 0..len(w): b[at + q] == w[q])
+  ensures result ==> (forall q in 0..len(w): b[i64(at) + q] == w[q])
 {
-  return at + len(w) <= len(b) && eq_range(b, at, w, 0, len(w));
+  return at + len(w) <= len(b) && eq_range(b, i64(at), w, 0, len(w));
+}
+
+// ---------------------------------------------------------------- the cookie rule (first pass)
+// (?<![\w.-])((?:set-)?cookie:[ \t]*)[^\r\n]* with /i -> `$1REDACTED`: the rest of the line after the header name and
+// its blanks (it may be empty). With `set-` there but no `cookie:` after it, nothing else can match at `i`.
+fn match_cookie(b: str, i: usize) -> Option<Hit>
+  requires i < len(b)
+  ensures !is_some(result) || (b[i] < 128 && i + 7 <= some_val(result).keep && some_val(result).keep <= some_val(result).end)
+  ensures !is_some(result) || some_val(result).end <= len(b)
+  ensures !is_some(result) || (is_char_boundary(b, i64(some_val(result).keep)) && is_char_boundary(b, i64(some_val(result).end)))
+{
+  let c: i64 = i64(b[i]) | 32;
+  if c != 99 && c != 115 {
+    return None;
+  }
+  if i > 0 && in_class(b[i - 1], Class::Name) {
+    return None;
+  }
+  let mut word: usize = i;
+  if fold_at(b, i, "set-") {
+    word = i + 4;
+  }
+  if !fold_at(b, word, "cookie:") {
+    return None;
+  }
+  let mut keep: usize = word + 7;
+  while keep < len(b) && (b[keep] == 32 || b[keep] == 9)
+    invariant word + 7 <= keep && keep <= len(b) && b[keep - 1] < 128
+    decreases len(b) - keep
+  {
+    keep = keep + 1;
+  }
+  let mut end: usize = keep;
+  while end < len(b) && b[end] != 13 && b[end] != 10
+    invariant keep <= end && end <= len(b)
+    decreases len(b) - end
+  {
+    end = end + 1;
+  }
+  return Some(Hit { end: end, keep: keep });
 }
 
 // ---------------------------------------------------------------- the secret list (replacement REDACTED)
 // \b(?:sk|rk|pk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}: the optional prefix is made of class chars, so the
 // match is the whole class run after `sk-`, at least 16 long, with or without it
-fn match_sk(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_sk(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
-  let c: i64 = b[i];
+  let c: u8 = b[i];
   if (c != 115 && c != 114 && c != 112) || !same_at(b, i + 1, "k-") || !boundary(b, i) {
-    return 0;
+    return None;
   }
-  let e: i64 = run_end(b, i + 3, 0);
+  let e: usize = run_end(b, i + 3, Class::Key);
   if e - (i + 3) >= 16 {
-    return e;
+    return Some(e);
   }
-  return 0;
+  return None;
 }
 
 // \bxai-[A-Za-z0-9_-]{16,}
-fn match_xai(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_xai(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
   if b[i] != 120 || !same_at(b, i, "xai-") || !boundary(b, i) {
-    return 0;
+    return None;
   }
-  let e: i64 = run_end(b, i + 4, 0);
+  let e: usize = run_end(b, i + 4, Class::Key);
   if e - (i + 4) >= 16 {
-    return e;
+    return Some(e);
   }
-  return 0;
+  return None;
 }
 
 // \bgh[pousr]_[A-Za-z0-9]{20,}
-fn match_gh(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_gh(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
   if b[i] != 103 || !same_at(b, i, "gh") || i + 3 >= len(b) || !boundary(b, i) {
-    return 0;
+    return None;
   }
-  let c: i64 = b[i + 2];
+  let c: u8 = b[i + 2];
   if (c != 112 && c != 111 && c != 117 && c != 115 && c != 114) || b[i + 3] != 95 {
-    return 0;
+    return None;
   }
-  let e: i64 = run_end(b, i + 4, 1);
+  let e: usize = run_end(b, i + 4, Class::Alnum);
   if e - (i + 4) >= 20 {
-    return e;
+    return Some(e);
   }
-  return 0;
+  return None;
 }
 
 // \bgithub_pat_[A-Za-z0-9_]{20,}
-fn match_pat(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_pat(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
   if b[i] != 103 || !same_at(b, i, "github_pat_") || !boundary(b, i) {
-    return 0;
+    return None;
   }
-  let e: i64 = run_end(b, i + 11, 2);
+  let e: usize = run_end(b, i + 11, Class::Word);
   if e - (i + 11) >= 20 {
-    return e;
+    return Some(e);
   }
-  return 0;
+  return None;
 }
 
 // \bAKIA[0-9A-Z]{16}\b: exactly 16, then a word boundary
-fn match_akia(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_akia(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
   if b[i] != 65 || !same_at(b, i, "AKIA") || i + 20 > len(b) || !boundary(b, i) {
-    return 0;
+    return None;
   }
-  let mut k: i64 = i + 4;
+  let mut k: usize = i + 4;
   while k < i + 20
     invariant i + 4 <= k && k <= i + 20 && i + 20 <= len(b)
-    invariant forall q in i + 4..k: b[q] < 128
+    invariant forall q in i64(i) + 4..i64(k): b[q] < 128
     decreases i + 20 - k
   {
-    if !in_class(b[k], 3) {
-      return 0;
+    if !in_class(b[k], Class::UpperDigit) {
+      return None;
     }
     k = k + 1;
   }
   if boundary(b, i + 20) {
-    return i + 20;
+    return Some(i + 20);
   }
-  return 0;
+  return None;
 }
 
 // \bAIza[0-9A-Za-z_-]{30,}
-fn match_aiza(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_aiza(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
   if b[i] != 65 || !same_at(b, i, "AIza") || !boundary(b, i) {
-    return 0;
+    return None;
   }
-  let e: i64 = run_end(b, i + 4, 0);
+  let e: usize = run_end(b, i + 4, Class::Key);
   if e - (i + 4) >= 30 {
-    return e;
+    return Some(e);
   }
-  return 0;
+  return None;
 }
 
 // \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}: `.` is not a class char, so each run is maximal
-fn match_jwt(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_jwt(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
   if b[i] != 101 || !same_at(b, i, "eyJ") || !boundary(b, i) {
-    return 0;
+    return None;
   }
-  let e1: i64 = run_end(b, i + 3, 0);
+  let e1: usize = run_end(b, i + 3, Class::Key);
   if e1 - (i + 3) < 8 || e1 >= len(b) || b[e1] != 46 {
-    return 0;
+    return None;
   }
-  let e2: i64 = run_end(b, e1 + 1, 0);
+  let e2: usize = run_end(b, e1 + 1, Class::Key);
   if e2 - (e1 + 1) < 8 || e2 >= len(b) || b[e2] != 46 {
-    return 0;
+    return None;
   }
-  let e3: i64 = run_end(b, e2 + 1, 0);
+  let e3: usize = run_end(b, e2 + 1, Class::Key);
   if e3 - (e2 + 1) >= 8 {
-    return e3;
+    return Some(e3);
   }
-  return 0;
+  return None;
 }
 
 // \b[0-9a-f]{32,}\b with /i: a shorter run would end before a hex char (no boundary), so only the whole run counts
-fn match_hex(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 16 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_hex(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 16 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
-  if !in_class(b[i], 4) || !boundary(b, i) {
-    return 0;
+  if !in_class(b[i], Class::Hex) || !boundary(b, i) {
+    return None;
   }
-  let e: i64 = run_end(b, i, 4);
+  let e: usize = run_end(b, i, Class::Hex);
   if e - i >= 32 && boundary(b, e) {
-    return e;
+    return Some(e);
   }
-  return 0;
+  return None;
 }
 
 // ---------------------------------------------------------------- the rules with kept groups
 // \b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,} with /i -> `$1 REDACTED`; the class has no white space, so both runs
-// are maximal. Result (end, end of $1).
-fn match_bearer(b: str, i: i64) -> (i64, i64)
-  requires 0 <= i && i < len(b)
-  ensures result.0 == 0 || (b[i] < 128 && i + 5 <= result.1 && result.1 < result.0 && result.0 <= len(b))
-  ensures result.0 == 0 || (is_char_boundary(b, result.1) && b[result.0 - 1] < 128)
+// are maximal. The kept text is $1.
+fn match_bearer(b: str, i: usize) -> Option<Hit>
+  requires i < len(b)
+  ensures !is_some(result) || (b[i] < 128 && i + 5 <= some_val(result).keep && some_val(result).keep < some_val(result).end)
+  ensures !is_some(result) || (some_val(result).end <= len(b) && is_char_boundary(b, i64(some_val(result).keep)) && b[some_val(result).end - 1] < 128)
 {
-  if (b[i] | 32) != 98 || !boundary(b, i) {
-    return (0, 0);
+  if (i64(b[i]) | 32) != 98 || !boundary(b, i) {
+    return None;
   }
-  let mut g: i64 = 0;
-  if fold_at(b, i, "bearer") {
-    g = i + 6;
-  } else if fold_at(b, i, "basic") {
+  let mut g: usize = i + 6;
+  if !fold_at(b, i, "bearer") {
+    if !fold_at(b, i, "basic") {
+      return None;
+    }
     g = i + 5;
   }
-  if g == 0 {
-    return (0, 0);
-  }
-  let k: i64 = skip_space(b, g);
+  let k: usize = skip_space(b, g);
   if k == g {
-    return (0, 0);
+    return None;
   }
-  let e: i64 = run_end(b, k, 5);
+  let e: usize = run_end(b, k, Class::Bearer);
   if e - k >= 8 {
-    return (e, g);
+    return Some(Hit { end: e, keep: g });
   }
-  return (0, 0);
+  return None;
 }
 
 // ([?&](?:token|...|password)=)[^&\s"'<>#]+ with /i -> `$1REDACTED`: `$1` is the name with its `=` (one name at
-// most is followed by `=`, so the order of the tests does not matter). Result (end, end of $1).
-fn match_query(b: str, i: i64) -> (i64, i64)
-  requires 0 <= i && i < len(b)
-  ensures result.0 == 0 || (b[i] < 128 && i + 2 <= result.1 && result.1 < result.0 && result.0 <= len(b))
-  ensures result.0 == 0 || (is_char_boundary(b, result.1) && is_char_boundary(b, result.0))
+// most is followed by `=`, so the order of the tests does not matter). The kept text is $1.
+fn match_query(b: str, i: usize) -> Option<Hit>
+  requires i < len(b)
+  ensures !is_some(result) || (b[i] < 128 && i + 2 <= some_val(result).keep && some_val(result).keep < some_val(result).end)
+  ensures !is_some(result) || (some_val(result).end <= len(b) && is_char_boundary(b, i64(some_val(result).keep)) && is_char_boundary(b, i64(some_val(result).end)))
 {
   if b[i] != 63 && b[i] != 38 {
-    return (0, 0);
+    return None;
   }
-  let at: i64 = i + 1;
-  let mut g: i64 = 0;
+  let at: usize = i + 1;
+  let mut g: usize = at;
   if fold_at(b, at, "token=") {
     g = at + 6;
   } else if fold_at(b, at, "access_token=") {
@@ -467,33 +512,31 @@ fn match_query(b: str, i: i64) -> (i64, i64)
     g = at + 5;
   } else if fold_at(b, at, "password=") {
     g = at + 9;
+  } else {
+    return None;
   }
-  if g == 0 {
-    return (0, 0);
-  }
-  let e: i64 = rest_end(b, g, 0);
+  let e: usize = rest_end(b, g, Rest::Query);
   if e > g {
-    return (e, g);
+    return Some(Hit { end: e, keep: g });
   }
-  return (0, 0);
+  return None;
 }
 
 // One keyword of the name rule at `at`: token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key
-fn keyword_at(b: str, at: i64) -> bool
-  requires 0 <= at && at <= len(b)
+fn keyword_at(b: str, at: usize) -> bool
+  requires at <= len(b)
 {
   if fold_at(b, at, "token") || fold_at(b, at, "secret") || fold_at(b, at, "passwd") || fold_at(b, at, "password") {
     return true;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = at;
   if fold_at(b, at, "api") {
     k = at + 3;
   } else if fold_at(b, at, "access") {
     k = at + 6;
   } else if fold_at(b, at, "private") {
     k = at + 7;
-  }
-  if k == 0 {
+  } else {
     return false;
   }
   if k < len(b) && (b[k] == 95 || b[k] == 45) && fold_at(b, k + 1, "key") {
@@ -505,46 +548,41 @@ fn keyword_at(b: str, at: i64) -> bool
 // \b([A-Za-z0-9_.-]*(?:token|...)[A-Za-z0-9_.-]*)(\s*["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&"']+) with /i
 // -> `$1$2REDACTED`. The keyword chars are name chars and `:` `=` white space and quotes are not, so $1 is the whole
 // name run from `i` (whichever keyword the backtracking lands on), $2 starts at the run end, and every later part is
-// fixed by its first char. Result (end, end of $2).
-fn match_name(b: str, i: i64) -> (i64, i64)
-  requires 0 <= i && i < len(b)
-  ensures result.0 == 0 || (b[i] < 128 && i + 2 <= result.1 && result.1 < result.0 && result.0 <= len(b))
-  ensures result.0 == 0 || (is_char_boundary(b, result.1) && is_char_boundary(b, result.0))
+// fixed by its first char. The kept text is $1$2.
+fn match_name(b: str, i: usize) -> Option<Hit>
+  requires i < len(b)
+  ensures !is_some(result) || (b[i] < 128 && i + 2 <= some_val(result).keep && some_val(result).keep < some_val(result).end)
+  ensures !is_some(result) || (some_val(result).end <= len(b) && is_char_boundary(b, i64(some_val(result).keep)) && is_char_boundary(b, i64(some_val(result).end)))
 {
-  let n: i64 = len(b);
-  if !in_class(b[i], 6) || !boundary(b, i) {
-    return (0, 0);
+  let n: usize = len(b);
+  if !in_class(b[i], Class::Name) || !boundary(b, i) {
+    return None;
   }
-  let e1: i64 = run_end(b, i, 6);
-  let mut p: i64 = i;
-  let mut found: bool = false;
-  while p < e1
+  let e1: usize = run_end(b, i, Class::Name);
+  let mut p: usize = i;
+  while p < e1 && !keyword_at(b, p)
     invariant i <= p && p <= e1
     decreases e1 - p
   {
-    if keyword_at(b, p) {
-      found = true;
-      break;
-    }
     p = p + 1;
   }
-  if !found {
-    return (0, 0);
+  if p >= e1 {
+    return None;
   }
-  let mut k: i64 = skip_space(b, e1);
+  let mut k: usize = skip_space(b, e1);
   if k < n && (b[k] == 34 || b[k] == 39) {
     k = skip_space(b, k + 1);
   }
   if k >= n || (b[k] != 58 && b[k] != 61) {
-    return (0, 0);
+    return None;
   }
-  let g: i64 = skip_space(b, k + 1);
+  let g: usize = skip_space(b, k + 1);
   if g >= n {
-    return (0, 0);
+    return None;
   }
-  let c: i64 = b[g];
+  let c: u8 = b[g];
   if c == 34 || c == 39 {
-    let mut q: i64 = g + 1;
+    let mut q: usize = g + 1;
     while q < n && b[q] != c && b[q] != 10
       invariant g + 1 <= q && q <= n
       decreases n - q
@@ -552,208 +590,199 @@ fn match_name(b: str, i: i64) -> (i64, i64)
       q = q + 1;
     }
     if q < n && b[q] == c {
-      return (q + 1, g);
+      return Some(Hit { end: q + 1, keep: g });
     }
-    return (0, 0);
+    return None;
   }
-  let e: i64 = rest_end(b, g, 1);
+  let e: usize = rest_end(b, g, Rest::Value);
   if e > g {
-    return (e, g);
+    return Some(Hit { end: e, keep: g });
   }
-  return (0, 0);
+  return None;
 }
 
 // ---------------------------------------------------------------- email and paths
 // [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}: `@` ends the local run; the domain run gives back chars until a
 // `.` (not its first char) is followed by two letters or more (the last such `.` wins)
-fn match_email(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 4 <= result && result <= len(b) && b[i] < 128 && b[result - 1] < 128)
+fn match_email(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 4 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && b[some_val(result) - 1] < 128)
 {
-  let n: i64 = len(b);
-  if !in_class(b[i], 7) {
-    return 0;
+  let n: usize = len(b);
+  if !in_class(b[i], Class::Local) {
+    return None;
   }
-  let e1: i64 = run_end(b, i, 7);
+  let e1: usize = run_end(b, i, Class::Local);
   if e1 >= n || b[e1] != 64 {
-    return 0;
+    return None;
   }
-  let d: i64 = e1 + 1;
-  let de: i64 = run_end(b, d, 8);
-  let mut p: i64 = de;
+  let d: usize = e1 + 1;
+  let de: usize = run_end(b, d, Class::Domain);
+  let mut p: usize = de;
   while p > d + 1
     invariant d <= p && p <= de
     decreases p
   {
     p = p - 1;
     if b[p] == 46 {
-      let le: i64 = run_end(b, p + 1, 9);
+      let le: usize = run_end(b, p + 1, Class::Alpha);
       if le - (p + 1) >= 2 {
-        return le;
+        return Some(le);
       }
     }
   }
-  return 0;
+  return None;
 }
 
 // `home` (regex-escaped, so literal) followed by no [A-Za-z0-9._-]. The match is whole UTF-8 inside `b`, so both
 // ends are char boundaries; the `assert` only names the two texts so the prover takes their UTF-8 validity (R-6b-5a).
-fn match_home(b: str, i: i64, h: str) -> i64
-  requires 0 <= i && i < len(b) && len(h) > 0
-  ensures result == 0 || (i + len(h) == result && result <= len(b))
-  ensures result == 0 || (is_char_boundary(b, i) && is_char_boundary(b, result))
+fn match_home(b: str, i: usize, h: str) -> Option<usize>
+  requires i < len(b) && len(h) > 0
+  ensures !is_some(result) || (i + len(h) == some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (is_char_boundary(b, i64(i)) && is_char_boundary(b, i64(some_val(result))))
 {
-  let e: i64 = i + len(h);
-  if b[i] != h[0] || !same_at(b, i, h) {
-    return 0;
+  let e: usize = i + len(h);
+  if b[i] != u8(h[0]) || !same_at(b, i, h) {
+    return None;
   }
-  if e < len(b) && in_class(b[e], 6) {
-    return 0;
+  if e < len(b) && in_class(b[e], Class::Name) {
+    return None;
   }
   assert is_char_boundary(h, 0) && is_char_boundary(b, 0);
-  return e;
+  return Some(e);
 }
 
 // (?:\/Users|\/home|\b[A-Za-z]:\\Users)[\\/][^\\/\s"'`)]+
-fn match_users(b: str, i: i64) -> i64
-  requires 0 <= i && i < len(b)
-  ensures result == 0 || (i + 6 <= result && result <= len(b) && b[i] < 128 && is_char_boundary(b, result))
+fn match_users(b: str, i: usize) -> Option<usize>
+  requires i < len(b)
+  ensures !is_some(result) || (i + 6 <= some_val(result) && some_val(result) <= len(b))
+  ensures !is_some(result) || (b[i] < 128 && is_char_boundary(b, i64(some_val(result))))
 {
-  let n: i64 = len(b);
-  let c: i64 = b[i];
-  let mut k: i64 = 0;
-  if c == 47 {
-    if same_at(b, i, "/Users") {
-      k = i + 6;
-    } else if same_at(b, i, "/home") {
-      k = i + 5;
-    }
+  let n: usize = len(b);
+  let c: u8 = b[i];
+  let mut k: usize = i;
+  if c == 47 && same_at(b, i, "/Users") {
+    k = i + 6;
+  } else if c == 47 && same_at(b, i, "/home") {
+    k = i + 5;
   } else if is_alpha(c) && same_at(b, i + 1, ":\\Users") && boundary(b, i) {
     k = i + 8;
+  } else {
+    return None;
   }
-  if k == 0 || k >= n || (b[k] != 92 && b[k] != 47) {
-    return 0;
+  if k >= n || (b[k] != 92 && b[k] != 47) {
+    return None;
   }
-  let e: i64 = rest_end(b, k + 1, 2);
+  let e: usize = rest_end(b, k + 1, Rest::Segment);
   if e > k + 1 {
-    return e;
+    return Some(e);
   }
-  return 0;
+  return None;
 }
 
 // ---------------------------------------------------------------- the replace loop
-// The match of rule `kind` at `i`: 0-7 the secret list, 8 Bearer / Basic, 9 query, 10 name, 11 email, 12 home,
-// 13 user folders. Result (end, end of the kept text); end 0 is no match (a match is never empty).
-fn match_at(b: str, i: i64, kind: i64, home: str) -> (i64, i64)
-  requires 0 <= i && i < len(b) && 0 <= kind && kind <= 13 && (kind == 12 ==> len(home) > 0)
-  ensures result.0 == 0 || (i < result.0 && result.0 <= len(b) && i <= result.1 && result.1 <= result.0)
-  ensures result.0 == 0 || (is_char_boundary(b, i) && is_char_boundary(b, result.0) && is_char_boundary(b, result.1))
-  ensures result.0 == 0 || kind > 7 || result.0 - i >= 10
-  ensures result.0 == 0 || kind != 8 || result.1 - i >= 5
-  ensures result.0 == 0 || kind < 8 || kind > 10 || (result.1 - i >= 2 && result.1 < result.0)
-  ensures result.0 == 0 || kind != 11 || result.0 - i >= 4
-  ensures result.0 == 0 || kind != 13 || result.0 - i >= 6
+// A match with nothing kept
+fn whole(i: usize, end: Option<usize>) -> Option<Hit>
+  ensures is_some(result) == is_some(end)
+  ensures !is_some(result) || (some_val(result).end == some_val(end) && some_val(result).keep == i)
 {
-  if kind == 0 {
-    return (match_sk(b, i), i);
+  match end {
+    Some(e) => { return Some(Hit { end: e, keep: i }); }
+    None => { return None; }
   }
-  if kind == 1 {
-    return (match_xai(b, i), i);
+}
+
+// The match of `rule` at `i` (a match is never empty)
+fn match_at(b: str, i: usize, rule: Rule, home: str) -> Option<Hit>
+  requires i < len(b) && (rule == Rule::Home ==> len(home) > 0)
+  ensures !is_some(result) || (i < some_val(result).end && some_val(result).end <= len(b))
+  ensures !is_some(result) || (i <= some_val(result).keep && some_val(result).keep <= some_val(result).end)
+  ensures !is_some(result) || (is_char_boundary(b, i64(i)) && is_char_boundary(b, i64(some_val(result).end)) && is_char_boundary(b, i64(some_val(result).keep)))
+  ensures !is_some(result) || rule == Rule::Cookie || rule == Rule::Bearer || rule == Rule::Query || rule == Rule::Name || rule == Rule::Email || rule == Rule::Home || rule == Rule::Users || some_val(result).end - i >= 10
+  ensures !is_some(result) || rule != Rule::Cookie || some_val(result).keep - i >= 7
+  ensures !is_some(result) || rule != Rule::Bearer || some_val(result).keep - i >= 5
+  ensures !is_some(result) || (rule != Rule::Bearer && rule != Rule::Query && rule != Rule::Name) || (some_val(result).keep - i >= 2 && some_val(result).keep < some_val(result).end)
+  ensures !is_some(result) || rule != Rule::Email || some_val(result).end - i >= 4
+  ensures !is_some(result) || rule != Rule::Users || some_val(result).end - i >= 6
+{
+  match rule {
+    Rule::Cookie => { return match_cookie(b, i); }
+    Rule::Sk => { return whole(i, match_sk(b, i)); }
+    Rule::Xai => { return whole(i, match_xai(b, i)); }
+    Rule::Gh => { return whole(i, match_gh(b, i)); }
+    Rule::Pat => { return whole(i, match_pat(b, i)); }
+    Rule::Akia => { return whole(i, match_akia(b, i)); }
+    Rule::Aiza => { return whole(i, match_aiza(b, i)); }
+    Rule::Jwt => { return whole(i, match_jwt(b, i)); }
+    Rule::Hex => { return whole(i, match_hex(b, i)); }
+    Rule::Bearer => { return match_bearer(b, i); }
+    Rule::Query => { return match_query(b, i); }
+    Rule::Name => { return match_name(b, i); }
+    Rule::Email => { return whole(i, match_email(b, i)); }
+    Rule::Home => { return whole(i, match_home(b, i, home)); }
+    Rule::Users => { return whole(i, match_users(b, i)); }
   }
-  if kind == 2 {
-    return (match_gh(b, i), i);
-  }
-  if kind == 3 {
-    return (match_pat(b, i), i);
-  }
-  if kind == 4 {
-    return (match_akia(b, i), i);
-  }
-  if kind == 5 {
-    return (match_aiza(b, i), i);
-  }
-  if kind == 6 {
-    return (match_jwt(b, i), i);
-  }
-  if kind == 7 {
-    return (match_hex(b, i), i);
-  }
-  if kind == 8 {
-    return match_bearer(b, i);
-  }
-  if kind == 9 {
-    return match_query(b, i);
-  }
-  if kind == 10 {
-    return match_name(b, i);
-  }
-  if kind == 11 {
-    return (match_email(b, i), i);
-  }
-  if kind == 12 {
-    return (match_home(b, i, home), i);
-  }
-  return (match_users(b, i), i);
 }
 
 // value.replace(pattern, ...) with a global regex: every match from left to right, the search going on after it;
-// each match counts once in its kind's counter. A pass never grows the text more than 4 times (the kept-group rules
-// 8-10), twice for the email rule, and not at all for the others.
-fn replace_all(t: str, kind: i64, home: str, inout c: Redactions) -> String ! alloc
-  requires 0 <= kind && kind <= 13 && (kind == 12 ==> len(home) > 0) && len(t) <= PASS_LIMIT
+// each match counts once in its rule's counter. A pass never grows the text more than 4 times (the kept-group rules:
+// cookie, Bearer, query, name), twice for the email rule, and not at all for the others.
+fn replace_all(t: str, rule: Rule, home: str, inout c: Redactions) -> String ! alloc
+  requires (rule == Rule::Home ==> len(home) > 0) && len(t) <= PASS_LIMIT
+  requires (rule == Rule::Cookie || rule == Rule::Bearer || rule == Rule::Query || rule == Rule::Name || rule == Rule::Email) ==> len(t) <= GROW_LIMIT
   requires 0 <= c.secrets && c.secrets <= COUNT_LIMIT && 0 <= c.emails && c.emails <= COUNT_LIMIT
   requires 0 <= c.paths && c.paths <= COUNT_LIMIT
   ensures len(result) <= 4 * len(t)
-  ensures (kind <= 7 || kind >= 12) ==> len(result) <= len(t)
-  ensures kind == 11 ==> len(result) <= 2 * len(t)
-  ensures old(c.secrets) <= c.secrets && c.secrets <= old(c.secrets) + len(t)
-  ensures old(c.emails) <= c.emails && c.emails <= old(c.emails) + len(t)
-  ensures old(c.paths) <= c.paths && c.paths <= old(c.paths) + len(t)
+  ensures (rule != Rule::Cookie && rule != Rule::Bearer && rule != Rule::Query && rule != Rule::Name && rule != Rule::Email) ==> len(result) <= len(t)
+  ensures rule == Rule::Email ==> len(result) <= 2 * len(t)
+  ensures old(c.secrets) <= c.secrets && c.secrets <= old(c.secrets) + i64(len(t))
+  ensures old(c.emails) <= c.emails && c.emails <= old(c.emails) + i64(len(t))
+  ensures old(c.paths) <= c.paths && c.paths <= old(c.paths) + i64(len(t))
 {
   let mut out: String = string_with_capacity(len(t));
-  let mut count: i64 = 0;
-  let mut run: i64 = 0;
-  let mut i: i64 = 0;
+  let mut count: usize = 0;
+  let mut run: usize = 0;
+  let mut i: usize = 0;
   while i < len(t)
-    invariant 0 <= run && run <= i && i <= len(t) && is_char_boundary(t, run)
-    invariant 0 <= count && count <= run
+    invariant run <= i && i <= len(t) && is_char_boundary(t, i64(run))
+    invariant count <= run
     invariant len(out) <= 4 * run
-    invariant (kind <= 7 || kind >= 12) ==> len(out) <= run
-    invariant kind == 11 ==> len(out) <= 2 * run
+    invariant (rule != Rule::Cookie && rule != Rule::Bearer && rule != Rule::Query && rule != Rule::Name && rule != Rule::Email) ==> len(out) <= run
+    invariant rule == Rule::Email ==> len(out) <= 2 * run
     decreases len(t) - i
   {
-    let (e, keep): (i64, i64) = match_at(t, i, kind, home);
-    if e == 0 {
-      i = i + 1;
-      continue;
+    match match_at(t, i, rule, home) {
+      None => {
+        i = i + 1;
+      }
+      Some(hit) => {
+        out = string_push_str(move out, subview(t, i64(run), i64(i)));
+        match rule {
+          Rule::Cookie | Rule::Query | Rule::Name => {
+            out = string_push_str(move out, subview(t, i64(i), i64(hit.keep)));
+            out = string_push_str(move out, "<redacted>");
+          }
+          Rule::Bearer => {
+            out = string_push_str(move out, subview(t, i64(i), i64(hit.keep)));
+            out = string_push_str(move out, " <redacted>");
+          }
+          Rule::Email => { out = string_push_str(move out, "<email>"); }
+          Rule::Home => { out = string_push_str(move out, "~"); }
+          Rule::Users => { out = string_push_str(move out, "<home>"); }
+          _ => { out = string_push_str(move out, "<redacted>"); }
+        }
+        count = count + 1;
+        i = hit.end;
+        run = hit.end;
+      }
     }
-    out = string_push_str(move out, subview(t, run, i));
-    if kind <= 7 {
-      out = string_push_str(move out, "<redacted>");
-    } else if kind == 8 {
-      out = string_push_str(move out, subview(t, i, keep));
-      out = string_push_str(move out, " <redacted>");
-    } else if kind <= 10 {
-      out = string_push_str(move out, subview(t, i, keep));
-      out = string_push_str(move out, "<redacted>");
-    } else if kind == 11 {
-      out = string_push_str(move out, "<email>");
-    } else if kind == 12 {
-      out = string_push_str(move out, "~");
-    } else {
-      out = string_push_str(move out, "<home>");
-    }
-    count = count + 1;
-    i = e;
-    run = e;
   }
-  out = string_push_str(move out, subview(t, run, len(t)));
-  if kind <= 10 {
-    c.secrets = c.secrets + count;
-  } else if kind == 11 {
-    c.emails = c.emails + count;
-  } else {
-    c.paths = c.paths + count;
+  out = string_push_str(move out, subview(t, i64(run), len(t)));
+  match rule {
+    Rule::Email => { c.emails = c.emails + i64(count); }
+    Rule::Home | Rule::Users => { c.paths = c.paths + i64(count); }
+    _ => { c.secrets = c.secrets + i64(count); }
   }
   return move out;
 }
@@ -762,13 +791,13 @@ fn replace_all(t: str, kind: i64, home: str, inout c: Redactions) -> String ! al
 fn units_over_one(h: str) -> bool
   ensures result ==> len(h) > 0
 {
-  let mut units: i64 = 0;
-  let mut k: i64 = 0;
+  let mut units: usize = 0;
+  let mut k: usize = 0;
   while k < len(h)
-    invariant 0 <= k && k <= len(h) && 0 <= units && units <= 2 * k
+    invariant k <= len(h) && units <= 2 * k
     decreases len(h) - k
   {
-    let c: i64 = h[k];
+    let c: u8 = h[k];
     if c >= 240 {
       units = units + 2;
     } else if c < 128 || c >= 192 {
@@ -784,87 +813,87 @@ fn slash_home(h: str) -> String ! alloc
   ensures len(result) == len(h)
 {
   let mut out: String = string_with_capacity(len(h));
-  let mut run: i64 = 0;
-  let mut k: i64 = 0;
+  let mut run: usize = 0;
+  let mut k: usize = 0;
   while k < len(h)
-    invariant 0 <= run && run <= k && k <= len(h) && is_char_boundary(h, run) && len(out) == run
+    invariant run <= k && k <= len(h) && is_char_boundary(h, i64(run)) && len(out) == run
     decreases len(h) - k
   {
     if h[k] == 92 {
-      out = string_push_str(move out, subview(h, run, k));
+      out = string_push_str(move out, subview(h, i64(run), i64(k)));
       out = string_push_str(move out, "/");
       run = k + 1;
     }
     k = k + 1;
   }
-  out = string_push_str(move out, subview(h, run, len(h)));
+  out = string_push_str(move out, subview(h, i64(run), len(h)));
   return move out;
 }
 
 // The rules in the TS order. Homes: `new Set([home, home with \ -> /])`, length > 1, longest first; the two have
 // the same length (one byte each way), so the stable sort keeps `home` first and the slash form (when it differs) next.
-fn redact(text: str, home: str, inout c: Redactions) -> String ! alloc
-  requires len(text) <= TEXT_LIMIT && c.secrets == 0 && c.emails == 0 && c.paths == 0
-  ensures 0 <= c.secrets && 0 <= c.emails && 0 <= c.paths
+pub fn redact(text: str, home: str) -> Redacted ! alloc
+  requires len(text) <= TEXT_LIMIT
+  ensures 0 <= result.redactions.secrets && result.redactions.secrets <= COUNT_LIMIT
+  ensures 0 <= result.redactions.emails && result.redactions.emails <= COUNT_LIMIT
+  ensures 0 <= result.redactions.paths && result.redactions.paths <= COUNT_LIMIT
 {
-  let mut value: String = replace_all(text, 0, home, inout c);
-  value = replace_all(value, 1, home, inout c);
-  value = replace_all(value, 2, home, inout c);
-  value = replace_all(value, 3, home, inout c);
-  value = replace_all(value, 4, home, inout c);
-  value = replace_all(value, 5, home, inout c);
-  value = replace_all(value, 6, home, inout c);
-  value = replace_all(value, 7, home, inout c);
-  value = replace_all(value, 8, home, inout c);
-  value = replace_all(value, 9, home, inout c);
-  value = replace_all(value, 10, home, inout c);
-  value = replace_all(value, 11, home, inout c);
+  let mut c: Redactions = Redactions { secrets: 0, emails: 0, paths: 0 };
+  let mut value: String = replace_all(text, Rule::Cookie, home, inout c);
+  value = replace_all(value, Rule::Sk, home, inout c);
+  value = replace_all(value, Rule::Xai, home, inout c);
+  value = replace_all(value, Rule::Gh, home, inout c);
+  value = replace_all(value, Rule::Pat, home, inout c);
+  value = replace_all(value, Rule::Akia, home, inout c);
+  value = replace_all(value, Rule::Aiza, home, inout c);
+  value = replace_all(value, Rule::Jwt, home, inout c);
+  value = replace_all(value, Rule::Hex, home, inout c);
+  value = replace_all(value, Rule::Bearer, home, inout c);
+  value = replace_all(value, Rule::Query, home, inout c);
+  value = replace_all(value, Rule::Name, home, inout c);
+  value = replace_all(value, Rule::Email, home, inout c);
   if units_over_one(home) {
-    value = replace_all(value, 12, home, inout c);
+    value = replace_all(value, Rule::Home, home, inout c);
     let slash: String = slash_home(home);
     if !same_at(slash, 0, home) {
-      value = replace_all(value, 12, slash, inout c);
+      value = replace_all(value, Rule::Home, slash, inout c);
     }
   }
-  return replace_all(value, 13, home, inout c);
+  let out: String = replace_all(value, Rule::Users, home, inout c);
+  return Redacted { text: move out, redactions: c };
 }
 
-// redact(text, home).text
-pub fn redact_text(text: str, home: str) -> String ! alloc
-  requires len(text) <= TEXT_LIMIT
-{
-  let mut c: Redactions = Redactions { secrets: 0, emails: 0, paths: 0 };
-  return redact(text, home, inout c);
-}
+// Share draft pieces at Lair fc7754176.
+pub enum ImageMime { Png, Jpeg, Gif, Webp }
 
-// redact(text, home).redactions
-pub fn redact_counts(text: str, home: str) -> Redactions ! alloc
-  requires len(text) <= TEXT_LIMIT
-  ensures 0 <= result.secrets && 0 <= result.emails && 0 <= result.paths
-{
-  let mut c: Redactions = Redactions { secrets: 0, emails: 0, paths: 0 };
-  let out: String = redact(text, home, inout c);
-  return c;
-}
+pub struct TurnInput { id: String, completed: bool }
 
-// Share draft pieces from Lair 8bd72631.
-pub fn share_turn_limit() -> i64
+pub enum TurnStatus { Included, NotCompleted, Limit }
+
+pub struct TurnRow { index: usize, status: TurnStatus }
+
+pub struct FileInput { turn_id: String, path: String }
+pub struct FileChange { path: String, deleted: bool }
+
+pub enum Gate { Accept, FileLimit, OtherTurn, Foreign, NotResult, Outside, ImageSize, TextSize, Kind, TotalLimit }
+
+pub fn share_turn_limit() -> usize
   ensures result == 100
 { return 100; }
 
-pub fn share_file_limit() -> i64
+pub fn share_file_limit() -> usize
   ensures result == 20
 { return 20; }
 
-pub fn share_text_bytes() -> i64
+pub fn share_text_bytes() -> usize
   ensures result == 524288
 { return 524288; }
 
-pub fn share_image_bytes() -> i64
+pub fn share_image_bytes() -> usize
   ensures result == 2097152
 { return 2097152; }
 
-pub fn share_total_bytes() -> i64
+pub fn share_total_bytes() -> usize
   ensures result == 8388608
 { return 8388608; }
 
@@ -882,15 +911,15 @@ pub fn share_link(base: str, id: str, key: str) -> String ! alloc
   ensures len(result) > len(id) + len(key) + 15 ==> base[len(result) - len(id) - len(key) - 16] != 47
   ensures forall j in 0..len(base): j >= len(result) - len(id) - len(key) - 15 ==> base[j] == 47
 {
-    let mut end: i64 = len(base);
+    let mut end: usize = len(base);
     while end > 0 && base[end - 1] == 47
       invariant 0 <= end && end <= len(base)
-      invariant end == len(base) || is_char_boundary(base, end)
-      invariant forall j in end..len(base): base[j] == 47
+      invariant end == len(base) || is_char_boundary(base, i64(end))
+      invariant forall j in i64(end)..len(base): base[j] == 47
       decreases end
     { end = end - 1; }
-    let mut out: String = string_with_capacity(end + 15 + len(id) + len(key));
-    out = string_push_str(move out, subview(base, 0, end));
+    let mut out: String = string_with_capacity(i64(end) + 15 + len(id) + len(key));
+    out = string_push_str(move out, subview(base, 0, i64(end)));
     out = string_push_str(move out, share_path_prefix());
     out = string_push_str(move out, id);
     out = string_push_str(move out, "#k=");
@@ -898,62 +927,61 @@ pub fn share_link(base: str, id: str, key: str) -> String ! alloc
     return move out;
 }
 
-pub fn image_mime(ext: str) -> i64
-  ensures (result == 1) == string_eq(ext, "png")
-  ensures (result == 2) == (string_eq(ext, "jpg") || string_eq(ext, "jpeg"))
-  ensures (result == 3) == string_eq(ext, "gif")
-  ensures (result == 4) == string_eq(ext, "webp")
-  ensures 0 <= result && result <= 4
+pub fn image_mime(ext: str) -> Option<ImageMime>
+  ensures (is_some(result) && some_val(result) == ImageMime::Png) == string_eq(ext, "png")
+  ensures (is_some(result) && some_val(result) == ImageMime::Jpeg) == (string_eq(ext, "jpg") || string_eq(ext, "jpeg"))
+  ensures (is_some(result) && some_val(result) == ImageMime::Gif) == string_eq(ext, "gif")
+  ensures (is_some(result) && some_val(result) == ImageMime::Webp) == string_eq(ext, "webp")
+  ensures !is_some(result) == !(string_eq(ext, "png") || string_eq(ext, "jpg") || string_eq(ext, "jpeg") || string_eq(ext, "gif") || string_eq(ext, "webp"))
 {
-    if string_eq(ext, "png") { return 1; }
-    if string_eq(ext, "jpg") || string_eq(ext, "jpeg") { return 2; }
-    if string_eq(ext, "gif") { return 3; }
-    if string_eq(ext, "webp") { return 4; }
-    return 0;
+    if string_eq(ext, "png") { return Some(ImageMime::Png); }
+    if string_eq(ext, "jpg") || string_eq(ext, "jpeg") { return Some(ImageMime::Jpeg); }
+    if string_eq(ext, "gif") { return Some(ImageMime::Gif); }
+    if string_eq(ext, "webp") { return Some(ImageMime::Webp); }
+    return None;
 }
 
-pub fn pick_turns(wanted: Vec<String>, turn_ids: Vec<String>, completed: Vec<bool>) -> Vec<i64> ! alloc
-  requires len(turn_ids) == len(completed) && len(turn_ids) <= 549755813888
-  ensures len(result) % 2 == 0 && len(result) <= 2 * len(turn_ids)
-  ensures forall k in 0..len(result)/2: 0 <= result[2*k] && result[2*k] < len(turn_ids) && 0 <= result[2*k+1] && result[2*k+1] <= 2
-  ensures forall k in 0..len(result)/2: (result[2*k+1] == 1) == !completed[result[2*k]]
-  ensures forall k in 1..len(result)/2: result[2*k-2] < result[2*k]
+pub fn pick_turns(wanted: Vec<String>, turns: Vec<TurnInput>) -> Vec<TurnRow> ! alloc
+  ensures len(result) <= len(turns)
+  ensures forall k in 0..len(result): result[k].index < len(turns)
+  ensures forall k in 0..len(result): (0 <= i64(result[k].index) && i64(result[k].index) < len(turns)) ==> (result[k].status == TurnStatus::NotCompleted) == !turns[i64(result[k].index)].completed
+  ensures forall k in 1..len(result): result[k-1].index < result[k].index
   ensures len(wanted) == 0 ==> len(result) == 0
 {
     let mut selected: HashSet<ref str> = set_new::<ref str>();
-    let mut j: i64 = 0;
+    let mut j: usize = 0;
     while j < len(wanted)
-      invariant 0 <= j && j <= len(wanted) && len(selected) <= j
-      invariant forall k in 0..j: set_contains::<ref str>(selected, wanted[k])
-      invariant j == 0 ==> (forall k in 0..len(turn_ids): !set_contains::<ref str>(selected, turn_ids[k]))
+      invariant j <= len(wanted) && len(selected) <= j
+      invariant forall k in 0..i64(j): set_contains::<ref str>(selected, wanted[k])
+      invariant j == 0 ==> (forall k in 0..len(turns): !set_contains::<ref str>(selected, turns[k].id))
       decreases len(wanted) - j
     {
         let inserted: bool = set_insert::<ref str>(inout selected, vec_get::<String>(wanted, j));
         j = j + 1;
     }
-    let mut out: Vec<i64> = vec_new::<i64>();
-    let mut included: i64 = 0;
-    let mut i: i64 = 0;
-    while i < len(turn_ids)
-      invariant 0 <= i && i <= len(turn_ids) && 0 <= included && included <= 100 && included <= i
-      invariant len(out) % 2 == 0 && len(out) <= 2 * i
-      invariant forall k in 0..len(out)/2: 0 <= out[2*k] && out[2*k] < i && 0 <= out[2*k+1] && out[2*k+1] <= 2
-      invariant forall k in 0..len(out)/2: (out[2*k+1] == 1) == !completed[out[2*k]]
-      invariant forall k in 1..len(out)/2: out[2*k-2] < out[2*k]
-      invariant len(wanted) == 0 ==> (len(out) == 0 && (forall k in 0..len(turn_ids): !set_contains::<ref str>(selected, turn_ids[k])))
-      decreases len(turn_ids) - i
+    let mut out: Vec<TurnRow> = vec_new::<TurnRow>();
+    let mut included: usize = 0;
+    let mut i: usize = 0;
+    while i < len(turns)
+      invariant i <= len(turns) && included <= 100 && included <= i
+      invariant len(out) <= i
+      invariant forall k in 0..len(out): out[k].index < i
+      invariant forall k in 0..len(out): (0 <= i64(out[k].index) && i64(out[k].index) < len(turns)) ==> (out[k].status == TurnStatus::NotCompleted) == !turns[i64(out[k].index)].completed
+      invariant forall k in 1..len(out): out[k-1].index < out[k].index
+      invariant len(wanted) == 0 ==> (len(out) == 0 && (forall k in 0..len(turns): !set_contains::<ref str>(selected, turns[k].id)))
+      decreases len(turns) - i
     {
-        if set_contains::<ref str>(selected, vec_get::<String>(turn_ids, i)) {
-            let mut code: i64 = 0;
-            if !vec_get::<bool>(completed, i) {
-                code = 1;
+        let turn: ref TurnInput = vec_get::<TurnInput>(turns, i);
+        if set_contains::<ref str>(selected, turn.id) {
+            let mut status: TurnStatus = TurnStatus::Included;
+            if !turn.completed {
+                status = TurnStatus::NotCompleted;
             } else if included >= share_turn_limit() {
-                code = 2;
+                status = TurnStatus::Limit;
             } else {
                 included = included + 1;
             }
-            out = vec_push::<i64>(move out, i);
-            out = vec_push::<i64>(move out, code);
+            out = vec_push::<TurnRow>(move out, TurnRow { index: i, status: status });
         }
         i = i + 1;
     }
@@ -965,21 +993,21 @@ pub fn base_name(name: str) -> String ! alloc
   ensures len(name) > 0 ==> len(result) > 0
   ensures len(name) > 0 && (name[len(name)-1] == 47 || name[len(name)-1] == 92) ==> len(result) == len(name)
 {
-    let mut start: i64 = len(name);
+    let mut start: usize = len(name);
     while start > 0 && name[start-1] != 47 && name[start-1] != 92
       invariant 0 <= start && start <= len(name)
-      invariant forall j in start..len(name): name[j] != 47 && name[j] != 92
+      invariant forall j in i64(start)..len(name): name[j] != 47 && name[j] != 92
       decreases start
     { start = start - 1; }
     if start == len(name) { return string_from(name); }
-    return string_from(subview(name, start, len(name)));
+    return string_from(subview(name, i64(start), len(name)));
 }
 
 pub fn base_names(names: Vec<String>) -> Vec<String> ! alloc
   ensures len(result) == len(names)
 {
     let mut out: Vec<String> = vec_new::<String>();
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(names)
       invariant 0 <= i && i <= len(names) && len(out) == i
       decreases len(names) - i
@@ -1022,21 +1050,23 @@ pub fn add_counts(into: Redactions, more: Redactions) -> Redactions
 fn mask_line(line: str, home: str) -> String ! alloc
 {
     if len(line) > TEXT_LIMIT { return string_with_capacity(0); }
-    return redact_text(line, home);
+    let scanned: Redacted = redact(line, home);
+    return move scanned.text;
 }
 
 fn line_counts(line: str, home: str) -> Redactions ! alloc
   ensures 0 <= result.secrets && 0 <= result.emails && 0 <= result.paths
 {
     if len(line) > TEXT_LIMIT { return Redactions { secrets: 0, emails: 0, paths: 0 }; }
-    return redact_counts(line, home);
+    let scanned: Redacted = redact(line, home);
+    return scanned.redactions;
 }
 
 pub fn mask_lines(items: Vec<String>, home: str) -> Vec<String> ! alloc
   ensures len(result) == len(items)
 {
     let mut out: Vec<String> = vec_new::<String>();
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(items)
       invariant 0 <= i && i <= len(items) && len(out) == i
       decreases len(items) - i
@@ -1052,7 +1082,7 @@ pub fn list_counts(items: Vec<String>, home: str) -> Redactions ! alloc
   ensures len(items) == 0 ==> result.secrets == 0 && result.emails == 0 && result.paths == 0
 {
     let mut out: Redactions = Redactions { secrets: 0, emails: 0, paths: 0 };
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(items)
       invariant 0 <= i && i <= len(items)
       invariant 0 <= out.secrets && 0 <= out.emails && 0 <= out.paths
@@ -1065,12 +1095,16 @@ pub fn list_counts(items: Vec<String>, home: str) -> Redactions ! alloc
     return out;
 }
 
-pub fn prompt_counts(prompt: str, engine: str, model: str, home: str) -> Redactions ! alloc
+pub fn scan_prompt(prompt: str, engine: str, model: str, home: str) -> Redacted ! alloc
   requires len(prompt) <= TEXT_LIMIT && len(engine) <= TEXT_LIMIT && len(model) <= TEXT_LIMIT
-  ensures 0 <= result.secrets && 0 <= result.emails && 0 <= result.paths
+  ensures 0 <= result.redactions.secrets && 0 <= result.redactions.emails && 0 <= result.redactions.paths
 {
-    let extra: Redactions = add_counts(redact_counts(engine, home), redact_counts(model, home));
-    return add_counts(redact_counts(prompt, home), extra);
+    let mut scanned: Redacted = redact(prompt, home);
+    let engine_scan: Redacted = redact(engine, home);
+    let model_scan: Redacted = redact(model, home);
+    let extra: Redactions = add_counts(engine_scan.redactions, model_scan.redactions);
+    scanned.redactions = add_counts(scanned.redactions, extra);
+    return move scanned;
 }
 
 pub fn has_report(verified: Vec<String>, unverified: Vec<String>, remaining: Vec<String>) -> bool
@@ -1114,7 +1148,7 @@ fn append_report(take out: String, lines: Vec<String>, head: str, separator: boo
             if separator { builder = string_push_str(move builder, "\n\n"); }
             builder = string_push_str(move builder, head);
         }
-        let mut i: i64 = 0;
+        let mut i: usize = 0;
         while i < len(lines)
           invariant 0 <= i && i <= len(lines)
           invariant len(builder) >= len(out)
@@ -1142,10 +1176,10 @@ pub fn report_text(v: Vec<String>, u: Vec<String>, r: Vec<String>, head_v: str, 
 pub fn has_nul(bytes: [u8]) -> bool
   ensures result == (exists j in 0..len(bytes): bytes[j] == 0)
 {
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(bytes)
       invariant 0 <= i && i <= len(bytes)
-      invariant forall j in 0..i: bytes[j] != 0
+      invariant forall j in 0..i64(i): bytes[j] != 0
       decreases len(bytes) - i
     {
         if bytes[i] == 0 { return true; }
@@ -1168,114 +1202,117 @@ fn file_key(turn_id: str, path: str) -> String ! alloc
 }
 
 // Which index is kept per key is judged by cases and mutants (LMAPDT-G2: set membership is not carried over a loop).
-pub fn first_files(turn_ids: Vec<String>, paths: Vec<String>) -> Vec<i64> ! alloc
-  requires len(turn_ids) == len(paths)
-  ensures len(result) <= len(turn_ids)
-  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(turn_ids)
+pub fn first_files(files: Vec<FileInput>) -> Vec<usize> ! alloc
+  ensures len(result) <= len(files)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(files)
   ensures forall j in 1..len(result): result[j-1] < result[j]
 {
     let mut seen: HashSet<String> = set_new::<String>();
-    let mut out: Vec<i64> = vec_new::<i64>();
-    let mut i: i64 = 0;
-    while i < len(turn_ids)
-      invariant 0 <= i && i <= len(turn_ids) && len(seen) <= len(out) && len(out) <= i
+    let mut out: Vec<usize> = vec_new::<usize>();
+    let mut i: usize = 0;
+    while i < len(files)
+      invariant 0 <= i && i <= len(files) && len(seen) <= len(out) && len(out) <= i
       invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
       invariant forall j in 1..len(out): out[j-1] < out[j]
-      decreases len(turn_ids) - i
+      decreases len(files) - i
     {
-        let key: String = file_key(vec_get::<String>(turn_ids, i), vec_get::<String>(paths, i));
+        let file: ref FileInput = vec_get::<FileInput>(files, i);
+        let key: String = file_key(file.turn_id, file.path);
         if !set_contains::<String>(seen, key) {
             let inserted: bool = set_insert::<String>(inout seen, move key);
-            out = vec_push::<i64>(move out, i);
+            out = vec_push::<usize>(move out, i);
         }
         i = i + 1;
     }
     return move out;
 }
 
-pub fn find_turn(included_ids: Vec<String>, id: str) -> i64
-  ensures result == -1 || (0 <= result && result < len(included_ids))
-  ensures result >= 0 ==> string_eq(included_ids[result], id)
-  ensures forall j in 0..len(included_ids): result == -1 || j < result ==> !string_eq(included_ids[j], id)
+pub fn find_turn(included_ids: Vec<String>, id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(included_ids)
+  ensures is_some(result) ==> string_eq(included_ids[some_val(result)], id)
+  ensures forall j in 0..len(included_ids): !is_some(result) || j < some_val(result) ==> !string_eq(included_ids[j], id)
 {
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(included_ids)
       invariant 0 <= i && i <= len(included_ids)
-      invariant forall j in 0..i: !string_eq(included_ids[j], id)
+      invariant forall j in 0..i64(i): !string_eq(included_ids[j], id)
       decreases len(included_ids) - i
     {
-        if string_eq(vec_get::<String>(included_ids, i), id) { return i; }
+        if string_eq(vec_get::<String>(included_ids, i), id) { return Some(i); }
         i = i + 1;
     }
-    return -1;
+    return None;
 }
 
-fn live_result(path: str, paths: Vec<String>, deleted: Vec<bool>) -> bool
-  requires len(paths) == len(deleted)
-  ensures result == (exists j in 0..len(paths): !deleted[j] && string_eq(paths[j], path))
+fn live_result(path: str, files: Vec<FileChange>) -> bool
+  ensures result == (exists j in 0..len(files): !files[j].deleted && string_eq(files[j].path, path))
 {
-    let mut i: i64 = 0;
-    while i < len(paths)
-      invariant 0 <= i && i <= len(paths)
-      invariant forall j in 0..i: deleted[j] || !string_eq(paths[j], path)
-      decreases len(paths) - i
+    let mut i: usize = 0;
+    while i < len(files)
+      invariant i <= len(files)
+      invariant forall j in 0..i64(i): files[j].deleted || !string_eq(files[j].path, path)
+      decreases len(files) - i
     {
-        if !vec_get::<bool>(deleted, i) && string_eq(vec_get::<String>(paths, i), path) { return true; }
+        let file: ref FileChange = vec_get::<FileChange>(files, i);
+        if !file.deleted && string_eq(file.path, path) { return true; }
         i = i + 1;
     }
     return false;
 }
 
-pub fn in_result(path: str, result_paths: Vec<String>, change_paths: Vec<String>, change_deleted: Vec<bool>,
-                 ck_paths: Vec<String>, ck_deleted: Vec<bool>) -> bool
-  requires len(change_paths) == len(change_deleted) && len(ck_paths) == len(ck_deleted)
+pub fn in_result(path: str, result_paths: Vec<String>, changes: Vec<FileChange>, checkpoint: Vec<FileChange>) -> bool
   ensures result == ((exists j in 0..len(result_paths): string_eq(result_paths[j], path))
-                 || (exists j in 0..len(change_paths): !change_deleted[j] && string_eq(change_paths[j], path))
-                 || (exists j in 0..len(ck_paths): !ck_deleted[j] && string_eq(ck_paths[j], path)))
+                 || (exists j in 0..len(changes): !changes[j].deleted && string_eq(changes[j].path, path))
+                 || (exists j in 0..len(checkpoint): !checkpoint[j].deleted && string_eq(checkpoint[j].path, path)))
 {
-    return find_turn(result_paths, path) >= 0
-        || live_result(path, change_paths, change_deleted)
-        || live_result(path, ck_paths, ck_deleted);
+    let found: Option<usize> = find_turn(result_paths, path);
+    match found {
+        Some(i) => { return true; },
+        None => {},
+    }
+    return live_result(path, changes) || live_result(path, checkpoint);
 }
 
-pub fn pre_gate(counted: i64, turn_index: i64, foreign: bool, in_result: bool, has_spot: bool) -> i64
-  ensures (result == 1) == (counted >= 20)
-  ensures (result == 2) == (counted < 20 && turn_index < 0)
-  ensures (result == 3) == (counted < 20 && turn_index >= 0 && foreign)
-  ensures (result == 4) == (counted < 20 && turn_index >= 0 && !foreign && !in_result)
-  ensures (result == 5) == (counted < 20 && turn_index >= 0 && !foreign && in_result && !has_spot)
-  ensures (result == 0) == (counted < 20 && turn_index >= 0 && !foreign && in_result && has_spot)
+pub fn pre_gate(counted: usize, turn_index: Option<usize>, foreign: bool, in_result: bool, has_spot: bool) -> Gate
+  ensures (result == Gate::FileLimit) == (counted >= 20)
+  ensures (result == Gate::OtherTurn) == (counted < 20 && !is_some(turn_index))
+  ensures (result == Gate::Foreign) == (counted < 20 && is_some(turn_index) && foreign)
+  ensures (result == Gate::NotResult) == (counted < 20 && is_some(turn_index) && !foreign && !in_result)
+  ensures (result == Gate::Outside) == (counted < 20 && is_some(turn_index) && !foreign && in_result && !has_spot)
+  ensures (result == Gate::Accept) == (counted < 20 && is_some(turn_index) && !foreign && in_result && has_spot)
 {
-    if counted >= share_file_limit() { return 1; }
-    if turn_index < 0 { return 2; }
-    if foreign { return 3; }
-    if !in_result { return 4; }
-    if !has_spot { return 5; }
-    return 0;
+    if counted >= share_file_limit() { return Gate::FileLimit; }
+    match turn_index {
+        Some(i) => {},
+        None => { return Gate::OtherTurn; },
+    }
+    if foreign { return Gate::Foreign; }
+    if !in_result { return Gate::NotResult; }
+    if !has_spot { return Gate::Outside; }
+    return Gate::Accept;
 }
 
-pub fn body_gate(is_image: bool, byte_len: i64, has_nul: bool, utf8_ok: bool) -> i64
-  requires 0 <= byte_len
-  ensures (result == 6) == (is_image && byte_len > 2097152)
-  ensures (result == 7) == (!is_image && byte_len > 524288)
-  ensures (result == 8) == (!is_image && byte_len <= 524288 && (has_nul || !utf8_ok))
-  ensures (result == 0) == ((is_image && byte_len <= 2097152) || (!is_image && byte_len <= 524288 && !has_nul && utf8_ok))
+pub fn body_gate(is_image: bool, byte_len: usize, has_nul: bool, utf8_ok: bool) -> Gate
+  ensures (result == Gate::ImageSize) == (is_image && byte_len > 2097152)
+  ensures (result == Gate::TextSize) == (!is_image && byte_len > 524288)
+  ensures (result == Gate::Kind) == (!is_image && byte_len <= 524288 && (has_nul || !utf8_ok))
+  ensures (result == Gate::Accept) == ((is_image && byte_len <= 2097152) || (!is_image && byte_len <= 524288 && !has_nul && utf8_ok))
 {
     if is_image {
-        if byte_len > share_image_bytes() { return 6; }
+        if byte_len > share_image_bytes() { return Gate::ImageSize; }
     } else {
-        if byte_len > share_text_bytes() { return 7; }
-        if has_nul || !utf8_ok { return 8; }
+        if byte_len > share_text_bytes() { return Gate::TextSize; }
+        if has_nul || !utf8_ok { return Gate::Kind; }
     }
-    return 0;
+    return Gate::Accept;
 }
 
-pub fn total_gate(size: i64, raw_size: i64, grow: i64, raw_grow: i64) -> i64
+pub fn total_gate(size: usize, raw_size: usize, grow: usize, raw_grow: usize) -> Gate
   requires 0 <= size && size <= 4611686018427387903 && 0 <= raw_size && raw_size <= 4611686018427387903
   requires 0 <= grow && grow <= 4611686018427387903 && 0 <= raw_grow && raw_grow <= 4611686018427387903
-  ensures (result == 9) == (size + grow > 8388608 || raw_size + raw_grow > 8388608)
-  ensures (result == 0) == (size + grow <= 8388608 && raw_size + raw_grow <= 8388608)
+  ensures (result == Gate::TotalLimit) == (size + grow > 8388608 || raw_size + raw_grow > 8388608)
+  ensures (result == Gate::Accept) == (size + grow <= 8388608 && raw_size + raw_grow <= 8388608)
 {
-    if size + grow > share_total_bytes() || raw_size + raw_grow > share_total_bytes() { return 9; }
-    return 0;
+    if size + grow > share_total_bytes() || raw_size + raw_grow > share_total_bytes() { return Gate::TotalLimit; }
+    return Gate::Accept;
 }
