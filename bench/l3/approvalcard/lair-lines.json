@@ -1,93 +1,24 @@
 {
   "src/renderer/browser-approval.ts": {
-    "75:76": [
-      "const handoffStatusText = (approval: Pick<Approval, 'status' | 'handoffNext'>): string =>",
-      "  t(approval.status === 'accepted' && approval.handoffNext === 'agent' ? 'browser.approval.handoff.status.agent' : `browser.approval.handoff.status.${approval.status}`);"
-    ],
-    "157:157": [
-      "const actionScopeLabel = (scope: BrowserOriginScope): string => (scope === 'once' || scope === 'project' ? t(`browser.approval.action.scope.${scope}`) : scopeLabel(scope));"
-    ],
-    "160:162": [
-      "export function browserActionRemember(approval: Pick<Approval, 'browserAction'>): boolean {",
-      "  return approval.browserAction?.remember === true;",
-      "}"
-    ],
-    "164:164": [
-      "const fileSize = (bytes: number): string => formatSize(bytes) || '0B';"
-    ],
-    "183:183": [
-      "const unit = (value: number): number => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0);"
-    ],
-    "186:211": [
-      "function actionShot(image: NonNullable<NonNullable<Approval['browserAction']>['image']>, rect: NonNullable<Approval['browserAction']>['rect'], ref: BrowserActionImageRef): HTMLElement {",
-      "  const figure = node('figure', 'browser-action-shot');",
-      "  figure.hidden = true;",
-      "  if (image.width > 0 && image.height > 0) figure.style.aspectRatio = `${image.width} / ${image.height}`;",
-      "  const picture = node('img', 'browser-action-shot-image');",
-      "  picture.alt = t('browser.approval.action.imageAlt');",
-      "  picture.draggable = false;",
-      "  figure.append(picture);",
-      "  if (rect) {",
-      "    const x = unit(rect.x);",
-      "    const y = unit(rect.y);",
-      "    const frame = node('span', 'browser-action-rect');",
-      "    frame.setAttribute('aria-hidden', 'true');",
-      "    frame.style.left = `${x * 100}%`;",
-      "    frame.style.top = `${y * 100}%`;",
-      "    frame.style.width = `${Math.min(unit(rect.width), 1 - x) * 100}%`;",
-      "    frame.style.height = `${Math.min(unit(rect.height), 1 - y) * 100}%`;",
-      "    figure.append(frame);",
-      "  }",
-      "  void loadActionImage(ref, image.id).then(dataUrl => {",
-      "    if (!dataUrl.startsWith('data:image/')) return;",
-      "    picture.src = dataUrl;",
-      "    figure.hidden = false;",
-      "  }, () => undefined);",
-      "  return figure;",
-      "}"
-    ],
-    "214:223": [
-      "function fillSummary(fill: BrowserApprovalFill): string {",
-      "  const kinds = fill.kinds.length",
-      "    ? fill.kinds.map(kind => t(`browser.profile.kind.${kind}`)).join(' · ')",
-      "    : t(fill.part === 'code' ? 'browser.approval.action.fillCode' : 'browser.approval.action.fillLogin');",
-      "  // 코드의 칸 수는 후보 무리 중 가장 큰 수라(자릿수는 채울 때 안다) 정확한 수처럼 보이지 않게 종류만 보인다(감사 3723c266 권고)",
-      "  if (fill.part === 'code') return kinds;",
-      "  return fill.section",
-      "    ? t('browser.approval.action.fillSummarySection', { kinds, n: fill.count, section: t(`browser.fill.section.${fill.section}`) })",
-      "    : t('browser.approval.action.fillSummary', { kinds, n: fill.count });",
-      "}"
-    ]
+    "74:75": "0d3277512e80873b018252c0f44a2b27588aad28af52f64b1b2b903cc9b9497d",
+    "156:156": "8dc2fbf081ef3883857dd3ff782592d3f2e0dc97a3d48cdcd1922c256f0c70f1",
+    "159:161": "c808deaac884e240e1f9b12babf2fd3fe8bd61b8f4c281cac17e5fe658383b86",
+    "163:163": "53dad407ea5fdbe359e008ca0b0f4471d049dca8cf0417f2861b70085bf07433",
+    "182:182": "41a9e97b4cd729c1957f25bc7952df59fd966b2c9079684f8572d398300ded98",
+    "185:210": "00b60047b00613ab6e0cb762370f4aa809fd68b623b6112198266e19a31a201b",
+    "213:222": "75ab4eab09d204bfbd964e57a6b56f7870eca7e129c1cd264966c3262c5dfc23"
   },
   "src/renderer/util.ts": {
-    "34:40": [
-      "export function formatSize(bytes: number | null | undefined): string {",
-      "  if (!bytes) return '';",
-      "  if (bytes < 1024) return `${bytes}B`;",
-      "  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)}KB`;",
-      "  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`;",
-      "  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)}GB`;",
-      "}"
-    ]
+    "34:40": "f33171d5f80cfab19c6373d5ada5a5ef141a40eb69e66c9c04e013ed3694f706"
   },
   "src/shared/approval.ts": {
-    "181:181": [
-      "  handoffNext?: 'agent';"
-    ],
-    "193:193": [
-      "  status: 'pending' | 'accepted' | 'declined' | 'expired';"
-    ]
+    "181:181": "1a535e0014b47590afb107d2923ec6c76a5b71b4b46d04787371763712123c01",
+    "193:193": "22a661a2f132f9b98ed5d9189c6c18126df8ca128de612e820e31160c55a11ac"
   },
   "src/shared/browser-origins.ts": {
-    "55:57": [
-      "export interface BrowserApprovalFill { part: 'login' | 'code' | 'profile'; kinds: BrowserProfileKind[]; count: number; section?: BrowserFillSection;",
-      "  /** profile 일 때 쓸 프로필의 순번(browser_profiles 목록의 '프로필 N', 1부터, BROWSER_FILL_LIMITS.profiles 이하). 이름표·값 대신 사람이 구별하는 번호다(감사 830efc80 필수 7). */",
-      "  index?: number }"
-    ]
+    "50:52": "bac2cb4659f47465ba751096d651b3d708756fc02a6786d02d250147aa646831"
   },
   "src/shared/schedule-lists.ts": {
-    "27:27": [
-      "export const BROWSER_ORIGIN_SCOPES = ['once', 'project', 'project-all'] as const;"
-    ]
+    "27:27": "72075c92c7903371f3144e7376854501a7e696dc146c904d7205c8458f0c27ba"
   }
 }
