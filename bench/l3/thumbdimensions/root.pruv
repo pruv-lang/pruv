@@ -1,0 +1,65 @@
+const PNG_MAGIC: i64 = 2303741511;
+const ASCII_MASK_2: i64 = 32639;
+const ASCII_MASK_4: i64 = 2139062143;
+const GI_LE: i64 = 18759;
+const RIFF_LE: i64 = 1179011410;
+const WEBP_LE: i64 = 1346520407;
+const VP8X_LE: i64 = 1480085590;
+const VP8L_LE: i64 = 1278758998;
+const VP8_LE: i64 = 540561494;
+const WEBP_DIMENSION_MASK: i64 = 16383;
+
+pub struct Dimensions {
+    width: i64,
+    height: i64
+}
+
+pub fn encoded_size(bytes: [u8]) -> Option<Dimensions> {
+    let n: i64 = len(bytes);
+    if n >= 24 && load_be(bytes, 0, 4) == PNG_MAGIC {
+        return Some(Dimensions { width: load_be(bytes, 16, 4), height: load_be(bytes, 20, 4) });
+    }
+    if n >= 10 && band(load_le(bytes, 0, 2), ASCII_MASK_2) == GI_LE && band(bytes[2], 127) == 70 {
+        return Some(Dimensions { width: load_le(bytes, 6, 2), height: load_le(bytes, 8, 2) });
+    }
+    if n >= 16 && band(load_le(bytes, 0, 4), ASCII_MASK_4) == RIFF_LE
+               && band(load_le(bytes, 8, 4), ASCII_MASK_4) == WEBP_LE {
+        let kind: i64 = band(load_le(bytes, 12, 4), ASCII_MASK_4);
+        if kind == VP8X_LE && n >= 30 {
+            return Some(Dimensions { width: load_le(bytes, 24, 3) + 1, height: load_le(bytes, 27, 3) + 1 });
+        }
+        if kind == VP8L_LE && n >= 25 {
+            let bits: i64 = load_le(bytes, 21, 4);
+            return Some(Dimensions { width: band(bits, WEBP_DIMENSION_MASK) + 1, height: band(ushr(bits, 14), WEBP_DIMENSION_MASK) + 1 });
+        }
+        if kind == VP8_LE && n >= 30 {
+            return Some(Dimensions {
+                width: band(load_le(bytes, 26, 2), WEBP_DIMENSION_MASK),
+                height: band(load_le(bytes, 28, 2), WEBP_DIMENSION_MASK)
+            });
+        }
+        return None;
+    }
+    if n < 4 || bytes[0] != 255 || bytes[1] != 216 {
+        return None;
+    }
+    let mut index: i64 = 2;
+    while index + 9 <= n
+      invariant 2 <= index && index <= n + 65537
+      decreases n - index
+    {
+        if bytes[index] != 255 {
+            return None;
+        }
+        let marker: i64 = bytes[index + 1];
+        if marker == 255 {
+            index = index + 1;
+            continue;
+        }
+        if marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204 {
+            return Some(Dimensions { width: load_be(bytes, index + 7, 2), height: load_be(bytes, index + 5, 2) });
+        }
+        index = index + 2 + load_be(bytes, index + 2, 2);
+    }
+    return None;
+}
