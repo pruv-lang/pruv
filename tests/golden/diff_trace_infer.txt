@@ -1211,12 +1211,14 @@ must_reject|tests/must_reject/lang38_ceil_arity.pruv	1 case: obl=0 1	--infer=480
 must_reject|tests/must_reject/lang38_ceil_false_contract.pruv	1 case: obl=1 1	--infer=868b8efce5c8
 must_reject|tests/must_reject/lang38_ceil_reserved.pruv	1 case: obl=0 1	--infer=ca8eda6d8f61
 must_reject|tests/must_reject/lang38_ceil_type.pruv	1 case: obl=0 1	--infer=3ac5020717ed
+must_reject|tests/must_reject/lang38_tuple_contract_math.pruv	1 case: obl=2 1	--infer=5d100e0bca02
 must_reject|tests/must_reject/lang38_tuple_false_contract.pruv	1 case: obl=2 1	--infer=20fcd6626e2f
 must_reject|tests/must_reject/lang38_tuple_oob.pruv	1 case: obl=1 1	--infer=de4b19254a71
 must_reject|tests/must_reject/lang38_tuple_read_negative.pruv	1 case: obl=1 1	--infer=4ae4c5579b5a
 must_reject|tests/must_reject/lang38_tuple_size.pruv	1 case: obl=0 1	--infer=b8734ec6deec
 must_reject|tests/must_reject/lang38_tuple_size_padded.pruv	1 case: obl=0 1	--infer=464105888ef0
 must_reject|tests/must_reject/lang38_tuple_write_negative.pruv	1 case: obl=2 1	--infer=ea86591e78c3
+must_reject|tests/must_reject/lang38_tuple_write_upper.pruv	1 case: obl=2 1	--infer=147d11d5dd34
 must_reject|tests/must_reject/lg10_err_binder.pruv	1 case: obl=0 1	--infer=3450678d6a6d
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	1 case: obl=0 1	--infer=42755673a64b
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	1 case: obl=0 1	--infer=3f49fa8f428b
