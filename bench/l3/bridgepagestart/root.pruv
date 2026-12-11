@@ -1,0 +1,6 @@
+pub fn page_start(offset: usize, count: usize) -> usize
+    ensures result <= offset && result <= count
+    ensures result == offset || result == count
+{
+    return if offset < count { offset } else { count };
+}
