@@ -1,0 +1,20 @@
+// Lair pane-sets-sidebar.ts:49–60, with the pinned one-row limit.
+const CHIP_GAP: f64 = 4.0;
+
+pub fn fits(widths: [f64], available: f64) -> bool
+    ensures len(widths) <= 1 ==> result
+{
+    let mut occupied: f64 = 0.0;
+    for width in widths
+        invariant index(width) == 0 ==> occupied == 0.0
+    {
+        if occupied == 0.0 {
+            occupied = width;
+        } else if occupied + CHIP_GAP + width > available - 0.5 {
+            return false;
+        } else {
+            occupied = occupied + (CHIP_GAP + width);
+        }
+    }
+    return true;
+}
