@@ -1,0 +1,15 @@
+pub struct ElementIdentity {
+    marker: bool,
+}
+
+trusted rust fn element_at(index: usize) -> ref ElementIdentity from(host)
+  ! io
+  ensures true
+  = "::dom::element_at";
+
+pub fn has_first() -> bool
+  ! io
+{
+    let child: ref ElementIdentity = element_at(0);
+    return child.marker;
+}
