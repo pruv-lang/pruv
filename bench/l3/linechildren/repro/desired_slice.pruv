@@ -1,0 +1,9 @@
+pub struct ElementIdentity {
+    marker: bool,
+}
+
+pub fn has_desired(desired: [ElementIdentity]) -> bool
+  ensures result == (len(desired) > 0)
+{
+    return len(desired) > 0;
+}

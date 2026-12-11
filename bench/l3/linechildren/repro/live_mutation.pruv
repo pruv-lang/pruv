@@ -1,0 +1,10 @@
+trusted rust fn remove_last(inout list: i64) -> ()
+  ! io
+  ensures true
+  = "::dom::remove_last";
+
+pub fn probe() -> bool
+  ensures result
+{
+    return true;
+}
