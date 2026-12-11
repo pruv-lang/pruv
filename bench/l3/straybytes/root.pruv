@@ -1,0 +1,9 @@
+pub fn stray_bytes(sizes: [i64]) -> i64
+  requires forall k in 0..len(sizes): sizes[k] >= 0
+  requires sum(k in 0..len(sizes): sizes[k]) <= 9007199254740991
+  ensures result == sum(k in 0..len(sizes): sizes[k])
+  ensures 0 <= result && result <= 9007199254740991
+  ensures len(sizes) == 0 ==> result == 0
+{
+  return sizes.iter().sum();
+}
