@@ -58,12 +58,8 @@ fn hex(s: &str) -> String {
 fn hexlist(v: &[String]) -> String { if v.is_empty() { "_".into() } else { v.iter().map(|t| hex(t)).collect::<Vec<_>>().join(",") } }
 fn opt_hex(o: &Option<String>) -> String { o.as_ref().map_or("-".to_string(), |t| hex(t)) }
 // folders: count, then (ok, output) per folder
-fn folders(p: &mut Words) -> (Vec<String>, Vec<bool>) {
-    let n = num(p);
-    let mut outs = Vec::new();
-    let mut ok = Vec::new();
-    for _ in 0..n { ok.push(flag(p)); outs.push(s(p)); }
-    (outs, ok)
+fn folders(p: &mut Words) -> Vec<(String, bool)> {
+    (0..num(p)).map(|_| { let ok = flag(p); (s(p), ok) }).collect()
 }
 
 macro_rules! conv {
@@ -71,11 +67,11 @@ macro_rules! conv {
 }
 
 // One surface over hand Rust and the two Pruv back ends. Inputs are converted to each lane's own types before any timed
-// call (`Oks`, `Accts`); outputs come back as hand types for the answer text. `p_*` are the perf forms: the work and a
+// call (`Folders`, `Accts`); outputs come back as hand types for the answer text. `p_*` are the perf forms: the work and a
 // checksum, with no conversion.
 trait Lane {
-    type Oks; type Accts;
-    fn oks(v: &[bool]) -> Self::Oks;
+    type Folders; type Accts;
+    fn folders(v: &[(String, bool)]) -> Self::Folders;
     fn accts(a: &[hand::AccountIn]) -> Self::Accts;
     fn config_value(code: i64, out: &str) -> Option<String>;
     fn helper(v: &str) -> hand::Helper;
@@ -85,11 +81,11 @@ trait Lane {
     fn author(nc: i64, no: &str, ec: i64, eo: &str) -> Option<hand::AuthorLocal>;
     fn host(raw: &str) -> Option<String>;
     fn service(host: &str, gh: &Vec<String>) -> hand::Service;
-    fn counts(outs: &Vec<String>, ok: &Self::Oks) -> Vec<hand::HostCount>;
+    fn counts(f: &Self::Folders) -> Vec<hand::HostCount>;
     fn gh(kind: hand::AuthKind, has: bool, ok: bool, a: &Self::Accts) -> hand::GhHost;
     fn is_gh(v: &str) -> bool;
     fn transport(u: &str) -> hand::Transport;
-    fn pick(outs: &Vec<String>, ok: &Self::Oks, host: &str) -> Option<hand::Pick>;
+    fn pick(f: &Self::Folders, host: &str) -> Option<hand::Pick>;
     fn classify(code: i64, err: &str, t: bool, o: bool) -> hand::Check;
     fn linux(os: &str) -> Option<hand::LinuxCmd>;
     fn install(p: hand::Platform, t: hand::Tool, brew: bool, winget: bool, linux: Option<hand::LinuxCmd>) -> hand::InstallPlan;
@@ -98,9 +94,9 @@ trait Lane {
     fn pub_ok(name: &str) -> bool;
     fn pubkey(is_file: bool, size: u64, text: &str) -> Option<String>;
     fn p_https(out: &str) -> usize;
-    fn p_counts(outs: &Vec<String>, ok: &Self::Oks) -> usize;
+    fn p_counts(f: &Self::Folders) -> usize;
     fn p_service(host: &str, gh: &Vec<String>) -> usize;
-    fn p_pick(outs: &Vec<String>, ok: &Self::Oks, host: &str) -> usize;
+    fn p_pick(f: &Self::Folders, host: &str) -> usize;
     fn p_classify(err: &str) -> usize;
     fn p_agent(out: &str) -> usize;
     fn p_linux(os: &str) -> usize;
@@ -113,8 +109,8 @@ macro_rules! native_lane {
     ($lane:ident, $m:ident) => {
         struct $lane;
         impl Lane for $lane {
-            type Oks = Vec<bool>; type Accts = Vec<$m::AccountIn>;
-            fn oks(v: &[bool]) -> Self::Oks { v.to_vec() }
+            type Folders = Vec<$m::FolderOut>; type Accts = Vec<$m::AccountIn>;
+            fn folders(v: &[(String, bool)]) -> Self::Folders { v.iter().map(|(out, ok)| $m::FolderOut { out: out.clone(), ok: *ok }).collect() }
             fn accts(a: &[hand::AccountIn]) -> Self::Accts {
                 a.iter().map(|x| $m::AccountIn { login: x.login.clone(), active: x.active, token_source: x.token_source.clone() }).collect()
             }
@@ -126,7 +122,7 @@ macro_rules! native_lane {
             }
             fn ssh(found: bool, ok: bool, code: i64, out: &str) -> hand::SshOut {
                 let r = $m::ssh_state(found, ok, code, out);
-                hand::SshOut { agent: conv!(r.agent, $m, hand, Agent, Unknown, Keys, Empty, NoAgent), keys: r.keys as usize }
+                hand::SshOut { agent: conv!(r.agent, $m, hand, Agent, Unknown, Keys, Empty, NoAgent), keys: r.keys }
             }
             fn git_version(code: i64, out: &str) -> Option<String> { $m::git_version(code, out) }
             fn author(nc: i64, no: &str, ec: i64, eo: &str) -> Option<hand::AuthorLocal> {
@@ -134,8 +130,8 @@ macro_rules! native_lane {
             }
             fn host(raw: &str) -> Option<String> { $m::remote_host(raw) }
             fn service(host: &str, gh: &Vec<String>) -> hand::Service { conv!($m::service_of(host, gh), $m, hand, Service, Github, Gitlab, Bitbucket, Azure, GithubEnterprise, Other) }
-            fn counts(outs: &Vec<String>, ok: &Self::Oks) -> Vec<hand::HostCount> {
-                $m::remote_counts(outs, ok).into_iter().map(|c| hand::HostCount { host: c.host, count: c.count as usize }).collect()
+            fn counts(f: &Self::Folders) -> Vec<hand::HostCount> {
+                $m::remote_counts(f).into_iter().map(|c| hand::HostCount { host: c.host, count: c.count }).collect()
             }
             fn gh(kind: hand::AuthKind, has: bool, ok: bool, a: &Self::Accts) -> hand::GhHost {
                 let r = $m::gh_host_state(conv!(kind, hand, $m, AuthKind, Fine, Missing, Old, Error), has, ok, a);
@@ -146,8 +142,8 @@ macro_rules! native_lane {
             }
             fn is_gh(v: &str) -> bool { $m::is_gh_helper(v) }
             fn transport(u: &str) -> hand::Transport { conv!($m::transport_of(u), $m, hand, Transport, Https, Ssh) }
-            fn pick(outs: &Vec<String>, ok: &Self::Oks, host: &str) -> Option<hand::Pick> {
-                $m::pick_remote(outs, ok, host).map(|x| hand::Pick { folder_at: x.folder_at as usize, remote: x.remote, url: x.url })
+            fn pick(f: &Self::Folders, host: &str) -> Option<hand::Pick> {
+                $m::pick_remote(f, host).map(|x| hand::Pick { folder_at: x.folder_at, remote: x.remote, url: x.url })
             }
             fn classify(code: i64, err: &str, t: bool, o: bool) -> hand::Check {
                 conv!($m::classify_check(code, err, t, o), $m, hand, Check, Fine, Timeout, HostkeyChanged, Hostkey, Auth, Network, Missing, Error)
@@ -162,9 +158,9 @@ macro_rules! native_lane {
             fn pub_ok(name: &str) -> bool { $m::pub_name_ok(name) }
             fn pubkey(is_file: bool, size: u64, text: &str) -> Option<String> { $m::public_key_line(is_file, size, text) }
             fn p_https(out: &str) -> usize { let r = $m::https_helpers(0, out); r.plaintext as usize + r.helper.is_some() as usize * 2 }
-            fn p_counts(outs: &Vec<String>, ok: &Self::Oks) -> usize { $m::remote_counts(outs, ok).iter().map(|c| c.host.len() + c.count as usize).sum() }
+            fn p_counts(f: &Self::Folders) -> usize { $m::remote_counts(f).iter().map(|c| c.host.len() + c.count).sum() }
             fn p_service(host: &str, gh: &Vec<String>) -> usize { $m::service_of(host, gh) as usize }
-            fn p_pick(outs: &Vec<String>, ok: &Self::Oks, host: &str) -> usize { $m::pick_remote(outs, ok, host).map_or(0, |x| x.folder_at as usize + x.url.len()) }
+            fn p_pick(f: &Self::Folders, host: &str) -> usize { $m::pick_remote(f, host).map_or(0, |x| x.folder_at + x.url.len()) }
             fn p_classify(err: &str) -> usize { $m::classify_check(128, err, false, false) as usize }
             fn p_agent(out: &str) -> usize { $m::agent_keys(out).len() }
             fn p_linux(os: &str) -> usize { $m::linux_git_command(os).map_or(9, |c| c as usize) }
@@ -229,8 +225,7 @@ fn case<L: Lane>(line: &str, n: usize) -> (String, u128, usize, usize) {
             (match L::host(&raw) { None => "-".into(), Some(h) => format!("{}/{}", hex(&h), service_name(L::service(&h, &gh))) }, 0, 0, 0)
         }
         "C" => {
-            let (outs, ok) = folders(p);
-            let r = L::counts(&outs, &L::oks(&ok));
+            let r = L::counts(&L::folders(&folders(p)));
             (if r.is_empty() { "_".into() } else { r.iter().map(|c| format!("{}={}", hex(&c.host), c.count)).collect::<Vec<_>>().join(",") }, 0, 0, 0)
         }
         // ghHostState: kind f/m/o/e, has entry, entry state success, accounts
@@ -251,9 +246,9 @@ fn case<L: Lane>(line: &str, n: usize) -> (String, u128, usize, usize) {
             (format!("{}{}{}", L::is_gh(&v) as u8, match L::transport(&u) { hand::Transport::Https => "h", hand::Transport::Ssh => "s" }, L::same(&a, &b) as u8), 0, 0, 0)
         }
         "P" => {
-            let (outs, ok) = folders(p);
+            let f = L::folders(&folders(p));
             let host = s(p);
-            (match L::pick(&outs, &L::oks(&ok), &host) { None => "-".into(), Some(x) => format!("{}/{}/{}", x.folder_at, hex(&x.remote), hex(&x.url)) }, 0, 0, 0)
+            (match L::pick(&f, &host) { None => "-".into(), Some(x) => format!("{}/{}/{}", x.folder_at, hex(&x.remote), hex(&x.url)) }, 0, 0, 0)
         }
         "K" => {
             let code = num(p);
@@ -264,7 +259,8 @@ fn case<L: Lane>(line: &str, n: usize) -> (String, u128, usize, usize) {
                 hand::Check::Auth => "auth", hand::Check::Network => "network", hand::Check::Missing => "missing", hand::Check::Error => "error",
             }.to_string(), 0, 0, 0)
         }
-        "L" => (match L::linux(&s(p)) { None => "-", Some(hand::LinuxCmd::Apt) => "a", Some(hand::LinuxCmd::Dnf) => "d", Some(hand::LinuxCmd::Pacman) => "p", Some(hand::LinuxCmd::Zypper) => "z" }.to_string(), 0, 0, 0),
+        // linuxGitCommand: the hex of the command text the lane would run
+        "L" => (opt_hex(&L::linux(&s(p)).map(|c| L::install(hand::Platform::Linux, hand::Tool::Git, false, false, Some(c)).text)), 0, 0, 0),
         // installPlan: platform d/w/l, tool g/h, brew found, winget found, /etc/os-release text (linux git only)
         "I" => {
             let platform = match word(p) { "d" => hand::Platform::Darwin, "w" => hand::Platform::Win32, _ => hand::Platform::Linux };
@@ -293,14 +289,15 @@ fn case<L: Lane>(line: &str, n: usize) -> (String, u128, usize, usize) {
         }
         "QC" => {
             let (f, m) = (num(p) as usize, num(p) as usize);
-            let outs: Vec<String> = (0..f).map(|j| (0..m).map(|i| match i % 4 {
+            let rows: Vec<(String, bool)> = (0..f).map(|j| ((0..m).map(|i| match i % 4 {
                 0 => format!("remote.origin.url https://github.com/u/r{j}-{i}.git\n"),
                 1 => format!("remote.up{i}.url git@GitLab.com:g/r{i}.git\n"),
                 2 => format!("remote.m{i}.url ssh://git@host-{}.example.com:22/r.git\n", i % 37),
                 _ => format!("remote.w{i}.url https://user:tok@dev.azure.com/o/p/_git/r{i}\n"),
-            }).collect()).collect();
-            let ok = L::oks(&vec![true; f]);
-            run!(n, L::p_counts(black_box(&outs), black_box(&ok)))
+            }).collect(), true)).collect();
+            let folders = L::folders(&rows);
+            drop(rows);
+            run!(n, L::p_counts(black_box(&folders)))
         }
         "QS" => {
             let m = num(p) as usize;
@@ -309,13 +306,14 @@ fn case<L: Lane>(line: &str, n: usize) -> (String, u128, usize, usize) {
         }
         "QP" => {
             // 50 folders x 40 remote lines; the host is only in the last folder (a non-origin remote, then origin)
-            let outs: Vec<String> = (0..50).map(|j| (0..40).map(|i| {
+            let rows: Vec<(String, bool)> = (0..50).map(|j| ((0..40).map(|i| {
                 if j == 49 && i == 30 { "remote.fork.url git@target.example.com:me/r.git\n".to_string() }
                 else if j == 49 && i == 35 { "remote.origin.url https://target.example.com/o/r.git\n".to_string() }
                 else { format!("remote.r{i}.url https://host-{}.example.com/o/r{j}.git\n", i % 7) }
-            }).collect()).collect();
-            let ok = L::oks(&vec![true; 50]);
-            run!(n, L::p_pick(black_box(&outs), black_box(&ok), black_box("target.example.com")))
+            }).collect(), true)).collect();
+            let folders = L::folders(&rows);
+            drop(rows);
+            run!(n, L::p_pick(black_box(&folders), black_box("target.example.com")))
         }
         "QK" => {
             let m = num(p) as usize;

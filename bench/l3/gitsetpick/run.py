@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """LMAP-UG runner: generated cases (boundaries + random) judged by Node on the exact Lair 18e452470 lines of
 src/backend/git-settings.ts (config .. readPublicKey pieces) plus ENV_TOKEN (src/backend/github.ts), behind a stub preamble;
-hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; structure check; smoke perf cells with allocs and
-peak heap.
+hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; structure check; smoke perf cells with allocs,
+peak heap and max RSS.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import argparse, hashlib, json, os, random, re, shutil, statistics, subprocess, sys
 from collections import Counter
@@ -19,21 +19,34 @@ LAIR = os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair'))
 COMMIT = '18e452470'
 GS, GH = 'src/backend/git-settings.ts', 'src/backend/github.ts'
 
-# (file, first line, last line, the first line's start): the exact pieces judged, asserted on every run.
+# (file, first line, last line, sha256 of those lines joined by '\n'): the exact pieces judged, asserted on every run.
 PIECES = [
-    (GH, 252, 252, 'export const ENV_TOKEN = /^(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)$/;'),
-    (GS, 15, 20, 'const LOCAL_TIME_MS = 5_000;'),
-    (GS, 29, 29, 'let remoteCache: { key: string; counts: Map<string, number> } | null = null;'),
-    (GS, 32, 73, 'const config = async (cwd: string, args: string[], timeoutMs = LOCAL_TIME_MS)'),
-    (GS, 94, 108, "async function readSsh(): Promise<GitSettings['ssh']> {"),
-    (GS, 110, 201, "async function readGit(): Promise<GitSettings['git']> {"),
-    (GS, 326, 326, 'const KEY_FILE_MAX = 16 * 1024;'),
-    (GS, 330, 330, "const isGhHelper = (value: string): boolean => value.includes('auth git-credential');"),
-    (GS, 360, 395, "const transportOf = (url: string): GitSettingsCheck['transport'] =>"),
-    (GS, 447, 451, 'const PAGE = {'),
-    (GS, 465, 496, 'async function linuxGitCommand(): Promise<string | null> {'),
-    (GS, 585, 585, 'const sameList = (a: string[], b: string[]): boolean =>'),
-    (GS, 645, 679, 'async function agentKeys(): Promise<Set<string>> {'),
+    (GH, 252, 252,
+     '2e0c1fb27ca3a7e56d793ac33e6c26c4d699b48d30e230bfb1683c784f047f99'),
+    (GS, 15, 20,
+     '75c9d3471bf7d9f80d11b195e03a8ab9f06cac5c995d0bb5ee63912416dafe91'),
+    (GS, 29, 29,
+     'b62851ec5a0010f0044538df2e392b071ee9dfb74275ae35d641d843d03a5f6d'),
+    (GS, 32, 73,
+     '12bb3fb9bbe80e39e44cd1a57322eaa30825efaf154f8c92900229fc6255542b'),
+    (GS, 94, 108,
+     '1478d3e867b22ec83489cf08d96a8bf69dfa9743904602c3d2b94c5013e2b38b'),
+    (GS, 110, 201,
+     '29ccc347e958b505c55c2153dd5858fc0681fdbb1afd7ba16547fa3aaa083f30'),
+    (GS, 326, 326,
+     'f89b650b02ca946969aee61068cc55b198779f4a831948d3b897e838bf0ae67c'),
+    (GS, 330, 330,
+     '65e5b54a5b2e51831610ab4b1acc5f2655c94a148f62ffd8aa670c3d63dd300f'),
+    (GS, 360, 395,
+     '48a1a115f30200876657cacc19b803ea2e31eb9c7df1cd5beca1196f68b7a276'),
+    (GS, 447, 451,
+     '72ec0a4462339ffd4e4ddc4d28cc3ba7017ff97c3d2d28bf23e9ef28144f3a45'),
+    (GS, 465, 496,
+     'bc2c3acab1b0f98b2fed9be64049d7d0d029b5b817da8abb56a951a871f86555'),
+    (GS, 585, 585,
+     '095caa4293b59ea439b6ae21f56a78496695f028db0d70b4cbc58206397fff16'),
+    (GS, 645, 679,
+     'c87f02ea65816160b2dbd946b07cf960b8d150a5101cd0585b82b4f93c2304ee'),
 ]
 
 PREAMBLE = r'''import { posix } from 'node:path';
@@ -86,10 +99,10 @@ def lair_copy():
     dst.mkdir(parents=True)
     texts = {p: lair_text(p).split('\n') for p in (GS, GH)}
     parts = []
-    for path, a, z, head in PIECES:
-        lines = texts[path][a - 1:z]
-        assert lines[0].startswith(head), (path, a, lines[0][:80])
-        parts.append('\n'.join(lines))
+    for path, a, z, want in PIECES:
+        piece = '\n'.join(texts[path][a - 1:z])
+        assert hashlib.sha256(piece.encode()).hexdigest() == want, (path, a, z)
+        parts.append(piece)
     body = '\n\n'.join(parts)
     (dst / 'blocks_ts.ts').write_text(PREAMBLE + body + EXPORTS)
     (dst / 'body.sha').write_text(hashlib.sha256(body.encode()).hexdigest())
@@ -313,6 +326,43 @@ def gen_cases():
     return cs
 
 
+def fixed_cases():
+    """Boundaries the random generators rarely make."""
+    hit = 'remote.origin.url https://github.com/o/r.git\n'
+    miss = 'remote.origin.url https://gitlab.com/o/r.git\n'
+    ok = lambda out: {'code': 0, 'out': out}
+    bad = {'code': 1, 'out': hit}
+    folder_lists = [
+        [], [ok(hit)], [ok('')],
+        [ok(miss)] * 49 + [ok(hit)],                    # the hit in folder 50 (counted)
+        [ok(miss)] * 50 + [ok(hit)],                    # the hit in folder 51 (cut)
+        [ok(hit)] * 50, [ok(hit)] * 51,
+        [bad], [bad, ok(miss)], [ok(miss), bad, ok(hit)],  # a failed folder holding a matching line
+        [ok(hit), ok(hit)], [ok(hit + hit), ok(miss), ok(hit)],  # the same host in two folders
+        [ok(miss), ok(miss), ok(miss), ok(hit)],        # the hit only in the last folder
+    ]
+    cs = []
+    for fl in folder_lists:
+        cs.append({'k': 'C', 'folders': fl})
+        cs.append({'k': 'P', 'folders': fl, 'host': 'github.com'})
+    for stdout in ('', '\n', '\n\n\n', ' \n\t\n', '\u00a0\n\u3000\n'):
+        cs.append({'k': 'S', 'found': True, 'err': None, 'stdout': stdout})
+    for code in (-1, 0, 1, 2):
+        cs.append({'k': 'S', 'found': True, 'err': code, 'stdout': 'k\n'})
+        rec = {'code': 0, 'out': 'store\n', 'timedOut': True} if code == -1 else {'code': code, 'out': 'store\n'}
+        cs.append({'k': 'V', 'rec': rec})
+        cs.append({'k': 'T', 'rec': rec})
+        cs.append({'k': 'R', 'rec': rec})
+        cs.append({'k': 'K', 'code': code, 'err': 'not found', 'timedOut': False, 'overflow': False})
+    for out in ('\n', '\n\n\n', 'store\n\n', 'store\n \n\t\n', 'store\n\ncache\n', '\n\nstore\n'):
+        cs.append({'k': 'T', 'rec': {'code': 0, 'out': out}})
+    for sp in ('\u2028', '\u3000', '\u00a0', '\ufeff'):
+        for name in ('store', 'git-credential-cache', 'manager.exe'):
+            for value in (sp + name, name + sp, sp + name + sp, name + sp + 'x'):
+                cs.append({'k': 'W', 'value': value})
+    return cs
+
+
 def remote_host_guess(u):
     """A plausible target: the lower-cased text between '//' (or start) and the next '/' or ':' (only to vary the P targets)."""
     t = u.strip().split('//')[-1].split('@')[-1]
@@ -461,7 +511,9 @@ def build(backend, tag, source=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    fixed = fixed_cases()
+    cases = gen_cases() + fixed
+    print(f'cases: {len(cases) - len(fixed)} generated + {len(fixed)} fixed', flush=True)
     lair = lair_copy()
     (WORK / 'cases.json').write_text(json.dumps([judge_case(c) for c in cases]))
     p = command(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')])
@@ -490,39 +542,41 @@ def diffs(exe, lane, cases):
 
 
 MUTANTS = {
-    'space_nbsp': ('if c == 194 && k + 1 < end && t[k + 1] == 160 { return 2; }', 'if false { return 2; }'),
+    'space_nbsp': ('if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }', 'if false { return 2; }'),
     'space_feff': ('(c == 239 && d == 187 && e == 191)', '(c == 239 && d == 187 && e == 190)'),
     'space_before_3000': ('(a == 227 && d == 128 && c == 128)', '(a == 227 && d == 128 && c == 129)'),
     'line_end_2029': ('(t[k + 2] == 168 || t[k + 2] == 169)', '(t[k + 2] == 168)'),
     'config_untrimmed': ('if code == 0 && len(t) > 0 { return Some(string_from(t)); }', 'if code == 0 && len(t) > 0 { return Some(string_from(out)); }'),
     'helper_bang_kept': ('if len(first) > 0 && first[0] == 33 { return Helper::Other; }', ''),
     'helper_no_backslash': ('if p == 0 || t[p - 1] == 92 || t[p - 1] == 47 {', 'if p == 0 || t[p - 1] == 47 {'),
-    'helper_greedy_exe': ('if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(Span { a: a, b: e }); }', ''),
+    'helper_greedy_exe': ('if eq_ci(t, e, ".exe") && name_end_ok(t, e + 4) { return Some(range(t, a, e)); }', ''),
     'helper_end_quote': ('return t[k] == 34 || t[k] == 39 || space_at(t, k) > 0;', 'return t[k] == 34 || space_at(t, k) > 0;'),
     'helper_word_exe': ('if w >= 4 && eq_ci(first, w - 4, ".exe") { return helper_of(range(first, 0, w - 4)); }', ''),
     'helper_manager_ui': ('|| same_ci(named, "manager-ui")', ''),
     'helper_case': ('if same_ci(named, "store") { return Helper::Store; }', 'if string_eq(named, "store") { return Helper::Store; }'),
-    'https_no_reset': ('        helper = None;\n        have = false;\n        plaintext = false;', '        helper = None;\n        have = false;'),
-    'https_last_helper': ('        if !have {\n          helper = Some(h);', '        if true {\n          helper = Some(h);'),
+    'https_no_reset': ('        helper = None;\n        plaintext = false;', '        helper = None;'),
+    'https_last_helper': ('          Some(_) => {},\n          None => { helper = Some(h); },',
+        '          Some(_) => { helper = Some(h); },\n          None => { helper = Some(h); },'),
     'https_keep_last_lf': ('    if end > 0 && out[end - 1] == 10 {\n      end = end - 1;', '    if false {\n      end = end - 1;'),
     'ssh_code_swap': ('if code == 2 { return SshOut { agent: Agent::NoAgent', 'if code == 3 { return SshOut { agent: Agent::NoAgent'),
-    'ssh_blank_counted': ('      if s.b > s.a && keys < 1099511627776 { keys = keys + 1; }', '      if hi > lo && keys < 1099511627776 { keys = keys + 1; }'),
+    'ssh_blank_counted': ('if len(js_trimmed(range(stdout, lo, hi))) > 0 && keys <', 'if hi > lo && keys <'),
     'git_ws_optional': ('    if k > 11 { from = k; }', '    from = k;'),
     'author_128_one': ('if name_code == 128 || email_code == 128 ||', 'if name_code == 128 ||'),
     'author_both_timeout': ('(name_code == -1 && email_code == -1)', '(name_code == -1 || email_code == -1)'),
-    'url_userinfo_slash': ('while j < len(u) && u[j] != 64 && u[j] != 47 && space_at(u, j) == 0\n    invariant p <= j', 'while j < len(u) && u[j] != 64 && space_at(u, j) == 0\n    invariant p <= j'),
-    'url_bracket': ('    if k < len(u) && k > p + 1 { return Some(Span { a: p, b: k + 1 }); }', ''),
-    'url_scheme_digit': ('(alpha(i64(u[i])) || (u[i] >= 48 && u[i] <= 57) || u[i] == 43', '(alpha(i64(u[i])) || u[i] == 43'),
-    'scp_drive_len': ('return b - a > w || w == 4;', 'return b - a > w;'),
+    'url_userinfo_slash': ('while j < len(u) && u[j] != 64 && u[j] != 47 && space_at(u, j) == 0\n    invariant p <= j',
+        'while j < len(u) && u[j] != 64 && space_at(u, j) == 0\n    invariant p <= j'),
+    'url_bracket': ('    if k < len(u) && k > p + 1 { return Some(range(u, p, k + 1)); }', ''),
+    'url_scheme_digit': ('(alpha(u8(bytes[i])) || (u[i] >= 48 && u[i] <= 57) || u[i] == 43', '(alpha(u8(bytes[i])) || u[i] == 43'),
+    'scp_drive_len': ('return len(h) > w || w == 4;', 'return len(h) > w;'),
     'scp_no_lookahead': ('&& !(k + 2 < len(u) && u[k + 1] == 47 && u[k + 2] == 47)', ''),
     'host_ssh_github': ('if string_eq(host, "ssh.github.com")', 'if string_eq(host, "ssh.github.co")'),
-    'host_bracket_strip': ('  if b > a && url[b - 1] == 93 { b = b - 1; }', ''),
+    'host_bracket_strip': ('  if b > a && h[b - 1] == 93 { b = b - 1; }\n', ''),
     'service_ghe_suffix': ('if ends_with(host, ".ghe.com") { return Service::GithubEnterprise; }', ''),
     'service_azure_ssh': ('|| string_eq(host, "ssh.dev.azure.com")', ''),
     'counts_cap': ('fn remote_projects() -> usize { return 50; }', 'fn remote_projects() -> usize { return 51; }'),
     'counts_twice_per_folder': ('      Some(lf) => { fresh = lf != fo; },', '      Some(lf) => { fresh = true; },'),
-    'counts_bad_folder': ('    if vec_get::<bool>(ok, f) {\n      let out: ref str = vec_get::<String>(outs, f);\n      let mut lo: usize = 0;\n      while lo <= len(out)\n        decreases len(out) + 1 - i64(lo)\n      {\n        let mut hi: usize = lo;\n        while hi < len(out) && out[hi] != 10\n          invariant lo <= hi && hi <= len(out)\n          decreases len(out) - i64(hi)\n        {\n          hi = hi + 1;\n        }\n        let mut s: usize = lo;',
-                          '    if true {\n      let out: ref str = vec_get::<String>(outs, f);\n      let mut lo: usize = 0;\n      while lo <= len(out)\n        decreases len(out) + 1 - i64(lo)\n      {\n        let mut hi: usize = lo;\n        while hi < len(out) && out[hi] != 10\n          invariant lo <= hi && hi <= len(out)\n          decreases len(out) - i64(hi)\n        {\n          hi = hi + 1;\n        }\n        let mut s: usize = lo;'),
+    'counts_bad_folder': ('    if folder.ok {\n      let out: ref str = folder.out;\n      let mut lo: usize = 0;',
+        '    if true {\n      let out: ref str = folder.out;\n      let mut lo: usize = 0;'),
     'counts_space_first': ('        if s < hi && s > lo {', '        if s < hi {'),
     'gh_old_error': ('AuthKind::Old => { return GhHost { state: GhState::Absent', 'AuthKind::Old => { return GhHost { state: GhState::Error'),
     'gh_env_trim': ('let env: bool = env_token(a.token_source);', 'let env: bool = env_token(js_trimmed(a.token_source));'),
@@ -530,33 +584,39 @@ MUTANTS = {
     'gh_enterprise_token': ('|| string_eq(s, "GH_ENTERPRISE_TOKEN")', ''),
     'gh_entry_state': ('if entry_ok { state = GhState::Fine; }', 'state = GhState::Fine;'),
     'transport_http': ('if eq_ci(url, 0, "http://") || ', 'if '),
-    'pick_dash_kept': ('if out[nm.a] != 45 {', 'if true {'),
-    'pick_first_not_origin': ('if string_eq(range(out, nm.a, nm.b), "origin") {', 'if false {'),
-    'pick_cr_kept': ('        if end > lo && out[end - 1] == 13 { end = end - 1; }\n        match remote_line', '        match remote_line'),
-    'pick_lazy_name': ('    if starts(t, e, ".url ") { return Some(Span { a: lo + 7, b: e }); }\n    e = e - 1;', '    if starts(t, e, ".url ") { return Some(Span { a: lo + 7, b: e }); }\n    if e > lo + 8 && starts(t, e - 1, ".url ") { e = e - 1; }\n    e = e - 1;'),
+    'pick_dash_kept': ('if line[7] != 45 {', 'if true {'),
+    'pick_first_not_origin': ('if string_eq(range(line, 7, e), "origin") {', 'if false {'),
+    'pick_cr_kept': ('        if end > lo && out[end - 1] == 13 { end = end - 1; }\n        let line: ref str', '        let line: ref str'),
+    'pick_lazy_name': ('    if starts(t, e, ".url ") { return Some(e); }\n    e = e - 1;',
+        '    if starts(t, e, ".url ") { return Some(e); }\n    if e > 8 && starts(t, e - 1, ".url ") { e = e - 1; }\n    e = e - 1;'),
     'pick_line_end_ok': ('    if line_end_at(t, k) > 0 { return None; }', ''),
     'check_overflow': ('if overflow || (!timed_out && code == 0)', 'if (!timed_out && code == 0)'),
-    'check_hostkey_line': ('        if line_end_at(t, k) > 0 { break; }\n        k = k + 1;\n      }\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// /<head>', '        k = k + 1;\n      }\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// /<head>'),
-    'check_word_end': ('(k + 3 == len(t) || !is_word(i64(t[k + 3])))', 'true'),
+    'check_hostkey_line': ('        if line_end_at(t, k) > 0 { break; }\n        k = k + 1;\n      }\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// /<head>',
+        '        k = k + 1;\n      }\n    }\n    i = i + 1;\n  }\n  return false;\n}\n\n// /<head>'),
+    'check_word_end': ('(k + 3 == len(t) || !is_word(u8(str_bytes(t)[k + 3])))', 'true'),
     'check_403_only': ('(t[k + 2] == 49 || t[k + 2] == 51)', '(t[k + 2] == 51)'),
     'check_order': ('if has_ci(err, "remote host identification has changed") { return Check::HostkeyChanged; }', ''),
     'check_not_found': ('|| has_ci(err, "not found")', ''),
-    'linux_first_line': ('      return Some(Span { a: a, b: b });\n    }\n    lo = hi + 1;', '    }\n    lo = hi + 1;'),
-    'linux_quote_end': ('if b > a && (t[b - 1] == 34 || t[b - 1] == 39) { b = b - 1; }', ''),
-    'linux_case': ('word = push_lower(move word, t, s, k);', 'word = push_s(move word, range(t, s, k));'),
+    'linux_first_line': ('      return Some(range(v, a, z));\n    }\n    lo = hi + 1;', '    }\n    lo = hi + 1;'),
+    'linux_quote_end': ('if z > a && (v[z - 1] == 34 || v[z - 1] == 39) { z = z - 1; }', ''),
+    'linux_case': ('word = push_lower(move word, range(t, s, k));', 'word = push_s(move word, range(t, s, k));'),
     'linux_opensuse_prefix': ('starts(w, 0, "opensuse")', 'string_eq(w, "opensuse")'),
     'linux_like_first': ('  match os_value(os_release, "ID=") {', '  match os_value(os_release, "ID_LIKE=") {'),
     'install_brew_ignored': ('if brew { return InstallPlan', 'if true { return InstallPlan'),
     'install_gh_linux': ('if !git { return InstallPlan { kind: PlanKind::Page, text: string_from("https://github.com/cli/cli/blob/trunk/docs/install_linux.md") }; }', ''),
     'install_winget_text': ('" -e --source winget"', '" -e --source  winget"'),
     'same_prefix': ('if len(a) != len(b) { return false; }', 'if len(a) > len(b) { return false; }'),
-    'agent_no_dedupe': ('    if fresh { out = push_text(move out, vec_get::<String>(all, i)); }', '    out = push_text(move out, vec_get::<String>(all, i));'),
-    'agent_kind_only': ('if ke > s.a && k > bs && k - s.a < 1000000000 {', 'if ke > s.a && k - s.a < 1000000000 {'),
+    'agent_no_dedupe': ('if fresh && len(out) < 1099511627775 {', 'if len(out) < 1099511627775 {'),
+    'agent_kind_only': ('if ke > 0 && k > bs && k < 1000000000 {', 'if ke > 0 && k < 1000000000 {'),
     'pub_backslash': ('if name[k] == 47 || name[k] == 92 { return false; }', 'if name[k] == 47 { return false; }'),
     'pub_size_cap': ('if !is_file || size > key_file_max() { return None; }', 'if !is_file || size >= key_file_max() { return None; }'),
-    'pub_two_lines': ('      if have { return None; }', ''),
-    'pub_no_space_ok': ('    return None;\n    },\n    None => { return None; },\n  }\n}', '    return Some(own_range(text, s.a, s.b));\n    },\n    None => { return None; },\n  }\n}'),
-    'pub_sk_prefix': ('else if starts(text, s.a, "sk-") { p = 3; }', ''),
+    'pub_two_lines': ('        Some(_) => { return None; },\n', '        Some(_) => {},\n'),
+    'pub_no_space_ok': ('      return None;\n    },\n    None => { return None; },\n  }\n}',
+        '      return Some(string_from(line));\n    },\n    None => { return None; },\n  }\n}'),
+    'pub_sk_prefix': ('else if starts(line, 0, "sk-") { p = 3; } ', ''),
+    'folder_off_by_one': ('folder_at: folder_at,', 'folder_at: folder_at % 1000 + 1,'),
+    'ok_ignored': ('    if folder.ok {\n      let out: ref str = folder.out;\n      // the first matching',
+        '    if true {\n      let out: ref str = folder.out;\n      // the first matching'),
 }
 
 
@@ -586,26 +646,45 @@ def run_mutants(cases):
     return failed
 
 
+# Language-forced differences from the hand Rust (GAPS rows in the README): the two string / push helpers Pruv needs where
+# Rust slices and pushes directly, and the two consts written as fns (LMAPAL-G2).
+PRUV_ONLY = ('push_s', 'range')
+CONST_FNS = {'remote_projects': 'REMOTE_PROJECTS', 'key_file_max': 'KEY_FILE_MAX'}
+
+
 def structure():
+    """root.pruv against the hand: every fn (pub and private) with its parameter names, in file order, and every type with
+    its member names."""
     def shapes(file):
-        src = (HERE / file).read_text()
-        fns = []
-        for vis, name, params in re.findall(r'^(pub )?fn (\w+)\(([^)]*)\)', src, re.M):
-            if vis:
-                fns.append((name, re.findall(r'(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:', params)))
+        src = re.sub(r'(?m)//[^\n"]*$', '', (HERE / file).read_text())
+        fns = [(name, tuple(re.findall(r'(?:^|,)\s*(?:(?:mut|take|inout) )?(\w+)\s*:', params)))
+               for name, params in re.findall(r'^(?:pub )?fn (\w+)(?:<[^>(]*>)?\(([^)]*)\)', src, re.M)]
         types = []
-        for kind, name, body in re.findall(r'^pub (enum|struct) (\w+)\s*\{([^}]*)}', src, re.M):
-            types.append((kind, name, re.findall(r'(\w+)\s*:', body) if kind == 'struct' else re.findall(r'(\w+)\s*(?:\([^)]*\))?\s*(?:,|$)', body.strip())))
+        for kind, name, body in re.findall(r'^(?:pub )?(enum|struct) (\w+)(?:<[^>]*>)?\s*\{([^}]*)}', src, re.M):
+            members = re.findall(r'(\w+)\s*:', body) if kind == 'struct' else re.findall(r'(\w+)\s*(?:\([^)]*\))?\s*(?:,|$)', body.strip())
+            types.append((kind, name, tuple(members)))
         return fns, sorted(types)
-    h, p = shapes('hand/gitsetpick.rs'), shapes('root.pruv')
-    print(f'structure: {len(p[0])} entries, {len(p[1])} types; entry shape/order diff = {int(h != p)}')
-    if h != p:
-        for a, b2 in zip(h[0] + h[1], p[0] + p[1]):
-            if a != b2:
-                print('  hand', a, '\n  pruv', b2)
-                break
-        print('  counts', len(h[0]), len(p[0]), len(h[1]), len(p[1]))
-    return h != p
+    (hf, ht), (pf, pt) = shapes('hand/gitsetpick.rs'), shapes('root.pruv')
+    hand_src = (HERE / 'hand/gitsetpick.rs').read_text()
+    pruv_names = [f[0] for f in pf]
+    diffs = 0
+    for fn_name, const in CONST_FNS.items():
+        if fn_name not in pruv_names or not re.search(rf'^(?:pub )?const {const}\b', hand_src, re.M):
+            diffs += 1
+            print(f'  listed pair missing: {fn_name} / {const}')
+    missing_only = [n for n in PRUV_ONLY if n not in pruv_names]
+    pf = [f for f in pf if f[0] not in PRUV_ONLY and f[0] not in CONST_FNS]
+    if missing_only:
+        diffs += 1
+        print('  listed Pruv-only fns not found:', missing_only)
+    if hf != pf:
+        diffs += 1
+        print('  fns differ: hand only', [f for f in hf if f not in pf], 'Pruv only', [f for f in pf if f not in hf])
+    if ht != pt:
+        diffs += 1
+        print('  types differ:', sorted(set(ht) ^ set(pt)))
+    print(f'structure: {len(hf)} fns, {len(ht)} types, diff = {diffs}; listed: {", ".join(PRUV_ONLY)}, {", ".join(CONST_FNS)}')
+    return bool(diffs)
 
 
 # ---------------------------------------------------------------- perf (smoke)
@@ -617,6 +696,20 @@ def perf_cells():
     return [(name, {'line': line}, n) for name, line, n in cells]
 
 
+def sample(exe, lane, line, n):
+    """one smoke run: the harness fields and the max RSS (KB) of that process"""
+    p = subprocess.Popen([str(exe), lane, str(n)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p.stdin.write(line + '\n')
+    p.stdin.close()
+    out = p.stdout.read()
+    _, status, usage = os.wait4(p.pid, 0)
+    p.returncode = os.waitstatus_to_exitcode(status)
+    assert p.returncode == 0, (line, lane, p.returncode)
+    rss = usage.ru_maxrss // 1024 if sys.platform == 'darwin' else usage.ru_maxrss
+    ans, *nums = out.rstrip('\n').split('\t')
+    return ans, [*map(int, nums), rss]
+
+
 def smoke(binaries, rounds):
     rows = []
     for backend, exe in binaries.items():
@@ -624,11 +717,10 @@ def smoke(binaries, rounds):
             samples = {'hand': [], 'pruv': []}
             for i in range(rounds):
                 for lane in (('hand', 'pruv') if i % 2 == 0 else ('pruv', 'hand')):
-                    ans, *nums = output(exe, lane, [cs['line']], n)[0]
-                    samples[lane].append((ans, list(map(int, nums))))
+                    samples[lane].append(sample(exe, lane, cs['line'], n))
             if len({a for lane in samples.values() for a, _ in lane}) != 1:
                 raise RuntimeError(f'smoke answers differ {backend}/{name}')
-            for metric, h, p in zip(('ns', 'allocs', 'peak_bytes'), *[map(statistics.median, zip(*[x for _, x in samples[l]])) for l in ('hand', 'pruv')]):
+            for metric, h, p in zip(('ns', 'allocs', 'peak_bytes', 'max_rss_kb'), *[map(statistics.median, zip(*[x for _, x in samples[l]])) for l in ('hand', 'pruv')]):
                 ratio = p / h if h else (float('inf') if p else 1)
                 rows.append(dict(backend=backend, cell=name, metric=metric, hand=h, pruv=p, ratio=ratio if ratio != float('inf') else 'inf'))
                 print(f'smoke {backend}/{name} {metric}: {p}/{h} = {ratio:.4f}x', flush=True)
