@@ -1,5 +1,4 @@
 // Hand Rust for the docaround port: Lair src/documents/preview.ts at dc75b4738, lines 101-220 (byte and line arithmetic).
-// `scan_block` takes `Scan` by value like the Pruv side (LMAPPLAN196-G1) instead of the idiomatic `&mut Scan`.
 
 #[derive(Clone, Copy)]
 pub struct Range {
@@ -77,27 +76,26 @@ pub fn new_scan(from: usize, target: usize, to: usize) -> Scan {
         target_end: None, last_start: 0, prev_start: 0, offset: 0, last: 0 };
 }
 
-pub fn scan_block(state: Scan, block: &[u8]) -> Scan {
+pub fn scan_block(s: &mut Scan, block: &[u8]) {
     assert!(block.len() > 0 && block.len() <= read_block());
-    assert!(1 <= state.from && state.from <= state.target && state.target <= state.to && state.to <= 2199023255552);
-    assert!(state.offset <= 1099511627776);
-    assert!(state.offset + block.len() <= 1099511627776);
-    assert!(state.newlines <= state.last_start);
-    assert!(state.prev_start <= state.last_start && state.last_start <= state.offset);
-    assert!(state.start_offset.map_or(true, |x| x <= state.last_start));
-    assert!(state.target_start.map_or(true, |x| x <= state.last_start));
-    assert!(state.target_end.map_or(true, |x| x <= state.last_start));
-    assert!(state.end_offset.map_or(true, |x| x <= state.last_start));
-    assert!(state.start_offset.is_some() == (state.newlines + 1 >= state.from));
-    assert!(state.target_start.is_some() == (state.newlines + 1 >= state.target));
-    assert!(state.target_end.is_some() == (state.newlines >= state.target));
-    assert!(state.end_offset.is_some() == (state.newlines >= state.to));
-    assert!(state.target_start.map_or(true, |x| state.start_offset.map_or(false, |s| s <= x)));
-    assert!(state.target_end.map_or(true, |x| state.target_start.map_or(false, |s| s <= x)));
-    assert!(state.end_offset.map_or(true, |x| state.target_end.map_or(false, |s| s <= x)));
-    assert!(!(state.newlines + 1 > state.from) || state.start_offset.map_or(false, |s| s <= state.prev_start));
-    assert!(!(state.last == 10) || (state.last_start == state.offset && state.newlines > 0));
-    let mut s: Scan = state;
+    assert!(1 <= s.from && s.from <= s.target && s.target <= s.to && s.to <= 2199023255552);
+    assert!(s.offset <= 1099511627776);
+    assert!(s.offset + block.len() <= 1099511627776);
+    assert!(s.newlines <= s.last_start);
+    assert!(s.prev_start <= s.last_start && s.last_start <= s.offset);
+    assert!(s.start_offset.map_or(true, |x| x <= s.last_start));
+    assert!(s.target_start.map_or(true, |x| x <= s.last_start));
+    assert!(s.target_end.map_or(true, |x| x <= s.last_start));
+    assert!(s.end_offset.map_or(true, |x| x <= s.last_start));
+    assert!(s.start_offset.is_some() == (s.newlines + 1 >= s.from));
+    assert!(s.target_start.is_some() == (s.newlines + 1 >= s.target));
+    assert!(s.target_end.is_some() == (s.newlines >= s.target));
+    assert!(s.end_offset.is_some() == (s.newlines >= s.to));
+    assert!(s.target_start.map_or(true, |x| s.start_offset.map_or(false, |s| s <= x)));
+    assert!(s.target_end.map_or(true, |x| s.target_start.map_or(false, |s| s <= x)));
+    assert!(s.end_offset.map_or(true, |x| s.target_end.map_or(false, |s| s <= x)));
+    assert!(!(s.newlines + 1 > s.from) || s.start_offset.map_or(false, |start| start <= s.prev_start));
+    assert!(!(s.last == 10) || (s.last_start == s.offset && s.newlines > 0));
     let n: usize = block.len();
     let mut i: usize = 0;
     while i < n {
@@ -116,7 +114,6 @@ pub fn scan_block(state: Scan, block: &[u8]) -> Scan {
     }
     s.last = block[n - 1];
     s.offset = s.offset + n;
-    return s;
 }
 
 pub fn around_totals(state: Scan, size: usize) -> Totals {

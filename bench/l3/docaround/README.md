@@ -14,7 +14,7 @@ clamps them. The cores allocate no buffers.
 | --- | --- |
 | Line 101 and lines 120–122, 131–133, block size and range defaults | `read_block`, the three default functions, and `around_range`. The `TextAroundRequest` fields line / before / after / maxBytes become `i64`, two `Option<i64>` and an `Option<usize>` |
 | Lines 136–144, scan initialization | `Scan` (the four offsets not found yet are `None`) and `new_scan` |
-| Lines 149–164, block LF search, state updates, and cursor advance | `scan_block(Scan, block) -> Scan` scans one nonempty borrowed byte slice |
+| Lines 149–164, block LF search, state updates, and cursor advance | `scan_block(inout Scan, block)` updates the scan in place using one nonempty borrowed byte slice |
 | Lines 168–174, total lines and target correction | `around_totals -> Totals { total_lines, window: Option<Window> }`; `None` is the past-end failure, which still reports `total_lines` |
 | Lines 176–187, 195, 205, byte budgets and truncation conditions | `split_budget` computes lengths and independent cut flags |
 | Lines 194–209, before and after buffer cuts | Host supplies slices and the preceding byte. `cut_before` and `cut_after` yield slice boundaries |
@@ -42,12 +42,10 @@ The host assembles the result and owns any buffers needed for decoding.
   and specifies the exact LF increment, offset advance and last byte. The
   invariant ties each present offset to its line count, orders them, and bounds
   them by the last line start. A trailing LF ties that start to the scanned
-  length. `scan_block` takes the state by value and returns it: on the LLVM
-  back end an `inout` entry record with an `Option` field is refused
-  (`codegen/unsupported_type`, gap LMAPPLAN196-G1). The hand Rust has the same
-  signature although `&mut Scan` would be the usual form. A public entry with a
-  `ref` struct parameter is rejected (`type/borrow_signature`), so
-  `around_totals` takes the record by value too.
+  length. `scan_block` updates the `Option<usize>` offsets through `inout Scan`,
+  matching `&mut Scan` in the hand Rust. A public entry with a `ref` struct
+  parameter is rejected (`type/borrow_signature`), so `around_totals` takes
+  the record by value.
 - `around_totals` specifies when a window exists and every field of it,
   including the last-line correction, and proves
   `start_offset <= target_start <= target_end <= end <= size`.
