@@ -1,0 +1,18 @@
+pub fn invalid_anchor(disabled: bool, width: f64, height: f64) -> bool
+    ensures result == (disabled || width == 0.0 || height == 0.0)
+{
+    return disabled || width == 0.0 || height == 0.0;
+}
+
+pub fn picker_left(right: f64, picker_width: f64, inner_width: f64) -> f64
+    ensures f64_is_finite(right) && f64_is_finite(picker_width) && f64_is_finite(inner_width) ==>
+        result == f64_max(4.0, f64_min(right - picker_width, (inner_width - picker_width) - 4.0))
+{
+    return f64_max(f64_min(right - picker_width, (inner_width - picker_width) - 4.0), 4.0);
+}
+
+pub fn picker_top(bottom: f64) -> f64
+    ensures f64_is_finite(bottom) ==> f64_to_bits(result) == f64_to_bits(bottom + 4.0)
+{
+    return bottom + 4.0;
+}

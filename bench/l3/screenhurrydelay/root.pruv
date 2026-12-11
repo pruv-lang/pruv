@@ -1,0 +1,18 @@
+pub fn timeout_delay(deadline: f64, now: f64) -> f64
+    ensures !f64_is_nan(deadline - now) ==>
+        f64_to_bits(result) == f64_to_bits(if deadline - now <= 0.0 { 0.0 } else { deadline - now })
+    ensures f64_is_nan(deadline - now) ==> f64_is_nan(result)
+{
+    let remaining: f64 = deadline - now;
+    return if remaining <= 0.0 { 0.0 } else { remaining };
+}
+
+pub fn hurry_delay(deadline: f64, now: f64) -> f64
+    ensures !f64_is_nan((deadline - 3000.0) - now) ==>
+        f64_to_bits(result) == f64_to_bits(
+            if (deadline - 3000.0) - now <= 0.0 { 0.0 } else { (deadline - 3000.0) - now })
+    ensures f64_is_nan((deadline - 3000.0) - now) ==> f64_is_nan(result)
+{
+    let remaining: f64 = (deadline - 3000.0) - now;
+    return if remaining <= 0.0 { 0.0 } else { remaining };
+}
