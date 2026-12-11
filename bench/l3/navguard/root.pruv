@@ -1,290 +1,247 @@
-// LMAP-DX: Lair b64726c5 src/desktop/browser/nav-guard.ts (the pure half of `createNavGuard`),
-// src/desktop/browser-origin-allow.ts `originAllowedIn` (with `ALL_SITES_ORIGIN` of src/shared/browser-origins.ts:60 as
-// a fn) and src/desktop/browser/local-file.ts `isFileUrl`, in the shape of hand/navguard.rs. The host parses the URL
-// once (origin text + scheme code, LMAPBE-G1), answers the four deps callbacks as flags and applies the packed verdicts
-// (README.md "Entries"). Tab state is one bit set `tab`: 1 takeover, 2 human, 4 owner, 8 shared, 16 run, 32 userTurn.
+// LMAP-AEA: Lair fc7754176, in the shape of hand/navguard.rs.
+// src/desktop/browser/nav-guard.ts:34-138, src/desktop/browser-origin-allow.ts:5-9,
+// src/desktop/browser/local-file.ts:7. Host parsing, callback answers and state writes stay in the harness.
 
-fn takeover(tab: i64) -> bool
-  ensures result == ((tab & 1) != 0)
-{
-  return (tab & 1) != 0;
-}
+pub struct GuardTab { takeover: bool, human: bool, owner: bool, shared: bool, run: bool, user_turn: bool }
+pub enum MoveKind { Navigate, Redirect, Popup }
+pub enum SidSource { Owner, Shared }
+pub enum Who { User, Agent }
+pub struct Mark { who: Who, sid: Option<SidSource> }
+pub struct LastBlock { url: String, at: i64 }
+pub enum Verdict { Refused, Pass, Blocked, Counted }
+pub enum BlockedView { Web, WebCanAllow, FileOutside, FilePopup }
 
-fn human(tab: i64) -> bool
-  ensures result == ((tab & 2) != 0)
-{
-  return (tab & 2) != 0;
-}
-
-fn owner(tab: i64) -> bool
-  ensures result == ((tab & 4) != 0)
-{
-  return (tab & 4) != 0;
-}
-
-fn shared(tab: i64) -> bool
-  ensures result == ((tab & 8) != 0)
-{
-  return (tab & 8) != 0;
-}
-
-fn run(tab: i64) -> bool
-  ensures result == ((tab & 16) != 0)
-{
-  return (tab & 16) != 0;
-}
-
-fn user_turn(tab: i64) -> bool
-  ensures result == ((tab & 32) != 0)
-{
-  return (tab & 32) != 0;
-}
-
-// ALL_SITES_ORIGIN ('*', browser-origins.ts:60)
-fn is_all_sites(o: str) -> bool
-  ensures result == (len(o) == 1 && o[0] == 42)
-{
-  return len(o) == 1 && o[0] == 42;
-}
-
-// scheme codes of the host parse: -1 `new URL` threw, 0 other, 1 `http:`, 2 `https:`
-fn is_http(scheme: i64) -> bool
-  ensures result == (scheme == 1 || scheme == 2)
-{
-  return scheme == 1 || scheme == 2;
-}
-
-// kind codes: navigate 0, redirect 1, popup 2
-pub fn kind_popup() -> i64
-  ensures result == 2
-{
-  return 2;
-}
-
-// originAllowedIn: one walk answers both set lookups ('*' with an http(s) URL, or the origin itself)
-pub fn origin_allowed_in(origins: Vec<String>, origin: str, scheme: i64) -> bool
-  ensures scheme < 0 ==> !result
+pub fn origin_allowed_in(origins: Vec<String>, origin: Option<String>) -> bool
+  ensures !is_some(origin) ==> !result
   ensures len(origins) == 0 ==> !result
 {
-  if scheme < 0 {
-    return false;
-  }
-  let mut k: i64 = 0;
-  while k < len(origins)
-    invariant 0 <= k && k <= len(origins)
-    decreases len(origins) - k
-  {
-    if (is_all_sites(vec_get::<String>(origins, k)) && is_http(scheme)) || string_eq(vec_get::<String>(origins, k), origin) {
-      return true;
+  match origin {
+    Some(o) => {
+      let n: usize = len(origins);
+      let mut k: usize = 0;
+      while k < n
+        invariant k <= n
+        decreases n - k
+      {
+        if string_eq(vec_get::<String>(origins, k), o) {
+          return true;
+        }
+        k = k + 1;
+      }
+      return false;
     }
-    k = k + 1;
+    None => { return false; }
   }
-  return false;
 }
 
-// isFileUrl: /^file:/i (ASCII only: JS /i without `u` never folds a non-ASCII char to ASCII)
 pub fn is_file_url(url: str) -> bool
   ensures result == (len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108
                      && (url[3] | 32) == 101 && url[4] == 58)
 {
-  return len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101
-    && url[4] == 58;
+  return len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108
+    && (url[3] | 32) == 101 && url[4] == 58;
 }
 
-pub fn human_control(tab: i64) -> bool
-  ensures result == ((tab & 1) != 0 || (tab & 2) != 0)
+pub fn human_control(tab: GuardTab) -> bool
+  ensures result == (tab.takeover || tab.human)
 {
-  return takeover(tab) || human(tab);
+  return tab.takeover || tab.human;
 }
 
-pub fn restricted(tab: i64) -> bool
-  ensures result == (!((tab & 1) != 0 || (tab & 2) != 0) && ((tab & 4) != 0 || ((tab & 8) != 0 && (tab & 16) != 0)))
+pub fn restricted(tab: GuardTab) -> bool
+  ensures result == (!(tab.takeover || tab.human) && (tab.owner || (tab.shared && tab.run)))
 {
-  return !human_control(tab) && (owner(tab) || (shared(tab) && run(tab)));
+  return !human_control(tab) && (tab.owner || (tab.shared && tab.run));
 }
 
-pub fn agent_uses(tab: i64) -> bool
-  ensures result == ((tab & 4) != 0 || (tab & 8) != 0)
+pub fn agent_uses(tab: GuardTab) -> bool
+  ensures result == (tab.owner || tab.shared)
 {
-  return owner(tab) || shared(tab);
+  return tab.owner || tab.shared;
 }
 
-pub fn agent_busy(tab: i64) -> bool
-  ensures result == (!((tab & 1) != 0 || (tab & 2) != 0) && ((tab & 4) != 0 || ((tab & 8) != 0 && (tab & 16) != 0)))
+pub fn agent_busy(tab: GuardTab) -> bool
+  ensures result == (!(tab.takeover || tab.human) && (tab.owner || (tab.shared && tab.run)))
 {
   return restricted(tab);
 }
 
-// `ownerSessionId ?? sharedSessionId` as a source: 0 none, 1 owner, 2 shared (KD-1)
-fn sid_source(tab: i64) -> i64
-  ensures ((tab & 4) != 0 && result == 1) || ((tab & 4) == 0 && (tab & 8) != 0 && result == 2)
-          || ((tab & 4) == 0 && (tab & 8) == 0 && result == 0)
+fn sid_source(tab: GuardTab) -> Option<SidSource>
+  ensures is_some(result) == (tab.owner || tab.shared)
+  ensures tab.owner ==> is_some(result) && is_variant(some_val(result), SidSource::Owner)
+  ensures !tab.owner && tab.shared ==> is_some(result) && is_variant(some_val(result), SidSource::Shared)
 {
-  if owner(tab) {
-    return 1;
+  if tab.owner {
+    return Some(SidSource::Owner);
   }
-  if shared(tab) {
-    return 2;
+  if tab.shared {
+    return Some(SidSource::Shared);
   }
-  return 0;
+  return None;
 }
 
-// sid_live: the host's hasLiveAttempt(sid), asked only when restricted and sid is set
-pub fn find_blocked(tab: i64, sid_live: i64) -> bool
-  ensures result == (!((tab & 1) != 0 || (tab & 2) != 0) && ((tab & 4) != 0 || ((tab & 8) != 0 && (tab & 16) != 0))
-                     && (((tab & 4) == 0 && (tab & 8) == 0) || sid_live != 0))
+pub fn find_blocked(tab: GuardTab, sid_live: bool) -> bool
+  ensures result == (!(tab.takeover || tab.human) && (tab.owner || (tab.shared && tab.run))
+                    && ((!tab.owner && !tab.shared) || sid_live))
 {
-  return restricted(tab) && (sid_source(tab) == 0 || sid_live != 0);
+  let missing: bool = match sid_source(tab) { None => true, Some(sid) => false };
+  return restricted(tab) && (missing || sid_live);
 }
 
-// shared_live: the host's hasLiveAttempt(shared), asked only on the last line
-pub fn human_downloads(tab: i64, shared_live: i64) -> bool
-  ensures ((tab & 1) != 0 || (tab & 2) != 0) ==> result
-  ensures (!((tab & 1) != 0 || (tab & 2) != 0) && (tab & 4) != 0) ==> !result
-  ensures ((tab & 4) == 0 && ((tab & 8) == 0 || (tab & 32) != 0)) ==> result
-  ensures ((tab & 3) == 0 && (tab & 4) == 0 && (tab & 8) != 0 && (tab & 32) == 0) ==> result == (shared_live == 0)
+pub fn human_downloads(tab: GuardTab, shared_live: bool) -> bool
+  ensures tab.takeover || tab.human ==> result
+  ensures !(tab.takeover || tab.human) && tab.owner ==> !result
+  ensures !tab.owner && (!tab.shared || tab.user_turn) ==> result
+  ensures !(tab.takeover || tab.human) && !tab.owner && tab.shared && !tab.user_turn ==> result == !shared_live
 {
   if human_control(tab) {
     return true;
   }
-  if (!owner(tab) && !shared(tab)) || (!owner(tab) && user_turn(tab)) {
+  if (!tab.owner && !tab.shared) || (!tab.owner && tab.user_turn) {
     return true;
   }
-  return !owner(tab) && shared_live == 0;
+  return !tab.owner && !shared_live;
 }
 
-// markOf: who (0 user, 1 agent) + 2 * sid source
-pub fn mark_of(tab: i64) -> i64
-  ensures 0 <= result && result <= 5
-  ensures (result % 2 == 1) == restricted(tab)
-  ensures ((tab & 4) != 0 ==> result / 2 == 1) && (((tab & 4) == 0 && (tab & 8) != 0) ==> result / 2 == 2)
-          && (((tab & 4) == 0 && (tab & 8) == 0) ==> result / 2 == 0)
+pub fn mark_of(tab: GuardTab) -> Mark
+  ensures is_variant(result.who, Who::Agent) == restricted(tab)
+  ensures is_some(result.sid) == (tab.owner || tab.shared)
+  ensures tab.owner ==> is_some(result.sid) && is_variant(some_val(result.sid), SidSource::Owner)
+  ensures !tab.owner && tab.shared ==> is_some(result.sid) && is_variant(some_val(result.sid), SidSource::Shared)
 {
-  let mut who: i64 = 0;
+  let mut who: Who = Who::User;
   if restricted(tab) {
-    who = 1;
+    who = Who::Agent;
   }
-  return who + 2 * sid_source(tab);
+  return Mark { who: who, sid: sid_source(tab) };
 }
 
-// localFilePasses: a file URL inside the tab's folder (file_inside: the host's fileInside answer)
-fn local_file_passes(url: str, file_inside: i64) -> bool
-  ensures result == ((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0)
+fn local_file_passes(url: str, file_inside: bool) -> bool
+  ensures result == ((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108
+                      && (url[3] | 32) == 101 && url[4] == 58) && file_inside)
 {
-  return is_file_url(url) && file_inside != 0;
+  return is_file_url(url) && file_inside;
 }
 
-pub fn origin_allowed(tab_origins: Vec<String>, is_local: i64, origin: str, scheme: i64) -> bool
-  ensures is_local != 0 ==> result
-  ensures (is_local == 0 && (scheme < 0 || len(tab_origins) == 0)) ==> !result
+fn web_auto_approved(auto: bool, is_web: bool) -> bool
+  ensures result == (auto && is_web)
 {
-  return is_local != 0 || origin_allowed_in(tab_origins, origin, scheme);
+  return auto && is_web;
 }
 
-// callAllows over project ∪ attempt: two walks, no merged set
-pub fn call_allows(project: Vec<String>, attempt: Vec<String>, is_local: i64, origin: str, scheme: i64) -> bool
-  ensures is_local != 0 ==> result
-  ensures (is_local == 0 && (scheme < 0 || (len(project) == 0 && len(attempt) == 0))) ==> !result
+pub fn origin_allowed(tab_origins: Vec<String>, auto: bool, is_local: bool, is_web: bool, origin: Option<String>) -> bool
+  ensures is_local || (auto && is_web) ==> result
+  ensures !is_local && !(auto && is_web) && (!is_some(origin) || len(tab_origins) == 0) ==> !result
 {
-  return is_local != 0 || origin_allowed_in(project, origin, scheme) || origin_allowed_in(attempt, origin, scheme);
+  return is_local || web_auto_approved(auto, is_web) || origin_allowed_in(tab_origins, origin);
 }
 
-pub fn navigation_passes(tab: i64, url: str, is_web: i64, is_local: i64, file_inside: i64, tab_origins: Vec<String>,
-                         origin: str, scheme: i64) -> bool
-  ensures ((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0) ==> result
-  ensures (is_web != 0 && !restricted(tab)) ==> result
-  ensures (is_web != 0 && is_local != 0) ==> result
-  ensures (is_web == 0 && !((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0)) ==> !result
-  ensures (restricted(tab) && is_local == 0 && !((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0)
-           && (scheme < 0 || len(tab_origins) == 0)) ==> !result
+pub fn call_allows(project: Vec<String>, attempt: Vec<String>, auto: bool, is_local: bool, is_web: bool, origin: Option<String>) -> bool
+  ensures is_local || (auto && is_web) ==> result
+  ensures !is_local && !(auto && is_web) && (!is_some(origin) || (len(project) == 0 && len(attempt) == 0)) ==> !result
+{
+  return is_local || web_auto_approved(auto, is_web)
+    || origin_allowed_in(project, origin) || origin_allowed_in(attempt, origin);
+}
+
+pub fn navigation_passes(tab: GuardTab, url: str, is_web: bool, is_local: bool, file_inside: bool,
+                         tab_origins: Vec<String>, auto: bool, origin: Option<String>) -> bool
+  ensures (is_file_url(url) && file_inside) ==> result
+  ensures is_web && !restricted(tab) ==> result
+  ensures is_web && (is_local || auto) ==> result
+  ensures !is_web && !(is_file_url(url) && file_inside) ==> !result
+  ensures restricted(tab) && !is_local && !auto && !(is_file_url(url) && file_inside)
+          && (!is_some(origin) || len(tab_origins) == 0) ==> !result
 {
   return local_file_passes(url, file_inside)
-    || (is_web != 0 && (!restricted(tab) || origin_allowed(tab_origins, is_local, origin, scheme)));
+    || (is_web && (!restricted(tab) || origin_allowed(tab_origins, auto, is_local, is_web, origin)));
 }
 
-pub fn frame_passes(tab: i64, url: str, is_web: i64, is_local: i64, file_inside: i64, tab_origins: Vec<String>,
-                    origin: str, scheme: i64) -> bool
-  ensures ((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0) ==> result
-  ensures (is_web != 0 && (tab & 2) == 0 && (tab & 4) == 0 && ((tab & 8) == 0 || (tab & 16) == 0)) ==> result
-  ensures (is_web != 0 && is_local != 0) ==> result
-  ensures (is_web == 0 && !((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0)) ==> !result
-  ensures ((tab & 2) == 0 && (tab & 4) != 0 && is_local == 0 && !((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0)
-           && (scheme < 0 || len(tab_origins) == 0)) ==> !result
+pub fn frame_passes(tab: GuardTab, url: str, is_web: bool, is_local: bool, file_inside: bool,
+                    tab_origins: Vec<String>, auto: bool, origin: Option<String>) -> bool
+  ensures (is_file_url(url) && file_inside) ==> result
+  ensures is_web && !tab.human && !tab.owner && (!tab.shared || !tab.run) ==> result
+  ensures is_web && (is_local || auto) ==> result
+  ensures !is_web && !(is_file_url(url) && file_inside) ==> !result
+  ensures !tab.human && tab.owner && !is_local && !auto && !(is_file_url(url) && file_inside)
+          && (!is_some(origin) || len(tab_origins) == 0) ==> !result
 {
-  let owned: bool = !human(tab) && (owner(tab) || (shared(tab) && run(tab)));
-  return local_file_passes(url, file_inside) || (is_web != 0 && (!owned || origin_allowed(tab_origins, is_local, origin, scheme)));
+  let owned: bool = !tab.human && (tab.owner || (tab.shared && tab.run));
+  return local_file_passes(url, file_inside)
+    || (is_web && (!owned || origin_allowed(tab_origins, auto, is_local, is_web, origin)));
 }
 
-// the byte end of `url.slice(0, 200)`: UTF-16 units counted from UTF-8 lead bytes, cut at a char boundary (KD-2)
-pub fn keep_end(url: str) -> i64
-  ensures 0 <= result && result <= len(url)
+pub fn keep_end(url: str) -> usize
+  ensures result <= len(url)
+  ensures is_char_boundary(url, i64(result))
   ensures len(url) <= 100 ==> result == len(url)
   ensures result >= 100 || result == len(url)
 {
-  let mut i: i64 = 0;
-  let mut u: i64 = 0;
-  while i < len(url)
-    invariant 0 <= i && i <= len(url) && 0 <= u && u <= 2 * i && u <= 200
-    decreases len(url) - i
+  let n: usize = len(url);
+  let mut i: usize = 0;
+  let mut units: usize = 0;
+  while i < n
+    invariant i <= n && units <= 2 * i && units <= 200
+    decreases n - i
   {
     if url[i] < 128 || url[i] >= 192 {
-      let mut w: i64 = 1;
+      let mut width: usize = 1;
       if url[i] >= 240 {
-        w = 2;
+        width = 2;
       }
-      if u + w > 200 {
+      if units + width > 200 {
         return i;
       }
-      u = u + w;
+      units = units + width;
     }
     i = i + 1;
   }
-  return len(url);
+  return n;
 }
 
-// navigationAllowed as a packed verdict `code + 4 * cut`: 0 refused (no record), 1 pass, 2 blocked (host sets
-// lastBlock = { url, at: now }), 3 blocked and counted (host also bumps blocked and, with a run, pushes url[..cut])
-pub fn navigation_allowed(tab: i64, url: str, is_web: i64, is_local: i64, file_inside: i64, tab_origins: Vec<String>,
-                          origin: str, scheme: i64, has_last: i64, last_url: str, last_at: i64, now: i64) -> i64
-  requires 0 - 9007199254740992 <= last_at && last_at <= 9007199254740992
+pub fn navigation_allowed(tab: GuardTab, url: str, is_web: bool, is_local: bool, file_inside: bool,
+                           tab_origins: Vec<String>, auto: bool, origin: Option<String>, last: Option<LastBlock>, now: i64) -> Verdict
   requires 0 - 9007199254740992 <= now && now <= 9007199254740992
-  ensures 0 <= result && result <= 3 + 4 * len(url)
-  ensures result % 4 != 3 ==> result < 4
-  ensures (is_web == 0 && !((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0)) ==> result == 0
-  ensures (((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0) || (is_web != 0 && (!restricted(tab) || is_local != 0))) ==> result == 1
-  ensures (is_web != 0 && restricted(tab) && is_local == 0 && !((len(url) >= 5 && (url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101 && url[4] == 58) && file_inside != 0)
-           && (scheme < 0 || len(tab_origins) == 0))
-          ==> (result % 4 == 2 || result % 4 == 3) && (result % 4 == 3 || (has_last != 0 && now - last_at <= 500))
-  ensures (result % 4 == 3 && len(url) <= 100) ==> result / 4 == len(url)
+  ensures !is_web && !(is_file_url(url) && file_inside) ==> is_variant(result, Verdict::Refused)
+  ensures (is_file_url(url) && file_inside) || (is_web && (!restricted(tab) || is_local || auto))
+          ==> is_variant(result, Verdict::Pass)
+  ensures is_web && restricted(tab) && !is_local && !auto && !(is_file_url(url) && file_inside)
+          && (!is_some(origin) || len(tab_origins) == 0)
+          ==> is_variant(result, Verdict::Blocked) || is_variant(result, Verdict::Counted)
+  ensures is_variant(result, Verdict::Blocked) ==> is_some(last) && now - 500 <= some_val(last).at
 {
-  if is_web == 0 && !local_file_passes(url, file_inside) {
-    return 0;
+  if !is_web && !local_file_passes(url, file_inside) {
+    return Verdict::Refused;
   }
-  if navigation_passes(tab, url, is_web, is_local, file_inside, tab_origins, origin, scheme) {
-    return 1;
+  if navigation_passes(tab, url, is_web, is_local, file_inside, tab_origins, auto, origin) {
+    return Verdict::Pass;
   }
-  if has_last == 0 || !string_eq(last_url, url) || now - last_at > 500 {
-    return 3 + 4 * keep_end(url);
+  match last {
+    Some(block) => {
+      if !string_eq(block.url, url) || now - 500 > block.at {
+        return Verdict::Counted;
+      }
+      return Verdict::Blocked;
+    }
+    None => { return Verdict::Counted; }
   }
-  return 2;
 }
 
-// recordBlocked's view: 0 web, 1 web with canAllow, 2 file outside, 3 file popup (is_file: isFileUrl(url); sid_live:
-// the host's `sid && hasLiveAttempt(sid)`; file_inside read only for a popup)
-pub fn blocked_view(is_file: i64, kind: i64, file_inside: i64, sid_live: i64) -> i64
-  ensures (is_file != 0 && kind == 2 && file_inside != 0) ==> result == 3
-  ensures (is_file != 0 && (kind != 2 || file_inside == 0)) ==> result == 2
-  ensures (is_file == 0 && sid_live != 0) ==> result == 1
-  ensures (is_file == 0 && sid_live == 0) ==> result == 0
+pub fn blocked_view(is_file: bool, kind: MoveKind, file_inside: bool, sid_live: bool) -> BlockedView
+  ensures is_file && is_variant(kind, MoveKind::Popup) && file_inside ==> is_variant(result, BlockedView::FilePopup)
+  ensures is_file && (!is_variant(kind, MoveKind::Popup) || !file_inside) ==> is_variant(result, BlockedView::FileOutside)
+  ensures !is_file && sid_live ==> is_variant(result, BlockedView::WebCanAllow)
+  ensures !is_file && !sid_live ==> is_variant(result, BlockedView::Web)
 {
-  if is_file != 0 {
-    if kind == kind_popup() && file_inside != 0 {
-      return 3;
+  if is_file {
+    let popup: bool = match kind { MoveKind::Navigate => false, MoveKind::Redirect => false, MoveKind::Popup => true };
+    if popup && file_inside {
+      return BlockedView::FilePopup;
     }
-    return 2;
+    return BlockedView::FileOutside;
   }
-  if sid_live != 0 {
-    return 1;
+  if sid_live {
+    return BlockedView::WebCanAllow;
   }
-  return 0;
+  return BlockedView::Web;
 }

@@ -1,20 +1,24 @@
-"""LMAP-BE runner: generated cases (boundaries + random) judged by Node on the Lair source at 7afd7290, hand Rust and
+"""LMAP-AEB runner: generated cases (boundaries + random) judged by Node on the Lair source at fc7754176, hand Rust and
 Pruv compared on rs/rust and rs/llvm (every entry runs on both); mutants of root.pruv; perf cells (M/L) against hand.
-usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]"""
+usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--cells M,L] [--lair-copy DIR]"""
 import os
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, itertools, json, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, itertools, json, random, re, subprocess
+from itertools import zip_longest
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = '7afd7290'
+LAIR_COMMIT = 'fc7754176'
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto
 
 ap = argparse.ArgumentParser(description=__doc__)
-ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
+ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=6000)
 ap.add_argument('--rounds', type=int, default=9)
@@ -23,98 +27,22 @@ ap.add_argument('--lair-copy', help='a folder holding the two src/ files at LAIR
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
-g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/mcpcheck.rs'
 
-# The exact source lines judged, per file, in order; each asserted once against the file at LAIR_COMMIT:
-# mcp-field-rules.ts lines 2-4; mcp-registry.ts lines 25 (MAX_SLUG), 30 (SLUG), 35-40 (McpProblem, bad, record),
-# 44-57 (mcpSecretKey, mcpOAuthSecretKey, mcpSecretKeysOf), 235-251 (slugProblem, fieldNameProblem), 271-274
-# (labelSlug), 438-460 (McpVerdict, McpJudgement, judgeMcpTool), 502-511 (codexTableNames). The imported names they
-# use come from PRELUDE: `wire` (the i18n key and params as an object), `toolFingerprint` (the case's fingerprint: the
-# port takes it as a parameter), `randomBytes` (a marker, so the judge sees when labelSlug drew the fallback). Types
-# sit in type positions only and are stripped. EXPORTS exports the three private fns.
 RULES = 'src/shared/mcp-field-rules.ts'
 REGISTRY = 'src/backend/mcp-registry.ts'
-PIECES = [
-    (RULES, r'''export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-export const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
-export const FORBIDDEN_HEADERS: ReadonlySet<string> = new Set(['host', 'content-length', 'content-type', 'accept', 'mcp-session-id', 'mcp-protocol-version']);'''),
-    (REGISTRY, r'''const MAX_SLUG = 24;'''),
-    (REGISTRY, r'''const SLUG = /^[a-z0-9_]{1,24}$/;'''),
-    (REGISTRY, r'''/** 검사가 돌려주는 사용자 말: 기존 문장(옛 연결·로그 대체 글)과 전송 글. */
-export interface McpProblem { text: string; i18n: WireText }
-const bad = (text: string, i18n: WireText): McpProblem => ({ text, i18n });
-
-type RecordValue = Record<string, unknown>;
-function record(value: unknown): value is RecordValue { return value !== null && typeof value === 'object' && !Array.isArray(value); }'''),
-    (REGISTRY, r'''/** 비밀 키 이름. 주 프로세스 보안 저장소와 같은 모양이다(R6). */
-export function mcpSecretKey(serverId: string, kind: 'env' | 'header', name: string): string { return `${serverId}/${kind}/${name}`; }
-
-/** OAuth 비밀 키(token·client 는 JSON 한 줄, client-secret 은 사용자 값). 주 프로세스 보안 저장소와 같은 모양이다. */
-export type McpOAuthSecretPart = 'token' | 'client' | 'client-secret';
-export function mcpOAuthSecretKey(serverId: string, part: McpOAuthSecretPart): string { return `${serverId}/oauth/${part}`; }
-
-/** 서버의 비밀 칸 키 모두. */
-export function mcpSecretKeysOf(server: Pick<McpServerConfig, 'id' | 'env' | 'headers'>): string[] {
-  return [
-    ...server.env.filter(item => item.secret).map(item => mcpSecretKey(server.id, 'env', item.name)),
-    ...server.headers.filter(item => item.secret).map(item => mcpSecretKey(server.id, 'header', item.name)),
-  ];
-}'''),
-    (REGISTRY, r'''function slugProblem(slug: string): McpProblem | undefined {
-  if (!SLUG.test(slug)) return bad('엔진에 보이는 이름은 영문 소문자·숫자·밑줄 24자까지야.', wire('wireMcp.slug.format'));
-  if (slug.includes('__')) return bad('엔진에 보이는 이름에는 밑줄 두 개를 쓸 수 없어.', wire('wireMcp.slug.doubleUnderscore'));
-  // 엔진 도구 이름 lair_<slug>__<도구> 의 경계를 엔진 연결이 /^lair_([a-z0-9_]+?)__/ 로 읽어서, 밑줄로 시작·끝나면 경계가 어긋난다.
-  if (slug.startsWith('_') || slug.endsWith('_')) return bad('엔진에 보이는 이름은 밑줄로 시작하거나 끝날 수 없어.', wire('wireMcp.slug.edgeUnderscore'));
-  if (slug === 'app') return bad("엔진에 보이는 이름 'app' 은 앱이 쓰고 있어.", wire('wireMcp.slug.reserved'));
-  return undefined;
-}
-
-function fieldNameProblem(name: string, header: boolean): McpProblem | undefined {
-  if (header) {
-    if (!HEADER_NAME.test(name)) return bad(`헤더 이름 "${name.slice(0, 40)}" 을 쓸 수 없어.`, wire('wireMcp.field.badHeaderName', { name: name.slice(0, 40) }));
-    if (FORBIDDEN_HEADERS.has(name.toLowerCase())) return bad(`헤더 ${name} 은 앱이 직접 정해서 넣을 수 없어.`, wire('wireMcp.field.forbiddenHeader', { name }));
-    return undefined;
-  }
-  return ENV_NAME.test(name) ? undefined : bad(`환경 변수 이름 "${name.slice(0, 40)}" 을 쓸 수 없어.`, wire('wireMcp.field.badEnvName', { name: name.slice(0, 40) }));
-}'''),
-    (REGISTRY, r'''function labelSlug(label: string): string {
-  const base = label.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, MAX_SLUG).replace(/_+$/g, '');
-  return base && !slugProblem(base) ? base : `s${randomBytes(4).toString('hex')}`;
-}'''),
-    (REGISTRY, r'''export type McpVerdict = 'allow' | 'ask' | 'deny' | 'hidden';
-export interface McpJudgement { verdict: McpVerdict; /** 허용으로 정한 뒤 도구 정의가 바뀌었다 */ changed?: true; /** 쓰기 확인(confirmWrites) 때문에 묻는다(전체 허용 대화에서도 카드를 연다) */ writeConfirm?: true; fingerprint: string; name: string }
-
-/**
- * 원본 도구 하나의 판정(R3·R4·A8). 거절·숨김 → 지문 맞는 도구별 허용 → 쓰기 확인 → 서버 기본·도구 규칙.
- * 서버 기본이 deny 면 allow 로 정한 도구 말고는 hidden. 쓰기 확인은 readOnly 가 아닌 도구를 허용 규칙이 없을 때 묻는다.
- */
-export function judgeMcpTool(server: Pick<McpServerConfig, 'tools' | 'defaultPolicy'> & { confirmWrites?: true }, toolRaw: RecordValue): McpJudgement {
-  const name = typeof toolRaw.name === 'string' ? toolRaw.name : '';
-  const fingerprint = toolFingerprint(toolRaw);
-  const rule = Object.prototype.hasOwnProperty.call(server.tools, name) ? server.tools[name] : undefined;
-  const base = { name, fingerprint };
-  if (!name) return { ...base, verdict: 'hidden' };
-  if (rule?.policy !== 'allow' && server.defaultPolicy === 'deny') return { ...base, verdict: 'hidden' };
-  if (rule?.policy === 'deny') return { ...base, verdict: 'deny' };
-  if (rule?.policy === 'allow' && rule.fingerprint === fingerprint) return { ...base, verdict: 'allow' };
-  const changed = rule?.policy === 'allow' ? { changed: true as const } : {};
-  const annotations = record(toolRaw.annotations) ? toolRaw.annotations : undefined;
-  if (server.confirmWrites === true && annotations?.readOnlyHint !== true) return { ...base, verdict: 'ask', writeConfirm: true, ...changed };
-  if (rule?.policy === 'allow') return { ...base, verdict: 'ask', ...changed };
-  if (rule) return { ...base, verdict: 'ask' };
-  return { ...base, verdict: server.defaultPolicy };
-}'''),
-    (REGISTRY, r'''/** config.toml 글에서 [mcp_servers.<이름>] 표 머리의 이름만 읽는다(값은 읽지 않는다). */
-export function codexTableNames(text: string): string[] {
-  const names = new Set<string>();
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))(?:\.[^\]]*)?\]\s*(?:#.*)?$/.exec(line);
-    const name = match?.[1] ?? match?.[2] ?? match?.[3];
-    if (name) names.add(name);
-  }
-  return [...names];
-}'''),
+# Line numbers are inclusive. Digests cover the joined lines without a final newline.
+RANGES = [
+    (RULES, 2, 4, '02b70d06dbebdc8d3d0f4d7f132339825ac7de0f3a26be2140662b03dcedefe8'),
+    (REGISTRY, 27, 27, 'd8f1b096e02cff0a3871ba8db8b8c23c93972f0d6ee9c0254a8d73d332bb61e6'),
+    (REGISTRY, 32, 32, '8324f72b0ce3a36a791a2b73b7930272375daf71a926e708f818c542a13dfe85'),
+    (REGISTRY, 37, 42, 'f70456308bf35a6a80a11563c1b1dde44bb9ed8e8ceec378b3f5d603bee9a942'),
+    (REGISTRY, 46, 59, '48712342f643fde592abb87c8b05a4ee3d7adf874e1b6e96684f8c37f1f5a49f'),
+    (REGISTRY, 237, 244, 'c994d83b7a91c0bf03009f82d0eb7b0a03a6e22e21d5e2b6f307cbe1cb82367c'),
+    (REGISTRY, 245, 253, '23a28931cbe3c2b38d6bbc337640c5f7fefa229faaffa64547609ace14868116'),
+    (REGISTRY, 273, 276, '9896c3969bbe431023e09b88e1c51e93ba2062e3268009a0ad8533d2737911e8'),
+    (REGISTRY, 440, 462, '1fb034bdc1ee65d07003c54593720acf222afe95d496108059732af819057869'),
+    (REGISTRY, 504, 513, '6b86e4a650956020c91e5cd46c3b2c25af3da2b0bb3237d2abab6849a3c1fe91'),
 ]
 PRELUDE = r'''const wire = (key, params) => ({ key, params });
 let FINGERPRINT = '';
@@ -130,10 +58,10 @@ EXPORTS = 'export { slugProblem, fieldNameProblem, labelSlug };'
 ASCII_SPACE = r'[\t\n\v\f\r ]'
 ASCII_LOWER = '.replace(/[A-Z]+/g, m => m.toLowerCase())'
 SPEC_EDITS = [
-    (r'/^\s*\[mcp_servers\.', f'/^{ASCII_SPACE}*\\[mcp_servers\\.', 1),
-    (r'\]\s*(?:#.*)?$/', f'\\]{ASCII_SPACE}*(?:#.*)?$/', 1),
-    ('label.toLowerCase()', f'label{ASCII_LOWER}', 1),
-    ('name.slice(0, 40)', 'cut40(name)', 4),
+    (r'(?<=/\^)\\s(?=\*\\\[)', lambda _: ASCII_SPACE, 1),
+    (r'(?<=\\\])\\s(?=\*\(\?:#)', lambda _: ASCII_SPACE, 1),
+    (r'(\b\w+)\s*\.\s*toLowerCase\s*\(\s*\)(?=\s*\.\s*replace\s*\()', r'\1' + ASCII_LOWER, 1),
+    (r'\b(\w+)\s*\.\s*slice\s*\(\s*0\s*,\s*40\s*\)', r'cut40(\1)', 4),
 ]
 
 
@@ -145,30 +73,24 @@ def source_text(path):
 
 
 def lair_copy():
-    """lair.ts (PRELUDE + the judged lines as of LAIR_COMMIT + EXPORTS), spec.ts (lair.ts + SPEC_EDITS)"""
     dst = WORK / 'lair'
-    if dst.exists():
-        shutil.rmtree(dst)
-    dst.mkdir()
-    texts = {}
-    for path, w in PIECES:
-        if path not in texts:
-            texts[path] = source_text(path).split('\n')
-        lines = texts[path]
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(lines)) if '\n'.join(lines[i:i + n]) == w)
-        assert hits == 1, (path, w[:60], hits)
-    print(f'source: {sum(w.count(chr(10)) + 1 for _, w in PIECES)} lines in {len(PIECES)} pieces match {LAIR_COMMIT} once each')
-    s = PRELUDE + '\n\n' + '\n\n'.join(w for _, w in PIECES) + '\n\n' + EXPORTS + '\n'
-    (dst / 'lair.ts').write_text(s)
-    for old, new, k in SPEC_EDITS:
-        assert s.count(old) == k, old
-        s = s.replace(old, new)
-    (dst / 'spec.ts').write_text(s)
+    dst.mkdir(exist_ok=True)
+    texts = {path: source_text(path).splitlines() for path in (RULES, REGISTRY)}
+    parts = []
+    for path, first, last, digest in RANGES:
+        part = '\n'.join(texts[path][first - 1:last])
+        assert hashlib.sha256(part.encode('utf-8')).hexdigest() == digest, (path, first, last)
+        parts.append(part)
+    print(f'source: {len(parts)} ranges match SHA-256 at {LAIR_COMMIT}', flush=True)
+    src = '\n\n'.join(parts)
+    (dst / 'lair.ts').write_text('\n\n'.join([PRELUDE, src, EXPORTS]) + '\n')
+    for pattern, replacement, expected in SPEC_EDITS:
+        src, hits = re.subn(pattern, replacement, src)
+        assert hits == expected, (pattern, hits, expected)
+    (dst / 'spec.ts').write_text('\n\n'.join([PRELUDE, src, EXPORTS]) + '\n')
     return dst
 
 
-# ---------------------------------------------------------------- cases
 def hx(s):
     return s.encode('utf-8').hex()
 
@@ -232,7 +154,6 @@ def r_label(r):
 # then random names (own-property traps, a number, absent)
 POL = ['allow', 'ask', 'deny']
 FP = '0123456789abcdef'
-ANN_HAS = {3: 1, 4: 1, 5: 1, 6: 1}
 
 
 def v_case(name, nm, has, rp, rfp, dp, cw, ann):
@@ -242,17 +163,28 @@ def v_case(name, nm, has, rp, rfp, dp, cw, ann):
 
 def v_pins():
     out = []
-    for has, rp, rfp, dp, cw, ann in itertools.product((0, 1), range(3), ('-', t1(FP), t1('fedcba9876543210')), range(3),
+    for has, rp, rfp, dp, cw, ann in itertools.product((0, 1), range(3), (None, t1(FP), t1('fedcba9876543210')), range(3),
                                                        (0, 1), range(8)):
         out.append(v_case('read_file', 0, has, rp, rfp, dp, cw, ann))
     return out
+
+
+def verdict_fixed_cases():
+    rules = [
+        (0, 0, None), (1, 0, t1(FP)), (1, 0, t1(FP[:-1] + 'e')),
+        (1, 0, None), (1, 1, None), (1, 2, None),
+    ]
+    cases = [v_case('read_file', 0, has, policy, fingerprint, default, confirm, ann)
+             for (has, policy, fingerprint), default, confirm, ann in itertools.product(rules, range(3), (0, 1), (0, 4))]
+    cases += [v_case('', 0, 0, 0, None, default, 0, 0) for default in range(3)]
+    return cases
 
 
 V_NAMES = ['', 'read_file', '__proto__', 'constructor', 'hasOwnProperty', 'toString', 'valueOf', 'a', '도구', E]
 
 
 def r_verdict(r):
-    rfp = r.choice(['-', t1(FP), t1(FP[:-1] + 'e'), t1('')])
+    rfp = r.choice([None, t1(FP), t1(FP[:-1] + 'e'), t1('')])
     return v_case(r.choice(V_NAMES), r.choice([0, 0, 0, 0, 1, 2]), r.randint(0, 1), r.randrange(3), rfp, r.randrange(3),
                   r.randint(0, 1), r.randrange(8))
 
@@ -337,7 +269,7 @@ def gen_cases():
             cases.append(r_verdict(r))
         else:
             cases.append({'p': 'T', 'text': t1(r_config(r))})
-    return cases
+    return cases + verdict_fixed_cases()
 
 
 def recs(items):
@@ -362,9 +294,9 @@ def harness_line(cs):
     elif p == 'B':
         t.append(cs['label'])
     elif p == 'V':
-        # a rule fingerprint that is absent crosses as '' (the tool's fingerprint is 16 hex digits, never '')
-        t += [cs['name'], str(cs['hasRule']), str(cs['rp']), cs['rfp'], cs['fp'], str(cs['dp']), str(cs['cw']),
-              str(int(cs['ann'] in ANN_HAS)), str(int(cs['ann'] == 4))]
+        rfp = '~' if cs['rfp'] is None else cs['rfp']
+        t += [cs['name'], str(cs['hasRule']), str(cs['rp']), rfp, cs['fp'], str(cs['dp']), str(cs['cw']),
+              str(int(cs['ann'] == 4))]
     elif p == 'T':
         t.append(cs['text'])
     return ' '.join(t)
@@ -380,7 +312,6 @@ def manifest(root):
     return mf
 
 
-GLUE_RUST = 'fn sol_b(v: &[bool]) -> Vec<bool> { v.to_vec() }'
 OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
@@ -394,12 +325,9 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'mcpcheck', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(g.CLANG, sol['ll'], REPO / 'pruvc/runtime.c', 'mcpcheck', g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@SOLGLUE@', GLUE_RUST)
                        .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
@@ -410,6 +338,7 @@ def build(backend, tag, root=None):
 
 def judged_cases():
     cases = gen_cases()
+    print(f'judged: {len(cases)} cases ({len(verdict_fixed_cases())} fixed re-pin cases)', flush=True)
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -487,27 +416,27 @@ MUTANTS = [
     ('eq_fold_lower', 'if lower(a[k]) != lit[k] {', 'if a[k] != lit[k] {'),
     ('key_env', 'out = string_push_str(move out, "/env/");', 'out = string_push_str(move out, "/evn/");'),
     ('oauth_part', '"client-secret"', '"client_secret"'),
-    ('keys_env_flag', 'if vec_get::<bool>(env_secret, k) &&', 'if !vec_get::<bool>(env_secret, k) &&'),
-    ('keys_header_kind', 'mcp_secret_key(server_id, 1, vec_get', 'mcp_secret_key(server_id, 0, vec_get'),
+    ('keys_env_flag', 'if field.secret && len(field.name) <= 1073741824 {\n      out = vec_push::<String>(move out, mcp_secret_key(server_id, FieldKind::Env', 'if !field.secret && len(field.name) <= 1073741824 {\n      out = vec_push::<String>(move out, mcp_secret_key(server_id, FieldKind::Env'),
+    ('keys_header_kind', 'mcp_secret_key(server_id, FieldKind::Header, field.name)', 'mcp_secret_key(server_id, FieldKind::Env, field.name)'),
     ('slug_len', 'if len(slug) == 0 || len(slug) > 24 {', 'if len(slug) == 0 || len(slug) > 25 {'),
     ('slug_double', 'if slug[j] == 95 && slug[j - 1] == 95 {', 'if slug[j] == 95 && slug[j - 1] == 96 {'),
     ('slug_edge_end', 'if slug[0] == 95 || slug[len(slug) - 1] == 95 {', 'if slug[0] == 95 {'),
     ('slug_app', 'if string_eq(slug, "app") {', 'if string_eq(slug, "apq") {'),
-    ('cut_limit', 'return cut_units(name, 40);', 'return cut_units(name, 41);'),
+    ('cut_limit', 'let shown: String = cut_units(name, 40);', 'let shown: String = cut_units(name, 41);'),
     ('cut_pair', 'if units + u > limit {', 'if units + u >= limit {'),
     ('astral', 'if c >= 240 {\n        u = 2;', 'if c >= 240 {\n        u = 1;'),
     ('cont_byte', 'if c < 128 || c >= 192 {', 'if c < 128 || c >= 128 {'),
-    ('forbidden_code', 'if forbidden_header(name) {\n      return 2;', 'if forbidden_header(name) {\n      return 1;'),
+    ('forbidden_code', 'if forbidden_header(name) {\n      return Some(FieldProblem::ForbiddenHeader);', 'if forbidden_header(name) {\n      return Some(FieldProblem::BadHeaderName);'),
     ('label_sep_23', 'if len(out) >= 23 {', 'if len(out) >= 24 {'),
-    ('label_lower', 'let c: i64 = lower(label[k]);', 'let c: i64 = label[k];'),
+    ('label_lower', 'let c: u8 = lower(label[k]);', 'let c: u8 = label[k];'),
     ('label_sep_byte', 'out = string_push_char(move out, 95);', 'out = string_push_char(move out, 45);'),
-    ('label_check', 'if len(out) == 0 || slug_problem(out) != 0 {', 'if len(out) == 0 {'),
-    ('verdict_hidden', 'if !allow && default_policy == DENY {', 'if default_policy == DENY {'),
-    ('verdict_fp', 'if allow && string_eq(rule_fp, fp) {', 'if allow {'),
-    ('verdict_ro', 'if confirm_writes && !(has_annotations && read_only_hint) {', 'if confirm_writes {'),
-    ('verdict_default', 'return default_policy;', 'return ASK;'),
-    ('changed', 'return has_rule && rule_policy == ALLOW && !string_eq(rule_fp, fp);',
-     'return has_rule && rule_policy == ALLOW && string_eq(rule_fp, fp);'),
+    ('label_check', 'Some(problem) => { return None; }', 'Some(problem) => { return Some(move out); }'),
+    ('verdict_hidden', '  if len(name) == 0 {\n    return Verdict::Hidden;', '  if len(name) == 0 || default_policy == Policy::Deny {\n    return Verdict::Hidden;'),
+    ('verdict_fp', 'if string_eq(f, fp) {', 'if true {'),
+    ('verdict_ro', 'if confirm_writes && !read_only {', 'if confirm_writes {'),
+    ('verdict_default', 'if policy == Policy::Allow {\n    return Verdict::Allow;\n  }\n  return Verdict::Ask;', 'return Verdict::Ask;'),
+    ('changed', 'Some(f) => { return !string_eq(f, fp); }',
+     'Some(f) => { return string_eq(f, fp); }'),
     ('space_cr', 'return c == 32 || (c >= 9 && c <= 13);', 'return c == 32 || (c >= 9 && c <= 12);'),
     ('name_dash', '|| c == 95 || c == 45;', '|| c == 95;'),
     ('prefix_len', 'k = k + 13;', 'k = k + 12;'),
@@ -516,7 +445,11 @@ MUTANTS = [
     ('comment_cr', 'if t[k] == 13 || (t[k] == 226', 'if (t[k] == 226'),
     ('comment_hash', 'if t[k] != 35 {', 'if t[k] != 36 {'),
     ('crlf_last', 'if end < n && hi > start && text[hi - 1] == 13 {', 'if hi > start && text[hi - 1] == 13 {'),
-    ('dedupe', 'if !includes(names, subview(text, sp.s, sp.e)) {', 'if true {'),
+    ('dedupe', 'if !includes(names, name) {', 'if true {'),
+    ('deny_hides_ruled', '    Some(r) => {\n      if r.policy == Policy::Deny {',
+     '    Some(r) => {\n      if r.policy != Policy::Allow && default_policy == Policy::Deny { return Verdict::Hidden; }\n      if r.policy == Policy::Deny {'),
+    ('deny_rule_asks', 'if r.policy == Policy::Deny {\n        return Verdict::Deny;',
+     'if r.policy == Policy::Deny {\n        return Verdict::Ask;'),
 ]
 
 
@@ -532,50 +465,95 @@ def run_mutants(cases, expect):
         (d / 'root.pruv').write_text(src.replace(old, new))
         exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
-            code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
-            status = f'rejected ({code})'
+            code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else None
+            status = f'rejected ({code})' if code else f'BROKEN ({str(err)[:80]})'
         else:
             res, rerr = compare(exe, cases, expect, lanes=('pruv',))
             status = 'detected (runner failed)' if rerr else f'detected ({len(res[0])} cases)' if res[0] else 'SURVIVED'
         results.append({'mutant': name, 'status': status})
         print(f'mutant {name}: {status}', flush=True)
     (WORK / 'mutants.json').write_text(json.dumps(results, indent=1))
-    return any(r['status'] == 'SURVIVED' for r in results)
+    return any(r['status'] == 'SURVIVED' or r['status'].startswith('BROKEN') for r in results)
 
 
 # ---------------------------------------------------------------- perf
 def run_perf():
+    results = []
+    failed = False
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+            print(f'rs/{backend}: compile/verify failed: {err}')
+            failed = True
+            continue
         for cell in args.cells.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=1800)
+            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell],
+                               capture_output=True, text=True, timeout=1800)
             if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<8} {n:<3} pruv {j['per_call_ns']:>14} hand {h['per_call_ns']:>14} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                print(f'rs/{backend}/{cell}: perf failed: {p.stderr[-500:]}')
+                failed = True
+                continue
+            lanes = {row['lane']: row for row in map(json.loads, p.stdout.splitlines())}
+            for name in ('verdict', 'codex', 'label', 'keysof'):
+                hand, port = lanes[f'{name}_hand'], lanes[f'{name}_pruv']
+                if hand['check'] != port['check']:
+                    print(f'rs/{backend}/{name} {cell}: checksums differ: {hand["check"]}, {port["check"]}')
+                    failed = True
+                for metric in ('median_ns', 'allocs_per_round', 'peak_bytes'):
+                    h, v = hand[metric], port[metric]
+                    ratio = v / h if h else ('inf' if v else 1)
+                    results.append(dict(backend=backend, benchmark=name, cell=cell, rounds=args.rounds, metric=metric,
+                                        hand=h, pruv=v, ratio=ratio, hand_check=hand['check'], pruv_check=port['check']))
+                    display = f'{ratio:.4f}x' if ratio != 'inf' else 'inf'
+                    print(f'smoke rs/{backend}/{name} {cell} {metric}: {v}/{h} = {display}', flush=True)
+    (WORK / 'smoke.json').write_text(json.dumps(results, indent=2) + '\n')
+    return failed
 
 
-def check_structure():
-    """the fn names of root.pruv and the hand, in file order (same pieces, same order)"""
-    pat = re.compile(r'^(?:pub )?fn (\w+)', re.M)
-    pv, hd_ = pat.findall(ROOT.read_text()), pat.findall(HAND.read_text())
-    print(f'structure: {len(pv)} fns in root.pruv, {len(hd_)} in hand, '
-          + ('same names in the same order' if pv == hd_ else f'DIFFER {pv} != {hd_}'))
-    return pv != hd_
+def run_structure():
+    def normalize(text):
+        text = re.sub(r'\s+|\bpub\b', '', text)
+        return re.sub(r'&\[(\w+)\]', r'Vec<\1>', text).replace('&', '')
+
+    def shapes(src, pruv):
+        src = re.sub(r'//[^\n]*', '', src)
+        headers = list(re.finditer(r'^(pub )?fn (\w+)\((.*?)\)\s*->\s*(\w+(?:<\w+>)?)', src, re.M | re.S))
+        functions = []
+        for i, head in enumerate(headers):
+            visible, name, params, result = head.groups()
+            body = src[head.end():headers[i + 1].start() if i + 1 < len(headers) else len(src)]
+            body = body.split('\n{', 1)[1] if pruv else body.split('{', 1)[1]
+            flow = re.findall(r'\b(?:if|match|while|break|return)\b', body)
+            if pruv:
+                alloc_map = {'vec_new': 'new_vec', 'vec_push': 'push_vec', 'string_with_capacity': 'new_string',
+                             'string_push_str': 'push_str', 'string_push_char': 'push_char', 'string_from': 'own_text'}
+                operations = re.findall(r'\b(?:vec_new|vec_push|string_with_capacity|string_push_str|string_push_char|string_from)\b', body)
+            else:
+                alloc_map = {'Vec::new': 'new_vec', '.push': 'push_vec', 'String::with_capacity': 'new_string',
+                             '.push_str': 'push_str', 'out.push': 'push_char', '.to_string': 'own_text'}
+                operations = re.findall(r"Vec::new|String::with_capacity|out\.push(?=\((?:'_|c as char))|\.push_str|\.push|\.to_string", body)
+            allocations = [alloc_map[op] for op in operations]
+            functions.append((name, bool(visible), normalize(params).rstrip(','), result, flow, allocations))
+        types = [(kind, name, normalize(body).rstrip(','))
+                 for kind, name, body in re.findall(r'^pub (enum|struct) (\w+)\s*\{([^}]*)}', src, re.M)]
+        return functions, types
+
+    hand = shapes(HAND.read_text(), False)
+    pruv = shapes(ROOT.read_text(), True)
+    diffs = 0
+    for hand_items, pruv_items in zip(hand, pruv):
+        for a, b in zip_longest(hand_items, pruv_items):
+            if a != b:
+                print(f'  hand {a}\n  pruv {b}')
+                diffs += 1
+    print(f'structure diff vs hand: {diffs} ({len(pruv[0])} functions, {len(pruv[1])} types; signatures, flow, allocations)')
+    return bool(diffs)
 
 
-failed = check_structure()
+failed = run_structure()
+if args.only == 'structure':
+    sys.exit(int(failed))
+g, run = c.configure(WORK)
 if args.only in (None, 'cases', 'mutants'):
     cases, expect = judged_cases()
     if args.only in (None, 'cases'):
@@ -583,5 +561,5 @@ if args.only in (None, 'cases', 'mutants'):
     if args.only in (None, 'mutants'):
         failed |= run_mutants(cases, expect)
 if args.only in (None, 'perf'):
-    run_perf()
-sys.exit(1 if failed else 0)
+    failed |= run_perf()
+sys.exit(int(failed))

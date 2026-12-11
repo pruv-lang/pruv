@@ -1,19 +1,23 @@
-"""LMAP-DX runner: generated cases (boundaries + random) judged by Node on the Lair source lines at b64726c5, hand Rust and
+"""LMAP-AEA runner: generated cases (boundaries + random) judged by Node on the Lair source lines at fc7754176, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the structure check against hand; smoke perf cells.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--oai N]
               [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
-import argparse, importlib.util, json, os, random, re, shutil, subprocess
+import argparse, hashlib, importlib.util, json, os, random, re, subprocess
+from itertools import zip_longest
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE / 'work'
 LAIR = Path(os.environ.get('LAIR_REPO', str(Path.home() / 'Projects/lair')))
-LAIR_COMMIT = 'b64726c5'
+LAIR_COMMIT = 'fc7754176'
 SRCS = {'nav': 'src/desktop/browser/nav-guard.ts', 'allow': 'src/desktop/browser-origin-allow.ts',
-        'file': 'src/desktop/browser/local-file.ts', 'origins': 'src/shared/browser-origins.ts'}
+        'file': 'src/desktop/browser/local-file.ts'}
 spec = importlib.util.spec_from_file_location('super_common', HERE.parent / 'supervisor/common.py')
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto
 
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument('--only', choices=['cases', 'mutants', 'structure', 'perf'])
@@ -22,7 +26,7 @@ ap.add_argument('--random', type=int, default=6000)
 ap.add_argument('--rounds', type=int, default=9)
 ap.add_argument('--sizes', default='1000,100000', help='navigation_allowed call counts for the M and L cells')
 ap.add_argument('--oai', type=int, default=10000, help='origin count of the origin_allowed_in L cell')
-ap.add_argument('--lair-copy', help='a folder holding the four source files at LAIR_COMMIT (lanes without the Lair repo)')
+ap.add_argument('--lair-copy', help='a folder holding the three source files at LAIR_COMMIT (lanes without the Lair repo)')
 args = ap.parse_args()
 
 WORK.mkdir(exist_ok=True)
@@ -36,54 +40,46 @@ def source(key):
                           check=True).stdout
 
 
-# The exact source lines judged (asserted once each): ALL_SITES_ORIGIN browser-origins.ts:60, isFileUrl local-file.ts:7,
-# originAllowedIn browser-origin-allow.ts:8-13, originOf + createNavGuard nav-guard.ts:33-139 (lines 33 to 139 of the file).
-def lines():
-    nav = source('nav').split('\n')
-    assert nav[32].startswith('export function originOf') and nav[138] == '}', 'nav-guard.ts moved'
-    allow = source('allow').split('\n')
-    return [('origins', "export const ALL_SITES_ORIGIN = '*';"),
-            ('file', "export const isFileUrl = (url: string): boolean => /^file:/i.test(url);"),
-            ('allow', '\n'.join(allow[7:13])),
-            ('nav', '\n'.join(nav[32:139]))]
+# Joined with '\n', without a final newline. The order places dependencies before their uses.
+RANGES = [
+    ('file', 7, 7, '2fda1ca61aeb21cb4b384a07b82724051a70217bbf4184ac7ed64739b96132c0'),
+    ('allow', 5, 9, '5e920671685194cc25a0ca82c5d0ddc4365a07a94cb2baaa08fb1e817e5c0d0d'),
+    ('nav', 34, 138, '0ae9de25ef73f1e292014142ffbee3ab81ade9518475c9f19257aaffcc790bfc'),
+]
+
+# Production redaction has its own benchmark family. Judge these verdicts on the raw URL.
+PRELUDE = 'const redactAgentUrl = (url: string): string => url;\n'
+CUT200 = """function cut200(s: string): string {
+  const c = s.charCodeAt(199);
+  return s.length > 200 && c >= 0xd800 && c <= 0xdbff ? s.slice(0, 199) : s.slice(0, 200);
+}
+"""
+RETURN_OBJECT = r'(?m)^(\s*return\s*\{\s*\w+(?:\s*,\s*\w+)*)\s*\};(?=\s*\}\s*\Z)'
+KD1 = r'(\btab\s*\.\s*info\s*\.\s*ownerSessionId)\s*\?\?\s*(tab\s*\.\s*info\s*\.\s*sharedSessionId\b)'
+KD2 = r'(redactAgentUrl\s*\(\s*\w+\s*\))\s*\.\s*slice\s*\(\s*0\s*,\s*200\s*\)'
 
 
-RETURN = ('  return { callOrigins, callAllows, originAllowed, humanControl, agentUses, agentBusy, findBlocked, humanDownloads, '
-          'markOf, navigationAllowed, framePasses, recordBlocked, blockedKeyOf };')
-# spec.ts: the port's rules (README.md "Intent / bug / accident")
-SID = 'tab.info.ownerSessionId ?? tab.info.sharedSessionId'
-KD1 = [(SID, 'tab.info.ownerSessionId || tab.info.sharedSessionId', 3)]
-CUT200 = ("function cut200(s: string): string { const c = s.charCodeAt(199); "
-          "return s.length > 200 && c >= 0xd800 && c <= 0xdbff ? s.slice(0, 199) : s.slice(0, 200); }\n")
-KD2 = [('tab.run?.blockedUrls.push(url.slice(0, 200));', 'tab.run?.blockedUrls.push(cut200(url));', 1)]
+def edit(src, pattern, replacement, expected):
+    result, hits = re.subn(pattern, replacement, src)
+    assert hits == expected, (pattern, hits, expected)
+    return result
 
 
-# ---------------------------------------------------------------- lair copy
 def lair_copy():
     dst = WORK / 'lair'
-    if dst.exists():
-        shutil.rmtree(dst)
-    dst.mkdir()
+    dst.mkdir(exist_ok=True)
     parts = []
-    for key, w in lines():
-        text = source(key).split('\n')
-        n = w.count('\n') + 1
-        hits = sum(1 for i in range(len(text)) if '\n'.join(text[i:i + n]) == w)
-        assert hits == 1, (key, w[:50], hits)
-        parts.append(w)
-    s = '\n'.join(parts) + '\n'
-    assert s.count(RETURN) == 1
-    s = s.replace(RETURN, RETURN.replace('blockedKeyOf };', 'blockedKeyOf, navigationPasses, restricted };'))
-    (dst / 'guard.ts').write_text(s)
-
-    def edit(s, edits):
-        for old, new, k in edits:
-            assert s.count(old) == k, old
-            s = s.replace(old, new)
-        return s
-    s1 = edit(s, KD1)
-    (dst / 'spec_1.ts').write_text(s1)
-    (dst / 'spec.ts').write_text(edit(s1, KD2) + CUT200)
+    for key, first, last, digest in RANGES:
+        text = source(key).splitlines()
+        part = '\n'.join(text[first - 1:last])
+        assert hashlib.sha256(part.encode('utf-8')).hexdigest() == digest, (SRCS[key], first, last)
+        parts.append(part)
+    src = PRELUDE + '\n'.join(parts) + '\n'
+    src = edit(src, RETURN_OBJECT, r'\1, navigationPasses, restricted };', 1)
+    (dst / 'guard.ts').write_text(src)
+    spec1 = edit(src, KD1, r'\1 || \2', 3)
+    (dst / 'spec_1.ts').write_text(spec1)
+    (dst / 'spec.ts').write_text(edit(spec1, KD2, r'cut200(\1)', 1) + CUT200)
     return dst
 
 
@@ -176,6 +172,29 @@ def edge_g():
     return E
 
 
+def fixed_cases():
+    origin_checks = [('http://a.com/', ['*']), ('https://a.com/', ['*']), ('file:///w/a', ['*']),
+                     ('not a url', ['*']), ('https://a.com/', []), ('https://a.com/', ['https://a.com'])]
+    out = [{'p': 'O', 'url': url, 'origins': origins} for url, origins in origin_checks]
+    base = dict(p='G', owner='o1', run=True, takeover=False, userTurn=False, guard=True,
+                origins=[], project=[], attempt=[], local=False, inside=False, live=['o1'],
+                now=1_780_000_000_000, kind=0)
+    for url, web in [('http://a.com/', True), ('https://a.com/', True), ('file:///w/a', False),
+                     ('data:text/plain,x', False), ('chrome://settings', False)]:
+        for tab_auto in (None, False, True):
+            for risk_modes in (None, {}, {'autoApproveOrigins': False}, {'autoApproveOrigins': True}):
+                case = dict(base, url=url, web=web)
+                if tab_auto is not None:
+                    case['tabAuto'] = tab_auto
+                if risk_modes is not None:
+                    case['riskModes'] = risk_modes
+                out.append(case)
+    out.append(dict(base, url='https://a.com/', web=True, guard=False, tabAuto=True))
+    for key in ('origins', 'project', 'attempt'):
+        out.append(dict(base, url='https://a.com/', web=True, **{key: ['https://a.com']}))
+    return out
+
+
 def gen_cases():
     r = random.Random(args.seed)
     cases = []
@@ -189,7 +208,16 @@ def gen_cases():
     for u in URLS + LONG:
         cases.append(gen_g(r, u))
     cases += [gen_g(r) for _ in range(args.random)]
-    return cases
+    auto = random.Random(args.seed + 73)
+    for case in cases:
+        if case['p'] == 'G':
+            if auto.randrange(2):
+                case['tabAuto'] = bool(auto.randrange(2))
+            risk_modes = auto.choice((None, {}, {'autoApproveOrigins': False}, {'autoApproveOrigins': True}))
+            if risk_modes is not None:
+                case['riskModes'] = risk_modes
+    fixed = fixed_cases()
+    return cases + fixed, len(fixed)
 
 
 # ---------------------------------------------------------------- harness lines (README.md "Entries")
@@ -206,16 +234,18 @@ def tab_bits(cs):
             | 8 * truthy(cs.get('shared', 'absent')) | 16 * int(cs['run']) | 32 * int(cs['userTurn']))
 
 
-def harness_line(cs, origin_hex, scheme):
-    origin = 'x' + origin_hex
+def harness_line(cs, origin_hex):
+    origin = '_' if origin_hex == '_' else 'x' + origin_hex
     if cs['p'] == 'O':
-        return f"O {lst(cs['origins'])} {origin} {scheme}"
+        return f"O {lst(cs['origins'])} {origin}"
     live = set(cs['live'])
     last = cs.get('last')
+    tab_auto = cs['guard'] and cs.get('tabAuto') is True
+    call_auto = cs.get('riskModes', {}).get('autoApproveOrigins') is True
     w = ['G', tab_bits(cs), hx(cs['url']), int(cs['web']), int(cs['local']), int(cs['inside']),
-         lst(cs['origins'] if cs['guard'] else []), lst(cs['project']), lst(cs['attempt']), origin, scheme,
-         int(cs.get('owner') in live), int(cs.get('shared') in live), int(last is not None), hx(last['url'] if last else ''),
-         last['at'] if last else 0, cs['now'], cs['kind']]
+         lst(cs['origins'] if cs['guard'] else []), lst(cs['project']), lst(cs['attempt']), origin,
+         int(tab_auto), int(call_auto), int(cs.get('owner') in live), int(cs.get('shared') in live),
+         hx(last['url']) if last else '_', last['at'] if last else 0, cs['now'], cs['kind']]
     return ' '.join(str(x) for x in w)
 
 
@@ -229,9 +259,7 @@ def build(backend, tag, root=None):
         return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
-        extra, err = g.build_llvm_objects(sol['ll'], 'navguard', str(out))
-        if err:
-            raise RuntimeError(err)
+        extra = llvm_lto.bench_link_args(g.CLANG, sol['ll'], REPO / 'pruvc/runtime.c', 'navguard', g.RUSTC)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
                        .replace('@HAND@', str(HERE / 'hand/navguard.rs')))
@@ -243,7 +271,7 @@ def build(backend, tag, root=None):
 
 
 def judged_cases():
-    cases = gen_cases()
+    cases, fixed_count = gen_cases()
     (WORK / 'cases.json').write_text(json.dumps(cases))
     lair = lair_copy()
     p = subprocess.run(['node', str(HERE / 'judge.mjs'), str(lair), str(WORK / 'cases.json')], capture_output=True, text=True)
@@ -252,8 +280,8 @@ def judged_cases():
     rows = [e.split('\t') for e in p.stdout.split('\n')[:-1]]
     assert len(rows) == len(cases), (len(rows), len(cases))
     assert not any('LASTBLOCK' in x for e in rows for x in e), 'lastBlock is not { url, at: now }'
-    (WORK / 'cases.txt').write_text('\n'.join(harness_line(cs, e[0], e[1]) for cs, e in zip(cases, rows)) + '\n')
-    expect = [e[2:] for e in rows]
+    (WORK / 'cases.txt').write_text('\n'.join(harness_line(cs, e[0]) for cs, e in zip(cases, rows)) + '\n')
+    expect = [e[1:] for e in rows]
     kinds = {}
     for cs in cases:
         kinds[cs['p']] = kinds.get(cs['p'], 0) + 1
@@ -262,7 +290,7 @@ def judged_cases():
         if cs['p'] == 'G':
             v = e[2].split(',')[12][0]
             codes[v] = codes.get(v, 0) + 1
-    print(f'judged: {len(cases)} cases {kinds}; navigationAllowed verdict codes (spec) {dict(sorted(codes.items()))}')
+    print(f'judged: {len(cases)} cases ({fixed_count} fixed) {kinds}; navigationAllowed verdict codes (spec) {dict(sorted(codes.items()))}')
     return cases, expect
 
 
@@ -304,24 +332,25 @@ def run_cases(cases, expect):
 
 # ---------------------------------------------------------------- mutants (string edits of root.pruv)
 MUTANTS = [
-    ('all_sites_any_scheme', '(is_all_sites(vec_get::<String>(origins, k)) && is_http(scheme))',
-     'is_all_sites(vec_get::<String>(origins, k))'),
-    ('https_only', '  return scheme == 1 || scheme == 2;', '  return scheme == 2;'),
-    ('walk_skips_last', '  while k < len(origins)\n', '  while k + 1 < len(origins)\n'),
-    ('file_case', '(url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101\n    && url[4] == 58;',
-     'url[0] == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108 && (url[3] | 32) == 101\n    && url[4] == 58;'),
-    ('takeover_ignored', '  return takeover(tab) || human(tab);', '  return human(tab);'),
-    ('shared_no_run', '  return !human_control(tab) && (owner(tab) || (shared(tab) && run(tab)));',
-     '  return !human_control(tab) && (owner(tab) || shared(tab));'),
-    ('sid_shared_first', '  if owner(tab) {\n    return 1;\n  }\n  if shared(tab) {\n    return 2;\n  }',
-     '  if shared(tab) {\n    return 2;\n  }\n  if owner(tab) {\n    return 1;\n  }'),
-    ('downloads_user_turn', '|| (!owner(tab) && user_turn(tab))', '|| user_turn(tab)'),
-    ('frame_takeover', '  let owned: bool = !human(tab) &&', '  let owned: bool = !human_control(tab) &&'),
-    ('window_ge', 'now - last_at > 500', 'now - last_at >= 500'),
-    ('cut_astral', '      if url[i] >= 240 {\n        w = 2;', '      if url[i] >= 248 {\n        w = 2;'),
-    ('cut_201', '      if u + w > 200 {', '      if u + w > 201 {'),
-    ('popup_any_kind', '    if kind == kind_popup() && file_inside != 0 {', '    if file_inside != 0 {'),
-    ('refuse_file_outside', '  if is_web == 0 && !local_file_passes(url, file_inside) {', '  if is_web == 0 {'),
+    ('exact_origin_ignored', 'if string_eq(vec_get::<String>(origins, k), o) {',
+     'if !string_eq(vec_get::<String>(origins, k), o) {'),
+    ('walk_skips_last', 'while k < n\n', 'while k + 1 < n\n'),
+    ('file_case', '(url[0] | 32) == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108\n    &&',
+     'url[0] == 102 && (url[1] | 32) == 105 && (url[2] | 32) == 108\n    &&'),
+    ('takeover_ignored', 'return tab.takeover || tab.human;', 'return tab.human;'),
+    ('shared_no_run', 'return !human_control(tab) && (tab.owner || (tab.shared && tab.run));',
+     'return !human_control(tab) && (tab.owner || tab.shared);'),
+    ('sid_shared_first', '  if tab.owner {\n    return Some(SidSource::Owner);\n  }\n  if tab.shared {\n    return Some(SidSource::Shared);\n  }',
+     '  if tab.shared {\n    return Some(SidSource::Shared);\n  }\n  if tab.owner {\n    return Some(SidSource::Owner);\n  }'),
+    ('downloads_user_turn', '|| (!tab.owner && tab.user_turn)', '|| tab.user_turn'),
+    ('frame_takeover', 'let owned: bool = !tab.human &&', 'let owned: bool = !human_control(tab) &&'),
+    ('window_ge', 'now - 500 > block.at', 'now - 500 >= block.at'),
+    ('cut_astral', 'if url[i] >= 240 {', 'if url[i] >= 248 {'),
+    ('cut_201', 'if units + width > 200 {', 'if units + width > 201 {'),
+    ('popup_any_kind', 'if popup && file_inside {', 'if file_inside {'),
+    ('refuse_file_outside', 'if !is_web && !local_file_passes(url, file_inside) {', 'if !is_web {'),
+    ('auto_any_url', 'return auto && is_web;', 'return auto;'),
+    ('auto_ignored', 'return auto && is_web;', 'return false;'),
 ]
 
 
@@ -349,54 +378,71 @@ def run_mutants(cases, expect):
     return any(r['status'] == 'SURVIVED' or r['status'].startswith('BROKEN') for r in results)
 
 
-# ---------------------------------------------------------------- structure (fn names, order, loops, early returns)
+# ---------------------------------------------------------------- structure
 def run_structure():
-    """the same fns in the same order and, per fn, the same count of loops and returns (hand's tail expression counts as
-    one return; `if .. { 1 } else ..` value arms in hand count as returns of root's `return` arms)."""
-    hand = (HERE / 'hand/navguard.rs').read_text()
-    root = ROOT.read_text()
-    hf = re.findall(r'^(?:pub )?fn (\w+)', hand, re.M)
-    rf = re.findall(r'^(?:pub )?fn (\w+)', root, re.M)
-    diffs = 0 if hf == rf else 1
-    print(f'fns hand {hf}\nfns root {rf}\nfn diff {diffs}')
+    def normalize(text):
+        text = re.sub(r'\s+|\bpub\b', '', text)
+        return text.replace('&[String]', 'Vec<String>').replace('&', '')
 
-    def body(src, name):
-        i = src.index(f'fn {name}(')
-        ends = [x for x in (src.find('\nfn ', i + 1), src.find('\npub fn ', i + 1), len(src)) if x > 0]
-        return src[i:min(ends)]
-    for f in hf:
-        hb, rb = body(hand, f), body(root, f)
-        h = (hb.count('while '), hb.count('vec!') + hb.count('.push(') + hb.count('String::'))
-        r = (rb.count('while '), rb.count('vec_push') + rb.count('vec_new'))
-        if h != r:
-            print(f'  {f}: hand loops/allocs {h}, root {r}')
-            diffs += 1
-    print(f'structure diff vs hand: {diffs} (fns {len(hf)}; loops/allocs per fn compared)')
+    def shapes(src, pruv):
+        src = re.sub(r'//[^\n]*', '', src)
+        headers = list(re.finditer(r'^(pub )?fn (\w+)\((.*?)\)\s*->\s*(\w+(?:<\w+>)?)', src, re.M | re.S))
+        functions = []
+        for i, head in enumerate(headers):
+            visible, name, params, result = head.groups()
+            body = src[head.end():headers[i + 1].start() if i + 1 < len(headers) else len(src)]
+            body = body.split('\n{', 1)[1] if pruv else body.split('{', 1)[1]
+            flow = re.findall(r'\b(?:if|match|while|return)\b', body)
+            allocations = re.findall(r'\b(?:vec_push|vec_new|vec!|String::new|String::from)', body)
+            functions.append((name, bool(visible), normalize(params).rstrip(','), result, flow, allocations))
+        types = [(kind, name, normalize(body).rstrip(','))
+                 for kind, name, body in re.findall(r'^pub (enum|struct) (\w+)\s*\{([^}]*)}', src, re.M)]
+        return functions, types
+
+    hand = shapes((HERE / 'hand/navguard.rs').read_text(), False)
+    pruv = shapes(ROOT.read_text(), True)
+    diffs = 0
+    for hand_items, pruv_items in zip(hand, pruv):
+        for a, b in zip_longest(hand_items, pruv_items):
+            if a != b:
+                print(f'  hand {a}\n  pruv {b}')
+                diffs += 1
+    print(f'structure diff vs hand: {diffs} ({len(pruv[0])} functions, {len(pruv[1])} types; signatures, flow, allocations)')
     return bool(diffs)
 
 
-# ---------------------------------------------------------------- perf (smoke, loaded)
+# ---------------------------------------------------------------- perf (smoke)
 def run_perf():
-    cells = [(n, 'nav') for n in args.sizes.split(',')] + [(str(args.oai), 'oai')]
+    cells = [(int(n), 'nav') for n in args.sizes.split(',')] + [(args.oai, 'oai')]
+    results = []
+    failed = False
     for _, backend in c.PAIRS:
         exe, err = build(backend, f'rs_{backend}')
         if err:
-            print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+            print(f'rs/{backend}: compile/verify failed: {err}')
+            failed = True
+            continue
         for n, cell in cells:
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), n, cell], capture_output=True, text=True, timeout=1800)
+            p = subprocess.run([str(exe), 'perf', str(args.rounds), str(n), cell],
+                               capture_output=True, text=True, timeout=1800)
             if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf, smoke, loaded (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
-        for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][0][:3], kv[0][1])):
-            if lane.endswith('_pruv'):
-                h = rows[(lane[:-5] + '_hand', n)]
-                print(f"  {lane[:-5]:<4} n={n:<8} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
-                      f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+                print(f'rs/{backend}/{cell} n={n}: perf failed: {p.stderr[-500:]}')
+                failed = True
+                continue
+            lanes = {row['lane']: row for row in map(json.loads, p.stdout.splitlines())}
+            hand, port = lanes[f'{cell}_hand'], lanes[f'{cell}_pruv']
+            if hand['check'] != port['check']:
+                print(f'rs/{backend}/{cell} n={n}: checksums differ: {hand["check"]}, {port["check"]}')
+                failed = True
+            for metric in ('median_ns', 'allocs_per_round', 'peak_bytes'):
+                h, v = hand[metric], port[metric]
+                ratio = v / h if h else ('inf' if v else 1)
+                results.append(dict(backend=backend, cell=cell, n=n, rounds=args.rounds,
+                                    metric=metric, hand=h, pruv=v, ratio=ratio))
+                display = f'{ratio:.4f}x' if ratio != 'inf' else 'inf'
+                print(f'smoke rs/{backend}/{cell} n={n} {metric}: {v}/{h} = {display}', flush=True)
+    (WORK / 'smoke.json').write_text(json.dumps(results, indent=2) + '\n')
+    return failed
 
 
 failed = False
@@ -412,5 +458,5 @@ if args.only in (None, 'cases', 'mutants'):
 if args.only is None:
     failed |= run_structure()
 if args.only in (None, 'perf'):
-    run_perf()
+    failed |= run_perf()
 sys.exit(1 if failed else 0)
