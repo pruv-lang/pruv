@@ -1,0 +1,24 @@
+pub fn record_dot() -> [u8] ! alloc
+  ensures len(result) == 4096
+{
+  let size: usize = 32;
+  let mut bitmap: [u8] = alloc(i64(size * size * 4), 0);
+  let radius: f64 = f64(size) / 2.0 - 3.0;
+  for y in 0..size
+    invariant len(bitmap) == 4096
+  {
+    for x in 0..size
+      invariant len(bitmap) == 4096
+    {
+      let dx: f64 = f64(x) + 0.5 - f64(size) / 2.0;
+      let dy: f64 = f64(y) + 0.5 - f64(size) / 2.0;
+      if dx * dx + dy * dy > radius * radius { continue; }
+      let at: usize = (y * size + x) * 4;
+      bitmap[at] = 48;
+      bitmap[at + 1] = 59;
+      bitmap[at + 2] = 255;
+      bitmap[at + 3] = 255;
+    }
+  }
+  return move bitmap;
+}
