@@ -1,0 +1,41 @@
+fn different_channel(value: i64, backdrop: i64) -> bool
+  requires 0 <= value && value <= 255 && 0 <= backdrop && backdrop <= 255
+{
+    let delta: i64 = value - backdrop;
+    return delta > 24 || delta < -24;
+}
+
+fn different_rgb(pixels: [u8], offset: usize) -> bool
+  requires i64(offset) + 2 < len(pixels) && len(pixels) >= 3
+{
+    return different_channel(i64(pixels[offset]), i64(pixels[0]))
+        || different_channel(i64(pixels[offset + 1]), i64(pixels[1]))
+        || different_channel(i64(pixels[offset + 2]), i64(pixels[2]));
+}
+
+pub fn painted(empty: bool, width: usize, height: usize, pixels: [u8]) -> bool
+  requires width <= 16384 && height <= 16384
+{
+    if empty {
+        return false;
+    }
+    let count: usize = width * height;
+    let end: usize = count * 4;
+    if count == 0 || len(pixels) < i64(end) {
+        return false;
+    }
+    let mut different: usize = 0;
+    let mut offset: usize = 4;
+    while offset < end
+      invariant offset <= end && i64(offset) % 4 == 0
+      invariant i64(end) % 4 == 0 && i64(end) <= len(pixels) && len(pixels) >= 4
+      invariant different <= offset
+      decreases i64(end) - i64(offset)
+    {
+        if different_rgb(pixels, offset) {
+            different = different + 1;
+        }
+        offset = offset + 4;
+    }
+    return f64(i64(different)) >= f64(i64(count)) * 0.03;
+}
