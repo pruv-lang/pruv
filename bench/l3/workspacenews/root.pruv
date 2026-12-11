@@ -1,0 +1,26 @@
+pub struct WorkspaceNews {
+  working: i64,
+  attention: i64,
+}
+
+pub fn sum_news(rows: [WorkspaceNews]) -> WorkspaceNews
+  requires len(rows) <= 65536
+  requires forall k in 0..len(rows): 0 <= rows[k].working && rows[k].working <= 137438953471
+  requires forall k in 0..len(rows): 0 <= rows[k].attention && rows[k].attention <= 137438953471
+  ensures result.working == sum(k in 0..len(rows): rows[k].working)
+  ensures result.attention == sum(k in 0..len(rows): rows[k].attention)
+  ensures result.working >= 0 && result.attention >= 0
+  ensures len(rows) == 0 ==> result.working == 0 && result.attention == 0
+{
+  let mut total: WorkspaceNews = WorkspaceNews { working: 0, attention: 0 };
+  for row in rows
+    invariant total.working == sum(k in 0..index(row): rows[k].working)
+    invariant total.attention == sum(k in 0..index(row): rows[k].attention)
+    invariant 0 <= total.working && total.working <= index(row) * 137438953471
+    invariant 0 <= total.attention && total.attention <= index(row) * 137438953471
+  {
+    total.working = total.working + row.working;
+    total.attention = total.attention + row.attention;
+  }
+  return total;
+}

@@ -1,0 +1,8 @@
+// Minimal probe for the borrowed record slice entry.
+pub struct WorkspaceNews { working: i64, attention: i64 }
+
+pub fn sum_news(rows: [WorkspaceNews]) -> WorkspaceNews
+  ensures result.working >= 0 && result.attention >= 0
+{
+  return WorkspaceNews { working: 0, attention: 0 };
+}
