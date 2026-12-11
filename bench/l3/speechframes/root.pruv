@@ -1,0 +1,21 @@
+// Lair fc7754176: src/renderer/dictation.ts:31,238–242.
+const FRAME: usize = 480;
+
+pub fn speech_in(flags: [bool], start: usize, end: usize) -> usize
+  requires start <= 1920000 && end <= 1920000 && len(flags) <= 4000
+  ensures result <= len(flags) && result <= end / FRAME
+{
+  let mut count: usize = 0;
+  let mut frame: usize = (start + FRAME - 1) / FRAME;
+  while (frame + 1) * FRAME <= end && frame < len(flags)
+    invariant frame <= 4000
+    invariant count <= frame && count <= len(flags) && count <= end / FRAME
+    decreases 4000 - frame
+  {
+    if flags[frame] {
+      count = count + 1;
+    }
+    frame = frame + 1;
+  }
+  return count;
+}
