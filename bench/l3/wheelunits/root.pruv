@@ -1,0 +1,9 @@
+pub fn normalize(mode: u32, delta: f64) -> f64
+    requires delta >= -1000000.0 && delta <= 1000000.0
+    ensures mode != 1 || result == delta * 40.0
+    ensures mode != 2 || result == delta * 800.0
+    ensures mode == 1 || mode == 2 || result == delta * 1.0
+{
+    let unit: f64 = if mode == 1 { 40.0 } else if mode == 2 { 800.0 } else { 1.0 };
+    return delta * unit;
+}
