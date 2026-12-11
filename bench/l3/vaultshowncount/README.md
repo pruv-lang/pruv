@@ -1,0 +1,11 @@
+# LMAP-AKF: displayed vault count
+
+The native boundary is `displayed(shown: usize, matched: usize) -> usize`. It returns `shown` if it is smaller and `matched` otherwise. The second proof branch includes equality. The hand and Pruv functions each take two scalar values, compare once, select an input and return it. Neither traverses, copies owned data, or allocates. The host uses the native entry for nonnegative safe integers representable at target width and retains `Math.min` for other inputs.
+
+The oracle is `src/renderer/browser-vault.ts` at Lair commit `a72d4253d93aaa32c1b320870041bf4ed9f6e91c`. The entry substitutes for the `Math.min` expression at line 244 only. The host owns the unrounded page cursor, captures the starting offset, advances by 300, appends the matched slice, updates the count, removes the completed button, and focuses the first added row in the original order. Search, debounce, reset, reload, fetch and DOM work stay with the host. The scalar entry is constant time.
+
+`python3 -B bench/l3/vaultshowncount/run.py --lair /path/to/lair --show-entries` runs the original pane against a synthetic DOM, recording translation function, cached vault fixtures and deterministic debounce clock. The runner checks the complete blob before loading it. `--lair-copy /path/to/source-root` accepts the same pinned file at its original relative path. It needs Node 26 or a compatible Node release with `stripTypeScriptTypes`, Rust and the release Pruv compiler. It checks every scalar result, then replays each trace with native results and compares ordered row IDs, translation arguments, attached and detached label text, button presence and focused rows.
+
+The seed is `0xa4f0d042`. The 13 fixed traces cover 299/300/301, 599/600/601 and 901 rows, filters to 0/300/301/601 after an append, debounce timing, reset and reload. Fixtures interleave matching and nonmatching rows. The 301-row case kills the raw-cursor mutation, the filtered 301-row case kills the unfiltered total, and the 601-row case kills early button removal.
+
+After reviewing the generated entry shape, add `--bench 6 --shape-reviewed` to time mixed prepared inputs including equality and both sides. The benchmark consumes every result and reports timed allocations and extra peak heap alongside process RSS. The judge reports DOM append events and total appended rows separately.
