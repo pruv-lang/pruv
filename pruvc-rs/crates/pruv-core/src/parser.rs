@@ -5227,6 +5227,7 @@ impl Parser<'_> {
             if self.at("::", 0) && self.at("<", 1) {
                 // G3: f::<T>(x), S::<A, B> { .. }, E::<A, B>::V(x)
                 self.u16_key_ok = t.val.starts_with("map_"); // SD-LANG-31 R-6e-5a: map_get::<[u16], V>
+                self.u16_buffer_ok = t.val == "load_le"; // Allow the u8 width argument; word_call validates the type.
                 targs = Some(self.expr_targs()?);
                 if !(self.at("::", 0) || self.at("(", 0) || (self.at("{", 0) && is_upper(&t.val))) {
                     let p = self.peek(0).clone();

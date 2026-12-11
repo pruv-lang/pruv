@@ -159,7 +159,9 @@ it can never be silently dropped.
   changes, the other fields of `x` keep their values, and `i` or `w` mentioning an overlapping path of `x` is
   `type/inout_alias`. No struct invariant is checked at the store (invariants are checked at handoffs).
 - `load_le(a, i, n)` and `store_le(inout a, i, w, n);` follow the same rules as `load_be` and `store_be`,
-  respectively, using little-endian byte order (byte `a[i+k]` has weight `256^k`). Both names are reserved.
+  respectively, using little-endian byte order (byte `a[i+k]` has weight `256^k`). A fixed byte-array variable is also a valid little-endian operand.
+  `load_le::<U>(a, i, n)` reads an unsigned integer U of the specified width (u8, u16, u32 or u64).
+  The byte count must equal its size. The untyped form retains its i64 result. Both names are reserved.
 - Bit tests over loaded words (L-gaps 18, 4.4zc-WL). In code, the verifier keeps the 64-bit pattern of each
   `load_be`/`load_le` result as its bytes (the array values at the load; later writes do not change it), and of each
   bit builtin (`band`, `bor`, `bxor`, `wrapping_shl`, `ushr`, `wrapping_add`, `wrapping_mul`) and `&`/`|`/`^`/`<<`/`>>`
@@ -7475,11 +7477,11 @@ monomorphization a trait call is an ordinary method call.
   of the file (a generic type named without arguments is `type/impl_type`). A malformed trait or impl (including
   type arguments after the type, a method without `self` and a law without an expression), a trait in a program of
   several modules (one explicit-mode file is allowed), two trait items of one name, a law with a nested or second
-  `==>`, and an `inout` or `take` parameter or receiver in a trait method (P14-2: a generic function cannot hold an
-  `inout T` or move a `T`) are `parse/trait_syntax`. A trait impl
+  `==>`, and a `take` receiver or a non-receiver `inout` or `take` parameter are `parse/trait_syntax`. A trait method may declare `inout self`. The implementation must match the receiver mode. Calls
+  through a trait bound borrow the implementing value mutably for the call. A trait impl
   item other than `fn` is `parse/impl_syntax` (R-6x-1). A law is checked with each impl (R-6z-3). `dyn Name` is
   `parse/dyn_trait`: there is no dynamic dispatch.
-  Tests: [dyn](tests/spec/p14_reject_dyn.pruv), [inout receiver](tests/spec/p14_reject_inout.pruv),
+  Tests: [dyn](tests/spec/p14_reject_dyn.pruv), [inout parameter](tests/spec/p14_reject_inout.pruv), [mutable receiver](tests/spec/lang40_trait.pruv),
   [take receiver](tests/spec/p14_reject_take.pruv), [no receiver](tests/spec/p14_reject_receiver.pruv),
   [empty law](tests/spec/p14_reject_law_empty.pruv), [nested `==>`](tests/spec/p14_reject_law_nested.pruv),
   [repeated item](tests/spec/p14_reject_dup_item.pruv), [pub trait](tests/spec/p14_eq_accept.pruv),
@@ -7559,12 +7561,12 @@ and R-6z1-7.
   retried with a larger budget and never weakened to a real-number model.
   Tests: [constant coefficients](tests/spec/r6z1_coeff.pruv), [P18b boundary](tests/spec/r6z1_p18b.pruv),
   [`%`](tests/spec/r6z1_rem.pruv), [division by zero in a contract](tests/spec/r6z1_contract_div.pruv).
-- R-6z1-4 **Casts.** `f64(i)` with `i: i64` is the nearest `f64` (Rust `i as f64`); other integer widths go through
-  `i64(..)`. `i64(f)` with `f: f64` has the obligation that `f` is finite and `-2^63 <= f < 2^63`
-  (`verify/cast_range`), and the value truncates toward zero (Rust `f as i64`, whose saturation is never reached).
-  In a contract `i64(f)` is `type/cast_range`, `f64(i)` needs `i` in the i64 range (`verify/contract_domain`), and a cast from `f64` to any type other than `i64` is
-  `type/type_mismatch`. With `--no-verify` a failing `i64(f)` and a failing `f64_clamp` bound stop the program
-  through the overflow exit.
+- R-6z1-4 **Casts.** For any integer width, `f64(i)` rounds directly to the nearest binary64 value, with ties
+  to even (Rust `as f64`). In code, `T(f)` truncates a finite binary64 value toward zero for any integer
+  type T. The verifier requires `min(T) <= f < max(T)+1` (`verify/cast_range`), including nonnegativity
+  for unsigned targets. With verification disabled, a failed check exits through the overflow path.
+  In contracts floating-to-integer casts are `type/cast_range`, and the source of an integer-to-floating cast
+  must fit its integer type (`verify/contract_domain`).
   Tests: [accept](tests/spec/r6z1_cast.pruv), [NaN or infinity](tests/spec/r6z1_cast_nan.pruv),
   [2^63](tests/spec/r6z1_cast_top.pruv), [in a contract](tests/spec/r6z1_cast_contract.pruv),
   [narrow target](tests/spec/r6z1_cast_narrow.pruv), [NaN operand](tests/spec/r6z1_cast_nan_direct.pruv),
@@ -7735,6 +7737,9 @@ and R-6z1-7.
   between them; `f64(i)` of an i64 is finite, keeps the sign of `i` and the order of two casts. A premise is read
   from the path condition (requires, branches, invariants, clamps); without it there is no fact. The proof first tries
   the obligation over these facts with each term abstracted (rlimit 4M); otherwise the R-6z1-3 query runs unchanged.
+  For integers `0 <= n <= 2^53` and `0 < d <= 2^53`, the quotient `f64(n) / f64(d)` is non-negative.
+  If `n >= d` the quotient is at least 1.0, and if `n <= d` it is at most 1.0. Both casts are exact and
+  rounding the quotient preserves these weak inequalities. Test: [saturating ratio](tests/spec/lang40_attachratio.pruv).
   At most 64 term pairs per function (shared by arithmetic and casts, two implications each). The lerp upper bound `a + t * (b - a) <= b` is false
   (`t = 1.0`, `a = 1.0436096431476471e-14`, `b = 3.2483178991742583`); only the lower bound `a <= a + t * (b - a)` follows, for finite `a`, `b` with `a <= b`,
   `0.0 <= t <= 1.0` and a finite `b - a`. Design:
@@ -8473,7 +8478,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `parse/tuple_needs_type` | parse | a destructuring `let` without its tuple type (R-6s-2) |
 | `parse/tuple_pattern_type` | parse | a destructuring pattern whose component count does not match its tuple type (R-6s-2) |
 | `parse/tuple_struct` | parse | a tuple struct declaration `struct P(A, B);` (R-6s-5) |
-| `parse/trait_syntax` | parse | a malformed trait or impl block (a missing receiver, a repeated item, a law without an expression or with a nested or second `==>`), a trait in a program of several modules, or an `inout` or `take` parameter in a trait method (R-6z-1) |
+| `parse/trait_syntax` | parse | a malformed trait or impl block (a missing receiver, a repeated item, a law without an expression or with a nested or second `==>`), a trait in a program of several modules, or a disallowed parameter mode in a trait method (R-6z-1) |
 | `parse/dyn_trait` | parse | `dyn Trait`: traits have static dispatch only (R-6z-1) |
 | `parse/unsupported_type` | parse | a type the parser knows but this compiler does not implement yet |
 | `parse/visibility_syntax` | parse | a misplaced or malformed `pub` |

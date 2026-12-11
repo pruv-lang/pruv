@@ -1,0 +1,15 @@
+// spec: R-6z1-4 accept
+pub fn row_index(row: f64) -> usize
+  requires row >= 0.0 && row <= 4095.0
+  ensures result <= 4095
+{
+    return usize(f64_floor(row));
+}
+pub fn index_as_float(index: usize) -> f64
+  requires index <= 10
+  ensures result >= 0.0
+{
+    return f64(index);
+}
+pub fn wide_as_float(word: u64) -> f64 { return f64(word); }
+pub fn signed(x: f64) -> i16 requires -32768.0 <= x && x < 32768.0 { return i16(x); }

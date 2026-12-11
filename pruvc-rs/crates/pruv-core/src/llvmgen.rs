@@ -8211,6 +8211,14 @@ impl<'a> FnGen<'a> {
         }
     }
 
+    fn word_array(&mut self, e: &Expr, contract: bool) -> R<V> {
+        if let Some(n) = expr_ty(e).as_deref().and_then(fixed_key).and_then(|f| f.fixed_parts().map(|(_, n)| n)) {
+            let p = if contract { self.cfixed_ptr(e)? } else { self.fixed_ptr(e)? };
+            return Ok(V::with_b(Kind::Arr, p, n.to_string()));
+        }
+        if contract { self.cev(e) } else { self.ev(e, false) }
+    }
+
     /// P2 batch 4: pointer to a[i]; --no-verify first checks 0 <= i && i + nb <= len(a) (stop as for a[i])
     fn word_ptr(&mut self, a: &V, i: &V, nb: i64) -> R<String> {
         if !self.verified {
@@ -8388,13 +8396,13 @@ impl<'a> FnGen<'a> {
         }
     }
 
-    /// Read nb bytes at g as an i64 in the requested byte order.
-    fn load_word(&mut self, g: &str, nb: i64, little: bool) -> R<String> {
-        if nb == 2 || nb == 4 || nb == 8 {
+    /// Read a word in the requested byte order, widening a legacy result to i64.
+    fn load_word(&mut self, g: &str, nb: i64, little: bool, native: bool) -> R<String> {
+        if native || nb == 2 || nb == 4 || nb == 8 {
             let bits = (8 * nb) as u32;
             let x = self.op(format!("load i{}, ptr {}, align 1", bits, g))?;
             let x = if little { x } else { self.bswap(bits, &x)? };
-            return if nb == 8 { Ok(x) } else { self.op(format!("zext i{} {} to i64", bits, x)) };
+            return if native || nb == 8 { Ok(x) } else { self.op(format!("zext i{} {} to i64", bits, x)) };
         }
         let mut acc: Option<String> = None;
         for k in 0..nb {
@@ -9044,7 +9052,12 @@ impl<'a> FnGen<'a> {
         let x = &args[0].a;
         let mut kind = Kind::F64;
         let ir = match name {
-            "f64" => format!("sitofp {} {x} to double", args[0].k.name()),
+            "f64" => {
+                // Contract integers are signed mathematical values represented in i128.
+                let unsigned = !contract && args[0].k.int_width().is_some_and(|w| !w.signed);
+                let op = if unsigned { "uitofp" } else { "sitofp" };
+                format!("{op} {} {x} to double", args[0].k.name())
+            }
             "f64_from_bits" => {
                 let bits = if contract { self.op(format!("trunc i128 {x} to i64"))? } else { x.clone() };
                 format!("bitcast i64 {bits} to double")
@@ -9126,12 +9139,13 @@ impl<'a> FnGen<'a> {
         if value.k == Kind::F64 {
             let x = &value.a;
             if !self.verified {
-                let lo = self.op(format!("fcmp oge double {x}, 0xC3E0000000000000"))?;
-                let hi = self.op(format!("fcmp olt double {x}, 0x43E0000000000000"))?;
+                let lo = self.op(format!("fcmp oge double {x}, 0x{:016X}", (target.min as f64).to_bits()))?;
+                let hi = self.op(format!("fcmp olt double {x}, 0x{:016X}", ((target.max + 1) as f64).to_bits()))?;
                 let ok = self.op(format!("and i1 {lo}, {hi}"))?;
                 self.guard(&ok, Fail::Panic1("pruv_panic_arith", "cast out of range".into()), false)?;
             }
-            return Ok(V::new(Kind::I64, self.op(format!("fptosi double {x} to i64"))?));
+            let op = if target.signed { "fptosi" } else { "fptoui" };
+            return Ok(V::new(vkind(target.name), self.op(format!("{op} double {x} to {}", target.llvm()))?));
         }
         let source = value.k.int_width().ok_or_else(|| "llvmgen: cast requires a scalar integer".to_string())?;
         if source == target {
@@ -9927,12 +9941,13 @@ impl<'a> FnGen<'a> {
         }
         if matches!(n, "load_be" | "load_le") {
             // P2 batch 4: array, then index
-            let arr = self.ev(arg(a, 0)?, false)?;
+            let arr = self.word_array(arg(a, 0)?, false)?;
             let i = self.ev(arg(a, 1)?, false)?;
             let nb = crate::check::word_width(arg(a, 2)?).unwrap_or(0);
             let g = self.word_ptr(&arr, &i, nb)?;
-            let r = self.load_word(&g, nb, n == "load_le")?;
-            return Ok(V::new(Kind::I64, r));
+            let kind = vkind(e.ty.as_deref().unwrap_or("i64"));
+            let r = self.load_word(&g, nb, n == "load_le", kind != Kind::I64)?;
+            return Ok(V::new(kind, r));
         }
         if matches!(n, "store_be" | "store_le") {
             // P2 batch 4: index, value, then the array
@@ -9942,7 +9957,7 @@ impl<'a> FnGen<'a> {
                 Expr::InoutArg(ia) => ia.expr.as_ref(),
                 other => other,
             };
-            let arr = self.ev(target, false)?;
+            let arr = self.word_array(target, false)?;
             let nb = crate::check::word_width(arg(a, 3)?).unwrap_or(0);
             let g = self.word_ptr(&arr, &i, nb)?;
             self.store_word(&g, &w.a, nb, n == "store_le")?;
@@ -13189,7 +13204,7 @@ impl<'a> FnGen<'a> {
                 }
                 if matches!(n, "load_be" | "load_le") {
                     // P2 batch 4: 0 <= i && i + nb <= len(a) in i128, then the word
-                    let arr = self.cev(arg(a, 0)?)?;
+                    let arr = self.word_array(arg(a, 0)?, true)?;
                     let i = self.cev(arg(a, 1)?)?;
                     let nb = crate::check::word_width(arg(a, 2)?).unwrap_or(0);
                     let ln = self.op(format!("zext i64 {} to i128", arr.b))?;
@@ -13200,8 +13215,9 @@ impl<'a> FnGen<'a> {
                     self.guard(&ok, und("array index out of range".to_string()), false)?;
                     let ii = self.op(format!("trunc i128 {} to i64", i.a))?;
                     let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", arr.a, ii))?;
-                    let w = self.load_word(&g, nb, n == "load_le")?;
-                    let r = self.op(format!("sext i64 {} to i128", w))?;
+                    let w = self.load_word(&g, nb, n == "load_le", false)?;
+                    let ext = if x.ty.as_deref() == Some("u64") { "zext" } else { "sext" };
+                    let r = self.op(format!("{ext} i64 {w} to i128"))?;
                     return Ok(V::new(Kind::I128, r));
                 }
                 if let Some(ins) = bit_llvm(n) {

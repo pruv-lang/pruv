@@ -4267,7 +4267,11 @@ impl<'a> Gen<'a> {
                     let nb = crate::check::word_width(arg(a, 2)?).unwrap_or(0);
                     let a0 = self.carr(arg(a, 0)?)?;
                     let a1 = self.c(arg(a, 1)?)?;
-                    return Ok(format!("pruv_c{}({}, {}, {})", n, a0, a1, nb));
+                    let a0 = if expr_ty(arg(a, 0)?).as_deref().and_then(fixed_key).is_some() {
+                        format!("&{a0}[..]")
+                    } else { a0 };
+                    let value = format!("pruv_c{n}({a0}, {a1}, {nb})");
+                    return Ok(if x.ty.as_deref() == Some("u64") { format!("({value} as u64 as i128)") } else { value });
                 }
                 if n == "utf8_valid" {
                     return Ok(format!("::core::str::from_utf8({}).is_ok()", self.carr(arg(a, 0)?)?));
@@ -7848,13 +7852,14 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let method = n.trim_start_matches("pruv_iter_");
                     return Ok(format!("({place}).iter().{method}(|pruv_e| self::{name}({}))", args.join(", ")));
                 }
-                if n == "i64" && expr_ty(arg(a, 0)?).as_deref() == Some("f64") {
+                if let Some(target) = crate::intwidth::of(n).filter(|_| a.first().is_some_and(|src| expr_ty(src).as_deref() == Some("f64"))) {
                     // P18a: Rust `as` saturates and maps NaN to 0; the proof rules both out, --no-verify panics instead
                     let value = self.e(arg(a, 0)?)?;
                     return Ok(if self.verified {
-                        format!("({value} as i64)")
+                        format!("({value} as {n})")
                     } else {
-                        format!("{{ let pruv_f: f64 = {value}; if pruv_f.is_finite() && pruv_f >= -9223372036854775808.0_f64 && pruv_f < 9223372036854775808.0_f64 {{ pruv_f as i64 }} else {{ pruv_ovf(\"cast out of range\") }} }}")
+                        let (lo, hi) = (target.min, target.max + 1);
+                        format!("{{ let pruv_f: f64 = {value}; if pruv_f.is_finite() && pruv_f >= {lo}.0_f64 && pruv_f < {hi}.0_f64 {{ pruv_f as {n} }} else {{ pruv_ovf(\"cast out of range\") }} }}")
                     });
                 }
                 if n == "f64_clamp" && !self.verified {
@@ -8252,7 +8257,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     } else {
                         format!("&pruv_a[{}]", rng)
                     };
-                    let tail = if nb == 8 {
+                    let tail = if order == "le" && matches!(nb, 1 | 2 | 4 | 8) {
+                        let ty = if nb == 8 && x.ty.as_deref() != Some("u64") { "i64".into() } else { format!("u{}", 8 * nb) };
+                        let word = format!("{ty}::from_le_bytes(<[u8; {nb}] as ::std::convert::TryFrom<&[u8]>>::try_from({sl}).unwrap())");
+                        if x.ty.as_deref() == Some("i64") && nb < 8 { format!("{word} as i64") } else { word }
+                    } else if nb == 8 {
                         format!("i64::from_{}_bytes(<[u8; 8] as ::std::convert::TryFrom<&[u8]>>::try_from({}).unwrap())", order, sl)
                     } else {
                         let byte_range = if order == "le" { format!("..{}", nb) } else { format!("{}..", 8 - nb) };
@@ -8261,7 +8270,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                             byte_range, sl, order
                         )
                     };
-                    let a0 = self.arr_ref(arg(a, 0)?)?;
+                    let buf = arg(a, 0)?;
+                    let a0 = if let Expr::Var(v) = buf {
+                        if expr_ty(buf).as_deref().and_then(fixed_key).is_some() { format!("&{}[..]", v.name) }
+                        else { self.arr_ref(buf)? }
+                    } else { self.arr_ref(buf)? };
                     let a1 = self.e(arg(a, 1)?)?;
                     return Ok(format!("{{ let pruv_a: &[u8] = {}; let pruv_i: i64 = {}; {}{} }}", a0, a1, chk, tail));
                 }
@@ -8291,6 +8304,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     };
                     let a1 = self.e(arg(a, 1)?)?;
                     let a2 = self.e(arg(a, 2)?)?;
+                    if order == "le" && matches!(nb, 1 | 2 | 4 | 8) {
+                        return Ok(format!("{{ let pruv_i: i64 = {a1}; let pruv_w: i64 = {a2}; {chk}{dst}.copy_from_slice(&(pruv_w as u{}).to_le_bytes()); }}", nb * 8));
+                    }
                     let byte_range = if order == "le" { format!("..{}", nb) } else { format!("{}..", 8 - nb) };
                     return Ok(format!(
                         "{{ let pruv_i: i64 = {}; let pruv_w: i64 = {}; {}{}.copy_from_slice(&(pruv_w as u64).to_{}_bytes()[{}]); }}",

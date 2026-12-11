@@ -1,0 +1,6 @@
+// spec: R-6t-4d accept
+pub fn frame(word: i64) -> u32 {
+    let mut header: [u8; 6] = [1, 2, 3, 4, 5, 6];
+    store_le(inout header, 1, word, 4);
+    return load_le::<u32>(header, 1, 4);
+}
