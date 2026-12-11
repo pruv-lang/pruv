@@ -1249,7 +1249,7 @@ must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: ok 1	check=af
 must_reject|tests/must_reject/gf35_and.pruv	1 case: ok 1	check=a8ad940728c7
 must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: error type/call_in_contract 1	check=07b70ff3df56
 must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: ok 1	check=021844b0522f
-must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: error type/call_in_contract 1	check=039c85d83079
+must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: error type/call_in_contract 1	check=079f10b6c3c1
 must_reject|tests/must_reject/gf35_generic_invariant.pruv	1 case: error type/call_in_contract 1	check=f9d0ad8e2724
 must_reject|tests/must_reject/gf35_invariant_owner.pruv	1 case: error type/call_in_contract 1	check=4df7a502f3b6
 must_reject|tests/must_reject/gf35_option_match.pruv	1 case: ok 1	check=2912e28b110d
@@ -3734,7 +3734,7 @@ mutate|tests/must_reject/gapfix5b_wrapper_length.pruv	6 cases: error parse/synta
 mutate|tests/must_reject/gf35_and.pruv	6 cases: error parse/syntax 6	0/check=73420b353232	1/check=cf68890af87c	2/check=67f9e8d0e727	3/check=85684a7646cf	4/check=e8bebe4e6800	5/check=61d346cad455
 mutate|tests/must_reject/gf35_closure_target.pruv	6 cases: error parse/syntax 3, error parse/string_character 1, error parse/strin	0/check=07b70ff3df56	1/check=3843870d215d	2/check=dc404145cadd	3/check=709532e201a7	4/check=f19982d46f67	5/check=40852f86b1f5
 mutate|tests/must_reject/gf35_conditional_argument.pruv	6 cases: error parse/syntax 6	0/check=f4398670632b	1/check=0e701f3a5e21	2/check=f4dec73c0343	3/check=e5aa0fe0dffb	4/check=7a35d52e9837	5/check=21209f05559e
-mutate|tests/must_reject/gf35_float_symbol.pruv	6 cases: error parse/syntax 6	0/check=366d4971b793	1/check=904c7250a744	2/check=54a07ee543d9	3/check=72be365bac85	4/check=337081f66483	5/check=9a1361897c58
+mutate|tests/must_reject/gf35_float_symbol.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/call_in_c	0/check=6e7879c06e01	1/check=ba7ecca9afa2	2/check=8f47aaaffd81	3/check=25093e022117	4/check=237ef442569d	5/check=9abfa4d276f2
 mutate|tests/must_reject/gf35_generic_invariant.pruv	6 cases: error parse/syntax 6	0/check=b1e6f3e6dd33	1/check=a7762accc1ec	2/check=b8eafface1d5	3/check=77a0fe38895a	4/check=5d6c861bf613	5/check=a83e1b513fa2
 mutate|tests/must_reject/gf35_invariant_owner.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/check=115c5b497f81	1/check=d5bc2b47978b	2/check=a0f96b8e3253	3/check=7586653d1997	4/check=89c224125781	5/check=0e80c56ed330
 mutate|tests/must_reject/gf35_opaque_domain.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error parse/bad_char	0/check=12d70a2060d3	1/check=4a30220851e2	2/check=1fec246263b7	3/check=3d571043aa32	4/check=d120f3953cc3	5/check=a14128d89d7d
@@ -3765,7 +3765,7 @@ mutate|tests/must_reject/l3_cx_dom_div.pruv	6 cases: ok 3, error parse/syntax 2,
 mutate|tests/must_reject/l3_cx_dom_index.pruv	6 cases: error parse/syntax 3, ok 3	0/check=d8a4ed672549	1/check=5e7e4f334eee	2/check=dc9b84e78ba4	3/check=76c2b9320a56	4/check=5e7e4f334eee	5/check=5e7e4f334eee
 mutate|tests/must_reject/l3_cx_ensures_reason.pruv	6 cases: ok 6	0/check=3c28139e4e5c	1/check=3c28139e4e5c	2/check=3c28139e4e5c	3/check=3c28139e4e5c	4/check=3c28139e4e5c	5/check=3c28139e4e5c
 mutate|tests/must_reject/l3_cx_false_ensures.pruv	6 cases: ok 4, error parse/reserved 1, error parse/syntax 1	0/check=fd914019f86a	1/check=9e1af4bb994d	2/check=fd914019f86a	3/check=df601272f902	4/check=990d9c130187	5/check=fd914019f86a
-mutate|tests/must_reject/l3_cx_field_expr.pruv	6 cases: ok 4, error parse/syntax 2	0/check=7519c654e658	1/check=7519c654e658	2/check=7519c654e658	3/check=7519c654e658	4/check=5e0373d653ed	5/check=669f7c4365f9
+mutate|tests/must_reject/l3_cx_field_expr.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error parse/tuple_	0/check=73915343f4c7	1/check=9734fae24827	2/check=767a7b44412c	3/check=73915343f4c7	4/check=f8b070e8d8aa	5/check=896876abdc5f
 mutate|tests/must_reject/l3_cx_generic.pruv	6 cases: error parse/syntax 2, error type/call_in_contract 2, error type/type_pa	0/check=38ed85e454b2	1/check=fd914019f86a	2/check=38ed85e454b2	3/check=3153cfa7a8bc	4/check=403d93913b5b	5/check=9c9a8aaaee90
 mutate|tests/must_reject/l3_cx_header_meaning.pruv	6 cases: error parse/syntax 3, ok 3	0/check=d378a2e8955a	1/check=0299e1077dc7	2/check=d378a2e8955a	3/check=8b2bdc37f1e1	4/check=b0a6499e96e6	5/check=be63747ab791
 mutate|tests/must_reject/l3_cx_i64_as_bool.pruv	6 cases: error parse/syntax 3, error type/type_mismatch 2, error type/unknown_ty	0/check=b4de52b6ea21	1/check=2186349a2224	2/check=05278e1f59be	3/check=13d05c2511d9	4/check=1dd1c9906f01	5/check=05278e1f59be

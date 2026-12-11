@@ -1177,7 +1177,7 @@ must_reject|must_reject/gapfix5b_wrapper_length.pruv	2 cases: exit 2	llvm=752be7
 must_reject|must_reject/gf35_and.pruv	2 cases: exit 2	llvm=2ba74c2338ee	rust=2ba74c2338ee
 must_reject|must_reject/gf35_closure_target.pruv	2 cases: exit 2	llvm=05b7011ebdd8	rust=05b7011ebdd8
 must_reject|must_reject/gf35_conditional_argument.pruv	2 cases: exit 2	llvm=60d2a17566f9	rust=60d2a17566f9
-must_reject|must_reject/gf35_float_symbol.pruv	2 cases: exit 2	llvm=9a24a6bb284c	rust=9a24a6bb284c
+must_reject|must_reject/gf35_float_symbol.pruv	2 cases: exit 2	llvm=b25a095245d1	rust=b25a095245d1
 must_reject|must_reject/gf35_generic_invariant.pruv	2 cases: exit 2	llvm=b5c9e51f1347	rust=b5c9e51f1347
 must_reject|must_reject/gf35_invariant_owner.pruv	2 cases: exit 2	llvm=93bb715c5337	rust=93bb715c5337
 must_reject|must_reject/gf35_option_match.pruv	2 cases: exit 2	llvm=d472366b4408	rust=d472366b4408

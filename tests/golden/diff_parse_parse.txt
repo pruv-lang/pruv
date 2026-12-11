@@ -1187,7 +1187,7 @@ must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: ok 1	parse=73
 must_reject|tests/must_reject/gf35_and.pruv	1 case: ok 1	parse=e96fe6dd9707
 must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: ok 1	parse=e9c8219f58bf
 must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: ok 1	parse=b7913a426465
-must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: ok 1	parse=e5cae9289993
+must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: ok 1	parse=aa5efc391912
 must_reject|tests/must_reject/gf35_generic_invariant.pruv	1 case: ok 1	parse=4b30c9078776
 must_reject|tests/must_reject/gf35_invariant_owner.pruv	1 case: ok 1	parse=2d708c950a2f
 must_reject|tests/must_reject/gf35_option_match.pruv	1 case: ok 1	parse=ea8bba82261d
@@ -3552,7 +3552,7 @@ mutate|tests/must_reject/gapfix5b_wrapper_length.pruv	6 cases: error parse/synta
 mutate|tests/must_reject/gf35_and.pruv	6 cases: error parse/syntax 6	0/parse=73420b353232	1/parse=cf68890af87c	2/parse=67f9e8d0e727	3/parse=85684a7646cf	4/parse=e8bebe4e6800	5/parse=61d346cad455
 mutate|tests/must_reject/gf35_closure_target.pruv	6 cases: error parse/syntax 3, error parse/string_character 1, error parse/strin	0/parse=ed568e4d8531	1/parse=3843870d215d	2/parse=dc404145cadd	3/parse=709532e201a7	4/parse=f19982d46f67	5/parse=40852f86b1f5
 mutate|tests/must_reject/gf35_conditional_argument.pruv	6 cases: error parse/syntax 6	0/parse=f4398670632b	1/parse=0e701f3a5e21	2/parse=f4dec73c0343	3/parse=e5aa0fe0dffb	4/parse=7a35d52e9837	5/parse=21209f05559e
-mutate|tests/must_reject/gf35_float_symbol.pruv	6 cases: error parse/syntax 6	0/parse=366d4971b793	1/parse=904c7250a744	2/parse=54a07ee543d9	3/parse=72be365bac85	4/parse=337081f66483	5/parse=9a1361897c58
+mutate|tests/must_reject/gf35_float_symbol.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/parse=6e7879c06e01	1/parse=ba7ecca9afa2	2/parse=8f47aaaffd81	3/parse=25093e022117	4/parse=f01e22149679	5/parse=9abfa4d276f2
 mutate|tests/must_reject/gf35_generic_invariant.pruv	6 cases: error parse/syntax 6	0/parse=b1e6f3e6dd33	1/parse=a7762accc1ec	2/parse=b8eafface1d5	3/parse=77a0fe38895a	4/parse=5d6c861bf613	5/parse=a83e1b513fa2
 mutate|tests/must_reject/gf35_invariant_owner.pruv	6 cases: error parse/syntax 5, error parse/reserved_name 1	0/parse=115c5b497f81	1/parse=d5bc2b47978b	2/parse=a0f96b8e3253	3/parse=7586653d1997	4/parse=89c224125781	5/parse=0e80c56ed330
 mutate|tests/must_reject/gf35_opaque_domain.pruv	6 cases: error parse/syntax 3, error parse/reserved_name 2, error parse/bad_char	0/parse=12d70a2060d3	1/parse=4a30220851e2	2/parse=1fec246263b7	3/parse=3d571043aa32	4/parse=d120f3953cc3	5/parse=a14128d89d7d

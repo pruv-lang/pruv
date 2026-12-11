@@ -1097,7 +1097,7 @@ must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	--inf
 must_reject|tests/must_reject/gf35_and.pruv	1 case: obl=1 1	--infer=2653e0d48db4
 must_reject|tests/must_reject/gf35_closure_target.pruv	1 case: obl=0 1	--infer=eff015639d76
 must_reject|tests/must_reject/gf35_conditional_argument.pruv	1 case: obl=1 1	--infer=15039ae1c5fd
-must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: obl=0 1	--infer=501683786a63
+must_reject|tests/must_reject/gf35_float_symbol.pruv	1 case: obl=0 1	--infer=2488ed1bebf7
 must_reject|tests/must_reject/gf35_generic_invariant.pruv	1 case: obl=0 1	--infer=c24776375131
 must_reject|tests/must_reject/gf35_invariant_owner.pruv	1 case: obl=0 1	--infer=e378aac51f9a
 must_reject|tests/must_reject/gf35_option_match.pruv	1 case: obl=1 1	--infer=d9724d008303

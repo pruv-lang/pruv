@@ -12172,6 +12172,7 @@ fn x_names(e: &Expr, names: &mut HashSet<String>) {
 fn x_total_value(e: &Expr) -> bool {
     match e {
         Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) => true,
+        Expr::Call(c) if c.name == "len" => matches!(c.args.as_slice(), [arg] if x_total_value(arg)),
         Expr::Ctor(_) | Expr::EnumCtor(_) | Expr::StructLit(_) | Expr::FieldAccess(_) =>
             crate::refine::kids(e).into_iter().all(x_total_value),
         _ => false,

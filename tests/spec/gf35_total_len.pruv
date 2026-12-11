@@ -1,0 +1,10 @@
+// spec: R-6-2e accept
+struct P { n: i64 }
+fn pick(b: bool, p: P) -> i64 {
+  if b { return p.n; }
+  return 0;
+}
+fn chk(a: [i64], b: bool) -> i64
+  requires pick(b, P { n: len(a) }) >= 0
+{ return 0; }
+pub fn run(a: [i64]) -> i64 { return chk(a, true); }
