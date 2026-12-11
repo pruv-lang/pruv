@@ -1,0 +1,7 @@
+pub fn history_index(active: i64, displacement: i64) -> i64
+  requires -9223372036854775807 - 1 <= active + displacement
+    && active + displacement <= 9223372036854775807
+  ensures result == active + displacement
+{
+  return active + displacement;
+}
