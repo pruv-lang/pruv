@@ -1,0 +1,25 @@
+pub enum Verdict {
+  Release,
+  Snap(target: f64),
+  Ease(target: f64),
+}
+
+pub fn scroll_verdict(top: f64, last: f64, height: f64, client: f64) -> Verdict
+  requires f64_is_finite(top) && f64_is_finite(last) && f64_is_finite(height) && f64_is_finite(client)
+  ensures (top < last - 1.0) ==> is_variant(result, Verdict::Release)
+  ensures (!(top < last - 1.0) && height - client - top < 1.0) ==>
+    (is_variant(result, Verdict::Snap) && f64_to_bits(variant_field(result, Verdict::Snap, target)) == f64_to_bits(height))
+  ensures (!(top < last - 1.0) && !(height - client - top < 1.0)) ==>
+    (is_variant(result, Verdict::Ease) &&
+     f64_to_bits(variant_field(result, Verdict::Ease, target)) ==
+       f64_to_bits(top + f64_max((height - client - top) * 0.18, 1.0)))
+{
+  if top < last - 1.0 {
+    return Verdict::Release;
+  }
+  let gap: f64 = height - client - top;
+  if gap < 1.0 {
+    return Verdict::Snap(height);
+  }
+  return Verdict::Ease(top + f64_max(gap * 0.18, 1.0));
+}
