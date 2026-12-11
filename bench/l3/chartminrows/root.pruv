@@ -1,0 +1,9 @@
+// The host has already restricted the table to 2..=20 body rows.
+pub fn minimum_filled(rows: usize) -> usize
+    requires rows >= 2 && rows <= 20
+    ensures result > 0 && result <= rows
+    ensures 5 * result >= 4 * rows
+    ensures 5 * (result - 1) < 4 * rows
+{
+    return rows - rows / 5;
+}
