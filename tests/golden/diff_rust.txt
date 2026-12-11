@@ -1262,9 +1262,9 @@ must_reject|tests/must_reject/lang39_word_iter_mutate.pruv	4 cases: error type/r
 must_reject|tests/must_reject/lang40_ratio_zero.pruv	4 cases: ok 4	VT=d56b3aea7a26	Vt=f799818979f8	vT=1ce49bab45e7	vt=5b78757c462b
 must_reject|tests/must_reject/lang40_width.pruv	4 cases: error type/type_mismatch 4	VT=b0534c309273	Vt=b0534c309273	vT=b0534c309273	vt=b0534c309273
 must_reject|tests/must_reject/lang41_fill_readonly.pruv	4 cases: error type/inout_argument 4	VT=de9911b708d2	Vt=de9911b708d2	vT=de9911b708d2	vt=de9911b708d2
-must_reject|tests/must_reject/lang41_negative_shift.pruv	4 cases: ok 4	VT=a3b26de39ad8	Vt=a4524f80184c	vT=b7e75fa0c58b	vt=adce3033f21a
+must_reject|tests/must_reject/lang41_negative_shift.pruv	4 cases: ok 4	VT=a3b26de39ad8	Vt=a4524f80184c	vT=6c96c755b8d3	vt=320696f88cef
 must_reject|tests/must_reject/lang41_nonconst_float.pruv	4 cases: error type/const_expr 4	VT=36ac229c47ea	Vt=36ac229c47ea	vT=36ac229c47ea	vt=36ac229c47ea
-must_reject|tests/must_reject/lang41_width_shift.pruv	4 cases: ok 4	VT=c860a551e880	Vt=cd02d41e4a49	vT=0a7379f64a83	vt=f8e39e8753ce
+must_reject|tests/must_reject/lang41_width_shift.pruv	4 cases: ok 4	VT=c860a551e880	Vt=cd02d41e4a49	vT=d2f613c539c9	vt=eda8e780822f
 must_reject|tests/must_reject/lg10_err_binder.pruv	4 cases: error type/type_mismatch 4	VT=9af28a9a78a5	Vt=9af28a9a78a5	vT=9af28a9a78a5	vt=9af28a9a78a5
 must_reject|tests/must_reject/lg10_err_buffer_record.pruv	4 cases: error type/result_error_type 4	VT=75efb840c944	Vt=75efb840c944	vT=75efb840c944	vt=75efb840c944
 must_reject|tests/must_reject/lg10_err_ctor_payload.pruv	4 cases: error type/type_mismatch 4	VT=875c012324f0	Vt=875c012324f0	vT=875c012324f0	vt=875c012324f0
