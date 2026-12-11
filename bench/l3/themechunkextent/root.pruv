@@ -1,0 +1,8 @@
+pub fn chunk_len(total: usize, offset: usize) -> usize
+  requires offset <= total
+  ensures (total - offset <= 1048576) ==> result == total - offset
+  ensures (total - offset > 1048576) ==> result == 1048576
+{
+  let remaining: usize = total - offset;
+  return if remaining <= 1048576 { remaining } else { 1048576 };
+}
