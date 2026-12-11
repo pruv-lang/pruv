@@ -1,0 +1,21 @@
+// now - timestamp > 60000 iff timestamp < now - 60000.
+// Taking the cutoff once leaves timestamps unrestricted and avoids checking
+// every history element on entry.
+pub fn expired_prefix(history: [i64], now: i64) -> usize
+  requires -1000000000000000 <= now && now <= 1000000000000000
+  requires len(history) <= 3
+  ensures result <= usize(len(history))
+  ensures forall j in 0..i64(result): history[j] < now - 60000
+  ensures result < usize(len(history)) ==> history[result] >= now - 60000
+{
+  let cutoff: i64 = now - 60000;
+  let mut count: usize = 0;
+  for timestamp in history
+    invariant i64(count) == index(timestamp)
+    invariant forall j in 0..index(timestamp): history[j] < cutoff
+  {
+    if timestamp >= cutoff { return count; }
+    count = count + 1;
+  }
+  return count;
+}
