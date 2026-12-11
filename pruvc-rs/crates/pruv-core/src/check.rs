@@ -564,6 +564,7 @@ struct Checker {
     x_busy: HashSet<String>,
     /// set by `call` on a contract call: the expansion that replaces the Call node
     x_pending: Option<Expr>,
+    x_guards: Vec<Expr>,
     /// R-6-2h (GAPFIX-14b S5): functions a contract applies as their ensures-symbol (loop or recursive bodies)
     x_sym: HashSet<String>,
     /// R-6-2h: (caller, F, line, col) of each ensures-symbol application
@@ -1975,6 +1976,7 @@ impl Checker {
             x_memo: HashMap::new(),
             x_busy: HashSet::new(),
             x_pending: None,
+            x_guards: Vec::new(),
             x_sym: HashSet::new(),
             x_sym_apps: Vec::new(),
             x_sym_off: false,
@@ -8736,17 +8738,14 @@ impl Checker {
                         }
                         Ok(boolt())
                     }
-                    "&&" | "||" => {
-                        self.expect(&mut x.left, &boolt(), scope, c, Some("a boolean operation"))?;
-                        self.expect(&mut x.right, &boolt(), scope, c, Some("a boolean operation"))?;
-                        Ok(boolt())
-                    }
-                    "==>" => {
-                        if !c {
+                    "&&" | "||" | "==>" => {
+                        if op == "==>" && !c {
                             return Err(terr(x.line, x.col, "contract_only", "==> is only allowed in contracts", ""));
                         }
                         self.expect(&mut x.left, &boolt(), scope, c, Some("a boolean operation"))?;
-                        self.expect(&mut x.right, &boolt(), scope, c, Some("a boolean operation"))?;
+                        self.with_x_guard(&x.left, op != "||", c, |ck| {
+                            ck.expect(&mut x.right, &boolt(), scope, c, Some("a boolean operation"))
+                        })?;
                         Ok(boolt())
                     }
                     _ => Err(terr(x.line, x.col, "internal", "unknown expression", "")),
@@ -9057,6 +9056,15 @@ impl Checker {
         }
     }
 
+    fn with_x_guard<T>(&mut self, cond: &Expr, truth: bool, contract: bool,
+                       check: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let saved = self.x_guards.len();
+        if contract { x_tag_guards(cond, truth, &mut self.x_guards); }
+        let result = check(self);
+        self.x_guards.truncate(saved);
+        result
+    }
+
     /// P9a-3: a value `if`. The condition is bool; with `want` every arm is checked against it, otherwise the first
     /// arm that is not a bare literal fixes the type. A result type that owns storage takes only fresh arms (a call,
     /// a literal, a `move` or a constructor), so the value is new on either path, like a call result.
@@ -9069,15 +9077,15 @@ impl Checker {
         self.expect(cond, &boolt(), scope, c, None)?;
         let t = match want {
             Some(w) => w.clone(),
-            None if bare_lit(then) && !bare_lit(els) => self.expr(els, scope, c)?,
-            None => self.expr(then, scope, c)?,
+            None if bare_lit(then) && !bare_lit(els) => self.with_x_guard(cond, false, c, |ck| ck.expr(els, scope, c))?,
+            None => self.with_x_guard(cond, true, c, |ck| ck.expr(then, scope, c))?,
         };
-        for arm in [&mut *then, &mut *els] {
+        for (arm, truth) in [(&mut *then, true), (&mut *els, false)] {
             // LG7-12 (R-6g8-3): a result arm of a static text local's value is static text too
             self.static_lit = st && matches!(arm, Expr::StrLit(_));
             self.static_arms = st && crate::codegen::static_select(arm);
             self.want_alloc(arm, &t); // `alloc` takes the arm type, as in a `let`
-            let r = self.expect(arm, &t, scope, c, None);
+            let r = self.with_x_guard(cond, truth, c, |ck| ck.expect(arm, &t, scope, c, None));
             self.static_lit = false;
             self.static_arms = false;
             r?;
@@ -10833,7 +10841,11 @@ impl Checker {
         self.x_busy.insert(n.to_string());
         let scope: Scope = f.pnames.iter().zip(f.params.iter())
             .map(|(p, t)| (p.clone(), Entry { ty: t.clone(), mutable: false, kind: "param" })).collect();
-        let t = self.x_walk(line, col, n, f, &mut raw, scope, HashMap::new())?;
+        // A memoized template has its own parameter bindings and evaluation context.
+        let guards = std::mem::take(&mut self.x_guards);
+        let t = self.x_walk(line, col, n, f, &mut raw, scope, HashMap::new());
+        self.x_guards = guards;
+        let t = t?;
         self.x_busy.remove(n);
         self.x_memo.insert(n.to_string(), t.clone());
         Ok(t)
@@ -12081,11 +12093,11 @@ impl Checker {
                 // inlines it: opaque_inline)
                 self.x_edge(&n);
                 e.opaque_c = true;
-                if f.pred && e.args.iter().any(|arg| !x_total_value(arg)) {
+                if f.pred && e.args.iter().any(|arg| !x_total_value(arg, &self.x_guards)) {
                     let tpl = &self.x_memo[&n];
                     let mut body = Expr::Call(e.clone());
                     set_ty(&mut body, &f.ret);
-                    self.x_pending = Some(x_eager_actuals(tpl, &f, e, body)?);
+                    self.x_pending = Some(x_eager_actuals(tpl, &f, e, body, &self.x_guards)?);
                 }
                 return Ok(substitute(&f.ret, &m));
             }
@@ -12126,7 +12138,7 @@ impl Checker {
                 }
             }
             let x = x_instantiate(&tpl, &f.pnames, &e.args, line, col);
-            let x = x_eager_actuals(&tpl, &f, e, x)?;
+            let x = x_eager_actuals(&tpl, &f, e, x, &self.x_guards)?;
             self.x_pending = Some(x);
             return Ok(substitute(&f.ret, &m));
         }
@@ -12169,24 +12181,41 @@ fn x_names(e: &Expr, names: &mut HashSet<String>) {
     }
 }
 
-fn x_total_value(e: &Expr) -> bool {
+fn x_tag_guards(cond: &Expr, truth: bool, out: &mut Vec<Expr>) {
+    match cond {
+        Expr::Unary(u) if u.op == "!" => x_tag_guards(&u.operand, !truth, out),
+        Expr::Binary(b) if (truth && b.op == "&&") || (!truth && b.op == "||") => {
+            x_tag_guards(&b.left, truth, out);
+            x_tag_guards(&b.right, truth, out);
+        }
+        Expr::IsVariant(_) if truth => out.push(cond.clone()),
+        Expr::Call(c) if truth && c.name == "is_some" => out.push(cond.clone()),
+        _ => {}
+    }
+}
+
+fn x_total_value(e: &Expr, guards: &[Expr]) -> bool {
     match e {
         Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) => true,
-        Expr::Call(c) if c.name == "len" => matches!(c.args.as_slice(), [arg] if x_total_value(arg)),
+        Expr::Call(c) if c.name == "len" => matches!(c.args.as_slice(), [arg] if x_total_value(arg, guards)),
+        Expr::VariantField(f) => guards.iter().any(|g| matches!(g, Expr::IsVariant(v)
+            if v.enum_name == f.enum_name && v.variant == f.variant && same_place(&v.value, &f.value))),
+        Expr::Call(c) if c.name == "some_val" => guards.iter().any(|g| matches!(g, Expr::Call(v)
+            if v.name == "is_some" && same_place(&v.args[0], &c.args[0]))),
         Expr::Ctor(_) | Expr::EnumCtor(_) | Expr::StructLit(_) | Expr::FieldAccess(_) =>
-            crate::refine::kids(e).into_iter().all(x_total_value),
+            crate::refine::kids(e).into_iter().all(|e| x_total_value(e, guards)),
         _ => false,
     }
 }
 
 // A reflexive scalar comparison forces the actual's domain check. Its false arm
 // is unreachable, so a typed constant suffices without duplicating the body.
-fn x_eager_actuals(tpl: &Expr, f: &FuncInfo, call: &Call, mut body: Expr) -> Res<Expr> {
+fn x_eager_actuals(tpl: &Expr, f: &FuncInfo, call: &Call, mut body: Expr, guards: &[Expr]) -> Res<Expr> {
     let (line, col) = (call.line, call.col);
     let mut used = HashSet::new();
     x_eager_names(tpl, &mut used);
     for (name, arg) in f.pnames.iter().zip(&call.args).rev() {
-        if used.contains(name) || x_total_value(arg) { continue; }
+        if used.contains(name) || x_total_value(arg, guards) { continue; }
         let ty = expr_ty(arg).as_deref().map(GType::from_key);
         if !ty.is_some_and(|t| t == boolt() || t.args.is_empty() && crate::intwidth::of(&t.name).is_some()) {
             return Err(terr(line, col, "call_in_contract",

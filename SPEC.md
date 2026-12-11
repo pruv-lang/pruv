@@ -340,7 +340,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     stays one even when the body folds to a constant; a run-time check evaluates `R` once (also for a `bool` callee).
     An argument keeps its own contract domain even when the expanded body reads it only in an unselected branch: it is evaluated
     first (an integer or `bool` argument). Field reads from total values and constructors with total operands
-    are always defined. Other potentially undefined non-scalar arguments without a guaranteed read are
+    are always defined. A matching `is_variant(place, E::V)` or `is_some(place)` in the application's
+    guard establishes the domain of `variant_field(place, E::V, field)` or `some_val(place)` respectively.
+    This applies on the right of a short-circuit operator and in the selected branch of a value `if`.
+    Other potentially undefined non-scalar arguments without a guaranteed read are
     `type/call_in_contract`. With `--no-verify` a host-entry run-time check that reaches the
     application outside `R` stops with `pruv: requires undefined` (exit 101) on both back ends. A code call proves `R`
     first, so it gets the body fact too (R-6-1), except a `bool` callee whose body calls a bit builtin: it keeps only

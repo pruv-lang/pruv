@@ -1,0 +1,13 @@
+// spec: R-6-2e accept
+enum Packet { Data(tape: [i64]), Empty }
+pred fn ignored(tape: [i64]) -> bool { return true; }
+fn packet(p: Packet) -> bool
+  ensures is_variant(p, Packet::Data) ==> ignored(variant_field(p, Packet::Data, tape))
+  ensures (is_variant(p, Packet::Data) && ignored(variant_field(p, Packet::Data, tape))) ==> result
+  ensures if is_variant(p, Packet::Data) { ignored(variant_field(p, Packet::Data, tape)) } else { true }
+{ return true; }
+
+pred fn ignores_units(units: [u16]) -> bool { return true; }
+fn optional(take o: Option<[u16]>) -> bool
+  ensures is_some(o) ==> ignores_units(some_val(o))
+{ return true; }
