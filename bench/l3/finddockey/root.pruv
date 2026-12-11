@@ -1,0 +1,10 @@
+// Borrow the part of the original URL used to identify the document.
+pub fn doc_of(url: str) -> ref str from(url)
+  ensures len(result) <= len(url)
+  ensures forall i in 0..len(result): result[i] == url[i] && url[i] != 35
+  ensures len(result) < len(url) ==> url[len(result)] == 35
+{
+  let end: usize = usize(find_byte(url, 35, 0, len(url)));
+  assert is_char_boundary(url, i64(end));
+  return subview(url, 0, i64(end));
+}

@@ -1,0 +1,10 @@
+pub fn paragraphs(text: str) -> Vec<String> ! alloc
+  requires len(text) <= 4096
+  ensures len(result) > 0
+{
+  let mut lines: Vec<String> = vec_new::<String>();
+  for paragraph in text.split('\n') {
+    lines = vec_push::<String>(move lines, string_from(paragraph));
+  }
+  return move lines;
+}

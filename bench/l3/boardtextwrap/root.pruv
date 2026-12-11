@@ -1,0 +1,29 @@
+trusted rust struct MetricsContext {} = "::board_metrics::MetricsContext";
+
+trusted rust fn measure_text(ctx: MetricsContext, candidate: str) -> f64 ! io
+  ensures result >= 0.0
+  = "::board_metrics::measure_text";
+
+pub fn wrap_lines(ctx: ref MetricsContext, text: str, width: f64) -> Vec<String> ! alloc, io
+  requires len(text) <= 4096
+  ensures len(result) > 0
+{
+  let mut lines: Vec<String> = vec_new::<String>();
+  for paragraph in text.split('\n') {
+    let mut line: String = string_new();
+    for scalar in paragraph.chars()
+      invariant len(line) <= index(scalar)
+    {
+      let previous_len: usize = usize(len(line));
+      line = string_push_char(move line, scalar);
+      if previous_len != 0 && measure_text(ctx, line) > width {
+        line = string_truncate(move line, i64(previous_len));
+        lines = vec_push::<String>(move lines, move line);
+        line = string_new();
+        line = string_push_char(move line, scalar);
+      }
+    }
+    lines = vec_push::<String>(move lines, move line);
+  }
+  return move lines;
+}
