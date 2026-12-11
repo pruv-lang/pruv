@@ -866,3 +866,4 @@ e131 gate: GAPFIX-14b part 1
 - e224 (2026-12-11): LMAP-AHU..AIB merged.
 - e225 (2026-12-11): LANG-41 and LMAP-AIC..AIN merged.
 - e226 (2026-12-11): LANG-42 and LMAP-AII..AIX merged.
+- e227 (2026-12-11): LMAP-AIY..AJL merged.
