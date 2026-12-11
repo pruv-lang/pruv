@@ -1,0 +1,6 @@
+pub fn discard_theme_fallback(status: u64) -> bool
+    requires status >= 200 && status <= 599
+    ensures result == (status != 200 && status != 206 && status != 416)
+{
+    return status != 200 && status != 206 && status != 416;
+}
