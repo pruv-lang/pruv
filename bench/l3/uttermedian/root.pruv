@@ -1,0 +1,27 @@
+// Lair voice-gate.ts:52–58. Its signed right shift selects the upper middle
+// for every suffix length in the recording domain.
+fn numeric_order(a: f64, b: f64) -> i64 {
+  if a < b { return -1; }
+  if a > b { return 1; }
+  if f64_is_nan(a) && !f64_is_nan(b) { return 1; }
+  if !f64_is_nan(a) && f64_is_nan(b) { return -1; }
+  return 0;
+}
+
+pub fn median_level(levels: [f64], from: i64) -> f64 ! alloc
+  requires len(levels) < 2147483648
+  requires forall i in 0..len(levels): f64_is_finite(levels[i]) && levels[i] >= 0.0
+  ensures (len(levels) == 0 || from >= len(levels)) ==> result == 0.0
+  ensures (len(levels) == 1 && from <= 0) ==> result == levels[0]
+  ensures (0 <= from && from == len(levels) - 1) ==> result == levels[from]
+{
+  let end: usize = len(levels);
+  let clamped: i64 = if from > 0 { from } else { 0 };
+  if clamped >= i64(end) { return 0.0; }
+  let start: usize = usize(clamped);
+  let mut sorted: Vec<f64> = copy(subview(levels, i64(start), i64(end)));
+  sorted.sort_by(numeric_order);
+  let middle: usize = usize(len(sorted)) / usize(2);
+  assert i64(middle) < len(sorted);
+  return vec_get::<f64>(sorted, i64(middle));
+}

@@ -1,0 +1,13 @@
+// Test boundary for an LLVM entry without Option<Viewport> in the host ABI.
+pub fn judge_prepare(rect: Rect, has_view: bool, view: Viewport) -> Layout
+  requires f64_is_finite(rect.right) && f64_is_finite(rect.bottom)
+  requires has_view ==> f64_is_finite(view.width) && f64_is_finite(view.height)
+  ensures has_view ==> result.viewport.width == view.width && result.viewport.height == view.height
+  ensures !has_view ==> result.viewport.width == rect.right && result.viewport.height == rect.bottom
+  ensures result.requested_width <= 320.0
+{
+    if has_view {
+        return prepare(rect, Some(view));
+    }
+    return prepare(rect, None::<Viewport>);
+}
