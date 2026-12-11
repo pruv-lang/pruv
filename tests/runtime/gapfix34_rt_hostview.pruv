@@ -1,0 +1,102 @@
+// GAPFIX-34 (LMAPGF31-G1 / G2): read entry params whose vectors cross as the hand buffers (no per-call keep array):
+// a top-level `Option<Vec<Record>>` matched once, and value-enum vectors nested in a `Vec<Record>` host view
+// (`Option<Vec<State>>` field, plain `Vec<Flag>` field of a fieldless enum).
+pub enum State { Idle, Busy(n: i64), Done }
+pub enum Flag { On, Off }
+pub struct Answer { key: String, value: usize }
+pub struct List { name: String, states: Option<Vec<State>>, flags: Vec<Flag> }
+
+pub fn answers_total(answers: Option<Vec<Answer>>) -> usize
+{
+    match answers {
+        None => { return 0; }
+        Some(v) => {
+            let mut t: usize = 0;
+            let mut i: i64 = 0;
+            while i < len(v)
+              invariant 0 <= i && i <= len(v) && t <= 1000000000
+              decreases len(v) - i
+            {
+                let a: ref Answer = vec_get::<Answer>(v, i);
+                if a.value <= 1000 && t <= 999000000 { t = t + a.value + usize(len(a.key)) % 1000; }
+                i = i + 1;
+            }
+            return t;
+        }
+    }
+}
+
+fn state_value(s: State) -> i64
+  ensures 0 <= result && result <= 1001
+{
+    match s { State::Busy(n) => { if n >= 0 && n <= 1000 { return n; } return 0; } State::Idle => { return 0; } State::Done => { return 1001; } }
+}
+
+pub fn busy_total(lists: Vec<List>) -> i64
+  requires len(lists) <= 1000000
+{
+    let mut t: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(lists)
+      invariant 0 <= i && i <= len(lists) && 0 <= t && t <= 1000000000000
+      decreases len(lists) - i
+    {
+        let l: ref List = vec_get::<List>(lists, i);
+        match l.states {
+            None => {}
+            Some(ss) => {
+                let mut j: i64 = 0;
+                while j < len(ss)
+                  invariant 0 <= j && j <= len(ss) && 0 <= t && t <= 1000000000000
+                  decreases len(ss) - j
+                {
+                    if t <= 999999990000 { t = t + state_value(vec_get::<State>(ss, j)); }
+                    j = j + 1;
+                }
+            }
+        }
+        let mut k: i64 = 0;
+        while k < len(l.flags)
+          invariant 0 <= k && k <= len(l.flags) && 0 <= t && t <= 1000000000000
+          decreases len(l.flags) - k
+        {
+            match vec_get::<Flag>(l.flags, k) { Flag::On => { if t <= 999999990000 { t = t + 7; } } Flag::Off => {} }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+
+// a top-level read `Vec<E>` of value enums (LMAPABR-P9 `&Vec<CommonEngine>` shape), also passed whole to a callee
+fn count_on(fs: Vec<Flag>) -> i64
+  requires len(fs) <= 1000000
+  ensures 0 <= result && result <= len(fs)
+{
+    let mut c: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(fs)
+      invariant 0 <= k && k <= len(fs) && 0 <= c && c <= k
+      decreases len(fs) - k
+    {
+        match vec_get::<Flag>(fs, k) { Flag::On => { c = c + 1; } Flag::Off => {} }
+        k = k + 1;
+    }
+    return c;
+}
+
+pub fn state_mix(ss: Vec<State>, fs: Vec<Flag>) -> i64
+  requires len(ss) <= 1000000 && len(fs) <= 1000000
+{
+    let mut t: i64 = 0;
+    let mut j: i64 = 0;
+    while j < len(ss)
+      invariant 0 <= j && j <= len(ss) && 0 <= t && t <= 1001 * j
+      decreases len(ss) - j
+    {
+        t = t + state_value(vec_get::<State>(ss, j));
+        j = j + 1;
+    }
+    return t + 100 * count_on(fs);
+}

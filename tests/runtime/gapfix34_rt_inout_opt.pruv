@@ -1,0 +1,41 @@
+// GAPFIX-34 (LMAPPLAN196-G1): an `inout` entry record with scalar `Option` fields (`Option<usize>`, `Option<i64>`,
+// `Option<bool>`, `Option<u8>`) next to plain and String fields, updated in place on both back ends.
+pub struct Scan { offset: usize, start: Option<usize>, end: Option<usize>, delta: Option<i64>, seen: Option<bool>,
+                  last: Option<u8>, name: String, n: u8 }
+
+pub fn scan_block(inout s: Scan, block: [u8]) -> ()
+  requires len(block) <= 1048576 && s.offset <= 1099511627776
+  ensures s.offset == old(s.offset) + len(block)
+{
+    let mut i: usize = 0;
+    while i < len(block)
+      invariant i <= len(block) && s.offset == old(s.offset) + i
+      decreases len(block) - i
+    {
+        if block[i] == 10 {
+            match s.start { Some(x) => { s.end = Some(s.offset); } None => { s.start = Some(s.offset); } }
+        }
+        s.last = Some(u8(block[i]));
+        s.offset = s.offset + 1;
+        i = i + 1;
+    }
+    match s.delta { Some(d) => { s.delta = None; } None => { s.delta = Some(-5); } }
+    s.seen = Some(len(block) > 2);
+    s.n = 9;
+}
+
+// a record of integers and `Option<i64|bool>` only (word ABI as a read param / result) as an inout entry param
+pub struct Tally { count: i64, best: Option<i64>, odd: Option<bool> }
+
+pub fn tally(inout t: Tally, x: i64) -> ()
+  requires x >= 0 && x <= 1000000 && t.count >= 0 && t.count <= 1000000
+  ensures t.count == old(t.count) + 1
+{
+    t.count = t.count + 1;
+    match t.best { Some(b) => { if x > b { t.best = Some(x); } } None => { t.best = Some(x); } }
+    t.odd = Some(x % 2 == 1);
+}
+
+// the same record as a word-ABI read param and result next to the inout entry
+pub fn fresh_tally(c: i64) -> Tally { return Tally { count: c, best: None, odd: Some(true) }; }
+pub fn tally_best(t: Tally) -> i64 { match t.best { Some(b) => { return b; } None => { return -1; } } }

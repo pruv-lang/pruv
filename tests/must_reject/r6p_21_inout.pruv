@@ -1,4 +1,0 @@
-pub struct State { flag: Option<bool>, text: String }
-pub fn read(inout st: State) -> bool {
-  match st.flag { Some(b) => { return b; } None => { return false; } }
-}

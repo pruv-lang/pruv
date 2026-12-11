@@ -3383,7 +3383,8 @@ impl<'a> Gen<'a> {
                     Ok(format!("(&{})", x.name))
                 }
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|t| t.starts_with("vecdeque<")) => {
+            // GAPFIX-34 (LMAPACN-G1 / LMAPACP-G1): a `Vec<record>` element too (`len(items[j].name)` in a runtime requires)
+            Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|t| t.starts_with("vecdeque<") || t.starts_with("vec<")) => {
                 let vector = self.carr(&x.array)?;
                 let index = self.c(&x.index)?;
                 Ok(format!("({vector}).get(<usize as ::std::convert::TryFrom<i128>>::try_from({index}).unwrap_or(usize::MAX)).unwrap_or_else(|| pruv_ud(\"vector index out of range\"))"))

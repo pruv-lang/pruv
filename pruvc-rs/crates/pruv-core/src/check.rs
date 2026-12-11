@@ -3806,7 +3806,10 @@ impl Checker {
                     let t = GType::from_key(&f.ty);
                     !f.borrowed && (crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                         || !t.contains_collection() && !t.is_array() && t != strt() && !t.has_owned_value()
-                            && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
+                            && dependencies(&t).iter().all(|n| !self.extended.contains(n))
+                        // GAPFIX-34 (LMAPPLAN198-G1): a payload field that is itself such an enum (`Ai(s: String,
+                        // root: Root)` with `Root { Remote(id: String) }`); type_sccs above rules out recursion
+                        || t.is_user_type() && t.name != ty.name && self.plain_owned_enum(&t))
                 }))
     }
 
