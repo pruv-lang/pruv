@@ -1,0 +1,6 @@
+// Probe returning the public owned record.
+pub struct PathParts { sep: char, parts: Vec<String>, absolute: bool }
+
+pub fn make(take parts: Vec<String>) -> PathParts {
+  return PathParts { sep: '/', parts: move parts, absolute: true };
+}

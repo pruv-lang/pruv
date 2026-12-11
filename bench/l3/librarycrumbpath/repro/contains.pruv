@@ -1,0 +1,3 @@
+pub fn has_backslash(path: str) -> bool {
+  return path.contains('\\');
+}

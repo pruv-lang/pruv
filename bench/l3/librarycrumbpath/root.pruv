@@ -1,0 +1,39 @@
+// Shape target. The unsupported operations are isolated in repro/.
+pub struct PathParts { sep: char, parts: Vec<String>, absolute: bool }
+
+pub fn split_path(path: str) -> PathParts ! alloc {
+  let absolute: bool = len(path) > 0 && path[0] == 47;
+  let sep: char = if !absolute && path.contains('\\') { '\\' } else { '/' };
+  let mut parts: Vec<String> = vec_new::<String>();
+  for part in path.split(['/', '\\']) {
+    if len(part) != 0 {
+      parts = vec_push::<String>(move parts, string_from(part));
+    }
+  }
+  return PathParts { sep: sep, parts: move parts, absolute: absolute };
+}
+
+pub fn join_prefix(info: PathParts, count: i64) -> String ! alloc {
+  let size: i64 = len(info.parts);
+  let end: i64 = if count < 0 {
+    let shifted: i64 = size + count;
+    if shifted < 0 { 0 } else { shifted }
+  } else {
+    if count > size { size } else { count }
+  };
+  let sep: ref str = if info.sep == '/' { "/" } else { "\\" };
+  let prefix: ref [String] = subview(info.parts, 0, end);
+  let mut body: String = vec_join::<String>(prefix, sep);
+  if info.absolute {
+    body = string_prepend_char(move body, info.sep);
+  }
+  return move body;
+}
+
+pub fn folder_of_path(path: str) -> String ! alloc {
+  let info: PathParts = split_path(path);
+  if len(info.parts) < 2 && !info.absolute {
+    return string_new();
+  }
+  return join_prefix(info, len(info.parts) - 1);
+}

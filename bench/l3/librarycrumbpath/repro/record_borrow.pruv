@@ -1,0 +1,5 @@
+pub struct PathParts { sep: char, parts: Vec<String>, absolute: bool }
+
+pub fn count(info: PathParts) -> i64 {
+  return len(info.parts);
+}

@@ -1,0 +1,6 @@
+pub fn first_len(path: str) -> i64 {
+  for part in path.split(['/', '\\']) {
+    return len(part);
+  }
+  return 0;
+}
