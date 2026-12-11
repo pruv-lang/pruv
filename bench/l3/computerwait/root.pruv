@@ -1,0 +1,29 @@
+const WAIT_MS: f64 = 7000.0;
+const MARGIN_MS: f64 = 1500.0;
+const DATE_MIN: f64 = -8640000000000000.0;
+const DATE_MAX: f64 = 8640000000000000.0;
+const DEADLINE_MAX: f64 = 8640000000010000.0;
+
+pub struct Reading {
+  deadline: f64,
+  now: f64
+}
+
+pub fn wait_within(reading: Option<Reading>) -> f64
+  requires is_some(reading) ==> (DATE_MIN <= some_val(reading).now && some_val(reading).now <= DATE_MAX)
+  requires is_some(reading) ==> (DATE_MIN <= some_val(reading).deadline && some_val(reading).deadline <= DEADLINE_MAX)
+  ensures !is_some(reading) ==> result == WAIT_MS
+  ensures is_some(reading) ==> (some_val(reading).deadline - some_val(reading).now - MARGIN_MS <= 0.0 ==> result == 0.0)
+  ensures is_some(reading) ==> (some_val(reading).deadline - some_val(reading).now - MARGIN_MS >= WAIT_MS ==> result == WAIT_MS)
+  ensures is_some(reading) ==> (0.0 < some_val(reading).deadline - some_val(reading).now - MARGIN_MS && some_val(reading).deadline - some_val(reading).now - MARGIN_MS < WAIT_MS ==> result == some_val(reading).deadline - some_val(reading).now - MARGIN_MS)
+{
+  match reading {
+    None => { return WAIT_MS; },
+    Some(sample) => {
+      let remaining: f64 = sample.deadline - sample.now - MARGIN_MS;
+      if remaining <= 0.0 { return 0.0; }
+      if remaining >= WAIT_MS { return WAIT_MS; }
+      return remaining;
+    }
+  }
+}
